@@ -15,13 +15,10 @@ Arbeitsregeln und die Architektur; diese Datei den Stand. Nach jedem Schritt hie
 - **Feedback zu 748ffc6 (Besitzer), Umsetzung:** alle Synth-Punkte oben erledigt, außer: Custom-Wavetable zeigte nur 1–2 Frames. Ursache vermutlich
   die Frame-Zerlegung (2048er-Raster); jetzt klüger, aber ohne Testdatei nicht sicher. Wenn es weiter nur eine Welle zeigt: Dateilänge erfragen und
   einen „FRAME"-Wähler bauen (Idee abgelehnt, aber Fallback).
-- **Neue Wünsche (Besitzer), geordnet:** (1) **Als Nächstes:** Panels (z. B. MIDI-Pattern/Piano Roll) rasten beim Öffnen auf dem halben
-  Bildschirm ein, Breite und Höhe automatisch optimal genutzt, Skalierung und Fokus passend, alles bleibt manuell veränderbar; (2) dann Automation in der
-  Zeitleiste (Plan 4f, Stufe a); (3) **später:** Navigator-Leiste über dem Transport (ganzes Projekt winzig, Rechteck = Bildausschnitt, Tippen scrollt);
-  (4) **später:** Track-Köpfe ausgeklappt sparsam: Level/Pan als Regler statt Schieber, Tracklevel auch im eingeklappten Zustand einstellbar.
-- **Feedback zum Synth-Paket (Besitzer):** Osc-Seite, Custom-WAV (mehrere Frames), Hüllkurven alles gut. **Fehler LFO:** Die Seiten-Route (LFO-Seite
-  DEST/AMOUNT, Standard „Filter") moduliert den Cutoff, obwohl Matrix und Inspektor „Off" zeigen. **Entscheidung:** Seitenroute nur in der Matrix zeigen
-  (DEST/AMOUNT der LFO- und EG-Seite werden zu normalen Matrix-Routen; Alt-Songs müssen beim Laden gleich klingen). Noch offen: Besitzer sortiert erst den Gesamtplan.
+- **Gesamtplan:** siehe **4g** (neu sortiert, Tag 4 Abend). **Nächster Build ("Punkt 0")**: (a) OSC-Seite: alle Regler wieder in **einer** Zeile in der
+  Größe der MOD-Seite (POS A/B in diese Zeile), Wavetable-Fenster wieder höher; (b) DEST der LFO-Seite (und des EG) bekommt „Off" (neue Synths starten auf Off,
+  alte Songs behalten ihr Ziel; ersetzt den Matrix-Umbau); (c) Panels (Piano Roll, Automation …) rasten von unten auf halber Höhe ein, der **Inhalt (Noten,
+  Automation) liegt beim Öffnen immer im Fokus mit optimaler Skalierung** (Zoom/Scroll auf die Inhalte, Breite und Höhe automatisch), alles bleibt manuell veränderbar.
 - **Arbeitsregel neu (Besitzer):** Mehr als eine UI-Änderung pro Testbuild ist erwünscht; Builds bündeln. Rückfragen über das Fragen-Panel mit
   Multiple Choice, letzte Option jeweils zum Selbstschreiben (das Panel bietet „Other" automatisch).
 - Alle Tests, Clippy und fmt waren vor dem Push grün.
@@ -239,6 +236,27 @@ reicht Zwischenpunkte nicht durch; `android-activity` 0.6.1 prüfen).
 
 **Danach: Latch (Aufnahme).** Während der Wiedergabe schreibt ein bewegter Regler Automation; Latch hält den letzten Wert bis zum Stopp, Touch springt zurück.
 Kern in `src/app/auto_record.rs` vorhanden; offen ist ein sichtbarer Schalter (Aus, Touch, Latch) im Transport. Eigener Schritt, vorher absprechen.
+
+## 4g. Gesamtplan, neu sortiert nach Bereich (Tag 4 Abend; maßgeblich, die Abschnitte 4, 4d, 4f bleiben als Details)
+
+Korrektur: Der Spektrum-Analyser hinter der Filter-Anzeige ist **schon gebaut** (`live_bands`); Filter-Zusatztypen BP/Notch/Comb und DRIVE auch; farbige Tabs und Bogen-Regler auch.
+
+**0. Nächster Build:** OSC-Seite (eine Reglerzeile, Mod-Größe, höhere Fenster), DEST „Off", Einrasten auf halber Höhe mit Inhalt im Fokus (siehe Abschnitt 0).
+**1. Import und Drag and Drop** (neu, Besitzer Tag 4 Abend; Details unten): (a) beim Ziehen aus dem Browser den Browser ausblenden, damit man die Ablage-Stelle sieht
+ (er kommt zurück, wenn man abbricht); (b) Ablegen von außen (Dateimanager) auf Android mit Ablegelinie schon vor dem Drop, Import im Hintergrund;
+ (c) Mehrfach- und Ordner-Import. Ausgangslage: `ui/file_drag.rs` (Vorhang, Ablegelinie, `Place`), `app/file_drop.rs` (Kopie nach `My Samples`, Decodieren auf dem
+ Worker, Ladebildschirm „Importing..." nur wenn es länger als ein Bild dauert), `ui/modules_browser.rs`/`preset_picker.rs` (Lang drücken, dann ziehen). Auf Android fehlt
+ das Ablegen von außen: `HoneydewActivity` hat keinen Drag-Listener; nötig ist `View.setOnDragListener` (ENTERED/LOCATION/DROP, `requestDragAndDropPermissions`, URIs in den
+ App-Speicher kopieren, Position und Pfad per JNI nach Rust, Muster `src/android.rs`). Geht nur, wenn die Quell-App ein Drag anbietet (Samsung „Eigene Dateien" im Mehrfenstermodus,
+ DeX); nicht in der Cloud testbar. Für Mehrfach/Ordner: `ACTION_OPEN_DOCUMENT` mit `EXTRA_ALLOW_MULTIPLE` und `ACTION_OPEN_DOCUMENT_TREE` sind in der Activity für andere Zwecke schon da.
+**2. Automation:** B1 gemeinsame Geometrie; Automation in der Zeitleiste (a anzeigen, b Punkte, c Zeichnen, d Auswahl/Zwischenablage); B3 Automation im Piano Roll; B4 S-Pen; P-Lock-Reste
+ (Locks folgen Kopien/Verschieben/Teilen, Drum-/Step-Editor, Kanalregler); Latch/Touch mit Schalter im Transport.
+**3. Zeitleiste und Oberfläche:** Navigator-Leiste über dem Transport; Track-Köpfe mit Level/Pan als Regler und Tracklevel eingeklappt; D1 Clipfarben; D2 Marker-Spur; D5 Rack-Scrollleiste; D6 Haptik;
+ D7 MIDI-Controller (Rückfrage); F Gestaltung (Header sparen, abgerundete Karten, Theme-Akzente, VOICES/FX neu, Ein-/Zwei-Seiten speichern, auf andere Module übertragen).
+**4. Routing und Instrumente:** C1 Rack-Zweige, C2 Drum-Sends, C3 Arpeggiator-Muster, C4 Slicer-Regler; E2 Sampler-Umbau (mit D3 Browser-Drag, siehe 1).
+**5. Klang:** A1 Warp-Modi, A3 Modulator/MSEG, A4 mehr EG/LFO (inkl. EG/LFO pro Stimme, freie Hz-Rate), Hüllkurven-Punkte ziehen, Oszillator-Klang (messen), Filter „steril", Trance Delay, EQ mehr Bänder (D4),
+ Custom-WAV-FRAME-Wähler (Fallback).
+**6. Später:** E1 DeX/Desktop-Modus; H Sonstiges (Upstream, FL-Kompatibilität, GPL/Branding).
 
 ## 5. Bekannte Einschränkungen
 
