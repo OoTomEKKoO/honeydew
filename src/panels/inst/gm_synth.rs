@@ -178,11 +178,12 @@ pub fn panel() -> Option<Panel> {
                             .draw(wave_b)
                             .margins(0.1, 0.1, 0.1, 0.1),
                     ])
-                    .h(Size::Flex(1.9)),
-                    // Honeydew's own position knobs sit under their oscillator's picture: where its wavetable is read.
+                    .h(Size::Flex(2.0)),
+                    // Honeydew's own position knobs sit centred under their oscillator's picture: where its wavetable is
+                    // read. A touch larger than the knobs below (the noise knob moved to VOICES to give them room).
                     knobs(
                         [knob(27000, "POS A").p(75), knob(28000, "POS B").p(76)],
-                        1.0,
+                        1.45,
                     ),
                     knobs(
                         [
@@ -190,9 +191,8 @@ pub fn panel() -> Option<Panel> {
                             knob(23000, "FINE B").p(12),
                             knob(24000, "PHASE B").p(14),
                             knob(25000, "BALANCE").p(13),
-                            knob(26000, "NOISE").p(20),
                         ],
-                        1.3,
+                        1.2,
                     ),
                 ]),
                 Accent::Osc,
@@ -332,6 +332,8 @@ pub fn panel() -> Option<Panel> {
                             knob(72000, "SLIDE").p(29),
                             knob(73000, "CHOIR DTN").p(44),
                             knob(74000, "CHOIR STR").p(45),
+                            // The noise level sits here, not on OSC: that page's room goes to the wavetable knobs.
+                            knob(26000, "NOISE").p(20),
                         ],
                         1.0,
                     ),
@@ -357,8 +359,10 @@ const DISPLAY_CYCLES: f32 = 1.0;
 const DISPLAY_FILL: f32 = 0.72;
 /// A curve point per device pixel, at most this many.
 const DISPLAY_MAX_POINTS: usize = 900;
-/// The cycles the LFO display shows.
-const LFO_CYCLES: f32 = 2.0;
+/// The cycles the LFO display shows: one, so that its one dot is exactly where the LFO is.
+const LFO_CYCLES: f32 = 1.0;
+/// The steps of the random LFO's picture (S&H): one per cycle, the latest value in the step the LFO is in.
+const LFO_STEPS: usize = 8;
 /// The most cycles of A that A's picture spans, when a slow B modulates it.
 const MAX_A_CYCLES: f64 = 4.0;
 
@@ -635,11 +639,15 @@ fn ridge(
     let frames = table.frames();
     let t = cx.m.t();
     let painter = ui.painter();
-    let (depth_x, depth_y) = (inner.width() * 0.14, inner.height() * 0.40);
+    // The picture is laid out to fit: the lowest point (the front line's trough) and the highest (the back line's crest) are
+    // `pad` inside the well, so the lines never leave it; what the lines' own height does not use is depth (the tilt).
+    let pad = inner.height() * 0.07;
+    let amp0 = inner.height() * 0.17;
+    let depth_x = inner.width() * 0.14;
+    let depth_y = inner.height() - 2.0 * pad - 1.7 * amp0;
     let base_w = inner.width() - depth_x - 2.0 * t;
-    let floor = inner.bottom() - inner.height() * 0.10;
+    let floor = inner.bottom() - pad - amp0;
     // Where depth `z` (0 front, 1 back) puts a point at `u` across the cycle with `v` of the line's height.
-    let amp0 = inner.height() * 0.24;
     let place = |z: f32, u: f32, v: f32| {
         pos2(
             inner.left() + t + depth_x * z + base_w * u * (1.0 - 0.15 * z),
@@ -760,11 +768,29 @@ fn caption(
         })
         .unwrap_or_default();
     let text = cx.theme.colors.text.to_color32();
+    // Small, and cut with an ellipsis where it would run into the chevron: a long file name never leaves the display.
+    let font = m.font_id(FontSize::Pt8);
+    let room = inner.width() - m.t() * 14.0;
+    let full = format!("{osc}  {name}");
+    let fits = |label: &str| {
+        painter
+            .layout_no_wrap(label.to_owned(), font.clone(), text)
+            .size()
+            .x
+            <= room
+    };
+    let chars: Vec<char> = full.chars().collect();
+    let (mut keep, mut label) = (chars.len(), full);
+    while keep > 3 && !fits(&label) {
+        keep -= 1;
+        let head: String = chars[..keep].iter().collect();
+        label = format!("{}…", head.trim_end());
+    }
     painter.text(
         inner.left_top() + vec2(m.t() * 2.0, m.t() * 1.0),
         Align2::LEFT_TOP,
-        format!("{osc}  {name}"),
-        m.font_id(FontSize::Pt10),
+        label,
+        font,
         text.gamma_multiply(0.85),
     );
     let c = pos2(inner.right() - m.t() * 5.0, inner.top() + m.t() * 4.5);
@@ -962,8 +988,21 @@ fn seconds_text(s: f32) -> String {
     }
 }
 
-/// The envelope display of `kind`: the engine's curves stage by stage, each over a fixed share of the width so that a
-/// 2 ms attack and a 20 s decay both read, with a faint line between the stages and each stage's real time at its top.
+/// A round step for a grid over `span` seconds: 1, 2 or 5 times a power of ten, giving about `lines` lines.
+fn grid_step(span: f32, lines: f32) -> f32 {
+    let raw = (span / lines.max(1.0)).max(1e-4);
+    let power = 10.0_f32.powf(raw.log10().floor());
+    [1.0, 2.0, 5.0, 10.0]
+        .into_iter()
+        .map(|m| m * power)
+        .find(|step| *step >= raw)
+        .unwrap_or(10.0 * power)
+}
+
+/// The envelope display of `kind`: the engine's curves stage by stage on a true time axis (a stage of no time is an exactly
+/// vertical edge, the picture ends with the last stage and scales with its window), over a faint grid of round times and
+/// of the level in quarters, with each stage's real time at its top; and a dot per sounding note that runs along the curve
+/// in step with the note's own envelope.
 fn env_display(
     ui: &Ui,
     cx: &UiCtx,
@@ -982,7 +1021,7 @@ fn env_display(
     let (left, right) = (inner.left() + 3.0 * t, inner.right() - 3.0 * t);
     let (top, bottom) = (inner.top() + inner.height() * 0.2, inner.bottom() - 2.0 * t);
     let last = (preview.values.len() - 1) as f32;
-    let points: Vec<Pos2> = preview
+    let mut points: Vec<Pos2> = preview
         .values
         .iter()
         .enumerate()
@@ -993,19 +1032,46 @@ fn env_display(
             )
         })
         .collect();
+    // An attack of no time starts at the top: the edge up from the foot is drawn, so that it reads as vertical.
+    if preview.values.first().is_some_and(|v| *v > 0.01) {
+        points.insert(0, pos2(left, bottom));
+    }
     let painter = ui.painter();
     let text = cx.theme.colors.text.to_color32();
     let x_of = |f: f32| left + (right - left) * f;
+    let y_of = |level: f32| bottom - level * (bottom - top);
+    // The grid: the level in quarters, and a line at each round time (1, 2, 5 …) along the span, the time named at the foot.
+    let faint = Stroke::new(t * 0.5, text.gamma_multiply(0.07));
+    for quarter in 0..=4 {
+        let y = y_of(quarter as f32 / 4.0);
+        painter.line_segment([pos2(left, y), pos2(right, y)], faint);
+    }
+    let step = grid_step(preview.span, ((right - left) / (46.0 * t)).clamp(2.0, 8.0));
+    let mut n = 1;
+    while (n as f32) * step < preview.span * 0.999 {
+        let x = x_of(n as f32 * step / preview.span);
+        painter.line_segment([pos2(x, top), pos2(x, bottom)], faint);
+        painter.text(
+            pos2(x + t, bottom - t * 0.5),
+            Align2::LEFT_BOTTOM,
+            seconds_text(n as f32 * step),
+            cx.m.font_id(FontSize::Pt8),
+            text.gamma_multiply(0.22),
+        );
+        n += 1;
+    }
     // The line between stages, at the start of each stage after the first (and of the hold).
     let mut bounds = vec![preview.ends[0]];
     if preview.releases {
         bounds.extend([preview.ends[1], preview.ends[2]]);
     }
     for f in bounds {
-        painter.line_segment(
-            [pos2(x_of(f), inner.top()), pos2(x_of(f), inner.bottom())],
-            Stroke::new(t * 0.5, text.gamma_multiply(0.12)),
-        );
+        if f > 0.0 && f < 1.0 {
+            painter.line_segment(
+                [pos2(x_of(f), inner.top()), pos2(x_of(f), inner.bottom())],
+                Stroke::new(t * 0.5, text.gamma_multiply(0.12)),
+            );
+        }
     }
     // The times in one line at the top left, so that short stages, which sit close together, never write over each other.
     let label = if preview.releases {
@@ -1031,6 +1097,41 @@ fn env_display(
         text.gamma_multiply(0.6),
     );
     fill_curve(ui, points, bottom, ink, t * 1.25);
+    // A dot for each sounding note, where its envelope is now, on the curve above.
+    if let Some(slab) = crate::panels::live_analysis_fast(ui, module.instance_id) {
+        for (stage, e) in honeydew_audio::gmsynth::live_envelopes(&slab, kind) {
+            if let Some((x, y)) = honeydew_audio::gmsynth::envelope_dot(&preview, stage, e) {
+                let at = pos2(x_of(x), y_of(y));
+                painter.circle_filled(at, t * 2.0, ink);
+                painter.circle_stroke(at, t * 2.0, Stroke::new(t * 0.75, text));
+            }
+        }
+    }
+}
+
+/// What the random LFO's picture keeps of the values it has taken (S&H): a value per step, the step the LFO is in, and the
+/// phase it last had, to see the phase wrap that starts the next step.
+#[derive(Clone, Copy, Default)]
+struct LfoTrace {
+    values: [f32; LFO_STEPS],
+    seen: [bool; LFO_STEPS],
+    step: usize,
+    last_phase: f32,
+}
+
+impl LfoTrace {
+    /// Takes the LFO's `value` and `phase` of this frame in a picture of `steps` steps: the phase wrapping moves on to the
+    /// next step, and the step the LFO is in always holds its latest value.
+    fn update(&mut self, steps: usize, value: f32, phase: f32) {
+        let steps = steps.clamp(1, LFO_STEPS);
+        if phase + 0.5 < self.last_phase {
+            self.step += 1;
+        }
+        self.step %= steps;
+        self.last_phase = phase;
+        self.values[self.step] = value;
+        self.seen[self.step] = true;
+    }
 }
 
 /// The LFO display. In the original mode: [`LFO_CYCLES`] cycles of its shape, as tall as its AMOUNT (below the middle line
@@ -1082,57 +1183,70 @@ fn lfo_display(
                 .map(|(i, v)| pos2(x_at(i as f32 / last), mid - v * amp))
                 .collect()
         }
-        _ => {
-            // The range the random values lie in, as a band; and what a run of them could look like in it.
-            let (top, bottom) = (
-                mid - (-1.0 + 2.0 * high) * amp,
-                mid - (-1.0 + 2.0 * low) * amp,
-            );
-            let band = Rect::from_x_y_ranges(inner.x_range(), top.min(bottom)..=top.max(bottom));
-            painter.rect_filled(band, 0.0, ink.gamma_multiply(0.12));
-            let steps = if mode == 1 { 8 } else { 1 };
-            // A fixed pseudo-random run (a golden-ratio sequence), the same every time the picture is drawn.
-            let value_at = |k: usize| {
-                let u = (0.37 + k as f32 * 0.618_034).fract();
-                -1.0 + 2.0 * (low + (high - low) * u)
-            };
-            let mut points = Vec::new();
-            for k in 0..steps {
-                let y = mid - value_at(k + 1) * amp;
-                points.push(pos2(x_at(k as f32 / steps as f32), y));
-                points.push(pos2(x_at((k + 1) as f32 / steps as f32), y));
-            }
-            points
-        }
+        _ => Vec::new(),
     };
+    let live = crate::panels::live_analysis_fast(ui, module.instance_id)
+        .filter(|slab| slab.len() >= honeydew_audio::gmsynth::LIVE_LEN);
     let base = if mode == 0 { mid } else { inner.bottom() };
-    fill_curve(ui, points, base, ink, t * 1.25);
-    // The running dot, at the value the LFO has now. In the original mode on its curve, in each cycle shown; in the
-    // random modes on a line across the picture at the held value, moving with the phase.
-    if let Some(slab) = crate::panels::live_analysis_fast(ui, module.instance_id)
-        && slab.len() >= honeydew_audio::gmsynth::LIVE_LEN
-    {
+    if mode == 0 {
+        fill_curve(ui, points, base, ink, t * 1.25);
+    } else {
+        // The range the random values lie in, as a band.
+        let (band_top, band_bottom) = (
+            mid - (-1.0 + 2.0 * high) * amp,
+            mid - (-1.0 + 2.0 * low) * amp,
+        );
+        let band = Rect::from_x_y_ranges(
+            inner.x_range(),
+            band_top.min(band_bottom)..=band_top.max(band_bottom),
+        );
+        ui.painter()
+            .rect_filled(band, 0.0, ink.gamma_multiply(0.12));
+    }
+    // The running dot, at the value the LFO has now. In the original mode on its curve; in the random modes on the steps
+    // the LFO has really taken, each cycle's value in its own step (a trace kept while the picture is shown), the dot
+    // moving along the step it is in with the phase.
+    if let Some(slab) = live {
         let (value, phase) = (
             slab[honeydew_audio::gmsynth::LIVE_LFO],
-            slab[honeydew_audio::gmsynth::LIVE_PHASE],
+            slab[honeydew_audio::gmsynth::LIVE_PHASE].clamp(0.0, 1.0),
         );
-        let painter = ui.painter();
+        let ring = Stroke::new(t * 0.75, cx.theme.colors.text.to_color32());
         let y = mid - value * amp;
-        let ring = Stroke::new(t, cx.theme.colors.text.to_color32());
+        let painter = ui.painter().clone();
+        let dot = |at: Pos2| {
+            painter.circle_filled(at, t * 1.8, ink);
+            painter.circle_stroke(at, t * 1.8, ring);
+        };
         if mode == 0 {
-            for cycle in 0..LFO_CYCLES as usize {
-                let at = pos2(x_at((cycle as f32 + phase) / LFO_CYCLES), y);
-                painter.circle_filled(at, t * 3.0, ink);
-                painter.circle_stroke(at, t * 3.0, ring);
-            }
+            dot(pos2(x_at(phase / LFO_CYCLES), y));
         } else {
-            painter.line_segment(
-                [pos2(inner.left(), y), pos2(inner.right(), y)],
-                Stroke::new(t * 0.75, ink.gamma_multiply(0.6)),
+            let steps = if mode == 1 { LFO_STEPS } else { 1 };
+            let id = Id::new(("gm_lfo_trace", module.instance_id));
+            let mut trace: LfoTrace = ui.data_mut(|d| d.get_temp(id)).unwrap_or_default();
+            trace.update(steps, value, phase);
+            ui.data_mut(|d| d.insert_temp(id, trace));
+            for k in (0..steps).filter(|k| trace.seen[*k]) {
+                let y = mid - trace.values[k] * amp;
+                let (x0, x1) = (
+                    x_at(k as f32 / steps as f32),
+                    x_at((k + 1) as f32 / steps as f32),
+                );
+                fill_curve(ui, vec![pos2(x0, y), pos2(x1, y)], base, ink, t * 1.25);
+            }
+            dot(pos2(x_at((trace.step as f32 + phase) / steps as f32), y));
+        }
+    } else if mode != 0 {
+        // Nothing is running: a stand-in run of steps in the range (a golden-ratio sequence, the same every time).
+        let steps = if mode == 1 { LFO_STEPS } else { 1 };
+        for k in 0..steps {
+            let u = (0.37 + (k + 1) as f32 * 0.618_034).fract();
+            let y = mid - (-1.0 + 2.0 * (low + (high - low) * u)) * amp;
+            let (x0, x1) = (
+                x_at(k as f32 / steps as f32),
+                x_at((k + 1) as f32 / steps as f32),
             );
-            let at = pos2(x_at(if mode == 1 { phase } else { 0.5 }), y);
-            painter.circle_filled(at, t * 3.0, ink);
-            painter.circle_stroke(at, t * 3.0, ring);
+            fill_curve(ui, vec![pos2(x0, y), pos2(x1, y)], base, ink, t * 1.25);
         }
     }
     Vec::new()
@@ -1275,15 +1389,14 @@ pub const REFERENCE: Reference = Reference {
                 row(16200, Widget::Spinner, "KIND", [13.27, 3.56, 3.69, 2.13]).p(23).ink(Ink::Accent(Accent::Filter)).margins(0.06, 0.0, 0.06, 0.0),
                 row(16300, Widget::Spinner, "EXTRA", [13.27, 5.81, 3.69, 2.13]).items("Off · BP · Notch · Comb").ink(Ink::Accent(Accent::Filter)).margins(0.06, 0.0, 0.06, 0.0),
                 row(1, Widget::Tabs, "LEVEL · OSC · MOD · FILTER · EG · LFO · MATRIX · VOICES · FX", [0.00, 8.00, 16.96, 1.25]).h(Size::U(1.25)),
-                row(21100, Widget::Spinner, "A", [0.10, 9.35, 8.28, 2.85]).items(SHAPES).items_per_column(10).margins(0.1, 0.1, 0.1, 0.1).ink(Ink::Accent(Accent::Osc)),
-                row(21200, Widget::Spinner, "B", [8.58, 9.35, 8.28, 2.85]).items(SHAPES).items_per_column(10).margins(0.1, 0.1, 0.1, 0.1).ink(Ink::Accent(Accent::Osc)),
-                row(27000, Widget::Knob, "POS A", [0.00, 12.30, 8.48, 1.61]).p(75).ink(Ink::Accent(Accent::Osc)),
-                row(28000, Widget::Knob, "POS B", [8.48, 12.30, 8.48, 1.61]).p(76).ink(Ink::Accent(Accent::Osc)),
-                row(22000, Widget::Knob, "PITCH B", [0.00, 13.91, 3.39, 2.09]).p(11).ink(Ink::Accent(Accent::Osc)),
-                row(23000, Widget::Knob, "FINE B", [3.39, 13.91, 3.39, 2.09]).p(12).ink(Ink::Accent(Accent::Osc)),
-                row(24000, Widget::Knob, "PHASE B", [6.78, 13.91, 3.39, 2.09]).p(14).ink(Ink::Accent(Accent::Osc)),
-                row(25000, Widget::Knob, "BALANCE", [10.17, 13.91, 3.39, 2.09]).p(13).ink(Ink::Accent(Accent::Osc)),
-                row(26000, Widget::Knob, "NOISE", [13.56, 13.91, 3.40, 2.09]).p(20).ink(Ink::Accent(Accent::Osc)),
+                row(21100, Widget::Spinner, "A", [0.10, 9.35, 8.28, 2.70]).items(SHAPES).items_per_column(10).margins(0.1, 0.1, 0.1, 0.1).ink(Ink::Accent(Accent::Osc)),
+                row(21200, Widget::Spinner, "B", [8.58, 9.35, 8.28, 2.70]).items(SHAPES).items_per_column(10).margins(0.1, 0.1, 0.1, 0.1).ink(Ink::Accent(Accent::Osc)),
+                row(27000, Widget::Knob, "POS A", [0.00, 12.15, 8.48, 2.10]).p(75).ink(Ink::Accent(Accent::Osc)),
+                row(28000, Widget::Knob, "POS B", [8.48, 12.15, 8.48, 2.10]).p(76).ink(Ink::Accent(Accent::Osc)),
+                row(22000, Widget::Knob, "PITCH B", [0.00, 14.25, 4.24, 1.75]).p(11).ink(Ink::Accent(Accent::Osc)),
+                row(23000, Widget::Knob, "FINE B", [4.24, 14.25, 4.24, 1.75]).p(12).ink(Ink::Accent(Accent::Osc)),
+                row(24000, Widget::Knob, "PHASE B", [8.48, 14.25, 4.24, 1.75]).p(14).ink(Ink::Accent(Accent::Osc)),
+                row(25000, Widget::Knob, "BALANCE", [12.72, 14.25, 4.24, 1.75]).p(13).ink(Ink::Accent(Accent::Osc)),
             ],
             ..Case::DEFAULT
         },
@@ -1292,15 +1405,14 @@ pub const REFERENCE: Reference = Reference {
             tab: 1,
             rows: &[
                 STRIP,
-                row(21100, Widget::Spinner, "A", [0.10, 1.35, 8.28, 2.62]).items(SHAPES).items_per_column(10).margins(0.1, 0.1, 0.1, 0.1).ink(Ink::Accent(Accent::Osc)),
-                row(21200, Widget::Spinner, "B", [8.58, 1.35, 8.28, 2.62]).items(SHAPES).items_per_column(10).margins(0.1, 0.1, 0.1, 0.1).ink(Ink::Accent(Accent::Osc)),
-                row(27000, Widget::Knob, "POS A", [0.00, 4.07, 8.48, 1.48]).p(75).ink(Ink::Accent(Accent::Osc)),
-                row(28000, Widget::Knob, "POS B", [8.48, 4.07, 8.48, 1.48]).p(76).ink(Ink::Accent(Accent::Osc)),
-                row(22000, Widget::Knob, "PITCH B", [0.00, 5.55, 3.39, 1.94]).p(11).ink(Ink::Accent(Accent::Osc)),
-                row(23000, Widget::Knob, "FINE B", [3.39, 5.55, 3.39, 1.94]).p(12).ink(Ink::Accent(Accent::Osc)),
-                row(24000, Widget::Knob, "PHASE B", [6.78, 5.55, 3.39, 1.94]).p(14).ink(Ink::Accent(Accent::Osc)),
-                row(25000, Widget::Knob, "BALANCE", [10.17, 5.55, 3.39, 1.94]).p(13).ink(Ink::Accent(Accent::Osc)),
-                row(26000, Widget::Knob, "NOISE", [13.56, 5.55, 3.40, 1.94]).p(20).ink(Ink::Accent(Accent::Osc)),
+                row(21100, Widget::Spinner, "A", [0.10, 1.35, 8.28, 2.48]).items(SHAPES).items_per_column(10).margins(0.1, 0.1, 0.1, 0.1).ink(Ink::Accent(Accent::Osc)),
+                row(21200, Widget::Spinner, "B", [8.58, 1.35, 8.28, 2.48]).items(SHAPES).items_per_column(10).margins(0.1, 0.1, 0.1, 0.1).ink(Ink::Accent(Accent::Osc)),
+                row(27000, Widget::Knob, "POS A", [0.00, 3.93, 8.48, 1.94]).p(75).ink(Ink::Accent(Accent::Osc)),
+                row(28000, Widget::Knob, "POS B", [8.48, 3.93, 8.48, 1.94]).p(76).ink(Ink::Accent(Accent::Osc)),
+                row(22000, Widget::Knob, "PITCH B", [0.00, 5.87, 4.24, 1.62]).p(11).ink(Ink::Accent(Accent::Osc)),
+                row(23000, Widget::Knob, "FINE B", [4.24, 5.87, 4.24, 1.62]).p(12).ink(Ink::Accent(Accent::Osc)),
+                row(24000, Widget::Knob, "PHASE B", [8.48, 5.87, 4.24, 1.62]).p(14).ink(Ink::Accent(Accent::Osc)),
+                row(25000, Widget::Knob, "BALANCE", [12.72, 5.87, 4.24, 1.62]).p(13).ink(Ink::Accent(Accent::Osc)),
             ],
             ..Case::DEFAULT
         },
@@ -1414,10 +1526,11 @@ pub const REFERENCE: Reference = Reference {
             tab: 7,
             rows: &[
                 STRIP,
-                row(71000, Widget::Knob, "TRNSP", [0.00, 1.25, 3.31, 6.24]).p(28).ink(Ink::Accent(Accent::Level)),
-                row(72000, Widget::Knob, "SLIDE", [3.31, 1.25, 3.32, 6.24]).p(29).ink(Ink::Accent(Accent::Level)),
-                row(73000, Widget::Knob, "CHOIR DTN", [6.63, 1.25, 3.32, 6.24]).p(44).ink(Ink::Accent(Accent::Level)),
-                row(74000, Widget::Knob, "CHOIR STR", [9.95, 1.25, 3.32, 6.24]).p(45).ink(Ink::Accent(Accent::Level)),
+                row(71000, Widget::Knob, "TRNSP", [0.00, 1.25, 2.65, 6.24]).p(28).ink(Ink::Accent(Accent::Level)),
+                row(72000, Widget::Knob, "SLIDE", [2.65, 1.25, 2.65, 6.24]).p(29).ink(Ink::Accent(Accent::Level)),
+                row(73000, Widget::Knob, "CHOIR DTN", [5.30, 1.25, 2.66, 6.24]).p(44).ink(Ink::Accent(Accent::Level)),
+                row(74000, Widget::Knob, "CHOIR STR", [7.96, 1.25, 2.65, 6.24]).p(45).ink(Ink::Accent(Accent::Level)),
+                row(26000, Widget::Knob, "NOISE", [10.61, 1.25, 2.66, 6.24]).p(20).ink(Ink::Accent(Accent::Level)),
                 row(75100, Widget::TextToggle, "MONO", [13.27, 1.31, 3.69, 1.44]).p(30).margins(0.06, 0.0, 0.06, 0.0).ink(Ink::Accent(Accent::Level)),
                 row(75200, Widget::TextToggle, "AUTO", [13.27, 2.87, 3.69, 1.44]).p(31).margins(0.06, 0.0, 0.06, 0.0).ink(Ink::Accent(Accent::Level)),
                 row(76100, Widget::Spinner, "VOICES", [13.27, 4.43, 3.69, 1.44]).p(42).margins(0.06, 0.0, 0.06, 0.0).ink(Ink::Accent(Accent::Level)),
@@ -1575,6 +1688,44 @@ mod curve_tests {
             (first - second).abs() < 0.05,
             "A starts over at B's wrap: {first} {second}"
         );
+    }
+
+    #[test]
+    fn the_random_lfos_trace_keeps_each_cycles_value_in_its_own_step() {
+        let mut trace = LfoTrace::default();
+        // Three cycles of eight steps, the phase running up and wrapping: each wrap moves on one step.
+        for (value, phases) in [(0.2, [0.1, 0.9]), (-0.5, [0.1, 0.9]), (0.9, [0.1, 0.9])] {
+            for phase in phases {
+                trace.update(LFO_STEPS, value, phase);
+            }
+        }
+        assert_eq!(trace.step, 2);
+        assert_eq!(&trace.values[..3], &[0.2, -0.5, 0.9]);
+        assert!(trace.seen[..3].iter().all(|s| *s) && !trace.seen[3]);
+        // The steps wrap round, and a single-step picture (a note's one value) stays in step 0.
+        for _ in 0..LFO_STEPS {
+            trace.update(LFO_STEPS, 0.0, 0.9);
+            trace.update(LFO_STEPS, 0.0, 0.1);
+        }
+        assert!(trace.step < LFO_STEPS);
+        let mut single = LfoTrace::default();
+        for phase in [0.2, 0.9, 0.1, 0.5] {
+            single.update(1, 0.3, phase);
+        }
+        assert_eq!(single.step, 0);
+    }
+
+    #[test]
+    fn the_envelope_grid_uses_round_times() {
+        for (span, lines, want) in [
+            (1.0, 4.0, 0.5),
+            (0.35, 5.0, 0.1),
+            (12.0, 6.0, 2.0),
+            (0.02, 4.0, 0.005),
+        ] {
+            let step = grid_step(span, lines);
+            assert!((step - want).abs() < want * 1e-3, "{span}: {step} {want}");
+        }
     }
 
     #[test]

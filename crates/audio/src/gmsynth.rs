@@ -41,8 +41,31 @@ pub const LIVE_BANDS: usize = 3;
 /// Then, for each of [`MOD_TARGETS`], that knob's value now (0…1) with every route that drives it applied: the MATRIX routes
 /// and the LFO and EG pages' own (their DEST and AMOUNT), so a ring on the knob can show where the modulation has it.
 pub const LIVE_TARGETS: usize = LIVE_BANDS + crate::spectrum::BANDS;
+/// Then, for each voice and each of its four envelopes (level, filter, osc mod, EG), the envelope's stage now (0 idle,
+/// 1 attack, 2 decay, 3 release) and its value (0…1): `live_envelopes` reads them, so the envelope pictures can run a dot
+/// along their curve in step with each sounding note.
+pub const LIVE_ENVS: usize = LIVE_TARGETS + MOD_TARGETS.len();
 /// The length of the live values.
-pub const LIVE_LEN: usize = LIVE_TARGETS + MOD_TARGETS.len();
+pub const LIVE_LEN: usize = LIVE_ENVS + VOICES * 4 * 2;
+
+/// The `(stage, value)` of every voice's envelope of `kind` in a live `slab`, for each voice that is sounding (its stage is
+/// not 0). Empty for a slab that is too short.
+pub fn live_envelopes(slab: &[f32], kind: EnvelopeKind) -> Vec<(u8, f32)> {
+    if slab.len() < LIVE_LEN {
+        return Vec::new();
+    }
+    let which = match kind {
+        EnvelopeKind::Level => 0,
+        EnvelopeKind::Filter => 1,
+        EnvelopeKind::Mod => 2,
+        EnvelopeKind::Eg => 3,
+    };
+    (0..VOICES)
+        .map(|voice| &slab[LIVE_ENVS + (voice * 4 + which) * 2..][..2])
+        .filter(|pair| pair[0] >= 1.0)
+        .map(|pair| (pair[0] as u8, pair[1]))
+        .collect()
+}
 
 /// The output's band levels (0…1, [`crate::spectrum::BANDS`] of them, 20 Hz to 20 kHz) in a live `slab`: exactly the bands, not
 /// the target values that follow them (a picture that took everything after [`LIVE_BANDS`] drew those as bars in the highs).
@@ -1399,6 +1422,21 @@ impl GmSynth {
         } else {
             self.params[21]
         };
+        // Each voice's envelopes, for the pictures' running dots: stage and value, a voice that is not sounding at 0.
+        for (i, voice) in self.voices.iter().enumerate() {
+            let sounding = voice.sounding();
+            for (k, env) in [&voice.amp, &voice.filter_env, &voice.mod_env, &voice.eg]
+                .into_iter()
+                .enumerate()
+            {
+                let slot = LIVE_ENVS + (i * 4 + k) * 2;
+                (self.live[slot], self.live[slot + 1]) = if sounding {
+                    (env.stage as u8 as f32, env.e)
+                } else {
+                    (0.0, 0.0)
+                };
+            }
+        }
     }
 }
 
@@ -1586,7 +1624,7 @@ pub struct EnvelopePreview {
     /// 0…1, evenly spaced over the display's width.
     pub values: Vec<f32>,
     /// Where the stages end as fractions of the width: attack, decay, sustain hold, release. An envelope that ignores
-    /// note-off (the filter's, the osc mod's) ends at its decay and has no hold or release: its last three are 1.
+    /// note-off (the filter's, the osc mod's) ends at its decay and has no hold or release: its last two equal the decay's.
     pub ends: [f32; 4],
     /// The real time of the attack, of the decay until it has settled, and of the release, in seconds.
     pub seconds: [f32; 3],
@@ -1594,24 +1632,21 @@ pub struct EnvelopePreview {
     pub releases: bool,
     /// The sustain level the decay settles at.
     pub sustain: f32,
+    /// The seconds the whole width stands for (the axis is real time, the sustain hold a stand-in plateau of `hold`).
+    pub span: f32,
+    /// The seconds of the stand-in plateau between decay and release (0 without a release).
+    pub hold: f32,
 }
 
-/// The weight of a stage of no length: a hair of width, so that a stage with no time is a steep, visible line and not a
-/// jump with nothing to see.
-const ENV_MIN_WEIGHT: f32 = 0.04;
-/// The weight of the sustain hold, between decay and release.
-const ENV_HOLD_WEIGHT: f32 = 0.4;
+/// The hold between decay and release is a stand-in (the engine holds as long as the key does): this share of the stages'
+/// own time, at least [`ENV_HOLD_MIN`] seconds, so that it is a visible plateau next to any stage.
+const ENV_HOLD_SHARE: f32 = 0.3;
+/// The shortest plateau drawn between decay and release, in seconds.
+const ENV_HOLD_MIN: f32 = 0.05;
+/// The shortest span the picture shows, in seconds, so that an envelope of almost no time still has a width.
+const ENV_SPAN_MIN: f32 = 0.02;
 /// A decay or release is drawn until it is within 0.5 % of where it goes (ln 200 time constants).
 const ENV_SETTLE: f32 = 5.298_317;
-
-/// A stage's weight for its share of the display, from its time: nothing but a hair ([`ENV_MIN_WEIGHT`]) at no time,
-/// growing with the logarithm of 1 + time/10 ms to a full 1 at 20 s. A stage the engine runs in a millisecond (an
-/// attack or decay at 0 %) is therefore a near-vertical edge, a longer one visibly wider, and the picture moves with
-/// ATTACK, DECAY and RELEASE.
-fn env_weight(seconds: f32) -> f32 {
-    let g = (1.0 + seconds.max(0.0) / 0.01).log10() / (1.0 + 20.0_f32 / 0.01).log10();
-    ENV_MIN_WEIGHT + g.clamp(0.0, 1.0)
-}
 
 /// The envelope `kind` of params `v`: the engine's own one-pole curves (attack aims at 5.0 and ends at 1, decay and
 /// release are exponentials), drawn stage by stage over fixed shares of `points` evenly spaced points, with the real
@@ -1637,29 +1672,28 @@ pub fn envelope_preview(kind: EnvelopeKind, v: &[f32], points: usize) -> Envelop
         ENV_SETTLE * (200.0 * decay.powi(7) + 0.001) / RATE_SCALE,
         release.map_or(0.0, |t| ENV_SETTLE * t / RATE_SCALE),
     ];
-    // The width of each stage follows its time, loosely ([`env_weight`]).
-    let weights = if release.is_some() {
-        [
-            env_weight(seconds[0]),
-            env_weight(seconds[1]),
-            ENV_HOLD_WEIGHT,
-            env_weight(seconds[2]),
-        ]
+    // The axis is real time: each stage is as wide as it lasts (a stage of no time is an exactly vertical edge), the hold
+    // between decay and release a stand-in plateau, and the picture ends where the last stage does, so it always fills
+    // its width and a time grid over it ([`EnvelopePreview::span`]) is true.
+    let hold = if release.is_some() {
+        (ENV_HOLD_SHARE * (seconds[0] + seconds[1] + seconds[2])).max(ENV_HOLD_MIN)
     } else {
-        [env_weight(seconds[0]), env_weight(seconds[1]), 0.0, 0.0]
+        0.0
     };
-    // Shares of a fixed whole, the width the longest stages would need: a stage of no time keeps almost none of it (a
-    // vertical edge) and the picture ends early, with a flat line after it, when every stage is short.
-    let full = if release.is_some() {
-        3.0 * (1.0 + ENV_MIN_WEIGHT) + ENV_HOLD_WEIGHT
-    } else {
-        2.0 * (1.0 + ENV_MIN_WEIGHT)
-    };
+    let span = (seconds[0] + seconds[1] + hold + seconds[2]).max(ENV_SPAN_MIN);
     let mut ends = [0.0; 4];
     let mut total = 0.0;
-    for (end, weight) in ends.iter_mut().zip(weights) {
-        total += weight / full;
+    for (end, stage) in ends
+        .iter_mut()
+        .zip([seconds[0], seconds[1], hold, seconds[2]])
+    {
+        total += stage / span;
         *end = total;
+    }
+    if release.is_none() {
+        // No hold and no release: the decay is the last stage (the picture may end after it, at 0).
+        ends[2] = ends[1];
+        ends[3] = ends[1];
     }
     // The attack runs 0 → 1 as 5·(1 − 0.8^u) over u in 0…1 (0.8 = 1 − 1/5: the level at which it ends).
     let n = points.max(2);
@@ -1670,12 +1704,12 @@ pub fn envelope_preview(kind: EnvelopeKind, v: &[f32], points: usize) -> Envelop
                 let u = if ends[0] > 0.0 { f / ends[0] } else { 1.0 };
                 (ATTACK_TARGET * (1.0 - (1.0 - 1.0 / ATTACK_TARGET).powf(u))).min(1.0)
             } else if f <= ends[1] {
-                let u = (f - ends[0]) / (ends[1] - ends[0]);
+                let u = (f - ends[0]) / (ends[1] - ends[0]).max(1e-9);
                 sustain + (1.0 - sustain) * (-ENV_SETTLE * u).exp()
             } else if release.is_none() || f <= ends[2] {
                 sustain
             } else if f <= ends[3] {
-                let u = (f - ends[2]) / (ends[3] - ends[2]);
+                let u = (f - ends[2]) / (ends[3] - ends[2]).max(1e-9);
                 (sustain * (-ENV_SETTLE * u).exp() * (1.0 - u)).max(0.0)
             } else {
                 0.0
@@ -1688,6 +1722,59 @@ pub fn envelope_preview(kind: EnvelopeKind, v: &[f32], points: usize) -> Envelop
         seconds,
         releases: release.is_some(),
         sustain,
+        span,
+        hold,
+    }
+}
+
+/// Where a voice's envelope is on `preview`'s picture: `(x, y)` as fractions of its width and height (y 0…1 up), from the
+/// envelope's `stage` (1 attack, 2 decay, 3 release, as [`live_envelopes`] has it) and its value `e`. The dot sits on the
+/// drawn curve and moves along it as the note does: the attack and decay are inverted from their one-pole curves, a settled
+/// decay of a held note rests in the middle of the plateau, a release runs from where the note was let go.
+pub fn envelope_dot(preview: &EnvelopePreview, stage: u8, e: f32) -> Option<(f32, f32)> {
+    let e = e.clamp(0.0, 1.0);
+    let ends = preview.ends;
+    let sustain = preview.sustain;
+    let lerp = |a: f32, b: f32, u: f32| a + (b - a) * u.clamp(0.0, 1.0);
+    match stage {
+        1 => {
+            // e = 5·(1 − 0.8^u) → u = ln(1 − e/5) / ln 0.8.
+            let k = 1.0 - 1.0 / ATTACK_TARGET;
+            let u = (1.0 - e / ATTACK_TARGET).max(1e-6).ln() / k.ln();
+            Some((lerp(0.0, ends[0], u), e))
+        }
+        2 => {
+            // e = s + (1 − s)·exp(−settle·u): the share of the decay that is done.
+            let span = (1.0 - sustain).max(1e-6);
+            let left = ((e - sustain) / span).clamp(1e-6, 1.0);
+            let u = -left.ln() / ENV_SETTLE;
+            if u >= 1.0 && preview.releases {
+                // Settled, the key still held: the plateau stands for the hold.
+                Some((0.5 * (ends[1] + ends[2]), sustain))
+            } else {
+                Some((lerp(ends[0], ends[1], u), e.max(sustain)))
+            }
+        }
+        3 if preview.releases => {
+            // The release curve s·exp(−settle·u)·(1 − u) falls from s; let go above s (during the attack) it starts at 0.
+            let value = |u: f32| sustain * (-ENV_SETTLE * u).exp() * (1.0 - u);
+            let u = if e >= sustain || sustain <= 0.0 {
+                0.0
+            } else {
+                let (mut lo, mut hi) = (0.0_f32, 1.0_f32);
+                for _ in 0..24 {
+                    let mid = 0.5 * (lo + hi);
+                    if value(mid) > e {
+                        lo = mid;
+                    } else {
+                        hi = mid;
+                    }
+                }
+                0.5 * (lo + hi)
+            };
+            Some((lerp(ends[2], ends[3], u), e))
+        }
+        _ => None,
     }
 }
 
@@ -1862,6 +1949,7 @@ impl Instrument for GmSynth {
         self.probe.reset(&mut self.live[LIVE_BANDS..]);
         self.live[LIVE_LFO] = 0.0;
         self.live[LIVE_PHASE] = 0.0;
+        self.live[LIVE_ENVS..].fill(0.0);
         self.snap = true;
         self.rng = SEED;
         for bank in &mut self.fx {
@@ -2294,43 +2382,92 @@ mod tests {
         let filter = envelope_preview(EnvelopeKind::Filter, &v, 400);
         assert!(!filter.releases);
         assert!(filter.ends[1] <= 1.0 && filter.ends[1] == filter.ends[3]);
-        // An attack of 0 takes almost no width: the edge is (nearly) vertical, from 0 to 1 within a few percent.
+        // The picture ends where the decay does: it fills the width.
+        assert!((filter.ends[1] - 1.0).abs() < 1e-4, "{:?}", filter.ends);
+        // An attack of 0 is exactly vertical: no width at all, the value is at 1 from the first point on.
         v[25] = 0.0;
         let zero = envelope_preview(EnvelopeKind::Filter, &v, 400);
-        assert!(zero.ends[0] < 0.05, "{}", zero.ends[0]);
-        let at = (zero.ends[0] * 399.0).ceil() as usize;
-        assert!(zero.values[at] > 0.95 && zero.values[0] == 0.0);
-        // A longer attack takes more width, a shorter one less: the picture moves with the knob.
-        let mut share = |attack: f32| {
+        assert_eq!(zero.ends[0], 0.0);
+        assert!(zero.values[0] > 0.99);
+        // The axis is real time: a longer attack takes proportionally more of the width.
+        let share = |attack: f32, v: &mut [f32; PARAMS]| {
             v[25] = attack;
-            envelope_preview(EnvelopeKind::Filter, &v, 100).ends[0]
+            envelope_preview(EnvelopeKind::Filter, &v[..], 100).ends[0]
         };
-        let (low, mid, high) = (share(0.2), share(0.5), share(0.9));
-        assert!(mid > low + 0.03, "{mid} {low}");
-        assert!(high > mid + 0.05, "{high} {mid}");
-        // The same for the decay and, with a release, for the release: no time, no width.
-        v[26] = 0.0;
-        v[25] = 0.5;
-        let no_decay = envelope_preview(EnvelopeKind::Filter, &v, 100);
-        assert!(no_decay.ends[1] - no_decay.ends[0] < 0.1);
+        let (low, mid, high) = (share(0.5, &mut v), share(0.7, &mut v), share(0.9, &mut v));
+        assert!(low < mid && mid < high, "{low} {mid} {high}");
+        // With no release time the release is a vertical edge too (no width beyond the engine's 1 ms).
         let mut level = DEFAULTS;
+        level[3] = 0.0;
+        level[4] = 0.0;
         level[6] = 0.0;
         let released = envelope_preview(EnvelopeKind::Level, &level, 100);
         assert!(
-            released.ends[3] - released.ends[2] < 0.08,
+            released.ends[3] - released.ends[2] < 0.05,
             "{:?}",
             released.ends
         );
-        // A longer decay is a longer time, on a wider share.
+        // Time along the axis is true: ends are the stages' seconds over the span.
+        let level = envelope_preview(EnvelopeKind::Level, &DEFAULTS, 100);
+        let attack = level.seconds[0] / level.span;
+        assert!((level.ends[0] - attack).abs() < 1e-5);
+        assert!((level.ends[3] - 1.0).abs() < 1e-4);
+        // A longer decay is a longer time.
         v[26] = 0.3;
         let short = envelope_preview(EnvelopeKind::Filter, &v, 100);
         v[26] = 0.8;
         let long = envelope_preview(EnvelopeKind::Filter, &v, 100);
         assert!(long.seconds[1] > short.seconds[1]);
-        assert!(
-            long.ends[1] - long.ends[0] > short.ends[1] - short.ends[0] - 1e-6
-                || long.ends[0] < short.ends[0]
+    }
+
+    #[test]
+    fn a_voices_envelope_dot_sits_on_the_drawn_curve() {
+        let mut v = DEFAULTS;
+        v[3] = 0.5;
+        v[4] = 0.4;
+        v[5] = 0.5;
+        v[6] = 0.3;
+        let p = envelope_preview(EnvelopeKind::Level, &v, 1000);
+        let value_at = |x: f32| p.values[(x * 999.0).round() as usize];
+        // On the attack, the decay and the release, the dot's height is the curve's at its x.
+        for (stage, e) in [(1, 0.4), (2, 0.6), (3, 0.1), (2, 0.9)] {
+            let (x, y) = envelope_dot(&p, stage, e).unwrap();
+            assert!((0.0..=1.0).contains(&x), "{x}");
+            assert!(
+                (value_at(x) - y).abs() < 0.03,
+                "stage {stage}: {y} vs {}",
+                value_at(x)
+            );
+        }
+        // A settled decay of a held note rests mid-plateau; the dot's x follows the stages in order.
+        let rest = envelope_dot(&p, 2, p.sustain).unwrap();
+        assert!(rest.0 > p.ends[1] && rest.0 < p.ends[2]);
+        let (a, d, r) = (
+            envelope_dot(&p, 1, 0.5).unwrap().0,
+            envelope_dot(&p, 2, 0.5).unwrap().0,
+            envelope_dot(&p, 3, 0.1).unwrap().0,
         );
+        assert!(a < d && d < rest.0 && rest.0 < r);
+        assert!(envelope_dot(&p, 0, 0.5).is_none());
+        // An envelope with no release has no release dot.
+        let f = envelope_preview(EnvelopeKind::Filter, &v, 100);
+        assert!(envelope_dot(&f, 3, 0.1).is_none());
+    }
+
+    #[test]
+    fn sounding_voices_report_their_envelopes_in_the_live_values() {
+        let mut synth = GmSynth::new(RATE);
+        let slab = synth.analysis().to_vec();
+        assert!(live_envelopes(&slab, EnvelopeKind::Level).is_empty());
+        assert!(live_envelopes(&slab[..10], EnvelopeKind::Level).is_empty());
+        synth.note_on(60, 1.0, 0.5);
+        let (mut l, mut r) = (vec![0.0; 512], vec![0.0; 512]);
+        synth.process(&mut l, &mut r, STOPPED);
+        let live = synth.analysis().to_vec();
+        let level = live_envelopes(&live, EnvelopeKind::Level);
+        assert_eq!(level.len(), 1, "one note, one dot");
+        assert!(level[0].0 >= 1 && level[0].1 > 0.0);
+        assert_eq!(live_envelopes(&live, EnvelopeKind::Eg).len(), 1);
     }
 
     #[test]
@@ -2353,7 +2490,7 @@ mod tests {
             synth.process(&mut left, &mut right, STOPPED);
         }
         assert_eq!(synth.analysis().len(), LIVE_LEN);
-        synth.analysis()[LIVE_BANDS..].to_vec()
+        live_bands(synth.analysis()).unwrap().to_vec()
     }
 
     #[test]

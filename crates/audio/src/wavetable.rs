@@ -153,24 +153,47 @@ pub const FRAME_LENGTHS: [usize; 4] = [2048, 1024, 512, 256];
 /// The longest file read as one single cycle when its length fits no frame length.
 const SINGLE_CYCLE_MAX: usize = 4096;
 
+/// The share of a file a frame length may leave over (the rest is dropped) and still count as the file's frame length.
+const AUTO_REST_MAX: f64 = 0.03;
+
+/// The frame length a file of `len` points is cut by: the longest of [`FRAME_LENGTHS`] that divides it (Serum and Vital
+/// tables are 2048 a frame); else the longest that makes at least two frames and leaves at most [`AUTO_REST_MAX`] of the
+/// file over (an export with a few points of padding or a recording that does not end on a frame); else a short file
+/// (at most [`SINGLE_CYCLE_MAX`] points) is one single cycle; else the length that leaves the least over, the longer on a tie.
+fn auto_frame_len(len: usize) -> usize {
+    let usable = |n: usize| len >= n;
+    if let Some(n) = FRAME_LENGTHS
+        .into_iter()
+        .find(|&n| usable(n) && len.is_multiple_of(n))
+    {
+        return n;
+    }
+    let rest = |n: usize| (len % n) as f64 / len as f64;
+    if let Some(n) = FRAME_LENGTHS
+        .into_iter()
+        .find(|&n| len >= 2 * n && rest(n) <= AUTO_REST_MAX)
+    {
+        return n;
+    }
+    if len <= SINGLE_CYCLE_MAX {
+        return len;
+    }
+    FRAME_LENGTHS
+        .into_iter()
+        .filter(|&n| usable(n))
+        .min_by(|&a, &b| rest(a).total_cmp(&rest(b)))
+        .unwrap_or(FRAME_LEN)
+}
+
 /// The cycles of a wavetable file's `samples` (a mono mix), as frames of `frame_len` points, or of the length the file's
-/// size suggests (`None`: the longest of [`FRAME_LENGTHS`] that divides it, as Serum and Vital tables are 2048 a frame;
-/// a file that fits none and is at most [`SINGLE_CYCLE_MAX`] points long is one single cycle; a longer one is cut into
-/// frames of 2048 and the rest dropped). `None` for a file shorter than two points or with a value that is not a number.
+/// size suggests (`None`: see [`auto_frame_len`]). `None` for a file shorter than two points or with a value that is not a number.
 pub fn cycles_from_samples(samples: &[f32], frame_len: Option<usize>) -> Option<Vec<Vec<f32>>> {
     if samples.len() < 2 || samples.iter().any(|v| !v.is_finite()) {
         return None;
     }
     let len = match frame_len {
         Some(n) => n.clamp(2, samples.len()),
-        None => FRAME_LENGTHS
-            .into_iter()
-            .find(|&n| samples.len() >= n && samples.len().is_multiple_of(n))
-            .unwrap_or(if samples.len() <= SINGLE_CYCLE_MAX {
-                samples.len()
-            } else {
-                FRAME_LEN
-            }),
+        None => auto_frame_len(samples.len()),
     };
     let frames: Vec<Vec<f32>> = samples
         .chunks_exact(len)
@@ -454,8 +477,18 @@ mod tests {
         // A length that fits no frame size is one single cycle when short, and cut into 2048s when long.
         let odd = cycles_from_samples(&wave(1000), None).unwrap();
         assert_eq!((odd.len(), odd[0].len()), (1, 1000));
+        // A long one is cut by the frame length that leaves the least over: 10 000 = 19 × 512 + 272 (2.7 %).
         let long = cycles_from_samples(&wave(10_000), None).unwrap();
-        assert_eq!((long.len(), long[0].len()), (4, 2048));
+        assert_eq!((long.len(), long[0].len()), (19, 512));
+        // A file a few points past whole frames (padding) keeps its frame length: 8 × 2048 + 30.
+        let padded = cycles_from_samples(&wave(8 * 2048 + 30), None).unwrap();
+        assert_eq!((padded.len(), padded[0].len()), (8, 2048));
+        // A long file leaves at most 3 % over by the longest frame length that does: 100 000 = 48 × 2048 + 1696 (1.7 %).
+        let rough = cycles_from_samples(&wave(100_000), None).unwrap();
+        assert_eq!((rough.len(), rough[0].len()), (48, 2048));
+        // One that suits none (5000 = 4 × 1024 + 904, 18 %) leaves the least over: 256 × 19 + 136.
+        let none = cycles_from_samples(&wave(5000), None).unwrap();
+        assert_eq!(none[0].len(), 256);
         // A given size cuts the file by it (the rest dropped), and never past the file.
         assert_eq!(
             cycles_from_samples(&wave(2500), Some(500)).unwrap().len(),
