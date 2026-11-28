@@ -19,6 +19,9 @@ Arbeitsregeln und die Architektur; diese Datei den Stand. Nach jedem Schritt hie
   Bildschirm ein, Breite und Höhe automatisch optimal genutzt, Skalierung und Fokus passend, alles bleibt manuell veränderbar; (2) dann Automation in der
   Zeitleiste (Plan 4f, Stufe a); (3) **später:** Navigator-Leiste über dem Transport (ganzes Projekt winzig, Rechteck = Bildausschnitt, Tippen scrollt);
   (4) **später:** Track-Köpfe ausgeklappt sparsam: Level/Pan als Regler statt Schieber, Tracklevel auch im eingeklappten Zustand einstellbar.
+- **Feedback zum Synth-Paket (Besitzer):** Osc-Seite, Custom-WAV (mehrere Frames), Hüllkurven alles gut. **Fehler LFO:** Die Seiten-Route (LFO-Seite
+  DEST/AMOUNT, Standard „Filter") moduliert den Cutoff, obwohl Matrix und Inspektor „Off" zeigen. **Entscheidung:** Seitenroute nur in der Matrix zeigen
+  (DEST/AMOUNT der LFO- und EG-Seite werden zu normalen Matrix-Routen; Alt-Songs müssen beim Laden gleich klingen). Noch offen: Besitzer sortiert erst den Gesamtplan.
 - **Arbeitsregel neu (Besitzer):** Mehr als eine UI-Änderung pro Testbuild ist erwünscht; Builds bündeln. Rückfragen über das Fragen-Panel mit
   Multiple Choice, letzte Option jeweils zum Selbstschreiben (das Panel bietet „Other" automatisch).
 - Alle Tests, Clippy und fmt waren vor dem Push grün.
