@@ -89,10 +89,10 @@ pub(super) fn modulation_of(
     if let Some(route) = route_on(state, param) {
         return Some(ring(route.amount, route.source));
     }
-    if let Some(amount) = page_range(params, param, 1) {
+    if let Some(amount) = page_range(params, &state.settings, param, 1) {
         return Some(ring(amount, 1));
     }
-    page_range(params, param, 2).map(|amount| ring(amount, 2))
+    page_range(params, &state.settings, param, 2).map(|amount| ring(amount, 2))
 }
 
 /// The engine's value of knob `param` now, from its live values `slab` ([`honeydew_audio::gmsynth::LIVE_TARGETS`]).
@@ -108,7 +108,21 @@ pub(super) fn live_value(slab: Option<&[f32]>, param: usize) -> Option<f32> {
 /// the LFO's DEST item (FLT, MOD, FREQ, LVL, PAN) with its AMOUNT, the EG's DEST (Filter, Osc. Mod., Pitch) with its
 /// AMOUNT, by the laws the engine plays them with (a cube for the filter, a signed square for the mods, dB for the level).
 /// `None` when it does not drive the knob or its AMOUNT is at 0.
-pub(super) fn page_range(params: &[f32], param: usize, source: usize) -> Option<f32> {
+pub(super) fn page_range(
+    params: &[f32],
+    settings: &std::collections::HashMap<u32, f32>,
+    param: usize,
+    source: usize,
+) -> Option<f32> {
+    // DEST OFF of the page (a Honeydew setting): its own route drives nothing.
+    let off = if source == 1 {
+        honeydew_audio::gmsynth::LFO_DEST_OFF
+    } else {
+        honeydew_audio::gmsynth::EG_DEST_OFF
+    };
+    if settings.get(&off).is_some_and(|v| *v >= 0.5) {
+        return None;
+    }
     let get = |p: usize| params.get(p).copied().filter(|v| v.is_finite());
     let (amount, dest) = if source == 1 {
         (get(34)?, get(35)?)
@@ -263,7 +277,7 @@ pub(super) fn inspector(
             );
             // The LFO page's own route is not a MATRIX route and keeps working with every route off: say so.
             for (source, page) in [(1, "LFO"), (2, "EG")] {
-                if let Some(range) = page_range(params, param, source) {
+                if let Some(range) = page_range(params, &state.settings, param, source) {
                     let note = format!(
                         "The {page} page also drives this knob ({:+.0} %): set its AMOUNT to the middle to stop it.",
                         100.0 * range
@@ -402,29 +416,40 @@ mod tests {
         let mut p = vec![0.5; 77];
         // LFO page: AMOUNT +100 % on FLT is the cutoff with a cubed depth of 1; at +50 % it is 1/8 of the travel.
         (p[34], p[35]) = (1.0, 0.0);
-        assert_eq!(page_range(&p, 21, 1), Some(1.0));
+        assert_eq!(page_range(&p, &Default::default(), 21, 1), Some(1.0));
         p[34] = 0.75;
-        assert!((page_range(&p, 21, 1).unwrap() - 0.125).abs() < 1e-6);
+        assert!((page_range(&p, &Default::default(), 21, 1).unwrap() - 0.125).abs() < 1e-6);
         // MOD is a signed square, LVL is twelve dB of the 66 dB level range, PAN a signed square.
         (p[34], p[35]) = (1.0, 0.25);
-        assert_eq!(page_range(&p, 15, 1), Some(1.0));
+        assert_eq!(page_range(&p, &Default::default(), 15, 1), Some(1.0));
         p[35] = 0.75;
-        assert!((page_range(&p, 1, 1).unwrap() - 12.0 / 66.0).abs() < 1e-6);
+        assert!((page_range(&p, &Default::default(), 1, 1).unwrap() - 12.0 / 66.0).abs() < 1e-6);
         p[35] = 1.0;
-        assert_eq!(page_range(&p, 2, 1), Some(1.0));
+        assert_eq!(page_range(&p, &Default::default(), 2, 1), Some(1.0));
         // AMOUNT in the middle is none, and so is FREQ (a pitch).
         p[34] = 0.5;
-        assert_eq!(page_range(&p, 2, 1), None);
+        assert_eq!(page_range(&p, &Default::default(), 2, 1), None);
         (p[34], p[35]) = (1.0, 0.5);
-        assert_eq!(page_range(&p, 21, 1), None);
+        assert_eq!(page_range(&p, &Default::default(), 21, 1), None);
         // The EG page: Filter, Osc. Mod. and Pitch; AMOUNT 40, DEST 41.
         let mut q = vec![0.5; 77];
         (q[40], q[41]) = (1.0, 0.0);
-        assert_eq!(page_range(&q, 21, 2), Some(1.0));
+        assert_eq!(page_range(&q, &Default::default(), 21, 2), Some(1.0));
         q[41] = 0.5;
-        assert_eq!(page_range(&q, 15, 2), Some(1.0));
+        assert_eq!(page_range(&q, &Default::default(), 15, 2), Some(1.0));
         q[41] = 1.0;
-        assert_eq!(page_range(&q, 21, 2), None, "pitch has no knob");
+        assert_eq!(
+            page_range(&q, &Default::default(), 21, 2),
+            None,
+            "pitch has no knob"
+        );
+        // DEST OFF of a page: its own route drives nothing, the other page's is untouched.
+        let off = std::collections::HashMap::from([(honeydew_audio::gmsynth::LFO_DEST_OFF, 1.0)]);
+        (p[34], p[35]) = (1.0, 0.0);
+        assert_eq!(page_range(&p, &Default::default(), 21, 1), Some(1.0));
+        assert_eq!(page_range(&p, &off, 21, 1), None);
+        q[41] = 0.5;
+        assert_eq!(page_range(&q, &off, 15, 2), Some(1.0));
     }
 
     #[test]

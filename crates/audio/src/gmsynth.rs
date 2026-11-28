@@ -113,6 +113,11 @@ pub const FILTER_EXTRA: u32 = 16300;
 /// Honeydew's filter DRIVE (0…1, off at 0): the voice is pushed into the filter's own soft clip ([`CLIP`]) before it, as
 /// Serum's Drive does, for grit and body without a louder output. Kept in the `CSTM` blob after the modulation routes.
 pub const FILTER_DRIVE: u32 = 16400;
+/// Honeydew's `DEST OFF` of the LFO page and of the EG page (0 on, 1 off): with it on, the page's own fixed route (its DEST and
+/// AMOUNT) drives nothing, so only the MATRIX routes modulate. They are off by default for a song that has never set them,
+/// so a song keeps the sound it had. Kept in the `CSTM` blob after [`FILTER_DRIVE`].
+pub const LFO_DEST_OFF: u32 = 65600;
+pub const EG_DEST_OFF: u32 = 65700;
 /// The input gain at full DRIVE (1 at none): the voice, which is quiet (half a unit at most), is boosted until it
 /// runs into [`drive_clip`], so the knob is heard from its first quarter on. The output gives back
 /// `1 / (1 + 1.5·drive)`, so the sound gets denser rather than much louder.
@@ -1038,6 +1043,9 @@ pub struct GmSynth {
     /// counts its cycles from (the song's, while it plays) and the cycles at the last sample.
     lfo_sync: usize,
     lfo_keysync: bool,
+    /// `CSTM` DEST OFF of the LFO page and of the EG page ([`LFO_DEST_OFF`], [`EG_DEST_OFF`]).
+    lfo_dest_off: bool,
+    eg_dest_off: bool,
     /// `CSTM`: the free modulation routes ([`MOD_BASE`]).
     routes: [Route; MOD_SLOTS],
     lfo_origin: f64,
@@ -1098,6 +1106,8 @@ impl GmSynth {
             lfo_last_phase: 0.0,
             lfo_sync: 0,
             lfo_keysync: false,
+            lfo_dest_off: false,
+            eg_dest_off: false,
             routes: [Route::default(); MOD_SLOTS],
             lfo_origin: 0.0,
             lfo_cycles: 0.0,
@@ -1271,7 +1281,12 @@ impl GmSynth {
 
         // EG depth c = 2v40 − 1 by int(2·v41): Filter c³, Osc. Mod |c|·c, Pitch 12·c·|c| st.
         let depth = 2.0 * v[40] - 1.0;
-        let eg_dest = ((2.0 * v[41]) as usize).min(2);
+        // DEST OFF: a destination no item matches, so the page's own route drives nothing.
+        let eg_dest = if self.eg_dest_off {
+            usize::MAX
+        } else {
+            ((2.0 * v[41]) as usize).min(2)
+        };
         c.eg_filter = if eg_dest == 0 { depth.powi(3) } else { 0.0 };
         c.eg_mod = if eg_dest == 1 {
             depth.abs() * depth
@@ -1291,7 +1306,11 @@ impl GmSynth {
         let a = 2.0 * v[34] - 1.0;
         let a = (a.abs() + mw_lfo).min(1.0).copysign(a);
         c.lfo_shape = lfo_shape;
-        let lfo_dest = ((4.0 * v[35]) as usize).min(4);
+        let lfo_dest = if self.lfo_dest_off {
+            usize::MAX
+        } else {
+            ((4.0 * v[35]) as usize).min(4)
+        };
         let at = |dest: usize, value: f32| if lfo_dest == dest { value } else { 0.0 };
         c.lfo_filter = at(0, a.powi(3));
         c.lfo_mod = at(1, a.abs() * a);
@@ -2067,6 +2086,8 @@ impl Instrument for GmSynth {
                     0.0
                 }
             }
+            LFO_DEST_OFF => self.lfo_dest_off = value >= 0.5,
+            EG_DEST_OFF => self.eg_dest_off = value >= 0.5,
             FILTER_EXTRA => self.filter_extra = (value as usize).min(usize::from(EXTRA_COMB)) as u8,
             _ => {}
         }
@@ -2468,6 +2489,28 @@ mod tests {
         assert_eq!(level.len(), 1, "one note, one dot");
         assert!(level[0].0 >= 1 && level[0].1 > 0.0);
         assert_eq!(live_envelopes(&live, EnvelopeKind::Eg).len(), 1);
+    }
+
+    #[test]
+    fn dest_off_stops_the_pages_own_routes_and_leaves_the_matrix_alone() {
+        let mut synth = GmSynth::new(RATE);
+        // LFO page: AMOUNT full, DEST Filter; EG page: AMOUNT full, DEST Filter.
+        for (param, value) in [(34, 1.0), (35, 0.0), (40, 1.0), (41, 0.0)] {
+            synth.set_parameter(param, value);
+        }
+        run(&mut synth, 256);
+        assert!(synth.control.lfo_filter > 0.9 && synth.control.eg_filter > 0.9);
+        synth.set_setting(LFO_DEST_OFF, 1.0);
+        synth.set_setting(EG_DEST_OFF, 1.0);
+        run(&mut synth, 256);
+        assert_eq!(
+            (synth.control.lfo_filter, synth.control.eg_filter),
+            (0.0, 0.0)
+        );
+        // Back on, they drive again.
+        synth.set_setting(LFO_DEST_OFF, 0.0);
+        run(&mut synth, 256);
+        assert!(synth.control.lfo_filter > 0.9);
     }
 
     #[test]

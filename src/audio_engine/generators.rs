@@ -209,11 +209,16 @@ mod tests {
             ]
             .map(|field| gmsynth::MOD_BASE + 10 * slot + field)
         });
+        // The page routes' DEST OFF and the filter's DRIVE close the blob, in that order.
+        assert_eq!(
+            keys.split_off(keys.len() - 2),
+            [gmsynth::LFO_DEST_OFF, gmsynth::EG_DEST_OFF]
+        );
         let drive = keys.pop();
         assert_eq!(drive, Some(gmsynth::FILTER_DRIVE));
         let keys = keys[..keys.len() - 3 * gmsynth::MOD_SLOTS].to_vec();
         let routed: Vec<u32> = GMSYNTH
-            [GMSYNTH.len() - 3 * gmsynth::MOD_SLOTS - 1..GMSYNTH.len() - 1]
+            [GMSYNTH.len() - 3 * gmsynth::MOD_SLOTS - 3..GMSYNTH.len() - 3]
             .iter()
             .map(|field| field.n)
             .collect();

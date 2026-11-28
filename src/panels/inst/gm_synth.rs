@@ -179,20 +179,18 @@ pub fn panel() -> Option<Panel> {
                             .margins(0.1, 0.1, 0.1, 0.1),
                     ])
                     .h(Size::Flex(2.0)),
-                    // Honeydew's own position knobs sit centred under their oscillator's picture: where its wavetable is
-                    // read. A touch larger than the knobs below (the noise knob moved to VOICES to give them room).
-                    knobs(
-                        [knob(27000, "POS A").p(75), knob(28000, "POS B").p(76)],
-                        1.45,
-                    ),
+                    // One row of knobs, as large as the MOD page's (the picture and the row share the page 2 : 1.5): Honeydew's own
+                    // wavetable positions first, then the rest (the noise knob lives on VOICES, to give the row its room).
                     knobs(
                         [
+                            knob(27000, "POS A").p(75),
+                            knob(28000, "POS B").p(76),
                             knob(22000, "PITCH B").p(11),
                             knob(23000, "FINE B").p(12),
                             knob(24000, "PHASE B").p(14),
                             knob(25000, "BALANCE").p(13),
                         ],
-                        1.2,
+                        1.5,
                     ),
                 ]),
                 Accent::Osc,
@@ -276,6 +274,8 @@ pub fn panel() -> Option<Panel> {
                     [
                         text_toggle(56100, "VEL").p(74),
                         spinner(56200, "DEST").p(41).compact(),
+                        // The page's own DEST route drives nothing: only the MATRIX routes modulate.
+                        text_toggle(65700, "DEST OFF"),
                     ],
                 ),
                 Accent::Envelope,
@@ -291,6 +291,8 @@ pub fn panel() -> Option<Panel> {
                                 knob(61000, "AMOUNT").p(34),
                                 // A note restarts the LFO's cycle.
                                 text_toggle(65500, "KEY").w(Size::Flex(0.5)),
+                                // The page's own DEST route drives nothing: only the MATRIX routes modulate.
+                                text_toggle(65600, "DEST OFF").w(Size::Flex(0.7)),
                                 knob(65200, "LOW").default(0.0).show(Show::Not(&LFO_SHAPED)),
                                 knob(65300, "HIGH")
                                     .default(1.0)
@@ -714,10 +716,10 @@ fn page_routes_note(
     _: Id,
     rect: Rect,
     module: &mut ModuleInstance,
-    _: &mut PanelState,
+    state: &mut PanelState,
     ink: Color32,
 ) -> Vec<usize> {
-    let notes = page_routes_text(&module.params);
+    let notes = page_routes_text(&module.params, &state.settings);
     if notes.is_empty() {
         return Vec::new();
     }
@@ -732,13 +734,13 @@ fn page_routes_note(
 }
 
 /// `LFO page: Cutoff +40 %   EG page: Mod Amount -25 %` for the page routes that are on (empty for none).
-fn page_routes_text(params: &[f32]) -> String {
+fn page_routes_text(params: &[f32], settings: &std::collections::HashMap<u32, f32>) -> String {
     use crate::panels::modulation::page_range;
     let named = [(21, "Cutoff"), (15, "Mod Amount"), (1, "Level"), (2, "Pan")];
     let mut out = Vec::new();
     for (source, label) in [(1, "LFO page"), (2, "EG page")] {
         for (knob, name) in named {
-            if let Some(range) = page_range(params, knob, source) {
+            if let Some(range) = page_range(params, settings, knob, source) {
                 out.push(format!("{label}: {name} {:+.0} %", 100.0 * range));
             }
         }
@@ -1351,7 +1353,7 @@ pub const REFERENCE: Reference = Reference {
     size: [16.96, 7.49],
     // A and B on Beast; PB RANGE, MW DEST and MW AMOUNT from the CSTM defaults (items 1 and 2, 0.5); FX slot 1; and
     // Honeydew's own FILTER EXTRA (16300) on Off and FM RANGE (32100) on x1 and the LFO's MODE, LOW and HIGH (65100–65300).
-    settings: &[(16300, 0.0), (16400, 0.0), (21100, 0.0), (21200, 0.0), (32100, 0.0), (36100, 1.0), (36200, 2.0), (37000, 0.5), (65100, 0.0), (65200, 0.0), (65300, 1.0), (65400, 0.0), (65500, 0.0), (66000, 0.0), (66001, 0.0), (66002, 0.5), (66010, 0.0), (66011, 0.0), (66012, 0.5), (66020, 0.0), (66021, 0.0), (66022, 0.5), (66030, 0.0), (66031, 0.0), (66032, 0.5), (81100, 0.0)],
+    settings: &[(16300, 0.0), (16400, 0.0), (21100, 0.0), (21200, 0.0), (32100, 0.0), (36100, 1.0), (36200, 2.0), (37000, 0.5), (65100, 0.0), (65200, 0.0), (65300, 1.0), (65400, 0.0), (65500, 0.0), (65600, 0.0), (65700, 0.0), (66000, 0.0), (66001, 0.0), (66002, 0.5), (66010, 0.0), (66011, 0.0), (66012, 0.5), (66020, 0.0), (66021, 0.0), (66022, 0.5), (66030, 0.0), (66031, 0.0), (66032, 0.5), (81100, 0.0)],
     cases: &[
         Case {
             name: "FILTER",
@@ -1389,14 +1391,14 @@ pub const REFERENCE: Reference = Reference {
                 row(16200, Widget::Spinner, "KIND", [13.27, 3.56, 3.69, 2.13]).p(23).ink(Ink::Accent(Accent::Filter)).margins(0.06, 0.0, 0.06, 0.0),
                 row(16300, Widget::Spinner, "EXTRA", [13.27, 5.81, 3.69, 2.13]).items("Off · BP · Notch · Comb").ink(Ink::Accent(Accent::Filter)).margins(0.06, 0.0, 0.06, 0.0),
                 row(1, Widget::Tabs, "LEVEL · OSC · MOD · FILTER · EG · LFO · MATRIX · VOICES · FX", [0.00, 8.00, 16.96, 1.25]).h(Size::U(1.25)),
-                row(21100, Widget::Spinner, "A", [0.10, 9.35, 8.28, 2.70]).items(SHAPES).items_per_column(10).margins(0.1, 0.1, 0.1, 0.1).ink(Ink::Accent(Accent::Osc)),
-                row(21200, Widget::Spinner, "B", [8.58, 9.35, 8.28, 2.70]).items(SHAPES).items_per_column(10).margins(0.1, 0.1, 0.1, 0.1).ink(Ink::Accent(Accent::Osc)),
-                row(27000, Widget::Knob, "POS A", [0.00, 12.15, 8.48, 2.10]).p(75).ink(Ink::Accent(Accent::Osc)),
-                row(28000, Widget::Knob, "POS B", [8.48, 12.15, 8.48, 2.10]).p(76).ink(Ink::Accent(Accent::Osc)),
-                row(22000, Widget::Knob, "PITCH B", [0.00, 14.25, 4.24, 1.75]).p(11).ink(Ink::Accent(Accent::Osc)),
-                row(23000, Widget::Knob, "FINE B", [4.24, 14.25, 4.24, 1.75]).p(12).ink(Ink::Accent(Accent::Osc)),
-                row(24000, Widget::Knob, "PHASE B", [8.48, 14.25, 4.24, 1.75]).p(14).ink(Ink::Accent(Accent::Osc)),
-                row(25000, Widget::Knob, "BALANCE", [12.72, 14.25, 4.24, 1.75]).p(13).ink(Ink::Accent(Accent::Osc)),
+                row(21100, Widget::Spinner, "A", [0.10, 9.35, 8.28, 3.65]).items(SHAPES).items_per_column(10).margins(0.1, 0.1, 0.1, 0.1).ink(Ink::Accent(Accent::Osc)),
+                row(21200, Widget::Spinner, "B", [8.58, 9.35, 8.28, 3.65]).items(SHAPES).items_per_column(10).margins(0.1, 0.1, 0.1, 0.1).ink(Ink::Accent(Accent::Osc)),
+                row(27000, Widget::Knob, "POS A", [0.00, 13.10, 2.82, 2.90]).p(75).ink(Ink::Accent(Accent::Osc)),
+                row(28000, Widget::Knob, "POS B", [2.82, 13.10, 2.83, 2.90]).p(76).ink(Ink::Accent(Accent::Osc)),
+                row(22000, Widget::Knob, "PITCH B", [5.65, 13.10, 2.83, 2.90]).p(11).ink(Ink::Accent(Accent::Osc)),
+                row(23000, Widget::Knob, "FINE B", [8.48, 13.10, 2.82, 2.90]).p(12).ink(Ink::Accent(Accent::Osc)),
+                row(24000, Widget::Knob, "PHASE B", [11.30, 13.10, 2.83, 2.90]).p(14).ink(Ink::Accent(Accent::Osc)),
+                row(25000, Widget::Knob, "BALANCE", [14.13, 13.10, 2.82, 2.90]).p(13).ink(Ink::Accent(Accent::Osc)),
             ],
             ..Case::DEFAULT
         },
@@ -1405,14 +1407,14 @@ pub const REFERENCE: Reference = Reference {
             tab: 1,
             rows: &[
                 STRIP,
-                row(21100, Widget::Spinner, "A", [0.10, 1.35, 8.28, 2.48]).items(SHAPES).items_per_column(10).margins(0.1, 0.1, 0.1, 0.1).ink(Ink::Accent(Accent::Osc)),
-                row(21200, Widget::Spinner, "B", [8.58, 1.35, 8.28, 2.48]).items(SHAPES).items_per_column(10).margins(0.1, 0.1, 0.1, 0.1).ink(Ink::Accent(Accent::Osc)),
-                row(27000, Widget::Knob, "POS A", [0.00, 3.93, 8.48, 1.94]).p(75).ink(Ink::Accent(Accent::Osc)),
-                row(28000, Widget::Knob, "POS B", [8.48, 3.93, 8.48, 1.94]).p(76).ink(Ink::Accent(Accent::Osc)),
-                row(22000, Widget::Knob, "PITCH B", [0.00, 5.87, 4.24, 1.62]).p(11).ink(Ink::Accent(Accent::Osc)),
-                row(23000, Widget::Knob, "FINE B", [4.24, 5.87, 4.24, 1.62]).p(12).ink(Ink::Accent(Accent::Osc)),
-                row(24000, Widget::Knob, "PHASE B", [8.48, 5.87, 4.24, 1.62]).p(14).ink(Ink::Accent(Accent::Osc)),
-                row(25000, Widget::Knob, "BALANCE", [12.72, 5.87, 4.24, 1.62]).p(13).ink(Ink::Accent(Accent::Osc)),
+                row(21100, Widget::Spinner, "A", [0.10, 1.35, 8.28, 3.36]).items(SHAPES).items_per_column(10).margins(0.1, 0.1, 0.1, 0.1).ink(Ink::Accent(Accent::Osc)),
+                row(21200, Widget::Spinner, "B", [8.58, 1.35, 8.28, 3.36]).items(SHAPES).items_per_column(10).margins(0.1, 0.1, 0.1, 0.1).ink(Ink::Accent(Accent::Osc)),
+                row(27000, Widget::Knob, "POS A", [0.00, 4.81, 2.82, 2.68]).p(75).ink(Ink::Accent(Accent::Osc)),
+                row(28000, Widget::Knob, "POS B", [2.82, 4.81, 2.83, 2.68]).p(76).ink(Ink::Accent(Accent::Osc)),
+                row(22000, Widget::Knob, "PITCH B", [5.65, 4.81, 2.83, 2.68]).p(11).ink(Ink::Accent(Accent::Osc)),
+                row(23000, Widget::Knob, "FINE B", [8.48, 4.81, 2.82, 2.68]).p(12).ink(Ink::Accent(Accent::Osc)),
+                row(24000, Widget::Knob, "PHASE B", [11.30, 4.81, 2.83, 2.68]).p(14).ink(Ink::Accent(Accent::Osc)),
+                row(25000, Widget::Knob, "BALANCE", [14.13, 4.81, 2.82, 2.68]).p(13).ink(Ink::Accent(Accent::Osc)),
             ],
             ..Case::DEFAULT
         },
@@ -1460,8 +1462,9 @@ pub const REFERENCE: Reference = Reference {
                 row(53000, Widget::Knob, "DECAY", [5.30, 4.81, 2.66, 2.68]).p(37).ink(Ink::Accent(Accent::Envelope)),
                 row(54000, Widget::Knob, "SUSTAIN", [7.96, 4.81, 2.65, 2.68]).p(38).ink(Ink::Accent(Accent::Envelope)),
                 row(55000, Widget::Knob, "RELEASE", [10.61, 4.81, 2.66, 2.68]).p(39).ink(Ink::Accent(Accent::Envelope)),
-                row(56100, Widget::TextToggle, "VEL", [13.27, 1.31, 3.69, 3.00]).p(74).ink(Ink::Accent(Accent::Envelope)).margins(0.06, 0.0, 0.06, 0.0),
-                row(56200, Widget::Spinner, "DEST", [13.27, 4.43, 3.69, 3.00]).p(41).ink(Ink::Accent(Accent::Envelope)).margins(0.06, 0.0, 0.06, 0.0),
+                row(56100, Widget::TextToggle, "VEL", [13.27, 1.31, 3.69, 1.96]).p(74).ink(Ink::Accent(Accent::Envelope)).margins(0.06, 0.0, 0.06, 0.0),
+                row(56200, Widget::Spinner, "DEST", [13.27, 3.39, 3.69, 1.96]).p(41).ink(Ink::Accent(Accent::Envelope)).margins(0.06, 0.0, 0.06, 0.0),
+                row(65700, Widget::TextToggle, "DEST OFF", [13.27, 5.47, 3.69, 1.96]).margins(0.06, 0.0, 0.06, 0.0).ink(Ink::Accent(Accent::Envelope)),
             ],
             ..Case::DEFAULT
         },
@@ -1471,8 +1474,9 @@ pub const REFERENCE: Reference = Reference {
             rows: &[
                 STRIP,
                 row(61100, Widget::Display, "", [0.10, 1.35, 13.07, 3.64]).margins(0.1, 0.1, 0.1, 0.1).ink(Ink::Accent(Accent::Lfo)),
-                row(61000, Widget::Knob, "AMOUNT", [0.00, 5.09, 8.84, 2.40]).p(34).ink(Ink::Accent(Accent::Lfo)),
-                row(65500, Widget::TextToggle, "KEY", [8.84, 5.09, 4.43, 2.40]).w(Size::Flex(0.5)).ink(Ink::Accent(Accent::Lfo)),
+                row(61000, Widget::Knob, "AMOUNT", [0.00, 5.09, 6.03, 2.40]).p(34).ink(Ink::Accent(Accent::Lfo)),
+                row(65500, Widget::TextToggle, "KEY", [6.03, 5.09, 3.01, 2.40]).w(Size::Flex(0.5)).ink(Ink::Accent(Accent::Lfo)),
+                row(65600, Widget::TextToggle, "DEST OFF", [9.04, 5.09, 4.23, 2.40]).w(Size::Flex(0.7)).ink(Ink::Accent(Accent::Lfo)),
                 row(65100, Widget::Spinner, "MODE", [13.27, 1.31, 3.69, 1.12]).items("Shape · S&H · Note").margins(0.06, 0.0, 0.06, 0.0).ink(Ink::Accent(Accent::Lfo)),
                 row(62000, Widget::Spinner, "SHAPE", [13.27, 2.55, 3.69, 1.13]).p(33).margins(0.06, 0.0, 0.06, 0.0).ink(Ink::Accent(Accent::Lfo)),
                 row(63000, Widget::Spinner, "DEST", [13.27, 3.80, 3.69, 1.13]).p(35).margins(0.06, 0.0, 0.06, 0.0).ink(Ink::Accent(Accent::Lfo)),
@@ -1488,10 +1492,11 @@ pub const REFERENCE: Reference = Reference {
             rows: &[
                 STRIP,
                 row(61100, Widget::Display, "", [0.10, 1.35, 13.07, 3.64]).margins(0.1, 0.1, 0.1, 0.1).ink(Ink::Accent(Accent::Lfo)),
-                row(61000, Widget::Knob, "AMOUNT", [0.00, 5.09, 3.79, 2.40]).p(34).ink(Ink::Accent(Accent::Lfo)),
-                row(65500, Widget::TextToggle, "KEY", [3.79, 5.09, 1.89, 2.40]).w(Size::Flex(0.5)).ink(Ink::Accent(Accent::Lfo)),
-                row(65200, Widget::Knob, "LOW", [5.68, 5.09, 3.80, 2.40]).ink(Ink::Accent(Accent::Lfo)),
-                row(65300, Widget::Knob, "HIGH", [9.48, 5.09, 3.79, 2.40]).ink(Ink::Accent(Accent::Lfo)),
+                row(61000, Widget::Knob, "AMOUNT", [0.00, 5.09, 3.16, 2.40]).p(34).ink(Ink::Accent(Accent::Lfo)),
+                row(65500, Widget::TextToggle, "KEY", [3.16, 5.09, 1.58, 2.40]).w(Size::Flex(0.5)).ink(Ink::Accent(Accent::Lfo)),
+                row(65600, Widget::TextToggle, "DEST OFF", [4.74, 5.09, 2.21, 2.40]).w(Size::Flex(0.7)).ink(Ink::Accent(Accent::Lfo)),
+                row(65200, Widget::Knob, "LOW", [6.95, 5.09, 3.16, 2.40]).ink(Ink::Accent(Accent::Lfo)),
+                row(65300, Widget::Knob, "HIGH", [10.11, 5.09, 3.16, 2.40]).ink(Ink::Accent(Accent::Lfo)),
                 row(65100, Widget::Spinner, "MODE", [13.27, 1.31, 3.69, 1.12]).items("Shape · S&H · Note").margins(0.06, 0.0, 0.06, 0.0).ink(Ink::Accent(Accent::Lfo)),
                 row(62000, Widget::Spinner, "SHAPE", [13.27, 2.55, 3.69, 1.13]).p(33).margins(0.06, 0.0, 0.06, 0.0).ink(Ink::Accent(Accent::Lfo)),
                 row(63000, Widget::Spinner, "DEST", [13.27, 3.80, 3.69, 1.13]).p(35).margins(0.06, 0.0, 0.06, 0.0).ink(Ink::Accent(Accent::Lfo)),
