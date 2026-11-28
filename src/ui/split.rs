@@ -8,8 +8,9 @@
 //! - The editors may fill the window. A playlist shorter than its ruler is snapped to 0, with no gap under it: the
 //!   band is then the coloured line at the window's top, and the app does not draw the playlist (nothing of it takes
 //!   touches or the focus over the editor).
-//! - Editors open fully expanded. Every opening from the playlist (or the mixer) goes to f = 0, the editor filling the
-//!   view, whatever the ribbon left; a switch between editors keeps the split.
+//! - Editors open fully expanded, or on half the view when the app has `half_open` set (the app does; Tag 4, [`OPEN_SPLIT`]:
+//!   the playlist keeps the top half, the editor fits its content into the other). Every opening from the playlist (or the
+//!   mixer) goes there, whatever the ribbon left; a ribbon drag resizes it by hand, a switch between editors keeps the split.
 //! - f moves toward its target with the rack's law (half the way a frame at 60 fps), snapping within 1/height px.
 //! - Opening an editor animates f from 1 to 0. Closing the editor puts f back to 1 at once.
 //! - While f moves, the editor is laid out at its settled size and slides up under the playlist, shown (clipped) only
@@ -58,6 +59,16 @@ const SHADOW_ALPHA: f32 = 0.18;
 pub struct Split {
     pub f: f32,
     pub target: f32,
+}
+
+/// The share of the view the playlist keeps when an editor opens on half the view ([`crate::ui::main_screen::MainScreen::half_open`]):
+/// half, so that both can be seen and the editor's content (notes, curve) is fitted into its half. A ribbon drag
+/// resizes it by hand, and a switch between editors keeps it.
+pub const OPEN_SPLIT: f32 = 0.5;
+
+/// The context flag the app sets each frame (`half_open`): a freshly opened editor fits its content into its view.
+pub fn fit_content_id() -> Id {
+    Id::new("fit_editor_content")
 }
 
 /// Closed: the playlist alone, the next opening going to 0 (module docs).

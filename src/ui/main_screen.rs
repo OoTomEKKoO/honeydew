@@ -532,6 +532,8 @@ pub struct MainScreen {
     pub touch: Option<(usize, Touch)>,
     /// The playlist / clip-editor split: the app lays an open clip editor out under the playlist by it.
     pub(crate) split: crate::ui::split::Split,
+    /// A clip editor opens on half the view ([`crate::ui::split::OPEN_SPLIT`]) instead of the whole of it. The app sets it.
+    pub(crate) half_open: bool,
 }
 
 /// A track header held past its 300 ms.

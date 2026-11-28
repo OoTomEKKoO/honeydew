@@ -4491,3 +4491,48 @@ mod grid {
         );
     }
 }
+
+// ---- fitting a freshly opened clip ----
+
+/// On half the view a roll opens with its notes fitted: the whole clip across the grid, the notes' keys down it.
+#[test]
+fn a_fitted_roll_shows_the_whole_clip_and_the_notes_keys() {
+    use crate::ui::piano_roll::PianoRoll;
+    let mut song = Song::default();
+    song.add_channel(ChannelKind::Instrument);
+    // Eight beats (the clip's loop), notes from C4 (60) to G4 (67).
+    let clip = song.channels[1].lanes[0].add_clip(0, 8.0);
+    clip.events = vec![n(0, 128.0, 60), n(4 * PPQ, 128.0, 67)];
+    let mut roll = PianoRoll::for_channel(&song, 1);
+    let (u, grid) = (
+        32.0,
+        Rect::from_min_size(pos2(0.0, 0.0), eframe::egui::vec2(640.0, 192.0)),
+    );
+    let scroll = roll.fit_view(&song, grid, u);
+    // 8 beats across 640 points: 80 a beat, 2.5 U; 12 keys (an octave, the least) down 192 points: 16 a row, 0.5 U.
+    assert!(
+        (roll.beat_u * u - 640.0 / 8.0).abs() < 1e-3,
+        "{}",
+        roll.beat_u
+    );
+    assert!(
+        (roll.row_u * u - 192.0 / 12.0).abs() < 1e-3,
+        "{}",
+        roll.row_u
+    );
+    // Time starts at the clip's start; the keys 60…67 lie inside the grid.
+    assert_eq!(scroll.x, 0.0);
+    let row_h = roll.row_u * u;
+    for key in [60.0_f32, 67.0] {
+        let y = (f32::from(TOP_KEY) - key + 0.5) * row_h - scroll.y;
+        assert!((0.0..=grid.height()).contains(&y), "key {key} at {y}");
+    }
+    // An empty clip keeps its zoom and centres at middle C, as before.
+    let mut empty = Song::default();
+    empty.add_channel(ChannelKind::Instrument);
+    empty.channels[1].lanes[0].add_clip(0, 4.0);
+    let mut roll = PianoRoll::for_channel(&empty, 1);
+    let before = (roll.beat_u, roll.row_u);
+    roll.fit_view(&empty, grid, u);
+    assert_eq!((roll.beat_u, roll.row_u), before);
+}

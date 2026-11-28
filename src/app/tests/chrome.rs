@@ -2184,3 +2184,29 @@ fn the_collapse_tab_sits_where_the_rack_tab_was_with_the_panel_hidden() {
         "{collapse:?} {pill:?}"
     );
 }
+
+/// With `half_open` (the real app's setting) a clip editor opens on half the view, not the whole of it, and a closed one
+/// opens on half again; the piano roll is told to fit its notes into that half.
+#[test]
+fn with_half_open_a_clip_editor_opens_on_half_the_view_and_fits_its_content() {
+    let mut rig = Rig::with_drums_and_synth();
+    rig.app.main_screen.half_open = true;
+    // A frame with the editor closed sets the split's next opening.
+    rig.frame(vec![]);
+    rig.app.song.channels[2].lanes[0].add_clip(0, 4.0);
+    rig.app.song_edited(SongEdit::Final, 0);
+    rig.edit(2);
+    rig.slide_split();
+    rig.frame(vec![]);
+    assert_eq!(rig.app.nav.view, View::PianoRoll(2));
+    let split = rig.app.main_screen.split;
+    assert_eq!(
+        (split.f, split.target),
+        (crate::ui::split::OPEN_SPLIT, crate::ui::split::OPEN_SPLIT)
+    );
+    assert!(
+        rig.ctx
+            .data(|d| d.get_temp::<bool>(crate::ui::split::fit_content_id()))
+            .unwrap_or(false)
+    );
+}

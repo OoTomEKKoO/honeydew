@@ -410,8 +410,24 @@ impl AutomationEditor {
             .retain(|&(channel, lane, id), _| ClipKey { channel, lane, id }.clip(song).is_some());
         let mut f = Frame::new(rect, m);
         let vkey = (key.channel, key.lane, key.id);
-        let mut view = (self.views.get(&vkey).copied())
-            .unwrap_or_else(|| View::initial(pts.first().map(|p| p.tick), u));
+        // A clip with no saved view opens fitted to its points when the editor opens on half the view (`ui::split`): from
+        // its first point to its last across the grid, a little room at both ends; else from the first point at 4 U a beat.
+        let fit = ui
+            .data(|d| d.get_temp::<bool>(crate::ui::split::fit_content_id()))
+            .unwrap_or(false);
+        let mut view = (self.views.get(&vkey).copied()).unwrap_or_else(|| {
+            let mut initial = View::initial(pts.first().map(|p| p.tick), u);
+            if let (true, Some(first), Some(last)) = (fit, pts.first(), pts.last()) {
+                let ppq = f64::from(PPQ);
+                let beats = ((f64::from(last.tick) - f64::from(first.tick)) / ppq).max(2.0);
+                let room = 0.05 * beats;
+                let [lo, hi] = geom::zoom_limits(u, song.time_sig);
+                let width = f64::from(f.grid.width().max(1.0)) / (beats + 2.0 * room);
+                initial.left = (f64::from(first.tick) / ppq - room).max(0.0);
+                initial.beat_w = (width as f32).clamp(lo, hi);
+            }
+            initial
+        });
         // The scroller: one finger scrolls the time on the ruler band and on empty grid, two zoom it there; the wheel
         // zooms it over the ruler and the grid, where a trackpad pinch zooms it too. The values (#60) scroll and zoom
         // on the grid and zoom by the wheel over the value column. Continuous scrolling keeps the playhead a quarter

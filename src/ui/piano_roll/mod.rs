@@ -699,7 +699,15 @@ impl PianoRoll {
         };
         self.audition(song, panel, &mut actions);
         if self.scroll.is_none() {
-            self.scroll = Some(self.initial_scroll(song, grid, u));
+            // On half the view the roll opens with its notes fitted to the grid; otherwise centred at its zoom.
+            let fit = ui
+                .data(|d| d.get_temp::<bool>(crate::ui::split::fit_content_id()))
+                .unwrap_or(false);
+            self.scroll = Some(if fit {
+                self.fit_view(song, grid, u)
+            } else {
+                self.initial_scroll(song, grid, u)
+            });
         }
 
         self.row.covered = opts.covered;
@@ -1079,6 +1087,48 @@ impl PianoRoll {
             *row |= sounding >> k & 1 == 1;
         }
         Rows { light, lit, root }
+    }
+
+    /// The next frame fits the view to the notes again (on half the view, a closed editor opens fitted afresh).
+    pub fn refit(&mut self) {
+        self.scroll = None;
+    }
+
+    /// Fits the clip's notes into `grid`: the zoom shows the whole clip (its loop or its last note, at least a bar)
+    /// across the width and the notes' keys, with a row of room each way (at least an octave), down the height, within the
+    /// zoom ranges; scrolled to the clip's start and its highest note. An empty clip keeps the zoom, centred at middle C.
+    /// Returns the scroll; sets the zoom ([`Self::beat_u`], [`Self::row_u`]).
+    fn fit_view(&mut self, song: &Song, grid: Rect, u: f32) -> Vec2 {
+        let clip = self.clip(song);
+        let notes: Vec<(f64, f64, u8)> = clip
+            .map_or(&[][..], |c| &c.events)
+            .iter()
+            .filter_map(note)
+            .collect();
+        if notes.is_empty() || grid.width() < 1.0 || grid.height() < 1.0 || u <= 0.0 {
+            return self.initial_scroll(song, grid, u);
+        }
+        let bpb = song.time_sig.bar_beats();
+        let loop_beats = clip.map_or(0.0, |c| c.loop_len_beats);
+        let last = notes
+            .iter()
+            .map(|(pos, len, _)| (pos + len) / BEAT)
+            .fold(0.0_f64, f64::max);
+        let beats = loop_beats.max(last).max(f64::from(bpb));
+        // Width: the whole clip across the grid.
+        let beat_u = (f64::from(grid.width()) / (beats * f64::from(u))) as f32;
+        self.beat_u = beat_u.clamp(BEAT_U_RANGE[0], BEAT_U_RANGE[1]);
+        // Height: the notes' keys (one row of room above and below, at least an octave) down the grid.
+        let low = notes.iter().map(|n| n.2).min().unwrap_or(60);
+        let high = notes.iter().map(|n| n.2).max().unwrap_or(60);
+        let span = (f32::from(high - low) + 3.0).max(12.0);
+        let row_u = grid.height() / (span * u);
+        self.row_u = row_u.clamp(ROW_U_RANGE[0], ROW_U_RANGE[1]);
+        let row_h = self.row_u * u;
+        // The view's middle is the notes' middle.
+        let middle = f32::from(high) / 2.0 + f32::from(low) / 2.0;
+        let y = (f32::from(TOP_KEY) - middle + 0.5) * row_h - grid.height() / 2.0;
+        vec2(0.0, y.max(0.0))
     }
 
     /// Centres the notes (or middle C) vertically, at tick 0.

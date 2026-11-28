@@ -465,6 +465,8 @@ impl HoneydewApp {
             storage,
             ..Self::default()
         };
+        // A clip editor opens on half the view, its content fitted into it (`ui::split`); the tests' apps open it whole.
+        app.main_screen.half_open = true;
         app.audio.set_multi_core(app.settings.multi_core);
         sample_cache::set_memory_limit(app.settings.sample_memory_limit);
         app.history.limit = history::set_size_limit(app.settings.version_size_limit);
@@ -2385,10 +2387,21 @@ impl HoneydewApp {
                 // A clip editor opens under the playlist (`ui::split`); the mixer replaces both.
                 let editor = !matches!(self.nav.view, View::Playlist | View::Mixer);
                 let view_rect = app.regions.editor;
+                let half_open = self.main_screen.half_open;
+                // The editors fit their content into the half they open on (read by `ui::piano_roll`).
+                ui.ctx().data_mut(|d| {
+                    d.insert_temp(crate::ui::split::fit_content_id(), half_open);
+                });
                 let split = &mut self.main_screen.split;
                 let step = crate::ui::anim::step(ui.ctx(), crate::ui::anim::PANEL_KEEP);
                 if split.step(editor, view_rect.height() * metrics.ppp(), step) {
                     ui.ctx().request_repaint();
+                }
+                // Closed, the split waits for the next opening: on half the view (the editor fits its content there).
+                if !editor && half_open {
+                    split.target = crate::ui::split::OPEN_SPLIT;
+                    // A closed editor opens fitted afresh.
+                    (self.slots.piano_roll.rolls.values_mut()).for_each(|roll| roll.refit());
                 }
                 let split = *split;
                 // The mixer, the playlist and the bottom editor are focus containers (`showMainMixer`, `focusEditor`).
