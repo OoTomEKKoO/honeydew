@@ -2,20 +2,26 @@
 
 Übergabe zwischen Sitzungen. **Zuerst lesen, wenn eine neue Sitzung beginnt** (Abschnitt 0 genügt für den Start). `CLAUDE.md` hat die
 Arbeitsregeln und die Architektur; diese Datei den Stand. Nach jedem Schritt hier nachtragen. Erledigtes und Überholtes liegt in
-`FORK_ARCHIV.md` (nur bei Bedarf lesen). Stand: Tag 4, Commit `748ffc6`.
+`FORK_ARCHIV.md` (nur bei Bedarf lesen). Stand: Tag 4, Synth-Feedback-Paket nach `748ffc6`.
 
-## 0. Aktueller Stand (Tag 4, 28.11., Ende der Sitzung)
+## 0. Aktueller Stand (Tag 4, 28.11., nach dem Feedback zu 748ffc6)
 
-- **Neuester Build:** Commit `748ffc6` (Lauf 46173979799, grün, APK-Artifact `honeydew-android-debug`). Enthält Paket 6 komplett
-  (siehe FORK_ARCHIV.md 3l, 3m): Design-Feinschliff, WAV-Import für Wavetables, Zeichenmodus im Automations-Editor. Vom Besitzer noch **nicht
-  getestet/bestätigt**. Letzter bestätigter Stand in `STAENDE.md` (Anleitung zum Zurückgehen steht dort); `f9471bc` und
-  `748ffc6` sind dort noch einzutragen, sobald der Besitzer sie gut findet.
-- Alle Tests, Clippy und fmt waren vor dem Push grün. Arbeitsbaum sauber.
-- **Als Nächstes** (Plan in 4f): Automation direkt in der Zeitleiste bearbeiten, zunächst nur Punkte (erst aufklappbare Spur-Anzeige,
-  dann Punkte setzen/ziehen; vorher die Geometrie vereinheitlichen). Zeichnen in der Zeitleiste und Latch/Aufnahme kommen später.
-  Danach die Liste „später“ (Abschnitt 4 unten).
-- Zuerst Feedback des Besitzers zur APK `748ffc6` einholen (Zeichenmodus: Schalter oben rechts im Raster, Strichvorschau).
-- Regel: nach neuem Feedback Plan einmal abstimmen, dann bauen und APK-Link melden (siehe CLAUDE.md).
+- **Letzter getesteter Build:** `748ffc6` (Feedback des Besitzers erhalten, siehe unten). Letzter bestätigter Stand in `STAENDE.md`.
+- **Neuester Build:** Synth-Feedback-Paket (Commit nach `904eac1`, siehe `git log`), noch **nicht getestet**. Enthält: Wavetable-Bild passt in
+  den Rahmen und ist stärker geneigt; OSC-Seite: NOISE auf die VOICES-Seite, POS-Regler größer und zentriert, Tabellenname kleiner (mit „…");
+  bessere automatische Frame-Erkennung bei eigenen WAVs (Option „Nur Auto verbessern" gewählt); Hüllkurven mit echter Zeitachse (vertikaler Anstieg,
+  Anzeige endet mit dem Release, skaliert mit dem Fenster), dezentes Raster (Zeiten 1/2/5, Pegel in Vierteln) und ein Punkt pro klingender Stimme;
+  LFO: ein Zyklus, ein kleiner Punkt genau auf der Linie, S&H zeigt die wirklich gezogenen Stufen.
+- **Feedback zu 748ffc6 (Besitzer), Umsetzung:** alle Synth-Punkte oben erledigt, außer: Custom-Wavetable zeigte nur 1–2 Frames. Ursache vermutlich
+  die Frame-Zerlegung (2048er-Raster); jetzt klüger, aber ohne Testdatei nicht sicher. Wenn es weiter nur eine Welle zeigt: Dateilänge erfragen und
+  einen „FRAME"-Wähler bauen (Idee abgelehnt, aber Fallback).
+- **Neue Wünsche (Besitzer), geordnet:** (1) **Als Nächstes:** Panels (z. B. MIDI-Pattern/Piano Roll) rasten beim Öffnen auf dem halben
+  Bildschirm ein, Breite und Höhe automatisch optimal genutzt, Skalierung und Fokus passend, alles bleibt manuell veränderbar; (2) dann Automation in der
+  Zeitleiste (Plan 4f, Stufe a); (3) **später:** Navigator-Leiste über dem Transport (ganzes Projekt winzig, Rechteck = Bildausschnitt, Tippen scrollt);
+  (4) **später:** Track-Köpfe ausgeklappt sparsam: Level/Pan als Regler statt Schieber, Tracklevel auch im eingeklappten Zustand einstellbar.
+- **Arbeitsregel neu (Besitzer):** Mehr als eine UI-Änderung pro Testbuild ist erwünscht; Builds bündeln. Rückfragen über das Fragen-Panel mit
+  Multiple Choice, letzte Option jeweils zum Selbstschreiben (das Panel bietet „Other" automatisch).
+- Alle Tests, Clippy und fmt waren vor dem Push grün.
 
 ## 1. Worum es geht
 
