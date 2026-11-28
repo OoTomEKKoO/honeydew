@@ -605,6 +605,14 @@ impl ProjectFiles {
         }
     }
 
+    /// SONGS `Import several files`: the provider's picker for any number of files, unless a picker or a copy is under way.
+    /// What it picks goes in as a picked folder's files do ([`Self::folder_picked`]).
+    pub fn pick_files(&mut self) {
+        if !self.provider.opening() && self.copying.is_none() {
+            self.provider.open_files();
+        }
+    }
+
     /// The folder picked ([`FileEvent::Folder`]): its known files ask `Import %d files?`, as an archive's do.
     pub(super) fn folder_picked(&mut self, files: Vec<(String, String)>) {
         let entries = files.iter().map(|(path, _)| Entry {

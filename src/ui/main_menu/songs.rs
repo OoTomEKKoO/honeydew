@@ -71,7 +71,8 @@
 //! Song options dialog ([`SongOptionsDialog`]), drawn over the screen: `OK` makes it with the options, `Cancel` or
 //! Escape makes none.
 //!
-//! `Import` opens its menu, `Import file` and `Import folder`, where a folder can be imported ([`IMPORT_FOLDER`]);
+//! `Import` opens its menu, `Import file`, `Import several files` (any number at once, into the library by their types) and
+//! `Import folder`, where a folder can be imported ([`IMPORT_FOLDER`]);
 //! on the web it picks a file at once.
 //!
 //! `Save` is a swipe button: a tap asks for the name ([`MainMenuAction::SaveNew`]), and a swipe left of [`SWIPE_SAVE`]
@@ -937,13 +938,15 @@ impl SongsTab {
                 }
                 Popup::Import => {
                     let items = [
-                        PopupItem::new(false, 0, 0, "Import file"),
-                        PopupItem::new(true, 0, 1, "Import folder"),
+                        PopupItem::new(0_u8, 0, 0, "Import file"),
+                        PopupItem::new(1_u8, 0, 1, "Import several files"),
+                        PopupItem::new(2_u8, 0, 2, "Import folder"),
                     ];
                     let result = popup::show(&ctx, id.with("import"), at, area, &items, cx);
                     action = match result.selected {
-                        Some(true) => Some(MainMenuAction::ImportFolder),
-                        Some(false) => Some(MainMenuAction::Import),
+                        Some(0) => Some(MainMenuAction::Import),
+                        Some(1) => Some(MainMenuAction::ImportFiles),
+                        Some(_) => Some(MainMenuAction::ImportFolder),
                         None => action,
                     };
                     result.close

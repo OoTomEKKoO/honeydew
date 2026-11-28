@@ -5,8 +5,13 @@
 //!   import files` (FontSize 4, centred, shrunk to fit) in `text` at α p. p eases toward 1 while files hover over the
 //!   window and back to 0 once they leave or drop, frame-time based: p ← p + (target − p)·(1 − e^(−Δt/0.05)). It is
 //!   drawn over everything.
+//! - **Android** (Tag 4): files dragged in from a file manager (split screen, DeX) reach the app through `HoneydewActivity`'s
+//!   drag listener, which reports where the drag is (egui gets no position there) and, on the drop, the files copied into the
+//!   cache. They are shown and dropped like an external drag with a position: the drop target below, drawn while they hover.
+//!   Over a target the curtain stays away, so the playlist shows under the line, as it does for a browser's file.
 //! - **In-app:** a long press (300 ms) then a drag (more than 0.5 U) on an audio file row of a side browser
-//!   ([`row_dragged`]) drags that file ([`start`]); its name follows the pointer, just above it. Released over the
+//!   ([`row_dragged`]) drags that file ([`start`]); its name follows the pointer, just above it, and the browser hides for the drag
+//!   (`ui::views`), so that the playlist under it is seen. Released over the
 //!   playlist it drops there; anywhere else the drag is cancelled.
 //! - **Drop target** ([`playlist`]): while a drag is over the playlist the playlist shows where it lands ([`place`]),
 //!   in `accent` pulsing k = 0.9 + 0.1·sin(2π·0.4·t), with 2t lines: over an audio track a highlight across its row
@@ -134,6 +139,52 @@ pub fn row_dragged(ui: &Ui, response: &Response, m: &Metrics) -> bool {
         })
 }
 
+/// An external drag that Android's activity reports (a file dragged from a file manager in split screen or DeX; egui gets
+/// no position for those): where it hovers, in points.
+#[cfg(target_os = "android")]
+fn native_hover(ctx: &Context) -> Option<Pos2> {
+    let (x, y) = crate::android::drag_hover()?;
+    Some(pos2(x, y) / ctx.pixels_per_point())
+}
+
+/// Where the files of such a drop, waiting for this frame's end, landed, in points.
+#[cfg(target_os = "android")]
+fn native_dropped_at(ctx: &Context) -> Option<Pos2> {
+    let (x, y) = crate::android::drag_dropped_at()?;
+    Some(pos2(x, y) / ctx.pixels_per_point())
+}
+
+/// The audio files of such a drop (copied into the cache by the activity), once.
+#[cfg(target_os = "android")]
+fn native_dropped() -> Vec<DroppedFile> {
+    (crate::android::take_dropped().into_iter())
+        .filter(|path| is_audio(path))
+        .map(|path| DroppedFile {
+            name: path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+            path: Some(path),
+            ..Default::default()
+        })
+        .collect()
+}
+
+#[cfg(not(target_os = "android"))]
+fn native_hover(_: &Context) -> Option<Pos2> {
+    None
+}
+
+#[cfg(not(target_os = "android"))]
+fn native_dropped_at(_: &Context) -> Option<Pos2> {
+    None
+}
+
+#[cfg(not(target_os = "android"))]
+fn native_dropped() -> Vec<DroppedFile> {
+    Vec::new()
+}
+
 /// External files hover over the window that `fits`, or that the platform does not name (the web).
 fn hovering(i: &InputState, fits: fn(&Path) -> bool) -> bool {
     (i.raw.hovered_files.iter()).any(|f| f.path.as_deref().is_none_or(fits))
@@ -170,9 +221,12 @@ pub fn playlist(
 ) {
     let ctx = ui.ctx();
     let mut s = state(ctx);
+    // An external drag the platform places itself (Android's drag listener): its hover, or where its files dropped.
+    let native = native_hover(ctx).or_else(|| native_dropped_at(ctx));
     let pos = ui.input(|i| match &s.dragged {
         // Not the latest position, which a finger's lift clears in its release frame (`PointerGone`).
         Some(_) => i.pointer.interact_pos(),
+        None if native.is_some() => native,
         None if hovering(i, is_audio) || !audio_dropped(i).is_empty() => i.pointer.hover_pos(),
         None => None,
     });
@@ -312,17 +366,22 @@ pub fn end_frame(ctx: &Context, cx: &UiCtx) -> Option<Dropped> {
     let mut s = state(ctx);
     let frame = ctx.cumulative_frame_nr();
     let place = (s.target.take()).filter(|t| t.0 == frame);
-    let (hover, dt, files, down, pointer) = ctx.input(|i| {
+    let native = native_hover(ctx).is_some();
+    let (hover, dt, mut files, down, pointer) = ctx.input(|i| {
         let p = &i.pointer;
         (
-            hovering(i, known),
+            hovering(i, known) || native,
             i.stable_dt,
             audio_dropped(i),
             p.primary_down(),
             p.latest_pos(),
         )
     });
-    let goal = if hover { 1.0 } else { 0.0 };
+    // Files dropped from a file manager on Android come through the activity (copied into the cache already).
+    files.extend(native_dropped());
+    // The curtain says where to drop only while the playlist shows no target of its own: over the playlist the drop target's
+    // line shows through, as it does for a browser's file.
+    let goal = if hover && place.is_none() { 1.0 } else { 0.0 };
     s.p += (goal - s.p) * (1.0 - (-dt / TAU_S).exp());
     if (goal - s.p).abs() < 1e-3 {
         s.p = goal;

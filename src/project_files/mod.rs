@@ -341,6 +341,10 @@ pub trait FileProvider {
     /// `Import folder`: asks for a folder and finishes with [`FileEvent::Folder`]. A provider without folders does
     /// nothing.
     fn open_folder(&mut self) {}
+    /// `Import several files`: asks for any number of files and finishes with [`FileEvent::Folder`] (each file by its name
+    /// and where the provider reads it), which the import treats as a picked folder's files. A provider that cannot
+    /// pick several does nothing.
+    fn open_files(&mut self) {}
     /// Copies a folder import's files, each from where [`FileEvent::Folder`] said to the user file it becomes, off the
     /// UI thread, and finishes with [`FileEvent::Copied`].
     fn copy(&mut self, _files: Vec<(String, PathBuf)>) {}

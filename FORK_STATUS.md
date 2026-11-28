@@ -4,24 +4,23 @@
 Arbeitsregeln und die Architektur; diese Datei den Stand. Nach jedem Schritt hier nachtragen. Erledigtes und Überholtes liegt in
 `FORK_ARCHIV.md` (nur bei Bedarf lesen). Stand: Tag 4, Synth-Feedback-Paket nach `748ffc6`.
 
-## 0. Aktueller Stand (Tag 4, 28.11., nach dem Feedback zu 748ffc6)
+## 0. Aktueller Stand (Tag 4, 28.11., Abend)
 
-- **Letzter getesteter Build:** `748ffc6` (Feedback des Besitzers erhalten, siehe unten). Letzter bestätigter Stand in `STAENDE.md`.
-- **Neuester Build:** Synth-Feedback-Paket (Commit nach `904eac1`, siehe `git log`), noch **nicht getestet**. Enthält: Wavetable-Bild passt in
-  den Rahmen und ist stärker geneigt; OSC-Seite: NOISE auf die VOICES-Seite, POS-Regler größer und zentriert, Tabellenname kleiner (mit „…");
-  bessere automatische Frame-Erkennung bei eigenen WAVs (Option „Nur Auto verbessern" gewählt); Hüllkurven mit echter Zeitachse (vertikaler Anstieg,
-  Anzeige endet mit dem Release, skaliert mit dem Fenster), dezentes Raster (Zeiten 1/2/5, Pegel in Vierteln) und ein Punkt pro klingender Stimme;
-  LFO: ein Zyklus, ein kleiner Punkt genau auf der Linie, S&H zeigt die wirklich gezogenen Stufen.
-- **Feedback zu 748ffc6 (Besitzer), Umsetzung:** alle Synth-Punkte oben erledigt, außer: Custom-Wavetable zeigte nur 1–2 Frames. Ursache vermutlich
-  die Frame-Zerlegung (2048er-Raster); jetzt klüger, aber ohne Testdatei nicht sicher. Wenn es weiter nur eine Welle zeigt: Dateilänge erfragen und
-  einen „FRAME"-Wähler bauen (Idee abgelehnt, aber Fallback).
-- **Gesamtplan:** siehe **4g** (neu sortiert, Tag 4 Abend). **Nächster Build ("Punkt 0")**: (a) OSC-Seite: alle Regler wieder in **einer** Zeile in der
-  Größe der MOD-Seite (POS A/B in diese Zeile), Wavetable-Fenster wieder höher; (b) DEST der LFO-Seite (und des EG) bekommt „Off" (neue Synths starten auf Off,
-  alte Songs behalten ihr Ziel; ersetzt den Matrix-Umbau); (c) Panels (Piano Roll, Automation …) rasten von unten auf halber Höhe ein, der **Inhalt (Noten,
-  Automation) liegt beim Öffnen immer im Fokus mit optimaler Skalierung** (Zoom/Scroll auf die Inhalte, Breite und Höhe automatisch), alles bleibt manuell veränderbar.
-- **Arbeitsregel neu (Besitzer):** Mehr als eine UI-Änderung pro Testbuild ist erwünscht; Builds bündeln. Rückfragen über das Fragen-Panel mit
-  Multiple Choice, letzte Option jeweils zum Selbstschreiben (das Panel bietet „Other" automatisch).
-- Alle Tests, Clippy und fmt waren vor dem Push grün.
+- **Letzter getesteter Build:** das Synth-Paket (Lauf 46194423759, `f1b60c0`): Osc-Seite, Custom-WAV, Hüllkurven alles gut; LFO-Fehler gemeldet (jetzt als DEST Off behoben).
+  Letzter bestätigter Stand in `STAENDE.md`.
+- **Neuester Build ("Punkt 0 + Import"), noch nicht getestet,** Commit siehe `git log`: (1) OSC-Seite: alle sechs Regler in **einer** Zeile in der Größe der MOD-Seite,
+  Wavetable-Fenster höher; (2) **DEST OFF** (Schalter auf der LFO- und der EG-Seite, CSTM-Bytes 100/104, Standard aus = alte Songs unverändert);
+  (3) Clip-Editoren öffnen auf **halber Höhe** (`ui::split::OPEN_SPLIT`, nur in der echten App: `MainScreen::half_open`), das Piano Roll zeigt seine Noten
+  eingepasst (ganzer Clip in der Breite, Tonhöhen in der Höhe, `fit_view`), ein Automations-Clip ohne gespeicherte Ansicht seine Punkte von erstem bis letztem;
+  (4) beim Ziehen aus einem Browser (Modules-Browser, Preset-Picker) wird der Browser ausgeblendet, damit man die Ablage-Stelle sieht;
+  (5) **Android: Ablegen von außen** (`HoneydewActivity.installDrop`, `android::drag_hover/take_dropped`, `file_drag::native_*`): Linie schon beim Ziehen, Vorhang nur wenn
+  kein Ziel; Dateien werden im Hintergrund in den Cache kopiert und wie ein Desktop-Drop importiert (nicht in der Cloud testbar, hängt von der Quell-App ab);
+  (6) SONGS > Import: neuer Eintrag **Import several files** (Mehrfachauswahl, geht wie ein Ordner in die Bibliothek nach Dateityp); **Import folder** gab es schon.
+- **Offen im Test (Besitzer, auf dem Handy):** Einrasten auf halber Höhe, Browser-Ausblenden, Ablegen aus dem Dateimanager (Samsung „Eigene Dateien" im Mehrfenstermodus
+  oder DeX), Mehrfachimport.
+- **Gesamtplan:** siehe **4g**. Zurückgestellt (nicht gelöscht): Automation in der Zeitleiste (4f), Navigator, Track-Köpfe, Rest der Liste.
+- **Arbeitsregeln:** Mehrere UI-Änderungen pro Build erwünscht; Rückfragen über das Fragen-Panel (letzte Option zum Selbstschreiben); am Ende jedes Builds den restlichen Plan
+  als kurze Liste nennen und neu Eingetragenes markieren.
 
 ## 1. Worum es geht
 
@@ -241,7 +240,7 @@ Kern in `src/app/auto_record.rs` vorhanden; offen ist ein sichtbarer Schalter (A
 
 Korrektur: Der Spektrum-Analyser hinter der Filter-Anzeige ist **schon gebaut** (`live_bands`); Filter-Zusatztypen BP/Notch/Comb und DRIVE auch; farbige Tabs und Bogen-Regler auch.
 
-**0. Nächster Build:** OSC-Seite (eine Reglerzeile, Mod-Größe, höhere Fenster), DEST „Off", Einrasten auf halber Höhe mit Inhalt im Fokus (siehe Abschnitt 0).
+**0. (gebaut, im Test)** OSC-Seite, DEST OFF, Einrasten auf halber Höhe mit Inhalt im Fokus, Browser ausblenden, Ablegen von außen, Mehrfachimport (siehe Abschnitt 0).
 **1. Import und Drag and Drop** (neu, Besitzer Tag 4 Abend; Details unten): (a) beim Ziehen aus dem Browser den Browser ausblenden, damit man die Ablage-Stelle sieht
  (er kommt zurück, wenn man abbricht); (b) Ablegen von außen (Dateimanager) auf Android mit Ablegelinie schon vor dem Drop, Import im Hintergrund;
  (c) Mehrfach- und Ordner-Import. Ausgangslage: `ui/file_drag.rs` (Vorhang, Ablegelinie, `Place`), `app/file_drop.rs` (Kopie nach `My Samples`, Decodieren auf dem

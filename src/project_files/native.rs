@@ -91,6 +91,36 @@ impl FileProvider for NativeFiles {
         });
     }
 
+    /// Several files at once, each by its name and path, as a picked folder's files are.
+    #[cfg(not(mobile))]
+    fn open_files(&mut self) {
+        let (done, rx) = self.later();
+        self.opening = Some(rx);
+        std::thread::spawn(move || {
+            let files = pollster::block_on(rfd::AsyncFileDialog::new().pick_files());
+            done(files.map(|files| {
+                FileEvent::Folder(
+                    (files.iter())
+                        .map(|f| (f.file_name(), f.path().to_string_lossy().into_owned()))
+                        .collect(),
+                )
+            }));
+        });
+    }
+
+    /// The system picker with several documents allowed; Java gives their names and URIs, as for a folder.
+    #[cfg(target_os = "android")]
+    fn open_files(&mut self) {
+        let (done, rx) = self.later();
+        self.opening = Some(rx);
+        crate::android::pick_documents(move |picked| {
+            done(picked.map(|picked| match picked {
+                Ok(files) => FileEvent::Folder(files),
+                Err(err) => FileEvent::Failed(OPEN_FAILED, err),
+            }));
+        });
+    }
+
     /// The folder dialog, then its files listed, on a worker.
     #[cfg(not(mobile))]
     fn open_folder(&mut self) {

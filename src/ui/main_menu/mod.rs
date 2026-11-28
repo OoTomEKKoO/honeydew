@@ -133,6 +133,8 @@ pub enum MainMenuAction {
     /// SONGS `Import`'s `Import folder` (not on the web): the folder picker, then the folder's files into the user
     /// folder ([`crate::project_files::ProjectFiles::pick_folder`]).
     ImportFolder,
+    /// `Import several files`: any number of files at once, into the library by their types.
+    ImportFiles,
     /// A song or an archive in the SONGS list: open the file at this [`SongEntry::path`] (read it with
     /// [`SongLibrary::read`]).
     Open(std::path::PathBuf),

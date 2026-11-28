@@ -744,6 +744,13 @@ impl Slots {
                     rack::show(&mut self.rack, ui, app, *channel, &mut self.clipboard, held)
                 })
             }
+            // A file dragged out of a browser hides it for the drag, so that the playlist under it shows where the file would
+            // land (`ui::file_drag`); it is back once the drag ends, dropped or cancelled.
+            Overlay::ModulesBrowser { .. } | Overlay::PresetPicker { .. }
+                if crate::ui::file_drag::dragging(ui.ctx()) =>
+            {
+                None
+            }
             Overlay::ModulesBrowser { channel, at } => modules_browser::show(
                 &mut self.modules_browser,
                 &mut self.preset_picker,

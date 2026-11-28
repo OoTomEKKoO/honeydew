@@ -392,6 +392,11 @@ fn songs_buttons_return_their_actions() {
     assert_eq!(rig.click_text("Import file"), Some(MainMenuAction::Import));
     rig.click_text("Import");
     assert_eq!(
+        rig.click_text("Import several files"),
+        Some(MainMenuAction::ImportFiles)
+    );
+    rig.click_text("Import");
+    assert_eq!(
         rig.click_text("Import folder"),
         Some(MainMenuAction::ImportFolder)
     );

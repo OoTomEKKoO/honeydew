@@ -226,6 +226,85 @@ pub extern "system" fn Java_dev_daijro_honeydew_HoneydewActivity_onLeaving(
     }
 }
 
+/// An external drag over the window, which `HoneydewActivity`'s drag listener reports (a file dragged from a file manager in
+/// split screen or DeX): where it is, in pixels, while it hovers, and the files and place of a drop, which Java has copied into
+/// the app's cache. The next frame reads them ([`drag_hover`], [`drag_dropped_at`], [`take_dropped`]); [`BACK_WAKE`] asks
+/// for it.
+#[derive(Default)]
+struct ExternalDrag {
+    hover: Option<(f32, f32)>,
+    dropped: Vec<PathBuf>,
+    dropped_at: Option<(f32, f32)>,
+}
+
+static EXTERNAL_DRAG: Mutex<ExternalDrag> = Mutex::new(ExternalDrag {
+    hover: None,
+    dropped: Vec::new(),
+    dropped_at: None,
+});
+
+fn wake() {
+    if let Some(ctx) = BACK_WAKE.get() {
+        ctx.request_repaint();
+    }
+}
+
+/// Where an external drag hovers now, in pixels.
+pub fn drag_hover() -> Option<(f32, f32)> {
+    EXTERNAL_DRAG.lock().ok().and_then(|d| d.hover)
+}
+
+/// Where the files of a drop waiting for the next frame landed, in pixels.
+pub fn drag_dropped_at() -> Option<(f32, f32)> {
+    let d = EXTERNAL_DRAG.lock().ok()?;
+    (!d.dropped.is_empty()).then_some(d.dropped_at).flatten()
+}
+
+/// The files of a drop, once.
+pub fn take_dropped() -> Vec<PathBuf> {
+    EXTERNAL_DRAG
+        .lock()
+        .map(|mut d| {
+            d.dropped_at = None;
+            std::mem::take(&mut d.dropped)
+        })
+        .unwrap_or_default()
+}
+
+/// A drag entered, moved over or left the window (`inside`), at `x`, `y` pixels.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_daijro_honeydew_HoneydewActivity_onDragHover(
+    _env: jni::JNIEnv<'_>,
+    _class: jni::objects::JClass<'_>,
+    x: jni::sys::jfloat,
+    y: jni::sys::jfloat,
+    inside: jni::sys::jboolean,
+) {
+    if let Ok(mut d) = EXTERNAL_DRAG.lock() {
+        d.hover = (inside != 0).then_some((x, y));
+    }
+    wake();
+}
+
+/// Files dropped at `x`, `y` pixels, copied into the cache: their paths, each ending in `\0`; or an error.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_daijro_honeydew_HoneydewActivity_onFilesDropped(
+    mut env: jni::JNIEnv<'_>,
+    _class: jni::objects::JClass<'_>,
+    paths: jni::objects::JString<'_>,
+    x: jni::sys::jfloat,
+    y: jni::sys::jfloat,
+) {
+    let files = text(&mut env, &paths).unwrap_or_default();
+    let files: Vec<PathBuf> = files.split_terminator('\0').map(PathBuf::from).collect();
+    if let Ok(mut d) = EXTERNAL_DRAG.lock() {
+        d.hover = None;
+        d.dropped_at = (!files.is_empty()).then_some((x, y));
+        d.dropped.extend(files);
+    }
+    wake();
+}
+
 /// Back was pressed (Android 13 and up hand it to `HoneydewActivity`'s back callback, not as a key) and waits for
 /// the next frame ([`take_back`]), which [`BACK_WAKE`] asks for.
 static BACK: AtomicBool = AtomicBool::new(false);
@@ -324,6 +403,19 @@ pub fn pick_folder(done: impl FnOnce(PickedFolder) + Send + 'static) {
     *PICKING_FOLDER.lock().expect("picker lock") = Some(Box::new(done));
     let opened = with_activity(|env, activity| {
         env.call_method(activity, "openFolder", "()V", &[])
+            .map(drop)
+    });
+    if let Err(err) = opened {
+        finish(&PICKING_FOLDER, Some(Err(err)));
+    }
+}
+
+/// Opens the system document picker with several documents allowed (`HoneydewActivity.openDocuments`); `done` gets
+/// their names and URIs, as for a folder ([`pick_folder`]), on a Java thread.
+pub fn pick_documents(done: impl FnOnce(PickedFolder) + Send + 'static) {
+    *PICKING_FOLDER.lock().expect("picker lock") = Some(Box::new(done));
+    let opened = with_activity(|env, activity| {
+        env.call_method(activity, "openDocuments", "()V", &[])
             .map(drop)
     });
     if let Err(err) = opened {

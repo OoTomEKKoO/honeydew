@@ -4,6 +4,7 @@ import android.Manifest;
 import android.app.AlertDialog;
 import android.app.NativeActivity;
 import android.content.ClipData;
+import android.content.ClipDescription;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
@@ -25,6 +26,8 @@ import android.provider.DocumentsContract.Document;
 import android.provider.OpenableColumns;
 import android.provider.Settings;
 import android.text.InputType;
+import android.view.DragAndDropPermissions;
+import android.view.DragEvent;
 import android.view.View;
 import android.view.Window;
 import android.view.WindowInsets;
@@ -55,6 +58,8 @@ public final class HoneydewActivity extends NativeActivity {
     private static native void onDocumentPicked(String path, String error);
     private static native void onFolderPicked(String files, String error);
     private static native void onFilesCopied(String error);
+    private static native void onDragHover(float x, float y, boolean inside);
+    private static native void onFilesDropped(String paths, float x, float y);
     private static native void onMic(boolean granted);
     private static native void onHeadphones(boolean on);
     private static native void onInterrupted();
@@ -67,6 +72,7 @@ public final class HoneydewActivity extends NativeActivity {
     private static final int RECORD_AUDIO = 3;
     private static final int LIBRARY_FOLDER = 4;
     private static final int READ_STORAGE = 5;
+    private static final int OPEN_DOCUMENTS = 6;
     private long openLimit;
     private AudioFocusRequest focus;
     private volatile boolean quitting;
@@ -91,6 +97,7 @@ public final class HoneydewActivity extends NativeActivity {
         onDisplayDpi(getResources().getDisplayMetrics().xdpi);
         super.onCreate(state);
         hideSystemBars();
+        installDrop();
         getSystemService(AudioManager.class).registerAudioDeviceCallback(outputs, null);
         // Back goes to the app (Android 13 and up; older ones send it as a key): it closes the topmost message, popup
         // or panel, and with none open it asks "Exit Honeydew?" (#147; see quit). Without it Android 16 left the app
@@ -302,6 +309,102 @@ public final class HoneydewActivity extends NativeActivity {
                 startActivityForResult(intent, OPEN_DOCUMENT);
             } catch (RuntimeException e) {
                 onDocumentPicked(null, String.valueOf(e.getMessage()));
+            }
+        });
+    }
+
+    // Files dragged in from another app (a file manager in split screen, Samsung DeX): Rust shows where they would land
+    // while they hover, and imports them on the drop. Only drags that carry audio or other binary files are taken, never text.
+    private void installDrop() {
+        View root = findViewById(android.R.id.content);
+        if (root == null) return;
+        root.setOnDragListener((view, event) -> {
+            switch (event.getAction()) {
+                case DragEvent.ACTION_DRAG_STARTED:
+                    return carriesFiles(event.getClipDescription());
+                case DragEvent.ACTION_DRAG_ENTERED:
+                case DragEvent.ACTION_DRAG_LOCATION:
+                    onDragHover(event.getX(), event.getY(), true);
+                    return true;
+                case DragEvent.ACTION_DRAG_EXITED:
+                case DragEvent.ACTION_DRAG_ENDED:
+                    onDragHover(0f, 0f, false);
+                    return true;
+                case DragEvent.ACTION_DROP:
+                    dropped(event);
+                    return true;
+                default:
+                    return false;
+            }
+        });
+    }
+
+    private static boolean carriesFiles(ClipDescription description) {
+        if (description == null) return false;
+        for (int i = 0; i < description.getMimeTypeCount(); i++) {
+            String type = description.getMimeType(i);
+            if (type.startsWith("audio/") || type.startsWith("application/") || type.equals("*/*")) return true;
+        }
+        return false;
+    }
+
+    // The dropped files are copied into the cache (each in a folder of its own, so that equal names never meet) on their own
+    // thread, and their paths go to Rust with where the drop was: Rust imports them like a drop on desktop.
+    private void dropped(DragEvent event) {
+        ClipData clip = event.getClipData();
+        float x = event.getX(), y = event.getY();
+        if (clip == null) {
+            onDragHover(0f, 0f, false);
+            return;
+        }
+        DragAndDropPermissions permissions = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N
+                ? requestDragAndDropPermissions(event) : null;
+        ArrayList<Uri> uris = new ArrayList<>();
+        for (int i = 0; i < clip.getItemCount(); i++) {
+            Uri uri = clip.getItemAt(i).getUri();
+            if (uri != null) uris.add(uri);
+        }
+        new Thread(() -> {
+            StringBuilder paths = new StringBuilder();
+            File root = new File(getCacheDir(), "dropped");
+            deleteTree(root);
+            for (int i = 0; i < uris.size(); i++) {
+                try {
+                    File dir = new File(root, String.valueOf(i));
+                    if (!dir.isDirectory() && !dir.mkdirs()) continue;
+                    File file = new File(dir, displayName(uris.get(i)));
+                    try (InputStream in = getContentResolver().openInputStream(uris.get(i));
+                         OutputStream out = new FileOutputStream(file)) {
+                        if (in == null) continue;
+                        copy(in, out, Long.MAX_VALUE);
+                    }
+                    paths.append(file.getPath()).append('\0');
+                } catch (Exception ignored) {
+                }
+            }
+            if (permissions != null) permissions.release();
+            onFilesDropped(paths.toString(), x, y);
+        }).start();
+    }
+
+    private static void deleteTree(File file) {
+        File[] children = file.listFiles();
+        if (children != null) for (File child : children) deleteTree(child);
+        file.delete();
+    }
+
+    // SONGS `Import several files`: the system picker with several documents allowed. Their names and URIs go back as a
+    // picked folder's files do (`\0`-ended pairs), and Rust copies them into the library by their types.
+    public void openDocuments() {
+        runOnUiThread(() -> {
+            Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                    .addCategory(Intent.CATEGORY_OPENABLE)
+                    .setType("*/*")
+                    .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+            try {
+                startActivityForResult(intent, OPEN_DOCUMENTS);
+            } catch (RuntimeException e) {
+                onFolderPicked(null, String.valueOf(e.getMessage()));
             }
         });
     }
@@ -559,6 +662,32 @@ public final class HoneydewActivity extends NativeActivity {
             if (tree == null) onLibraryFolderPicked(null, null);
             else if (path == null) onLibraryFolderPicked(null, "Pick a folder on the phone's storage or an SD card.");
             else onLibraryFolderPicked(path, null);
+            return;
+        }
+        if (request == OPEN_DOCUMENTS) {
+            ArrayList<Uri> uris = new ArrayList<>();
+            if (result == RESULT_OK && data != null) {
+                ClipData clip = data.getClipData();
+                if (clip != null) {
+                    for (int i = 0; i < clip.getItemCount(); i++) {
+                        Uri uri = clip.getItemAt(i).getUri();
+                        if (uri != null) uris.add(uri);
+                    }
+                } else if (data.getData() != null) {
+                    uris.add(data.getData());
+                }
+            }
+            if (uris.isEmpty()) {
+                onFolderPicked(null, null);
+                return;
+            }
+            new Thread(() -> {
+                StringBuilder files = new StringBuilder();
+                for (Uri uri : uris) {
+                    files.append(displayName(uri)).append('\0').append(uri.toString()).append('\0');
+                }
+                onFolderPicked(files.toString(), null);
+            }).start();
             return;
         }
         if (request != OPEN_DOCUMENT && request != OPEN_FOLDER) {
