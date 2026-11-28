@@ -222,7 +222,7 @@ pub fn reconcile(old: &[Event], new: &[Event], locks: &[Lock]) -> Option<Vec<Loc
             if stays(at) {
                 kept.push(*lock);
             }
-        } else if !(deleted.contains(&at) && !stays(at)) {
+        } else if !deleted.contains(&at) || stays(at) {
             kept.push(*lock);
         }
     }
