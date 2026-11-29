@@ -122,6 +122,8 @@ Display: Die GUI lässt sich hier nur eingeschränkt ausprobieren (Tests + ggf. 
   (in Gruppen zu je vier Fragen, bei Bedarf mehrere Panels hintereinander), mit **vier** Antwortmöglichkeiten statt nur drei, wo sinnvoll
   (Mehrfachauswahl erlaubt) und immer mit Platz für eigenen Text. Nichts weglassen, damit der Besitzer beim Testen nichts vergisst.
   Am Ende jedes Builds den Restplan als kurze Liste nennen, Neues markieren.
+- **Nach der Feedback-Runde erst abstimmen, dann bauen (Besitzer, Tag 4 Abend).** Nie sofort loslegen: Nach der Abfrage und dem Freitext-Feedback den Plan des nächsten
+  Builds mit dem Besitzer abstimmen (Fragen-Panel). Ein Build besteht immer aus (1) den Verbesserungen aus dem Feedback und (2) weiteren Features, die gemeinsam bestimmt werden.
 - **Zwischenstände.** Bei längeren Aufgaben dem Besitzer zwischendurch kurz sagen, woran gerade gearbeitet wird (ein bis zwei Sätze
   zwischen den Schritten), nicht erst am Ende.
 - **Rücksprung-Punkte.** Nach jedem Build, der sich bewährt hat, den Commit in `STAENDE.md` eintragen (Datei erklärt auch, wie
