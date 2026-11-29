@@ -54,6 +54,9 @@ pub const UNSOLO: NodeId = 6;
 // Sizes in U.
 /// The icon cell's width, which is also the collapsed column's.
 pub const CELL_W: f32 = 2.0;
+/// The line for the name at the top of an open column's coloured cell, and its inset from the cell's sides (U).
+const NAME_BAND: f32 = 0.65;
+const NAME_INSET: f32 = 0.1;
 const MUTE_W: f32 = 1.5;
 const SOLO_W: f32 = 1.5;
 /// Pan and level are knobs (Tag 4), as wide as the row is tall (2 U at least, 3 U at most): the expanded column is
@@ -241,8 +244,33 @@ pub fn show(
             };
             // Smaller on a collapsed track's thin row (#83), and smaller still in the closed column (Tag 4: the symbols say
             // little); the whole cell is the icon's room again.
-            let scale = (cell.height() / icon_edge(1.0, m)).min(ICON_SCALE);
-            draw_icon(&painter, cell, row.icon, icon_ink, scale, m);
+            // Once the column is open, the name takes a line at the top of the coloured cell and the icon the room below it (Tag 4,
+            // package 11 feedback: the coloured part stays small).
+            let open = col.expanded && !row.collapsed;
+            let room = if open {
+                cell.with_min_y(cell.top() + m.u(NAME_BAND))
+            } else {
+                cell
+            };
+            let scale = (room.height() / icon_edge(1.0, m)).min(ICON_SCALE);
+            draw_icon(&painter, room, row.icon, icon_ink, scale, m);
+            if open {
+                let ch = &song.channels[row.channel];
+                let line = cell
+                    .with_max_y(cell.top() + m.u(NAME_BAND))
+                    .shrink2(vec2(m.u(NAME_INSET), 0.0));
+                let font = m.font_id(FontSize::Pt8);
+                let name = display_name(&ch.name, ch.kind);
+                widgets::truncated(
+                    &painter,
+                    line,
+                    Align2::CENTER_CENTER,
+                    name,
+                    font,
+                    icon_ink,
+                    5,
+                );
+            }
             if col.multitrack && row.armed {
                 let (center, radius) = armed_dot(cell, m);
                 painter.circle_filled(center, radius, icon_ink);
@@ -279,19 +307,23 @@ pub fn show(
             strip(&mut ui, cx, song, row, &mini, ink, peaks, &mut out);
             continue;
         }
-        // The name stands at the left of the stack, after the icon cell, in the app's text colour (not the track's: it must
-        // read on any track colour), and ends before the pan knob so that it never lies over a dial (Tag 4, package 9).
-        let pan_left = placed.iter().find(|p| p.0 == PAN).map(|p| p.1.left());
-        let starts = match kind {
-            RowKind::Sub => rect.left(),
-            _ => rect.left() + m.u(CELL_W),
-        };
-        label.min.x = starts + m.u(LABEL_INSET);
-        if let Some(x) = pan_left {
-            label.max.x = (x - m.u(LABEL_INSET)).max(label.min.x);
+        // A sub-track's name stands at the left of its row, in the app's text colour, up to its slider; a primary row's is in
+        // its coloured cell (above).
+        if kind == RowKind::Sub {
+            label.min.x = rect.left() + m.u(CURRENT_TRIANGLE) + m.u(LABEL_INSET);
+            if let Some(x) = placed.iter().find(|p| p.0 == SLIDER).map(|p| p.1.left()) {
+                label.max.x = (x - m.u(LABEL_INSET)).max(label.min.x);
+            }
+            widgets::truncated(
+                &painter,
+                label,
+                Align2::LEFT_TOP,
+                name,
+                font,
+                c.text.to_color32(),
+                5,
+            );
         }
-        let name_ink = c.text.to_color32();
-        widgets::truncated(&painter, label, Align2::LEFT_TOP, name, font, name_ink, 5);
         if kind == RowKind::Sub {
             sub_slider(&mut ui, cx, song, row, &placed, ink, &mut out);
         } else {

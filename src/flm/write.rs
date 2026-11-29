@@ -634,18 +634,11 @@ fn write_clip(
         })?;
     }
     // Honeydew's loop state: an `HDLp`, which an older reader skips (and then fits the loop in bars again). A flags byte (bit 0:
-    // the loop was set by hand), a count byte, then the pads' own loops as u8 pad and f64 beats.
-    if matches!(kind, LaneKind::Notes | LaneKind::Drums)
-        && (clip.file.loop_free || !clip.file.pad_loops.is_empty())
-    {
+    // the loop was set by hand) and a count byte, always 0 (it once counted pad lengths).
+    if matches!(kind, LaneKind::Notes | LaneKind::Drums) && clip.file.loop_free {
         writer.chunk(*b"HDLp", |writer| {
-            writer.u8(u8::from(clip.file.loop_free))?;
-            writer.u8(u8::try_from(clip.file.pad_loops.len()).unwrap_or(u8::MAX))?;
-            for &(pad, beats) in clip.file.pad_loops.iter().take(usize::from(u8::MAX)) {
-                writer.u8(pad)?;
-                writer.raw(&beats.to_le_bytes())?;
-            }
-            Ok(())
+            writer.u8(1)?;
+            writer.u8(0)
         })?;
     }
     write_raw(writer, &clip.file.unknown_chunks)

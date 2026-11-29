@@ -1149,7 +1149,7 @@ impl Reader {
                     clip.file.locks = locks(child.payload);
                 }
                 b"HDLp" if matches!(kind, LaneKind::Notes | LaneKind::Drums) => {
-                    (clip.file.loop_free, clip.file.pad_loops) = loop_state(child.payload);
+                    clip.file.loop_free = loop_free(child.payload);
                 }
                 b"CLSm" => {
                     let (_, mut sample) = self.slot(&child)?;
@@ -1186,27 +1186,10 @@ fn table_chunk(payload: &[u8]) -> Option<(usize, crate::song::TableData)> {
     (osc < 2).then_some((usize::from(osc), table))
 }
 
-/// An `HDLp` (`flm::write`): a flags byte (bit 0: the loop was set by hand), a count byte, then that many records of u8 pad
-/// and f64 beats. A record whose length is not a positive finite number is dropped; the rest are sorted by pad, the last
-/// record of a pad winning. A short payload reads as far as it goes.
-fn loop_state(payload: &[u8]) -> (bool, Vec<(u8, f64)>) {
-    let Some((&[flags, count], rest)) = payload.split_first_chunk::<2>() else {
-        return (false, Vec::new());
-    };
-    let mut pads: Vec<(u8, f64)> = rest
-        .as_chunks::<9>()
-        .0
-        .iter()
-        .take(usize::from(count))
-        .filter_map(|r| {
-            let beats = f64::from_le_bytes(r[1..9].try_into().ok()?);
-            (beats.is_finite() && beats > 0.0).then_some((r[0], beats))
-        })
-        .collect();
-    pads.reverse();
-    pads.sort_by_key(|p| p.0);
-    pads.dedup_by_key(|p| p.0);
-    (flags & 1 != 0, pads)
+/// An `HDLp` (`flm::write`): a flags byte (bit 0: the loop was set by hand) and a count byte. Records after them (pad
+/// lengths, written by builds 9 and 10 of the fork, which were taken out again) are ignored. A short payload is no flag.
+fn loop_free(payload: &[u8]) -> bool {
+    payload.first().is_some_and(|flags| flags & 1 != 0)
 }
 
 /// An `HDLk` (`flm::write`): 20-byte records of u32 tick, u8 key, 3 reserved bytes, i32 instance id, i32 param, f32

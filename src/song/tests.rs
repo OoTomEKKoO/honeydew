@@ -2148,8 +2148,7 @@ fn shaped_automation_segments_round_trip_through_flm_and_default_ones_write_the_
 }
 
 #[test]
-fn a_hand_set_loop_and_the_pads_own_loops_round_trip_through_flm_and_a_song_without_them_writes_the_same_bytes()
- {
+fn a_hand_set_loop_round_trips_through_flm_and_a_song_without_one_writes_the_same_bytes() {
     let mut song = Song::default();
     let li = song.channels[0].add_lane(LaneKind::Drums);
     song.channels[0].lanes[li].add_clip(0, 4.0);
@@ -2158,17 +2157,15 @@ fn a_hand_set_loop_and_the_pads_own_loops_round_trip_through_flm_and_a_song_with
     let c = &mut song.channels[0].lanes[li].clips[0];
     c.loop_len_beats = 3.25;
     c.file.loop_free = true;
-    c.file.pad_loops = vec![(1, 3.75), (3, 2.0)];
     let bytes = crate::flm::write(&song).unwrap();
     assert_eq!(bytes.windows(4).filter(|w| *w == b"HDLp").count(), 1);
     let read = crate::flm::read(&bytes).unwrap();
     let back = &read.channels[0].lanes[li].clips[0];
     assert_eq!(back.loop_len_beats, 3.25);
     assert!(back.file.loop_free);
-    assert_eq!(back.file.pad_loops, vec![(1, 3.75), (3, 2.0)]);
-    // Without them the bytes are as before (an older reader's file loads and writes back unchanged).
+    // Without it the bytes are as before (an older reader's file loads and writes back unchanged).
     let c = &mut song.channels[0].lanes[li].clips[0];
-    (c.loop_len_beats, c.file.loop_free, c.file.pad_loops) = (4.0, false, Vec::new());
+    (c.loop_len_beats, c.file.loop_free) = (4.0, false);
     assert_eq!(crate::flm::write(&song).unwrap(), plain);
 }
 

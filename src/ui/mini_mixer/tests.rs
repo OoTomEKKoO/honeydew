@@ -438,7 +438,8 @@ fn controls_and_labels_show_only_at_c_1() {
     let texts: Vec<String> = rig.texts().into_iter().map(|t| t.0).collect();
     // Master: no `Solo`. The synth, the drums: `Solo` each.
     assert_eq!(texts.iter().filter(|t| *t == "Solo").count(), 2);
-    assert!(texts.contains(&"MASTER".to_owned()));
+    // The names are cut to the 2 U coloured cell ("MA...R" for MASTER).
+    assert!(texts.iter().any(|t| t.starts_with("MA")));
 }
 
 #[test]
@@ -453,10 +454,14 @@ fn the_name_is_8_pt_left_and_top_in_the_text_colour_with_the_kinds_default() {
     let find = |label: &str| texts.iter().find(|t| t.0 == label).cloned().expect(label);
     // 8 pt at U = 32: floor(32·8/16) = 16 px.
     let (_, color, size, rect) = find("Lead");
-    assert_eq!((color, size), (colors().text.to_color32(), 16.0));
-    // Left-aligned 0.5 U after the icon cell (2 U), its top t below the row's.
-    assert!((rect.left() - 2.5 * U).abs() < 1.0, "{rect:?}");
-    assert!((rect.top() - (ROW_H + T)).abs() < 1e-3, "{rect:?}");
+    // The current track's cell is filled with its colour: the name is dark on it (`moduleFill`), as the icon is.
+    assert_eq!((color, size), (colors().module_fill.to_color32(), 16.0));
+    // A line at the top of the coloured cell (2 U wide), centred, above the icon.
+    assert!((rect.center().x - U).abs() < 1.0, "{rect:?}");
+    assert!(
+        rect.top() >= ROW_H && rect.bottom() <= ROW_H + 0.7 * U,
+        "{rect:?}"
+    );
     // The kinds' default names, which may be cut in the room the name has (3 U).
     let like = |name: &str| {
         let head = &name[..2];
@@ -467,7 +472,11 @@ fn the_name_is_8_pt_left_and_top_in_the_text_colour_with_the_kinds_default() {
         .expect(name)
     };
     like("MASTER");
-    assert_eq!(like("CHANNEL").1, colors().text.to_color32());
+    assert_eq!(
+        like("CHANNEL").1,
+        rig.ink(2),
+        "in the track's colour on an uncoloured cell"
+    );
     like("AUX");
     // A sub-track row shows its track's name.
     let label = rig.song.channels[1].lanes[1].label.clone();
@@ -484,14 +493,10 @@ fn a_long_name_is_cut_in_the_middle_keeping_five_characters() {
     let texts = rig.texts();
     let cut = texts
         .iter()
-        .find(|t| t.0.contains("..."))
+        .find(|t| t.0.starts_with('A') && t.0.contains("..."))
         .expect("a truncated name");
-    // The name has the room between the icon cell and the pan knob (3 U): cut in the middle, both ends kept.
-    assert!(
-        cut.0.starts_with("A ") && cut.0.ends_with("nts"),
-        "{}",
-        cut.0
-    );
+    // The name has the coloured cell's line (2 U): cut in the middle.
+    assert!(cut.0.starts_with('A') && cut.0.ends_with('s'), "{}", cut.0);
     assert!(cut.3.width() <= 3.0 * U, "{:?}", cut.3);
 }
 
