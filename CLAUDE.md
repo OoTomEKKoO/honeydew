@@ -124,6 +124,8 @@ Display: Die GUI lässt sich hier nur eingeschränkt ausprobieren (Tests + ggf. 
   Am Ende jedes Builds den Restplan als kurze Liste nennen, Neues markieren.
 - **Nach der Feedback-Runde erst abstimmen, dann bauen (Besitzer, Tag 4 Abend).** Nie sofort loslegen: Nach der Abfrage und dem Freitext-Feedback den Plan des nächsten
   Builds mit dem Besitzer abstimmen (Fragen-Panel). Ein Build besteht immer aus (1) den Verbesserungen aus dem Feedback und (2) weiteren Features, die gemeinsam bestimmt werden.
+- **Kontext sparen (Besitzer, Tag 4):** Gezielt lesen (erst `grep`, dann nur die nötigen Zeilen mit `offset`/`limit`, keine ganzen großen Dateien) und Test-/Build-Ausgaben in eine Datei
+  im Scratchpad schreiben und nur die Fehlschläge und Kernzeilen ansehen. Aufteilen der Builds und Hilfsagenten sind vorerst **nicht** gewünscht.
 - **Zwischenstände.** Bei längeren Aufgaben dem Besitzer zwischendurch kurz sagen, woran gerade gearbeitet wird (ein bis zwei Sätze
   zwischen den Schritten), nicht erst am Ende.
 - **Rücksprung-Punkte.** Nach jedem Build, der sich bewährt hat, den Commit in `STAENDE.md` eintragen (Datei erklärt auch, wie
