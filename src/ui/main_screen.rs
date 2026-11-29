@@ -46,9 +46,9 @@ use crate::ui::{UiCtx, chord_editor, chord_keyboard, gesture, keyboard, popup, w
 /// The transport bar's height, in U: the bottom panel's button bar, above the keyboard settings strip.
 pub(crate) const TRANSPORT_H: f32 = 1.75;
 const HEADER_W: f32 = 1.5;
-/// How much wider the expanded header column is (13.5 U in all), and its per-frame law c ← c + 0.4·(t − c), snapping
-/// to t within 0.05 (the drum mixer column's law).
-const HEADER_GROW: f32 = 12.0;
+/// How much wider the expanded header column is (8.75 U in all since the pan and level became knobs, Tag 4), and its
+/// per-frame law c ← c + 0.4·(t − c), snapping to t within 0.05 (the drum mixer column's law).
+const HEADER_GROW: f32 = 7.25;
 const COLUMN_RATE: f32 = 0.4;
 const COLUMN_SNAP: f32 = 0.05;
 const ROW_H: f32 = 2.0;
@@ -516,7 +516,7 @@ pub struct MainScreen {
     pub(crate) strip_open: bool,
     /// The last touch on the master's keys, which play nothing, in egui time: its notice shows for 2 s.
     notice_at: Option<f64>,
-    /// The header column's expansion c (0: 1.5 U, 1: 13.5 U) and its target, which a tap on the current track's header
+    /// The header column's expansion c (0: 1.5 U, 1: 8.75 U) and its target, which a tap on the current track's header
     /// toggles.
     pub(crate) column: (f32, f32),
     /// A header press is held past its long press: the touch is the header's, and the scroller's no more. (Undecided,
@@ -856,6 +856,28 @@ impl MainScreen {
         let auto = grid_ticks(axis, app.song.time_sig, m);
         self.clips
             .keys(ui, app, self.snap.grid(auto, app.song.time_sig));
+        // The navigator bar (Tag 4) over the playlist's bottom edge: the whole project small, the view a rectangle in it; a
+        // press centres the view there.
+        if settings.navigator_bar
+            && let Some(bar) = crate::ui::navigator::bar_rect(track_area, m)
+        {
+            let view = crate::ui::navigator::View {
+                beat: self.scroll_x,
+                beats: f64::from(grid.width() / axis.beat_w),
+                row: f64::from(self.scroll_y / row_h),
+                rows: f64::from(track_area.height() / row_h),
+            };
+            let at = (&*app.song, tracks, tick);
+            if let Some((beat, row)) =
+                crate::ui::navigator::show(ui, &cx, bar, at, (view, content.end))
+            {
+                self.scroller = Scroller::default();
+                let max_x = (2.0 * content.end - view.beats).max(0.0);
+                self.scroll_x = (beat - view.beats / 2.0).clamp(0.0, max_x);
+                let max_y = (content.rows as f32 * row_h - track_area.height()).max(0.0);
+                self.scroll_y = ((row - view.rows / 2.0) as f32 * row_h).clamp(0.0, max_y);
+            }
+        }
         // A file dragged over the playlist: where it would land.
         let rows: Vec<_> = (placed.iter())
             .map(|&(i, at)| {
@@ -2597,6 +2619,36 @@ mod tests {
         );
         assert_eq!((s.meters, s.redo.right()), (None, s.hide.left()));
         assert_eq!(s.dividers.len(), 2);
+    }
+
+    /// The navigator bar (Tag 4) draws over the playlist's bottom edge, and a tap on it centres the view on that spot of the
+    /// song: right of the middle moves the time on, left of it back.
+    #[test]
+    fn a_tap_on_the_navigator_bar_centres_the_view_there() {
+        let mut rig = Rig::new(song_with_a_clip());
+        rig.frame(vec![]);
+        let before = (rig.screen.scroll_x, rig.screen.scroll_y);
+        let bar = rig
+            .ctx
+            .read_response(Id::new("navigator_bar"))
+            .expect("the bar shows")
+            .rect;
+        assert!(bar.height() > 0.0 && bar.bottom() < 380.0, "{bar:?}");
+        // A tap at 60 % along the bar: the song's 64 beats and its tail, so about beat 40 is centred.
+        let at = pos2(bar.left() + 0.6 * bar.width(), bar.center().y);
+        rig.click(at);
+        rig.frame(vec![]);
+        assert!(
+            rig.screen.scroll_x > before.0 + 5.0,
+            "{} → {}",
+            before.0,
+            rig.screen.scroll_x
+        );
+        // A tap near the start goes back to the song's beginning.
+        let start = pos2(bar.left() + 0.02 * bar.width(), bar.center().y);
+        rig.click(start);
+        rig.frame(vec![]);
+        assert!(rig.screen.scroll_x < 2.0, "{}", rig.screen.scroll_x);
     }
 
     #[test]
@@ -5974,13 +6026,13 @@ mod tests {
             widths.push(rig.screen.header_w(&f.m) / 32.0);
         }
         // From the frame after the tap: 0.4, 0.64, 0.784 …, snapping at 0.953 (within 0.05 of 1).
-        let want = [0.4, 0.64, 0.784, 0.8704, 0.92224, 1.0, 1.0].map(|c: f32| 1.5 + 12.0 * c);
+        let want = [0.4, 0.64, 0.784, 0.8704, 0.92224, 1.0, 1.0].map(|c: f32| 1.5 + 7.25 * c);
         for (w, want) in widths.iter().zip(want) {
             assert!((w - want).abs() < 1e-3, "{widths:?}");
         }
         // The grid starts t = 2 points after it.
         let f = rig.frame(vec![]);
-        assert_eq!(f.grid_left, 13.5 * 32.0 + 2.0);
+        assert_eq!(f.grid_left, 8.75 * 32.0 + 2.0);
         // Two taps: no double-tap action, the second closes it again.
         rig.click(header_at(2));
         assert_eq!(rig.screen.column.1, 0.0);
@@ -6562,7 +6614,7 @@ mod tests {
         });
         assert_eq!(lane.map(|l| l.0.left()), Some(50.0));
         let f = expanded(song_with_a_clip()).frame(vec![]);
-        assert_eq!(f.grid_left, 13.5 * 32.0 + 2.0);
+        assert_eq!(f.grid_left, 8.75 * 32.0 + 2.0);
     }
 
     #[test]
@@ -6641,9 +6693,9 @@ mod tests {
             .into_iter()
             .find(|t| t.0 == "New Song")
             .expect("the song name");
-        // 12 pt at U = 32: 24 px, `text`, centred in (2 U, 0, 13.5 U − 2 U, ruler h).
+        // 12 pt at U = 32: 24 px, `text`, centred in (2 U, 0, 8.75 U − 2 U, ruler h).
         assert_eq!((name.1, name.2), (theme_colors().text.to_color32(), 24.0));
-        let want = Rect::from_min_size(pos2(64.0, 0.0), vec2(13.5 * 32.0 - 64.0, TOP)).center();
+        let want = Rect::from_min_size(pos2(64.0, 0.0), vec2(8.75 * 32.0 - 64.0, TOP)).center();
         assert!((name.3.center() - want).length() < 1.0, "{:?}", name.3);
         // A song with a title shows it.
         rig.song.title = "Groove".into();

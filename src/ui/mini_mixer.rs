@@ -21,9 +21,9 @@
 //!
 //! The armed-record dot keeps its place and takes the icon's ink (the channel colour, `moduleFill` on the current
 //! cell); the sub-tracks triangle and the current sub-track's triangle show collapsed too (they are neither controls
-//! nor labels); the expanded meters are drawn under the level slider, the left peak on the lower bar.
+//! nor labels); the expanded meters are two thin vertical bars at the level knob's right edge (as the collapsed cell's, the left peak first).
 
-use eframe::egui::{Align2, Color32, Id, Rect, Shape, Stroke, Ui, UiBuilder, pos2, vec2};
+use eframe::egui::{self, Align2, Color32, Id, Rect, Shape, Stroke, Ui, UiBuilder, pos2, vec2};
 use honeydew_audio::device::ModuleMeter;
 
 use crate::icons::{draw_icon, icon_edge};
@@ -50,15 +50,18 @@ pub const HEADER: NodeId = 4;
 pub const SLIDER: NodeId = 5;
 /// The master row's `Unsolo All`.
 pub const UNSOLO: NodeId = 6;
+/// The level strip at a collapsed icon cell's right edge (a control id only, not a layout leaf).
+const LEVEL_CELL: NodeId = 7;
 
 // Sizes in U.
 /// The icon cell's width, which is also the collapsed column's.
 pub const CELL_W: f32 = 1.5;
 const MUTE_W: f32 = 1.5;
 const SOLO_W: f32 = 1.5;
-const PAN_W: f32 = 2.75;
-const LEVEL_W: f32 = 6.0;
-const SUB_SLIDER_W: f32 = 8.75;
+/// Pan and level are knobs (Tag 4), which keeps the expanded column 8.75 U wide instead of 13.5 U.
+const PAN_W: f32 = 2.0;
+const LEVEL_W: f32 = 2.0;
+const SUB_SLIDER_W: f32 = 4.0;
 /// `Unsolo All`'s height at most.
 const UNSOLO_H: f32 = 1.25;
 /// The level slider's (and the sub-track slider's) right margin.
@@ -70,10 +73,6 @@ const CURRENT_TRIANGLE: f32 = 0.4;
 /// The disc behind the mute pill and the `Solo` text: its radius as a share of min(w, h), and its growth when pressed.
 const DISC_SHARE: f32 = 0.4;
 const PRESSED_GROWTH: f32 = 1.05;
-/// The expanded meters: their inset from the slider's ends, their bottom's from its bottom, their height's share.
-const METER_INSET: f32 = 0.5;
-const METER_BOTTOM: f32 = 0.25;
-const METER_SHARE: f32 = 1.0 / 8.0;
 
 /// What a header row is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -238,6 +237,8 @@ pub fn show(
                 for bar in collapsed_meters(cell, peaks, m) {
                     painter.rect_filled(bar, 0.0, icon_ink);
                 }
+                // The level too, while the column is closed: a vertical drag on the cell's right edge.
+                collapsed_level(&mut ui, cx, song, row, cell, ink, &mut out);
             }
         }
         if !col.expanded {
@@ -332,26 +333,78 @@ pub(crate) fn vertical_meters(span: Rect, peaks: [f32; 2], t: f32) -> Vec<Rect> 
         .collect()
 }
 
-/// The expanded meters inside the level slider's `slider` rect: from x + 0.5 U, (w − 1 U)·m wide, h/8 tall each; the
-/// lower bar (the left peak) ends 0.25 U above the slider's bottom, the upper one 1 px above the lower. Empty bars are
-/// left out.
-fn expanded_meters(slider: Rect, peaks: [f32; 2], m: &Metrics) -> Vec<Rect> {
-    let h = slider.height() * METER_SHARE;
-    let left = slider.left() + m.u(METER_INSET);
-    let len = (slider.width() - m.u(2.0 * METER_INSET)).max(0.0);
-    let mut bottom = slider.bottom() - m.u(METER_BOTTOM);
-    let mut bars = Vec::new();
-    for p in peaks {
-        let w = len * meter(p);
-        if w > 0.0 {
-            bars.push(Rect::from_min_max(
-                pos2(left, bottom - h),
-                pos2(left + w, bottom),
-            ));
-        }
-        bottom -= h + 1.0 / m.ppp();
+/// The width of the strip at a collapsed icon cell's right edge that takes a level drag, in U, and how many cell heights a full
+/// sweep of the level takes.
+const LEVEL_STRIP_W: f32 = 0.6;
+const LEVEL_SWEEP: f32 = 3.0;
+
+/// The track level while the header column is closed (Tag 4): a vertical drag on the right edge of a primary row's icon cell
+/// (where its meters stand) moves the level, up for louder, a full sweep taking [`LEVEL_SWEEP`] cell heights; a tick and
+/// the value show while it is held. A tap there still belongs to the header (the strip senses drags only). One param edit.
+fn collapsed_level(
+    ui: &mut Ui,
+    cx: &UiCtx,
+    song: &mut Song,
+    row: TrackRow,
+    cell: Rect,
+    ink: Color32,
+    out: &mut Output,
+) {
+    let (m, c) = (cx.m, &cx.theme.colors);
+    // Not on a collapsed track's thin row (#83).
+    if cell.height() < m.u(1.0) {
+        return;
     }
-    bars
+    let strip = Rect::from_x_y_ranges(
+        cell.right() - m.u(LEVEL_STRIP_W)..=cell.right(),
+        cell.y_range(),
+    );
+    let id = control_id(row.channel, LEVEL_CELL);
+    let response = ui.interact(strip, id, egui::Sense::drag());
+    let key = id.with("start");
+    let params = &mut song.channels[row.channel].params.0;
+    if response.drag_started() {
+        ui.data_mut(|d| d.insert_temp(key, params[0]));
+    }
+    if response.dragged()
+        && let (Some(start), Some(total)) = (
+            ui.data(|d| d.get_temp::<f32>(key)),
+            response.total_drag_delta(),
+        )
+    {
+        let v = (start - total.y / (LEVEL_SWEEP * cell.height())).clamp(0.0, 1.0);
+        if v != params[0] {
+            params[0] = v;
+            let target = AutomationTarget {
+                instance_id: 0,
+                param: 0,
+            };
+            out.changes.push((row.channel, target, v));
+        }
+        out.touch = None;
+    }
+    if response.dragged() {
+        // The tick at the level and its value, over the cell.
+        let v = params[0];
+        let y = cell.bottom() - v * cell.height();
+        let painter = ui.painter();
+        painter.rect_filled(
+            Rect::from_x_y_ranges(cell.left()..=cell.right(), y - m.t()..=y + m.t()),
+            0.0,
+            ink,
+        );
+        let text = CHANNEL_PARAMS[0].display_text(v);
+        let font = m.font_id(FontSize::Pt8);
+        let pill = Rect::from_center_size(cell.center(), vec2(cell.width(), m.u(0.7)));
+        painter.rect_filled(pill, m.u(0.2), c.menu_fill.to_color32());
+        painter.text(
+            pill.center(),
+            Align2::CENTER_CENTER,
+            text,
+            font,
+            c.text.to_color32(),
+        );
+    }
 }
 
 /// The down triangle in `cell` while the channel's sub-tracks are hidden: base from (cx − 2t, bottom − 4t) to
@@ -444,14 +497,15 @@ fn strip(
             // Honeydew change (#171): their value texts, for the drag bubble.
             PAN => {
                 let pan = |v| CHANNEL_PARAMS[1].display_text(v);
-                widgets::h_slider(ui, cx, &control(0.5), &mut params[1], pan).changed()
+                widgets::knob(ui, cx, &control(0.5), &mut params[1], pan).changed()
             }
             _ => {
-                for bar in expanded_meters(r, peaks, m) {
+                // The level meters stand at the knob's right edge, thin, the left peak left of the right one.
+                for bar in vertical_meters(r.shrink2(vec2(0.0, m.u(0.2))), peaks, m.t()) {
                     ui.painter().rect_filled(bar, 0.0, ink);
                 }
                 let level = |v| CHANNEL_PARAMS[0].display_text(v);
-                widgets::h_slider(ui, cx, &control(widgets::UNITY), &mut params[0], level).changed()
+                widgets::knob(ui, cx, &control(widgets::UNITY), &mut params[0], level).changed()
             }
         };
         let target = AutomationTarget {

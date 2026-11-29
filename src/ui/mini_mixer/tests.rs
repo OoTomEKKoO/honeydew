@@ -40,10 +40,10 @@ fn xs_u(placed: &[(NodeId, Rect)]) -> Vec<(NodeId, f32, f32)> {
 
 #[test]
 fn at_c_1_the_stack_is_header_mute_solo_pan_and_level_at_their_u() {
-    // A 13.5 U row, 2 U less the 1 px gap: header 0–1.5, mute 1.5–3, `Solo` 3–4.5, pan 4.5–7.25, level 7.25–13.25.
+    // An 8.75 U row, 2 U less the 1 px gap: header 0–1.5, mute 1.5–3, `Solo` 3–4.5, pan 4.5–6.5, level 6.5–8.5 (Tag 4: knobs).
     // The same in points at ppp 1 and 2 (U = 32 points at both).
     for ppp in [1.0, 2.0] {
-        let row = r(0.0, 0.0, 13.5 * U, ROW_H - 1.0 / ppp);
+        let row = r(0.0, 0.0, 8.75 * U, ROW_H - 1.0 / ppp);
         let placed = parts(RowKind::Primary, row, true, &m(ppp));
         assert_eq!(
             xs_u(&placed),
@@ -51,8 +51,8 @@ fn at_c_1_the_stack_is_header_mute_solo_pan_and_level_at_their_u() {
                 (HEADER, 0.0, 1.5),
                 (MUTE, 1.5, 3.0),
                 (SOLO, 3.0, 4.5),
-                (PAN, 4.5, 7.25),
-                (LEVEL, 7.25, 13.25)
+                (PAN, 4.5, 6.5),
+                (LEVEL, 6.5, 8.5)
             ],
             "ppp {ppp}"
         );
@@ -66,15 +66,15 @@ fn at_c_1_the_stack_is_header_mute_solo_pan_and_level_at_their_u() {
 
 #[test]
 fn the_masters_unsolo_all_takes_mute_and_solo_so_its_pan_and_level_line_up() {
-    let row = r(0.0, 0.0, 13.5 * U, 63.0);
+    let row = r(0.0, 0.0, 8.75 * U, 63.0);
     let placed = parts(RowKind::Master, row, true, &m(1.0));
     assert_eq!(
         xs_u(&placed),
         [
             (HEADER, 0.0, 1.5),
             (UNSOLO, 1.5, 4.5),
-            (PAN, 4.5, 7.25),
-            (LEVEL, 7.25, 13.25)
+            (PAN, 4.5, 6.5),
+            (LEVEL, 6.5, 8.5)
         ]
     );
     assert_eq!(
@@ -88,10 +88,10 @@ fn the_masters_unsolo_all_takes_mute_and_solo_so_its_pan_and_level_line_up() {
 }
 
 #[test]
-fn a_sub_track_row_is_a_4_5_u_header_and_an_8_75_u_slider() {
-    let row = r(0.0, 64.0, 13.5 * U, 127.0);
+fn a_sub_track_row_is_a_4_5_u_header_and_a_4_u_slider() {
+    let row = r(0.0, 64.0, 8.75 * U, 127.0);
     let placed = parts(RowKind::Sub, row, true, &m(2.0));
-    assert_eq!(xs_u(&placed), [(HEADER, 0.0, 4.5), (SLIDER, 4.5, 13.25)]);
+    assert_eq!(xs_u(&placed), [(HEADER, 0.0, 4.5), (SLIDER, 4.5, 8.5)]);
     assert_eq!(
         header_rect(RowKind::Sub, row, true, &m(1.0)).width(),
         4.5 * U
@@ -572,33 +572,52 @@ fn solo_is_a_text_disc_with_module_fill_text_while_on_and_a_tap_toggles_param_3(
 }
 
 #[test]
-fn pan_and_level_follow_the_finger_one_to_one_and_a_double_tap_resets_them() {
+fn pan_and_level_are_knobs_that_a_vertical_drag_turns_and_a_double_tap_resets() {
     let mut rig = Rig::new(true);
     let level = part(RowKind::Primary, 1, LEVEL);
     let pan = part(RowKind::Master, 0, PAN);
-    // The level track runs 0.5 U in from both ends: a quarter of it is +0.25.
-    let track = level.width() - U;
-    let v0 = rig.song.channels[1].params.0[0];
-    let from = pos2(level.left() + 0.5 * U + v0 * track, level.center().y);
-    rig.drag(from, from + vec2(0.25 * track, 0.0));
-    let v = rig.song.channels[1].params.0[0];
-    assert!((v - (v0 + 0.25).min(1.0)).abs() < 1e-3, "{v0} → {v}");
+    // Level: a long drag up turns the knob to its top, one param edit stream of level changes only.
+    rig.song.channels[1].params.0[0] = 0.5;
+    rig.frame(vec![]);
+    let from = level.center();
+    rig.drag(from, from - vec2(0.0, 1500.0));
+    assert_eq!(rig.song.channels[1].params.0[0], 1.0);
     assert!(rig.changes.iter().all(|c| c.1.param == 0 && c.0 == 1));
     // A double tap: the Level reset, 0.85312.
     rig.tap(from);
     rig.tap(from);
     assert_eq!(rig.song.channels[1].params.0[0], widgets::UNITY);
-    // The master's pan: dragged, then reset to the middle.
+    // The master's pan: dragged down to the left end, then reset to the middle.
     let mid = pan.center();
-    rig.drag(mid, mid - vec2(0.25 * (pan.width() - U), 0.0));
-    assert!((rig.song.channels[0].params.0[1] - 0.25).abs() < 1e-3);
-    rig.tap(pos2(pan.left() + 0.5 * U + 0.25 * (pan.width() - U), mid.y));
-    rig.tap(pos2(pan.left() + 0.5 * U + 0.25 * (pan.width() - U), mid.y));
+    rig.drag(mid, mid + vec2(0.0, 1500.0));
+    assert_eq!(rig.song.channels[0].params.0[1], 0.0);
+    rig.tap(mid);
+    rig.tap(mid);
     assert_eq!(rig.song.channels[0].params.0[1], 0.5);
 }
 
 #[test]
-fn the_sliders_are_3t_tracks_whose_thumbs_grow_from_4_5t_to_5_985t() {
+fn the_closed_column_sets_the_level_by_a_vertical_drag_on_the_cells_right_edge() {
+    let mut rig = Rig::new(false);
+    let cell = row(1, 1.5 * U);
+    rig.song.channels[1].params.0[0] = 0.5;
+    rig.frame(vec![]);
+    // 0.25 U in from the cell's right edge, mid height: up 2 rows of the cell raises it, and only the level changes.
+    let from = pos2(cell.right() - 0.25 * U, cell.center().y);
+    rig.drag(from, from - vec2(0.0, 0.75 * cell.height()));
+    let v = rig.song.channels[1].params.0[0];
+    assert!((v - 0.75).abs() < 0.05, "{v}");
+    assert!(rig.changes.iter().all(|c| c.1.param == 0 && c.0 == 1));
+    // Down past the bottom: silence. A tap there changes nothing (it is the header's).
+    rig.drag(from, from + vec2(0.0, 3.0 * cell.height()));
+    assert_eq!(rig.song.channels[1].params.0[0], 0.0);
+    rig.changes.clear();
+    rig.tap(from);
+    assert!(rig.changes.is_empty());
+}
+
+#[test]
+fn the_knobs_show_the_channels_pan_and_level_in_the_channel_colour() {
     let mut rig = Rig::new(true);
     rig.song.channels[1].params.0[1] = 1.0;
     rig.song.channels[1].params.0[0] = 0.0;
@@ -607,33 +626,21 @@ fn the_sliders_are_3t_tracks_whose_thumbs_grow_from_4_5t_to_5_985t() {
         part(RowKind::Primary, 1, PAN),
         part(RowKind::Primary, 1, LEVEL),
     );
-    let control_fill = colors().control_fill.to_color32();
-    let thumb = |at: Rect| {
-        (rig.circles().into_iter())
-            .filter(|c| at.contains(c.0) && c.2 == control_fill)
+    // Each knob is a round body inside its own part, as tall as the row allows.
+    let bodies = |at: Rect| {
+        rig.circles()
+            .into_iter()
+            .filter(|c| at.contains(c.0))
             .map(|c| c.1)
-            .next()
-            .unwrap()
+            .fold(0.0_f32, f32::max)
     };
-    // Pan at the far right of a bipolar range: 5.985 t. Level at 0: 4.5 t.
-    assert!((thumb(pan) - 5.985 * T).abs() < 1e-3);
-    assert!((thumb(level) - 4.5 * T).abs() < 1e-3);
-    // The tracks: 3t tall, centred, 0.5 U in.
-    let tracks: Vec<Rect> = (rig.rects().into_iter())
-        .filter(|&(rr, f)| {
-            f == control_fill && rr.height() == 3.0 * T && level.contains(rr.center())
-        })
-        .map(|p| p.0)
-        .collect();
-    assert_eq!(
-        tracks,
-        [r(
-            level.left() + 0.5 * U,
-            level.center().y - 3.0,
-            level.right() - 0.5 * U,
-            level.center().y + 3.0
-        )]
-    );
+    for at in [pan, level] {
+        let radius = bodies(at);
+        assert!(
+            radius > 0.3 * U && radius <= 0.5 * at.width().min(at.height()),
+            "{radius}"
+        );
+    }
 }
 
 fn peak(channel: usize, left: f32, right: f32) -> ModuleMeter {
@@ -652,42 +659,32 @@ fn peak(channel: usize, left: f32, right: f32) -> ModuleMeter {
 }
 
 #[test]
-fn expanded_meters_are_two_bars_inside_the_level_slider() {
+fn expanded_meters_are_two_thin_bars_at_the_level_knobs_right_edge() {
     let mut rig = Rig::new(true);
     rig.meters = vec![peak(2, 1.0, 0.5)];
     rig.frame(vec![]);
     let level = part(RowKind::Primary, 4, LEVEL);
     let ink = rig.ink(2);
+    let span = level.shrink2(vec2(0.0, 0.2 * U));
+    let want = vertical_meters(span, [1.0, 0.5], T);
     let mut bars: Vec<Rect> = (rig.rects().into_iter())
         .filter(|&(rr, f)| {
             f == ink
-                && level.contains(rr.center())
-                && rr.height() < 0.5 * U
-                && rr.height() != 3.0 * T
+                && want
+                    .iter()
+                    .any(|w| w.min.x == rr.min.x && w.max.x == rr.max.x)
         })
         .map(|p| p.0)
         .collect();
-    bars.sort_by(|a, b| b.bottom().total_cmp(&a.bottom()));
-    let h = level.height() / 8.0;
-    let lower_bottom = level.bottom() - 0.25 * U;
-    let len = level.width() - U;
-    let near =
-        |a: Rect, b: Rect| (a.min - b.min).length() < 1e-3 && (a.max - b.max).length() < 1e-3;
-    let want = |bottom: f32, v: f32| {
-        r(
-            level.left() + 0.5 * U,
-            bottom - h,
-            level.left() + 0.5 * U + len * meter(v),
-            bottom,
-        )
-    };
+    bars.sort_by(|a, b| a.left().total_cmp(&b.left()));
     assert_eq!(bars.len(), 2, "{bars:?}");
-    assert!(near(bars[0], want(lower_bottom, 1.0)), "{:?}", bars[0]);
-    assert!(
-        near(bars[1], want(lower_bottom - h - 1.0, 0.5)),
-        "{:?}",
-        bars[1]
-    );
+    for (bar, want) in bars.iter().zip(&want) {
+        assert!(
+            (bar.min - want.min).length() < 1e-3 && (bar.max - want.max).length() < 1e-3,
+            "{bar:?} {want:?}"
+        );
+        assert!(level.contains(bar.center()));
+    }
 }
 
 #[test]
