@@ -584,10 +584,10 @@ fn channel_settings_is_on_the_dialog_base_the_dim_then_the_panel() {
     assert_eq!(rig.overlays().len(), 1, "the dialog's first frame");
     let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1170.0, 540.0));
     let m = crate::metrics::Metrics::from_pixels_per_point(1.0, crate::metrics::DEFAULT_UI_SCALE);
-    // 20 U × 5.75 U on an instrument channel (10 U wide on others), centred in the content area above the transport
-    // bar.
+    // 20 U × 9.6 U on an instrument channel (10 U wide on others; the colour palettes made it taller), centred in the
+    // content area above the transport bar.
     let area = crate::ui::main_screen::Regions::new(screen, &m).area;
-    let boxed = egui::Rect::from_center_size(area.center(), egui::vec2(20.0 * 32.0, 5.75 * 32.0));
+    let boxed = egui::Rect::from_center_size(area.center(), egui::vec2(20.0 * 32.0, 9.6 * 32.0));
     let painted = crate::ui::dialog::painted_rects(rig.out.shapes.iter().map(|s| &s.shape));
     let colors = crate::theme::theme_by_id(0).colors;
     crate::ui::dialog::assert_base(&painted, &colors, screen, boxed);
@@ -2429,4 +2429,55 @@ fn a_collapsed_tracks_mini_on_and_solo_mute_and_solo_its_channel() {
     assert_eq!(rig.app.main_screen.column, (1.0, 1.0), "no header tap");
     rig.frame(vec![]);
     assert_eq!(rig.app.history.steps(), steps);
+}
+
+/// The colour menu's palettes: a tap on a swatch gives the channel that tone and hue in one undo step, and the slider then
+/// moves the hue inside the tone.
+#[test]
+fn a_palette_swatch_gives_the_channel_its_tone_and_hue_and_the_slider_keeps_the_tone() {
+    use crate::theme::{Tone, split_hue};
+    let mut rig = Rig::with_drums_and_synth();
+    rig.track_menu(2, SETTINGS);
+    rig.frame(vec![]);
+    let dialog = Id::new("channel_settings");
+    let before = rig.app.song.channels[2].hue;
+    // Tone `r` (0 Vivid, 1 Pastel, 2 Neon), swatch `k` of 10: the tap sets offset + k/9.
+    for (r, k, tone) in [
+        (1, 3, Tone::Pastel),
+        (2, 9, Tone::Neon),
+        (0, 0, Tone::Vivid),
+    ] {
+        let swatch = rig
+            .ctx
+            .read_response(dialog.with(("swatch", r, k)))
+            .expect("a swatch")
+            .rect;
+        assert!(swatch.bottom() < PANEL_TOP, "{swatch:?}");
+        rig.click(swatch.center());
+        rig.frame(vec![]);
+        let (got, base) = split_hue(rig.app.song.channels[2].hue);
+        assert_eq!(got, tone, "row {r}");
+        assert!((base - k as f32 / 9.0).abs() < 1e-5, "{base}");
+    }
+    // In the Neon tone the slider moves the hue and the tone stays.
+    let neon = rig
+        .ctx
+        .read_response(dialog.with(("swatch", 2, 0)))
+        .expect("a swatch")
+        .rect;
+    rig.click(neon.center());
+    rig.frame(vec![]);
+    let slider = rig
+        .ctx
+        .read_response(dialog.with("color"))
+        .expect("slider")
+        .rect;
+    rig.press(slider.center());
+    rig.drag_to(slider.center() + vec2(60.0, 0.0));
+    rig.release(slider.center() + vec2(60.0, 0.0));
+    let (tone, base) = split_hue(rig.app.song.channels[2].hue);
+    assert_eq!(tone, Tone::Neon);
+    assert!(base > 0.0);
+    rig.frame(escape());
+    let _ = before;
 }

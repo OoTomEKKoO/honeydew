@@ -456,14 +456,68 @@ pub fn hsl_to_rgb(h: f32, s: f32, l: f32) -> (f32, f32, f32) {
     (channel(h + 0.33333), channel(h), channel(h - 0.33333))
 }
 
-/// Colour of a channel with hue value `h` (clamped to `[0,1]`) under `theme`.
+/// The tone of a channel colour (Tag 4), kept in its hue value so that the file format stays as it is: `Vivid` is the theme's
+/// own saturation and lightness, `Pastel` a soft one, `Neon` a glowing one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tone {
+    Vivid,
+    Pastel,
+    Neon,
+}
+
+impl Tone {
+    pub const ALL: [Tone; 3] = [Tone::Vivid, Tone::Pastel, Tone::Neon];
+
+    /// What the tone adds to a hue value in `[0,1]`: 0, 2 or 4 (the bands `[0,1]`, `[2,3]` and `[4,5]`).
+    pub fn offset(self) -> f32 {
+        match self {
+            Tone::Vivid => 0.0,
+            Tone::Pastel => 2.0,
+            Tone::Neon => 4.0,
+        }
+    }
+
+    /// The tone's name in the colour menu.
+    pub fn label(self) -> &'static str {
+        match self {
+            Tone::Vivid => "Vivid",
+            Tone::Pastel => "Pastel",
+            Tone::Neon => "Neon",
+        }
+    }
+}
+
+/// A channel's stored hue value `h` as its tone and its hue in `[0,1]`: values up to 2 are `Vivid` (an out-of-range hue
+/// clamps to the ends, as it always did), `[2,4)` `Pastel`, from 4 `Neon`.
+pub fn split_hue(h: f32) -> (Tone, f32) {
+    let h = if h.is_finite() {
+        h.clamp(0.0, 5.0)
+    } else {
+        0.0
+    };
+    let (tone, base) = if h >= 4.0 {
+        (Tone::Neon, h - 4.0)
+    } else if h >= 2.0 {
+        (Tone::Pastel, h - 2.0)
+    } else {
+        (Tone::Vivid, h)
+    };
+    (tone, base.clamp(0.0, 1.0))
+}
+
+/// Colour of a channel with stored hue value `h` ([`split_hue`]: its tone and its hue in `[0,1]`) under `theme`.
 pub fn channel_color(h: f32, theme: &Theme) -> Rgba {
-    let hue = (0.83 + 0.73 * h.clamp(0.0, 1.0)).rem_euclid(1.0);
-    let (r, g, b) = hsl_to_rgb(
-        hue,
-        theme.options.accent_saturation,
-        theme.options.accent_lightness,
-    );
+    let (tone, base) = split_hue(h);
+    let hue = (0.83 + 0.73 * base).rem_euclid(1.0);
+    let (saturation, lightness) = match tone {
+        Tone::Vivid => (
+            theme.options.accent_saturation,
+            theme.options.accent_lightness,
+        ),
+        Tone::Pastel => (0.65, 0.80),
+        Tone::Neon => (1.0, 0.56),
+    };
+    let (r, g, b) = hsl_to_rgb(hue, saturation, lightness);
     Rgba::rgb(r, g, b)
 }
 
@@ -646,11 +700,38 @@ mod tests {
         let c = channel_color(0.9178, &theme_by_id(0));
         assert_color_near(c, 0x4CF5F5, 3.0 / 255.0);
         assert_eq!(c.a, 1.0);
-        // h is clamped: 5.0 behaves like 1.0.
+        // h is clamped inside the vivid band: 1.5 behaves like 1.0.
         assert_eq!(
-            channel_color(5.0, &theme_by_id(0)),
+            channel_color(1.5, &theme_by_id(0)),
             channel_color(1.0, &theme_by_id(0))
         );
+    }
+
+    #[test]
+    fn a_hue_value_carries_its_tone_and_the_tones_differ() {
+        for tone in Tone::ALL {
+            for base in [0.0, 0.25, 1.0] {
+                assert_eq!(
+                    split_hue(tone.offset() + base),
+                    (tone, base),
+                    "{tone:?} {base}"
+                );
+            }
+        }
+        let theme = theme_by_id(0);
+        let colours: Vec<Rgba> = Tone::ALL
+            .iter()
+            .map(|t| channel_color(t.offset() + 0.5, &theme))
+            .collect();
+        assert!(colours[0] != colours[1] && colours[1] != colours[2] && colours[0] != colours[2]);
+        // Pastel is lighter than vivid, and neon more saturated than pastel.
+        let light = |c: Rgba| c.r.max(c.g).max(c.b) + c.r.min(c.g).min(c.b);
+        assert!(light(colours[1]) > light(colours[0]));
+        let spread = |c: Rgba| c.r.max(c.g).max(c.b) - c.r.min(c.g).min(c.b);
+        assert!(spread(colours[2]) > spread(colours[1]));
+        // Not a number or a huge value never leaves the bands.
+        assert_eq!(split_hue(f32::NAN), (Tone::Vivid, 0.0));
+        assert_eq!(split_hue(99.0), (Tone::Neon, 1.0));
     }
 
     #[test]

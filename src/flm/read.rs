@@ -1345,7 +1345,8 @@ fn header(chunk: &Chunk<'_>, channel: &mut Channel) -> Result<(f64, String), Flm
     let display = reader.char::<1024>()?;
     channel.zipped = reader.u32()? != 0;
     let row = reader.f64()?;
-    channel.hue = reader.f32()?.clamp(0.0, 1.0);
+    // The hue carries Honeydew's colour tone in its value ([`crate::theme::split_hue`]): `[0,1]` vivid, `[2,3]` pastel, `[4,5]` neon.
+    channel.hue = reader.f32()?.clamp(0.0, 5.0);
     channel.file.view = [reader.f64_or(0.0), reader.f64_or(0.0)];
     channel.file.input_monitoring = reader.u32_or(0) != 0;
     channel.file.record_armed = reader.u32_or(0) != 0;

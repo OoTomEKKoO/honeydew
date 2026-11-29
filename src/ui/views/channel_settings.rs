@@ -14,12 +14,12 @@ use crate::metrics::FontSize;
 use crate::midi::device::{MidiChoice, menu};
 use crate::params::{menu_index, menu_value};
 use crate::song::ChannelFileState;
-use crate::theme::channel_color;
+use crate::theme::{Tone, channel_color, split_hue};
 use crate::ui::UiCtx;
 use crate::ui::widgets::{Button, Control, ParamMenu, button, h_slider, menu_button};
 
 /// The box, in U.
-const SIZE: [f32; 2] = [10.0, 5.75];
+const SIZE: [f32; 2] = [10.0, 9.6];
 /// Inset of the rows from the box's sides.
 const PAD: f32 = 0.5;
 /// Rows from the box's top: (top, height), in U.
@@ -27,6 +27,13 @@ const TITLE: (f32, f32) = (0.25, 1.0);
 const CAPTION: (f32, f32) = (1.5, 0.5);
 const FIELD: (f32, f32) = (2.0, 1.25);
 const SLIDER: (f32, f32) = (3.5, 2.0);
+/// The colour palettes (Tag 4): three tones of [`PALETTE_SWATCHES`] ready colours, each a row of this height, from this top,
+/// with this gap between the rows; a swatch's share of its row's width left of the tone's name is [`PALETTE_LABEL`] U.
+const PALETTE_TOP: f32 = 5.7;
+const PALETTE_ROW: f32 = 1.1;
+const PALETTE_GAP: f32 = 0.2;
+const PALETTE_LABEL: f32 = 1.7;
+const PALETTE_SWATCHES: usize = 10;
 /// The close X's cell at the top-right corner.
 const CLOSE: f32 = 1.5;
 /// The monitor and arm buttons' disc: 0.7 × half the rect height, as the rack's input row; and the gap after each.
@@ -145,12 +152,16 @@ pub fn show(ui: &mut egui::Ui, app: &mut AppCtx, channel: usize, name: &mut Stri
             }
 
             let ink = channel_color(hue, theme).to_color32();
+            // The slider moves the hue inside the channel's tone; the palettes below pick tone and hue at once.
+            let (tone, mut base) = split_hue(hue);
             let control = Control {
                 menu: ParamMenu::Off,
                 bipolar: false,
-                ..Control::new(id.with("color"), row(SLIDER), "Channel Color", ink, hue)
+                ..Control::new(id.with("color"), row(SLIDER), "Channel Color", ink, base)
             };
-            h_slider(ui, &app.cx, &control, &mut hue, |_| String::new());
+            h_slider(ui, &app.cx, &control, &mut base, |_| String::new());
+            hue = tone.offset() + base;
+            hue = palettes(ui, &app.cx, id, &row, hue);
             if midi {
                 let colors = &theme.colors;
                 let contrast = colors
@@ -186,6 +197,53 @@ pub fn show(ui: &mut egui::Ui, app: &mut AppCtx, channel: usize, name: &mut Stri
         ctx.memory_mut(|mem| mem.surrender_focus(id.with("name")));
     }
     close.then_some(Nav::Close)
+}
+
+/// The three palettes (Vivid, Pastel, Neon) as rows of swatches in the left column (`row`): a tap on a swatch gives the
+/// channel that tone and hue. The current one wears a ring. Returns the (new) stored hue value.
+fn palettes(ui: &mut Ui, cx: &UiCtx, id: Id, row: &dyn Fn((f32, f32)) -> Rect, hue: f32) -> f32 {
+    let (m, colors) = (cx.m, &cx.theme.colors);
+    let (text, font) = (colors.text.to_color32(), m.font_id(FontSize::Pt8));
+    let (now_tone, now_base) = split_hue(hue);
+    let mut chosen = hue;
+    for (r, tone) in Tone::ALL.into_iter().enumerate() {
+        let top = PALETTE_TOP + r as f32 * (PALETTE_ROW + PALETTE_GAP);
+        let line = row((top, PALETTE_ROW));
+        let (label, swatches) = line.split_left_right_at_x(line.left() + m.u(PALETTE_LABEL));
+        ui.painter().text(
+            label.left_center(),
+            Align2::LEFT_CENTER,
+            tone.label(),
+            font.clone(),
+            text,
+        );
+        let w = swatches.width() / PALETTE_SWATCHES as f32;
+        for k in 0..PALETTE_SWATCHES {
+            let base = k as f32 / (PALETTE_SWATCHES - 1) as f32;
+            let cell = Rect::from_min_size(
+                swatches.min + vec2(w * k as f32, 0.0),
+                vec2(w, swatches.height()),
+            )
+            .shrink(m.u(0.06));
+            let response = ui.interact(cell, id.with(("swatch", r, k)), Sense::click());
+            let color = channel_color(tone.offset() + base, cx.theme).to_color32();
+            ui.painter().rect_filled(cell, m.u(0.2), color);
+            let current =
+                tone == now_tone && (base - now_base).abs() < 0.5 / (PALETTE_SWATCHES - 1) as f32;
+            if current {
+                ui.painter().rect_stroke(
+                    cell.expand(m.u(0.02)),
+                    m.u(0.22),
+                    egui::Stroke::new(2.0 * m.t(), text),
+                    egui::StrokeKind::Outside,
+                );
+            }
+            if response.clicked() {
+                chosen = tone.offset() + base;
+            }
+        }
+    }
+    chosen
 }
 
 /// An instrument or drum channel's MIDI input in the right column (`row`), level with the left one's rows: the
