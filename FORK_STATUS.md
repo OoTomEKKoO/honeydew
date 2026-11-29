@@ -9,6 +9,11 @@ Arbeitsregeln und die Architektur; diese Datei den Stand. Nach jedem Schritt hie
 - **Bestätigt (Besitzer):** `f1b60c0` (Synth-Paket) und `c6fde65` weitgehend: Osc-Seite, Reglergröße, Fensterhöhe, DEST OFF (Cutoff bleibt ruhig), Piano Roll und Automation
   eingepasst, Browser/Picker beim Ziehen ausgeblendet, Linie sichtbar, Browser nach Drop zu (bei Abbruch zurück), weiches Einrasten, Ablegen von außen geht. Beide stehen in `STAENDE.md`.
 - **Neuester Build:** Commit siehe `git log` (Schalter „Open editors on half the screen" jetzt unter **User interface**). Noch nicht getestet.
+- **Plan für den nächsten Build (mit dem Besitzer abgestimmt, in Arbeit):** (1) Navigator-Leiste über dem Transport (Clips als farbige Blöcke, Ziehen zum Scrollen, aktueller Abschnitt umrandet,
+  Ein/Aus unter Settings > User interface); (2) Track-Köpfe: Level und Pan als Regler, Tracklevel auch eingeklappt; (3) Rack-Scrollleiste mit Klick (Ein/Aus unter User interface);
+  (4) Channel-Farbmenü größer mit drei Paletten (Bunt, Pastell, Neon) zum Antippen; (5) Popup „neuer Clip" im neuen abgerundeten Design; (6) Transport-Button „Sample-Browser" mit eigenem Icon,
+  links außen über dem Mixer-Symbol; (7) Drag aus dem Browser in Drum-Spuren mit Ablegelinie. Keine Verbesserungen (mp3 im Mehrfachimport klappt nicht, vom Besitzer vorerst akzeptiert).
+  Automation in der Zeitleiste geschoben (Besitzer überlegt sich das Aussehen).
 - **Offen aus dem Feedback:** (1) **Mehrfachimport nahm nur 1 Datei** (Ursache unklar; die Abfrage nennt jetzt „N of unknown type left out", m4a ist z. B. unbekannt; Besitzer fragen,
   was die Abfrage „Import N files?" zeigte); (2) **DEST Off als echter Menüeintrag** statt Schalter (aufwändig, weil der alte Parameter nur 5 Stufen hat; Besitzer entscheidet, ob Umbau);
   (3) Einstellung wählbar Halb/Dreiviertel/Voll (Besitzer: nur An/Aus gewünscht, Ort User interface erledigt).
