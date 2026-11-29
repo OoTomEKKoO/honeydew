@@ -1910,7 +1910,7 @@ impl RackPanel {
         }
         let x = rack.right() / ppp - margin / 2.0;
         let lane = Rect::from_x_y_ranges(x - margin / 2.0..=x + margin / 2.0, y0..=y1);
-        let y = y0 + (self.scroll / max).max(0.0).min(1.0) * travel;
+        let y = y0 + (self.scroll / max).clamp(0.0, 1.0) * travel;
         let grip = Rect::from_center_size(pos2(x, y + grip_h / 2.0), vec2(width, grip_h));
         let touch = Rect::from_x_y_ranges(lane.x_range(), (y - m.u(0.4))..=(y + grip_h + m.u(0.4)));
         let response = ui.interact(touch, ui.id().with("rack scrollbar"), Sense::drag());
@@ -1946,7 +1946,7 @@ impl RackPanel {
         let awake = if response.dragged() || response.is_pointer_button_down_on() {
             1.0
         } else {
-            (1.0 - (idle - GRIP_HOLD) / GRIP_FADE).max(0.0).min(1.0)
+            (1.0 - (idle - GRIP_HOLD) / GRIP_FADE).clamp(0.0, 1.0)
         };
         if awake > 0.0 && awake < 1.0 {
             ui.ctx().request_repaint();

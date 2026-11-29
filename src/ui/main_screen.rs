@@ -4170,28 +4170,6 @@ mod tests {
             .collect()
     }
 
-    /// The `text` discs over the playlist grid (centre, radius, on a `background` α 0.3 rim): the handles have the rim,
-    /// the floating row's light bubbles none.
-    fn grid_discs(f: &Frame) -> Vec<(Pos2, f32, bool)> {
-        let c = theme_colors();
-        let (text, rim) = (
-            c.text.to_color32(),
-            Rgba {
-                a: 0.3,
-                ..c.background
-            }
-            .to_color32(),
-        );
-        let all = circles(f);
-        let rimmed = |p: Pos2| all.iter().any(|c| c.0 == p && c.2 == rim);
-        (all.iter())
-            .filter(|c| {
-                c.2 == text && (TOP..380.0).contains(&c.0.y) && c.0.x < 1100.0 && c.1 < 31.0
-            })
-            .map(|c| (c.0, c.1, rimmed(c.0)))
-            .collect()
-    }
-
     /// [`song_with_a_clip`] with an Audio Clip channel (3) whose one-bar clip from beat 0 does not loop: row 3, x 50 …
     /// 219.6, y 240 … 304.
     fn with_audio() -> Song {
@@ -4843,9 +4821,8 @@ mod tests {
         rig.frame(vec![egui::Event::PointerMoved(CLIP)]);
         rig.frame(vec![button(CLIP, true)]);
         let shown = rig.frame(vec![button(CLIP, false)]);
-        let first = heights(&shown);
-        assert_eq!(first.len(), 1, "{first:?}");
-        assert!(first[0] < 48.0, "{first:?}");
+        // The first frame, the pop-in at 0: the card has no size yet.
+        assert!(heights(&shown).iter().all(|&h| h < 1.0));
         // 0.1 s on (6 frames at 60 Hz): past full size; then 48 points, as the settled card.
         let next = heights(&rig.frame(vec![]));
         assert!(next.iter().all(|&h| h > 48.0), "{next:?}");
@@ -6674,15 +6651,6 @@ mod tests {
         let mut out = Vec::new();
         f.shapes.iter().for_each(|s| walk(&s.shape, &mut out));
         out
-    }
-
-    fn circles(f: &Frame) -> Vec<(Pos2, f32, Color32)> {
-        (f.shapes.iter())
-            .filter_map(|s| match &s.shape {
-                egui::Shape::Circle(c) => Some((c.center, c.radius, c.fill)),
-                _ => None,
-            })
-            .collect()
     }
 
     fn theme_colors() -> crate::theme::ThemeColors {

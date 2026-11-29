@@ -2483,17 +2483,34 @@ fn a_tap_on_a_hit_deletes_it_when_it_alone_is_selected_else_only_deselects() {
     rig.actions.clear();
     rig.boxed(rig.cell(1, 1), rig.cell(2, 5));
     assert_eq!(rig.selection(), [(1, 4), (2, 2)]);
-    rig.click(snare);
+    // (The floating row, a card now, may lie over the first hit: tap the other.)
+    let other = rig.cell(2, 2);
+    rig.click(other);
     assert_eq!(rig.selection(), []);
     assert!(rig.actions.is_empty(), "{:?}", rig.actions);
     // A tap on an empty step while a selection shows only deselects; then it toggles.
     rig.boxed(rig.cell(1, 1), rig.cell(2, 5));
-    let empty = rig.cell(3, 7);
+    // An empty step away from the floating row, which is a card over its buttons now (Tag 4).
+    let copy = rig.text_at("Copy").expect("the floating row shows");
+    let (pad, step) = [(3, 7), (3, 0), (0, 7), (0, 0), (3, 3)]
+        .into_iter()
+        .find(|&(r, c)| {
+            let at = rig.cell(r, c);
+            (at.x - copy.x).abs() > 130.0 || (at.y - copy.y).abs() > 40.0
+        })
+        .expect("a free cell");
+    let empty = rig.cell(pad, step);
     rig.click(empty);
     assert_eq!(rig.selection(), []);
     assert!(rig.actions.is_empty());
     rig.click(empty);
-    assert_eq!(rig.actions, [StepAction::Toggle { pad: 3, step: 7 }]);
+    assert_eq!(
+        rig.actions,
+        [StepAction::Toggle {
+            pad: pad as _,
+            step: step as _
+        }]
+    );
 }
 
 #[test]

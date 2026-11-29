@@ -67,7 +67,7 @@ const FIXED_U: f32 = CELL_W + MUTE_W + SOLO_W + END_MARGIN;
 
 /// The width of a pan or level knob in a row `row_u` U tall: as tall as the row, within [`KNOB_W`].
 pub fn knob_w(row_u: f32) -> f32 {
-    row_u.max(KNOB_W[0]).min(KNOB_W[1])
+    row_u.clamp(KNOB_W[0], KNOB_W[1])
 }
 
 /// The expanded header column's width in U for rows `row_u` U tall: the fixed parts and two knobs.
@@ -112,9 +112,7 @@ impl RowKind {
 /// returned in points.
 pub fn parts(kind: RowKind, row: Rect, expanded: bool, m: &Metrics) -> Vec<(NodeId, Rect)> {
     // The knobs' width follows from the column's: it is `FIXED_U` and two of them.
-    let knob = ((row.width() / m.u(1.0) - FIXED_U) / 2.0)
-        .max(KNOB_W[0])
-        .min(KNOB_W[1]);
+    let knob = ((row.width() / m.u(1.0) - FIXED_U) / 2.0).clamp(KNOB_W[0], KNOB_W[1]);
     let fixed = |id, w| Node::leaf(id).w(Size::U(w)).visible(expanded);
     let tree = match kind {
         RowKind::Sub => Node::hstack([
@@ -481,9 +479,7 @@ fn collapsed_level(
     let resting = down && armed.is_some();
     let dragging = response.dragged() && armed.is_some();
     if dragging && let Some((start, base)) = armed {
-        let v = (start - (total.y - base) / (LEVEL_SWEEP * cell.height()))
-            .max(0.0)
-            .min(1.0);
+        let v = (start - (total.y - base) / (LEVEL_SWEEP * cell.height())).clamp(0.0, 1.0);
         if v != params[0] {
             params[0] = v;
             let target = AutomationTarget {
