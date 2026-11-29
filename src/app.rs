@@ -2841,6 +2841,9 @@ impl HoneydewApp {
         }
         // The keyboard panel's sizes: a hand resize or the tap toggle (the `toggleKeyboardPanel` shortcut is a global
         // key, `app/keys.rs`).
+        if std::mem::take(&mut actions.toggle_navigator) {
+            self.settings.navigator_bar = !self.settings.navigator_bar;
+        }
         if let Some(sizes) = actions.panel_sizes {
             self.set_panel_sizes(sizes, &metrics);
         }

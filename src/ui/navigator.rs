@@ -70,15 +70,32 @@ pub fn target(at: eframe::egui::Pos2, inner: Rect, span: f64, rows: f64) -> (f64
     (across * span, down * rows)
 }
 
+/// What the bar did this frame: the spot a press named, and whether a finger is on it (a second finger's pinch or drag then
+/// zooms the playlist's time, [`zoom_delta`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Output {
+    pub target: Option<(f64, f64)>,
+    pub held: bool,
+}
+
+/// The factor a second finger's move asks the playlist's time to zoom by, while a finger holds the bar: the change of the
+/// two fingers' distance ([`eframe::egui::MultiTouch::zoom_delta`]) taken from horizontal movement, 1 for none. Nothing
+/// without two touches.
+pub fn zoom_delta(ui: &Ui) -> f32 {
+    ui.input(|i| i.multi_touch())
+        .filter(|t| t.num_touches >= 2)
+        .map_or(1.0, |t| t.zoom_delta)
+}
+
 /// Draws the bar `bar` for `song` with its track `tracks` and the playhead `tick` (if any), the playlist's `view` and the
-/// `end` of the song in beats; returns the beat and the row to centre the playlist on when the bar was pressed.
+/// `end` of the song in beats; gives the beat and the row to centre the playlist on when the bar was pressed ([`Output`]).
 pub fn show(
     ui: &mut Ui,
     cx: &UiCtx,
     bar: Rect,
     (song, tracks, tick): (&Song, &[TrackRow], Option<u64>),
     (view, end): (View, f64),
-) -> Option<(f64, f64)> {
+) -> Output {
     let (m, c) = (cx.m, &cx.theme.colors);
     let text = c.text.to_color32();
     let painter = ui.painter().with_clip_rect(bar.expand(m.t()));
@@ -174,9 +191,13 @@ pub fn show(
         StrokeKind::Inside,
     );
     let response = ui.interact(bar, Id::new("navigator_bar"), Sense::click_and_drag());
-    let pressed = response.dragged() || response.clicked() || response.is_pointer_button_down_on();
-    let at = response.interact_pointer_pos().filter(|_| pressed)?;
-    Some(target(at, inner, span, total_rows))
+    let held = response.is_pointer_button_down_on() || response.dragged();
+    let pressed = held || response.clicked();
+    let at = response.interact_pointer_pos().filter(|_| pressed);
+    Output {
+        target: at.map(|at| target(at, inner, span, total_rows)),
+        held,
+    }
 }
 
 #[cfg(test)]

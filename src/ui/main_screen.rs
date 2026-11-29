@@ -290,6 +290,8 @@ pub struct ScreenActions {
     pub step: Option<Step>,
     /// SOLO CLIP was clicked.
     pub preview: bool,
+    /// The transport's navigator switch was clicked: the app flips Settings `Navigator bar`.
+    pub toggle_navigator: bool,
     /// The transport bar's GENERATE was clicked (the piano roll only, PR #87): open its `Generate` panel.
     pub generate: bool,
     /// A ruler's tap this frame, in any view ([`AppCtx::set_playhead`]): the playhead's song tick.
@@ -868,9 +870,20 @@ impl MainScreen {
                 rows: f64::from(track_area.height() / row_h),
             };
             let at = (&*app.song, tracks, tick);
-            if let Some((beat, row)) =
-                crate::ui::navigator::show(ui, &cx, bar, at, (view, content.end))
-            {
+            let out = crate::ui::navigator::show(ui, &cx, bar, at, (view, content.end));
+            // A second finger's move while one holds the bar zooms the time around the view's middle.
+            let pinch = crate::ui::navigator::zoom_delta(ui);
+            if out.held && (pinch - 1.0).abs() > 1e-4 {
+                let mut axes = self.axes(track_area, content, m);
+                let was = axes;
+                let middle = axes[X].pos + f64::from(grid.width()) * axes[X].zoom / 2.0;
+                axes[X].zoom = axes[X].clamp_zoom(axes[X].zoom / f64::from(pinch));
+                axes[X].pos = middle - f64::from(grid.width()) * axes[X].zoom / 2.0;
+                axes[X] = axes[X].clamped();
+                self.take(axes, was, m);
+                self.scroller = Scroller::default();
+            }
+            if let Some((beat, row)) = out.target.filter(|_| (pinch - 1.0).abs() <= 1e-4) {
                 self.scroller = Scroller::default();
                 let max_x = (2.0 * content.end - view.beats).max(0.0);
                 self.scroll_x = (beat - view.beats / 2.0).clamp(0.0, max_x);
@@ -1874,6 +1887,13 @@ impl MainScreen {
         if button(ui, "sample_browser", slots.browser, browser).clicked() {
             nav = Some(Nav::Toggle(Overlay::SampleBrowser));
         }
+        // The navigator bar's switch (Tag 4), lit while the bar is on: it hides and shows the bar over the playlist.
+        let switch = BarButton::icon(IconId::Navigator)
+            .lit(input.settings.navigator_bar)
+            .ring();
+        if button(ui, "navigator", slots.navigator, switch).clicked() {
+            actions.toggle_navigator = true;
+        }
         let strip = BarButton::icon(IconId::KeyboardSettings)
             .lit(regions.strip.height() > 0.0)
             .ring();
@@ -1997,6 +2017,7 @@ fn transport_tips(ui: &egui::Ui, slots: &TransportSlots, solo: bool, playing: bo
     let play = if playing { "Stop" } else { "Play" };
     let tips = [
         (Some(slots.browser), "Sample browser", None),
+        (Some(slots.navigator), "Navigator bar", None),
         (Some(slots.mixer), "Main mixer", Some("showMainMixer")),
         (Some(slots.keys), "Keyboard settings", Some("kbdSettings")),
         (Some(slots.rec), "Record", Some("armRecord")),
@@ -2190,6 +2211,8 @@ pub fn bar_rows(w: f32, top: f32, meters: bool, m: &Metrics) -> u8 {
 pub struct TransportSlots {
     /// The sample browser's button (Tag 4): far left above the mixer button (two rows), else right of the keyboard settings.
     pub browser: Rect,
+    /// The navigator bar's switch (Tag 4): the top row's right end (two rows), else left of Undo.
+    pub navigator: Rect,
     pub mixer: Rect,
     pub keys: Rect,
     /// The free space right of the keyboard settings, up to REC (one row) or SOLO CLIP's slot, shown or not (two rows).
@@ -2265,6 +2288,12 @@ pub fn transport_slots(
         let h = row.height() - m.u(0.7);
         Rect::from_center_size(pos2(x, row.center().y), vec2(px, h))
     };
+    // The navigator bar's switch mirrors it: the right end of the top row, or in one row left of Undo.
+    let navigator = if two {
+        Rect::from_min_size(pos2(bar.right() - b, row1.top()), Vec2::splat(b))
+    } else {
+        slot(undo.left() - b)
+    };
     let scale_start = if two { keys.right() } else { browser.right() };
     let scale = Rect::from_x_y_ranges(scale_start..=scale_end.max(scale_start), row.y_range());
     let generate = (scale.width() >= b).then(|| slot(scale.right() - b));
@@ -2283,6 +2312,7 @@ pub fn transport_slots(
     }
     TransportSlots {
         browser,
+        navigator,
         mixer,
         keys,
         scale,
@@ -2652,6 +2682,59 @@ mod tests {
         rig.click(start);
         rig.frame(vec![]);
         assert!(rig.screen.scroll_x < 2.0, "{}", rig.screen.scroll_x);
+        NAVIGATOR.set(false);
+    }
+
+    /// While one finger holds the navigator bar, a second finger's move changes the playlist's horizontal zoom (the time's),
+    /// around the middle of the view; the first finger alone does not.
+    #[test]
+    fn a_second_finger_zooms_the_time_while_one_holds_the_navigator_bar() {
+        use egui::{TouchDeviceId, TouchId, TouchPhase};
+        NAVIGATOR.set(true);
+        let mut rig = Rig::new(song_with_a_clip());
+        rig.frame(vec![]);
+        let bar = rig
+            .ctx
+            .read_response(Id::new("navigator_bar"))
+            .expect("the bar shows")
+            .rect;
+        let touch = |id, phase, pos| egui::Event::Touch {
+            device_id: TouchDeviceId(1),
+            id: TouchId(id),
+            phase,
+            pos,
+            force: None,
+        };
+        let a = pos2(bar.left() + 0.3 * bar.width(), bar.center().y);
+        let before = rig.screen.zoom;
+        // The first finger down on the bar, with the pointer events an integration sends.
+        rig.frame(vec![egui::Event::PointerMoved(a)]);
+        rig.frame(vec![touch(1, TouchPhase::Start, a), button(a, true)]);
+        assert!(
+            (rig.screen.zoom - before).abs() < 1e-6,
+            "one finger does not zoom"
+        );
+        // The second finger starts away from it and moves out, to the right: the distance grows, the time zooms in.
+        let b = a + vec2(100.0, -200.0);
+        rig.frame(vec![touch(2, TouchPhase::Start, b)]);
+        for k in 1..=5 {
+            rig.frame(vec![touch(
+                2,
+                TouchPhase::Move,
+                b + vec2(30.0 * k as f32, 0.0),
+            )]);
+        }
+        assert!(
+            rig.screen.zoom > before + 0.05,
+            "{} → {}",
+            before,
+            rig.screen.zoom
+        );
+        rig.frame(vec![
+            touch(2, TouchPhase::End, b),
+            touch(1, TouchPhase::End, a),
+            button(a, false),
+        ]);
         NAVIGATOR.set(false);
     }
 
