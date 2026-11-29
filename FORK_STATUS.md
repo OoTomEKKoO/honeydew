@@ -4,23 +4,17 @@
 Arbeitsregeln und die Architektur; diese Datei den Stand. Nach jedem Schritt hier nachtragen. Erledigtes und Überholtes liegt in
 `FORK_ARCHIV.md` (nur bei Bedarf lesen). Stand: Tag 4, Synth-Feedback-Paket nach `748ffc6`.
 
-## 0. Aktueller Stand (Tag 4, 28.11., Abend)
+## 0. Aktueller Stand (Tag 4, 28./29.11.)
 
-- **Letzter getesteter Build:** das Synth-Paket (Lauf 46194423759, `f1b60c0`): Osc-Seite, Custom-WAV, Hüllkurven alles gut; LFO-Fehler gemeldet (jetzt als DEST Off behoben).
-  Letzter bestätigter Stand in `STAENDE.md`.
-- **Neuester Build ("Punkt 0 + Import"), noch nicht getestet,** Commit siehe `git log`: (1) OSC-Seite: alle sechs Regler in **einer** Zeile in der Größe der MOD-Seite,
-  Wavetable-Fenster höher; (2) **DEST OFF** (Schalter auf der LFO- und der EG-Seite, CSTM-Bytes 100/104, Standard aus = alte Songs unverändert);
-  (3) Clip-Editoren öffnen auf **halber Höhe** (`ui::split::OPEN_SPLIT`, nur in der echten App: `MainScreen::half_open`), das Piano Roll zeigt seine Noten
-  eingepasst (ganzer Clip in der Breite, Tonhöhen in der Höhe, `fit_view`), ein Automations-Clip ohne gespeicherte Ansicht seine Punkte von erstem bis letztem;
-  (4) beim Ziehen aus einem Browser (Modules-Browser, Preset-Picker) wird der Browser ausgeblendet, damit man die Ablage-Stelle sieht;
-  (5) **Android: Ablegen von außen** (`HoneydewActivity.installDrop`, `android::drag_hover/take_dropped`, `file_drag::native_*`): Linie schon beim Ziehen, Vorhang nur wenn
-  kein Ziel; Dateien werden im Hintergrund in den Cache kopiert und wie ein Desktop-Drop importiert (nicht in der Cloud testbar, hängt von der Quell-App ab);
-  (6) SONGS > Import: neuer Eintrag **Import several files** (Mehrfachauswahl, geht wie ein Ordner in die Bibliothek nach Dateityp); **Import folder** gab es schon.
-- **Offen im Test (Besitzer, auf dem Handy):** Einrasten auf halber Höhe, Browser-Ausblenden, Ablegen aus dem Dateimanager (Samsung „Eigene Dateien" im Mehrfenstermodus
-  oder DeX), Mehrfachimport.
-- **Gesamtplan:** siehe **4g**. Zurückgestellt (nicht gelöscht): Automation in der Zeitleiste (4f), Navigator, Track-Köpfe, Rest der Liste.
-- **Arbeitsregeln:** Mehrere UI-Änderungen pro Build erwünscht; Rückfragen über das Fragen-Panel (letzte Option zum Selbstschreiben); am Ende jedes Builds den restlichen Plan
-  als kurze Liste nennen und neu Eingetragenes markieren.
+- **Bestätigt (Besitzer):** `f1b60c0` (Synth-Paket) und `c6fde65` weitgehend: Osc-Seite, Reglergröße, Fensterhöhe, DEST OFF (Cutoff bleibt ruhig), Piano Roll und Automation
+  eingepasst, Browser/Picker beim Ziehen ausgeblendet, Linie sichtbar, Browser nach Drop zu (bei Abbruch zurück), weiches Einrasten, Ablegen von außen geht. Beide stehen in `STAENDE.md`.
+- **Neuester Build:** Commit siehe `git log` (Schalter „Open editors on half the screen" jetzt unter **User interface**). Noch nicht getestet.
+- **Offen aus dem Feedback:** (1) **Mehrfachimport nahm nur 1 Datei** (Ursache unklar; die Abfrage nennt jetzt „N of unknown type left out", m4a ist z. B. unbekannt; Besitzer fragen,
+  was die Abfrage „Import N files?" zeigte); (2) **DEST Off als echter Menüeintrag** statt Schalter (aufwändig, weil der alte Parameter nur 5 Stufen hat; Besitzer entscheidet, ob Umbau);
+  (3) Einstellung wählbar Halb/Dreiviertel/Voll (Besitzer: nur An/Aus gewünscht, Ort User interface erledigt).
+- **Als Nächstes** (Reihenfolge Besitzer): Automation in der Zeitleiste (4f, Stufe a), dann Navigator-Leiste, Track-Köpfe mit Reglern, Rest siehe **4g**.
+- **Arbeitsregeln:** Mehrere UI-Änderungen pro Build erwünscht; nach jedem Build Feedback **zu jeder Änderung einzeln** im Fragen-Panel (je vier Fragen, vier Antworten, Freitext), und am Ende
+  den Restplan als kurze Liste nennen (siehe CLAUDE.md). Neue Builds mit `[skip ci]`-freien Commits pushen, damit die APK baut.
 
 ## 1. Worum es geht
 

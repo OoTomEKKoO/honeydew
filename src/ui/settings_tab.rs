@@ -314,6 +314,11 @@ const ROWS: [Row; 57] = {
         row("Animation:", Dropdown(Choice::Animation)),
         // Honeydew change (#171).
         row("Show value while dragging", Toggle(|s| &mut s.value_bubble)),
+        // Fork change (Tag 4): under User interface, as the owner asked.
+        row(
+            "Open editors on half the screen",
+            Toggle(|s| &mut s.half_open_editors),
+        ),
         row("Application:", Header),
         row("Enable ghost notes", Toggle(|s| &mut s.ghost_notes)),
         row(
@@ -329,10 +334,6 @@ const ROWS: [Row; 57] = {
         row(
             "Continuous scrolling during playback",
             Toggle(|s| &mut s.continuous_scroll),
-        ),
-        row(
-            "Open editors on half the screen",
-            Toggle(|s| &mut s.half_open_editors),
         ),
         row("Show hidden tracks", Toggle(|s| &mut s.show_hidden_tracks)),
         row(
@@ -1536,6 +1537,7 @@ mod tests {
                 "Scale is currently limited to",
                 "Animation:",
                 "Show value while dragging",
+                "Open editors on half the screen",
                 "Application:",
                 "Enable ghost notes",
                 "Show key names on keyboard and piano roll",
@@ -1543,7 +1545,6 @@ mod tests {
                 "Show range labels on keyboard",
                 "Keyboard in pickers",
                 "Continuous scrolling during playback",
-                "Open editors on half the screen",
                 "Show hidden tracks",
                 "Show CPU and RAM meters",
                 "Show performance overlay",
