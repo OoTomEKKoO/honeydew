@@ -541,8 +541,6 @@ pub fn show(state: &mut State, ui: &mut egui::Ui, app: &mut AppCtx, channel: usi
             // A right-button swipe in the step view: one undo step, closed by its release.
             StepAction::EraseSteps { final_edit, .. } => app.song_edited(final_edit),
             StepAction::GraphEnd => app.song_edited(true),
-            // A pad's loop dragged with the handle at its row's end: one undo step, closed by the release.
-            StepAction::PadStepsTo { final_edit, .. } => app.song_edited(final_edit),
             // A graph-lane touch that changed nothing: its own undo re-syncs.
             StepAction::GraphCancel(_) => app.resync_edited(),
             StepAction::Delete { .. } => {

@@ -150,19 +150,6 @@ pub fn pad_steps(clip: &mut Clip, pad: u8, change: PadSteps, sig: TimeSig) {
     }
 }
 
-/// Pad `pad`'s own loop set to `steps` steps (the handle at its row's end): at least one and at most the clip's, and one as long
-/// as the clip's is none ([`pad_steps`]).
-pub fn pad_steps_to(clip: &mut Clip, pad: u8, steps: usize, sig: TimeSig) {
-    let d = f64::from(sig.steps_per_beat().max(1));
-    let whole = (clip.loop_len_beats * d).round().max(1.0);
-    let steps = (steps as f64).clamp(1.0, whole);
-    clip.file.pad_loops.retain(|p| p.0 != pad);
-    if steps < whole {
-        clip.file.pad_loops.push((pad, steps / d));
-        clip.file.pad_loops.sort_by_key(|p| p.0);
-    }
-}
-
 /// `Fill every step` (1), `Fill each 2 step` (2), `Fill each 4 step` (4) in step mode: [`fill_hits`] with hits 0
 /// long, on the grid's at most [`MAX_STEPS`] steps.
 pub fn fill(clip: &mut Clip, pad: u8, every: usize, sig: TimeSig) {
