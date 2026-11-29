@@ -15,6 +15,7 @@ Die APK eines alten Standes lässt sich auch ohne Zurücksetzen neu bauen: GitHu
 
 | Commit | Datum | Was funktioniert | Build |
 |---|---|---|---|
+| `11a131c` | 29.11. | Paket 10: Zweitfinger-Tipp raus, Track-Name links, Navigator nur per Ziehen, Clip-Leiste mit größerer Schrift, neue Haptik (stark/fein), Loop-Griff, Pad-Schrittlängen (Loop-Griff und Pad-Längen werden in Paket 11 nachgebessert) | Lauf 46293649690 |
 | `c6fde65` | 28.11. | OSC-Seite in einer Zeile, DEST OFF, Editoren auf halber Höhe mit Inhalt im Fokus, Browser/Picker beim Ziehen ausgeblendet und nach dem Drop zu, weiches Einrasten, Ablegen von außen, Mehrfachimport (Teile noch im Test) | Lauf 46229506390 |
 | `f1b60c0` | 28.11. | Synth-Paket: Wavetable-Bild passt, Custom-WAV mit Frames, Hüllkurven mit Zeitachse, Raster und Stimmen-Punkten, LFO-Punkt | Lauf 46194423759 |
 | `7162300` | 28.11. | Theme Graphite (invertierte Tastatur mit Schatten von oben, Bogen-Regler, Modulationsring mit Live-Punkt), Seiten-Routen sichtbar, Locks folgen Noten, Untermenüs für die Oszillatoren, Wavetables, Matrix, P-Locks | Actions-Lauf 46145534973 |
