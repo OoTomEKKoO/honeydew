@@ -185,12 +185,12 @@ mod tests {
     use eframe::egui::pos2;
 
     #[test]
-    fn the_bar_sits_2_u_tall_over_the_playlists_bottom_and_hides_in_a_short_playlist() {
+    fn the_bar_sits_2_6_u_tall_over_the_playlists_bottom_and_hides_in_a_short_playlist() {
         let m = Metrics::from_pixels_per_point(1.0, crate::metrics::DEFAULT_UI_SCALE);
         let u = m.u(1.0);
         let area = Rect::from_min_size(pos2(0.0, 0.0), vec2(40.0 * u, 12.0 * u));
         let bar = bar_rect(area, &m).expect("tall enough");
-        assert_eq!(bar.height(), 2.6 * u);
+        assert!((bar.height() - 2.6 * u).abs() < 1e-3);
         assert_eq!((bar.left(), bar.right()), (0.3 * u, 40.0 * u - 0.3 * u));
         assert_eq!(bar.bottom(), area.bottom() - 0.3 * u);
         assert!(bar_rect(area.with_max_y(6.5 * u), &m).is_none());
