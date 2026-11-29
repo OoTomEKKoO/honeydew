@@ -2,7 +2,7 @@
 //! primary row is `moduleFill`, a sub-track row `controlFill`, each followed by the 1 px `background` gap; the current
 //! channel's rows are drawn last.
 //!
-//! - **Icon cell** (primary and master rows): the left 1.5 U at full row height. Only the current channel's is filled
+//! - **Icon cell** (primary and master rows): the left 2 U at full row height. Only the current channel's is filled
 //!   with the channel colour (its fill grows with the header's press), its icon in `moduleFill`; every other icon is
 //!   in the channel colour on the row. While the column is not fully expanded the cell's right edge holds two vertical
 //!   level meters, and a channel whose sub-tracks are hidden shows a down triangle at its bottom.
@@ -55,13 +55,25 @@ const LEVEL_CELL: NodeId = 7;
 
 // Sizes in U.
 /// The icon cell's width, which is also the collapsed column's.
-pub const CELL_W: f32 = 1.5;
+pub const CELL_W: f32 = 2.0;
 const MUTE_W: f32 = 1.5;
 const SOLO_W: f32 = 1.5;
-/// Pan and level are knobs (Tag 4), which keeps the expanded column 8.75 U wide instead of 13.5 U.
-const PAN_W: f32 = 2.0;
-const LEVEL_W: f32 = 2.0;
+/// Pan and level are knobs (Tag 4), as wide as the row is tall (2 U at least, 3 U at most): the expanded column is
+/// [`expanded_u`] wide, 9.25 U for the default rows instead of the sliders' 13.5 U.
+const KNOB_W: [f32; 2] = [2.0, 3.0];
 const SUB_SLIDER_W: f32 = 4.0;
+/// The expanded column's fixed parts: the header's cell, mute, `Solo` and the level's right margin, in U.
+const FIXED_U: f32 = CELL_W + MUTE_W + SOLO_W + END_MARGIN;
+
+/// The width of a pan or level knob in a row `row_u` U tall: as tall as the row, within [`KNOB_W`].
+pub fn knob_w(row_u: f32) -> f32 {
+    row_u.max(KNOB_W[0]).min(KNOB_W[1])
+}
+
+/// The expanded header column's width in U for rows `row_u` U tall: the fixed parts and two knobs.
+pub fn expanded_u(row_u: f32) -> f32 {
+    FIXED_U + 2.0 * knob_w(row_u)
+}
 /// `Unsolo All`'s height at most.
 const UNSOLO_H: f32 = 1.25;
 /// The level slider's (and the sub-track slider's) right margin.
@@ -99,6 +111,10 @@ impl RowKind {
 /// [`HEADER`] alone unless `expanded` (c = 1), then the expanded stack. Solved in device pixels by the stack rules and
 /// returned in points.
 pub fn parts(kind: RowKind, row: Rect, expanded: bool, m: &Metrics) -> Vec<(NodeId, Rect)> {
+    // The knobs' width follows from the column's: it is `FIXED_U` and two of them.
+    let knob = ((row.width() / m.u(1.0) - FIXED_U) / 2.0)
+        .max(KNOB_W[0])
+        .min(KNOB_W[1]);
     let fixed = |id, w| Node::leaf(id).w(Size::U(w)).visible(expanded);
     let tree = match kind {
         RowKind::Sub => Node::hstack([
@@ -112,8 +128,8 @@ pub fn parts(kind: RowKind, row: Rect, expanded: bool, m: &Metrics) -> Vec<(Node
                 strip(MUTE, MUTE_W),
                 strip(SOLO, SOLO_W),
                 fixed(UNSOLO, MUTE_W + SOLO_W).visible(expanded && kind == RowKind::Master),
-                fixed(PAN, PAN_W),
-                fixed(LEVEL, LEVEL_W).mr(END_MARGIN),
+                fixed(PAN, knob),
+                fixed(LEVEL, knob).mr(END_MARGIN),
             ])
         }
     };
@@ -163,6 +179,8 @@ pub struct Column<'a> {
 /// What the column's controls did this frame.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Output {
+    /// A finger holds or drags a closed column's level strip: the playlist does not scroll with it.
+    pub level: bool,
     /// The params the user changed, already written to the song: (channel, target, value). The host sends each as
     /// `SetParam`, a param edit.
     pub changes: Vec<(usize, AutomationTarget, f32)>,
@@ -203,7 +221,13 @@ pub fn show(
             RowKind::Sub => c.control_fill,
             _ => c.module_fill,
         };
-        painter.rect_filled(rect, 0.0, fill.to_color32());
+        // A closed column's rows are softly rounded (Tag 4), an open one's flat.
+        let round = if col.expanded {
+            0.0
+        } else {
+            m.u(CLOSED_CORNER)
+        };
+        painter.rect_filled(rect, round, fill.to_color32());
         let is_current = row.channel == current;
         let peaks = meter_peaks(col.meters, row.channel);
         if kind == RowKind::Sub {
@@ -217,14 +241,27 @@ pub fn show(
             let cell = rect.with_max_x(rect.left() + m.u(CELL_W));
             let icon_ink = if is_current {
                 let grown = vec2(cell.width(), cell.height() * col.press);
-                painter.rect_filled(Rect::from_center_size(cell.center(), grown), 0.0, ink);
+                painter.rect_filled(Rect::from_center_size(cell.center(), grown), round, ink);
                 c.module_fill.to_color32()
             } else {
                 ink
             };
-            // Smaller on a collapsed track's thin row (#83).
-            let scale = (cell.height() / icon_edge(1.0, m)).min(1.0);
-            draw_icon(&painter, cell, row.icon, icon_ink, scale, m);
+            // Smaller on a collapsed track's thin row (#83), and smaller still (Tag 4: the symbols say little), above the closed
+            // column's mute switch and left of its level strip.
+            let closed = !col.expanded && !row.collapsed;
+            let room = if closed {
+                Rect::from_x_y_ranges(
+                    cell.left()..=cell.right() - m.u(LEVEL_STRIP_W),
+                    cell.top()..=cell.bottom() - m.u(MUTE_SWITCH_H + 0.15),
+                )
+            } else {
+                cell
+            };
+            let scale = (room.height() / icon_edge(1.0, m)).min(ICON_SCALE);
+            draw_icon(&painter, room, row.icon, icon_ink, scale, m);
+            if closed && kind == RowKind::Primary {
+                collapsed_mute(&mut ui, cx, song, row, cell, (ink, is_current), &mut out);
+            }
             if col.multitrack && row.armed {
                 let (center, radius) = armed_dot(cell, m);
                 painter.circle_filled(center, radius, icon_ink);
@@ -337,10 +374,65 @@ pub(crate) fn vertical_meters(span: Rect, peaks: [f32; 2], t: f32) -> Vec<Rect> 
 /// sweep of the level takes.
 const LEVEL_STRIP_W: f32 = 0.6;
 const LEVEL_SWEEP: f32 = 3.0;
+/// How long a finger must rest on the level strip before a drag moves the level (seconds): a tap or a swipe never does.
+const LEVEL_HOLD_S: f64 = 0.25;
+/// The closed column's corner radius, the icon's largest scale, and the mute switch's height (U).
+const CLOSED_CORNER: f32 = 0.25;
+const ICON_SCALE: f32 = 0.72;
+const MUTE_SWITCH_H: f32 = 0.55;
+
+/// The mute switch of a primary row in the closed column (Tag 4), centred at the cell's bottom, left of the level strip: the
+/// flat pill of a collapsed track's mini mute, "dot right = audible" as the open column's. On the current channel's filled
+/// cell it takes the `moduleFill` ink. One param edit.
+fn collapsed_mute(
+    ui: &mut Ui,
+    cx: &UiCtx,
+    song: &mut Song,
+    row: TrackRow,
+    cell: Rect,
+    (ink, current): (Color32, bool),
+    out: &mut Output,
+) {
+    let (m, c) = (cx.m, &cx.theme.colors);
+    // The switch's own room, a little wider than the pill and centred left of the level strip: the cell's edges stay the header's.
+    let room = Rect::from_x_y_ranges(
+        cell.left()..=cell.right() - m.u(LEVEL_STRIP_W),
+        cell.bottom() - m.u(MUTE_SWITCH_H + 0.1)..=cell.bottom() - m.u(0.1),
+    );
+    let body = Rect::from_center_size(
+        room.center(),
+        vec2(room.width().min(m.u(1.1)), room.height()),
+    );
+    let id = control_id(row.channel, MUTE);
+    let ink = if current {
+        c.module_fill.to_color32()
+    } else {
+        ink
+    };
+    let control = Control {
+        menu: ParamMenu::Off,
+        ..Control::new(id, body, "", ink, 0.0)
+    };
+    let params = &mut song.channels[row.channel].params.0;
+    let flat = Pill {
+        inverted: true,
+        flat: true,
+        ..Pill::default()
+    };
+    if widgets::pill_toggle(ui, cx, &control, flat, &mut params[2], |_| String::new()).changed() {
+        let target = AutomationTarget {
+            instance_id: 0,
+            param: MUTE as i32,
+        };
+        out.changes.push((row.channel, target, params[2]));
+    }
+}
 
 /// The track level while the header column is closed (Tag 4): a vertical drag on the right edge of a primary row's icon cell
-/// (where its meters stand) moves the level, up for louder, a full sweep taking [`LEVEL_SWEEP`] cell heights; a tick and
-/// the value show while it is held. A tap there still belongs to the header (the strip senses drags only). One param edit.
+/// (where its meters stand) moves the level, up for louder, a full sweep taking [`LEVEL_SWEEP`] cell heights. Only after a
+/// finger has rested there [`LEVEL_HOLD_S`]: a tap or a swipe never changes the level. Held, the cell wears an outline in the
+/// channel's colour; dragged, the value bubble of the knobs shows at the finger, outlined in the colour too, and a tick marks
+/// the level across the cell. One param edit stream; the playlist does not scroll with the finger meanwhile (`Output::level`).
 fn collapsed_level(
     ui: &mut Ui,
     cx: &UiCtx,
@@ -350,7 +442,7 @@ fn collapsed_level(
     ink: Color32,
     out: &mut Output,
 ) {
-    let (m, c) = (cx.m, &cx.theme.colors);
+    let m = cx.m;
     // Not on a collapsed track's thin row (#83).
     if cell.height() < m.u(1.0) {
         return;
@@ -362,17 +454,36 @@ fn collapsed_level(
     let id = control_id(row.channel, LEVEL_CELL);
     let response = ui.interact(strip, id, egui::Sense::drag());
     let key = id.with("start");
+    let now = ui.input(|i| i.time);
+    let held_for = ui.input(|i| i.pointer.press_start_time()).map(|t| now - t);
     let params = &mut song.channels[row.channel].params.0;
+    // A press begins unarmed. It arms once the finger has rested [`LEVEL_HOLD_S`] without leaving the calm zone: a swipe, which
+    // moves at once, never does. The level then moves from where it was, with the finger's travel from that moment.
+    let total = response.total_drag_delta().unwrap_or_default();
     if response.drag_started() {
-        ui.data_mut(|d| d.insert_temp(key, params[0]));
+        ui.data_mut(|d| d.insert_temp(key, None::<(f32, f32)>));
     }
-    if response.dragged()
-        && let (Some(start), Some(total)) = (
-            ui.data(|d| d.get_temp::<f32>(key)),
-            response.total_drag_delta(),
-        )
+    let mut armed = ui.data(|d| d.get_temp::<Option<(f32, f32)>>(key)).flatten();
+    let down = response.is_pointer_button_down_on() || response.dragged();
+    if armed.is_none()
+        && down
+        && held_for.is_some_and(|s| s >= LEVEL_HOLD_S)
+        && total.length() <= m.u(crate::ui::gesture::CALM_U)
     {
-        let v = (start - total.y / (LEVEL_SWEEP * cell.height())).clamp(0.0, 1.0);
+        armed = Some((params[0], total.y));
+        ui.data_mut(|d| d.insert_temp(key, armed));
+    }
+    if down && armed.is_none() && held_for.is_some_and(|s| s < LEVEL_HOLD_S) {
+        // Waiting for the hold: wake up when it is over.
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(60));
+    }
+    let resting = down && armed.is_some();
+    let dragging = response.dragged() && armed.is_some();
+    if dragging && let Some((start, base)) = armed {
+        let v = (start - (total.y - base) / (LEVEL_SWEEP * cell.height()))
+            .max(0.0)
+            .min(1.0);
         if v != params[0] {
             params[0] = v;
             let target = AutomationTarget {
@@ -381,29 +492,24 @@ fn collapsed_level(
             };
             out.changes.push((row.channel, target, v));
         }
-        out.touch = None;
     }
-    if response.dragged() {
-        // The tick at the level and its value, over the cell.
+    if resting || dragging {
+        out.level = true;
+        // Held: the cell's outline in the channel colour says which track it is.
+        ui.painter().rect_stroke(
+            cell,
+            m.u(CLOSED_CORNER),
+            Stroke::new(2.0 * m.t(), ink),
+            egui::StrokeKind::Inside,
+        );
         let v = params[0];
         let y = cell.bottom() - v * cell.height();
-        let painter = ui.painter();
-        painter.rect_filled(
-            Rect::from_x_y_ranges(cell.left()..=cell.right(), y - m.t()..=y + m.t()),
-            0.0,
-            ink,
-        );
-        let text = CHANNEL_PARAMS[0].display_text(v);
-        let font = m.font_id(FontSize::Pt8);
-        let pill = Rect::from_center_size(cell.center(), vec2(cell.width(), m.u(0.7)));
-        painter.rect_filled(pill, m.u(0.2), c.menu_fill.to_color32());
-        painter.text(
-            pill.center(),
-            Align2::CENTER_CENTER,
-            text,
-            font,
-            c.text.to_color32(),
-        );
+        let tick = Rect::from_x_y_ranges(cell.left()..=cell.right(), y - m.t()..=y + m.t());
+        ui.painter().rect_filled(tick, 0.0, ink);
+    }
+    if dragging && let Some(at) = ui.input(|i| i.pointer.interact_pos()) {
+        let text = CHANNEL_PARAMS[0].display_text(params[0]);
+        widgets::value_bubble(ui.ctx(), cx, at, true, text, Some(ink));
     }
 }
 

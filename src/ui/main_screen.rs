@@ -45,10 +45,10 @@ use crate::ui::{UiCtx, chord_editor, chord_keyboard, gesture, keyboard, popup, w
 // Sizes in U unless noted.
 /// The transport bar's height, in U: the bottom panel's button bar, above the keyboard settings strip.
 pub(crate) const TRANSPORT_H: f32 = 1.75;
-const HEADER_W: f32 = 1.5;
-/// How much wider the expanded header column is (8.75 U in all since the pan and level became knobs, Tag 4), and its
-/// per-frame law c ← c + 0.4·(t − c), snapping to t within 0.05 (the drum mixer column's law).
-const HEADER_GROW: f32 = 7.25;
+/// The collapsed header column's width, in U (Tag 4: 2 U, room for the mute switch under the symbol).
+const HEADER_W: f32 = mini_mixer::CELL_W;
+/// The expanded header column's per-frame law c ← c + 0.4·(t − c), snapping to t within 0.05 (the drum mixer column's law).
+/// Its width is [`mini_mixer::expanded_u`] of the row height.
 const COLUMN_RATE: f32 = 0.4;
 const COLUMN_SNAP: f32 = 0.05;
 const ROW_H: f32 = 2.0;
@@ -518,7 +518,7 @@ pub struct MainScreen {
     pub(crate) strip_open: bool,
     /// The last touch on the master's keys, which play nothing, in egui time: its notice shows for 2 s.
     notice_at: Option<f64>,
-    /// The header column's expansion c (0: 1.5 U, 1: 8.75 U) and its target, which a tap on the current track's header
+    /// The header column's expansion c (0: 2 U, 1: 9.25 U at the default rows) and its target, which a tap on the current track's header
     /// toggles.
     pub(crate) column: (f32, f32),
     /// A header press is held past its long press: the touch is the header's, and the scroller's no more. (Undecided,
@@ -805,6 +805,10 @@ impl MainScreen {
             });
         }
         self.touch = out.touch.or(self.touch);
+        // A held level strip has the finger: the rows do not scroll with it.
+        if out.level {
+            self.scroller.yield_touch();
+        }
         self.ruler_corner(ui, app, ruler_area, column, expanded);
 
         // The `+` sits below the last row and scrolls with the rows, so it is clipped to the track area.
@@ -1122,9 +1126,11 @@ impl MainScreen {
         actions.header = Some(channel);
     }
 
-    /// The header column's width: 1.5 U + c·12 U.
+    /// The header column's width: 2 U closed, [`mini_mixer::expanded_u`] open (it grows with the rows' height, as the pan and
+    /// level knobs do), and between in the animation.
     fn header_w(&self, m: &Metrics) -> f32 {
-        m.u(HEADER_W + HEADER_GROW * self.column.0)
+        let open = mini_mixer::expanded_u(self.row_u.unwrap_or(ROW_H));
+        m.u(HEADER_W + (open - HEADER_W) * self.column.0)
     }
 
     /// The ruler's gestures over `strip` ([`RangeSelect`]) in song ticks on the Snap `grid` (whole ticks with Snap
@@ -3466,12 +3472,12 @@ mod tests {
     }
 
     /// Beat 6 of the MiniSynth's clip (beats 4 … 8 of track 2).
-    const CLIP: Pos2 = pos2(278.4, 207.5);
+    const CLIP: Pos2 = pos2(294.4, 207.5);
     /// A beat's width in the rig: [`Rig::new`] stores it as the song's view (HEAD@296 zoom x, at ppp 1), which a song
     /// at least 15 beats long keeps (the range/view cap).
     const BEAT_PT: f32 = 38.4;
-    /// The grid's left edge: the 1.5 U column and t = 2 points (U = 32).
-    const GRID_X: f32 = 50.0;
+    /// The grid's left edge: the 2 U column and t = 2 points (U = 32).
+    const GRID_X: f32 = 66.0;
     /// The track rows' top: the ruler's height at U = 32.
     const TOP: f32 = 52.0;
 
@@ -3741,7 +3747,7 @@ mod tests {
         let theme = theme_by_id(0);
         let rects: Vec<(Rect, Color32)> = (f.shapes.iter())
             .filter_map(|s| match &s.shape {
-                egui::Shape::Rect(r) if r.rect.x_range() == Rangef::new(GRID_X, 126.0) => {
+                egui::Shape::Rect(r) if r.rect.x_range() == Rangef::new(GRID_X, 142.0) => {
                     Some((r.rect, r.fill))
                 }
                 _ => None,
@@ -3754,7 +3760,7 @@ mod tests {
             panic!("{rects:?}")
         };
         let rect =
-            |y0: f32, y1: f32| Rect::from_min_max(pos2(GRID_X, TOP + y0), pos2(126.0, TOP + y1));
+            |y0: f32, y1: f32| Rect::from_min_max(pos2(GRID_X, TOP + y0), pos2(142.0, TOP + y1));
         assert_eq!((outer, outer_fill), (rect(66.0, 124.0), color));
         assert_eq!(inner, rect(68.0, 122.0));
         assert_ne!(inner_fill, outer_fill);
@@ -3824,15 +3830,15 @@ mod tests {
             .collect();
         lines.sort_by(|a, b| a.0.total_cmp(&b.0));
         let want = [
-            (48.0, 4.0),
-            (69.0, 1.0),
-            (87.0, 2.0),
-            (108.0, 1.0),
-            (126.0, 2.0),
-            (146.0, 1.0),
-            (164.0, 2.0),
-            (184.0, 1.0),
-            (202.0, 4.0),
+            (64.0, 4.0),
+            (85.0, 1.0),
+            (103.0, 2.0),
+            (124.0, 1.0),
+            (142.0, 2.0),
+            (162.0, 1.0),
+            (180.0, 2.0),
+            (200.0, 1.0),
+            (218.0, 4.0),
         ];
         assert_eq!(lines[..9], want);
         // At ppp 2 the same marks in half-point pixels: w px wide, ⌊w/2⌋ px left of the mark on the half-point grid.
@@ -3914,7 +3920,7 @@ mod tests {
         assert_eq!(outlines(&rig.frame(vec![])), []);
         // A tap makes the MiniSynth's clip current, and its track the current track.
         rig.click(CLIP);
-        let synth = lit([203.0, 357.0], 2.0);
+        let synth = lit([219.0, 373.0], 2.0);
         assert_eq!(outlines(&rig.frame(vec![])), [synth]);
         // A long press selects the Drums clip with its handles; the current clip stays the only one outlined.
         rig.long_press(pos2(120.0, 144.0));
@@ -3970,7 +3976,7 @@ mod tests {
         let plain = bars(&rig.frame(vec![]), 2.0);
         assert_eq!(
             plain.iter().map(|b| b.0).collect::<Vec<_>>(),
-            [203.0, 280.0, 357.0, 434.0]
+            [219.0, 296.0, 373.0, 450.0]
         );
         let bright = plain[0].1;
         assert!(plain.iter().all(|b| b.1 == bright));
@@ -4002,7 +4008,7 @@ mod tests {
         let mut rig = Rig::new(song_with_repeats());
         let bright = bars(&rig.frame(vec![]), 2.0)[0].1;
         // A tap on repeat 1 (beat 6 of the clip, x 434) selects the clip there with its handles: repeat 0 dims.
-        rig.click(pos2(434.0, 207.5));
+        rig.click(pos2(450.0, 207.5));
         let inks: Vec<Color32> = bars(&rig.frame(vec![]), 2.0).iter().map(|b| b.1).collect();
         let dim = inks[0];
         assert_ne!(dim, bright);
@@ -4010,9 +4016,9 @@ mod tests {
         let inks = |rig: &mut Rig, row| -> Vec<Color32> {
             bars(&rig.frame(vec![]), row).iter().map(|b| b.1).collect()
         };
-        // A drag of the end handle (at x 510.8; pressed 6 points right of it, past the clip on its repeat 2) four beats
+        // A drag of the end handle (at x 526.8; pressed 6 points right of it, past the clip on its repeat 2) four beats
         // on: three repeats, and the handle's touch-down kept the picked one.
-        let handle = pos2(510.8 + 6.0, 207.5);
+        let handle = pos2(526.8 + 6.0, 207.5);
         rig.drag(handle, handle + vec2(4.0 * BEAT_PT, 0.0));
         assert_eq!(rig.clips(2)[0].visible_len_beats, 12.0);
         assert_eq!(inks(&mut rig, 2.0), [dim, dim, bright, bright, dim, dim]);
@@ -4073,8 +4079,8 @@ mod tests {
     /// From the master's empty row (x 400) to (100, 200): across the Drums clip of [`grouped`] and the MiniSynth's.
     const ACROSS: [Pos2; 2] = [pos2(400.0, 80.0), pos2(100.0, 200.0)];
 
-    /// [`song_with_a_clip`] with a one-bar Drums clip from beat 0 (row 1, x 50 … 203.6) besides the MiniSynth's (row 2,
-    /// x 203.6 … 357.2).
+    /// [`song_with_a_clip`] with a one-bar Drums clip from beat 0 (row 1, x 50 … 219.6) besides the MiniSynth's (row 2,
+    /// x 219.6 … 373.2).
     fn grouped() -> Song {
         let mut song = song_with_a_clip();
         song.channels[1].lanes[0].add_clip(0, 4.0);
@@ -4089,7 +4095,7 @@ mod tests {
         marquee(&mut rig, ACROSS);
         assert_eq!(rig.screen.clips.group.len(), 2);
         let f = rig.frame(vec![]);
-        let sbox = Rect::from_min_max(pos2(GRID_X, TOP + 64.0), pos2(357.2, TOP + 192.0));
+        let sbox = Rect::from_min_max(pos2(GRID_X, TOP + 64.0), pos2(373.2, TOP + 192.0));
         let fills: Vec<Rect> = selection_fills(&f).into_iter().map(|f| f.0).collect();
         assert_eq!(fills, [sbox]);
         assert_eq!(strokes(&f), []);
@@ -4097,12 +4103,12 @@ mod tests {
 
     #[test]
     fn the_selection_box_pulses_text_at_0_15_plus_0_05_cos_2_pi_p_with_p_stepping_0_0125_a_frame() {
-        // A long press selects the MiniSynth's clip without making it current: its box (x 203.6 … 357.2, row 2's
+        // A long press selects the MiniSynth's clip without making it current: its box (x 219.6 … 373.2, row 2's
         // TOP + 128 … TOP + 192) and no outline at all. The box shows from the press: the long press drew it 4 frames (p = 0 … 0.0375), so
         // over the next 81 frames the alpha runs the 80-frame cosine from p = 0.05, the clips asking for every frame.
         let mut rig = Rig::new(song_with_a_clip());
         rig.long_press(CLIP);
-        let sbox = Rect::from_min_max(pos2(203.6, TOP + 128.0), pos2(357.2, TOP + 192.0));
+        let sbox = Rect::from_min_max(pos2(219.6, TOP + 128.0), pos2(373.2, TOP + 192.0));
         let asks =
             |rig: &Rig| (rig.ctx.repaint_causes().iter()).any(|c| c.file.ends_with("clips.rs"));
         let alphas: Vec<u8> = (0..81)
@@ -4187,7 +4193,7 @@ mod tests {
     }
 
     /// [`song_with_a_clip`] with an Audio Clip channel (3) whose one-bar clip from beat 0 does not loop: row 3, x 50 …
-    /// 203.6, y 240 … 304.
+    /// 219.6, y 240 … 304.
     fn with_audio() -> Song {
         let mut song = song_with_a_clip();
         song.add_channel(ChannelKind::AudioClip);
@@ -4204,7 +4210,7 @@ mod tests {
         rig.frames(vec![vec![]; 3]);
         let h = handle_bodies(&rig.frame(vec![]));
         assert_eq!(h.len(), 2);
-        let clip = Rect::from_x_y_ranges(203.6..=357.2, TOP + 128.0..=TOP + 192.0);
+        let clip = Rect::from_x_y_ranges(219.6..=373.2, TOP + 128.0..=TOP + 192.0);
         assert!(clip.x_range().contains(h[0].center().x) && h[1].left() > clip.right());
         assert!(
             h.iter()
@@ -4217,7 +4223,7 @@ mod tests {
         let h = handle_bodies(&rig.frame(vec![]));
         assert_eq!(h.len(), 3);
         assert!(
-            h[2].width() > h[2].height() && h[2].top() > 304.0 && h[2].x_range().contains(203.6)
+            h[2].width() > h[2].height() && h[2].top() > 304.0 && h[2].x_range().contains(219.6)
         );
         // Looping, no bar.
         rig.song.channels[3].lanes[0].clips[0].visible_len_beats = 5.0;
@@ -4320,7 +4326,7 @@ mod tests {
         assert_eq!(handle_bodies(&f), []);
         rig.frame(vec![button(to, false)]);
         let f = rig.frame(vec![]);
-        let sbox = Rect::from_min_max(pos2(GRID_X, TOP + 64.0), pos2(357.2, TOP + 192.0));
+        let sbox = Rect::from_min_max(pos2(GRID_X, TOP + 64.0), pos2(373.2, TOP + 192.0));
         let alpha = Rgba {
             a: 0.2,
             ..theme_colors().text
@@ -4447,7 +4453,7 @@ mod tests {
         let mut rig = Rig::new(song_with_a_clip());
         let fills_past = |rig: &mut Rig| {
             let f = rig.frame(vec![]);
-            let past = pos2(48.0 + 6.5 * BEAT_PT, 207.5);
+            let past = pos2(64.0 + 6.5 * BEAT_PT, 207.5);
             (f.shapes.iter())
                 .filter(|s| matches!(&s.shape, egui::Shape::Rect(r) if r.rect.contains(past)))
                 .count()
@@ -5264,7 +5270,7 @@ mod tests {
         // at most.
         song.channels[2].lanes[0].clips[0].visible_len_beats = 1.0;
         let mut rig = Rig::new(song);
-        let at = pos2(203.6 + 0.4 * BEAT_PT, CLIP.y);
+        let at = pos2(219.6 + 0.4 * BEAT_PT, CLIP.y);
         rig.click(at);
         rig.drag(at, at + vec2(BEAT_PT, 0.0));
         let clip = &rig.clips(2)[0];
@@ -5294,14 +5300,14 @@ mod tests {
     fn the_handles_of_the_selected_clip_resize_it() {
         let mut rig = Rig::new(song_with_a_clip());
         rig.click(CLIP);
-        // The right handle sits 0.65 U (20.8 points) right of the clip's end (x 357.2).
-        let end = pos2(357.2 + 20.8, CLIP.y);
+        // The right handle sits 0.65 U (20.8 points) right of the clip's end (x 373.2).
+        let end = pos2(373.2 + 20.8, CLIP.y);
         let edits = rig.drag(end, end + vec2(2.2 * BEAT_PT, 0.0));
         assert_eq!(edits.last(), Some(&Some(SongEdit::Final)));
         let clip = &rig.clips(2)[0];
         assert_eq!((clip.start_tick, clip.visible_len_beats), (512, 6.0));
         // The left one trims a beat off the start, the notes staying where they were.
-        let start = pos2(201.6, CLIP.y);
+        let start = pos2(217.6, CLIP.y);
         rig.drag(start, start + vec2(BEAT_PT, 0.0));
         let clip = &rig.clips(2)[0];
         assert_eq!(
@@ -5588,13 +5594,13 @@ mod tests {
         let range = 2.0 * (64.0 + 1.0 / 128.0);
         let beat_w = rig.screen.axis(GRID_X, &m).beat_w;
         assert!(
-            (1120.0 / f64::from(beat_w) - range).abs() < 1e-3,
+            (1104.0 / f64::from(beat_w) - range).abs() < 1e-3,
             "{beat_w}"
         );
         assert_eq!(rig.screen.scroll_x, 0.0);
         // The clamped zooms go back into the song at once (f32); the scrolls stay as stored until the view moves.
         let view = rig.song.file.playlist_view;
-        assert_eq!(view[..3], [1.5, 7.0, f64::from((range / 1120.0) as f32)]);
+        assert_eq!(view[..3], [1.5, 7.0, f64::from((range / 1104.0) as f32)]);
         assert!((view[3] - 0.0075).abs() < 1e-9 && view[3] == f64::from(view[3] as f32));
         rig.frame(vec![]);
         assert_eq!(rig.song.file.playlist_view, view);
@@ -5616,7 +5622,7 @@ mod tests {
             song.add_channel(ChannelKind::Synth(SynthKind::MiniSynth));
         }
         let mut rig = Rig::new(song);
-        let shown = 1120.0 / f64::from(BEAT_PT);
+        let shown = 1104.0 / f64::from(BEAT_PT);
         rig.screen.playing = true;
         FOLLOW.set(Some(40 * u64::from(PPQ)));
         rig.frame(vec![]);
@@ -5823,10 +5829,10 @@ mod tests {
             rig.screen.axis(0.0, &m).beat_w
         };
         let empty = song_with_channels(1);
-        assert!((1120.0 / beat_w(empty) - 2.0 * (4.0 + 1.0 / 128.0)).abs() < 1e-3);
+        assert!((1104.0 / beat_w(empty) - 2.0 * (4.0 + 1.0 / 128.0)).abs() < 1e-3);
         let mut short = song_with_channels(1);
         short.channels[1].lanes[0].add_clip(0, 2.0);
-        assert!((1120.0 / beat_w(short) - 2.0 * (2.0 + 1.0 / 128.0)).abs() < 1e-3);
+        assert!((1104.0 / beat_w(short) - 2.0 * (2.0 + 1.0 / 128.0)).abs() < 1e-3);
     }
 
     #[test]
@@ -6014,7 +6020,7 @@ mod tests {
 
     /// The centre of row `row`'s header (2 U rows below the ruler, U = 32).
     fn header_at(row: usize) -> Pos2 {
-        pos2(24.0, TOP + (row as f32 + 0.5) * 64.0)
+        pos2(32.0, TOP + (row as f32 + 0.5) * 64.0)
     }
 
     fn track_item(col: usize, row: usize) -> Id {
@@ -6115,13 +6121,13 @@ mod tests {
             widths.push(rig.screen.header_w(&f.m) / 32.0);
         }
         // From the frame after the tap: 0.4, 0.64, 0.784 …, snapping at 0.953 (within 0.05 of 1).
-        let want = [0.4, 0.64, 0.784, 0.8704, 0.92224, 1.0, 1.0].map(|c: f32| 1.5 + 7.25 * c);
+        let want = [0.4, 0.64, 0.784, 0.8704, 0.92224, 1.0, 1.0].map(|c: f32| 2.0 + 7.25 * c);
         for (w, want) in widths.iter().zip(want) {
             assert!((w - want).abs() < 1e-3, "{widths:?}");
         }
         // The grid starts t = 2 points after it.
         let f = rig.frame(vec![]);
-        assert_eq!(f.grid_left, 8.75 * 32.0 + 2.0);
+        assert_eq!(f.grid_left, 9.25 * 32.0 + 2.0);
         // Two taps: no double-tap action, the second closes it again.
         rig.click(header_at(2));
         assert_eq!(rig.screen.column.1, 0.0);
@@ -6249,7 +6255,8 @@ mod tests {
         // row 2; 0.6 rows rounds to row 2.
         for (travel, want) in [(0.4, None), (0.6, Some(vec![0, 2, 1, 3]))] {
             let mut rig = four_rows();
-            let at = header_at(1) + vec2(0.0, 25.6);
+            // Low in the row, at the cell's left edge: the closed column's mute switch is in the middle of it.
+            let at = header_at(1) + vec2(-30.0, 25.6);
             hold(&mut rig, at, 0.3);
             rig.frame(vec![]);
             let to = at + vec2(0.0, travel * 64.0);
@@ -6684,7 +6691,7 @@ mod tests {
         // U = 32: t = 2 points.
         let mut rig = Rig::new(song_with_a_clip());
         let f = rig.frame(vec![]);
-        assert_eq!(f.grid_left, 48.0 + 2.0);
+        assert_eq!(f.grid_left, 64.0 + 2.0);
         let c = theme_colors();
         let rects = rects(&f);
         // The ruler row is a `background` panel over the full width; the time ruler's fill, `background` too, starts
@@ -6694,16 +6701,16 @@ mod tests {
             c.background.to_color32()
         )));
         assert!(rects.contains(&(
-            Rect::from_min_max(pos2(50.0, 0.0), pos2(1170.0, TOP)),
+            Rect::from_min_max(pos2(66.0, 0.0), pos2(1170.0, TOP)),
             c.background.to_color32()
         )));
         // The lanes too: the clip's lane (the MiniSynth's, not the current track: `controlFill`) starts at the grid.
         let lane = (rects.iter()).find(|(r, fill)| {
             *fill == c.control_fill.to_color32() && (r.top() - TOP - 128.0).abs() < 1e-3
         });
-        assert_eq!(lane.map(|l| l.0.left()), Some(50.0));
+        assert_eq!(lane.map(|l| l.0.left()), Some(66.0));
         let f = expanded(song_with_a_clip()).frame(vec![]);
-        assert_eq!(f.grid_left, 8.75 * 32.0 + 2.0);
+        assert_eq!(f.grid_left, 9.25 * 32.0 + 2.0);
     }
 
     #[test]
@@ -6761,7 +6768,7 @@ mod tests {
     fn with_snap_off_a_ruler_tap_takes_the_tick_under_it() {
         let mut rig = Rig::new(song_with_a_clip());
         rig.screen.snap.on = false;
-        let at = pos2(50.0 + 3.4 * BEAT_PT, 24.0);
+        let at = pos2(66.0 + 3.4 * BEAT_PT, 24.0);
         rig.frame(vec![egui::Event::PointerMoved(at)]);
         rig.frame(vec![button(at, true)]);
         // 3.4 beats: tick 435 (whole ticks), not the beat line 384.
@@ -6782,9 +6789,9 @@ mod tests {
             .into_iter()
             .find(|t| t.0 == "New Song")
             .expect("the song name");
-        // 12 pt at U = 32: 24 px, `text`, centred in (2 U, 0, 8.75 U − 2 U, ruler h).
+        // 12 pt at U = 32: 24 px, `text`, centred in (2 U, 0, 9.25 U − 2 U, ruler h).
         assert_eq!((name.1, name.2), (theme_colors().text.to_color32(), 24.0));
-        let want = Rect::from_min_size(pos2(64.0, 0.0), vec2(8.75 * 32.0 - 64.0, TOP)).center();
+        let want = Rect::from_min_size(pos2(64.0, 0.0), vec2(9.25 * 32.0 - 64.0, TOP)).center();
         assert!((name.3.center() - want).length() < 1.0, "{:?}", name.3);
         // A song with a title shows it.
         rig.song.title = "Groove".into();
@@ -6842,7 +6849,7 @@ mod tests {
         let ink = channel_color(rig.song.channels[2].hue, &theme_by_id(0)).to_color32();
         let cell = |f: &Frame| {
             (rects(f).into_iter())
-                .find(|&(r, fill)| fill == ink && r.width() == 48.0 && r.center().x == 24.0)
+                .find(|&(r, fill)| fill == ink && r.width() == 64.0 && r.center().x == 32.0)
                 .map(|r| r.0.height())
         };
         hold(&mut rig, header_at(2), 0.4);

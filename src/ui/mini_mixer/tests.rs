@@ -40,19 +40,19 @@ fn xs_u(placed: &[(NodeId, Rect)]) -> Vec<(NodeId, f32, f32)> {
 
 #[test]
 fn at_c_1_the_stack_is_header_mute_solo_pan_and_level_at_their_u() {
-    // An 8.75 U row, 2 U less the 1 px gap: header 0–1.5, mute 1.5–3, `Solo` 3–4.5, pan 4.5–6.5, level 6.5–8.5 (Tag 4: knobs).
+    // A 9.25 U row, 2 U less the 1 px gap: header 0–2, mute 2–3.5, `Solo` 3.5–5, pan 5–7, level 7–9 (Tag 4: knobs).
     // The same in points at ppp 1 and 2 (U = 32 points at both).
     for ppp in [1.0, 2.0] {
-        let row = r(0.0, 0.0, 8.75 * U, ROW_H - 1.0 / ppp);
+        let row = r(0.0, 0.0, 9.25 * U, ROW_H - 1.0 / ppp);
         let placed = parts(RowKind::Primary, row, true, &m(ppp));
         assert_eq!(
             xs_u(&placed),
             [
-                (HEADER, 0.0, 1.5),
-                (MUTE, 1.5, 3.0),
-                (SOLO, 3.0, 4.5),
-                (PAN, 4.5, 6.5),
-                (LEVEL, 6.5, 8.5)
+                (HEADER, 0.0, 2.0),
+                (MUTE, 2.0, 3.5),
+                (SOLO, 3.5, 5.0),
+                (PAN, 5.0, 7.0),
+                (LEVEL, 7.0, 9.0)
             ],
             "ppp {ppp}"
         );
@@ -66,35 +66,35 @@ fn at_c_1_the_stack_is_header_mute_solo_pan_and_level_at_their_u() {
 
 #[test]
 fn the_masters_unsolo_all_takes_mute_and_solo_so_its_pan_and_level_line_up() {
-    let row = r(0.0, 0.0, 8.75 * U, 63.0);
+    let row = r(0.0, 0.0, 9.25 * U, 63.0);
     let placed = parts(RowKind::Master, row, true, &m(1.0));
     assert_eq!(
         xs_u(&placed),
         [
-            (HEADER, 0.0, 1.5),
-            (UNSOLO, 1.5, 4.5),
-            (PAN, 4.5, 6.5),
-            (LEVEL, 6.5, 8.5)
+            (HEADER, 0.0, 2.0),
+            (UNSOLO, 2.0, 5.0),
+            (PAN, 5.0, 7.0),
+            (LEVEL, 7.0, 9.0)
         ]
     );
     assert_eq!(
         header_rect(RowKind::Master, row, true, &m(1.0)),
-        r(0.0, 0.0, 1.5 * U, 63.0)
+        r(0.0, 0.0, 2.0 * U, 63.0)
     );
     assert_eq!(
         header_rect(RowKind::Primary, row, true, &m(1.0)),
-        r(0.0, 0.0, 1.5 * U, 63.0)
+        r(0.0, 0.0, 2.0 * U, 63.0)
     );
 }
 
 #[test]
-fn a_sub_track_row_is_a_4_5_u_header_and_a_4_u_slider() {
-    let row = r(0.0, 64.0, 8.75 * U, 127.0);
+fn a_sub_track_row_is_a_5_u_header_and_a_4_u_slider() {
+    let row = r(0.0, 64.0, 9.25 * U, 127.0);
     let placed = parts(RowKind::Sub, row, true, &m(2.0));
-    assert_eq!(xs_u(&placed), [(HEADER, 0.0, 4.5), (SLIDER, 4.5, 8.5)]);
+    assert_eq!(xs_u(&placed), [(HEADER, 0.0, 5.0), (SLIDER, 5.0, 9.0)]);
     assert_eq!(
         header_rect(RowKind::Sub, row, true, &m(1.0)).width(),
-        4.5 * U
+        5.0 * U
     );
 }
 
@@ -183,7 +183,7 @@ impl Rig {
     }
 
     fn width(&self) -> f32 {
-        if self.expanded { 13.5 * U } else { 1.5 * U }
+        if self.expanded { 9.25 * U } else { 2.0 * U }
     }
 
     fn frame(&mut self, events: Vec<Event>) {
@@ -323,7 +323,7 @@ fn rows_are_module_fill_and_sub_tracks_control_fill_never_the_channel_colour() {
         }
         // No row is filled with its channel colour (only the current synth's cell, all of its row while collapsed).
         assert!(!(rects.iter()).any(|&(r, fill)| r.width() == w && fill == rig.ink(2)));
-        let synth = (rects.iter()).filter(|&&(_, fill)| fill == rig.ink(1) && w > 1.5 * U);
+        let synth = (rects.iter()).filter(|&&(_, fill)| fill == rig.ink(1) && w > 2.0 * U);
         assert!(
             synth.clone().all(|&(r, _)| r.width() < w),
             "expanded {expanded}"
@@ -335,7 +335,7 @@ fn rows_are_module_fill_and_sub_tracks_control_fill_never_the_channel_colour() {
 fn only_the_current_channels_cell_is_filled_with_its_colour_and_its_icon_drawn_in_module_fill() {
     for expanded in [false, true] {
         let rig = Rig::new(expanded);
-        let cell = |i: usize| row(i, 1.5 * U);
+        let cell = |i: usize| row(i, 2.0 * U);
         // The synth (row 1) is current: its 1.5 U cell at full row height.
         assert!(
             rig.rects().contains(&(cell(1), rig.ink(1))),
@@ -344,11 +344,17 @@ fn only_the_current_channels_cell_is_filled_with_its_colour_and_its_icon_drawn_i
         assert!(!(rig.rects().iter()).any(|&(r, f)| r == cell(4) && f == rig.ink(2)));
         let icon_fills: Vec<Color32> = (rig.shapes.iter())
             .filter_map(|s| match &s.shape {
-                Shape::Path(p) if p.points.len() > 3 && cell(1).contains(p.points[0]) => {
+                Shape::Path(p)
+                    if p.points.len() > 3
+                        && cell(1).contains(p.points[0])
+                        && p.points[0].y < cell(1).bottom() - 0.7 * U =>
+                {
                     Some(p.fill)
                 }
                 Shape::Rect(rr)
-                    if rr.rect.width() < 1.5 * U && cell(1).contains(rr.rect.center()) =>
+                    if rr.rect.width() < 2.0 * U
+                        && cell(1).contains(rr.rect.center())
+                        && rr.rect.center().y < cell(1).bottom() - 0.7 * U =>
                 {
                     Some(if rr.fill == Color32::TRANSPARENT {
                         rr.stroke.color
@@ -370,7 +376,7 @@ fn only_the_current_channels_cell_is_filled_with_its_colour_and_its_icon_drawn_i
             Shape::Rect(rr) => {
                 cell(4).contains(rr.rect.center())
                     && rr.fill == rig.ink(2)
-                    && rr.rect.width() < 1.5 * U
+                    && rr.rect.width() < 2.0 * U
             }
             _ => false,
         });
@@ -383,7 +389,7 @@ fn the_current_channels_rows_are_drawn_last() {
     let mut rig = Rig::new(false);
     let order = |rig: &Rig| -> Vec<usize> {
         let mut rows: Vec<usize> = (rig.rects().iter())
-            .filter_map(|&(rr, _)| (0..5).find(|&i| rr == row(i, 1.5 * U)))
+            .filter_map(|&(rr, _)| (0..5).find(|&i| rr == row(i, 2.0 * U)))
             .collect();
         // The current cell's fill is its whole collapsed row.
         rows.dedup();
@@ -404,7 +410,7 @@ fn the_current_cell_grows_vertically_only_by_its_press_and_the_icon_stays() {
     // 1 + 10/h at h = 63 points: 10 px more, centred.
     rig.press = 1.0 + 10.0 / 63.0;
     rig.frame(vec![]);
-    let cell = row(1, 1.5 * U);
+    let cell = row(1, 2.0 * U);
     let grown = Rect::from_center_size(cell.center(), vec2(cell.width(), 73.0));
     let fill = rig
         .rects()
@@ -423,7 +429,11 @@ fn the_current_cell_grows_vertically_only_by_its_press_and_the_icon_stays() {
 fn controls_and_labels_show_only_at_c_1() {
     let rig = Rig::new(false);
     assert!(rig.texts().is_empty());
-    assert!(rig.circles().is_empty(), "no slider thumbs");
+    // Closed, only the mute switches' dots (a primary row each) are round: no knob or slider thumb.
+    assert!(
+        rig.circles().iter().all(|c| c.1 < 0.3 * U),
+        "no knob or slider thumbs"
+    );
     let rig = Rig::new(true);
     let texts: Vec<String> = rig.texts().into_iter().map(|t| t.0).collect();
     // Master: no `Solo`. The synth, the drums: `Solo` each.
@@ -445,7 +455,7 @@ fn the_name_is_8_pt_right_and_top_in_the_channel_colour_with_the_kinds_default()
     assert_eq!((color, size), (rig.ink(1), 16.0));
     // Right-aligned 0.5 U from the row's right edge, its top t below the row's.
     assert!(
-        (rect.right() - (13.5 * U - 0.5 * U)).abs() < 1.0,
+        (rect.right() - (9.25 * U - 0.5 * U)).abs() < 1.0,
         "{rect:?}"
     );
     assert!((rect.top() - (ROW_H + T)).abs() < 1e-3, "{rect:?}");
@@ -475,7 +485,7 @@ fn a_long_name_is_cut_in_the_middle_keeping_five_characters() {
 
 /// A channel's part `id` at c = 1 (row `i`).
 fn part(kind: RowKind, i: usize, id: NodeId) -> Rect {
-    (parts(kind, row(i, 13.5 * U), true, &m(1.0)).into_iter())
+    (parts(kind, row(i, 9.25 * U), true, &m(1.0)).into_iter())
         .find(|p| p.0 == id)
         .unwrap()
         .1
@@ -597,22 +607,63 @@ fn pan_and_level_are_knobs_that_a_vertical_drag_turns_and_a_double_tap_resets() 
 }
 
 #[test]
-fn the_closed_column_sets_the_level_by_a_vertical_drag_on_the_cells_right_edge() {
+fn the_closed_column_sets_the_level_by_a_vertical_drag_on_the_cells_right_edge_after_a_hold() {
     let mut rig = Rig::new(false);
-    let cell = row(1, 1.5 * U);
+    let cell = row(1, 2.0 * U);
     rig.song.channels[1].params.0[0] = 0.5;
     rig.frame(vec![]);
-    // 0.25 U in from the cell's right edge, mid height: up 2 rows of the cell raises it, and only the level changes.
+    // 0.25 U in from the cell's right edge, mid height.
     let from = pos2(cell.right() - 0.25 * U, cell.center().y);
-    rig.drag(from, from - vec2(0.0, 0.75 * cell.height()));
+    let up = from - vec2(0.0, 0.75 * cell.height());
+    // A quick swipe (no hold): nothing changes, whatever the way.
+    rig.drag(from, up);
+    assert_eq!(rig.song.channels[1].params.0[0], 0.5, "a swipe");
+    // Held a third of a second, then dragged up three quarters of a cell: a quarter of the sweep (3 cells) is +0.25.
+    rig.frame(vec![Event::PointerMoved(from)]);
+    rig.button(from, true);
+    rig.screen.time += 0.35;
+    rig.frame(vec![]);
+    for k in 1..=4 {
+        rig.frame(vec![Event::PointerMoved(
+            from + (up - from) * k as f32 / 4.0,
+        )]);
+    }
     let v = rig.song.channels[1].params.0[0];
-    assert!((v - 0.75).abs() < 0.05, "{v}");
+    assert!((v - 0.75).abs() < 0.06, "{v}");
     assert!(rig.changes.iter().all(|c| c.1.param == 0 && c.0 == 1));
-    // Down past the bottom: silence. A tap there changes nothing (it is the header's).
-    rig.drag(from, from + vec2(0.0, 3.0 * cell.height()));
+    rig.button(up, false);
+    // Down past the bottom after a hold: silence. A tap there changes nothing (it is the header's).
+    rig.frame(vec![Event::PointerMoved(from)]);
+    rig.button(from, true);
+    rig.screen.time += 0.35;
+    rig.frame(vec![]);
+    for k in 1..=4 {
+        rig.frame(vec![Event::PointerMoved(
+            from + vec2(0.0, 3.0 * cell.height() * k as f32 / 4.0),
+        )]);
+    }
     assert_eq!(rig.song.channels[1].params.0[0], 0.0);
+    rig.button(from, false);
     rig.changes.clear();
     rig.tap(from);
+    assert!(rig.changes.is_empty());
+}
+
+#[test]
+fn the_closed_columns_mute_switch_mutes_one_param_edit_and_the_icons_part_is_not_its() {
+    let mut rig = Rig::new(false);
+    let cell = row(1, 2.0 * U);
+    assert_eq!(rig.song.channels[1].params.0[2], 0.0);
+    // The switch sits at the bottom of the cell, left of the level strip.
+    let at = pos2(cell.left() + 0.65 * U, cell.bottom() - 0.4 * U);
+    rig.tap(at);
+    assert_eq!(rig.song.channels[1].params.0[2], 1.0);
+    assert_eq!(rig.changes.last().map(|c| (c.0, c.1.param)), Some((1, 2)));
+    rig.tap(at);
+    assert_eq!(rig.song.channels[1].params.0[2], 0.0);
+    // The rest of the cell, the icon's part, is the header's: no change.
+    rig.changes.clear();
+    rig.tap(pos2(cell.left() + 0.7 * U, cell.top() + 0.5 * U));
     assert!(rig.changes.is_empty());
 }
 
@@ -694,21 +745,31 @@ fn collapsed_meters_are_two_t_wide_bars_at_the_cells_right_edge() {
     rig.frame(vec![]);
     let module_fill = colors().module_fill.to_color32();
     let bars = |rig: &Rig, i: usize, color: Color32| -> Vec<Rect> {
-        let cell = row(i, 1.5 * U);
+        let cell = row(i, 2.0 * U);
         (rig.rects().into_iter())
             .filter(|&(rr, f)| f == color && rr.width() == T && cell.contains(rr.center()))
             .map(|p| p.0)
             .collect()
     };
     // The current synth's in `moduleFill` on its filled cell, x = right − 3t and right − 2t, from the bottom − 8t.
-    let cell = row(1, 1.5 * U);
+    let cell = row(1, 2.0 * U);
     let span = cell.height() - 16.0 * T;
     let top = cell.bottom() - 8.0 * T - span * meter(1.0);
     assert_eq!(
         bars(&rig, 1, module_fill),
         [
-            r(48.0 - 3.0 * T, top, 48.0 - 2.0 * T, cell.bottom() - 8.0 * T),
-            r(48.0 - 2.0 * T, top, 48.0 - T, cell.bottom() - 8.0 * T)
+            r(
+                cell.right() - 3.0 * T,
+                top,
+                cell.right() - 2.0 * T,
+                cell.bottom() - 8.0 * T
+            ),
+            r(
+                cell.right() - 2.0 * T,
+                top,
+                cell.right() - T,
+                cell.bottom() - 8.0 * T
+            )
         ]
     );
     // The drums' in their colour; the silent right one is not drawn.
@@ -726,7 +787,7 @@ fn hidden_sub_tracks_show_a_down_triangle_in_the_cell() {
     rig.song.channels[1].zipped = true;
     rig.frame(vec![]);
     // Rows now: master, synth, drums. The synth is current: `moduleFill`.
-    let cell = row(1, 1.5 * U);
+    let cell = row(1, 2.0 * U);
     let (cx, b) = (cell.center().x, cell.bottom());
     assert_eq!(
         rig.triangles(),
@@ -747,7 +808,7 @@ fn the_current_sub_track_has_a_menu_fill_triangle_pointing_right() {
     rig.current = (1, 2);
     rig.frame(vec![]);
     // Row 3 is lane 2 of the synth.
-    let cy = row(3, 1.5 * U).center().y;
+    let cy = row(3, 2.0 * U).center().y;
     assert_eq!(
         rig.triangles(),
         [(
@@ -806,7 +867,7 @@ fn an_armed_channel_keeps_its_dot_in_the_icons_ink() {
     rig.song.channels[3].file.record_armed = true;
     rig.multitrack = true;
     rig.frame(vec![]);
-    let cell = row(5, 1.5 * U);
+    let cell = row(5, 2.0 * U);
     let dot = (rig.circles().into_iter())
         .find(|c| (c.1 - 0.1 * U).abs() < 1e-3)
         .unwrap();

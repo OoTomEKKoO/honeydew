@@ -31,6 +31,18 @@ pub fn set_shown(ctx: &Context, on: bool) {
 
 /// Draws the bubble with `text` for a drag at `at` (`touch`: a finger's), unless the setting is off or there is no text.
 pub(super) fn show(ctx: &Context, cx: &UiCtx, at: Pos2, touch: bool, text: String) {
+    show_tinted(ctx, cx, at, touch, text, None);
+}
+
+/// [`show`] with an outline in `tint` (a track's colour: which track the drag moves), 2 t wide and opaque.
+pub(crate) fn show_tinted(
+    ctx: &Context,
+    cx: &UiCtx,
+    at: Pos2,
+    touch: bool,
+    text: String,
+    tint: Option<eframe::egui::Color32>,
+) {
     let on = ctx.data(|d| d.get_temp(shown_id())).unwrap_or(!cfg!(test));
     if !on || text.is_empty() {
         return;
@@ -48,7 +60,10 @@ pub(super) fn show(ctx: &Context, cx: &UiCtx, at: Pos2, touch: bool, text: Strin
     );
     let radius = m.u(RADIUS);
     painter.rect_filled(rect, radius, c.menu_fill.to_color32());
-    let outline = Stroke::new(1.0 / m.ppp(), ink.gamma_multiply(OUTLINE_ALPHA));
+    let outline = match tint {
+        Some(color) => Stroke::new(2.0 * m.t(), color),
+        None => Stroke::new(1.0 / m.ppp(), ink.gamma_multiply(OUTLINE_ALPHA)),
+    };
     painter.rect_stroke(rect, radius, outline, StrokeKind::Inside);
     painter.galley(rect.min + pad, galley, ink);
 }

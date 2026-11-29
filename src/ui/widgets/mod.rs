@@ -56,6 +56,7 @@ use crate::ui::{Finger, MOUSE, UiCtx, fingers, focus_lost, gesture, primary_down
 
 mod bubble;
 pub use bubble::set_shown as set_value_bubble;
+pub(crate) use bubble::show_tinted as value_bubble;
 mod button;
 pub(crate) use button::{brighter, pressed};
 mod fader;
