@@ -275,11 +275,6 @@ pub enum StepAction {
     Delete {
         pad: u8,
     },
-    /// The pad's own loop a step shorter or longer, or the clip's again (Tag 4: polymeter). Clip only.
-    PadSteps {
-        pad: u8,
-        change: edit::PadSteps,
-    },
     /// Kit only: `Set Name`'s custom pad name for the pad, "" to remove it.
     Rename {
         pad: u8,
@@ -609,10 +604,8 @@ fn new_view(clip: Option<&Clip>, sig: TimeSig) -> ClipView {
 /// What a frame's rows are painted with ([`StepSeqView::paint_row`]).
 struct RowLook<'a> {
     hits: &'a HashMap<(u8, usize), &'a Event>,
-    /// L·d: the steps starting before the loop's end, and of the pads that loop on their own, their L·d by pad
-    /// (Tag 4: polymeter; the steps past a pad's own loop dim like those past the clip's).
+    /// L·d: the steps starting before the loop's end.
     loop_steps: f64,
-    pad_steps: Vec<(u8, f64)>,
     d: usize,
     /// `controlFill`, `moduleFill`.
     shades: [Color32; 2],
@@ -993,10 +986,6 @@ impl StepSeqView {
         let look = RowLook {
             hits: &hits,
             loop_steps: loop_beats * d as f64,
-            pad_steps: (clip.map_or(Vec::new(), |c| c.file.pad_loops.clone()))
-                .into_iter()
-                .map(|(pad, beats)| (pad, beats.min(loop_beats) * d as f64))
-                .collect(),
             d,
             shades: [colors.control_fill, colors.module_fill].map(|c| c.to_color32()),
             bg,
@@ -1059,21 +1048,6 @@ impl StepSeqView {
         let line = painter.with_clip_rect(painter.clip_rect().intersect(column));
         let span = Rect::from_x_y_ranges(l.grid().x_range(), l.top..=bottom);
         timeline::playhead_line(&line, span, line_x, cx);
-        // A pad that loops on its own (Tag 4: polymeter) has its own small line in its row, at its own place in its loop.
-        for &(pad, beats) in clip.map_or(&[][..], |c| &c.file.pad_loops) {
-            if beats >= loop_beats || usize::from(pad) >= rows {
-                continue;
-            }
-            let own = ruler::folded(
-                self.playhead.saturating_add_signed(self.lead),
-                origin,
-                beats * BEAT,
-            );
-            let x = l.x0 + (own / BEAT) as f32 * l.step_w * d as f32;
-            let y = l.cell(usize::from(pad), 0).y_range();
-            let stroke = eframe::egui::Stroke::new(1.5 * m.t(), cx.theme.colors.text.to_color32());
-            line.line_segment([pos2(x, y.min), pos2(x, y.max)], stroke);
-        }
         #[cfg(any(target_arch = "wasm32", test))]
         {
             // A swipe's deleted hits show the others as this person's selection, where they were, until its release
@@ -1280,8 +1254,7 @@ impl StepSeqView {
         let band = l.cell(row, 0).y_range().expand(grow / 2.0);
         for step in l.visible_steps() {
             let cell = Rect::from_x_y_ranges(l.cell(row, step).x_range(), band);
-            let own = look.pad_steps.iter().find(|p| usize::from(p.0) == row);
-            let shade = if (step as f64) < own.map_or(look.loop_steps, |p| p.1) {
+            let shade = if (step as f64) < look.loop_steps {
                 look.shades[(step / look.d) % 2]
             } else {
                 look.shades[0]
@@ -1796,7 +1769,6 @@ impl StepSeqView {
             }
             &StepAction::Fill { pad, every } => edit::fill(clip, pad, every, sig),
             &StepAction::Clear { pad } => edit::clear(clip, pad),
-            &StepAction::PadSteps { pad, change } => edit::pad_steps(clip, pad, change, sig),
             &StepAction::Rotate { pad, right } => edit::rotate(clip, pad, right, swing),
             StepAction::CopySteps { cells } => {
                 self.selection = edit::copy_steps(clip, cells, sig).into_iter().collect();
@@ -2002,24 +1974,6 @@ fn pick(
         RowItem::Clear => return Some(StepAction::Clear { pad }),
         RowItem::RotateRight => return Some(StepAction::Rotate { pad, right: true }),
         RowItem::RotateLeft => return Some(StepAction::Rotate { pad, right: false }),
-        RowItem::PadShorter => {
-            return Some(StepAction::PadSteps {
-                pad,
-                change: edit::PadSteps::Shorter,
-            });
-        }
-        RowItem::PadLonger => {
-            return Some(StepAction::PadSteps {
-                pad,
-                change: edit::PadSteps::Longer,
-            });
-        }
-        RowItem::PadWithClip => {
-            return Some(StepAction::PadSteps {
-                pad,
-                change: edit::PadSteps::WithClip,
-            });
-        }
         RowItem::Delete => Overlay::ConfirmDelete(row),
         RowItem::SetMidiNote => Overlay::LearnMidi(row),
         RowItem::SetName => Overlay::Rename {
@@ -2055,10 +2009,6 @@ enum RowItem {
     Clear,
     RotateRight,
     RotateLeft,
-    /// The pad's own loop a step shorter or longer (the menu stays open: the steps past it dim as it changes), or the clip's.
-    PadShorter,
-    PadLonger,
-    PadWithClip,
 }
 
 /// The row menu: column 0 the sample and kit items, column 1 the pattern items. `Load Sample`,
@@ -2101,9 +2051,6 @@ fn row_menu(rows: usize, midi_note: Option<u8>) -> Vec<PopupItem<RowItem>> {
         item(Clear, "Clear"),
         keep(RotateRight, "Rotate right"),
         keep(RotateLeft, "Rotate left"),
-        keep(PadShorter, "Shorter loop"),
-        keep(PadLonger, "Longer loop"),
-        item(PadWithClip, "Loop with clip"),
     ];
     let place = |col: usize, items: Vec<PopupItem<RowItem>>| {
         items
