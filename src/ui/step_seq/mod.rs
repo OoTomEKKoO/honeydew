@@ -280,6 +280,12 @@ pub enum StepAction {
         pad: u8,
         change: edit::PadSteps,
     },
+    /// The pad's own loop dragged to `steps` steps with the handle at its row's end (an ongoing edit until the release).
+    PadStepsTo {
+        pad: u8,
+        steps: usize,
+        final_edit: bool,
+    },
     /// Kit only: `Set Name`'s custom pad name for the pad, "" to remove it.
     Rename {
         pad: u8,
@@ -1074,6 +1080,56 @@ impl StepSeqView {
             let stroke = eframe::egui::Stroke::new(1.5 * m.t(), cx.theme.colors.text.to_color32());
             line.line_segment([pos2(x, y.min), pos2(x, y.max)], stroke);
         }
+        // Each own loop's end is a clear line, and a handle sits on it (the current row's too, at the clip's end): dragged along
+        // the row, it sets the pad's length in steps (Tag 4: polymeter). It is on top of the grid, so a touch on it is its own.
+        if let Some(clip) = clip {
+            let whole = (loop_beats * d as f64).round().max(1.0);
+            let stroke = eframe::egui::Stroke::new(2.5 * m.t(), cx.theme.colors.text.to_color32());
+            for row in 0..rows {
+                let pad = row as u8;
+                let steps = (clip.pad_loop_beats(pad) * d as f64).round().max(1.0);
+                let own = steps < whole;
+                if !own && row != self.selected {
+                    continue;
+                }
+                let y = l.cell(row, 0).y_range();
+                if y.max < l.top || y.min > l.rect.bottom() {
+                    continue;
+                }
+                let x = l.x0 + steps as f32 * l.step_w;
+                if own {
+                    line.line_segment([pos2(x, y.min), pos2(x, y.max)], stroke);
+                }
+                // The handle's touch zone lies right of the line, over the steps that are outside the loop: the last step inside it stays
+                // free for taps.
+                let zone = Rect::from_min_size(pos2(x, y.min), vec2(m.u(1.0), y.span()));
+                let handle = Rect::from_center_size(
+                    pos2(x + m.u(0.25), y.center()),
+                    vec2(m.u(0.4), (y.span() * 0.7).max(m.u(0.8))),
+                );
+                let response = ui.interact(zone, id().with(("pad end", row)), Sense::drag());
+                let held = response.dragged() || response.is_pointer_button_down_on();
+                let ink = cx.theme.colors.text.to_color32();
+                let fill = if held { ink } else { ink.gamma_multiply(0.7) };
+                line.rect_filled(handle, handle.width() / 2.0, fill);
+                if held {
+                    self.scroller.claim();
+                }
+                let now = response
+                    .interact_pointer_pos()
+                    .map(|p| ((p.x - l.x0) / l.step_w).round());
+                if let Some(to) = now.filter(|_| response.dragged() || response.drag_stopped()) {
+                    let to = (to.max(1.0) as usize).min(whole as usize);
+                    if to as f64 != steps || response.drag_stopped() {
+                        action = Some(StepAction::PadStepsTo {
+                            pad,
+                            steps: to,
+                            final_edit: response.drag_stopped(),
+                        });
+                    }
+                }
+            }
+        }
         #[cfg(any(target_arch = "wasm32", test))]
         {
             // A swipe's deleted hits show the others as this person's selection, where they were, until its release
@@ -1283,6 +1339,9 @@ impl StepSeqView {
             let own = look.pad_steps.iter().find(|p| usize::from(p.0) == row);
             let shade = if (step as f64) < own.map_or(look.loop_steps, |p| p.1) {
                 look.shades[(step / look.d) % 2]
+            } else if own.is_some() {
+                // Past a pad's own loop: the plain background, unlike the beats' alternate shades, so it reads as outside.
+                look.bg
             } else {
                 look.shades[0]
             };
@@ -1797,6 +1856,7 @@ impl StepSeqView {
             &StepAction::Fill { pad, every } => edit::fill(clip, pad, every, sig),
             &StepAction::Clear { pad } => edit::clear(clip, pad),
             &StepAction::PadSteps { pad, change } => edit::pad_steps(clip, pad, change, sig),
+            &StepAction::PadStepsTo { pad, steps, .. } => edit::pad_steps_to(clip, pad, steps, sig),
             &StepAction::Rotate { pad, right } => edit::rotate(clip, pad, right, swing),
             StepAction::CopySteps { cells } => {
                 self.selection = edit::copy_steps(clip, cells, sig).into_iter().collect();

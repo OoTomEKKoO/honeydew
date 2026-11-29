@@ -406,6 +406,17 @@ fn the_row_menu_is_the_spec_table() {
 }
 
 #[test]
+fn a_pads_loop_dragged_to_a_step_count_stays_between_one_step_and_the_clips_loop() {
+    let mut c = clip(4.0);
+    pad_steps_to(&mut c, 2, 15, SIG);
+    assert_eq!(c.file.pad_loops, [(2, 3.75)]);
+    pad_steps_to(&mut c, 2, 99, SIG);
+    assert!(c.file.pad_loops.is_empty(), "as long as the clip: none");
+    pad_steps_to(&mut c, 2, 0, SIG);
+    assert_eq!(c.file.pad_loops, [(2, 0.25)], "at least one step");
+}
+
+#[test]
 fn a_pads_own_loop_steps_by_one_within_the_clips_loop_and_none_is_the_clips() {
     // A one-bar clip: 16 steps. Shorter makes the pad's loop 15, 14, …; Longer goes back up and stops at the clip's,
     // where the pad loops with the clip again and has no entry; a loop never goes under one step.
