@@ -4047,7 +4047,8 @@ mod tests {
         };
         // A drag of the end handle (at x 526.8; pressed 6 points right of it, past the clip on its repeat 2) four beats
         // on: three repeats, and the handle's touch-down kept the picked one.
-        let handle = pos2(526.8 + 6.0, TOP + 128.0 + 52.0);
+        // (the loop handle in the upper half of the edge: the clip keeps repeating its loop as it grows)
+        let handle = pos2(526.8 + 6.0, TOP + 128.0 + 10.0);
         rig.drag(handle, handle + vec2(4.0 * BEAT_PT, 0.0));
         assert_eq!(rig.clips(2)[0].visible_len_beats, 12.0);
         assert_eq!(inks(&mut rig, 2.0), [dim, dim, bright, bright, dim, dim]);
@@ -5306,20 +5307,24 @@ mod tests {
     }
 
     #[test]
-    fn the_loop_handle_at_the_top_of_the_right_edge_sets_the_loop_and_leaves_the_clips_end() {
+    fn the_loop_handle_at_the_top_repeats_the_clip_and_the_end_handle_below_only_lengthens_it() {
         let mut rig = Rig::new(song_with_a_clip());
         rig.click(CLIP);
         let before = rig.clips(2)[0].clone();
         assert_eq!(before.loop_len_beats, 4.0);
-        // The loop handle sits at the loop's end (here the clip's end, x 373.2), in the upper half of the edge.
-        let at = pos2(373.2 + 20.8, TOP + 128.0 + 10.0);
-        let edits = rig.drag(at, at - vec2(BEAT_PT, 0.0));
-        assert_eq!(edits.last(), Some(&Some(SongEdit::Final)));
+        // Both handles sit on the clip's end (x 373.2, 0.65 U past it); the loop handle in the upper half of the edge.
+        let top = pos2(373.2 + 20.8, TOP + 128.0 + 10.0);
+        rig.drag(top, top + vec2(2.0 * BEAT_PT, 0.0));
         let clip = &rig.clips(2)[0];
-        // One beat less of loop (a polymeter against the bar), the clip itself as long as it was; the loop is marked as set by hand.
-        assert_eq!(clip.loop_len_beats, 3.0);
-        assert_eq!(clip.visible_ticks(), before.visible_ticks());
-        assert!(clip.file.loop_free);
+        // Two beats on: 6 beats long, still looping every 4: the pattern repeats from the old end.
+        assert_eq!((clip.visible_len_beats, clip.loop_len_beats), (6.0, 4.0));
+        // The end handle below lengthens without repeating: the loop grows with the clip.
+        let mut rig = Rig::new(song_with_a_clip());
+        rig.click(CLIP);
+        let bottom = pos2(373.2 + 20.8, TOP + 128.0 + 52.0);
+        rig.drag(bottom, bottom + vec2(2.0 * BEAT_PT, 0.0));
+        let clip = &rig.clips(2)[0];
+        assert_eq!((clip.visible_len_beats, clip.loop_len_beats), (6.0, 6.0));
         assert_eq!(clip.start_tick, before.start_tick);
     }
 
