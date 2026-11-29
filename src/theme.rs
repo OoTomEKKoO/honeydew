@@ -457,23 +457,23 @@ pub fn hsl_to_rgb(h: f32, s: f32, l: f32) -> (f32, f32, f32) {
 }
 
 /// The tone of a channel colour (Tag 4), kept in its hue value so that the file format stays as it is: `Vivid` is the theme's
-/// own saturation and lightness, `Pastel` a soft one, `Neon` a glowing one.
+/// own saturation and lightness, `Pastel` a soft light one, `Deep` a dark rich one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tone {
     Vivid,
     Pastel,
-    Neon,
+    Deep,
 }
 
 impl Tone {
-    pub const ALL: [Tone; 3] = [Tone::Vivid, Tone::Pastel, Tone::Neon];
+    pub const ALL: [Tone; 3] = [Tone::Vivid, Tone::Pastel, Tone::Deep];
 
     /// What the tone adds to a hue value in `[0,1]`: 0, 2 or 4 (the bands `[0,1]`, `[2,3]` and `[4,5]`).
     pub fn offset(self) -> f32 {
         match self {
             Tone::Vivid => 0.0,
             Tone::Pastel => 2.0,
-            Tone::Neon => 4.0,
+            Tone::Deep => 4.0,
         }
     }
 
@@ -482,13 +482,13 @@ impl Tone {
         match self {
             Tone::Vivid => "Vivid",
             Tone::Pastel => "Pastel",
-            Tone::Neon => "Neon",
+            Tone::Deep => "Deep",
         }
     }
 }
 
 /// A channel's stored hue value `h` as its tone and its hue in `[0,1]`: values up to 2 are `Vivid` (an out-of-range hue
-/// clamps to the ends, as it always did), `[2,4)` `Pastel`, from 4 `Neon`.
+/// clamps to the ends, as it always did), `[2,4)` `Pastel`, from 4 `Deep`.
 pub fn split_hue(h: f32) -> (Tone, f32) {
     let h = if h.is_finite() {
         h.clamp(0.0, 5.0)
@@ -496,7 +496,7 @@ pub fn split_hue(h: f32) -> (Tone, f32) {
         0.0
     };
     let (tone, base) = if h >= 4.0 {
-        (Tone::Neon, h - 4.0)
+        (Tone::Deep, h - 4.0)
     } else if h >= 2.0 {
         (Tone::Pastel, h - 2.0)
     } else {
@@ -515,7 +515,7 @@ pub fn channel_color(h: f32, theme: &Theme) -> Rgba {
             theme.options.accent_lightness,
         ),
         Tone::Pastel => (0.65, 0.80),
-        Tone::Neon => (1.0, 0.56),
+        Tone::Deep => (0.72, 0.40),
     };
     let (r, g, b) = hsl_to_rgb(hue, saturation, lightness);
     Rgba::rgb(r, g, b)
@@ -724,14 +724,13 @@ mod tests {
             .map(|t| channel_color(t.offset() + 0.5, &theme))
             .collect();
         assert!(colours[0] != colours[1] && colours[1] != colours[2] && colours[0] != colours[2]);
-        // Pastel is lighter than vivid, and neon more saturated than pastel.
+        // Pastel is lighter than vivid, and deep darker than it.
         let light = |c: Rgba| c.r.max(c.g).max(c.b) + c.r.min(c.g).min(c.b);
         assert!(light(colours[1]) > light(colours[0]));
-        let spread = |c: Rgba| c.r.max(c.g).max(c.b) - c.r.min(c.g).min(c.b);
-        assert!(spread(colours[2]) > spread(colours[1]));
+        assert!(light(colours[2]) < light(colours[0]));
         // Not a number or a huge value never leaves the bands.
         assert_eq!(split_hue(f32::NAN), (Tone::Vivid, 0.0));
-        assert_eq!(split_hue(99.0), (Tone::Neon, 1.0));
+        assert_eq!(split_hue(99.0), (Tone::Deep, 1.0));
     }
 
     #[test]
