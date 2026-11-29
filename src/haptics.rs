@@ -1,41 +1,81 @@
-//! Haptic ticks (Tag 4): a short vibration tick on Android whenever a finger presses a control. Everywhere else, and with
-//! Settings `Haptic feedback` off, nothing happens.
+//! Haptic ticks (Tag 4): short vibration ticks on Android where they mean something. Everywhere else, and with Settings
+//! `Haptic feedback` off, nothing happens.
 //!
-//! The tick is global instead of one call per button: egui reports a press on any widget that senses clicks or drags
-//! (`Context::is_using_pointer` turns true), so [`frame`] ticks once on that rising edge. A
-//! press on empty ground (no widget senses it) stays silent, and two ticks never come closer than [`MIN_GAP_S`].
+//! Two strengths, as the owner asked (package 9 feedback: a tick on every touch was too much):
+//! - [`strong`]: UI navigation: a window or panel opens or closes ([`navigation`]), Play, Stop and Record.
+//! - [`fine`]: a knob or slider that moves one step of what it shows (a percent, a semitone: its displayed text changes), a
+//!   lighter tick. Ticks are never closer than [`FINE_GAP_S`], so that a quick turn gives separate ticks and not one buzz.
+//!
+//! The state lives in the egui context (the setting, the time of the last ticks), so that widgets reach it with their `ui`.
 
 use eframe::egui::{Context, Id};
 
-/// The least time between two ticks (seconds): a finger that presses twice at once must not buzz twice.
-const MIN_GAP_S: f64 = 0.04;
+/// The least time between two fine ticks and two strong ones (seconds).
+const FINE_GAP_S: f64 = 0.05;
+const STRONG_GAP_S: f64 = 0.12;
 
-/// Whether a tick is due at `now`, given the time of the last one (pure, for the tests).
-pub fn due(last: Option<f64>, now: f64) -> bool {
-    last.is_none_or(|t| now - t >= MIN_GAP_S)
+fn enabled_id() -> Id {
+    Id::new("haptics_enabled")
 }
 
-/// One frame: ticks when a finger just pressed a control (egui started using the pointer for a widget) and `enabled`.
-pub fn frame(ctx: &Context, enabled: bool) {
-    let using = ctx.is_using_pointer();
-    let (using_id, last_id) = (Id::new("haptics_using"), Id::new("haptics_last"));
-    let was = ctx.data(|d| d.get_temp::<bool>(using_id)).unwrap_or(false);
-    ctx.data_mut(|d| d.insert_temp(using_id, using));
-    if !enabled || was || !using {
+/// Sets from Settings `Haptic feedback`, once a frame.
+pub fn set_enabled(ctx: &Context, on: bool) {
+    ctx.data_mut(|d| d.insert_temp(enabled_id(), on));
+}
+
+/// Whether a tick is due at `now`, given the time of the last one and the gap (pure, for the tests).
+pub fn due(last: Option<f64>, now: f64, gap: f64) -> bool {
+    last.is_none_or(|t| now - t >= gap)
+}
+
+/// Ticks of strength `strong` unless off or too soon after the last of that strength.
+fn tick(ctx: &Context, strong: bool) {
+    if !ctx
+        .data(|d| d.get_temp::<bool>(enabled_id()))
+        .unwrap_or(false)
+    {
         return;
     }
+    let (id, gap) = match strong {
+        true => (Id::new("haptics_last_strong"), STRONG_GAP_S),
+        false => (Id::new("haptics_last_fine"), FINE_GAP_S),
+    };
     let now = ctx.input(|i| i.time);
-    let last = ctx.data(|d| d.get_temp::<f64>(last_id));
-    if due(last, now) {
-        ctx.data_mut(|d| d.insert_temp(last_id, now));
-        tick();
+    if due(ctx.data(|d| d.get_temp::<f64>(id)), now, gap) {
+        ctx.data_mut(|d| d.insert_temp(id, now));
+        vibrate(strong);
     }
 }
 
-/// One tick, on Android only.
-pub fn tick() {
+/// A strong tick: a window opens or closes, Play, Stop, Record.
+pub fn strong(ctx: &Context) {
+    tick(ctx, true);
+}
+
+/// A fine tick: a control moved one step.
+pub fn fine(ctx: &Context) {
+    tick(ctx, false);
+}
+
+/// The navigation as a frame left it: the view and how many overlays are open. A change between frames is a window opening or
+/// closing, or the view changing.
+pub fn navigation<T: PartialEq>(ctx: &Context, now: T)
+where
+    T: Clone + Send + Sync + 'static,
+{
+    let id = Id::new("haptics_navigation");
+    let before = ctx.data(|d| d.get_temp::<T>(id));
+    if before.is_some_and(|b| b != now) {
+        strong(ctx);
+    }
+    ctx.data_mut(|d| d.insert_temp(id, now));
+}
+
+fn vibrate(strong: bool) {
     #[cfg(target_os = "android")]
-    crate::android::haptic();
+    crate::android::haptic(strong);
+    #[cfg(not(target_os = "android"))]
+    let _ = strong;
 }
 
 #[cfg(test)]
@@ -44,8 +84,25 @@ mod tests {
 
     #[test]
     fn ticks_are_spaced() {
-        assert!(due(None, 1.0));
-        assert!(!due(Some(1.0), 1.01));
-        assert!(due(Some(1.0), 1.05));
+        assert!(due(None, 1.0, FINE_GAP_S));
+        assert!(!due(Some(1.0), 1.01, FINE_GAP_S));
+        assert!(due(Some(1.0), 1.06, FINE_GAP_S));
+    }
+
+    #[test]
+    fn a_change_of_navigation_is_a_tick_and_the_first_frame_is_none() {
+        let ctx = Context::default();
+        set_enabled(&ctx, true);
+        // Nothing to compare with on the first frame; a later change would tick (the tick itself is Android's).
+        navigation(&ctx, (1_u8, 0_usize));
+        assert_eq!(
+            ctx.data(|d| d.get_temp::<(u8, usize)>(Id::new("haptics_navigation"))),
+            Some((1, 0))
+        );
+        navigation(&ctx, (1_u8, 1_usize));
+        assert_eq!(
+            ctx.data(|d| d.get_temp::<(u8, usize)>(Id::new("haptics_navigation"))),
+            Some((1, 1))
+        );
     }
 }

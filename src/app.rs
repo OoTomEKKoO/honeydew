@@ -2022,7 +2022,7 @@ fn setup_context(ctx: &egui::Context) {
 
 impl eframe::App for HoneydewApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        crate::haptics::frame(ctx, self.settings.haptic_feedback);
+        crate::haptics::set_enabled(ctx, self.settings.haptic_feedback);
         #[cfg(target_os = "android")]
         crate::android_text::begin_frame(ctx);
         let sound_mode = self.settings.sound_mode;
@@ -2030,6 +2030,8 @@ impl eframe::App for HoneydewApp {
         self.frame(ctx, |song, samples| {
             open_device_with_mode(song, samples, buffer_mode(sound_mode, low_latency))
         });
+        // A window or panel opening or closing, or another view: a strong tick (Tag 4).
+        crate::haptics::navigation(ctx, (self.nav.view, self.nav.overlays.len()));
         #[cfg(target_os = "android")]
         crate::android_text::end_frame(ctx);
         #[cfg(target_os = "ios")]

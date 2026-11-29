@@ -1937,6 +1937,7 @@ impl MainScreen {
         // REC: a plain arm toggle, hint `Arm recording`. Armed, its icon is in the record colour.
         let rec = bar_response(ui, Id::new(("transport", "REC")), slots.rec, false);
         if rec.clicked() {
+            crate::haptics::strong(ui.ctx());
             self.armed = !self.armed;
         }
         let look = BarButton::icon(IconId::Record).caption("REC");
@@ -1956,6 +1957,7 @@ impl MainScreen {
         // Play: its icon in a 2 px ring of radius 0.4 b; a stop square while playing.
         let play = bar_response(ui, Id::new(("transport", "play")), slots.play, false);
         if play.clicked() {
+            crate::haptics::strong(ui.ctx());
             self.playing = !self.playing;
         }
         let icon = if self.playing {

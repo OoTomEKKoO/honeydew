@@ -443,6 +443,10 @@ fn drag_control(
     }
     // `!=` and not a comparison with the clean value: a NaN the user acted on is replaced.
     if edited && v != *value {
+        // A fine tick for each step the shown value takes (a percent, a semitone), not for every move (Tag 4).
+        if dragged && text(v) != text(*value) {
+            crate::haptics::fine(ui.ctx());
+        }
         *value = v;
         response.mark_changed();
     }

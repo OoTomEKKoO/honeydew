@@ -743,13 +743,23 @@ public final class HoneydewActivity extends NativeActivity {
         return name == null ? "" : name.replace('/', '_').replace('\\', '_').replace('\0', '_');
     }
 
-    // A short tick for a touch (Rust `android::haptic`): the system's own touch feedback, so it follows the phone's
-    // "touch vibration" setting and needs no permission. Called from the app thread, so it hops to the UI thread.
-    public void haptic() {
-        runOnUiThread(() -> getWindow().getDecorView().performHapticFeedback(
-                Build.VERSION.SDK_INT >= 30
-                        ? HapticFeedbackConstants.CONFIRM
-                        : HapticFeedbackConstants.KEYBOARD_TAP));
+    // A short tick (Rust `android::haptic`): the system's own touch feedback, so it follows the phone's "touch vibration"
+    // setting and needs no permission; strong for UI navigation, fine for a knob's steps. Called from the app thread, so
+    // it hops to the UI thread.
+    public void haptic(boolean strong) {
+        final int kind;
+        if (strong) {
+            // UI navigation: the strongest the system offers.
+            kind = Build.VERSION.SDK_INT >= 30 ? HapticFeedbackConstants.CONFIRM : HapticFeedbackConstants.LONG_PRESS;
+        } else if (Build.VERSION.SDK_INT >= 34) {
+            // A knob's step: the system's fine, frequent tick.
+            kind = HapticFeedbackConstants.SEGMENT_FREQUENT_TICK;
+        } else if (Build.VERSION.SDK_INT >= 27) {
+            kind = HapticFeedbackConstants.TEXT_HANDLE_MOVE;
+        } else {
+            kind = HapticFeedbackConstants.CLOCK_TICK;
+        }
+        runOnUiThread(() -> getWindow().getDecorView().performHapticFeedback(kind));
     }
 
     // Exit (#147, Rust `android::quit`): the app closed (Back's "Exit Honeydew?", after the song's autosave) or failed to

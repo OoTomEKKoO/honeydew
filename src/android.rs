@@ -345,7 +345,7 @@ pub fn quit() {
     }
 }
 
-/// One short haptic tick (Tag 4, `HoneydewActivity.haptic`), as the system's touch feedback. Failures are ignored: a missing
+/// One short haptic tick (Tag 4, `HoneydewActivity.haptic`), strong or fine, as the system's touch feedback. Failures are ignored: a missing
 /// vibrator is no error.
 pub fn haptic() {
     let _ =
