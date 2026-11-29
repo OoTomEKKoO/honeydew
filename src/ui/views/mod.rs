@@ -132,6 +132,9 @@ pub enum Overlay {
     SamplePicker { channel: usize, pad: Option<u8> },
     /// The sample picker for the sampler slot of an audio clip (the sample row's icon button).
     ClipSamplePicker(ClipKey),
+    /// The sample browser (the transport's button): the library's samples to play and to drag onto the playlist or a drum
+    /// lane; a pick only previews.
+    SampleBrowser,
     /// The sample picker a tap on an empty cell of the current audio track opens: its first pick makes an audio clip on
     /// `channel`'s lane `lane` at song tick `tick`.
     TrackSamplePicker {
@@ -727,6 +730,7 @@ impl Slots {
             | Overlay::SamplePicker { .. }
             | Overlay::TrackSamplePicker { .. }
             | Overlay::ClipSamplePicker(_)
+            | Overlay::SampleBrowser
             | Overlay::MainMenu(_)
                 if crate::ui::file_drag::dragging(ui.ctx()) =>
             {
@@ -804,6 +808,7 @@ impl Slots {
                 app,
                 (*channel, *lane, *tick),
             ),
+            Overlay::SampleBrowser => sample_picker::show_browser(&mut self.sample_picker, ui, app),
             Overlay::ClipSamplePicker(key) => {
                 sample_picker::show_clip(&mut self.sample_picker, ui, app, *key)
             }

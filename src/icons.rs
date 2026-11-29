@@ -104,12 +104,14 @@ pub enum IconId {
     RackTab = 88,
     /// Issue #68: a Lemon card's full screen button.
     Expand = 89,
+    /// The transport's sample browser button (Tag 4): a waveform over a library shelf.
+    SampleBrowser = 90,
 }
 
 impl IconId {
     /// Every icon, in ID order (`ALL[n] as u8 == n`).
     #[rustfmt::skip]
-    pub const ALL: [IconId; 90] = {
+    pub const ALL: [IconId; 91] = {
         use IconId::*;
         [
             Browser, StepSeq, Piano, Play, Rewind, Record, AppLogo, More, Mixer, Tempo, Collapse,
@@ -122,7 +124,7 @@ impl IconId {
             RightStickHorizontal, LeftStickClick, RightStickClick, PadMenu, PadView, FavoriteOff,
             FavoriteOn, AddSmall, Confirm, Done, Filter, Music, Download, Randomize, CloudSync,
             SnapOff, SoloClip, Undo, Redo, Knob, Hide, Stop, GraphLane, ChevronDown, RackTab,
-            Expand,
+            Expand, SampleBrowser,
         ]
     };
 }
@@ -782,6 +784,17 @@ pub fn icon_shapes(id: IconId, square: Rect, color: Color32) -> Vec<Shape> {
         RackTab => {
             p.rect(12.0, 12.0, 36.0, 23.0, 3.5);
             p.rect(12.0, 25.0, 36.0, 36.0, 3.5);
+        }
+        // A waveform of seven bars, centred, over a shelf: the library's samples.
+        SampleBrowser => {
+            for (i, half) in [4.0, 9.0, 14.0, 7.0, 12.0, 5.0, 8.0]
+                .into_iter()
+                .enumerate()
+            {
+                let x = 7.0 + 5.5 * i as f32;
+                p.rect(x, 21.0 - half, x + 3.0, 21.0 + half, 1.2);
+            }
+            p.rect(6.0, 38.0, 42.0, 41.0, 1.5);
         }
         // Four corners pointing out.
         Expand => {

@@ -1847,6 +1847,11 @@ impl MainScreen {
         if button(ui, "mixer", slots.mixer, mixer).clicked() {
             nav = Some(Nav::Show(View::Mixer));
         }
+        // The sample browser (Tag 4): the library's samples, to drag onto the playlist and the drum lanes.
+        let browser = BarButton::icon(IconId::SampleBrowser).ring();
+        if button(ui, "sample_browser", slots.browser, browser).clicked() {
+            nav = Some(Nav::Toggle(Overlay::SampleBrowser));
+        }
         let strip = BarButton::icon(IconId::KeyboardSettings)
             .lit(regions.strip.height() > 0.0)
             .ring();
@@ -1969,6 +1974,7 @@ fn add_channel_popup_bounds(anchor: Pos2, screen: Rect, m: Metrics) -> Rect {
 fn transport_tips(ui: &egui::Ui, slots: &TransportSlots, solo: bool, playing: bool) {
     let play = if playing { "Stop" } else { "Play" };
     let tips = [
+        (Some(slots.browser), "Sample browser", None),
         (Some(slots.mixer), "Main mixer", Some("showMainMixer")),
         (Some(slots.keys), "Keyboard settings", Some("kbdSettings")),
         (Some(slots.rec), "Record", Some("armRecord")),
@@ -2160,6 +2166,8 @@ pub fn bar_rows(w: f32, top: f32, meters: bool, m: &Metrics) -> u8 {
 /// The transport bar's slots, each b × b (b = 1.75 U), the room left for the scale name, and the dividers.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TransportSlots {
+    /// The sample browser's button (Tag 4): far left above the mixer button (two rows), else right of the keyboard settings.
+    pub browser: Rect,
     pub mixer: Rect,
     pub keys: Rect,
     /// The free space right of the keyboard settings, up to REC (one row) or SOLO CLIP's slot, shown or not (two rows).
@@ -2222,6 +2230,12 @@ pub fn transport_slots(
         slot(control.right() + m.u(0.5))
     };
     let (mixer, keys) = (slot(bar.left()), slot(bar.left() + b));
+    // The sample browser's button: in the top row above the mixer's, or (one row) after the keyboard settings.
+    let browser = if two {
+        Rect::from_min_size(pos2(bar.left(), row1.top()), Vec2::splat(b))
+    } else {
+        slot(bar.left() + 2.0 * b)
+    };
     let rec = centre(0.0);
     let scale_end = if two { solo_slot.left() } else { rec.left() };
     let px = 1.0 / m.ppp();
@@ -2229,7 +2243,8 @@ pub fn transport_slots(
         let h = row.height() - m.u(0.7);
         Rect::from_center_size(pos2(x, row.center().y), vec2(px, h))
     };
-    let scale = Rect::from_x_y_ranges(keys.right()..=scale_end.max(keys.right()), row.y_range());
+    let scale_start = if two { keys.right() } else { browser.right() };
+    let scale = Rect::from_x_y_ranges(scale_start..=scale_end.max(scale_start), row.y_range());
     let generate = (scale.width() >= b).then(|| slot(scale.right() - b));
     let mut dividers = Vec::new();
     if solo {
@@ -2245,6 +2260,7 @@ pub fn transport_slots(
         dividers.push(Rect::from_x_y_ranges(x, row.top()..=row.top() + px));
     }
     TransportSlots {
+        browser,
         mixer,
         keys,
         scale,
@@ -2562,6 +2578,11 @@ mod tests {
             (s.mixer.left(), s.keys.left(), s.scale.right()),
             (0.0, b, s.solo.left())
         );
+        // The sample browser's button: far left in the top row, right above the mixer's.
+        assert_eq!(
+            (s.browser.left(), s.browser.top(), s.browser.bottom()),
+            (0.0, 100.0, s.mixer.top())
+        );
         // Three vertical dividers (SOLO CLIP's on Undo's left edge) and the row line.
         assert_eq!(s.dividers.len(), 4);
         // One row: SOLO CLIP 0.5 U right of CONTROL, the scale name up to REC.
@@ -2569,6 +2590,11 @@ mod tests {
         let s = transport_slots(bar, 300.0, false, false, &m);
         assert_eq!(s.solo.left(), s.control.right() + 0.5 * u);
         assert_eq!(s.scale.right(), s.rec.left());
+        // One row: the sample browser's button follows the keyboard settings, and the scale name starts after it.
+        assert_eq!(
+            (s.browser.left(), s.scale.left()),
+            (s.keys.right(), s.browser.right())
+        );
         assert_eq!((s.meters, s.redo.right()), (None, s.hide.left()));
         assert_eq!(s.dividers.len(), 2);
     }

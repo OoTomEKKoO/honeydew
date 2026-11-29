@@ -798,6 +798,18 @@ pub fn show_track(
     landed(state, app.audio)
 }
 
+/// Draws the sample browser (the transport's button): the library's samples, over the left of the screen. A pick plays in the
+/// sample strip and loads nothing; a long press and a drag on a row drags the file out to the playlist or a drum lane
+/// ([`crate::ui::file_drag`]), which hides the browser for the drag. The X, a click outside or Escape close it.
+pub fn show_browser(state: &mut State, ui: &mut egui::Ui, app: &mut AppCtx) -> Option<Nav> {
+    opening(state, ui);
+    match pick(state, ui, app, picker, (true, false, None), |_, _, _| None) {
+        Shown::Open => None,
+        Shown::Closed => Some(Nav::Close),
+        Shown::Picked(..) => landed(state, app.audio),
+    }
+}
+
 /// Draws the picker for the module with instance id `module` on `channel`, modal, over the left of the screen
 /// ([`State`] as [`show`]'s), and gives the module its pick once it is decoded: its `CSTM` `PATH` names the file
 /// ([`load_pick`], as the preset picker's shape pick), one final song edit: a new engine, which plays it, and no undo

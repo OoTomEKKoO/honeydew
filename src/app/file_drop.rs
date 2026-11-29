@@ -89,6 +89,7 @@ impl HoneydewApp {
                                 | Overlay::SamplePicker { .. }
                                 | Overlay::TrackSamplePicker { .. }
                                 | Overlay::ClipSamplePicker(_)
+                                | Overlay::SampleBrowser
                                 | Overlay::MainMenu(_)
                         )
                     });

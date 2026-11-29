@@ -1028,6 +1028,7 @@ impl HoneydewApp {
                 .is_some(),
             // Every overlay that keeps no channel index, named so that a new one must be placed.
             Overlay::MainMenu(_)
+            | Overlay::SampleBrowser
             | Overlay::SaveDialog { .. }
             | Overlay::KeyboardSettings
             | Overlay::CtrlMenu
