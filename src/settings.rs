@@ -1169,6 +1169,7 @@ mod tests {
                 "ghostnotes",
                 "graphTabShift",
                 "gridSize",
+                "halfOpenEditors",
                 "importNoticeAccepted",
                 "interruptedWhenLoadingSong",
                 "keyboardKind",

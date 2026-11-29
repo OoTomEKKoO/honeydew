@@ -437,12 +437,18 @@ mod tests {
         let (closed, split) = run(at(0.0), &slow(24));
         assert!(!closed);
         assert!((split.f * 349.0 - 120.0).abs() < 1e-3, "{split:?}");
-        assert_eq!(run(at(0.0), &slow(12)), (false, at(0.0)));
-        // From 100 points, up 70 slowly: under the 80-point floor the rubber band gives a tenth; let go there, the
-        // editor fills the view.
+        // A shorter pull (60 points, under the floor) is followed too, and let go it slides back to the full view.
+        let (closed, split) = run(at(0.0), &slow(12));
+        assert!(!closed);
+        assert_eq!(split.target, 0.0);
+        assert!((split.f * 349.0 - 60.0).abs() < 1e-3, "{split:?}");
+        // From 100 points, up 70 slowly: the playlist follows the finger below its 80-point floor too (no stop there), and
+        // let go there the editor slides on to the full view: the target is 0, the split not yet (no jump).
         let up: Vec<f32> = (1..=14).map(|i| -5.0 * i as f32).collect();
         let (closed, split) = run(at(100.0 / 349.0), &up);
-        assert_eq!((closed, split), (false, at(0.0)));
+        assert!(!closed);
+        assert_eq!(split.target, 0.0);
+        assert!(split.f > 0.0 && split.f < 100.0 / 349.0, "{split:?}");
         // Down past the editor's 3 U floor (349 − 4 − 96 = 249 points): it closes.
         let down: Vec<f32> = (1..=40).map(|i| 5.0 * i as f32).collect();
         assert!(run(at(100.0 / 349.0), &down).0);

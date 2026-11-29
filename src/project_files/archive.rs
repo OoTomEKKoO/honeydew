@@ -1702,7 +1702,11 @@ mod tests {
         let mut listed = super::super::native::folder_files(&picked);
         listed.sort();
         files.folder_picked(listed);
-        assert_eq!(files.message.take(), lines(&["Import 5 files?"]));
+        // `notes.txt` is of no known type: the question says it is left out.
+        assert_eq!(
+            files.message.take(),
+            lines(&["Import 5 files?", "1 of unknown type left out"])
+        );
         let entries = files.importing.take().unwrap();
         files.import_files(entries);
         assert_eq!(files.flash.take().as_deref(), Some("Importing 5 files…"));

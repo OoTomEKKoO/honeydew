@@ -385,6 +385,9 @@ fn the_ribbon_drags_the_editor_up_to_the_area_top_and_back_down() {
     let mut rig = roll_rig();
     assert!(playlist_drawn(&rig));
     drag_split(&mut rig, -60.0);
+    // Let go under the floor, the split slides the rest of the way (no jump), then the editor fills the area.
+    assert_eq!(rig.app.main_screen.split.target, 0.0);
+    rig.slide_split();
     assert_eq!(rig.app.main_screen.split.f, 0.0);
     // The roll's ruler starts under the band at the area top.
     assert_eq!(roll_grid(&rig).top(), ROLL_TOP);
