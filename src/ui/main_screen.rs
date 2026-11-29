@@ -4827,28 +4827,31 @@ mod tests {
     }
 
     #[test]
-    fn a_shown_rows_circles_pop_in() {
+    fn a_shown_rows_card_pops_in() {
         // From nothing on the frame the row shows.
         let mut rig = Rig::new(song_with_a_clip());
-        // The light bubbles: `text` discs with no handle's rim.
-        let radii = |f: &Frame| -> Vec<f32> {
-            (grid_discs(f).into_iter())
-                .filter(|c| !c.2)
-                .map(|c| c.1)
+        // The floating row is one rounded `menuFill` card, 4 slots of 1.6 U by 1.5 U (204.8 × 48 points at U = 32).
+        let menu_fill = theme_colors().menu_fill.to_color32();
+        let heights = |f: &Frame| -> Vec<f32> {
+            (rects(f).into_iter())
+                .filter(|(r, fill)| {
+                    *fill == menu_fill && (r.width() / r.height() - 204.8 / 48.0).abs() < 0.05
+                })
+                .map(|(r, _)| r.height())
                 .collect()
         };
         rig.frame(vec![egui::Event::PointerMoved(CLIP)]);
         rig.frame(vec![button(CLIP, true)]);
         let shown = rig.frame(vec![button(CLIP, false)]);
-        let first = radii(&shown);
-        assert_eq!(first.len(), 6, "{first:?}");
-        assert!(first.iter().all(|&r| r < 1.0), "{first:?}");
-        // 0.1 s on (6 frames at 60 Hz): past full size; then radius 22.4 points (diameter 1.4 U).
-        let next = radii(&rig.frame(vec![]));
-        assert!(next.iter().all(|&r| r > 22.4), "{next:?}");
-        let settled = radii(&rig.frame(vec![]));
+        let first = heights(&shown);
+        assert_eq!(first.len(), 1, "{first:?}");
+        assert!(first[0] < 48.0, "{first:?}");
+        // 0.1 s on (6 frames at 60 Hz): past full size; then 48 points, as the settled card.
+        let next = heights(&rig.frame(vec![]));
+        assert!(next.iter().all(|&h| h > 48.0), "{next:?}");
+        let settled = heights(&rig.frame(vec![]));
         assert!(
-            settled.iter().all(|&r| (r - 22.4).abs() < 1e-3),
+            settled.iter().all(|&h| (h - 48.0).abs() < 1e-3),
             "{settled:?}"
         );
     }

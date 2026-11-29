@@ -377,3 +377,26 @@ Massive X von Native Instruments), damit die Module nicht monoton wirken, ohne d
    Rauschabstand offline messen (Test rendert Saw/Saw), Verbesserungen (Interpolation, mehr Tabellenpunkte,
    Oversampling bei FM) einzeln mit Messung und Hörtest des/der Besitzer:in.
 
+
+
+## 3n. Paket 7 und sein Feedback (Tag 4, 29.11.; aus FORK_STATUS Abschnitt 0 hierher verschoben)
+
+Paket 7 (Commit `a396909`, Lauf 46246008498): Navigator-Leiste, Pan/Level als Regler im Track-Kopf, Rack-Scrollleiste, Channel-Farbmenü mit Paletten, Popup „New Clip" rund,
+Sample-Browser-Button, Drag auf Drum-Zeilen. Feedback des Besitzers (alles in Paket 8 umgesetzt, außer D, I, J, siehe FORK_STATUS 4g):
+
+- **Feedback zu Paket 7 (Besitzer, Tag 4, alles eingetragen, noch nichts davon gebaut):**
+  - **A. ABSTURZ (kritisch):** Ist die Rack-Scrollleiste eingeblendet und man öffnet das Instrumentenpanel (Rack), stürzt die App ab. Vermutete Ursache: `thumb_h.clamp(min, max)` in
+    `ui/rack.rs::scroll_bar` mit min > max bei kleiner Panelhöhe (f32::clamp paniert). Mit Test nachstellen, alle `clamp`s dort und im Navigator absichern.
+  - **B. Navigator:** etwas höher; **Multi-Touch-Zoom:** ein Finger zieht die Leiste/den Bildausschnitt, ein zweiter Finger zieht horizontal und zoomt dabei die Timeline horizontal.
+  - **C. Track-Köpfe:** die Knöpfe skalieren dynamisch mit der Zeilenhöhe (überlappen sonst); senkrechtes Ziehen am zugeklappten Kopf zeigt dasselbe am Finger klebende Wertefenster wie ein Knopf,
+    dezent in der Trackfarbe; zugeklappter Kopf etwas breiter mit **Ein/Aus-Schalter (Mute) am unteren Rand**, Track-Symbol kleiner; Level-Ziehen nur nach **kurzem Gedrückthalten**; zugeklappte Köpfe
+    leicht abgerundet.
+  - **D. Haptik für die ganze App (neues großes Feature):** kurze Ticks beim Einrasten, je nach Aktion unterschieden (Knöpfe, Panel öffnen, Rack-Leiste …), in den Einstellungen abschaltbar.
+  - **E. Rack-Scrollleiste:** nicht über die ganze Höhe; kleiner Griff in **Pillenform mit Rillen**; überlappt die Instrumente nicht; durchsichtiger, wenn nicht benutzt; Haptik beim Einrasten.
+  - **F. Farbmenü:** Layout größer (Touch-Ziele), **Namen der Paletten weglassen**, Neon und Pastell sind fast gleich: **neue, sinnvolle dritte Palette** wählen.
+  - **G. Clip-Menüs:** die Menüs, die beim Antippen eines Clips aufgehen, an die Optik von „New Clip" anpassen (Größe und Form); das More-Menü passt schon.
+  - **H. Sample-Browser-Icon:** unteren Strich entfernen, Wellenform zentriert.
+  - **I. Drum-Drop:** beim Ziehen unter die letzte Zeile ein **neues Pad** anlegen; am oberen/unteren Rand des Sequencers beim Ziehen **automatisch scrollen**.
+  - **J. Multi-Touch beim Ziehen in der ganzen App (großes Thema):** den Rest der Oberfläche mit einem zweiten Finger bedienen können, während die Drag-Aktion gehalten wird.
+  - **K. Navigator-Schalter im Transportpanel:** Button zum Ein- und Ausblenden rechts unten, gespiegelt zum Sample-Browser-Symbol, mit eigenem Symbol.
+  - Navigator-Leiste sieht gut aus, Tippen/Ziehen geht; Popup „New Clip" gefällt; Regler im Kopf gut bedienbar.

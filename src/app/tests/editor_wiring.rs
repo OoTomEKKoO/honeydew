@@ -1532,7 +1532,7 @@ fn while_playing_the_playlists_and_the_rolls_play_boxes_fade_out_and_only_their_
     rig.frame(vec![]);
     let settle = |rig: &mut Rig| (0..40).for_each(|_| rig.frame(vec![]));
     // The playlist: a beat is 1.2 U from the grid's left edge.
-    let x = r3(1.5 * U + 2.0 + 300.0 / 128.0 * 1.2 * U);
+    let x = r3(2.0 * U + 2.0 + 300.0 / 128.0 * 1.2 * U);
     assert_eq!(playlist_playhead(&rig), (Some((x, 255)), true));
     rig.click(PLAY);
     rig.frame(vec![]);
@@ -1578,7 +1578,7 @@ fn the_playlists_playhead_shows_only_over_the_grid_and_fades_in_there() {
     // Room to scroll: the timeline scrolls until the last clip's end reaches the grid's left edge.
     rig.app.song.channels[1].lanes[0].add_clip(0, 64.0);
     // The grid starts t = 2 points right of the 1.5 U headers; a beat is 1.2 U (128 ticks) at the default zoom.
-    let (grid_left, beat) = (1.5 * U + 2.0, 1.2 * U);
+    let (grid_left, beat) = (2.0 * U + 2.0, 1.2 * U);
     let at = |rig: &mut Rig, tick: u64, scroll: f64| {
         rig.rec.0.borrow_mut().tick = tick;
         rig.app.main_screen.scroll_x = scroll;
@@ -1599,8 +1599,8 @@ fn the_playlists_playhead_shows_only_over_the_grid_and_fades_in_there() {
         (shown(grid_left + 9.0 * beat), true)
     );
     assert_eq!(
-        at(&mut rig, 29 * 128, 0.0),
-        (shown(grid_left + 29.0 * beat), true)
+        at(&mut rig, 28 * 128, 0.0),
+        (shown(grid_left + 28.0 * beat), true)
     );
     assert_eq!(at(&mut rig, 4 * 128, 4.0), (shown(grid_left), true));
     // Past the right edge, or scrolled off left over the headers: no line and no disc, which tracks the live playhead
@@ -2151,7 +2151,7 @@ fn a_clips_edit_opens_that_drum_clip_whose_steps_land_in_it() {
     rig.frame(vec![]);
     rig.click_id(egui::Id::new(EDITOR_CLOSE));
     // `Edit` on the second clip (bar 2: a beat is 38.4 points from x 48).
-    rig.click(pos2(48.0 + 6.0 * 38.4, header(1).y));
+    rig.click(pos2(64.0 + 6.0 * 38.4, header(1).y));
     rig.frame(vec![]);
     rig.click_id(egui::Id::new(("clip_button", 4_usize)));
     assert_eq!(rig.app.nav.view, View::DrumEditor(1));
@@ -2277,7 +2277,7 @@ fn a_playlist_region_edit_rebuilds_once_and_is_one_undo_step_that_keeps_the_loop
     rig.frame(vec![]);
     rig.take();
     // Beats 2 to 6 on the ruler (a beat is 38.4 points from x 48): the clip's first two beats go.
-    let beat = |b: f32| pos2(48.0 + b * 38.4, 24.0);
+    let beat = |b: f32| pos2(64.0 + b * 38.4, 24.0);
     rig.region(beat(2.0), beat(6.0), "Delete space");
     assert_eq!(rig.clip_spans(), [(256, 256.0)]);
     // The region's loop reached the engine; the edit clears it, and the new engine reads none.
@@ -2296,7 +2296,7 @@ fn a_playlist_region_edit_rebuilds_once_and_is_one_undo_step_that_keeps_the_loop
 fn the_playlist_region_menus_section_item_makes_a_section_whose_name_on_the_ruler_opens_it() {
     let mut rig = Rig::with_synth();
     rig.frame(vec![]);
-    let beat = |b: f32| pos2(48.0 + b * 38.4, 24.0);
+    let beat = |b: f32| pos2(64.0 + b * 38.4, 24.0);
     rig.region(beat(2.0), beat(6.0), "Section…");
     rig.frame(vec![]);
     let sections = |rig: &Rig| -> Vec<(u32, u32, String)> {
@@ -2339,7 +2339,7 @@ fn a_play_loop_is_no_undo_step_even_when_a_final_edit_follows_it() {
     rig.frame(vec![]);
     rig.app.files.saved();
     // A loop on the playlist's ruler: a long press on beat 2 dragged to beat 6 (a beat is 38.4 points from x 48).
-    let beat = |b: f32| pos2(48.0 + b * 38.4, 24.0);
+    let beat = |b: f32| pos2(64.0 + b * 38.4, 24.0);
     rig.press(beat(2.0));
     rig.next_frame_at(rig.time + 0.31);
     rig.frame(vec![]);
@@ -2401,7 +2401,7 @@ fn a_tap_on_any_ruler_sets_the_shared_playhead_or_stops_a_playing_transport() {
     let mut rig = Rig::with_synth();
     rig.app.song.channels[1].lanes[0].add_clip(512, 8.0);
     // The playlist's ruler: beat 3 (a beat is 38.4 points from x 48).
-    let ruler = pos2(48.0 + 3.1 * 38.4, 24.0);
+    let ruler = pos2(64.0 + 3.1 * 38.4, 24.0);
     rig.click(ruler);
     assert_eq!(rig.take(), ["Seek 384"]);
     rig.rec.0.borrow_mut().tick = 384;
@@ -2437,7 +2437,7 @@ fn the_playhead_knob_takes_its_own_taps_and_the_ruler_beside_it_keeps_its_gestur
     rig.rec.0.borrow_mut().tick = 384;
     rig.frame(vec![]);
     // Stopped at beat 3; 0.6 beat to its right is on the box (a beat is 38.4 points from x 48): a tap plays.
-    let beat = |b: f32| pos2(48.0 + b * 38.4, 24.0);
+    let beat = |b: f32| pos2(64.0 + b * 38.4, 24.0);
     rig.click(beat(3.6));
     assert_eq!(rig.take(), ["Play"]);
     rig.click(PLAY);
@@ -3693,7 +3693,7 @@ mod editors {
 
     /// The centre of the one-bar clip at beat 0 on track row `row` (a beat is 38.4 points from x 48).
     fn clip(row: usize) -> Pos2 {
-        pos2(48.0 + 2.0 * 38.4, header(row).y)
+        pos2(64.0 + 2.0 * 38.4, header(row).y)
     }
 
     /// What the transport's Preview would play: the clip the shown editor edits.

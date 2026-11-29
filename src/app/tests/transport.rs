@@ -14,7 +14,7 @@ const REC: Pos2 = pos2(585.0 - 2.0 * 1.75 * U, BAR_Y);
 /// On the playlist's ruler at `beat`: tick 0 is at the grid's left edge (1.5 U + t, t = 2 points), a beat is 1.2 U at
 /// the default zoom.
 fn ruler(beat: f32) -> Pos2 {
-    pos2(1.5 * U + 2.0 + beat * 1.2 * U, 0.75 * U)
+    pos2(2.0 * U + 2.0 + beat * 1.2 * U, 0.75 * U)
 }
 
 /// The playhead knob (the play box, its left edge on the playhead) on the ruler's middle line, on the transport at

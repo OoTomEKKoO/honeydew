@@ -4,45 +4,27 @@
 Arbeitsregeln und die Architektur; diese Datei den Stand. Nach jedem Schritt hier nachtragen. Erledigtes und Überholtes liegt in
 `FORK_ARCHIV.md` (nur bei Bedarf lesen). Stand: Tag 4, Synth-Feedback-Paket nach `748ffc6`.
 
-## 0. Aktueller Stand (Tag 4, 29.11.)
+## 0. Aktueller Stand (Tag 4, 29.11., Ende der Sitzung)
 
-- **Bestätigt (Besitzer):** `f1b60c0`, `c6fde65` (in `STAENDE.md`); `a7848e6` Schalter „Open editors on half the screen" unter User interface.
-- **Neuester Build (Paket 7, noch nicht getestet), alle sieben abgestimmten Punkte gebaut:**
-  1. **Navigator-Leiste** (`ui/navigator.rs`): 2 U hohe, runde Leiste am unteren Rand der Playlist (nur ab 7 U Playlisthöhe), Clips als farbige Blöcke je Track-Zeile,
-     Playhead-Linie, aktueller Abschnitt umrandet, Rechteck = Bildausschnitt, Tippen/Ziehen zentriert den Ausschnitt. Schalter „Navigator bar" unter User interface.
-  2. **Track-Köpfe:** Pan und Level als Regler (Knöpfe), die ausgeklappte Spalte ist 8,75 U statt 13,5 U breit; bei zugeklappter Spalte stellt ein senkrechtes Ziehen am rechten
-     Rand der Icon-Zelle den Tracklevel ein (Strich und Wert beim Ziehen). Die Pegelanzeige ausgeklappt sind zwei dünne senkrechte Balken am Reglerrand.
-  3. **Rack-Scrollleiste** (`ui/rack.rs::scroll_bar`): dünne Leiste am rechten Rand, Ziehen scrollt, Loslassen/Tippen rastet auf die nächste Karte, die Karte zeigt kurz eine
-     verblassende Umrandung. Schalter „Rack scroll bar" unter User interface.
-  4. **Channel-Farbmenü** größer, drei Paletten (Vivid, Pastel, Neon) zum Antippen; der Ton steckt im Hue-Wert (`theme::split_hue`: 0–1 Vivid, 2–3 Pastel, 4–5 Neon), Dateiformat
-     unverändert (Lesen klemmt jetzt auf 0…5 statt 0…1). Schieber behält den Ton.
-  5. **Popup „neuer Clip"/Paste** als abgerundete Karte mit Bändern (`ui/insert.rs`).
-  6. **Transport-Button „Sample-Browser"** (neues Icon `SampleBrowser`, ganz links in der oberen Reihe über dem Mixer-Symbol; einzeilig nach den Tastatur-Einstellungen):
-     öffnet `Overlay::SampleBrowser` (Auswahl spielt nur vor, Ziehen auf die Playlist/Drum-Zeile).
-  7. **Drag aus dem Browser (und von außen) auf Drum-Zeilen:** `file_drag::drum_rows` markiert die Zeile unter dem Finger (`Place::Pad`), der Drop gibt dem Pad das Sample
-     (`app/file_drop.rs::drop_pad`, kein Undo-Schritt wie beim Picker).
-- **Feedback zu Paket 7 (Besitzer, Tag 4, alles eingetragen, noch nichts davon gebaut):**
-  - **A. ABSTURZ (kritisch):** Ist die Rack-Scrollleiste eingeblendet und man öffnet das Instrumentenpanel (Rack), stürzt die App ab. Vermutete Ursache: `thumb_h.clamp(min, max)` in
-    `ui/rack.rs::scroll_bar` mit min > max bei kleiner Panelhöhe (f32::clamp paniert). Mit Test nachstellen, alle `clamp`s dort und im Navigator absichern.
-  - **B. Navigator:** etwas höher; **Multi-Touch-Zoom:** ein Finger zieht die Leiste/den Bildausschnitt, ein zweiter Finger zieht horizontal und zoomt dabei die Timeline horizontal.
-  - **C. Track-Köpfe:** die Knöpfe skalieren dynamisch mit der Zeilenhöhe (überlappen sonst); senkrechtes Ziehen am zugeklappten Kopf zeigt dasselbe am Finger klebende Wertefenster wie ein Knopf,
-    dezent in der Trackfarbe; zugeklappter Kopf etwas breiter mit **Ein/Aus-Schalter (Mute) am unteren Rand**, Track-Symbol kleiner; Level-Ziehen nur nach **kurzem Gedrückthalten**; zugeklappte Köpfe
-    leicht abgerundet.
-  - **D. Haptik für die ganze App (neues großes Feature):** kurze Ticks beim Einrasten, je nach Aktion unterschieden (Knöpfe, Panel öffnen, Rack-Leiste …), in den Einstellungen abschaltbar.
-  - **E. Rack-Scrollleiste:** nicht über die ganze Höhe; kleiner Griff in **Pillenform mit Rillen**; überlappt die Instrumente nicht; durchsichtiger, wenn nicht benutzt; Haptik beim Einrasten.
-  - **F. Farbmenü:** Layout größer (Touch-Ziele), **Namen der Paletten weglassen**, Neon und Pastell sind fast gleich: **neue, sinnvolle dritte Palette** wählen.
-  - **G. Clip-Menüs:** die Menüs, die beim Antippen eines Clips aufgehen, an die Optik von „New Clip" anpassen (Größe und Form); das More-Menü passt schon.
-  - **H. Sample-Browser-Icon:** unteren Strich entfernen, Wellenform zentriert.
-  - **I. Drum-Drop:** beim Ziehen unter die letzte Zeile ein **neues Pad** anlegen; am oberen/unteren Rand des Sequencers beim Ziehen **automatisch scrollen**.
-  - **J. Multi-Touch beim Ziehen in der ganzen App (großes Thema):** den Rest der Oberfläche mit einem zweiten Finger bedienen können, während die Drag-Aktion gehalten wird.
-  - **K. Navigator-Schalter im Transportpanel:** Button zum Ein- und Ausblenden rechts unten, gespiegelt zum Sample-Browser-Symbol, mit eigenem Symbol.
-  - Navigator-Leiste sieht gut aus, Tippen/Ziehen geht; Popup „New Clip" gefällt; Regler im Kopf gut bedienbar.
-- **Zu testen (Besitzer):** alle sieben Punkte plus die Einstellungs-Schalter; besonders Navigator (ab Playlisthöhe 7 U), Pegel-Ziehen am zugeklappten Track-Kopf (kollidiert evtl. mit Tippen),
-  Farbmenü-Höhe auf kleinen Bildschirmen, Drum-Drop.
-- **Bekannt:** mp3 im Mehrfachimport klappt nicht (Besitzer: vorerst ok); DEST Off bleibt ein Schalter.
-- **Als Nächstes:** nach der Feedback-Runde den nächsten Build abstimmen (Regel in CLAUDE.md). Automation in der Zeitleiste ist geschoben (Besitzer überlegt sich das Aussehen).
-- **Arbeitsregeln:** Feedback zu jeder Änderung einzeln im Fragen-Panel (je vier Fragen, vier Antworten, Freitext); nach der Runde erst abstimmen, dann bauen; am Ende jedes Builds den
-  Restplan als kurze Liste nennen, Neues markieren.
+- **Bestätigt (Besitzer):** `f1b60c0`, `c6fde65` (in `STAENDE.md`). Paket 7 (`a396909`) war gut bis auf einen **Absturz** (Rack-Scrollleiste + Instrumentenpanel öffnen), der in Paket 8 behoben ist.
+- **Neuester Build = Paket 8, noch nicht vom Besitzer getestet** (Commit siehe `git log`; APK-Link im Chat). Enthält, alles mit dem Besitzer abgestimmt:
+  - **A Absturzfix:** Ursache war ein `f32::clamp` mit vertauschten Grenzen in `ui/rack.rs::scroll_bar` bei kleiner Panelhöhe; Test `the_scroll_bar_never_panics_in_a_short_rack…`
+    (er schlägt mit dem alten Code an). Der Navigator nutzt kein `clamp` mit riskanten Grenzen mehr.
+  - **E Rack-Leiste:** kleiner Pillen-Griff mit Rillen im Rand rechts der Karten (überlappt nichts), blass im Ruhezustand, hell beim Benutzen, Einrasten auf die Karte.
+  - **B+K Navigator:** 2,6 U hoch; ein zweiter Finger zoomt die Zeit, solange ein Finger auf der Leiste ist; Ein/Aus-Knopf (Icon `Navigator`) im Transport (zweizeilig: rechts oben, einzeilig: links von Undo).
+  - **C Track-Köpfe:** Regler wachsen mit der Zeilenhöhe (2…3 U, Spaltenbreite `mini_mixer::expanded_u`); zugeklappte Spalte 2 U breit, abgerundet, kleineres Symbol, **Mute-Schalter unten**;
+    Level per senkrechtem Ziehen am rechten Zellenrand **nur nach 0,25 s Halten**, mit Wertefenster in der Trackfarbe und Umrandung der Zelle.
+  - **F Farbmenü:** acht Felder je Palette, 1,5 U hoch, keine Namen; dritte Palette **Deep** (dunkel) statt Neon (`theme::Tone`, im Hue-Wert: 0–1 Vivid, 2–3 Pastel, 4–5 Deep).
+  - **G Clip-Menü:** die schwebende Leiste (Copy, Delete, Snap, More…) ist eine runde Karte mit Bändern wie „New Clip".
+  - **H Browser-Icon:** Wellenform zentriert, ohne Strich.
+  - Spalte 2 U statt 1,5 U: viele Tests mit festen x-Werten angepasst (Playlist-Raster beginnt bei x 66 statt 50 bei U = 32).
+- **Zu testen (Besitzer):** der Absturz ist weg; Rack-Griff; Navigator-Zoom mit zwei Fingern; Track-Köpfe zu- und aufgeklappt (Mute unten, Level-Halten, Wertefenster); Farbmenü; Clip-Leiste; Navigator-Schalter im Transport.
+- **Als Nächstes, an oberster Stelle (Besitzer):** **D Haptik** für die ganze App (kurze Ticks je Aktion: Knöpfe, Einrasten, Panel öffnen, Rack-Griff; abschaltbar in den Settings; Java-Teil nötig),
+  **I Drum-Drop erweitern** (neues Pad beim Ziehen unter die letzte Zeile, Autoscroll am oberen/unteren Rand des Sequencers), **J Multi-Touch beim Ziehen** (zweiter Finger bedient die UI,
+  während ein Drag gehalten wird). Danach der Rest aus **4g** (Automation in der Zeitleiste geschoben).
+- **Bekannt:** mp3 im Mehrfachimport klappt nicht (vorerst ok); DEST Off bleibt ein Schalter (Menüeintrag wäre ein größerer Umbau).
+- **Arbeitsregeln (CLAUDE.md):** Feedback zu jeder Änderung einzeln im Fragen-Panel (je vier Fragen, vier Antworten, Freitext); nach der Runde erst abstimmen, dann bauen; am Ende jedes Builds den
+  Restplan als kurze Liste nennen; ein Build = Verbesserungen aus dem Feedback + gemeinsam bestimmte Features.
 
 ## 1. Worum es geht
 
@@ -262,7 +244,7 @@ Kern in `src/app/auto_record.rs` vorhanden; offen ist ein sichtbarer Schalter (A
 
 Korrektur: Der Spektrum-Analyser hinter der Filter-Anzeige ist **schon gebaut** (`live_bands`); Filter-Zusatztypen BP/Notch/Comb und DRIVE auch; farbige Tabs und Bogen-Regler auch.
 
-**0. (gebaut, im Test)** OSC-Seite, DEST OFF, Einrasten auf halber Höhe mit Inhalt im Fokus, Browser ausblenden, Ablegen von außen, Mehrfachimport (siehe Abschnitt 0).
+**0. Nächster Build (oberste Stelle, Besitzer):** D Haptik für die ganze App; I Drum-Drop erweitern (neues Pad, Autoscroll); J Multi-Touch beim Ziehen. Dazu die Verbesserungen aus dem Feedback zu Paket 8.
 **1. Import und Drag and Drop** (neu, Besitzer Tag 4 Abend; Details unten): (a) beim Ziehen aus dem Browser den Browser ausblenden, damit man die Ablage-Stelle sieht
  (er kommt zurück, wenn man abbricht); (b) Ablegen von außen (Dateimanager) auf Android mit Ablegelinie schon vor dem Drop, Import im Hintergrund;
  (c) Mehrfach- und Ordner-Import. Ausgangslage: `ui/file_drag.rs` (Vorhang, Ablegelinie, `Place`), `app/file_drop.rs` (Kopie nach `My Samples`, Decodieren auf dem

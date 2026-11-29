@@ -3382,13 +3382,8 @@ impl FloatingRow {
         // One rounded card (the look of the insert menu, Tag 4) over the row, popping in about its centre; each slot is a
         // band in it. The touch takes the whole slot while it pops in.
         let card = Rect::from_center_size(row.center(), row.size() * scale);
-        ui.painter().rect(
-            card,
-            m.u(ROW_CORNER) * scale,
-            c.menu_fill.to_color32(),
-            Stroke::new(m.t(), text.gamma_multiply(ROW_RIM)),
-            StrokeKind::Inside,
-        );
+        ui.painter()
+            .rect_filled(card, m.u(ROW_CORNER) * scale, c.menu_fill.to_color32());
         let mut clicked = None;
         for (i, &label) in labels.iter().enumerate() {
             let slot = Rect::from_min_size(
@@ -3399,7 +3394,7 @@ impl FloatingRow {
             let response = ui.interact(slot, Id::new((id, i)), Sense::click_and_drag());
             let lit =
                 response.is_pointer_button_down_on() || crate::ui::widgets::hovered(ui, &response);
-            if lit && scale > 0.5 {
+            if lit {
                 let band = slot.shrink(m.u(ROW_BAND_INSET));
                 ui.painter().rect_filled(
                     band,
@@ -3407,7 +3402,7 @@ impl FloatingRow {
                     text.gamma_multiply(ROW_BAND),
                 );
             }
-            if i > 0 && scale > 0.5 {
+            if i > 0 {
                 let line = Rect::from_x_y_ranges(
                     slot.left()..=slot.left() + m.t().max(px),
                     slot.top() + m.u(0.3)..=slot.bottom() - m.u(0.3),
@@ -3415,10 +3410,8 @@ impl FloatingRow {
                 ui.painter()
                     .rect_filled(line, 0.0, text.gamma_multiply(ROW_RIM));
             }
-            if scale > 0.5 {
-                ui.painter()
-                    .text(center, Align2::CENTER_CENTER, label, font.clone(), text);
-            }
+            ui.painter()
+                .text(center, Align2::CENTER_CENTER, label, font.clone(), text);
             if response.clicked() {
                 clicked = Some((i, center));
             }

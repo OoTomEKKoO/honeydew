@@ -84,10 +84,10 @@ fn the_playlists_row_waits_at_the_grids_right_edge_while_the_selected_copy_is_pa
         .collect();
     assert_eq!(starts, [24, 28, 32]);
     rig.frame(vec![]);
-    assert_eq!(
-        row_left(&rig),
-        Some(1170.0 - 307.2),
-        "held at the right edge"
+    let held = row_left(&rig).expect("the row");
+    assert!(
+        (held - (1170.0 - 307.2)).abs() < 1e-2,
+        "held at the right edge: {held}"
     );
 }
 
@@ -323,14 +323,14 @@ fn ruler_tap(rig: &mut Rig, editor: &str, tap: Pos2, one_frame: bool, (tick, x):
 #[test]
 fn a_ruler_tap_deselects_seeks_and_shows_the_play_box_where_it_tapped() {
     let mut rig = Rig::with_drums_and_synth();
-    // The playlist: a tap on a clip selects it. Its ruler: tick 0 on the grid's left edge (1.5 U + t, t = 2 points),
+    // The playlist: a tap on a clip selects it. Its ruler: tick 0 on the grid's left edge (2 U + t, t = 2 points),
     // a beat 1.2 U.
     rig.app.song.channels[2].lanes[0].add_clip(0, 16.0);
     rig.frame(vec![]);
     rig.click(lane(2));
     rig.frame(vec![]);
     assert!(rig.painted("Copy"), "playlist: shown");
-    let left = 1.5 * U + 2.0;
+    let left = 2.0 * U + 2.0;
     let beat = |b: f32| pos2(left + b * 1.2 * U, 0.75 * U);
     ruler_tap(&mut rig, "playlist", beat(5.0), false, (640, beat(5.0).x));
     // The piano roll, a beat 2 U: a tap on an empty cell adds a note, a long press selects it.
@@ -341,6 +341,8 @@ fn a_ruler_tap_deselects_seeks_and_shows_the_play_box_where_it_tapped() {
     long_press(&mut rig, cell + vec2(10.0, 0.0));
     rig.frame(vec![]);
     assert!(rig.painted("Copy"), "piano roll: shown");
+    // The roll's ruler starts at its own grid edge (1.5 U + t), not the playlist's column.
+    let left = 1.5 * U + 2.0;
     let beat = |b: f32| pos2(left + b * 2.0 * U, 0.75 * U);
     ruler_tap(&mut rig, "piano roll", beat(3.0), false, (384, beat(3.0).x));
     // Nothing selected (the note made the loop a bar), a touchpad's tap.
