@@ -269,7 +269,32 @@ impl Clip {
     /// below 4 either. The visible length is never written: a set one (> 0) stays fixed, even when it equals the loop,
     /// and the content loops inside it; a new clip's 0 shows the loop, so it grows and shrinks with it.
     pub fn fit_loop(&mut self, b: u32) {
-        let end = (self.events.iter())
+        let end = self.content_end_beats();
+        // A loop the user set by hand (the playlist's loop handle, Tag 4: a polymeter) stays as it is, and grows only when the
+        // content no longer fits.
+        if self.file.loop_free && self.loop_len_beats > 0.0 && self.file.source_len_beats <= 0.0 {
+            self.loop_len_beats = self.loop_len_beats.max(end);
+            return;
+        }
+        self.file.loop_free = false;
+        // The smallest base·2ᵏ ≥ end, at least base.
+        let doubled = |mut n: f64, end: f64| {
+            while n < end {
+                n *= 2.0;
+            }
+            n
+        };
+        let mut need = doubled(f64::from(b.max(1)), end);
+        let source = self.file.source_len_beats;
+        if source > 0.0 {
+            need = need.max(doubled(4.0, (4.0 * source).trunc() / 4.0));
+        }
+        self.loop_len_beats = need;
+    }
+
+    /// Where the content ends, in beats: the end of the last note or drum hit (a hit counts at least one tick), 0 for none.
+    pub fn content_end_beats(&self) -> f64 {
+        let ticks = (self.events.iter())
             .map(|e| {
                 let len = match *e {
                     Event::Note { len_beats, .. } | Event::Drum { len_beats, .. } => {
@@ -280,19 +305,7 @@ impl Clip {
                 f64::from(e.pos()) + len
             })
             .fold(0.0, f64::max);
-        // The smallest base·2ᵏ ≥ end, at least base.
-        let doubled = |mut n: f64, end: f64| {
-            while n < end {
-                n *= 2.0;
-            }
-            n
-        };
-        let mut need = doubled(f64::from(b.max(1)), end / f64::from(PPQ));
-        let source = self.file.source_len_beats;
-        if source > 0.0 {
-            need = need.max(doubled(4.0, (4.0 * source).trunc() / 4.0));
-        }
-        self.loop_len_beats = need;
+        ticks / f64::from(PPQ)
     }
 
     /// Ticks from the clip start to the first play of content position `pos`: `(pos − offset) mod loop`.

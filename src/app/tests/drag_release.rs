@@ -134,7 +134,7 @@ fn a_dragged_item_keeps_its_row_and_handles_hidden_until_a_tap_in_every_editor()
     let taps = (at, at + vec2(128.0, 20.0), at + vec2(400.0, -40.0));
     drag_then_tap(&mut rig, "automation", grid, taps, 0, &points);
 
-    // The playlist: a tap makes the clip current (a current clip drags at once); a notes clip has two handles.
+    // The playlist: a tap makes the clip current (a current clip drags at once); a notes clip has three handles (start, loop, end).
     let mut rig = Rig::with_drums_and_synth();
     rig.app.song.channels[2].lanes[0].add_clip(0, 16.0);
     rig.frame(vec![]);
@@ -144,5 +144,5 @@ fn a_dragged_item_keeps_its_row_and_handles_hidden_until_a_tap_in_every_editor()
     // Its empty-tap item is the insert menu on the current track, past the clip's end (x 739 once moved).
     let offers = |rig: &Rig| usize::from(rig.painted("New Clip"));
     let taps = (at, at + vec2(77.0, 0.0), at + vec2(500.0, 0.0));
-    drag_then_tap(&mut rig, "playlist", grid, taps, 2, &offers);
+    drag_then_tap(&mut rig, "playlist", grid, taps, 3, &offers);
 }

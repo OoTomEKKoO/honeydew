@@ -4047,7 +4047,7 @@ mod tests {
         };
         // A drag of the end handle (at x 526.8; pressed 6 points right of it, past the clip on its repeat 2) four beats
         // on: three repeats, and the handle's touch-down kept the picked one.
-        let handle = pos2(526.8 + 6.0, 207.5);
+        let handle = pos2(526.8 + 6.0, TOP + 128.0 + 52.0);
         rig.drag(handle, handle + vec2(4.0 * BEAT_PT, 0.0));
         assert_eq!(rig.clips(2)[0].visible_len_beats, 12.0);
         assert_eq!(inks(&mut rig, 2.0), [dim, dim, bright, bright, dim, dim]);
@@ -4211,18 +4211,18 @@ mod tests {
     #[test]
     fn the_handles_are_a_start_and_an_end_capsule_and_a_bar_under_a_lone_audio_clip_that_does_not_loop()
      {
-        // A notes clip: the start capsule inside its left end, the end one past its right end, centred on the row.
+        // A notes clip: the start capsule inside its left end, centred on the row; at its right end two short capsules, the loop
+        // handle at the top and the end handle at the bottom (Tag 4: polymeter).
         let mut rig = Rig::new(song_with_a_clip());
         rig.long_press(CLIP);
         rig.frames(vec![vec![]; 3]);
         let h = handle_bodies(&rig.frame(vec![]));
-        assert_eq!(h.len(), 2);
+        assert_eq!(h.len(), 3);
         let clip = Rect::from_x_y_ranges(219.6..=373.2, TOP + 128.0..=TOP + 192.0);
-        assert!(clip.x_range().contains(h[0].center().x) && h[1].left() > clip.right());
-        assert!(
-            h.iter()
-                .all(|r| r.height() > r.width() && (r.center().y - clip.center().y).abs() < 1e-3)
-        );
+        assert!(clip.x_range().contains(h[0].center().x) && h[2].left() > clip.right());
+        assert!((h[0].center().y - clip.center().y).abs() < 1e-3 && h[0].height() > h[0].width());
+        assert!(h[1].center().y < clip.center().y && h[2].center().y > clip.center().y);
+        assert!(h[1].height() > h[1].width() && h[2].height() > h[2].width());
         // An audio clip that does not loop: and the bar, wider than tall, under its right end.
         let mut rig = Rig::new(with_audio());
         rig.long_press(pos2(120.0, 272.0));
@@ -5306,11 +5306,30 @@ mod tests {
     }
 
     #[test]
+    fn the_loop_handle_at_the_top_of_the_right_edge_sets_the_loop_and_leaves_the_clips_end() {
+        let mut rig = Rig::new(song_with_a_clip());
+        rig.click(CLIP);
+        let before = rig.clips(2)[0].clone();
+        assert_eq!(before.loop_len_beats, 4.0);
+        // The loop handle sits at the loop's end (here the clip's end, x 373.2), in the upper half of the edge.
+        let at = pos2(373.2 + 20.8, TOP + 128.0 + 10.0);
+        let edits = rig.drag(at, at - vec2(BEAT_PT, 0.0));
+        assert_eq!(edits.last(), Some(&Some(SongEdit::Final)));
+        let clip = &rig.clips(2)[0];
+        // One beat less of loop (a polymeter against the bar), the clip itself as long as it was; the loop is marked as set by hand.
+        assert_eq!(clip.loop_len_beats, 3.0);
+        assert_eq!(clip.visible_ticks(), before.visible_ticks());
+        assert!(clip.file.loop_free);
+        assert_eq!(clip.start_tick, before.start_tick);
+    }
+
+    #[test]
     fn the_handles_of_the_selected_clip_resize_it() {
         let mut rig = Rig::new(song_with_a_clip());
         rig.click(CLIP);
-        // The right handle sits 0.65 U (20.8 points) right of the clip's end (x 373.2).
-        let end = pos2(373.2 + 20.8, CLIP.y);
+        // The right handle sits 0.65 U (20.8 points) right of the clip's end (x 373.2), the end one in the lower half of the
+        // edge (the loop handle is in the upper half).
+        let end = pos2(373.2 + 20.8, TOP + 128.0 + 52.0);
         let edits = rig.drag(end, end + vec2(2.2 * BEAT_PT, 0.0));
         assert_eq!(edits.last(), Some(&Some(SongEdit::Final)));
         let clip = &rig.clips(2)[0];

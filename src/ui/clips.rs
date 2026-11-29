@@ -157,6 +157,8 @@ const ZONE: f32 = 1.0;
 /// right of its right edge.
 const START_IN: f32 = 0.5;
 const END_OFF: f32 = 0.15;
+/// The height of the loop and end capsules while both show (U).
+const LOOP_H: f32 = 0.9;
 /// The third (audio scale) handle: a bar this wide and tall (plus 2 px), centred on the selection box's right edge, its
 /// top this far below the box.
 const SCALE_BAR: [f32; 2] = [1.0, 0.56];
@@ -735,10 +737,17 @@ impl Clips {
         self.shown = (sbox.is_some() && !body).then(|| self.shown.unwrap_or(now));
         let mut handles = Vec::new();
         let shown_box = sbox.filter(|_| !self.quiet);
-        for (part, rect) in shown_box.map_or(Vec::new(), |b| handle_rects(b, scale, m)) {
+        // The loop handle: one selected clip that is not audio, at the end of its loop.
+        let loop_x = (self.selected.filter(|_| self.group.is_empty())).and_then(|r| {
+            let lane = app.song.channels.get(r.channel)?.lanes.get(r.lane)?;
+            let clip = find(app.song, r)?;
+            (lane.kind != LaneKind::Audio && clip.file.source_len_beats <= 0.0)
+                .then(|| axis.x(f64::from(clip.start_tick) + clip.loop_len_beats * f64::from(PPQ)))
+        });
+        for (part, rect) in shown_box.map_or(Vec::new(), |b| handle_rects(b, scale, loop_x, m)) {
             // The right handle's drag hides the third, the third's the other two.
             let hidden = match self.held.map(|h| h.0) {
-                Some(Part::End) => part == Part::Scale,
+                Some(Part::End | Part::Loop) => part == Part::Scale,
                 Some(Part::Scale) => part != Part::Scale,
                 _ => false,
             };
@@ -747,7 +756,12 @@ impl Clips {
                 paint_handle(&painter, &app.cx, rect, anim, part == Part::Scale);
                 handles.push(rect);
             }
-            let zone = handle_zone(part, rect, shown_box.unwrap_or(rect), m);
+            let zone = match (part, loop_x) {
+                (Part::Loop | Part::End, Some(_)) => {
+                    split_zone(part, rect, shown_box.unwrap_or(rect), m)
+                }
+                _ => handle_zone(part, rect, shown_box.unwrap_or(rect), m),
+            };
             let response = ui.interact(
                 zone.intersect(grid),
                 Id::new(("clip_handle", part)),
@@ -1384,8 +1398,15 @@ impl Clips {
             Some(pos) => {
                 let delta = axis.tick(pos.x) - drag.from;
                 let each = |&(r, orig, _): &(ClipRef, Span, Span)| {
-                    let loop_beats = find(app.song, r).map_or(0.0, |c| c.loop_len_beats);
-                    dragged(orig, loop_beats, drag.part, delta, snap, min)
+                    let clip = find(app.song, r);
+                    let loop_beats = clip.map_or(0.0, |c| c.loop_len_beats);
+                    let mut span = dragged(orig, loop_beats, drag.part, delta, snap, min);
+                    // The loop never ends before its content does.
+                    if drag.part == Part::Loop {
+                        let held = clip.map_or(0.0, Clip::content_end_beats);
+                        span.loop_beats = span.loop_beats.max(held);
+                    }
+                    span
                 };
                 if drag.part != Part::Body || drag.clips.len() == 1 {
                     // A handle resizes each clip by its own law (for a group).
@@ -1797,7 +1818,7 @@ fn selection_box(
 /// The selection box `b`'s handles as drawn: the start capsule ending 0.5 U inside its left edge (none when it would
 /// touch the end one), the end capsule from 0.15 U right of its right edge, both centred on it vertically; with
 /// `scale`, the third handle's bar centred on its right edge, 0.12 U below it.
-fn handle_rects(b: Rect, scale: bool, m: &Metrics) -> Vec<(Part, Rect)> {
+fn handle_rects(b: Rect, scale: bool, loop_x: Option<f32>, m: &Metrics) -> Vec<(Part, Rect)> {
     let end = end_handle(b, m);
     let size = capsule(m);
     let start = Rect::from_min_size(pos2(b.left() + m.u(START_IN) - size.x, end.top()), size);
@@ -1805,7 +1826,19 @@ fn handle_rects(b: Rect, scale: bool, m: &Metrics) -> Vec<(Part, Rect)> {
     if start.right() < end.left() {
         handles.push((Part::Start, start));
     }
-    handles.push((Part::End, end));
+    match loop_x {
+        // With the loop handle (Tag 4) the right edge holds two short capsules: the loop's at the top, at the loop's end, the
+        // end's at the bottom.
+        Some(x) => {
+            let short = vec2(size.x, m.u(LOOP_H) + 2.0 / m.ppp());
+            let top = Rect::from_min_size(pos2(x + m.u(END_OFF), b.top()), short);
+            let bottom =
+                Rect::from_min_size(pos2(b.right() + m.u(END_OFF), b.bottom() - short.y), short);
+            handles.push((Part::Loop, top));
+            handles.push((Part::End, bottom));
+        }
+        None => handles.push((Part::End, end)),
+    }
     if scale {
         let bar = vec2(m.u(SCALE_BAR[0]), m.u(SCALE_BAR[1]) + 2.0 / m.ppp());
         let top = b.bottom() + m.u(SCALE_OFF);
@@ -1838,8 +1871,23 @@ fn handle_zone(part: Part, rect: Rect, b: Rect, m: &Metrics) -> Rect {
         Part::Start => vec2(m.u(ZONE).min(b.width() / 3.0), rect.height()),
         Part::Scale => vec2(rect.width(), m.u(ZONE)),
         Part::End | Part::Body => vec2(m.u(ZONE), rect.height()),
+        Part::Loop => vec2(m.u(ZONE), rect.height()),
     };
     Rect::from_center_size(rect.center(), size)
+}
+
+/// The touch zones of the loop handle and the end handle when both show (one clip): the right edge's upper half grabs the
+/// loop, its lower half the end, each at least a U tall, so that the two capsules (0.9 U each) are easy to tell apart.
+fn split_zone(part: Part, rect: Rect, b: Rect, m: &Metrics) -> Rect {
+    let h = (b.height() / 2.0).max(m.u(ZONE));
+    let y = match part {
+        Part::Loop => b.top()..=b.top() + h,
+        _ => b.bottom() - h..=b.bottom(),
+    };
+    Rect::from_x_y_ranges(
+        rect.center().x - m.u(ZONE) / 2.0..=rect.center().x + m.u(ZONE) / 2.0,
+        y,
+    )
 }
 
 /// Fills the selection box `b` (corners `corner`) with `text` at α 0.15 + 0.05·cos(2π·p) and advances p (`pulse`)
@@ -2659,6 +2707,9 @@ pub enum Part {
     End,
     /// The third handle, under an audio clip that does not loop: the end law, as a scale of the clip.
     Scale,
+    /// The loop handle at the top of the right edge (Tag 4: polymeter): it sets where the content starts over, free on
+    /// the grid and not only in bars; the clip's end stays where it is.
+    Loop,
 }
 
 /// The clip fields a drag changes, with the visible length resolved to beats.
@@ -2667,6 +2718,8 @@ pub struct Span {
     pub start: u32,
     pub visible: f64,
     pub offset: f64,
+    /// The loop length in beats (the loop handle's).
+    pub loop_beats: f64,
 }
 
 impl Span {
@@ -2675,13 +2728,23 @@ impl Span {
             start: clip.start_tick,
             visible: clip.visible_ticks() / f64::from(PPQ),
             offset: clip.offset_beats,
+            loop_beats: clip.loop_len_beats,
         }
     }
 
-    /// Writes the span into `clip`. A visible length it does not change stays as stored (0 = the loop length).
+    /// Writes the span into `clip`. A visible length it does not change stays as stored (0 = the loop length), except that
+    /// a new loop length first fixes it: the clip's end stays where it is when only the loop moves.
     pub fn apply(self, clip: &mut Clip) {
-        if self.visible != Self::of(clip).visible {
+        let now = Self::of(clip);
+        if self.visible != now.visible {
             clip.visible_len_beats = self.visible;
+        } else if self.loop_beats != now.loop_beats && clip.visible_len_beats <= 0.0 {
+            clip.visible_len_beats = now.visible;
+        }
+        if self.loop_beats != now.loop_beats {
+            // Set by hand: the editors' fitting leaves it alone from now on.
+            clip.loop_len_beats = self.loop_beats;
+            clip.file.loop_free = true;
         }
         clip.start_tick = self.start;
         clip.offset_beats = self.offset;
@@ -2703,7 +2766,8 @@ fn wrap(offset: f64, loop_beats: f64) -> f64 {
 /// - the start handle trims or extends the clip with its content in place (the offset follows), its start
 ///   snapped, at most `min` before the end (on the tick at or before) and never before the song start;
 /// - the end handle (and the scale handle) sets the visible length, its end snapped, at least `min` after the start
-///   (on the tick at or after).
+///   (on the tick at or after);
+/// - the loop handle sets the loop length the same way, from the loop's end, the visible length untouched.
 ///
 /// No movement changes nothing.
 pub fn dragged(orig: Span, loop_beats: f64, part: Part, delta: f64, grid: f64, min: f64) -> Span {
@@ -2723,6 +2787,14 @@ pub fn dragged(orig: Span, loop_beats: f64, part: Part, delta: f64, grid: f64, m
             visible: (snap(end + delta).max((start + min).ceil()) - start) / ppq,
             ..orig
         },
+        // The loop handle sits at the loop's end: the new loop ends at the snapped place, at least `min` long.
+        Part::Loop => {
+            let at = start + orig.loop_beats * ppq;
+            Span {
+                loop_beats: (snap(at + delta).max((start + min).ceil()) - start) / ppq,
+                ..orig
+            }
+        }
         Part::Start => {
             let new = snap(start + delta).min((end - min).floor()).max(0.0);
             let moved = (new - start) / ppq;
@@ -2730,6 +2802,7 @@ pub fn dragged(orig: Span, loop_beats: f64, part: Part, delta: f64, grid: f64, m
                 start: new as u32,
                 visible: orig.visible - moved,
                 offset: wrap(orig.offset + moved, loop_beats),
+                ..orig
             }
         }
     }
@@ -3579,7 +3652,59 @@ mod tests {
             start,
             visible,
             offset,
+            loop_beats: 4.0,
         }
+    }
+
+    #[test]
+    fn the_loop_handle_sets_the_loop_freely_on_the_grid_and_leaves_the_clips_end_where_it_is() {
+        // A clip of one bar, its end (and so its loop) at beat 4: the loop handle sits there.
+        let mut c = clip(0, 0.0, 4.0, 0.0);
+        let grid = BEAT / 4.0;
+        // Dragged to beat 3.25 (13 sixteenths): a loop of 3.25 beats, not a bar; the clip still ends at beat 4.
+        let dragged = dragged(Span::of(&c), 4.0, Part::Loop, -0.75 * BEAT, grid, 16.0);
+        assert_eq!(dragged.loop_beats, 3.25);
+        assert_eq!((dragged.start, dragged.visible), (0, 4.0));
+        dragged.apply(&mut c);
+        assert_eq!((c.loop_len_beats, c.visible_len_beats), (3.25, 4.0));
+        // Past the clip's end it loops longer than it plays; never shorter than the least (a 16th here: 16 ticks).
+        let past = super::dragged(Span::of(&c), 3.25, Part::Loop, 4.0 * BEAT, grid, 16.0);
+        assert_eq!(past.loop_beats, 7.25);
+        let tiny = super::dragged(Span::of(&c), 3.25, Part::Loop, -9.0 * BEAT, grid, 16.0);
+        assert!(
+            (tiny.loop_beats - 16.0 / BEAT).abs() < 1e-9,
+            "{}",
+            tiny.loop_beats
+        );
+        // The end handle still only changes the visible length.
+        let end = super::dragged(Span::of(&c), 3.25, Part::End, 2.0 * BEAT, grid, 16.0);
+        assert_eq!((end.visible, end.loop_beats), (6.0, 3.25));
+    }
+
+    #[test]
+    fn a_hand_set_loop_survives_fitting_and_grows_only_with_its_content() {
+        let mut lane = Lane::new(LaneKind::Notes);
+        let c = lane.add_clip(0, 4.0);
+        c.loop_len_beats = 3.25;
+        c.file.loop_free = true;
+        c.fit_loop(4);
+        assert_eq!(c.loop_len_beats, 3.25);
+        // A note ending at beat 5 stretches it to hold the note, not to the next bar-and-doubling.
+        c.events.push(Event::Note {
+            pos: 0,
+            len_beats: 5.0,
+            key: 60,
+            velocity: 100,
+            pan: 128,
+            slide: false,
+        });
+        c.fit_loop(4);
+        assert_eq!(c.loop_len_beats, 5.0);
+        // A standard loop (b·2ᵏ) still fits the old way: 8 holds a note to beat 5.
+        c.loop_len_beats = 4.0;
+        c.file.loop_free = false;
+        c.fit_loop(4);
+        assert_eq!(c.loop_len_beats, 8.0);
     }
 
     #[test]
@@ -5483,7 +5608,7 @@ mod tests {
         let (start, end) = (capsule(164.0 + 16.0 - 15.44), capsule(420.0 + 4.8));
         // The audio bar: 1 U × (0.56 U + 2 px), centred on the right edge, 0.12 U below the box.
         let bar = Rect::from_min_size(pos2(404.0, 243.84), vec2(32.0, 19.92));
-        let parts = |b: Rect, scale| handle_rects(b, scale, &m);
+        let parts = |b: Rect, scale| handle_rects(b, scale, None, &m);
         let got = parts(b, true);
         let want = [(Part::Start, start), (Part::End, end), (Part::Scale, bar)];
         assert_eq!(got.len(), 3);

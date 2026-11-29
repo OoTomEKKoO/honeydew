@@ -543,6 +543,12 @@ pub struct ClipFileState {
     /// `HDLk` (Honeydew's own): on a notes or drums clip, the parameter locks of its notes ([`super::Lock`]), sorted by
     /// [`super::Lock::order`].
     pub locks: Vec<super::Lock>,
+    /// `HDLp` (Honeydew's own), flag 1: the loop length was set by hand (the playlist's loop handle: a polymeter) and
+    /// is not `b`·2ᵏ, so [`super::Clip::fit_loop`] keeps it and grows it only when the content needs more room.
+    pub loop_free: bool,
+    /// `HDLp`: on a drums clip, each pad's own loop length in beats (a pad that has none loops with the clip), sorted by
+    /// pad, one entry per pad, never `0`. The pad's hits repeat from its own end (Tag 4: polymeter in the drum editor).
+    pub pad_loops: Vec<(u8, f64)>,
 }
 
 impl Default for ClipFileState {
@@ -556,6 +562,8 @@ impl Default for ClipFileState {
             raw_events: Raw::default(),
             shapes: Vec::new(),
             locks: Vec::new(),
+            loop_free: false,
+            pad_loops: Vec::new(),
         }
     }
 }

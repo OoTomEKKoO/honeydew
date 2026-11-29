@@ -2907,7 +2907,7 @@ fn drag_edit(edit: &Edit, delta: Vec2, g: &Geom, snap: Option<f64>) -> (Vec<Even
     let finger = g.tick(edit.origin.x + delta.x);
     let mut events = match edit.part {
         Part::Scale => scale_notes(&edit.orig, &edit.which, finger, snap),
-        Part::End | Part::Start => stretch_to(&edit.orig, &edit.which, finger, snap),
+        Part::End | Part::Start | Part::Loop => stretch_to(&edit.orig, &edit.which, finger, snap),
         Part::Body => {
             let pos = note(&edit.orig[edit.anchor]).map_or(0.0, |n| n.0);
             let start = snap_round(pos + f64::from(delta.x / g.beat_w) * BEAT, snap);
