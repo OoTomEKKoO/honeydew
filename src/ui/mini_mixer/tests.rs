@@ -40,19 +40,19 @@ fn xs_u(placed: &[(NodeId, Rect)]) -> Vec<(NodeId, f32, f32)> {
 
 #[test]
 fn at_c_1_the_stack_is_header_mute_solo_pan_and_level_at_their_u() {
-    // A 10.25 U row, 2 U less the 1 px gap: header 0–5.5 (the coloured head with the name), mute 5.5–7, `Solo` 7–8.5, pan 8.5–10, level 10–11.5 (Tag 4: knobs).
+    // A 8.25 U row, 2 U less the 1 px gap: header 0–2, mute 2–3.5, `Solo` 3.5–5, pan 5–6.5, level 6.5–8 (Tag 4: knobs).
     // The same in points at ppp 1 and 2 (U = 32 points at both).
     for ppp in [1.0, 2.0] {
-        let row = r(0.0, 0.0, 11.75 * U, ROW_H - 1.0 / ppp);
+        let row = r(0.0, 0.0, 8.25 * U, ROW_H - 1.0 / ppp);
         let placed = parts(RowKind::Primary, row, true, &m(ppp));
         assert_eq!(
             xs_u(&placed),
             [
-                (HEADER, 0.0, 5.5),
-                (MUTE, 5.5, 7.0),
-                (SOLO, 7.0, 8.5),
-                (PAN, 8.5, 10.0),
-                (LEVEL, 10.0, 11.5)
+                (HEADER, 0.0, 2.0),
+                (MUTE, 2.0, 3.5),
+                (SOLO, 3.5, 5.0),
+                (PAN, 5.0, 6.5),
+                (LEVEL, 6.5, 8.0)
             ],
             "ppp {ppp}"
         );
@@ -66,35 +66,35 @@ fn at_c_1_the_stack_is_header_mute_solo_pan_and_level_at_their_u() {
 
 #[test]
 fn the_masters_unsolo_all_takes_mute_and_solo_so_its_pan_and_level_line_up() {
-    let row = r(0.0, 0.0, 11.75 * U, 63.0);
+    let row = r(0.0, 0.0, 8.25 * U, 63.0);
     let placed = parts(RowKind::Master, row, true, &m(1.0));
     assert_eq!(
         xs_u(&placed),
         [
-            (HEADER, 0.0, 5.5),
-            (UNSOLO, 5.5, 8.5),
-            (PAN, 8.5, 10.0),
-            (LEVEL, 10.0, 11.5)
+            (HEADER, 0.0, 2.0),
+            (UNSOLO, 2.0, 5.0),
+            (PAN, 5.0, 6.5),
+            (LEVEL, 6.5, 8.0)
         ]
     );
     assert_eq!(
         header_rect(RowKind::Master, row, true, &m(1.0)),
-        r(0.0, 0.0, 5.5 * U, 63.0)
+        r(0.0, 0.0, 2.0 * U, 63.0)
     );
     assert_eq!(
         header_rect(RowKind::Primary, row, true, &m(1.0)),
-        r(0.0, 0.0, 5.5 * U, 63.0)
+        r(0.0, 0.0, 2.0 * U, 63.0)
     );
 }
 
 #[test]
-fn a_sub_track_row_is_a_7_5_u_header_and_a_4_u_slider() {
-    let row = r(0.0, 64.0, 11.75 * U, 127.0);
+fn a_sub_track_row_is_a_4_u_header_and_a_4_u_slider() {
+    let row = r(0.0, 64.0, 8.25 * U, 127.0);
     let placed = parts(RowKind::Sub, row, true, &m(2.0));
-    assert_eq!(xs_u(&placed), [(HEADER, 0.0, 7.5), (SLIDER, 7.5, 11.5)]);
+    assert_eq!(xs_u(&placed), [(HEADER, 0.0, 4.0), (SLIDER, 4.0, 8.0)]);
     assert_eq!(
         header_rect(RowKind::Sub, row, true, &m(1.0)).width(),
-        7.5 * U
+        4.0 * U
     );
 }
 
@@ -183,7 +183,7 @@ impl Rig {
     }
 
     fn width(&self) -> f32 {
-        if self.expanded { 11.75 * U } else { 2.0 * U }
+        if self.expanded { 8.25 * U } else { 2.0 * U }
     }
 
     fn frame(&mut self, events: Vec<Event>) {
@@ -335,15 +335,13 @@ fn rows_are_module_fill_and_sub_tracks_control_fill_never_the_channel_colour() {
 fn only_the_current_channels_cell_is_filled_with_its_colour_and_its_icon_drawn_in_module_fill() {
     for expanded in [false, true] {
         let rig = Rig::new(expanded);
-        // The synth (row 1) is current: its coloured head at full row height, 2 U wide, and 5.5 U once the column is open
-        // (the name beside the icon).
-        let head = |i: usize| row(i, if expanded { 5.5 * U } else { 2.0 * U });
         let cell = |i: usize| row(i, 2.0 * U);
+        // The synth (row 1) is current: its 1.5 U cell at full row height.
         assert!(
-            rig.rects().contains(&(head(1), rig.ink(1))),
+            rig.rects().contains(&(cell(1), rig.ink(1))),
             "expanded {expanded}"
         );
-        assert!(!(rig.rects().iter()).any(|&(r, f)| r == head(4) && f == rig.ink(2)));
+        assert!(!(rig.rects().iter()).any(|&(r, f)| r == cell(4) && f == rig.ink(2)));
         let icon_fills: Vec<Color32> = (rig.shapes.iter())
             .filter_map(|s| match &s.shape {
                 Shape::Path(p)
@@ -455,14 +453,10 @@ fn the_name_is_8_pt_left_and_top_in_the_text_colour_with_the_kinds_default() {
     let find = |label: &str| texts.iter().find(|t| t.0 == label).cloned().expect(label);
     // 8 pt at U = 32: floor(32·8/16) = 16 px.
     let (_, color, size, rect) = find("Lead");
-    // The current track's head is filled with its colour: the name is dark on it (`moduleFill`), as the icon is.
-    assert_eq!((color, size), (colors().module_fill.to_color32(), 16.0));
-    // Left-aligned 0.5 U after the icon square (2 U), vertically centred in the head.
+    assert_eq!((color, size), (colors().text.to_color32(), 16.0));
+    // Left-aligned 0.5 U after the icon cell (2 U), its top t below the row's.
     assert!((rect.left() - 2.5 * U).abs() < 1.0, "{rect:?}");
-    assert!(
-        (rect.center().y - (ROW_H + (ROW_H - 1.0) / 2.0)).abs() < 2.0,
-        "{rect:?}"
-    );
+    assert!((rect.top() - (ROW_H + T)).abs() < 1e-3, "{rect:?}");
     // The kinds' default names, which may be cut in the room the name has (3 U).
     let like = |name: &str| {
         let head = &name[..2];
@@ -503,7 +497,7 @@ fn a_long_name_is_cut_in_the_middle_keeping_five_characters() {
 
 /// A channel's part `id` at c = 1 (row `i`).
 fn part(kind: RowKind, i: usize, id: NodeId) -> Rect {
-    (parts(kind, row(i, 11.75 * U), true, &m(1.0)).into_iter())
+    (parts(kind, row(i, 8.25 * U), true, &m(1.0)).into_iter())
         .find(|p| p.0 == id)
         .unwrap()
         .1

@@ -2421,9 +2421,9 @@ fn a_collapsed_tracks_mini_on_and_solo_mute_and_solo_its_channel() {
         let p = &rig.app.song.channels[1].params.0;
         (p[2], p[3])
     };
-    rig.click(pos2(6.0 * U, y));
+    rig.click(pos2(2.25 * U, y));
     assert_eq!(strip(&rig), (1.0, 0.0), "muted");
-    rig.click(pos2(7.75 * U, y));
+    rig.click(pos2(3.75 * U, y));
     assert_eq!(strip(&rig), (1.0, 1.0), "soloed");
     assert_eq!(rig.take(), ["SetParam 1 0 2 1.000", "SetParam 1 0 3 1.000"]);
     assert_eq!(rig.app.main_screen.column, (1.0, 1.0), "no header tap");
