@@ -442,8 +442,9 @@ fn controls_and_labels_show_only_at_c_1() {
 }
 
 #[test]
-fn the_name_is_8_pt_right_and_top_in_the_channel_colour_with_the_kinds_default() {
+fn the_name_is_8_pt_left_and_top_in_the_text_colour_with_the_kinds_default() {
     let mut rig = Rig::new(true);
+    rig.song.channels[1].name = "Lead".into();
     rig.song.channels[2].name = String::new();
     rig.song.add_channel(ChannelKind::EffectTrack);
     rig.song.channels[3].name = String::new();
@@ -451,17 +452,23 @@ fn the_name_is_8_pt_right_and_top_in_the_channel_colour_with_the_kinds_default()
     let texts = rig.texts();
     let find = |label: &str| texts.iter().find(|t| t.0 == label).cloned().expect(label);
     // 8 pt at U = 32: floor(32·8/16) = 16 px.
-    let (_, color, size, rect) = find("MiniSynth");
-    assert_eq!((color, size), (rig.ink(1), 16.0));
-    // Right-aligned 0.5 U from the row's right edge, its top t below the row's.
-    assert!(
-        (rect.right() - (8.25 * U - 0.5 * U)).abs() < 1.0,
-        "{rect:?}"
-    );
+    let (_, color, size, rect) = find("Lead");
+    assert_eq!((color, size), (colors().text.to_color32(), 16.0));
+    // Left-aligned 0.5 U after the icon cell (2 U), its top t below the row's.
+    assert!((rect.left() - 2.5 * U).abs() < 1.0, "{rect:?}");
     assert!((rect.top() - (ROW_H + T)).abs() < 1e-3, "{rect:?}");
-    find("MASTER");
-    assert_eq!(find("CHANNEL").1, rig.ink(2));
-    find("AUX");
+    // The kinds' default names, which may be cut in the room the name has (3 U).
+    let like = |name: &str| {
+        let head = &name[..2];
+        (texts
+            .iter()
+            .find(|t| t.0.starts_with(head) && !t.0.starts_with("Le")))
+        .cloned()
+        .expect(name)
+    };
+    like("MASTER");
+    assert_eq!(like("CHANNEL").1, colors().text.to_color32());
+    like("AUX");
     // A sub-track row shows its track's name.
     let label = rig.song.channels[1].lanes[1].label.clone();
     assert!(!label.is_empty());
@@ -479,8 +486,13 @@ fn a_long_name_is_cut_in_the_middle_keeping_five_characters() {
         .iter()
         .find(|t| t.0.contains("..."))
         .expect("a truncated name");
-    assert!(cut.0.ends_with("oints"), "{}", cut.0);
-    assert!(cut.3.width() <= 12.5 * U, "{:?}", cut.3);
+    // The name has the room between the icon cell and the pan knob (3 U): cut in the middle, both ends kept.
+    assert!(
+        cut.0.starts_with("A ") && cut.0.ends_with("nts"),
+        "{}",
+        cut.0
+    );
+    assert!(cut.3.width() <= 3.0 * U, "{:?}", cut.3);
 }
 
 /// A channel's part `id` at c = 1 (row `i`).

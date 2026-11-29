@@ -7,8 +7,8 @@
 //! - Inside, one lane per track row (a collapsed track's thinner), the song's length across its width (the last clip's end,
 //!   at least a bar, a little room after it): each clip a block in its channel's colour, muted ones dimmed; the playhead a
 //!   thin line; the song's section under the playhead (else the view's middle) outlined in the section's colour.
-//! - A rectangle shows the view: the beats and rows the grid shows now. A tap, or a drag, on the bar centres the view on that
-//!   spot ([`target`]): [`show`] returns the beat and the row to centre on.
+//! - A rectangle shows the view: the beats and rows the grid shows now. Dragging the bar moves the view by the finger's
+//!   travel; a tap does nothing. [`show`] returns the beat and the row to centre on.
 
 use eframe::egui::{Id, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 
@@ -192,12 +192,16 @@ pub fn show(
     );
     let response = ui.interact(bar, Id::new("navigator_bar"), Sense::click_and_drag());
     let held = response.is_pointer_button_down_on() || response.dragged();
-    let pressed = held || response.clicked();
-    let at = response.interact_pointer_pos().filter(|_| pressed);
-    Output {
-        target: at.map(|at| target(at, inner, span, total_rows)),
-        held,
-    }
+    // A tap does nothing: the view moves only while the bar is dragged, by the finger's own travel (the bar's width is the
+    // song's span), so that it never jumps to where the finger lands (feedback on package 9).
+    let step = response.drag_delta();
+    let target = (response.dragged() && step != vec2(0.0, 0.0)).then(|| {
+        (
+            view.beat + view.beats / 2.0 + f64::from(step.x / inner.width().max(1.0)) * span,
+            view.row + view.rows / 2.0 + f64::from(step.y / inner.height().max(1.0)) * total_rows,
+        )
+    });
+    Output { target, held }
 }
 
 #[cfg(test)]

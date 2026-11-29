@@ -59,8 +59,8 @@ const SOLO_W: f32 = 1.5;
 /// Pan and level are knobs (Tag 4), as wide as the row is tall (2 U at least, 3 U at most): the expanded column is
 /// [`expanded_u`] wide, 9.25 U for the default rows instead of the sliders' 13.5 U.
 const KNOB_W: [f32; 2] = [1.5, 2.25];
-/// The top band of an expanded row that the name label owns, in U: a knob's dial is drawn below it, so it never
-/// overlaps the text (Tag 4, feedback on package 8: the dials were far too big).
+/// How much of an expanded row's height a knob's dial gives up (U): the dials were far too big (feedback on package 8), and
+/// they stand at the row's middle (feedback on package 9).
 const LABEL_BAND: f32 = 0.85;
 const SUB_SLIDER_W: f32 = 4.0;
 /// The expanded column's fixed parts: the header's cell, mute, `Solo` and the level's right margin, in U.
@@ -279,7 +279,19 @@ pub fn show(
             strip(&mut ui, cx, song, row, &mini, ink, peaks, &mut out);
             continue;
         }
-        widgets::truncated(&painter, label, Align2::RIGHT_TOP, name, font, ink, 5);
+        // The name stands at the left of the stack, after the icon cell, in the app's text colour (not the track's: it must
+        // read on any track colour), and ends before the pan knob so that it never lies over a dial (Tag 4, package 9).
+        let pan_left = placed.iter().find(|p| p.0 == PAN).map(|p| p.1.left());
+        let starts = match kind {
+            RowKind::Sub => rect.left(),
+            _ => rect.left() + m.u(CELL_W),
+        };
+        label.min.x = starts + m.u(LABEL_INSET);
+        if let Some(x) = pan_left {
+            label.max.x = (x - m.u(LABEL_INSET)).max(label.min.x);
+        }
+        let name_ink = c.text.to_color32();
+        widgets::truncated(&painter, label, Align2::LEFT_TOP, name, font, name_ink, 5);
         if kind == RowKind::Sub {
             sub_slider(&mut ui, cx, song, row, &placed, ink, &mut out);
         } else {
@@ -364,10 +376,11 @@ fn subtracks_triangle(cell: Rect, color: Color32, m: &Metrics) -> Shape {
     Shape::convex_polygon(points, color, Stroke::NONE)
 }
 
-/// The part of a knob's row part `r` that holds its dial: the row below the name band.
+/// The part of a knob's row part `r` that holds its dial: as tall as the row less the name band (the size the owner found
+/// right), centred at the row's middle.
 fn dial_room(r: Rect, m: &Metrics) -> Rect {
     let band = m.u(LABEL_BAND).min(r.height() * 0.5);
-    r.with_min_y(r.top() + band)
+    Rect::from_center_size(r.center(), vec2(r.width(), r.height() - band))
 }
 
 /// The primary button is down on a press that began in `rect`.

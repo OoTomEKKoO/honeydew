@@ -1884,11 +1884,8 @@ impl MainScreen {
             ui.painter()
                 .rect_filled(divider, 0.0, text.gamma_multiply(alpha));
         }
-        // A transport button takes a tap of a second finger as a click too (Tag 4), so that Play, Undo and the rest work
-        // while the first finger holds a drag.
         let button = |ui: &mut egui::Ui, name: &str, slot, look: BarButton| {
-            let response = bar_button(ui, cx, Id::new(("transport", name)), slot, look);
-            Tapped(response, crate::ui::second_finger::tapped(ui.ctx(), slot))
+            bar_button(ui, cx, Id::new(("transport", name)), slot, look)
         };
         let mut nav = None;
 
@@ -1939,7 +1936,7 @@ impl MainScreen {
         // Centre group: REC, REWIND, play, tempo, CONTROL.
         // REC: a plain arm toggle, hint `Arm recording`. Armed, its icon is in the record colour.
         let rec = bar_response(ui, Id::new(("transport", "REC")), slots.rec, false);
-        if rec.clicked() || crate::ui::second_finger::tapped(ui.ctx(), slots.rec) {
+        if rec.clicked() {
             self.armed = !self.armed;
         }
         let look = BarButton::icon(IconId::Record).caption("REC");
@@ -1958,7 +1955,7 @@ impl MainScreen {
         actions.rewind |= button(ui, "REWIND", slots.rewind, rewind).clicked();
         // Play: its icon in a 2 px ring of radius 0.4 b; a stop square while playing.
         let play = bar_response(ui, Id::new(("transport", "play")), slots.play, false);
-        if play.clicked() || crate::ui::second_finger::tapped(ui.ctx(), slots.play) {
+        if play.clicked() {
             self.playing = !self.playing;
         }
         let icon = if self.playing {
@@ -1994,7 +1991,7 @@ impl MainScreen {
             (slots.undo, "Undo", IconId::Undo, can_undo, Step::Undo),
             (slots.redo, "Redo", IconId::Redo, can_redo, Step::Redo),
         ] {
-            if button(ui, name, slot, BarButton::icon(icon).enabled(can)).clicked() && can {
+            if button(ui, name, slot, BarButton::icon(icon).enabled(can)).clicked() {
                 actions.step = Some(step);
             }
         }
@@ -2060,16 +2057,6 @@ fn transport_tips(ui: &egui::Ui, slots: &TransportSlots, solo: bool, playing: bo
 }
 
 /// A transport button's look ([`bar_button`]).
-/// A transport button's response and whether a second finger tapped it ([`crate::ui::second_finger`]).
-struct Tapped(egui::Response, bool);
-
-impl Tapped {
-    /// The button was clicked, by the pointer or by a second finger's tap.
-    fn clicked(&self) -> bool {
-        self.1 || self.0.clicked()
-    }
-}
-
 #[derive(Clone, Copy, Default)]
 struct BarButton<'a> {
     icon: Option<IconId>,
@@ -2681,10 +2668,10 @@ mod tests {
         assert_eq!(s.dividers.len(), 2);
     }
 
-    /// The navigator bar (Tag 4) draws over the playlist's bottom edge, and a tap on it centres the view on that spot of the
-    /// song: right of the middle moves the time on, left of it back.
+    /// The navigator bar (Tag 4) draws over the playlist's bottom edge. A tap on it does nothing (the view must not jump to where
+    /// the finger lands); a drag along it moves the view by the finger's own travel: right moves the time on, left back.
     #[test]
-    fn a_tap_on_the_navigator_bar_centres_the_view_there() {
+    fn a_drag_on_the_navigator_bar_moves_the_view_and_a_tap_does_not() {
         NAVIGATOR.set(true);
         let mut rig = Rig::new(song_with_a_clip());
         rig.frame(vec![]);
@@ -2695,20 +2682,38 @@ mod tests {
             .expect("the bar shows")
             .rect;
         assert!(bar.height() > 0.0 && bar.bottom() < 380.0, "{bar:?}");
-        // A tap at 60 % along the bar: the song's 64 beats and its tail, so about beat 40 is centred.
+        // A tap at 60 % along the bar moves nothing.
         let at = pos2(bar.left() + 0.6 * bar.width(), bar.center().y);
         rig.click(at);
         rig.frame(vec![]);
+        assert_eq!((rig.screen.scroll_x, rig.screen.scroll_y), before);
+        // A drag to the right by a quarter of the bar moves the time on by a quarter of the song's span.
+        let from = pos2(bar.left() + 0.3 * bar.width(), bar.center().y);
+        let to = from + vec2(0.25 * bar.width(), 0.0);
+        rig.frame(vec![egui::Event::PointerMoved(from)]);
+        rig.frame(vec![button(from, true)]);
+        for k in 1..=5 {
+            rig.frame(vec![egui::Event::PointerMoved(
+                from + (to - from) * k as f32 / 5.0,
+            )]);
+        }
+        rig.frame(vec![button(to, false)]);
         assert!(
             rig.screen.scroll_x > before.0 + 5.0,
             "{} → {}",
             before.0,
             rig.screen.scroll_x
         );
-        // A tap near the start goes back to the song's beginning.
-        let start = pos2(bar.left() + 0.02 * bar.width(), bar.center().y);
-        rig.click(start);
-        rig.frame(vec![]);
+        // And back to the left, past the start: the view stops at the song's beginning.
+        let back = from - vec2(0.3 * bar.width(), 0.0);
+        rig.frame(vec![egui::Event::PointerMoved(to)]);
+        rig.frame(vec![button(to, true)]);
+        for k in 1..=5 {
+            rig.frame(vec![egui::Event::PointerMoved(
+                to + (back - to) * k as f32 / 5.0,
+            )]);
+        }
+        rig.frame(vec![button(back, false)]);
         assert!(rig.screen.scroll_x < 2.0, "{}", rig.screen.scroll_x);
         NAVIGATOR.set(false);
     }

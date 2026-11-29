@@ -2023,7 +2023,6 @@ fn setup_context(ctx: &egui::Context) {
 impl eframe::App for HoneydewApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         crate::haptics::frame(ctx, self.settings.haptic_feedback);
-        crate::ui::second_finger::track(ctx);
         #[cfg(target_os = "android")]
         crate::android_text::begin_frame(ctx);
         let sound_mode = self.settings.sound_mode;

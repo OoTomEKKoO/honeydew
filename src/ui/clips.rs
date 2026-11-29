@@ -180,7 +180,9 @@ const HANDLE_RATE: f32 = 0.6;
 pub(crate) const ROW_B: f32 = 1.55;
 pub(crate) const ROW_SLOT: f32 = 2.0;
 /// The disc the row's label font is fitted to (U).
-const ROW_LABEL_D: f32 = 1.5;
+const ROW_LABEL_D: f32 = 2.25;
+/// The sizes (pt) the floating row's labels may take, the largest that fits first.
+const ROW_FONTS: [f32; 5] = [12.0, 11.0, 10.0, 9.0, 8.0];
 const ROW_M: f32 = 0.2;
 /// The floating row's card (Tag 4): its corner radius and the touched band's inset (U), and the alphas of its rim and its band.
 const ROW_CORNER: f32 = 0.3;
@@ -2593,6 +2595,18 @@ fn automation(
 /// The light bubbles' label font (the floating buttons', `Undo` and `Redo`): the largest of 8, 7 and 6 pt at which
 /// every one of `labels` fits [`LABEL_FIT`] of the diameter `d` (6 pt if none does).
 pub(crate) fn label_font(ctx: &egui::Context, m: &Metrics, d: f32, labels: &[&str]) -> FontId {
+    label_font_of(ctx, m, d, labels, &[8.0, 7.0])
+}
+
+/// [`label_font`] from the sizes `points` (largest first): the floating row's buttons take bigger text than the bubbles
+/// (feedback on package 9: the text was too small).
+fn label_font_of(
+    ctx: &egui::Context,
+    m: &Metrics,
+    d: f32,
+    labels: &[&str],
+    points: &[f32],
+) -> FontId {
     let width = |label: &str, font: &FontId| {
         ctx.fonts_mut(|f| {
             f.layout_no_wrap(label.to_owned(), font.clone(), Color32::PLACEHOLDER)
@@ -2600,9 +2614,9 @@ pub(crate) fn label_font(ctx: &egui::Context, m: &Metrics, d: f32, labels: &[&st
                 .x
         })
     };
-    [8.0, 7.0]
-        .map(|pt| m.font_id_pt(pt))
-        .into_iter()
+    points
+        .iter()
+        .map(|&pt| m.font_id_pt(pt))
         .find(|font| {
             labels
                 .iter()
@@ -3378,7 +3392,7 @@ impl FloatingRow {
             ui.ctx().request_repaint();
         }
         let scale = row_pop_scale(a).max(0.0);
-        let font = label_font(ui.ctx(), m, m.u(ROW_LABEL_D), labels);
+        let font = label_font_of(ui.ctx(), m, m.u(ROW_LABEL_D), labels, &ROW_FONTS);
         let text = c.text.to_color32();
         // One rounded card (the look of the insert menu, Tag 4) over the row, popping in about its centre; each slot is a
         // band in it. The touch takes the whole slot while it pops in.
