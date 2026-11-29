@@ -1008,6 +1008,26 @@ pub(crate) fn drop_decode(
     })
 }
 
+/// Decodes the file `path` dropped on pad `pad` of drum channel `channel` on the worker (Tag 4), the pad's slot made ready as a
+/// pick into it makes it ([`show`]); the decode in a list of one, as [`drop_decode`]'s. `None` for a channel with no such pad
+/// or a file the slot does not take.
+pub(crate) fn drop_decode_pad(
+    song: &Song,
+    (channel, pad): (usize, usize),
+    path: &Path,
+    files: &ProjectFiles,
+) -> Option<Receiver<Vec<(PathBuf, Decoded)>>> {
+    let mut kit = song.channels.get(channel)?.drum_kit.clone()?;
+    let row = load_sample(&mut kit, Some(pad), path, files)?;
+    let into = PickFor::Pad(kit.slots.swap_remove(row));
+    let (key, read) = (sample_key(files, path), pick_bytes(files, path));
+    let path = path.to_owned();
+    Some(spawn(move || {
+        let decoded = decode_pick(key, read(), false, Some(into), None);
+        vec![(path, decoded)]
+    }))
+}
+
 /// An audio clip at `tick` on the audio lane `lane` holding the dropped file `path`, as its decode (`decoded`) left it,
 /// as an audio track's first pick makes one ([`show_track`]): fitted to its sample, which `samples` takes. Returns its
 /// end tick; `None`, and no clip, for a file the slot does not take or that did not decode.

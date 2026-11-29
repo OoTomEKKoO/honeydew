@@ -332,6 +332,8 @@ pub fn show(state: &mut State, ui: &mut egui::Ui, app: &mut AppCtx, channel: usi
             pos2(right, top + pitch * kit.slots.len() as f32),
         );
         let body = rows(editor, &graph, m);
+        // A file dragged over the rows: the row under it takes it as its sample (Tag 4).
+        crate::ui::file_drag::drum_rows(&ui, &app.cx, channel, body, (top, pitch), kit.slots.len());
         // Collapsed, the column has no room for a page.
         if mixer_w > 0.0 {
             let outer = ui.clip_rect();

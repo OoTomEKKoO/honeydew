@@ -3175,6 +3175,13 @@ mod tests {
                 ctx: egui::Context::default(),
                 app: HoneydewApp {
                     files,
+                    // The navigator bar and the rack scroll bar lie over the views' edges: the fixed-coordinate tests of
+                    // the clips and cards there are not theirs (they have their own tests).
+                    settings: Settings {
+                        navigator_bar: false,
+                        rack_scrollbar: false,
+                        ..Settings::default()
+                    },
                     ..HoneydewApp::default()
                 },
                 rec: Recorder::default(),

@@ -2520,6 +2520,8 @@ mod tests {
     thread_local! {
         /// The transport plays at this song tick with Settings `Continuous scrolling during playback` on, in [`frame`].
         static FOLLOW: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+        /// The rig shows the navigator bar (it lies over the clips' bottom edge, so most tests leave it off).
+        static NAVIGATOR: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
         /// Files in the user folder, in [`frame`]: (path, bytes).
         static USER_FILES: std::cell::RefCell<Vec<(&'static str, Vec<u8>)>> =
             const { std::cell::RefCell::new(Vec::new()) };
@@ -2625,6 +2627,7 @@ mod tests {
     /// song: right of the middle moves the time on, left of it back.
     #[test]
     fn a_tap_on_the_navigator_bar_centres_the_view_there() {
+        NAVIGATOR.set(true);
         let mut rig = Rig::new(song_with_a_clip());
         rig.frame(vec![]);
         let before = (rig.screen.scroll_x, rig.screen.scroll_y);
@@ -2649,6 +2652,7 @@ mod tests {
         rig.click(start);
         rig.frame(vec![]);
         assert!(rig.screen.scroll_x < 2.0, "{}", rig.screen.scroll_x);
+        NAVIGATOR.set(false);
     }
 
     #[test]
@@ -2817,8 +2821,10 @@ mod tests {
             heard_tick: tick,
             ..snapshot(0.0, false)
         });
+        // The navigator bar (Tag 4) lies over the playlist's bottom edge: the clip tests' touches there are not its.
         let settings = Settings {
             continuous_scroll: follow.is_some(),
+            navigator_bar: NAVIGATOR.get(),
             ..Settings::default()
         };
         let mut audio = AudioLink::default();

@@ -4,22 +4,29 @@
 Arbeitsregeln und die Architektur; diese Datei den Stand. Nach jedem Schritt hier nachtragen. Erledigtes und Überholtes liegt in
 `FORK_ARCHIV.md` (nur bei Bedarf lesen). Stand: Tag 4, Synth-Feedback-Paket nach `748ffc6`.
 
-## 0. Aktueller Stand (Tag 4, 28./29.11.)
+## 0. Aktueller Stand (Tag 4, 29.11.)
 
-- **Bestätigt (Besitzer):** `f1b60c0` (Synth-Paket) und `c6fde65` weitgehend: Osc-Seite, Reglergröße, Fensterhöhe, DEST OFF (Cutoff bleibt ruhig), Piano Roll und Automation
-  eingepasst, Browser/Picker beim Ziehen ausgeblendet, Linie sichtbar, Browser nach Drop zu (bei Abbruch zurück), weiches Einrasten, Ablegen von außen geht. Beide stehen in `STAENDE.md`.
-- **Neuester Build:** Commit siehe `git log` (Schalter „Open editors on half the screen" jetzt unter **User interface**). Noch nicht getestet.
-- **Plan für den nächsten Build (mit dem Besitzer abgestimmt, in Arbeit):** (1) Navigator-Leiste über dem Transport (Clips als farbige Blöcke, Ziehen zum Scrollen, aktueller Abschnitt umrandet,
-  Ein/Aus unter Settings > User interface); (2) Track-Köpfe: Level und Pan als Regler, Tracklevel auch eingeklappt; (3) Rack-Scrollleiste mit Klick (Ein/Aus unter User interface);
-  (4) Channel-Farbmenü größer mit drei Paletten (Bunt, Pastell, Neon) zum Antippen; (5) Popup „neuer Clip" im neuen abgerundeten Design; (6) Transport-Button „Sample-Browser" mit eigenem Icon,
-  links außen über dem Mixer-Symbol; (7) Drag aus dem Browser in Drum-Spuren mit Ablegelinie. Keine Verbesserungen (mp3 im Mehrfachimport klappt nicht, vom Besitzer vorerst akzeptiert).
-  Automation in der Zeitleiste geschoben (Besitzer überlegt sich das Aussehen).
-- **Offen aus dem Feedback:** (1) **Mehrfachimport nahm nur 1 Datei** (Ursache unklar; die Abfrage nennt jetzt „N of unknown type left out", m4a ist z. B. unbekannt; Besitzer fragen,
-  was die Abfrage „Import N files?" zeigte); (2) **DEST Off als echter Menüeintrag** statt Schalter (aufwändig, weil der alte Parameter nur 5 Stufen hat; Besitzer entscheidet, ob Umbau);
-  (3) Einstellung wählbar Halb/Dreiviertel/Voll (Besitzer: nur An/Aus gewünscht, Ort User interface erledigt).
-- **Als Nächstes** (Reihenfolge Besitzer): Automation in der Zeitleiste (4f, Stufe a), dann Navigator-Leiste, Track-Köpfe mit Reglern, Rest siehe **4g**.
-- **Arbeitsregeln:** Mehrere UI-Änderungen pro Build erwünscht; nach jedem Build Feedback **zu jeder Änderung einzeln** im Fragen-Panel (je vier Fragen, vier Antworten, Freitext), und am Ende
-  den Restplan als kurze Liste nennen (siehe CLAUDE.md). Neue Builds mit `[skip ci]`-freien Commits pushen, damit die APK baut.
+- **Bestätigt (Besitzer):** `f1b60c0`, `c6fde65` (in `STAENDE.md`); `a7848e6` Schalter „Open editors on half the screen" unter User interface.
+- **Neuester Build (Paket 7, noch nicht getestet), alle sieben abgestimmten Punkte gebaut:**
+  1. **Navigator-Leiste** (`ui/navigator.rs`): 2 U hohe, runde Leiste am unteren Rand der Playlist (nur ab 7 U Playlisthöhe), Clips als farbige Blöcke je Track-Zeile,
+     Playhead-Linie, aktueller Abschnitt umrandet, Rechteck = Bildausschnitt, Tippen/Ziehen zentriert den Ausschnitt. Schalter „Navigator bar" unter User interface.
+  2. **Track-Köpfe:** Pan und Level als Regler (Knöpfe), die ausgeklappte Spalte ist 8,75 U statt 13,5 U breit; bei zugeklappter Spalte stellt ein senkrechtes Ziehen am rechten
+     Rand der Icon-Zelle den Tracklevel ein (Strich und Wert beim Ziehen). Die Pegelanzeige ausgeklappt sind zwei dünne senkrechte Balken am Reglerrand.
+  3. **Rack-Scrollleiste** (`ui/rack.rs::scroll_bar`): dünne Leiste am rechten Rand, Ziehen scrollt, Loslassen/Tippen rastet auf die nächste Karte, die Karte zeigt kurz eine
+     verblassende Umrandung. Schalter „Rack scroll bar" unter User interface.
+  4. **Channel-Farbmenü** größer, drei Paletten (Vivid, Pastel, Neon) zum Antippen; der Ton steckt im Hue-Wert (`theme::split_hue`: 0–1 Vivid, 2–3 Pastel, 4–5 Neon), Dateiformat
+     unverändert (Lesen klemmt jetzt auf 0…5 statt 0…1). Schieber behält den Ton.
+  5. **Popup „neuer Clip"/Paste** als abgerundete Karte mit Bändern (`ui/insert.rs`).
+  6. **Transport-Button „Sample-Browser"** (neues Icon `SampleBrowser`, ganz links in der oberen Reihe über dem Mixer-Symbol; einzeilig nach den Tastatur-Einstellungen):
+     öffnet `Overlay::SampleBrowser` (Auswahl spielt nur vor, Ziehen auf die Playlist/Drum-Zeile).
+  7. **Drag aus dem Browser (und von außen) auf Drum-Zeilen:** `file_drag::drum_rows` markiert die Zeile unter dem Finger (`Place::Pad`), der Drop gibt dem Pad das Sample
+     (`app/file_drop.rs::drop_pad`, kein Undo-Schritt wie beim Picker).
+- **Zu testen (Besitzer):** alle sieben Punkte plus die Einstellungs-Schalter; besonders Navigator (ab Playlisthöhe 7 U), Pegel-Ziehen am zugeklappten Track-Kopf (kollidiert evtl. mit Tippen),
+  Farbmenü-Höhe auf kleinen Bildschirmen, Drum-Drop.
+- **Bekannt:** mp3 im Mehrfachimport klappt nicht (Besitzer: vorerst ok); DEST Off bleibt ein Schalter.
+- **Als Nächstes:** nach der Feedback-Runde den nächsten Build abstimmen (Regel in CLAUDE.md). Automation in der Zeitleiste ist geschoben (Besitzer überlegt sich das Aussehen).
+- **Arbeitsregeln:** Feedback zu jeder Änderung einzeln im Fragen-Panel (je vier Fragen, vier Antworten, Freitext); nach der Runde erst abstimmen, dann bauen; am Ende jedes Builds den
+  Restplan als kurze Liste nennen, Neues markieren.
 
 ## 1. Worum es geht
 

@@ -31,7 +31,9 @@ use crate::song::{Channel, ChannelKind, Clip, Event, Lane, LaneKind, PPQ, SynthK
 use crate::ui::UiCtx;
 use crate::ui::clips::{ClipRef, end_tick};
 use crate::ui::file_drag::{self, Dropped, Place};
-use crate::ui::views::sample_picker::{Decoded, drop_clip, drop_decode};
+use crate::ui::views::sample_picker::{
+    Decoded, drop_clip, drop_decode, drop_decode_pad, load_sample,
+};
 use crate::ui::views::{Nav, Overlay, preset_picker};
 
 /// The loading screen's title.
@@ -97,9 +99,16 @@ impl HoneydewApp {
                 }
                 Dropped::Sent(paths) => (paths, None),
             };
+            // On a drum editor's row: the first file is that pad's sample (the others are left).
+            let pad = match place {
+                Some(Place::Pad { channel, pad }) => paths
+                    .first()
+                    .and_then(|p| drop_decode_pad(&self.song, (channel, pad), p, &self.files)),
+                _ => None,
+            };
             if !paths.is_empty() {
                 self.importing = Some(Importing {
-                    done: drop_decode(&self.song, paths, &self.files),
+                    done: pad.unwrap_or_else(|| drop_decode(&self.song, paths, &self.files)),
                     place,
                     tick,
                     frame: ctx.cumulative_frame_nr(),
@@ -190,9 +199,52 @@ impl HoneydewApp {
         self.song_edited(SongEdit::Final, tick);
     }
 
+    /// Gives pad `pad` of drum channel `channel` the dropped file `path`, as its decode (`decoded`) left it, as a pick into the
+    /// pad does ([`crate::ui::views::sample_picker::show`]): the sample cache takes the decode, the song counts as changed,
+    /// and no undo step. `false` for a file the pad does not take.
+    fn drop_pad(
+        &mut self,
+        (channel, pad): (usize, usize),
+        path: &std::path::Path,
+        decoded: Decoded,
+    ) -> bool {
+        let Some(kit) = (self.song.channels.get_mut(channel)).and_then(|c| c.drum_kit.as_mut())
+        else {
+            return false;
+        };
+        if decoded.wave.is_none() || load_sample(kit, Some(pad), path, &self.files).is_none() {
+            return false;
+        }
+        self.audio.samples.forget_missing();
+        self.audio.samples.absorb(decoded.samples);
+        self.files.song_changed();
+        true
+    }
+
     /// Makes the clips of a drop's decoded files `picks`, in drop order, at `place` (see the module docs): one final
     /// edit. A track no longer an audio track (an undo since the drop) drops as off the playlist does.
     fn place_clips(&mut self, picks: Vec<(PathBuf, Decoded)>, place: Option<Place>, tick: u64) {
+        // A pad's sample (a drop on a drum editor's row): the pad's slot, no undo step.
+        if let Some(Place::Pad { channel, pad }) = place {
+            if let Some((path, decoded)) = picks.into_iter().next() {
+                let error = decoded.error.clone().unwrap_or_default();
+                if self.drop_pad((channel, pad), &path, decoded) {
+                    self.song_edited(SongEdit::Untracked, tick);
+                } else {
+                    let lines = [
+                        IMPORT_FAILED.to_owned(),
+                        format!("{}: {error}", path.display()),
+                    ];
+                    self.navigate(Nav::Open(Overlay::Message {
+                        tag: FAILED_TAG,
+                        lines: lines.to_vec(),
+                        confirm: None,
+                        extra: None,
+                    }));
+                }
+            }
+            return;
+        }
         let song = &mut self.song;
         let audio = |c: usize, l: usize| {
             let lane = song.channels.get(c).and_then(|ch| ch.lanes.get(l));

@@ -66,6 +66,8 @@ pub enum Place {
     },
     /// A new Audio channel inserted at channel index `at`, its clip at `tick`.
     Insert { at: usize, tick: u32 },
+    /// The sample of pad `pad` (a row of the drum editor) of drum channel `channel` (Tag 4).
+    Pad { channel: usize, pad: usize },
 }
 
 /// What was dropped this frame ([`end_frame`]).
@@ -255,6 +257,8 @@ pub fn playlist(
                 Shape::line_segment([pos2(x, row.top()), pos2(x, row.bottom())], line),
             ]
         }
+        // A pad's row is the drum editor's ([`drum_rows`]), never found over the playlist.
+        Place::Pad { .. } => return,
         Place::Insert { .. } => {
             let y = y.clamp(area.top(), area.bottom());
             vec![Shape::line_segment(
@@ -266,6 +270,60 @@ pub fn playlist(
     s.target = Some((ctx.cumulative_frame_nr(), place, shapes));
     keep(ctx, s);
     // The pulse runs.
+    ctx.request_repaint();
+}
+
+/// The drum editor's frame (Tag 4): while a drag is over the rows of drum channel `channel` (`body`, the rows' area; row `i`
+/// from `top` + i·`pitch`, `count` of them), the row under it is the drop target ([`Place::Pad`]), marked with a pulsing
+/// outline. Where the drag is the pointer's, as [`playlist`]'s is.
+pub fn drum_rows(
+    ui: &Ui,
+    cx: &UiCtx,
+    channel: usize,
+    body: Rect,
+    (top, pitch): (f32, f32),
+    count: usize,
+) {
+    let ctx = ui.ctx();
+    let mut s = state(ctx);
+    let native = native_hover(ctx).or_else(|| native_dropped_at(ctx));
+    let pos = ui.input(|i| match &s.dragged {
+        Some(_) => i.pointer.interact_pos(),
+        None if native.is_some() => native,
+        None if hovering(i, is_audio) || !audio_dropped(i).is_empty() => i.pointer.hover_pos(),
+        None => None,
+    });
+    let Some(pos) = pos.filter(|p| body.contains(*p)) else {
+        return;
+    };
+    let pad = ((pos.y - top) / pitch.max(1.0)).floor();
+    if pad < 0.0 || pad as usize >= count {
+        return;
+    }
+    let pad = pad as usize;
+    let (m, accent) = (cx.m, cx.theme.colors.accent.to_color32());
+    let t = ui.input(|i| i.time);
+    let k = 1.0 - PULSE_DEPTH + PULSE_DEPTH * (std::f64::consts::TAU * PULSE_HZ * t).sin() as f32;
+    let row = Rect::from_x_y_ranges(
+        body.x_range(),
+        top + pad as f32 * pitch..=top + (pad + 1) as f32 * pitch,
+    )
+    .intersect(body);
+    let shapes = vec![
+        Shape::rect_filled(row, 0.0, accent.gamma_multiply(HIGHLIGHT_ALPHA[1] * k)),
+        Shape::rect_stroke(
+            row,
+            0.0,
+            Stroke::new(2.0 * m.t(), accent.gamma_multiply(k)),
+            StrokeKind::Inside,
+        ),
+    ];
+    s.target = Some((
+        ctx.cumulative_frame_nr(),
+        Place::Pad { channel, pad },
+        shapes,
+    ));
+    keep(ctx, s);
     ctx.request_repaint();
 }
 
@@ -449,6 +507,49 @@ pub fn end_frame(ctx: &Context, cx: &UiCtx) -> Option<Dropped> {
 mod tests {
     use super::*;
     use crate::song::ChannelKind;
+
+    /// A drag over the drum editor's rows names the row under it, and nothing past the last row or outside the body.
+    #[test]
+    fn a_drag_over_the_drum_editor_names_the_pad_row_under_it() {
+        use crate::theme::theme_by_id;
+        let theme = theme_by_id(0);
+        let m =
+            crate::metrics::Metrics::from_pixels_per_point(1.0, crate::metrics::DEFAULT_UI_SCALE);
+        let cx = UiCtx {
+            theme: &theme,
+            m: &m,
+        };
+        let ctx = Context::default();
+        start(&ctx, Path::new("kick.wav"), "kick");
+        let body = Rect::from_min_size(pos2(0.0, 100.0), vec2(400.0, 300.0));
+        // Rows 50 points tall from y 90 (row 0 scrolled 10 up): pointer y 160 is in row 1.
+        let target_at = |y: f32| {
+            // The frame's end takes the target each frame; here it is cleared by hand.
+            let mut cleared = state(&ctx);
+            cleared.target = None;
+            keep(&ctx, cleared);
+            let mut found = None;
+            for _ in 0..2 {
+                let raw = eframe::egui::RawInput {
+                    events: vec![eframe::egui::Event::PointerMoved(pos2(50.0, y))],
+                    ..Default::default()
+                };
+                let _ = ctx.run(raw, |ctx| {
+                    eframe::egui::CentralPanel::default().show(ctx, |ui| {
+                        drum_rows(ui, &cx, 3, body, (90.0, 50.0), 4);
+                    });
+                    found = state(ctx).target.clone().map(|t| t.1);
+                });
+            }
+            found
+        };
+        assert_eq!(target_at(160.0), Some(Place::Pad { channel: 3, pad: 1 }));
+        assert_eq!(target_at(110.0), Some(Place::Pad { channel: 3, pad: 0 }));
+        // Past the four rows (they end at y 290 of the 400 body): the body below them is no row.
+        assert_eq!(target_at(320.0), None);
+        // Outside the body: none.
+        assert_eq!(target_at(60.0), None);
+    }
 
     #[test]
     fn a_drop_lands_on_an_audio_track_at_the_snapped_beat_or_between_channels_by_the_half() {
