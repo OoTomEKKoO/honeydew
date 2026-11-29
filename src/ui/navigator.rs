@@ -1,7 +1,7 @@
 //! The navigator bar (Tag 4): a rounded bar over the playlist's bottom edge, right above the transport, that shows the whole
 //! project very small and where the playlist's view is in it.
 //!
-//! - The bar is 2 U tall (a track's height), inset 0.3 U from the playlist's sides and bottom, a `background` panel with a
+//! - The bar is 2.6 U tall, inset 0.3 U from the playlist's sides and bottom, a `background` panel with a
 //!   thin rim and 0.5 U corners. It shows only while the playlist is at least [`MIN_AREA_U`] tall (an editor on half the view
 //!   leaves the playlist less), and only with Settings `Navigator bar`.
 //! - Inside, one lane per track row (a collapsed track's thinner), the song's length across its width (the last clip's end,
@@ -20,7 +20,7 @@ use crate::ui::clips::end_tick;
 use crate::ui::main_screen::TrackRow;
 
 /// The bar's height and its inset from the playlist's sides and bottom, in U.
-const BAR_H: f32 = 2.0;
+const BAR_H: f32 = 2.6;
 const INSET: f32 = 0.3;
 /// The room inside the bar's rim, the corner radius and the lane's share a clip block fills, in U / share.
 const PAD: f32 = 0.25;
@@ -38,6 +38,11 @@ pub struct View {
     pub beats: f64,
     pub row: f64,
     pub rows: f64,
+}
+
+/// `v` limited to `lo..=hi` without the panic `f32::clamp` has for `lo > hi` (a bar narrower than its padding).
+fn limit(v: f32, lo: f32, hi: f32) -> f32 {
+    v.max(lo).min(hi.max(lo))
 }
 
 /// The bar's rect in the playlist's `area`, or `None` where the playlist is too short for it.
@@ -148,7 +153,7 @@ pub fn show(
         }
     }
     if let Some(t) = tick {
-        let x = x_of(t as f64 / f64::from(PPQ)).clamp(inner.left(), inner.right());
+        let x = limit(x_of(t as f64 / f64::from(PPQ)), inner.left(), inner.right());
         inside.line_segment(
             [pos2(x, inner.top()), pos2(x, inner.bottom())],
             Stroke::new(m.t(), text.gamma_multiply(0.75)),
@@ -156,10 +161,10 @@ pub fn show(
     }
     // The view: what the grid shows now.
     let seen = Rect::from_x_y_ranges(
-        x_of(view.beat).clamp(inner.left(), inner.right())
-            ..=x_of(view.beat + view.beats).clamp(inner.left(), inner.right()),
-        y_of(view.row).clamp(inner.top(), inner.bottom())
-            ..=y_of(view.row + view.rows).clamp(inner.top(), inner.bottom()),
+        limit(x_of(view.beat), inner.left(), inner.right())
+            ..=limit(x_of(view.beat + view.beats), inner.left(), inner.right()),
+        limit(y_of(view.row), inner.top(), inner.bottom())
+            ..=limit(y_of(view.row + view.rows), inner.top(), inner.bottom()),
     );
     inside.rect_filled(seen, m.u(0.2), text.gamma_multiply(0.1));
     inside.rect_stroke(
@@ -185,7 +190,7 @@ mod tests {
         let u = m.u(1.0);
         let area = Rect::from_min_size(pos2(0.0, 0.0), vec2(40.0 * u, 12.0 * u));
         let bar = bar_rect(area, &m).expect("tall enough");
-        assert_eq!(bar.height(), 2.0 * u);
+        assert_eq!(bar.height(), 2.6 * u);
         assert_eq!((bar.left(), bar.right()), (0.3 * u, 40.0 * u - 0.3 * u));
         assert_eq!(bar.bottom(), area.bottom() - 0.3 * u);
         assert!(bar_rect(area.with_max_y(6.5 * u), &m).is_none());

@@ -1299,10 +1299,25 @@ struct Drag {
 
 /// The rack scroll bar's width and its inset from the rack's right edge, in U; the outline of the card it snapped to: how long it
 /// shows (seconds) and how far it grows past the card (U) at the start.
-const SCROLLBAR_W: f32 = 0.2;
-const SCROLLBAR_INSET: f32 = 0.45;
 const BUMP_S: f64 = 0.5;
 const BUMP_GROW: f32 = 0.15;
+/// The grip's size (U), its alpha at rest and while in use, how long it stays up after use and how long it takes to fade (s).
+const GRIP_W: f32 = 0.45;
+const GRIP_H: f32 = 1.8;
+const GRIP_REST: f32 = 0.22;
+const GRIP_AWAKE: f32 = 0.8;
+const GRIP_HOLD: f32 = 1.0;
+const GRIP_FADE: f32 = 0.6;
+
+/// The colour for the grooves on a grip of `text`'s colour: the opposite end of the light-to-dark range.
+fn ink_over(text: Color32) -> Color32 {
+    let light = u32::from(text.r()) + u32::from(text.g()) + u32::from(text.b()) > 3 * 127;
+    if light {
+        Color32::BLACK
+    } else {
+        Color32::WHITE
+    }
+}
 
 /// The rack panel's own state: scrolling, the open menu or dialog, and each card's panel state.
 #[derive(Debug, Default)]
@@ -1320,6 +1335,9 @@ pub struct RackPanel {
     pub scrollbar: bool,
     /// The card the scroll bar last snapped to and when (seconds): it wears a fading outline.
     bump: Option<(i32, f64)>,
+    /// When the grip was last used or the content last moved (seconds), and the offset it had then.
+    bar_active: f64,
+    bar_scroll: f32,
     /// Each card's panel state (its settings and tab page), by channel index, instance id and module type, so a
     /// reused id of another type starts afresh.
     panels: HashMap<(usize, i32, u16), Card>,
@@ -1837,11 +1855,13 @@ impl RackPanel {
         ui.ctx().request_repaint();
     }
 
-    /// The scroll bar (Settings `Rack scroll bar`): a thin track at the right edge of the cards' view with a thumb as long as
-    /// the view is of the content, drawn while the content is longer than the view. Dragging the thumb scrolls with the finger
-    /// and, let go, snaps to the card nearest the top; a tap on the track scrolls the card there to the top. The card it snaps
-    /// to wears an outline that fades in half a second. `rack` and `view` (the cards' area under the header) are in device
-    /// pixels, `f` the frame's layout at the offset `at` (px), `end` where the content ends at offset 0 (px).
+    /// The scroll bar (Settings `Rack scroll bar`): a small pill-shaped grip with grooves in the margin right of the cards'
+    /// column (never over a card), shown while the content is longer than the view. Dragging the grip scrolls the content
+    /// with it; let go it snaps to the card nearest the top, which wears an outline that fades in half a second. At rest the
+    /// grip is faint (alpha [`GRIP_REST`]) and it comes up while it is touched, or the content scrolls, and fades back in a
+    /// second. `rack` and `view` (the cards' area under the header) are in device pixels, `f` the frame's layout at the
+    /// offset `at` (px), `end` where the content ends at offset 0 (px). Every size is guarded: a rack too short for a grip
+    /// shows none, and no `clamp` ever has its ends the wrong way round (it would panic the app).
     fn scroll_bar(
         &mut self,
         ui: &mut Ui,
@@ -1853,8 +1873,8 @@ impl RackPanel {
     ) {
         let (m, ppp, u) = (cx.m, cx.m.ppp(), cx.m.u_px());
         let top_px = view.top() + (card_gap(u) / 2.0).floor();
-        let content = end - top_px;
-        let shown = view.bottom() - top_px;
+        let content = (end - top_px).max(1.0);
+        let shown = (view.bottom() - top_px).max(1.0);
         let max = ((content - shown) / ppp).max(0.0);
         let now = ui.input(|i| i.time);
         // The outline of the card it snapped to.
@@ -1871,38 +1891,41 @@ impl RackPanel {
                 _ => self.bump = None,
             }
         }
+        // Scrolling by the finger or the wheel wakes the grip too.
+        if (self.scroll - self.bar_scroll).abs() > 0.5 {
+            self.bar_active = now;
+        }
+        self.bar_scroll = self.scroll;
         if !self.scrollbar || max < 1.0 || ids.is_empty() || ids.len() != f.cards.len() {
             return;
         }
-        let right = view.right() / ppp - m.u(SCROLLBAR_INSET);
-        let (y0, y1) = (top_px / ppp + m.u(0.3), view.bottom() / ppp - m.u(0.3));
-        let track = Rect::from_x_y_ranges(right - m.u(SCROLLBAR_W)..=right, y0..=y1);
-        let thumb_h = (track.height() * shown / content.max(1.0)).clamp(m.u(1.0), track.height());
-        let travel = (track.height() - thumb_h).max(1.0);
-        let touch = track.expand2(vec2(m.u(0.35), 0.0));
-        let response = ui.interact(
-            touch,
-            ui.id().with("rack scrollbar"),
-            Sense::click_and_drag(),
-        );
-        let at_y = |p: Pos2| ((p.y - y0 - thumb_h / 2.0) / travel).clamp(0.0, 1.0) * max;
-        if response.dragged()
-            && let Some(p) = response.interact_pointer_pos()
-        {
-            self.scroll = at_y(p);
+        // The grip sits in the margin right of the card column, centred in it, as wide as the margin allows.
+        let margin = Chrome::new(rack, u).margin / ppp;
+        let width = m.u(GRIP_W).min(margin * 0.8);
+        let (y0, y1) = (top_px / ppp + m.u(0.2), view.bottom() / ppp - m.u(0.2));
+        let grip_h = m.u(GRIP_H).min((y1 - y0) * 0.6);
+        let travel = y1 - y0 - grip_h;
+        if width < 2.0 || grip_h < 2.0 || travel < 1.0 {
+            return;
+        }
+        let x = rack.right() / ppp - margin / 2.0;
+        let lane = Rect::from_x_y_ranges(x - margin / 2.0..=x + margin / 2.0, y0..=y1);
+        let y = y0 + (self.scroll / max).max(0.0).min(1.0) * travel;
+        let grip = Rect::from_center_size(pos2(x, y + grip_h / 2.0), vec2(width, grip_h));
+        let touch = Rect::from_x_y_ranges(lane.x_range(), (y - m.u(0.4))..=(y + grip_h + m.u(0.4)));
+        let response = ui.interact(touch, ui.id().with("rack scrollbar"), Sense::drag());
+        if response.dragged() {
+            // The content follows the grip: the finger's way over the grip's travel is the content's over its range.
+            self.scroll = (self.scroll + response.drag_delta().y * max / travel)
+                .max(0.0)
+                .min(max);
             self.scroller = Scroller::default();
+            self.bar_active = now;
             ui.ctx().request_repaint();
         }
-        if response.clicked()
-            && let Some(p) = response.interact_pointer_pos()
-        {
-            self.scroll = at_y(p);
-        }
-        if response.drag_stopped() || response.clicked() {
+        if response.drag_stopped() {
             // Snap: the card whose top is nearest the view's top comes to it (the end of the content holds the last cards).
-            let tops: Vec<f32> = f
-                .cards
-                .iter()
+            let tops: Vec<f32> = (f.cards.iter())
                 .map(|c| (c.top() + at - top_px) / ppp)
                 .collect();
             let nearest = (0..tops.len()).min_by(|&a, &b| {
@@ -1911,23 +1934,41 @@ impl RackPanel {
                     .total_cmp(&(tops[b] - self.scroll).abs())
             });
             if let Some(i) = nearest {
-                self.scroll = tops[i].clamp(0.0, max);
+                self.scroll = tops[i].max(0.0).min(max);
                 self.scroller = Scroller::default();
                 self.bump = Some((ids[i], now));
             }
+            self.bar_active = now;
             ui.ctx().request_repaint();
         }
+        // Faint at rest, up while used and a second after.
+        let idle = (now - self.bar_active) as f32;
+        let awake = if response.dragged() || response.is_pointer_button_down_on() {
+            1.0
+        } else {
+            (1.0 - (idle - GRIP_HOLD) / GRIP_FADE).max(0.0).min(1.0)
+        };
+        if awake > 0.0 && awake < 1.0 {
+            ui.ctx().request_repaint();
+        }
+        let alpha = GRIP_REST + (GRIP_AWAKE - GRIP_REST) * awake;
         let text = cx.theme.colors.text.to_color32();
-        let active = response.dragged() || response.is_pointer_button_down_on();
-        let y = y0 + (self.scroll / max).clamp(0.0, 1.0) * travel;
-        let thumb = Rect::from_x_y_ranges(track.x_range(), y..=y + thumb_h);
         let painter = ui.painter().with_clip_rect(rack / ppp);
-        painter.rect_filled(track, m.u(SCROLLBAR_W / 2.0), text.gamma_multiply(0.08));
-        painter.rect_filled(
-            thumb,
-            m.u(SCROLLBAR_W / 2.0),
-            text.gamma_multiply(if active { 0.7 } else { 0.35 }),
-        );
+        let r = width / 2.0;
+        let grip = grip.translate(vec2(0.0, 0.0));
+        painter.rect_filled(grip, r, text.gamma_multiply(alpha));
+        // The grooves: three short lines across the middle.
+        let groove = ink_over(text);
+        for k in -1..=1 {
+            let gy = grip.center().y + k as f32 * m.u(0.2);
+            painter.line_segment(
+                [
+                    pos2(grip.left() + width * 0.25, gy),
+                    pos2(grip.right() - width * 0.25, gy),
+                ],
+                Stroke::new(m.t(), groove.gamma_multiply(alpha.max(0.3))),
+            );
+        }
     }
 
     /// [`apply`], and the swap slide of a `Move up` / `Move down` that swapped, the menu's and a held card's: the moved

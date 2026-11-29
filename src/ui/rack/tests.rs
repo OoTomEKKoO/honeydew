@@ -4874,3 +4874,81 @@ fn a_level_dialog_sliders_menu_is_above_the_dialog_and_a_tap_on_the_dialog_close
         assert!(rig.drawn("Wet Pan"), "{label}: and left the dialog open");
     }
 }
+
+// ---- the scroll bar's grip (Tag 4) ----
+
+/// The grip: the filled pill the scroll bar draws, found by its size (`width` points wide) among a frame's shapes.
+fn grip_of(shapes: &[egui::epaint::ClippedShape], width: f32) -> Option<Rect> {
+    shapes.iter().find_map(|s| match &s.shape {
+        egui::epaint::Shape::Rect(r)
+            if (r.rect.width() - width).abs() < 0.6 && r.rect.height() > 20.0 =>
+        {
+            Some(r.rect)
+        }
+        _ => None,
+    })
+}
+
+/// A rack shown in a rect `height` points tall with the scroll bar on, `frames` frames, on a channel with `n` modules.
+fn bar_rig(n: usize, height: f32) -> (RackPanel, Vec<egui::epaint::ClippedShape>, Rect) {
+    let mut channel = Channel::new("Lead".into(), ChannelKind::Instrument, 0.3);
+    channel.file.sends.push(SendState::default());
+    for _ in 0..n {
+        channel.rack.add(6);
+    }
+    let mut rack = RackPanel {
+        scrollbar: true,
+        ..RackPanel::default()
+    };
+    let ctx = Context::default();
+    let theme = theme_by_id(0);
+    let m = Metrics::from_pixels_per_point(1.0, DEFAULT_UI_SCALE);
+    let cx = UiCtx {
+        theme: &theme,
+        m: &m,
+    };
+    let area = Rect::from_min_size(pos2(0.0, 0.0), vec2(1280.0, height));
+    let rect = super::rack_rect(area, 1.0, false, &m);
+    let mut shapes = Vec::new();
+    for frame in 0..4 {
+        let raw = RawInput {
+            screen_rect: Some(area),
+            time: Some(f64::from(frame) / 60.0),
+            ..Default::default()
+        };
+        let out = ctx.run(raw, |ctx| {
+            egui::CentralPanel::default()
+                .frame(egui::Frame::NONE)
+                .show(ctx, |ui| {
+                    rack.show(ui, &cx, rect, CHANNEL, &mut channel);
+                });
+        });
+        shapes = out.shapes;
+    }
+    (rack, shapes, rect)
+}
+
+/// A rack of any height, however short, draws its scroll bar without a panic (a `clamp` with its ends the wrong way
+/// round did, in the build that put the bar in), and a tall enough one draws the pill grip in the margin right of the
+/// cards, never over them.
+#[test]
+fn the_scroll_bar_never_panics_in_a_short_rack_and_its_grip_sits_in_the_margin() {
+    for height in [1.0, 10.0, 40.0, 70.0, 100.0, 140.0, 200.0, 300.0, 800.0] {
+        let _ = bar_rig(12, height);
+    }
+    let (_, shapes, rect) = bar_rig(12, 400.0);
+    let m = Metrics::from_pixels_per_point(1.0, DEFAULT_UI_SCALE);
+    let u = m.u(1.0);
+    let grip = grip_of(&shapes, 0.45 * u).expect("a grip");
+    let margin = Chrome::new(rect, m.u_px()).margin;
+    assert!(
+        grip.left() >= rect.right() - margin - 0.5,
+        "{grip:?} {rect:?}"
+    );
+    assert!(grip.right() <= rect.right() + 0.5, "{grip:?}");
+    // Off, or with nothing to scroll, no grip.
+    let (mut rack, _, _) = bar_rig(1, 800.0);
+    rack.scrollbar = false;
+    let (_, shapes, _) = bar_rig(1, 800.0);
+    assert!(grip_of(&shapes, 0.45 * u).is_none());
+}
