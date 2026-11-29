@@ -44,6 +44,8 @@ pub mod tempo;
 pub mod transport_extras;
 // The keyboard-area sample row.
 pub mod sample_row;
+// A second finger's taps while the first holds a drag (the transport's buttons take them).
+pub mod second_finger;
 // The shared long press and the menu and panel animations.
 pub mod anim;
 pub mod gesture;

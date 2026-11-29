@@ -2280,7 +2280,9 @@ fn a_long_press_on_a_hit_selects_it_and_floats_copy_and_delete_over_it() {
     let (copy, delete) = (rig.text_at("Copy").unwrap(), rig.text_at("Delete").unwrap());
     assert_eq!(rig.text_at("Snap"), None);
     let cell = rig.layout().cell(1, 4);
-    assert!(copy.y < cell.top() && delete.y < cell.top());
+    // Above the step, or below it when the bigger row has no room above (it is 1.55 U tall).
+    let clear = |y: f32| y < cell.top() || y > cell.bottom();
+    assert!(clear(copy.y) && clear(delete.y));
     assert!(((copy.x + delete.x) / 2.0 - cell.center().x).abs() < 1.0);
 }
 
@@ -2320,8 +2322,8 @@ fn a_long_press_then_a_drag_boxes_the_hits_without_scrolling() {
     assert_eq!(rig.selection(), [(1, 4), (2, 2)]);
     assert_eq!(rig.row_view().scroll, 0.0);
     assert!(rig.actions.is_empty());
-    // A long press on empty space, lifted where it was, selects nothing.
-    let at = rig.cell(3, 3);
+    // A long press on empty space (clear of the floating row), lifted where it was, selects nothing.
+    let at = rig.cell(3, 14);
     rig.hold(at);
     rig.release(at);
     assert_eq!(rig.selection(), []);
@@ -2680,7 +2682,7 @@ fn the_selection_stays_with_its_clip() {
 #[test]
 fn the_floating_row_hides_on_a_scroll_or_zoom_and_a_tap_on_the_selection_brings_it_back() {
     // The same rule as the playlist and the piano roll: the shared placement, hidden by any scroll or zoom, back after
-    // a release on the selection. At U = 32: a 2-button row is 102.4 × 48, m 6.4.
+    // a release on the selection. At U = 32: a 2-button row is 128 × 49.6, m 6.4.
     let shared = |rig: &Rig, cell: (usize, usize), finger: Pos2| {
         let l = rig.layout();
         let sel = Selection {
@@ -2688,7 +2690,7 @@ fn the_floating_row_hides_on_a_scroll_or_zoom_and_a_tap_on_the_selection_brings_
             one_row: true,
             handles: &[],
         };
-        place_row(&sel, finger, l.grid(), vec2(102.4, 48.0), 6.4, 1.0)
+        place_row(&sel, finger, l.grid(), vec2(2.0 * 64.0, 49.6), 6.4, 1.0)
     };
     let mut rig = Rig::new(pattern());
     rig.kit = twelve();
@@ -2739,7 +2741,7 @@ fn the_floating_row_of_a_box_selection_shows_at_its_release() {
         one_row: false,
         handles: &[],
     };
-    let want = place_row(&sel, to, l.grid(), vec2(102.4, 48.0), 6.4, 1.0);
+    let want = place_row(&sel, to, l.grid(), vec2(2.0 * 64.0, 49.6), 6.4, 1.0);
     assert!(want.is_some());
     assert_eq!(rig.view.row.rect(), want);
     // A second box over the same steps catches a selection with the same bounds: its release shows the row again.

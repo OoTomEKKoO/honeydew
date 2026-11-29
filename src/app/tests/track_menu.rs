@@ -2444,7 +2444,7 @@ fn a_palette_swatch_gives_the_channel_its_tone_and_hue_and_the_slider_keeps_the_
     // Tone `r` (0 Vivid, 1 Pastel, 2 Deep), swatch `k` of 8: the tap sets offset + k/7.
     for (r, k, tone) in [
         (1, 3, Tone::Pastel),
-        (2, 7, Tone::Deep),
+        (2, 7, Tone::Earth),
         (0, 0, Tone::Vivid),
     ] {
         let swatch = rig
@@ -2476,7 +2476,7 @@ fn a_palette_swatch_gives_the_channel_its_tone_and_hue_and_the_slider_keeps_the_
     rig.drag_to(slider.center() + vec2(60.0, 0.0));
     rig.release(slider.center() + vec2(60.0, 0.0));
     let (tone, base) = split_hue(rig.app.song.channels[2].hue);
-    assert_eq!(tone, Tone::Deep);
+    assert_eq!(tone, Tone::Earth);
     assert!(base > 0.0);
     rig.frame(escape());
     let _ = before;

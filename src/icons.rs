@@ -797,17 +797,18 @@ pub fn icon_shapes(id: IconId, square: Rect, color: Color32) -> Vec<Shape> {
                 p.rect(x, 24.0 - half, x + 3.0, 24.0 + half, 1.2);
             }
         }
-        // The navigator bar: a long rounded frame with three clip blocks and the view's rectangle over them.
+        // The navigator bar: a thin overview strip with a few clip blocks, and a tall window over it that sticks out above and
+        // below like a viewfinder, so that it reads as "the part you look at".
         Navigator => {
-            p.frame(5.0, 14.0, 43.0, 34.0, 4.0, 2.5);
+            p.frame(4.0, 18.0, 44.0, 30.0, 3.0, 2.0);
             for (x0, x1, y0, y1) in [
-                (9.0, 18.0, 19.0, 23.0),
-                (21.0, 33.0, 25.0, 29.0),
-                (9.0, 14.0, 26.0, 29.0),
+                (8.0, 15.0, 21.0, 24.0),
+                (9.0, 13.0, 25.0, 27.0),
+                (32.0, 40.0, 21.0, 24.0),
             ] {
-                p.rect(x0, y0, x1, y1, 1.0);
+                p.rect(x0, y0, x1, y1, 0.8);
             }
-            p.frame(19.0, 17.0, 31.0, 31.0, 2.0, 2.0);
+            p.frame(18.0, 12.0, 30.0, 36.0, 2.5, 3.0);
         }
         // Four corners pointing out.
         Expand => {

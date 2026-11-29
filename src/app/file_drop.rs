@@ -212,7 +212,9 @@ impl HoneydewApp {
         else {
             return false;
         };
-        if decoded.wave.is_none() || load_sample(kit, Some(pad), path, &self.files).is_none() {
+        // A pad past the last one is the new-pad row under the kit: the file makes a pad of its own (Tag 4).
+        let at = (pad < kit.slots.len()).then_some(pad);
+        if decoded.wave.is_none() || load_sample(kit, at, path, &self.files).is_none() {
             return false;
         }
         self.audio.samples.forget_missing();

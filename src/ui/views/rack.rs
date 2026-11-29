@@ -170,7 +170,6 @@ pub fn show(
     let mut ui = ui.new_child(UiBuilder::new().id(("rack", channel)).max_rect(rect));
     state.panel.covered = app.covered;
     state.panel.middle_c_is_c4 = app.middle_c_is_c4;
-    state.panel.scrollbar = app.settings.rack_scrollbar;
     let place = app.settings.rack_tab_place;
     state.panel.tab_y = crate::ui::main_screen::rack_tab_pill(&app.regions, place, app.cx.m)
         .center()

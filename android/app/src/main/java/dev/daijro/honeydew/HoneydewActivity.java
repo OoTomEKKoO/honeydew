@@ -28,6 +28,7 @@ import android.provider.Settings;
 import android.text.InputType;
 import android.view.DragAndDropPermissions;
 import android.view.DragEvent;
+import android.view.HapticFeedbackConstants;
 import android.view.View;
 import android.view.Window;
 import android.view.WindowInsets;
@@ -740,6 +741,15 @@ public final class HoneydewActivity extends NativeActivity {
     // A provider's name as one part of a path: no separators, and no '\0' (the lists to Rust end their parts in it).
     private static String part(String name) {
         return name == null ? "" : name.replace('/', '_').replace('\\', '_').replace('\0', '_');
+    }
+
+    // A short tick for a touch (Rust `android::haptic`): the system's own touch feedback, so it follows the phone's
+    // "touch vibration" setting and needs no permission. Called from the app thread, so it hops to the UI thread.
+    public void haptic() {
+        runOnUiThread(() -> getWindow().getDecorView().performHapticFeedback(
+                Build.VERSION.SDK_INT >= 30
+                        ? HapticFeedbackConstants.CONFIRM
+                        : HapticFeedbackConstants.KEYBOARD_TAP));
     }
 
     // Exit (#147, Rust `android::quit`): the app closed (Back's "Exit Honeydew?", after the song's autosave) or failed to

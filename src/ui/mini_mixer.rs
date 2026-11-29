@@ -23,7 +23,7 @@
 //! cell); the sub-tracks triangle and the current sub-track's triangle show collapsed too (they are neither controls
 //! nor labels); the expanded meters are two thin vertical bars at the level knob's right edge (as the collapsed cell's, the left peak first).
 
-use eframe::egui::{self, Align2, Color32, Id, Rect, Shape, Stroke, Ui, UiBuilder, pos2, vec2};
+use eframe::egui::{Align2, Color32, Id, Rect, Shape, Stroke, Ui, UiBuilder, pos2, vec2};
 use honeydew_audio::device::ModuleMeter;
 
 use crate::icons::{draw_icon, icon_edge};
@@ -50,8 +50,6 @@ pub const HEADER: NodeId = 4;
 pub const SLIDER: NodeId = 5;
 /// The master row's `Unsolo All`.
 pub const UNSOLO: NodeId = 6;
-/// The level strip at a collapsed icon cell's right edge (a control id only, not a layout leaf).
-const LEVEL_CELL: NodeId = 7;
 
 // Sizes in U.
 /// The icon cell's width, which is also the collapsed column's.
@@ -60,14 +58,17 @@ const MUTE_W: f32 = 1.5;
 const SOLO_W: f32 = 1.5;
 /// Pan and level are knobs (Tag 4), as wide as the row is tall (2 U at least, 3 U at most): the expanded column is
 /// [`expanded_u`] wide, 9.25 U for the default rows instead of the sliders' 13.5 U.
-const KNOB_W: [f32; 2] = [2.0, 3.0];
+const KNOB_W: [f32; 2] = [1.5, 2.25];
+/// The top band of an expanded row that the name label owns, in U: a knob's dial is drawn below it, so it never
+/// overlaps the text (Tag 4, feedback on package 8: the dials were far too big).
+const LABEL_BAND: f32 = 0.85;
 const SUB_SLIDER_W: f32 = 4.0;
 /// The expanded column's fixed parts: the header's cell, mute, `Solo` and the level's right margin, in U.
 const FIXED_U: f32 = CELL_W + MUTE_W + SOLO_W + END_MARGIN;
 
-/// The width of a pan or level knob in a row `row_u` U tall: as tall as the row, within [`KNOB_W`].
+/// The width of a pan or level knob in a row `row_u` U tall: as tall as the row below the name band, within [`KNOB_W`].
 pub fn knob_w(row_u: f32) -> f32 {
-    row_u.clamp(KNOB_W[0], KNOB_W[1])
+    (row_u - LABEL_BAND).clamp(KNOB_W[0], KNOB_W[1])
 }
 
 /// The expanded header column's width in U for rows `row_u` U tall: the fixed parts and two knobs.
@@ -177,8 +178,6 @@ pub struct Column<'a> {
 /// What the column's controls did this frame.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Output {
-    /// A finger holds or drags a closed column's level strip: the playlist does not scroll with it.
-    pub level: bool,
     /// The params the user changed, already written to the song: (channel, target, value). The host sends each as
     /// `SetParam`, a param edit.
     pub changes: Vec<(usize, AutomationTarget, f32)>,
@@ -219,12 +218,8 @@ pub fn show(
             RowKind::Sub => c.control_fill,
             _ => c.module_fill,
         };
-        // A closed column's rows are softly rounded (Tag 4), an open one's flat.
-        let round = if col.expanded {
-            0.0
-        } else {
-            m.u(CLOSED_CORNER)
-        };
+        // Flat in both states: the rounded closed cell did not look good (Tag 4, feedback on package 8).
+        let round = 0.0;
         painter.rect_filled(rect, round, fill.to_color32());
         let is_current = row.channel == current;
         let peaks = meter_peaks(col.meters, row.channel);
@@ -244,22 +239,10 @@ pub fn show(
             } else {
                 ink
             };
-            // Smaller on a collapsed track's thin row (#83), and smaller still (Tag 4: the symbols say little), above the closed
-            // column's mute switch and left of its level strip.
-            let closed = !col.expanded && !row.collapsed;
-            let room = if closed {
-                Rect::from_x_y_ranges(
-                    cell.left()..=cell.right() - m.u(LEVEL_STRIP_W),
-                    cell.top()..=cell.bottom() - m.u(MUTE_SWITCH_H + 0.15),
-                )
-            } else {
-                cell
-            };
-            let scale = (room.height() / icon_edge(1.0, m)).min(ICON_SCALE);
-            draw_icon(&painter, room, row.icon, icon_ink, scale, m);
-            if closed && kind == RowKind::Primary {
-                collapsed_mute(&mut ui, cx, song, row, cell, (ink, is_current), &mut out);
-            }
+            // Smaller on a collapsed track's thin row (#83), and smaller still in the closed column (Tag 4: the symbols say
+            // little); the whole cell is the icon's room again.
+            let scale = (cell.height() / icon_edge(1.0, m)).min(ICON_SCALE);
+            draw_icon(&painter, cell, row.icon, icon_ink, scale, m);
             if col.multitrack && row.armed {
                 let (center, radius) = armed_dot(cell, m);
                 painter.circle_filled(center, radius, icon_ink);
@@ -272,8 +255,6 @@ pub fn show(
                 for bar in collapsed_meters(cell, peaks, m) {
                     painter.rect_filled(bar, 0.0, icon_ink);
                 }
-                // The level too, while the column is closed: a vertical drag on the cell's right edge.
-                collapsed_level(&mut ui, cx, song, row, cell, ink, &mut out);
             }
         }
         if !col.expanded {
@@ -368,146 +349,8 @@ pub(crate) fn vertical_meters(span: Rect, peaks: [f32; 2], t: f32) -> Vec<Rect> 
         .collect()
 }
 
-/// The width of the strip at a collapsed icon cell's right edge that takes a level drag, in U, and how many cell heights a full
-/// sweep of the level takes.
-const LEVEL_STRIP_W: f32 = 0.6;
-const LEVEL_SWEEP: f32 = 3.0;
-/// How long a finger must rest on the level strip before a drag moves the level (seconds): a tap or a swipe never does.
-const LEVEL_HOLD_S: f64 = 0.25;
-/// The closed column's corner radius, the icon's largest scale, and the mute switch's height (U).
-const CLOSED_CORNER: f32 = 0.25;
+/// The icon's largest scale in the closed column (the symbols say little, Tag 4).
 const ICON_SCALE: f32 = 0.72;
-const MUTE_SWITCH_H: f32 = 0.55;
-
-/// The mute switch of a primary row in the closed column (Tag 4), centred at the cell's bottom, left of the level strip: the
-/// flat pill of a collapsed track's mini mute, "dot right = audible" as the open column's. On the current channel's filled
-/// cell it takes the `moduleFill` ink. One param edit.
-fn collapsed_mute(
-    ui: &mut Ui,
-    cx: &UiCtx,
-    song: &mut Song,
-    row: TrackRow,
-    cell: Rect,
-    (ink, current): (Color32, bool),
-    out: &mut Output,
-) {
-    let (m, c) = (cx.m, &cx.theme.colors);
-    // The switch's own room, a little wider than the pill and centred left of the level strip: the cell's edges stay the header's.
-    let room = Rect::from_x_y_ranges(
-        cell.left()..=cell.right() - m.u(LEVEL_STRIP_W),
-        cell.bottom() - m.u(MUTE_SWITCH_H + 0.1)..=cell.bottom() - m.u(0.1),
-    );
-    let body = Rect::from_center_size(
-        room.center(),
-        vec2(room.width().min(m.u(1.1)), room.height()),
-    );
-    let id = control_id(row.channel, MUTE);
-    let ink = if current {
-        c.module_fill.to_color32()
-    } else {
-        ink
-    };
-    let control = Control {
-        menu: ParamMenu::Off,
-        ..Control::new(id, body, "", ink, 0.0)
-    };
-    let params = &mut song.channels[row.channel].params.0;
-    let flat = Pill {
-        inverted: true,
-        flat: true,
-        ..Pill::default()
-    };
-    if widgets::pill_toggle(ui, cx, &control, flat, &mut params[2], |_| String::new()).changed() {
-        let target = AutomationTarget {
-            instance_id: 0,
-            param: MUTE as i32,
-        };
-        out.changes.push((row.channel, target, params[2]));
-    }
-}
-
-/// The track level while the header column is closed (Tag 4): a vertical drag on the right edge of a primary row's icon cell
-/// (where its meters stand) moves the level, up for louder, a full sweep taking [`LEVEL_SWEEP`] cell heights. Only after a
-/// finger has rested there [`LEVEL_HOLD_S`]: a tap or a swipe never changes the level. Held, the cell wears an outline in the
-/// channel's colour; dragged, the value bubble of the knobs shows at the finger, outlined in the colour too, and a tick marks
-/// the level across the cell. One param edit stream; the playlist does not scroll with the finger meanwhile (`Output::level`).
-fn collapsed_level(
-    ui: &mut Ui,
-    cx: &UiCtx,
-    song: &mut Song,
-    row: TrackRow,
-    cell: Rect,
-    ink: Color32,
-    out: &mut Output,
-) {
-    let m = cx.m;
-    // Not on a collapsed track's thin row (#83).
-    if cell.height() < m.u(1.0) {
-        return;
-    }
-    let strip = Rect::from_x_y_ranges(
-        cell.right() - m.u(LEVEL_STRIP_W)..=cell.right(),
-        cell.y_range(),
-    );
-    let id = control_id(row.channel, LEVEL_CELL);
-    let response = ui.interact(strip, id, egui::Sense::drag());
-    let key = id.with("start");
-    let now = ui.input(|i| i.time);
-    let held_for = ui.input(|i| i.pointer.press_start_time()).map(|t| now - t);
-    let params = &mut song.channels[row.channel].params.0;
-    // A press begins unarmed. It arms once the finger has rested [`LEVEL_HOLD_S`] without leaving the calm zone: a swipe, which
-    // moves at once, never does. The level then moves from where it was, with the finger's travel from that moment.
-    let total = response.total_drag_delta().unwrap_or_default();
-    if response.drag_started() {
-        ui.data_mut(|d| d.insert_temp(key, None::<(f32, f32)>));
-    }
-    let mut armed = ui.data(|d| d.get_temp::<Option<(f32, f32)>>(key)).flatten();
-    let down = response.is_pointer_button_down_on() || response.dragged();
-    if armed.is_none()
-        && down
-        && held_for.is_some_and(|s| s >= LEVEL_HOLD_S)
-        && total.length() <= m.u(crate::ui::gesture::CALM_U)
-    {
-        armed = Some((params[0], total.y));
-        ui.data_mut(|d| d.insert_temp(key, armed));
-    }
-    if down && armed.is_none() && held_for.is_some_and(|s| s < LEVEL_HOLD_S) {
-        // Waiting for the hold: wake up when it is over.
-        ui.ctx()
-            .request_repaint_after(std::time::Duration::from_millis(60));
-    }
-    let resting = down && armed.is_some();
-    let dragging = response.dragged() && armed.is_some();
-    if dragging && let Some((start, base)) = armed {
-        let v = (start - (total.y - base) / (LEVEL_SWEEP * cell.height())).clamp(0.0, 1.0);
-        if v != params[0] {
-            params[0] = v;
-            let target = AutomationTarget {
-                instance_id: 0,
-                param: 0,
-            };
-            out.changes.push((row.channel, target, v));
-        }
-    }
-    if resting || dragging {
-        out.level = true;
-        // Held: the cell's outline in the channel colour says which track it is.
-        ui.painter().rect_stroke(
-            cell,
-            m.u(CLOSED_CORNER),
-            Stroke::new(2.0 * m.t(), ink),
-            egui::StrokeKind::Inside,
-        );
-        let v = params[0];
-        let y = cell.bottom() - v * cell.height();
-        let tick = Rect::from_x_y_ranges(cell.left()..=cell.right(), y - m.t()..=y + m.t());
-        ui.painter().rect_filled(tick, 0.0, ink);
-    }
-    if dragging && let Some(at) = ui.input(|i| i.pointer.interact_pos()) {
-        let text = CHANNEL_PARAMS[0].display_text(params[0]);
-        widgets::value_bubble(ui.ctx(), cx, at, true, text, Some(ink));
-    }
-}
 
 /// The down triangle in `cell` while the channel's sub-tracks are hidden: base from (cx − 2t, bottom − 4t) to
 /// (cx + 2t, bottom − 4t), apex at (cx, bottom − 2t).
@@ -519,6 +362,12 @@ fn subtracks_triangle(cell: Rect, color: Color32, m: &Metrics) -> Shape {
         pos2(x, b - 2.0 * t),
     ];
     Shape::convex_polygon(points, color, Stroke::NONE)
+}
+
+/// The part of a knob's row part `r` that holds its dial: the row below the name band.
+fn dial_room(r: Rect, m: &Metrics) -> Rect {
+    let band = m.u(LABEL_BAND).min(r.height() * 0.5);
+    r.with_min_y(r.top() + band)
 }
 
 /// The primary button is down on a press that began in `rect`.
@@ -599,15 +448,24 @@ fn strip(
             // Honeydew change (#171): their value texts, for the drag bubble.
             PAN => {
                 let pan = |v| CHANNEL_PARAMS[1].display_text(v);
-                widgets::knob(ui, cx, &control(0.5), &mut params[1], pan).changed()
+                let control = Control {
+                    rect: dial_room(r, m),
+                    ..control(0.5)
+                };
+                widgets::knob(ui, cx, &control, &mut params[1], pan).changed()
             }
             _ => {
                 // The level meters stand at the knob's right edge, thin, the left peak left of the right one.
-                for bar in vertical_meters(r.shrink2(vec2(0.0, m.u(0.2))), peaks, m.t()) {
+                let room = dial_room(r, m);
+                for bar in vertical_meters(room.shrink2(vec2(0.0, m.u(0.2))), peaks, m.t()) {
                     ui.painter().rect_filled(bar, 0.0, ink);
                 }
                 let level = |v| CHANNEL_PARAMS[0].display_text(v);
-                widgets::knob(ui, cx, &control(widgets::UNITY), &mut params[0], level).changed()
+                let control = Control {
+                    rect: room,
+                    ..control(widgets::UNITY)
+                };
+                widgets::knob(ui, cx, &control, &mut params[0], level).changed()
             }
         };
         let target = AutomationTarget {

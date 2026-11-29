@@ -518,7 +518,7 @@ pub struct MainScreen {
     pub(crate) strip_open: bool,
     /// The last touch on the master's keys, which play nothing, in egui time: its notice shows for 2 s.
     notice_at: Option<f64>,
-    /// The header column's expansion c (0: 2 U, 1: 9.25 U at the default rows) and its target, which a tap on the current track's header
+    /// The header column's expansion c (0: 2 U, 1: 8.25 U at the default rows) and its target, which a tap on the current track's header
     /// toggles.
     pub(crate) column: (f32, f32),
     /// A header press is held past its long press: the touch is the header's, and the scroller's no more. (Undecided,
@@ -805,10 +805,6 @@ impl MainScreen {
             });
         }
         self.touch = out.touch.or(self.touch);
-        // A held level strip has the finger: the rows do not scroll with it.
-        if out.level {
-            self.scroller.yield_touch();
-        }
         self.ruler_corner(ui, app, ruler_area, column, expanded);
 
         // The `+` sits below the last row and scrolls with the rows, so it is clipped to the track area.
@@ -877,6 +873,16 @@ impl MainScreen {
             let out = crate::ui::navigator::show(ui, &cx, bar, at, (view, content.end));
             // A second finger's move while one holds the bar zooms the time around the view's middle.
             let pinch = crate::ui::navigator::zoom_delta(ui);
+            // The view must not jump when the fingers change: once a second finger has touched during a hold, the hold's
+            // spot is ignored until every finger is up (the pointer then moves to the other finger and would re-centre).
+            let two = ui.input(|i| i.multi_touch().is_some_and(|t| t.num_touches >= 2));
+            let locked_id = Id::new("navigator_locked");
+            let locked = ui.data_mut(|d| {
+                let was = d.get_temp::<bool>(locked_id).unwrap_or(false);
+                let now = out.held && (was || two);
+                d.insert_temp(locked_id, now);
+                now || two
+            });
             if out.held && (pinch - 1.0).abs() > 1e-4 {
                 let mut axes = self.axes(track_area, content, m);
                 let was = axes;
@@ -887,7 +893,10 @@ impl MainScreen {
                 self.take(axes, was, m);
                 self.scroller = Scroller::default();
             }
-            if let Some((beat, row)) = out.target.filter(|_| (pinch - 1.0).abs() <= 1e-4) {
+            if let Some((beat, row)) = out
+                .target
+                .filter(|_| !locked && (pinch - 1.0).abs() <= 1e-4)
+            {
                 self.scroller = Scroller::default();
                 let max_x = (2.0 * content.end - view.beats).max(0.0);
                 self.scroll_x = (beat - view.beats / 2.0).clamp(0.0, max_x);
@@ -1875,8 +1884,11 @@ impl MainScreen {
             ui.painter()
                 .rect_filled(divider, 0.0, text.gamma_multiply(alpha));
         }
+        // A transport button takes a tap of a second finger as a click too (Tag 4), so that Play, Undo and the rest work
+        // while the first finger holds a drag.
         let button = |ui: &mut egui::Ui, name: &str, slot, look: BarButton| {
-            bar_button(ui, cx, Id::new(("transport", name)), slot, look)
+            let response = bar_button(ui, cx, Id::new(("transport", name)), slot, look);
+            Tapped(response, crate::ui::second_finger::tapped(ui.ctx(), slot))
         };
         let mut nav = None;
 
@@ -1927,7 +1939,7 @@ impl MainScreen {
         // Centre group: REC, REWIND, play, tempo, CONTROL.
         // REC: a plain arm toggle, hint `Arm recording`. Armed, its icon is in the record colour.
         let rec = bar_response(ui, Id::new(("transport", "REC")), slots.rec, false);
-        if rec.clicked() {
+        if rec.clicked() || crate::ui::second_finger::tapped(ui.ctx(), slots.rec) {
             self.armed = !self.armed;
         }
         let look = BarButton::icon(IconId::Record).caption("REC");
@@ -1946,7 +1958,7 @@ impl MainScreen {
         actions.rewind |= button(ui, "REWIND", slots.rewind, rewind).clicked();
         // Play: its icon in a 2 px ring of radius 0.4 b; a stop square while playing.
         let play = bar_response(ui, Id::new(("transport", "play")), slots.play, false);
-        if play.clicked() {
+        if play.clicked() || crate::ui::second_finger::tapped(ui.ctx(), slots.play) {
             self.playing = !self.playing;
         }
         let icon = if self.playing {
@@ -1982,7 +1994,7 @@ impl MainScreen {
             (slots.undo, "Undo", IconId::Undo, can_undo, Step::Undo),
             (slots.redo, "Redo", IconId::Redo, can_redo, Step::Redo),
         ] {
-            if button(ui, name, slot, BarButton::icon(icon).enabled(can)).clicked() {
+            if button(ui, name, slot, BarButton::icon(icon).enabled(can)).clicked() && can {
                 actions.step = Some(step);
             }
         }
@@ -2048,6 +2060,16 @@ fn transport_tips(ui: &egui::Ui, slots: &TransportSlots, solo: bool, playing: bo
 }
 
 /// A transport button's look ([`bar_button`]).
+/// A transport button's response and whether a second finger tapped it ([`crate::ui::second_finger`]).
+struct Tapped(egui::Response, bool);
+
+impl Tapped {
+    /// The button was clicked, by the pointer or by a second finger's tap.
+    fn clicked(&self) -> bool {
+        self.1 || self.0.clicked()
+    }
+}
+
 #[derive(Clone, Copy, Default)]
 struct BarButton<'a> {
     icon: Option<IconId>,
@@ -3923,7 +3945,7 @@ mod tests {
         let synth = lit([219.0, 373.0], 2.0);
         assert_eq!(outlines(&rig.frame(vec![])), [synth]);
         // A long press selects the Drums clip with its handles; the current clip stays the only one outlined.
-        rig.long_press(pos2(120.0, 144.0));
+        rig.long_press(pos2(80.0, 144.0));
         let drums = ClipRef {
             channel: 1,
             lane: 0,
@@ -4347,7 +4369,7 @@ mod tests {
         assert_eq!(rig.screen.clips.selected, None);
         assert_eq!(rig.current_clip(), Some(SYNTH_CLIP));
         // Another clip's (the Drums clip long pressed, not current).
-        rig.long_press(pos2(120.0, 144.0));
+        rig.long_press(pos2(80.0, 144.0));
         rig.frames(vec![vec![]; 3]);
         let at = end(&mut rig);
         rig.click(at);
@@ -4647,7 +4669,7 @@ mod tests {
         let mut song = song_with_a_clip();
         song.channels[1].lanes[0].add_clip(0, 4.0);
         let mut rig = Rig::new(song);
-        let drums = pos2(GRID_X + BEAT_PT, 144.0);
+        let drums = pos2(GRID_X + 0.4 * BEAT_PT, 144.0);
         rig.frames(vec![
             vec![egui::Event::PointerMoved(CLIP)],
             vec![button(CLIP, true)],
@@ -4670,7 +4692,7 @@ mod tests {
         song.channels[1].lanes[0].add_clip(0, 4.0);
         let mut rig = Rig::new(song);
         rig.click(CLIP);
-        let drums = pos2(GRID_X + BEAT_PT, 144.0);
+        let drums = pos2(GRID_X + 0.4 * BEAT_PT, 144.0);
         rig.long_press(drums);
         let drum_clip = ClipRef {
             channel: 1,
@@ -4743,7 +4765,7 @@ mod tests {
     fn a_long_press_on_empty_space_grows_the_marquee_and_its_drag_selects_the_clips_it_touches_live()
      {
         let mut rig = Rig::new(two_rows());
-        let from = pos2(GRID_X + BEAT_PT, 144.0);
+        let from = pos2(GRID_X + 0.4 * BEAT_PT, 144.0);
         rig.frame(vec![egui::Event::PointerMoved(from)]);
         rig.frame(vec![button(from, true)]);
         rig.frame(vec![]);
@@ -4777,7 +4799,7 @@ mod tests {
     #[test]
     fn the_group_moves_as_one_and_a_tap_on_one_of_its_clips_makes_it_the_selection() {
         let mut rig = Rig::new(two_rows());
-        let from = pos2(GRID_X + BEAT_PT, 144.0);
+        let from = pos2(GRID_X + 0.4 * BEAT_PT, 144.0);
         let to = CLIP;
         rig.frames(vec![
             vec![egui::Event::PointerMoved(from)],
@@ -5073,7 +5095,7 @@ mod tests {
     fn a_pinch_during_a_group_drag_puts_every_clip_back_in_one_final_edit() {
         use egui::TouchPhase::{End, Move, Start};
         let mut rig = Rig::new(two_rows());
-        let from = pos2(GRID_X + BEAT_PT, 144.0);
+        let from = pos2(GRID_X + 0.4 * BEAT_PT, 144.0);
         rig.frames(vec![
             vec![egui::Event::PointerMoved(from)],
             vec![button(from, true)],
@@ -6101,13 +6123,13 @@ mod tests {
             widths.push(rig.screen.header_w(&f.m) / 32.0);
         }
         // From the frame after the tap: 0.4, 0.64, 0.784 …, snapping at 0.953 (within 0.05 of 1).
-        let want = [0.4, 0.64, 0.784, 0.8704, 0.92224, 1.0, 1.0].map(|c: f32| 2.0 + 7.25 * c);
+        let want = [0.4, 0.64, 0.784, 0.8704, 0.92224, 1.0, 1.0].map(|c: f32| 2.0 + 6.25 * c);
         for (w, want) in widths.iter().zip(want) {
             assert!((w - want).abs() < 1e-3, "{widths:?}");
         }
         // The grid starts t = 2 points after it.
         let f = rig.frame(vec![]);
-        assert_eq!(f.grid_left, 9.25 * 32.0 + 2.0);
+        assert_eq!(f.grid_left, 8.25 * 32.0 + 2.0);
         // Two taps: no double-tap action, the second closes it again.
         rig.click(header_at(2));
         assert_eq!(rig.screen.column.1, 0.0);
@@ -6681,7 +6703,7 @@ mod tests {
         });
         assert_eq!(lane.map(|l| l.0.left()), Some(66.0));
         let f = expanded(song_with_a_clip()).frame(vec![]);
-        assert_eq!(f.grid_left, 9.25 * 32.0 + 2.0);
+        assert_eq!(f.grid_left, 8.25 * 32.0 + 2.0);
     }
 
     #[test]
@@ -6760,9 +6782,9 @@ mod tests {
             .into_iter()
             .find(|t| t.0 == "New Song")
             .expect("the song name");
-        // 12 pt at U = 32: 24 px, `text`, centred in (2 U, 0, 9.25 U − 2 U, ruler h).
+        // 12 pt at U = 32: 24 px, `text`, centred in (2 U, 0, 8.25 U − 2 U, ruler h).
         assert_eq!((name.1, name.2), (theme_colors().text.to_color32(), 24.0));
-        let want = Rect::from_min_size(pos2(64.0, 0.0), vec2(9.25 * 32.0 - 64.0, TOP)).center();
+        let want = Rect::from_min_size(pos2(64.0, 0.0), vec2(8.25 * 32.0 - 64.0, TOP)).center();
         assert!((name.3.center() - want).length() < 1.0, "{:?}", name.3);
         // A song with a title shows it.
         rig.song.title = "Groove".into();

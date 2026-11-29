@@ -345,6 +345,13 @@ pub fn quit() {
     }
 }
 
+/// One short haptic tick (Tag 4, `HoneydewActivity.haptic`), as the system's touch feedback. Failures are ignored: a missing
+/// vibrator is no error.
+pub fn haptic() {
+    let _ =
+        with_activity(|env, activity| env.call_method(activity, "haptic", "()V", &[]).map(drop));
+}
+
 /// What a document pick finishes with: the copy of the picked file, an error, or `None` when it was cancelled.
 pub type Picked = Option<Result<PathBuf, String>>;
 /// What a folder pick finishes with: each file in the picked folder or below, as its path from the folder's parent

@@ -457,23 +457,24 @@ pub fn hsl_to_rgb(h: f32, s: f32, l: f32) -> (f32, f32, f32) {
 }
 
 /// The tone of a channel colour (Tag 4), kept in its hue value so that the file format stays as it is: `Vivid` is the theme's
-/// own saturation and lightness, `Pastel` a soft light one, `Deep` a dark rich one.
+/// own saturation and lightness, `Pastel` a soft light one, `Earth` a fixed set of eight muted earth tones (terracotta, ochre, olive,
+/// petrol, sand, ...) that share nothing with the other two: the dark `Deep` tone was too close to Vivid (feedback on package 8).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tone {
     Vivid,
     Pastel,
-    Deep,
+    Earth,
 }
 
 impl Tone {
-    pub const ALL: [Tone; 3] = [Tone::Vivid, Tone::Pastel, Tone::Deep];
+    pub const ALL: [Tone; 3] = [Tone::Vivid, Tone::Pastel, Tone::Earth];
 
     /// What the tone adds to a hue value in `[0,1]`: 0, 2 or 4 (the bands `[0,1]`, `[2,3]` and `[4,5]`).
     pub fn offset(self) -> f32 {
         match self {
             Tone::Vivid => 0.0,
             Tone::Pastel => 2.0,
-            Tone::Deep => 4.0,
+            Tone::Earth => 4.0,
         }
     }
 
@@ -482,13 +483,13 @@ impl Tone {
         match self {
             Tone::Vivid => "Vivid",
             Tone::Pastel => "Pastel",
-            Tone::Deep => "Deep",
+            Tone::Earth => "Earth",
         }
     }
 }
 
 /// A channel's stored hue value `h` as its tone and its hue in `[0,1]`: values up to 2 are `Vivid` (an out-of-range hue
-/// clamps to the ends, as it always did), `[2,4)` `Pastel`, from 4 `Deep`.
+/// clamps to the ends, as it always did), `[2,4)` `Pastel`, from 4 `Earth`.
 pub fn split_hue(h: f32) -> (Tone, f32) {
     let h = if h.is_finite() {
         h.clamp(0.0, 5.0)
@@ -496,7 +497,7 @@ pub fn split_hue(h: f32) -> (Tone, f32) {
         0.0
     };
     let (tone, base) = if h >= 4.0 {
-        (Tone::Deep, h - 4.0)
+        (Tone::Earth, h - 4.0)
     } else if h >= 2.0 {
         (Tone::Pastel, h - 2.0)
     } else {
@@ -505,9 +506,25 @@ pub fn split_hue(h: f32) -> (Tone, f32) {
     (tone, base.clamp(0.0, 1.0))
 }
 
+/// The `Earth` tone's eight colours as sRGB shares, one per swatch of the palette (swatch `k` is hue value `4 + k/7`).
+const EARTH: [[f32; 3]; 8] = [
+    [0.78, 0.39, 0.24], // terracotta
+    [0.85, 0.64, 0.25], // ochre
+    [0.54, 0.60, 0.23], // olive
+    [0.31, 0.60, 0.55], // sage teal
+    [0.18, 0.44, 0.50], // petrol
+    [0.80, 0.72, 0.57], // sand
+    [0.66, 0.29, 0.20], // rust
+    [0.48, 0.36, 0.35], // clay brown
+];
+
 /// Colour of a channel with stored hue value `h` ([`split_hue`]: its tone and its hue in `[0,1]`) under `theme`.
 pub fn channel_color(h: f32, theme: &Theme) -> Rgba {
     let (tone, base) = split_hue(h);
+    if tone == Tone::Earth {
+        let [r, g, b] = EARTH[(base * 7.0).round() as usize % EARTH.len()];
+        return Rgba::rgb(r, g, b);
+    }
     let hue = (0.83 + 0.73 * base).rem_euclid(1.0);
     let (saturation, lightness) = match tone {
         Tone::Vivid => (
@@ -515,7 +532,7 @@ pub fn channel_color(h: f32, theme: &Theme) -> Rgba {
             theme.options.accent_lightness,
         ),
         Tone::Pastel => (0.65, 0.80),
-        Tone::Deep => (0.72, 0.40),
+        Tone::Earth => unreachable!("returned above"),
     };
     let (r, g, b) = hsl_to_rgb(hue, saturation, lightness);
     Rgba::rgb(r, g, b)
@@ -730,7 +747,7 @@ mod tests {
         assert!(light(colours[2]) < light(colours[0]));
         // Not a number or a huge value never leaves the bands.
         assert_eq!(split_hue(f32::NAN), (Tone::Vivid, 0.0));
-        assert_eq!(split_hue(99.0), (Tone::Deep, 1.0));
+        assert_eq!(split_hue(99.0), (Tone::Earth, 1.0));
     }
 
     #[test]

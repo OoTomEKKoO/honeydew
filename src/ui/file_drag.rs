@@ -273,17 +273,35 @@ pub fn playlist(
     ctx.request_repaint();
 }
 
+/// The edge zone of the drum rows that scrolls them while a file is dragged over it (U), and the fastest scroll in it (U/s).
+const EDGE_ZONE: f32 = 1.5;
+const EDGE_SPEED: f32 = 14.0;
+
+/// How far the rows should scroll this frame (U, positive down) for a drag at `y` over the rows `body`: nothing in the middle,
+/// up to [`EDGE_SPEED`] U/s at the very edge of the top or bottom zone of `zone` points.
+pub fn edge_scroll(y: f32, body: Rect, zone: f32, dt: f32, u: f32) -> f32 {
+    let zone = zone.min(body.height() / 2.0).max(1.0);
+    let (up, down) = (
+        ((body.top() + zone - y) / zone).clamp(0.0, 1.0),
+        ((y - (body.bottom() - zone)) / zone).clamp(0.0, 1.0),
+    );
+    let _ = u;
+    (down - up) * EDGE_SPEED * dt
+}
+
 /// The drum editor's frame (Tag 4): while a drag is over the rows of drum channel `channel` (`body`, the rows' area; row `i`
 /// from `top` + i·`pitch`, `count` of them), the row under it is the drop target ([`Place::Pad`]), marked with a pulsing
-/// outline. Where the drag is the pointer's, as [`playlist`]'s is.
+/// outline. Under the last row (while the kit has room, `room`) the empty row is a new pad (`Place::Pad` with `pad == count`),
+/// marked with a plus. Where the drag is the pointer's, as [`playlist`]'s is. Returns how far the rows should scroll this
+/// frame, in U (positive down): a drag near the top or bottom edge scrolls them.
 pub fn drum_rows(
     ui: &Ui,
     cx: &UiCtx,
     channel: usize,
     body: Rect,
     (top, pitch): (f32, f32),
-    count: usize,
-) {
+    (count, room): (usize, bool),
+) -> f32 {
     let ctx = ui.ctx();
     let mut s = state(ctx);
     let native = native_hover(ctx).or_else(|| native_dropped_at(ctx));
@@ -294,14 +312,17 @@ pub fn drum_rows(
         None => None,
     });
     let Some(pos) = pos.filter(|p| body.contains(*p)) else {
-        return;
+        return 0.0;
     };
+    let (m, accent) = (cx.m, cx.theme.colors.accent.to_color32());
+    let dt = ui.input(|i| i.stable_dt.min(0.1));
+    let scroll = edge_scroll(pos.y, body, m.u(EDGE_ZONE), dt, m.u(1.0));
     let pad = ((pos.y - top) / pitch.max(1.0)).floor();
-    if pad < 0.0 || pad as usize >= count {
-        return;
+    // Past the last row: the new pad, one row tall, while the kit has room for another.
+    if pad < 0.0 || pad as usize > count || (pad as usize == count && !room) {
+        return scroll;
     }
     let pad = pad as usize;
-    let (m, accent) = (cx.m, cx.theme.colors.accent.to_color32());
     let t = ui.input(|i| i.time);
     let k = 1.0 - PULSE_DEPTH + PULSE_DEPTH * (std::f64::consts::TAU * PULSE_HZ * t).sin() as f32;
     let row = Rect::from_x_y_ranges(
@@ -309,7 +330,7 @@ pub fn drum_rows(
         top + pad as f32 * pitch..=top + (pad + 1) as f32 * pitch,
     )
     .intersect(body);
-    let shapes = vec![
+    let mut shapes = vec![
         Shape::rect_filled(row, 0.0, accent.gamma_multiply(HIGHLIGHT_ALPHA[1] * k)),
         Shape::rect_stroke(
             row,
@@ -318,6 +339,19 @@ pub fn drum_rows(
             StrokeKind::Inside,
         ),
     ];
+    if pad == count {
+        // A plus in the new row, so that it reads as "a new pad here".
+        let (c, r) = (row.center(), (row.height() * 0.2).min(m.u(0.8)));
+        let stroke = Stroke::new(3.0 * m.t(), accent.gamma_multiply(k));
+        shapes.push(Shape::line_segment(
+            [c - vec2(r, 0.0), c + vec2(r, 0.0)],
+            stroke,
+        ));
+        shapes.push(Shape::line_segment(
+            [c - vec2(0.0, r), c + vec2(0.0, r)],
+            stroke,
+        ));
+    }
     s.target = Some((
         ctx.cumulative_frame_nr(),
         Place::Pad { channel, pad },
@@ -325,6 +359,7 @@ pub fn drum_rows(
     ));
     keep(ctx, s);
     ctx.request_repaint();
+    scroll
 }
 
 /// `row` filled `edge` at its ends, rising linearly to `peak` at `x`.
@@ -523,7 +558,7 @@ mod tests {
         start(&ctx, Path::new("kick.wav"), "kick");
         let body = Rect::from_min_size(pos2(0.0, 100.0), vec2(400.0, 300.0));
         // Rows 50 points tall from y 90 (row 0 scrolled 10 up): pointer y 160 is in row 1.
-        let target_at = |y: f32| {
+        let target_at = |y: f32, room: bool| {
             // The frame's end takes the target each frame; here it is cleared by hand.
             let mut cleared = state(&ctx);
             cleared.target = None;
@@ -536,19 +571,46 @@ mod tests {
                 };
                 let _ = ctx.run(raw, |ctx| {
                     eframe::egui::CentralPanel::default().show(ctx, |ui| {
-                        drum_rows(ui, &cx, 3, body, (90.0, 50.0), 4);
+                        drum_rows(ui, &cx, 3, body, (90.0, 50.0), (4, room));
                     });
                     found = state(ctx).target.clone().map(|t| t.1);
                 });
             }
             found
         };
-        assert_eq!(target_at(160.0), Some(Place::Pad { channel: 3, pad: 1 }));
-        assert_eq!(target_at(110.0), Some(Place::Pad { channel: 3, pad: 0 }));
-        // Past the four rows (they end at y 290 of the 400 body): the body below them is no row.
-        assert_eq!(target_at(320.0), None);
+        assert_eq!(
+            target_at(160.0, true),
+            Some(Place::Pad { channel: 3, pad: 1 })
+        );
+        assert_eq!(
+            target_at(110.0, true),
+            Some(Place::Pad { channel: 3, pad: 0 })
+        );
+        // Under the four rows (they end at y 290 of the 400 body): the next row is a new pad while the kit has room, and
+        // only that one; a full kit has none.
+        assert_eq!(
+            target_at(320.0, true),
+            Some(Place::Pad { channel: 3, pad: 4 })
+        );
+        assert_eq!(target_at(370.0, true), None);
+        assert_eq!(target_at(320.0, false), None);
         // Outside the body: none.
-        assert_eq!(target_at(60.0), None);
+        assert_eq!(target_at(60.0, true), None);
+    }
+
+    /// Near the top or bottom edge of the rows a drag scrolls them, faster the closer to the edge; the middle does not scroll.
+    #[test]
+    fn a_drag_near_the_rows_edge_scrolls_them() {
+        let body = Rect::from_min_size(pos2(0.0, 100.0), vec2(400.0, 300.0));
+        let at = |y| edge_scroll(y, body, 48.0, 1.0 / 60.0, 32.0);
+        assert_eq!(at(250.0), 0.0);
+        assert!(at(399.0) > 0.0 && at(101.0) < 0.0);
+        // Deeper in the zone is faster, and symmetric at the two edges.
+        assert!(at(399.0) > at(380.0));
+        assert!((at(399.0) + at(101.0)).abs() < 1e-6);
+        // A body shorter than two zones still has a still middle.
+        let short = Rect::from_min_size(pos2(0.0, 0.0), vec2(10.0, 40.0));
+        assert!((edge_scroll(20.0, short, 48.0, 1.0, 32.0)).abs() < 1e-6);
     }
 
     #[test]

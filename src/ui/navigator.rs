@@ -1,7 +1,7 @@
 //! The navigator bar (Tag 4): a rounded bar over the playlist's bottom edge, right above the transport, that shows the whole
 //! project very small and where the playlist's view is in it.
 //!
-//! - The bar is 2.6 U tall, inset 0.3 U from the playlist's sides and bottom, a `background` panel with a
+//! - The bar is 2 U tall, inset 0.3 U from the playlist's sides and bottom, a `background` panel with a
 //!   thin rim and 0.5 U corners. It shows only while the playlist is at least [`MIN_AREA_U`] tall (an editor on half the view
 //!   leaves the playlist less), and only with Settings `Navigator bar`.
 //! - Inside, one lane per track row (a collapsed track's thinner), the song's length across its width (the last clip's end,
@@ -20,7 +20,7 @@ use crate::ui::clips::end_tick;
 use crate::ui::main_screen::TrackRow;
 
 /// The bar's height and its inset from the playlist's sides and bottom, in U.
-const BAR_H: f32 = 2.6;
+const BAR_H: f32 = 2.0;
 const INSET: f32 = 0.3;
 /// The room inside the bar's rim, the corner radius and the lane's share a clip block fills, in U / share.
 const PAD: f32 = 0.25;
@@ -206,12 +206,12 @@ mod tests {
     use eframe::egui::pos2;
 
     #[test]
-    fn the_bar_sits_2_6_u_tall_over_the_playlists_bottom_and_hides_in_a_short_playlist() {
+    fn the_bar_sits_2_u_tall_over_the_playlists_bottom_and_hides_in_a_short_playlist() {
         let m = Metrics::from_pixels_per_point(1.0, crate::metrics::DEFAULT_UI_SCALE);
         let u = m.u(1.0);
         let area = Rect::from_min_size(pos2(0.0, 0.0), vec2(40.0 * u, 12.0 * u));
         let bar = bar_rect(area, &m).expect("tall enough");
-        assert!((bar.height() - 2.6 * u).abs() < 1e-3);
+        assert!((bar.height() - 2.0 * u).abs() < 1e-3);
         assert_eq!((bar.left(), bar.right()), (0.3 * u, 40.0 * u - 0.3 * u));
         assert_eq!(bar.bottom(), area.bottom() - 0.3 * u);
         assert!(bar_rect(area.with_max_y(6.5 * u), &m).is_none());

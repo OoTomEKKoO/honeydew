@@ -58,7 +58,7 @@ fn every_editor_hides_its_floating_row_on_a_zoom_and_shows_it_again_on_the_selec
 #[test]
 fn the_playlists_row_waits_at_the_grids_right_edge_while_the_selected_copy_is_past_it() {
     // Horizontally off-screen, the row is held at the viewport edge (x = … right edge − W). The
-    // grid is x 48..1170; a beat is 38.4 points; the 6-button row is 307.2 wide (51.2 a button), its buttons 44.8 across.
+    // grid is x 48..1170; a beat is 38.4 points; the 6-button row is 384 wide (64 a button).
     let mut rig = Rig::with_drums_and_synth();
     rig.app.song.channels[1].lanes[0].add_clip(24 * crate::song::PPQ, 4.0);
     rig.frame(vec![]);
@@ -67,11 +67,12 @@ fn the_playlists_row_waits_at_the_grids_right_edge_while_the_selected_copy_is_pa
     rig.frame(vec![]);
     let copy = egui::Id::new(("clip_button", 0_usize));
     let duplicate = egui::Id::new(("clip_button", 1_usize));
-    let row_left = |rig: &Rig| (rig.ctx.read_response(copy)).map(|r| r.rect.center().x - 25.6);
+    let row_left = |rig: &Rig| (rig.ctx.read_response(copy)).map(|r| r.rect.center().x - 32.0);
     assert_eq!(
         row_left(&rig),
-        Some(1000.0 - 153.6),
-        "centred on the finger"
+        // Centred on the finger (x 808..1192), but held inside the viewport: its right edge is the grid's.
+        Some((1000.0_f32 - 192.0).min(1170.0 - 384.0)),
+        "centred on the finger, inside the viewport"
     );
     // Duplicate puts the copy right after the clip and selects it: beat 28 (still partly in view), then beat 32
     // (x 1276.8, past the grid). The row stays shown, the finger where it was.
@@ -86,7 +87,7 @@ fn the_playlists_row_waits_at_the_grids_right_edge_while_the_selected_copy_is_pa
     rig.frame(vec![]);
     let held = row_left(&rig).expect("the row");
     assert!(
-        (held - (1170.0 - 307.2)).abs() < 1e-2,
+        (held - (1170.0 - 384.0)).abs() < 1e-2,
         "held at the right edge: {held}"
     );
 }
@@ -256,12 +257,14 @@ fn a_tap_on_a_clip_of_another_track_shows_the_row_over_it() {
     // The selection moves to another track row, which is no scroll of the track list: the tap's release, a frame
     // after its press, still shows the row.
     let mut rig = Rig::with_drums_and_synth();
+    // Long clips, and each tap well away from the last row (a 6-button row is 384 wide and, on the first track, has no room
+    // above the clip: it sits below it, over the next track's tap).
     for channel in [1, 2] {
-        rig.app.song.channels[channel].lanes[0].add_clip(0, 8.0);
+        rig.app.song.channels[channel].lanes[0].add_clip(0, 16.0);
     }
     rig.frame(vec![]);
-    for track in [1, 2, 1] {
-        rig.click(pos2(100.0, header(track).y));
+    for (track, x) in [(1, 100.0), (2, 600.0), (1, 100.0)] {
+        rig.click(pos2(x, header(track).y));
         rig.frame(vec![]);
         assert!(
             rig.painted("Copy"),

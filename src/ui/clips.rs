@@ -176,10 +176,11 @@ pub(crate) const CORNER: f32 = 0.15;
 const PULSE: [f32; 3] = [0.15, 0.05, 0.0125];
 /// The handles' pop-in: a ← 0.6·a per frame.
 const HANDLE_RATE: f32 = 0.6;
-/// Floating-menu bubbles have a 0.2 U gap, with room for their pop-in animation.
-pub(crate) const BUTTON_D: f32 = 1.4;
-const ROW_B: f32 = 1.5;
-const ROW_SLOT: f32 = 1.6;
+/// The floating row's card height and slot width (U): big enough for a thumb (feedback on package 8: the buttons were too small).
+pub(crate) const ROW_B: f32 = 1.55;
+pub(crate) const ROW_SLOT: f32 = 2.0;
+/// The disc the row's label font is fitted to (U).
+const ROW_LABEL_D: f32 = 1.5;
 const ROW_M: f32 = 0.2;
 /// The floating row's card (Tag 4): its corner radius and the touched band's inset (U), and the alphas of its rim and its band.
 const ROW_CORNER: f32 = 0.3;
@@ -3377,7 +3378,7 @@ impl FloatingRow {
             ui.ctx().request_repaint();
         }
         let scale = row_pop_scale(a).max(0.0);
-        let font = label_font(ui.ctx(), m, m.u(BUTTON_D), labels);
+        let font = label_font(ui.ctx(), m, m.u(ROW_LABEL_D), labels);
         let text = c.text.to_color32();
         // One rounded card (the look of the insert menu, Tag 4) over the row, popping in about its centre; each slot is a
         // band in it. The touch takes the whole slot while it pops in.

@@ -199,7 +199,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut AppCtx, channel: usize, name: &mut Stri
     close.then_some(Nav::Close)
 }
 
-/// The three palettes (Vivid, Pastel, Deep) as rows of swatches in the left column (`row`): a tap on a swatch gives the
+/// The three palettes (Vivid, Pastel, Earth) as rows of swatches in the left column (`row`): a tap on a swatch gives the
 /// channel that tone and hue. The current one wears a ring. Returns the (new) stored hue value.
 fn palettes(ui: &mut Ui, cx: &UiCtx, id: Id, row: &dyn Fn((f32, f32)) -> Rect, hue: f32) -> f32 {
     let (m, colors) = (cx.m, &cx.theme.colors);

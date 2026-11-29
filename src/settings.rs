@@ -210,9 +210,12 @@ pub struct Settings {
     /// content fitted; off, it opens over the whole view.
     #[serde(rename = "halfOpenEditors")]
     pub half_open_editors: bool,
-    /// `Rack scroll bar` (our own key): the rack's scroll bar that snaps to the cards. On by default.
+    /// `Rack scroll bar` (our own key), no longer used: the grip was removed (feedback on package 8). Kept so that saved settings load.
     #[serde(rename = "rackScrollbar")]
     pub rack_scrollbar: bool,
+    /// `Haptic feedback` (our own key): a short tick on Android when a finger presses a control. On by default.
+    #[serde(rename = "hapticFeedback")]
+    pub haptic_feedback: bool,
     /// `Navigator bar` (our own key): the playlist's overview bar over the transport. On by default.
     #[serde(rename = "navigatorBar")]
     pub navigator_bar: bool,
@@ -422,6 +425,7 @@ impl Default for Settings {
             half_open_editors: true,
             rack_scrollbar: true,
             navigator_bar: true,
+            haptic_feedback: true,
             show_hidden_tracks: false,
             hardware_meters: true,
             lock_pads: true,
@@ -882,6 +886,7 @@ mod tests {
             half_open_editors: !d.half_open_editors,
             rack_scrollbar: !d.rack_scrollbar,
             navigator_bar: !d.navigator_bar,
+            haptic_feedback: !d.haptic_feedback,
             show_hidden_tracks: !d.show_hidden_tracks,
             hardware_meters: !d.hardware_meters,
             lock_pads: !d.lock_pads,
@@ -1180,6 +1185,7 @@ mod tests {
                 "graphTabShift",
                 "gridSize",
                 "halfOpenEditors",
+                "hapticFeedback",
                 "importNoticeAccepted",
                 "interruptedWhenLoadingSong",
                 "keyboardKind",

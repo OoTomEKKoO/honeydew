@@ -333,7 +333,28 @@ pub fn show(state: &mut State, ui: &mut egui::Ui, app: &mut AppCtx, channel: usi
         );
         let body = rows(editor, &graph, m);
         // A file dragged over the rows: the row under it takes it as its sample (Tag 4).
-        crate::ui::file_drag::drum_rows(&ui, &app.cx, channel, body, (top, pitch), kit.slots.len());
+        let room = kit.slots.len() < crate::ui::drums::PAD_COUNT;
+        let scroll = crate::ui::file_drag::drum_rows(
+            &ui,
+            &app.cx,
+            channel,
+            body,
+            (top, pitch),
+            (kit.slots.len(), room),
+        );
+        // A drag near the rows' top or bottom edge scrolls them (the clip's saved row view, which the scroller reads next frame).
+        if scroll != 0.0 {
+            let key = (channel, state.step.lane, state.step.clip);
+            let views = if steps {
+                state.step.views.get_mut(&key)
+            } else {
+                state.grid.views.get_mut(&key)
+            };
+            if let Some(view) = views {
+                view.rows.scroll = (view.rows.scroll + scroll).max(0.0);
+                ui.ctx().request_repaint();
+            }
+        }
         // Collapsed, the column has no room for a page.
         if mixer_w > 0.0 {
             let outer = ui.clip_rect();

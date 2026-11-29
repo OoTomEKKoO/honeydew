@@ -1460,10 +1460,10 @@ mod component {
         let mut rig = Rig::new(vec![n(128, 64.0, 70)]);
         rig.tap(at(140.0, 70));
         assert_eq!(rig.roll.selected, [true]);
-        rig.tap(at(400.0, 66));
+        rig.tap(at(800.0, 66));
         assert_eq!(rig.roll.selected, [false]);
         assert_eq!(rig.events().len(), 1);
-        rig.tap(at(400.0, 66));
+        rig.tap(at(800.0, 66));
         assert_eq!(rig.events().len(), 2);
     }
 
@@ -2043,8 +2043,19 @@ mod component {
         rig.button(p, PointerButton::Secondary, false);
     }
 
+    /// The rows are the same to a pixel: the slide that keeps a row off the handles steps in whole pixels, so the real row and the
+    /// test's, which differ in the handles they know, may rest one step apart (the rows grew with Tag 4's bigger buttons).
+    fn assert_row_near(got: Option<Rect>, want: Option<Rect>) {
+        let (got, want) = (got.expect("a row"), want.expect("a row"));
+        assert!(
+            (got.min - want.min).abs().max_elem() <= 1.01
+                && (got.size() - want.size()).abs().max_elem() < 1e-3,
+            "{got:?} vs {want:?}"
+        );
+    }
+
     /// The first note's rect in the roll's current view, and where the shared rule puts the floating row over it
-    /// with the finger at `finger` (at U = 32 a 4-button row is 204.8 × 48, m 6.4).
+    /// with the finger at `finger` (at U = 32 a 4-button row is 256 × 49.6, m 6.4).
     fn shared_row(rig: &Rig, finger: Pos2) -> (Rect, Option<Rect>) {
         let g = rig.roll.geom(GRID.min, 32.0);
         let e = &rig.events()[0];
@@ -2058,7 +2069,7 @@ mod component {
         };
         (
             rect,
-            place_row(&sel, finger, GRID, vec2(204.8, 48.0), 6.4, 1.0),
+            place_row(&sel, finger, GRID, vec2(4.0 * 64.0, 49.6), 6.4, 1.0),
         )
     }
 
@@ -2071,7 +2082,7 @@ mod component {
         rig.tap(p);
         assert_eq!(rig.roll.selected, [true]);
         assert!(rig.text("Copy").is_some());
-        assert_eq!(rig.roll.row.rect(), shared_row(&rig, p).1);
+        assert_row_near(rig.roll.row.rect(), shared_row(&rig, p).1);
         // The wheel scrolls: hidden, the note still in view.
         rig.frame(vec![
             In::PointerMoved(pos2(600.0, 200.0)),
@@ -2093,7 +2104,7 @@ mod component {
         rig.release(p);
         assert_eq!(rig.roll.selected, [true]);
         assert!(rig.text("Copy").is_some());
-        assert_eq!(rig.roll.row.rect(), shared_row(&rig, p).1);
+        assert_row_near(rig.roll.row.rect(), shared_row(&rig, p).1);
         // A pinch zooms: hidden again.
         rig.frame(vec![In::PointerMoved(pos2(600.0, 200.0)), In::Zoom(1.5)]);
         rig.frame(vec![]);
@@ -2118,20 +2129,20 @@ mod component {
             rig.tap(note.center());
             let (_, want) = shared_row(&rig, note.center());
             let row = rig.roll.row.rect();
-            assert_eq!(row, want, "key {key}");
+            assert_row_near(row, want);
             let row = row.unwrap();
             assert!(GRID.contains_rect(row), "key {key}");
             match side {
                 "above" => assert_eq!(row.bottom(), note.top() - 6.4, "key {key}"),
                 _ => assert_eq!(row.top(), note.bottom() + 6.4, "key {key}"),
             }
-            // The labels sit in the row's 51.2-point slots, left to right.
+            // The labels sit in the row's 64-point slots, left to right.
             for (i, label) in ["Copy", "Delete", "Snap", "More..."]
                 .into_iter()
                 .enumerate()
             {
                 let at = rig.text(label).unwrap();
-                let slot = pos2(row.left() + 25.6 + 51.2 * i as f32, row.center().y);
+                let slot = pos2(row.left() + 32.0 + 64.0 * i as f32, row.center().y);
                 assert!(
                     (at - slot).length() < 1.0,
                     "{label} at {at:?}, not {slot:?}"

@@ -40,10 +40,10 @@ fn xs_u(placed: &[(NodeId, Rect)]) -> Vec<(NodeId, f32, f32)> {
 
 #[test]
 fn at_c_1_the_stack_is_header_mute_solo_pan_and_level_at_their_u() {
-    // A 9.25 U row, 2 U less the 1 px gap: header 0–2, mute 2–3.5, `Solo` 3.5–5, pan 5–7, level 7–9 (Tag 4: knobs).
+    // A 8.25 U row, 2 U less the 1 px gap: header 0–2, mute 2–3.5, `Solo` 3.5–5, pan 5–6.5, level 6.5–8 (Tag 4: knobs).
     // The same in points at ppp 1 and 2 (U = 32 points at both).
     for ppp in [1.0, 2.0] {
-        let row = r(0.0, 0.0, 9.25 * U, ROW_H - 1.0 / ppp);
+        let row = r(0.0, 0.0, 8.25 * U, ROW_H - 1.0 / ppp);
         let placed = parts(RowKind::Primary, row, true, &m(ppp));
         assert_eq!(
             xs_u(&placed),
@@ -51,8 +51,8 @@ fn at_c_1_the_stack_is_header_mute_solo_pan_and_level_at_their_u() {
                 (HEADER, 0.0, 2.0),
                 (MUTE, 2.0, 3.5),
                 (SOLO, 3.5, 5.0),
-                (PAN, 5.0, 7.0),
-                (LEVEL, 7.0, 9.0)
+                (PAN, 5.0, 6.5),
+                (LEVEL, 6.5, 8.0)
             ],
             "ppp {ppp}"
         );
@@ -66,15 +66,15 @@ fn at_c_1_the_stack_is_header_mute_solo_pan_and_level_at_their_u() {
 
 #[test]
 fn the_masters_unsolo_all_takes_mute_and_solo_so_its_pan_and_level_line_up() {
-    let row = r(0.0, 0.0, 9.25 * U, 63.0);
+    let row = r(0.0, 0.0, 8.25 * U, 63.0);
     let placed = parts(RowKind::Master, row, true, &m(1.0));
     assert_eq!(
         xs_u(&placed),
         [
             (HEADER, 0.0, 2.0),
             (UNSOLO, 2.0, 5.0),
-            (PAN, 5.0, 7.0),
-            (LEVEL, 7.0, 9.0)
+            (PAN, 5.0, 6.5),
+            (LEVEL, 6.5, 8.0)
         ]
     );
     assert_eq!(
@@ -88,13 +88,13 @@ fn the_masters_unsolo_all_takes_mute_and_solo_so_its_pan_and_level_line_up() {
 }
 
 #[test]
-fn a_sub_track_row_is_a_5_u_header_and_a_4_u_slider() {
-    let row = r(0.0, 64.0, 9.25 * U, 127.0);
+fn a_sub_track_row_is_a_4_u_header_and_a_4_u_slider() {
+    let row = r(0.0, 64.0, 8.25 * U, 127.0);
     let placed = parts(RowKind::Sub, row, true, &m(2.0));
-    assert_eq!(xs_u(&placed), [(HEADER, 0.0, 5.0), (SLIDER, 5.0, 9.0)]);
+    assert_eq!(xs_u(&placed), [(HEADER, 0.0, 4.0), (SLIDER, 4.0, 8.0)]);
     assert_eq!(
         header_rect(RowKind::Sub, row, true, &m(1.0)).width(),
-        5.0 * U
+        4.0 * U
     );
 }
 
@@ -183,7 +183,7 @@ impl Rig {
     }
 
     fn width(&self) -> f32 {
-        if self.expanded { 9.25 * U } else { 2.0 * U }
+        if self.expanded { 8.25 * U } else { 2.0 * U }
     }
 
     fn frame(&mut self, events: Vec<Event>) {
@@ -455,7 +455,7 @@ fn the_name_is_8_pt_right_and_top_in_the_channel_colour_with_the_kinds_default()
     assert_eq!((color, size), (rig.ink(1), 16.0));
     // Right-aligned 0.5 U from the row's right edge, its top t below the row's.
     assert!(
-        (rect.right() - (9.25 * U - 0.5 * U)).abs() < 1.0,
+        (rect.right() - (8.25 * U - 0.5 * U)).abs() < 1.0,
         "{rect:?}"
     );
     assert!((rect.top() - (ROW_H + T)).abs() < 1e-3, "{rect:?}");
@@ -485,7 +485,7 @@ fn a_long_name_is_cut_in_the_middle_keeping_five_characters() {
 
 /// A channel's part `id` at c = 1 (row `i`).
 fn part(kind: RowKind, i: usize, id: NodeId) -> Rect {
-    (parts(kind, row(i, 9.25 * U), true, &m(1.0)).into_iter())
+    (parts(kind, row(i, 8.25 * U), true, &m(1.0)).into_iter())
         .find(|p| p.0 == id)
         .unwrap()
         .1
@@ -607,64 +607,27 @@ fn pan_and_level_are_knobs_that_a_vertical_drag_turns_and_a_double_tap_resets() 
 }
 
 #[test]
-fn the_closed_column_sets_the_level_by_a_vertical_drag_on_the_cells_right_edge_after_a_hold() {
+fn the_closed_column_is_flat_and_has_no_mute_switch_or_level_drag() {
+    // Both were tried (package 8) and taken out again on the owner's feedback: a held drag on the cell fought with moving the
+    // track, and the switch was in the way.
     let mut rig = Rig::new(false);
     let cell = row(1, 2.0 * U);
     rig.song.channels[1].params.0[0] = 0.5;
     rig.frame(vec![]);
-    // 0.25 U in from the cell's right edge, mid height.
+    // A drag up on the cell's right edge, held or not, changes no level.
     let from = pos2(cell.right() - 0.25 * U, cell.center().y);
     let up = from - vec2(0.0, 0.75 * cell.height());
-    // A quick swipe (no hold): nothing changes, whatever the way.
-    rig.drag(from, up);
-    assert_eq!(rig.song.channels[1].params.0[0], 0.5, "a swipe");
-    // Held a third of a second, then dragged up three quarters of a cell: a quarter of the sweep (3 cells) is +0.25.
     rig.frame(vec![Event::PointerMoved(from)]);
     rig.button(from, true);
     rig.screen.time += 0.35;
     rig.frame(vec![]);
-    for k in 1..=4 {
-        rig.frame(vec![Event::PointerMoved(
-            from + (up - from) * k as f32 / 4.0,
-        )]);
-    }
-    let v = rig.song.channels[1].params.0[0];
-    assert!((v - 0.75).abs() < 0.06, "{v}");
-    assert!(rig.changes.iter().all(|c| c.1.param == 0 && c.0 == 1));
+    rig.frame(vec![Event::PointerMoved(up)]);
     rig.button(up, false);
-    // Down past the bottom after a hold: silence. A tap there changes nothing (it is the header's).
-    rig.frame(vec![Event::PointerMoved(from)]);
-    rig.button(from, true);
-    rig.screen.time += 0.35;
-    rig.frame(vec![]);
-    for k in 1..=4 {
-        rig.frame(vec![Event::PointerMoved(
-            from + vec2(0.0, 3.0 * cell.height() * k as f32 / 4.0),
-        )]);
-    }
-    assert_eq!(rig.song.channels[1].params.0[0], 0.0);
-    rig.button(from, false);
-    rig.changes.clear();
-    rig.tap(from);
-    assert!(rig.changes.is_empty());
-}
-
-#[test]
-fn the_closed_columns_mute_switch_mutes_one_param_edit_and_the_icons_part_is_not_its() {
-    let mut rig = Rig::new(false);
-    let cell = row(1, 2.0 * U);
+    assert_eq!(rig.song.channels[1].params.0[0], 0.5);
+    // A tap at the cell's bottom mutes nothing.
+    rig.tap(pos2(cell.left() + 0.65 * U, cell.bottom() - 0.4 * U));
     assert_eq!(rig.song.channels[1].params.0[2], 0.0);
-    // The switch sits at the bottom of the cell, left of the level strip.
-    let at = pos2(cell.left() + 0.65 * U, cell.bottom() - 0.4 * U);
-    rig.tap(at);
-    assert_eq!(rig.song.channels[1].params.0[2], 1.0);
-    assert_eq!(rig.changes.last().map(|c| (c.0, c.1.param)), Some((1, 2)));
-    rig.tap(at);
-    assert_eq!(rig.song.channels[1].params.0[2], 0.0);
-    // The rest of the cell, the icon's part, is the header's: no change.
-    rig.changes.clear();
-    rig.tap(pos2(cell.left() + 0.7 * U, cell.top() + 0.5 * U));
-    assert!(rig.changes.is_empty());
+    assert!(rig.changes.is_empty(), "{:?}", rig.changes);
 }
 
 #[test]
@@ -716,7 +679,7 @@ fn expanded_meters_are_two_thin_bars_at_the_level_knobs_right_edge() {
     rig.frame(vec![]);
     let level = part(RowKind::Primary, 4, LEVEL);
     let ink = rig.ink(2);
-    let span = level.shrink2(vec2(0.0, 0.2 * U));
+    let span = super::dial_room(level, &m(1.0)).shrink2(vec2(0.0, 0.2 * U));
     let want = vertical_meters(span, [1.0, 0.5], T);
     let mut bars: Vec<Rect> = (rig.rects().into_iter())
         .filter(|&(rr, f)| {

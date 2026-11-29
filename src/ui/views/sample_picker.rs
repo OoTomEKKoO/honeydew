@@ -1008,7 +1008,7 @@ pub(crate) fn drop_decode(
     })
 }
 
-/// Decodes the file `path` dropped on pad `pad` of drum channel `channel` on the worker (Tag 4), the pad's slot made ready as a
+/// Decodes the file `path` dropped on pad `pad` of drum channel `channel` on the worker (Tag 4; `pad` = the kit's size: a new pad), the pad's slot made ready as a
 /// pick into it makes it ([`show`]); the decode in a list of one, as [`drop_decode`]'s. `None` for a channel with no such pad
 /// or a file the slot does not take.
 pub(crate) fn drop_decode_pad(
@@ -1018,7 +1018,9 @@ pub(crate) fn drop_decode_pad(
     files: &ProjectFiles,
 ) -> Option<Receiver<Vec<(PathBuf, Decoded)>>> {
     let mut kit = song.channels.get(channel)?.drum_kit.clone()?;
-    let row = load_sample(&mut kit, Some(pad), path, files)?;
+    // A pad past the last one is the "new pad" row under the kit: the file makes a pad of its own.
+    let at = (pad < kit.slots.len()).then_some(pad);
+    let row = load_sample(&mut kit, at, path, files)?;
     let into = PickFor::Pad(kit.slots.swap_remove(row));
     let (key, read) = (sample_key(files, path), pick_bytes(files, path));
     let path = path.to_owned();
