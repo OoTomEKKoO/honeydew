@@ -124,6 +124,32 @@ pub fn clear(clip: &mut Clip, pad: u8) {
     clip.events.retain(|e| pad_of(e) != Some(pad));
 }
 
+/// How `Shorter loop`, `Longer loop` and `Loop with clip` change a pad's own loop (Tag 4: polymeter).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PadSteps {
+    Shorter,
+    Longer,
+    WithClip,
+}
+
+/// Pad `pad`'s own loop, a step shorter or longer, or back to the clip's: a pad's loop is at least one step and at most the
+/// clip's (the hits lie inside it), and one as long as the clip's is none. Stored in beats (steps / `d`).
+pub fn pad_steps(clip: &mut Clip, pad: u8, change: PadSteps, sig: TimeSig) {
+    let d = f64::from(sig.steps_per_beat().max(1));
+    let whole = (clip.loop_len_beats * d).round().max(1.0);
+    let now = (clip.pad_loop_beats(pad) * d).round().max(1.0);
+    let steps = match change {
+        PadSteps::Shorter => (now - 1.0).max(1.0),
+        PadSteps::Longer => (now + 1.0).min(whole),
+        PadSteps::WithClip => whole,
+    };
+    clip.file.pad_loops.retain(|p| p.0 != pad);
+    if steps < whole {
+        clip.file.pad_loops.push((pad, steps / d));
+        clip.file.pad_loops.sort_by_key(|p| p.0);
+    }
+}
+
 /// `Fill every step` (1), `Fill each 2 step` (2), `Fill each 4 step` (4) in step mode: [`fill_hits`] with hits 0
 /// long, on the grid's at most [`MAX_STEPS`] steps.
 pub fn fill(clip: &mut Clip, pad: u8, every: usize, sig: TimeSig) {

@@ -398,8 +398,35 @@ fn the_row_menu_is_the_spec_table() {
             (1, 3, "Clear", false, false),
             (1, 4, "Rotate right", false, true),
             (1, 5, "Rotate left", false, true),
+            (1, 6, "Shorter loop", false, true),
+            (1, 7, "Longer loop", false, true),
+            (1, 8, "Loop with clip", false, false),
         ]
     );
+}
+
+#[test]
+fn a_pads_own_loop_steps_by_one_within_the_clips_loop_and_none_is_the_clips() {
+    // A one-bar clip: 16 steps. Shorter makes the pad's loop 15, 14, …; Longer goes back up and stops at the clip's,
+    // where the pad loops with the clip again and has no entry; a loop never goes under one step.
+    let mut c = clip(4.0);
+    let steps = |c: &Clip, pad| (c.pad_loop_beats(pad) * 4.0).round();
+    pad_steps(&mut c, 1, PadSteps::Shorter, SIG);
+    pad_steps(&mut c, 1, PadSteps::Shorter, SIG);
+    assert_eq!((steps(&c, 1), steps(&c, 0)), (14.0, 16.0));
+    assert_eq!(c.file.pad_loops, [(1, 3.5)]);
+    pad_steps(&mut c, 3, PadSteps::Shorter, SIG);
+    assert_eq!(c.file.pad_loops, [(1, 3.5), (3, 3.75)], "sorted by pad");
+    for _ in 0..3 {
+        pad_steps(&mut c, 1, PadSteps::Longer, SIG);
+    }
+    assert_eq!(c.file.pad_loops, [(3, 3.75)], "as long as the clip: none");
+    pad_steps(&mut c, 3, PadSteps::WithClip, SIG);
+    assert!(c.file.pad_loops.is_empty());
+    for _ in 0..40 {
+        pad_steps(&mut c, 2, PadSteps::Shorter, SIG);
+    }
+    assert_eq!(steps(&c, 2), 1.0);
 }
 
 #[test]

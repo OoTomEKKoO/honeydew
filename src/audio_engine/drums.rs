@@ -13,7 +13,7 @@ use super::EngineError;
 use super::prepare::{Action, ScheduledAction, add_traces, beat_frame, note_effect, note_rack};
 use crate::audio_bridge::playing_clips;
 use crate::sample_cache::SampleCache;
-use crate::song::{DrumGrid, DrumKit, Event, LaneKind, PPQ, Song};
+use crate::song::{Clip, DrumGrid, DrumKit, Event, LaneKind, PPQ, Song};
 
 /// A channel's pads as the engine plays them.
 pub(super) struct Kit {
@@ -195,6 +195,33 @@ struct Strike {
     off: Option<f64>,
 }
 
+/// A drums clip with pads that loop on their own ([`Clip::file`]'s `pad_loops`) as the clips that play it: one for the pads
+/// with the clip's loop, and one per pad with its own, holding only that pad's hits inside its loop. Each keeps the clip's
+/// visible length (a clip that showed its loop shows its old loop), start and offset, so that a pad of 15 steps in a clip of
+/// 16 starts over every 15 steps while the clip lasts.
+fn pad_clips(clip: &Clip) -> Vec<Clip> {
+    let ppq = f64::from(PPQ);
+    let visible = clip.visible_ticks() / ppq;
+    let own = |pad: u8| clip.file.pad_loops.iter().any(|p| p.0 == pad);
+    let mut rest = clip.clone();
+    rest.file.pad_loops.clear();
+    rest.events
+        .retain(|e| !matches!(e, Event::Drum { pad, .. } if own(*pad)));
+    let mut clips = vec![rest];
+    for &(pad, beats) in &clip.file.pad_loops {
+        let mut c = clip.clone();
+        c.file.pad_loops.clear();
+        c.visible_len_beats = visible;
+        c.loop_len_beats = beats.min(clip.loop_len_beats);
+        let end = c.loop_len_beats * ppq;
+        c.events.retain(|e| {
+            matches!(e, Event::Drum { pad: p, .. } if *p == pad) && f64::from(e.pos()) < end
+        });
+        clips.push(c);
+    }
+    clips
+}
+
 /// [`hits`] by beat, in the order they were made, before `end_beat` drops what is past it.
 pub(super) fn played(
     song: &Song,
@@ -218,74 +245,85 @@ pub(super) fn played(
     for lane in lanes.filter(|lane| lane.kind == LaneKind::Drums) {
         let notes_lane = lane.grid == DrumGrid::Notes;
         let swing = if notes_lane { 0.0 } else { lane.swing };
-        for clip in playing_clips(lane) {
-            let clip_end = (f64::from(clip.start_tick) + clip.visible_ticks()) / ppq;
-            // A step lane's pads with their first hit in the clip, which covers them to its end.
-            let mut first: Vec<(usize, f64)> = Vec::new();
-            for (tick, event) in clip.events_in_song_range(0, (end_beat * ppq).ceil() as u64) {
-                let Event::Drum {
-                    len_beats,
-                    pad,
-                    velocity,
-                    pan,
-                    value,
-                    repeat,
-                    ..
-                } = *event
-                else {
-                    continue;
-                };
-                let Some(slot) = kit.slot_on_pad(usize::from(pad)) else {
-                    continue;
-                };
-                let pad = usize::from(pad);
-                let pos = tick as f64 / ppq;
-                let offset = Some(slot.file.beat_offset).filter(|offset| offset.is_finite());
-                let hit_tick = (tick as f64 + offset.unwrap_or(0.0) * ppq).max(0.0).trunc();
-                let held = notes_lane && len_beats.is_finite() && len_beats > 0.0;
-                let off = held.then(|| (pos + len_beats).min(clip_end));
-                // @18 is signed: r ≥ 1 extra hits across the (swung) sixteenth, ignoring the beat offset.
-                let r = f64::from((repeat as i8).max(0));
-                let even = ((4.0 * pos) as u64).is_multiple_of(2);
-                let sixteenth = 0.25 + if even { swing / 8.0 } else { -swing / 8.0 };
-                let repeats = (1..=r as u32).map(|k| pos + sixteenth * f64::from(k) / (r + 1.0));
-                // A silent hit, or one on a pad with no key, is no note: it plays as it is.
-                match kit
-                    .pad_note(pad)
-                    .filter(|_| !effects.is_empty() && velocity > 0)
-                {
-                    Some(key) => {
-                        let strike = |beat, off| Strike {
-                            beat,
-                            key,
-                            velocity,
-                            pan,
-                            value,
-                            off,
-                        };
-                        struck.push(strike(hit_tick / ppq, off));
-                        struck.extend(repeats.map(|beat| strike(beat, None)));
+        for whole in playing_clips(lane) {
+            // Pads with a loop of their own (Tag 4: polymeter) play as clips of their own, each looping at its length.
+            let own;
+            let views: Vec<&Clip> = if whole.file.pad_loops.is_empty() {
+                vec![whole]
+            } else {
+                own = pad_clips(whole);
+                own.iter().collect()
+            };
+            for clip in views {
+                let clip_end = (f64::from(clip.start_tick) + clip.visible_ticks()) / ppq;
+                // A step lane's pads with their first hit in the clip, which covers them to its end.
+                let mut first: Vec<(usize, f64)> = Vec::new();
+                for (tick, event) in clip.events_in_song_range(0, (end_beat * ppq).ceil() as u64) {
+                    let Event::Drum {
+                        len_beats,
+                        pad,
+                        velocity,
+                        pan,
+                        value,
+                        repeat,
+                        ..
+                    } = *event
+                    else {
+                        continue;
+                    };
+                    let Some(slot) = kit.slot_on_pad(usize::from(pad)) else {
+                        continue;
+                    };
+                    let pad = usize::from(pad);
+                    let pos = tick as f64 / ppq;
+                    let offset = Some(slot.file.beat_offset).filter(|offset| offset.is_finite());
+                    let hit_tick = (tick as f64 + offset.unwrap_or(0.0) * ppq).max(0.0).trunc();
+                    let held = notes_lane && len_beats.is_finite() && len_beats > 0.0;
+                    let off = held.then(|| (pos + len_beats).min(clip_end));
+                    // @18 is signed: r ≥ 1 extra hits across the (swung) sixteenth, ignoring the beat offset.
+                    let r = f64::from((repeat as i8).max(0));
+                    let even = ((4.0 * pos) as u64).is_multiple_of(2);
+                    let sixteenth = 0.25 + if even { swing / 8.0 } else { -swing / 8.0 };
+                    let repeats =
+                        (1..=r as u32).map(|k| pos + sixteenth * f64::from(k) / (r + 1.0));
+                    // A silent hit, or one on a pad with no key, is no note: it plays as it is.
+                    match kit
+                        .pad_note(pad)
+                        .filter(|_| !effects.is_empty() && velocity > 0)
+                    {
+                        Some(key) => {
+                            let strike = |beat, off| Strike {
+                                beat,
+                                key,
+                                velocity,
+                                pan,
+                                value,
+                                off,
+                            };
+                            struck.push(strike(hit_tick / ppq, off));
+                            struck.extend(repeats.map(|beat| strike(beat, None)));
+                        }
+                        None => {
+                            let hit = |held| Action::Hit {
+                                pad,
+                                velocity: f32::from(velocity) / 255.0,
+                                pan: f32::from(pan) / 255.0,
+                                pitch: hit_pitch(value),
+                                held,
+                            };
+                            prepared.push((hit_tick / ppq, hit(held)));
+                            prepared.extend(repeats.map(|beat| (beat, hit(false))));
+                            prepared.extend(off.map(|off| (off, Action::PadOff { pad })));
+                        }
                     }
-                    None => {
-                        let hit = |held| Action::Hit {
-                            pad,
-                            velocity: f32::from(velocity) / 255.0,
-                            pan: f32::from(pan) / 255.0,
-                            pitch: hit_pitch(value),
-                            held,
-                        };
-                        prepared.push((hit_tick / ppq, hit(held)));
-                        prepared.extend(repeats.map(|beat| (beat, hit(false))));
-                        prepared.extend(off.map(|off| (off, Action::PadOff { pad })));
+                    if !notes_lane && !first.iter().any(|&(p, _)| p == pad) {
+                        first.push((pad, hit_tick / ppq));
                     }
                 }
-                if !notes_lane && !first.iter().any(|&(p, _)| p == pad) {
-                    first.push((pad, hit_tick / ppq));
+                for (pad, beat) in first {
+                    prepared.push((beat, Action::StepCover { pad, on: true }));
+                    prepared.push((clip_end, Action::StepCover { pad, on: false }));
                 }
-            }
-            for (pad, beat) in first {
-                prepared.push((beat, Action::StepCover { pad, on: true }));
-                prepared.push((clip_end, Action::StepCover { pad, on: false }));
             }
         }
     }
@@ -370,4 +408,50 @@ fn through(
         played.extend(pads(key).map(|pad| (event.beat, hit(pad))));
     }
     Ok(played)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn hit(pos: u32, pad: u8) -> Event {
+        Event::Drum {
+            pos,
+            len_beats: 0.0,
+            pad,
+            velocity: 200,
+            pan: 128,
+            value: 0x7FFF,
+            repeat: 0,
+        }
+    }
+
+    /// The beats a view of a clip plays pad `pad`'s hits at, over the first `to` beats.
+    fn beats(clips: &[Clip], pad: u8, to: f64) -> Vec<f64> {
+        let mut out: Vec<f64> = (clips.iter())
+            .flat_map(|c| c.events_in_song_range(0, (to * f64::from(PPQ)) as u64))
+            .filter(|(_, e)| matches!(e, Event::Drum { pad: p, .. } if *p == pad))
+            .map(|(tick, _)| tick as f64 / f64::from(PPQ))
+            .collect();
+        out.sort_by(f64::total_cmp);
+        out
+    }
+
+    #[test]
+    fn a_pad_with_its_own_loop_starts_over_at_its_length_while_the_others_follow_the_clip() {
+        let mut lane = crate::song::Lane::new(LaneKind::Drums);
+        let clip = lane.add_clip(0, 4.0);
+        clip.visible_len_beats = 8.0;
+        clip.events = vec![hit(0, 0), hit(0, 1), hit(2 * PPQ, 1), hit(3 * PPQ + 64, 1)];
+        clip.file.pad_loops = vec![(1, 3.0)];
+        let views = pad_clips(clip);
+        // The clip's loop: pad 0 every 4 beats. Pad 1, 3 beats long: its hit at beat 2 repeats at 5, its hit at 3.5 is past
+        // the loop and silent; the clip lasts 8 beats.
+        assert_eq!(beats(&views, 0, 8.0), [0.0, 4.0]);
+        assert_eq!(beats(&views, 1, 8.0), [0.0, 2.0, 3.0, 5.0, 6.0]);
+        // Without own loops the clip plays as it is.
+        let mut plain = clip.clone();
+        plain.file.pad_loops.clear();
+        assert_eq!(beats(&[plain], 1, 8.0), [0.0, 2.0, 3.5, 4.0, 6.0, 7.5]);
+    }
 }

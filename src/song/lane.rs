@@ -292,6 +292,15 @@ impl Clip {
         self.loop_len_beats = need;
     }
 
+    /// The loop of drum pad `pad` in beats: its own ([`ClipFileState::pad_loops`], Tag 4: polymeter) or the clip's.
+    ///
+    /// [`ClipFileState::pad_loops`]: super::ClipFileState::pad_loops
+    pub fn pad_loop_beats(&self, pad: u8) -> f64 {
+        (self.file.pad_loops.iter())
+            .find(|p| p.0 == pad)
+            .map_or(self.loop_len_beats, |p| p.1.min(self.loop_len_beats))
+    }
+
     /// Where the content ends, in beats: the end of the last note or drum hit (a hit counts at least one tick), 0 for none.
     pub fn content_end_beats(&self) -> f64 {
         let ticks = (self.events.iter())
