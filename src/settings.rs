@@ -206,6 +206,10 @@ pub struct Settings {
     /// `Continuous scrolling during playback`.
     #[serde(rename = "continuousScroll")]
     pub continuous_scroll: bool,
+    /// `Open editors on half the screen` (our own key): a clip editor opens under the playlist on half the view with its
+    /// content fitted; off, it opens over the whole view.
+    #[serde(rename = "halfOpenEditors")]
+    pub half_open_editors: bool,
     /// `Show hidden tracks` (our own key): the playlist shows the tracks `Hide track` hid, dimmed. Off by default.
     #[serde(rename = "showHiddenTracks")]
     pub show_hidden_tracks: bool,
@@ -409,6 +413,7 @@ impl Default for Settings {
             middle_c_is_c4: false,
             range_labels: true,
             continuous_scroll: false,
+            half_open_editors: true,
             show_hidden_tracks: false,
             hardware_meters: true,
             lock_pads: true,
@@ -866,6 +871,7 @@ mod tests {
             middle_c_is_c4: !d.middle_c_is_c4,
             range_labels: !d.range_labels,
             continuous_scroll: !d.continuous_scroll,
+            half_open_editors: !d.half_open_editors,
             show_hidden_tracks: !d.show_hidden_tracks,
             hardware_meters: !d.hardware_meters,
             lock_pads: !d.lock_pads,

@@ -2387,7 +2387,7 @@ impl HoneydewApp {
                 // A clip editor opens under the playlist (`ui::split`); the mixer replaces both.
                 let editor = !matches!(self.nav.view, View::Playlist | View::Mixer);
                 let view_rect = app.regions.editor;
-                let half_open = self.main_screen.half_open;
+                let half_open = self.main_screen.half_open && app.settings.half_open_editors;
                 // The editors fit their content into the half they open on (read by `ui::piano_roll`).
                 ui.ctx().data_mut(|d| {
                     d.insert_temp(crate::ui::split::fit_content_id(), half_open);

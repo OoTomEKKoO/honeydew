@@ -265,7 +265,7 @@ const fn row(label: &'static str, kind: Kind) -> Row {
 }
 
 /// Every row of the SETTINGS tab, in order.
-const ROWS: [Row; 56] = {
+const ROWS: [Row; 57] = {
     use Kind::*;
     [
         row("MIDI:", Header),
@@ -329,6 +329,10 @@ const ROWS: [Row; 56] = {
         row(
             "Continuous scrolling during playback",
             Toggle(|s| &mut s.continuous_scroll),
+        ),
+        row(
+            "Open editors on half the screen",
+            Toggle(|s| &mut s.half_open_editors),
         ),
         row("Show hidden tracks", Toggle(|s| &mut s.show_hidden_tracks)),
         row(

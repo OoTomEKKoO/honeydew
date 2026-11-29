@@ -79,7 +79,21 @@ impl HoneydewApp {
                     let kept = files.iter().filter_map(|f| self.files.keep_dropped(f));
                     (kept.collect(), place)
                 }
-                Dropped::Library(path, place) => (vec![path], Some(place)),
+                Dropped::Library(path, place) => {
+                    // The browser the file came from stays closed after the drop.
+                    self.nav.overlays.retain(|o| {
+                        !matches!(
+                            o,
+                            Overlay::ModulesBrowser { .. }
+                                | Overlay::PresetPicker { .. }
+                                | Overlay::SamplePicker { .. }
+                                | Overlay::TrackSamplePicker { .. }
+                                | Overlay::ClipSamplePicker(_)
+                                | Overlay::MainMenu(_)
+                        )
+                    });
+                    (vec![path], Some(place))
+                }
                 Dropped::Sent(paths) => (paths, None),
             };
             if !paths.is_empty() {

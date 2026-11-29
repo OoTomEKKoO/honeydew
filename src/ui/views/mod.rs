@@ -720,6 +720,18 @@ impl Slots {
         top: bool,
     ) -> Option<Nav> {
         match overlay {
+            // A file dragged out of a browser (the Modules browser, the preset and sample pickers, the main menu's library) hides it for the drag, so that the playlist under it shows where the file would
+            // land (`ui::file_drag`); it is back once the drag ends, dropped or cancelled.
+            Overlay::ModulesBrowser { .. }
+            | Overlay::PresetPicker { .. }
+            | Overlay::SamplePicker { .. }
+            | Overlay::TrackSamplePicker { .. }
+            | Overlay::ClipSamplePicker(_)
+            | Overlay::MainMenu(_)
+                if crate::ui::file_drag::dragging(ui.ctx()) =>
+            {
+                None
+            }
             Overlay::MainMenu(tab) => main_menu::show(
                 &mut self.main_menu,
                 &mut self.settings_tab,
@@ -743,13 +755,6 @@ impl Slots {
                 crate::ui::focus::container(ui, id, rect, |ui| {
                     rack::show(&mut self.rack, ui, app, *channel, &mut self.clipboard, held)
                 })
-            }
-            // A file dragged out of a browser hides it for the drag, so that the playlist under it shows where the file would
-            // land (`ui::file_drag`); it is back once the drag ends, dropped or cancelled.
-            Overlay::ModulesBrowser { .. } | Overlay::PresetPicker { .. }
-                if crate::ui::file_drag::dragging(ui.ctx()) =>
-            {
-                None
             }
             Overlay::ModulesBrowser { channel, at } => modules_browser::show(
                 &mut self.modules_browser,

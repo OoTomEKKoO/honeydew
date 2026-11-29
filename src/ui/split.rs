@@ -257,8 +257,9 @@ pub fn ribbon(
                 };
                 let end = grab.raw + flick;
                 if end < lo {
+                    // Slides the rest of the way (the split's own easing) instead of jumping to the full view.
                     *split = Split {
-                        f: 0.0,
+                        f: split.f,
                         target: 0.0,
                     };
                 } else if end > hi {
@@ -304,7 +305,9 @@ pub fn ribbon(
 /// The playlist height `raw` a drag asks for, shown with the rubber band past `lo` and `hi`.
 fn rubber(raw: f32, lo: f32, hi: f32) -> f32 {
     if raw < lo {
-        lo - (lo - raw) * RUBBER
+        // Below the playlist floor the playlist keeps following the finger down to nothing (no stop at the floor, no jump
+        // on release): a release there slides the editor to the full view.
+        raw.max(0.0)
     } else if raw > hi {
         hi + (raw - hi) * RUBBER
     } else {

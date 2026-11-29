@@ -624,6 +624,14 @@ impl ProjectFiles {
             self.message = Some(vec![NOTHING_KNOWN_IN_FOLDER.into()]);
             return;
         }
+        // Files of a type the app does not know are left out of the count: say how many, so that a short list is no
+        // surprise (a picked file that is not a sample, preset or song, or a folder's other files).
+        let skipped = files.len() - self.importing.as_ref().map_or(0, Vec::len);
+        if skipped > 0
+            && let Some(lines) = &mut self.message
+        {
+            lines.push(format!("{skipped} of unknown type left out"));
+        }
         let sources = files.into_iter().collect();
         self.folder = Some(FolderImport {
             sources,
