@@ -59,10 +59,7 @@ pub fn fine(ctx: &Context) {
 
 /// The navigation as a frame left it: the view and how many overlays are open. A change between frames is a window opening or
 /// closing, or the view changing.
-pub fn navigation<T: PartialEq>(ctx: &Context, now: T)
-where
-    T: Clone + Send + Sync + 'static,
-{
+pub fn navigation<T: PartialEq + Clone + Send + Sync + 'static>(ctx: &Context, now: T) {
     let id = Id::new("haptics_navigation");
     let before = ctx.data(|d| d.get_temp::<T>(id));
     if before.is_some_and(|b| b != now) {

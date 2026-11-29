@@ -4,26 +4,21 @@
 Arbeitsregeln und die Architektur; diese Datei den Stand. Nach jedem Schritt hier nachtragen. Erledigtes und Überholtes liegt in
 `FORK_ARCHIV.md` (nur bei Bedarf lesen). Stand: Tag 4, Synth-Feedback-Paket nach `748ffc6`.
 
-## 0. Aktueller Stand (Tag 4, 29.11., Paket 9)
+## 0. Aktueller Stand (Tag 4, 29.11., Paket 10)
 
-- **Bestätigt (Besitzer):** `f1b60c0`, `c6fde65` (in `STAENDE.md`). Paket 8 (`f0c4835`): Absturz weg, Browser-Icon gut; Rest siehe Feedback unten.
-- **Feedback zu Paket 8 (Besitzer):** Rack-Griff schwer zu greifen, verstellt Knobs, Einrasten springt → **Griff entfernen**. Navigator: etwas niedriger, Sichtfenster springt beim Fingerwechsel,
-  Symbol unklar. Track-Köpfe: **Mute-Schalter, Level-Halten-Geste und runde Ecken wieder raus**; Knobs zu groß, überlappen den Text. Farbmenü: Deep zu ähnlich → ganz andere Farben. Clip-Leiste: Knöpfe zu klein.
-- **Neuester Build = Paket 9, noch nicht vom Besitzer getestet** (Commit siehe `git log`, Branch `claude/honeydew-fork-setup-b6pc8o`; es bleibt bei einem Branch). Enthält:
-  - **Entfernt:** Rack-Griff samt Einstellung „Rack scroll bar" (`ui/rack.rs`, Feld `rack_scrollbar` bleibt nur fürs Laden alter Einstellungen); Mute-Schalter, Level-Halten und runde Ecken der zugeklappten Spalte (`ui/mini_mixer.rs`).
-  - **Track-Köpfe:** Knobs kleiner (`KNOB_W` 1,5…2,25 U) und unter einem Namensband (`LABEL_BAND` 0,85 U), die Dials liegen darunter; die aufgeklappte Spalte ist 8,25 U breit (vorher 9,25), Sub-Track-Kopf 4 U.
-  - **Navigator:** 2 U hoch; kein Springen mehr beim Fingerwechsel (`navigator_locked`: ist ein zweiter Finger im Spiel, wird die Position bis zum Loslassen ignoriert); neues Symbol (Streifen mit Fenster).
-  - **Farbmenü:** dritte Palette **Earth** (acht feste Erdtöne, `theme::EARTH`) statt Deep; gleicher Wertebereich 4…5 im Hue-Feld.
-  - **Clip-Leiste:** Knöpfe 2,0 U breit (vorher 1,6), 1,55 U hoch; gilt für alle Editoren (gemeinsame Leiste). Höher ging nicht, ohne dass sie bei der ersten Spur nach unten klappt.
-  - **D Haptik:** Tick bei jedem Antippen eines Bedienelements (`haptics.rs`: steigende Flanke von `is_using_pointer`), Android-Teil `HoneydewActivity.haptic()` (System-Touch-Feedback, ohne Berechtigung), Einstellung „Haptic feedback" (an). Prototyp: kein eigener Tick fürs Einrasten.
-  - **I Drum-Drop:** ein Sample unter die letzte Pad-Zeile ziehen legt ein **neues Pad** an (Plus-Markierung, solange das Kit Platz hat); am oberen/unteren Rand der Zeilen scrollt die Ansicht beim Ziehen (`file_drag::edge_scroll`).
-  - **J Multi-Touch (erste Stufe):** Tippt ein zweiter Finger, während der erste hält (z. B. ein Drag), nimmt die Transportleiste das als Klick (Play, Rec, Rewind, Undo/Redo, Mixer, …; `ui/second_finger.rs`).
-    Allgemein für alle Knöpfe geht es nicht: egui kennt nur einen Zeiger und kann einen Klick von außen nicht auslösen.
-- **Zu testen (Besitzer):** alle Punkte oben; besonders Haptik (Phone-Einstellung „Touch-Vibration" muss an sein), Drum-Drop mit neuem Pad und Autoscroll, Zweitfinger-Tipp auf Play während man eine Note/Clip hält.
-- **Als Nächstes:** Rest aus **4g** (Automation in der Zeitleiste geschoben); danach nach Feedback.
-- **Bekannt:** mp3 im Mehrfachimport klappt nicht (vorerst ok); DEST Off bleibt ein Schalter (Menüeintrag wäre ein größerer Umbau).
-- **Arbeitsregeln (CLAUDE.md):** Feedback zu jeder Änderung einzeln im Fragen-Panel (je vier Fragen, vier Antworten, Freitext); nach der Runde erst abstimmen, dann bauen; am Ende jedes Builds den
-  Restplan als kurze Liste nennen; ein Build = Verbesserungen aus dem Feedback + gemeinsam bestimmte Features.
+- **Bestätigt (Besitzer):** `f1b60c0`, `c6fde65` (in `STAENDE.md`). Paket 9 (`ac02a81`) „fast": Rack ohne Griff gut, Track-Köpfe gut, Earth-Palette gefällt, Browser-Icon gut, Autoscroll gut, Drum-Drop mit neuem Pad gut.
+- **Neuester Build = Paket 10, noch nicht vom Besitzer getestet** (Commit siehe `git log`, Branch `claude/honeydew-fork-setup-b6pc8o`; es bleibt bei einem Branch). Enthält:
+  - **Zweitfinger-Tipp entfernt** (`ui/second_finger.rs` gelöscht).
+  - **Track-Kopf:** Name links (nach der Icon-Zelle, bis vor den Pan-Knob, 2,5–3 U breit, also stärker gekürzt als vorher), in der Textfarbe der App statt der Trackfarbe; Knobs auf halber Höhe zentriert (gleiche Größe).
+  - **Navigator:** springt nicht mehr; Tippen tut nichts, Ziehen bewegt die Ansicht um den Fingerweg (`navigator::show` liefert das neue Zentrum).
+  - **Clip-Leiste:** Beschriftung größer (bis 12 pt, `ROW_FONTS`).
+  - **Haptik neu** (`haptics.rs`): kräftiger Tick (`strong`) bei Wechsel von View oder Anzahl offener Overlays (`navigation`) und bei Play/Stop/Rec; feiner Tick (`fine`) in `widgets::drag_control`, wenn sich der **angezeigte Wert** ändert (Prozent, Halbton), höchstens alle 50 ms. Kein Tick mehr bei jeder Berührung. Java: `HoneydewActivity.haptic(boolean strong)`.
+  - **Loop-Griff (Polymeter, Schritt 1):** Playlist, ein gewählter Nicht-Audio-Clip: oben am rechten Rand ein kurzer Griff am **Ende der Schleife** (`Part::Loop`), unten der Ende-Griff (nur Verlängern). Die Schleife rastet aufs Raster, nicht mehr nur auf Takte; die Clip-Länge bleibt. Handgesetzte Schleife = `ClipFileState::loop_free`; `Clip::fit_loop` lässt sie in Ruhe und vergrößert sie nur, wenn der Inhalt mehr Platz braucht. Neuer Honeydew-Chunk **`HDLp`** (Flags + Pad-Längen), alte Leser überspringen ihn.
+  - **Pad-Schrittlänge (Polymeter, Schritt 2):** Zeilenmenü im Step-Sequencer: „Shorter loop", „Longer loop" (Menü bleibt offen), „Loop with clip". Gespeichert pro Clip (`ClipFileState::pad_loops`, in `HDLp`). Schritte hinter der Pad-Länge sind abgedunkelt, jede Zeile hat eine eigene kleine Abspiel-Linie; die Engine spielt jedes Pad mit seiner Länge (`audio_engine/drums.rs::pad_clips`). Ein Pad ist höchstens so lang wie der Clip.
+- **Nicht gebaut, ins nächste Paket:** **Snake** (Notiz-Effekt, Vorbild MDD Snake aus Ableton; Plan: Grundlage Arpeggiator + Zielwahl des Modulators; Stufe 1 Noten/Gates/Velocities, Stufe 2 „Custom" als Modulation auf Parameter nachfolgender Module; die Engine muss dafür Modulation aus der vorberechneten Schrittfolge lesen können). Danach **P-Locks vervollständigen**.
+- **Zu testen (Besitzer):** alle Punkte oben; besonders Loop-Griff oben (zwei Capsules rechts am Clip), Pad-Längen im Drum-Editor (Zeilenmenü), Haptik (Phone-Einstellung „Touch-Vibration" muss an sein), Track-Namen in den aufgeklappten Köpfen.
+- **Bekannt:** mp3 im Mehrfachimport klappt nicht (vorerst ok); DEST Off bleibt ein Schalter.
+- **Arbeitsregeln (CLAUDE.md):** Feedback zu jeder Änderung einzeln im Fragen-Panel (je vier Fragen, vier Antworten, Freitext); nach der Runde erst abstimmen, dann bauen; am Ende jedes Builds den Restplan als kurze Liste nennen; Kontext sparen (gezielt lesen, Testausgaben in Dateien).
 
 ## 1. Worum es geht
 
