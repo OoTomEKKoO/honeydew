@@ -210,6 +210,12 @@ pub struct Settings {
     /// content fitted; off, it opens over the whole view.
     #[serde(rename = "halfOpenEditors")]
     pub half_open_editors: bool,
+    /// `Rack scroll bar` (our own key): the rack's scroll bar that snaps to the cards. On by default.
+    #[serde(rename = "rackScrollbar")]
+    pub rack_scrollbar: bool,
+    /// `Navigator bar` (our own key): the playlist's overview bar over the transport. On by default.
+    #[serde(rename = "navigatorBar")]
+    pub navigator_bar: bool,
     /// `Show hidden tracks` (our own key): the playlist shows the tracks `Hide track` hid, dimmed. Off by default.
     #[serde(rename = "showHiddenTracks")]
     pub show_hidden_tracks: bool,
@@ -414,6 +420,8 @@ impl Default for Settings {
             range_labels: true,
             continuous_scroll: false,
             half_open_editors: true,
+            rack_scrollbar: true,
+            navigator_bar: true,
             show_hidden_tracks: false,
             hardware_meters: true,
             lock_pads: true,
@@ -872,6 +880,8 @@ mod tests {
             range_labels: !d.range_labels,
             continuous_scroll: !d.continuous_scroll,
             half_open_editors: !d.half_open_editors,
+            rack_scrollbar: !d.rack_scrollbar,
+            navigator_bar: !d.navigator_bar,
             show_hidden_tracks: !d.show_hidden_tracks,
             hardware_meters: !d.hardware_meters,
             lock_pads: !d.lock_pads,
@@ -1185,6 +1195,7 @@ mod tests {
                 "mtmlevel",
                 "multiCore",
                 "multitrackrec",
+                "navigatorBar",
                 "performanceOverlay",
                 "pianoRollPanSnap",
                 "pianoRollVelocitySnap",
@@ -1192,6 +1203,7 @@ mod tests {
                 "pluginFolders",
                 "preferredKbdSizeCells",
                 "projectVersionSizeLimit",
+                "rackScrollbar",
                 "rackTabPlace",
                 "rackTabShift",
                 "recInputGainDb",
@@ -1214,7 +1226,7 @@ mod tests {
                 "theme",
                 "uiscalefactor",
                 "whatsNewSeen",
-                "writeTagsOnExport"
+                "writeTagsOnExport",
             ]
         );
     }

@@ -265,7 +265,7 @@ const fn row(label: &'static str, kind: Kind) -> Row {
 }
 
 /// Every row of the SETTINGS tab, in order.
-const ROWS: [Row; 57] = {
+const ROWS: [Row; 59] = {
     use Kind::*;
     [
         row("MIDI:", Header),
@@ -319,6 +319,8 @@ const ROWS: [Row; 57] = {
             "Open editors on half the screen",
             Toggle(|s| &mut s.half_open_editors),
         ),
+        row("Rack scroll bar", Toggle(|s| &mut s.rack_scrollbar)),
+        row("Navigator bar", Toggle(|s| &mut s.navigator_bar)),
         row("Application:", Header),
         row("Enable ghost notes", Toggle(|s| &mut s.ghost_notes)),
         row(
@@ -1538,6 +1540,8 @@ mod tests {
                 "Animation:",
                 "Show value while dragging",
                 "Open editors on half the screen",
+                "Rack scroll bar",
+                "Navigator bar",
                 "Application:",
                 "Enable ghost notes",
                 "Show key names on keyboard and piano roll",
@@ -1595,7 +1599,7 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert_eq!(toggles.len(), if cfg!(target_os = "ios") { 17 } else { 16 });
+        assert_eq!(toggles.len(), if cfg!(target_os = "ios") { 19 } else { 18 });
         for (label, field) in &toggles {
             let mut s = Settings::default();
             *field(&mut s) = !*field(&mut s);
@@ -1724,7 +1728,7 @@ mod tests {
     impl Rig {
         /// Tall enough to show every row (2 U each) without scrolling.
         fn new() -> Self {
-            Self::with_height(3200.0)
+            Self::with_height(3600.0)
         }
 
         fn with_height(height: f32) -> Self {
@@ -2140,7 +2144,7 @@ mod tests {
             let (u, t) = (m.u(1.0), m.t());
             let column_right = rig.width - 2.0 * u;
             let fills = fills(&rig);
-            assert_eq!(toggles().count(), 21);
+            assert_eq!(toggles().count(), 23);
             for r in toggles() {
                 let at = format!("ppp {ppp} scale {scale}: `{}`", r.label);
                 let control = rig.rect_of(row_id(index(r.label)));

@@ -1297,6 +1297,13 @@ struct Drag {
     stepped: Option<(f64, f64)>,
 }
 
+/// The rack scroll bar's width and its inset from the rack's right edge, in U; the outline of the card it snapped to: how long it
+/// shows (seconds) and how far it grows past the card (U) at the start.
+const SCROLLBAR_W: f32 = 0.2;
+const SCROLLBAR_INSET: f32 = 0.45;
+const BUMP_S: f64 = 0.5;
+const BUMP_GROW: f32 = 0.15;
+
 /// The rack panel's own state: scrolling, the open menu or dialog, and each card's panel state.
 #[derive(Debug, Default)]
 pub struct RackPanel {
@@ -1308,6 +1315,11 @@ pub struct RackPanel {
     scroll: f32,
     /// Its scroll controller: the touch, the fling, the spring.
     scroller: Scroller,
+    /// The scroll bar at the rack's right edge (Settings `Rack scroll bar`): a thumb to drag and a track to tap, snapping to
+    /// the cards. The host sets it each frame.
+    pub scrollbar: bool,
+    /// The card the scroll bar last snapped to and when (seconds): it wears a fading outline.
+    bump: Option<(i32, f64)>,
     /// Each card's panel state (its settings and tab page), by channel index, instance id and module type, so a
     /// reused id of another type starts afresh.
     panels: HashMap<(usize, i32, u16), Card>,
@@ -1533,6 +1545,7 @@ impl RackPanel {
                 multitrack: self.multitrack,
                 input_peaks: self.input_peaks,
                 middle_c_is_c4: self.middle_c_is_c4,
+                scrollbar: self.scrollbar,
                 tab_y: self.tab_y,
                 ..Self::default()
             };
@@ -1692,6 +1705,9 @@ impl RackPanel {
                 .rect_stroke(r, m.u(CARD_CORNER), stroke, StrokeKind::Outside);
         }
         ui.set_clip_rect(outer);
+        let ids: Vec<i32> = channel.rack.modules.iter().map(|m| m.instance_id).collect();
+        let cards_view = rack.with_min_y(header_bottom);
+        self.scroll_bar(ui, cx, (rack, cards_view), (&f, end, at), &ids, ink);
         // The swap slides decay once a drawn frame, by 0.7 each 1/60 s.
         let frame = ui.ctx().cumulative_frame_nr();
         if self.slid != frame {
@@ -1819,6 +1835,99 @@ impl RackPanel {
         drag.stepped = Some((now, step_interval(top / ppp, finger.y, m.u(1.0))));
         self.drag = Some(drag);
         ui.ctx().request_repaint();
+    }
+
+    /// The scroll bar (Settings `Rack scroll bar`): a thin track at the right edge of the cards' view with a thumb as long as
+    /// the view is of the content, drawn while the content is longer than the view. Dragging the thumb scrolls with the finger
+    /// and, let go, snaps to the card nearest the top; a tap on the track scrolls the card there to the top. The card it snaps
+    /// to wears an outline that fades in half a second. `rack` and `view` (the cards' area under the header) are in device
+    /// pixels, `f` the frame's layout at the offset `at` (px), `end` where the content ends at offset 0 (px).
+    fn scroll_bar(
+        &mut self,
+        ui: &mut Ui,
+        cx: &UiCtx,
+        (rack, view): (Rect, Rect),
+        (f, end, at): (&Flow, f32, f32),
+        ids: &[i32],
+        ink: Color32,
+    ) {
+        let (m, ppp, u) = (cx.m, cx.m.ppp(), cx.m.u_px());
+        let top_px = view.top() + (card_gap(u) / 2.0).floor();
+        let content = end - top_px;
+        let shown = view.bottom() - top_px;
+        let max = ((content - shown) / ppp).max(0.0);
+        let now = ui.input(|i| i.time);
+        // The outline of the card it snapped to.
+        if let Some((id, since)) = self.bump {
+            let k = 1.0 - ((now - since) / BUMP_S) as f32;
+            match (k > 0.0, ids.iter().position(|&i| i == id)) {
+                (true, Some(i)) if f.cards.get(i).is_some() => {
+                    let card = (f.cards[i] / ppp).expand(m.u(BUMP_GROW) * k);
+                    let stroke = Stroke::new(2.0 * m.t(), ink.gamma_multiply(k));
+                    let painter = ui.painter().with_clip_rect(view / ppp);
+                    painter.rect_stroke(card, m.u(CARD_CORNER), stroke, StrokeKind::Outside);
+                    ui.ctx().request_repaint();
+                }
+                _ => self.bump = None,
+            }
+        }
+        if !self.scrollbar || max < 1.0 || ids.is_empty() || ids.len() != f.cards.len() {
+            return;
+        }
+        let right = view.right() / ppp - m.u(SCROLLBAR_INSET);
+        let (y0, y1) = (top_px / ppp + m.u(0.3), view.bottom() / ppp - m.u(0.3));
+        let track = Rect::from_x_y_ranges(right - m.u(SCROLLBAR_W)..=right, y0..=y1);
+        let thumb_h = (track.height() * shown / content.max(1.0)).clamp(m.u(1.0), track.height());
+        let travel = (track.height() - thumb_h).max(1.0);
+        let touch = track.expand2(vec2(m.u(0.35), 0.0));
+        let response = ui.interact(
+            touch,
+            ui.id().with("rack scrollbar"),
+            Sense::click_and_drag(),
+        );
+        let at_y = |p: Pos2| ((p.y - y0 - thumb_h / 2.0) / travel).clamp(0.0, 1.0) * max;
+        if response.dragged()
+            && let Some(p) = response.interact_pointer_pos()
+        {
+            self.scroll = at_y(p);
+            self.scroller = Scroller::default();
+            ui.ctx().request_repaint();
+        }
+        if response.clicked()
+            && let Some(p) = response.interact_pointer_pos()
+        {
+            self.scroll = at_y(p);
+        }
+        if response.drag_stopped() || response.clicked() {
+            // Snap: the card whose top is nearest the view's top comes to it (the end of the content holds the last cards).
+            let tops: Vec<f32> = f
+                .cards
+                .iter()
+                .map(|c| (c.top() + at - top_px) / ppp)
+                .collect();
+            let nearest = (0..tops.len()).min_by(|&a, &b| {
+                (tops[a] - self.scroll)
+                    .abs()
+                    .total_cmp(&(tops[b] - self.scroll).abs())
+            });
+            if let Some(i) = nearest {
+                self.scroll = tops[i].clamp(0.0, max);
+                self.scroller = Scroller::default();
+                self.bump = Some((ids[i], now));
+            }
+            ui.ctx().request_repaint();
+        }
+        let text = cx.theme.colors.text.to_color32();
+        let active = response.dragged() || response.is_pointer_button_down_on();
+        let y = y0 + (self.scroll / max).clamp(0.0, 1.0) * travel;
+        let thumb = Rect::from_x_y_ranges(track.x_range(), y..=y + thumb_h);
+        let painter = ui.painter().with_clip_rect(rack / ppp);
+        painter.rect_filled(track, m.u(SCROLLBAR_W / 2.0), text.gamma_multiply(0.08));
+        painter.rect_filled(
+            thumb,
+            m.u(SCROLLBAR_W / 2.0),
+            text.gamma_multiply(if active { 0.7 } else { 0.35 }),
+        );
     }
 
     /// [`apply`], and the swap slide of a `Move up` / `Move down` that swapped, the menu's and a held card's: the moved
