@@ -54,6 +54,9 @@ pub const UNSOLO: NodeId = 6;
 // Sizes in U.
 /// The icon cell's width, which is also the collapsed column's.
 pub const CELL_W: f32 = 2.0;
+/// The coloured head cell of an expanded column (Tag 4, package 10 feedback): the icon square ([`CELL_W`]) and, right of
+/// it, the track's name.
+pub const EXPANDED_CELL_W: f32 = 5.5;
 const MUTE_W: f32 = 1.5;
 const SOLO_W: f32 = 1.5;
 /// Pan and level are knobs (Tag 4), as wide as the row is tall (2 U at least, 3 U at most): the expanded column is
@@ -64,7 +67,7 @@ const KNOB_W: [f32; 2] = [1.5, 2.25];
 const LABEL_BAND: f32 = 0.85;
 const SUB_SLIDER_W: f32 = 4.0;
 /// The expanded column's fixed parts: the header's cell, mute, `Solo` and the level's right margin, in U.
-const FIXED_U: f32 = CELL_W + MUTE_W + SOLO_W + END_MARGIN;
+const FIXED_U: f32 = EXPANDED_CELL_W + MUTE_W + SOLO_W + END_MARGIN;
 
 /// The width of a pan or level knob in a row `row_u` U tall: as tall as the row below the name band, within [`KNOB_W`].
 pub fn knob_w(row_u: f32) -> f32 {
@@ -231,14 +234,36 @@ pub fn show(
                 painter.add(Shape::convex_polygon(points, menu_fill, Stroke::NONE));
             }
         } else {
+            // The icon square, and the coloured head: it grows to hold the name once the column is open (not on a collapsed
+            // track's thin row).
             let cell = rect.with_max_x(rect.left() + m.u(CELL_W));
+            let open = col.expanded && !row.collapsed;
+            let head =
+                rect.with_max_x(rect.left() + m.u(if open { EXPANDED_CELL_W } else { CELL_W }));
             let icon_ink = if is_current {
-                let grown = vec2(cell.width(), cell.height() * col.press);
-                painter.rect_filled(Rect::from_center_size(cell.center(), grown), round, ink);
+                let grown = vec2(head.width(), head.height() * col.press);
+                painter.rect_filled(Rect::from_center_size(head.center(), grown), round, ink);
                 c.module_fill.to_color32()
             } else {
                 ink
             };
+            if open {
+                // The name in the head, right of the icon: dark on the current track's colour, the text colour on the rest.
+                let name = display_name(
+                    &song.channels[row.channel].name,
+                    song.channels[row.channel].kind,
+                );
+                let room = head
+                    .with_min_x(cell.right() + m.u(LABEL_INSET))
+                    .with_max_x(head.right() - m.u(LABEL_INSET));
+                let ink = if is_current {
+                    icon_ink
+                } else {
+                    c.text.to_color32()
+                };
+                let font = m.font_id(FontSize::Pt8);
+                widgets::truncated(&painter, room, Align2::LEFT_CENTER, name, font, ink, 5);
+            }
             // Smaller on a collapsed track's thin row (#83), and smaller still in the closed column (Tag 4: the symbols say
             // little); the whole cell is the icon's room again.
             let scale = (cell.height() / icon_edge(1.0, m)).min(ICON_SCALE);
@@ -279,19 +304,23 @@ pub fn show(
             strip(&mut ui, cx, song, row, &mini, ink, peaks, &mut out);
             continue;
         }
-        // The name stands at the left of the stack, after the icon cell, in the app's text colour (not the track's: it must
-        // read on any track colour), and ends before the pan knob so that it never lies over a dial (Tag 4, package 9).
-        let pan_left = placed.iter().find(|p| p.0 == PAN).map(|p| p.1.left());
-        let starts = match kind {
-            RowKind::Sub => rect.left(),
-            _ => rect.left() + m.u(CELL_W),
-        };
-        label.min.x = starts + m.u(LABEL_INSET);
-        if let Some(x) = pan_left {
-            label.max.x = (x - m.u(LABEL_INSET)).max(label.min.x);
+        // A sub-track's name stands at the left of its row, in the app's text colour, up to its slider; a primary row's is in
+        // its coloured head (above).
+        if kind == RowKind::Sub {
+            label.min.x = rect.left() + m.u(CURRENT_TRIANGLE) + m.u(LABEL_INSET);
+            if let Some(x) = placed.iter().find(|p| p.0 == SLIDER).map(|p| p.1.left()) {
+                label.max.x = (x - m.u(LABEL_INSET)).max(label.min.x);
+            }
+            widgets::truncated(
+                &painter,
+                label,
+                Align2::LEFT_TOP,
+                name,
+                font,
+                c.text.to_color32(),
+                5,
+            );
         }
-        let name_ink = c.text.to_color32();
-        widgets::truncated(&painter, label, Align2::LEFT_TOP, name, font, name_ink, 5);
         if kind == RowKind::Sub {
             sub_slider(&mut ui, cx, song, row, &placed, ink, &mut out);
         } else {
