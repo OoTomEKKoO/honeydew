@@ -49,7 +49,6 @@ use crate::ui::audio_editor::{
     self, Action, Wave, add_column, columns, stretch_of, stretch_ratio, wave_rows,
 };
 use crate::ui::automation::pop_scale;
-use crate::ui::buttons::bubble_button;
 use crate::ui::edit_keys::{self, EditKey};
 use crate::ui::graph_lane::{grow, press_growth};
 use crate::ui::insert::{self, Tap};
@@ -182,6 +181,11 @@ pub(crate) const BUTTON_D: f32 = 1.4;
 const ROW_B: f32 = 1.5;
 const ROW_SLOT: f32 = 1.6;
 const ROW_M: f32 = 0.2;
+/// The floating row's card (Tag 4): its corner radius and the touched band's inset (U), and the alphas of its rim and its band.
+const ROW_CORNER: f32 = 0.3;
+const ROW_BAND_INSET: f32 = 0.08;
+const ROW_RIM: f32 = 0.22;
+const ROW_BAND: f32 = 0.14;
 /// Labels shrink until each fits this share of a button's diameter.
 const LABEL_FIT: f32 = 0.85;
 // The clip drawing.
@@ -3372,18 +3376,50 @@ impl FloatingRow {
         if a > 0.0 {
             ui.ctx().request_repaint();
         }
-        let (d, scale) = (m.u(BUTTON_D), row_pop_scale(a));
-        let font = label_font(ui.ctx(), m, d, labels);
+        let scale = row_pop_scale(a).max(0.0);
+        let font = label_font(ui.ctx(), m, m.u(BUTTON_D), labels);
+        let text = c.text.to_color32();
+        // One rounded card (the look of the insert menu, Tag 4) over the row, popping in about its centre; each slot is a
+        // band in it. The touch takes the whole slot while it pops in.
+        let card = Rect::from_center_size(row.center(), row.size() * scale);
+        ui.painter().rect(
+            card,
+            m.u(ROW_CORNER) * scale,
+            c.menu_fill.to_color32(),
+            Stroke::new(m.t(), text.gamma_multiply(ROW_RIM)),
+            StrokeKind::Inside,
+        );
         let mut clicked = None;
         for (i, &label) in labels.iter().enumerate() {
-            let center = pos2(
-                row.left() + (i as f32 + 0.5) * m.u(ROW_SLOT),
-                row.center().y,
+            let slot = Rect::from_min_size(
+                row.min + vec2(m.u(ROW_SLOT) * i as f32, 0.0),
+                vec2(m.u(ROW_SLOT), row.height()),
             );
-            // Light floating-row bubbles, not `background` discs in a `text` ring. The button takes its full disc
-            // while it pops in.
-            let button = Id::new((id, i));
-            if bubble_button(ui, button, center, d, scale, label, font.clone(), c).clicked() {
+            let center = slot.center();
+            let response = ui.interact(slot, Id::new((id, i)), Sense::click_and_drag());
+            let lit =
+                response.is_pointer_button_down_on() || crate::ui::widgets::hovered(ui, &response);
+            if lit && scale > 0.5 {
+                let band = slot.shrink(m.u(ROW_BAND_INSET));
+                ui.painter().rect_filled(
+                    band,
+                    m.u(ROW_CORNER - ROW_BAND_INSET),
+                    text.gamma_multiply(ROW_BAND),
+                );
+            }
+            if i > 0 && scale > 0.5 {
+                let line = Rect::from_x_y_ranges(
+                    slot.left()..=slot.left() + m.t().max(px),
+                    slot.top() + m.u(0.3)..=slot.bottom() - m.u(0.3),
+                );
+                ui.painter()
+                    .rect_filled(line, 0.0, text.gamma_multiply(ROW_RIM));
+            }
+            if scale > 0.5 {
+                ui.painter()
+                    .text(center, Align2::CENTER_CENTER, label, font.clone(), text);
+            }
+            if response.clicked() {
                 clicked = Some((i, center));
             }
         }
