@@ -347,9 +347,11 @@ pub fn quit() {
 
 /// One short haptic tick (Tag 4, `HoneydewActivity.haptic`), strong or fine, as the system's touch feedback. Failures are ignored: a missing
 /// vibrator is no error.
-pub fn haptic() {
-    let _ =
-        with_activity(|env, activity| env.call_method(activity, "haptic", "()V", &[]).map(drop));
+pub fn haptic(strong: bool) {
+    let _ = with_activity(|env, activity| {
+        env.call_method(activity, "haptic", "(Z)V", &[strong.into()])
+            .map(drop)
+    });
 }
 
 /// What a document pick finishes with: the copy of the picked file, an error, or `None` when it was cancelled.
