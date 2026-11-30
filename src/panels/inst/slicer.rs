@@ -22,7 +22,7 @@ use eframe::egui::{Color32, Context, Id, Mesh, Rect, Sense, Ui};
 use honeydew_audio::sample::SampleData;
 use honeydew_audio::sample_edit::peaks;
 
-use crate::audio_engine::slicer::{loop_path, sensitivity, slices};
+use crate::audio_engine::slicer::{loop_path, module_slices, sensitivity};
 use crate::flm::chunk::ContentPath;
 use crate::panels::build::*;
 use crate::params::Display;
@@ -154,7 +154,7 @@ fn waveform(
     }
     painter.add(mesh);
     let text = cx.theme.colors.text.to_color32();
-    for &start in slices(&sample, sensitivity(module)).iter() {
+    for &start in module_slices(module, &sample).iter() {
         let column = (start as f64 / per_column).floor() as usize;
         if (1..width).contains(&column) {
             let x = x0 + column as f32 * px;

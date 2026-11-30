@@ -10,7 +10,9 @@ use crate::panels::cstm::{slicer_auto, slicer_sensitivity};
 use crate::sample_cache::{Reader, SampleCache, SampleKey};
 use crate::song::{Channel, Event, LaneKind, ModuleInstance, PPQ, Song};
 use honeydew_audio::sample::SampleData;
-use honeydew_audio::slicer::{self, SENSITIVITY_BEFORE_CSTM, Slicer};
+use honeydew_audio::slicer::{self, SENSITIVITY_BEFORE_CSTM, SliceSettings, Slicer};
+
+use super::slicer_data::SliceData;
 
 const TYPE_ID: u16 = 33;
 
@@ -92,11 +94,34 @@ pub(crate) fn detects_here() -> usize {
     DETECTS.get()
 }
 
+/// The slice starts `module` plays in `sample`: its manual markers (the grid split or markers set by hand,
+/// [`SliceData`]) when it has any in use, else the detector's at the module's Sensitivity ([`slices`]).
+pub(crate) fn module_slices(module: &ModuleInstance, sample: &Arc<SampleData>) -> Arc<[usize]> {
+    let data = module_data(module);
+    if data.manual {
+        let markers: Vec<usize> = data.markers.iter().map(|&m| m as usize).collect();
+        return slicer::clean_starts(&markers, sample.frames()).into();
+    }
+    slices(sample, sensitivity(module))
+}
+
+/// `module`'s own slicer data (`HDSl`); none for another module or a Slicer without it.
+pub(crate) fn module_data(module: &ModuleInstance) -> SliceData {
+    match (
+        module.type_id == TYPE_ID,
+        module.file.custom_data.as_deref(),
+    ) {
+        (true, Some(blob)) => SliceData::read(blob),
+        _ => SliceData::default(),
+    }
+}
+
 /// What one Slicer plays.
 struct Loaded {
     instance_id: i32,
     sample: Option<Arc<SampleData>>,
     slices: Arc<[usize]>,
+    settings: Arc<[SliceSettings]>,
     first: u8,
 }
 
@@ -112,10 +137,8 @@ fn slicers<'a>(
     let modules = channel.rack.modules.iter();
     modules.filter(|m| m.type_id == TYPE_ID).map(move |module| {
         let sample = loop_path(module).and_then(|path| samples.get(&SampleKey::of_path(&path)));
-        let slices = (sample.as_ref()).map_or_else(
-            || Arc::from([]),
-            |sample| slices(sample, sensitivity(module)),
-        );
+        let slices = (sample.as_ref()).map_or_else(|| Arc::from([]), |s| module_slices(module, s));
+        let settings: Arc<[SliceSettings]> = module_data(module).settings.into();
         let set = u8::try_from(module.file.key_low)
             .ok()
             .filter(|&key| key > 0);
@@ -127,6 +150,7 @@ fn slicers<'a>(
             instance_id: module.instance_id,
             sample,
             slices,
+            settings,
             first,
         }
     })
@@ -162,12 +186,10 @@ pub(super) fn instrument(
     let loaded = slicers(channel, samples).find(|s| s.instance_id == module.instance_id)?;
     let sample = loaded.sample.as_ref().map(Arc::as_ptr);
     (&module.file.custom_data, sample, loaded.first).hash(origin);
-    Some(Slicer::new(
-        sample_rate,
-        loaded.sample,
-        loaded.slices,
-        loaded.first,
-    ))
+    Some(
+        Slicer::new(sample_rate, loaded.sample, loaded.slices, loaded.first)
+            .with_settings(loaded.settings),
+    )
 }
 
 /// AUTO's clip for the Slicer `instance_id` on channel `channel`: the clip's loop length in beats and one note per
@@ -441,6 +463,62 @@ mod tests {
         assert!(!settle_first_notes(&mut song.channels[1], &cache));
         song.channels[1].rack.modules[0].file.key_low = 60;
         assert!(!settle_first_notes(&mut song.channels[1], &cache));
+    }
+
+    /// Manual markers replace the detector, the grid split is a marker list too, and a slice's settings reach the
+    /// engine; a module without the data keeps the detector.
+    #[test]
+    fn manual_markers_and_slice_settings_reach_the_engine() {
+        use honeydew_audio::slicer::{SliceMode, SliceSettings};
+        let (mut song, cache) = burst_loop(2);
+        let detected = |song: &Song| {
+            let loaded = slicers(&song.channels[1], &cache).next().unwrap();
+            (loaded.slices.to_vec(), loaded.settings.to_vec())
+        };
+        let (starts, settings) = detected(&song);
+        assert_eq!(starts.len(), 20);
+        assert!(settings.is_empty());
+
+        let frames = 88_200;
+        let module = &mut song.channels[1].rack.modules[0];
+        let blob = module.file.custom_data.clone().unwrap();
+        let data = SliceData {
+            manual: true,
+            markers: vec![30_000, 10, 10, 500_000],
+            settings: vec![SliceSettings {
+                mode: SliceMode::Loop,
+                ..Default::default()
+            }],
+        };
+        module.file.custom_data = Some(data.write_into(&blob));
+        let (starts, settings) = detected(&song);
+        assert_eq!(starts, [10, 30_000], "sorted, unique, inside the loop");
+        assert_eq!(settings.len(), 1);
+        assert_eq!(settings[0].mode, SliceMode::Loop);
+
+        // The grid is the same list, evenly spaced.
+        let grid: Vec<u32> = slicer::grid_starts(frames, 4)
+            .iter()
+            .map(|&s| s as u32)
+            .collect();
+        let module = &mut song.channels[1].rack.modules[0];
+        let data = SliceData {
+            manual: true,
+            markers: grid,
+            settings: vec![],
+        };
+        module.file.custom_data = Some(data.write_into(&blob));
+        assert_eq!(detected(&song).0, [0, 22_050, 44_100, 66_150]);
+
+        // Not in use (`manual` off): the detector's slices again, the markers are kept for later.
+        let module = &mut song.channels[1].rack.modules[0];
+        let data = SliceData {
+            manual: false,
+            markers: vec![1, 2],
+            settings: vec![],
+        };
+        module.file.custom_data = Some(data.write_into(&blob));
+        assert_eq!(detected(&song).0.len(), 20);
     }
 
     #[test]

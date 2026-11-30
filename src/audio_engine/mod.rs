@@ -17,6 +17,7 @@ mod routing;
 pub(crate) mod samples;
 pub(crate) mod settings;
 pub(crate) mod slicer;
+pub(crate) mod slicer_data;
 mod slides;
 
 pub use input::{LiveInput, MONITOR_MAX_LAG_FRAMES, RecordTap, TakeStart};
