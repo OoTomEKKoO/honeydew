@@ -37,8 +37,8 @@ use crate::ui::audio_editor::{add_column, pixel_columns, wave_rows};
 pub const TYPE_ID: u16 = 33;
 /// The card height in U once a loop is loaded: the waveform over four rows of controls; and with `EXPAND` on, the
 /// waveform four times as tall.
-pub const LOADED_HEIGHT: f32 = 16.0;
-pub const EXPANDED_HEIGHT: f32 = 23.0;
+pub const LOADED_HEIGHT: f32 = 18.0;
+pub const EXPANDED_HEIGHT: f32 = 25.0;
 
 /// Whether `module` has a loop (its `CSTM` `PATH` names one).
 pub fn has_loop(module: &ModuleInstance) -> bool {
@@ -77,6 +77,11 @@ const DETECT: u32 = 4033;
 const RESET: u32 = 4034;
 /// `ZERO`: markers snap to the nearest zero crossing (screen only).
 const ZERO: u32 = 4050;
+/// The module's own Sustain, MONO and AUTO as the loaded card shows them (the drop down row and the button row); the
+/// unloaded card keeps the ids 3500, 3600 and 3700.
+const SUSTAIN_L: u32 = 4060;
+const MONO_L: u32 = 4061;
+const AUTO_L: u32 = 4062;
 /// `NORM`: the selected slice's gain is set so that its loudest point reaches full level (at most +6 dB).
 const NORM: u32 = 4052;
 /// A tap on a slice asks for it to play once: the slice index + 1, taken by the rack ([`take_audition`]). Screen only.
@@ -106,7 +111,7 @@ const GRID_ITEMS: &[&str] = &[
 ];
 /// The beats of each note-value item after the parts: a quarter, an eighth, a sixteenth, a thirty-second.
 const NOTE_BEATS: [f64; 4] = [1.0, 0.5, 0.25, 0.125];
-const MODE_ITEMS: &[&str] = &["Global", "One-shot", "Gate", "Loop"];
+const MODE_ITEMS: &[&str] = &["Global", "Shot", "Gate", "Loop"];
 /// The most a trim knob reaches, as a fraction of the slice.
 const TRIM_MAX: f32 = 0.9;
 /// The marker handle's reach, in U, either side of its line.
@@ -155,7 +160,7 @@ pub fn asks_for_loop(
 /// Whether `AUTO` went down this pass (`edited` as [`asks_for_loop`]'s): the wiring rewrites the current clip with
 /// The slices once, whatever the `SENS` AUTO flag says .
 pub fn auto_pressed(state: &PanelState, edited: &[u32]) -> bool {
-    pressed(state, edited, AUTO)
+    pressed(state, edited, AUTO) || pressed(state, edited, AUTO_L)
 }
 
 /// Whether the momentary button `n` went down this pass.
@@ -428,29 +433,81 @@ fn waveform(
         let line = [pos2(rect.left(), row.0), pos2(rect.right(), row.0)];
         clip.line_segment(line, Stroke::new(cx.m.t(), text.gamma_multiply(0.16)));
     }
+    // The slices as drawn: frames, the gain they play at (the waveform's height follows it, so that NORM shows) and whether
+    // they play backwards (the waveform is mirrored). A stretch before the first marker is drawn as it is.
+    let mut segments: Vec<(f64, f64, f32, bool)> = Vec::new();
+    if let Some(&first_marker) = starts.first()
+        && first_marker > 0
+    {
+        segments.push((0.0, f64::from(first_marker), 1.0, false));
+    }
+    for (k, &start) in starts.iter().enumerate() {
+        let end = starts.get(k + 1).map_or(frames as f64, |&e| f64::from(e));
+        let set = data.settings_of(k);
+        segments.push((f64::from(start), end, set.gain, set.reverse));
+    }
     for ((samples, summary), row) in channels.zip(wave_rows(rect, sample.right.is_some())) {
-        if per_column < 1.0 {
-            // Zoomed in past a frame a column: each column is the span the interpolated curve covers across it (and
-            // a sample inside it), so that it is the same bars as at any zoom, drawn through the samples.
-            let at = |i: usize| (first + i as f64 * per_column).clamp(0.0, (frames - 1) as f64);
-            for i in 0..width {
-                let (a, b) = (at(i), at(i + 1));
-                let (va, vb) = (lerp_sample(samples, a), lerp_sample(samples, b));
-                let (mut lo, mut hi) = (va.min(vb), va.max(vb));
-                let inside = b.floor();
-                if inside > a {
-                    let v = samples[(inside as usize).min(frames - 1)];
-                    (lo, hi) = (lo.min(v), hi.max(v));
-                }
-                add_column(&mut mesh, x0 + i as f32 * px, (lo, hi), row, px, ink);
+        for &(a, b, gain, reversed) in &segments {
+            // The columns this slice covers.
+            let c0 = ((a - first) / per_column).floor().max(0.0) as usize;
+            let c1 = (((b - first) / per_column).ceil().max(0.0) as usize).min(width);
+            if c1 <= c0 {
+                continue;
             }
-            continue;
-        }
-        for (i, peak) in peaks(samples, summary, per_column, first, width)
-            .into_iter()
-            .enumerate()
-        {
-            add_column(&mut mesh, x0 + i as f32 * px, peak, row, px, ink);
+            let n = c1 - c0;
+            let seg_first = first + c0 as f64 * per_column;
+            let scaled =
+                |(lo, hi): (f32, f32)| ((lo * gain).clamp(-1.0, 1.0), (hi * gain).clamp(-1.0, 1.0));
+            if per_column < 1.0 {
+                // Zoomed in past a frame a column: each column is the span the interpolated curve covers across it (and
+                // a sample inside it), so that it is the same bars as at any zoom, drawn through the samples.
+                let source = |f: f64| {
+                    let f = if reversed { a + b - f } else { f };
+                    f.clamp(0.0, (frames - 1) as f64)
+                };
+                for i in 0..n {
+                    let (pa, pb) = (
+                        source(seg_first + i as f64 * per_column),
+                        source(seg_first + (i + 1) as f64 * per_column),
+                    );
+                    let (va, vb) = (lerp_sample(samples, pa), lerp_sample(samples, pb));
+                    let (mut lo, mut hi) = (va.min(vb), va.max(vb));
+                    let inside = pa.max(pb).floor();
+                    if inside > pa.min(pb) {
+                        let v = samples[(inside as usize).min(frames - 1)];
+                        (lo, hi) = (lo.min(v), hi.max(v));
+                    }
+                    add_column(
+                        &mut mesh,
+                        x0 + (c0 + i) as f32 * px,
+                        scaled((lo, hi)),
+                        row,
+                        px,
+                        ink,
+                    );
+                }
+                continue;
+            }
+            // A reversed slice shows the source from the other end: the peaks of its mirror image, columns in turn.
+            let from = if reversed {
+                a + b - (seg_first + n as f64 * per_column)
+            } else {
+                seg_first
+            };
+            let mut columns = peaks(samples, summary, per_column, from, n);
+            if reversed {
+                columns.reverse();
+            }
+            for (i, peak) in columns.into_iter().enumerate() {
+                add_column(
+                    &mut mesh,
+                    x0 + (c0 + i) as f32 * px,
+                    scaled(peak),
+                    row,
+                    px,
+                    ink,
+                );
+            }
         }
     }
     clip.add(mesh);
@@ -526,7 +583,11 @@ fn waveform(
             ));
         }
     }
-    state.tints = vec![(GAIN..=S_FINE, colour), (RESET..=RESET, colour)];
+    state.tints = vec![
+        (GAIN..=S_FINE, colour),
+        (RESET..=RESET, colour),
+        (NORM..=NORM, colour),
+    ];
     // The playheads: one thin line per sounding voice, in its slice's colour, from where it started.
     if let Some(slab) = crate::panels::live_analysis_fast(ui, module.instance_id) {
         let count = slab.first().map_or(0, |&n| n as usize);
@@ -796,143 +857,74 @@ fn sensitivity_text(v: f32) -> String {
 }
 
 pub fn panel() -> Option<Panel> {
-    // The knobs are a little smaller than their cells, so that they sit well inside their plates.
-    let knob = |id, label| knob(id, label).margins(0.1, 0.3, 0.1, 0.3);
-    Some(
-        Panel::new(vstack([
-            text_toggle(LOAD, "LOAD SAMPLE")
-                .momentary()
-                .mr(0.5)
-                .ml(0.5)
-                .show(Show::Not(&LOADED)),
-            display(WAVE).mr(0.5).ml(0.5).show(LOADED).draw(waveform),
-            // Everything else is under the waveform. The two drop downs side by side, dark boxes with one arrow, on one
-            // plate; then the buttons in a row, each on a plate of its own; then the knobs in groups ([`groups`]).
-            hstack([
-                spinner(GRID, "Grid")
-                    .items(GRID_ITEMS)
-                    .default(1.0)
-                    .compact()
-                    .w(Size::U(4.0)),
-                spinner(MODE, "Mode")
-                    .items(MODE_ITEMS)
-                    .compact()
-                    .w(Size::U(4.0)),
-            ])
-            .h(Size::U(2.25))
-            .show(LOADED),
-            hstack([
-                text_toggle(SPLIT, "SPLIT").momentary(),
-                text_toggle(JOIN, "JOIN").momentary(),
-                text_toggle(DETECT, "DETECT").momentary(),
-                text_toggle(LOAD_AGAIN, "LOAD").momentary(),
-                text_toggle(EXPANDED, "EXPAND"),
-                text_toggle(ZERO, "ZERO"),
-                text_toggle(REVERSE, "REVERSE"),
-                text_toggle(RESET, "RESET").momentary(),
-                text_toggle(NORM, "NORM").momentary(),
-            ])
-            .h(Size::U(1.75))
-            .show(LOADED),
-            // The selected slice: level, tune, envelope and range.
-            hstack([
-                knob(GAIN, "Gain").default(0.5).value_fn(gain_text),
-                knob(S_PAN, "Pan").default(0.5).value_fn(pan_text),
-                knob(S_PITCH, "Pitch").default(0.5).value_fn(pitch_text),
-                knob(S_FINE, "Fine").default(0.5).value_fn(fine_text),
-                knob(ATTACK, "Attack").value_fn(percent_text),
-                knob(DECAY, "Decay").value_fn(percent_text),
-                knob(TRIM_START, "Start").value_fn(percent_text),
-                knob(TRIM_END, "End").default(1.0).value_fn(percent_text),
-            ])
-            .h(Size::U(2.5))
-            .show(LOADED),
-            // The module's own, for every slice.
-            hstack([
-                // The slice detector's sensitivity: CSTM `SENS`, 0.25 for a new module.
-                knob(3100, "Sensitivity")
-                    .default(0.25)
-                    .value_fn(sensitivity_text),
-                knob(3200, "Pitch").p(1),
-                knob(3300, "Attack").p(3),
-                knob(3400, "Decay").p(4),
-                spinner(3500, "Sustain").p(5),
-                text_toggle(3600, "MONO").p(6).mt(0.5),
-                text_toggle(AUTO, "AUTO").momentary().mt(0.5),
-            ])
-            .h(Size::U(2.75)),
-        ]))
-        .underlay(groups),
-    )
-}
-
-/// The plates: each group of knobs (the slice's level, tune, envelope and range, and the module's own) on a faintly
-/// raised plate, the two drop downs on one, and every button on a plate of its own. A plate is the module fill lifted a
-/// little, with a light edge on top and a dark one under it, so that the controls read as parts of the card without a
-/// frame.
-fn groups(
-    ui: &Ui,
-    cx: &UiCtx,
-    _: &ModuleInstance,
-    _: &PanelState,
-    drawn: &[(u32, Rect)],
-    _: Rect,
-    _: Color32,
-) {
-    const KNOBS: [&[u32]; 5] = [
-        &[GAIN, S_PAN],
-        &[S_PITCH, S_FINE],
-        &[ATTACK, DECAY],
-        &[TRIM_START, TRIM_END],
-        &[3100, 3200, 3300, 3400, 3500, 3600, AUTO],
-    ];
-    const ROW: [&[u32]; 10] = [
-        &[GRID, MODE],
-        &[SPLIT],
-        &[JOIN],
-        &[DETECT],
-        &[LOAD_AGAIN],
-        &[EXPANDED],
-        &[ZERO],
-        &[REVERSE],
-        &[RESET],
-        &[NORM],
-    ];
-    let (m, painter) = (cx.m, ui.painter());
-    let plate = cx
-        .theme
-        .colors
-        .module_fill
-        .to_color32()
-        .lerp_to_gamma(Color32::WHITE, 0.07);
-    // The row's plates hug their controls more tightly and are rounder: (ids, across, down, radius) in U.
-    let plates = (KNOBS.iter().map(|ids| (*ids, 0.08, 0.08, 0.3)))
-        .chain(ROW.iter().map(|ids| (*ids, 0.1, 0.12, 0.35)));
-    for (ids, across, down, round) in plates {
-        let mut cells = drawn
-            .iter()
-            .filter(|(id, _)| ids.contains(id))
-            .map(|(_, r)| *r);
-        let Some(first) = cells.next() else { continue };
-        let area = cells
-            .fold(first, |a, r| a.union(r))
-            .shrink2(eframe::egui::vec2(m.u(across), m.u(down)));
-        let radius = m.u(round);
-        painter.rect_filled(area, radius, plate);
-        let (inset, t) = (radius * 0.8, m.t());
-        let (left, right) = (area.left() + inset, area.right() - inset);
-        painter.line_segment(
-            [pos2(left, area.top() + t), pos2(right, area.top() + t)],
-            Stroke::new(t, Color32::WHITE.gamma_multiply(0.12)),
-        );
-        painter.line_segment(
-            [
-                pos2(left, area.bottom() - t),
-                pos2(right, area.bottom() - t),
-            ],
-            Stroke::new(t, Color32::BLACK.gamma_multiply(0.3)),
-        );
-    }
+    // Under the waveform, top to bottom: the drop downs (dark boxes with one arrow, spread evenly), the buttons as plain
+    // text in two rows, the slice's knobs, the module's own. Before a loop is loaded the card is as it was: `LOAD SAMPLE`
+    // over one row of the module's own controls.
+    let (loaded, unloaded) = (LOADED, Show::Not(&LOADED));
+    Some(Panel::new(vstack([
+        text_toggle(LOAD, "LOAD SAMPLE")
+            .momentary()
+            .mr(0.5)
+            .ml(0.5)
+            .show(unloaded),
+        display(WAVE).mr(0.5).ml(0.5).show(loaded).draw(waveform),
+        hstack([
+            spinner(GRID, "Grid")
+                .items(GRID_ITEMS)
+                .default(1.0)
+                .compact(),
+            spinner(MODE, "Mode").items(MODE_ITEMS).compact(),
+            spinner(SUSTAIN_L, "Sustain").p(5).compact(),
+        ])
+        .h(Size::U(2.25))
+        .show(loaded),
+        hstack([
+            text_toggle(SPLIT, "SPLIT").momentary(),
+            text_toggle(JOIN, "JOIN").momentary(),
+            text_toggle(DETECT, "DETECT").momentary(),
+            text_toggle(LOAD_AGAIN, "LOAD").momentary(),
+            text_toggle(EXPANDED, "EXPAND"),
+            text_toggle(ZERO, "ZERO"),
+        ])
+        .h(Size::U(1.5))
+        .show(loaded),
+        hstack([
+            text_toggle(REVERSE, "REVERSE"),
+            text_toggle(RESET, "RESET").momentary(),
+            text_toggle(NORM, "NORM").momentary(),
+            text_toggle(MONO_L, "MONO").p(6),
+            text_toggle(AUTO_L, "AUTO").momentary(),
+        ])
+        .h(Size::U(1.5))
+        .show(loaded),
+        // The selected slice: level, tune, envelope and range.
+        hstack([
+            knob(GAIN, "Gain").default(0.5).value_fn(gain_text),
+            knob(S_PAN, "Pan").default(0.5).value_fn(pan_text),
+            knob(S_PITCH, "Pitch").default(0.5).value_fn(pitch_text),
+            knob(S_FINE, "Fine").default(0.5).value_fn(fine_text),
+            knob(ATTACK, "Attack").value_fn(percent_text),
+            knob(DECAY, "Decay").value_fn(percent_text),
+            knob(TRIM_START, "Start").value_fn(percent_text),
+            knob(TRIM_END, "End").default(1.0).value_fn(percent_text),
+        ])
+        .h(Size::U(2.75))
+        .show(loaded),
+        // The module's own, for every slice.
+        hstack([
+            // The slice detector's sensitivity: CSTM `SENS`, 0.25 for a new module.
+            knob(3100, "Sensitivity")
+                .default(0.25)
+                .value_fn(sensitivity_text),
+            knob(3200, "Pitch").p(1),
+            knob(3300, "Attack").p(3),
+            knob(3400, "Decay").p(4),
+            spinner(3500, "Sustain").p(5).show(unloaded),
+            text_toggle(3600, "MONO").p(6).mt(0.5).show(unloaded),
+            text_toggle(AUTO, "AUTO").momentary().mt(0.5).show(unloaded),
+        ])
+        .h(Size::U(2.75)),
+    ])))
 }
 
 #[cfg(test)]
@@ -951,6 +943,7 @@ pub const REFERENCE: Reference = Reference {
         (4040, 0.0),
         (4050, 0.0),
         (4052, 0.0),
+        (4062, 0.0),
         (4100, 0.5),
         (4101, 0.0),
         (4102, 0.0),
@@ -974,23 +967,15 @@ pub const REFERENCE: Reference = Reference {
                 )
                 .margins(0.0, 0.5, 0.0, 0.5)
                 .momentary(),
-                row(3100, Widget::Knob, "Sensitivity", [0.30, 3.84, 2.08, 2.55])
-                    .value("25")
-                    .margins(0.1, 0.3, 0.1, 0.3),
-                row(3200, Widget::Knob, "Pitch", [2.98, 3.84, 2.08, 2.55])
-                    .p(1)
-                    .margins(0.1, 0.3, 0.1, 0.3),
-                row(3300, Widget::Knob, "Attack", [5.66, 3.84, 2.08, 2.55])
-                    .p(3)
-                    .margins(0.1, 0.3, 0.1, 0.3),
-                row(3400, Widget::Knob, "Decay", [8.34, 3.84, 2.08, 2.55])
-                    .p(4)
-                    .margins(0.1, 0.3, 0.1, 0.3),
-                row(3500, Widget::Spinner, "Sustain", [10.72, 3.74, 2.08, 2.75]).p(5),
-                row(3600, Widget::TextToggle, "MONO", [12.80, 4.24, 2.08, 2.25])
+                row(3100, Widget::Knob, "Sensitivity", [0.00, 3.74, 2.42, 2.75]).value("25"),
+                row(3200, Widget::Knob, "Pitch", [2.42, 3.74, 2.42, 2.75]).p(1),
+                row(3300, Widget::Knob, "Attack", [4.84, 3.74, 2.42, 2.75]).p(3),
+                row(3400, Widget::Knob, "Decay", [7.26, 3.74, 2.43, 2.75]).p(4),
+                row(3500, Widget::Spinner, "Sustain", [9.69, 3.74, 2.42, 2.75]).p(5),
+                row(3600, Widget::TextToggle, "MONO", [12.11, 4.24, 2.42, 2.25])
                     .p(6)
                     .margins(0.5, 0.0, 0.0, 0.0),
-                row(3700, Widget::TextToggle, "AUTO", [14.88, 4.24, 2.08, 2.25])
+                row(3700, Widget::TextToggle, "AUTO", [14.53, 4.24, 2.43, 2.25])
                     .margins(0.5, 0.0, 0.0, 0.0)
                     .momentary(),
             ],
@@ -1001,73 +986,48 @@ pub const REFERENCE: Reference = Reference {
             name: "sample loaded",
             flags: &[(flag::SAMPLE_LOADED, 1)],
             rows: &[
-                row(2000, Widget::Display, "", [0.50, 0.00, 15.96, 4.75])
+                row(2000, Widget::Display, "", [0.50, 0.00, 15.96, 5.25])
                     .margins(0.0, 0.5, 0.0, 0.5),
-                row(4030, Widget::Spinner, "Grid", [0.00, 4.75, 4.00, 2.25])
-                    .items("2 · 4 · 8 · 16 · 32 · 64 · 1/4 · 1/8 · 1/16 · 1/32")
-                    .w(Size::U(4.0)),
-                row(4107, Widget::Spinner, "Mode", [4.00, 4.75, 4.00, 2.25])
-                    .items("Global · One-shot · Gate · Loop")
-                    .w(Size::U(4.0)),
-                row(4031, Widget::TextToggle, "SPLIT", [0.00, 7.00, 1.88, 1.75]).momentary(),
-                row(4032, Widget::TextToggle, "JOIN", [1.88, 7.00, 1.88, 1.75]).momentary(),
-                row(4033, Widget::TextToggle, "DETECT", [3.76, 7.00, 1.89, 1.75]).momentary(),
-                row(4040, Widget::TextToggle, "LOAD", [5.65, 7.00, 1.88, 1.75]).momentary(),
-                row(4020, Widget::TextToggle, "EXPAND", [7.53, 7.00, 1.89, 1.75]),
-                row(4050, Widget::TextToggle, "ZERO", [9.42, 7.00, 1.88, 1.75]),
+                row(4030, Widget::Spinner, "Grid", [0.00, 5.25, 5.65, 2.25])
+                    .items("2 · 4 · 8 · 16 · 32 · 64 · 1/4 · 1/8 · 1/16 · 1/32"),
+                row(4107, Widget::Spinner, "Mode", [5.65, 5.25, 5.65, 2.25])
+                    .items("Global · Shot · Gate · Loop"),
+                row(4060, Widget::Spinner, "Sustain", [11.30, 5.25, 5.66, 2.25]).p(5),
+                row(4031, Widget::TextToggle, "SPLIT", [0.00, 7.50, 2.82, 1.50]).momentary(),
+                row(4032, Widget::TextToggle, "JOIN", [2.82, 7.50, 2.83, 1.50]).momentary(),
+                row(4033, Widget::TextToggle, "DETECT", [5.65, 7.50, 2.83, 1.50]).momentary(),
+                row(4040, Widget::TextToggle, "LOAD", [8.48, 7.50, 2.82, 1.50]).momentary(),
+                row(
+                    4020,
+                    Widget::TextToggle,
+                    "EXPAND",
+                    [11.30, 7.50, 2.83, 1.50],
+                ),
+                row(4050, Widget::TextToggle, "ZERO", [14.13, 7.50, 2.82, 1.50]),
                 row(
                     4108,
                     Widget::TextToggle,
                     "REVERSE",
-                    [11.30, 7.00, 1.89, 1.75],
+                    [0.00, 9.00, 3.39, 1.50],
                 ),
-                row(4034, Widget::TextToggle, "RESET", [13.19, 7.00, 1.88, 1.75]).momentary(),
-                row(4052, Widget::TextToggle, "NORM", [15.07, 7.00, 1.89, 1.75]).momentary(),
-                row(4100, Widget::Knob, "Gain", [0.30, 8.85, 1.52, 2.30])
-                    .value("+0.0 dB")
-                    .margins(0.1, 0.3, 0.1, 0.3),
-                row(4109, Widget::Knob, "Pan", [2.42, 8.85, 1.52, 2.30])
-                    .value("C")
-                    .margins(0.1, 0.3, 0.1, 0.3),
-                row(4110, Widget::Knob, "Pitch", [4.54, 8.85, 1.52, 2.30])
-                    .value("+0 st")
-                    .margins(0.1, 0.3, 0.1, 0.3),
-                row(4111, Widget::Knob, "Fine", [6.66, 8.85, 1.52, 2.30])
-                    .value("+0 ct")
-                    .margins(0.1, 0.3, 0.1, 0.3),
-                row(4101, Widget::Knob, "Attack", [8.78, 8.85, 1.52, 2.30])
-                    .value("0%")
-                    .margins(0.1, 0.3, 0.1, 0.3),
-                row(4102, Widget::Knob, "Decay", [10.90, 8.85, 1.52, 2.30])
-                    .value("0%")
-                    .margins(0.1, 0.3, 0.1, 0.3),
-                row(4105, Widget::Knob, "Start", [13.02, 8.85, 1.52, 2.30])
-                    .value("0%")
-                    .margins(0.1, 0.3, 0.1, 0.3),
-                row(4106, Widget::Knob, "End", [15.14, 8.85, 1.52, 2.30])
-                    .value("100%")
-                    .margins(0.1, 0.3, 0.1, 0.3),
-                row(3100, Widget::Knob, "Sensitivity", [0.30, 11.35, 2.08, 2.55])
-                    .value("25")
-                    .margins(0.1, 0.3, 0.1, 0.3),
-                row(3200, Widget::Knob, "Pitch", [2.98, 11.35, 2.08, 2.55])
-                    .p(1)
-                    .margins(0.1, 0.3, 0.1, 0.3),
-                row(3300, Widget::Knob, "Attack", [5.66, 11.35, 2.08, 2.55])
-                    .p(3)
-                    .margins(0.1, 0.3, 0.1, 0.3),
-                row(3400, Widget::Knob, "Decay", [8.34, 11.35, 2.08, 2.55])
-                    .p(4)
-                    .margins(0.1, 0.3, 0.1, 0.3),
-                row(3500, Widget::Spinner, "Sustain", [10.72, 11.25, 2.08, 2.75]).p(5),
-                row(3600, Widget::TextToggle, "MONO", [12.80, 11.75, 2.08, 2.25])
-                    .p(6)
-                    .margins(0.5, 0.0, 0.0, 0.0),
-                row(3700, Widget::TextToggle, "AUTO", [14.88, 11.75, 2.08, 2.25])
-                    .margins(0.5, 0.0, 0.0, 0.0)
-                    .momentary(),
+                row(4034, Widget::TextToggle, "RESET", [3.39, 9.00, 3.39, 1.50]).momentary(),
+                row(4052, Widget::TextToggle, "NORM", [6.78, 9.00, 3.39, 1.50]).momentary(),
+                row(4061, Widget::TextToggle, "MONO", [10.17, 9.00, 3.39, 1.50]).p(6),
+                row(4062, Widget::TextToggle, "AUTO", [13.56, 9.00, 3.40, 1.50]).momentary(),
+                row(4100, Widget::Knob, "Gain", [0.00, 10.50, 2.12, 2.75]).value("+0.0 dB"),
+                row(4109, Widget::Knob, "Pan", [2.12, 10.50, 2.12, 2.75]).value("C"),
+                row(4110, Widget::Knob, "Pitch", [4.24, 10.50, 2.12, 2.75]).value("+0 st"),
+                row(4111, Widget::Knob, "Fine", [6.36, 10.50, 2.12, 2.75]).value("+0 ct"),
+                row(4101, Widget::Knob, "Attack", [8.48, 10.50, 2.12, 2.75]).value("0%"),
+                row(4102, Widget::Knob, "Decay", [10.60, 10.50, 2.12, 2.75]).value("0%"),
+                row(4105, Widget::Knob, "Start", [12.72, 10.50, 2.12, 2.75]).value("0%"),
+                row(4106, Widget::Knob, "End", [14.84, 10.50, 2.12, 2.75]).value("100%"),
+                row(3100, Widget::Knob, "Sensitivity", [0.00, 13.25, 4.24, 2.75]).value("25"),
+                row(3200, Widget::Knob, "Pitch", [4.24, 13.25, 4.24, 2.75]).p(1),
+                row(3300, Widget::Knob, "Attack", [8.48, 13.25, 4.24, 2.75]).p(3),
+                row(3400, Widget::Knob, "Decay", [12.72, 13.25, 4.24, 2.75]).p(4),
             ],
-            height: Some(14.0),
+            height: Some(16.0),
             ..Case::DEFAULT
         },
     ],
@@ -1466,6 +1426,108 @@ mod tests {
             ..sample
         };
         assert_eq!(normalize_gain(&quiet, 0, 10), Some(2.0), "held at +6 dB");
+    }
+
+    /// The waveform shows each slice as it plays: its height follows the slice's gain (so NORM is seen), and a reversed slice
+    /// is mirrored.
+    #[test]
+    fn the_waveform_shows_each_slices_gain_and_reverse() {
+        use crate::metrics::{DEFAULT_UI_SCALE, Metrics};
+        use eframe::egui::{CentralPanel, RawInput, pos2, vec2};
+        let mut song = crate::song::Song::default();
+        song.add_channel(crate::song::ChannelKind::Synth(
+            crate::song::SynthKind::Slicer,
+        ));
+        let module = &mut song.channels.last_mut().unwrap().rack.modules[0];
+        let path = ContentPath::Shorthand {
+            root: ContentRoot::App,
+            relative: "Built-in/Loops/Relay Roll 140.wav".into(),
+        };
+        crate::project_files::load_pick(module, Path::new("a.wav"), &[], Some(path.clone()))
+            .unwrap();
+        let module = module.clone();
+        let mut samples = SampleCache::default();
+        samples.load(&song, &|_| None);
+        let sample = samples.get(&SampleKey::of_path(&path)).unwrap();
+        let starts = module_slices(&module, &sample);
+        let (theme, m) = (
+            crate::theme::theme_by_id(0),
+            Metrics::from_pixels_per_point(1.0, DEFAULT_UI_SCALE),
+        );
+        let cx = UiCtx {
+            theme: &theme,
+            m: &m,
+        };
+        let rect = Rect::from_min_size(pos2(10.0, 20.0), vec2(400.0, 100.0));
+        // The quads of the waveform's columns of slice 0, as (x, height), drawn with `settings` on it.
+        let draw = |settings: honeydew_audio::slicer::SliceSettings| {
+            let mut module = module.clone();
+            let data = SliceData {
+                manual: false,
+                markers: vec![],
+                settings: vec![settings],
+            };
+            store(&mut module, &data);
+            let ctx = Context::default();
+            let mut state = PanelState::new(&panel().unwrap());
+            let mut quads = Vec::new();
+            for _ in 0..2 {
+                post_loop(&ctx, &module, &samples);
+                let out = ctx.run(RawInput::default(), |ctx| {
+                    CentralPanel::default().show(ctx, |ui| {
+                        waveform(
+                            ui,
+                            &cx,
+                            Id::NULL,
+                            rect,
+                            &mut module,
+                            &mut state,
+                            Color32::RED,
+                        );
+                    });
+                });
+                quads = crate::ui::audio_editor::mesh_quads(out.shapes.iter().map(|s| &s.shape));
+            }
+            let end = 10.0 + starts[1] as f32 / sample.frames() as f32 * 400.0;
+            let mut columns: Vec<(f32, f32)> = (quads.iter())
+                .filter(|(r, c)| *c == Color32::RED && r.right() < end - 1.0 && r.left() > 12.0)
+                .map(|(r, _)| (r.left(), r.height()))
+                .collect();
+            columns.sort_by(|a, b| a.0.total_cmp(&b.0));
+            columns
+        };
+        let plain = draw(Default::default());
+        assert!(plain.len() > 10, "{}", plain.len());
+        // Half the gain: the columns are half as tall (to the pixel).
+        let quiet = draw(honeydew_audio::slicer::SliceSettings {
+            gain: 0.5,
+            ..Default::default()
+        });
+        assert_eq!(quiet.len(), plain.len());
+        let (tall, short): (f32, f32) = (
+            plain.iter().map(|c| c.1).sum(),
+            quiet.iter().map(|c| c.1).sum(),
+        );
+        assert!(short < tall * 0.7, "{short} vs {tall}");
+        // Reversed: the same columns the other way round.
+        let back = draw(honeydew_audio::slicer::SliceSettings {
+            reverse: true,
+            ..Default::default()
+        });
+        assert_eq!(back.len(), plain.len());
+        let heights = |c: &[(f32, f32)]| c.iter().map(|c| c.1).collect::<Vec<_>>();
+        let (same, got) = (heights(&plain), heights(&back));
+        let mut mirrored = same.clone();
+        mirrored.reverse();
+        // The columns need not match to the pixel (the slice's edges fall between columns), but the mirrored shape is
+        // far nearer to what is drawn than the unmirrored one.
+        let distance =
+            |a: &[f32], b: &[f32]| a.iter().zip(b).map(|(a, b)| (a - b).abs()).sum::<f32>();
+        let (mirror, straight) = (distance(&mirrored, &got), distance(&same, &got));
+        assert!(
+            mirror * 1.5 < straight,
+            "mirrored {mirror} vs straight {straight}"
+        );
     }
 
     #[test]

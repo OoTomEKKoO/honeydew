@@ -864,12 +864,13 @@ fn turn_sensitivity(rig: &mut Rig, px: f32) {
     rig.frame(vec![]);
 }
 
-/// The Slicer card's momentary `AUTO`.
+/// The Slicer card's momentary `AUTO`: the button row's (4062) once a loop is loaded, else the module row's (3700).
 fn press_auto(rig: &mut Rig) {
+    let id = if loop_of(rig).is_some() { 4062 } else { 3700 };
     rig.click_id(
         Id::new(("rack", CHANNEL))
             .with(("module panel", SLICER))
-            .with(3700),
+            .with(id),
     );
 }
 
