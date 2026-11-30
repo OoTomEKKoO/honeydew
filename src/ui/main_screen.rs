@@ -919,7 +919,12 @@ impl MainScreen {
         crate::ui::file_drag::playlist(ui, &cx, app.song, area, (&rows, row_h), axis, unit);
         // A library file held over a track's header for a second makes that track current (the rack's Slicer takes the
         // drop), with a short vibration to say so.
-        if let Some((channel, lane)) = crate::ui::file_drag::header_dwell(ui, &cx, column, &rows)
+        // Not while the rack is open: a file carried to the Slicer in it has no use for the headers behind the rack, and a
+        // dwell there changed the channel under the drag.
+        let rack_open = app.regions.rack.left() < app.regions.area.right();
+        if !rack_open
+            && let Some((channel, lane)) =
+                crate::ui::file_drag::header_dwell(ui, &cx, column, &rows)
             && (channel, lane) != self.clips.current_track(app)
         {
             self.make_current(app, channel, lane, actions);

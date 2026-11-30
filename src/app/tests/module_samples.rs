@@ -1265,3 +1265,45 @@ fn a_lemon_trios_sample_picker_previews_each_pick_and_the_plugin_opens_the_last(
     assert!(rig.take().contains(&"Preview stop".to_owned()));
     assert!(opened(&mut rig, snare), "the plugin opened the last pick");
 }
+
+/// A library file held over a track header while the rack is open (the finger went to the left edge on its way to the
+/// Slicer) does nothing: it crashed the app on the phone, and the headers are of no use there.
+#[test]
+fn a_drag_dwelling_on_a_header_with_the_rack_open_does_not_crash() {
+    let mut rig = with_slicer();
+    rig.frame(vec![]);
+    rig.frame(vec![]);
+    let file = Path::new(crate::content::ROOT).join("Loops/Dust Break 84.wav");
+    // The finger is down (the drag ends with its press), started away from the headers.
+    rig.press(pos2(900.0, 400.0));
+    crate::ui::file_drag::start(&rig.ctx, &file, "Dust Break 84");
+    let mut chosen = Vec::new();
+    for index in 0..4 {
+        for _ in 0..16 {
+            rig.frame(vec![egui::Event::PointerMoved(super::header(index))]);
+        }
+        chosen.push((rig.app.selected_channel, rig.overlays()));
+    }
+    rig.frame(vec![]);
+    // The headers behind the open rack do nothing: the Slicer's channel and rack stay as they were.
+    assert!(chosen.iter().all(|c| c == &chosen[0]), "{chosen:?}");
+    assert_eq!(chosen[0].0, CHANNEL);
+}
+
+/// The same on a portrait phone, where the rack covers the playlist's width.
+#[test]
+fn a_drag_dwelling_on_a_header_with_the_rack_open_does_not_crash_in_portrait() {
+    let mut rig = with_slicer();
+    rig.screen = vec2(390.0, 800.0);
+    rig.frame(vec![]);
+    rig.frame(vec![]);
+    let file = Path::new(crate::content::ROOT).join("Loops/Dust Break 84.wav");
+    rig.press(pos2(300.0, 600.0));
+    crate::ui::file_drag::start(&rig.ctx, &file, "Dust Break 84");
+    for y in [120.0, 160.0, 200.0, 240.0, 280.0, 320.0] {
+        for _ in 0..16 {
+            rig.frame(vec![egui::Event::PointerMoved(pos2(15.0, y))]);
+        }
+    }
+    rig.frame(vec![]);
+}
