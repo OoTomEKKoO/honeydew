@@ -7,8 +7,8 @@ use honeydew_audio::ProcessContext;
 use honeydew_audio::instrument::Instrument;
 use honeydew_audio::sample::{SampleData, SampleMeta};
 use honeydew_audio::slicer::{
-    AutoNote, SliceMode, SliceSettings, Slicer, auto_clip, auto_clip_beats, clean_starts, detect,
-    first_note, grid_starts,
+    AutoNote, LIVE_START, SliceMode, SliceSettings, Slicer, auto_clip, auto_clip_beats,
+    clean_starts, detect, first_note, grid_starts,
 };
 
 const RATE: f32 = 44_100.0;
@@ -977,4 +977,47 @@ fn grid_and_manual_starts() {
     assert_eq!(clean_starts(&[500, 100, 500, 2000], 1000), [100, 500]);
     assert_eq!(clean_starts(&[2000], 1000), [0]);
     assert!(clean_starts(&[], 0).is_empty());
+}
+
+#[test]
+fn the_playheads_report_each_sounding_voice_with_its_slice_and_position() {
+    let x = index_ramp(8000);
+    let (mut slicer, _) = loaded(x, 44_100, &[0, 2000, 4000]);
+    assert_eq!(slicer.analysis()[0], 0.0);
+    slicer.note_on(48, 1.0, 0.5);
+    slicer.note_on(50, 1.0, 0.5);
+    render(&mut slicer, 1000);
+    let live = slicer.analysis();
+    assert_eq!(live[0], 2.0);
+    // Voice 1: slice 0 after 1000 frames; voice 2: slice 2 at 4000 + 1000 of 8000.
+    let heads = [(live[1], live[2]), (live[3], live[4])];
+    assert!(heads.contains(&(0.0, 1000.0 / 8000.0)), "{heads:?}");
+    assert!(heads.contains(&(2.0, 5000.0 / 8000.0)), "{heads:?}");
+    // Past the end they are gone.
+    render(&mut slicer, 5000);
+    assert_eq!(slicer.analysis()[0], 0.0);
+}
+
+#[test]
+fn a_looping_voice_follows_a_marker_moved_while_it_plays() {
+    let x = index_ramp(8000);
+    let loop_mode = SliceSettings {
+        mode: SliceMode::Loop,
+        ..Default::default()
+    };
+    let (slicer, _) = loaded(x.clone(), 44_100, &[0, 1000]);
+    let mut slicer = slicer.with_settings(Arc::from([loop_mode]));
+    slicer.note_on(48, 1.0, 0.5);
+    let (left, _) = render(&mut slicer, 1500);
+    assert_eq!(left[1200], x[200], "wrapped inside 0..1000");
+    // The next marker moves out to 3000: the loop is longer now and reads on past 1000.
+    slicer.set_setting(LIVE_START + 1, 3000.0);
+    let (left, _) = render(&mut slicer, 3000);
+    assert!(
+        left.iter().any(|&s| s > x[1500]),
+        "plays beyond the old end"
+    );
+    // A key that is not a live start is ignored, so is a slice that does not exist.
+    slicer.set_setting(5, 1.0);
+    slicer.set_setting(LIVE_START + 99, 1.0);
 }

@@ -392,6 +392,11 @@ pub fn tempo(sample: &SampleData) -> Option<f64> {
 // Polyphony uses a fixed pool; beyond it a new slice takes the oldest voice.
 // ponytail: fixed pool of 256; grow it if a song ever stacks more slices at once.
 const VOICES: usize = 256;
+/// How many sounding voices the playheads report ([`Slicer`]'s analysis).
+pub const LIVE_VOICES: usize = 32;
+/// The live setting key of slice `k`'s start: [`LIVE_START`] + k, the frame it now starts at (a marker moved while its
+/// slice plays: a looping voice follows at once).
+pub const LIVE_START: u32 = 1_000_000;
 /// The fast fade: target 0 with c = 0.01 per sample (the pad choke's), for MONO and Hold's release.
 // Hold's "fades at 0.01 per sample" is this same exponential fast fade, not a linear ramp.
 const FAST_FADE: f64 = 0.01;
@@ -452,6 +457,8 @@ struct Voice {
     gain: f32,
     /// This slice's Decay, `NaN` for the module's.
     decay_v: f32,
+    /// The slice's index (the live markers and the playheads read it).
+    slice: usize,
 }
 
 /// How one slice ends its note.
@@ -537,10 +544,14 @@ pub fn clean_starts(starts: &[usize], frames: usize) -> Vec<usize> {
 /// key; nothing here allocates afterwards.
 pub struct Slicer {
     sample: Option<Arc<SampleData>>,
-    slices: Arc<[usize]>,
     first: u8,
     /// Per-slice settings by slice index; slices past its end have the default.
     settings: Arc<[SliceSettings]>,
+    /// The slice starts in play: the built ones, which a live marker move ([`LIVE_START`]) changes in place.
+    starts: Vec<usize>,
+    /// The playheads ([`Instrument::analysis`]): the number of sounding voices, then per voice its slice index and its
+    /// position in the loop (0 … 1), the first [`LIVE_VOICES`] of them.
+    live: Vec<f32>,
     device_rate: f32,
     params: [f32; 7],
     voices: Vec<Voice>,
@@ -556,11 +567,13 @@ impl Slicer {
         slices: Arc<[usize]>,
         first: u8,
     ) -> Self {
+        let starts = slices.to_vec();
         Self {
             sample,
-            slices,
             first,
             settings: Arc::from([]),
+            starts,
+            live: vec![0.0; 1 + 2 * LIVE_VOICES],
             device_rate,
             params: DEFAULTS,
             voices: vec![Voice::default(); VOICES],
@@ -573,6 +586,29 @@ impl Slicer {
         self.settings = settings;
         self
     }
+}
+
+/// Slice `k`'s frames: its start, its end (the next start, or the loop's end), and the played range `lo..hi` inside
+/// them after the trims ([`SliceSettings`]), which is never empty. `None` past the last slice.
+fn bounds(
+    starts: &[usize],
+    settings: &[SliceSettings],
+    frames: usize,
+    k: usize,
+) -> Option<(usize, usize, usize, usize)> {
+    let &start = starts.get(k)?;
+    let slice_end = starts.get(k + 1).copied().unwrap_or(frames).max(start);
+    let set = settings.get(k).copied().unwrap_or_default();
+    let (cut_start, cut_end) = trims(set.trim_start, set.trim_end);
+    let whole = slice_end.saturating_sub(start);
+    let lo = (start + (whole as f64 * cut_start) as usize)
+        .min(slice_end.saturating_sub(1))
+        .max(start);
+    let hi = slice_end
+        .saturating_sub((whole as f64 * cut_end) as usize)
+        .max(lo + 1)
+        .min(slice_end.max(lo + 1));
+    Some((start, slice_end, lo, hi))
 }
 
 /// The slice trims as clamped fractions (each 0 … 0.9, together at most 0.95; a non-finite one is 0).
@@ -605,6 +641,26 @@ fn decay_of(v: f32) -> f64 {
 
 /// Pitch bend and slide events are ignored: the trait's no-op `set_controller`.
 impl Instrument for Slicer {
+    /// The playheads: [`Slicer`]'s `live`.
+    fn analysis(&self) -> &[f32] {
+        &self.live
+    }
+
+    /// [`LIVE_START`] + k moves slice k's start (a marker dragged while it plays); no allocation. A sounding looping
+    /// voice of a slice whose edges moved takes the new range at the next block.
+    fn set_setting(&mut self, key: u32, value: f32) {
+        let Some(k) = key.checked_sub(LIVE_START).map(|k| k as usize) else {
+            return;
+        };
+        let frames = self.sample.as_ref().map_or(0, |s| s.frames());
+        if let Some(start) = self.starts.get_mut(k)
+            && value.is_finite()
+            && frames > 0
+        {
+            *start = (value.max(0.0) as usize).min(frames - 1);
+        }
+    }
+
     fn set_parameter(&mut self, index: usize, value: f32) {
         if let Some(param) = self.params.get_mut(index) {
             *param = value;
@@ -617,22 +673,11 @@ impl Instrument for Slicer {
             return;
         };
         // Keys past the last slice play nothing.
-        let Some(&start) = self.slices.get(k) else {
+        let frames = sample.frames();
+        let Some((_, _, lo, hi)) = bounds(&self.starts, &self.settings, frames, k) else {
             return;
         };
-        let frames = sample.frames();
-        let slice_end = self.slices.get(k + 1).copied().unwrap_or(frames);
         let set = self.settings.get(k).copied().unwrap_or_default();
-        // The trims shorten the slice from both sides but never to nothing.
-        let (cut_start, cut_end) = trims(set.trim_start, set.trim_end);
-        let whole = slice_end.saturating_sub(start);
-        let lo = (start + (whole as f64 * cut_start) as usize)
-            .min(slice_end.saturating_sub(1))
-            .max(start);
-        let hi = slice_end
-            .saturating_sub((whole as f64 * cut_end) as usize)
-            .max(lo + 1)
-            .min(slice_end.max(lo + 1));
         // MONO is on at any nonzero value.
         if self.params[MONO] != 0.0 {
             for voice in self.voices.iter_mut().filter(|v| v.stage != Stage::Idle) {
@@ -690,6 +735,7 @@ impl Instrument for Slicer {
             fade_out: fade(set.fade_out),
             gain: set.gain.clamp(0.0, MAX_SLICE_GAIN),
             decay_v: set.decay.unwrap_or(f32::NAN),
+            slice: k,
         };
     }
 
@@ -731,6 +777,19 @@ impl Instrument for Slicer {
             &sample.left[..],
             sample.right.as_deref().unwrap_or(&sample.left),
         );
+        // A looping voice follows its slice's edges as they move (live markers, [`LIVE_START`]).
+        let frames = sample.frames();
+        let (starts, settings) = (&self.starts, &self.settings);
+        for voice in self
+            .voices
+            .iter_mut()
+            .filter(|v| v.looped && v.stage != Stage::Idle)
+        {
+            if let Some((_, _, lo, hi)) = bounds(starts, settings, frames, voice.slice) {
+                voice.lo = lo as f64;
+                voice.hi = hi as f64;
+            }
+        }
         for voice in self.voices.iter_mut().filter(|v| v.stage != Stage::Idle) {
             for (out_l, out_r) in left.iter_mut().zip(right.iter_mut()) {
                 match voice.stage {
@@ -790,6 +849,17 @@ impl Instrument for Slicer {
                 voice.travel += step;
             }
         }
+        // The playheads for the panel.
+        let mut count = 0;
+        for voice in self.voices.iter().filter(|v| v.stage != Stage::Idle) {
+            if count < LIVE_VOICES {
+                self.live[1 + 2 * count] = voice.slice as f32;
+                self.live[2 + 2 * count] =
+                    (voice.pos / frames.max(1) as f64).clamp(0.0, 1.0) as f32;
+            }
+            count += 1;
+        }
+        self.live[0] = count.min(LIVE_VOICES) as f32;
     }
 }
 
