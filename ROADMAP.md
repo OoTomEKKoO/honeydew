@@ -7,7 +7,7 @@ Der Besitzer sortiert hier; Claude trägt nach jedem Build nach. Kurzfassung: **
 Aufwand: **S** klein, **M** mittel, **L** groß.
 
 ## 0. Als Nächstes
-1. **Sample-Browser optimieren** (nächster Build, Besitzer 30.11.): **Kategorien-Leiste oben**, im Theme gestaltet, fürs schnellere Suchen, gespeist von einem **automatischen Index**, der auch neue User-Samples selbst einordnet (Ordner und Dateinamen zuerst, dann Eigenschaften wie Länge und Tempo, später ggf. Klanganalyse). Die Projekt-Sample-Crate ist **nicht** Teil davon (siehe Ideen-Parkplatz).
+1. **Sampler-Umbau** (nächster Build, Besitzer 30.11.): Der Sampler (Basis: der Slicer, Kategorie 2) versteht **Drag and Drop** (Sample aus Browser oder Zeitleiste ziehen, länger über dem Instrument-Rack halten, dann in den Slicer ablegen) und bekommt neue Funktionen **nach dem Vorbild des Samplers in Bitwig und Ableton (Simpler/Sampler)**. Welche Funktionen zuerst, klärt die neue Sitzung per Fragen-Panel; Kandidaten: Start/Ende und Loop-Modi, manuelle Slice-Marker, Hüllkurve und Länge pro Slice, Filter und Modulation je Sample, Tonhöhe/Fein, Warp. Der **Sample-Browser-Umbau** (Kategorien, Index) ist zurückgestellt, bis der Besitzer ihn durchdacht hat.
 2. **Kleiner Build mit einem neuen Feature.** Vorschlag (noch nicht bestätigt): **Clips einfärben** (S, D1); der Besitzer entscheidet in der neuen Sitzung.
 2. Danach nach Absprache aus den Kategorien unten.
 
