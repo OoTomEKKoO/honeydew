@@ -88,9 +88,8 @@ impl SliceData {
     }
 
     fn try_from_bytes(payload: &[u8]) -> Option<Self> {
-        let (&[version, flags], rest) = payload.split_first_chunk::<2>()? else {
-            return None;
-        };
+        let ([version, flags], rest) = payload.split_first_chunk::<2>()?;
+        let (version, flags) = (*version, *flags);
         if version != VERSION {
             return None;
         }
@@ -250,7 +249,6 @@ fn mode_bits(mode: SliceMode) -> u8 {
 /// One settings record; every value clamped to what the engine accepts.
 fn record(b: &[u8]) -> SliceSettings {
     let f = |at: usize| f32::from_le_bytes([b[at], b[at + 1], b[at + 2], b[at + 3]]);
-    let u = |at: usize| u32::from_le_bytes([b[at], b[at + 1], b[at + 2], b[at + 3]]);
     let unit = |v: f32| {
         if v.is_finite() {
             v.clamp(0.0, 1.0)
@@ -274,8 +272,8 @@ fn record(b: &[u8]) -> SliceSettings {
         },
         fade_in: unit(f(5)),
         fade_out: unit(f(9)),
-        trim_start: u(13),
-        trim_end: u(17),
+        trim_start: unit(f(13)),
+        trim_end: unit(f(17)),
         attack: optional(f(21)),
         decay: optional(f(25)),
     }
@@ -297,8 +295,8 @@ mod tests {
                     mode: SliceMode::Loop,
                     fade_in: 0.25,
                     fade_out: 0.5,
-                    trim_start: 10,
-                    trim_end: 20,
+                    trim_start: 0.1,
+                    trim_end: 0.2,
                     attack: Some(0.4),
                     decay: None,
                 },

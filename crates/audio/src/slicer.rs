@@ -471,8 +471,9 @@ pub enum SliceMode {
 /// The settings of one slice, kept by the app next to the slice starts (the `HDSl` chunk of the module's `CSTM`). The
 /// default changes nothing: a Slicer without settings plays bit-exactly as before.
 ///
-/// Fades are fractions of the slice's (trimmed) length, at most half of it; trims are frames cut off the slice's start
-/// and end (so a slice can be shortened without moving its marker).
+/// Fades are fractions of the slice's (trimmed) length, at most half of it; trims are the fractions of the slice cut
+/// off its start and end (so a slice can be shortened without moving its marker), each clamped to 0 … 0.9 and
+/// together to 0.95.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SliceSettings {
     /// Linear gain, 1 = unchanged, up to [`MAX_SLICE_GAIN`].
@@ -482,9 +483,9 @@ pub struct SliceSettings {
     /// Fade-in and fade-out, 0 … 1 (of half the slice).
     pub fade_in: f32,
     pub fade_out: f32,
-    /// Frames cut from the slice's start and end.
-    pub trim_start: u32,
-    pub trim_end: u32,
+    /// The fractions of the slice cut from its start and end.
+    pub trim_start: f32,
+    pub trim_end: f32,
     /// This slice's Attack and Decay (0 … 1, the module's scale); `None` follows the module's knobs.
     pub attack: Option<f32>,
     pub decay: Option<f32>,
@@ -501,8 +502,8 @@ impl Default for SliceSettings {
             mode: SliceMode::Global,
             fade_in: 0.0,
             fade_out: 0.0,
-            trim_start: 0,
-            trim_end: 0,
+            trim_start: 0.0,
+            trim_end: 0.0,
             attack: None,
             decay: None,
         }
@@ -574,6 +575,20 @@ impl Slicer {
     }
 }
 
+/// The slice trims as clamped fractions (each 0 … 0.9, together at most 0.95; a non-finite one is 0).
+fn trims(start: f32, end: f32) -> (f64, f64) {
+    let clean = |v: f32| {
+        if v.is_finite() {
+            f64::from(v).clamp(0.0, 0.9)
+        } else {
+            0.0
+        }
+    };
+    let (start, end) = (clean(start), clean(end));
+    let scale = (0.95 / (start + end)).min(1.0);
+    (start * scale, end * scale)
+}
+
 /// The pad envelope's x = 0.95v + 0.05 as x⁴, for a knob value `v`.
 fn x4_of(v: f32) -> f64 {
     (0.95 * f64::from(v) + 0.05).powi(4)
@@ -609,11 +624,13 @@ impl Instrument for Slicer {
         let slice_end = self.slices.get(k + 1).copied().unwrap_or(frames);
         let set = self.settings.get(k).copied().unwrap_or_default();
         // The trims shorten the slice from both sides but never to nothing.
-        let lo = (start + set.trim_start as usize)
+        let (cut_start, cut_end) = trims(set.trim_start, set.trim_end);
+        let whole = slice_end.saturating_sub(start);
+        let lo = (start + (whole as f64 * cut_start) as usize)
             .min(slice_end.saturating_sub(1))
             .max(start);
         let hi = slice_end
-            .saturating_sub(set.trim_end as usize)
+            .saturating_sub((whole as f64 * cut_end) as usize)
             .max(lo + 1)
             .min(slice_end.max(lo + 1));
         // MONO is on at any nonzero value.

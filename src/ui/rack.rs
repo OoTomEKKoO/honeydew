@@ -1272,6 +1272,8 @@ struct CardEdits {
     sample: bool,
     /// A Slicer's `AUTO` was pressed ([`slicer::auto_pressed`]).
     auto: bool,
+    /// A Slicer's slice data (markers, per-slice settings) changed: the engine reads it at build.
+    slices: bool,
     /// The touch of a bound control.
     touch: Option<Touch>,
     /// The settings the engine gets, by key, in key order.
@@ -1462,6 +1464,19 @@ impl RackPanel {
     /// column's width, its aspect kept.
     fn card_height(&self, module: &ModuleInstance) -> f32 {
         let (column, u) = self.column;
+        // A Slicer with a loop grows: the slice controls show under the waveform, and `EXPAND` makes it taller still.
+        if module.type_id == slicer::TYPE_ID && !module.minimized && slicer::has_loop(module) {
+            let key = (self.channel, module.instance_id, module.type_id);
+            let expanded = self
+                .panels
+                .get(&key)
+                .is_some_and(|c| slicer::expanded(&c.state));
+            return if expanded {
+                slicer::EXPANDED_HEIGHT
+            } else {
+                slicer::LOADED_HEIGHT
+            };
+        }
         if let (Some((h, _)), soundfont_player::TYPE_ID, false) =
             (self.soundfont_phone, module.type_id, module.minimized)
         {
@@ -2211,8 +2226,10 @@ impl RackPanel {
         let (id, type_id) = (module.instance_id, module.type_id);
         let (rebuild, live): (Vec<_>, Vec<_>) =
             (edits.sent.into_iter()).partition(|&(key, _)| settings::rebuilds(type_id, key));
-        self.note_edit |= !rebuild.is_empty();
-        if type_id == slicer::TYPE_ID && !rebuild.is_empty() && !self.redetect.contains(&id) {
+        self.note_edit |= !rebuild.is_empty() || edits.slices;
+        // Only a changed Sensitivity re-detects (and so rewrites the clip for AUTO); the slice controls just rebuild.
+        let detector = rebuild.iter().any(|&(key, _)| !slicer::is_slice_key(key));
+        if type_id == slicer::TYPE_ID && detector && !self.redetect.contains(&id) {
             self.redetect.push(id);
         }
         if edits.auto {
@@ -2606,6 +2623,13 @@ impl RackPanel {
         if edited && moved && cstm::store(module, state) {
             card.cstm.clone_from(&module.file.custom_data);
             edits.stored = true;
+        }
+        // A Slicer's waveform and slice controls write the module's `HDSl` chunk themselves (the settings do not own
+        // it): a blob that changed behind the card's copy is a stored edit, and the engine reads it at its next build.
+        if module.type_id == slicer::TYPE_ID && card.cstm != module.file.custom_data {
+            card.cstm.clone_from(&module.file.custom_data);
+            edits.stored = true;
+            edits.slices = true;
         }
         // The engine gets what a build would read: the settings a user edit just stored in the blob (the
         // hook's among them: the Pitcher's notes after a Scale change), and a Multiband's soloed band, UI

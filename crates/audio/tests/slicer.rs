@@ -859,8 +859,8 @@ fn reverse_plays_the_slice_backwards_and_ends_at_its_start() {
 fn trims_cut_the_slice_from_both_ends() {
     let x = index_ramp(4000);
     let settings = SliceSettings {
-        trim_start: 500,
-        trim_end: 1000,
+        trim_start: 0.125,
+        trim_end: 0.25,
         ..Default::default()
     };
     let mut slicer = set_up(x.clone(), &[0], settings);
@@ -872,8 +872,8 @@ fn trims_cut_the_slice_from_both_ends() {
     assert_ne!(left[2000], 0.0);
     // Trims never remove a slice: a trim longer than the slice leaves one frame.
     let huge = SliceSettings {
-        trim_start: 99_999,
-        trim_end: 99_999,
+        trim_start: 0.9,
+        trim_end: 0.9,
         ..Default::default()
     };
     let mut slicer = set_up(x, &[0], huge);

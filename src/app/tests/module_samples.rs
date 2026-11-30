@@ -377,7 +377,7 @@ fn a_three_osc_on_vowel_a_renders_its_formant() {
 }
 
 // The Slicer's `LOAD SAMPLE`: it opens the picker, whose pick sets the module's `CSTM` `PATH` with no
-// undo step; the card then shows the loop's waveform, a tap on which opens the picker again, and the rebuilt engine
+// undo step; the card then shows the loop's waveform, and a `LOAD` button that opens the picker again, and the rebuilt engine
 // plays the loop's slices.
 
 /// The Slicer's instance id on its channel ([`CHANNEL`], after the rig's MiniSynth).
@@ -431,11 +431,19 @@ fn set_sens(rig: &mut Rig, sens: &[u8]) {
     rig.take();
 }
 
-/// The waveform's tap: where it is drawn.
+/// The waveform's interaction: where it is drawn (a tap there selects a slice).
 fn wave() -> Id {
     Id::new(("rack", CHANNEL))
-        .with(("rack card", SLICER))
-        .with("loop")
+        .with(("module panel", SLICER))
+        .with(2000)
+        .with("wave")
+}
+
+/// The `LOAD` button that replaces a loaded loop (the waveform's tap selects slices now).
+fn load_again() -> Id {
+    Id::new(("rack", CHANNEL))
+        .with(("module panel", SLICER))
+        .with(4040)
 }
 
 /// `LOAD SAMPLE`, then the picker's row `row` (1–6: our loops), which its close loads.
@@ -526,19 +534,19 @@ fn load_sample_opens_the_picker_whose_loop_pick_sets_the_path_with_no_undo_step(
 }
 
 #[test]
-fn a_tap_on_the_waveform_opens_the_picker_again_and_escape_changes_nothing() {
+fn the_load_button_opens_the_picker_again_and_escape_changes_nothing() {
     let mut rig = with_slicer();
     load_loop(&mut rig, 1);
     rig.frame(vec![]);
     let song = rig.app.song.clone();
     rig.take();
-    rig.click_id(wave());
+    rig.click_id(load_again());
     assert_eq!(rig.overlays(), [Overlay::Rack(CHANNEL), loop_picker()]);
     rig.frame(escape());
     assert_eq!(rig.overlays(), [Overlay::Rack(CHANNEL)]);
     assert_eq!((rig.app.song == song, rig.take()), (true, vec![]));
     // Another loop replaces it.
-    rig.click_id(wave());
+    rig.click_id(load_again());
     picker_row(&mut rig, 4);
     close_picker(&mut rig);
     assert_eq!(
@@ -571,7 +579,7 @@ fn a_user_loop_takes_its_user_path_and_the_channel_going_closes_the_picker() {
         Some([&0.25f32.to_le_bytes()[..], &[1]].concat())
     );
     rig.frame(vec![]);
-    rig.click_id(wave());
+    rig.click_id(load_again());
     assert!(rig.overlays().contains(&loop_picker()));
     rig.app.song.delete_channel(CHANNEL);
     rig.frame(vec![]);
