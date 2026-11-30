@@ -93,6 +93,16 @@ struct State {
     p: f32,
     /// The files [`send`] hands over.
     sent: Vec<PathBuf>,
+    /// The track header the drag is over: which, since when, and whether its dwell already fired.
+    header: Option<HeaderDwell>,
+}
+
+/// A drag's dwell over a track header ([`header_dwell`]).
+#[derive(Clone, Copy, PartialEq)]
+struct HeaderDwell {
+    target: (usize, usize),
+    since: f64,
+    done: bool,
 }
 
 fn id() -> Id {
@@ -393,6 +403,89 @@ pub fn dwell(ctx: &Context, key: Id, over: bool, secs: f64) -> f32 {
         ctx.request_repaint();
     }
     progress
+}
+
+/// The track headers' dwell (the rebuilt Slicer's drag route): while an in-app drag is over a row of the header `column`
+/// (`rows`: channel, lane, top, height, as [`playlist`]'s), that header shows it reacts (a tint that deepens and a ring that
+/// fills), and after [`DWELL_S`] a short vibration confirms and the call returns the header's `(channel, lane)`, once;
+/// the drag then goes on to the rack button. Moving to another header starts its dwell again.
+pub fn header_dwell(
+    ui: &Ui,
+    cx: &UiCtx,
+    column: Rect,
+    rows: &[(usize, usize, f32, f32)],
+) -> Option<(usize, usize)> {
+    let ctx = ui.ctx();
+    let mut s = state(ctx);
+    let pos = s
+        .dragged
+        .as_ref()
+        .and_then(|_| ui.input(|i| i.pointer.interact_pos()));
+    let over = pos.filter(|p| column.contains(*p)).and_then(|p| {
+        let row = rows.iter().find(|r| p.y >= r.2 && p.y < r.2 + r.3)?;
+        Some((
+            (row.0, row.1),
+            Rect::from_x_y_ranges(column.x_range(), row.2..=row.2 + r_h(row)),
+        ))
+    });
+    let Some((target, cell)) = over else {
+        if s.header.take().is_some() {
+            keep(ctx, s);
+        }
+        return None;
+    };
+    let now = ui.input(|i| i.time);
+    let mut dwell = match s.header {
+        Some(d) if d.target == target => d,
+        _ => HeaderDwell {
+            target,
+            since: now,
+            done: false,
+        },
+    };
+    let progress = (((now - dwell.since) / DWELL_S).clamp(0.0, 1.0)) as f32;
+    let accent = cx.theme.colors.accent.to_color32();
+    let painter = ctx.layer_painter(LayerId::new(Order::Tooltip, id()));
+    painter.rect_filled(cell, 0.0, accent.gamma_multiply(0.12 + 0.28 * progress));
+    dwell_ring(
+        ui,
+        cx,
+        cell.center(),
+        cell.width().min(cell.height()) * 0.35,
+        progress,
+    );
+    let fire = progress >= 1.0 && !dwell.done;
+    if fire {
+        dwell.done = true;
+        crate::haptics::strong(ctx);
+    }
+    s.header = Some(dwell);
+    keep(ctx, s);
+    ctx.request_repaint();
+    fire.then_some(target)
+}
+
+/// A playlist row's height (its fourth value).
+fn r_h(row: &(usize, usize, f32, f32)) -> f32 {
+    row.3
+}
+
+/// The in-app drag's file for a clip's sample `path` ([`start`] takes a file system path): built-in content is below
+/// [`crate::content::ROOT`], any other file resolves in its root. `None` for a path that is no file (a missing one).
+pub fn clip_file(
+    files: &crate::project_files::ProjectFiles,
+    path: &crate::flm::chunk::ContentPath,
+) -> Option<PathBuf> {
+    use crate::flm::chunk::{ContentPath, ContentRoot};
+    if let ContentPath::Shorthand {
+        root: ContentRoot::App,
+        relative,
+    } = path
+        && let Some(inside) = relative.strip_prefix("Built-in/")
+    {
+        return Some(Path::new(crate::content::ROOT).join(inside));
+    }
+    files.resolve(path)
 }
 
 /// The ring that fills around a target while a drag dwells on it (`progress` 0 … 1): a faint full circle and the
@@ -807,5 +900,58 @@ mod tests {
         s.target = None;
         keep(&ctx, s);
         assert_eq!(target(pos2(50.0, 50.0)), None);
+    }
+
+    /// A drag held over a track header fires once after a second (returning that header), starts again on another
+    /// header, and does nothing off the column or without a drag.
+    #[test]
+    fn a_drag_over_a_track_header_fires_once_after_a_second() {
+        use crate::theme::theme_by_id;
+        let theme = theme_by_id(0);
+        let m =
+            crate::metrics::Metrics::from_pixels_per_point(1.0, crate::metrics::DEFAULT_UI_SCALE);
+        let cx = UiCtx {
+            theme: &theme,
+            m: &m,
+        };
+        let ctx = Context::default();
+        let column = Rect::from_min_size(pos2(0.0, 100.0), vec2(50.0, 400.0));
+        let rows = [(0, 0, 100.0, 100.0), (1, 0, 200.0, 100.0)];
+        let mut time = 10.0;
+        let mut at = |at: Pos2, dt: f64| {
+            time += dt;
+            let mut fired = None;
+            let _ = ctx.run(
+                eframe::egui::RawInput {
+                    time: Some(time),
+                    events: vec![eframe::egui::Event::PointerMoved(at)],
+                    ..Default::default()
+                },
+                |ctx| {
+                    eframe::egui::CentralPanel::default().show(ctx, |ui| {
+                        fired = header_dwell(ui, &cx, column, &rows);
+                    });
+                },
+            );
+            fired
+        };
+        // No drag: nothing, however long.
+        assert_eq!(at(pos2(20.0, 150.0), 0.0), None);
+        assert_eq!(at(pos2(20.0, 150.0), 2.0), None);
+        start(&ctx, Path::new("a.wav"), "a");
+        assert_eq!(at(pos2(20.0, 150.0), 0.1), None);
+        assert_eq!(at(pos2(20.0, 150.0), 0.5), None);
+        assert_eq!(at(pos2(20.0, 150.0), 0.6), Some((0, 0)));
+        assert_eq!(at(pos2(20.0, 150.0), 0.5), None, "once");
+        // Another header starts over; off the column resets.
+        assert_eq!(at(pos2(20.0, 250.0), 0.1), None);
+        assert_eq!(at(pos2(20.0, 250.0), 1.1), Some((1, 0)));
+        assert_eq!(at(pos2(300.0, 250.0), 0.1), None);
+        assert_eq!(at(pos2(20.0, 250.0), 0.1), None);
+        assert_eq!(
+            at(pos2(20.0, 250.0), 1.1),
+            Some((1, 0)),
+            "again after leaving"
+        );
     }
 }

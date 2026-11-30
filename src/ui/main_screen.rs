@@ -697,21 +697,6 @@ impl MainScreen {
             );
             let track = (i, channel, lane, at);
             self.header_gestures(ui, app, &mut response, track, scroll, tracks, actions);
-            // A library file dragged over this header for a second makes its track current, so that the track's
-            // instrument takes the drop once the rack is open (the Slicer's loop).
-            if crate::ui::file_drag::dragging(ui.ctx()) {
-                let hit = header.intersect(track_area);
-                let at_pointer = ui.input(|i| i.pointer.interact_pos());
-                let over = at_pointer.is_some_and(|p| hit.contains(p));
-                let key = Id::new(("track_header dwell", i));
-                let progress =
-                    crate::ui::file_drag::dwell(ui.ctx(), key, over, crate::ui::file_drag::DWELL_S);
-                let radius = hit.width().min(hit.height()) * 0.4;
-                crate::ui::file_drag::dwell_ring(ui, &cx, hit.center(), radius, progress);
-                if progress >= 1.0 && (channel, lane) != self.clips.current_track(app) {
-                    self.make_current(app, channel, lane, actions);
-                }
-            }
             if !visible(at) {
                 continue;
             }
@@ -741,7 +726,10 @@ impl MainScreen {
         );
         // Children get the touch first: a held header, a marquee (or the hold that starts one) takes it from the
         // scroller; a ruler press waiting for its long press leaves it the scroller's until a range starts.
-        if self.header_busy || self.clips.busy(ui.input(|i| i.time)) {
+        if self.header_busy
+            || self.clips.busy(ui.input(|i| i.time))
+            || crate::ui::file_drag::dragging(ui.ctx())
+        {
             self.scroller.yield_touch();
         }
         let snap = self
@@ -929,6 +917,13 @@ impl MainScreen {
         let unit = self.snap.grid(auto, app.song.time_sig);
         let area = (track_area, grid);
         crate::ui::file_drag::playlist(ui, &cx, app.song, area, (&rows, row_h), axis, unit);
+        // A library file held over a track's header for a second makes that track current (the rack's Slicer takes the
+        // drop), with a short vibration to say so.
+        if let Some((channel, lane)) = crate::ui::file_drag::header_dwell(ui, &cx, column, &rows)
+            && (channel, lane) != self.clips.current_track(app)
+        {
+            self.make_current(app, channel, lane, actions);
+        }
         // A view that moved goes into the song, saved with it (HEAD@296; no edit, nor an unsaved change).
         if before != self.view() {
             let (beat_w, row_h) = (self.axis(0.0, m).beat_w, self.row_h(m));
@@ -1330,6 +1325,7 @@ impl MainScreen {
                 let radius = pill.width().min(pill.height()) * 0.5;
                 crate::ui::file_drag::dwell_ring(ui, cx, pill.center(), radius, progress);
                 if progress >= 1.0 {
+                    crate::haptics::strong(ui.ctx());
                     actions.nav = Some(Nav::Toggle(Overlay::Rack(selected)));
                 }
             }

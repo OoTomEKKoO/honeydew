@@ -173,3 +173,34 @@ fn a_tesla_score_takes_the_channels_next_free_track_at_the_playhead() {
     assert_eq!(tracks(&rig), [(Notes, vec![0, 512]), (Notes, vec![256])]);
     assert_eq!(rig.app.history.steps(), steps + 2);
 }
+
+/// An audio clip held still for 0.8 s is picked up as a file drag (the browser's drag mode), with its sample's file; a
+/// shorter hold, or a move, is only the clip's own gesture.
+#[test]
+fn an_audio_clip_held_still_is_picked_up_as_a_file_drag() {
+    let mut rig = Rig::new();
+    rig.app.add_bare_channel(ChannelKind::AudioClip, 0);
+    rig.frame(vec![]);
+    drop_at(&mut rig, pos2(600.0, header(1).y), &["a.wav"]);
+    let on_clip = pos2(640.0, header(1).y);
+    // Held 0.4 s: a long press, not a pick-up.
+    rig.press(on_clip);
+    for _ in 0..4 {
+        rig.frame(vec![]);
+    }
+    assert!(!crate::ui::file_drag::dragging(&rig.ctx));
+    rig.release(on_clip);
+    rig.frame(vec![]);
+    // Held 1 s: the drag has started.
+    rig.press(on_clip);
+    for _ in 0..10 {
+        rig.frame(vec![]);
+    }
+    assert!(crate::ui::file_drag::dragging(&rig.ctx));
+    // Let go over nothing: the drag ends and the clip is where it was.
+    let before = clips(&rig, 1);
+    rig.release(pos2(2.0, 2.0));
+    rig.frame(vec![]);
+    assert!(!crate::ui::file_drag::dragging(&rig.ctx));
+    assert_eq!(clips(&rig, 1), before);
+}

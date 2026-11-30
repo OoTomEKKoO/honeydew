@@ -86,6 +86,9 @@ pub(crate) fn hold_square(at: Pos2, u: f32, elapsed: f64) -> Option<Rect> {
     (side > 0.0).then(|| Rect::from_center_size(at, Vec2::splat(side)))
 }
 
+/// How long an audio clip is held still to be picked up as a file drag (s): well past the 300 ms long press.
+const PICK_UP_S: f64 = 0.8;
+
 /// A marquee from its long press on empty grid: the touch-down point, the finger, and whether the finger has dragged it
 /// (beyond the calm zone after the long press, or at once with the selection modifier).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -838,6 +841,7 @@ impl Clips {
                 self.touch = Some(touch);
             } else {
                 nav = self.decide(app, touch, (pos, now, down), rows, (axis, snap));
+                self.pick_up(ui, app, (pos, now, down), m.u(1.0));
             }
             if let Some(t) = self.touch.filter(|t| matches!(t.on, Target::Lane(..))) {
                 // A held touch on empty space grows the marquee's square.
@@ -1148,6 +1152,38 @@ impl Clips {
         } else {
             self.group.clone()
         }
+    }
+
+    /// The rebuilt Slicer's route for a clip's sample: an audio clip held still for [`PICK_UP_S`] is picked up, as a
+    /// browser's file is, and the drag goes on from there ([`crate::ui::file_drag`]: over a track header, the rack button, the
+    /// Slicer's card). A short vibration says so, and the touch is no clip gesture any more.
+    fn pick_up(
+        &mut self,
+        ui: &egui::Ui,
+        app: &mut AppCtx,
+        (pos, now, down): (Option<Pos2>, f64, bool),
+        u: f32,
+    ) {
+        let Some(t) = self.touch else { return };
+        let Target::Clip(at, _) = t.on else { return };
+        if t.cancelled || !down || now - t.since < PICK_UP_S || gesture::left_calm(t.origin, pos, u)
+        {
+            return;
+        }
+        let lane = (app.song.channels.get(at.channel)).and_then(|c| c.lanes.get(at.lane));
+        let clip = lane.and_then(|l| l.clips.iter().find(|c| c.id == at.id));
+        let path = clip.and_then(|c| c.file.sample.as_ref()?.file.path.as_ref());
+        let Some(file) = path.and_then(|p| crate::ui::file_drag::clip_file(app.files, p)) else {
+            return;
+        };
+        let name = file
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        crate::ui::file_drag::start(ui.ctx(), &file, &name);
+        crate::haptics::strong(ui.ctx());
+        self.touch = None;
+        self.selected = t.prior;
     }
 
     /// One frame of `touch` with the pointer at `pos` at time `now`, `down` while the button is: a drag once it leaves
