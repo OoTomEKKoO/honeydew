@@ -1,0 +1,93 @@
+# ROADMAP.md – Plan des Forks, nach Kategorien (Stand 30.11., Paket 12)
+
+Der Besitzer sortiert hier; Claude trägt nach jedem Build nach. Kurzfassung: **was schon da ist**, **was als Nächstes kommt**,
+**was später kommt**, und **Ideen ohne Termin** (Parkplatz). Die ausführlichen alten Pläne mit Recherche stehen in
+`FORK_ARCHIV.md` (Abschnitt „Alter Plan bis 30.11."). Die Kennungen (A1, B3, C1 …) stammen aus diesem alten Plan.
+
+Aufwand: **S** klein, **M** mittel, **L** groß.
+
+## 0. Als Nächstes
+1. **Kleiner Build mit einem neuen Feature** (der Besitzer nennt es).
+2. Danach nach Absprache aus den Kategorien unten.
+
+## 1. Oberfläche und Bedienung (UI)
+**Offen**
+- **Automation direkt in der Zeitleiste** (L, B1/B2): Zeile aufklappen und anzeigen, dann Punkte setzen/ziehen, zeichnen, Auswahl und Zwischenablage; Voraussetzung ist die gemeinsame Zeit- und Wertgeometrie von Playlist und Editor.
+- **Clips manuell einfärben** (S, D1).
+- **Marker-Spur mit Text** (S bis M, D2; `Section` gibt es schon).
+- **Gestaltung weiter** (M, F): Kartenkopf sparen, Theme-Akzente, VOICES- und FX-Seite im neuen Stil, Ein-/Zwei-Seiten-Wahl speichern, auf andere Module übertragen.
+- **MIDI-Controller** (S bis M, D7): erst klären, was fehlt (MIDI-Learn überall, Presets, Pitchbend, USB-OTG, Bluetooth-MIDI).
+- **Latch/Touch-Schalter** für die Automationsaufnahme im Transport (S bis M; Kern in `app/auto_record.rs` vorhanden).
+
+**Erledigt (auf dem Handy bestätigt oder getestet)**
+- Playlist: Navigator-Leiste (Ziehen, Zoom mit zwei Fingern, Ein/Aus im Transport), Loop-Griffe am Clip-Ende (oben wiederholt, unten verlängert; Polymeter), schwebende Clip-Leiste als runde Karte mit größerer Schrift, Insert-Menü als Karte.
+- Track-Köpfe: Pan/Level als Knobs, zugeklappt 2 U, aufgeklappt mit Name oben in der bunten Zelle.
+- Farbmenü mit drei Paletten (Vivid, Pastel, Earth).
+- Editoren auf halber Höhe, Rack-Menüs, Transport mit Sample-Browser-Knopf, Browser blendet sich beim Ziehen aus.
+- Haptik: kräftiger Tick bei Fenstern und Play/Stop/Rec, feiner Tick pro angezeigtem Reglerschritt, abschaltbar.
+- Themes (Graphite, Bogen-Regler, Modulationsring mit Live-Punkt).
+
+## 2. Neue Module (Instrumente und Effekte)
+**Offen**
+- **Snake** (L, MDD Snake aus Ableton als Notiz-Effekt, später): Stufe 1 Noten/Gates/Velocities, Stufe 2 „Custom" als Modulation auf Parameter nachfolgender Module. Grundlage: Arpeggiator plus Zielwahl des Modulators.
+- **Arpeggiator-Update** (L, C3): eigene Muster pro Schritt (Pitch, Velocity, Länge, Wahrscheinlichkeit), polyrhythmische Spuren.
+- **Modulator: mehr LFO-Formen, Grafik, MSEG** (L, A3).
+- **EQ mit mehr Bändern und Analyser** (M, D4).
+- **Trance Delay aufwerten** (M): 3/16-Timing, moderne Oberfläche.
+- **Slicer-Regler** für Länge, Start, Ende pro Slice (M, C4).
+- **Sampler-Umbau** (L, E2): Start/Ende, Loop; Basis ist der Slicer; zusammen mit Dateimanager-Drop.
+
+**Erledigt**
+- GM Synth mit Wavetable-Oszillatoren (12 Tabellen, POS A/B, 3D-Vorschau), Mod-Matrix, Hüllkurven mit Zeitachse, Filter mit Zusatztypen und DRIVE, Spektrum, LFO-Notenwerte.
+- Custom-WAV und Single-Cycle-Import (A2).
+- Modulator-Modul (Hüllkurve, LFO, Zufall) mit Zielwahl.
+
+## 3. Klang
+**Offen**
+- **Warp-Modi für Wavetables** (M, A1).
+- **Mehr Hüllkurven/LFOs im GM Synth** (S bis M, A4; EG/LFO pro Stimme, freie Hz-Rate).
+- **Hüllkurven-Punkte mit dem Finger ziehen** (M).
+- **Oszillator-Qualität** gegen FL Mobile messen und verbessern (Interpolation, Aliasing) und **Filter „steril"** (Sättigung, Resonanz).
+
+## 4. Automation und P-Locks
+**Offen**
+- **P-Locks vervollständigen** (M bis L): Locks folgen Kopieren/Verschieben/Teilen, Drum-/Step-Editor, Kanalregler.
+- **Automation im Piano Roll zeichnen** (L, B3) und **S-Pen** (M, B4; braucht wahrscheinlich einen kleinen Java-Teil).
+
+**Erledigt**
+- P-Locks Stufe 1 im Piano Roll, Locks folgen Noten.
+- Zeichenmodus im Automations-Editor (Punkte/Zeichnen, glatt/Stufen).
+
+## 5. Routing, Rack und Sequencing
+**Offen**
+- **Rack-Zweige** (L, C1): Instrument plus eigene Effektkette, eigene Note-Quelle je Zweig; Skizze vorher abstimmen.
+- **Drum-Sends** (M, C2): Drum-Rack-Sequenzen an Synths per MIDI-Sends.
+
+**Erledigt**
+- Drum-Editor: Sample auf ein Pad ziehen, neues Pad durch Ziehen unter die letzte Zeile, Autoscroll am Rand.
+- Clip-Schleife frei auf dem Raster (Polymeter in der Playlist).
+
+## 6. Import, Dateien und Ablegen
+**Offen**
+- **mp3 im Mehrfachimport** klappt nicht (S bis M).
+
+**Erledigt**
+- Ablegen von außen auf Android (Dateimanager im Mehrfenstermodus/DeX), Mehrfach- und Ordner-Import, Browser blendet sich beim Ziehen aus, Importieren im Hintergrund.
+
+## 7. Kleine Tweaks
+- **DEST Off als Menüeintrag** statt Schalter (S bis M; größerer Umbau).
+- Name im aufgeklappten Track-Kopf wird bei langen Namen auf 2 U gekürzt: bei Bedarf Schrift/Aufteilung nachbessern.
+- Haptik: eigener Tick fürs Einrasten (Raster, Snap), falls gewünscht.
+
+## 8. Projekt und Veröffentlichung
+- Upstream-Änderungen von `daijro/honeydew` gezielt übernehmen (cherry-pick; Repo mit `add_repo` anhängen).
+- Vor einer Veröffentlichung: GPL-Pflichten, Name/Branding prüfen (siehe `CLAUDE.md`), FL-Mobile-Kompatibilität der Songs prüfen.
+- Später: **Desktop-/DeX-Modus** (L, E1): Tastenkürzel, Hover, Mausrad, Rechtsklick-Menüs, dichtere Skalierung.
+
+## 9. Ideen (Parkplatz, keine Zusage und kein Termin)
+Hier landen Gedanken, die nicht auf der Roadmap stehen sollen, aber nicht verloren gehen dürfen. Neue Einträge: Datum, ein Satz, Herkunft.
+- **Schrittlänge pro Pad im Drum-Sequencer** (Polymeter im Step-Sequencer, 30.11.): wurde gebaut und wieder zurückgebaut (Griff ließ sich nicht ziehen, Bedienung umständlich). Der Weg wäre ein neues, einfacheres Konzept; die Datenfelder und der Engine-Teil waren fertig und getestet (Git-Verlauf, Commit `645b7a7`).
+- **Rack-Scrollleiste mit Einrasten** (D5): als Griff gebaut, dann entfernt (schwer zu greifen, verstellte Knobs). Neu denkbar als ruhige Randleiste.
+- **Zweiter Finger bedient die Oberfläche, während der erste zieht** (J): geht mit egui nicht allgemein; nur pro Widget möglich (die Transportleiste wurde probiert und entfernt, nicht gewünscht).
+- **Level per Halte-Geste im zugeklappten Track-Kopf, Mute-Schalter dort**: probiert, störte das Verschieben der Tracks; entfernt.
+- **Allgemeine Android-Stifteingabe mit Druck/Neigung** (über B4 hinaus).
