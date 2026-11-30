@@ -3,6 +3,7 @@
 //! layer, below the Modules browser's `Order::Middle` backdrop.
 
 use eframe::egui::{self, UiBuilder};
+use honeydew_audio::device::AudioCommand;
 
 use super::{AppCtx, Nav, Overlay};
 use crate::audio_engine::slicer::write_auto_clip;
@@ -125,6 +126,9 @@ use crate::ui::rack::METER_RINGS;
 
 /// The 25 ms peaks of the open input's ports that channel `id` takes, newest first: its stored port, or the louder of
 /// its pair (`Input 1` without a stored input, as the monitor takes it).
+/// How long a tapped slice plays before it is let go (s).
+const AUDITION_S: f64 = 0.4;
+
 fn input_peaks(input: &LiveInput, id: i32) -> [f32; METER_RINGS] {
     let ports = input.ports.iter().find(|p| p.0 == id);
     let (first, second) = ports.map_or((0, None), |&(_, first, second)| (first, second));
@@ -260,6 +264,35 @@ pub fn show(
         let samples = &mut app.audio.samples;
         rewrote |= write_auto_clip(app.song, channel, id, samples, &read, always, held);
     }
+    // A tapped slice plays once (its key, velocity 1) and is let go again a moment later, so that Gate and Loop slices end.
+    let (now, off_id) = (ui.input(|i| i.time), egui::Id::new("slicer audition off"));
+    let mut pending: Vec<(f64, usize, u8)> = ui.data(|d| d.get_temp(off_id)).unwrap_or_default();
+    for &(id, slice) in &actions.audition {
+        let channels = &app.song.channels;
+        let key = channels
+            .get(channel)
+            .and_then(|c| crate::audio_engine::slicer::slice_key(c, &app.audio.samples, id, slice));
+        if let Some(key) = key {
+            app.audio.send(AudioCommand::NoteOn {
+                channel,
+                key,
+                velocity: 1.0,
+            });
+            pending.push((now + AUDITION_S, channel, key));
+        }
+    }
+    pending.retain(|&(due, channel, key)| {
+        let over = now >= due;
+        if over {
+            app.audio.send(AudioCommand::NoteOff { channel, key });
+        }
+        !over
+    });
+    if !pending.is_empty() {
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(60));
+    }
+    ui.data_mut(|d| d.insert_temp(off_id, pending));
     // `Create FX Channel`: the new send channel goes last, so no channel index moves.
     let created = actions
         .create_send

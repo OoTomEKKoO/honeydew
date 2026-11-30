@@ -22,7 +22,7 @@ use eframe::egui::ecolor::Hsva;
 use eframe::egui::{Color32, Context, Id, Mesh, Rect, Sense, Shape, Stroke, Ui, pos2};
 use honeydew_audio::sample::SampleData;
 use honeydew_audio::sample_edit::peaks;
-use honeydew_audio::slicer::{MAX_SLICE_GAIN, SliceMode};
+use honeydew_audio::slicer::{MAX_SLICE_GAIN, MAX_SLICE_PITCH, SliceMode};
 
 use crate::audio_engine::slicer::{loop_path, module_data, module_slices, module_slices_soon};
 use crate::audio_engine::slicer_data::SliceData;
@@ -37,8 +37,8 @@ use crate::ui::audio_editor::{add_column, pixel_columns, wave_rows};
 pub const TYPE_ID: u16 = 33;
 /// The card height in U once a loop is loaded: the waveform over four rows of controls; and with `EXPAND` on, the
 /// waveform four times as tall.
-pub const LOADED_HEIGHT: f32 = 17.0;
-pub const EXPANDED_HEIGHT: f32 = 24.0;
+pub const LOADED_HEIGHT: f32 = 18.0;
+pub const EXPANDED_HEIGHT: f32 = 25.0;
 
 /// Whether `module` has a loop (its `CSTM` `PATH` names one).
 pub fn has_loop(module: &ModuleInstance) -> bool {
@@ -75,23 +75,35 @@ const JOIN: u32 = 4032;
 const DETECT: u32 = 4033;
 /// `RESET`: the selected slice's settings back to the defaults.
 const RESET: u32 = 4034;
-/// The selected slice's controls: Gain, Fade in, Fade out, Attack, Decay, Start trim, End trim, Mode, Reverse.
+/// `ZERO`: markers snap to the nearest zero crossing (screen only).
+const ZERO: u32 = 4050;
+/// A tap on a slice asks for it to play once: the slice index + 1, taken by the rack ([`take_audition`]). Screen only.
+const AUDITION: u32 = 4051;
+/// The selected slice's controls: Gain, Attack (its fade in, an S curve), Decay (its fade out, an S curve), Start trim,
+/// End trim, Mode, Reverse, Pan, Pitch (semitones) and Fine (cents).
 const GAIN: u32 = 4100;
-const FADE_IN: u32 = 4101;
-const FADE_OUT: u32 = 4102;
-const S_ATTACK: u32 = 4103;
-const S_DECAY: u32 = 4104;
+const ATTACK: u32 = 4101;
+const DECAY: u32 = 4102;
 const TRIM_START: u32 = 4105;
 const TRIM_END: u32 = 4106;
 const MODE: u32 = 4107;
 const REVERSE: u32 = 4108;
+const S_PAN: u32 = 4109;
+const S_PITCH: u32 = 4110;
+const S_FINE: u32 = 4111;
 /// Every key that belongs to the slice data (the engine rebuilds when one is edited, see [`is_slice_key`]).
-const SLICE_KEYS: [u32; 9] = [
-    GAIN, FADE_IN, FADE_OUT, S_ATTACK, S_DECAY, TRIM_START, TRIM_END, MODE, REVERSE,
+const SLICE_KEYS: [u32; 10] = [
+    GAIN, ATTACK, DECAY, TRIM_START, TRIM_END, MODE, REVERSE, S_PAN, S_PITCH, S_FINE,
 ];
 /// The grid's parts by `GRID` item.
+/// The first six `GRID` items are that many equal parts; the rest are note values: slices as long as that note at the
+/// loop's tempo ([`NOTE_BEATS`]).
 const GRID_PARTS: [usize; 6] = [2, 4, 8, 16, 32, 64];
-const GRID_ITEMS: &[&str] = &["2", "4", "8", "16", "32", "64"];
+const GRID_ITEMS: &[&str] = &[
+    "2", "4", "8", "16", "32", "64", "1/4", "1/8", "1/16", "1/32",
+];
+/// The beats of each note-value item after the parts: a quarter, an eighth, a sixteenth, a thirty-second.
+const NOTE_BEATS: [f64; 4] = [1.0, 0.5, 0.25, 0.125];
 const MODE_ITEMS: &[&str] = &["Global", "One-shot", "Gate", "Loop"];
 /// The most a trim knob reaches, as a fraction of the slice.
 const TRIM_MAX: f32 = 0.9;
@@ -102,6 +114,12 @@ const GRAB_U: f32 = 1.0;
 /// without a re-detect.
 pub fn is_slice_key(key: u32) -> bool {
     SLICE_KEYS.contains(&key)
+}
+
+/// Takes the tap-to-hear request the waveform left in `state`: the slice to play once.
+pub fn take_audition(state: &mut PanelState) -> Option<usize> {
+    let v = state.settings.remove(&AUDITION)?;
+    (v >= 1.0).then(|| v as usize - 1)
 }
 
 /// Slice `k`'s colour: hues spread by the golden ratio so that neighbours differ, the same for the bands, the markers
@@ -229,7 +247,7 @@ fn waveform(
     // The buttons act on their press (the first pass they read down).
     let pushed = ui.data(|d| d.get_temp::<usize>(id.with("pushed")));
     if pushed == Some(selected) {
-        for (key, shown) in controls_of(&data, selected, module) {
+        for (key, shown) in controls_of(&data, selected) {
             let now = state.settings.get(&key).copied().unwrap_or(shown);
             if (now - shown).abs() > 1e-4
                 && let Some(slice) = data.settings_mut(selected)
@@ -247,8 +265,23 @@ fn waveform(
         edited = true;
     }
     if press(SPLIT) {
-        let parts = state.settings.get(&GRID).map_or(1, |&v| v as usize);
-        data.set_grid(frames, GRID_PARTS[parts.min(GRID_PARTS.len() - 1)]);
+        let item = state.settings.get(&GRID).map_or(1, |&v| v as usize);
+        let parts = match item.checked_sub(GRID_PARTS.len()) {
+            None => GRID_PARTS[item.min(GRID_PARTS.len() - 1)],
+            // A note value: slices that long at the loop's tempo (its marker, else detected, else 120).
+            Some(note) => {
+                let bpm = (sample.meta.tempo.map(f64::from))
+                    .or_else(|| honeydew_audio::slicer::tempo(&sample))
+                    .unwrap_or(120.0);
+                note_parts(
+                    frames,
+                    sample.sample_rate,
+                    bpm,
+                    NOTE_BEATS[note.min(NOTE_BEATS.len() - 1)],
+                )
+            }
+        };
+        data.set_grid(frames, parts);
         edited = true;
     }
     if press(JOIN) {
@@ -275,6 +308,17 @@ fn waveform(
     let grab = cx.m.u(GRAB_U);
     let x_of =
         |frame: f64| rect.left() + ((frame / frames as f64 - start0) / span0) as f32 * rect.width();
+    // ZERO: a marker settles on the nearest zero crossing within a few pixels' worth of frames.
+    let zero = state.settings.get(&ZERO).is_some_and(|&v| v >= 0.5);
+    let reach =
+        ((span0 * frames as f64 / f64::from(rect.width().max(1.0))) * 14.0).max(32.0) as usize;
+    let snap = |frame: u32| {
+        if zero {
+            nearest_zero_crossing(&sample.left, frame as usize, reach) as u32
+        } else {
+            frame
+        }
+    };
     let drag_id = id.with("marker");
     if response.drag_started() {
         let near = response.interact_pointer_pos().and_then(|p| {
@@ -291,6 +335,13 @@ fn waveform(
             (Some(k), Some(p)) => {
                 data.take_over(&shown_slices(ui, id, module, &sample));
                 let frame = at(p.x).clamp(0.0, frames as f64) as u32;
+                let frame = snap(frame);
+                // A light tick each time the marker settles on another zero crossing.
+                let last = id.with("zero last");
+                if zero && ui.data(|d| d.get_temp::<u32>(last)) != Some(frame) {
+                    crate::haptics::fine(ui.ctx());
+                }
+                ui.data_mut(|d| d.insert_temp(last, frame));
                 edited |= data.move_marker(k, frame, frames as u32).is_some();
                 state.settings.insert(SEL, k as f32);
             }
@@ -303,10 +354,14 @@ fn waveform(
         let frame = at(p.x).clamp(0.0, frames as f64) as u32;
         if let Some(k) = SliceData::slice_at(&starts, frame) {
             state.settings.insert(SEL, k as f32);
+            // The tap plays the slice once, so that it can be heard (the rack sends the note).
+            if response.clicked() {
+                state.settings.insert(AUDITION, (k + 1) as f32);
+            }
         }
         if response.double_clicked() {
             data.take_over(&shown_slices(ui, id, module, &sample));
-            if let Some(k) = data.add_marker(frame, frames as u32) {
+            if let Some(k) = data.add_marker(snap(frame), frames as u32) {
                 state.settings.insert(SEL, k as f32);
                 edited = true;
             }
@@ -327,7 +382,7 @@ fn waveform(
     let selected = selected.min(starts.len().saturating_sub(1));
     // The knobs show the selected slice's settings from here on.
     let data = module_data(module);
-    for (key, shown) in controls_of(&data, selected, module) {
+    for (key, shown) in controls_of(&data, selected) {
         state.settings.insert(key, shown);
     }
     ui.data_mut(|d| d.insert_temp(id.with("pushed"), selected));
@@ -353,20 +408,28 @@ fn waveform(
     let first = view_start * frames as f64;
     let channels = (std::iter::once(&sample.left).chain(&sample.right)).zip(posted.summary.iter());
     let mut mesh = Mesh::default();
-    let mut curves = Vec::new();
+    let text = cx.theme.colors.text.to_color32();
+    // A faint zero line through each channel, under the waveform.
+    for row in wave_rows(rect, sample.right.is_some()) {
+        let line = [pos2(rect.left(), row.0), pos2(rect.right(), row.0)];
+        clip.line_segment(line, Stroke::new(cx.m.t(), text.gamma_multiply(0.16)));
+    }
     for ((samples, summary), row) in channels.zip(wave_rows(rect, sample.right.is_some())) {
         if per_column < 1.0 {
-            // Zoomed in past a frame a column: the waveform is a curve through the samples (interpolated between them),
-            // not blocks of one sample.
+            // Zoomed in past a frame a column: each column is the span the interpolated curve covers across it (and
+            // a sample inside it), so that it is the same bars as at any zoom, drawn through the samples.
             let at = |i: usize| (first + i as f64 * per_column).clamp(0.0, (frames - 1) as f64);
-            let line = (0..=width).map(|i| {
-                let v = lerp_sample(samples, at(i));
-                pos2(x0 + i as f32 * px, row.0 - v * row.1)
-            });
-            curves.push(Shape::line(
-                line.collect(),
-                Stroke::new(1.5 * cx.m.t(), ink),
-            ));
+            for i in 0..width {
+                let (a, b) = (at(i), at(i + 1));
+                let (va, vb) = (lerp_sample(samples, a), lerp_sample(samples, b));
+                let (mut lo, mut hi) = (va.min(vb), va.max(vb));
+                let inside = b.floor();
+                if inside > a {
+                    let v = samples[(inside as usize).min(frames - 1)];
+                    (lo, hi) = (lo.min(v), hi.max(v));
+                }
+                add_column(&mut mesh, x0 + i as f32 * px, (lo, hi), row, px, ink);
+            }
             continue;
         }
         for (i, peak) in peaks(samples, summary, per_column, first, width)
@@ -377,7 +440,6 @@ fn waveform(
         }
     }
     clip.add(mesh);
-    clip.extend(curves);
     // The markers: a line in the slice's colour, wider on the selected slice.
     for (k, &start) in starts.iter().enumerate() {
         // On the device pixel column that holds the frame, as before.
@@ -392,40 +454,64 @@ fn waveform(
             clip.rect_filled(line, 0.0, slice_color(k));
         }
     }
-    // The selected slice's trims (shaded), fades (ramps) and the controls take its colour.
+    // Every slice's trims (shaded) and fades (thin S curves) stay in the window, the selected slice's stronger; the slice
+    // controls take the selected slice's colour.
     let colour = slice_color(selected);
-    if let Some(&start) = starts.get(selected) {
-        let end = starts.get(selected + 1).map_or(frames as u32, |&e| e);
-        let set = data.settings_of(selected);
+    let marker = cx.m.t() * 3.0;
+    for (k, &start) in starts.iter().enumerate() {
+        let end = starts.get(k + 1).map_or(frames as u32, |&e| e);
+        let set = data.settings_of(k);
         let (lo, hi, fade_in, fade_out) = slice_edges(start, end, &set);
-        let shade = cx.theme.colors.background.to_color32().gamma_multiply(0.6);
+        let strength = if k == selected { 1.0 } else { 0.55 };
+        // Nothing of this slice is drawn left of its own marker.
+        let band = Rect::from_x_y_ranges(
+            (x_of(f64::from(start)) + marker).max(rect.left())
+                ..=x_of(f64::from(end)).min(rect.right()),
+            rect.y_range(),
+        );
+        if band.width() <= 0.0 {
+            continue;
+        }
+        let paint = painter.with_clip_rect(band);
+        let shade = cx
+            .theme
+            .colors
+            .background
+            .to_color32()
+            .gamma_multiply(0.6 * strength);
         for (a, b) in [(start, lo), (hi, end)] {
-            let band = Rect::from_x_y_ranges(
-                x_of(f64::from(a)).max(rect.left())..=x_of(f64::from(b)).min(rect.right()),
-                rect.y_range(),
-            );
-            if band.width() > 0.0 {
-                clip.rect_filled(band, 0.0, shade);
+            if b > a {
+                let cut =
+                    Rect::from_x_y_ranges(x_of(f64::from(a))..=x_of(f64::from(b)), rect.y_range());
+                paint.rect_filled(cut, 0.0, shade);
             }
         }
-        let (top, bottom) = (rect.top() + cx.m.t(), rect.bottom() - cx.m.t());
-        let ramp = Stroke::new(2.0 * cx.m.t(), colour);
+        let (top, bottom) = (rect.top() + cx.m.t() * 2.0, rect.bottom() - cx.m.t() * 2.0);
+        let stroke = Stroke::new(
+            cx.m.t() * if k == selected { 1.5 } else { 1.0 },
+            slice_color(k).gamma_multiply(strength),
+        );
+        // A fade is an S curve from silence to full level (in) or back (out), over its frames.
+        let curve = |from: f64, len: f64, rising: bool| {
+            let points = (0..=S_CURVE_POINTS).map(|j| {
+                let t = j as f64 / S_CURVE_POINTS as f64;
+                let level = honeydew_audio::slicer::s_curve(if rising { t } else { 1.0 - t });
+                pos2(x_of(from + t * len), bottom - level as f32 * (bottom - top))
+            });
+            Shape::line(points.collect(), stroke)
+        };
         if fade_in > 0.0 {
-            let (a, b) = (
-                x_of(f64::from(lo)),
-                x_of(f64::from(lo) + f64::from(fade_in)),
-            );
-            clip.add(Shape::line(vec![pos2(a, bottom), pos2(b, top)], ramp));
+            paint.add(curve(f64::from(lo), f64::from(fade_in), true));
         }
         if fade_out > 0.0 {
-            let (a, b) = (
-                x_of(f64::from(hi) - f64::from(fade_out)),
-                x_of(f64::from(hi)),
-            );
-            clip.add(Shape::line(vec![pos2(a, top), pos2(b, bottom)], ramp));
+            paint.add(curve(
+                f64::from(hi) - f64::from(fade_out),
+                f64::from(fade_out),
+                false,
+            ));
         }
     }
-    state.tints = vec![(GAIN..=REVERSE, colour), (RESET..=RESET, colour)];
+    state.tints = vec![(GAIN..=S_FINE, colour), (RESET..=RESET, colour)];
     // The playheads: one thin line per sounding voice, in its slice's colour, from where it started.
     if let Some(slab) = crate::panels::live_analysis_fast(ui, module.instance_id) {
         let count = slab.first().map_or(0, |&n| n as usize);
@@ -446,6 +532,40 @@ fn waveform(
         }
     }
     Vec::new()
+}
+
+/// How many segments a fade's S curve is drawn with.
+const S_CURVE_POINTS: usize = 24;
+
+/// The zero crossing of `x` nearest to `frame` within `reach` frames: the frame whose sample is zero, or the first of two
+/// neighbours of opposite sign (the nearer one to zero). `frame` itself when there is none in reach.
+fn nearest_zero_crossing(x: &[f32], frame: usize, reach: usize) -> usize {
+    let last = x.len().saturating_sub(1);
+    let crosses = |i: usize| i < last && (x[i] == 0.0 || (x[i] < 0.0) != (x[i + 1] < 0.0));
+    let frame = frame.min(last);
+    for d in 0..=reach {
+        for i in [frame.checked_sub(d), frame.checked_add(d)]
+            .into_iter()
+            .flatten()
+        {
+            if crosses(i) {
+                // The neighbour nearer to zero is the better point.
+                return if x[i].abs() <= x[i + 1].abs() {
+                    i
+                } else {
+                    i + 1
+                };
+            }
+        }
+    }
+    frame
+}
+
+/// How many slices of `beats` beats a loop of `frames` at `rate` has at `bpm`: its length in beats over theirs, at least 1
+/// and at most [`honeydew_audio::slicer::MAX_SLICES`].
+fn note_parts(frames: usize, rate: u32, bpm: f64, beats: f64) -> usize {
+    let loop_beats = frames as f64 / f64::from(rate.max(1)) * bpm / 60.0;
+    ((loop_beats / beats).round() as usize).clamp(1, honeydew_audio::slicer::MAX_SLICES)
 }
 
 /// The slices to show for `module`: the current ones, and while the detector is still finding them (a Sensitivity knob
@@ -537,22 +657,27 @@ fn rising(ui: &Ui, id: Id, state: &PanelState, key: u32) -> bool {
     down && !was
 }
 
-/// What the per-slice knobs show for slice `k`: `(key, value)` for each. A slice without its own Attack or Decay shows
-/// the module's knob.
-fn controls_of(data: &SliceData, k: usize, module: &ModuleInstance) -> [(u32, f32); 9] {
+/// What the per-slice knobs show for slice `k`: `(key, value)` for each. Attack and Decay are the slice's own fades
+/// (S curves, as long as that share of half the slice).
+fn controls_of(data: &SliceData, k: usize) -> [(u32, f32); 10] {
     let s = data.settings_of(k);
-    let module_param = |i| module.param(i).unwrap_or_default();
+    let semitones = s.pitch.round();
     [
         (GAIN, s.gain / MAX_SLICE_GAIN),
-        (FADE_IN, s.fade_in),
-        (FADE_OUT, s.fade_out),
-        (S_ATTACK, s.attack.unwrap_or_else(|| module_param(3))),
-        (S_DECAY, s.decay.unwrap_or_else(|| module_param(4))),
+        (ATTACK, s.fade_in),
+        (DECAY, s.fade_out),
         (TRIM_START, s.trim_start / TRIM_MAX),
         // The End knob counts back from its top (nothing cut), against the Start knob.
         (TRIM_END, 1.0 - s.trim_end / TRIM_MAX),
         (MODE, mode_index(s.mode) as f32),
         (REVERSE, f32::from(u8::from(s.reverse))),
+        (S_PAN, (s.pan + 1.0) * 0.5),
+        // Pitch is whole semitones over ±24, Fine the cents (±50) between them.
+        (
+            S_PITCH,
+            (semitones + MAX_SLICE_PITCH) / (2.0 * MAX_SLICE_PITCH),
+        ),
+        (S_FINE, s.pitch - semitones + 0.5),
     ]
 }
 
@@ -570,10 +695,14 @@ fn apply(slice: &mut honeydew_audio::slicer::SliceSettings, key: u32, v: f32) {
     let unit = v.clamp(0.0, 1.0);
     match key {
         GAIN => slice.gain = unit * MAX_SLICE_GAIN,
-        FADE_IN => slice.fade_in = unit,
-        FADE_OUT => slice.fade_out = unit,
-        S_ATTACK => slice.attack = Some(unit),
-        S_DECAY => slice.decay = Some(unit),
+        ATTACK => slice.fade_in = unit,
+        DECAY => slice.fade_out = unit,
+        S_PAN => slice.pan = unit * 2.0 - 1.0,
+        S_PITCH => {
+            let semitones = (unit * 2.0 * MAX_SLICE_PITCH - MAX_SLICE_PITCH).round();
+            slice.pitch = semitones + (slice.pitch - slice.pitch.round());
+        }
+        S_FINE => slice.pitch = slice.pitch.round() + (unit - 0.5),
         TRIM_START => slice.trim_start = unit * TRIM_MAX,
         TRIM_END => slice.trim_end = (1.0 - unit) * TRIM_MAX,
         MODE => {
@@ -597,6 +726,30 @@ fn percent_text(v: f32) -> String {
     format!("{}%", (v.clamp(0.0, 1.0) * 100.0).round() as i32)
 }
 
+/// The Pan knob's text: `C`, or the side and the percent.
+fn pan_text(v: f32) -> String {
+    let pan = ((v.clamp(0.0, 1.0) * 2.0 - 1.0) * 100.0).round() as i32;
+    match pan {
+        0 => "C".to_owned(),
+        p if p < 0 => format!("L{}", -p),
+        p => format!("R{p}"),
+    }
+}
+
+/// The Pitch knob's text: whole semitones.
+fn pitch_text(v: f32) -> String {
+    let semitones = (v.clamp(0.0, 1.0) * 2.0 * MAX_SLICE_PITCH - MAX_SLICE_PITCH).round() as i32;
+    format!("{semitones:+} st")
+}
+
+/// The Fine knob's text: cents.
+fn fine_text(v: f32) -> String {
+    format!(
+        "{:+} ct",
+        ((v.clamp(0.0, 1.0) - 0.5) * 100.0).round() as i32
+    )
+}
+
 /// The Gain knob's text: the slice's gain in dB (the knob's middle is unity).
 fn gain_text(v: f32) -> String {
     let gain = v.clamp(0.0, 1.0) * MAX_SLICE_GAIN;
@@ -617,57 +770,117 @@ fn sensitivity_text(v: f32) -> String {
 }
 
 pub fn panel() -> Option<Panel> {
-    Some(Panel::new(vstack([
-        text_toggle(LOAD, "LOAD SAMPLE")
-            .momentary()
-            .mr(0.5)
-            .ml(0.5)
-            .show(Show::Not(&LOADED)),
-        display(WAVE).mr(0.5).ml(0.5).show(LOADED).draw(waveform),
-        hstack([
-            // The slice detector's sensitivity: CSTM `SENS`, 0.25 for a new module.
-            knob(3100, "Sensitivity")
-                .default(0.25)
-                .value_fn(sensitivity_text),
-            knob(3200, "Pitch").p(1),
-            knob(3300, "Attack").p(3),
-            knob(3400, "Decay").p(4),
-            spinner(3500, "Sustain").p(5),
-            text_toggle(3600, "MONO").p(6).mt(0.5),
-            text_toggle(AUTO, "AUTO").momentary().mt(0.5),
-        ])
-        .h(Size::U(2.75)),
-        // Slicing: the grid split, markers, and back to the detector.
-        hstack([
-            spinner(GRID, "Grid").items(GRID_ITEMS).default(1.0),
-            text_toggle(SPLIT, "SPLIT").momentary().mt(0.5),
-            text_toggle(JOIN, "JOIN").momentary().mt(0.5),
-            text_toggle(DETECT, "DETECT").momentary().mt(0.5),
-            text_toggle(LOAD_AGAIN, "LOAD").momentary().mt(0.5),
-            text_toggle(EXPANDED, "EXPAND").mt(0.5),
-        ])
-        .h(Size::U(2.75))
-        .show(LOADED),
-        // The selected slice (its colour is on the waveform).
-        hstack([
-            knob(GAIN, "Gain").default(0.5).value_fn(gain_text),
-            knob(FADE_IN, "Fade in").value_fn(percent_text),
-            knob(FADE_OUT, "Fade out").value_fn(percent_text),
-            knob(S_ATTACK, "S.Attack").value_fn(percent_text),
-            knob(S_DECAY, "S.Decay").value_fn(percent_text),
-            knob(TRIM_START, "Start").value_fn(percent_text),
-            knob(TRIM_END, "End").default(1.0).value_fn(percent_text),
-        ])
-        .h(Size::U(2.75))
-        .show(LOADED),
-        hstack([
-            spinner(MODE, "Mode").items(MODE_ITEMS),
-            text_toggle(REVERSE, "REVERSE").mt(0.5),
-            text_toggle(RESET, "RESET").momentary().mt(0.5),
-        ])
-        .h(Size::U(2.75))
-        .show(LOADED),
-    ])))
+    Some(
+        Panel::new(vstack([
+            text_toggle(LOAD, "LOAD SAMPLE")
+                .momentary()
+                .mr(0.5)
+                .ml(0.5)
+                .show(Show::Not(&LOADED)),
+            // The buttons are on top, the knobs under the waveform in groups ([`groups`]).
+            hstack([
+                spinner(GRID, "Grid").items(GRID_ITEMS).default(1.0),
+                text_toggle(SPLIT, "SPLIT").momentary().mt(0.5),
+                text_toggle(JOIN, "JOIN").momentary().mt(0.5),
+                text_toggle(DETECT, "DETECT").momentary().mt(0.5),
+                text_toggle(LOAD_AGAIN, "LOAD").momentary().mt(0.5),
+                text_toggle(EXPANDED, "EXPAND").mt(0.5),
+            ])
+            .h(Size::U(2.75))
+            .show(LOADED),
+            hstack([
+                text_toggle(ZERO, "ZERO").mt(0.5),
+                spinner(MODE, "Mode").items(MODE_ITEMS),
+                text_toggle(REVERSE, "REVERSE").mt(0.5),
+                text_toggle(RESET, "RESET").momentary().mt(0.5),
+            ])
+            .h(Size::U(2.75))
+            .show(LOADED),
+            display(WAVE).mr(0.5).ml(0.5).show(LOADED).draw(waveform),
+            // The selected slice: level, tune, envelope and range.
+            hstack([
+                knob(GAIN, "Gain").default(0.5).value_fn(gain_text),
+                knob(S_PAN, "Pan").default(0.5).value_fn(pan_text),
+                knob(S_PITCH, "Pitch").default(0.5).value_fn(pitch_text),
+                knob(S_FINE, "Fine").default(0.5).value_fn(fine_text),
+                knob(ATTACK, "Attack").value_fn(percent_text),
+                knob(DECAY, "Decay").value_fn(percent_text),
+                knob(TRIM_START, "Start").value_fn(percent_text),
+                knob(TRIM_END, "End").default(1.0).value_fn(percent_text),
+            ])
+            .h(Size::U(2.75))
+            .show(LOADED),
+            // The module's own, for every slice.
+            hstack([
+                // The slice detector's sensitivity: CSTM `SENS`, 0.25 for a new module.
+                knob(3100, "Sensitivity")
+                    .default(0.25)
+                    .value_fn(sensitivity_text),
+                knob(3200, "Pitch").p(1),
+                knob(3300, "Attack").p(3),
+                knob(3400, "Decay").p(4),
+                spinner(3500, "Sustain").p(5),
+                text_toggle(3600, "MONO").p(6).mt(0.5),
+                text_toggle(AUTO, "AUTO").momentary().mt(0.5),
+            ])
+            .h(Size::U(2.75)),
+        ]))
+        .underlay(groups),
+    )
+}
+
+/// The groups of knobs, each on a faintly raised plate: the slice's level, tune, envelope and range, and the module's
+/// own. The plate is the module fill lifted a little, with a light edge on top and a dark one under it, so that the
+/// groups read as parts of the card without a frame.
+fn groups(
+    ui: &Ui,
+    cx: &UiCtx,
+    _: &ModuleInstance,
+    _: &PanelState,
+    drawn: &[(u32, Rect)],
+    _: Rect,
+    _: Color32,
+) {
+    const GROUPS: [&[u32]; 5] = [
+        &[GAIN, S_PAN],
+        &[S_PITCH, S_FINE],
+        &[ATTACK, DECAY],
+        &[TRIM_START, TRIM_END],
+        &[3100, 3200, 3300, 3400, 3500, 3600, AUTO],
+    ];
+    let (m, painter) = (cx.m, ui.painter());
+    let plate = cx
+        .theme
+        .colors
+        .module_fill
+        .to_color32()
+        .lerp_to_gamma(Color32::WHITE, 0.07);
+    let gap = m.u(0.08);
+    for ids in GROUPS {
+        let mut cells = drawn
+            .iter()
+            .filter(|(id, _)| ids.contains(id))
+            .map(|(_, r)| *r);
+        let Some(first) = cells.next() else { continue };
+        let area = cells
+            .fold(first, |a, r| a.union(r))
+            .shrink2(eframe::egui::vec2(gap, gap));
+        let radius = m.u(0.3);
+        painter.rect_filled(area, radius, plate);
+        let (inset, t) = (radius * 0.8, m.t());
+        let (left, right) = (area.left() + inset, area.right() - inset);
+        painter.line_segment(
+            [pos2(left, area.top() + t), pos2(right, area.top() + t)],
+            Stroke::new(t, Color32::WHITE.gamma_multiply(0.12)),
+        );
+        painter.line_segment(
+            [
+                pos2(left, area.bottom() - t),
+                pos2(right, area.bottom() - t),
+            ],
+            Stroke::new(t, Color32::BLACK.gamma_multiply(0.3)),
+        );
+    }
 }
 
 #[cfg(test)]
@@ -684,15 +897,17 @@ pub const REFERENCE: Reference = Reference {
         (4033, 0.0),
         (4034, 0.0),
         (4040, 0.0),
+        (4050, 0.0),
         (4100, 0.5),
         (4101, 0.0),
         (4102, 0.0),
-        (4103, 0.0),
-        (4104, 0.0),
         (4105, 0.0),
         (4106, 1.0),
         (4107, 0.0),
         (4108, 0.0),
+        (4109, 0.5),
+        (4110, 0.5),
+        (4111, 0.5),
     ],
     cases: &[
         Case {
@@ -725,66 +940,64 @@ pub const REFERENCE: Reference = Reference {
             name: "sample loaded",
             flags: &[(flag::SAMPLE_LOADED, 1)],
             rows: &[
-                row(2000, Widget::Display, "", [0.50, 0.00, 15.96, 3.99])
-                    .margins(0.0, 0.5, 0.0, 0.5),
-                row(3100, Widget::Knob, "Sensitivity", [0.00, 3.99, 2.42, 2.75]).value("25"),
-                row(3200, Widget::Knob, "Pitch", [2.42, 3.99, 2.42, 2.75]).p(1),
-                row(3300, Widget::Knob, "Attack", [4.84, 3.99, 2.42, 2.75]).p(3),
-                row(3400, Widget::Knob, "Decay", [7.26, 3.99, 2.43, 2.75]).p(4),
-                row(3500, Widget::Spinner, "Sustain", [9.69, 3.99, 2.42, 2.75]).p(5),
-                row(3600, Widget::TextToggle, "MONO", [12.11, 4.49, 2.42, 2.25])
-                    .p(6)
-                    .margins(0.5, 0.0, 0.0, 0.0),
-                row(3700, Widget::TextToggle, "AUTO", [14.53, 4.49, 2.43, 2.25])
+                row(4030, Widget::Spinner, "Grid", [0.00, 0.00, 2.82, 2.75])
+                    .items("2 · 4 · 8 · 16 · 32 · 64 · 1/4 · 1/8 · 1/16 · 1/32"),
+                row(4031, Widget::TextToggle, "SPLIT", [2.82, 0.50, 2.83, 2.25])
                     .margins(0.5, 0.0, 0.0, 0.0)
                     .momentary(),
-                row(4030, Widget::Spinner, "Grid", [0.00, 6.74, 2.82, 2.75])
-                    .items("2 · 4 · 8 · 16 · 32 · 64"),
-                row(4031, Widget::TextToggle, "SPLIT", [2.82, 7.24, 2.83, 2.25])
+                row(4032, Widget::TextToggle, "JOIN", [5.65, 0.50, 2.83, 2.25])
                     .margins(0.5, 0.0, 0.0, 0.0)
                     .momentary(),
-                row(4032, Widget::TextToggle, "JOIN", [5.65, 7.24, 2.83, 2.25])
+                row(4033, Widget::TextToggle, "DETECT", [8.48, 0.50, 2.82, 2.25])
                     .margins(0.5, 0.0, 0.0, 0.0)
                     .momentary(),
-                row(4033, Widget::TextToggle, "DETECT", [8.48, 7.24, 2.82, 2.25])
-                    .margins(0.5, 0.0, 0.0, 0.0)
-                    .momentary(),
-                row(4040, Widget::TextToggle, "LOAD", [11.30, 7.24, 2.83, 2.25])
+                row(4040, Widget::TextToggle, "LOAD", [11.30, 0.50, 2.83, 2.25])
                     .margins(0.5, 0.0, 0.0, 0.0)
                     .momentary(),
                 row(
                     4020,
                     Widget::TextToggle,
                     "EXPAND",
-                    [14.13, 7.24, 2.82, 2.25],
+                    [14.13, 0.50, 2.82, 2.25],
                 )
                 .margins(0.5, 0.0, 0.0, 0.0),
-                row(4100, Widget::Knob, "Gain", [0.00, 9.49, 2.42, 2.75]).value("+0.0 dB"),
-                row(4101, Widget::Knob, "Fade in", [2.42, 9.49, 2.42, 2.75]).value("0%"),
-                row(4102, Widget::Knob, "Fade out", [4.84, 9.49, 2.42, 2.75]).value("0%"),
-                row(4103, Widget::Knob, "S.Attack", [7.26, 9.49, 2.43, 2.75]).value("0%"),
-                row(4104, Widget::Knob, "S.Decay", [9.69, 9.49, 2.42, 2.75]).value("0%"),
-                row(4105, Widget::Knob, "Start", [12.11, 9.49, 2.42, 2.75]).value("0%"),
-                row(4106, Widget::Knob, "End", [14.53, 9.49, 2.43, 2.75]).value("100%"),
-                row(4107, Widget::Spinner, "Mode", [0.00, 12.24, 5.65, 2.75])
+                row(4050, Widget::TextToggle, "ZERO", [0.00, 3.25, 4.24, 2.25])
+                    .margins(0.5, 0.0, 0.0, 0.0),
+                row(4107, Widget::Spinner, "Mode", [4.24, 2.75, 4.24, 2.75])
                     .items("Global · One-shot · Gate · Loop"),
                 row(
                     4108,
                     Widget::TextToggle,
                     "REVERSE",
-                    [5.65, 12.74, 5.65, 2.25],
+                    [8.48, 3.25, 4.24, 2.25],
                 )
                 .margins(0.5, 0.0, 0.0, 0.0),
-                row(
-                    4034,
-                    Widget::TextToggle,
-                    "RESET",
-                    [11.30, 12.74, 5.66, 2.25],
-                )
-                .margins(0.5, 0.0, 0.0, 0.0)
-                .momentary(),
+                row(4034, Widget::TextToggle, "RESET", [12.72, 3.25, 4.24, 2.25])
+                    .margins(0.5, 0.0, 0.0, 0.0)
+                    .momentary(),
+                row(2000, Widget::Display, "", [0.50, 5.50, 15.96, 5.00])
+                    .margins(0.0, 0.5, 0.0, 0.5),
+                row(4100, Widget::Knob, "Gain", [0.00, 10.50, 2.12, 2.75]).value("+0.0 dB"),
+                row(4109, Widget::Knob, "Pan", [2.12, 10.50, 2.12, 2.75]).value("C"),
+                row(4110, Widget::Knob, "Pitch", [4.24, 10.50, 2.12, 2.75]).value("+0 st"),
+                row(4111, Widget::Knob, "Fine", [6.36, 10.50, 2.12, 2.75]).value("+0 ct"),
+                row(4101, Widget::Knob, "Attack", [8.48, 10.50, 2.12, 2.75]).value("0%"),
+                row(4102, Widget::Knob, "Decay", [10.60, 10.50, 2.12, 2.75]).value("0%"),
+                row(4105, Widget::Knob, "Start", [12.72, 10.50, 2.12, 2.75]).value("0%"),
+                row(4106, Widget::Knob, "End", [14.84, 10.50, 2.12, 2.75]).value("100%"),
+                row(3100, Widget::Knob, "Sensitivity", [0.00, 13.25, 2.42, 2.75]).value("25"),
+                row(3200, Widget::Knob, "Pitch", [2.42, 13.25, 2.42, 2.75]).p(1),
+                row(3300, Widget::Knob, "Attack", [4.84, 13.25, 2.42, 2.75]).p(3),
+                row(3400, Widget::Knob, "Decay", [7.26, 13.25, 2.43, 2.75]).p(4),
+                row(3500, Widget::Spinner, "Sustain", [9.69, 13.25, 2.42, 2.75]).p(5),
+                row(3600, Widget::TextToggle, "MONO", [12.11, 13.75, 2.42, 2.25])
+                    .p(6)
+                    .margins(0.5, 0.0, 0.0, 0.0),
+                row(3700, Widget::TextToggle, "AUTO", [14.53, 13.75, 2.43, 2.25])
+                    .margins(0.5, 0.0, 0.0, 0.0)
+                    .momentary(),
             ],
-            height: Some(14.99),
+            height: Some(16.0),
             ..Case::DEFAULT
         },
     ],
@@ -1027,14 +1240,9 @@ mod tests {
     fn the_end_knob_counts_back_from_its_top() {
         use honeydew_audio::slicer::SliceSettings;
         let mut slice = SliceSettings::default();
-        let mut song = crate::song::Song::default();
-        song.add_channel(crate::song::ChannelKind::Synth(
-            crate::song::SynthKind::Slicer,
-        ));
-        let module = song.channels.last().unwrap().rack.modules[0].clone();
         let data = SliceData::default();
         let shown = |k| {
-            controls_of(&data, 0, &module)
+            controls_of(&data, 0)
                 .into_iter()
                 .find(|c| c.0 == k)
                 .unwrap()
@@ -1082,6 +1290,83 @@ mod tests {
         assert_eq!(min_view(64_000), 64.0 / 64_000.0);
         assert_eq!(min_view(10), 1.0);
         assert_eq!(lerp_sample(&[0.0, 1.0], 0.25), 0.25);
+    }
+
+    /// Pitch is whole semitones and Fine the cents between them, kept together as one pitch; Pan runs -1 … 1 over the knob.
+    #[test]
+    fn pitch_fine_and_pan_knobs_map_to_the_slice_settings() {
+        use honeydew_audio::slicer::SliceSettings;
+        let mut s = SliceSettings::default();
+        apply(&mut s, S_PITCH, 0.75); // +12 semitones
+        assert_eq!(s.pitch, 12.0);
+        apply(&mut s, S_FINE, 0.75); // +25 cents
+        assert!((s.pitch - 12.25).abs() < 1e-6, "{}", s.pitch);
+        apply(&mut s, S_PITCH, 0.5); // back to 0 semitones, the cents stay
+        assert!((s.pitch - 0.25).abs() < 1e-6, "{}", s.pitch);
+        apply(&mut s, S_PAN, 0.0);
+        assert_eq!(s.pan, -1.0);
+        apply(&mut s, S_PAN, 1.0);
+        assert_eq!(s.pan, 1.0);
+        let data = SliceData {
+            settings: vec![s],
+            ..Default::default()
+        };
+        let shown = |k| {
+            controls_of(&data, 0)
+                .into_iter()
+                .find(|c| c.0 == k)
+                .unwrap()
+                .1
+        };
+        assert!((shown(S_PITCH) - 0.5).abs() < 1e-6 && (shown(S_FINE) - 0.75).abs() < 1e-6);
+        assert_eq!(shown(S_PAN), 1.0);
+        assert_eq!(
+            (
+                pitch_text(0.75),
+                fine_text(0.75),
+                pan_text(0.0),
+                pan_text(0.5),
+                pan_text(0.9)
+            ),
+            (
+                "+12 st".into(),
+                "+25 ct".into(),
+                "L100".into(),
+                "C".into(),
+                "R80".into()
+            )
+        );
+    }
+
+    /// ZERO finds the zero crossing nearest to the frame, within reach, and leaves the frame alone without one.
+    #[test]
+    fn markers_snap_to_the_nearest_zero_crossing() {
+        let x = [0.5, 0.3, 0.1, -0.2, -0.4, -0.1, 0.2, 0.6, 0.9];
+        // Between index 2 (0.1) and 3 (-0.2): the nearer to zero is 2.
+        assert_eq!(nearest_zero_crossing(&x, 3, 4), 2);
+        assert_eq!(nearest_zero_crossing(&x, 2, 4), 2);
+        // From the right side: the next crossing is between 5 (-0.1) and 6 (0.2): 5.
+        assert_eq!(nearest_zero_crossing(&x, 7, 4), 5);
+        // Out of reach, and no crossing at all: the frame stays.
+        assert_eq!(nearest_zero_crossing(&x, 8, 1), 8);
+        assert_eq!(nearest_zero_crossing(&[0.5, 0.6, 0.7], 1, 9), 1);
+        assert_eq!(nearest_zero_crossing(&[], 5, 9), 0);
+        // An exact zero counts.
+        assert_eq!(nearest_zero_crossing(&[0.3, 0.0, 0.3], 2, 3), 1);
+    }
+
+    /// The note-value split: a loop of 4 beats cut in quarters, eighths and sixteenths.
+    #[test]
+    fn note_values_cut_the_loop_to_the_tempo() {
+        // Two seconds at 120 BPM is 4 beats.
+        assert_eq!(note_parts(88_200, 44_100, 120.0, 1.0), 4);
+        assert_eq!(note_parts(88_200, 44_100, 120.0, 0.5), 8);
+        assert_eq!(note_parts(88_200, 44_100, 120.0, 0.25), 16);
+        assert_eq!(note_parts(88_200, 44_100, 120.0, 0.125), 32);
+        // A very long loop is held at the most slices; a very short one has at least one.
+        assert_eq!(note_parts(44_100 * 600, 44_100, 120.0, 0.125), 128);
+        assert_eq!(note_parts(10, 44_100, 120.0, 1.0), 1);
+        assert_eq!(GRID_ITEMS.len(), GRID_PARTS.len() + NOTE_BEATS.len());
     }
 
     #[test]

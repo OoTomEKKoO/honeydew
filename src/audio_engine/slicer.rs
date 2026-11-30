@@ -149,6 +149,18 @@ pub(crate) fn module_slices_soon(
     slices_soon(sample, sensitivity(module))
 }
 
+/// The key that plays slice `slice` of the Slicer `instance_id` on `channel` (its first key plus the slice), for the
+/// panel's tap-to-hear. `None` without that Slicer or slice.
+pub fn slice_key(
+    channel: &Channel,
+    samples: &SampleCache,
+    instance_id: i32,
+    slice: usize,
+) -> Option<u8> {
+    let loaded = slicers(channel, samples).find(|s| s.instance_id == instance_id)?;
+    (slice < loaded.slices.len()).then(|| loaded.first.saturating_add(slice as u8))
+}
+
 /// `module`'s own slicer data (`HDSl`); none for another module or a Slicer without it.
 pub(crate) fn module_data(module: &ModuleInstance) -> SliceData {
     match (

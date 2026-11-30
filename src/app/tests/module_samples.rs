@@ -388,6 +388,8 @@ const LOAD: u32 = 1000;
 /// [`Rig::with_synth`] with our factory (the rig leaves it out), a Slicer channel (2), its rack open, with an empty log.
 fn with_slicer() -> Rig {
     let mut rig = Rig::with_synth();
+    // A loaded Slicer's card is 18 U tall (its controls are under the waveform): the window shows all of it.
+    rig.screen = vec2(1170.0, 1700.0);
     rig.app.files.factory = crate::content::factory();
     rig.app
         .add_bare_channel(ChannelKind::Synth(SynthKind::Slicer), 0);

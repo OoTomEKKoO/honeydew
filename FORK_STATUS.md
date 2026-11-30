@@ -4,7 +4,7 @@
 Arbeitsregeln und die Architektur; diese Datei den Stand. Nach jedem Schritt hier nachtragen. Erledigtes und Überholtes liegt in
 `FORK_ARCHIV.md` (nur bei Bedarf lesen). Stand: Tag 4, Synth-Feedback-Paket nach `748ffc6`.
 
-## 0. Aktueller Stand (Tag 4, 30.11., Paket 14)
+## 0. Aktueller Stand (Tag 4, 30.11., Paket 15)
 
 - **Bestätigt (Besitzer):** `11a131c` (Paket 10, in `STAENDE.md`). Paket 11 (`7b5c907`): Loop-Griffe funktionieren wie gedacht; Rest siehe unten.
 - **Neuester Build = Paket 12, vom Besitzer getestet und bestätigt** (Header gefällt; Eintrag in `STAENDE.md`) (Commit siehe `git log`, Branch `claude/honeydew-fork-setup-b6pc8o`). Korrekturen zu Paket 11:
@@ -15,18 +15,18 @@ Arbeitsregeln und die Architektur; diese Datei den Stand. Nach jedem Schritt hie
 - **Pushen (Besitzer wünscht weniger GitHub-Mails):** nur einmal pro Build und erst nach `cargo fmt --check`, Clippy, Tests und wasm-Check; Android-only-Code (`cfg(target_os = "android")`, `src/android.rs`, Java) nach jeder Änderung an den Aufrufstellen gegenlesen (lokal nicht prüfbar). Reine Doku-Commits mit `[skip ci]`.
 - **Sitzungen:** nach jedem fertigen Build (Test, APK, Feedback) eine neue Sitzung starten; die Übergabe steht in diesem Abschnitt 0. Das Kontextfenster war nach Paket 9 bis 12 in einer Sitzung zu 57 % voll.
 - **Verschoben auf später (Besitzer):** **Snake** (MDD Snake, Notiz-Effekt, mit Modulation) gehört jetzt in die Kategorie **Neue Module** (`ROADMAP.md`, Kategorie 2), nicht mehr in die nächsten Builds. Entwurf: neuer Notiz-Effekt (Id aus Honeydews eigenem Bereich, die Bereichsprüfungen `47..=51` erweitern), Parametertabelle (4 Seiten × 16 Schritte plus Direction, Speed, Steps, Shift, Shape, Fundamental, Scale), Grundlage Arpeggiator (`crates/audio/src/note_effects.rs`, `src/panels/fx/arpeggiator.rs`), Oberfläche nach dem Bild des Besitzers; Stufe 2: „Custom" als Modulation auf Parameter nachfolgender Module (Zielwahl wie beim Modulator, `audio_engine/modulation.rs`).
-- **Paket 13 (Sampler-Umbau) war gebaut und getestet, Feedback ist da** (Farben, Gesten, Zoom, Raster-Teilen, Regler, Expand, LOAD gut). **Paket 14 = Nachbesserung, gebaut, noch nicht getestet** (Wunsch des Besitzers, alles in einem Build). Technik zu Paket 13: neuer `CSTM`-Chunk `HDSl` (`src/audio_engine/slicer_data.rs`: `SliceData`, Marker + Einstellungen je Slice; alte Chunks unberührt), `SliceSettings` in `crates/audio/src/slicer.rs`, Panel `src/panels/inst/slicer.rs`, Drag and Drop in `src/ui/file_drag.rs`, `src/app/file_drop.rs`, `sample_picker::drop_decode_slicer`/`drop_slicer`.
-  Neu in Paket 14:
-  - **Playheads:** Der Slicer liefert in `analysis()` pro klingender Stimme (bis 32) Slice-Nummer und Position; das Panel zeichnet pro Stimme eine schmale weiße Linie mit Punkt in der Slice-Farbe (`live_analysis_fast`).
-  - **Loop folgt Markern live:** Live-Setting `LIVE_START + k` (Startframe von Slice k) wird beim Verschieben aus dem Rack gesendet (`rack.rs`, Diff der `HDSl`-Marker); eine Loop-Stimme übernimmt die neuen Grenzen im nächsten Block.
-  - **Zoom:** bis 64 Frames sichtbar (`MIN_FRAMES`); unter einem Frame je Pixelspalte wird eine geglättete Kurve statt Blöcken gezeichnet.
-  - **Fenster zeigt Kürzungen und Fades** des gewählten Slice (abgedunkelte Ränder, Rampen). Die Fade-Regler bleiben, sind nur Anzeige im Fenster (keine Griffe).
-  - **End-Regler** zählt von der Maximalstufe zurück (Wert 1 = nichts abgeschnitten, Standard 1.0); alle neuen Regler haben Zahlenanzeige (Prozent, Gain in dB), damit auch das Vibrationsfeedback.
-  - **Regler-Farbe:** `PanelState::tints` (Bereich von `#n` → Farbe) färbt Gain bis Reverse und Reset in der Farbe des gewählten Slice.
-  - **Sensitivity:** Die Erkennung für die Anzeige läuft im Hintergrund (`slices_soon`, ein Thread zur Zeit; Web rechnet direkt); die Wellenform zeigt solange die letzten Slices.
-  - **Drag-Ablauf:** Ein Audio-Clip, 0,8 s still gehalten, wird als Datei aufgenommen (`clips.rs` `pick_up`, Vibration) und geht in den bestehenden Drag-Modus. Über einem Track-Kopf (`file_drag::header_dwell`, zeilenbasiert, Kopf färbt sich, Ring füllt sich) wählt er nach 1 s den Track, mit Vibration; das Rack-Symbol zeigt den Ring und öffnet nach 1 s mit Vibration; auf der Slicer-Karte ablegen lädt den Loop. Während eines Drags scrollt die Playlist nicht mit.
-  - Geprüft: `cargo fmt --check`, Clippy, alle Tests, wasm-Check grün. Nichts davon wurde auf dem Handy gesehen.
-- **Als Nächstes:** Feedback zu Paket 14 (Fragen-Panel, je Änderung eine Frage), dann abstimmen. Offen: Griffe für Fades/Kürzungen direkt im Fenster; Sample-Browser-Umbau (zurückgestellt); Clips einfärben; Snake.
+- **Stand Slicer:** Paket 13 (Sampler-Umbau) und Paket 14 (Playheads, Zoom, Fades, Loop live, Regler-Farbe) sind gebaut; das Feedback zu 14 war: Playheads, End-Regler, Zahlen, Vibration gut; Zoom sprang um, Fade-Linien hässlich. **Paket 15 = Nachbesserung, gebaut, noch nicht getestet** (alles in einem Build, Wunsch des Besitzers). Technik: `HDSl` (`src/audio_engine/slicer_data.rs`, jetzt Version 2, Version 1 liest weiter), `SliceSettings` (`crates/audio/src/slicer.rs`), Panel `src/panels/inst/slicer.rs`, Drag and Drop `src/ui/file_drag.rs`, `src/app/file_drop.rs`.
+  Neu in Paket 15:
+  - **Absturz beim Schweben über dem Track-Kopf bei offenem Rack:** im Test nicht nachstellbar (vermutlich Android-Besonderheit); die Kopf-Aktion ist bei offenem Rack jetzt aus (`main_screen.rs`, `rack_open`), mit Regressionstests in `app/tests/module_samples.rs`. Der Rack-Button-Ring gibt es nur bei geschlossenem Rack (war schon so).
+  - **ZERO-Knopf:** Marker rasten beim Ziehen und Doppeltippen auf den nächsten Nulldurchgang ein (`nearest_zero_crossing`, Reichweite ~14 Pixel), leichte Vibration bei jedem neuen Einrastpunkt; schwache Nulllinie immer im Fenster.
+  - **Panel-Layout:** oben die Knöpfe (zwei Zeilen: Grid, SPLIT, JOIN, DETECT, LOAD, EXPAND; ZERO, Mode, REVERSE, RESET), dann die Wellenform, unten die Regler in Gruppen auf leicht erhabenen Platten (`groups` als `underlay`: Gain+Pan, Pitch+Fine, Attack+Decay, Start+End, und das Modul). Kartenhöhe 18 U, expandiert 25 U.
+  - **Attack/Decay je Slice = Fade in/out als S-Kurve** (Regler Fade in/out sind weg; `SliceSettings.fade_in/fade_out`, Smoothstep im Engine, `s_curve`). Das Fenster zeigt die dünnen S-Kurven und die abgedunkelten Kürzungen **für alle Slices** (der gewählte stärker), nichts links vom eigenen Marker.
+  - **Zoom springt nicht mehr:** unter einem Frame je Spalte werden Balken aus der interpolierten Kurve gezeichnet (gleicher Stil wie bei allen Stufen).
+  - **Pitch (Halbtöne ±24) + Fine (Cent) und Pan je Slice** (`SliceSettings.pitch/pan`).
+  - **Antippen spielt den Slice** einmal vor (0,4 s; `slice_key`, `RackActions::audition`, `views/rack.rs`).
+  - **Teilen nach Notenwerten:** `Grid` hat 1/4, 1/8, 1/16, 1/32 (Loop-Tempo aus Marker, sonst erkannt, sonst 120; `note_parts`).
+  - Geprüft: `cargo fmt --check`, Clippy, alle Tests, wasm-Check. Nichts auf dem Handy gesehen.
+- **Als Nächstes:** Feedback zu Paket 15 (Fragen-Panel, je Änderung eine Frage), dann abstimmen. Offen: Griffe für Fades/Kürzungen im Fenster; Choke-Gruppen, Filter je Slice, Marker live setzen, Slices kopieren/einfügen, Loop-Crossfade, Warp, Mischen, Export (aus der Funktionsliste); Sample-Browser-Umbau (zurückgestellt); Clips einfärben; Snake.
 - **Bekannt:** mp3 im Mehrfachimport klappt nicht; DEST Off bleibt ein Schalter.
 - **Arbeitsregeln (CLAUDE.md):** Feedback zu jeder Änderung einzeln im Fragen-Panel (je vier Fragen, vier Antworten, Freitext); nach der Runde erst abstimmen, dann bauen; am Ende jedes Builds den Restplan als kurze Liste nennen; Kontext sparen (gezielt lesen, Testausgaben in Dateien).
 

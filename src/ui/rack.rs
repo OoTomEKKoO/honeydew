@@ -1221,6 +1221,8 @@ pub struct RackActions {
     pub redetect: Vec<i32>,
     /// A Slicer's momentary `AUTO` was pressed: rewrite the current clip with its slices now.
     pub auto_clip: Option<i32>,
+    /// Slicers whose slice was tapped: (instance id, slice), to play it once so that it can be heard.
+    pub audition: Vec<(i32, usize)>,
     /// The close X, the collapse tab or the left margin was tapped: close the rack.
     pub close: bool,
     /// The `INPUT` menu opened: list the input devices into [`RackPanel::inputs`] for it.
@@ -1275,6 +1277,8 @@ struct CardEdits {
     auto: bool,
     /// A Slicer's slice data (markers, per-slice settings) changed: the engine reads it at build.
     slices: bool,
+    /// The slice of a Slicer that a tap on its waveform selected: it plays once.
+    audition: Option<usize>,
     /// The touch of a bound control.
     touch: Option<Touch>,
     /// The settings the engine gets, by key, in key order.
@@ -2236,6 +2240,9 @@ impl RackPanel {
         if edits.auto {
             actions.auto_clip = Some(id);
         }
+        if let Some(slice) = edits.audition {
+            actions.audition.push((id, slice));
+        }
         actions
             .setting_changes
             .extend(live.into_iter().map(|(key, value)| SettingChange {
@@ -2672,6 +2679,7 @@ impl RackPanel {
             let asked = slicer::asks_for_loop(ui, id, module, state, content, u, &shown.settings);
             edits.sample = asked;
             edits.auto = slicer::auto_pressed(state, &shown.settings);
+            edits.audition = slicer::take_audition(state);
             // A library file dragged over the card is dropped as its loop.
             crate::ui::file_drag::slicer_card(ui, cx, (self.channel, module.instance_id), content);
         }
