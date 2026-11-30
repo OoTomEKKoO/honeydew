@@ -7,7 +7,7 @@ use honeydew_audio::ProcessContext;
 use honeydew_audio::instrument::Instrument;
 use honeydew_audio::sample::{SampleData, SampleMeta};
 use honeydew_audio::slicer::{
-    AutoNote, LIVE_START, SliceMode, SliceSettings, Slicer, auto_clip, auto_clip_beats,
+    AutoNote, LIVE_START, SliceField, SliceMode, SliceSettings, Slicer, auto_clip, auto_clip_beats,
     clean_starts, detect, first_note, grid_starts,
 };
 
@@ -1093,6 +1093,58 @@ fn a_slices_own_fades_are_s_curves() {
     let mut slicer = set_up(vec![1.0; 4000], &[0], settings);
     slicer.note_on(48, 1.0, 0.5);
     let (left, _) = render(&mut slicer, 3000);
-    // The fade is 2000 frames: a quarter in (500) is s_curve(0.25) = 0.15625, not 0.25.
-    assert!((left[500] - 0.15625).abs() < 1e-3, "{}", left[500]);
+    // The fade is 2000 frames: a quarter in (500) is s_curve(0.25) = 0.1035, not 0.25.
+    assert!((left[500] - 0.103_516).abs() < 1e-3, "{}", left[500]);
+}
+
+#[test]
+fn a_slice_setting_changed_while_it_plays_is_heard_at_once_and_the_voice_goes_on() {
+    // Gain: the voice keeps playing and is now half as loud.
+    let mut slicer = set_up(vec![0.8; 20_000], &[0], SliceSettings::default());
+    slicer.note_on(48, 1.0, 0.5);
+    let (before, _) = render(&mut slicer, 100);
+    assert_eq!(before[50], 0.8);
+    slicer.set_setting(SliceField::Gain.key(0), 0.5);
+    let (after, _) = render(&mut slicer, 100);
+    assert_eq!(after[50], 0.4, "half as loud, still sounding");
+    // Pitch: an octave up reads twice as fast from now on.
+    let x = index_ramp(20_000);
+    let mut slicer = set_up(x.clone(), &[0], SliceSettings::default());
+    slicer.note_on(48, 1.0, 0.5);
+    render(&mut slicer, 1000);
+    slicer.set_setting(SliceField::Pitch.key(0), 12.0);
+    let (left, _) = render(&mut slicer, 600);
+    assert!(
+        (left[500] - x[2000]).abs() < 1e-6,
+        "{} vs {}",
+        left[500],
+        x[2000]
+    );
+    // Pan moves the sound across without a new note.
+    let mut slicer = set_up(vec![0.5; 5000], &[0], SliceSettings::default());
+    slicer.note_on(48, 1.0, 0.5);
+    slicer.set_setting(SliceField::Pan.key(0), 1.0);
+    let (l, r) = render(&mut slicer, 10);
+    assert!(r[5] > l[5], "{} {}", l[5], r[5]);
+    // The loop mode and its trims change a running loop's range live.
+    let loop_mode = SliceSettings {
+        mode: SliceMode::Loop,
+        ..Default::default()
+    };
+    let (slicer, _) = loaded(index_ramp(8000), 44_100, &[0, 2000]);
+    let mut slicer = slicer.with_settings(Arc::from([loop_mode]));
+    slicer.note_on(48, 1.0, 0.5);
+    render(&mut slicer, 500);
+    slicer.set_setting(SliceField::TrimEnd.key(0), 0.5);
+    let (left, _) = render(&mut slicer, 3000);
+    // Half of the slice cut at the end: the loop is frames 0..1000 now, so nothing past it is read.
+    assert!(
+        left.iter().all(|&s| s < 1000.0 / 100_000.0 + 1e-6),
+        "{}",
+        left.iter().cloned().fold(0.0, f32::max)
+    );
+    // Keys that are not a slice's, or non-finite values, change nothing.
+    slicer.set_setting(SliceField::Gain.key(500), 1.0);
+    slicer.set_setting(SliceField::Gain.key(0), f32::NAN);
+    slicer.set_setting(LIVE_START + 999, 1.0);
 }

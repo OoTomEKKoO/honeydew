@@ -397,6 +397,35 @@ pub const LIVE_VOICES: usize = 32;
 /// The live setting key of slice `k`'s start: [`LIVE_START`] + k, the frame it now starts at (a marker moved while its
 /// slice plays: a looping voice follows at once).
 pub const LIVE_START: u32 = 1_000_000;
+/// The live setting keys of one slice's settings: [`LIVE_SLICE`] + k × [`LIVE_FIELDS`] + the field ([`SliceField`]). They change
+/// the settings of slice k in place, and of its sounding voices, so that a knob moved while a slice plays is heard at once
+/// and the slice does not stop.
+pub const LIVE_SLICE: u32 = 1_100_000;
+/// The keys one slice takes.
+pub const LIVE_FIELDS: u32 = 16;
+
+/// The fields of a slice's settings that go live ([`LIVE_SLICE`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SliceField {
+    Gain = 0,
+    FadeIn = 1,
+    FadeOut = 2,
+    TrimStart = 3,
+    TrimEnd = 4,
+    /// 0 Global, 1 One-shot, 2 Gate, 3 Loop.
+    Mode = 5,
+    /// 0 or 1.
+    Reverse = 6,
+    Pan = 7,
+    Pitch = 8,
+}
+
+impl SliceField {
+    /// The live key of slice `k`'s field.
+    pub fn key(self, k: usize) -> u32 {
+        LIVE_SLICE + k as u32 * LIVE_FIELDS + self as u32
+    }
+}
 /// The fast fade: target 0 with c = 0.01 per sample (the pad choke's), for MONO and Hold's release.
 // Hold's "fades at 0.01 per sample" is this same exponential fast fade, not a linear ramp.
 const FAST_FADE: f64 = 0.01;
@@ -461,6 +490,9 @@ struct Voice {
     slice: usize,
     /// The slice's own pitch as a speed factor on the module's.
     speed: f64,
+    /// The note's velocity and pan (before the slice's pan), kept so that a live pan change can set the gains again.
+    velocity: f32,
+    note_pan: f32,
 }
 
 /// How one slice ends its note.
@@ -557,7 +589,7 @@ pub struct Slicer {
     sample: Option<Arc<SampleData>>,
     first: u8,
     /// Per-slice settings by slice index; slices past its end have the default.
-    settings: Arc<[SliceSettings]>,
+    settings: Vec<SliceSettings>,
     /// The slice starts in play: the built ones, which a live marker move ([`LIVE_START`]) changes in place.
     starts: Vec<usize>,
     /// The playheads ([`Instrument::analysis`]): the number of sounding voices, then per voice its slice index and its
@@ -582,7 +614,7 @@ impl Slicer {
         Self {
             sample,
             first,
-            settings: Arc::from([]),
+            settings: vec![SliceSettings::default(); MAX_SLICES],
             starts,
             live: vec![0.0; 1 + 2 * LIVE_VOICES],
             device_rate,
@@ -593,8 +625,69 @@ impl Slicer {
     }
 
     /// The Slicer with per-slice settings ([`SliceSettings`]).
+    /// Sets `field` of slice `k` ([`SliceField`]) to `value` and brings the slice's sounding voices along: gain, pitch, pan,
+    /// the fades, the loop mode and its edges follow at once (a direction change waits for the next note). No allocation.
+    fn set_slice_field(&mut self, k: usize, field: u32, value: f32) {
+        let Some(slice) = self.settings.get_mut(k) else {
+            return;
+        };
+        let unit = value.clamp(0.0, 1.0);
+        match field {
+            0 => slice.gain = value.clamp(0.0, MAX_SLICE_GAIN),
+            1 => slice.fade_in = unit,
+            2 => slice.fade_out = unit,
+            3 => slice.trim_start = unit,
+            4 => slice.trim_end = unit,
+            5 => {
+                slice.mode = match value.round() as i32 {
+                    1 => SliceMode::OneShot,
+                    2 => SliceMode::Gate,
+                    3 => SliceMode::Loop,
+                    _ => SliceMode::Global,
+                }
+            }
+            6 => slice.reverse = value >= 0.5,
+            7 => slice.pan = value.clamp(-1.0, 1.0),
+            8 => slice.pitch = value.clamp(-MAX_SLICE_PITCH, MAX_SLICE_PITCH),
+            _ => return,
+        }
+        let set = *slice;
+        let frames = self.sample.as_ref().map_or(0, |s| s.frames());
+        let Some((_, _, lo, hi)) = bounds(&self.starts, &self.settings, frames, k) else {
+            return;
+        };
+        let len = (hi - lo) as f64;
+        let fade = |f: f32| f64::from(f.clamp(0.0, 1.0)) * len * 0.5;
+        let pan = 0.5 * set.pan;
+        for voice in self
+            .voices
+            .iter_mut()
+            .filter(|v| v.stage != Stage::Idle && v.slice == k)
+        {
+            voice.gain = set.gain;
+            voice.speed = (f64::from(set.pitch) / 12.0).exp2();
+            voice.fade_in = fade(set.fade_in);
+            voice.fade_out = fade(set.fade_out);
+            voice.looped = set.mode == SliceMode::Loop;
+            voice.lo = lo as f64;
+            voice.hi = hi as f64;
+            voice.slice_end = if voice.dir < 0.0 {
+                lo as f64
+            } else {
+                hi as f64
+            };
+            let p = (voice.note_pan + pan).clamp(0.0, 1.0);
+            voice.gains = (
+                voice.velocity * (2.0 - 2.0 * p).min(1.0),
+                voice.velocity * (2.0 * p).min(1.0),
+            );
+        }
+    }
+
     pub fn with_settings(mut self, settings: Arc<[SliceSettings]>) -> Self {
-        self.settings = settings;
+        for (own, given) in self.settings.iter_mut().zip(settings.iter()) {
+            *own = *given;
+        }
         self
     }
 }
@@ -622,10 +715,11 @@ fn bounds(
     Some((start, slice_end, lo, hi))
 }
 
-/// The S curve of a fade: smoothstep of `t` clamped to 0 … 1 (0 at 0, 0.5 at 0.5, 1 at 1; flat at both ends).
+/// The S curve of a fade: smootherstep of `t` clamped to 0 … 1 (0 at 0, 0.5 at 0.5, 1 at 1; flat at both ends, and
+/// steeper between them than smoothstep: a pronounced S).
 pub fn s_curve(t: f64) -> f64 {
     let t = t.clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
+    t * t * t * (t * (t * 6.0 - 15.0) + 10.0)
 }
 
 /// The slice trims as clamped fractions (each 0 … 0.9, together at most 0.95; a non-finite one is 0).
@@ -666,12 +760,19 @@ impl Instrument for Slicer {
     /// [`LIVE_START`] + k moves slice k's start (a marker dragged while it plays); no allocation. A sounding looping
     /// voice of a slice whose edges moved takes the new range at the next block.
     fn set_setting(&mut self, key: u32, value: f32) {
+        if !value.is_finite() {
+            return;
+        }
+        if key >= LIVE_SLICE {
+            let rel = key - LIVE_SLICE;
+            self.set_slice_field((rel / LIVE_FIELDS) as usize, rel % LIVE_FIELDS, value);
+            return;
+        }
         let Some(k) = key.checked_sub(LIVE_START).map(|k| k as usize) else {
             return;
         };
         let frames = self.sample.as_ref().map_or(0, |s| s.frames());
         if let Some(start) = self.starts.get_mut(k)
-            && value.is_finite()
             && frames > 0
         {
             *start = (value.max(0.0) as usize).min(frames - 1);
@@ -723,6 +824,7 @@ impl Instrument for Slicer {
         } else {
             0.0
         };
+        let note_pan = pan.clamp(0.0, 1.0);
         let pan = (pan + 0.5 * slice_pan).clamp(0.0, 1.0);
         let velocity = velocity.clamp(0.0, 1.0);
         let (lo, hi) = (lo as f64, hi as f64);
@@ -761,6 +863,8 @@ impl Instrument for Slicer {
             decay_v: set.decay.unwrap_or(f32::NAN),
             slice: k,
             speed: (f64::from(set.pitch.clamp(-MAX_SLICE_PITCH, MAX_SLICE_PITCH)) / 12.0).exp2(),
+            velocity,
+            note_pan,
         };
     }
 

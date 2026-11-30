@@ -31,9 +31,7 @@ pub fn rebuilds(type_id: u16, key: u32) -> bool {
         33 => SLICER,
         _ => &[],
     };
-    // The Slicer's per-slice controls (fork) are read at build too: the engine takes them from the `HDSl` chunk.
-    (type_id == 33 && crate::panels::inst::slicer::is_slice_key(key))
-        || fields.iter().any(|field| field.n == key)
+    fields.iter().any(|field| field.n == key)
 }
 
 /// A GM Synth's custom tables as settings: for each oscillator that took a wavetable from a file, [`gmsynth::CUSTOM_A`] or

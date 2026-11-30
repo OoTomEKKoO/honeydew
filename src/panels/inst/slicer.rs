@@ -37,8 +37,8 @@ use crate::ui::audio_editor::{add_column, pixel_columns, wave_rows};
 pub const TYPE_ID: u16 = 33;
 /// The card height in U once a loop is loaded: the waveform over four rows of controls; and with `EXPAND` on, the
 /// waveform four times as tall.
-pub const LOADED_HEIGHT: f32 = 18.0;
-pub const EXPANDED_HEIGHT: f32 = 25.0;
+pub const LOADED_HEIGHT: f32 = 16.0;
+pub const EXPANDED_HEIGHT: f32 = 23.0;
 
 /// Whether `module` has a loop (its `CSTM` `PATH` names one).
 pub fn has_loop(module: &ModuleInstance) -> bool {
@@ -77,6 +77,8 @@ const DETECT: u32 = 4033;
 const RESET: u32 = 4034;
 /// `ZERO`: markers snap to the nearest zero crossing (screen only).
 const ZERO: u32 = 4050;
+/// `NORM`: the selected slice's gain is set so that its loudest point reaches full level (at most +6 dB).
+const NORM: u32 = 4052;
 /// A tap on a slice asks for it to play once: the slice index + 1, taken by the rack ([`take_audition`]). Screen only.
 const AUDITION: u32 = 4051;
 /// The selected slice's controls: Gain, Attack (its fade in, an S curve), Decay (its fade out, an S curve), Start trim,
@@ -263,6 +265,18 @@ fn waveform(
     {
         *slice = Default::default();
         edited = true;
+    }
+    if press(NORM)
+        && let Some(&start) = starts.get(selected)
+    {
+        let end = starts.get(selected + 1).map_or(frames as u32, |&e| e);
+        let (lo, hi, ..) = slice_edges(start, end, &data.settings_of(selected));
+        if let Some(gain) = normalize_gain(&sample, lo as usize, hi as usize)
+            && let Some(slice) = data.settings_mut(selected)
+        {
+            slice.gain = gain;
+            edited = true;
+        }
     }
     if press(SPLIT) {
         let item = state.settings.get(&GRID).map_or(1, |&v| v as usize);
@@ -486,9 +500,10 @@ fn waveform(
                 paint.rect_filled(cut, 0.0, shade);
             }
         }
-        let (top, bottom) = (rect.top() + cx.m.t() * 2.0, rect.bottom() - cx.m.t() * 2.0);
+        // Flush with the window's top and bottom edges.
+        let (top, bottom) = (rect.top(), rect.bottom());
         let stroke = Stroke::new(
-            cx.m.t() * if k == selected { 1.5 } else { 1.0 },
+            cx.m.t() * if k == selected { 0.7 } else { 0.5 },
             slice_color(k).gamma_multiply(strength),
         );
         // A fade is an S curve from silence to full level (in) or back (out), over its frames.
@@ -618,6 +633,17 @@ fn slice_edges(
         set.fade_in.clamp(0.0, 1.0) * len,
         set.fade_out.clamp(0.0, 1.0) * len,
     )
+}
+
+/// The gain that brings the loudest point of `sample`'s frames `lo..hi` (every channel) to full level: 1 over the peak, at
+/// most [`MAX_SLICE_GAIN`]. `None` for a silent (or empty) range, which has nothing to scale.
+fn normalize_gain(sample: &SampleData, lo: usize, hi: usize) -> Option<f32> {
+    let hi = hi.min(sample.frames());
+    let peak = (std::iter::once(&sample.left).chain(&sample.right))
+        .filter_map(|c| c.get(lo..hi))
+        .flat_map(|c| c.iter())
+        .fold(0.0_f32, |peak, v| peak.max(v.abs()));
+    (peak > 1e-4).then(|| (1.0 / peak).clamp(0.0, MAX_SLICE_GAIN))
 }
 
 /// The sample `x` at fractional frame `at`, interpolated linearly.
@@ -770,6 +796,8 @@ fn sensitivity_text(v: f32) -> String {
 }
 
 pub fn panel() -> Option<Panel> {
+    // The knobs are a little smaller than their cells, so that they sit well inside their plates.
+    let knob = |id, label| knob(id, label).margins(0.1, 0.3, 0.1, 0.3);
     Some(
         Panel::new(vstack([
             text_toggle(LOAD, "LOAD SAMPLE")
@@ -777,26 +805,35 @@ pub fn panel() -> Option<Panel> {
                 .mr(0.5)
                 .ml(0.5)
                 .show(Show::Not(&LOADED)),
-            // The buttons are on top, the knobs under the waveform in groups ([`groups`]).
-            hstack([
-                spinner(GRID, "Grid").items(GRID_ITEMS).default(1.0),
-                text_toggle(SPLIT, "SPLIT").momentary().mt(0.5),
-                text_toggle(JOIN, "JOIN").momentary().mt(0.5),
-                text_toggle(DETECT, "DETECT").momentary().mt(0.5),
-                text_toggle(LOAD_AGAIN, "LOAD").momentary().mt(0.5),
-                text_toggle(EXPANDED, "EXPAND").mt(0.5),
-            ])
-            .h(Size::U(2.75))
-            .show(LOADED),
-            hstack([
-                text_toggle(ZERO, "ZERO").mt(0.5),
-                spinner(MODE, "Mode").items(MODE_ITEMS),
-                text_toggle(REVERSE, "REVERSE").mt(0.5),
-                text_toggle(RESET, "RESET").momentary().mt(0.5),
-            ])
-            .h(Size::U(2.75))
-            .show(LOADED),
             display(WAVE).mr(0.5).ml(0.5).show(LOADED).draw(waveform),
+            // Everything else is under the waveform. The two drop downs side by side, dark boxes with one arrow, on one
+            // plate; then the buttons in a row, each on a plate of its own; then the knobs in groups ([`groups`]).
+            hstack([
+                spinner(GRID, "Grid")
+                    .items(GRID_ITEMS)
+                    .default(1.0)
+                    .compact()
+                    .w(Size::U(4.0)),
+                spinner(MODE, "Mode")
+                    .items(MODE_ITEMS)
+                    .compact()
+                    .w(Size::U(4.0)),
+            ])
+            .h(Size::U(2.25))
+            .show(LOADED),
+            hstack([
+                text_toggle(SPLIT, "SPLIT").momentary(),
+                text_toggle(JOIN, "JOIN").momentary(),
+                text_toggle(DETECT, "DETECT").momentary(),
+                text_toggle(LOAD_AGAIN, "LOAD").momentary(),
+                text_toggle(EXPANDED, "EXPAND"),
+                text_toggle(ZERO, "ZERO"),
+                text_toggle(REVERSE, "REVERSE"),
+                text_toggle(RESET, "RESET").momentary(),
+                text_toggle(NORM, "NORM").momentary(),
+            ])
+            .h(Size::U(1.75))
+            .show(LOADED),
             // The selected slice: level, tune, envelope and range.
             hstack([
                 knob(GAIN, "Gain").default(0.5).value_fn(gain_text),
@@ -808,7 +845,7 @@ pub fn panel() -> Option<Panel> {
                 knob(TRIM_START, "Start").value_fn(percent_text),
                 knob(TRIM_END, "End").default(1.0).value_fn(percent_text),
             ])
-            .h(Size::U(2.75))
+            .h(Size::U(2.5))
             .show(LOADED),
             // The module's own, for every slice.
             hstack([
@@ -829,9 +866,10 @@ pub fn panel() -> Option<Panel> {
     )
 }
 
-/// The groups of knobs, each on a faintly raised plate: the slice's level, tune, envelope and range, and the module's
-/// own. The plate is the module fill lifted a little, with a light edge on top and a dark one under it, so that the
-/// groups read as parts of the card without a frame.
+/// The plates: each group of knobs (the slice's level, tune, envelope and range, and the module's own) on a faintly
+/// raised plate, the two drop downs on one, and every button on a plate of its own. A plate is the module fill lifted a
+/// little, with a light edge on top and a dark one under it, so that the controls read as parts of the card without a
+/// frame.
 fn groups(
     ui: &Ui,
     cx: &UiCtx,
@@ -841,12 +879,24 @@ fn groups(
     _: Rect,
     _: Color32,
 ) {
-    const GROUPS: [&[u32]; 5] = [
+    const KNOBS: [&[u32]; 5] = [
         &[GAIN, S_PAN],
         &[S_PITCH, S_FINE],
         &[ATTACK, DECAY],
         &[TRIM_START, TRIM_END],
         &[3100, 3200, 3300, 3400, 3500, 3600, AUTO],
+    ];
+    const ROW: [&[u32]; 10] = [
+        &[GRID, MODE],
+        &[SPLIT],
+        &[JOIN],
+        &[DETECT],
+        &[LOAD_AGAIN],
+        &[EXPANDED],
+        &[ZERO],
+        &[REVERSE],
+        &[RESET],
+        &[NORM],
     ];
     let (m, painter) = (cx.m, ui.painter());
     let plate = cx
@@ -855,8 +905,10 @@ fn groups(
         .module_fill
         .to_color32()
         .lerp_to_gamma(Color32::WHITE, 0.07);
-    let gap = m.u(0.08);
-    for ids in GROUPS {
+    // The row's plates hug their controls more tightly and are rounder: (ids, across, down, radius) in U.
+    let plates = (KNOBS.iter().map(|ids| (*ids, 0.08, 0.08, 0.3)))
+        .chain(ROW.iter().map(|ids| (*ids, 0.1, 0.12, 0.35)));
+    for (ids, across, down, round) in plates {
         let mut cells = drawn
             .iter()
             .filter(|(id, _)| ids.contains(id))
@@ -864,8 +916,8 @@ fn groups(
         let Some(first) = cells.next() else { continue };
         let area = cells
             .fold(first, |a, r| a.union(r))
-            .shrink2(eframe::egui::vec2(gap, gap));
-        let radius = m.u(0.3);
+            .shrink2(eframe::egui::vec2(m.u(across), m.u(down)));
+        let radius = m.u(round);
         painter.rect_filled(area, radius, plate);
         let (inset, t) = (radius * 0.8, m.t());
         let (left, right) = (area.left() + inset, area.right() - inset);
@@ -898,6 +950,7 @@ pub const REFERENCE: Reference = Reference {
         (4034, 0.0),
         (4040, 0.0),
         (4050, 0.0),
+        (4052, 0.0),
         (4100, 0.5),
         (4101, 0.0),
         (4102, 0.0),
@@ -921,15 +974,23 @@ pub const REFERENCE: Reference = Reference {
                 )
                 .margins(0.0, 0.5, 0.0, 0.5)
                 .momentary(),
-                row(3100, Widget::Knob, "Sensitivity", [0.00, 3.74, 2.42, 2.75]).value("25"),
-                row(3200, Widget::Knob, "Pitch", [2.42, 3.74, 2.42, 2.75]).p(1),
-                row(3300, Widget::Knob, "Attack", [4.84, 3.74, 2.42, 2.75]).p(3),
-                row(3400, Widget::Knob, "Decay", [7.26, 3.74, 2.43, 2.75]).p(4),
-                row(3500, Widget::Spinner, "Sustain", [9.69, 3.74, 2.42, 2.75]).p(5),
-                row(3600, Widget::TextToggle, "MONO", [12.11, 4.24, 2.42, 2.25])
+                row(3100, Widget::Knob, "Sensitivity", [0.30, 3.84, 2.08, 2.55])
+                    .value("25")
+                    .margins(0.1, 0.3, 0.1, 0.3),
+                row(3200, Widget::Knob, "Pitch", [2.98, 3.84, 2.08, 2.55])
+                    .p(1)
+                    .margins(0.1, 0.3, 0.1, 0.3),
+                row(3300, Widget::Knob, "Attack", [5.66, 3.84, 2.08, 2.55])
+                    .p(3)
+                    .margins(0.1, 0.3, 0.1, 0.3),
+                row(3400, Widget::Knob, "Decay", [8.34, 3.84, 2.08, 2.55])
+                    .p(4)
+                    .margins(0.1, 0.3, 0.1, 0.3),
+                row(3500, Widget::Spinner, "Sustain", [10.72, 3.74, 2.08, 2.75]).p(5),
+                row(3600, Widget::TextToggle, "MONO", [12.80, 4.24, 2.08, 2.25])
                     .p(6)
                     .margins(0.5, 0.0, 0.0, 0.0),
-                row(3700, Widget::TextToggle, "AUTO", [14.53, 4.24, 2.43, 2.25])
+                row(3700, Widget::TextToggle, "AUTO", [14.88, 4.24, 2.08, 2.25])
                     .margins(0.5, 0.0, 0.0, 0.0)
                     .momentary(),
             ],
@@ -940,64 +1001,73 @@ pub const REFERENCE: Reference = Reference {
             name: "sample loaded",
             flags: &[(flag::SAMPLE_LOADED, 1)],
             rows: &[
-                row(4030, Widget::Spinner, "Grid", [0.00, 0.00, 2.82, 2.75])
-                    .items("2 · 4 · 8 · 16 · 32 · 64 · 1/4 · 1/8 · 1/16 · 1/32"),
-                row(4031, Widget::TextToggle, "SPLIT", [2.82, 0.50, 2.83, 2.25])
-                    .margins(0.5, 0.0, 0.0, 0.0)
-                    .momentary(),
-                row(4032, Widget::TextToggle, "JOIN", [5.65, 0.50, 2.83, 2.25])
-                    .margins(0.5, 0.0, 0.0, 0.0)
-                    .momentary(),
-                row(4033, Widget::TextToggle, "DETECT", [8.48, 0.50, 2.82, 2.25])
-                    .margins(0.5, 0.0, 0.0, 0.0)
-                    .momentary(),
-                row(4040, Widget::TextToggle, "LOAD", [11.30, 0.50, 2.83, 2.25])
-                    .margins(0.5, 0.0, 0.0, 0.0)
-                    .momentary(),
-                row(
-                    4020,
-                    Widget::TextToggle,
-                    "EXPAND",
-                    [14.13, 0.50, 2.82, 2.25],
-                )
-                .margins(0.5, 0.0, 0.0, 0.0),
-                row(4050, Widget::TextToggle, "ZERO", [0.00, 3.25, 4.24, 2.25])
-                    .margins(0.5, 0.0, 0.0, 0.0),
-                row(4107, Widget::Spinner, "Mode", [4.24, 2.75, 4.24, 2.75])
-                    .items("Global · One-shot · Gate · Loop"),
+                row(2000, Widget::Display, "", [0.50, 0.00, 15.96, 4.75])
+                    .margins(0.0, 0.5, 0.0, 0.5),
+                row(4030, Widget::Spinner, "Grid", [0.00, 4.75, 4.00, 2.25])
+                    .items("2 · 4 · 8 · 16 · 32 · 64 · 1/4 · 1/8 · 1/16 · 1/32")
+                    .w(Size::U(4.0)),
+                row(4107, Widget::Spinner, "Mode", [4.00, 4.75, 4.00, 2.25])
+                    .items("Global · One-shot · Gate · Loop")
+                    .w(Size::U(4.0)),
+                row(4031, Widget::TextToggle, "SPLIT", [0.00, 7.00, 1.88, 1.75]).momentary(),
+                row(4032, Widget::TextToggle, "JOIN", [1.88, 7.00, 1.88, 1.75]).momentary(),
+                row(4033, Widget::TextToggle, "DETECT", [3.76, 7.00, 1.89, 1.75]).momentary(),
+                row(4040, Widget::TextToggle, "LOAD", [5.65, 7.00, 1.88, 1.75]).momentary(),
+                row(4020, Widget::TextToggle, "EXPAND", [7.53, 7.00, 1.89, 1.75]),
+                row(4050, Widget::TextToggle, "ZERO", [9.42, 7.00, 1.88, 1.75]),
                 row(
                     4108,
                     Widget::TextToggle,
                     "REVERSE",
-                    [8.48, 3.25, 4.24, 2.25],
-                )
-                .margins(0.5, 0.0, 0.0, 0.0),
-                row(4034, Widget::TextToggle, "RESET", [12.72, 3.25, 4.24, 2.25])
-                    .margins(0.5, 0.0, 0.0, 0.0)
-                    .momentary(),
-                row(2000, Widget::Display, "", [0.50, 5.50, 15.96, 5.00])
-                    .margins(0.0, 0.5, 0.0, 0.5),
-                row(4100, Widget::Knob, "Gain", [0.00, 10.50, 2.12, 2.75]).value("+0.0 dB"),
-                row(4109, Widget::Knob, "Pan", [2.12, 10.50, 2.12, 2.75]).value("C"),
-                row(4110, Widget::Knob, "Pitch", [4.24, 10.50, 2.12, 2.75]).value("+0 st"),
-                row(4111, Widget::Knob, "Fine", [6.36, 10.50, 2.12, 2.75]).value("+0 ct"),
-                row(4101, Widget::Knob, "Attack", [8.48, 10.50, 2.12, 2.75]).value("0%"),
-                row(4102, Widget::Knob, "Decay", [10.60, 10.50, 2.12, 2.75]).value("0%"),
-                row(4105, Widget::Knob, "Start", [12.72, 10.50, 2.12, 2.75]).value("0%"),
-                row(4106, Widget::Knob, "End", [14.84, 10.50, 2.12, 2.75]).value("100%"),
-                row(3100, Widget::Knob, "Sensitivity", [0.00, 13.25, 2.42, 2.75]).value("25"),
-                row(3200, Widget::Knob, "Pitch", [2.42, 13.25, 2.42, 2.75]).p(1),
-                row(3300, Widget::Knob, "Attack", [4.84, 13.25, 2.42, 2.75]).p(3),
-                row(3400, Widget::Knob, "Decay", [7.26, 13.25, 2.43, 2.75]).p(4),
-                row(3500, Widget::Spinner, "Sustain", [9.69, 13.25, 2.42, 2.75]).p(5),
-                row(3600, Widget::TextToggle, "MONO", [12.11, 13.75, 2.42, 2.25])
+                    [11.30, 7.00, 1.89, 1.75],
+                ),
+                row(4034, Widget::TextToggle, "RESET", [13.19, 7.00, 1.88, 1.75]).momentary(),
+                row(4052, Widget::TextToggle, "NORM", [15.07, 7.00, 1.89, 1.75]).momentary(),
+                row(4100, Widget::Knob, "Gain", [0.30, 8.85, 1.52, 2.30])
+                    .value("+0.0 dB")
+                    .margins(0.1, 0.3, 0.1, 0.3),
+                row(4109, Widget::Knob, "Pan", [2.42, 8.85, 1.52, 2.30])
+                    .value("C")
+                    .margins(0.1, 0.3, 0.1, 0.3),
+                row(4110, Widget::Knob, "Pitch", [4.54, 8.85, 1.52, 2.30])
+                    .value("+0 st")
+                    .margins(0.1, 0.3, 0.1, 0.3),
+                row(4111, Widget::Knob, "Fine", [6.66, 8.85, 1.52, 2.30])
+                    .value("+0 ct")
+                    .margins(0.1, 0.3, 0.1, 0.3),
+                row(4101, Widget::Knob, "Attack", [8.78, 8.85, 1.52, 2.30])
+                    .value("0%")
+                    .margins(0.1, 0.3, 0.1, 0.3),
+                row(4102, Widget::Knob, "Decay", [10.90, 8.85, 1.52, 2.30])
+                    .value("0%")
+                    .margins(0.1, 0.3, 0.1, 0.3),
+                row(4105, Widget::Knob, "Start", [13.02, 8.85, 1.52, 2.30])
+                    .value("0%")
+                    .margins(0.1, 0.3, 0.1, 0.3),
+                row(4106, Widget::Knob, "End", [15.14, 8.85, 1.52, 2.30])
+                    .value("100%")
+                    .margins(0.1, 0.3, 0.1, 0.3),
+                row(3100, Widget::Knob, "Sensitivity", [0.30, 11.35, 2.08, 2.55])
+                    .value("25")
+                    .margins(0.1, 0.3, 0.1, 0.3),
+                row(3200, Widget::Knob, "Pitch", [2.98, 11.35, 2.08, 2.55])
+                    .p(1)
+                    .margins(0.1, 0.3, 0.1, 0.3),
+                row(3300, Widget::Knob, "Attack", [5.66, 11.35, 2.08, 2.55])
+                    .p(3)
+                    .margins(0.1, 0.3, 0.1, 0.3),
+                row(3400, Widget::Knob, "Decay", [8.34, 11.35, 2.08, 2.55])
+                    .p(4)
+                    .margins(0.1, 0.3, 0.1, 0.3),
+                row(3500, Widget::Spinner, "Sustain", [10.72, 11.25, 2.08, 2.75]).p(5),
+                row(3600, Widget::TextToggle, "MONO", [12.80, 11.75, 2.08, 2.25])
                     .p(6)
                     .margins(0.5, 0.0, 0.0, 0.0),
-                row(3700, Widget::TextToggle, "AUTO", [14.53, 13.75, 2.43, 2.25])
+                row(3700, Widget::TextToggle, "AUTO", [14.88, 11.75, 2.08, 2.25])
                     .margins(0.5, 0.0, 0.0, 0.0)
                     .momentary(),
             ],
-            height: Some(16.0),
+            height: Some(14.0),
             ..Case::DEFAULT
         },
     ],
@@ -1367,6 +1437,35 @@ mod tests {
         assert_eq!(note_parts(44_100 * 600, 44_100, 120.0, 0.125), 128);
         assert_eq!(note_parts(10, 44_100, 120.0, 1.0), 1);
         assert_eq!(GRID_ITEMS.len(), GRID_PARTS.len() + NOTE_BEATS.len());
+    }
+
+    /// NORM scales a slice to full level, never past +6 dB, and leaves silence alone.
+    #[test]
+    fn normalize_scales_a_slice_to_full_level() {
+        let sample = SampleData {
+            sample_rate: 44_100,
+            left: vec![0.0, 0.25, -0.5, 0.1, 0.0, 0.0].into(),
+            right: Some(vec![0.0, 0.0, 0.0, 0.8, 0.0, 0.0].into()),
+            meta: Default::default(),
+        };
+        assert_eq!(
+            normalize_gain(&sample, 0, 3),
+            Some(2.0),
+            "peak 0.5: x2 (+6 dB)"
+        );
+        assert_eq!(
+            normalize_gain(&sample, 0, 4),
+            Some(1.25),
+            "the right channel's 0.8"
+        );
+        assert_eq!(normalize_gain(&sample, 4, 6), None, "silence");
+        assert_eq!(normalize_gain(&sample, 5, 99), None);
+        let quiet = SampleData {
+            left: vec![0.01; 10].into(),
+            right: None,
+            ..sample
+        };
+        assert_eq!(normalize_gain(&quiet, 0, 10), Some(2.0), "held at +6 dB");
     }
 
     #[test]

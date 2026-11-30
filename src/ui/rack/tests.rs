@@ -4874,3 +4874,29 @@ fn a_level_dialog_sliders_menu_is_above_the_dialog_and_a_tap_on_the_dialog_close
         assert!(rig.drawn("Wet Pan"), "{label}: and left the dialog open");
     }
 }
+
+/// A slice's settings that changed go out live, one setting per changed field, so that the slice that sounds goes on.
+#[test]
+fn changed_slice_settings_go_to_the_engine_live() {
+    use honeydew_audio::slicer::{SliceField, SliceMode, SliceSettings};
+    let old = SliceSettings::default();
+    assert!(super::slice_changes(3, &old, &old).is_empty());
+    let new = SliceSettings {
+        gain: 1.5,
+        pitch: -7.0,
+        mode: SliceMode::Loop,
+        reverse: true,
+        trim_end: 0.25,
+        ..old
+    };
+    let mut changes = super::slice_changes(3, &old, &new);
+    changes.sort_by_key(|c| c.0);
+    let want = [
+        (SliceField::Gain.key(3), 1.5),
+        (SliceField::TrimEnd.key(3), 0.25),
+        (SliceField::Mode.key(3), 3.0),
+        (SliceField::Reverse.key(3), 1.0),
+        (SliceField::Pitch.key(3), -7.0),
+    ];
+    assert_eq!(changes, want);
+}

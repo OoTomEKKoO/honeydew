@@ -1291,6 +1291,42 @@ struct CardEdits {
     full: bool,
 }
 
+/// The live setting changes from slice `k`'s settings `old` to `new`: one `(key, value)` per field that differs
+/// ([`honeydew_audio::slicer::SliceField`]).
+fn slice_changes(
+    k: usize,
+    old: &honeydew_audio::slicer::SliceSettings,
+    new: &honeydew_audio::slicer::SliceSettings,
+) -> Vec<(u32, f32)> {
+    use honeydew_audio::slicer::SliceField as F;
+    use honeydew_audio::slicer::SliceMode;
+    let mode = |m: SliceMode| match m {
+        SliceMode::Global => 0.0,
+        SliceMode::OneShot => 1.0,
+        SliceMode::Gate => 2.0,
+        SliceMode::Loop => 3.0,
+    };
+    let pairs = [
+        (F::Gain, old.gain, new.gain),
+        (F::FadeIn, old.fade_in, new.fade_in),
+        (F::FadeOut, old.fade_out, new.fade_out),
+        (F::TrimStart, old.trim_start, new.trim_start),
+        (F::TrimEnd, old.trim_end, new.trim_end),
+        (F::Mode, mode(old.mode), mode(new.mode)),
+        (
+            F::Reverse,
+            f32::from(u8::from(old.reverse)),
+            f32::from(u8::from(new.reverse)),
+        ),
+        (F::Pan, old.pan, new.pan),
+        (F::Pitch, old.pitch, new.pitch),
+    ];
+    (pairs.into_iter())
+        .filter(|(_, a, b)| a != b)
+        .map(|(field, _, b)| (field.key(k), b))
+        .collect()
+}
+
 /// A card held to reorder it.
 #[derive(Clone, Copy, Debug)]
 struct Drag {
@@ -2635,8 +2671,9 @@ impl RackPanel {
         // A Slicer's waveform and slice controls write the module's `HDSl` chunk themselves (the settings do not own
         // it): a blob that changed behind the card's copy is a stored edit, and the engine reads it at its next build.
         if module.type_id == slicer::TYPE_ID && card.cstm != module.file.custom_data {
-            // A marker that moved is also sent live, so that a looping voice follows it at once (the rebuild comes
-            // when the pointer is up).
+            // What changed goes to the running engine live, so that a slice that sounds goes on: a marker that moved, and
+            // each field of a slice's settings. Only a change of the slices themselves (their number, or the markers
+            // taking over from the detector) builds a new engine, when the pointer is up.
             let old = card
                 .cstm
                 .as_deref()
@@ -2651,9 +2688,16 @@ impl RackPanel {
                     }
                 }
             }
+            let slices = now.settings.len().max(old.settings.len());
+            for k in 0..slices.min(honeydew_audio::slicer::MAX_SLICES) {
+                edits
+                    .sent
+                    .extend(slice_changes(k, &old.settings_of(k), &now.settings_of(k)));
+            }
+            let structural = now.markers.len() != old.markers.len() || now.manual != old.manual;
             card.cstm.clone_from(&module.file.custom_data);
             edits.stored = true;
-            edits.slices = true;
+            edits.slices = structural;
         }
         // The engine gets what a build would read: the settings a user edit just stored in the blob (the
         // hook's among them: the Pitcher's notes after a Scale change), and a Multiband's soloed band, UI
