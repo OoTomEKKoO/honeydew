@@ -19,12 +19,12 @@
 use std::sync::{Arc, Weak};
 
 use eframe::egui::ecolor::Hsva;
-use eframe::egui::{Color32, Context, Id, Mesh, Rect, Sense, Ui};
+use eframe::egui::{Color32, Context, Id, Mesh, Rect, Sense, Shape, Stroke, Ui, pos2};
 use honeydew_audio::sample::SampleData;
 use honeydew_audio::sample_edit::peaks;
 use honeydew_audio::slicer::{MAX_SLICE_GAIN, SliceMode};
 
-use crate::audio_engine::slicer::{loop_path, module_data, module_slices};
+use crate::audio_engine::slicer::{loop_path, module_data, module_slices, module_slices_soon};
 use crate::audio_engine::slicer_data::SliceData;
 use crate::flm::chunk::ContentPath;
 use crate::panels::build::*;
@@ -209,7 +209,7 @@ fn waveform(
         return Vec::new();
     };
     let frames = sample.frames();
-    let starts: Vec<u32> = module_slices(module, &sample)
+    let starts: Vec<u32> = shown_slices(ui, id, module, &sample)
         .iter()
         .map(|&s| s as u32)
         .collect();
@@ -217,7 +217,7 @@ fn waveform(
     let selected = selected.min(starts.len().saturating_sub(1));
 
     // The view this pass starts from: the mapping x ↔ frame below uses it; the new view is made on the way.
-    let (start0, span0) = view(state);
+    let (start0, span0) = view(state, frames);
     let (mut view_start, mut view_span) = (start0, span0);
     let at =
         |x: f32| (start0 + f64::from((x - rect.left()) / rect.width()) * span0) * frames as f64;
@@ -252,7 +252,7 @@ fn waveform(
         edited = true;
     }
     if press(JOIN) {
-        data.take_over(&module_slices(module, &sample));
+        data.take_over(&shown_slices(ui, id, module, &sample));
         edited |= data.remove_marker(selected);
     }
     if press(DETECT) && data.manual {
@@ -266,7 +266,7 @@ fn waveform(
         if (zoom - 1.0).abs() > 1e-6 {
             let share = f64::from((pointer.x - rect.left()) / rect.width());
             let anchor = start0 + share * span0;
-            view_span = (span0 / zoom).clamp(MIN_VIEW, 1.0);
+            view_span = (span0 / zoom).clamp(min_view(frames), 1.0);
             view_start = anchor - share * view_span;
         }
     }
@@ -289,7 +289,7 @@ fn waveform(
         let marker = ui.data(|d| d.get_temp::<Option<usize>>(drag_id)).flatten();
         match (marker, response.interact_pointer_pos()) {
             (Some(k), Some(p)) => {
-                data.take_over(&module_slices(module, &sample));
+                data.take_over(&shown_slices(ui, id, module, &sample));
                 let frame = at(p.x).clamp(0.0, frames as f64) as u32;
                 edited |= data.move_marker(k, frame, frames as u32).is_some();
                 state.settings.insert(SEL, k as f32);
@@ -305,7 +305,7 @@ fn waveform(
             state.settings.insert(SEL, k as f32);
         }
         if response.double_clicked() {
-            data.take_over(&module_slices(module, &sample));
+            data.take_over(&shown_slices(ui, id, module, &sample));
             if let Some(k) = data.add_marker(frame, frames as u32) {
                 state.settings.insert(SEL, k as f32);
                 edited = true;
@@ -319,7 +319,7 @@ fn waveform(
     if edited {
         store(module, &data);
     }
-    let starts: Vec<u32> = module_slices(module, &sample)
+    let starts: Vec<u32> = shown_slices(ui, id, module, &sample)
         .iter()
         .map(|&s| s as u32)
         .collect();
@@ -353,7 +353,22 @@ fn waveform(
     let first = view_start * frames as f64;
     let channels = (std::iter::once(&sample.left).chain(&sample.right)).zip(posted.summary.iter());
     let mut mesh = Mesh::default();
+    let mut curves = Vec::new();
     for ((samples, summary), row) in channels.zip(wave_rows(rect, sample.right.is_some())) {
+        if per_column < 1.0 {
+            // Zoomed in past a frame a column: the waveform is a curve through the samples (interpolated between them),
+            // not blocks of one sample.
+            let at = |i: usize| (first + i as f64 * per_column).clamp(0.0, (frames - 1) as f64);
+            let line = (0..=width).map(|i| {
+                let v = lerp_sample(samples, at(i));
+                pos2(x0 + i as f32 * px, row.0 - v * row.1)
+            });
+            curves.push(Shape::line(
+                line.collect(),
+                Stroke::new(1.5 * cx.m.t(), ink),
+            ));
+            continue;
+        }
         for (i, peak) in peaks(samples, summary, per_column, first, width)
             .into_iter()
             .enumerate()
@@ -362,6 +377,7 @@ fn waveform(
         }
     }
     clip.add(mesh);
+    clip.extend(curves);
     // The markers: a line in the slice's colour, wider on the selected slice.
     for (k, &start) in starts.iter().enumerate() {
         // On the device pixel column that holds the frame, as before.
@@ -376,16 +392,133 @@ fn waveform(
             clip.rect_filled(line, 0.0, slice_color(k));
         }
     }
+    // The selected slice's trims (shaded), fades (ramps) and the controls take its colour.
+    let colour = slice_color(selected);
+    if let Some(&start) = starts.get(selected) {
+        let end = starts.get(selected + 1).map_or(frames as u32, |&e| e);
+        let set = data.settings_of(selected);
+        let (lo, hi, fade_in, fade_out) = slice_edges(start, end, &set);
+        let shade = cx.theme.colors.background.to_color32().gamma_multiply(0.6);
+        for (a, b) in [(start, lo), (hi, end)] {
+            let band = Rect::from_x_y_ranges(
+                x_of(f64::from(a)).max(rect.left())..=x_of(f64::from(b)).min(rect.right()),
+                rect.y_range(),
+            );
+            if band.width() > 0.0 {
+                clip.rect_filled(band, 0.0, shade);
+            }
+        }
+        let (top, bottom) = (rect.top() + cx.m.t(), rect.bottom() - cx.m.t());
+        let ramp = Stroke::new(2.0 * cx.m.t(), colour);
+        if fade_in > 0.0 {
+            let (a, b) = (
+                x_of(f64::from(lo)),
+                x_of(f64::from(lo) + f64::from(fade_in)),
+            );
+            clip.add(Shape::line(vec![pos2(a, bottom), pos2(b, top)], ramp));
+        }
+        if fade_out > 0.0 {
+            let (a, b) = (
+                x_of(f64::from(hi) - f64::from(fade_out)),
+                x_of(f64::from(hi)),
+            );
+            clip.add(Shape::line(vec![pos2(a, top), pos2(b, bottom)], ramp));
+        }
+    }
+    state.tints = vec![(GAIN..=REVERSE, colour), (RESET..=RESET, colour)];
+    // The playheads: one thin line per sounding voice, in its slice's colour, from where it started.
+    if let Some(slab) = crate::panels::live_analysis_fast(ui, module.instance_id) {
+        let count = slab.first().map_or(0, |&n| n as usize);
+        for voice in 0..count.min(honeydew_audio::slicer::LIVE_VOICES) {
+            let (Some(&k), Some(&at)) = (slab.get(1 + 2 * voice), slab.get(2 + 2 * voice)) else {
+                break;
+            };
+            let x = x_of(f64::from(at) * frames as f64);
+            if (rect.left()..=rect.right()).contains(&x) {
+                let line = Rect::from_x_y_ranges(x..=x + cx.m.t() * 0.5, rect.y_range());
+                clip.rect_filled(line, 0.0, Color32::WHITE);
+                clip.circle_filled(
+                    pos2(x, rect.top() + cx.m.t() * 2.0),
+                    cx.m.t() * 2.0,
+                    slice_color(k as usize),
+                );
+            }
+        }
+    }
     Vec::new()
 }
 
-/// The smallest visible share of the loop (64x zoom).
-const MIN_VIEW: f64 = 1.0 / 64.0;
+/// The slices to show for `module`: the current ones, and while the detector is still finding them (a Sensitivity knob
+/// dragging) the last ones shown, with a repaint asked for until they are in.
+fn shown_slices(
+    ui: &Ui,
+    id: Id,
+    module: &ModuleInstance,
+    sample: &Arc<SampleData>,
+) -> Arc<[usize]> {
+    let last = id.with("last slices");
+    match module_slices_soon(module, sample) {
+        Some(slices) => {
+            ui.data_mut(|d| d.insert_temp(last, slices.clone()));
+            slices
+        }
+        None => {
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(30));
+            ui.data(|d| d.get_temp::<Arc<[usize]>>(last))
+                .unwrap_or_else(|| module_slices(module, sample))
+        }
+    }
+}
+
+/// A slice's played edges after its trims and its fades, in frames: `(lo, hi, fade_in, fade_out)`, the same arithmetic the
+/// engine plays ([`honeydew_audio::slicer::SliceSettings`]: trims as fractions of the slice, together at most 0.95, fades
+/// as fractions of half the trimmed slice).
+fn slice_edges(
+    start: u32,
+    end: u32,
+    set: &honeydew_audio::slicer::SliceSettings,
+) -> (u32, u32, f32, f32) {
+    let clean = |v: f32| {
+        if v.is_finite() {
+            v.clamp(0.0, 0.9)
+        } else {
+            0.0
+        }
+    };
+    let (a, b) = (clean(set.trim_start), clean(set.trim_end));
+    let scale = (0.95 / (a + b)).min(1.0);
+    let whole = end.saturating_sub(start) as f32;
+    let lo = start + (whole * a * scale) as u32;
+    let hi = end.saturating_sub((whole * b * scale) as u32).max(lo + 1);
+    let len = (hi - lo) as f32 * 0.5;
+    (
+        lo,
+        hi,
+        set.fade_in.clamp(0.0, 1.0) * len,
+        set.fade_out.clamp(0.0, 1.0) * len,
+    )
+}
+
+/// The sample `x` at fractional frame `at`, interpolated linearly.
+fn lerp_sample(x: &[f32], at: f64) -> f32 {
+    let i = (at as usize).min(x.len().saturating_sub(1));
+    let (a, b) = (x[i], x.get(i + 1).copied().unwrap_or(x[i]));
+    a + (b - a) * (at - i as f64) as f32
+}
+
+/// The fewest frames the view shows: zoomed this far a slice is a few samples wide and the waveform is its curve.
+const MIN_FRAMES: f64 = 64.0;
+
+/// The smallest visible share of a loop of `frames` ([`MIN_FRAMES`] of them).
+fn min_view(frames: usize) -> f64 {
+    (MIN_FRAMES / frames.max(1) as f64).clamp(1e-7, 1.0)
+}
 
 /// The waveform's view from `state`: the first visible share of the loop and the visible share (all of it when unset).
-fn view(state: &PanelState) -> (f64, f64) {
+fn view(state: &PanelState, frames: usize) -> (f64, f64) {
     let get = |key, default| state.settings.get(&key).map_or(default, |&v| f64::from(v));
-    let span = get(VIEW_SPAN, 1.0).clamp(MIN_VIEW, 1.0);
+    let span = get(VIEW_SPAN, 1.0).clamp(min_view(frames), 1.0);
     (get(VIEW_START, 0.0).clamp(0.0, 1.0 - span), span)
 }
 
@@ -416,7 +549,8 @@ fn controls_of(data: &SliceData, k: usize, module: &ModuleInstance) -> [(u32, f3
         (S_ATTACK, s.attack.unwrap_or_else(|| module_param(3))),
         (S_DECAY, s.decay.unwrap_or_else(|| module_param(4))),
         (TRIM_START, s.trim_start / TRIM_MAX),
-        (TRIM_END, s.trim_end / TRIM_MAX),
+        // The End knob counts back from its top (nothing cut), against the Start knob.
+        (TRIM_END, 1.0 - s.trim_end / TRIM_MAX),
         (MODE, mode_index(s.mode) as f32),
         (REVERSE, f32::from(u8::from(s.reverse))),
     ]
@@ -441,7 +575,7 @@ fn apply(slice: &mut honeydew_audio::slicer::SliceSettings, key: u32, v: f32) {
         S_ATTACK => slice.attack = Some(unit),
         S_DECAY => slice.decay = Some(unit),
         TRIM_START => slice.trim_start = unit * TRIM_MAX,
-        TRIM_END => slice.trim_end = unit * TRIM_MAX,
+        TRIM_END => slice.trim_end = (1.0 - unit) * TRIM_MAX,
         MODE => {
             slice.mode = match v.round() as i32 {
                 1 => SliceMode::OneShot,
@@ -457,6 +591,21 @@ fn apply(slice: &mut honeydew_audio::slicer::SliceSettings, key: u32, v: f32) {
 
 /// The `LOAD SAMPLE` button until a loop is loaded, then the waveform in its slot.
 const LOADED: Show = Show::Flag(flag::SAMPLE_LOADED, 1);
+
+/// A per-slice knob's value text: the share of its range, `0%` … `100%`.
+fn percent_text(v: f32) -> String {
+    format!("{}%", (v.clamp(0.0, 1.0) * 100.0).round() as i32)
+}
+
+/// The Gain knob's text: the slice's gain in dB (the knob's middle is unity).
+fn gain_text(v: f32) -> String {
+    let gain = v.clamp(0.0, 1.0) * MAX_SLICE_GAIN;
+    if gain < 0.001 {
+        "-inf dB".to_owned()
+    } else {
+        format!("{:+.1} dB", 20.0 * gain.log10())
+    }
+}
 
 /// The `Sensitivity` knob has no param: the generic `v × 100`, truncated; 0 shows `M`, the file's markers.
 fn sensitivity_text(v: f32) -> String {
@@ -501,13 +650,13 @@ pub fn panel() -> Option<Panel> {
         .show(LOADED),
         // The selected slice (its colour is on the waveform).
         hstack([
-            knob(GAIN, "Gain").default(0.5),
-            knob(FADE_IN, "Fade in"),
-            knob(FADE_OUT, "Fade out"),
-            knob(S_ATTACK, "S.Attack"),
-            knob(S_DECAY, "S.Decay"),
-            knob(TRIM_START, "Start"),
-            knob(TRIM_END, "End"),
+            knob(GAIN, "Gain").default(0.5).value_fn(gain_text),
+            knob(FADE_IN, "Fade in").value_fn(percent_text),
+            knob(FADE_OUT, "Fade out").value_fn(percent_text),
+            knob(S_ATTACK, "S.Attack").value_fn(percent_text),
+            knob(S_DECAY, "S.Decay").value_fn(percent_text),
+            knob(TRIM_START, "Start").value_fn(percent_text),
+            knob(TRIM_END, "End").default(1.0).value_fn(percent_text),
         ])
         .h(Size::U(2.75))
         .show(LOADED),
@@ -541,7 +690,7 @@ pub const REFERENCE: Reference = Reference {
         (4103, 0.0),
         (4104, 0.0),
         (4105, 0.0),
-        (4106, 0.0),
+        (4106, 1.0),
         (4107, 0.0),
         (4108, 0.0),
     ],
@@ -610,13 +759,13 @@ pub const REFERENCE: Reference = Reference {
                     [14.13, 7.24, 2.82, 2.25],
                 )
                 .margins(0.5, 0.0, 0.0, 0.0),
-                row(4100, Widget::Knob, "Gain", [0.00, 9.49, 2.42, 2.75]),
-                row(4101, Widget::Knob, "Fade in", [2.42, 9.49, 2.42, 2.75]),
-                row(4102, Widget::Knob, "Fade out", [4.84, 9.49, 2.42, 2.75]),
-                row(4103, Widget::Knob, "S.Attack", [7.26, 9.49, 2.43, 2.75]),
-                row(4104, Widget::Knob, "S.Decay", [9.69, 9.49, 2.42, 2.75]),
-                row(4105, Widget::Knob, "Start", [12.11, 9.49, 2.42, 2.75]),
-                row(4106, Widget::Knob, "End", [14.53, 9.49, 2.43, 2.75]),
+                row(4100, Widget::Knob, "Gain", [0.00, 9.49, 2.42, 2.75]).value("+0.0 dB"),
+                row(4101, Widget::Knob, "Fade in", [2.42, 9.49, 2.42, 2.75]).value("0%"),
+                row(4102, Widget::Knob, "Fade out", [4.84, 9.49, 2.42, 2.75]).value("0%"),
+                row(4103, Widget::Knob, "S.Attack", [7.26, 9.49, 2.43, 2.75]).value("0%"),
+                row(4104, Widget::Knob, "S.Decay", [9.69, 9.49, 2.42, 2.75]).value("0%"),
+                row(4105, Widget::Knob, "Start", [12.11, 9.49, 2.42, 2.75]).value("0%"),
+                row(4106, Widget::Knob, "End", [14.53, 9.49, 2.43, 2.75]).value("100%"),
                 row(4107, Widget::Spinner, "Mode", [0.00, 12.24, 5.65, 2.75])
                     .items("Global · One-shot · Gate · Loop"),
                 row(
@@ -869,6 +1018,70 @@ mod tests {
         state.settings.insert(DETECT, 1.0);
         pass(&mut module, &mut state, vec![]);
         assert_eq!(module_slices(&module, &sample).to_vec(), detected);
+        // The slice controls are drawn in the selected slice's colour.
+        assert!(!state.tints.is_empty());
+    }
+
+    /// The End knob counts back from its top (nothing cut), and the knob texts are percents and dB.
+    #[test]
+    fn the_end_knob_counts_back_from_its_top() {
+        use honeydew_audio::slicer::SliceSettings;
+        let mut slice = SliceSettings::default();
+        let mut song = crate::song::Song::default();
+        song.add_channel(crate::song::ChannelKind::Synth(
+            crate::song::SynthKind::Slicer,
+        ));
+        let module = song.channels.last().unwrap().rack.modules[0].clone();
+        let data = SliceData::default();
+        let shown = |k| {
+            controls_of(&data, 0, &module)
+                .into_iter()
+                .find(|c| c.0 == k)
+                .unwrap()
+                .1
+        };
+        assert_eq!(shown(TRIM_END), 1.0, "a new slice is not cut at the end");
+        assert_eq!(shown(TRIM_START), 0.0);
+        apply(&mut slice, TRIM_END, 0.5);
+        assert!((slice.trim_end - 0.45).abs() < 1e-6);
+        apply(&mut slice, TRIM_END, 1.0);
+        assert_eq!(slice.trim_end, 0.0);
+        apply(&mut slice, TRIM_START, 0.5);
+        assert!((slice.trim_start - 0.45).abs() < 1e-6);
+        assert_eq!(percent_text(0.5), "50%");
+        assert_eq!(gain_text(0.5), "+0.0 dB");
+        assert_eq!(gain_text(0.0), "-inf dB");
+        assert_eq!(gain_text(1.0), "+6.0 dB");
+    }
+
+    /// The edges the window shades and the fade ramps it draws are the ones the engine plays; the view can go down to a
+    /// few frames.
+    #[test]
+    fn slice_edges_and_the_deepest_zoom() {
+        use honeydew_audio::slicer::SliceSettings;
+        let set = SliceSettings {
+            trim_start: 0.1,
+            trim_end: 0.2,
+            fade_in: 1.0,
+            fade_out: 0.5,
+            ..Default::default()
+        };
+        assert_eq!(slice_edges(0, 1000, &set), (100, 800, 350.0, 175.0));
+        assert_eq!(
+            slice_edges(500, 1500, &SliceSettings::default()),
+            (500, 1500, 0.0, 0.0)
+        );
+        // Cut to nothing, it still plays a frame.
+        let all = SliceSettings {
+            trim_start: 0.9,
+            trim_end: 0.9,
+            ..Default::default()
+        };
+        let (lo, hi, ..) = slice_edges(0, 1000, &all);
+        assert!(hi > lo);
+        assert_eq!(min_view(64_000), 64.0 / 64_000.0);
+        assert_eq!(min_view(10), 1.0);
+        assert_eq!(lerp_sample(&[0.0, 1.0], 0.25), 0.25);
     }
 
     #[test]

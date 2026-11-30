@@ -60,13 +60,7 @@ const PER_LOOP: usize = 4;
 pub(crate) fn slices(sample: &Arc<SampleData>, sensitivity: f32) -> Arc<[usize]> {
     let memo = || SLICES.lock().unwrap_or_else(PoisonError::into_inner);
     let key = (Arc::as_ptr(sample), sensitivity.to_bits());
-    let found = {
-        let mut memo = memo();
-        memo.retain(|(sample, ..)| sample.strong_count() > 0);
-        let found = memo.iter().find(|(s, bits, _)| (s.as_ptr(), *bits) == key);
-        found.map(|(.., slices)| slices.clone())
-    };
-    if let Some(slices) = found {
+    if let Some(slices) = remembered(sample, sensitivity) {
         return slices;
     }
     #[cfg(test)]
@@ -80,6 +74,44 @@ pub(crate) fn slices(sample: &Arc<SampleData>, sensitivity: f32) -> Arc<[usize]>
     }
     memo.push((Arc::downgrade(sample), key.1, slices.clone()));
     slices
+}
+
+/// The slices [`SLICES`] already holds for `sample` at `sensitivity`, if any.
+fn remembered(sample: &Arc<SampleData>, sensitivity: f32) -> Option<Arc<[usize]>> {
+    let key = (Arc::as_ptr(sample), sensitivity.to_bits());
+    let mut memo = SLICES.lock().unwrap_or_else(PoisonError::into_inner);
+    memo.retain(|(sample, ..)| sample.strong_count() > 0);
+    let found = memo.iter().find(|(s, bits, _)| (s.as_ptr(), *bits) == key);
+    found.map(|(.., slices)| slices.clone())
+}
+
+/// Whether a background detect is running ([`slices_soon`]): one at a time, the newest request after it.
+#[cfg(not(target_arch = "wasm32"))]
+static DETECTING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// [`slices`] for a picture that must not wait (the panel's waveform while a Sensitivity knob drags): the slices when they
+/// are known, else `None` and a detect on a worker thread (one at a time; the caller asks again next frame for whatever
+/// Sensitivity it then wants). Where there are no threads (the web) it detects here.
+pub(crate) fn slices_soon(sample: &Arc<SampleData>, sensitivity: f32) -> Option<Arc<[usize]>> {
+    if let Some(slices) = remembered(sample, sensitivity) {
+        return Some(slices);
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        Some(slices(sample, sensitivity))
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        use std::sync::atomic::Ordering;
+        if !DETECTING.swap(true, Ordering::AcqRel) {
+            let sample = sample.clone();
+            std::thread::spawn(move || {
+                slices(&sample, sensitivity);
+                DETECTING.store(false, Ordering::Release);
+            });
+        }
+        None
+    }
 }
 
 #[cfg(test)]
@@ -103,6 +135,18 @@ pub(crate) fn module_slices(module: &ModuleInstance, sample: &Arc<SampleData>) -
         return slicer::clean_starts(&markers, sample.frames()).into();
     }
     slices(sample, sensitivity(module))
+}
+
+/// [`module_slices`] without waiting for a detect: `None` while the detector's slices at the module's Sensitivity are
+/// being found on a worker ([`slices_soon`]).
+pub(crate) fn module_slices_soon(
+    module: &ModuleInstance,
+    sample: &Arc<SampleData>,
+) -> Option<Arc<[usize]>> {
+    if module_data(module).manual {
+        return Some(module_slices(module, sample));
+    }
+    slices_soon(sample, sensitivity(module))
 }
 
 /// `module`'s own slicer data (`HDSl`); none for another module or a Slicer without it.

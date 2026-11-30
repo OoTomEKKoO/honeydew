@@ -544,6 +544,9 @@ pub struct PanelState {
     /// item index for lists and spinners, 0 or 1 for toggles and buttons, a normalised value for the rest. Those a
     /// module saves are in its `CSTM` blob ([`cstm`]).
     pub settings: HashMap<u32, f32>,
+    /// Controls drawn in a colour of the module's own instead of the channel's, by `#n` range: the Slicer's slice controls
+    /// take the selected slice's colour. The module's draw sets it each pass; it is no setting and not saved.
+    pub tints: Vec<(std::ops::RangeInclusive<u32>, Color32)>,
     /// Module-state flags for [`Show::Flag`] by [`flag`] key, set by the card wiring; absent is 0.
     pub flags: HashMap<&'static str, usize>,
     /// The file name of the module's loaded sample (the 3x Osc custom waveform, `CSTM` `PATH`), set by the card
@@ -774,7 +777,10 @@ pub fn show(
     }
     for &(leaf, r) in &placed {
         let (id, rect) = (base.with(leaf.id), r / ppp);
-        let ink = leaf.ink.color(&cx.theme.colors, channel);
+        let tinted = (state.tints.iter())
+            .find(|(range, _)| range.contains(&leaf.id))
+            .map_or(channel, |(_, color)| *color);
+        let ink = leaf.ink.color(&cx.theme.colors, tinted);
         let bound = leaf.param.is_some_and(|p| p < module.params.len());
         let pspec = leaf.param.and_then(|p| spec?.params.get(p));
         let kind = pspec.map(|s| s.kind);

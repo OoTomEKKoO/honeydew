@@ -46,6 +46,7 @@ use honeydew_audio::device::{AudioCommand, ModuleKey, ModuleMeter};
 use honeydew_audio::instrument::KEY_LEARN;
 
 use crate::audio_engine::settings;
+use crate::audio_engine::slicer_data::SliceData;
 use crate::icons::{IconId, draw_icon};
 use crate::metrics::{FontSize, Metrics};
 use crate::midi::links;
@@ -2627,6 +2628,22 @@ impl RackPanel {
         // A Slicer's waveform and slice controls write the module's `HDSl` chunk themselves (the settings do not own
         // it): a blob that changed behind the card's copy is a stored edit, and the engine reads it at its next build.
         if module.type_id == slicer::TYPE_ID && card.cstm != module.file.custom_data {
+            // A marker that moved is also sent live, so that a looping voice follows it at once (the rebuild comes
+            // when the pointer is up).
+            let old = card
+                .cstm
+                .as_deref()
+                .map(SliceData::read)
+                .unwrap_or_default();
+            let now = SliceData::read(module.file.custom_data.as_deref().unwrap_or_default());
+            if now.manual {
+                for (k, &start) in now.markers.iter().enumerate() {
+                    if old.markers.get(k) != Some(&start) {
+                        let key = honeydew_audio::slicer::LIVE_START + k as u32;
+                        edits.sent.push((key, start as f32));
+                    }
+                }
+            }
             card.cstm.clone_from(&module.file.custom_data);
             edits.stored = true;
             edits.slices = true;
