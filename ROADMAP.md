@@ -29,13 +29,16 @@ Aufwand: **S** klein, **M** mittel, **L** groß.
 
 ## 2. Neue Module (Instrumente und Effekte)
 **Offen**
+- **Wavetable-Filter** (L, Vorbild: *Filtertable* von Kilohertz, neu, ganz oben): ein Effekt, der aus einer **Wavetable einen Filter berechnet** und auf das Audiosignal des Racks anwendet. Wavetables laden und durchmorphen, die gewählte Tabelle wirkt als Filterkurve. Grundlage: die Filter-Basis des GM Synth (mit Zusatztypen und DRIVE), als Panel in den vorhandenen Filter-Effekt eingebaut (`src/panels/fx/filter.rs`, `crates/audio`); Wavetable-Laden und Morphen wie beim GM-Synth-Oszillator (`gm_waveshapes`, Wavetable-Import per WAV).
+- **Sampler-Update auf Basis des Slicers** (L, neu, ganz oben; ersetzt die früheren Punkte „Slicer-Regler" (C4) und „Sampler-Umbau" (E2)):
+  - **Slices manuell wählen und setzen**: Wellenform mit ziehbaren Slice-Markern; einen einzelnen Slice antippen und bearbeiten.
+  - **Hüllkurve pro Slice** (Envelope), die beim Spielen des Slices wirkt, und **Länge pro Slice** einstellbar. Sehr kurze Slices ergeben fast einen Oszillator.
+  - **Sample per Drag-and-Drop in den Slicer**: Ein Sample aus dem Browser oder aus der Zeitleiste gedrückt halten und ziehen; hält man es **länger über dem Instrument-Rack-Symbol/-Panel**, öffnet sich das Instrument-Rack, und man legt das Sample direkt in den Slicer ab. Grundlage: `ui/file_drag.rs` (Ziehen aus dem Browser, Ablegen auf Pads), Slicer-Karte `src/panels/inst/slicer.rs`.
 - **Snake** (L, MDD Snake aus Ableton als Notiz-Effekt, später): Stufe 1 Noten/Gates/Velocities, Stufe 2 „Custom" als Modulation auf Parameter nachfolgender Module. Grundlage: Arpeggiator plus Zielwahl des Modulators.
 - **Arpeggiator-Update** (L, C3): eigene Muster pro Schritt (Pitch, Velocity, Länge, Wahrscheinlichkeit), polyrhythmische Spuren.
 - **Modulator: mehr LFO-Formen, Grafik, MSEG** (L, A3).
 - **EQ mit mehr Bändern und Analyser** (M, D4).
 - **Trance Delay aufwerten** (M): 3/16-Timing, moderne Oberfläche.
-- **Slicer-Regler** für Länge, Start, Ende pro Slice (M, C4).
-- **Sampler-Umbau** (L, E2): Start/Ende, Loop; Basis ist der Slicer; zusammen mit Dateimanager-Drop.
 
 **Erledigt**
 - GM Synth mit Wavetable-Oszillatoren (12 Tabellen, POS A/B, 3D-Vorschau), Mod-Matrix, Hüllkurven mit Zeitachse, Filter mit Zusatztypen und DRIVE, Spektrum, LFO-Notenwerte.
