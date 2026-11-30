@@ -2,12 +2,12 @@
 
 Der Besitzer sortiert hier; Claude trägt nach jedem Build nach. Kurzfassung: **was schon da ist**, **was als Nächstes kommt**,
 **was später kommt**, und **Ideen ohne Termin** (Parkplatz). Die ausführlichen alten Pläne mit Recherche stehen in
-`FORK_ARCHIV.md` (Abschnitt „Alter Plan bis 30.11."). Die Kennungen (A1, B3, C1 …) stammen aus diesem alten Plan.
+`FORK_ARCHIV.md` (Abschnitt „Alter Plan bis 30.11."). Die Kennungen (A1, B3, C1 …) stammen aus diesem alten Plan. Entschieden am 30.11.: Kategorien passen so; **S-Pen/Stifteingabe ist gestrichen** (nicht auf der Roadmap, nicht im Parkplatz).
 
 Aufwand: **S** klein, **M** mittel, **L** groß.
 
 ## 0. Als Nächstes
-1. **Kleiner Build mit einem neuen Feature** (der Besitzer nennt es).
+1. **Kleiner Build mit einem neuen Feature.** Vorschlag (noch nicht bestätigt): **Clips einfärben** (S, D1); der Besitzer entscheidet in der neuen Sitzung.
 2. Danach nach Absprache aus den Kategorien unten.
 
 ## 1. Oberfläche und Bedienung (UI)
@@ -52,7 +52,7 @@ Aufwand: **S** klein, **M** mittel, **L** groß.
 ## 4. Automation und P-Locks
 **Offen**
 - **P-Locks vervollständigen** (M bis L): Locks folgen Kopieren/Verschieben/Teilen, Drum-/Step-Editor, Kanalregler.
-- **Automation im Piano Roll zeichnen** (L, B3) und **S-Pen** (M, B4; braucht wahrscheinlich einen kleinen Java-Teil).
+- **Automation im Piano Roll zeichnen** (L, B3).
 
 **Erledigt**
 - P-Locks Stufe 1 im Piano Roll, Locks folgen Noten.
@@ -90,4 +90,3 @@ Hier landen Gedanken, die nicht auf der Roadmap stehen sollen, aber nicht verlor
 - **Rack-Scrollleiste mit Einrasten** (D5): als Griff gebaut, dann entfernt (schwer zu greifen, verstellte Knobs). Neu denkbar als ruhige Randleiste.
 - **Zweiter Finger bedient die Oberfläche, während der erste zieht** (J): geht mit egui nicht allgemein; nur pro Widget möglich (die Transportleiste wurde probiert und entfernt, nicht gewünscht).
 - **Level per Halte-Geste im zugeklappten Track-Kopf, Mute-Schalter dort**: probiert, störte das Verschieben der Tracks; entfernt.
-- **Allgemeine Android-Stifteingabe mit Druck/Neigung** (über B4 hinaus).
