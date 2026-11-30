@@ -7,11 +7,13 @@ Der Besitzer sortiert hier; Claude trägt nach jedem Build nach. Kurzfassung: **
 Aufwand: **S** klein, **M** mittel, **L** groß.
 
 ## 0. Als Nächstes
-1. **Kleiner Build mit einem neuen Feature.** Vorschlag (noch nicht bestätigt): **Clips einfärben** (S, D1); der Besitzer entscheidet in der neuen Sitzung.
+1. **Update der Sample-Browser-Oberfläche** (neu, für den nächsten Build, Details in Kategorie 1 und in der Abstimmung der neuen Sitzung): Kategorien oben (passend zum Theme) für schnelleres Suchen; Samples am rechten Rand markieren; pro Projekt eine **Sample Crate** (Mini-Browser nur mit den markierten Samples, mit Vorhören und Drag and Drop), erreichbar als dritter Punkt im Insert-Menü einer Audiospur neben „New Clip" und „Paste".
+2. **Kleiner Build mit einem neuen Feature.** Vorschlag (noch nicht bestätigt): **Clips einfärben** (S, D1); der Besitzer entscheidet in der neuen Sitzung.
 2. Danach nach Absprache aus den Kategorien unten.
 
 ## 1. Oberfläche und Bedienung (UI)
 **Offen**
+- **Sample-Browser-Update** (M bis L, nächster Build): (a) **Kategorien-Leiste** oben, im Theme gestaltet, zum schnellen Eingrenzen; (b) **Markierungs-Symbol** am rechten Rand einer Sample-Zeile (die Randleiste für das Scrollen liegt dort, den Griff mitbedenken); (c) **Projekt-Sample-Crate**: pro Projekt gespeichert, Mini-Browser nur mit den markierten Samples (Vorhören, Drag and Drop wie im Browser), als dritter Punkt im Insert-Menü einer Audiospur. Grundlage: `ui/preset_picker.rs`, `ui/views/sample_picker.rs` (`show_browser`), `ui/insert.rs`, `ui/file_drag.rs`.
 - **Automation direkt in der Zeitleiste** (L, B1/B2): Zeile aufklappen und anzeigen, dann Punkte setzen/ziehen, zeichnen, Auswahl und Zwischenablage; Voraussetzung ist die gemeinsame Zeit- und Wertgeometrie von Playlist und Editor.
 - **Clips manuell einfärben** (S, D1).
 - **Marker-Spur mit Text** (S bis M, D2; `Section` gibt es schon).
