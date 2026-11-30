@@ -434,6 +434,102 @@ struct Voice {
     /// The attack coefficient, fixed at the start.
     attack: f64,
     age: u64,
+    /// Per-slice settings (see [`SliceSettings`]); a voice of a slice without any has the neutral values.
+    ///
+    /// `+1` plays forward, `-1` reverse: then `pos` runs down from the slice end to `lo`.
+    dir: f64,
+    /// The slice's played range after its trims: `lo..hi` (source frames).
+    lo: f64,
+    hi: f64,
+    /// Loop mode: `pos` wraps inside `lo..hi` until a note-off.
+    looped: bool,
+    /// Source frames played so far (the fade-in's ruler; it keeps counting across loop wraps).
+    travel: f64,
+    /// The fades' lengths in source frames (`0`: none, the fade-out at least [`END_FADE`]).
+    fade_in: f64,
+    fade_out: f64,
+    /// The slice's gain on top of the velocity.
+    gain: f32,
+    /// This slice's Decay, `NaN` for the module's.
+    decay_v: f32,
+}
+
+/// How one slice ends its note.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SliceMode {
+    /// The module's `SUST` decides (the original behaviour).
+    #[default]
+    Global,
+    /// Plays the slice once; a note-off changes nothing.
+    OneShot,
+    /// Plays while the key is held, on past the slice end, and fades at the note-off.
+    Gate,
+    /// Repeats the slice until the note-off.
+    Loop,
+}
+
+/// The settings of one slice, kept by the app next to the slice starts (the `HDSl` chunk of the module's `CSTM`). The
+/// default changes nothing: a Slicer without settings plays bit-exactly as before.
+///
+/// Fades are fractions of the slice's (trimmed) length, at most half of it; trims are frames cut off the slice's start
+/// and end (so a slice can be shortened without moving its marker).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SliceSettings {
+    /// Linear gain, 1 = unchanged, up to [`MAX_SLICE_GAIN`].
+    pub gain: f32,
+    pub reverse: bool,
+    pub mode: SliceMode,
+    /// Fade-in and fade-out, 0 … 1 (of half the slice).
+    pub fade_in: f32,
+    pub fade_out: f32,
+    /// Frames cut from the slice's start and end.
+    pub trim_start: u32,
+    pub trim_end: u32,
+    /// This slice's Attack and Decay (0 … 1, the module's scale); `None` follows the module's knobs.
+    pub attack: Option<f32>,
+    pub decay: Option<f32>,
+}
+
+/// The top of [`SliceSettings::gain`] (+6 dB).
+pub const MAX_SLICE_GAIN: f32 = 2.0;
+
+impl Default for SliceSettings {
+    fn default() -> Self {
+        Self {
+            gain: 1.0,
+            reverse: false,
+            mode: SliceMode::Global,
+            fade_in: 0.0,
+            fade_out: 0.0,
+            trim_start: 0,
+            trim_end: 0,
+            attack: None,
+            decay: None,
+        }
+    }
+}
+
+/// `parts` equal slices of a `frames`-long loop, as slice starts (`0`, `frames/parts`, …). `parts` is clamped to
+/// 1 … [`MAX_SLICES`] and to `frames`; an empty loop has none. The grid split of the rebuilt Slicer.
+pub fn grid_starts(frames: usize, parts: usize) -> Vec<usize> {
+    if frames == 0 {
+        return Vec::new();
+    }
+    let parts = parts.clamp(1, MAX_SLICES).min(frames);
+    (0..parts).map(|k| k * frames / parts).collect()
+}
+
+/// `starts` made valid slice starts of a `frames`-long loop: sorted, without duplicates or starts past the end, at most
+/// [`MAX_SLICES`]. A loop with none (but frames) is one whole slice. Manual markers go through this.
+pub fn clean_starts(starts: &[usize], frames: usize) -> Vec<usize> {
+    let mut starts: Vec<usize> = starts.iter().copied().filter(|&s| s < frames).collect();
+    starts.sort_unstable();
+    starts.dedup();
+    starts.truncate(MAX_SLICES);
+    if starts.is_empty() && frames > 0 {
+        starts.push(0);
+    }
+    starts
 }
 
 /// The Slicer instrument: plays the slices of one loop. Built on the app thread with its loop, slice starts and first
@@ -442,6 +538,8 @@ pub struct Slicer {
     sample: Option<Arc<SampleData>>,
     slices: Arc<[usize]>,
     first: u8,
+    /// Per-slice settings by slice index; slices past its end have the default.
+    settings: Arc<[SliceSettings]>,
     device_rate: f32,
     params: [f32; 7],
     voices: Vec<Voice>,
@@ -461,6 +559,7 @@ impl Slicer {
             sample,
             slices,
             first,
+            settings: Arc::from([]),
             device_rate,
             params: DEFAULTS,
             voices: vec![Voice::default(); VOICES],
@@ -468,9 +567,24 @@ impl Slicer {
         }
     }
 
-    /// The pad envelope's x = 0.95v + 0.05 as x⁴.
-    fn x4(&self, index: usize) -> f64 {
-        (0.95 * f64::from(self.params[index]) + 0.05).powi(4)
+    /// The Slicer with per-slice settings ([`SliceSettings`]).
+    pub fn with_settings(mut self, settings: Arc<[SliceSettings]>) -> Self {
+        self.settings = settings;
+        self
+    }
+}
+
+/// The pad envelope's x = 0.95v + 0.05 as x⁴, for a knob value `v`.
+fn x4_of(v: f32) -> f64 {
+    (0.95 * f64::from(v) + 0.05).powi(4)
+}
+
+/// The Decay coefficient of knob value `v`: instant (c = 1) when v < 0.001 or 50x⁴ < 0.001; Decay > 0.99 = no decay.
+fn decay_of(v: f32) -> f64 {
+    match (v, 50.0 * x4_of(v)) {
+        (v, _) if v > 0.99 => 0.0,
+        (v, slow) if v < 0.001 || slow < 0.001 => 1.0,
+        (_, slow) => 0.0002 / slow,
     }
 }
 
@@ -493,20 +607,45 @@ impl Instrument for Slicer {
         };
         let frames = sample.frames();
         let slice_end = self.slices.get(k + 1).copied().unwrap_or(frames);
+        let set = self.settings.get(k).copied().unwrap_or_default();
+        // The trims shorten the slice from both sides but never to nothing.
+        let lo = (start + set.trim_start as usize)
+            .min(slice_end.saturating_sub(1))
+            .max(start);
+        let hi = slice_end
+            .saturating_sub(set.trim_end as usize)
+            .max(lo + 1)
+            .min(slice_end.max(lo + 1));
         // MONO is on at any nonzero value.
         if self.params[MONO] != 0.0 {
             for voice in self.voices.iter_mut().filter(|v| v.stage != Stage::Idle) {
                 voice.stage = Stage::Fade;
             }
         }
-        // Off 0, Hold 1, To End 2: trunc(2v) in f64.
-        let sustain = (f64::from(self.params[SUSTAIN]) * 2.0).trunc();
-        let attack = if self.params[ATTACK] < 0.001 {
+        // Off 0, Hold 1, To End 2: trunc(2v) in f64. A slice's own mode overrides it: One-shot Off, Gate Hold, Loop
+        // holds too (a note-off ends the repeating).
+        let sustain = match set.mode {
+            SliceMode::Global => (f64::from(self.params[SUSTAIN]) * 2.0).trunc(),
+            SliceMode::OneShot => 0.0,
+            SliceMode::Gate | SliceMode::Loop => 1.0,
+        };
+        let looped = set.mode == SliceMode::Loop;
+        let attack_v = set.attack.unwrap_or(self.params[ATTACK]);
+        let attack = if attack_v < 0.001 {
             1.0
         } else {
-            0.0002 / (500.0 * self.x4(ATTACK))
+            0.0002 / (500.0 * x4_of(attack_v))
         };
+        let len = (hi - lo) as f64;
+        let fade = |f: f32| f64::from(f.clamp(0.0, 1.0)) * len * 0.5;
         let (velocity, pan) = (velocity.clamp(0.0, 1.0), pan.clamp(0.0, 1.0));
+        let (lo, hi) = (lo as f64, hi as f64);
+        let (pos, end, dir) = if set.reverse {
+            // Backwards from the slice's end; To End and Hold run on to the file's start.
+            (hi - 1.0, if sustain == 0.0 { lo } else { 0.0 }, -1.0)
+        } else {
+            (lo, if sustain == 0.0 { hi } else { frames as f64 }, 1.0)
+        };
         self.age += 1;
         let voice = (self.voices.iter_mut())
             .min_by_key(|v| (v.stage != Stage::Idle, v.age))
@@ -515,9 +654,9 @@ impl Instrument for Slicer {
             stage: Stage::Attack,
             key,
             hold: sustain == 1.0,
-            pos: start as f64,
-            slice_end: slice_end as f64,
-            end: if sustain == 0.0 { slice_end } else { frames } as f64,
+            pos,
+            slice_end: if set.reverse { lo } else { hi },
+            end,
             gains: (
                 velocity * (2.0 - 2.0 * pan).min(1.0),
                 velocity * (2.0 * pan).min(1.0),
@@ -525,6 +664,15 @@ impl Instrument for Slicer {
             env: 0.0,
             attack,
             age: self.age,
+            dir,
+            lo,
+            hi,
+            looped,
+            travel: 0.0,
+            fade_in: fade(set.fade_in),
+            fade_out: fade(set.fade_out),
+            gain: set.gain.clamp(0.0, MAX_SLICE_GAIN),
+            decay_v: set.decay.unwrap_or(f32::NAN),
         };
     }
 
@@ -561,11 +709,7 @@ impl Instrument for Slicer {
         let step = f64::from(sample.sample_rate) / f64::from(self.device_rate)
             * (semitones * (1.0 / 12.0)).exp2();
         // The pad envelope's coefficients: instant (c = 1) when v < 0.001 or 50x⁴ < 0.001; Decay > 0.99 = no decay.
-        let decay = match (self.params[DECAY], 50.0 * self.x4(DECAY)) {
-            (v, _) if v > 0.99 => 0.0,
-            (v, slow) if v < 0.001 || slow < 0.001 => 1.0,
-            (_, slow) => 0.0002 / slow,
-        };
+        let module_decay = decay_of(self.params[DECAY]);
         let (source_l, source_r) = (
             &sample.left[..],
             sample.right.as_deref().unwrap_or(&sample.left),
@@ -580,24 +724,53 @@ impl Instrument for Slicer {
                             voice.stage = Stage::Decay;
                         }
                     }
-                    Stage::Decay => voice.env -= voice.env * decay,
+                    Stage::Decay => {
+                        let decay = if voice.decay_v.is_nan() {
+                            module_decay
+                        } else {
+                            decay_of(voice.decay_v)
+                        };
+                        voice.env -= voice.env * decay;
+                    }
                     Stage::Fade => voice.env -= voice.env * FAST_FADE,
                     Stage::Idle => {}
                 }
-                if voice.pos >= voice.end || (voice.stage != Stage::Attack && voice.env < SILENT) {
+                // A looping voice wraps inside its slice; the others end at `end`.
+                if voice.looped {
+                    if voice.dir > 0.0 && voice.pos >= voice.hi {
+                        voice.pos = voice.lo + (voice.pos - voice.hi);
+                    } else if voice.dir < 0.0 && voice.pos < voice.lo {
+                        voice.pos = voice.hi - (voice.lo - voice.pos).min(voice.hi - voice.lo);
+                    }
+                }
+                let done = if voice.dir > 0.0 {
+                    voice.pos >= voice.end
+                } else {
+                    voice.pos < voice.end
+                };
+                if done || (voice.stage != Stage::Attack && voice.env < SILENT) {
                     voice.stage = Stage::Idle;
                     break;
                 }
-                let dip = ((voice.slice_end - voice.pos) / END_FADE).clamp(0.0, 1.0);
-                let dip = if voice.pos < voice.slice_end {
-                    dip
+                // The linear dip before the slice's end (its start, played backwards), at least END_FADE long.
+                let window = END_FADE.max(voice.fade_out);
+                let to_end = (voice.slice_end - voice.pos) * voice.dir;
+                let dip = if voice.looped || to_end <= 0.0 {
+                    1.0
+                } else {
+                    (to_end / window).clamp(0.0, 1.0)
+                };
+                let rise = if voice.fade_in > 0.0 {
+                    (voice.travel / voice.fade_in).min(1.0)
                 } else {
                     1.0
                 };
-                let gain = (voice.env * dip) as f32;
-                *out_l += lerp(source_l, voice.pos) * gain * voice.gains.0;
-                *out_r += lerp(source_r, voice.pos) * gain * voice.gains.1;
-                voice.pos += step;
+                let gain = (voice.env * dip * rise) as f32 * voice.gain;
+                let at = voice.pos.clamp(0.0, (sample.frames() - 1) as f64);
+                *out_l += lerp(source_l, at) * gain * voice.gains.0;
+                *out_r += lerp(source_r, at) * gain * voice.gains.1;
+                voice.pos += step * voice.dir;
+                voice.travel += step;
             }
         }
     }

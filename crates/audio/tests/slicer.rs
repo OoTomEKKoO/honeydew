@@ -6,7 +6,10 @@ use std::sync::Arc;
 use honeydew_audio::ProcessContext;
 use honeydew_audio::instrument::Instrument;
 use honeydew_audio::sample::{SampleData, SampleMeta};
-use honeydew_audio::slicer::{AutoNote, Slicer, auto_clip, auto_clip_beats, detect, first_note};
+use honeydew_audio::slicer::{
+    AutoNote, SliceMode, SliceSettings, Slicer, auto_clip, auto_clip_beats, clean_starts, detect,
+    first_note, grid_starts,
+};
 
 const RATE: f32 = 44_100.0;
 const CONTEXT: ProcessContext = ProcessContext {
@@ -781,4 +784,197 @@ fn an_onset_needs_sens_d_of_at_least_1() {
     let sample = mono(tone_step(), 44_100);
     assert_eq!(detect(&sample, 0.434_358_06), [0]);
     assert_eq!(detect(&sample, 0.480_079_98), [0, 10_976]);
+}
+
+// --- Per-slice settings and manual slices (the rebuilt Slicer) ---
+
+/// A Slicer on key 48 for `sample` cut at `slices`, slice 0 with `settings`.
+fn set_up(sample: Vec<f32>, slices: &[usize], settings: SliceSettings) -> Slicer {
+    let (slicer, _) = loaded(sample, 44_100, slices);
+    slicer.with_settings(Arc::from([settings]))
+}
+
+/// Frame k holds k / 100000, so a value tells which frame was played.
+fn index_ramp(frames: usize) -> Vec<f32> {
+    (0..frames).map(|k| k as f32 / 100_000.0).collect()
+}
+
+#[test]
+fn default_settings_play_exactly_like_no_settings() {
+    let x = index_ramp(6000);
+    let (mut plain, _) = loaded(x.clone(), 44_100, &[0, 2000]);
+    let mut set = set_up(x, &[0, 2000], SliceSettings::default());
+    for slicer in [&mut plain, &mut set] {
+        slicer.note_on(48, 0.8, 0.3);
+    }
+    assert_eq!(render(&mut plain, 3000), render(&mut set, 3000));
+}
+
+#[test]
+fn gain_scales_the_slice() {
+    let mut half = set_up(
+        vec![0.5; 3000],
+        &[0],
+        SliceSettings {
+            gain: 0.5,
+            ..Default::default()
+        },
+    );
+    half.note_on(48, 1.0, 0.5);
+    assert_eq!(render(&mut half, 10).0[5], 0.25);
+    // Past the top it is held at +6 dB.
+    let mut loud = set_up(
+        vec![0.25; 3000],
+        &[0],
+        SliceSettings {
+            gain: 9.0,
+            ..Default::default()
+        },
+    );
+    loud.note_on(48, 1.0, 0.5);
+    assert_eq!(render(&mut loud, 10).0[5], 0.5);
+}
+
+#[test]
+fn reverse_plays_the_slice_backwards_and_ends_at_its_start() {
+    let x = index_ramp(4000);
+    let mut slicer = set_up(
+        x.clone(),
+        &[1000],
+        SliceSettings {
+            reverse: true,
+            ..Default::default()
+        },
+    );
+    slicer.note_on(48, 1.0, 0.5);
+    let (left, _) = render(&mut slicer, 5000);
+    // The slice is frames 1000..4000: the first sample out is its last frame, the middle runs down.
+    assert_eq!(left[0], x[3999]);
+    assert_eq!(left[1000], x[2999]);
+    // Silent once past the slice's start (the voice ended there).
+    assert!(left[3100..].iter().all(|&s| s == 0.0));
+}
+
+#[test]
+fn trims_cut_the_slice_from_both_ends() {
+    let x = index_ramp(4000);
+    let settings = SliceSettings {
+        trim_start: 500,
+        trim_end: 1000,
+        ..Default::default()
+    };
+    let mut slicer = set_up(x.clone(), &[0], settings);
+    slicer.note_on(48, 1.0, 0.5);
+    let (left, _) = render(&mut slicer, 4000);
+    assert_eq!(left[0], x[500]);
+    // It plays 500..3000 and is silent after.
+    assert!(left[2500..].iter().all(|&s| s == 0.0));
+    assert_ne!(left[2000], 0.0);
+    // Trims never remove a slice: a trim longer than the slice leaves one frame.
+    let huge = SliceSettings {
+        trim_start: 99_999,
+        trim_end: 99_999,
+        ..Default::default()
+    };
+    let mut slicer = set_up(x, &[0], huge);
+    slicer.note_on(48, 1.0, 0.5);
+    let (left, _) = render(&mut slicer, 100);
+    assert!(left.iter().all(|s| s.is_finite()));
+}
+
+#[test]
+fn the_fade_in_ramps_the_start_up() {
+    let settings = SliceSettings {
+        fade_in: 1.0,
+        ..Default::default()
+    };
+    let mut slicer = set_up(vec![1.0; 4000], &[0], settings);
+    slicer.note_on(48, 1.0, 0.5);
+    let (left, _) = render(&mut slicer, 3000);
+    // 1.0 = half the slice: 2000 frames from 0 to 1.
+    assert_eq!(left[0], 0.0);
+    assert!((left[1000] - 0.5).abs() < 1e-3, "{}", left[1000]);
+    assert_eq!(left[2100], left[2200]);
+}
+
+#[test]
+fn the_fade_out_starts_earlier_than_the_default_dip() {
+    let settings = SliceSettings {
+        fade_out: 1.0,
+        ..Default::default()
+    };
+    let mut slicer = set_up(vec![1.0; 4000], &[0], settings);
+    slicer.note_on(48, 1.0, 0.5);
+    let (left, _) = render(&mut slicer, 4100);
+    // Half the slice (2000 frames) fades down to the end; at 3000 it is half way.
+    assert_eq!(left[1900], 1.0);
+    assert!((left[3000] - 0.5).abs() < 1e-3, "{}", left[3000]);
+}
+
+#[test]
+fn loop_mode_repeats_the_slice_until_the_note_off() {
+    let x = index_ramp(4000);
+    let settings = SliceSettings {
+        mode: SliceMode::Loop,
+        ..Default::default()
+    };
+    let mut slicer = set_up(x.clone(), &[0, 1000], settings);
+    // Slice 0 is frames 0..1000; after 2500 frames it is still playing.
+    slicer.note_on(48, 1.0, 0.5);
+    let (left, _) = render(&mut slicer, 2500);
+    assert_eq!(left[1000], x[0]);
+    assert_eq!(left[2400], x[400]);
+    slicer.note_off(48);
+    let (after, _) = render(&mut slicer, 2000);
+    assert!(after[1999] == 0.0, "the note-off fades it out");
+}
+
+#[test]
+fn gate_mode_plays_past_the_slice_end_and_one_shot_does_not() {
+    let x = vec![1.0; 4000];
+    let gate = SliceSettings {
+        mode: SliceMode::Gate,
+        ..Default::default()
+    };
+    let mut slicer = set_up(x.clone(), &[0, 1000], gate);
+    slicer.note_on(48, 1.0, 0.5);
+    assert_ne!(render(&mut slicer, 2000).0[1500], 0.0);
+    // Even when the module's SUST is Hold, a One-shot slice stops at its end.
+    let one = SliceSettings {
+        mode: SliceMode::OneShot,
+        ..Default::default()
+    };
+    let mut slicer = set_up(x, &[0, 1000], one);
+    slicer.set_parameter(5, 1.0);
+    slicer.note_on(48, 1.0, 0.5);
+    assert_eq!(render(&mut slicer, 2000).0[1500], 0.0);
+}
+
+#[test]
+fn a_slice_can_have_its_own_attack() {
+    // The module's Attack is instant; the slice's is slow, so it has not reached 1 after 1000 frames.
+    let settings = SliceSettings {
+        attack: Some(0.5),
+        ..Default::default()
+    };
+    let mut slicer = set_up(vec![1.0; 20_000], &[0], settings);
+    slicer.note_on(48, 1.0, 0.5);
+    assert!(render(&mut slicer, 1000).0[999] < 0.9);
+}
+
+#[test]
+fn grid_and_manual_starts() {
+    assert_eq!(grid_starts(1000, 4), [0, 250, 500, 750]);
+    assert_eq!(
+        grid_starts(10, 99),
+        (0..10).collect::<Vec<_>>(),
+        "no more slices than frames"
+    );
+    assert_eq!(grid_starts(1000, 0), [0], "at least one");
+    assert!(grid_starts(0, 4).is_empty());
+    assert_eq!(grid_starts(1_000_000, 500).len(), 128, "at most 128");
+    // Manual markers: sorted, unique, inside the loop; none left is one whole slice.
+    assert_eq!(clean_starts(&[500, 100, 500, 2000], 1000), [100, 500]);
+    assert_eq!(clean_starts(&[2000], 1000), [0]);
+    assert!(clean_starts(&[], 0).is_empty());
 }
