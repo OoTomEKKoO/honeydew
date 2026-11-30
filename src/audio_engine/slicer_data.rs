@@ -147,6 +147,97 @@ impl SliceData {
     }
 }
 
+/// The closest a marker may come to a neighbour (or an end of the loop), in frames: a slice shorter than this is not
+/// worth a key.
+pub const MIN_SLICE: u32 = 64;
+
+/// Editing. The settings follow their slices: `settings[k]` is slice `k`'s, so an edit that changes the slice count
+/// moves them with it.
+impl SliceData {
+    /// Makes the slices the markers in use, seeding them with the slices that played until now (`current`, from the
+    /// detector or the file's markers) the first time. Settings stay with their slices (the same indices).
+    pub fn take_over(&mut self, current: &[usize]) {
+        if !self.manual {
+            self.markers = current.iter().map(|&s| s as u32).collect();
+            self.manual = true;
+        }
+    }
+
+    /// The grid split: `parts` equal slices of a `frames`-long loop. The settings of slices that stay are kept.
+    pub fn set_grid(&mut self, frames: usize, parts: usize) {
+        let starts = honeydew_audio::slicer::grid_starts(frames, parts);
+        self.markers = starts.iter().map(|&s| s as u32).collect();
+        self.manual = true;
+        self.settings.truncate(self.markers.len());
+    }
+
+    /// The index of the slice `frame` is in, for slice starts `starts` (ascending); `None` without slices.
+    pub fn slice_at(starts: &[u32], frame: u32) -> Option<usize> {
+        let after = starts.partition_point(|&s| s <= frame);
+        // Before the first start (a loop whose first marker is not 0) belongs to the first slice.
+        (!starts.is_empty()).then(|| after.saturating_sub(1))
+    }
+
+    /// Adds a marker at `frame`, splitting the slice there in two (the new second half starts with a copy of the
+    /// first's settings). Returns the new slice's index, or `None` when the frame is within [`MIN_SLICE`] of another
+    /// marker or of the loop's end, or there are [`MAX_SLICES`] already. Expects `manual` markers
+    /// ([`SliceData::take_over`]).
+    pub fn add_marker(&mut self, frame: u32, frames: u32) -> Option<usize> {
+        let near = |m: &u32| m.abs_diff(frame) < MIN_SLICE;
+        if self.markers.len() >= MAX_SLICES
+            || frame + MIN_SLICE > frames
+            || self.markers.iter().any(near)
+        {
+            return None;
+        }
+        let at = self.markers.partition_point(|&m| m < frame);
+        self.markers.insert(at, frame);
+        // The slice that was split is the one before the new start; a new first slice (before the old first marker)
+        // has no predecessor and starts with the defaults.
+        if at > 0 && self.settings.len() >= at {
+            let copy = self.settings[at - 1];
+            self.settings.insert(at, copy);
+        } else if self.settings.len() >= at {
+            self.settings.insert(at, SliceSettings::default());
+        }
+        Some(at)
+    }
+
+    /// Moves slice `k`'s marker to `frame`, kept [`MIN_SLICE`] from its neighbours and inside the loop (`frames`).
+    /// Returns where it ended up, `None` for a slice that does not exist. The first marker may move too (the audio
+    /// before it then plays on no key).
+    pub fn move_marker(&mut self, k: usize, frame: u32, frames: u32) -> Option<u32> {
+        if k >= self.markers.len() {
+            return None;
+        }
+        let below = k
+            .checked_sub(1)
+            .map_or(0, |p| self.markers[p].saturating_add(MIN_SLICE));
+        let above = self
+            .markers
+            .get(k + 1)
+            .map_or(frames, |&n| n.saturating_sub(MIN_SLICE));
+        let marker = self.markers.get_mut(k)?;
+        *marker = frame.clamp(below, above.max(below));
+        Some(*marker)
+    }
+
+    /// Removes slice `k`'s marker: the slice joins the one before it (which keeps its settings), or, for the first,
+    /// the one after. The last slice cannot go. Returns whether one was removed.
+    pub fn remove_marker(&mut self, k: usize) -> bool {
+        if self.markers.len() <= 1 || k >= self.markers.len() {
+            return false;
+        }
+        self.markers.remove(k);
+        // A slice that joined its predecessor drops its own settings; the first joins its successor: that one goes.
+        let gone = if k == 0 { 0 } else { k };
+        if gone < self.settings.len() {
+            self.settings.remove(gone);
+        }
+        true
+    }
+}
+
 fn mode_bits(mode: SliceMode) -> u8 {
     match mode {
         SliceMode::Global => 0,
@@ -287,5 +378,69 @@ mod tests {
         assert_eq!(SliceData::read(&[]), SliceData::default());
         // An empty write changes nothing.
         assert_eq!(SliceData::default().write_into(&blob), blob);
+    }
+
+    #[test]
+    fn markers_split_move_and_join_with_their_settings() {
+        let loud = SliceSettings {
+            gain: 2.0,
+            ..Default::default()
+        };
+        let rev = SliceSettings {
+            reverse: true,
+            ..Default::default()
+        };
+        let mut d = SliceData {
+            manual: true,
+            markers: vec![0, 1000, 2000],
+            settings: vec![SliceSettings::default(), loud, rev],
+        };
+        // A split inside slice 1 gives the new slice a copy of its settings and shifts the later ones.
+        assert_eq!(d.add_marker(1500, 4000), Some(2));
+        assert_eq!(d.markers, [0, 1000, 1500, 2000]);
+        assert_eq!(d.settings, [SliceSettings::default(), loud, loud, rev]);
+        // Too close to a marker, to the end, or a duplicate: nothing happens.
+        assert_eq!(d.add_marker(1510, 4000), None);
+        assert_eq!(d.add_marker(3990, 4000), None);
+        assert_eq!(d.markers.len(), 4);
+        // A marker moves between its neighbours and no further.
+        assert_eq!(d.move_marker(2, 1700, 4000), Some(1700));
+        assert_eq!(d.move_marker(2, 5000, 4000), Some(2000 - MIN_SLICE));
+        assert_eq!(d.move_marker(2, 0, 4000), Some(1000 + MIN_SLICE));
+        assert_eq!(d.move_marker(9, 0, 4000), None);
+        // Joining drops the removed slice's settings; the last marker cannot go.
+        assert!(d.remove_marker(2));
+        assert_eq!(d.settings, [SliceSettings::default(), loud, rev]);
+        assert_eq!(d.markers.len(), 3);
+        let mut one = SliceData {
+            manual: true,
+            markers: vec![0],
+            settings: vec![],
+        };
+        assert!(!one.remove_marker(0));
+    }
+
+    #[test]
+    fn taking_over_seeds_the_markers_once_and_the_grid_replaces_them() {
+        let mut d = SliceData::default();
+        d.take_over(&[0, 500, 900]);
+        assert!(d.manual);
+        assert_eq!(d.markers, [0, 500, 900]);
+        d.take_over(&[1, 2]);
+        assert_eq!(d.markers, [0, 500, 900], "already manual");
+        d.settings = vec![
+            SliceSettings {
+                gain: 0.5,
+                ..Default::default()
+            };
+            3
+        ];
+        d.set_grid(1000, 2);
+        assert_eq!(d.markers, [0, 500]);
+        assert_eq!(d.settings.len(), 2);
+        assert_eq!(SliceData::slice_at(&d.markers, 499), Some(0));
+        assert_eq!(SliceData::slice_at(&d.markers, 500), Some(1));
+        assert_eq!(SliceData::slice_at(&[100, 200], 5), Some(0));
+        assert_eq!(SliceData::slice_at(&[], 5), None);
     }
 }
