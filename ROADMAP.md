@@ -7,13 +7,13 @@ Der Besitzer sortiert hier; Claude trägt nach jedem Build nach. Kurzfassung: **
 Aufwand: **S** klein, **M** mittel, **L** groß.
 
 ## 0. Als Nächstes
-1. **Update der Sample-Browser-Oberfläche** (neu, für den nächsten Build, Details in Kategorie 1 und in der Abstimmung der neuen Sitzung): Kategorien oben (passend zum Theme) für schnelleres Suchen; Samples am rechten Rand markieren; pro Projekt eine **Sample Crate** (Mini-Browser nur mit den markierten Samples, mit Vorhören und Drag and Drop), erreichbar als dritter Punkt im Insert-Menü einer Audiospur neben „New Clip" und „Paste".
+1. **Sample-Browser optimieren** (nächster Build, Besitzer 30.11.): **Kategorien-Leiste oben**, im Theme gestaltet, fürs schnellere Suchen, gespeist von einem **automatischen Index**, der auch neue User-Samples selbst einordnet (Ordner und Dateinamen zuerst, dann Eigenschaften wie Länge und Tempo, später ggf. Klanganalyse). Die Projekt-Sample-Crate ist **nicht** Teil davon (siehe Ideen-Parkplatz).
 2. **Kleiner Build mit einem neuen Feature.** Vorschlag (noch nicht bestätigt): **Clips einfärben** (S, D1); der Besitzer entscheidet in der neuen Sitzung.
 2. Danach nach Absprache aus den Kategorien unten.
 
 ## 1. Oberfläche und Bedienung (UI)
 **Offen**
-- **Sample-Browser-Update** (M bis L, nächster Build): (a) **Kategorien-Leiste** oben, im Theme gestaltet, zum schnellen Eingrenzen; (b) **Markierungs-Symbol** am rechten Rand einer Sample-Zeile (die Randleiste für das Scrollen liegt dort, den Griff mitbedenken); (c) **Projekt-Sample-Crate**: pro Projekt gespeichert, Mini-Browser nur mit den markierten Samples (Vorhören, Drag and Drop wie im Browser), als dritter Punkt im Insert-Menü einer Audiospur. Grundlage: `ui/preset_picker.rs`, `ui/views/sample_picker.rs` (`show_browser`), `ui/insert.rs`, `ui/file_drag.rs`.
+- **Sample-Browser optimieren** (M bis L, nächster Build): **Kategorien-Leiste** oben im Theme; **automatischer Index** (neue User-Samples werden selbst eingeordnet; Cache im Nutzerordner, Neu-Einlesen bei Änderungen). Grundlage: `ui/preset_picker.rs`, `ui/views/sample_picker.rs` (`show_browser`), `ui/search_bar.rs` (Suche und Walk), `ui/file_drag.rs`.
 - **Automation direkt in der Zeitleiste** (L, B1/B2): Zeile aufklappen und anzeigen, dann Punkte setzen/ziehen, zeichnen, Auswahl und Zwischenablage; Voraussetzung ist die gemeinsame Zeit- und Wertgeometrie von Playlist und Editor.
 - **Clips manuell einfärben** (S, D1).
 - **Marker-Spur mit Text** (S bis M, D2; `Section` gibt es schon).
@@ -95,3 +95,4 @@ Hier landen Gedanken, die nicht auf der Roadmap stehen sollen, aber nicht verlor
 - **Rack-Scrollleiste mit Einrasten** (D5): als Griff gebaut, dann entfernt (schwer zu greifen, verstellte Knobs). Neu denkbar als ruhige Randleiste.
 - **Zweiter Finger bedient die Oberfläche, während der erste zieht** (J): geht mit egui nicht allgemein; nur pro Widget möglich (die Transportleiste wurde probiert und entfernt, nicht gewünscht).
 - **Level per Halte-Geste im zugeklappten Track-Kopf, Mute-Schalter dort**: probiert, störte das Verschieben der Tracks; entfernt.
+- **UI-Idee: Projekt-Sample-Crate** (30.11., Besitzer): ein Symbol am rechten Rand einer Sample-Zeile markiert das Sample; pro Projekt eine Crate (im Song gespeichert, Pfade, fehlende Dateien ausgegraut) mit **Mini-Browser** nur für die markierten Samples, mit Vorhören und Drag and Drop; erreichbar als **dritter Punkt im Insert-Menü einer Audiospur** (neben „New Clip" und „Paste", `ui/insert.rs`), später auch als Reiter im Sample-Browser oder aus dem Slicer. Beachten: die Griffzone der Scroll-Leiste liegt am rechten Rand der Liste; beim ZIP-Export entscheiden, ob Crate-Samples mitgehen. Der Besitzer will zuerst den normalen Browser optimieren.
