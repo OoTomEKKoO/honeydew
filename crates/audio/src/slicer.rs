@@ -459,6 +459,8 @@ struct Voice {
     decay_v: f32,
     /// The slice's index (the live markers and the playheads read it).
     slice: usize,
+    /// The slice's own pitch as a speed factor on the module's.
+    speed: f64,
 }
 
 /// How one slice ends its note.
@@ -496,7 +498,14 @@ pub struct SliceSettings {
     /// This slice's Attack and Decay (0 … 1, the module's scale); `None` follows the module's knobs.
     pub attack: Option<f32>,
     pub decay: Option<f32>,
+    /// Pitch in semitones (with the fine tuning folded in), ±[`MAX_SLICE_PITCH`], on top of the module's Pitch.
+    pub pitch: f32,
+    /// Pan, -1 (left) … 1 (right), added to the note's pan at half strength.
+    pub pan: f32,
 }
+
+/// The most a slice's pitch reaches either way (semitones).
+pub const MAX_SLICE_PITCH: f32 = 24.0;
 
 /// The top of [`SliceSettings::gain`] (+6 dB).
 pub const MAX_SLICE_GAIN: f32 = 2.0;
@@ -513,6 +522,8 @@ impl Default for SliceSettings {
             trim_end: 0.0,
             attack: None,
             decay: None,
+            pitch: 0.0,
+            pan: 0.0,
         }
     }
 }
@@ -611,6 +622,12 @@ fn bounds(
     Some((start, slice_end, lo, hi))
 }
 
+/// The S curve of a fade: smoothstep of `t` clamped to 0 … 1 (0 at 0, 0.5 at 0.5, 1 at 1; flat at both ends).
+pub fn s_curve(t: f64) -> f64 {
+    let t = t.clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
 /// The slice trims as clamped fractions (each 0 … 0.9, together at most 0.95; a non-finite one is 0).
 fn trims(start: f32, end: f32) -> (f64, f64) {
     let clean = |v: f32| {
@@ -700,7 +717,14 @@ impl Instrument for Slicer {
         };
         let len = (hi - lo) as f64;
         let fade = |f: f32| f64::from(f.clamp(0.0, 1.0)) * len * 0.5;
-        let (velocity, pan) = (velocity.clamp(0.0, 1.0), pan.clamp(0.0, 1.0));
+        // The slice's pan moves the note's, at half strength: -1 … 1 is a quarter turn either way.
+        let slice_pan = if set.pan.is_finite() {
+            set.pan.clamp(-1.0, 1.0)
+        } else {
+            0.0
+        };
+        let pan = (pan + 0.5 * slice_pan).clamp(0.0, 1.0);
+        let velocity = velocity.clamp(0.0, 1.0);
         let (lo, hi) = (lo as f64, hi as f64);
         let (pos, end, dir) = if set.reverse {
             // Backwards from the slice's end; To End and Hold run on to the file's start.
@@ -736,6 +760,7 @@ impl Instrument for Slicer {
             gain: set.gain.clamp(0.0, MAX_SLICE_GAIN),
             decay_v: set.decay.unwrap_or(f32::NAN),
             slice: k,
+            speed: (f64::from(set.pitch.clamp(-MAX_SLICE_PITCH, MAX_SLICE_PITCH)) / 12.0).exp2(),
         };
     }
 
@@ -828,16 +853,19 @@ impl Instrument for Slicer {
                     voice.stage = Stage::Idle;
                     break;
                 }
-                // The linear dip before the slice's end (its start, played backwards), at least END_FADE long.
+                // The dip before the slice's end (its start, played backwards), at least END_FADE long: linear for the
+                // default one, an S curve for a fade of the slice's own.
                 let window = END_FADE.max(voice.fade_out);
                 let to_end = (voice.slice_end - voice.pos) * voice.dir;
                 let dip = if voice.looped || to_end <= 0.0 {
                     1.0
+                } else if voice.fade_out > 0.0 {
+                    s_curve(to_end / window)
                 } else {
                     (to_end / window).clamp(0.0, 1.0)
                 };
                 let rise = if voice.fade_in > 0.0 {
-                    (voice.travel / voice.fade_in).min(1.0)
+                    s_curve(voice.travel / voice.fade_in)
                 } else {
                     1.0
                 };
@@ -845,8 +873,9 @@ impl Instrument for Slicer {
                 let at = voice.pos.clamp(0.0, (sample.frames() - 1) as f64);
                 *out_l += lerp(source_l, at) * gain * voice.gains.0;
                 *out_r += lerp(source_r, at) * gain * voice.gains.1;
-                voice.pos += step * voice.dir;
-                voice.travel += step;
+                let moved = step * voice.speed;
+                voice.pos += moved * voice.dir;
+                voice.travel += moved;
             }
         }
         // The playheads for the panel.

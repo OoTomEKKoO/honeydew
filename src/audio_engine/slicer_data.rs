@@ -5,21 +5,24 @@
 //!   from FL Mobile loads unchanged and a song saved here still opens there (the loader skips a chunk it does not know;
 //!   the panel's knob writes keep every byte they do not own, `cstm::cstm_from_settings`). Without `HDSl` the Slicer
 //!   plays as before.
-//! - **Layout** (little endian): version `u8` (1), flags `u8` (bit 0: the slices are the manual markers, not the detector's
-//!   and not the file's), marker count `u16` then that many start frames `u32`, settings count `u16` then per slice 29 bytes
-//!   ([`RECORD`]): gain `f32`, flags `u8` (bit 0 reverse, bits 1-2 the [`SliceMode`]), fade in `f32`, fade out `f32`, trim
+//! - **Layout** (little endian): version `u8` (2), flags `u8` (bit 0: the slices are the manual markers, not the detector's
+//!   and not the file's), marker count `u16` then that many start frames `u32`, settings count `u16` then per slice 37 bytes
+//!   ([`RECORD`]; version 1 had 29: no pitch and pan): gain `f32`, flags `u8` (bit 0 reverse, bits 1-2 the [`SliceMode`]), fade in `f32`, fade out `f32`, trim
 //!   start `u32`, trim end `u32`, attack `f32` and decay `f32` (NaN: the module's knob).
 //! - A reader takes what it understands: a short or damaged chunk reads as no data (the detector's slices), never an error.
 
 use crate::flm::chunk::ChunkIter;
-use honeydew_audio::slicer::{MAX_SLICE_GAIN, MAX_SLICES, SliceMode, SliceSettings};
+use honeydew_audio::slicer::{
+    MAX_SLICE_GAIN, MAX_SLICE_PITCH, MAX_SLICES, SliceMode, SliceSettings,
+};
 
 /// The chunk id.
 pub const ID: [u8; 4] = *b"HDSl";
 /// The current version.
-const VERSION: u8 = 1;
-/// One slice's settings in bytes.
-const RECORD: usize = 29;
+const VERSION: u8 = 2;
+/// One slice's settings in bytes, by version: version 1 stops after the decay, version 2 adds pitch and pan.
+const RECORD_V1: usize = 29;
+const RECORD: usize = 37;
 
 /// The Slicer's own data: see the module docs.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -78,6 +81,8 @@ impl SliceData {
             out.extend(s.trim_end.to_le_bytes());
             out.extend(s.attack.unwrap_or(f32::NAN).to_le_bytes());
             out.extend(s.decay.unwrap_or(f32::NAN).to_le_bytes());
+            out.extend(s.pitch.to_le_bytes());
+            out.extend(s.pan.to_le_bytes());
         }
         out
     }
@@ -90,9 +95,10 @@ impl SliceData {
     fn try_from_bytes(payload: &[u8]) -> Option<Self> {
         let ([version, flags], rest) = payload.split_first_chunk::<2>()?;
         let (version, flags) = (*version, *flags);
-        if version != VERSION {
+        if !matches!(version, 1 | 2) {
             return None;
         }
+        let size = if version == 1 { RECORD_V1 } else { RECORD };
         let (count, rest) = rest.split_first_chunk::<2>()?;
         let count = usize::from(u16::from_le_bytes(*count)).min(MAX_SLICES);
         let (markers, rest) = rest.split_at_checked(count * 4)?;
@@ -102,8 +108,8 @@ impl SliceData {
             .collect();
         let (count, rest) = rest.split_first_chunk::<2>()?;
         let count = usize::from(u16::from_le_bytes(*count)).min(MAX_SLICES);
-        let records = rest.get(..count * RECORD)?;
-        let settings = records.chunks_exact(RECORD).map(record).collect();
+        let records = rest.get(..count * size)?;
+        let settings = records.chunks_exact(size).map(record).collect();
         Some(Self {
             manual: flags & 1 != 0,
             markers,
@@ -276,6 +282,17 @@ fn record(b: &[u8]) -> SliceSettings {
         trim_end: unit(f(17)),
         attack: optional(f(21)),
         decay: optional(f(25)),
+        // Version 1 records end here: no pitch, centred.
+        pitch: if b.len() >= RECORD && f(29).is_finite() {
+            f(29).clamp(-MAX_SLICE_PITCH, MAX_SLICE_PITCH)
+        } else {
+            0.0
+        },
+        pan: if b.len() >= RECORD && f(33).is_finite() {
+            f(33).clamp(-1.0, 1.0)
+        } else {
+            0.0
+        },
     }
 }
 
@@ -299,6 +316,8 @@ mod tests {
                     trim_end: 0.2,
                     attack: Some(0.4),
                     decay: None,
+                    pitch: -7.5,
+                    pan: 0.25,
                 },
             ],
         }
@@ -440,5 +459,39 @@ mod tests {
         assert_eq!(SliceData::slice_at(&d.markers, 500), Some(1));
         assert_eq!(SliceData::slice_at(&[100, 200], 5), Some(0));
         assert_eq!(SliceData::slice_at(&[], 5), None);
+    }
+
+    /// A chunk written before pitch and pan (version 1, 29-byte records) still reads: the settings it had, pitch 0, centred.
+    #[test]
+    fn a_version_1_chunk_reads_without_pitch_and_pan() {
+        let mut bytes = vec![1, 1, 0, 0]; // version 1, manual, no markers
+        bytes.extend(1u16.to_le_bytes());
+        bytes.extend(1.5f32.to_le_bytes()); // gain
+        bytes.push(1); // reverse
+        bytes.extend(0.25f32.to_le_bytes()); // fade in
+        bytes.extend(0.5f32.to_le_bytes()); // fade out
+        bytes.extend(0.1f32.to_le_bytes()); // trim start
+        bytes.extend(0.2f32.to_le_bytes()); // trim end
+        bytes.extend(f32::NAN.to_le_bytes()); // attack
+        bytes.extend(0.75f32.to_le_bytes()); // decay
+        let data = SliceData::from_bytes(&bytes);
+        assert!(data.manual);
+        let s = data.settings_of(0);
+        assert_eq!(
+            (s.gain, s.reverse, s.fade_in, s.fade_out),
+            (1.5, true, 0.25, 0.5)
+        );
+        assert_eq!((s.attack, s.decay), (None, Some(0.75)));
+        assert_eq!((s.pitch, s.pan), (0.0, 0.0));
+    }
+
+    #[test]
+    fn pitch_and_pan_are_kept_and_clamped() {
+        let mut d = SliceData::default();
+        d.settings_mut(0).unwrap().pitch = 99.0;
+        d.settings_mut(0).unwrap().pan = f32::NAN;
+        let back = SliceData::from_bytes(&d.to_bytes());
+        assert_eq!(back.settings_of(0).pitch, MAX_SLICE_PITCH);
+        assert_eq!(back.settings_of(0).pan, 0.0);
     }
 }

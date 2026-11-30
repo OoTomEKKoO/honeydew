@@ -1021,3 +1021,78 @@ fn a_looping_voice_follows_a_marker_moved_while_it_plays() {
     slicer.set_setting(5, 1.0);
     slicer.set_setting(LIVE_START + 99, 1.0);
 }
+
+#[test]
+fn a_slice_plays_at_its_own_pitch() {
+    // Twelve semitones up reads the loop twice as fast: after 500 frames it is at frame 1000.
+    let x = index_ramp(8000);
+    let up = SliceSettings {
+        pitch: 12.0,
+        ..Default::default()
+    };
+    let mut slicer = set_up(x.clone(), &[0], up);
+    slicer.note_on(48, 1.0, 0.5);
+    let (left, _) = render(&mut slicer, 600);
+    assert!(
+        (left[500] - x[1000]).abs() < 1e-6,
+        "{} vs {}",
+        left[500],
+        x[1000]
+    );
+    // And an octave down half as fast.
+    let down = SliceSettings {
+        pitch: -12.0,
+        ..Default::default()
+    };
+    let mut slicer = set_up(x.clone(), &[0], down);
+    slicer.note_on(48, 1.0, 0.5);
+    let (left, _) = render(&mut slicer, 1100);
+    assert!(
+        (left[1000] - x[500]).abs() < 1e-5,
+        "{} vs {}",
+        left[1000],
+        x[500]
+    );
+}
+
+#[test]
+fn a_slice_pan_moves_the_sound_across_the_stereo_field() {
+    let play = |pan: f32| {
+        let mut slicer = set_up(
+            vec![0.5; 3000],
+            &[0],
+            SliceSettings {
+                pan,
+                ..Default::default()
+            },
+        );
+        slicer.note_on(48, 1.0, 0.5);
+        let (l, r) = render(&mut slicer, 10);
+        (l[5], r[5])
+    };
+    assert_eq!(play(0.0), (0.5, 0.5), "centred as before");
+    let (l, r) = play(-1.0);
+    assert!(l > r && r < 0.3, "{l} {r}");
+    let (l, r) = play(1.0);
+    assert!(r > l && l < 0.3, "{l} {r}");
+}
+
+#[test]
+fn a_slices_own_fades_are_s_curves() {
+    use honeydew_audio::slicer::s_curve;
+    assert_eq!((s_curve(0.0), s_curve(0.5), s_curve(1.0)), (0.0, 0.5, 1.0));
+    assert_eq!(s_curve(-1.0), 0.0);
+    assert!(
+        s_curve(0.25) < 0.25 && s_curve(0.75) > 0.75,
+        "slow at the ends, quick between"
+    );
+    let settings = SliceSettings {
+        fade_in: 1.0,
+        ..Default::default()
+    };
+    let mut slicer = set_up(vec![1.0; 4000], &[0], settings);
+    slicer.note_on(48, 1.0, 0.5);
+    let (left, _) = render(&mut slicer, 3000);
+    // The fade is 2000 frames: a quarter in (500) is s_curve(0.25) = 0.15625, not 0.25.
+    assert!((left[500] - 0.15625).abs() < 1e-3, "{}", left[500]);
+}
