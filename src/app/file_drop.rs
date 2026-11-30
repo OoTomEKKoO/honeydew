@@ -32,7 +32,7 @@ use crate::ui::UiCtx;
 use crate::ui::clips::{ClipRef, end_tick};
 use crate::ui::file_drag::{self, Dropped, Place};
 use crate::ui::views::sample_picker::{
-    Decoded, drop_clip, drop_decode, drop_decode_pad, load_sample,
+    Decoded, drop_clip, drop_decode, drop_decode_pad, drop_decode_slicer, drop_slicer, load_sample,
 };
 use crate::ui::views::{Nav, Overlay, preset_picker};
 
@@ -99,11 +99,18 @@ impl HoneydewApp {
                 }
                 Dropped::Sent(paths) => (paths, None),
             };
-            // On a drum editor's row: the first file is that pad's sample (the others are left).
+            // On a drum editor's row: the first file is that pad's sample (the others are left). On a Slicer's card:
+            // the first file is its loop.
             let pad = match place {
                 Some(Place::Pad { channel, pad }) => paths
                     .first()
                     .and_then(|p| drop_decode_pad(&self.song, (channel, pad), p, &self.files)),
+                Some(Place::Slicer {
+                    channel,
+                    instance_id,
+                }) => paths.first().and_then(|p| {
+                    drop_decode_slicer(&self.song, (channel, instance_id), p, &self.files)
+                }),
                 _ => None,
             };
             if !paths.is_empty() {
@@ -199,6 +206,20 @@ impl HoneydewApp {
         self.song_edited(SongEdit::Final, tick);
     }
 
+    /// The message of a dropped file that did not load.
+    fn drop_failed(&mut self, path: &std::path::Path, error: &str) {
+        let lines = [
+            IMPORT_FAILED.to_owned(),
+            format!("{}: {error}", path.display()),
+        ];
+        self.navigate(Nav::Open(Overlay::Message {
+            tag: FAILED_TAG,
+            lines: lines.to_vec(),
+            confirm: None,
+            extra: None,
+        }));
+    }
+
     /// Gives pad `pad` of drum channel `channel` the dropped file `path`, as its decode (`decoded`) left it, as a pick into the
     /// pad does ([`crate::ui::views::sample_picker::show`]): the sample cache takes the decode, the song counts as changed,
     /// and no undo step. `false` for a file the pad does not take.
@@ -233,16 +254,25 @@ impl HoneydewApp {
                 if self.drop_pad((channel, pad), &path, decoded) {
                     self.song_edited(SongEdit::Untracked, tick);
                 } else {
-                    let lines = [
-                        IMPORT_FAILED.to_owned(),
-                        format!("{}: {error}", path.display()),
-                    ];
-                    self.navigate(Nav::Open(Overlay::Message {
-                        tag: FAILED_TAG,
-                        lines: lines.to_vec(),
-                        confirm: None,
-                        extra: None,
-                    }));
+                    self.drop_failed(&path, &error);
+                }
+            }
+            return;
+        }
+        // A Slicer's loop (a drop on its card): its `PATH`, one final edit, as the picker's pick is.
+        if let Some(Place::Slicer {
+            channel,
+            instance_id,
+        }) = place
+        {
+            if let Some((path, decoded)) = picks.into_iter().next() {
+                let error = decoded.error.clone().unwrap_or_default();
+                let (song, files) = (&mut self.song, &self.files);
+                let at = (channel, instance_id);
+                if drop_slicer(song, at, &path, decoded, files, &mut self.audio.samples) {
+                    self.song_edited(SongEdit::Final, tick);
+                } else {
+                    self.drop_failed(&path, &error);
                 }
             }
             return;

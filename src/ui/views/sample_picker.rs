@@ -1030,6 +1030,53 @@ pub(crate) fn drop_decode_pad(
     }))
 }
 
+/// Decodes the loop `path` dropped on the Slicer with instance id `id` on channel `channel` on the worker, as a pick of it
+/// decodes ([`slicer_pick`] gives the Sensitivity the worker slices at); the decode in a list of one, as [`drop_decode`]'s.
+/// `None` for a channel without such a Slicer or a file it does not take.
+pub(crate) fn drop_decode_slicer(
+    song: &Song,
+    (channel, id): (usize, i32),
+    path: &Path,
+    files: &ProjectFiles,
+) -> Option<Receiver<Vec<(PathBuf, Decoded)>>> {
+    let module = song.channels.get(channel)?.rack.get(id)?;
+    let into = slicer_pick(module, path, files)?;
+    let (key, read) = (sample_key(files, path), pick_bytes(files, path));
+    let path = path.to_owned();
+    Some(spawn(move || {
+        let decoded = decode_pick(key, read(), false, Some(into), None);
+        vec![(path, decoded)]
+    }))
+}
+
+/// Gives the Slicer `id` of channel `channel` the dropped loop `path`, as its decode (`decoded`) left it, as the picker's
+/// pick does ([`show_module`]): its `PATH` names the file, `samples` takes the decode, and a Slicer with its AUTO flag on
+/// gets AUTO's clip. `false`, and nothing changed, for a file that did not decode or the module does not take.
+pub(crate) fn drop_slicer(
+    song: &mut Song,
+    (channel, id): (usize, i32),
+    path: &Path,
+    decoded: Decoded,
+    files: &ProjectFiles,
+    samples: &mut SampleCache,
+) -> bool {
+    let Some(module) = song
+        .channels
+        .get_mut(channel)
+        .and_then(|c| c.rack.get_mut(id))
+    else {
+        return false;
+    };
+    if decoded.wave.is_none() || load_pick(module, path, &[], module_path(files, path)).is_err() {
+        return false;
+    }
+    samples.forget_missing();
+    samples.absorb(decoded.samples);
+    let read = sample_cache::reader(files);
+    write_auto_clip(song, channel, id, samples, &read, false, None);
+    true
+}
+
 /// An audio clip at `tick` on the audio lane `lane` holding the dropped file `path`, as its decode (`decoded`) left it,
 /// as an audio track's first pick makes one ([`show_track`]): fitted to its sample, which `samples` takes. Returns its
 /// end tick; `None`, and no clip, for a file the slot does not take or that did not decode.

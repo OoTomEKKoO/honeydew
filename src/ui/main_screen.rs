@@ -697,6 +697,21 @@ impl MainScreen {
             );
             let track = (i, channel, lane, at);
             self.header_gestures(ui, app, &mut response, track, scroll, tracks, actions);
+            // A library file dragged over this header for a second makes its track current, so that the track's
+            // instrument takes the drop once the rack is open (the Slicer's loop).
+            if crate::ui::file_drag::dragging(ui.ctx()) {
+                let hit = header.intersect(track_area);
+                let at_pointer = ui.input(|i| i.pointer.interact_pos());
+                let over = at_pointer.is_some_and(|p| hit.contains(p));
+                let key = Id::new(("track_header dwell", i));
+                let progress =
+                    crate::ui::file_drag::dwell(ui.ctx(), key, over, crate::ui::file_drag::DWELL_S);
+                let radius = hit.width().min(hit.height()) * 0.4;
+                crate::ui::file_drag::dwell_ring(ui, &cx, hit.center(), radius, progress);
+                if progress >= 1.0 && (channel, lane) != self.clips.current_track(app) {
+                    self.make_current(app, channel, lane, actions);
+                }
+            }
             if !visible(at) {
                 continue;
             }
@@ -1303,6 +1318,20 @@ impl MainScreen {
             }
             if tab.clicked() {
                 actions.nav = Some(Nav::Toggle(Overlay::Rack(selected)));
+            }
+            // A library file dragged onto the tab: its ring fills for a second, then the rack opens, so that the file
+            // can be dropped on a Slicer in it.
+            if crate::ui::file_drag::dragging(ui.ctx()) {
+                let at_pointer = ui.input(|i| i.pointer.interact_pos());
+                let over = at_pointer.is_some_and(|p| hit.contains(p));
+                let key = Id::new("edge_tab dwell");
+                let progress =
+                    crate::ui::file_drag::dwell(ui.ctx(), key, over, crate::ui::file_drag::DWELL_S);
+                let radius = pill.width().min(pill.height()) * 0.5;
+                crate::ui::file_drag::dwell_ring(ui, cx, pill.center(), radius, progress);
+                if progress >= 1.0 {
+                    actions.nav = Some(Nav::Toggle(Overlay::Rack(selected)));
+                }
             }
         }
 

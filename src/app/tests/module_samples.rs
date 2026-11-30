@@ -555,6 +555,43 @@ fn the_load_button_opens_the_picker_again_and_escape_changes_nothing() {
     );
 }
 
+/// A library loop dragged over the Slicer's card and let go there becomes its loop, as the picker's pick does: its
+/// `PATH` names the file (one final edit, no undo step of its own), and a drag that ends off the card changes nothing.
+#[test]
+fn a_library_loop_dropped_on_the_slicer_card_becomes_its_loop() {
+    use crate::ui::views::preset_picker::join_workers;
+    let mut rig = with_slicer();
+    rig.frame(vec![]);
+    rig.frame(vec![]);
+    let load = Id::new(("rack", CHANNEL))
+        .with(("module panel", SLICER))
+        .with(LOAD);
+    let on_card = rig
+        .ctx
+        .read_response(load)
+        .expect("LOAD SAMPLE")
+        .rect
+        .center();
+    let file = Path::new(crate::content::ROOT).join("Loops/Dust Break 84.wav");
+    // Let go off the card (the screen's far corner): nothing happens.
+    crate::ui::file_drag::start(&rig.ctx, &file, "Dust Break 84");
+    rig.frame(vec![egui::Event::PointerMoved(pos2(2.0, 2.0))]);
+    join_workers();
+    rig.frame(vec![]);
+    assert_eq!(loop_of(&rig), None);
+    // Let go on it: the loop is the file.
+    crate::ui::file_drag::start(&rig.ctx, &file, "Dust Break 84");
+    rig.frame(vec![egui::Event::PointerMoved(on_card)]);
+    join_workers();
+    rig.frame(vec![]);
+    rig.frame(vec![]);
+    assert_eq!(
+        loop_of(&rig),
+        Some(app_path("Built-in/Loops/Dust Break 84.wav"))
+    );
+    assert!(sens_of(&rig).is_some());
+}
+
 #[test]
 fn a_user_loop_takes_its_user_path_and_the_channel_going_closes_the_picker() {
     let mut rig = with_slicer();

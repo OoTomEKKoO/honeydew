@@ -68,6 +68,8 @@ pub enum Place {
     Insert { at: usize, tick: u32 },
     /// The sample of pad `pad` (a row of the drum editor) of drum channel `channel` (Tag 4).
     Pad { channel: usize, pad: usize },
+    /// The loop of the Slicer with instance id `instance_id` on channel `channel` (the rebuilt Slicer, fork).
+    Slicer { channel: usize, instance_id: i32 },
 }
 
 /// What was dropped this frame ([`end_frame`]).
@@ -257,8 +259,9 @@ pub fn playlist(
                 Shape::line_segment([pos2(x, row.top()), pos2(x, row.bottom())], line),
             ]
         }
-        // A pad's row is the drum editor's ([`drum_rows`]), never found over the playlist.
-        Place::Pad { .. } => return,
+        // A pad's row is the drum editor's ([`drum_rows`]), a Slicer's card the rack's ([`slicer_card`]): never found
+        // over the playlist.
+        Place::Pad { .. } | Place::Slicer { .. } => return,
         Place::Insert { .. } => {
             let y = y.clamp(area.top(), area.bottom());
             vec![Shape::line_segment(
@@ -360,6 +363,101 @@ pub fn drum_rows(
     keep(ctx, s);
     ctx.request_repaint();
     scroll
+}
+
+/// How long a drag must hover over a track header, or over the rack tab, before it acts (s): the header makes its track
+/// current, the tab opens the rack, so that a library file can be carried to a Slicer without letting go.
+pub const DWELL_S: f64 = 1.0;
+
+/// The hover time of a drag over something, for the target `key`: how far `over` has held, 0 … 1 of `secs`. It starts
+/// when `over` first holds and resets as soon as it does not, or when the drag has ended. A pure step: [`dwell`] keeps
+/// the start time in the context's memory.
+fn dwell_step(started: Option<f64>, now: f64, over: bool, secs: f64) -> (Option<f64>, f32) {
+    if !over {
+        return (None, 0.0);
+    }
+    let start = started.unwrap_or(now);
+    (Some(start), (((now - start) / secs).clamp(0.0, 1.0)) as f32)
+}
+
+/// How far an in-app drag has hovered over `key`'s target ([`dwell_step`]); `over` is whether the pointer is on it now.
+/// Asks for repaints while it counts. 0 when no drag is under way.
+pub fn dwell(ctx: &Context, key: Id, over: bool, secs: f64) -> f32 {
+    let memory = id().with(("dwell", key));
+    let over = over && dragging(ctx);
+    let started = ctx.data(|d| d.get_temp::<Option<f64>>(memory)).flatten();
+    let now = ctx.input(|i| i.time);
+    let (started, progress) = dwell_step(started, now, over, secs);
+    ctx.data_mut(|d| d.insert_temp(memory, started));
+    if started.is_some() && progress < 1.0 {
+        ctx.request_repaint();
+    }
+    progress
+}
+
+/// The ring that fills around a target while a drag dwells on it (`progress` 0 … 1): a faint full circle and the
+/// accent arc over it, growing clockwise from the top; the whole ring swells a little with the progress, so that the
+/// icon reads as reacting.
+pub fn dwell_ring(ui: &Ui, cx: &UiCtx, centre: Pos2, radius: f32, progress: f32) {
+    if progress <= 0.0 {
+        return;
+    }
+    let accent = cx.theme.colors.accent.to_color32();
+    let r = radius * (1.0 + 0.25 * progress);
+    let stroke = |alpha: f32| Stroke::new(3.0 * cx.m.t(), accent.gamma_multiply(alpha));
+    let painter = ui.ctx().layer_painter(LayerId::new(Order::Tooltip, id()));
+    let steps = 48;
+    let point = |k: f32| {
+        let angle = -std::f32::consts::FRAC_PI_2 + std::f32::consts::TAU * k;
+        centre + vec2(angle.cos(), angle.sin()) * r
+    };
+    let ring: Vec<Pos2> = (0..=steps)
+        .map(|n| point(n as f32 / steps as f32))
+        .collect();
+    painter.add(Shape::line(ring, stroke(0.3)));
+    let arc_steps = ((steps as f32 * progress).ceil() as usize).max(1);
+    let arc: Vec<Pos2> = (0..=arc_steps)
+        .map(|n| point(progress * n as f32 / arc_steps as f32))
+        .collect();
+    painter.add(Shape::line(arc, stroke(1.0)));
+}
+
+/// The Slicer card's drop target (the rebuilt Slicer): while an in-app drag is over `rect` (the card's content), it
+/// is the target ([`Place::Slicer`]), marked with a pulsing outline. Where the drag is the pointer's, as [`playlist`]'s is.
+pub fn slicer_card(ui: &Ui, cx: &UiCtx, (channel, instance_id): (usize, i32), rect: Rect) {
+    let ctx = ui.ctx();
+    let mut s = state(ctx);
+    if s.dragged.is_none() {
+        return;
+    }
+    let over = ui
+        .input(|i| i.pointer.interact_pos())
+        .is_some_and(|p| rect.contains(p));
+    if !over {
+        return;
+    }
+    let (m, accent) = (cx.m, cx.theme.colors.accent.to_color32());
+    let t = ui.input(|i| i.time);
+    let k = 1.0 - PULSE_DEPTH + PULSE_DEPTH * (std::f64::consts::TAU * PULSE_HZ * t).sin() as f32;
+    let shapes = vec![
+        Shape::rect_filled(rect, 0.0, accent.gamma_multiply(HIGHLIGHT_ALPHA[1] * k)),
+        Shape::rect_stroke(
+            rect,
+            0.0,
+            Stroke::new(2.0 * m.t(), accent.gamma_multiply(k)),
+            StrokeKind::Inside,
+        ),
+    ];
+    s.target = Some((
+        ctx.cumulative_frame_nr(),
+        Place::Slicer {
+            channel,
+            instance_id,
+        },
+        shapes,
+    ));
+    keep(ctx, s);
+    ctx.request_repaint();
 }
 
 /// `row` filled `edge` at its ends, rising linearly to `peak` at `x`.
@@ -654,5 +752,60 @@ mod tests {
         rows[3].3 = 32.0;
         let at = |x, y| place(&song, (&rows, 64.0), pos2(x, y), 100.0, axis, beat);
         assert_eq!(at(132.0, 240.0), Some((insert(3, 128), 224.0)));
+    }
+
+    /// The dwell counts from the first frame over its target, in seconds, and starts again once the pointer leaves.
+    #[test]
+    fn a_dwell_counts_one_second_over_its_target_and_resets_off_it() {
+        assert_eq!(dwell_step(None, 5.0, false, 1.0), (None, 0.0));
+        assert_eq!(dwell_step(None, 5.0, true, 1.0), (Some(5.0), 0.0));
+        assert_eq!(dwell_step(Some(5.0), 5.25, true, 1.0), (Some(5.0), 0.25));
+        assert_eq!(dwell_step(Some(5.0), 6.5, true, 1.0), (Some(5.0), 1.0));
+        assert_eq!(dwell_step(Some(5.0), 5.5, false, 1.0), (None, 0.0));
+    }
+
+    /// Without a drag the dwell stays 0 whatever the pointer does, and a drag over the Slicer's card makes it the drop
+    /// target; elsewhere it makes none.
+    #[test]
+    fn a_drag_over_the_slicer_card_is_its_drop_target() {
+        use crate::theme::theme_by_id;
+        let theme = theme_by_id(0);
+        let m =
+            crate::metrics::Metrics::from_pixels_per_point(1.0, crate::metrics::DEFAULT_UI_SCALE);
+        let cx = UiCtx {
+            theme: &theme,
+            m: &m,
+        };
+        let ctx = Context::default();
+        let key = Id::new("header");
+        assert_eq!(dwell(&ctx, key, true, 1.0), 0.0, "no drag");
+        start(&ctx, Path::new("loop.wav"), "loop");
+        let rect = Rect::from_min_size(pos2(0.0, 100.0), vec2(400.0, 300.0));
+        let target = |at: Pos2| {
+            let _ = ctx.run(
+                eframe::egui::RawInput {
+                    events: vec![eframe::egui::Event::PointerMoved(at)],
+                    ..Default::default()
+                },
+                |ctx| {
+                    eframe::egui::CentralPanel::default().show(ctx, |ui| {
+                        slicer_card(ui, &cx, (3, 7), rect);
+                    });
+                },
+            );
+            state(&ctx).target.map(|t| t.1)
+        };
+        assert_eq!(
+            target(pos2(50.0, 150.0)),
+            Some(Place::Slicer {
+                channel: 3,
+                instance_id: 7
+            })
+        );
+        // The frame that found it is the current one: a later frame without it does not keep it (end_frame checks).
+        let mut s = state(&ctx);
+        s.target = None;
+        keep(&ctx, s);
+        assert_eq!(target(pos2(50.0, 50.0)), None);
     }
 }
