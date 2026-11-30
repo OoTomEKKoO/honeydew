@@ -1309,3 +1309,37 @@ fn a_drag_dwelling_on_a_header_with_the_rack_open_does_not_crash_in_portrait() {
     }
     rig.frame(vec![]);
 }
+
+/// A file carried over a loaded Slicer's card, its left margin and its knobs, held for seconds and let go, in a portrait
+/// phone window: nothing may crash.
+#[test]
+fn a_drag_held_over_the_loaded_slicers_left_edge_and_knobs_does_not_crash() {
+    for (screen, xs) in [
+        (vec2(390.0, 1000.0), [2.0, 8.0, 15.0, 40.0, 70.0]),
+        (vec2(1170.0, 1700.0), [2.0, 8.0, 15.0, 40.0, 70.0]),
+    ] {
+        let mut rig = with_slicer();
+        load_loop(&mut rig, 1);
+        rig.screen = screen;
+        rig.frame(vec![]);
+        rig.frame(vec![]);
+        let file = Path::new(crate::content::ROOT).join("Loops/Dust Break 84.wav");
+        for x in xs {
+            for y in [150.0, 300.0, 450.0, 600.0, 750.0, 900.0] {
+                rig.press(pos2(screen.x * 0.5, screen.y - 40.0));
+                crate::ui::file_drag::start(&rig.ctx, &file, "Dust Break 84");
+                for _ in 0..14 {
+                    rig.frame(vec![egui::Event::PointerMoved(pos2(x, y))]);
+                }
+                rig.release(pos2(x, y));
+                rig.frame(vec![]);
+                rig.frame(vec![]);
+                join_workers_for_test();
+            }
+        }
+    }
+}
+
+fn join_workers_for_test() {
+    crate::ui::views::preset_picker::join_workers();
+}

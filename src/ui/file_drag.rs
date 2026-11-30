@@ -262,6 +262,10 @@ pub fn playlist(
         } => {
             let h = (rows.iter().find(|r| (r.0, r.1) == (channel, lane))).map_or(row_h, |r| r.3);
             let row = Rect::from_x_y_ranges(grid.x_range(), y..=y + h).intersect(area);
+            // A narrow window can leave the clip grid outside the area (no room for the highlight): then there is none.
+            if row.width() < 0.0 || row.height() < 0.0 {
+                return;
+            }
             let x = axis.x(f64::from(tick)).clamp(row.left(), row.right());
             let [edge, peak] = HIGHLIGHT_ALPHA.map(|a| accent.gamma_multiply(a * k));
             vec![
@@ -273,7 +277,7 @@ pub fn playlist(
         // over the playlist.
         Place::Pad { .. } | Place::Slicer { .. } => return,
         Place::Insert { .. } => {
-            let y = y.clamp(area.top(), area.bottom());
+            let y = y.clamp(area.top(), area.bottom().max(area.top()));
             vec![Shape::line_segment(
                 [pos2(area.left(), y), pos2(area.right(), y)],
                 line,
