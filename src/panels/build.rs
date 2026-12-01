@@ -59,6 +59,7 @@ fn control(id: u32, widget: Widget, label: &'static str) -> Part {
         momentary: false,
         picker: false,
         compact: false,
+        lift: 0.0,
         halo: None,
         halo_ink: None,
         enabled: Show::Always,
@@ -312,6 +313,12 @@ impl Part {
             );
             l.compact = true;
         })
+    }
+
+    /// Compact spinners: lifts the box's fill from `controlFill` toward the text colour by `amount` (0 … 1), a lighter
+    /// drop down.
+    pub fn lift(self, amount: f32) -> Self {
+        self.with_leaf(|l| l.lift = amount)
     }
 
     /// The items of a spinner or menu button without a param.

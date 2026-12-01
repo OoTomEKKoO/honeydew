@@ -246,7 +246,8 @@ fn paint_compact(ui: &Ui, cx: &UiCtx, c: &Control, item: &str) {
             <= face_width;
     let height = c.rect.height().min(m.u(if one_line { 1.5 } else { 2.0 }));
     let face = Rect::from_center_size(c.rect.center(), vec2(face_width, height));
-    painter.rect_filled(face, t * 3.0, colors.control_fill.to_color32());
+    let fill = (colors.control_fill.to_color32()).lerp_to_gamma(colors.text.to_color32(), c.lift);
+    painter.rect_filled(face, t * 3.0, fill);
     if one_line {
         if !c.label.is_empty() {
             painter.text(

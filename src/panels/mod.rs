@@ -332,6 +332,8 @@ pub struct Leaf {
     pub picker: bool,
     /// Spinners: the compact look, a box with the label over the value that a tap anywhere opens ([`Control::compact`]).
     pub compact: bool,
+    /// Compact spinners: the box's fill lifted toward the text colour by this much ([`Control::lift`]).
+    pub lift: f32,
     /// Buttons: a halo disc (or rect) behind the button, bigger by the pad, in [`Leaf::halo_ink`].
     pub halo: Option<Pad>,
     /// Buttons: the halo's colour; `None` is the channel colour.
@@ -821,6 +823,7 @@ pub fn show(
             },
             fine_tune: bound && pspec.is_some_and(fine_tune::module_param),
             compact: leaf.compact,
+            lift: leaf.lift,
             modulate: leaf.widget == Widget::Knob
                 && module.type_id == modulation::GMSYNTH_TYPE
                 && leaf

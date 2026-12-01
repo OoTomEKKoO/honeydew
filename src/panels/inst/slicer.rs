@@ -82,6 +82,10 @@ const ZERO: u32 = 4050;
 const SUSTAIN_L: u32 = 4060;
 const MONO_L: u32 = 4061;
 const AUTO_L: u32 = 4062;
+/// `FOCUS`: the view fits the selected slice (and follows the selection); off, it is the whole sample again. Screen only.
+const FOCUS: u32 = 4053;
+/// How far the drop downs' dark boxes are lifted toward the text colour: a little lighter than `controlFill`.
+const DROP_DOWN_LIFT: f32 = 0.1;
 /// `NORM`: the selected slice's gain is set so that its loudest point reaches full level (at most +6 dB).
 const NORM: u32 = 4052;
 /// A tap on a slice asks for it to play once: the slice index + 1, taken by the rack ([`take_audition`]). Screen only.
@@ -253,6 +257,19 @@ fn waveform(
         .iter()
         .map(|&s| s as u32)
         .collect();
+    // A new loop starts from the whole sample: no zoom, the first slice, no focus.
+    let loop_key = Arc::as_ptr(&sample) as usize;
+    let last_loop = id.with("loop key");
+    if ui
+        .data(|d| d.get_temp::<usize>(last_loop))
+        .is_some_and(|k| k != loop_key)
+    {
+        for key in [VIEW_START, SEL, FOCUS] {
+            state.settings.insert(key, 0.0);
+        }
+        state.settings.insert(VIEW_SPAN, 1.0);
+    }
+    ui.data_mut(|d| d.insert_temp(last_loop, loop_key));
     let selected = state.settings.get(&SEL).map_or(0, |&v| v as usize);
     let selected = selected.min(starts.len().saturating_sub(1));
 
@@ -269,11 +286,21 @@ fn waveform(
     // The buttons act on their press (the first pass they read down).
     let pushed = ui.data(|d| d.get_temp::<usize>(id.with("pushed")));
     if pushed == Some(selected) {
-        for (key, shown) in controls_of(&data, selected) {
+        let start_shown = start_value(&starts, selected, frames);
+        for (key, shown) in controls_of(&data, selected, start_shown) {
             let now = state.settings.get(&key).copied().unwrap_or(shown);
-            if (now - shown).abs() > 1e-4
-                && let Some(slice) = data.settings_mut(selected)
-            {
+            if (now - shown).abs() <= 1e-4 {
+                continue;
+            }
+            if key == TRIM_START {
+                // The Start knob moves the slice's start marker itself (between its neighbours), not a shaded part.
+                data.take_over(&shown_slices(ui, id, module, &sample));
+                let (low, next) = marker_span(&starts, selected, frames);
+                let frame = f64::from(low) + f64::from(now.clamp(0.0, 1.0)) * f64::from(next - low);
+                edited |= data
+                    .move_marker(selected, frame as u32, frames as u32)
+                    .is_some();
+            } else if let Some(slice) = data.settings_mut(selected) {
                 apply(slice, key, now);
                 edited = true;
             }
@@ -419,6 +446,24 @@ fn waveform(
             }
         }
     }
+    // FOCUS: switched on, and while on whenever another slice is selected, the view fits the selected slice; switched off,
+    // it is the whole sample again.
+    let focus = state.settings.get(&FOCUS).is_some_and(|&v| v >= 0.5);
+    let now_selected = state.settings.get(&SEL).map_or(0, |&v| v as usize);
+    let last_focus = id.with("focus last");
+    let (was_on, was_selected) = ui
+        .data(|d| d.get_temp::<(bool, usize)>(last_focus))
+        .unwrap_or((false, now_selected));
+    if focus && (!was_on || was_selected != now_selected) {
+        (view_start, view_span) = focus_view(
+            &starts,
+            now_selected.min(starts.len().saturating_sub(1)),
+            frames,
+        );
+    } else if !focus && was_on {
+        (view_start, view_span) = (0.0, 1.0);
+    }
+    ui.data_mut(|d| d.insert_temp(last_focus, (focus, now_selected)));
     // Keep the view inside the loop and remember it.
     view_start = view_start.clamp(0.0, 1.0 - view_span);
     state.settings.insert(VIEW_START, view_start as f32);
@@ -434,7 +479,8 @@ fn waveform(
     let selected = selected.min(starts.len().saturating_sub(1));
     // The knobs show the selected slice's settings from here on.
     let data = module_data(module);
-    for (key, shown) in controls_of(&data, selected) {
+    let start_shown = start_value(&starts, selected, frames);
+    for (key, shown) in controls_of(&data, selected, start_shown) {
         state.settings.insert(key, shown);
     }
     ui.data_mut(|d| d.insert_temp(id.with("pushed"), selected));
@@ -720,6 +766,42 @@ fn corner_masks(painter: &eframe::egui::Painter, rect: Rect, round: f32, fill: C
     }
 }
 
+/// The frames slice `k`'s start marker moves between: its neighbour's start before it (0 for the first slice) and the next
+/// slice's start (the loop's end for the last).
+fn marker_span(starts: &[u32], k: usize, frames: usize) -> (u32, u32) {
+    let low = k
+        .checked_sub(1)
+        .and_then(|p| starts.get(p))
+        .copied()
+        .unwrap_or(0);
+    let next = starts.get(k + 1).copied().unwrap_or(frames as u32);
+    (low, next.max(low + 1))
+}
+
+/// The Start knob's value for slice `k`: where its start marker stands between its neighbours, 0 … 1.
+fn start_value(starts: &[u32], k: usize, frames: usize) -> f32 {
+    let Some(&start) = starts.get(k) else {
+        return 0.0;
+    };
+    let (low, next) = marker_span(starts, k, frames);
+    ((start.saturating_sub(low)) as f32 / (next - low) as f32).clamp(0.0, 1.0)
+}
+
+/// The view that fits slice `k` with a little room either side: (first visible share, visible share) of the loop.
+fn focus_view(starts: &[u32], k: usize, frames: usize) -> (f64, f64) {
+    let Some(&start) = starts.get(k) else {
+        return (0.0, 1.0);
+    };
+    let end = starts.get(k + 1).map_or(frames as u32, |&e| e);
+    let (a, b) = (f64::from(start), f64::from(end.max(start + 1)));
+    let room = (b - a) * 0.04;
+    let span = (((b - a) + 2.0 * room) / frames.max(1) as f64).clamp(min_view(frames), 1.0);
+    (
+        ((a - room) / frames.max(1) as f64).clamp(0.0, 1.0 - span),
+        span,
+    )
+}
+
 /// How many segments a fade's S curve is drawn with.
 const S_CURVE_POINTS: usize = 24;
 
@@ -856,14 +938,15 @@ fn rising(ui: &Ui, id: Id, state: &PanelState, key: u32) -> bool {
 
 /// What the per-slice knobs show for slice `k`: `(key, value)` for each. Attack and Decay are the slice's own fades
 /// (S curves, as long as that share of half the slice).
-fn controls_of(data: &SliceData, k: usize) -> [(u32, f32); 10] {
+fn controls_of(data: &SliceData, k: usize, start_knob: f32) -> [(u32, f32); 10] {
     let s = data.settings_of(k);
     let semitones = s.pitch.round();
     [
         (GAIN, s.gain / MAX_SLICE_GAIN),
         (ATTACK, s.fade_in),
         (DECAY, s.fade_out),
-        (TRIM_START, s.trim_start / TRIM_MAX),
+        // The Start knob is where the slice's start marker stands between its neighbours ([`start_value`]).
+        (TRIM_START, start_knob),
         // The End knob counts back from its top (nothing cut), against the Start knob.
         (TRIM_END, 1.0 - s.trim_end / TRIM_MAX),
         (MODE, mode_index(s.mode) as f32),
@@ -900,7 +983,6 @@ fn apply(slice: &mut honeydew_audio::slicer::SliceSettings, key: u32, v: f32) {
             slice.pitch = semitones + (slice.pitch - slice.pitch.round());
         }
         S_FINE => slice.pitch = slice.pitch.round() + (unit - 0.5),
-        TRIM_START => slice.trim_start = unit * TRIM_MAX,
         TRIM_END => slice.trim_end = (1.0 - unit) * TRIM_MAX,
         MODE => {
             slice.mode = match v.round() as i32 {
@@ -988,11 +1070,21 @@ pub fn panel() -> Option<Panel> {
             spinner(GRID, "Grid")
                 .items(GRID_ITEMS)
                 .default(1.0)
-                .compact(),
-            spinner(MODE, "Mode").items(MODE_ITEMS).compact(),
-            spinner(SUSTAIN_L, "Sustain").p(5).compact(),
+                .compact()
+                .lift(DROP_DOWN_LIFT),
+            spinner(MODE, "Mode")
+                .items(MODE_ITEMS)
+                .compact()
+                .lift(DROP_DOWN_LIFT),
+            spinner(SUSTAIN_L, "Sustain")
+                .p(5)
+                .compact()
+                .lift(DROP_DOWN_LIFT),
         ])
         .h(Size::U(2.25))
+        // Flush with the waveform window's sides.
+        .ml(0.5)
+        .mr(0.5)
         .show(loaded),
         hstack([
             text_toggle(SPLIT, "SPLIT").momentary(),
@@ -1005,6 +1097,7 @@ pub fn panel() -> Option<Panel> {
         .h(Size::U(1.5))
         .show(loaded),
         hstack([
+            text_toggle(FOCUS, "FOCUS"),
             text_toggle(REVERSE, "REVERSE"),
             text_toggle(RESET, "RESET").momentary(),
             text_toggle(NORM, "NORM").momentary(),
@@ -1059,6 +1152,7 @@ pub const REFERENCE: Reference = Reference {
         (4040, 0.0),
         (4050, 0.0),
         (4052, 0.0),
+        (4053, 0.0),
         (4062, 0.0),
         (4100, 0.5),
         (4101, 0.0),
@@ -1104,11 +1198,11 @@ pub const REFERENCE: Reference = Reference {
             rows: &[
                 row(2000, Widget::Display, "", [0.50, 0.30, 15.96, 4.95])
                     .margins(0.3, 0.5, 0.0, 0.5),
-                row(4030, Widget::Spinner, "Grid", [0.00, 5.25, 5.65, 2.25])
+                row(4030, Widget::Spinner, "Grid", [0.50, 5.25, 5.32, 2.25])
                     .items("2 · 4 · 8 · 16 · 32 · 64 · 1/4 · 1/8 · 1/16 · 1/32"),
-                row(4107, Widget::Spinner, "Mode", [5.65, 5.25, 5.65, 2.25])
+                row(4107, Widget::Spinner, "Mode", [5.82, 5.25, 5.32, 2.25])
                     .items("Global · Shot · Gate · Loop"),
-                row(4060, Widget::Spinner, "Sustain", [11.30, 5.25, 5.66, 2.25]).p(5),
+                row(4060, Widget::Spinner, "Sustain", [11.14, 5.25, 5.32, 2.25]).p(5),
                 row(4031, Widget::TextToggle, "SPLIT", [0.00, 7.50, 2.82, 1.50]).momentary(),
                 row(4032, Widget::TextToggle, "JOIN", [2.82, 7.50, 2.83, 1.50]).momentary(),
                 row(4033, Widget::TextToggle, "DETECT", [5.65, 7.50, 2.83, 1.50]).momentary(),
@@ -1120,16 +1214,17 @@ pub const REFERENCE: Reference = Reference {
                     [11.30, 7.50, 2.83, 1.50],
                 ),
                 row(4050, Widget::TextToggle, "ZERO", [14.13, 7.50, 2.82, 1.50]),
+                row(4053, Widget::TextToggle, "FOCUS", [0.00, 9.00, 2.82, 1.50]),
                 row(
                     4108,
                     Widget::TextToggle,
                     "REVERSE",
-                    [0.00, 9.00, 3.39, 1.50],
+                    [2.82, 9.00, 2.83, 1.50],
                 ),
-                row(4034, Widget::TextToggle, "RESET", [3.39, 9.00, 3.39, 1.50]).momentary(),
-                row(4052, Widget::TextToggle, "NORM", [6.78, 9.00, 3.39, 1.50]).momentary(),
-                row(4061, Widget::TextToggle, "MONO", [10.17, 9.00, 3.39, 1.50]).p(6),
-                row(4062, Widget::TextToggle, "AUTO", [13.56, 9.00, 3.40, 1.50]).momentary(),
+                row(4034, Widget::TextToggle, "RESET", [5.65, 9.00, 2.83, 1.50]).momentary(),
+                row(4052, Widget::TextToggle, "NORM", [8.48, 9.00, 2.82, 1.50]).momentary(),
+                row(4061, Widget::TextToggle, "MONO", [11.30, 9.00, 2.83, 1.50]).p(6),
+                row(4062, Widget::TextToggle, "AUTO", [14.13, 9.00, 2.82, 1.50]).momentary(),
                 row(4100, Widget::Knob, "Gain", [0.00, 10.50, 2.12, 2.75]).value("+0.0 dB"),
                 row(4109, Widget::Knob, "Pan", [2.12, 10.50, 2.12, 2.75]).value("C"),
                 row(4110, Widget::Knob, "Pitch", [4.24, 10.50, 2.12, 2.75]).value("+0 st"),
@@ -1388,20 +1483,22 @@ mod tests {
         let mut slice = SliceSettings::default();
         let data = SliceData::default();
         let shown = |k| {
-            controls_of(&data, 0)
+            controls_of(&data, 0, 0.0)
                 .into_iter()
                 .find(|c| c.0 == k)
                 .unwrap()
                 .1
         };
         assert_eq!(shown(TRIM_END), 1.0, "a new slice is not cut at the end");
-        assert_eq!(shown(TRIM_START), 0.0);
+        assert_eq!(
+            shown(TRIM_START),
+            0.0,
+            "the Start knob is the marker's place, given to controls_of"
+        );
         apply(&mut slice, TRIM_END, 0.5);
         assert!((slice.trim_end - 0.45).abs() < 1e-6);
         apply(&mut slice, TRIM_END, 1.0);
         assert_eq!(slice.trim_end, 0.0);
-        apply(&mut slice, TRIM_START, 0.5);
-        assert!((slice.trim_start - 0.45).abs() < 1e-6);
         assert_eq!(percent_text(0.5), "50%");
         assert_eq!(gain_text(0.5), "+0.0 dB");
         assert_eq!(gain_text(0.0), "-inf dB");
@@ -1458,7 +1555,7 @@ mod tests {
             ..Default::default()
         };
         let shown = |k| {
-            controls_of(&data, 0)
+            controls_of(&data, 0, 0.0)
                 .into_iter()
                 .find(|c| c.0 == k)
                 .unwrap()
@@ -1760,6 +1857,174 @@ mod tests {
         assert!(
             (start - 0.75).abs() < 0.03,
             "the view ends at the track's end: {start}"
+        );
+    }
+
+    /// The Start knob moves the slice's start marker between its neighbours (no shaded part), FOCUS fits the selected slice
+    /// and follows the selection, off it is the whole sample again, and a new loop starts from the whole sample.
+    #[test]
+    fn the_start_knob_moves_the_marker_and_focus_fits_the_slice() {
+        use crate::metrics::{DEFAULT_UI_SCALE, Metrics};
+        use eframe::egui::{CentralPanel, Event, Modifiers, PointerButton, RawInput, pos2, vec2};
+        let mut song = crate::song::Song::default();
+        song.add_channel(crate::song::ChannelKind::Synth(
+            crate::song::SynthKind::Slicer,
+        ));
+        let module = &mut song.channels.last_mut().unwrap().rack.modules[0];
+        let path = |name: &str| ContentPath::Shorthand {
+            root: ContentRoot::App,
+            relative: format!("Built-in/Loops/{name}.wav"),
+        };
+        crate::project_files::load_pick(
+            module,
+            Path::new("a.wav"),
+            &[],
+            Some(path("Relay Roll 140")),
+        )
+        .unwrap();
+        let mut module = module.clone();
+        let mut samples = SampleCache::default();
+        samples.load(&song, &|_| None);
+        let sample = samples
+            .get(&SampleKey::of_path(&path("Relay Roll 140")))
+            .unwrap();
+        let frames = sample.frames();
+        let detected = module_slices(&module, &sample).to_vec();
+        let (theme, m) = (
+            crate::theme::theme_by_id(0),
+            Metrics::from_pixels_per_point(1.0, DEFAULT_UI_SCALE),
+        );
+        let cx = UiCtx {
+            theme: &theme,
+            m: &m,
+        };
+        let rect = Rect::from_min_size(pos2(10.0, 20.0), vec2(400.0, 100.0));
+        let ctx = Context::default();
+        let mut state = PanelState::new(&panel().unwrap());
+        let mut time = 0.0;
+        let mut pass = |module: &mut ModuleInstance,
+                        state: &mut PanelState,
+                        samples: &SampleCache,
+                        events: Vec<Event>| {
+            time += 0.05;
+            post_loop(&ctx, module, samples);
+            let input = RawInput {
+                time: Some(time),
+                events,
+                ..Default::default()
+            };
+            let _ = ctx.run(input, |ctx| {
+                CentralPanel::default().show(ctx, |ui| {
+                    waveform(ui, &cx, Id::NULL, rect, module, state, Color32::RED);
+                });
+            });
+        };
+        let button = |at, pressed| Event::PointerButton {
+            pos: at,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        let x_of = |frame: usize| 10.0 + frame as f32 / frames as f32 * 400.0;
+        // Select slice 2, then turn Start to the middle of its room between slice 1's start and slice 3's.
+        pass(&mut module, &mut state, &samples, vec![]);
+        let middle = pos2(x_of((detected[2] + detected[3]) / 2), 70.0);
+        pass(
+            &mut module,
+            &mut state,
+            &samples,
+            vec![Event::PointerMoved(middle), button(middle, true)],
+        );
+        pass(
+            &mut module,
+            &mut state,
+            &samples,
+            vec![button(middle, false)],
+        );
+        assert_eq!(state.settings[&SEL], 2.0);
+        let (low, next) = (detected[1] as f64, detected[3] as f64);
+        let shown = (detected[2] as f64 - low) / (next - low);
+        assert!(
+            (f64::from(state.settings[&TRIM_START]) - shown).abs() < 1e-3,
+            "the knob shows where the marker is"
+        );
+        state.settings.insert(TRIM_START, 0.5);
+        pass(&mut module, &mut state, &samples, vec![]);
+        pass(&mut module, &mut state, &samples, vec![]);
+        let data = module_data(&module);
+        assert!(data.manual);
+        let moved = f64::from(data.markers[2]);
+        assert!((moved - (low + 0.5 * (next - low))).abs() <= 1.0, "{moved}");
+        assert_eq!(data.settings_of(2).trim_start, 0.0, "no shaded part");
+        assert_eq!(data.markers[1], detected[1] as u32, "the neighbours stay");
+
+        // FOCUS fits the selected slice, follows another selection, and off it is the whole sample again.
+        state.settings.insert(FOCUS, 1.0);
+        pass(&mut module, &mut state, &samples, vec![]);
+        pass(&mut module, &mut state, &samples, vec![]);
+        let starts = data.markers.clone();
+        let (want_start, want_span) = focus_view(&starts, 2, frames);
+        let (got_start, got_span) = (
+            f64::from(state.settings[&VIEW_START]),
+            f64::from(state.settings[&VIEW_SPAN]),
+        );
+        assert!(
+            got_span < 0.5
+                && (got_span - want_span).abs() < 1e-4
+                && (got_start - want_start).abs() < 1e-4,
+            "{got_start} {got_span}"
+        );
+        // Another slice is tapped in the zoomed view: the focus follows it.
+        let first = pos2(10.0 + 200.0, 70.0);
+        pass(
+            &mut module,
+            &mut state,
+            &samples,
+            vec![Event::PointerMoved(first), button(first, true)],
+        );
+        pass(
+            &mut module,
+            &mut state,
+            &samples,
+            vec![button(first, false)],
+        );
+        pass(&mut module, &mut state, &samples, vec![]);
+        let tapped = state.settings[&SEL] as usize;
+        let (_, span_now) = focus_view(&starts, tapped, frames);
+        assert!((f64::from(state.settings[&VIEW_SPAN]) - span_now).abs() < 1e-4);
+        state.settings.insert(FOCUS, 0.0);
+        pass(&mut module, &mut state, &samples, vec![]);
+        pass(&mut module, &mut state, &samples, vec![]);
+        assert_eq!(
+            (state.settings[&VIEW_START], state.settings[&VIEW_SPAN]),
+            (0.0, 1.0)
+        );
+
+        // A new loop: zoomed and focused before, the whole sample, the first slice and no focus after.
+        state.settings.insert(FOCUS, 1.0);
+        pass(&mut module, &mut state, &samples, vec![]);
+        assert!(state.settings[&VIEW_SPAN] < 1.0);
+        crate::project_files::load_pick(
+            &mut module,
+            Path::new("b.wav"),
+            &[],
+            Some(path("Dust Break 84")),
+        )
+        .unwrap();
+        let mut with_other = SampleCache::default();
+        let mut song2 = song.clone();
+        song2.channels.last_mut().unwrap().rack.modules[0] = module.clone();
+        with_other.load(&song2, &|_| None);
+        pass(&mut module, &mut state, &with_other, vec![]);
+        pass(&mut module, &mut state, &with_other, vec![]);
+        assert_eq!(
+            (
+                state.settings[&VIEW_START],
+                state.settings[&VIEW_SPAN],
+                state.settings[&SEL],
+                state.settings[&FOCUS]
+            ),
+            (0.0, 1.0, 0.0, 0.0)
         );
     }
 

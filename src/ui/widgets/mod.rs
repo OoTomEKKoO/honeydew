@@ -152,6 +152,9 @@ pub struct Control<'a> {
     /// Spinners: a compact menu, a rounded box with the label over the value, whose whole face opens the popup (no
     /// chevrons to step): half the height of the spinner, for narrow cards.
     pub compact: bool,
+    /// Compact spinners: how far the box's fill is lifted from `controlFill` toward the text colour (0: as it is; the
+    /// Slicer's drop downs use a little, to sit better in the theme).
+    pub lift: f32,
     /// Knobs: a modulation route to show as a ring arc ([`Modulation`]).
     pub modulation: Option<Modulation>,
     /// Tap pickers: the items sorted into named groups (Honeydew change): the popup first lists the groups, and a group opens
@@ -203,6 +206,7 @@ impl<'a> Control<'a> {
             fine_tune: false,
             ring_text: true,
             compact: false,
+            lift: 0.0,
             modulation: None,
             groups: &[],
             modulate: false,
