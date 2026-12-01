@@ -84,8 +84,6 @@ const MONO_L: u32 = 4061;
 const AUTO_L: u32 = 4062;
 /// `FOCUS`: the view fits the selected slice (and follows the selection); off, it is the whole sample again. Screen only.
 const FOCUS: u32 = 4053;
-/// How far the drop downs' dark boxes are lifted toward the text colour: a little lighter than `controlFill`.
-const DROP_DOWN_LIFT: f32 = 0.1;
 /// `NORM`: the selected slice's gain is set so that its loudest point reaches full level (at most +6 dB).
 const NORM: u32 = 4052;
 /// A tap on a slice asks for it to play once: the slice index + 1, taken by the rack ([`take_audition`]). Screen only.
@@ -1070,16 +1068,9 @@ pub fn panel() -> Option<Panel> {
             spinner(GRID, "Grid")
                 .items(GRID_ITEMS)
                 .default(1.0)
-                .compact()
-                .lift(DROP_DOWN_LIFT),
-            spinner(MODE, "Mode")
-                .items(MODE_ITEMS)
-                .compact()
-                .lift(DROP_DOWN_LIFT),
-            spinner(SUSTAIN_L, "Sustain")
-                .p(5)
-                .compact()
-                .lift(DROP_DOWN_LIFT),
+                .compact(),
+            spinner(MODE, "Mode").items(MODE_ITEMS).compact(),
+            spinner(SUSTAIN_L, "Sustain").p(5).compact(),
         ])
         .h(Size::U(2.25))
         // Flush with the waveform window's sides.

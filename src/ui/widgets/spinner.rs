@@ -221,6 +221,10 @@ pub fn spinner_grid(
     response
 }
 
+/// How far a compact drop down's box is lifted from `controlFill` toward the text colour: a little lighter, so that the
+/// boxes sit better in the theme (every compact drop down in the app).
+const COMPACT_LIFT: f32 = 0.1;
+
 /// The compact look: a rounded box in `controlFill` with the label small and the value in the control's colour, and a
 /// small chevron at the right that says a tap opens the list. When label and value fit side by side the box is one slim
 /// line (at most 1.5 `U` high, the label at the left, the value at the right); when they do not (a narrow column), the
@@ -246,7 +250,8 @@ fn paint_compact(ui: &Ui, cx: &UiCtx, c: &Control, item: &str) {
             <= face_width;
     let height = c.rect.height().min(m.u(if one_line { 1.5 } else { 2.0 }));
     let face = Rect::from_center_size(c.rect.center(), vec2(face_width, height));
-    let fill = (colors.control_fill.to_color32()).lerp_to_gamma(colors.text.to_color32(), c.lift);
+    let fill =
+        (colors.control_fill.to_color32()).lerp_to_gamma(colors.text.to_color32(), COMPACT_LIFT);
     painter.rect_filled(face, t * 3.0, fill);
     if one_line {
         if !c.label.is_empty() {
