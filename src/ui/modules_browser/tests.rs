@@ -81,6 +81,7 @@ const SPEC: &[(&str, &[&str])] = &[
         "NOTE EFFECT",
         &[
             "Arpeggiator",
+            "Snake",
             "Note Echo",
             "Randomizer",
             "Scale",
@@ -178,6 +179,7 @@ fn every_current_effect_is_listed_once_and_legacy_ids_never() {
     let current: Vec<u16> = (params::modules().chain(&params::LEMON_MODULES))
         .chain([&params::DYNAMIC_EQ, &params::MODULATOR])
         .chain([&params::DE_ESSER, &params::DENOISE, &params::HALF_TIME])
+        .chain([&params::SNAKE])
         .filter(|m| !m.legacy)
         .map(|m| m.id)
         .collect();
@@ -239,6 +241,7 @@ fn where_no_instrument_goes_the_list_leaves_out_instrument_the_synths_and_the_no
         let notes = [
             "NOTE EFFECT",
             "Arpeggiator",
+            "Snake",
             "Note Echo",
             "Randomizer",
             "Scale",
@@ -962,6 +965,7 @@ fn top_level_lists_the_actions_then_the_instruments_then_the_effects_each_by_typ
             "De-esser",
             "Denoise",
             "Half Time",
+            "Snake",
             "Lemon Balance",
             "Lemon Chorus",
             "Lemon Delay",

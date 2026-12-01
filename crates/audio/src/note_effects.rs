@@ -4,6 +4,14 @@ use crate::sequencer::{
     ArpMode, ArpNoteEvent, ArpSettings, Arpeggiator, ClockMark, InputNoteEvent, NoteKind,
     SequencerError, SwingRate,
 };
+use crate::snake::{self, SNAKE};
+
+/// Whether module type `id` is a note effect: FL Studio Mobile's Note Echo, Transpose, Randomizer, Scale and Arpeggiator
+/// (47 to 51) and Honeydew's Snake. Such a module has no audio of its own; the notes it makes go to the instruments
+/// below it.
+pub fn is_note_effect(id: u16) -> bool {
+    matches!(id, 47..=51 | SNAKE)
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct NoteEffectModule {
@@ -80,6 +88,7 @@ impl NoteEffectRack {
                 49 => 7,
                 50 => 16,
                 51 => 31,
+                SNAKE => snake::PARAMS,
                 id => return Err(NoteEffectError::UnknownType(id)),
             };
             let valid = |value: &f32| value.is_finite() && (0.0..=1.0).contains(value);
@@ -165,7 +174,35 @@ impl NoteEffectRack {
         for module in &self.modules {
             // A note that starts while the module is off (p0) passes as it is.
             let mut generated = Vec::new();
-            notes = if module.type_id == 51 {
+            notes = if module.type_id == SNAKE {
+                // Snake: the notes that start while it is on are keys that hold its sequence; it plays its own.
+                let mut held = Vec::new();
+                for_each_note(module, notes, |_, note, current| {
+                    if current.params[0] < 0.5 || note.velocity == 0 {
+                        generated.push(note);
+                    } else {
+                        held.push((note.start, note.end));
+                    }
+                    Ok(())
+                })?;
+                let mut made = Vec::new();
+                snake::notes(
+                    module.instance_id,
+                    &module.params,
+                    &module.changes,
+                    &held,
+                    end_beat,
+                    &mut made,
+                );
+                generated.extend(made.into_iter().map(|n| Note {
+                    start: n.start,
+                    end: n.end,
+                    pitch: n.pitch,
+                    velocity: n.velocity,
+                    pan: 0.5,
+                }));
+                generated
+            } else if module.type_id == 51 {
                 let mut held = Vec::new();
                 for_each_note(module, notes, |_, note, current| {
                     if current.params[0] < 0.5 || note.velocity == 0 {
@@ -262,6 +299,8 @@ fn per_note(
         48 => transpose(module, note, output),
         49 => randomize(module, note, index, output),
         50 => scale(module, note, output),
+        // Snake plays its own notes from held keys in a song; a live key passes as it is.
+        SNAKE => output.push(note),
         _ => unreachable!(),
     }
 }

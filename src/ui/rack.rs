@@ -177,6 +177,7 @@ pub fn ui_height(type_id: u16) -> Option<f32> {
         honeydew_audio::lemon::REVERB | honeydew_audio::lemon::LIMITER => 7.0,
         honeydew_audio::dynamic_eq::DYNAMIC_EQ => 11.0,
         honeydew_audio::modulator::MODULATOR => 8.5,
+        honeydew_audio::snake::SNAKE => crate::panels::fx_snake_height(),
         honeydew_audio::de_esser::DE_ESSER | honeydew_audio::denoise::DENOISE => 7.5,
         honeydew_audio::half_time::HALF_TIME => 6.0,
         _ => return None,

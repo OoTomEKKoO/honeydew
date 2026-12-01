@@ -86,7 +86,7 @@ pub(crate) fn midi_reach(song: &Song, plain: bool) -> Vec<Vec<usize>> {
     let sends = build(song);
     let effects = |c: usize| {
         let mut modules = song.channels[c].rack.modules.iter();
-        modules.any(|m| (47..=51).contains(&m.type_id))
+        modules.any(|m| honeydew_audio::note_effects::is_note_effect(m.type_id))
     };
     (0..song.channels.len())
         .map(|c| sends.reach(c, |c| !plain || !effects(c)))
@@ -163,9 +163,10 @@ pub(super) fn forwarded(
         }
         let input = input(song, channel, end_beat, &forwarded[channel])?;
         let modules = song.channels[channel].rack.modules.iter();
-        let effects: Vec<_> = (modules.filter(|module| (47..=51).contains(&module.type_id)))
-            .map(|module| note_effect(song, channel, module, end_beat))
-            .collect::<Result<_, _>>()?;
+        let effects: Vec<_> = (modules
+            .filter(|module| honeydew_audio::note_effects::is_note_effect(module.type_id)))
+        .map(|module| note_effect(song, channel, module, end_beat))
+        .collect::<Result<_, _>>()?;
         let tempo_bpm = f64::from(song.tempo_bpm as f32);
         let sent = (note_rack(song, effects, sample_rate)?)
             .process_events(0.0, end_beat, tempo_bpm, &input)

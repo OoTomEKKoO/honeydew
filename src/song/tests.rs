@@ -2065,6 +2065,27 @@ fn a_modulator_and_its_target_survive_a_save_and_go_with_the_targets_channel() {
 }
 
 #[test]
+fn a_snake_module_keeps_all_its_params_over_a_save() {
+    use honeydew_audio::snake;
+    let mut song = Song::default();
+    song.add_channel(ChannelKind::Synth(SynthKind::MiniSynth));
+    let id = song.channels[1].rack.add(snake::SNAKE);
+    let module = song.channels[1].rack.get_mut(id).unwrap();
+    assert_eq!(module.params.len(), snake::PARAMS);
+    (
+        module.params[snake::NOTES + 3],
+        module.params[snake::STEP_ON + 5],
+    ) = (0.8, 0.0);
+    (module.params[snake::SHAPE], module.params[snake::PAGE]) = (5.0 / 7.0, 0.4);
+    let bytes = crate::flm::write(&song).unwrap();
+    let read = crate::flm::read(&bytes).unwrap();
+    assert_eq!(read.channels[1].rack, song.channels[1].rack);
+    let kept = read.channels[1].rack.get(id).unwrap();
+    assert_eq!(kept.params[snake::NOTES + 3], 0.8);
+    assert_eq!(kept.params[snake::STEP_ON + 5], 0.0);
+}
+
+#[test]
 fn a_channels_midi_input_is_saved_apart_and_a_song_without_one_writes_none() {
     // An `HDMi`, which FL Studio Mobile skips as an unknown chunk, only when set.
     let mut song = Song::default();

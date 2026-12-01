@@ -42,7 +42,7 @@ pub(super) fn build(
     let mut effects = Vec::new();
     let mut stages = vec![0; instruments.len()];
     for module in &song.channels[channel].rack.modules {
-        if (47..=51).contains(&module.type_id) {
+        if honeydew_audio::note_effects::is_note_effect(module.type_id) {
             effects.push(note_effect(song, channel, module, end_beat)?);
         } else if let Some(at) = instruments
             .iter()

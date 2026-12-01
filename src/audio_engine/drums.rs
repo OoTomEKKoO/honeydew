@@ -208,7 +208,7 @@ pub(super) fn played(
         return Ok(Vec::new());
     };
     let effects = (song.channels[channel].rack.modules.iter())
-        .filter(|module| (47..=51).contains(&module.type_id))
+        .filter(|module| honeydew_audio::note_effects::is_note_effect(module.type_id))
         .map(|module| note_effect(song, channel, module, end_beat))
         .collect::<Result<Vec<_>, _>>()?;
     let ppq = f64::from(PPQ);

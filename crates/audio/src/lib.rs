@@ -39,6 +39,7 @@ pub mod sample_edit;
 pub mod sequencer;
 pub mod sfz;
 pub mod slicer;
+pub mod snake;
 pub mod soundfont;
 pub mod spectrum;
 mod spreader;

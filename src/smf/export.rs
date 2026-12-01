@@ -85,7 +85,8 @@ pub fn smf_with(
         let ch = if only.is_some() { 0 } else { counted };
         let mut name = channel.name.clone();
         name.truncate(name.floor_char_boundary(255));
-        let effects = (channel.rack.modules.iter()).any(|m| (47..=51).contains(&m.type_id));
+        let effects = (channel.rack.modules.iter())
+            .any(|m| honeydew_audio::note_effects::is_note_effect(m.type_id));
         let rate = note_effects.filter(|_| effects);
         let played = rate.and_then(|rate| {
             crate::audio_engine::burned_notes(song, i, rate, 0, MAX_DELTA as u32).ok()

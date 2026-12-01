@@ -221,7 +221,17 @@ const SECTIONS: [(Option<&str>, &[Entry]); 7] = [
             M(43),
         ],
     ),
-    (Some("NOTE EFFECT"), &[M(51), M(47), M(49), M(50), M(48)]),
+    (
+        Some("NOTE EFFECT"),
+        &[
+            M(51),
+            M(honeydew_audio::snake::SNAKE),
+            M(47),
+            M(49),
+            M(50),
+            M(48),
+        ],
+    ),
 ];
 
 /// The Modules picker's orderings, in creation order, each with its `ModuleBrowserOrdering` id.

@@ -115,7 +115,8 @@ pub(super) fn edit(last: &mut Song, new: &Song, tempo_moved: bool) -> Edit {
 /// it. ponytail: an audio effect moved across a note effect counts too, a needless cut; check for instruments if it
 /// matters.
 fn note_effects_changed(a: &Channel, b: &Channel) -> bool {
-    let note = |m: &&crate::song::ModuleInstance| (47..=51).contains(&m.type_id);
+    let note =
+        |m: &&crate::song::ModuleInstance| honeydew_audio::note_effects::is_note_effect(m.type_id);
     let effects = |a: &Channel, b: &Channel| {
         let effect = |m: &crate::song::ModuleInstance| (m.type_id, m.instance_id, m.params.clone());
         let ours = a.rack.modules.iter().filter(note).map(effect);

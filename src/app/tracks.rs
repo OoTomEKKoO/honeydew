@@ -477,7 +477,7 @@ impl HoneydewApp {
             }
         }
         for module in &mut ch.rack.modules {
-            if (47..=51).contains(&module.type_id)
+            if honeydew_audio::note_effects::is_note_effect(module.type_id)
                 && let Some(enable) = module.params.first_mut()
             {
                 *enable = 0.0;

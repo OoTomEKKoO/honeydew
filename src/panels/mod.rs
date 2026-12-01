@@ -65,6 +65,11 @@ macro_rules! modules {
 pub mod build;
 pub(crate) mod cstm;
 mod fx;
+
+/// Snake's card height in U (`ui::rack::ui_height`).
+pub fn fx_snake_height() -> f32 {
+    fx::snake::HEIGHT
+}
 pub(crate) mod modulation;
 pub(crate) use fx::couple_param;
 pub(crate) use fx::couple_scale;
@@ -496,6 +501,7 @@ pub fn panel_for(type_id: u16) -> Option<&'static Panel> {
                 fx::dynamic_eq::panel(),
             ),
             (honeydew_audio::modulator::MODULATOR, fx::modulator::panel()),
+            (honeydew_audio::snake::SNAKE, fx::snake::panel()),
             (honeydew_audio::de_esser::DE_ESSER, fx::de_esser::panel()),
             (honeydew_audio::denoise::DENOISE, fx::denoise::panel()),
             (honeydew_audio::half_time::HALF_TIME, fx::half_time::panel()),

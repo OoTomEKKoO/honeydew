@@ -276,7 +276,7 @@ fn notes(
     // The list after the first `stage.0` note effects.
     let mut stage = (usize::MAX, Vec::new());
     for module in &song.channels[channel].rack.modules {
-        if (47..=51).contains(&module.type_id) {
+        if honeydew_audio::note_effects::is_note_effect(module.type_id) {
             effects.push(note_effect(song, channel, module, end_beat)?);
             continue;
         }
@@ -336,7 +336,7 @@ pub(crate) fn burned_notes(
     let input = SongAudioBridge::note_events_in_block(song, channel, 0.0, end_beat)
         .map_err(EngineError::Song)?;
     let effects = (song.channels[channel].rack.modules.iter())
-        .filter(|module| (47..=51).contains(&module.type_id))
+        .filter(|module| honeydew_audio::note_effects::is_note_effect(module.type_id))
         .map(|module| note_effect(song, channel, module, end_beat))
         .collect::<Result<_, _>>()?;
     let tempo_bpm = f64::from(song.tempo_bpm as f32);
@@ -857,6 +857,73 @@ mod tests {
                 (synth, 60, false)
             ]
         );
+    }
+
+    /// Snake above an instrument turns a held note into its own sequence: the instrument gets Snake's notes, on the
+    /// beat grid from the first line, and not the key's.
+    #[test]
+    fn snake_plays_its_own_notes_while_a_key_is_held() {
+        use crate::sample_cache::SampleCache;
+        use crate::song::ChannelKind;
+        use honeydew_audio::snake;
+        let mut song = Song::default();
+        song.add_channel(ChannelKind::Drums);
+        let rack = &mut song.channels[1].rack;
+        let snake_id = rack.add(snake::SNAKE);
+        {
+            // 4n steps on the Rows shape, one octave of range: the first two steps are C2 and D2.
+            let params = &mut rack.get_mut(snake_id).unwrap().params;
+            params[snake::SPEED] = 6.0 / 7.0;
+            params[snake::SHAPE] = 0.0;
+            params[snake::RANGE] = 0.0;
+            params[snake::NOTES] = 0.0;
+            params[snake::NOTES + 1] = 2.0 / 12.0;
+        }
+        let synth = rack.add(0);
+        let lane = song.channels[1].add_lane(LaneKind::Notes);
+        song.channels[1].lanes[lane]
+            .add_clip(0, 4.0)
+            .events
+            .push(Event::Note {
+                pos: 0,
+                len_beats: 2.0,
+                key: 90,
+                velocity: 255,
+                pan: 127,
+                slide: false,
+            });
+        let channel = &song.channels[1];
+        let instruments = super::super::generators::build(
+            channel,
+            48e3,
+            120.0,
+            64,
+            &SampleCache::default(),
+            Default::default(),
+        );
+        let mut actions = Vec::new();
+        notes(
+            &song,
+            1,
+            &instruments,
+            &[],
+            4.0,
+            48e3,
+            120.0,
+            &mut actions,
+            &mut Vec::new(),
+        )
+        .unwrap();
+        let ons: Vec<_> = (actions.iter())
+            .filter_map(|action| match action.action {
+                Action::NoteOn {
+                    instance_id, key, ..
+                } if instance_id == synth => Some(key),
+                _ => None,
+            })
+            .collect();
+        // The key (90) is held two beats: two steps, each a beat, and no 90.
+        assert_eq!(ons, [36, 38]);
     }
 
     /// Instruments get velocity a/255 and pan b/255, whatever the note effects above.
