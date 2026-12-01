@@ -2552,7 +2552,7 @@ impl HoneydewApp {
                 // A tap on an editor's playhead knob plays (`AppCtx::play`): before the transport's buttons, which may
                 // stop it this frame.
                 self.main_screen.playing |= app.playing;
-                // The transport's pen and stairs follow the automation editor's modes; whenever that editor is not
+                // The transport's pen follows the automation editor's modes; whenever that editor is not
                 // the view, it is back in the plain points mode (the default of every opening).
                 let automation = &mut self.slots.automation_editor.editor;
                 self.main_screen.pen = if matches!(self.nav.view, View::AutomationEditor(_)) {
@@ -2893,13 +2893,13 @@ impl HoneydewApp {
         if std::mem::take(&mut actions.toggle_clip_editor) {
             self.settings.clip_editor_below = !self.settings.clip_editor_below;
         }
-        // The pen and the stairs of the transport bar: the automation editor's draw mode and stepped style.
+        // The transport bar's pen and its popup's `Stepped`: the automation editor's draw mode and stepped style.
         match actions.pen.take() {
             Some(PenTap::Draw) => {
                 let editor = &mut self.slots.automation_editor.editor;
                 editor.draw = !editor.draw;
             }
-            Some(PenTap::Stairs) => {
+            Some(PenTap::Stepped) => {
                 let editor = &mut self.slots.automation_editor.editor;
                 editor.stepped = !editor.stepped;
             }

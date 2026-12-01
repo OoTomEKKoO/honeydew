@@ -301,8 +301,8 @@ pub struct AutomationEditor {
     /// or moving; a switch, with no pen detection, so a finger draws too. The transport bar's pen button sets it
     /// (`app.rs`); it starts off whenever the editor opens, so the plain points mode is always the default.
     pub(crate) draw: bool,
-    /// A drawn stroke becomes steps (one level per grid step) instead of a smooth curve. The transport bar's stairs
-    /// button sets it, while draw mode is on.
+    /// A drawn stroke becomes steps (one level per grid step) instead of a smooth curve. The transport pen's long-press
+    /// popup (`Stepped`) sets it.
     pub(crate) stepped: bool,
 }
 

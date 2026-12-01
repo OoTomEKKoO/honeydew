@@ -1381,10 +1381,10 @@ fn a_lemon_knobs_create_automation_clip_adds_its_automation_track() {
 
 // ---- the transport's pen and stairs ----
 
-/// In an automation clip the transport bar has a pen (draw mode) and, in draw mode, a stairs button (stepped
-/// strokes); the editor always opens in the plain points mode.
+/// In an automation clip the transport bar has a pen: a tap turns draw mode on or off, a long press opens a popup
+/// with `Stepped` (stepped strokes); the editor always opens in the plain points mode.
 #[test]
-fn the_transport_pen_and_stairs_set_the_automation_editors_draw_mode_and_style() {
+fn the_transport_pen_sets_the_automation_editors_draw_mode_and_its_popup_the_style() {
     let mut rig = effects_rig();
     let drive = rig.text_rect("Drive").center();
     rig.touch_at(drive);
@@ -1400,21 +1400,31 @@ fn the_transport_pen_and_stairs_set_the_automation_editors_draw_mode_and_style()
         let e = &rig.app.slots.automation_editor.editor;
         (e.draw, e.stepped)
     };
-    // Points mode: the pen shows, the stairs do not.
+    // Points mode, and no separate stairs button.
     assert_eq!(editor(&rig), (false, false));
     assert!(at(&rig, "stairs").is_none());
     let pen = at(&rig, "pen").expect("the pen shows beside the sample browser");
     rig.click(pen);
     assert_eq!(editor(&rig), (true, false));
     rig.frame(vec![]);
-    let stairs = at(&rig, "stairs").expect("the stairs show in draw mode");
-    rig.click(stairs);
+    // A long press opens the popup; its `Stepped` sets the style and the popup closes.
+    rig.press(pen);
+    for _ in 0..3 {
+        rig.frame(vec![]);
+    }
+    rig.release(pen);
+    for _ in 0..2 {
+        rig.frame(vec![]);
+    }
+    assert_eq!(editor(&rig), (true, false), "a long press is not a tap");
+    let stepped = rig.text_rect("Stepped").center();
+    rig.click(stepped);
     assert_eq!(editor(&rig), (true, true));
-    // Leaving the automation clip puts the modes back, and the buttons go.
+    // Leaving the automation clip puts the modes back, and the pen goes.
     rig.app.nav.view = View::Playlist;
     for _ in 0..2 {
         rig.frame(vec![]);
     }
     assert_eq!(editor(&rig), (false, false));
-    assert!(at(&rig, "pen").is_none() || rig.app.main_screen.pen.is_none());
+    assert!(rig.app.main_screen.pen.is_none());
 }

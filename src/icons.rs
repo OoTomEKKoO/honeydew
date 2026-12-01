@@ -112,14 +112,12 @@ pub enum IconId {
     MidiClip = 92,
     /// The transport's draw button in an automation clip: a pen.
     Pencil = 93,
-    /// The transport's stepped style button, with the pen: a staircase.
-    Stairs = 94,
 }
 
 impl IconId {
     /// Every icon, in ID order (`ALL[n] as u8 == n`).
     #[rustfmt::skip]
-    pub const ALL: [IconId; 95] = {
+    pub const ALL: [IconId; 94] = {
         use IconId::*;
         [
             Browser, StepSeq, Piano, Play, Rewind, Record, AppLogo, More, Mixer, Tempo, Collapse,
@@ -132,7 +130,7 @@ impl IconId {
             RightStickHorizontal, LeftStickClick, RightStickClick, PadMenu, PadView, FavoriteOff,
             FavoriteOn, AddSmall, Confirm, Done, Filter, Music, Download, Randomize, CloudSync,
             SnapOff, SoloClip, Undo, Redo, Knob, Hide, Stop, GraphLane, ChevronDown, RackTab,
-            Expand, SampleBrowser, Navigator, MidiClip, Pencil, Stairs,
+            Expand, SampleBrowser, Navigator, MidiClip, Pencil,
         ]
     };
 }
@@ -835,19 +833,6 @@ pub fn icon_shapes(id: IconId, square: Rect, color: Color32) -> Vec<Shape> {
             (35.9, 17.8),
             (17.5, 36.2),
         ]),
-        // A staircase rising to the right: the drawn curve as steps.
-        Stairs => p.line(
-            &[
-                (7.0, 37.0),
-                (7.0, 29.0),
-                (17.0, 29.0),
-                (17.0, 21.0),
-                (27.0, 21.0),
-                (27.0, 13.0),
-                (41.0, 13.0),
-            ],
-            3.5,
-        ),
         // Four corners pointing out.
         Expand => {
             for (x, y, dx, dy) in [
