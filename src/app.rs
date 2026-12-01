@@ -25,7 +25,7 @@ use crate::ui::clips::{LiveTake, song_end_beats};
 use crate::ui::focus;
 use crate::ui::keyboard::KeyInput;
 use crate::ui::keyboard_settings::KeyboardMode;
-use crate::ui::main_screen::{MainScreen, ScreenActions, ScreenInput, track_rows};
+use crate::ui::main_screen::{MainScreen, PenTap, ScreenActions, ScreenInput, track_rows};
 use crate::ui::performance;
 use crate::ui::piano_roll::notes::project_scale;
 use crate::ui::piano_roll::{PianoRoll, PianoRollAction};
@@ -2388,24 +2388,29 @@ impl HoneydewApp {
                 };
                 let mut navs = Vec::new();
                 // A clip editor opens under the playlist (`ui::split`); the mixer replaces both.
-                let editor_view = !matches!(self.nav.view, View::Playlist | View::Mixer);
                 // `clipEditorBelow`: the editor of the current clip takes the keyboard's place (the keys' area, resized
                 // like the keyboard) and the playlist keeps the whole view, so the rack, the playlist and the editor
-                // show together. Not with the mixer, a hidden panel or a keys' area 0 tall.
-                let below = app.settings.clip_editor_below
-                    && self.nav.view != View::Mixer
-                    && !self.main_screen.panel_hidden
-                    && app.regions.keyboard.height() > 0.0;
-                // Turned off while it showed below: the editor closes with it (the keyboard is back), instead of
-                // opening as the split under the playlist.
-                if self.main_screen.editor_below && !below {
+                // show together. Not with the mixer.
+                let setting = app.settings.clip_editor_below;
+                let wanted = setting && self.nav.view != View::Mixer;
+                // With the panel hidden or collapsed to its bar there is no keys' area to draw in: the editor is
+                // neither drawn nor opened as the split, and keeps its clip, view and zoom for when the panel is back.
+                let visible = !self.main_screen.panel_hidden && app.regions.keyboard.height() > 0.0;
+                let below = wanted && visible;
+                // Turned off: the editor closes with it (the keyboard is back), instead of opening as the split under
+                // the playlist, and not even for the frame this is noticed in.
+                let closing = self.main_screen.below_wanted && !setting;
+                self.main_screen.below_wanted = setting;
+                if closing {
                     navs.push(Nav::Collapse);
                 }
                 self.main_screen.editor_below = false;
-                // The editor follows the current clip: open, or wanted below.
-                let editor = editor_view || below;
-                // The split under the playlist is open only for an editor that is not below.
-                let split_open = editor_view && !below;
+                let editor_view =
+                    !closing && !matches!(self.nav.view, View::Playlist | View::Mixer);
+                // The editor follows the current clip: while it is wanted below, only when it can be drawn there.
+                let editor = if wanted { below } else { editor_view };
+                // The split under the playlist is open only for an editor that is not wanted below.
+                let split_open = editor_view && !wanted;
                 let view_rect = app.regions.editor;
                 let half_open = self.main_screen.half_open && app.settings.half_open_editors;
                 // The editors fit their content into the half they open on (read by `ui::piano_roll`).
@@ -2547,9 +2552,23 @@ impl HoneydewApp {
                 // A tap on an editor's playhead knob plays (`AppCtx::play`): before the transport's buttons, which may
                 // stop it this frame.
                 self.main_screen.playing |= app.playing;
+                // The transport's pen and stairs follow the automation editor's modes; whenever that editor is not
+                // the view, it is back in the plain points mode (the default of every opening).
+                let automation = &mut self.slots.automation_editor.editor;
+                self.main_screen.pen = if matches!(self.nav.view, View::AutomationEditor(_)) {
+                    Some((automation.draw, automation.stepped))
+                } else {
+                    (automation.draw, automation.stepped) = (false, false);
+                    None
+                };
                 self.main_screen
                     .chrome(ui, &cx, input, &regions, &mut actions);
-                views::drum_editor::after_chrome(&mut self.slots.drum_editor, ui, &mut app);
+                views::drum_editor::after_chrome(
+                    &mut self.slots.drum_editor,
+                    ui,
+                    &mut app,
+                    self.main_screen.editor_below,
+                );
                 // The corner buttons go over the rack and under the other overlays.
                 let hue = app.song.channels.get(input.selected).map_or(0.0, |c| c.hue);
                 let ink = crate::theme::channel_color(hue, cx.theme).to_color32();
@@ -2870,6 +2889,21 @@ impl HoneydewApp {
         // key, `app/keys.rs`).
         if std::mem::take(&mut actions.toggle_navigator) {
             self.settings.navigator_bar = !self.settings.navigator_bar;
+        }
+        if std::mem::take(&mut actions.toggle_clip_editor) {
+            self.settings.clip_editor_below = !self.settings.clip_editor_below;
+        }
+        // The pen and the stairs of the transport bar: the automation editor's draw mode and stepped style.
+        match actions.pen.take() {
+            Some(PenTap::Draw) => {
+                let editor = &mut self.slots.automation_editor.editor;
+                editor.draw = !editor.draw;
+            }
+            Some(PenTap::Stairs) => {
+                let editor = &mut self.slots.automation_editor.editor;
+                editor.stepped = !editor.stepped;
+            }
+            None => {}
         }
         if let Some(sizes) = actions.panel_sizes {
             self.set_panel_sizes(sizes, &metrics);
@@ -6142,10 +6176,10 @@ mod tests {
     fn dial(quarter: usize) -> Pos2 {
         TEMPO_DIAL + [vec2(U, 0.0), vec2(0.0, U), vec2(-U, 0.0), vec2(0.0, -U)][quarter % 4]
     }
-    /// In the keyboard settings strip (from the keys' band top, 3 U under the 1.75 U button bar, the keys below it; five
-    /// 5 U cells and the small `Clip editor` one, from x 73): the key spinner's `v` and the scale spinner's `^`.
-    const KEY_DOWN: Pos2 = pos2(313.0, KEYS_TOP + 79.0);
-    const SCALE_UP: Pos2 = pos2(473.0, KEYS_TOP + 33.0);
+    /// In the keyboard settings strip (from the keys' band top, 3 U under the 1.75 U button bar, the keys below it; six
+    /// 5 U cells from x 105): the key spinner's `v` and the scale spinner's `^`.
+    const KEY_DOWN: Pos2 = pos2(345.0, KEYS_TOP + 79.0);
+    const SCALE_UP: Pos2 = pos2(505.0, KEYS_TOP + 33.0);
 
     /// Ctrl/Cmd+Z with `extra` held.
     fn z(extra: egui::Modifiers) -> Vec<egui::Event> {

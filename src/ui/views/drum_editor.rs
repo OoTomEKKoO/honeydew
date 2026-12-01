@@ -644,8 +644,8 @@ pub(crate) fn rekey(
 /// After the chrome, every frame: unless the drum editor is drawn, the close of its popups (the row menu and its prompts, the swing popup, the snap, `Cut...`, `AUX` and
 /// region menus and the range's `+`), so that none comes back with the editor. Then the current channel's pads, if it has
 /// any (else the release of a pad still held), and the end of a tap's gate: the frame that ends it is asked for, so
-/// the note never hangs.
-pub fn after_chrome(state: &mut State, ui: &mut egui::Ui, app: &mut AppCtx) {
+/// the note never hangs. `editor_below`: the clip editor takes the keys' area, so no pads show there.
+pub fn after_chrome(state: &mut State, ui: &mut egui::Ui, app: &mut AppCtx, editor_below: bool) {
     if !std::mem::take(&mut state.drawn) {
         // A drag the hidden editor ended had edits out: their undo step closes. Both views close.
         if state.step.close_popups() | state.grid.close_popups() {
@@ -661,8 +661,8 @@ pub fn after_chrome(state: &mut State, ui: &mut egui::Ui, app: &mut AppCtx) {
     }
     restretched(state, ui, app);
     let pads = &mut state.pads;
-    // A keys area exactly 0 tall hides them.
-    let shown = app.regions.keyboard.height() != 0.0;
+    // A keys area exactly 0 tall hides them, and so does the clip editor drawn in it (`clipEditorBelow`).
+    let shown = app.regions.keyboard.height() != 0.0 && !editor_below;
     match pads_channel(app.song, *app.selected).filter(|_| shown) {
         Some(channel) => show_pads(pads, ui, app, channel),
         None => release(pads, app.audio),

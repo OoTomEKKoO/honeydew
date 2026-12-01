@@ -294,6 +294,10 @@ pub struct ScreenActions {
     pub toggle_navigator: bool,
     /// The transport bar's GENERATE was clicked (the piano roll only, PR #87): open its `Generate` panel.
     pub generate: bool,
+    /// The transport's clip editor button was clicked: the app flips Settings `clipEditorBelow`.
+    pub toggle_clip_editor: bool,
+    /// The transport's pen or stairs button was clicked (an automation clip only): the app flips that mode.
+    pub pen: Option<PenTap>,
     /// A ruler's tap this frame, in any view ([`AppCtx::set_playhead`]): the playhead's song tick.
     pub playhead: Option<u64>,
     /// A playhead knob's drag let go, the playlist's or an editor's ([`AppCtx::seek`]): seek to this song tick, playing
@@ -309,6 +313,15 @@ pub struct ScreenActions {
     pub chord_notes: Vec<chord_keyboard::Note>,
     /// The chord editor's edit: strip `.0`'s chord is now `.1` (in the set in use, transposed to the key).
     pub chord_edit: Option<(usize, crate::song::chords::Chord)>,
+}
+
+/// Which of the automation editor's transport buttons was tapped.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PenTap {
+    /// The pen: draw mode on or off.
+    Draw,
+    /// The stairs: stepped drawing on or off.
+    Stairs,
 }
 
 /// What the playlist screen draws from, besides its own state.
@@ -518,6 +531,12 @@ pub struct MainScreen {
     /// the panel then draws only its transport bar, with no keys, pads, chords or wheels over the editor, and lets the
     /// notes and the wheels go like a hidden panel does.
     pub editor_below: bool,
+    /// `clipEditorBelow` was on (and the view not the mixer) as the last frame was laid out: turning it off closes the
+    /// editor that showed below, whatever the panel's state (the app sets it).
+    pub below_wanted: bool,
+    /// While an automation clip is open: its draw mode and its stepped style (the app sets it every frame), for the
+    /// transport's pen and stairs buttons; `None` otherwise, which hides them.
+    pub pen: Option<(bool, bool)>,
     /// The keyboard settings strip was open as the last frame was laid out (`app/panel.rs`).
     pub(crate) strip_open: bool,
     /// The last touch on the master's keys, which play nothing, in egui time: its notice shows for 2 s.
@@ -1923,7 +1942,7 @@ impl MainScreen {
         let text = c.text.to_color32();
         let top = rect.top() - regions.screen.top();
         let meters = input.settings.hardware_meters;
-        let slots = transport_slots(rect, top, meters, input.can_preview, m);
+        let slots = transport_slots(rect, top, meters, input.can_preview, self.pen.is_some(), m);
         for &divider in &slots.dividers {
             let vertical = divider.height() > divider.width();
             let alpha = if vertical {
@@ -1947,10 +1966,32 @@ impl MainScreen {
         if button(ui, "mixer", slots.mixer, mixer).clicked() {
             nav = Some(Nav::Show(View::Mixer));
         }
+        // The clip editor's button: the editor of the current clip shows in the keyboard's place (`clipEditorBelow`),
+        // lit while it does.
+        let clip_editor = BarButton::icon(IconId::MidiClip)
+            .lit(input.settings.clip_editor_below)
+            .ring();
+        if button(ui, "clip_editor", slots.clip_editor, clip_editor).clicked() {
+            actions.toggle_clip_editor = true;
+        }
         // The sample browser (Tag 4): the library's samples, to drag onto the playlist and the drum lanes.
         let browser = BarButton::icon(IconId::SampleBrowser).ring();
         if button(ui, "sample_browser", slots.browser, browser).clicked() {
             nav = Some(Nav::Toggle(Overlay::SampleBrowser));
+        }
+        // In an automation clip, beside the browser's button: the pen (draw mode) and, in draw mode, the stairs (the
+        // stroke becomes steps). Both lit while on; the app owns the modes (`pen`).
+        if let (Some((draw, stepped)), Some(at)) = (self.pen, slots.pen) {
+            let pencil = BarButton::icon(IconId::Pencil).lit(draw).ring();
+            if button(ui, "pen", at, pencil).clicked() {
+                actions.pen = Some(PenTap::Draw);
+            }
+            if let (true, Some(at)) = (draw, slots.stairs) {
+                let stairs = BarButton::icon(IconId::Stairs).lit(stepped).ring();
+                if button(ui, "stairs", at, stairs).clicked() {
+                    actions.pen = Some(PenTap::Stairs);
+                }
+            }
         }
         // The navigator bar's switch (Tag 4), lit while the bar is on: it hides and shows the bar over the playlist.
         let switch = BarButton::icon(IconId::Navigator)
@@ -2087,6 +2128,13 @@ fn transport_tips(ui: &egui::Ui, slots: &TransportSlots, solo: bool, playing: bo
         (Some(slots.navigator), "Navigator bar", None),
         (Some(slots.mixer), "Main mixer", Some("showMainMixer")),
         (Some(slots.keys), "Keyboard settings", Some("kbdSettings")),
+        (
+            Some(slots.clip_editor),
+            "Clip editor instead of the keyboard",
+            None,
+        ),
+        (slots.pen, "Draw automation", None),
+        (slots.stairs, "Stepped drawing", None),
         (Some(slots.rec), "Record", Some("armRecord")),
         (Some(slots.rewind), "Rewind", Some("rewind")),
         (Some(slots.play), play, Some("play")),
@@ -2282,7 +2330,13 @@ pub struct TransportSlots {
     pub navigator: Rect,
     pub mixer: Rect,
     pub keys: Rect,
-    /// The free space right of the keyboard settings, up to REC (one row) or SOLO CLIP's slot, shown or not (two rows).
+    /// The clip editor's button (`clipEditorBelow`): right of the keyboard settings.
+    pub clip_editor: Rect,
+    /// The pen (draw mode) and, after it, the stairs (stepped style): right of the sample browser's button, in an
+    /// automation clip only, and only where the room up to REC (or the bar's centre group) holds them.
+    pub pen: Option<Rect>,
+    pub stairs: Option<Rect>,
+    /// The free space right of the last of those buttons, up to REC (one row) or SOLO CLIP's slot, shown or not (two rows).
     pub scale: Rect,
     /// GENERATE (PR #87), one slot at the scale room's right end, drawn in the piano roll only; none when the room is
     /// narrower than a slot.
@@ -2304,11 +2358,14 @@ pub struct TransportSlots {
 }
 
 /// The slots of the transport `bar` (one or two rows by its height), whose top is `top` points below the screen's.
-/// `meters`: the CPU/RAM setting; `solo`: SOLO CLIP shows, and with it its divider.
+/// `meters`: the CPU/RAM setting; `solo`: SOLO CLIP shows, and with it its divider; `automation`: an automation clip
+/// is open, so the pen and the stairs show beside the sample browser's button (when they fit).
 /// - Centre group, in the top row: REC, REWIND, Play, BPM, CONTROL from the bar's centre − 2.5 b, Play centred.
-/// - One row: Mixer and the keyboard settings at the left, the scale name up to REC; SOLO CLIP 0.5 U right of CONTROL;
+/// - One row: Mixer, the keyboard settings, the clip editor's button and the sample browser's (then the pen and the
+///   stairs) at the left, the scale name up to REC; SOLO CLIP 0.5 U right of CONTROL;
 ///   Undo, Redo, CPU/RAM and ↘ right-aligned to the right edge − R ([`right_inset`]).
-/// - Two rows: the second has Mixer and the keyboard settings at the left, the scale name up to SOLO CLIP, then SOLO
+/// - Two rows: the second has Mixer, the keyboard settings and the clip editor's button at the left (the sample browser's
+///   above the mixer's, then the pen and the stairs), the scale name up to SOLO CLIP, then SOLO
 ///   CLIP and the right group right-aligned to the edge (no R), under a horizontal divider inset 0.5 U.
 /// - The vertical dividers are row height − 0.7 U tall, centred in the row: right of CONTROL + 0.25 U (one row) or on
 ///   Undo's left edge (two rows) while SOLO CLIP shows; centred on Redo's right edge and on ↘'s left edge (one x with
@@ -2318,6 +2375,7 @@ pub fn transport_slots(
     top: f32,
     meters: bool,
     solo: bool,
+    automation: bool,
     m: &Metrics,
 ) -> TransportSlots {
     let b = m.u(SLOT_W);
@@ -2342,11 +2400,12 @@ pub fn transport_slots(
         slot(control.right() + m.u(0.5))
     };
     let (mixer, keys) = (slot(bar.left()), slot(bar.left() + b));
-    // The sample browser's button: in the top row above the mixer's, or (one row) after the keyboard settings.
+    let clip_editor = slot(bar.left() + 2.0 * b);
+    // The sample browser's button: in the top row above the mixer's, or (one row) after the clip editor's.
     let browser = if two {
         Rect::from_min_size(pos2(bar.left(), row1.top()), Vec2::splat(b))
     } else {
-        slot(bar.left() + 2.0 * b)
+        slot(bar.left() + 3.0 * b)
     };
     let rec = centre(0.0);
     let scale_end = if two { solo_slot.left() } else { rec.left() };
@@ -2361,7 +2420,20 @@ pub fn transport_slots(
     } else {
         slot(undo.left() - b)
     };
-    let scale_start = if two { keys.right() } else { browser.right() };
+    // The pen and the stairs follow the browser's button in its row, up to the room's end: the centre group's REC
+    // (both layouts; in two rows the top row holds it).
+    let room_end = rec.left();
+    let next = |after: Rect| {
+        let at = Rect::from_min_size(pos2(after.right(), browser.top()), Vec2::splat(b));
+        (at.right() <= room_end).then_some(at)
+    };
+    let pen = if automation { next(browser) } else { None };
+    let stairs = pen.and_then(next);
+    let scale_start = if two {
+        clip_editor.right()
+    } else {
+        stairs.or(pen).unwrap_or(browser).right()
+    };
     let scale = Rect::from_x_y_ranges(scale_start..=scale_end.max(scale_start), row.y_range());
     let generate = (scale.width() >= b).then(|| slot(scale.right() - b));
     let mut dividers = Vec::new();
@@ -2382,6 +2454,9 @@ pub fn transport_slots(
         navigator,
         mixer,
         keys,
+        clip_editor,
+        pen,
+        stairs,
         scale,
         generate,
         rec,
@@ -2676,7 +2751,7 @@ mod tests {
         // Two rows: the centre group on the top one, the right group right-aligned under it (no R) after SOLO CLIP,
         // the scale name's room up to SOLO CLIP.
         let bar = Rect::from_min_size(pos2(0.0, 100.0), vec2(16.0 * u, 3.5 * u));
-        let s = transport_slots(bar, 0.0, true, true, &m);
+        let s = transport_slots(bar, 0.0, true, true, false, &m);
         let b = 1.75 * u;
         assert_eq!(s.play.center(), pos2(8.0 * u, 100.0 + b / 2.0));
         assert_eq!(s.hide.right(), bar.right());
@@ -2708,13 +2783,34 @@ mod tests {
         assert_eq!(s.dividers.len(), 4);
         // One row: SOLO CLIP 0.5 U right of CONTROL, the scale name up to REC.
         let bar = Rect::from_min_size(pos2(0.0, 100.0), vec2(36.0 * u, b));
-        let s = transport_slots(bar, 300.0, false, false, &m);
+        let s = transport_slots(bar, 300.0, false, false, false, &m);
         assert_eq!(s.solo.left(), s.control.right() + 0.5 * u);
         assert_eq!(s.scale.right(), s.rec.left());
-        // One row: the sample browser's button follows the keyboard settings, and the scale name starts after it.
+        // One row: the clip editor's button follows the keyboard settings, then the sample browser's, and the scale
+        // name starts after it. No pen and stairs outside an automation clip.
         assert_eq!(
-            (s.browser.left(), s.scale.left()),
-            (s.keys.right(), s.browser.right())
+            (s.clip_editor.left(), s.browser.left(), s.scale.left()),
+            (s.keys.right(), s.clip_editor.right(), s.browser.right())
+        );
+        assert_eq!((s.pen, s.stairs), (None, None));
+        // In an automation clip the pen and the stairs follow the browser's button, and the scale name after them.
+        let auto = transport_slots(bar, 300.0, false, false, true, &m);
+        let (pen, stairs) = (auto.pen.unwrap(), auto.stairs.unwrap());
+        assert_eq!(
+            (pen.left(), stairs.left(), auto.scale.left()),
+            (auto.browser.right(), pen.right(), stairs.right())
+        );
+        // Two rows: the clip editor's button after the keyboard settings in the second row; the pen and the stairs
+        // after the browser's button in the top row, where they fit before REC.
+        let narrow = Rect::from_min_size(pos2(0.0, 100.0), vec2(16.0 * u, 3.5 * u));
+        let two = transport_slots(narrow, 0.0, true, true, true, &m);
+        assert_eq!(
+            (two.clip_editor.left(), two.clip_editor.top()),
+            (two.keys.right(), two.mixer.top())
+        );
+        assert_eq!(
+            two.pen.map(|r| (r.left(), r.top())),
+            Some((two.browser.right(), two.browser.top()))
         );
         assert_eq!((s.meters, s.redo.right()), (None, s.hide.left()));
         assert_eq!(s.dividers.len(), 2);

@@ -1581,19 +1581,13 @@ fn in_draw_mode_a_stroke_draws_a_curve_as_one_edit_and_a_tap_draws_one_point() {
     assert_eq!(rig.edits, 0);
 }
 
+/// The modes are the transport bar's now (pen and stairs buttons): the editor starts in the plain points mode and
+/// draws no mode chips over the grid.
 #[test]
-fn the_mode_chips_switch_draw_and_steps() {
-    let mut rig = Rig::new(&[]);
-    let chip = rig.text_at("Points").expect("the mode chip shows");
-    rig.tap(chip);
-    assert!(rig.ed.draw && !rig.ed.stepped);
-    let style = rig
-        .text_at("Smooth")
-        .expect("the style chip shows in draw mode");
-    rig.tap(style);
-    assert!(rig.ed.stepped);
-    assert!(rig.text_at("Steps").is_some());
-    let mode = rig.text_at("Draw").unwrap();
-    rig.tap(mode);
-    assert!(!rig.ed.draw);
+fn the_editor_starts_in_points_mode_and_shows_no_mode_chips() {
+    let rig = Rig::new(&[]);
+    assert!(!rig.ed.draw && !rig.ed.stepped);
+    for label in ["Points", "Draw", "Smooth", "Steps"] {
+        assert!(rig.text_at(label).is_none(), "{label}");
+    }
 }

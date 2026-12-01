@@ -298,10 +298,12 @@ pub struct AutomationEditor {
     /// The `Set shape` popup, while open ([`shape`]).
     shaping: Option<shape::Shaping>,
     /// Draw mode (a Honeydew addition): a finger or pen drawing over the grid draws a curve instead of panning, selecting
-    /// or moving; a switch, with no pen detection, so a finger draws too.
-    draw: bool,
-    /// A drawn stroke becomes steps (one level per grid step) instead of a smooth curve.
-    stepped: bool,
+    /// or moving; a switch, with no pen detection, so a finger draws too. The transport bar's pen button sets it
+    /// (`app.rs`); it starts off whenever the editor opens, so the plain points mode is always the default.
+    pub(crate) draw: bool,
+    /// A drawn stroke becomes steps (one level per grid step) instead of a smooth curve. The transport bar's stairs
+    /// button sets it, while draw mode is on.
+    pub(crate) stepped: bool,
 }
 
 /// The clip `key` names, on an automation lane.
@@ -704,7 +706,6 @@ impl AutomationEditor {
             None => {}
         }
         self.snap_menu(ui, f.snap, cx, target.steps().is_some());
-        self.mode_chips(ui, f.grid, color, cx);
         // After the menus, which take Escape first.
         if let Some(new) = self.keys(ui, &pts, snap, now) {
             edit = Some(new);
@@ -1400,52 +1401,6 @@ impl AutomationEditor {
             self.typing = Some(text);
         }
         edit
-    }
-
-    /// The floating mode chips at the grid's top right (after the grid, so they take their touches): `Points` or `Draw`,
-    /// and, in draw mode, `Smooth` or `Steps`. A tap switches; the touch never reaches the grid.
-    fn mode_chips(&mut self, ui: &mut Ui, grid: Rect, ink: Color32, cx: &UiCtx) {
-        let (m, c) = (cx.m, &cx.theme.colors);
-        let (u, text) = (m.u(1.0), c.text.to_color32());
-        let labels: Vec<(&str, bool, &str)> = if self.draw {
-            vec![
-                ("Draw", true, "mode"),
-                (
-                    if self.stepped { "Steps" } else { "Smooth" },
-                    self.stepped,
-                    "style",
-                ),
-            ]
-        } else {
-            vec![("Points", false, "mode")]
-        };
-        let (w, h, gap) = (u * 4.5, u * 1.8, u * 0.4);
-        let mut x = grid.right() - gap;
-        for (label, on, name) in labels.into_iter().rev() {
-            let rect = Rect::from_min_size(pos2(x - w, grid.top() + gap), vec2(w, h));
-            x = rect.left() - gap;
-            let r = ui.interact(rect, id().with(("chip", name)), Sense::click());
-            let painter = ui.painter_at(rect.expand(1.0));
-            let fill = if on {
-                ink
-            } else {
-                c.control_fill.to_color32().gamma_multiply(0.85)
-            };
-            painter.rect_filled(rect, h / 2.0, fill);
-            painter.text(
-                rect.center(),
-                eframe::egui::Align2::CENTER_CENTER,
-                label,
-                m.font_id(FontSize::Pt10),
-                if on { c.background.to_color32() } else { text },
-            );
-            if r.clicked() {
-                match name {
-                    "mode" => self.draw = !self.draw,
-                    _ => self.stepped = !self.stepped,
-                }
-            }
-        }
     }
 
     /// The Snap button in `cell` ([`widgets::snap_button`]): a tap toggles snap, a long press or a right click opens

@@ -108,12 +108,18 @@ pub enum IconId {
     SampleBrowser = 90,
     /// The transport's navigator bar switch (Tag 4): a bar with a view rectangle in it.
     Navigator = 91,
+    /// The transport's clip editor button: a MIDI clip, a frame with note bars in it.
+    MidiClip = 92,
+    /// The transport's draw button in an automation clip: a pen.
+    Pencil = 93,
+    /// The transport's stepped style button, with the pen: a staircase.
+    Stairs = 94,
 }
 
 impl IconId {
     /// Every icon, in ID order (`ALL[n] as u8 == n`).
     #[rustfmt::skip]
-    pub const ALL: [IconId; 92] = {
+    pub const ALL: [IconId; 95] = {
         use IconId::*;
         [
             Browser, StepSeq, Piano, Play, Rewind, Record, AppLogo, More, Mixer, Tempo, Collapse,
@@ -126,7 +132,7 @@ impl IconId {
             RightStickHorizontal, LeftStickClick, RightStickClick, PadMenu, PadView, FavoriteOff,
             FavoriteOn, AddSmall, Confirm, Done, Filter, Music, Download, Randomize, CloudSync,
             SnapOff, SoloClip, Undo, Redo, Knob, Hide, Stop, GraphLane, ChevronDown, RackTab,
-            Expand, SampleBrowser, Navigator,
+            Expand, SampleBrowser, Navigator, MidiClip, Pencil, Stairs,
         ]
     };
 }
@@ -810,6 +816,38 @@ pub fn icon_shapes(id: IconId, square: Rect, color: Color32) -> Vec<Shape> {
             }
             p.frame(18.0, 12.0, 30.0, 36.0, 2.5, 3.0);
         }
+        // A MIDI clip: its frame with three note bars climbing down it, like the piano roll's notes.
+        MidiClip => {
+            p.frame(6.0, 12.0, 42.0, 36.0, 3.5, 2.5);
+            for (x0, x1, y0, y1) in [
+                (11.0, 21.0, 17.0, 20.5),
+                (18.0, 31.0, 22.5, 26.0),
+                (27.0, 37.0, 28.0, 31.5),
+            ] {
+                p.rect(x0, y0, x1, y1, 1.0);
+            }
+        }
+        // A pen: a slanted body that narrows to a tip at the lower left.
+        Pencil => p.poly(&[
+            (9.0, 39.0),
+            (11.8, 30.5),
+            (30.2, 12.1),
+            (35.9, 17.8),
+            (17.5, 36.2),
+        ]),
+        // A staircase rising to the right: the drawn curve as steps.
+        Stairs => p.line(
+            &[
+                (7.0, 37.0),
+                (7.0, 29.0),
+                (17.0, 29.0),
+                (17.0, 21.0),
+                (27.0, 21.0),
+                (27.0, 13.0),
+                (41.0, 13.0),
+            ],
+            3.5,
+        ),
         // Four corners pointing out.
         Expand => {
             for (x, y, dx, dy) in [

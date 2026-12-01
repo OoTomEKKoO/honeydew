@@ -1378,3 +1378,43 @@ fn a_lemon_knobs_create_automation_clip_adds_its_automation_track() {
     assert_eq!(lane.target, Some(coarse));
     assert_eq!(rig.undos(), undos + 1);
 }
+
+// ---- the transport's pen and stairs ----
+
+/// In an automation clip the transport bar has a pen (draw mode) and, in draw mode, a stairs button (stepped
+/// strokes); the editor always opens in the plain points mode.
+#[test]
+fn the_transport_pen_and_stairs_set_the_automation_editors_draw_mode_and_style() {
+    let mut rig = effects_rig();
+    let drive = rig.text_rect("Drive").center();
+    rig.touch_at(drive);
+    rig.ctrl_pick("Add automation track");
+    assert_eq!(rig.app.nav.view, View::AutomationEditor(2));
+    rig.frame(vec![]);
+    let at = |rig: &Rig, name: &str| {
+        (rig.ctx)
+            .read_response(egui::Id::new(("transport", name)))
+            .map(|r| r.rect.center())
+    };
+    let editor = |rig: &Rig| {
+        let e = &rig.app.slots.automation_editor.editor;
+        (e.draw, e.stepped)
+    };
+    // Points mode: the pen shows, the stairs do not.
+    assert_eq!(editor(&rig), (false, false));
+    assert!(at(&rig, "stairs").is_none());
+    let pen = at(&rig, "pen").expect("the pen shows beside the sample browser");
+    rig.click(pen);
+    assert_eq!(editor(&rig), (true, false));
+    rig.frame(vec![]);
+    let stairs = at(&rig, "stairs").expect("the stairs show in draw mode");
+    rig.click(stairs);
+    assert_eq!(editor(&rig), (true, true));
+    // Leaving the automation clip puts the modes back, and the buttons go.
+    rig.app.nav.view = View::Playlist;
+    for _ in 0..2 {
+        rig.frame(vec![]);
+    }
+    assert_eq!(editor(&rig), (false, false));
+    assert!(at(&rig, "pen").is_none() || rig.app.main_screen.pen.is_none());
+}

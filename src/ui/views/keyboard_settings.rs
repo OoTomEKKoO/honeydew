@@ -35,7 +35,6 @@ pub fn show(state: &mut State, ui: &mut egui::Ui, app: &mut AppCtx) -> Option<Na
     state.scale = scale_from_stored(song.key_scale);
     state.two_rows = app.settings.show_two_rows;
     state.wheels = app.settings.show_wheels;
-    state.clip_editor = app.settings.clip_editor_below;
     state.mode = app.settings.keyboard_kind();
     state.notes = notes_channel(song, *app.selected);
     state.drums = super::drum_editor::pads_channel(song, *app.selected).is_some();
@@ -192,10 +191,6 @@ fn apply(
             settings.lock_pads = on;
             return false;
         }
-        A::ClipEditor(on) => {
-            settings.clip_editor_below = on;
-            return false;
-        }
         A::Mode(mode @ (KeyboardMode::Chords | KeyboardMode::Strum)) => {
             settings.keyboard_kind = mode as u8;
             // KEYB's vertical mode follows the kind (0 Chords, 1 Strum).
@@ -254,35 +249,6 @@ mod tests {
         settings.preferred_kbd_size = 8.0;
         apply(A::TwoRows(true), &state, &mut song, &mut settings, 6.0);
         assert_eq!(settings.preferred_kbd_size, 8.0);
-        assert_eq!(song, Song::default(), "no song edit");
-    }
-
-    /// The `Clip editor` button sets `clipEditorBelow`, as an app setting only: no song edit, no undo step, and a
-    /// `Reset` of the keyboard settings leaves it alone.
-    #[test]
-    fn the_clip_editor_button_sets_the_app_setting_and_a_reset_leaves_it() {
-        let mut song = Song::default();
-        let mut settings = Settings::default();
-        let state = State::default();
-        assert!(!settings.clip_editor_below);
-        assert!(!apply(
-            A::ClipEditor(true),
-            &state,
-            &mut song,
-            &mut settings,
-            6.0
-        ));
-        assert!(settings.clip_editor_below);
-        apply(A::Reset, &state, &mut song, &mut settings, 6.0);
-        assert!(settings.clip_editor_below, "a reset keeps it");
-        assert!(!apply(
-            A::ClipEditor(false),
-            &state,
-            &mut song,
-            &mut settings,
-            6.0
-        ));
-        assert!(!settings.clip_editor_below);
         assert_eq!(song, Song::default(), "no song edit");
     }
 
