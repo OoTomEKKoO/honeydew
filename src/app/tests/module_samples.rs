@@ -1341,3 +1341,55 @@ fn a_drag_held_over_the_loaded_slicers_left_edge_and_knobs_does_not_crash() {
 fn join_workers_for_test() {
     crate::ui::views::preset_picker::join_workers();
 }
+
+/// A new loop (dropped on the card) starts the Slicer from its defaults: the slice data and the module's params are reset,
+/// the Sensitivity stays.
+#[test]
+fn a_new_loop_resets_the_slicers_slice_data_and_params_but_keeps_the_sensitivity() {
+    use crate::audio_engine::slicer_data::SliceData;
+    use crate::ui::views::preset_picker::join_workers;
+    let mut rig = with_slicer();
+    set_sens(&mut rig, &[&0.5f32.to_le_bytes()[..], &[0]].concat());
+    let default_pitch = crate::song::ModuleInstance::new(33, 0).params[1];
+    {
+        let module = rig.app.song.channels[CHANNEL].rack.get_mut(SLICER).unwrap();
+        module.params[1] = 0.9;
+        module.params[3] = 0.6;
+        let mut data = SliceData::default();
+        data.set_grid(88_200, 4);
+        data.settings_mut(1).unwrap().gain = 1.5;
+        let blob = module.file.custom_data.clone().unwrap();
+        module.file.custom_data = Some(data.write_into(&blob));
+    }
+    rig.app.song_edited(SongEdit::Final, 0);
+    rig.frame(vec![]);
+    rig.frame(vec![]);
+    let load = Id::new(("rack", CHANNEL))
+        .with(("module panel", SLICER))
+        .with(LOAD);
+    let on_card = rig
+        .ctx
+        .read_response(load)
+        .expect("LOAD SAMPLE")
+        .rect
+        .center();
+    let file = Path::new(crate::content::ROOT).join("Loops/Dust Break 84.wav");
+    crate::ui::file_drag::start(&rig.ctx, &file, "Dust Break 84");
+    rig.frame(vec![egui::Event::PointerMoved(on_card)]);
+    join_workers();
+    rig.frame(vec![]);
+    rig.frame(vec![]);
+    let module = slicer(&rig);
+    assert!(loop_of(&rig).is_some());
+    assert_eq!(
+        SliceData::read(module.file.custom_data.as_deref().unwrap()),
+        SliceData::default()
+    );
+    assert_eq!((module.params[1], module.params[3]), (default_pitch, 0.0));
+    let sens = sens_of(&rig).unwrap();
+    assert_eq!(
+        f32::from_le_bytes(sens[..4].try_into().unwrap()),
+        0.5,
+        "the Sensitivity stays"
+    );
+}

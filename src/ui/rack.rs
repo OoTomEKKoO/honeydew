@@ -2725,7 +2725,13 @@ impl RackPanel {
             edits.auto = slicer::auto_pressed(state, &shown.settings);
             edits.audition = slicer::take_audition(state);
             // A library file dragged over the card is dropped as its loop.
-            crate::ui::file_drag::slicer_card(ui, cx, (self.channel, module.instance_id), content);
+            let window = slicer::drop_window(module, state, content, u).unwrap_or(content);
+            crate::ui::file_drag::slicer_card(
+                ui,
+                cx,
+                (self.channel, module.instance_id),
+                (content, window),
+            );
         }
         if soundfont {
             let fonts = &self.soundfonts;

@@ -161,6 +161,23 @@ pub fn slice_key(
     (slice < loaded.slices.len()).then(|| loaded.first.saturating_add(slice as u8))
 }
 
+/// A new loop starts the Slicer from its defaults: the slice data (manual markers and each slice's settings, which belonged
+/// to the old loop's slices) is cleared and the module's params (Pitch, Attack, Decay, Sustain, MONO) go back to their
+/// registry values. The Sensitivity and AUTO flag (`SENS`) stay, as a pick has always kept them, and so do Enable and
+/// the module's common params. Called where a loop is picked or dropped.
+pub(crate) fn defaults_for_new_loop(module: &mut ModuleInstance) {
+    if module.type_id != TYPE_ID {
+        return;
+    }
+    if let Some(blob) = module.file.custom_data.as_deref() {
+        module.file.custom_data = Some(SliceData::default().write_into(blob));
+    }
+    let fresh = ModuleInstance::new(TYPE_ID, 0);
+    for (own, default) in module.params.iter_mut().zip(&fresh.params).skip(1) {
+        *own = *default;
+    }
+}
+
 /// `module`'s own slicer data (`HDSl`); none for another module or a Slicer without it.
 pub(crate) fn module_data(module: &ModuleInstance) -> SliceData {
     match (

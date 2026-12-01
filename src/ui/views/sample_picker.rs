@@ -903,6 +903,8 @@ pub fn show_module(
     if let Some(module) = module
         && load_pick(module, &path, &[], shorthand).is_ok()
     {
+        // A Slicer starts its new loop from its defaults.
+        crate::audio_engine::slicer::defaults_for_new_loop(module);
         // A new pick tries the samples missing before again, and has the loop or table the worker made.
         app.audio.samples.forget_missing();
         app.audio.samples.absorb(decoded.samples);
@@ -1070,6 +1072,7 @@ pub(crate) fn drop_slicer(
     if decoded.wave.is_none() || load_pick(module, path, &[], module_path(files, path)).is_err() {
         return false;
     }
+    crate::audio_engine::slicer::defaults_for_new_loop(module);
     samples.forget_missing();
     samples.absorb(decoded.samples);
     let read = sample_cache::reader(files);

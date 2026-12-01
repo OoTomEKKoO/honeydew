@@ -379,6 +379,9 @@ pub fn drum_rows(
     scroll
 }
 
+/// The corner radius of the Slicer's waveform window (U), and of its drop highlight.
+pub const WINDOW_ROUND_U: f32 = 0.2;
+
 /// How long a drag must hover over a track header, or over the rack tab, before it acts (s): the header makes its track
 /// current, the tab opens the rack, so that a library file can be carried to a Slicer without letting go.
 pub const DWELL_S: f64 = 1.0;
@@ -520,8 +523,14 @@ pub fn dwell_ring(ui: &Ui, cx: &UiCtx, centre: Pos2, radius: f32, progress: f32)
 }
 
 /// The Slicer card's drop target (the rebuilt Slicer): while an in-app drag is over `rect` (the card's content), it
-/// is the target ([`Place::Slicer`]), marked with a pulsing outline. Where the drag is the pointer's, as [`playlist`]'s is.
-pub fn slicer_card(ui: &Ui, cx: &UiCtx, (channel, instance_id): (usize, i32), rect: Rect) {
+/// is the target ([`Place::Slicer`]), marked with a pulsing outline on `window` (the waveform window, or the `LOAD SAMPLE`
+/// button before a loop is loaded), not on the whole card. Where the drag is the pointer's, as [`playlist`]'s is.
+pub fn slicer_card(
+    ui: &Ui,
+    cx: &UiCtx,
+    (channel, instance_id): (usize, i32),
+    (rect, window): (Rect, Rect),
+) {
     let ctx = ui.ctx();
     let mut s = state(ctx);
     if s.dragged.is_none() {
@@ -536,11 +545,13 @@ pub fn slicer_card(ui: &Ui, cx: &UiCtx, (channel, instance_id): (usize, i32), re
     let (m, accent) = (cx.m, cx.theme.colors.accent.to_color32());
     let t = ui.input(|i| i.time);
     let k = 1.0 - PULSE_DEPTH + PULSE_DEPTH * (std::f64::consts::TAU * PULSE_HZ * t).sin() as f32;
+    // The whole card takes the drop; the highlight is the waveform window's only, with its rounded corners.
+    let round = m.u(WINDOW_ROUND_U);
     let shapes = vec![
-        Shape::rect_filled(rect, 0.0, accent.gamma_multiply(HIGHLIGHT_ALPHA[1] * k)),
+        Shape::rect_filled(window, round, accent.gamma_multiply(HIGHLIGHT_ALPHA[1] * k)),
         Shape::rect_stroke(
-            rect,
-            0.0,
+            window,
+            round,
             Stroke::new(2.0 * m.t(), accent.gamma_multiply(k)),
             StrokeKind::Inside,
         ),
@@ -886,7 +897,7 @@ mod tests {
                 },
                 |ctx| {
                     eframe::egui::CentralPanel::default().show(ctx, |ui| {
-                        slicer_card(ui, &cx, (3, 7), rect);
+                        slicer_card(ui, &cx, (3, 7), (rect, rect.shrink(10.0)));
                     });
                 },
             );

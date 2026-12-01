@@ -37,8 +37,8 @@ use crate::ui::audio_editor::{add_column, pixel_columns, wave_rows};
 pub const TYPE_ID: u16 = 33;
 /// The card height in U once a loop is loaded: the waveform over four rows of controls; and with `EXPAND` on, the
 /// waveform four times as tall.
-pub const LOADED_HEIGHT: f32 = 18.0;
-pub const EXPANDED_HEIGHT: f32 = 25.0;
+pub const LOADED_HEIGHT: f32 = 18.3;
+pub const EXPANDED_HEIGHT: f32 = 25.3;
 
 /// Whether `module` has a loop (its `CSTM` `PATH` names one).
 pub fn has_loop(module: &ModuleInstance) -> bool {
@@ -157,6 +157,20 @@ pub fn asks_for_loop(
     pressed(state, edited, LOAD) || pressed(state, edited, LOAD_AGAIN)
 }
 
+/// The rect the drop highlight marks (points): the waveform window, or, before a loop is loaded, the `LOAD SAMPLE`
+/// button. `u` is the card's point per U, `content` its content rect, as [`asks_for_loop`]'s.
+pub fn drop_window(
+    module: &ModuleInstance,
+    state: &PanelState,
+    content: Rect,
+    u: f32,
+) -> Option<Rect> {
+    let panel = crate::panels::panel_for(TYPE_ID)?;
+    let placed = crate::panels::place(panel, module, state, content, u);
+    let found = |id| placed.iter().find(|(l, _)| l.id == id).map(|(_, r)| *r);
+    found(WAVE).or_else(|| found(LOAD))
+}
+
 /// Whether `AUTO` went down this pass (`edited` as [`asks_for_loop`]'s): the wiring rewrites the current clip with
 /// The slices once, whatever the `SENS` AUTO flag says .
 pub fn auto_pressed(state: &PanelState, edited: &[u32]) -> bool {
@@ -228,7 +242,8 @@ fn waveform(
     ink: Color32,
 ) -> Vec<usize> {
     let painter = ui.painter().clone();
-    painter.rect_filled(rect, 0.0, cx.theme.colors.control_fill.to_color32());
+    let round = cx.m.u(crate::ui::file_drag::WINDOW_ROUND_U);
+    painter.rect_filled(rect, round, cx.theme.colors.control_fill.to_color32());
     let posted = loop_path(module).and_then(|p| ui.data(|d| d.get_temp::<Posted>(loop_id(&p))));
     let Some((sample, posted)) = posted.and_then(|p| Some((p.data.upgrade()?, p))) else {
         return Vec::new();
@@ -383,6 +398,24 @@ fn waveform(
             if let Some(k) = data.add_marker(snap(frame), frames as u32) {
                 state.settings.insert(SEL, k as f32);
                 edited = true;
+            }
+        }
+    }
+    // The scroll bar along the bottom edge, while zoomed in: drag its thumb, or tap the track to put the view there.
+    let bar = scroll_bar(rect, cx.m);
+    if span0 < 0.999 {
+        let touch = ui.interact(
+            bar.expand2(eframe::egui::vec2(0.0, cx.m.u(0.25))),
+            id.with("scroll"),
+            Sense::click_and_drag(),
+        );
+        if let Some(p) = touch.interact_pointer_pos() {
+            let on_thumb =
+                (start0..=start0 + span0).contains(&f64::from((p.x - bar.left()) / bar.width()));
+            if touch.dragged() && on_thumb {
+                view_start += f64::from(touch.drag_delta().x / bar.width());
+            } else if touch.clicked() || touch.drag_started() || touch.dragged() {
+                view_start = f64::from((p.x - bar.left()) / bar.width()) - span0 / 2.0;
             }
         }
     }
@@ -607,7 +640,84 @@ fn waveform(
             }
         }
     }
+    // The scroll bar (while zoomed in): a faint track with the visible part as its thumb.
+    if span0 < 0.999 || view_span < 0.999 {
+        let thumb = Rect::from_x_y_ranges(
+            bar.left() + (view_start as f32) * bar.width()
+                ..=bar.left() + ((view_start + view_span) as f32) * bar.width(),
+            bar.y_range(),
+        );
+        let r = bar.height() / 2.0;
+        clip.rect_filled(bar, r, text.gamma_multiply(0.12));
+        clip.rect_filled(thumb, r, text.gamma_multiply(0.45));
+    }
+    // The window's rounded corners and its light frame, over everything: the module fill takes back what the square
+    // corners drew outside the curve.
+    let (round, back) = (
+        cx.m.u(crate::ui::file_drag::WINDOW_ROUND_U),
+        cx.theme.colors.module_fill.to_color32(),
+    );
+    corner_masks(&painter, rect, round, back);
+    painter.rect_stroke(
+        rect,
+        round,
+        Stroke::new(cx.m.t(), text.gamma_multiply(0.22)),
+        eframe::egui::StrokeKind::Inside,
+    );
     Vec::new()
+}
+
+/// The scroll bar's track: a thin strip inside the bottom edge of the window `rect`.
+fn scroll_bar(rect: Rect, m: &crate::metrics::Metrics) -> Rect {
+    let (inset, h) = (m.u(0.2), m.u(0.22));
+    Rect::from_min_max(
+        pos2(rect.left() + inset, rect.bottom() - inset - h),
+        pos2(rect.right() - inset, rect.bottom() - inset),
+    )
+}
+
+/// Paints `fill` over the four corners of `rect` outside a corner radius `round`: what is left of the square corners once
+/// the window is rounded. Each is a fan of triangles from the corner point to points on the arc.
+fn corner_masks(painter: &eframe::egui::Painter, rect: Rect, round: f32, fill: Color32) {
+    use std::f32::consts::FRAC_PI_2;
+    let corners = [
+        (
+            rect.left_top(),
+            pos2(rect.left() + round, rect.top() + round),
+            2.0,
+        ),
+        (
+            rect.right_top(),
+            pos2(rect.right() - round, rect.top() + round),
+            3.0,
+        ),
+        (
+            rect.right_bottom(),
+            pos2(rect.right() - round, rect.bottom() - round),
+            0.0,
+        ),
+        (
+            rect.left_bottom(),
+            pos2(rect.left() + round, rect.bottom() - round),
+            1.0,
+        ),
+    ];
+    for (corner, centre, quarter) in corners {
+        let mut mesh = Mesh::default();
+        mesh.colored_vertex(corner, fill);
+        let steps = 6;
+        for j in 0..=steps {
+            let angle = (quarter + j as f32 / steps as f32) * FRAC_PI_2;
+            mesh.colored_vertex(
+                centre + eframe::egui::vec2(angle.cos(), angle.sin()) * round,
+                fill,
+            );
+        }
+        for j in 0..steps as u32 {
+            mesh.add_triangle(0, j + 1, j + 2);
+        }
+        painter.add(mesh);
+    }
 }
 
 /// How many segments a fade's S curve is drawn with.
@@ -864,10 +974,16 @@ pub fn panel() -> Option<Panel> {
     Some(Panel::new(vstack([
         text_toggle(LOAD, "LOAD SAMPLE")
             .momentary()
+            .mt(0.3)
             .mr(0.5)
             .ml(0.5)
             .show(unloaded),
-        display(WAVE).mr(0.5).ml(0.5).show(loaded).draw(waveform),
+        display(WAVE)
+            .mt(0.3)
+            .mr(0.5)
+            .ml(0.5)
+            .show(loaded)
+            .draw(waveform),
         hstack([
             spinner(GRID, "Grid")
                 .items(GRID_ITEMS)
@@ -963,9 +1079,9 @@ pub const REFERENCE: Reference = Reference {
                     1000,
                     Widget::TextToggle,
                     "LOAD SAMPLE",
-                    [0.50, 0.00, 15.96, 3.74],
+                    [0.50, 0.30, 15.96, 3.44],
                 )
-                .margins(0.0, 0.5, 0.0, 0.5)
+                .margins(0.3, 0.5, 0.0, 0.5)
                 .momentary(),
                 row(3100, Widget::Knob, "Sensitivity", [0.00, 3.74, 2.42, 2.75]).value("25"),
                 row(3200, Widget::Knob, "Pitch", [2.42, 3.74, 2.42, 2.75]).p(1),
@@ -986,8 +1102,8 @@ pub const REFERENCE: Reference = Reference {
             name: "sample loaded",
             flags: &[(flag::SAMPLE_LOADED, 1)],
             rows: &[
-                row(2000, Widget::Display, "", [0.50, 0.00, 15.96, 5.25])
-                    .margins(0.0, 0.5, 0.0, 0.5),
+                row(2000, Widget::Display, "", [0.50, 0.30, 15.96, 4.95])
+                    .margins(0.3, 0.5, 0.0, 0.5),
                 row(4030, Widget::Spinner, "Grid", [0.00, 5.25, 5.65, 2.25])
                     .items("2 · 4 · 8 · 16 · 32 · 64 · 1/4 · 1/8 · 1/16 · 1/32"),
                 row(4107, Widget::Spinner, "Mode", [5.65, 5.25, 5.65, 2.25])
@@ -1527,6 +1643,123 @@ mod tests {
         assert!(
             mirror * 1.5 < straight,
             "mirrored {mirror} vs straight {straight}"
+        );
+    }
+
+    /// While zoomed in the window has a scroll bar along its bottom edge: dragging its thumb scrolls the view, tapping the
+    /// track puts the view there; zoomed out there is no bar and the view stays whole.
+    #[test]
+    fn the_scroll_bar_scrolls_a_zoomed_view() {
+        use crate::metrics::{DEFAULT_UI_SCALE, Metrics};
+        use eframe::egui::{CentralPanel, Event, Modifiers, PointerButton, RawInput, pos2, vec2};
+        let mut song = crate::song::Song::default();
+        song.add_channel(crate::song::ChannelKind::Synth(
+            crate::song::SynthKind::Slicer,
+        ));
+        let module = &mut song.channels.last_mut().unwrap().rack.modules[0];
+        let path = ContentPath::Shorthand {
+            root: ContentRoot::App,
+            relative: "Built-in/Loops/Relay Roll 140.wav".into(),
+        };
+        crate::project_files::load_pick(module, Path::new("a.wav"), &[], Some(path.clone()))
+            .unwrap();
+        let mut module = module.clone();
+        let mut samples = SampleCache::default();
+        samples.load(&song, &|_| None);
+        let (theme, m) = (
+            crate::theme::theme_by_id(0),
+            Metrics::from_pixels_per_point(1.0, DEFAULT_UI_SCALE),
+        );
+        let cx = UiCtx {
+            theme: &theme,
+            m: &m,
+        };
+        let rect = Rect::from_min_size(pos2(10.0, 20.0), vec2(400.0, 100.0));
+        let ctx = Context::default();
+        let mut state = PanelState::new(&panel().unwrap());
+        let mut time = 0.0;
+        let mut pass = |module: &mut ModuleInstance, state: &mut PanelState, events: Vec<Event>| {
+            time += 0.05;
+            post_loop(&ctx, module, &samples);
+            let input = RawInput {
+                time: Some(time),
+                events,
+                ..Default::default()
+            };
+            let _ = ctx.run(input, |ctx| {
+                CentralPanel::default().show(ctx, |ui| {
+                    waveform(ui, &cx, Id::NULL, rect, module, state, Color32::RED);
+                });
+            });
+        };
+        let button = |at, pressed| Event::PointerButton {
+            pos: at,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        let bar = scroll_bar(rect, &m);
+        // Zoomed out: a press on the bottom edge scrolls nothing.
+        pass(&mut module, &mut state, vec![]);
+        let at = pos2(bar.left() + 20.0, bar.center().y);
+        pass(
+            &mut module,
+            &mut state,
+            vec![Event::PointerMoved(at), button(at, true)],
+        );
+        pass(
+            &mut module,
+            &mut state,
+            vec![Event::PointerMoved(at + vec2(60.0, 0.0))],
+        );
+        pass(
+            &mut module,
+            &mut state,
+            vec![button(at + vec2(60.0, 0.0), false)],
+        );
+        assert_eq!(state.settings.get(&VIEW_START).copied().unwrap_or(0.0), 0.0);
+        // Zoomed to a quarter: the thumb is the first quarter of the track; dragging it a quarter of the track along
+        // moves the view by a quarter.
+        state.settings.insert(VIEW_SPAN, 0.25);
+        state.settings.insert(VIEW_START, 0.0);
+        pass(&mut module, &mut state, vec![]);
+        let thumb = pos2(bar.left() + 0.125 * bar.width(), bar.center().y);
+        let quarter = 0.25 * bar.width();
+        pass(
+            &mut module,
+            &mut state,
+            vec![Event::PointerMoved(thumb), button(thumb, true)],
+        );
+        pass(
+            &mut module,
+            &mut state,
+            vec![Event::PointerMoved(thumb + vec2(quarter * 0.5, 0.0))],
+        );
+        pass(
+            &mut module,
+            &mut state,
+            vec![Event::PointerMoved(thumb + vec2(quarter, 0.0))],
+        );
+        pass(
+            &mut module,
+            &mut state,
+            vec![button(thumb + vec2(quarter, 0.0), false)],
+        );
+        let start = state.settings[&VIEW_START];
+        assert!((start - 0.25).abs() < 0.03, "{start}");
+        assert_eq!(state.settings[&VIEW_SPAN], 0.25);
+        // A tap on the track far from the thumb puts the view's middle there.
+        let far = pos2(bar.left() + 0.9 * bar.width(), bar.center().y);
+        pass(
+            &mut module,
+            &mut state,
+            vec![Event::PointerMoved(far), button(far, true)],
+        );
+        pass(&mut module, &mut state, vec![button(far, false)]);
+        let start = state.settings[&VIEW_START];
+        assert!(
+            (start - 0.75).abs() < 0.03,
+            "the view ends at the track's end: {start}"
         );
     }
 
