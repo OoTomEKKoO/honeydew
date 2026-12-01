@@ -5,6 +5,9 @@
 //! writes: the locked value at the note's start frame and the module's own (saved) value at its end frame. The writes
 //! go through the same path as automation's, so seeking into a note finds the right value too.
 //!
+//! A lock can target a param of any module of the channel's rack, an effect's as well as an instrument's (both are
+//! `Action::Param`s of the channel).
+//!
 //! Limits, kept on purpose to keep this simple and safe: only notes lanes (not drum hits yet), only a module's params
 //! (not the channel strip), and the value that comes back is the module's saved one, so a lock on a param that is also
 //! automated hands the param back to its saved value, not to the automation's current one. Notes that overlap hand the
@@ -14,14 +17,12 @@ use super::EngineError;
 use super::prepare::{Action, ScheduledAction, beat_frame};
 use crate::audio_bridge::playing_clips;
 use crate::song::{Event, LaneKind, PPQ, Song};
-use honeydew_audio::instrument::InstrumentModule;
 
 /// Adds the lock writes of `channel`'s notes lanes to `actions`: the ends first, then the starts, so that at one frame
 /// (a note that ends where the next begins) the next note's lock is the last write and wins.
 pub(super) fn actions(
     song: &Song,
     channel: usize,
-    instruments: &[(i32, InstrumentModule)],
     end_beat: f64,
     sample_rate: f32,
     tempo_bpm: f32,
@@ -60,8 +61,7 @@ pub(super) fn actions(
                     .take_while(|l| (l.tick, l.key) == (pos, key))
                 {
                     let target = lock.target;
-                    let Some(base) = base_value(ch, instruments, target.instance_id, target.param)
-                    else {
+                    let Some(base) = base_value(ch, target.instance_id, target.param) else {
                         continue;
                     };
                     let write = |frame: u64, value: f32| ScheduledAction {
@@ -84,14 +84,9 @@ pub(super) fn actions(
     Ok(())
 }
 
-/// The saved value of module `instance_id`'s param `index` when the module plays on this channel and has the param.
-fn base_value(
-    channel: &crate::song::Channel,
-    instruments: &[(i32, InstrumentModule)],
-    instance_id: i32,
-    index: i32,
-) -> Option<f32> {
-    if instance_id <= 0 || !instruments.iter().any(|(id, _)| *id == instance_id) {
+/// The saved value of module `instance_id`'s param `index` when the module is in this channel's rack and has the param.
+fn base_value(channel: &crate::song::Channel, instance_id: i32, index: i32) -> Option<f32> {
+    if instance_id <= 0 {
         return None;
     }
     let module = channel
@@ -105,7 +100,6 @@ fn base_value(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::sample_cache::SampleCache;
     use crate::song::{AutomationTarget, ChannelKind, SynthKind};
 
     /// A song whose channel 1 is a GM Synth with one two-beat note clip (looping over four beats) holding a note at 0
@@ -130,16 +124,8 @@ mod tests {
     }
 
     fn run(song: &Song) -> Vec<(u64, i32, f32)> {
-        let instruments = super::super::generators::build(
-            &song.channels[1],
-            48e3,
-            120.0,
-            64,
-            &SampleCache::default(),
-            Default::default(),
-        );
         let mut out = Vec::new();
-        actions(song, 1, &instruments, 4.0, 48e3, 120.0, &mut out).unwrap();
+        actions(song, 1, 4.0, 48e3, 120.0, &mut out).unwrap();
         out.iter()
             .filter_map(|a| match a.action {
                 Action::Param { index, value, .. } => Some((a.frame, index, value)),
@@ -170,6 +156,35 @@ mod tests {
                 (2 * beat, 21, 0.2)
             ],
             "ends first, then starts; the note at beat 1 has no lock"
+        );
+    }
+
+    /// A lock may target an effect of the channel's rack as well as its instrument: the same two writes.
+    #[test]
+    fn a_lock_on_an_effects_param_writes_it_too() {
+        let (mut song, _) = song();
+        let fx = song.channels[1].rack.add(6);
+        let target = AutomationTarget {
+            instance_id: fx,
+            param: 0,
+        };
+        let saved = song.channels[1]
+            .rack
+            .modules
+            .iter()
+            .find(|m| m.instance_id == fx)
+            .unwrap()
+            .params[0];
+        song.channels[1].lanes[0].clips[0].set_lock(0, 60, target, 0.7);
+        let beat = 24_000;
+        assert_eq!(
+            run(&song),
+            [
+                (beat, 0, saved),
+                (3 * beat, 0, saved),
+                (0, 0, 0.7),
+                (2 * beat, 0, 0.7)
+            ]
         );
     }
 

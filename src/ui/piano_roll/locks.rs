@@ -5,37 +5,93 @@
 use super::notes::note;
 use crate::params::{ParamKind, module_spec};
 use crate::song::{AutomationTarget, Channel, Clip, Event, Lock, PPQ};
-use crate::ui::rack::is_instrument;
 
-/// The parameters of `channel`'s instruments a note can lock, named as the automation names them: knobs and sliders
-/// with a name (menus and switches would jump, and unnamed ones are internal), in rack order. With more than one
-/// instrument in the rack each name carries its instrument's position.
-pub fn lockable(channel: &Channel) -> Vec<(AutomationTarget, String)> {
-    let instruments: Vec<_> = (channel.rack.modules.iter())
-        .filter(|m| is_instrument(m.type_id))
-        .collect();
-    let mut out = Vec::new();
-    for (n, module) in instruments.iter().enumerate() {
+/// A module of the channel's rack and the parameters of it a note can lock.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LockModule {
+    /// The module's name as its card shows it; a second module of the same name carries its position.
+    pub title: String,
+    /// Its lockable parameters, named as the automation names them, in the module's order.
+    pub params: Vec<(AutomationTarget, String)>,
+}
+
+/// The modules of `channel`'s rack, instruments and effects, in rack order, each with the parameters a note can lock
+/// (knobs and sliders with a name: menus and switches would jump, and unnamed ones are internal). A module with none
+/// is left out. Two modules of one name are told apart by their position (`Delay (2)`).
+pub fn lockable_modules(channel: &Channel) -> Vec<LockModule> {
+    let mut out: Vec<LockModule> = Vec::new();
+    let mut seen: Vec<(&str, usize)> = Vec::new();
+    for module in &channel.rack.modules {
         let Some(spec) = module_spec(module.type_id) else {
             continue;
         };
-        for (index, param) in spec.params.iter().enumerate() {
-            let smooth = matches!(param.kind, ParamKind::Continuous { .. });
-            if param.name.is_empty() || !smooth || index >= module.params.len() {
-                continue;
-            }
-            let name = if instruments.len() > 1 {
-                format!("{} ({})", param.name, n + 1)
-            } else {
-                param.name.to_owned()
-            };
-            out.push((
-                AutomationTarget {
+        let params: Vec<_> = (spec.params.iter().enumerate())
+            .filter(|(index, param)| {
+                let smooth = matches!(param.kind, ParamKind::Continuous { .. });
+                !param.name.is_empty() && smooth && *index < module.params.len()
+            })
+            .map(|(index, param)| {
+                let target = AutomationTarget {
                     instance_id: module.instance_id,
                     param: index as i32,
-                },
-                name,
-            ));
+                };
+                (target, param.name.to_owned())
+            })
+            .collect();
+        if params.is_empty() {
+            continue;
+        }
+        let title = module.title();
+        let nth = match seen.iter_mut().find(|(t, _)| *t == title) {
+            Some((_, n)) => {
+                *n += 1;
+                *n
+            }
+            None => {
+                seen.push((title, 1));
+                1
+            }
+        };
+        out.push(LockModule {
+            title: if nth > 1 {
+                format!("{title} ({nth})")
+            } else {
+                title.to_owned()
+            },
+            params,
+        });
+    }
+    // The first of several of one name is the first too.
+    for module in &mut out {
+        let base = module.title.clone();
+        let several = seen.iter().any(|(t, n)| *n > 1 && *t == base);
+        if several {
+            module.title = format!("{base} (1)");
+        }
+    }
+    out
+}
+
+/// Every parameter [`lockable_modules`] offers on `channel`, flat and in rack order, for the tabs' names and for
+/// whether a target is still offered: a name that two modules share carries its module's (`Cutoff (Filter 2)`).
+pub fn lockable(channel: &Channel) -> Vec<(AutomationTarget, String)> {
+    let modules = lockable_modules(channel);
+    let shared = |name: &str| {
+        modules
+            .iter()
+            .filter(|m| m.params.iter().any(|(_, n)| n == name))
+            .count()
+            > 1
+    };
+    let mut out = Vec::new();
+    for module in &modules {
+        for (target, name) in &module.params {
+            let named = if shared(name) {
+                format!("{name} ({})", module.title)
+            } else {
+                name.clone()
+            };
+            out.push((*target, named));
         }
     }
     out
@@ -89,6 +145,37 @@ pub fn paint_locks(
         }
     }
     changed
+}
+
+/// The locks `clip` holds for `notes` (each at its own start and key): what goes on the lock clipboard with a copy, so
+/// that a paste or a duplicate can carry them to the new notes.
+pub fn locks_of(clip: &Clip, notes: &[Event]) -> Vec<Lock> {
+    let places: Vec<(u32, u8)> = notes
+        .iter()
+        .filter_map(note)
+        .map(|(pos, _, key)| (pos as u32, key))
+        .collect();
+    (clip.file.locks.iter())
+        .filter(|l| places.contains(&(l.tick, l.key)))
+        .copied()
+        .collect()
+}
+
+/// Gives the notes `to` the locks (`locks`, from [`locks_of`]) of the notes `from` they were copied from: `from[i]`
+/// and `to[i]` are the same note before and after, so a lock of `from[i]` is set on `to[i]` at its new start and
+/// key. Locks of other notes, and notes that are not notes, are left alone.
+pub fn carry(clip: &mut Clip, locks: &[Lock], from: &[Event], to: &[Event]) {
+    for (old, new) in from.iter().zip(to) {
+        let (Some((old_pos, _, old_key)), Some((new_pos, _, new_key))) = (note(old), note(new))
+        else {
+            continue;
+        };
+        for lock in locks {
+            if (lock.tick, lock.key) == (old_pos as u32, old_key) {
+                clip.set_lock(new_pos as u32, new_key, lock.target, lock.value);
+            }
+        }
+    }
 }
 
 /// Removes every lock of `target` in `clip`; returns whether there was one.
@@ -240,6 +327,43 @@ pub fn reconcile(old: &[Event], new: &[Event], locks: &[Lock]) -> Option<Vec<Loc
 mod tests {
     use super::*;
     use crate::song::{ChannelKind, Event, Song, SynthKind};
+
+    /// A paste or a duplicate carries the locks of the notes it copies to the new notes, at their new start and key;
+    /// the originals keep theirs, and a copied note without a lock stays without.
+    #[test]
+    fn carry_gives_the_copies_the_locks_of_their_originals() {
+        let mut clip = clip_with_notes();
+        clip.set_lock(0, 60, T, 0.25);
+        clip.set_lock(128, 62, T, 0.75);
+        let originals: Vec<Event> = clip.events[..2].to_vec();
+        let on_clipboard = locks_of(&clip, &originals);
+        assert_eq!(on_clipboard.len(), 2);
+        // The copies: the same notes, a bar later and a fifth higher.
+        let copies: Vec<Event> = originals
+            .iter()
+            .map(|e| {
+                let (pos, _, key) = note(e).unwrap();
+                Event::Note {
+                    pos: pos as u32 + 512,
+                    len_beats: 1.0,
+                    key: key + 7,
+                    velocity: 200,
+                    pan: 127,
+                    slide: false,
+                }
+            })
+            .collect();
+        carry(&mut clip, &on_clipboard, &originals, &copies);
+        assert_eq!(clip.lock(512, 67, T).map(|l| l.value), Some(0.25));
+        assert_eq!(clip.lock(640, 69, T).map(|l| l.value), Some(0.75));
+        assert_eq!(
+            clip.lock(0, 60, T).map(|l| l.value),
+            Some(0.25),
+            "the original keeps its lock"
+        );
+        // A note of the clip that was not copied is no source.
+        assert!(locks_of(&clip, &clip.events[2..]).is_empty());
+    }
 
     fn clip_with_notes() -> Clip {
         let mut lane = crate::song::Lane::new(crate::song::LaneKind::Notes);
@@ -398,6 +522,36 @@ mod tests {
         assert_eq!(clip.file.locks.len(), 1);
         assert!(clip.lock(128, 62, other).is_some());
         assert!(!clear_locks(&mut clip, T));
+    }
+
+    /// The rack's effects are lockable too, each module a group of its own named as its card is, in rack order; two of
+    /// one name are told apart by their position, and the flat list names a shared param by its module.
+    #[test]
+    fn the_lock_menu_groups_every_module_of_the_rack() {
+        let mut song = Song::default();
+        song.add_channel(ChannelKind::Synth(SynthKind::GmSynth));
+        let fx = song.channels[1].rack.add(6);
+        let channel = &song.channels[1];
+        let groups = lockable_modules(channel);
+        assert!(groups.len() >= 2, "instrument and effect: {groups:?}");
+        assert_eq!(groups[0].title, "GMSynth");
+        let effect = groups.last().unwrap();
+        assert!(effect.params.iter().all(|(t, _)| t.instance_id == fx));
+        // The flat list is the groups' params, in order.
+        let flat: Vec<_> = lockable(channel).into_iter().map(|(t, _)| t).collect();
+        let grouped: Vec<_> = (groups.iter().flat_map(|g| g.params.iter()))
+            .map(|(t, _)| *t)
+            .collect();
+        assert_eq!(flat, grouped);
+        // A second module of the same type: both carry their position.
+        let mut song = song.clone();
+        song.channels[1].rack.add(6);
+        let titles: Vec<_> = lockable_modules(&song.channels[1])
+            .into_iter()
+            .map(|g| g.title)
+            .collect();
+        let name = &effect.title;
+        assert!(titles.contains(&format!("{name} (1)")) && titles.contains(&format!("{name} (2)")));
     }
 
     #[test]

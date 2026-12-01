@@ -170,7 +170,6 @@ pub(super) fn actions(
             super::locks::actions(
                 song,
                 channel,
-                instruments,
                 end_beat,
                 sample_rate,
                 tempo_bpm,

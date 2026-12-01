@@ -344,6 +344,8 @@ pub struct PianoRoll {
     lock_targets: [Option<crate::song::AutomationTarget>; 3],
     /// The shown one of the three lock tabs.
     lock_tab: usize,
+    /// The module whose parameters the `Lock` menu lists (its second level); `None`: the list of the rack's modules.
+    lock_module: Option<usize>,
     lock_drag: Option<bool>,
     /// The graph lane's value snap, `Vel`'s and `Pan`'s ([`graph_lane::ROLL_PROPS`]): app settings, off by default.
     pub value_snap: [ValueSnap; 2],
@@ -509,6 +511,7 @@ impl PianoRoll {
             graph_drag: None,
             lock_targets: [None; 3],
             lock_tab: 0,
+            lock_module: None,
             lock_drag: None,
             value_snap: [ValueSnap::OFF; 2],
             graph_tab_shift: 0.0,
@@ -1752,7 +1755,7 @@ impl PianoRoll {
                     .map(|(e, _)| *e);
                 let chosen: Vec<Event> = chosen.collect();
                 if key != EditKey::Delete && key != EditKey::SelectAll && !chosen.is_empty() {
-                    set_note_clipboard(ctx, chosen);
+                    set_note_clipboard(ctx, locks::locks_of(clip, &chosen), chosen);
                 }
                 match key {
                     EditKey::SelectAll => {
@@ -1841,10 +1844,13 @@ impl PianoRoll {
         };
         let mut which = vec![false; clip.events.len()];
         which.resize(clip.events.len() + notes.len(), true);
-        clip.events.extend(notes);
+        let first_pasted = clip.events.len();
+        clip.events.extend(notes.iter().copied());
         let (tick, key) = self.cursor;
         let dk = i32::from(key) - i32::from(k0);
         let mut events = shift_notes(&clip.events, &which, snap_round(tick, snap) - t0, dk);
+        // The pasted notes (the last of `events`, before the sort) carry the locks they were copied with.
+        locks::carry(clip, &lock_clipboard(ctx), &notes, &events[first_pasted..]);
         sort(&mut events, &mut which);
         clip.events = events;
         clip.fit_loop(bpb);
@@ -2155,6 +2161,14 @@ impl PianoRoll {
             );
             if response.clicked() {
                 if shown && !options.is_empty() {
+                    // Opens on the modules, or on the shown parameter's module.
+                    self.lock_module = self.lock_target().and_then(|t| {
+                        let modules = (song.channels.get(self.channel))
+                            .map_or_else(Vec::new, locks::lockable_modules);
+                        modules
+                            .iter()
+                            .position(|m| m.params.iter().any(|(o, _)| *o == t))
+                    });
                     self.menu = Some(Menu::LockParam(tab.left_bottom() + vec2(m.u(4.0), 0.0)));
                 } else {
                     self.lock_tab = i;
@@ -2249,28 +2263,64 @@ impl PianoRoll {
         actions: &mut Vec<PianoRollAction>,
         cx: &UiCtx,
     ) {
-        let options = (song.channels.get(self.channel)).map_or_else(Vec::new, locks::lockable);
+        let modules =
+            (song.channels.get(self.channel)).map_or_else(Vec::new, locks::lockable_modules);
+        // A module that is gone since the menu opened sends it back to the list.
+        let level = self.lock_module.filter(|&m| m < modules.len());
         const PER_COLUMN: usize = 9;
-        // The pick is an index into `options`, or `usize::MAX` for `Clear`.
-        let mut items = vec![PopupItem::new(usize::MAX, 0, 0, "Clear locks")];
-        for (i, (target, name)) in options.iter().enumerate() {
-            let slot = i + 1;
-            items.push(PopupItem {
-                current: self.lock_target() == Some(*target),
-                ..PopupItem::new(i, slot / PER_COLUMN, slot % PER_COLUMN, name.clone())
-            });
+        // Picks: `CLEAR`, `BACK`, a module (`MODULE + its index`) or, on the second level, the index of a parameter
+        // of the shown module.
+        const CLEAR: usize = usize::MAX;
+        const BACK: usize = usize::MAX - 1;
+        const MODULE: usize = 1 << 20;
+        let mut items = Vec::new();
+        match level {
+            // First level: `Clear locks`, then one row per module of the rack (instruments and effects), in columns.
+            None => {
+                items.push(PopupItem::new(CLEAR, 0, 0, "Clear locks"));
+                let target = self.lock_target();
+                for (i, module) in modules.iter().enumerate() {
+                    let slot = i + 1;
+                    items.push(PopupItem {
+                        current: target.is_some_and(|t| module.params.iter().any(|(o, _)| *o == t)),
+                        keep_open: true,
+                        ..PopupItem::new(
+                            MODULE + i,
+                            slot / PER_COLUMN,
+                            slot % PER_COLUMN,
+                            format!("{}  \u{203a}", module.title),
+                        )
+                    });
+                }
+            }
+            // Second level: `Back`, then the module's parameters, in columns.
+            Some(m) => {
+                items.push(PopupItem {
+                    keep_open: true,
+                    ..PopupItem::new(BACK, 0, 0, format!("\u{2039}  {}", modules[m].title))
+                });
+                let target = self.lock_target();
+                for (i, (t, name)) in modules[m].params.iter().enumerate() {
+                    let slot = i + 1;
+                    items.push(PopupItem {
+                        current: target == Some(*t),
+                        ..PopupItem::new(i, slot / PER_COLUMN, slot % PER_COLUMN, name.clone())
+                    });
+                }
+            }
         }
         let result = popup::show(
             ctx,
-            id.with("lock_menu"),
+            id.with(("lock_menu", level)),
             at,
             ctx.content_rect(),
             &items,
             cx,
         );
         let tab = self.lock_tab.min(2);
+        let mut close = result.close;
         match result.selected {
-            Some(usize::MAX) => {
+            Some(CLEAR) => {
                 if let Some(target) = self.lock_target()
                     && let Some(clip) = self.clip_mut(song)
                     && locks::clear_locks(clip, target)
@@ -2278,11 +2328,21 @@ impl PianoRoll {
                     edited(actions, true);
                 }
                 self.lock_targets[tab] = None;
+                close = true;
             }
-            Some(i) => self.lock_targets[tab] = options.get(i).map(|(t, _)| *t),
+            Some(BACK) => self.lock_module = None,
+            Some(i) if i >= MODULE => {
+                self.lock_module = Some(i - MODULE).filter(|&m| m < modules.len());
+                ctx.request_repaint();
+            }
+            Some(i) => {
+                let picked = level.and_then(|m| modules[m].params.get(i));
+                self.lock_targets[tab] = picked.map(|(t, _)| *t);
+                close = true;
+            }
             None => {}
         }
-        if result.close || result.selected.is_some() {
+        if close {
             self.menu = None;
             ctx.request_repaint();
         }
@@ -2348,15 +2408,22 @@ impl PianoRoll {
         let sel = &mut self.selected;
         match FLOATING[i] {
             "Copy" => {
-                let copied = clip
+                let copied: Vec<Event> = clip
                     .events
                     .iter()
                     .zip(sel.iter())
                     .filter(|(e, s)| **s && note(e).is_some())
                     .map(|(e, _)| *e)
                     .collect();
-                set_note_clipboard(ui.ctx(), copied);
+                let locks = locks::locks_of(clip, &copied);
+                set_note_clipboard(ui.ctx(), locks.clone(), copied.clone());
                 duplicate_selected(&mut clip.events, sel, grid_ticks);
+                // The duplicates (now the selection) have their originals' locks.
+                let duplicates: Vec<Event> = (clip.events.iter().zip(sel.iter()))
+                    .filter(|&(_, s)| *s)
+                    .map(|(e, _)| *e)
+                    .collect();
+                locks::carry(clip, &locks, &copied, &duplicates);
             }
             "Delete" => {
                 remove_selected(&mut clip.events, sel);
@@ -2881,8 +2948,18 @@ pub(crate) fn note_clipboard(ctx: &egui::Context) -> Vec<Event> {
         .unwrap_or_default()
 }
 
-fn set_note_clipboard(ctx: &egui::Context, notes: Vec<Event>) {
-    ctx.data_mut(|d| d.insert_temp(Id::new("note_clipboard"), notes));
+/// The locks of the notes on the [`note_clipboard`] (the copy's, at their original starts and keys), which a paste
+/// carries to the pasted notes ([`locks::carry`]).
+fn lock_clipboard(ctx: &egui::Context) -> Vec<crate::song::Lock> {
+    ctx.data(|d| d.get_temp(Id::new("lock_clipboard")))
+        .unwrap_or_default()
+}
+
+fn set_note_clipboard(ctx: &egui::Context, locks: Vec<crate::song::Lock>, notes: Vec<Event>) {
+    ctx.data_mut(|d| {
+        d.insert_temp(Id::new("note_clipboard"), notes);
+        d.insert_temp(Id::new("lock_clipboard"), locks);
+    });
 }
 
 /// Only event `i` of `n` selected.

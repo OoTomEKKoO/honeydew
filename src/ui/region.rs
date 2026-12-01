@@ -418,6 +418,29 @@ mod tests {
     use super::*;
     use crate::song::{ChannelKind, Lane, LaneKind, Song};
 
+    /// The locks belong to the clip: a clip's copy and both halves of a split clip hold them, at the notes' own starts
+    /// and keys (a split clip's halves share their content, one just starts later into it).
+    #[test]
+    fn a_copied_or_split_clip_keeps_its_notes_locks() {
+        use crate::song::AutomationTarget;
+        let target = AutomationTarget {
+            instance_id: 1,
+            param: 21,
+        };
+        let mut lane = Lane::new(LaneKind::Notes);
+        let clip = lane.add_clip(0, 4.0);
+        clip.events.push(note(0, 128, 60));
+        clip.events.push(note(256, 128, 62));
+        clip.set_lock(0, 60, target, 0.2);
+        clip.set_lock(256, 62, target, 0.9);
+        let mut head = clip.clone();
+        let copy = head.copy_at(1024.0);
+        assert_eq!(copy.file.locks, head.file.locks);
+        let rest = head.split_off(256.0);
+        assert_eq!(head.file.locks, rest.file.locks);
+        assert_eq!(rest.lock(256, 62, target).map(|l| l.value), Some(0.9));
+    }
+
     fn note(pos: u32, len: u32, key: u8) -> Event {
         Event::Note {
             pos,
