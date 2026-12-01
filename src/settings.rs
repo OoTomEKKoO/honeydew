@@ -364,6 +364,12 @@ pub struct Settings {
     /// and resizes. 0.5 (centred) by default ([`crate::ui::rack::rack_tab`]).
     #[serde(rename = "rackTabPlace")]
     pub rack_tab_place: f32,
+    /// The clip editor shows in the keyboard panel's place (our own key): the keyboard settings strip's `Clip editor`
+    /// button toggles it. The playlist (or the rack) keeps the whole content area, and the keys' area, which stays
+    /// resizable like the keyboard, holds the editor of the selected track's current clip. Off by default; kept over
+    /// restarts.
+    #[serde(rename = "clipEditorBelow")]
+    pub clip_editor_below: bool,
     /// PROJECT's `Write tags on export` (our own key; #139): an audio render writes the song's title, author and other
     /// tag fields into the file ([`crate::project_files::export::tags`]). On by default.
     #[serde(rename = "writeTagsOnExport")]
@@ -463,6 +469,7 @@ impl Default for Settings {
             graph_tab_shift: 0.0,
             picker_keys: true,
             rack_tab_place: 0.5,
+            clip_editor_below: false,
             write_tags: true,
             input_gain_db: 0.0,
             value_bubble: true,
@@ -933,6 +940,7 @@ mod tests {
             graph_tab_shift: -3.5,
             picker_keys: !d.picker_keys,
             rack_tab_place: 0.25,
+            clip_editor_below: !d.clip_editor_below,
             write_tags: !d.write_tags,
             input_gain_db: 6.5,
             value_bubble: !d.value_bubble,
@@ -1176,6 +1184,7 @@ mod tests {
                 "automationValueSnap",
                 "bgAudio",
                 "checkForUpdates",
+                "clipEditorBelow",
                 "continuousScroll",
                 "demoSongsVersion",
                 "editorRibbonShift",

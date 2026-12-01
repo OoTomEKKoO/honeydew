@@ -514,6 +514,10 @@ pub struct MainScreen {
     /// The keyboard panel (transport bar and keyboard) is hidden: the transport's ↘ hid it, and the `↖` shows it
     /// again ([`Self::show_keyboard_button`]).
     pub panel_hidden: bool,
+    /// The clip editor is drawn in the keys' area this frame (`clipEditorBelow`; the app sets it before the chrome):
+    /// the panel then draws only its transport bar, with no keys, pads, chords or wheels over the editor, and lets the
+    /// notes and the wheels go like a hidden panel does.
+    pub editor_below: bool,
     /// The keyboard settings strip was open as the last frame was laid out (`app/panel.rs`).
     pub(crate) strip_open: bool,
     /// The last touch on the master's keys, which play nothing, in egui time: its notice shows for 2 s.
@@ -1478,12 +1482,28 @@ impl MainScreen {
         regions: &Regions,
         actions: &mut ScreenActions,
     ) {
-        let panel = Rect::from_min_max(regions.transport.min, regions.keyboard.max);
-        let shown = wheels_shown(input, regions.keyboard, cx.m);
+        // With the clip editor in the keys' area, the backdrop covers the transport bar alone: the editor, drawn before
+        // the chrome, shows through under it.
+        let below = self.editor_below;
+        let panel = Rect::from_min_max(
+            regions.transport.min,
+            if below {
+                regions.transport.max
+            } else {
+                regions.keyboard.max
+            },
+        );
+        let shown = !below && wheels_shown(input, regions.keyboard, cx.m);
         keyboard::panel_backdrop(ui.painter(), panel, shown.then_some(regions.keyboard), cx);
         self.zone_and_tap(ui, cx.m, input, regions, shown, actions);
         let grabbed = std::mem::take(&mut self.grabbed);
         self.transport(ui, regions, cx, input, actions);
+        if below {
+            // No keys under the editor: the chord keyboard's notes stop and a bent PITCH springs back.
+            actions.chord_notes = self.chords.release_all();
+            self.pitch_back(actions);
+            return;
+        }
         let underline = (input.tracks.iter().find(|t| t.channel == input.selected))
             .map_or(cx.theme.colors.text, |t| channel_color(t.hue, cx.theme));
         let ink = underline.to_color32();

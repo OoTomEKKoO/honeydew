@@ -2388,7 +2388,24 @@ impl HoneydewApp {
                 };
                 let mut navs = Vec::new();
                 // A clip editor opens under the playlist (`ui::split`); the mixer replaces both.
-                let editor = !matches!(self.nav.view, View::Playlist | View::Mixer);
+                let editor_view = !matches!(self.nav.view, View::Playlist | View::Mixer);
+                // `clipEditorBelow`: the editor of the current clip takes the keyboard's place (the keys' area, resized
+                // like the keyboard) and the playlist keeps the whole view, so the rack, the playlist and the editor
+                // show together. Not with the mixer, a hidden panel or a keys' area 0 tall.
+                let below = app.settings.clip_editor_below
+                    && self.nav.view != View::Mixer
+                    && !self.main_screen.panel_hidden
+                    && app.regions.keyboard.height() > 0.0;
+                // Turned off while it showed below: the editor closes with it (the keyboard is back), instead of
+                // opening as the split under the playlist.
+                if self.main_screen.editor_below && !below {
+                    navs.push(Nav::Collapse);
+                }
+                self.main_screen.editor_below = false;
+                // The editor follows the current clip: open, or wanted below.
+                let editor = editor_view || below;
+                // The split under the playlist is open only for an editor that is not below.
+                let split_open = editor_view && !below;
                 let view_rect = app.regions.editor;
                 let half_open = self.main_screen.half_open && app.settings.half_open_editors;
                 // The editors fit their content into the half they open on (read by `ui::piano_roll`).
@@ -2397,11 +2414,11 @@ impl HoneydewApp {
                 });
                 let split = &mut self.main_screen.split;
                 let step = crate::ui::anim::step(ui.ctx(), crate::ui::anim::PANEL_KEEP);
-                if split.step(editor, view_rect.height() * metrics.ppp(), step) {
+                if split.step(split_open, view_rect.height() * metrics.ppp(), step) {
                     ui.ctx().request_repaint();
                 }
                 // Closed, the split waits for the next opening: on half the view (the editor fits its content there).
-                if !editor && half_open {
+                if !editor_view && half_open {
                     split.target = crate::ui::split::OPEN_SPLIT;
                     // A closed editor opens fitted afresh.
                     (self.slots.piano_roll.rolls.values_mut()).for_each(|roll| roll.refit());
@@ -2426,7 +2443,7 @@ impl HoneydewApp {
                     });
                 } else {
                     let (top, bottom, shown) = split.layout(view_rect, &metrics);
-                    let top = if editor { top } else { view_rect };
+                    let top = if split_open { top } else { view_rect };
                     app.regions.editor = top;
                     // The editors may fill the window. A playlist under its ruler's height is 0 (`ui::split`) and not
                     // drawn: nothing of it takes touches or the focus over the editor.
@@ -2460,12 +2477,19 @@ impl HoneydewApp {
                                     automation::automated_init(&self.automated, app.song, k)
                                 });
                             }
-                            app.regions.editor = bottom;
-                            focus::container(ui, keys(focus::EDITOR, true), shown, |ui| {
+                            // Below, the editor fills the keys' area and the panel draws no keys over it.
+                            let area = if below { app.regions.keyboard } else { shown };
+                            app.regions.editor = if below { area } else { bottom };
+                            self.main_screen.editor_below = below;
+                            focus::container(ui, keys(focus::EDITOR, true), area, |ui| {
                                 let clip = ui.clip_rect();
-                                ui.set_clip_rect(clip.intersect(shown));
+                                ui.set_clip_rect(clip.intersect(area));
                                 navs.extend(self.slots.view(view, ui, &mut app));
                                 ui.set_clip_rect(clip);
+                                // The colour band, the shadow and the ribbon belong to the split.
+                                if below {
+                                    return;
+                                }
                                 // The colour band and its close ribbon over the editor, the shadow over the playlist.
                                 // The ribbon's tap: the playlist alone again, the clip kept; a focus in the editor goes
                                 // back to the playlist.
@@ -6118,10 +6142,10 @@ mod tests {
     fn dial(quarter: usize) -> Pos2 {
         TEMPO_DIAL + [vec2(U, 0.0), vec2(0.0, U), vec2(-U, 0.0), vec2(0.0, -U)][quarter % 4]
     }
-    /// In the keyboard settings strip (from the keys' band top, 3 U under the 1.75 U button bar, the keys below it; six
-    /// 5 U cells from x 105): the key spinner's `v` and the scale spinner's `^`.
-    const KEY_DOWN: Pos2 = pos2(345.0, KEYS_TOP + 79.0);
-    const SCALE_UP: Pos2 = pos2(505.0, KEYS_TOP + 33.0);
+    /// In the keyboard settings strip (from the keys' band top, 3 U under the 1.75 U button bar, the keys below it; five
+    /// 5 U cells and the small `Clip editor` one, from x 73): the key spinner's `v` and the scale spinner's `^`.
+    const KEY_DOWN: Pos2 = pos2(313.0, KEYS_TOP + 79.0);
+    const SCALE_UP: Pos2 = pos2(473.0, KEYS_TOP + 33.0);
 
     /// Ctrl/Cmd+Z with `extra` held.
     fn z(extra: egui::Modifiers) -> Vec<egui::Event> {

@@ -747,9 +747,9 @@ fn over_the_snap_button_the_playlists_playhead_knob_takes_the_tap_while_it_shows
 
 // ---- TK: two-keyboard mode and the panel height ----
 
-/// The strip's icon 13 (two rows) on the default panel: the last of six 5 U cells centred on the 1170-point strip, its
-/// button 1.74 U under the strip's top.
-const TWO_ROWS: Pos2 = pos2(985.0, KEYS_TOP + 1.74 * U);
+/// The strip's icon 13 (two rows) on the default panel: the last of five 5 U cells and the small `Clip editor` cell
+/// (0.4 of one), 6.4 cells centred on the 1170-point strip, its button 1.74 U under the strip's top.
+const TWO_ROWS: Pos2 = pos2(1017.0, KEYS_TOP + 1.74 * U);
 
 impl Rig {
     /// The keyboard panel's height as the last frame laid it out, in points.
@@ -1480,7 +1480,10 @@ fn chordset_save_marks_the_set_saved_at_once_and_writes_custom_chord_set_into_my
     // D, Minor Natural (id 10): the untouched default is `Minor`, while KEYB still holds the new song's Major JSON.
     (rig.app.song.key_root, rig.app.song.key_scale) = (2, 10);
     rig.toggle_strip(5.0);
-    assert!(rig.painted("Default: Minor"));
+    // The name shrinks to its cell and, with the small `Clip editor` button in the strip, is cut in the middle at
+    // 6 pt on this 1170-point screen: it starts with `D` and keeps its tail.
+    assert!(rig.out.shapes.iter().any(|s| matches!(&s.shape,
+        egui::Shape::Text(t) if t.galley.text().starts_with('D') && t.galley.text().ends_with("Minor"))));
     rig.chord_set_item("Save");
     // Saved at once, before the dialog's answer.
     assert_eq!(
@@ -1515,7 +1518,10 @@ fn chordset_save_marks_the_set_saved_at_once_and_writes_custom_chord_set_into_my
     // The ChordSet box shows it, shrunk (here truncated) to its cell.
     let label = &rig.app.slots.keyboard_settings.chords.set_label;
     assert_eq!(label, "Custom Chord Set");
-    assert!(rig.painted("Custom ...d Set"), "{:?}", rig.texts());
+    // (Cut in the middle, keeping the tail: how much of the head stays depends on the cell, which the small `Clip
+    // editor` button narrows a little.)
+    let cut = |t: &str| t.starts_with("Cust") && t.contains("...") && t.ends_with("d Set");
+    assert!(rig.texts().iter().any(|t| cut(t)), "{:?}", rig.texts());
 }
 
 // ---- CK: the keyboard kind is a setting (`keyboardKind`) ----
@@ -2212,4 +2218,33 @@ fn with_half_open_a_clip_editor_opens_on_half_the_view_and_fits_its_content() {
             .data(|d| d.get_temp::<bool>(crate::ui::split::fit_content_id()))
             .unwrap_or(false)
     );
+}
+
+/// `clipEditorBelow`: the current clip's editor takes the keys' area, the split under the playlist stays shut, and
+/// turning the setting off closes the editor again (the keyboard is back, no split opens).
+#[test]
+fn the_clip_editor_below_takes_the_keys_area_and_turning_it_off_closes_the_editor() {
+    let mut rig = Rig::with_drums_and_synth();
+    rig.frame(vec![]);
+    rig.app.song.channels[2].lanes[0].add_clip(0, 4.0);
+    rig.app.song_edited(SongEdit::Final, 0);
+    // Off by default: the keyboard shows, whatever the clip.
+    assert!(!rig.app.settings.clip_editor_below);
+    assert!(!rig.app.main_screen.editor_below);
+    rig.app.settings.clip_editor_below = true;
+    rig.edit(2);
+    for _ in 0..3 {
+        rig.frame(vec![]);
+    }
+    assert_eq!(rig.app.nav.view, View::PianoRoll(2));
+    assert!(rig.app.main_screen.editor_below);
+    // The playlist keeps the whole view: the split stays shut.
+    assert_eq!(rig.app.main_screen.split.target, 0.0);
+    // Off: the editor goes with it.
+    rig.app.settings.clip_editor_below = false;
+    for _ in 0..3 {
+        rig.frame(vec![]);
+    }
+    assert!(!rig.app.main_screen.editor_below);
+    assert_eq!(rig.app.nav.view, View::Playlist);
 }

@@ -59,6 +59,8 @@ const ROW_GAP: f32 = 0.75;
 /// A control's least width in a one-row strip, and a cell's greatest width, in U.
 const CELL_MIN: f32 = 2.0;
 const CELL_MAX: f32 = 5.0;
+/// The `Clip editor` button's cell, as a share of an ordinary cell.
+const CLIP_EDITOR_WEIGHT: f32 = 0.4;
 /// How far the pads and the sample row sit below the keys' top, in U.
 const PADS_Y: f32 = 0.35;
 /// A pitch or mod wheel's width, in U.
@@ -207,6 +209,8 @@ pub struct KeyboardSettings {
     pub wheels: bool,
     /// Icon 13: the keyboard has two rows.
     pub two_rows: bool,
+    /// `Clip editor`: the clip editor shows in the keyboard's place (`clipEditorBelow`).
+    pub clip_editor: bool,
     /// The current channel's first lane is a notes lane (or it has none): `Keyboard`, icon 12 and the chord controls
     /// show only then. The view sets it every frame.
     pub notes: bool,
@@ -230,6 +234,7 @@ impl Default for KeyboardSettings {
             mode: KeyboardMode::Classic,
             wheels: false,
             two_rows: false,
+            clip_editor: false,
             notes: true,
             drums: false,
             lock: true,
@@ -257,6 +262,8 @@ pub enum KeyboardSettingsAction {
     Mode(KeyboardMode),
     Wheels(bool),
     TwoRows(bool),
+    /// `Clip editor`: the clip editor takes the keyboard's place (or gives it back).
+    ClipEditor(bool),
     /// `Lock`: the pads' lock.
     Lock(bool),
     /// The `Octave` shift, −2 … +2.
@@ -324,6 +331,8 @@ impl Shown {
             (Scale, true),
             (Lock, self.lock),
             (Mode, self.mode),
+            // Next to the keyboard kind, for every channel: the editor can show for any clip.
+            (ClipEditor, true),
             (Wheels, self.wheels),
             (ChordSet, self.chords),
             (Octave, self.chords),
@@ -353,6 +362,7 @@ enum Part {
     Timing,
     Hold,
     TwoRows,
+    ClipEditor,
 }
 
 impl Part {
@@ -360,7 +370,12 @@ impl Part {
     /// `ChordSet` (0, 2.6: its 0.75 U caption, then its ≡ box from 0.45 U).
     fn span(self) -> (f32, f32) {
         match self {
-            Part::Reset | Part::Lock | Part::Wheels | Part::Hold | Part::TwoRows => (0.45, 2.33),
+            Part::Reset
+            | Part::Lock
+            | Part::Wheels
+            | Part::Hold
+            | Part::TwoRows
+            | Part::ClipEditor => (0.45, 2.33),
             Part::ChordSet => (0.0, 2.6),
             _ => (0.0, ROW_H),
         }
@@ -386,17 +401,35 @@ fn layout(rect: Rect, shown: Shown, m: &Metrics) -> (Vec<(Part, Rect)>, Option<R
         2
     };
     let per_row = n.div_ceil(rows);
-    let cell = m.u(CELL_MAX).min(rect.width() / per_row as f32);
-    let x0 = rect.center().x - cell * per_row as f32 / 2.0;
+    // A cell is `weight` cells wide: the `Clip editor` button is small and takes a part of one, so that the strip's
+    // other controls (the chord set's name) keep their room.
+    let weight = |part: Part| {
+        if part == Part::ClipEditor {
+            CLIP_EDITOR_WEIGHT
+        } else {
+            1.0
+        }
+    };
+    let row_weight = |row: usize| -> f32 {
+        (parts.iter().skip(row * per_row).take(per_row))
+            .map(|&p| weight(p))
+            .sum()
+    };
+    let cell = m
+        .u(CELL_MAX)
+        .min(rect.width() / row_weight(0).max(row_weight(1)));
+    let x0 = rect.center().x - cell * row_weight(0) / 2.0;
     let row_y = |row: usize| rect.top() + m.u(ROW_TOP + row as f32 * (ROW_H + ROW_GAP));
-    let placed = (parts.into_iter().enumerate())
+    // Each row's next free x.
+    let mut next = vec![x0; rows];
+    let placed = (parts.iter().copied().enumerate())
         .map(|(i, part)| {
             let (dy, h) = part.span();
-            let at = pos2(
-                x0 + (i % per_row) as f32 * cell,
-                row_y(i / per_row) + m.u(dy),
-            );
-            (part, Rect::from_min_size(at, vec2(cell, m.u(h))))
+            let row = i / per_row;
+            let width = cell * weight(part);
+            let at = pos2(next[row], row_y(row) + m.u(dy));
+            next[row] += width;
+            (part, Rect::from_min_size(at, vec2(width, m.u(h))))
         })
         .collect();
     let divider = (rows == 2).then(|| {
@@ -463,6 +496,7 @@ impl KeyboardSettings {
         for &(part, r) in &parts {
             match part {
                 Part::Reset => {
+                    // A reset leaves `clip_editor` alone: it is not a keyboard setting.
                     let (reset, ink) =
                         round_button(ui, cx, id.with("reset"), r.center(), m.u(RESET_D), false);
                     ui.painter().text(
@@ -478,6 +512,7 @@ impl KeyboardSettings {
                             notes: self.notes,
                             drums: self.drums,
                             lock: self.lock,
+                            clip_editor: self.clip_editor,
                             ..Self::default()
                         };
                         action = Some(A::Reset);
@@ -506,10 +541,11 @@ impl KeyboardSettings {
                         action = Some(A::Mode(self.mode));
                     }
                 }
-                Part::Lock | Part::Wheels | Part::TwoRows => {
+                Part::Lock | Part::Wheels | Part::TwoRows | Part::ClipEditor => {
                     let (name, icon, on) = match part {
                         Part::Lock => ("lock", IconId::Locked, &mut self.lock),
                         Part::Wheels => ("wheels", IconId::ChannelVolume, &mut self.wheels),
+                        Part::ClipEditor => ("clip_editor", IconId::Piano, &mut self.clip_editor),
                         _ => ("two_rows", IconId::Tracks, &mut self.two_rows),
                     };
                     let d = m.u(ICON_D);
@@ -519,6 +555,7 @@ impl KeyboardSettings {
                         action = Some(match part {
                             Part::Lock => A::Lock(*on),
                             Part::Wheels => A::Wheels(*on),
+                            Part::ClipEditor => A::ClipEditor(*on),
                             _ => A::TwoRows(*on),
                         });
                     }
@@ -527,6 +564,7 @@ impl KeyboardSettings {
                     let tip = match part {
                         Part::Wheels => Some("Pitch and mod wheels"),
                         Part::TwoRows => Some("Two keyboard rows"),
+                        Part::ClipEditor => Some("Clip editor instead of the keyboard"),
                         _ => None,
                     };
                     if let Some(tip) = tip {
@@ -745,40 +783,55 @@ mod tests {
     fn the_strip_takes_two_rows_when_2_u_a_control_do_not_fit_and_centres_its_cells() {
         let m = metrics();
         let u = m.u(1.0);
-        // Classic on a notes channel: Reset, Key, Scale, Keyboard, icons 12 and 13.
+        // Classic on a notes channel: Reset, Key, Scale, Keyboard, `Clip editor`, icons 12 and 13.
         let shown = Shown::of(true, false, KeyboardMode::Classic);
-        assert_eq!(strip_controls(true, false, KeyboardMode::Classic), 6);
+        assert_eq!(strip_controls(true, false, KeyboardMode::Classic), 7);
         assert_eq!(
             (
-                strip_height(6, 12.0 * u, &m),
-                strip_height(6, 12.0 * u - 1.0, &m)
+                strip_height(7, 14.0 * u, &m),
+                strip_height(7, 14.0 * u - 1.0, &m)
             ),
             (STRIP_H, STRIP_H2)
         );
-        // One row on a wide strip: 5 U cells, centred.
+        // One row on a wide strip: 5 U cells, centred, the `Clip editor` one a share of one (6.4 cells in all).
+        let small = 5.0 * u * CLIP_EDITOR_WEIGHT;
         let wide = Rect::from_min_size(pos2(0.0, 0.0), vec2(40.0 * u, 3.0 * u));
         let (parts, divider) = layout(wide, shown, &m);
         assert_eq!(divider, None);
-        assert_eq!(parts[0].1.left(), 20.0 * u - 15.0 * u);
-        assert!(
-            parts
-                .iter()
-                .all(|(_, r)| r.width() == 5.0 * u && r.top() < 0.6 * u)
-        );
-        // Two rows on a narrow one: 3 cells a row, each w / 3; row 2 is 3.25 U lower, under a divider.
+        near(parts[0].1.left(), 20.0 * u - 16.0 * u, "first cell");
+        for (part, r) in &parts {
+            let want = if *part == Part::ClipEditor {
+                small
+            } else {
+                5.0 * u
+            };
+            near(r.width(), want, "cell width");
+            assert!(r.top() < 0.6 * u);
+        }
+        // The cells keep their order and touch: the small one sits right of `Keyboard`.
+        assert_eq!(parts[4].0, Part::ClipEditor);
+        near(parts[4].1.left(), parts[3].1.right(), "clip editor cell");
+        // Two rows on a narrow one: 4 cells in row 1 (each w / 4), the rest under them from the same left edge; row 2 is
+        // 3.25 U lower, under a divider.
         let narrow = Rect::from_min_size(pos2(0.0, 0.0), vec2(9.0 * u, 6.25 * u));
         let (parts, divider) = layout(narrow, shown, &m);
-        assert!(parts.iter().all(|(_, r)| r.width() == 3.0 * u));
-        let (key, mode) = (parts[1].1, parts[3].1);
+        near(parts[1].1.width(), 2.25 * u, "cell width in two rows");
+        let (key, clip) = (parts[1].1, parts[4].1);
+        // The button spans start 0.45 U below the row's top.
+        near(key.top(), 0.125 * u, "row 1");
+        near(clip.top(), 3.375 * u + 0.45 * u, "row 2");
+        near(clip.left(), 0.0, "row 2 starts under row 1");
+        assert!(divider.is_some_and(|d| d.top() < clip.top() && d.left() == 0.5 * u));
+        // A drum channel: Reset, Key, Scale, Lock and the `Clip editor` button.
         assert_eq!(
-            (key.top(), mode.top(), mode.left()),
-            (0.125 * u, 3.375 * u, 0.0)
-        );
-        assert!(divider.is_some_and(|d| d.top() < mode.top() && d.left() == 0.5 * u));
-        // A drum channel: Reset, Key, Scale and Lock.
-        assert_eq!(
-            Shown::of(false, true, KeyboardMode::Chords).parts().last(),
-            Some(&Part::Lock)
+            Shown::of(false, true, KeyboardMode::Chords).parts(),
+            [
+                Part::Reset,
+                Part::Key,
+                Part::Scale,
+                Part::Lock,
+                Part::ClipEditor
+            ]
         );
     }
 
