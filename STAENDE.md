@@ -15,6 +15,7 @@ Die APK eines alten Standes lässt sich auch ohne Zurücksetzen neu bauen: GitHu
 
 | Commit | Datum | Was funktioniert | Build |
 |---|---|---|---|
+| `de7327d` | 1.12. | Slicer-Umbau abgeschlossen (Pakete 13 bis 19): Marker von Hand/Raster/Notenwerte, Zoom mit Scrollbalken und FOCUS, Slice-Einstellungen (Gain, Pan, Pitch, Attack/Decay als S-Kurve, Start/End, Mode, Reverse, NORM) live ohne Stopp, Playheads, ZERO-Einrasten, Anhören beim Antippen, Drag and Drop vom Browser und aus Clips bis in den Slicer, neues Sample setzt auf Standard; hellere kompakte Dropdowns in der ganzen App | Lauf 46695502045 |
 | `043ac07` | 30.11. | Paket 12: Pad-Längen im Drum-Sequencer wieder zurückgebaut, Track-Name in einer Zeile oben in der bunten Zelle (Loop-Griffe in der Playlist: oben wiederholt, unten verlängert) | Lauf 46309579724 |
 | `11a131c` | 29.11. | Paket 10: Zweitfinger-Tipp raus, Track-Name links, Navigator nur per Ziehen, Clip-Leiste mit größerer Schrift, neue Haptik (stark/fein), Loop-Griff, Pad-Schrittlängen (Loop-Griff und Pad-Längen werden in Paket 11 nachgebessert) | Lauf 46293649690 |
 | `c6fde65` | 28.11. | OSC-Seite in einer Zeile, DEST OFF, Editoren auf halber Höhe mit Inhalt im Fokus, Browser/Picker beim Ziehen ausgeblendet und nach dem Drop zu, weiches Einrasten, Ablegen von außen, Mehrfachimport (Teile noch im Test) | Lauf 46229506390 |
