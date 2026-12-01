@@ -1,4 +1,4 @@
-# ROADMAP.md – Plan des Forks, nach Kategorien (Stand 30.11., Paket 12)
+# ROADMAP.md – Plan des Forks, nach Kategorien (Stand 1.12., Slicer abgeschlossen)
 
 Der Besitzer sortiert hier; Claude trägt nach jedem Build nach. Kurzfassung: **was schon da ist**, **was als Nächstes kommt**,
 **was später kommt**, und **Ideen ohne Termin** (Parkplatz). Die ausführlichen alten Pläne mit Recherche stehen in
@@ -7,15 +7,12 @@ Der Besitzer sortiert hier; Claude trägt nach jedem Build nach. Kurzfassung: **
 Aufwand: **S** klein, **M** mittel, **L** groß.
 
 ## 0. Als Nächstes
-1. **Sampler-Umbau** (nächster Build, Besitzer 30.11.): Der Sampler (Basis: der Slicer, Kategorie 2) versteht **Drag and Drop** (Sample aus Browser oder Zeitleiste ziehen, länger über dem Instrument-Rack halten, dann in den Slicer ablegen) und bekommt neue Funktionen **nach dem Vorbild des Samplers in Bitwig und Ableton (Simpler/Sampler)**. Welche Funktionen zuerst, klärt die neue Sitzung per Fragen-Panel; Kandidaten: Start/Ende und Loop-Modi, manuelle Slice-Marker, Hüllkurve und Länge pro Slice, Filter und Modulation je Sample, Tonhöhe/Fein, Warp. Der **Sample-Browser-Umbau** (Kategorien, Index) ist zurückgestellt, bis der Besitzer ihn durchdacht hat.
-2. **Kleiner Build mit einem neuen Feature.** Vorschlag (noch nicht bestätigt): **Clips einfärben** (S, D1); der Besitzer entscheidet in der neuen Sitzung.
-2. Danach nach Absprache aus den Kategorien unten.
+1. **Neue Sitzung, neues Thema:** der Besitzer nennt es zu Beginn (der Slicer-Umbau ist abgeschlossen, Rücksprung-Punkt `de7327d` in `STAENDE.md`).
+2. Danach nach Absprache aus den Kategorien unten. Zurückgestellte Punkte und Slicer-Erweiterungen liegen im Ideen-Parkplatz (Kategorie 9), nicht hier.
 
 ## 1. Oberfläche und Bedienung (UI)
 **Offen**
-- **Sample-Browser optimieren** (M bis L, nächster Build): **Kategorien-Leiste** oben im Theme; **automatischer Index** (neue User-Samples werden selbst eingeordnet; Cache im Nutzerordner, Neu-Einlesen bei Änderungen). Grundlage: `ui/preset_picker.rs`, `ui/views/sample_picker.rs` (`show_browser`), `ui/search_bar.rs` (Suche und Walk), `ui/file_drag.rs`.
 - **Automation direkt in der Zeitleiste** (L, B1/B2): Zeile aufklappen und anzeigen, dann Punkte setzen/ziehen, zeichnen, Auswahl und Zwischenablage; Voraussetzung ist die gemeinsame Zeit- und Wertgeometrie von Playlist und Editor.
-- **Clips manuell einfärben** (S, D1).
 - **Marker-Spur mit Text** (S bis M, D2; `Section` gibt es schon).
 - **Gestaltung weiter** (M, F): Kartenkopf sparen, Theme-Akzente, VOICES- und FX-Seite im neuen Stil, Ein-/Zwei-Seiten-Wahl speichern, auf andere Module übertragen.
 - **MIDI-Controller** (S bis M, D7): erst klären, was fehlt (MIDI-Learn überall, Presets, Pitchbend, USB-OTG, Bluetooth-MIDI).
@@ -32,17 +29,13 @@ Aufwand: **S** klein, **M** mittel, **L** groß.
 ## 2. Neue Module (Instrumente und Effekte)
 **Offen**
 - **Wavetable-Filter** (L, Vorbild: *Filtertable* von Kilohertz, neu, ganz oben): ein Effekt, der aus einer **Wavetable einen Filter berechnet** und auf das Audiosignal des Racks anwendet. Wavetables laden und durchmorphen, die gewählte Tabelle wirkt als Filterkurve. Grundlage: die Filter-Basis des GM Synth (mit Zusatztypen und DRIVE), als Panel in den vorhandenen Filter-Effekt eingebaut (`src/panels/fx/filter.rs`, `crates/audio`); Wavetable-Laden und Morphen wie beim GM-Synth-Oszillator (`gm_waveshapes`, Wavetable-Import per WAV).
-- **Sampler-Update auf Basis des Slicers** (L, neu, ganz oben; ersetzt die früheren Punkte „Slicer-Regler" (C4) und „Sampler-Umbau" (E2)):
-  - **Slices manuell wählen und setzen**: Wellenform mit ziehbaren Slice-Markern; einen einzelnen Slice antippen und bearbeiten.
-  - **Hüllkurve pro Slice** (Envelope), die beim Spielen des Slices wirkt, und **Länge pro Slice** einstellbar. Sehr kurze Slices ergeben fast einen Oszillator.
-  - **Sample per Drag-and-Drop in den Slicer**: Ein Sample aus dem Browser oder aus der Zeitleiste gedrückt halten und ziehen; hält man es **länger über dem Instrument-Rack-Symbol/-Panel**, öffnet sich das Instrument-Rack, und man legt das Sample direkt in den Slicer ab. Grundlage: `ui/file_drag.rs` (Ziehen aus dem Browser, Ablegen auf Pads), Slicer-Karte `src/panels/inst/slicer.rs`.
-- **Snake** (L, MDD Snake aus Ableton als Notiz-Effekt, später): Stufe 1 Noten/Gates/Velocities, Stufe 2 „Custom" als Modulation auf Parameter nachfolgender Module. Grundlage: Arpeggiator plus Zielwahl des Modulators.
 - **Arpeggiator-Update** (L, C3): eigene Muster pro Schritt (Pitch, Velocity, Länge, Wahrscheinlichkeit), polyrhythmische Spuren.
 - **Modulator: mehr LFO-Formen, Grafik, MSEG** (L, A3).
 - **EQ mit mehr Bändern und Analyser** (M, D4).
 - **Trance Delay aufwerten** (M): 3/16-Timing, moderne Oberfläche.
 
 **Erledigt**
+- **Slicer-Umbau** (1.12., bestätigt, `de7327d`): Marker von Hand/Raster/Notenwerte, Zoom mit Scrollbalken und FOCUS, ZERO-Einrasten, Slice-Einstellungen live (Gain, Pan, Pitch/Fine, Attack/Decay als S-Kurve, Start/End, Mode, Reverse, NORM), Playheads, Anhören beim Antippen, Drag and Drop bis in den Slicer, neues Sample setzt auf Standard.
 - GM Synth mit Wavetable-Oszillatoren (12 Tabellen, POS A/B, 3D-Vorschau), Mod-Matrix, Hüllkurven mit Zeitachse, Filter mit Zusatztypen und DRIVE, Spektrum, LFO-Notenwerte.
 - Custom-WAV und Single-Cycle-Import (A2).
 - Modulator-Modul (Hüllkurve, LFO, Zufall) mit Zielwahl.
@@ -91,6 +84,10 @@ Aufwand: **S** klein, **M** mittel, **L** groß.
 
 ## 9. Ideen (Parkplatz, keine Zusage und kein Termin)
 Hier landen Gedanken, die nicht auf der Roadmap stehen sollen, aber nicht verloren gehen dürfen. Neue Einträge: Datum, ein Satz, Herkunft.
+- **Sample-Browser-Umbau** (M bis L, zurückgestellt 1.12., Besitzer denkt noch darüber nach): **Kategorien-Leiste** oben im Theme; **automatischer Index** (neue User-Samples werden selbst eingeordnet; Cache im Nutzerordner, Neu-Einlesen bei Änderungen). Grundlage: `ui/preset_picker.rs`, `ui/views/sample_picker.rs` (`show_browser`), `ui/search_bar.rs` (Suche und Walk), `ui/file_drag.rs`. Dazu die Projekt-Sample-Crate (unten).
+- **Clips manuell einfärben** (S, D1, zurückgestellt 1.12.).
+- **Snake** (L, MDD Snake aus Ableton als Notiz-Effekt, zurückgestellt 30.11.): Stufe 1 Noten/Gates/Velocities, Stufe 2 „Custom" als Modulation auf Parameter nachfolgender Module. Entwurf: neuer Notiz-Effekt (Id aus Honeydews eigenem Bereich, die Bereichsprüfungen `47..=51` erweitern), Parametertabelle (4 Seiten × 16 Schritte plus Direction, Speed, Steps, Shift, Shape, Fundamental, Scale), Grundlage Arpeggiator (`crates/audio/src/note_effects.rs`, `src/panels/fx/arpeggiator.rs`) und Zielwahl des Modulators (`audio_engine/modulation.rs`).
+- **Slicer-Erweiterungen** (1.12., aus der Funktionsliste nach dem Umbau, keine Zusage): **Griffe für Fades und Kürzungen** direkt im Wellenform-Fenster ziehen; **Choke-Gruppen** (ein Slice schneidet andere ab); **Filter je Slice** (Tief-/Hochpass, braucht neue DSP); **Marker live setzen** (per Knopf an der Playhead-Stelle, während das Sample läuft); **Einstellungen kopieren/einfügen** (Slice auf Slice oder auf alle); **Loop-Crossfade** im Loop-Modus; **Warp/Tempo-Sync** (Time-Stretch ans Song-Tempo, großer Umbau der Audio-Engine); **Mischen und Umsortieren** der Slices; **Export** als einzelne Samples oder Drum-Kit.
 - **Schrittlänge pro Pad im Drum-Sequencer** (Polymeter im Step-Sequencer, 30.11.): wurde gebaut und wieder zurückgebaut (Griff ließ sich nicht ziehen, Bedienung umständlich). Der Weg wäre ein neues, einfacheres Konzept; die Datenfelder und der Engine-Teil waren fertig und getestet (Git-Verlauf, Commit `645b7a7`).
 - **Rack-Scrollleiste mit Einrasten** (D5): als Griff gebaut, dann entfernt (schwer zu greifen, verstellte Knobs). Neu denkbar als ruhige Randleiste.
 - **Zweiter Finger bedient die Oberfläche, während der erste zieht** (J): geht mit egui nicht allgemein; nur pro Widget möglich (die Transportleiste wurde probiert und entfernt, nicht gewünscht).
