@@ -15,6 +15,7 @@ Die APK eines alten Standes lässt sich auch ohne Zurücksetzen neu bauen: GitHu
 
 | Commit | Datum | Was funktioniert | Build |
 |---|---|---|---|
+| `f9121f0` | 1.12. | Paket 20: Clip-Editor statt Tastatur (Knopf mit MIDI-Clip-Symbol in der Transportleiste, Editor in der Tastaturfläche, kein Aufblitzen, keine Pads darüber), Stift für den Zeichenmodus der Automation in der Transportleiste (Treppe fehlt noch, kommt als Popup), P-Locks: Lock-Menü mit Modulen und Parametern, Effekt-Locks, Locks folgen Einfügen/Duplizieren; vom Besitzer getestet, Rest siehe `FORK_STATUS.md` | Lauf 46730185448 |
 | `de7327d` | 1.12. | Slicer-Umbau abgeschlossen (Pakete 13 bis 19): Marker von Hand/Raster/Notenwerte, Zoom mit Scrollbalken und FOCUS, Slice-Einstellungen (Gain, Pan, Pitch, Attack/Decay als S-Kurve, Start/End, Mode, Reverse, NORM) live ohne Stopp, Playheads, ZERO-Einrasten, Anhören beim Antippen, Drag and Drop vom Browser und aus Clips bis in den Slicer, neues Sample setzt auf Standard; hellere kompakte Dropdowns in der ganzen App | Lauf 46695502045 |
 | `043ac07` | 30.11. | Paket 12: Pad-Längen im Drum-Sequencer wieder zurückgebaut, Track-Name in einer Zeile oben in der bunten Zelle (Loop-Griffe in der Playlist: oben wiederholt, unten verlängert) | Lauf 46309579724 |
 | `11a131c` | 29.11. | Paket 10: Zweitfinger-Tipp raus, Track-Name links, Navigator nur per Ziehen, Clip-Leiste mit größerer Schrift, neue Haptik (stark/fein), Loop-Griff, Pad-Schrittlängen (Loop-Griff und Pad-Längen werden in Paket 11 nachgebessert) | Lauf 46293649690 |
