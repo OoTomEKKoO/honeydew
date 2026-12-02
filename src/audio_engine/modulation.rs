@@ -344,6 +344,64 @@ mod tests {
         assert_eq!(after.last(), Some(&base));
     }
 
+    /// The usual setup: Snake above a GM Synth, its Custom page on one of the synth's params. The engine reports the
+    /// param modulated (what the knob shows) while a held key keeps the sequence running.
+    #[test]
+    fn a_snake_above_a_synth_moves_a_param_of_the_synth_and_reports_it_for_its_knob() {
+        use crate::song::Event;
+        use honeydew_audio::snake as sn;
+        let mut song = Song::default();
+        song.add_channel(ChannelKind::Synth(SynthKind::GmSynth));
+        let b = song.channels[1].id;
+        let synth = song.channels[1].rack.modules[0].instance_id;
+        let id = song.channels[1].rack.insert(0, sn::SNAKE);
+        {
+            let params = &mut song.channels[1].rack.get_mut(id).unwrap().params;
+            params[sn::SPEED] = 6.0 / 7.0;
+            params[sn::SHAPE] = 0.0;
+            params[sn::CUSTOM] = 1.0;
+            params[sn::MOD_AMOUNT] = 1.0;
+        }
+        // The synth's Cutoff (a named knob the Lock menu offers too).
+        let cutoff = crate::ui::piano_roll::locks::lockable_modules(&song.channels[1])
+            .into_iter()
+            .flat_map(|g| g.params)
+            .find(|(t, n)| t.instance_id == synth && n == "Cutoff")
+            .unwrap()
+            .0;
+        song.channels[1].file.modulations.push(Modulation {
+            modulator: id,
+            channel: b,
+            target: cutoff,
+        });
+        let lane = song.channels[1].add_lane(crate::song::LaneKind::Notes);
+        song.channels[1].lanes[lane]
+            .add_clip(0, 4.0)
+            .events
+            .push(Event::Note {
+                pos: 0,
+                len_beats: 3.0,
+                key: 60,
+                velocity: 255,
+                pan: 127,
+                slide: false,
+            });
+        let mut engine = SongAudioEngine::new(&song, RATE).unwrap();
+        engine.play();
+        let mut output = vec![0.0; 256 * 2];
+        let mut shown = Vec::new();
+        for _ in 0..(24_000 / 256) {
+            engine.render(&mut output, 2);
+            shown.extend(engine.modulation.shown.iter().map(|m| (m.index, m.value)));
+        }
+        assert!(
+            shown
+                .iter()
+                .any(|&(index, v)| index == cutoff.param && v.is_finite()),
+            "the synth's Cutoff is reported modulated: {shown:?}"
+        );
+    }
+
     #[test]
     fn an_lfo_moves_its_target_sinusoidally_at_its_rate() {
         // A free 1 Hz sine at −50 %: Pan = 0.5 − 0.5·sin(2π t).
