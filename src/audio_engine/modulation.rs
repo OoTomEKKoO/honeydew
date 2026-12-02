@@ -402,6 +402,75 @@ mod tests {
         );
     }
 
+    /// Every param the Lock menu offers (a GM Synth and a few effects) works as a Snake's target: the engine builds
+    /// the wire and reports it modulated while the sequence runs.
+    #[test]
+    fn every_lockable_param_of_a_synth_and_some_effects_can_be_a_snakes_target() {
+        use crate::song::Event;
+        use honeydew_audio::snake as sn;
+        let mut base = Song::default();
+        base.add_channel(ChannelKind::Synth(SynthKind::GmSynth));
+        for effect in [6, 9, 32, 13] {
+            base.channels[1].rack.add(effect);
+        }
+        let id = base.channels[1].rack.insert(0, sn::SNAKE);
+        let channel_id = base.channels[1].id;
+        {
+            let params = &mut base.channels[1].rack.get_mut(id).unwrap().params;
+            params[sn::SPEED] = 6.0 / 7.0;
+            params[sn::SHAPE] = 0.0;
+            for i in 0..16 {
+                params[sn::CUSTOM + i] = if i % 2 == 0 { 1.0 } else { 0.0 };
+            }
+            params[sn::MOD_AMOUNT] = 1.0;
+        }
+        let lane = base.channels[1].add_lane(crate::song::LaneKind::Notes);
+        base.channels[1].lanes[lane]
+            .add_clip(0, 4.0)
+            .events
+            .push(Event::Note {
+                pos: 0,
+                len_beats: 3.0,
+                key: 60,
+                velocity: 255,
+                pan: 127,
+                slide: false,
+            });
+        let targets: Vec<_> = crate::ui::piano_roll::locks::lockable_modules(&base.channels[1])
+            .into_iter()
+            .flat_map(|g| {
+                g.params
+                    .into_iter()
+                    .map(move |(t, n)| (g.title.clone(), t, n))
+            })
+            .collect();
+        assert!(targets.len() > 40, "{}", targets.len());
+        let mut failed = Vec::new();
+        for (module, target, name) in targets {
+            let mut song = base.clone();
+            song.channels[1].file.modulations.push(Modulation {
+                modulator: id,
+                channel: channel_id,
+                target,
+            });
+            let mut engine = SongAudioEngine::new(&song, RATE).unwrap();
+            let held = song.channels[1].param(target).unwrap();
+            engine.play();
+            let mut output = vec![0.0; 256 * 2];
+            let mut moved = false;
+            for _ in 0..(36_000 / 256) {
+                engine.render(&mut output, 2);
+                moved |= engine.modulation.shown.iter().any(|m| {
+                    m.index == target.param && m.value.is_finite() && (m.value - held).abs() > 1e-4
+                });
+            }
+            if !moved {
+                failed.push(format!("{module} · {name} (base {held})"));
+            }
+        }
+        assert!(failed.is_empty(), "no modulation reported for: {failed:#?}");
+    }
+
     #[test]
     fn an_lfo_moves_its_target_sinusoidally_at_its_rate() {
         // A free 1 Hz sine at −50 %: Pan = 0.5 − 0.5·sin(2π t).

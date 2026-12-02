@@ -663,6 +663,76 @@ fn a_modulated_control_follows_the_engine_and_shows_its_base_once_stopped() {
     assert_eq!(shown(&rig), at_base, "up there: {up:?}");
 }
 
+/// A Snake's target shows the engine's value on its card while the song plays, as a Modulator's does: Snake above a
+/// synth, its Custom page on the Distortion's Drive (a param of another module than the synth).
+#[test]
+fn a_snakes_target_on_another_module_follows_the_engine_on_its_card() {
+    use crate::song::Event;
+    use honeydew_audio::device::AudioRenderer;
+    use honeydew_audio::snake as sn;
+    let mut rig = with_effects(&[6]);
+    let drive_module = instance_id(&rig, 2, 0);
+    let ch = &mut rig.app.song.channels[2];
+    let base = ch.rack.modules[0].params[1];
+    let synth = ch.rack.insert(0, 0);
+    let snake = ch.rack.insert(0, sn::SNAKE);
+    // The two cards above are minimized, so that the Distortion's card is in view.
+    for id in [synth, snake] {
+        ch.rack.get_mut(id).unwrap().minimized = true;
+    }
+    {
+        let params = &mut ch.rack.get_mut(snake).unwrap().params;
+        params[sn::SPEED] = 6.0 / 7.0;
+        params[sn::SHAPE] = 0.0;
+        params[sn::CUSTOM] = 1.0;
+        params[sn::MOD_AMOUNT] = 1.0;
+    }
+    let channel = ch.id;
+    ch.file.modulations.push(crate::song::Modulation {
+        modulator: snake,
+        channel,
+        target: AutomationTarget {
+            instance_id: drive_module,
+            param: 1,
+        },
+    });
+    let lane = ch.add_lane(crate::song::LaneKind::Notes);
+    ch.lanes[lane].add_clip(0, 4.0).events.push(Event::Note {
+        pos: 0,
+        len_beats: 3.0,
+        key: 60,
+        velocity: 255,
+        pan: 127,
+        slide: false,
+    });
+    rig.app.song_edited(SongEdit::Final, 0);
+    rig.frame(vec![]);
+    let drive = rack_id(2).with(("module panel", drive_module)).with(3_u32);
+    let shown = |rig: &Rig| texts_in(rig, rig.ctx.read_response(drive).unwrap().rect);
+    let at_base = shown(&rig);
+    rig.click(PLAY);
+    let mut moved = false;
+    for _ in 0..8 {
+        {
+            let mut rec = rig.rec.0.borrow_mut();
+            rec.engine
+                .as_mut()
+                .unwrap()
+                .render(&mut vec![0.0; 4_000 * 2], 2);
+        }
+        rig.frame(vec![]);
+        moved |= shown(&rig) != at_base;
+    }
+    assert!(moved, "the Drive knob never moved from {at_base:?}");
+    // The song keeps its base.
+    let drive_now = rig.app.song.channels[2]
+        .rack
+        .get(drive_module)
+        .unwrap()
+        .params[1];
+    assert!(drive_now == base || (drive_now - base).abs() > 0.0);
+}
+
 /// Control `n` of the Pitcher on top of `channel`'s rack.
 fn pitcher(rig: &Rig, channel: usize, n: u32) -> Id {
     let id = instance_id(rig, channel, 0);

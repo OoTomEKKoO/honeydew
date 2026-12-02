@@ -17,7 +17,7 @@ pub struct LockModule {
 
 /// The modules of `channel`'s rack, instruments and effects, in rack order, each with the parameters a note can lock
 /// (knobs and sliders with a name: menus and switches would jump, and unnamed ones are internal). A module with none
-/// is left out. Two modules of one name are told apart by their position (`Delay (2)`).
+/// is left out, and so is a note effect (its params act ahead of playback, not as it plays). Two modules of one name are told apart by their position (`Delay (2)`).
 pub fn lockable_modules(channel: &Channel) -> Vec<LockModule> {
     let mut out: Vec<LockModule> = Vec::new();
     let mut seen: Vec<(&str, usize)> = Vec::new();
@@ -25,6 +25,10 @@ pub fn lockable_modules(channel: &Channel) -> Vec<LockModule> {
         let Some(spec) = module_spec(module.type_id) else {
             continue;
         };
+        // A note effect (Snake, the Arpeggiator, ...) works out its notes ahead: its params are no target at run time.
+        if spec.role == crate::params::Role::NoteEffect {
+            continue;
+        }
         let params: Vec<_> = (spec.params.iter().enumerate())
             .filter(|(index, param)| {
                 let smooth = matches!(param.kind, ParamKind::Continuous { .. });
