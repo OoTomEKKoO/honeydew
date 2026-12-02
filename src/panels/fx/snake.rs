@@ -25,8 +25,8 @@ use crate::ui::UiCtx;
 use crate::ui::widgets::paint_arc_dial;
 
 /// The card's heights in U: compact (the default) and expanded.
-pub const COMPACT_HEIGHT: f32 = 20.0;
-pub const EXPANDED_HEIGHT: f32 = 26.5;
+pub const COMPACT_HEIGHT: f32 = 19.2;
+pub const EXPANDED_HEIGHT: f32 = 25.6;
 
 /// The card's height for `params`: expanded while the Size param is on its second item.
 pub fn height(params: &[f32]) -> f32 {
@@ -206,7 +206,7 @@ fn grid(
             cell.center(),
             Align2::CENTER_CENTER,
             label,
-            m.font_id(FontSize::Pt8),
+            m.font_id(FontSize::Pt10),
             text,
         );
         if response.clicked() {
@@ -310,6 +310,14 @@ fn grid(
             (ink.gamma_multiply(alpha), false),
             (response.hovered(), response.is_pointer_button_down_on()),
         );
+        if !on {
+            // A step that is off: the whole knob goes dark, the card's colour over it.
+            ui.painter().circle_filled(
+                centre,
+                0.56 * d,
+                colors.module_fill.to_color32().gamma_multiply(0.8),
+            );
+        }
         ui.painter().text(
             Pos2::new(rect.center().x, rect.bottom() - label_h / 2.0),
             Align2::CENTER_CENTER,
@@ -328,9 +336,9 @@ const EXPANDED: Show = Show::Item(LAYOUT, 1);
 /// controls' ids start at `base`. `small`: the compact heights.
 fn block(base: u32, small: bool) -> Part {
     let (display_h, drop_h, knob_h) = if small {
-        (9.7, 2.6, 2.6)
+        (9.7, 2.2, 2.6)
     } else {
-        (14.1, 2.8, 4.2)
+        (14.1, 2.4, 4.2)
     };
     let dropdown = |id: u32, label: &'static str, p: usize| spinner(id, label).p(p).compact();
     vstack([

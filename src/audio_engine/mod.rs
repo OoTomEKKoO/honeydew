@@ -368,8 +368,8 @@ impl SongAudioEngine {
             }
             for module in &channel.rack.modules {
                 let id = module.instance_id;
-                // An Arpeggiator's or a Note Echo's panel shows its live state too; it has no params here.
-                let traced = matches!(module.type_id, 47 | 51);
+                // An Arpeggiator's, a Note Echo's or a Snake's panel shows its live state too; it has no params here.
+                let traced = matches!(module.type_id, 47 | 51 | honeydew_audio::snake::SNAKE);
                 if !modules.iter().any(|(instrument, _)| *instrument == id)
                     && bridge.audio.effect(channel_index, id).is_none()
                     && !traced

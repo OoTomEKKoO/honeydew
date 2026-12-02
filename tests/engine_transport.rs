@@ -337,6 +337,33 @@ fn an_arpeggiator_and_a_note_echo_show_their_live_state_through_their_meters() {
 }
 
 #[test]
+fn a_snake_shows_the_cell_that_plays_through_its_meter() {
+    // Its steps are worked out ahead; the engine looks the cell up where the transport stands (the panel's marker).
+    use honeydew_audio::snake as sn;
+    let mut song = song(&[note(0, 4.0)]);
+    let id = song.channels[1].rack.insert(0, sn::SNAKE);
+    {
+        let params = &mut song.channels[1].rack.get_mut(id).unwrap().params;
+        params[sn::SPEED] = 6.0 / 7.0; // 4n
+        params[sn::SHAPE] = 0.0; // Rows
+    }
+    let mut engine = SongAudioEngine::new(&song, 48_000.0).unwrap();
+    let meter = (0..engine.meter_count())
+        .find(|&i| engine.meter_key(i).channel == 1 && engine.meter_key(i).instance_id == id)
+        .expect("Snake has a meter");
+    let cell = |engine: &SongAudioEngine| honeydew_audio::analysis::snake(engine.analysis(meter));
+    render(&mut engine, 4800, 512);
+    assert_eq!(cell(&engine), None, "stopped");
+    engine.play();
+    // Half a second at 120 BPM is beat 1: the second step, cell 1 (the first began on beat 0).
+    render(&mut engine, 24_000 + 2400, 512);
+    assert_eq!(cell(&engine), Some(1));
+    engine.stop();
+    render(&mut engine, 512, 512);
+    assert_eq!(cell(&engine), None);
+}
+
+#[test]
 fn a_param_set_several_times_at_one_frame_acts_once_at_its_last_value() {
     // Pitcher 2's Low Latency (p25) switch rebuilds its analysis, which resets it. Saved Off and
     // automated On from tick 0, each wrap restores Off and then On at one frame, and the lane holds On, Off, On at tick
