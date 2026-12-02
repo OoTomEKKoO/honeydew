@@ -66,9 +66,9 @@ pub mod build;
 pub(crate) mod cstm;
 mod fx;
 
-/// Snake's card height in U (`ui::rack::ui_height`).
-pub fn fx_snake_height() -> f32 {
-    fx::snake::HEIGHT
+/// Snake's card height in U for its `params` (compact, or expanded by its Size param): `ui::rack::card_height`.
+pub fn fx_snake_height(params: &[f32]) -> f32 {
+    fx::snake::height(params)
 }
 pub(crate) mod modulation;
 pub(crate) use fx::couple_param;

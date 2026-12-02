@@ -1,43 +1,64 @@
-//! Snake (`honeydew_audio::snake`): Honeydew's own panel after the MDD Snake device. The page list at the left (Notes,
-//! Gates, Velocities, Custom, Chance, Ratchets), the 4 × 4 grid of step knobs at the right under four buttons (Random
-//! and Reset for the shown page, and for every page), then the sequence's controls: Direction, Speed, Steps, Shift,
-//! the Shape and the Scale on its Fundamental, and the Notes' Octave and Range, Gate Length and Swing.
+//! Snake (`honeydew_audio::snake`): Honeydew's own panel after the MDD Snake device, in two sizes (the Size param, the
+//! expand button at the right end of the button row): compact, the default, and expanded, with bigger knobs.
 //!
-//! The grid is drawn here ([`grid`]): a step is a knob in the channel colour (a drag up or down sets it) under its
-//! note name on the Notes page (the key it plays after the scale), else its value. A tap switches a step off and on;
-//! a step that is off is dimmed and plays nothing, its values kept.
+//! The first display ([`grid`]) draws what the builder has no part for: at the left a dark container with the six
+//! pages (Notes, Gates, Velocities, Custom, Chance, Ratchets); over the grid a row of flat buttons (Random and Reset
+//! for the shown page, then for every page, and the expand button); and the 4 × 4 grid of step knobs, drawn as every
+//! arc knob of the app is ([`paint_arc_dial`]). A drag up or down sets a step, a tap switches it off and on; a step
+//! that is off is dimmed and plays nothing, its values kept. Under a knob its note name (Notes) or its value.
+//!
+//! Under the grid: Direction, Speed and Shape in a row of dropdowns, Fundamental and Scale in another, and the six
+//! small knobs Steps, Shift, Octave, Range, Gate and Swing in one row.
 
-use eframe::egui::{Align2, Color32, Id, Pos2, Rect, Sense, Shape, Stroke, Ui, vec2};
+use eframe::egui::{Align2, Color32, Id, Pos2, Rect, Sense, Stroke, Ui, vec2};
+use honeydew_audio::analysis;
 use honeydew_audio::snake::{
-    self as s, CELLS, DEFAULTS, DIRECTION, FUNDAMENTAL, GATE_LENGTH, KEYS, OCTAVE, PAGE, RANGE,
-    SCALE, SHAPE, SHIFT, SPEED, STEPS, SWING,
+    self as s, CELLS, DEFAULTS, DIRECTION, FUNDAMENTAL, GATE_LENGTH, KEYS, LAYOUT, OCTAVE, PAGE,
+    RANGE, SCALE, SHAPE, SHIFT, SPEED, STEPS, SWING,
 };
 
+use super::live_analysis;
+use crate::icons::{IconId, draw_icon};
 use crate::metrics::FontSize;
 use crate::panels::build::*;
 use crate::ui::UiCtx;
+use crate::ui::widgets::paint_arc_dial;
 
-/// The panel's height in U: the grid of 4 rows and its buttons over three rows of controls.
-pub const HEIGHT: f32 = 27.0;
+/// The card's heights in U: compact (the default) and expanded.
+pub const COMPACT_HEIGHT: f32 = 20.0;
+pub const EXPANDED_HEIGHT: f32 = 26.5;
 
-/// A page of the grid: its first param and the text a value shows as.
-#[derive(Clone, Copy)]
-struct Page {
-    first: usize,
+/// The card's height for `params`: expanded while the Size param is on its second item.
+pub fn height(params: &[f32]) -> f32 {
+    if params.get(LAYOUT).is_some_and(|&v| v >= 0.5) {
+        EXPANDED_HEIGHT
+    } else {
+        COMPACT_HEIGHT
+    }
 }
 
-const PAGES: [Page; 6] = [
-    Page { first: s::NOTES },
-    Page { first: s::GATES },
-    Page {
-        first: s::VELOCITIES,
-    },
-    Page { first: s::CUSTOM },
-    Page {
-        first: s::PROBABILITY,
-    },
-    Page { first: s::RATCHETS },
+/// A page of the grid: its first param.
+const PAGES: [usize; 6] = [
+    s::NOTES,
+    s::GATES,
+    s::VELOCITIES,
+    s::CUSTOM,
+    s::PROBABILITY,
+    s::RATCHETS,
 ];
+
+/// The pages' names on the container's rows.
+const PAGE_NAMES: [&str; 6] = [
+    "Notes",
+    "Gates",
+    "Velocities",
+    "Custom",
+    "Chance",
+    "Ratchets",
+];
+
+/// The buttons over the grid, in order: the first two act on the shown page, the next two on all.
+const BUTTONS: [&str; 4] = ["Random", "Reset", "Random All", "Reset All"];
 
 /// The note name of MIDI key `key` (C4 is 60).
 fn key_name(key: i16) -> String {
@@ -71,7 +92,7 @@ fn dragged(v: f32, dy: f32, h: f32) -> f32 {
     (v + dy / (1.6 * h)).clamp(0.0, 1.0)
 }
 
-/// `v` as a random value for `page` (`seed` mixed): any value, except that Chance stays mostly sure and Ratchets
+/// A random value for `page`, from `seed` (advanced): any value, except that Chance stays mostly sure and Ratchets
 /// mostly single.
 fn random_value(page: usize, seed: &mut u64) -> f32 {
     *seed ^= *seed << 13;
@@ -85,23 +106,28 @@ fn random_value(page: usize, seed: &mut u64) -> f32 {
     }
 }
 
-/// An arc from 135° round the top to 405°, as points, over the fraction `from`…`to` of it.
-fn arc(centre: Pos2, r: f32, from: f32, to: f32) -> Vec<Pos2> {
-    let n = ((to - from) * 24.0).ceil().max(2.0) as usize;
-    (0..=n)
-        .map(|k| {
-            let t = from + (to - from) * k as f32 / n as f32;
-            let a = (135.0 + 270.0 * t).to_radians();
-            centre + r * vec2(a.cos(), a.sin())
-        })
-        .collect()
+/// The display `rect`'s parts, in points: the pages' container at the left, the button row over the grid, and the
+/// grid under it; the container is flush with the grid's top and bottom.
+fn areas(rect: Rect, u: f32) -> (Rect, Rect, Rect) {
+    let expanded = rect.height() > 12.0 * u;
+    let bar_h = if expanded { 1.8 * u } else { 1.4 * u };
+    let container_w = (0.3 * rect.width()).min(5.0 * u);
+    let gap = 0.3 * u;
+    let (x, top) = (rect.left() + container_w + gap, rect.top() + bar_h);
+    let grid = Rect::from_min_max(Pos2::new(x, top), rect.max);
+    let bar = Rect::from_min_max(
+        rect.min.max(Pos2::new(x, rect.top())),
+        Pos2::new(rect.right(), top),
+    );
+    let container = Rect::from_min_max(
+        Pos2::new(rect.left(), top),
+        Pos2::new(rect.left() + container_w, rect.bottom()),
+    );
+    (container, bar, grid)
 }
 
-/// The pill buttons over the grid, in order.
-const BUTTONS: [&str; 4] = ["Random", "Reset", "Random All", "Reset All"];
-
-/// The grid and its buttons: draws them and takes their touches, writing the params it changes and returning their
-/// indices.
+/// The display: the pages' container, the buttons and the grid; takes their touches, writes the params it changes and
+/// returns their indices.
 fn grid(
     ui: &mut Ui,
     cx: &UiCtx,
@@ -113,38 +139,69 @@ fn grid(
 ) -> Vec<usize> {
     let (m, colors) = (cx.m, &cx.theme.colors);
     let u = m.u(1.0);
-    let (text, fill, control) = (
+    let (text, container_fill, lift) = (
         colors.text.to_color32(),
-        colors.module_fill.to_color32(),
         colors.control_fill.to_color32(),
+        colors.menu_fill.to_color32(),
     );
-    let page = (6.0 * 0.999 * module.params.get(PAGE).copied().unwrap_or(0.0)) as usize;
-    let page = page.min(5);
-    let first = PAGES[page].first;
+    let page = ((6.0 * 0.999 * module.params.get(PAGE).copied().unwrap_or(0.0)) as usize).min(5);
+    let first = PAGES[page];
+    let (container, bar, area) = areas(rect, u);
     let mut edited = Vec::new();
+    let set = |module: &mut ModuleInstance, at: usize, value: f32, edited: &mut Vec<usize>| {
+        if let Some(v) = module.params.get_mut(at)
+            && *v != value
+        {
+            *v = value;
+            edited.push(at);
+        }
+    };
 
-    // The buttons, a row 1.6 U tall across the top.
-    let bar = Rect::from_min_size(rect.min, vec2(rect.width(), 1.6 * u));
-    let button_w = bar.width() / BUTTONS.len() as f32;
+    // The pages: a dark container at the left, the shown one lifted and in plain text, the others in the channel colour.
+    ui.painter().rect_filled(container, 0.5 * u, container_fill);
+    let row_h = container.height() / 6.0;
+    for (i, name) in PAGE_NAMES.iter().enumerate() {
+        let row = Rect::from_min_size(
+            container.min + vec2(0.0, i as f32 * row_h),
+            vec2(container.width(), row_h),
+        );
+        let response = ui.interact(row, id.with(("page", i)), Sense::click());
+        if i == page {
+            ui.painter()
+                .rect_filled(row.shrink2(vec2(0.2 * u, 0.1 * u)), 0.4 * u, lift);
+        }
+        ui.painter().text(
+            row.center(),
+            Align2::CENTER_CENTER,
+            name,
+            m.font_id(FontSize::Pt10),
+            if i == page {
+                text
+            } else {
+                ink.gamma_multiply(0.85)
+            },
+        );
+        if response.clicked() {
+            set(module, PAGE, s::menu_value(i), &mut edited);
+        }
+    }
+
+    // The buttons over the grid, flat: only their text, lit while pressed, and the expand button at the right end.
+    let expand_w = 1.8 * u;
+    let button_w = (bar.width() - expand_w) / BUTTONS.len() as f32;
     for (k, label) in BUTTONS.iter().enumerate() {
         let cell = Rect::from_min_size(
             bar.min + vec2(k as f32 * button_w, 0.0),
             vec2(button_w, bar.height()),
-        )
-        .shrink2(vec2(0.2 * u, 0.15 * u));
-        let response = ui.interact(cell, id.with(("button", k)), Sense::click());
-        let fill = if response.is_pointer_button_down_on() {
-            ink.gamma_multiply(0.5)
-        } else {
-            fill
-        };
-        ui.painter().rect_filled(cell, cell.height() / 2.0, fill);
-        ui.painter().rect_stroke(
-            cell,
-            cell.height() / 2.0,
-            Stroke::new(1.0 / m.ppp(), ink),
-            eframe::egui::StrokeKind::Inside,
         );
+        let response = ui.interact(cell, id.with(("button", k)), Sense::click());
+        if response.is_pointer_button_down_on() {
+            ui.painter().rect_filled(
+                cell.shrink2(vec2(0.1 * u, 0.15 * u)),
+                0.4 * u,
+                ink.gamma_multiply(0.25),
+            );
+        }
         ui.painter().text(
             cell.center(),
             Align2::CENTER_CENTER,
@@ -158,76 +215,103 @@ fn grid(
             let pages: Vec<usize> = if k < 2 { vec![page] } else { (0..6).collect() };
             for &pg in &pages {
                 for cell in 0..CELLS {
-                    let at = PAGES[pg].first + cell;
+                    let at = PAGES[pg] + cell;
                     let new = if k % 2 == 0 {
                         random_value(pg, &mut seed)
                     } else {
                         DEFAULTS[at]
                     };
-                    if module.params[at] != new {
-                        module.params[at] = new;
-                        edited.push(at);
-                    }
+                    set(module, at, new, &mut edited);
                 }
             }
             if k == 3 {
                 for cell in 0..CELLS {
                     let at = s::STEP_ON + cell;
-                    if module.params[at] != DEFAULTS[at] {
-                        module.params[at] = DEFAULTS[at];
-                        edited.push(at);
-                    }
+                    set(module, at, DEFAULTS[at], &mut edited);
                 }
             }
         }
     }
+    let toggle = Rect::from_min_size(
+        Pos2::new(bar.right() - expand_w, bar.top()),
+        vec2(expand_w, bar.height()),
+    );
+    let expanded = module.params.get(LAYOUT).is_some_and(|&v| v >= 0.5);
+    let response = ui.interact(toggle, id.with("expand"), Sense::click());
+    draw_icon(
+        ui.painter(),
+        toggle,
+        IconId::Expand,
+        if expanded { ink } else { text },
+        0.6,
+        m,
+    );
+    if response.clicked() {
+        set(
+            module,
+            LAYOUT,
+            if expanded { 0.0 } else { 1.0 },
+            &mut edited,
+        );
+    }
 
-    // The 4 × 4 knobs under them.
-    let area = Rect::from_min_max(pos2_below(bar), rect.max);
+    // The 4 × 4 knobs. The one that plays is marked while the transport runs (the engine's feed).
+    let playing = live_analysis(ui, module.instance_id).and_then(|slab| analysis::snake(&slab));
+    if playing.is_some() {
+        ui.ctx().request_repaint();
+    }
     let (cell_w, cell_h) = (area.width() / 4.0, area.height() / 4.0);
+    let label_h = 0.8 * u;
     for cell in 0..CELLS {
         let (row, col) = (cell / 4, cell % 4);
         let rect = Rect::from_min_size(
             area.min + vec2(col as f32 * cell_w, row as f32 * cell_h),
             vec2(cell_w, cell_h),
         );
-        let on = module.params[s::STEP_ON + cell] >= 0.5;
         let value = module.params[first + cell];
         let response = ui.interact(rect, id.with(("step", cell)), Sense::click_and_drag());
         if response.dragged() {
-            let new = dragged(value, -response.drag_delta().y, rect.height());
-            if new != value {
-                module.params[first + cell] = new;
-                edited.push(first + cell);
-            }
+            set(
+                module,
+                first + cell,
+                dragged(value, -response.drag_delta().y, rect.height()),
+                &mut edited,
+            );
         } else if response.clicked() {
-            module.params[s::STEP_ON + cell] = if on { 0.0 } else { 1.0 };
-            edited.push(s::STEP_ON + cell);
+            let on = module.params[s::STEP_ON + cell] >= 0.5;
+            set(
+                module,
+                s::STEP_ON + cell,
+                if on { 0.0 } else { 1.0 },
+                &mut edited,
+            );
         }
         let on = module.params[s::STEP_ON + cell] >= 0.5;
         let value = module.params[first + cell];
-        let alpha = if on { 1.0 } else { 0.35 };
-        let label_h = 0.9 * u;
-        let knob = Rect::from_min_max(rect.min, rect.max - vec2(0.0, label_h)).shrink(0.15 * u);
-        let (centre, r) = (knob.center(), 0.42 * knob.width().min(knob.height()));
-        let painter = ui.painter();
-        painter.add(Shape::line(
-            arc(centre, r, 0.0, 1.0),
-            Stroke::new(0.28 * u, control),
-        ));
-        if value > 0.0 {
-            painter.add(Shape::line(
-                arc(centre, r, 0.0, value),
-                Stroke::new(0.28 * u, ink.gamma_multiply(alpha)),
-            ));
-        }
-        let a = (135.0 + 270.0 * value).to_radians();
-        painter.line_segment(
-            [centre, centre + 0.8 * r * vec2(a.cos(), a.sin())],
-            Stroke::new(0.12 * u, text.gamma_multiply(alpha)),
+        let alpha = if on { 1.0 } else { 0.3 };
+        let d = (rect.width() * 0.85).min(rect.height() - label_h);
+        let centre = Pos2::new(
+            rect.center().x,
+            rect.top() + (rect.height() - label_h) / 2.0,
         );
-        painter.text(
-            Pos2::new(rect.center().x, rect.bottom() - 0.45 * u),
+        if playing == Some(cell) {
+            // A soft disc in the channel colour behind it and a ring round it.
+            ui.painter()
+                .circle_filled(centre, 0.62 * d, ink.gamma_multiply(0.25));
+            ui.painter()
+                .circle_stroke(centre, 0.62 * d, Stroke::new(m.t() * 1.5, text));
+        }
+        paint_arc_dial(
+            ui,
+            cx,
+            centre,
+            d,
+            value,
+            (ink.gamma_multiply(alpha), false),
+            (response.hovered(), response.is_pointer_button_down_on()),
+        );
+        ui.painter().text(
+            Pos2::new(rect.center().x, rect.bottom() - label_h / 2.0),
             Align2::CENTER_CENTER,
             value_text(page, value, &module.params),
             m.font_id(FontSize::Pt8),
@@ -237,53 +321,50 @@ fn grid(
     edited
 }
 
-/// The corner under the bar: its left edge, its bottom.
-fn pos2_below(bar: Rect) -> Pos2 {
-    Pos2::new(bar.left(), bar.bottom())
+const COMPACT: Show = Show::Item(LAYOUT, 0);
+const EXPANDED: Show = Show::Item(LAYOUT, 1);
+
+/// The panel's rows in one size: the display `id` of the given height, two rows of dropdowns and the knob row; the
+/// controls' ids start at `base`. `small`: the compact heights.
+fn block(base: u32, small: bool) -> Part {
+    let (display_h, drop_h, knob_h) = if small {
+        (9.7, 2.6, 2.6)
+    } else {
+        (14.1, 2.8, 4.2)
+    };
+    let dropdown = |id: u32, label: &'static str, p: usize| spinner(id, label).p(p).compact();
+    vstack([
+        display(base)
+            .draw(grid)
+            .margins(0.2, 0.2, 0.2, 0.2)
+            .h(Size::U(display_h)),
+        hstack([
+            dropdown(base + 1, "Direction", DIRECTION),
+            dropdown(base + 2, "Speed", SPEED),
+            dropdown(base + 3, "Shape", SHAPE),
+        ])
+        .h(Size::U(drop_h)),
+        hstack([
+            dropdown(base + 4, "Fundamental", FUNDAMENTAL).w(Size::Flex(1.0)),
+            dropdown(base + 5, "Scale", SCALE).w(Size::Flex(2.0)),
+        ])
+        .h(Size::U(drop_h)),
+        hstack([
+            knob(base + 6, "Steps").p(STEPS),
+            knob(base + 7, "Shift").p(SHIFT),
+            knob(base + 8, "Octave").p(OCTAVE),
+            knob(base + 9, "Range").p(RANGE),
+            knob(base + 10, "Gate").p(GATE_LENGTH),
+            knob(base + 11, "Swing").p(SWING),
+        ])
+        .h(Size::U(knob_h)),
+    ])
 }
 
 pub(in crate::panels) fn panel() -> Panel {
-    let row = |parts: Vec<Part>, h: f32| hstack(parts).h(Size::U(h));
     Panel::new(vstack([
-        row(
-            vec![
-                list(
-                    1,
-                    "Notes · Gates · Velocities · Custom · Chance · Ratchets",
-                    Bar::Left,
-                )
-                .p(PAGE)
-                .w(Size::U(5.0)),
-                display(2).draw(grid).margins(0.3, 0.3, 0.3, 0.3),
-            ],
-            13.0,
-        ),
-        row(
-            vec![
-                spinner(3, "Direction").p(DIRECTION),
-                spinner(4, "Speed").p(SPEED),
-                knob(5, "Steps").p(STEPS),
-                knob(6, "Shift").p(SHIFT),
-            ],
-            4.0,
-        ),
-        row(
-            vec![
-                spinner(7, "Shape").p(SHAPE),
-                spinner(8, "Fundamental").p(FUNDAMENTAL),
-                spinner(9, "Scale").p(SCALE),
-            ],
-            4.0,
-        ),
-        row(
-            vec![
-                knob(10, "Octave").p(OCTAVE),
-                knob(11, "Range").p(RANGE),
-                knob(12, "Gate").p(GATE_LENGTH),
-                knob(13, "Swing").p(SWING),
-            ],
-            4.0,
-        ),
+        block(2, true).show(COMPACT),
+        block(22, false).show(EXPANDED),
     ]))
 }
 
@@ -294,31 +375,39 @@ mod tests {
     use eframe::egui::{Event, PointerButton, pos2};
 
     fn rig() -> Rig {
-        let (_, content) = card(HEIGHT);
+        let (_, content) = card(COMPACT_HEIGHT);
         Rig::new(s::SNAKE, panel(), content)
     }
 
-    /// The centre of grid cell `cell` and the grid's button bar, as `grid` lays them out in the display's rect (the
-    /// display's margins are 0.3 U).
-    fn cell_centre(rig: &Rig, cell: usize) -> eframe::egui::Pos2 {
-        let area = rig.rect_of(2).shrink(0.3 * U);
-        let top = area.top() + 1.6 * U;
-        let (w, h) = (area.width() / 4.0, (area.bottom() - top) / 4.0);
+    /// The display's rect without its margins (0.2 U).
+    fn display_rect(rig: &Rig) -> Rect {
+        rig.rect_of(2).shrink(0.2 * U)
+    }
+
+    fn cell_centre(rig: &Rig, cell: usize) -> Pos2 {
+        let (_, _, area) = areas(display_rect(rig), U);
+        let (w, h) = (area.width() / 4.0, area.height() / 4.0);
         pos2(
             area.left() + (cell % 4) as f32 * w + w / 2.0,
-            top + (cell / 4) as f32 * h + h / 2.0,
+            area.top() + (cell / 4) as f32 * h + h / 2.0,
         )
     }
 
-    fn button_centre(rig: &Rig, k: usize) -> eframe::egui::Pos2 {
-        let area = rig.rect_of(2).shrink(0.3 * U);
+    fn button_centre(rig: &Rig, k: usize) -> Pos2 {
+        let (_, bar, _) = areas(display_rect(rig), U);
+        let w = (bar.width() - 1.8 * U) / 4.0;
+        pos2(bar.left() + (k as f32 + 0.5) * w, bar.center().y)
+    }
+
+    fn page_centre(rig: &Rig, page: usize) -> Pos2 {
+        let (container, _, _) = areas(display_rect(rig), U);
         pos2(
-            area.left() + (k as f32 + 0.5) * area.width() / 4.0,
-            area.top() + 0.8 * U,
+            container.center().x,
+            container.top() + (page as f32 + 0.5) * container.height() / 6.0,
         )
     }
 
-    fn press(rig: &mut Rig, at: eframe::egui::Pos2, pressed: bool) {
+    fn press(rig: &mut Rig, at: Pos2, pressed: bool) {
         rig.frame(vec![Event::PointerButton {
             pos: at,
             button: PointerButton::Primary,
@@ -351,13 +440,18 @@ mod tests {
     }
 
     #[test]
-    fn the_notes_page_names_the_keys_and_the_other_pages_show_their_values() {
+    fn the_pages_container_switches_the_page_and_the_texts_follow() {
         let mut rig = rig();
         // The defaults on the Notes page: C2 first (the scale's C), the next the D above it.
         let has = |rig: &Rig, text: &str| rig.texts().iter().any(|(t, _)| t == text);
         assert!(has(&rig, "C2") && has(&rig, "D2"), "{:?}", rig.texts());
+        for name in PAGE_NAMES {
+            assert!(has(&rig, name), "{name}");
+        }
         // The Velocities page (the third of six): every default is 100 of 127.
-        rig.module.params[PAGE] = 0.5;
+        rig.click(page_centre(&rig, 2));
+        assert_eq!(rig.module.params[PAGE], s::menu_value(2));
+        // The next frame draws the new page.
         rig.frame(vec![]);
         assert!(has(&rig, "79%") && !has(&rig, "D2"), "{:?}", rig.texts());
     }
@@ -389,6 +483,42 @@ mod tests {
             (0..CELLS).all(|i| rig.module.params[s::VELOCITIES + i] == DEFAULTS[s::VELOCITIES + i])
         );
         assert_eq!(rig.module.params[s::STEP_ON + 3], 1.0);
+    }
+
+    /// The expand button turns the card between its two sizes, and the height follows the Size param.
+    #[test]
+    fn the_expand_button_switches_between_the_compact_and_the_expanded_card() {
+        let mut rig = rig();
+        assert_eq!(height(&rig.module.params), COMPACT_HEIGHT);
+        let (_, bar, _) = areas(display_rect(&rig), U);
+        rig.click(pos2(bar.right() - 0.9 * U, bar.center().y));
+        assert_eq!(rig.module.params[LAYOUT], 1.0);
+        assert_eq!(height(&rig.module.params), EXPANDED_HEIGHT);
+        const { assert!(EXPANDED_HEIGHT > COMPACT_HEIGHT + 4.0) };
+        // No size in params saved before it: compact.
+        assert_eq!(height(&DEFAULTS[..LAYOUT]), COMPACT_HEIGHT);
+    }
+
+    #[test]
+    fn the_container_is_flush_with_the_grid_and_the_rows_fit_the_card() {
+        let rig = rig();
+        let (container, bar, area) = areas(display_rect(&rig), U);
+        assert_eq!(
+            (container.top(), container.bottom()),
+            (area.top(), area.bottom())
+        );
+        assert!(bar.bottom() == area.top() && container.right() < area.left());
+        // The display and the three rows under it fit the compact card's content rect.
+        let (_, content) = card(COMPACT_HEIGHT);
+        assert!(rig.rect_of(2).bottom() < content.bottom());
+        for id in [3, 6, 8, 9, 10, 11, 12, 13] {
+            assert!(
+                rig.rect_of(id).bottom() <= content.bottom() + 1.0,
+                "#{id}: {:?} vs {:?}",
+                rig.rect_of(id),
+                content
+            );
+        }
     }
 
     #[test]

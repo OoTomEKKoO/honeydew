@@ -157,6 +157,20 @@ fn paint_arc_knob(
     center: Pos2,
     d: f32,
     v: f32,
+    state: (bool, bool),
+) -> Ring {
+    dial_ring(ui, cx, center, d, v, (c.channel, c.bipolar), state)
+}
+
+/// [`paint_arc_knob`] without a [`Control`]: the knob of diameter `d` at `center` for a value `v`, in `channel` colour
+/// (`bipolar`: the value runs from the middle), and its [`Ring`].
+fn dial_ring(
+    ui: &Ui,
+    cx: &UiCtx,
+    center: Pos2,
+    d: f32,
+    v: f32,
+    (channel, bipolar): (Color32, bool),
     (lit, touched): (bool, bool),
 ) -> Ring {
     let (colors, painter) = (&cx.theme.colors, ui.painter());
@@ -170,15 +184,12 @@ fn paint_arc_knob(
         Stroke::new(stroke, text.gamma_multiply(0.18)),
     ));
     // The value, from the rest to where the knob stands.
-    let rest = if c.bipolar { 0.5 } else { 0.0 };
+    let rest = if bipolar { 0.5 } else { 0.0 };
     if (v - rest).abs() > 1e-4 {
         let value = arc_between(center, radius, rest, v);
-        painter.add(PathShape::line(
-            value.clone(),
-            Stroke::new(stroke, c.channel),
-        ));
+        painter.add(PathShape::line(value.clone(), Stroke::new(stroke, channel)));
         if let Some(&end) = value.last() {
-            painter.circle_filled(end, stroke * 0.5, c.channel);
+            painter.circle_filled(end, stroke * 0.5, channel);
         }
     }
     // The body: solid and a little lighter than the panel, with a soft light from above and a dark rim; brighter while touched.
@@ -199,7 +210,7 @@ fn paint_arc_knob(
     );
     if lit {
         let wash = if touched { WASH * 2.0 } else { WASH };
-        painter.circle_filled(center, body, c.channel.gamma_multiply(wash));
+        painter.circle_filled(center, body, channel.gamma_multiply(wash));
     }
     // The pointer.
     let (sin, cos) = dot_angle(v).sin_cos();
@@ -219,6 +230,20 @@ fn paint_arc_knob(
         dot_r: stroke * 0.5,
         halo_r: stroke,
     }
+}
+
+/// The arc knob for a panel that draws knobs of its own, such as Snake's step grid: [`paint_arc_knob`] without a
+/// [`Control`]. The drawing, its radii and the pointer are the arc knob's, so such knobs look like every other.
+pub fn paint_arc_dial(
+    ui: &Ui,
+    cx: &UiCtx,
+    center: Pos2,
+    d: f32,
+    v: f32,
+    (channel, bipolar): (Color32, bool),
+    state: (bool, bool),
+) {
+    dial_ring(ui, cx, center, d, v, (channel, bipolar), state);
 }
 
 /// The polyline from knob value `from` to value `to` on the circle of `radius`: a point every 4 degrees at most, along

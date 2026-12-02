@@ -1305,6 +1305,38 @@ fn an_arpeggiators_trace_puts_its_playhead_on_the_steps_it_plays() {
 }
 
 #[test]
+fn a_snakes_trace_names_the_cell_that_plays_on_each_beat() {
+    // 4n steps on the Rows shape, a key held from beat 0 to 1.5 (the traces cover beats 0 to 2): cells 0 and 1.
+    use honeydew_audio::analysis::{note_effect_state, snake};
+    use honeydew_audio::snake as sn;
+    let mut params = sn::DEFAULTS.to_vec();
+    params[sn::SPEED] = 6.0 / 7.0;
+    params[sn::SHAPE] = 0.0;
+    let input = [
+        InputNoteEvent::on(0.0, 60, 100),
+        InputNoteEvent::off(1.5, 60),
+    ];
+    let (output, traces) = traced(vec![module(sn::SNAKE, 2, params)], &input);
+    assert!(
+        output.iter().all(|e| e.pitch != 60),
+        "its own notes play, not the key"
+    );
+    let [trace] = &traces[..] else {
+        panic!("{traces:?}")
+    };
+    let at = |beat: f64, rolls: bool| {
+        let mut slab = [0.0; 2];
+        note_effect_state(trace, beat, rolls, &mut slab);
+        snake(&slab)
+    };
+    assert_eq!(
+        (at(0.0, true), at(0.9, true), at(1.0, true), at(1.7, true)),
+        (Some(0), Some(0), Some(1), Some(1))
+    );
+    assert_eq!(at(1.0, false), None, "stopped");
+}
+
+#[test]
 fn a_note_echos_trace_is_pending_from_a_played_note_until_its_last_echo_ends() {
     use honeydew_audio::analysis::{note_echo, note_effect_state};
     use honeydew_audio::note_effects::NoteEffectTrace;

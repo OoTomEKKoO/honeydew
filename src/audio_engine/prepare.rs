@@ -466,9 +466,9 @@ pub(super) fn add_traces(
 /// The note effect a trace is of.
 pub(super) fn trace_id(trace: &NoteEffectTrace) -> i32 {
     match trace {
-        NoteEffectTrace::Arp { instance_id, .. } | NoteEffectTrace::Echo { instance_id, .. } => {
-            *instance_id
-        }
+        NoteEffectTrace::Arp { instance_id, .. }
+        | NoteEffectTrace::Echo { instance_id, .. }
+        | NoteEffectTrace::Snake { instance_id, .. } => *instance_id,
     }
 }
 

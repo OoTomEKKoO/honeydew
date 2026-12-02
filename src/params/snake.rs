@@ -189,6 +189,7 @@ static PARAM_SPECS: [P; PARAMS] = {
         Display::linear(0.0, 100.0, 0, " %"),
     );
     p[s::PAGE] = P::menu("Page", DEFAULTS[s::PAGE], &PAGES);
+    p[s::LAYOUT] = P::menu("Size", DEFAULTS[s::LAYOUT], &["Compact", "Expanded"]);
     p
 };
 

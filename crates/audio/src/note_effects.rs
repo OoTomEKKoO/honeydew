@@ -44,6 +44,11 @@ pub enum NoteEffectTrace {
         instance_id: i32,
         clocks: [Vec<ClockMark>; 2],
     },
+    /// A Snake's steps as they ran, in beat order: the panel marks the cell that plays.
+    Snake {
+        instance_id: i32,
+        steps: Vec<snake::SnakeStep>,
+    },
     /// A Note Echo's spans (beats) from a played note's start until its last echo ends, merged and in order: while
     /// the transport is in one, echoes are pending.
     Echo {
@@ -108,6 +113,11 @@ impl NoteEffectRack {
             if module.type_id == 49 && module.params.len() == 5 {
                 module.params.resize(count, 0.0);
                 module.params[6] = 0.5;
+            }
+            // A Snake saved before a param was added to it: the params it lacks take their defaults.
+            if module.type_id == SNAKE && module.params.len() < count {
+                let have = module.params.len();
+                module.params.extend_from_slice(&snake::DEFAULTS[have..]);
             }
             if module.params.len() < count || !module.params.iter().all(valid) {
                 return Err(NoteEffectError::InvalidParameter);
@@ -185,7 +195,7 @@ impl NoteEffectRack {
                     }
                     Ok(())
                 })?;
-                let mut made = Vec::new();
+                let (mut made, mut steps) = (Vec::new(), Vec::new());
                 snake::notes(
                     module.instance_id,
                     &module.params,
@@ -193,7 +203,12 @@ impl NoteEffectRack {
                     &held,
                     end_beat,
                     &mut made,
+                    &mut steps,
                 );
+                traces.push(NoteEffectTrace::Snake {
+                    instance_id: module.instance_id,
+                    steps,
+                });
                 generated.extend(made.into_iter().map(|n| Note {
                     start: n.start,
                     end: n.end,

@@ -538,6 +538,7 @@ pub fn note_effect_len(trace: &NoteEffectTrace) -> usize {
     match trace {
         NoteEffectTrace::Arp { .. } => 4,
         NoteEffectTrace::Echo { .. } => 1,
+        NoteEffectTrace::Snake { .. } => 2,
     }
 }
 
@@ -562,6 +563,16 @@ pub fn note_effect_state(trace: &NoteEffectTrace, beat: f64, rolls: bool, slab: 
                 slab[2 * k] = f32::from(u8::from(step.is_some()));
                 slab[2 * k + 1] = step.unwrap_or(0.0) as f32;
             }
+        }
+        NoteEffectTrace::Snake { steps, .. } => {
+            // The step whose span holds `beat`: running (1) and the grid cell it plays.
+            let at = steps.partition_point(|step| step.beat <= beat);
+            let step = at
+                .checked_sub(1)
+                .map(|i| steps[i])
+                .filter(|step| rolls && beat < step.beat + step.interval);
+            slab[0] = f32::from(u8::from(step.is_some()));
+            slab[1] = step.map_or(0.0, |step| f32::from(step.cell));
         }
         NoteEffectTrace::Echo { pending, .. } => {
             let at = pending.partition_point(|span| span.1 <= beat);
@@ -707,6 +718,14 @@ pub fn arpeggiator(slab: &[f32]) -> Option<[Option<f32>; 2]> {
         &[run0, step0, run1, step1] => {
             Some([(run0, step0), (run1, step1)].map(|(run, step)| (run > 0.5).then_some(step)))
         }
+        _ => None,
+    }
+}
+
+/// Snake: the grid cell that plays now (`0..16`), else `None`.
+pub fn snake(slab: &[f32]) -> Option<usize> {
+    match slab {
+        &[run, cell] => (run > 0.5).then_some(cell as usize),
         _ => None,
     }
 }

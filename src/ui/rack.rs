@@ -177,7 +177,7 @@ pub fn ui_height(type_id: u16) -> Option<f32> {
         honeydew_audio::lemon::REVERB | honeydew_audio::lemon::LIMITER => 7.0,
         honeydew_audio::dynamic_eq::DYNAMIC_EQ => 11.0,
         honeydew_audio::modulator::MODULATOR => 8.5,
-        honeydew_audio::snake::SNAKE => crate::panels::fx_snake_height(),
+        honeydew_audio::snake::SNAKE => crate::panels::fx_snake_height(&[]),
         honeydew_audio::de_esser::DE_ESSER | honeydew_audio::denoise::DENOISE => 7.5,
         honeydew_audio::half_time::HALF_TIME => 6.0,
         _ => return None,
@@ -227,6 +227,10 @@ pub(crate) fn lemon_plugin(
 /// A card's height in U: its UI height, or the header alone when it is minimized or its type is unknown.
 pub fn card_height(module: &ModuleInstance) -> f32 {
     match ui_height(module.type_id) {
+        // Snake's card is compact or expanded, by its own Size param.
+        Some(_) if !module.minimized && module.type_id == honeydew_audio::snake::SNAKE => {
+            crate::panels::fx_snake_height(&module.params)
+        }
         Some(h) if !module.minimized => h,
         _ => CARD_HEADER,
     }

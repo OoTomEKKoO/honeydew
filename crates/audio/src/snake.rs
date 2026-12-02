@@ -6,7 +6,7 @@
 //! **Params**, normalized, in this order (the saved one): 0 Enable; six pages of 16 steps each ([`NOTES`], [`GATES`],
 //! [`VELOCITIES`], [`CUSTOM`], [`PROBABILITY`], [`RATCHETS`]); the 16 step switches ([`STEP_ON`]); then [`DIRECTION`],
 //! [`SPEED`], [`STEPS`], [`SHIFT`], [`SHAPE`], [`FUNDAMENTAL`], [`SCALE`], [`OCTAVE`], [`RANGE`], [`GATE_LENGTH`],
-//! [`SWING`] and the panel's [`PAGE`]. The laws from `v`:
+//! [`SWING`] and the panel's [`PAGE`] and [`LAYOUT`]. The laws from `v`:
 //! - Note step: `round(v · 12 · Range)` semitones over the base C of [`OCTAVE`] (`round(6v)`: C0 … C6), moved to the
 //!   nearest note of the Scale on the Fundamental (the lower one on a tie). Range `1 + round(5v)` octaves.
 //! - Gate step: `0.1 + 0.9v` of the step, times Gate Length `0.25 · 8^v` (1 at `v = 2/3`); never past the step.
@@ -48,7 +48,9 @@ pub const GATE_LENGTH: usize = RANGE + 1;
 pub const SWING: usize = GATE_LENGTH + 1;
 /// The page the panel shows (a menu of the six); saved with the song so that it opens where it was.
 pub const PAGE: usize = SWING + 1;
-pub const PARAMS: usize = PAGE + 1;
+/// The card's size, `round(v)`: 0 compact (the default), 1 expanded. Panel only; saved with the song.
+pub const LAYOUT: usize = PAGE + 1;
+pub const PARAMS: usize = LAYOUT + 1;
 
 /// The pages' names, in param order.
 pub const PAGES: [&str; 6] = [
@@ -136,6 +138,11 @@ pub const DEFAULTS: [f32; PARAMS] = {
     p[GATE_LENGTH] = 2.0 / 3.0;
     p
 };
+
+/// The Page param's value for page `i` of the six (a menu's item values, i/5).
+pub fn menu_value(i: usize) -> f32 {
+    i.min(5) as f32 / 5.0
+}
 
 fn index(v: f32, max: usize) -> usize {
     (v.clamp(0.0, 1.0) * max as f32).round() as usize
@@ -238,6 +245,15 @@ pub struct SnakeNote {
     pub velocity: u8,
 }
 
+/// One step of the sequence as it ran: the beat it started on (the swing included), its length in beats and the grid cell
+/// it played (or rested on), for the panel's playhead.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SnakeStep {
+    pub beat: f64,
+    pub interval: f64,
+    pub cell: u8,
+}
+
 /// A deterministic value in 0…1 from `seed` and `n` (splitmix64), the Probability's and Random's die.
 fn die(seed: u64, n: i64) -> f32 {
     let mut z = seed
@@ -282,6 +298,7 @@ pub fn notes(
     held: &[(f64, f64)],
     end_beat: f64,
     out: &mut Vec<SnakeNote>,
+    steps: &mut Vec<SnakeStep>,
 ) {
     // The spans where some key is down, joined.
     let mut spans: Vec<(f64, f64)> = held.to_vec();
@@ -315,6 +332,16 @@ pub fn notes(
             let order = path(index(now[SHAPE], 7));
             let cell = cell_at(&now, n, seed, &order);
             let on = now[0] >= 0.5 && now[STEP_ON + cell] >= 0.5;
+            let swing_delay = if n % 2 == 1 {
+                f64::from(now[SWING]) / 3.0 * interval
+            } else {
+                0.0
+            };
+            steps.push(SnakeStep {
+                beat: t + swing_delay,
+                interval,
+                cell: cell as u8,
+            });
             let beat_n = (t / interval).round() as i64;
             let sure = now[PROBABILITY + cell] >= 1.0
                 || die(seed ^ 0xA5A5, beat_n) < now[PROBABILITY + cell];
@@ -352,6 +379,7 @@ pub fn notes(
         }
     }
     out.sort_by(|a, b| a.start.total_cmp(&b.start));
+    steps.sort_by(|a, b| a.beat.total_cmp(&b.beat));
 }
 
 #[cfg(test)]
@@ -393,7 +421,7 @@ mod tests {
 
     fn run(params: &[f32], held: &[(f64, f64)]) -> Vec<SnakeNote> {
         let mut out = Vec::new();
-        notes(7, params, &[], held, 100.0, &mut out);
+        notes(7, params, &[], held, 100.0, &mut out, &mut Vec::new());
         out
     }
 
@@ -439,6 +467,21 @@ mod tests {
             half[PROBABILITY + i] = 0.5;
         }
         assert_eq!(run(&half, &[(0.0, 8.0)]), run(&half, &[(0.0, 8.0)]));
+    }
+
+    #[test]
+    fn every_step_is_reported_with_its_cell_even_a_rest() {
+        let mut p = DEFAULTS;
+        p[SPEED] = 6.0 / 7.0;
+        p[SHAPE] = 0.0;
+        p[STEP_ON + 1] = 0.0;
+        let (mut notes_out, mut steps) = (Vec::new(), Vec::new());
+        notes(7, &p, &[], &[(0.0, 3.0)], 100.0, &mut notes_out, &mut steps);
+        let cells: Vec<u8> = steps.iter().map(|s| s.cell).collect();
+        assert_eq!(cells, [0, 1, 2], "the rest on step 1 is a step too");
+        assert_eq!(steps[1].beat, 1.0);
+        assert!(steps.iter().all(|s| s.interval == 1.0));
+        assert_eq!(notes_out.len(), 2);
     }
 
     #[test]
