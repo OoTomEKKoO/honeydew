@@ -505,6 +505,28 @@ fn write_channel(writer: &mut ChunkWriter, channel: &Channel, row: usize) -> Res
             Ok(())
         })?;
     }
+    // The unified modulation links of the rack's modules: source, output, target channel id, instance id, param
+    // (`i32` each) and amount (`f32`).
+    let links = (channel.file.links.iter())
+        .filter(|l| channel.rack.get(l.source).is_some())
+        .collect::<Vec<_>>();
+    if !links.is_empty() {
+        writer.chunk(*b"HDMx", |writer| {
+            for l in links {
+                for v in [
+                    l.source,
+                    i32::from(l.output),
+                    l.channel,
+                    l.target.instance_id,
+                    l.target.param,
+                ] {
+                    writer.i32(v)?;
+                }
+                writer.f32(l.amount)?;
+            }
+            Ok(())
+        })?;
+    }
     write_raw(writer, &channel.file.channel_unknown_chunks)
 }
 

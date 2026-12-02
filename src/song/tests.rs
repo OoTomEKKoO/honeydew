@@ -2065,6 +2065,51 @@ fn a_modulator_and_its_target_survive_a_save_and_go_with_the_targets_channel() {
 }
 
 #[test]
+fn modulation_links_survive_a_save_and_go_with_their_source_and_their_targets_channel() {
+    use crate::song::ModLink;
+    let mut song = Song::default();
+    song.add_channel(ChannelKind::Synth(SynthKind::MiniSynth));
+    song.add_channel(ChannelKind::Synth(SynthKind::MiniSynth));
+    let id = song.channels[2]
+        .rack
+        .add(honeydew_audio::modulator::MODULATOR);
+    let target_channel = song.channels[1].id;
+    let link = |output, param, amount| ModLink {
+        source: id,
+        output,
+        channel: target_channel,
+        target: AutomationTarget {
+            instance_id: 0,
+            param,
+        },
+        amount,
+    };
+    // Two targets of one source, one negative; a song without links writes no chunk.
+    let plain = crate::flm::write(&song).unwrap();
+    assert_eq!(plain.windows(4).filter(|w| *w == b"HDMx").count(), 0);
+    song.channels[2].file.links = vec![link(0, 1, -0.75), link(2, 3, 0.25)];
+    let bytes = crate::flm::write(&song).unwrap();
+    assert_eq!(bytes.windows(4).filter(|w| *w == b"HDMx").count(), 1);
+    let read = crate::flm::read(&bytes).unwrap();
+    assert_eq!(read.channels[2].file.links, song.channels[2].file.links);
+    // A song from before the links loads with none.
+    assert!(
+        crate::flm::read(&plain).unwrap().channels[2]
+            .file
+            .links
+            .is_empty()
+    );
+    // A link whose source is gone is not written.
+    let mut orphan = song.clone();
+    orphan.channels[2].rack.remove(id);
+    let read = crate::flm::read(&crate::flm::write(&orphan).unwrap()).unwrap();
+    assert!(read.channels[2].file.links.is_empty());
+    // Deleting the target's channel clears them.
+    song.delete_channel(1);
+    assert_eq!(song.channels[1].file.links, []);
+}
+
+#[test]
 fn a_snake_module_keeps_all_its_params_over_a_save() {
     use honeydew_audio::snake;
     let mut song = Song::default();

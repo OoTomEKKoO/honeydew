@@ -294,6 +294,9 @@ struct External {
     dry_right: Vec<f32>,
 }
 
+/// How many outputs a modulation source may have at most (one per MSEG tab needs 3; the fourth is spare).
+pub const SOURCE_OUTPUTS: usize = 4;
+
 pub struct AudioEffect {
     id: u16,
     params: Vec<f32>,
@@ -760,6 +763,20 @@ impl AudioEffect {
             }
             _ => 0.0,
         }
+    }
+
+    /// The raw outputs of a modulation source as its last block left them (the unified modulation system, `HDMx`
+    /// links): the signal **before** any Amount, since each link brings its own. Unipolar sources give 0…1, bipolar
+    /// ones −1…1 ([`SOURCE_OUTPUTS`]). All 0 while it is bypassed and for any effect that is no such source. A
+    /// fixed-size array, so that reading it in the engine never allocates.
+    pub fn outputs(&self) -> [f32; SOURCE_OUTPUTS] {
+        let mut out = [0.0; SOURCE_OUTPUTS];
+        if let Processor::Modulator(state) = &self.processor
+            && self.common.runs(self.params[0] >= 0.5)
+        {
+            out[0] = state.signal();
+        }
+        out
     }
 
     /// A controller plugin's output for its link's target ([`ExternalEffect::control`]); `None` while it is bypassed.
