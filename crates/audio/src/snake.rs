@@ -6,12 +6,13 @@
 //! **Params**, normalized, in this order (the saved one): 0 Enable; six pages of 16 steps each ([`NOTES`], [`GATES`],
 //! [`VELOCITIES`], [`CUSTOM`], [`PROBABILITY`], [`RATCHETS`]); the 16 step switches ([`STEP_ON`]); then [`DIRECTION`],
 //! [`SPEED`], [`STEPS`], [`SHIFT`], [`SHAPE`], [`FUNDAMENTAL`], [`SCALE`], [`OCTAVE`], [`RANGE`], [`GATE_LENGTH`],
-//! [`SWING`] and the panel's [`PAGE`] and [`LAYOUT`]. The laws from `v`:
+//! [`SWING`], the panel's [`PAGE`] and [`LAYOUT`] and the Custom page's [`MOD_AMOUNT`]. The laws from `v`:
 //! - Note step: `round(v · 12 · Range)` semitones over the base C of [`OCTAVE`] (`round(6v)`: C0 … C6), moved to the
 //!   nearest note of the Scale on the Fundamental (the lower one on a tie). Range `1 + round(5v)` octaves.
 //! - Gate step: `0.1 + 0.9v` of the step, times Gate Length `0.25 · 8^v` (1 at `v = 2/3`); never past the step.
 //! - Velocity step: `1 + round(254v)`. Probability step: `v` (1: always). Ratchet step: `1 + round(3v)` repeats.
-//! - Custom step: kept and shown only; a later version sends it as a modulation (it plays nothing).
+//! - Custom step: plays nothing; while its step runs it moves the module's target (`Modulation`, set from the panel) by
+//!   `(2v − 1) · Amount` in the target's units, `Amount = −1 + 2·`[`MOD_AMOUNT`].
 //! - Step switch: on from 0.5. A step that is off, or fails its Probability, is a rest.
 //! - Direction `round(3v)`: forwards, backwards, pendulum, random. Steps `1 + round(15v)`, the first so many cells of
 //!   the Shape's path. Shift `round(15(2v − 1))` steps along it. Speed `round(7v)` of [`DIVISIONS`]. Swing `v`: the
@@ -50,7 +51,9 @@ pub const SWING: usize = GATE_LENGTH + 1;
 pub const PAGE: usize = SWING + 1;
 /// The card's size, `round(v)`: 0 compact (the default), 1 expanded. Panel only; saved with the song.
 pub const LAYOUT: usize = PAGE + 1;
-pub const PARAMS: usize = LAYOUT + 1;
+/// The Custom page as a modulation: its Amount, `−1 + 2v` (−100 … +100 %; the middle is none).
+pub const MOD_AMOUNT: usize = LAYOUT + 1;
+pub const PARAMS: usize = MOD_AMOUNT + 1;
 
 /// The pages' names, in param order.
 pub const PAGES: [&str; 6] = [
@@ -64,14 +67,14 @@ pub const PAGES: [&str; 6] = [
 
 /// The step lengths, in beats, with their names.
 pub const DIVISIONS: [(f64, &str); 8] = [
-    (0.125, "32n"),
+    (0.125, "32"),
     (1.0 / 6.0, "16t"),
-    (0.25, "16n"),
+    (0.25, "16"),
     (1.0 / 3.0, "8t"),
-    (0.5, "8n"),
+    (0.5, "8"),
     (2.0 / 3.0, "4t"),
-    (1.0, "4n"),
-    (2.0, "2n"),
+    (1.0, "4"),
+    (2.0, "2"),
 ];
 
 pub const DIRECTIONS: [&str; 4] = ["forwards", "backwards", "pendulum", "random"];
@@ -136,6 +139,7 @@ pub const DEFAULTS: [f32; PARAMS] = {
     p[OCTAVE] = 2.0 / 6.0;
     p[RANGE] = 1.0 / 5.0;
     p[GATE_LENGTH] = 2.0 / 3.0;
+    p[MOD_AMOUNT] = 0.5;
     p
 };
 
@@ -172,6 +176,27 @@ pub fn step_key(v: f32, octave: f32, range: f32, fundamental: f32, scale: f32) -
         .find(|&k| allowed(k))
         .unwrap_or(key);
     near.clamp(0, 127) as i16
+}
+
+/// The Notes value nearest `v` that plays a note of the scale: the knob's snap, so that only notes of the Scale on the
+/// Fundamental can be picked (the value of the semitone the key `step_key` would play).
+pub fn snap_value(v: f32, octave: f32, range: f32, fundamental: f32, scale: f32) -> f32 {
+    let span = 12.0 * range_octaves(range) as f32;
+    let key = i32::from(step_key(v, octave, range, fundamental, scale));
+    (((key - base_key(octave)) as f32) / span).clamp(0.0, 1.0)
+}
+
+/// Which cells the sequence walks under `params`: the first Steps cells of the Shape's path (a step the grid hides
+/// otherwise).
+pub fn active_cells(params: &[f32]) -> [bool; CELLS] {
+    let get = |i: usize| params.get(i).copied().unwrap_or(0.0);
+    let steps = 1 + index(get(STEPS), 15);
+    let order = path(index(get(SHAPE), 7));
+    let mut active = [false; CELLS];
+    for &cell in &order[..steps.min(CELLS)] {
+        active[usize::from(cell)] = true;
+    }
+    active
 }
 
 /// The order the cells are walked in for `shape` (an index of [`SHAPES`]): each of the 16 cells once.
@@ -243,6 +268,8 @@ pub struct SnakeNote {
     pub end: f64,
     pub pitch: i16,
     pub velocity: u8,
+    /// The grid cell it came from.
+    pub cell: u8,
 }
 
 /// One step of the sequence as it ran: the beat it started on (the swing included), its length in beats and the grid cell
@@ -252,6 +279,8 @@ pub struct SnakeStep {
     pub beat: f64,
     pub interval: f64,
     pub cell: u8,
+    /// What the Custom page moves its target by during the step: `(2v − 1) · Amount`.
+    pub offset: f32,
 }
 
 /// A deterministic value in 0…1 from `seed` and `n` (splitmix64), the Probability's and Random's die.
@@ -341,6 +370,7 @@ pub fn notes(
                 beat: t + swing_delay,
                 interval,
                 cell: cell as u8,
+                offset: (2.0 * now[CUSTOM + cell] - 1.0) * (2.0 * now[MOD_AMOUNT] - 1.0),
             });
             let beat_n = (t / interval).round() as i64;
             let sure = now[PROBABILITY + cell] >= 1.0
@@ -371,6 +401,7 @@ pub fn notes(
                         end: start + length * gate,
                         pitch: key,
                         velocity,
+                        cell: cell as u8,
                     });
                 }
             }
@@ -482,6 +513,57 @@ mod tests {
         assert_eq!(steps[1].beat, 1.0);
         assert!(steps.iter().all(|s| s.interval == 1.0));
         assert_eq!(notes_out.len(), 2);
+    }
+
+    #[test]
+    fn the_knob_snaps_to_the_scale_and_the_grid_hides_the_cells_past_steps() {
+        // C Major from C2 over two octaves: a knob a little past F# snaps to a note of the scale.
+        let (octave, range, root, scale) = (2.0 / 6.0, 1.0 / 5.0, 0.0, 1.0 / 11.0);
+        for k in 0..=240 {
+            let v = k as f32 / 240.0;
+            let key = step_key(v, octave, range, root, scale);
+            let snapped = snap_value(v, octave, range, root, scale);
+            assert_eq!(step_key(snapped, octave, range, root, scale), key, "{v}");
+            assert!(
+                (key - 36).rem_euclid(12) < 12
+                    && [0, 2, 4, 5, 7, 9, 11].contains(&((key - 36) % 12))
+            );
+        }
+        let mut p = DEFAULTS;
+        p[STEPS] = 4.0 / 15.0;
+        p[SHAPE] = 0.0;
+        let active = active_cells(&p);
+        assert_eq!(active.iter().filter(|&&a| a).count(), 5);
+        assert!(active[..5].iter().all(|&a| a) && active[5..].iter().all(|&a| !a));
+        // The Snake shape turns at the end of the row: five steps are the row and the first cell of the next, from the right.
+        p[SHAPE] = 1.0 / 7.0;
+        let active = active_cells(&p);
+        assert!(active[..4].iter().all(|&a| a) && active[7]);
+    }
+
+    #[test]
+    fn a_steps_custom_value_is_its_modulation_offset() {
+        let mut p = DEFAULTS;
+        p[SPEED] = 6.0 / 7.0;
+        p[SHAPE] = 0.0;
+        p[CUSTOM] = 1.0;
+        p[CUSTOM + 1] = 0.5;
+        p[MOD_AMOUNT] = 1.0;
+        let (mut notes_out, mut steps) = (Vec::new(), Vec::new());
+        notes(7, &p, &[], &[(0.0, 2.0)], 100.0, &mut notes_out, &mut steps);
+        assert_eq!(steps[0].offset, 1.0, "full custom at full amount");
+        assert_eq!(steps[1].offset, 0.0, "the middle moves nothing");
+        p[MOD_AMOUNT] = 0.0;
+        steps.clear();
+        notes(7, &p, &[], &[(0.0, 2.0)], 100.0, &mut notes_out, &mut steps);
+        assert_eq!(steps[0].offset, -1.0, "a negative amount turns it round");
+        p[MOD_AMOUNT] = 0.5;
+        steps.clear();
+        notes(7, &p, &[], &[(0.0, 2.0)], 100.0, &mut notes_out, &mut steps);
+        assert!(
+            steps.iter().all(|s| s.offset == 0.0),
+            "no amount, no offset"
+        );
     }
 
     #[test]

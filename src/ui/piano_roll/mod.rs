@@ -135,7 +135,7 @@
 mod compose;
 mod generate;
 mod humanize;
-mod locks;
+pub(crate) mod locks;
 pub(crate) mod notes;
 
 use std::hash::{BuildHasher, RandomState};

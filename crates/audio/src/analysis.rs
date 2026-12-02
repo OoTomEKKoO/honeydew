@@ -538,7 +538,7 @@ pub fn note_effect_len(trace: &NoteEffectTrace) -> usize {
     match trace {
         NoteEffectTrace::Arp { .. } => 4,
         NoteEffectTrace::Echo { .. } => 1,
-        NoteEffectTrace::Snake { .. } => 2,
+        NoteEffectTrace::Snake { .. } => 4,
     }
 }
 
@@ -564,15 +564,23 @@ pub fn note_effect_state(trace: &NoteEffectTrace, beat: f64, rolls: bool, slab: 
                 slab[2 * k + 1] = step.unwrap_or(0.0) as f32;
             }
         }
-        NoteEffectTrace::Snake { steps, .. } => {
-            // The step whose span holds `beat`: running (1) and the grid cell it plays.
+        NoteEffectTrace::Snake { steps, flashes, .. } => {
+            // The note that sounds now: its cell lights (1, cell) while it lasts; and the step whose span holds `beat`:
+            // its modulation offset (1, offset).
+            let at = flashes.partition_point(|flash| flash.beat <= beat);
+            let flash = at
+                .checked_sub(1)
+                .map(|i| flashes[i])
+                .filter(|flash| rolls && beat < flash.beat + flash.len);
+            slab[0] = f32::from(u8::from(flash.is_some()));
+            slab[1] = flash.map_or(0.0, |flash| f32::from(flash.cell));
             let at = steps.partition_point(|step| step.beat <= beat);
             let step = at
                 .checked_sub(1)
                 .map(|i| steps[i])
                 .filter(|step| rolls && beat < step.beat + step.interval);
-            slab[0] = f32::from(u8::from(step.is_some()));
-            slab[1] = step.map_or(0.0, |step| f32::from(step.cell));
+            slab[2] = f32::from(u8::from(step.is_some()));
+            slab[3] = step.map_or(0.0, |step| step.offset);
         }
         NoteEffectTrace::Echo { pending, .. } => {
             let at = pending.partition_point(|span| span.1 <= beat);
@@ -722,11 +730,19 @@ pub fn arpeggiator(slab: &[f32]) -> Option<[Option<f32>; 2]> {
     }
 }
 
-/// Snake: the grid cell that plays now (`0..16`), else `None`.
+/// Snake: the grid cell whose note sounds now (`0..16`), else `None`.
 pub fn snake(slab: &[f32]) -> Option<usize> {
     match slab {
-        &[run, cell] => (run > 0.5).then_some(cell as usize),
+        &[run, cell, _, _] => (run > 0.5).then_some(cell as usize),
         _ => None,
+    }
+}
+
+/// Snake: what its Custom page moves its target by now, while a step runs, else 0.
+pub fn snake_modulation(slab: &[f32]) -> f32 {
+    match slab {
+        &[_, _, run, offset] if run > 0.5 && offset.is_finite() => offset,
+        _ => 0.0,
     }
 }
 

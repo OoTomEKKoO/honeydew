@@ -935,6 +935,17 @@ impl Rig {
     }
 
     /// Where `text` was painted in the last frame.
+    /// Every text painted in the last frame.
+    fn shapes_text(&self) -> Vec<String> {
+        self.shapes
+            .iter()
+            .filter_map(|c| match &c.shape {
+                egui::Shape::Text(t) => Some(t.galley.text().to_owned()),
+                _ => None,
+            })
+            .collect()
+    }
+
     fn text(&self, text: &str) -> Rect {
         self.shapes
             .iter()
@@ -4636,6 +4647,64 @@ fn another_channels_rack_keeps_what_the_host_set_for_the_frame() {
     assert_eq!(card.state.flags.get(panels::flag::OCTAVE_OFFSET), Some(&1));
     assert!(rig.rack.covered && rig.rack.multitrack);
     assert_eq!(rig.rack.input_peaks, peaks);
+}
+
+/// The menu of a Snake's modulation target lists the modules after it in the rack (not those before), then the picked
+/// module's params; a pick sets the Snake's `Modulation` on the channel, `Clear target` removes it.
+#[test]
+fn the_snake_target_menu_picks_a_module_after_it_and_then_a_param() {
+    use honeydew_audio::snake::SNAKE;
+    // A Filter (9) before the Snake and a Distortion (6) after it.
+    let mut rig = Rig::new(&[9, SNAKE, 6]);
+    let snake = rig.channel.rack.modules[1].instance_id;
+    let distortion = rig.channel.rack.modules[2].instance_id;
+    rig.rack.snake_menu = Some((snake, pos2(300.0, 200.0), None));
+    rig.frame(vec![]);
+    rig.frame(vec![]);
+    let name = |type_id| crate::params::module_spec(type_id).unwrap().display_name;
+    // First level: Clear target and the Distortion, not the Filter before the Snake.
+    let after = format!("{}  \u{203a}", name(6));
+    assert!(rig.shapes_text().iter().any(|t| t == "Clear target"));
+    assert!(
+        !rig.shapes_text()
+            .iter()
+            .any(|t| *t == format!("{}  \u{203a}", name(9)))
+    );
+    rig.click(rig.text(&after).center());
+    rig.frame(vec![]);
+    rig.frame(vec![]);
+    // Second level: its params, the first picked.
+    let params = crate::ui::piano_roll::locks::lockable_modules(&rig.channel);
+    let group = params
+        .iter()
+        .find(|g| g.params[0].0.instance_id == distortion)
+        .unwrap();
+    let (target, label) = group.params[0].clone();
+    rig.click(rig.text(&label).center());
+    let modulation = rig
+        .channel
+        .file
+        .modulations
+        .iter()
+        .find(|m| m.modulator == snake);
+    assert_eq!(
+        modulation.map(|m| (m.channel, m.target)),
+        Some((rig.channel.id, target))
+    );
+    assert!(rig.actions.replace_song || rig.rack.snake_menu.is_none());
+    assert!(rig.rack.snake_menu.is_none(), "a pick closes it");
+    // Clear target.
+    rig.rack.snake_menu = Some((snake, pos2(300.0, 200.0), None));
+    rig.frame(vec![]);
+    rig.frame(vec![]);
+    rig.click(rig.text("Clear target").center());
+    assert!(
+        rig.channel
+            .file
+            .modulations
+            .iter()
+            .all(|m| m.modulator != snake)
+    );
 }
 
 #[test]

@@ -10,19 +10,19 @@
 //! Under the grid: Direction, Speed and Shape in a row of dropdowns, Fundamental and Scale in another, and the six
 //! small knobs Steps, Shift, Octave, Range, Gate and Swing in one row.
 
-use eframe::egui::{Align2, Color32, Id, Pos2, Rect, Sense, Stroke, Ui, vec2};
+use eframe::egui::{Align2, Color32, Id, Pos2, Rect, Sense, Stroke, Ui, Vec2, vec2};
 use honeydew_audio::analysis;
 use honeydew_audio::snake::{
-    self as s, CELLS, DEFAULTS, DIRECTION, FUNDAMENTAL, GATE_LENGTH, KEYS, LAYOUT, OCTAVE, PAGE,
-    RANGE, SCALE, SHAPE, SHIFT, SPEED, STEPS, SWING,
+    self as s, CELLS, DEFAULTS, DIRECTION, FUNDAMENTAL, GATE_LENGTH, KEYS, LAYOUT, MOD_AMOUNT,
+    OCTAVE, PAGE, RANGE, SCALE, SHAPE, SHIFT, SPEED, STEPS, SWING,
 };
 
 use super::live_analysis;
 use crate::icons::{IconId, draw_icon};
 use crate::metrics::FontSize;
 use crate::panels::build::*;
-use crate::ui::UiCtx;
 use crate::ui::widgets::paint_arc_dial;
+use crate::ui::{UiCtx, gesture};
 
 /// The card's heights in U: compact (the default) and expanded.
 pub const COMPACT_HEIGHT: f32 = 19.2;
@@ -57,8 +57,9 @@ const PAGE_NAMES: [&str; 6] = [
     "Ratchets",
 ];
 
-/// The buttons over the grid, in order: the first two act on the shown page, the next two on all.
-const BUTTONS: [&str; 4] = ["Random", "Reset", "Random All", "Reset All"];
+/// The buttons in the top row, left to right: Random All stands over the pages, then Random and Reset for the shown
+/// page, then Reset All.
+const BUTTONS: [&str; 4] = ["Random All", "Random", "Reset", "Reset All"];
 
 /// The note name of MIDI key `key` (C4 is 60).
 fn key_name(key: i16) -> String {
@@ -106,8 +107,8 @@ fn random_value(page: usize, seed: &mut u64) -> f32 {
     }
 }
 
-/// The display `rect`'s parts, in points: the pages' container at the left, the button row over the grid, and the
-/// grid under it; the container is flush with the grid's top and bottom.
+/// The display `rect`'s parts, in points: the pages' container at the left, the button row across the whole width, and
+/// the grid under it, right of the container; the container is flush with the grid's top and bottom.
 fn areas(rect: Rect, u: f32) -> (Rect, Rect, Rect) {
     let expanded = rect.height() > 12.0 * u;
     let bar_h = if expanded { 1.8 * u } else { 1.4 * u };
@@ -115,10 +116,7 @@ fn areas(rect: Rect, u: f32) -> (Rect, Rect, Rect) {
     let gap = 0.3 * u;
     let (x, top) = (rect.left() + container_w + gap, rect.top() + bar_h);
     let grid = Rect::from_min_max(Pos2::new(x, top), rect.max);
-    let bar = Rect::from_min_max(
-        rect.min.max(Pos2::new(x, rect.top())),
-        Pos2::new(rect.right(), top),
-    );
+    let bar = Rect::from_min_max(rect.min, Pos2::new(rect.right(), top));
     let container = Rect::from_min_max(
         Pos2::new(rect.left(), top),
         Pos2::new(rect.left() + container_w, rect.bottom()),
@@ -134,7 +132,7 @@ fn grid(
     id: Id,
     rect: Rect,
     module: &mut ModuleInstance,
-    _: &mut PanelState,
+    state: &mut PanelState,
     ink: Color32,
 ) -> Vec<usize> {
     let (m, colors) = (cx.m, &cx.theme.colors);
@@ -165,24 +163,48 @@ fn grid(
             container.min + vec2(0.0, i as f32 * row_h),
             vec2(container.width(), row_h),
         );
-        let response = ui.interact(row, id.with(("page", i)), Sense::click());
+        let mut response = ui.interact(row, id.with(("page", i)), Sense::click_and_drag());
+        let press = gesture::press(ui, &mut response, m, Vec2::length);
         if i == page {
             ui.painter()
                 .rect_filled(row.shrink2(vec2(0.2 * u, 0.1 * u)), 0.4 * u, lift);
         }
+        // The Custom page takes the name of the param it modulates, when that fits the container.
+        let font = m.font_id(FontSize::Pt10);
+        let target = state.texts.get(&crate::panels::SNAKE_TARGET_TEXT);
+        let label = match target {
+            Some(t) if i == 3 => {
+                let width = ui
+                    .painter()
+                    .layout_no_wrap(t.clone(), font.clone(), text)
+                    .size()
+                    .x;
+                if width <= container.width() - 0.6 * u {
+                    t.as_str()
+                } else {
+                    name
+                }
+            }
+            _ => name,
+        };
         ui.painter().text(
             row.center(),
             Align2::CENTER_CENTER,
-            name,
-            m.font_id(FontSize::Pt10),
+            label,
+            font,
             if i == page {
                 text
             } else {
                 ink.gamma_multiply(0.85)
             },
         );
-        if response.clicked() {
+        if i == 3 && (press.long || response.secondary_clicked()) {
+            // A long press on Custom: the rack opens the menu of the module and param the page modulates.
+            state.flags.insert(crate::panels::flag::SNAKE_TARGET, 1);
+            crate::haptics::strong(ui.ctx());
+        } else if press.tap {
             set(module, PAGE, s::menu_value(i), &mut edited);
+            crate::haptics::fine(ui.ctx());
         }
     }
 
@@ -212,11 +234,13 @@ fn grid(
         if response.clicked() {
             let mut seed = (ui.input(|i| i.time) * 1e6) as u64 | 1;
             // The pages a button works on: this one, or all six (and, for Reset All, the step switches).
-            let pages: Vec<usize> = if k < 2 { vec![page] } else { (0..6).collect() };
+            let all = k == 0 || k == 3;
+            let pages: Vec<usize> = if all { (0..6).collect() } else { vec![page] };
+            crate::haptics::strong(ui.ctx());
             for &pg in &pages {
                 for cell in 0..CELLS {
                     let at = PAGES[pg] + cell;
-                    let new = if k % 2 == 0 {
+                    let new = if k < 2 {
                         random_value(pg, &mut seed)
                     } else {
                         DEFAULTS[at]
@@ -247,6 +271,7 @@ fn grid(
         m,
     );
     if response.clicked() {
+        crate::haptics::strong(ui.ctx());
         set(
             module,
             LAYOUT,
@@ -262,7 +287,9 @@ fn grid(
     }
     let (cell_w, cell_h) = (area.width() / 4.0, area.height() / 4.0);
     let label_h = 0.8 * u;
-    for cell in 0..CELLS {
+    // The cells past Steps are not walked: their knobs are not drawn, only their places stay.
+    let active = s::active_cells(&module.params);
+    for cell in (0..CELLS).filter(|&cell| active[cell]) {
         let (row, col) = (cell / 4, cell % 4);
         let rect = Rect::from_min_size(
             area.min + vec2(col as f32 * cell_w, row as f32 * cell_h),
@@ -270,14 +297,27 @@ fn grid(
         );
         let value = module.params[first + cell];
         let response = ui.interact(rect, id.with(("step", cell)), Sense::click_and_drag());
+        let raw_key = id.with(("raw", cell));
+        if response.drag_started() {
+            ui.data_mut(|d| d.insert_temp(raw_key, value));
+        }
         if response.dragged() {
-            set(
-                module,
-                first + cell,
-                dragged(value, -response.drag_delta().y, rect.height()),
-                &mut edited,
-            );
+            // The drag runs on its own value, so that the Notes' steps, which snap to the scale, still move slowly.
+            let raw = ui.data(|d| d.get_temp::<f32>(raw_key)).unwrap_or(value);
+            let raw = dragged(raw, -response.drag_delta().y, rect.height());
+            ui.data_mut(|d| d.insert_temp(raw_key, raw));
+            let get = |i: usize| module.params.get(i).copied().unwrap_or(0.0);
+            let new = if page == 0 {
+                s::snap_value(raw, get(OCTAVE), get(RANGE), get(FUNDAMENTAL), get(SCALE))
+            } else {
+                raw
+            };
+            if new != value {
+                crate::haptics::fine(ui.ctx());
+            }
+            set(module, first + cell, new, &mut edited);
         } else if response.clicked() {
+            crate::haptics::fine(ui.ctx());
             let on = module.params[s::STEP_ON + cell] >= 0.5;
             set(
                 module,
@@ -295,11 +335,12 @@ fn grid(
             rect.top() + (rect.height() - label_h) / 2.0,
         );
         if playing == Some(cell) {
-            // A soft disc in the channel colour behind it and a ring round it.
+            // The note sounds: a bright disc in the channel colour behind the knob and a ring round it, for as long as
+            // the note lasts.
             ui.painter()
-                .circle_filled(centre, 0.62 * d, ink.gamma_multiply(0.25));
+                .circle_filled(centre, 0.66 * d, ink.gamma_multiply(0.5));
             ui.painter()
-                .circle_stroke(centre, 0.62 * d, Stroke::new(m.t() * 1.5, text));
+                .circle_stroke(centre, 0.66 * d, Stroke::new(m.t() * 2.0, text));
         }
         paint_arc_dial(
             ui,
@@ -329,6 +370,8 @@ fn grid(
     edited
 }
 
+/// The Custom page is shown: the last knob is its modulation's Amount instead of Swing.
+const CUSTOM_PAGE: Show = Show::Item(PAGE, 3);
 const COMPACT: Show = Show::Item(LAYOUT, 0);
 const EXPANDED: Show = Show::Item(LAYOUT, 1);
 
@@ -363,7 +406,10 @@ fn block(base: u32, small: bool) -> Part {
             knob(base + 8, "Octave").p(OCTAVE),
             knob(base + 9, "Range").p(RANGE),
             knob(base + 10, "Gate").p(GATE_LENGTH),
-            knob(base + 11, "Swing").p(SWING),
+            knob(base + 11, "Swing")
+                .p(SWING)
+                .show(Show::Not(&CUSTOM_PAGE)),
+            knob(base + 12, "M.Amount").p(MOD_AMOUNT).show(CUSTOM_PAGE),
         ])
         .h(Size::U(knob_h)),
     ])
@@ -467,7 +513,8 @@ mod tests {
     #[test]
     fn random_changes_the_shown_page_and_reset_puts_it_back() {
         let mut rig = rig();
-        rig.click(button_centre(&rig, 0));
+        // Random (the second button) on the shown page.
+        rig.click(button_centre(&rig, 1));
         let randomised: Vec<f32> = (0..CELLS)
             .map(|i| rig.module.params[s::NOTES + i])
             .collect();
@@ -475,14 +522,15 @@ mod tests {
         assert_ne!(randomised, defaults);
         // Only the shown page: the gates are as they were.
         assert!((0..CELLS).all(|i| rig.module.params[s::GATES + i] == DEFAULTS[s::GATES + i]));
-        rig.click(button_centre(&rig, 1));
+        // Reset (the third) puts it back.
+        rig.click(button_centre(&rig, 2));
         let reset: Vec<f32> = (0..CELLS)
             .map(|i| rig.module.params[s::NOTES + i])
             .collect();
         assert_eq!(reset, defaults);
         // Random All reaches the other pages; Reset All brings the step switches back too.
         rig.module.params[s::STEP_ON + 3] = 0.0;
-        rig.click(button_centre(&rig, 2));
+        rig.click(button_centre(&rig, 0));
         assert!(
             (0..CELLS).any(|i| rig.module.params[s::VELOCITIES + i] != DEFAULTS[s::VELOCITIES + i])
         );
@@ -527,6 +575,122 @@ mod tests {
                 content
             );
         }
+    }
+
+    /// The cells past Steps are hidden: no knob and no note name, only the active cells' places carry them.
+    #[test]
+    fn the_cells_past_steps_are_not_drawn() {
+        let mut rig = rig();
+        rig.module.params[STEPS] = 3.0 / 15.0; // four steps
+        rig.module.params[SHAPE] = 0.0; // Rows: cells 0 to 3
+        rig.frame(vec![]);
+        let notes = |rig: &Rig| {
+            rig.texts()
+                .iter()
+                .filter(|(t, r)| {
+                    // The grid's note names: under the knobs (right of the page container).
+                    r.left() > 100.0
+                        && t.chars().next().is_some_and(|c| "CDEFGAB".contains(c))
+                        && t.len() <= 3
+                        && t.chars().last().is_some_and(|c| c.is_ascii_digit())
+                })
+                .count()
+        };
+        // Four names in the grid (the Octave knob's own value reads C2 too and sits lower: counted apart by its place).
+        let (_, _, area) = areas(display_rect(&rig), U);
+        let in_grid = rig
+            .texts()
+            .iter()
+            .filter(|(t, r)| {
+                area.contains(r.center())
+                    && t.len() <= 3
+                    && t.chars().last().is_some_and(|c| c.is_ascii_digit())
+            })
+            .count();
+        assert_eq!(in_grid, 4, "{:?} ({} notes)", rig.texts(), notes(&rig));
+        // A hidden cell takes no touch: a tap on cell 8 switches nothing.
+        rig.click(cell_centre(&rig, 8));
+        assert_eq!(rig.module.params[s::STEP_ON + 8], 1.0);
+    }
+
+    /// The Notes knobs move over the notes of the scale only: whatever the drag, the value is one the scale plays.
+    #[test]
+    fn a_notes_drag_lands_on_the_scales_notes() {
+        let mut rig = rig();
+        let at = cell_centre(&rig, 0);
+        rig.frame(vec![Event::PointerMoved(at)]);
+        press(&mut rig, at, true);
+        for k in 1..=12 {
+            rig.frame(vec![Event::PointerMoved(at - vec2(0.0, 3.0 * k as f32))]);
+            let v = rig.module.params[s::NOTES];
+            let p = &rig.module.params;
+            assert_eq!(
+                s::snap_value(v, p[OCTAVE], p[RANGE], p[FUNDAMENTAL], p[SCALE]),
+                v,
+                "step {k}: {v}"
+            );
+        }
+        press(&mut rig, at - vec2(0.0, 36.0), false);
+        assert!(
+            rig.module.params[s::NOTES] > DEFAULTS[s::NOTES],
+            "a slow drag still moves it"
+        );
+    }
+
+    /// A long press on the Custom page asks the rack for the target menu (a flag); a tap only shows the page. With a
+    /// target, the page carries its param's name.
+    #[test]
+    fn a_long_press_on_custom_asks_for_the_target_menu_and_the_page_takes_the_params_name() {
+        let mut rig = rig();
+        let custom = page_centre(&rig, 3);
+        rig.click(custom);
+        assert!(
+            !rig.state
+                .flags
+                .contains_key(crate::panels::flag::SNAKE_TARGET)
+        );
+        assert_eq!(rig.module.params[PAGE], s::menu_value(3));
+        // Held for 0.4 s: the flag.
+        rig.frame(vec![Event::PointerMoved(custom)]);
+        press(&mut rig, custom, true);
+        for _ in 0..30 {
+            rig.frame(vec![]);
+        }
+        press(&mut rig, custom, false);
+        assert!(
+            rig.state
+                .flags
+                .contains_key(crate::panels::flag::SNAKE_TARGET)
+        );
+        // The rack gives the name; the page shows it in place of `Custom`.
+        rig.state
+            .texts
+            .insert(crate::panels::SNAKE_TARGET_TEXT, "Cutoff".to_owned());
+        rig.frame(vec![]);
+        let has = |text: &str| rig.texts().iter().any(|(t, _)| t == text);
+        assert!(has("Cutoff") && !has("Custom"), "{:?}", rig.texts());
+        // A name too long for the container stays `Custom`.
+        rig.state.texts.insert(
+            crate::panels::SNAKE_TARGET_TEXT,
+            "A very long parameter name indeed".to_owned(),
+        );
+        rig.frame(vec![]);
+        assert!(rig.texts().iter().any(|(t, _)| t == "Custom"));
+    }
+
+    /// On the Custom page the last knob is the modulation's Amount, `M.Amount`, in Swing's place.
+    #[test]
+    fn the_custom_page_shows_m_amount_in_place_of_swing() {
+        let mut rig = rig();
+        let has = |rig: &Rig, text: &str| rig.texts().iter().any(|(t, _)| t == text);
+        assert!(has(&rig, "Swing") && !has(&rig, "M.Amount"));
+        rig.module.params[PAGE] = s::menu_value(3);
+        rig.frame(vec![]);
+        assert!(
+            has(&rig, "M.Amount") && !has(&rig, "Swing"),
+            "{:?}",
+            rig.texts()
+        );
     }
 
     #[test]

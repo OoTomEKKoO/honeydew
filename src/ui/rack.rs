@@ -1410,6 +1410,9 @@ pub struct RackPanel {
     midi_menu: Option<Pos2>,
     /// The open sidechain menu: its card and its centre ([`Self::key_menu`]).
     key_menu: Option<(i32, Pos2)>,
+    /// The open menu of a Snake's modulation target: its card, its centre and, on the second level, the module whose
+    /// params it lists (an index of the modules after the Snake, [`Self::snake_menu`]).
+    snake_menu: Option<(i32, Pos2, Option<usize>)>,
     /// The card held to reorder it. Meanwhile every card shows minimized, a view the song does not hold.
     drag: Option<Drag>,
     /// The swap slides by instance id: how far (U) each card is drawn from its laid-out place.
@@ -2652,7 +2655,24 @@ impl RackPanel {
                 .flags
                 .insert(panels::flag::PENDING, usize::from(pending));
         }
+        // A Snake's Custom page names the param it modulates, when the panel has the room for it (its target is in
+        // `modulations`, as `» channel · Param : Module`).
+        if module.type_id == honeydew_audio::snake::SNAKE {
+            let name = (self.modulations.iter().find(|(k, _)| *k == id))
+                .and_then(|(_, tag)| tag.rsplit(" · ").next())
+                .and_then(|param| param.split(" : ").next())
+                .map(str::to_owned);
+            match name {
+                Some(name) => state.texts.insert(panels::SNAKE_TARGET_TEXT, name),
+                None => state.texts.remove(&panels::SNAKE_TARGET_TEXT),
+            };
+        }
         let shown = panels::show(ui, cx, panel, module, state, content, ink);
+        if module.type_id == honeydew_audio::snake::SNAKE
+            && state.flags.remove(panels::flag::SNAKE_TARGET).is_some()
+        {
+            self.snake_menu = Some((id, content.center(), None));
+        }
         let pressed = shown.pressed.map(|p| (p, None));
         let picked = shown.pick.map(|(p, pick)| (p, Some(pick)));
         if let Some((p, pick)) = picked.or(pressed) {
@@ -2862,6 +2882,113 @@ impl RackPanel {
         close
     }
 
+    /// The menu that picks what a Snake's Custom page modulates: first `Clear target` and the modules after the Snake in
+    /// the rack, then, for the module picked, its params (as the piano roll's `Lock` menu lists them). A pick sets the
+    /// Snake's `Modulation` ([`retarget`]) on this channel.
+    fn snake_menu(
+        &mut self,
+        ui: &Ui,
+        cx: &UiCtx,
+        channel: &mut Channel,
+        actions: &mut RackActions,
+    ) {
+        let Some((id, at, level)) = self.snake_menu else {
+            return;
+        };
+        let Some(position) = channel
+            .rack
+            .modules
+            .iter()
+            .position(|m| m.instance_id == id)
+        else {
+            self.snake_menu = None;
+            return;
+        };
+        let after = |instance_id: i32| {
+            (channel.rack.modules.iter())
+                .position(|m| m.instance_id == instance_id)
+                .is_some_and(|p| p > position)
+        };
+        let modules: Vec<_> = crate::ui::piano_roll::locks::lockable_modules(channel)
+            .into_iter()
+            .filter(|g| g.params.first().is_some_and(|(t, _)| after(t.instance_id)))
+            .collect();
+        let level = level.filter(|&m| m < modules.len());
+        const PER_COLUMN: usize = 9;
+        const CLEAR: usize = usize::MAX;
+        const BACK: usize = usize::MAX - 1;
+        const MODULE: usize = 1 << 20;
+        let current = (channel.file.modulations.iter())
+            .find(|m| m.modulator == id)
+            .map(|m| m.target);
+        let mut items = Vec::new();
+        match level {
+            None => {
+                items.push(PopupItem::new(CLEAR, 0, 0, "Clear target"));
+                for (i, module) in modules.iter().enumerate() {
+                    let slot = i + 1;
+                    items.push(PopupItem {
+                        current: current
+                            .is_some_and(|t| module.params.iter().any(|(o, _)| *o == t)),
+                        keep_open: true,
+                        ..PopupItem::new(
+                            MODULE + i,
+                            slot / PER_COLUMN,
+                            slot % PER_COLUMN,
+                            format!("{}  \u{203a}", module.title),
+                        )
+                    });
+                }
+            }
+            Some(m) => {
+                items.push(PopupItem {
+                    keep_open: true,
+                    ..PopupItem::new(BACK, 0, 0, format!("\u{2039}  {}", modules[m].title))
+                });
+                for (i, (t, name)) in modules[m].params.iter().enumerate() {
+                    let slot = i + 1;
+                    items.push(PopupItem {
+                        current: current == Some(*t),
+                        ..PopupItem::new(i, slot / PER_COLUMN, slot % PER_COLUMN, name.clone())
+                    });
+                }
+            }
+        }
+        let ctx = ui.ctx();
+        let result = popup::show(
+            ctx,
+            ui.id().with(("snake menu", id, level)),
+            at,
+            ctx.content_rect(),
+            &items,
+            cx,
+        );
+        let mut close = result.close;
+        match result.selected {
+            Some(CLEAR) => {
+                actions.replace_song |= retarget(&mut channel.file.modulations, id, None);
+                close = true;
+            }
+            Some(BACK) => self.snake_menu = Some((id, at, None)),
+            Some(i) if i >= MODULE => {
+                self.snake_menu = Some((id, at, Some(i - MODULE)));
+                ctx.request_repaint();
+            }
+            Some(i) => {
+                if let Some((target, _)) = level.and_then(|m| modules[m].params.get(i)) {
+                    let to = Some((channel.id, *target));
+                    actions.replace_song |= retarget(&mut channel.file.modulations, id, to);
+                }
+                close = true;
+            }
+            None => {}
+        }
+        if close {
+            self.snake_menu = None;
+            ctx.request_repaint();
+        }
+    }
+
     /// The open card menu, rack menu or dialog, and what picking from them does.
     fn popups(
         &mut self,
@@ -2874,6 +3001,7 @@ impl RackPanel {
         self.send_menu(ui, cx, channel, actions);
         self.midi_menu(ui, cx, channel, actions);
         self.key_menu(ui, cx, channel, actions);
+        self.snake_menu(ui, cx, channel, actions);
         let ctx = ui.ctx();
         let screen = ctx.content_rect();
         if let Some((id, at)) = self.card_menu {

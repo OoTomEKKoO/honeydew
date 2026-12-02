@@ -439,6 +439,9 @@ impl SongAudioEngine {
         let settings = settings::saved(song);
         let modulation = modulation::Modulations::new(&wires, &initial, |channel, id| {
             bridge.audio.effect(channel, id).is_some()
+                || (song.channels.get(channel))
+                    .and_then(|c| c.rack.get(id))
+                    .is_some_and(|m| m.type_id == honeydew_audio::snake::SNAKE)
         });
         let checkpoints = Checkpoints::new(&actions, &instruments, &held, &held_pads);
         let mut engine = Self {

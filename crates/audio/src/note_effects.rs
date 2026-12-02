@@ -6,6 +6,14 @@ use crate::sequencer::{
 };
 use crate::snake::{self, SNAKE};
 
+/// A note of a Snake as the panel's marker sees it: its start, its length (both in beats) and its cell.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SnakeFlash {
+    pub beat: f64,
+    pub len: f64,
+    pub cell: u8,
+}
+
 /// Whether module type `id` is a note effect: FL Studio Mobile's Note Echo, Transpose, Randomizer, Scale and Arpeggiator
 /// (47 to 51) and Honeydew's Snake. Such a module has no audio of its own; the notes it makes go to the instruments
 /// below it.
@@ -48,6 +56,8 @@ pub enum NoteEffectTrace {
     Snake {
         instance_id: i32,
         steps: Vec<snake::SnakeStep>,
+        /// The notes it played as the cells they came from, for the marker: it lights while the note sounds.
+        flashes: Vec<SnakeFlash>,
     },
     /// A Note Echo's spans (beats) from a played note's start until its last echo ends, merged and in order: while
     /// the transport is in one, echoes are pending.
@@ -205,9 +215,17 @@ impl NoteEffectRack {
                     &mut made,
                     &mut steps,
                 );
+                let flashes = (made.iter())
+                    .map(|n| SnakeFlash {
+                        beat: n.start,
+                        len: n.end - n.start,
+                        cell: n.cell,
+                    })
+                    .collect();
                 traces.push(NoteEffectTrace::Snake {
                     instance_id: module.instance_id,
                     steps,
+                    flashes,
                 });
                 generated.extend(made.into_iter().map(|n| Note {
                     start: n.start,

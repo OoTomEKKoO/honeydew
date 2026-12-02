@@ -190,6 +190,16 @@ static PARAM_SPECS: [P; PARAMS] = {
     );
     p[s::PAGE] = P::menu("Page", DEFAULTS[s::PAGE], &PAGES);
     p[s::LAYOUT] = P::menu("Size", DEFAULTS[s::LAYOUT], &["Compact", "Expanded"]);
+    p[s::MOD_AMOUNT] = P::cont(
+        "M.Amount",
+        DEFAULTS[s::MOD_AMOUNT],
+        Display::Linear {
+            min: -100.0,
+            max: 100.0,
+            fmt: Fmt::new(0, " %").sign(Sign::Positive),
+        },
+    )
+    .with_reset(0.5);
     p
 };
 

@@ -1325,13 +1325,21 @@ fn a_snakes_trace_names_the_cell_that_plays_on_each_beat() {
         panic!("{traces:?}")
     };
     let at = |beat: f64, rolls: bool| {
-        let mut slab = [0.0; 2];
+        let mut slab = [0.0; 4];
         note_effect_state(trace, beat, rolls, &mut slab);
         snake(&slab)
     };
+    // The cell lights for as long as its note sounds (the default gate is a little over half a step): not to the step's end.
     assert_eq!(
-        (at(0.0, true), at(0.9, true), at(1.0, true), at(1.7, true)),
-        (Some(0), Some(0), Some(1), Some(1))
+        (
+            at(0.0, true),
+            at(0.4, true),
+            at(0.9, true),
+            at(1.0, true),
+            at(1.2, true),
+            at(1.7, true)
+        ),
+        (Some(0), Some(0), None, Some(1), Some(1), None)
     );
     assert_eq!(at(1.0, false), None, "stopped");
 }

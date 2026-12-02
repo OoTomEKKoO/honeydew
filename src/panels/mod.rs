@@ -66,6 +66,10 @@ pub mod build;
 pub(crate) mod cstm;
 mod fx;
 
+/// The id (`#n`) of the text the rack gives Snake's panel: the name of the param its Custom page modulates, which
+/// replaces the page's name when it fits ([`PanelState::texts`]).
+pub const SNAKE_TARGET_TEXT: u32 = 9000;
+
 /// Snake's card height in U for its `params` (compact, or expanded by its Size param): `ui::rack::card_height`.
 pub fn fx_snake_height(params: &[f32]) -> f32 {
     fx::snake::height(params)
@@ -533,6 +537,9 @@ pub mod flag {
     /// The app octave offset that note names with an octave subtract (the Tuner): 1 with
     /// `Set middle C to C4` (MIDI 60 is `C4`), else 0 (`C5`).
     pub const OCTAVE_OFFSET: &str = "octave_offset";
+    /// Set by Snake's panel on a long press of its `Custom` page: the rack opens the menu that picks the module and the
+    /// param the page modulates, and clears the flag.
+    pub const SNAKE_TARGET: &str = "snake_target";
 }
 
 /// What the panel keeps for one module instance besides its params. The caller keeps one per card.

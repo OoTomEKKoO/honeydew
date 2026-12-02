@@ -20,6 +20,7 @@
 use honeydew_audio::AudioEffect;
 use honeydew_audio::device::{Modulated, ModuleKey};
 use honeydew_audio::modulator::MODULATOR;
+use honeydew_audio::snake::SNAKE;
 
 use super::{SongAudioEngine, position, strip_param};
 use crate::song::plugin::PLUGIN_EFFECT;
@@ -45,7 +46,7 @@ pub(super) fn wired(song: &Song) -> Vec<Wire> {
             let modulator = ch.rack.get(m.modulator);
             let channel = song.channels.iter().position(|t| t.id == m.channel);
             if let (Some(_), Some(channel)) = (
-                modulator.filter(|x| matches!(x.type_id, MODULATOR | PLUGIN_EFFECT)),
+                modulator.filter(|x| matches!(x.type_id, MODULATOR | PLUGIN_EFFECT | SNAKE)),
                 channel,
             ) {
                 wires.push(Wire {
@@ -157,6 +158,22 @@ impl SongAudioEngine {
         let step = 1.0 - (-(frames as f32) / (SMOOTH_SECS * self.sample_rate)).exp();
         for source in &mut self.modulation.sources {
             let (channel, id, t, held) = source;
+            // A Snake is a note effect, with no audio of its own: its Custom page's offset for the step that runs is
+            // in the slab the engine fills from its trace, where the transport stands.
+            let snake = (self.meter_keys.iter())
+                .position(|k| (k.channel, k.instance_id) == (*channel, *id))
+                .map(|at| &self.note_slabs[at])
+                .filter(|slab| slab.len() == 4);
+            if let Some(slab) = snake {
+                match on {
+                    true => {
+                        self.modulation.targets[*t].sum +=
+                            honeydew_audio::analysis::snake_modulation(slab)
+                    }
+                    false => *held = f32::NAN,
+                }
+                continue;
+            }
             let effect = self.audio.effect(*channel, *id);
             match effect.and_then(AudioEffect::control).filter(|_| on) {
                 Some(v) => {
@@ -272,6 +289,58 @@ mod tests {
         engine.note_off(2, 57);
         // The MiniSynth's release, then the Envelope's.
         let after = values(&mut engine, 4 * 48_000, PAN);
+        assert_eq!(after.last(), Some(&base));
+    }
+
+    /// A Snake with its Custom page on a target moves it step by step: each step's `(2v − 1) · Amount`, for as long as a
+    /// held key keeps the sequence running, and the target is back at its base after.
+    #[test]
+    fn a_snakes_custom_page_moves_its_target_step_by_step() {
+        use crate::song::Event;
+        use honeydew_audio::snake as sn;
+        let mut song = Song::default();
+        song.add_channel(ChannelKind::Synth(SynthKind::MiniSynth));
+        let b = song.channels[1].id;
+        let id = song.channels[1].rack.insert(0, sn::SNAKE);
+        {
+            // 4n steps on the Rows shape; Custom: step 0 high, step 1 low, the rest in the middle; Amount +50 %.
+            let params = &mut song.channels[1].rack.get_mut(id).unwrap().params;
+            params[sn::SPEED] = 6.0 / 7.0;
+            params[sn::SHAPE] = 0.0;
+            params[sn::CUSTOM] = 1.0;
+            params[sn::CUSTOM + 1] = 0.0;
+            params[sn::MOD_AMOUNT] = 0.75;
+        }
+        song.channels[1].file.modulations.push(Modulation {
+            modulator: id,
+            channel: b,
+            target: PAN,
+        });
+        // A key held for the first two beats.
+        let lane = song.channels[1].add_lane(crate::song::LaneKind::Notes);
+        song.channels[1].lanes[lane]
+            .add_clip(0, 4.0)
+            .events
+            .push(Event::Note {
+                pos: 0,
+                len_beats: 2.0,
+                key: 60,
+                velocity: 255,
+                pan: 127,
+                slide: false,
+            });
+        let mut engine = SongAudioEngine::new(&song, RATE).unwrap();
+        let base = value(&engine, PAN);
+        engine.play();
+        // At 120 BPM a beat is 24000 frames: render 256-frame blocks and gather the values over the first two beats.
+        let seen = values(&mut engine, 2 * 24_000 - 2048, PAN);
+        let high = seen.iter().copied().fold(f32::MIN, f32::max);
+        let low = seen.iter().copied().fold(f32::MAX, f32::min);
+        // +25 % of the range for step 0 (1 · 0.5 · 0.5 of the unit), −25 % for step 1; about, from the block it runs late.
+        assert!(high > base + 0.2, "{high} over {base}");
+        assert!(low < base - 0.2, "{low} under {base}");
+        // The key lets go at beat 2, and the sequence ends there: the base is back well after.
+        let after = values(&mut engine, 2 * 24_000, PAN);
         assert_eq!(after.last(), Some(&base));
     }
 
