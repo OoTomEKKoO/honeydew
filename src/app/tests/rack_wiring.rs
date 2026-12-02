@@ -571,6 +571,17 @@ fn texts_in(rig: &Rig, rect: Rect) -> Vec<String> {
         .collect()
 }
 
+/// What the last frame drew inside `rect`, as text: every shape (a text's string too) whose centre is in it. Two frames
+/// that differ drew the control differently.
+fn drawn_in(rig: &Rig, rect: Rect) -> Vec<String> {
+    rig.out
+        .shapes
+        .iter()
+        .filter(|s| rect.contains(s.shape.visual_bounding_rect().center()))
+        .map(|s| format!("{:?}", s.shape))
+        .collect()
+}
+
 #[test]
 fn a_racks_value_texts_read_the_song_tempo() {
     // Autoduck Attack is round(b·60000/BPM) ms, the rack lends the panels the song tempo.
@@ -731,6 +742,208 @@ fn a_snakes_target_on_another_module_follows_the_engine_on_its_card() {
         .unwrap()
         .params[1];
     assert!(drive_now == base || (drive_now - base).abs() > 0.0);
+}
+
+/// The same for the GM Synth's own card: a param a Snake modulates shows moving on the knob that is in view.
+#[test]
+fn a_snakes_target_on_the_gm_synth_card_follows_the_engine() {
+    use crate::song::Event;
+    use honeydew_audio::device::AudioRenderer;
+    use honeydew_audio::snake as sn;
+    let mut rig = Rig::with_synth();
+    rig.app
+        .add_channel(ChannelKind::Synth(SynthKind::GmSynth), 0);
+    let channel = rig.app.song.channels.len() - 1;
+    let ch = &mut rig.app.song.channels[channel];
+    let gm = ch.rack.modules[0].instance_id;
+    let snake = ch.rack.insert(0, sn::SNAKE);
+    ch.rack.get_mut(snake).unwrap().minimized = true;
+    {
+        let params = &mut ch.rack.get_mut(snake).unwrap().params;
+        params[sn::SPEED] = 6.0 / 7.0;
+        params[sn::SHAPE] = 0.0;
+        for i in 0..16 {
+            params[sn::CUSTOM + i] = if i % 2 == 0 { 1.0 } else { 0.0 };
+        }
+        params[sn::MOD_AMOUNT] = 1.0;
+    }
+    // The knobs of the card's first page, by their param.
+    let panel = crate::panels::panel_for(SynthKind::GmSynth.type_id()).unwrap();
+    let knobs: Vec<(usize, u32)> = (panel.root.leaves().into_iter())
+        .filter_map(|l| Some((l.param?, l.id)))
+        .collect();
+    let channel_id = ch.id;
+    let lane = ch.add_lane(crate::song::LaneKind::Notes);
+    ch.lanes[lane].add_clip(0, 4.0).events.push(Event::Note {
+        pos: 0,
+        len_beats: 3.0,
+        key: 60,
+        velocity: 255,
+        pan: 127,
+        slide: false,
+    });
+    rig.app.song_edited(SongEdit::Final, 0);
+    rig.open_rack(channel);
+    rig.slide_rack();
+    rig.take();
+    let (mut failed, mut tested) = (Vec::new(), 0);
+    let tabs = crate::params::module_spec(SynthKind::GmSynth.type_id())
+        .unwrap()
+        .tabs;
+    for tab in tabs {
+        rig.click(rig.text_rect(tab).center());
+        for _ in 0..30 {
+            rig.frame(vec![]);
+        }
+        for &(param, control) in &knobs {
+            let id = rack_id(channel).with(("module panel", gm)).with(control);
+            let Some(rect) = rig.ctx.read_response(id).map(|r| r.rect) else {
+                continue; // On another page of the card.
+            };
+            tested += 1;
+            let ch = &mut rig.app.song.channels[channel];
+            ch.file.modulations.clear();
+            ch.file.modulations.push(crate::song::Modulation {
+                modulator: snake,
+                channel: channel_id,
+                target: AutomationTarget {
+                    instance_id: gm,
+                    param: param as i32,
+                },
+            });
+            rig.app.song_edited(SongEdit::Final, 0);
+            for _ in 0..4 {
+                rig.frame(vec![]);
+            }
+            let at_base = drawn_in(&rig, rect);
+            rig.click(PLAY);
+            let mut moved = false;
+            for _ in 0..16 {
+                {
+                    let mut rec = rig.rec.0.borrow_mut();
+                    rec.engine
+                        .as_mut()
+                        .unwrap()
+                        .render(&mut vec![0.0; 4_000 * 2], 2);
+                }
+                rig.frame(vec![]);
+                moved |= drawn_in(&rig, rect) != at_base;
+            }
+            rig.click(PLAY);
+            rig.frame(vec![]);
+            if !moved {
+                failed.push((tab, param, control));
+            }
+        }
+    }
+    assert!(
+        tested >= 3,
+        "only {tested} knobs of the first page were in view"
+    );
+    assert!(failed.is_empty(), "knobs that never moved: {failed:?}");
+}
+
+/// Every knob in view on every effect's card shows a Snake's modulation of it: a note effect above a minimized synth,
+/// each effect's card in turn, each param its first page has a knob for. The Custom steps swing both ways (up, then
+/// down), and the run covers both: a param at the end of its range moves only the one way, and a run too short to reach
+/// the other step would show it standing still.
+#[test]
+fn every_effect_knob_in_view_follows_a_snakes_modulation() {
+    use crate::song::Event;
+    use honeydew_audio::device::AudioRenderer;
+    use honeydew_audio::snake as sn;
+    let types: Vec<u16> = crate::params::modules()
+        .filter(|m| m.role == crate::params::Role::Effect && !m.legacy)
+        .map(|m| m.id)
+        .filter(|&id| crate::panels::panel_for(id).is_some())
+        .collect();
+    let (mut failed, mut tested) = (Vec::new(), 0);
+    for type_id in types {
+        let mut rig = with_effects(&[type_id]);
+        let id = instance_id(&rig, 2, 0);
+        let ch = &mut rig.app.song.channels[2];
+        let synth = ch.rack.insert(0, 0);
+        let snake = ch.rack.insert(0, sn::SNAKE);
+        for module in [synth, snake] {
+            ch.rack.get_mut(module).unwrap().minimized = true;
+        }
+        {
+            let params = &mut ch.rack.get_mut(snake).unwrap().params;
+            params[sn::SPEED] = 6.0 / 7.0;
+            params[sn::SHAPE] = 0.0;
+            for i in 0..16 {
+                params[sn::CUSTOM + i] = if i % 2 == 0 { 1.0 } else { 0.0 };
+            }
+            params[sn::MOD_AMOUNT] = 1.0;
+        }
+        let channel_id = ch.id;
+        let lane = ch.add_lane(crate::song::LaneKind::Notes);
+        ch.lanes[lane].add_clip(0, 4.0).events.push(Event::Note {
+            pos: 0,
+            len_beats: 3.0,
+            key: 60,
+            velocity: 255,
+            pan: 127,
+            slide: false,
+        });
+        let lockable: Vec<i32> = crate::ui::piano_roll::locks::lockable_modules(ch)
+            .into_iter()
+            .flat_map(|g| g.params)
+            .filter(|(t, _)| t.instance_id == id)
+            .map(|(t, _)| t.param)
+            .collect();
+        rig.app.song_edited(SongEdit::Final, 0);
+        for _ in 0..30 {
+            rig.frame(vec![]);
+        }
+        let panel = crate::panels::panel_for(type_id).unwrap();
+        for leaf in panel.root.leaves() {
+            let Some(param) = leaf.param.filter(|&p| lockable.contains(&(p as i32))) else {
+                continue;
+            };
+            let control = rack_id(2).with(("module panel", id)).with(leaf.id);
+            let Some(rect) = rig.ctx.read_response(control).map(|r| r.rect) else {
+                continue; // Not in view: another page or the card's edge.
+            };
+            tested += 1;
+            let ch = &mut rig.app.song.channels[2];
+            ch.file.modulations.clear();
+            ch.file.modulations.push(crate::song::Modulation {
+                modulator: snake,
+                channel: channel_id,
+                target: AutomationTarget {
+                    instance_id: id,
+                    param: param as i32,
+                },
+            });
+            rig.app.song_edited(SongEdit::Final, 0);
+            for _ in 0..4 {
+                rig.frame(vec![]);
+            }
+            let at_base = drawn_in(&rig, rect);
+            rig.click(PLAY);
+            let mut moved = false;
+            for _ in 0..16 {
+                {
+                    let mut rec = rig.rec.0.borrow_mut();
+                    rec.engine
+                        .as_mut()
+                        .unwrap()
+                        .render(&mut vec![0.0; 4_000 * 2], 2);
+                }
+                rig.frame(vec![]);
+                moved |= drawn_in(&rig, rect) != at_base;
+            }
+            rig.click(PLAY);
+            rig.frame(vec![]);
+            if !moved {
+                let name = crate::params::module_spec(type_id).unwrap().display_name;
+                failed.push(format!("{name} #{} (param {param})", leaf.id));
+            }
+        }
+    }
+    assert!(tested > 30, "only {tested} knobs were in view");
+    assert!(failed.is_empty(), "knobs that never moved:\n{failed:#?}");
 }
 
 /// Control `n` of the Pitcher on top of `channel`'s rack.
