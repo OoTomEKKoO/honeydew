@@ -161,6 +161,11 @@ pub fn show(
     state.panel.targets = send_targets(app.song, channel);
     (state.panel.recent, state.panel.modulations) =
         (state.recent, modulation_names(app.song, channel));
+    state.panel.link_names = super::super::rack::mod_links::names(app.song, channel);
+    state.panel.rings = match app.song.channels.get(channel) {
+        Some(ch) => super::super::rack::mod_links::rings(app.song, ch.id),
+        None => Vec::new(),
+    };
     let Some(ch) = app.song.channels.get_mut(channel) else {
         return Some(Nav::Close);
     };
@@ -299,6 +304,10 @@ pub fn show(
         .and_then(|at| create_send(app.song, channel, at));
     if actions.replace_song || created.is_some() || rewrote {
         app.song_edited(true);
+    }
+    // The links popup's edits: an amount's drag is ongoing, everything else a completed edit (an undo step).
+    if let Some(final_edit) = actions.link_edit {
+        app.song_edited(final_edit);
     }
     // A copied plugin module, and a rack preset's, holds its plugin's state as it is now (#149).
     if let Some(mut copy) = actions.copy {

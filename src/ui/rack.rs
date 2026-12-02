@@ -70,6 +70,7 @@ use crate::ui::widgets::{self, Button, Control, ParamMenu};
 use crate::ui::{UiCtx, focus_lost};
 
 pub(crate) mod lemon_card;
+pub mod mod_links;
 mod plugin_card;
 #[cfg(test)]
 mod tests;
@@ -525,6 +526,8 @@ pub enum CardAction {
     /// ([`modulator_menu`]).
     Modulate,
     ClearTarget,
+    /// A Modulator's `Links…`: the popup of its unified-system links ([`mod_links::popup`]).
+    Links,
     /// A DW Sampler's `New from samples…`: the instrument builder ([`builder_item`]).
     NewFromSamples,
     /// A GMSynth's `One page` / `Two pages` in a portrait phone window: its tab strips show one page or two.
@@ -602,6 +605,7 @@ pub fn apply(rack: &mut Rack, instance_id: i32, action: CardAction) -> Outcome {
         | CardAction::Sidechain
         | CardAction::Modulate
         | CardAction::ClearTarget
+        | CardAction::Links
         | CardAction::NewFromSamples
         | CardAction::TogglePages => Outcome::Nothing,
         // The engine reads the key range at build.
@@ -1228,6 +1232,9 @@ pub struct RackActions {
     pub auto_clip: Option<i32>,
     /// Slicers whose slice was tapped: (instance id, slice), to play it once so that it can be heard.
     pub audition: Vec<(i32, usize)>,
+    /// The links popup changed the channel's `links`: `Some(false)` mid-drag of an amount (an ongoing edit), `Some(true)`
+    /// for a completed edit (an undo step and a new engine).
+    pub link_edit: Option<bool>,
     /// The close X, the collapse tab or the left margin was tapped: close the rack.
     pub close: bool,
     /// The `INPUT` menu opened: list the input devices into [`RackPanel::inputs`] for it.
@@ -1400,6 +1407,14 @@ pub struct RackPanel {
     /// Modulators' targets ([`modulation_names`]): the host sets them each frame.
     pub recent: Option<(i32, AutomationTarget)>,
     pub modulations: Vec<(i32, String)>,
+    /// The names of the targets of the channel's `links`, in their order ([`mod_links::names`]), and the rings the links of
+    /// the whole song draw on this channel's cards ([`mod_links::rings`]): the host sets them each frame.
+    pub link_names: Vec<String>,
+    pub rings: Vec<mod_links::Ring>,
+    /// The module whose links popup is open ([`mod_links::popup`]).
+    links_dialog: Option<i32>,
+    /// The target menu ([`Self::snake_menu`]) adds a link of its module in place of setting a Snake's target.
+    link_pick: bool,
     /// The key-learn of `Set Range` / `Set First Note`: the module's instance id, and the low key once played.
     learning: Option<(i32, Option<u8>)>,
     /// The keys played on the channel since the last pass ([`Self::key_played`]).
@@ -2633,6 +2648,8 @@ impl RackPanel {
         if module.type_id == slicer::TYPE_ID {
             slicer::wire(module, state);
         }
+        // The rings of the links that modulate this module's knobs, in their source's colour (the card's knobs draw them).
+        state.rings = mod_links::card_rings(&self.rings, id, &cx.theme.colors);
         let before = (state.settings.clone(), state.tab);
         // The module's meter for the panel's draws, silence when the audio has none for it; none without
         // a running stream, so the draws rest and stop polling.
@@ -2904,10 +2921,12 @@ impl RackPanel {
             self.snake_menu = None;
             return;
         };
+        // A Snake modulates the modules after it; a link (`link_pick`) may take any module of the channel.
+        let link = self.link_pick;
         let after = |instance_id: i32| {
             (channel.rack.modules.iter())
                 .position(|m| m.instance_id == instance_id)
-                .is_some_and(|p| p > position)
+                .is_some_and(|p| link || p > position)
         };
         let modules: Vec<_> = crate::ui::piano_roll::locks::lockable_modules(channel)
             .into_iter()
@@ -2919,12 +2938,13 @@ impl RackPanel {
         const BACK: usize = usize::MAX - 1;
         const MODULE: usize = 1 << 20;
         let current = (channel.file.modulations.iter())
-            .find(|m| m.modulator == id)
+            .find(|m| m.modulator == id && !link)
             .map(|m| m.target);
         let mut items = Vec::new();
         match level {
             None => {
-                items.push(PopupItem::new(CLEAR, 0, 0, "Clear target"));
+                let first = if link { "Cancel" } else { "Clear target" };
+                items.push(PopupItem::new(CLEAR, 0, 0, first));
                 for (i, module) in modules.iter().enumerate() {
                     let slot = i + 1;
                     items.push(PopupItem {
@@ -2966,7 +2986,9 @@ impl RackPanel {
         let mut close = result.close;
         match result.selected {
             Some(CLEAR) => {
-                actions.replace_song |= retarget(&mut channel.file.modulations, id, None);
+                if !link {
+                    actions.replace_song |= retarget(&mut channel.file.modulations, id, None);
+                }
                 close = true;
             }
             Some(BACK) => self.snake_menu = Some((id, at, None)),
@@ -2976,8 +2998,15 @@ impl RackPanel {
             }
             Some(i) => {
                 if let Some((target, _)) = level.and_then(|m| modules[m].params.get(i)) {
-                    let to = Some((channel.id, *target));
-                    actions.replace_song |= retarget(&mut channel.file.modulations, id, to);
+                    if link {
+                        let links = &mut channel.file.links;
+                        if mod_links::add(links, id, 0, channel.id, *target) {
+                            actions.link_edit = Some(true);
+                        }
+                    } else {
+                        let to = Some((channel.id, *target));
+                        actions.replace_song |= retarget(&mut channel.file.modulations, id, to);
+                    }
                 }
                 close = true;
             }
@@ -2985,7 +3014,54 @@ impl RackPanel {
         }
         if close {
             self.snake_menu = None;
+            self.link_pick = false;
             ctx.request_repaint();
+        }
+    }
+
+    /// The popup of the links of the module `links_dialog` (a Modulator's `Links…`), hidden while the target menu it
+    /// opened (`+ Target`) is up: the amounts and deletes edit the channel's `links` there, `+ Recent` links the recent
+    /// control, and the rack reports the edit ([`RackActions::link_edit`]).
+    fn links_popup(
+        &mut self,
+        ui: &Ui,
+        cx: &UiCtx,
+        channel: &mut Channel,
+        actions: &mut RackActions,
+    ) {
+        let Some(id) = self.links_dialog else {
+            return;
+        };
+        let Some(module) = channel.rack.get(id) else {
+            self.links_dialog = None;
+            return;
+        };
+        if self.snake_menu.is_some() {
+            return;
+        }
+        let name = crate::params::module_spec(module.type_id).map_or("Module", |s| s.display_name);
+        let title = format!("Links of {name}");
+        let out = mod_links::popup(
+            ui,
+            cx,
+            channel,
+            id,
+            &title,
+            &self.link_names,
+            self.recent.is_some(),
+        );
+        actions.link_edit = actions.link_edit.max(out.edited);
+        if out.add_target {
+            self.link_pick = true;
+            self.snake_menu = Some((id, ui.ctx().content_rect().center(), None));
+        }
+        if let (true, Some((channel_id, target))) = (out.add_recent, self.recent)
+            && mod_links::add(&mut channel.file.links, id, 0, channel_id, target)
+        {
+            actions.link_edit = Some(true);
+        }
+        if out.close {
+            self.links_dialog = None;
         }
     }
 
@@ -3002,6 +3078,7 @@ impl RackPanel {
         self.midi_menu(ui, cx, channel, actions);
         self.key_menu(ui, cx, channel, actions);
         self.snake_menu(ui, cx, channel, actions);
+        self.links_popup(ui, cx, channel, actions);
         let ctx = ui.ctx();
         let screen = ctx.content_rect();
         if let Some((id, at)) = self.card_menu {
@@ -3016,6 +3093,9 @@ impl RackPanel {
             if module.type_id == honeydew_audio::modulator::MODULATOR || controller {
                 let target = self.modulations.iter().any(|(m, _)| *m == id);
                 items.extend(modulator_menu(self.recent.is_some(), target, controller));
+            }
+            if module.type_id == honeydew_audio::modulator::MODULATOR {
+                items.push(PopupItem::new(CardAction::Links, 0, 7, "Links\u{2026}"));
             }
             if instrument(module.type_id) == Some(SynthKind::DwSampler) {
                 items.extend(builder_item(full_range(module)));
@@ -3045,6 +3125,10 @@ impl RackPanel {
             };
             if selected == Some(CardAction::Sidechain) {
                 self.key_menu = Some((id, at));
+            }
+            if selected == Some(CardAction::Links) {
+                self.links_dialog = Some(id);
+                ctx.request_repaint();
             }
             if selected == Some(CardAction::NewFromSamples) {
                 actions.builder = Some(id);
