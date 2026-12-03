@@ -1,3 +1,7 @@
+## Fork changes (not in the upstream release)
+
+- MSEG modulator. A new rack module that draws a curve (up to 16 points, a Skew per segment, Smooth, Phase) and moves one target parameter with it. Modes Loop (synced to the timeline), One-Shot (runs once and holds its end) and Envelope (starts again on every MIDI note or audio transient, also while the song is stopped); Rate from 16 bars to 1/32 with triplets; Unipolar or Bipolar; a colour per module, shown as a ring on the target knob. Pick the target in the `Dest` dropdown or press `Map` and touch a knob.
+
 Honeydew 0.5.5 adds presets for plugin modules, ghost notes from a channel's other clips, a value bubble while you drag a control, library folders and an exit question on Android, and many fixes from the issue tracker.
 
 - Rack. Copy, Paste and rack presets keep Honeydew's own modules and plugin modules, Clear Rack keeps a plugin instrument, and plugin modules can save and load presets of their own (#149).

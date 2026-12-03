@@ -6,7 +6,7 @@ use honeydew_audio::mseg::{self as m, DIVISIONS, GRIDS, MAX_POINTS, PARAMS};
 
 use super::{Display, Fmt, ModuleSpec, ParamSpec as P, Sign};
 
-const MODES: &[&str] = &["Loop", "One-Shot"];
+const MODES: &[&str] = &["Loop", "One-Shot", "Envelope"];
 const TRIGGERS: &[&str] = &["Sync", "Audio", "MIDI"];
 const POLARITIES: &[&str] = &["Unipolar", "Bipolar"];
 /// The editor's colours, in the order of the panel's palette (`panels::fx::mseg::palette`).

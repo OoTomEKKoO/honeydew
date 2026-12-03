@@ -12,15 +12,17 @@
 //! [`POLARITY`], [`THRESHOLD`], [`GRID`] (the editor's, not read here), [`COUNT`], [`SMOOTH`], [`PHASE`], [`COLOR`]
 //! (the editor's), [`SKEW`] (the editor's knob for the selected segment, not read here), then the [`POINT`]s (x, y
 //! each) and the [`SEGMENT`]s' skews. The laws from `v`:
-//! - Mode `round(v)`: 0 Loop (an LFO: the curve runs round), 1 One-Shot (an envelope: it runs once and holds its end).
+//! - Mode `round(2v)`: 0 Loop (an LFO: the curve runs round, always Sync), 1 One-Shot (it runs once and holds its end;
+//!   a trigger starts it, and while it runs, others are ignored), 2 Envelope (as One-Shot, but every trigger starts it
+//!   again at once; it has no Sync and takes MIDI for it).
 //! - Trigger `round(2v)`: 0 Sync (the cycle is the song beat's, so it lands on the beat wherever playback starts; a
-//!   One-Shot runs from the start of playback), 1 Audio (the cycle restarts when the key's level crosses Threshold
-//!   upwards: a transient), 2 MIDI (reserved: restarts at a note on, which the host will feed in a later step; it runs
-//!   as Sync until then).
+//!   One-Shot runs from the start of playback; it needs the transport), 1 Audio (a start when the key's level crosses
+//!   Threshold upwards: a transient), 2 MIDI (a start at a note on, which the host reports with [`MsegState::set_notes`]).
+//!   Audio and MIDI run without the transport ([`MsegState::free_running`]).
 //! - Rate `round(12v)` of [`DIVISIONS`], a cycle's length in beats, 16 bars to 1/32 with triplets.
-//! - Amount `−1 + 2v` (−100 … +100 %), worth half the target's travel at 100 %: Polarity `round(v)`: 0 Unipolar (the
-//!   offset is ½ · Amount × y, so 100 % reaches half way along the knob), 1 Bipolar (½ · Amount × (2y − 1): the curve's
-//!   middle is no change, and 100 % from the middle of a knob reaches both its ends).
+//! - Amount `−1 + 2v` (−100 … +100 %). Polarity `round(v)`: 0 Unipolar (the offset is Amount × y: 100 % sweeps the
+//!   whole travel one way), 1 Bipolar (½ · Amount × (2y − 1): the curve's middle is no change, and 100 % from the middle
+//!   of a knob reaches both its ends).
 //! - Threshold `v` of the key's envelope (0…1).
 //! - Smooth `v`: rounds the corners by a one-pole glide of the signal along the cycle, with a time constant of `v²` ×
 //!   20 % of a cycle (so it looks the same at any tempo and the editor can draw it, [`shape`]).
@@ -198,6 +200,22 @@ pub fn eval(params: &[f32], phase: f32) -> f32 {
     p0.1
 }
 
+/// The mode in `params`: 0 Loop, 1 One-Shot, 2 Envelope.
+pub fn mode_of(params: &[f32]) -> u8 {
+    (2.0 * params.get(MODE).copied().unwrap_or(0.0).clamp(0.0, 1.0)).round() as u8
+}
+
+/// The trigger in effect for `params`: a Loop is always Sync (0), an Envelope has no Sync and takes MIDI (2) for it;
+/// else the Trigger param's own (0 Sync, 1 Audio, 2 MIDI).
+pub fn trigger_of(params: &[f32]) -> u8 {
+    let own = (2.0 * params.get(TRIGGER).copied().unwrap_or(0.0).clamp(0.0, 1.0)).round() as u8;
+    match (mode_of(params), own) {
+        (0, _) => 0,
+        (2, 0) => 2,
+        (_, t) => t,
+    }
+}
+
 /// How far a one-pole glide follows in `step` cycles at Smooth `v`: 1 (all the way) without Smooth.
 pub fn glide(step: f32, smooth: f32) -> f32 {
     let tau = 0.2 * smooth.clamp(0.0, 1.0).powi(2);
@@ -213,7 +231,7 @@ pub fn glide(step: f32, smooth: f32) -> f32 {
 pub fn shape(params: &[f32], n: usize) -> Vec<f32> {
     let n = n.max(1);
     let smooth = params.get(SMOOTH).copied().unwrap_or(0.0);
-    let one_shot = params.get(MODE).copied().unwrap_or(0.0) >= 0.5;
+    let one_shot = mode_of(params) != 0;
     let step = 1.0 / n as f32;
     let a = glide(step, smooth);
     let sample = |i: usize| eval(params, i as f32 / n as f32);
@@ -244,6 +262,9 @@ pub struct MsegState {
     running: bool,
     env: f32,
     armed: bool,
+    /// The keys: any down, and one struck since the host's last report ([`Self::set_notes`]).
+    held: bool,
+    hit: bool,
     /// The signal (y, 0…1) as the last block left it.
     signal: f32,
     /// The curve's phase as shown (the Phase shift applied), for the dot and the playhead.
@@ -266,6 +287,8 @@ impl Default for MsegState {
             running: false,
             env: 0.0,
             armed: true,
+            held: false,
+            hit: false,
             signal: 0.0,
             shown: 0.0,
             glided: 0.0,
@@ -297,12 +320,40 @@ impl MsegState {
         self.gliding = false;
     }
 
-    fn one_shot(&self) -> bool {
-        self.p(MODE) >= 0.5
+    /// The mode: 0 Loop, 1 One-Shot, 2 Envelope.
+    fn mode(&self) -> u8 {
+        mode_of(&self.params)
     }
 
+    /// A One-Shot or an Envelope runs once and holds its end; a Loop goes round.
+    fn one_shot(&self) -> bool {
+        self.mode() != 0
+    }
+
+    /// The trigger in effect ([`trigger_of`]).
     fn trigger(&self) -> u8 {
-        (2.0 * self.p(TRIGGER)).round() as u8
+        trigger_of(&self.params)
+    }
+
+    /// Whether it runs without the transport: its trigger is a note or a transient, not the song's beat.
+    pub fn free_running(&self) -> bool {
+        self.trigger() != 0
+    }
+
+    /// The host's report of the keys at this MSEG's channel for the next block: whether any is down, and whether one
+    /// was struck since the last report. A hit restarts an Envelope, and a One-Shot that is not running.
+    pub fn set_notes(&mut self, held: bool, hit: bool) {
+        self.held = held;
+        self.hit |= hit;
+    }
+
+    /// A trigger arrived (a note on or a transient): an Envelope starts again at once, a One-Shot only when it is
+    /// not running, a Loop never (it is Sync).
+    fn start(&mut self) {
+        if self.mode() == 2 || (self.mode() == 1 && !self.running) {
+            self.phase = 0.0;
+            self.running = true;
+        }
     }
 
     /// The cycle's length in beats.
@@ -319,17 +370,17 @@ impl MsegState {
         let beats_per_frame = f64::from(self.tempo) / 60.0 / f64::from(self.sample_rate);
         let block_beats = self.frames as f64 * beats_per_frame;
         match (self.trigger(), context.playing) {
-            (1, _) => {
-                // Audio: a transient restarts the cycle; between, it runs on at the tempo.
+            (t, _) if t != 0 => {
+                // A note or a transient starts the cycle; between, it runs on at the tempo, to its end, where it holds.
+                // It needs no transport.
+                if std::mem::take(&mut self.hit) && t == 2 {
+                    self.start();
+                }
                 if self.running {
                     self.phase += (block_beats / self.cycle()) as f32;
                     if self.phase >= 1.0 {
-                        self.phase = if self.one_shot() {
-                            1.0
-                        } else {
-                            self.phase.fract()
-                        };
-                        self.running = !self.one_shot();
+                        self.phase = 1.0;
+                        self.running = false;
                     }
                 }
             }
@@ -345,7 +396,7 @@ impl MsegState {
             }
             (_, false) => self.running = false,
         }
-        // Phase shifts a Loop's whole curve; a One-Shot starts at its start.
+        // Phase shifts a Loop's whole curve; a One-Shot and an Envelope start at their start.
         self.shown = if self.one_shot() {
             self.phase
         } else {
@@ -380,8 +431,7 @@ impl MsegState {
         if self.trigger() == 1 {
             if self.armed && self.env >= threshold {
                 self.armed = false;
-                self.phase = 0.0;
-                self.running = true;
+                self.start();
             } else if self.env < 0.5 * threshold {
                 self.armed = true;
             }
@@ -392,10 +442,10 @@ impl MsegState {
     /// The offset for the host: Amount × the curve (Unipolar) or × its distance from the middle (Bipolar).
     pub fn offset(&self) -> f32 {
         let amount = 2.0f32.mul_add(self.p(AMOUNT), -1.0);
-        // Half the travel at 100 %: a bipolar knob (Pan) is filled by ±100 % from its middle, and a unipolar sweep has
-        // twice the fine steps.
-        0.5 * match self.p(POLARITY) >= 0.5 {
-            true => amount * (2.0 * self.signal - 1.0),
+        // 100 % is the whole travel one way: a unipolar curve sweeps a knob from its base to its end at 100 %, and a
+        // bipolar one swings ±½ the travel round the base, so a knob at its middle (Pan) is filled from end to end.
+        match self.p(POLARITY) >= 0.5 {
+            true => 0.5 * amount * (2.0 * self.signal - 1.0),
             false => amount * self.signal,
         }
     }
@@ -501,22 +551,18 @@ mod tests {
         });
         s.refresh(&ramp, 48_000.0);
         s.prepare_block(ctx(1.0, true));
-        assert!((s.offset() - 0.125).abs() < 1e-3, "{}", s.offset());
+        assert!((s.offset() - 0.25).abs() < 1e-3, "{}", s.offset());
         s.prepare_block(ctx(5.0, true));
-        assert!(
-            (s.offset() - 0.125).abs() < 1e-3,
-            "it loops: {}",
-            s.offset()
-        );
+        assert!((s.offset() - 0.25).abs() < 1e-3, "it loops: {}", s.offset());
         let one = params(|p| {
             set_curve(p, &up());
             p[RATE] = rate(4);
-            p[MODE] = 1.0;
+            p[MODE] = 0.5;
         });
         s.refresh(&one, 48_000.0);
         s.prepare_block(ctx(9.0, true));
         assert!(
-            (s.offset() - 0.5).abs() < 1e-3,
+            (s.offset() - 1.0).abs() < 1e-3,
             "it holds its end: {}",
             s.offset()
         );
@@ -544,7 +590,7 @@ mod tests {
         let p = params(|p| {
             set_curve(p, &down());
             p[TRIGGER] = 0.5; // Audio
-            p[MODE] = 1.0;
+            p[MODE] = 0.5;
             p[RATE] = rate(8); // 1/8
             p[THRESHOLD] = 0.3;
         });
@@ -606,7 +652,7 @@ mod tests {
         });
         s.refresh(&shifted, 48_000.0);
         s.prepare_block(ctx(0.0, true));
-        assert!((s.offset() - 0.25).abs() < 1e-3, "{}", s.offset());
+        assert!((s.offset() - 0.5).abs() < 1e-3, "{}", s.offset());
         assert!((s.shown_phase() - 0.5).abs() < 1e-3);
         // Smooth: after a jump of the curve the signal only partly follows within one block.
         let mut g = MsegState::default();
@@ -626,5 +672,89 @@ mod tests {
         }
         g.prepare_block(ctx(2.5, true));
         assert!(g.offset() < 0.5, "glides: {}", g.offset());
+    }
+
+    /// A one-shot, envelope or audio-triggered MSEG's params: ramp up over `1/8`, no Sync.
+    fn triggered(mode: f32, trigger: f32) -> Vec<f32> {
+        params(|p| {
+            set_curve(p, &up());
+            p[RATE] = rate(8); // 1/8 = 0.25 s at 120 BPM
+            p[MODE] = mode;
+            p[TRIGGER] = trigger;
+        })
+    }
+
+    /// `n` blocks of 256 frames with the transport stopped.
+    fn run(s: &mut MsegState, n: usize) {
+        for _ in 0..n {
+            s.prepare_block(ctx(0.0, false));
+            for _ in 0..256 {
+                s.process_frame(0.0, 0.0, (0.0, 0.0));
+            }
+        }
+    }
+
+    #[test]
+    fn a_loop_is_always_sync_and_an_envelope_has_no_sync() {
+        // Mode: 0 Loop, 0.5 One-Shot, 1 Envelope. Trigger: 0 Sync, 0.5 Audio, 1 MIDI.
+        assert_eq!(trigger_of(&triggered(0.0, 0.5)), 0, "a Loop is Sync");
+        assert_eq!(trigger_of(&triggered(0.0, 1.0)), 0, "a Loop is Sync");
+        assert_eq!(
+            trigger_of(&triggered(0.5, 0.5)),
+            1,
+            "a One-Shot may be Audio"
+        );
+        assert_eq!(
+            trigger_of(&triggered(0.5, 0.0)),
+            0,
+            "a One-Shot may be Sync"
+        );
+        assert_eq!(trigger_of(&triggered(0.5, 1.0)), 2);
+        assert_eq!(
+            trigger_of(&triggered(1.0, 0.0)),
+            2,
+            "an Envelope's Sync is MIDI"
+        );
+        assert_eq!(trigger_of(&triggered(1.0, 0.5)), 1);
+    }
+
+    #[test]
+    fn a_note_starts_an_envelope_without_the_transport_and_every_note_starts_it_again() {
+        let mut s = MsegState::default();
+        s.refresh(&triggered(1.0, 1.0), 48_000.0); // Envelope, MIDI
+        assert!(s.free_running());
+        run(&mut s, 4);
+        assert_eq!(s.shown_phase(), 0.0, "it rests before a note");
+        s.set_notes(true, true);
+        run(&mut s, 1);
+        run(&mut s, 20); // 20 blocks of 256 frames: about 0.107 s of the 0.25 s cycle
+        let early = s.shown_phase();
+        assert!(early > 0.2 && early < 0.7, "{early}");
+        // Another note, mid-run: it starts again from the beginning.
+        s.set_notes(true, true);
+        run(&mut s, 1);
+        assert!(s.shown_phase() < early, "{} < {early}", s.shown_phase());
+        // Left alone it runs to its end and holds it.
+        run(&mut s, 100);
+        assert_eq!(s.shown_phase(), 1.0);
+        assert!(!s.running);
+    }
+
+    #[test]
+    fn a_one_shot_ignores_notes_while_it_runs_and_plays_again_after_it_ended() {
+        let mut s = MsegState::default();
+        s.refresh(&triggered(0.5, 1.0), 48_000.0); // One-Shot, MIDI
+        s.set_notes(true, true);
+        run(&mut s, 21);
+        let at = s.shown_phase();
+        assert!(at > 0.2, "{at}");
+        s.set_notes(true, true);
+        run(&mut s, 1);
+        assert!(s.shown_phase() > at, "not interrupted: {}", s.shown_phase());
+        run(&mut s, 100);
+        assert_eq!(s.shown_phase(), 1.0);
+        s.set_notes(true, true);
+        run(&mut s, 1);
+        assert!(s.shown_phase() < 0.1, "it plays again: {}", s.shown_phase());
     }
 }

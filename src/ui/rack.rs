@@ -996,18 +996,19 @@ pub fn rings(song: &Song, channel_id: i32) -> Vec<Ring> {
             if m.channel != channel_id || m.target.instance_id == 0 {
                 continue;
             }
-            // Half the travel at 100 % ([`honeydew_audio::mseg`]'s Amount).
-            let amount = 0.5 * (2.0 * mseg.params.get(AMOUNT).copied().unwrap_or(1.0) - 1.0);
+            // 100 % sweeps the whole travel one way when unipolar; a bipolar curve swings half the travel each way
+            // ([`honeydew_audio::mseg`]'s Amount).
+            let bipolar =
+                (mseg.params.get(honeydew_audio::mseg::POLARITY)).is_some_and(|&v| v >= 0.5);
+            let full = 2.0 * mseg.params.get(AMOUNT).copied().unwrap_or(1.0) - 1.0;
+            let amount = if bipolar { 0.5 * full } else { full };
             let color = crate::panels::mseg_color_index(&mseg.params);
             rings.push(Ring {
                 instance_id: m.target.instance_id,
                 param: m.target.param.max(0) as usize,
                 amount,
                 color,
-                bipolar: mseg
-                    .params
-                    .get(honeydew_audio::mseg::POLARITY)
-                    .is_some_and(|&v| v >= 0.5),
+                bipolar,
             });
         }
     }
@@ -2770,6 +2771,7 @@ impl RackPanel {
         }
         let shown = panels::show(ui, cx, panel, module, state, content, ink);
         if is_mseg && shown.settings.contains(&panels::MSEG_MAP) {
+            crate::haptics::fine(ui.ctx());
             self.mapping = (self.mapping != Some(id)).then_some(id);
         }
         // A control touched while an MSEG waits for its target.

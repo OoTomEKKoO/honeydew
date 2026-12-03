@@ -143,6 +143,17 @@ fn editor(
     let mut edited = Vec::new();
     let mut curve = m::curve_of(&module.params);
     let n = curve.points.len();
+    // The trigger follows the mode: a Loop is always Sync, an Envelope has no Sync (it takes MIDI).
+    let own = (2.0 * module.params[TRIGGER]).round() as i32;
+    let wanted = match (m::mode_of(&module.params), own) {
+        (0, t) if t != 0 => Some(0),
+        (2, 0) => Some(2),
+        _ => None,
+    };
+    if let Some(trigger) = wanted {
+        module.params[TRIGGER] = trigger as f32 / 2.0;
+        edited.push(TRIGGER);
+    }
     let sel_id = id.with("selected");
     let sync_id = id.with("skew sync");
     let mut selected: Option<usize> = ui.data(|d| d.get_temp::<usize>(sel_id)).filter(|&s| s < n);
@@ -280,6 +291,9 @@ fn editor(
             crate::haptics::fine(ui.ctx());
             break;
         }
+        if response.drag_started() {
+            ui.data_mut(|d| d.remove::<(f32, f32)>(id.with(("snapped", i))));
+        }
         if response.clicked() {
             selected = if selected == Some(i) { None } else { Some(i) };
         } else if response.drag_started() {
@@ -289,6 +303,13 @@ fn editor(
             && let Some(p) = response.interact_pointer_pos()
         {
             let (nx, ny) = snap(&module.params, from_screen(plot, p));
+            // A tick under the finger each time the point moves on to another grid cell.
+            let snap_id = id.with(("snapped", i));
+            let was: Option<(f32, f32)> = ui.data(|d| d.get_temp(snap_id));
+            if cols > 0 && was.is_some_and(|w| w != (nx, ny)) {
+                crate::haptics::fine(ui.ctx());
+            }
+            ui.data_mut(|d| d.insert_temp(snap_id, (nx, ny)));
             let nx = match i {
                 0 => 0.0,
                 i if i + 1 == n => 1.0,
@@ -503,5 +524,23 @@ mod tests {
         assert!(
             (cells[4].top() - cells[0].bottom() - (cells[1].left() - cells[0].right())).abs() < 1.5
         );
+    }
+
+    #[test]
+    fn the_trigger_follows_the_mode() {
+        let mut rig = rig();
+        // A Loop is Sync whatever was set.
+        rig.module.params[TRIGGER] = 0.5;
+        rig.frame(vec![]);
+        assert_eq!(rig.module.params[TRIGGER], 0.0);
+        // An Envelope has no Sync: it takes MIDI.
+        rig.module.params[MODE] = 1.0;
+        rig.frame(vec![]);
+        assert_eq!(rig.module.params[TRIGGER], 1.0);
+        // A One-Shot keeps Audio.
+        rig.module.params[MODE] = 0.5;
+        rig.module.params[TRIGGER] = 0.5;
+        rig.frame(vec![]);
+        assert_eq!(rig.module.params[TRIGGER], 0.5);
     }
 }

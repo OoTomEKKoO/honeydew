@@ -4695,7 +4695,7 @@ fn an_msegs_target_gets_a_ring_in_its_own_colour_and_the_menu_lists_all_modules(
     assert_eq!(rings.len(), 2);
     assert_eq!(
         (rings[0].color, rings[0].param, rings[0].amount),
-        (0, 1, 0.5)
+        (0, 1, 1.0)
     );
     assert_eq!(
         (rings[1].color, rings[1].param, rings[1].amount),

@@ -73,6 +73,8 @@ struct Target {
     driven: Option<f32>,
     /// The value last set here; NaN once the base was set since.
     sent: f32,
+    /// A Modulator that runs now moves it (while the transport is stopped, only an MSEG on notes or transients does).
+    live: bool,
 }
 
 /// The engine's modulated params and their Modulators.
@@ -87,6 +89,8 @@ pub(super) struct Modulations {
     pub(super) shown: Vec<Modulated>,
     /// The last segment modulated the targets: they may be off their bases.
     on: bool,
+    /// By source, the keys sounding at its channel as the last segment saw them: an MSEG is told which are new.
+    keys: Vec<u128>,
 }
 
 impl Modulations {
@@ -112,6 +116,7 @@ impl Modulations {
                         sum: 0.0,
                         driven: None,
                         sent: f32::NAN,
+                        live: false,
                     });
                     this.shown.push(Modulated {
                         key: ModuleKey {
@@ -126,6 +131,7 @@ impl Modulations {
             };
             this.sources
                 .push((wire.source.0, wire.source.1, t, f32::NAN));
+            this.keys.push(0);
         }
         this
     }
@@ -148,45 +154,62 @@ impl SongAudioEngine {
     /// controller's output, smoothed) plus its Modulators' offsets as their last segment left them; else, once, at its
     /// base. Sets only what changed.
     pub(super) fn modulate(&mut self, on: bool, frames: usize) {
-        if !on && !self.modulation.on {
+        // An MSEG on notes or transients runs without the transport, and so do its targets.
+        let free = (self.modulation.sources.iter())
+            .any(|&(c, id, ..)| self.audio.effect(c, id).is_some_and(AudioEffect::mseg_free));
+        if !on && !free && !self.modulation.on {
             return;
         }
-        self.modulation.on = on;
+        self.modulation.on = on || free;
         for t in &mut self.modulation.targets {
             t.sum = 0.0;
             t.driven = None;
+            t.live = false;
         }
         let step = 1.0 - (-(frames as f32) / (SMOOTH_SECS * self.sample_rate)).exp();
-        for source in &mut self.modulation.sources {
-            let (channel, id, t, held) = source;
+        for at in 0..self.modulation.sources.len() {
+            let (channel, id, t, _) = self.modulation.sources[at];
+            // An MSEG hears the keys of its channel: whether any is down, and whether one was struck since the last
+            // segment.
+            let keys = self.sounding.get(channel).copied().unwrap_or(0);
+            let prev = std::mem::replace(&mut self.modulation.keys[at], keys);
+            if let Some(effect) = self.audio.effect_mut(channel, id) {
+                effect.mseg_notes(keys != 0, keys & !prev != 0);
+            }
             // A Snake is a note effect, with no audio of its own: its Custom page's offset for the step that runs is
             // in the slab the engine fills from its trace, where the transport stands.
             let snake = (self.meter_keys.iter())
-                .position(|k| (k.channel, k.instance_id) == (*channel, *id))
+                .position(|k| (k.channel, k.instance_id) == (channel, id))
                 .map(|at| &self.note_slabs[at])
                 .filter(|slab| slab.len() == 4);
             if let Some(slab) = snake {
                 match on {
                     true => {
-                        self.modulation.targets[*t].sum +=
-                            honeydew_audio::analysis::snake_modulation(slab)
+                        self.modulation.targets[t].sum +=
+                            honeydew_audio::analysis::snake_modulation(slab);
+                        self.modulation.targets[t].live = true;
                     }
-                    false => *held = f32::NAN,
+                    false => self.modulation.sources[at].3 = f32::NAN,
                 }
                 continue;
             }
-            let effect = self.audio.effect(*channel, *id);
-            match effect.and_then(AudioEffect::control).filter(|_| on) {
+            let effect = self.audio.effect(channel, id);
+            // A source runs with the transport; an MSEG on notes or transients, also without.
+            let active = on || effect.is_some_and(AudioEffect::mseg_free);
+            let held = &mut self.modulation.sources[at].3;
+            match effect.and_then(AudioEffect::control).filter(|_| active) {
                 Some(v) => {
                     *held = if held.is_nan() {
                         v
                     } else {
                         *held + (v - *held) * step
                     };
-                    self.modulation.targets[*t].driven = Some(*held);
+                    self.modulation.targets[t].driven = Some(*held);
+                    self.modulation.targets[t].live = true;
                 }
-                None if on => {
-                    self.modulation.targets[*t].sum += effect.map_or(0.0, AudioEffect::modulation)
+                None if active => {
+                    self.modulation.targets[t].sum += effect.map_or(0.0, AudioEffect::modulation);
+                    self.modulation.targets[t].live = true;
                 }
                 // Stopped: the next start takes the output as it is.
                 None => *held = f32::NAN,
@@ -195,7 +218,7 @@ impl SongAudioEngine {
         for k in 0..self.modulation.targets.len() {
             let t = self.modulation.targets[k];
             let value = (t.driven.unwrap_or(self.applied[t.at]) + t.sum).clamp(0.0, 1.0);
-            self.modulation.shown[k].value = if on { value } else { f32::NAN };
+            self.modulation.shown[k].value = if t.live { value } else { f32::NAN };
             if value.is_finite() && value != t.sent {
                 self.modulation.targets[k].sent = value;
                 let (channel, instance_id, index) = t.param;
@@ -332,8 +355,8 @@ mod tests {
         );
         let mid = run[run.len() / 2];
         assert!(
-            (mid - (base + 0.125)).abs() < 0.06,
-            "half a bar, half the way (+50 % is a quarter of the travel at the end): {mid}"
+            (mid - (base + 0.25)).abs() < 0.06,
+            "half a bar, half the way: {mid}"
         );
         assert!(
             run.windows(2).take(300).all(|w| w[1] >= w[0] - 1e-3),
@@ -346,6 +369,36 @@ mod tests {
         let mut out = vec![0.0; 256 * 2];
         engine.render(&mut out, 2);
         assert_eq!(value(&engine, PAN), base);
+    }
+
+    #[test]
+    fn an_mseg_envelope_on_midi_moves_its_target_on_a_key_without_the_transport() {
+        use honeydew_audio::mseg as g;
+        // An Envelope on MIDI: a ramp up over 1/4 (0.5 s at 120 BPM), +100 % unipolar, the transport stopped.
+        let song = mseg_song(|p| {
+            g::set_curve(p, &g::Curve::lines(&[(0.0, 0.0), (1.0, 1.0)]));
+            p[g::MODE] = 1.0;
+            p[g::TRIGGER] = 1.0;
+            p[g::RATE] = g::rate(6);
+            p[g::AMOUNT] = 1.0;
+            p[g::POLARITY] = 0.0;
+        });
+        let mut engine = SongAudioEngine::new(&song, RATE).unwrap();
+        let base = value(&engine, PAN);
+        let before = values(&mut engine, 4_800, PAN);
+        assert!(
+            before.iter().all(|v| (v - base).abs() < 1e-4),
+            "rests: {before:?}"
+        );
+        // It runs without the transport: its target is reported (at its base, the curve being at 0).
+        assert!((engine.modulation.shown[0].value - base).abs() < 1e-3);
+        engine.note_on(1, 60, 1.0);
+        let run = values(&mut engine, 12_000, PAN);
+        assert!(
+            run.last().unwrap() - base > 0.1 && run.windows(2).all(|w| w[1] >= w[0] - 1e-3),
+            "rises with the key: {run:?}"
+        );
+        assert!(!engine.modulation.shown[0].value.is_nan());
     }
 
     #[test]

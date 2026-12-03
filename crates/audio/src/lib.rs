@@ -772,6 +772,25 @@ impl AudioEffect {
         }
     }
 
+    /// An MSEG's report of the keys at its channel for its next block: any down, any struck since the last report
+    /// ([`mseg::MsegState::set_notes`]); nothing for any other effect.
+    pub fn mseg_notes(&mut self, held: bool, hit: bool) {
+        if let Processor::Mseg(state) = &mut self.processor {
+            state.set_notes(held, hit);
+        }
+    }
+
+    /// An MSEG that runs without the transport (its trigger is a note or a transient): the host modulates its target
+    /// while stopped too ([`mseg::MsegState::free_running`]).
+    pub fn mseg_free(&self) -> bool {
+        match &self.processor {
+            Processor::Mseg(state) => {
+                self.common.runs(self.params[0] >= 0.5) && state.free_running()
+            }
+            _ => false,
+        }
+    }
+
     /// A controller plugin's output for its link's target ([`ExternalEffect::control`]); `None` while it is bypassed.
     pub fn control(&self) -> Option<f32> {
         let runs = self.common.runs(self.params[0] >= 0.5);
