@@ -35,14 +35,6 @@ pub(super) struct Wire {
     pub source: (usize, i32),
     pub channel: usize,
     pub target: AutomationTarget,
-    /// A link of the unified system (`HDMx`): the source's output and the link's amount. `None` for an old
-    /// Modulator target, whose amount is the module's own.
-    pub link: Option<(usize, f32)>,
-}
-
-/// Module types that make modulation signals through links ([`AudioEffect::outputs`]).
-fn is_link_source(type_id: u16) -> bool {
-    type_id == MODULATOR
 }
 
 /// Each Modulator (or plugin effect: a controller) on its channel's rack whose target names a channel of the song.
@@ -61,21 +53,6 @@ pub(super) fn wired(song: &Song) -> Vec<Wire> {
                     source: (c, m.modulator),
                     channel,
                     target: m.target,
-                    link: None,
-                });
-            }
-        }
-        for l in &ch.file.links {
-            let source = ch.rack.get(l.source);
-            let channel = song.channels.iter().position(|t| t.id == l.channel);
-            if let (Some(_), Some(channel)) =
-                (source.filter(|x| is_link_source(x.type_id)), channel)
-            {
-                wires.push(Wire {
-                    source: (c, l.source),
-                    channel,
-                    target: l.target,
-                    link: Some((usize::from(l.output), l.amount)),
                 });
             }
         }
@@ -97,24 +74,12 @@ struct Target {
     sent: f32,
 }
 
-/// One source feeding a target: a Modulator, controller or Snake (old targets), or a link of the unified system.
-struct Source {
-    channel: usize,
-    id: i32,
-    /// Its target's index in `targets`.
-    target: usize,
-    /// For a controller, its smoothed output (NaN until it has one).
-    held: f32,
-    /// A link's output and amount; `None` for the old kinds.
-    link: Option<(usize, f32)>,
-}
-
 /// The engine's modulated params and their Modulators.
 #[derive(Default)]
 pub(super) struct Modulations {
     /// Each Modulator: its channel, its instance id, its target's index in `targets` and, for a controller, its
     /// smoothed output (NaN until it has one).
-    sources: Vec<Source>,
+    sources: Vec<(usize, i32, usize, f32)>,
     targets: Vec<Target>,
     /// By target, its value as the last segment set it; NaN while not modulated (the engine's
     /// `AudioRenderer::modulated`).
@@ -158,13 +123,8 @@ impl Modulations {
                     this.targets.len() - 1
                 }
             };
-            this.sources.push(Source {
-                channel: wire.source.0,
-                id: wire.source.1,
-                target: t,
-                held: f32::NAN,
-                link: wire.link,
-            });
+            this.sources
+                .push((wire.source.0, wire.source.1, t, f32::NAN));
         }
         this
     }
@@ -197,21 +157,7 @@ impl SongAudioEngine {
         }
         let step = 1.0 - (-(frames as f32) / (SMOOTH_SECS * self.sample_rate)).exp();
         for source in &mut self.modulation.sources {
-            let Source {
-                channel,
-                id,
-                target: t,
-                held,
-                link,
-            } = source;
-            if let Some((output, amount)) = *link {
-                // The unified system: the link's amount × the source's raw output, added to the target's base.
-                if on && let Some(effect) = self.audio.effect(*channel, *id) {
-                    self.modulation.targets[*t].sum +=
-                        amount * effect.outputs().get(output).copied().unwrap_or(0.0);
-                }
-                continue;
-            }
+            let (channel, id, t, held) = source;
             // A Snake is a note effect, with no audio of its own: its Custom page's offset for the step that runs is
             // in the slab the engine fills from its trace, where the transport stands.
             let snake = (self.meter_keys.iter())
@@ -348,79 +294,6 @@ mod tests {
 
     /// A Snake with its Custom page on a target moves it step by step: each step's `(2v − 1) · Amount`, for as long as a
     /// held key keeps the sequence running, and the target is back at its base after.
-    /// `song(..)` with its Modulator's old target turned into links: one per `(target, amount)`.
-    fn linked(params: &[(usize, f32)], links: &[(AutomationTarget, f32)]) -> Song {
-        let mut song = song(params, true, PAN);
-        let b = song.channels[1].id;
-        let file = &mut song.channels[1].file;
-        let source = file.modulations.pop().unwrap().modulator;
-        for &(target, amount) in links {
-            file.links.push(crate::song::ModLink {
-                source,
-                output: 0,
-                channel: b,
-                target,
-                amount,
-            });
-        }
-        song
-    }
-
-    /// The Envelope that the first test drives, at an old Amount of +40 %: the same signal as a link's.
-    const BURST: [(usize, f32); 4] = [
-        (m::AMOUNT, 0.7),
-        (m::GAIN, 0.75),
-        (m::ATTACK, 0.0),
-        (m::RELEASE, 0.0),
-    ];
-
-    #[test]
-    fn a_link_with_the_old_amount_moves_its_target_exactly_as_the_old_target_does() {
-        let run = |song: &Song| {
-            let mut engine = SongAudioEngine::new(song, RATE).unwrap();
-            engine.play();
-            engine.note_on(2, 57, 1.0);
-            values(&mut engine, 8192, PAN)
-        };
-        let old = run(&song(&BURST, true, PAN));
-        let new = run(&linked(&BURST, &[(PAN, 0.4)]));
-        assert!(old.iter().any(|&p| p > 0.8), "it moves: {old:?}");
-        assert_eq!(old, new);
-    }
-
-    #[test]
-    fn one_source_drives_several_targets_each_with_its_own_signed_amount() {
-        let mut engine =
-            SongAudioEngine::new(&linked(&BURST, &[(PAN, 0.4), (CUTOFF, -0.4)]), RATE).unwrap();
-        let (pan, cutoff) = (value(&engine, PAN), value(&engine, CUTOFF));
-        engine.play();
-        engine.note_on(2, 57, 1.0);
-        let mut output = vec![0.0; 256 * 2];
-        let (mut up, mut down) = (false, false);
-        for _ in 0..32 {
-            engine.render(&mut output, 2);
-            up |= value(&engine, PAN) > pan + 0.2;
-            down |= value(&engine, CUTOFF) < cutoff - 0.2;
-        }
-        assert!(up && down, "pan up: {up}, cutoff down: {down}");
-        // The engine reports both for their knobs.
-        assert!(engine.modulation.shown.iter().all(|s| !s.value.is_nan()));
-        assert_eq!(engine.modulation.shown.len(), 2);
-    }
-
-    #[test]
-    fn an_output_the_source_does_not_have_does_nothing_and_a_link_to_a_gone_source_is_ignored() {
-        let mut song = linked(&BURST, &[(PAN, 0.4)]);
-        song.channels[1].file.links[0].output = 200;
-        let mut engine = SongAudioEngine::new(&song, RATE).unwrap();
-        let base = value(&engine, PAN);
-        engine.play();
-        engine.note_on(2, 57, 1.0);
-        assert!(values(&mut engine, 4096, PAN).iter().all(|&p| p == base));
-        song.channels[1].file.links[0].source = 999;
-        assert!(SongAudioEngine::new(&song, RATE).is_ok());
-    }
-
     #[test]
     fn a_snakes_custom_page_moves_its_target_step_by_step() {
         use crate::song::Event;

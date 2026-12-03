@@ -29,7 +29,7 @@ use crate::song::plugin::{self, PluginParam, PluginRef};
 use crate::song::points::{Shape, ShapeKind};
 use crate::song::{
     AutomationTarget, CHANNEL_ID_LIMIT, Channel, ChannelKind, Clip, ClipFileState, DrumGrid,
-    DrumKit, Event, KeyboardState, Lane, LaneKind, Lock, MetaState, MidiSend, ModLink, Modulation,
+    DrumKit, Event, KeyboardState, Lane, LaneKind, Lock, MetaState, MidiSend, Modulation,
     ModuleInstance, PPQ, Raw, RawChunk, SamplerSlot, SendState, Song, SynthKind, TimeSig,
 };
 use honeydew_audio::dwp::Cstm;
@@ -984,39 +984,6 @@ impl Reader {
                                 target: AutomationTarget { instance_id, param },
                             });
                         }
-                    }
-                }
-                // The unified modulation links (`flm::write`): source, output, target channel id, instance id, param
-                // (`i32` each) and amount (`f32`).
-                b"HDMx" => {
-                    let mut reader = child.reader();
-                    while let (
-                        Ok(source),
-                        Ok(output),
-                        Ok(id),
-                        Ok(instance_id),
-                        Ok(param),
-                        Ok(amount),
-                    ) = (
-                        reader.i32(),
-                        reader.i32(),
-                        reader.i32(),
-                        reader.i32(),
-                        reader.i32(),
-                        reader.f32(),
-                    ) {
-                        self.charge(size_of::<ModLink>(), &child.path)?;
-                        channel.file.links.push(ModLink {
-                            source,
-                            output: output.clamp(0, 255) as u8,
-                            channel: id,
-                            target: AutomationTarget { instance_id, param },
-                            amount: if amount.is_finite() {
-                                amount.clamp(-1.0, 1.0)
-                            } else {
-                                0.0
-                            },
-                        });
                     }
                 }
                 _ => self.unknown(&child, &mut channel.file.channel_unknown_chunks)?,

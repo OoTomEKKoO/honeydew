@@ -312,9 +312,6 @@ pub struct ChannelFileState {
     /// Honeydew's own `HDMd`: the targets of its rack's Modulators, one each. Kept here, outside the rack, so that each
     /// target edit is an undo step (no undo step covers the rack).
     pub modulations: Vec<Modulation>,
-    /// Honeydew's own `HDMx`: the links of the unified modulation system, any number, in the order made. Like
-    /// `modulations` they live outside the rack so that every edit is an undo step.
-    pub links: Vec<ModLink>,
 }
 
 /// A Modulator's target (Honeydew's own, `honeydew_audio::modulator`): the param its signal moves, any automatable
@@ -328,24 +325,6 @@ pub struct Modulation {
     /// The target's channel id (`CHHD`@1080).
     pub channel: i32,
     pub target: super::AutomationTarget,
-}
-
-/// One link of the unified modulation system (Honeydew's own, `HDMx`): output `output` of the source module
-/// `source` in this channel's rack moves `target` (a param of any channel) by `amount` × its signal, in normalized
-/// param units, added to the target's base. Several links may share a source (multi-target) or a target (they add up).
-/// Each link has its own amount, so a source needs none of its own. One whose source or target is gone does nothing
-/// (ids are never reused). The old [`Modulation`] stays until its sources have moved over to links.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct ModLink {
-    /// The source's instance id in the channel's rack.
-    pub source: i32,
-    /// Which of the source's outputs (`honeydew_audio::SOURCE_OUTPUTS`), e.g. an MSEG tab.
-    pub output: u8,
-    /// The target's channel id (`CHHD`@1080).
-    pub channel: i32,
-    pub target: super::AutomationTarget,
-    /// −1…+1 (−100 … +100 %).
-    pub amount: f32,
 }
 
 /// A MIDI send (Honeydew's own): every note the channel's instruments get, past its note effects, and its MIDI CCs and
@@ -396,7 +375,6 @@ impl Default for ChannelFileState {
             midi_input: MidiInput::default(),
             midi_sends: Vec::new(),
             modulations: Vec::new(),
-            links: Vec::new(),
         }
     }
 }

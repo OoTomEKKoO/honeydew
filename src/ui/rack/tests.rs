@@ -958,20 +958,6 @@ impl Rig {
             .unwrap_or_else(|| panic!("{text:?} not drawn"))
     }
 
-    /// As [`Self::text`], the last one drawn: a menu's, over a card's.
-    fn text_last(&self, text: &str) -> Rect {
-        self.shapes
-            .iter()
-            .rev()
-            .find_map(|c| match &c.shape {
-                egui::Shape::Text(t) if t.galley.text() == text => {
-                    Some(t.galley.rect.translate(t.pos.to_vec2()))
-                }
-                _ => None,
-            })
-            .unwrap_or_else(|| panic!("{text:?} not drawn"))
-    }
-
     fn drawn(&self, text: &str) -> bool {
         self.shapes
             .iter()
@@ -4661,94 +4647,6 @@ fn another_channels_rack_keeps_what_the_host_set_for_the_frame() {
     assert_eq!(card.state.flags.get(panels::flag::OCTAVE_OFFSET), Some(&1));
     assert!(rig.rack.covered && rig.rack.multitrack);
     assert_eq!(rig.rack.input_peaks, peaks);
-}
-
-/// A Modulator's links popup (`Links…`) lists its targets, `+ Target` opens the target menu (any module of the channel,
-/// then a param) and a pick adds a link at +50 %; the `×` of a row deletes it. Every change is a completed edit.
-#[test]
-fn the_links_popup_adds_a_target_from_the_menu_and_deletes_it() {
-    use honeydew_audio::modulator::MODULATOR;
-    // A Filter (9) before the Modulator and a Distortion (6) after it: a link may take both.
-    let mut rig = Rig::new(&[9, MODULATOR, 6]);
-    let modulator = rig.channel.rack.modules[1].instance_id;
-    let filter = rig.channel.rack.modules[0].instance_id;
-    rig.rack.links_dialog = Some(modulator);
-    rig.frame(vec![]);
-    rig.frame(vec![]);
-    assert!(rig.shapes_text().iter().any(|t| t == "No targets yet."));
-    rig.click(rig.text("+ Target").center());
-    rig.frame(vec![]);
-    rig.frame(vec![]);
-    assert!(rig.rack.link_pick && rig.rack.snake_menu.is_some());
-    let name = |type_id| crate::params::module_spec(type_id).unwrap().display_name;
-    // The module before the Modulator is there too, and the popup hides while the menu is up.
-    let before = format!("{}  \u{203a}", name(9));
-    assert!(rig.shapes_text().contains(&before));
-    assert!(!rig.shapes_text().iter().any(|t| t == "No targets yet."));
-    rig.click(rig.text(&before).center());
-    rig.frame(vec![]);
-    rig.frame(vec![]);
-    let groups = crate::ui::piano_roll::locks::lockable_modules(&rig.channel);
-    let group = groups
-        .iter()
-        .find(|g| g.params[0].0.instance_id == filter)
-        .unwrap();
-    let (target, label) = group.params[0].clone();
-    // The card's own knob has the same label: the menu is drawn after it.
-    rig.click(rig.text_last(&label).center());
-    let links = &rig.channel.file.links;
-    assert_eq!(links.len(), 1);
-    assert_eq!(
-        (links[0].source, links[0].channel),
-        (modulator, rig.channel.id)
-    );
-    assert_eq!(
-        (links[0].target, links[0].amount),
-        (target, super::mod_links::NEW_AMOUNT)
-    );
-    assert!(
-        rig.rack.snake_menu.is_none() && !rig.rack.link_pick,
-        "a pick closes the menu"
-    );
-    assert_eq!(
-        rig.rack.links_dialog,
-        Some(modulator),
-        "and the popup stays"
-    );
-    // The row shows, with the target's name, and its `×` deletes the link.
-    rig.rack.link_names = vec!["Channel \u{b7} Cutoff".to_string()];
-    rig.frame(vec![]);
-    rig.frame(vec![]);
-    assert!(
-        rig.shapes_text().iter().any(|t| t == "+50 %"),
-        "{:?}",
-        rig.shapes_text()
-    );
-    rig.click(rig.text("\u{d7}").center());
-    assert!(rig.channel.file.links.is_empty());
-    // `Done` closes it.
-    rig.frame(vec![]);
-    rig.click(rig.text("Done").center());
-    assert_eq!(rig.rack.links_dialog, None);
-}
-
-/// A link's ring reaches the knobs of its target's card: the rack wiring hands the card the rings of its module.
-#[test]
-fn a_links_ring_is_handed_to_its_targets_card() {
-    use super::mod_links::{Ring, accent};
-    let mut rig = Rig::new(&[9]);
-    let filter = rig.channel.rack.modules[0].instance_id;
-    rig.rack.rings = vec![Ring {
-        instance_id: filter,
-        param: 1,
-        amount: -0.5,
-        accent: accent(2),
-    }];
-    rig.frame(vec![]);
-    let card = &rig.rack.panels[&(CHANNEL, 2, 9)];
-    let ring = card.state.rings.get(&1).expect("a ring on param 1");
-    assert_eq!(ring.amount, -0.5);
-    assert!(!card.state.rings.contains_key(&2));
 }
 
 /// The menu of a Snake's modulation target lists the modules after it in the rack (not those before), then the picked

@@ -19,8 +19,8 @@ pub use channel::{Channel, ChannelParams};
 pub use drum_kit::{DrumKit, SamplerSlot};
 pub use file::{
     ChannelFileState, ClipFileState, DEFAULT_CHORD_JSON, KeyboardState, KitFileState,
-    LaneFileState, MetaState, MidiSend, ModLink, Modulation, ModuleFileState, Raw, RawChunk,
-    SET_DEFAULT, SET_EDITED, SET_LOADED, SendState, SlotFileState, SongFileState, TableData,
+    LaneFileState, MetaState, MidiSend, Modulation, ModuleFileState, Raw, RawChunk, SET_DEFAULT,
+    SET_EDITED, SET_LOADED, SendState, SlotFileState, SongFileState, TableData,
 };
 pub use lane::MAX_PLAYS_A_PIXEL;
 pub use lane::{AutomationTarget, Clip, DrumGrid, Event, Lane, LaneKind, Lock};
@@ -394,7 +394,6 @@ impl Song {
             });
             c.file.midi_sends.retain(|s| s.target_channel_id != gone.id);
             c.file.modulations.retain(|m| m.channel != gone.id);
-            c.file.links.retain(|l| l.channel != gone.id);
             let sends = &mut c.file.sends;
             let to_master = sends.iter().any(|s| s.target_channel_id == 0);
             if to_master {

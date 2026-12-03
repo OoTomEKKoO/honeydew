@@ -33,9 +33,7 @@ use crate::theme::{Rgba, ThemeColors};
 use crate::ui::ctrl_menu::CtrlAction;
 use crate::ui::fine_tune;
 use crate::ui::layout::{self, LayoutRecord, Node, NodeId};
-use crate::ui::widgets::{
-    self, ArcSlider, Bar, Button, Control, ItemList, Modulation, ParamMenu, Pill,
-};
+use crate::ui::widgets::{self, ArcSlider, Bar, Button, Control, ItemList, ParamMenu, Pill};
 use crate::ui::{UiCtx, primary_down_live};
 
 /// Registers the module files of `fx` or `inst`, declared beside it as plain `mod` items (rustfmt does not follow a
@@ -575,10 +573,6 @@ pub struct PanelState {
     pub inspect: Option<usize>,
     /// The text being typed in the inspector's amount field, while there is one.
     pub inspect_text: Option<String>,
-    /// The rings of the unified modulation system's links on this card's knobs, by param: the rack wiring sets them
-    /// each frame from the song's links (`ui::rack::links::card_rings`). The knob draws one in its source's colour,
-    /// from its value by the amount.
-    pub rings: HashMap<usize, Modulation>,
 }
 
 impl PanelState {
@@ -845,13 +839,10 @@ pub fn show(
                 && leaf
                     .param
                     .is_some_and(|p| modulation::target_of(p).is_some()),
-            modulation: leaf.param.and_then(|p| {
-                // A link's ring (any module) first; else the GM Synth's own routes.
-                if let Some(ring) = state.rings.get(&p) {
-                    return Some(*ring);
-                }
-                (module.type_id == modulation::GMSYNTH_TYPE).then_some(())?;
-                {
+            modulation: leaf
+                .param
+                .filter(|_| module.type_id == modulation::GMSYNTH_TYPE)
+                .and_then(|p| {
                     let mut ring =
                         modulation::modulation_of(state, &cx.theme.colors, &module.params, p)?;
                     // The live values are fetched only once a knob is modulated: they keep the card repainting.
@@ -859,8 +850,7 @@ pub fn show(
                         live_modulation.get_or_init(|| live_analysis_fast(ui, module.instance_id));
                     ring.now = modulation::live_value(slab.as_deref(), p);
                     Some(ring)
-                }
-            }),
+                }),
             ..Control::new(id, rect, &label, ink, reset)
         };
         let text = |v: f32| match (leaf.value_fn, pspec) {
