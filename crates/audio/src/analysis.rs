@@ -71,6 +71,8 @@ enum Kind {
     DynamicEq,
     /// Modulator: its signal now.
     Modulator,
+    /// MSEG: its curve's value now and where in its cycle it stands.
+    Mseg,
 }
 
 impl Probe {
@@ -99,6 +101,7 @@ impl Probe {
             ),
             crate::dynamic_eq::DYNAMIC_EQ => (Kind::DynamicEq, crate::dynamic_eq::BANDS),
             crate::modulator::MODULATOR => (Kind::Modulator, 1),
+            crate::mseg::MSEG => (Kind::Mseg, 2),
             _ => (Kind::None, 0),
         };
         let mut probe = Self {
@@ -142,7 +145,12 @@ impl Probe {
             Kind::Tuner(detector) => detector.reset(),
             Kind::Pitcher | Kind::Pitcher2 => self.slab[1] = -1.0,
             Kind::Analyzer(analyzer) => analyzer.reset(&mut self.slab),
-            Kind::None | Kind::Tremolo | Kind::Waveshaper | Kind::DynamicEq | Kind::Modulator => {}
+            Kind::None
+            | Kind::Tremolo
+            | Kind::Waveshaper
+            | Kind::DynamicEq
+            | Kind::Modulator
+            | Kind::Mseg => {}
         }
     }
 
@@ -221,6 +229,10 @@ impl Probe {
                 slab.copy_from_slice(&state.dynamic_db())
             }
             (Kind::Modulator, Processor::Modulator(state)) => slab[0] = state.signal(),
+            (Kind::Mseg, Processor::Mseg(state)) => {
+                slab[0] = state.signal();
+                slab[1] = state.phase();
+            }
             _ => {}
         }
     }
@@ -632,6 +644,14 @@ pub fn multiband(slab: &[f32], band: usize) -> Option<HistoryView> {
 /// Dynamic EQ: each band's gain offset from its detector now, dB.
 pub fn dynamic_eq(slab: &[f32]) -> Option<[f32; crate::dynamic_eq::BANDS]> {
     slab.try_into().ok()
+}
+
+/// MSEG: its curve's value now (0…1) and its place in the cycle (0…1), the dot and the playhead of its panel.
+pub fn mseg(slab: &[f32]) -> Option<(f32, f32)> {
+    match slab {
+        &[signal, phase] => Some((signal, phase)),
+        _ => None,
+    }
 }
 
 /// Modulator: its signal now, 0…1 (−1…1 for an LFO).

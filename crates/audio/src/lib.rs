@@ -24,6 +24,7 @@ pub mod minisynth;
 pub mod mixer;
 pub mod modulator;
 pub mod mp3_writer;
+pub mod mseg;
 mod multiband;
 pub mod multifx;
 mod multifx_delay;
@@ -112,6 +113,7 @@ pub fn effect_info(id: u16) -> Option<EffectInfo> {
         lemon::LIMITER => ("Lemon Limiter", lemon::LIMITER_SAFETY + 1),
         dynamic_eq::DYNAMIC_EQ => ("Dynamic EQ", dynamic_eq::PARAMS),
         modulator::MODULATOR => ("Modulator", modulator::PARAMS),
+        mseg::MSEG => ("MSEG", mseg::PARAMS),
         de_esser::DE_ESSER => ("De-esser", de_esser::PARAMS),
         denoise::DENOISE => ("Denoise", denoise::PARAMS),
         half_time::HALF_TIME => ("Half Time", half_time::PARAMS),
@@ -129,7 +131,13 @@ pub fn effect_info(id: u16) -> Option<EffectInfo> {
 pub fn takes_key(id: u16) -> bool {
     matches!(
         id,
-        8 | 27 | 28 | 36 | lemon::LIMITER | dynamic_eq::DYNAMIC_EQ | modulator::MODULATOR
+        8 | 27
+            | 28
+            | 36
+            | lemon::LIMITER
+            | dynamic_eq::DYNAMIC_EQ
+            | modulator::MODULATOR
+            | mseg::MSEG
     )
 }
 
@@ -518,6 +526,7 @@ impl AudioEffect {
                 modulator::DEFAULTS.to_vec(),
                 Processor::Modulator(Box::default()),
             ),
+            mseg::MSEG => (mseg::defaults(), Processor::Mseg(Box::default())),
             de_esser::DE_ESSER => {
                 let state = de_esser::DeEsserState::new(&de_esser::DEFAULTS, sample_rate);
                 (
@@ -758,6 +767,7 @@ impl AudioEffect {
             Processor::Modulator(state) if self.common.runs(self.params[0] >= 0.5) => {
                 state.offset()
             }
+            Processor::Mseg(state) if self.common.runs(self.params[0] >= 0.5) => state.offset(),
             _ => 0.0,
         }
     }
@@ -948,6 +958,7 @@ enum Processor {
     LemonLimiter(Box<lemon::LimiterFx>),
     DynamicEq(Box<dynamic_eq::DynamicEqState>),
     Modulator(Box<modulator::ModulatorState>),
+    Mseg(Box<mseg::MsegState>),
     DeEsser(Box<de_esser::DeEsserState>),
     Denoise(Box<denoise::DenoiseState>),
     HalfTime(Box<half_time::HalfTimeState>),
@@ -994,6 +1005,7 @@ impl Processor {
             Self::LemonLimiter(state) => state.set(params, sample_rate),
             Self::DynamicEq(state) => state.refresh(params, sample_rate),
             Self::Modulator(state) => state.refresh(params, sample_rate),
+            Self::Mseg(state) => state.refresh(params, sample_rate),
             Self::DeEsser(state) => state.refresh(params, sample_rate),
             Self::Denoise(state) => state.refresh(params, sample_rate),
             Self::HalfTime(state) => state.refresh(params, sample_rate),
@@ -1027,6 +1039,7 @@ impl Processor {
             Self::TapeStop(state) => state.prepare_block(context.tempo_bpm),
             Self::LemonReverb(state) => state.set_tempo(context.tempo_bpm),
             Self::Modulator(state) => state.prepare_block(context),
+            Self::Mseg(state) => state.prepare_block(context),
             Self::HalfTime(state) => state.prepare_block(context),
             Self::Waveshaper(state) => {
                 state
@@ -1074,6 +1087,7 @@ impl Processor {
             // Its own input is the key until the sidechain feeds one.
             Self::DynamicEq(state) => state.process_frame(l, r, (l, r)),
             Self::Modulator(state) => state.process_frame(l, r, (l, r)),
+            Self::Mseg(state) => state.process_frame(l, r, (l, r)),
             Self::DeEsser(state) => state.process_frame(l, r),
             Self::Denoise(state) => state.process_frame(l, r),
             Self::HalfTime(state) => state.process_frame(l, r),
@@ -1095,6 +1109,7 @@ impl Processor {
             Self::LemonLimiter(state) => state.keyed(l, r, Some(key)),
             Self::DynamicEq(state) => state.process_frame(l, r, key),
             Self::Modulator(state) => state.process_frame(l, r, key),
+            Self::Mseg(state) => state.process_frame(l, r, key),
             _ => self.process_frame(l, r),
         }
     }
@@ -1135,6 +1150,7 @@ impl Processor {
             Self::LemonLimiter(state) => state.reset(),
             Self::DynamicEq(state) => state.reset(),
             Self::Modulator(state) => state.reset(),
+            Self::Mseg(state) => state.reset(),
             Self::DeEsser(state) => state.reset(),
             Self::Denoise(state) => state.reset(),
             Self::HalfTime(state) => state.reset(),
