@@ -22,15 +22,16 @@ use honeydew_audio::mseg::{
 };
 
 use super::live_analysis;
+use crate::metrics::FontSize;
 use crate::panels::build::*;
 use crate::theme::{Accent, ThemeColors};
 use crate::ui::UiCtx;
 
 /// The curve window's height in U, a dropdown row's, and the knob row's.
 const CURVE: f32 = 8.0;
-const ROW: f32 = 2.1;
-/// The GM Synth filter page's knob row, in U.
-const KNOBS: f32 = 2.7;
+const ROW: f32 = 1.8;
+/// The knob row, in U: the knobs as big as the owner asked for (a hair above the GM Synth filter page's).
+const KNOBS: f32 = 3.1;
 /// A point's touch size and radius, in U (smaller than the first versions' 0.42 and 0.34).
 const POINT_TOUCH: f32 = 1.5;
 const POINT_R: f32 = 0.27;
@@ -314,19 +315,24 @@ pub(in crate::panels) fn panel() -> Panel {
     // the value shrunk or cut to fit) never grow with their text. `Dest` is a picker: it shows the target's name (the
     // rack's text) and a tap opens the target menu. `Map` lights up and blinks while it waits for the next control
     // the user touches, which becomes the target (the rack wires it).
+    // Every cell has 0.1 U round it, so the gaps between cells are 0.2 U across and down, and the outer edges are 0.1 U
+    // in, flush with the curve window's.
+    let cell = |part: Part| part.margins(0.1, 0.1, 0.1, 0.1);
     let dropdown =
-        |id: u32, label: &'static str, p: usize| spinner(id, label).p(p).compact().stacked();
+        |id: u32, label: &'static str, p: usize| cell(spinner(id, label).p(p).compact().stacked());
     Panel::new(vstack([
-        hstack([display(2).draw(editor).margins(0.3, 0.3, 0.1, 0.3)]).h(Size::U(CURVE)),
+        hstack([display(2).draw(editor).margins(0.1, 0.1, 0.1, 0.1)]).h(Size::U(CURVE)),
         hstack([
-            spinner(DEST, "Dest")
-                .items(&["none"])
-                .picker()
-                .compact()
-                .stacked(),
+            cell(
+                spinner(DEST, "Dest")
+                    .items(&["none"])
+                    .picker()
+                    .compact()
+                    .stacked(),
+            ),
             dropdown(4, "Mode", MODE),
             dropdown(5, "Trigger", TRIGGER),
-            text_toggle(MAP, "Map"),
+            cell(text_toggle(MAP, "Map").font(FontSize::Pt12)),
         ])
         .h(Size::U(ROW)),
         hstack([
@@ -362,9 +368,9 @@ mod tests {
         Rig::new(m::MSEG, panel(), content)
     }
 
-    /// The curve window's rect without its margins (0.3 U).
+    /// The curve window's rect without its margins (0.1 U).
     fn display_rect(rig: &Rig) -> Rect {
-        rig.rect_of(2).shrink(0.3 * U)
+        rig.rect_of(2).shrink(0.1 * U)
     }
 
     fn press(rig: &mut Rig, at: Pos2, pressed: bool) {
@@ -488,12 +494,14 @@ mod tests {
                 .all(|r| (r.size() - cells[0].size()).abs().max_elem() < 1.5),
             "{cells:?}"
         );
-        // The gaps between neighbours are equal (none).
+        // The gaps between neighbours are equal, across and down: each cell keeps 0.1 U round it (the margins), 0.2 U
+        // between two.
         for row in cells.chunks(4) {
-            assert!(
-                row.windows(2)
-                    .all(|w| (w[1].left() - w[0].right()).abs() < 1.5)
-            );
+            let gaps: Vec<f32> = row.windows(2).map(|w| w[1].left() - w[0].right()).collect();
+            assert!(gaps.iter().all(|g| (g - gaps[0]).abs() < 1.5), "{row:?}");
         }
+        assert!(
+            (cells[4].top() - cells[0].bottom() - (cells[1].left() - cells[0].right())).abs() < 1.5
+        );
     }
 }
