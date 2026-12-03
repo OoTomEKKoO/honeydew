@@ -4649,6 +4649,50 @@ fn another_channels_rack_keeps_what_the_host_set_for_the_frame() {
     assert_eq!(rig.rack.input_peaks, peaks);
 }
 
+/// Each MSEG of the song makes a ring on its target's card, in the colour of its place among the MSEGs of its rack,
+/// and its target menu lists every module of the channel (a Snake's lists only those behind it).
+#[test]
+fn an_msegs_target_gets_a_ring_in_its_slot_colour_and_the_menu_lists_all_modules() {
+    use honeydew_audio::mseg::{AMOUNT, MSEG};
+    let mut rig = Rig::new(&[9, MSEG, MSEG]);
+    let filter = rig.channel.rack.modules[0].instance_id;
+    let (first, second) = (
+        rig.channel.rack.modules[1].instance_id,
+        rig.channel.rack.modules[2].instance_id,
+    );
+    rig.channel.rack.get_mut(second).unwrap().params[AMOUNT] = 0.25; // -50 %
+    let channel_id = rig.channel.id;
+    let target = |param| AutomationTarget {
+        instance_id: filter,
+        param,
+    };
+    for (modulator, param) in [(first, 1), (second, 2)] {
+        rig.channel.file.modulations.push(crate::song::Modulation {
+            modulator,
+            channel: channel_id,
+            target: target(param),
+        });
+    }
+    let mut song = crate::song::Song::default();
+    song.channels.push(rig.channel.clone());
+    let rings = super::rings(&song, channel_id);
+    assert_eq!(rings.len(), 2);
+    assert_eq!(
+        (rings[0].slot, rings[0].param, rings[0].amount),
+        (0, 1, 1.0)
+    );
+    assert_eq!(
+        (rings[1].slot, rings[1].param, rings[1].amount),
+        (1, 2, -0.5)
+    );
+    // The menu of the first MSEG lists the Filter before it.
+    rig.rack.snake_menu = Some((first, pos2(300.0, 200.0), None));
+    rig.frame(vec![]);
+    rig.frame(vec![]);
+    let name = crate::params::module_spec(9).unwrap().display_name;
+    assert!(rig.shapes_text().contains(&format!("{name}  \u{203a}")));
+}
+
 /// The menu of a Snake's modulation target lists the modules after it in the rack (not those before), then the picked
 /// module's params; a pick sets the Snake's `Modulation` on the channel, `Clear target` removes it.
 #[test]

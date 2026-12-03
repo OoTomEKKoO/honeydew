@@ -19,6 +19,7 @@ mod inst_tests;
 mod instruments;
 mod lemon;
 mod modulator;
+mod mseg;
 mod snake;
 #[cfg(test)]
 mod spec_rows;
@@ -45,6 +46,7 @@ pub(crate) use instruments::{GMSYNTH_SOURCES, GMSYNTH_WAVESHAPES};
 pub use lemon::MODULES as LEMON_MODULES;
 /// The Modulator, Honeydew's own effect (`honeydew_audio::modulator`).
 pub use modulator::MODULE as MODULATOR;
+pub use mseg::MODULE as MSEG;
 /// Snake, Honeydew's own note effect (`honeydew_audio::snake`).
 pub use snake::MODULE as SNAKE;
 
@@ -324,6 +326,7 @@ pub fn module_spec(id: u16) -> Option<&'static ModuleSpec> {
         .chain([
             &DYNAMIC_EQ,
             &MODULATOR,
+            &MSEG,
             &DE_ESSER,
             &DENOISE,
             &HALF_TIME,

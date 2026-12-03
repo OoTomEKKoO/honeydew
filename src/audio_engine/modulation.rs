@@ -20,6 +20,7 @@
 use honeydew_audio::AudioEffect;
 use honeydew_audio::device::{Modulated, ModuleKey};
 use honeydew_audio::modulator::MODULATOR;
+use honeydew_audio::mseg::MSEG;
 use honeydew_audio::snake::SNAKE;
 
 use super::{SongAudioEngine, position, strip_param};
@@ -46,7 +47,7 @@ pub(super) fn wired(song: &Song) -> Vec<Wire> {
             let modulator = ch.rack.get(m.modulator);
             let channel = song.channels.iter().position(|t| t.id == m.channel);
             if let (Some(_), Some(channel)) = (
-                modulator.filter(|x| matches!(x.type_id, MODULATOR | PLUGIN_EFFECT | SNAKE)),
+                modulator.filter(|x| matches!(x.type_id, MODULATOR | MSEG | PLUGIN_EFFECT | SNAKE)),
                 channel,
             ) {
                 wires.push(Wire {
@@ -294,6 +295,59 @@ mod tests {
 
     /// A Snake with its Custom page on a target moves it step by step: each step's `(2v − 1) · Amount`, for as long as a
     /// held key keeps the sequence running, and the target is back at its base after.
+    /// `song(..)` with an MSEG in place of the Modulator, its params set by `set`, its one target B's Pan.
+    fn mseg_song(set: impl FnOnce(&mut Vec<f32>)) -> Song {
+        use honeydew_audio::mseg::MSEG;
+        let mut song = song(&[], false, PAN);
+        let b = song.channels[1].id;
+        let ch = &mut song.channels[1];
+        ch.rack.modules.retain(|m| m.type_id != MODULATOR);
+        ch.file.modulations.clear();
+        let id = ch.rack.add(MSEG);
+        set(&mut ch.rack.get_mut(id).unwrap().params);
+        ch.file.modulations.push(Modulation {
+            modulator: id,
+            channel: b,
+            target: PAN,
+        });
+        song
+    }
+
+    #[test]
+    fn an_mseg_moves_its_target_along_its_curve_with_the_song_beat_and_reports_it_for_its_knob() {
+        use honeydew_audio::mseg as g;
+        // A ramp up over one bar (2 s at 120 BPM), Loop, Sync, Unipolar +50 %: B's Pan from the centre up to its end.
+        let song = mseg_song(|p| {
+            g::set_curve(p, &g::presets::ramp_up());
+            p[g::AMOUNT] = 0.75;
+        });
+        let mut engine = SongAudioEngine::new(&song, RATE).unwrap();
+        let base = value(&engine, PAN);
+        engine.play();
+        let run = values(&mut engine, 2 * 48_000, PAN);
+        assert!(
+            (run[2] - base).abs() < 0.05,
+            "starts at the base: {:?}",
+            &run[..4]
+        );
+        let mid = run[run.len() / 2];
+        assert!(
+            (mid - (base + 0.25)).abs() < 0.06,
+            "half a bar, half the way: {mid}"
+        );
+        assert!(
+            run.windows(2).take(300).all(|w| w[1] >= w[0] - 1e-3),
+            "{run:?}"
+        );
+        // Its knob is told where the curve has it, and stopped it is back at the base.
+        assert_eq!(engine.modulation.shown.len(), 1);
+        assert!(!engine.modulation.shown[0].value.is_nan());
+        engine.stop();
+        let mut out = vec![0.0; 256 * 2];
+        engine.render(&mut out, 2);
+        assert_eq!(value(&engine, PAN), base);
+    }
+
     #[test]
     fn a_snakes_custom_page_moves_its_target_step_by_step() {
         use crate::song::Event;

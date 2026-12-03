@@ -177,6 +177,7 @@ pub fn ui_height(type_id: u16) -> Option<f32> {
         honeydew_audio::lemon::REVERB | honeydew_audio::lemon::LIMITER => 7.0,
         honeydew_audio::dynamic_eq::DYNAMIC_EQ => 11.0,
         honeydew_audio::modulator::MODULATOR => 8.5,
+        honeydew_audio::mseg::MSEG => crate::panels::fx_mseg_height(),
         honeydew_audio::snake::SNAKE => crate::panels::fx_snake_height(&[]),
         honeydew_audio::de_esser::DE_ESSER | honeydew_audio::denoise::DENOISE => 7.5,
         honeydew_audio::half_time::HALF_TIME => 6.0,
@@ -964,6 +965,66 @@ pub fn modulation_names(song: &Song, channel: usize) -> Vec<(i32, String)> {
         .collect()
 }
 
+/// A ring on a knob: the module param `param` of `instance_id` is modulated by the MSEG in `slot` of its rack, by
+/// `amount` (−1…1 of the knob's travel).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Ring {
+    pub instance_id: i32,
+    pub param: usize,
+    pub amount: f32,
+    pub slot: usize,
+}
+
+/// The rings of every MSEG of the song whose target is a module param on the channel with id `channel_id`: the MSEG's
+/// Amount, in the direction of its curve (a negative Amount rings downwards). Channel params have no card to ring.
+pub fn rings(song: &Song, channel_id: i32) -> Vec<Ring> {
+    use honeydew_audio::mseg::{AMOUNT, MSEG};
+    let mut rings = Vec::new();
+    for ch in &song.channels {
+        let msegs: Vec<_> = ch
+            .rack
+            .modules
+            .iter()
+            .filter(|m| m.type_id == MSEG)
+            .collect();
+        for m in &ch.file.modulations {
+            let Some(slot) = msegs.iter().position(|x| x.instance_id == m.modulator) else {
+                continue;
+            };
+            if m.channel != channel_id || m.target.instance_id == 0 {
+                continue;
+            }
+            let amount = 2.0 * msegs[slot].params.get(AMOUNT).copied().unwrap_or(1.0) - 1.0;
+            rings.push(Ring {
+                instance_id: m.target.instance_id,
+                param: m.target.param.max(0) as usize,
+                amount,
+                slot,
+            });
+        }
+    }
+    rings
+}
+
+/// The rings that belong on the card of module `instance_id`, by param, as its knobs draw them, in their MSEG's colour.
+fn rings_on_card(
+    rings: &[Ring],
+    instance_id: i32,
+    colors: &crate::theme::ThemeColors,
+) -> std::collections::HashMap<usize, crate::ui::widgets::Modulation> {
+    (rings.iter())
+        .filter(|r| r.instance_id == instance_id)
+        .map(|r| {
+            let ring = crate::ui::widgets::Modulation {
+                amount: r.amount,
+                color: crate::panels::mseg_accent(r.slot).color(colors),
+                now: None,
+            };
+            (r.param, ring)
+        })
+        .collect()
+}
+
 /// Whether `module`'s key range is the full 0–127.
 fn full_range(module: &ModuleInstance) -> bool {
     (module.file.key_low, module.file.key_high) == (0, 127)
@@ -1400,6 +1461,10 @@ pub struct RackPanel {
     /// Modulators' targets ([`modulation_names`]): the host sets them each frame.
     pub recent: Option<(i32, AutomationTarget)>,
     pub modulations: Vec<(i32, String)>,
+    /// The instance ids of the rack's MSEGs in rack order (the colour of each is its place), and the rings the MSEGs
+    /// of the whole song draw on this channel's knobs ([`rings`]): the host sets them each frame.
+    pub mseg_slots: Vec<i32>,
+    pub rings: Vec<Ring>,
     /// The key-learn of `Set Range` / `Set First Note`: the module's instance id, and the low key once played.
     learning: Option<(i32, Option<u8>)>,
     /// The keys played on the channel since the last pass ([`Self::key_played`]).
@@ -2633,6 +2698,11 @@ impl RackPanel {
         if module.type_id == slicer::TYPE_ID {
             slicer::wire(module, state);
         }
+        // An MSEG's colour (its place among the rack's MSEGs) and the rings on this card's knobs.
+        if let Some(slot) = self.mseg_slots.iter().position(|&m| m == id) {
+            state.flags.insert(panels::flag::MSEG_SLOT, slot);
+        }
+        state.rings = rings_on_card(&self.rings, id, &cx.theme.colors);
         let before = (state.settings.clone(), state.tab);
         // The module's meter for the panel's draws, silence when the audio has none for it; none without
         // a running stream, so the draws rest and stop polling.
@@ -2657,7 +2727,10 @@ impl RackPanel {
         }
         // A Snake's Custom page names the param it modulates, when the panel has the room for it (its target is in
         // `modulations`, as `» channel · Param : Module`).
-        if module.type_id == honeydew_audio::snake::SNAKE {
+        if matches!(
+            module.type_id,
+            honeydew_audio::snake::SNAKE | honeydew_audio::mseg::MSEG
+        ) {
             let name = (self.modulations.iter().find(|(k, _)| *k == id))
                 .and_then(|(_, tag)| tag.rsplit(" · ").next())
                 .and_then(|param| param.split(" : ").next())
@@ -2668,8 +2741,10 @@ impl RackPanel {
             };
         }
         let shown = panels::show(ui, cx, panel, module, state, content, ink);
-        if module.type_id == honeydew_audio::snake::SNAKE
-            && state.flags.remove(panels::flag::SNAKE_TARGET).is_some()
+        if matches!(
+            module.type_id,
+            honeydew_audio::snake::SNAKE | honeydew_audio::mseg::MSEG
+        ) && state.flags.remove(panels::flag::SNAKE_TARGET).is_some()
         {
             self.snake_menu = Some((id, content.center(), None));
         }
@@ -2904,10 +2979,12 @@ impl RackPanel {
             self.snake_menu = None;
             return;
         };
+        // A Snake modulates the modules after it; an MSEG may take any module of the channel.
+        let any = channel.rack.modules[position].type_id == honeydew_audio::mseg::MSEG;
         let after = |instance_id: i32| {
             (channel.rack.modules.iter())
                 .position(|m| m.instance_id == instance_id)
-                .is_some_and(|p| p > position)
+                .is_some_and(|p| any || p > position)
         };
         let modules: Vec<_> = crate::ui::piano_roll::locks::lockable_modules(channel)
             .into_iter()
@@ -3013,7 +3090,8 @@ impl RackPanel {
             let mut items = card_menu(module.minimized, module.type_id, full_range(module), keyed);
             let plugin = module.file.plugin.as_deref();
             let controller = plugin.is_some_and(crate::plugins::builtin::controller);
-            if module.type_id == honeydew_audio::modulator::MODULATOR || controller {
+            let mseg = module.type_id == honeydew_audio::mseg::MSEG;
+            if module.type_id == honeydew_audio::modulator::MODULATOR || mseg || controller {
                 let target = self.modulations.iter().any(|(m, _)| *m == id);
                 items.extend(modulator_menu(self.recent.is_some(), target, controller));
             }

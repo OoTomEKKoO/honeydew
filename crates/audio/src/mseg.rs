@@ -79,7 +79,7 @@ pub fn defaults() -> Vec<f32> {
     p[RATE] = 0.2; // 1 bar
     p[AMOUNT] = 1.0;
     p[THRESHOLD] = 0.3;
-    p[GRID] = 0.5; // 1/8
+    p[GRID] = 2.0 / 6.0; // 1/8, the third of seven
     set_curve(&mut p, &presets::ramp_down());
     p
 }

@@ -33,7 +33,9 @@ use crate::theme::{Rgba, ThemeColors};
 use crate::ui::ctrl_menu::CtrlAction;
 use crate::ui::fine_tune;
 use crate::ui::layout::{self, LayoutRecord, Node, NodeId};
-use crate::ui::widgets::{self, ArcSlider, Bar, Button, Control, ItemList, ParamMenu, Pill};
+use crate::ui::widgets::{
+    self, ArcSlider, Bar, Button, Control, ItemList, Modulation, ParamMenu, Pill,
+};
 use crate::ui::{UiCtx, primary_down_live};
 
 /// Registers the module files of `fx` or `inst`, declared beside it as plain `mod` items (rustfmt does not follow a
@@ -69,6 +71,16 @@ mod fx;
 /// The id (`#n`) of the text the rack gives Snake's panel: the name of the param its Custom page modulates, which
 /// replaces the page's name when it fits ([`PanelState::texts`]).
 pub const SNAKE_TARGET_TEXT: u32 = 9000;
+
+/// The card height of an MSEG, in U ([`crate::ui::rack`]).
+pub fn fx_mseg_height() -> f32 {
+    fx::mseg::HEIGHT
+}
+
+/// The accent of the MSEG in `slot` of its rack ([`fx::mseg::accent`]).
+pub fn mseg_accent(slot: usize) -> crate::theme::Accent {
+    fx::mseg::accent(slot)
+}
 
 /// Snake's card height in U for its `params` (compact, or expanded by its Size param): `ui::rack::card_height`.
 pub fn fx_snake_height(params: &[f32]) -> f32 {
@@ -505,6 +517,7 @@ pub fn panel_for(type_id: u16) -> Option<&'static Panel> {
                 fx::dynamic_eq::panel(),
             ),
             (honeydew_audio::modulator::MODULATOR, fx::modulator::panel()),
+            (honeydew_audio::mseg::MSEG, fx::mseg::panel()),
             (honeydew_audio::snake::SNAKE, fx::snake::panel()),
             (honeydew_audio::de_esser::DE_ESSER, fx::de_esser::panel()),
             (honeydew_audio::denoise::DENOISE, fx::denoise::panel()),
@@ -540,6 +553,8 @@ pub mod flag {
     /// Set by Snake's panel on a long press of its `Custom` page: the rack opens the menu that picks the module and the
     /// param the page modulates, and clears the flag.
     pub const SNAKE_TARGET: &str = "snake_target";
+    /// An MSEG's place among the MSEGs of its rack (0 first): its colour ([`crate::panels::fx::mseg::accent`]).
+    pub const MSEG_SLOT: &str = "mseg_slot";
 }
 
 /// What the panel keeps for one module instance besides its params. The caller keeps one per card.
@@ -573,6 +588,9 @@ pub struct PanelState {
     pub inspect: Option<usize>,
     /// The text being typed in the inspector's amount field, while there is one.
     pub inspect_text: Option<String>,
+    /// The rings of the MSEGs that modulate this card's knobs, by param: the rack wiring sets them each frame. The
+    /// knob draws one in its MSEG's colour, from its value by the amount, with a dot at the value now.
+    pub rings: HashMap<usize, Modulation>,
 }
 
 impl PanelState {
@@ -839,10 +857,14 @@ pub fn show(
                 && leaf
                     .param
                     .is_some_and(|p| modulation::target_of(p).is_some()),
-            modulation: leaf
-                .param
-                .filter(|_| module.type_id == modulation::GMSYNTH_TYPE)
-                .and_then(|p| {
+            modulation: leaf.param.and_then(|p| {
+                // An MSEG's ring (any module) first, its dot where the knob stands now; else the GM Synth's routes.
+                if let Some(ring) = state.rings.get(&p) {
+                    let now = module.params.get(p).copied();
+                    return Some(Modulation { now, ..*ring });
+                }
+                (module.type_id == modulation::GMSYNTH_TYPE).then_some(())?;
+                {
                     let mut ring =
                         modulation::modulation_of(state, &cx.theme.colors, &module.params, p)?;
                     // The live values are fetched only once a knob is modulated: they keep the card repainting.
@@ -850,7 +872,8 @@ pub fn show(
                         live_modulation.get_or_init(|| live_analysis_fast(ui, module.instance_id));
                     ring.now = modulation::live_value(slab.as_deref(), p);
                     Some(ring)
-                }),
+                }
+            }),
             ..Control::new(id, rect, &label, ink, reset)
         };
         let text = |v: f32| match (leaf.value_fn, pspec) {
