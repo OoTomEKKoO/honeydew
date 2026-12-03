@@ -4649,10 +4649,10 @@ fn another_channels_rack_keeps_what_the_host_set_for_the_frame() {
     assert_eq!(rig.rack.input_peaks, peaks);
 }
 
-/// Each MSEG of the song makes a ring on its target's card, in the colour of its place among the MSEGs of its rack,
+/// Each MSEG of the song makes a ring on its target's card, in the colour of its Color param,
 /// and its target menu lists every module of the channel (a Snake's lists only those behind it).
 #[test]
-fn an_msegs_target_gets_a_ring_in_its_slot_colour_and_the_menu_lists_all_modules() {
+fn an_msegs_target_gets_a_ring_in_its_own_colour_and_the_menu_lists_all_modules() {
     use honeydew_audio::mseg::{AMOUNT, MSEG};
     let mut rig = Rig::new(&[9, MSEG, MSEG]);
     let filter = rig.channel.rack.modules[0].instance_id;
@@ -4661,6 +4661,7 @@ fn an_msegs_target_gets_a_ring_in_its_slot_colour_and_the_menu_lists_all_modules
         rig.channel.rack.modules[2].instance_id,
     );
     rig.channel.rack.get_mut(second).unwrap().params[AMOUNT] = 0.25; // -50 %
+    rig.channel.rack.get_mut(second).unwrap().params[honeydew_audio::mseg::COLOR] = 0.4; // the third colour
     let channel_id = rig.channel.id;
     let target = |param| AutomationTarget {
         instance_id: filter,
@@ -4678,12 +4679,12 @@ fn an_msegs_target_gets_a_ring_in_its_slot_colour_and_the_menu_lists_all_modules
     let rings = super::rings(&song, channel_id);
     assert_eq!(rings.len(), 2);
     assert_eq!(
-        (rings[0].slot, rings[0].param, rings[0].amount),
+        (rings[0].color, rings[0].param, rings[0].amount),
         (0, 1, 1.0)
     );
     assert_eq!(
-        (rings[1].slot, rings[1].param, rings[1].amount),
-        (1, 2, -0.5)
+        (rings[1].color, rings[1].param, rings[1].amount),
+        (2, 2, -0.5)
     );
     // The menu of the first MSEG lists the Filter before it.
     rig.rack.snake_menu = Some((first, pos2(300.0, 200.0), None));

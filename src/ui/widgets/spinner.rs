@@ -427,7 +427,12 @@ pub fn spinner_button(ui: &mut Ui, cx: &UiCtx, c: &Control, item: &str) -> Respo
     };
     let response = focus::interact(ui, c.rect, c.id, sense);
     response.widget_info(|| combo_info(c, item));
-    paint(ui, cx, c, item);
+    // A compact picker is the same box as every compact drop down (MSEG's `Dest`).
+    if c.compact {
+        paint_compact(ui, cx, c, item);
+    } else {
+        paint(ui, cx, c, item);
+    }
     response
 }
 

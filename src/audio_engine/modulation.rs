@@ -318,7 +318,7 @@ mod tests {
         use honeydew_audio::mseg as g;
         // A ramp up over one bar (2 s at 120 BPM), Loop, Sync, Unipolar +50 %: B's Pan from the centre up to its end.
         let song = mseg_song(|p| {
-            g::set_curve(p, &g::presets::ramp_up());
+            g::set_curve(p, &g::Curve::lines(&[(0.0, 0.0), (1.0, 1.0)]));
             p[g::AMOUNT] = 0.75;
         });
         let mut engine = SongAudioEngine::new(&song, RATE).unwrap();

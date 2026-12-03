@@ -161,11 +161,6 @@ pub fn show(
     state.panel.targets = send_targets(app.song, channel);
     (state.panel.recent, state.panel.modulations) =
         (state.recent, modulation_names(app.song, channel));
-    state.panel.mseg_slots = (app.song.channels.get(channel).into_iter())
-        .flat_map(|c| c.rack.modules.iter())
-        .filter(|m| m.type_id == honeydew_audio::mseg::MSEG)
-        .map(|m| m.instance_id)
-        .collect();
     state.panel.rings = match app.song.channels.get(channel) {
         Some(ch) => super::super::rack::rings(app.song, ch.id),
         None => Vec::new(),

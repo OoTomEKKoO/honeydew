@@ -965,14 +965,14 @@ pub fn modulation_names(song: &Song, channel: usize) -> Vec<(i32, String)> {
         .collect()
 }
 
-/// A ring on a knob: the module param `param` of `instance_id` is modulated by the MSEG in `slot` of its rack, by
-/// `amount` (−1…1 of the knob's travel).
+/// A ring on a knob: the module param `param` of `instance_id` is modulated by an MSEG of the colour `color` (its
+/// Color param), by `amount` (−1…1 of the knob's travel).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Ring {
     pub instance_id: i32,
     pub param: usize,
     pub amount: f32,
-    pub slot: usize,
+    pub color: usize,
 }
 
 /// The rings of every MSEG of the song whose target is a module param on the channel with id `channel_id`: the MSEG's
@@ -988,18 +988,19 @@ pub fn rings(song: &Song, channel_id: i32) -> Vec<Ring> {
             .filter(|m| m.type_id == MSEG)
             .collect();
         for m in &ch.file.modulations {
-            let Some(slot) = msegs.iter().position(|x| x.instance_id == m.modulator) else {
+            let Some(mseg) = msegs.iter().find(|x| x.instance_id == m.modulator) else {
                 continue;
             };
             if m.channel != channel_id || m.target.instance_id == 0 {
                 continue;
             }
-            let amount = 2.0 * msegs[slot].params.get(AMOUNT).copied().unwrap_or(1.0) - 1.0;
+            let amount = 2.0 * mseg.params.get(AMOUNT).copied().unwrap_or(1.0) - 1.0;
+            let color = crate::panels::mseg_color_index(&mseg.params);
             rings.push(Ring {
                 instance_id: m.target.instance_id,
                 param: m.target.param.max(0) as usize,
                 amount,
-                slot,
+                color,
             });
         }
     }
@@ -1017,7 +1018,7 @@ fn rings_on_card(
         .map(|r| {
             let ring = crate::ui::widgets::Modulation {
                 amount: r.amount,
-                color: crate::panels::mseg_accent(r.slot).color(colors),
+                color: crate::panels::mseg_color(r.color, colors),
                 now: None,
             };
             (r.param, ring)
@@ -1463,7 +1464,6 @@ pub struct RackPanel {
     pub modulations: Vec<(i32, String)>,
     /// The instance ids of the rack's MSEGs in rack order (the colour of each is its place), and the rings the MSEGs
     /// of the whole song draw on this channel's knobs ([`rings`]): the host sets them each frame.
-    pub mseg_slots: Vec<i32>,
     pub rings: Vec<Ring>,
     /// The key-learn of `Set Range` / `Set First Note`: the module's instance id, and the low key once played.
     learning: Option<(i32, Option<u8>)>,
@@ -2698,10 +2698,7 @@ impl RackPanel {
         if module.type_id == slicer::TYPE_ID {
             slicer::wire(module, state);
         }
-        // An MSEG's colour (its place among the rack's MSEGs) and the rings on this card's knobs.
-        if let Some(slot) = self.mseg_slots.iter().position(|&m| m == id) {
-            state.flags.insert(panels::flag::MSEG_SLOT, slot);
-        }
+        // The rings on this card's knobs.
         state.rings = rings_on_card(&self.rings, id, &cx.theme.colors);
         let before = (state.settings.clone(), state.tab);
         // The module's meter for the panel's draws, silence when the audio has none for it; none without
@@ -2739,12 +2736,18 @@ impl RackPanel {
                 Some(name) => state.texts.insert(panels::SNAKE_TARGET_TEXT, name),
                 None => state.texts.remove(&panels::SNAKE_TARGET_TEXT),
             };
+            // An MSEG's `Dest` dropdown shows the same name.
+            match state.texts.get(&panels::SNAKE_TARGET_TEXT).cloned() {
+                Some(name) => state.texts.insert(panels::MSEG_DEST, name),
+                None => state.texts.remove(&panels::MSEG_DEST),
+            };
         }
         let shown = panels::show(ui, cx, panel, module, state, content, ink);
         if matches!(
             module.type_id,
             honeydew_audio::snake::SNAKE | honeydew_audio::mseg::MSEG
-        ) && state.flags.remove(panels::flag::SNAKE_TARGET).is_some()
+        ) && (state.flags.remove(panels::flag::SNAKE_TARGET).is_some()
+            || shown.settings.contains(&panels::MSEG_DEST))
         {
             self.snake_menu = Some((id, content.center(), None));
         }

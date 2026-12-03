@@ -1,5 +1,5 @@
 //! MSEG ([`honeydew_audio::mseg`]), Honeydew's own effect: its params and value texts, in the engine's order and laws.
-//! The curve's points and handles are params too (a value each, no display of their own: the panel draws and edits
+//! The curve's points and skews are params too (a value each, no display of their own: the panel draws and edits
 //! them), so that the audio gets every edit of the curve as a plain param change, with no rebuild.
 
 use honeydew_audio::mseg::{self as m, DIVISIONS, GRIDS, MAX_POINTS, PARAMS};
@@ -9,6 +9,8 @@ use super::{Display, Fmt, ModuleSpec, ParamSpec as P, Sign};
 const MODES: &[&str] = &["Loop", "One-Shot"];
 const TRIGGERS: &[&str] = &["Sync", "Audio", "MIDI"];
 const POLARITIES: &[&str] = &["Unipolar", "Bipolar"];
+/// The editor's colours, in the order of the panel's palette (`panels::fx::mseg::palette`).
+const COLORS: &[&str] = &["Green", "Blue", "Orange", "Red", "Pink", "Yellow"];
 const DIVISION_NAMES: &[&str] = &{
     let mut names = [""; DIVISIONS.len()];
     let mut i = 0;
@@ -48,27 +50,46 @@ static PARAM_SPECS: [P; PARAMS] = {
     p[m::GRID] = P::menu("Grid", 2.0 / 6.0, GRID_NAMES);
     p[m::COUNT] = P::cont(
         "Points",
-        0.0,
+        1.0 / (MAX_POINTS - 2) as f32,
         Display::linear(2.0, MAX_POINTS as f64, 0, ""),
     );
+    p[m::SMOOTH] = P::cont("Smooth", 0.0, Display::linear(0.0, 100.0, 0, " %"));
+    p[m::PHASE] = P::cont("Phase", 0.0, Display::linear(0.0, 100.0, 0, " %"));
+    p[m::COLOR] = P::menu("Color", 0.0, COLORS);
+    p[m::SKEW] = skew(0.5);
     let mut i = m::POINT;
-    while i < PARAMS {
+    while i < m::SEGMENT {
         p[i] = curve(0.0);
         i += 1;
     }
-    // A new module's curve is a ramp down: the points (0, 1) and (1, 0) and one straight segment.
-    p[m::POINT + 1] = curve(1.0);
-    p[m::POINT + 2] = curve(1.0);
-    p[m::SEGMENT] = curve(1.0 / 3.0);
-    p[m::SEGMENT + 1] = curve(1.0 / 3.0);
-    p[m::SEGMENT + 2] = curve(2.0 / 3.0);
-    p[m::SEGMENT + 3] = curve(2.0 / 3.0);
+    while i < PARAMS {
+        p[i] = skew(0.5);
+        i += 1;
+    }
+    // A new module's curve is a triangle: the points (0, 0), (½, 1) and (1, 0), both segments straight.
+    p[m::POINT + 3] = curve(1.0);
+    p[m::POINT + 2] = curve(0.5);
+    p[m::POINT + 4] = curve(1.0);
     p
 };
 
-/// A curve param (a point or a handle number): a value the panel draws, shown as a percent.
+/// A curve param (a point's x or y): a value the panel draws, shown as a percent.
 const fn curve(default: f32) -> P {
     P::cont("Curve", default, Display::linear(0.0, 100.0, 0, " %"))
+}
+
+/// A segment's skew (and the editor's skew knob): −100 … +100 %, the middle straight.
+const fn skew(default: f32) -> P {
+    P::cont(
+        "Skew",
+        default,
+        Display::Linear {
+            min: -100.0,
+            max: 100.0,
+            fmt: Fmt::new(0, " %").sign(Sign::Positive),
+        },
+    )
+    .with_reset(0.5)
 }
 
 /// The module. Not in [`super::modules`]: that is FL Studio Mobile's effects.

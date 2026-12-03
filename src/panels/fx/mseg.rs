@@ -1,61 +1,64 @@
-//! MSEG (`honeydew_audio::mseg`), Honeydew's own panel, laid out like the GM Synth's EG page: the curve over the width
-//! with a narrow column of dropdowns at its right, the knobs under it. Everything is on this one page: no popup, no
-//! tabs. The curve editor is the display's own draw ([`editor`]); the strip under the curve holds the quick shapes
-//! (Duck, Down, Up, Gate) and `DEST`, which opens the target menu of the rack (as a Snake's Custom page does,
-//! `RackPanel::snake_menu`) and shows the target's name.
+//! MSEG (`honeydew_audio::mseg`), Honeydew's own panel, built like the GM Synth's EG page: the curve window over the
+//! full width on top, the dropdowns in one or two rows under it, the knobs in one row at the bottom. Everything is on
+//! this one page: no popup, no tabs. The curve editor is the display's own draw ([`editor`]). `Dest` is a dropdown of
+//! its own among the others: it shows the target's name and a tap opens the target menu of the rack (as a Snake's
+//! Custom page does, `RackPanel::snake_menu`).
 //!
 //! **Editing** (all of it writes the module's params, which the audio takes as plain param changes):
-//! - A tap on empty space adds a point there (up to 16), snapped to the grid in x when it is on.
+//! - A tap on empty space adds a point there (up to 16), snapped to the grid in x and y when it is on.
 //! - A drag on a point moves it (between its neighbours; the first and last stay at the ends), a double tap deletes it.
-//! - A tapped or dragged point shows its two Bezier handles; a drag on a handle bends the segment.
-//! - The curve and its dot take the module's colour (`MSEG_SLOT`, set by the rack: the first MSEG is violet, the next
-//!   green, then orange), so that stacked MSEGs tell apart, and so does the ring on the knob they drive.
+//! - A tapped point is selected (a second tap lets go): its segment (the one to its right, the last point's to its
+//!   left) is drawn bold and the `Skew` knob bends it. With nothing selected, the knob sets every segment.
+//! - The curve and its dot take the module's `Color` (green by default, as the GM Synth's EG), and so does the ring
+//!   on the knob they drive.
 //!
 //! The playhead and the dot follow the audio (`analysis::mseg`), the dot at the curve's value now.
 
-use eframe::egui::{Align2, Color32, Id, Pos2, Rect, Sense, Stroke, Ui, pos2, vec2};
+use eframe::egui::{Color32, Id, Mesh, Pos2, Rect, Sense, Shape, Stroke, Ui, pos2, vec2};
 use honeydew_audio::analysis;
 use honeydew_audio::mseg::{
-    self as m, AMOUNT, Curve, GRID, GRIDS, MAX_POINTS, MODE, POLARITY, RATE, STRAIGHT, THRESHOLD,
-    TRIGGER, presets,
+    self as m, AMOUNT, COLOR, COLORS, Curve, GRID, GRIDS, MAX_POINTS, MODE, PHASE, POLARITY, RATE,
+    SKEW, SMOOTH, STRAIGHT, THRESHOLD, TRIGGER,
 };
 
 use super::live_analysis;
-use crate::metrics::FontSize;
 use crate::panels::build::*;
-use crate::theme::Accent;
+use crate::theme::{Accent, ThemeColors};
 use crate::ui::UiCtx;
 
-/// The strip under the curve, in U, and a point's and a handle's touch size.
-const STRIP: f32 = 1.9;
+/// The curve window's height in U, a dropdown row's, and the knob row's.
+const CURVE: f32 = 8.0;
+const ROW: f32 = 2.4;
+const KNOBS: f32 = 3.8;
+/// A point's touch size and radius, in U (a hair smaller than the first version's 0.42).
 const POINT_TOUCH: f32 = 1.5;
-const POINT_R: f32 = 0.42;
-const HANDLE_R: f32 = 0.3;
+const POINT_R: f32 = 0.34;
 /// The Audio trigger's Threshold knob shows only for that trigger.
 const AUDIO: Show = Show::Item(TRIGGER, 1);
+/// The `#n` of the `Dest` dropdown ([`crate::panels::MSEG_DEST`]).
+pub const DEST: u32 = 3;
 
-/// The accent of the `slot`th MSEG of a rack, and so of its curve, its dot and the ring of its target: violet, green,
-/// orange, then cyan.
-pub fn accent(slot: usize) -> Accent {
-    [Accent::Lfo, Accent::Envelope, Accent::Mod, Accent::Filter][slot % 4]
+/// The colour with index `index` of the Color param: green (the GM Synth EG's), blue, orange, red, pink, yellow.
+pub fn palette(index: usize, colors: &ThemeColors) -> Color32 {
+    match index {
+        0 => Accent::Envelope.color(colors),
+        1 => Accent::Level.color(colors),
+        2 => Accent::Mod.color(colors),
+        3 => Color32::from_rgb(0xE5, 0x5A, 0x54),
+        4 => Accent::Fx.color(colors),
+        _ => Accent::Osc.color(colors),
+    }
 }
 
-/// The name of the shape buttons, with the curve each makes.
-fn shapes() -> [(&'static str, Curve); 4] {
-    [
-        ("Duck", presets::duck()),
-        ("Down", presets::ramp_down()),
-        ("Up", presets::ramp_up()),
-        ("Gate", presets::gate()),
-    ]
+/// The Color param's index in an MSEG's `params`.
+pub fn color_index(params: &[f32]) -> usize {
+    let v = params.get(COLOR).copied().unwrap_or(0.0).clamp(0.0, 1.0);
+    ((v * (COLORS - 1) as f32).round() as usize).min(COLORS - 1)
 }
 
-/// The plot's rect inside the display, and the strip's.
-fn areas(rect: Rect, u: f32) -> (Rect, Rect) {
-    let strip = Rect::from_x_y_ranges(rect.x_range(), rect.bottom() - STRIP * u..=rect.bottom());
-    let plot = Rect::from_x_y_ranges(rect.x_range(), rect.top()..=strip.top() - 0.2 * u)
-        .shrink2(vec2(0.5 * u, 0.5 * u));
-    (plot, strip)
+/// The plot's rect inside the display: a margin all round so that the end points and their touch stay inside.
+fn plot_of(rect: Rect, u: f32) -> Rect {
+    rect.shrink2(vec2(0.6 * u, 0.6 * u))
 }
 
 fn to_screen(plot: Rect, x: f32, y: f32) -> Pos2 {
@@ -72,12 +75,31 @@ fn from_screen(plot: Rect, p: Pos2) -> (f32, f32) {
     )
 }
 
-/// `x` snapped to the grid's columns, when the grid is on.
-fn snap(params: &[f32], x: f32) -> f32 {
+/// The grid's columns (0: off).
+fn columns(params: &[f32]) -> u32 {
     let i = (6.0 * params.get(GRID).copied().unwrap_or(0.0)).round() as usize;
-    match GRIDS[i.min(GRIDS.len() - 1)].0 {
-        0 => x,
-        n => (x * n as f32).round() / n as f32,
+    GRIDS[i.min(GRIDS.len() - 1)].0
+}
+
+/// The grid's rows for `columns`: as many, up to 8 (triplets 6), so that the cells stay big enough to hit.
+fn rows(columns: u32) -> u32 {
+    match columns {
+        0 => 0,
+        1..=8 => columns,
+        12 | 24 => 6,
+        _ => 8,
+    }
+}
+
+/// `(x, y)` snapped to the grid's columns and rows, when the grid is on.
+fn snap(params: &[f32], (x, y): (f32, f32)) -> (f32, f32) {
+    let c = columns(params);
+    match (c, rows(c)) {
+        (0, _) => (x, y),
+        (c, r) => (
+            (x * c as f32).round() / c as f32,
+            (y * r as f32).round() / r as f32,
+        ),
     }
 }
 
@@ -86,100 +108,145 @@ fn write(module: &mut ModuleInstance, curve: &Curve, edited: &mut Vec<usize>) {
     let mut next = module.params.clone();
     m::set_curve(&mut next, curve);
     for (i, (a, b)) in module.params.iter().zip(&next).enumerate() {
-        if a != b {
+        if a != b && !edited.contains(&i) {
             edited.push(i);
         }
     }
     module.params = next;
 }
 
-/// The handles of segment `i` on screen: (handle 1, handle 2).
-fn handles(plot: Rect, curve: &Curve, i: usize) -> (Pos2, Pos2) {
-    let (p0, p1) = (curve.points[i], curve.points[i + 1]);
-    let (dx, dy) = (p1.0 - p0.0, p1.1 - p0.1);
-    let h = curve.segments[i];
-    (
-        to_screen(plot, p0.0 + h[0] * dx, p0.1 + h[1] * dy),
-        to_screen(plot, p0.0 + h[2] * dx, p0.1 + h[3] * dy),
-    )
+/// The segment the selected point `i` stands for: the one to its right, the last point's to its left.
+fn segment_of(i: usize, n: usize) -> usize {
+    if i + 1 < n { i } else { i.saturating_sub(1) }
 }
 
-/// The display: the curve and its editor, the strip of shapes and `DEST`; takes their touches, writes the params it
-/// changes and returns their indices.
+/// The curve window: grid, curve, fill, points, playhead and dot; takes their touches and the `Skew` knob's turns,
+/// writes the params it changes and returns their indices.
 fn editor(
     ui: &mut Ui,
     cx: &UiCtx,
     id: Id,
     rect: Rect,
     module: &mut ModuleInstance,
-    state: &mut PanelState,
-    ink: Color32,
+    _state: &mut PanelState,
+    _ink: Color32,
 ) -> Vec<usize> {
     let (m, colors) = (cx.m, &cx.theme.colors);
-    let u = m.u(1.0);
-    let slot = state.flags.get(crate::panels::flag::MSEG_SLOT).copied();
-    let color = slot.map_or(ink, |s| accent(s).color(colors));
+    let (u, t) = (m.u(1.0), m.t());
+    let color = palette(color_index(&module.params), colors);
     let (text, fill) = (colors.text.to_color32(), colors.control_fill.to_color32());
-    let (plot, strip) = areas(rect, u);
+    let plot = plot_of(rect, u);
     let mut edited = Vec::new();
     let mut curve = m::curve_of(&module.params);
     let n = curve.points.len();
     let sel_id = id.with("selected");
-    let mut selected: Option<usize> = ui.data(|d| d.get_temp(sel_id));
+    let sync_id = id.with("skew sync");
+    let mut selected: Option<usize> = ui.data(|d| d.get_temp::<usize>(sel_id)).filter(|&s| s < n);
+    // The `Skew` knob follows the selection: a new selection loads its segment's skew into the knob, and a turn of the
+    // knob (a changed value since the last pass) bends the selected segment, or every segment with none selected.
+    let segment = selected.map(|i| segment_of(i, n));
+    let synced: Option<(Option<usize>, f32)> = ui.data(|d| d.get_temp(sync_id));
+    match synced {
+        Some((was, value)) if was == segment => {
+            let now = module.params[SKEW];
+            if (now - value).abs() > 1e-5 {
+                match segment {
+                    Some(k) => curve.skews[k] = now,
+                    None => curve.skews.iter_mut().for_each(|s| *s = now),
+                }
+                write(module, &curve, &mut edited);
+            }
+        }
+        _ => {
+            if let Some(k) = segment {
+                module.params[SKEW] = curve.skews[k];
+            } else if synced.is_some() {
+                module.params[SKEW] = STRAIGHT;
+            }
+        }
+    }
+    let skew_now = module.params[SKEW];
+    ui.data_mut(|d| d.insert_temp(sync_id, (segment, skew_now)));
     ui.painter().rect_filled(rect, 0.0, fill);
-    // The grid: the columns of the chosen division, and the 0, 50 and 100 % lines.
-    let columns = GRIDS[((6.0 * module.params[GRID]).round() as usize).min(GRIDS.len() - 1)].0;
-    let faint = Stroke::new(1.0_f32, text.gamma_multiply(0.1));
-    for k in 0..=columns {
-        let x = plot.left() + plot.width() * k as f32 / columns.max(1) as f32;
-        if columns > 0 {
+    // The grid: the columns and rows of the chosen division (the 0, 50 and 100 % lines when it is off).
+    let cols = columns(&module.params);
+    let faint = Stroke::new(t, text.gamma_multiply(0.12));
+    let (vertical, horizontal) = match cols {
+        0 => (0, 2),
+        c => (c, rows(c)),
+    };
+    for k in 0..=vertical {
+        let x = plot.left() + plot.width() * k as f32 / vertical.max(1) as f32;
+        if vertical > 0 {
             ui.painter()
                 .line_segment([pos2(x, plot.top()), pos2(x, plot.bottom())], faint);
         }
     }
-    for y in [0.0, 0.5, 1.0] {
-        let y = plot.bottom() - y * plot.height();
+    for k in 0..=horizontal {
+        let y = plot.bottom() - plot.height() * k as f32 / horizontal.max(1) as f32;
         ui.painter()
             .line_segment([pos2(plot.left(), y), pos2(plot.right(), y)], faint);
     }
-    // The curve: its fill and its line.
-    let steps = 120;
+    // The curve: its fill, a mesh of strips down to the floor (a convex polygon leaves gaps under a bent curve), and
+    // its line.
+    let steps = 200;
     let line: Vec<Pos2> = (0..=steps)
         .map(|k| {
             let x = k as f32 / steps as f32;
             to_screen(plot, x, m::eval(&module.params, x))
         })
         .collect();
-    let mut fill_shape = line.clone();
-    fill_shape.push(pos2(plot.right(), plot.bottom()));
-    fill_shape.push(pos2(plot.left(), plot.bottom()));
-    ui.painter().add(eframe::egui::Shape::convex_polygon(
-        fill_shape,
-        color.gamma_multiply(0.18),
-        Stroke::NONE,
-    ));
+    let tint = color.gamma_multiply(0.22);
+    let mut mesh = Mesh::default();
+    for w in line.windows(2) {
+        let base = mesh.vertices.len() as u32;
+        for p in [
+            w[0],
+            w[1],
+            pos2(w[1].x, plot.bottom()),
+            pos2(w[0].x, plot.bottom()),
+        ] {
+            mesh.colored_vertex(p, tint);
+        }
+        mesh.add_triangle(base, base + 1, base + 2);
+        mesh.add_triangle(base, base + 2, base + 3);
+    }
+    ui.painter().add(Shape::mesh(mesh));
     ui.painter()
-        .add(eframe::egui::Shape::line(line, Stroke::new(2.0_f32, color)));
-    // The playhead and the dot, from the audio while it runs.
+        .add(Shape::line(line, Stroke::new(1.5 * t, color)));
+    // The selected segment, bold.
+    if let Some(k) = selected.map(|i| segment_of(i, n)) {
+        let (p0, p1) = (curve.points[k], curve.points[k + 1]);
+        let part: Vec<Pos2> = (0..=40)
+            .map(|j| {
+                let x = p0.0 + (p1.0 - p0.0) * j as f32 / 40.0;
+                to_screen(plot, x, m::segment_y(p0, p1, curve.skews[k], x))
+            })
+            .collect();
+        ui.painter()
+            .add(Shape::line(part, Stroke::new(3.0 * t, text)));
+    }
+    // The playhead and the dot, from the audio while it runs; the dot is as small as the GM Synth EG's.
     let live = live_analysis(ui, module.instance_id).and_then(|s| analysis::mseg(&s));
     let running = module.params.first().is_some_and(|&on| on >= 0.5);
     if let Some((value, phase)) = live.filter(|_| running) {
         let x = plot.left() + phase * plot.width();
         ui.painter().line_segment(
             [pos2(x, plot.top()), pos2(x, plot.bottom())],
-            Stroke::new(1.0_f32, text.gamma_multiply(0.5)),
+            Stroke::new(t, text.gamma_multiply(0.5)),
         );
+        let at = to_screen(plot, phase, value);
+        ui.painter().circle_filled(at, t * 1.8, color);
         ui.painter()
-            .circle_filled(to_screen(plot, phase, value), 0.3 * u, text);
+            .circle_stroke(at, t * 1.8, Stroke::new(t * 0.75, text));
     }
     // Empty space: a tap adds a point.
-    let background = ui.interact(plot.expand(0.4 * u), id.with("plot"), Sense::click());
+    let background = ui.interact(rect, id.with("plot"), Sense::click());
     if background.clicked()
         && n < MAX_POINTS
         && let Some(at) = background.interact_pointer_pos()
     {
-        let (x, y) = from_screen(plot, at);
-        let x = snap(&module.params, x);
+        let (x, y) = snap(&module.params, from_screen(plot, at));
         let i = curve.points.iter().position(|p| p.0 > x).unwrap_or(n);
         if i > 0
             && i < n
@@ -187,55 +254,16 @@ fn editor(
             && (curve.points[i].0 - x) > 0.01
         {
             curve.points.insert(i, (x, y));
-            curve.segments.insert(i, STRAIGHT);
-            curve.segments[i - 1] = STRAIGHT;
+            curve.skews.insert(i, STRAIGHT);
+            curve.skews[i - 1] = STRAIGHT;
             selected = Some(i);
             write(module, &curve, &mut edited);
             crate::haptics::fine(ui.ctx());
         }
     }
-    // The handles of the selected point's two segments.
+    // The points, last: they take the touch before the background.
+    let n = curve.points.len();
     let touch = POINT_TOUCH * u;
-    if let Some(s) = selected.filter(|&s| s < n) {
-        for seg in [s.checked_sub(1), (s + 1 < n).then_some(s)]
-            .into_iter()
-            .flatten()
-        {
-            let (h1, h2) = handles(plot, &curve, seg);
-            let (p0, p1) = (curve.points[seg], curve.points[seg + 1]);
-            let ends = [to_screen(plot, p0.0, p0.1), to_screen(plot, p1.0, p1.1)];
-            for (k, (h, end)) in [(h1, ends[0]), (h2, ends[1])].into_iter().enumerate() {
-                ui.painter()
-                    .line_segment([end, h], Stroke::new(1.0_f32, color.gamma_multiply(0.6)));
-                let r = Rect::from_center_size(h, vec2(touch, touch));
-                let response = ui.interact(r, id.with(("handle", seg, k)), Sense::drag());
-                if response.dragged()
-                    && let Some(at) = response.interact_pointer_pos()
-                {
-                    let (x, y) = from_screen(plot, at);
-                    let (dx, dy) = (p1.0 - p0.0, p1.1 - p0.1);
-                    let frac_x = if dx > 1e-4 {
-                        ((x - p0.0) / dx).clamp(0.0, 1.0)
-                    } else {
-                        0.0
-                    };
-                    let frac_y = if dy.abs() > 1e-3 {
-                        ((y - p0.1) / dy).clamp(0.0, 1.0)
-                    } else {
-                        curve.segments[seg][1 + 2 * k]
-                    };
-                    let seg_h = &mut curve.segments[seg];
-                    match k {
-                        0 => (seg_h[0], seg_h[1]) = (frac_x.min(seg_h[2]), frac_y),
-                        _ => (seg_h[2], seg_h[3]) = (frac_x.max(seg_h[0]), frac_y),
-                    }
-                    write(module, &curve, &mut edited);
-                }
-                ui.painter().circle_filled(h, HANDLE_R * u, color);
-            }
-        }
-    }
-    // The points, last: they take the touch before a handle or the background.
     for i in 0..n {
         let (x, y) = curve.points[i];
         let at = to_screen(plot, x, y);
@@ -243,25 +271,26 @@ fn editor(
         let response = ui.interact(r, id.with(("point", i)), Sense::click_and_drag());
         if response.double_clicked() && n > 2 && i > 0 && i + 1 < n {
             curve.points.remove(i);
-            curve.segments.remove(i);
-            curve.segments[i - 1] = STRAIGHT;
+            curve.skews.remove(i);
+            curve.skews[i - 1] = STRAIGHT;
             selected = None;
             write(module, &curve, &mut edited);
             crate::haptics::fine(ui.ctx());
             break;
         }
-        if response.clicked() || response.drag_started() {
+        if response.clicked() {
+            selected = if selected == Some(i) { None } else { Some(i) };
+        } else if response.drag_started() {
             selected = Some(i);
         }
         if response.dragged()
             && let Some(p) = response.interact_pointer_pos()
         {
-            let (nx, ny) = from_screen(plot, p);
+            let (nx, ny) = snap(&module.params, from_screen(plot, p));
             let nx = match i {
                 0 => 0.0,
                 i if i + 1 == n => 1.0,
-                _ => snap(&module.params, nx)
-                    .clamp(curve.points[i - 1].0 + 0.005, curve.points[i + 1].0 - 0.005),
+                _ => nx.clamp(curve.points[i - 1].0 + 0.005, curve.points[i + 1].0 - 0.005),
             };
             curve.points[i] = (nx, ny);
             write(module, &curve, &mut edited);
@@ -270,88 +299,47 @@ fn editor(
         ui.painter()
             .circle_filled(at, POINT_R * u, if on { text } else { color });
         ui.painter()
-            .circle_stroke(at, POINT_R * u, Stroke::new(1.5_f32, fill));
+            .circle_stroke(at, POINT_R * u, Stroke::new(1.5 * t, fill));
     }
     ui.data_mut(|d| match selected {
         Some(s) => d.insert_temp(sel_id, s),
         None => d.remove::<usize>(sel_id),
     });
-    // The strip: the four shapes and DEST.
-    let w = strip.width() / 6.0;
-    let font = m.font_id(FontSize::Pt12);
-    for (k, (name, shape)) in shapes().into_iter().enumerate() {
-        let cell =
-            Rect::from_min_size(strip.min + vec2(k as f32 * w, 0.0), vec2(w, strip.height()));
-        let response = ui.interact(cell, id.with(("shape", k)), Sense::click());
-        if response.clicked() {
-            write(module, &shape, &mut edited);
-            ui.data_mut(|d| d.remove::<usize>(sel_id));
-            crate::haptics::fine(ui.ctx());
-        }
-        ui.painter().rect_filled(
-            cell.shrink2(vec2(0.15 * u, 0.2 * u)),
-            0.4 * u,
-            colors.menu_fill.to_color32(),
-        );
-        ui.painter().text(
-            cell.center(),
-            Align2::CENTER_CENTER,
-            name,
-            font.clone(),
-            text,
-        );
-    }
-    let dest = Rect::from_x_y_ranges(strip.left() + 4.0 * w..=strip.right(), strip.y_range());
-    let response = ui.interact(dest, id.with("dest"), Sense::click());
-    if response.clicked() {
-        // The rack opens the target menu (`RackPanel::snake_menu`).
-        state.flags.insert(crate::panels::flag::SNAKE_TARGET, 1);
-        crate::haptics::fine(ui.ctx());
-    }
-    ui.painter().rect_filled(
-        dest.shrink2(vec2(0.15 * u, 0.2 * u)),
-        0.4 * u,
-        color.gamma_multiply(0.35),
-    );
-    let target = state.texts.get(&crate::panels::SNAKE_TARGET_TEXT);
-    let label = format!("DEST  {}", target.map_or("none", |t| t.as_str()));
-    crate::ui::widgets::shrink(
-        ui.painter(),
-        m,
-        dest.shrink2(vec2(0.5 * u, 0.0)),
-        Align2::CENTER_CENTER,
-        &label,
-        FontSize::Pt12.points() as u8,
-        text,
-    );
     edited
 }
 
 pub(in crate::panels) fn panel() -> Panel {
     let dropdown = |id: u32, label: &'static str, p: usize| spinner(id, label).p(p).compact();
     Panel::new(vstack([
+        hstack([display(2).draw(editor).margins(0.3, 0.3, 0.3, 0.3)]).h(Size::U(CURVE)),
+        // The dropdowns, in two rows. `Dest` is a picker: it shows the target's name (the rack's text) and a tap
+        // opens the target menu.
         hstack([
-            display(2).draw(editor).margins(0.2, 0.2, 0.2, 0.2),
-            vstack([
-                dropdown(3, "Mode", MODE),
-                dropdown(4, "Trigger", TRIGGER),
-                dropdown(5, "Rate", RATE),
-                dropdown(6, "Grid", GRID),
-            ])
-            .w(Size::U(4.8)),
+            spinner(DEST, "Dest").items(&["none"]).picker().compact(),
+            dropdown(4, "Mode", MODE),
+            dropdown(5, "Trigger", TRIGGER),
         ])
-        .h(Size::U(10.0)),
+        .h(Size::U(ROW)),
         hstack([
-            knob(7, "Amount").p(AMOUNT),
+            dropdown(6, "Rate", RATE),
+            dropdown(7, "Grid", GRID),
             dropdown(8, "Polarity", POLARITY),
-            knob(9, "Threshold").p(THRESHOLD).show(AUDIO),
+            dropdown(9, "Color", COLOR),
         ])
-        .h(Size::U(3.8)),
+        .h(Size::U(ROW)),
+        hstack([
+            knob(10, "Amount").p(AMOUNT),
+            knob(11, "Skew").p(SKEW),
+            knob(12, "Smooth").p(SMOOTH),
+            knob(13, "Phase").p(PHASE),
+            knob(14, "Threshold").p(THRESHOLD).show(AUDIO),
+        ])
+        .h(Size::U(KNOBS)),
     ]))
 }
 
-/// The card's height in U.
-pub const HEIGHT: f32 = 14.0;
+/// The card's height in U: the curve, the two dropdown rows and the knobs, with a little to spare.
+pub const HEIGHT: f32 = CURVE + 2.0 * ROW + KNOBS + 0.2;
 
 #[cfg(test)]
 mod tests {
@@ -364,9 +352,9 @@ mod tests {
         Rig::new(m::MSEG, panel(), content)
     }
 
-    /// The display's rect without its margins (0.2 U).
+    /// The curve window's rect without its margins (0.3 U).
     fn display_rect(rig: &Rig) -> Rect {
-        rig.rect_of(2).shrink(0.2 * U)
+        rig.rect_of(2).shrink(0.3 * U)
     }
 
     fn press(rig: &mut Rig, at: Pos2, pressed: bool) {
@@ -385,61 +373,86 @@ mod tests {
     }
 
     #[test]
-    fn a_new_module_has_a_ramp_down_and_a_tap_on_empty_space_adds_a_point_on_the_grid() {
+    fn a_new_module_has_a_green_triangle_and_a_tap_adds_a_point_on_the_grid() {
         let mut rig = rig();
-        assert_eq!(m::curve_of(&rig.module.params), presets::ramp_down());
-        let (plot, _) = areas(display_rect(&rig), U);
-        // The middle of the plot, a little above the line: the grid (1/8) snaps x to 0.5.
-        tap(&mut rig, to_screen(plot, 0.52, 0.8));
+        let triangle = Curve::lines(&[(0.0, 0.0), (0.5, 1.0), (1.0, 0.0)]);
+        assert_eq!(m::curve_of(&rig.module.params), triangle);
+        assert_eq!(color_index(&rig.module.params), 0);
+        let plot = plot_of(display_rect(&rig), U);
+        // Left of the peak and a little off the grid (1/8 columns, 8 rows): x snaps to 0.25, y to 0.5.
+        tap(&mut rig, to_screen(plot, 0.27, 0.52));
         let curve = m::curve_of(&rig.module.params);
-        assert_eq!(curve.points.len(), 3, "{curve:?}");
-        assert!((curve.points[1].0 - 0.5).abs() < 1e-4);
-        assert!((curve.points[1].1 - 0.8).abs() < 0.05);
-        assert_eq!(curve.segments.len(), 2);
+        assert_eq!(curve.points.len(), 4, "{curve:?}");
+        assert!((curve.points[1].0 - 0.25).abs() < 1e-4, "{curve:?}");
+        assert!((curve.points[1].1 - 0.5).abs() < 1e-4, "{curve:?}");
+        assert_eq!(curve.skews.len(), 3);
     }
 
     #[test]
     fn a_drag_moves_a_point_and_the_ends_keep_their_x() {
         let mut rig = rig();
-        let (plot, _) = areas(display_rect(&rig), U);
-        // The first point (0, 1) dragged down and right: only its y follows.
-        let from = to_screen(plot, 0.0, 1.0);
+        let plot = plot_of(display_rect(&rig), U);
+        // The first point (0, 0) dragged up and right: only its y follows (snapped to the grid's rows).
+        let from = to_screen(plot, 0.0, 0.0);
         rig.frame(vec![Event::PointerMoved(from)]);
         press(&mut rig, from, true);
         for k in 1..=4 {
-            let to = from + vec2(0.1 * plot.width(), k as f32 * 0.1 * plot.height());
+            let to = from + vec2(0.1 * plot.width(), -(k as f32) * 0.1 * plot.height());
             rig.frame(vec![Event::PointerMoved(to)]);
         }
         press(
             &mut rig,
-            from + vec2(0.1 * plot.width(), 0.4 * plot.height()),
+            from + vec2(0.1 * plot.width(), -0.4 * plot.height()),
             false,
         );
         let curve = m::curve_of(&rig.module.params);
         assert_eq!(curve.points[0].0, 0.0);
-        assert!((curve.points[0].1 - 0.6).abs() < 0.08, "{:?}", curve.points);
-    }
-
-    #[test]
-    fn a_shape_button_writes_its_curve() {
-        let mut rig = rig();
-        let (_, strip) = areas(display_rect(&rig), U);
-        let w = strip.width() / 6.0;
-        // Gate is the fourth button.
-        tap(&mut rig, pos2(strip.left() + 3.5 * w, strip.center().y));
-        assert_eq!(m::curve_of(&rig.module.params), presets::gate());
-    }
-
-    #[test]
-    fn the_dest_button_asks_the_rack_for_the_target_menu() {
-        let mut rig = rig();
-        let (_, strip) = areas(display_rect(&rig), U);
-        let w = strip.width() / 6.0;
-        tap(&mut rig, pos2(strip.left() + 5.0 * w, strip.center().y));
         assert!(
-            rig.state
-                .flags
-                .contains_key(crate::panels::flag::SNAKE_TARGET)
+            (curve.points[0].1 - 0.375).abs() < 0.13,
+            "{:?}",
+            curve.points
         );
+        let r = 8.0 * curve.points[0].1;
+        assert!((r - r.round()).abs() < 1e-3, "on a row: {r}");
+    }
+
+    #[test]
+    fn the_skew_knob_bends_the_selected_segment_and_all_with_none_selected() {
+        let mut rig = rig();
+        let plot = plot_of(display_rect(&rig), U);
+        // Select the peak: its segment is the one to its right (1).
+        tap(&mut rig, to_screen(plot, 0.5, 1.0));
+        rig.frame(vec![]);
+        rig.module.params[SKEW] = 0.9;
+        rig.frame(vec![]);
+        let curve = m::curve_of(&rig.module.params);
+        assert_eq!(curve.skews, vec![STRAIGHT, 0.9], "{curve:?}");
+        // A tap on the peak again lets go: a turn of the knob now sets every segment.
+        tap(&mut rig, to_screen(plot, 0.5, 1.0));
+        rig.frame(vec![]);
+        rig.module.params[SKEW] = 0.2;
+        rig.frame(vec![]);
+        assert_eq!(m::curve_of(&rig.module.params).skews, vec![0.2, 0.2]);
+    }
+
+    #[test]
+    fn the_dest_dropdown_asks_the_rack_for_the_target_menu() {
+        let mut rig = rig();
+        let dest = rig.rect_of(DEST).center();
+        tap(&mut rig, dest);
+        assert!(rig.edited_settings.contains(&DEST));
+    }
+
+    #[test]
+    fn the_colour_param_picks_from_the_palette() {
+        let colors = crate::theme::theme_by_id(0).colors;
+        let mut p = m::defaults();
+        assert_eq!(
+            palette(color_index(&p), &colors),
+            Accent::Envelope.color(&colors)
+        );
+        p[COLOR] = 1.0;
+        assert_eq!(color_index(&p), COLORS - 1);
+        assert_ne!(palette(0, &colors), palette(1, &colors));
     }
 }

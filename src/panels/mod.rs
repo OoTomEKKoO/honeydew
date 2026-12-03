@@ -77,9 +77,18 @@ pub fn fx_mseg_height() -> f32 {
     fx::mseg::HEIGHT
 }
 
-/// The accent of the MSEG in `slot` of its rack ([`fx::mseg::accent`]).
-pub fn mseg_accent(slot: usize) -> crate::theme::Accent {
-    fx::mseg::accent(slot)
+/// The id (`#n`) of the MSEG's `Dest` dropdown: it shows [`PanelState::texts`]' name of the target, and a tap on it
+/// opens the rack's target menu.
+pub const MSEG_DEST: u32 = fx::mseg::DEST;
+
+/// The colour with index `index` of an MSEG's Color param ([`fx::mseg::palette`]).
+pub fn mseg_color(index: usize, colors: &crate::theme::ThemeColors) -> eframe::egui::Color32 {
+    fx::mseg::palette(index, colors)
+}
+
+/// The colour index in an MSEG's `params`.
+pub fn mseg_color_index(params: &[f32]) -> usize {
+    fx::mseg::color_index(params)
 }
 
 /// Snake's card height in U for its `params` (compact, or expanded by its Size param): `ui::rack::card_height`.
@@ -553,8 +562,6 @@ pub mod flag {
     /// Set by Snake's panel on a long press of its `Custom` page: the rack opens the menu that picks the module and the
     /// param the page modulates, and clears the flag.
     pub const SNAKE_TARGET: &str = "snake_target";
-    /// An MSEG's place among the MSEGs of its rack (0 first): its colour ([`crate::panels::fx::mseg::accent`]).
-    pub const MSEG_SLOT: &str = "mseg_slot";
 }
 
 /// What the panel keeps for one module instance besides its params. The caller keeps one per card.

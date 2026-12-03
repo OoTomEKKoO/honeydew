@@ -2,16 +2,16 @@
 //! it makes a modulation signal that the host adds to another param of the song, its one target
 //! ([`crate::AudioEffect::modulation`], as the Modulator does, `audio_engine::modulation`).
 //!
-//! **The curve** is up to [`MAX_POINTS`] points (`x` 0…1 of a cycle, `y` 0…1) joined by cubic Bezier segments. A segment
-//! from point `i` to `i + 1` has two handles, set by four numbers in 0…1 ([`SEGMENT`] params): handle 1 sits at
-//! `x₀ + a·Δx` and `y₀ + b·Δy`, handle 2 at `x₀ + c·Δx` and `y₀ + d·Δy`. With `a ≤ c` the curve never turns back in x,
-//! so `y` is a function of `x` (solved with a fixed number of Newton steps: no allocation, no loop that can run long).
-//! The first point is at x = 0 and the last at x = 1 whatever their params say; a straight segment is
-//! `a = c₁ = ⅓`, `b = ⅓`, `c = ⅔`, `d = ⅔`.
+//! **The curve** is up to [`MAX_POINTS`] points (`x` 0…1 of a cycle, `y` 0…1) joined by one segment each. A segment
+//! from point `i` to `i + 1` is a straight line bent by its **skew** (a [`SEGMENT`] param, 0…1, ½ = straight): with
+//! `u` the way along the segment, `y` follows `u^k` with `k = 8^(1 − 2·skew)`, so a skew below ½ starts slow and ends
+//! fast, one above ½ starts fast and ends slow. It never turns back, whatever the skew. The first point is at x = 0
+//! and the last at x = 1 whatever their params say.
 //!
 //! **Params**, normalized, in this order (the saved one): 0 Enable, [`MODE`], [`TRIGGER`], [`RATE`], [`AMOUNT`],
-//! [`POLARITY`], [`THRESHOLD`], [`GRID`] (the editor's, not read here), [`COUNT`], then the [`POINT`]s (x, y each) and
-//! the [`SEGMENT`]s (a, b, c, d each). The laws from `v`:
+//! [`POLARITY`], [`THRESHOLD`], [`GRID`] (the editor's, not read here), [`COUNT`], [`SMOOTH`], [`PHASE`], [`COLOR`]
+//! (the editor's), [`SKEW`] (the editor's knob for the selected segment, not read here), then the [`POINT`]s (x, y
+//! each) and the [`SEGMENT`]s' skews. The laws from `v`:
 //! - Mode `round(v)`: 0 Loop (an LFO: the curve runs round), 1 One-Shot (an envelope: it runs once and holds its end).
 //! - Trigger `round(2v)`: 0 Sync (the cycle is the song beat's, so it lands on the beat wherever playback starts; a
 //!   One-Shot runs from the start of playback), 1 Audio (the cycle restarts when the key's level crosses Threshold
@@ -21,6 +21,9 @@
 //! - Amount `−1 + 2v` (−100 … +100 %). Polarity `round(v)`: 0 Unipolar (the offset is Amount × y), 1 Bipolar (Amount ×
 //!   (2y − 1), so the curve's middle is no change).
 //! - Threshold `v` of the key's envelope (0…1).
+//! - Smooth `v`: rounds the corners by a one-pole glide of the signal, `v²` × 250 ms.
+//! - Phase `v`: a Loop starts `v` of a cycle later (a shift of the whole curve; a One-Shot ignores it).
+//! - Color `round(5v)`: the editor's colour of this MSEG and of its ring on the target (see the panel).
 //!
 //! Nothing allocates while it runs.
 
@@ -38,12 +41,18 @@ pub const POLARITY: usize = 5;
 pub const THRESHOLD: usize = 6;
 pub const GRID: usize = 7;
 pub const COUNT: usize = 8;
+pub const SMOOTH: usize = 9;
+pub const PHASE: usize = 10;
+pub const COLOR: usize = 11;
+pub const SKEW: usize = 12;
 /// Point `i`'s x is param `POINT + 2i`, its y the next.
-pub const POINT: usize = 9;
+pub const POINT: usize = 13;
 pub const MAX_POINTS: usize = 16;
-/// Segment `i`'s (from point `i` to `i + 1`) a, b, c, d are params `SEGMENT + 4i` to `+ 3`.
+/// Segment `i`'s (from point `i` to `i + 1`) skew is param `SEGMENT + i`.
 pub const SEGMENT: usize = POINT + 2 * MAX_POINTS;
-pub const PARAMS: usize = SEGMENT + 4 * (MAX_POINTS - 1);
+pub const PARAMS: usize = SEGMENT + (MAX_POINTS - 1);
+/// How many colours the editor offers.
+pub const COLORS: usize = 6;
 
 /// The cycle lengths in beats, with their names: 4 bars to 1/32, and triplets.
 pub const DIVISIONS: [(f64, &str); 11] = [
@@ -60,7 +69,8 @@ pub const DIVISIONS: [(f64, &str); 11] = [
     (1.0 / 6.0, "1/16T"),
 ];
 
-/// The editor's grid divisions of a cycle, as a count of columns (0: off), with their names.
+/// The editor's grid divisions of a cycle, as a count of columns (0: off), with their names. The same count of rows
+/// divides the height.
 pub const GRIDS: [(u32, &str); 7] = [
     (0, "Off"),
     (4, "1/4"),
@@ -71,8 +81,8 @@ pub const GRIDS: [(u32, &str); 7] = [
     (24, "1/16T"),
 ];
 
-/// A new module's curve: a ramp down (a sidechain-style duck's shape) over a cycle of one bar, Loop, synced, +100 %,
-/// Unipolar.
+/// A new module's curve: a triangle with its peak at the top in the middle, over a cycle of one bar, Loop, synced,
+/// +100 %, Unipolar.
 pub fn defaults() -> Vec<f32> {
     let mut p = vec![0.0; PARAMS];
     p[0] = 1.0;
@@ -80,19 +90,20 @@ pub fn defaults() -> Vec<f32> {
     p[AMOUNT] = 1.0;
     p[THRESHOLD] = 0.3;
     p[GRID] = 2.0 / 6.0; // 1/8, the third of seven
-    set_curve(&mut p, &presets::ramp_down());
+    p[SKEW] = 0.5;
+    set_curve(&mut p, &Curve::lines(&[(0.0, 0.0), (0.5, 1.0), (1.0, 0.0)]));
     p
 }
 
-/// A curve as the editor holds it: points and the four handle numbers of each segment between them.
+/// A curve as the editor holds it: points and the skew of each segment between them.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Curve {
     pub points: Vec<(f32, f32)>,
-    pub segments: Vec<[f32; 4]>,
+    pub skews: Vec<f32>,
 }
 
-/// The straight segment's handles.
-pub const STRAIGHT: [f32; 4] = [1.0 / 3.0, 1.0 / 3.0, 2.0 / 3.0, 2.0 / 3.0];
+/// The straight segment's skew.
+pub const STRAIGHT: f32 = 0.5;
 
 impl Curve {
     /// Straight lines through `points` (x ascending, the first at 0 and the last at 1).
@@ -100,7 +111,7 @@ impl Curve {
         let n = points.len().clamp(2, MAX_POINTS);
         Self {
             points: points[..n].to_vec(),
-            segments: vec![STRAIGHT; n - 1],
+            skews: vec![STRAIGHT; n - 1],
         }
     }
 }
@@ -113,8 +124,8 @@ pub fn set_curve(params: &mut [f32], curve: &Curve) {
         params[POINT + 2 * i] = x;
         params[POINT + 2 * i + 1] = y;
     }
-    for (i, s) in curve.segments.iter().take(n - 1).enumerate() {
-        params[SEGMENT + 4 * i..SEGMENT + 4 * i + 4].copy_from_slice(s);
+    for (i, &s) in curve.skews.iter().take(n - 1).enumerate() {
+        params[SEGMENT + i] = s;
     }
 }
 
@@ -125,10 +136,8 @@ pub fn curve_of(params: &[f32]) -> Curve {
     let points = (0..n)
         .map(|i| (v(POINT + 2 * i), v(POINT + 2 * i + 1)))
         .collect();
-    let segments = (0..n - 1)
-        .map(|i| std::array::from_fn(|k| v(SEGMENT + 4 * i + k)))
-        .collect();
-    Curve { points, segments }
+    let skews = (0..n - 1).map(|i| v(SEGMENT + i)).collect();
+    Curve { points, skews }
 }
 
 /// How many points the curve has: 2 to [`MAX_POINTS`].
@@ -137,73 +146,22 @@ pub fn point_count(params: &[f32]) -> usize {
     2 + (v * (MAX_POINTS - 2) as f32).round() as usize
 }
 
-/// Quick shapes for the touch screen.
-pub mod presets {
-    use super::{Curve, STRAIGHT};
-
-    /// 1 → 0 straight down.
-    pub fn ramp_down() -> Curve {
-        Curve::lines(&[(0.0, 1.0), (1.0, 0.0)])
+/// The shape of a skewed segment: `u` (0…1 along it) to 0…1, `u^k` with `k = 8^(1 − 2·skew)`.
+pub fn skewed(u: f32, skew: f32) -> f32 {
+    let u = u.clamp(0.0, 1.0);
+    if (skew - STRAIGHT).abs() < 1e-4 {
+        return u;
     }
-    /// 0 → 1 straight up.
-    pub fn ramp_up() -> Curve {
-        Curve::lines(&[(0.0, 0.0), (1.0, 1.0)])
-    }
-    /// A sidechain duck: down at once, then back up in a curve to 1 by the middle of the cycle.
-    pub fn duck() -> Curve {
-        Curve {
-            points: vec![(0.0, 1.0), (0.02, 0.0), (0.5, 1.0), (1.0, 1.0)],
-            segments: vec![STRAIGHT, [0.45, 0.0, 0.8, 0.45], STRAIGHT],
-        }
-    }
-    /// On for the first half, off for the second.
-    pub fn gate() -> Curve {
-        Curve::lines(&[(0.0, 1.0), (0.5, 1.0), (0.5, 0.0), (1.0, 0.0)])
-    }
+    u.powf(8.0_f32.powf(1.0 - 2.0 * skew.clamp(0.0, 1.0)))
 }
 
-/// One cubic Bezier segment's y at `x` (0…1 of the cycle), by its end points and its four handle numbers.
-fn segment_y(p0: (f32, f32), p1: (f32, f32), h: [f32; 4], x: f32) -> f32 {
-    let (dx, dy) = (p1.0 - p0.0, p1.1 - p0.1);
+/// One segment's y at `x` (0…1 of the cycle), by its end points and its skew.
+pub fn segment_y(p0: (f32, f32), p1: (f32, f32), skew: f32, x: f32) -> f32 {
+    let dx = p1.0 - p0.0;
     if dx <= 1e-6 {
         return p1.1;
     }
-    let (a, c) = (
-        h[0].clamp(0.0, 1.0),
-        h[2].clamp(0.0, 1.0).max(h[0].clamp(0.0, 1.0)),
-    );
-    // The x of the curve at t (the control x's are at a and c of the way), normalized to 0…1 over the segment.
-    let bx = |t: f32| {
-        let s = 1.0 - t;
-        3.0 * s * s * t * a + 3.0 * s * t * t * c + t * t * t
-    };
-    let by = |t: f32| {
-        let s = 1.0 - t;
-        3.0 * s * s * t * h[1].clamp(0.0, 1.0) + 3.0 * s * t * t * h[3].clamp(0.0, 1.0) + t * t * t
-    };
-    let u = ((x - p0.0) / dx).clamp(0.0, 1.0);
-    // Newton from the straight guess, then a bisection fallback on a flat spot: fixed work either way.
-    let mut t = u;
-    for _ in 0..6 {
-        let s = 1.0 - t;
-        let slope = 3.0 * s * s * a + 6.0 * s * t * (c - a) + 3.0 * t * t * (1.0 - c);
-        if slope.abs() < 1e-4 {
-            break;
-        }
-        t = (t - (bx(t) - u) / slope).clamp(0.0, 1.0);
-    }
-    let (mut lo, mut hi) = (0.0_f32, 1.0_f32);
-    if (bx(t) - u).abs() > 1e-3 {
-        for _ in 0..12 {
-            t = 0.5 * (lo + hi);
-            if bx(t) < u {
-                lo = t;
-            } else {
-                hi = t;
-            }
-        }
-    }
-    p0.1 + dy * by(t)
+    p0.1 + (p1.1 - p0.1) * skewed((x - p0.0) / dx, skew)
 }
 
 /// The curve in `params` evaluated at `phase` (0…1 of the cycle): y in 0…1.
@@ -223,8 +181,7 @@ pub fn eval(params: &[f32], phase: f32) -> f32 {
     for i in 1..n {
         let p1 = point(i);
         if phase <= p1.0 || i == n - 1 {
-            let h = std::array::from_fn(|k| v(SEGMENT + 4 * (i - 1) + k));
-            return segment_y(p0, p1, h, phase);
+            return segment_y(p0, p1, v(SEGMENT + i - 1), phase);
         }
         p0 = p1;
     }
@@ -243,6 +200,11 @@ pub struct MsegState {
     armed: bool,
     /// The signal (y, 0…1) as the last block left it.
     signal: f32,
+    /// The curve's phase as shown (the Phase shift applied), for the dot and the playhead.
+    shown: f32,
+    /// Smooth's glide state: the curve's value after the glide, and whether it has a value to glide from.
+    glided: f32,
+    gliding: bool,
     /// The blocks' frames, for the phase and the envelope over a block.
     frames: usize,
     block_peak: f32,
@@ -259,6 +221,9 @@ impl Default for MsegState {
             env: 0.0,
             armed: true,
             signal: 0.0,
+            shown: 0.0,
+            glided: 0.0,
+            gliding: false,
             frames: 0,
             block_peak: 0.0,
             tempo: 120.0,
@@ -283,6 +248,7 @@ impl MsegState {
         self.running = false;
         self.env = 0.0;
         self.armed = true;
+        self.gliding = false;
     }
 
     fn one_shot(&self) -> bool {
@@ -332,8 +298,24 @@ impl MsegState {
             }
             (_, false) => self.running = false,
         }
-        let y = eval(&self.params, self.phase);
-        self.signal = flush(y);
+        // Phase shifts a Loop's whole curve; a One-Shot starts at its start.
+        self.shown = if self.one_shot() {
+            self.phase
+        } else {
+            (self.phase + self.p(PHASE).clamp(0.0, 1.0)).fract()
+        };
+        let y = eval(&self.params, self.shown);
+        // Smooth: a one-pole glide per block, `v²` × 250 ms; the first block after a rest starts from its value.
+        let tau = 0.25 * self.p(SMOOTH).clamp(0.0, 1.0).powi(2);
+        let block_secs = block_beats / f64::from(self.tempo) * 60.0;
+        if !self.gliding || tau < 1e-4 {
+            self.glided = y;
+        } else {
+            let a = 1.0 - (-(block_secs as f32) / tau).exp();
+            self.glided += (y - self.glided) * a;
+        }
+        self.gliding = true;
+        self.signal = flush(self.glided);
         self.block_peak = 0.0;
         self.frames = 0;
     }
@@ -378,7 +360,7 @@ impl MsegState {
 
     /// Where in its cycle it stands, 0…1: the editor's playhead.
     pub fn phase(&self) -> f32 {
-        self.phase
+        self.shown
     }
 }
 
@@ -401,6 +383,23 @@ mod tests {
         p
     }
 
+    fn up() -> Curve {
+        Curve::lines(&[(0.0, 0.0), (1.0, 1.0)])
+    }
+
+    fn down() -> Curve {
+        Curve::lines(&[(0.0, 1.0), (1.0, 0.0)])
+    }
+
+    #[test]
+    fn a_new_module_holds_a_triangle_with_its_peak_at_the_top_in_the_middle() {
+        let p = defaults();
+        assert_eq!(point_count(&p), 3);
+        assert!(eval(&p, 0.0) < 1e-4 && eval(&p, 1.0) < 1e-4);
+        assert!((eval(&p, 0.5) - 1.0).abs() < 1e-4);
+        assert!((eval(&p, 0.25) - 0.5).abs() < 1e-3);
+    }
+
     #[test]
     fn straight_segments_are_lines_and_the_ends_are_pinned() {
         let p = params(|p| set_curve(p, &Curve::lines(&[(0.1, 0.2), (0.5, 1.0), (0.9, 0.0)])));
@@ -412,59 +411,54 @@ mod tests {
     }
 
     #[test]
-    fn a_handle_bends_the_segment_but_never_turns_it_back() {
-        // An exponential-looking ramp: handles low at the start.
-        let curve = Curve {
-            points: vec![(0.0, 0.0), (1.0, 1.0)],
-            segments: vec![[0.6, 0.0, 0.9, 0.2]],
-        };
+    fn a_skew_bends_the_segment_but_never_turns_it_back() {
+        for skew in [0.0, 0.2, 0.8, 1.0] {
+            let mut curve = up();
+            curve.skews = vec![skew];
+            let p = params(|p| set_curve(p, &curve));
+            let samples: Vec<f32> = (0..=64).map(|i| eval(&p, i as f32 / 64.0)).collect();
+            assert!(
+                samples.windows(2).all(|w| w[1] >= w[0] - 1e-4),
+                "{skew}: {samples:?}"
+            );
+            assert!(samples.iter().all(|y| (0.0..=1.0).contains(y)));
+            let mid = eval(&p, 0.5);
+            // Below the middle: slow start; above: fast start. Both ends stay put.
+            assert_eq!(mid < 0.5, skew < 0.5, "{skew}: {mid}");
+            assert!(eval(&p, 0.0) < 1e-4 && (eval(&p, 1.0) - 1.0).abs() < 1e-4);
+        }
+        // A falling segment bends the same way round (slow start: it stays up longer).
+        let mut curve = down();
+        curve.skews = vec![0.0];
         let p = params(|p| set_curve(p, &curve));
-        let mid = eval(&p, 0.5);
-        assert!(mid < 0.35, "bent below the straight 0.5: {mid}");
-        let samples: Vec<f32> = (0..=64).map(|i| eval(&p, i as f32 / 64.0)).collect();
-        assert!(
-            samples.windows(2).all(|w| w[1] >= w[0] - 1e-4),
-            "{samples:?}"
-        );
-        assert!(samples.iter().all(|y| (0.0..=1.0).contains(y)));
+        assert!(eval(&p, 0.5) > 0.5);
     }
 
     #[test]
-    fn presets_are_in_range_and_the_gate_steps() {
-        for curve in [
-            presets::ramp_down(),
-            presets::ramp_up(),
-            presets::duck(),
-            presets::gate(),
-        ] {
-            let p = params(|p| set_curve(p, &curve));
-            assert_eq!(curve_of(&p), curve);
-            for i in 0..=100 {
-                let y = eval(&p, i as f32 / 100.0);
-                assert!((0.0..=1.0).contains(&y), "{y}");
-            }
-        }
-        let gate = params(|p| set_curve(p, &presets::gate()));
-        assert!(eval(&gate, 0.25) > 0.99 && eval(&gate, 0.75) < 0.01);
-        let duck = params(|p| set_curve(p, &presets::duck()));
-        assert!(eval(&duck, 0.0) > 0.99 && eval(&duck, 0.02) < 0.01 && eval(&duck, 0.9) > 0.99);
+    fn the_curve_round_trips_through_the_params() {
+        let curve = Curve {
+            points: vec![(0.0, 0.1), (0.3, 0.9), (1.0, 0.4)],
+            skews: vec![0.2, 0.7],
+        };
+        let p = params(|p| set_curve(p, &curve));
+        assert_eq!(curve_of(&p), curve);
     }
 
     #[test]
     fn a_synced_loop_follows_the_song_beat_and_a_one_shot_holds_its_end() {
         let mut s = MsegState::default();
         // A ramp up over one bar (4 beats), Loop, Unipolar +100 %.
-        let up = params(|p| {
-            set_curve(p, &presets::ramp_up());
+        let ramp = params(|p| {
+            set_curve(p, &up());
             p[RATE] = 0.2;
         });
-        s.refresh(&up, 48_000.0);
+        s.refresh(&ramp, 48_000.0);
         s.prepare_block(ctx(1.0, true));
         assert!((s.offset() - 0.25).abs() < 1e-3, "{}", s.offset());
         s.prepare_block(ctx(5.0, true));
         assert!((s.offset() - 0.25).abs() < 1e-3, "it loops: {}", s.offset());
         let one = params(|p| {
-            set_curve(p, &presets::ramp_up());
+            set_curve(p, &up());
             p[RATE] = 0.2;
             p[MODE] = 1.0;
         });
@@ -481,7 +475,7 @@ mod tests {
     fn bipolar_amount_scales_around_the_middle_and_a_negative_amount_flips_it() {
         let mut s = MsegState::default();
         let p = params(|p| {
-            set_curve(p, &presets::ramp_up());
+            set_curve(p, &up());
             p[RATE] = 0.2;
             p[POLARITY] = 1.0;
             p[AMOUNT] = 0.25; // −50 %
@@ -497,7 +491,7 @@ mod tests {
     fn a_transient_restarts_an_audio_triggered_cycle_and_it_rests_before() {
         let mut s = MsegState::default();
         let p = params(|p| {
-            set_curve(p, &presets::ramp_down());
+            set_curve(p, &down());
             p[TRIGGER] = 0.5; // Audio
             p[MODE] = 1.0;
             p[RATE] = 0.5; // 1/8
@@ -530,5 +524,34 @@ mod tests {
             "the ramp down ended at 0: {}",
             s.offset()
         );
+    }
+
+    #[test]
+    fn phase_shifts_a_loop_and_smooth_glides_towards_the_curve() {
+        let mut s = MsegState::default();
+        let shifted = params(|p| {
+            set_curve(p, &up());
+            p[RATE] = 0.2;
+            p[PHASE] = 0.5;
+        });
+        s.refresh(&shifted, 48_000.0);
+        s.prepare_block(ctx(0.0, true));
+        assert!((s.offset() - 0.5).abs() < 1e-3, "{}", s.offset());
+        assert!((s.phase() - 0.5).abs() < 1e-3);
+        // Smooth: after a jump of the curve the signal only partly follows within one block.
+        let mut g = MsegState::default();
+        let smooth = params(|p| {
+            set_curve(
+                p,
+                &Curve::lines(&[(0.0, 0.0), (0.5, 0.0), (0.5, 1.0), (1.0, 1.0)]),
+            );
+            p[RATE] = 0.2;
+            p[SMOOTH] = 1.0;
+        });
+        g.refresh(&smooth, 48_000.0);
+        g.prepare_block(ctx(0.0, true));
+        assert!(g.offset() < 1e-3);
+        g.prepare_block(ctx(2.5, true));
+        assert!(g.offset() < 0.5, "glides: {}", g.offset());
     }
 }
