@@ -231,7 +231,7 @@ impl Probe {
             (Kind::Modulator, Processor::Modulator(state)) => slab[0] = state.signal(),
             (Kind::Mseg, Processor::Mseg(state)) => {
                 slab[0] = state.signal();
-                slab[1] = state.phase();
+                slab[1] = state.shown_phase();
             }
             _ => {}
         }

@@ -427,7 +427,11 @@ mod tests {
         rig.frame(vec![]);
         let curve = m::curve_of(&rig.module.params);
         assert_eq!(curve.skews, vec![STRAIGHT, 0.9], "{curve:?}");
-        // A tap on the peak again lets go: a turn of the knob now sets every segment.
+        // A tap on the peak again lets go: a turn of the knob now sets every segment. (A pause first: two quick taps
+        // are a double tap, which deletes the point.)
+        for _ in 0..40 {
+            rig.frame(vec![]);
+        }
         tap(&mut rig, to_screen(plot, 0.5, 1.0));
         rig.frame(vec![]);
         rig.module.params[SKEW] = 0.2;

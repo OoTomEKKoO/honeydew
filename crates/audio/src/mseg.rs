@@ -359,7 +359,7 @@ impl MsegState {
     }
 
     /// Where in its cycle it stands, 0…1: the editor's playhead.
-    pub fn phase(&self) -> f32 {
+    pub fn shown_phase(&self) -> f32 {
         self.shown
     }
 }
@@ -504,13 +504,13 @@ mod tests {
                 s.process_frame(0.0, 0.0, (0.0, 0.0));
             }
         }
-        assert_eq!(s.phase(), 0.0);
+        assert_eq!(s.shown_phase(), 0.0);
         s.prepare_block(ctx(0.0, true));
         for _ in 0..256 {
             s.process_frame(0.0, 0.0, (0.9, 0.9));
         }
         s.prepare_block(ctx(0.0, true));
-        assert!(s.running && s.phase() < 0.2, "{}", s.phase());
+        assert!(s.running && s.shown_phase() < 0.2, "{}", s.shown_phase());
         // It runs on at the tempo and, a One-Shot, ends at its end: 1/8 = 0.25 s = 12000 frames at 120 BPM.
         for _ in 0..60 {
             s.prepare_block(ctx(0.0, true));
@@ -518,7 +518,7 @@ mod tests {
                 s.process_frame(0.0, 0.0, (0.0, 0.0));
             }
         }
-        assert!(!s.running && s.phase() == 1.0);
+        assert!(!s.running && s.shown_phase() == 1.0);
         assert!(
             s.offset() < 1e-3,
             "the ramp down ended at 0: {}",
@@ -537,7 +537,7 @@ mod tests {
         s.refresh(&shifted, 48_000.0);
         s.prepare_block(ctx(0.0, true));
         assert!((s.offset() - 0.5).abs() < 1e-3, "{}", s.offset());
-        assert!((s.phase() - 0.5).abs() < 1e-3);
+        assert!((s.shown_phase() - 0.5).abs() < 1e-3);
         // Smooth: after a jump of the curve the signal only partly follows within one block.
         let mut g = MsegState::default();
         let smooth = params(|p| {
