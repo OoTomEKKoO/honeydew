@@ -22,6 +22,14 @@ pub struct State {
     pub(crate) ask_remove: Option<Held>,
 }
 
+impl State {
+    /// Tests: every section open, as the rows' indices in the tests count them.
+    #[cfg(test)]
+    pub(crate) fn unfold(&mut self) {
+        self.browser.unfold();
+    }
+}
+
 /// Draws the browser, modal, over the left of the screen. A pick adds the module to `channel`'s rack at `at` (an
 /// instrument only where the channel takes one: the instruments are not listed elsewhere) with no undo step, and the
 /// browser stays open: each later pick of the session (an opening starts one) replaces the module the last one added,
@@ -53,6 +61,8 @@ pub fn show(
             false => ModulesBrowser::default(),
         };
         state.browser.sort = app.settings.module_ordering();
+        // The Category list opens with every section folded (a small arrow each): no scrolling to find one.
+        state.browser.fold_all();
         // An opening starts a browse; Back from a list goes on with it.
         if !back {
             picker.added = None;

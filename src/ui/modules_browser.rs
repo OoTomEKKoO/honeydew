@@ -65,6 +65,8 @@ pub enum Entry {
     Module(u16),
     /// An installed third-party plugin (desktop): an instrument is addable only into a channel that takes instruments.
     Plugin(PluginEntry),
+    /// A section header that folds its entries (the Category list): a tap opens or closes it, it is never added.
+    Section(&'static str),
 }
 
 /// An installed plugin as the list shows it ([`crate::plugins::available`]).
@@ -86,6 +88,7 @@ impl Entry {
             Self::Synth(kind) => kind.label(),
             Self::Module(id) => params::module_spec(id).map_or("", |s| s.display_name),
             Self::Plugin(plugin) => plugin.name,
+            Self::Section(label) => label,
         }
     }
 }
@@ -275,7 +278,7 @@ impl Entry {
     /// effects and note effects, each by module type id.
     fn top_level(self) -> (u8, u16) {
         match self {
-            Self::Paste | Self::RackPreset | Self::Instrument => (0, 0),
+            Self::Paste | Self::RackPreset | Self::Instrument | Self::Section(_) => (0, 0),
             Self::Synth(kind) => (1, kind.type_id()),
             Self::Module(id) => (2, id),
             Self::Plugin(plugin) => (if plugin.instrument { 1 } else { 2 }, u16::MAX),
@@ -478,6 +481,8 @@ impl Entry {
             Self::Synth(kind) => BrowserAction::Pick(kind.type_id()),
             Self::Module(id) => BrowserAction::Pick(id),
             Self::Plugin(plugin) => BrowserAction::Plugin(plugin.uid),
+            // Handled by the browser before it asks (`ModulesBrowser::show`).
+            Self::Section(_) => BrowserAction::Close,
         }
     }
 
@@ -489,7 +494,11 @@ impl Entry {
             Self::Instrument | Self::Synth(_) => takes == Takes::Instruments,
             Self::Module(id) if note(id) => takes >= Takes::NoteEffects,
             Self::Plugin(plugin) if plugin.instrument => takes == Takes::Instruments,
-            Self::Module(_) | Self::Plugin(_) | Self::Paste | Self::RackPreset => true,
+            Self::Module(_)
+            | Self::Plugin(_)
+            | Self::Paste
+            | Self::RackPreset
+            | Self::Section(_) => true,
         }
     }
 }
@@ -506,6 +515,10 @@ pub struct ModulesBrowser {
     sort_menu: Option<Pos2>,
     /// The last pick: the current row.
     picked: Option<Entry>,
+    /// The sections that are folded: the browser's view calls [`Self::fold_all`] as it opens, so that the Category list
+    /// starts with every section closed, each with a small arrow, and needs no scrolling; a tap on a header opens or
+    /// closes it. A search lists every hit, folded or not.
+    closed: Vec<&'static str>,
 }
 
 impl ModulesBrowser {
@@ -515,6 +528,19 @@ impl ModulesBrowser {
             panel: SidePanel::in_place(),
             ..Self::default()
         }
+    }
+
+    /// Opens every section again.
+    #[cfg(test)]
+    pub(crate) fn unfold(&mut self) {
+        self.closed.clear();
+    }
+
+    /// Closes every section of the Category list (the way the browser opens).
+    pub fn fold_all(&mut self) {
+        let headers = sections().into_iter().filter_map(|(header, _)| header);
+        let plugins = plugin_sections().into_iter().map(|(header, _)| header);
+        self.closed = headers.chain(plugins).collect();
     }
 
     /// Shows the panel over everything else; call it every frame while it is open. `takes`: what the channel takes, so
@@ -545,22 +571,44 @@ impl ModulesBrowser {
             popup: self.sort_menu.is_some(),
         };
         let (sort, picked) = (self.sort, self.picked);
+        let closed = &self.closed;
         let click = self.panel.show(ctx, cx, &chrome, |query| {
-            let row = |row: Row| PanelRow {
-                name: row.name(),
-                folder: false,
-                sub: None,
-                kind: match row {
+            let folds = query.is_empty() && sort == ModuleOrdering::Category;
+            // While folding, the entries of a closed section are left out.
+            let mut shown = true;
+            let mut list = Vec::new();
+            for r in rows(query, sort, takes) {
+                let kind = match r {
+                    Row::Section(label) if folds => {
+                        shown = !closed.contains(&label);
+                        RowKind::Group(Entry::Section(label), shown)
+                    }
                     Row::Section(_) => RowKind::Section,
+                    Row::Item(_) if !shown => continue,
                     Row::Item(entry) => RowKind::Enabled(entry),
-                },
-                picked: matches!(row, Row::Item(e) if Some(e) == picked),
-                mark: None,
-            };
-            rows(query, sort, takes).into_iter().map(row).collect()
+                };
+                list.push(PanelRow {
+                    name: r.name(),
+                    folder: false,
+                    sub: None,
+                    kind,
+                    picked: matches!(r, Row::Item(e) if Some(e) == picked),
+                    mark: None,
+                });
+            }
+            list
         })?;
         match click {
             PanelClick::Close => Some(BrowserAction::Close),
+            PanelClick::Row(Entry::Section(label)) => {
+                match self.closed.iter().position(|&o| o == label) {
+                    Some(at) => {
+                        self.closed.remove(at);
+                    }
+                    None => self.closed.push(label),
+                }
+                None
+            }
             PanelClick::Row(entry) => {
                 let action = entry.action();
                 if matches!(action, BrowserAction::Pick(_) | BrowserAction::Plugin(_)) {
@@ -643,6 +691,9 @@ pub(crate) fn crumb_text<'a>(parts: impl IntoIterator<Item = &'a str>) -> String
 pub(crate) enum RowKind<T> {
     /// A section header on a `text` α 0.05 band; inert.
     Section,
+    /// A section header that folds: as [`Self::Section`] with a small arrow at the right (down while closed, up while
+    /// open, the `bool`); a tap gives this.
+    Group(T, bool),
     /// A click gives this.
     Enabled(T),
     /// [`Self::Enabled`], selected in select mode: its checkbox has the inner disc.
@@ -1112,6 +1163,36 @@ impl SidePanel {
                                 text,
                                 0,
                             );
+                            continue;
+                        }
+                        RowKind::Group(pick, open) => {
+                            painter.rect_filled(rect, 0.0, text.gamma_multiply(SECTION_ALPHA));
+                            let label = rect.with_min_x(rect.left() + m.u(SECTION_PAD));
+                            let font = m.font_id(SECTION_FONT);
+                            truncated(
+                                &painter,
+                                label,
+                                Align2::LEFT_CENTER,
+                                row.name,
+                                font,
+                                text,
+                                0,
+                            );
+                            // The arrow: a chevron of two strokes.
+                            let c = pos2(rect.right() - m.u(1.2), rect.center().y);
+                            let (w, h) = (m.u(0.45), if open { -m.u(0.25) } else { m.u(0.25) });
+                            let stroke = eframe::egui::Stroke::new(1.5_f32, text);
+                            painter.line_segment([c + vec2(-w, -h), c + vec2(0.0, h)], stroke);
+                            painter.line_segment([c + vec2(0.0, h), c + vec2(w, -h)], stroke);
+                            let response = crate::ui::focus::interact(
+                                ui,
+                                rect.intersect(list),
+                                id.with(("group", i)),
+                                Sense::click(),
+                            );
+                            if response.clicked() {
+                                click = Some(PanelClick::Row(pick));
+                            }
                             continue;
                         }
                         RowKind::Enabled(pick) | RowKind::Selected(pick) => {

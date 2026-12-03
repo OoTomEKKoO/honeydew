@@ -747,6 +747,38 @@ fn section_headers_pick_nothing_and_an_instrument_row_picks_its_module_id() {
     }
 }
 
+/// The browser opened by the app starts with every section folded (a header with a small arrow each, so that no
+/// scrolling is needed): a tap on a header opens it and lists its entries, a second tap folds it again, and a search
+/// lists its hits whether their section is open or not.
+#[test]
+fn the_sections_start_folded_and_a_tap_on_a_header_opens_and_closes_it() {
+    let mut rig = Rig::new();
+    rig.browser.fold_all();
+    rig.frame(vec![]);
+    assert!(rig.shows("SYNTH") && rig.shows("MISC") && rig.shows("FILTER"));
+    assert!(!rig.shows("MiniSynth") && !rig.shows("Modulator"));
+    // Opening MISC lists its entries, and the others stay closed.
+    let at = rig.text_at("MISC");
+    assert_eq!(rig.click(at), None, "a header picks nothing");
+    rig.frame(vec![]);
+    assert!(rig.shows("Modulator"), "{:?}", rig.texts());
+    assert!(!rig.shows("MiniSynth"));
+    // Folding it again.
+    let at = rig.text_at("MISC");
+    rig.click(at);
+    rig.frame(vec![]);
+    assert!(!rig.shows("Modulator"));
+    // A pick from an opened section works as before.
+    let at = rig.text_at("MISC");
+    rig.click(at);
+    rig.frame(vec![]);
+    let at = rig.text_at("Modulator");
+    assert_eq!(
+        rig.click(at),
+        Some(BrowserAction::Pick(honeydew_audio::modulator::MODULATOR))
+    );
+}
+
 impl Rig {
     /// The colour `text` was painted in.
     fn color(&self, text: &str) -> egui::Color32 {

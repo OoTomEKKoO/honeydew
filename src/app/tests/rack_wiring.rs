@@ -1305,6 +1305,9 @@ pub(super) fn browser_row(rig: &mut Rig, i: usize) -> Option<Rect> {
     for _ in 0..3 {
         rig.frame(vec![]);
     }
+    // The browser opens with its sections folded; the rows' indices here count them all open.
+    rig.app.slots.modules_browser.unfold();
+    rig.frame(vec![]);
     let row = rig.ctx.read_response(Id::new(BROWSER).with(("row", i)));
     row.map(|r| r.rect)
 }
