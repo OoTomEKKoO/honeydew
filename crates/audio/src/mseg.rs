@@ -21,7 +21,8 @@
 //! - Amount `−1 + 2v` (−100 … +100 %). Polarity `round(v)`: 0 Unipolar (the offset is Amount × y), 1 Bipolar (Amount ×
 //!   (2y − 1), so the curve's middle is no change).
 //! - Threshold `v` of the key's envelope (0…1).
-//! - Smooth `v`: rounds the corners by a one-pole glide of the signal, `v²` × 250 ms.
+//! - Smooth `v`: rounds the corners by a one-pole glide of the signal along the cycle, with a time constant of `v²` ×
+//!   20 % of a cycle (so it looks the same at any tempo and the editor can draw it, [`shape`]).
 //! - Phase `v`: a Loop starts `v` of a cycle later (a shift of the whole curve; a One-Shot ignores it).
 //! - Color `round(5v)`: the editor's colour of this MSEG and of its ring on the target (see the panel).
 //!
@@ -188,6 +189,42 @@ pub fn eval(params: &[f32], phase: f32) -> f32 {
     p0.1
 }
 
+/// How far a one-pole glide follows in `step` cycles at Smooth `v`: 1 (all the way) without Smooth.
+pub fn glide(step: f32, smooth: f32) -> f32 {
+    let tau = 0.2 * smooth.clamp(0.0, 1.0).powi(2);
+    if tau < 1e-4 {
+        1.0
+    } else {
+        1.0 - (-step.max(0.0) / tau).exp()
+    }
+}
+
+/// The curve as it runs, `n + 1` samples over a cycle, y in 0…1, Smooth applied: a Loop's glide is in its steady state
+/// (the cycle after one that came before it), a One-Shot's starts from the first point. What the editor draws.
+pub fn shape(params: &[f32], n: usize) -> Vec<f32> {
+    let n = n.max(1);
+    let smooth = params.get(SMOOTH).copied().unwrap_or(0.0);
+    let one_shot = params.get(MODE).copied().unwrap_or(0.0) >= 0.5;
+    let step = 1.0 / n as f32;
+    let a = glide(step, smooth);
+    let sample = |i: usize| eval(params, i as f32 / n as f32);
+    let mut y = sample(0);
+    if !one_shot && a < 1.0 {
+        // Two warm-up cycles, so that the wrap from the end to the start is smoothed too.
+        for _ in 0..2 {
+            for i in 0..=n {
+                y += (sample(i) - y) * a;
+            }
+        }
+    }
+    (0..=n)
+        .map(|i| {
+            y += (sample(i) - y) * a;
+            y
+        })
+        .collect()
+}
+
 /// The state of one MSEG: the cycle's phase and the key's envelope.
 pub struct MsegState {
     params: Vec<f32>,
@@ -305,14 +342,12 @@ impl MsegState {
             (self.phase + self.p(PHASE).clamp(0.0, 1.0)).fract()
         };
         let y = eval(&self.params, self.shown);
-        // Smooth: a one-pole glide per block, `v²` × 250 ms; the first block after a rest starts from its value.
-        let tau = 0.25 * self.p(SMOOTH).clamp(0.0, 1.0).powi(2);
-        let block_secs = block_beats / f64::from(self.tempo) * 60.0;
-        if !self.gliding || tau < 1e-4 {
+        // Smooth: a one-pole glide along the cycle, per block; the first block after a rest starts from its value.
+        let step = (block_beats / self.cycle()) as f32;
+        if !self.gliding {
             self.glided = y;
         } else {
-            let a = 1.0 - (-(block_secs as f32) / tau).exp();
-            self.glided += (y - self.glided) * a;
+            self.glided += (y - self.glided) * glide(step, self.p(SMOOTH));
         }
         self.gliding = true;
         self.signal = flush(self.glided);
@@ -527,6 +562,25 @@ mod tests {
     }
 
     #[test]
+    fn shape_with_smooth_rounds_the_corner_and_without_it_is_the_curve() {
+        let p = params(|p| {
+            set_curve(
+                p,
+                &Curve::lines(&[(0.0, 0.0), (0.5, 0.0), (0.5, 1.0), (1.0, 1.0)]),
+            );
+        });
+        let sharp = shape(&p, 100);
+        assert!((sharp[100] - 1.0).abs() < 1e-4 && sharp[10] < 1e-4);
+        let soft = params(|q| {
+            q.copy_from_slice(&p);
+            q[SMOOTH] = 1.0;
+        });
+        let round = shape(&soft, 100);
+        assert!(round[55] > 0.01 && round[55] < 0.9, "{}", round[55]);
+        assert!(round.windows(2).all(|w| w[1] >= w[0] - 0.3));
+    }
+
+    #[test]
     fn phase_shifts_a_loop_and_smooth_glides_towards_the_curve() {
         let mut s = MsegState::default();
         let shifted = params(|p| {
@@ -551,6 +605,9 @@ mod tests {
         g.refresh(&smooth, 48_000.0);
         g.prepare_block(ctx(0.0, true));
         assert!(g.offset() < 1e-3);
+        for _ in 0..256 {
+            g.process_frame(0.0, 0.0, (0.0, 0.0));
+        }
         g.prepare_block(ctx(2.5, true));
         assert!(g.offset() < 0.5, "glides: {}", g.offset());
     }

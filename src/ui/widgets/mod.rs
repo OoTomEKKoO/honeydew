@@ -102,6 +102,11 @@ pub struct Modulation {
     pub color: Color32,
     /// Where the modulation has the knob now (0…1 on its travel), drawn as a dot on the arc: it runs with the source.
     pub now: Option<f32>,
+    /// Where the knob rests without the source (0…1): the ring anchors there while the knob itself shows the moved
+    /// value. `None`: at the knob's value.
+    pub base: Option<f32>,
+    /// The source moves both ways round its base (a bipolar MSEG): the ring spans `base ± amount`, a dot at each end.
+    pub bipolar: bool,
 }
 
 /// What a knob, slider, toggle or spinner needs besides its value and value text. Build it with [`Control::new`] and

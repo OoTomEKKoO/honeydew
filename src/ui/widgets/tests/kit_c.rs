@@ -910,6 +910,8 @@ fn the_modulation_ring_shows_on_classic_and_arc_knobs_with_its_live_dot() {
         amount: 0.3,
         color: Color32::GREEN,
         now,
+        base: None,
+        bipolar: false,
     };
     for arc in [false, true] {
         let (plain_paths, plain_circles) = run(arc, None);

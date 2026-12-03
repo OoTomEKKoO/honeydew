@@ -4662,6 +4662,7 @@ fn an_msegs_target_gets_a_ring_in_its_own_colour_and_the_menu_lists_all_modules(
     );
     rig.channel.rack.get_mut(second).unwrap().params[AMOUNT] = 0.25; // -50 %
     rig.channel.rack.get_mut(second).unwrap().params[honeydew_audio::mseg::COLOR] = 0.4; // the third colour
+    rig.channel.rack.get_mut(second).unwrap().params[honeydew_audio::mseg::POLARITY] = 1.0;
     let channel_id = rig.channel.id;
     let target = |param| AutomationTarget {
         instance_id: filter,
@@ -4686,6 +4687,7 @@ fn an_msegs_target_gets_a_ring_in_its_own_colour_and_the_menu_lists_all_modules(
         (rings[1].color, rings[1].param, rings[1].amount),
         (2, 2, -0.5)
     );
+    assert_eq!((rings[0].bipolar, rings[1].bipolar), (false, true));
     // The menu of the first MSEG lists the Filter before it.
     rig.rack.snake_menu = Some((first, pos2(300.0, 200.0), None));
     rig.frame(vec![]);

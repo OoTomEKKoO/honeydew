@@ -81,6 +81,20 @@ pub fn fx_mseg_height() -> f32 {
 /// opens the rack's target menu.
 pub const MSEG_DEST: u32 = fx::mseg::DEST;
 
+/// The bases of the modulated params this frame ([`crate::app`]'s `modulation_bases`), for the rings on their knobs.
+pub fn set_modulation_bases(ctx: &eframe::egui::Context, bases: Vec<(i32, i32, f32)>) {
+    ctx.data_mut(|d| d.insert_temp(eframe::egui::Id::new("modulation bases"), bases));
+}
+
+/// The base of param `param` of module `instance_id` while a modulator moves it (the knob shows the moved value).
+pub fn modulation_base(ui: &eframe::egui::Ui, instance_id: i32, param: usize) -> Option<f32> {
+    let bases: Vec<(i32, i32, f32)> =
+        ui.data(|d| d.get_temp(eframe::egui::Id::new("modulation bases")))?;
+    (bases.iter())
+        .find(|b| (b.0, b.1) == (instance_id, param as i32))
+        .map(|b| b.2)
+}
+
 /// The colour with index `index` of an MSEG's Color param ([`fx::mseg::palette`]).
 pub fn mseg_color(index: usize, colors: &crate::theme::ThemeColors) -> eframe::egui::Color32 {
     fx::mseg::palette(index, colors)
@@ -867,8 +881,10 @@ pub fn show(
             modulation: leaf.param.and_then(|p| {
                 // An MSEG's ring (any module) first, its dot where the knob stands now; else the GM Synth's routes.
                 if let Some(ring) = state.rings.get(&p) {
+                    // The knob shows the moved value while the song plays: the ring stays at the base, the dot runs.
                     let now = module.params.get(p).copied();
-                    return Some(Modulation { now, ..*ring });
+                    let base = modulation_base(ui, module.instance_id, p);
+                    return Some(Modulation { now, base, ..*ring });
                 }
                 (module.type_id == modulation::GMSYNTH_TYPE).then_some(())?;
                 {

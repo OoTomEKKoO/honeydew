@@ -85,6 +85,8 @@ pub(super) fn modulation_of(
         amount,
         color: source_accent(source).color(colors),
         now: None,
+        base: None,
+        bipolar: false,
     };
     if let Some(route) = route_on(state, param) {
         return Some(ring(route.amount, route.source));

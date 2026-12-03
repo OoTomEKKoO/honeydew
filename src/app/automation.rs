@@ -226,6 +226,24 @@ impl HoneydewApp {
         });
     }
 
+    /// The base (the song's own value, before [`Self::show_automation`] replaced it) of each modulated param the
+    /// screens show moved: (module instance id, param, base). The MSEG's ring on the knob anchors there, and its dot
+    /// runs with the shown value ([`crate::panels::modulation_base`]).
+    pub(super) fn modulation_bases(&self, modulated: &[Modulated]) -> Vec<(i32, i32, f32)> {
+        (modulated.iter().filter(|m| m.value.is_finite()))
+            .filter_map(|m| {
+                let ch = self.song.channels.get(m.key.channel)?;
+                let target = AutomationTarget {
+                    instance_id: m.key.instance_id,
+                    param: m.index,
+                };
+                let a =
+                    (self.automated.iter()).find(|a| (a.channel, a.target) == (ch.id, target))?;
+                Some((m.key.instance_id, m.index, a.saved))
+            })
+            .collect()
+    }
+
     /// After the screens: each param [`Self::show_automation`] showed gets the song's own value back, and so does an
     /// edit held for `Delete automation?`, which the screens made from the song as shown. A control moved meanwhile
     /// keeps the value it was moved to: moving a control sets its init value (automation.md §4b). `replaced`: the

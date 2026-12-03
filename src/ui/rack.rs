@@ -973,6 +973,8 @@ pub struct Ring {
     pub param: usize,
     pub amount: f32,
     pub color: usize,
+    /// The MSEG is bipolar: the ring spans both ways round the base.
+    pub bipolar: bool,
 }
 
 /// The rings of every MSEG of the song whose target is a module param on the channel with id `channel_id`: the MSEG's
@@ -1001,6 +1003,10 @@ pub fn rings(song: &Song, channel_id: i32) -> Vec<Ring> {
                 param: m.target.param.max(0) as usize,
                 amount,
                 color,
+                bipolar: mseg
+                    .params
+                    .get(honeydew_audio::mseg::POLARITY)
+                    .is_some_and(|&v| v >= 0.5),
             });
         }
     }
@@ -1020,6 +1026,8 @@ fn rings_on_card(
                 amount: r.amount,
                 color: crate::panels::mseg_color(r.color, colors),
                 now: None,
+                base: None,
+                bipolar: r.bipolar,
             };
             (r.param, ring)
         })

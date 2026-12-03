@@ -28,11 +28,11 @@ use crate::ui::UiCtx;
 
 /// The curve window's height in U, a dropdown row's, and the knob row's.
 const CURVE: f32 = 8.0;
-const ROW: f32 = 2.4;
-const KNOBS: f32 = 3.8;
-/// A point's touch size and radius, in U (a hair smaller than the first version's 0.42).
+const ROW: f32 = 1.7;
+const KNOBS: f32 = 2.15;
+/// A point's touch size and radius, in U (smaller than the first versions' 0.42 and 0.34).
 const POINT_TOUCH: f32 = 1.5;
-const POINT_R: f32 = 0.34;
+const POINT_R: f32 = 0.27;
 /// The Audio trigger's Threshold knob shows only for that trigger.
 const AUDIO: Show = Show::Item(TRIGGER, 1);
 /// The `#n` of the `Dest` dropdown ([`crate::panels::MSEG_DEST`]).
@@ -190,11 +190,10 @@ fn editor(
     // The curve: its fill, a mesh of strips down to the floor (a convex polygon leaves gaps under a bent curve), and
     // its line.
     let steps = 200;
-    let line: Vec<Pos2> = (0..=steps)
-        .map(|k| {
-            let x = k as f32 / steps as f32;
-            to_screen(plot, x, m::eval(&module.params, x))
-        })
+    let line: Vec<Pos2> = m::shape(&module.params, steps)
+        .into_iter()
+        .enumerate()
+        .map(|(k, y)| to_screen(plot, k as f32 / steps as f32, y))
         .collect();
     let tint = color.gamma_multiply(0.22);
     let mut mesh = Mesh::default();
@@ -309,22 +308,31 @@ fn editor(
 }
 
 pub(in crate::panels) fn panel() -> Panel {
-    let dropdown = |id: u32, label: &'static str, p: usize| spinner(id, label).p(p).compact();
+    // Each dropdown is as wide as its caption and its longest value need on one line (a narrower compact box wraps to
+    // two lines and grows taller), in a row that starts at the left; the rest of the row stays empty.
+    let dropdown = |id: u32, label: &'static str, p: usize, w: f32| {
+        spinner(id, label).p(p).compact().w(Size::U(w))
+    };
     Panel::new(vstack([
-        hstack([display(2).draw(editor).margins(0.3, 0.3, 0.3, 0.3)]).h(Size::U(CURVE)),
-        // The dropdowns, in two rows. `Dest` is a picker: it shows the target's name (the rack's text) and a tap
-        // opens the target menu.
+        hstack([display(2).draw(editor).margins(0.3, 0.3, 0.1, 0.3)]).h(Size::U(CURVE)),
+        // `Dest` is a picker: it shows the target's name (the rack's text) and a tap opens the target menu.
         hstack([
-            spinner(DEST, "Dest").items(&["none"]).picker().compact(),
-            dropdown(4, "Mode", MODE),
-            dropdown(5, "Trigger", TRIGGER),
+            spinner(DEST, "Dest")
+                .items(&["none"])
+                .picker()
+                .compact()
+                .w(Size::U(5.0)),
+            dropdown(4, "Mode", MODE, 4.0),
+            dropdown(5, "Trigger", TRIGGER, 4.0),
+            spacer(15),
         ])
         .h(Size::U(ROW)),
         hstack([
-            dropdown(6, "Rate", RATE),
-            dropdown(7, "Grid", GRID),
-            dropdown(8, "Polarity", POLARITY),
-            dropdown(9, "Color", COLOR),
+            dropdown(6, "Rate", RATE, 3.4),
+            dropdown(7, "Grid", GRID, 3.0),
+            dropdown(8, "Polarity", POLARITY, 4.4),
+            dropdown(9, "Color", COLOR, 3.2),
+            spacer(16),
         ])
         .h(Size::U(ROW)),
         hstack([
@@ -338,8 +346,9 @@ pub(in crate::panels) fn panel() -> Panel {
     ]))
 }
 
-/// The card's height in U: the curve, the two dropdown rows and the knobs, with a little to spare.
-pub const HEIGHT: f32 = CURVE + 2.0 * ROW + KNOBS + 0.2;
+/// The card's height in U: the curve, the two dropdown rows and the knobs, and the card's own header and foot (2 U
+/// and a pixel: `ui::rack::content_rect`).
+pub const HEIGHT: f32 = CURVE + 2.0 * ROW + KNOBS + 2.1;
 
 #[cfg(test)]
 mod tests {
@@ -458,5 +467,25 @@ mod tests {
         p[COLOR] = 1.0;
         assert_eq!(color_index(&p), COLORS - 1);
         assert_ne!(palette(0, &colors), palette(1, &colors));
+    }
+
+    #[test]
+    fn everything_fits_the_card_and_the_dropdowns_are_one_size() {
+        let rig = rig();
+        let content = rig.rect;
+        for id in [DEST, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13] {
+            let r = rig.rect_of(id);
+            assert!(
+                r.bottom() <= content.bottom() + 0.5 && r.right() <= content.right() + 0.5,
+                "#{id} {r:?} leaves {content:?}"
+            );
+        }
+        let heights: Vec<f32> = [DEST, 4, 5, 6, 7, 8, 9]
+            .iter()
+            .map(|&id| rig.rect_of(id).height().round())
+            .collect();
+        assert!(heights.windows(2).all(|w| w[0] == w[1]), "{heights:?}");
+        // Each dropdown keeps its own width: the second row's four fill the card exactly.
+        assert!((rig.rect_of(6).width() - 3.4 * U).abs() < 1.0);
     }
 }

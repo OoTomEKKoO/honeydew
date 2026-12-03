@@ -111,12 +111,26 @@ fn paint_modulation(
     let (amount, color) = (modulation.amount, modulation.color);
     let width = (0.035 * d).max(t * 0.6);
     let radius = 0.5 * d - width / 2.0;
-    let points = mod_arc(center, radius, v, amount);
+    // Anchored at the base while the knob shows the moved value; a bipolar source spans both ways round it.
+    let anchor = modulation.base.filter(|b| b.is_finite()).unwrap_or(v);
+    let points = if modulation.bipolar {
+        let a = amount.abs();
+        match a.is_finite() && a > 0.0 {
+            true => arc_between(center, radius, anchor - a, anchor + a),
+            false => Vec::new(),
+        }
+    } else {
+        mod_arc(center, radius, anchor, amount)
+    };
     if points.len() >= 2 {
         painter.add(PathShape::line(points.clone(), Stroke::new(width, color)));
     }
+    // The far end has a dot; a bipolar arc has one at the start too.
     if let Some(&end) = points.last() {
         painter.circle_filled(end, MOD_DOT * width / 2.0, color);
+    }
+    if let Some(&start) = points.first().filter(|_| modulation.bipolar) {
+        painter.circle_filled(start, MOD_DOT * width / 2.0, color);
     }
     // Where the source has the knob right now: a bright dot with a dark rim, running along the arc.
     if let Some(now) = modulation.now.filter(|n| n.is_finite()) {
