@@ -81,16 +81,19 @@ pub fn fx_mseg_height() -> f32 {
 /// opens the rack's target menu.
 pub const MSEG_DEST: u32 = fx::mseg::DEST;
 
-/// The bases of the modulated params this frame ([`crate::app`]'s `modulation_bases`), for the rings on their knobs.
-pub fn set_modulation_bases(ctx: &eframe::egui::Context, bases: Vec<(i32, i32, f32)>) {
-    ctx.data_mut(|d| d.insert_temp(eframe::egui::Id::new("modulation bases"), bases));
+/// The id (`#n`) of the MSEG's `Map` text button: a tap starts or ends the mapping (the rack's `mapping`).
+pub const MSEG_MAP: u32 = fx::mseg::MAP;
+
+/// The values an MSEG has its targets at this frame ([`crate::app`]'s `modulation_now`), for the dots on their rings.
+pub fn set_modulation_now(ctx: &eframe::egui::Context, now: Vec<(i32, i32, f32)>) {
+    ctx.data_mut(|d| d.insert_temp(eframe::egui::Id::new("modulation now"), now));
 }
 
-/// The base of param `param` of module `instance_id` while a modulator moves it (the knob shows the moved value).
-pub fn modulation_base(ui: &eframe::egui::Ui, instance_id: i32, param: usize) -> Option<f32> {
-    let bases: Vec<(i32, i32, f32)> =
-        ui.data(|d| d.get_temp(eframe::egui::Id::new("modulation bases")))?;
-    (bases.iter())
+/// The value an MSEG has param `param` of module `instance_id` at now, while the song plays.
+pub fn modulation_now(ui: &eframe::egui::Ui, instance_id: i32, param: usize) -> Option<f32> {
+    let now: Vec<(i32, i32, f32)> =
+        ui.data(|d| d.get_temp(eframe::egui::Id::new("modulation now")))?;
+    (now.iter())
         .find(|b| (b.0, b.1) == (instance_id, param as i32))
         .map(|b| b.2)
 }
@@ -376,6 +379,8 @@ pub struct Leaf {
     pub picker: bool,
     /// Spinners: the compact look, a box with the label over the value that a tap anywhere opens ([`Control::compact`]).
     pub compact: bool,
+    /// Compact spinners with the label over a value that shrinks to fit ([`widgets::Control::stacked`]).
+    pub stacked: bool,
     /// Buttons: a halo disc (or rect) behind the button, bigger by the pad, in [`Leaf::halo_ink`].
     pub halo: Option<Pad>,
     /// Buttons: the halo's colour; `None` is the channel colour.
@@ -873,6 +878,7 @@ pub fn show(
             },
             fine_tune: bound && pspec.is_some_and(fine_tune::module_param),
             compact: leaf.compact,
+            stacked: leaf.stacked,
             modulate: leaf.widget == Widget::Knob
                 && module.type_id == modulation::GMSYNTH_TYPE
                 && leaf
@@ -881,10 +887,10 @@ pub fn show(
             modulation: leaf.param.and_then(|p| {
                 // An MSEG's ring (any module) first, its dot where the knob stands now; else the GM Synth's routes.
                 if let Some(ring) = state.rings.get(&p) {
-                    // The knob shows the moved value while the song plays: the ring stays at the base, the dot runs.
-                    let now = module.params.get(p).copied();
-                    let base = modulation_base(ui, module.instance_id, p);
-                    return Some(Modulation { now, base, ..*ring });
+                    // The knob rests at its base; the dot runs with the MSEG while the song plays, else it sits at the base.
+                    let now = modulation_now(ui, module.instance_id, p)
+                        .or_else(|| module.params.get(p).copied());
+                    return Some(Modulation { now, ..*ring });
                 }
                 (module.type_id == modulation::GMSYNTH_TYPE).then_some(())?;
                 {

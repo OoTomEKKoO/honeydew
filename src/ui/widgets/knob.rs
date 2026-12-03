@@ -111,8 +111,8 @@ fn paint_modulation(
     let (amount, color) = (modulation.amount, modulation.color);
     let width = (0.035 * d).max(t * 0.6);
     let radius = 0.5 * d - width / 2.0;
-    // Anchored at the base while the knob shows the moved value; a bipolar source spans both ways round it.
-    let anchor = modulation.base.filter(|b| b.is_finite()).unwrap_or(v);
+    // The knob rests at its base: the ring anchors at its value, and a bipolar source spans both ways round it.
+    let anchor = v;
     let points = if modulation.bipolar {
         let a = amount.abs();
         match a.is_finite() && a > 0.0 {

@@ -996,7 +996,8 @@ pub fn rings(song: &Song, channel_id: i32) -> Vec<Ring> {
             if m.channel != channel_id || m.target.instance_id == 0 {
                 continue;
             }
-            let amount = 2.0 * mseg.params.get(AMOUNT).copied().unwrap_or(1.0) - 1.0;
+            // Half the travel at 100 % ([`honeydew_audio::mseg`]'s Amount).
+            let amount = 0.5 * (2.0 * mseg.params.get(AMOUNT).copied().unwrap_or(1.0) - 1.0);
             let color = crate::panels::mseg_color_index(&mseg.params);
             rings.push(Ring {
                 instance_id: m.target.instance_id,
@@ -1026,7 +1027,6 @@ fn rings_on_card(
                 amount: r.amount,
                 color: crate::panels::mseg_color(r.color, colors),
                 now: None,
-                base: None,
                 bipolar: r.bipolar,
             };
             (r.param, ring)
@@ -1486,6 +1486,11 @@ pub struct RackPanel {
     /// The open menu of a Snake's modulation target: its card, its centre and, on the second level, the module whose
     /// params it lists (an index of the modules after the Snake, [`Self::snake_menu`]).
     snake_menu: Option<(i32, Pos2, Option<usize>)>,
+    /// The MSEG whose `Map` button is lit: the next control touched on a card of the channel becomes its target
+    /// ([`Self::map_pick`]).
+    mapping: Option<i32>,
+    /// The control touched while [`Self::mapping`]: the card's module and the param.
+    map_pick: Option<AutomationTarget>,
     /// The card held to reorder it. Meanwhile every card shows minimized, a view the song does not hold.
     drag: Option<Drag>,
     /// The swap slides by instance id: how far (U) each card is drawn from its laid-out place.
@@ -2750,7 +2755,32 @@ impl RackPanel {
                 None => state.texts.remove(&panels::MSEG_DEST),
             };
         }
+        // The `Map` button of an MSEG is lit (blinking) while it waits for a control.
+        let is_mseg = module.type_id == honeydew_audio::mseg::MSEG;
+        if is_mseg {
+            let waiting = self.mapping == Some(id);
+            let blink = waiting && (ui.input(|i| i.time) * 2.5).fract() < 0.5;
+            state
+                .settings
+                .insert(panels::MSEG_MAP, f32::from(u8::from(blink)));
+            if waiting {
+                ui.ctx()
+                    .request_repaint_after(std::time::Duration::from_millis(100));
+            }
+        }
         let shown = panels::show(ui, cx, panel, module, state, content, ink);
+        if is_mseg && shown.settings.contains(&panels::MSEG_MAP) {
+            self.mapping = (self.mapping != Some(id)).then_some(id);
+        }
+        // A control touched while an MSEG waits for its target.
+        if let (Some(p), true) = (shown.pressed.or(shown.pick.map(|(p, _)| p)), !is_mseg)
+            && self.mapping.is_some()
+        {
+            self.map_pick = Some(AutomationTarget {
+                instance_id: id,
+                param: p as i32,
+            });
+        }
         if matches!(
             module.type_id,
             honeydew_audio::snake::SNAKE | honeydew_audio::mseg::MSEG
@@ -3090,6 +3120,16 @@ impl RackPanel {
         self.midi_menu(ui, cx, channel, actions);
         self.key_menu(ui, cx, channel, actions);
         self.snake_menu(ui, cx, channel, actions);
+        // `Map`: the control touched while it waited is the MSEG's target (module params of this channel; the MSEG's
+        // own controls and a second tap on `Map` end it instead).
+        if let (Some(mseg), Some(target)) = (self.mapping, self.map_pick.take())
+            && channel.rack.get(target.instance_id).is_some()
+            && target.instance_id != mseg
+        {
+            let to = Some((channel.id, target));
+            actions.replace_song |= retarget(&mut channel.file.modulations, mseg, to);
+            self.mapping = None;
+        }
         let ctx = ui.ctx();
         let screen = ctx.content_rect();
         if let Some((id, at)) = self.card_menu {

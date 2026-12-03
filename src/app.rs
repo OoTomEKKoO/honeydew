@@ -2250,15 +2250,15 @@ impl HoneydewApp {
         self.recent_held &= ctx.input(|i| i.pointer.any_down());
         let mut shown_bpm = self.song.tempo_bpm;
         if !shows {
-            crate::panels::set_modulation_bases(ctx, Vec::new());
+            crate::panels::set_modulation_now(ctx, Vec::new());
         }
         if let Some(s) = snapshot.as_ref().filter(|_| shows) {
             let tick = s
                 .transport_tick
                 .saturating_add_signed(self.audio.playhead_lead());
             self.show_automation(tick, &s.modulated);
-            let bases = self.modulation_bases(&s.modulated);
-            crate::panels::set_modulation_bases(ctx, bases);
+            let now = self.modulation_now(&s.modulated);
+            crate::panels::set_modulation_now(ctx, now);
             // The BPM button shows the tempo the master's tempo automation has set.
             shown_bpm = self.automated_tempo(tick).unwrap_or(shown_bpm);
         }

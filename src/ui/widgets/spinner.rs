@@ -241,13 +241,14 @@ fn paint_compact(ui: &Ui, cx: &UiCtx, c: &Control, item: &str) {
     };
     let (t, chevron_room) = (m.t(), m.t() * 11.0);
     let face_width = (c.rect.width() - t * 4.0).max(0.0);
-    let one_line = c.label.is_empty()
-        || t * 4.0
-            + width_of(c.label, &label_font)
-            + t * 4.0
-            + width_of(item, &value_font)
-            + chevron_room
-            <= face_width;
+    let one_line = !c.stacked
+        && (c.label.is_empty()
+            || t * 4.0
+                + width_of(c.label, &label_font)
+                + t * 4.0
+                + width_of(item, &value_font)
+                + chevron_room
+                <= face_width);
     let height = c.rect.height().min(m.u(if one_line { 1.5 } else { 2.0 }));
     let face = Rect::from_center_size(c.rect.center(), vec2(face_width, height));
     let fill =
@@ -273,20 +274,45 @@ fn paint_compact(ui: &Ui, cx: &UiCtx, c: &Control, item: &str) {
     } else {
         // The label over the value, both centred in what the chevron leaves.
         let x = face.center().x - t * 3.0;
-        painter.text(
-            pos2(x, face.top() + height * 0.3),
-            Align2::CENTER_CENTER,
-            c.label,
-            label_font,
-            c.channel.gamma_multiply(0.7),
-        );
-        painter.text(
-            pos2(x, face.top() + height * 0.7),
-            Align2::CENTER_CENTER,
-            item,
-            value_font,
-            c.channel,
-        );
+        if c.stacked {
+            // Both lines shrink (then cut) to what the chevron leaves, so the box never grows with its text.
+            let room = (face_width - chevron_room - t * 4.0).max(0.0);
+            let line = |y: f32| Rect::from_center_size(pos2(x, y), vec2(room, height * 0.4));
+            let pt = |font: &eframe::egui::FontId| font.size.round() as u8;
+            crate::ui::widgets::shrink(
+                painter,
+                m,
+                line(face.top() + height * 0.3),
+                Align2::CENTER_CENTER,
+                c.label,
+                pt(&label_font),
+                c.channel.gamma_multiply(0.7),
+            );
+            crate::ui::widgets::shrink(
+                painter,
+                m,
+                line(face.top() + height * 0.7),
+                Align2::CENTER_CENTER,
+                item,
+                pt(&value_font),
+                c.channel,
+            );
+        } else {
+            painter.text(
+                pos2(x, face.top() + height * 0.3),
+                Align2::CENTER_CENTER,
+                c.label,
+                label_font,
+                c.channel.gamma_multiply(0.7),
+            );
+            painter.text(
+                pos2(x, face.top() + height * 0.7),
+                Align2::CENTER_CENTER,
+                item,
+                value_font,
+                c.channel,
+            );
+        }
     }
     let at = pos2(face.right() - t * 5.0, face.center().y + t);
     let w = t * 2.0;

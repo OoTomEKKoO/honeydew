@@ -28,8 +28,9 @@ use crate::ui::UiCtx;
 
 /// The curve window's height in U, a dropdown row's, and the knob row's.
 const CURVE: f32 = 8.0;
-const ROW: f32 = 1.7;
-const KNOBS: f32 = 2.15;
+const ROW: f32 = 2.1;
+/// The GM Synth filter page's knob row, in U.
+const KNOBS: f32 = 2.7;
 /// A point's touch size and radius, in U (smaller than the first versions' 0.42 and 0.34).
 const POINT_TOUCH: f32 = 1.5;
 const POINT_R: f32 = 0.27;
@@ -37,6 +38,8 @@ const POINT_R: f32 = 0.27;
 const AUDIO: Show = Show::Item(TRIGGER, 1);
 /// The `#n` of the `Dest` dropdown ([`crate::panels::MSEG_DEST`]).
 pub const DEST: u32 = 3;
+/// The `#n` of the `Map` button ([`crate::panels::MSEG_MAP`]).
+pub const MAP: u32 = 17;
 
 /// The colour with index `index` of the Color param: green (the GM Synth EG's), blue, orange, red, pink, yellow.
 pub fn palette(index: usize, colors: &ThemeColors) -> Color32 {
@@ -190,10 +193,9 @@ fn editor(
     // The curve: its fill, a mesh of strips down to the floor (a convex polygon leaves gaps under a bent curve), and
     // its line.
     let steps = 200;
-    let line: Vec<Pos2> = m::shape(&module.params, steps)
-        .into_iter()
-        .enumerate()
-        .map(|(k, y)| to_screen(plot, k as f32 / steps as f32, y))
+    let ys = m::shape(&module.params, steps);
+    let line: Vec<Pos2> = (ys.iter().enumerate())
+        .map(|(k, &y)| to_screen(plot, k as f32 / steps as f32, y))
         .collect();
     let tint = color.gamma_multiply(0.22);
     let mut mesh = Mesh::default();
@@ -212,18 +214,18 @@ fn editor(
     }
     ui.painter().add(Shape::mesh(mesh));
     ui.painter()
-        .add(Shape::line(line, Stroke::new(1.5 * t, color)));
-    // The selected segment, bold.
+        .add(Shape::line(line.clone(), Stroke::new(1.5 * t, color)));
+    // The selected segment, bold, along the curve as it is drawn (Smooth applied).
     if let Some(k) = selected.map(|i| segment_of(i, n)) {
-        let (p0, p1) = (curve.points[k], curve.points[k + 1]);
-        let part: Vec<Pos2> = (0..=40)
-            .map(|j| {
-                let x = p0.0 + (p1.0 - p0.0) * j as f32 / 40.0;
-                to_screen(plot, x, m::segment_y(p0, p1, curve.skews[k], x))
-            })
+        let (x0, x1) = (curve.points[k].0, curve.points[k + 1].0);
+        let part: Vec<Pos2> = (line.iter().enumerate())
+            .filter(|(i, _)| (x0..=x1).contains(&(*i as f32 / steps as f32)))
+            .map(|(_, &p)| p)
             .collect();
-        ui.painter()
-            .add(Shape::line(part, Stroke::new(3.0 * t, text)));
+        if part.len() >= 2 {
+            ui.painter()
+                .add(Shape::line(part, Stroke::new(3.0 * t, text)));
+        }
     }
     // The playhead and the dot, from the audio while it runs; the dot is as small as the GM Synth EG's.
     let live = live_analysis(ui, module.instance_id).and_then(|s| analysis::mseg(&s));
@@ -308,31 +310,30 @@ fn editor(
 }
 
 pub(in crate::panels) fn panel() -> Panel {
-    // Each dropdown is as wide as its caption and its longest value need on one line (a narrower compact box wraps to
-    // two lines and grows taller), in a row that starts at the left; the rest of the row stays empty.
-    let dropdown = |id: u32, label: &'static str, p: usize, w: f32| {
-        spinner(id, label).p(p).compact().w(Size::U(w))
-    };
+    // Two rows of four, every cell the same size and evenly spread over the card: stacked dropdowns (label over value,
+    // the value shrunk or cut to fit) never grow with their text. `Dest` is a picker: it shows the target's name (the
+    // rack's text) and a tap opens the target menu. `Map` lights up and blinks while it waits for the next control
+    // the user touches, which becomes the target (the rack wires it).
+    let dropdown =
+        |id: u32, label: &'static str, p: usize| spinner(id, label).p(p).compact().stacked();
     Panel::new(vstack([
         hstack([display(2).draw(editor).margins(0.3, 0.3, 0.1, 0.3)]).h(Size::U(CURVE)),
-        // `Dest` is a picker: it shows the target's name (the rack's text) and a tap opens the target menu.
         hstack([
             spinner(DEST, "Dest")
                 .items(&["none"])
                 .picker()
                 .compact()
-                .w(Size::U(5.0)),
-            dropdown(4, "Mode", MODE, 4.0),
-            dropdown(5, "Trigger", TRIGGER, 4.0),
-            spacer(15),
+                .stacked(),
+            dropdown(4, "Mode", MODE),
+            dropdown(5, "Trigger", TRIGGER),
+            text_toggle(MAP, "Map"),
         ])
         .h(Size::U(ROW)),
         hstack([
-            dropdown(6, "Rate", RATE, 3.4),
-            dropdown(7, "Grid", GRID, 3.0),
-            dropdown(8, "Polarity", POLARITY, 4.4),
-            dropdown(9, "Color", COLOR, 3.2),
-            spacer(16),
+            dropdown(6, "Rate", RATE),
+            dropdown(7, "Grid", GRID),
+            dropdown(8, "Polarity", POLARITY),
+            dropdown(9, "Color", COLOR),
         ])
         .h(Size::U(ROW)),
         hstack([
@@ -470,22 +471,29 @@ mod tests {
     }
 
     #[test]
-    fn everything_fits_the_card_and_the_dropdowns_are_one_size() {
+    fn everything_fits_the_card_and_the_eight_cells_are_one_size_evenly_spread() {
         let rig = rig();
         let content = rig.rect;
-        for id in [DEST, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13] {
+        for id in [DEST, 4, 5, MAP, 6, 7, 8, 9, 10, 11, 12, 13] {
             let r = rig.rect_of(id);
             assert!(
                 r.bottom() <= content.bottom() + 0.5 && r.right() <= content.right() + 0.5,
                 "#{id} {r:?} leaves {content:?}"
             );
         }
-        let heights: Vec<f32> = [DEST, 4, 5, 6, 7, 8, 9]
-            .iter()
-            .map(|&id| rig.rect_of(id).height().round())
-            .collect();
-        assert!(heights.windows(2).all(|w| w[0] == w[1]), "{heights:?}");
-        // Each dropdown keeps its own width: the second row's four fill the card exactly.
-        assert!((rig.rect_of(6).width() - 3.4 * U).abs() < 1.0);
+        let cells = [DEST, 4, 5, MAP, 6, 7, 8, 9].map(|id| rig.rect_of(id));
+        assert!(
+            cells
+                .iter()
+                .all(|r| (r.size() - cells[0].size()).abs().max_elem() < 1.5),
+            "{cells:?}"
+        );
+        // The gaps between neighbours are equal (none).
+        for row in cells.chunks(4) {
+            assert!(
+                row.windows(2)
+                    .all(|w| (w[1].left() - w[0].right()).abs() < 1.5)
+            );
+        }
     }
 }

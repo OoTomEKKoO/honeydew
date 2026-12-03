@@ -958,6 +958,20 @@ impl Rig {
             .unwrap_or_else(|| panic!("{text:?} not drawn"))
     }
 
+    /// The last drawn `text` (a card's own control drawn after another card's of the same name).
+    fn text_last(&self, text: &str) -> Rect {
+        self.shapes
+            .iter()
+            .rev()
+            .find_map(|c| match &c.shape {
+                egui::Shape::Text(t) if t.galley.text() == text => {
+                    Some(t.galley.rect.translate(t.pos.to_vec2()))
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("{text:?} not drawn"))
+    }
+
     fn drawn(&self, text: &str) -> bool {
         self.shapes
             .iter()
@@ -4681,11 +4695,11 @@ fn an_msegs_target_gets_a_ring_in_its_own_colour_and_the_menu_lists_all_modules(
     assert_eq!(rings.len(), 2);
     assert_eq!(
         (rings[0].color, rings[0].param, rings[0].amount),
-        (0, 1, 1.0)
+        (0, 1, 0.5)
     );
     assert_eq!(
         (rings[1].color, rings[1].param, rings[1].amount),
-        (2, 2, -0.5)
+        (2, 2, -0.25)
     );
     assert_eq!((rings[0].bipolar, rings[1].bipolar), (false, true));
     // The menu of the first MSEG lists the Filter before it.
@@ -4694,6 +4708,40 @@ fn an_msegs_target_gets_a_ring_in_its_own_colour_and_the_menu_lists_all_modules(
     rig.frame(vec![]);
     let name = crate::params::module_spec(9).unwrap().display_name;
     assert!(rig.shapes_text().contains(&format!("{name}  \u{203a}")));
+}
+
+/// `Map` on an MSEG waits for a control: the next control touched on another card becomes the MSEG's target, and the
+/// MSEG's own controls do not.
+#[test]
+fn the_map_button_takes_the_next_touched_control_as_the_target() {
+    use honeydew_audio::mseg::MSEG;
+    let mut rig = Rig::new(&[9, MSEG]);
+    let mseg = rig.channel.rack.modules[1].instance_id;
+    let filter = rig.channel.rack.modules[0].instance_id;
+    rig.frame(vec![]);
+    let map = rig.text_last("Map");
+    rig.click(map.center());
+    rig.frame(vec![]);
+    assert_eq!(rig.rack.mapping, Some(mseg));
+    assert!(rig.channel.file.modulations.is_empty());
+    // A control of the Filter card (the texts above the MSEG's own).
+    let texts: Vec<String> = rig.shapes_text();
+    for name in texts {
+        if rig.channel.file.modulations.is_empty() && rig.rack.mapping.is_some() {
+            let r = rig.text(&name);
+            if r.center().y < map.center().y - 200.0 {
+                rig.click(r.center());
+                rig.frame(vec![]);
+                rig.frame(vec![]);
+            }
+        }
+    }
+    let m = rig.channel.file.modulations.first().copied();
+    assert_eq!(
+        m.map(|m| (m.modulator, m.target.instance_id)),
+        Some((mseg, filter))
+    );
+    assert_eq!(rig.rack.mapping, None);
 }
 
 /// The menu of a Snake's modulation target lists the modules after it in the rack (not those before), then the picked

@@ -34,7 +34,7 @@ static PARAM_SPECS: [P; PARAMS] = {
     let mut p = [P::ENABLE; PARAMS];
     p[m::MODE] = P::menu("Mode", 0.0, MODES);
     p[m::TRIGGER] = P::menu("Trigger", 0.0, TRIGGERS);
-    p[m::RATE] = P::menu("Rate", 0.2, DIVISION_NAMES);
+    p[m::RATE] = P::menu("Rate", m::rate(4), DIVISION_NAMES);
     p[m::AMOUNT] = P::cont(
         "Amount",
         1.0,

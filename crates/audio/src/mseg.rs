@@ -17,9 +17,10 @@
 //!   One-Shot runs from the start of playback), 1 Audio (the cycle restarts when the key's level crosses Threshold
 //!   upwards: a transient), 2 MIDI (reserved: restarts at a note on, which the host will feed in a later step; it runs
 //!   as Sync until then).
-//! - Rate `round(10v)` of [`DIVISIONS`], a cycle's length in beats, 4 bars to 1/32 with triplets.
-//! - Amount `−1 + 2v` (−100 … +100 %). Polarity `round(v)`: 0 Unipolar (the offset is Amount × y), 1 Bipolar (Amount ×
-//!   (2y − 1), so the curve's middle is no change).
+//! - Rate `round(12v)` of [`DIVISIONS`], a cycle's length in beats, 16 bars to 1/32 with triplets.
+//! - Amount `−1 + 2v` (−100 … +100 %), worth half the target's travel at 100 %: Polarity `round(v)`: 0 Unipolar (the
+//!   offset is ½ · Amount × y, so 100 % reaches half way along the knob), 1 Bipolar (½ · Amount × (2y − 1): the curve's
+//!   middle is no change, and 100 % from the middle of a knob reaches both its ends).
 //! - Threshold `v` of the key's envelope (0…1).
 //! - Smooth `v`: rounds the corners by a one-pole glide of the signal along the cycle, with a time constant of `v²` ×
 //!   20 % of a cycle (so it looks the same at any tempo and the editor can draw it, [`shape`]).
@@ -55,20 +56,28 @@ pub const PARAMS: usize = SEGMENT + (MAX_POINTS - 1);
 /// How many colours the editor offers.
 pub const COLORS: usize = 6;
 
-/// The cycle lengths in beats, with their names: 4 bars to 1/32, and triplets.
-pub const DIVISIONS: [(f64, &str); 11] = [
+/// The cycle lengths in beats, with their names, longest first (the triplets in their place by length): 16 bars to
+/// 1/32.
+pub const DIVISIONS: [(f64, &str); 13] = [
+    (64.0, "16 bars"),
+    (32.0, "8 bars"),
     (16.0, "4 bars"),
     (8.0, "2 bars"),
     (4.0, "1 bar"),
     (2.0, "1/2"),
     (1.0, "1/4"),
-    (0.5, "1/8"),
-    (0.25, "1/16"),
-    (0.125, "1/32"),
     (2.0 / 3.0, "1/4T"),
+    (0.5, "1/8"),
     (1.0 / 3.0, "1/8T"),
+    (0.25, "1/16"),
     (1.0 / 6.0, "1/16T"),
+    (0.125, "1/32"),
 ];
+
+/// The Rate param's normalized value for the `i`th of [`DIVISIONS`].
+pub const fn rate(i: usize) -> f32 {
+    i as f32 / (DIVISIONS.len() - 1) as f32
+}
 
 /// The editor's grid divisions of a cycle, as a count of columns (0: off), with their names. The same count of rows
 /// divides the height.
@@ -87,7 +96,7 @@ pub const GRIDS: [(u32, &str); 7] = [
 pub fn defaults() -> Vec<f32> {
     let mut p = vec![0.0; PARAMS];
     p[0] = 1.0;
-    p[RATE] = 0.2; // 1 bar
+    p[RATE] = rate(4); // 1 bar
     p[AMOUNT] = 1.0;
     p[THRESHOLD] = 0.3;
     p[GRID] = 2.0 / 6.0; // 1/8, the third of seven
@@ -298,7 +307,8 @@ impl MsegState {
 
     /// The cycle's length in beats.
     fn cycle(&self) -> f64 {
-        let i = (10.0 * self.p(RATE)).round().clamp(0.0, 10.0) as usize;
+        let last = (DIVISIONS.len() - 1) as f32;
+        let i = (last * self.p(RATE)).round().clamp(0.0, last) as usize;
         DIVISIONS[i].0
     }
 
@@ -382,7 +392,9 @@ impl MsegState {
     /// The offset for the host: Amount × the curve (Unipolar) or × its distance from the middle (Bipolar).
     pub fn offset(&self) -> f32 {
         let amount = 2.0f32.mul_add(self.p(AMOUNT), -1.0);
-        match self.p(POLARITY) >= 0.5 {
+        // Half the travel at 100 %: a bipolar knob (Pan) is filled by ±100 % from its middle, and a unipolar sweep has
+        // twice the fine steps.
+        0.5 * match self.p(POLARITY) >= 0.5 {
             true => amount * (2.0 * self.signal - 1.0),
             false => amount * self.signal,
         }
@@ -485,22 +497,26 @@ mod tests {
         // A ramp up over one bar (4 beats), Loop, Unipolar +100 %.
         let ramp = params(|p| {
             set_curve(p, &up());
-            p[RATE] = 0.2;
+            p[RATE] = rate(4);
         });
         s.refresh(&ramp, 48_000.0);
         s.prepare_block(ctx(1.0, true));
-        assert!((s.offset() - 0.25).abs() < 1e-3, "{}", s.offset());
+        assert!((s.offset() - 0.125).abs() < 1e-3, "{}", s.offset());
         s.prepare_block(ctx(5.0, true));
-        assert!((s.offset() - 0.25).abs() < 1e-3, "it loops: {}", s.offset());
+        assert!(
+            (s.offset() - 0.125).abs() < 1e-3,
+            "it loops: {}",
+            s.offset()
+        );
         let one = params(|p| {
             set_curve(p, &up());
-            p[RATE] = 0.2;
+            p[RATE] = rate(4);
             p[MODE] = 1.0;
         });
         s.refresh(&one, 48_000.0);
         s.prepare_block(ctx(9.0, true));
         assert!(
-            (s.offset() - 1.0).abs() < 1e-3,
+            (s.offset() - 0.5).abs() < 1e-3,
             "it holds its end: {}",
             s.offset()
         );
@@ -511,7 +527,7 @@ mod tests {
         let mut s = MsegState::default();
         let p = params(|p| {
             set_curve(p, &up());
-            p[RATE] = 0.2;
+            p[RATE] = rate(4);
             p[POLARITY] = 1.0;
             p[AMOUNT] = 0.25; // −50 %
         });
@@ -519,7 +535,7 @@ mod tests {
         s.prepare_block(ctx(2.0, true)); // the middle of the cycle: y = 0.5
         assert!(s.offset().abs() < 1e-3);
         s.prepare_block(ctx(4.0 - 1e-3, true)); // the end: y = 1, offset −50 % of +1
-        assert!((s.offset() + 0.5).abs() < 1e-2, "{}", s.offset());
+        assert!((s.offset() + 0.25).abs() < 1e-2, "{}", s.offset());
     }
 
     #[test]
@@ -529,7 +545,7 @@ mod tests {
             set_curve(p, &down());
             p[TRIGGER] = 0.5; // Audio
             p[MODE] = 1.0;
-            p[RATE] = 0.5; // 1/8
+            p[RATE] = rate(8); // 1/8
             p[THRESHOLD] = 0.3;
         });
         s.refresh(&p, 48_000.0);
@@ -585,12 +601,12 @@ mod tests {
         let mut s = MsegState::default();
         let shifted = params(|p| {
             set_curve(p, &up());
-            p[RATE] = 0.2;
+            p[RATE] = rate(4);
             p[PHASE] = 0.5;
         });
         s.refresh(&shifted, 48_000.0);
         s.prepare_block(ctx(0.0, true));
-        assert!((s.offset() - 0.5).abs() < 1e-3, "{}", s.offset());
+        assert!((s.offset() - 0.25).abs() < 1e-3, "{}", s.offset());
         assert!((s.shown_phase() - 0.5).abs() < 1e-3);
         // Smooth: after a jump of the curve the signal only partly follows within one block.
         let mut g = MsegState::default();
@@ -599,7 +615,7 @@ mod tests {
                 p,
                 &Curve::lines(&[(0.0, 0.0), (0.5, 0.0), (0.5, 1.0), (1.0, 1.0)]),
             );
-            p[RATE] = 0.2;
+            p[RATE] = rate(4);
             p[SMOOTH] = 1.0;
         });
         g.refresh(&smooth, 48_000.0);

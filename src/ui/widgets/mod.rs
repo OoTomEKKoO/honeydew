@@ -102,9 +102,6 @@ pub struct Modulation {
     pub color: Color32,
     /// Where the modulation has the knob now (0…1 on its travel), drawn as a dot on the arc: it runs with the source.
     pub now: Option<f32>,
-    /// Where the knob rests without the source (0…1): the ring anchors there while the knob itself shows the moved
-    /// value. `None`: at the knob's value.
-    pub base: Option<f32>,
     /// The source moves both ways round its base (a bipolar MSEG): the ring spans `base ± amount`, a dot at each end.
     pub bipolar: bool,
 }
@@ -157,6 +154,9 @@ pub struct Control<'a> {
     /// Spinners: a compact menu, a rounded box with the label over the value, whose whole face opens the popup (no
     /// chevrons to step): half the height of the spinner, for narrow cards.
     pub compact: bool,
+    /// Compact spinners: always the label over the value, the value shrunk or cut to fit, so that a row of them stays
+    /// one size whatever the text (MSEG's dropdowns).
+    pub stacked: bool,
     /// Knobs: a modulation route to show as a ring arc ([`Modulation`]).
     pub modulation: Option<Modulation>,
     /// Tap pickers: the items sorted into named groups (Honeydew change): the popup first lists the groups, and a group opens
@@ -208,6 +208,7 @@ impl<'a> Control<'a> {
             fine_tune: false,
             ring_text: true,
             compact: false,
+            stacked: false,
             modulation: None,
             groups: &[],
             modulate: false,

@@ -59,6 +59,7 @@ fn control(id: u32, widget: Widget, label: &'static str) -> Part {
         momentary: false,
         picker: false,
         compact: false,
+        stacked: false,
         halo: None,
         halo_ink: None,
         enabled: Show::Always,
@@ -312,6 +313,11 @@ impl Part {
             );
             l.compact = true;
         })
+    }
+
+    /// Compact spinners: the label over the value always, the value shrunk or cut to fit (a row stays one size).
+    pub fn stacked(self) -> Self {
+        self.with_leaf(|l| l.stacked = true)
     }
 
     /// The items of a spinner or menu button without a param.

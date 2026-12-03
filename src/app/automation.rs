@@ -102,6 +102,19 @@ pub(super) struct Automated {
     saved: f32,
 }
 
+/// Whether an MSEG of the song drives `target` of the channel with id `channel_id`.
+fn driven_by_mseg(song: &crate::song::Song, channel_id: i32, target: AutomationTarget) -> bool {
+    song.channels.iter().any(|ch| {
+        ch.file.modulations.iter().any(|m| {
+            m.channel == channel_id
+                && m.target == target
+                && ch.rack.modules.iter().any(|x| {
+                    x.instance_id == m.modulator && x.type_id == honeydew_audio::mseg::MSEG
+                })
+        })
+    })
+}
+
 /// The end of the song ticks whose plays of `clip` have happened by song tick `tick`: none plays past its visible
 /// length.
 fn reach(clip: &Clip, tick: u64) -> u64 {
@@ -198,6 +211,10 @@ impl HoneydewApp {
                 instance_id: m.key.instance_id,
                 param: m.index,
             };
+            // An MSEG's target keeps its knob at the base: only the ring's dot runs ([`Self::modulation_now`]).
+            if driven_by_mseg(&self.song, ch.id, target) {
+                continue;
+            }
             match (automated.iter_mut()).find(|a| (a.channel, a.target) == (ch.id, target)) {
                 Some(a) => a.value = m.value,
                 None => automated.push(Automated {
@@ -226,21 +243,19 @@ impl HoneydewApp {
         });
     }
 
-    /// The base (the song's own value, before [`Self::show_automation`] replaced it) of each modulated param the
-    /// screens show moved: (module instance id, param, base). The MSEG's ring on the knob anchors there, and its dot
-    /// runs with the shown value ([`crate::panels::modulation_base`]).
-    pub(super) fn modulation_bases(&self, modulated: &[Modulated]) -> Vec<(i32, i32, f32)> {
+    /// The value an MSEG has each of its moved targets at now: (module instance id, param, value). The target's knob
+    /// stays at its base ([`Self::show_automation`]); the ring on it shows this as a dot ([`crate::panels::modulation_now`]).
+    pub(super) fn modulation_now(&self, modulated: &[Modulated]) -> Vec<(i32, i32, f32)> {
         (modulated.iter().filter(|m| m.value.is_finite()))
-            .filter_map(|m| {
-                let ch = self.song.channels.get(m.key.channel)?;
+            .filter(|m| {
                 let target = AutomationTarget {
                     instance_id: m.key.instance_id,
                     param: m.index,
                 };
-                let a =
-                    (self.automated.iter()).find(|a| (a.channel, a.target) == (ch.id, target))?;
-                Some((m.key.instance_id, m.index, a.saved))
+                (self.song.channels.get(m.key.channel))
+                    .is_some_and(|ch| driven_by_mseg(&self.song, ch.id, target))
             })
+            .map(|m| (m.key.instance_id, m.index, m.value))
             .collect()
     }
 

@@ -332,8 +332,8 @@ mod tests {
         );
         let mid = run[run.len() / 2];
         assert!(
-            (mid - (base + 0.25)).abs() < 0.06,
-            "half a bar, half the way: {mid}"
+            (mid - (base + 0.125)).abs() < 0.06,
+            "half a bar, half the way (+50 % is a quarter of the travel at the end): {mid}"
         );
         assert!(
             run.windows(2).take(300).all(|w| w[1] >= w[0] - 1e-3),
