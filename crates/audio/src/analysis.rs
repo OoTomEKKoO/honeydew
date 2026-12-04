@@ -101,7 +101,7 @@ impl Probe {
             ),
             crate::dynamic_eq::DYNAMIC_EQ => (Kind::DynamicEq, crate::dynamic_eq::BANDS),
             crate::modulator::MODULATOR => (Kind::Modulator, 1),
-            crate::mseg::MSEG => (Kind::Mseg, 2),
+            crate::mseg::MSEG => (Kind::Mseg, 2 * crate::mseg::PAGES),
             _ => (Kind::None, 0),
         };
         let mut probe = Self {
@@ -230,8 +230,9 @@ impl Probe {
             }
             (Kind::Modulator, Processor::Modulator(state)) => slab[0] = state.signal(),
             (Kind::Mseg, Processor::Mseg(state)) => {
-                slab[0] = state.signal();
-                slab[1] = state.shown_phase();
+                for k in 0..crate::mseg::PAGES {
+                    (slab[2 * k], slab[2 * k + 1]) = state.shown(k);
+                }
             }
             _ => {}
         }
@@ -646,9 +647,9 @@ pub fn dynamic_eq(slab: &[f32]) -> Option<[f32; crate::dynamic_eq::BANDS]> {
     slab.try_into().ok()
 }
 
-/// MSEG: its curve's value now (0…1) and its place in the cycle (0…1), the dot and the playhead of its panel.
-pub fn mseg(slab: &[f32]) -> Option<(f32, f32)> {
-    match slab {
+/// MSEG page `page`: its curve's value now (0…1) and its place in the cycle (0…1), the dot and the playhead of its panel.
+pub fn mseg(slab: &[f32], page: usize) -> Option<(f32, f32)> {
+    match slab.get(2 * page..2 * page + 2)? {
         &[signal, phase] => Some((signal, phase)),
         _ => None,
     }

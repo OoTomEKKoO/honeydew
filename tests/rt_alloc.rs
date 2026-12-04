@@ -155,6 +155,7 @@ fn engine_render_and_commands_do_not_allocate() {
         (module.params[1], module.sidechain) = (source, Some(key));
         ch.file.modulations.push(honeydew::song::Modulation {
             modulator: id,
+            slot: 0,
             channel: ch.id,
             target: AutomationTarget {
                 instance_id: target.0,
@@ -2334,6 +2335,7 @@ fn controller_links_do_not_allocate() {
             .modulations
             .push(honeydew::song::Modulation {
                 modulator: controller,
+                slot: 0,
                 channel: id,
                 target: AutomationTarget {
                     instance_id: 0,

@@ -4674,9 +4674,11 @@ fn an_msegs_target_gets_a_ring_in_its_own_colour_and_the_menu_lists_all_modules(
         rig.channel.rack.modules[1].instance_id,
         rig.channel.rack.modules[2].instance_id,
     );
-    rig.channel.rack.get_mut(second).unwrap().params[AMOUNT] = 0.25; // -50 %
-    rig.channel.rack.get_mut(second).unwrap().params[honeydew_audio::mseg::COLOR] = 0.4; // the third colour
-    rig.channel.rack.get_mut(second).unwrap().params[honeydew_audio::mseg::POLARITY] = 1.0;
+    let base = honeydew_audio::mseg::page_base(0);
+    rig.channel.rack.get_mut(second).unwrap().params[base + AMOUNT] = 0.25; // -50 %
+    rig.channel.rack.get_mut(second).unwrap().params[base + honeydew_audio::mseg::COLOR] =
+        2.0 / 9.0; // the third colour
+    rig.channel.rack.get_mut(second).unwrap().params[base + honeydew_audio::mseg::POLARITY] = 1.0;
     let channel_id = rig.channel.id;
     let target = |param| AutomationTarget {
         instance_id: filter,
@@ -4685,6 +4687,7 @@ fn an_msegs_target_gets_a_ring_in_its_own_colour_and_the_menu_lists_all_modules(
     for (modulator, param) in [(first, 1), (second, 2)] {
         rig.channel.file.modulations.push(crate::song::Modulation {
             modulator,
+            slot: 0,
             channel: channel_id,
             target: target(param),
         });
@@ -4722,7 +4725,7 @@ fn the_map_button_takes_the_next_touched_control_as_the_target() {
     let map = rig.text_last("Map");
     rig.click(map.center());
     rig.frame(vec![]);
-    assert_eq!(rig.rack.mapping, Some(mseg));
+    assert_eq!(rig.rack.mapping, Some((mseg, 0)));
     assert!(rig.channel.file.modulations.is_empty());
     // A control of the Filter card (the texts above the MSEG's own).
     let texts: Vec<String> = rig.shapes_text();
@@ -5088,7 +5091,7 @@ fn an_msegs_settings_copy_to_another_without_the_target() {
             param: 3,
         },
     ));
-    assert!(retarget(&mut rig.channel.file.modulations, b, to));
+    assert!(retarget(&mut rig.channel.file.modulations, b, 0, to));
     rig.rack.card_menu = Some((a, pos2(300.0, 200.0)));
     rig.frame(vec![]);
     rig.frame(vec![]);

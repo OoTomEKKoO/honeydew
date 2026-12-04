@@ -969,17 +969,28 @@ impl Reader {
                         }
                     }
                 }
-                // Honeydew's own Modulator targets (`flm::write`); a Modulator's repeated target is ignored.
-                b"HDMd" => {
+                // Honeydew's own Modulator targets (`flm::write`): an `HDM2` has each one's page, an older `HDMd` has none
+                // (page 0). A Modulator's page's repeated target is ignored.
+                tag @ (b"HDMd" | b"HDM2") => {
                     let mut reader = child.reader();
-                    while let (Ok(modulator), Ok(id), Ok(instance_id), Ok(param)) =
-                        (reader.i32(), reader.i32(), reader.i32(), reader.i32())
-                    {
+                    let paged = tag == b"HDM2";
+                    while let Ok(modulator) = reader.i32() {
+                        let slot = if paged { reader.i32() } else { Ok(0) };
+                        let (Ok(slot), Ok(id), Ok(instance_id), Ok(param)) =
+                            (slot, reader.i32(), reader.i32(), reader.i32())
+                        else {
+                            break;
+                        };
+                        let slot = slot.clamp(0, 255) as u8;
                         let modulations = &mut channel.file.modulations;
-                        if !modulations.iter().any(|m| m.modulator == modulator) {
+                        if !modulations
+                            .iter()
+                            .any(|m| (m.modulator, m.slot) == (modulator, slot))
+                        {
                             self.charge(size_of::<Modulation>(), &child.path)?;
                             modulations.push(Modulation {
                                 modulator,
+                                slot,
                                 channel: id,
                                 target: AutomationTarget { instance_id, param },
                             });

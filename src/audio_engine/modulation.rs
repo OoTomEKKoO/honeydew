@@ -34,6 +34,8 @@ const SMOOTH_SECS: f32 = 0.01;
 /// target ([`wired`]).
 pub(super) struct Wire {
     pub source: (usize, i32),
+    /// An MSEG's page that drives it (0 for any other Modulator).
+    pub slot: u8,
     pub channel: usize,
     pub target: AutomationTarget,
 }
@@ -52,6 +54,7 @@ pub(super) fn wired(song: &Song) -> Vec<Wire> {
             ) {
                 wires.push(Wire {
                     source: (c, m.modulator),
+                    slot: m.slot,
                     channel,
                     target: m.target,
                 });
@@ -80,9 +83,9 @@ struct Target {
 /// The engine's modulated params and their Modulators.
 #[derive(Default)]
 pub(super) struct Modulations {
-    /// Each Modulator: its channel, its instance id, its target's index in `targets` and, for a controller, its
-    /// smoothed output (NaN until it has one).
-    sources: Vec<(usize, i32, usize, f32)>,
+    /// Each Modulator: its channel, its instance id, its target's index in `targets`, for a controller its
+    /// smoothed output (NaN until it has one) and, for an MSEG, its page.
+    sources: Vec<(usize, i32, usize, f32, u8)>,
     targets: Vec<Target>,
     /// By target, its value as the last segment set it; NaN while not modulated (the engine's
     /// `AudioRenderer::modulated`).
@@ -130,7 +133,7 @@ impl Modulations {
                 }
             };
             this.sources
-                .push((wire.source.0, wire.source.1, t, f32::NAN));
+                .push((wire.source.0, wire.source.1, t, f32::NAN, wire.slot));
             this.keys.push(0);
         }
         this
@@ -168,7 +171,7 @@ impl SongAudioEngine {
         }
         let step = 1.0 - (-(frames as f32) / (SMOOTH_SECS * self.sample_rate)).exp();
         for at in 0..self.modulation.sources.len() {
-            let (channel, id, t, _) = self.modulation.sources[at];
+            let (channel, id, t, _, slot) = self.modulation.sources[at];
             // An MSEG hears the keys of its channel: whether any is down, and whether one was struck since the last
             // segment.
             let keys = self.sounding.get(channel).copied().unwrap_or(0);
@@ -208,7 +211,8 @@ impl SongAudioEngine {
                     self.modulation.targets[t].live = true;
                 }
                 None if active => {
-                    self.modulation.targets[t].sum += effect.map_or(0.0, AudioEffect::modulation);
+                    self.modulation.targets[t].sum +=
+                        effect.map_or(0.0, |e| e.modulation_of(usize::from(slot)));
                     self.modulation.targets[t].live = true;
                 }
                 // Stopped: the next start takes the output as it is.
@@ -265,6 +269,7 @@ mod tests {
         module.sidechain = keyed.then_some(a);
         ch.file.modulations.push(Modulation {
             modulator: id,
+            slot: 0,
             channel: b,
             target,
         });
@@ -319,7 +324,7 @@ mod tests {
     /// A Snake with its Custom page on a target moves it step by step: each step's `(2v − 1) · Amount`, for as long as a
     /// held key keeps the sequence running, and the target is back at its base after.
     /// `song(..)` with an MSEG in place of the Modulator, its params set by `set`, its one target B's Pan.
-    fn mseg_song(set: impl FnOnce(&mut Vec<f32>)) -> Song {
+    fn mseg_song(set: impl FnOnce(&mut [f32])) -> Song {
         use honeydew_audio::mseg::MSEG;
         let mut song = song(&[], false, PAN);
         let b = song.channels[1].id;
@@ -327,9 +332,11 @@ mod tests {
         ch.rack.modules.retain(|m| m.type_id != MODULATOR);
         ch.file.modulations.clear();
         let id = ch.rack.add(MSEG);
-        set(&mut ch.rack.get_mut(id).unwrap().params);
+        // The first page's params, with the page's own indices.
+        set(&mut ch.rack.get_mut(id).unwrap().params[honeydew_audio::mseg::page_base(0)..]);
         ch.file.modulations.push(Modulation {
             modulator: id,
+            slot: 0,
             channel: b,
             target: PAN,
         });
@@ -369,6 +376,38 @@ mod tests {
         let mut out = vec![0.0; 256 * 2];
         engine.render(&mut out, 2);
         assert_eq!(value(&engine, PAN), base);
+    }
+
+    #[test]
+    fn an_msegs_second_page_drives_its_own_target_and_a_page_that_is_off_does_nothing() {
+        use honeydew_audio::mseg as g;
+        let ramp = |on: f32| {
+            let mut song = mseg_song(|_| {});
+            let ch = &mut song.channels[1];
+            ch.file.modulations[0].slot = 1;
+            let id = ch.file.modulations[0].modulator;
+            let params = &mut ch.rack.get_mut(id).unwrap().params;
+            let base = g::page_base(1);
+            g::set_curve(
+                &mut params[base..],
+                &g::Curve::lines(&[(0.0, 0.0), (1.0, 1.0)]),
+            );
+            params[base] = on;
+            params[base + g::AMOUNT] = 0.75;
+            song
+        };
+        // Page 2 on: Pan rises along its ramp, though page 1 (which has the default triangle) is wired to nothing.
+        let mut engine = SongAudioEngine::new(&ramp(1.0), RATE).unwrap();
+        let base = value(&engine, PAN);
+        engine.play();
+        let run = values(&mut engine, 2 * 48_000, PAN);
+        assert!(run[run.len() / 2] - base > 0.15, "{:?}", &run[..8]);
+        // Page 2 off (the default): the target stays at its base.
+        let mut engine = SongAudioEngine::new(&ramp(0.0), RATE).unwrap();
+        let base = value(&engine, PAN);
+        engine.play();
+        let run = values(&mut engine, 2 * 48_000, PAN);
+        assert!(run.iter().all(|v| (v - base).abs() < 1e-4), "{run:?}");
     }
 
     #[test]
@@ -420,6 +459,7 @@ mod tests {
         }
         song.channels[1].file.modulations.push(Modulation {
             modulator: id,
+            slot: 0,
             channel: b,
             target: PAN,
         });
@@ -478,6 +518,7 @@ mod tests {
             .0;
         song.channels[1].file.modulations.push(Modulation {
             modulator: id,
+            slot: 0,
             channel: b,
             target: cutoff,
         });
@@ -557,6 +598,7 @@ mod tests {
             let mut song = base.clone();
             song.channels[1].file.modulations.push(Modulation {
                 modulator: id,
+                slot: 0,
                 channel: channel_id,
                 target,
             });
@@ -608,6 +650,7 @@ mod tests {
         let id = crate::plugins::add(&mut ch.rack, b, uid, 1).unwrap();
         ch.file.modulations.push(Modulation {
             modulator: id,
+            slot: 0,
             channel: b,
             target: VOLUME,
         });

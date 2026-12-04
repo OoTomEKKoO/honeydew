@@ -2048,11 +2048,12 @@ fn a_modulator_and_its_target_survive_a_save_and_go_with_the_targets_channel() {
     };
     ch.file.modulations.push(crate::song::Modulation {
         modulator: id,
+        slot: 0,
         channel: source,
         target: pan,
     });
     let bytes = crate::flm::write(&song).unwrap();
-    assert_eq!(bytes.windows(4).filter(|w| *w == b"HDMd").count(), 1);
+    assert_eq!(bytes.windows(4).filter(|w| *w == b"HDM2").count(), 1);
     let read = crate::flm::read(&bytes).unwrap();
     assert_eq!(read.channels[2].rack, song.channels[2].rack);
     assert_eq!(
@@ -2062,6 +2063,38 @@ fn a_modulator_and_its_target_survive_a_save_and_go_with_the_targets_channel() {
     // Deleting the target's channel clears it.
     song.delete_channel(1);
     assert_eq!(song.channels[1].file.modulations, []);
+}
+
+/// An MSEG's pages each keep their own target over a save, and its three pages' params come back whole.
+#[test]
+fn an_msegs_pages_keep_their_targets_and_params_over_a_save() {
+    use honeydew_audio::mseg as g;
+    let mut song = Song::default();
+    song.add_channel(ChannelKind::Synth(SynthKind::MiniSynth));
+    let id = song.channels[1].rack.add(g::MSEG);
+    let channel = song.channels[1].id;
+    let ch = &mut song.channels[1];
+    let params = &mut ch.rack.get_mut(id).unwrap().params;
+    assert_eq!(params.len(), g::MODULE_PARAMS);
+    (params[g::page_base(1)], params[g::page_base(2) + g::SMOOTH]) = (1.0, 0.6);
+    for (slot, param) in [(0, 1), (2, 2)] {
+        ch.file.modulations.push(crate::song::Modulation {
+            modulator: id,
+            slot,
+            channel,
+            target: AutomationTarget {
+                instance_id: 0,
+                param,
+            },
+        });
+    }
+    let bytes = crate::flm::write(&song).unwrap();
+    let read = crate::flm::read(&bytes).unwrap();
+    assert_eq!(read.channels[1].rack, song.channels[1].rack);
+    assert_eq!(
+        read.channels[1].file.modulations,
+        song.channels[1].file.modulations
+    );
 }
 
 #[test]

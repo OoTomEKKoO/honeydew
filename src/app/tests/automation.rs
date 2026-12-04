@@ -540,6 +540,7 @@ fn modulate_recent_control_sets_a_modulators_target_in_one_undo_step() {
     rig.frame(vec![]);
     let set = vec![crate::song::Modulation {
         modulator,
+        slot: 0,
         channel: id,
         target: DRIVE,
     }];

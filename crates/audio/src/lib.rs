@@ -113,7 +113,7 @@ pub fn effect_info(id: u16) -> Option<EffectInfo> {
         lemon::LIMITER => ("Lemon Limiter", lemon::LIMITER_SAFETY + 1),
         dynamic_eq::DYNAMIC_EQ => ("Dynamic EQ", dynamic_eq::PARAMS),
         modulator::MODULATOR => ("Modulator", modulator::PARAMS),
-        mseg::MSEG => ("MSEG", mseg::PARAMS),
+        mseg::MSEG => ("MSEG", mseg::MODULE_PARAMS),
         de_esser::DE_ESSER => ("De-esser", de_esser::PARAMS),
         denoise::DENOISE => ("Denoise", denoise::PARAMS),
         half_time::HALF_TIME => ("Half Time", half_time::PARAMS),
@@ -526,7 +526,7 @@ impl AudioEffect {
                 modulator::DEFAULTS.to_vec(),
                 Processor::Modulator(Box::default()),
             ),
-            mseg::MSEG => (mseg::defaults(), Processor::Mseg(Box::default())),
+            mseg::MSEG => (mseg::module_defaults(), Processor::Mseg(Box::default())),
             de_esser::DE_ESSER => {
                 let state = de_esser::DeEsserState::new(&de_esser::DEFAULTS, sample_rate);
                 (
@@ -763,11 +763,16 @@ impl AudioEffect {
     /// A Modulator's offset for its target, normalized: Amount × its signal as its last block left it
     /// ([`modulator`]); 0 while it is bypassed, and for any other effect.
     pub fn modulation(&self) -> f32 {
+        self.modulation_of(0)
+    }
+
+    /// The offset of an MSEG's page `slot` (its own on/off switch applies); any other effect has the one.
+    pub fn modulation_of(&self, slot: usize) -> f32 {
         match &self.processor {
             Processor::Modulator(state) if self.common.runs(self.params[0] >= 0.5) => {
                 state.offset()
             }
-            Processor::Mseg(state) if self.common.runs(self.params[0] >= 0.5) => state.offset(),
+            Processor::Mseg(state) if self.common.runs(self.params[0] >= 0.5) => state.offset(slot),
             _ => 0.0,
         }
     }
@@ -977,7 +982,7 @@ enum Processor {
     LemonLimiter(Box<lemon::LimiterFx>),
     DynamicEq(Box<dynamic_eq::DynamicEqState>),
     Modulator(Box<modulator::ModulatorState>),
-    Mseg(Box<mseg::MsegState>),
+    Mseg(Box<mseg::MsegBank>),
     DeEsser(Box<de_esser::DeEsserState>),
     Denoise(Box<denoise::DenoiseState>),
     HalfTime(Box<half_time::HalfTimeState>),

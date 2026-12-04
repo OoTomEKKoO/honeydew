@@ -2,7 +2,7 @@
 //! The curve's points and skews are params too (a value each, no display of their own: the panel draws and edits
 //! them), so that the audio gets every edit of the curve as a plain param change, with no rebuild.
 
-use honeydew_audio::mseg::{self as m, DIVISIONS, GRIDS, MAX_POINTS, PARAMS};
+use honeydew_audio::mseg::{self as m, DIVISIONS, GRIDS, MAX_POINTS, MODULE_PARAMS, PAGES, PARAMS};
 
 use super::{Display, Fmt, ModuleSpec, ParamSpec as P, Sign};
 
@@ -10,7 +10,9 @@ const MODES: &[&str] = &["Loop", "One-Shot", "Envelope"];
 const TRIGGERS: &[&str] = &["Sync", "Audio", "MIDI"];
 const POLARITIES: &[&str] = &["Unipolar", "Bipolar"];
 /// The editor's colours, in the order of the panel's palette (`panels::fx::mseg::palette`).
-const COLORS: &[&str] = &["Green", "Blue", "Orange", "Red", "Pink", "Yellow"];
+const COLORS: &[&str] = &[
+    "Green", "Blue", "Orange", "Red", "Pink", "Yellow", "Cyan", "Purple", "White", "Lime",
+];
 const DIVISION_NAMES: &[&str] = &{
     let mut names = [""; DIVISIONS.len()];
     let mut i = 0;
@@ -30,7 +32,8 @@ const GRID_NAMES: &[&str] = &{
     names
 };
 
-static PARAM_SPECS: [P; PARAMS] = {
+/// One page's params (its own on/off first), as a new module's first page has them.
+const PAGE_SPECS: [P; PARAMS] = {
     let mut p = [P::ENABLE; PARAMS];
     p[m::MODE] = P::menu("Mode", 0.0, MODES);
     p[m::TRIGGER] = P::menu("Trigger", 0.0, TRIGGERS);
@@ -70,6 +73,31 @@ static PARAM_SPECS: [P; PARAMS] = {
     p[m::POINT + 3] = curve(1.0);
     p[m::POINT + 2] = curve(0.5);
     p[m::POINT + 4] = curve(1.0);
+    p
+};
+
+/// The module's params: its own on/off, then [`PAGES`] pages, the first on and the others off, each with its own colour
+/// (green, blue, red).
+static PARAM_SPECS: [P; MODULE_PARAMS] = {
+    let mut p = [P::ENABLE; MODULE_PARAMS];
+    let mut k = 0;
+    while k < PAGES {
+        let base = m::page_base(k);
+        let mut i = 0;
+        while i < PARAMS {
+            p[base + i] = PAGE_SPECS[i];
+            i += 1;
+        }
+        if k > 0 {
+            p[base] = P::toggle("Enable", 0.0);
+        }
+        p[base + m::COLOR] = P::menu(
+            "Color",
+            m::PAGE_COLORS[k] as f32 / (m::COLORS - 1) as f32,
+            COLORS,
+        );
+        k += 1;
+    }
     p
 };
 

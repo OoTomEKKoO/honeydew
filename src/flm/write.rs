@@ -491,14 +491,21 @@ fn write_channel(writer: &mut ChunkWriter, channel: &Channel, row: usize) -> Res
         })?;
     }
     // Honeydew's own Modulator targets, those of its rack's modules, only when there are any: `i32` the Modulator's
-    // instance id, the target's channel id, instance id and param, each.
+    // instance id, its page (an MSEG's), the target's channel id, instance id and param, each. (An `HDMd` of the
+    // versions before the pages has no page; it is still read.)
     let modulations = (channel.file.modulations.iter())
         .filter(|m| channel.rack.get(m.modulator).is_some())
         .collect::<Vec<_>>();
     if !modulations.is_empty() {
-        writer.chunk(*b"HDMd", |writer| {
+        writer.chunk(*b"HDM2", |writer| {
             for m in modulations {
-                for v in [m.modulator, m.channel, m.target.instance_id, m.target.param] {
+                for v in [
+                    m.modulator,
+                    i32::from(m.slot),
+                    m.channel,
+                    m.target.instance_id,
+                    m.target.param,
+                ] {
                     writer.i32(v)?;
                 }
             }

@@ -56,7 +56,24 @@ pub const MAX_POINTS: usize = 16;
 pub const SEGMENT: usize = POINT + 2 * MAX_POINTS;
 pub const PARAMS: usize = SEGMENT + (MAX_POINTS - 1);
 /// How many colours the editor offers.
-pub const COLORS: usize = 6;
+pub const COLORS: usize = 10;
+
+/// A module holds this many MSEGs, its pages: each a full set of [`PARAMS`] params (the page's own on/off switch first),
+/// one after another from param 1 (param 0 is the module's own switch).
+pub const PAGES: usize = 3;
+/// The module's param count.
+pub const MODULE_PARAMS: usize = 1 + PAGES * PARAMS;
+
+/// Where page `k`'s params start in the module's.
+pub const fn page_base(k: usize) -> usize {
+    1 + k * PARAMS
+}
+
+/// Page `k`'s params in the module's.
+pub fn page(params: &[f32], k: usize) -> &[f32] {
+    let at = page_base(k.min(PAGES - 1)).min(params.len());
+    &params[at..(at + PARAMS).min(params.len())]
+}
 
 /// The cycle lengths in beats, with their names, longest first (the triplets in their place by length): 16 bars to
 /// 1/32.
@@ -93,7 +110,7 @@ pub const GRIDS: [(u32, &str); 7] = [
     (24, "1/16T"),
 ];
 
-/// A new module's curve: a triangle with its peak at the top in the middle, over a cycle of one bar, Loop, synced,
+/// A new page's params: a triangle with its peak at the top in the middle, over a cycle of one bar, Loop, synced,
 /// +100 %, Unipolar.
 pub fn defaults() -> Vec<f32> {
     let mut p = vec![0.0; PARAMS];
@@ -104,6 +121,21 @@ pub fn defaults() -> Vec<f32> {
     p[GRID] = 2.0 / 6.0; // 1/8, the third of seven
     p[SKEW] = 0.5;
     set_curve(&mut p, &Curve::lines(&[(0.0, 0.0), (0.5, 1.0), (1.0, 0.0)]));
+    p
+}
+
+/// The colour each page starts with, as the palette's indices: green, blue, red.
+pub const PAGE_COLORS: [usize; PAGES] = [0, 1, 3];
+
+/// A new module's params: the module on, then each page as [`defaults`] with its own colour, and only the first page on.
+pub fn module_defaults() -> Vec<f32> {
+    let mut p = vec![1.0];
+    for (k, &color) in PAGE_COLORS.iter().enumerate() {
+        let mut page = defaults();
+        page[0] = if k == 0 { 1.0 } else { 0.0 };
+        page[COLOR] = color as f32 / (COLORS - 1) as f32;
+        p.extend(page);
+    }
     p
 }
 
@@ -468,6 +500,80 @@ impl MsegState {
     /// Where in its cycle it stands, 0…1: the editor's playhead.
     pub fn shown_phase(&self) -> f32 {
         self.shown
+    }
+}
+
+/// The module's MSEGs, one [`MsegState`] a page: each runs only while its page is on.
+pub struct MsegBank {
+    pages: [MsegState; PAGES],
+    on: [bool; PAGES],
+}
+
+impl Default for MsegBank {
+    fn default() -> Self {
+        Self {
+            pages: Default::default(),
+            on: [true, false, false],
+        }
+    }
+}
+
+impl MsegBank {
+    /// Takes the module's params: each page its own part.
+    pub fn refresh(&mut self, params: &[f32], sample_rate: f32) {
+        for (k, state) in self.pages.iter_mut().enumerate() {
+            let own = page(params, k);
+            state.refresh(own, sample_rate);
+            self.on[k] = own.first().is_some_and(|&on| on >= 0.5);
+        }
+    }
+
+    pub fn reset(&mut self) {
+        self.pages.iter_mut().for_each(MsegState::reset);
+    }
+
+    pub fn set_notes(&mut self, held: bool, hit: bool) {
+        self.pages
+            .iter_mut()
+            .for_each(|state| state.set_notes(held, hit));
+    }
+
+    /// Whether a page that is on runs without the transport.
+    pub fn free_running(&self) -> bool {
+        (0..PAGES).any(|k| self.on[k] && self.pages[k].free_running())
+    }
+
+    /// The start of a block: only the pages that are on move.
+    pub fn prepare_block(&mut self, context: ProcessContext) {
+        for k in 0..PAGES {
+            if self.on[k] {
+                self.pages[k].prepare_block(context);
+            }
+        }
+    }
+
+    pub fn process_frame(&mut self, l: f32, r: f32, key: (f32, f32)) -> (f32, f32) {
+        for k in 0..PAGES {
+            if self.on[k] {
+                self.pages[k].process_frame(l, r, key);
+            }
+        }
+        (l, r)
+    }
+
+    /// Page `k`'s offset for its target: 0 while it is off.
+    pub fn offset(&self, k: usize) -> f32 {
+        match self.on.get(k) {
+            Some(true) => self.pages[k].offset(),
+            _ => 0.0,
+        }
+    }
+
+    /// Page `k`'s curve value and place in its cycle, for the panel.
+    pub fn shown(&self, k: usize) -> (f32, f32) {
+        self.pages
+            .get(k)
+            .map_or((0.0, 0.0), |s| (s.signal(), s.shown_phase()))
     }
 }
 

@@ -924,6 +924,17 @@ fn modulator_menu(recent: bool, target: bool, controller: bool) -> [PopupItem<Ca
     ]
 }
 
+impl RackPanel {
+    /// The MSEG page the card of module `id` of type `type_id` on channel `channel` shows (0 for any other module).
+    fn card_page(&self, channel: usize, id: i32, type_id: u16) -> u8 {
+        if type_id != honeydew_audio::mseg::MSEG {
+            return 0;
+        }
+        let tab = (self.panels.get(&(channel, id, type_id))).map_or(0, |c| c.state.tab);
+        tab.min(honeydew_audio::mseg::PAGES - 1) as u8
+    }
+}
+
 /// An MSEG's ≡ menu items after [`modulator_menu`]'s: `Copy settings` and `Paste settings`, the latter enabled once
 /// something was copied.
 fn mseg_settings_menu(pasteable: bool) -> [PopupItem<CardAction>; 2] {
@@ -954,18 +965,20 @@ fn builder_item(full: bool) -> Option<PopupItem<CardAction>> {
     desktop.then(|| PopupItem::new(CardAction::NewFromSamples, 0, row, label))
 }
 
-/// The Modulator `modulator` of a channel whose targets are `modulations` drives `to` (a channel id and a param), or
+/// The Modulator `modulator` (an MSEG's page `slot`) of a channel whose targets are `modulations` drives `to` (a channel id and a param), or
 /// nothing; whether that changed them.
 pub fn retarget(
     modulations: &mut Vec<Modulation>,
     modulator: i32,
+    slot: u8,
     to: Option<(i32, AutomationTarget)>,
 ) -> bool {
     let before = modulations.clone();
-    modulations.retain(|m| m.modulator != modulator);
+    modulations.retain(|m| (m.modulator, m.slot) != (modulator, slot));
     if let Some((channel, target)) = to {
         modulations.push(Modulation {
             modulator,
+            slot,
             channel,
             target,
         });
@@ -975,7 +988,7 @@ pub fn retarget(
 
 /// The names of the targets of channel `channel`'s Modulators, by their instance id: `» <channel> · <param>`, for
 /// those whose target is still there.
-pub fn modulation_names(song: &Song, channel: usize) -> Vec<(i32, String)> {
+pub fn modulation_names(song: &Song, channel: usize) -> Vec<((i32, u8), String)> {
     let Some(ch) = song.channels.get(channel) else {
         return Vec::new();
     };
@@ -984,7 +997,7 @@ pub fn modulation_names(song: &Song, channel: usize) -> Vec<(i32, String)> {
             let index = song.channels.iter().position(|c| c.id == m.channel)?;
             let label = song.automation_label(index, m.target)?;
             Some((
-                m.modulator,
+                (m.modulator, m.slot),
                 format!("» {} · {label}", song.channels[index].name),
             ))
         })
@@ -1022,13 +1035,17 @@ pub fn rings(song: &Song, channel_id: i32) -> Vec<Ring> {
             if m.channel != channel_id || m.target.instance_id == 0 {
                 continue;
             }
+            // The page's own params; a page that is off modulates nothing and has no ring.
+            let page = honeydew_audio::mseg::page(&mseg.params, usize::from(m.slot));
+            if page.first().is_none_or(|&on| on < 0.5) {
+                continue;
+            }
             // 100 % sweeps the whole travel one way when unipolar; a bipolar curve swings half the travel each way
             // ([`honeydew_audio::mseg`]'s Amount).
-            let bipolar =
-                (mseg.params.get(honeydew_audio::mseg::POLARITY)).is_some_and(|&v| v >= 0.5);
-            let full = 2.0 * mseg.params.get(AMOUNT).copied().unwrap_or(1.0) - 1.0;
+            let bipolar = (page.get(honeydew_audio::mseg::POLARITY)).is_some_and(|&v| v >= 0.5);
+            let full = 2.0 * page.get(AMOUNT).copied().unwrap_or(1.0) - 1.0;
             let amount = if bipolar { 0.5 * full } else { full };
-            let color = crate::panels::mseg_color_index(&mseg.params);
+            let color = crate::panels::mseg_color_index(page);
             rings.push(Ring {
                 instance_id: m.target.instance_id,
                 param: m.target.param.max(0) as usize,
@@ -1498,7 +1515,7 @@ pub struct RackPanel {
     /// The recent control, by channel id, for a Modulator's `Modulate recent control`, and the names of the rack's
     /// Modulators' targets ([`modulation_names`]): the host sets them each frame.
     pub recent: Option<(i32, AutomationTarget)>,
-    pub modulations: Vec<(i32, String)>,
+    pub modulations: Vec<((i32, u8), String)>,
     /// The instance ids of the rack's MSEGs in rack order (the colour of each is its place), and the rings the MSEGs
     /// of the whole song draw on this channel's knobs ([`rings`]): the host sets them each frame.
     pub rings: Vec<Ring>,
@@ -1515,9 +1532,11 @@ pub struct RackPanel {
     /// The open menu of a Snake's modulation target: its card, its centre and, on the second level, the module whose
     /// params it lists (an index of the modules after the Snake, [`Self::snake_menu`]).
     snake_menu: Option<(i32, Pos2, Option<usize>)>,
+    /// The MSEG page whose target [`Self::snake_menu`] picks (0 for a Snake).
+    snake_slot: u8,
     /// The MSEG whose `Map` button is lit: the next control touched on a card of the channel becomes its target
     /// ([`Self::map_pick`]).
-    mapping: Option<i32>,
+    mapping: Option<(i32, u8)>,
     /// The control touched while [`Self::mapping`]: the card's module and the param.
     map_pick: Option<AutomationTarget>,
     /// The card held to reorder it. Meanwhile every card shows minimized, a view the song does not hold.
@@ -2576,7 +2595,12 @@ impl RackPanel {
         let source = (module.key_source())
             .and_then(|id| self.targets.iter().find(|t| t.id == id))
             .map(|source| format!("SC: {}", source.name));
-        let target = self.modulations.iter().find(|(k, _)| *k == id);
+        // An MSEG names the target of the page its card shows (the first one with a target when that has none).
+        let page =
+            (self.panels.get(&(self.channel, id, module.type_id))).map_or(0, |c| c.state.tab);
+        let target = (self.modulations.iter())
+            .find(|((k, slot), _)| *k == id && usize::from(*slot) == page)
+            .or_else(|| self.modulations.iter().find(|((k, _), _)| *k == id));
         let tags = [source, target.map(|(_, t)| t.clone())];
         let tag = tags.into_iter().flatten().collect::<Vec<_>>().join("   ");
         let name = match (!tag.is_empty()).then_some(tag) {
@@ -2770,37 +2794,47 @@ impl RackPanel {
             module.type_id,
             honeydew_audio::snake::SNAKE | honeydew_audio::mseg::MSEG
         ) {
-            let name = (self.modulations.iter().find(|(k, _)| *k == id))
-                .and_then(|(_, tag)| tag.rsplit(" · ").next())
-                .and_then(|param| param.split(" : ").next())
-                .map(str::to_owned);
-            match name {
+            let name_of = |slot: u8| {
+                (self.modulations.iter().find(|(k, _)| *k == (id, slot)))
+                    .and_then(|(_, tag)| tag.rsplit(" · ").next())
+                    .and_then(|param| param.split(" : ").next())
+                    .map(str::to_owned)
+            };
+            match name_of(0) {
                 Some(name) => state.texts.insert(panels::SNAKE_TARGET_TEXT, name),
                 None => state.texts.remove(&panels::SNAKE_TARGET_TEXT),
             };
-            // An MSEG's `Dest` dropdown shows the same name.
-            match state.texts.get(&panels::SNAKE_TARGET_TEXT).cloned() {
-                Some(name) => state.texts.insert(panels::MSEG_DEST, name),
-                None => state.texts.remove(&panels::MSEG_DEST),
-            };
+            // An MSEG's `Dest` dropdown of each page shows its page's target.
+            for page in 0..honeydew_audio::mseg::PAGES {
+                let dest = panels::mseg_dest(page);
+                match name_of(page as u8) {
+                    Some(name) => state.texts.insert(dest, name),
+                    None => state.texts.remove(&dest),
+                };
+            }
         }
         // The `Map` button of an MSEG is lit (blinking) while it waits for a control.
         let is_mseg = module.type_id == honeydew_audio::mseg::MSEG;
         if is_mseg {
-            let waiting = self.mapping == Some(id);
-            let blink = waiting && (ui.input(|i| i.time) * 2.5).fract() < 0.5;
-            state
-                .settings
-                .insert(panels::MSEG_MAP, f32::from(u8::from(blink)));
-            if waiting {
-                ui.ctx()
-                    .request_repaint_after(std::time::Duration::from_millis(100));
+            for page in 0..honeydew_audio::mseg::PAGES {
+                let waiting = self.mapping == Some((id, page as u8));
+                let blink = waiting && (ui.input(|i| i.time) * 2.5).fract() < 0.5;
+                state
+                    .settings
+                    .insert(panels::mseg_map(page), f32::from(u8::from(blink)));
+                if waiting {
+                    ui.ctx()
+                        .request_repaint_after(std::time::Duration::from_millis(100));
+                }
             }
         }
         let shown = panels::show(ui, cx, panel, module, state, content, ink);
-        if is_mseg && shown.settings.contains(&panels::MSEG_MAP) {
-            crate::haptics::fine(ui.ctx());
-            self.mapping = (self.mapping != Some(id)).then_some(id);
+        for page in (0..honeydew_audio::mseg::PAGES).filter(|_| is_mseg) {
+            if shown.settings.contains(&panels::mseg_map(page)) {
+                crate::haptics::fine(ui.ctx());
+                let own = Some((id, page as u8));
+                self.mapping = (self.mapping != own).then_some((id, page as u8));
+            }
         }
         // A control touched while an MSEG waits for its target.
         if let (Some(p), true) = (shown.pressed.or(shown.pick.map(|(p, _)| p)), !is_mseg)
@@ -2811,13 +2845,18 @@ impl RackPanel {
                 param: p as i32,
             });
         }
-        if matches!(
-            module.type_id,
-            honeydew_audio::snake::SNAKE | honeydew_audio::mseg::MSEG
-        ) && (state.flags.remove(panels::flag::SNAKE_TARGET).is_some()
-            || shown.settings.contains(&panels::MSEG_DEST))
+        if module.type_id == honeydew_audio::snake::SNAKE
+            && state.flags.remove(panels::flag::SNAKE_TARGET).is_some()
         {
-            self.snake_menu = Some((id, content.center(), None));
+            (self.snake_menu, self.snake_slot) = (Some((id, content.center(), None)), 0);
+        }
+        if is_mseg {
+            let page = (0..honeydew_audio::mseg::PAGES)
+                .find(|&k| shown.settings.contains(&panels::mseg_dest(k)));
+            if let Some(page) = page {
+                (self.snake_menu, self.snake_slot) =
+                    (Some((id, content.center(), None)), page as u8);
+            }
         }
         let pressed = shown.pressed.map(|p| (p, None));
         let picked = shown.pick.map(|(p, pick)| (p, Some(pick)));
@@ -3066,8 +3105,9 @@ impl RackPanel {
         const CLEAR: usize = usize::MAX;
         const BACK: usize = usize::MAX - 1;
         const MODULE: usize = 1 << 20;
+        let slot = self.snake_slot;
         let current = (channel.file.modulations.iter())
-            .find(|m| m.modulator == id)
+            .find(|m| (m.modulator, m.slot) == (id, slot))
             .map(|m| m.target);
         let mut items = Vec::new();
         match level {
@@ -3114,7 +3154,7 @@ impl RackPanel {
         let mut close = result.close;
         match result.selected {
             Some(CLEAR) => {
-                actions.replace_song |= retarget(&mut channel.file.modulations, id, None);
+                actions.replace_song |= retarget(&mut channel.file.modulations, id, slot, None);
                 close = true;
             }
             Some(BACK) => self.snake_menu = Some((id, at, None)),
@@ -3125,7 +3165,7 @@ impl RackPanel {
             Some(i) => {
                 if let Some((target, _)) = level.and_then(|m| modules[m].params.get(i)) {
                     let to = Some((channel.id, *target));
-                    actions.replace_song |= retarget(&mut channel.file.modulations, id, to);
+                    actions.replace_song |= retarget(&mut channel.file.modulations, id, slot, to);
                 }
                 close = true;
             }
@@ -3152,12 +3192,12 @@ impl RackPanel {
         self.snake_menu(ui, cx, channel, actions);
         // `Map`: the control touched while it waited is the MSEG's target (module params of this channel; the MSEG's
         // own controls and a second tap on `Map` end it instead).
-        if let (Some(mseg), Some(target)) = (self.mapping, self.map_pick.take())
+        if let (Some((mseg, slot)), Some(target)) = (self.mapping, self.map_pick.take())
             && channel.rack.get(target.instance_id).is_some()
             && target.instance_id != mseg
         {
             let to = Some((channel.id, target));
-            actions.replace_song |= retarget(&mut channel.file.modulations, mseg, to);
+            actions.replace_song |= retarget(&mut channel.file.modulations, mseg, slot, to);
             self.mapping = None;
         }
         let ctx = ui.ctx();
@@ -3173,7 +3213,9 @@ impl RackPanel {
             let controller = plugin.is_some_and(crate::plugins::builtin::controller);
             let mseg = module.type_id == honeydew_audio::mseg::MSEG;
             if module.type_id == honeydew_audio::modulator::MODULATOR || mseg || controller {
-                let target = self.modulations.iter().any(|(m, _)| *m == id);
+                // An MSEG's menu acts on the page its card shows.
+                let slot = self.card_page(index, id, module.type_id);
+                let target = self.modulations.iter().any(|(m, _)| *m == (id, slot));
                 items.extend(modulator_menu(self.recent.is_some(), target, controller));
             }
             if mseg {
@@ -3221,7 +3263,10 @@ impl RackPanel {
                 // two MSEGs never fight over a param.
                 let changed = (channel.rack.get_mut(id))
                     .is_some_and(|m| paste_settings(&mut m.params, copied));
-                let cleared = retarget(&mut channel.file.modulations, id, None);
+                let mut cleared = false;
+                for slot in 0..honeydew_audio::mseg::PAGES as u8 {
+                    cleared |= retarget(&mut channel.file.modulations, id, slot, None);
+                }
                 actions.replace_song |= changed || cleared;
             }
             if selected == Some(CardAction::TogglePages) {
@@ -3234,7 +3279,8 @@ impl RackPanel {
                 _ => None,
             };
             if let Some(to) = to {
-                actions.replace_song |= retarget(&mut channel.file.modulations, id, to);
+                let slot = self.card_page(index, id, channel.rack.get(id).map_or(0, |m| m.type_id));
+                actions.replace_song |= retarget(&mut channel.file.modulations, id, slot, to);
             }
             if selected == Some(CardAction::SetRange) {
                 // One key-learn at a time: another card's ends.

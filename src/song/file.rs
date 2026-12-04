@@ -322,6 +322,8 @@ pub struct ChannelFileState {
 pub struct Modulation {
     /// The Modulator's instance id in the channel's rack.
     pub modulator: i32,
+    /// An MSEG's page (0…2) that drives the target; 0 for any other Modulator.
+    pub slot: u8,
     /// The target's channel id (`CHHD`@1080).
     pub channel: i32,
     pub target: super::AutomationTarget,

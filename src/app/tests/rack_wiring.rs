@@ -644,6 +644,7 @@ fn a_modulated_control_follows_the_engine_and_shows_its_base_once_stopped() {
     let channel = ch.id;
     ch.file.modulations.push(crate::song::Modulation {
         modulator,
+        slot: 0,
         channel,
         target: AutomationTarget {
             instance_id: id,
@@ -701,6 +702,7 @@ fn a_snakes_target_on_another_module_follows_the_engine_on_its_card() {
     let channel = ch.id;
     ch.file.modulations.push(crate::song::Modulation {
         modulator: snake,
+        slot: 0,
         channel,
         target: AutomationTarget {
             instance_id: drive_module,
@@ -805,6 +807,7 @@ fn a_snakes_target_on_the_gm_synth_card_follows_the_engine() {
             ch.file.modulations.clear();
             ch.file.modulations.push(crate::song::Modulation {
                 modulator: snake,
+                slot: 0,
                 channel: channel_id,
                 target: AutomationTarget {
                     instance_id: gm,
@@ -910,6 +913,7 @@ fn every_effect_knob_in_view_follows_a_snakes_modulation() {
             ch.file.modulations.clear();
             ch.file.modulations.push(crate::song::Modulation {
                 modulator: snake,
+                slot: 0,
                 channel: channel_id,
                 target: AutomationTarget {
                     instance_id: id,

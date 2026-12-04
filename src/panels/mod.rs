@@ -77,12 +77,16 @@ pub fn fx_mseg_height() -> f32 {
     fx::mseg::HEIGHT
 }
 
-/// The id (`#n`) of the MSEG's `Dest` dropdown: it shows [`PanelState::texts`]' name of the target, and a tap on it
-/// opens the rack's target menu.
-pub const MSEG_DEST: u32 = fx::mseg::DEST;
+/// The id (`#n`) of the `Dest` dropdown of MSEG page `page`: it shows [`PanelState::texts`]' name of the target, and a
+/// tap on it opens the target menu (the rack's `snake_menu`).
+pub fn mseg_dest(page: usize) -> u32 {
+    fx::mseg::DEST + 100 * page as u32
+}
 
-/// The id (`#n`) of the MSEG's `Map` text button: a tap starts or ends the mapping (the rack's `mapping`).
-pub const MSEG_MAP: u32 = fx::mseg::MAP;
+/// The id (`#n`) of the `Map` text button of MSEG page `page`: a tap starts or ends the mapping (the rack's `mapping`).
+pub fn mseg_map(page: usize) -> u32 {
+    fx::mseg::MAP + 100 * page as u32
+}
 
 /// The values an MSEG has its targets at this frame ([`crate::app`]'s `modulation_now`), for the dots on their rings.
 pub fn set_modulation_now(ctx: &eframe::egui::Context, now: Vec<(i32, i32, f32)>) {
@@ -100,10 +104,12 @@ pub fn modulation_now(ui: &eframe::egui::Ui, instance_id: i32, param: usize) -> 
 
 /// The colour with index `index` of an MSEG's Color param ([`fx::mseg::palette`]).
 /// The MSEG's Trigger entries its Mode cannot use, shown dimmed: a Loop runs on Sync only, an Envelope has no Sync.
+/// Each page has its own (`leaf.param` is the page's Trigger).
 fn mseg_trigger_disabled(module: &ModuleInstance, leaf: &Leaf) -> Option<&'static [usize]> {
     use honeydew_audio::mseg as m;
-    (module.type_id == crate::params::MSEG.id && leaf.param == Some(m::TRIGGER)).then(|| {
-        match m::mode_of(&module.params) {
+    let page = (0..m::PAGES).find(|&k| leaf.param == Some(m::page_base(k) + m::TRIGGER))?;
+    (module.type_id == crate::params::MSEG.id).then(|| {
+        match m::mode_of(m::page(&module.params, page)) {
             0 => &[1, 2][..],
             2 => &[0][..],
             _ => &[][..],

@@ -41,19 +41,22 @@ const TOP: f32 = 1.2;
 const CURVE: f32 = 7.35;
 const ROW: f32 = 1.65;
 const KNOBS: f32 = 2.85;
+/// A page tab's width in the strip, in U.
+const TAB_W: f32 = 1.1;
+/// How many pages a module has.
+const PAGES: usize = m::PAGES;
 /// A tile's size in the strip.
 const TILE: f32 = 1.15;
 /// A point's touch size and radius, in U (smaller than the first versions' 0.42 and 0.34).
 const POINT_TOUCH: f32 = 1.5;
 const POINT_R: f32 = 0.27;
 /// The Audio trigger's Threshold knob shows only for that trigger.
-const AUDIO: Show = Show::Item(TRIGGER, 1);
-/// The `#n` of the `Dest` dropdown ([`crate::panels::MSEG_DEST`]).
+/// The `#n` of the `Dest` dropdown of page 0 ([`crate::panels::mseg_dest`]); page `k`'s is `100 k` more.
 pub const DEST: u32 = 3;
-/// The `#n` of the `Map` button ([`crate::panels::MSEG_MAP`]).
+/// The `#n` of the `Map` button of page 0 ([`crate::panels::mseg_map`]).
 pub const MAP: u32 = 17;
 
-/// The colour with index `index` of the Color param: green (the GM Synth EG's), blue, orange, red, pink, yellow.
+/// The colour with index `index` of the Color param: green (the GM Synth EG's), blue, orange, red, pink, yellow, cyan, purple, white, lime.
 pub fn palette(index: usize, colors: &ThemeColors) -> Color32 {
     match index {
         0 => Accent::Envelope.color(colors),
@@ -61,7 +64,11 @@ pub fn palette(index: usize, colors: &ThemeColors) -> Color32 {
         2 => Accent::Mod.color(colors),
         3 => Color32::from_rgb(0xE5, 0x5A, 0x54),
         4 => Accent::Fx.color(colors),
-        _ => Accent::Osc.color(colors),
+        5 => Accent::Osc.color(colors),
+        6 => Color32::from_rgb(0x3F, 0xD0, 0xD8),
+        7 => Color32::from_rgb(0xA9, 0x72, 0xE8),
+        8 => Color32::from_rgb(0xF2, 0xF2, 0xF2),
+        _ => Color32::from_rgb(0xA8, 0xE0, 0x3C),
     }
 }
 
@@ -185,18 +192,6 @@ fn min_gap(params: &[f32]) -> f32 {
         0 => 0.002,
         c => 0.999 / c as f32,
     }
-}
-
-/// Writes `curve` into the params, returning every index it changed.
-fn write(module: &mut ModuleInstance, curve: &Curve, edited: &mut Vec<usize>) {
-    let mut next = module.params.clone();
-    m::set_curve(&mut next, curve);
-    for (i, (a, b)) in module.params.iter().zip(&next).enumerate() {
-        if a != b && !edited.contains(&i) {
-            edited.push(i);
-        }
-    }
-    module.params = next;
 }
 
 /// The segment the selected point `i` stands for: the one to its right, the last point's to its left.
@@ -349,33 +344,38 @@ fn word_tile(ui: &mut Ui, cx: &UiCtx, id: Id, rect: Rect, ink: Color32) -> bool 
 
 /// The curve window: grid, curve, fill, points, playhead and dot, the strip of tiles above it; takes their touches
 /// and the `Skew` knob's turns, writes the params it changes and returns their indices.
+// A draw's own arguments (the panel's `Draw`) and the page it draws.
+#[allow(clippy::too_many_arguments)]
 fn editor(
     ui: &mut Ui,
     cx: &UiCtx,
     id: Id,
     rect: Rect,
     module: &mut ModuleInstance,
-    _state: &mut PanelState,
-    _ink: Color32,
+    state: &mut PanelState,
+    ink: Color32,
+    page: usize,
 ) -> Vec<usize> {
     let (m, colors) = (cx.m, &cx.theme.colors);
     let (u, t) = (m.u(1.0), m.t());
-    let color = palette(color_index(&module.params), colors);
+    // The page's own params, as a copy with the page's own indices; what the pass changed is written back at the end.
+    let base = m::page_base(page);
+    let mut pv: Vec<f32> = m::page(&module.params, page).to_vec();
+    let before = pv.clone();
+    let color = palette(color_index(&pv), colors);
     let (text, fill) = (colors.text.to_color32(), colors.control_fill.to_color32());
     let (win, plot) = (window_of(rect, u), plot_of(rect, u));
-    let mut edited = Vec::new();
-    let mut curve = m::curve_of(&module.params);
+    let mut curve = m::curve_of(&pv);
     let n = curve.points.len();
     // The trigger follows the mode: a Loop is always Sync, an Envelope has no Sync (it takes MIDI).
-    let own = (2.0 * module.params[TRIGGER]).round() as i32;
-    let wanted = match (m::mode_of(&module.params), own) {
+    let own = (2.0 * pv[TRIGGER]).round() as i32;
+    let wanted = match (m::mode_of(&pv), own) {
         (0, t) if t != 0 => Some(0),
         (2, 0) => Some(2),
         _ => None,
     };
     if let Some(trigger) = wanted {
-        module.params[TRIGGER] = trigger as f32 / 2.0;
-        edited.push(TRIGGER);
+        pv[TRIGGER] = trigger as f32 / 2.0;
     }
     let edit_id = id.with("edit");
     let mut edit: Edit = ui.data(|d| d.get_temp(edit_id)).unwrap_or_default();
@@ -388,40 +388,49 @@ fn editor(
     let synced: Option<(Option<usize>, f32)> = ui.data(|d| d.get_temp(sync_id));
     match synced {
         Some((was, value)) if was == segment => {
-            let now = module.params[SKEW];
+            let now = pv[SKEW];
             if (now - value).abs() > 1e-5 {
                 match segment {
                     Some(k) => curve.skews[k] = now,
                     None => curve.skews.iter_mut().for_each(|s| *s = now),
                 }
-                write(module, &curve, &mut edited);
+                m::set_curve(&mut pv, &curve);
             }
         }
         _ => {
             if let Some(k) = segment {
-                module.params[SKEW] = curve.skews[k];
+                pv[SKEW] = curve.skews[k];
             } else if synced.is_some() {
-                module.params[SKEW] = STRAIGHT;
+                pv[SKEW] = STRAIGHT;
             }
         }
     }
-    let skew_now = module.params[SKEW];
+    let skew_now = pv[SKEW];
     ui.data_mut(|d| d.insert_temp(sync_id, (segment, skew_now)));
-    // The strip: the pencil at the left, the magnifier at the right. The magnifier has no lit look: the selection
-    // rectangle says it is on.
-    // Reset at the far left (so a stray touch is unlikely), the pencil next to the magnifier at the right.
+    // The strip: `Reset` at the far left (so a stray touch is unlikely), the pencil and the magnifier at the right, and
+    // between them, centred, the page's on/off switch and the page tabs 1 2 3. The gaps either side of that group are the
+    // same.
     let y = rect.top() + 0.5 * (TOP - TILE) * u;
     let right = |k: f32| {
         let x = rect.right() - (0.1 + (k + 1.0) * TILE + k * 0.7) * u;
         Rect::from_min_size(pos2(x, y), vec2(TILE * u, TILE * u))
     };
-    let word = Rect::from_min_size(pos2(rect.left() + 0.1 * u, y), vec2(3.0 * u, TILE * u));
+    let word = Rect::from_min_size(pos2(rect.left() + 0.1 * u, y), vec2(2.2 * u, TILE * u));
+    let (pencil_at, lens_at) = (right(1.0), right(0.0));
+    let group = (TILE + 0.4 + PAGES as f32 * TAB_W) * u;
+    let free = (word.right(), pencil_at.left());
+    let x0 = free.0 + 0.5 * (free.1 - free.0 - group);
+    let power_at = Rect::from_min_size(pos2(x0, y), vec2(TILE * u, TILE * u));
+    let tab_at = |k: usize| {
+        let x = x0 + (TILE + 0.4 + k as f32 * TAB_W) * u;
+        Rect::from_min_size(pos2(x, y), vec2(TAB_W * u, TILE * u))
+    };
     let inks = (text, color);
     let pencil = tile(
         ui,
         cx,
         id.with("pencil"),
-        right(1.0),
+        pencil_at,
         IconId::Pencil,
         inks,
         edit.draw,
@@ -430,19 +439,66 @@ fn editor(
         ui,
         cx,
         id.with("lens"),
-        right(0.0),
+        lens_at,
         IconId::Search,
         inks,
         edit.zoom || edit.view.is_some(),
     );
     let reset = word_tile(ui, cx, id.with("reset"), word, text);
+    // The page's on/off switch, as the module's own, and the tabs: a page's number in its colour while it is on (the
+    // open one with a bar under it), grey while it is off.
+    let mut on = pv[0];
+    if widgets::toggle(
+        ui,
+        cx,
+        &widgets::Control::new(id.with("power"), power_at, "", ink, 0.0),
+        &mut on,
+        |_| String::new(),
+    )
+    .changed()
+    {
+        pv[0] = on;
+    }
+    for k in 0..PAGES {
+        let cell = tab_at(k);
+        let response = ui.interact(cell, id.with(("tab", k)), Sense::click());
+        if response.clicked() && state.tab != k {
+            state.tab = k;
+            crate::haptics::fine(ui.ctx());
+        }
+        let own = m::page(&module.params, k);
+        let live = if k == page {
+            pv[0]
+        } else {
+            own.first().copied().unwrap_or(0.0)
+        } >= 0.5;
+        let tint = if live {
+            palette(color_index(own), colors)
+        } else {
+            text.gamma_multiply(0.35)
+        };
+        ui.painter().text(
+            cell.center(),
+            eframe::egui::Align2::CENTER_CENTER,
+            (k + 1).to_string(),
+            m.font_id(FontSize::Pt12),
+            tint,
+        );
+        if k == page {
+            let bar = Rect::from_min_max(
+                pos2(cell.left() + 0.15 * u, cell.bottom() - 2.0 * t),
+                pos2(cell.right() - 0.15 * u, cell.bottom()),
+            );
+            ui.painter().rect_filled(bar, 0.0, tint);
+        }
+    }
     if reset {
         // Back to the default curve; the knobs stay.
         let fresh = Curve::lines(&[(0.0, 0.0), (0.5, 1.0), (1.0, 0.0)]);
         curve = fresh;
         selected = None;
         edit.stroke.clear();
-        write(module, &curve, &mut edited);
+        m::set_curve(&mut pv, &curve);
         crate::haptics::fine(ui.ctx());
     }
     if pencil {
@@ -481,7 +537,7 @@ fn editor(
     let painter = ui.painter().with_clip_rect(win);
     // The grid: the columns and rows of the chosen division (the 0, 50 and 100 % lines when it is off), those inside
     // the view.
-    let cols = columns(&module.params);
+    let cols = columns(&pv);
     let faint = Stroke::new(t, text.gamma_multiply(0.12));
     let (vertical, horizontal) = match cols {
         0 => (0, 2),
@@ -507,7 +563,7 @@ fn editor(
     xs.extend(curve.points.iter().map(|p| p.0.clamp(0.0, 1.0)));
     xs.sort_by(f32::total_cmp);
     xs.dedup_by(|a, b| (*a - *b).abs() < 1e-5);
-    let ys = m::shape_at(&module.params, &xs);
+    let ys = m::shape_at(&pv, &xs);
     let line: Vec<Pos2> = xs
         .iter()
         .zip(&ys)
@@ -542,8 +598,8 @@ fn editor(
         }
     }
     // The playhead and the dot, from the audio while it runs; the dot is as small as the GM Synth EG's.
-    let live = live_analysis(ui, module.instance_id).and_then(|s| analysis::mseg(&s));
-    let running = module.params.first().is_some_and(|&on| on >= 0.5);
+    let live = live_analysis(ui, module.instance_id).and_then(|s| analysis::mseg(&s, page));
+    let running = module.params.first().is_some_and(|&on| on >= 0.5) && pv[0] >= 0.5;
     if let Some((value, phase)) = live.filter(|_| running) {
         let x = place(plot, view, phase, 0.0).x;
         painter.line_segment(
@@ -554,7 +610,7 @@ fn editor(
         painter.circle_filled(at, t * 1.8, color);
         painter.circle_stroke(at, t * 1.8, Stroke::new(t * 0.75, text));
     }
-    let gap = min_gap(&module.params);
+    let gap = min_gap(&pv);
     if edit.zoom {
         // The selection mode: the rectangle and its corners, moved and resized as the Analyzer's.
         let sel = edit.sel.unwrap_or(View::WHOLE);
@@ -666,10 +722,10 @@ fn editor(
             painter.add(Shape::line(drawn, Stroke::new(2.0 * t, text)));
         }
         if !area.dragged() && !edit.stroke.is_empty() {
-            if let Some(next) = freehand(&curve, &edit.stroke, &module.params) {
+            if let Some(next) = freehand(&curve, &edit.stroke, &pv) {
                 curve = next;
                 selected = None;
-                write(module, &curve, &mut edited);
+                m::set_curve(&mut pv, &curve);
                 crate::haptics::fine(ui.ctx());
             }
             edit.stroke.clear();
@@ -681,7 +737,7 @@ fn editor(
             && n < MAX_POINTS
             && let Some(at) = background.interact_pointer_pos()
         {
-            let (x, y) = snap(&module.params, locate(plot, view, at));
+            let (x, y) = snap(&pv, locate(plot, view, at));
             let i = curve.points.iter().position(|p| p.0 > x).unwrap_or(n);
             if i > 0
                 && i < n
@@ -692,7 +748,7 @@ fn editor(
                 curve.skews.insert(i, STRAIGHT);
                 curve.skews[i - 1] = STRAIGHT;
                 selected = Some(i);
-                write(module, &curve, &mut edited);
+                m::set_curve(&mut pv, &curve);
                 crate::haptics::fine(ui.ctx());
             }
         }
@@ -712,7 +768,7 @@ fn editor(
                 curve.skews.remove(i);
                 curve.skews[i - 1] = STRAIGHT;
                 selected = None;
-                write(module, &curve, &mut edited);
+                m::set_curve(&mut pv, &curve);
                 crate::haptics::fine(ui.ctx());
                 break;
             }
@@ -727,7 +783,7 @@ fn editor(
             if response.dragged()
                 && let Some(p) = response.interact_pointer_pos()
             {
-                let (nx, ny) = snap(&module.params, locate(plot, view, p));
+                let (nx, ny) = snap(&pv, locate(plot, view, p));
                 // Between the neighbours, a gap from each; the ends stay at the ends.
                 let nx = match i {
                     0 => 0.0,
@@ -749,7 +805,7 @@ fn editor(
                 }
                 ui.data_mut(|d| d.insert_temp(snap_id, (nx, ny)));
                 curve.points[i] = (nx, ny);
-                write(module, &curve, &mut edited);
+                m::set_curve(&mut pv, &curve);
             }
             let on = selected == Some(i);
             painter.circle_filled(at, POINT_R * u, if on { text } else { color });
@@ -761,24 +817,79 @@ fn editor(
         None => d.remove::<usize>(sel_id),
     });
     ui.data_mut(|d| d.insert_temp(edit_id, edit));
+    // What changed is the module's, at the page's place.
+    let mut edited = Vec::new();
+    for (i, (&a, &b)) in before.iter().zip(&pv).enumerate() {
+        if a != b {
+            module.params[base + i] = b;
+            edited.push(base + i);
+        }
+    }
     edited
 }
 
+/// The draw of page `k`'s curve window: [`editor`] on that page.
+fn editor0(
+    ui: &mut Ui,
+    cx: &UiCtx,
+    id: Id,
+    rect: Rect,
+    module: &mut ModuleInstance,
+    state: &mut PanelState,
+    ink: Color32,
+) -> Vec<usize> {
+    editor(ui, cx, id, rect, module, state, ink, 0)
+}
+
+fn editor1(
+    ui: &mut Ui,
+    cx: &UiCtx,
+    id: Id,
+    rect: Rect,
+    module: &mut ModuleInstance,
+    state: &mut PanelState,
+    ink: Color32,
+) -> Vec<usize> {
+    editor(ui, cx, id, rect, module, state, ink, 1)
+}
+
+fn editor2(
+    ui: &mut Ui,
+    cx: &UiCtx,
+    id: Id,
+    rect: Rect,
+    module: &mut ModuleInstance,
+    state: &mut PanelState,
+    ink: Color32,
+) -> Vec<usize> {
+    editor(ui, cx, id, rect, module, state, ink, 2)
+}
+
 pub(in crate::panels) fn panel() -> Panel {
+    // Three pages, each a full MSEG (tabs 1 2 3, drawn in the strip above the curve window by [`editor`]); the open
+    // page's rows show, the others' do not. A page's controls have the ids of page 0's plus 100 a page.
+    Panel::new(vstack([page(0), page(1), page(2)]))
+}
+
+/// Page `k`: the curve window with its strip, and the controls.
+fn page(k: usize) -> Part {
     // Two rows of four, every cell the same size and evenly spread over the card: stacked dropdowns (label over value,
     // the value shrunk or cut to fit) never grow with their text. `Dest` is a picker: it shows the target's name (the
     // rack's text) and a tap opens the target menu. `Map` lights up and blinks while it waits for the next control
     // the user touches, which becomes the target (the rack wires it).
     // Every cell has 0.1 U round it, so the gaps between cells are 0.2 U across and down, and the outer edges are 0.1 U
     // in, flush with the curve window's.
+    let (b, n) = (m::page_base(k), 100 * k as u32);
     let cell = |part: Part| part.margins(0.1, 0.1, 0.1, 0.1);
-    let dropdown =
-        |id: u32, label: &'static str, p: usize| cell(spinner(id, label).p(p).compact().stacked());
-    Panel::new(vstack([
-        hstack([display(2).draw(editor).margins(0.1, 0.1, 0.1, 0.1)]).h(Size::U(CURVE)),
+    let dropdown = |id: u32, label: &'static str, p: usize| {
+        cell(spinner(n + id, label).p(b + p).compact().stacked())
+    };
+    let draw: Draw = [editor0, editor1, editor2][k];
+    vstack([
+        hstack([display(n + 2).draw(draw).margins(0.1, 0.1, 0.1, 0.1)]).h(Size::U(CURVE)),
         hstack([
             cell(
-                spinner(DEST, "Dest")
+                spinner(n + DEST, "Dest")
                     .items(&["none"])
                     .picker()
                     .compact()
@@ -786,7 +897,7 @@ pub(in crate::panels) fn panel() -> Panel {
             ),
             dropdown(4, "Mode", MODE),
             dropdown(5, "Trigger", TRIGGER),
-            cell(text_toggle(MAP, "Map").font(FontSize::Pt12)),
+            cell(text_toggle(n + MAP, "Map").font(FontSize::Pt12)),
         ])
         .h(Size::U(ROW)),
         hstack([
@@ -797,14 +908,17 @@ pub(in crate::panels) fn panel() -> Panel {
         ])
         .h(Size::U(ROW)),
         hstack([
-            knob(10, "Amount").p(AMOUNT),
-            knob(11, "Skew").p(SKEW),
-            knob(12, "Smooth").p(SMOOTH),
-            knob(13, "Phase").p(PHASE),
-            knob(14, "Threshold").p(THRESHOLD).show(AUDIO),
+            knob(n + 10, "Amount").p(b + AMOUNT),
+            knob(n + 11, "Skew").p(b + SKEW),
+            knob(n + 12, "Smooth").p(b + SMOOTH),
+            knob(n + 13, "Phase").p(b + PHASE),
+            knob(n + 14, "Threshold")
+                .p(b + THRESHOLD)
+                .show(Show::Item(b + TRIGGER, 1)),
         ])
         .h(Size::U(KNOBS)),
-    ]))
+    ])
+    .show(Show::Tab(k))
 }
 
 /// The card's height in U: the curve, the two dropdown rows and the knobs, and the card's own header and foot (2 U
@@ -816,6 +930,11 @@ mod tests {
     use super::*;
     use crate::panels::tests::{Rig, U, card};
     use eframe::egui::{Event, PointerButton};
+
+    /// Page 0's param `i` in the module's.
+    fn g(i: usize) -> usize {
+        m::page_base(0) + i
+    }
 
     fn rig() -> Rig {
         let (_, content) = card(HEIGHT);
@@ -846,12 +965,12 @@ mod tests {
     fn a_new_module_has_a_green_triangle_and_a_tap_adds_a_point_on_the_grid() {
         let mut rig = rig();
         let triangle = Curve::lines(&[(0.0, 0.0), (0.5, 1.0), (1.0, 0.0)]);
-        assert_eq!(m::curve_of(&rig.module.params), triangle);
-        assert_eq!(color_index(&rig.module.params), 0);
+        assert_eq!(m::curve_of(m::page(&rig.module.params, 0)), triangle);
+        assert_eq!(color_index(m::page(&rig.module.params, 0)), 0);
         let plot = plot_of(display_rect(&rig), U);
         // Left of the peak and a little off the grid (1/8 columns, 8 rows): x snaps to 0.25, y to 0.5.
         tap(&mut rig, to_screen(plot, 0.27, 0.52));
-        let curve = m::curve_of(&rig.module.params);
+        let curve = m::curve_of(m::page(&rig.module.params, 0));
         assert_eq!(curve.points.len(), 4, "{curve:?}");
         assert!((curve.points[1].0 - 0.25).abs() < 1e-4, "{curve:?}");
         assert!((curve.points[1].1 - 0.5).abs() < 1e-4, "{curve:?}");
@@ -888,8 +1007,11 @@ mod tests {
         let plot = plot_of(display_rect(&rig), U);
         // 0.51 snaps to 0.5, the peak's own x: no second point on top of it.
         tap(&mut rig, to_screen(plot, 0.51, 0.3));
-        assert_eq!(m::curve_of(&rig.module.params).points.len(), 3);
-        assert!(min_gap(&rig.module.params) > 0.1, "an eighth grid");
+        assert_eq!(m::curve_of(m::page(&rig.module.params, 0)).points.len(), 3);
+        assert!(
+            min_gap(m::page(&rig.module.params, 0)) > 0.1,
+            "an eighth grid"
+        );
     }
 
     #[test]
@@ -912,16 +1034,56 @@ mod tests {
     #[test]
     fn the_reset_tile_restores_the_default_curve_and_keeps_the_knobs() {
         let mut rig = rig();
-        rig.module.params[SMOOTH] = 0.7;
-        let mut c = m::curve_of(&rig.module.params);
+        rig.module.params[g(SMOOTH)] = 0.7;
+        let mut c = m::curve_of(m::page(&rig.module.params, 0));
         c.points[1] = (0.3, 0.2);
-        m::set_curve(&mut rig.module.params, &c);
+        m::set_curve(&mut rig.module.params[m::page_base(0)..], &c);
         let win = display_rect(&rig);
         let at = pos2(win.left() + 1.6 * U, win.top() + 0.6 * U);
         tap(&mut rig, at);
-        let now = m::curve_of(&rig.module.params);
+        let now = m::curve_of(m::page(&rig.module.params, 0));
         assert_eq!(now, Curve::lines(&[(0.0, 0.0), (0.5, 1.0), (1.0, 0.0)]));
-        assert_eq!(rig.module.params[SMOOTH], 0.7);
+        assert_eq!(rig.module.params[g(SMOOTH)], 0.7);
+    }
+
+    #[test]
+    fn a_new_module_has_three_pages_only_the_first_on_in_green_blue_and_red() {
+        let rig = rig();
+        let params = &rig.module.params;
+        assert_eq!(params.len(), m::MODULE_PARAMS);
+        let page = |k| m::page(params, k);
+        assert_eq!([page(0)[0], page(1)[0], page(2)[0]], [1.0, 0.0, 0.0]);
+        assert_eq!(
+            [0, 1, 2].map(|k| color_index(page(k))),
+            [0, 1, 3],
+            "green, blue, red"
+        );
+        for k in 0..3 {
+            assert_eq!(
+                m::curve_of(page(k)),
+                Curve::lines(&[(0.0, 0.0), (0.5, 1.0), (1.0, 0.0)])
+            );
+        }
+    }
+
+    #[test]
+    fn a_tap_on_a_tab_opens_that_page_and_edits_go_to_its_params_only() {
+        let mut rig = rig();
+        let two = rig
+            .texts()
+            .into_iter()
+            .find(|(t, _)| t == "2")
+            .expect("tab 2")
+            .1;
+        tap(&mut rig, two.center());
+        assert_eq!(rig.state.tab, 1);
+        rig.frame(vec![]);
+        // A tap on page 2's window adds a point to page 2's curve, and page 1's stays.
+        let win = rig.rect_of(102).shrink(0.1 * U);
+        let plot = plot_of(win, U);
+        tap(&mut rig, to_screen(plot, 0.27, 0.52));
+        assert_eq!(m::curve_of(m::page(&rig.module.params, 1)).points.len(), 4);
+        assert_eq!(m::curve_of(m::page(&rig.module.params, 0)).points.len(), 3);
     }
 
     #[test]
@@ -959,7 +1121,7 @@ mod tests {
             from + vec2(0.1 * plot.width(), -0.4 * plot.height()),
             false,
         );
-        let curve = m::curve_of(&rig.module.params);
+        let curve = m::curve_of(m::page(&rig.module.params, 0));
         assert_eq!(curve.points[0].0, 0.0);
         assert!(
             (curve.points[0].1 - 0.375).abs() < 0.13,
@@ -977,9 +1139,9 @@ mod tests {
         // Select the peak: its segment is the one to its right (1).
         tap(&mut rig, to_screen(plot, 0.5, 1.0));
         rig.frame(vec![]);
-        rig.module.params[SKEW] = 0.9;
+        rig.module.params[g(SKEW)] = 0.9;
         rig.frame(vec![]);
-        let curve = m::curve_of(&rig.module.params);
+        let curve = m::curve_of(m::page(&rig.module.params, 0));
         assert_eq!(curve.skews, vec![STRAIGHT, 0.9], "{curve:?}");
         // A tap on the peak again lets go: a turn of the knob now sets every segment. (A pause first: two quick taps
         // are a double tap, which deletes the point.)
@@ -988,9 +1150,12 @@ mod tests {
         }
         tap(&mut rig, to_screen(plot, 0.5, 1.0));
         rig.frame(vec![]);
-        rig.module.params[SKEW] = 0.2;
+        rig.module.params[g(SKEW)] = 0.2;
         rig.frame(vec![]);
-        assert_eq!(m::curve_of(&rig.module.params).skews, vec![0.2, 0.2]);
+        assert_eq!(
+            m::curve_of(m::page(&rig.module.params, 0)).skews,
+            vec![0.2, 0.2]
+        );
     }
 
     #[test]
@@ -1047,17 +1212,17 @@ mod tests {
     fn the_trigger_follows_the_mode() {
         let mut rig = rig();
         // A Loop is Sync whatever was set.
-        rig.module.params[TRIGGER] = 0.5;
+        rig.module.params[g(TRIGGER)] = 0.5;
         rig.frame(vec![]);
-        assert_eq!(rig.module.params[TRIGGER], 0.0);
+        assert_eq!(rig.module.params[g(TRIGGER)], 0.0);
         // An Envelope has no Sync: it takes MIDI.
-        rig.module.params[MODE] = 1.0;
+        rig.module.params[g(MODE)] = 1.0;
         rig.frame(vec![]);
-        assert_eq!(rig.module.params[TRIGGER], 1.0);
+        assert_eq!(rig.module.params[g(TRIGGER)], 1.0);
         // A One-Shot keeps Audio.
-        rig.module.params[MODE] = 0.5;
-        rig.module.params[TRIGGER] = 0.5;
+        rig.module.params[g(MODE)] = 0.5;
+        rig.module.params[g(TRIGGER)] = 0.5;
         rig.frame(vec![]);
-        assert_eq!(rig.module.params[TRIGGER], 0.5);
+        assert_eq!(rig.module.params[g(TRIGGER)], 0.5);
     }
 }
