@@ -1,0 +1,183 @@
+//! The Wavetable Osc: pitch, the phase rules (Rand 0 = always the same phase), unison, warp, release, and that the
+//! audio thread allocates nothing.
+
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::cell::Cell;
+
+use honeydew_audio::ProcessContext;
+use honeydew_audio::instrument::Instrument;
+use honeydew_audio::wavetable_osc::*;
+
+struct Counting;
+
+thread_local! {
+    static CALLS: Cell<usize> = const { Cell::new(0) };
+}
+
+fn count() {
+    let _ = CALLS.try_with(|calls| calls.set(calls.get() + 1));
+}
+
+unsafe impl GlobalAlloc for Counting {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        count();
+        unsafe { System.alloc(layout) }
+    }
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        count();
+        unsafe { System.dealloc(ptr, layout) }
+    }
+    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+        count();
+        unsafe { System.realloc(ptr, layout, new_size) }
+    }
+}
+
+#[global_allocator]
+static ALLOCATOR: Counting = Counting;
+
+const SR: f32 = 48_000.0;
+const CONTEXT: ProcessContext = ProcessContext {
+    sample_rate: SR,
+    tempo_bpm: 120.0,
+    start_beat: 0.0,
+    playing: false,
+};
+
+fn render(osc: &mut WavetableOsc, frames: usize) -> (Vec<f32>, Vec<f32>) {
+    let (mut l, mut r) = (vec![0.0; frames], vec![0.0; frames]);
+    for (cl, cr) in l.chunks_mut(256).zip(r.chunks_mut(256)) {
+        osc.process(cl, cr, CONTEXT);
+    }
+    (l, r)
+}
+
+fn osc(set: &[(usize, f32)]) -> WavetableOsc {
+    let mut osc = WavetableOsc::new(SR);
+    for &(i, v) in set {
+        osc.set_parameter(i, v);
+    }
+    osc
+}
+
+fn rising_crossings(x: &[f32]) -> usize {
+    x.windows(2).filter(|w| w[0] <= 0.0 && w[1] > 0.0).count()
+}
+
+#[test]
+fn silent_without_notes() {
+    let mut o = osc(&[]);
+    let (l, r) = render(&mut o, 4800);
+    assert!(l.iter().chain(&r).all(|&s| s == 0.0));
+}
+
+#[test]
+fn a_note_sounds_at_its_pitch() {
+    // Table 0 (Sine to Saw) at position 0 is a sine: A4 is 440 rising crossings a second.
+    let mut o = osc(&[(UNISON, 0.0), (RAND, 0.0)]);
+    o.note_on(69, 1.0, 0.5);
+    let (l, _) = render(&mut o, SR as usize);
+    let hz = rising_crossings(&l[2000..]) as f32 / ((l.len() - 2000) as f32 / SR);
+    assert!((437.0..=443.0).contains(&hz), "{hz} Hz");
+}
+
+#[test]
+fn the_tuning_params_move_the_pitch() {
+    // +1 octave: Oct item 4 of 0..6.
+    let mut o = osc(&[(UNISON, 0.0), (RAND, 0.0), (OCT, 4.0 / 6.0)]);
+    o.note_on(69, 1.0, 0.5);
+    let (l, _) = render(&mut o, SR as usize);
+    let hz = rising_crossings(&l[2000..]) as f32 / ((l.len() - 2000) as f32 / SR);
+    assert!((874.0..=886.0).contains(&hz), "{hz} Hz");
+}
+
+#[test]
+fn rand_zero_always_starts_at_the_same_phase() {
+    let take = |seed_notes: usize| {
+        let mut o = osc(&[(UNISON, 1.0), (RAND, 0.0), (PHASE, 0.25)]);
+        for _ in 0..seed_notes {
+            o.note_on(60, 0.5, 0.5);
+            o.all_notes_off();
+            let _ = render(&mut o, 256);
+        }
+        o.reset();
+        o.note_on(64, 1.0, 0.5);
+        render(&mut o, 512).0
+    };
+    assert_eq!(take(0), take(5));
+}
+
+#[test]
+fn rand_above_zero_changes_the_start() {
+    let first = |n: usize| {
+        let mut o = osc(&[(UNISON, 0.0), (RAND, 1.0)]);
+        for _ in 0..n {
+            o.note_on(60, 1.0, 0.5);
+        }
+        o.reset();
+        o.note_on(64, 1.0, 0.5);
+        render(&mut o, 64).0
+    };
+    assert_ne!(first(0), first(3));
+}
+
+#[test]
+fn unison_with_detune_makes_a_different_wider_sound() {
+    let mut one = osc(&[(UNISON, 0.0), (RAND, 0.0)]);
+    let mut many = osc(&[(UNISON, 1.0), (RAND, 0.0), (DETUNE, 0.5), (SPREAD, 1.0)]);
+    one.note_on(60, 1.0, 0.5);
+    many.note_on(60, 1.0, 0.5);
+    let (l1, r1) = render(&mut one, 9600);
+    let (l2, r2) = render(&mut many, 9600);
+    assert_eq!(l1, r1, "one voice in the centre is mono");
+    assert_ne!(l2, r2, "spread unison is stereo");
+    assert_ne!(l1, l2);
+}
+
+#[test]
+fn warp_changes_the_wave_and_off_does_not() {
+    let plain = |mode: f32, amount: f32| {
+        let mut o = osc(&[
+            (UNISON, 0.0),
+            (RAND, 0.0),
+            (TABLE, 1.0 / 11.0),
+            (WARP1_MODE, mode),
+            (WARP1_AMOUNT, amount),
+        ]);
+        o.note_on(48, 1.0, 0.5);
+        render(&mut o, 2048).0
+    };
+    let off = plain(0.0, 0.0);
+    assert_eq!(off, plain(0.0, 1.0), "Off ignores its amount");
+    for (mode, name) in WARP_MODES.iter().enumerate().skip(1) {
+        assert_ne!(off, plain(mode as f32 / 4.0, 0.8), "{name}");
+    }
+}
+
+#[test]
+fn a_released_note_dies_out() {
+    let mut o = osc(&[(UNISON, 0.0)]);
+    o.note_on(60, 1.0, 0.5);
+    let _ = render(&mut o, 2048);
+    o.note_off(60);
+    let _ = render(&mut o, 9600);
+    let (l, r) = render(&mut o, 512);
+    assert!(l.iter().chain(&r).all(|&s| s == 0.0));
+}
+
+#[test]
+fn the_audio_thread_allocates_nothing() {
+    let mut o = osc(&[(UNISON, 1.0), (WARP1_MODE, 0.5), (WARP1_AMOUNT, 0.5)]);
+    let mut l = vec![0.0; 256];
+    let mut r = vec![0.0; 256];
+    let before = CALLS.with(Cell::get);
+    for key in 40..60 {
+        o.note_on(key, 0.8, 0.5);
+        o.set_parameter(POSITION, key as f32 / 100.0);
+        o.set_parameter(TABLE, 0.5);
+        o.process(&mut l, &mut r, CONTEXT);
+    }
+    o.all_notes_off();
+    o.process(&mut l, &mut r, CONTEXT);
+    assert_eq!(CALLS.with(Cell::get) - before, 0);
+}

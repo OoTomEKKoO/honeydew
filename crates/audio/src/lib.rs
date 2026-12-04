@@ -55,6 +55,7 @@ pub mod wav_writer;
 pub mod waveshaper;
 pub mod wavetable;
 pub mod wavetable_factory;
+pub mod wavetable_osc;
 
 use biquad::{Biquad, Response, flush};
 use comb::CombState;

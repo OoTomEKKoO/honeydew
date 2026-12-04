@@ -1,0 +1,354 @@
+//! The Wavetable Osc: one wavetable with a position (Serum style), unison, two warp slots, phase and phase random.
+//!
+//! It is the first module of the modular rack (ROADMAP section A). It is a plain [`Instrument`], so it sits in a rack
+//! like every other one and sums into the running buffer; the lane bus ([`crate::voice_bus`]) comes with the Mod
+//! module. Everything the audio thread touches is allocated at construction: 16 voices of 8 unison phases each.
+//!
+//! - **Tables.** The 12 built-in tables are built once per process on the app thread ([`table`]), the first time an
+//!   oscillator is constructed (about 35 MB in all; a lazy per-table build needs a hook on the app side and is a
+//!   later step). [`Instrument::set_parameter`] only takes an `Arc` clone of a built table: no allocation, no lock.
+//! - **Phase.** A new note starts every unison phase at `Phase` (0…360°) plus `Rand` × a random turn. With `Rand` at 0
+//!   all notes and all unison voices start at the same phase, always (the owner's rule).
+//! - **Warp.** Two slots, each `Off`, `Sync`, `Bend +`, `Bend -` or `PWM`, applied in order to the read phase. They run
+//!   on the phase after the band-limited table level is chosen, so strong warps can alias a little (Serum has the
+//!   same trade-off in its cheap modes).
+//! - **Envelope.** A fixed 4 ms attack and 60 ms release avoid clicks until the envelope module exists.
+
+use std::sync::{Arc, OnceLock};
+
+use crate::ProcessContext;
+use crate::instrument::Instrument;
+use crate::wavetable::FrameTable;
+use crate::wavetable_factory;
+
+/// Params: Enable, Level, Pan, Table, Position, Oct, Semi, Fine, Phase, Rand, Unison, Detune, Blend, Spread, then
+/// warp 1 mode and amount and warp 2 mode and amount.
+pub const PARAMS: usize = 18;
+pub const ENABLE: usize = 0;
+pub const LEVEL: usize = 1;
+pub const PAN: usize = 2;
+pub const TABLE: usize = 3;
+pub const POSITION: usize = 4;
+pub const OCT: usize = 5;
+pub const SEMI: usize = 6;
+pub const FINE: usize = 7;
+pub const PHASE: usize = 8;
+pub const RAND: usize = 9;
+pub const UNISON: usize = 10;
+pub const DETUNE: usize = 11;
+pub const BLEND: usize = 12;
+pub const SPREAD: usize = 13;
+pub const WARP1_MODE: usize = 14;
+pub const WARP1_AMOUNT: usize = 15;
+pub const WARP2_MODE: usize = 16;
+pub const WARP2_AMOUNT: usize = 17;
+
+/// The defaults, normalized: level 70 %, centre, table 0, position 0, no transpose, phase 0, random 100 %, one voice,
+/// detune 25 %, blend 75 %, spread 50 %, both warps off.
+pub const DEFAULTS: [f32; PARAMS] = [
+    1.0, 0.7, 0.5, 0.0, 0.0, 0.5, 0.5, 0.5, 0.0, 1.0, 0.0, 0.25, 0.75, 0.5, 0.0, 0.0, 0.0, 0.0,
+];
+
+/// The warp modes, in menu order.
+pub const WARP_MODES: [&str; 5] = ["Off", "Sync", "Bend +", "Bend -", "PWM"];
+/// The most unison voices.
+pub const MAX_UNISON: usize = 8;
+/// The most notes at once.
+pub const MAX_VOICES: usize = 16;
+/// The widest detune (full knob), in semitones.
+const DETUNE_SEMITONES: f32 = 1.0;
+/// Attack and release of the fixed envelope, in seconds.
+const ATTACK: f32 = 0.004;
+const RELEASE: f32 = 0.06;
+
+/// How many built-in tables there are.
+pub const TABLES: usize = wavetable_factory::NAMES.len();
+
+static BUILT: [OnceLock<Arc<FrameTable>>; TABLES] = [const { OnceLock::new() }; TABLES];
+
+/// App thread: built-in table `index` (clamped), building it on first use.
+pub fn table(index: usize) -> Arc<FrameTable> {
+    let index = index.min(TABLES - 1);
+    Arc::clone(BUILT[index].get_or_init(|| {
+        let cycles = wavetable_factory::cycles(index).expect("a built-in table");
+        Arc::new(FrameTable::from_cycles(&cycles).expect("a built-in table builds"))
+    }))
+}
+
+/// Any thread: table `index` if it is built; never builds, allocates or blocks.
+fn built(index: usize) -> Option<Arc<FrameTable>> {
+    BUILT.get(index)?.get().cloned()
+}
+
+/// The menu item of a normalized `value` among `count` items.
+fn item(value: f32, count: usize) -> usize {
+    ((value.clamp(0.0, 1.0) * (count - 1) as f32).round() as usize).min(count - 1)
+}
+
+/// A warp mode applied to a phase `p` in 0…1 with `amount` in 0…1; returns a phase in 0…1.
+fn warp(mode: usize, p: f32, amount: f32) -> f32 {
+    let q = match mode {
+        // Hard sync: a slave that runs 1…8 times as fast.
+        1 => p * (1.0 + amount * 7.0),
+        // Bend: the cycle is squeezed towards its start (+) or its end (-).
+        2 => p.powf(1.0 + amount * 3.0),
+        3 => 1.0 - (1.0 - p).powf(1.0 + amount * 3.0),
+        // Pulse width: the first part of the cycle plays the first half of the table, narrowed.
+        4 => {
+            let duty = (0.5 - 0.45 * amount).max(0.05);
+            if p < duty {
+                0.5 * p / duty
+            } else {
+                0.5 + 0.5 * (p - duty) / (1.0 - duty)
+            }
+        }
+        _ => p,
+    };
+    q - q.floor()
+}
+
+#[derive(Clone, Copy)]
+struct Voice {
+    key: u8,
+    velocity: f32,
+    gate: bool,
+    active: bool,
+    env: f32,
+    /// The note's start order, to steal the oldest.
+    age: u64,
+    phase: [u32; MAX_UNISON],
+}
+
+impl Voice {
+    const IDLE: Self = Self {
+        key: 0,
+        velocity: 0.0,
+        gate: false,
+        active: false,
+        env: 0.0,
+        age: 0,
+        phase: [0; MAX_UNISON],
+    };
+}
+
+pub struct WavetableOsc {
+    sample_rate: f32,
+    params: [f32; PARAMS],
+    table: Arc<FrameTable>,
+    table_index: usize,
+    voices: [Voice; MAX_VOICES],
+    counter: u64,
+    rng: u32,
+    bend: f32,
+}
+
+impl WavetableOsc {
+    /// App thread: builds every built-in table that is not built yet (see the module docs).
+    pub fn new(sample_rate: f32) -> Self {
+        for i in 0..TABLES {
+            let _ = table(i);
+        }
+        Self {
+            sample_rate: sample_rate.max(1.0),
+            params: DEFAULTS,
+            table: table(0),
+            table_index: 0,
+            voices: [Voice::IDLE; MAX_VOICES],
+            counter: 0,
+            rng: 0x9e37_79b9,
+            bend: 0.0,
+        }
+    }
+
+    fn random(&mut self) -> u32 {
+        // xorshift32: no state beyond one word, no allocation.
+        let mut x = self.rng;
+        x ^= x << 13;
+        x ^= x >> 17;
+        x ^= x << 5;
+        self.rng = x;
+        x
+    }
+
+    fn unison(&self) -> usize {
+        item(self.params[UNISON], MAX_UNISON) + 1
+    }
+
+    /// The base pitch of `key` in Hz with the tuning params and the bend.
+    fn frequency(&self, key: u8) -> f32 {
+        let oct = item(self.params[OCT], 7) as f32 - 3.0;
+        let semi = (self.params[SEMI] * 24.0 - 12.0).round();
+        let fine = self.params[FINE] * 2.0 - 1.0;
+        let note = f32::from(key) + oct * 12.0 + semi + fine + self.bend;
+        440.0 * ((note - 69.0) / 12.0).exp2()
+    }
+}
+
+impl Instrument for WavetableOsc {
+    fn set_parameter(&mut self, index: usize, value: f32) {
+        if index >= PARAMS || !value.is_finite() {
+            return;
+        }
+        let value = value.clamp(0.0, 1.0);
+        self.params[index] = value;
+        if index == TABLE {
+            let wanted = item(value, TABLES);
+            if wanted != self.table_index
+                && let Some(table) = built(wanted)
+            {
+                self.table = table;
+                self.table_index = wanted;
+            }
+        }
+    }
+
+    fn note_on(&mut self, key: u8, velocity: f32, _pan: f32) {
+        self.counter += 1;
+        let slot = self
+            .voices
+            .iter()
+            .position(|v| !v.active)
+            .or_else(|| (0..MAX_VOICES).min_by_key(|&i| self.voices[i].age))
+            .unwrap_or(0);
+        let start = self.params[PHASE];
+        let rand = self.params[RAND];
+        let mut phase = [0_u32; MAX_UNISON];
+        for p in &mut phase {
+            let turn = if rand > 0.0 {
+                // A random turn scaled by Rand: 0 is the same phase every time.
+                (self.random() as f64 / f64::from(u32::MAX)) as f32 * rand
+            } else {
+                0.0
+            };
+            let at = (start + turn).fract();
+            *p = (f64::from(at) * 4_294_967_296.0) as u32;
+        }
+        self.voices[slot] = Voice {
+            key,
+            velocity: velocity.clamp(0.0, 1.0),
+            gate: true,
+            active: true,
+            env: 0.0,
+            age: self.counter,
+            phase,
+        };
+    }
+
+    fn note_off(&mut self, key: u8) {
+        for v in &mut self.voices {
+            if v.active && v.gate && v.key == key {
+                v.gate = false;
+            }
+        }
+    }
+
+    fn all_notes_off(&mut self) {
+        for v in &mut self.voices {
+            v.gate = false;
+        }
+    }
+
+    fn reset(&mut self) {
+        self.voices = [Voice::IDLE; MAX_VOICES];
+    }
+
+    fn process(&mut self, left: &mut [f32], right: &mut [f32], _context: ProcessContext) {
+        let frames = left.len().min(right.len());
+        let unison = self.unison();
+        let detune = self.params[DETUNE] * DETUNE_SEMITONES;
+        let blend = self.params[BLEND];
+        let spread = self.params[SPREAD];
+        let pos = self.params[POSITION];
+        let level = self.params[LEVEL];
+        let pan = self.params[PAN];
+        let (mode1, amt1) = (
+            item(self.params[WARP1_MODE], WARP_MODES.len()),
+            self.params[WARP1_AMOUNT],
+        );
+        let (mode2, amt2) = (
+            item(self.params[WARP2_MODE], WARP_MODES.len()),
+            self.params[WARP2_AMOUNT],
+        );
+
+        // Per unison voice: pitch ratio, level and the two pan gains (an equal-power pan law).
+        let mut ratio = [1.0_f32; MAX_UNISON];
+        let mut gain_l = [0.0_f32; MAX_UNISON];
+        let mut gain_r = [0.0_f32; MAX_UNISON];
+        let mut sum_sq = 0.0;
+        let mut weights = [1.0_f32; MAX_UNISON];
+        for u in 0..unison {
+            let x = if unison == 1 {
+                0.0
+            } else {
+                (u as f32 / (unison - 1) as f32) * 2.0 - 1.0
+            };
+            ratio[u] = (x * detune / 12.0).exp2();
+            let centre = 1.0 - x.abs();
+            weights[u] = centre + (1.0 - centre) * blend;
+            sum_sq += weights[u] * weights[u];
+        }
+        let norm = 1.0 / sum_sq.max(1e-6).sqrt();
+        for u in 0..unison {
+            let x = if unison == 1 {
+                0.0
+            } else {
+                (u as f32 / (unison - 1) as f32) * 2.0 - 1.0
+            };
+            let at = ((pan * 2.0 - 1.0 + x * spread).clamp(-1.0, 1.0) + 1.0)
+                * 0.25
+                * std::f32::consts::PI;
+            let g = weights[u] * norm * level;
+            gain_l[u] = g * at.cos();
+            gain_r[u] = g * at.sin();
+        }
+
+        let attack = 1.0 / (ATTACK * self.sample_rate);
+        let release = 1.0 / (RELEASE * self.sample_rate);
+        let table = Arc::clone(&self.table);
+        let top_ratio = ratio[unison - 1].max(ratio[0]);
+        let to_unit = 1.0 / 4_294_967_296.0_f32;
+
+        for v in 0..MAX_VOICES {
+            if !self.voices[v].active {
+                continue;
+            }
+            let freq = self.frequency(self.voices[v].key);
+            let table_level = FrameTable::level_for(freq * top_ratio, self.sample_rate);
+            let pair = table.pair(table_level, pos);
+            let base_inc = f64::from(freq / self.sample_rate) * 4_294_967_296.0;
+            let voice = &mut self.voices[v];
+            for i in 0..frames {
+                voice.env = if voice.gate {
+                    (voice.env + attack).min(1.0)
+                } else {
+                    (voice.env - release).max(0.0)
+                };
+                let amp = voice.env * voice.velocity;
+                let (mut l, mut r) = (0.0, 0.0);
+                for u in 0..unison {
+                    voice.phase[u] =
+                        voice.phase[u].wrapping_add((base_inc * f64::from(ratio[u])) as u32);
+                    let mut p = voice.phase[u] as f32 * to_unit;
+                    p = warp(mode1, p, amt1);
+                    p = warp(mode2, p, amt2);
+                    let s = pair.read((f64::from(p.min(0.999_999)) * 4_294_967_296.0) as u32);
+                    l += s * gain_l[u];
+                    r += s * gain_r[u];
+                }
+                left[i] += l * amp;
+                right[i] += r * amp;
+                if !voice.gate && voice.env <= 0.0 {
+                    voice.active = false;
+                    break;
+                }
+            }
+        }
+    }
+
+    fn set_controller(&mut self, index: usize, value: f32) {
+        // Channel param 4 is Pitch Bend: 4v - 2 semitones.
+        if index == 4 {
+            self.bend = 4.0 * value - 2.0;
+        }
+    }
+}
