@@ -130,6 +130,10 @@ impl ToyOsc {
 
     /// One block into `out`'s lanes. With `modulator` the carrier's phase is moved by `index` cycles times the
     /// modulator's sample: FM.
+    #[allow(
+        clippy::needless_range_loop,
+        reason = "n indexes several arrays of one block at once"
+    )]
     fn render(
         &mut self,
         modulator: Option<(&VoiceBus, f64, Take)>,
