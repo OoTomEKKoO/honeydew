@@ -13,7 +13,7 @@ Aufwand: **S** klein, **M** mittel, **L** groß.
 **Arbeitsweise:** Schritt für Schritt, jedes Modul einzeln abstimmen, **mit so vielen Fragerunden (Fragen-Panel) wie nötig**: welche Funktion und welche UI-Teile aus dem GM Synth wiederverwendet werden. Neue Module sollen klein sein und nur richtig eingebettet werden müssen (das Rack übernimmt Bus, Reihenfolge, Sperrregel). Vor jedem Bau neuer UI gibt es **gemeinsame Bausteine mit festen Namen** (Knob klein/mittel/groß, Slider, Button klein/groß, Dropdown, Anzeige); ohne U, „pro Reihe" oder „Zeile".
 
 **Reihenfolge (Stand 4.12.):**
-1. **UI-Standards (Besitzer):** Er geht die App durch, schickt Screenshots der Elemente, die ihm gefallen, und sagt, welcher Baustein (Name und Größe auf einer Skala) das wird. Danach legt Claude `UI_BAUSTEINE.md` an (Name → Maß im Code) und baut auf Wunsch ein Maßstab-Blatt als private Seite. **Einheiten sind offen** (nicht U, nicht „pro Reihe", nicht „Zeile"; der Besitzer bestimmt sie über die Screenshots). Im Code bleibt alles wie es ist.
+1. **UI-Standards: ENTFÄLLT (Besitzer, 4.12.).** Entscheidung: gar kein Standard. Jedes neue Modul wird einzeln gestaltet; alte Karten bleiben unverändert. (Die Größentabelle aller Elemente war nicht zielführend: 100 Knob- und 58 Slider-Größen.) `UI_BAUSTEINE.md` und Maßstab-Blatt werden nicht angelegt.
 2. **Kleiner Test (Claude, `crates/audio`, kein App-Umbau):** zwei einfache Test-Oszillatoren und der Spuren-Bus: FM Stimme für Stimme, ohne Allokation, plus Worst-Case- und CPU-Vergleich mit dem GM Synth.
 3. **Modul „Wavetable Osc" abstimmen** (Fragerunden): welche Funktion und welche UI aus dem GM Synth, danach bauen.
 4. **Modul „Mod"** abstimmen und bauen (Ring, FM, Sync, Arp-Schalter).
