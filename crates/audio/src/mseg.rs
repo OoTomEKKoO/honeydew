@@ -226,30 +226,40 @@ pub fn glide(step: f32, smooth: f32) -> f32 {
     }
 }
 
-/// The curve as it runs, `n + 1` samples over a cycle, y in 0…1, Smooth applied: a Loop's glide is in its steady state
-/// (the cycle after one that came before it), a One-Shot's starts from the first point. What the editor draws.
-pub fn shape(params: &[f32], n: usize) -> Vec<f32> {
-    let n = n.max(1);
+/// The curve as it runs at the ascending `xs` (0…1 of the cycle), y in 0…1, Smooth applied: a Loop's glide is in its
+/// steady state (the cycle after one that came before it), a One-Shot's starts from the first point. What the editor
+/// draws; `xs` should hold each point's x, so that no peak falls between two samples.
+pub fn shape_at(params: &[f32], xs: &[f32]) -> Vec<f32> {
     let smooth = params.get(SMOOTH).copied().unwrap_or(0.0);
     let one_shot = mode_of(params) != 0;
-    let step = 1.0 / n as f32;
-    let a = glide(step, smooth);
-    let sample = |i: usize| eval(params, i as f32 / n as f32);
-    let mut y = sample(0);
-    if !one_shot && a < 1.0 {
+    let step = |i: usize| match i {
+        0 => 0.0,
+        i => (xs[i] - xs[i - 1]).max(0.0),
+    };
+    let mut y = eval(params, xs.first().copied().unwrap_or(0.0));
+    let glides = glide(1.0, smooth) < 1.0 && !xs.is_empty();
+    if !one_shot && glides {
         // Two warm-up cycles, so that the wrap from the end to the start is smoothed too.
         for _ in 0..2 {
-            for i in 0..=n {
-                y += (sample(i) - y) * a;
+            for (i, &x) in xs.iter().enumerate() {
+                y += (eval(params, x) - y) * glide(step(i), smooth);
             }
         }
     }
-    (0..=n)
-        .map(|i| {
-            y += (sample(i) - y) * a;
+    xs.iter()
+        .enumerate()
+        .map(|(i, &x)| {
+            y += (eval(params, x) - y) * glide(step(i), smooth);
             y
         })
         .collect()
+}
+
+/// [`shape_at`] at `n + 1` evenly spaced samples.
+pub fn shape(params: &[f32], n: usize) -> Vec<f32> {
+    let n = n.max(1);
+    let xs: Vec<f32> = (0..=n).map(|i| i as f32 / n as f32).collect();
+    shape_at(params, &xs)
 }
 
 /// The state of one MSEG: the cycle's phase and the key's envelope.

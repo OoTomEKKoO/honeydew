@@ -99,6 +99,18 @@ pub fn modulation_now(ui: &eframe::egui::Ui, instance_id: i32, param: usize) -> 
 }
 
 /// The colour with index `index` of an MSEG's Color param ([`fx::mseg::palette`]).
+/// The MSEG's Trigger entries its Mode cannot use, shown dimmed: a Loop runs on Sync only, an Envelope has no Sync.
+fn mseg_trigger_disabled(module: &ModuleInstance, leaf: &Leaf) -> Option<&'static [usize]> {
+    use honeydew_audio::mseg as m;
+    (module.type_id == crate::params::MSEG.id && leaf.param == Some(m::TRIGGER)).then(|| {
+        match m::mode_of(&module.params) {
+            0 => &[1, 2][..],
+            2 => &[0][..],
+            _ => &[][..],
+        }
+    })
+}
+
 pub fn mseg_color(index: usize, colors: &crate::theme::ThemeColors) -> eframe::egui::Color32 {
     fx::mseg::palette(index, colors)
 }
@@ -870,7 +882,7 @@ pub fn show(
                 .then(|| cx.theme.colors.module_fill.to_color32()),
             bipolar: is_bipolar(leaf, pspec),
             column_len: leaf.column_len,
-            disabled_items: leaf.disabled_items,
+            disabled_items: mseg_trigger_disabled(module, leaf).unwrap_or(leaf.disabled_items),
             groups: leaf.groups,
             menu: match leaf.param.filter(|_| bound) {
                 Some(p) => ParamMenu::bound(links::has(&linked, module.instance_id, p as i32)),

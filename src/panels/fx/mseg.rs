@@ -9,12 +9,18 @@
 //! - A drag on a point moves it (between its neighbours; the first and last stay at the ends), a double tap deletes it.
 //! - A tapped point is selected (a second tap lets go): its segment (the one to its right, the last point's to its
 //!   left) is drawn bold and the `Skew` knob bends it. With nothing selected, the knob sets every segment.
+//! - Two tiles in the strip above the curve window: the pencil (left) draws freehand: a stroke over the window becomes
+//!   points, simplified and snapped to the grid; and the magnifier (right) zooms as the Analyzer's does: a first tap
+//!   shows the whole curve with a selection rectangle to move and resize by its corners (a double tap resets it), a
+//!   second tap zooms to it. No point can be put within 2 % of its neighbour, or one grid column, so they never pile up.
 //! - The curve and its dot take the module's `Color` (green by default, as the GM Synth's EG), and so does the ring
 //!   on the knob they drive.
 //!
 //! The playhead and the dot follow the audio (`analysis::mseg`), the dot at the curve's value now.
 
-use eframe::egui::{Color32, Id, Mesh, Pos2, Rect, Sense, Shape, Stroke, Ui, pos2, vec2};
+use eframe::egui::{
+    Color32, Id, Mesh, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Ui, pos2, vec2,
+};
 use honeydew_audio::analysis;
 use honeydew_audio::mseg::{
     self as m, AMOUNT, COLOR, COLORS, Curve, GRID, GRIDS, MAX_POINTS, MODE, PHASE, POLARITY, RATE,
@@ -22,16 +28,21 @@ use honeydew_audio::mseg::{
 };
 
 use super::live_analysis;
+use crate::icons::IconId;
 use crate::metrics::FontSize;
 use crate::panels::build::*;
 use crate::theme::{Accent, ThemeColors};
-use crate::ui::UiCtx;
+use crate::ui::{UiCtx, widgets};
 
-/// The curve window's height in U, a dropdown row's, and the knob row's.
-const CURVE: f32 = 8.0;
-const ROW: f32 = 1.8;
-/// The knob row, in U: the knobs as big as the owner asked for (a hair above the GM Synth filter page's).
-const KNOBS: f32 = 3.1;
+/// The strip of small tiles above the curve window, the curve window's height, a dropdown row's, and the knob row's, in
+/// U. The window, the rows and the knobs are the owner's earlier sizes, each scaled by the same 0.918 to make room for
+/// the strip, so that their proportions and places stay as they were.
+const TOP: f32 = 1.2;
+const CURVE: f32 = 7.35;
+const ROW: f32 = 1.65;
+const KNOBS: f32 = 2.85;
+/// A tile's size in the strip.
+const TILE: f32 = 1.0;
 /// A point's touch size and radius, in U (smaller than the first versions' 0.42 and 0.34).
 const POINT_TOUCH: f32 = 1.5;
 const POINT_R: f32 = 0.27;
@@ -60,23 +71,83 @@ pub fn color_index(params: &[f32]) -> usize {
     ((v * (COLORS - 1) as f32).round() as usize).min(COLORS - 1)
 }
 
-/// The plot's rect inside the display: a margin all round so that the end points and their touch stay inside.
+/// The part of the curve's 0…1 square a window shows: the whole of it, or what the magnifier zoomed to.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct View {
+    x0: f32,
+    x1: f32,
+    y0: f32,
+    y1: f32,
+}
+
+impl View {
+    const WHOLE: View = View {
+        x0: 0.0,
+        x1: 1.0,
+        y0: 0.0,
+        y1: 1.0,
+    };
+
+    /// The smallest part the selection may shrink to, as a fraction of the whole.
+    const MIN: f32 = 0.05;
+
+    fn w(self) -> f32 {
+        self.x1 - self.x0
+    }
+
+    fn h(self) -> f32 {
+        self.y1 - self.y0
+    }
+}
+
+/// The selection rectangle's corners, as the Analyzer numbers them: top left, top right, bottom right, bottom left.
+const CORNERS: [(f32, f32); 4] = [(0.0, 1.0), (1.0, 1.0), (1.0, 0.0), (0.0, 0.0)];
+
+/// What the window holds between frames: the zoom, the selection, a grab on it, and a freehand stroke in progress.
+#[derive(Clone, Debug, Default)]
+struct Edit {
+    /// The magnifier's selection mode: the whole curve shows with the selection on it.
+    zoom: bool,
+    /// The part shown outside the selection mode (`None`: all of it), and the selection.
+    view: Option<View>,
+    sel: Option<View>,
+    /// What the touch holds in the selection mode: a corner (0…3) or the whole of it (4), its start and the press.
+    grab: Option<(usize, View, Pos2)>,
+    /// The pencil is on: a drag draws.
+    draw: bool,
+    stroke: Vec<(f32, f32)>,
+}
+
+/// The window's rect inside the display (below the strip of tiles), and the plot inside it: a margin all round so that
+/// the end points and their touch stay inside.
+fn window_of(rect: Rect, u: f32) -> Rect {
+    rect.with_min_y((rect.top() + TOP * u).min(rect.bottom()))
+}
+
 fn plot_of(rect: Rect, u: f32) -> Rect {
-    rect.shrink2(vec2(0.6 * u, 0.6 * u))
+    window_of(rect, u).shrink2(vec2(0.6 * u, 0.6 * u))
 }
 
-fn to_screen(plot: Rect, x: f32, y: f32) -> Pos2 {
+/// Where the curve's `(x, y)` is on `plot`, which shows `view`.
+fn place(plot: Rect, view: View, x: f32, y: f32) -> Pos2 {
     pos2(
-        plot.left() + x * plot.width(),
-        plot.bottom() - y * plot.height(),
+        plot.left() + (x - view.x0) / view.w() * plot.width(),
+        plot.bottom() - (y - view.y0) / view.h() * plot.height(),
     )
 }
 
-fn from_screen(plot: Rect, p: Pos2) -> (f32, f32) {
+/// The curve's `(x, y)` under `p`, in 0…1.
+fn locate(plot: Rect, view: View, p: Pos2) -> (f32, f32) {
     (
-        ((p.x - plot.left()) / plot.width()).clamp(0.0, 1.0),
-        ((plot.bottom() - p.y) / plot.height()).clamp(0.0, 1.0),
+        (view.x0 + (p.x - plot.left()) / plot.width() * view.w()).clamp(0.0, 1.0),
+        (view.y0 + (plot.bottom() - p.y) / plot.height() * view.h()).clamp(0.0, 1.0),
     )
+}
+
+/// Where the curve's `(x, y)` is on `plot` when the whole curve shows.
+#[cfg(test)]
+fn to_screen(plot: Rect, x: f32, y: f32) -> Pos2 {
+    place(plot, View::WHOLE, x, y)
 }
 
 /// The grid's columns (0: off).
@@ -107,6 +178,15 @@ fn snap(params: &[f32], (x, y): (f32, f32)) -> (f32, f32) {
     }
 }
 
+/// How far apart two neighbouring points stay, in x: 2 % of the cycle, or one grid column when that is wider. Points
+/// that close would pile up under a finger.
+fn min_gap(params: &[f32]) -> f32 {
+    match columns(params) {
+        0 => 0.02,
+        c => (0.999 / c as f32).max(0.02),
+    }
+}
+
 /// Writes `curve` into the params, returning every index it changed.
 fn write(module: &mut ModuleInstance, curve: &Curve, edited: &mut Vec<usize>) {
     let mut next = module.params.clone();
@@ -124,8 +204,136 @@ fn segment_of(i: usize, n: usize) -> usize {
     if i + 1 < n { i } else { i.saturating_sub(1) }
 }
 
-/// The curve window: grid, curve, fill, points, playhead and dot; takes their touches and the `Skew` knob's turns,
-/// writes the params it changes and returns their indices.
+/// The points of `line` (x ascending) that a polyline with the largest distance `eps` from it keeps: Ramer–Douglas–
+/// Peucker, the two ends always.
+fn simplify(line: &[(f32, f32)], eps: f32) -> Vec<(f32, f32)> {
+    if line.len() < 3 {
+        return line.to_vec();
+    }
+    let (a, b) = (line[0], line[line.len() - 1]);
+    // The distance in y at the same x: a curve is a function of x.
+    let far = (1..line.len() - 1)
+        .map(|i| {
+            let t = (line[i].0 - a.0) / (b.0 - a.0).max(1e-6);
+            (i, (line[i].1 - (a.1 + t * (b.1 - a.1))).abs())
+        })
+        .max_by(|p, q| p.1.total_cmp(&q.1));
+    match far {
+        Some((i, d)) if d > eps => {
+            let mut left = simplify(&line[..=i], eps);
+            left.pop();
+            left.extend(simplify(&line[i..], eps));
+            left
+        }
+        _ => vec![a, b],
+    }
+}
+
+/// `curve` with a freehand `stroke` drawn over it: the stroke's rising-x samples (up to the first that goes back),
+/// simplified to what the 16 points leave, snapped to the grid and kept a [`min_gap`] apart, replace the curve between
+/// where the stroke starts and ends. A stroke that starts at the left edge or ends at the right one takes the end
+/// point there. `None` when the stroke is too short to draw anything or no point is left for it.
+fn freehand(curve: &Curve, stroke: &[(f32, f32)], params: &[f32]) -> Option<Curve> {
+    let mut line: Vec<(f32, f32)> = Vec::new();
+    for &(x, y) in stroke {
+        if line.last().is_none_or(|l| x > l.0 + 1e-4) {
+            line.push((x, y));
+        }
+    }
+    if line.len() < 2 {
+        return None;
+    }
+    let gap = min_gap(params);
+    let (xa, xb) = (line[0].0, line[line.len() - 1].0);
+    // The ends of the cycle stay points: a stroke that reaches an edge ends on it.
+    if xa <= gap {
+        line[0].0 = 0.0;
+    }
+    let last = line.len() - 1;
+    if xb >= 1.0 - gap {
+        line[last].0 = 1.0;
+    }
+    let (xa, xb) = (line[0].0, line[last].0);
+    let old = &curve.points;
+    let keep: Vec<usize> = (0..old.len())
+        .filter(|&i| old[i].0 < xa - gap || old[i].0 > xb + gap)
+        .filter(|&i| i != 0 || xa > 0.0)
+        .filter(|&i| i + 1 != old.len() || xb < 1.0)
+        .collect();
+    let room = MAX_POINTS.saturating_sub(keep.len());
+    if room < 2 {
+        return None;
+    }
+    let mut eps = 0.004;
+    let mut fresh = simplify(&line, eps);
+    while fresh.len() > room {
+        eps *= 1.6;
+        fresh = simplify(&line, eps);
+    }
+    // Snapped, and a gap apart: a point too near the last kept one is dropped (not the stroke's ends).
+    let mut points: Vec<(f32, f32)> = Vec::new();
+    for &i in keep.iter().filter(|&&i| old[i].0 < xa) {
+        points.push(old[i]);
+    }
+    let n = fresh.len();
+    let keep_before = points.len() + 1;
+    for (k, &p) in fresh.iter().enumerate() {
+        let (x, y) = snap(params, p);
+        let x = if p.0 <= 0.0 || p.0 >= 1.0 { p.0 } else { x };
+        let near = points.last().is_some_and(|l| x < l.0 + gap);
+        // The stroke's end takes the place of a point too near it (the start stays).
+        if k + 1 == n && near && points.len() > keep_before {
+            points.pop();
+        }
+        if k == 0 || k + 1 == n || !near {
+            points.push((x, y));
+        }
+    }
+    for &i in keep.iter().filter(|&&i| old[i].0 > xb) {
+        if points.last().is_none_or(|l| old[i].0 >= l.0 + gap) {
+            points.push(old[i]);
+        }
+    }
+    if points.len() < 2 || points.len() > MAX_POINTS {
+        return None;
+    }
+    // A segment between two points that were neighbours before keeps its skew; a new one is straight.
+    let skews = points
+        .windows(2)
+        .map(|w| {
+            (0..old.len() - 1)
+                .find(|&i| old[i] == w[0] && old[i + 1] == w[1])
+                .map_or(STRAIGHT, |i| curve.skews[i])
+        })
+        .collect();
+    Some(Curve { points, skews })
+}
+
+/// A small icon tile in the strip: the Analyzer's, `fill` off and the colours swapped on (`lit`).
+fn tile(
+    ui: &mut Ui,
+    cx: &UiCtx,
+    id: Id,
+    rect: Rect,
+    icon: IconId,
+    ink: Color32,
+    lit: bool,
+) -> bool {
+    let colors = &cx.theme.colors;
+    let fill = colors.control_fill.to_color32();
+    let b = widgets::Button {
+        icon: Some(icon),
+        fill_on: ink,
+        fill_off: fill,
+        text_on: fill,
+        text_off: Some(ink),
+        ..widgets::Button::new(id, rect, "", false, colors)
+    };
+    widgets::button(ui, cx, &b, lit).clicked()
+}
+
+/// The curve window: grid, curve, fill, points, playhead and dot, the strip of tiles above it; takes their touches
+/// and the `Skew` knob's turns, writes the params it changes and returns their indices.
 fn editor(
     ui: &mut Ui,
     cx: &UiCtx,
@@ -139,7 +347,7 @@ fn editor(
     let (u, t) = (m.u(1.0), m.t());
     let color = palette(color_index(&module.params), colors);
     let (text, fill) = (colors.text.to_color32(), colors.control_fill.to_color32());
-    let plot = plot_of(rect, u);
+    let (win, plot) = (window_of(rect, u), plot_of(rect, u));
     let mut edited = Vec::new();
     let mut curve = m::curve_of(&module.params);
     let n = curve.points.len();
@@ -154,6 +362,8 @@ fn editor(
         module.params[TRIGGER] = trigger as f32 / 2.0;
         edited.push(TRIGGER);
     }
+    let edit_id = id.with("edit");
+    let mut edit: Edit = ui.data(|d| d.get_temp(edit_id)).unwrap_or_default();
     let sel_id = id.with("selected");
     let sync_id = id.with("skew sync");
     let mut selected: Option<usize> = ui.data(|d| d.get_temp::<usize>(sel_id)).filter(|&s| s < n);
@@ -182,8 +392,71 @@ fn editor(
     }
     let skew_now = module.params[SKEW];
     ui.data_mut(|d| d.insert_temp(sync_id, (segment, skew_now)));
-    ui.painter().rect_filled(rect, 0.0, fill);
-    // The grid: the columns and rows of the chosen division (the 0, 50 and 100 % lines when it is off).
+    // The strip: the pencil at the left, the magnifier at the right. The magnifier has no lit look: the selection
+    // rectangle says it is on.
+    let at = |left: bool| {
+        let y = rect.top() + 0.5 * (TOP - TILE) * u;
+        let x = if left {
+            rect.left() + 0.1 * u
+        } else {
+            rect.right() - (TILE + 0.1) * u
+        };
+        Rect::from_min_size(pos2(x, y), vec2(TILE * u, TILE * u))
+    };
+    let pencil = tile(
+        ui,
+        cx,
+        id.with("pencil"),
+        at(true),
+        IconId::Pencil,
+        color,
+        edit.draw,
+    );
+    let lens = tile(
+        ui,
+        cx,
+        id.with("lens"),
+        at(false),
+        IconId::Search,
+        text,
+        false,
+    );
+    if pencil {
+        edit.draw = !edit.draw;
+        edit.stroke.clear();
+        edit.zoom = false;
+        crate::haptics::fine(ui.ctx());
+    }
+    if lens {
+        if edit.zoom {
+            // Zoom to the selection (all of it is no zoom).
+            let sel = edit.sel.unwrap_or(View::WHOLE);
+            edit.view = (sel != View::WHOLE).then_some(sel);
+            edit.zoom = false;
+        } else {
+            edit.sel = Some(edit.view.unwrap_or(View {
+                x0: 0.25,
+                x1: 0.75,
+                y0: 0.25,
+                y1: 0.75,
+            }));
+            edit.zoom = true;
+            edit.draw = false;
+            edit.stroke.clear();
+        }
+        edit.grab = None;
+        crate::haptics::fine(ui.ctx());
+    }
+    // What the window shows: the whole curve in the selection mode, else the zoomed part.
+    let view = if edit.zoom {
+        View::WHOLE
+    } else {
+        edit.view.unwrap_or(View::WHOLE)
+    };
+    ui.painter().rect_filled(win, 0.0, fill);
+    let painter = ui.painter().with_clip_rect(win);
+    // The grid: the columns and rows of the chosen division (the 0, 50 and 100 % lines when it is off), those inside
+    // the view.
     let cols = columns(&module.params);
     let faint = Stroke::new(t, text.gamma_multiply(0.12));
     let (vertical, horizontal) = match cols {
@@ -191,23 +464,30 @@ fn editor(
         c => (c, rows(c)),
     };
     for k in 0..=vertical {
-        let x = plot.left() + plot.width() * k as f32 / vertical.max(1) as f32;
-        if vertical > 0 {
-            ui.painter()
-                .line_segment([pos2(x, plot.top()), pos2(x, plot.bottom())], faint);
+        let x = k as f32 / vertical.max(1) as f32;
+        if vertical > 0 && (view.x0..=view.x1).contains(&x) {
+            let s = place(plot, view, x, 0.0).x;
+            painter.line_segment([pos2(s, plot.top()), pos2(s, plot.bottom())], faint);
         }
     }
     for k in 0..=horizontal {
-        let y = plot.bottom() - plot.height() * k as f32 / horizontal.max(1) as f32;
-        ui.painter()
-            .line_segment([pos2(plot.left(), y), pos2(plot.right(), y)], faint);
+        let y = k as f32 / horizontal.max(1) as f32;
+        if (view.y0..=view.y1).contains(&y) {
+            let s = place(plot, view, 0.0, y).y;
+            painter.line_segment([pos2(plot.left(), s), pos2(plot.right(), s)], faint);
+        }
     }
     // The curve: its fill, a mesh of strips down to the floor (a convex polygon leaves gaps under a bent curve), and
-    // its line.
-    let steps = 200;
-    let ys = m::shape(&module.params, steps);
-    let line: Vec<Pos2> = (ys.iter().enumerate())
-        .map(|(k, &y)| to_screen(plot, k as f32 / steps as f32, y))
+    // its line. It is sampled evenly and at every point's x, so that a peak between two samples is not cut off.
+    let mut xs: Vec<f32> = (0..=400).map(|i| i as f32 / 400.0).collect();
+    xs.extend(curve.points.iter().map(|p| p.0.clamp(0.0, 1.0)));
+    xs.sort_by(f32::total_cmp);
+    xs.dedup_by(|a, b| (*a - *b).abs() < 1e-5);
+    let ys = m::shape_at(&module.params, &xs);
+    let line: Vec<Pos2> = xs
+        .iter()
+        .zip(&ys)
+        .map(|(&x, &y)| place(plot, view, x, y))
         .collect();
     let tint = color.gamma_multiply(0.22);
     let mut mesh = Mesh::default();
@@ -224,110 +504,239 @@ fn editor(
         mesh.add_triangle(base, base + 1, base + 2);
         mesh.add_triangle(base, base + 2, base + 3);
     }
-    ui.painter().add(Shape::mesh(mesh));
-    ui.painter()
-        .add(Shape::line(line.clone(), Stroke::new(1.5 * t, color)));
+    painter.add(Shape::mesh(mesh));
+    painter.add(Shape::line(line.clone(), Stroke::new(1.5 * t, color)));
     // The selected segment, bold, along the curve as it is drawn (Smooth applied).
     if let Some(k) = selected.map(|i| segment_of(i, n)) {
         let (x0, x1) = (curve.points[k].0, curve.points[k + 1].0);
-        let part: Vec<Pos2> = (line.iter().enumerate())
-            .filter(|(i, _)| (x0..=x1).contains(&(*i as f32 / steps as f32)))
+        let part: Vec<Pos2> = (xs.iter().zip(&line))
+            .filter(|(x, _)| (x0..=x1).contains(x))
             .map(|(_, &p)| p)
             .collect();
         if part.len() >= 2 {
-            ui.painter()
-                .add(Shape::line(part, Stroke::new(3.0 * t, text)));
+            painter.add(Shape::line(part, Stroke::new(3.0 * t, text)));
         }
     }
     // The playhead and the dot, from the audio while it runs; the dot is as small as the GM Synth EG's.
     let live = live_analysis(ui, module.instance_id).and_then(|s| analysis::mseg(&s));
     let running = module.params.first().is_some_and(|&on| on >= 0.5);
     if let Some((value, phase)) = live.filter(|_| running) {
-        let x = plot.left() + phase * plot.width();
-        ui.painter().line_segment(
+        let x = place(plot, view, phase, 0.0).x;
+        painter.line_segment(
             [pos2(x, plot.top()), pos2(x, plot.bottom())],
             Stroke::new(t, text.gamma_multiply(0.5)),
         );
-        let at = to_screen(plot, phase, value);
-        ui.painter().circle_filled(at, t * 1.8, color);
-        ui.painter()
-            .circle_stroke(at, t * 1.8, Stroke::new(t * 0.75, text));
+        let at = place(plot, view, phase, value);
+        painter.circle_filled(at, t * 1.8, color);
+        painter.circle_stroke(at, t * 1.8, Stroke::new(t * 0.75, text));
     }
-    // Empty space: a tap adds a point.
-    let background = ui.interact(rect, id.with("plot"), Sense::click());
-    if background.clicked()
-        && n < MAX_POINTS
-        && let Some(at) = background.interact_pointer_pos()
-    {
-        let (x, y) = snap(&module.params, from_screen(plot, at));
-        let i = curve.points.iter().position(|p| p.0 > x).unwrap_or(n);
-        if i > 0
-            && i < n
-            && (x - curve.points[i - 1].0).abs() > 0.01
-            && (curve.points[i].0 - x) > 0.01
+    let gap = min_gap(&module.params);
+    if edit.zoom {
+        // The selection mode: the rectangle and its corners, moved and resized as the Analyzer's.
+        let sel = edit.sel.unwrap_or(View::WHOLE);
+        let r = Rect::from_min_max(
+            place(plot, View::WHOLE, sel.x0, sel.y1),
+            place(plot, View::WHOLE, sel.x1, sel.y0),
+        );
+        painter.rect_filled(r, 0.0, text.gamma_multiply(0.1));
+        painter.rect_stroke(r, 0.0, Stroke::new(t, text), StrokeKind::Middle);
+        let handles: Vec<Pos2> = CORNERS
+            .iter()
+            .map(|&(cx_, cy)| {
+                pos2(
+                    if cx_ > 0.5 { r.right() } else { r.left() },
+                    if cy > 0.5 { r.top() } else { r.bottom() },
+                )
+            })
+            .collect();
+        for &h in &handles {
+            painter.circle_filled(h, 0.2 * u, text);
+        }
+        let area = ui.interact(
+            win.expand(0.4 * u),
+            id.with("selection"),
+            Sense::click_and_drag(),
+        );
+        if area.double_clicked() {
+            // A double tap: the whole curve and back to the last rectangle.
+            edit.sel = Some(if edit.sel == Some(View::WHOLE) {
+                edit.view.unwrap_or(View {
+                    x0: 0.25,
+                    x1: 0.75,
+                    y0: 0.25,
+                    y1: 0.75,
+                })
+            } else {
+                View::WHOLE
+            });
+            edit.grab = None;
+        } else if area.is_pointer_button_down_on()
+            && let Some(at) = area.interact_pointer_pos()
         {
-            curve.points.insert(i, (x, y));
-            curve.skews.insert(i, STRAIGHT);
-            curve.skews[i - 1] = STRAIGHT;
-            selected = Some(i);
-            write(module, &curve, &mut edited);
-            crate::haptics::fine(ui.ctx());
+            if edit.grab.is_none() {
+                let origin = ui.input(|i| i.pointer.press_origin()).unwrap_or(at);
+                let nearest = (handles.iter().enumerate())
+                    .map(|(k, h)| (k, h.distance(origin)))
+                    .filter(|&(_, d)| d <= 0.6 * u)
+                    .min_by(|a, b| a.1.total_cmp(&b.1))
+                    .map(|(k, _)| k);
+                let grab = nearest.or(r.contains(origin).then_some(4));
+                edit.grab = grab.map(|g| (g, sel, origin));
+            }
+            if let Some((grab, start, origin)) = edit.grab {
+                let dx = (at.x - origin.x) / plot.width();
+                let dy = (origin.y - at.y) / plot.height();
+                let min = View::MIN;
+                let next = match grab {
+                    4 => {
+                        let (x0, y0) = (
+                            (start.x0 + dx).clamp(0.0, 1.0 - start.w()),
+                            (start.y0 + dy).clamp(0.0, 1.0 - start.h()),
+                        );
+                        View {
+                            x0,
+                            x1: x0 + start.w(),
+                            y0,
+                            y1: y0 + start.h(),
+                        }
+                    }
+                    k => {
+                        let (mut v, left, top) = (start, k == 0 || k == 3, k < 2);
+                        if left {
+                            v.x0 = (start.x0 + dx).clamp(0.0, start.x1 - min);
+                        } else {
+                            v.x1 = (start.x1 + dx).clamp(start.x0 + min, 1.0);
+                        }
+                        if top {
+                            v.y1 = (start.y1 + dy).clamp(start.y0 + min, 1.0);
+                        } else {
+                            v.y0 = (start.y0 + dy).clamp(0.0, start.y1 - min);
+                        }
+                        v
+                    }
+                };
+                edit.sel = Some(next);
+            }
+        } else {
+            edit.grab = None;
         }
-    }
-    // The points, last: they take the touch before the background.
-    let n = curve.points.len();
-    let touch = POINT_TOUCH * u;
-    for i in 0..n {
-        let (x, y) = curve.points[i];
-        let at = to_screen(plot, x, y);
-        let r = Rect::from_center_size(at, vec2(touch, touch));
-        let response = ui.interact(r, id.with(("point", i)), Sense::click_and_drag());
-        if response.double_clicked() && n > 2 && i > 0 && i + 1 < n {
-            curve.points.remove(i);
-            curve.skews.remove(i);
-            curve.skews[i - 1] = STRAIGHT;
-            selected = None;
-            write(module, &curve, &mut edited);
-            crate::haptics::fine(ui.ctx());
-            break;
+        // The selection rectangle shows on the next frame.
+        if area.is_pointer_button_down_on() {
+            ui.ctx().request_repaint();
         }
-        if response.drag_started() {
-            ui.data_mut(|d| d.remove::<(f32, f32)>(id.with(("snapped", i))));
-        }
-        if response.clicked() {
-            selected = if selected == Some(i) { None } else { Some(i) };
-        } else if response.drag_started() {
-            selected = Some(i);
-        }
-        if response.dragged()
-            && let Some(p) = response.interact_pointer_pos()
+    } else if edit.draw {
+        // The pencil: a drag draws a stroke, which becomes points when the finger lifts.
+        let area = ui.interact(win, id.with("pencil area"), Sense::click_and_drag());
+        if area.dragged()
+            && let Some(at) = area.interact_pointer_pos()
         {
-            let (nx, ny) = snap(&module.params, from_screen(plot, p));
-            // A tick under the finger each time the point moves on to another grid cell.
-            let snap_id = id.with(("snapped", i));
-            let was: Option<(f32, f32)> = ui.data(|d| d.get_temp(snap_id));
-            if cols > 0 && was.is_some_and(|w| w != (nx, ny)) {
+            edit.stroke.push(locate(plot, view, at));
+            ui.ctx().request_repaint();
+        }
+        if edit.stroke.len() >= 2 {
+            let drawn: Vec<Pos2> = edit
+                .stroke
+                .iter()
+                .map(|&(x, y)| place(plot, view, x, y))
+                .collect();
+            painter.add(Shape::line(drawn, Stroke::new(2.0 * t, text)));
+        }
+        if !area.dragged() && !edit.stroke.is_empty() {
+            if let Some(next) = freehand(&curve, &edit.stroke, &module.params) {
+                curve = next;
+                selected = None;
+                write(module, &curve, &mut edited);
                 crate::haptics::fine(ui.ctx());
             }
-            ui.data_mut(|d| d.insert_temp(snap_id, (nx, ny)));
-            let nx = match i {
-                0 => 0.0,
-                i if i + 1 == n => 1.0,
-                _ => nx.clamp(curve.points[i - 1].0 + 0.005, curve.points[i + 1].0 - 0.005),
-            };
-            curve.points[i] = (nx, ny);
-            write(module, &curve, &mut edited);
+            edit.stroke.clear();
         }
-        let on = selected == Some(i);
-        ui.painter()
-            .circle_filled(at, POINT_R * u, if on { text } else { color });
-        ui.painter()
-            .circle_stroke(at, POINT_R * u, Stroke::new(1.5 * t, fill));
+    } else {
+        // Empty space: a tap adds a point.
+        let background = ui.interact(win, id.with("plot"), Sense::click());
+        if background.clicked()
+            && n < MAX_POINTS
+            && let Some(at) = background.interact_pointer_pos()
+        {
+            let (x, y) = snap(&module.params, locate(plot, view, at));
+            let i = curve.points.iter().position(|p| p.0 > x).unwrap_or(n);
+            if i > 0
+                && i < n
+                && x - curve.points[i - 1].0 >= gap - 1e-4
+                && curve.points[i].0 - x >= gap - 1e-4
+            {
+                curve.points.insert(i, (x, y));
+                curve.skews.insert(i, STRAIGHT);
+                curve.skews[i - 1] = STRAIGHT;
+                selected = Some(i);
+                write(module, &curve, &mut edited);
+                crate::haptics::fine(ui.ctx());
+            }
+        }
+        // The points, last: they take the touch before the background. Those outside the view are not there.
+        let n = curve.points.len();
+        let touch = POINT_TOUCH * u;
+        for i in 0..n {
+            let (x, y) = curve.points[i];
+            if !(view.x0..=view.x1).contains(&x) || !(view.y0..=view.y1).contains(&y) {
+                continue;
+            }
+            let at = place(plot, view, x, y);
+            let r = Rect::from_center_size(at, vec2(touch, touch));
+            let response = ui.interact(r, id.with(("point", i)), Sense::click_and_drag());
+            if response.double_clicked() && n > 2 && i > 0 && i + 1 < n {
+                curve.points.remove(i);
+                curve.skews.remove(i);
+                curve.skews[i - 1] = STRAIGHT;
+                selected = None;
+                write(module, &curve, &mut edited);
+                crate::haptics::fine(ui.ctx());
+                break;
+            }
+            if response.drag_started() {
+                ui.data_mut(|d| d.remove::<(f32, f32)>(id.with(("snapped", i))));
+            }
+            if response.clicked() {
+                selected = if selected == Some(i) { None } else { Some(i) };
+            } else if response.drag_started() {
+                selected = Some(i);
+            }
+            if response.dragged()
+                && let Some(p) = response.interact_pointer_pos()
+            {
+                let (nx, ny) = snap(&module.params, locate(plot, view, p));
+                // Between the neighbours, a gap from each; the ends stay at the ends.
+                let nx = match i {
+                    0 => 0.0,
+                    i if i + 1 == n => 1.0,
+                    _ => {
+                        let (lo, hi) = (curve.points[i - 1].0 + gap, curve.points[i + 1].0 - gap);
+                        if lo <= hi {
+                            nx.clamp(lo, hi)
+                        } else {
+                            curve.points[i].0
+                        }
+                    }
+                };
+                // A tick under the finger each time the point moves on to another grid cell.
+                let snap_id = id.with(("snapped", i));
+                let was: Option<(f32, f32)> = ui.data(|d| d.get_temp(snap_id));
+                if cols > 0 && was.is_some_and(|w| w != (nx, ny)) {
+                    crate::haptics::fine(ui.ctx());
+                }
+                ui.data_mut(|d| d.insert_temp(snap_id, (nx, ny)));
+                curve.points[i] = (nx, ny);
+                write(module, &curve, &mut edited);
+            }
+            let on = selected == Some(i);
+            painter.circle_filled(at, POINT_R * u, if on { text } else { color });
+            painter.circle_stroke(at, POINT_R * u, Stroke::new(1.5 * t, fill));
+        }
     }
     ui.data_mut(|d| match selected {
         Some(s) => d.insert_temp(sel_id, s),
         None => d.remove::<usize>(sel_id),
     });
+    ui.data_mut(|d| d.insert_temp(edit_id, edit));
     edited
 }
 
@@ -423,6 +832,58 @@ mod tests {
         assert!((curve.points[1].0 - 0.25).abs() < 1e-4, "{curve:?}");
         assert!((curve.points[1].1 - 0.5).abs() < 1e-4, "{curve:?}");
         assert_eq!(curve.skews.len(), 3);
+    }
+
+    #[test]
+    fn a_freehand_stroke_replaces_the_curve_it_covers_with_few_snapped_points_a_gap_apart() {
+        let params = m::defaults();
+        let curve = m::curve_of(&params);
+        // A stroke from the left edge to the middle: a rise and a fall, 100 samples.
+        let stroke: Vec<(f32, f32)> = (0..=100)
+            .map(|i| {
+                let x = 0.5 * i as f32 / 100.0;
+                (x, 0.5 + 0.5 * (x * 4.0 * std::f32::consts::PI).sin())
+            })
+            .collect();
+        let next = freehand(&curve, &stroke, &params).expect("a curve");
+        let gap = min_gap(&params);
+        assert!(next.points.len() <= MAX_POINTS, "{:?}", next.points);
+        assert_eq!(next.points[0].0, 0.0);
+        assert_eq!(next.points.last().unwrap().0, 1.0, "the right end is kept");
+        assert_eq!(next.skews.len(), next.points.len() - 1);
+        for w in next.points.windows(2) {
+            assert!(w[1].0 - w[0].0 >= gap - 1e-4, "gap: {:?}", next.points);
+        }
+        // Too short a stroke draws nothing.
+        assert!(freehand(&curve, &[(0.3, 0.3)], &params).is_none());
+    }
+
+    #[test]
+    fn a_tap_beside_a_point_adds_none_and_a_drag_stops_a_gap_short_of_its_neighbour() {
+        let mut rig = rig();
+        let plot = plot_of(display_rect(&rig), U);
+        // 0.51 snaps to 0.5, the peak's own x: no second point on top of it.
+        tap(&mut rig, to_screen(plot, 0.51, 0.3));
+        assert_eq!(m::curve_of(&rig.module.params).points.len(), 3);
+        assert!(min_gap(&rig.module.params) > 0.1, "an eighth grid");
+    }
+
+    #[test]
+    fn the_zoomed_view_maps_points_back_and_forth() {
+        let plot = Rect::from_min_size(pos2(10.0, 20.0), vec2(200.0, 100.0));
+        let view = View {
+            x0: 0.25,
+            x1: 0.75,
+            y0: 0.5,
+            y1: 1.0,
+        };
+        let p = place(plot, view, 0.5, 0.75);
+        assert!(
+            (p.x - 110.0).abs() < 1e-3 && (p.y - 70.0).abs() < 1e-3,
+            "{p:?}"
+        );
+        let (x, y) = locate(plot, view, p);
+        assert!((x - 0.5).abs() < 1e-4 && (y - 0.75).abs() < 1e-4);
     }
 
     #[test]
