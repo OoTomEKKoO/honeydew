@@ -6,7 +6,32 @@ Der Besitzer sortiert hier; Claude trägt nach jedem Build nach. Kurzfassung: **
 
 Aufwand: **S** klein, **M** mittel, **L** groß.
 
-## 0. Als Nächstes
+## A. AKTUELLER PLAN (Besitzer, 4.12.) – Modulares Rack. Alles andere unten ist zurückgestellt.
+
+**Der komplette frühere Plan (Kategorien 0 bis 9 unten) ist ZURÜCKGESTELLT.** Vieles davon ist durch das modulare Rack überholt. Wir sehen ihn uns erst wieder an, wenn dieser Plan durch ist (Track-Stacks, MAP/Routing im GM Synth, Wavetable-Import, Filter-Ausbau u. a. liegen dort). Nichts davon jetzt anfangen.
+
+**Arbeitsweise:** Schritt für Schritt, jedes Modul einzeln abstimmen, **mit so vielen Fragerunden (Fragen-Panel) wie nötig**: welche Funktion und welche UI-Teile aus dem GM Synth wiederverwendet werden. Neue Module sollen klein sein und nur richtig eingebettet werden müssen (das Rack übernimmt Bus, Reihenfolge, Sperrregel). Vor jedem Bau neuer UI gibt es **gemeinsame Bausteine mit festen Namen** (Knob klein/mittel/groß, Slider, Button klein/groß, Dropdown, Anzeige); ohne U, „pro Reihe" oder „Zeile".
+
+**Reihenfolge (Stand 4.12.):**
+1. **UI-Standards (Besitzer):** Er geht die App durch, schickt Screenshots der Elemente, die ihm gefallen, und sagt, welcher Baustein (Name und Größe auf einer Skala) das wird. Danach legt Claude `UI_BAUSTEINE.md` an (Name → Maß im Code) und baut auf Wunsch ein Maßstab-Blatt als private Seite. **Einheiten sind offen** (nicht U, nicht „pro Reihe", nicht „Zeile"; der Besitzer bestimmt sie über die Screenshots). Im Code bleibt alles wie es ist.
+2. **Kleiner Test (Claude, `crates/audio`, kein App-Umbau):** zwei einfache Test-Oszillatoren und der Spuren-Bus: FM Stimme für Stimme, ohne Allokation, plus Worst-Case- und CPU-Vergleich mit dem GM Synth.
+3. **Modul „Wavetable Osc" abstimmen** (Fragerunden): welche Funktion und welche UI aus dem GM Synth, danach bauen.
+4. **Modul „Mod"** abstimmen und bauen (Ring, FM, Sync, Arp-Schalter).
+5. Später: Stimmen-Module (Filter, Hüllkurve, Gain, Waveshaper) und weitere Module nach Bedarf. Nicht alle Teile des GM Synth herauslösen, nur die, die der Besitzer auswählt.
+
+**Architektur kurz:**
+- **Rack = Synth, Signalfluss nur von oben nach unten, kein freies Routing.** Der GM Synth und alle alten Instrumente und Effekte bleiben unverändert und laufen auf dem alten Weg (der neue Weg schaltet sich nur ein, wenn ein neues Modul im Rack steht; Test mit identischem Audio vor und nach dem Umbau).
+- **Modultypen:** (1) `Wavetable Osc` (ein Oszillator, mit Hüllkurve und Lautstärke pro Stimme), (2) `Mod` (Ring, FM, Sync, später mehr), (3) Stimmen-Module (später), (4) normale Effekte (Delay, Reverb, …: arbeiten auf der Mischung, hinter den Oscs), (5) Noten-Effekte (Arp, Snake: wirken wie heute auf die Instrumente darunter), (6) Modulatoren (MSEG: wirken auf jedes Modul, einen Block später, nicht pro Stimme).
+- **Routing:** Zwei Oscs ohne Mod werden summiert. `Osc 1 – Mod – Osc 2`: Osc 1 = Modulator (stumm, optional Regler „Modulator-Pegel" am Mod), Osc 2 = Carrier; Ketten von oben nach unten.
+- **Zwischen Modulator und Carrier** nur Mod und Stimmen-Module; normale Effekte dort **ausgegraut und überbrückt** (Zustand wird beim Bauen aus der Reihenfolge berechnet, der Ein/Aus-Schalter bleibt unberührt). Keine Zustandszeilen, keine Klammern, keine Effekte pro Stimme.
+- **Noten-Effekte am Mod:** Schalter „Arp wirkt auf beide / nur Carrier / nur Modulator". Verschiedene Noten für Modulator und Carrier: alle Modulator-Stimmen werden zu einem Signal gemischt, das jede Carrier-Stimme hört; gleiche Noten: Stimme für Stimme.
+- **Technik:** Spuren-Bus pro Kanal (eine Spur je Stimme: Audio, Phase, Vermerke wie Taste, Anschlag, gedrückt), fest angelegt beim Bauen der Engine; ein Thread pro Kanal, keine Locks, keine Allokation im Audio-Thread (`tests/rt_alloc.rs` wird erweitert). Die Engine löst die Reihenfolge beim Bauen in feste Regeln auf (`generators::build`, `process_rack`, `Instrument` bekommt optionale Bus-Methoden). Unison-Kopien einer Stimme werden vor dem Bus zu einem Signal gemischt.
+- **CPU:** Man bezahlt nur, was im Rack steht (Schätzung, nicht gemessen: bei gleichem Funktionsumfang 5 bis 20 % mehr als der GM Synth, bei kleinem Rack deutlich weniger). Stimmen- und Unison-Obergrenzen kommen aus dem Worst-Case-Test.
+- **Später, nicht jetzt:** „Stimme klingt noch nach" im Bus (kurzes Stimmen-Delay), Stimmen-Varianten von Distortion und Delay, Warp-Modi im Osc. Reverb pro Stimme ist nicht vorgesehen.
+- **Paket A verworfen** (Balance, FM/Ring im GM Synth): zwei lokale Commits `2227cd6`, `41ec320` auf dem lokalen Branch `claude/gmsynth-modulation-1796410004`, nicht gepusht. Erkenntnisse für den neuen Osc: Equal-Power-Balance (`cos`/`sin`), FM/Ring ohne direkt hörbaren Modulator, weicher Übergang statt harter Schwelle bei Osc.-Mod.
+
+
+## 0. (ZURÜCKGESTELLT, siehe A) Als Nächstes
 1. **Neue Sitzung, neues Thema:** der Besitzer nennt es zu Beginn (der Slicer-Umbau ist abgeschlossen, Rücksprung-Punkt `de7327d` in `STAENDE.md`).
 2. Danach nach Absprache aus den Kategorien unten. Zurückgestellte Punkte und Slicer-Erweiterungen liegen im Ideen-Parkplatz (Kategorie 9), nicht hier.
 
@@ -69,16 +94,7 @@ Aufwand: **S** klein, **M** mittel, **L** groß.
 **Offen**
 - **Rack-Zweige** (L, C1): Instrument plus eigene Effektkette, eigene Note-Quelle je Zweig; Skizze vorher abstimmen.
 - **Drum-Sends** (M, C2): Drum-Rack-Sequenzen an Synths per MIDI-Sends.
-- **Modulares Rack: Wavetable Osc + Mod + Stimmen-Module** (L, Entwurf des Besitzers vom 4.12., abgestimmt, noch nichts gebaut). Das ganze Rack ist der Synth, aber geordnet von oben nach unten, ohne freies Routing, und der GM Synth bleibt unverändert daneben. Entscheidungen:
-  - **Module:** `Wavetable Osc` (nur ein Oszillator, mehr Platz für Warp, Parameter und Anzeige, Tabellen/Position/Hüllkurve aus `gmsynth.rs` wiederverwendet), `Mod` (Ring, FM, Sync, später mehr; Reglerbild wie das MOD-Tab des GM Synth) und später Stimmen-Module (Filter, Hüllkurve, Gain, Waveshaper pro Stimme, Rechenteil aus den vorhandenen Effekten). Aus den GM-Synth-Tabs kommen die, die der Besitzer auswählt. Die Filter-Modulation des alten MOD-Tabs entfällt.
-  - **Signalfluss:** Nur von oben nach unten. Zwei Oscs ohne Mod werden wie heute summiert. `Osc 1 – Mod – Osc 2`: Osc 1 wird Modulator (stumm, optional ein Regler „Modulator-Pegel" am Mod), Osc 2 der Carrier. Ketten laufen von oben nach unten (`A – Mod – B – Mod – C`). Modulation läuft weiter auch rückwärts (MSEG zielt über Instanz-ID und Parameter auf jedes Modul, einen Block später, nicht pro Stimme).
-  - **Umsetzung (Idee):** Ein „Spuren-Bus" pro Kanal, fest angelegt beim Bauen der Engine, mit je einer Spur pro Stimme (Audio, Phase und Vermerke: Taste, Anschlag, gedrückt). Der Osc darunter nimmt die Spuren eines Mods als Modulator, Stimmen-Module bearbeiten die Spuren pro Stimme, das erste normale Effekt-Modul mischt sie zusammen. Pro Kanal läuft alles nacheinander in einem Thread (keine Locks), alle Puffer entstehen beim Bauen (kein Allokieren im Audio-Thread; `tests/rt_alloc.rs` wird erweitert). Die Engine löst die Reihenfolge beim Bauen in feste Regeln auf (`generators::build`, `process_rack`, `Instrument` bekommt optionale Methoden für den Bus). Unison-Kopien einer Stimme werden vor dem Bus zu einem Signal zusammengemischt.
-  - **Regel für alles dazwischen:** Zwischen Modulator und Carrier dürfen nur das Mod-Modul und Stimmen-Module stehen. Normale Effekte (Delay, Reverb, …) werden dort **ausgegraut und überbrückt** (kein Eingriff in ihren Ein/Aus-Schalter: der Zustand wird beim Bauen aus der Reihenfolge berechnet, der Besitzer sieht sofort „hier ist die Grenze"). Keine Zustandszeilen, keine Klammern, keine Effekte pro Stimme. Hinter den Oscs gilt alles wie heute (Delay, Reverb und die Hallfahne wie bisher).
-  - **Noten-Effekte (Arp, Snake):** Es gilt wie heute, dass ein Noten-Effekt auf die Instrumente unter ihm wirkt. Das Mod-Modul bekommt einen **Schalter**, ob ein Arp über dem Paar auf beide, nur den Carrier oder nur den Modulator wirkt. Bekommen Modulator und Carrier verschiedene Noten, mischt die Engine alle Modulator-Stimmen zu **einem** Signal, das jede Carrier-Stimme hört (FM-Sequenz; bei Akkorden schräg, aber gültig); bei gleichen Noten bleibt es Stimme für Stimme.
-  - **Rückwärtskompatibel:** Der neue Weg schaltet sich nur ein, wenn ein neues Modul im Rack steht. Alte Songs und alle bisherigen Instrumente und Effekte laufen auf dem alten Weg und klingen gleich. Ein Test rendert ein altes Rack vor und nach dem Umbau und verlangt identisches Audio. Der GM Synth kann nicht Teil eines FM-Paares sein (nur die neuen Oscs) und behält sein eigenes MOD-Tab.
-  - **Grenzen und Tests:** Vor dem Bau ein Worst-Case-Test (alle Stimmen, volles Unison, alle Module) und ein Vergleich mit dem GM Synth in `crates/audio`, daraus feste Obergrenzen für Stimmen und Unison. Für jede Regel ein Test mit echtem Audio (Arp oben/dazwischen, zwei Mods, Mod ohne Osc, Effekt dazwischen, Reihenfolge ändern). Ein Ändern der Reihenfolge der Klangerzeuger im Spiel darf kurz knacken, das Verschieben reiner Effekte hinter den Oscs ändert nichts.
-  - **Später (nicht jetzt):** „Stimme klingt noch nach" im Bus (nötig für ein kurzes Stimmen-Delay), Stimmen-Varianten von Distortion und Delay, Warp-Modi im Osc.
-  - **Erster Schritt (Vorschlag):** nur ein Test in `crates/audio` mit zwei einfachen Test-Oszillatoren und dem Bus (FM sample-genau, ohne Allokation, Stimmen passend), dazu der Vergleichstest zur CPU; danach die echten Module.
+- **Modulares Rack** (L): steht seit 4.12. als **Aktueller Plan** ganz oben (Abschnitt A).
 
 **Erledigt**
 - Drum-Editor: Sample auf ein Pad ziehen, neues Pad durch Ziehen unter die letzte Zeile, Autoscroll am Rand.
