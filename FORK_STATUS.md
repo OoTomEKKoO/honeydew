@@ -6,6 +6,7 @@ Arbeitsregeln und die Architektur; diese Datei den Stand. Nach jedem Schritt hie
 
 ## 0. Aktueller Stand (Tag 5/6, 2.12., Snake Stufe 2 getestet, Rücksprung-Punkt `90f9c5b`)
 
+- **Paket 29 (MSEG Builds 7–12, bewährt, Rücksprung `5ad4a12`):** Kurve sauber bei dichten Punkten, Mindestabstand (0,2 % bei Raster aus), Lupe (wie Analyzer), Stift (Freihand), Reset-Wort, drei MSEG-Seiten (Tabs 1 2 3, Off-Wort, eigene Farbe/Ziel je Seite, 10 Farben), Seitenfarbe auf Reglern, Copy/Paste pro Seite, Ring-Punkt auch ohne Transport. Songformat: neuer Abschnitt `HDM2` (mit Seite). Alte MSEG-Testsongs laden nicht. Offen: README-Notiz, Angleichen der alten Modulationssysteme, evtl. mehr Punkte / mehrere Ziele je Seite.
 - **Paket 28 (MSEG Builds 4–6, bewährt, Rücksprung `acd480b`):** Build 6 vom Besitzer getestet: Amount/Ring/Haptik/Modi/Trigger ohne Transport gut. Offen für Build 7: (1) Kurve bei eng liegenden Punkten (Grid 1/32) nicht sauber, Screenshot folgt vom Besitzer, (2) Trigger-Dropdown: nicht wählbare Einträge ausgrauen statt zurückspringen, (3) später Freihand-Zeichnen.
 
 - **Paket 27 (MSEG Build 2, gepusht, APK läuft):** Skew pro Segment statt Bezier, neue Regler Smooth/Phase/Skew, Farbe wählbar (Standard Grün), Dreieck als Standardkurve, Kurvenfenster über volle Breite, Dest als Dropdown (zwei Dropdown-Reihen), Raster mit waagerechten Linien, Fläche per Mesh. Alte MSEG-Module aus Paket 26 passen nicht mehr (neu anlegen). Danach: Trigger-Build (Noten starten die Kurve, Audio/MIDI moduliert auch gestoppt).
