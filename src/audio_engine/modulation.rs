@@ -94,8 +94,8 @@ pub(super) struct Modulations {
     pub(super) shown: Vec<Modulated>,
     /// The last segment modulated the targets: they may be off their bases.
     on: bool,
-    /// By source, the keys sounding at its channel as the last segment saw them: an MSEG is told which are new.
-    keys: Vec<u128>,
+    /// By source, the notes struck at its channel as the last segment saw them: an MSEG is told whether a new one went down.
+    keys: Vec<u32>,
 }
 
 impl Modulations {
@@ -179,9 +179,10 @@ impl SongAudioEngine {
             // An MSEG hears the keys of its channel: whether any is down, and whether one was struck since the last
             // segment.
             let keys = self.sounding.get(channel).copied().unwrap_or(0);
-            let prev = std::mem::replace(&mut self.modulation.keys[at], keys);
+            let hits = self.note_hits.get(channel).copied().unwrap_or(0);
+            let prev = std::mem::replace(&mut self.modulation.keys[at], hits);
             if let Some(effect) = self.audio.effect_mut(channel, id) {
-                effect.mseg_notes(keys != 0, keys & !prev != 0);
+                effect.mseg_notes(keys != 0, hits != prev);
             }
             // A Snake is a note effect, with no audio of its own: its Custom page's offset for the step that runs is
             // in the slab the engine fills from its trace, where the transport stands.
@@ -434,6 +435,30 @@ mod tests {
             .iter()
             .fold((f32::MAX, f32::MIN), |(a, b), &v| (a.min(v), b.max(v)));
         assert!(max - min > 0.3, "it moves with no transport: {min} … {max}");
+    }
+
+    #[test]
+    fn an_mseg_envelope_restarts_on_every_note_even_the_same_key_struck_again_while_held() {
+        use honeydew_audio::mseg as g;
+        // A ramp up over 1/4 (0.5 s at 120 BPM) from 0 to 1.
+        let song = mseg_song(|p| {
+            g::set_curve(p, &g::Curve::lines(&[(0.0, 0.0), (1.0, 1.0)]));
+            p[g::MODE] = 1.0;
+            p[g::TRIGGER] = 2.0 / 3.0;
+            p[g::RATE] = g::rate(6);
+            p[g::AMOUNT] = 1.0;
+        });
+        let mut engine = SongAudioEngine::new(&song, RATE).unwrap();
+        let base = value(&engine, PAN);
+        engine.note_on(1, 60, 1.0);
+        let first = values(&mut engine, 19_200, PAN); // 0.4 s: well up the ramp
+        let high = *first.last().unwrap() - base;
+        assert!(high > 0.2, "{high}");
+        // The same key struck again, still held: the ramp starts over.
+        engine.note_on(1, 60, 1.0);
+        let second = values(&mut engine, 2_400, PAN); // 50 ms into the new ramp
+        let low = *second.last().unwrap() - base;
+        assert!(low < 0.5 * high, "restarted: {low} against {high}");
     }
 
     #[test]

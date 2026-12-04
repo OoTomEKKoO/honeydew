@@ -164,6 +164,9 @@ pub struct SongAudioEngine {
     cover_events: u64,
     /// Per channel, the keys sounding at its input ([`AudioRenderer::sounding`]).
     sounding: Vec<u128>,
+    /// Per channel, how many notes (after its note effects: an Arpeggiator's every step) went down on its instruments, wrapping:
+    /// an MSEG on MIDI restarts on each.
+    note_hits: Vec<u32>,
     meter_keys: Vec<ModuleKey>,
     /// The note effects' traces (they run ahead of playback), by meter, and each meter's note effect analysis: empty
     /// for any other module.
@@ -492,6 +495,7 @@ impl SongAudioEngine {
             held_pads,
             held_keys: vec![0; count],
             sounding: vec![0; count],
+            note_hits: vec![0; count],
             held_meters: vec![MeterSnapshot::default(); meter_keys.len()],
             meter_keys,
             note_traces,
@@ -719,6 +723,7 @@ impl SongAudioEngine {
                     velocity,
                     ..
                 } => {
+                    self.note_hits[event.channel] = self.note_hits[event.channel].wrapping_add(1);
                     // A notes lane's notes reach the pads centred.
                     if let Some(kit) = self.kit(event.channel) {
                         kit.note_on(key, velocity, 0.5);
@@ -730,6 +735,7 @@ impl SongAudioEngine {
                     velocity,
                     pan,
                 } => {
+                    self.note_hits[event.channel] = self.note_hits[event.channel].wrapping_add(1);
                     let module = self.instrument(event.channel, instance_id);
                     if let Some(module) = module.filter(|module| module.hears(key)) {
                         module.instrument.note_on(key, velocity, pan);

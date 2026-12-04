@@ -232,6 +232,9 @@ impl SongAudioEngine {
             }
             return;
         }
+        if on {
+            self.note_hits[channel] = self.note_hits[channel].wrapping_add(1);
+        }
         if !notes_lane || level == 0 {
             match on {
                 true => {
