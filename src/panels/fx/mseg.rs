@@ -9,7 +9,7 @@
 //! - A drag on a point moves it (between its neighbours; the first and last stay at the ends), a double tap deletes it.
 //! - A tapped point is selected (a second tap lets go): its segment (the one to its right, the last point's to its
 //!   left) is drawn bold and the `Skew` knob bends it. With nothing selected, the knob sets every segment.
-//! - Two tiles in the strip above the curve window: the pencil (left) draws freehand: a stroke over the window becomes
+//! - Tiles in the strip above the curve window: `Reset` (far left, the default curve), the pencil (right) draws freehand: a stroke over the window becomes
 //!   points, simplified and snapped to the grid; and the magnifier (right) zooms as the Analyzer's does: a first tap
 //!   shows the whole curve with a selection rectangle to move and resize by its corners (a double tap resets it), a
 //!   second tap zooms to it. No point can be put closer than 0.2 % (or one grid column) to its neighbour, so they never pile up.
@@ -332,6 +332,21 @@ fn tile(
     widgets::button(ui, cx, &b, lit).clicked()
 }
 
+/// The reset word in the strip: plain text, no frame.
+fn word_tile(ui: &mut Ui, cx: &UiCtx, id: Id, rect: Rect, ink: Color32) -> bool {
+    let colors = &cx.theme.colors;
+    let ground = colors.module_fill.to_color32();
+    let b = widgets::Button {
+        font: FontSize::Pt8,
+        fill_on: ground,
+        fill_off: ground,
+        text_on: ink,
+        text_off: Some(ink),
+        ..widgets::Button::new(id, rect, "Reset", false, colors)
+    };
+    widgets::button(ui, cx, &b, false).clicked()
+}
+
 /// The curve window: grid, curve, fill, points, playhead and dot, the strip of tiles above it; takes their touches
 /// and the `Skew` knob's turns, writes the params it changes and returns their indices.
 fn editor(
@@ -394,42 +409,33 @@ fn editor(
     ui.data_mut(|d| d.insert_temp(sync_id, (segment, skew_now)));
     // The strip: the pencil at the left, the magnifier at the right. The magnifier has no lit look: the selection
     // rectangle says it is on.
-    let at = |left: Option<f32>| {
-        let y = rect.top() + 0.5 * (TOP - TILE) * u;
-        let x = match left {
-            Some(k) => rect.left() + (0.1 + k * (TILE + 0.1)) * u,
-            None => rect.right() - (TILE + 0.1) * u,
-        };
+    // Reset at the far left (so a stray touch is unlikely), the pencil next to the magnifier at the right.
+    let y = rect.top() + 0.5 * (TOP - TILE) * u;
+    let right = |k: f32| {
+        let x = rect.right() - (0.1 + (k + 1.0) * TILE + k * 0.2) * u;
         Rect::from_min_size(pos2(x, y), vec2(TILE * u, TILE * u))
     };
+    let word = Rect::from_min_size(pos2(rect.left() + 0.1 * u, y), vec2(2.6 * u, TILE * u));
     let inks = (text, color);
     let pencil = tile(
         ui,
         cx,
         id.with("pencil"),
-        at(Some(0.0)),
+        right(1.0),
         IconId::Pencil,
         inks,
         edit.draw,
-    );
-    let reset = tile(
-        ui,
-        cx,
-        id.with("reset"),
-        at(Some(1.0)),
-        IconId::Undo,
-        inks,
-        false,
     );
     let lens = tile(
         ui,
         cx,
         id.with("lens"),
-        at(None),
+        right(0.0),
         IconId::Search,
         inks,
         edit.zoom || edit.view.is_some(),
     );
+    let reset = word_tile(ui, cx, id.with("reset"), word, text);
     if reset {
         // Back to the default curve; the knobs stay.
         let fresh = Curve::lines(&[(0.0, 0.0), (0.5, 1.0), (1.0, 0.0)]);

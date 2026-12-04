@@ -2249,8 +2249,19 @@ impl HoneydewApp {
         let shows = self.main_screen.playing && self.preview.is_none() && !saving;
         self.recent_held &= ctx.input(|i| i.pointer.any_down());
         let mut shown_bpm = self.song.tempo_bpm;
-        if !shows {
-            crate::panels::set_modulation_now(ctx, Vec::new());
+        // A free-running MSEG (an Envelope on MIDI or audio) moves its target while the song is stopped too, so its ring's
+        // dot follows then as well, though no automation shows.
+        let dots = !shows && self.preview.is_none() && !saving;
+        match snapshot.as_ref().filter(|_| dots) {
+            Some(s) => {
+                let now = self.modulation_now(&s.modulated);
+                if !now.is_empty() {
+                    ctx.request_repaint();
+                }
+                crate::panels::set_modulation_now(ctx, now);
+            }
+            None if !shows => crate::panels::set_modulation_now(ctx, Vec::new()),
+            None => {}
         }
         if let Some(s) = snapshot.as_ref().filter(|_| shows) {
             let tick = s
