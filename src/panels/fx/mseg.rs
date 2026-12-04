@@ -12,7 +12,7 @@
 //! - Two tiles in the strip above the curve window: the pencil (left) draws freehand: a stroke over the window becomes
 //!   points, simplified and snapped to the grid; and the magnifier (right) zooms as the Analyzer's does: a first tap
 //!   shows the whole curve with a selection rectangle to move and resize by its corners (a double tap resets it), a
-//!   second tap zooms to it. No point can be put within 2 % of its neighbour, or one grid column, so they never pile up.
+//!   second tap zooms to it. No point can be put closer than 0.2 % (or one grid column) to its neighbour, so they never pile up.
 //! - The curve and its dot take the module's `Color` (green by default, as the GM Synth's EG), and so does the ring
 //!   on the knob they drive.
 //!
@@ -178,12 +178,12 @@ fn snap(params: &[f32], (x, y): (f32, f32)) -> (f32, f32) {
     }
 }
 
-/// How far apart two neighbouring points stay, in x: 2 % of the cycle, or one grid column when that is wider. Points
+/// How far apart two neighbouring points stay, in x: 0.2 % of the cycle (as good as upright), or one grid column. Points
 /// that close would pile up under a finger.
 fn min_gap(params: &[f32]) -> f32 {
     match columns(params) {
-        0 => 0.02,
-        c => (0.999 / c as f32).max(0.02),
+        0 => 0.002,
+        c => 0.999 / c as f32,
     }
 }
 
@@ -264,7 +264,7 @@ fn freehand(curve: &Curve, stroke: &[(f32, f32)], params: &[f32]) -> Option<Curv
     if room < 2 {
         return None;
     }
-    let mut eps = 0.004;
+    let mut eps = 0.0008;
     let mut fresh = simplify(&line, eps);
     while fresh.len() > room {
         eps *= 1.6;
@@ -309,24 +309,24 @@ fn freehand(curve: &Curve, stroke: &[(f32, f32)], params: &[f32]) -> Option<Curv
     Some(Curve { points, skews })
 }
 
-/// A small icon tile in the strip: the Analyzer's, `fill` off and the colours swapped on (`lit`).
+/// A small icon in the strip, without a frame: the module's `color` while it is `lit`, else `idle` (white).
 fn tile(
     ui: &mut Ui,
     cx: &UiCtx,
     id: Id,
     rect: Rect,
     icon: IconId,
-    ink: Color32,
+    (idle, color): (Color32, Color32),
     lit: bool,
 ) -> bool {
     let colors = &cx.theme.colors;
-    let fill = colors.control_fill.to_color32();
+    let ground = colors.module_fill.to_color32();
     let b = widgets::Button {
         icon: Some(icon),
-        fill_on: ink,
-        fill_off: fill,
-        text_on: fill,
-        text_off: Some(ink),
+        fill_on: ground,
+        fill_off: ground,
+        text_on: color,
+        text_off: Some(idle),
         ..widgets::Button::new(id, rect, "", false, colors)
     };
     widgets::button(ui, cx, &b, lit).clicked()
@@ -394,33 +394,51 @@ fn editor(
     ui.data_mut(|d| d.insert_temp(sync_id, (segment, skew_now)));
     // The strip: the pencil at the left, the magnifier at the right. The magnifier has no lit look: the selection
     // rectangle says it is on.
-    let at = |left: bool| {
+    let at = |left: Option<f32>| {
         let y = rect.top() + 0.5 * (TOP - TILE) * u;
-        let x = if left {
-            rect.left() + 0.1 * u
-        } else {
-            rect.right() - (TILE + 0.1) * u
+        let x = match left {
+            Some(k) => rect.left() + (0.1 + k * (TILE + 0.1)) * u,
+            None => rect.right() - (TILE + 0.1) * u,
         };
         Rect::from_min_size(pos2(x, y), vec2(TILE * u, TILE * u))
     };
+    let inks = (text, color);
     let pencil = tile(
         ui,
         cx,
         id.with("pencil"),
-        at(true),
+        at(Some(0.0)),
         IconId::Pencil,
-        color,
+        inks,
         edit.draw,
+    );
+    let reset = tile(
+        ui,
+        cx,
+        id.with("reset"),
+        at(Some(1.0)),
+        IconId::Undo,
+        inks,
+        false,
     );
     let lens = tile(
         ui,
         cx,
         id.with("lens"),
-        at(false),
+        at(None),
         IconId::Search,
-        text,
-        false,
+        inks,
+        edit.zoom || edit.view.is_some(),
     );
+    if reset {
+        // Back to the default curve; the knobs stay.
+        let fresh = Curve::lines(&[(0.0, 0.0), (0.5, 1.0), (1.0, 0.0)]);
+        curve = fresh;
+        selected = None;
+        edit.stroke.clear();
+        write(module, &curve, &mut edited);
+        crate::haptics::fine(ui.ctx());
+    }
     if pencil {
         edit.draw = !edit.draw;
         edit.stroke.clear();
@@ -866,6 +884,38 @@ mod tests {
         tap(&mut rig, to_screen(plot, 0.51, 0.3));
         assert_eq!(m::curve_of(&rig.module.params).points.len(), 3);
         assert!(min_gap(&rig.module.params) > 0.1, "an eighth grid");
+    }
+
+    #[test]
+    fn with_the_grid_off_points_may_stand_almost_upright_and_a_fine_stroke_keeps_its_detail() {
+        let mut params = m::defaults();
+        params[GRID] = 0.0;
+        assert!(min_gap(&params) < 0.005);
+        let curve = m::curve_of(&params);
+        // A saw with an upright fall at x = 0.5, drawn as a stroke of 200 samples.
+        let stroke: Vec<(f32, f32)> = (0..=200)
+            .map(|i| {
+                let x = i as f32 / 200.0;
+                (x, if x < 0.5 { 2.0 * x } else { 2.0 * (x - 0.5) })
+            })
+            .collect();
+        let next = freehand(&curve, &stroke, &params).expect("a curve");
+        assert!(next.points.len() >= 4, "{:?}", next.points);
+    }
+
+    #[test]
+    fn the_reset_tile_restores_the_default_curve_and_keeps_the_knobs() {
+        let mut rig = rig();
+        rig.module.params[SMOOTH] = 0.7;
+        let mut c = m::curve_of(&rig.module.params);
+        c.points[1] = (0.3, 0.2);
+        m::set_curve(&mut rig.module.params, &c);
+        let win = display_rect(&rig);
+        let at = pos2(win.left() + 1.6 * U, win.top() + 0.6 * U);
+        tap(&mut rig, at);
+        let now = m::curve_of(&rig.module.params);
+        assert_eq!(now, Curve::lines(&[(0.0, 0.0), (0.5, 1.0), (1.0, 0.0)]));
+        assert_eq!(rig.module.params[SMOOTH], 0.7);
     }
 
     #[test]
