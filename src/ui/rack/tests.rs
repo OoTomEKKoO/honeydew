@@ -5064,3 +5064,53 @@ fn changed_slice_settings_go_to_the_engine_live() {
     ];
     assert_eq!(changes, want);
 }
+
+/// An MSEG's `Copy settings` and another MSEG's `Paste settings` take over its curve and knobs, but not its target:
+/// the pasting MSEG's target is cleared, and its own on/off switch stays.
+#[test]
+fn an_msegs_settings_copy_to_another_without_the_target() {
+    use honeydew_audio::mseg::{self as m, MSEG, SMOOTH};
+    let mut rig = Rig::new(&[9, MSEG, MSEG]);
+    let (a, b) = (
+        rig.channel.rack.modules[1].instance_id,
+        rig.channel.rack.modules[2].instance_id,
+    );
+    let filter = rig.channel.rack.modules[0].instance_id;
+    // The first MSEG has a bent curve and a Smooth; the second one a target.
+    let mut curve = m::curve_of(&rig.channel.rack.modules[1].params);
+    curve.points[1] = (0.3, 0.6);
+    m::set_curve(&mut rig.channel.rack.modules[1].params, &curve);
+    rig.channel.rack.modules[1].params[SMOOTH] = 0.7;
+    let to = Some((
+        rig.channel.id,
+        crate::song::AutomationTarget {
+            instance_id: filter,
+            param: 3,
+        },
+    ));
+    assert!(retarget(&mut rig.channel.file.modulations, b, to));
+    rig.rack.card_menu = Some((a, pos2(300.0, 200.0)));
+    rig.frame(vec![]);
+    rig.frame(vec![]);
+    let copy = rig.text("Copy settings");
+    rig.click(copy.center());
+    rig.frame(vec![]);
+    assert!(rig.rack.mseg_copy.is_some());
+    rig.rack.card_menu = Some((b, pos2(300.0, 200.0)));
+    rig.frame(vec![]);
+    rig.frame(vec![]);
+    let paste = rig.text("Paste settings");
+    rig.click(paste.center());
+    rig.frame(vec![]);
+    let pasted = &rig.channel.rack.modules[2].params;
+    assert_eq!(m::curve_of(pasted), curve);
+    assert_eq!(pasted[SMOOTH], 0.7);
+    assert!(
+        rig.channel
+            .file
+            .modulations
+            .iter()
+            .all(|x| x.modulator != b),
+        "the pasting MSEG's target is cleared"
+    );
+}

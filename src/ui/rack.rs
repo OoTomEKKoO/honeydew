@@ -528,6 +528,9 @@ pub enum CardAction {
     ClearTarget,
     /// A DW Sampler's `New from samples…`: the instrument builder ([`builder_item`]).
     NewFromSamples,
+    /// An MSEG's `Copy settings` and `Paste settings` ([`mseg_settings_menu`]).
+    CopySettings,
+    PasteSettings,
     /// A GMSynth's `One page` / `Two pages` in a portrait phone window: its tab strips show one page or two.
     TogglePages,
 }
@@ -604,6 +607,8 @@ pub fn apply(rack: &mut Rack, instance_id: i32, action: CardAction) -> Outcome {
         | CardAction::Modulate
         | CardAction::ClearTarget
         | CardAction::NewFromSamples
+        | CardAction::CopySettings
+        | CardAction::PasteSettings
         | CardAction::TogglePages => Outcome::Nothing,
         // The engine reads the key range at build.
         CardAction::SetFullRange => {
@@ -917,6 +922,27 @@ fn modulator_menu(recent: bool, target: bool, controller: bool) -> [PopupItem<Ca
         item(CardAction::Modulate, row, link, recent),
         item(CardAction::ClearTarget, row + 1, "Clear target", target),
     ]
+}
+
+/// An MSEG's ≡ menu items after [`modulator_menu`]'s: `Copy settings` and `Paste settings`, the latter enabled once
+/// something was copied.
+fn mseg_settings_menu(pasteable: bool) -> [PopupItem<CardAction>; 2] {
+    [
+        PopupItem::new(CardAction::CopySettings, 0, 7, "Copy settings"),
+        PopupItem {
+            disabled: !pasteable,
+            ..PopupItem::new(CardAction::PasteSettings, 0, 8, "Paste settings")
+        },
+    ]
+}
+
+/// The params an MSEG takes from the copied ones: all but its own on/off switch, the first.
+fn paste_settings(params: &mut [f32], copied: &[f32]) -> bool {
+    if params.len() != copied.len() || params.len() < 2 || params[1..] == copied[1..] {
+        return false;
+    }
+    params[1..].copy_from_slice(&copied[1..]);
+    true
 }
 
 /// A DW Sampler's ≡ menu item after [`card_menu`]'s, under `Set Range` (and `Set Full Range` while it shows):
@@ -1430,6 +1456,8 @@ pub struct RackPanel {
     /// Each card's panel state (its settings and tab page), by channel index, instance id and module type, so a
     /// reused id of another type starts afresh.
     panels: HashMap<(usize, i32, u16), Card>,
+    /// The settings an MSEG's `Copy settings` took (its params), for `Paste settings` on any MSEG.
+    mseg_copy: Option<Vec<f32>>,
     /// The open card menu: its card and the point it is centred on.
     card_menu: Option<(i32, Pos2)>,
     /// The open rack menu's centre.
@@ -3148,6 +3176,9 @@ impl RackPanel {
                 let target = self.modulations.iter().any(|(m, _)| *m == id);
                 items.extend(modulator_menu(self.recent.is_some(), target, controller));
             }
+            if mseg {
+                items.extend(mseg_settings_menu(self.mseg_copy.is_some()));
+            }
             if instrument(module.type_id) == Some(SynthKind::DwSampler) {
                 items.extend(builder_item(full_range(module)));
             }
@@ -3179,6 +3210,19 @@ impl RackPanel {
             }
             if selected == Some(CardAction::NewFromSamples) {
                 actions.builder = Some(id);
+            }
+            if selected == Some(CardAction::CopySettings) {
+                self.mseg_copy = channel.rack.get(id).map(|m| m.params.clone());
+            }
+            if selected == Some(CardAction::PasteSettings)
+                && let Some(copied) = self.mseg_copy.as_deref()
+            {
+                // Everything but the target: the copy's destination is not taken over, and this one is cleared, so that
+                // two MSEGs never fight over a param.
+                let changed = (channel.rack.get_mut(id))
+                    .is_some_and(|m| paste_settings(&mut m.params, copied));
+                let cleared = retarget(&mut channel.file.modulations, id, None);
+                actions.replace_song |= changed || cleared;
             }
             if selected == Some(CardAction::TogglePages) {
                 self.gmsynth_single ^= true;

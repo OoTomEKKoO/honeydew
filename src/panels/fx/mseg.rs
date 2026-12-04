@@ -42,7 +42,7 @@ const CURVE: f32 = 7.35;
 const ROW: f32 = 1.65;
 const KNOBS: f32 = 2.85;
 /// A tile's size in the strip.
-const TILE: f32 = 1.0;
+const TILE: f32 = 1.15;
 /// A point's touch size and radius, in U (smaller than the first versions' 0.42 and 0.34).
 const POINT_TOUCH: f32 = 1.5;
 const POINT_R: f32 = 0.27;
@@ -337,7 +337,7 @@ fn word_tile(ui: &mut Ui, cx: &UiCtx, id: Id, rect: Rect, ink: Color32) -> bool 
     let colors = &cx.theme.colors;
     let ground = colors.module_fill.to_color32();
     let b = widgets::Button {
-        font: FontSize::Pt8,
+        font: FontSize::Pt10,
         fill_on: ground,
         fill_off: ground,
         text_on: ink,
@@ -412,10 +412,10 @@ fn editor(
     // Reset at the far left (so a stray touch is unlikely), the pencil next to the magnifier at the right.
     let y = rect.top() + 0.5 * (TOP - TILE) * u;
     let right = |k: f32| {
-        let x = rect.right() - (0.1 + (k + 1.0) * TILE + k * 0.2) * u;
+        let x = rect.right() - (0.1 + (k + 1.0) * TILE + k * 0.7) * u;
         Rect::from_min_size(pos2(x, y), vec2(TILE * u, TILE * u))
     };
-    let word = Rect::from_min_size(pos2(rect.left() + 0.1 * u, y), vec2(2.6 * u, TILE * u));
+    let word = Rect::from_min_size(pos2(rect.left() + 0.1 * u, y), vec2(3.0 * u, TILE * u));
     let inks = (text, color);
     let pencil = tile(
         ui,

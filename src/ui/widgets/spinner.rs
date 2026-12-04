@@ -278,7 +278,9 @@ fn paint_compact(ui: &Ui, cx: &UiCtx, c: &Control, item: &str) {
             // Both lines shrink (then cut) to what the chevron leaves, so the box never grows with its text.
             let room = (face_width - chevron_room - t * 4.0).max(0.0);
             let line = |y: f32| Rect::from_center_size(pos2(x, y), vec2(room, height * 0.4));
-            let pt = |font: &eframe::egui::FontId| font.size.round() as u8;
+            // A point under the usual size, so the text sits clear of the box's edges.
+            let pt =
+                |font: &eframe::egui::FontId| (font.size.round() as u8).saturating_sub(1).max(1);
             crate::ui::widgets::shrink(
                 painter,
                 m,
