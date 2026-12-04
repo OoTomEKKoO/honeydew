@@ -392,13 +392,13 @@ impl Part {
         self.with_button(|l| l.halo_ink = Some(ink))
     }
 
-    /// Buttons and sliders: enabled only while `show` holds, else inert, a button at half alpha and a slider in
-    /// `menuFill` ([`Leaf::enabled`]).
+    /// Buttons, sliders and spinners: enabled only while `show` holds, else inert, a button at half alpha, a slider in
+    /// `menuFill` and a compact spinner dimmed ([`Leaf::enabled`]).
     pub fn enabled(self, show: Show) -> Self {
         self.with_leaf(|l| {
             let ok = matches!(
                 l.widget,
-                Widget::Button { .. } | Widget::HSlider | Widget::VSlider
+                Widget::Button { .. } | Widget::HSlider | Widget::VSlider | Widget::Spinner
             );
             debug_assert!(ok, "enabled on #{} {:?}, which ignores it", l.id, l.widget);
             l.enabled = show;

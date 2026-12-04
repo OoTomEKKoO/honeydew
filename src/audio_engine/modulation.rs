@@ -411,13 +411,31 @@ mod tests {
     }
 
     #[test]
+    fn a_free_mseg_loop_moves_its_target_at_its_hz_with_the_transport_stopped() {
+        use honeydew_audio::mseg as g;
+        // A ramp up over a cycle at 2 Hz (half a second), Loop, Free, +100 %: the target rises and wraps while stopped.
+        let song = mseg_song(|p| {
+            g::set_curve(p, &g::Curve::lines(&[(0.0, 0.0), (1.0, 1.0)]));
+            p[g::TRIGGER] = 1.0; // Free
+            p[g::HZ] = g::hz_param(2.0);
+            p[g::AMOUNT] = 1.0;
+        });
+        let mut engine = SongAudioEngine::new(&song, RATE).unwrap();
+        let run = values(&mut engine, 24_000, PAN); // half a second
+        let (min, max) = run
+            .iter()
+            .fold((f32::MAX, f32::MIN), |(a, b), &v| (a.min(v), b.max(v)));
+        assert!(max - min > 0.3, "it moves with no transport: {min} … {max}");
+    }
+
+    #[test]
     fn an_mseg_envelope_on_midi_moves_its_target_on_a_key_without_the_transport() {
         use honeydew_audio::mseg as g;
         // An Envelope on MIDI: a ramp up over 1/4 (0.5 s at 120 BPM), +100 % unipolar, the transport stopped.
         let song = mseg_song(|p| {
             g::set_curve(p, &g::Curve::lines(&[(0.0, 0.0), (1.0, 1.0)]));
             p[g::MODE] = 1.0;
-            p[g::TRIGGER] = 1.0;
+            p[g::TRIGGER] = 2.0 / 3.0; // MIDI
             p[g::RATE] = g::rate(6);
             p[g::AMOUNT] = 1.0;
             p[g::POLARITY] = 0.0;

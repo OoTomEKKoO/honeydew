@@ -231,11 +231,17 @@ const COMPACT_LIFT: f32 = 0.1;
 /// label sits over the value, centred, in a box of at most 2 `U`. Either way nothing overlaps.
 fn paint_compact(ui: &Ui, cx: &UiCtx, c: &Control, item: &str) {
     let (m, colors) = (cx.m, &cx.theme.colors);
+    // A disabled drop down (an MSEG's Rate while it runs free in Hz) is dimmed.
+    let channel = if c.disabled {
+        c.channel.gamma_multiply(0.35)
+    } else {
+        c.channel
+    };
     let painter = ui.painter();
     let (label_font, value_font) = (m.font_id(c.label_font), m.font_id(VALUE_FONT));
     let width_of = |text: &str, font: &eframe::egui::FontId| {
         painter
-            .layout_no_wrap(text.to_owned(), font.clone(), c.channel)
+            .layout_no_wrap(text.to_owned(), font.clone(), channel)
             .size()
             .x
     };
@@ -261,7 +267,7 @@ fn paint_compact(ui: &Ui, cx: &UiCtx, c: &Control, item: &str) {
                 Align2::LEFT_CENTER,
                 c.label,
                 label_font,
-                c.channel.gamma_multiply(0.7),
+                channel.gamma_multiply(0.7),
             );
         }
         painter.text(
@@ -269,7 +275,7 @@ fn paint_compact(ui: &Ui, cx: &UiCtx, c: &Control, item: &str) {
             Align2::RIGHT_CENTER,
             item,
             value_font,
-            c.channel,
+            channel,
         );
     } else {
         // The label over the value, both centred in what the chevron leaves.
@@ -288,7 +294,7 @@ fn paint_compact(ui: &Ui, cx: &UiCtx, c: &Control, item: &str) {
                 Align2::CENTER_CENTER,
                 c.label,
                 pt(&label_font),
-                c.channel.gamma_multiply(0.7),
+                channel.gamma_multiply(0.7),
             );
             crate::ui::widgets::shrink(
                 painter,
@@ -297,7 +303,7 @@ fn paint_compact(ui: &Ui, cx: &UiCtx, c: &Control, item: &str) {
                 Align2::CENTER_CENTER,
                 item,
                 pt(&value_font),
-                c.channel,
+                channel,
             );
         } else {
             painter.text(
@@ -305,14 +311,14 @@ fn paint_compact(ui: &Ui, cx: &UiCtx, c: &Control, item: &str) {
                 Align2::CENTER_CENTER,
                 c.label,
                 label_font,
-                c.channel.gamma_multiply(0.7),
+                channel.gamma_multiply(0.7),
             );
             painter.text(
                 pos2(x, face.top() + height * 0.7),
                 Align2::CENTER_CENTER,
                 item,
                 value_font,
-                c.channel,
+                channel,
             );
         }
     }
@@ -324,7 +330,7 @@ fn paint_compact(ui: &Ui, cx: &UiCtx, c: &Control, item: &str) {
             at + vec2(0.0, w * 0.5),
             at + vec2(w, -w * 0.5),
         ],
-        Stroke::new(t, c.channel.gamma_multiply(0.7)),
+        Stroke::new(t, channel.gamma_multiply(0.7)),
     ));
 }
 

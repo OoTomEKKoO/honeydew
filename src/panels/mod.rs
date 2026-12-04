@@ -103,16 +103,17 @@ pub fn modulation_now(ui: &eframe::egui::Ui, instance_id: i32, param: usize) -> 
 }
 
 /// The colour with index `index` of an MSEG's Color param ([`fx::mseg::palette`]).
-/// The MSEG's Trigger entries its Mode cannot use, shown dimmed: a Loop runs on Sync only, an Envelope has no Sync.
-/// Each page has its own (`leaf.param` is the page's Trigger).
+/// The MSEG's Trigger entries its Mode cannot use, shown dimmed: a Loop runs on Sync or Free, a One-Shot has no Free,
+/// an Envelope no Sync and no Free. Each page has its own (`leaf.param` is the page's Trigger).
 fn mseg_trigger_disabled(module: &ModuleInstance, leaf: &Leaf) -> Option<&'static [usize]> {
     use honeydew_audio::mseg as m;
     let page = (0..m::PAGES).find(|&k| leaf.param == Some(m::page_base(k) + m::TRIGGER))?;
     (module.type_id == crate::params::MSEG.id).then(|| {
         match m::mode_of(m::page(&module.params, page)) {
+            // A Loop is Sync or Free, a One-Shot has no Free, an Envelope no Sync and no Free.
             0 => &[1, 2][..],
-            2 => &[0][..],
-            _ => &[][..],
+            1 => &[3][..],
+            _ => &[0, 3][..],
         }
     })
 }

@@ -41,6 +41,14 @@ const TOP: f32 = 1.2;
 const CURVE: f32 = 7.35;
 const ROW: f32 = 1.65;
 const KNOBS: f32 = 2.85;
+/// Shows while page `k`'s trigger is Free (a free Loop).
+const FREE: [Show; PAGES] = [
+    Show::Flag(FIFTH[0], 2),
+    Show::Flag(FIFTH[1], 2),
+    Show::Flag(FIFTH[2], 2),
+];
+/// The flag (per page) that says which control takes the knob row's fifth place: 0 the rate multiplier, 1 Threshold, 2 Hz.
+const FIFTH: [&str; PAGES] = ["mseg fifth 0", "mseg fifth 1", "mseg fifth 2"];
 /// A page tab's width in the strip, in U.
 const TAB_W: f32 = 1.95;
 /// The `Off` word's width in the strip, in U.
@@ -373,15 +381,23 @@ fn editor(
     let mut curve = m::curve_of(&pv);
     let n = curve.points.len();
     // The trigger follows the mode: a Loop is always Sync, an Envelope has no Sync (it takes MIDI).
-    let own = (2.0 * pv[TRIGGER]).round() as i32;
+    let own = (3.0 * pv[TRIGGER]).round() as i32;
     let wanted = match (m::mode_of(&pv), own) {
-        (0, t) if t != 0 => Some(0),
-        (2, 0) => Some(2),
+        (0, 1 | 2) => Some(0),
+        (1, 3) => Some(0),
+        (2, 0 | 3) => Some(2),
         _ => None,
     };
     if let Some(trigger) = wanted {
-        pv[TRIGGER] = trigger as f32 / 2.0;
+        pv[TRIGGER] = trigger as f32 / 3.0;
     }
+    // The fifth knob's place is shared: Threshold for Audio, the speed in Hz for a free Loop, else the rate multiplier.
+    let slot = match m::trigger_of(&pv) {
+        1 => 1,
+        3 => 2,
+        _ => 0,
+    };
+    state.flags.insert(FIFTH[page], slot);
     let edit_id = id.with("edit");
     let mut edit: Edit = ui.data(|d| d.get_temp(edit_id)).unwrap_or_default();
     let sel_id = id.with("selected");
@@ -908,7 +924,14 @@ fn page(k: usize) -> Part {
         ])
         .h(Size::U(ROW)),
         hstack([
-            dropdown(6, "Rate", RATE),
+            // Free (Hz) takes the cycle's length from the Hz knob: the rate dropdown rests.
+            cell(
+                spinner(n + 6, "Rate")
+                    .p(b + RATE)
+                    .compact()
+                    .stacked()
+                    .enabled(Show::Not(&FREE[k])),
+            ),
             dropdown(7, "Grid", GRID),
             dropdown(8, "Polarity", POLARITY),
             dropdown(9, "Color", COLOR),
@@ -921,7 +944,13 @@ fn page(k: usize) -> Part {
             knob(n + 13, "Phase").p(b + PHASE),
             knob(n + 14, "Threshold")
                 .p(b + THRESHOLD)
-                .show(Show::Item(b + TRIGGER, 1)),
+                .show(Show::Flag(FIFTH[k], 1)),
+            knob(n + 15, "Rate")
+                .p(b + m::MULT)
+                .show(Show::Flag(FIFTH[k], 0)),
+            knob(n + 16, "Hz")
+                .p(b + m::HZ)
+                .show(Show::Flag(FIFTH[k], 2)),
         ])
         .h(Size::U(KNOBS)),
     ])
@@ -1235,18 +1264,57 @@ mod tests {
     #[test]
     fn the_trigger_follows_the_mode() {
         let mut rig = rig();
-        // A Loop is Sync whatever was set.
-        rig.module.params[g(TRIGGER)] = 0.5;
+        // The Trigger's items: 0 Sync, 1/3 Audio, 2/3 MIDI, 1 Free.
+        let third = |i: f32| i / 3.0;
+        // A Loop is Sync or Free: Audio is Sync, Free stays.
+        rig.module.params[g(TRIGGER)] = third(1.0);
         rig.frame(vec![]);
         assert_eq!(rig.module.params[g(TRIGGER)], 0.0);
-        // An Envelope has no Sync: it takes MIDI.
+        rig.module.params[g(TRIGGER)] = third(3.0);
+        rig.frame(vec![]);
+        assert_eq!(
+            rig.module.params[g(TRIGGER)],
+            third(3.0),
+            "a Loop may be Free"
+        );
+        // An Envelope has no Sync and no Free: it takes MIDI.
         rig.module.params[g(MODE)] = 1.0;
         rig.frame(vec![]);
-        assert_eq!(rig.module.params[g(TRIGGER)], 1.0);
-        // A One-Shot keeps Audio.
+        assert_eq!(rig.module.params[g(TRIGGER)], third(2.0));
+        // A One-Shot keeps Audio but is not Free.
         rig.module.params[g(MODE)] = 0.5;
-        rig.module.params[g(TRIGGER)] = 0.5;
+        rig.module.params[g(TRIGGER)] = third(1.0);
         rig.frame(vec![]);
-        assert_eq!(rig.module.params[g(TRIGGER)], 0.5);
+        assert_eq!(rig.module.params[g(TRIGGER)], third(1.0));
+        rig.module.params[g(TRIGGER)] = third(3.0);
+        rig.frame(vec![]);
+        assert_eq!(rig.module.params[g(TRIGGER)], 0.0);
+    }
+
+    #[test]
+    fn the_fifth_knob_is_the_multiplier_threshold_or_hz_by_the_trigger_and_free_rests_the_rate() {
+        let mut rig = rig();
+        let shown = |rig: &Rig| rig.texts().into_iter().map(|(t, _)| t).collect::<Vec<_>>();
+        // Loop, Sync: the rate multiplier.
+        assert!(
+            shown(&rig).contains(&"Rate".to_owned()),
+            "{:?}",
+            shown(&rig)
+        );
+        // Loop, Free: the Hz knob.
+        rig.module.params[g(TRIGGER)] = 1.0;
+        rig.frame(vec![]);
+        rig.frame(vec![]);
+        assert!(shown(&rig).contains(&"Hz".to_owned()), "{:?}", shown(&rig));
+        // One-Shot, Audio: the Threshold.
+        rig.module.params[g(MODE)] = 0.5;
+        rig.module.params[g(TRIGGER)] = 1.0 / 3.0;
+        rig.frame(vec![]);
+        rig.frame(vec![]);
+        assert!(
+            shown(&rig).contains(&"Threshold".to_owned()),
+            "{:?}",
+            shown(&rig)
+        );
     }
 }

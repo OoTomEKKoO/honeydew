@@ -7,7 +7,16 @@ use honeydew_audio::mseg::{self as m, DIVISIONS, GRIDS, MAX_POINTS, MODULE_PARAM
 use super::{Display, Fmt, ModuleSpec, ParamSpec as P, Sign};
 
 const MODES: &[&str] = &["Loop", "One-Shot", "Envelope"];
-const TRIGGERS: &[&str] = &["Sync", "Audio", "MIDI"];
+const TRIGGERS: &[&str] = &["Sync", "Audio", "MIDI", "Free"];
+const MULTIPLIER_NAMES: &[&str] = &{
+    let mut names = [""; m::MULTIPLIERS.len()];
+    let mut i = 0;
+    while i < names.len() {
+        names[i] = m::MULTIPLIERS[i].1;
+        i += 1;
+    }
+    names
+};
 const POLARITIES: &[&str] = &["Unipolar", "Bipolar"];
 /// The editor's colours, in the order of the panel's palette (`panels::fx::mseg::palette`).
 const COLORS: &[&str] = &[
@@ -50,6 +59,20 @@ const PAGE_SPECS: [P; PARAMS] = {
     .with_reset(0.5);
     p[m::POLARITY] = P::menu("Polarity", 0.0, POLARITIES);
     p[m::THRESHOLD] = P::cont("Threshold", 0.3, Display::linear(0.0, 100.0, 0, " %"));
+    p[m::MULT] = P::menu(
+        "Rate",
+        m::MULT_ONE as f32 / (m::MULTIPLIERS.len() - 1) as f32,
+        MULTIPLIER_NAMES,
+    );
+    p[m::HZ] = P::cont(
+        "Hz",
+        0.5407,
+        Display::Exp {
+            min: 0.01,
+            max: 50.0,
+            fmt: Fmt::new(2, " Hz"),
+        },
+    );
     p[m::GRID] = P::menu("Grid", 2.0 / 6.0, GRID_NAMES);
     p[m::COUNT] = P::cont(
         "Points",
@@ -65,7 +88,7 @@ const PAGE_SPECS: [P; PARAMS] = {
         p[i] = curve(0.0);
         i += 1;
     }
-    while i < PARAMS {
+    while i < m::MULT {
         p[i] = skew(0.5);
         i += 1;
     }

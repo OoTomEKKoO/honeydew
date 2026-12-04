@@ -54,7 +54,38 @@ pub const POINT: usize = 13;
 pub const MAX_POINTS: usize = 16;
 /// Segment `i`'s (from point `i` to `i + 1`) skew is param `SEGMENT + i`.
 pub const SEGMENT: usize = POINT + 2 * MAX_POINTS;
-pub const PARAMS: usize = SEGMENT + (MAX_POINTS - 1);
+/// The rate multiplier (a step of [`MULTIPLIERS`]) for the Sync, Audio and MIDI triggers, and the speed in Hz of a free
+/// Loop (`0.01 … 50 Hz`, exponential).
+pub const MULT: usize = SEGMENT + (MAX_POINTS - 1);
+pub const HZ: usize = MULT + 1;
+pub const PARAMS: usize = HZ + 1;
+
+/// The steps of the rate multiplier, as the Arpeggiator's: a cycle runs this many times as fast.
+pub const MULTIPLIERS: [(f64, &str); 11] = [
+    (1.0 / 8.0, "x 1/8"),
+    (1.0 / 6.0, "x 1/6"),
+    (1.0 / 4.0, "x 1/4"),
+    (1.0 / 3.0, "x 1/3"),
+    (1.0 / 2.0, "x 1/2"),
+    (2.0 / 3.0, "x 2/3"),
+    (1.0, "x 1"),
+    (3.0 / 2.0, "x 3/2"),
+    (2.0, "x 2"),
+    (3.0, "x 3"),
+    (4.0, "x 4"),
+];
+/// The multiplier's step that is x 1.
+pub const MULT_ONE: usize = 6;
+
+/// A free Loop's speed in Hz for the Hz param `v` (0…1).
+pub fn hz_of(v: f32) -> f64 {
+    0.01 * 5000.0f64.powf(f64::from(v.clamp(0.0, 1.0)))
+}
+
+/// The Hz param for `hz`.
+pub fn hz_param(hz: f64) -> f32 {
+    ((hz / 0.01).ln() / 5000.0f64.ln()).clamp(0.0, 1.0) as f32
+}
 /// How many colours the editor offers.
 pub const COLORS: usize = 10;
 
@@ -120,6 +151,8 @@ pub fn defaults() -> Vec<f32> {
     p[THRESHOLD] = 0.3;
     p[GRID] = 2.0 / 6.0; // 1/8, the third of seven
     p[SKEW] = 0.5;
+    p[MULT] = MULT_ONE as f32 / (MULTIPLIERS.len() - 1) as f32;
+    p[HZ] = hz_param(1.0);
     set_curve(&mut p, &Curve::lines(&[(0.0, 0.0), (0.5, 1.0), (1.0, 0.0)]));
     p
 }
@@ -237,15 +270,24 @@ pub fn mode_of(params: &[f32]) -> u8 {
     (2.0 * params.get(MODE).copied().unwrap_or(0.0).clamp(0.0, 1.0)).round() as u8
 }
 
-/// The trigger in effect for `params`: a Loop is always Sync (0), an Envelope has no Sync and takes MIDI (2) for it;
-/// else the Trigger param's own (0 Sync, 1 Audio, 2 MIDI).
+/// The trigger in effect for `params`, from the Trigger param's own (0 Sync, 1 Audio, 2 MIDI, 3 Free): a Loop is Sync or
+/// Free (0 or 3), an Envelope has no Sync and no Free and takes MIDI (2) for them, a One-Shot has no Free.
 pub fn trigger_of(params: &[f32]) -> u8 {
-    let own = (2.0 * params.get(TRIGGER).copied().unwrap_or(0.0).clamp(0.0, 1.0)).round() as u8;
+    let own = (3.0 * params.get(TRIGGER).copied().unwrap_or(0.0).clamp(0.0, 1.0)).round() as u8;
     match (mode_of(params), own) {
+        (0, 3) => 3,
         (0, _) => 0,
-        (2, 0) => 2,
+        (2, 0 | 3) => 2,
+        (_, 3) => 0,
         (_, t) => t,
     }
+}
+
+/// The rate multiplier in effect for `params`.
+pub fn multiplier_of(params: &[f32]) -> f64 {
+    let last = (MULTIPLIERS.len() - 1) as f32;
+    let v = params.get(MULT).copied().unwrap_or(0.0).clamp(0.0, 1.0);
+    MULTIPLIERS[(last * v).round() as usize].0
 }
 
 /// How far a one-pole glide follows in `step` cycles at Smooth `v`: 1 (all the way) without Smooth.
@@ -402,7 +444,13 @@ impl MsegState {
     fn cycle(&self) -> f64 {
         let last = (DIVISIONS.len() - 1) as f32;
         let i = (last * self.p(RATE)).round().clamp(0.0, last) as usize;
-        DIVISIONS[i].0
+        // A cycle of the Rate's length at the multiplier's speed.
+        DIVISIONS[i].0 / multiplier_of(&self.params)
+    }
+
+    /// A free Loop's speed in cycles a second.
+    fn hz(&self) -> f64 {
+        hz_of(self.p(HZ))
     }
 
     /// The start of a block: the phase for the block, from the song beat (Sync, MIDI until it has notes) or from the
@@ -411,7 +459,18 @@ impl MsegState {
         self.tempo = context.tempo_bpm.max(1.0);
         let beats_per_frame = f64::from(self.tempo) / 60.0 / f64::from(self.sample_rate);
         let block_beats = self.frames as f64 * beats_per_frame;
+        let block_secs = self.frames as f64 / f64::from(self.sample_rate);
+        // How far the cycle goes in this block: its share of the cycle, for Smooth's glide.
+        let share = match self.trigger() {
+            3 => block_secs * self.hz(),
+            _ => block_beats / self.cycle(),
+        };
         match (self.trigger(), context.playing) {
+            // Free: a Loop at its own speed in Hz, with no tempo and no transport.
+            (3, _) => {
+                self.phase = (f64::from(self.phase) + block_secs * self.hz()).fract() as f32;
+                self.running = true;
+            }
             (t, _) if t != 0 => {
                 // A note or a transient starts the cycle; between, it runs on at the tempo, to its end, where it holds.
                 // It needs no transport.
@@ -446,7 +505,7 @@ impl MsegState {
         };
         let y = eval(&self.params, self.shown);
         // Smooth: a one-pole glide along the cycle, per block; the first block after a rest starts from its value.
-        let step = (block_beats / self.cycle()) as f32;
+        let step = share as f32;
         if !self.gliding {
             self.glided = y;
         } else {
@@ -705,7 +764,7 @@ mod tests {
         let mut s = MsegState::default();
         let p = params(|p| {
             set_curve(p, &down());
-            p[TRIGGER] = 0.5; // Audio
+            p[TRIGGER] = 1.0 / 3.0; // Audio
             p[MODE] = 0.5;
             p[RATE] = rate(8); // 1/8
             p[THRESHOLD] = 0.3;
@@ -810,34 +869,77 @@ mod tests {
         }
     }
 
+    /// The Trigger param of item `i` of its four (Sync, Audio, MIDI, Free).
+    const fn item(i: usize) -> f32 {
+        i as f32 / 3.0
+    }
+
     #[test]
-    fn a_loop_is_always_sync_and_an_envelope_has_no_sync() {
-        // Mode: 0 Loop, 0.5 One-Shot, 1 Envelope. Trigger: 0 Sync, 0.5 Audio, 1 MIDI.
-        assert_eq!(trigger_of(&triggered(0.0, 0.5)), 0, "a Loop is Sync");
-        assert_eq!(trigger_of(&triggered(0.0, 1.0)), 0, "a Loop is Sync");
+    fn a_loop_is_sync_or_free_and_an_envelope_has_no_sync_and_no_free() {
+        // Mode: 0 Loop, 0.5 One-Shot, 1 Envelope.
+        assert_eq!(trigger_of(&triggered(0.0, item(1))), 0, "a Loop is Sync");
+        assert_eq!(trigger_of(&triggered(0.0, item(2))), 0, "a Loop is Sync");
         assert_eq!(
-            trigger_of(&triggered(0.5, 0.5)),
+            trigger_of(&triggered(0.0, item(3))),
+            3,
+            "a Loop may be Free"
+        );
+        assert_eq!(
+            trigger_of(&triggered(0.5, item(1))),
             1,
             "a One-Shot may be Audio"
         );
         assert_eq!(
-            trigger_of(&triggered(0.5, 0.0)),
+            trigger_of(&triggered(0.5, item(0))),
             0,
             "a One-Shot may be Sync"
         );
-        assert_eq!(trigger_of(&triggered(0.5, 1.0)), 2);
+        assert_eq!(trigger_of(&triggered(0.5, item(2))), 2);
         assert_eq!(
-            trigger_of(&triggered(1.0, 0.0)),
+            trigger_of(&triggered(0.5, item(3))),
+            0,
+            "a One-Shot is not Free"
+        );
+        assert_eq!(
+            trigger_of(&triggered(1.0, item(0))),
             2,
             "an Envelope's Sync is MIDI"
         );
-        assert_eq!(trigger_of(&triggered(1.0, 0.5)), 1);
+        assert_eq!(
+            trigger_of(&triggered(1.0, item(3))),
+            2,
+            "an Envelope is not Free"
+        );
+        assert_eq!(trigger_of(&triggered(1.0, item(1))), 1);
+    }
+
+    #[test]
+    fn a_free_loop_runs_at_its_hz_without_the_transport_and_the_multiplier_speeds_the_others() {
+        // Free Loop at 2 Hz: a cycle in half a second, whatever the tempo and with the transport stopped.
+        let mut s = MsegState::default();
+        let free = triggered(0.0, item(3));
+        let mut p = free.clone();
+        p[HZ] = hz_param(2.0);
+        s.refresh(&p, 48_000.0);
+        assert!(s.free_running());
+        run(&mut s, 24); // 24 blocks of 256 frames, about an eighth of a second: a quarter of a cycle
+        assert!((s.shown_phase() - 0.25).abs() < 0.05, "{}", s.shown_phase());
+        // The Hz law: 0.01 to 50, 1 Hz at its default.
+        assert!((hz_of(0.0) - 0.01).abs() < 1e-9 && (hz_of(1.0) - 50.0).abs() < 1e-6);
+        assert!((hz_of(defaults()[HZ]) - 1.0).abs() < 1e-3);
+        // The multiplier: x 2 halves the cycle, x 1 (the default) leaves it.
+        let mut q = triggered(0.0, item(0));
+        assert_eq!(multiplier_of(&q), 1.0);
+        q[MULT] = 8.0 / 10.0;
+        assert_eq!(multiplier_of(&q), 2.0);
+        s.refresh(&q, 48_000.0);
+        assert_eq!(s.cycle(), DIVISIONS[8].0 / 2.0);
     }
 
     #[test]
     fn a_note_starts_an_envelope_without_the_transport_and_every_note_starts_it_again() {
         let mut s = MsegState::default();
-        s.refresh(&triggered(1.0, 1.0), 48_000.0); // Envelope, MIDI
+        s.refresh(&triggered(1.0, item(2)), 48_000.0); // Envelope, MIDI
         assert!(s.free_running());
         run(&mut s, 4);
         assert_eq!(s.shown_phase(), 0.0, "it rests before a note");
@@ -859,7 +961,7 @@ mod tests {
     #[test]
     fn a_one_shot_ignores_notes_while_it_runs_and_plays_again_after_it_ended() {
         let mut s = MsegState::default();
-        s.refresh(&triggered(0.5, 1.0), 48_000.0); // One-Shot, MIDI
+        s.refresh(&triggered(0.5, item(2)), 48_000.0); // One-Shot, MIDI
         s.set_notes(true, true);
         run(&mut s, 21);
         let at = s.shown_phase();
