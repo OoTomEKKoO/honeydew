@@ -42,7 +42,9 @@ const CURVE: f32 = 7.35;
 const ROW: f32 = 1.65;
 const KNOBS: f32 = 2.85;
 /// A page tab's width in the strip, in U.
-const TAB_W: f32 = 1.1;
+const TAB_W: f32 = 1.95;
+/// The `Off` word's width in the strip, in U.
+const OFF_W: f32 = 1.5;
 /// How many pages a module has.
 const PAGES: usize = m::PAGES;
 /// A tile's size in the strip.
@@ -56,7 +58,7 @@ pub const DEST: u32 = 3;
 /// The `#n` of the `Map` button of page 0 ([`crate::panels::mseg_map`]).
 pub const MAP: u32 = 17;
 
-/// The colour with index `index` of the Color param: green (the GM Synth EG's), blue, orange, red, pink, yellow, cyan, purple, white, lime.
+/// The colour with index `index` of the Color param: green (the GM Synth EG's), blue, orange, red, pink, yellow, cyan, purple, brown, lime.
 pub fn palette(index: usize, colors: &ThemeColors) -> Color32 {
     match index {
         0 => Accent::Envelope.color(colors),
@@ -67,7 +69,7 @@ pub fn palette(index: usize, colors: &ThemeColors) -> Color32 {
         5 => Accent::Osc.color(colors),
         6 => Color32::from_rgb(0x3F, 0xD0, 0xD8),
         7 => Color32::from_rgb(0xA9, 0x72, 0xE8),
-        8 => Color32::from_rgb(0xF2, 0xF2, 0xF2),
+        8 => Color32::from_rgb(0xB9, 0x82, 0x55),
         _ => Color32::from_rgb(0xA8, 0xE0, 0x3C),
     }
 }
@@ -353,7 +355,7 @@ fn editor(
     rect: Rect,
     module: &mut ModuleInstance,
     state: &mut PanelState,
-    ink: Color32,
+    _ink: Color32,
     page: usize,
 ) -> Vec<usize> {
     let (m, colors) = (cx.m, &cx.theme.colors);
@@ -363,6 +365,9 @@ fn editor(
     let mut pv: Vec<f32> = m::page(&module.params, page).to_vec();
     let before = pv.clone();
     let color = palette(color_index(&pv), colors);
+    // The page's dropdowns and knobs take its colour.
+    let n = 100 * page as u32;
+    state.tints = vec![(n + DEST..=n + 20, color)];
     let (text, fill) = (colors.text.to_color32(), colors.control_fill.to_color32());
     let (win, plot) = (window_of(rect, u), plot_of(rect, u));
     let mut curve = m::curve_of(&pv);
@@ -417,12 +422,12 @@ fn editor(
     };
     let word = Rect::from_min_size(pos2(rect.left() + 0.1 * u, y), vec2(2.2 * u, TILE * u));
     let (pencil_at, lens_at) = (right(1.0), right(0.0));
-    let group = (TILE + 0.4 + PAGES as f32 * TAB_W) * u;
+    let group = (OFF_W + 0.4 + PAGES as f32 * TAB_W) * u;
     let free = (word.right(), pencil_at.left());
     let x0 = free.0 + 0.5 * (free.1 - free.0 - group);
-    let power_at = Rect::from_min_size(pos2(x0, y), vec2(TILE * u, TILE * u));
+    let power_at = Rect::from_min_size(pos2(x0, y), vec2(OFF_W * u, TILE * u));
     let tab_at = |k: usize| {
-        let x = x0 + (TILE + 0.4 + k as f32 * TAB_W) * u;
+        let x = x0 + (OFF_W + 0.4 + k as f32 * TAB_W) * u;
         Rect::from_min_size(pos2(x, y), vec2(TAB_W * u, TILE * u))
     };
     let inks = (text, color);
@@ -445,20 +450,22 @@ fn editor(
         edit.zoom || edit.view.is_some(),
     );
     let reset = word_tile(ui, cx, id.with("reset"), word, text);
-    // The page's on/off switch, as the module's own, and the tabs: a page's number in its colour while it is on (the
-    // open one with a bar under it), grey while it is off.
-    let mut on = pv[0];
-    if widgets::toggle(
-        ui,
-        cx,
-        &widgets::Control::new(id.with("power"), power_at, "", ink, 0.0),
-        &mut on,
-        |_| String::new(),
-    )
-    .changed()
-    {
-        pv[0] = on;
+    // The page's switch, the word `Off` as `Map` is a word: lit (white) while the page is off, grey while it runs. The
+    // tabs: a page's number in its colour while it is on (the open one with a bar under it), grey while it is off.
+    let off = pv[0] < 0.5;
+    let response = ui.interact(power_at, id.with("off"), Sense::click());
+    if response.clicked() {
+        pv[0] = if off { 1.0 } else { 0.0 };
+        crate::haptics::fine(ui.ctx());
     }
+    let off = pv[0] < 0.5;
+    ui.painter().text(
+        power_at.center(),
+        eframe::egui::Align2::CENTER_CENTER,
+        "Off",
+        m.font_id(FontSize::Pt12),
+        if off { text } else { text.gamma_multiply(0.35) },
+    );
     for k in 0..PAGES {
         let cell = tab_at(k);
         let response = ui.interact(cell, id.with(("tab", k)), Sense::click());
@@ -481,7 +488,7 @@ fn editor(
             cell.center(),
             eframe::egui::Align2::CENTER_CENTER,
             (k + 1).to_string(),
-            m.font_id(FontSize::Pt12),
+            m.font_id(FontSize::Pt14),
             tint,
         );
         if k == page {
@@ -1084,6 +1091,23 @@ mod tests {
         tap(&mut rig, to_screen(plot, 0.27, 0.52));
         assert_eq!(m::curve_of(m::page(&rig.module.params, 1)).points.len(), 4);
         assert_eq!(m::curve_of(m::page(&rig.module.params, 0)).points.len(), 3);
+    }
+
+    #[test]
+    fn the_off_word_switches_the_open_page_off_and_on_and_the_controls_take_its_colour() {
+        let mut rig = rig();
+        let off = |rig: &Rig| rig.texts().into_iter().find(|(t, _)| t == "Off").unwrap().1;
+        assert_eq!(rig.module.params[g(0)], 1.0);
+        let at = off(&rig).center();
+        tap(&mut rig, at);
+        assert_eq!(rig.module.params[g(0)], 0.0);
+        tap(&mut rig, at);
+        assert_eq!(rig.module.params[g(0)], 1.0);
+        // Page 2 is blue: its controls are tinted with its colour, not page 1's green.
+        rig.state.tab = 1;
+        rig.frame(vec![]);
+        let blue = palette(1, &crate::theme::theme_by_id(0).colors);
+        assert!(rig.state.tints.iter().any(|(_, c)| *c == blue));
     }
 
     #[test]

@@ -5068,8 +5068,8 @@ fn changed_slice_settings_go_to_the_engine_live() {
     assert_eq!(changes, want);
 }
 
-/// An MSEG's `Copy settings` and another MSEG's `Paste settings` take over its curve and knobs, but not its target:
-/// the pasting MSEG's target is cleared, and its own on/off switch stays.
+/// An MSEG's `Copy settings` and another MSEG's `Paste settings` take over the open page's curve and knobs, but
+/// not its target (the pasting page's is cleared), its colour or its own on/off switch.
 #[test]
 fn an_msegs_settings_copy_to_another_without_the_target() {
     use honeydew_audio::mseg::{self as m, MSEG, SMOOTH};
@@ -5080,10 +5080,13 @@ fn an_msegs_settings_copy_to_another_without_the_target() {
     );
     let filter = rig.channel.rack.modules[0].instance_id;
     // The first MSEG has a bent curve and a Smooth; the second one a target.
-    let mut curve = m::curve_of(&rig.channel.rack.modules[1].params);
+    let base = honeydew_audio::mseg::page_base(0);
+    let mut curve = m::curve_of(&rig.channel.rack.modules[1].params[base..]);
     curve.points[1] = (0.3, 0.6);
-    m::set_curve(&mut rig.channel.rack.modules[1].params, &curve);
-    rig.channel.rack.modules[1].params[SMOOTH] = 0.7;
+    m::set_curve(&mut rig.channel.rack.modules[1].params[base..], &curve);
+    rig.channel.rack.modules[1].params[base + SMOOTH] = 0.7;
+    rig.channel.rack.modules[2].params[base] = 0.0; // the pasting page is off
+    rig.channel.rack.modules[2].params[base + honeydew_audio::mseg::COLOR] = 0.5;
     let to = Some((
         rig.channel.id,
         crate::song::AutomationTarget {
@@ -5105,9 +5108,11 @@ fn an_msegs_settings_copy_to_another_without_the_target() {
     let paste = rig.text("Paste settings");
     rig.click(paste.center());
     rig.frame(vec![]);
-    let pasted = &rig.channel.rack.modules[2].params;
+    let pasted = &rig.channel.rack.modules[2].params[base..];
     assert_eq!(m::curve_of(pasted), curve);
     assert_eq!(pasted[SMOOTH], 0.7);
+    assert_eq!(pasted[0], 0.0, "its own switch stays");
+    assert_eq!(pasted[honeydew_audio::mseg::COLOR], 0.5, "its colour stays");
     assert!(
         rig.channel
             .file

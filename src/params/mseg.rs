@@ -11,7 +11,7 @@ const TRIGGERS: &[&str] = &["Sync", "Audio", "MIDI"];
 const POLARITIES: &[&str] = &["Unipolar", "Bipolar"];
 /// The editor's colours, in the order of the panel's palette (`panels::fx::mseg::palette`).
 const COLORS: &[&str] = &[
-    "Green", "Blue", "Orange", "Red", "Pink", "Yellow", "Cyan", "Purple", "White", "Lime",
+    "Green", "Blue", "Orange", "Red", "Pink", "Yellow", "Cyan", "Purple", "Brown", "Lime",
 ];
 const DIVISION_NAMES: &[&str] = &{
     let mut names = [""; DIVISIONS.len()];

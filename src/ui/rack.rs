@@ -528,7 +528,7 @@ pub enum CardAction {
     ClearTarget,
     /// A DW Sampler's `New from samples…`: the instrument builder ([`builder_item`]).
     NewFromSamples,
-    /// An MSEG's `Copy settings` and `Paste settings` ([`mseg_settings_menu`]).
+    /// An MSEG's `Copy settings` and `Paste settings`, for the page its card shows ([`mseg_settings_menu`]).
     CopySettings,
     PasteSettings,
     /// A GMSynth's `One page` / `Two pages` in a portrait phone window: its tab strips show one page or two.
@@ -947,13 +947,17 @@ fn mseg_settings_menu(pasteable: bool) -> [PopupItem<CardAction>; 2] {
     ]
 }
 
-/// The params an MSEG takes from the copied ones: all but its own on/off switch, the first.
-fn paste_settings(params: &mut [f32], copied: &[f32]) -> bool {
-    if params.len() != copied.len() || params.len() < 2 || params[1..] == copied[1..] {
+/// The params an MSEG page takes from the copied page: all but its own on/off switch (the first) and its colour; whether
+/// that changed any.
+fn paste_settings(page: &mut [f32], copied: &[f32]) -> bool {
+    use honeydew_audio::mseg::COLOR;
+    if page.len() != copied.len() || page.len() <= COLOR {
         return false;
     }
-    params[1..].copy_from_slice(&copied[1..]);
-    true
+    let before = page.to_vec();
+    page[1..].copy_from_slice(&copied[1..]);
+    page[COLOR] = before[COLOR];
+    page != before
 }
 
 /// A DW Sampler's ≡ menu item after [`card_menu`]'s, under `Set Range` (and `Set Full Range` while it shows):
@@ -3254,19 +3258,23 @@ impl RackPanel {
                 actions.builder = Some(id);
             }
             if selected == Some(CardAction::CopySettings) {
-                self.mseg_copy = channel.rack.get(id).map(|m| m.params.clone());
+                // The page the card shows.
+                let page = usize::from(self.card_page(index, id, honeydew_audio::mseg::MSEG));
+                self.mseg_copy = (channel.rack.get(id))
+                    .map(|m| honeydew_audio::mseg::page(&m.params, page).to_vec());
             }
             if selected == Some(CardAction::PasteSettings)
                 && let Some(copied) = self.mseg_copy.as_deref()
             {
-                // Everything but the target: the copy's destination is not taken over, and this one is cleared, so that
-                // two MSEGs never fight over a param.
-                let changed = (channel.rack.get_mut(id))
-                    .is_some_and(|m| paste_settings(&mut m.params, copied));
-                let mut cleared = false;
-                for slot in 0..honeydew_audio::mseg::PAGES as u8 {
-                    cleared |= retarget(&mut channel.file.modulations, id, slot, None);
-                }
+                // Into the page the card shows, all but its switch, its colour and its target: the copy's destination
+                // is not taken over, and this page's is cleared, so that two MSEGs never fight over a param.
+                let page = usize::from(self.card_page(index, id, honeydew_audio::mseg::MSEG));
+                let base = honeydew_audio::mseg::page_base(page);
+                let changed = (channel.rack.get_mut(id)).is_some_and(|m| {
+                    let end = (base + honeydew_audio::mseg::PARAMS).min(m.params.len());
+                    paste_settings(&mut m.params[base..end], copied)
+                });
+                let cleared = retarget(&mut channel.file.modulations, id, page as u8, None);
                 actions.replace_song |= changed || cleared;
             }
             if selected == Some(CardAction::TogglePages) {
