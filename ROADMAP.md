@@ -128,3 +128,12 @@ Hier landen Gedanken, die nicht auf der Roadmap stehen sollen, aber nicht verlor
 - **Zweiter Finger bedient die Oberfläche, während der erste zieht** (J): geht mit egui nicht allgemein; nur pro Widget möglich (die Transportleiste wurde probiert und entfernt, nicht gewünscht).
 - **Level per Halte-Geste im zugeklappten Track-Kopf, Mute-Schalter dort**: probiert, störte das Verschieben der Tracks; entfernt.
 - **UI-Idee: Projekt-Sample-Crate** (30.11., Besitzer): ein Symbol am rechten Rand einer Sample-Zeile markiert das Sample; pro Projekt eine Crate (im Song gespeichert, Pfade, fehlende Dateien ausgegraut) mit **Mini-Browser** nur für die markierten Samples, mit Vorhören und Drag and Drop; erreichbar als **dritter Punkt im Insert-Menü einer Audiospur** (neben „New Clip" und „Paste", `ui/insert.rs`), später auch als Reiter im Sample-Browser oder aus dem Slicer. Beachten: die Griffzone der Scroll-Leiste liegt am rechten Rand der Liste; beim ZIP-Export entscheiden, ob Crate-Samples mitgehen. Der Besitzer will zuerst den normalen Browser optimieren.
+
+### Modul "Wavetable Osc" – Beschlüsse (Besitzer, 4.12.)
+- Klangquelle: **eine Welle mit Position** (wie Serum), keine A/B-Mischung.
+- Stimmung: Oktave, Halbton, Feinstimmung; Start-Phase / Key-Sync; **Phase-Random-Knob: ganz heruntergedreht = immer gleiche Phase**.
+- Unison: Anzahl + Verstimmung + Stereo (Kopien werden pro Stimme zu einem Signal summiert).
+- Oberfläche: Wavetable-Auswahl als Liste, Pegel-Regler im Osc. Orientierung am **Serum-Oszillator** (Screenshot folgt vom Besitzer).
+  Wavetable-Anzeige oben links im Modul, größer als bisher (ein Osc weniger auf dem Panel), Bedienelemente darunter und rechts daneben,
+  Knob-Größe wie bisher, Rest Schritt für Schritt. Anzeige wie bei Serum: hochauflösend, schräg von oben (3D-Wellenstapel) mit Rahmen.
+- Offen: Screenshot abwarten, dann Layout und Anzeige abstimmen; danach bauen.
