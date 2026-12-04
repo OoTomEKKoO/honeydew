@@ -81,6 +81,16 @@ On the desktop and Android, SONGS → Import → Import folder copies a whole fo
 
 ---
 
+## Fork additions: MSEG modulator
+
+This fork adds the **MSEG** rack module (Modulators menu): a curve of up to 16 points that moves one parameter of a module on the same channel.
+
+- **Three pages** (tabs 1 2 3, each with its own `Off`): every page is a full MSEG with its own curve, knobs, colour (ten to choose from) and target.
+- **Target:** `Dest` names it, `Map` takes the next control you touch; the knob gets a ring in the page's colour with a dot that follows the modulation.
+- **Curve editor:** tap to add a point, drag to move, double tap to delete; a skew per segment; a grid with snapping and haptic ticks; a magnifier (select an area, tap again to zoom) and a pencil (draw freehand); `Reset` restores the default triangle.
+- **Modes:** `Loop`, `One-Shot` and `Envelope`; triggers `Sync` (the song's timeline), `Audio` (a threshold on the audio of the channel), `MIDI` (every note, an Arpeggiator's steps too) and `Free` (a Loop at its own speed in Hz, with no transport). The fifth knob is `Threshold` (Audio), `Hz` (Free) or a rate multiplier (x 1/8 to x 4).
+- `Copy settings` and `Paste settings` in the module's menu copy a page (not its colour, target or switch).
+
 ## Plugins
 
 The desktop app can use VST3, VST2 and CLAP plugins as instruments and effects.

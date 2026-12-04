@@ -26,6 +26,7 @@ Die APK eines alten Standes lässt sich auch ohne Zurücksetzen neu bauen: GitHu
 | `7162300` | 28.11. | Theme Graphite (invertierte Tastatur mit Schatten von oben, Bogen-Regler, Modulationsring mit Live-Punkt), Seiten-Routen sichtbar, Locks folgen Noten, Untermenüs für die Oszillatoren, Wavetables, Matrix, P-Locks | Actions-Lauf 46145534973 |
 | `50a113a` | 28.11. | Graphite (erste Fassung), glatte Wavetable-Position (kein Knistern), LFO-Hinweis | Lauf 46136772112 |
 | `9ef5e41` | 27.11. | Wavetable-Oszillatoren (12 Werks-Tabellen, POS A/B, 3D-Vorschau) | Lauf 46074618290 |
+| `f67060f` | 4.12. | **MSEG abgeschlossen (Builds 13–15):** Free-Loop in Hz, Rate-Multiplikator, wartende Punkte, Envelope startet bei jeder (Arp-)Note | Lauf 47381203572 |
 | `5ad4a12` | 4.12. | **MSEG fertig (Builds 7–12):** Lupe, Stift, Reset, 3 Seiten mit Tabs/Off, 10 Farben, Copy/Paste pro Seite, Seitenfarbe auf Reglern | Lauf 47337429022 |
 | `43653b9` | 27.11. | Drive stärker, Matrix mit Off, Modulate-Dialog, Lock-Lane im Drum-Editor-Look, Reset mit zweitem Finger | Lauf 46069301189 |
 | `45d52a7` | 27.11. | Erste P-Locks im Piano Roll | Lauf 46065487648 |
