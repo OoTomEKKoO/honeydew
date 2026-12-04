@@ -6,6 +6,8 @@ Arbeitsregeln und die Architektur; diese Datei den Stand. Nach jedem Schritt hie
 
 ## 0. Aktueller Stand (Tag 5/6, 2.12., Snake Stufe 2 getestet, Rücksprung-Punkt `90f9c5b`)
 
+- **Paket 28 (MSEG Builds 4–6, bewährt, Rücksprung `acd480b`):** Build 6 vom Besitzer getestet: Amount/Ring/Haptik/Modi/Trigger ohne Transport gut. Offen für Build 7: (1) Kurve bei eng liegenden Punkten (Grid 1/32) nicht sauber, Screenshot folgt vom Besitzer, (2) Trigger-Dropdown: nicht wählbare Einträge ausgrauen statt zurückspringen, (3) später Freihand-Zeichnen.
+
 - **Paket 27 (MSEG Build 2, gepusht, APK läuft):** Skew pro Segment statt Bezier, neue Regler Smooth/Phase/Skew, Farbe wählbar (Standard Grün), Dreieck als Standardkurve, Kurvenfenster über volle Breite, Dest als Dropdown (zwei Dropdown-Reihen), Raster mit waagerechten Linien, Fläche per Mesh. Alte MSEG-Module aus Paket 26 passen nicht mehr (neu anlegen). Danach: Trigger-Build (Noten starten die Kurve, Audio/MIDI moduliert auch gestoppt).
 
 - **Paket 26 (Tag 6, 3.12., gebaut, wartet auf Test): MSEG-Modul (Id 1010) und eingeklappte Modul-Kategorien.** Neuer Plan des Besitzers (ersetzt den Link-Plan): **ein schlankes Modul, eine Seite, keine Popups, keine Tabs, genau ein Ziel**; drei LFOs/Hüllkurven = drei MSEG-Module hintereinander im Rack, jedes mit **eigener Farbe nach Rack-Reihenfolge** (violett, grün, orange, cyan; `panels::fx::mseg::accent`, Flag `MSEG_SLOT`). Das Link-System (`ModLink`, `HDMx`, Link-Popup aus Paket 25) wurde **zurückgebaut** (Commit `fa1ca9f`, kein Force-Push; Snake Stufe 2 aus Paket 24 bleibt). Gebaut:
