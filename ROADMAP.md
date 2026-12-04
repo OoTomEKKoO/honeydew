@@ -137,3 +137,6 @@ Hier landen Gedanken, die nicht auf der Roadmap stehen sollen, aber nicht verlor
   Wavetable-Anzeige oben links im Modul, größer als bisher (ein Osc weniger auf dem Panel), Bedienelemente darunter und rechts daneben,
   Knob-Größe wie bisher, Rest Schritt für Schritt. Anzeige wie bei Serum: hochauflösend, schräg von oben (3D-Wellenstapel) mit Rahmen.
 - Offen: Screenshot abwarten, dann Layout und Anzeige abstimmen; danach bauen.
+- **Abgestimmt nach Serum-Screenshot (4.12.):** Kopfzeile (Ein/Aus, Name) + Tabellen-Zeile mit Liste und Pfeilen; OCT/SEM/FIN (ohne CRS);
+  Unterleiste mit Phase + RAND; Knobs Unison, Detune, Blend, Pan, Level, WT POS; **2 Warp-Slots wie Serum** mit Modi **Sync, Bend+/-, PWM** (weitere später);
+  **3D-Anzeige gleich wie Serum**; **Klang + Oberfläche in einem Build**, kleine Commits, Zwischenstände, nur ein Push am Ende.
