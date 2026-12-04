@@ -777,6 +777,17 @@ impl AudioEffect {
         }
     }
 
+    /// What the dot on the target's ring shows for page `slot`: the offset, but an MSEG at rest (a One-Shot or Envelope
+    /// before its trigger or after its end) shows its curve's start.
+    pub fn modulation_shown_of(&self, slot: usize) -> f32 {
+        match &self.processor {
+            Processor::Mseg(state) if self.common.runs(self.params[0] >= 0.5) => {
+                state.display_offset(slot)
+            }
+            _ => self.modulation_of(slot),
+        }
+    }
+
     /// An MSEG's report of the keys at its channel for its next block: any down, any struck since the last report
     /// ([`mseg::MsegState::set_notes`]); nothing for any other effect.
     pub fn mseg_notes(&mut self, held: bool, hit: bool) {

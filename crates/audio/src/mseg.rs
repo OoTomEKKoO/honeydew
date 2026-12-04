@@ -551,14 +551,36 @@ impl MsegState {
         }
     }
 
-    /// The curve's value as the last block left it, 0…1: what the panel's dot rides.
-    pub fn signal(&self) -> f32 {
-        self.signal
+    /// A One-Shot or an Envelope that does not run (before its trigger, or after its end): its dots wait at the start.
+    fn at_rest(&self) -> bool {
+        self.mode() != 0 && !self.running
     }
 
-    /// Where in its cycle it stands, 0…1: the editor's playhead.
+    /// The curve's value as the last block left it, 0…1: what the panel's dot rides. At rest (see `at_rest`) the start's.
+    pub fn signal(&self) -> f32 {
+        match self.at_rest() {
+            true => flush(eval(&self.params, 0.0)),
+            false => self.signal,
+        }
+    }
+
+    /// Where in its cycle it stands, 0…1: the editor's playhead. At rest the start.
     pub fn shown_phase(&self) -> f32 {
-        self.shown
+        match self.at_rest() {
+            true => 0.0,
+            false => self.shown,
+        }
+    }
+
+    /// The offset the dot on the target's ring shows: [`Self::offset`], but at rest from the curve's start (the target
+    /// itself keeps the value the cycle ended on).
+    pub fn display_offset(&self) -> f32 {
+        let amount = 2.0f32.mul_add(self.p(AMOUNT), -1.0);
+        let signal = self.signal();
+        match self.p(POLARITY) >= 0.5 {
+            true => 0.5 * amount * (2.0 * signal - 1.0),
+            false => amount * signal,
+        }
     }
 }
 
@@ -624,6 +646,14 @@ impl MsegBank {
     pub fn offset(&self, k: usize) -> f32 {
         match self.on.get(k) {
             Some(true) => self.pages[k].offset(),
+            _ => 0.0,
+        }
+    }
+
+    /// Page `k`'s offset for the dot on its target's ring: 0 while it is off.
+    pub fn display_offset(&self, k: usize) -> f32 {
+        match self.on.get(k) {
+            Some(true) => self.pages[k].display_offset(),
             _ => 0.0,
         }
     }
@@ -790,7 +820,7 @@ mod tests {
                 s.process_frame(0.0, 0.0, (0.0, 0.0));
             }
         }
-        assert!(!s.running && s.shown_phase() == 1.0);
+        assert!(!s.running && s.shown == 1.0);
         assert!(
             s.offset() < 1e-3,
             "the ramp down ended at 0: {}",
@@ -914,6 +944,29 @@ mod tests {
     }
 
     #[test]
+    fn an_idle_envelope_shows_its_dots_at_the_start_and_keeps_the_end_for_its_target() {
+        let mut s = MsegState::default();
+        s.refresh(&triggered(1.0, item(2)), 48_000.0); // Envelope, MIDI
+        run(&mut s, 2);
+        assert_eq!(
+            (s.shown_phase(), s.signal()),
+            (0.0, 0.0),
+            "waits before a trigger"
+        );
+        s.set_notes(true, true);
+        run(&mut s, 400); // past its end: 1/8 is 0.25 s at 120 BPM
+        assert!(!s.running);
+        assert_eq!(s.shown, 1.0, "the cycle ended at its end");
+        assert!(s.offset() > 0.9, "the target holds the end");
+        assert_eq!(
+            (s.shown_phase(), s.signal()),
+            (0.0, 0.0),
+            "the dots wait at the start"
+        );
+        assert_eq!(s.display_offset(), 0.0);
+    }
+
+    #[test]
     fn a_free_loop_runs_at_its_hz_without_the_transport_and_the_multiplier_speeds_the_others() {
         // Free Loop at 2 Hz: a cycle in half a second, whatever the tempo and with the transport stopped.
         let mut s = MsegState::default();
@@ -954,7 +1007,7 @@ mod tests {
         assert!(s.shown_phase() < early, "{} < {early}", s.shown_phase());
         // Left alone it runs to its end and holds it.
         run(&mut s, 100);
-        assert_eq!(s.shown_phase(), 1.0);
+        assert_eq!(s.shown, 1.0);
         assert!(!s.running);
     }
 
@@ -970,7 +1023,7 @@ mod tests {
         run(&mut s, 1);
         assert!(s.shown_phase() > at, "not interrupted: {}", s.shown_phase());
         run(&mut s, 100);
-        assert_eq!(s.shown_phase(), 1.0);
+        assert_eq!(s.shown, 1.0);
         s.set_notes(true, true);
         run(&mut s, 1);
         assert!(s.shown_phase() < 0.1, "it plays again: {}", s.shown_phase());

@@ -72,6 +72,8 @@ struct Target {
     at: usize,
     /// Its Modulators' offsets, summed.
     sum: f32,
+    /// The same as its dot shows them (an idle MSEG's dot waits at its start).
+    shown_sum: f32,
     /// A controller's smoothed output, its value in place of the base.
     driven: Option<f32>,
     /// The value last set here; NaN once the base was set since.
@@ -117,6 +119,7 @@ impl Modulations {
                         param,
                         at,
                         sum: 0.0,
+                        shown_sum: 0.0,
                         driven: None,
                         sent: f32::NAN,
                         live: false,
@@ -166,6 +169,7 @@ impl SongAudioEngine {
         self.modulation.on = on || free;
         for t in &mut self.modulation.targets {
             t.sum = 0.0;
+            t.shown_sum = 0.0;
             t.driven = None;
             t.live = false;
         }
@@ -188,8 +192,9 @@ impl SongAudioEngine {
             if let Some(slab) = snake {
                 match on {
                     true => {
-                        self.modulation.targets[t].sum +=
-                            honeydew_audio::analysis::snake_modulation(slab);
+                        let offset = honeydew_audio::analysis::snake_modulation(slab);
+                        self.modulation.targets[t].sum += offset;
+                        self.modulation.targets[t].shown_sum += offset;
                         self.modulation.targets[t].live = true;
                     }
                     false => self.modulation.sources[at].3 = f32::NAN,
@@ -211,8 +216,10 @@ impl SongAudioEngine {
                     self.modulation.targets[t].live = true;
                 }
                 None if active => {
-                    self.modulation.targets[t].sum +=
-                        effect.map_or(0.0, |e| e.modulation_of(usize::from(slot)));
+                    let slot = usize::from(slot);
+                    self.modulation.targets[t].sum += effect.map_or(0.0, |e| e.modulation_of(slot));
+                    self.modulation.targets[t].shown_sum +=
+                        effect.map_or(0.0, |e| e.modulation_shown_of(slot));
                     self.modulation.targets[t].live = true;
                 }
                 // Stopped: the next start takes the output as it is.
@@ -222,7 +229,8 @@ impl SongAudioEngine {
         for k in 0..self.modulation.targets.len() {
             let t = self.modulation.targets[k];
             let value = (t.driven.unwrap_or(self.applied[t.at]) + t.sum).clamp(0.0, 1.0);
-            self.modulation.shown[k].value = if t.live { value } else { f32::NAN };
+            let dot = (t.driven.unwrap_or(self.applied[t.at]) + t.shown_sum).clamp(0.0, 1.0);
+            self.modulation.shown[k].value = if t.live { dot } else { f32::NAN };
             if value.is_finite() && value != t.sent {
                 self.modulation.targets[k].sent = value;
                 let (channel, instance_id, index) = t.param;
@@ -426,6 +434,38 @@ mod tests {
             .iter()
             .fold((f32::MAX, f32::MIN), |(a, b), &v| (a.min(v), b.max(v)));
         assert!(max - min > 0.3, "it moves with no transport: {min} … {max}");
+    }
+
+    #[test]
+    fn an_idle_envelopes_dot_waits_at_the_start_while_its_target_keeps_the_end() {
+        use honeydew_audio::mseg as g;
+        // An Envelope on MIDI, a ramp up over 1/4 of 0 to 1: after a note it ends at 1 and holds; the dot waits at 0.
+        let song = mseg_song(|p| {
+            g::set_curve(p, &g::Curve::lines(&[(0.0, 0.0), (1.0, 1.0)]));
+            p[g::MODE] = 1.0;
+            p[g::TRIGGER] = 2.0 / 3.0;
+            p[g::RATE] = g::rate(6);
+            p[g::AMOUNT] = 1.0;
+        });
+        let mut engine = SongAudioEngine::new(&song, RATE).unwrap();
+        let base = value(&engine, PAN);
+        values(&mut engine, 4_800, PAN);
+        assert!(
+            (engine.modulation.shown[0].value - base).abs() < 1e-3,
+            "waits at the start"
+        );
+        engine.note_on(1, 60, 1.0);
+        let run = values(&mut engine, 48_000, PAN);
+        assert!(
+            run.last().unwrap() - base > 0.3,
+            "the target holds the end: {:?}",
+            run.last()
+        );
+        assert!(
+            (engine.modulation.shown[0].value - base).abs() < 1e-3,
+            "the dot is back at the start: {}",
+            engine.modulation.shown[0].value
+        );
     }
 
     #[test]
