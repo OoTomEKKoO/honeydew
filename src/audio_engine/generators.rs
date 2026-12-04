@@ -54,6 +54,10 @@ fn instrument(
             )))
         }
         23 => Some(Box::new(SuperSaw::new(sample_rate))),
+        // The Wavetable Osc of the modular rack: its tables are built here, on the app thread.
+        honeydew_audio::wavetable_osc::WAVETABLE_OSC => Some(Box::new(
+            honeydew_audio::wavetable_osc::WavetableOsc::new(sample_rate),
+        )),
         33 => Some(Box::new(super::slicer::instrument(
             channel,
             module,

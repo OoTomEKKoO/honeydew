@@ -170,6 +170,7 @@ const SECTIONS: [(Option<&str>, &[Entry]); 7] = [
             Entry::Synth(S::SoundFontPlayer),
             Entry::Synth(S::SuperSaw),
             Entry::Synth(S::TransistorBass),
+            M(honeydew_audio::wavetable_osc::WAVETABLE_OSC),
         ],
     ),
     (
@@ -491,8 +492,11 @@ impl Entry {
     /// instrument goes, the note effects also on a drum channel.
     fn fits(self, takes: Takes) -> bool {
         let note = |id| params::module_spec(id).is_some_and(|s| s.role == Role::NoteEffect);
+        let instrument = |id| params::module_spec(id).is_some_and(|s| s.role == Role::Instrument);
         match self {
             Self::Instrument | Self::Synth(_) => takes == Takes::Instruments,
+            // An instrument module (the Wavetable Osc) goes only where an instrument does.
+            Self::Module(id) if instrument(id) => takes == Takes::Instruments,
             Self::Module(id) if note(id) => takes >= Takes::NoteEffects,
             Self::Plugin(plugin) if plugin.instrument => takes == Takes::Instruments,
             Self::Module(_)

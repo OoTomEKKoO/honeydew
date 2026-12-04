@@ -21,6 +21,9 @@ use crate::instrument::Instrument;
 use crate::wavetable::FrameTable;
 use crate::wavetable_factory;
 
+/// The module's type id (the fork's ids run from 1005: Modulator, Snake, MSEG).
+pub const WAVETABLE_OSC: u16 = 1011;
+
 /// Params: Enable, Level, Pan, Table, Position, Oct, Semi, Fine, Phase, Rand, Unison, Detune, Blend, Spread, then
 /// warp 1 mode and amount and warp 2 mode and amount.
 pub const PARAMS: usize = 18;

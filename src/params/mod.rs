@@ -27,6 +27,7 @@ mod spec_rows;
 mod step_tests;
 #[cfg(test)]
 mod tests;
+mod wavetable_osc;
 
 pub use channel::{CHANNEL_PARAMS, COMMON_PARAMS, DRUM_SLOT_PARAMS};
 /// The De-esser and Denoise, Honeydew's own effects (`honeydew_audio::de_esser`, `honeydew_audio::denoise`).
@@ -49,6 +50,7 @@ pub use modulator::MODULE as MODULATOR;
 pub use mseg::MODULE as MSEG;
 /// Snake, Honeydew's own note effect (`honeydew_audio::snake`).
 pub use snake::MODULE as SNAKE;
+pub use wavetable_osc::MODULE as WAVETABLE_OSC;
 
 /// What a module does with the signal.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -331,6 +333,7 @@ pub fn module_spec(id: u16) -> Option<&'static ModuleSpec> {
             &DENOISE,
             &HALF_TIME,
             &SNAKE,
+            &WAVETABLE_OSC,
         ])
         .find(|m| m.id == id)
 }

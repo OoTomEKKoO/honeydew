@@ -2415,3 +2415,26 @@ fn the_tag_fields_are_saved_apart_and_a_song_with_none_writes_as_before() {
     song.file.meta = MetaState::default();
     assert_eq!(crate::flm::write(&song).unwrap(), before);
 }
+
+#[test]
+fn a_wavetable_osc_round_trips_through_flm_with_its_params() {
+    use honeydew_audio::wavetable_osc as w;
+    let mut song = Song::default();
+    song.add_channel(ChannelKind::Rack);
+    let id = song.channels[1].rack.add(w::WAVETABLE_OSC);
+    let module = song.channels[1].rack.get_mut(id).unwrap();
+    assert_eq!(module.params.len(), w::PARAMS);
+    assert_eq!(module.params[w::RAND], 1.0, "the spec's defaults");
+    module.params[w::TABLE] = 4.0 / 11.0;
+    module.params[w::POSITION] = 0.37;
+    module.params[w::UNISON] = 5.0 / 7.0;
+    module.params[w::WARP1_MODE] = 0.75;
+    let expected = module.params.clone();
+    let read = crate::flm::read(&crate::flm::write(&song).unwrap()).unwrap();
+    let back = &read.channels[1].rack.modules[0];
+    assert_eq!(back.type_id, w::WAVETABLE_OSC);
+    assert_eq!(back.params.len(), expected.len());
+    for (a, b) in back.params.iter().zip(&expected) {
+        assert!((a - b).abs() < 1e-3, "{a} vs {b}");
+    }
+}
