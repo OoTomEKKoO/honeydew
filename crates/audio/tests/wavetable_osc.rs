@@ -181,3 +181,49 @@ fn the_audio_thread_allocates_nothing() {
     o.process(&mut l, &mut r, CONTEXT);
     assert_eq!(CALLS.with(Cell::get) - before, 0);
 }
+
+/// The largest step between neighbouring samples.
+fn max_step(x: &[f32]) -> f32 {
+    x.windows(2)
+        .map(|w| (w[1] - w[0]).abs())
+        .fold(0.0, f32::max)
+}
+
+#[test]
+fn a_position_jump_glides_instead_of_clicking() {
+    // FM Sweep changes a lot from frame to frame, so a hard switch of the position would be a step as big as the
+    // difference of the two waves. The reference is an osc that stood on the end position from the start: its own
+    // steps are what the wave there needs, and the jump must not make a bigger one.
+    let set = |position: f32| {
+        let mut o = osc(&[
+            (UNISON, 0.0),
+            (RAND, 0.0),
+            (TABLE, 5.0 / 11.0),
+            (POSITION, position),
+        ]);
+        o.note_on(36, 1.0, 0.5);
+        let _ = render(&mut o, 4800);
+        o
+    };
+    let (reference, _) = render(&mut set(1.0), 4800);
+    let mut o = set(0.0);
+    o.set_parameter(POSITION, 1.0);
+    let (after, _) = render(&mut o, 4800);
+    let (settled, jump) = (max_step(&reference), max_step(&after));
+    assert!(
+        jump < settled * 1.5,
+        "step {jump} after the jump, {settled} on the end position"
+    );
+}
+
+#[test]
+fn turning_level_or_warp_during_a_note_never_steps() {
+    let mut o = osc(&[(UNISON, 0.0), (RAND, 0.0), (WARP1_MODE, 0.5)]);
+    o.note_on(36, 1.0, 0.5);
+    let _ = render(&mut o, 4800);
+    let (before, _) = render(&mut o, 256);
+    o.set_parameter(LEVEL, 0.1);
+    o.set_parameter(WARP1_AMOUNT, 0.9);
+    let (after, _) = render(&mut o, 256);
+    assert!(max_step(&after) < max_step(&before) * 4.0 + 0.02);
+}

@@ -60,6 +60,9 @@ pub const MAX_UNISON: usize = 8;
 pub const MAX_VOICES: usize = 16;
 /// The widest detune (full knob), in semitones.
 const DETUNE_SEMITONES: f32 = 1.0;
+/// One-pole smoothing per sample of the wavetable position (about 4 ms at 44.1 kHz, as the GM Synth's): a knob dragged
+/// fast glides to its new position instead of switching the wave in one sample, which clicks and zippers.
+const POSITION_SMOOTHING: f32 = 0.005;
 /// Attack and release of the fixed envelope, in seconds.
 const ATTACK: f32 = 0.004;
 const RELEASE: f32 = 0.06;
@@ -119,6 +122,8 @@ struct Voice {
     env: f32,
     /// The note's start order, to steal the oldest.
     age: u64,
+    /// The wavetable position this voice reads now, gliding to the param's.
+    position: f32,
     phase: [u32; MAX_UNISON],
 }
 
@@ -130,6 +135,7 @@ impl Voice {
         active: false,
         env: 0.0,
         age: 0,
+        position: 0.0,
         phase: [0; MAX_UNISON],
     };
 }
@@ -143,6 +149,13 @@ pub struct WavetableOsc {
     counter: u64,
     rng: u32,
     bend: f32,
+    /// The unison gains and warp amounts of the last block: each block ramps from them to its own, so a knob turned
+    /// during playback never steps (a per-block step zippers).
+    last_gain_l: [f32; MAX_UNISON],
+    last_gain_r: [f32; MAX_UNISON],
+    last_amount: [f32; 2],
+    /// Whether a block has run: the first one has nothing to ramp from and starts on its own values.
+    primed: bool,
 }
 
 impl WavetableOsc {
@@ -160,6 +173,10 @@ impl WavetableOsc {
             counter: 0,
             rng: 0x9e37_79b9,
             bend: 0.0,
+            last_gain_l: [0.0; MAX_UNISON],
+            last_gain_r: [0.0; MAX_UNISON],
+            last_amount: [0.0; 2],
+            primed: false,
         }
     }
 
@@ -233,6 +250,8 @@ impl Instrument for WavetableOsc {
             active: true,
             env: 0.0,
             age: self.counter,
+            // A new note starts on the position as it is, not gliding from where the last note left it.
+            position: self.params[POSITION],
             phase,
         };
     }
@@ -310,6 +329,14 @@ impl Instrument for WavetableOsc {
         let table = Arc::clone(&self.table);
         let top_ratio = ratio[unison - 1].max(ratio[0]);
         let to_unit = 1.0 / 4_294_967_296.0_f32;
+        let position_step = POSITION_SMOOTHING * 44_100.0 / self.sample_rate;
+        // Ramps from the last block's gains and amounts to this block's, per sample.
+        let (from_l, from_r, from_amt) = if self.primed {
+            (self.last_gain_l, self.last_gain_r, self.last_amount)
+        } else {
+            (gain_l, gain_r, [amt1, amt2])
+        };
+        let ramp = 1.0 / frames.max(1) as f32;
 
         for v in 0..MAX_VOICES {
             if !self.voices[v].active {
@@ -317,10 +344,14 @@ impl Instrument for WavetableOsc {
             }
             let freq = self.frequency(self.voices[v].key);
             let table_level = FrameTable::level_for(freq * top_ratio, self.sample_rate);
-            let pair = table.pair(table_level, pos);
             let base_inc = f64::from(freq / self.sample_rate) * 4_294_967_296.0;
             let voice = &mut self.voices[v];
             for i in 0..frames {
+                let t = (i + 1) as f32 * ramp;
+                let amount1 = from_amt[0] + (amt1 - from_amt[0]) * t;
+                let amount2 = from_amt[1] + (amt2 - from_amt[1]) * t;
+                voice.position += position_step * (pos - voice.position);
+                let pair = table.pair(table_level, voice.position);
                 voice.env = if voice.gate {
                     (voice.env + attack).min(1.0)
                 } else {
@@ -332,11 +363,11 @@ impl Instrument for WavetableOsc {
                     voice.phase[u] =
                         voice.phase[u].wrapping_add((base_inc * f64::from(ratio[u])) as u32);
                     let mut p = voice.phase[u] as f32 * to_unit;
-                    p = warp(mode1, p, amt1);
-                    p = warp(mode2, p, amt2);
+                    p = warp(mode1, p, amount1);
+                    p = warp(mode2, p, amount2);
                     let s = pair.read((f64::from(p.min(0.999_999)) * 4_294_967_296.0) as u32);
-                    l += s * gain_l[u];
-                    r += s * gain_r[u];
+                    l += s * (from_l[u] + (gain_l[u] - from_l[u]) * t);
+                    r += s * (from_r[u] + (gain_r[u] - from_r[u]) * t);
                 }
                 left[i] += l * amp;
                 right[i] += r * amp;
@@ -346,6 +377,10 @@ impl Instrument for WavetableOsc {
                 }
             }
         }
+        self.last_gain_l = gain_l;
+        self.last_gain_r = gain_r;
+        self.last_amount = [amt1, amt2];
+        self.primed = true;
     }
 
     fn set_controller(&mut self, index: usize, value: f32) {

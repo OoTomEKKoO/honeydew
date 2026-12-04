@@ -12,23 +12,36 @@ use honeydew_audio::wavetable_osc as w;
 use crate::panels::build::*;
 use crate::ui::UiCtx;
 
-/// The card's height in U.
-pub const HEIGHT: f32 = 17.5;
+/// The panel's rows in U: Table, the picture with Level and Pan, the four mode boxes, two rows of knobs.
+const ROWS: [f32; 5] = [1.5, 6.0, 1.5, 3.0, 3.0];
+/// The card's height in U: the rows plus the card's header and bottom edge (`ui::rack::content_rect` takes 2 U and 1 px
+/// off a card's UI height; the 0.1 covers the pixel at the smallest scale).
+pub const HEIGHT: f32 = 15.0 + 2.0 + 0.1;
 /// Points drawn per frame (the table's own length is 2048; this is plenty for a picture a few hundred pixels wide).
 const POINTS: usize = 128;
-/// How far the back frame sits from the front one, as a fraction of the picture's width and height.
-const SKEW_X: f32 = 0.16;
-const SKEW_Y: f32 = 0.42;
+/// The lowest and highest value the picture shows: the tables peak a little over 1 (their frames are normalised by
+/// RMS), so the box leaves room and a value is clamped to it.
+const RANGE: f32 = 1.25;
 
-/// The picture's pixel positions of point `x` (0…1 across the cycle) with value `s` (−1…1) of the frame at `depth`
-/// (0 front, 1 back) inside `rect`.
+/// The picture's box in `rect`: how far the back of the floor sits behind the front, sideways and up, how high the
+/// box stands, and the margins, all fractions of the display's width or height.
+const SKEW_X: f32 = 0.14;
+const SKEW_Y: f32 = 0.26;
+const BOX_H: f32 = 0.50;
+const PAD_X: f32 = 0.05;
+const PAD_Y: f32 = 0.06;
+
+/// The picture's pixel position of point `x` (0…1 across the cycle) with value `s` of the frame at `depth` (0 front,
+/// 1 back) inside `rect`. `s` = −[`RANGE`] is the floor of the box, +[`RANGE`] its top, so no frame leaves the box and
+/// the whole box (floor, four posts, top) stays inside `rect`.
 fn project(rect: Rect, depth: f32, x: f32, s: f32) -> Pos2 {
-    let pad = rect.height() * 0.08;
-    let width = rect.width() * (1.0 - SKEW_X) - 2.0 * pad;
-    let origin = pos2(rect.left() + pad, rect.bottom() - pad - rect.height() * 0.2);
+    let (w, h) = (rect.width(), rect.height());
+    let width = w * (1.0 - 2.0 * PAD_X - SKEW_X);
+    let floor = rect.bottom() - h * PAD_Y;
+    let up = (s.clamp(-RANGE, RANGE) + RANGE) / (2.0 * RANGE) * h * BOX_H;
     pos2(
-        origin.x + depth * rect.width() * SKEW_X + x * width,
-        origin.y - depth * rect.height() * SKEW_Y - s * rect.height() * 0.13,
+        rect.left() + w * PAD_X + depth * w * SKEW_X + x * width,
+        floor - depth * h * SKEW_Y - up,
     )
 }
 
@@ -62,18 +75,25 @@ fn stack(
     let painter = ui.painter();
     painter.rect_filled(rect, 0.0, cx.theme.colors.control_fill.to_color32());
 
-    // The box the frames stand in: the floor's four corners and the two back posts.
+    // The box the frames stand in: the floor and the top, each a closed quad, and the four posts between them.
     let frame = Stroke::new(1.0_f32, Color32::from_gray(90));
-    let floor = [
-        project(rect, 0.0, 0.0, 0.0),
-        project(rect, 0.0, 1.0, 0.0),
-        project(rect, 1.0, 1.0, 0.0),
-        project(rect, 1.0, 0.0, 0.0),
-    ];
-    painter.add(Shape::closed_line(floor.to_vec(), frame));
-    let post = |p: Pos2| [p, pos2(p.x, p.y - rect.height() * 0.26)];
-    painter.add(Shape::line_segment(post(floor[2]), frame));
-    painter.add(Shape::line_segment(post(floor[3]), frame));
+    let corner = |depth: f32, x: f32, s: f32| project(rect, depth, x, s);
+    let ring = |s: f32| {
+        vec![
+            corner(0.0, 0.0, s),
+            corner(0.0, 1.0, s),
+            corner(1.0, 1.0, s),
+            corner(1.0, 0.0, s),
+        ]
+    };
+    painter.add(Shape::closed_line(ring(-RANGE), frame));
+    painter.add(Shape::closed_line(ring(RANGE), frame));
+    for (depth, x) in [(0.0, 0.0), (0.0, 1.0), (1.0, 1.0), (1.0, 0.0)] {
+        painter.add(Shape::line_segment(
+            [corner(depth, x, -RANGE), corner(depth, x, RANGE)],
+            frame,
+        ));
+    }
 
     // The frames, back to front, each fainter the further back.
     let frames = table.frames();
@@ -105,7 +125,7 @@ fn stack(
         .collect();
     for pair in line.windows(2) {
         let (a, b) = (pair[0], pair[1]);
-        let floor_a = project(rect, pos, 0.0, 0.0).y;
+        let floor_a = project(rect, pos, 0.0, -RANGE).y;
         let quad = vec![a, b, pos2(b.x, floor_a), pos2(a.x, floor_a)];
         painter.add(Shape::convex_polygon(
             quad,
@@ -119,19 +139,22 @@ fn stack(
 
 pub(in crate::panels) fn panel() -> Panel {
     Panel::new(vstack([
-        spinner(1, "Table").p(w::TABLE).h(Size::U(1.5)),
+        spinner(1, "Table")
+            .p(w::TABLE)
+            .compact()
+            .h(Size::U(ROWS[0])),
         hstack([
-            display(2).draw(stack).margins(0.5, 0.25, 0.5, 0.25),
+            display(2).draw(stack).margins(0.25, 0.25, 0.25, 0.0),
             vstack([knob(3, "Level").p(w::LEVEL), knob(4, "Pan").p(w::PAN)]).w(Size::U(3.0)),
         ])
-        .h(Size::U(7.0)),
+        .h(Size::U(ROWS[1])),
         hstack([
-            spinner(5, "Octave").p(w::OCT),
-            spinner(6, "Unison").p(w::UNISON),
-            spinner(7, "Warp 1").p(w::WARP1_MODE),
-            spinner(8, "Warp 2").p(w::WARP2_MODE),
+            spinner(5, "Octave").p(w::OCT).compact(),
+            spinner(6, "Unison").p(w::UNISON).compact(),
+            spinner(7, "Warp 1").p(w::WARP1_MODE).compact(),
+            spinner(8, "Warp 2").p(w::WARP2_MODE).compact(),
         ])
-        .h(Size::U(1.5)),
+        .h(Size::U(ROWS[2])),
         hstack([
             knob(9, "WT Pos").p(w::POSITION),
             knob(10, "Detune").p(w::DETUNE),
@@ -140,38 +163,51 @@ pub(in crate::panels) fn panel() -> Panel {
             knob(13, "Phase").p(w::PHASE),
             knob(14, "Rand").p(w::RAND),
         ])
-        .h(Size::U(3.75)),
+        .h(Size::U(ROWS[3])),
         hstack([
             knob(15, "Semi").p(w::SEMI),
             knob(16, "Fine").p(w::FINE),
             knob(17, "Warp 1").p(w::WARP1_AMOUNT),
             knob(18, "Warp 2").p(w::WARP2_AMOUNT),
         ])
-        .h(Size::U(3.75)),
+        .h(Size::U(ROWS[4])),
     ]))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::panels::{PanelState, place};
+    use eframe::egui::vec2;
 
-    /// Every point of the picture, from the front-left floor corner to the back-right peak, stays inside the display,
-    /// whatever its shape: the frames never run out of the box the owner sees.
+    /// Every point of the picture and the whole box stay inside the display, whatever the value and the display's
+    /// shape: the frames never run out of the box the owner sees, and no edge of the box is cut off.
     #[test]
-    fn the_picture_stays_inside_its_display() {
+    fn the_picture_and_its_box_stay_inside_the_display() {
         for (w, h) in [(300.0_f32, 200.0_f32), (160.0, 120.0), (600.0, 300.0)] {
-            let rect = Rect::from_min_size(pos2(10.0, 20.0), eframe::egui::vec2(w, h));
+            let rect = Rect::from_min_size(pos2(10.0, 20.0), vec2(w, h));
             for depth in [0.0_f32, 0.5, 1.0] {
                 for x in [0.0_f32, 0.5, 1.0] {
-                    for s in [-1.0_f32, 0.0, 1.0] {
+                    for s in [-5.0_f32, -RANGE, 0.0, 1.14, RANGE, 5.0] {
                         let p = project(rect, depth, x, s);
                         assert!(rect.contains(p), "{p:?} outside {rect:?}");
                     }
                 }
             }
-            // The posts at the back stay inside as well.
-            let back = project(rect, 1.0, 1.0, 0.0);
-            assert!(rect.contains(pos2(back.x, back.y - rect.height() * 0.26)));
+        }
+    }
+
+    /// A value the tables reach (a little over 1) lies strictly between the floor and the top of the box.
+    #[test]
+    fn a_wave_peak_stays_inside_the_box() {
+        let rect = Rect::from_min_size(pos2(0.0, 0.0), vec2(300.0, 200.0));
+        for depth in [0.0_f32, 1.0] {
+            let floor = project(rect, depth, 0.5, -RANGE).y;
+            let top = project(rect, depth, 0.5, RANGE).y;
+            for s in [-1.2_f32, 1.2] {
+                let y = project(rect, depth, 0.5, s).y;
+                assert!(y < floor && y > top, "{y} not in {top}..{floor}");
+            }
         }
     }
 
@@ -182,5 +218,36 @@ mod tests {
         assert_eq!(wave(&table, 0.0).len(), POINTS);
         assert_eq!(wave(&table, 0.5).len(), POINTS);
         assert_eq!(wave(&table, 1.0).len(), POINTS);
+    }
+
+    /// The card's content rect (as `ui::rack::content_rect` gives it) holds every control, and no two controls
+    /// overlap (the first build's spinners ran into the knob labels and the last knob row was cut off).
+    #[test]
+    fn every_control_fits_the_card_and_none_overlap() {
+        let u = 32.0;
+        let card = Rect::from_min_size(pos2(0.0, 0.0), vec2(16.96 * u, HEIGHT * u));
+        let content = crate::ui::rack::content_rect(card, HEIGHT, u);
+        let module = ModuleInstance::new(w::WAVETABLE_OSC, 1);
+        let panel = panel();
+        let placed = place(&panel, &module, &PanelState::default(), content, u);
+        assert!(placed.len() >= 18, "{} controls", placed.len());
+        for (leaf, rect) in &placed {
+            assert!(
+                content.expand(0.5).contains_rect(*rect),
+                "#{} {rect:?} outside {content:?}",
+                leaf.id
+            );
+        }
+        for (i, (a, ra)) in placed.iter().enumerate() {
+            for (b, rb) in &placed[i + 1..] {
+                let overlap = ra.intersect(*rb);
+                assert!(
+                    overlap.width() <= 0.5 || overlap.height() <= 0.5,
+                    "#{} and #{} overlap: {ra:?} {rb:?}",
+                    a.id,
+                    b.id
+                );
+            }
+        }
     }
 }
