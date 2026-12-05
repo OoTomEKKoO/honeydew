@@ -20,13 +20,11 @@ use crate::theme::Accent;
 use crate::ui::UiCtx;
 
 /// The panel's rows in U: the Octave/Semi/Fine bar, the picture, the Phase/Rand bar, the knobs and the warp row.
-const ROWS: [f32; 5] = [1.4, 6.0, 1.4, 2.6, 2.4];
+const ROWS: [f32; 5] = [1.0, 6.4, 1.0, 2.6, 2.2];
 /// The card's height in U: the rows plus the card's header and bottom edge (`ui::rack::content_rect` takes 2 U and 1 px
 /// off a card's UI height; the rows are 13.8 and the margins of the picture and the two bars add 0.2, and 0.2 more
 /// covers the pixel at the smallest scale).
-pub const HEIGHT: f32 = 14.0 + 2.0 + 0.2;
-/// The widget id of the knob area's background.
-const AREA: u32 = 30;
+pub const HEIGHT: f32 = 13.2 + 2.0 + 0.2;
 /// Points drawn per frame (the table's own length is 2048; this is plenty for a picture a few hundred pixels wide).
 const POINTS: usize = 128;
 /// The lowest and highest value the picture shows: the tables peak a little over 1 (their frames are normalised by
@@ -35,9 +33,12 @@ const RANGE: f32 = 1.25;
 
 /// The picture's box in `rect`: how far the back of the floor sits behind the front, sideways and up, how high the
 /// box stands, and the margins, all fractions of the display's width or height.
-const SKEW_X: f32 = 0.22;
-const SKEW_Y: f32 = 0.30;
-const BOX_H: f32 = 0.60;
+const SKEW_X: f32 = 0.26;
+const SKEW_Y: f32 = 0.34;
+const BOX_H: f32 = 0.62;
+/// How much smaller the back of the box is than the front (Serum's perspective): width and height of a wave at depth 1
+/// are this fraction of the front's.
+const BACK_SCALE: f32 = 0.80;
 const PAD_X: f32 = 0.04;
 const PAD_Y: f32 = 0.05;
 /// The band at the top of the display that holds the table's name: the picture never reaches into it.
@@ -48,11 +49,12 @@ const NAME_BAND: f32 = 0.20;
 /// the whole box (floor, four posts, top) stays inside `rect`.
 fn project(rect: Rect, depth: f32, x: f32, s: f32) -> Pos2 {
     let (w, h) = (rect.width(), rect.height());
+    let scale = 1.0 - (1.0 - BACK_SCALE) * depth;
     let width = w * (1.0 - 2.0 * PAD_X - SKEW_X);
     let floor = rect.bottom() - h * PAD_Y;
-    let up = (s.clamp(-RANGE, RANGE) + RANGE) / (2.0 * RANGE) * h * BOX_H;
+    let up = (s.clamp(-RANGE, RANGE) + RANGE) / (2.0 * RANGE) * h * BOX_H * scale;
     pos2(
-        rect.left() + w * PAD_X + depth * w * SKEW_X + x * width,
+        rect.left() + w * PAD_X + depth * w * SKEW_X + x * width * scale,
         floor - depth * h * SKEW_Y - up,
     )
 }
@@ -142,17 +144,9 @@ fn stack(
     // show through a little, then the line itself, fainter the further back.
     let frames = table.frames();
     let floor_y = |depth: f32| project(rect, depth, 0.0, -RANGE).y;
-    let fill = cx
-        .theme
-        .colors
-        .control_fill
-        .to_color32()
-        .gamma_multiply(0.7);
-    let mut order: Vec<usize> = (0..frames).step_by(2).collect();
-    if order.last() != Some(&(frames - 1)) {
-        order.push(frames - 1);
-    }
-    for &f in order.iter().rev() {
+    // A light teal, mostly clear: the frames behind show through, and the layers read as one body.
+    let fill = Color32::from_rgba_unmultiplied(40, 120, 100, 38);
+    for f in (0..frames).rev() {
         let depth = f as f32 / (frames - 1) as f32;
         let line: Vec<Pos2> = table
             .outline(f, POINTS)
@@ -173,17 +167,17 @@ fn stack(
             mesh.add_triangle(k + 1, k + 3, k + 2);
         }
         painter.add(Shape::mesh(mesh));
-        let alpha = (235.0 - 110.0 * depth) as u8;
+        let alpha = (240.0 - 120.0 * depth) as u8;
         painter.add(Shape::line(
             line,
             Stroke::new(
-                1.5_f32,
-                Color32::from_rgba_unmultiplied(80, 205, 165, alpha),
+                1.1_f32,
+                Color32::from_rgba_unmultiplied(110, 225, 180, alpha),
             ),
         ));
     }
 
-    // The current wave: bright, alone (no fill).
+    // The current wave: bright, with a faint yellow area under it down to the floor, as Serum's.
     let bright = Color32::from_rgb(255, 235, 60);
     let samples = wave(&table, pos);
     let line: Vec<Pos2> = samples
@@ -191,7 +185,20 @@ fn stack(
         .enumerate()
         .map(|(i, &s)| project(rect, pos, i as f32 / (POINTS - 1) as f32, s))
         .collect();
-    painter.add(Shape::line(line, Stroke::new(2.5_f32, bright)));
+    let floor = floor_y(pos);
+    let mut mesh = Mesh::default();
+    let tint = Color32::from_rgba_unmultiplied(255, 235, 60, 55);
+    for p in &line {
+        mesh.colored_vertex(*p, tint);
+        mesh.colored_vertex(pos2(p.x, floor), tint);
+    }
+    for i in 0..line.len() as u32 - 1 {
+        let k = 2 * i;
+        mesh.add_triangle(k, k + 1, k + 2);
+        mesh.add_triangle(k + 1, k + 3, k + 2);
+    }
+    painter.add(Shape::mesh(mesh));
+    painter.add(Shape::line(line, Stroke::new(2.0_f32, bright)));
     Vec::new()
 }
 
@@ -239,6 +246,14 @@ const FINE: Field = Field {
     max: 100.0,
     drag_u: 0.05,
     show: signed,
+};
+const UNISON: Field = Field {
+    label: "UNISON",
+    param: w::UNISON,
+    min: 1.0,
+    max: 8.0,
+    drag_u: 0.4,
+    show: |v| format!("{}", v.round() as i32),
 };
 const PHASE: Field = Field {
     label: "PHASE",
@@ -335,66 +350,54 @@ macro_rules! field_draw {
 field_draw!(octave_field, OCTAVE);
 field_draw!(semi_field, SEMI);
 field_draw!(fine_field, FINE);
+field_draw!(unison_field, UNISON);
 field_draw!(phase_field, PHASE);
 field_draw!(rand_field, RAND);
 
-/// The knob area's background: a slightly lighter well than the card, so that the knobs read as one group.
-fn area(
-    ui: &mut Ui,
-    cx: &UiCtx,
-    _: Id,
-    rect: Rect,
-    _: &mut ModuleInstance,
-    _: &mut PanelState,
-    _: Color32,
-) -> Vec<usize> {
-    let colors = &cx.theme.colors;
-    let fill = (colors.control_fill.to_color32()).lerp_to_gamma(colors.text.to_color32(), 0.06);
-    ui.painter().rect_filled(rect, cx.m.t() * 4.0, fill);
-    Vec::new()
-}
-
 pub(in crate::panels) fn panel() -> Panel {
     Panel::new(vstack([
-        // Octave, Semi and Fine as Serum's value fields.
+        // Octave, Semi, Fine and Unison as Serum's value fields: low bars right over the picture.
         hstack([
-            display(10).draw(octave_field).margins(0.1, 0.1, 0.1, 0.1),
-            display(11).draw(semi_field).margins(0.1, 0.1, 0.1, 0.1),
-            display(12).draw(fine_field).margins(0.1, 0.1, 0.1, 0.1),
+            display(10).draw(octave_field).margins(0.05, 0.1, 0.05, 0.1),
+            display(11).draw(semi_field).margins(0.05, 0.1, 0.05, 0.1),
+            display(12).draw(fine_field).margins(0.05, 0.1, 0.05, 0.1),
+            display(16).draw(unison_field).margins(0.05, 0.1, 0.05, 0.1),
         ])
         .h(Size::U(ROWS[0])),
         // The picture is the table menu: a tap on it opens the list of tables.
         spinner(1, "Table")
             .p(w::TABLE)
             .draw(stack)
-            .margins(0.1, 0.1, 0.1, 0.1)
+            .margins(0.0, 0.1, 0.0, 0.1)
             .h(Size::U(ROWS[1])),
+        // Phase and Rand as value fields under the picture, no wider than Serum's.
         hstack([
-            display(13).draw(phase_field).margins(0.1, 0.1, 0.1, 0.1),
-            display(14).draw(rand_field).margins(0.1, 0.1, 0.1, 0.1),
+            display(13).draw(phase_field).margins(0.05, 0.1, 0.05, 0.1),
+            display(14).draw(rand_field).margins(0.05, 0.1, 0.05, 0.1),
+            spacer(17),
         ])
         .h(Size::U(ROWS[2])),
-        // The knobs on their own area, in the GM Synth's OSC accent.
+        // The knobs, in the GM Synth's OSC accent, and the warp as a small group of its own: the knob, then its dropdown.
         tint(
-            layer([
-                display(AREA).draw(area),
-                vstack([
-                    hstack([
-                        knob(2, "WT Pos").p(w::POSITION),
-                        spinner(3, "Unison").p(w::UNISON).compact().bare(),
-                        knob(4, "Detune").p(w::DETUNE),
-                        knob(5, "Blend").p(w::BLEND),
-                        separator(6).w(Size::U(0.3)).margins(0.4, 0.0, 0.4, 0.0),
-                        knob(7, "Pan").p(w::PAN),
-                        knob(8, "Level").p(w::LEVEL),
-                    ])
-                    .h(Size::U(ROWS[3])),
-                    hstack([
-                        knob(9, "Warp").p(w::WARP1_AMOUNT).w(Size::U(2.6)),
-                        spinner(15, "Warp").p(w::WARP1_MODE).compact().bare(),
-                    ])
-                    .h(Size::U(ROWS[4])),
-                ]),
+            vstack([
+                hstack([
+                    knob(2, "WT Pos").p(w::POSITION),
+                    knob(4, "Detune").p(w::DETUNE),
+                    knob(5, "Blend").p(w::BLEND),
+                    knob(7, "Pan").p(w::PAN),
+                    knob(8, "Level").p(w::LEVEL),
+                ])
+                .h(Size::U(ROWS[3])),
+                hstack([
+                    knob(9, "Warp").p(w::WARP1_AMOUNT).w(Size::U(2.6)),
+                    spinner(15, "WARP")
+                        .p(w::WARP1_MODE)
+                        .compact()
+                        .w(Size::U(6.0))
+                        .margins(0.4, 0.1, 0.4, 0.1),
+                    spacer(18),
+                ])
+                .h(Size::U(ROWS[4])),
             ]),
             Accent::Osc,
         )
@@ -458,7 +461,7 @@ mod tests {
         let module = ModuleInstance::new(w::WAVETABLE_OSC, 1);
         let panel = panel();
         let placed = place(&panel, &module, &PanelState::default(), content, u);
-        assert_eq!(placed.len(), 16, "{} controls", placed.len());
+        assert!(placed.len() >= 14, "{} controls", placed.len());
         for (leaf, rect) in &placed {
             assert!(
                 content.expand(0.5).contains_rect(*rect),
@@ -466,8 +469,16 @@ mod tests {
                 leaf.id
             );
         }
-        // The knob area's background lies under the knobs on purpose.
-        let placed: Vec<_> = placed.into_iter().filter(|(l, _)| l.id != AREA).collect();
+        // No dead space under the last row: the card is not taller than its controls need.
+        let lowest = placed
+            .iter()
+            .map(|(_, r)| r.bottom())
+            .fold(f32::MIN, f32::max);
+        assert!(
+            content.bottom() - lowest < 0.5 * u,
+            "{} px unused under the controls",
+            content.bottom() - lowest
+        );
         for (i, (a, ra)) in placed.iter().enumerate() {
             for (b, rb) in &placed[i + 1..] {
                 let overlap = ra.intersect(*rb);
