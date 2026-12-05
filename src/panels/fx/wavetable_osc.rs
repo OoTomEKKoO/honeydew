@@ -55,6 +55,10 @@ const HEIGHT_RATIO: f32 = 0.16;
 const BACK_SCALE: f32 = 0.95;
 /// The margins round the picture, fractions of the display's width and height.
 const PAD_X: f32 = 0.03;
+/// How much of the space inside the margins the box fills across and up: 20 percent narrower and 10 percent taller than
+/// the full fit (owner, preview round 3).
+const WIDTH_FILL: f32 = 0.8;
+const HEIGHT_FILL: f32 = 1.1;
 const PAD_Y: f32 = 0.05;
 /// The band at the top of the display that holds the table's name: the picture never reaches into it.
 const NAME_BAND: f32 = 0.13;
@@ -87,7 +91,10 @@ fn project(rect: Rect, depth: f32, x: f32, s: f32) -> Pos2 {
         hi = (hi.0.max(cx), hi.1.max(cy));
     }
     let (w, h) = (rect.width(), rect.height());
-    let (avail_w, avail_h) = (w * (1.0 - 2.0 * PAD_X), h * (1.0 - 2.0 * PAD_Y));
+    let (avail_w, avail_h) = (
+        w * (1.0 - 2.0 * PAD_X) * WIDTH_FILL,
+        h * (1.0 - 2.0 * PAD_Y) * HEIGHT_FILL,
+    );
     // Width and height are fitted on their own, as Serum's picture fills its display's width.
     let (scale_x, scale_y) = (avail_w / (hi.0 - lo.0), avail_h / (hi.1 - lo.1));
     let (px, py) = camera(depth, x, s);
