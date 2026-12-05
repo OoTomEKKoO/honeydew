@@ -26,7 +26,7 @@ const ROWS: [f32; 5] = [1.4, 6.8, 2.6, 2.2, 2.2];
 /// The card's height in U: the rows plus the card's header and bottom edge (`ui::rack::content_rect` takes 2 U and 1 px
 /// off a card's UI height; the rows are 13.8 and the margins of the picture and the two bars add 0.2, and 0.2 more
 /// covers the pixel at the smallest scale).
-pub const HEIGHT: f32 = 15.2 + 2.0 + 0.2;
+pub const HEIGHT: f32 = 15.2 + LEVEL_EXTRA + 2.0 + 0.2;
 /// The width of the Octave, Semi and Fine fields in U; Unison, Phase and Rand share what is left of the row.
 const FIELD_NARROW: f32 = 2.1;
 /// The Unison field is the one with the longest label.
@@ -619,6 +619,9 @@ const WARP_LABEL: f32 = 0.8;
 /// than the cell allowed, so margins round it (margins add to a part's height: the knob's own height is the cell less
 /// the two margins at the top and bottom).
 const WT_POS_CELL: f32 = 5.0;
+/// The knobs' area is 7 U tall (the three rows of the side columns); the Level knob under the big one needs 0.4 U more
+/// (5 + 2.4), which only the middle column gets.
+const LEVEL_EXTRA: f32 = 0.4;
 const WT_POS_TOP: f32 = 0.4;
 const WT_POS_SIDE: f32 = 1.0;
 
@@ -678,7 +681,8 @@ pub(in crate::panels) fn panel() -> Panel {
                         knob(21, "Attack").p(w::ATTACK),
                         knob(22, "Decay").p(w::DECAY),
                     ),
-                ]),
+                ])
+                .h(Size::U(ROWS[2] + ROWS[3] + ROWS[4])),
                 vstack([
                     knob(2, "WT Pos")
                         .p(w::POSITION)
@@ -697,11 +701,12 @@ pub(in crate::panels) fn panel() -> Panel {
                         knob(23, "Sustain").p(w::SUSTAIN),
                         knob(24, "Release").p(w::RELEASE),
                     ),
-                ]),
+                ])
+                .h(Size::U(ROWS[2] + ROWS[3] + ROWS[4])),
             ]),
             Accent::Osc,
         )
-        .h(Size::U(ROWS[2] + ROWS[3] + ROWS[4])),
+        .h(Size::U(ROWS[2] + ROWS[3] + ROWS[4] + LEVEL_EXTRA)),
     ]))
 }
 
