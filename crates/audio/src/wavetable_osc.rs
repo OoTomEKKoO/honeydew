@@ -65,7 +65,17 @@ pub fn envelope_seconds(v: f32) -> f32 {
 }
 
 /// The warp modes, in menu order.
-pub const WARP_MODES: [&str; 5] = ["Off", "Sync", "Bend +", "Bend -", "PWM"];
+pub const WARP_MODES: [&str; 9] = [
+    "Off",
+    "Sync",
+    "Bend +",
+    "Bend -",
+    "PWM",
+    "Pinch",
+    "Stretch",
+    "Phase Mod",
+    "Twist",
+];
 /// The most unison voices.
 pub const MAX_UNISON: usize = 8;
 /// The most notes at once.
@@ -103,6 +113,33 @@ fn item(value: f32, count: usize) -> usize {
     ((value.clamp(0.0, 1.0) * (count - 1) as f32).round() as usize).min(count - 1)
 }
 
+/// Where unison voice `u` of `unison` stands from -1 (the lowest) to 1 (the highest); one voice stands in the middle.
+pub fn unison_place(unison: usize, u: usize) -> f32 {
+    if unison <= 1 {
+        0.0
+    } else {
+        (u as f32 / (unison - 1) as f32) * 2.0 - 1.0
+    }
+}
+
+/// The level of unison voice `u` of `unison` before the common normalising: 1 for the voice in the middle, and for the
+/// outer ones `blend` (0…1). With an even count there is no voice in the middle: the two nearest to it are the full
+/// ones (else two voices would have no level at Blend 0 and four would sound unlike three).
+pub fn unison_weight(unison: usize, u: usize, blend: f32) -> f32 {
+    let x = unison_place(unison, u).abs();
+    let inner = if unison.is_multiple_of(2) && unison > 1 {
+        1.0 / (unison - 1) as f32
+    } else {
+        0.0
+    };
+    let centre = if inner >= 1.0 {
+        1.0
+    } else {
+        1.0 - ((x - inner) / (1.0 - inner)).max(0.0)
+    };
+    centre + (1.0 - centre) * blend
+}
+
 /// A warp mode applied to a phase `p` in 0…1 with `amount` in 0…1; returns a phase in 0…1.
 pub fn warp(mode: usize, p: f32, amount: f32) -> f32 {
     let q = match mode {
@@ -120,6 +157,21 @@ pub fn warp(mode: usize, p: f32, amount: f32) -> f32 {
                 0.5 + 0.5 * (p - duty) / (1.0 - duty)
             }
         }
+        // Pinch: the cycle is squeezed towards both its start and its end (the middle is stretched); Stretch is the
+        // opposite. Both start at 0 and end at 1, so the wave stays closed (no click at the turn of the cycle).
+        5 | 6 => {
+            let k = 1.0 + amount * 3.0;
+            let k = if mode == 5 { k } else { 1.0 / k };
+            if p < 0.5 {
+                0.5 * (2.0 * p).powf(k)
+            } else {
+                1.0 - 0.5 * (2.0 * (1.0 - p)).powf(k)
+            }
+        }
+        // Phase Mod (one turn of a sine on the phase) and Twist (two turns): the table is read back and forth a
+        // little, as FM does. The sine is 0 at both ends of the cycle, so the wave stays closed.
+        7 => p + amount * 0.12 * (std::f32::consts::TAU * p).sin(),
+        8 => p + amount * 0.07 * (2.0 * std::f32::consts::TAU * p).sin(),
         _ => p,
     };
     q - q.floor()
@@ -339,14 +391,9 @@ impl Instrument for WavetableOsc {
         let mut sum_sq = 0.0;
         let mut weights = [1.0_f32; MAX_UNISON];
         for u in 0..unison {
-            let x = if unison == 1 {
-                0.0
-            } else {
-                (u as f32 / (unison - 1) as f32) * 2.0 - 1.0
-            };
+            let x = unison_place(unison, u);
             ratio[u] = (x * detune / 12.0).exp2();
-            let centre = 1.0 - x.abs();
-            weights[u] = centre + (1.0 - centre) * blend;
+            weights[u] = unison_weight(unison, u, blend);
             sum_sq += weights[u] * weights[u];
         }
         let norm = 1.0 / sum_sq.max(1e-6).sqrt();

@@ -893,6 +893,7 @@ pub fn show_module(
         let Some(table) = table else {
             return Some(outcome(Err(TOO_SHORT.into())));
         };
+        remember_table(channel, id, &path);
         if let Some(module) = module {
             let osc = usize::from(module.file.table_target.min(1));
             module.file.tables[osc] = Some(table);
@@ -940,13 +941,31 @@ pub(crate) fn table_from_sample(
             .collect(),
         None => sample.left.to_vec(),
     };
-    let cycles = honeydew_audio::wavetable::cycles_from_samples(&mono, None)?;
+    let mut cycles = honeydew_audio::wavetable::cycles_from_samples(&mono, None)?;
+    // A cut of a sample does not end where it began: played over and over, the jump at the turn of every cycle clicks
+    // at the pitch. A ramp that takes the jump out closes each frame (Serum's "crossfade the ends", the cheap way).
+    for cycle in &mut cycles {
+        close_cycle(cycle);
+    }
     let name = path.file_stem()?.to_string_lossy();
     crate::song::TableData::new(
         &name,
         cycles[0].len(),
         honeydew_audio::wavetable::quantize(&cycles),
     )
+}
+
+/// Subtracts a straight ramp from `cycle` so that the sample after its last one (its first, as it repeats) follows on
+/// without a jump: a frame cut out of a sample ends where it began, and does not click at the turn of the cycle.
+pub(crate) fn close_cycle(cycle: &mut [f32]) {
+    let n = cycle.len();
+    if n < 2 {
+        return;
+    }
+    let jump = cycle[n - 1] - cycle[0];
+    for (i, v) in cycle.iter_mut().enumerate() {
+        *v -= jump * i as f32 / n as f32;
+    }
 }
 
 /// Answers the file request of the editor of module `module` on `channel` with `path` (`None`: cancelled) when it is a
@@ -1093,7 +1112,78 @@ pub(crate) fn drop_table(
     };
     module.file.tables[0] = Some(table);
     module.params[w::TABLE] = 1.0;
+    remember_table(channel, id, path);
     true
+}
+
+/// The file each Wavetable Osc (channel, instance id) took its custom table from, for the arrows that step through the
+/// files of its folder. Kept for this run of the app only: a loaded song holds the table, not where it came from.
+static TABLE_FILES: std::sync::LazyLock<
+    std::sync::Mutex<std::collections::HashMap<(usize, i32), PathBuf>>,
+> = std::sync::LazyLock::new(Default::default);
+
+fn remember_table(channel: usize, id: i32, path: &Path) {
+    if let Ok(mut files) = TABLE_FILES.lock() {
+        files.insert((channel, id), path.to_owned());
+    }
+}
+
+/// The sound file after (`step` 1) or before (`step` -1) `current` in its folder, by name, wrapping round; `None` for a
+/// folder that cannot be read or holds no other sound file.
+fn neighbour_file(current: &Path, step: i32) -> Option<PathBuf> {
+    let mut files: Vec<PathBuf> = std::fs::read_dir(current.parent()?)
+        .ok()?
+        .filter_map(|entry| Some(entry.ok()?.path()))
+        .filter(|path| {
+            let ext = path
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(str::to_lowercase);
+            path.is_file() && ext.is_some_and(|e| SAMPLE_EXTS.contains(&e.as_str()))
+        })
+        .collect();
+    files.sort_by_cached_key(|path| path.file_name().map(|n| n.to_string_lossy().to_lowercase()));
+    let at = files.iter().position(|path| path == current)?;
+    let next = (at as i32 + step).rem_euclid(files.len() as i32) as usize;
+    (next != at).then(|| files.swap_remove(next))
+}
+
+/// Gives the Wavetable Osc `module` on `channel` the sound file next to (`step` 1) or before (-1) the one it took its
+/// table from, in the same folder, and sets its Table to `Custom`. `false`, and nothing changed, when the osc does not
+/// know its file (it was loaded with the song), the folder holds no other sound file, or the file makes no table.
+pub(crate) fn step_table(channel: usize, module: &mut ModuleInstance, step: i32) -> bool {
+    use honeydew_audio::wavetable_osc as w;
+    let current = TABLE_FILES
+        .lock()
+        .ok()
+        .and_then(|files| files.get(&(channel, module.instance_id)).cloned());
+    // Files that do not make a table (too short, unreadable) are skipped: up to the whole folder is tried.
+    let mut from = current;
+    for _ in 0..64 {
+        let Some(path) = from.as_deref().and_then(|p| neighbour_file(p, step)) else {
+            return false;
+        };
+        let key = SampleKey::of_path(&ContentPath::Plain(path.to_string_lossy().into_owned()));
+        let decoded = decode_pick(
+            key,
+            std::fs::read(&path).map_err(|e| e.to_string()),
+            false,
+            None,
+            None,
+        );
+        let table = decoded
+            .wave
+            .as_ref()
+            .and_then(|wave| table_from_sample(&wave.data, &path));
+        if let Some(table) = table {
+            module.file.tables[0] = Some(table);
+            module.params[w::TABLE] = 1.0;
+            remember_table(channel, module.instance_id, &path);
+            return true;
+        }
+        from = Some(path);
+    }
+    false
 }
 
 /// Gives the Slicer `id` of channel `channel` the dropped loop `path`, as its decode (`decoded`) left it, as the picker's
@@ -1700,6 +1790,24 @@ mod table_tests {
             left: left.into(),
             right: right.map(Into::into),
             meta: Default::default(),
+        }
+    }
+
+    /// A frame that ends high and begins low is closed: the step from its last point to its first is no bigger than
+    /// the steps inside it.
+    #[test]
+    fn a_cut_frame_is_closed_so_that_it_does_not_click() {
+        let mut cycle: Vec<f32> = (0..2048).map(|i| i as f32 / 2048.0 - 0.5).collect();
+        let before = cycle[2047] - cycle[0];
+        close_cycle(&mut cycle);
+        let step = (cycle[0] - cycle[2047]).abs();
+        assert!(before.abs() > 0.9 && step < 0.01, "{before} -> {step}");
+        // A table made from a file is closed in every frame.
+        let wave: Vec<f32> = (0..3 * 2048).map(|i| (i % 2048) as f32 / 2048.0).collect();
+        let table = table_from_sample(&sample(wave, None), Path::new("saw.wav")).unwrap();
+        for frame in table.data.chunks(2048) {
+            let jump = (f32::from(frame[0]) - f32::from(frame[2047])).abs() / 32768.0;
+            assert!(jump < 0.01, "jump {jump}");
         }
     }
 

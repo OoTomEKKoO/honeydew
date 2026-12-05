@@ -310,3 +310,34 @@ fn the_release_time_sets_how_long_a_released_note_rings() {
     );
     assert!(tail(0.8) > 0.1, "a 0.9 s release still rings");
 }
+
+/// Two unison voices sound at Blend 0 (both stand off the middle), and with an even count the two nearest the middle
+/// are the full ones, so that four voices are as loud as three.
+#[test]
+fn unison_two_sounds_and_even_counts_have_no_silent_middle() {
+    for unison in 1..=8 {
+        let weights: Vec<f32> = (0..unison).map(|u| unison_weight(unison, u, 0.0)).collect();
+        assert!(weights.contains(&1.0), "unison {unison}: {weights:?}");
+        assert!(weights.iter().all(|w| (0.0..=1.0).contains(w)));
+    }
+    assert_eq!(unison_weight(2, 0, 0.0), 1.0);
+    assert_eq!(unison_weight(4, 3, 1.0), 1.0);
+    assert!(unison_weight(4, 3, 0.0) < 1e-6);
+}
+
+/// Every warp mode that starts at 0 ends at a whole number: the wave stays closed, no click at the turn of the cycle.
+#[test]
+fn the_new_warp_modes_keep_the_wave_closed() {
+    for mode in 5..WARP_MODES.len() {
+        for amount in [0.0, 0.3, 1.0] {
+            let start = warp(mode, 0.0, amount);
+            // Exactly the end of the cycle: it must wrap to the start (0), not land on another point of the table.
+            let end = warp(mode, 1.0, amount);
+            assert!(start.abs() < 1e-4, "mode {mode}: start {start}");
+            assert!(
+                !(1e-2..=0.99).contains(&end),
+                "mode {mode} amount {amount}: end {end}"
+            );
+        }
+    }
+}

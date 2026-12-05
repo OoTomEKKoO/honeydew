@@ -44,6 +44,7 @@ fn control(id: u32, widget: Widget, label: &'static str) -> Part {
         font: None,
         align: Align2::LEFT_CENTER,
         ink: Ink::Channel,
+        label_ink: None,
         label_fn: None,
         value_fn: None,
         draw: None,
@@ -264,6 +265,11 @@ impl Part {
     /// Draws the control in `ink` instead of the channel colour.
     pub fn ink(self, ink: Ink) -> Self {
         self.with_leaf(|l| l.ink = ink)
+    }
+
+    /// The label's text in `ink`, while the ring, dot and value keep the control's own.
+    pub fn label_ink(self, ink: Ink) -> Self {
+        self.with_leaf(|l| l.label_ink = Some(ink))
     }
 
     /// The label follows the params: `label` must be what `f` gives at the registry defaults.

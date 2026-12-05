@@ -18,7 +18,6 @@ use honeydew_audio::wavetable_osc as w;
 
 use crate::metrics::FontSize;
 use crate::panels::build::*;
-use crate::theme::Accent;
 use crate::ui::UiCtx;
 
 /// The panel's rows in U: the Octave/Semi/Fine bar, the picture, the Phase/Rand bar, the knobs and the warp row.
@@ -34,7 +33,7 @@ const FIELD_SEMI: f32 = 2.6;
 const FIELD_FINE: f32 = 3.0;
 const FIELD_UNISON: f32 = 2.0;
 /// The value fields' number colour, a lime green as Serum's.
-const LIME: Color32 = Color32::from_rgb(160, 225, 70);
+const LIME: Color32 = Color32::from_rgb(168, 208, 112);
 /// Points drawn per frame (the table's own length is 2048; this is plenty for a picture a few hundred pixels wide).
 const POINTS: usize = 128;
 /// A value from this far from zero on counts as an extreme of the wave and is drawn lighter.
@@ -186,10 +185,27 @@ fn stack(
             .unwrap_or_default()
     };
     let pad = cx.m.t() * 5.0;
+    // The name stands in the middle, between the arrows (which [`arrows`] draws and takes taps on) and cut short with
+    // a dot to fit.
+    let room = rect.width() - 2.0 * arrows_width(cx);
+    let wide = |text: &str| {
+        painter
+            .layout_no_wrap(text.to_owned(), font.clone(), ink)
+            .size()
+            .x
+    };
+    let mut shown = name.to_owned();
+    if wide(&shown) > room {
+        let mut chars: Vec<char> = name.chars().collect();
+        while chars.len() > 1 && wide(&format!("{}…", chars.iter().collect::<String>())) > room {
+            chars.pop();
+        }
+        shown = format!("{}…", chars.iter().collect::<String>());
+    }
     painter.text(
-        pos2(rect.left() + pad, rect.top() + band * 0.5),
-        Align2::LEFT_CENTER,
-        name,
+        pos2(rect.center().x, rect.top() + band * 0.5),
+        Align2::CENTER_CENTER,
+        shown,
         font,
         ink,
     );
@@ -537,13 +553,8 @@ fn unison_picture(ui: &mut Ui, cx: &UiCtx, rect: Rect, params: &[f32], held: usi
     for u in 0..voices {
         // The voice's place from -1 (lowest) to 1 (highest), as the engine spreads them, and its weight (the middle
         // voices are full, the outer ones as loud as Blend says).
-        let x = if voices == 1 {
-            0.0
-        } else {
-            u as f32 / (voices - 1) as f32 * 2.0 - 1.0
-        };
-        let centre = 1.0 - x.abs();
-        let weight = centre + (1.0 - centre) * blend;
+        let x = w::unison_place(voices, u);
+        let weight = w::unison_weight(voices, u, blend);
         let px = middle + x * detune * plate.width() * 0.46;
         let height = (base - top) * weight;
         painter.line_segment(
@@ -644,6 +655,38 @@ const RAND: Field = Field {
     show: |v| format!("{}", v.round() as i32),
 };
 
+/// How far (points, down is positive) a finger that is not the pointer's moved over the field `id` this frame, and
+/// whether one is down on it. The pointer follows the first finger only, so a field would not turn while that one holds
+/// a key; `pointer_on` (the pointer is down on the field) hands the work back to its own drag.
+fn other_finger_dy(ui: &Ui, id: Id, pointer_on: bool) -> (Option<f32>, bool) {
+    use crate::ui::{Finger, MOUSE, fingers};
+    let key = id.with("other finger");
+    let mut held: Option<(u64, f32)> = ui.data(|d| d.get_temp(key));
+    let mut moved = None;
+    for f in fingers(ui, id) {
+        match f {
+            Finger::Down(finger, at) if finger != MOUSE => held = Some((finger, at.y)),
+            Finger::Move(finger, at) => {
+                if let Some((own, last)) = held.filter(|h| h.0 == finger) {
+                    *moved.get_or_insert(0.0) += at.y - last;
+                    held = Some((own, at.y));
+                }
+            }
+            Finger::Up(finger, _) if held.is_some_and(|h| h.0 == finger) => held = None,
+            _ => {}
+        }
+    }
+    if pointer_on {
+        // The pointer's own finger is the drag's: nothing to add.
+        (held, moved) = (None, None);
+    }
+    ui.data_mut(|d| match held {
+        Some(h) => d.insert_temp(key, h),
+        None => d.remove::<(u64, f32)>(key),
+    });
+    (moved, held.is_some())
+}
+
 /// A value field in `rect`: a dark box with the label at the left and the value at the right. A drag up raises the
 /// value and a drag down lowers it, one step for every [`Field::drag_u`] of dragging; a double tap sets the default.
 fn field(
@@ -660,13 +703,20 @@ fn field(
     let value = module.params.get(spec.param).copied().unwrap_or(0.0);
     let shown = (spec.min + value * span).round();
     let response = ui.interact(rect, id, Sense::click_and_drag());
+    // A finger besides the pointer's (the first one holds a key) drags the field too ([`other_finger_dy`]).
+    let (finger_dy, finger_down) = other_finger_dy(ui, id, response.is_pointer_button_down_on());
     let mut next = shown;
     if response.double_clicked() {
         next = (spec.min + w::DEFAULTS[spec.param] * span).round();
-    } else if response.dragged() {
+    } else if let Some(dy) = response
+        .dragged()
+        .then(|| response.drag_delta().y)
+        .or(finger_dy)
+        .filter(|dy| *dy != 0.0)
+    {
         // The drag's remainder (less than a step) is kept between frames.
         let step = m.u(spec.drag_u).max(1.0);
-        let mut carry = ui.data(|d| d.get_temp::<f32>(id)).unwrap_or(0.0) - response.drag_delta().y;
+        let mut carry = ui.data(|d| d.get_temp::<f32>(id)).unwrap_or(0.0) - dy;
         let steps = (carry / step).trunc();
         carry -= steps * step;
         ui.data_mut(|d| d.insert_temp(id, carry));
@@ -676,7 +726,7 @@ fn field(
     }
     let changed = next != shown;
     // A field held down shows what it does (the Unison field draws the voices).
-    if response.is_pointer_button_down_on() {
+    if response.is_pointer_button_down_on() || finger_down {
         state.held = Some(spec.param);
     }
     if changed {
@@ -767,12 +817,88 @@ const LEVEL_EXTRA: f32 = 0.4;
 const WT_POS_TOP: f32 = 0.4;
 const WT_POS_SIDE: f32 = 1.0;
 
+/// A knob of the card: its ring and dot in the channel's colour, its caption in the text colour as the value fields'
+/// labels are.
+fn caption(id: u32, label: &'static str) -> Part {
+    knob(id, label).label_ink(crate::panels::Ink::Text)
+}
+
 /// The dropdown of a warp's mode.
 fn warp_mode(id: u32, mode: usize) -> Part {
     spinner(id, "MODE")
         .p(mode)
+        .label_ink(crate::panels::Ink::Text)
         .compact()
         .margins(WARP_LABEL, 0.0, 0.1, 0.0)
+}
+
+/// The width the arrows and the dropdown chevron take at each side of the picture's name band.
+fn arrows_width(cx: &UiCtx) -> f32 {
+    cx.m.u(1.9)
+}
+
+/// The two arrows of the picture's top band (over [`stack`], which draws the name): the previous and the next table.
+/// On a built-in table they step through the list (and on to `Custom` and round); on `Custom` they take the previous or
+/// next sound file of the folder the table's file is in ([`PanelState::table_step`]).
+fn arrows(
+    ui: &mut Ui,
+    cx: &UiCtx,
+    id: Id,
+    rect: Rect,
+    module: &mut ModuleInstance,
+    state: &mut PanelState,
+    _: Color32,
+) -> Vec<usize> {
+    let size = cx.m.u(1.3);
+    let pad = cx.m.t() * 3.0;
+    let ink = cx.theme.colors.text.to_color32();
+    // The left arrow stands at the left edge; the right one leaves room for the dropdown chevron.
+    let left = Rect::from_min_size(rect.min + vec2(pad, 0.0), vec2(size, size));
+    let right = Rect::from_min_size(
+        pos2(rect.right() - arrows_width(cx) - size * 0.2, rect.top()),
+        vec2(size, size),
+    );
+    let index = (module.params[w::TABLE] * (w::TABLE_ITEMS - 1) as f32).round() as usize;
+    let mut edited = Vec::new();
+    for (area, step, name) in [(left, -1, "previous"), (right, 1, "next")] {
+        let response = ui.interact(area, id.with(name), Sense::click());
+        let mid = pos2(
+            area.center().x,
+            rect.top() + rect.height() * NAME_BAND * 0.5,
+        );
+        let reach = cx.m.t() * 2.5;
+        let tip = mid + vec2(step as f32 * reach * 0.6, 0.0);
+        let back = mid - vec2(step as f32 * reach * 0.6, 0.0);
+        let glow = if response.is_pointer_button_down_on() {
+            1.0
+        } else {
+            0.7
+        };
+        ui.painter().add(Shape::line(
+            vec![back + vec2(0.0, -reach), tip, back + vec2(0.0, reach)],
+            Stroke::new(cx.m.t() * 1.2, ink.gamma_multiply(glow)),
+        ));
+        if !response.clicked() {
+            continue;
+        }
+        crate::haptics::fine(ui.ctx());
+        if index == w::TABLES {
+            state.table_step = Some(step);
+        } else {
+            // Round the list; `Custom` without a file is passed over.
+            let has_file = module.file.tables[0].is_some();
+            let mut next = index;
+            for _ in 0..w::TABLE_ITEMS {
+                next = (next as i32 + step).rem_euclid(w::TABLE_ITEMS as i32) as usize;
+                if next != w::TABLES || has_file {
+                    break;
+                }
+            }
+            module.params[w::TABLE] = next as f32 / (w::TABLE_ITEMS - 1) as f32;
+            edited.push(w::TABLE);
+        }
+    }
+    edited
 }
 
 /// The rect of the 3D picture (points), where a library file dragged over the card is dropped as its table. `u` is the
@@ -816,51 +942,57 @@ pub(in crate::panels) fn panel() -> Panel {
             display(14).draw(rand_field).margins(0.05, 0.08, 0.05, 0.08),
         ])
         .h(Size::U(ROWS[0])),
-        spinner(1, "Table")
-            .p(w::TABLE)
-            .draw(stack)
-            .margins(0.0, 0.1, 0.0, 0.1)
-            .h(Size::U(ROWS[1])),
-        tint(
-            hstack([
-                vstack([
-                    pair(
-                        knob(4, "Detune").p(w::DETUNE),
-                        knob(3, "Spread").p(w::SPREAD),
-                    ),
-                    hstack([
-                        knob(9, "Warp 1").p(w::WARP1_AMOUNT),
-                        warp_mode(15, w::WARP1_MODE),
-                    ]),
-                    pair(
-                        knob(21, "Attack").p(w::ATTACK),
-                        knob(22, "Decay").p(w::DECAY),
-                    ),
-                ])
-                .h(Size::U(ROWS[2] + ROWS[3] + ROWS[4])),
-                vstack([
-                    knob(2, "WT Pos")
-                        .p(w::POSITION)
-                        .h(Size::U(WT_POS_CELL - 2.0 * WT_POS_TOP))
-                        .margins(WT_POS_TOP, WT_POS_SIDE, WT_POS_TOP, WT_POS_SIDE),
-                    knob(8, "Level").p(w::LEVEL).h(Size::U(2.4)),
-                ])
-                .w(Size::U(5.6)),
-                vstack([
-                    pair(knob(5, "Blend").p(w::BLEND), knob(7, "Pan").p(w::PAN)),
-                    hstack([
-                        warp_mode(20, w::WARP2_MODE),
-                        knob(19, "Warp 2").p(w::WARP2_AMOUNT),
-                    ]),
-                    pair(
-                        knob(23, "Sustain").p(w::SUSTAIN),
-                        knob(24, "Release").p(w::RELEASE),
-                    ),
-                ])
-                .h(Size::U(ROWS[2] + ROWS[3] + ROWS[4])),
-            ]),
-            Accent::Osc,
-        )
+        layer([
+            spinner(1, "Table")
+                .p(w::TABLE)
+                .draw(stack)
+                .w(Size::Percent(100.0))
+                .h(Size::Percent(100.0)),
+            // Over the picture, so that a tap on an arrow is not a tap on the table menu.
+            display(30)
+                .draw(arrows)
+                .w(Size::Percent(100.0))
+                .h(Size::Percent(100.0)),
+        ])
+        .margins(0.0, 0.1, 0.0, 0.1)
+        .h(Size::U(ROWS[1])),
+        hstack([
+            vstack([
+                pair(
+                    caption(4, "Detune").p(w::DETUNE),
+                    caption(3, "Spread").p(w::SPREAD),
+                ),
+                hstack([
+                    caption(9, "Warp 1").p(w::WARP1_AMOUNT),
+                    warp_mode(15, w::WARP1_MODE),
+                ]),
+                pair(
+                    caption(21, "Attack").p(w::ATTACK),
+                    caption(22, "Decay").p(w::DECAY),
+                ),
+            ])
+            .h(Size::U(ROWS[2] + ROWS[3] + ROWS[4])),
+            vstack([
+                caption(2, "WT Pos")
+                    .p(w::POSITION)
+                    .h(Size::U(WT_POS_CELL - 2.0 * WT_POS_TOP))
+                    .margins(WT_POS_TOP, WT_POS_SIDE, WT_POS_TOP, WT_POS_SIDE),
+                caption(8, "Level").p(w::LEVEL).h(Size::U(2.4)),
+            ])
+            .w(Size::U(5.6)),
+            vstack([
+                pair(caption(5, "Blend").p(w::BLEND), caption(7, "Pan").p(w::PAN)),
+                hstack([
+                    warp_mode(20, w::WARP2_MODE),
+                    caption(19, "Warp 2").p(w::WARP2_AMOUNT),
+                ]),
+                pair(
+                    caption(23, "Sustain").p(w::SUSTAIN),
+                    caption(24, "Release").p(w::RELEASE),
+                ),
+            ])
+            .h(Size::U(ROWS[2] + ROWS[3] + ROWS[4])),
+        ])
         .h(Size::U(ROWS[2] + ROWS[3] + ROWS[4] + LEVEL_EXTRA)),
     ]))
 }
@@ -941,6 +1073,10 @@ mod tests {
         );
         for (i, (a, ra)) in placed.iter().enumerate() {
             for (b, rb) in &placed[i + 1..] {
+                // The arrows' layer (#30) lies over the picture (#1) on purpose.
+                if (a.id, b.id) == (1, 30) {
+                    continue;
+                }
                 let overlap = ra.intersect(*rb);
                 assert!(
                     overlap.width() <= 0.5 || overlap.height() <= 0.5,

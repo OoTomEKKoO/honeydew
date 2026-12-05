@@ -1399,6 +1399,8 @@ struct CardEdits {
     sample: bool,
     /// A Slicer's `AUTO` was pressed ([`slicer::auto_pressed`]).
     auto: bool,
+    /// A Wavetable Osc took the next or previous file of its folder as its table: a new song for the engine.
+    table_changed: bool,
     /// A Slicer's slice data (markers, per-slice settings) changed: the engine reads it at build.
     slices: bool,
     /// The slice of a Slicer that a tap on its waveform selected: it plays once.
@@ -2448,6 +2450,9 @@ impl RackPanel {
             Some(Press::Stepped) => actions.replace_song = true,
             None => {}
         }
+        if edits.table_changed {
+            actions.replace_song = true;
+        }
         if edits.sample || three_osc::custom_picked(module, &edits.changed) {
             actions.module_sample = Some(id);
         }
@@ -2932,6 +2937,16 @@ impl RackPanel {
         if let Some(osc) = shown.table_pick {
             module.file.table_target = osc as u8;
             edits.sample = true;
+        }
+        // The Wavetable Osc's arrows on a custom table: the next or previous file of the table's folder; when none is
+        // known (the song was loaded, not picked), the file picker opens.
+        if let Some(step) = state.table_step.take() {
+            if crate::ui::views::sample_picker::step_table(self.channel, module, step) {
+                edits.table_changed = true;
+            } else {
+                module.file.table_target = 0;
+                edits.sample = true;
+            }
         }
         // A library file dragged over a Wavetable Osc's card is dropped as its table.
         if module.type_id == honeydew_audio::wavetable_osc::WAVETABLE_OSC {

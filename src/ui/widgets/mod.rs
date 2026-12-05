@@ -119,6 +119,9 @@ pub struct Control<'a> {
     pub label_font: FontSize,
     /// The module's channel colour: labels, values, ring, fill and dot.
     pub channel: Color32,
+    /// The colour of the label strip's text when it is not the channel's (a card that keeps its labels in the text
+    /// colour and only its rings and dots in the channel's).
+    pub label_color: Option<Color32>,
     /// The reset value: what a double tap and `Reset` set.
     pub default: f32,
     /// Rests at the middle: the ring and thumb grow with |v − 0.5| and slider fills start at the track's middle.
@@ -197,6 +200,7 @@ impl<'a> Control<'a> {
             label,
             label_font: FontSize::Pt8,
             channel,
+            label_color: None,
             default,
             bipolar: default == 0.5,
             steps: None,
@@ -253,7 +257,7 @@ impl<'a> Control<'a> {
                 Align2::CENTER_CENTER,
                 self.label,
                 font.clone(),
-                self.channel,
+                self.label_color.unwrap_or(self.channel),
             );
         }
         if let Some(rect) = value_strip {

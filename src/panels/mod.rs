@@ -381,6 +381,8 @@ pub struct Leaf {
     /// Stands in for the channel colour in the control: labels, values, rings and fills (the Comb Filter's `?` is
     /// `text`).
     pub ink: Ink,
+    /// The label strip's text in this ink instead of [`Self::ink`] (a knob's caption).
+    pub label_ink: Option<Ink>,
     /// The label at run time, from the params (Tuned EQ band labels, MultiFX axis names); `label` is what it gives
     /// at the registry defaults.
     pub label_fn: Option<fn(&[f32]) -> String>,
@@ -630,6 +632,30 @@ pub fn held_on(ui: &Ui, rect: Rect) -> bool {
     })
 }
 
+/// Whether a finger that went down on the control `id` is still down: the pointer follows the first finger only, so a
+/// knob held with a second one (while the first holds a key) is not [`held_on`]. The finger is kept in the UI memory
+/// until it lifts, or until a frame passes without the control being asked about.
+pub fn finger_held(ui: &Ui, id: Id) -> bool {
+    use crate::ui::{Finger, fingers};
+    let key = id.with("finger held");
+    let pass = ui.ctx().cumulative_pass_nr();
+    let mut held: Option<(u64, u64)> = ui
+        .data(|d| d.get_temp(key))
+        .filter(|(_, last): &(u64, u64)| last + 1 >= pass);
+    for f in fingers(ui, id) {
+        match f {
+            Finger::Down(finger, _) => held = Some((finger, pass)),
+            Finger::Up(finger, _) if held.is_some_and(|h| h.0 == finger) => held = None,
+            _ => {}
+        }
+    }
+    ui.data_mut(|d| match held {
+        Some((finger, _)) => d.insert_temp(key, (finger, pass)),
+        None => d.remove::<(u64, u64)>(key),
+    });
+    held.is_some()
+}
+
 /// What the panel keeps for one module instance besides its params. The caller keeps one per card.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PanelState {
@@ -673,6 +699,9 @@ pub struct PanelState {
     /// The overlay a card's picture is showing: the param whose knob was held and, once it was let go, the time (in
     /// seconds of the UI clock) it was let go at, from which the overlay fades out.
     pub shown: Option<(usize, Option<f64>)>,
+    /// The Wavetable Osc's arrows on a custom table were tapped: -1 (previous) or 1 (next) file of the folder of the
+    /// table's file. The rack takes it ([`crate::ui::rack`]).
+    pub table_step: Option<i32>,
 }
 
 impl PanelState {
@@ -962,6 +991,7 @@ pub fn show(
                     Some(ring)
                 }
             }),
+            label_color: leaf.label_ink.map(|l| l.color(&cx.theme.colors, tinted)),
             ..Control::new(id, rect, &label, ink, reset)
         };
         let text = |v: f32| match (leaf.value_fn, pspec) {
@@ -1173,8 +1203,9 @@ pub fn show(
             }
         }
         // A knob or field pressed and not let go: the card can show what it does.
+        // A finger besides the pointer's (the first holds a key) counts as well ([`finger_held`]).
         if let Some(p) = leaf.param.filter(|_| bound)
-            && held_on(ui, rect)
+            && (held_on(ui, rect) || finger_held(ui, id))
         {
             state.held = Some(p);
         }
