@@ -314,6 +314,8 @@ impl Widget {
 pub enum Ink {
     Channel,
     Text,
+    /// The text colour a little dimmed: the labels of the value fields and of the knobs beside them.
+    TextMuted,
     ModuleFill,
     ControlFill,
     Background,
@@ -331,6 +333,7 @@ impl Ink {
         match self {
             Self::Channel => channel,
             Self::Text => colors.text.to_color32(),
+            Self::TextMuted => colors.text.to_color32().gamma_multiply(0.75),
             Self::ModuleFill => colors.module_fill.to_color32(),
             Self::ControlFill => colors.control_fill.to_color32(),
             Self::Background => colors.background.to_color32(),
@@ -895,6 +898,8 @@ pub fn show(
     let (mut edits, mut edited) = (Edits::default(), Vec::new());
     // What was held down in the pass before is what the pictures show; this pass finds what is held now.
     state.held_shown = state.held.take();
+    // The tap that picks an item of a dropdown is no press on the knob under the popup.
+    let swallowed = crate::ui::preset_picker::popup_swallows_press(ui.ctx());
     // The card is the content rect plus 2 px left and right, the 1.5 U header and 1 px above, 0.5 U below.
     let (content, px) = (rect_px / ppp, 1.0 / ppp);
     let card = Rect::from_min_max(
@@ -1205,6 +1210,7 @@ pub fn show(
         // A knob or field pressed and not let go: the card can show what it does.
         // A finger besides the pointer's (the first holds a key) counts as well ([`finger_held`]).
         if let Some(p) = leaf.param.filter(|_| bound)
+            && !swallowed
             && (held_on(ui, rect) || finger_held(ui, id))
         {
             state.held = Some(p);

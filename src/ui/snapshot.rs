@@ -344,3 +344,20 @@ fn the_wavetable_osc_picture_is_warped_with_the_warp_slots() {
         None,
     );
 }
+
+/// The start phase and its random range in the picture, as they show while Rand is held.
+#[test]
+fn the_wavetable_osc_phase_and_rand_show_while_their_field_is_held() {
+    use honeydew_audio::wavetable_osc as w;
+    let mut module = ModuleInstance::new(w::WAVETABLE_OSC, 1);
+    module.params[w::PHASE] = 0.25;
+    module.params[w::RAND] = 0.4;
+    render_card(
+        "wavetable_osc_phase",
+        &mut module,
+        "Grand Piano",
+        panels::fx_wavetable_osc_height(),
+        Some(w::RAND),
+        None,
+    );
+}

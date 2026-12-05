@@ -1473,7 +1473,30 @@ pub(crate) fn modal<T: Copy>(
     at: Pos2,
     items: &[PopupItem<T>],
 ) -> PopupResult<T> {
+    // The panels under it learn that a popup is open (or was a moment ago): the press that picks an item is not a press
+    // on the control below it ([`popup_swallows_press`]).
+    let frame = ctx.cumulative_frame_nr();
+    ctx.data_mut(|d| d.insert_temp(Id::new("popup shown in frame"), frame));
     popup::show(ctx, id, at, ctx.content_rect(), items, cx)
+}
+
+/// Whether the press that is down now began while a popup was open: a tap on one of its items must not count as a
+/// press on the control under it (a knob would show what it does for the length of the tap). Call it once a frame.
+pub(crate) fn popup_swallows_press(ctx: &Context) -> bool {
+    let (frame, key) = (
+        ctx.cumulative_frame_nr(),
+        Id::new("press began under a popup"),
+    );
+    let shown: Option<u64> = ctx.data(|d| d.get_temp(Id::new("popup shown in frame")));
+    let down = ctx.input(|i| i.pointer.any_down());
+    let mut swallowed: bool = ctx.data(|d| d.get_temp(key)).unwrap_or(false);
+    if !down {
+        swallowed = false;
+    } else if shown.is_some_and(|f| f + 1 >= frame) {
+        swallowed = true;
+    }
+    ctx.data_mut(|d| d.insert_temp(key, swallowed));
+    swallowed
 }
 
 /// A library seen through [`PresetPicker::show`]: it lists and reads, and changes nothing.

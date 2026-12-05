@@ -372,6 +372,9 @@ fn stack(
                 envelope_picture(ui, cx, rect, &module.params, held, strength);
             } else if UNISON_PARAMS.contains(&held) {
                 unison_picture(ui, cx, rect, &module.params, held, strength);
+            } else if held == w::PHASE || held == w::RAND {
+                let samples = wave(&table, pos, &module.params);
+                phase_picture(ui, cx, rect, &module.params, &samples, held, strength);
             }
         }
     }
@@ -575,6 +578,93 @@ fn unison_picture(ui: &mut Ui, cx: &UiCtx, rect: Rect, params: &[f32], held: usi
         w::DETUNE => format!("Detune  {:.0} %", detune * 100.0),
         w::BLEND => format!("Blend  {:.0} %", blend * 100.0),
         _ => format!("Spread  {:.0} %", spread * 100.0),
+    };
+    painter.text(
+        pos2(plate.left(), rect.top() + 4.0),
+        Align2::LEFT_TOP,
+        text,
+        cx.m.font_id(FontSize::Pt12),
+        lit,
+    );
+}
+
+/// Where a new note starts in the wave, drawn over the picture in `rect` while the Phase or the Rand field is held: the
+/// current wave `samples` across the plate, a line where the cycle starts (Phase) and, from it, a band as wide as the
+/// random turn Rand allows (a note starts anywhere in it; at 100 % anywhere in the cycle, so the band wraps round).
+fn phase_picture(
+    ui: &mut Ui,
+    cx: &UiCtx,
+    rect: Rect,
+    params: &[f32],
+    samples: &[f32],
+    held: usize,
+    strength: f32,
+) {
+    let at = |i: usize| params.get(i).copied().unwrap_or(0.0).clamp(0.0, 1.0);
+    let (phase, rand) = (at(w::PHASE), at(w::RAND));
+    let plate = rect.shrink2(vec2(rect.width() * 0.06, rect.height() * 0.1));
+    let lit = Color32::from_rgb(160, 232, 120).gamma_multiply(strength);
+    let dim = cx
+        .theme
+        .colors
+        .text
+        .to_color32()
+        .gamma_multiply(0.45 * strength);
+    let painter = ui.painter();
+    painter.rect_filled(
+        rect,
+        0.0,
+        Color32::from_rgba_unmultiplied(12, 16, 18, 235).gamma_multiply(strength),
+    );
+    let (top, bottom) = (
+        plate.top() + plate.height() * 0.2,
+        plate.bottom() - plate.height() * 0.05,
+    );
+    let (mid, half) = ((top + bottom) * 0.5, (bottom - top) * 0.5);
+    let x_of = |phase: f32| plate.left() + plate.width() * phase;
+    // The band of the random start: from the phase on, wrapping at the end of the cycle.
+    let reach = rand;
+    let band =
+        |from: f32, to: f32| Rect::from_min_max(pos2(x_of(from), top), pos2(x_of(to), bottom));
+    let tint = lit.gamma_multiply(0.22);
+    if phase + reach <= 1.0 {
+        painter.rect_filled(band(phase, phase + reach), 0.0, tint);
+    } else {
+        painter.rect_filled(band(phase, 1.0), 0.0, tint);
+        painter.rect_filled(band(0.0, phase + reach - 1.0), 0.0, tint);
+    }
+    painter.line_segment(
+        [pos2(plate.left(), mid), pos2(plate.right(), mid)],
+        Stroke::new(1.0_f32, dim.gamma_multiply(0.6)),
+    );
+    if samples.len() > 1 {
+        let line: Vec<Pos2> = samples
+            .iter()
+            .enumerate()
+            .map(|(i, s)| {
+                pos2(
+                    plate.left() + plate.width() * i as f32 / (samples.len() - 1) as f32,
+                    mid - s.clamp(-1.0, 1.0) * half,
+                )
+            })
+            .collect();
+        painter.add(Shape::line(
+            line,
+            Stroke::new(
+                cx.m.t() * 1.2,
+                Color32::from_rgb(220, 230, 215).gamma_multiply(strength),
+            ),
+        ));
+    }
+    painter.line_segment(
+        [pos2(x_of(phase), top), pos2(x_of(phase), bottom)],
+        Stroke::new(cx.m.t() * 1.5, lit),
+    );
+    painter.circle_filled(pos2(x_of(phase), top), 3.0, lit);
+    let text = if held == w::PHASE {
+        format!("Phase  {:.0}°", phase * 360.0)
+    } else {
+        format!("Rand  {:.0} %", rand * 100.0)
     };
     painter.text(
         pos2(plate.left(), rect.top() + 4.0),
@@ -824,7 +914,7 @@ const CAPTION_FONT: FontSize = FontSize::Pt10;
 /// labels are.
 fn caption(id: u32, label: &'static str) -> Part {
     knob(id, label)
-        .label_ink(crate::panels::Ink::Text)
+        .label_ink(crate::panels::Ink::TextMuted)
         .font(CAPTION_FONT)
 }
 
@@ -832,7 +922,7 @@ fn caption(id: u32, label: &'static str) -> Part {
 fn warp_mode(id: u32, mode: usize) -> Part {
     spinner(id, "MODE")
         .p(mode)
-        .label_ink(crate::panels::Ink::Text)
+        .label_ink(crate::panels::Ink::TextMuted)
         .compact()
         .margins(WARP_LABEL, 0.0, 0.1, 0.0)
 }
