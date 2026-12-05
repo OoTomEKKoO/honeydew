@@ -45,8 +45,8 @@ pub(in crate::panels) fn panel() -> Panel {
                 ])
                 .h(Size::U(ROW)),
                 hstack([
-                    spacer(10),
                     caption(6, "ATTACK", f::ATTACK),
+                    spacer(10),
                     caption(7, "DECAY", f::DECAY),
                     spinner(8, "MUL")
                         .p(f::MULTIPLIER)
