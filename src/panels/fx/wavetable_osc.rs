@@ -28,7 +28,11 @@ const ROWS: [f32; 4] = [1.4, 6.8, 2.6, 2.2];
 /// covers the pixel at the smallest scale).
 pub const HEIGHT: f32 = 13.0 + 2.0 + 0.2;
 /// The width of the Octave, Semi and Fine fields in U; Unison, Phase and Rand share what is left of the row.
-const FIELD_NARROW: f32 = 2.3;
+const FIELD_NARROW: f32 = 2.1;
+/// The Unison field is the one with the longest label.
+const FIELD_UNISON: f32 = 3.9;
+/// The value fields' number colour, a lime green as Serum's.
+const LIME: Color32 = Color32::from_rgb(160, 225, 70);
 /// Points drawn per frame (the table's own length is 2048; this is plenty for a picture a few hundred pixels wide).
 const POINTS: usize = 128;
 /// A value from this far from zero on counts as an extreme of the wave and is drawn lighter.
@@ -40,15 +44,18 @@ const RANGE: f32 = 1.25;
 /// The picture's box in `rect`: how far the back of the floor sits behind the front, sideways and up, how high the
 /// box stands, and the margins, all fractions of the display's width or height.
 const SKEW_X: f32 = 0.38;
-const SKEW_Y: f32 = 0.55;
-const BOX_H: f32 = 0.26;
+const SKEW_Y: f32 = 0.44;
+/// How far the front edge of the box sinks from its left end to its right end, a fraction of the display's height:
+/// Serum turns the box a little, so its edges run on a slant, not parallel to the display's bottom.
+const SLOPE: f32 = 0.12;
+const BOX_H: f32 = 0.2;
 /// How much smaller the back of the box is than the front (Serum's perspective): width and height of a wave at depth 1
 /// are this fraction of the front's.
 const BACK_SCALE: f32 = 0.95;
 const PAD_X: f32 = 0.03;
 const PAD_Y: f32 = 0.05;
 /// The band at the top of the display that holds the table's name: the picture never reaches into it.
-const NAME_BAND: f32 = 0.16;
+const NAME_BAND: f32 = 0.13;
 
 /// The picture's pixel position of point `x` (0…1 across the cycle) with value `s` of the frame at `depth` (0 front,
 /// 1 back) inside `rect`. `s` = −[`RANGE`] is the floor of the box, +[`RANGE`] its top, so no frame leaves the box and
@@ -61,7 +68,7 @@ fn project(rect: Rect, depth: f32, x: f32, s: f32) -> Pos2 {
     let up = (s.clamp(-RANGE, RANGE) + RANGE) / (2.0 * RANGE) * h * BOX_H * scale;
     pos2(
         rect.left() + w * PAD_X + depth * w * SKEW_X + x * width * scale,
-        floor - depth * h * SKEW_Y - up,
+        floor - depth * h * SKEW_Y - up - h * SLOPE * (1.0 - x) * scale,
     )
 }
 
@@ -168,7 +175,8 @@ fn stack(
     // The frames, back to front (every other one, and the last): a dark fill under each line, so that the frames behind
     // show through a little, then the line itself, fainter the further back.
     let frames = table.frames();
-    let floor_y = |depth: f32| project(rect, depth, 0.0, -RANGE).y;
+    // The floor under point `x` of the frame at `depth`: the floor runs on a slant, so each point has its own.
+    let floor_y = |depth: f32, x: f32| project(rect, depth, x, -RANGE).y;
     // A light teal, mostly clear: the frames behind show through, and the layers read as one body.
     let fill = Color32::from_rgba_unmultiplied(40, 120, 100, 34);
     for f in (0..frames).rev() {
@@ -177,10 +185,10 @@ fn stack(
         let at = |i: usize, s: f32| project(rect, depth, i as f32 / (POINTS - 1) as f32, s);
         let line: Vec<Pos2> = samples.iter().enumerate().map(|(i, &s)| at(i, s)).collect();
         // One mesh per frame: the strip between the line and the floor.
-        let bottom = floor_y(depth);
         let mut mesh = Mesh::default();
-        for p in &line {
+        for (i, p) in line.iter().enumerate() {
             mesh.colored_vertex(*p, fill);
+            let bottom = floor_y(depth, i as f32 / (POINTS - 1) as f32);
             mesh.colored_vertex(pos2(p.x, bottom), fill);
         }
         for i in 0..line.len() as u32 - 1 {
@@ -227,12 +235,14 @@ fn stack(
         .enumerate()
         .map(|(i, &s)| project(rect, pos, i as f32 / (POINTS - 1) as f32, s))
         .collect();
-    let floor = floor_y(pos);
     let mut mesh = Mesh::default();
     let tint = Color32::from_rgba_unmultiplied(255, 235, 60, 45);
-    for p in &line {
+    for (i, p) in line.iter().enumerate() {
         mesh.colored_vertex(*p, tint);
-        mesh.colored_vertex(pos2(p.x, floor), tint);
+        mesh.colored_vertex(
+            pos2(p.x, floor_y(pos, i as f32 / (POINTS - 1) as f32)),
+            tint,
+        );
     }
     for i in 0..line.len() as u32 - 1 {
         let k = 2 * i;
@@ -364,7 +374,7 @@ fn field(
         Align2::RIGHT_CENTER,
         (spec.show)(next),
         m.font_id(FontSize::Pt12),
-        Color32::from_rgb(120, 220, 140),
+        LIME,
     );
     if changed {
         vec![spec.param]
@@ -373,13 +383,11 @@ fn field(
     }
 }
 
-/// The picture's background after Serum's: a dark top that turns into a milky green at the height of the waves and
-/// darkens a little again at the bottom (a three-stop vertical gradient, one mesh).
+/// The picture's background after Serum's: dark at the top, turning into a milky green towards the bottom, as Serum's (a vertical gradient from dark at the top to the milky green at the bottom, one mesh).
 fn backdrop(painter: &egui::Painter, rect: Rect) {
-    const STOPS: [(f32, Color32); 3] = [
-        (0.0, Color32::from_rgb(21, 29, 33)),
-        (0.62, Color32::from_rgb(44, 68, 66)),
-        (1.0, Color32::from_rgb(30, 46, 47)),
+    const STOPS: [(f32, Color32); 2] = [
+        (0.0, Color32::from_rgb(20, 27, 31)),
+        (1.0, Color32::from_rgb(52, 80, 76)),
     ];
     let mut mesh = Mesh::default();
     for (at, color) in STOPS {
@@ -387,7 +395,7 @@ fn backdrop(painter: &egui::Painter, rect: Rect) {
         mesh.colored_vertex(pos2(rect.left(), y), color);
         mesh.colored_vertex(pos2(rect.right(), y), color);
     }
-    for row in 0..2u32 {
+    for row in 0..1u32 {
         let i = row * 2;
         mesh.add_triangle(i, i + 1, i + 2);
         mesh.add_triangle(i + 1, i + 3, i + 2);
@@ -437,6 +445,7 @@ pub(in crate::panels) fn panel() -> Panel {
                 .margins(0.05, 0.08, 0.05, 0.08),
             display(16)
                 .draw(unison_field)
+                .w(Size::U(FIELD_UNISON))
                 .margins(0.05, 0.08, 0.05, 0.08),
             display(13)
                 .draw(phase_field)

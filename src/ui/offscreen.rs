@@ -27,6 +27,8 @@ pub struct Offscreen {
     pub screen: Rect,
     /// The UI scale in percent (the previews use the phone's).
     pub scale_percent: u32,
+    /// The theme the frames use (the previews take the phone's).
+    pub theme_id: u32,
 }
 
 impl Offscreen {
@@ -37,6 +39,7 @@ impl Offscreen {
             modifiers: Modifiers::NONE,
             screen: SCREEN,
             scale_percent: DEFAULT_UI_SCALE,
+            theme_id: 0,
         }
     }
 
@@ -71,7 +74,7 @@ impl Offscreen {
             ..Default::default()
         };
         let (theme, m) = (
-            theme_by_id(0),
+            theme_by_id(self.theme_id),
             Metrics::from_pixels_per_point(1.0, self.scale_percent),
         );
         let cx = UiCtx {

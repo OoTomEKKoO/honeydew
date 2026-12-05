@@ -24,6 +24,8 @@ const CARD_WIDTH_U: f32 = 17.0;
 const MARGIN: f32 = 24.0;
 /// Percent UI scale; 160 gives about the U of the owner's phone (about 50 px).
 const UI_SCALE_PERCENT: u32 = 160;
+/// The theme of the owner's phone (the arc knobs, "Graphite").
+const THEME_ID: u32 = 9;
 const BACKGROUND: Color32 = Color32::from_rgb(18, 19, 24);
 const CARD: Color32 = Color32::from_rgb(38, 41, 50);
 const HEADER: Color32 = Color32::from_rgb(236, 90, 40);
@@ -216,6 +218,7 @@ fn render_card(name: &str, module: &mut ModuleInstance, title: &str, ui_height_u
     let mut rig = Offscreen::with_app_font();
     rig.ctx.set_pixels_per_point(1.0);
     rig.scale_percent = UI_SCALE_PERCENT;
+    rig.theme_id = THEME_ID;
     rig.screen = Rect::from_min_size(pos2(0.0, 0.0), vec2(w as f32, h as f32));
     let mut canvas = Canvas::new(w, h);
     // Two frames: the first lays the fonts out, the second paints with the atlas in place.
