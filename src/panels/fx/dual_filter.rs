@@ -185,7 +185,7 @@ fn response_picture(
         })
         .collect();
     let hz_at = |i: usize| HZ_MIN * (HZ_MAX / HZ_MIN).powf(i as f32 / (POINTS - 1) as f32);
-    // Each filter's shade fills what lies between its curve and the 0 dB line, as Serum's picture does.
+    // Each filter's shade fills what lies between its curve and the 0 dB line, above it as well as below, as Serum's picture does.
     let zero = at(rect, HZ_MIN, 0.0).y;
     let gains_shade = d::balance_gains(module.params[d::P_BAL]);
     for (which, shade) in [(0, BLUE_SHADE), (1, YELLOW_SHADE)] {
@@ -194,9 +194,7 @@ fn response_picture(
         }
         let mut mesh = Mesh::default();
         for (i, c) in curves.iter().enumerate() {
-            let mut top = at(rect, hz_at(i), c[which]);
-            // The shade ends at the 0 dB line: where the curve rises above it there is none.
-            top.y = top.y.max(zero);
+            let top = at(rect, hz_at(i), c[which]);
             mesh.colored_vertex(top, shade);
             mesh.colored_vertex(pos2(top.x, zero), shade);
             if i > 0 {
