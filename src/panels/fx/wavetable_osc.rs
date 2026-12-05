@@ -41,34 +41,59 @@ const EXTREME: f32 = 0.55;
 /// RMS), so the box leaves room and a value is clamped to it.
 const RANGE: f32 = 1.25;
 
-/// The picture's box in `rect`: how far the back of the floor sits behind the front, sideways and up, how high the
-/// box stands, and the margins, all fractions of the display's width or height.
-const SKEW_X: f32 = 0.38;
-const SKEW_Y: f32 = 0.44;
-/// How far the front edge of the box sinks from its left end to its right end, a fraction of the display's height:
-/// Serum turns the box a little, so its edges run on a slant, not parallel to the display's bottom.
-const SLOPE: f32 = 0.12;
-const BOX_H: f32 = 0.2;
-/// How much smaller the back of the box is than the front (Serum's perspective): width and height of a wave at depth 1
+/// The picture is a real 3D box seen by a camera, as in Serum: the box is turned about its vertical axis by `YAW_DEG`
+/// (the front edge sinks towards the right, the back frames stack up and to the right) and the camera looks down on it
+/// by `PITCH_DEG`. Both angles and the box's proportions were measured on Serum's picture: the front edge's slope and
+/// the depth axis's slope give a tilt of about 20 degrees and a turn of about 29.
+const YAW_DEG: f32 = 29.0;
+const PITCH_DEG: f32 = 20.0;
+/// The box's depth and height as multiples of its width.
+const DEPTH_RATIO: f32 = 1.38;
+const HEIGHT_RATIO: f32 = 0.16;
+/// How much smaller the back of the box is than the front (a light perspective): width and height of a wave at depth 1
 /// are this fraction of the front's.
 const BACK_SCALE: f32 = 0.95;
+/// The margins round the picture, fractions of the display's width and height.
 const PAD_X: f32 = 0.03;
 const PAD_Y: f32 = 0.05;
 /// The band at the top of the display that holds the table's name: the picture never reaches into it.
 const NAME_BAND: f32 = 0.13;
 
+/// A point of the box in camera space, x to the right and y up, before it is scaled to the display: point `x` (0…1
+/// across the cycle) with value `s` of the frame at `depth` (0 front, 1 back).
+fn camera(depth: f32, x: f32, s: f32) -> (f32, f32) {
+    let (yaw, pitch) = (YAW_DEG.to_radians(), PITCH_DEG.to_radians());
+    let persp = 1.0 - (1.0 - BACK_SCALE) * depth;
+    let (across, back) = (x - 0.5, depth * DEPTH_RATIO);
+    // On the floor: how far right, and how far away from the camera, after the turn.
+    let right = (across * yaw.cos() + back * yaw.sin()) * persp;
+    let away = -across * yaw.sin() + back * yaw.cos();
+    let high = (s.clamp(-RANGE, RANGE) + RANGE) / (2.0 * RANGE) * HEIGHT_RATIO * persp;
+    (right, high * pitch.cos() + away * pitch.sin())
+}
+
 /// The picture's pixel position of point `x` (0…1 across the cycle) with value `s` of the frame at `depth` (0 front,
-/// 1 back) inside `rect`. `s` = −[`RANGE`] is the floor of the box, +[`RANGE`] its top, so no frame leaves the box and
-/// the whole box (floor, four posts, top) stays inside `rect`.
+/// 1 back) inside `rect`. `s` = −[`RANGE`] is the floor of the box, +[`RANGE`] its top; the whole box (its eight
+/// corners) is scaled to fill `rect` less the margins (width and height each), so no frame leaves it.
 fn project(rect: Rect, depth: f32, x: f32, s: f32) -> Pos2 {
+    let corners = [0.0, 1.0].into_iter().flat_map(|d| {
+        [0.0, 1.0]
+            .into_iter()
+            .flat_map(move |x| [-RANGE, RANGE].into_iter().map(move |s| camera(d, x, s)))
+    });
+    let (mut lo, mut hi) = ((f32::MAX, f32::MAX), (f32::MIN, f32::MIN));
+    for (cx, cy) in corners {
+        lo = (lo.0.min(cx), lo.1.min(cy));
+        hi = (hi.0.max(cx), hi.1.max(cy));
+    }
     let (w, h) = (rect.width(), rect.height());
-    let scale = 1.0 - (1.0 - BACK_SCALE) * depth;
-    let width = w * (1.0 - 2.0 * PAD_X - SKEW_X);
-    let floor = rect.bottom() - h * PAD_Y;
-    let up = (s.clamp(-RANGE, RANGE) + RANGE) / (2.0 * RANGE) * h * BOX_H * scale;
+    let (avail_w, avail_h) = (w * (1.0 - 2.0 * PAD_X), h * (1.0 - 2.0 * PAD_Y));
+    // Width and height are fitted on their own, as Serum's picture fills its display's width.
+    let (scale_x, scale_y) = (avail_w / (hi.0 - lo.0), avail_h / (hi.1 - lo.1));
+    let (px, py) = camera(depth, x, s);
     pos2(
-        rect.left() + w * PAD_X + depth * w * SKEW_X + x * width * scale,
-        floor - depth * h * SKEW_Y - up - h * SLOPE * (1.0 - x) * scale,
+        rect.center().x + (px - (lo.0 + hi.0) / 2.0) * scale_x,
+        rect.center().y - (py - (lo.1 + hi.1) / 2.0) * scale_y,
     )
 }
 
