@@ -375,22 +375,22 @@ fn the_mod_card_sketch_is_written_as_a_picture() {
             .label_ink(Ink::TextMuted)
             .font(crate::metrics::FontSize::Pt10)
     };
-    let rows = 2.4;
+    let rows = 2.1;
     let panel = panels::Panel::new(hstack([
         // AMOUNT on its own at the left, as tall as the two rows beside it.
         cap(3, "AMOUNT", w::POSITION)
-            .w(Size::U(5.2))
-            .margins(0.2, 0.4, 0.2, 0.4),
+            .w(Size::U(4.2))
+            .margins(0.2, 0.3, 0.2, 0.3),
         vstack([
             hstack([
                 cap(1, "MOD LEVEL", w::LEVEL),
                 cap(2, "VELOCITY", w::DETUNE),
                 cap(4, "KEY TRACK", w::SPREAD),
-                spinner(5, "ANTI-ALIAS")
-                    .p(w::WARP1_MODE)
+                spinner(5, "AA")
+                    .items(&["Off", "2x", "4x"])
                     .label_ink(Ink::TextMuted)
                     .compact()
-                    .margins(0.8, 0.1, 0.1, 0.1),
+                    .margins(0.6, 0.1, 0.1, 0.1),
             ])
             .h(Size::U(rows)),
             hstack([
@@ -408,5 +408,5 @@ fn the_mod_card_sketch_is_written_as_a_picture() {
     module.params[w::POSITION] = 0.55;
     module.params[w::SPREAD] = 0.4;
     module.params[w::WARP1_MODE] = 0.25;
-    render_card("mod_sketch", &mut module, "FM Mod", 7.4, None, Some(&panel));
+    render_card("mod_sketch", &mut module, "FM Mod", 6.6, None, Some(&panel));
 }
