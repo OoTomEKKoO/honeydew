@@ -60,6 +60,7 @@ fn control(id: u32, widget: Widget, label: &'static str) -> Part {
         picker: false,
         compact: false,
         stacked: false,
+        bare: false,
         halo: None,
         halo_ink: None,
         enabled: Show::Always,
@@ -313,6 +314,12 @@ impl Part {
             );
             l.compact = true;
         })
+    }
+
+    /// Compact spinners with no box: only the label, the value and the chevron, which saves the room and the grey of
+    /// the box (the Wavetable Osc's dropdowns).
+    pub fn bare(self) -> Self {
+        self.with_leaf(|l| l.bare = true)
     }
 
     /// Compact spinners: the label over the value always, the value shrunk or cut to fit (a row stays one size).

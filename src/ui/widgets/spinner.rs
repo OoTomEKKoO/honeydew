@@ -259,7 +259,9 @@ fn paint_compact(ui: &Ui, cx: &UiCtx, c: &Control, item: &str) {
     let face = Rect::from_center_size(c.rect.center(), vec2(face_width, height));
     let fill =
         (colors.control_fill.to_color32()).lerp_to_gamma(colors.text.to_color32(), COMPACT_LIFT);
-    painter.rect_filled(face, t * 3.0, fill);
+    if !c.bare {
+        painter.rect_filled(face, t * 3.0, fill);
+    }
     if one_line {
         if !c.label.is_empty() {
             painter.text(

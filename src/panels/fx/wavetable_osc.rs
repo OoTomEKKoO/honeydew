@@ -1,22 +1,27 @@
-//! Wavetable Osc (`honeydew_audio::wavetable_osc`), Honeydew's own panel after Serum's oscillator (owner's screenshot,
-//! ROADMAP section A): the table's name with Prev/Next on top, the 3D picture of the table at the left with Level and
-//! Pan beside it, a row of spinners (Octave, Unison and the two warp modes) and two rows of knobs.
+//! Wavetable Osc (`honeydew_audio::wavetable_osc`), Honeydew's own panel after Serum's oscillator (owner's screenshots,
+//! ROADMAP section A). At the top the picture of the table, which is also the table menu (a tap on it opens the list,
+//! the table's name stands in a band over the waves), and at its right a narrow column: Octave, Unison and Warp as
+//! dropdowns without a box, and the Warp amount knob. Under it two rows of small knobs: the oscillator's (WT Pos,
+//! Phase, Rand, Semi, Fine), then the unison's and the output's (Detune, Blend, Stereo, Level, Pan).
 //!
-//! The picture ([`stack`]) draws the table's frames one behind the other, seen from above at an angle in a frame:
-//! the first frame at the front, the last at the back, the one the WT Pos knob stands on as a bright wave with the
-//! area under it filled. The owner's first prototype: its look is to be tuned on the phone.
+//! The picture ([`stack`]) draws the table's frames one behind the other, seen from above at an angle in a box: the
+//! first frame at the front, the last at the back, and only the wave the WT Pos knob stands on in yellow.
+//! The engine has a second warp slot (Warp 2, Warp 2 Amount); the card shows only the first for now.
 
-use eframe::egui::{Color32, Id, Pos2, Rect, Shape, Stroke, Ui, pos2};
+use eframe::egui::{Align2, Color32, Id, Pos2, Rect, Shape, Stroke, Ui, pos2, vec2};
 use honeydew_audio::wavetable_osc as w;
 
+use crate::metrics::FontSize;
 use crate::panels::build::*;
 use crate::ui::UiCtx;
 
-/// The panel's rows in U: Table, the picture with Level and Pan, the four mode boxes, two rows of knobs.
-const ROWS: [f32; 5] = [1.5, 6.0, 1.5, 3.0, 3.0];
+/// The panel's rows in U: the picture with the column beside it, then the two rows of knobs.
+const ROWS: [f32; 3] = [5.2, 2.4, 2.4];
 /// The card's height in U: the rows plus the card's header and bottom edge (`ui::rack::content_rect` takes 2 U and 1 px
 /// off a card's UI height; the 0.1 covers the pixel at the smallest scale).
-pub const HEIGHT: f32 = 15.0 + 2.0 + 0.1;
+pub const HEIGHT: f32 = 10.0 + 2.0 + 0.1;
+/// The column beside the picture, in U.
+const COLUMN: f32 = 5.6;
 /// Points drawn per frame (the table's own length is 2048; this is plenty for a picture a few hundred pixels wide).
 const POINTS: usize = 128;
 /// The lowest and highest value the picture shows: the tables peak a little over 1 (their frames are normalised by
@@ -25,11 +30,13 @@ const RANGE: f32 = 1.25;
 
 /// The picture's box in `rect`: how far the back of the floor sits behind the front, sideways and up, how high the
 /// box stands, and the margins, all fractions of the display's width or height.
-const SKEW_X: f32 = 0.14;
-const SKEW_Y: f32 = 0.26;
-const BOX_H: f32 = 0.50;
-const PAD_X: f32 = 0.05;
-const PAD_Y: f32 = 0.06;
+const SKEW_X: f32 = 0.30;
+const SKEW_Y: f32 = 0.30;
+const BOX_H: f32 = 0.44;
+const PAD_X: f32 = 0.04;
+const PAD_Y: f32 = 0.05;
+/// The band at the top of the display that holds the table's name: the picture never reaches into it.
+const NAME_BAND: f32 = 0.20;
 
 /// The picture's pixel position of point `x` (0…1 across the cycle) with value `s` of the frame at `depth` (0 front,
 /// 1 back) inside `rect`. `s` = −[`RANGE`] is the floor of the box, +[`RANGE`] its top, so no frame leaves the box and
@@ -74,6 +81,37 @@ fn stack(
     let table = w::table(table_index);
     let painter = ui.painter();
     painter.rect_filled(rect, 0.0, cx.theme.colors.control_fill.to_color32());
+    // The table's name and a chevron in the band at the top: the whole display is the table menu.
+    let band = rect.height() * NAME_BAND;
+    let ink = cx.theme.colors.text.to_color32();
+    let font = cx.m.font_id(FontSize::Pt10);
+    let name = honeydew_audio::wavetable_factory::NAMES
+        .get(table_index)
+        .copied()
+        .unwrap_or_default();
+    let pad = cx.m.t() * 5.0;
+    painter.text(
+        pos2(rect.left() + pad, rect.top() + band * 0.5),
+        Align2::LEFT_CENTER,
+        name,
+        font,
+        ink,
+    );
+    let w_chev = cx.m.t() * 2.0;
+    let at = pos2(
+        rect.right() - pad - w_chev,
+        rect.top() + band * 0.5 + cx.m.t(),
+    );
+    painter.add(Shape::line(
+        vec![
+            at + vec2(-w_chev, -w_chev * 0.5),
+            at + vec2(0.0, w_chev * 0.5),
+            at + vec2(w_chev, -w_chev * 0.5),
+        ],
+        Stroke::new(cx.m.t(), ink.gamma_multiply(0.7)),
+    ));
+    // The picture stands in what is left under the band.
+    let rect = Rect::from_min_max(pos2(rect.left(), rect.top() + band), rect.max);
 
     // The box the frames stand in: the floor and the top, each a closed quad, and the four posts between them.
     let frame = Stroke::new(1.0_f32, Color32::from_gray(90));
@@ -115,7 +153,7 @@ fn stack(
         ));
     }
 
-    // The current wave: bright, with the area down to the floor filled.
+    // The current wave: bright, alone (no fill).
     let bright = Color32::from_rgb(255, 235, 60);
     let samples = wave(&table, pos);
     let line: Vec<Pos2> = samples
@@ -123,54 +161,54 @@ fn stack(
         .enumerate()
         .map(|(i, &s)| project(rect, pos, i as f32 / (POINTS - 1) as f32, s))
         .collect();
-    for pair in line.windows(2) {
-        let (a, b) = (pair[0], pair[1]);
-        let floor_a = project(rect, pos, 0.0, -RANGE).y;
-        let quad = vec![a, b, pos2(b.x, floor_a), pos2(a.x, floor_a)];
-        painter.add(Shape::convex_polygon(
-            quad,
-            Color32::from_rgba_unmultiplied(255, 235, 60, 60),
-            Stroke::NONE,
-        ));
-    }
     painter.add(Shape::line(line, Stroke::new(2.0_f32, bright)));
     Vec::new()
 }
 
 pub(in crate::panels) fn panel() -> Panel {
     Panel::new(vstack([
-        spinner(1, "Table")
-            .p(w::TABLE)
-            .compact()
-            .h(Size::U(ROWS[0])),
         hstack([
-            display(2).draw(stack).margins(0.25, 0.25, 0.25, 0.0),
-            vstack([knob(3, "Level").p(w::LEVEL), knob(4, "Pan").p(w::PAN)]).w(Size::U(3.0)),
+            // The picture is the table menu: a tap on it opens the list of tables.
+            spinner(1, "Table")
+                .p(w::TABLE)
+                .draw(stack)
+                .margins(0.25, 0.25, 0.25, 0.25),
+            vstack([
+                spinner(2, "Octave")
+                    .p(w::OCT)
+                    .compact()
+                    .bare()
+                    .h(Size::U(1.25)),
+                spinner(3, "Unison")
+                    .p(w::UNISON)
+                    .compact()
+                    .bare()
+                    .h(Size::U(1.25)),
+                hstack([
+                    spinner(4, "Warp").p(w::WARP1_MODE).compact().bare(),
+                    knob(5, "Amount").p(w::WARP1_AMOUNT).w(Size::U(2.2)),
+                ])
+                .h(Size::U(2.4)),
+            ])
+            .w(Size::U(COLUMN)),
+        ])
+        .h(Size::U(ROWS[0])),
+        hstack([
+            knob(6, "WT Pos").p(w::POSITION),
+            knob(7, "Phase").p(w::PHASE),
+            knob(8, "Rand").p(w::RAND),
+            knob(9, "Semi").p(w::SEMI),
+            knob(10, "Fine").p(w::FINE),
         ])
         .h(Size::U(ROWS[1])),
         hstack([
-            spinner(5, "Octave").p(w::OCT).compact(),
-            spinner(6, "Unison").p(w::UNISON).compact(),
-            spinner(7, "Warp 1").p(w::WARP1_MODE).compact(),
-            spinner(8, "Warp 2").p(w::WARP2_MODE).compact(),
+            knob(11, "Detune").p(w::DETUNE),
+            knob(12, "Blend").p(w::BLEND),
+            knob(13, "Stereo").p(w::SPREAD),
+            knob(14, "Level").p(w::LEVEL),
+            knob(15, "Pan").p(w::PAN),
         ])
         .h(Size::U(ROWS[2])),
-        hstack([
-            knob(9, "WT Pos").p(w::POSITION),
-            knob(10, "Detune").p(w::DETUNE),
-            knob(11, "Blend").p(w::BLEND),
-            knob(12, "Stereo").p(w::SPREAD),
-            knob(13, "Phase").p(w::PHASE),
-            knob(14, "Rand").p(w::RAND),
-        ])
-        .h(Size::U(ROWS[3])),
-        hstack([
-            knob(15, "Semi").p(w::SEMI),
-            knob(16, "Fine").p(w::FINE),
-            knob(17, "Warp 1").p(w::WARP1_AMOUNT),
-            knob(18, "Warp 2").p(w::WARP2_AMOUNT),
-        ])
-        .h(Size::U(ROWS[4])),
     ]))
 }
 
@@ -230,7 +268,7 @@ mod tests {
         let module = ModuleInstance::new(w::WAVETABLE_OSC, 1);
         let panel = panel();
         let placed = place(&panel, &module, &PanelState::default(), content, u);
-        assert!(placed.len() >= 18, "{} controls", placed.len());
+        assert_eq!(placed.len(), 15, "{} controls", placed.len());
         for (leaf, rect) in &placed {
             assert!(
                 content.expand(0.5).contains_rect(*rect),

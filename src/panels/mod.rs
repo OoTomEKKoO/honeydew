@@ -405,6 +405,8 @@ pub struct Leaf {
     pub compact: bool,
     /// Compact spinners with the label over a value that shrinks to fit ([`widgets::Control::stacked`]).
     pub stacked: bool,
+    /// Compact spinners without the box: the label, the value and the chevron on the card ([`widgets::Control::bare`]).
+    pub bare: bool,
     /// Buttons: a halo disc (or rect) behind the button, bigger by the pad, in [`Leaf::halo_ink`].
     pub halo: Option<Pad>,
     /// Buttons: the halo's colour; `None` is the channel colour.
@@ -907,6 +909,7 @@ pub fn show(
             fine_tune: bound && pspec.is_some_and(fine_tune::module_param),
             compact: leaf.compact,
             stacked: leaf.stacked,
+            bare: leaf.bare,
             modulate: leaf.widget == Widget::Knob
                 && module.type_id == modulation::GMSYNTH_TYPE
                 && leaf
@@ -990,7 +993,15 @@ pub fn show(
                     draw(ui, cx, id, rect, module, state, ink);
                     ui.set_clip_rect(clip);
                 }
-                index_setting(value!(), |i| widgets::tap_picker(ui, cx, &c, items, i)).changed()
+                // A bound menu param edits its normalised value (the Wavetable Osc's table), else a setting's item index.
+                match kind.filter(|_| bound) {
+                    Some(kind) => index_param(value!(), kind, |i| {
+                        widgets::tap_picker(ui, cx, &c, items, i)
+                    })
+                    .changed(),
+                    None => index_setting(value!(), |i| widgets::tap_picker(ui, cx, &c, items, i))
+                        .changed(),
+                }
             }
             Widget::Spinner => match kind.filter(|_| bound) {
                 Some(kind) => index_param(value!(), kind, |i| {

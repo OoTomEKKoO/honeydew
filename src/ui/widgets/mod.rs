@@ -157,6 +157,8 @@ pub struct Control<'a> {
     /// Compact spinners: always the label over the value, the value shrunk or cut to fit, so that a row of them stays
     /// one size whatever the text (MSEG's dropdowns).
     pub stacked: bool,
+    /// Compact spinners without the box: label, value and chevron on the card.
+    pub bare: bool,
     /// Knobs: a modulation route to show as a ring arc ([`Modulation`]).
     pub modulation: Option<Modulation>,
     /// Tap pickers: the items sorted into named groups (Honeydew change): the popup first lists the groups, and a group opens
@@ -209,6 +211,7 @@ impl<'a> Control<'a> {
             ring_text: true,
             compact: false,
             stacked: false,
+            bare: false,
             modulation: None,
             groups: &[],
             modulate: false,
