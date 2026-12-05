@@ -206,6 +206,7 @@ pub fn spinner_grid(
     let current = match picked {
         Some(i) if i != current => {
             *index = i;
+            crate::haptics::fine(ui.ctx());
             response.mark_changed();
             i
         }
@@ -368,6 +369,7 @@ pub fn tap_picker(
         ui.data_mut(|d| d.insert_temp(c.id.with("picked item"), i));
         if i != current {
             *index = i;
+            crate::haptics::fine(ui.ctx());
             response.mark_changed();
         }
     }

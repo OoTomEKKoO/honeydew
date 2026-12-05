@@ -223,8 +223,6 @@ fn render_card(
     let panel =
         panel.unwrap_or_else(|| panels::panel_for(module.type_id).expect("the module has a panel"));
     let mut state = PanelState::new(panel);
-    // A knob turned just now (time 0 is the first frame's): the card shows what it does.
-    state.touched = touched.map(|param| (param, 0.0));
     let mut rig = Offscreen::with_app_font();
     rig.ctx.set_pixels_per_point(1.0);
     rig.scale_percent = UI_SCALE_PERCENT;
@@ -233,6 +231,8 @@ fn render_card(
     let mut canvas = Canvas::new(w, h);
     // Two frames: the first lays the fonts out, the second paints with the atlas in place.
     for _ in 0..3 {
+        // A knob held down in every pass: the card shows what it does.
+        state.held = touched;
         let out = rig.full_frame(Vec::new(), &mut |ui, cx| {
             let painter = ui.painter().clone();
             painter.rect_filled(card, CARD_RADIUS, CARD);
@@ -303,6 +303,44 @@ fn the_wavetable_osc_envelope_shows_while_its_knob_turns() {
         "Grand Piano",
         panels::fx_wavetable_osc_height(),
         Some(w::DECAY),
+        None,
+    );
+}
+
+/// The unison voices in the picture, as they show while Detune is held: five voices, spread wide.
+#[test]
+fn the_wavetable_osc_unison_shows_while_its_knob_is_held() {
+    use honeydew_audio::wavetable_osc as w;
+    let mut module = ModuleInstance::new(w::WAVETABLE_OSC, 1);
+    module.params[w::UNISON] = 4.0 / 7.0;
+    module.params[w::DETUNE] = 0.5;
+    module.params[w::BLEND] = 0.6;
+    module.params[w::SPREAD] = 0.8;
+    render_card(
+        "wavetable_osc_unison",
+        &mut module,
+        "Grand Piano",
+        panels::fx_wavetable_osc_height(),
+        Some(w::DETUNE),
+        None,
+    );
+}
+
+/// The whole table warped: Sync and Bend+ on "Vowels".
+#[test]
+fn the_wavetable_osc_picture_is_warped_with_the_warp_slots() {
+    use honeydew_audio::wavetable_osc as w;
+    let mut module = ModuleInstance::new(w::WAVETABLE_OSC, 1);
+    module.params[w::TABLE] = 3.0 / (w::TABLE_ITEMS - 1) as f32;
+    module.params[w::POSITION] = 0.4;
+    module.params[w::WARP1_MODE] = 1.0 / 4.0;
+    module.params[w::WARP1_AMOUNT] = 0.5;
+    render_card(
+        "wavetable_osc_warp",
+        &mut module,
+        "Grand Piano",
+        panels::fx_wavetable_osc_height(),
+        None,
         None,
     );
 }

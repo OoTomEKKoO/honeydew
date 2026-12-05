@@ -51,6 +51,7 @@ pub fn menu_button(
         let current = match item_popup(ui, cx, c, items, current) {
             Some(i) if i != current => {
                 *index = i;
+                crate::haptics::fine(ui.ctx());
                 response.mark_changed();
                 i
             }

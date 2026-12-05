@@ -73,6 +73,7 @@ pub(super) fn flip(ui: &mut Ui, cx: &UiCtx, c: &Control, value: &mut f32) -> (Re
         } else {
             1.0
         };
+        crate::haptics::fine(ui.ctx());
         response.mark_changed();
     }
     let v = clean(*value, c.default);

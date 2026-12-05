@@ -104,7 +104,7 @@ fn item(value: f32, count: usize) -> usize {
 }
 
 /// A warp mode applied to a phase `p` in 0…1 with `amount` in 0…1; returns a phase in 0…1.
-fn warp(mode: usize, p: f32, amount: f32) -> f32 {
+pub fn warp(mode: usize, p: f32, amount: f32) -> f32 {
     let q = match mode {
         // Hard sync: a slave that runs 1…8 times as fast.
         1 => p * (1.0 + amount * 7.0),
@@ -123,6 +123,18 @@ fn warp(mode: usize, p: f32, amount: f32) -> f32 {
         _ => p,
     };
     q - q.floor()
+}
+
+/// A phase `p` after both warp slots of a module with `params` (the engine's own order: warp 1, then warp 2): what the
+/// card's picture reads the table at, so that it shows the wave as it sounds.
+pub fn warped_phase(params: &[f32], p: f32) -> f32 {
+    let at = |index: usize| params.get(index).copied().unwrap_or(0.0);
+    let first = warp(item(at(WARP1_MODE), WARP_MODES.len()), p, at(WARP1_AMOUNT));
+    warp(
+        item(at(WARP2_MODE), WARP_MODES.len()),
+        first,
+        at(WARP2_AMOUNT),
+    )
 }
 
 #[derive(Clone, Copy)]

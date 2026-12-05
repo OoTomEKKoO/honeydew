@@ -613,6 +613,13 @@ pub mod flag {
     pub const SNAKE_TARGET: &str = "snake_target";
 }
 
+/// Whether the primary button (or a finger) went down inside `rect` and is still down.
+pub fn held_on(ui: &Ui, rect: Rect) -> bool {
+    ui.input(|i| {
+        i.pointer.primary_down() && i.pointer.press_origin().is_some_and(|at| rect.contains(at))
+    })
+}
+
 /// What the panel keeps for one module instance besides its params. The caller keeps one per card.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PanelState {
@@ -647,9 +654,12 @@ pub struct PanelState {
     /// The rings of the MSEGs that modulate this card's knobs, by param: the rack wiring sets them each frame. The
     /// knob draws one in its MSEG's colour, from its value by the amount, with a dot at the value now.
     pub rings: HashMap<usize, Modulation>,
-    /// The param a control changed last and the time (`ui.input().time`) of it: a card can show what that knob does
-    /// for a moment (the Wavetable Osc draws its envelope in the picture while an envelope knob turns).
-    pub touched: Option<(usize, f64)>,
+    /// The param whose control is held down right now (a finger or the pointer pressed on it and not let go), as this
+    /// pass found it: a card can show what that knob does as long as it is held (the Wavetable Osc draws its envelope
+    /// or its unison voices in the picture). A card's pictures drawn before the knobs read [`Self::held_shown`].
+    pub held: Option<usize>,
+    /// [`Self::held`] as the pass before left it: what the card's pictures show.
+    pub held_shown: Option<usize>,
 }
 
 impl PanelState {
@@ -841,6 +851,8 @@ pub fn show(
     };
     state.seed(panel);
     let (mut edits, mut edited) = (Edits::default(), Vec::new());
+    // What was held down in the pass before is what the pictures show; this pass finds what is held now.
+    state.held_shown = state.held.take();
     // The card is the content rect plus 2 px left and right, the 1.5 U header and 1 px above, 0.5 U below.
     let (content, px) = (rect_px / ppp, 1.0 / ppp);
     let card = Rect::from_min_max(
@@ -1147,6 +1159,12 @@ pub fn show(
                 state.inspect = Some(p);
             }
         }
+        // A knob or field pressed and not let go: the card can show what it does.
+        if let Some(p) = leaf.param.filter(|_| bound)
+            && held_on(ui, rect)
+        {
+            state.held = Some(p);
+        }
         if edit {
             edited.push(leaf.id);
             if !bound {
@@ -1155,7 +1173,6 @@ pub fn show(
             let params = [leaf.param, leaf.y_param].into_iter().flatten();
             for p in params.filter(|&p| p < module.params.len()) {
                 add(&mut edits.params, p);
-                state.touched = Some((p, ui.input(|i| i.time)));
             }
         }
     }

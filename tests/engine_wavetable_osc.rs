@@ -65,3 +65,33 @@ fn the_custom_table_of_a_file_plays_through_the_engine() {
     osc.file.tables[0] = Some(table);
     assert!(energy(&play(&song, 60)) > 1.0);
 }
+
+/// A table as big as Serum's (256 frames of 2048 points, morphing from a sine to a saw) plays too, and building it
+/// does not take long.
+#[test]
+fn a_serum_sized_table_plays_through_the_engine() {
+    use honeydew::song::TableData;
+    let mut samples = Vec::with_capacity(256 * 2048);
+    for frame in 0..256 {
+        let mix = frame as f32 / 255.0;
+        for i in 0..2048 {
+            let phase = i as f32 / 2048.0;
+            let saw = 2.0 * phase - 1.0;
+            let sine = (std::f32::consts::TAU * phase).sin();
+            samples.push(0.8 * (sine * (1.0 - mix) + saw * mix));
+        }
+    }
+    let cycles = honeydew_audio::wavetable::cycles_from_samples(&samples, None).unwrap();
+    assert_eq!((cycles.len(), cycles[0].len()), (256, 2048));
+    let table =
+        TableData::new("Serum", 2048, honeydew_audio::wavetable::quantize(&cycles)).unwrap();
+    let mut song = song(1.0);
+    let id = song.channels[1].rack.modules[0].instance_id;
+    let osc = song.channels[1].rack.get_mut(id).unwrap();
+    osc.params[w::TABLE] = 1.0;
+    osc.file.tables[0] = Some(table);
+    let start = std::time::Instant::now();
+    let out = play(&song, 60);
+    eprintln!("built and played in {:?}", start.elapsed());
+    assert!(energy(&out) > 1.0, "energy {}", energy(&out));
+}

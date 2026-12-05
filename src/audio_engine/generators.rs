@@ -58,6 +58,9 @@ fn instrument(
         honeydew_audio::wavetable_osc::WAVETABLE_OSC => {
             let mut osc = honeydew_audio::wavetable_osc::WavetableOsc::new(sample_rate);
             // The `Custom` table menu item plays the table of the file the module took, built here on the app thread.
+            // The table's content is part of what the osc is built from: a file taken after the osc was built (or
+            // another one) is a new build, else the running osc would never hear it and stay silent.
+            module.file.tables[0].as_ref().map(|t| t.key).hash(origin);
             let custom = module.file.tables[0].as_ref().and_then(|data| {
                 gmsynth::custom_table(data.key, || {
                     honeydew_audio::wavetable::FrameTable::from_cycles(&data.cycles())
@@ -599,5 +602,36 @@ mod tests {
             render(&mut GmSynth::new(48_000.0)),
             "not the default shape"
         );
+    }
+    /// A Wavetable Osc that takes a wavetable file after it was built must be built again: the table is part of its
+    /// origin. Without it the running osc never heard the file and stayed silent (the owner's Serum wavetables).
+    #[test]
+    fn a_wavetable_osc_that_takes_a_file_is_a_new_build() {
+        let mut song = crate::song::Song::default();
+        song.add_channel(crate::song::ChannelKind::Rack);
+        let id = song.channels[1]
+            .rack
+            .add(honeydew_audio::wavetable_osc::WAVETABLE_OSC);
+        let origin = |song: &crate::song::Song| {
+            let module = song.channels[1].rack.get(id).unwrap();
+            let mut hasher = DefaultHasher::new();
+            instrument(
+                &song.channels[1],
+                module,
+                48_000.0,
+                &SampleCache::default(),
+                Default::default(),
+                &mut hasher,
+            )
+            .unwrap();
+            hasher.finish()
+        };
+        let before = origin(&song);
+        let table = |scale: i16| crate::song::TableData::new("T", 256, vec![scale; 512]).unwrap();
+        song.channels[1].rack.get_mut(id).unwrap().file.tables[0] = Some(table(1000));
+        let first = origin(&song);
+        assert_ne!(before, first, "a file is a new build");
+        song.channels[1].rack.get_mut(id).unwrap().file.tables[0] = Some(table(2000));
+        assert_ne!(first, origin(&song), "another file is too");
     }
 }

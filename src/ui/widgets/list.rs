@@ -161,6 +161,7 @@ pub fn item_list_index(ui: &mut Ui, cx: &UiCtx, list: &ItemList, selected: &mut 
         && i != *selected
     {
         *selected = i;
+        crate::haptics::fine(ui.ctx());
         response.mark_changed();
     }
     // Issue #68: egui's pointer follows the first finger down only. A later finger (the first plays keys or notes)
@@ -174,6 +175,7 @@ pub fn item_list_index(ui: &mut Ui, cx: &UiCtx, list: &ItemList, selected: &mut 
                 && i != *selected
             {
                 *selected = i;
+                crate::haptics::fine(ui.ctx());
                 response.mark_changed();
             }
         }
@@ -185,6 +187,7 @@ pub fn item_list_index(ui: &mut Ui, cx: &UiCtx, list: &ItemList, selected: &mut 
             focus::register(ui, item, cell(rect, len, i, list.bar, t).cell, Kind::Button);
             if focus::activated(ui.ctx(), item) && i != *selected {
                 *selected = i;
+                crate::haptics::fine(ui.ctx());
                 response.mark_changed();
             }
         }

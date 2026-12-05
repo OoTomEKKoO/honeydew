@@ -107,6 +107,7 @@ pub fn xy_pad(ui: &mut Ui, cx: &UiCtx, c: &Control, x: &mut f32, y: &mut f32) ->
         // `!=`: a NaN the user acted on is replaced.
         if px != *x || py != *y {
             (*x, *y) = (px, py);
+            crate::haptics::fine(ui.ctx());
             response.mark_changed();
         }
     }

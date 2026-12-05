@@ -103,16 +103,44 @@ fn project(rect: Rect, depth: f32, x: f32, s: f32) -> Pos2 {
     )
 }
 
+/// The points of the table a warp is read through: finer than the picture's, so that a squeezed or repeated wave stays
+/// smooth.
+const SOURCE_POINTS: usize = 512;
+
+/// Frame `frame` of `table` as the picture's [`POINTS`] values, read as the sound reads it: through both warp slots of
+/// `params` (the whole table is warped, every frame, as the owner asked). Without a warp it is the plain outline.
+fn outline(
+    table: &honeydew_audio::wavetable::FrameTable,
+    frame: usize,
+    params: &[f32],
+) -> Vec<f32> {
+    let warped = |index: usize| params.get(index).is_some_and(|&v| v > 0.0);
+    if !warped(w::WARP1_MODE) && !warped(w::WARP2_MODE) {
+        return table.outline(frame, POINTS);
+    }
+    let source = table.outline(frame, SOURCE_POINTS);
+    (0..POINTS)
+        .map(|i| {
+            let phase = w::warped_phase(params, (i as f32 / (POINTS - 1) as f32).min(0.999_999));
+            // Linear between two source points, wrapping at the end of the cycle.
+            let at = phase * SOURCE_POINTS as f32;
+            let (low, mix) = (at.floor() as usize % SOURCE_POINTS, at.fract());
+            let (a, b) = (source[low], source[(low + 1) % SOURCE_POINTS]);
+            a + (b - a) * mix
+        })
+        .collect()
+}
+
 /// The wave of position `pos` between two frames: `outline` of the table's neighbours, mixed.
-fn wave(table: &honeydew_audio::wavetable::FrameTable, pos: f32) -> Vec<f32> {
+fn wave(table: &honeydew_audio::wavetable::FrameTable, pos: f32, params: &[f32]) -> Vec<f32> {
     let at = pos.clamp(0.0, 1.0) * (table.frames() - 1) as f32;
     let first = at.floor() as usize;
     let mix = at - first as f32;
-    let a = table.outline(first, POINTS);
+    let a = outline(table, first, params);
     if mix == 0.0 {
         return a;
     }
-    let b = table.outline(first + 1, POINTS);
+    let b = outline(table, first + 1, params);
     a.iter().zip(&b).map(|(a, b)| a + (b - a) * mix).collect()
 }
 
@@ -215,7 +243,7 @@ fn stack(
     // Serum draws fewer, stronger waves: every other frame, and the last, so the layers read as a landscape.
     for f in (0..frames).rev().filter(|f| f % 2 == 0 || *f == frames - 1) {
         let depth = f as f32 / (frames - 1) as f32;
-        let samples = table.outline(f, POINTS);
+        let samples = outline(&table, f, &module.params);
         let at = |i: usize, s: f32| project(rect, depth, i as f32 / (POINTS - 1) as f32, s);
         let line: Vec<Pos2> = samples.iter().enumerate().map(|(i, &s)| at(i, s)).collect();
         // One mesh per frame: the strip between the line and the floor.
@@ -279,7 +307,7 @@ fn stack(
 
     // The current wave: bright, with a faint yellow area under it down to the floor, as Serum's.
     let bright = Color32::from_rgb(255, 230, 20);
-    let samples = wave(&table, pos);
+    let samples = wave(&table, pos, &module.params);
     let line: Vec<Pos2> = samples
         .iter()
         .enumerate()
@@ -307,37 +335,23 @@ fn stack(
     ));
     painter.add(Shape::line(line, Stroke::new(2.6_f32, bright)));
 
-    // While an envelope knob turns (and a moment after), the picture shows the envelope instead.
-    if let Some((touched, at)) = state.touched
-        && (w::ATTACK..=w::RELEASE).contains(&touched)
-    {
-        let age = (ui.input(|i| i.time) - at) as f32;
-        if age < ENVELOPE_SHOWN {
-            // Full for most of the time, then it fades out.
-            let strength = ((ENVELOPE_SHOWN - age) / ENVELOPE_FADE).clamp(0.0, 1.0);
-            envelope_picture(ui, cx, rect, &module.params, touched, strength);
-            ui.ctx().request_repaint();
+    // While a knob of the envelope or the unison is held, the picture shows what it does; let go, it is gone.
+    match state.held_shown {
+        Some(held) if (w::ATTACK..=w::RELEASE).contains(&held) => {
+            envelope_picture(ui, cx, rect, &module.params, held);
         }
+        Some(held) if UNISON_PARAMS.contains(&held) => {
+            unison_picture(ui, cx, rect, &module.params, held);
+        }
+        _ => {}
     }
     Vec::new()
 }
 
-/// How long the envelope stays in the picture after an envelope knob last changed, in seconds, and how much of that it
-/// spends fading out.
-const ENVELOPE_SHOWN: f32 = 1.2;
-const ENVELOPE_FADE: f32 = 0.4;
-
 /// The envelope of the level (Attack, Decay, Sustain, Release) drawn over the picture in `rect`: a dim plate, then the
-/// curve with a faint area, a short hold (the key held down) before the release, and the knob being turned named with
-/// its value. `strength` (0…1) fades all of it.
-fn envelope_picture(
-    ui: &mut Ui,
-    cx: &UiCtx,
-    rect: Rect,
-    params: &[f32],
-    touched: usize,
-    strength: f32,
-) {
+/// curve with a faint area, a short hold (the key held down) before the release, and the knob being held named with
+/// its value.
+fn envelope_picture(ui: &mut Ui, cx: &UiCtx, rect: Rect, params: &[f32], touched: usize) {
     let at = |i: usize| params.get(i).copied().unwrap_or(0.0);
     let times = [at(w::ATTACK), at(w::DECAY), at(w::RELEASE)].map(w::envelope_seconds);
     let sustain = at(w::SUSTAIN).clamp(0.0, 1.0);
@@ -354,7 +368,7 @@ fn envelope_picture(
     // The stage letters stand under the baseline, inside the picture.
     let base = plate.bottom() - plate.height() * 0.14;
     let y_at = |level: f32| base - plate.height() * 0.7 * level;
-    let fade = |c: Color32| c.gamma_multiply(strength);
+    let fade = |c: Color32| c;
     let painter = ui.painter();
     painter.rect_filled(
         rect,
@@ -440,6 +454,93 @@ fn envelope_picture(
     );
 }
 
+/// The params whose held knob shows the unison voices: the voice count, Detune, Blend and Spread.
+const UNISON_PARAMS: [usize; 4] = [w::UNISON, w::DETUNE, w::BLEND, w::SPREAD];
+
+/// The unison voices drawn over the picture in `rect`, as Serum shows them: a vertical line for each voice, at its pitch
+/// (Detune pulls them apart from the middle) and as tall as its level (Blend raises the outer voices), and under the
+/// baseline a strip from L to R with a dot for each voice where Spread puts it in the stereo field. The knob being held
+/// is named top left with its value.
+fn unison_picture(ui: &mut Ui, cx: &UiCtx, rect: Rect, params: &[f32], held: usize) {
+    let at = |i: usize| params.get(i).copied().unwrap_or(0.0).clamp(0.0, 1.0);
+    let voices = (at(w::UNISON) * (w::MAX_UNISON - 1) as f32).round() as usize + 1;
+    let (detune, blend, spread) = (at(w::DETUNE), at(w::BLEND), at(w::SPREAD));
+    let plate = rect.shrink2(vec2(rect.width() * 0.06, rect.height() * 0.1));
+    let strip_h = plate.height() * 0.14;
+    let base = plate.bottom() - strip_h * 1.6;
+    let top = plate.top() + plate.height() * 0.2;
+    let lit = Color32::from_rgb(160, 232, 120);
+    let dim = cx.theme.colors.text.to_color32().gamma_multiply(0.45);
+    let painter = ui.painter();
+    painter.rect_filled(rect, 0.0, Color32::from_rgba_unmultiplied(12, 16, 18, 235));
+    painter.line_segment(
+        [pos2(plate.left(), base), pos2(plate.right(), base)],
+        Stroke::new(1.0_f32, dim.gamma_multiply(0.6)),
+    );
+    // The middle (the note's own pitch), faintly.
+    let middle = plate.center().x;
+    painter.line_segment(
+        [pos2(middle, top), pos2(middle, base)],
+        Stroke::new(1.0_f32, dim.gamma_multiply(0.25)),
+    );
+    // The stereo strip under the baseline.
+    let strip = base + strip_h * 0.8;
+    painter.line_segment(
+        [pos2(plate.left(), strip), pos2(plate.right(), strip)],
+        Stroke::new(1.0_f32, dim.gamma_multiply(0.5)),
+    );
+    for (text, x, align) in [
+        ("L", plate.left(), Align2::LEFT_CENTER),
+        ("R", plate.right(), Align2::RIGHT_CENTER),
+    ] {
+        painter.text(
+            pos2(x, strip + strip_h * 0.5),
+            align,
+            text,
+            cx.m.font_id(FontSize::Pt8),
+            dim,
+        );
+    }
+    for u in 0..voices {
+        // The voice's place from -1 (lowest) to 1 (highest), as the engine spreads them, and its weight (the middle
+        // voices are full, the outer ones as loud as Blend says).
+        let x = if voices == 1 {
+            0.0
+        } else {
+            u as f32 / (voices - 1) as f32 * 2.0 - 1.0
+        };
+        let centre = 1.0 - x.abs();
+        let weight = centre + (1.0 - centre) * blend;
+        let px = middle + x * detune * plate.width() * 0.46;
+        let height = (base - top) * weight;
+        painter.line_segment(
+            [pos2(px, base), pos2(px, base - height)],
+            Stroke::new(3.0_f32, lit.gamma_multiply(0.35 + 0.65 * weight)),
+        );
+        painter.circle_filled(pos2(px, base - height), 3.0, lit);
+        // Where Spread puts the voice in the stereo field.
+        let pan = (x * spread).clamp(-1.0, 1.0);
+        painter.circle_filled(
+            pos2(middle + pan * plate.width() * 0.5, strip),
+            3.0,
+            lit.gamma_multiply(0.6 + 0.4 * weight),
+        );
+    }
+    let text = match held {
+        w::UNISON => format!("Unison  {voices} voices"),
+        w::DETUNE => format!("Detune  {:.0} %", detune * 100.0),
+        w::BLEND => format!("Blend  {:.0} %", blend * 100.0),
+        _ => format!("Spread  {:.0} %", spread * 100.0),
+    };
+    painter.text(
+        pos2(plate.left(), rect.top() + 4.0),
+        Align2::LEFT_TOP,
+        text,
+        cx.m.font_id(FontSize::Pt12),
+        lit,
+    );
+}
+
 /// One of Serum's value fields: its label, the param, the value's range and step, how far a drag moves it and how it
 /// is shown.
 struct Field {
@@ -518,6 +619,7 @@ fn field(
     id: Id,
     rect: Rect,
     module: &mut ModuleInstance,
+    state: &mut PanelState,
     spec: &Field,
 ) -> Vec<usize> {
     let (m, colors) = (cx.m, &cx.theme.colors);
@@ -540,6 +642,13 @@ fn field(
         ui.data_mut(|d| d.insert_temp(id, 0.0_f32));
     }
     let changed = next != shown;
+    // A field held down shows what it does (the Unison field draws the voices).
+    if response.is_pointer_button_down_on() {
+        state.held = Some(spec.param);
+    }
+    if changed {
+        crate::haptics::fine(ui.ctx());
+    }
     if changed && let Some(v) = module.params.get_mut(spec.param) {
         *v = ((next - spec.min) / span).clamp(0.0, 1.0);
     }
@@ -598,10 +707,10 @@ macro_rules! field_draw {
             id: Id,
             rect: Rect,
             module: &mut ModuleInstance,
-            _: &mut PanelState,
+            state: &mut PanelState,
             _: Color32,
         ) -> Vec<usize> {
-            field(ui, cx, id, rect, module, &$spec)
+            field(ui, cx, id, rect, module, state, &$spec)
         }
     };
 }
@@ -751,9 +860,9 @@ mod tests {
     #[test]
     fn the_current_wave_has_one_point_per_sample_position() {
         let table = w::table(0);
-        assert_eq!(wave(&table, 0.0).len(), POINTS);
-        assert_eq!(wave(&table, 0.5).len(), POINTS);
-        assert_eq!(wave(&table, 1.0).len(), POINTS);
+        assert_eq!(wave(&table, 0.0, &[]).len(), POINTS);
+        assert_eq!(wave(&table, 0.5, &[]).len(), POINTS);
+        assert_eq!(wave(&table, 1.0, &[]).len(), POINTS);
     }
 
     /// The card's content rect (as `ui::rack::content_rect` gives it) holds every control, and no two controls
@@ -813,7 +922,15 @@ mod field_tests {
         let from = rect.center();
         let steps: Vec<_> = (1..=10).map(|k| vec2(0.0, dy * k as f32 / 10.0)).collect();
         rig.drag(from, &steps, &mut |ui, cx| {
-            let _ = field(ui, cx, Id::new("oct"), rect, &mut module, &OCTAVE);
+            let _ = field(
+                ui,
+                cx,
+                Id::new("oct"),
+                rect,
+                &mut module,
+                &mut PanelState::default(),
+                &OCTAVE,
+            );
         });
         module.params[w::OCT]
     }
