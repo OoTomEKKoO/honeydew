@@ -140,3 +140,6 @@ Hier landen Gedanken, die nicht auf der Roadmap stehen sollen, aber nicht verlor
 - **Abgestimmt nach Serum-Screenshot (4.12.):** Kopfzeile (Ein/Aus, Name) + Tabellen-Zeile mit Liste und Pfeilen; OCT/SEM/FIN (ohne CRS);
   Unterleiste mit Phase + RAND; Knobs Unison, Detune, Blend, Pan, Level, WT POS; **2 Warp-Slots wie Serum** mit Modi **Sync, Bend+/-, PWM** (weitere später);
   **3D-Anzeige gleich wie Serum**; **Klang + Oberfläche in einem Build**, kleine Commits, Zwischenstände, nur ein Push am Ende.
+- **Stand 5.12.:** Wavetable Osc läuft (Engine, Tests, Karte mit 3D-Anzeige, Tabellen-Menü in der Anzeige, ein Warp-Slot sichtbar, zweiter nur in der Engine).
+  Besitzer ist unsicher, ob der neue Weg (modulares Rack) sich lohnt. **Entscheidung (5.12.): Osc mit 1–2 Screenshot-Runden auf guten Stand bringen, dann entscheiden**,
+  ob Mod-Modul und Rack-Konzept weiterverfolgt werden oder zurück zum GM Synth. Bis dahin kein Mod-Modul.
