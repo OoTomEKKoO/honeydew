@@ -49,16 +49,15 @@ const YAW_DEG: f32 = 29.0;
 const PITCH_DEG: f32 = 20.0;
 /// The box's depth and height as multiples of its width.
 const DEPTH_RATIO: f32 = 1.38;
-const HEIGHT_RATIO: f32 = 0.16;
+const HEIGHT_RATIO: f32 = 0.27;
 /// How much smaller the back of the box is than the front (a light perspective): width and height of a wave at depth 1
 /// are this fraction of the front's.
 const BACK_SCALE: f32 = 0.95;
 /// The margins round the picture, fractions of the display's width and height.
 const PAD_X: f32 = 0.03;
-/// How much of the space inside the margins the box fills across and up: 20 percent narrower and 10 percent taller than
-/// the full fit (owner, preview round 3).
-const WIDTH_FILL: f32 = 0.8;
-const HEIGHT_FILL: f32 = 1.1;
+/// How much of the space inside the margins the box fills across and up (1 is the full fit).
+const WIDTH_FILL: f32 = 1.0;
+const HEIGHT_FILL: f32 = 1.0;
 const PAD_Y: f32 = 0.05;
 /// The band at the top of the display that holds the table's name: the picture never reaches into it.
 const NAME_BAND: f32 = 0.13;
@@ -211,10 +210,11 @@ fn stack(
     let floor_y = |depth: f32, x: f32| project(rect, depth, x, -RANGE).y;
     // A light teal, mostly clear: the frames behind show through, and the layers read as one body.
     let (fill, fill_floor) = (
-        Color32::from_rgba_unmultiplied(70, 150, 125, 46),
+        Color32::from_rgba_unmultiplied(70, 150, 125, 78),
         Color32::from_rgba_unmultiplied(40, 110, 95, 4),
     );
-    for f in (0..frames).rev() {
+    // Serum draws fewer, stronger waves: every other frame, and the last, so the layers read as a landscape.
+    for f in (0..frames).rev().filter(|f| f % 2 == 0 || *f == frames - 1) {
         let depth = f as f32 / (frames - 1) as f32;
         let samples = table.outline(f, POINTS);
         let at = |i: usize, s: f32| project(rect, depth, i as f32 / (POINTS - 1) as f32, s);
@@ -234,11 +234,11 @@ fn stack(
         painter.add(Shape::mesh(mesh));
         // A calm, dim teal for the body of the wave, and a lighter one only where it reaches its extremes (Serum's
         // ridges), so the picture reads as a landscape and not as a bundle of bright lines.
-        let alpha = (120.0 - 55.0 * depth) as u8;
+        let alpha = (150.0 - 60.0 * depth) as u8;
         painter.add(Shape::line(
             line,
             Stroke::new(
-                1.0_f32,
+                1.3_f32,
                 Color32::from_rgba_unmultiplied(95, 165, 145, alpha),
             ),
         ));
