@@ -424,3 +424,21 @@ fn the_dual_filter_band_pass_is_written_as_a_picture() {
         None,
     );
 }
+
+/// A resonant low pass in filter 1: its peak rises above the 0 dB line, where the shade stops.
+#[test]
+fn the_dual_filter_resonant_peak_is_written_as_a_picture() {
+    use honeydew_audio::dual_filter as d;
+    let mut module = ModuleInstance::new(d::DUAL_FILTER, 1);
+    module.params[d::CUTOFF] = 0.55;
+    module.params[d::RES] = 0.85;
+    module.params[d::P_BAL] = 0.0;
+    render_card(
+        "dual_filter_peak",
+        &mut module,
+        "Dual Filter",
+        panels::fx_dual_filter_height(),
+        None,
+        None,
+    );
+}
