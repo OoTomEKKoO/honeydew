@@ -207,6 +207,7 @@ fn render_card(
     title: &str,
     ui_height_u: f32,
     touched: Option<usize>,
+    panel: Option<&panels::Panel>,
 ) -> Canvas {
     let m = Metrics::from_pixels_per_point(1.0, UI_SCALE_PERCENT);
     let u = m.u_px();
@@ -219,7 +220,8 @@ fn render_card(
         (card.width() + 2.0 * MARGIN) as usize,
         (card.height() + 2.0 * MARGIN) as usize,
     );
-    let panel = panels::panel_for(module.type_id).expect("the module has a panel");
+    let panel =
+        panel.unwrap_or_else(|| panels::panel_for(module.type_id).expect("the module has a panel"));
     let mut state = PanelState::new(panel);
     // A knob turned just now (time 0 is the first frame's): the card shows what it does.
     state.touched = touched.map(|param| (param, 0.0));
@@ -273,6 +275,7 @@ fn the_wavetable_osc_card_is_written_as_a_picture() {
         "Grand Piano",
         panels::fx_wavetable_osc_height(),
         None,
+        None,
     );
     // Not blank: the card, its text and the 3D picture give many different colours.
     let mut colors: Vec<[u8; 3]> = canvas
@@ -300,5 +303,24 @@ fn the_wavetable_osc_envelope_shows_while_its_knob_turns() {
         "Grand Piano",
         panels::fx_wavetable_osc_height(),
         Some(w::DECAY),
+        None,
+    );
+}
+
+/// The alternative layout: a big WT Pos knob in the middle of the lower area.
+#[test]
+fn the_wavetable_osc_with_a_big_position_knob_is_written_as_a_picture() {
+    use honeydew_audio::wavetable_osc as w;
+    let mut module = ModuleInstance::new(w::WAVETABLE_OSC, 1);
+    module.params[w::TABLE] = 3.0 / (w::TABLE_ITEMS - 1) as f32;
+    module.params[w::POSITION] = 0.4;
+    let panel = panels::wavetable_osc_big_position_panel();
+    render_card(
+        "wavetable_osc_big_position",
+        &mut module,
+        "Grand Piano",
+        panels::fx_wavetable_osc_height(),
+        None,
+        Some(&panel),
     );
 }

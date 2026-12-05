@@ -22,11 +22,11 @@ use crate::theme::Accent;
 use crate::ui::UiCtx;
 
 /// The panel's rows in U: the Octave/Semi/Fine bar, the picture, the Phase/Rand bar, the knobs and the warp row.
-const ROWS: [f32; 5] = [1.4, 6.8, 2.6, 2.2, 2.6];
+const ROWS: [f32; 5] = [1.4, 6.8, 2.6, 2.2, 2.2];
 /// The card's height in U: the rows plus the card's header and bottom edge (`ui::rack::content_rect` takes 2 U and 1 px
 /// off a card's UI height; the rows are 13.8 and the margins of the picture and the two bars add 0.2, and 0.2 more
 /// covers the pixel at the smallest scale).
-pub const HEIGHT: f32 = 15.6 + 2.0 + 0.2;
+pub const HEIGHT: f32 = 15.2 + 2.0 + 0.2;
 /// The width of the Octave, Semi and Fine fields in U; Unison, Phase and Rand share what is left of the row.
 const FIELD_NARROW: f32 = 2.1;
 /// The Unison field is the one with the longest label.
@@ -612,15 +612,17 @@ field_draw!(unison_field, UNISON);
 field_draw!(phase_field, PHASE);
 field_draw!(rand_field, RAND);
 
-/// One warp: its amount knob, then the dropdown of its mode, as a group that fills half the row.
-fn warp_group(knob_id: u32, mode_id: u32, label: &'static str, amount: usize, mode: usize) -> Part {
-    hstack([
-        knob(knob_id, label).p(amount).w(Size::U(2.6)),
-        spinner(mode_id, "MODE")
-            .p(mode)
-            .compact()
-            .margins(0.4, 0.1, 0.4, 0.1),
-    ])
+/// The width of a small knob (the warp and envelope knobs) in U, and of a warp's mode dropdown.
+const WARP_KNOB: f32 = 2.6;
+const WARP_MODE_W: f32 = 2.8;
+
+/// The dropdown of a warp's mode.
+fn warp_mode(id: u32, mode: usize) -> Part {
+    spinner(id, "MODE")
+        .p(mode)
+        .compact()
+        .w(Size::U(WARP_MODE_W))
+        .margins(0.2, 0.1, 0.2, 0.1)
 }
 
 pub(in crate::panels) fn panel() -> Panel {
@@ -669,18 +671,96 @@ pub(in crate::panels) fn panel() -> Panel {
                     knob(8, "Level").p(w::LEVEL),
                 ])
                 .h(Size::U(ROWS[2])),
+                // The warp knobs stand outside, their dropdowns (half as wide as before) inside, next to each other.
                 hstack([
-                    warp_group(9, 15, "Warp 1", w::WARP1_AMOUNT, w::WARP1_MODE),
-                    warp_group(19, 20, "Warp 2", w::WARP2_AMOUNT, w::WARP2_MODE),
+                    knob(9, "Warp 1").p(w::WARP1_AMOUNT).w(Size::U(WARP_KNOB)),
+                    spacer(30),
+                    warp_mode(15, w::WARP1_MODE),
+                    warp_mode(20, w::WARP2_MODE),
+                    spacer(31),
+                    knob(19, "Warp 2").p(w::WARP2_AMOUNT).w(Size::U(WARP_KNOB)),
                 ])
                 .h(Size::U(ROWS[3])),
+                // The envelope knobs, as small as the warp knobs and close together in the middle.
                 hstack([
-                    knob(21, "Attack").p(w::ATTACK),
-                    knob(22, "Decay").p(w::DECAY),
-                    knob(23, "Sustain").p(w::SUSTAIN),
-                    knob(24, "Release").p(w::RELEASE),
+                    spacer(32),
+                    knob(21, "Attack").p(w::ATTACK).w(Size::U(WARP_KNOB)),
+                    knob(22, "Decay").p(w::DECAY).w(Size::U(WARP_KNOB)),
+                    knob(23, "Sustain").p(w::SUSTAIN).w(Size::U(WARP_KNOB)),
+                    knob(24, "Release").p(w::RELEASE).w(Size::U(WARP_KNOB)),
+                    spacer(33),
                 ])
                 .h(Size::U(ROWS[4])),
+            ]),
+            Accent::Osc,
+        )
+        .h(Size::U(ROWS[2] + ROWS[3] + ROWS[4])),
+    ]))
+}
+
+/// The same card with the WT Pos knob big in the middle of the lower area and the other knobs round it (preview of an
+/// alternative layout, ROADMAP section A).
+#[cfg(test)]
+pub(in crate::panels) fn panel_big_position() -> Panel {
+    let pair = |a: Part, b: Part| hstack([a, b]);
+    Panel::new(vstack([
+        hstack([
+            display(10)
+                .draw(octave_field)
+                .w(Size::U(FIELD_NARROW))
+                .margins(0.05, 0.08, 0.05, 0.08),
+            display(11)
+                .draw(semi_field)
+                .w(Size::U(FIELD_NARROW))
+                .margins(0.05, 0.08, 0.05, 0.08),
+            display(12)
+                .draw(fine_field)
+                .w(Size::U(FIELD_NARROW))
+                .margins(0.05, 0.08, 0.05, 0.08),
+            display(16)
+                .draw(unison_field)
+                .w(Size::U(FIELD_UNISON))
+                .margins(0.05, 0.08, 0.05, 0.08),
+            display(13)
+                .draw(phase_field)
+                .margins(0.05, 0.08, 0.05, 0.08),
+            display(14).draw(rand_field).margins(0.05, 0.08, 0.05, 0.08),
+        ])
+        .h(Size::U(ROWS[0])),
+        spinner(1, "Table")
+            .p(w::TABLE)
+            .draw(stack)
+            .margins(0.0, 0.1, 0.0, 0.1)
+            .h(Size::U(ROWS[1])),
+        tint(
+            hstack([
+                vstack([
+                    pair(knob(4, "Detune").p(w::DETUNE), knob(5, "Blend").p(w::BLEND)),
+                    hstack([
+                        knob(9, "Warp 1").p(w::WARP1_AMOUNT).w(Size::U(WARP_KNOB)),
+                        warp_mode(15, w::WARP1_MODE),
+                    ]),
+                    pair(
+                        knob(21, "Attack").p(w::ATTACK),
+                        knob(22, "Decay").p(w::DECAY),
+                    ),
+                ]),
+                vstack([
+                    knob(2, "WT Pos").p(w::POSITION).h(Size::U(5.0)),
+                    knob(8, "Level").p(w::LEVEL).h(Size::U(2.4)),
+                ])
+                .w(Size::U(5.6)),
+                vstack([
+                    pair(knob(3, "Spread").p(w::SPREAD), knob(7, "Pan").p(w::PAN)),
+                    hstack([
+                        warp_mode(20, w::WARP2_MODE),
+                        knob(19, "Warp 2").p(w::WARP2_AMOUNT).w(Size::U(WARP_KNOB)),
+                    ]),
+                    pair(
+                        knob(23, "Sustain").p(w::SUSTAIN),
+                        knob(24, "Release").p(w::RELEASE),
+                    ),
+                ]),
             ]),
             Accent::Osc,
         )
