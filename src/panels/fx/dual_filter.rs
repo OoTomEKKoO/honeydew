@@ -155,9 +155,8 @@ fn response_picture(
     haze.add_triangle(0, 1, 2);
     haze.add_triangle(1, 3, 2);
     painter.add(Shape::mesh(haze));
-    let faint = colors.text.to_color32().gamma_multiply(0.07);
     let label = colors.text.to_color32().gamma_multiply(0.45);
-    // No grid: only the frequency labels and the 0 dB line the shades end at.
+    // No grid and no 0 dB line: the sharp edge of the shades is the line.
     for hz in [100.0, 1000.0, 10_000.0] {
         let x = at(rect, hz, 0.0).x;
         let text = if hz >= 1000.0 {
@@ -173,11 +172,6 @@ fn response_picture(
             label,
         );
     }
-    let zero_y = at(rect, HZ_MIN, 0.0).y;
-    painter.line_segment(
-        [pos2(rect.left(), zero_y), pos2(rect.right(), zero_y)],
-        Stroke::new(m.t(), faint),
-    );
     let curves: Vec<[f32; 3]> = (0..POINTS)
         .map(|i| {
             let hz = HZ_MIN * (HZ_MAX / HZ_MIN).powf(i as f32 / (POINTS - 1) as f32);
