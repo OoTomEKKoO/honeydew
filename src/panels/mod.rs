@@ -77,6 +77,16 @@ pub fn fx_wavetable_osc_height() -> f32 {
     fx::wavetable_osc::HEIGHT
 }
 
+/// The rect of a Wavetable Osc's 3D picture, where a dragged library file is dropped ([`crate::ui::rack`]).
+pub fn fx_wavetable_osc_picture(
+    module: &ModuleInstance,
+    state: &PanelState,
+    content: Rect,
+    u: f32,
+) -> Option<Rect> {
+    fx::wavetable_osc::picture_rect(module, state, content, u)
+}
+
 /// The card height of an MSEG, in U ([`crate::ui::rack`]).
 pub fn fx_mseg_height() -> f32 {
     fx::mseg::HEIGHT
@@ -660,6 +670,9 @@ pub struct PanelState {
     pub held: Option<usize>,
     /// [`Self::held`] as the pass before left it: what the card's pictures show.
     pub held_shown: Option<usize>,
+    /// The overlay a card's picture is showing: the param whose knob was held and, once it was let go, the time (in
+    /// seconds of the UI clock) it was let go at, from which the overlay fades out.
+    pub shown: Option<(usize, Option<f64>)>,
 }
 
 impl PanelState {

@@ -2933,6 +2933,18 @@ impl RackPanel {
             module.file.table_target = osc as u8;
             edits.sample = true;
         }
+        // A library file dragged over a Wavetable Osc's card is dropped as its table.
+        if module.type_id == honeydew_audio::wavetable_osc::WAVETABLE_OSC {
+            let window =
+                crate::panels::fx_wavetable_osc_picture(module, state, content, cx.m.u(1.0))
+                    .unwrap_or(content);
+            crate::ui::file_drag::wavetable_card(
+                ui,
+                cx,
+                (self.channel, module.instance_id),
+                (content, window),
+            );
+        }
         if module.type_id == slicer::TYPE_ID {
             let (id, u) = (base.with("loop"), cx.m.u(1.0));
             let asked = slicer::asks_for_loop(ui, id, module, state, content, u, &shown.settings);

@@ -27,10 +27,12 @@ const ROWS: [f32; 5] = [1.4, 6.8, 2.6, 2.2, 2.2];
 /// off a card's UI height; the rows are 13.8 and the margins of the picture and the two bars add 0.2, and 0.2 more
 /// covers the pixel at the smallest scale).
 pub const HEIGHT: f32 = 15.2 + LEVEL_EXTRA + 2.0 + 0.2;
-/// The width of the Octave, Semi and Fine fields in U; Unison, Phase and Rand share what is left of the row.
-const FIELD_NARROW: f32 = 2.1;
-/// The Unison field is the one with the longest label.
-const FIELD_UNISON: f32 = 3.9;
+/// The widths of the value fields in U (every label has three letters, so the width follows the value: Octave `+3`,
+/// Semi `+12`, Fine `-100`, Unison one digit); Phase and Rand share what is left of the row.
+const FIELD_OCT: f32 = 2.1;
+const FIELD_SEMI: f32 = 2.6;
+const FIELD_FINE: f32 = 3.0;
+const FIELD_UNISON: f32 = 2.0;
 /// The value fields' number colour, a lime green as Serum's.
 const LIME: Color32 = Color32::from_rgb(160, 225, 70);
 /// Points drawn per frame (the table's own length is 2048; this is plenty for a picture a few hundred pixels wide).
@@ -331,27 +333,49 @@ fn stack(
     // A soft glow behind the line, then the line: the current wave is the one bright thing in the picture.
     painter.add(Shape::line(
         line.clone(),
-        Stroke::new(6.0_f32, Color32::from_rgba_unmultiplied(255, 230, 20, 50)),
+        Stroke::new(4.0_f32, Color32::from_rgba_unmultiplied(255, 230, 20, 45)),
     ));
-    painter.add(Shape::line(line, Stroke::new(2.6_f32, bright)));
+    painter.add(Shape::line(line, Stroke::new(1.6_f32, bright)));
 
-    // While a knob of the envelope or the unison is held, the picture shows what it does; let go, it is gone.
-    match state.held_shown {
-        Some(held) if (w::ATTACK..=w::RELEASE).contains(&held) => {
-            envelope_picture(ui, cx, rect, &module.params, held);
+    // While a knob of the envelope or the unison is held, the picture shows what it does; let go, it fades out.
+    let now = ui.input(|i| i.time);
+    if let Some(held) = state.held_shown {
+        state.shown = Some((held, None));
+    } else if let Some((held, None)) = state.shown {
+        state.shown = Some((held, Some(now)));
+    }
+    if let Some((held, since)) = state.shown {
+        let strength = since.map_or(1.0, |at| 1.0 - ((now - at) as f32 / OVERLAY_FADE));
+        if strength <= 0.0 {
+            state.shown = None;
+        } else {
+            if strength < 1.0 {
+                ui.ctx().request_repaint();
+            }
+            if (w::ATTACK..=w::RELEASE).contains(&held) {
+                envelope_picture(ui, cx, rect, &module.params, held, strength);
+            } else if UNISON_PARAMS.contains(&held) {
+                unison_picture(ui, cx, rect, &module.params, held, strength);
+            }
         }
-        Some(held) if UNISON_PARAMS.contains(&held) => {
-            unison_picture(ui, cx, rect, &module.params, held);
-        }
-        _ => {}
     }
     Vec::new()
 }
 
+/// How long an overlay takes to fade out once its knob is let go, in seconds.
+const OVERLAY_FADE: f32 = 0.25;
+
 /// The envelope of the level (Attack, Decay, Sustain, Release) drawn over the picture in `rect`: a dim plate, then the
 /// curve with a faint area, a short hold (the key held down) before the release, and the knob being held named with
 /// its value.
-fn envelope_picture(ui: &mut Ui, cx: &UiCtx, rect: Rect, params: &[f32], touched: usize) {
+fn envelope_picture(
+    ui: &mut Ui,
+    cx: &UiCtx,
+    rect: Rect,
+    params: &[f32],
+    touched: usize,
+    strength: f32,
+) {
     let at = |i: usize| params.get(i).copied().unwrap_or(0.0);
     let times = [at(w::ATTACK), at(w::DECAY), at(w::RELEASE)].map(w::envelope_seconds);
     let sustain = at(w::SUSTAIN).clamp(0.0, 1.0);
@@ -368,7 +392,7 @@ fn envelope_picture(ui: &mut Ui, cx: &UiCtx, rect: Rect, params: &[f32], touched
     // The stage letters stand under the baseline, inside the picture.
     let base = plate.bottom() - plate.height() * 0.14;
     let y_at = |level: f32| base - plate.height() * 0.7 * level;
-    let fade = |c: Color32| c;
+    let fade = |c: Color32| c.gamma_multiply(strength);
     let painter = ui.painter();
     painter.rect_filled(
         rect,
@@ -461,7 +485,7 @@ const UNISON_PARAMS: [usize; 4] = [w::UNISON, w::DETUNE, w::BLEND, w::SPREAD];
 /// (Detune pulls them apart from the middle) and as tall as its level (Blend raises the outer voices), and under the
 /// baseline a strip from L to R with a dot for each voice where Spread puts it in the stereo field. The knob being held
 /// is named top left with its value.
-fn unison_picture(ui: &mut Ui, cx: &UiCtx, rect: Rect, params: &[f32], held: usize) {
+fn unison_picture(ui: &mut Ui, cx: &UiCtx, rect: Rect, params: &[f32], held: usize, strength: f32) {
     let at = |i: usize| params.get(i).copied().unwrap_or(0.0).clamp(0.0, 1.0);
     let voices = (at(w::UNISON) * (w::MAX_UNISON - 1) as f32).round() as usize + 1;
     let (detune, blend, spread) = (at(w::DETUNE), at(w::BLEND), at(w::SPREAD));
@@ -469,10 +493,19 @@ fn unison_picture(ui: &mut Ui, cx: &UiCtx, rect: Rect, params: &[f32], held: usi
     let strip_h = plate.height() * 0.14;
     let base = plate.bottom() - strip_h * 1.6;
     let top = plate.top() + plate.height() * 0.2;
-    let lit = Color32::from_rgb(160, 232, 120);
-    let dim = cx.theme.colors.text.to_color32().gamma_multiply(0.45);
+    let lit = Color32::from_rgb(160, 232, 120).gamma_multiply(strength);
+    let dim = cx
+        .theme
+        .colors
+        .text
+        .to_color32()
+        .gamma_multiply(0.45 * strength);
     let painter = ui.painter();
-    painter.rect_filled(rect, 0.0, Color32::from_rgba_unmultiplied(12, 16, 18, 235));
+    painter.rect_filled(
+        rect,
+        0.0,
+        Color32::from_rgba_unmultiplied(12, 16, 18, 235).gamma_multiply(strength),
+    );
     painter.line_segment(
         [pos2(plate.left(), base), pos2(plate.right(), base)],
         Stroke::new(1.0_f32, dim.gamma_multiply(0.6)),
@@ -587,7 +620,7 @@ const FINE: Field = Field {
     show: signed,
 };
 const UNISON: Field = Field {
-    label: "UNISON",
+    label: "UNI",
     param: w::UNISON,
     min: 1.0,
     max: 8.0,
@@ -595,7 +628,7 @@ const UNISON: Field = Field {
     show: |v| format!("{}", v.round() as i32),
 };
 const PHASE: Field = Field {
-    label: "PHASE",
+    label: "PHA",
     param: w::PHASE,
     min: 0.0,
     max: 360.0,
@@ -603,7 +636,7 @@ const PHASE: Field = Field {
     show: |v| format!("{}°", v.round() as i32),
 };
 const RAND: Field = Field {
-    label: "RAND",
+    label: "RAN",
     param: w::RAND,
     min: 0.0,
     max: 100.0,
@@ -742,6 +775,19 @@ fn warp_mode(id: u32, mode: usize) -> Part {
         .margins(WARP_LABEL, 0.0, 0.1, 0.0)
 }
 
+/// The rect of the 3D picture (points), where a library file dragged over the card is dropped as its table. `u` is the
+/// card's point per U and `content` its content rect, as [`crate::panels::place`] takes them.
+pub fn picture_rect(
+    module: &ModuleInstance,
+    state: &PanelState,
+    content: Rect,
+    u: f32,
+) -> Option<Rect> {
+    let panel = crate::panels::panel_for(w::WAVETABLE_OSC)?;
+    let placed = crate::panels::place(panel, module, state, content, u);
+    placed.iter().find(|(l, _)| l.id == 1).map(|(_, r)| *r)
+}
+
 /// The card: the value fields, the picture, and under it the knobs with the WT Pos knob big in the middle (the owner
 /// picked this layout from two previews) and the other knobs round it, and Level under it.
 pub(in crate::panels) fn panel() -> Panel {
@@ -750,15 +796,15 @@ pub(in crate::panels) fn panel() -> Panel {
         hstack([
             display(10)
                 .draw(octave_field)
-                .w(Size::U(FIELD_NARROW))
+                .w(Size::U(FIELD_OCT))
                 .margins(0.05, 0.08, 0.05, 0.08),
             display(11)
                 .draw(semi_field)
-                .w(Size::U(FIELD_NARROW))
+                .w(Size::U(FIELD_SEMI))
                 .margins(0.05, 0.08, 0.05, 0.08),
             display(12)
                 .draw(fine_field)
-                .w(Size::U(FIELD_NARROW))
+                .w(Size::U(FIELD_FINE))
                 .margins(0.05, 0.08, 0.05, 0.08),
             display(16)
                 .draw(unison_field)

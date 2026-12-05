@@ -70,6 +70,8 @@ pub enum Place {
     Pad { channel: usize, pad: usize },
     /// The loop of the Slicer with instance id `instance_id` on channel `channel` (the rebuilt Slicer, fork).
     Slicer { channel: usize, instance_id: i32 },
+    /// The custom table of the Wavetable Osc with instance id `instance_id` on channel `channel`.
+    Wavetable { channel: usize, instance_id: i32 },
 }
 
 /// What was dropped this frame ([`end_frame`]).
@@ -275,7 +277,7 @@ pub fn playlist(
         }
         // A pad's row is the drum editor's ([`drum_rows`]), a Slicer's card the rack's ([`slicer_card`]): never found
         // over the playlist.
-        Place::Pad { .. } | Place::Slicer { .. } => return,
+        Place::Pad { .. } | Place::Slicer { .. } | Place::Wavetable { .. } => return,
         Place::Insert { .. } => {
             let y = y.clamp(area.top(), area.bottom().max(area.top()));
             vec![Shape::line_segment(
@@ -531,6 +533,38 @@ pub fn slicer_card(
     (channel, instance_id): (usize, i32),
     (rect, window): (Rect, Rect),
 ) {
+    drop_card(
+        ui,
+        cx,
+        Place::Slicer {
+            channel,
+            instance_id,
+        },
+        (rect, window),
+    );
+}
+
+/// The Wavetable Osc card's drop target: a library file dragged over `rect` (the card's content) is the target
+/// ([`Place::Wavetable`]), marked with the pulsing outline on `window` (the 3D picture): the file becomes its table.
+pub fn wavetable_card(
+    ui: &Ui,
+    cx: &UiCtx,
+    (channel, instance_id): (usize, i32),
+    (rect, window): (Rect, Rect),
+) {
+    drop_card(
+        ui,
+        cx,
+        Place::Wavetable {
+            channel,
+            instance_id,
+        },
+        (rect, window),
+    );
+}
+
+/// What [`slicer_card`] and [`wavetable_card`] share: `place` is the target while the drag is over `rect`.
+fn drop_card(ui: &Ui, cx: &UiCtx, place: Place, (rect, window): (Rect, Rect)) {
     let ctx = ui.ctx();
     let mut s = state(ctx);
     if s.dragged.is_none() {
@@ -556,14 +590,7 @@ pub fn slicer_card(
             StrokeKind::Inside,
         ),
     ];
-    s.target = Some((
-        ctx.cumulative_frame_nr(),
-        Place::Slicer {
-            channel,
-            instance_id,
-        },
-        shapes,
-    ));
+    s.target = Some((ctx.cumulative_frame_nr(), place, shapes));
     keep(ctx, s);
     ctx.request_repaint();
 }
@@ -915,6 +942,40 @@ mod tests {
         s.target = None;
         keep(&ctx, s);
         assert_eq!(target(pos2(50.0, 50.0)), None);
+    }
+
+    /// A drag over the Wavetable Osc card makes it the drop target as well.
+    #[test]
+    fn a_drag_over_the_wavetable_card_is_its_drop_target() {
+        use crate::theme::theme_by_id;
+        let theme = theme_by_id(0);
+        let m =
+            crate::metrics::Metrics::from_pixels_per_point(1.0, crate::metrics::DEFAULT_UI_SCALE);
+        let cx = UiCtx {
+            theme: &theme,
+            m: &m,
+        };
+        let ctx = Context::default();
+        start(&ctx, Path::new("table.wav"), "table");
+        let rect = Rect::from_min_size(pos2(0.0, 100.0), vec2(400.0, 300.0));
+        let _ = ctx.run(
+            eframe::egui::RawInput {
+                events: vec![eframe::egui::Event::PointerMoved(pos2(50.0, 150.0))],
+                ..Default::default()
+            },
+            |ctx| {
+                eframe::egui::CentralPanel::default().show(ctx, |ui| {
+                    wavetable_card(ui, &cx, (2, 5), (rect, rect.shrink(10.0)));
+                });
+            },
+        );
+        assert_eq!(
+            state(&ctx).target.map(|t| t.1),
+            Some(Place::Wavetable {
+                channel: 2,
+                instance_id: 5
+            })
+        );
     }
 
     /// A drag held over a track header fires once after a second (returning that header), starts again on another

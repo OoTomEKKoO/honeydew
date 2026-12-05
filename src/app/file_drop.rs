@@ -32,7 +32,8 @@ use crate::ui::UiCtx;
 use crate::ui::clips::{ClipRef, end_tick};
 use crate::ui::file_drag::{self, Dropped, Place};
 use crate::ui::views::sample_picker::{
-    Decoded, drop_clip, drop_decode, drop_decode_pad, drop_decode_slicer, drop_slicer, load_sample,
+    Decoded, drop_clip, drop_decode, drop_decode_pad, drop_decode_slicer, drop_decode_table,
+    drop_slicer, drop_table, load_sample,
 };
 use crate::ui::views::{Nav, Overlay, preset_picker};
 
@@ -110,6 +111,12 @@ impl HoneydewApp {
                     instance_id,
                 }) => paths.first().and_then(|p| {
                     drop_decode_slicer(&self.song, (channel, instance_id), p, &self.files)
+                }),
+                Some(Place::Wavetable {
+                    channel,
+                    instance_id,
+                }) => paths.first().and_then(|p| {
+                    drop_decode_table(&self.song, (channel, instance_id), p, &self.files)
                 }),
                 _ => None,
             };
@@ -270,6 +277,22 @@ impl HoneydewApp {
                 let (song, files) = (&mut self.song, &self.files);
                 let at = (channel, instance_id);
                 if drop_slicer(song, at, &path, decoded, files, &mut self.audio.samples) {
+                    self.song_edited(SongEdit::Final, tick);
+                } else {
+                    self.drop_failed(&path, &error);
+                }
+            }
+            return;
+        }
+        // A Wavetable Osc's table (a drop on its picture): one final edit.
+        if let Some(Place::Wavetable {
+            channel,
+            instance_id,
+        }) = place
+        {
+            if let Some((path, decoded)) = picks.into_iter().next() {
+                let error = decoded.error.clone().unwrap_or_default();
+                if drop_table(&mut self.song, (channel, instance_id), &path, &decoded) {
                     self.song_edited(SongEdit::Final, tick);
                 } else {
                     self.drop_failed(&path, &error);

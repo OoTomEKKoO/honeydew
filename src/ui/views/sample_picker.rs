@@ -1051,6 +1051,51 @@ pub(crate) fn drop_decode_slicer(
     }))
 }
 
+/// The decode of a file dropped on a Wavetable Osc's picture, on a worker: `None` when `id` of `channel` is no such
+/// osc.
+pub(crate) fn drop_decode_table(
+    song: &Song,
+    (channel, id): (usize, i32),
+    path: &Path,
+    files: &ProjectFiles,
+) -> Option<Receiver<Vec<(PathBuf, Decoded)>>> {
+    let module = song.channels.get(channel)?.rack.get(id)?;
+    (module.type_id == honeydew_audio::wavetable_osc::WAVETABLE_OSC).then_some(())?;
+    let (key, read) = (sample_key(files, path), pick_bytes(files, path));
+    let path = path.to_owned();
+    Some(spawn(move || {
+        let decoded = decode_pick(key, read(), false, None, None);
+        vec![(path, decoded)]
+    }))
+}
+
+/// Gives the Wavetable Osc `id` of channel `channel` the dropped file `path` (as its decode left it) as its custom
+/// table and sets its Table to `Custom`, as the picker's pick does. `false`, and nothing changed, for a file that did
+/// not decode, is too short for a table, or a module that is no osc.
+pub(crate) fn drop_table(
+    song: &mut Song,
+    (channel, id): (usize, i32),
+    path: &Path,
+    decoded: &Decoded,
+) -> bool {
+    use honeydew_audio::wavetable_osc as w;
+    let Some(module) = song
+        .channels
+        .get_mut(channel)
+        .and_then(|c| c.rack.get_mut(id))
+        .filter(|m| m.type_id == w::WAVETABLE_OSC)
+    else {
+        return false;
+    };
+    let Some(table) = (decoded.wave.as_ref()).and_then(|wave| table_from_sample(&wave.data, path))
+    else {
+        return false;
+    };
+    module.file.tables[0] = Some(table);
+    module.params[w::TABLE] = 1.0;
+    true
+}
+
 /// Gives the Slicer `id` of channel `channel` the dropped loop `path`, as its decode (`decoded`) left it, as the picker's
 /// pick does ([`show_module`]): its `PATH` names the file, `samples` takes the decode, and a Slicer with its AUTO flag on
 /// gets AUTO's clip. `false`, and nothing changed, for a file that did not decode or the module does not take.
@@ -1680,5 +1725,50 @@ mod table_tests {
         // A file too short, and one with no name, make none.
         assert!(table_from_sample(&sample(vec![0.3], None), Path::new("a.wav")).is_none());
         assert!(table_from_sample(&sample(vec![0.0; 100], None), Path::new("")).is_none());
+    }
+
+    /// A file dropped on a Wavetable Osc's picture becomes its custom table and the Table menu says `Custom`; any other
+    /// module, and a file too short for a table, change nothing.
+    #[test]
+    fn a_dropped_file_becomes_the_oscs_custom_table() {
+        use honeydew_audio::wavetable_osc as w;
+        let wave: Vec<f32> = (0..2 * 2048)
+            .map(|i| (i as f32 * 0.01).sin() * 0.5)
+            .collect();
+        let decoded = |data: Vec<f32>| Decoded {
+            samples: SampleCache::default(),
+            wave: Some(Waveform::new(Arc::new(sample(data, None)))),
+            error: None,
+        };
+        let mut song = Song::default();
+        song.add_channel(crate::song::ChannelKind::Rack);
+        let id = song.channels[1].rack.add(w::WAVETABLE_OSC);
+        let other = song.channels[1].rack.add(w::WAVETABLE_OSC + 1);
+        let at = (1, id);
+        // Too short: nothing changes.
+        assert!(!drop_table(
+            &mut song,
+            at,
+            Path::new("a.wav"),
+            &decoded(vec![0.3])
+        ));
+        assert!(song.channels[1].rack.get(id).unwrap().file.tables[0].is_none());
+        // A good file: the table is in and Table is the last item (Custom).
+        assert!(drop_table(
+            &mut song,
+            at,
+            Path::new("/x/Pad.wav"),
+            &decoded(wave.clone())
+        ));
+        let osc = song.channels[1].rack.get(id).unwrap();
+        assert_eq!(osc.file.tables[0].as_ref().unwrap().name, "Pad");
+        assert_eq!(osc.params[w::TABLE], 1.0);
+        // Another module takes none.
+        assert!(!drop_table(
+            &mut song,
+            (1, other),
+            Path::new("a.wav"),
+            &decoded(wave)
+        ));
     }
 }
