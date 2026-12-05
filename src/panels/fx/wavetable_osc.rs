@@ -263,7 +263,7 @@ fn stack(
     }
 
     // The current wave: bright, with a faint yellow area under it down to the floor, as Serum's.
-    let bright = Color32::from_rgb(255, 235, 60);
+    let bright = Color32::from_rgb(255, 230, 20);
     let samples = wave(&table, pos);
     let line: Vec<Pos2> = samples
         .iter()
@@ -271,7 +271,7 @@ fn stack(
         .map(|(i, &s)| project(rect, pos, i as f32 / (POINTS - 1) as f32, s))
         .collect();
     let mut mesh = Mesh::default();
-    let tint = Color32::from_rgba_unmultiplied(255, 235, 60, 45);
+    let tint = Color32::from_rgba_unmultiplied(235, 215, 20, 120);
     for (i, p) in line.iter().enumerate() {
         mesh.colored_vertex(*p, tint);
         mesh.colored_vertex(
@@ -285,7 +285,12 @@ fn stack(
         mesh.add_triangle(k + 1, k + 3, k + 2);
     }
     painter.add(Shape::mesh(mesh));
-    painter.add(Shape::line(line, Stroke::new(2.0_f32, bright)));
+    // A soft glow behind the line, then the line: the current wave is the one bright thing in the picture.
+    painter.add(Shape::line(
+        line.clone(),
+        Stroke::new(6.0_f32, Color32::from_rgba_unmultiplied(255, 230, 20, 50)),
+    ));
+    painter.add(Shape::line(line, Stroke::new(2.6_f32, bright)));
     Vec::new()
 }
 
