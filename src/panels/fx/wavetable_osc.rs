@@ -627,7 +627,7 @@ fn warp_mode(id: u32, mode: usize) -> Part {
     spinner(id, "MODE")
         .p(mode)
         .compact()
-        .margins(WARP_LABEL, 0.2, 0.1, 0.2)
+        .margins(WARP_LABEL, 0.0, 0.1, 0.0)
 }
 
 /// The card: the value fields, the picture, and under it the knobs with the WT Pos knob big in the middle (the owner
