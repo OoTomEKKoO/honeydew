@@ -615,6 +615,15 @@ field_draw!(rand_field, RAND);
 /// The width of a small knob (the warp and envelope knobs) in U, and of a warp's mode dropdown.
 const WARP_KNOB: f32 = 2.6;
 const WARP_MODE_W: f32 = 2.8;
+/// The space over a warp dropdown, in U: the height of the label above its knob, so that the dropdown stands level
+/// with the knob.
+const WARP_LABEL: f32 = 0.8;
+/// The big WT Pos knob stands in a cell of this height in U (Level under it keeps its place); it is 20 percent smaller
+/// than the cell allowed, so margins round it (margins add to a part's height: the knob's own height is the cell less
+/// the two margins at the top and bottom).
+const WT_POS_CELL: f32 = 5.0;
+const WT_POS_TOP: f32 = 0.55;
+const WT_POS_SIDE: f32 = 1.0;
 
 /// The dropdown of a warp's mode.
 fn warp_mode(id: u32, mode: usize) -> Part {
@@ -622,86 +631,12 @@ fn warp_mode(id: u32, mode: usize) -> Part {
         .p(mode)
         .compact()
         .w(Size::U(WARP_MODE_W))
-        .margins(0.2, 0.1, 0.2, 0.1)
+        .margins(WARP_LABEL, 0.2, 0.1, 0.2)
 }
 
+/// The card: the value fields, the picture, and under it the knobs with the WT Pos knob big in the middle (the owner
+/// picked this layout from two previews) and the other knobs round it, and Level under it.
 pub(in crate::panels) fn panel() -> Panel {
-    Panel::new(vstack([
-        // Serum's value fields in one slim row over the picture: Octave, Semi, Fine, Unison, Phase and Rand.
-        hstack([
-            // Octave, Semi and Fine are short numbers: narrow; the three longer labels share the rest.
-            display(10)
-                .draw(octave_field)
-                .w(Size::U(FIELD_NARROW))
-                .margins(0.05, 0.08, 0.05, 0.08),
-            display(11)
-                .draw(semi_field)
-                .w(Size::U(FIELD_NARROW))
-                .margins(0.05, 0.08, 0.05, 0.08),
-            display(12)
-                .draw(fine_field)
-                .w(Size::U(FIELD_NARROW))
-                .margins(0.05, 0.08, 0.05, 0.08),
-            display(16)
-                .draw(unison_field)
-                .w(Size::U(FIELD_UNISON))
-                .margins(0.05, 0.08, 0.05, 0.08),
-            display(13)
-                .draw(phase_field)
-                .margins(0.05, 0.08, 0.05, 0.08),
-            display(14).draw(rand_field).margins(0.05, 0.08, 0.05, 0.08),
-        ])
-        .h(Size::U(ROWS[0])),
-        // The picture is the table menu: a tap on it opens the list of tables.
-        spinner(1, "Table")
-            .p(w::TABLE)
-            .draw(stack)
-            .margins(0.0, 0.1, 0.0, 0.1)
-            .h(Size::U(ROWS[1])),
-        // The knobs, in the GM Synth's OSC accent: the sound, the two warps (each a knob with its dropdown) and the
-        // envelope of the level.
-        tint(
-            vstack([
-                hstack([
-                    knob(2, "WT Pos").p(w::POSITION),
-                    knob(4, "Detune").p(w::DETUNE),
-                    knob(5, "Blend").p(w::BLEND),
-                    knob(3, "Spread").p(w::SPREAD),
-                    knob(7, "Pan").p(w::PAN),
-                    knob(8, "Level").p(w::LEVEL),
-                ])
-                .h(Size::U(ROWS[2])),
-                // The warp knobs stand outside, their dropdowns (half as wide as before) inside, next to each other.
-                hstack([
-                    knob(9, "Warp 1").p(w::WARP1_AMOUNT).w(Size::U(WARP_KNOB)),
-                    spacer(30),
-                    warp_mode(15, w::WARP1_MODE),
-                    warp_mode(20, w::WARP2_MODE),
-                    spacer(31),
-                    knob(19, "Warp 2").p(w::WARP2_AMOUNT).w(Size::U(WARP_KNOB)),
-                ])
-                .h(Size::U(ROWS[3])),
-                // The envelope knobs, as small as the warp knobs and close together in the middle.
-                hstack([
-                    spacer(32),
-                    knob(21, "Attack").p(w::ATTACK).w(Size::U(WARP_KNOB)),
-                    knob(22, "Decay").p(w::DECAY).w(Size::U(WARP_KNOB)),
-                    knob(23, "Sustain").p(w::SUSTAIN).w(Size::U(WARP_KNOB)),
-                    knob(24, "Release").p(w::RELEASE).w(Size::U(WARP_KNOB)),
-                    spacer(33),
-                ])
-                .h(Size::U(ROWS[4])),
-            ]),
-            Accent::Osc,
-        )
-        .h(Size::U(ROWS[2] + ROWS[3] + ROWS[4])),
-    ]))
-}
-
-/// The same card with the WT Pos knob big in the middle of the lower area and the other knobs round it (preview of an
-/// alternative layout, ROADMAP section A).
-#[cfg(test)]
-pub(in crate::panels) fn panel_big_position() -> Panel {
     let pair = |a: Part, b: Part| hstack([a, b]);
     Panel::new(vstack([
         hstack([
@@ -735,7 +670,10 @@ pub(in crate::panels) fn panel_big_position() -> Panel {
         tint(
             hstack([
                 vstack([
-                    pair(knob(4, "Detune").p(w::DETUNE), knob(5, "Blend").p(w::BLEND)),
+                    pair(
+                        knob(4, "Detune").p(w::DETUNE),
+                        knob(3, "Spread").p(w::SPREAD),
+                    ),
                     hstack([
                         knob(9, "Warp 1").p(w::WARP1_AMOUNT).w(Size::U(WARP_KNOB)),
                         warp_mode(15, w::WARP1_MODE),
@@ -746,12 +684,15 @@ pub(in crate::panels) fn panel_big_position() -> Panel {
                     ),
                 ]),
                 vstack([
-                    knob(2, "WT Pos").p(w::POSITION).h(Size::U(5.0)),
+                    knob(2, "WT Pos")
+                        .p(w::POSITION)
+                        .h(Size::U(WT_POS_CELL - 2.0 * WT_POS_TOP))
+                        .margins(WT_POS_TOP, WT_POS_SIDE, WT_POS_TOP, WT_POS_SIDE),
                     knob(8, "Level").p(w::LEVEL).h(Size::U(2.4)),
                 ])
                 .w(Size::U(5.6)),
                 vstack([
-                    pair(knob(3, "Spread").p(w::SPREAD), knob(7, "Pan").p(w::PAN)),
+                    pair(knob(5, "Blend").p(w::BLEND), knob(7, "Pan").p(w::PAN)),
                     hstack([
                         warp_mode(20, w::WARP2_MODE),
                         knob(19, "Warp 2").p(w::WARP2_AMOUNT).w(Size::U(WARP_KNOB)),

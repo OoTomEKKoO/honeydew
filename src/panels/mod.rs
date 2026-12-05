@@ -77,12 +77,6 @@ pub fn fx_wavetable_osc_height() -> f32 {
     fx::wavetable_osc::HEIGHT
 }
 
-/// The Wavetable Osc's alternative layout with a big WT Pos knob in the middle (picture previews only).
-#[cfg(test)]
-pub fn wavetable_osc_big_position_panel() -> Panel {
-    fx::wavetable_osc::panel_big_position()
-}
-
 /// The card height of an MSEG, in U ([`crate::ui::rack`]).
 pub fn fx_mseg_height() -> f32 {
     fx::mseg::HEIGHT

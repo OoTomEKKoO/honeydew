@@ -306,21 +306,3 @@ fn the_wavetable_osc_envelope_shows_while_its_knob_turns() {
         None,
     );
 }
-
-/// The alternative layout: a big WT Pos knob in the middle of the lower area.
-#[test]
-fn the_wavetable_osc_with_a_big_position_knob_is_written_as_a_picture() {
-    use honeydew_audio::wavetable_osc as w;
-    let mut module = ModuleInstance::new(w::WAVETABLE_OSC, 1);
-    module.params[w::TABLE] = 3.0 / (w::TABLE_ITEMS - 1) as f32;
-    module.params[w::POSITION] = 0.4;
-    let panel = panels::wavetable_osc_big_position_panel();
-    render_card(
-        "wavetable_osc_big_position",
-        &mut module,
-        "Grand Piano",
-        panels::fx_wavetable_osc_height(),
-        None,
-        Some(&panel),
-    );
-}
