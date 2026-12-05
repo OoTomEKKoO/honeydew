@@ -18,6 +18,7 @@ const SPEC: &[(&str, &[&str])] = &[
             "SuperSaw",
             "Transistor Bass",
             "Wavetable Osc",
+            "FM Mod",
         ],
     ),
     (
@@ -183,7 +184,7 @@ fn every_current_effect_is_listed_once_and_legacy_ids_never() {
         .chain([&params::DE_ESSER, &params::DENOISE, &params::HALF_TIME])
         .chain([&params::SNAKE, &params::MSEG])
         // The Wavetable Osc is a module of the SYNTH section, listed like the effects.
-        .chain([&params::WAVETABLE_OSC])
+        .chain([&params::WAVETABLE_OSC, &params::FM_MOD])
         .filter(|m| !m.legacy)
         .map(|m| m.id)
         .collect();
@@ -236,7 +237,10 @@ fn where_no_instrument_goes_the_list_leaves_out_instrument_the_synths_and_the_no
         let some = names(&super::rows("", sort, Takes::Effects));
         let synths = SYNTH_IDS.map(|(name, _)| name);
         // The Wavetable Osc is a module of the SYNTH section; a channel without instruments does not list it.
-        let synths: Vec<&str> = synths.into_iter().chain(["Wavetable Osc"]).collect();
+        let synths: Vec<&str> = synths
+            .into_iter()
+            .chain(["Wavetable Osc", "FM Mod"])
+            .collect();
         let lemon = [
             "Lemon Trio",
             "Lemon Sampler",
@@ -1006,6 +1010,7 @@ fn top_level_lists_the_actions_then_the_instruments_then_the_effects_each_by_typ
             "Snake",
             "MSEG",
             "Wavetable Osc",
+            "FM Mod",
             "Lemon Balance",
             "Lemon Chorus",
             "Lemon Delay",
