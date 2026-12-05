@@ -271,3 +271,25 @@ fn the_wavetable_osc_card_is_written_as_a_picture() {
     colors.dedup();
     assert!(colors.len() > 200, "{} colours", colors.len());
 }
+
+/// Tables with more change from frame to frame, to judge the picture on more than the first table's smooth hills.
+#[test]
+fn the_wavetable_osc_card_with_livelier_tables_is_written_as_pictures() {
+    use honeydew_audio::wavetable_osc as w;
+    for (index, name) in [
+        (3, "vowels"),
+        (6, "hard_sync"),
+        (9, "phase_scramble"),
+        (10, "hollow_bell"),
+    ] {
+        let mut module = ModuleInstance::new(w::WAVETABLE_OSC, 1);
+        module.params[w::TABLE] = index as f32 / (w::TABLE_ITEMS - 1) as f32;
+        module.params[w::POSITION] = 0.4;
+        render_card(
+            &format!("wavetable_osc_{name}"),
+            &mut module,
+            "Grand Piano",
+            panels::fx_wavetable_osc_height(),
+        );
+    }
+}
