@@ -6,7 +6,7 @@
 use eframe::egui::{Color32, Id, Mesh, Pos2, Rect, Shape, Stroke, Ui, pos2};
 use honeydew_audio::dual_filter as d;
 
-use super::wavetable_osc::{Field, LIME, backdrop, field};
+use super::wavetable_osc::{Field, field};
 use crate::metrics::FontSize;
 use crate::panels::build::*;
 use crate::panels::{Ink, PanelState};
@@ -32,8 +32,13 @@ const DB_TOP: f32 = 24.0;
 const DB_BOTTOM: f32 = -36.0;
 /// The sample rate the picture's formulas assume.
 const SAMPLE_RATE: f32 = 48_000.0;
-/// The second filter's colour in the picture.
-const BLUE: Color32 = Color32::from_rgb(120, 170, 220);
+/// The picture's plain dark background.
+const BACKGROUND: Color32 = Color32::from_rgb(20, 22, 28);
+/// Filter 1's line and the shade between it and the 0 dB line (Serum's blue), and filter 2's in sunflower yellow.
+const BLUE: Color32 = Color32::from_rgb(52, 170, 232);
+const BLUE_SHADE: Color32 = Color32::from_rgba_premultiplied(14, 56, 76, 120);
+const YELLOW: Color32 = Color32::from_rgb(255, 202, 40);
+const YELLOW_SHADE: Color32 = Color32::from_rgba_premultiplied(84, 62, 4, 120);
 const POINTS: usize = 160;
 
 /// A signed whole number, `0` without a sign.
@@ -126,7 +131,7 @@ fn at(rect: Rect, hz: f32, db: f32) -> Pos2 {
     )
 }
 
-/// The picture: the frequency response of filter 1 (lime) and filter 2 (blue), and under the whole module's, as a
+/// The picture: the frequency response of filter 1 (blue) and filter 2 (blue), and under the whole module's, as a
 /// white line over a faint fill, with a marker at each filter's cut-off.
 fn response_picture(
     ui: &mut Ui,
@@ -139,7 +144,7 @@ fn response_picture(
 ) -> Vec<usize> {
     let (m, colors) = (cx.m, &cx.theme.colors);
     let painter = ui.painter().with_clip_rect(rect);
-    backdrop(&painter, rect);
+    painter.rect_filled(rect, 0.0, BACKGROUND);
     let faint = colors.text.to_color32().gamma_multiply(0.14);
     let label = colors.text.to_color32().gamma_multiply(0.45);
     for hz in [50.0, 100.0, 200.0, 500.0, 1000.0, 2000.0, 5000.0, 10_000.0] {
@@ -192,22 +197,27 @@ fn response_picture(
         })
         .collect();
     let hz_at = |i: usize| HZ_MIN * (HZ_MAX / HZ_MIN).powf(i as f32 / (POINTS - 1) as f32);
-    // The fill under the whole module's curve, down to the 0 dB line's floor.
-    let floor = rect.bottom();
-    let mut mesh = Mesh::default();
-    let fill = Color32::from_white_alpha(26);
-    for (i, c) in curves.iter().enumerate() {
-        let top = at(rect, hz_at(i), c[2]);
-        mesh.colored_vertex(top, fill);
-        mesh.colored_vertex(pos2(top.x, floor), Color32::TRANSPARENT);
-        if i > 0 {
-            let k = (i * 2) as u32;
-            mesh.add_triangle(k - 2, k - 1, k);
-            mesh.add_triangle(k - 1, k + 1, k);
+    // Each filter's shade fills what lies between its curve and the 0 dB line, as Serum's picture does.
+    let zero = at(rect, HZ_MIN, 0.0).y;
+    for (which, shade) in [(0, BLUE_SHADE), (1, YELLOW_SHADE)] {
+        let mut mesh = Mesh::default();
+        for (i, c) in curves.iter().enumerate() {
+            let top = at(rect, hz_at(i), c[which]);
+            mesh.colored_vertex(top, shade);
+            mesh.colored_vertex(pos2(top.x, zero), shade);
+            if i > 0 {
+                let k = (i * 2) as u32;
+                mesh.add_triangle(k - 2, k - 1, k);
+                mesh.add_triangle(k - 1, k + 1, k);
+            }
         }
+        painter.add(Shape::mesh(mesh));
     }
-    painter.add(Shape::mesh(mesh));
-    for (which, color, width) in [(0, LIME, 1.0), (1, BLUE, 1.0), (2, Color32::WHITE, 1.8)] {
+    for (which, color, width) in [
+        (2, Color32::WHITE.gamma_multiply(0.55), 1.0),
+        (0, BLUE, 1.8),
+        (1, YELLOW, 1.8),
+    ] {
         let line: Vec<Pos2> = curves
             .iter()
             .enumerate()
@@ -215,7 +225,7 @@ fn response_picture(
             .collect();
         painter.add(Shape::line(line, Stroke::new(m.t() * width, color)));
     }
-    for (which, color) in [(0, LIME), (1, BLUE)] {
+    for (which, color) in [(0, BLUE), (1, YELLOW)] {
         let x = at(rect, d::cutoff_of(&module.params, which), 0.0).x;
         painter.line_segment(
             [
