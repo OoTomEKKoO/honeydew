@@ -35,10 +35,10 @@ const SAMPLE_RATE: f32 = 48_000.0;
 /// The picture's plain dark background.
 const BACKGROUND: Color32 = Color32::from_rgb(20, 22, 28);
 /// Filter 1's line and the shade between it and the 0 dB line (Serum's blue), and filter 2's in sunflower yellow.
-const BLUE: Color32 = Color32::from_rgb(52, 170, 232);
-const BLUE_SHADE: Color32 = Color32::from_rgba_premultiplied(14, 56, 76, 120);
-const YELLOW: Color32 = Color32::from_rgb(255, 202, 40);
-const YELLOW_SHADE: Color32 = Color32::from_rgba_premultiplied(84, 62, 4, 120);
+const BLUE: Color32 = Color32::from_rgb(46, 120, 160);
+const BLUE_SHADE: Color32 = Color32::from_rgba_premultiplied(8, 30, 42, 110);
+const YELLOW: Color32 = Color32::from_rgb(232, 200, 108);
+const YELLOW_SHADE: Color32 = Color32::from_rgba_premultiplied(66, 54, 20, 110);
 const POINTS: usize = 160;
 
 /// A signed whole number, `0` without a sign.
@@ -295,7 +295,11 @@ pub(in crate::panels) fn panel() -> Panel {
                 caption(2, "CUTOFF", d::CUTOFF)
                     .h(Size::U(CUTOFF_CELL - 2.0 * CUTOFF_TOP))
                     .margins(CUTOFF_TOP, CUTOFF_SIDE, CUTOFF_TOP, CUTOFF_SIDE),
-                caption(8, "DRY/WET", d::DRY_WET).h(Size::U(2.4)),
+                hstack([
+                    caption(8, "DRY/WET", d::DRY_WET),
+                    caption(6, "LEVEL", d::LEVEL),
+                ])
+                .h(Size::U(2.4)),
             ])
             .w(Size::U(5.6)),
             vstack([

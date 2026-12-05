@@ -13,7 +13,7 @@ use std::f32::consts::PI;
 pub const DUAL_FILTER: u16 = 1013;
 
 /// Params: Enable, the two type menus, then the knobs, the header fields and the envelope.
-pub const PARAMS: usize = 21;
+pub const PARAMS: usize = 22;
 pub const ENABLE: usize = 0;
 pub const TYPE1: usize = 1;
 pub const TYPE2: usize = 2;
@@ -38,6 +38,8 @@ pub const ATTACK: usize = 17;
 pub const DECAY: usize = 18;
 pub const SUSTAIN: usize = 19;
 pub const RELEASE: usize = 20;
+/// The output gain, -24 to +12 dB (0 dB in the middle of the knob's travel at 2/3).
+pub const LEVEL: usize = 21;
 
 /// The type menu (the same for both filters), in the engine's order.
 pub const TYPES: [&str; 6] = ["LP", "HP", "BP", "Notch", "Peak", "Tilt"];
@@ -53,7 +55,7 @@ pub const CUTOFF_MAX: f32 = 20_000.0;
 /// What the params start at: both filters low pass, cut-off 1 kHz, a little resonance, no drive, full wet.
 pub const DEFAULTS: [f32; PARAMS] = [
     1.0, 0.0, 0.0, 0.566, 0.2, 0.0, 0.0, 0.5, 0.0, 0.0, 1.0, 0.0, 0.5, 0.0, 0.5, 0.5, 0.0, 0.0,
-    0.5, 0.5, 0.3,
+    0.5, 0.5, 0.3, 0.666_667,
 ];
 
 /// The cut-off in Hz of a normalised knob value (an exponential law: 20 Hz to 20 kHz).

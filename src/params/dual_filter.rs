@@ -62,6 +62,11 @@ const PARAM_SPECS: [P; d::PARAMS] = {
         Display::exp(1.0, 5000.0, 0, " ms"),
     );
     p[d::SUSTAIN] = percent("Sustain", d::SUSTAIN);
+    p[d::LEVEL] = P::cont(
+        "Level",
+        d::DEFAULTS[d::LEVEL],
+        Display::linear(-24.0, 12.0, 1, " dB"),
+    );
     p[d::RELEASE] = P::cont(
         "Release",
         d::DEFAULTS[d::RELEASE],
