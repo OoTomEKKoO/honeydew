@@ -832,6 +832,21 @@ fn warp_mode(id: u32, mode: usize) -> Part {
         .margins(WARP_LABEL, 0.0, 0.1, 0.0)
 }
 
+/// The name the picture shows for the module's table: the built-in table's, or the custom file's.
+fn table_name(module: &ModuleInstance) -> &str {
+    let index = (module.params[w::TABLE] * (w::TABLE_ITEMS - 1) as f32).round() as usize;
+    if index == w::TABLES {
+        module.file.tables[0]
+            .as_ref()
+            .map_or("Custom: tap to load a file", |data| data.name.as_str())
+    } else {
+        honeydew_audio::wavetable_factory::NAMES
+            .get(index)
+            .copied()
+            .unwrap_or_default()
+    }
+}
+
 /// The width the arrows and the dropdown chevron take at each side of the picture's name band.
 fn arrows_width(cx: &UiCtx) -> f32 {
     cx.m.u(1.9)
@@ -850,14 +865,24 @@ fn arrows(
     _: Color32,
 ) -> Vec<usize> {
     let size = cx.m.u(1.3);
-    let pad = cx.m.t() * 3.0;
     let ink = cx.theme.colors.text.to_color32();
-    // The left arrow stands at the left edge; the right one leaves room for the dropdown chevron.
-    let left = Rect::from_min_size(rect.min + vec2(pad, 0.0), vec2(size, size));
-    let right = Rect::from_min_size(
-        pos2(rect.right() - arrows_width(cx) - size * 0.2, rect.top()),
-        vec2(size, size),
-    );
+    // Each arrow stands halfway between the name and the edge (the right one: and the dropdown chevron's room).
+    let band = rect.height() * NAME_BAND;
+    let name = ui
+        .painter()
+        .layout_no_wrap(
+            table_name(module).to_owned(),
+            cx.m.font_id(FontSize::Pt10),
+            ink,
+        )
+        .size()
+        .x
+        .min(rect.width() - 2.0 * arrows_width(cx));
+    let (name_left, name_right) = (rect.center().x - name * 0.5, rect.center().x + name * 0.5);
+    let left_x = (rect.left() + name_left) * 0.5;
+    let right_x = (rect.right() - arrows_width(cx) + name_right) * 0.5;
+    let left = Rect::from_center_size(pos2(left_x, rect.top() + band * 0.5), vec2(size, size));
+    let right = Rect::from_center_size(pos2(right_x, rect.top() + band * 0.5), vec2(size, size));
     let index = (module.params[w::TABLE] * (w::TABLE_ITEMS - 1) as f32).round() as usize;
     let mut edited = Vec::new();
     for (area, step, name) in [(left, -1, "previous"), (right, 1, "next")] {

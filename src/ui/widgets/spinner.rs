@@ -233,10 +233,13 @@ const COMPACT_LIFT: f32 = 0.1;
 fn paint_compact(ui: &Ui, cx: &UiCtx, c: &Control, item: &str) {
     let (m, colors) = (cx.m, &cx.theme.colors);
     // A disabled drop down (an MSEG's Rate while it runs free in Hz) is dimmed.
+    // A control with a `label_color` is neutral: a plain dark face as the value fields have, its text in that colour
+    // instead of the channel's.
+    let neutral = c.label_color;
     let channel = if c.disabled {
-        c.channel.gamma_multiply(0.35)
+        neutral.unwrap_or(c.channel).gamma_multiply(0.35)
     } else {
-        c.channel
+        neutral.unwrap_or(c.channel)
     };
     let painter = ui.painter();
     let (label_font, value_font) = (m.font_id(c.label_font), m.font_id(VALUE_FONT));
@@ -258,8 +261,11 @@ fn paint_compact(ui: &Ui, cx: &UiCtx, c: &Control, item: &str) {
                 <= face_width);
     let height = c.rect.height().min(m.u(if one_line { 1.5 } else { 2.0 }));
     let face = Rect::from_center_size(c.rect.center(), vec2(face_width, height));
-    let fill =
-        (colors.control_fill.to_color32()).lerp_to_gamma(colors.text.to_color32(), COMPACT_LIFT);
+    let fill = if neutral.is_some() {
+        colors.control_fill.to_color32()
+    } else {
+        (colors.control_fill.to_color32()).lerp_to_gamma(colors.text.to_color32(), COMPACT_LIFT)
+    };
     if !c.bare {
         painter.rect_filled(face, t * 3.0, fill);
     }
