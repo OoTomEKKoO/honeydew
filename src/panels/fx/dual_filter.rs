@@ -34,11 +34,13 @@ const DB_BOTTOM: f32 = -36.0;
 const SAMPLE_RATE: f32 = 48_000.0;
 /// The picture's plain dark background.
 const BACKGROUND: Color32 = Color32::from_rgb(32, 35, 44);
+/// What the haze reaches at the bottom edge: hardly lighter than the background.
+const HAZE: Color32 = Color32::from_rgb(38, 43, 54);
 /// Filter 1's line and the shade between it and the 0 dB line (Serum's blue), and filter 2's in sunflower yellow.
 const BLUE: Color32 = Color32::from_rgb(46, 120, 160);
-const BLUE_SHADE: Color32 = Color32::from_rgba_premultiplied(8, 30, 42, 110);
+const BLUE_SHADE: Color32 = Color32::from_rgba_premultiplied(4, 16, 23, 60);
 const YELLOW: Color32 = Color32::from_rgb(232, 200, 108);
-const YELLOW_SHADE: Color32 = Color32::from_rgba_premultiplied(66, 54, 20, 110);
+const YELLOW_SHADE: Color32 = Color32::from_rgba_premultiplied(36, 30, 11, 60);
 const POINTS: usize = 160;
 
 /// A signed whole number, `0` without a sign.
@@ -144,52 +146,38 @@ fn response_picture(
 ) -> Vec<usize> {
     let (m, colors) = (cx.m, &cx.theme.colors);
     let painter = ui.painter().with_clip_rect(rect);
-    painter.rect_filled(rect, 0.0, BACKGROUND);
+    // A very faint haze rising from the bottom edge.
+    let mut haze = Mesh::default();
+    for (y, color) in [(rect.top(), BACKGROUND), (rect.bottom(), HAZE)] {
+        haze.colored_vertex(pos2(rect.left(), y), color);
+        haze.colored_vertex(pos2(rect.right(), y), color);
+    }
+    haze.add_triangle(0, 1, 2);
+    haze.add_triangle(1, 3, 2);
+    painter.add(Shape::mesh(haze));
     let faint = colors.text.to_color32().gamma_multiply(0.07);
     let label = colors.text.to_color32().gamma_multiply(0.45);
-    for hz in [50.0, 100.0, 200.0, 500.0, 1000.0, 2000.0, 5000.0, 10_000.0] {
+    // No grid: only the frequency labels and the 0 dB line the shades end at.
+    for hz in [100.0, 1000.0, 10_000.0] {
         let x = at(rect, hz, 0.0).x;
-        let major = [100.0, 1000.0, 10_000.0].contains(&hz);
-        painter.line_segment(
-            [pos2(x, rect.top()), pos2(x, rect.bottom())],
-            Stroke::new(
-                m.t(),
-                if major {
-                    faint
-                } else {
-                    faint.gamma_multiply(0.5)
-                },
-            ),
-        );
-        if major {
-            let text = if hz >= 1000.0 {
-                format!("{}k", (hz / 1000.0) as i32)
-            } else {
-                format!("{}", hz as i32)
-            };
-            painter.text(
-                pos2(x + m.t() * 2.0, rect.bottom() - m.t() * 2.0),
-                eframe::egui::Align2::LEFT_BOTTOM,
-                text,
-                m.font_id(FontSize::Pt8),
-                label,
-            );
-        }
-    }
-    for db in [12.0, 0.0, -12.0, -24.0] {
-        let y = at(rect, HZ_MIN, db).y;
-        painter.line_segment(
-            [pos2(rect.left(), y), pos2(rect.right(), y)],
-            Stroke::new(
-                m.t(),
-                if db == 0.0 {
-                    faint.gamma_multiply(1.6)
-                } else {
-                    faint.gamma_multiply(0.5)
-                },
-            ),
+        let text = if hz >= 1000.0 {
+            format!("{}k", (hz / 1000.0) as i32)
+        } else {
+            format!("{}", hz as i32)
+        };
+        painter.text(
+            pos2(x + m.t() * 2.0, rect.bottom() - m.t() * 2.0),
+            eframe::egui::Align2::LEFT_BOTTOM,
+            text,
+            m.font_id(FontSize::Pt8),
+            label,
         );
     }
+    let zero_y = at(rect, HZ_MIN, 0.0).y;
+    painter.line_segment(
+        [pos2(rect.left(), zero_y), pos2(rect.right(), zero_y)],
+        Stroke::new(m.t(), faint),
+    );
     let curves: Vec<[f32; 3]> = (0..POINTS)
         .map(|i| {
             let hz = HZ_MIN * (HZ_MAX / HZ_MIN).powf(i as f32 / (POINTS - 1) as f32);
@@ -202,7 +190,9 @@ fn response_picture(
     for (which, shade) in [(0, BLUE_SHADE), (1, YELLOW_SHADE)] {
         let mut mesh = Mesh::default();
         for (i, c) in curves.iter().enumerate() {
-            let top = at(rect, hz_at(i), c[which]);
+            let mut top = at(rect, hz_at(i), c[which]);
+            // The shade ends at the 0 dB line: where the curve rises above it there is none.
+            top.y = top.y.max(zero);
             mesh.colored_vertex(top, shade);
             mesh.colored_vertex(pos2(top.x, zero), shade);
             if i > 0 {
