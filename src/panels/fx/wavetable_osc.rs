@@ -206,8 +206,9 @@ fn stack(
     // The frames, back to front (every other one, and the last): a dark fill under each line, so that the frames behind
     // show through a little, then the line itself, fainter the further back.
     let frames = table.frames();
-    // The floor under point `x` of the frame at `depth`: the floor runs on a slant, so each point has its own.
-    let floor_y = |depth: f32, x: f32| project(rect, depth, x, -RANGE).y;
+    // The middle line (the value 0) under point `x` of the frame at `depth`: Serum fills a wave only down to it, not to
+    // the floor of the box, and the line runs on a slant like the floor.
+    let middle_y = |depth: f32, x: f32| project(rect, depth, x, 0.0).y;
     // A light teal, mostly clear: the frames behind show through, and the layers read as one body.
     let (fill, fill_floor) = (
         Color32::from_rgba_unmultiplied(82, 158, 112, 78),
@@ -223,7 +224,7 @@ fn stack(
         let mut mesh = Mesh::default();
         for (i, p) in line.iter().enumerate() {
             mesh.colored_vertex(*p, fill);
-            let bottom = floor_y(depth, i as f32 / (POINTS - 1) as f32);
+            let bottom = middle_y(depth, i as f32 / (POINTS - 1) as f32);
             mesh.colored_vertex(pos2(p.x, bottom), fill_floor);
         }
         for i in 0..line.len() as u32 - 1 {
@@ -286,8 +287,6 @@ fn stack(
         .enumerate()
         .map(|(i, &s)| project(rect, pos, i as f32 / (POINTS - 1) as f32, s))
         .collect();
-    // Serum fills the current wave only down to the middle line (the value 0), not to the floor of the box.
-    let middle_y = |depth: f32, x: f32| project(rect, depth, x, 0.0).y;
     let mut mesh = Mesh::default();
     let tint = Color32::from_rgba_unmultiplied(235, 215, 20, 62);
     for (i, p) in line.iter().enumerate() {
