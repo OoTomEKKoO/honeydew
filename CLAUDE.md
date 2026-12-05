@@ -158,8 +158,10 @@ Keine Rechtsberatung: bei einer echten Veröffentlichung die Punkte noch einmal 
 Claude kann die laufende App nicht sehen (keine Anzeige in der Cloud). Layout kommt nur aus dem Code: UI-Tests in
 `src/panels/tests/reference.rs` prüfen Rechtecke, nicht den Eindruck. Deshalb: UI-Wünsche bevorzugt über Screenshots
 und konkrete Beschreibungen des/der Besitzer:in (Handy), nur eine UI-Änderung pro Testbuild, danach Rückmeldung
-einholen. Der erste Prototyp einer UI-Änderung kann ausdrücklich unfertig sein. Idee für später: Panels offscreen zu
-Bildern rendern (`src/ui/offscreen.rs` ist ein Testgerüst dafür) und selbst ansehen.
+einholen. Der erste Prototyp einer UI-Änderung kann ausdrücklich unfertig sein. **Bild-Vorschau (neu):** `src/ui/snapshot.rs` rendert echte Panels per CPU zu PNG (`cargo test --lib snapshot`, Ausgabe
+`target/preview/*.png`, mit dem Read-Tool ansehen). Neue Karten dort mit einem Test ergänzen. Der Workflow
+`.github/workflows/ui-preview.yml` legt die PNGs als Artifact `ui-preview` ab. Grenzen: Knob-Ringe und manche Striche sehen
+im Bild anders aus als auf dem Handy; Layout, Abstände, Texte und Farben stimmen.
 
 ## Stand und Roadmap
 

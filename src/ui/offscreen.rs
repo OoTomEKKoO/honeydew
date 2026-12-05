@@ -23,6 +23,10 @@ pub struct Offscreen {
     pub ctx: Context,
     pub time: f64,
     pub modifiers: Modifiers,
+    /// The screen the frames run on (the previews make it as big as their picture).
+    pub screen: Rect,
+    /// The UI scale in percent (the previews use the phone's).
+    pub scale_percent: u32,
 }
 
 impl Offscreen {
@@ -31,6 +35,8 @@ impl Offscreen {
             ctx: Context::default(),
             time: 0.0,
             modifiers: Modifiers::NONE,
+            screen: SCREEN,
+            scale_percent: DEFAULT_UI_SCALE,
         }
     }
 
@@ -40,25 +46,43 @@ impl Offscreen {
         events: Vec<Event>,
         f: &mut dyn FnMut(&mut Ui, &UiCtx),
     ) -> Vec<ClippedShape> {
+        self.full_frame(events, f).shapes
+    }
+
+    /// Like [`Self::new`], but with the app font installed (as in the running app), for the picture previews.
+    pub fn with_app_font() -> Self {
+        let rig = Self::new();
+        crate::fonts::install(&rig.ctx);
+        rig
+    }
+
+    /// One frame, with everything egui produced (the shapes and the font texture updates the previews need).
+    pub fn full_frame(
+        &mut self,
+        events: Vec<Event>,
+        f: &mut dyn FnMut(&mut Ui, &UiCtx),
+    ) -> egui::FullOutput {
         self.time += 1.0 / 60.0;
         let raw = RawInput {
-            screen_rect: Some(SCREEN),
+            screen_rect: Some(self.screen),
             time: Some(self.time),
             modifiers: self.modifiers,
             events,
             ..Default::default()
         };
-        let (theme, m) = (theme_by_id(0), metrics());
+        let (theme, m) = (
+            theme_by_id(0),
+            Metrics::from_pixels_per_point(1.0, self.scale_percent),
+        );
         let cx = UiCtx {
             theme: &theme,
             m: &m,
         };
-        let output = self.ctx.run(raw, |ctx| {
+        self.ctx.run(raw, |ctx| {
             CentralPanel::default()
                 .frame(Frame::NONE)
                 .show(ctx, |ui| f(ui, &cx));
-        });
-        output.shapes
+        })
     }
 
     fn button(&mut self, pos: Pos2, pressed: bool, f: &mut dyn FnMut(&mut Ui, &UiCtx)) {

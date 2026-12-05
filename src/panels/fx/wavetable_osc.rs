@@ -11,7 +11,9 @@
 //! frame filled dark under its line so that the frames behind show through a little, and only the wave the WT Pos knob
 //! stands on in yellow. The engine has a second warp slot (Warp 2, Warp 2 Amount); the card shows only the first.
 
-use eframe::egui::{Align2, Color32, Id, Mesh, Pos2, Rect, Sense, Shape, Stroke, Ui, pos2, vec2};
+use eframe::egui::{
+    self, Align2, Color32, Id, Mesh, Pos2, Rect, Sense, Shape, Stroke, Ui, pos2, vec2,
+};
 use honeydew_audio::wavetable_osc as w;
 
 use crate::metrics::FontSize;
@@ -25,6 +27,8 @@ const ROWS: [f32; 4] = [1.4, 6.8, 2.6, 2.2];
 /// off a card's UI height; the rows are 13.8 and the margins of the picture and the two bars add 0.2, and 0.2 more
 /// covers the pixel at the smallest scale).
 pub const HEIGHT: f32 = 13.0 + 2.0 + 0.2;
+/// The width of the Octave, Semi and Fine fields in U; Unison, Phase and Rand share what is left of the row.
+const FIELD_NARROW: f32 = 2.3;
 /// Points drawn per frame (the table's own length is 2048; this is plenty for a picture a few hundred pixels wide).
 const POINTS: usize = 128;
 /// A value from this far from zero on counts as an extreme of the wave and is drawn lighter.
@@ -100,7 +104,7 @@ fn stack(
         Some(w::table(table_index))
     };
     let painter = ui.painter();
-    painter.rect_filled(rect, 0.0, cx.theme.colors.control_fill.to_color32());
+    backdrop(painter, rect);
     // The table's name and a chevron in the band at the top: the whole display is the table menu.
     let band = rect.height() * NAME_BAND;
     let ink = cx.theme.colors.text.to_color32();
@@ -166,7 +170,7 @@ fn stack(
     let frames = table.frames();
     let floor_y = |depth: f32| project(rect, depth, 0.0, -RANGE).y;
     // A light teal, mostly clear: the frames behind show through, and the layers read as one body.
-    let fill = Color32::from_rgba_unmultiplied(40, 120, 100, 12);
+    let fill = Color32::from_rgba_unmultiplied(40, 120, 100, 34);
     for f in (0..frames).rev() {
         let depth = f as f32 / (frames - 1) as f32;
         let samples = table.outline(f, POINTS);
@@ -369,6 +373,28 @@ fn field(
     }
 }
 
+/// The picture's background after Serum's: a dark top that turns into a milky green at the height of the waves and
+/// darkens a little again at the bottom (a three-stop vertical gradient, one mesh).
+fn backdrop(painter: &egui::Painter, rect: Rect) {
+    const STOPS: [(f32, Color32); 3] = [
+        (0.0, Color32::from_rgb(21, 29, 33)),
+        (0.62, Color32::from_rgb(44, 68, 66)),
+        (1.0, Color32::from_rgb(30, 46, 47)),
+    ];
+    let mut mesh = Mesh::default();
+    for (at, color) in STOPS {
+        let y = rect.top() + rect.height() * at;
+        mesh.colored_vertex(pos2(rect.left(), y), color);
+        mesh.colored_vertex(pos2(rect.right(), y), color);
+    }
+    for row in 0..2u32 {
+        let i = row * 2;
+        mesh.add_triangle(i, i + 1, i + 2);
+        mesh.add_triangle(i + 1, i + 3, i + 2);
+    }
+    painter.add(Shape::mesh(mesh));
+}
+
 /// A [`Draw`] function for each field (a draw is a plain function: it cannot carry its field).
 macro_rules! field_draw {
     ($name:ident, $spec:expr) => {
@@ -396,11 +422,19 @@ pub(in crate::panels) fn panel() -> Panel {
     Panel::new(vstack([
         // Serum's value fields in one slim row over the picture: Octave, Semi, Fine, Unison, Phase and Rand.
         hstack([
+            // Octave, Semi and Fine are short numbers: narrow; the three longer labels share the rest.
             display(10)
                 .draw(octave_field)
+                .w(Size::U(FIELD_NARROW))
                 .margins(0.05, 0.08, 0.05, 0.08),
-            display(11).draw(semi_field).margins(0.05, 0.08, 0.05, 0.08),
-            display(12).draw(fine_field).margins(0.05, 0.08, 0.05, 0.08),
+            display(11)
+                .draw(semi_field)
+                .w(Size::U(FIELD_NARROW))
+                .margins(0.05, 0.08, 0.05, 0.08),
+            display(12)
+                .draw(fine_field)
+                .w(Size::U(FIELD_NARROW))
+                .margins(0.05, 0.08, 0.05, 0.08),
             display(16)
                 .draw(unison_field)
                 .margins(0.05, 0.08, 0.05, 0.08),

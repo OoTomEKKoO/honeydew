@@ -1,0 +1,270 @@
+//! Picture previews of real panels (test-only): runs a module card through the offscreen rig, rasterises what egui
+//! painted on the CPU and writes a PNG, so the layout and look of a card can be judged without building an APK.
+//!
+//! The pictures show the real panel code (`panels::show`), not a copy with dummy values; only the card's frame and
+//! header are drawn here (the rack draws those in `ui::rack`). Run with
+//! `cargo test --lib snapshot -- --nocapture`; the PNGs go to `target/preview/` (or `$HONEYDEW_PREVIEW_DIR`).
+//!
+//! The look values of a card (size, colours) are the constants below, apart from the panel's own code.
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+
+use eframe::egui::{
+    self, Color32, FullOutput, Rect, TextureId, epaint::Primitive, epaint::Vertex, pos2, vec2,
+};
+
+use crate::metrics::Metrics;
+use crate::panels::{self, PanelState};
+use crate::song::ModuleInstance;
+use crate::ui::offscreen::Offscreen;
+
+/// The size of the picture's background in U and the card's width in U (a phone is about 17 U wide).
+const CARD_WIDTH_U: f32 = 17.0;
+const MARGIN: f32 = 24.0;
+/// Percent UI scale; 160 gives about the U of the owner's phone (about 50 px).
+const UI_SCALE_PERCENT: u32 = 160;
+const BACKGROUND: Color32 = Color32::from_rgb(18, 19, 24);
+const CARD: Color32 = Color32::from_rgb(38, 41, 50);
+const HEADER: Color32 = Color32::from_rgb(236, 90, 40);
+const CARD_RADIUS: f32 = 14.0;
+
+/// A rasterised frame, straight RGBA bytes.
+struct Canvas {
+    w: usize,
+    h: usize,
+    px: Vec<u8>,
+    textures: HashMap<TextureId, egui::ColorImage>,
+}
+
+impl Canvas {
+    fn new(w: usize, h: usize) -> Self {
+        let mut px = vec![255; w * h * 4];
+        for p in px.chunks_exact_mut(4) {
+            p[..3].copy_from_slice(&BACKGROUND.to_array()[..3]);
+        }
+        Self {
+            w,
+            h,
+            px,
+            textures: HashMap::new(),
+        }
+    }
+
+    /// Applies the font atlas (and any other texture) updates of a frame.
+    fn textures(&mut self, out: &FullOutput) {
+        for (id, delta) in &out.textures_delta.set {
+            let egui::ImageData::Color(img) = &delta.image;
+            match delta.pos {
+                None => {
+                    self.textures.insert(*id, (**img).clone());
+                }
+                Some([x0, y0]) => {
+                    if let Some(tex) = self.textures.get_mut(id) {
+                        for y in 0..img.size[1] {
+                            for x in 0..img.size[0] {
+                                tex.pixels[(y0 + y) * tex.size[0] + x0 + x] =
+                                    img.pixels[y * img.size[0] + x];
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn sample(tex: &egui::ColorImage, uv: egui::Pos2) -> [f32; 4] {
+        let (w, h) = (tex.size[0] as f32, tex.size[1] as f32);
+        let (x, y) = (uv.x * w - 0.5, uv.y * h - 0.5);
+        let (x0, y0) = (x.floor(), y.floor());
+        let (fx, fy) = (x - x0, y - y0);
+        let at = |xi: f32, yi: f32| {
+            let xi = (xi.max(0.0) as usize).min(tex.size[0] - 1);
+            let yi = (yi.max(0.0) as usize).min(tex.size[1] - 1);
+            tex.pixels[yi * tex.size[0] + xi].to_array().map(f32::from)
+        };
+        let (a, b, c, d) = (
+            at(x0, y0),
+            at(x0 + 1.0, y0),
+            at(x0, y0 + 1.0),
+            at(x0 + 1.0, y0 + 1.0),
+        );
+        std::array::from_fn(|i| {
+            let top = a[i] * (1.0 - fx) + b[i] * fx;
+            let bottom = c[i] * (1.0 - fx) + d[i] * fx;
+            top * (1.0 - fy) + bottom * fy
+        })
+    }
+
+    /// Draws every mesh of `shapes` (premultiplied alpha, blended in gamma space like egui's own backends).
+    fn paint(&mut self, ctx: &egui::Context, out: FullOutput) {
+        let ppp = out.pixels_per_point;
+        for clipped in ctx.tessellate(out.shapes, ppp) {
+            let Primitive::Mesh(mesh) = &clipped.primitive else {
+                continue;
+            };
+            let Some(tex) = self.textures.get(&mesh.texture_id).cloned() else {
+                continue;
+            };
+            let clip = clipped.clip_rect;
+            for tri in mesh.indices.chunks_exact(3) {
+                let v = [
+                    mesh.vertices[tri[0] as usize],
+                    mesh.vertices[tri[1] as usize],
+                    mesh.vertices[tri[2] as usize],
+                ];
+                self.triangle(&v, clip, ppp, &tex);
+            }
+        }
+    }
+
+    fn triangle(&mut self, v: &[Vertex; 3], clip: Rect, ppp: f32, tex: &egui::ColorImage) {
+        let p = v.map(|v| v.pos * ppp);
+        let clip = Rect::from_min_max(clip.min * ppp, clip.max * ppp);
+        let area = (p[1].x - p[0].x) * (p[2].y - p[0].y) - (p[1].y - p[0].y) * (p[2].x - p[0].x);
+        if area.abs() < 1e-6 {
+            return;
+        }
+        let min = pos2(
+            p.iter()
+                .map(|p| p.x)
+                .fold(f32::MAX, f32::min)
+                .max(clip.min.x)
+                .max(0.0),
+            p.iter()
+                .map(|p| p.y)
+                .fold(f32::MAX, f32::min)
+                .max(clip.min.y)
+                .max(0.0),
+        );
+        let max = pos2(
+            p.iter()
+                .map(|p| p.x)
+                .fold(f32::MIN, f32::max)
+                .min(clip.max.x)
+                .min(self.w as f32),
+            p.iter()
+                .map(|p| p.y)
+                .fold(f32::MIN, f32::max)
+                .min(clip.max.y)
+                .min(self.h as f32),
+        );
+        for y in (min.y.floor() as usize)..(max.y.ceil() as usize).min(self.h) {
+            for x in (min.x.floor() as usize)..(max.x.ceil() as usize).min(self.w) {
+                let c = pos2(x as f32 + 0.5, y as f32 + 0.5);
+                if c.x < clip.min.x || c.x >= clip.max.x || c.y < clip.min.y || c.y >= clip.max.y {
+                    continue;
+                }
+                let edge = |a: egui::Pos2, b: egui::Pos2| {
+                    ((b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)) / area
+                };
+                let w = [edge(p[1], p[2]), edge(p[2], p[0]), edge(p[0], p[1])];
+                if w.iter().any(|w| *w < -1e-4) {
+                    continue;
+                }
+                let uv = pos2(
+                    w[0] * v[0].uv.x + w[1] * v[1].uv.x + w[2] * v[2].uv.x,
+                    w[0] * v[0].uv.y + w[1] * v[1].uv.y + w[2] * v[2].uv.y,
+                );
+                let t = Self::sample(tex, uv);
+                let col: [f32; 4] = std::array::from_fn(|i| {
+                    (0..3)
+                        .map(|k| w[k] * f32::from(v[k].color.to_array()[i]))
+                        .sum()
+                });
+                let src: [f32; 4] = std::array::from_fn(|i| t[i] * col[i] / 255.0);
+                let o = (y * self.w + x) * 4;
+                let keep = 1.0 - src[3] / 255.0;
+                for (dst, src) in self.px[o..o + 3].iter_mut().zip(src) {
+                    *dst = (src + f32::from(*dst) * keep).round().clamp(0.0, 255.0) as u8;
+                }
+            }
+        }
+    }
+
+    fn save(&self, name: &str) -> PathBuf {
+        let dir = std::env::var_os("HONEYDEW_PREVIEW_DIR")
+            .map_or_else(|| PathBuf::from("target/preview"), PathBuf::from);
+        std::fs::create_dir_all(&dir).expect("create the preview folder");
+        let path = dir.join(format!("{name}.png"));
+        let file = std::io::BufWriter::new(std::fs::File::create(&path).expect("create the png"));
+        let mut enc = png::Encoder::new(file, self.w as u32, self.h as u32);
+        enc.set_color(png::ColorType::Rgba);
+        enc.set_depth(png::BitDepth::Eight);
+        enc.write_header()
+            .and_then(|mut w| w.write_image_data(&self.px))
+            .expect("write the png");
+        path
+    }
+}
+
+/// Renders the card of `module` (its real panel) on a card-coloured plate with an orange header, and writes it.
+fn render_card(name: &str, module: &mut ModuleInstance, title: &str, ui_height_u: f32) -> Canvas {
+    let m = Metrics::from_pixels_per_point(1.0, UI_SCALE_PERCENT);
+    let u = m.u_px();
+    let card = Rect::from_min_size(
+        pos2(MARGIN, MARGIN),
+        vec2(CARD_WIDTH_U * u, ui_height_u * u),
+    );
+    let content = crate::ui::rack::content_rect(card, ui_height_u, u);
+    let (w, h) = (
+        (card.width() + 2.0 * MARGIN) as usize,
+        (card.height() + 2.0 * MARGIN) as usize,
+    );
+    let panel = panels::panel_for(module.type_id).expect("the module has a panel");
+    let mut state = PanelState::new(panel);
+    let mut rig = Offscreen::with_app_font();
+    rig.ctx.set_pixels_per_point(1.0);
+    rig.scale_percent = UI_SCALE_PERCENT;
+    rig.screen = Rect::from_min_size(pos2(0.0, 0.0), vec2(w as f32, h as f32));
+    let mut canvas = Canvas::new(w, h);
+    // Two frames: the first lays the fonts out, the second paints with the atlas in place.
+    for _ in 0..3 {
+        let out = rig.full_frame(Vec::new(), &mut |ui, cx| {
+            let painter = ui.painter().clone();
+            painter.rect_filled(card, CARD_RADIUS, CARD);
+            let header = Rect::from_min_size(card.min, vec2(card.width(), 1.5 * u));
+            painter.rect_filled(header, CARD_RADIUS, HEADER);
+            painter.text(
+                header.center(),
+                egui::Align2::CENTER_CENTER,
+                title,
+                egui::FontId::proportional(u * 0.6),
+                Color32::BLACK,
+            );
+            let _ = panels::show(ui, cx, panel, module, &mut state, content, HEADER);
+        });
+        canvas.textures(&out);
+        canvas = {
+            let mut next = Canvas {
+                px: Canvas::new(w, h).px,
+                ..canvas
+            };
+            next.paint(&rig.ctx, out);
+            next
+        };
+    }
+    let path = canvas.save(name);
+    println!("preview written: {}", path.display());
+    canvas
+}
+
+#[test]
+fn the_wavetable_osc_card_is_written_as_a_picture() {
+    let mut module = ModuleInstance::new(honeydew_audio::wavetable_osc::WAVETABLE_OSC, 1);
+    let canvas = render_card(
+        "wavetable_osc",
+        &mut module,
+        "Grand Piano",
+        panels::fx_wavetable_osc_height(),
+    );
+    // Not blank: the card, its text and the 3D picture give many different colours.
+    let mut colors: Vec<[u8; 3]> = canvas
+        .px
+        .chunks_exact(4)
+        .map(|p| [p[0], p[1], p[2]])
+        .collect();
+    colors.sort_unstable();
+    colors.dedup();
+    assert!(colors.len() > 200, "{} colours", colors.len());
+}

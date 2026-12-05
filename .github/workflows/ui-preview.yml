@@ -1,0 +1,29 @@
+name: UI preview
+
+# A quick picture of the real panels (no APK, no audio): runs only the snapshot tests of `src/ui/snapshot.rs`
+# and uploads the PNGs as the artifact `ui-preview`. Open the run, scroll to Artifacts, download, unzip.
+on:
+  push:
+    branches: ["claude/**"]
+    paths: ["src/**", "assets/**", "crates/**", "Cargo.*", ".github/workflows/ui-preview.yml"]
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.91.0
+      - uses: Swatinem/rust-cache@v2
+      - name: System libraries
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev libxkbcommon-dev libwayland-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libclang-dev
+      - name: Render the panels
+        run: cargo test --lib snapshot -- --nocapture
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ui-preview
+          path: target/preview/*.png
+          if-no-files-found: error
