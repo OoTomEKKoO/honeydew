@@ -846,7 +846,7 @@ pub fn show_module(
     // A 3x Osc's closes on a pick, so no sample strip: hidden, it waits for the pick to land, and so does a GM Synth's (its
     // oscillator's wavetable file). Any other previews its picks in the strip and loads the last one on its close.
     let shape = type_id == three_osc::TYPE_ID;
-    let wavetable = type_id == GM_SYNTH;
+    let wavetable = type_id == GM_SYNTH || type_id == honeydew_audio::wavetable_osc::WAVETABLE_OSC;
     let into = |song: &Song, path: &Path, files: &ProjectFiles| {
         slicer_pick(song.find_module(channel, module)?, path, files)
     };

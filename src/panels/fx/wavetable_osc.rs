@@ -20,29 +20,31 @@ use crate::theme::Accent;
 use crate::ui::UiCtx;
 
 /// The panel's rows in U: the Octave/Semi/Fine bar, the picture, the Phase/Rand bar, the knobs and the warp row.
-const ROWS: [f32; 5] = [1.0, 6.4, 1.0, 2.6, 2.2];
+const ROWS: [f32; 4] = [1.4, 6.8, 2.6, 2.2];
 /// The card's height in U: the rows plus the card's header and bottom edge (`ui::rack::content_rect` takes 2 U and 1 px
 /// off a card's UI height; the rows are 13.8 and the margins of the picture and the two bars add 0.2, and 0.2 more
 /// covers the pixel at the smallest scale).
-pub const HEIGHT: f32 = 13.2 + 2.0 + 0.2;
+pub const HEIGHT: f32 = 13.0 + 2.0 + 0.2;
 /// Points drawn per frame (the table's own length is 2048; this is plenty for a picture a few hundred pixels wide).
 const POINTS: usize = 128;
+/// A value from this far from zero on counts as an extreme of the wave and is drawn lighter.
+const EXTREME: f32 = 0.55;
 /// The lowest and highest value the picture shows: the tables peak a little over 1 (their frames are normalised by
 /// RMS), so the box leaves room and a value is clamped to it.
 const RANGE: f32 = 1.25;
 
 /// The picture's box in `rect`: how far the back of the floor sits behind the front, sideways and up, how high the
 /// box stands, and the margins, all fractions of the display's width or height.
-const SKEW_X: f32 = 0.26;
-const SKEW_Y: f32 = 0.34;
-const BOX_H: f32 = 0.62;
+const SKEW_X: f32 = 0.38;
+const SKEW_Y: f32 = 0.55;
+const BOX_H: f32 = 0.26;
 /// How much smaller the back of the box is than the front (Serum's perspective): width and height of a wave at depth 1
 /// are this fraction of the front's.
-const BACK_SCALE: f32 = 0.80;
-const PAD_X: f32 = 0.04;
+const BACK_SCALE: f32 = 0.95;
+const PAD_X: f32 = 0.03;
 const PAD_Y: f32 = 0.05;
 /// The band at the top of the display that holds the table's name: the picture never reaches into it.
-const NAME_BAND: f32 = 0.20;
+const NAME_BAND: f32 = 0.16;
 
 /// The picture's pixel position of point `x` (0…1 across the cycle) with value `s` of the frame at `depth` (0 front,
 /// 1 back) inside `rect`. `s` = −[`RANGE`] is the floor of the box, +[`RANGE`] its top, so no frame leaves the box and
@@ -83,19 +85,34 @@ fn stack(
     _: Color32,
 ) -> Vec<usize> {
     let param = |i: usize| module.params.get(i).copied().unwrap_or(0.0);
-    let table_index = (param(w::TABLE) * (w::TABLES - 1) as f32).round() as usize;
+    let table_index = (param(w::TABLE) * (w::TABLE_ITEMS - 1) as f32).round() as usize;
     let pos = param(w::POSITION);
-    let table = w::table(table_index);
+    // `Custom` is the table of the file the module took (the GM Synth's way), a built-in table otherwise.
+    let custom = table_index == w::TABLES;
+    let file = module.file.tables[0].as_ref();
+    let table = if custom {
+        file.and_then(|data| {
+            honeydew_audio::gmsynth::custom_table(data.key, || {
+                honeydew_audio::wavetable::FrameTable::from_cycles(&data.cycles())
+            })
+        })
+    } else {
+        Some(w::table(table_index))
+    };
     let painter = ui.painter();
     painter.rect_filled(rect, 0.0, cx.theme.colors.control_fill.to_color32());
     // The table's name and a chevron in the band at the top: the whole display is the table menu.
     let band = rect.height() * NAME_BAND;
     let ink = cx.theme.colors.text.to_color32();
     let font = cx.m.font_id(FontSize::Pt10);
-    let name = honeydew_audio::wavetable_factory::NAMES
-        .get(table_index)
-        .copied()
-        .unwrap_or_default();
+    let name = if custom {
+        file.map_or("Custom: tap to load a file", |data| data.name.as_str())
+    } else {
+        honeydew_audio::wavetable_factory::NAMES
+            .get(table_index)
+            .copied()
+            .unwrap_or_default()
+    };
     let pad = cx.m.t() * 5.0;
     painter.text(
         pos2(rect.left() + pad, rect.top() + band * 0.5),
@@ -119,6 +136,10 @@ fn stack(
     ));
     // The picture stands in what is left under the band.
     let rect = Rect::from_min_max(pos2(rect.left(), rect.top() + band), rect.max);
+    // `Custom` without a file (or one that does not build) has nothing to draw.
+    let Some(table) = table else {
+        return Vec::new();
+    };
 
     // The box the frames stand in: the floor and the top, each a closed quad, and the four posts between them.
     let frame = Stroke::new(1.0_f32, Color32::from_gray(90));
@@ -145,15 +166,12 @@ fn stack(
     let frames = table.frames();
     let floor_y = |depth: f32| project(rect, depth, 0.0, -RANGE).y;
     // A light teal, mostly clear: the frames behind show through, and the layers read as one body.
-    let fill = Color32::from_rgba_unmultiplied(40, 120, 100, 38);
+    let fill = Color32::from_rgba_unmultiplied(40, 120, 100, 12);
     for f in (0..frames).rev() {
         let depth = f as f32 / (frames - 1) as f32;
-        let line: Vec<Pos2> = table
-            .outline(f, POINTS)
-            .iter()
-            .enumerate()
-            .map(|(i, &s)| project(rect, depth, i as f32 / (POINTS - 1) as f32, s))
-            .collect();
+        let samples = table.outline(f, POINTS);
+        let at = |i: usize, s: f32| project(rect, depth, i as f32 / (POINTS - 1) as f32, s);
+        let line: Vec<Pos2> = samples.iter().enumerate().map(|(i, &s)| at(i, s)).collect();
         // One mesh per frame: the strip between the line and the floor.
         let bottom = floor_y(depth);
         let mut mesh = Mesh::default();
@@ -167,14 +185,34 @@ fn stack(
             mesh.add_triangle(k + 1, k + 3, k + 2);
         }
         painter.add(Shape::mesh(mesh));
-        let alpha = (240.0 - 120.0 * depth) as u8;
+        // A calm, dim teal for the body of the wave, and a lighter one only where it reaches its extremes (Serum's
+        // ridges), so the picture reads as a landscape and not as a bundle of bright lines.
+        let alpha = (170.0 - 70.0 * depth) as u8;
         painter.add(Shape::line(
             line,
             Stroke::new(
-                1.1_f32,
-                Color32::from_rgba_unmultiplied(110, 225, 180, alpha),
+                1.0_f32,
+                Color32::from_rgba_unmultiplied(70, 150, 125, alpha),
             ),
         ));
+        let light = Color32::from_rgba_unmultiplied(150, 230, 195, (230.0 - 90.0 * depth) as u8);
+        let mut run: Vec<Pos2> = Vec::new();
+        for (i, &s) in samples.iter().enumerate() {
+            if s.abs() >= EXTREME {
+                run.push(at(i, s));
+            } else if !run.is_empty() {
+                if run.len() > 1 {
+                    painter.add(Shape::line(
+                        std::mem::take(&mut run),
+                        Stroke::new(1.2_f32, light),
+                    ));
+                }
+                run.clear();
+            }
+        }
+        if run.len() > 1 {
+            painter.add(Shape::line(run, Stroke::new(1.2_f32, light)));
+        }
     }
 
     // The current wave: bright, with a faint yellow area under it down to the floor, as Serum's.
@@ -187,7 +225,7 @@ fn stack(
         .collect();
     let floor = floor_y(pos);
     let mut mesh = Mesh::default();
-    let tint = Color32::from_rgba_unmultiplied(255, 235, 60, 55);
+    let tint = Color32::from_rgba_unmultiplied(255, 235, 60, 45);
     for p in &line {
         mesh.colored_vertex(*p, tint);
         mesh.colored_vertex(pos2(p.x, floor), tint);
@@ -308,20 +346,20 @@ fn field(
     let painter = ui.painter();
     let fill = colors.control_fill.to_color32();
     painter.rect_filled(rect.shrink(m.t()), m.t() * 3.0, fill);
-    let pad = m.t() * 6.0;
+    let pad = m.t() * 4.0;
     let text = colors.text.to_color32();
     painter.text(
         pos2(rect.left() + pad, rect.center().y),
         Align2::LEFT_CENTER,
         spec.label,
-        m.font_id(FontSize::Pt10),
+        m.font_id(FontSize::Pt12),
         text.gamma_multiply(0.75),
     );
     painter.text(
         pos2(rect.right() - pad, rect.center().y),
         Align2::RIGHT_CENTER,
         (spec.show)(next),
-        m.font_id(FontSize::Pt10),
+        m.font_id(FontSize::Pt12),
         Color32::from_rgb(120, 220, 140),
     );
     if changed {
@@ -356,12 +394,20 @@ field_draw!(rand_field, RAND);
 
 pub(in crate::panels) fn panel() -> Panel {
     Panel::new(vstack([
-        // Octave, Semi, Fine and Unison as Serum's value fields: low bars right over the picture.
+        // Serum's value fields in one slim row over the picture: Octave, Semi, Fine, Unison, Phase and Rand.
         hstack([
-            display(10).draw(octave_field).margins(0.05, 0.1, 0.05, 0.1),
-            display(11).draw(semi_field).margins(0.05, 0.1, 0.05, 0.1),
-            display(12).draw(fine_field).margins(0.05, 0.1, 0.05, 0.1),
-            display(16).draw(unison_field).margins(0.05, 0.1, 0.05, 0.1),
+            display(10)
+                .draw(octave_field)
+                .margins(0.05, 0.08, 0.05, 0.08),
+            display(11).draw(semi_field).margins(0.05, 0.08, 0.05, 0.08),
+            display(12).draw(fine_field).margins(0.05, 0.08, 0.05, 0.08),
+            display(16)
+                .draw(unison_field)
+                .margins(0.05, 0.08, 0.05, 0.08),
+            display(13)
+                .draw(phase_field)
+                .margins(0.05, 0.08, 0.05, 0.08),
+            display(14).draw(rand_field).margins(0.05, 0.08, 0.05, 0.08),
         ])
         .h(Size::U(ROWS[0])),
         // The picture is the table menu: a tap on it opens the list of tables.
@@ -370,13 +416,6 @@ pub(in crate::panels) fn panel() -> Panel {
             .draw(stack)
             .margins(0.0, 0.1, 0.0, 0.1)
             .h(Size::U(ROWS[1])),
-        // Phase and Rand as value fields under the picture, no wider than Serum's.
-        hstack([
-            display(13).draw(phase_field).margins(0.05, 0.1, 0.05, 0.1),
-            display(14).draw(rand_field).margins(0.05, 0.1, 0.05, 0.1),
-            spacer(17),
-        ])
-        .h(Size::U(ROWS[2])),
         // The knobs, in the GM Synth's OSC accent, and the warp as a small group of its own: the knob, then its dropdown.
         tint(
             vstack([
@@ -387,7 +426,7 @@ pub(in crate::panels) fn panel() -> Panel {
                     knob(7, "Pan").p(w::PAN),
                     knob(8, "Level").p(w::LEVEL),
                 ])
-                .h(Size::U(ROWS[3])),
+                .h(Size::U(ROWS[2])),
                 hstack([
                     knob(9, "Warp").p(w::WARP1_AMOUNT).w(Size::U(2.6)),
                     spinner(15, "WARP")
@@ -397,11 +436,11 @@ pub(in crate::panels) fn panel() -> Panel {
                         .margins(0.4, 0.1, 0.4, 0.1),
                     spacer(18),
                 ])
-                .h(Size::U(ROWS[4])),
+                .h(Size::U(ROWS[3])),
             ]),
             Accent::Osc,
         )
-        .h(Size::U(ROWS[3] + ROWS[4])),
+        .h(Size::U(ROWS[2] + ROWS[3])),
     ]))
 }
 

@@ -42,3 +42,26 @@ fn a_held_key_sounds_through_the_osc() {
 fn a_disabled_osc_is_silent() {
     assert_eq!(energy(&play(&song(0.0), 60)), 0.0);
 }
+
+#[test]
+fn the_custom_table_of_a_file_plays_through_the_engine() {
+    use honeydew::song::TableData;
+    let mut song = song(1.0);
+    let id = song.channels[1].rack.modules[0].instance_id;
+    let osc = song.channels[1].rack.get_mut(id).unwrap();
+    osc.params[w::TABLE] = 1.0; // the last item: Custom
+    // No file yet: silent.
+    assert_eq!(energy(&play(&song, 60)), 0.0);
+    let cycle: Vec<f32> = (0..256)
+        .map(|i| (std::f32::consts::TAU * i as f32 / 256.0).sin())
+        .collect();
+    let table = TableData::new(
+        "Sine",
+        256,
+        honeydew_audio::wavetable::quantize(&[cycle.clone(), cycle]),
+    )
+    .unwrap();
+    let osc = song.channels[1].rack.get_mut(id).unwrap();
+    osc.file.tables[0] = Some(table);
+    assert!(energy(&play(&song, 60)) > 1.0);
+}

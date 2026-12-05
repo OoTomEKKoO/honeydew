@@ -7,6 +7,16 @@ use honeydew_audio::wavetable_osc as w;
 
 use super::{Display, ModuleSpec, ParamSpec as P};
 
+/// The Table menu: the built-in tables, then `Custom` (the file the module took).
+const TABLE_NAMES: [&str; w::TABLE_ITEMS] = {
+    let mut names = ["Custom"; w::TABLE_ITEMS];
+    let mut i = 0;
+    while i < NAMES.len() {
+        names[i] = NAMES[i];
+        i += 1;
+    }
+    names
+};
 const OCTAVES: &[&str] = &["-3", "-2", "-1", "0", "+1", "+2", "+3"];
 const VOICES: &[&str] = &["1", "2", "3", "4", "5", "6", "7", "8"];
 
@@ -23,7 +33,7 @@ const PARAM_SPECS: [P; w::PARAMS] = {
         Display::linear(0.0, 100.0, 0, " %"),
     );
     p[w::PAN] = P::cont("Pan", 0.5, Display::linear(-100.0, 100.0, 0, " %")).with_reset(0.5);
-    p[w::TABLE] = P::menu("Table", 0.0, &NAMES);
+    p[w::TABLE] = P::menu("Table", 0.0, &TABLE_NAMES);
     p[w::POSITION] = P::cont("WT Pos", 0.0, Display::linear(0.0, 100.0, 0, " %"));
     p[w::OCT] = P::menu("Octave", 0.5, OCTAVES);
     p[w::SEMI] = tune("Semi", 12.0, "");

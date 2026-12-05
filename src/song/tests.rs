@@ -2425,7 +2425,7 @@ fn a_wavetable_osc_round_trips_through_flm_with_its_params() {
     let module = song.channels[1].rack.get_mut(id).unwrap();
     assert_eq!(module.params.len(), w::PARAMS);
     assert_eq!(module.params[w::RAND], 1.0, "the spec's defaults");
-    module.params[w::TABLE] = 4.0 / 11.0;
+    module.params[w::TABLE] = 4.0 / 12.0;
     module.params[w::POSITION] = 0.37;
     module.params[w::UNISON] = 5.0 / 7.0;
     module.params[w::WARP1_MODE] = 0.75;

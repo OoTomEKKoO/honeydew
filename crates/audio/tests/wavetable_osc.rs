@@ -140,7 +140,7 @@ fn warp_changes_the_wave_and_off_does_not() {
         let mut o = osc(&[
             (UNISON, 0.0),
             (RAND, 0.0),
-            (TABLE, 1.0 / 11.0),
+            (TABLE, 1.0 / 12.0),
             (WARP1_MODE, mode),
             (WARP1_AMOUNT, amount),
         ]);
@@ -198,7 +198,7 @@ fn a_position_jump_glides_instead_of_clicking() {
         let mut o = osc(&[
             (UNISON, 0.0),
             (RAND, 0.0),
-            (TABLE, 5.0 / 11.0),
+            (TABLE, 5.0 / 12.0),
             (POSITION, position),
         ]);
         o.note_on(36, 1.0, 0.5);
@@ -226,4 +226,28 @@ fn turning_level_or_warp_during_a_note_never_steps() {
     o.set_parameter(WARP1_AMOUNT, 0.9);
     let (after, _) = render(&mut o, 256);
     assert!(max_step(&after) < max_step(&before) * 4.0 + 0.02);
+}
+
+#[test]
+fn the_custom_item_is_silent_without_a_file_and_plays_the_files_table() {
+    use honeydew_audio::wavetable::FrameTable;
+    use std::sync::Arc;
+    // The last item of the Table menu is Custom.
+    let mut o = osc(&[(TABLE, 1.0), (UNISON, 0.0), (RAND, 0.0)]);
+    o.note_on(69, 1.0, 0.5);
+    let (silent, _) = render(&mut o, 2048);
+    assert!(silent.iter().all(|&s| s == 0.0), "no file: silent");
+    // A table of two sine frames: A4 again, 440 rising crossings a second.
+    let cycle: Vec<f32> = (0..256)
+        .map(|i| (std::f32::consts::TAU * i as f32 / 256.0).sin())
+        .collect();
+    let table = FrameTable::from_cycles(&[cycle.clone(), cycle]).unwrap();
+    o.set_custom_table(Some(Arc::new(table)));
+    let (l, _) = render(&mut o, SR as usize);
+    let hz = rising_crossings(&l[2000..]) as f32 / ((l.len() - 2000) as f32 / SR);
+    assert!((437.0..=443.0).contains(&hz), "{hz} Hz");
+    // Choosing a built-in table again leaves the custom one unused.
+    o.set_parameter(TABLE, 0.0);
+    let (l, _) = render(&mut o, 4800);
+    assert!(l.iter().any(|&s| s != 0.0));
 }

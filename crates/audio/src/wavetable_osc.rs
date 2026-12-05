@@ -67,8 +67,11 @@ const POSITION_SMOOTHING: f32 = 0.005;
 const ATTACK: f32 = 0.004;
 const RELEASE: f32 = 0.06;
 
-/// How many built-in tables there are.
+/// How many built-in tables there are. The Table menu has one more item after them, `Custom`: the table of the file the
+/// module took (the GM Synth's way: the app registers the table and hands it over with [`WavetableOsc::set_custom_table`]).
 pub const TABLES: usize = wavetable_factory::NAMES.len();
+/// The Table menu's item count: the built-in tables and `Custom`.
+pub const TABLE_ITEMS: usize = TABLES + 1;
 
 static BUILT: [OnceLock<Arc<FrameTable>>; TABLES] = [const { OnceLock::new() }; TABLES];
 
@@ -143,8 +146,9 @@ impl Voice {
 pub struct WavetableOsc {
     sample_rate: f32,
     params: [f32; PARAMS],
-    table: Arc<FrameTable>,
-    table_index: usize,
+    /// The table being read; `None` for `Custom` without a file (silent) or a built-in one not built yet.
+    table: Option<Arc<FrameTable>>,
+    custom: Option<Arc<FrameTable>>,
     voices: [Voice; MAX_VOICES],
     counter: u64,
     rng: u32,
@@ -167,8 +171,8 @@ impl WavetableOsc {
         Self {
             sample_rate: sample_rate.max(1.0),
             params: DEFAULTS,
-            table: table(0),
-            table_index: 0,
+            table: Some(table(0)),
+            custom: None,
             voices: [Voice::IDLE; MAX_VOICES],
             counter: 0,
             rng: 0x9e37_79b9,
@@ -188,6 +192,23 @@ impl WavetableOsc {
         x ^= x << 5;
         self.rng = x;
         x
+    }
+
+    /// App thread: the table of the file this module took, for the `Custom` item of the Table menu.
+    pub fn set_custom_table(&mut self, table: Option<Arc<FrameTable>>) {
+        self.custom = table;
+        self.pick_table();
+    }
+
+    /// The table the Table param names: a built-in one (an `Arc` clone of a built table: no allocation) or the custom one.
+    fn pick_table(&mut self) {
+        let wanted = item(self.params[TABLE], TABLE_ITEMS);
+        self.table = if wanted == TABLES {
+            self.custom.clone()
+        } else {
+            // A table that is not built keeps the one read now.
+            built(wanted).or_else(|| self.table.clone())
+        };
     }
 
     fn unison(&self) -> usize {
@@ -212,13 +233,7 @@ impl Instrument for WavetableOsc {
         let value = value.clamp(0.0, 1.0);
         self.params[index] = value;
         if index == TABLE {
-            let wanted = item(value, TABLES);
-            if wanted != self.table_index
-                && let Some(table) = built(wanted)
-            {
-                self.table = table;
-                self.table_index = wanted;
-            }
+            self.pick_table();
         }
     }
 
@@ -326,7 +341,9 @@ impl Instrument for WavetableOsc {
 
         let attack = 1.0 / (ATTACK * self.sample_rate);
         let release = 1.0 / (RELEASE * self.sample_rate);
-        let table = Arc::clone(&self.table);
+        let Some(table) = self.table.clone() else {
+            return;
+        };
         let top_ratio = ratio[unison - 1].max(ratio[0]);
         let to_unit = 1.0 / 4_294_967_296.0_f32;
         let position_step = POSITION_SMOOTHING * 44_100.0 / self.sample_rate;

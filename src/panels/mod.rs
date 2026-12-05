@@ -1124,6 +1124,14 @@ pub fn show(
         {
             edits.table_pick = Some(usize::from(leaf.id == 21200));
         }
+        // The same in the Wavetable Osc's Table menu: its one custom table is slot 0.
+        if module.type_id == honeydew_audio::wavetable_osc::WAVETABLE_OSC
+            && let Some(item) = widgets::picked_item(ui, id)
+            && item == honeydew_audio::wavetable_osc::TABLES
+            && leaf.id == 1
+        {
+            edits.table_pick = Some(0);
+        }
         if let Some(p) = leaf.param.filter(|_| bound) {
             let signal = widgets::signal(ui, id);
             if signal.pressed {
