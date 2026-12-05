@@ -268,6 +268,205 @@ pub fn curves_db(params: &[f32], hz: f32, sample_rate: f32) -> [f32; 3] {
     [db(f1.0, f1.1), db(f2.0, f2.1), db(all.0, all.1)]
 }
 
+/// Frames between two recalculations of the coefficients: the envelope, the key and the drift move the cut-off slowly
+/// enough that a step of this size is not heard, and it keeps the trigonometry off the per-sample path.
+const UPDATE_FRAMES: usize = 16;
+/// How many octaves the envelope at full depth moves the cut-off.
+const ENV_OCTAVES: f32 = 5.0;
+/// How far Drift sways the cut-offs (octaves) and how fast (Hz) for filter 1 and filter 2.
+const DRIFT_OCTAVES: f32 = 0.25;
+const DRIFT_HZ: [f32; 2] = [0.13, 0.21];
+/// The corner of Fat's low-end bypass (Hz).
+const FAT_HZ: f32 = 140.0;
+
+/// One biquad stage's state (transposed direct form II).
+#[derive(Clone, Copy, Default)]
+struct Stage {
+    z1: f32,
+    z2: f32,
+}
+
+impl Stage {
+    #[inline]
+    fn run(&mut self, c: &Coefs, x: f32) -> f32 {
+        let y = c.b0 * x + self.z1;
+        self.z1 = crate::biquad::flush(c.b1 * x - c.a1 * y + self.z2);
+        self.z2 = crate::biquad::flush(c.b2 * x - c.a2 * y);
+        y
+    }
+}
+
+/// The Dual Filter's state: both filters on both channels, the envelope and the notes the host reported.
+pub struct DualFilterState {
+    sample_rate: f32,
+    params: [f32; PARAMS],
+    /// Per filter, its two stages' coefficients.
+    coefs: [[Coefs; 2]; 2],
+    /// Per channel, per filter, per stage.
+    stages: [[[Stage; 2]; 2]; 2],
+    countdown: usize,
+    /// The filter envelope (0…1), whether it is still rising, and whether a key is down.
+    env: f32,
+    attacking: bool,
+    gate: bool,
+    /// A key was struck since the last frame: the envelope starts over.
+    hit: bool,
+    /// The host's strike counter at the last report (none before the first), to tell a new strike from the same one.
+    seen_hits: Option<u32>,
+    /// The lowest key sounding, kept after release so that the tail follows the last note.
+    key: f32,
+    drift_phase: [f32; 2],
+    fat: [f32; 2],
+}
+
+impl DualFilterState {
+    pub fn new(params: &[f32], sample_rate: f32) -> Self {
+        let mut state = Self {
+            sample_rate,
+            params: DEFAULTS,
+            coefs: [[Coefs::THROUGH; 2]; 2],
+            stages: [[[Stage::default(); 2]; 2]; 2],
+            countdown: 0,
+            env: 0.0,
+            attacking: false,
+            gate: false,
+            hit: false,
+            seen_hits: None,
+            key: 60.0,
+            drift_phase: [0.0, 1.7],
+            fat: [0.0; 2],
+        };
+        state.refresh(params, sample_rate);
+        state
+    }
+
+    /// Takes the params (a copy: no allocation).
+    pub fn refresh(&mut self, params: &[f32], sample_rate: f32) {
+        self.sample_rate = sample_rate;
+        for (i, slot) in self.params.iter_mut().enumerate() {
+            *slot = params
+                .get(i)
+                .copied()
+                .unwrap_or(DEFAULTS[i])
+                .clamp(0.0, 1.0);
+        }
+        self.countdown = 0;
+    }
+
+    pub fn reset(&mut self) {
+        self.stages = [[[Stage::default(); 2]; 2]; 2];
+        self.fat = [0.0; 2];
+        (self.env, self.attacking, self.gate, self.hit) = (0.0, false, false, false);
+        self.seen_hits = None;
+    }
+
+    /// The host's report of the keys at the filter's channel for its next block: a bit per key sounding (`sounding`) and
+    /// the host's running count of strikes (a change is a new strike). Key tracking follows the lowest key; the
+    /// envelope starts at a strike and releases when no key is down.
+    pub fn set_notes(&mut self, sounding: u128, hits: u32) {
+        let hit = self.seen_hits.is_some_and(|seen| seen != hits);
+        self.seen_hits = Some(hits);
+        self.gate = sounding != 0;
+        self.hit |= hit && self.gate;
+        if sounding != 0 {
+            self.key = sounding.trailing_zeros() as f32;
+        }
+    }
+
+    /// The coefficients for the next [`UPDATE_FRAMES`] frames: the knobs' cut-offs moved by envelope, key and drift.
+    fn update(&mut self) {
+        let sr = self.sample_rate;
+        let p = &self.params;
+        let env_oct = (p[ENV_AMOUNT] * 2.0 - 1.0) * ENV_OCTAVES * self.env;
+        let key_oct = (self.key - 60.0) / 12.0 * p[KEY];
+        let drift = p[DRIFT] * DRIFT_OCTAVES;
+        for which in 0..2 {
+            let mut q = *p;
+            // Filter 2 follows its own cut-off from the Link mode; the moves below come on top for both.
+            let moved = cutoff_of(&q, which)
+                * (env_oct + key_oct + drift * self.drift_phase[which].sin()).exp2();
+            let moved = moved.clamp(CUTOFF_MIN, CUTOFF_MAX);
+            // Put the moved cut-off back into a parameter copy as a Linked cut-off for `filter_for`.
+            q[LINK] = 0.0;
+            q[CUTOFF] = (moved / CUTOFF_MIN).ln() / (CUTOFF_MAX / CUTOFF_MIN).ln();
+            self.coefs[which] = filter_for(&q, which, sr);
+        }
+    }
+
+    /// One frame: drive, both filters in parallel, balance, Fat, Pan, dry/wet and Level.
+    pub fn process_frame(&mut self, l: f32, r: f32) -> (f32, f32) {
+        if self.countdown == 0 {
+            self.update();
+            self.countdown = UPDATE_FRAMES;
+        }
+        self.countdown -= 1;
+        self.step_envelope();
+        let p = &self.params;
+        let drive = p[DRIVE];
+        let g = 1.0 + drive * 9.0;
+        let gains = balance_gains(p[P_BAL]);
+        let fat = p[FAT] * 0.9;
+        let fat_coef = 1.0 - (-2.0 * PI * FAT_HZ / self.sample_rate).exp();
+        let mut wet = [0.0_f32; 2];
+        for (c, x) in [l, r].into_iter().enumerate() {
+            let driven = if drive > 0.001 {
+                (x * g).tanh() / g.sqrt()
+            } else {
+                x
+            };
+            let mut mix = 0.0;
+            for which in 0..2 {
+                let mut y = driven;
+                for stage in 0..2 {
+                    y = self.stages[c][which][stage].run(&self.coefs[which][stage], y);
+                }
+                mix += gains[which] * y;
+            }
+            self.fat[c] = crate::biquad::flush(self.fat[c] + fat_coef * (x - self.fat[c]));
+            wet[c] = mix + fat * self.fat[c];
+        }
+        // Pan the wet signal (equal power, 1 at the middle).
+        let theta = p[PAN] * 0.5 * PI;
+        let (pl, pr) = (
+            std::f32::consts::SQRT_2 * theta.cos().clamp(0.0, 1.0),
+            std::f32::consts::SQRT_2 * theta.sin().clamp(0.0, 1.0),
+        );
+        let mixv = p[DRY_WET];
+        let level = 10.0_f32.powf((-24.0 + 36.0 * p[LEVEL]) / 20.0);
+        (
+            (l * (1.0 - mixv) + wet[0] * pl * mixv) * level,
+            (r * (1.0 - mixv) + wet[1] * pr * mixv) * level,
+        )
+    }
+
+    fn step_envelope(&mut self) {
+        let sr = self.sample_rate;
+        let secs = |v: f32| crate::wavetable_osc::envelope_seconds(v) * sr;
+        if self.hit {
+            self.hit = false;
+            self.attacking = true;
+        }
+        self.env = if !self.gate {
+            self.attacking = false;
+            (self.env - 1.0 / secs(self.params[RELEASE])).max(0.0)
+        } else if self.attacking {
+            let rising = self.env + 1.0 / secs(self.params[ATTACK]);
+            self.attacking = rising < 1.0;
+            rising.min(1.0)
+        } else {
+            let sustain = self.params[SUSTAIN];
+            let rate = (4.6 / secs(self.params[DECAY])).min(1.0);
+            self.env + (sustain - self.env) * rate
+        };
+        for (phase, hz) in self.drift_phase.iter_mut().zip(DRIFT_HZ) {
+            *phase += 2.0 * PI * hz / sr;
+            if *phase > 2.0 * PI {
+                *phase -= 2.0 * PI;
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -339,5 +538,100 @@ mod tests {
         p[OFFSET] = 0.0;
         assert!((cutoff_of(&p, 1) - CUTOFF_MIN).abs() < 1e-3);
         assert_eq!(cutoff_of(&p, 0), cutoff_hz(p[CUTOFF]));
+    }
+
+    /// The RMS of a sine at `hz` after `state` has settled.
+    fn gain_at(state: &mut DualFilterState, hz: f32) -> f32 {
+        let (mut sum_in, mut sum_out) = (0.0f64, 0.0f64);
+        for n in 0..24_000 {
+            let x = (std::f32::consts::TAU * hz * n as f32 / SR).sin() * 0.5;
+            let (l, _) = state.process_frame(x, x);
+            if n >= 12_000 {
+                sum_in += f64::from(x * x);
+                sum_out += f64::from(l * l);
+            }
+        }
+        (sum_out / sum_in).sqrt() as f32
+    }
+
+    #[test]
+    fn the_default_low_pass_cuts_8_khz_and_passes_100_hz() {
+        let mut state = DualFilterState::new(&DEFAULTS, SR);
+        let low = gain_at(&mut state, 100.0);
+        let mut state = DualFilterState::new(&DEFAULTS, SR);
+        let high = gain_at(&mut state, 8000.0);
+        assert!(low > 0.3, "bass level {low}");
+        assert!(high < low * 0.1, "treble {high} vs bass {low}");
+    }
+
+    #[test]
+    fn every_type_stays_finite_at_the_extremes() {
+        for kind in 0..TYPES.len() {
+            let mut params = DEFAULTS;
+            params[TYPE1] = kind as f32 / 5.0;
+            params[TYPE2] = kind as f32 / 5.0;
+            params[RES] = 1.0;
+            params[DRIVE] = 1.0;
+            params[FAT] = 1.0;
+            params[KEY] = 1.0;
+            params[ENV_AMOUNT] = 1.0;
+            let mut state = DualFilterState::new(&params, SR);
+            state.set_notes(1 << 100, 1);
+            state.set_notes(1 << 100, 2);
+            for cutoff in [0.0, 0.5, 1.0] {
+                params[CUTOFF] = cutoff;
+                state.refresh(&params, SR);
+                for n in 0..4_000 {
+                    let x = if n % 97 == 0 { 1.0 } else { -0.3 };
+                    let (l, r) = state.process_frame(x, -x);
+                    assert!(
+                        l.is_finite() && r.is_finite(),
+                        "type {kind} cutoff {cutoff}"
+                    );
+                    assert!(l.abs() < 50.0 && r.abs() < 50.0, "blow-up {l} {r}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_dry_mix_passes_the_input_through() {
+        let mut params = DEFAULTS;
+        params[DRY_WET] = 0.0;
+        let mut a = DualFilterState::new(&params, SR);
+        let mut b = DualFilterState::new(&params, SR);
+        params[CUTOFF] = 0.1;
+        b.refresh(&params, SR);
+        for n in 0..2_000 {
+            let x = (n as f32 * 0.05).sin() * 0.4;
+            assert_eq!(a.process_frame(x, x), b.process_frame(x, x));
+        }
+    }
+
+    #[test]
+    fn a_strike_opens_the_cut_off_with_the_envelope() {
+        let mut params = DEFAULTS;
+        params[CUTOFF] = 0.3;
+        params[ENV_AMOUNT] = 1.0;
+        let mut quiet = DualFilterState::new(&params, SR);
+        let mut struck = DualFilterState::new(&params, SR);
+        struck.set_notes(1 << 60, 0);
+        struck.set_notes(1 << 60, 1);
+        let plain = gain_at(&mut quiet, 3000.0);
+        let opened = gain_at(&mut struck, 3000.0);
+        assert!(opened > plain * 1.5, "{opened} vs {plain}");
+    }
+
+    #[test]
+    fn key_tracking_raises_the_cut_off_for_high_keys() {
+        let mut params = DEFAULTS;
+        params[CUTOFF] = 0.3;
+        params[KEY] = 1.0;
+        let mut low = DualFilterState::new(&params, SR);
+        let mut high = DualFilterState::new(&params, SR);
+        low.set_notes(1 << 24, 0);
+        high.set_notes(1 << 100, 0);
+        let (a, b) = (gain_at(&mut low, 3000.0), gain_at(&mut high, 3000.0));
+        assert!(b > a * 1.5, "{b} vs {a}");
     }
 }

@@ -810,6 +810,11 @@ impl SongAudioEngine {
     fn render_segment(&mut self, output: &mut [f32], channels: usize, frames: usize) {
         // The Modulators' last segment, before anything renders ([`modulation`]).
         self.modulate(self.rolling(), frames);
+        // The Dual Filters hear the keys of their channel (key tracking, envelope).
+        for channel in 0..self.sounding.len() {
+            self.audio
+                .filter_notes(channel, self.sounding[channel], self.note_hits[channel]);
+        }
         for buffer in &mut self.buffers {
             buffer.left.resize(frames, 0.0);
             buffer.right.resize(frames, 0.0);

@@ -52,6 +52,7 @@ const SPEC: &[(&str, &[&str])] = &[
         &[
             "Comb Filter",
             "Dynamic EQ",
+            "Dual Filter",
             "Equalizer",
             "Filter",
             "Graphic EQ",
@@ -184,7 +185,11 @@ fn every_current_effect_is_listed_once_and_legacy_ids_never() {
         .chain([&params::DE_ESSER, &params::DENOISE, &params::HALF_TIME])
         .chain([&params::SNAKE, &params::MSEG])
         // The Wavetable Osc is a module of the SYNTH section, listed like the effects.
-        .chain([&params::WAVETABLE_OSC, &params::FM_MOD])
+        .chain([
+            &params::WAVETABLE_OSC,
+            &params::FM_MOD,
+            &params::DUAL_FILTER,
+        ])
         .filter(|m| !m.legacy)
         .map(|m| m.id)
         .collect();
@@ -1011,6 +1016,7 @@ fn top_level_lists_the_actions_then_the_instruments_then_the_effects_each_by_typ
             "MSEG",
             "Wavetable Osc",
             "FM Mod",
+            "Dual Filter",
             "Lemon Balance",
             "Lemon Chorus",
             "Lemon Delay",

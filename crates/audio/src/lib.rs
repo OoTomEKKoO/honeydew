@@ -120,6 +120,7 @@ pub fn effect_info(id: u16) -> Option<EffectInfo> {
         modulator::MODULATOR => ("Modulator", modulator::PARAMS),
         mseg::MSEG => ("MSEG", mseg::MODULE_PARAMS),
         de_esser::DE_ESSER => ("De-esser", de_esser::PARAMS),
+        dual_filter::DUAL_FILTER => ("Dual Filter", dual_filter::PARAMS),
         denoise::DENOISE => ("Denoise", denoise::PARAMS),
         half_time::HALF_TIME => ("Half Time", half_time::PARAMS),
         _ => return None,
@@ -539,6 +540,13 @@ impl AudioEffect {
                     Processor::DeEsser(Box::new(state)),
                 )
             }
+            dual_filter::DUAL_FILTER => {
+                let state = dual_filter::DualFilterState::new(&dual_filter::DEFAULTS, sample_rate);
+                (
+                    dual_filter::DEFAULTS.to_vec(),
+                    Processor::DualFilter(Box::new(state)),
+                )
+            }
             denoise::DENOISE => {
                 let state = denoise::DenoiseState::new(&denoise::DEFAULTS, sample_rate);
                 (
@@ -801,6 +809,14 @@ impl AudioEffect {
         }
     }
 
+    /// A Dual Filter's report of the keys at its channel for its next block (key tracking, envelope); nothing for any
+    /// other effect ([`dual_filter::DualFilterState::set_notes`]).
+    pub fn filter_notes(&mut self, sounding: u128, hits: u32) {
+        if let Processor::DualFilter(state) = &mut self.processor {
+            state.set_notes(sounding, hits);
+        }
+    }
+
     /// An MSEG that runs without the transport (its trigger is a note or a transient): the host modulates its target
     /// while stopped too ([`mseg::MsegState::free_running`]).
     pub fn mseg_free(&self) -> bool {
@@ -1000,6 +1016,7 @@ enum Processor {
     Modulator(Box<modulator::ModulatorState>),
     Mseg(Box<mseg::MsegBank>),
     DeEsser(Box<de_esser::DeEsserState>),
+    DualFilter(Box<dual_filter::DualFilterState>),
     Denoise(Box<denoise::DenoiseState>),
     HalfTime(Box<half_time::HalfTimeState>),
     Monitor,
@@ -1047,6 +1064,7 @@ impl Processor {
             Self::Modulator(state) => state.refresh(params, sample_rate),
             Self::Mseg(state) => state.refresh(params, sample_rate),
             Self::DeEsser(state) => state.refresh(params, sample_rate),
+            Self::DualFilter(state) => state.refresh(params, sample_rate),
             Self::Denoise(state) => state.refresh(params, sample_rate),
             Self::HalfTime(state) => state.refresh(params, sample_rate),
             Self::Monitor => {}
@@ -1129,6 +1147,7 @@ impl Processor {
             Self::Modulator(state) => state.process_frame(l, r, (l, r)),
             Self::Mseg(state) => state.process_frame(l, r, (l, r)),
             Self::DeEsser(state) => state.process_frame(l, r),
+            Self::DualFilter(state) => state.process_frame(l, r),
             Self::Denoise(state) => state.process_frame(l, r),
             Self::HalfTime(state) => state.process_frame(l, r),
             Self::Monitor => (l, r),
@@ -1192,6 +1211,7 @@ impl Processor {
             Self::Modulator(state) => state.reset(),
             Self::Mseg(state) => state.reset(),
             Self::DeEsser(state) => state.reset(),
+            Self::DualFilter(state) => state.reset(),
             Self::Denoise(state) => state.reset(),
             Self::HalfTime(state) => state.reset(),
             Self::Monitor => {}

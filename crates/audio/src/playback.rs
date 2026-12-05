@@ -123,6 +123,16 @@ impl AudioPlayback {
             .map(|entry| &entry.effect)
     }
 
+    /// Tells every Dual Filter at `channel` the keys sounding there and the running count of strikes
+    /// ([`AudioEffect::filter_notes`]). Allocates nothing.
+    pub fn filter_notes(&mut self, channel: usize, sounding: u128, hits: u32) {
+        if let Some(channel) = self.channels.get_mut(channel) {
+            for entry in &mut channel.effects {
+                entry.effect.filter_notes(sounding, hits);
+            }
+        }
+    }
+
     pub fn effect_mut(&mut self, channel: usize, instance_id: i32) -> Option<&mut AudioEffect> {
         self.channels
             .get_mut(channel)?
