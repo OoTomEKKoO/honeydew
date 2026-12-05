@@ -2438,3 +2438,28 @@ fn a_wavetable_osc_round_trips_through_flm_with_its_params() {
         assert!((a - b).abs() < 1e-3, "{a} vs {b}");
     }
 }
+
+/// The Wavetable Osc's custom table (slot 0) is in the file and comes back with the song: the reader once took `HDWt`
+/// from a GM Synth only (type 2), so a reloaded osc said `Custom` and played silent.
+#[test]
+fn a_wavetable_osc_custom_table_survives_a_save_and_a_reload() {
+    use honeydew_audio::wavetable_osc::{TABLE, WAVETABLE_OSC};
+    let mut song = Song::default();
+    song.add_channel(ChannelKind::Rack);
+    let id = song.channels[1].rack.add(WAVETABLE_OSC);
+    let frames: Vec<i16> = (0..4 * 256)
+        .map(|i| ((i * 37) % 2000) as i16 - 1000)
+        .collect();
+    let table = TableData::new("My Table", 256, frames).unwrap();
+    let osc = song.channels[1].rack.get_mut(id).unwrap();
+    osc.params[TABLE] = 1.0;
+    osc.file.tables[0] = Some(table.clone());
+    let bytes = crate::flm::write(&song).unwrap();
+    assert_eq!(bytes.windows(4).filter(|w| *w == b"HDWt").count(), 1);
+    let read = crate::flm::read(&bytes).unwrap();
+    let osc = read.channels[1].rack.get(id).unwrap();
+    assert_eq!(osc.file.tables[0].as_ref(), Some(&table));
+    assert_eq!(osc.params[TABLE], 1.0);
+    // Written again it is the same bytes (the chunk is not kept as an unknown one besides the table).
+    assert_eq!(crate::flm::write(&read).unwrap(), bytes);
+}

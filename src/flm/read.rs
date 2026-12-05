@@ -845,8 +845,11 @@ impl Reader {
                     check_cstm(type_id, child.payload, &child.path)?;
                     module.file.custom_data = Some(child.payload.to_vec());
                 }
-                // A GM Synth's wavetable from a file; one that does not read is skipped (the oscillator is silent).
-                b"HDWt" if type_id == 2 => {
+                // A GM Synth's or a Wavetable Osc's wavetable from a file (the osc keeps its one in slot 0); one that
+                // does not read is skipped (the oscillator is silent).
+                b"HDWt"
+                    if type_id == 2 || type_id == honeydew_audio::wavetable_osc::WAVETABLE_OSC =>
+                {
                     self.charge(child.payload.len(), &child.path)?;
                     if let Some((osc, table)) = table_chunk(child.payload) {
                         module.file.tables[osc] = Some(table);

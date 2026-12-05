@@ -104,6 +104,21 @@ fn project(rect: Rect, depth: f32, x: f32, s: f32) -> Pos2 {
     )
 }
 
+/// The module's params as they sound now: each one an MSEG modulates at the value the MSEG has it at this frame
+/// ([`crate::panels::modulation_now`], there while the song plays or a free-running envelope moves), the others as they
+/// are. Only params with a ring on the card are asked, so an unmodulated card costs nothing.
+fn live_params(ui: &Ui, module: &ModuleInstance, state: &PanelState) -> Vec<f32> {
+    let mut params = module.params.clone();
+    for &index in state.rings.keys() {
+        if let Some(now) = crate::panels::modulation_now(ui, module.instance_id, index)
+            && let Some(slot) = params.get_mut(index)
+        {
+            *slot = now;
+        }
+    }
+    params
+}
+
 /// The points of the table a warp is read through: finer than the picture's, so that a squeezed or repeated wave stays
 /// smooth.
 const SOURCE_POINTS: usize = 512;
@@ -155,7 +170,9 @@ fn stack(
     state: &mut PanelState,
     _: Color32,
 ) -> Vec<usize> {
-    let param = |i: usize| module.params.get(i).copied().unwrap_or(0.0);
+    // What the picture shows is what sounds: a param an MSEG modulates is read at its live value.
+    let live = live_params(ui, module, state);
+    let param = |i: usize| live.get(i).copied().unwrap_or(0.0);
     let table_index = (param(w::TABLE) * (w::TABLE_ITEMS - 1) as f32).round() as usize;
     let pos = param(w::POSITION);
     // `Custom` is the table of the file the module took (the GM Synth's way), a built-in table otherwise.
@@ -261,7 +278,7 @@ fn stack(
     // Serum draws fewer, stronger waves: every other frame, and the last, so the layers read as a landscape.
     for f in (0..frames).rev().filter(|f| f % 2 == 0 || *f == frames - 1) {
         let depth = f as f32 / (frames - 1) as f32;
-        let samples = outline(&table, f, &module.params);
+        let samples = outline(&table, f, &live);
         let at = |i: usize, s: f32| project(rect, depth, i as f32 / (POINTS - 1) as f32, s);
         let line: Vec<Pos2> = samples.iter().enumerate().map(|(i, &s)| at(i, s)).collect();
         // One mesh per frame: the strip between the line and the floor.
@@ -325,7 +342,7 @@ fn stack(
 
     // The current wave: bright, with a faint yellow area under it down to the floor, as Serum's.
     let bright = Color32::from_rgb(255, 230, 20);
-    let samples = wave(&table, pos, &module.params);
+    let samples = wave(&table, pos, &live);
     let line: Vec<Pos2> = samples
         .iter()
         .enumerate()
@@ -369,12 +386,12 @@ fn stack(
                 ui.ctx().request_repaint();
             }
             if (w::ATTACK..=w::RELEASE).contains(&held) {
-                envelope_picture(ui, cx, rect, &module.params, held, strength);
+                envelope_picture(ui, cx, rect, &live, held, strength);
             } else if UNISON_PARAMS.contains(&held) {
-                unison_picture(ui, cx, rect, &module.params, held, strength);
+                unison_picture(ui, cx, rect, (&live, &module.params), held, strength);
             } else if held == w::PHASE || held == w::RAND {
-                let samples = wave(&table, pos, &module.params);
-                phase_picture(ui, cx, rect, &module.params, &samples, held, strength);
+                let samples = wave(&table, pos, &live);
+                phase_picture(ui, cx, rect, &live, &samples, held, strength);
             }
         }
     }
@@ -504,8 +521,16 @@ const UNISON_PARAMS: [usize; 4] = [w::UNISON, w::DETUNE, w::BLEND, w::SPREAD];
 /// (Detune pulls them apart from the middle) and as tall as its level (Blend raises the outer voices), and under the
 /// baseline a strip from L to R with a dot for each voice where Spread puts it in the stereo field. The knob being held
 /// is named top left with its value.
-fn unison_picture(ui: &mut Ui, cx: &UiCtx, rect: Rect, params: &[f32], held: usize, strength: f32) {
+fn unison_picture(
+    ui: &mut Ui,
+    cx: &UiCtx,
+    rect: Rect,
+    (params, knobs): (&[f32], &[f32]),
+    held: usize,
+    strength: f32,
+) {
     let at = |i: usize| params.get(i).copied().unwrap_or(0.0).clamp(0.0, 1.0);
+    let knob = |i: usize| knobs.get(i).copied().unwrap_or(0.0).clamp(0.0, 1.0);
     let voices = (at(w::UNISON) * (w::MAX_UNISON - 1) as f32).round() as usize + 1;
     let (detune, blend, spread) = (at(w::DETUNE), at(w::BLEND), at(w::SPREAD));
     let plate = rect.shrink2(vec2(rect.width() * 0.06, rect.height() * 0.1));
@@ -552,6 +577,27 @@ fn unison_picture(ui: &mut Ui, cx: &UiCtx, rect: Rect, params: &[f32], held: usi
             cx.m.font_id(FontSize::Pt8),
             dim,
         );
+    }
+    // Modulated: the voices where the knobs stand are drawn faintly behind the ones that sound now.
+    let moved = [w::DETUNE, w::BLEND, w::SPREAD]
+        .iter()
+        .any(|&i| (at(i) - knob(i)).abs() > 0.005);
+    if moved {
+        for u in 0..voices {
+            let x = w::unison_place(voices, u);
+            let weight = w::unison_weight(voices, u, knob(w::BLEND));
+            let px = middle + x * knob(w::DETUNE) * plate.width() * 0.46;
+            painter.line_segment(
+                [pos2(px, base), pos2(px, base - (base - top) * weight)],
+                Stroke::new(1.0_f32, dim),
+            );
+            let pan = (x * knob(w::SPREAD)).clamp(-1.0, 1.0);
+            painter.circle_stroke(
+                pos2(middle + pan * plate.width() * 0.5, strip),
+                3.0,
+                Stroke::new(1.0_f32, dim),
+            );
+        }
     }
     for u in 0..voices {
         // The voice's place from -1 (lowest) to 1 (highest), as the engine spreads them, and its weight (the middle
@@ -1235,6 +1281,48 @@ mod field_tests {
             );
         });
         module.params[w::OCT]
+    }
+
+    /// A param an MSEG modulates is read at the value the MSEG has it at now, the others as they are: the picture's
+    /// yellow wave follows a modulated WT Pos.
+    #[test]
+    fn the_picture_reads_a_modulated_param_at_its_live_value() {
+        use crate::ui::widgets::Modulation;
+        let mut module = ModuleInstance::new(w::WAVETABLE_OSC, 7);
+        module.params[w::POSITION] = 0.2;
+        module.params[w::DETUNE] = 0.3;
+        let mut state = PanelState::default();
+        state.rings.insert(
+            w::POSITION,
+            Modulation {
+                amount: 0.5,
+                color: Color32::WHITE,
+                now: None,
+                bipolar: false,
+            },
+        );
+        let mut rig = Offscreen::new();
+        let mut seen = Vec::new();
+        for modulated in [false, true] {
+            // Nothing is modulated until the MSEG's values are lent for the frame.
+            crate::panels::set_modulation_now(
+                &rig.ctx,
+                if modulated {
+                    vec![(7, w::POSITION as i32, 0.9), (7, w::DETUNE as i32, 0.8)]
+                } else {
+                    Vec::new()
+                },
+            );
+            rig.frame(Vec::new(), &mut |ui, _| {
+                seen = live_params(ui, &module, &state);
+            });
+            if modulated {
+                // WT Pos has a ring on the card: live. Detune has none: as it stands.
+                assert_eq!((seen[w::POSITION], seen[w::DETUNE]), (0.9, 0.3));
+            } else {
+                assert_eq!((seen[w::POSITION], seen[w::DETUNE]), (0.2, 0.3));
+            }
+        }
     }
 
     /// Serum's gesture: a drag up raises the value, a drag down lowers it, and nothing moves past the ends.
