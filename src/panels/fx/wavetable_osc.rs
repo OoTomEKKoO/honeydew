@@ -270,12 +270,14 @@ fn stack(
         .enumerate()
         .map(|(i, &s)| project(rect, pos, i as f32 / (POINTS - 1) as f32, s))
         .collect();
+    // Serum fills the current wave only down to the middle line (the value 0), not to the floor of the box.
+    let middle_y = |depth: f32, x: f32| project(rect, depth, x, 0.0).y;
     let mut mesh = Mesh::default();
     let tint = Color32::from_rgba_unmultiplied(235, 215, 20, 120);
     for (i, p) in line.iter().enumerate() {
         mesh.colored_vertex(*p, tint);
         mesh.colored_vertex(
-            pos2(p.x, floor_y(pos, i as f32 / (POINTS - 1) as f32)),
+            pos2(p.x, middle_y(pos, i as f32 / (POINTS - 1) as f32)),
             tint,
         );
     }
