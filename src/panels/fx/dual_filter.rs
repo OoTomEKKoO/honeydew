@@ -20,7 +20,7 @@ pub const HEIGHT: f32 = 15.2 + LEVEL_EXTRA + 2.0 + 0.2;
 /// The space over a dropdown, the height of the label above its knob.
 const TYPE_LABEL: f32 = 0.8;
 /// The big knob's cell, as the Wavetable Osc's WT Pos.
-const CUTOFF_CELL: f32 = 5.0;
+const CUTOFF_CELL: f32 = 4.9;
 const CUTOFF_TOP: f32 = 0.4;
 const CUTOFF_SIDE: f32 = 1.0;
 const CAPTION_FONT: FontSize = FontSize::Pt10;
@@ -33,7 +33,7 @@ const DB_BOTTOM: f32 = -36.0;
 /// The sample rate the picture's formulas assume.
 const SAMPLE_RATE: f32 = 48_000.0;
 /// The picture's plain dark background.
-const BACKGROUND: Color32 = Color32::from_rgb(20, 22, 28);
+const BACKGROUND: Color32 = Color32::from_rgb(32, 35, 44);
 /// Filter 1's line and the shade between it and the 0 dB line (Serum's blue), and filter 2's in sunflower yellow.
 const BLUE: Color32 = Color32::from_rgb(46, 120, 160);
 const BLUE_SHADE: Color32 = Color32::from_rgba_premultiplied(8, 30, 42, 110);
@@ -145,7 +145,7 @@ fn response_picture(
     let (m, colors) = (cx.m, &cx.theme.colors);
     let painter = ui.painter().with_clip_rect(rect);
     painter.rect_filled(rect, 0.0, BACKGROUND);
-    let faint = colors.text.to_color32().gamma_multiply(0.14);
+    let faint = colors.text.to_color32().gamma_multiply(0.07);
     let label = colors.text.to_color32().gamma_multiply(0.45);
     for hz in [50.0, 100.0, 200.0, 500.0, 1000.0, 2000.0, 5000.0, 10_000.0] {
         let x = at(rect, hz, 0.0).x;
@@ -214,9 +214,9 @@ fn response_picture(
         painter.add(Shape::mesh(mesh));
     }
     for (which, color, width) in [
-        (2, Color32::WHITE.gamma_multiply(0.55), 1.0),
-        (0, BLUE, 1.8),
-        (1, YELLOW, 1.8),
+        (2, Color32::WHITE.gamma_multiply(0.5), 0.8),
+        (0, BLUE, 1.3),
+        (1, YELLOW, 1.3),
     ] {
         let line: Vec<Pos2> = curves
             .iter()
@@ -290,7 +290,7 @@ pub(in crate::panels) fn panel() -> Panel {
                     caption(22, "DECAY", d::DECAY),
                 ),
             ])
-            .h(Size::U(ROWS[2] + ROWS[3] + ROWS[4])),
+            .h(Size::U(ROWS[2] + ROWS[3] + ROWS[4] + LEVEL_EXTRA)),
             vstack([
                 caption(2, "CUTOFF", d::CUTOFF)
                     .h(Size::U(CUTOFF_CELL - 2.0 * CUTOFF_TOP))
@@ -299,7 +299,7 @@ pub(in crate::panels) fn panel() -> Panel {
                     caption(8, "DRY/WET", d::DRY_WET),
                     caption(6, "LEVEL", d::LEVEL),
                 ])
-                .h(Size::U(2.4)),
+                .h(Size::U(ROWS[4])),
             ])
             .w(Size::U(5.6)),
             vstack([
@@ -313,7 +313,7 @@ pub(in crate::panels) fn panel() -> Panel {
                     caption(24, "RELEASE", d::RELEASE),
                 ),
             ])
-            .h(Size::U(ROWS[2] + ROWS[3] + ROWS[4])),
+            .h(Size::U(ROWS[2] + ROWS[3] + ROWS[4] + LEVEL_EXTRA)),
         ])
         .h(Size::U(ROWS[2] + ROWS[3] + ROWS[4] + LEVEL_EXTRA)),
     ]))
