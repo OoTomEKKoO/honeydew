@@ -171,6 +171,7 @@ const SECTIONS: [(Option<&str>, &[Entry]); 7] = [
             Entry::Synth(S::SuperSaw),
             Entry::Synth(S::TransistorBass),
             M(honeydew_audio::wavetable_osc::WAVETABLE_OSC),
+            M(honeydew_audio::fm_mod::FM_MOD),
         ],
     ),
     (

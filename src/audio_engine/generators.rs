@@ -1,6 +1,7 @@
 //! A channel's instruments: one constructor per module type id. Each instrument lane appends its arm to
 //! [`instrument`].
 
+use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -14,6 +15,7 @@ use crate::song::plugin::PLUGIN_INSTRUMENT;
 use crate::song::{Channel, ModuleInstance, TimeSig};
 use honeydew_audio::dw_sampler::{DwSampler, DwZone};
 use honeydew_audio::dwp::Cstm;
+use honeydew_audio::fm_mod::{FmLink, FmMod, SharedOsc};
 use honeydew_audio::gmsynth::{self, GmSynth};
 use honeydew_audio::instrument::{Instrument, InstrumentModule};
 use honeydew_audio::minisynth::MiniSynth;
@@ -22,6 +24,7 @@ use honeydew_audio::stream::Rings;
 use honeydew_audio::supersaw::SuperSaw;
 use honeydew_audio::three_osc::ThreeOsc;
 use honeydew_audio::transistor_bass::TransistorBass;
+use honeydew_audio::wavetable_osc::WavetableOsc;
 
 /// The instrument for `module`'s type on `channel` at `sample_rate`, playing samples from `samples`; `None` for a type
 /// without one yet. `origin` hears what it is built from besides its params ([`InstrumentModule::origin`]): the data a
@@ -56,19 +59,10 @@ fn instrument(
         23 => Some(Box::new(SuperSaw::new(sample_rate))),
         // The Wavetable Osc of the modular rack: its tables are built here, on the app thread.
         honeydew_audio::wavetable_osc::WAVETABLE_OSC => {
-            let mut osc = honeydew_audio::wavetable_osc::WavetableOsc::new(sample_rate);
-            // The `Custom` table menu item plays the table of the file the module took, built here on the app thread.
-            // The table's content is part of what the osc is built from: a file taken after the osc was built (or
-            // another one) is a new build, else the running osc would never hear it and stay silent.
-            module.file.tables[0].as_ref().map(|t| t.key).hash(origin);
-            let custom = module.file.tables[0].as_ref().and_then(|data| {
-                gmsynth::custom_table(data.key, || {
-                    honeydew_audio::wavetable::FrameTable::from_cycles(&data.cycles())
-                })
-            });
-            osc.set_custom_table(custom);
-            Some(Box::new(osc))
+            Some(Box::new(wavetable_osc(module, sample_rate, origin)))
         }
+        // An FM Mod with no osc on both sides of it (the chain ones are made by [`fm_chains`]) does nothing.
+        honeydew_audio::fm_mod::FM_MOD => Some(Box::new(FmMod::new(None))),
         33 => Some(Box::new(super::slicer::instrument(
             channel,
             module,
@@ -90,6 +84,65 @@ fn instrument(
         }
         _ => None,
     }
+}
+
+/// The Wavetable Osc of `module`: its custom table (the file it took) built here on the app thread. The table's content
+/// is part of what the osc is built from: a file taken after the osc was built (or another one) is a new build, else the
+/// running osc would never hear it and stay silent.
+fn wavetable_osc(
+    module: &ModuleInstance,
+    sample_rate: f32,
+    origin: &mut DefaultHasher,
+) -> WavetableOsc {
+    let mut osc = WavetableOsc::new(sample_rate);
+    module.file.tables[0].as_ref().map(|t| t.key).hash(origin);
+    let custom = module.file.tables[0].as_ref().and_then(|data| {
+        gmsynth::custom_table(data.key, || {
+            honeydew_audio::wavetable::FrameTable::from_cycles(&data.cycles())
+        })
+    });
+    osc.set_custom_table(custom);
+    osc
+}
+
+/// The rack's FM chains: each FM Mod with a Wavetable Osc above it (the modulator) and one below it (the carrier), in
+/// the order of `modules` (the instruments, top to bottom); an osc serves one Mod. For every chain the three modules
+/// are built together around one [`FmLink`] (the Mod's settings and the modulator osc), and the hash of what the chain
+/// is made of goes into the origin of all three, so that a change to any of them rebuilds the whole chain: the link is
+/// shared, and one rebuilt module with the old link on the others would hear nothing.
+fn fm_chains(
+    modules: &[&ModuleInstance],
+    sample_rate: f32,
+) -> (HashMap<i32, Box<dyn Instrument>>, HashMap<i32, u64>) {
+    use honeydew_audio::fm_mod::FM_MOD;
+    use honeydew_audio::wavetable_osc::WAVETABLE_OSC;
+    let (mut built, mut chain_origin): (HashMap<i32, Box<dyn Instrument>>, HashMap<i32, u64>) =
+        Default::default();
+    let mut used = vec![false; modules.len()];
+    for (m, module) in modules.iter().enumerate() {
+        if module.type_id != FM_MOD {
+            continue;
+        }
+        let free_osc = |at: usize| modules[at].type_id == WAVETABLE_OSC && !used[at];
+        let above = (0..m).rev().find(|&at| free_osc(at));
+        let below = (m + 1..modules.len()).find(|&at| free_osc(at));
+        let (Some(above), Some(below)) = (above, below) else {
+            continue;
+        };
+        (used[above], used[below]) = (true, true);
+        let mut hash = DefaultHasher::new();
+        let modulator = wavetable_osc(modules[above], sample_rate, &mut hash);
+        let carrier = wavetable_osc(modules[below], sample_rate, &mut hash);
+        let link = FmLink::new(modulator);
+        let ids = [modules[above], module, modules[below]].map(|m| m.instance_id);
+        ids.hash(&mut hash);
+        let origin = hash.finish();
+        built.insert(ids[0], Box::new(SharedOsc(link.clone())));
+        built.insert(ids[1], Box::new(FmMod::new(Some(link.clone()))));
+        built.insert(ids[2], Box::new(carrier.with_fm(link)));
+        chain_origin.extend(ids.map(|id| (id, origin)));
+    }
+    (built, chain_origin)
 }
 
 /// The DW Sampler with its `CSTM`'s zones ([`sampler_zones`]).
@@ -173,11 +226,19 @@ pub(super) fn build(
     let is_instrument = |module: &&ModuleInstance| {
         module_spec(module.type_id).is_some_and(|spec| spec.role == Role::Instrument)
     };
-    (channel.rack.modules.iter().filter(is_instrument))
+    let instruments: Vec<&ModuleInstance> =
+        channel.rack.modules.iter().filter(is_instrument).collect();
+    let (mut chained, chain_origin) = fm_chains(&instruments, sample_rate);
+    instruments
+        .into_iter()
         .filter_map(|module| {
             let mut origin = DefaultHasher::new();
             module.type_id.hash(&mut origin);
-            let built = instrument(channel, module, sample_rate, samples, time_sig, &mut origin);
+            chain_origin.get(&module.instance_id).hash(&mut origin);
+            let built = match chained.remove(&module.instance_id) {
+                Some(instrument) => Some(instrument),
+                None => instrument(channel, module, sample_rate, samples, time_sig, &mut origin),
+            };
             let Some(mut instrument) = built else {
                 // A plugin that is not running is reported by the host.
                 if !crate::song::plugin::is_plugin(module.type_id) {
@@ -633,5 +694,54 @@ mod tests {
         assert_ne!(before, first, "a file is a new build");
         song.channels[1].rack.get_mut(id).unwrap().file.tables[0] = Some(table(2000));
         assert_ne!(first, origin(&song), "another file is too");
+    }
+
+    /// An osc, an FM Mod and an osc make one chain: the three are built together, and a file the modulator takes is a
+    /// new build for all of them (they share one link, so one rebuilt alone would be cut off from the others). An FM Mod
+    /// with no osc on one side makes no chain.
+    #[test]
+    fn an_fm_chain_is_built_together_and_rebuilt_together() {
+        use honeydew_audio::fm_mod::FM_MOD;
+        use honeydew_audio::wavetable_osc::WAVETABLE_OSC;
+        let mut song = crate::song::Song::default();
+        song.add_channel(crate::song::ChannelKind::Rack);
+        let rack = &mut song.channels[1].rack;
+        let ids = [WAVETABLE_OSC, FM_MOD, WAVETABLE_OSC].map(|t| rack.add(t));
+        let origins = |song: &crate::song::Song| -> Vec<u64> {
+            let built = build(
+                &song.channels[1],
+                48_000.0,
+                120.0,
+                256,
+                &SampleCache::default(),
+                Default::default(),
+            );
+            assert_eq!(built.len(), 3, "all three build");
+            built.iter().map(|(_, module)| module.origin).collect()
+        };
+        let before = origins(&song);
+        let table = crate::song::TableData::new("T", 256, vec![1000; 512]).unwrap();
+        song.channels[1].rack.get_mut(ids[0]).unwrap().file.tables[0] = Some(table);
+        let after = origins(&song);
+        for (a, b) in before.iter().zip(&after) {
+            assert_ne!(a, b, "every module of the chain is a new build");
+        }
+        // The same chain twice gives the same origins: nothing rebuilds for no reason.
+        assert_eq!(after, origins(&song));
+        // A Mod with an osc on one side only is no chain: it builds, and the osc keeps its own origin.
+        song.channels[1].rack.remove(ids[2]);
+        assert_eq!(origins_len(&song), 2);
+    }
+
+    fn origins_len(song: &crate::song::Song) -> usize {
+        build(
+            &song.channels[1],
+            48_000.0,
+            120.0,
+            256,
+            &SampleCache::default(),
+            Default::default(),
+        )
+        .len()
     }
 }

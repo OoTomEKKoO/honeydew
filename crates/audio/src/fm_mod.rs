@@ -1,0 +1,182 @@
+//! The FM Mod: the second module of the modular rack (ROADMAP section A). It sits between two Wavetable Oscs: the osc
+//! above it is the modulator, the osc below it the carrier; the modulator's signal bends the carrier's read phase
+//! (phase modulation, as a DX or Serum does it), so the pitch stays where the keys put it.
+//!
+//! How it is wired. The Mod itself makes no sound: it holds the settings (Amount, Mod Level, Velocity, Key Track, the
+//! Amount's envelope, Anti-Alias) in an [`FmLink`] that the engine shares between the three modules when it builds the
+//! rack ([`FmLink::new`]). The modulator osc lives inside the link (the module above the Mod is only a [`SharedOsc`]
+//! that forwards its notes and params to it); the carrier ([`crate::wavetable_osc::WavetableOsc::with_fm`]) renders it
+//! block by block, voice for voice, so the modulator's voice that plays a key bends the carrier's voice of the same
+//! key. A carrier voice whose key has no modulator voice hears all modulator voices mixed.
+//!
+//! Real time: everything is allocated at construction (the modulator's voices, the carrier's chunk buffer); the settings
+//! are atomics, the modulator sits behind a mutex that only the audio thread takes while the rack plays.
+
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
+
+use crate::ProcessContext;
+use crate::instrument::Instrument;
+use crate::wavetable_osc::WavetableOsc;
+
+/// The module's type id (the next after the Wavetable Osc's 1011).
+pub const FM_MOD: u16 = 1012;
+
+/// Params: Enable, Amount, Mod Level, Velocity, Key Track, Anti-Alias, then the envelope of the amount.
+pub const PARAMS: usize = 10;
+pub const ENABLE: usize = 0;
+pub const AMOUNT: usize = 1;
+pub const MOD_LEVEL: usize = 2;
+pub const VELOCITY: usize = 3;
+pub const KEY_TRACK: usize = 4;
+pub const ALIAS: usize = 5;
+pub const ATTACK: usize = 6;
+pub const DECAY: usize = 7;
+pub const SUSTAIN: usize = 8;
+pub const RELEASE: usize = 9;
+
+/// The Anti-Alias menu: how often the carrier is read per sample while FM runs.
+pub const ALIAS_ITEMS: [&str; 3] = ["Off", "2x", "4x"];
+
+/// What the params start at: a moderate Amount, the modulator silent, no velocity or key scaling, 2x anti-alias, and an
+/// envelope that holds the Amount (instant attack, full sustain).
+pub const DEFAULTS: [f32; PARAMS] = [1.0, 0.3, 0.0, 0.0, 0.0, 0.5, 0.0, 0.48, 1.0, 0.48];
+
+/// The frames a carrier renders at a time (its buffer holds this many per modulator voice).
+pub const FM_CHUNK: usize = 512;
+
+/// One block's snapshot of the Mod's settings, as the carrier reads them.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct FmSettings {
+    pub amount: f32,
+    pub level: f32,
+    pub velocity: f32,
+    pub key_track: f32,
+    /// 1 (Off), 2 or 4.
+    pub oversample: usize,
+    pub attack: f32,
+    pub decay: f32,
+    pub sustain: f32,
+    pub release: f32,
+}
+
+/// The settings and the modulator osc, shared by the three modules of one FM chain.
+pub struct FmLink {
+    settings: [AtomicU32; PARAMS],
+    pub(crate) modulator: Mutex<WavetableOsc>,
+}
+
+impl FmLink {
+    /// App thread: a link around `modulator`, the osc above the Mod, with the default settings.
+    pub fn new(modulator: WavetableOsc) -> Arc<Self> {
+        Arc::new(Self {
+            settings: DEFAULTS.map(|v| AtomicU32::new(v.to_bits())),
+            modulator: Mutex::new(modulator),
+        })
+    }
+
+    fn set(&self, index: usize, value: f32) {
+        if let Some(slot) = self.settings.get(index) {
+            slot.store(value.to_bits(), Ordering::Relaxed);
+        }
+    }
+
+    fn get(&self, index: usize) -> f32 {
+        f32::from_bits(self.settings[index].load(Ordering::Relaxed))
+    }
+
+    pub(crate) fn settings(&self) -> FmSettings {
+        let alias = ((self.get(ALIAS) * (ALIAS_ITEMS.len() - 1) as f32).round() as usize)
+            .min(ALIAS_ITEMS.len() - 1);
+        // A disabled Mod bends nothing and leaves the modulator silent.
+        let on = self.get(ENABLE) >= 0.5;
+        FmSettings {
+            amount: if on { self.get(AMOUNT) } else { 0.0 },
+            level: if on { self.get(MOD_LEVEL) } else { 0.0 },
+            velocity: self.get(VELOCITY),
+            key_track: self.get(KEY_TRACK),
+            oversample: [1, 2, 4][alias],
+            attack: self.get(ATTACK),
+            decay: self.get(DECAY),
+            sustain: self.get(SUSTAIN),
+            release: self.get(RELEASE),
+        }
+    }
+}
+
+/// The FM Mod as a rack module: it takes its params into the link and sounds nothing itself.
+pub struct FmMod {
+    link: Option<Arc<FmLink>>,
+}
+
+impl FmMod {
+    /// A Mod with the chain it belongs to; `None` when it has no osc on both sides (it then does nothing).
+    pub fn new(link: Option<Arc<FmLink>>) -> Self {
+        Self { link }
+    }
+}
+
+impl Instrument for FmMod {
+    fn set_parameter(&mut self, index: usize, value: f32) {
+        if let Some(link) = &self.link
+            && index < PARAMS
+            && value.is_finite()
+        {
+            link.set(index, value.clamp(0.0, 1.0));
+        }
+    }
+
+    fn note_on(&mut self, _key: u8, _velocity: f32, _pan: f32) {}
+
+    fn note_off(&mut self, _key: u8) {}
+
+    fn all_notes_off(&mut self) {}
+
+    fn reset(&mut self) {}
+
+    fn process(&mut self, _left: &mut [f32], _right: &mut [f32], _context: ProcessContext) {}
+}
+
+/// The osc above an FM Mod: a rack module that only forwards to the modulator osc inside the [`FmLink`], which the
+/// carrier below the Mod renders. It adds nothing to the mix itself.
+pub struct SharedOsc(pub Arc<FmLink>);
+
+impl SharedOsc {
+    fn with(&self, f: impl FnOnce(&mut WavetableOsc)) {
+        if let Ok(mut osc) = self.0.modulator.lock() {
+            f(&mut osc);
+        }
+    }
+}
+
+impl Instrument for SharedOsc {
+    fn set_parameter(&mut self, index: usize, value: f32) {
+        self.with(|osc| osc.set_parameter(index, value));
+    }
+
+    fn note_on(&mut self, key: u8, velocity: f32, pan: f32) {
+        self.with(|osc| osc.note_on(key, velocity, pan));
+    }
+
+    fn note_off(&mut self, key: u8) {
+        self.with(|osc| osc.note_off(key));
+    }
+
+    fn all_notes_off(&mut self) {
+        self.with(|osc| osc.all_notes_off());
+    }
+
+    fn reset(&mut self) {
+        self.with(|osc| osc.reset());
+    }
+
+    fn process(&mut self, _left: &mut [f32], _right: &mut [f32], _context: ProcessContext) {}
+
+    fn set_controller(&mut self, index: usize, value: f32) {
+        self.with(|osc| osc.set_controller(index, value));
+    }
+
+    fn set_tempo_bpm(&mut self, bpm: f32) {
+        self.with(|osc| osc.set_tempo_bpm(bpm));
+    }
+}

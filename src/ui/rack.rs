@@ -179,6 +179,7 @@ pub fn ui_height(type_id: u16) -> Option<f32> {
         honeydew_audio::modulator::MODULATOR => 8.5,
         honeydew_audio::mseg::MSEG => crate::panels::fx_mseg_height(),
         honeydew_audio::wavetable_osc::WAVETABLE_OSC => crate::panels::fx_wavetable_osc_height(),
+        honeydew_audio::fm_mod::FM_MOD => crate::panels::fx_fm_mod_height(),
         honeydew_audio::snake::SNAKE => crate::panels::fx_snake_height(&[]),
         honeydew_audio::de_esser::DE_ESSER | honeydew_audio::denoise::DENOISE => 7.5,
         honeydew_audio::half_time::HALF_TIME => 6.0,

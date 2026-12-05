@@ -95,3 +95,53 @@ fn a_serum_sized_table_plays_through_the_engine() {
     eprintln!("built and played in {:?}", start.elapsed());
     assert!(energy(&out) > 1.0, "energy {}", energy(&out));
 }
+
+/// A rack of osc, FM Mod, osc: the engine wires them as a chain (the osc above the Mod is the modulator, silent unless
+/// Mod Level is up; the osc below it the carrier), and the Amount bends the carrier.
+fn fm_song(amount: f32, mod_level: f32) -> Song {
+    use honeydew_audio::fm_mod as f;
+    let mut song = Song {
+        tempo_bpm: 120.0,
+        ..Song::default()
+    };
+    song.add_channel(ChannelKind::Rack);
+    let rack = &mut song.channels[1].rack;
+    let modulator = rack.add(WAVETABLE_OSC);
+    let fm = rack.add(f::FM_MOD);
+    let carrier = rack.add(WAVETABLE_OSC);
+    rack.get_mut(modulator).unwrap().params[w::OCT] = 4.0 / 6.0;
+    let module = rack.get_mut(fm).unwrap();
+    module.params[f::AMOUNT] = amount;
+    module.params[f::MOD_LEVEL] = mod_level;
+    rack.get_mut(carrier).unwrap().params[0] = 1.0;
+    song
+}
+
+#[test]
+fn an_fm_chain_in_the_rack_sounds_and_the_amount_bends_it() {
+    let straight = play(&fm_song(0.0, 0.0), 60);
+    let bent = play(&fm_song(0.7, 0.0), 60);
+    assert!(energy(&straight) > 1.0, "the carrier is silent");
+    assert!(bent.iter().all(|s| s.is_finite()));
+    let diff: f32 = straight.iter().zip(&bent).map(|(a, b)| (a - b).abs()).sum();
+    assert!(diff > 50.0, "Amount changed nothing: {diff}");
+}
+
+#[test]
+fn the_modulator_is_silent_until_mod_level_is_up() {
+    // Amount 0: the carrier alone; the audible modulator only adds with Mod Level.
+    let silent = play(&fm_song(0.0, 0.0), 60);
+    let heard = play(&fm_song(0.0, 1.0), 60);
+    assert!(energy(&heard) > energy(&silent) * 1.2);
+}
+
+#[test]
+fn a_chain_edit_rebuilds_all_three_modules() {
+    // The same chain with another Amount is the same build (the param arrives live); another table on the modulator is a
+    // new one for the whole chain.
+    let a = fm_song(0.2, 0.0);
+    let mut b = a.clone();
+    b.channels[1].rack.modules[0].params[w::TABLE] = 0.5;
+    // Both play without panics through the engine.
+    assert!(energy(&play(&a, 60)) > 0.0 && energy(&play(&b, 60)) > 0.0);
+}

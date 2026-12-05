@@ -341,3 +341,149 @@ fn the_new_warp_modes_keep_the_wave_closed() {
         }
     }
 }
+
+// ---- The FM Mod: the osc below it is the carrier, the osc above it the modulator.
+
+use honeydew_audio::fm_mod::{self, FmLink, FmMod, SharedOsc};
+
+/// A chain: a modulator osc, an FM Mod with `mod_set`, a carrier osc. Returns the three modules as the rack has them.
+fn chain(
+    mod_set: &[(usize, f32)],
+    modulator_set: &[(usize, f32)],
+) -> (SharedOsc, FmMod, WavetableOsc) {
+    let mut modulator = osc(modulator_set);
+    modulator.set_tempo_bpm(120.0);
+    let link = FmLink::new(modulator);
+    let mut fm = FmMod::new(Some(link.clone()));
+    for &(i, v) in mod_set {
+        fm.set_parameter(i, v);
+    }
+    (SharedOsc(link.clone()), fm, osc(&[]).with_fm(link))
+}
+
+fn play_chain(c: &mut (SharedOsc, FmMod, WavetableOsc), key: u8, frames: usize) -> Vec<f32> {
+    c.0.note_on(key, 1.0, 0.5);
+    c.2.note_on(key, 1.0, 0.5);
+    let (l, _) = render(&mut c.2, frames);
+    l
+}
+
+#[test]
+fn without_amount_and_mod_level_the_carrier_is_the_plain_osc() {
+    let mut plain = osc(&[]);
+    plain.note_on(60, 1.0, 0.5);
+    let (reference, _) = render(&mut plain, 4800);
+    let mut c = chain(&[(fm_mod::AMOUNT, 0.0), (fm_mod::MOD_LEVEL, 0.0)], &[]);
+    let with_mod = play_chain(&mut c, 60, 4800);
+    assert!(
+        reference
+            .iter()
+            .zip(&with_mod)
+            .all(|(a, b)| (a - b).abs() < 1e-6),
+        "a Mod at zero changes the carrier"
+    );
+}
+
+#[test]
+fn amount_bends_the_carrier_and_stays_finite() {
+    let mut plain = osc(&[]);
+    plain.note_on(60, 1.0, 0.5);
+    let (reference, _) = render(&mut plain, 4800);
+    // The modulator an octave up (OCT +1 is item 4 of 7).
+    let mut c = chain(&[(fm_mod::AMOUNT, 0.6)], &[(OCT, 4.0 / 6.0)]);
+    let bent = play_chain(&mut c, 60, 4800);
+    let diff: f32 = reference
+        .iter()
+        .zip(&bent)
+        .map(|(a, b)| (a - b).abs())
+        .sum();
+    assert!(diff > 10.0, "amount changed nothing: {diff}");
+    assert!(bent.iter().all(|s| s.is_finite() && s.abs() < 4.0));
+}
+
+#[test]
+fn mod_level_makes_the_modulator_audible() {
+    let mut quiet = chain(
+        &[(fm_mod::AMOUNT, 0.0), (fm_mod::MOD_LEVEL, 0.0)],
+        &[(OCT, 4.0 / 6.0)],
+    );
+    let mut loud = chain(
+        &[(fm_mod::AMOUNT, 0.0), (fm_mod::MOD_LEVEL, 1.0)],
+        &[(OCT, 4.0 / 6.0)],
+    );
+    let a = play_chain(&mut quiet, 60, 4800);
+    let b = play_chain(&mut loud, 60, 4800);
+    let energy = |x: &[f32]| x.iter().map(|s| s * s).sum::<f32>();
+    assert!(
+        energy(&b) > energy(&a) * 1.3,
+        "{} vs {}",
+        energy(&b),
+        energy(&a)
+    );
+}
+
+#[test]
+fn a_disabled_mod_or_modulator_bends_nothing() {
+    let mut plain = osc(&[]);
+    plain.note_on(60, 1.0, 0.5);
+    let (reference, _) = render(&mut plain, 4800);
+    let mut off = chain(&[(fm_mod::AMOUNT, 1.0), (ENABLE, 0.0)], &[]);
+    let a = play_chain(&mut off, 60, 4800);
+    assert!(reference.iter().zip(&a).all(|(r, b)| (r - b).abs() < 1e-6));
+    let mut silent = chain(&[(fm_mod::AMOUNT, 1.0)], &[(ENABLE, 0.0)]);
+    let b = play_chain(&mut silent, 60, 4800);
+    assert!(reference.iter().zip(&b).all(|(r, b)| (r - b).abs() < 1e-6));
+}
+
+#[test]
+fn the_key_track_takes_the_fm_out_of_high_notes() {
+    let bend = |track: f32| {
+        let mut plain = osc(&[]);
+        plain.note_on(100, 1.0, 0.5);
+        let (reference, _) = render(&mut plain, 4800);
+        let mut c = chain(
+            &[(fm_mod::AMOUNT, 0.12), (fm_mod::KEY_TRACK, track)],
+            &[(OCT, 4.0 / 6.0)],
+        );
+        let out = play_chain(&mut c, 100, 4800);
+        reference
+            .iter()
+            .zip(&out)
+            .map(|(a, b)| (a - b).abs())
+            .sum::<f32>()
+    };
+    assert!(
+        bend(1.0) < bend(0.0) * 0.5,
+        "{} vs {}",
+        bend(1.0),
+        bend(0.0)
+    );
+}
+
+#[test]
+fn every_anti_alias_step_runs_and_the_chain_allocates_nothing() {
+    for step in [0.0, 0.5, 1.0] {
+        let mut c = chain(
+            &[
+                (fm_mod::AMOUNT, 0.9),
+                (fm_mod::ALIAS, step),
+                (fm_mod::MOD_LEVEL, 0.5),
+            ],
+            &[(UNISON, 1.0), (OCT, 4.0 / 6.0)],
+        );
+        c.2.set_parameter(UNISON, 1.0);
+        let mut l = vec![0.0; 1024];
+        let mut r = vec![0.0; 1024];
+        let before = CALLS.with(Cell::get);
+        for key in 40..56 {
+            c.0.note_on(key, 0.8, 0.5);
+            c.2.note_on(key, 0.8, 0.5);
+            c.2.process(&mut l, &mut r, CONTEXT);
+        }
+        c.0.all_notes_off();
+        c.2.all_notes_off();
+        c.2.process(&mut l, &mut r, CONTEXT);
+        assert_eq!(CALLS.with(Cell::get) - before, 0, "step {step}");
+        assert!(l.iter().chain(&r).all(|s| s.is_finite()));
+    }
+}
