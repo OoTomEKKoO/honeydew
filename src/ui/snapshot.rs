@@ -381,3 +381,27 @@ fn the_mod_card_is_written_as_a_picture() {
         None,
     );
 }
+
+/// The Dual Filter card, as the owner judges it from the picture.
+#[test]
+fn the_dual_filter_card_is_written_as_a_picture() {
+    use honeydew_audio::dual_filter as d;
+    let mut module = ModuleInstance::new(d::DUAL_FILTER, 1);
+    module.params[d::CUTOFF] = 0.55;
+    module.params[d::RES] = 0.55;
+    module.params[d::TYPE2] = 1.0 / 5.0;
+    module.params[d::LINK] = 0.5;
+    module.params[d::OFFSET] = 0.7;
+    module.params[d::P_BAL] = 0.45;
+    module.params[d::ENV_AMOUNT] = 0.7;
+    module.params[d::KEY] = 0.3;
+    module.params[d::DRIFT] = 0.1;
+    render_card(
+        "dual_filter_card",
+        &mut module,
+        "Dual Filter",
+        panels::fx_dual_filter_height(),
+        None,
+        None,
+    );
+}

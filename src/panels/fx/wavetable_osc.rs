@@ -33,7 +33,7 @@ const FIELD_SEMI: f32 = 2.6;
 const FIELD_FINE: f32 = 3.0;
 const FIELD_UNISON: f32 = 2.0;
 /// The value fields' number colour, a lime green as Serum's.
-const LIME: Color32 = Color32::from_rgb(168, 208, 112);
+pub(in crate::panels) const LIME: Color32 = Color32::from_rgb(168, 208, 112);
 /// Points drawn per frame (the table's own length is 2048; this is plenty for a picture a few hundred pixels wide).
 const POINTS: usize = 128;
 /// A value from this far from zero on counts as an extreme of the wave and is drawn lighter.
@@ -723,15 +723,15 @@ fn phase_picture(
 
 /// One of Serum's value fields: its label, the param, the value's range and step, how far a drag moves it and how it
 /// is shown.
-struct Field {
-    label: &'static str,
-    param: usize,
+pub(in crate::panels) struct Field {
+    pub(in crate::panels) label: &'static str,
+    pub(in crate::panels) param: usize,
     /// The value shown at param 0 and at param 1.
-    min: f32,
-    max: f32,
+    pub(in crate::panels) min: f32,
+    pub(in crate::panels) max: f32,
     /// How far (in U of dragging) one step of the value is.
-    drag_u: f32,
-    show: fn(f32) -> String,
+    pub(in crate::panels) drag_u: f32,
+    pub(in crate::panels) show: fn(f32) -> String,
 }
 
 /// A signed whole number, `0` without a sign.
@@ -825,7 +825,7 @@ fn other_finger_dy(ui: &Ui, id: Id, pointer_on: bool) -> (Option<f32>, bool) {
 
 /// A value field in `rect`: a dark box with the label at the left and the value at the right. A drag up raises the
 /// value and a drag down lowers it, one step for every [`Field::drag_u`] of dragging; a double tap sets the default.
-fn field(
+pub(in crate::panels) fn field(
     ui: &mut Ui,
     cx: &UiCtx,
     id: Id,
@@ -911,7 +911,7 @@ fn field(
 }
 
 /// The picture's background after Serum's: dark at the top, turning into a milky green towards the bottom, as Serum's (a vertical gradient from dark at the top to the milky green at the bottom, one mesh).
-fn backdrop(painter: &egui::Painter, rect: Rect) {
+pub(in crate::panels) fn backdrop(painter: &egui::Painter, rect: Rect) {
     const STOPS: [(f32, Color32); 2] = [
         (0.0, Color32::from_rgb(20, 28, 30)),
         (1.0, Color32::from_rgb(54, 82, 68)),

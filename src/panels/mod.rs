@@ -72,6 +72,11 @@ mod fx;
 /// replaces the page's name when it fits ([`PanelState::texts`]).
 pub const SNAKE_TARGET_TEXT: u32 = 9000;
 
+/// The card height of a Dual Filter, in U ([`crate::ui::rack`]).
+pub fn fx_dual_filter_height() -> f32 {
+    fx::dual_filter::HEIGHT
+}
+
 /// The card height of an FM Mod, in U ([`crate::ui::rack`]).
 pub fn fx_fm_mod_height() -> f32 {
     fx::fm_mod::HEIGHT
@@ -598,6 +603,10 @@ pub fn panel_for(type_id: u16) -> Option<&'static Panel> {
                 fx::wavetable_osc::panel(),
             ),
             (honeydew_audio::fm_mod::FM_MOD, fx::fm_mod::panel()),
+            (
+                honeydew_audio::dual_filter::DUAL_FILTER,
+                fx::dual_filter::panel(),
+            ),
             (honeydew_audio::de_esser::DE_ESSER, fx::de_esser::panel()),
             (honeydew_audio::denoise::DENOISE, fx::denoise::panel()),
             (honeydew_audio::half_time::HALF_TIME, fx::half_time::panel()),

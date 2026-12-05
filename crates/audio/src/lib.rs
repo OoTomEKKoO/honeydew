@@ -9,6 +9,7 @@ pub mod de_esser;
 pub mod denoise;
 pub mod device;
 pub mod drums;
+pub mod dual_filter;
 pub mod dw_sampler;
 pub mod dwp;
 pub mod dynamic_eq;

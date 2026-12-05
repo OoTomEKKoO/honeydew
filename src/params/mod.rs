@@ -8,6 +8,7 @@ mod channel;
 mod de_esser;
 mod denoise;
 mod display;
+mod dual_filter;
 mod dynamic_eq;
 mod effects;
 mod effects_24_51;
@@ -36,6 +37,7 @@ pub use de_esser::MODULE as DE_ESSER;
 pub use denoise::MODULE as DENOISE;
 pub(crate) use display::clamp01;
 pub use display::{At, Display, Fmt, Sign, TextCx, menu_index, menu_value};
+pub use dual_filter::MODULE as DUAL_FILTER;
 /// The Dynamic EQ, Honeydew's own effect (`honeydew_audio::dynamic_eq`).
 pub use dynamic_eq::MODULE as DYNAMIC_EQ;
 pub(crate) use effects_24_51::ARP_RHYTHM_PATTERNS;
@@ -337,6 +339,7 @@ pub fn module_spec(id: u16) -> Option<&'static ModuleSpec> {
             &SNAKE,
             &WAVETABLE_OSC,
             &FM_MOD,
+            &DUAL_FILTER,
         ])
         .find(|m| m.id == id)
 }

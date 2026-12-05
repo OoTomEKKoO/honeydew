@@ -52,6 +52,7 @@ mod wow_flutter;
 // Not in `modules!`: Honeydew's own effects, outside the registry's `modules()`.
 pub(super) mod de_esser;
 pub(super) mod denoise;
+pub(super) mod dual_filter;
 pub(super) mod dynamic_eq;
 pub(super) mod fm_mod;
 pub(super) mod half_time;
