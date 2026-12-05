@@ -399,7 +399,8 @@ fn the_mod_card_sketch_is_written_as_a_picture() {
                 cap(8, "SUSTAIN", w::SUSTAIN),
                 cap(9, "RELEASE", w::RELEASE),
             ])
-            .h(Size::U(rows)),
+            .h(Size::U(rows))
+            .margins(0.25, 0.0, 0.0, 0.0),
         ]),
     ]));
     let mut module = ModuleInstance::new(w::WAVETABLE_OSC, 1);
