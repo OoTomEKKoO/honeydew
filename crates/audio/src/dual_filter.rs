@@ -223,9 +223,9 @@ pub fn filter_for(params: &[f32], which: usize, sample_rate: f32) -> [Coefs; 2] 
             [Coefs::new(kind, hz, q, 0.0, sample_rate), second]
         }
         2 | 3 => {
-            let width = 0.25 + var * 8.0;
+            // The resonance sets the width (a higher Q is narrower); `var` narrows it up to four times more.
             [
-                Coefs::new(kind, hz, q * width / 4.0, 0.0, sample_rate),
+                Coefs::new(kind, hz, q * (1.0 + var * 3.0), 0.0, sample_rate),
                 Coefs::THROUGH,
             ]
         }

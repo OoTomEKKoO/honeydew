@@ -405,3 +405,22 @@ fn the_dual_filter_card_is_written_as_a_picture() {
         None,
     );
 }
+
+/// A band pass in filter 1 with the balance fully on it: filter 2 is left out of the picture.
+#[test]
+fn the_dual_filter_band_pass_is_written_as_a_picture() {
+    use honeydew_audio::dual_filter as d;
+    let mut module = ModuleInstance::new(d::DUAL_FILTER, 1);
+    module.params[d::TYPE1] = 2.0 / 5.0;
+    module.params[d::CUTOFF] = 0.55;
+    module.params[d::RES] = 0.6;
+    module.params[d::P_BAL] = 0.0;
+    render_card(
+        "dual_filter_bandpass",
+        &mut module,
+        "Dual Filter",
+        panels::fx_dual_filter_height(),
+        None,
+        None,
+    );
+}

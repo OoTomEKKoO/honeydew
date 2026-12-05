@@ -187,7 +187,11 @@ fn response_picture(
     let hz_at = |i: usize| HZ_MIN * (HZ_MAX / HZ_MIN).powf(i as f32 / (POINTS - 1) as f32);
     // Each filter's shade fills what lies between its curve and the 0 dB line, as Serum's picture does.
     let zero = at(rect, HZ_MIN, 0.0).y;
+    let gains_shade = d::balance_gains(module.params[d::P_BAL]);
     for (which, shade) in [(0, BLUE_SHADE), (1, YELLOW_SHADE)] {
+        if gains_shade[which] <= 0.0 {
+            continue;
+        }
         let mut mesh = Mesh::default();
         for (i, c) in curves.iter().enumerate() {
             let mut top = at(rect, hz_at(i), c[which]);
@@ -203,11 +207,18 @@ fn response_picture(
         }
         painter.add(Shape::mesh(mesh));
     }
+    // A filter the balance leaves out of the mix is not drawn, and the whole module's line only where it differs from
+    // the single filter that is left (dry/wet below full, or both filters in).
+    let gains = d::balance_gains(module.params[d::P_BAL]);
+    let single = gains.contains(&0.0) && module.params[d::DRY_WET] >= 1.0;
     for (which, color, width) in [
         (2, Color32::WHITE.gamma_multiply(0.5), 0.8),
         (0, BLUE, 1.3),
         (1, YELLOW, 1.3),
     ] {
+        if (which < 2 && gains[which] <= 0.0) || (which == 2 && single) {
+            continue;
+        }
         let line: Vec<Pos2> = curves
             .iter()
             .enumerate()
@@ -216,6 +227,9 @@ fn response_picture(
         painter.add(Shape::line(line, Stroke::new(m.t() * width, color)));
     }
     for (which, color) in [(0, BLUE), (1, YELLOW)] {
+        if gains[which] <= 0.0 {
+            continue;
+        }
         let x = at(rect, d::cutoff_of(&module.params, which), 0.0).x;
         painter.line_segment(
             [
