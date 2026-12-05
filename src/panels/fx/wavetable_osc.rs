@@ -1,27 +1,32 @@
 //! Wavetable Osc (`honeydew_audio::wavetable_osc`), Honeydew's own panel after Serum's oscillator (owner's screenshots,
-//! ROADMAP section A). At the top the picture of the table, which is also the table menu (a tap on it opens the list,
-//! the table's name stands in a band over the waves), and at its right a narrow column: Octave, Unison and Warp as
-//! dropdowns without a box, and the Warp amount knob. Under it two rows of small knobs: the oscillator's (WT Pos,
-//! Phase, Rand, Semi, Fine), then the unison's and the output's (Detune, Blend, Stereo, Level, Pan).
+//! ROADMAP section A), top to bottom: a bar of three value fields (Octave, Semi, Fine), the picture of the table, a bar
+//! of two fields (Phase, Rand), and a lighter area with the knobs: WT Pos, the Unison dropdown, Detune and Blend, then
+//! Pan and Level after a divider, and a row with the Warp amount knob and the Warp dropdown.
 //!
-//! The picture ([`stack`]) draws the table's frames one behind the other, seen from above at an angle in a box: the
-//! first frame at the front, the last at the back, and only the wave the WT Pos knob stands on in yellow.
-//! The engine has a second warp slot (Warp 2, Warp 2 Amount); the card shows only the first for now.
+//! The value fields ([`field`]) are Serum's: they show the value, a drag up raises it and a drag down lowers it, a
+//! double tap sets it back to its default.
+//!
+//! The picture ([`stack`]) is also the table menu (a tap opens the list, the table's name stands in a band over the
+//! waves). It draws every other frame of the table one behind the other, seen from above at an angle in a box, each
+//! frame filled dark under its line so that the frames behind show through a little, and only the wave the WT Pos knob
+//! stands on in yellow. The engine has a second warp slot (Warp 2, Warp 2 Amount); the card shows only the first.
 
-use eframe::egui::{Align2, Color32, Id, Pos2, Rect, Shape, Stroke, Ui, pos2, vec2};
+use eframe::egui::{Align2, Color32, Id, Mesh, Pos2, Rect, Sense, Shape, Stroke, Ui, pos2, vec2};
 use honeydew_audio::wavetable_osc as w;
 
 use crate::metrics::FontSize;
 use crate::panels::build::*;
+use crate::theme::Accent;
 use crate::ui::UiCtx;
 
-/// The panel's rows in U: the picture with the column beside it, then the two rows of knobs.
-const ROWS: [f32; 3] = [5.2, 2.4, 2.4];
+/// The panel's rows in U: the Octave/Semi/Fine bar, the picture, the Phase/Rand bar, the knobs and the warp row.
+const ROWS: [f32; 5] = [1.4, 6.0, 1.4, 2.6, 2.4];
 /// The card's height in U: the rows plus the card's header and bottom edge (`ui::rack::content_rect` takes 2 U and 1 px
-/// off a card's UI height; the 0.1 covers the pixel at the smallest scale).
-pub const HEIGHT: f32 = 10.0 + 2.0 + 0.1;
-/// The column beside the picture, in U.
-const COLUMN: f32 = 5.6;
+/// off a card's UI height; the rows are 13.8 and the margins of the picture and the two bars add 0.2, and 0.2 more
+/// covers the pixel at the smallest scale).
+pub const HEIGHT: f32 = 14.0 + 2.0 + 0.2;
+/// The widget id of the knob area's background.
+const AREA: u32 = 30;
 /// Points drawn per frame (the table's own length is 2048; this is plenty for a picture a few hundred pixels wide).
 const POINTS: usize = 128;
 /// The lowest and highest value the picture shows: the tables peak a little over 1 (their frames are normalised by
@@ -30,9 +35,9 @@ const RANGE: f32 = 1.25;
 
 /// The picture's box in `rect`: how far the back of the floor sits behind the front, sideways and up, how high the
 /// box stands, and the margins, all fractions of the display's width or height.
-const SKEW_X: f32 = 0.30;
+const SKEW_X: f32 = 0.22;
 const SKEW_Y: f32 = 0.30;
-const BOX_H: f32 = 0.44;
+const BOX_H: f32 = 0.60;
 const PAD_X: f32 = 0.04;
 const PAD_Y: f32 = 0.05;
 /// The band at the top of the display that holds the table's name: the picture never reaches into it.
@@ -133,22 +138,47 @@ fn stack(
         ));
     }
 
-    // The frames, back to front, each fainter the further back.
+    // The frames, back to front (every other one, and the last): a dark fill under each line, so that the frames behind
+    // show through a little, then the line itself, fainter the further back.
     let frames = table.frames();
-    for f in (0..frames).rev() {
+    let floor_y = |depth: f32| project(rect, depth, 0.0, -RANGE).y;
+    let fill = cx
+        .theme
+        .colors
+        .control_fill
+        .to_color32()
+        .gamma_multiply(0.7);
+    let mut order: Vec<usize> = (0..frames).step_by(2).collect();
+    if order.last() != Some(&(frames - 1)) {
+        order.push(frames - 1);
+    }
+    for &f in order.iter().rev() {
         let depth = f as f32 / (frames - 1) as f32;
-        let alpha = (200.0 - 120.0 * depth) as u8;
         let line: Vec<Pos2> = table
             .outline(f, POINTS)
             .iter()
             .enumerate()
             .map(|(i, &s)| project(rect, depth, i as f32 / (POINTS - 1) as f32, s))
             .collect();
+        // One mesh per frame: the strip between the line and the floor.
+        let bottom = floor_y(depth);
+        let mut mesh = Mesh::default();
+        for p in &line {
+            mesh.colored_vertex(*p, fill);
+            mesh.colored_vertex(pos2(p.x, bottom), fill);
+        }
+        for i in 0..line.len() as u32 - 1 {
+            let k = 2 * i;
+            mesh.add_triangle(k, k + 1, k + 2);
+            mesh.add_triangle(k + 1, k + 3, k + 2);
+        }
+        painter.add(Shape::mesh(mesh));
+        let alpha = (235.0 - 110.0 * depth) as u8;
         painter.add(Shape::line(
             line,
             Stroke::new(
-                1.0_f32,
-                Color32::from_rgba_unmultiplied(70, 190, 150, alpha),
+                1.5_f32,
+                Color32::from_rgba_unmultiplied(80, 205, 165, alpha),
             ),
         ));
     }
@@ -161,54 +191,214 @@ fn stack(
         .enumerate()
         .map(|(i, &s)| project(rect, pos, i as f32 / (POINTS - 1) as f32, s))
         .collect();
-    painter.add(Shape::line(line, Stroke::new(2.0_f32, bright)));
+    painter.add(Shape::line(line, Stroke::new(2.5_f32, bright)));
+    Vec::new()
+}
+
+/// One of Serum's value fields: its label, the param, the value's range and step, how far a drag moves it and how it
+/// is shown.
+struct Field {
+    label: &'static str,
+    param: usize,
+    /// The value shown at param 0 and at param 1.
+    min: f32,
+    max: f32,
+    /// How far (in U of dragging) one step of the value is.
+    drag_u: f32,
+    show: fn(f32) -> String,
+}
+
+/// A signed whole number, `0` without a sign.
+fn signed(v: f32) -> String {
+    match v.round() as i32 {
+        0 => "0".to_owned(),
+        n => format!("{n:+}"),
+    }
+}
+
+const OCTAVE: Field = Field {
+    label: "OCT",
+    param: w::OCT,
+    min: -3.0,
+    max: 3.0,
+    drag_u: 0.4,
+    show: signed,
+};
+const SEMI: Field = Field {
+    label: "SEM",
+    param: w::SEMI,
+    min: -12.0,
+    max: 12.0,
+    drag_u: 0.3,
+    show: signed,
+};
+const FINE: Field = Field {
+    label: "FIN",
+    param: w::FINE,
+    min: -100.0,
+    max: 100.0,
+    drag_u: 0.05,
+    show: signed,
+};
+const PHASE: Field = Field {
+    label: "PHASE",
+    param: w::PHASE,
+    min: 0.0,
+    max: 360.0,
+    drag_u: 0.04,
+    show: |v| format!("{}°", v.round() as i32),
+};
+const RAND: Field = Field {
+    label: "RAND",
+    param: w::RAND,
+    min: 0.0,
+    max: 100.0,
+    drag_u: 0.08,
+    show: |v| format!("{}", v.round() as i32),
+};
+
+/// A value field in `rect`: a dark box with the label at the left and the value at the right. A drag up raises the
+/// value and a drag down lowers it, one step for every [`Field::drag_u`] of dragging; a double tap sets the default.
+fn field(
+    ui: &mut Ui,
+    cx: &UiCtx,
+    id: Id,
+    rect: Rect,
+    module: &mut ModuleInstance,
+    spec: &Field,
+) -> Vec<usize> {
+    let (m, colors) = (cx.m, &cx.theme.colors);
+    let span = spec.max - spec.min;
+    let value = module.params.get(spec.param).copied().unwrap_or(0.0);
+    let shown = (spec.min + value * span).round();
+    let response = ui.interact(rect, id, Sense::click_and_drag());
+    let mut next = shown;
+    if response.double_clicked() {
+        next = (spec.min + w::DEFAULTS[spec.param] * span).round();
+    } else if response.dragged() {
+        // The drag's remainder (less than a step) is kept between frames.
+        let step = m.u(spec.drag_u).max(1.0);
+        let mut carry = ui.data(|d| d.get_temp::<f32>(id)).unwrap_or(0.0) - response.drag_delta().y;
+        let steps = (carry / step).trunc();
+        carry -= steps * step;
+        ui.data_mut(|d| d.insert_temp(id, carry));
+        next = (shown + steps).clamp(spec.min, spec.max);
+    } else if response.drag_stopped() {
+        ui.data_mut(|d| d.insert_temp(id, 0.0_f32));
+    }
+    let changed = next != shown;
+    if changed && let Some(v) = module.params.get_mut(spec.param) {
+        *v = ((next - spec.min) / span).clamp(0.0, 1.0);
+    }
+    let painter = ui.painter();
+    let fill = colors.control_fill.to_color32();
+    painter.rect_filled(rect.shrink(m.t()), m.t() * 3.0, fill);
+    let pad = m.t() * 6.0;
+    let text = colors.text.to_color32();
+    painter.text(
+        pos2(rect.left() + pad, rect.center().y),
+        Align2::LEFT_CENTER,
+        spec.label,
+        m.font_id(FontSize::Pt10),
+        text.gamma_multiply(0.75),
+    );
+    painter.text(
+        pos2(rect.right() - pad, rect.center().y),
+        Align2::RIGHT_CENTER,
+        (spec.show)(next),
+        m.font_id(FontSize::Pt10),
+        Color32::from_rgb(120, 220, 140),
+    );
+    if changed {
+        vec![spec.param]
+    } else {
+        Vec::new()
+    }
+}
+
+/// A [`Draw`] function for each field (a draw is a plain function: it cannot carry its field).
+macro_rules! field_draw {
+    ($name:ident, $spec:expr) => {
+        fn $name(
+            ui: &mut Ui,
+            cx: &UiCtx,
+            id: Id,
+            rect: Rect,
+            module: &mut ModuleInstance,
+            _: &mut PanelState,
+            _: Color32,
+        ) -> Vec<usize> {
+            field(ui, cx, id, rect, module, &$spec)
+        }
+    };
+}
+field_draw!(octave_field, OCTAVE);
+field_draw!(semi_field, SEMI);
+field_draw!(fine_field, FINE);
+field_draw!(phase_field, PHASE);
+field_draw!(rand_field, RAND);
+
+/// The knob area's background: a slightly lighter well than the card, so that the knobs read as one group.
+fn area(
+    ui: &mut Ui,
+    cx: &UiCtx,
+    _: Id,
+    rect: Rect,
+    _: &mut ModuleInstance,
+    _: &mut PanelState,
+    _: Color32,
+) -> Vec<usize> {
+    let colors = &cx.theme.colors;
+    let fill = (colors.control_fill.to_color32()).lerp_to_gamma(colors.text.to_color32(), 0.06);
+    ui.painter().rect_filled(rect, cx.m.t() * 4.0, fill);
     Vec::new()
 }
 
 pub(in crate::panels) fn panel() -> Panel {
     Panel::new(vstack([
+        // Octave, Semi and Fine as Serum's value fields.
         hstack([
-            // The picture is the table menu: a tap on it opens the list of tables.
-            spinner(1, "Table")
-                .p(w::TABLE)
-                .draw(stack)
-                .margins(0.25, 0.25, 0.25, 0.25),
-            vstack([
-                spinner(2, "Octave")
-                    .p(w::OCT)
-                    .compact()
-                    .bare()
-                    .h(Size::U(1.25)),
-                spinner(3, "Unison")
-                    .p(w::UNISON)
-                    .compact()
-                    .bare()
-                    .h(Size::U(1.25)),
-                hstack([
-                    spinner(4, "Warp").p(w::WARP1_MODE).compact().bare(),
-                    knob(5, "Amount").p(w::WARP1_AMOUNT).w(Size::U(2.2)),
-                ])
-                .h(Size::U(2.4)),
-            ])
-            .w(Size::U(COLUMN)),
+            display(10).draw(octave_field).margins(0.1, 0.1, 0.1, 0.1),
+            display(11).draw(semi_field).margins(0.1, 0.1, 0.1, 0.1),
+            display(12).draw(fine_field).margins(0.1, 0.1, 0.1, 0.1),
         ])
         .h(Size::U(ROWS[0])),
+        // The picture is the table menu: a tap on it opens the list of tables.
+        spinner(1, "Table")
+            .p(w::TABLE)
+            .draw(stack)
+            .margins(0.1, 0.1, 0.1, 0.1)
+            .h(Size::U(ROWS[1])),
         hstack([
-            knob(6, "WT Pos").p(w::POSITION),
-            knob(7, "Phase").p(w::PHASE),
-            knob(8, "Rand").p(w::RAND),
-            knob(9, "Semi").p(w::SEMI),
-            knob(10, "Fine").p(w::FINE),
-        ])
-        .h(Size::U(ROWS[1])),
-        hstack([
-            knob(11, "Detune").p(w::DETUNE),
-            knob(12, "Blend").p(w::BLEND),
-            knob(13, "Stereo").p(w::SPREAD),
-            knob(14, "Level").p(w::LEVEL),
-            knob(15, "Pan").p(w::PAN),
+            display(13).draw(phase_field).margins(0.1, 0.1, 0.1, 0.1),
+            display(14).draw(rand_field).margins(0.1, 0.1, 0.1, 0.1),
         ])
         .h(Size::U(ROWS[2])),
+        // The knobs on their own area, in the GM Synth's OSC accent.
+        tint(
+            layer([
+                display(AREA).draw(area),
+                vstack([
+                    hstack([
+                        knob(2, "WT Pos").p(w::POSITION),
+                        spinner(3, "Unison").p(w::UNISON).compact().bare(),
+                        knob(4, "Detune").p(w::DETUNE),
+                        knob(5, "Blend").p(w::BLEND),
+                        separator(6).w(Size::U(0.3)).margins(0.4, 0.0, 0.4, 0.0),
+                        knob(7, "Pan").p(w::PAN),
+                        knob(8, "Level").p(w::LEVEL),
+                    ])
+                    .h(Size::U(ROWS[3])),
+                    hstack([
+                        knob(9, "Warp").p(w::WARP1_AMOUNT).w(Size::U(2.6)),
+                        spinner(15, "Warp").p(w::WARP1_MODE).compact().bare(),
+                    ])
+                    .h(Size::U(ROWS[4])),
+                ]),
+            ]),
+            Accent::Osc,
+        )
+        .h(Size::U(ROWS[3] + ROWS[4])),
     ]))
 }
 
@@ -268,7 +458,7 @@ mod tests {
         let module = ModuleInstance::new(w::WAVETABLE_OSC, 1);
         let panel = panel();
         let placed = place(&panel, &module, &PanelState::default(), content, u);
-        assert_eq!(placed.len(), 15, "{} controls", placed.len());
+        assert_eq!(placed.len(), 16, "{} controls", placed.len());
         for (leaf, rect) in &placed {
             assert!(
                 content.expand(0.5).contains_rect(*rect),
@@ -276,6 +466,8 @@ mod tests {
                 leaf.id
             );
         }
+        // The knob area's background lies under the knobs on purpose.
+        let placed: Vec<_> = placed.into_iter().filter(|(l, _)| l.id != AREA).collect();
         for (i, (a, ra)) in placed.iter().enumerate() {
             for (b, rb) in &placed[i + 1..] {
                 let overlap = ra.intersect(*rb);
@@ -287,5 +479,43 @@ mod tests {
                 );
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod field_tests {
+    use super::*;
+    use crate::ui::offscreen::Offscreen;
+    use eframe::egui::vec2;
+
+    /// Runs the Octave field in a rect and drags from its middle by `dy` (negative is up); the module's Octave param after.
+    fn dragged(dy: f32, start: f32) -> f32 {
+        let mut module = ModuleInstance::new(w::WAVETABLE_OSC, 1);
+        module.params[w::OCT] = start;
+        let rect = Rect::from_min_size(pos2(20.0, 20.0), vec2(150.0, 40.0));
+        let mut rig = Offscreen::new();
+        let from = rect.center();
+        let steps: Vec<_> = (1..=10).map(|k| vec2(0.0, dy * k as f32 / 10.0)).collect();
+        rig.drag(from, &steps, &mut |ui, cx| {
+            let _ = field(ui, cx, Id::new("oct"), rect, &mut module, &OCTAVE);
+        });
+        module.params[w::OCT]
+    }
+
+    /// Serum's gesture: a drag up raises the value, a drag down lowers it, and nothing moves past the ends.
+    #[test]
+    fn a_drag_up_raises_and_a_drag_down_lowers() {
+        let zero = 0.5;
+        assert!(dragged(-60.0, zero) > zero, "up raises");
+        assert!(dragged(60.0, zero) < zero, "down lowers");
+        assert_eq!(dragged(-600.0, 1.0), 1.0, "the top stays");
+        assert_eq!(dragged(600.0, 0.0), 0.0, "the bottom stays");
+    }
+
+    #[test]
+    fn the_values_read_like_serums() {
+        assert_eq!(signed(0.0), "0");
+        assert_eq!(signed(2.0), "+2");
+        assert_eq!(signed(-3.0), "-3");
     }
 }
