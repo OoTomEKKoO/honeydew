@@ -209,11 +209,9 @@ fn stack(
     // The middle line (the value 0) under point `x` of the frame at `depth`: Serum fills a wave only down to it, not to
     // the floor of the box, and the line runs on a slant like the floor.
     let middle_y = |depth: f32, x: f32| project(rect, depth, x, 0.0).y;
-    // A light teal, mostly clear: the frames behind show through, and the layers read as one body.
-    let (fill, fill_floor) = (
-        Color32::from_rgba_unmultiplied(72, 152, 126, 78),
-        Color32::from_rgba_unmultiplied(44, 108, 98, 4),
-    );
+    // A light petrol, one flat tint from the line to the middle line (no gradient, as Serum's): the frames behind show
+    // through, and the layers read as one body.
+    let fill = Color32::from_rgba_unmultiplied(72, 152, 126, 60);
     // Serum draws fewer, stronger waves: every other frame, and the last, so the layers read as a landscape.
     for f in (0..frames).rev().filter(|f| f % 2 == 0 || *f == frames - 1) {
         let depth = f as f32 / (frames - 1) as f32;
@@ -225,7 +223,7 @@ fn stack(
         for (i, p) in line.iter().enumerate() {
             mesh.colored_vertex(*p, fill);
             let bottom = middle_y(depth, i as f32 / (POINTS - 1) as f32);
-            mesh.colored_vertex(pos2(p.x, bottom), fill_floor);
+            mesh.colored_vertex(pos2(p.x, bottom), fill);
         }
         for i in 0..line.len() as u32 - 1 {
             let k = 2 * i;
