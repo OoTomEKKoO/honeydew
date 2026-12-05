@@ -382,6 +382,10 @@ pub struct Settings {
     /// bubble by the finger or pointer (`ui::widgets::set_value_bubble`). On by default.
     #[serde(rename = "showValueWhileDragging")]
     pub value_bubble: bool,
+    /// The rack menu's `Scroll: Snap / Free` (our own key; Honeydew change): with Snap, a scroll in the rack ends with
+    /// the next card flush under the header. Off (free scrolling) by default.
+    #[serde(rename = "rackScrollSnap", default)]
+    pub rack_scroll_snap: bool,
     /// SETTINGS `Library folders` (our own key; Honeydew change, #144, #155, #165; Android only): the folders the
     /// user added to the library, by path, in the order added ([`crate::ui::main_menu::library::library_folders`]).
     #[serde(rename = "libraryFolders")]
@@ -473,6 +477,7 @@ impl Default for Settings {
             write_tags: true,
             input_gain_db: 0.0,
             value_bubble: true,
+            rack_scroll_snap: false,
             library_folders: Vec::new(),
         }
     }
@@ -944,6 +949,7 @@ mod tests {
             write_tags: !d.write_tags,
             input_gain_db: 6.5,
             value_bubble: !d.value_bubble,
+            rack_scroll_snap: !d.rack_scroll_snap,
             library_folders: vec!["/storage/emulated/0/Music".into()],
         }
     }
@@ -1218,6 +1224,7 @@ mod tests {
                 "pluginFolders",
                 "preferredKbdSizeCells",
                 "projectVersionSizeLimit",
+                "rackScrollSnap",
                 "rackScrollbar",
                 "rackTabPlace",
                 "rackTabShift",

@@ -17,7 +17,7 @@ const TABLE_NAMES: [&str; w::TABLE_ITEMS] = {
     }
     names
 };
-const OCTAVES: &[&str] = &["-3", "-2", "-1", "0", "+1", "+2", "+3"];
+const OCTAVES: &[&str] = &["-4", "-3", "-2", "-1", "0", "+1", "+2", "+3", "+4"];
 const VOICES: &[&str] = &["1", "2", "3", "4", "5", "6", "7", "8"];
 
 /// A fine knob: ±100 cents shown as whole cents; the middle is 0.

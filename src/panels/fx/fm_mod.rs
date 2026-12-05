@@ -1,5 +1,5 @@
 //! The FM Mod's card: AMOUNT as the big knob at the left, and beside it two rows of four controls (Mod Level, Velocity,
-//! Key Track and the Anti-Alias menu; then the Amount's Attack, Decay, Sustain and Release). Laid out by the owner from
+//! Key Track and the Anti-Alias menu; then the Amount's Attack and Decay and, under the AA menu, the Amount multiplier). Laid out by the owner from
 //! preview pictures (`src/ui/snapshot.rs`).
 
 use honeydew_audio::fm_mod as f;
@@ -47,8 +47,12 @@ pub(in crate::panels) fn panel() -> Panel {
                 hstack([
                     caption(6, "ATTACK", f::ATTACK),
                     caption(7, "DECAY", f::DECAY),
-                    caption(8, "SUSTAIN", f::SUSTAIN),
-                    caption(9, "RELEASE", f::RELEASE),
+                    spacer(10),
+                    spinner(8, "MUL")
+                        .p(f::MULTIPLIER)
+                        .label_ink(Ink::TextMuted)
+                        .compact()
+                        .margins(0.6, 0.1, 0.1, 0.1),
                 ])
                 .h(Size::U(ROW))
                 .margins(LOWER_ROW_DROP, 0.0, 0.0, 0.0),

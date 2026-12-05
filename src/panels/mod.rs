@@ -1156,6 +1156,17 @@ pub fn show(
                     let changed = draw(ui, cx, id, rect, module, state, ink);
                     // The card clip for the controls after it, whatever the draw did to it.
                     ui.set_clip_rect(clip);
+                    // A value field bound to a param (the Wavetable Osc's OCT) has the parameter menu of a knob and
+                    // can be the target of an MSEG's `Map`: its press is signalled below like a knob's.
+                    if let Some(p) = leaf.param.filter(|_| bound) {
+                        let menu =
+                            ParamMenu::bound(links::has(&linked, module.instance_id, p as i32));
+                        if widgets::field_menu(ui, cx, rect, id, menu) {
+                            module.params[p] = reset;
+                            add(&mut edits.params, p);
+                            edit = true;
+                        }
+                    }
                     for p in changed {
                         if p < module.params.len() {
                             add(&mut edits.params, p);

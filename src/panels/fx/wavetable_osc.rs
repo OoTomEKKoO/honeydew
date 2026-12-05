@@ -745,8 +745,8 @@ fn signed(v: f32) -> String {
 const OCTAVE: Field = Field {
     label: "OCT",
     param: w::OCT,
-    min: -3.0,
-    max: 3.0,
+    min: -4.0,
+    max: 4.0,
     drag_u: 0.4,
     show: signed,
 };
@@ -838,6 +838,11 @@ fn field(
     let span = spec.max - spec.min;
     let value = module.params.get(spec.param).copied().unwrap_or(0.0);
     let shown = (spec.min + value * span).round();
+    // An MSEG that moves this field: the value it has now is shown, and the box gets an outline in the MSEG's colour.
+    let ring = state.rings.get(&spec.param).copied();
+    let live = ring
+        .and_then(|_| crate::panels::modulation_now(ui, module.instance_id, spec.param))
+        .map(|now| (spec.min + now.clamp(0.0, 1.0) * span).round());
     let response = ui.interact(rect, id, Sense::click_and_drag());
     // A finger besides the pointer's (the first one holds a key) drags the field too ([`other_finger_dy`]).
     let (finger_dy, finger_down) = other_finger_dy(ui, id, response.is_pointer_button_down_on());
@@ -886,10 +891,18 @@ fn field(
     painter.text(
         pos2(rect.right() - pad, rect.center().y),
         Align2::RIGHT_CENTER,
-        (spec.show)(next),
+        (spec.show)(if changed { next } else { live.unwrap_or(next) }),
         m.font_id(FontSize::Pt12),
         LIME,
     );
+    if let Some(ring) = ring {
+        painter.rect_stroke(
+            rect.shrink(m.t()),
+            m.t() * 3.0,
+            Stroke::new(m.t(), ring.color),
+            egui::StrokeKind::Inside,
+        );
+    }
     if changed {
         vec![spec.param]
     } else {
@@ -1088,24 +1101,32 @@ pub(in crate::panels) fn panel() -> Panel {
         hstack([
             display(10)
                 .draw(octave_field)
+                .p(w::OCT)
                 .w(Size::U(FIELD_OCT))
                 .margins(0.05, 0.08, 0.05, 0.08),
             display(11)
                 .draw(semi_field)
+                .p(w::SEMI)
                 .w(Size::U(FIELD_SEMI))
                 .margins(0.05, 0.08, 0.05, 0.08),
             display(12)
                 .draw(fine_field)
+                .p(w::FINE)
                 .w(Size::U(FIELD_FINE))
                 .margins(0.05, 0.08, 0.05, 0.08),
             display(16)
                 .draw(unison_field)
+                .p(w::UNISON)
                 .w(Size::U(FIELD_UNISON))
                 .margins(0.05, 0.08, 0.05, 0.08),
             display(13)
                 .draw(phase_field)
+                .p(w::PHASE)
                 .margins(0.05, 0.08, 0.05, 0.08),
-            display(14).draw(rand_field).margins(0.05, 0.08, 0.05, 0.08),
+            display(14)
+                .draw(rand_field)
+                .p(w::RAND)
+                .margins(0.05, 0.08, 0.05, 0.08),
         ])
         .h(Size::U(ROWS[0])),
         layer([

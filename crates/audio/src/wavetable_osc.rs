@@ -17,6 +17,7 @@
 use std::sync::{Arc, OnceLock};
 
 use crate::ProcessContext;
+use crate::halfband::HalfBand;
 use crate::instrument::Instrument;
 use crate::wavetable::FrameTable;
 use crate::wavetable_factory;
@@ -203,10 +204,18 @@ struct Voice {
     /// The wavetable position this voice reads now, gliding to the param's.
     position: f32,
     phase: [u32; MAX_UNISON],
-    /// The envelope of the FM Mod's amount (as `env` is the level's), and the phase offset of the sample before.
+    /// The envelope of the FM Mod's amount (as `env` is the level's), the smoothed amount (negative: not set yet) and
+    /// the oversampling factor the filter states below belong to.
     fm_env: f32,
     fm_attacking: bool,
-    fm_prev: f32,
+    fm_amt: f32,
+    fm_os: usize,
+    /// Half-band stages of the oversampled FM read: the modulator's offset up to 2x and 4x, and the carrier's left and
+    /// right signal back down (4x to 2x, then 2x to 1x).
+    hb_up1: HalfBand,
+    hb_up2: HalfBand,
+    hb_dn2: [HalfBand; 2],
+    hb_dn1: [HalfBand; 2],
 }
 
 impl Voice {
@@ -222,7 +231,12 @@ impl Voice {
         phase: [0; MAX_UNISON],
         fm_env: 0.0,
         fm_attacking: false,
-        fm_prev: 0.0,
+        fm_amt: -1.0,
+        fm_os: 1,
+        hb_up1: HalfBand::new(),
+        hb_up2: HalfBand::new(),
+        hb_dn2: [HalfBand::new(); 2],
+        hb_dn1: [HalfBand::new(); 2],
     };
 }
 
@@ -348,7 +362,7 @@ impl WavetableOsc {
 
     /// The base pitch of `key` in Hz with the tuning params and the bend.
     fn frequency(&self, key: u8) -> f32 {
-        let oct = item(self.params[OCT], 7) as f32 - 3.0;
+        let oct = item(self.params[OCT], 9) as f32 - 4.0;
         let semi = (self.params[SEMI] * 24.0 - 12.0).round();
         let fine = self.params[FINE] * 2.0 - 1.0;
         let note = f32::from(key) + oct * 12.0 + semi + fine + self.bend;
@@ -402,7 +416,12 @@ impl Instrument for WavetableOsc {
             phase,
             fm_env: 0.0,
             fm_attacking: true,
-            fm_prev: 0.0,
+            fm_amt: -1.0,
+            fm_os: 1,
+            hb_up1: HalfBand::new(),
+            hb_up2: HalfBand::new(),
+            hb_dn2: [HalfBand::new(); 2],
+            hb_dn1: [HalfBand::new(); 2],
         };
     }
 
@@ -535,11 +554,16 @@ impl WavetableOsc {
         let fm_rates = fm.map(|f| {
             let s = &f.settings;
             let secs = |v: f32| envelope_seconds(v) * self.sample_rate;
+            // Decay at 100 % holds the amount for ever; lower settings fade it to nothing, the sooner the lower.
+            let decay = if s.decay >= 0.995 {
+                0.0
+            } else {
+                (4.6 / secs(s.decay)).min(1.0)
+            };
             (
                 1.0 / secs(s.attack),
-                (4.6 / secs(s.decay)).min(1.0),
-                s.sustain.clamp(0.0, 1.0),
-                1.0 / secs(s.release),
+                decay,
+                1.0 / (crate::fm_mod::FM_RELEASE_SECONDS * self.sample_rate),
             )
         });
         if let Some((out, _)) = modulator.as_mut() {
@@ -554,6 +578,8 @@ impl WavetableOsc {
             (gain_l, gain_r, [amt1, amt2])
         };
         let ramp = 1.0 / frames.max(1) as f32;
+        // One-pole glide of the FM amount: about 5 ms.
+        let amount_glide = 1.0 - (-1.0 / (0.005 * self.sample_rate)).exp();
 
         for v in 0..MAX_VOICES {
             if !self.voices[v].active {
@@ -581,6 +607,15 @@ impl WavetableOsc {
                     os,
                 )
             });
+            // Other factor than the filters' history belongs to: start them clean (no click, no stale tail).
+            if voice.fm_os != oversample {
+                voice.fm_os = oversample;
+                voice.hb_up1.reset();
+                voice.hb_up2.reset();
+                for hb in voice.hb_dn1.iter_mut().chain(voice.hb_dn2.iter_mut()) {
+                    hb.reset();
+                }
+            }
             for i in 0..frames {
                 let t = (i + 1) as f32 * ramp;
                 let amount1 = from_amt[0] + (amt1 - from_amt[0]) * t;
@@ -599,7 +634,7 @@ impl WavetableOsc {
                 let amp = voice.env * voice.velocity;
                 // Phase modulation: the modulator's sample moves the read phase by up to 1.6 cycles at full Amount.
                 let offset = match (fm, fm_rates) {
-                    (Some(f), Some((attack, decay, sustain, release))) => {
+                    (Some(f), Some((attack, decay, release))) => {
                         voice.fm_env = if !voice.gate {
                             (voice.fm_env - release).max(0.0)
                         } else if voice.fm_attacking {
@@ -607,7 +642,7 @@ impl WavetableOsc {
                             voice.fm_attacking = rising < 1.0;
                             rising.min(1.0)
                         } else {
-                            voice.fm_env + (sustain - voice.fm_env) * decay
+                            voice.fm_env - voice.fm_env * decay
                         };
                         let sample = match slot {
                             Some(s) => f.buf[s * frames + i],
@@ -616,7 +651,15 @@ impl WavetableOsc {
                                 .map(|s| f.buf[s * frames + i])
                                 .sum(),
                         };
-                        f.settings.amount
+                        // The amount glides to its target (about 5 ms), so a moved knob or a modulated Amount
+                        // makes no zipper noise.
+                        let target = f.settings.amount * f.settings.multiplier;
+                        voice.fm_amt = if voice.fm_amt < 0.0 {
+                            target
+                        } else {
+                            voice.fm_amt + (target - voice.fm_amt) * amount_glide
+                        };
+                        voice.fm_amt
                             * voice.fm_env
                             * velocity_scale
                             * key_scale
@@ -626,6 +669,21 @@ impl WavetableOsc {
                     _ => 0.0,
                 };
                 let (mut l, mut r, mut mono) = (0.0, 0.0, 0.0);
+                // FM makes a wide spectrum. With anti-alias on, the modulator's offset is interpolated up to 2x or
+                // 4x by half-band filters, the carrier is read at that rate (its phase moving by the upsampled
+                // offset, step by step) and its left and right signals come back down through the same filters.
+                let mut offsets = [offset; 4];
+                if oversample > 1 {
+                    let [a, b] = voice.hb_up1.up(offset);
+                    if oversample == 2 {
+                        offsets[..2].copy_from_slice(&[a, b]);
+                    } else {
+                        let [c, d] = voice.hb_up2.up(a);
+                        let [e, f] = voice.hb_up2.up(b);
+                        offsets = [c, d, e, f];
+                    }
+                }
+                let (mut high_l, mut high_r) = ([0.0_f32; 4], [0.0_f32; 4]);
                 for u in 0..unison {
                     let inc = (base_inc * f64::from(ratio[u])) as u32;
                     let read = |phase: u32, offset: f32| {
@@ -635,27 +693,40 @@ impl WavetableOsc {
                         p = warp(mode2, p, amount2);
                         pair.read((f64::from(p.min(0.999_999)) * 4_294_967_296.0) as u32)
                     };
-                    // FM makes a wide spectrum: the read is repeated at 2 or 4 times the rate and averaged, which
-                    // takes the worst of the folding back out (a box filter: cheap, not perfect).
-                    let s = if oversample <= 1 {
+                    let gl = from_l[u] + (gain_l[u] - from_l[u]) * t;
+                    let gr = from_r[u] + (gain_r[u] - from_r[u]) * t;
+                    if oversample <= 1 {
                         voice.phase[u] = voice.phase[u].wrapping_add(inc);
-                        read(voice.phase[u], offset)
+                        let s = read(voice.phase[u], offset);
+                        l += s * gl;
+                        r += s * gr;
+                        mono += s * mono_weight[u];
                     } else {
                         let sub = inc / oversample as u32;
-                        let mut acc = 0.0;
-                        for k in 1..=oversample {
+                        for k in 0..oversample {
                             voice.phase[u] = voice.phase[u].wrapping_add(sub);
-                            let at = voice.fm_prev
-                                + (offset - voice.fm_prev) * (k as f32 / oversample as f32);
-                            acc += read(voice.phase[u], at);
+                            let s = read(voice.phase[u], offsets[k]);
+                            high_l[k] += s * gl;
+                            high_r[k] += s * gr;
                         }
-                        acc / oversample as f32
-                    };
-                    l += s * (from_l[u] + (gain_l[u] - from_l[u]) * t);
-                    r += s * (from_r[u] + (gain_r[u] - from_r[u]) * t);
-                    mono += s * mono_weight[u];
+                    }
                 }
-                voice.fm_prev = offset;
+                if oversample > 1 {
+                    for (c, high) in [high_l, high_r].into_iter().enumerate() {
+                        let low = if oversample == 2 {
+                            voice.hb_dn1[c].down(high[0], high[1])
+                        } else {
+                            let a = voice.hb_dn2[c].down(high[0], high[1]);
+                            let b = voice.hb_dn2[c].down(high[2], high[3]);
+                            voice.hb_dn1[c].down(a, b)
+                        };
+                        if c == 0 {
+                            l = low;
+                        } else {
+                            r = low;
+                        }
+                    }
+                }
                 let out_gain = modulator.as_ref().map_or(1.0, |(_, gain)| *gain);
                 if let Some((out, _)) = modulator.as_mut() {
                     out[v * frames + i] = mono * amp;

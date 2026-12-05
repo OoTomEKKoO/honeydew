@@ -643,6 +643,15 @@ fn context_menu(
     result.selected
 }
 
+/// The parameter menu of a control that draws itself, such as a value field of a card (the Wavetable Osc's OCT): a
+/// long press or secondary click on `rect` opens `Reset`, the MIDI links and `Add automation track`, and a press
+/// posts the [`Signal`] that lets a waiting MSEG `Map` take the control's parameter. Call it right after drawing the
+/// field, with the id the field was drawn under. Returns true when `Reset` was picked.
+pub fn field_menu(ui: &Ui, cx: &UiCtx, rect: Rect, id: Id, menu: ParamMenu) -> bool {
+    let mut response = ui.interact(rect, id, Sense::click_and_drag());
+    context_menu(ui, cx, id, menu, true, (false, false), &mut response) == Some(MenuAction::Reset)
+}
+
 /// Adds to control `id`'s [`Signal`] for [`signal`].
 fn post(ui: &Ui, id: Id, add: impl FnOnce(&mut Signal)) {
     ui.data_mut(|d| add(d.get_temp_mut_or_default(id.with("signal"))));

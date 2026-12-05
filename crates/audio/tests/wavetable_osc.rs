@@ -84,7 +84,7 @@ fn a_note_sounds_at_its_pitch() {
 #[test]
 fn the_tuning_params_move_the_pitch() {
     // +1 octave: Oct item 4 of 0..6.
-    let mut o = osc(&[(UNISON, 0.0), (RAND, 0.0), (OCT, 4.0 / 6.0)]);
+    let mut o = osc(&[(UNISON, 0.0), (RAND, 0.0), (OCT, 5.0 / 8.0)]);
     o.note_on(69, 1.0, 0.5);
     let (l, _) = render(&mut o, SR as usize);
     let hz = rising_crossings(&l[2000..]) as f32 / ((l.len() - 2000) as f32 / SR);
@@ -389,8 +389,8 @@ fn amount_bends_the_carrier_and_stays_finite() {
     let mut plain = osc(&[]);
     plain.note_on(60, 1.0, 0.5);
     let (reference, _) = render(&mut plain, 4800);
-    // The modulator an octave up (OCT +1 is item 4 of 7).
-    let mut c = chain(&[(fm_mod::AMOUNT, 0.6)], &[(OCT, 4.0 / 6.0)]);
+    // The modulator an octave up (OCT +1 is item 5 of 9).
+    let mut c = chain(&[(fm_mod::AMOUNT, 0.6)], &[(OCT, 5.0 / 8.0)]);
     let bent = play_chain(&mut c, 60, 4800);
     let diff: f32 = reference
         .iter()
@@ -405,11 +405,11 @@ fn amount_bends_the_carrier_and_stays_finite() {
 fn mod_level_makes_the_modulator_audible() {
     let mut quiet = chain(
         &[(fm_mod::AMOUNT, 0.0), (fm_mod::MOD_LEVEL, 0.0)],
-        &[(OCT, 4.0 / 6.0)],
+        &[(OCT, 5.0 / 8.0)],
     );
     let mut loud = chain(
         &[(fm_mod::AMOUNT, 0.0), (fm_mod::MOD_LEVEL, 1.0)],
-        &[(OCT, 4.0 / 6.0)],
+        &[(OCT, 5.0 / 8.0)],
     );
     let a = play_chain(&mut quiet, 60, 4800);
     let b = play_chain(&mut loud, 60, 4800);
@@ -442,8 +442,13 @@ fn the_key_track_takes_the_fm_out_of_high_notes() {
         plain.note_on(100, 1.0, 0.5);
         let (reference, _) = render(&mut plain, 4800);
         let mut c = chain(
-            &[(fm_mod::AMOUNT, 0.12), (fm_mod::KEY_TRACK, track)],
-            &[(OCT, 4.0 / 6.0)],
+            // Anti-alias off: the filters' delay would otherwise differ from the plain reference by itself.
+            &[
+                (fm_mod::AMOUNT, 0.12),
+                (fm_mod::KEY_TRACK, track),
+                (fm_mod::ALIAS, 0.0),
+            ],
+            &[(OCT, 5.0 / 8.0)],
         );
         let out = play_chain(&mut c, 100, 4800);
         reference
@@ -469,7 +474,7 @@ fn every_anti_alias_step_runs_and_the_chain_allocates_nothing() {
                 (fm_mod::ALIAS, step),
                 (fm_mod::MOD_LEVEL, 0.5),
             ],
-            &[(UNISON, 1.0), (OCT, 4.0 / 6.0)],
+            &[(UNISON, 1.0), (OCT, 5.0 / 8.0)],
         );
         c.2.set_parameter(UNISON, 1.0);
         let mut l = vec![0.0; 1024];
@@ -486,4 +491,51 @@ fn every_anti_alias_step_runs_and_the_chain_allocates_nothing() {
         assert_eq!(CALLS.with(Cell::get) - before, 0, "step {step}");
         assert!(l.iter().chain(&r).all(|s| s.is_finite()));
     }
+}
+
+/// The summed difference from a plain osc of `frames` frames of the chain from frame `from` on.
+fn bend_from(fm: &[(usize, f32)], from: usize, frames: usize) -> f32 {
+    let mut plain = osc(&[]);
+    plain.note_on(60, 1.0, 0.5);
+    let (reference, _) = render(&mut plain, frames);
+    let mut c = chain(fm, &[(OCT, 5.0 / 8.0)]);
+    let out = play_chain(&mut c, 60, frames);
+    reference[from..]
+        .iter()
+        .zip(&out[from..])
+        .map(|(a, b)| (a - b).abs())
+        .sum()
+}
+
+#[test]
+fn the_amount_multiplier_scales_the_fm() {
+    let at = |m: f32| {
+        bend_from(
+            &[
+                (fm_mod::AMOUNT, 0.05),
+                (fm_mod::MULTIPLIER, m),
+                (fm_mod::ALIAS, 0.0),
+            ],
+            0,
+            4800,
+        )
+    };
+    assert!(at(1.0) > at(0.0) * 3.0, "{} vs {}", at(1.0), at(0.0));
+}
+
+#[test]
+fn a_decay_below_full_fades_the_fm_out_and_full_holds_it() {
+    let late = |decay: f32| {
+        bend_from(
+            &[
+                (fm_mod::AMOUNT, 0.15),
+                (fm_mod::DECAY, decay),
+                (fm_mod::ALIAS, 0.0),
+            ],
+            24_000,
+            48_000,
+        )
+    };
+    let (held, faded) = (late(1.0), late(0.3));
+    assert!(faded < held * 0.2, "{faded} vs {held}");
 }

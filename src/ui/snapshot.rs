@@ -362,55 +362,22 @@ fn the_wavetable_osc_phase_and_rand_show_while_their_field_is_held() {
     );
 }
 
-/// A sketch of the Mod module's card (phase FM) for the owner to judge: the controls are bound to the params of a
-/// Wavetable Osc, so the values and the dropdown's text are stand-ins. Not the real module (that comes with its DSP).
+/// The real FM Mod card, as the owner judges it from the picture.
 #[test]
-fn the_mod_card_sketch_is_written_as_a_picture() {
-    use crate::panels::Ink;
-    use crate::panels::build::*;
-    use honeydew_audio::wavetable_osc as w;
-    let cap = |id: u32, label: &'static str, p: usize| {
-        knob(id, label)
-            .p(p)
-            .label_ink(Ink::TextMuted)
-            .font(crate::metrics::FontSize::Pt10)
-    };
-    let rows = 2.1;
-    let panel = panels::Panel::new(vstack([
-        spacer(20).h(Size::U(0.3)),
-        hstack([
-            // AMOUNT on its own at the left, as tall as the two rows beside it.
-            cap(3, "AMOUNT", w::POSITION)
-                .w(Size::U(4.2))
-                .margins(0.2, 0.3, 0.2, 0.3),
-            vstack([
-                hstack([
-                    cap(1, "MOD LEVEL", w::LEVEL),
-                    cap(2, "VELOCITY", w::DETUNE),
-                    cap(4, "KEY TRACK", w::SPREAD),
-                    spinner(5, "AA")
-                        .items(&["Off", "2x", "4x"])
-                        .label_ink(Ink::TextMuted)
-                        .compact()
-                        .margins(0.6, 0.1, 0.1, 0.1),
-                ])
-                .h(Size::U(rows)),
-                hstack([
-                    cap(6, "ATTACK", w::ATTACK),
-                    cap(7, "DECAY", w::DECAY),
-                    cap(8, "SUSTAIN", w::SUSTAIN),
-                    cap(9, "RELEASE", w::RELEASE),
-                ])
-                .h(Size::U(rows))
-                .margins(0.25, 0.0, 0.0, 0.0),
-            ]),
-        ]),
-    ]));
-    let mut module = ModuleInstance::new(w::WAVETABLE_OSC, 1);
-    module.params[w::LEVEL] = 0.5;
-    module.params[w::DETUNE] = 0.3;
-    module.params[w::POSITION] = 0.55;
-    module.params[w::SPREAD] = 0.4;
-    module.params[w::WARP1_MODE] = 0.25;
-    render_card("mod_sketch", &mut module, "FM Mod", 6.6, None, Some(&panel));
+fn the_mod_card_is_written_as_a_picture() {
+    use honeydew_audio::fm_mod as f;
+    let mut module = ModuleInstance::new(f::FM_MOD, 1);
+    module.params[f::AMOUNT] = 0.55;
+    module.params[f::MOD_LEVEL] = 0.4;
+    module.params[f::VELOCITY] = 0.3;
+    module.params[f::KEY_TRACK] = 0.2;
+    module.params[f::MULTIPLIER] = 2.0 / 3.0;
+    render_card(
+        "mod_card",
+        &mut module,
+        "FM Mod",
+        panels::fx_fm_mod_height(),
+        None,
+        None,
+    );
 }

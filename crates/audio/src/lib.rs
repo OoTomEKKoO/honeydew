@@ -17,6 +17,7 @@ pub mod fm_mod;
 pub mod gm_waveshapes;
 pub mod gmsynth;
 pub mod half_time;
+pub mod halfband;
 pub mod input;
 pub mod instrument;
 pub mod lemon;

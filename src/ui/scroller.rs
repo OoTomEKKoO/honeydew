@@ -525,6 +525,15 @@ impl Scroller {
         }
     }
 
+    /// No touch, no fling and no spring: the content has come to rest.
+    pub fn is_idle(&self) -> bool {
+        self.touch.is_none()
+            && self.lifted.is_none()
+            && self.fingers.is_empty()
+            && self.v == [0.0, 0.0]
+            && !self.spring.contains(&true)
+    }
+
     /// While the scroller has a one-finger touch, or in the frame its lift ended it: whether either axis has left its
     /// calm zone (it scrolls, and is no tap). `None` without such a touch.
     pub fn left_calm(&self) -> Option<bool> {
@@ -653,3 +662,14 @@ pub fn follow(axis: &mut Axis, playhead: f64) {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod idle_tests {
+    use super::*;
+
+    /// The rack's snapping scroll waits for this: a scroller nobody touches and nothing flings is at rest.
+    #[test]
+    fn a_fresh_scroller_is_at_rest() {
+        assert!(Scroller::default().is_idle());
+    }
+}

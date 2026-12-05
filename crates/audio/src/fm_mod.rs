@@ -23,7 +23,7 @@ use crate::wavetable_osc::WavetableOsc;
 pub const FM_MOD: u16 = 1012;
 
 /// Params: Enable, Amount, Mod Level, Velocity, Key Track, Anti-Alias, then the envelope of the amount.
-pub const PARAMS: usize = 10;
+pub const PARAMS: usize = 11;
 pub const ENABLE: usize = 0;
 pub const AMOUNT: usize = 1;
 pub const MOD_LEVEL: usize = 2;
@@ -34,13 +34,26 @@ pub const ATTACK: usize = 6;
 pub const DECAY: usize = 7;
 pub const SUSTAIN: usize = 8;
 pub const RELEASE: usize = 9;
+/// The Amount multiplier menu's slot (added after the first prototype, so it is the last).
+pub const MULTIPLIER: usize = 10;
+
+/// The Amount multiplier menu: what the Amount knob's full turn is worth, times the base depth.
+pub const MULTIPLIER_ITEMS: [&str; 4] = ["1x", "2x", "4x", "8x"];
+
+/// The Mod Level's gain at 100 %: a bit above the modulator's own level, so a modulator heard on its own is not
+/// quieter than the carrier.
+pub const LEVEL_BOOST: f32 = 1.5;
+
+/// The fixed release of the Amount's envelope (the knobs of Sustain and Release are gone; the slots stay so that
+/// older songs load).
+pub const FM_RELEASE_SECONDS: f32 = 0.06;
 
 /// The Anti-Alias menu: how often the carrier is read per sample while FM runs.
 pub const ALIAS_ITEMS: [&str; 3] = ["Off", "2x", "4x"];
 
 /// What the params start at: a moderate Amount, the modulator silent, no velocity or key scaling, 2x anti-alias, and an
 /// envelope that holds the Amount (instant attack, full sustain).
-pub const DEFAULTS: [f32; PARAMS] = [1.0, 0.3, 0.0, 0.0, 0.0, 0.5, 0.0, 0.48, 1.0, 0.48];
+pub const DEFAULTS: [f32; PARAMS] = [1.0, 0.3, 0.0, 0.0, 0.0, 0.5, 0.0, 1.0, 1.0, 0.48, 0.0];
 
 /// The frames a carrier renders at a time (its buffer holds this many per modulator voice).
 pub const FM_CHUNK: usize = 512;
@@ -54,10 +67,11 @@ pub(crate) struct FmSettings {
     pub key_track: f32,
     /// 1 (Off), 2 or 4.
     pub oversample: usize,
+    /// The Amount multiplier: 1, 2, 4 or 8.
+    pub multiplier: f32,
     pub attack: f32,
+    /// 1 holds the Amount; less fades it out, the sooner the lower.
     pub decay: f32,
-    pub sustain: f32,
-    pub release: f32,
 }
 
 /// The settings and the modulator osc, shared by the three modules of one FM chain.
@@ -88,18 +102,23 @@ impl FmLink {
     pub(crate) fn settings(&self) -> FmSettings {
         let alias = ((self.get(ALIAS) * (ALIAS_ITEMS.len() - 1) as f32).round() as usize)
             .min(ALIAS_ITEMS.len() - 1);
+        let mult = ((self.get(MULTIPLIER) * (MULTIPLIER_ITEMS.len() - 1) as f32).round() as usize)
+            .min(MULTIPLIER_ITEMS.len() - 1);
         // A disabled Mod bends nothing and leaves the modulator silent.
         let on = self.get(ENABLE) >= 0.5;
         FmSettings {
             amount: if on { self.get(AMOUNT) } else { 0.0 },
-            level: if on { self.get(MOD_LEVEL) } else { 0.0 },
+            level: if on {
+                self.get(MOD_LEVEL) * LEVEL_BOOST
+            } else {
+                0.0
+            },
             velocity: self.get(VELOCITY),
             key_track: self.get(KEY_TRACK),
             oversample: [1, 2, 4][alias],
             attack: self.get(ATTACK),
             decay: self.get(DECAY),
-            sustain: self.get(SUSTAIN),
-            release: self.get(RELEASE),
+            multiplier: [1.0, 2.0, 4.0, 8.0][mult],
         }
     }
 }

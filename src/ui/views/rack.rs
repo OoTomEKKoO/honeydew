@@ -210,7 +210,11 @@ pub fn show(
     }
     let rate = app.audio.sample_rate().map_or(0.0, |r| r as f32);
     crate::panels::set_text_env(ui.ctx(), app.song.tempo_bpm, rate);
+    state.panel.scroll_snap = app.settings.rack_scroll_snap;
     let actions = state.panel.show(&mut ui, &app.cx, rect, channel, ch);
+    if actions.toggle_scroll_snap {
+        app.settings.rack_scroll_snap ^= true;
+    }
     state.touch = actions.touch.map(|t| (channel, t)).or(state.touch);
     state.ask_delete = actions
         .ask_delete

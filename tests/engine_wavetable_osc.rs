@@ -109,7 +109,7 @@ fn fm_song(amount: f32, mod_level: f32) -> Song {
     let modulator = rack.add(WAVETABLE_OSC);
     let fm = rack.add(f::FM_MOD);
     let carrier = rack.add(WAVETABLE_OSC);
-    rack.get_mut(modulator).unwrap().params[w::OCT] = 4.0 / 6.0;
+    rack.get_mut(modulator).unwrap().params[w::OCT] = 5.0 / 8.0;
     let module = rack.get_mut(fm).unwrap();
     module.params[f::AMOUNT] = amount;
     module.params[f::MOD_LEVEL] = mod_level;

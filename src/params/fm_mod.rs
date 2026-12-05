@@ -34,11 +34,13 @@ const PARAM_SPECS: [P; f::PARAMS] = {
         f::DEFAULTS[f::ATTACK],
         Display::exp(1.0, 5000.0, 0, " ms"),
     );
+    // Decay at 100 % holds the Amount; less fades it out, the sooner the lower (the engine's law is the Attack's).
     p[f::DECAY] = P::cont(
         "Decay",
         f::DEFAULTS[f::DECAY],
-        Display::exp(1.0, 5000.0, 0, " ms"),
+        Display::linear(0.0, 100.0, 0, " %"),
     );
+    // Sustain and Release have no knob any more (the engine ignores them); the slots keep older songs loading.
     p[f::SUSTAIN] = P::cont(
         "Sustain",
         f::DEFAULTS[f::SUSTAIN],
@@ -48,6 +50,11 @@ const PARAM_SPECS: [P; f::PARAMS] = {
         "Release",
         f::DEFAULTS[f::RELEASE],
         Display::exp(1.0, 5000.0, 0, " ms"),
+    );
+    p[f::MULTIPLIER] = P::menu(
+        "Amount Multiplier",
+        f::DEFAULTS[f::MULTIPLIER],
+        &f::MULTIPLIER_ITEMS,
     );
     p
 };

@@ -1231,12 +1231,14 @@ enum RackItem {
     ClearRack,
     MinimizeAll,
     MaximizeAll,
+    /// Switches between free scrolling and snapping to the cards.
+    ScrollMode,
 }
 
 /// The rack ≡ menu, one column. `Load Drumset` is only there for a drums channel. `Save Rack preset` is disabled
 /// while the rack is `empty`: a preset of nothing. `Copy Rack` copies an empty rack too: nothing, which `Paste` then
 /// flashes.
-fn rack_menu(drums: bool, empty: bool) -> Vec<PopupItem<RackItem>> {
+fn rack_menu(drums: bool, empty: bool, snap: bool) -> Vec<PopupItem<RackItem>> {
     use RackItem::*;
     [
         (LoadDrumset, "Load Drumset"),
@@ -1246,6 +1248,10 @@ fn rack_menu(drums: bool, empty: bool) -> Vec<PopupItem<RackItem>> {
         (ClearRack, "Clear Rack"),
         (MinimizeAll, "Minimize all"),
         (MaximizeAll, "Maximize all"),
+        (
+            ScrollMode,
+            if snap { "Scroll: Snap" } else { "Scroll: Free" },
+        ),
     ]
     .into_iter()
     .filter(|&(item, _)| drums || item != LoadDrumset)
@@ -1316,6 +1322,8 @@ pub struct RackActions {
     pub replace_song: bool,
     /// Cards were minimized or maximized: the song changed, with nothing for the audio.
     pub minimized: bool,
+    /// The rack menu's `Scroll: Snap / Free` was picked: the view flips the setting.
+    pub toggle_scroll_snap: bool,
     /// A card's settings changed its module's `CSTM`: the song changed. The audio gets the edits as
     /// [`Self::setting_changes`].
     pub settings: bool,
@@ -1478,6 +1486,12 @@ pub struct RackPanel {
     scroll: f32,
     /// Its scroll controller: the touch, the fling, the spring.
     scroller: Scroller,
+    /// SETTINGS `Rack scrolling` is `Snap` (set by the view each frame): once the content rests, it glides on so that
+    /// the next card in the direction of the scroll stands flush under the header.
+    pub scroll_snap: bool,
+    /// The offset the content last rested at, and the card top it glides to now (points).
+    snap_rest: f32,
+    snap_target: Option<f32>,
     /// Each card's panel state (its settings and tab page), by channel index, instance id and module type, so a
     /// reused id of another type starts afresh.
     panels: HashMap<(usize, i32, u16), Card>,
@@ -1686,6 +1700,72 @@ impl RackPanel {
         }
     }
 
+    /// One frame of the snapping scroll ([`Self::scroll_snap`]). The snap points are the offsets that put each card flush
+    /// under the header; the content glides to the first one past the rest in the direction it moved (the nearest if
+    /// it hardly moved), clamped to the end of the rack.
+    #[allow(clippy::too_many_arguments)]
+    fn snap(
+        &mut self,
+        ui: &Ui,
+        rack: Rect,
+        u: f32,
+        ppp: f32,
+        input: bool,
+        heights: &[f32],
+        sends: Option<SendRows>,
+        max: f32,
+    ) {
+        if !self.scroller.is_idle() {
+            self.snap_target = None;
+            return;
+        }
+        let target = match self.snap_target {
+            Some(t) => t,
+            None => {
+                let cards = flow_sends(rack, 0.0, u, input, heights, sends).cards;
+                let Some(first) = cards.first().map(|c| c.top()) else {
+                    return;
+                };
+                let points: Vec<f32> = cards
+                    .iter()
+                    .map(|c| ((c.top() - first) / ppp).clamp(0.0, max.max(0.0)))
+                    .collect();
+                let moved = self.scroll - self.snap_rest;
+                let pick = if moved > 1.0 {
+                    points.iter().copied().find(|&p| p >= self.scroll - 0.5)
+                } else if moved < -1.0 {
+                    points
+                        .iter()
+                        .copied()
+                        .rev()
+                        .find(|&p| p <= self.scroll + 0.5)
+                } else {
+                    None
+                };
+                let nearest = || {
+                    points
+                        .iter()
+                        .copied()
+                        .min_by(|a, b| (a - self.scroll).abs().total_cmp(&(b - self.scroll).abs()))
+                };
+                let Some(t) = pick.or_else(nearest) else {
+                    return;
+                };
+                self.snap_target = Some(t);
+                t
+            }
+        };
+        let gap = target - self.scroll;
+        if gap.abs() < 0.5 {
+            self.scroll = target;
+            self.snap_rest = target;
+            self.snap_target = None;
+        } else {
+            self.scroll += gap * 0.3;
+            ui.ctx().request_repaint();
+        }
+    }
+
     /// Draws the rack of `channel` (the song's channel `index`) in `rect` and returns what the app must do. Edits go
     /// to the channel directly.
     pub fn show(
@@ -1801,6 +1881,19 @@ impl RackPanel {
             let mut axes = axes(self.scroll);
             (self.scroller).update(ui, scroll_id, m.u(1.0), &zones, &mut axes, opts);
             self.scroll = axes[Y].pos as f32;
+            // Snap: once the content rests, it glides to the next card top in the direction it was scrolled.
+            if self.scroll_snap && self.drag.is_none() && !self.covered {
+                self.snap(
+                    ui,
+                    rack,
+                    u,
+                    ppp,
+                    input,
+                    &heights,
+                    sends,
+                    axes[Y].max() as f32,
+                );
+            }
         }
         // Clicks that nothing on the rack takes are the rack's (not a control a few points off, such as the collapse
         // tab).
@@ -1841,6 +1934,8 @@ impl RackPanel {
             if edits.double_tap {
                 module.minimized ^= true;
                 actions.minimized = true;
+                // A strong tick, as when a window opens or closes.
+                crate::haptics::strong(ui.ctx());
             }
             if header.long && header.held {
                 let origin = ui.input(|i| i.pointer.press_origin());
@@ -3369,7 +3464,7 @@ impl RackPanel {
                 ui.id().with("rack menu"),
                 at,
                 screen,
-                &rack_menu(drums, channel.rack.modules.is_empty()),
+                &rack_menu(drums, channel.rack.modules.is_empty(), self.scroll_snap),
                 cx,
             );
             if r.close {
@@ -3383,6 +3478,7 @@ impl RackPanel {
                     }
                     actions.minimized = true;
                 }
+                Some(RackItem::ScrollMode) => actions.toggle_scroll_snap = true,
                 Some(RackItem::ClearRack) => {
                     let before = channel.clone();
                     if clear(&mut channel.rack) == Outcome::ChainChanged {
