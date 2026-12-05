@@ -361,3 +361,55 @@ fn the_wavetable_osc_phase_and_rand_show_while_their_field_is_held() {
         None,
     );
 }
+
+/// A sketch of the Mod module's card (phase FM) for the owner to judge: the controls are bound to the params of a
+/// Wavetable Osc, so the values and the dropdown's text are stand-ins. Not the real module (that comes with its DSP).
+#[test]
+fn the_mod_card_sketch_is_written_as_a_picture() {
+    use crate::panels::Ink;
+    use crate::panels::build::*;
+    use honeydew_audio::wavetable_osc as w;
+    let cap = |id: u32, label: &'static str, p: usize| {
+        knob(id, label)
+            .p(p)
+            .label_ink(Ink::TextMuted)
+            .font(crate::metrics::FontSize::Pt10)
+    };
+    let big = 5.0;
+    let panel = panels::Panel::new(vstack([
+        hstack([
+            vstack([
+                cap(1, "MOD LEVEL", w::LEVEL),
+                cap(2, "VELOCITY", w::DETUNE),
+            ])
+            .h(Size::U(2.4 * 2.0)),
+            cap(3, "AMOUNT", w::POSITION)
+                .h(Size::U(big - 0.8))
+                .margins(0.4, 1.0, 0.4, 1.0),
+            vstack([
+                cap(4, "KEY TRACK", w::SPREAD),
+                spinner(5, "ANTI-ALIAS")
+                    .p(w::WARP1_MODE)
+                    .label_ink(Ink::TextMuted)
+                    .compact()
+                    .margins(0.8, 0.0, 0.1, 0.0),
+            ])
+            .h(Size::U(2.4 * 2.0)),
+        ])
+        .h(Size::U(big)),
+        hstack([
+            cap(6, "ATTACK", w::ATTACK),
+            cap(7, "DECAY", w::DECAY),
+            cap(8, "SUSTAIN", w::SUSTAIN),
+            cap(9, "RELEASE", w::RELEASE),
+        ])
+        .h(Size::U(2.4)),
+    ]));
+    let mut module = ModuleInstance::new(w::WAVETABLE_OSC, 1);
+    module.params[w::LEVEL] = 0.5;
+    module.params[w::DETUNE] = 0.3;
+    module.params[w::POSITION] = 0.55;
+    module.params[w::SPREAD] = 0.4;
+    module.params[w::WARP1_MODE] = 0.25;
+    render_card("mod_sketch", &mut module, "FM Mod", 9.8, None, Some(&panel));
+}
