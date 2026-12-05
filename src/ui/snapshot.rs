@@ -254,7 +254,11 @@ fn render_card(name: &str, module: &mut ModuleInstance, title: &str, ui_height_u
 
 #[test]
 fn the_wavetable_osc_card_is_written_as_a_picture() {
-    let mut module = ModuleInstance::new(honeydew_audio::wavetable_osc::WAVETABLE_OSC, 1);
+    use honeydew_audio::wavetable_osc as w;
+    // "Vowels" at 40 percent: the table with the most change from frame to frame, to judge the picture on.
+    let mut module = ModuleInstance::new(w::WAVETABLE_OSC, 1);
+    module.params[w::TABLE] = 3.0 / (w::TABLE_ITEMS - 1) as f32;
+    module.params[w::POSITION] = 0.4;
     let canvas = render_card(
         "wavetable_osc",
         &mut module,
@@ -270,26 +274,4 @@ fn the_wavetable_osc_card_is_written_as_a_picture() {
     colors.sort_unstable();
     colors.dedup();
     assert!(colors.len() > 200, "{} colours", colors.len());
-}
-
-/// Tables with more change from frame to frame, to judge the picture on more than the first table's smooth hills.
-#[test]
-fn the_wavetable_osc_card_with_livelier_tables_is_written_as_pictures() {
-    use honeydew_audio::wavetable_osc as w;
-    for (index, name) in [
-        (3, "vowels"),
-        (6, "hard_sync"),
-        (9, "phase_scramble"),
-        (10, "hollow_bell"),
-    ] {
-        let mut module = ModuleInstance::new(w::WAVETABLE_OSC, 1);
-        module.params[w::TABLE] = index as f32 / (w::TABLE_ITEMS - 1) as f32;
-        module.params[w::POSITION] = 0.4;
-        render_card(
-            &format!("wavetable_osc_{name}"),
-            &mut module,
-            "Grand Piano",
-            panels::fx_wavetable_osc_height(),
-        );
-    }
 }

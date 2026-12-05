@@ -210,8 +210,8 @@ fn stack(
     let floor_y = |depth: f32, x: f32| project(rect, depth, x, -RANGE).y;
     // A light teal, mostly clear: the frames behind show through, and the layers read as one body.
     let (fill, fill_floor) = (
-        Color32::from_rgba_unmultiplied(70, 150, 125, 78),
-        Color32::from_rgba_unmultiplied(40, 110, 95, 4),
+        Color32::from_rgba_unmultiplied(82, 158, 112, 78),
+        Color32::from_rgba_unmultiplied(50, 115, 82, 4),
     );
     // Serum draws fewer, stronger waves: every other frame, and the last, so the layers read as a landscape.
     for f in (0..frames).rev().filter(|f| f % 2 == 0 || *f == frames - 1) {
@@ -239,16 +239,19 @@ fn stack(
             line,
             Stroke::new(
                 1.3_f32,
-                Color32::from_rgba_unmultiplied(95, 165, 145, alpha),
+                Color32::from_rgba_unmultiplied(110, 180, 128, alpha),
             ),
         ));
-        let light = Color32::from_rgba_unmultiplied(135, 205, 180, (150.0 - 70.0 * depth) as u8);
+        let light = Color32::from_rgba_unmultiplied(160, 232, 135, (160.0 - 70.0 * depth) as u8);
+        // A soft glow round the lighter runs: the ridges of the waves behind shimmer a little.
+        let glow = Color32::from_rgba_unmultiplied(160, 232, 125, (34.0 - 16.0 * depth) as u8);
         let mut run: Vec<Pos2> = Vec::new();
         for (i, &s) in samples.iter().enumerate() {
             if s.abs() >= EXTREME {
                 run.push(at(i, s));
             } else if !run.is_empty() {
                 if run.len() > 1 {
+                    painter.add(Shape::line(run.clone(), Stroke::new(4.0_f32, glow)));
                     painter.add(Shape::line(
                         std::mem::take(&mut run),
                         Stroke::new(1.0_f32, light),
@@ -258,6 +261,7 @@ fn stack(
             }
         }
         if run.len() > 1 {
+            painter.add(Shape::line(run.clone(), Stroke::new(4.0_f32, glow)));
             painter.add(Shape::line(run, Stroke::new(1.0_f32, light)));
         }
     }
@@ -428,8 +432,8 @@ fn field(
 /// The picture's background after Serum's: dark at the top, turning into a milky green towards the bottom, as Serum's (a vertical gradient from dark at the top to the milky green at the bottom, one mesh).
 fn backdrop(painter: &egui::Painter, rect: Rect) {
     const STOPS: [(f32, Color32); 2] = [
-        (0.0, Color32::from_rgb(20, 27, 31)),
-        (1.0, Color32::from_rgb(52, 80, 76)),
+        (0.0, Color32::from_rgb(20, 28, 30)),
+        (1.0, Color32::from_rgb(54, 82, 68)),
     ];
     let mut mesh = Mesh::default();
     for (at, color) in STOPS {
