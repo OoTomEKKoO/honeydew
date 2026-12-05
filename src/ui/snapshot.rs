@@ -376,31 +376,34 @@ fn the_mod_card_sketch_is_written_as_a_picture() {
             .font(crate::metrics::FontSize::Pt10)
     };
     let rows = 2.1;
-    let panel = panels::Panel::new(hstack([
-        // AMOUNT on its own at the left, as tall as the two rows beside it.
-        cap(3, "AMOUNT", w::POSITION)
-            .w(Size::U(4.2))
-            .margins(0.2, 0.3, 0.2, 0.3),
-        vstack([
-            hstack([
-                cap(1, "MOD LEVEL", w::LEVEL),
-                cap(2, "VELOCITY", w::DETUNE),
-                cap(4, "KEY TRACK", w::SPREAD),
-                spinner(5, "AA")
-                    .items(&["Off", "2x", "4x"])
-                    .label_ink(Ink::TextMuted)
-                    .compact()
-                    .margins(0.6, 0.1, 0.1, 0.1),
-            ])
-            .h(Size::U(rows)),
-            hstack([
-                cap(6, "ATTACK", w::ATTACK),
-                cap(7, "DECAY", w::DECAY),
-                cap(8, "SUSTAIN", w::SUSTAIN),
-                cap(9, "RELEASE", w::RELEASE),
-            ])
-            .h(Size::U(rows))
-            .margins(0.25, 0.0, 0.0, 0.0),
+    let panel = panels::Panel::new(vstack([
+        spacer(20).h(Size::U(0.3)),
+        hstack([
+            // AMOUNT on its own at the left, as tall as the two rows beside it.
+            cap(3, "AMOUNT", w::POSITION)
+                .w(Size::U(4.2))
+                .margins(0.2, 0.3, 0.2, 0.3),
+            vstack([
+                hstack([
+                    cap(1, "MOD LEVEL", w::LEVEL),
+                    cap(2, "VELOCITY", w::DETUNE),
+                    cap(4, "KEY TRACK", w::SPREAD),
+                    spinner(5, "AA")
+                        .items(&["Off", "2x", "4x"])
+                        .label_ink(Ink::TextMuted)
+                        .compact()
+                        .margins(0.6, 0.1, 0.1, 0.1),
+                ])
+                .h(Size::U(rows)),
+                hstack([
+                    cap(6, "ATTACK", w::ATTACK),
+                    cap(7, "DECAY", w::DECAY),
+                    cap(8, "SUSTAIN", w::SUSTAIN),
+                    cap(9, "RELEASE", w::RELEASE),
+                ])
+                .h(Size::U(rows))
+                .margins(0.25, 0.0, 0.0, 0.0),
+            ]),
         ]),
     ]));
     let mut module = ModuleInstance::new(w::WAVETABLE_OSC, 1);
