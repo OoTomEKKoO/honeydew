@@ -25,8 +25,8 @@ use crate::wavetable_factory;
 pub const WAVETABLE_OSC: u16 = 1011;
 
 /// Params: Enable, Level, Pan, Table, Position, Oct, Semi, Fine, Phase, Rand, Unison, Detune, Blend, Spread, then
-/// warp 1 mode and amount and warp 2 mode and amount.
-pub const PARAMS: usize = 18;
+/// warp 1 mode and amount and warp 2 mode and amount, then the envelope of the level: Attack, Decay, Sustain, Release.
+pub const PARAMS: usize = 22;
 pub const ENABLE: usize = 0;
 pub const LEVEL: usize = 1;
 pub const PAN: usize = 2;
@@ -45,12 +45,24 @@ pub const WARP1_MODE: usize = 14;
 pub const WARP1_AMOUNT: usize = 15;
 pub const WARP2_MODE: usize = 16;
 pub const WARP2_AMOUNT: usize = 17;
+pub const ATTACK: usize = 18;
+pub const DECAY: usize = 19;
+pub const SUSTAIN: usize = 20;
+pub const RELEASE: usize = 21;
 
 /// The defaults, normalized: level 70 %, centre, table 0, position 0, no transpose, phase 0, random 100 %, one voice,
-/// detune 25 %, blend 75 %, spread 50 %, both warps off.
+/// detune 25 %, blend 75 %, spread 50 %, both warps off, an envelope of 4 ms attack, 0.9 s decay (to a sustain of
+/// 100 %, so it does nothing) and 60 ms release: the fixed envelope the module had before it got knobs.
 pub const DEFAULTS: [f32; PARAMS] = [
     1.0, 0.7, 0.5, 0.0, 0.0, 0.5, 0.5, 0.5, 0.0, 1.0, 0.0, 0.25, 0.75, 0.5, 0.0, 0.0, 0.0, 0.0,
+    0.163, 0.8, 1.0, 0.48,
 ];
+
+/// The time of an envelope knob `v` (0…1) in seconds: 1 ms to 5 s on an exponential scale (the knobs' display reads the
+/// same law, `Display::exp(1, 5000)` in milliseconds).
+pub fn envelope_seconds(v: f32) -> f32 {
+    0.001 * 5000.0_f32.powf(v.clamp(0.0, 1.0))
+}
 
 /// The warp modes, in menu order.
 pub const WARP_MODES: [&str; 5] = ["Off", "Sync", "Bend +", "Bend -", "PWM"];
@@ -63,9 +75,6 @@ const DETUNE_SEMITONES: f32 = 1.0;
 /// One-pole smoothing per sample of the wavetable position (about 4 ms at 44.1 kHz, as the GM Synth's): a knob dragged
 /// fast glides to its new position instead of switching the wave in one sample, which clicks and zippers.
 const POSITION_SMOOTHING: f32 = 0.005;
-/// Attack and release of the fixed envelope, in seconds.
-const ATTACK: f32 = 0.004;
-const RELEASE: f32 = 0.06;
 
 /// How many built-in tables there are. The Table menu has one more item after them, `Custom`: the table of the file the
 /// module took (the GM Synth's way: the app registers the table and hands it over with [`WavetableOsc::set_custom_table`]).
@@ -121,6 +130,8 @@ struct Voice {
     key: u8,
     velocity: f32,
     gate: bool,
+    /// The envelope is still rising to its peak (attack); afterwards it follows the sustain level (decay).
+    attacking: bool,
     active: bool,
     env: f32,
     /// The note's start order, to steal the oldest.
@@ -135,6 +146,7 @@ impl Voice {
         key: 0,
         velocity: 0.0,
         gate: false,
+        attacking: false,
         active: false,
         env: 0.0,
         age: 0,
@@ -262,6 +274,7 @@ impl Instrument for WavetableOsc {
             key,
             velocity: velocity.clamp(0.0, 1.0),
             gate: true,
+            attacking: true,
             active: true,
             env: 0.0,
             age: self.counter,
@@ -339,8 +352,12 @@ impl Instrument for WavetableOsc {
             gain_r[u] = g * at.sin();
         }
 
-        let attack = 1.0 / (ATTACK * self.sample_rate);
-        let release = 1.0 / (RELEASE * self.sample_rate);
+        let seconds = |index: usize| envelope_seconds(self.params[index]) * self.sample_rate;
+        let attack = 1.0 / seconds(ATTACK);
+        let release = 1.0 / seconds(RELEASE);
+        // The decay is a one-pole glide to the sustain level that has arrived (within 1 %) after the decay time.
+        let decay = (4.6 / seconds(DECAY)).min(1.0);
+        let sustain = self.params[SUSTAIN].clamp(0.0, 1.0);
         let Some(table) = self.table.clone() else {
             return;
         };
@@ -369,10 +386,14 @@ impl Instrument for WavetableOsc {
                 let amount2 = from_amt[1] + (amt2 - from_amt[1]) * t;
                 voice.position += position_step * (pos - voice.position);
                 let pair = table.pair(table_level, voice.position);
-                voice.env = if voice.gate {
-                    (voice.env + attack).min(1.0)
-                } else {
+                voice.env = if !voice.gate {
                     (voice.env - release).max(0.0)
+                } else if voice.attacking {
+                    let rising = voice.env + attack;
+                    voice.attacking = rising < 1.0;
+                    rising.min(1.0)
+                } else {
+                    voice.env + (sustain - voice.env) * decay
                 };
                 let amp = voice.env * voice.velocity;
                 let (mut l, mut r) = (0.0, 0.0);

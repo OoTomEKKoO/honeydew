@@ -22,11 +22,11 @@ use crate::theme::Accent;
 use crate::ui::UiCtx;
 
 /// The panel's rows in U: the Octave/Semi/Fine bar, the picture, the Phase/Rand bar, the knobs and the warp row.
-const ROWS: [f32; 4] = [1.4, 6.8, 2.6, 2.2];
+const ROWS: [f32; 5] = [1.4, 6.8, 2.6, 2.2, 2.6];
 /// The card's height in U: the rows plus the card's header and bottom edge (`ui::rack::content_rect` takes 2 U and 1 px
 /// off a card's UI height; the rows are 13.8 and the margins of the picture and the two bars add 0.2, and 0.2 more
 /// covers the pixel at the smallest scale).
-pub const HEIGHT: f32 = 13.0 + 2.0 + 0.2;
+pub const HEIGHT: f32 = 15.6 + 2.0 + 0.2;
 /// The width of the Octave, Semi and Fine fields in U; Unison, Phase and Rand share what is left of the row.
 const FIELD_NARROW: f32 = 2.1;
 /// The Unison field is the one with the longest label.
@@ -123,7 +123,7 @@ fn stack(
     _: Id,
     rect: Rect,
     module: &mut ModuleInstance,
-    _: &mut PanelState,
+    state: &mut PanelState,
     _: Color32,
 ) -> Vec<usize> {
     let param = |i: usize| module.params.get(i).copied().unwrap_or(0.0);
@@ -306,7 +306,138 @@ fn stack(
         Stroke::new(6.0_f32, Color32::from_rgba_unmultiplied(255, 230, 20, 50)),
     ));
     painter.add(Shape::line(line, Stroke::new(2.6_f32, bright)));
+
+    // While an envelope knob turns (and a moment after), the picture shows the envelope instead.
+    if let Some((touched, at)) = state.touched
+        && (w::ATTACK..=w::RELEASE).contains(&touched)
+    {
+        let age = (ui.input(|i| i.time) - at) as f32;
+        if age < ENVELOPE_SHOWN {
+            // Full for most of the time, then it fades out.
+            let strength = ((ENVELOPE_SHOWN - age) / ENVELOPE_FADE).clamp(0.0, 1.0);
+            envelope_picture(ui, cx, rect, &module.params, touched, strength);
+            ui.ctx().request_repaint();
+        }
+    }
     Vec::new()
+}
+
+/// How long the envelope stays in the picture after an envelope knob last changed, in seconds, and how much of that it
+/// spends fading out.
+const ENVELOPE_SHOWN: f32 = 1.2;
+const ENVELOPE_FADE: f32 = 0.4;
+
+/// The envelope of the level (Attack, Decay, Sustain, Release) drawn over the picture in `rect`: a dim plate, then the
+/// curve with a faint area, a short hold (the key held down) before the release, and the knob being turned named with
+/// its value. `strength` (0…1) fades all of it.
+fn envelope_picture(
+    ui: &mut Ui,
+    cx: &UiCtx,
+    rect: Rect,
+    params: &[f32],
+    touched: usize,
+    strength: f32,
+) {
+    let at = |i: usize| params.get(i).copied().unwrap_or(0.0);
+    let times = [at(w::ATTACK), at(w::DECAY), at(w::RELEASE)].map(w::envelope_seconds);
+    let sustain = at(w::SUSTAIN).clamp(0.0, 1.0);
+    // The picture's time axis is squeezed (square roots) so that a 1 ms attack and a 5 s release both show.
+    let widths = [
+        times[0].sqrt(),
+        times[1].sqrt(),
+        0.5 * (times[0] + times[1] + times[2]).sqrt(),
+        times[2].sqrt(),
+    ];
+    let total: f32 = widths.iter().sum();
+    let plate = rect.shrink2(vec2(rect.width() * 0.04, rect.height() * 0.06));
+    let x_at = |t: f32| plate.left() + plate.width() * t / total;
+    // The stage letters stand under the baseline, inside the picture.
+    let base = plate.bottom() - plate.height() * 0.14;
+    let y_at = |level: f32| base - plate.height() * 0.7 * level;
+    let fade = |c: Color32| c.gamma_multiply(strength);
+    let painter = ui.painter();
+    painter.rect_filled(
+        rect,
+        0.0,
+        fade(Color32::from_rgba_unmultiplied(12, 16, 18, 235)),
+    );
+
+    // The curve: the attack up, the decay as the glide it is, the held sustain, the release down.
+    let mut points = vec![pos2(x_at(0.0), y_at(0.0))];
+    let (a_end, d_end, h_end) = (
+        widths[0],
+        widths[0] + widths[1],
+        widths[0] + widths[1] + widths[2],
+    );
+    points.push(pos2(x_at(a_end), y_at(1.0)));
+    for k in 1..=24 {
+        let t = k as f32 / 24.0;
+        let level = sustain + (1.0 - sustain) * (-4.6 * t).exp();
+        points.push(pos2(x_at(a_end + widths[1] * t), y_at(level)));
+    }
+    points.push(pos2(x_at(h_end), y_at(sustain)));
+    points.push(pos2(x_at(total), y_at(0.0)));
+    let mut area = Mesh::default();
+    let tint = fade(Color32::from_rgba_unmultiplied(255, 230, 20, 46));
+    for p in &points {
+        area.colored_vertex(*p, tint);
+        area.colored_vertex(pos2(p.x, y_at(0.0)), tint);
+    }
+    for i in 0..points.len() as u32 - 1 {
+        let k = 2 * i;
+        area.add_triangle(k, k + 1, k + 2);
+        area.add_triangle(k + 1, k + 3, k + 2);
+    }
+    painter.add(Shape::mesh(area));
+    painter.add(Shape::line(
+        points,
+        Stroke::new(2.6_f32, fade(Color32::from_rgb(255, 230, 20))),
+    ));
+
+    // The stage lines and the name of each stage; the one being turned is lit.
+    let dim = fade(cx.theme.colors.text.to_color32().gamma_multiply(0.45));
+    let lit = fade(Color32::from_rgb(255, 230, 20));
+    let stages = [
+        ("A", w::ATTACK, 0.0, a_end),
+        ("D", w::DECAY, a_end, d_end),
+        ("S", w::SUSTAIN, d_end, h_end),
+        ("R", w::RELEASE, h_end, total),
+    ];
+    for (name, param, from, to) in stages {
+        let on = param == touched;
+        painter.line_segment(
+            [
+                pos2(x_at(from), y_at(0.0)),
+                pos2(x_at(from), y_at(0.0) + 4.0),
+            ],
+            Stroke::new(1.0_f32, dim),
+        );
+        painter.text(
+            pos2(x_at((from + to) / 2.0), y_at(0.0) + 6.0),
+            Align2::CENTER_TOP,
+            name,
+            cx.m.font_id(FontSize::Pt10),
+            if on { lit } else { dim },
+        );
+    }
+    let name = ["Attack", "Decay", "Sustain", "Release"][touched - w::ATTACK];
+    let value = if touched == w::SUSTAIN {
+        format!("{:.0} %", sustain * 100.0)
+    } else {
+        let ms = w::envelope_seconds(at(touched)) * 1000.0;
+        if ms >= 1000.0 {
+            format!("{:.2} s", ms / 1000.0)
+        } else {
+            format!("{ms:.0} ms")
+        }
+    };
+    painter.text(
+        pos2(plate.left(), rect.top() + 4.0),
+        Align2::LEFT_TOP,
+        format!("{name}  {value}"),
+        cx.m.font_id(FontSize::Pt12),
+        lit,
+    );
 }
 
 /// One of Serum's value fields: its label, the param, the value's range and step, how far a drag moves it and how it
@@ -481,6 +612,17 @@ field_draw!(unison_field, UNISON);
 field_draw!(phase_field, PHASE);
 field_draw!(rand_field, RAND);
 
+/// One warp: its amount knob, then the dropdown of its mode, as a group that fills half the row.
+fn warp_group(knob_id: u32, mode_id: u32, label: &'static str, amount: usize, mode: usize) -> Part {
+    hstack([
+        knob(knob_id, label).p(amount).w(Size::U(2.6)),
+        spinner(mode_id, "MODE")
+            .p(mode)
+            .compact()
+            .margins(0.4, 0.1, 0.4, 0.1),
+    ])
+}
+
 pub(in crate::panels) fn panel() -> Panel {
     Panel::new(vstack([
         // Serum's value fields in one slim row over the picture: Octave, Semi, Fine, Unison, Phase and Rand.
@@ -514,31 +656,35 @@ pub(in crate::panels) fn panel() -> Panel {
             .draw(stack)
             .margins(0.0, 0.1, 0.0, 0.1)
             .h(Size::U(ROWS[1])),
-        // The knobs, in the GM Synth's OSC accent, and the warp as a small group of its own: the knob, then its dropdown.
+        // The knobs, in the GM Synth's OSC accent: the sound, the two warps (each a knob with its dropdown) and the
+        // envelope of the level.
         tint(
             vstack([
                 hstack([
                     knob(2, "WT Pos").p(w::POSITION),
                     knob(4, "Detune").p(w::DETUNE),
                     knob(5, "Blend").p(w::BLEND),
+                    knob(3, "Spread").p(w::SPREAD),
                     knob(7, "Pan").p(w::PAN),
                     knob(8, "Level").p(w::LEVEL),
                 ])
                 .h(Size::U(ROWS[2])),
                 hstack([
-                    knob(9, "Warp").p(w::WARP1_AMOUNT).w(Size::U(2.6)),
-                    spinner(15, "WARP")
-                        .p(w::WARP1_MODE)
-                        .compact()
-                        .w(Size::U(6.0))
-                        .margins(0.4, 0.1, 0.4, 0.1),
-                    spacer(18),
+                    warp_group(9, 15, "Warp 1", w::WARP1_AMOUNT, w::WARP1_MODE),
+                    warp_group(19, 20, "Warp 2", w::WARP2_AMOUNT, w::WARP2_MODE),
                 ])
                 .h(Size::U(ROWS[3])),
+                hstack([
+                    knob(21, "Attack").p(w::ATTACK),
+                    knob(22, "Decay").p(w::DECAY),
+                    knob(23, "Sustain").p(w::SUSTAIN),
+                    knob(24, "Release").p(w::RELEASE),
+                ])
+                .h(Size::U(ROWS[4])),
             ]),
             Accent::Osc,
         )
-        .h(Size::U(ROWS[2] + ROWS[3])),
+        .h(Size::U(ROWS[2] + ROWS[3] + ROWS[4])),
     ]))
 }
 

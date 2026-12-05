@@ -48,6 +48,27 @@ const PARAM_SPECS: [P; w::PARAMS] = {
     p[w::WARP1_AMOUNT] = P::cont("Warp 1 Amount", 0.0, Display::linear(0.0, 100.0, 0, " %"));
     p[w::WARP2_MODE] = P::menu("Warp 2", 0.0, &w::WARP_MODES);
     p[w::WARP2_AMOUNT] = P::cont("Warp 2 Amount", 0.0, Display::linear(0.0, 100.0, 0, " %"));
+    // The envelope times on the exponential law of `honeydew_audio::wavetable_osc::envelope_seconds` (1 ms…5 s).
+    p[w::ATTACK] = P::cont(
+        "Attack",
+        w::DEFAULTS[w::ATTACK],
+        Display::exp(1.0, 5000.0, 0, " ms"),
+    );
+    p[w::DECAY] = P::cont(
+        "Decay",
+        w::DEFAULTS[w::DECAY],
+        Display::exp(1.0, 5000.0, 0, " ms"),
+    );
+    p[w::SUSTAIN] = P::cont(
+        "Sustain",
+        w::DEFAULTS[w::SUSTAIN],
+        Display::linear(0.0, 100.0, 0, " %"),
+    );
+    p[w::RELEASE] = P::cont(
+        "Release",
+        w::DEFAULTS[w::RELEASE],
+        Display::exp(1.0, 5000.0, 0, " ms"),
+    );
     p
 };
 

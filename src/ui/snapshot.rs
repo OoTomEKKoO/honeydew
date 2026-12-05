@@ -201,7 +201,13 @@ impl Canvas {
 }
 
 /// Renders the card of `module` (its real panel) on a card-coloured plate with an orange header, and writes it.
-fn render_card(name: &str, module: &mut ModuleInstance, title: &str, ui_height_u: f32) -> Canvas {
+fn render_card(
+    name: &str,
+    module: &mut ModuleInstance,
+    title: &str,
+    ui_height_u: f32,
+    touched: Option<usize>,
+) -> Canvas {
     let m = Metrics::from_pixels_per_point(1.0, UI_SCALE_PERCENT);
     let u = m.u_px();
     let card = Rect::from_min_size(
@@ -215,6 +221,8 @@ fn render_card(name: &str, module: &mut ModuleInstance, title: &str, ui_height_u
     );
     let panel = panels::panel_for(module.type_id).expect("the module has a panel");
     let mut state = PanelState::new(panel);
+    // A knob turned just now (time 0 is the first frame's): the card shows what it does.
+    state.touched = touched.map(|param| (param, 0.0));
     let mut rig = Offscreen::with_app_font();
     rig.ctx.set_pixels_per_point(1.0);
     rig.scale_percent = UI_SCALE_PERCENT;
@@ -264,6 +272,7 @@ fn the_wavetable_osc_card_is_written_as_a_picture() {
         &mut module,
         "Grand Piano",
         panels::fx_wavetable_osc_height(),
+        None,
     );
     // Not blank: the card, its text and the 3D picture give many different colours.
     let mut colors: Vec<[u8; 3]> = canvas
@@ -274,4 +283,22 @@ fn the_wavetable_osc_card_is_written_as_a_picture() {
     colors.sort_unstable();
     colors.dedup();
     assert!(colors.len() > 200, "{} colours", colors.len());
+}
+
+/// The envelope in the picture, as it shows while a knob of it turns: slow attack, a decay to a sustain of 60 %.
+#[test]
+fn the_wavetable_osc_envelope_shows_while_its_knob_turns() {
+    use honeydew_audio::wavetable_osc as w;
+    let mut module = ModuleInstance::new(w::WAVETABLE_OSC, 1);
+    module.params[w::ATTACK] = 0.55;
+    module.params[w::DECAY] = 0.6;
+    module.params[w::SUSTAIN] = 0.6;
+    module.params[w::RELEASE] = 0.65;
+    render_card(
+        "wavetable_osc_envelope",
+        &mut module,
+        "Grand Piano",
+        panels::fx_wavetable_osc_height(),
+        Some(w::DECAY),
+    );
 }

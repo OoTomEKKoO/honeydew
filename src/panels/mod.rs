@@ -647,6 +647,9 @@ pub struct PanelState {
     /// The rings of the MSEGs that modulate this card's knobs, by param: the rack wiring sets them each frame. The
     /// knob draws one in its MSEG's colour, from its value by the amount, with a dot at the value now.
     pub rings: HashMap<usize, Modulation>,
+    /// The param a control changed last and the time (`ui.input().time`) of it: a card can show what that knob does
+    /// for a moment (the Wavetable Osc draws its envelope in the picture while an envelope knob turns).
+    pub touched: Option<(usize, f64)>,
 }
 
 impl PanelState {
@@ -1152,6 +1155,7 @@ pub fn show(
             let params = [leaf.param, leaf.y_param].into_iter().flatten();
             for p in params.filter(|&p| p < module.params.len()) {
                 add(&mut edits.params, p);
+                state.touched = Some((p, ui.input(|i| i.time)));
             }
         }
     }

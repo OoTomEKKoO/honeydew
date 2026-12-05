@@ -251,3 +251,62 @@ fn the_custom_item_is_silent_without_a_file_and_plays_the_files_table() {
     let (l, _) = render(&mut o, 4800);
     assert!(l.iter().any(|&s| s != 0.0));
 }
+
+/// The peak of `x` over `[from, to)` frames.
+fn peak(x: &[f32], from: usize, to: usize) -> f32 {
+    x[from..to].iter().fold(0.0_f32, |m, v| m.max(v.abs()))
+}
+
+#[test]
+fn a_slow_attack_swells_and_the_default_is_as_quick_as_before() {
+    // 0.8 on the knob is about 0.9 s.
+    let mut slow = osc(&[(ATTACK, 0.8)]);
+    slow.note_on(60, 1.0, 0.5);
+    let (l, _) = render(&mut slow, SR as usize);
+    assert!(
+        peak(&l, 0, 2400) < 0.1 * peak(&l, 40_000, 48_000),
+        "a slow swell"
+    );
+    let mut quick = osc(&[]);
+    quick.note_on(60, 1.0, 0.5);
+    let (l, _) = render(&mut quick, 9600);
+    assert!(
+        peak(&l, 2400, 4800) > 0.8 * peak(&l, 4800, 9600),
+        "the default attack is quick"
+    );
+}
+
+#[test]
+fn the_decay_glides_to_the_sustain_level_and_stays() {
+    // Quick attack, decay about 70 ms, sustain half.
+    let mut o = osc(&[(ATTACK, 0.0), (DECAY, 0.5), (SUSTAIN, 0.5)]);
+    o.note_on(60, 1.0, 0.5);
+    let (l, _) = render(&mut o, SR as usize);
+    let (early, late, end) = (
+        peak(&l, 100, 1500),
+        peak(&l, 30_000, 36_000),
+        peak(&l, 42_000, 48_000),
+    );
+    assert!(late < 0.7 * early, "it decays: {early} then {late}");
+    assert!(
+        (end / late - 1.0).abs() < 0.1,
+        "and stays: {late} then {end}"
+    );
+}
+
+#[test]
+fn the_release_time_sets_how_long_a_released_note_rings() {
+    let tail = |release: f32| {
+        let mut o = osc(&[(RELEASE, release)]);
+        o.note_on(60, 1.0, 0.5);
+        render(&mut o, 4800);
+        o.note_off(60);
+        let (l, _) = render(&mut o, 24_000);
+        peak(&l, 12_000, 24_000)
+    };
+    assert!(
+        tail(0.0) < 1e-4,
+        "a 1 ms release is silent half a second later"
+    );
+    assert!(tail(0.8) > 0.1, "a 0.9 s release still rings");
+}
