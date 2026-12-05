@@ -612,17 +612,14 @@ field_draw!(unison_field, UNISON);
 field_draw!(phase_field, PHASE);
 field_draw!(rand_field, RAND);
 
-/// The width of a small knob (the warp and envelope knobs) in U, and of a warp's mode dropdown.
-const WARP_KNOB: f32 = 2.6;
-const WARP_MODE_W: f32 = 2.8;
 /// The space over a warp dropdown, in U: the height of the label above its knob, so that the dropdown stands level
 /// with the knob.
 const WARP_LABEL: f32 = 0.8;
-/// The big WT Pos knob stands in a cell of this height in U (Level under it keeps its place); it is 20 percent smaller
+/// The big WT Pos knob stands in a cell of this height in U (Level under it keeps its place); it is a little smaller
 /// than the cell allowed, so margins round it (margins add to a part's height: the knob's own height is the cell less
 /// the two margins at the top and bottom).
 const WT_POS_CELL: f32 = 5.0;
-const WT_POS_TOP: f32 = 0.55;
+const WT_POS_TOP: f32 = 0.4;
 const WT_POS_SIDE: f32 = 1.0;
 
 /// The dropdown of a warp's mode.
@@ -630,7 +627,6 @@ fn warp_mode(id: u32, mode: usize) -> Part {
     spinner(id, "MODE")
         .p(mode)
         .compact()
-        .w(Size::U(WARP_MODE_W))
         .margins(WARP_LABEL, 0.2, 0.1, 0.2)
 }
 
@@ -675,7 +671,7 @@ pub(in crate::panels) fn panel() -> Panel {
                         knob(3, "Spread").p(w::SPREAD),
                     ),
                     hstack([
-                        knob(9, "Warp 1").p(w::WARP1_AMOUNT).w(Size::U(WARP_KNOB)),
+                        knob(9, "Warp 1").p(w::WARP1_AMOUNT),
                         warp_mode(15, w::WARP1_MODE),
                     ]),
                     pair(
@@ -695,7 +691,7 @@ pub(in crate::panels) fn panel() -> Panel {
                     pair(knob(5, "Blend").p(w::BLEND), knob(7, "Pan").p(w::PAN)),
                     hstack([
                         warp_mode(20, w::WARP2_MODE),
-                        knob(19, "Warp 2").p(w::WARP2_AMOUNT).w(Size::U(WARP_KNOB)),
+                        knob(19, "Warp 2").p(w::WARP2_AMOUNT),
                     ]),
                     pair(
                         knob(23, "Sustain").p(w::SUSTAIN),
