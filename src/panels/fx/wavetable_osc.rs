@@ -243,15 +243,28 @@ fn stack(
             ),
         ));
         let light = Color32::from_rgba_unmultiplied(160, 232, 135, (160.0 - 70.0 * depth) as u8);
-        // A soft glow round the lighter runs: the ridges of the waves behind shimmer a little.
-        let glow = Color32::from_rgba_unmultiplied(160, 232, 125, (34.0 - 16.0 * depth) as u8);
+        // A soft glow only on the upper peaks (not in the troughs), like light breaking on the ridges of the waves.
+        let glow = Color32::from_rgba_unmultiplied(160, 232, 125, (30.0 - 14.0 * depth) as u8);
+        let mut peak: Vec<Pos2> = Vec::new();
+        for (i, &s) in samples.iter().enumerate() {
+            if s >= EXTREME {
+                peak.push(at(i, s));
+            } else if !peak.is_empty() {
+                if peak.len() > 1 {
+                    painter.add(Shape::line(peak.clone(), Stroke::new(4.0_f32, glow)));
+                }
+                peak.clear();
+            }
+        }
+        if peak.len() > 1 {
+            painter.add(Shape::line(peak, Stroke::new(4.0_f32, glow)));
+        }
         let mut run: Vec<Pos2> = Vec::new();
         for (i, &s) in samples.iter().enumerate() {
             if s.abs() >= EXTREME {
                 run.push(at(i, s));
             } else if !run.is_empty() {
                 if run.len() > 1 {
-                    painter.add(Shape::line(run.clone(), Stroke::new(4.0_f32, glow)));
                     painter.add(Shape::line(
                         std::mem::take(&mut run),
                         Stroke::new(1.0_f32, light),
@@ -261,7 +274,6 @@ fn stack(
             }
         }
         if run.len() > 1 {
-            painter.add(Shape::line(run.clone(), Stroke::new(4.0_f32, glow)));
             painter.add(Shape::line(run, Stroke::new(1.0_f32, light)));
         }
     }
