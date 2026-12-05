@@ -817,10 +817,15 @@ const LEVEL_EXTRA: f32 = 0.4;
 const WT_POS_TOP: f32 = 0.4;
 const WT_POS_SIDE: f32 = 1.0;
 
+/// The font of the knobs' captions: the value fields' (OCT, SEM …), the same size and the same capitals.
+const CAPTION_FONT: FontSize = FontSize::Pt12;
+
 /// A knob of the card: its ring and dot in the channel's colour, its caption in the text colour as the value fields'
 /// labels are.
 fn caption(id: u32, label: &'static str) -> Part {
-    knob(id, label).label_ink(crate::panels::Ink::Text)
+    knob(id, label)
+        .label_ink(crate::panels::Ink::Text)
+        .font(CAPTION_FONT)
 }
 
 /// The dropdown of a warp's mode.
@@ -984,36 +989,36 @@ pub(in crate::panels) fn panel() -> Panel {
         hstack([
             vstack([
                 pair(
-                    caption(4, "Detune").p(w::DETUNE),
-                    caption(3, "Spread").p(w::SPREAD),
+                    caption(4, "DETUNE").p(w::DETUNE),
+                    caption(3, "SPREAD").p(w::SPREAD),
                 ),
                 hstack([
-                    caption(9, "Warp 1").p(w::WARP1_AMOUNT),
+                    caption(9, "WARP 1").p(w::WARP1_AMOUNT),
                     warp_mode(15, w::WARP1_MODE),
                 ]),
                 pair(
-                    caption(21, "Attack").p(w::ATTACK),
-                    caption(22, "Decay").p(w::DECAY),
+                    caption(21, "ATTACK").p(w::ATTACK),
+                    caption(22, "DECAY").p(w::DECAY),
                 ),
             ])
             .h(Size::U(ROWS[2] + ROWS[3] + ROWS[4])),
             vstack([
-                caption(2, "WT Pos")
+                caption(2, "WT POS")
                     .p(w::POSITION)
                     .h(Size::U(WT_POS_CELL - 2.0 * WT_POS_TOP))
                     .margins(WT_POS_TOP, WT_POS_SIDE, WT_POS_TOP, WT_POS_SIDE),
-                caption(8, "Level").p(w::LEVEL).h(Size::U(2.4)),
+                caption(8, "LEVEL").p(w::LEVEL).h(Size::U(2.4)),
             ])
             .w(Size::U(5.6)),
             vstack([
-                pair(caption(5, "Blend").p(w::BLEND), caption(7, "Pan").p(w::PAN)),
+                pair(caption(5, "BLEND").p(w::BLEND), caption(7, "PAN").p(w::PAN)),
                 hstack([
                     warp_mode(20, w::WARP2_MODE),
-                    caption(19, "Warp 2").p(w::WARP2_AMOUNT),
+                    caption(19, "WARP 2").p(w::WARP2_AMOUNT),
                 ]),
                 pair(
-                    caption(23, "Sustain").p(w::SUSTAIN),
-                    caption(24, "Release").p(w::RELEASE),
+                    caption(23, "SUSTAIN").p(w::SUSTAIN),
+                    caption(24, "RELEASE").p(w::RELEASE),
                 ),
             ])
             .h(Size::U(ROWS[2] + ROWS[3] + ROWS[4])),
