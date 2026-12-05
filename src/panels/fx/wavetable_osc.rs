@@ -203,7 +203,10 @@ fn stack(
     // The floor under point `x` of the frame at `depth`: the floor runs on a slant, so each point has its own.
     let floor_y = |depth: f32, x: f32| project(rect, depth, x, -RANGE).y;
     // A light teal, mostly clear: the frames behind show through, and the layers read as one body.
-    let fill = Color32::from_rgba_unmultiplied(40, 120, 100, 34);
+    let (fill, fill_floor) = (
+        Color32::from_rgba_unmultiplied(70, 150, 125, 46),
+        Color32::from_rgba_unmultiplied(40, 110, 95, 4),
+    );
     for f in (0..frames).rev() {
         let depth = f as f32 / (frames - 1) as f32;
         let samples = table.outline(f, POINTS);
@@ -214,7 +217,7 @@ fn stack(
         for (i, p) in line.iter().enumerate() {
             mesh.colored_vertex(*p, fill);
             let bottom = floor_y(depth, i as f32 / (POINTS - 1) as f32);
-            mesh.colored_vertex(pos2(p.x, bottom), fill);
+            mesh.colored_vertex(pos2(p.x, bottom), fill_floor);
         }
         for i in 0..line.len() as u32 - 1 {
             let k = 2 * i;
@@ -224,15 +227,15 @@ fn stack(
         painter.add(Shape::mesh(mesh));
         // A calm, dim teal for the body of the wave, and a lighter one only where it reaches its extremes (Serum's
         // ridges), so the picture reads as a landscape and not as a bundle of bright lines.
-        let alpha = (170.0 - 70.0 * depth) as u8;
+        let alpha = (120.0 - 55.0 * depth) as u8;
         painter.add(Shape::line(
             line,
             Stroke::new(
                 1.0_f32,
-                Color32::from_rgba_unmultiplied(70, 150, 125, alpha),
+                Color32::from_rgba_unmultiplied(95, 165, 145, alpha),
             ),
         ));
-        let light = Color32::from_rgba_unmultiplied(150, 230, 195, (230.0 - 90.0 * depth) as u8);
+        let light = Color32::from_rgba_unmultiplied(135, 205, 180, (150.0 - 70.0 * depth) as u8);
         let mut run: Vec<Pos2> = Vec::new();
         for (i, &s) in samples.iter().enumerate() {
             if s.abs() >= EXTREME {
@@ -241,14 +244,14 @@ fn stack(
                 if run.len() > 1 {
                     painter.add(Shape::line(
                         std::mem::take(&mut run),
-                        Stroke::new(1.2_f32, light),
+                        Stroke::new(1.0_f32, light),
                     ));
                 }
                 run.clear();
             }
         }
         if run.len() > 1 {
-            painter.add(Shape::line(run, Stroke::new(1.2_f32, light)));
+            painter.add(Shape::line(run, Stroke::new(1.0_f32, light)));
         }
     }
 
