@@ -211,8 +211,8 @@ fn stack(
     let middle_y = |depth: f32, x: f32| project(rect, depth, x, 0.0).y;
     // A light teal, mostly clear: the frames behind show through, and the layers read as one body.
     let (fill, fill_floor) = (
-        Color32::from_rgba_unmultiplied(82, 158, 112, 78),
-        Color32::from_rgba_unmultiplied(50, 115, 82, 4),
+        Color32::from_rgba_unmultiplied(72, 152, 126, 78),
+        Color32::from_rgba_unmultiplied(44, 108, 98, 4),
     );
     // Serum draws fewer, stronger waves: every other frame, and the last, so the layers read as a landscape.
     for f in (0..frames).rev().filter(|f| f % 2 == 0 || *f == frames - 1) {
