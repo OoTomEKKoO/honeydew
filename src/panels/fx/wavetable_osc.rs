@@ -817,8 +817,8 @@ const LEVEL_EXTRA: f32 = 0.4;
 const WT_POS_TOP: f32 = 0.4;
 const WT_POS_SIDE: f32 = 1.0;
 
-/// The font of the knobs' captions: the value fields' (OCT, SEM …), the same size and the same capitals.
-const CAPTION_FONT: FontSize = FontSize::Pt12;
+/// The font of the knobs' captions: the value fields' style (OCT, SEM …) with capitals, a step smaller.
+const CAPTION_FONT: FontSize = FontSize::Pt10;
 
 /// A knob of the card: its ring and dot in the channel's colour, its caption in the text colour as the value fields'
 /// labels are.
