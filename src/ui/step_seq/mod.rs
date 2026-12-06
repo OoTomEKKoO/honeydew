@@ -107,6 +107,7 @@
 
 pub(crate) mod edit;
 pub(crate) mod ruler;
+pub(crate) mod strip;
 
 use std::collections::{BTreeSet, HashMap};
 
@@ -265,6 +266,33 @@ pub enum StepAction {
     Rotate {
         pad: u8,
         right: bool,
+    },
+    /// The SEQ strip's `LEN` and `OFS`: the pad plays its first `len` steps over and over, rotated by `offset` (a length
+    /// that is the clip's loop, with no offset, makes it follow the loop again). [`edit::set_cycle`].
+    SetCycle {
+        pad: u8,
+        len: usize,
+        offset: usize,
+    },
+    /// The strip's `EUCLID` `SET`: `hits` spread evenly over the pad's steps, the first `rotation` steps late.
+    Euclid {
+        pad: u8,
+        hits: usize,
+        rotation: usize,
+    },
+    /// The strip's `RANDOM` `ROLL`: a fresh pattern with the chance `density` per step and velocities lowered by up to
+    /// `variation` (both 0…1). `seed` makes it repeatable.
+    Roll {
+        pad: u8,
+        density: f32,
+        variation: f32,
+        seed: u64,
+    },
+    /// The strip's `RANDOM` `MUT`: each step of the pad flips with half the chance `amount` (0…1).
+    Mutate {
+        pad: u8,
+        amount: f32,
+        seed: u64,
     },
     /// Song: the row's hits are copied into a new row below, later rows move down. Kit: the host inserts a copy of
     /// the pad at `pad + 1`.
@@ -459,6 +487,8 @@ pub struct StepSeqView {
     /// The graph lane ([`graph_lane`]): its item, size and knob; and its drag: the clip's events at the drag's start,
     /// and whether it has sent an edit (its end then closes it, even with the hits back as they were).
     pub graph: GraphLane,
+    /// The SEQ strip under the grid ([`strip`]).
+    pub seq: strip::SeqStrip,
     graph_drag: Option<(Vec<Event>, bool)>,
     /// The drag's touch-down while it keeps to its column ([`graph_lane::drum_paint_x`]).
     graph_lock: Option<Pos2>,
@@ -604,6 +634,9 @@ fn new_view(clip: Option<&Clip>, sig: TimeSig) -> ClipView {
 /// What a frame's rows are painted with ([`StepSeqView::paint_row`]).
 struct RowLook<'a> {
     hits: &'a HashMap<(u8, usize), &'a Event>,
+    /// The pads with a cycle of their own and its length in steps: from that step on the pad shows its repeats, paler,
+    /// with a thin line where each one starts.
+    cycles: &'a [(u8, usize)],
     /// L·d: the steps starting before the loop's end.
     loop_steps: f64,
     d: usize,
@@ -851,6 +884,9 @@ impl StepSeqView {
             origin,
             loop_beats * BEAT,
         );
+        // The SEQ strip takes its room first; the graph lane sits above it.
+        self.seq.step(ui.ctx());
+        self.graph.reserve = self.seq.reserve();
         let (rect, graph_rect) = lane_split(ui.max_rect(), m, &self.graph);
         // The drum mixer's fold: the header column is 3 U + c·12 U, and the layout follows it every frame.
         let (now, dt) = ui.input(|i| (i.time, i.stable_dt));
@@ -968,7 +1004,12 @@ impl StepSeqView {
         let painter = ui.painter().clone();
 
         // The cells and the active steps.
-        let hits = clip.map_or_else(HashMap::new, |c| edit::cells(c, sig));
+        let hits = clip.map_or_else(HashMap::new, |c| edit::display_cells(c, sig));
+        let cycles: Vec<(u8, usize)> = clip.map_or_else(Vec::new, |c| {
+            (c.file.pad_cycles.iter())
+                .map(|p| (p.pad, edit::lane_span(c, p.pad, sig).0))
+                .collect()
+        });
         let is_hit = |cell: (u8, usize)| hits.contains_key(&cell);
         self.selection.retain(|&c| is_hit(c));
         let before = self.selection.clone();
@@ -985,6 +1026,7 @@ impl StepSeqView {
         }
         let look = RowLook {
             hits: &hits,
+            cycles: &cycles,
             loop_steps: loop_beats * d as f64,
             d,
             shades: [colors.control_fill, colors.module_fill].map(|c| c.to_color32()),
@@ -1182,6 +1224,11 @@ impl StepSeqView {
             None => {}
         }
 
+        // The SEQ strip over the editor's bottom edge, on the selected row.
+        let whole = ui.max_rect();
+        let seq_rect = whole.with_min_y(whole.bottom() - m.u(self.seq.reserve()));
+        let seq_pad = u8::try_from(self.selected).unwrap_or(0);
+        let seq_action = self.seq.show(ui, cx, seq_rect, (clip, sig, seq_pad), ink);
         let out = overlays(
             &mut self.overlay,
             ui.ctx(),
@@ -1193,6 +1240,7 @@ impl StepSeqView {
             true,
         )
         .or(graph)
+        .or(seq_action)
         .or(action);
         // After the popups, which take Escape first.
         let keys = self.keys(ui, clip, sig);
@@ -1260,6 +1308,15 @@ impl StepSeqView {
                 look.shades[0]
             };
             painter.rect_filled(cell, 0.0, shade);
+            let own = (look.cycles.iter())
+                .find(|c| usize::from(c.0) == row)
+                .map(|c| c.1)
+                .filter(|&len| step >= len && (step as f64) < look.loop_steps);
+            if own.is_some_and(|len| step % len == 0) {
+                let line =
+                    Rect::from_x_y_ranges(cell.left()..=cell.left() + 2.0 / l.ppp, cell.y_range());
+                painter.rect_filled(line, 0.0, Color32::from_gray(150));
+            }
             let at = (row as u8, step);
             let Some(&&e) = look.hits.get(&at) else {
                 continue;
@@ -1272,6 +1329,12 @@ impl StepSeqView {
             let selected = self.selection.contains(&at);
             let value = look.prop.get(&e).unwrap_or(0);
             let fill = hit_color(&look.tints, look.prop, value, selected);
+            // A repeat of the pad's cycle is the same hit, paler.
+            let fill = if own.is_some() {
+                fill.lerp_to_gamma(shade, 0.55)
+            } else {
+                fill
+            };
             painter.rect_filled(hit, 0.0, fill.lerp_to_gamma(look.text, a));
             let repeat = match e {
                 Event::Drum { repeat, .. } => repeat,
@@ -1299,6 +1362,10 @@ impl StepSeqView {
         let below = (rect, rect.top() + timeline::ruler_h(m));
         let x = rect.left() + m.u(GRAPH_KNOB_X);
         (self.graph).tab_below(ui, cx, id().with("graph tab"), below, (x, shift), ink);
+        // The SEQ tab beside it, over the strip's top edge. The graph tab's shown shift is kept inside the editor, the
+        // same clamp from the left; its right end is the editor's own clamp, so only the left end is repeated here.
+        let graph_x = x + m.u((*shift).max(-(GRAPH_KNOB_X - 0.85)));
+        self.seq.tab(ui, cx, rect, graph_x, ink);
     }
 
     /// The graph lane in the strip `strip`: its items in the header column, the mixer's room left to the host (the
@@ -1759,6 +1826,10 @@ impl StepSeqView {
             return;
         };
         let bar = sig.bar_beats();
+        // The grid shows a pad's cycle repeated and rotated: a tap, a swipe or a graph paint on a column is an edit of the
+        // pattern step the column stands for ([`edit::unfold`]), so every repeat follows it.
+        let folded = fold_cells(clip, sig, action);
+        let action = folded.as_ref().unwrap_or(action);
         match action {
             &StepAction::Toggle { pad, step } => {
                 let Remembered { velocity, pan, .. } = self.remembered;
@@ -1770,6 +1841,37 @@ impl StepSeqView {
             &StepAction::Fill { pad, every } => edit::fill(clip, pad, every, sig),
             &StepAction::Clear { pad } => edit::clear(clip, pad),
             &StepAction::Rotate { pad, right } => edit::rotate(clip, pad, right, swing),
+            &StepAction::SetCycle { pad, len, offset } => {
+                edit::set_cycle(clip, pad, len, offset, sig)
+            }
+            &StepAction::Euclid {
+                pad,
+                hits,
+                rotation,
+            } => {
+                let Remembered { velocity, pan, .. } = self.remembered;
+                edit::euclid(clip, pad, (hits, rotation), (velocity, pan), swing);
+            }
+            &StepAction::Roll {
+                pad,
+                density,
+                variation,
+                seed,
+            } => {
+                let Remembered { velocity, pan, .. } = self.remembered;
+                edit::roll(
+                    clip,
+                    pad,
+                    (density, variation),
+                    seed,
+                    (velocity, pan),
+                    swing,
+                );
+            }
+            &StepAction::Mutate { pad, amount, seed } => {
+                let Remembered { velocity, pan, .. } = self.remembered;
+                edit::mutate(clip, pad, amount, seed, (velocity, pan), swing);
+            }
             StepAction::CopySteps { cells } => {
                 self.selection = edit::copy_steps(clip, cells, sig).into_iter().collect();
                 self.remember_lone(&clip.events, sig);
@@ -1837,6 +1939,9 @@ impl StepSeqView {
                 | StepAction::Fill { .. }
                 | StepAction::Clear { .. }
                 | StepAction::Rotate { .. }
+                | StepAction::Euclid { .. }
+                | StepAction::Roll { .. }
+                | StepAction::Mutate { .. }
                 | StepAction::CopySteps { .. }
                 | StepAction::DeleteSteps { .. }
                 | StepAction::EraseSteps { .. }
@@ -2084,6 +2189,43 @@ pub(crate) fn lane_split(rect: Rect, m: &Metrics, lane: &GraphLane) -> (Rect, Op
 fn backdrop(ctx: &Context, id: Id) -> bool {
     let response = crate::ui::backdrop(ctx, id);
     response.clicked() || response.secondary_clicked()
+}
+
+/// `action` with the (pad, step) cells of a grid gesture turned from columns into pattern steps ([`edit::unfold`]), `None`
+/// when no pad of the clip has a cycle of its own or the action names no cells (then it is used as it is).
+fn fold_cells(clip: &Clip, sig: TimeSig, action: &StepAction) -> Option<StepAction> {
+    if clip.file.pad_cycles.is_empty() {
+        return None;
+    }
+    let cell = |&(pad, step): &(u8, usize)| (pad, edit::unfold(clip, pad, step, sig));
+    Some(match action {
+        &StepAction::Toggle { pad, step } => StepAction::Toggle {
+            pad,
+            step: edit::unfold(clip, pad, step, sig),
+        },
+        StepAction::CopySteps { cells } => StepAction::CopySteps {
+            cells: cells.iter().map(cell).collect(),
+        },
+        StepAction::DeleteSteps { cells } => StepAction::DeleteSteps {
+            cells: cells.iter().map(cell).collect(),
+        },
+        StepAction::EraseSteps { cells, final_edit } => StepAction::EraseSteps {
+            cells: cells.iter().map(cell).collect(),
+            final_edit: *final_edit,
+        },
+        &StepAction::Graph {
+            pad,
+            prop,
+            step,
+            value,
+        } => StepAction::Graph {
+            pad,
+            prop,
+            step: edit::unfold(clip, pad, step, sig),
+            value,
+        },
+        _ => return None,
+    })
 }
 
 /// The swing popup at `top_left`: a `menuFill` box holding the slider (`Swing` over the track over the % value),

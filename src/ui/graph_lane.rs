@@ -316,6 +316,9 @@ pub struct GraphLane {
     pressed: Option<f64>,
     /// The tab's drag, while one runs.
     drag: Option<TabDrag>,
+    /// Room, in U, an editor keeps free at its bottom for a strip of its own (the step sequencer's SEQ strip): the lane
+    /// and its tab sit above it. 0 in the other editors.
+    pub reserve: f32,
 }
 
 /// The tab's drag: the shift it started from, and whether it has left the calm zone, sideways (a move along the
@@ -336,6 +339,7 @@ impl Default for GraphLane {
             moving: None,
             pressed: None,
             drag: None,
+            reserve: 0.0,
         }
     }
 }
@@ -356,6 +360,16 @@ impl GraphLane {
     /// ruler): the part from `y` down to the lane, and the strip, trunc(f·H) device pixels tall but none of it above
     /// `y`.
     pub fn split_below(&self, editor: Rect, y: f32, m: &Metrics) -> (Rect, Option<Rect>) {
+        self.split_reduced(self.reduced(editor, m), y, m)
+    }
+
+    /// `editor` without the room kept at its bottom ([`Self::reserve`]).
+    fn reduced(&self, editor: Rect, m: &Metrics) -> Rect {
+        editor.with_max_y((editor.bottom() - m.u(self.reserve)).max(editor.top()))
+    }
+
+    /// [`Self::split_below`] of an editor that is already [`Self::reduced`].
+    fn split_reduced(&self, editor: Rect, y: f32, m: &Metrics) -> (Rect, Option<Rect>) {
         let area = editor.with_min_y(y);
         let h = (self.shown() * editor.height() * m.ppp()).trunc() / m.ppp();
         let h = h.min(area.height());
@@ -384,8 +398,9 @@ impl GraphLane {
     ) {
         let m = cx.m;
         let px = 1.0 / m.ppp();
+        let editor = self.reduced(editor, m);
         let area = editor.with_min_y(y);
-        let (_, strip) = self.split_below(editor, y, m);
+        let (_, strip) = self.split_reduced(editor, y, m);
         let bottom = strip.map_or(area.bottom(), |s| s.top()) + TAB_DROP_PX * px;
         let half = m.u(TAB_W) / 2.0;
         // How far a drag may take the tab: its half plus a hairline in from the editor's edges, and clear of the

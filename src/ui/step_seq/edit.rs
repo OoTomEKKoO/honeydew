@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use honeydew_audio::sequencer::apply_drum_swing;
 
-use crate::song::{Clip, Event, Lane, LaneKind, PPQ, TimeSig};
+use crate::song::{Clip, Event, Lane, LaneKind, PPQ, PadCycle, TimeSig};
 use crate::ui::graph_lane::Prop;
 
 // The grid has d = `TDIV` byte 0 steps a beat; step i starts at tick round(i·PPQ/d) ([`TimeSig::step_start`]). A new
@@ -165,7 +165,9 @@ pub fn rotate(clip: &mut Clip, pad: u8, right: bool, (sig, amount): (TimeSig, f6
     if n.is_nan() || n < 1.0 {
         return;
     }
-    let (n, r) = (n as i64, if right { 1 } else { -1 });
+    // A pad with a cycle of its own rotates inside it.
+    let n = cycle_of(clip, pad, sig).map_or(n as i64, |(len, _)| len as i64);
+    let r = if right { 1 } else { -1 };
     let mut moved = BTreeMap::new();
     clip.events.retain(|e| {
         if pad_of(e) != Some(pad) {
@@ -372,4 +374,167 @@ pub fn swing(clip: &mut Clip, from: &[u32], sig: TimeSig, amount: f64) {
         }
     }
     clip.events.sort_by_key(Event::pos);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The SEQ strip's lane edits: a pad's own length (`LEN`, `OFS`), Euclid, Random and Mutate. A pad's pattern lives in the
+// first `len` steps of the clip's content; the engine plays it over and over from the clip's start
+// ([`Clip::drum_plays`]), so the grid shows it repeated and every edit of a repeat is an edit of the pattern.
+// ---------------------------------------------------------------------------------------------------------------------
+
+/// The steps of the clip's loop (the pattern the grid shows).
+pub fn loop_steps(clip: &Clip, sig: TimeSig) -> usize {
+    // `as` saturates: NaN and negatives give 0.
+    (clip.loop_len_beats * f64::from(sig.steps_per_beat())).round() as usize
+}
+
+/// A pad's own cycle as (length, offset) in steps, `None` while it follows the clip's loop.
+pub fn cycle_of(clip: &Clip, pad: u8, sig: TimeSig) -> Option<(usize, usize)> {
+    let c = clip.pad_cycle(pad)?;
+    let len = step_of(c.len_ticks, sig).max(1);
+    Some((len, step_of(c.offset_ticks, sig) % len))
+}
+
+/// The steps a pad plays in, as (length, offset): its cycle, or the clip's loop with no offset.
+pub fn lane_span(clip: &Clip, pad: u8, sig: TimeSig) -> (usize, usize) {
+    cycle_of(clip, pad, sig).unwrap_or((loop_steps(clip, sig).max(1), 0))
+}
+
+/// The pattern step the grid's column `column` of pad `pad` stands for: the column itself for a pad on the clip's loop,
+/// else `(column + offset) mod length` — the cycle repeats, and an offset rotates it.
+pub fn unfold(clip: &Clip, pad: u8, column: usize, sig: TimeSig) -> usize {
+    match cycle_of(clip, pad, sig) {
+        Some((len, ofs)) => (column + ofs) % len,
+        None => column,
+    }
+}
+
+/// Sets a pad's own length and offset in steps. A length of at least the clip's loop with no offset is no cycle (the pad
+/// follows the loop); a longer one grows the loop to hold it (kept by hand, as the playlist's loop handle does).
+pub fn set_cycle(clip: &mut Clip, pad: u8, len: usize, offset: usize, sig: TimeSig) {
+    let len = len.clamp(1, MAX_STEPS);
+    let offset = offset % len;
+    clip.file.pad_cycles.retain(|c| c.pad != pad);
+    let n = loop_steps(clip, sig);
+    if offset == 0 && len == n {
+        return;
+    }
+    if len > n {
+        let beats = (len as f64 / f64::from(sig.steps_per_beat())).ceil();
+        clip.loop_len_beats = clip.loop_len_beats.max(beats);
+        clip.file.loop_free = true;
+    }
+    clip.file.pad_cycles.push(PadCycle {
+        pad,
+        len_ticks: sig.step_start(len),
+        offset_ticks: sig.step_start(offset),
+    });
+    clip.file.pad_cycles.sort_by_key(|c| c.pad);
+}
+
+/// A new hit of row `pad` on `step`, as a tap makes it.
+fn tap_hit(pad: u8, step: usize, velocity: u8, pan: u8, (sig, amount): (TimeSig, f64)) -> Event {
+    let e = hit(
+        pad,
+        step,
+        1.0 / f64::from(sig.steps_per_beat()),
+        velocity,
+        pan,
+        sig,
+    );
+    with_pos(e, swung(e.pos(), sig, amount))
+}
+
+/// `EUCLID`: the row's hits go and `hits` are spread as evenly as they go over the pad's steps, the first one `rotation`
+/// steps late. More hits than steps fill every step.
+pub fn euclid(
+    clip: &mut Clip,
+    pad: u8,
+    (hits, rotation): (usize, usize),
+    (velocity, pan): (u8, u8),
+    swing: (TimeSig, f64),
+) {
+    let (n, _) = lane_span(clip, pad, swing.0);
+    clear(clip, pad);
+    let hits = hits.min(n);
+    for k in 0..hits {
+        let step = (k * n / hits + rotation) % n;
+        insert(&mut clip.events, tap_hit(pad, step, velocity, pan, swing));
+    }
+}
+
+/// A small, seedable generator: the same seed gives the same pattern (testable), the strip draws a fresh seed per tap.
+fn next(state: &mut u64) -> f32 {
+    *state ^= *state << 13;
+    *state ^= *state >> 7;
+    *state ^= *state << 17;
+    ((*state >> 40) as f32) / ((1u64 << 24) as f32)
+}
+
+/// `ROLL`: the row's hits go and every step of the pad gets a hit with the chance `density` (0…1), its velocity
+/// lowered by up to `variation` (0…1) of `velocity`.
+pub fn roll(
+    clip: &mut Clip,
+    pad: u8,
+    (density, variation): (f32, f32),
+    seed: u64,
+    (velocity, pan): (u8, u8),
+    swing: (TimeSig, f64),
+) {
+    let (n, _) = lane_span(clip, pad, swing.0);
+    clear(clip, pad);
+    let mut state = seed | 1;
+    for step in 0..n {
+        let (chance, soften) = (next(&mut state), next(&mut state));
+        if chance < density {
+            let v = f32::from(velocity) * (1.0 - 0.7 * variation * soften);
+            let v = v.round().clamp(24.0, 255.0) as u8;
+            insert(&mut clip.events, tap_hit(pad, step, v, pan, swing));
+        }
+    }
+}
+
+/// `MUT`: every step of the pad flips (a hit goes, an empty step gets one) with the chance `amount` (0…1) halved, so a
+/// full amount changes about half the pattern and a small one nudges it.
+pub fn mutate(
+    clip: &mut Clip,
+    pad: u8,
+    amount: f32,
+    seed: u64,
+    (velocity, pan): (u8, u8),
+    swing: (TimeSig, f64),
+) {
+    let (n, _) = lane_span(clip, pad, swing.0);
+    let mut state = seed | 1;
+    for step in 0..n {
+        if next(&mut state) < amount * 0.5 {
+            let sig = swing.0;
+            let before = clip.events.len();
+            clip.events.retain(|e| !in_step(e, pad, step, sig));
+            if clip.events.len() == before {
+                insert(&mut clip.events, tap_hit(pad, step, velocity, pan, swing));
+            }
+        }
+    }
+}
+
+/// [`cells`] as the grid shows them: a pad with a cycle of its own shows its pattern repeated over the clip's loop, rotated
+/// by its offset ([`unfold`]), and not the hits past the cycle, which are silent. Other pads are as in [`cells`].
+pub fn display_cells(clip: &Clip, sig: TimeSig) -> HashMap<(u8, usize), &Event> {
+    let mut shown = cells(clip, sig);
+    if clip.file.pad_cycles.is_empty() {
+        return shown;
+    }
+    let pattern = shown.clone();
+    let columns = loop_steps(clip, sig).min(MAX_STEPS);
+    for c in &clip.file.pad_cycles {
+        shown.retain(|&(pad, _), _| pad != c.pad);
+        for column in 0..columns {
+            let step = unfold(clip, c.pad, column, sig);
+            if let Some(&e) = pattern.get(&(c.pad, step)) {
+                shown.insert((c.pad, column), e);
+            }
+        }
+    }
+    shown
 }
