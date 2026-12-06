@@ -2341,3 +2341,533 @@ fn the_step_sequencer_strip_is_written_as_pictures() {
         );
     }
 }
+
+/// A value field in the Wavetable Osc's style: a dark rounded box, the parameter's name grey at the left, its value in the
+/// channel colour at the right.
+fn value_field(p: &egui::Painter, u: f32, r: Rect, name: &str, value: &str, ink: Color32) {
+    p.rect_filled(r, 0.4 * u, Color32::from_rgb(34, 36, 45));
+    t(
+        p,
+        u,
+        r.left_center() + vec2(0.5 * u, 0.0),
+        egui::Align2::LEFT_CENTER,
+        name,
+        0.5,
+        Color32::from_gray(170),
+    );
+    t(
+        p,
+        u,
+        r.right_center() - vec2(0.5 * u, 0.0),
+        egui::Align2::RIGHT_CENTER,
+        value,
+        0.62,
+        ink,
+    );
+}
+
+/// A text button of the strip: the same dark box, the label centred (lit with `on`).
+fn strip_button(p: &egui::Painter, u: f32, r: Rect, label: &str, on: bool, ink: Color32) {
+    p.rect_filled(
+        r,
+        0.4 * u,
+        if on {
+            ink
+        } else {
+            Color32::from_rgb(34, 36, 45)
+        },
+    );
+    let c = if on {
+        Color32::from_rgb(20, 20, 24)
+    } else {
+        Color32::from_gray(210)
+    };
+    t(p, u, r.center(), egui::Align2::CENTER_CENTER, label, 0.5, c);
+}
+
+/// One thin strip row under the grid: the five tabs as plain text (the open one in the channel colour with a bar under it),
+/// then the open tab's fields and buttons, and the collapse chevron at the right.
+fn draft_strip_row(
+    p: &egui::Painter,
+    u: f32,
+    rect: Rect,
+    ink: Color32,
+    open: usize,
+    fields: &[(&str, &str)],
+    buttons: &[(&str, bool)],
+) {
+    p.rect_filled(rect, 0.0, Color32::from_rgb(26, 28, 35));
+    let tabs = ["LEN", "EUCLID", "RANDOM", "SHIFT", "LOCKS"];
+    let mut x = rect.left() + 0.6 * u;
+    for (i, name) in tabs.iter().enumerate() {
+        let w = (0.5 * name.len() as f32 + 0.9) * u;
+        let on = i == open;
+        t(
+            p,
+            u,
+            pos2(x + w * 0.5, rect.center().y - 0.1 * u),
+            egui::Align2::CENTER_CENTER,
+            name,
+            0.5,
+            if on { ink } else { Color32::from_gray(150) },
+        );
+        if on {
+            p.rect_filled(
+                Rect::from_min_size(pos2(x, rect.bottom() - 0.22 * u), vec2(w, 0.12 * u)),
+                0.0,
+                ink,
+            );
+        }
+        x += w + 0.1 * u;
+    }
+    x += 0.5 * u;
+    let (fy, fh) = (rect.top() + 0.3 * u, rect.height() - 0.6 * u);
+    for (name, value) in fields {
+        let w = (0.5 * name.len() as f32 + 0.5 * value.len() as f32 + 2.2) * u;
+        value_field(
+            p,
+            u,
+            Rect::from_min_size(pos2(x, fy), vec2(w, fh)),
+            name,
+            value,
+            ink,
+        );
+        x += w + 0.25 * u;
+    }
+    for (label, on) in buttons {
+        let w = (0.5 * label.len() as f32 + 1.4) * u;
+        strip_button(
+            p,
+            u,
+            Rect::from_min_size(pos2(x, fy), vec2(w, fh)),
+            label,
+            *on,
+            ink,
+        );
+        x += w + 0.25 * u;
+    }
+    t(
+        p,
+        u,
+        pos2(rect.right() - 0.8 * u, rect.center().y),
+        egui::Align2::CENTER_CENTER,
+        "\u{2304}",
+        0.8,
+        Color32::from_gray(170),
+    );
+}
+
+/// DRAFT: today's editor, row headers slightly rounded, and one slim strip row under the grid (about 1.9 U), built from the
+/// Wavetable Osc's value fields. Written as `stepseq_slim_<tab>.png`.
+#[test]
+fn the_step_sequencer_with_a_slim_strip_is_written_as_pictures() {
+    use crate::song::{ChannelKind, Event, LaneKind, Song};
+    let mut song = Song::default();
+    song.add_channel(ChannelKind::Drums);
+    let hits: [&[u32]; 6] = [
+        &[0, 4, 8, 10, 12],
+        &[4, 12, 15],
+        &[0, 2, 4, 6, 8, 10],
+        &[4, 12],
+        &[0, 2, 3],
+        &[1, 4, 6],
+    ];
+    let lane = song.channels[1]
+        .lanes
+        .iter()
+        .position(|l| l.kind == LaneKind::Drums)
+        .unwrap_or(0);
+    let clip = song.channels[1].lanes[lane].add_clip(0, 4.0);
+    for (pad, steps) in hits.iter().enumerate() {
+        for &s in *steps {
+            clip.events.push(Event::Drum {
+                pos: s * 32,
+                len_beats: 0.25,
+                pad: pad as u8,
+                velocity: 200,
+                pan: 127,
+                value: Event::DEFAULT_PITCH,
+                repeat: 0,
+            });
+        }
+    }
+    let id = clip.id;
+    let m = Metrics::from_pixels_per_point(1.0, UI_SCALE_PERCENT);
+    let u = m.u_px();
+    #[allow(clippy::type_complexity)]
+    let variants: [(&str, usize, Vec<(&str, &str)>, Vec<(&str, bool)>); 4] = [
+        (
+            "len",
+            0,
+            vec![("LEN", "16"), ("GRID", "1/16"), ("OFS", "0")],
+            vec![("OWN PLAYHEAD", false)],
+        ),
+        (
+            "euclid",
+            1,
+            vec![("HITS", "5"), ("ROT", "2")],
+            vec![("APPLY", true)],
+        ),
+        (
+            "random",
+            2,
+            vec![("DENS", "40 %"), ("MUT", "20 %")],
+            vec![("ROLL", true), ("MUTATE", false)],
+        ),
+        (
+            "locks",
+            4,
+            vec![("PARAM", "Reverb Size"), ("PROB", "100 %")],
+            vec![("SWEEP", false), ("CLEAR", false)],
+        ),
+    ];
+    for (name, open, fields, buttons) in variants {
+        let mut view = crate::ui::step_seq::StepSeqView::default();
+        (view.lane, view.clip, view.selected) = (lane, Some(id), 1);
+        let (w, h) = (
+            (40.0 * u + 2.0 * MARGIN) as usize,
+            (18.0 * u + 2.0 * MARGIN) as usize,
+        );
+        let area = Rect::from_min_size(pos2(MARGIN, MARGIN), vec2(40.0 * u, 18.0 * u));
+        let strip_h = 1.9 * u;
+        let grid_area =
+            Rect::from_min_size(area.left_top(), vec2(area.width(), area.height() - strip_h));
+        let strip = Rect::from_min_max(pos2(area.left(), grid_area.bottom()), area.right_bottom());
+        let ink = Color32::from_rgb(242, 44, 60);
+        let mut rig = Offscreen::with_app_font();
+        rig.ctx.set_pixels_per_point(1.0);
+        rig.scale_percent = UI_SCALE_PERCENT;
+        rig.theme_id = THEME_ID;
+        rig.screen = Rect::from_min_size(pos2(0.0, 0.0), vec2(w as f32, h as f32));
+        let mut canvas = Canvas::new(w, h);
+        for _ in 0..4 {
+            let out = rig.full_frame(Vec::new(), &mut |ui, cx| {
+                let mut c = ui.new_child(egui::UiBuilder::new().max_rect(grid_area));
+                let _ = view.show(&mut c, cx, &song, 1, &DraftKit);
+                let p = ui.painter();
+                // The row headers, slightly rounded and a gap between them (the selected one filled).
+                let (gx, gy, row_h) = (area.left() + 3.125 * u, area.top() + 1.625 * u, 1.98 * u);
+                let names = [
+                    ("Kick", "808 Kick"),
+                    ("Snare", "808 Snare"),
+                    ("Hat", "808 Hat"),
+                    ("Clap", "808 Clap"),
+                    ("Perc", "Rim"),
+                    ("Tom", "Low Tom"),
+                ];
+                for (r, (nm, sample)) in names.iter().enumerate() {
+                    let y = gy + r as f32 * row_h;
+                    let cover =
+                        Rect::from_min_max(pos2(area.left(), y), pos2(gx - 0.02 * u, y + row_h));
+                    p.rect_filled(cover, 0.0, Color32::from_rgb(22, 23, 28));
+                    let pill = cover.shrink2(vec2(0.0, 0.06 * u));
+                    let on = r == 1;
+                    if on {
+                        p.rect_filled(pill, 0.18 * u, ink);
+                    }
+                    let (c1, c2) = if on {
+                        (Color32::from_rgb(20, 20, 24), Color32::from_rgb(40, 20, 24))
+                    } else {
+                        (ink, ink.gamma_multiply(0.8))
+                    };
+                    t(
+                        p,
+                        u,
+                        pill.left_top() + vec2(0.4 * u, 0.7 * u),
+                        egui::Align2::LEFT_CENTER,
+                        nm,
+                        0.6,
+                        c1,
+                    );
+                    t(
+                        p,
+                        u,
+                        pill.left_top() + vec2(0.4 * u, 1.35 * u),
+                        egui::Align2::LEFT_CENTER,
+                        sample,
+                        0.38,
+                        c2,
+                    );
+                }
+                draft_strip_row(p, u, strip, ink, open, &fields, &buttons);
+            });
+            canvas.textures(&out);
+            canvas = {
+                let mut next = Canvas {
+                    px: Canvas::new(w, h).px,
+                    ..canvas
+                };
+                next.paint(&rig.ctx, out);
+                next
+            };
+        }
+        println!(
+            "preview written: {}",
+            canvas.save(&format!("stepseq_slim_{name}")).display()
+        );
+    }
+}
+
+/// What one container of the strip holds: its caption, its value fields (3-letter name, value) and its buttons.
+struct StripGroup {
+    caption: &'static str,
+    fields: &'static [(&'static str, &'static str)],
+    buttons: &'static [&'static str],
+}
+
+const STRIP_GROUPS: [StripGroup; 5] = [
+    StripGroup {
+        caption: "LANE",
+        fields: &[("LEN", "16"), ("OFS", "0")],
+        buttons: &[],
+    },
+    StripGroup {
+        caption: "EUCLID",
+        fields: &[("HIT", "5"), ("ROT", "2")],
+        buttons: &["SET"],
+    },
+    StripGroup {
+        caption: "RANDOM",
+        fields: &[("DEN", "40"), ("VAR", "20")],
+        buttons: &["ROLL", "MUT"],
+    },
+    StripGroup {
+        caption: "SHIFT",
+        fields: &[],
+        buttons: &["<", ">", "CLR"],
+    },
+    StripGroup {
+        caption: "LOCK",
+        fields: &[("PAR", "Verb Size"), ("PRB", "100")],
+        buttons: &["SWP", "CLR"],
+    },
+];
+
+/// The whole strip in one row inside `rect`: a dark rounded container per category (caption grey, tiny), in it the fields
+/// (name grey, value in the channel colour: dragged up and down) and the small buttons. Returns the x where it ends.
+fn draft_strip_groups(p: &egui::Painter, u: f32, rect: Rect, ink: Color32, from_x: f32) -> f32 {
+    let mut x = from_x;
+    let (cy, ch) = (rect.top() + 0.2 * u, rect.height() - 0.4 * u);
+    for g in &STRIP_GROUPS {
+        let cap_w = (0.34 * g.caption.len() as f32 + 0.6) * u;
+        let fields_w: f32 = g
+            .fields
+            .iter()
+            .map(|(n, v)| (0.42 * n.len() as f32 + 0.45 * v.len() as f32 + 1.0) * u + 0.15 * u)
+            .sum();
+        let btn_w: f32 = g
+            .buttons
+            .iter()
+            .map(|b| (0.42 * b.chars().count() as f32 + 1.0) * u + 0.15 * u)
+            .sum();
+        let w = cap_w + fields_w + btn_w + 0.25 * u;
+        let c = Rect::from_min_size(pos2(x, cy), vec2(w, ch));
+        p.rect_filled(c, 0.45 * u, Color32::from_rgb(30, 32, 40));
+        t(
+            p,
+            u,
+            pos2(x + 0.35 * u, c.center().y),
+            egui::Align2::LEFT_CENTER,
+            g.caption,
+            0.34,
+            Color32::from_gray(120),
+        );
+        let mut fx = x + cap_w;
+        let (fy, fh) = (c.top() + 0.18 * u, c.height() - 0.36 * u);
+        for (n, v) in g.fields {
+            let fw = (0.42 * n.len() as f32 + 0.45 * v.len() as f32 + 1.0) * u;
+            let r = Rect::from_min_size(pos2(fx, fy), vec2(fw, fh));
+            p.rect_filled(r, 0.35 * u, Color32::from_rgb(40, 43, 54));
+            t(
+                p,
+                u,
+                r.left_center() + vec2(0.35 * u, 0.0),
+                egui::Align2::LEFT_CENTER,
+                n,
+                0.42,
+                Color32::from_gray(160),
+            );
+            t(
+                p,
+                u,
+                r.right_center() - vec2(0.35 * u, 0.0),
+                egui::Align2::RIGHT_CENTER,
+                v,
+                0.5,
+                ink,
+            );
+            fx += fw + 0.15 * u;
+        }
+        for b in g.buttons {
+            let bw = (0.42 * b.chars().count() as f32 + 1.0) * u;
+            let r = Rect::from_min_size(pos2(fx, fy), vec2(bw, fh));
+            let lit = *b == "SET" || *b == "ROLL";
+            p.rect_filled(
+                r,
+                0.35 * u,
+                if lit {
+                    ink
+                } else {
+                    Color32::from_rgb(40, 43, 54)
+                },
+            );
+            t(
+                p,
+                u,
+                r.center(),
+                egui::Align2::CENTER_CENTER,
+                b,
+                0.42,
+                if lit {
+                    Color32::from_rgb(20, 20, 24)
+                } else {
+                    Color32::from_gray(210)
+                },
+            );
+            fx += bw + 0.15 * u;
+        }
+        x += w + 0.3 * u;
+    }
+    x
+}
+
+/// DRAFT: the strip as the owner described it (no tabs, one row, categories in dark containers). The whole strip, a wide
+/// picture, and the editor with it closed (only the grip) and open (the strip slid up under the grid).
+#[test]
+fn the_step_sequencer_one_row_strip_is_written_as_pictures() {
+    let ink = Color32::from_rgb(242, 44, 60);
+    render_drawing("stepseq_row_full", 56.0, 2.4, &|p, u, a| {
+        p.rect_filled(a, 0.0, Color32::from_rgb(26, 28, 35));
+        let end = draft_strip_groups(p, u, a, ink, a.left() + 0.5 * u);
+        t(
+            p,
+            u,
+            pos2(a.right() - 0.3 * u, a.bottom() - 0.3 * u),
+            egui::Align2::RIGHT_BOTTOM,
+            &format!(
+                "full width: {:.0} U (swipes sideways on a phone)",
+                (end - a.left()) / u
+            ),
+            0.34,
+            Color32::from_gray(130),
+        );
+    });
+}
+
+/// The strip as the owner asked for it on day 6: every category is a small chip; the open one has slid its dark container
+/// of parameters out to the right of its chip and pushed the chips after it aside. Larger text. `open` is the group index.
+fn draft_strip_slid(p: &egui::Painter, u: f32, rect: Rect, ink: Color32, open: usize) {
+    p.rect_filled(rect, 0.0, Color32::from_rgb(38, 41, 50));
+    let (cy, ch) = (rect.top() + 0.25 * u, rect.height() - 0.5 * u);
+    let mut x = rect.left() + 0.5 * u;
+    for (i, g) in STRIP_GROUPS.iter().enumerate() {
+        let chip_w = (0.56 * g.caption.len() as f32 + 0.9) * u;
+        let on = i == open;
+        let r = Rect::from_min_size(pos2(x, cy), vec2(chip_w, ch));
+        p.rect_filled(
+            r,
+            0.45 * u,
+            if on {
+                ink
+            } else {
+                Color32::from_rgb(44, 47, 59)
+            },
+        );
+        t(
+            p,
+            u,
+            r.center(),
+            egui::Align2::CENTER_CENTER,
+            g.caption,
+            0.56,
+            if on {
+                Color32::from_rgb(20, 20, 24)
+            } else {
+                Color32::from_gray(225)
+            },
+        );
+        x += chip_w + 0.2 * u;
+        if on {
+            let fw = |n: &str, v: &str| (0.46 * n.len() as f32 + 0.5 * v.len() as f32 + 0.8) * u;
+            let bw = |b: &str| (0.46 * b.chars().count() as f32 + 0.8) * u;
+            let total: f32 = g
+                .fields
+                .iter()
+                .map(|(n, v)| fw(n, v) + 0.15 * u)
+                .sum::<f32>()
+                + g.buttons.iter().map(|b| bw(b) + 0.15 * u).sum::<f32>()
+                + 0.2 * u;
+            let c = Rect::from_min_size(pos2(x, cy), vec2(total, ch));
+            p.rect_filled(c, 0.45 * u, Color32::from_rgb(30, 32, 40));
+            let (fy, fh) = (c.top() + 0.16 * u, c.height() - 0.32 * u);
+            let mut fx = x + 0.12 * u;
+            for (n, v) in g.fields {
+                let r = Rect::from_min_size(pos2(fx, fy), vec2(fw(n, v), fh));
+                p.rect_filled(r, 0.35 * u, Color32::from_rgb(40, 43, 54));
+                t(
+                    p,
+                    u,
+                    r.left_center() + vec2(0.4 * u, 0.0),
+                    egui::Align2::LEFT_CENTER,
+                    n,
+                    0.5,
+                    Color32::from_gray(165),
+                );
+                t(
+                    p,
+                    u,
+                    r.right_center() - vec2(0.4 * u, 0.0),
+                    egui::Align2::RIGHT_CENTER,
+                    v,
+                    0.58,
+                    ink,
+                );
+                fx += fw(n, v) + 0.15 * u;
+            }
+            for b in g.buttons {
+                let r = Rect::from_min_size(pos2(fx, fy), vec2(bw(b), fh));
+                let lit = *b == "SET" || *b == "ROLL";
+                p.rect_filled(
+                    r,
+                    0.35 * u,
+                    if lit {
+                        ink
+                    } else {
+                        Color32::from_rgb(40, 43, 54)
+                    },
+                );
+                t(
+                    p,
+                    u,
+                    r.center(),
+                    egui::Align2::CENTER_CENTER,
+                    b,
+                    0.5,
+                    if lit {
+                        Color32::from_rgb(20, 20, 24)
+                    } else {
+                        Color32::from_gray(215)
+                    },
+                );
+                fx += bw(b) + 0.15 * u;
+            }
+            x += total + 0.2 * u;
+        }
+    }
+}
+
+#[test]
+fn the_step_sequencer_slide_out_strip_is_written_as_pictures() {
+    let ink = Color32::from_rgb(242, 44, 60);
+    for (name, open) in [
+        ("lane", 0usize),
+        ("euclid", 1),
+        ("random", 2),
+        ("shift", 3),
+        ("lock", 4),
+    ] {
+        render_drawing(&format!("stepseq_slid_{name}"), 40.0, 2.4, &|p, u, a| {
+            draft_strip_slid(p, u, a, ink, open);
+        });
+    }
+}
