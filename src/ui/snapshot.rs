@@ -209,12 +209,31 @@ fn render_card(
     touched: Option<usize>,
     panel: Option<&panels::Panel>,
 ) -> Canvas {
+    render_card_w(
+        name,
+        module,
+        title,
+        ui_height_u,
+        touched,
+        panel,
+        CARD_WIDTH_U,
+    )
+}
+
+/// [`render_card`] on a card `width_u` U wide (the step sequencer's bottom strip is as wide as the screen); no header
+/// band without a title.
+fn render_card_w(
+    name: &str,
+    module: &mut ModuleInstance,
+    title: &str,
+    ui_height_u: f32,
+    touched: Option<usize>,
+    panel: Option<&panels::Panel>,
+    width_u: f32,
+) -> Canvas {
     let m = Metrics::from_pixels_per_point(1.0, UI_SCALE_PERCENT);
     let u = m.u_px();
-    let card = Rect::from_min_size(
-        pos2(MARGIN, MARGIN),
-        vec2(CARD_WIDTH_U * u, ui_height_u * u),
-    );
+    let card = Rect::from_min_size(pos2(MARGIN, MARGIN), vec2(width_u * u, ui_height_u * u));
     let content = crate::ui::rack::content_rect(card, ui_height_u, u);
     let (w, h) = (
         (card.width() + 2.0 * MARGIN) as usize,
@@ -236,15 +255,17 @@ fn render_card(
         let out = rig.full_frame(Vec::new(), &mut |ui, cx| {
             let painter = ui.painter().clone();
             painter.rect_filled(card, CARD_RADIUS, CARD);
-            let header = Rect::from_min_size(card.min, vec2(card.width(), 1.5 * u));
-            painter.rect_filled(header, CARD_RADIUS, HEADER);
-            painter.text(
-                header.center(),
-                egui::Align2::CENTER_CENTER,
-                title,
-                egui::FontId::proportional(u * 0.6),
-                Color32::BLACK,
-            );
+            if !title.is_empty() {
+                let header = Rect::from_min_size(card.min, vec2(card.width(), 1.5 * u));
+                painter.rect_filled(header, CARD_RADIUS, HEADER);
+                painter.text(
+                    header.center(),
+                    egui::Align2::CENTER_CENTER,
+                    title,
+                    egui::FontId::proportional(u * 0.6),
+                    Color32::BLACK,
+                );
+            }
             let _ = panels::show(ui, cx, panel, module, &mut state, content, HEADER);
         });
         canvas.textures(&out);
@@ -1957,4 +1978,366 @@ fn the_step_sequencer_with_its_new_bar_is_written_as_a_picture() {
         "preview written: {}",
         canvas.save("stepseq_new_bar").display()
     );
+}
+
+/// DRAFT: today's step sequencer (the real view) narrowed by a tool rail on its right edge (landscape phones lack height,
+/// not width), with rounded row headers drawn over the old square ones. The rail works on the selected row; no popups.
+#[test]
+fn the_step_sequencer_with_a_tool_rail_is_written_as_a_picture() {
+    use crate::song::{ChannelKind, Event, LaneKind, Song};
+    let mut song = Song::default();
+    song.add_channel(ChannelKind::Drums);
+    let hits: [&[u32]; 6] = [
+        &[0, 4, 8, 10, 12],
+        &[4, 12, 15],
+        &[0, 2, 4, 6, 8, 10],
+        &[4, 12],
+        &[0, 2, 3],
+        &[1, 4, 6],
+    ];
+    let lane = song.channels[1]
+        .lanes
+        .iter()
+        .position(|l| l.kind == LaneKind::Drums)
+        .unwrap_or(0);
+    let clip = song.channels[1].lanes[lane].add_clip(0, 4.0);
+    for (pad, steps) in hits.iter().enumerate() {
+        for &s in *steps {
+            clip.events.push(Event::Drum {
+                pos: s * 32,
+                len_beats: 0.25,
+                pad: pad as u8,
+                velocity: 200,
+                pan: 127,
+                value: Event::DEFAULT_PITCH,
+                repeat: 0,
+            });
+        }
+    }
+    let id = clip.id;
+    let mut view = crate::ui::step_seq::StepSeqView::default();
+    (view.lane, view.clip, view.selected) = (lane, Some(id), 1);
+    let m = Metrics::from_pixels_per_point(1.0, UI_SCALE_PERCENT);
+    let u = m.u_px();
+    let (w, h) = (
+        (40.0 * u + 2.0 * MARGIN) as usize,
+        (18.0 * u + 2.0 * MARGIN) as usize,
+    );
+    let area = Rect::from_min_size(pos2(MARGIN, MARGIN), vec2(40.0 * u, 18.0 * u));
+    let rail_w = 7.6 * u;
+    let grid_area =
+        Rect::from_min_size(area.left_top(), vec2(area.width() - rail_w, area.height()));
+    let rail = Rect::from_min_max(
+        pos2(grid_area.right() + 0.2 * u, area.top()),
+        area.right_bottom(),
+    );
+    let ink = Color32::from_rgb(242, 44, 60);
+    let dark = Color32::from_rgb(24, 25, 31);
+    let mut rig = Offscreen::with_app_font();
+    rig.ctx.set_pixels_per_point(1.0);
+    rig.scale_percent = UI_SCALE_PERCENT;
+    rig.theme_id = THEME_ID;
+    rig.screen = Rect::from_min_size(pos2(0.0, 0.0), vec2(w as f32, h as f32));
+    let mut canvas = Canvas::new(w, h);
+    for _ in 0..4 {
+        let out = rig.full_frame(Vec::new(), &mut |ui, cx| {
+            let mut c = ui.new_child(egui::UiBuilder::new().max_rect(grid_area));
+            let _ = view.show(&mut c, cx, &song, 1, &DraftKit);
+            let p = ui.painter();
+            // Rounded row headers over the old square ones.
+            let (gx, gy, row_h) = (area.left() + 3.125 * u, area.top() + 1.625 * u, 1.98 * u);
+            let names = [
+                ("Kick", "808 Kick"),
+                ("Snare", "808 Snare"),
+                ("Hat", "808 Hat"),
+                ("Clap", "808 Clap"),
+                ("Perc", "Rim"),
+                ("Tom", "Low Tom"),
+            ];
+            let lens = [16usize, 16, 12, 16, 5, 7];
+            for (r, (name, sample)) in names.iter().enumerate() {
+                let y = gy + r as f32 * row_h;
+                let cover =
+                    Rect::from_min_max(pos2(area.left(), y), pos2(gx - 0.02 * u, y + row_h));
+                p.rect_filled(cover, 0.0, Color32::from_rgb(22, 23, 28));
+                let pill = cover.shrink2(vec2(0.15 * u, 0.12 * u));
+                let on = r == 1;
+                p.rect_filled(
+                    pill,
+                    0.35 * u,
+                    if on {
+                        ink
+                    } else {
+                        Color32::from_rgb(36, 38, 47)
+                    },
+                );
+                if !on {
+                    p.rect_filled(
+                        Rect::from_min_size(
+                            pill.left_top() + vec2(0.0, 0.3 * u),
+                            vec2(0.14 * u, pill.height() - 0.6 * u),
+                        ),
+                        0.07 * u,
+                        ink,
+                    );
+                }
+                let (c1, c2) = if on {
+                    (Color32::WHITE, Color32::from_gray(235))
+                } else {
+                    (Color32::from_gray(235), Color32::from_gray(150))
+                };
+                t(
+                    p,
+                    u,
+                    pill.left_top() + vec2(0.5 * u, 0.5 * u),
+                    egui::Align2::LEFT_CENTER,
+                    name,
+                    0.6,
+                    c1,
+                );
+                t(
+                    p,
+                    u,
+                    pill.left_top() + vec2(0.5 * u, 1.25 * u),
+                    egui::Align2::LEFT_CENTER,
+                    sample,
+                    0.38,
+                    c2,
+                );
+                t(
+                    p,
+                    u,
+                    pill.right_top() + vec2(-0.3 * u, 0.5 * u),
+                    egui::Align2::RIGHT_CENTER,
+                    &format!("{}", lens[r]),
+                    0.4,
+                    c2,
+                );
+                // Dimmed steps past the row's length, a handle at its end.
+                let step_w = 0.746 * u;
+                if lens[r] < 16 {
+                    let dim = Rect::from_min_max(
+                        pos2(gx + lens[r] as f32 * step_w, y),
+                        pos2(gx + 16.0 * step_w, y + row_h),
+                    );
+                    p.rect_filled(dim, 0.0, Color32::from_black_alpha(190));
+                }
+                let hx = gx + lens[r] as f32 * step_w;
+                p.rect_filled(
+                    Rect::from_center_size(pos2(hx, y + row_h * 0.5), vec2(0.22 * u, 0.9 * u)),
+                    0.1 * u,
+                    if on {
+                        Color32::WHITE
+                    } else {
+                        Color32::from_gray(120)
+                    },
+                );
+            }
+            // The tool rail on the selected row.
+            p.rect_filled(rail, 0.5 * u, Color32::from_rgb(30, 32, 40));
+            let x0 = rail.left() + 0.5 * u;
+            let wr = rail.width() - 1.0 * u;
+            let mut y = rail.top() + 0.4 * u;
+            t(
+                p,
+                u,
+                pos2(x0, y + 0.4 * u),
+                egui::Align2::LEFT_CENTER,
+                "SNARE",
+                0.6,
+                ink,
+            );
+            y += 1.2 * u;
+            let label = |p: &egui::Painter, y: f32, s: &str| {
+                t(
+                    p,
+                    u,
+                    pos2(x0, y),
+                    egui::Align2::LEFT_CENTER,
+                    s,
+                    0.4,
+                    Color32::from_gray(140),
+                )
+            };
+            let stepper = |p: &egui::Painter, y: f32, s: &str| {
+                chip(
+                    p,
+                    u,
+                    Rect::from_min_size(pos2(x0, y), vec2(1.7 * u, 1.3 * u)),
+                    "\u{25C0}",
+                    false,
+                    ink,
+                );
+                chip(
+                    p,
+                    u,
+                    Rect::from_min_size(pos2(x0 + 1.8 * u, y), vec2(wr - 3.6 * u, 1.3 * u)),
+                    s,
+                    false,
+                    ink,
+                );
+                chip(
+                    p,
+                    u,
+                    Rect::from_min_size(pos2(x0 + wr - 1.7 * u, y), vec2(1.7 * u, 1.3 * u)),
+                    "\u{25B6}",
+                    false,
+                    ink,
+                );
+            };
+            label(p, y, "LENGTH");
+            stepper(p, y + 0.5 * u, "16");
+            y += 2.2 * u;
+            label(p, y, "EUCLID  HITS");
+            stepper(p, y + 0.5 * u, "5");
+            y += 1.9 * u;
+            label(p, y, "ROTATE");
+            stepper(p, y + 0.5 * u, "2");
+            y += 1.9 * u;
+            chip(
+                p,
+                u,
+                Rect::from_min_size(pos2(x0, y), vec2(wr, 1.3 * u)),
+                "APPLY EUCLID",
+                true,
+                ink,
+            );
+            y += 1.9 * u;
+            label(p, y, "RANDOM");
+            chip(
+                p,
+                u,
+                Rect::from_min_size(pos2(x0, y + 0.5 * u), vec2(wr * 0.48, 1.3 * u)),
+                "ROLL",
+                false,
+                ink,
+            );
+            chip(
+                p,
+                u,
+                Rect::from_min_size(pos2(x0 + wr * 0.52, y + 0.5 * u), vec2(wr * 0.48, 1.3 * u)),
+                "MUTATE",
+                false,
+                ink,
+            );
+            y += 2.2 * u;
+            label(p, y, "SHIFT");
+            chip(
+                p,
+                u,
+                Rect::from_min_size(pos2(x0, y + 0.5 * u), vec2(wr * 0.48, 1.3 * u)),
+                "\u{25C0}",
+                false,
+                ink,
+            );
+            chip(
+                p,
+                u,
+                Rect::from_min_size(pos2(x0 + wr * 0.52, y + 0.5 * u), vec2(wr * 0.48, 1.3 * u)),
+                "\u{25B6}",
+                false,
+                ink,
+            );
+            y += 2.2 * u;
+            chip(
+                p,
+                u,
+                Rect::from_min_size(pos2(x0, y), vec2(wr, 1.3 * u)),
+                "CLEAR ROW",
+                false,
+                ink,
+            );
+            let _ = dark;
+        });
+        canvas.textures(&out);
+        canvas = {
+            let mut next = Canvas {
+                px: Canvas::new(w, h).px,
+                ..canvas
+            };
+            next.paint(&rig.ctx, out);
+            next
+        };
+    }
+    println!("preview written: {}", canvas.save("stepseq_rail").display());
+}
+
+/// DRAFT: the step sequencer's bottom strip, built from the app's own widgets (tabs, knobs, dropdowns, text buttons). One
+/// tab is open at a time: LENGTH, EUCLID, RANDOM, SHIFT, LOCKS. Each is written as `stepseq_strip_<tab>.png` and
+/// stitched under today's editor by a script.
+#[test]
+fn the_step_sequencer_strip_is_written_as_pictures() {
+    use crate::panels::build::*;
+    let cell = |part: Part| part.margins(0.1, 0.1, 0.1, 0.1);
+    let btn = |id: u32, label: &'static str| {
+        cell(text_toggle(id, label).font(crate::metrics::FontSize::Pt12))
+    };
+    let drop = |id: u32, label: &'static str, items: &'static [&'static str]| {
+        cell(spinner(id, label).items(items).compact())
+    };
+    let tabs_row = || tabs(1, "LENGTH · EUCLID · RANDOM · SHIFT · LOCKS").h(Size::U(1.25));
+    let rows: [(&str, Vec<Part>); 5] = [
+        (
+            "length",
+            vec![
+                knob(11, "Length"),
+                drop(12, "Grid", &["1/16"]),
+                btn(13, "Own playhead"),
+                knob(14, "Offset"),
+            ],
+        ),
+        (
+            "euclid",
+            vec![
+                knob(11, "Hits"),
+                knob(12, "Rotate"),
+                drop(13, "Fill", &["Replace"]),
+                btn(14, "Apply"),
+            ],
+        ),
+        (
+            "random",
+            vec![
+                knob(11, "Density"),
+                knob(12, "Mutate"),
+                btn(13, "Roll"),
+                btn(14, "Mutate now"),
+            ],
+        ),
+        (
+            "shift",
+            vec![
+                btn(11, "<  Left"),
+                btn(12, "Right  >"),
+                knob(13, "By"),
+                btn(14, "Clear row"),
+            ],
+        ),
+        (
+            "locks",
+            vec![
+                drop(11, "Param", &["Velocity"]),
+                knob(12, "Probability"),
+                btn(13, "Sweep"),
+                btn(14, "Clear locks"),
+            ],
+        ),
+    ];
+    for (k, (name, parts)) in rows.into_iter().enumerate() {
+        let panel = panels::Panel::new(vstack([
+            tabs_row(),
+            hstack(parts.into_iter().map(|p| p.margins(0.2, 0.1, 0.2, 0.1))).h(Size::U(2.85)),
+        ]));
+        let mut module = ModuleInstance::new(honeydew_audio::mseg::MSEG, 1);
+        let _ = k;
+        render_card_w(
+            &format!("stepseq_strip_{name}"),
+            &mut module,
+            "",
+            1.25 + 2.85 + 2.1,
+            None,
+            Some(&panel),
+            38.0,
+        );
+    }
 }
