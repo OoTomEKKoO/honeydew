@@ -71,6 +71,7 @@ const SPEC: &[(&str, &[&str])] = &[
             "Half Time",
             "Modulator",
             "MSEG",
+            "Random",
             "MultiFX",
             "Phaser",
             "Pitcher",
@@ -189,6 +190,7 @@ fn every_current_effect_is_listed_once_and_legacy_ids_never() {
             &params::WAVETABLE_OSC,
             &params::FM_MOD,
             &params::DUAL_FILTER,
+            &params::RANDOM,
         ])
         .filter(|m| !m.legacy)
         .map(|m| m.id)
@@ -1017,6 +1019,7 @@ fn top_level_lists_the_actions_then_the_instruments_then_the_effects_each_by_typ
             "Wavetable Osc",
             "FM Mod",
             "Dual Filter",
+            "Random",
             "Lemon Balance",
             "Lemon Chorus",
             "Lemon Delay",
