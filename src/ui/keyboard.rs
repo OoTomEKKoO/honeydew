@@ -568,7 +568,8 @@ fn paint(
             if root || named || c_key {
                 let text = key_name(midi, root || c_key, settings.middle_c_is_c4);
                 let at = label / ppp;
-                let color = if c_key && !root {
+                // A root's label sits on the key's light upper part: the channel colour (darkened until it reads) there too.
+                let color = if (c_key || root) && !key.black {
                     channel_ink(channel, if range { white } else { white_off })
                 } else {
                     color
@@ -1900,10 +1901,9 @@ mod tests {
     #[test]
     fn a_root_c_has_a_channel_marker_strip_across_its_bottom_and_a_grey_octave_label_on_it() {
         let colors = theme_by_id(0).colors;
-        let (white, label) = (
-            colors.white_key.to_color32(),
-            colors.black_key_disabled.to_color32(),
-        );
+        let white = colors.white_key.to_color32();
+        // The label wears the channel colour (white here), darkened until it reads on the key.
+        let label = channel_ink(Color32::WHITE, white);
         let shapes = drawn(PLAY, &Settings::default(), vec![]);
         // U = 32: the strip is ceil(3.2) = 4 px, 536 … 540, across C4 (0 … 64) less the separators.
         for (x, root) in [(2.0, true), (32.0, true), (62.0, true), (96.0, false)] {
@@ -1984,10 +1984,11 @@ mod tests {
         let shapes = drawn(PLAY, &names, vec![]);
         let wkd = colors.white_key_disabled.to_color32();
         let bkd = colors.black_key_disabled.to_color32();
+        let root_ink = channel_ink(Color32::WHITE, colors.white_key.to_color32());
         assert_eq!(
             first(&shapes),
             [
-                ("C4".into(), bkd),
+                ("C4".into(), root_ink),
                 ("D".into(), wkd),
                 ("E".into(), wkd),
                 ("F".into(), wkd)
@@ -2003,7 +2004,7 @@ mod tests {
             first(&shapes),
             [
                 ("C#".into(), bkd),
-                ("D4".into(), bkd),
+                ("D4".into(), root_ink),
                 ("E".into(), wkd),
                 ("F#".into(), bkd)
             ]

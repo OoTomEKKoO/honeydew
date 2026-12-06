@@ -1476,24 +1476,30 @@ struct Drag {
     stepped: Option<(f64, f64)>,
 }
 
-/// The snapping scroll ([`RackPanel::scroll_snap`]) goes on to the next card once the finger has moved this fraction of the
-/// way to it, and the shown offset glides to the card with this time constant (seconds).
-const SNAP_FRACTION: f32 = 0.25;
-/// How much nearer to the card before the finger must come to go back to it than it had to go to leave it.
-const SNAP_HYSTERESIS: f32 = 0.1;
+/// The snapping scroll ([`RackPanel::scroll_snap`]) goes on to the next card once the finger has moved this many units
+/// towards it, whatever the card's height (a short pull must work on a tall card as on a low one), and the shown offset
+/// glides to the card with a time constant of [`SNAP_GLIDE_SECS`].
+const SNAP_TRIGGER_U: f32 = 2.0;
+/// The fraction of the gap to the next card that the trigger distance never exceeds (two close cards: half way).
+const SNAP_MAX_FRACTION: f32 = 0.5;
+/// How much nearer to the card before the finger must come to go back to it than it had to go to leave it
+/// (a fraction of the trigger distance).
+const SNAP_HYSTERESIS: f32 = 0.4;
 
-/// The card of the snapping scroll for a finger at `free`, `index` being the card shown: on to the next one once a
-/// quarter of the way is gone; back to the one before only once the finger is within 15 % of it again, so that a finger
-/// resting between the two cannot make the card flip.
-fn snap_index(points: &[f32], free: f32, mut index: usize) -> usize {
+/// The card of the snapping scroll for a finger at `free`, `index` being the card shown: on to the next one once the finger
+/// has moved `trigger` (points) towards it (at most half the gap); back to the one before only once it is within 60 % of
+/// that distance of it again, so that a finger resting between the two cannot make the card flip.
+fn snap_index(points: &[f32], free: f32, mut index: usize, trigger: f32) -> usize {
     let Some(last) = points.len().checked_sub(1) else {
         return 0;
     };
     index = index.min(last);
     let before = index;
-    let forward = |at: usize| points[at] + SNAP_FRACTION * (points[at + 1] - points[at]);
+    let reach = |gap: f32| trigger.min(SNAP_MAX_FRACTION * gap);
+    let forward = |at: usize| points[at] + reach(points[at + 1] - points[at]);
     let back = |at: usize| {
-        points[at - 1] + (SNAP_FRACTION - SNAP_HYSTERESIS) * (points[at] - points[at - 1])
+        let gap = points[at] - points[at - 1];
+        points[at - 1] + (1.0 - SNAP_HYSTERESIS) * reach(gap)
     };
     while index < last && free > forward(index) {
         index += 1;
@@ -1510,26 +1516,36 @@ fn snap_index(points: &[f32], free: f32, mut index: usize) -> usize {
 mod snap_tests {
     use super::snap_index;
 
-    const POINTS: [f32; 4] = [0.0, 100.0, 300.0, 400.0];
+    const POINTS: [f32; 4] = [0.0, 100.0, 500.0, 530.0];
+    const T: f32 = 20.0;
 
     #[test]
-    fn a_quarter_of_the_way_goes_on_and_a_resting_finger_never_flips() {
-        assert_eq!(snap_index(&POINTS, 20.0, 0), 0);
-        assert_eq!(snap_index(&POINTS, 30.0, 0), 1);
-        // Resting anywhere between the two thresholds keeps the card, whichever it was.
-        for rest in [30.0, 60.0, 90.0] {
-            let at = snap_index(&POINTS, rest, 0);
+    fn the_finger_distance_is_the_same_on_a_low_and_a_tall_card() {
+        // Card 0 -> 1 is 100 points tall, card 1 -> 2 is 400: both go on after the same 20 points.
+        assert_eq!(snap_index(&POINTS, 19.0, 0, T), 0);
+        assert_eq!(snap_index(&POINTS, 21.0, 0, T), 1);
+        assert_eq!(snap_index(&POINTS, 119.0, 1, T), 1);
+        assert_eq!(snap_index(&POINTS, 121.0, 1, T), 2);
+        // Two close cards (30 points): at most half the gap.
+        assert_eq!(snap_index(&POINTS, 514.0, 2, T), 2);
+        assert_eq!(snap_index(&POINTS, 516.0, 2, T), 3);
+    }
+
+    #[test]
+    fn a_resting_finger_never_flips() {
+        for rest in [21.0, 40.0, 60.0, 90.0] {
+            let at = snap_index(&POINTS, rest, 0, T);
             for _ in 0..5 {
-                assert_eq!(snap_index(&POINTS, rest, at), at, "{rest}");
+                assert_eq!(snap_index(&POINTS, rest, at, T), at, "{rest}");
             }
         }
         // Back to the first card only near it.
-        assert_eq!(snap_index(&POINTS, 40.0, 1), 1);
-        assert_eq!(snap_index(&POINTS, 8.0, 1), 0);
+        assert_eq!(snap_index(&POINTS, 40.0, 1, T), 1);
+        assert_eq!(snap_index(&POINTS, 8.0, 1, T), 0);
         // A long pull passes several cards at once, in both directions.
-        assert_eq!(snap_index(&POINTS, 390.0, 0), 3);
-        assert_eq!(snap_index(&POINTS, -5.0, 3), 0);
-        assert_eq!(snap_index(&[], 10.0, 2), 0);
+        assert_eq!(snap_index(&POINTS, 530.0, 0, T), 3);
+        assert_eq!(snap_index(&POINTS, -5.0, 3, T), 0);
+        assert_eq!(snap_index(&[], 10.0, 2, T), 0);
     }
 }
 
@@ -1789,11 +1805,11 @@ impl RackPanel {
     }
 
     /// One frame of the snapping scroll, after the scroller moved `snap_free` (the finger's position): the card
-    /// shown (`snap_index`) changes to the next one in the drag's direction once the finger has moved a quarter of the
-    /// way there (a fling does not coast: a lifted finger leaves the content on that card), with a fine haptic tick
+    /// shown (`snap_index`) changes to the next one in the drag's direction once the finger has moved a fixed distance
+    /// (`trigger`, points) towards it (a fling does not coast: a lifted finger leaves the content on that card), with a fine haptic tick
     /// for each card. The shown offset glides to the card's top in a fraction of a second, so the jump is seen but
     /// never abrupt. A wheel or key step moves one card (`stepped_from` is the free position it started from).
-    fn snap(&mut self, ui: &Ui, points: &[f32], stepped_from: Option<f32>) {
+    fn snap(&mut self, ui: &Ui, points: &[f32], stepped_from: Option<f32>, trigger: f32) {
         if points.is_empty() {
             return;
         }
@@ -1809,7 +1825,7 @@ impl RackPanel {
                     index.saturating_sub(1)
                 };
             }
-            _ => index = snap_index(points, free, index),
+            _ => index = snap_index(points, free, index, trigger),
         }
         if index != before && self.scroller.touching() {
             crate::haptics::fine(ui.ctx());
@@ -1977,7 +1993,7 @@ impl RackPanel {
                 }
                 let stepped =
                     (rest && self.scroller.is_idle() && (moved - from).abs() > 0.5).then_some(from);
-                self.snap(ui, &points, stepped);
+                self.snap(ui, &points, stepped, SNAP_TRIGGER_U * u / ppp);
             } else {
                 self.scroll = moved;
                 self.snap_index = None;

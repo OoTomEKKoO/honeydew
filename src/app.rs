@@ -577,11 +577,25 @@ impl HoneydewApp {
                 .or_else(|| channel(view, "audio:").map(View::AudioEditor)),
         };
         let rack = parts.next().and_then(|r| channel(r, "rack:"));
+        // The channel the screen shows is the selected one (the track list and the keyboard follow it): the open rack's,
+        // else the editor's.
+        let of_view = match view {
+            Some(
+                View::PianoRoll(c)
+                | View::DrumEditor(c)
+                | View::AutomationEditor(c)
+                | View::AudioEditor(c),
+            ) => Some(c),
+            _ => None,
+        };
         if let Some(view) = view {
             self.nav.view = view;
         }
         if let Some(rack) = rack {
             self.nav.overlays.push(Overlay::Rack(rack));
+        }
+        if let Some(channel) = rack.or(of_view) {
+            self.selected_channel = channel;
         }
     }
 

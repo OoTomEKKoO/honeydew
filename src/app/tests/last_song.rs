@@ -63,6 +63,8 @@ fn a_start_opens_the_view_and_the_rack_of_the_last_exit_again() {
     app.restore_last_song(&ctx);
     assert_eq!(app.nav.view, View::Mixer);
     assert_eq!(app.nav.overlays, vec![Overlay::Rack(2)]);
+    // The selected track is the channel whose rack is shown.
+    assert_eq!(app.selected_channel, 2);
     // A channel the song does not have opens nothing.
     app.settings.last_screen = "drum:9;rack:9".into();
     app.nav = Navigation::default();
