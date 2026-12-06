@@ -2753,7 +2753,7 @@ fn the_step_sequencer_one_row_strip_is_written_as_pictures() {
 /// every category is a small chip, slightly lighter than the fields; the open one has slid its fields out to the right of
 /// its chip and pushed the chips after it aside. A field is the Wavetable Osc's OCT/FIN box: dark (33,34,38), the name grey
 /// (128,129,134) at the left, the value in the channel colour at the right, as wide as its text needs. `open` is the group index.
-fn draft_strip_slid(p: &egui::Painter, u: f32, rect: Rect, ink: Color32, open: usize) {
+fn draft_strip_slid(p: &egui::Painter, u: f32, rect: Rect, ink: Color32, open: &[usize]) {
     let (editor, field, group, grey) = (
         Color32::from_rgb(23, 24, 28),
         Color32::from_rgb(33, 34, 38),
@@ -2764,8 +2764,13 @@ fn draft_strip_slid(p: &egui::Painter, u: f32, rect: Rect, ink: Color32, open: u
     let (cy, ch) = (rect.top() + 0.3 * u, rect.height() - 0.6 * u);
     let mut x = rect.left() + 0.5 * u;
     for (i, g) in STRIP_GROUPS.iter().enumerate() {
-        let cap_w = (0.5 * g.caption.len() as f32 + 0.8) * u;
-        let on = i == open;
+        let on = open.contains(&i);
+        // A closed chip is smaller than an open container: smaller text, tighter padding, less height.
+        let cap_w = if on {
+            (0.5 * g.caption.len() as f32 + 0.8) * u
+        } else {
+            (0.4 * g.caption.len() as f32 + 0.6) * u
+        };
         let fw = |n: &str, v: &str| (0.4 * n.len() as f32 + 0.44 * v.len() as f32 + 0.9) * u;
         let bw = |b: &str| (0.42 * b.chars().count() as f32 + 0.8) * u;
         // The open category is one dark container round its caption and its fields; a closed one is the caption alone.
@@ -2776,15 +2781,19 @@ fn draft_strip_slid(p: &egui::Painter, u: f32, rect: Rect, ink: Color32, open: u
             .sum::<f32>()
             + g.buttons.iter().map(|b| bw(b) + 0.12 * u).sum::<f32>();
         let w = if on { cap_w + inner + 0.1 * u } else { cap_w };
-        let c = Rect::from_min_size(pos2(x, cy), vec2(w, ch));
-        p.rect_filled(c, 0.45 * u, group);
+        let c = if on {
+            Rect::from_min_size(pos2(x, cy), vec2(w, ch))
+        } else {
+            Rect::from_center_size(pos2(x + w * 0.5, cy + ch * 0.5), vec2(w, ch * 0.72))
+        };
+        p.rect_filled(c, if on { 0.45 * u } else { 0.34 * u }, group);
         t(
             p,
             u,
             pos2(x + cap_w * 0.5, c.center().y),
             egui::Align2::CENTER_CENTER,
             g.caption,
-            0.5,
+            if on { 0.5 } else { 0.4 },
             if on { ink } else { Color32::from_gray(190) },
         );
         if on {
@@ -2885,7 +2894,13 @@ fn draft_handles(p: &egui::Painter, u: f32, a: Rect, ink: Color32) {
 #[test]
 fn the_step_sequencer_slide_out_strip_is_written_as_pictures() {
     let ink = Color32::from_rgb(242, 44, 60);
-    for (name, open) in [("lane", 0usize), ("euclid", 1), ("random", 2), ("shift", 3)] {
+    let sets: [(&str, &[usize]); 4] = [
+        ("none", &[]),
+        ("lane_random", &[0, 2]),
+        ("euclid_shift", &[1, 3]),
+        ("all", &[0, 1, 2, 3]),
+    ];
+    for (name, open) in sets {
         render_drawing(&format!("stepseq_slid_{name}"), 40.0, 1.7, &|p, u, a| {
             draft_strip_slid(p, u, a, ink, open);
         });
