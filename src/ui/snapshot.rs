@@ -520,7 +520,13 @@ fn the_dual_filter_overlays_are_written_as_pictures() {
 
 /// The rack's navigator bar (design stage) over a stylised rack: cards as plain frames, a transport strip under it with the
 /// navigator button lit. `current` is the pill of the card the rack is on; folded modules are outlines.
-fn render_rack_navigator(name: &str, current: usize, in_view: &[usize], folded: &[usize]) {
+fn render_rack_navigator(
+    name: &str,
+    modules: &[u16],
+    current: usize,
+    in_view: &[usize],
+    folded: &[usize],
+) {
     use crate::ui::rack_navigator::{self as nav, Pill};
     let m = Metrics::from_pixels_per_point(1.0, UI_SCALE_PERCENT);
     let u = m.u_px();
@@ -530,7 +536,7 @@ fn render_rack_navigator(name: &str, current: usize, in_view: &[usize], folded: 
     );
     let area = Rect::from_min_size(pos2(MARGIN, MARGIN), vec2(CARD_WIDTH_U * u, 18.0 * u));
     let transport = Rect::from_min_size(area.left_bottom(), vec2(area.width(), 3.0 * u));
-    let codes = [29, 3, 6, 9, 1011, 1013, 12, 11, 5, 1010, 4, 8];
+    let codes = modules;
     let pills: Vec<Pill> = codes
         .iter()
         .enumerate()
@@ -601,6 +607,11 @@ fn render_rack_navigator(name: &str, current: usize, in_view: &[usize], folded: 
 
 #[test]
 fn the_rack_navigator_is_written_as_pictures() {
-    render_rack_navigator("rack_navigator_top", 0, &[0, 1], &[]);
-    render_rack_navigator("rack_navigator_scrolled", 4, &[4, 5, 6], &[2, 8]);
+    let few = [29, 3, 6, 9, 1011, 1013, 12, 11, 5, 1010];
+    let many = [
+        29, 3, 6, 9, 1011, 1013, 12, 11, 5, 1010, 4, 8, 14, 13, 41, 46, 36, 33, 24, 26,
+    ];
+    render_rack_navigator("rack_navigator_top", &few, 0, &[0, 1], &[]);
+    render_rack_navigator("rack_navigator_scrolled", &few, 4, &[4, 5, 6], &[2, 8]);
+    render_rack_navigator("rack_navigator_many", &many, 9, &[9, 10, 11], &[2, 12]);
 }

@@ -6,7 +6,7 @@
 //!
 //! This file has the codes and the look; the gestures follow once the picture is judged.
 
-use eframe::egui::{Align2, Color32, Rect, Stroke, StrokeKind, Ui, pos2, vec2};
+use eframe::egui::{Align2, Color32, Mesh, Rect, Shape, Stroke, StrokeKind, Ui, pos2, vec2};
 
 use crate::metrics::{FontSize, Metrics};
 use crate::ui::UiCtx;
@@ -105,12 +105,26 @@ pub fn bar_rect(area: Rect, m: &Metrics) -> Rect {
     )
 }
 
-/// Draws the bar and its pills in `rect`; `ink` is the channel's colour.
+/// How far the pills are shifted left (px) so that the current one is in view: none while they all fit, else the current
+/// one is centred, as far as the ends allow.
+pub fn scroll_of(pills: &[Pill], width: f32, gap: f32, inner: f32) -> f32 {
+    let total = pills.len() as f32 * (width + gap) - gap;
+    if total <= inner {
+        return 0.0;
+    }
+    let at = pills.iter().position(|p| p.current).unwrap_or(0) as f32;
+    (at * (width + gap) + width / 2.0 - inner / 2.0).clamp(0.0, total - inner)
+}
+
+/// Draws the bar and its pills in `rect`; `ink` is the channel's colour. The pills are never narrower than
+/// [`MIN_PILL_U`]: with more of them than fit, the row slides under the bar's rim so that the current pill stays in view,
+/// and the rim's ends fade.
 pub fn draw(ui: &mut Ui, cx: &UiCtx, rect: Rect, pills: &[Pill], ink: Color32) {
     let (m, colors) = (cx.m, &cx.theme.colors);
     let painter = ui.painter();
     let corner = m.u(CORNER);
-    painter.rect_filled(rect, corner, colors.background.to_color32());
+    let background = colors.background.to_color32();
+    painter.rect_filled(rect, corner, background);
     painter.rect_stroke(
         rect,
         corner,
@@ -120,13 +134,18 @@ pub fn draw(ui: &mut Ui, cx: &UiCtx, rect: Rect, pills: &[Pill], ink: Color32) {
     if pills.is_empty() {
         return;
     }
-    let inner = rect.shrink(m.u(PAD));
+    let inner = rect.shrink2(vec2(m.u(PAD), m.u(PAD)));
     let gap = m.u(GAP);
     let width = ((inner.width() + gap) / pills.len() as f32 - gap).max(m.u(MIN_PILL_U));
+    let scroll = scroll_of(pills, width, gap, inner.width());
+    let painter = painter.with_clip_rect(inner.expand2(vec2(0.0, m.u(PAD))));
     let text = colors.text.to_color32();
     for (i, pill) in pills.iter().enumerate() {
-        let left = inner.left() + i as f32 * (width + gap);
+        let left = inner.left() + i as f32 * (width + gap) - scroll;
         let r = Rect::from_min_size(pos2(left, inner.top()), vec2(width, inner.height()));
+        if r.right() < inner.left() || r.left() > inner.right() {
+            continue;
+        }
         let round = r.height() / 2.0;
         let (fill, stroke, ink_text) = if pill.current {
             (ink, Stroke::NONE, Color32::BLACK)
@@ -167,6 +186,32 @@ pub fn draw(ui: &mut Ui, cx: &UiCtx, rect: Rect, pills: &[Pill], ink: Color32) {
                 ink_text
             },
         );
+    }
+    // Where pills run on under the rim, the bar's ends fade them out.
+    let total = pills.len() as f32 * (width + gap) - gap;
+    let fade = m.u(0.9);
+    let mut ends = Vec::new();
+    if scroll > 0.5 {
+        ends.push(true);
+    }
+    if scroll < total - inner.width() - 0.5 {
+        ends.push(false);
+    }
+    for left_end in ends {
+        let (edge, toward) = if left_end {
+            (inner.left(), 1.0)
+        } else {
+            (inner.right(), -1.0)
+        };
+        let mut mesh = Mesh::default();
+        let clear = background.gamma_multiply(0.0);
+        for (x, c) in [(edge, background), (edge + toward * fade, clear)] {
+            mesh.colored_vertex(pos2(x, inner.top()), c);
+            mesh.colored_vertex(pos2(x, inner.bottom()), c);
+        }
+        mesh.add_triangle(0, 1, 2);
+        mesh.add_triangle(1, 3, 2);
+        painter.add(Shape::mesh(mesh));
     }
 }
 
