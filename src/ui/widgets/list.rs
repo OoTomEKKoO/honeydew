@@ -56,6 +56,8 @@ pub struct ItemList<'a> {
     /// A colour for each item (Honeydew change): the selected item takes its own colour for text and bar, and the others are
     /// drawn pale in `text`, as if engraved, instead of the channel colour. Empty: the usual colours.
     pub accents: &'a [Color32],
+    /// Cards' style: only the selected item (text and bar) is in `channel`; the others are pale text, not the module's colour.
+    pub highlight: bool,
 }
 
 impl<'a> ItemList<'a> {
@@ -70,6 +72,7 @@ impl<'a> ItemList<'a> {
             disabled: false,
             tabs: false,
             accents: &[],
+            highlight: false,
         }
     }
 }
@@ -201,6 +204,8 @@ pub fn item_list_index(ui: &mut Ui, cx: &UiCtx, list: &ItemList, selected: &mut 
 
     let (text, menu_fill) = (colors.text.to_color32(), colors.menu_fill.to_color32());
     let accent = |i: usize| list.accents.get(i).copied();
+    // The cards' style: the selected item and its bar in the module's colour, the others pale (never the module's).
+    let selected_ink = if list.highlight { list.channel } else { text };
     let painter = ui.painter();
     let hover = (response.hover_pos())
         .filter(|_| list.tabs && hovered(ui, &response))
@@ -222,7 +227,7 @@ pub fn item_list_index(ui: &mut Ui, cx: &UiCtx, list: &ItemList, selected: &mut 
         let boxed = list.bar == Bar::Boxed;
         if (is_selected || !boxed) && cell.bar.is_positive() {
             let fill = if is_selected && !boxed {
-                accent(i).unwrap_or(text)
+                accent(i).unwrap_or(selected_ink)
             } else {
                 menu_fill
             };
@@ -235,7 +240,8 @@ pub fn item_list_index(ui: &mut Ui, cx: &UiCtx, list: &ItemList, selected: &mut 
         };
         // Plain text: an item wider than its cell overhangs it; a tab selector's is truncated.
         let ink = match (is_selected, list.accents.is_empty()) {
-            (true, _) => accent(i).unwrap_or(text),
+            (true, _) => accent(i).unwrap_or(selected_ink),
+            (false, true) if list.highlight => text.gamma_multiply(PALE),
             (false, true) => list.channel,
             (false, false) => text.gamma_multiply(PALE),
         };

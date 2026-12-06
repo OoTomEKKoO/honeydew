@@ -2509,7 +2509,8 @@ impl HoneydewApp {
                 }
                 // The editor below the playlist that its panel hides (dragged down to its bar) opens fitted afresh when the panel
                 // comes back, as a closed one does: its zoom and scroll belong to a view that is gone.
-                if wanted && !visible {
+                // The same while the panel grows or shrinks to its height: the fit follows it to the size it settles at.
+                if wanted && (!visible || self.main_screen.panel_moving) {
                     (self.slots.piano_roll.rolls.values_mut()).for_each(|roll| roll.refit());
                 }
                 let split = *split;
@@ -2984,6 +2985,18 @@ impl HoneydewApp {
         self.slots.rack.nav_step += std::mem::take(&mut actions.rack_step);
         if std::mem::take(&mut actions.toggle_clip_editor) {
             self.settings.clip_editor_below = !self.settings.clip_editor_below;
+            // The editor takes the keyboard's place: the panel opens to half the screen, as the split under the
+            // playlist does (a panel already taller stays), so the roll fits a view big enough to work in.
+            if self.settings.clip_editor_below {
+                let (c, half) = (
+                    self.main_screen.collapsed(&metrics),
+                    0.5 * ctx.content_rect().height(),
+                );
+                if self.settings.preferred_kbd_size * metrics.u(1.0) < half {
+                    self.set_panel_sizes(panel_resize::Sizes::settled(half, c), &metrics);
+                }
+                self.main_screen.panel_hidden = false;
+            }
         }
         // The transport bar's pen and its popup's `Stepped`: the automation editor's draw mode and stepped style.
         match actions.pen.take() {

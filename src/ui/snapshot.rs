@@ -767,10 +767,10 @@ fn draft_random(name: &str, shape: usize) {
     let draw = [pic0, pic1, pic2, pic3][shape];
     let cell = |part: Part| part.margins(0.1, 0.1, 0.1, 0.1);
     let drop = |id: u32, label: &'static str, items: &'static [&'static str]| {
-        cell(spinner(id, label).items(items).compact().stacked())
+        cell(spinner(id, label).items(items).compact())
     };
     let panel = panels::Panel::new(vstack([
-        hstack([display(2).draw(draw).margins(0.1, 0.1, 0.1, 0.1)]).h(Size::U(7.35)),
+        hstack([display(2).draw(draw).margins(0.1, 0.1, 0.1, 0.1)]).h(Size::U(3.7)),
         hstack([
             drop(3, "Dest", &["Cutoff"]),
             drop(4, "Shape", SHAPES[shape]),
@@ -799,7 +799,7 @@ fn draft_random(name: &str, shape: usize) {
         name,
         &mut module,
         "Random",
-        7.35 + 2.0 * 1.65 + 2.85 + 2.1,
+        3.7 + 2.0 * 1.65 + 2.85 + 2.1,
         None,
         Some(&panel),
     );
@@ -863,15 +863,10 @@ fn draw_random(ui: &egui::Ui, cx: &crate::ui::UiCtx, rect: Rect, ink: Color32, s
         let strength = 0.25 + 0.75 * (p + 1) as f32 / parts as f32;
         painter.add(egui::Shape::line(
             pts[a..=b.min(upto)].to_vec(),
-            egui::Stroke::new(2.0_f32, ink.gamma_multiply(strength)),
+            egui::Stroke::new(4.0_f32, ink.gamma_multiply(strength)),
         ));
     }
-    let x = rect.left() + rect.width() * now;
-    painter.line_segment(
-        [pos2(x, rect.top()), pos2(x, rect.bottom())],
-        egui::Stroke::new(1.0_f32, ink.gamma_multiply(0.45)),
-    );
-    painter.circle_filled(pts[upto], 5.0, ink);
+    painter.circle_filled(pts[upto], 7.0, ink);
     painter.circle_stroke(
         pts[upto],
         9.0,
@@ -895,5 +890,34 @@ fn the_random_modulator_draft_is_written_as_pictures() {
         ("random_note", 3),
     ] {
         draft_random(name, shape);
+    }
+}
+
+#[test]
+fn the_mseg_card_is_written_as_a_picture() {
+    use honeydew_audio::mseg as ms;
+    let mut module = ModuleInstance::new(ms::MSEG, 1);
+    render_card(
+        "mseg_card",
+        &mut module,
+        "MSEG",
+        panels::fx_mseg_height(),
+        None,
+        None,
+    );
+}
+
+/// Every card with a panel and a height, written as `card_<type id>.png` (to look for cards the card style missed).
+#[test]
+fn every_card_is_written_as_a_picture() {
+    for id in (0..60u16).chain(1000..1020) {
+        let Some(h) = crate::ui::rack::ui_height(id) else {
+            continue;
+        };
+        if panels::panel_for(id).is_none() {
+            continue;
+        }
+        let mut module = ModuleInstance::new(id, 1);
+        render_card(&format!("card_{id}"), &mut module, "Card", h, None, None);
     }
 }

@@ -113,7 +113,13 @@ pub fn pill_toggle(
         c.strip_texts(painter, m, v, display);
     } else if let Some(at) = label {
         let font = m.font_id(c.label_font);
-        painter.text(at, Align2::LEFT_CENTER, c.label, font, c.channel);
+        painter.text(
+            at,
+            Align2::LEFT_CENTER,
+            c.label,
+            font,
+            c.label_color.unwrap_or(c.channel),
+        );
     }
     let t = m.t();
     let on = toggle_on(v) != pill.inverted;

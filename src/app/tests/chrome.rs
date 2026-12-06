@@ -2259,9 +2259,38 @@ fn the_transport_clip_editor_button_flips_the_setting() {
     let button = at(&rig);
     rig.click(button);
     assert!(rig.app.settings.clip_editor_below);
+    // The panel opens to half the screen on the way: the bar moves up with it until it has arrived.
+    for _ in 0..120 {
+        rig.frame(vec![]);
+    }
     let button = at(&rig);
     rig.click(button);
     assert!(!rig.app.settings.clip_editor_below);
+}
+
+/// Turning the clip editor on in the keyboard's place opens the panel to half the screen (a taller one stays).
+#[test]
+fn the_clip_editor_button_opens_the_panel_to_half_the_screen() {
+    let mut rig = Rig::with_drums_and_synth();
+    rig.frame(vec![]);
+    let u = U;
+    let half = 0.5 * rig.ctx.content_rect().height();
+    assert!(
+        rig.app.settings.preferred_kbd_size * u < half,
+        "starts small"
+    );
+    let button = (rig.ctx)
+        .read_response(egui::Id::new(("transport", "clip_editor")))
+        .expect("the button shows")
+        .rect
+        .center();
+    rig.click(button);
+    assert!(rig.app.settings.clip_editor_below);
+    assert!(
+        (rig.app.settings.preferred_kbd_size * u - half).abs() < 1.0,
+        "{} of {half}",
+        rig.app.settings.preferred_kbd_size * u
+    );
 }
 
 /// A panel collapsed to its bar (or hidden) has no keys' area for the editor: it is not drawn, but it stays open on

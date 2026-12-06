@@ -478,6 +478,8 @@ pub struct MainScreen {
     /// The keyboard panel's height in points as last drawn, on its way to the preferred height ([`Self::panel_h`]);
     /// `None` before the first frame.
     pub(crate) panel: Option<f32>,
+    /// The panel is still on its way to its height this frame: an editor in its place fits its content afresh meanwhile.
+    pub(crate) panel_moving: bool,
     /// The transport bar's rows as last laid out ([`bar_rows`]); 0 before the first frame, which counts as one.
     pub(crate) rows: u8,
     /// The hand resize, tap toggle and scroll zone over the bar and the strip, with the keys' fling.
@@ -1404,6 +1406,7 @@ impl MainScreen {
         }
         let k = crate::ui::anim::step(ctx, crate::ui::anim::PANEL_KEEP);
         let h = self.panel.map_or(target, |h| panel_tick(h, target, k, m));
+        self.panel_moving = h != target;
         if h != target {
             ctx.request_repaint();
         }

@@ -985,7 +985,15 @@ pub fn show(
             _ => leaf.label_for(&module.params),
         };
         // Parameter captions (knobs, dropdowns) are in capitals on every card, as the Wavetable Osc's are.
-        let label = if matches!(leaf.widget, Widget::Knob | Widget::Spinner) {
+        let label = if matches!(
+            leaf.widget,
+            Widget::Knob
+                | Widget::Spinner
+                | Widget::VSlider
+                | Widget::HSlider
+                | Widget::Arc { .. }
+                | Widget::Toggle
+        ) {
             Cow::Owned(label.to_uppercase())
         } else {
             label
@@ -1148,7 +1156,10 @@ pub fn show(
             }
             Widget::List(bar) => {
                 let names = item_names(&label);
-                let list = ItemList::new(id, rect, &names, bar, ink);
+                let list = ItemList {
+                    highlight: true,
+                    ..ItemList::new(id, rect, &names, bar, ink)
+                };
                 let pick = |i: &mut usize| widgets::item_list_index(ui, cx, &list, i);
                 match kind.filter(|_| bound) {
                     Some(kind) => index_param(value!(), kind, pick),
@@ -1176,6 +1187,7 @@ pub fn show(
                     .collect();
                 let list = ItemList {
                     accents: &accents,
+                    highlight: true,
                     ..ItemList::new(id, rect, &names, Bar::Bottom, ink)
                 };
                 if state.dual_tabs {

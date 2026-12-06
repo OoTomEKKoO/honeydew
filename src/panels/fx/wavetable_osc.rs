@@ -164,7 +164,7 @@ fn wave(table: &honeydew_audio::wavetable::FrameTable, pos: f32, params: &[f32])
 fn stack(
     ui: &mut Ui,
     cx: &UiCtx,
-    id: Id,
+    _: Id,
     rect: Rect,
     module: &mut ModuleInstance,
     state: &mut PanelState,
@@ -246,32 +246,12 @@ fn stack(
         return Vec::new();
     };
 
-    // The 2D toggle in the picture's top left corner (grey): on, the table is hidden and only the current wave is drawn,
-    // flat, in yellow.
-    let flat_id = id.with("flat");
-    let mut flat = ui.data(|d| d.get_temp::<bool>(flat_id)).unwrap_or(false);
-    let size = cx.m.u(1.3);
-    // No box: just the text in the very corner; it names the view a tap switches to ("2D" in the 3D picture, "3D" in the flat one).
-    let button = Rect::from_min_size(rect.min, vec2(size * 1.6, size * 1.1));
-    let tap = ui.interact(button, id.with("flat toggle"), Sense::click());
-    if tap.clicked() {
-        flat = !flat;
-        ui.data_mut(|d| d.insert_temp(flat_id, flat));
-        crate::haptics::fine(ui.ctx());
-    }
-    let grey = Color32::from_gray(if tap.is_pointer_button_down_on() {
-        210
-    } else {
-        140
-    });
+    // The 2D/3D toggle ([`arrows`] draws it and takes its taps, on top of the table menu's): flat shows only the
+    // current wave, in yellow.
+    let flat = ui
+        .data(|d| d.get_temp::<bool>(flat_id(module.instance_id)))
+        .unwrap_or(false);
     let painter = ui.painter();
-    painter.text(
-        rect.min + vec2(pad, pad * 0.6),
-        Align2::LEFT_TOP,
-        if flat { "3D" } else { "2D" },
-        cx.m.font_id(FontSize::Pt10),
-        grey,
-    );
     if flat {
         let bright = Color32::from_rgb(255, 230, 20);
         let samples = wave(&table, pos, &live);
@@ -1102,6 +1082,11 @@ fn table_name(module: &ModuleInstance) -> &str {
     }
 }
 
+/// Where a module's 2D/3D choice is kept (the picture and the toggle over it share it).
+fn flat_id(instance: i32) -> Id {
+    Id::new(("wavetable flat view", instance))
+}
+
 /// The width the arrows and the dropdown chevron take at each side of the picture's name band.
 fn arrows_width(cx: &UiCtx) -> f32 {
     cx.m.u(1.9)
@@ -1140,6 +1125,28 @@ fn arrows(
     let right = Rect::from_center_size(pos2(right_x, rect.top() + band * 0.5), vec2(size, size));
     let index = (module.params[w::TABLE] * (w::TABLE_ITEMS - 1) as f32).round() as usize;
     let mut edited = Vec::new();
+    // The 2D/3D toggle in the very corner, no box: grey text naming the view a tap switches to. It lies over the table
+    // menu (the whole picture is one), so its taps are the toggle's and never open the list.
+    let flat_key = flat_id(module.instance_id);
+    let flat = ui.data(|d| d.get_temp::<bool>(flat_key)).unwrap_or(false);
+    let corner = Rect::from_min_size(rect.min, vec2(size * 1.8, size * 1.3));
+    let toggle = ui.interact(corner, id.with("flat toggle"), Sense::click());
+    if toggle.clicked() {
+        ui.data_mut(|d| d.insert_temp(flat_key, !flat));
+        crate::haptics::fine(ui.ctx());
+    }
+    let grey = Color32::from_gray(if toggle.is_pointer_button_down_on() {
+        220
+    } else {
+        140
+    });
+    ui.painter().text(
+        rect.min + vec2(cx.m.t() * 3.0, cx.m.t() * 2.0),
+        Align2::LEFT_TOP,
+        if flat { "3D" } else { "2D" },
+        cx.m.font_id(FontSize::Pt10),
+        grey,
+    );
     for (area, step, name) in [(left, -1, "previous"), (right, 1, "next")] {
         let response = ui.interact(area, id.with(name), Sense::click());
         let mid = pos2(
@@ -1305,6 +1312,33 @@ mod tests {
     use super::*;
     use crate::panels::{PanelState, place};
     use eframe::egui::vec2;
+
+    /// The 2D/3D text in the display's top left corner switches the picture on a tap, and the tap is not a tap on the
+    /// table menu that the whole display is (the toggle lies over it): no list opens, the table stays.
+    #[test]
+    fn a_tap_on_the_corner_toggles_2d_and_does_not_open_the_table_menu() {
+        use crate::panels::tests::{Rig, card};
+        let (_, content) = card(HEIGHT);
+        let mut rig = Rig::new(w::WAVETABLE_OSC, panel(), content);
+        let u = 32.0;
+        let display = picture_rect(&rig.module, &rig.state, content, u).expect("the picture");
+        let key = flat_id(rig.module.instance_id);
+        let flat = |rig: &Rig| rig.ctx.data(|d| d.get_temp::<bool>(key)).unwrap_or(false);
+        let table = rig.module.params[w::TABLE];
+        let corner = display.min + vec2(0.6 * u, 0.4 * u);
+        assert!(!flat(&rig));
+        rig.click(corner);
+        rig.frame(vec![]);
+        assert!(flat(&rig), "the first tap goes flat");
+        assert_eq!(rig.module.params[w::TABLE], table);
+        rig.click(corner);
+        rig.frame(vec![]);
+        assert!(!flat(&rig), "the second tap is back in 3D");
+        // A tap in the middle still belongs to the table menu: the flat view does not change.
+        rig.click(display.center());
+        rig.frame(vec![]);
+        assert!(!flat(&rig));
+    }
 
     /// Every point of the picture and the whole box stay inside the display, whatever the value and the display's
     /// shape: the frames never run out of the box the owner sees, and no edge of the box is cut off.
