@@ -448,3 +448,35 @@ fn a_render_is_tagged_with_the_songs_metadata_unless_write_tags_is_off() {
     assert_eq!(&plain[38..42], b"data", "no LIST chunk");
     assert_eq!(decode(&plain).unwrap(), decode(&tagged).unwrap());
 }
+
+/// Bounce to audio: a clip's channel is rendered over the clip's span and comes back as a clip on a new Audio channel under
+/// the source, starting where the clip does; the clip plays the bounced file.
+#[test]
+fn a_bounce_makes_an_audio_clip_on_a_new_channel_under_the_source() {
+    let (mut rig, _mem) = Rig::exporting();
+    rig.no_device = true;
+    let channels = rig.app.song.channels.len();
+    crate::render::request_bounce(
+        &rig.ctx,
+        crate::render::BounceRequest {
+            channel: 1,
+            start: 0,
+            end: 2 * crate::song::PPQ,
+        },
+    );
+    for _ in 0..100_000 {
+        rig.frame(vec![]);
+        if rig.app.bounce.is_none() && rig.app.song.channels.len() > channels {
+            break;
+        }
+    }
+    assert_eq!(rig.app.song.channels.len(), channels + 1, "a new channel");
+    let made = &rig.app.song.channels[2];
+    assert_eq!(made.kind, ChannelKind::AudioClip);
+    assert_eq!(made.lanes[0].clips.len(), 1);
+    assert_eq!(made.lanes[0].clips[0].start_tick, 0);
+    assert!(
+        made.lanes[0].clips[0].file.sample.is_some(),
+        "the clip plays the bounced file"
+    );
+}

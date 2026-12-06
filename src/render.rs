@@ -14,6 +14,30 @@ use crate::song::{PPQ, Song};
 use crate::ui::clips::song_end_beats;
 use honeydew_audio::device::AudioRenderer;
 
+/// A clip's bounce to audio, asked for by the playlist's `More...` menu and taken by the app the same frame
+/// (`app/bounce.rs`): the clip's channel (index) and its span in song ticks.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct BounceRequest {
+    pub channel: usize,
+    pub start: u32,
+    pub end: u32,
+}
+
+/// Asks the app to bounce `request` (in the frame's context memory, as the rack hands over other per-frame news).
+pub fn request_bounce(ctx: &eframe::egui::Context, request: BounceRequest) {
+    ctx.data_mut(|d| d.insert_temp(eframe::egui::Id::new("bounce request"), request));
+}
+
+/// The bounce asked for since the last call, if any.
+pub fn take_bounce_request(ctx: &eframe::egui::Context) -> Option<BounceRequest> {
+    let id = eframe::egui::Id::new("bounce request");
+    ctx.data_mut(|d| {
+        let asked = d.get_temp::<BounceRequest>(id).filter(|r| r.end > r.start);
+        d.remove_temp::<BounceRequest>(id);
+        asked
+    })
+}
+
 /// The render range spinner, in spinner order.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum RenderRange {

@@ -158,6 +158,28 @@ impl HoneydewApp {
         ctx.request_repaint();
     }
 
+    /// Decodes the files `paths` (already kept in the user's folders) and places them as `place` says, as a drop does;
+    /// bounce to audio ([`super::bounce`]) hands its rendered file in this way. Ignored while an import runs.
+    pub(super) fn import_paths(
+        &mut self,
+        ctx: &egui::Context,
+        paths: Vec<PathBuf>,
+        place: Option<Place>,
+        tick: u64,
+    ) {
+        if self.importing.is_some() || paths.is_empty() {
+            return;
+        }
+        self.importing = Some(Importing {
+            done: drop_decode(&self.song, paths, &self.files),
+            place,
+            tick,
+            frame: ctx.cumulative_frame_nr(),
+            shown: false,
+        });
+        ctx.request_repaint();
+    }
+
     /// #167 (a Honeydew change): the notes of Tesla's `Convert to score` as a new clip at song tick `tick` (the
     /// playhead) on the selected channel when its main track is a notes track, else on the first channel after it with
     /// one, else on a new MiniSynth channel at the end. It never lies over a clip: it takes that channel's first shown

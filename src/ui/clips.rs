@@ -1732,6 +1732,20 @@ impl Clips {
                 self.set_selection(combined);
             }
         }
+        // `Bounce to audio`: the clip's channel over the clip's span; the app renders it from here on.
+        if result.selected == Some(MoreOp::Bounce)
+            && let [one] = targets[..]
+            && let Some(clip) = find(app.song, one)
+        {
+            crate::render::request_bounce(
+                ui.ctx(),
+                crate::render::BounceRequest {
+                    channel: one.channel,
+                    start: clip.start_tick,
+                    end: end_tick(clip).ceil() as u32,
+                },
+            );
+        }
         edited |= self.audio_page(app, first, center, result.selected);
         if edited {
             app.song_edited(true);
@@ -3191,6 +3205,8 @@ pub enum MoreOp {
     TempoHalf,
     TempoDouble,
     TempoMatch,
+    /// `Bounce to audio`: the clip's channel rendered into a new Audio channel ([`crate::render::BounceRequest`]).
+    Bounce,
 }
 
 /// What the `More...` dropdown shows: its menu, or the page a menu item opened in its place.
@@ -3362,6 +3378,7 @@ pub fn more_items(clips: &[&Clip], playhead: u64, combine: bool) -> Vec<PopupIte
                 ]
             }),
     )
+    .chain([(MoreOp::Bounce, "Bounce to audio", one.is_some())])
     .enumerate()
     .map(|(row, (op, label, enabled))| PopupItem {
         disabled: !enabled,

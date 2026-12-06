@@ -40,6 +40,7 @@ use crate::ui::{panel_resize, wheels};
 mod audio_edit;
 pub(crate) mod auto_record;
 pub(crate) mod automation;
+mod bounce;
 #[cfg(all(not(target_arch = "wasm32"), not(mobile)))]
 mod control;
 mod demo_restore;
@@ -263,6 +264,8 @@ pub struct HoneydewApp {
     audio_edit: Option<audio_edit::Pending>,
     /// The audio export rendering behind the busy screen (`app/export.rs`).
     export: Option<crate::project_files::export::Job>,
+    /// A bounce to audio rendering behind the busy screen (`app/bounce.rs`).
+    bounce: Option<bounce::Bounce>,
     /// `Restore demo songs` behind its loading screen (`app/demo_restore.rs`).
     demo_restore: Option<demo_restore::DemoRestore>,
     /// `Burn Notes to Track` behind its loading screen: the channel's id, and whether the screen has had its frame
@@ -365,6 +368,7 @@ impl Default for HoneydewApp {
             sent_at: (0, 0.0),
             audio_edit: None,
             export: None,
+            bounce: None,
             demo_restore: None,
             burn: None,
             midi: Default::default(),
@@ -2267,6 +2271,7 @@ impl HoneydewApp {
         let was_recording = self.recording();
         // A slice of the export under way, which stops the transport (`app/export.rs`).
         self.export_slice(ctx);
+        self.bounce_slice(ctx);
         // The latency calibration's test stops the transport and holds it.
         if matches!(self.calibration, Some(input::Calibrating::Running(_))) {
             self.main_screen.playing = false;
