@@ -634,7 +634,7 @@ fn the_timeline_steppers_are_written_as_a_picture() {
             ];
             let view_w = area.width() * 0.5;
             let left = area.left() + 0.4 * u;
-            for lane in 0..lanes {
+            for (lane, color) in colors.iter().enumerate().take(lanes) {
                 let y = area.top() + 1.0 * u + lane as f32 * (lane_h + 0.3 * u);
                 painter.rect_filled(
                     Rect::from_min_size(pos2(area.left(), y), vec2(area.width(), lane_h)),
@@ -649,7 +649,7 @@ fn the_timeline_steppers_are_written_as_a_picture() {
                             vec2(0.13 * area.width(), lane_h - 0.6 * u),
                         ),
                         6.0,
-                        colors[lane].gamma_multiply(0.7),
+                        color.gamma_multiply(0.7),
                     );
                 }
             }
