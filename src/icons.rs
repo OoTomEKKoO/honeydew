@@ -112,12 +112,15 @@ pub enum IconId {
     MidiClip = 92,
     /// The transport's draw button in an automation clip: a pen.
     Pencil = 93,
+    /// The transport's rack steppers: the active module one to the left (up in the rack) or to the right (down).
+    ChevronLeft = 94,
+    ChevronRight = 95,
 }
 
 impl IconId {
     /// Every icon, in ID order (`ALL[n] as u8 == n`).
     #[rustfmt::skip]
-    pub const ALL: [IconId; 94] = {
+    pub const ALL: [IconId; 96] = {
         use IconId::*;
         [
             Browser, StepSeq, Piano, Play, Rewind, Record, AppLogo, More, Mixer, Tempo, Collapse,
@@ -131,6 +134,7 @@ impl IconId {
             FavoriteOn, AddSmall, Confirm, Done, Filter, Music, Download, Randomize, CloudSync,
             SnapOff, SoloClip, Undo, Redo, Knob, Hide, Stop, GraphLane, ChevronDown, RackTab,
             Expand, SampleBrowser, Navigator, MidiClip, Pencil,
+            ChevronLeft, ChevronRight,
         ]
     };
 }
@@ -787,6 +791,8 @@ pub fn icon_shapes(id: IconId, square: Rect, color: Color32) -> Vec<Shape> {
             }
         }
         ChevronDown => p.line(&[(13.0, 19.0), (24.0, 30.0), (35.0, 19.0)], 3.5),
+        ChevronLeft => p.line(&[(29.0, 12.0), (18.0, 24.0), (29.0, 36.0)], 3.5),
+        ChevronRight => p.line(&[(19.0, 12.0), (30.0, 24.0), (19.0, 36.0)], 3.5),
         RackTab => {
             p.rect(12.0, 12.0, 36.0, 23.0, 3.5);
             p.rect(12.0, 25.0, 36.0, 36.0, 3.5);

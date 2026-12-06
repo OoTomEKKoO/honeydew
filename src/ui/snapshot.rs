@@ -520,22 +520,16 @@ fn the_dual_filter_overlays_are_written_as_pictures() {
 
 /// The rack's navigator bar (design stage) over a stylised rack: cards as plain frames, a transport strip under it with the
 /// navigator button lit. `current` is the pill of the card the rack is on; folded modules are outlines.
-fn render_rack_navigator(
-    name: &str,
-    modules: &[u16],
-    anchor: usize,
-    in_view: &[usize],
-    off: &[usize],
-) {
+fn render_rack_navigator(name: &str, modules: &[u16], anchor: usize, off: &[usize]) {
     use crate::ui::rack_navigator::{self as nav, Pill};
     let m = Metrics::from_pixels_per_point(1.0, UI_SCALE_PERCENT);
     let u = m.u_px();
     let (w, h) = (
         (CARD_WIDTH_U * u + 2.0 * MARGIN) as usize,
-        (21.0 * u + 2.0 * MARGIN) as usize,
+        (21.6 * u + 2.0 * MARGIN) as usize,
     );
     let area = Rect::from_min_size(pos2(MARGIN, MARGIN), vec2(CARD_WIDTH_U * u, 18.0 * u));
-    let transport = Rect::from_min_size(area.left_bottom(), vec2(area.width(), 3.0 * u));
+    let transport = Rect::from_min_size(area.left_bottom(), vec2(area.width(), 3.5 * u));
     let codes = modules;
     let pills: Vec<Pill> = codes
         .iter()
@@ -543,7 +537,6 @@ fn render_rack_navigator(
         .map(|(i, &id)| Pill {
             code: nav::code(id),
             enabled: !off.contains(&i),
-            in_view: in_view.contains(&i),
             anchor: i == anchor,
         })
         .collect();
@@ -581,14 +574,7 @@ fn render_rack_navigator(
                 );
                 top = card.bottom() + 0.4 * u;
             }
-            painter.rect_filled(transport, 0.0, Color32::from_rgb(28, 30, 38));
-            painter.text(
-                transport.center(),
-                egui::Align2::CENTER_CENTER,
-                "transport    (navigator button lit)",
-                egui::FontId::proportional(u * 0.5),
-                Color32::from_gray(150),
-            );
+            crate::ui::main_screen::preview_transport(ui, cx, transport, true);
             let bar = nav::bar_rect(area, cx.m);
             nav::draw(ui, cx, bar, &pills, HEADER);
         });
@@ -611,7 +597,7 @@ fn the_rack_navigator_is_written_as_pictures() {
     let many = [
         29, 3, 6, 9, 1011, 1013, 12, 11, 5, 1010, 4, 8, 14, 13, 41, 46, 36, 33, 24, 26,
     ];
-    render_rack_navigator("rack_navigator_top", &few, 0, &[0, 1], &[]);
-    render_rack_navigator("rack_navigator_scrolled", &few, 4, &[4, 5, 6], &[2, 8]);
-    render_rack_navigator("rack_navigator_many", &many, 9, &[9, 10, 11], &[2, 12]);
+    render_rack_navigator("rack_navigator_top", &few, 0, &[]);
+    render_rack_navigator("rack_navigator_scrolled", &few, 4, &[2, 8]);
+    render_rack_navigator("rack_navigator_many", &many, 9, &[2, 12]);
 }

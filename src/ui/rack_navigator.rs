@@ -90,9 +90,8 @@ pub struct Pill {
     pub code: &'static str,
     /// The module is switched on (a ring in the channel colour); a module that is off has none.
     pub enabled: bool,
-    /// The card is in the rack's view now (a half fill).
-    pub in_view: bool,
-    /// The first card in view: the row slides to keep it in the bar.
+    /// The card the rack is snapped to, the active one (a full fill in the channel colour); the row slides to keep it in
+    /// the bar.
     pub anchor: bool,
 }
 
@@ -147,18 +146,18 @@ pub fn draw(ui: &mut Ui, cx: &UiCtx, rect: Rect, pills: &[Pill], ink: Color32) {
             continue;
         }
         let round = r.height() / 2.0;
-        // In view: a half fill. Switched on: a ring in the channel colour. Folded modules look like the others.
-        if pill.in_view {
-            painter.rect_filled(r, round, ink.gamma_multiply(0.3));
+        // The active module: a full fill. Switched on: a ring in the channel colour. Folded modules look like the others.
+        if pill.anchor {
+            painter.rect_filled(r, round, ink);
         } else {
             painter.rect_filled(r, round, colors.control_fill.to_color32());
         }
         if pill.enabled {
             painter.rect_stroke(r, round, Stroke::new(m.t() * 1.4, ink), StrokeKind::Inside);
         }
-        let label = match (pill.enabled, pill.in_view) {
-            (true, _) => text,
-            (false, true) => text.gamma_multiply(0.8),
+        let label = match (pill.anchor, pill.enabled) {
+            (true, _) => Color32::BLACK,
+            (false, true) => text,
             (false, false) => text.gamma_multiply(0.55),
         };
         painter.text(

@@ -2375,6 +2375,10 @@ pub struct TransportSlots {
     pub play: Rect,
     pub bpm: Rect,
     pub control: Rect,
+    /// The rack's steppers (design stage): left of REC and right of CONTROL, in the rack view; they move the active
+    /// module one back or on.
+    pub step_prev: Rect,
+    pub step_next: Rect,
     pub solo: Rect,
     pub undo: Rect,
     pub redo: Rect,
@@ -2490,6 +2494,8 @@ pub fn transport_slots(
         play: centre(2.0),
         bpm: centre(3.0),
         control,
+        step_prev: centre(-1.0),
+        step_next: centre(5.0),
         solo: solo_slot,
         undo,
         redo,
@@ -2504,6 +2510,72 @@ fn transport_slot(rect: Rect, i: f32, m: &Metrics) -> Rect {
     let slot_w = m.u(SLOT_W);
     let left = rect.center().x + (i - 2.5) * slot_w;
     Rect::from_x_y_ranges(left..=left + slot_w, rect.y_range())
+}
+
+/// A picture of the transport bar's centre group with the rack's steppers (design stage, preview pictures only): the real
+/// slots and the real button look, over `bar`.
+#[cfg(test)]
+pub(crate) fn preview_transport(ui: &mut egui::Ui, cx: &UiCtx, bar: Rect, rack: bool) {
+    let m = cx.m;
+    let slots = transport_slots(bar, bar.top(), false, false, false, m);
+    ui.painter()
+        .rect_filled(bar, 0.0, cx.theme.colors.background.to_color32());
+    let mut draw = |name: &str, slot: Rect, look: BarButton| {
+        bar_button(ui, cx, Id::new(("preview", name.to_owned())), slot, look);
+    };
+    draw("mixer", slots.mixer, BarButton::icon(IconId::Mixer).ring());
+    draw(
+        "clip",
+        slots.clip_editor,
+        BarButton::icon(IconId::MidiClip).ring(),
+    );
+    draw(
+        "browser",
+        slots.browser,
+        BarButton::icon(IconId::SampleBrowser).ring(),
+    );
+    draw(
+        "navigator",
+        slots.navigator,
+        BarButton::icon(IconId::Navigator).lit(rack).ring(),
+    );
+    draw(
+        "keys",
+        slots.keys,
+        BarButton::icon(IconId::KeyboardSettings).ring(),
+    );
+    if rack {
+        draw(
+            "prev",
+            slots.step_prev,
+            BarButton::icon(IconId::ChevronLeft).ring(),
+        );
+        draw(
+            "next",
+            slots.step_next,
+            BarButton::icon(IconId::ChevronRight).ring(),
+        );
+    }
+    draw(
+        "rec",
+        slots.rec,
+        BarButton::icon(IconId::Record).caption("REC"),
+    );
+    draw(
+        "rewind",
+        slots.rewind,
+        BarButton::icon(IconId::Rewind).caption("REWIND"),
+    );
+    draw("play", slots.play, BarButton::icon(IconId::Play).ring());
+    draw("bpm", slots.bpm, BarButton::default().caption("BPM"));
+    draw(
+        "control",
+        slots.control,
+        BarButton::icon(IconId::Knob).caption("CONTROL"),
+    );
+    draw("undo", slots.undo, BarButton::icon(IconId::Undo));
+    draw("redo", slots.redo, BarButton::icon(IconId::Redo));
+    draw("hide", slots.hide, BarButton::icon(IconId::Hide));
 }
 
 /// The song scale's name in the bar: the short root name and the scale, e.g. `G Minor Natural`, while the project
