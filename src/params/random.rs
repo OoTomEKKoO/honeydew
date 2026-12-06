@@ -20,7 +20,7 @@ const PAGE: [P; PARAMS] = {
     p[m::R_SHAPE] = P::menu("Shape", 0.0, SHAPES);
     p[m::R_CHAOS] = P::cont("Chaos", 1.0, Display::linear(0.0, 100.0, 0, " %"));
     p[m::R_STEPS] = P::cont("Steps", 0.3, Display::linear(2.0, 16.0, 0, ""));
-    p[m::R_SEED] = P::cont("Seed", 0.0, Display::linear(1.0, 256.0, 0, ""));
+    p[m::R_SEED] = P::cont("Pattern", 0.0, Display::linear(1.0, 256.0, 0, ""));
     p
 };
 

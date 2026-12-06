@@ -227,7 +227,8 @@ fn rnd(seed: u32, n: u32) -> f32 {
 pub fn random_y(params: &[f32], cycle: u32, notes: u32, phase: f32) -> f32 {
     let v = |i: usize| params.get(i).copied().unwrap_or(0.0);
     let shape = (((R_SHAPES.len() - 1) as f32) * v(R_SHAPE).clamp(0.0, 1.0)).round() as usize;
-    let chaos = v(R_CHAOS).clamp(0.0, 1.0);
+    // The knob's travel is bent (a square root) so that the first half of it already strays far from the middle.
+    let chaos = v(R_CHAOS).clamp(0.0, 1.0).sqrt();
     let seed = (v(R_SEED).clamp(0.0, 1.0) * 255.0).round() as u32 + 1;
     let value = |n: u32| 0.5 + (rnd(seed, n) - 0.5) * chaos;
     let phase = phase.clamp(0.0, 1.0);
@@ -252,7 +253,7 @@ pub fn random_y(params: &[f32], cycle: u32, notes: u32, phase: f32) -> f32 {
             let at = |n: u32| {
                 let mut sum = 0.5;
                 for k in 0..8 {
-                    sum += (rnd(seed, n.wrapping_sub(k)) - 0.5) * 0.4 * chaos;
+                    sum += (rnd(seed, n.wrapping_sub(k)) - 0.5) * 0.7 * chaos;
                 }
                 sum.clamp(0.0, 1.0)
             };

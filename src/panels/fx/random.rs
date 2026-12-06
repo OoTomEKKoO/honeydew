@@ -1,7 +1,7 @@
 //! Random modulator (`honeydew_audio::mseg::RANDOM`): the MSEG's card with another top. Where the MSEG draws its curve
 //! editor, this one draws what the random wave does now: a trace that runs from right to left as the values arrive, with a
 //! dot on the newest. Under it the dropdowns (the target, the shape, the trigger and `Map`; the rate, its speed, the
-//! polarity and the colour) and the knobs (Amount, Smooth, Chaos, Steps, Seed, and Hz while the trigger is Free).
+//! polarity and the colour) and the knobs (Amount, Smooth, Chaos, Steps, Pattern, and Hz while the trigger is Free).
 //! Everything is on this one page; the rack wires its `Dest` and `Map` as the MSEG's ([`crate::panels::mseg_dest`]).
 
 use eframe::egui::{Color32, Id, Pos2, Rect, Shape, Stroke, Ui, pos2};
@@ -177,7 +177,7 @@ pub(in crate::panels) fn panel() -> Panel {
             knob(11, "Smooth").p(b + SMOOTH),
             knob(12, "Chaos").p(b + R_CHAOS),
             knob(13, "Steps").p(b + R_STEPS),
-            knob(14, "Seed").p(b + R_SEED),
+            knob(14, "Pattern").p(b + R_SEED),
             knob(15, "Hz").p(b + HZ).show(Show::Flag(FREE, 1)),
         ])
         .h(Size::U(KNOBS)),

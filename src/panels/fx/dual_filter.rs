@@ -201,7 +201,8 @@ fn response_picture(
     _ink: Color32,
 ) -> Vec<usize> {
     let (m, colors) = (cx.m, &cx.theme.colors);
-    let params = padded(&module.params);
+    // What the picture shows is what sounds: a param a modulator moves is read at its live value.
+    let params = padded(&super::wavetable_osc::live_params(ui, module, state));
     let gains = d::balance_gains(params[d::P_BAL]);
     let drawn = [0, 1].map(|which| gains[which] > 0.0 && !d::is_off(&params, which));
     // How far the audio moves the cut-offs now: only asked for (and the picture only repainted) when something moves.

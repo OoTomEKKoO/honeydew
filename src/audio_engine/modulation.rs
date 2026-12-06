@@ -377,6 +377,8 @@ mod tests {
             plateaus.len()
         );
         assert!(run.iter().all(|v| (0.0..=1.0).contains(v)), "{run:?}");
+        // The dot on the target's ring reports the live value, as an MSEG's does.
+        assert!(!engine.modulation.shown[0].value.is_nan(), "the dot runs");
     }
 
     #[test]

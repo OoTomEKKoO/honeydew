@@ -107,7 +107,7 @@ fn project(rect: Rect, depth: f32, x: f32, s: f32) -> Pos2 {
 /// The module's params as they sound now: each one an MSEG modulates at the value the MSEG has it at this frame
 /// ([`crate::panels::modulation_now`], there while the song plays or a free-running envelope moves), the others as they
 /// are. Only params with a ring on the card are asked, so an unmodulated card costs nothing.
-fn live_params(ui: &Ui, module: &ModuleInstance, state: &PanelState) -> Vec<f32> {
+pub(super) fn live_params(ui: &Ui, module: &ModuleInstance, state: &PanelState) -> Vec<f32> {
     let mut params = module.params.clone();
     for &index in state.rings.keys() {
         if let Some(now) = crate::panels::modulation_now(ui, module.instance_id, index)
