@@ -934,3 +934,1023 @@ fn the_random_card_is_written_as_a_picture() {
         None,
     );
 }
+
+// ---------------------------------------------------------------------------------------------------------------------
+// DRAFTS of the Advanced Step Sequencer (design stage, owner's brief of day 6). Pictures only: nothing of it exists in
+// the app yet. They are drawn with plain shapes so that the layout, the spacing and the colours can be agreed on first.
+// ---------------------------------------------------------------------------------------------------------------------
+
+/// Draws `draw(painter, u, rect)` on a `w_u` × `h_u` U board and writes `<name>.png` (the steppers picture's rig).
+fn render_drawing(name: &str, w_u: f32, h_u: f32, draw: &dyn Fn(&egui::Painter, f32, Rect)) {
+    let m = Metrics::from_pixels_per_point(1.0, UI_SCALE_PERCENT);
+    let u = m.u_px();
+    let (w, h) = (
+        (w_u * u + 2.0 * MARGIN) as usize,
+        (h_u * u + 2.0 * MARGIN) as usize,
+    );
+    let area = Rect::from_min_size(pos2(MARGIN, MARGIN), vec2(w_u * u, h_u * u));
+    let mut rig = Offscreen::with_app_font();
+    rig.ctx.set_pixels_per_point(1.0);
+    rig.scale_percent = UI_SCALE_PERCENT;
+    rig.theme_id = THEME_ID;
+    rig.screen = Rect::from_min_size(pos2(0.0, 0.0), vec2(w as f32, h as f32));
+    let mut canvas = Canvas::new(w, h);
+    for _ in 0..3 {
+        let out = rig.full_frame(Vec::new(), &mut |ui, _cx| {
+            draw(ui.painter(), u, area);
+        });
+        canvas.textures(&out);
+        canvas = {
+            let mut next = Canvas {
+                px: Canvas::new(w, h).px,
+                ..canvas
+            };
+            next.paint(&rig.ctx, out);
+            next
+        };
+    }
+    println!("preview written: {}", canvas.save(name).display());
+}
+
+/// Text helper of the drafts: `size` in U, anchored at `at`.
+fn t(p: &egui::Painter, u: f32, at: egui::Pos2, a: egui::Align2, s: &str, size: f32, c: Color32) {
+    p.text(at, a, s, egui::FontId::proportional(u * size), c);
+}
+
+/// A rounded chip (button) with a centred label; `on` fills it with `ink`.
+fn chip(p: &egui::Painter, u: f32, r: Rect, label: &str, on: bool, ink: Color32) {
+    let fill = if on {
+        ink
+    } else {
+        Color32::from_rgb(52, 56, 68)
+    };
+    let text = if on {
+        Color32::from_rgb(20, 20, 24)
+    } else {
+        Color32::from_gray(225)
+    };
+    p.rect_filled(r, 0.3 * u, fill);
+    t(
+        p,
+        u,
+        r.center(),
+        egui::Align2::CENTER_CENTER,
+        label,
+        0.5,
+        text,
+    );
+}
+
+/// The compact top bar under the ruler: lane name, Len, Euclid, Random/Mutate, Shift, Clear. `h` is its height.
+fn draft_top_bar(p: &egui::Painter, u: f32, bar: Rect, ink: Color32, lane: &str, len: &str) {
+    p.rect_filled(bar, 0.0, Color32::from_rgb(30, 32, 40));
+    let h = bar.height();
+    let y = bar.top() + 0.18 * h;
+    let ch = 0.64 * h;
+    let xc = std::cell::Cell::new(bar.left() + 0.5 * u);
+    let put = |w: f32, label: &str, on: bool| {
+        let r = Rect::from_min_size(pos2(xc.get(), y), vec2(w * u, ch));
+        chip(p, u, r, label, on, ink);
+        xc.set(xc.get() + (w + 0.25) * u);
+    };
+    let tag = |label: &str| {
+        let at = pos2(xc.get(), bar.center().y);
+        t(
+            p,
+            u,
+            at,
+            egui::Align2::LEFT_CENTER,
+            label,
+            0.42,
+            Color32::from_gray(140),
+        );
+        xc.set(xc.get() + (0.28 * label.len() as f32 + 0.5) * u);
+    };
+    let gap = |w: f32| xc.set(xc.get() + w * u);
+    // The lane the bar is for, in its colour.
+    let lane_rect = Rect::from_min_size(pos2(xc.get(), y), vec2(4.2 * u, ch));
+    p.rect_filled(lane_rect, 0.3 * u, ink.gamma_multiply(0.25));
+    p.rect_stroke(
+        lane_rect,
+        0.3 * u,
+        egui::Stroke::new(2.0, ink),
+        egui::StrokeKind::Inside,
+    );
+    t(
+        p,
+        u,
+        lane_rect.center(),
+        egui::Align2::CENTER_CENTER,
+        lane,
+        0.55,
+        ink,
+    );
+    gap(4.7);
+    // LEN: stepper.
+    tag("LEN");
+    put(1.1, "\u{25C0}", false);
+    put(1.5, len, false);
+    put(1.1, "\u{25B6}", false);
+    gap(0.5);
+    // EUCLID.
+    tag("EUCLID");
+    put(1.0, "5", false);
+    put(1.0, "ROT 2", false);
+    put(1.5, "APPLY", true);
+    gap(0.5);
+    // RANDOM and MUTATE.
+    tag("RANDOM");
+    put(1.7, "ROLL", false);
+    put(2.2, "MUTATE", false);
+    gap(0.5);
+    // SHIFT and CLEAR.
+    tag("SHIFT");
+    put(1.1, "\u{25C0}", false);
+    put(1.1, "\u{25B6}", false);
+    gap(0.5);
+    put(1.8, "CLEAR", false);
+}
+
+/// The step grid of the drafts: `rows` of (name, lane length, hits, fx on, lane playhead step, locks, velocity levels).
+struct DraftRow {
+    name: &'static str,
+    len: usize,
+    hits: &'static [usize],
+    fx: bool,
+    head: usize,
+    locks: &'static [usize],
+}
+
+fn draft_grid(
+    p: &egui::Painter,
+    u: f32,
+    area: Rect,
+    rows: &[DraftRow],
+    sel: usize,
+    ink: Color32,
+    steps: usize,
+) {
+    let header_w = 5.0 * u;
+    let row_h = area.height() / rows.len() as f32;
+    let cell_w = (area.width() - header_w) / steps as f32;
+    for (i, row) in rows.iter().enumerate() {
+        let top = area.top() + i as f32 * row_h;
+        let hdr = Rect::from_min_size(
+            pos2(area.left(), top),
+            vec2(header_w - 0.1 * u, row_h - 0.1 * u),
+        );
+        if i == sel {
+            p.rect_filled(hdr, 0.0, ink);
+            t(
+                p,
+                u,
+                hdr.left_center() + vec2(0.4 * u, -0.45 * u),
+                egui::Align2::LEFT_CENTER,
+                row.name,
+                0.62,
+                Color32::from_rgb(20, 20, 24),
+            );
+        } else {
+            p.rect_filled(hdr, 0.0, Color32::from_rgb(34, 36, 45));
+            t(
+                p,
+                u,
+                hdr.left_center() + vec2(0.4 * u, -0.45 * u),
+                egui::Align2::LEFT_CENTER,
+                row.name,
+                0.62,
+                ink,
+            );
+        }
+        let sub = if i == sel {
+            Color32::from_rgb(40, 40, 46)
+        } else {
+            Color32::from_gray(150)
+        };
+        // The lane's own length, and a Lane FX chip.
+        t(
+            p,
+            u,
+            hdr.left_center() + vec2(0.4 * u, 0.5 * u),
+            egui::Align2::LEFT_CENTER,
+            &format!("{} steps", row.len),
+            0.42,
+            sub,
+        );
+        if row.fx {
+            let r = Rect::from_center_size(
+                hdr.right_center() - vec2(0.9 * u, 0.0),
+                vec2(1.3 * u, 0.7 * u),
+            );
+            p.rect_stroke(
+                r,
+                0.2 * u,
+                egui::Stroke::new(1.5, sub),
+                egui::StrokeKind::Inside,
+            );
+            t(
+                p,
+                u,
+                r.center(),
+                egui::Align2::CENTER_CENTER,
+                "FX",
+                0.4,
+                sub,
+            );
+        }
+        for s in 0..steps {
+            let x = area.left() + header_w + s as f32 * cell_w;
+            let cell = Rect::from_min_size(pos2(x, top), vec2(cell_w - 0.08 * u, row_h - 0.1 * u));
+            let beat_odd = (s / 4) % 2 == 1;
+            let base = if beat_odd {
+                Color32::from_rgb(40, 43, 54)
+            } else {
+                Color32::from_rgb(50, 54, 66)
+            };
+            let beyond = s >= row.len;
+            if beyond {
+                // Past the lane's length: dark, with a thin hatch, no touch.
+                p.rect_filled(cell, 0.0, Color32::from_rgb(24, 25, 31));
+                p.line_segment(
+                    [cell.left_bottom(), cell.right_top()],
+                    egui::Stroke::new(1.0, Color32::from_rgb(40, 42, 52)),
+                );
+            } else {
+                p.rect_filled(cell, 0.0, base);
+            }
+            if !beyond && row.hits.contains(&(s % row.len)) && s < row.len {
+                p.rect_filled(cell, 0.0, ink);
+                if row.locks.contains(&s) {
+                    p.circle_filled(
+                        cell.right_top() + vec2(-0.3 * u, 0.3 * u),
+                        0.17 * u,
+                        Color32::from_rgb(255, 224, 80),
+                    );
+                }
+            }
+        }
+        // Each lane has its own playhead (a bright bar on the step it stands on).
+        let hx = area.left() + header_w + row.head as f32 * cell_w;
+        p.rect_filled(
+            Rect::from_min_size(pos2(hx, top), vec2(0.14 * u, row_h - 0.1 * u)),
+            0.0,
+            Color32::WHITE,
+        );
+    }
+}
+
+fn draft_rows() -> Vec<DraftRow> {
+    vec![
+        DraftRow {
+            name: "Kick",
+            len: 16,
+            hits: &[0, 4, 8, 10, 12],
+            fx: false,
+            head: 9,
+            locks: &[8],
+        },
+        DraftRow {
+            name: "Snare",
+            len: 16,
+            hits: &[4, 12, 15],
+            fx: true,
+            head: 9,
+            locks: &[12, 15],
+        },
+        DraftRow {
+            name: "Hat",
+            len: 12,
+            hits: &[0, 2, 4, 6, 8, 10],
+            fx: true,
+            head: 9,
+            locks: &[2, 6, 10],
+        },
+        DraftRow {
+            name: "Clap",
+            len: 16,
+            hits: &[4, 12],
+            fx: false,
+            head: 9,
+            locks: &[],
+        },
+        DraftRow {
+            name: "Perc",
+            len: 5,
+            hits: &[0, 2, 3],
+            fx: false,
+            head: 4,
+            locks: &[2],
+        },
+        DraftRow {
+            name: "Tom",
+            len: 7,
+            hits: &[1, 4, 6],
+            fx: false,
+            head: 2,
+            locks: &[],
+        },
+    ]
+}
+
+/// The ruler under the title: step numbers with the beat marks.
+fn draft_ruler(p: &egui::Painter, u: f32, r: Rect, steps: usize) {
+    p.rect_filled(r, 0.0, Color32::from_rgb(26, 28, 35));
+    let header_w = 5.0 * u;
+    t(
+        p,
+        u,
+        r.left_center() + vec2(0.5 * u, 0.0),
+        egui::Align2::LEFT_CENTER,
+        "SWING",
+        0.5,
+        Color32::from_gray(180),
+    );
+    let cell_w = (r.width() - header_w) / steps as f32;
+    for s in (0..steps).step_by(4) {
+        let x = r.left() + header_w + s as f32 * cell_w;
+        t(
+            p,
+            u,
+            pos2(x + 0.15 * u, r.center().y),
+            egui::Align2::LEFT_CENTER,
+            &format!("{}", s / 4 + 1),
+            0.5,
+            Color32::from_gray(190),
+        );
+    }
+}
+
+/// Picture 1: the whole editor in landscape: ruler, the new top bar, the grid with per-lane lengths and playheads, and
+/// the slim lock strip at the bottom.
+#[test]
+fn the_advanced_step_sequencer_layout_is_written_as_a_picture() {
+    let ink = HEADER;
+    render_drawing("stepseq_layout", 40.0, 18.0, &|p, u, a| {
+        p.rect_filled(a, 0.0, Color32::from_rgb(22, 23, 29));
+        let ruler = Rect::from_min_size(a.left_top(), vec2(a.width(), 1.5 * u));
+        draft_ruler(p, u, ruler, 32);
+        let bar = Rect::from_min_size(ruler.left_bottom(), vec2(a.width(), 1.7 * u));
+        draft_top_bar(p, u, bar, ink, "Snare", "16");
+        let strip_h = 3.0 * u;
+        let grid = Rect::from_min_max(
+            bar.left_bottom() + vec2(0.0, 0.15 * u),
+            pos2(a.right(), a.bottom() - strip_h - 0.15 * u),
+        );
+        draft_grid(p, u, grid, &draft_rows(), 1, ink, 32);
+        // The lock strip: the old graph lane's place, now with a parameter picker.
+        let strip = Rect::from_min_max(pos2(a.left(), a.bottom() - strip_h), a.right_bottom());
+        p.rect_filled(strip, 0.0, Color32::from_rgb(30, 32, 40));
+        let pick = Rect::from_min_size(
+            strip.left_top() + vec2(0.4 * u, 0.4 * u),
+            vec2(4.2 * u, 1.0 * u),
+        );
+        chip(p, u, pick, "VELOCITY \u{25BE}", true, ink);
+        let pick2 = Rect::from_min_size(
+            strip.left_top() + vec2(0.4 * u, 1.6 * u),
+            vec2(4.2 * u, 1.0 * u),
+        );
+        chip(p, u, pick2, "+ LOCK PARAM", false, ink);
+        let header_w = 5.0 * u;
+        let cell_w = (a.width() - header_w) / 32.0;
+        for (s, v) in [(4usize, 0.9f32), (12, 0.8), (15, 0.5)] {
+            let x = a.left() + header_w + s as f32 * cell_w;
+            let hh = (strip_h - 0.6 * u) * v;
+            p.rect_filled(
+                Rect::from_min_max(
+                    pos2(x + 0.1 * u, strip.bottom() - 0.3 * u - hh),
+                    pos2(x + cell_w - 0.2 * u, strip.bottom() - 0.3 * u),
+                ),
+                0.1 * u,
+                ink,
+            );
+        }
+        t(
+            p,
+            u,
+            pos2(a.right() - 0.5 * u, strip.top() + 0.4 * u),
+            egui::Align2::RIGHT_TOP,
+            "SNARE \u{2022} step 4 \u{2022} 80 %",
+            0.45,
+            Color32::from_gray(160),
+        );
+    });
+}
+
+/// Picture 2: the popovers of the top bar (Len, Euclid with its ring, Random with probability) over a dimmed grid.
+#[test]
+fn the_advanced_step_sequencer_popovers_are_written_as_a_picture() {
+    let ink = HEADER;
+    render_drawing("stepseq_popovers", 40.0, 18.0, &|p, u, a| {
+        p.rect_filled(a, 0.0, Color32::from_rgb(22, 23, 29));
+        let ruler = Rect::from_min_size(a.left_top(), vec2(a.width(), 1.5 * u));
+        draft_ruler(p, u, ruler, 32);
+        let bar = Rect::from_min_size(ruler.left_bottom(), vec2(a.width(), 1.7 * u));
+        draft_top_bar(p, u, bar, ink, "Snare", "16");
+        let grid = Rect::from_min_max(bar.left_bottom() + vec2(0.0, 0.15 * u), a.right_bottom());
+        draft_grid(p, u, grid, &draft_rows(), 1, ink, 32);
+        p.rect_filled(grid, 0.0, Color32::from_black_alpha(150));
+        // Euclid popover: a ring of 16 steps with the hits spread over it, Hits and Rotation as big steppers.
+        let pop = Rect::from_min_size(
+            pos2(a.left() + 14.0 * u, bar.bottom() + 0.4 * u),
+            vec2(13.0 * u, 11.0 * u),
+        );
+        p.rect_filled(pop, 0.6 * u, Color32::from_rgb(40, 43, 54));
+        p.rect_stroke(
+            pop,
+            0.6 * u,
+            egui::Stroke::new(2.0, ink),
+            egui::StrokeKind::Inside,
+        );
+        t(
+            p,
+            u,
+            pop.left_top() + vec2(0.7 * u, 0.5 * u),
+            egui::Align2::LEFT_TOP,
+            "EUCLID \u{2022} SNARE",
+            0.6,
+            ink,
+        );
+        let c = pos2(pop.left() + 3.8 * u, pop.center().y + 0.6 * u);
+        let rad = 3.2 * u;
+        let hits = [0usize, 3, 6, 9, 12];
+        for k in 0..16 {
+            let ang = (k as f32 / 16.0) * std::f32::consts::TAU - std::f32::consts::FRAC_PI_2;
+            let pt = c + vec2(ang.cos(), ang.sin()) * rad;
+            let on = hits.contains(&k);
+            p.circle_filled(
+                pt,
+                if on { 0.45 * u } else { 0.22 * u },
+                if on { ink } else { Color32::from_gray(110) },
+            );
+        }
+        t(
+            p,
+            u,
+            c,
+            egui::Align2::CENTER_CENTER,
+            "5 / 16",
+            0.8,
+            Color32::WHITE,
+        );
+        let big = |y: f32, label: &str, val: &str| {
+            t(
+                p,
+                u,
+                pos2(pop.left() + 8.2 * u, y),
+                egui::Align2::LEFT_CENTER,
+                label,
+                0.45,
+                Color32::from_gray(150),
+            );
+            chip(
+                p,
+                u,
+                Rect::from_min_size(
+                    pos2(pop.left() + 8.2 * u, y + 0.5 * u),
+                    vec2(1.3 * u, 1.3 * u),
+                ),
+                "\u{2212}",
+                false,
+                ink,
+            );
+            chip(
+                p,
+                u,
+                Rect::from_min_size(
+                    pos2(pop.left() + 9.7 * u, y + 0.5 * u),
+                    vec2(1.6 * u, 1.3 * u),
+                ),
+                val,
+                false,
+                ink,
+            );
+            chip(
+                p,
+                u,
+                Rect::from_min_size(
+                    pos2(pop.left() + 11.4 * u, y + 0.5 * u),
+                    vec2(1.3 * u, 1.3 * u),
+                ),
+                "+",
+                false,
+                ink,
+            );
+        };
+        big(pop.top() + 2.4 * u, "HITS", "5");
+        big(pop.top() + 5.0 * u, "ROTATION", "2");
+        chip(
+            p,
+            u,
+            Rect::from_min_size(
+                pop.left_bottom() + vec2(8.2 * u, -2.2 * u),
+                vec2(4.5 * u, 1.5 * u),
+            ),
+            "APPLY TO SNARE",
+            true,
+            ink,
+        );
+        // Random popover: density and a probability toggle.
+        let rp = Rect::from_min_size(
+            pos2(a.left() + 28.0 * u, bar.bottom() + 0.4 * u),
+            vec2(11.0 * u, 7.5 * u),
+        );
+        p.rect_filled(rp, 0.6 * u, Color32::from_rgb(40, 43, 54));
+        p.rect_stroke(
+            rp,
+            0.6 * u,
+            egui::Stroke::new(2.0, ink),
+            egui::StrokeKind::Inside,
+        );
+        t(
+            p,
+            u,
+            rp.left_top() + vec2(0.7 * u, 0.5 * u),
+            egui::Align2::LEFT_TOP,
+            "RANDOM \u{2022} SNARE",
+            0.6,
+            ink,
+        );
+        let sl = |y: f32, label: &str, v: f32| {
+            t(
+                p,
+                u,
+                pos2(rp.left() + 0.7 * u, y),
+                egui::Align2::LEFT_CENTER,
+                label,
+                0.45,
+                Color32::from_gray(150),
+            );
+            let tr = Rect::from_min_size(
+                pos2(rp.left() + 0.7 * u, y + 0.6 * u),
+                vec2(9.6 * u, 0.5 * u),
+            );
+            p.rect_filled(tr, 0.25 * u, Color32::from_rgb(70, 74, 88));
+            p.rect_filled(
+                Rect::from_min_size(tr.left_top(), vec2(tr.width() * v, tr.height())),
+                0.25 * u,
+                ink,
+            );
+            p.circle_filled(
+                pos2(tr.left() + tr.width() * v, tr.center().y),
+                0.55 * u,
+                Color32::WHITE,
+            );
+        };
+        sl(rp.top() + 2.4 * u, "DENSITY 40 %", 0.4);
+        sl(rp.top() + 4.1 * u, "MUTATE AMOUNT 20 %", 0.2);
+        chip(
+            p,
+            u,
+            Rect::from_min_size(
+                rp.left_bottom() + vec2(0.7 * u, -1.9 * u),
+                vec2(4.6 * u, 1.4 * u),
+            ),
+            "ROLL NEW",
+            true,
+            ink,
+        );
+        chip(
+            p,
+            u,
+            Rect::from_min_size(
+                rp.left_bottom() + vec2(5.6 * u, -1.9 * u),
+                vec2(4.6 * u, 1.4 * u),
+            ),
+            "MUTATE",
+            false,
+            ink,
+        );
+        // Len popover: quick values.
+        let lp = Rect::from_min_size(
+            pos2(a.left() + 6.0 * u, bar.bottom() + 0.4 * u),
+            vec2(7.0 * u, 6.2 * u),
+        );
+        p.rect_filled(lp, 0.6 * u, Color32::from_rgb(40, 43, 54));
+        p.rect_stroke(
+            lp,
+            0.6 * u,
+            egui::Stroke::new(2.0, ink),
+            egui::StrokeKind::Inside,
+        );
+        t(
+            p,
+            u,
+            lp.left_top() + vec2(0.7 * u, 0.5 * u),
+            egui::Align2::LEFT_TOP,
+            "LANE LENGTH",
+            0.6,
+            ink,
+        );
+        for (i, v) in ["3", "5", "7", "8", "12", "16", "24", "32"]
+            .iter()
+            .enumerate()
+        {
+            let r = Rect::from_min_size(
+                lp.left_top()
+                    + vec2(
+                        0.7 * u + (i % 4) as f32 * 1.5 * u,
+                        2.0 * u + (i / 4) as f32 * 1.5 * u,
+                    ),
+                vec2(1.35 * u, 1.3 * u),
+            );
+            chip(p, u, r, v, *v == "16", ink);
+        }
+        t(
+            p,
+            u,
+            lp.left_bottom() + vec2(0.7 * u, -1.3 * u),
+            egui::Align2::LEFT_CENTER,
+            "1\u{2013}64 \u{2022} drag to set",
+            0.42,
+            Color32::from_gray(150),
+        );
+    });
+}
+
+/// Picture 3: P-locks of rack effects (a lock strip with a mapped parameter) and the Lane-FX mini chain of a row.
+#[test]
+fn the_advanced_step_sequencer_locks_and_lane_fx_are_written_as_a_picture() {
+    let ink = HEADER;
+    render_drawing("stepseq_locks_fx", 40.0, 18.0, &|p, u, a| {
+        p.rect_filled(a, 0.0, Color32::from_rgb(22, 23, 29));
+        let ruler = Rect::from_min_size(a.left_top(), vec2(a.width(), 1.5 * u));
+        draft_ruler(p, u, ruler, 32);
+        let bar = Rect::from_min_size(ruler.left_bottom(), vec2(a.width(), 1.7 * u));
+        draft_top_bar(p, u, bar, ink, "Hat", "12");
+        let strip_h = 5.2 * u;
+        let grid = Rect::from_min_max(
+            bar.left_bottom() + vec2(0.0, 0.15 * u),
+            pos2(a.right(), a.bottom() - strip_h - 0.15 * u),
+        );
+        draft_grid(p, u, grid, &draft_rows(), 2, ink, 32);
+        // A tall lock strip: the mapped parameter (Reverb > Size, a rack effect) as bars per step, a sweep tool.
+        let strip = Rect::from_min_max(pos2(a.left(), a.bottom() - strip_h), a.right_bottom());
+        p.rect_filled(strip, 0.0, Color32::from_rgb(30, 32, 40));
+        chip(
+            p,
+            u,
+            Rect::from_min_size(
+                strip.left_top() + vec2(0.4 * u, 0.4 * u),
+                vec2(4.2 * u, 1.0 * u),
+            ),
+            "REVERB \u{203A} SIZE \u{25BE}",
+            true,
+            Color32::from_rgb(255, 224, 80),
+        );
+        chip(
+            p,
+            u,
+            Rect::from_min_size(
+                strip.left_top() + vec2(0.4 * u, 1.6 * u),
+                vec2(4.2 * u, 1.0 * u),
+            ),
+            "SWEEP \u{2197}",
+            false,
+            ink,
+        );
+        chip(
+            p,
+            u,
+            Rect::from_min_size(
+                strip.left_top() + vec2(0.4 * u, 2.8 * u),
+                vec2(4.2 * u, 1.0 * u),
+            ),
+            "CLEAR LOCKS",
+            false,
+            ink,
+        );
+        let header_w = 5.0 * u;
+        let cell_w = (a.width() - header_w) / 32.0;
+        let vals = [
+            (0usize, 0.2f32),
+            (2, 0.35),
+            (4, 0.5),
+            (6, 0.65),
+            (8, 0.8),
+            (10, 0.95),
+        ];
+        for (s, v) in vals {
+            let x = a.left() + header_w + s as f32 * cell_w;
+            let hh = (strip_h - 1.0 * u) * v;
+            p.rect_filled(
+                Rect::from_min_max(
+                    pos2(x + 0.1 * u, strip.bottom() - 0.4 * u - hh),
+                    pos2(x + cell_w - 0.2 * u, strip.bottom() - 0.4 * u),
+                ),
+                0.1 * u,
+                Color32::from_rgb(255, 224, 80),
+            );
+        }
+        t(
+            p,
+            u,
+            pos2(a.right() - 0.5 * u, strip.top() + 0.4 * u),
+            egui::Align2::RIGHT_TOP,
+            "yellow = parameter locks \u{2022} step 8 \u{2022} 80 %",
+            0.45,
+            Color32::from_gray(160),
+        );
+        // Lane FX sheet: three slots on the row, with a mini knob row.
+        let sheet = Rect::from_min_size(
+            pos2(a.left() + 6.0 * u, bar.bottom() + 1.0 * u),
+            vec2(19.0 * u, 7.0 * u),
+        );
+        p.rect_filled(sheet, 0.6 * u, Color32::from_rgb(40, 43, 54));
+        p.rect_stroke(
+            sheet,
+            0.6 * u,
+            egui::Stroke::new(2.0, ink),
+            egui::StrokeKind::Inside,
+        );
+        t(
+            p,
+            u,
+            sheet.left_top() + vec2(0.7 * u, 0.5 * u),
+            egui::Align2::LEFT_TOP,
+            "LANE FX \u{2022} HAT (before the mixer, no aux send)",
+            0.55,
+            ink,
+        );
+        for (i, (name, on)) in [("FILTER", true), ("BITCRUSH", true), ("DELAY", false)]
+            .iter()
+            .enumerate()
+        {
+            let r = Rect::from_min_size(
+                sheet.left_top() + vec2(0.7 * u + i as f32 * 6.1 * u, 1.9 * u),
+                vec2(5.8 * u, 4.6 * u),
+            );
+            p.rect_filled(r, 0.4 * u, Color32::from_rgb(34, 36, 45));
+            chip(
+                p,
+                u,
+                Rect::from_min_size(
+                    r.left_top() + vec2(0.3 * u, 0.3 * u),
+                    vec2(2.9 * u, 1.0 * u),
+                ),
+                name,
+                *on,
+                ink,
+            );
+            t(
+                p,
+                u,
+                r.right_top() + vec2(-0.4 * u, 0.8 * u),
+                egui::Align2::RIGHT_CENTER,
+                if *on { "ON" } else { "OFF" },
+                0.42,
+                Color32::from_gray(150),
+            );
+            for k in 0..2 {
+                let kc = r.left_top() + vec2(1.8 * u + k as f32 * 2.4 * u, 3.2 * u);
+                p.circle_stroke(kc, 0.8 * u, egui::Stroke::new(3.0, Color32::from_gray(90)));
+                p.circle_stroke(
+                    kc,
+                    0.8 * u,
+                    egui::Stroke::new(3.0, if *on { ink } else { Color32::from_gray(70) }),
+                );
+                t(
+                    p,
+                    u,
+                    kc + vec2(0.0, 1.35 * u),
+                    egui::Align2::CENTER_CENTER,
+                    ["CUTOFF", "RES"][k],
+                    0.34,
+                    Color32::from_gray(160),
+                );
+            }
+        }
+    });
+}
+
+/// The real step sequencer (today's design) written as `stepseq_today.png`: six pads, a one-bar clip with hits. The
+/// baseline the drafts have to stay close to.
+struct DraftKit;
+
+impl crate::ui::step_seq::DrumPads for DraftKit {
+    fn count(&self) -> usize {
+        6
+    }
+    fn names(&self, pad: usize) -> (&str, &str) {
+        [
+            ("Kick", "808 Kick"),
+            ("Snare", "808 Snare"),
+            ("Hat", "808 Hat"),
+            ("Clap", "808 Clap"),
+            ("Perc", "Rim"),
+            ("Tom", "Low Tom"),
+        ][pad]
+    }
+    fn midi_note(&self, _: usize) -> Option<u8> {
+        None
+    }
+    fn custom_name(&self, _: usize) -> &str {
+        ""
+    }
+}
+
+#[test]
+fn the_step_sequencer_of_today_is_written_as_a_picture() {
+    use crate::song::{ChannelKind, Event, LaneKind, Song};
+    let mut song = Song::default();
+    song.add_channel(ChannelKind::Drums);
+    let hits: [&[u32]; 6] = [
+        &[0, 4, 8, 10, 12],
+        &[4, 12, 15],
+        &[0, 2, 4, 6, 8, 10, 12, 14],
+        &[4, 12],
+        &[0, 2, 3],
+        &[1, 4, 6],
+    ];
+    let lane = song.channels[1]
+        .lanes
+        .iter()
+        .position(|l| l.kind == LaneKind::Drums)
+        .unwrap_or(0);
+    let clip = song.channels[1].lanes[lane].add_clip(0, 4.0);
+    let step: u32 = 32;
+    for (pad, steps) in hits.iter().enumerate() {
+        for &s in *steps {
+            clip.events.push(Event::Drum {
+                pos: s * step,
+                len_beats: 0.25,
+                pad: pad as u8,
+                velocity: 200,
+                pan: 127,
+                value: Event::DEFAULT_PITCH,
+                repeat: 0,
+            });
+        }
+    }
+    let id = clip.id;
+    let mut view = crate::ui::step_seq::StepSeqView::default();
+    (view.lane, view.clip, view.selected) = (lane, Some(id), 1);
+    // The view itself needs the rig's UiCtx: drawn through a second picture of the same size.
+    let m = Metrics::from_pixels_per_point(1.0, UI_SCALE_PERCENT);
+    let u = m.u_px();
+    let (w, h) = (
+        (40.0 * u + 2.0 * MARGIN) as usize,
+        (18.0 * u + 2.0 * MARGIN) as usize,
+    );
+    let area = Rect::from_min_size(pos2(MARGIN, MARGIN), vec2(40.0 * u, 18.0 * u));
+    let mut rig = Offscreen::with_app_font();
+    rig.ctx.set_pixels_per_point(1.0);
+    rig.scale_percent = UI_SCALE_PERCENT;
+    rig.theme_id = THEME_ID;
+    rig.screen = Rect::from_min_size(pos2(0.0, 0.0), vec2(w as f32, h as f32));
+    let mut canvas = Canvas::new(w, h);
+    for _ in 0..4 {
+        let out = rig.full_frame(Vec::new(), &mut |ui, cx| {
+            let mut child = ui.new_child(egui::UiBuilder::new().max_rect(area));
+            let _ = view.show(&mut child, cx, &song, 1, &DraftKit);
+        });
+        canvas.textures(&out);
+        canvas = {
+            let mut next = Canvas {
+                px: Canvas::new(w, h).px,
+                ..canvas
+            };
+            next.paint(&rig.ctx, out);
+            next
+        };
+    }
+    println!(
+        "preview written: {}",
+        canvas.save("stepseq_today").display()
+    );
+}
+
+/// The step sequencer with the new top bar, in today's style: the real view, cut at the ruler, with the bar between the
+/// ruler and the grid (the real grid moved down), the lane lengths dimmed, a playhead per lane and lock dots on hits.
+#[test]
+fn the_step_sequencer_with_its_new_bar_is_written_as_a_picture() {
+    use crate::song::{ChannelKind, Event, LaneKind, Song};
+    let mut song = Song::default();
+    song.add_channel(ChannelKind::Drums);
+    let hits: [&[u32]; 6] = [
+        &[0, 4, 8, 10, 12],
+        &[4, 12, 15],
+        &[0, 2, 4, 6, 8, 10],
+        &[4, 12],
+        &[0, 2, 3],
+        &[1, 4, 6],
+    ];
+    let lane = song.channels[1]
+        .lanes
+        .iter()
+        .position(|l| l.kind == LaneKind::Drums)
+        .unwrap_or(0);
+    let clip = song.channels[1].lanes[lane].add_clip(0, 4.0);
+    for (pad, steps) in hits.iter().enumerate() {
+        for &s in *steps {
+            clip.events.push(Event::Drum {
+                pos: s * 32,
+                len_beats: 0.25,
+                pad: pad as u8,
+                velocity: 200,
+                pan: 127,
+                value: Event::DEFAULT_PITCH,
+                repeat: 0,
+            });
+        }
+    }
+    let id = clip.id;
+    let mut view = crate::ui::step_seq::StepSeqView::default();
+    (view.lane, view.clip, view.selected) = (lane, Some(id), 1);
+    let m = Metrics::from_pixels_per_point(1.0, UI_SCALE_PERCENT);
+    let u = m.u_px();
+    let (w, h) = (
+        (40.0 * u + 2.0 * MARGIN) as usize,
+        (19.5 * u + 2.0 * MARGIN) as usize,
+    );
+    let area = Rect::from_min_size(pos2(MARGIN, MARGIN), vec2(40.0 * u, 19.5 * u));
+    let ruler_h = 1.625 * u;
+    let bar_h = 1.5 * u;
+    let ink = Color32::from_rgb(242, 44, 60);
+    let mut rig = Offscreen::with_app_font();
+    rig.ctx.set_pixels_per_point(1.0);
+    // The real view is shown twice (cut into the ruler and the grid): the same widget ids are no mistake here.
+    rig.ctx.options_mut(|o| o.warn_on_id_clash = false);
+    rig.scale_percent = UI_SCALE_PERCENT;
+    rig.theme_id = THEME_ID;
+    rig.screen = Rect::from_min_size(pos2(0.0, 0.0), vec2(w as f32, h as f32));
+    let mut canvas = Canvas::new(w, h);
+    for _ in 0..4 {
+        let out = rig.full_frame(Vec::new(), &mut |ui, cx| {
+            // The ruler strip of the real view.
+            let top = Rect::from_min_size(area.left_top(), vec2(area.width(), ruler_h));
+            let mut c1 = ui.new_child(egui::UiBuilder::new().max_rect(area));
+            c1.set_clip_rect(top);
+            let _ = view.show(&mut c1, cx, &song, 1, &DraftKit);
+            // The grid of the real view, a bar lower.
+            let below = Rect::from_min_max(
+                pos2(area.left(), area.top() + ruler_h + bar_h),
+                area.right_bottom(),
+            );
+            let mut c2 =
+                ui.new_child(egui::UiBuilder::new().max_rect(area.translate(vec2(0.0, bar_h))));
+            c2.set_clip_rect(below);
+            let _ = view.show(&mut c2, cx, &song, 1, &DraftKit);
+            let p = ui.painter();
+            let bar = Rect::from_min_size(
+                area.left_top() + vec2(0.0, ruler_h),
+                vec2(area.width(), bar_h),
+            );
+            draft_top_bar(p, u, bar, ink, "Snare", "16");
+            // Geometry of the real grid (measured off today's picture).
+            let (gx, gy) = (area.left() + 3.125 * u, below.top());
+            let (step_w, row_h) = (0.746 * u, 1.98 * u);
+            let lens = [16usize, 16, 12, 16, 5, 7];
+            let heads = [9usize, 9, 9, 9, 4, 2];
+            for (r, (&len, &head)) in lens.iter().zip(&heads).enumerate() {
+                let y = gy + r as f32 * row_h;
+                if len < 16 {
+                    // Past the lane's length: dimmed and cut off from the playhead.
+                    let dim = Rect::from_min_max(
+                        pos2(gx + len as f32 * step_w, y),
+                        pos2(gx + 16.0 * step_w, y + row_h),
+                    );
+                    p.rect_filled(dim, 0.0, Color32::from_black_alpha(190));
+                }
+                let x = gx + head as f32 * step_w;
+                p.rect_filled(
+                    Rect::from_min_size(pos2(x, y), vec2(0.1 * u, row_h)),
+                    0.0,
+                    Color32::WHITE,
+                );
+            }
+            // Lane length badges on the headers, a lock dot on two hits.
+            for (r, len) in lens.iter().enumerate() {
+                let y = gy + r as f32 * row_h;
+                t(
+                    p,
+                    u,
+                    pos2(area.left() + 2.9 * u, y + 0.25 * u),
+                    egui::Align2::RIGHT_TOP,
+                    &format!("{len}"),
+                    0.42,
+                    Color32::from_gray(170),
+                );
+            }
+            for (r, s) in [(1usize, 4usize), (2, 2), (2, 6), (0, 8)] {
+                let c = pos2(
+                    gx + (s as f32 + 0.72) * step_w,
+                    gy + r as f32 * row_h + 0.4 * u,
+                );
+                p.circle_filled(c, 0.14 * u, Color32::from_rgb(255, 224, 80));
+            }
+        });
+        canvas.textures(&out);
+        canvas = {
+            let mut next = Canvas {
+                px: Canvas::new(w, h).px,
+                ..canvas
+            };
+            next.paint(&rig.ctx, out);
+            next
+        };
+    }
+    println!(
+        "preview written: {}",
+        canvas.save("stepseq_new_bar").display()
+    );
+}
