@@ -784,7 +784,7 @@ mod tests {
                 Prop::Chance
             ]
         );
-        assert_eq!(drum_items(true), 4);
+        assert_eq!(drum_items(true), 5);
         assert_eq!(
             &DRUM_LABELS[..drum_items(false)],
             ["Velocity", "Panning", "Pitch"]

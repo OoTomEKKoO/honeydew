@@ -3018,3 +3018,76 @@ fn the_polyrhythm_clip_is_written_as_pictures() {
         render_drawing(name, 44.0, 6.6, &|p, u, a| draft_poly(p, u, a, ink, steps));
     }
 }
+
+/// The real step sequencer with the SEQ strip up, LANE and RANDOM open, and the Snare on a length of its own (7 steps).
+#[test]
+fn the_real_seq_strip_is_written_as_a_picture() {
+    use crate::song::{ChannelKind, Event, LaneKind, Song};
+    let mut song = Song::default();
+    song.add_channel(ChannelKind::Drums);
+    let hits: [&[u32]; 4] = [
+        &[0, 4, 8, 12],
+        &[0, 3, 5],
+        &[0, 2, 4, 6, 8, 10, 12, 14],
+        &[4, 12],
+    ];
+    let lane = (song.channels[1].lanes.iter())
+        .position(|l| l.kind == LaneKind::Drums)
+        .unwrap_or(0);
+    let clip = song.channels[1].lanes[lane].add_clip(0, 4.0);
+    for (pad, steps) in hits.iter().enumerate() {
+        for &s in *steps {
+            clip.events.push(Event::Drum {
+                chance: Event::ALWAYS,
+                pos: s * 32,
+                len_beats: 0.25,
+                pad: pad as u8,
+                velocity: 200,
+                pan: 127,
+                value: Event::DEFAULT_PITCH,
+                repeat: 0,
+            });
+        }
+    }
+    crate::ui::step_seq::edit::set_cycle(clip, 1, 7, 0, crate::song::TimeSig::default());
+    let id = clip.id;
+    let mut view = crate::ui::step_seq::StepSeqView::default();
+    (view.lane, view.clip, view.selected) = (lane, Some(id), 1);
+    view.seq.open = true;
+    view.seq.cats = [true, false, true, false];
+    let m = Metrics::from_pixels_per_point(1.0, UI_SCALE_PERCENT);
+    let u = m.u_px();
+    let (w, h) = (
+        (40.0 * u + 2.0 * MARGIN) as usize,
+        (14.0 * u + 2.0 * MARGIN) as usize,
+    );
+    let area = Rect::from_min_size(pos2(MARGIN, MARGIN), vec2(40.0 * u, 14.0 * u));
+    let mut rig = Offscreen::with_app_font();
+    rig.ctx.set_pixels_per_point(1.0);
+    rig.scale_percent = UI_SCALE_PERCENT;
+    rig.theme_id = THEME_ID;
+    rig.screen = Rect::from_min_size(pos2(0.0, 0.0), vec2(w as f32, h as f32));
+    rig.ctx.options_mut(|o| o.warn_on_id_clash = false);
+    let mut canvas = Canvas::new(w, h);
+    for _ in 0..40 {
+        let out = rig.full_frame(Vec::new(), &mut |ui, cx| {
+            let mut child = ui.new_child(egui::UiBuilder::new().max_rect(area));
+            let _ = view.show(&mut child, cx, &song, 1, &DraftKit);
+            let ink = Color32::from_rgb(242, 44, 60);
+            view.graph_knob(&mut child, cx, area, ink, &mut 0.0);
+        });
+        canvas.textures(&out);
+        canvas = {
+            let mut next = Canvas {
+                px: Canvas::new(w, h).px,
+                ..canvas
+            };
+            next.paint(&rig.ctx, out);
+            next
+        };
+    }
+    println!(
+        "preview written: {}",
+        canvas.save("stepseq_real_strip").display()
+    );
+}

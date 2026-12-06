@@ -140,6 +140,35 @@ impl ProjectFiles {
         Some(kept)
     }
 
+    /// A bounce of a song, kept in a folder of its own inside the user's [`RECORDINGS_FOLDER`] named after the song
+    /// (`folder`, cleaned of what a file name cannot hold; an empty one is "Bounces"), so that the bounces of a project
+    /// are together and not among every recording. A free `name (n)` where the name is taken, nothing overwritten.
+    /// Returns where it is kept.
+    pub fn keep_bounce(&mut self, folder: &str, name: &Path, bytes: Vec<u8>) -> Option<PathBuf> {
+        let base = match self.recordings_dir() {
+            Some(Ok(dir)) => dir,
+            _ => self
+                .user_dir()
+                .unwrap_or(Path::new(""))
+                .join(RECORDINGS_FOLDER),
+        };
+        let clean: String = (folder.chars())
+            .map(|c| {
+                if "/\\:*?\"<>|".contains(c) || c.is_control() {
+                    '_'
+                } else {
+                    c
+                }
+            })
+            .collect();
+        let clean = clean.trim().trim_matches('.');
+        let clean = if clean.is_empty() { "Bounces" } else { clean };
+        let dir = base.join(clean);
+        let kept = self.keep_audio(&dir, name, bytes)?;
+        self.flash = Some(format!("Bounce saved to {RECORDINGS_FOLDER}/{clean}"));
+        Some(kept)
+    }
+
     /// An audio file dropped on the window (the web hands its bytes, the desktop its path), kept in the user's
     /// [`SAMPLES_FOLDER`] as `Import` keeps a picked one ([`Self::keep_audio`]), so that songs refer to the copy. Returns
     /// where it is kept; a file that does not read shows [`IMPORT_FAILED`] and gives `None`.

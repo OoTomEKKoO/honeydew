@@ -479,4 +479,17 @@ fn a_bounce_makes_an_audio_clip_on_a_new_channel_under_the_source() {
         made.lanes[0].clips[0].file.sample.is_some(),
         "the clip plays the bounced file"
     );
+    // The WAV is kept in a folder of the song's name inside the recordings, not among every recording.
+    let sample = made.lanes[0].clips[0]
+        .file
+        .sample
+        .as_ref()
+        .expect("a sample");
+    let path = format!("{:?}", sample.file.path);
+    let title = rig.app.song.title.trim();
+    let folder = if title.is_empty() { "Bounces" } else { title };
+    assert!(
+        path.contains(&format!("{folder}/")) || path.contains(&format!("{folder}\\")),
+        "{path}"
+    );
 }

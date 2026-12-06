@@ -3,7 +3,7 @@
 //! and the result placed as a clip on a new Audio channel right under the source, starting where the clip does.
 //!
 //! The render is the export's ([`crate::render`]), solo on the channel and without the master's effects, run in slices
-//! behind the busy screen like an export. The audio is written as a WAV file into `My Recordings` and then goes in as a
+//! behind the busy screen like an export. The audio is written as a WAV file into a folder named after the song inside `My Recordings` and then goes in as a
 //! dropped file does ([`HoneydewApp::import_paths`]), so the new clip is an ordinary audio clip (undoable, saved with
 //! the song, editable in the audio editor). The source channel stays as it is: mute it to hear only the bounce.
 
@@ -138,7 +138,9 @@ impl HoneydewApp {
         let title = if title.is_empty() { "Bounce" } else { title };
         let name = std::path::PathBuf::from(format!("{title} Bounce.wav"));
         let bytes = float32_wav(rate, &audio);
-        let Some(path) = self.files.keep_saved(&name, bytes) else {
+        // In a folder of the song's name inside `My Recordings`: a project's bounces are together.
+        let folder = self.song.title.trim().to_string();
+        let Some(path) = self.files.keep_bounce(&folder, &name, bytes) else {
             return;
         };
         let place = Place::Insert {
