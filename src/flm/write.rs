@@ -640,6 +640,19 @@ fn write_clip(
             Ok(())
         })?;
     }
+    // Honeydew's pad cycles: an `HDLn`, which an older reader skips (and then plays every pad at the clip's loop). 12-byte
+    // records of u8 pad, 3 reserved zero bytes, u32 length in ticks, u32 offset in ticks.
+    if kind == LaneKind::Drums && !clip.file.pad_cycles.is_empty() {
+        writer.chunk(*b"HDLn", |writer| {
+            for cycle in &clip.file.pad_cycles {
+                writer.u8(cycle.pad)?;
+                writer.raw(&[0, 0, 0])?;
+                writer.u32(cycle.len_ticks)?;
+                writer.u32(cycle.offset_ticks)?;
+            }
+            Ok(())
+        })?;
+    }
     // Honeydew's loop state: an `HDLp`, which an older reader skips (and then fits the loop in bars again). A flags byte (bit 0:
     // the loop was set by hand) and a count byte, always 0 (it once counted pad lengths).
     if matches!(kind, LaneKind::Notes | LaneKind::Drums) && clip.file.loop_free {

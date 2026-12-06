@@ -548,6 +548,22 @@ pub struct ClipFileState {
     /// `HDLp` (Honeydew's own), flag 1: the loop length was set by hand (the playlist's loop handle: a polymeter) and
     /// is not `b`·2ᵏ, so [`super::Clip::fit_loop`] keeps it and grows it only when the content needs more room.
     pub loop_free: bool,
+    /// `HDLn` (Honeydew's own): on a drums clip, the pads whose step lane has a length of its own (polymeter). Sorted by
+    /// pad, one per pad; a pad without an entry runs at the clip's loop. See [`PadCycle`].
+    pub pad_cycles: Vec<PadCycle>,
+}
+
+/// One drum pad's own cycle (the step sequencer's `LEN` and `OFS`): the pad's pattern is its first `len_ticks` of the
+/// clip's content, and it plays over and over from the clip's start, **free-running** — it keeps counting across the
+/// clip's loop passes instead of starting over with each (a 7-step pad in a 16-step pattern goes on with its step 3 in
+/// the second pass). `offset_ticks` rotates the cycle: the pattern's tick `offset_ticks` plays first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PadCycle {
+    pub pad: u8,
+    /// ≥ 1.
+    pub len_ticks: u32,
+    /// < `len_ticks`.
+    pub offset_ticks: u32,
 }
 
 impl Default for ClipFileState {
@@ -562,6 +578,7 @@ impl Default for ClipFileState {
             shapes: Vec::new(),
             locks: Vec::new(),
             loop_free: false,
+            pad_cycles: Vec::new(),
         }
     }
 }

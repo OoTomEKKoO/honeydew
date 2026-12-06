@@ -2494,3 +2494,117 @@ fn a_wavetable_osc_custom_table_survives_a_save_and_a_reload() {
     // Written again it is the same bytes (the chunk is not kept as an unknown one besides the table).
     assert_eq!(crate::flm::write(&read).unwrap(), bytes);
 }
+
+/// A drum hit of the tests below.
+#[cfg(test)]
+fn cycle_hit(pos: u32, pad: u8) -> Event {
+    Event::Drum {
+        pos,
+        len_beats: 0.0,
+        pad,
+        velocity: 200,
+        pan: 128,
+        value: Event::DEFAULT_PITCH,
+        repeat: 0,
+    }
+}
+
+/// The steps (32 ticks) a pad's hits play at over the first `to` ticks of a clip that starts at 0.
+#[cfg(test)]
+fn cycle_steps(clip: &Clip, pad: u8, to: u64) -> Vec<u64> {
+    let mut steps: Vec<u64> = clip
+        .drum_plays(0, to)
+        .filter(|(_, e)| matches!(e, Event::Drum { pad: p, .. } if *p == pad))
+        .map(|(tick, _)| tick / 32)
+        .collect();
+    steps.sort_unstable();
+    steps
+}
+
+#[test]
+fn a_pad_cycle_runs_free_across_the_loop_passes_while_other_pads_follow_the_loop() {
+    // A 16-step pattern (4 beats), shown for 32 steps; pad 1 has a 7-step cycle with hits on its steps 1, 4 and 6.
+    let mut lane = Lane::new(LaneKind::Drums);
+    let clip = lane.add_clip(0, 4.0);
+    clip.visible_len_beats = 8.0;
+    clip.events = vec![
+        cycle_hit(0, 0),
+        cycle_hit(0, 1),
+        cycle_hit(3 * 32, 1),
+        cycle_hit(5 * 32, 1),
+        // Past the cycle: silent.
+        cycle_hit(9 * 32, 1),
+    ];
+    clip.events.sort_by_key(Event::pos);
+    clip.file.pad_cycles = vec![PadCycle {
+        pad: 1,
+        len_ticks: 7 * 32,
+        offset_ticks: 0,
+    }];
+    let end = 32 * 32;
+    // The other pad follows the loop: 0 and 16.
+    assert_eq!(cycle_steps(clip, 0, end), [0, 16]);
+    // The cycle goes on counting: 0, 3, 5 | 7, 10, 12 | 14, 17, 19 | 21, 24, 26 | 28, 31 (step 17 is its step 4).
+    assert_eq!(
+        cycle_steps(clip, 1, end),
+        [0, 3, 5, 7, 10, 12, 14, 17, 19, 21, 24, 26, 28, 31]
+    );
+    // A window in the middle finds the same plays.
+    let mid: Vec<u64> = clip
+        .drum_plays(15 * 32, 20 * 32)
+        .filter(|(_, e)| matches!(e, Event::Drum { pad: 1, .. }))
+        .map(|(tick, _)| tick / 32)
+        .collect();
+    assert_eq!(
+        mid.iter()
+            .copied()
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect::<Vec<_>>(),
+        [17, 19]
+    );
+    // An offset rotates the cycle: with 3 steps of offset the hit on step 4 plays first.
+    clip.file.pad_cycles[0].offset_ticks = 3 * 32;
+    assert_eq!(cycle_steps(clip, 1, 7 * 32), [0, 2, 4]);
+    // Without cycles the clip plays exactly as `events_in_song_range` does.
+    clip.file.pad_cycles.clear();
+    let plain: Vec<_> = clip.events_in_song_range(0, end).map(|(t, _)| t).collect();
+    let drum: Vec<_> = clip.drum_plays(0, end).map(|(t, _)| t).collect();
+    assert_eq!(plain, drum);
+}
+
+#[test]
+fn pad_cycles_round_trip_through_flm_and_a_song_without_any_writes_the_same_bytes() {
+    let mut song = Song::default();
+    let li = song.channels[0].add_lane(LaneKind::Drums);
+    song.channels[0].lanes[li].add_clip(0, 4.0);
+    let plain = crate::flm::write(&song).unwrap();
+    assert!(!plain.windows(4).any(|w| w == b"HDLn"));
+    let cycles = vec![
+        PadCycle {
+            pad: 1,
+            len_ticks: 7 * 32,
+            offset_ticks: 64,
+        },
+        PadCycle {
+            pad: 4,
+            len_ticks: 5 * 32,
+            offset_ticks: 0,
+        },
+    ];
+    song.channels[0].lanes[li].clips[0].file.pad_cycles = cycles.clone();
+    let bytes = crate::flm::write(&song).unwrap();
+    assert_eq!(bytes.windows(4).filter(|w| *w == b"HDLn").count(), 1);
+    let read = crate::flm::read(&bytes).unwrap();
+    assert_eq!(read.channels[0].lanes[li].clips[0].file.pad_cycles, cycles);
+    // Without them the bytes are as before: a song of an older build loads and writes back unchanged.
+    song.channels[0].lanes[li].clips[0].file.pad_cycles.clear();
+    assert_eq!(crate::flm::write(&song).unwrap(), plain);
+    let old = crate::flm::read(&plain).unwrap();
+    assert!(
+        old.channels[0].lanes[li].clips[0]
+            .file
+            .pad_cycles
+            .is_empty()
+    );
+}

@@ -1,7 +1,7 @@
 //! Sequencer lanes (`TRKH`), their clips (`CLIP`) and decoded events (`EVN2`).
 
 use super::PPQ;
-use super::file::{ClipFileState, LaneFileState};
+use super::file::{ClipFileState, LaneFileState, PadCycle};
 
 /// The discriminant is the `DESc` lane kind byte.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -337,6 +337,47 @@ impl Clip {
         let plays = (self.events.len() as f64 / MAX_PLAYS_A_PIXEL).max(1.0);
         let wide = self.loop_ticks().is_some_and(|lp| lp >= min_pass * plays);
         self.events_in_song_range(start, if wide { end } else { start })
+    }
+
+    /// The own cycle of drum pad `pad`, if its step lane has a length of its own ([`PadCycle`]).
+    pub fn pad_cycle(&self, pad: u8) -> Option<PadCycle> {
+        (self.file.pad_cycles.iter())
+            .find(|c| c.pad == pad)
+            .copied()
+    }
+
+    /// [`Self::events_in_song_range`] for a drums clip: the same plays, except that a pad with a cycle of its own
+    /// ([`PadCycle`]) plays free-running — its first `len` ticks of hits over and over from the clip's start, across the
+    /// loop passes — and its hits at or after `len` are silent. Without cycles it is exactly `events_in_song_range`.
+    pub fn drum_plays(&self, start: u64, end: u64) -> impl Iterator<Item = (u64, &Event)> {
+        let cycles = &self.file.pad_cycles[..];
+        let clip_start = u64::from(self.start_tick);
+        let visible = self.visible_ticks();
+        let own = move |e: &Event| matches!(e, Event::Drum { pad, .. } if cycles.iter().any(|c| c.pad == *pad));
+        let pass = self
+            .events_in_song_range(start, end)
+            .filter(move |(_, e)| !own(e));
+        let from = start.saturating_sub(clip_start);
+        let to = (end.saturating_sub(clip_start) as f64).min(visible.max(0.0)) as u64;
+        let cycled = cycles.iter().flat_map(move |c| {
+            let len = u64::from(c.len_ticks.max(1));
+            let events = &self.events[..];
+            events
+                .iter()
+                .filter(move |e| {
+                    matches!(e, Event::Drum { pad, .. } if *pad == c.pad)
+                        && u64::from(e.pos()) < len
+                })
+                .flat_map(move |e| {
+                    let first = (u64::from(e.pos()) + len - u64::from(c.offset_ticks) % len) % len;
+                    let n_from = from.saturating_sub(first) / len;
+                    (n_from..to.div_ceil(len) + 1).filter_map(move |n| {
+                        let t = first + n * len;
+                        (t < to && t >= from).then_some((clip_start + t, e))
+                    })
+                })
+        });
+        pass.chain(cycled)
     }
 
     /// Every play of every event at song ticks in `[start, end)`, over all loop repetitions, as

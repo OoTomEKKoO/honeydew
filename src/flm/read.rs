@@ -30,7 +30,7 @@ use crate::song::points::{Shape, ShapeKind};
 use crate::song::{
     AutomationTarget, CHANNEL_ID_LIMIT, Channel, ChannelKind, Clip, ClipFileState, DrumGrid,
     DrumKit, Event, KeyboardState, Lane, LaneKind, Lock, MetaState, MidiSend, Modulation,
-    ModuleInstance, PPQ, Raw, RawChunk, SamplerSlot, SendState, Song, SynthKind, TimeSig,
+    ModuleInstance, PPQ, PadCycle, Raw, RawChunk, SamplerSlot, SendState, Song, SynthKind, TimeSig,
 };
 use honeydew_audio::dwp::Cstm;
 
@@ -1165,6 +1165,10 @@ impl Reader {
                 b"HDLp" if matches!(kind, LaneKind::Notes | LaneKind::Drums) => {
                     clip.file.loop_free = loop_free(child.payload);
                 }
+                b"HDLn" if kind == LaneKind::Drums => {
+                    self.charge(2 * child.payload.len(), &child.path)?;
+                    clip.file.pad_cycles = pad_cycles(child.payload);
+                }
                 b"CLSm" => {
                     let (_, mut sample) = self.slot(&child)?;
                     *next_slot = (*next_slot + 1).min(MAX_ID);
@@ -1204,6 +1208,27 @@ fn table_chunk(payload: &[u8]) -> Option<(usize, crate::song::TableData)> {
 /// lengths, written by builds 9 and 10 of the fork, which were taken out again) are ignored. A short payload is no flag.
 fn loop_free(payload: &[u8]) -> bool {
     payload.first().is_some_and(|flags| flags & 1 != 0)
+}
+
+/// An `HDLn` (`flm::write`): 12-byte records of u8 pad, 3 reserved bytes, u32 length in ticks, u32 offset in ticks. A
+/// length of 0 is no entry, an offset is taken modulo the length; the result is sorted by pad with one entry per pad (the
+/// last record wins), whatever order the file holds them in.
+fn pad_cycles(payload: &[u8]) -> Vec<PadCycle> {
+    let mut cycles: Vec<PadCycle> = (payload.as_chunks::<12>().0.iter())
+        .filter_map(|r| {
+            let word = |at: usize| u32::from_le_bytes([r[at], r[at + 1], r[at + 2], r[at + 3]]);
+            let len_ticks = word(4);
+            (len_ticks > 0).then(|| PadCycle {
+                pad: r[0],
+                len_ticks,
+                offset_ticks: word(8) % len_ticks,
+            })
+        })
+        .collect();
+    cycles.reverse();
+    cycles.sort_by_key(|c| c.pad);
+    cycles.dedup_by_key(|c| c.pad);
+    cycles
 }
 
 /// An `HDLk` (`flm::write`): 20-byte records of u32 tick, u8 key, 3 reserved bytes, i32 instance id, i32 param, f32

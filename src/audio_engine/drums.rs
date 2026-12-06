@@ -222,7 +222,7 @@ pub(super) fn played(
             let clip_end = (f64::from(clip.start_tick) + clip.visible_ticks()) / ppq;
             // A step lane's pads with their first hit in the clip, which covers them to its end.
             let mut first: Vec<(usize, f64)> = Vec::new();
-            for (tick, event) in clip.events_in_song_range(0, (end_beat * ppq).ceil() as u64) {
+            for (tick, event) in clip.drum_plays(0, (end_beat * ppq).ceil() as u64) {
                 let Event::Drum {
                     len_beats,
                     pad,
