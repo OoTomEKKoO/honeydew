@@ -2097,6 +2097,37 @@ fn an_msegs_pages_keep_their_targets_and_params_over_a_save() {
     );
 }
 
+/// A Random modulator keeps its params (shape, chaos, steps, seed) and its target over a save.
+#[test]
+fn a_random_modulator_keeps_its_params_and_target_over_a_save() {
+    use honeydew_audio::mseg as g;
+    let mut song = Song::default();
+    song.add_channel(ChannelKind::Synth(SynthKind::MiniSynth));
+    let id = song.channels[1].rack.add(g::RANDOM);
+    let channel = song.channels[1].id;
+    let ch = &mut song.channels[1];
+    let at = g::page_base(0);
+    let params = &mut ch.rack.get_mut(id).unwrap().params;
+    assert_eq!(params.len(), g::MODULE_PARAMS);
+    (params[at + g::R_SHAPE], params[at + g::R_SEED]) = (4.0 / 6.0, 0.25);
+    ch.file.modulations.push(crate::song::Modulation {
+        modulator: id,
+        slot: 0,
+        channel,
+        target: AutomationTarget {
+            instance_id: 0,
+            param: 1,
+        },
+    });
+    let bytes = crate::flm::write(&song).unwrap();
+    let read = crate::flm::read(&bytes).unwrap();
+    assert_eq!(read.channels[1].rack, song.channels[1].rack);
+    assert_eq!(
+        read.channels[1].file.modulations,
+        song.channels[1].file.modulations
+    );
+}
+
 #[test]
 fn a_snake_module_keeps_all_its_params_over_a_save() {
     use honeydew_audio::snake;

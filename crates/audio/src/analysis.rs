@@ -103,7 +103,7 @@ impl Probe {
             ),
             crate::dynamic_eq::DYNAMIC_EQ => (Kind::DynamicEq, crate::dynamic_eq::BANDS),
             crate::modulator::MODULATOR => (Kind::Modulator, 1),
-            crate::mseg::MSEG => (Kind::Mseg, 2 * crate::mseg::PAGES),
+            crate::mseg::MSEG | crate::mseg::RANDOM => (Kind::Mseg, 2 * crate::mseg::PAGES),
             crate::dual_filter::DUAL_FILTER => (Kind::DualFilter, 2),
             _ => (Kind::None, 0),
         };

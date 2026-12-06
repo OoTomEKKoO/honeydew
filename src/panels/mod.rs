@@ -102,6 +102,11 @@ pub fn fx_mseg_height() -> f32 {
     fx::mseg::HEIGHT
 }
 
+/// The card height of the Random modulator, in U ([`crate::ui::rack`]).
+pub fn fx_random_height() -> f32 {
+    fx::random::HEIGHT
+}
+
 /// The id (`#n`) of the `Dest` dropdown of MSEG page `page`: it shows [`PanelState::texts`]' name of the target, and a
 /// tap on it opens the target menu (the rack's `snake_menu`).
 pub fn mseg_dest(page: usize) -> u32 {
@@ -597,6 +602,7 @@ pub fn panel_for(type_id: u16) -> Option<&'static Panel> {
             ),
             (honeydew_audio::modulator::MODULATOR, fx::modulator::panel()),
             (honeydew_audio::mseg::MSEG, fx::mseg::panel()),
+            (honeydew_audio::mseg::RANDOM, fx::random::panel()),
             (honeydew_audio::snake::SNAKE, fx::snake::panel()),
             (
                 honeydew_audio::wavetable_osc::WAVETABLE_OSC,

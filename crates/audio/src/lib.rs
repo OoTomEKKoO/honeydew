@@ -120,6 +120,7 @@ pub fn effect_info(id: u16) -> Option<EffectInfo> {
         dynamic_eq::DYNAMIC_EQ => ("Dynamic EQ", dynamic_eq::PARAMS),
         modulator::MODULATOR => ("Modulator", modulator::PARAMS),
         mseg::MSEG => ("MSEG", mseg::MODULE_PARAMS),
+        mseg::RANDOM => ("Random", mseg::MODULE_PARAMS),
         de_esser::DE_ESSER => ("De-esser", de_esser::PARAMS),
         dual_filter::DUAL_FILTER => ("Dual Filter", dual_filter::PARAMS),
         denoise::DENOISE => ("Denoise", denoise::PARAMS),
@@ -145,6 +146,7 @@ pub fn takes_key(id: u16) -> bool {
             | dynamic_eq::DYNAMIC_EQ
             | modulator::MODULATOR
             | mseg::MSEG
+            | mseg::RANDOM
     )
 }
 
@@ -534,6 +536,10 @@ impl AudioEffect {
                 Processor::Modulator(Box::default()),
             ),
             mseg::MSEG => (mseg::module_defaults(), Processor::Mseg(Box::default())),
+            mseg::RANDOM => (
+                mseg::random_defaults(),
+                Processor::Mseg(Box::new(mseg::MsegBank::random())),
+            ),
             de_esser::DE_ESSER => {
                 let state = de_esser::DeEsserState::new(&de_esser::DEFAULTS, sample_rate);
                 (

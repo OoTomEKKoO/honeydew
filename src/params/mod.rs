@@ -22,6 +22,7 @@ mod instruments;
 mod lemon;
 mod modulator;
 mod mseg;
+mod random;
 mod snake;
 #[cfg(test)]
 mod spec_rows;
@@ -52,6 +53,7 @@ pub use lemon::MODULES as LEMON_MODULES;
 /// The Modulator, Honeydew's own effect (`honeydew_audio::modulator`).
 pub use modulator::MODULE as MODULATOR;
 pub use mseg::MODULE as MSEG;
+pub use random::MODULE as RANDOM;
 /// Snake, Honeydew's own note effect (`honeydew_audio::snake`).
 pub use snake::MODULE as SNAKE;
 pub use wavetable_osc::MODULE as WAVETABLE_OSC;
@@ -333,6 +335,7 @@ pub fn module_spec(id: u16) -> Option<&'static ModuleSpec> {
             &DYNAMIC_EQ,
             &MODULATOR,
             &MSEG,
+            &RANDOM,
             &DE_ESSER,
             &DENOISE,
             &HALF_TIME,

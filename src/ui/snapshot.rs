@@ -921,3 +921,16 @@ fn every_card_is_written_as_a_picture() {
         render_card(&format!("card_{id}"), &mut module, "Card", h, None, None);
     }
 }
+
+#[test]
+fn the_random_card_is_written_as_a_picture() {
+    let mut module = ModuleInstance::new(honeydew_audio::mseg::RANDOM, 1);
+    render_card(
+        "random_card",
+        &mut module,
+        "Random",
+        panels::fx_random_height(),
+        None,
+        None,
+    );
+}

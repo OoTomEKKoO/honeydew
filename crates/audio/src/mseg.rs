@@ -172,6 +172,112 @@ pub fn module_defaults() -> Vec<f32> {
     p
 }
 
+// The Random modulator ([`RANDOM`]) is this module's machinery with another source of the wave: the rate, trigger, polarity,
+// amount, smooth, phase and colour params are the MSEG's, and the curve's point params (unused there) hold its own.
+/// The module type id of the Random modulator.
+pub const RANDOM: u16 = 1014;
+
+/// Whether module type `id` is built on the MSEG's machinery (an MSEG or a Random modulator).
+pub const fn is_mseg_like(id: u16) -> bool {
+    id == MSEG || id == RANDOM
+}
+/// Page-relative params of the Random modulator, in the place of the MSEG's first curve points.
+pub const R_SHAPE: usize = POINT;
+pub const R_CHAOS: usize = POINT + 1;
+pub const R_STEPS: usize = POINT + 2;
+pub const R_SEED: usize = POINT + 3;
+/// The shapes, in the Shape dropdown's order.
+pub const R_SHAPES: [&str; 7] = [
+    "Glide",
+    "Sample & Hold",
+    "Smooth Sine",
+    "Note Random",
+    "Walk",
+    "Steps",
+    "Drift",
+];
+
+/// A new Random modulator's params: the MSEG's as [`module_defaults`] with page 0 on a quarter-note Glide at full Chaos.
+pub fn random_defaults() -> Vec<f32> {
+    let mut p = module_defaults();
+    let at = page_base(0);
+    p[at + RATE] = rate(6); // 1/4
+    p[at + COLOR] = 3.0 / (COLORS - 1) as f32; // red
+    p[at + R_CHAOS] = 1.0;
+    p[at + R_STEPS] = 0.3;
+    p[at + R_SEED] = 0.0;
+    p[at + AMOUNT] = 1.0;
+    p
+}
+
+/// Random number `n` of seed `seed`, 0…1 (a hash: the same numbers every run, nothing to allocate or keep).
+fn rnd(seed: u32, n: u32) -> f32 {
+    let mut x =
+        seed.wrapping_mul(0x9E37_79B1) ^ n.wrapping_mul(0x85EB_CA6B).wrapping_add(0x1B87_3593);
+    x ^= x >> 15;
+    x = x.wrapping_mul(0x2C1B_3C6D);
+    x ^= x >> 12;
+    x = x.wrapping_mul(0x297A_2D39);
+    x ^= x >> 15;
+    (x >> 8) as f32 / 16_777_216.0
+}
+
+/// The Random modulator's value (0…1) at `phase` of cycle number `cycle`, `notes` notes struck so far (the Note Random
+/// shape holds one value per note). Chaos is how far the values stray from the middle; Steps the levels of the Steps shape.
+pub fn random_y(params: &[f32], cycle: u32, notes: u32, phase: f32) -> f32 {
+    let v = |i: usize| params.get(i).copied().unwrap_or(0.0);
+    let shape = (((R_SHAPES.len() - 1) as f32) * v(R_SHAPE).clamp(0.0, 1.0)).round() as usize;
+    let chaos = v(R_CHAOS).clamp(0.0, 1.0);
+    let seed = (v(R_SEED).clamp(0.0, 1.0) * 255.0).round() as u32 + 1;
+    let value = |n: u32| 0.5 + (rnd(seed, n) - 0.5) * chaos;
+    let phase = phase.clamp(0.0, 1.0);
+    let ease = |x: f32| x * x * (3.0 - 2.0 * x);
+    let y = match shape {
+        // Glide: eased from this cycle's value to the next.
+        0 => {
+            let (a, b) = (value(cycle), value(cycle.wrapping_add(1)));
+            a + (b - a) * ease(phase)
+        }
+        // Sample & Hold: one value a cycle.
+        1 => value(cycle),
+        // Smooth Sine: a sine whose height changes every cycle.
+        2 => {
+            let height = 1.0 - 0.8 * chaos * rnd(seed, cycle);
+            0.5 + 0.5 * height * (std::f32::consts::TAU * phase).sin()
+        }
+        // Note Random: one value a note, held to the next.
+        3 => value(notes),
+        // Walk: small steps from where the last ones left it, eased.
+        4 => {
+            let at = |n: u32| {
+                let mut sum = 0.5;
+                for k in 0..8 {
+                    sum += (rnd(seed, n.wrapping_sub(k)) - 0.5) * 0.4 * chaos;
+                }
+                sum.clamp(0.0, 1.0)
+            };
+            let (a, b) = (at(cycle), at(cycle.wrapping_add(1)));
+            a + (b - a) * ease(phase)
+        }
+        // Steps: Sample & Hold on a few levels.
+        5 => {
+            let levels = 2.0 + (14.0 * v(R_STEPS).clamp(0.0, 1.0)).round();
+            let q = (rnd(seed, cycle) * levels).floor().min(levels - 1.0) / (levels - 1.0);
+            0.5 + (q - 0.5) * chaos
+        }
+        // Drift: slow noise over four cycles with a little of the quick one on it.
+        _ => {
+            let q = (cycle % 4) as f32 + phase;
+            let base = (cycle / 4) * 4;
+            let (a, b) = (value(base), value(base.wrapping_add(4)));
+            let slow = a + (b - a) * ease(q / 4.0);
+            let (c, d) = (value(cycle), value(cycle.wrapping_add(1)));
+            0.75 * slow + 0.25 * (c + (d - c) * ease(phase))
+        }
+    };
+    y.clamp(0.0, 1.0)
+}
+
 /// A curve as the editor holds it: points and the skew of each segment between them.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Curve {
@@ -360,6 +466,10 @@ pub struct MsegState {
     frames: usize,
     block_peak: f32,
     tempo: f32,
+    /// A Random modulator ([`RANDOM`]): the wave comes from [`random_y`], by the cycle's number and the notes struck.
+    random: bool,
+    cycle_no: u32,
+    notes: u32,
 }
 
 impl Default for MsegState {
@@ -380,6 +490,9 @@ impl Default for MsegState {
             frames: 0,
             block_peak: 0.0,
             tempo: 120.0,
+            random: false,
+            cycle_no: 0,
+            notes: 0,
         }
     }
 }
@@ -397,6 +510,7 @@ impl MsegState {
     }
 
     pub fn reset(&mut self) {
+        self.cycle_no = 0;
         self.phase = 0.0;
         self.running = false;
         self.env = 0.0;
@@ -429,6 +543,19 @@ impl MsegState {
     pub fn set_notes(&mut self, held: bool, hit: bool) {
         self.held = held;
         self.hit |= hit;
+        // A Random modulator draws a new value for every note struck (the keys the arpeggiator plays count too).
+        if hit {
+            self.notes = self.notes.wrapping_add(1);
+        }
+    }
+
+    /// The value at `phase` of the cycle: the curve, or for a Random modulator its wave.
+    fn curve(&self, phase: f32) -> f32 {
+        if self.random {
+            random_y(&self.params, self.cycle_no, self.notes, phase)
+        } else {
+            eval(&self.params, phase)
+        }
     }
 
     /// A trigger arrived (a note on or a transient): an Envelope starts again at once, a One-Shot only when it is
@@ -468,7 +595,9 @@ impl MsegState {
         match (self.trigger(), context.playing) {
             // Free: a Loop at its own speed in Hz, with no tempo and no transport.
             (3, _) => {
-                self.phase = (f64::from(self.phase) + block_secs * self.hz()).fract() as f32;
+                let next = f64::from(self.phase) + block_secs * self.hz();
+                self.cycle_no = self.cycle_no.wrapping_add(next.floor() as u32);
+                self.phase = next.fract() as f32;
                 self.running = true;
             }
             (t, _) if t != 0 => {
@@ -488,6 +617,7 @@ impl MsegState {
             (_, true) => {
                 let beat = context.start_beat;
                 let phase = beat / self.cycle();
+                self.cycle_no = phase.floor().max(0.0) as u32;
                 self.phase = if self.one_shot() {
                     phase.min(1.0) as f32
                 } else {
@@ -503,7 +633,7 @@ impl MsegState {
         } else {
             (self.phase + self.p(PHASE).clamp(0.0, 1.0)).fract()
         };
-        let y = eval(&self.params, self.shown);
+        let y = self.curve(self.shown);
         // Smooth: a one-pole glide along the cycle, per block; the first block after a rest starts from its value.
         let step = share as f32;
         if !self.gliding {
@@ -559,7 +689,7 @@ impl MsegState {
     /// The curve's value as the last block left it, 0…1: what the panel's dot rides. At rest (see `at_rest`) the start's.
     pub fn signal(&self) -> f32 {
         match self.at_rest() {
-            true => flush(eval(&self.params, 0.0)),
+            true => flush(self.curve(0.0)),
             false => self.signal,
         }
     }
@@ -600,6 +730,13 @@ impl Default for MsegBank {
 }
 
 impl MsegBank {
+    /// A bank for the Random modulator ([`RANDOM`]): every page's wave is random.
+    pub fn random() -> Self {
+        let mut bank = Self::default();
+        bank.pages.iter_mut().for_each(|state| state.random = true);
+        bank
+    }
+
     /// Takes the module's params: each page its own part.
     pub fn refresh(&mut self, params: &[f32], sample_rate: f32) {
         for (k, state) in self.pages.iter_mut().enumerate() {
@@ -691,6 +828,76 @@ mod tests {
 
     fn down() -> Curve {
         Curve::lines(&[(0.0, 1.0), (1.0, 0.0)])
+    }
+
+    /// A Random modulator's params with shape `i` of [`R_SHAPES`].
+    fn random(i: usize) -> Vec<f32> {
+        let mut p = defaults();
+        p[R_SHAPE] = i as f32 / (R_SHAPES.len() - 1) as f32;
+        p[R_CHAOS] = 1.0;
+        p[R_STEPS] = 0.3;
+        p
+    }
+
+    #[test]
+    fn every_random_shape_stays_in_range_and_repeats_for_the_same_cycle() {
+        for shape in 0..R_SHAPES.len() {
+            let p = random(shape);
+            for cycle in [0, 1, 7, 1000] {
+                for k in 0..=20 {
+                    let phase = k as f32 / 20.0;
+                    let y = random_y(&p, cycle, 3, phase);
+                    assert!((0.0..=1.0).contains(&y), "shape {shape}: {y}");
+                    assert_eq!(y, random_y(&p, cycle, 3, phase));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn glide_is_continuous_from_one_cycle_to_the_next_and_hold_steps() {
+        let glide = random(0);
+        let end = random_y(&glide, 4, 0, 1.0);
+        let start = random_y(&glide, 5, 0, 0.0);
+        assert!((end - start).abs() < 1e-5, "{end} {start}");
+        let hold = random(1);
+        assert_eq!(random_y(&hold, 4, 0, 0.1), random_y(&hold, 4, 0, 0.9));
+        assert_ne!(random_y(&hold, 4, 0, 0.5), random_y(&hold, 5, 0, 0.5));
+    }
+
+    #[test]
+    fn note_random_changes_with_each_note_and_not_with_the_cycle() {
+        let p = random(3);
+        assert_eq!(random_y(&p, 1, 2, 0.3), random_y(&p, 9, 2, 0.8));
+        assert_ne!(random_y(&p, 1, 2, 0.3), random_y(&p, 1, 3, 0.3));
+    }
+
+    #[test]
+    fn the_seed_changes_the_values_and_no_chaos_holds_the_middle() {
+        let mut a = random(1);
+        let mut b = random(1);
+        b[R_SEED] = 0.5;
+        assert_ne!(random_y(&a, 3, 0, 0.5), random_y(&b, 3, 0, 0.5));
+        a[R_CHAOS] = 0.0;
+        assert!((random_y(&a, 3, 0, 0.5) - 0.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_random_modulator_counts_its_cycles_and_follows_notes() {
+        let mut state = MsegState {
+            random: true,
+            ..MsegState::default()
+        };
+        let mut p = random(1);
+        p[TRIGGER] = 1.0; // Free
+        p[HZ] = hz_param(2.0);
+        state.refresh(&p, 48_000.0);
+        state.frames = 48_000; // a second of frames: two cycles at 2 Hz
+        state.prepare_block(ctx(0.0, false));
+        assert_eq!(state.cycle_no, 2);
+        let before = state.notes;
+        state.set_notes(true, true);
+        assert_eq!(state.notes, before + 1);
     }
 
     #[test]

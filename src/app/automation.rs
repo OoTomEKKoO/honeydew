@@ -109,7 +109,7 @@ fn driven_by_mseg(song: &crate::song::Song, channel_id: i32, target: AutomationT
             m.channel == channel_id
                 && m.target == target
                 && ch.rack.modules.iter().any(|x| {
-                    x.instance_id == m.modulator && x.type_id == honeydew_audio::mseg::MSEG
+                    x.instance_id == m.modulator && honeydew_audio::mseg::is_mseg_like(x.type_id)
                 })
         })
     })

@@ -60,6 +60,7 @@ pub(super) mod half_time;
 pub(super) mod lemon;
 pub(super) mod modulator;
 pub(super) mod mseg;
+pub(super) mod random;
 pub(super) mod snake;
 pub(super) mod wavetable_osc;
 

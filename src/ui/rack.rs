@@ -178,6 +178,7 @@ pub fn ui_height(type_id: u16) -> Option<f32> {
         honeydew_audio::dynamic_eq::DYNAMIC_EQ => 11.0,
         honeydew_audio::modulator::MODULATOR => 8.5,
         honeydew_audio::mseg::MSEG => crate::panels::fx_mseg_height(),
+        honeydew_audio::mseg::RANDOM => crate::panels::fx_random_height(),
         honeydew_audio::wavetable_osc::WAVETABLE_OSC => crate::panels::fx_wavetable_osc_height(),
         honeydew_audio::fm_mod::FM_MOD => crate::panels::fx_fm_mod_height(),
         honeydew_audio::dual_filter::DUAL_FILTER => crate::panels::fx_dual_filter_height(),
@@ -1026,14 +1027,14 @@ pub struct Ring {
 /// The rings of every MSEG of the song whose target is a module param on the channel with id `channel_id`: the MSEG's
 /// Amount, in the direction of its curve (a negative Amount rings downwards). Channel params have no card to ring.
 pub fn rings(song: &Song, channel_id: i32) -> Vec<Ring> {
-    use honeydew_audio::mseg::{AMOUNT, MSEG};
+    use honeydew_audio::mseg::AMOUNT;
     let mut rings = Vec::new();
     for ch in &song.channels {
         let msegs: Vec<_> = ch
             .rack
             .modules
             .iter()
-            .filter(|m| m.type_id == MSEG)
+            .filter(|m| honeydew_audio::mseg::is_mseg_like(m.type_id))
             .collect();
         for m in &ch.file.modulations {
             let Some(mseg) = msegs.iter().find(|x| x.instance_id == m.modulator) else {
@@ -3148,7 +3149,9 @@ impl RackPanel {
         // `modulations`, as `» channel · Param : Module`).
         if matches!(
             module.type_id,
-            honeydew_audio::snake::SNAKE | honeydew_audio::mseg::MSEG
+            honeydew_audio::snake::SNAKE
+                | honeydew_audio::mseg::MSEG
+                | honeydew_audio::mseg::RANDOM
         ) {
             let name_of = |slot: u8| {
                 (self.modulations.iter().find(|(k, _)| *k == (id, slot)))
@@ -3170,7 +3173,7 @@ impl RackPanel {
             }
         }
         // The `Map` button of an MSEG is lit (blinking) while it waits for a control.
-        let is_mseg = module.type_id == honeydew_audio::mseg::MSEG;
+        let is_mseg = honeydew_audio::mseg::is_mseg_like(module.type_id);
         if is_mseg {
             for page in 0..honeydew_audio::mseg::PAGES {
                 let waiting = self.mapping == Some((id, page as u8));
@@ -3468,7 +3471,7 @@ impl RackPanel {
             return;
         };
         // A Snake modulates the modules after it; an MSEG may take any module of the channel.
-        let any = channel.rack.modules[position].type_id == honeydew_audio::mseg::MSEG;
+        let any = honeydew_audio::mseg::is_mseg_like(channel.rack.modules[position].type_id);
         let after = |instance_id: i32| {
             (channel.rack.modules.iter())
                 .position(|m| m.instance_id == instance_id)
@@ -3589,7 +3592,7 @@ impl RackPanel {
             let mut items = card_menu(module.minimized, module.type_id, full_range(module), keyed);
             let plugin = module.file.plugin.as_deref();
             let controller = plugin.is_some_and(crate::plugins::builtin::controller);
-            let mseg = module.type_id == honeydew_audio::mseg::MSEG;
+            let mseg = honeydew_audio::mseg::is_mseg_like(module.type_id);
             if module.type_id == honeydew_audio::modulator::MODULATOR || mseg || controller {
                 // An MSEG's menu acts on the page its card shows.
                 let slot = self.card_page(index, id, module.type_id);

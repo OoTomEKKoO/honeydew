@@ -20,7 +20,7 @@
 use honeydew_audio::AudioEffect;
 use honeydew_audio::device::{Modulated, ModuleKey};
 use honeydew_audio::modulator::MODULATOR;
-use honeydew_audio::mseg::MSEG;
+use honeydew_audio::mseg::{MSEG, RANDOM};
 use honeydew_audio::snake::SNAKE;
 
 use super::{SongAudioEngine, position, strip_param};
@@ -49,7 +49,9 @@ pub(super) fn wired(song: &Song) -> Vec<Wire> {
             let modulator = ch.rack.get(m.modulator);
             let channel = song.channels.iter().position(|t| t.id == m.channel);
             if let (Some(_), Some(channel)) = (
-                modulator.filter(|x| matches!(x.type_id, MODULATOR | MSEG | PLUGIN_EFFECT | SNAKE)),
+                modulator.filter(|x| {
+                    matches!(x.type_id, MODULATOR | MSEG | RANDOM | PLUGIN_EFFECT | SNAKE)
+                }),
                 channel,
             ) {
                 wires.push(Wire {
@@ -350,6 +352,31 @@ mod tests {
             target: PAN,
         });
         song
+    }
+
+    /// A Random modulator on a sample-and-hold, a quarter note a cycle (half a second at 120 BPM): B's Pan jumps to a new
+    /// value each cycle and holds it, and stays inside the pan's range.
+    #[test]
+    fn a_random_modulator_holds_a_new_value_each_cycle_on_its_target() {
+        use honeydew_audio::mseg as g;
+        let mut song = mseg_song(|_| {});
+        let ch = &mut song.channels[1];
+        let id = ch.file.modulations[0].modulator;
+        ch.rack.get_mut(id).unwrap().type_id = g::RANDOM;
+        ch.rack.get_mut(id).unwrap().params = g::random_defaults();
+        let at = g::page_base(0);
+        ch.rack.get_mut(id).unwrap().params[at + g::R_SHAPE] = 1.0 / 6.0; // Sample & Hold
+        let mut engine = SongAudioEngine::new(&song, RATE).unwrap();
+        engine.play();
+        let run = values(&mut engine, 2 * 48_000, PAN);
+        let mut plateaus = run.clone();
+        plateaus.dedup_by(|a, b| (*a - *b).abs() < 1e-3);
+        assert!(
+            plateaus.len() >= 3,
+            "{} plateaus in {run:?}",
+            plateaus.len()
+        );
+        assert!(run.iter().all(|v| (0.0..=1.0).contains(v)), "{run:?}");
     }
 
     #[test]

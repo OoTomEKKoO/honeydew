@@ -19,10 +19,10 @@ const MULTIPLIER_NAMES: &[&str] = &{
 };
 const POLARITIES: &[&str] = &["Unipolar", "Bipolar"];
 /// The editor's colours, in the order of the panel's palette (`panels::fx::mseg::palette`).
-const COLORS: &[&str] = &[
+pub(super) const COLORS: &[&str] = &[
     "Green", "Blue", "Orange", "Red", "Pink", "Yellow", "Cyan", "Purple", "Brown", "Lime",
 ];
-const DIVISION_NAMES: &[&str] = &{
+pub(super) const DIVISION_NAMES: &[&str] = &{
     let mut names = [""; DIVISIONS.len()];
     let mut i = 0;
     while i < names.len() {
@@ -42,7 +42,7 @@ const GRID_NAMES: &[&str] = &{
 };
 
 /// One page's params (its own on/off first), as a new module's first page has them.
-const PAGE_SPECS: [P; PARAMS] = {
+pub(super) const PAGE_SPECS: [P; PARAMS] = {
     let mut p = [P::ENABLE; PARAMS];
     p[m::MODE] = P::menu("Mode", 0.0, MODES);
     p[m::TRIGGER] = P::menu("Trigger", 0.0, TRIGGERS);
