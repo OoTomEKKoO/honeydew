@@ -7,6 +7,7 @@ use eframe::egui::{Color32, Id, Mesh, Pos2, Rect, Sense, Shape, Stroke, Ui, pos2
 use honeydew_audio::analysis;
 use honeydew_audio::dual_filter as d;
 
+use super::dual_filter_overlay::{self as overlay, Scene};
 use super::live_analysis_fast;
 use super::wavetable_osc::{Field, field};
 use crate::metrics::FontSize;
@@ -36,21 +37,49 @@ const HZ_MAX: f32 = 20_000.0;
 const DB_TOP: f32 = 36.0;
 const DB_BOTTOM: f32 = -30.0;
 /// The sample rate the picture's formulas assume.
-const SAMPLE_RATE: f32 = 48_000.0;
+pub(super) const SAMPLE_RATE: f32 = 48_000.0;
 /// The picture's plain dark background.
 const BACKGROUND: Color32 = Color32::from_rgb(32, 35, 44);
 /// What the haze reaches at the bottom edge: hardly lighter than the background.
 const HAZE: Color32 = Color32::from_rgb(38, 43, 54);
 /// Filter 1's line and the shade between it and the 0 dB line (Serum's blue), and filter 2's in sunflower yellow.
-const BLUE: Color32 = Color32::from_rgb(46, 120, 160);
+pub(super) const BLUE: Color32 = Color32::from_rgb(46, 120, 160);
 const BLUE_SHADE: Color32 = Color32::from_rgba_premultiplied(4, 16, 23, 60);
-const YELLOW: Color32 = Color32::from_rgb(232, 200, 108);
+pub(super) const YELLOW: Color32 = Color32::from_rgb(232, 200, 108);
 const YELLOW_SHADE: Color32 = Color32::from_rgba_premultiplied(36, 30, 11, 60);
 const POINTS: usize = 900;
 /// The module-state flags of the card: which filter the knobs show (0 = filter 1, 1 = filter 2) and whether the cut-off
 /// knob shown is filter 2's own (selected, and Link is Independent). Not saved: a song opens on filter 1.
 const SELECTED: &str = "dual filter selected";
 const OWN_CUTOFF: &str = "dual filter own cutoff";
+/// The flags that say what each filter's VAR knob does (an index into [`VAR_NAMES`]), so that it carries the name of its job.
+const VAR_KIND: [&str; 2] = ["dual filter var 1", "dual filter var 2"];
+/// The VAR knob's caption by type group: Off, LP/HP, BP/Notch, Peak/Tilt, Ladder/Diode/Sallen-Key (slope or morph) and so on.
+pub(super) const VAR_NAMES: [&str; 8] = [
+    "VAR", "SLOPE", "WIDTH", "BOOST", "MORPH", "SIGN", "VOWEL", "STRETCH",
+];
+/// The widget id of filter `which`'s VAR knob for caption group `group` (the first group keeps the old ids 9 and 19).
+const fn var_id(which: usize, group: usize) -> u32 {
+    match (which, group) {
+        (0, 0) => 9,
+        (_, 0) => 19,
+        (0, g) => 39 + g as u32,
+        (_, g) => 46 + g as u32,
+    }
+}
+/// The caption group of a type menu index (see [`d::TYPES`]).
+pub(super) const fn var_group(menu: usize) -> usize {
+    match menu {
+        1 | 2 | 7 | 8 => 1,
+        3 | 4 => 2,
+        5 | 6 => 3,
+        9 | 10 => 4,
+        11 => 5,
+        12 => 6,
+        13 => 7,
+        _ => 0,
+    }
+}
 /// The `#n` of the knobs that follow the selected filter (cut-off, drive, resonance of filter 1 and of filter 2), of
 /// the per-filter type and var controls, as [`PanelState::tints`] colours them.
 const SHARED_1: std::ops::RangeInclusive<u32> = 2..=4;
@@ -131,8 +160,13 @@ field_draw!(key_field, KEY);
 field_draw!(env_field, ENV);
 field_draw!(offset_field, OFFSET);
 
+/// The frequency of the picture's curve point `i` (of [`POINTS`]).
+pub(super) fn hz_at(i: usize) -> f32 {
+    HZ_MIN * (HZ_MAX / HZ_MIN).powf(i as f32 / (POINTS - 1) as f32)
+}
+
 /// The picture's x for `hz` and y for `db`, in `rect`.
-fn at(rect: Rect, hz: f32, db: f32) -> Pos2 {
+pub(super) fn at(rect: Rect, hz: f32, db: f32) -> Pos2 {
     let x = (hz / HZ_MIN).ln() / (HZ_MAX / HZ_MIN).ln();
     let y = (DB_TOP - db.clamp(DB_BOTTOM, DB_TOP)) / (DB_TOP - DB_BOTTOM);
     pos2(
@@ -147,7 +181,7 @@ fn padded(params: &[f32]) -> [f32; d::PARAMS] {
 }
 
 /// The colour of filter `which`.
-fn filter_color(which: usize) -> Color32 {
+pub(super) fn filter_color(which: usize) -> Color32 {
     if which == 0 { BLUE } else { YELLOW }
 }
 
@@ -202,6 +236,10 @@ fn response_picture(
         selected = 1 - selected;
     }
     state.flags.insert(SELECTED, selected);
+    for which in 0..2 {
+        let menu = d::type_of(params[if which == 0 { d::TYPE1 } else { d::TYPE2 }]);
+        state.flags.insert(VAR_KIND[which], var_group(menu));
+    }
     state.flags.insert(
         OWN_CUTOFF,
         usize::from(selected == 1 && d::link_of(params[d::LINK]) == 2),
@@ -212,7 +250,9 @@ fn response_picture(
         (SHARED_2, tint),
         (9..=9, BLUE),
         (15..=15, BLUE),
+        (40..=46, BLUE),
         (19..=20, YELLOW),
+        (47..=53, YELLOW),
     ];
     let painter = ui.painter().with_clip_rect(rect);
     // A very faint haze rising from the bottom edge.
@@ -241,7 +281,6 @@ fn response_picture(
             label,
         );
     }
-    let hz_at = |i: usize| HZ_MIN * (HZ_MAX / HZ_MIN).powf(i as f32 / (POINTS - 1) as f32);
     let shown = d::Curves::new(&params, moves, SAMPLE_RATE);
     let curves: Vec<[f32; 3]> = (0..POINTS).map(|i| shown.at(hz_at(i))).collect();
     // Each filter's shade fills what lies between its curve and the 0 dB line, above it as well as below, as Serum's picture does.
@@ -306,6 +345,15 @@ fn response_picture(
             );
         }
     }
+    // While a knob or field is held, the picture shows what it does.
+    let scene = Scene {
+        rect,
+        params: &params,
+        moves,
+        selected,
+        drawn,
+    };
+    overlay::run(ui, cx, state, &scene);
     Vec::new()
 }
 
@@ -315,6 +363,17 @@ fn caption(id: u32, label: &'static str, param: usize) -> Part {
         .p(param)
         .label_ink(Ink::TextMuted)
         .font(CAPTION_FONT)
+}
+
+/// Filter `which`'s VAR knob: one knob per caption group, the one for the type's job shown.
+fn var_knob(which: usize, param: usize) -> Part {
+    hstack(
+        (0..VAR_NAMES.len())
+            .map(|g| {
+                caption(var_id(which, g), VAR_NAMES[g], param).show(Show::Flag(VAR_KIND[which], g))
+            })
+            .collect::<Vec<_>>(),
+    )
 }
 
 /// The dropdown of a filter's type.
@@ -368,10 +427,7 @@ pub(in crate::panels) fn panel() -> Panel {
                     caption(33, "DRIFT", d::DRIFT),
                     per_filter("DRIVE", SELECTED, (3, d::DRIVE), (31, d::DRIVE2)),
                 ),
-                hstack([
-                    caption(9, "VAR", d::VAR1),
-                    type_menu(15, "TYPE 1", d::TYPE1),
-                ]),
+                hstack([var_knob(0, d::VAR1), type_menu(15, "TYPE 1", d::TYPE1)]),
                 pair(
                     caption(21, "ATTACK", d::ATTACK),
                     caption(22, "DECAY", d::DECAY),
@@ -392,10 +448,7 @@ pub(in crate::panels) fn panel() -> Panel {
             .w(Size::U(5.6)),
             vstack([
                 pair(caption(5, "FAT", d::FAT), caption(7, "PAN", d::PAN)),
-                hstack([
-                    type_menu(20, "TYPE 2", d::TYPE2),
-                    caption(19, "VAR", d::VAR2),
-                ]),
+                hstack([type_menu(20, "TYPE 2", d::TYPE2), var_knob(1, d::VAR2)]),
                 pair(
                     caption(23, "SUSTAIN", d::SUSTAIN),
                     caption(24, "RELEASE", d::RELEASE),

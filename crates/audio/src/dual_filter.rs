@@ -398,9 +398,9 @@ pub fn curves_db(params: &[f32; PARAMS], moves: [f32; 2], hz: f32, sample_rate: 
 /// enough that a step of this size is not heard, and it keeps the trigonometry off the per-sample path.
 const UPDATE_FRAMES: usize = 16;
 /// How many octaves the envelope at full depth moves the cut-off.
-const ENV_OCTAVES: f32 = 5.0;
+pub const ENV_OCTAVES: f32 = 5.0;
 /// How far Drift sways the cut-offs (octaves) and how fast (Hz) for filter 1 and filter 2.
-const DRIFT_OCTAVES: f32 = 0.25;
+pub const DRIFT_OCTAVES: f32 = 0.25;
 const DRIFT_HZ: [f32; 2] = [0.13, 0.21];
 /// The corner of Fat's low-end bypass (Hz).
 const FAT_HZ: f32 = 140.0;

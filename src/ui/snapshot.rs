@@ -464,3 +464,52 @@ fn the_dual_filter_models_are_written_as_a_picture() {
         None,
     );
 }
+
+/// Every Dual Filter control that shows something while held, each over the same song-like setting.
+#[test]
+fn the_dual_filter_overlays_are_written_as_pictures() {
+    use honeydew_audio::dual_filter as d;
+    let held = [
+        ("cutoff", d::CUTOFF),
+        ("resonance", d::RES),
+        ("var", d::VAR1),
+        ("drive", d::DRIVE),
+        ("fat", d::FAT),
+        ("pan", d::PAN),
+        ("drywet", d::DRY_WET),
+        ("level", d::LEVEL),
+        ("drift", d::DRIFT),
+        ("key", d::KEY),
+        ("balance", d::P_BAL),
+        ("env", d::ENV_AMOUNT),
+        ("attack", d::ATTACK),
+        ("sustain", d::SUSTAIN),
+    ];
+    for (name, param) in held {
+        let mut module = ModuleInstance::new(d::DUAL_FILTER, 1);
+        module.params[d::TYPE1] = 3.0 / 13.0;
+        module.params[d::TYPE2] = 1.0 / 13.0;
+        module.params[d::CUTOFF] = 0.55;
+        module.params[d::CUTOFF2] = 0.7;
+        module.params[d::RES] = 0.5;
+        module.params[d::VAR1] = 0.4;
+        module.params[d::DRIVE] = 0.5;
+        module.params[d::FAT] = 0.5;
+        module.params[d::PAN] = 0.65;
+        module.params[d::LINK] = 1.0;
+        module.params[d::P_BAL] = 0.4;
+        module.params[d::ENV_AMOUNT] = 0.8;
+        module.params[d::KEY] = 0.4;
+        module.params[d::DRIFT] = 0.5;
+        module.params[d::DRY_WET] = 0.7;
+        module.params[d::LEVEL] = 0.8;
+        render_card(
+            &format!("dual_filter_overlay_{name}"),
+            &mut module,
+            "Dual Filter",
+            panels::fx_dual_filter_height(),
+            Some(param),
+            None,
+        );
+    }
+}
