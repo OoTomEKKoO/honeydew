@@ -1486,9 +1486,14 @@ const SNAP_MAX_FRACTION: f32 = 0.5;
 /// (a fraction of the trigger distance).
 const SNAP_HYSTERESIS: f32 = 0.4;
 
+/// How far from the card's top the finger rests right after the snap changed the card, as a fraction of the trigger
+/// distance (towards the side it came from: a hair of play so that a trembling finger cannot flip the card back).
+const SNAP_REBASE: f32 = SNAP_HYSTERESIS;
+
 /// The card of the snapping scroll for a finger at `free`, `index` being the card shown: on to the next one once the finger
-/// has moved `trigger` (points) towards it (at most half the gap); back to the one before only once it is within 60 % of
-/// that distance of it again, so that a finger resting between the two cannot make the card flip.
+/// has moved `trigger` (points) down from this card's top (at most half the gap), back to the one before once it has moved
+/// the same distance up from it. Both distances are measured from the *shown* card, never from the far card's top, so a
+/// short pull works the same up as down, whatever the heights of the cards around (#up-scroll on tall cards).
 fn snap_index(points: &[f32], free: f32, mut index: usize, trigger: f32) -> usize {
     let Some(last) = points.len().checked_sub(1) else {
         return 0;
@@ -1497,10 +1502,7 @@ fn snap_index(points: &[f32], free: f32, mut index: usize, trigger: f32) -> usiz
     let before = index;
     let reach = |gap: f32| trigger.min(SNAP_MAX_FRACTION * gap);
     let forward = |at: usize| points[at] + reach(points[at + 1] - points[at]);
-    let back = |at: usize| {
-        let gap = points[at] - points[at - 1];
-        points[at - 1] + (1.0 - SNAP_HYSTERESIS) * reach(gap)
-    };
+    let back = |at: usize| points[at] - reach(points[at] - points[at - 1]);
     while index < last && free > forward(index) {
         index += 1;
     }
@@ -1512,9 +1514,22 @@ fn snap_index(points: &[f32], free: f32, mut index: usize, trigger: f32) -> usiz
     index
 }
 
+/// Where the finger's free position is put after the card changed from `before` to `after`: at the new card's top, with
+/// [`SNAP_REBASE`] of the trigger distance of play towards the side the finger came from. Without this the free position
+/// would stay where the finger is, far from the new card's top whenever a tall card lies between (the up-scroll bug).
+fn snap_rebased(points: &[f32], before: usize, after: usize, trigger: f32) -> f32 {
+    let top = points[after];
+    let play = SNAP_REBASE * trigger;
+    if after > before {
+        top - play
+    } else {
+        top + play
+    }
+}
+
 #[cfg(test)]
 mod snap_tests {
-    use super::snap_index;
+    use super::{snap_index, snap_rebased};
 
     const POINTS: [f32; 4] = [0.0, 100.0, 500.0, 530.0];
     const T: f32 = 20.0;
@@ -1533,19 +1548,30 @@ mod snap_tests {
 
     #[test]
     fn a_resting_finger_never_flips() {
+        // After a change the free position is rebased ([`snap_rebased`]); a finger resting there stays on its card.
         for rest in [21.0, 40.0, 60.0, 90.0] {
             let at = snap_index(&POINTS, rest, 0, T);
+            let free = snap_rebased(&POINTS, 0, at, T);
             for _ in 0..5 {
-                assert_eq!(snap_index(&POINTS, rest, at, T), at, "{rest}");
+                assert_eq!(snap_index(&POINTS, free, at, T), at, "{rest}");
             }
         }
-        // Back to the first card only near it.
-        assert_eq!(snap_index(&POINTS, 40.0, 1, T), 1);
-        assert_eq!(snap_index(&POINTS, 8.0, 1, T), 0);
         // A long pull passes several cards at once, in both directions.
         assert_eq!(snap_index(&POINTS, 530.0, 0, T), 3);
         assert_eq!(snap_index(&POINTS, -5.0, 3, T), 0);
         assert_eq!(snap_index(&[], 10.0, 2, T), 0);
+    }
+
+    #[test]
+    fn going_back_needs_the_same_short_pull_whatever_the_card_before_is() {
+        // Card 2 (top 500) comes after a 400-point card: 21 points up from it are enough, 19 are not.
+        assert_eq!(snap_index(&POINTS, 481.0, 2, T), 2);
+        assert_eq!(snap_index(&POINTS, 479.0, 2, T), 1);
+        // And after the change the finger rests at the card's top with play, so it does not bounce back down.
+        let free = snap_rebased(&POINTS, 2, 1, T);
+        assert_eq!(snap_index(&POINTS, free, 1, T), 1);
+        let free = snap_rebased(&POINTS, 1, 2, T);
+        assert_eq!(snap_index(&POINTS, free, 2, T), 2);
     }
 }
 
@@ -1844,6 +1870,10 @@ impl RackPanel {
         }
         if index != before && self.scroller.touching() {
             crate::haptics::fine(ui.ctx());
+        }
+        if index != before && self.scroller.touching() {
+            // Count the finger's distance from the new card's top, not from where the finger happens to be.
+            self.snap_free = snap_rebased(points, before, index, trigger);
         }
         self.snap_index = Some(index);
         let target = points[index];
