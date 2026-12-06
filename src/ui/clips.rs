@@ -4349,7 +4349,7 @@ mod tests {
                 .map(|i| (i.label.to_string(), !i.disabled))
                 .collect::<Vec<_>>()
         };
-        let pairs = |v: [(&str, bool); 5]| v.map(|(l, e)| (l.to_string(), e)).to_vec();
+        let pairs = |v: [(&str, bool); 6]| v.map(|(l, e)| (l.to_string(), e)).to_vec();
         let mut looping = clip(512, 6.0, 4.0, 0.0);
         assert_eq!(
             enabled(&looping, 600),
@@ -4359,6 +4359,7 @@ mod tests {
                 ("Combine", false),
                 ("Mute", true),
                 ("Unmute", false),
+                ("Bounce to audio", true),
             ])
         );
         looping.muted = true;
@@ -4370,12 +4371,13 @@ mod tests {
                 ("", false),
                 ("Mute", false),
                 ("Unmute", true),
+                ("Bounce to audio", true),
             ])[3..]
         );
         // The playhead on the clip's start is not inside it, and a single pass does not loop.
         let one_pass = enabled(&clip(512, 0.0, 4.0, 0.0), 512);
         let on: Vec<_> = one_pass.iter().map(|(_, on)| *on).collect();
-        assert_eq!(on, [false, false, false, true, false]);
+        assert_eq!(on, [false, false, false, true, false, true]);
     }
 
     // ---- the floating row: showing, hiding and placement ----
