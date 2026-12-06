@@ -23,6 +23,7 @@ pub mod popup;
 pub mod preset_picker;
 pub mod preview;
 pub mod rack;
+pub mod rack_navigator;
 pub mod region;
 pub mod save_dialog;
 pub mod settings_tab;

@@ -517,3 +517,90 @@ fn the_dual_filter_overlays_are_written_as_pictures() {
         );
     }
 }
+
+/// The rack's navigator bar (design stage) over a stylised rack: cards as plain frames, a transport strip under it with the
+/// navigator button lit. `current` is the pill of the card the rack is on; folded modules are outlines.
+fn render_rack_navigator(name: &str, current: usize, in_view: &[usize], folded: &[usize]) {
+    use crate::ui::rack_navigator::{self as nav, Pill};
+    let m = Metrics::from_pixels_per_point(1.0, UI_SCALE_PERCENT);
+    let u = m.u_px();
+    let (w, h) = (
+        (CARD_WIDTH_U * u + 2.0 * MARGIN) as usize,
+        (21.0 * u + 2.0 * MARGIN) as usize,
+    );
+    let area = Rect::from_min_size(pos2(MARGIN, MARGIN), vec2(CARD_WIDTH_U * u, 18.0 * u));
+    let transport = Rect::from_min_size(area.left_bottom(), vec2(area.width(), 3.0 * u));
+    let codes = [29, 3, 6, 9, 1011, 1013, 12, 11, 5, 1010, 4, 8];
+    let pills: Vec<Pill> = codes
+        .iter()
+        .enumerate()
+        .map(|(i, &id)| Pill {
+            code: nav::code(id),
+            folded: folded.contains(&i),
+            in_view: in_view.contains(&i),
+            current: i == current,
+        })
+        .collect();
+    let mut rig = Offscreen::with_app_font();
+    rig.ctx.set_pixels_per_point(1.0);
+    rig.scale_percent = UI_SCALE_PERCENT;
+    rig.theme_id = THEME_ID;
+    rig.screen = Rect::from_min_size(pos2(0.0, 0.0), vec2(w as f32, h as f32));
+    let mut canvas = Canvas::new(w, h);
+    for _ in 0..3 {
+        let out = rig.full_frame(Vec::new(), &mut |ui, cx| {
+            let painter = ui.painter().clone();
+            // Three cards of the rack, the middle one cut by the transport.
+            let mut top = area.top() + 0.4 * u;
+            for (k, title) in ["Wavetable Osc", "Dual Filter", "Reverb"]
+                .iter()
+                .enumerate()
+            {
+                let card = Rect::from_min_size(
+                    pos2(area.left() + 0.4 * u, top),
+                    vec2(
+                        area.width() - 0.8 * u,
+                        if k == 1 { 9.0 * u } else { 6.5 * u },
+                    ),
+                );
+                painter.rect_filled(card, CARD_RADIUS, CARD);
+                let head = Rect::from_min_size(card.min, vec2(card.width(), 1.5 * u));
+                painter.rect_filled(head, CARD_RADIUS, HEADER);
+                painter.text(
+                    head.center(),
+                    egui::Align2::CENTER_CENTER,
+                    *title,
+                    egui::FontId::proportional(u * 0.6),
+                    Color32::BLACK,
+                );
+                top = card.bottom() + 0.4 * u;
+            }
+            painter.rect_filled(transport, 0.0, Color32::from_rgb(28, 30, 38));
+            painter.text(
+                transport.center(),
+                egui::Align2::CENTER_CENTER,
+                "transport    (navigator button lit)",
+                egui::FontId::proportional(u * 0.5),
+                Color32::from_gray(150),
+            );
+            let bar = nav::bar_rect(area, cx.m);
+            nav::draw(ui, cx, bar, &pills, HEADER);
+        });
+        canvas.textures(&out);
+        canvas = {
+            let mut next = Canvas {
+                px: Canvas::new(w, h).px,
+                ..canvas
+            };
+            next.paint(&rig.ctx, out);
+            next
+        };
+    }
+    println!("preview written: {}", canvas.save(name).display());
+}
+
+#[test]
+fn the_rack_navigator_is_written_as_pictures() {
+    render_rack_navigator("rack_navigator_top", 0, &[0, 1], &[]);
+    render_rack_navigator("rack_navigator_scrolled", 4, &[4, 5, 6], &[2, 8]);
+}
