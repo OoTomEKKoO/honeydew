@@ -1033,7 +1033,7 @@ fn draft_top_bar(p: &egui::Painter, u: f32, bar: Rect, ink: Color32, lane: &str,
     p.rect_stroke(
         lane_rect,
         0.3 * u,
-        egui::Stroke::new(2.0, ink),
+        egui::Stroke::new(2.0_f32, ink),
         egui::StrokeKind::Inside,
     );
     t(
@@ -1145,7 +1145,7 @@ fn draft_grid(
             p.rect_stroke(
                 r,
                 0.2 * u,
-                egui::Stroke::new(1.5, sub),
+                egui::Stroke::new(1.5_f32, sub),
                 egui::StrokeKind::Inside,
             );
             t(
@@ -1173,7 +1173,7 @@ fn draft_grid(
                 p.rect_filled(cell, 0.0, Color32::from_rgb(24, 25, 31));
                 p.line_segment(
                     [cell.left_bottom(), cell.right_top()],
-                    egui::Stroke::new(1.0, Color32::from_rgb(40, 42, 52)),
+                    egui::Stroke::new(1.0_f32, Color32::from_rgb(40, 42, 52)),
                 );
             } else {
                 p.rect_filled(cell, 0.0, base);
@@ -1358,7 +1358,7 @@ fn the_advanced_step_sequencer_popovers_are_written_as_a_picture() {
         p.rect_stroke(
             pop,
             0.6 * u,
-            egui::Stroke::new(2.0, ink),
+            egui::Stroke::new(2.0_f32, ink),
             egui::StrokeKind::Inside,
         );
         t(
@@ -1458,7 +1458,7 @@ fn the_advanced_step_sequencer_popovers_are_written_as_a_picture() {
         p.rect_stroke(
             rp,
             0.6 * u,
-            egui::Stroke::new(2.0, ink),
+            egui::Stroke::new(2.0_f32, ink),
             egui::StrokeKind::Inside,
         );
         t(
@@ -1529,7 +1529,7 @@ fn the_advanced_step_sequencer_popovers_are_written_as_a_picture() {
         p.rect_stroke(
             lp,
             0.6 * u,
-            egui::Stroke::new(2.0, ink),
+            egui::Stroke::new(2.0_f32, ink),
             egui::StrokeKind::Inside,
         );
         t(
@@ -1659,7 +1659,7 @@ fn the_advanced_step_sequencer_locks_and_lane_fx_are_written_as_a_picture() {
         p.rect_stroke(
             sheet,
             0.6 * u,
-            egui::Stroke::new(2.0, ink),
+            egui::Stroke::new(2.0_f32, ink),
             egui::StrokeKind::Inside,
         );
         t(
@@ -1702,11 +1702,15 @@ fn the_advanced_step_sequencer_locks_and_lane_fx_are_written_as_a_picture() {
             );
             for k in 0..2 {
                 let kc = r.left_top() + vec2(1.8 * u + k as f32 * 2.4 * u, 3.2 * u);
-                p.circle_stroke(kc, 0.8 * u, egui::Stroke::new(3.0, Color32::from_gray(90)));
                 p.circle_stroke(
                     kc,
                     0.8 * u,
-                    egui::Stroke::new(3.0, if *on { ink } else { Color32::from_gray(70) }),
+                    egui::Stroke::new(3.0_f32, Color32::from_gray(90)),
+                );
+                p.circle_stroke(
+                    kc,
+                    0.8 * u,
+                    egui::Stroke::new(3.0_f32, if *on { ink } else { Color32::from_gray(70) }),
                 );
                 t(
                     p,
