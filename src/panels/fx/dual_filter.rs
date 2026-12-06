@@ -3,9 +3,11 @@
 //! it the knobs with CUTOFF big in the middle, the two TYPE dropdowns and the envelope's four knobs at the bottom.
 //! Laid out by the owner from preview pictures (`src/ui/snapshot.rs`).
 
-use eframe::egui::{Color32, Id, Mesh, Pos2, Rect, Shape, Stroke, Ui, pos2};
+use eframe::egui::{Color32, Id, Mesh, Pos2, Rect, Sense, Shape, Stroke, Ui, pos2};
+use honeydew_audio::analysis;
 use honeydew_audio::dual_filter as d;
 
+use super::live_analysis_fast;
 use super::wavetable_osc::{Field, field};
 use crate::metrics::FontSize;
 use crate::panels::build::*;
@@ -14,15 +16,17 @@ use crate::ui::UiCtx;
 
 /// The panel's rows in U (as the Wavetable Osc's): the bar of fields, the picture, the knobs.
 const ROWS: [f32; 5] = [1.4, 6.8, 2.6, 2.2, 2.2];
-const LEVEL_EXTRA: f32 = 0.4;
+const LEVEL_EXTRA: f32 = 0.7;
 /// The card's height in U (the rows, the card's header and bottom edge, as the Wavetable Osc's).
 pub const HEIGHT: f32 = 15.2 + LEVEL_EXTRA + 2.0 + 0.2;
 /// The space over a dropdown, the height of the label above its knob.
 const TYPE_LABEL: f32 = 0.8;
 /// The big knob's cell, as the Wavetable Osc's WT Pos.
-const CUTOFF_CELL: f32 = 4.9;
+const CUTOFF_CELL: f32 = 3.9;
+/// The small Drift knob over the cut-off.
+const DRIFT_CELL: f32 = 2.0;
 const CUTOFF_TOP: f32 = 0.4;
-const CUTOFF_SIDE: f32 = 1.0;
+const CUTOFF_SIDE: f32 = 0.6;
 const CAPTION_FONT: FontSize = FontSize::Pt10;
 
 /// The picture's range: Hz on a log axis, dB up the side.
@@ -42,6 +46,14 @@ const BLUE_SHADE: Color32 = Color32::from_rgba_premultiplied(4, 16, 23, 60);
 const YELLOW: Color32 = Color32::from_rgb(232, 200, 108);
 const YELLOW_SHADE: Color32 = Color32::from_rgba_premultiplied(36, 30, 11, 60);
 const POINTS: usize = 160;
+/// The module-state flags of the card: which filter the knobs show (0 = filter 1, 1 = filter 2) and whether the cut-off
+/// knob shown is filter 2's own (selected, and Link is Independent). Not saved: a song opens on filter 1.
+const SELECTED: &str = "dual filter selected";
+const OWN_CUTOFF: &str = "dual filter own cutoff";
+/// The `#n` of the knobs that follow the selected filter (cut-off, drive, resonance of filter 1 and of filter 2), of
+/// the per-filter type and var controls, as [`PanelState::tints`] colours them.
+const SHARED_1: std::ops::RangeInclusive<u32> = 2..=4;
+const SHARED_2: std::ops::RangeInclusive<u32> = 30..=32;
 
 /// A signed whole number, `0` without a sign.
 fn signed(v: f32) -> String {
@@ -57,7 +69,8 @@ const LINK: Field = Field {
     min: 0.0,
     max: 2.0,
     drag_u: 0.9,
-    show: |v| ["Linked", "Offset", "Indep"][(v.round() as usize).min(2)].to_owned(),
+    show: |v| ["Lin", "Ofs", "Ind"][(v.round() as usize).min(2)].to_owned(),
+    defaults: &d::DEFAULTS,
 };
 const BALANCE: Field = Field {
     label: "BAL",
@@ -66,6 +79,7 @@ const BALANCE: Field = Field {
     max: 100.0,
     drag_u: 0.08,
     show: signed,
+    defaults: &d::DEFAULTS,
 };
 const KEY: Field = Field {
     label: "KEY",
@@ -74,6 +88,7 @@ const KEY: Field = Field {
     max: 100.0,
     drag_u: 0.08,
     show: |v| format!("{}", v.round() as i32),
+    defaults: &d::DEFAULTS,
 };
 const ENV: Field = Field {
     label: "ENV",
@@ -82,6 +97,7 @@ const ENV: Field = Field {
     max: 100.0,
     drag_u: 0.08,
     show: signed,
+    defaults: &d::DEFAULTS,
 };
 const OFFSET: Field = Field {
     label: "OFS",
@@ -90,16 +106,8 @@ const OFFSET: Field = Field {
     max: 48.0,
     drag_u: 0.15,
     show: signed,
+    defaults: &d::DEFAULTS,
 };
-const DRIFT: Field = Field {
-    label: "DRF",
-    param: d::DRIFT,
-    min: 0.0,
-    max: 100.0,
-    drag_u: 0.08,
-    show: |v| format!("{}", v.round() as i32),
-};
-
 /// A [`Draw`] function for each field (a draw is a plain function: it cannot carry its field).
 macro_rules! field_draw {
     ($name:ident, $spec:expr) => {
@@ -121,7 +129,6 @@ field_draw!(balance_field, BALANCE);
 field_draw!(key_field, KEY);
 field_draw!(env_field, ENV);
 field_draw!(offset_field, OFFSET);
-field_draw!(drift_field, DRIFT);
 
 /// The picture's x for `hz` and y for `db`, in `rect`.
 fn at(rect: Rect, hz: f32, db: f32) -> Pos2 {
@@ -133,18 +140,79 @@ fn at(rect: Rect, hz: f32, db: f32) -> Pos2 {
     )
 }
 
-/// The picture: the frequency response of filter 1 (blue) and filter 2 (blue), and under the whole module's, as a
-/// white line over a faint fill, with a marker at each filter's cut-off.
+/// The module's params as the full set (a song saved before the knobs of filter 2 existed has fewer).
+fn padded(params: &[f32]) -> [f32; d::PARAMS] {
+    std::array::from_fn(|i| params.get(i).copied().unwrap_or(d::DEFAULTS[i]))
+}
+
+/// The colour of filter `which`.
+fn filter_color(which: usize) -> Color32 {
+    if which == 0 { BLUE } else { YELLOW }
+}
+
+/// The picture: the frequency response of filter 1 (blue) and filter 2 (yellow), and under the whole module's, as a
+/// white line over a faint fill, with a marker at each filter's cut-off. A filter that is Off or that the balance
+/// leaves out is not drawn. The curves carry the Level and follow the envelope, key and drift as the audio moves the
+/// cut-offs now. Tapping near a marker selects that filter: the knobs of the card show it, in its colour.
 fn response_picture(
     ui: &mut Ui,
     cx: &UiCtx,
-    _id: Id,
+    id: Id,
     rect: Rect,
     module: &mut ModuleInstance,
-    _state: &mut PanelState,
+    state: &mut PanelState,
     _ink: Color32,
 ) -> Vec<usize> {
     let (m, colors) = (cx.m, &cx.theme.colors);
+    let params = padded(&module.params);
+    let gains = d::balance_gains(params[d::P_BAL]);
+    let drawn = [0, 1].map(|which| gains[which] > 0.0 && !d::is_off(&params, which));
+    // How far the audio moves the cut-offs now: only asked for (and the picture only repainted) when something moves.
+    let moving = params[d::ENV_AMOUNT] != 0.5 || params[d::KEY] > 0.0 || params[d::DRIFT] > 0.0;
+    let moves = moving
+        .then(|| live_analysis_fast(ui, module.instance_id))
+        .flatten()
+        .and_then(|slab| analysis::dual_filter(&slab))
+        .unwrap_or([0.0; 2]);
+    // The selection: a tap picks the marker nearest to it; one that is not drawn cannot be picked.
+    let mut selected: usize = state.flags.get(SELECTED).copied().unwrap_or(0).min(1);
+    let marker_x = |which: usize| {
+        at(
+            rect,
+            d::cutoff_of(&params, which) * moves[which].exp2(),
+            0.0,
+        )
+        .x
+    };
+    let response = ui.interact(rect, id, Sense::click());
+    if response.clicked()
+        && let Some(tap) = response.interact_pointer_pos()
+        && let Some(pick) = (0..2).filter(|&which| drawn[which]).min_by(|&a, &b| {
+            (marker_x(a) - tap.x)
+                .abs()
+                .total_cmp(&(marker_x(b) - tap.x).abs())
+        })
+    {
+        selected = pick;
+        crate::haptics::fine(ui.ctx());
+    }
+    // A selected filter that is not drawn hands over to the other one.
+    if !drawn[selected] && drawn[1 - selected] {
+        selected = 1 - selected;
+    }
+    state.flags.insert(SELECTED, selected);
+    state.flags.insert(
+        OWN_CUTOFF,
+        usize::from(selected == 1 && d::link_of(params[d::LINK]) == 2),
+    );
+    let tint = filter_color(selected);
+    state.tints = vec![
+        (SHARED_1, tint),
+        (SHARED_2, tint),
+        (9..=9, BLUE),
+        (15..=15, BLUE),
+        (19..=20, YELLOW),
+    ];
     let painter = ui.painter().with_clip_rect(rect);
     // A very faint haze rising from the bottom edge.
     let mut haze = Mesh::default();
@@ -172,18 +240,14 @@ fn response_picture(
             label,
         );
     }
-    let curves: Vec<[f32; 3]> = (0..POINTS)
-        .map(|i| {
-            let hz = HZ_MIN * (HZ_MAX / HZ_MIN).powf(i as f32 / (POINTS - 1) as f32);
-            d::curves_db(&module.params, hz, SAMPLE_RATE)
-        })
-        .collect();
     let hz_at = |i: usize| HZ_MIN * (HZ_MAX / HZ_MIN).powf(i as f32 / (POINTS - 1) as f32);
+    let curves: Vec<[f32; 3]> = (0..POINTS)
+        .map(|i| d::curves_db(&params, moves, hz_at(i), SAMPLE_RATE))
+        .collect();
     // Each filter's shade fills what lies between its curve and the 0 dB line, above it as well as below, as Serum's picture does.
     let zero = at(rect, HZ_MIN, 0.0).y;
-    let gains_shade = d::balance_gains(module.params[d::P_BAL]);
     for (which, shade) in [(0, BLUE_SHADE), (1, YELLOW_SHADE)] {
-        if gains_shade[which] <= 0.0 {
+        if !drawn[which] {
             continue;
         }
         let mut mesh = Mesh::default();
@@ -199,16 +263,15 @@ fn response_picture(
         }
         painter.add(Shape::mesh(mesh));
     }
-    // A filter the balance leaves out of the mix is not drawn, and the whole module's line only where it differs from
-    // the single filter that is left (dry/wet below full, or both filters in).
-    let gains = d::balance_gains(module.params[d::P_BAL]);
-    let single = gains.contains(&0.0) && module.params[d::DRY_WET] >= 1.0;
+    // The whole module's line only where it differs from the single filter that is left (dry/wet below full, or both
+    // filters in).
+    let single = drawn.iter().filter(|&&on| on).count() <= 1 && params[d::DRY_WET] >= 1.0;
     for (which, color, width) in [
         (2, Color32::WHITE.gamma_multiply(0.5), 0.8),
         (0, BLUE, 1.3),
         (1, YELLOW, 1.3),
     ] {
-        if (which < 2 && gains[which] <= 0.0) || (which == 2 && single) {
+        if (which < 2 && !drawn[which]) || (which == 2 && single) {
             continue;
         }
         let line: Vec<Pos2> = curves
@@ -218,18 +281,30 @@ fn response_picture(
             .collect();
         painter.add(Shape::line(line, Stroke::new(m.t() * width, color)));
     }
-    for (which, color) in [(0, BLUE), (1, YELLOW)] {
-        if gains[which] <= 0.0 {
+    // The cut-off markers: the selected filter's is longer and wears its number.
+    for (which, &shown) in drawn.iter().enumerate() {
+        if !shown {
             continue;
         }
-        let x = at(rect, d::cutoff_of(&module.params, which), 0.0).x;
+        let on = which == selected;
+        let x = marker_x(which);
+        let length = if on { 0.16 } else { 0.08 };
         painter.line_segment(
             [
                 pos2(x, rect.top()),
-                pos2(x, rect.top() + rect.height() * 0.08),
+                pos2(x, rect.top() + rect.height() * length),
             ],
-            Stroke::new(m.t() * 2.0, color),
+            Stroke::new(m.t() * if on { 2.5 } else { 1.6 }, filter_color(which)),
         );
+        if on {
+            painter.text(
+                pos2(x + m.t() * 3.0, rect.top() + m.t() * 2.0),
+                eframe::egui::Align2::LEFT_TOP,
+                format!("{}", which + 1),
+                m.font_id(FontSize::Pt10),
+                filter_color(which),
+            );
+        }
     }
     Vec::new()
 }
@@ -251,6 +326,20 @@ fn type_menu(id: u32, label: &'static str, param: usize) -> Part {
         .margins(TYPE_LABEL, 0.0, 0.1, 0.0)
 }
 
+/// A knob that follows the selected filter: filter 1's (`#id1`, param `p1`) or filter 2's (`#id2`, param `p2`), one of them
+/// shown by the card's [`SELECTED`] flag (the cut-off by [`OWN_CUTOFF`]).
+fn per_filter(
+    label: &'static str,
+    flag: &'static str,
+    (id1, p1): (u32, usize),
+    (id2, p2): (u32, usize),
+) -> Part {
+    hstack([
+        caption(id1, label, p1).show(Show::Flag(flag, 0)),
+        caption(id2, label, p2).show(Show::Flag(flag, 1)),
+    ])
+}
+
 pub(in crate::panels) fn panel() -> Panel {
     let pair = |a: Part, b: Part| hstack([a, b]);
     let field_part = |id: u32, draw: crate::panels::Draw, param: usize| {
@@ -261,12 +350,11 @@ pub(in crate::panels) fn panel() -> Panel {
     };
     Panel::new(vstack([
         hstack([
-            field_part(10, link_field, d::LINK).w(Size::U(3.4)),
-            field_part(11, balance_field, d::P_BAL).w(Size::U(2.7)),
-            field_part(12, key_field, d::KEY).w(Size::U(2.4)),
-            field_part(13, env_field, d::ENV_AMOUNT).w(Size::U(2.7)),
-            field_part(14, offset_field, d::OFFSET).w(Size::U(2.5)),
-            field_part(16, drift_field, d::DRIFT),
+            field_part(10, link_field, d::LINK).w(Size::U(2.9)),
+            field_part(11, balance_field, d::P_BAL).w(Size::U(3.0)),
+            field_part(12, key_field, d::KEY).w(Size::U(2.8)),
+            field_part(13, env_field, d::ENV_AMOUNT).w(Size::U(3.0)),
+            field_part(14, offset_field, d::OFFSET),
         ])
         .h(Size::U(ROWS[0])),
         display(1)
@@ -276,7 +364,10 @@ pub(in crate::panels) fn panel() -> Panel {
             .margins(0.0, 0.1, 0.0, 0.1),
         hstack([
             vstack([
-                pair(caption(4, "RES", d::RES), caption(3, "DRIVE", d::DRIVE)),
+                pair(
+                    per_filter("RES", SELECTED, (4, d::RES), (30, d::RES2)),
+                    per_filter("DRIVE", SELECTED, (3, d::DRIVE), (31, d::DRIVE2)),
+                ),
                 hstack([
                     caption(9, "VAR", d::VAR1),
                     type_menu(15, "TYPE 1", d::TYPE1),
@@ -288,7 +379,8 @@ pub(in crate::panels) fn panel() -> Panel {
             ])
             .h(Size::U(ROWS[2] + ROWS[3] + ROWS[4] + LEVEL_EXTRA)),
             vstack([
-                caption(2, "CUTOFF", d::CUTOFF)
+                caption(33, "DRIFT", d::DRIFT).h(Size::U(DRIFT_CELL)),
+                per_filter("CUTOFF", OWN_CUTOFF, (2, d::CUTOFF), (32, d::CUTOFF2))
                     .h(Size::U(CUTOFF_CELL - 2.0 * CUTOFF_TOP))
                     .margins(CUTOFF_TOP, CUTOFF_SIDE, CUTOFF_TOP, CUTOFF_SIDE),
                 hstack([

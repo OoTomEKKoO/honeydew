@@ -389,7 +389,7 @@ fn the_dual_filter_card_is_written_as_a_picture() {
     let mut module = ModuleInstance::new(d::DUAL_FILTER, 1);
     module.params[d::CUTOFF] = 0.55;
     module.params[d::RES] = 0.55;
-    module.params[d::TYPE2] = 1.0 / 5.0;
+    module.params[d::TYPE2] = 2.0 / 6.0;
     module.params[d::LINK] = 0.5;
     module.params[d::OFFSET] = 0.7;
     module.params[d::P_BAL] = 0.45;
@@ -411,7 +411,7 @@ fn the_dual_filter_card_is_written_as_a_picture() {
 fn the_dual_filter_band_pass_is_written_as_a_picture() {
     use honeydew_audio::dual_filter as d;
     let mut module = ModuleInstance::new(d::DUAL_FILTER, 1);
-    module.params[d::TYPE1] = 2.0 / 5.0;
+    module.params[d::TYPE1] = 3.0 / 6.0;
     module.params[d::CUTOFF] = 0.55;
     module.params[d::RES] = 0.6;
     module.params[d::P_BAL] = 0.0;

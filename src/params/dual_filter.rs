@@ -29,12 +29,19 @@ const PARAM_SPECS: [P; d::PARAMS] = {
     p[d::TYPE1] = P::menu("Type 1", d::DEFAULTS[d::TYPE1], &d::TYPES);
     p[d::TYPE2] = P::menu("Type 2", d::DEFAULTS[d::TYPE2], &d::TYPES);
     p[d::CUTOFF] = P::cont(
-        "Cutoff",
+        "Cutoff 1",
         d::DEFAULTS[d::CUTOFF],
         Display::exp(d::CUTOFF_MIN as f64, d::CUTOFF_MAX as f64, 0, " Hz"),
     );
-    p[d::RES] = percent("Resonance", d::RES);
-    p[d::DRIVE] = percent("Drive", d::DRIVE);
+    p[d::RES] = percent("Resonance 1", d::RES);
+    p[d::DRIVE] = percent("Drive 1", d::DRIVE);
+    p[d::CUTOFF2] = P::cont(
+        "Cutoff 2",
+        d::DEFAULTS[d::CUTOFF2],
+        Display::exp(d::CUTOFF_MIN as f64, d::CUTOFF_MAX as f64, 0, " Hz"),
+    );
+    p[d::RES2] = percent("Resonance 2", d::RES2);
+    p[d::DRIVE2] = percent("Drive 2", d::DRIVE2);
     p[d::FAT] = percent("Fat", d::FAT);
     p[d::PAN] = centred("Pan", d::PAN);
     p[d::VAR1] = percent("Var 1", d::VAR1);

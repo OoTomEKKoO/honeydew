@@ -73,6 +73,8 @@ enum Kind {
     Modulator,
     /// MSEG: its curve's value now and where in its cycle it stands.
     Mseg,
+    /// Dual Filter: how many octaves the envelope, key and drift move each filter's cut-off now.
+    DualFilter,
 }
 
 impl Probe {
@@ -102,6 +104,7 @@ impl Probe {
             crate::dynamic_eq::DYNAMIC_EQ => (Kind::DynamicEq, crate::dynamic_eq::BANDS),
             crate::modulator::MODULATOR => (Kind::Modulator, 1),
             crate::mseg::MSEG => (Kind::Mseg, 2 * crate::mseg::PAGES),
+            crate::dual_filter::DUAL_FILTER => (Kind::DualFilter, 2),
             _ => (Kind::None, 0),
         };
         let mut probe = Self {
@@ -150,7 +153,8 @@ impl Probe {
             | Kind::Waveshaper
             | Kind::DynamicEq
             | Kind::Modulator
-            | Kind::Mseg => {}
+            | Kind::Mseg
+            | Kind::DualFilter => {}
         }
     }
 
@@ -233,6 +237,9 @@ impl Probe {
                 for k in 0..crate::mseg::PAGES {
                     (slab[2 * k], slab[2 * k + 1]) = state.shown(k);
                 }
+            }
+            (Kind::DualFilter, Processor::DualFilter(state)) => {
+                slab.copy_from_slice(&state.moves())
             }
             _ => {}
         }
@@ -653,6 +660,11 @@ pub fn mseg(slab: &[f32], page: usize) -> Option<(f32, f32)> {
         &[signal, phase] => Some((signal, phase)),
         _ => None,
     }
+}
+
+/// Dual Filter: the octaves each filter's cut-off is moved by now (envelope, key, drift).
+pub fn dual_filter(slab: &[f32]) -> Option<[f32; 2]> {
+    slab.try_into().ok()
 }
 
 /// Modulator: its signal now, 0…1 (−1…1 for an LFO).

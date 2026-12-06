@@ -732,6 +732,8 @@ pub(in crate::panels) struct Field {
     /// How far (in U of dragging) one step of the value is.
     pub(in crate::panels) drag_u: f32,
     pub(in crate::panels) show: fn(f32) -> String,
+    /// The module's defaults (normalised), which a double tap puts the value back to.
+    pub(in crate::panels) defaults: &'static [f32],
 }
 
 /// A signed whole number, `0` without a sign.
@@ -749,6 +751,7 @@ const OCTAVE: Field = Field {
     max: 4.0,
     drag_u: 0.4,
     show: signed,
+    defaults: &w::DEFAULTS,
 };
 const SEMI: Field = Field {
     label: "SEM",
@@ -757,6 +760,7 @@ const SEMI: Field = Field {
     max: 12.0,
     drag_u: 0.3,
     show: signed,
+    defaults: &w::DEFAULTS,
 };
 const FINE: Field = Field {
     label: "FIN",
@@ -765,6 +769,7 @@ const FINE: Field = Field {
     max: 100.0,
     drag_u: 0.05,
     show: signed,
+    defaults: &w::DEFAULTS,
 };
 const UNISON: Field = Field {
     label: "UNI",
@@ -773,6 +778,7 @@ const UNISON: Field = Field {
     max: 8.0,
     drag_u: 0.4,
     show: |v| format!("{}", v.round() as i32),
+    defaults: &w::DEFAULTS,
 };
 const PHASE: Field = Field {
     label: "PHA",
@@ -781,6 +787,7 @@ const PHASE: Field = Field {
     max: 360.0,
     drag_u: 0.04,
     show: |v| format!("{}°", v.round() as i32),
+    defaults: &w::DEFAULTS,
 };
 const RAND: Field = Field {
     label: "RAN",
@@ -789,6 +796,7 @@ const RAND: Field = Field {
     max: 100.0,
     drag_u: 0.08,
     show: |v| format!("{}", v.round() as i32),
+    defaults: &w::DEFAULTS,
 };
 
 /// How far (points, down is positive) a finger that is not the pointer's moved over the field `id` this frame, and
@@ -848,7 +856,7 @@ pub(in crate::panels) fn field(
     let (finger_dy, finger_down) = other_finger_dy(ui, id, response.is_pointer_button_down_on());
     let mut next = shown;
     if response.double_clicked() {
-        next = (spec.min + w::DEFAULTS[spec.param] * span).round();
+        next = (spec.min + spec.defaults[spec.param] * span).round();
     } else if let Some(dy) = response
         .dragged()
         .then(|| response.drag_delta().y)

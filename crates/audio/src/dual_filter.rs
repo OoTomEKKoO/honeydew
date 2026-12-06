@@ -13,7 +13,7 @@ use std::f32::consts::PI;
 pub const DUAL_FILTER: u16 = 1013;
 
 /// Params: Enable, the two type menus, then the knobs, the header fields and the envelope.
-pub const PARAMS: usize = 22;
+pub const PARAMS: usize = 25;
 pub const ENABLE: usize = 0;
 pub const TYPE1: usize = 1;
 pub const TYPE2: usize = 2;
@@ -40,12 +40,17 @@ pub const SUSTAIN: usize = 19;
 pub const RELEASE: usize = 20;
 /// The output gain, -24 to +12 dB (0 dB in the middle of the knob's travel at 2/3).
 pub const LEVEL: usize = 21;
+/// Filter 2's own cut-off, resonance and drive (the card's knobs show the filter that is selected); the cut-off is
+/// used while Link is Independent, else filter 2 follows [`CUTOFF`].
+pub const CUTOFF2: usize = 22;
+pub const RES2: usize = 23;
+pub const DRIVE2: usize = 24;
 
 /// The type menu (the same for both filters), in the engine's order.
-pub const TYPES: [&str; 6] = ["LP", "HP", "BP", "Notch", "Peak", "Tilt"];
+pub const TYPES: [&str; 7] = ["Off", "LP", "HP", "BP", "Notch", "Peak", "Tilt"];
 
 /// The Link menu: both filters follow one cut-off, filter 2 follows it at an offset, or each has its own (Independent:
-/// filter 2's cut-off is the Offset field's alone, in octaves from the middle).
+/// filter 2's cut-off is its own [`CUTOFF2`] knob).
 pub const LINKS: [&str; 3] = ["Linked", "Offset", "Independent"];
 
 /// The cut-off range in Hz (an exponential knob).
@@ -54,8 +59,33 @@ pub const CUTOFF_MAX: f32 = 20_000.0;
 
 /// What the params start at: both filters low pass, cut-off 1 kHz, a little resonance, no drive, full wet.
 pub const DEFAULTS: [f32; PARAMS] = [
-    1.0, 0.0, 0.0, 0.566, 0.2, 0.0, 0.0, 0.5, 0.0, 0.0, 1.0, 0.0, 0.5, 0.0, 0.5, 0.5, 0.0, 0.0,
-    0.5, 0.5, 0.3, 0.666_667,
+    // Enable, Type 1 (LP), Type 2 (Off), Cutoff, Res, Drive, Fat, Pan, Var 1, Var 2, Dry/Wet, Link, Balance (all on
+    // filter 1), Key, Env, Offset, Drift, Attack, Decay, Sustain, Level, Release comes last of the ADSR below.
+    1.0,
+    1.0 / 6.0,
+    0.0,
+    0.566,
+    0.2,
+    0.0,
+    0.0,
+    0.5,
+    0.0,
+    0.0,
+    1.0,
+    0.0,
+    0.0,
+    0.0,
+    0.5,
+    0.5,
+    0.0,
+    0.0,
+    0.5,
+    0.5,
+    0.3,
+    0.666_667,
+    0.566,
+    0.2,
+    0.0,
 ];
 
 /// The cut-off in Hz of a normalised knob value (an exponential law: 20 Hz to 20 kHz).
@@ -83,7 +113,7 @@ pub fn cutoff_of(params: &[f32], which: usize) -> f32 {
     let hz = match link_of(params[LINK]) {
         0 => base,
         1 => base * (semitones / 12.0).exp2(),
-        _ => CUTOFF_MIN * (CUTOFF_MAX / CUTOFF_MIN).powf((params[OFFSET]).clamp(0.0, 1.0)),
+        _ => cutoff_hz(params[CUTOFF2]),
     };
     hz.clamp(CUTOFF_MIN, CUTOFF_MAX)
 }
@@ -108,7 +138,7 @@ impl Coefs {
         a2: 0.0,
     };
 
-    /// The coefficients of type `kind` (an index of [`TYPES`]) at `hz`, with `q` and `gain_db` (peak and tilt only).
+    /// The coefficients of type `kind` (an index of [`TYPES`]) at `hz`, with `q` and `gain_db` (band pass, peak and tilt only).
     pub fn new(kind: usize, hz: f32, q: f32, gain_db: f32, sample_rate: f32) -> Self {
         let w = 2.0 * PI * hz.clamp(10.0, sample_rate * 0.49) / sample_rate;
         let (sin, cos) = w.sin_cos();
@@ -131,7 +161,18 @@ impl Coefs {
                 -2.0 * cos,
                 1.0 - alpha,
             ),
-            2 => (alpha, 0.0, -alpha, 1.0 + alpha, -2.0 * cos, 1.0 - alpha),
+            // Band pass: the peak gain is `gain_db` (0 dB for the plain form; the resonance lifts it above 0).
+            2 => {
+                let peak = 10.0_f32.powf(gain_db / 20.0);
+                (
+                    alpha * peak,
+                    0.0,
+                    -alpha * peak,
+                    1.0 + alpha,
+                    -2.0 * cos,
+                    1.0 - alpha,
+                )
+            }
             3 => (1.0, -2.0 * cos, 1.0, 1.0 + alpha, -2.0 * cos, 1.0 - alpha),
             4 => (
                 1.0 + alpha * a,
@@ -208,10 +249,15 @@ pub fn q_of(res: f32) -> f32 {
 /// A low or high pass is 12 dB per octave below half of `var` and two stages in a row (24 dB) from there on, a band pass
 /// or notch takes `var` as its narrowness, a peak or tilt as its boost (0 to 24 dB, 0 changing nothing).
 pub fn filter_for(params: &[f32], which: usize, sample_rate: f32) -> [Coefs; 2] {
-    let kind = type_of(params[if which == 0 { TYPE1 } else { TYPE2 }]);
+    let menu = type_of(params[if which == 0 { TYPE1 } else { TYPE2 }]);
+    // Off: the filter passes everything (its share of the balance is the dry signal).
+    if menu == 0 {
+        return [Coefs::THROUGH; 2];
+    }
+    let kind = menu - 1;
     let var = params[if which == 0 { VAR1 } else { VAR2 }];
     let hz = cutoff_of(params, which);
-    let q = q_of(params[RES]);
+    let q = q_of(params[if which == 0 { RES } else { RES2 }]);
     match kind {
         0 | 1 => {
             // The second stage, at a fixed gentle Q, makes the slope 24 dB per octave.
@@ -223,9 +269,15 @@ pub fn filter_for(params: &[f32], which: usize, sample_rate: f32) -> [Coefs; 2] 
             [Coefs::new(kind, hz, q, 0.0, sample_rate), second]
         }
         2 | 3 => {
-            // The resonance sets the width (a higher Q is narrower); `var` narrows it up to four times more.
+            // The resonance sets the width (a higher Q is narrower); `var` narrows it up to four times more. A band
+            // pass peaks at the resonance's Q (above 0 dB, as a low pass's resonance does).
+            let peak_db = if kind == 2 {
+                20.0 * q.max(1.0).log10()
+            } else {
+                0.0
+            };
             [
-                Coefs::new(kind, hz, q * (1.0 + var * 3.0), 0.0, sample_rate),
+                Coefs::new(kind, hz, q * (1.0 + var * 3.0), peak_db, sample_rate),
                 Coefs::THROUGH,
             ]
         }
@@ -236,6 +288,32 @@ pub fn filter_for(params: &[f32], which: usize, sample_rate: f32) -> [Coefs; 2] 
     }
 }
 
+/// Whether filter `which` is switched off (its type is Off).
+pub fn is_off(params: &[f32], which: usize) -> bool {
+    type_of(params[if which == 0 { TYPE1 } else { TYPE2 }]) == 0
+}
+
+/// The coefficients of filter `which` with its cut-off moved `octaves` by the envelope, key and drift: what the audio
+/// runs and the card's picture draws.
+pub fn moved_filter(
+    params: &[f32; PARAMS],
+    which: usize,
+    octaves: f32,
+    sample_rate: f32,
+) -> [Coefs; 2] {
+    let hz = (cutoff_of(params, which) * octaves.exp2()).clamp(CUTOFF_MIN, CUTOFF_MAX);
+    // The moved cut-off goes back into a copy as a Linked cut-off for `filter_for`.
+    let mut q = *params;
+    q[LINK] = 0.0;
+    q[CUTOFF] = (hz / CUTOFF_MIN).ln() / (CUTOFF_MAX / CUTOFF_MIN).ln();
+    filter_for(&q, which, sample_rate)
+}
+
+/// The output gain in dB.
+pub fn level_db(params: &[f32]) -> f32 {
+    -24.0 + 36.0 * params[LEVEL].clamp(0.0, 1.0)
+}
+
 /// The gains of the two weights of the parallel mix for a balance knob value `bal` (0…1, the middle is both at 1/2).
 pub fn balance_gains(bal: f32) -> [f32; 2] {
     let b = bal.clamp(0.0, 1.0);
@@ -243,9 +321,9 @@ pub fn balance_gains(bal: f32) -> [f32; 2] {
 }
 
 /// The complex gain of one filter (its two stages) at `hz`.
-fn filter_response(params: &[f32], which: usize, hz: f32, sample_rate: f32) -> (f32, f32) {
+fn filter_response(coefs: &[Coefs; 2], hz: f32, sample_rate: f32) -> (f32, f32) {
     let mut acc = (1.0, 0.0);
-    for c in filter_for(params, which, sample_rate) {
+    for c in coefs {
         let r = c.response(hz, sample_rate);
         acc = (acc.0 * r.0 - acc.1 * r.1, acc.0 * r.1 + acc.1 * r.0);
     }
@@ -257,15 +335,29 @@ fn db(re: f32, im: f32) -> f32 {
 }
 
 /// What the card draws at `hz`, in dB: filter 1, filter 2 and the whole module (the parallel mix against the dry
-/// signal). The filters' drive and the key and envelope moves are not in it: it shows the knobs' own setting.
-pub fn curves_db(params: &[f32], hz: f32, sample_rate: f32) -> [f32; 3] {
-    let f1 = filter_response(params, 0, hz, sample_rate);
-    let f2 = filter_response(params, 1, hz, sample_rate);
+/// signal), each with the Level on top, the cut-offs moved by `moves` (octaves, from [`DualFilterState::moves`]; 0
+/// shows the knobs' own setting). The filters' drive is not in it.
+pub fn curves_db(params: &[f32; PARAMS], moves: [f32; 2], hz: f32, sample_rate: f32) -> [f32; 3] {
+    let f1 = filter_response(
+        &moved_filter(params, 0, moves[0], sample_rate),
+        hz,
+        sample_rate,
+    );
+    let f2 = filter_response(
+        &moved_filter(params, 1, moves[1], sample_rate),
+        hz,
+        sample_rate,
+    );
     let g = balance_gains(params[P_BAL]);
     let wet = (g[0] * f1.0 + g[1] * f2.0, g[0] * f1.1 + g[1] * f2.1);
     let mix = params[DRY_WET].clamp(0.0, 1.0);
     let all = ((1.0 - mix) + mix * wet.0, mix * wet.1);
-    [db(f1.0, f1.1), db(f2.0, f2.1), db(all.0, all.1)]
+    let level = level_db(params);
+    [
+        db(f1.0, f1.1) + level,
+        db(f2.0, f2.1) + level,
+        db(all.0, all.1) + level,
+    ]
 }
 
 /// Frames between two recalculations of the coefficients: the envelope, the key and the drift move the cut-off slowly
@@ -317,6 +409,9 @@ pub struct DualFilterState {
     key: f32,
     drift_phase: [f32; 2],
     fat: [f32; 2],
+    /// Per filter, how many octaves the envelope, key and drift move its cut-off now, and whether it is off.
+    moves: [f32; 2],
+    off: [bool; 2],
 }
 
 impl DualFilterState {
@@ -335,6 +430,8 @@ impl DualFilterState {
             key: 60.0,
             drift_phase: [0.0, 1.7],
             fat: [0.0; 2],
+            moves: [0.0; 2],
+            off: [false; 2],
         };
         state.refresh(params, sample_rate);
         state
@@ -356,6 +453,7 @@ impl DualFilterState {
     pub fn reset(&mut self) {
         self.stages = [[[Stage::default(); 2]; 2]; 2];
         self.fat = [0.0; 2];
+        self.moves = [0.0; 2];
         (self.env, self.attacking, self.gate, self.hit) = (0.0, false, false, false);
         self.seen_hits = None;
     }
@@ -373,23 +471,23 @@ impl DualFilterState {
         }
     }
 
+    /// How many octaves the cut-offs are moved now, per filter (the card's picture follows them).
+    pub fn moves(&self) -> [f32; 2] {
+        self.moves
+    }
+
     /// The coefficients for the next [`UPDATE_FRAMES`] frames: the knobs' cut-offs moved by envelope, key and drift.
     fn update(&mut self) {
         let sr = self.sample_rate;
-        let p = &self.params;
+        let p = self.params;
         let env_oct = (p[ENV_AMOUNT] * 2.0 - 1.0) * ENV_OCTAVES * self.env;
         let key_oct = (self.key - 60.0) / 12.0 * p[KEY];
         let drift = p[DRIFT] * DRIFT_OCTAVES;
         for which in 0..2 {
-            let mut q = *p;
-            // Filter 2 follows its own cut-off from the Link mode; the moves below come on top for both.
-            let moved = cutoff_of(&q, which)
-                * (env_oct + key_oct + drift * self.drift_phase[which].sin()).exp2();
-            let moved = moved.clamp(CUTOFF_MIN, CUTOFF_MAX);
-            // Put the moved cut-off back into a parameter copy as a Linked cut-off for `filter_for`.
-            q[LINK] = 0.0;
-            q[CUTOFF] = (moved / CUTOFF_MIN).ln() / (CUTOFF_MAX / CUTOFF_MIN).ln();
-            self.coefs[which] = filter_for(&q, which, sr);
+            let octaves = env_oct + key_oct + drift * self.drift_phase[which].sin();
+            self.moves[which] = octaves;
+            self.off[which] = is_off(&p, which);
+            self.coefs[which] = moved_filter(&p, which, octaves, sr);
         }
     }
 
@@ -402,21 +500,26 @@ impl DualFilterState {
         self.countdown -= 1;
         self.step_envelope();
         let p = &self.params;
-        let drive = p[DRIVE];
-        let g = 1.0 + drive * 9.0;
+        let drive = [p[DRIVE], p[DRIVE2]];
         let gains = balance_gains(p[P_BAL]);
         let fat = p[FAT] * 0.9;
         let fat_coef = 1.0 - (-2.0 * PI * FAT_HZ / self.sample_rate).exp();
         let mut wet = [0.0_f32; 2];
         for (c, x) in [l, r].into_iter().enumerate() {
-            let driven = if drive > 0.001 {
-                (x * g).tanh() / g.sqrt()
-            } else {
-                x
-            };
             let mut mix = 0.0;
             for (which, gain) in gains.iter().enumerate() {
-                let mut y = driven;
+                // A filter the balance leaves out costs nothing; its memory is cleared so that it starts clean.
+                if *gain == 0.0 {
+                    self.stages[c][which] = [Stage::default(); 2];
+                    continue;
+                }
+                let d = if self.off[which] { 0.0 } else { drive[which] };
+                let g = 1.0 + d * 9.0;
+                let mut y = if d > 0.001 {
+                    (x * g).tanh() / g.sqrt()
+                } else {
+                    x
+                };
                 for (stage, coefs) in self.coefs[which].iter().enumerate() {
                     y = self.stages[c][which][stage].run(coefs, y);
                 }
@@ -432,7 +535,7 @@ impl DualFilterState {
             std::f32::consts::SQRT_2 * theta.sin().clamp(0.0, 1.0),
         );
         let mixv = p[DRY_WET];
-        let level = 10.0_f32.powf((-24.0 + 36.0 * p[LEVEL]) / 20.0);
+        let level = 10.0_f32.powf(level_db(p) / 20.0);
         (
             (l * (1.0 - mixv) + wet[0] * pl * mixv) * level,
             (r * (1.0 - mixv) + wet[1] * pr * mixv) * level,
@@ -503,7 +606,10 @@ mod tests {
     #[test]
     fn the_defaults_are_a_plain_low_pass_pair() {
         assert!(DEFAULTS.iter().all(|v| (0.0..=1.0).contains(v)));
-        assert_eq!(type_of(DEFAULTS[TYPE1]), 0);
+        // Filter 1 a low pass, filter 2 off, all the balance on filter 1.
+        assert_eq!(type_of(DEFAULTS[TYPE1]), 1);
+        assert!(is_off(&DEFAULTS, 1) && !is_off(&DEFAULTS, 0));
+        assert_eq!(balance_gains(DEFAULTS[P_BAL]), [1.0, 0.0]);
         assert_eq!(link_of(DEFAULTS[LINK]), 0);
         assert!((cutoff_hz(DEFAULTS[CUTOFF]) - 1000.0).abs() < 20.0);
         assert_eq!(cutoff_of(&DEFAULTS, 1), cutoff_of(&DEFAULTS, 0));
@@ -512,10 +618,10 @@ mod tests {
     #[test]
     fn the_curves_match_the_math_and_the_mix_follows_balance_and_wet() {
         let mut p = DEFAULTS;
-        p[TYPE2] = 1.0 / 5.0;
+        p[TYPE2] = 2.0 / 6.0;
         // Balance fully on filter 1: the whole is filter 1.
         p[P_BAL] = 0.0;
-        let c = curves_db(&p, 4000.0, SR);
+        let c = curves_db(&p, [0.0; 2], 4000.0, SR);
         assert!((c[0] - c[2]).abs() < 0.01, "{c:?}");
         let direct = filter_for(&p, 0, SR)[0].magnitude_db(4000.0, SR);
         assert!(
@@ -525,7 +631,7 @@ mod tests {
         assert!((c[0] - direct).abs() < 0.01);
         // Dry only: no filter at all.
         p[DRY_WET] = 0.0;
-        assert!(curves_db(&p, 4000.0, SR)[2].abs() < 0.01);
+        assert!(curves_db(&p, [0.0; 2], 4000.0, SR)[2].abs() < 0.01);
     }
 
     #[test]
@@ -535,7 +641,7 @@ mod tests {
         p[OFFSET] = 1.0;
         assert!(cutoff_of(&p, 1) > cutoff_of(&p, 0) * 8.0);
         p[LINK] = 1.0;
-        p[OFFSET] = 0.0;
+        p[CUTOFF2] = 0.0;
         assert!((cutoff_of(&p, 1) - CUTOFF_MIN).abs() < 1e-3);
         assert_eq!(cutoff_of(&p, 0), cutoff_hz(p[CUTOFF]));
     }
@@ -568,8 +674,11 @@ mod tests {
     fn every_type_stays_finite_at_the_extremes() {
         for kind in 0..TYPES.len() {
             let mut params = DEFAULTS;
-            params[TYPE1] = kind as f32 / 5.0;
-            params[TYPE2] = kind as f32 / 5.0;
+            params[TYPE1] = kind as f32 / 6.0;
+            params[TYPE2] = kind as f32 / 6.0;
+            params[P_BAL] = 0.5;
+            params[RES2] = 1.0;
+            params[DRIVE2] = 1.0;
             params[RES] = 1.0;
             params[DRIVE] = 1.0;
             params[FAT] = 1.0;
@@ -633,5 +742,55 @@ mod tests {
         high.set_notes(1 << 100, 0);
         let (a, b) = (gain_at(&mut low, 3000.0), gain_at(&mut high, 3000.0));
         assert!(b > a * 1.5, "{b} vs {a}");
+    }
+
+    #[test]
+    fn off_passes_the_signal_and_is_not_drawn() {
+        let mut p = DEFAULTS;
+        p[TYPE1] = 0.0;
+        assert_eq!(filter_for(&p, 0, SR), [Coefs::THROUGH; 2]);
+        let c = curves_db(&p, [0.0; 2], 4000.0, SR);
+        assert!(c[0].abs() < 0.001, "{c:?}");
+    }
+
+    #[test]
+    fn a_band_pass_peaks_above_zero_with_resonance() {
+        let mut p = DEFAULTS;
+        p[TYPE1] = 3.0 / 6.0;
+        p[RES] = 1.0;
+        let hz = cutoff_of(&p, 0);
+        let c = curves_db(&p, [0.0; 2], hz, SR);
+        assert!(c[0] > 12.0, "peak {} dB", c[0]);
+        p[RES] = 0.0;
+        assert!(curves_db(&p, [0.0; 2], hz, SR)[0] < 1.0);
+    }
+
+    #[test]
+    fn the_level_lifts_the_curves_and_the_moves_shift_the_cut_off() {
+        let mut p = DEFAULTS;
+        let flat = curves_db(&p, [0.0; 2], 100.0, SR);
+        p[LEVEL] = 1.0;
+        let lifted = curves_db(&p, [0.0; 2], 100.0, SR);
+        assert!(
+            (lifted[0] - flat[0] - 12.0).abs() < 0.01,
+            "{flat:?} {lifted:?}"
+        );
+        let p = DEFAULTS;
+        let shut = curves_db(&p, [0.0; 2], 4000.0, SR)[0];
+        let open = curves_db(&p, [2.0, 0.0], 4000.0, SR)[0];
+        assert!(open > shut + 10.0, "{shut} {open}");
+    }
+
+    #[test]
+    fn a_strike_is_published_as_a_move() {
+        let mut params = DEFAULTS;
+        params[ENV_AMOUNT] = 1.0;
+        let mut state = DualFilterState::new(&params, SR);
+        state.set_notes(1 << 60, 0);
+        state.set_notes(1 << 60, 1);
+        for _ in 0..4_800 {
+            state.process_frame(0.1, 0.1);
+        }
+        assert!(state.moves()[0] > 1.0, "{:?}", state.moves());
     }
 }
