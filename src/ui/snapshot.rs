@@ -2910,3 +2910,107 @@ fn the_step_sequencer_slide_out_strip_is_written_as_pictures() {
         draft_handles(p, u, a, ink);
     });
 }
+
+/// One lane of the polyrhythm draft: name, lane length in steps, the lit steps (1-based, inside the lane's own cycle).
+const POLY_LANES: [(&str, usize, &[usize]); 3] = [
+    ("Kick", 16, &[1, 5, 9, 13]),
+    ("Snare", 7, &[1, 4, 6]),
+    ("Hat", 5, &[1, 3]),
+];
+
+/// The clip with free-running lane cycles (owner, day 6): a lane counts its steps from the clip start and goes on
+/// counting past the pattern's loop. Cycle 1 of each lane is bright (the one you edit), later cycles are paler but keep
+/// their hits, a thin line marks where a cycle starts, and what lies after the clip end is the dark playlist.
+fn draft_poly(p: &egui::Painter, u: f32, a: Rect, ink: Color32, clip_steps: usize) {
+    let (editor, cell, outside, grey) = (
+        Color32::from_rgb(23, 24, 28),
+        Color32::from_rgb(33, 34, 38),
+        Color32::from_rgb(14, 15, 18),
+        Color32::from_rgb(128, 129, 134),
+    );
+    p.rect_filled(a, 0.0, editor);
+    let (label_w, step_w, row_h, head_h) = (4.2 * u, 1.2 * u, 1.3 * u, 1.1 * u);
+    let x0 = a.left() + label_w;
+    let cols = 32;
+    let y0 = a.top() + head_h;
+    // Header: step numbers every 4, the clip end as a flag.
+    for s in 0..cols {
+        if s % 4 == 0 {
+            t(
+                p,
+                u,
+                pos2(x0 + s as f32 * step_w + 0.1 * u, a.top() + 0.55 * u),
+                egui::Align2::LEFT_CENTER,
+                &format!("{}", s + 1),
+                0.42,
+                grey,
+            );
+        }
+    }
+    let end_x = x0 + clip_steps as f32 * step_w;
+    for (i, (name, len, hits)) in POLY_LANES.iter().enumerate() {
+        let y = y0 + i as f32 * row_h;
+        t(
+            p,
+            u,
+            pos2(a.left() + 0.5 * u, y + row_h * 0.5),
+            egui::Align2::LEFT_CENTER,
+            &format!("{name}  {len}"),
+            0.5,
+            ink,
+        );
+        for s in 0..cols {
+            let r = Rect::from_min_size(
+                pos2(x0 + s as f32 * step_w + 0.05 * u, y + 0.08 * u),
+                vec2(step_w - 0.1 * u, row_h - 0.16 * u),
+            );
+            if s >= clip_steps {
+                p.rect_filled(r, 0.1 * u, outside);
+                continue;
+            }
+            let (cycle, in_cycle) = (s / len, s % len + 1);
+            p.rect_filled(r, 0.1 * u, cell);
+            if hits.contains(&in_cycle) {
+                let c = if cycle == 0 {
+                    ink
+                } else {
+                    Color32::from_rgba_unmultiplied(ink.r(), ink.g(), ink.b(), 105)
+                };
+                p.rect_filled(r, 0.1 * u, c);
+            }
+            // A thin line where a repeat of the cycle begins.
+            if cycle > 0 && in_cycle == 1 {
+                p.line_segment(
+                    [
+                        pos2(r.left() - 0.05 * u, y + 0.02 * u),
+                        pos2(r.left() - 0.05 * u, y + row_h - 0.02 * u),
+                    ],
+                    egui::Stroke::new(2.0_f32, Color32::from_gray(150)),
+                );
+            }
+        }
+    }
+    // The clip's right edge handle.
+    let bottom = y0 + POLY_LANES.len() as f32 * row_h;
+    p.line_segment(
+        [pos2(end_x, a.top() + 0.2 * u), pos2(end_x, bottom)],
+        egui::Stroke::new(3.0_f32, ink),
+    );
+    t(
+        p,
+        u,
+        pos2(end_x - 0.2 * u, bottom + 0.6 * u),
+        egui::Align2::RIGHT_CENTER,
+        &format!("Clip: {clip_steps} steps"),
+        0.5,
+        Color32::from_gray(200),
+    );
+}
+
+#[test]
+fn the_polyrhythm_clip_is_written_as_pictures() {
+    let ink = Color32::from_rgb(242, 44, 60);
+    for (name, steps) in [("poly_16", 16usize), ("poly_32", 32)] {
+        render_drawing(name, 44.0, 6.6, &|p, u, a| draft_poly(p, u, a, ink, steps));
+    }
+}
