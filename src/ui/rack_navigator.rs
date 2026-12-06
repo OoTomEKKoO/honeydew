@@ -88,12 +88,12 @@ pub fn code(id: u16) -> &'static str {
 #[derive(Clone, Copy, Debug)]
 pub struct Pill {
     pub code: &'static str,
-    /// The module's card is folded (the pill is an outline).
-    pub folded: bool,
-    /// The card is in the rack's view now (a soft fill).
+    /// The module is switched on (a ring in the channel colour); a module that is off has none.
+    pub enabled: bool,
+    /// The card is in the rack's view now (a half fill).
     pub in_view: bool,
-    /// The card the rack is snapped to (the channel colour).
-    pub current: bool,
+    /// The first card in view: the row slides to keep it in the bar.
+    pub anchor: bool,
 }
 
 /// The bar's rect in the rack's `area`.
@@ -112,7 +112,7 @@ pub fn scroll_of(pills: &[Pill], width: f32, gap: f32, inner: f32) -> f32 {
     if total <= inner {
         return 0.0;
     }
-    let at = pills.iter().position(|p| p.current).unwrap_or(0) as f32;
+    let at = pills.iter().position(|p| p.anchor).unwrap_or(0) as f32;
     (at * (width + gap) + width / 2.0 - inner / 2.0).clamp(0.0, total - inner)
 }
 
@@ -147,44 +147,26 @@ pub fn draw(ui: &mut Ui, cx: &UiCtx, rect: Rect, pills: &[Pill], ink: Color32) {
             continue;
         }
         let round = r.height() / 2.0;
-        let (fill, stroke, ink_text) = if pill.current {
-            (ink, Stroke::NONE, Color32::BLACK)
-        } else if pill.in_view {
-            (
-                ink.gamma_multiply(0.28),
-                Stroke::new(m.t(), ink.gamma_multiply(0.6)),
-                text,
-            )
+        // In view: a half fill. Switched on: a ring in the channel colour. Folded modules look like the others.
+        if pill.in_view {
+            painter.rect_filled(r, round, ink.gamma_multiply(0.3));
         } else {
-            (
-                colors.control_fill.to_color32(),
-                Stroke::NONE,
-                text.gamma_multiply(0.7),
-            )
-        };
-        if pill.folded {
-            painter.rect_stroke(
-                r,
-                round,
-                Stroke::new(m.t() * 1.2, ink.gamma_multiply(0.8)),
-                StrokeKind::Inside,
-            );
-        } else {
-            painter.rect_filled(r, round, fill);
-            if stroke != Stroke::NONE {
-                painter.rect_stroke(r, round, stroke, StrokeKind::Inside);
-            }
+            painter.rect_filled(r, round, colors.control_fill.to_color32());
         }
+        if pill.enabled {
+            painter.rect_stroke(r, round, Stroke::new(m.t() * 1.4, ink), StrokeKind::Inside);
+        }
+        let label = match (pill.enabled, pill.in_view) {
+            (true, _) => text,
+            (false, true) => text.gamma_multiply(0.8),
+            (false, false) => text.gamma_multiply(0.55),
+        };
         painter.text(
             r.center(),
             Align2::CENTER_CENTER,
             pill.code,
             m.font_id(FontSize::Pt10),
-            if pill.folded {
-                text.gamma_multiply(0.8)
-            } else {
-                ink_text
-            },
+            label,
         );
     }
     // Where pills run on under the rim, the bar's ends fade them out.

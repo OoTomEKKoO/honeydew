@@ -523,9 +523,9 @@ fn the_dual_filter_overlays_are_written_as_pictures() {
 fn render_rack_navigator(
     name: &str,
     modules: &[u16],
-    current: usize,
+    anchor: usize,
     in_view: &[usize],
-    folded: &[usize],
+    off: &[usize],
 ) {
     use crate::ui::rack_navigator::{self as nav, Pill};
     let m = Metrics::from_pixels_per_point(1.0, UI_SCALE_PERCENT);
@@ -542,9 +542,9 @@ fn render_rack_navigator(
         .enumerate()
         .map(|(i, &id)| Pill {
             code: nav::code(id),
-            folded: folded.contains(&i),
+            enabled: !off.contains(&i),
             in_view: in_view.contains(&i),
-            current: i == current,
+            anchor: i == anchor,
         })
         .collect();
     let mut rig = Offscreen::with_app_font();
