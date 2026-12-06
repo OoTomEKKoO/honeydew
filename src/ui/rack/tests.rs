@@ -5128,3 +5128,54 @@ fn an_msegs_settings_copy_to_another_without_the_target() {
         "the pasting MSEG's target is cleared"
     );
 }
+
+// ---- the rack navigator ----
+
+/// A stepper moves the active module one on: the content glides to its card's top (fast, not at once), then the next
+/// step goes on from there; the first module stays the active one at the top, and a step back returns to it.
+#[test]
+fn a_stepper_glides_the_rack_to_the_next_module_and_back() {
+    let mut rig = Rig::new(&[3, 3, 3, 3]);
+    rig.rack.navigator = true;
+    rig.rack.nav_step = 1;
+    rig.frame(vec![]);
+    // Not at once: the first frame has moved only part of the way.
+    let first = rig.rack.scroll;
+    assert!(first > 0.0, "{first}");
+    for _ in 0..60 {
+        rig.frame(vec![]);
+    }
+    let one = rig.rack.scroll;
+    let card = card_height(&rig.channel.rack.modules[0]) + 0.5;
+    assert!(
+        one > first && (one - card * U).abs() < 2.0 * U,
+        "{one} {first}"
+    );
+    rig.rack.nav_step = 1;
+    for _ in 0..60 {
+        rig.frame(vec![]);
+    }
+    assert!(rig.rack.scroll > one);
+    rig.rack.nav_step = -2;
+    for _ in 0..90 {
+        rig.frame(vec![]);
+    }
+    assert_eq!(rig.rack.scroll, 0.0);
+}
+
+/// Going on maximizes every card, once.
+#[test]
+fn the_navigator_going_on_maximizes_every_card() {
+    let mut rig = Rig::new(&[3, 3, 3]);
+    rig.minimize_all();
+    assert!(rig.channel.rack.modules.iter().all(|m| m.minimized));
+    rig.rack.navigator = true;
+    rig.rack.nav_maximize = true;
+    rig.frame(vec![]);
+    assert!(rig.channel.rack.modules.iter().all(|m| !m.minimized));
+    assert!(rig.actions.minimized);
+    // A card folded by hand afterwards stays folded.
+    rig.channel.rack.modules[1].minimized = true;
+    rig.frame(vec![]);
+    assert!(rig.channel.rack.modules[1].minimized);
+}

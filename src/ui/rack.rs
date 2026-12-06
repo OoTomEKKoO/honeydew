@@ -1550,6 +1550,9 @@ mod snap_tests {
 }
 
 const SNAP_GLIDE_SECS: f32 = 0.06;
+/// The time constant of the glide to a module that a pill or a stepper picked (seconds): about a quarter of a second to
+/// arrive, quick enough not to hold up the work and slow enough to follow with the eye.
+const NAV_GLIDE_SECS: f32 = 0.075;
 
 /// The rack panel's own state: scrolling, the open menu or dialog, and each card's panel state.
 #[derive(Debug, Default)]
@@ -1572,6 +1575,18 @@ pub struct RackPanel {
     /// The offset the snapping scroll last wrote to [`Self::scroll`]: another value there is a jump from elsewhere
     /// (a card scrolled into view), which the snapping follows from the nearest card.
     snap_written: f32,
+    /// The rack navigator (a bar of module pills over the bottom edge) shows: set by the view each frame. The steppers' moves
+    /// since the last frame and a request to maximize every card (the navigator went on), also set by the view.
+    pub navigator: bool,
+    pub nav_step: i32,
+    pub nav_maximize: bool,
+    /// Where a tap on a pill or a stepper sends the content (points), and the module it is for with the offset it rests
+    /// at: that module is the active one while the content rests there, which the last cards of a rack (their tops lie
+    /// past the end of the scroll) could not be otherwise.
+    nav_glide: Option<f32>,
+    nav_active: Option<(usize, f32)>,
+    /// The bar's own state (the hand's shift of its row).
+    nav_bar: crate::ui::rack_navigator::BarState,
     /// Each card's panel state (its settings and tab page), by channel index, instance id and module type, so a
     /// reused id of another type starts afresh.
     panels: HashMap<(usize, i32, u16), Card>,
@@ -1849,6 +1864,36 @@ impl RackPanel {
         self.snap_written = self.scroll;
     }
 
+    /// The module the rack is on: the one the stepper or pill sent it to while it rests there, else the last one whose top
+    /// has reached the top of the view (the last card when the content is at its end).
+    fn nav_active_module(&self, tops: &[f32], max: f32) -> usize {
+        let Some(last) = tops.len().checked_sub(1) else {
+            return 0;
+        };
+        if let Some((module, at)) = self.nav_active
+            && module <= last
+            && (self.nav_glide.is_some() || (self.scroll - at).abs() < 1.0)
+        {
+            return module;
+        }
+        if max > 0.0 && self.scroll >= max - 0.5 {
+            return last;
+        }
+        tops.iter()
+            .rposition(|&t| t <= self.scroll + 1.0)
+            .unwrap_or(0)
+    }
+
+    /// Sends the content to module `to` (its top, as far as the end of the content allows).
+    fn nav_to(&mut self, to: usize, tops: &[f32], max: f32) {
+        let Some(&top) = tops.get(to) else {
+            return;
+        };
+        let target = top.clamp(0.0, max.max(0.0));
+        self.nav_glide = Some(target);
+        self.nav_active = Some((to, target));
+    }
+
     /// Draws the rack of `channel` (the song's channel `index`) in `rect` and returns what the app must do. Edits go
     /// to the channel directly.
     pub fn show(
@@ -1896,9 +1941,21 @@ impl RackPanel {
                 multitrack: self.multitrack,
                 input_peaks: self.input_peaks,
                 middle_c_is_c4: self.middle_c_is_c4,
+                navigator: self.navigator,
+                nav_step: self.nav_step,
+                nav_maximize: self.nav_maximize,
                 tab_y: self.tab_y,
                 ..Self::default()
             };
+        }
+        // The rack navigator went on: every card is maximized, so that no card folds or unfolds by itself afterwards.
+        if std::mem::take(&mut self.nav_maximize) {
+            channel
+                .rack
+                .modules
+                .iter_mut()
+                .for_each(|m| m.minimized = false);
+            actions.minimized = true;
         }
         self.panels.retain(|&(ch, id, ty), _| {
             ch != index || channel.rack.get(id).is_some_and(|m| m.type_id == ty)
@@ -1930,7 +1987,13 @@ impl RackPanel {
             midi: (channel.kind.plays_notes()).then_some(channel.file.midi_sends.len()),
         });
         let input = channel.kind == ChannelKind::AudioRecord;
-        let end = flow_sends(rack, 0.0, u, input, &heights, sends).bottom;
+        // Room under the last card for the navigator's bar, so that the add row is not hidden behind it.
+        let bar_room = if self.navigator {
+            u * (crate::ui::rack_navigator::BAR_H + 0.8)
+        } else {
+            0.0
+        };
+        let end = flow_sends(rack, 0.0, u, input, &heights, sends).bottom + bar_room;
         // One axis, y in points over the whole rack. Not while a card is held: neither its finger nor the wheel scrolls
         // (the card steps instead), and the offset is not clamped, keeping the card in place as the cards shrink and
         // grow, until the scroller lets go of the touch with the hold and springs back from there.
@@ -1945,7 +2008,40 @@ impl RackPanel {
             [Axis::OFF, y]
         };
         let scroll_id = ui.id().with("rack");
-        if held.is_none() {
+        // The module tops (points from the first) and the module the rack is on: what the steppers and the pills move from.
+        let tops: Vec<f32> = {
+            let cards = flow_sends(rack, 0.0, u, input, &heights, sends).cards;
+            let first = cards.first().map_or(0.0, |c| c.top());
+            cards.iter().map(|c| (c.top() - first) / ppp).collect()
+        };
+        let max_scroll = axes(self.scroll)[Y].max() as f32;
+        let active = self.nav_active_module(&tops, max_scroll);
+        let step = std::mem::take(&mut self.nav_step);
+        if step != 0 && !tops.is_empty() {
+            let to = (active as i32 + step).clamp(0, tops.len() as i32 - 1) as usize;
+            self.nav_to(to, &tops, max_scroll);
+        }
+        // A tap on a pill or a stepper glides the content to the module (fast, but seen); a finger on it ends the glide.
+        if let Some(target) = self.nav_glide {
+            if self.scroller.touching() || held.is_some() {
+                self.nav_glide = None;
+            } else {
+                let dt = ui.input(|i| i.stable_dt).min(0.05);
+                let gap = target - self.scroll;
+                if gap.abs() < 0.5 {
+                    self.scroll = target;
+                    self.nav_glide = None;
+                } else {
+                    self.scroll += gap * (1.0 - (-dt / NAV_GLIDE_SECS).exp());
+                    ui.ctx().request_repaint();
+                }
+                self.scroller.halt();
+                self.snap_free = self.scroll;
+                self.snap_written = self.scroll;
+                self.snap_index = None;
+            }
+        }
+        if held.is_none() && self.nav_glide.is_none() {
             // Over a Lemon card's editor the wheel is the editor's.
             let wheel = if std::mem::take(&mut self.lemon_wheel) {
                 Rect::NOTHING
@@ -2091,6 +2187,24 @@ impl RackPanel {
                 .rect_stroke(r, m.u(CARD_CORNER), stroke, StrokeKind::Outside);
         }
         ui.set_clip_rect(outer);
+        // The rack navigator: one pill per module over the rack's bottom edge. A tap on one glides to that module.
+        if self.navigator && !channel.rack.modules.is_empty() {
+            let active = self.nav_active_module(&tops, max_scroll);
+            let pills: Vec<_> = (channel.rack.modules.iter().enumerate())
+                .map(|(i, module)| crate::ui::rack_navigator::Pill {
+                    code: crate::ui::rack_navigator::code(module.type_id),
+                    enabled: module.params.first().is_some_and(|&v| v >= 0.5),
+                    anchor: i == active,
+                })
+                .collect();
+            let bar = crate::ui::rack_navigator::bar_rect(rect, m);
+            let tapped =
+                crate::ui::rack_navigator::show(ui, cx, bar, &pills, ink, &mut self.nav_bar);
+            if let Some(i) = tapped {
+                crate::haptics::fine(ui.ctx());
+                self.nav_to(i, &tops, max_scroll);
+            }
+        }
         // The swap slides decay once a drawn frame, by 0.7 each 1/60 s.
         let frame = ui.ctx().cumulative_frame_nr();
         if self.slid != frame {

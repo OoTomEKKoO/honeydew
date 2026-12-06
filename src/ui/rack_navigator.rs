@@ -104,21 +104,102 @@ pub fn bar_rect(area: Rect, m: &Metrics) -> Rect {
     )
 }
 
-/// How far the pills are shifted left (px) so that the current one is in view: none while they all fit, else the current
-/// one is centred, as far as the ends allow.
-pub fn scroll_of(pills: &[Pill], width: f32, gap: f32, inner: f32) -> f32 {
+/// Where the pills lie in the bar `rect`: each pill's rect, how far the row is shifted left (points) and how far it can be.
+/// The pills are never narrower than [`MIN_PILL_U`]: with more of them than fit, the row slides under the bar's rim. The
+/// shift is `offset` (a hand drag along the bar), else the one that keeps the anchor pill in the middle.
+pub fn geometry(
+    rect: Rect,
+    m: &Metrics,
+    pills: &[Pill],
+    offset: Option<f32>,
+) -> (Vec<Rect>, f32, f32) {
+    let inner = rect.shrink2(vec2(m.u(PAD), m.u(PAD)));
+    let gap = m.u(GAP);
+    let n = pills.len().max(1) as f32;
+    let width = ((inner.width() + gap) / n - gap).max(m.u(MIN_PILL_U));
     let total = pills.len() as f32 * (width + gap) - gap;
-    if total <= inner {
-        return 0.0;
-    }
-    let at = pills.iter().position(|p| p.anchor).unwrap_or(0) as f32;
-    (at * (width + gap) + width / 2.0 - inner / 2.0).clamp(0.0, total - inner)
+    let max = (total - inner.width()).max(0.0);
+    let anchor = pills.iter().position(|p| p.anchor).unwrap_or(0) as f32;
+    let centred = (anchor * (width + gap) + width / 2.0 - inner.width() / 2.0).clamp(0.0, max);
+    let scroll = offset.unwrap_or(centred).clamp(0.0, max);
+    let rects = (0..pills.len())
+        .map(|i| {
+            let left = inner.left() + i as f32 * (width + gap) - scroll;
+            Rect::from_min_size(pos2(left, inner.top()), vec2(width, inner.height()))
+        })
+        .collect();
+    (rects, scroll, max)
 }
 
-/// Draws the bar and its pills in `rect`; `ink` is the channel's colour. The pills are never narrower than
-/// [`MIN_PILL_U`]: with more of them than fit, the row slides under the bar's rim so that the current pill stays in view,
-/// and the rim's ends fade.
-pub fn draw(ui: &mut Ui, cx: &UiCtx, rect: Rect, pills: &[Pill], ink: Color32) {
+/// What the bar keeps between frames: the row's shift while a hand moves it (given up once the active module changes) and
+/// the pill the bar's middle was over at the last tick.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct BarState {
+    /// The hand's shift of the row (points) and the active pill it was made for.
+    pub offset: Option<(f32, usize)>,
+    ticked: Option<usize>,
+}
+
+/// Draws the bar and its pills in `rect`, and returns the pill that was tapped. Dragging along the bar slides only the row
+/// of pills (a tick for each pill that passes the middle); the rack itself moves only by a tap on a pill.
+pub fn show(
+    ui: &mut Ui,
+    cx: &UiCtx,
+    rect: Rect,
+    pills: &[Pill],
+    ink: Color32,
+    state: &mut BarState,
+) -> Option<usize> {
+    let anchor = pills.iter().position(|p| p.anchor).unwrap_or(0);
+    // The hand's shift ends when another module becomes the active one.
+    if state.offset.is_some_and(|(_, at)| at != anchor) {
+        state.offset = None;
+    }
+    let response = ui.interact(
+        rect,
+        ui.id().with("rack navigator"),
+        eframe::egui::Sense::click_and_drag(),
+    );
+    let (_, scroll, max) = geometry(rect, cx.m, pills, state.offset.map(|o| o.0));
+    if response.dragged() {
+        let moved = (scroll - response.drag_delta().x).clamp(0.0, max);
+        state.offset = Some((moved, anchor));
+    }
+    let (rects, _, _) = geometry(rect, cx.m, pills, state.offset.map(|o| o.0));
+    // A tick as each pill passes the bar's middle.
+    let middle = rects
+        .iter()
+        .position(|r| r.contains(pos2(rect.center().x, r.center().y)));
+    if response.dragged() && middle != state.ticked {
+        if middle.is_some() {
+            crate::haptics::fine(ui.ctx());
+        }
+        state.ticked = middle;
+    } else if !response.dragged() {
+        state.ticked = None;
+    }
+    draw(ui, cx, rect, pills, ink, state.offset.map(|o| o.0));
+    let tap = response
+        .clicked()
+        .then(|| response.interact_pointer_pos())
+        .flatten()?;
+    // The pill under the finger, else the nearest one.
+    (0..rects.len()).min_by(|&a, &b| {
+        let d = |i: usize| (rects[i].center().x - tap.x).abs();
+        d(a).total_cmp(&d(b))
+    })
+}
+
+/// Draws the bar and its pills in `rect`; `ink` is the channel's colour. Where pills run on under the rim, the bar's ends
+/// fade them out.
+pub fn draw(
+    ui: &mut Ui,
+    cx: &UiCtx,
+    rect: Rect,
+    pills: &[Pill],
+    ink: Color32,
+    offset: Option<f32>,
+) {
     let (m, colors) = (cx.m, &cx.theme.colors);
     let painter = ui.painter();
     let corner = m.u(CORNER);
@@ -134,14 +215,11 @@ pub fn draw(ui: &mut Ui, cx: &UiCtx, rect: Rect, pills: &[Pill], ink: Color32) {
         return;
     }
     let inner = rect.shrink2(vec2(m.u(PAD), m.u(PAD)));
-    let gap = m.u(GAP);
-    let width = ((inner.width() + gap) / pills.len() as f32 - gap).max(m.u(MIN_PILL_U));
-    let scroll = scroll_of(pills, width, gap, inner.width());
+    let (rects, scroll, max) = geometry(rect, m, pills, offset);
     let painter = painter.with_clip_rect(inner.expand2(vec2(0.0, m.u(PAD))));
     let text = colors.text.to_color32();
-    for (i, pill) in pills.iter().enumerate() {
-        let left = inner.left() + i as f32 * (width + gap) - scroll;
-        let r = Rect::from_min_size(pos2(left, inner.top()), vec2(width, inner.height()));
+    for (pill, r) in pills.iter().zip(&rects) {
+        let r = *r;
         if r.right() < inner.left() || r.left() > inner.right() {
             continue;
         }
@@ -168,14 +246,12 @@ pub fn draw(ui: &mut Ui, cx: &UiCtx, rect: Rect, pills: &[Pill], ink: Color32) {
             label,
         );
     }
-    // Where pills run on under the rim, the bar's ends fade them out.
-    let total = pills.len() as f32 * (width + gap) - gap;
     let fade = m.u(0.9);
     let mut ends = Vec::new();
     if scroll > 0.5 {
         ends.push(true);
     }
-    if scroll < total - inner.width() - 0.5 {
+    if scroll < max - 0.5 {
         ends.push(false);
     }
     for left_end in ends {

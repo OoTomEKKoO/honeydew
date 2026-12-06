@@ -46,6 +46,10 @@ pub struct State {
     /// Issue #98: a card's ◀ or ▶, as (channel id, instance id, −1 or 1), for the overlays to load next frame
     /// ([`super::preset_picker::step_preset`]).
     pub(crate) step: Option<(i32, i32, i32)>,
+    /// The transport's steppers since the last frame (◀ −1, ▶ +1): the rack moves its active module that many.
+    pub(crate) nav_step: i32,
+    /// The rack navigator went on: every card of the rack is maximized (once).
+    pub(crate) nav_maximize: bool,
 }
 
 impl State {
@@ -211,6 +215,9 @@ pub fn show(
     let rate = app.audio.sample_rate().map_or(0.0, |r| r as f32);
     crate::panels::set_text_env(ui.ctx(), app.song.tempo_bpm, rate);
     state.panel.scroll_snap = app.settings.rack_scroll_snap;
+    state.panel.navigator = app.settings.rack_navigator;
+    state.panel.nav_step = std::mem::take(&mut state.nav_step);
+    state.panel.nav_maximize = std::mem::take(&mut state.nav_maximize);
     let actions = state.panel.show(&mut ui, &app.cx, rect, channel, ch);
     if actions.toggle_scroll_snap {
         app.settings.rack_scroll_snap ^= true;

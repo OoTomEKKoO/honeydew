@@ -293,6 +293,11 @@ pub struct ScreenActions {
     pub preview: bool,
     /// The transport's navigator switch was clicked: the app flips Settings `Navigator bar`.
     pub toggle_navigator: bool,
+    /// The same switch with the rack open: the app flips Settings `Rack navigator` (and maximizes the rack's cards when
+    /// it goes on).
+    pub toggle_rack_navigator: bool,
+    /// A stepper (◀ −1, ▶ +1) was tapped with the rack open: the rack moves its active module that many.
+    pub rack_step: i32,
     /// The transport bar's GENERATE was clicked (the piano roll only, PR #87): open its `Generate` panel.
     pub generate: bool,
     /// The transport's clip editor button was clicked: the app flips Settings `clipEditorBelow`.
@@ -508,6 +513,9 @@ pub struct MainScreen {
     pub(crate) scroll_y: f32,
     /// How far the timeline is scrolled: the beat at the grid's left edge.
     pub(crate) scroll_x: f64,
+    /// How many beats the playlist's grid shows and how far its view can go right (beats), as the last frame drew it: the
+    /// transport's steppers jump by the first, up to the second.
+    view_span: (f64, f64),
     /// Horizontal zoom: a beat is [`BEAT_W`] times two to this power.
     pub(crate) zoom: f32,
     /// Vertical zoom: a track row's height in U ([`ROW_RANGE`]). `None` until the first frame of a song, which takes
@@ -889,6 +897,10 @@ impl MainScreen {
             .keys(ui, app, self.snap.grid(auto, app.song.time_sig));
         // The navigator bar (Tag 4) over the playlist's bottom edge: the whole project small, the view a rectangle in it; a
         // press centres the view there.
+        {
+            let beats = f64::from(grid.width() / axis.beat_w);
+            self.view_span = (beats, 2.0 * content.end - beats);
+        }
         if settings.navigator_bar
             && let Some(bar) = crate::ui::navigator::bar_rect(track_area, m)
         {
@@ -2025,11 +2037,42 @@ impl MainScreen {
             }
         }
         // The navigator bar's switch (Tag 4), lit while the bar is on: it hides and shows the bar over the playlist.
+        // With the rack open it switches the rack's bar of module pills instead.
+        let rack_open = regions.rack.left() < regions.area.right();
         let switch = BarButton::icon(IconId::Navigator)
-            .lit(input.settings.navigator_bar)
+            .lit(if rack_open {
+                input.settings.rack_navigator
+            } else {
+                input.settings.navigator_bar
+            })
             .ring();
         if button(ui, "navigator", slots.navigator, switch).clicked() {
-            actions.toggle_navigator = true;
+            if rack_open {
+                actions.toggle_rack_navigator = true;
+            } else {
+                actions.toggle_navigator = true;
+            }
+        }
+        // The steppers: with the rack open they move its active module one back or on; in the playlist they jump the
+        // view one view-width left or right (the zoom and the rows stay), the next view starting where this one ends.
+        // A tick says it was taken.
+        if rack_open || input.view == View::Playlist {
+            for (name, slot, icon, by) in [
+                ("step_prev", slots.step_prev, IconId::ChevronLeft, -1),
+                ("step_next", slots.step_next, IconId::ChevronRight, 1),
+            ] {
+                if button(ui, name, slot, BarButton::icon(icon).ring()).clicked() {
+                    crate::haptics::strong(ui.ctx());
+                    if rack_open {
+                        actions.rack_step = by;
+                    } else {
+                        let (beats, max) = self.view_span;
+                        self.scroll_x =
+                            (self.scroll_x + f64::from(by) * beats).clamp(0.0, max.max(0.0));
+                        self.scroller = Scroller::default();
+                    }
+                }
+            }
         }
         let strip = BarButton::icon(IconId::KeyboardSettings)
             .lit(regions.strip.height() > 0.0)
@@ -2796,6 +2839,18 @@ mod tests {
         /// Files in the user folder, in [`frame`]: (path, bytes).
         static USER_FILES: std::cell::RefCell<Vec<(&'static str, Vec<u8>)>> =
             const { std::cell::RefCell::new(Vec::new()) };
+    }
+
+    /// The steppers sit beside the centre group: ◀ right before REC, ▶ right after CONTROL, one slot each, in a row.
+    #[test]
+    fn the_steppers_sit_beside_rec_and_control() {
+        let m = Metrics::from_pixels_per_point(1.0, DEFAULT_UI_SCALE);
+        let bar = Rect::from_min_size(pos2(0.0, 700.0), vec2(m.u(17.0), m.u(3.5)));
+        let slots = transport_slots(bar, 700.0, false, false, false, &m);
+        assert_eq!(slots.step_prev.right(), slots.rec.left());
+        assert_eq!(slots.step_next.left(), slots.control.right());
+        assert_eq!(slots.step_prev.top(), slots.rec.top());
+        assert_eq!(slots.step_prev.size(), slots.rec.size());
     }
 
     #[test]

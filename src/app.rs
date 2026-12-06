@@ -2968,6 +2968,14 @@ impl HoneydewApp {
         if std::mem::take(&mut actions.toggle_navigator) {
             self.settings.navigator_bar = !self.settings.navigator_bar;
         }
+        // The same switch with the rack open: its bar of module pills; going on, every card of the rack opens (a minimized
+        // card has no height to scroll to, and cards that fold again by themselves would only animate and fight).
+        if std::mem::take(&mut actions.toggle_rack_navigator) {
+            self.settings.rack_navigator = !self.settings.rack_navigator;
+            self.slots.rack.nav_maximize |= self.settings.rack_navigator;
+        }
+        // A stepper beside REC or CONTROL with the rack open: the rack's active module moves.
+        self.slots.rack.nav_step += std::mem::take(&mut actions.rack_step);
         if std::mem::take(&mut actions.toggle_clip_editor) {
             self.settings.clip_editor_below = !self.settings.clip_editor_below;
         }

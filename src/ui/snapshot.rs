@@ -576,7 +576,7 @@ fn render_rack_navigator(name: &str, modules: &[u16], anchor: usize, off: &[usiz
             }
             crate::ui::main_screen::preview_transport(ui, cx, transport, true);
             let bar = nav::bar_rect(area, cx.m);
-            nav::draw(ui, cx, bar, &pills, HEADER);
+            nav::draw(ui, cx, bar, &pills, HEADER, None);
         });
         canvas.textures(&out);
         canvas = {

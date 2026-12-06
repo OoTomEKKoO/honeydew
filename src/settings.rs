@@ -219,6 +219,10 @@ pub struct Settings {
     /// `Navigator bar` (our own key): the playlist's overview bar over the transport. On by default.
     #[serde(rename = "navigatorBar")]
     pub navigator_bar: bool,
+    /// `Rack navigator` (our own key): the rack's bar of module pills over its bottom edge. Off by default; the transport's
+    /// navigator button switches it while the rack is open.
+    #[serde(rename = "rackNavigator")]
+    pub rack_navigator: bool,
     /// `Show hidden tracks` (our own key): the playlist shows the tracks `Hide track` hid, dimmed. Off by default.
     #[serde(rename = "showHiddenTracks")]
     pub show_hidden_tracks: bool,
@@ -440,6 +444,7 @@ impl Default for Settings {
             half_open_editors: true,
             rack_scrollbar: true,
             navigator_bar: true,
+            rack_navigator: false,
             haptic_feedback: true,
             show_hidden_tracks: false,
             hardware_meters: true,
@@ -904,6 +909,7 @@ mod tests {
             half_open_editors: !d.half_open_editors,
             rack_scrollbar: !d.rack_scrollbar,
             navigator_bar: !d.navigator_bar,
+            rack_navigator: !d.rack_navigator,
             haptic_feedback: !d.haptic_feedback,
             show_hidden_tracks: !d.show_hidden_tracks,
             hardware_meters: !d.hardware_meters,
@@ -1232,6 +1238,7 @@ mod tests {
                 "pluginFolders",
                 "preferredKbdSizeCells",
                 "projectVersionSizeLimit",
+                "rackNavigator",
                 "rackScrollSnap",
                 "rackScrollbar",
                 "rackTabPlace",
