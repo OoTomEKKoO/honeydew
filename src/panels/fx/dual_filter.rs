@@ -445,12 +445,10 @@ pub(in crate::panels) fn panel() -> Panel {
                 hstack([
                     caption(8, "DRY/WET", d::DRY_WET),
                     // While an envelope knob is held the Level knob is that stage's Skew knob.
-                    hstack([
-                        caption(6, "LEVEL", d::LEVEL).show(Show::Flag(SKEW_STAGE, 0)),
-                        caption(60, "SKEW", d::ATTACK_SKEW).show(Show::Flag(SKEW_STAGE, 1)),
-                        caption(61, "SKEW", d::DECAY_SKEW).show(Show::Flag(SKEW_STAGE, 2)),
-                        caption(62, "SKEW", d::RELEASE_SKEW).show(Show::Flag(SKEW_STAGE, 3)),
-                    ]),
+                    caption(6, "LEVEL", d::LEVEL).show(Show::Flag(SKEW_STAGE, 0)),
+                    caption(60, "SKEW", d::ATTACK_SKEW).show(Show::Flag(SKEW_STAGE, 1)),
+                    caption(61, "SKEW", d::DECAY_SKEW).show(Show::Flag(SKEW_STAGE, 2)),
+                    caption(62, "SKEW", d::RELEASE_SKEW).show(Show::Flag(SKEW_STAGE, 3)),
                 ])
                 .h(Size::U(ROWS[4])),
             ])
