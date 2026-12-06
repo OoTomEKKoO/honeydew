@@ -377,16 +377,27 @@ fn stack(
     } else if let Some((held, None)) = state.shown {
         state.shown = Some((held, Some(now)));
     }
+    let mut stage = 0;
     if let Some((held, since)) = state.shown {
-        let strength = since.map_or(1.0, |at| 1.0 - ((now - at) as f32 / OVERLAY_FADE));
+        let linger = if stage_of(held) > 0 || held == w::SUSTAIN {
+            ENVELOPE_LINGER
+        } else {
+            0.0
+        };
+        let strength = since.map_or(1.0, |at| {
+            1.0 - ((now - at - linger).max(0.0) as f32 / OVERLAY_FADE)
+        });
         if strength <= 0.0 {
             state.shown = None;
         } else {
-            if strength < 1.0 {
+            if strength < 1.0 || since.is_some() {
                 ui.ctx().request_repaint();
             }
-            if (w::ATTACK..=w::RELEASE).contains(&held) {
+            if (w::ATTACK..=w::RELEASE).contains(&held)
+                || (w::ATTACK_SKEW..=w::RELEASE_SKEW).contains(&held)
+            {
                 envelope_picture(ui, cx, rect, &live, held, strength);
+                stage = stage_of(held);
             } else if UNISON_PARAMS.contains(&held) {
                 unison_picture(ui, cx, rect, (&live, &module.params), held, strength);
             } else if held == w::PHASE || held == w::RAND {
@@ -395,11 +406,27 @@ fn stack(
             }
         }
     }
+    state.flags.insert(SKEW_STAGE, stage);
     Vec::new()
 }
 
 /// How long an overlay takes to fade out once its knob is let go, in seconds.
 const OVERLAY_FADE: f32 = 0.25;
+/// How long the envelope's overlay stays whole after its knob is let go, so that a thumb can reach the Skew knob that
+/// the Level knob turns into (seconds).
+const ENVELOPE_LINGER: f64 = 1.2;
+/// Which envelope stage's Skew knob the Level knob has turned into (0 none, 1 attack, 2 decay, 3 release).
+const SKEW_STAGE: &str = "wavetable skew stage";
+
+/// The envelope stage a control belongs to (1 attack, 2 decay, 3 release: the knob and its skew), else 0.
+fn stage_of(param: usize) -> usize {
+    match param {
+        w::ATTACK | w::ATTACK_SKEW => 1,
+        w::DECAY | w::DECAY_SKEW => 2,
+        w::RELEASE | w::RELEASE_SKEW => 3,
+        _ => 0,
+    }
+}
 
 /// The envelope of the level (Attack, Decay, Sustain, Release) drawn over the picture in `rect`: a dim plate, then the
 /// curve with a faint area, a short hold (the key held down) before the release, and the knob being held named with
@@ -443,14 +470,23 @@ fn envelope_picture(
         widths[0] + widths[1],
         widths[0] + widths[1] + widths[2],
     );
-    points.push(pos2(x_at(a_end), y_at(1.0)));
+    // Each stage as its skew bends it (a straight attack and release, the decay's glide, at the middle).
     for k in 1..=24 {
         let t = k as f32 / 24.0;
-        let level = sustain + (1.0 - sustain) * (-4.6 * t).exp();
+        let level = w::rise(t, at(w::ATTACK_SKEW));
+        points.push(pos2(x_at(a_end * t), y_at(level)));
+    }
+    for k in 1..=24 {
+        let t = k as f32 / 24.0;
+        let level = sustain + (1.0 - sustain) * w::fall((-4.6 * t).exp(), at(w::DECAY_SKEW));
         points.push(pos2(x_at(a_end + widths[1] * t), y_at(level)));
     }
     points.push(pos2(x_at(h_end), y_at(sustain)));
-    points.push(pos2(x_at(total), y_at(0.0)));
+    for k in 1..=24 {
+        let t = k as f32 / 24.0;
+        let level = sustain * w::fall(1.0 - t, at(w::RELEASE_SKEW));
+        points.push(pos2(x_at(h_end + widths[3] * t), y_at(level)));
+    }
     let mut area = Mesh::default();
     let tint = fade(Color32::from_rgba_unmultiplied(255, 230, 20, 46));
     for p in &points {
@@ -478,7 +514,7 @@ fn envelope_picture(
         ("R", w::RELEASE, h_end, total),
     ];
     for (name, param, from, to) in stages {
-        let on = param == touched;
+        let on = param == touched || (stage_of(param) > 0 && stage_of(param) == stage_of(touched));
         painter.line_segment(
             [
                 pos2(x_at(from), y_at(0.0)),
@@ -494,8 +530,15 @@ fn envelope_picture(
             if on { lit } else { dim },
         );
     }
-    let name = ["Attack", "Decay", "Sustain", "Release"][touched - w::ATTACK];
-    let value = if touched == w::SUSTAIN {
+    let skewed = (w::ATTACK_SKEW..=w::RELEASE_SKEW).contains(&touched);
+    let name = if skewed {
+        ["Attack skew", "Decay skew", "Release skew"][touched - w::ATTACK_SKEW]
+    } else {
+        ["Attack", "Decay", "Sustain", "Release"][touched - w::ATTACK]
+    };
+    let value = if skewed {
+        format!("{:+.0}", (at(touched) - 0.5) * 200.0)
+    } else if touched == w::SUSTAIN {
         format!("{:.0} %", sustain * 100.0)
     } else {
         let ms = w::envelope_seconds(at(touched)) * 1000.0;
@@ -1172,7 +1215,22 @@ pub(in crate::panels) fn panel() -> Panel {
                     .p(w::POSITION)
                     .h(Size::U(WT_POS_CELL - 2.0 * WT_POS_TOP))
                     .margins(WT_POS_TOP, WT_POS_SIDE, WT_POS_TOP, WT_POS_SIDE),
-                caption(8, "LEVEL").p(w::LEVEL).h(Size::U(2.4)),
+                // While an envelope knob is held the Level knob is that stage's Skew knob.
+                hstack([
+                    caption(8, "LEVEL")
+                        .p(w::LEVEL)
+                        .show(Show::Flag(SKEW_STAGE, 0)),
+                    caption(60, "SKEW")
+                        .p(w::ATTACK_SKEW)
+                        .show(Show::Flag(SKEW_STAGE, 1)),
+                    caption(61, "SKEW")
+                        .p(w::DECAY_SKEW)
+                        .show(Show::Flag(SKEW_STAGE, 2)),
+                    caption(62, "SKEW")
+                        .p(w::RELEASE_SKEW)
+                        .show(Show::Flag(SKEW_STAGE, 3)),
+                ])
+                .h(Size::U(2.4)),
             ])
             .w(Size::U(5.6)),
             vstack([

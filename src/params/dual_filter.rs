@@ -79,6 +79,9 @@ const PARAM_SPECS: [P; d::PARAMS] = {
         d::DEFAULTS[d::RELEASE],
         Display::exp(1.0, 5000.0, 0, " ms"),
     );
+    p[d::ATTACK_SKEW] = centred("Attack Skew", d::ATTACK_SKEW);
+    p[d::DECAY_SKEW] = centred("Decay Skew", d::DECAY_SKEW);
+    p[d::RELEASE_SKEW] = centred("Release Skew", d::RELEASE_SKEW);
     p
 };
 

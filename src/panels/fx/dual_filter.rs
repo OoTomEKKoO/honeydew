@@ -51,6 +51,8 @@ const POINTS: usize = 900;
 /// The module-state flags of the card: which filter the knobs show (0 = filter 1, 1 = filter 2) and whether the cut-off
 /// knob shown is filter 2's own (selected, and Link is Independent). Not saved: a song opens on filter 1.
 const SELECTED: &str = "dual filter selected";
+/// Which envelope stage's Skew knob the Level knob has turned into (0 none, 1 attack, 2 decay, 3 release).
+const SKEW_STAGE: &str = "dual filter skew stage";
 const OWN_CUTOFF: &str = "dual filter own cutoff";
 /// The flags that say what each filter's VAR knob does (an index into [`VAR_NAMES`]), so that it carries the name of its job.
 const VAR_KIND: [&str; 2] = ["dual filter var 1", "dual filter var 2"];
@@ -86,7 +88,7 @@ const SHARED_1: std::ops::RangeInclusive<u32> = 2..=4;
 const SHARED_2: std::ops::RangeInclusive<u32> = 30..=32;
 
 /// A signed whole number, `0` without a sign.
-fn signed(v: f32) -> String {
+pub(super) fn signed(v: f32) -> String {
     match v.round() as i32 {
         0 => "0".to_owned(),
         n => format!("{n:+}"),
@@ -353,7 +355,8 @@ fn response_picture(
         selected,
         drawn,
     };
-    overlay::run(ui, cx, state, &scene);
+    let stage = overlay::run(ui, cx, state, &scene);
+    state.flags.insert(SKEW_STAGE, stage);
     Vec::new()
 }
 
@@ -441,7 +444,13 @@ pub(in crate::panels) fn panel() -> Panel {
                     .margins(CUTOFF_TOP, CUTOFF_SIDE, CUTOFF_TOP, CUTOFF_SIDE),
                 hstack([
                     caption(8, "DRY/WET", d::DRY_WET),
-                    caption(6, "LEVEL", d::LEVEL),
+                    // While an envelope knob is held the Level knob is that stage's Skew knob.
+                    hstack([
+                        caption(6, "LEVEL", d::LEVEL).show(Show::Flag(SKEW_STAGE, 0)),
+                        caption(60, "SKEW", d::ATTACK_SKEW).show(Show::Flag(SKEW_STAGE, 1)),
+                        caption(61, "SKEW", d::DECAY_SKEW).show(Show::Flag(SKEW_STAGE, 2)),
+                        caption(62, "SKEW", d::RELEASE_SKEW).show(Show::Flag(SKEW_STAGE, 3)),
+                    ]),
                 ])
                 .h(Size::U(ROWS[4])),
             ])

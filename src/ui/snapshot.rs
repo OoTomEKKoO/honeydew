@@ -297,6 +297,9 @@ fn the_wavetable_osc_envelope_shows_while_its_knob_turns() {
     module.params[w::DECAY] = 0.6;
     module.params[w::SUSTAIN] = 0.6;
     module.params[w::RELEASE] = 0.65;
+    module.params[w::ATTACK_SKEW] = 0.8;
+    module.params[w::DECAY_SKEW] = 0.3;
+    module.params[w::RELEASE_SKEW] = 0.7;
     render_card(
         "wavetable_osc_envelope",
         &mut module,
@@ -471,8 +474,6 @@ fn the_dual_filter_overlays_are_written_as_pictures() {
     use honeydew_audio::dual_filter as d;
     let held = [
         ("cutoff", d::CUTOFF),
-        ("resonance", d::RES),
-        ("var", d::VAR1),
         ("drive", d::DRIVE),
         ("fat", d::FAT),
         ("pan", d::PAN),
@@ -483,6 +484,8 @@ fn the_dual_filter_overlays_are_written_as_pictures() {
         ("balance", d::P_BAL),
         ("env", d::ENV_AMOUNT),
         ("attack", d::ATTACK),
+        ("decay", d::DECAY),
+        ("release", d::RELEASE),
         ("sustain", d::SUSTAIN),
     ];
     for (name, param) in held {
@@ -503,6 +506,9 @@ fn the_dual_filter_overlays_are_written_as_pictures() {
         module.params[d::DRIFT] = 0.5;
         module.params[d::DRY_WET] = 0.7;
         module.params[d::LEVEL] = 0.8;
+        module.params[d::ATTACK_SKEW] = 0.8;
+        module.params[d::DECAY_SKEW] = 0.25;
+        module.params[d::RELEASE_SKEW] = 0.65;
         render_card(
             &format!("dual_filter_overlay_{name}"),
             &mut module,

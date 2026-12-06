@@ -27,7 +27,7 @@ pub const WAVETABLE_OSC: u16 = 1011;
 
 /// Params: Enable, Level, Pan, Table, Position, Oct, Semi, Fine, Phase, Rand, Unison, Detune, Blend, Spread, then
 /// warp 1 mode and amount and warp 2 mode and amount, then the envelope of the level: Attack, Decay, Sustain, Release.
-pub const PARAMS: usize = 22;
+pub const PARAMS: usize = 25;
 pub const ENABLE: usize = 0;
 pub const LEVEL: usize = 1;
 pub const PAN: usize = 2;
@@ -50,14 +50,60 @@ pub const ATTACK: usize = 18;
 pub const DECAY: usize = 19;
 pub const SUSTAIN: usize = 20;
 pub const RELEASE: usize = 21;
+/// The skew of the attack, the decay and the release (0.5 is straight, see [`skew_exponent`]).
+pub const ATTACK_SKEW: usize = 22;
+pub const DECAY_SKEW: usize = 23;
+pub const RELEASE_SKEW: usize = 24;
 
 /// The defaults, normalized: level 70 %, centre, table 0, position 0, no transpose, phase 0, random 100 %, one voice,
 /// detune 25 %, blend 75 %, spread 50 %, both warps off, an envelope of 4 ms attack, 0.9 s decay (to a sustain of
 /// 100 %, so it does nothing) and 60 ms release: the fixed envelope the module had before it got knobs.
 pub const DEFAULTS: [f32; PARAMS] = [
     1.0, 0.7, 0.5, 0.0, 0.0, 0.5, 0.5, 0.5, 0.0, 1.0, 0.0, 0.25, 0.75, 0.5, 0.0, 0.0, 0.0, 0.0,
-    0.163, 0.8, 1.0, 0.48,
+    0.163, 0.8, 1.0, 0.48, 0.5, 0.5, 0.5,
 ];
+
+/// The exponent of a stage's curve for a skew knob `s` (0…1): 0.5 is 1 (a straight stage), 0 is 1/4, 1 is 4.
+pub fn skew_exponent(s: f32) -> f32 {
+    4.0_f32.powf(2.0 * s.clamp(0.0, 1.0) - 1.0)
+}
+
+/// A stage that rises, `x` (0…1) of the way through: slow at first with a skew above one half, quick at first below it.
+pub fn rise(x: f32, skew: f32) -> f32 {
+    x.clamp(0.0, 1.0).powf(skew_exponent(skew))
+}
+
+/// A stage that falls, `x` (1 at its start, 0 at its end) of the way left: quick at first with a skew above one half.
+pub fn fall(x: f32, skew: f32) -> f32 {
+    x.clamp(0.0, 1.0).powf(1.0 / skew_exponent(skew))
+}
+
+/// The level of an envelope whose linear state is `env`, with its stage's skew: `attacking` rises with the attack's skew,
+/// a held key falls to `sustain` with the decay's, a released key falls from `released_from` (the state when the key
+/// went up, 0 if unknown) with the release's. `skews` are the attack's, decay's and release's.
+pub fn shaped_level(
+    env: f32,
+    attacking: bool,
+    gate: bool,
+    released_from: f32,
+    sustain: f32,
+    skews: [f32; 3],
+) -> f32 {
+    if !gate {
+        return if released_from > 0.0 {
+            released_from * fall(env / released_from, skews[2])
+        } else {
+            env
+        };
+    }
+    if attacking {
+        return rise(env, skews[0]);
+    }
+    if sustain >= 1.0 || env <= sustain {
+        return env;
+    }
+    sustain + (1.0 - sustain) * fall((env - sustain) / (1.0 - sustain), skews[1])
+}
 
 /// The time of an envelope knob `v` (0…1) in seconds: 1 ms to 5 s on an exponential scale (the knobs' display reads the
 /// same law, `Display::exp(1, 5000)` in milliseconds).
@@ -195,6 +241,8 @@ struct Voice {
     key: u8,
     velocity: f32,
     gate: bool,
+    /// The envelope's state when the key went up (the release's skew bends from it).
+    released_from: f32,
     /// The envelope is still rising to its peak (attack); afterwards it follows the sustain level (decay).
     attacking: bool,
     active: bool,
@@ -223,6 +271,7 @@ impl Voice {
         key: 0,
         velocity: 0.0,
         gate: false,
+        released_from: 0.0,
         attacking: false,
         active: false,
         env: 0.0,
@@ -407,6 +456,7 @@ impl Instrument for WavetableOsc {
             key,
             velocity: velocity.clamp(0.0, 1.0),
             gate: true,
+            released_from: 0.0,
             attacking: true,
             active: true,
             env: 0.0,
@@ -429,12 +479,16 @@ impl Instrument for WavetableOsc {
         for v in &mut self.voices {
             if v.active && v.gate && v.key == key {
                 v.gate = false;
+                v.released_from = v.env;
             }
         }
     }
 
     fn all_notes_off(&mut self) {
         for v in &mut self.voices {
+            if v.gate {
+                v.released_from = v.env;
+            }
             v.gate = false;
         }
     }
@@ -546,6 +600,7 @@ impl WavetableOsc {
         // The decay is a one-pole glide to the sustain level that has arrived (within 1 %) after the decay time.
         let decay = (4.6 / seconds(DECAY)).min(1.0);
         let sustain = self.params[SUSTAIN].clamp(0.0, 1.0);
+        let skews = [ATTACK_SKEW, DECAY_SKEW, RELEASE_SKEW].map(|i| self.params[i]);
         let Some(table) = self.table.clone() else {
             return;
         };
@@ -631,7 +686,15 @@ impl WavetableOsc {
                 } else {
                     voice.env + (sustain - voice.env) * decay
                 };
-                let amp = voice.env * voice.velocity;
+                let shaped = shaped_level(
+                    voice.env,
+                    voice.attacking,
+                    voice.gate,
+                    voice.released_from,
+                    sustain,
+                    skews,
+                );
+                let amp = shaped * voice.velocity;
                 // Phase modulation: the modulator's sample moves the read phase by up to 1.6 cycles at full Amount.
                 let offset = match (fm, fm_rates) {
                     (Some(f), Some((attack, decay, release))) => {
@@ -743,5 +806,38 @@ impl WavetableOsc {
         self.last_gain_r = gain_r;
         self.last_amount = [amt1, amt2];
         self.primed = true;
+    }
+}
+
+#[cfg(test)]
+mod skew_tests {
+    use super::*;
+
+    #[test]
+    fn a_straight_skew_changes_nothing() {
+        for x in [0.0, 0.2, 0.5, 0.9, 1.0] {
+            assert!((rise(x, 0.5) - x).abs() < 1e-6);
+            assert!((fall(x, 0.5) - x).abs() < 1e-6);
+        }
+        let straight = [0.5; 3];
+        // A rising attack, a falling decay to the sustain and a release from where the key went up: the raw state.
+        assert!((shaped_level(0.3, true, true, 0.0, 0.6, straight) - 0.3).abs() < 1e-6);
+        assert!((shaped_level(0.8, false, true, 0.0, 0.6, straight) - 0.8).abs() < 1e-6);
+        assert!((shaped_level(0.2, false, false, 0.6, 0.6, straight) - 0.2).abs() < 1e-6);
+    }
+
+    #[test]
+    fn the_skew_bends_a_stage_but_keeps_its_ends() {
+        // A high attack skew starts slowly, a low one quickly; both reach 0 and 1.
+        assert!(rise(0.5, 1.0) < 0.2 && rise(0.5, 0.0) > 0.8);
+        assert_eq!((rise(0.0, 0.9), rise(1.0, 0.9)), (0.0, 1.0));
+        // A fall is quick at first with a high skew; at its start it is 1 and at its end 0.
+        assert!(fall(0.5, 1.0) > 0.8 && fall(0.5, 0.0) < 0.2);
+        assert_eq!((fall(0.0, 0.1), fall(1.0, 0.1)), (0.0, 1.0));
+        // The decay ends on the sustain, and the release starts on the level the key went up at.
+        let skews = [0.5, 0.9, 0.2];
+        assert!((shaped_level(0.6, false, true, 0.0, 0.6, skews) - 0.6).abs() < 1e-6);
+        assert!((shaped_level(0.6, false, false, 0.6, 0.6, skews) - 0.6).abs() < 1e-6);
+        assert_eq!(shaped_level(0.0, false, false, 0.6, 0.6, skews), 0.0);
     }
 }

@@ -25,6 +25,16 @@ const fn tune(name: &'static str, span: f64, unit: &'static str) -> P {
     P::cont(name, 0.5, Display::linear(-span, span, 0, unit)).with_reset(0.5)
 }
 
+/// A skew knob: shown -100…+100, its reset the middle.
+const fn skew_spec(name: &'static str, which: usize) -> P {
+    P::cont(
+        name,
+        w::DEFAULTS[which],
+        Display::linear(-100.0, 100.0, 0, ""),
+    )
+    .with_reset(0.5)
+}
+
 const PARAM_SPECS: [P; w::PARAMS] = {
     let mut p = [P::ENABLE; w::PARAMS];
     p[w::LEVEL] = P::cont(
@@ -69,6 +79,10 @@ const PARAM_SPECS: [P; w::PARAMS] = {
         w::DEFAULTS[w::RELEASE],
         Display::exp(1.0, 5000.0, 0, " ms"),
     );
+    // The skew of a stage, shown -100…+100 (0 is straight): the Level knob turns into one while an envelope knob is held.
+    p[w::ATTACK_SKEW] = skew_spec("Attack Skew", w::ATTACK_SKEW);
+    p[w::DECAY_SKEW] = skew_spec("Decay Skew", w::DECAY_SKEW);
+    p[w::RELEASE_SKEW] = skew_spec("Release Skew", w::RELEASE_SKEW);
     p
 };
 

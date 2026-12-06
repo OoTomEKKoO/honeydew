@@ -16,7 +16,7 @@ pub use crate::filter_models::{Run, Setup};
 pub const DUAL_FILTER: u16 = 1013;
 
 /// Params: Enable, the two type menus, then the knobs, the header fields and the envelope.
-pub const PARAMS: usize = 25;
+pub const PARAMS: usize = 28;
 pub const ENABLE: usize = 0;
 pub const TYPE1: usize = 1;
 pub const TYPE2: usize = 2;
@@ -48,6 +48,10 @@ pub const LEVEL: usize = 21;
 pub const CUTOFF2: usize = 22;
 pub const RES2: usize = 23;
 pub const DRIVE2: usize = 24;
+/// The skew of the envelope's attack, decay and release (0.5 is straight, see [`crate::wavetable_osc::skew_exponent`]).
+pub const ATTACK_SKEW: usize = 25;
+pub const DECAY_SKEW: usize = 26;
+pub const RELEASE_SKEW: usize = 27;
 
 /// The type menu (the same for both filters), in the engine's order.
 pub const TYPES: [&str; 14] = [
@@ -104,6 +108,10 @@ pub const DEFAULTS: [f32; PARAMS] = [
     0.566,
     0.2,
     0.0,
+    // Attack, decay and release skew: straight.
+    0.5,
+    0.5,
+    0.5,
 ];
 
 /// The cut-off in Hz of a normalised knob value (an exponential law: 20 Hz to 20 kHz).
@@ -420,6 +428,8 @@ pub struct DualFilterState {
     env: f32,
     attacking: bool,
     gate: bool,
+    /// The envelope's state when the last key went up (the release's skew bends from it).
+    released_from: f32,
     /// A key was struck since the last frame: the envelope starts over.
     hit: bool,
     /// The host's strike counter at the last report (none before the first), to tell a new strike from the same one.
@@ -445,6 +455,7 @@ impl DualFilterState {
             countdown: 0,
             env: 0.0,
             attacking: false,
+            released_from: 0.0,
             gate: false,
             hit: false,
             seen_hits: None,
@@ -475,6 +486,7 @@ impl DualFilterState {
         self.fat = [0.0; 2];
         self.moves = [0.0; 2];
         (self.env, self.attacking, self.gate, self.hit) = (0.0, false, false, false);
+        self.released_from = 0.0;
         self.seen_hits = None;
     }
 
@@ -484,6 +496,9 @@ impl DualFilterState {
     pub fn set_notes(&mut self, sounding: u128, hits: u32) {
         let hit = self.seen_hits.is_some_and(|seen| seen != hits);
         self.seen_hits = Some(hits);
+        if self.gate && sounding == 0 {
+            self.released_from = self.env;
+        }
         self.gate = sounding != 0;
         self.hit |= hit && self.gate;
         if sounding != 0 {
@@ -500,7 +515,15 @@ impl DualFilterState {
     fn update(&mut self) {
         let sr = self.sample_rate;
         let p = self.params;
-        let env_oct = (p[ENV_AMOUNT] * 2.0 - 1.0) * ENV_OCTAVES * self.env;
+        let level = crate::wavetable_osc::shaped_level(
+            self.env,
+            self.attacking,
+            self.gate,
+            self.released_from,
+            p[SUSTAIN],
+            [p[ATTACK_SKEW], p[DECAY_SKEW], p[RELEASE_SKEW]],
+        );
+        let env_oct = (p[ENV_AMOUNT] * 2.0 - 1.0) * ENV_OCTAVES * level;
         let key_oct = (self.key - 60.0) / 12.0 * p[KEY];
         let drift = p[DRIFT] * DRIFT_OCTAVES;
         for which in 0..2 {

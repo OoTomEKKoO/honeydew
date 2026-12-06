@@ -6,9 +6,7 @@
 use eframe::egui::{Align2, Color32, Pos2, Rect, Shape, Stroke, Ui, pos2, vec2};
 use honeydew_audio::dual_filter as d;
 
-use super::dual_filter::{
-    BLUE, SAMPLE_RATE, VAR_NAMES, YELLOW, at, filter_color, hz_at, var_group,
-};
+use super::dual_filter::{BLUE, SAMPLE_RATE, YELLOW, at, filter_color, hz_at, signed};
 use crate::metrics::FontSize;
 use crate::panels::PanelState;
 use crate::ui::UiCtx;
@@ -28,9 +26,23 @@ pub(super) struct Scene<'a> {
     pub drawn: [bool; 2],
 }
 
+/// How long the envelope's overlay stays whole after its knob is let go, so that a thumb can reach the Skew knob that the
+/// Level knob turns into (seconds); it fades out after that.
+const ENVELOPE_LINGER: f64 = 1.2;
+
+/// The envelope stage a control belongs to, 1 attack, 2 decay, 3 release (their knobs and their skews), else 0.
+fn stage_of(param: usize) -> usize {
+    match param {
+        d::ATTACK | d::ATTACK_SKEW => 1,
+        d::DECAY | d::DECAY_SKEW => 2,
+        d::RELEASE | d::RELEASE_SKEW => 3,
+        _ => 0,
+    }
+}
+
 /// Runs the overlay's clock (`state.held_shown`, `state.shown`) and draws the overlay of the control that is held, or that
-/// was and is fading.
-pub(super) fn run(ui: &mut Ui, cx: &UiCtx, state: &mut PanelState, scene: &Scene) {
+/// was and is fading. Returns the envelope stage whose Skew knob the Level knob is to turn into (0: none, it stays Level).
+pub(super) fn run(ui: &mut Ui, cx: &UiCtx, state: &mut PanelState, scene: &Scene) -> usize {
     let now = ui.input(|i| i.time);
     if let Some(held) = state.held_shown {
         state.shown = Some((held, None));
@@ -38,29 +50,30 @@ pub(super) fn run(ui: &mut Ui, cx: &UiCtx, state: &mut PanelState, scene: &Scene
         state.shown = Some((held, Some(now)));
     }
     let Some((held, since)) = state.shown else {
-        return;
+        return 0;
     };
-    let strength = since.map_or(1.0, |at| 1.0 - ((now - at) as f32 / OVERLAY_FADE));
+    let linger = if stage_of(held) > 0 {
+        ENVELOPE_LINGER
+    } else {
+        0.0
+    };
+    let strength = since.map_or(1.0, |at| {
+        1.0 - ((now - at - linger).max(0.0) as f32 / OVERLAY_FADE)
+    });
     if strength <= 0.0 {
         state.shown = None;
-        return;
+        return 0;
     }
-    if strength < 1.0 {
+    if strength < 1.0 || since.is_some() {
         ui.ctx().request_repaint();
     }
     draw(ui, cx, scene, held, strength);
+    stage_of(held)
 }
 
 /// A colour faded by the overlay's strength.
 fn fade(c: Color32, strength: f32) -> Color32 {
     c.gamma_multiply(strength)
-}
-
-/// The curve of filter `which` for `params` with param `index` set to `value`, as points in the picture.
-fn ghost(scene: &Scene, which: usize, index: usize, value: f32) -> Vec<Pos2> {
-    let mut params = *scene.params;
-    params[index] = value;
-    curve(scene, &params, which)
 }
 
 /// The curve (0 = filter 1, 1 = filter 2, 2 = the whole) of `params` as points in the picture.
@@ -106,15 +119,6 @@ fn draw(ui: &mut Ui, cx: &UiCtx, scene: &Scene, held: usize, strength: f32) {
             Color32::from_black_alpha((150.0 * strength) as u8),
         );
     };
-    let ghosts = |which: usize, index: usize, values: &[f32]| {
-        plate(rect);
-        for &v in values {
-            painter.add(Shape::line(
-                ghost(scene, which, index, v),
-                stroke(filter_color(which), 0.9),
-            ));
-        }
-    };
     match held {
         // The cut-off: a guide through each marker, the held filter's with its frequency.
         d::CUTOFF | d::CUTOFF2 | d::OFFSET | d::LINK => {
@@ -149,31 +153,13 @@ fn draw(ui: &mut Ui, cx: &UiCtx, scene: &Scene, held: usize, strength: f32) {
                 format!("{hz:.0} Hz")
             });
         }
-        // The resonance: the curve with none and with all of it.
-        d::RES | d::RES2 => {
-            let which = own(d::RES, d::RES2);
-            let index = if which == 0 { d::RES } else { d::RES2 };
-            ghosts(which, index, &[0.0, 1.0]);
-            readout(format!("RES {}", percent(p[index])));
-        }
-        // The type's extra knob: the curve at its low, middle and high end, named after its job.
-        d::VAR1 | d::VAR2 => {
-            let which = usize::from(held == d::VAR2);
-            let menu = d::type_of(p[if which == 0 { d::TYPE1 } else { d::TYPE2 }]);
-            ghosts(which, held, &[0.0, 0.5, 1.0]);
-            readout(format!(
-                "{} {}",
-                VAR_NAMES[var_group(menu)],
-                percent(p[held])
-            ));
-        }
         // The drive: the curve that bends the signal before the filter (a straight line is no drive).
         d::DRIVE | d::DRIVE2 => {
             let which = own(d::DRIVE, d::DRIVE2);
             let drive = p[held];
             let side = rect.height() * 0.75;
             let area = Rect::from_center_size(rect.center(), vec2(side, side));
-            plate(area);
+            plate(rect);
             painter.line_segment(
                 [
                     pos2(area.left(), area.center().y),
@@ -245,7 +231,7 @@ fn draw(ui: &mut Ui, cx: &UiCtx, scene: &Scene, held: usize, strength: f32) {
             let gains = [theta.cos(), theta.sin()].map(|g| (std::f32::consts::SQRT_2 * g).min(1.4));
             let side = rect.height() * 0.7;
             let area = Rect::from_center_size(rect.center(), vec2(side * 1.4, side));
-            plate(area);
+            plate(rect);
             for (i, gain) in gains.iter().enumerate() {
                 let w = area.width() * 0.3;
                 let x = area.center().x + (i as f32 - 0.5) * area.width() * 0.45;
@@ -356,7 +342,7 @@ fn draw(ui: &mut Ui, cx: &UiCtx, scene: &Scene, held: usize, strength: f32) {
             let gains = d::balance_gains(p[d::P_BAL]);
             let side = rect.height() * 0.7;
             let area = Rect::from_center_size(rect.center(), vec2(side * 1.4, side));
-            plate(area);
+            plate(rect);
             for (which, gain) in gains.iter().enumerate() {
                 let w = area.width() * 0.3;
                 let x = area.center().x + (which as f32 - 0.5) * area.width() * 0.45;
@@ -379,7 +365,14 @@ fn draw(ui: &mut Ui, cx: &UiCtx, scene: &Scene, held: usize, strength: f32) {
             ));
         }
         // The envelope: its four stages, and where it carries the cut-off at its peak.
-        d::ENV_AMOUNT | d::ATTACK | d::DECAY | d::SUSTAIN | d::RELEASE => {
+        d::ENV_AMOUNT
+        | d::ATTACK
+        | d::DECAY
+        | d::SUSTAIN
+        | d::RELEASE
+        | d::ATTACK_SKEW
+        | d::DECAY_SKEW
+        | d::RELEASE_SKEW => {
             envelope(ui, cx, scene, held, strength);
         }
         _ => {}
@@ -423,17 +416,29 @@ fn envelope(ui: &mut Ui, cx: &UiCtx, scene: &Scene, held: usize, strength: f32) 
     let sustain = p[d::SUSTAIN].clamp(0.0, 1.0);
     let x = |t: f32| area.left() + area.width() * t / total;
     let y = |level: f32| area.bottom() - area.height() * level;
-    let marks = [
-        (0.0, 0.0),
-        (widths[0], 1.0),
-        (widths[0] + widths[1], sustain),
-        (widths[0] + widths[1] + widths[2], sustain),
-        (total, 0.0),
-    ];
-    let line: Vec<Pos2> = marks
-        .iter()
-        .map(|&(t, level)| pos2(x(t), y(level)))
-        .collect();
+    // Each stage as its skew bends it (a straight line at the middle): rising attack, falling decay and release.
+    let skew = |i: usize| p[i];
+    let steps = 24;
+    let mut line: Vec<Pos2> = Vec::new();
+    for i in 0..=steps {
+        let f = i as f32 / steps as f32;
+        line.push(pos2(
+            x(widths[0] * f),
+            y(honeydew_audio::wavetable_osc::rise(f, skew(d::ATTACK_SKEW))),
+        ));
+    }
+    for i in 1..=steps {
+        let f = i as f32 / steps as f32;
+        let level = sustain
+            + (1.0 - sustain) * honeydew_audio::wavetable_osc::fall(1.0 - f, skew(d::DECAY_SKEW));
+        line.push(pos2(x(widths[0] + widths[1] * f), y(level)));
+    }
+    line.push(pos2(x(widths[0] + widths[1] + widths[2]), y(sustain)));
+    for i in 1..=steps {
+        let f = i as f32 / steps as f32;
+        let level = sustain * honeydew_audio::wavetable_osc::fall(1.0 - f, skew(d::RELEASE_SKEW));
+        line.push(pos2(x(total - widths[3] * (1.0 - f)), y(level)));
+    }
     let mut fill = line.clone();
     fill.push(pos2(x(total), y(0.0)));
     fill.push(pos2(x(0.0), y(0.0)));
@@ -449,9 +454,15 @@ fn envelope(ui: &mut Ui, cx: &UiCtx, scene: &Scene, held: usize, strength: f32) 
         d::DECAY => "DECAY",
         d::SUSTAIN => "SUSTAIN",
         d::RELEASE => "RELEASE",
+        d::ATTACK_SKEW => "ATTACK SKEW",
+        d::DECAY_SKEW => "DECAY SKEW",
+        d::RELEASE_SKEW => "RELEASE SKEW",
         _ => "ENV",
     };
     let value = match held {
+        d::ATTACK_SKEW | d::DECAY_SKEW | d::RELEASE_SKEW => {
+            signed(((p[held] - 0.5) * 200.0).round())
+        }
         d::SUSTAIN => format!("{}%", (sustain * 100.0).round() as i32),
         d::ENV_AMOUNT => format!("{}", ((p[d::ENV_AMOUNT] - 0.5) * 200.0).round() as i32),
         i => {
@@ -470,10 +481,10 @@ fn envelope(ui: &mut Ui, cx: &UiCtx, scene: &Scene, held: usize, strength: f32) 
         m.font_id(FontSize::Pt10),
         ink,
     );
-    let stage = match held {
-        d::ATTACK => Some((0.0, widths[0])),
-        d::DECAY => Some((widths[0], widths[0] + widths[1])),
-        d::RELEASE => Some((total - widths[3], total)),
+    let stage = match stage_of(held) {
+        1 => Some((0.0, widths[0])),
+        2 => Some((widths[0], widths[0] + widths[1])),
+        3 => Some((total - widths[3], total)),
         _ => None,
     };
     if let Some((from, to)) = stage {
