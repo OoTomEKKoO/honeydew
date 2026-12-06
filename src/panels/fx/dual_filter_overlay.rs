@@ -121,7 +121,7 @@ fn draw(ui: &mut Ui, cx: &UiCtx, scene: &Scene, held: usize, strength: f32) {
     };
     match held {
         // The cut-off: a guide through each marker, the held filter's with its frequency.
-        d::CUTOFF | d::CUTOFF2 | d::OFFSET | d::LINK => {
+        d::OFFSET | d::LINK => {
             plate(rect);
             let hz = |which: usize| d::cutoff_of(p, which) * scene.moves[which].exp2();
             let lead = if held == d::CUTOFF2 { 1 } else { sel };
@@ -199,32 +199,6 @@ fn draw(ui: &mut Ui, cx: &UiCtx, scene: &Scene, held: usize, strength: f32) {
             painter.add(Shape::line(bent, stroke(filter_color(which), 1.6)));
             readout(format!("DRIVE {}", percent(drive)));
         }
-        // Fat: the low end the filters leave out is added back below about 140 Hz.
-        d::FAT => {
-            let x = at(rect, 140.0, 0.0).x;
-            let area = Rect::from_min_max(rect.left_top(), pos2(x, rect.bottom()));
-            painter.rect_filled(
-                area,
-                0.0,
-                fade(Color32::WHITE.gamma_multiply(0.16), strength),
-            );
-            painter.line_segment(
-                [pos2(x, rect.top()), pos2(x, rect.bottom())],
-                stroke(Color32::WHITE, 0.8),
-            );
-            // The share added: a bar as tall as the setting.
-            let height = rect.height() * 0.8 * p[d::FAT];
-            let bar = Rect::from_min_max(
-                pos2(rect.left() + m.t() * 3.0, rect.bottom() - height),
-                pos2(x - m.t() * 3.0, rect.bottom()),
-            );
-            painter.rect_filled(
-                bar,
-                0.0,
-                fade(Color32::WHITE.gamma_multiply(0.45), strength),
-            );
-            readout(format!("FAT {}", percent(p[d::FAT])));
-        }
         // Pan: how loud the wet signal is in each ear (equal power).
         d::PAN => {
             let theta = p[d::PAN] * 0.5 * std::f32::consts::PI;
@@ -271,28 +245,6 @@ fn draw(ui: &mut Ui, cx: &UiCtx, scene: &Scene, held: usize, strength: f32) {
             );
             painter.add(Shape::line(curve(scene, p, 2), stroke(Color32::WHITE, 1.8)));
             readout(format!("WET {}", percent(p[d::DRY_WET])));
-        }
-        // Level: the 0 dB line and the line the curves are lifted or lowered to.
-        d::LEVEL => {
-            plate(rect);
-            let db = d::level_db(p);
-            for (level, width) in [(0.0, 0.7), (db, 1.8)] {
-                let y = at(rect, 20.0, level).y;
-                painter.line_segment(
-                    [pos2(rect.left(), y), pos2(rect.right(), y)],
-                    stroke(Color32::WHITE, width),
-                );
-            }
-            text(
-                pos2(
-                    rect.left() + m.t() * 4.0,
-                    at(rect, 20.0, 0.0).y - m.t() * 2.0,
-                ),
-                Align2::LEFT_BOTTOM,
-                "0 dB".to_owned(),
-                soft,
-            );
-            readout(format!("LEVEL {db:+.1} dB"));
         }
         // Drift: the stretch the cut-offs sway over.
         d::DRIFT => {

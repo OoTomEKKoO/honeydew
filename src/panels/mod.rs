@@ -22,7 +22,7 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
-use eframe::egui::{Align2, Color32, Context, Id, Rect, Response, Ui, vec2};
+use eframe::egui::{Align2, Color32, Context, Id, Pos2, Rect, Response, Ui, vec2};
 
 use crate::icons::IconId;
 use crate::metrics::{FontSize, Metrics};
@@ -644,10 +644,32 @@ pub mod flag {
 }
 
 /// Whether the press that is still down began on the control `id` itself, not on something drawn over it (the on-screen
-/// keyboard over a card that has scrolled under it): a key played must not hold a knob and bring up its picture.
+/// keyboard over a card that has scrolled under it) and not on something that was elsewhere then: a finger that scrolls
+/// the rack has a card slide under it, and the knob that passes the finger's place must not count as held. The control
+/// under the press is looked up once, in the pass the press is first seen, and kept until the press moves on.
 fn pressed_on_top(ui: &Ui, id: Id) -> bool {
-    let origin = ui.input(|i| i.pointer.press_origin());
-    origin.is_some_and(|at| crate::ui::topmost_widget_at(ui.ctx(), at) == Some(id))
+    note_press(ui) == Some(id)
+}
+
+/// The control under the press that is down, looked up in the first pass the press is seen and kept until the press
+/// ends. The rack asks every pass (cards that are not drawn yet at the press do not), so that a card that slides under a
+/// finger afterwards finds the press owned by something else.
+pub fn note_press(ui: &Ui) -> Option<Id> {
+    let origin = ui.input(|i| i.pointer.press_origin())?;
+    let key = Id::new("press owner");
+    let started = ui
+        .input(|i| i.pointer.press_start_time())
+        .unwrap_or(0.0)
+        .to_bits();
+    let known: Option<(Pos2, u64, Option<Id>)> = ui.data(|d| d.get_temp(key));
+    match known {
+        Some((at, time, owner)) if at == origin && time == started => owner,
+        _ => {
+            let owner = crate::ui::topmost_widget_at(ui.ctx(), origin);
+            ui.data_mut(|d| d.insert_temp(key, (origin, started, owner)));
+            owner
+        }
+    }
 }
 
 /// Whether the primary button (or a finger) went down inside `rect` and is still down.

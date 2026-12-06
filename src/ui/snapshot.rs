@@ -473,12 +473,10 @@ fn the_dual_filter_models_are_written_as_a_picture() {
 fn the_dual_filter_overlays_are_written_as_pictures() {
     use honeydew_audio::dual_filter as d;
     let held = [
-        ("cutoff", d::CUTOFF),
+        ("offset", d::OFFSET),
         ("drive", d::DRIVE),
-        ("fat", d::FAT),
         ("pan", d::PAN),
         ("drywet", d::DRY_WET),
-        ("level", d::LEVEL),
         ("drift", d::DRIFT),
         ("key", d::KEY),
         ("balance", d::P_BAL),

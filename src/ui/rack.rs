@@ -1479,7 +1479,7 @@ struct Drag {
 /// The snapping scroll ([`RackPanel::scroll_snap`]) goes on to the next card once the finger has moved this many units
 /// towards it, whatever the card's height (a short pull must work on a tall card as on a low one), and the shown offset
 /// glides to the card with a time constant of [`SNAP_GLIDE_SECS`].
-const SNAP_TRIGGER_U: f32 = 2.0;
+const SNAP_TRIGGER_U: f32 = 1.5;
 /// The fraction of the gap to the next card that the trigger distance never exceeds (two close cards: half way).
 const SNAP_MAX_FRACTION: f32 = 0.5;
 /// How much nearer to the card before the finger must come to go back to it than it had to go to leave it
@@ -1871,6 +1871,8 @@ impl RackPanel {
         let rack = Rect::from_min_max(px.min.round(), px.max.round());
         let rect = rack / ppp;
         let mut actions = RackActions::default();
+        // Which control the press that is down began on (a card that slides under a scrolling finger is not it).
+        crate::panels::note_press(ui);
         self.channel_id = channel.id;
         // The links of the channel's `CCLK`: its bound controls' `Unlink from MIDI CC`.
         panels::set_cc_links(ui.ctx(), links::links(&channel.file.cc_links));
