@@ -601,3 +601,104 @@ fn the_rack_navigator_is_written_as_pictures() {
     render_rack_navigator("rack_navigator_scrolled", &few, 4, &[2, 8]);
     render_rack_navigator("rack_navigator_many", &many, 9, &[2, 12]);
 }
+
+/// The transport's steppers in the timeline (design stage): the playlist's view jumps one view-width to the left or right,
+/// zoom and rows unchanged. A stylised playlist with the current view, and the view a tap on ▶ goes to.
+#[test]
+fn the_timeline_steppers_are_written_as_a_picture() {
+    let m = Metrics::from_pixels_per_point(1.0, UI_SCALE_PERCENT);
+    let u = m.u_px();
+    let (w, h) = (
+        (CARD_WIDTH_U * u + 2.0 * MARGIN) as usize,
+        (21.6 * u + 2.0 * MARGIN) as usize,
+    );
+    let area = Rect::from_min_size(pos2(MARGIN, MARGIN), vec2(CARD_WIDTH_U * u, 18.0 * u));
+    let transport = Rect::from_min_size(area.left_bottom(), vec2(area.width(), 3.5 * u));
+    let mut rig = Offscreen::with_app_font();
+    rig.ctx.set_pixels_per_point(1.0);
+    rig.scale_percent = UI_SCALE_PERCENT;
+    rig.theme_id = THEME_ID;
+    rig.screen = Rect::from_min_size(pos2(0.0, 0.0), vec2(w as f32, h as f32));
+    let mut canvas = Canvas::new(w, h);
+    for _ in 0..3 {
+        let out = rig.full_frame(Vec::new(), &mut |ui, cx| {
+            let painter = ui.painter().clone();
+            // The whole song as a strip of bars (four lanes of clips), twice the view's width and a bit more.
+            let lanes = 4;
+            let lane_h = 3.2 * u;
+            let colors = [
+                Color32::from_rgb(236, 90, 40),
+                Color32::from_rgb(46, 120, 160),
+                Color32::from_rgb(120, 170, 60),
+                Color32::from_rgb(190, 70, 130),
+            ];
+            let view_w = area.width() * 0.5;
+            let left = area.left() + 0.4 * u;
+            for lane in 0..lanes {
+                let y = area.top() + 1.0 * u + lane as f32 * (lane_h + 0.3 * u);
+                painter.rect_filled(
+                    Rect::from_min_size(pos2(area.left(), y), vec2(area.width(), lane_h)),
+                    0.0,
+                    Color32::from_rgb(28, 30, 38),
+                );
+                for k in 0..6 {
+                    let x = left + (k as f32 * 0.17 + lane as f32 * 0.03) * area.width();
+                    painter.rect_filled(
+                        Rect::from_min_size(
+                            pos2(x, y + 0.3 * u),
+                            vec2(0.13 * area.width(), lane_h - 0.6 * u),
+                        ),
+                        6.0,
+                        colors[lane].gamma_multiply(0.7),
+                    );
+                }
+            }
+            // The current view and the one a tap on the right arrow reaches: the same size, side by side.
+            let band = Rect::from_min_size(
+                pos2(area.left() + 0.2 * u, area.top() + 0.5 * u),
+                vec2(view_w - 0.4 * u, 4.0 * (lane_h + 0.3 * u) + 0.6 * u),
+            );
+            painter.rect_stroke(
+                band,
+                8.0,
+                egui::Stroke::new(3.0_f32, Color32::WHITE),
+                egui::StrokeKind::Inside,
+            );
+            painter.text(
+                band.left_top() + vec2(0.5 * u, 0.2 * u),
+                egui::Align2::LEFT_TOP,
+                "view now",
+                egui::FontId::proportional(u * 0.5),
+                Color32::WHITE,
+            );
+            let next = band.translate(vec2(view_w, 0.0));
+            painter.rect_stroke(
+                next,
+                8.0,
+                egui::Stroke::new(2.0_f32, Color32::from_gray(150)),
+                egui::StrokeKind::Inside,
+            );
+            painter.text(
+                next.left_top() + vec2(0.5 * u, 0.2 * u),
+                egui::Align2::LEFT_TOP,
+                "after a tap on >",
+                egui::FontId::proportional(u * 0.5),
+                Color32::from_gray(170),
+            );
+            crate::ui::main_screen::preview_transport(ui, cx, transport, false);
+        });
+        canvas.textures(&out);
+        canvas = {
+            let mut next = Canvas {
+                px: Canvas::new(w, h).px,
+                ..canvas
+            };
+            next.paint(&rig.ctx, out);
+            next
+        };
+    }
+    println!(
+        "preview written: {}",
+        canvas.save("timeline_steppers").display()
+    );
+}

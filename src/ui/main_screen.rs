@@ -2516,6 +2516,7 @@ fn transport_slot(rect: Rect, i: f32, m: &Metrics) -> Rect {
 /// slots and the real button look, over `bar`.
 #[cfg(test)]
 pub(crate) fn preview_transport(ui: &mut egui::Ui, cx: &UiCtx, bar: Rect, rack: bool) {
+    // The steppers show in the rack and in the timeline alike; `rack` lights the navigator's switch (the rack's bar is on).
     let m = cx.m;
     let slots = transport_slots(bar, bar.top(), false, false, false, m);
     ui.painter()
@@ -2544,7 +2545,7 @@ pub(crate) fn preview_transport(ui: &mut egui::Ui, cx: &UiCtx, bar: Rect, rack: 
         slots.keys,
         BarButton::icon(IconId::KeyboardSettings).ring(),
     );
-    if rack {
+    {
         draw(
             "prev",
             slots.step_prev,

@@ -90,7 +90,7 @@ pub struct Pill {
     pub code: &'static str,
     /// The module is switched on (a ring in the channel colour); a module that is off has none.
     pub enabled: bool,
-    /// The card the rack is snapped to, the active one (a full fill in the channel colour); the row slides to keep it in
+    /// The card the rack is snapped to, the active one (a full white fill); the row slides to keep it in
     /// the bar.
     pub anchor: bool,
 }
@@ -146,9 +146,9 @@ pub fn draw(ui: &mut Ui, cx: &UiCtx, rect: Rect, pills: &[Pill], ink: Color32) {
             continue;
         }
         let round = r.height() / 2.0;
-        // The active module: a full fill. Switched on: a ring in the channel colour. Folded modules look like the others.
+        // The active module: a full white fill. Switched on: a ring in the channel colour. Folded modules look like the others.
         if pill.anchor {
-            painter.rect_filled(r, round, ink);
+            painter.rect_filled(r, round, Color32::WHITE);
         } else {
             painter.rect_filled(r, round, colors.control_fill.to_color32());
         }
