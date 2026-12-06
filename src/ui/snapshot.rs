@@ -2615,7 +2615,7 @@ struct StripGroup {
     buttons: &'static [&'static str],
 }
 
-const STRIP_GROUPS: [StripGroup; 5] = [
+const STRIP_GROUPS: [StripGroup; 4] = [
     StripGroup {
         caption: "LANE",
         fields: &[("LEN", "16"), ("OFS", "0")],
@@ -2635,11 +2635,6 @@ const STRIP_GROUPS: [StripGroup; 5] = [
         caption: "SHIFT",
         fields: &[],
         buttons: &["<", ">", "CLR"],
-    },
-    StripGroup {
-        caption: "LOCK",
-        fields: &[("PAR", "Verb Size"), ("PRB", "100")],
-        buttons: &["SWP", "CLR"],
     },
 ];
 
@@ -2759,36 +2754,45 @@ fn the_step_sequencer_one_row_strip_is_written_as_pictures() {
 /// its chip and pushed the chips after it aside. A field is the Wavetable Osc's OCT/FIN box: dark (33,34,38), the name grey
 /// (128,129,134) at the left, the value in the channel colour at the right, as wide as its text needs. `open` is the group index.
 fn draft_strip_slid(p: &egui::Painter, u: f32, rect: Rect, ink: Color32, open: usize) {
-    let (editor, field, chip_fill, grey) = (
+    let (editor, field, group, grey) = (
         Color32::from_rgb(23, 24, 28),
         Color32::from_rgb(33, 34, 38),
-        Color32::from_rgb(42, 44, 49),
+        Color32::from_rgb(37, 38, 43),
         Color32::from_rgb(128, 129, 134),
     );
     p.rect_filled(rect, 0.0, editor);
     let (cy, ch) = (rect.top() + 0.3 * u, rect.height() - 0.6 * u);
     let mut x = rect.left() + 0.5 * u;
     for (i, g) in STRIP_GROUPS.iter().enumerate() {
-        let chip_w = (0.5 * g.caption.len() as f32 + 0.8) * u;
+        let cap_w = (0.5 * g.caption.len() as f32 + 0.8) * u;
         let on = i == open;
-        let r = Rect::from_min_size(pos2(x, cy), vec2(chip_w, ch));
-        p.rect_filled(r, 0.4 * u, chip_fill);
+        let fw = |n: &str, v: &str| (0.4 * n.len() as f32 + 0.44 * v.len() as f32 + 0.9) * u;
+        let bw = |b: &str| (0.42 * b.chars().count() as f32 + 0.8) * u;
+        // The open category is one dark container round its caption and its fields; a closed one is the caption alone.
+        let inner: f32 = g
+            .fields
+            .iter()
+            .map(|(n, v)| fw(n, v) + 0.12 * u)
+            .sum::<f32>()
+            + g.buttons.iter().map(|b| bw(b) + 0.12 * u).sum::<f32>();
+        let w = if on { cap_w + inner + 0.1 * u } else { cap_w };
+        let c = Rect::from_min_size(pos2(x, cy), vec2(w, ch));
+        p.rect_filled(c, 0.45 * u, group);
         t(
             p,
             u,
-            r.center(),
+            pos2(x + cap_w * 0.5, c.center().y),
             egui::Align2::CENTER_CENTER,
             g.caption,
             0.5,
-            if on { ink } else { Color32::from_gray(205) },
+            if on { ink } else { Color32::from_gray(190) },
         );
-        x += chip_w + 0.15 * u;
         if on {
-            let fw = |n: &str, v: &str| (0.4 * n.len() as f32 + 0.44 * v.len() as f32 + 0.9) * u;
-            let bw = |b: &str| (0.42 * b.chars().count() as f32 + 0.8) * u;
+            let (fy, fh) = (c.top() + 0.14 * u, c.height() - 0.28 * u);
+            let mut fx = x + cap_w;
             for (n, v) in g.fields {
-                let r = Rect::from_min_size(pos2(x, cy), vec2(fw(n, v), ch));
-                p.rect_filled(r, 0.4 * u, field);
+                let r = Rect::from_min_size(pos2(fx, fy), vec2(fw(n, v), fh));
+                p.rect_filled(r, 0.35 * u, field);
                 t(
                     p,
                     u,
@@ -2807,12 +2811,12 @@ fn draft_strip_slid(p: &egui::Painter, u: f32, rect: Rect, ink: Color32, open: u
                     0.5,
                     ink,
                 );
-                x += fw(n, v) + 0.15 * u;
+                fx += fw(n, v) + 0.12 * u;
             }
             for b in g.buttons {
-                let r = Rect::from_min_size(pos2(x, cy), vec2(bw(b), ch));
+                let r = Rect::from_min_size(pos2(fx, fy), vec2(bw(b), fh));
                 let lit = *b == "SET" || *b == "ROLL";
-                p.rect_filled(r, 0.4 * u, if lit { ink } else { field });
+                p.rect_filled(r, 0.35 * u, if lit { ink } else { field });
                 t(
                     p,
                     u,
@@ -2826,10 +2830,10 @@ fn draft_strip_slid(p: &egui::Painter, u: f32, rect: Rect, ink: Color32, open: u
                         Color32::from_gray(205)
                     },
                 );
-                x += bw(b) + 0.15 * u;
+                fx += bw(b) + 0.12 * u;
             }
-            x += 0.15 * u;
         }
+        x += w + 0.15 * u;
     }
 }
 
@@ -2881,13 +2885,7 @@ fn draft_handles(p: &egui::Painter, u: f32, a: Rect, ink: Color32) {
 #[test]
 fn the_step_sequencer_slide_out_strip_is_written_as_pictures() {
     let ink = Color32::from_rgb(242, 44, 60);
-    for (name, open) in [
-        ("lane", 0usize),
-        ("euclid", 1),
-        ("random", 2),
-        ("shift", 3),
-        ("lock", 4),
-    ] {
+    for (name, open) in [("lane", 0usize), ("euclid", 1), ("random", 2), ("shift", 3)] {
         render_drawing(&format!("stepseq_slid_{name}"), 40.0, 1.7, &|p, u, a| {
             draft_strip_slid(p, u, a, ink, open);
         });
