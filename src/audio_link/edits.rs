@@ -232,6 +232,7 @@ fn kept(old: &[Event], new: &[Event]) -> bool {
             pan: 0,
             value: 0,
             repeat: 0,
+            chance: Event::ALWAYS,
         },
         other => other,
     };
@@ -295,6 +296,7 @@ mod tests {
             pan: 127,
             value: Event::DEFAULT_PITCH,
             repeat: 0,
+            chance: Event::ALWAYS,
         }
     }
 
@@ -658,6 +660,7 @@ mod tests {
                 pan: 127,
                 value: Event::DEFAULT_PITCH,
                 repeat: 0,
+                chance: Event::ALWAYS,
             }));
             song
         };

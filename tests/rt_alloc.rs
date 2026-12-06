@@ -990,6 +990,7 @@ fn drum_song() -> Song {
     kit.slots[6].file.overlapping_voices = false;
     let crash = -(kit.slots[7].file.id as i32);
     let hit = |pos: u32, pad: u8, len_beats: f64, repeat: u8| Event::Drum {
+        chance: 100,
         pos,
         len_beats,
         pad,
@@ -1400,6 +1401,7 @@ fn structural_edits_merged_into_the_playing_engine_do_not_allocate() {
     kit.slots[0].file.path = Some(ContentPath::Plain("a.wav".into()));
     kit.slots[1].file.send_target = send;
     let hits = (0..32).map(|i| Event::Drum {
+        chance: 100,
         pos: i * 16,
         len_beats: 0.0,
         pad: (i % 4) as u8,

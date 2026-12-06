@@ -454,6 +454,7 @@ mod tests {
 
     fn hit(pos: u32, pad: u8) -> Event {
         Event::Drum {
+            chance: Event::ALWAYS,
             pos,
             len_beats: 0.25,
             pad,

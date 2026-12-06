@@ -462,6 +462,10 @@ pub enum Event {
         pan: u8,
         value: u16,
         repeat: u8,
+        /// The hit's chance to play, in percent: 100 always (what every hit had before), 0 never. Each pass of the
+        /// pattern draws again ([`Event::plays_at`]). `EVN2` @19, which a drum record did not use, holds 100 − chance, so a
+        /// file without it reads 100.
+        chance: u8,
     },
     /// Automation lane: `value` in [0, 1]; `control` = user control point, else a generated step.
     Automation { pos: u32, value: f32, control: bool },
@@ -481,6 +485,23 @@ impl Event {
     pub const DEFAULT_PAN: u8 = 127;
     /// A drum hit's per-hit Pitch at its centre (no change).
     pub const DEFAULT_PITCH: u16 = 0x7FFF;
+    /// A drum hit's chance to play at its most: always.
+    pub const ALWAYS: u8 = 100;
+
+    /// Whether a drum hit of the percent `chance` on pad `pad` plays at song tick `tick`. A hit that always plays
+    /// (100) does; any other draws from a hash of its place, so the draw differs from pass to pass of a pattern, and stays
+    /// the same for the same song: a rebuilt engine or an export plays what the player heard.
+    pub fn chance_plays(chance: u8, tick: u64, pad: u8) -> bool {
+        if chance >= Self::ALWAYS {
+            return true;
+        }
+        // splitmix64 over the place.
+        let mut z = (tick << 8 | u64::from(pad)).wrapping_add(0x9E37_79B9_7F4A_7C15);
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^= z >> 31;
+        (z % 100) < u64::from(chance)
+    }
 
     pub fn pos(&self) -> u32 {
         match *self {

@@ -1029,6 +1029,7 @@ fn export_import_round_trip() {
         ],
     );
     let hit = |pos, pad| Event::Drum {
+        chance: Event::ALWAYS,
         pos,
         len_beats: 0.0,
         pad,

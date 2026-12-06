@@ -99,6 +99,7 @@ impl Builder {
                     _ => continue,
                 };
                 hits.push(Event::Drum {
+                    chance: Event::ALWAYS,
                     pos: self.tick(step as u32),
                     len_beats: 0.0,
                     pad: index as u8,

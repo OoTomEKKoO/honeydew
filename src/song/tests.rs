@@ -2499,6 +2499,7 @@ fn a_wavetable_osc_custom_table_survives_a_save_and_a_reload() {
 #[cfg(test)]
 fn cycle_hit(pos: u32, pad: u8) -> Event {
     Event::Drum {
+        chance: Event::ALWAYS,
         pos,
         len_beats: 0.0,
         pad,
@@ -2606,5 +2607,48 @@ fn pad_cycles_round_trip_through_flm_and_a_song_without_any_writes_the_same_byte
             .file
             .pad_cycles
             .is_empty()
+    );
+}
+
+#[test]
+fn a_drum_hits_chance_round_trips_through_flm_and_a_file_without_one_reads_always() {
+    let mut song = Song::default();
+    let li = song.channels[0].add_lane(LaneKind::Drums);
+    let clip = song.channels[0].lanes[li].add_clip(0, 4.0);
+    clip.events = vec![cycle_hit(0, 0), cycle_hit(32, 1)];
+    let plain = crate::flm::write(&song).unwrap();
+    // A hit that always plays writes the byte as before.
+    let read = crate::flm::read(&plain).unwrap();
+    assert!(matches!(
+        read.channels[0].lanes[li].clips[0].events[0],
+        Event::Drum { chance: 100, .. }
+    ));
+    if let Event::Drum { chance, .. } = &mut song.channels[0].lanes[li].clips[0].events[1] {
+        *chance = 35;
+    }
+    let bytes = crate::flm::write(&song).unwrap();
+    let read = crate::flm::read(&bytes).unwrap();
+    let chances: Vec<u8> = read.channels[0].lanes[li].clips[0]
+        .events
+        .iter()
+        .map(|e| match *e {
+            Event::Drum { chance, .. } => chance,
+            _ => 0,
+        })
+        .collect();
+    assert_eq!(chances, [100, 35]);
+}
+
+#[test]
+fn a_chance_draw_is_stable_and_matches_the_percent_over_many_passes() {
+    assert!((0..1000).all(|t| Event::chance_plays(100, t * 32, 3)));
+    assert!(!(0..1000).any(|t| Event::chance_plays(0, t * 32, 3)));
+    let played = (0..10_000)
+        .filter(|&t| Event::chance_plays(30, t * 32, 3))
+        .count();
+    assert!((2700..3300).contains(&played), "{played}");
+    assert_eq!(
+        Event::chance_plays(50, 4096, 2),
+        Event::chance_plays(50, 4096, 2)
     );
 }

@@ -61,6 +61,7 @@ fn in_step(e: &Event, pad: u8, step: usize, sig: TimeSig) -> bool {
 /// A hit at the start of `step`, pitch centred, no repeat.
 fn hit(pad: u8, step: usize, len_beats: f64, velocity: u8, pan: u8, sig: TimeSig) -> Event {
     Event::Drum {
+        chance: Event::ALWAYS,
         pos: sig.step_start(step),
         len_beats,
         pad,

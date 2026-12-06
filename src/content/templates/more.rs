@@ -53,6 +53,7 @@ impl Builder {
             };
             let velocity = f64::from(vel.0) + t * (f64::from(vel.1) - f64::from(vel.0));
             events.push(Event::Drum {
+                chance: Event::ALWAYS,
                 pos: at + (f64::from(i) * gap).round() as u32,
                 len_beats: 0.0,
                 pad,

@@ -395,6 +395,7 @@ pub fn to_drums(song: &mut Song, index: usize, kit: DrumKit, pad: impl Fn(u8) ->
                 } = *event
                 {
                     *event = crate::song::Event::Drum {
+                        chance: 100,
                         pos,
                         len_beats,
                         pad: pad(key),

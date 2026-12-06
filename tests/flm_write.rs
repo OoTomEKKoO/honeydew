@@ -801,6 +801,7 @@ fn a_drum_lanes_grid_is_desc_byte_1_and_other_lanes_keep_their_byte() {
         .add_clip(0, 4.0)
         .events
         .push(Event::Drum {
+            chance: 100,
             pos: 16,
             len_beats: 0.75,
             pad: 2,

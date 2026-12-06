@@ -420,6 +420,7 @@ fn held_pad(beats: f64, muted: bool) -> Song {
     lane.grid = DrumGrid::Notes;
     let clip = lane.add_clip(0, 8.0);
     clip.events.push(Event::Drum {
+        chance: 100,
         pos: 0,
         len_beats: beats,
         pad: 0,

@@ -275,7 +275,8 @@ pub(super) fn decode_events(
         let b = item.u8_or(Event::DEFAULT_PAN);
         let value = item.u16_or(Event::DEFAULT_PITCH);
         let repeat = item.u8_or(0);
-        let slide = item.u8_or(0) != 0;
+        let at19 = item.u8_or(0);
+        let slide = at19 != 0;
         events.push(match kind {
             LaneKind::Notes => Event::Note {
                 pos,
@@ -293,6 +294,8 @@ pub(super) fn decode_events(
                 pan: b,
                 value,
                 repeat,
+                // A drum record's @19 holds 100 − the chance; a file that never wrote it holds 0.
+                chance: Event::ALWAYS - at19.min(Event::ALWAYS),
             },
             LaneKind::Automation => Event::Automation {
                 pos,

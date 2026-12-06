@@ -76,6 +76,7 @@ fn hit(pos: u32, pad: u8) -> Event {
 /// A full-velocity, centred hit with a length, a per-hit Pitch value and a Repeat count.
 fn hit_of(pos: u32, pad: u8, len_beats: f64, value: u16, repeat: u8) -> Event {
     Event::Drum {
+        chance: 100,
         pos,
         len_beats,
         pad,
@@ -562,6 +563,7 @@ fn hit_pan_is_b_over_255() {
         hits(
             &mut song,
             [Event::Drum {
+                chance: 100,
                 pos: 0,
                 len_beats: 0.0,
                 pad: 0,
@@ -815,6 +817,7 @@ fn a_drum_channel_without_note_effects_renders_as_before() {
     slots(&mut song)[0].params[9] = 0.2;
     slots(&mut song)[2].file.beat_offset = 0.1;
     let drum = |pos, pad, len_beats, velocity, pan, value, repeat| Event::Drum {
+        chance: 100,
         pos,
         len_beats,
         pad,

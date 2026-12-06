@@ -714,7 +714,7 @@ pub(super) fn encode_events(events: &[Event], kind: LaneKind, param: i32) -> Opt
                 pan,
                 Event::DEFAULT_PITCH,
                 0,
-                slide,
+                u8::from(slide),
             ),
             (
                 LaneKind::Drums,
@@ -726,6 +726,7 @@ pub(super) fn encode_events(events: &[Event], kind: LaneKind, param: i32) -> Opt
                     pan,
                     value,
                     repeat,
+                    chance,
                 },
             ) => (
                 pos,
@@ -735,7 +736,8 @@ pub(super) fn encode_events(events: &[Event], kind: LaneKind, param: i32) -> Opt
                 pan,
                 value,
                 repeat,
-                false,
+                // @19 of a drum record: 100 − the chance, 0 for a hit that always plays.
+                Event::ALWAYS - chance.min(Event::ALWAYS),
             ),
             (
                 LaneKind::Automation,
@@ -752,7 +754,7 @@ pub(super) fn encode_events(events: &[Event], kind: LaneKind, param: i32) -> Opt
                 0x7f,
                 unit(value),
                 0,
-                false,
+                0,
             ),
             (
                 LaneKind::Audio,
@@ -772,7 +774,7 @@ pub(super) fn encode_events(events: &[Event], kind: LaneKind, param: i32) -> Opt
                     0x7f,
                     unit(value),
                     0,
-                    false,
+                    0,
                 )
             }
             _ => return None,
@@ -783,7 +785,7 @@ pub(super) fn encode_events(events: &[Event], kind: LaneKind, param: i32) -> Opt
         bytes.extend_from_slice(&key.to_le_bytes());
         bytes.extend_from_slice(&[a, b]);
         bytes.extend_from_slice(&value.to_le_bytes());
-        bytes.extend_from_slice(&[repeat, slide.into()]);
+        bytes.extend_from_slice(&[repeat, slide]);
     }
     Some(bytes)
 }

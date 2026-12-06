@@ -2696,6 +2696,7 @@ fn a_graph_lane_drag_the_drum_editor_hides_mid_way_closes_its_undo_step_in_eithe
             let notes = drums.add_lane(LaneKind::Drums);
             drums.lanes[notes].grid = DrumGrid::Notes;
             drums.lanes[notes].add_clip(0, 4.0).events = vec![Event::Drum {
+                chance: Event::ALWAYS,
                 pos: 0,
                 len_beats: 0.25,
                 pad: 0,
@@ -3045,6 +3046,7 @@ fn a_free_grid_drag_the_editor_hides_mid_way_closes_its_undo_step() {
     let notes = drums.add_lane(LaneKind::Drums);
     drums.lanes[notes].grid = DrumGrid::Notes;
     drums.lanes[notes].add_clip(0, 4.0).events = vec![Event::Drum {
+        chance: Event::ALWAYS,
         pos: 32,
         len_beats: 0.25,
         pad: 1,

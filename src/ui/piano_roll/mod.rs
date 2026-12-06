@@ -1980,7 +1980,7 @@ impl PianoRoll {
                 match prop {
                     Prop::Velocity => self.remembered.velocity = byte,
                     Prop::Pan => self.remembered.pan = byte.min(254),
-                    Prop::Pitch | Prop::Repeat => {}
+                    Prop::Pitch | Prop::Repeat | Prop::Chance => {}
                 }
                 edited(actions, false);
                 if let Some((_, reported)) = self.graph_drag.as_mut() {

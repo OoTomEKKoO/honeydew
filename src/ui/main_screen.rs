@@ -4291,6 +4291,7 @@ mod tests {
         let mut song = song_with_a_clip();
         song.channels[2].lanes[0].clips[0].visible_len_beats = 8.0;
         song.channels[1].lanes[0].add_clip(0, 4.0).events = vec![Event::Drum {
+            chance: Event::ALWAYS,
             pos: 0,
             len_beats: 0.25,
             pad: 0,

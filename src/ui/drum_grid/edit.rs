@@ -140,6 +140,7 @@ pub fn min_len(snap: Option<f64>) -> f64 {
 /// below 0; the remembered length (at least `min_len`), velocity and pan; pitch centred, no repeat.
 pub fn new_hit(pad: u8, tick: f64, snap: Option<f64>, r: &Remembered) -> Event {
     Event::Drum {
+        chance: Event::ALWAYS,
         pos: snap_round(tick, snap).max(0.0) as u32,
         len_beats: r.len_beats.max(min_len(snap) / BEAT),
         pad,
@@ -388,6 +389,7 @@ fn with(e: Event, to: u32, on: u8, len: Option<f64>) -> Event {
             pan,
             value,
             repeat,
+            chance,
             ..
         } => Event::Drum {
             pos: to,
@@ -397,6 +399,7 @@ fn with(e: Event, to: u32, on: u8, len: Option<f64>) -> Event {
             pan,
             value,
             repeat,
+            chance,
         },
         other => other,
     }

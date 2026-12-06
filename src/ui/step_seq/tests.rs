@@ -77,6 +77,7 @@ fn on(pads_steps: &[(u8, u32)]) -> Vec<(u8, u32, u32)> {
 
 fn drum(pad: u8, pos: u32) -> Event {
     Event::Drum {
+        chance: Event::ALWAYS,
         pos,
         len_beats: 0.25,
         pad,
@@ -101,6 +102,7 @@ fn toggling_a_step_adds_a_hit_with_the_given_values_and_toggling_again_removes_i
     assert_eq!(
         c.events,
         [Event::Drum {
+            chance: Event::ALWAYS,
             pos: 96,
             len_beats: 0.25,
             pad: 1,
@@ -3348,6 +3350,7 @@ fn odd_hit() -> Channel {
     let mut channel = drums();
     let c = channel.lanes[0].add_clip(0, 4.0);
     c.events.push(Event::Drum {
+        chance: Event::ALWAYS,
         pos: 4 * STEP_TICKS,
         len_beats: 0.25,
         pad: 1,
@@ -3612,6 +3615,7 @@ fn fill_hits_are_velocity_255_centred_and_0_long() {
     fill(&mut c, 2, 4, SIG);
     let want: Vec<Event> = [0, 4, 8, 12]
         .map(|step| Event::Drum {
+            chance: Event::ALWAYS,
             pos: step * STEP_TICKS,
             len_beats: 0.0,
             pad: 2,

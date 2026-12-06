@@ -1027,6 +1027,7 @@ fn kit(rig: &Rig) -> DrumKit {
 
 fn hit(pad: u8) -> SongEvent {
     SongEvent::Drum {
+        chance: 100,
         pos: 0,
         len_beats: 0.25,
         pad,

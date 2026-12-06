@@ -58,6 +58,7 @@ fn note(beat: f64, len_beats: f64, key: u8) -> Event {
 
 fn hit(pad: u8, velocity: u8) -> Event {
     Event::Drum {
+        chance: 100,
         pos: 0,
         len_beats: 0.0,
         pad,

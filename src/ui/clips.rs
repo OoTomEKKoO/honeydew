@@ -5094,6 +5094,7 @@ mod tests {
         let mut lane = Lane::new(LaneKind::Drums);
         let clip = lane.add_clip(0, 4.0);
         let hit = |pos, pad| Event::Drum {
+            chance: Event::ALWAYS,
             pos,
             len_beats: 0.001,
             pad,

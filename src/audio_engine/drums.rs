@@ -230,6 +230,7 @@ pub(super) fn played(
                     pan,
                     value,
                     repeat,
+                    chance,
                     ..
                 } = *event
                 else {
@@ -238,6 +239,11 @@ pub(super) fn played(
                 let Some(slot) = kit.slot_on_pad(usize::from(pad)) else {
                     continue;
                 };
+                // A hit with a chance under 100 % plays on some passes only (the draw is decided here, before the song
+                // plays: nothing is drawn on the audio thread).
+                if !Event::chance_plays(chance, tick, pad) {
+                    continue;
+                }
                 let pad = usize::from(pad);
                 let pos = tick as f64 / ppq;
                 let offset = Some(slot.file.beat_offset).filter(|offset| offset.is_finite());
@@ -378,6 +384,7 @@ mod tests {
 
     fn hit(pos: u32, pad: u8) -> Event {
         Event::Drum {
+            chance: Event::ALWAYS,
             pos,
             len_beats: 0.0,
             pad,
@@ -386,6 +393,32 @@ mod tests {
             value: Event::DEFAULT_PITCH,
             repeat: 0,
         }
+    }
+
+    #[test]
+    fn a_hit_with_a_chance_plays_on_some_passes_only_and_the_same_ones_every_build() {
+        let mut song = Song::default();
+        song.add_channel(ChannelKind::Drums);
+        let lane = song.channels[1].add_lane(LaneKind::Drums);
+        let clip = song.channels[1].lanes[lane].add_clip(0, 1.0);
+        clip.visible_len_beats = 64.0;
+        let (mut half, mut never, always) = (hit(0, 0), hit(0, 1), hit(0, 2));
+        if let (Event::Drum { chance: a, .. }, Event::Drum { chance: b, .. }) =
+            (&mut half, &mut never)
+        {
+            (*a, *b) = (50, 0);
+        }
+        clip.events = vec![half, never, always];
+        // A one-beat loop (4 steps) over 64 beats: 64 passes, and 256 steps.
+        let (h, n, a) = (
+            struck(&song, 0, 256),
+            struck(&song, 1, 256),
+            struck(&song, 2, 256),
+        );
+        assert_eq!(a.len(), 64);
+        assert!(n.is_empty());
+        assert!((16..=48).contains(&h.len()), "{}", h.len());
+        assert_eq!(h, struck(&song, 0, 256), "a rebuild draws the same");
     }
 
     /// The steps (32 ticks) the engine strikes pad `pad` at over the first `to` steps.

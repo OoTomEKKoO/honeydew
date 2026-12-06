@@ -93,6 +93,8 @@ pub enum Prop {
     Pitch,
     /// A drum hit's per-hit Repeat count: 0..=7 in the lane (a file may hold 8).
     Repeat,
+    /// A drum hit's chance to play, in percent: 0..=100 ([`Event::chance_plays`]).
+    Chance,
 }
 
 /// The piano roll's items.
@@ -101,12 +103,18 @@ pub const ROLL_LABELS: [&str; 3] = ["Vel", "Pan", "Lock"];
 /// The piano roll's third item: parameter locks ([`crate::song::Lock`]), which has no [`Prop`] of its own.
 pub const LOCK_ITEM: usize = 2;
 /// The drum editor's items; [`drum_items`] says how many show.
-pub const DRUM_PROPS: [Prop; 4] = [Prop::Velocity, Prop::Pan, Prop::Pitch, Prop::Repeat];
-pub const DRUM_LABELS: [&str; 4] = ["Velocity", "Panning", "Pitch", "Repeat"];
+pub const DRUM_PROPS: [Prop; 5] = [
+    Prop::Velocity,
+    Prop::Pan,
+    Prop::Pitch,
+    Prop::Repeat,
+    Prop::Chance,
+];
+pub const DRUM_LABELS: [&str; 5] = ["Velocity", "Panning", "Pitch", "Repeat", "Chance"];
 
-/// How many of [`DRUM_PROPS`] the drum editor lists: `Repeat` only in step-sequencer mode.
+/// How many of [`DRUM_PROPS`] the drum editor lists: `Repeat` and `Chance` only in step-sequencer mode.
 pub fn drum_items(step_mode: bool) -> usize {
-    if step_mode { 4 } else { 3 }
+    if step_mode { 5 } else { 3 }
 }
 
 impl Prop {
@@ -119,6 +127,7 @@ impl Prop {
             Self::Pan => (254.0 * v).trunc(),
             Self::Pitch => (65534.0 * v).trunc(),
             Self::Repeat => (7.0 * v).round(),
+            Self::Chance => (100.0 * v).round(),
         };
         x as u16
     }
@@ -130,6 +139,7 @@ impl Prop {
             Self::Pan => 254,
             Self::Pitch => 65534,
             Self::Repeat => 7,
+            Self::Chance => 100,
         }
     }
 
@@ -178,6 +188,7 @@ impl Prop {
             Self::Pan => off_centre(254.0),
             Self::Pitch => off_centre(65535.0),
             Self::Repeat => (v / 8.0).min(1.0),
+            Self::Chance => (v / 100.0).min(1.0),
         }
     }
 
@@ -185,7 +196,7 @@ impl Prop {
     /// Panning 0.75, Pitch none.
     pub fn pull(self) -> f32 {
         match self {
-            Self::Velocity | Self::Repeat => 0.5,
+            Self::Velocity | Self::Repeat | Self::Chance => 0.5,
             Self::Pan => 0.75,
             Self::Pitch => 0.0,
         }
@@ -200,6 +211,7 @@ impl Prop {
             (Self::Pan, Event::Note { pan, .. } | Event::Drum { pan, .. }) => Some(pan.into()),
             (Self::Pitch, Event::Drum { value, .. }) => Some(value),
             (Self::Repeat, Event::Drum { repeat, .. }) => Some(repeat.into()),
+            (Self::Chance, Event::Drum { chance, .. }) => Some(chance.into()),
             _ => None,
         }
     }
@@ -214,6 +226,7 @@ impl Prop {
             (Self::Pan, Event::Note { pan, .. } | Event::Drum { pan, .. }) => *pan = byte,
             (Self::Pitch, Event::Drum { value, .. }) => *value = v,
             (Self::Repeat, Event::Drum { repeat, .. }) => *repeat = byte,
+            (Self::Chance, Event::Drum { chance, .. }) => *chance = byte.min(Event::ALWAYS),
             _ => {}
         }
     }
@@ -693,7 +706,7 @@ pub fn drum_bar(
     let f = prop.frac(value);
     let bar = |y0: f32, y1: f32| Rect::from_x_y_ranges(x, m.round_px(y0)..=m.round_px(y1));
     match prop {
-        Prop::Velocity => {
+        Prop::Velocity | Prop::Chance => {
             painter.rect_filled(bar(bottom - h * f, bottom), 0.0, fill);
         }
         Prop::Pan | Prop::Pitch => {
@@ -738,6 +751,7 @@ mod tests {
 
     fn hit() -> Event {
         Event::Drum {
+            chance: Event::ALWAYS,
             pos: 0,
             len_beats: 0.25,
             pad: 0,
@@ -756,10 +770,19 @@ mod tests {
     fn the_selectors_list_the_spec_items_and_repeat_only_in_step_sequencer_mode() {
         assert_eq!(ROLL_LABELS, ["Vel", "Pan", "Lock"]);
         assert_eq!(ROLL_PROPS, [Prop::Velocity, Prop::Pan]);
-        assert_eq!(DRUM_LABELS, ["Velocity", "Panning", "Pitch", "Repeat"]);
+        assert_eq!(
+            DRUM_LABELS,
+            ["Velocity", "Panning", "Pitch", "Repeat", "Chance"]
+        );
         assert_eq!(
             DRUM_PROPS,
-            [Prop::Velocity, Prop::Pan, Prop::Pitch, Prop::Repeat]
+            [
+                Prop::Velocity,
+                Prop::Pan,
+                Prop::Pitch,
+                Prop::Repeat,
+                Prop::Chance
+            ]
         );
         assert_eq!(drum_items(true), 4);
         assert_eq!(
@@ -848,7 +871,7 @@ mod tests {
         Prop::Repeat.set(&mut h, 5);
         assert_eq!(
             DRUM_PROPS.map(|p| p.get(&h)),
-            [Some(10), Some(200), Some(0x9000), Some(5)]
+            [Some(10), Some(200), Some(0x9000), Some(5), Some(100)]
         );
     }
 

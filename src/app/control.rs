@@ -366,6 +366,7 @@ fn arrange(song: &Song, request: Arrangement) -> Result<(Song, Vec<Value>), Stri
                     ));
                 }
                 Event::Drum {
+                    chance: Event::ALWAYS,
                     pos,
                     len_beats: note.length_beats,
                     pad: note.key,

@@ -1402,6 +1402,7 @@ fn a_channel_change_while_recording_closes_the_old_takes_notes_and_records_on_th
     let lane = ch.lanes.last().unwrap();
     assert_eq!(lane.grid, crate::song::DrumGrid::Notes);
     let hit = crate::song::Event::Drum {
+        chance: 100,
         pos: 3 * PPQ,
         len_beats: 0.01,
         pad: 0,

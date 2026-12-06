@@ -645,6 +645,7 @@ fn every_module_song() -> (Song, SampleCache) {
     let clip = song.channels[drums].lanes[0].add_clip(0, 4.0);
     for pad in 0..8 {
         clip.events.push(Event::Drum {
+            chance: Event::ALWAYS,
             pos: u32::from(pad) * PPQ / 2,
             len_beats: 0.0,
             pad,

@@ -702,6 +702,7 @@ fn edits_while_previewing_reach_the_song_and_the_engine_gets_the_clip_alone_agai
     rig.app.song.channels[1].lanes[0].clips[0]
         .events
         .push(Event::Drum {
+            chance: Event::ALWAYS,
             pos: 0,
             len_beats: 0.25,
             pad: 0,

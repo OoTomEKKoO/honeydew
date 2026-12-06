@@ -373,6 +373,7 @@ fn presence_is_in_song_terms_and_shows_the_others_through_this_view() {
     let mut rig = Rig::with_drums_and_synth();
     let step = crate::song::PPQ / 4;
     let hit = |pos| crate::song::Event::Drum {
+        chance: 100,
         pos,
         len_beats: 0.25,
         pad: 0,

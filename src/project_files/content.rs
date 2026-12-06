@@ -581,6 +581,7 @@ pub(crate) mod tests {
             .file
             .path = Some(kick.clone());
         let hit = Event::Drum {
+            chance: Event::ALWAYS,
             pos: 0,
             len_beats: 0.0,
             pad: 0,
@@ -732,6 +733,7 @@ pub(crate) mod tests {
         song.add_channel(ChannelKind::Drums);
         song.channels[1].drum_kit = Some(kit);
         let hit = Event::Drum {
+            chance: Event::ALWAYS,
             pos: 0,
             len_beats: 0.0,
             pad: 0,

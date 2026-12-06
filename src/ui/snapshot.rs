@@ -1796,6 +1796,7 @@ fn the_step_sequencer_of_today_is_written_as_a_picture() {
     for (pad, steps) in hits.iter().enumerate() {
         for &s in *steps {
             clip.events.push(Event::Drum {
+                chance: Event::ALWAYS,
                 pos: s * step,
                 len_beats: 0.25,
                 pad: pad as u8,
@@ -1868,6 +1869,7 @@ fn the_step_sequencer_with_its_new_bar_is_written_as_a_picture() {
     for (pad, steps) in hits.iter().enumerate() {
         for &s in *steps {
             clip.events.push(Event::Drum {
+                chance: Event::ALWAYS,
                 pos: s * 32,
                 len_beats: 0.25,
                 pad: pad as u8,
@@ -2004,6 +2006,7 @@ fn the_step_sequencer_with_a_tool_rail_is_written_as_a_picture() {
     for (pad, steps) in hits.iter().enumerate() {
         for &s in *steps {
             clip.events.push(Event::Drum {
+                chance: Event::ALWAYS,
                 pos: s * 32,
                 len_beats: 0.25,
                 pad: pad as u8,
@@ -2481,6 +2484,7 @@ fn the_step_sequencer_with_a_slim_strip_is_written_as_pictures() {
     for (pad, steps) in hits.iter().enumerate() {
         for &s in *steps {
             clip.events.push(Event::Drum {
+                chance: Event::ALWAYS,
                 pos: s * 32,
                 len_beats: 0.25,
                 pad: pad as u8,

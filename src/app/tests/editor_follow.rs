@@ -176,6 +176,7 @@ fn drum_rig() -> Rig {
     let lane = &mut rig.app.song.channels[1].lanes[0];
     for (start, pad) in [(0, 0), (8 * 128, 1), (16 * 128, 2)] {
         lane.add_clip(start, 4.0).events = vec![crate::song::Event::Drum {
+            chance: 100,
             pos: 0,
             len_beats: 0.25,
             pad,

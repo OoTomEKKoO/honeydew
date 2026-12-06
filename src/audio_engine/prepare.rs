@@ -403,6 +403,7 @@ pub(crate) fn burned_hits(
             None => 0.0,
         };
         hits.push(Event::Drum {
+            chance: Event::ALWAYS,
             pos: tick as u32 - start,
             len_beats,
             pad,
@@ -791,6 +792,7 @@ mod tests {
             let mut song = Song::default();
             let mut drums = Lane::new(LaneKind::Drums);
             drums.add_clip(0, 1.0).events.push(Event::Drum {
+                chance: Event::ALWAYS,
                 pos: 0,
                 len_beats,
                 pad: 0,

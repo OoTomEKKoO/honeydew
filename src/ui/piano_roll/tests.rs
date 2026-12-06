@@ -405,6 +405,7 @@ fn ghost_song() -> Song {
     // A drum lane plays inside the window, but drum hits are not notes.
     let drums = song.channels[3].lanes[0].add_clip(1024, 4.0);
     drums.events = vec![Event::Drum {
+        chance: Event::ALWAYS,
         pos: 0,
         len_beats: 0.25,
         pad: 0,
@@ -3082,6 +3083,7 @@ mod component {
         let mut song = Song::default();
         song.add_channel(ChannelKind::Drums);
         let hit = Event::Drum {
+            chance: Event::ALWAYS,
             pos: 0,
             len_beats: 0.25,
             pad: 0,

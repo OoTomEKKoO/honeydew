@@ -285,6 +285,7 @@ fn a_step_hit_sounds_on_through_a_seek_inside_its_clip_and_is_released_outside_i
         let lane = &mut song.channels[1].lanes[0];
         lane.grid = grid;
         lane.add_clip(0, 4.0).events.push(Event::Drum {
+            chance: 100,
             pos: 0,
             len_beats,
             pad: 0,
@@ -484,6 +485,7 @@ fn a_sound_reset_silences_every_voice_at_once() {
         .add_clip(0, 4.0)
         .events
         .push(Event::Drum {
+            chance: 100,
             pos: 0,
             len_beats: 0.0,
             pad: 0,
@@ -603,6 +605,7 @@ fn a_hit_starting_at_the_new_beat_leaves_no_pad_hold_behind() {
     let lane = &mut song.channels[1].lanes[0];
     lane.grid = DrumGrid::Notes;
     let hit = |beat: f64, len_beats: f64| Event::Drum {
+        chance: 100,
         pos: (beat * 128.0) as u32,
         len_beats,
         pad: 0,
@@ -667,6 +670,7 @@ fn an_edit_taken_over_without_a_re_sync_releases_nothing() {
         .add_clip(0, 4.0)
         .events
         .push(Event::Drum {
+            chance: 100,
             pos: 3 * 128,
             len_beats: 0.0,
             pad: 0,

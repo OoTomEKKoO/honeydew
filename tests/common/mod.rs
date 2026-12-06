@@ -45,6 +45,7 @@ pub fn every_feature_song() -> Song {
     let hits = drums.lanes[0].add_clip(0, 4.0);
     hits.muted = true;
     hits.events.push(Event::Drum {
+        chance: 100,
         pos: 32,
         len_beats: 0.25,
         pad: 1,

@@ -470,6 +470,7 @@ impl State<'_> {
                     let pos = tick(n.beat).saturating_sub(start);
                     match &kit {
                         Some(kit) => Event::Drum {
+                            chance: Event::ALWAYS,
                             pos,
                             len_beats: n.len,
                             pad: gm::drum_pad(kit, n.key),

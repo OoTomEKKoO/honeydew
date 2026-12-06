@@ -327,6 +327,7 @@ impl NoteRecord {
         for row in rows {
             let event = if drums {
                 Event::Drum {
+                    chance: Event::ALWAYS,
                     pos,
                     len_beats: 0.0,
                     pad: row,

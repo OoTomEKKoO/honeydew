@@ -260,6 +260,7 @@ fn an_exported_song_passes_the_alignment_checks_and_reads_back() {
     song.channels[2].name = "Beat".into();
     song.channels[2].drum_kit = Some(DrumKit::default_kit());
     let hit = |pos, pad| SongEvent::Drum {
+        chance: 100,
         pos,
         len_beats: 0.25,
         pad,

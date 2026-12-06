@@ -951,6 +951,7 @@ mod tests {
         base.channels[1].lanes[0].add_clip(0, 4.0);
         let mut hit = base.clone();
         hit.channels[1].lanes[0].clips[0].events.push(Event::Drum {
+            chance: Event::ALWAYS,
             pos: 0,
             len_beats: 1.0,
             pad: 1,

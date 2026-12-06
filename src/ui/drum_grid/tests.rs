@@ -10,6 +10,7 @@ use crate::ui::piano_roll::SnapMode;
 /// A drum hit of `pad` at `pos` ticks, `ticks` long, velocity 100, pan 10.
 fn drum(pad: u8, pos: u32, ticks: f64) -> Event {
     Event::Drum {
+        chance: Event::ALWAYS,
         pos,
         len_beats: ticks / BEAT,
         pad,
@@ -269,6 +270,7 @@ fn a_new_hit_starts_on_the_nearest_snap_unit_with_the_remembered_values() {
     assert_eq!(
         new_hit(1, 47.0, Some(32.0), &r),
         Event::Drum {
+            chance: Event::ALWAYS,
             pos: 32,
             len_beats: 0.5,
             pad: 1,
@@ -956,6 +958,7 @@ fn a_tap_on_an_empty_cell_adds_a_hit_with_the_remembered_values_in_one_final_edi
     assert_eq!(
         rig.events(),
         [Event::Drum {
+            chance: Event::ALWAYS,
             pos: 32,
             len_beats: 0.25,
             pad: 1,
