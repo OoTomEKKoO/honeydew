@@ -4985,3 +4985,137 @@ fn a_lane_shorter_than_its_ruler_draws_its_playhead_without_a_panic() {
             .show(ctx, |ui| view.show(ui, &cx, song, CH, kit));
     });
 }
+
+// The SEQ strip's lane edits and the grid's view of a pad's own cycle.
+
+/// The pattern steps of pad `pad`'s hits.
+fn steps_of(clip: &Clip, pad: u8) -> Vec<usize> {
+    let mut steps: Vec<usize> = clip
+        .events
+        .iter()
+        .filter_map(|e| edit::cell_of(e, SIG))
+        .filter(|c| c.0 == pad)
+        .map(|c| c.1)
+        .collect();
+    steps.sort_unstable();
+    steps
+}
+
+#[test]
+fn a_pads_own_length_shows_its_pattern_repeated_and_a_tap_on_a_repeat_edits_the_pattern() {
+    // One bar (16 steps); pad 1 has a length of 7 with hits on its steps 0, 3 and 5.
+    let mut channel = drums();
+    let c = channel.lanes[0].add_clip(0, 4.0);
+    for step in [0, 3, 5] {
+        tap(c, 1, step);
+    }
+    tap(c, 0, 8);
+    let mut rig = Rig::new(channel);
+    rig.view.apply(
+        &mut rig.song,
+        CH,
+        &StepAction::SetCycle {
+            pad: 1,
+            len: 7,
+            offset: 0,
+        },
+    );
+    let clip = rig.song.channels[CH].lanes[0].clips[0].clone();
+    assert_eq!(edit::cycle_of(&clip, 1, SIG), Some((7, 0)));
+    // The grid: 0 3 5 | 7 10 12 | 14, and the other pad as it is.
+    let shown = edit::display_cells(&clip, SIG);
+    let mut cols: Vec<usize> = shown.keys().filter(|k| k.0 == 1).map(|k| k.1).collect();
+    cols.sort_unstable();
+    assert_eq!(cols, [0, 3, 5, 7, 10, 12, 14]);
+    assert!(shown.contains_key(&(0, 8)));
+    // A tap on the repeat at column 10 removes the pattern's step 3, so every repeat goes.
+    rig.view
+        .apply(&mut rig.song, CH, &StepAction::Toggle { pad: 1, step: 10 });
+    let clip = &rig.song.channels[CH].lanes[0].clips[0];
+    assert_eq!(steps_of(clip, 1), [0, 5]);
+    // A tap on an empty repeat column (9) adds the pattern's step 2.
+    rig.view
+        .apply(&mut rig.song, CH, &StepAction::Toggle { pad: 1, step: 9 });
+    let clip = &rig.song.channels[CH].lanes[0].clips[0];
+    assert_eq!(steps_of(clip, 1), [0, 2, 5]);
+}
+
+#[test]
+fn a_length_of_the_loop_with_no_offset_is_no_cycle_and_a_longer_one_grows_the_loop() {
+    let mut c = clip(4.0);
+    edit::set_cycle(&mut c, 2, 7, 0, SIG);
+    assert_eq!(edit::cycle_of(&c, 2, SIG), Some((7, 0)));
+    edit::set_cycle(&mut c, 2, 16, 0, SIG);
+    assert_eq!(edit::cycle_of(&c, 2, SIG), None, "the loop's own length");
+    // 24 steps are 6 beats: the loop grows and stays as set.
+    edit::set_cycle(&mut c, 2, 24, 0, SIG);
+    assert_eq!(c.loop_len_beats, 6.0);
+    assert!(c.file.loop_free);
+    // An offset is taken inside the length; the cycle of a pad is kept sorted with the others.
+    edit::set_cycle(&mut c, 1, 5, 7, SIG);
+    assert_eq!(edit::cycle_of(&c, 1, SIG), Some((5, 2)));
+    assert_eq!(
+        c.file.pad_cycles.iter().map(|p| p.pad).collect::<Vec<_>>(),
+        [1, 2]
+    );
+    // The column an offset of 2 puts first stands for the pattern's step 2.
+    assert_eq!(edit::unfold(&c, 1, 0, SIG), 2);
+    assert_eq!(edit::unfold(&c, 1, 4, SIG), 1);
+}
+
+#[test]
+fn euclid_spreads_hits_evenly_over_the_pads_steps_and_rotation_moves_them() {
+    let mut c = clip(4.0);
+    edit::euclid(&mut c, 0, (4, 0), (200, 127), (SIG, 0.0));
+    assert_eq!(steps_of(&c, 0), [0, 4, 8, 12]);
+    edit::euclid(&mut c, 0, (3, 0), (200, 127), (SIG, 0.0));
+    assert_eq!(steps_of(&c, 0), [0, 5, 10]);
+    edit::euclid(&mut c, 0, (3, 2), (200, 127), (SIG, 0.0));
+    assert_eq!(steps_of(&c, 0), [2, 7, 12]);
+    // More hits than steps fill every step; a pad's own length is the span.
+    edit::set_cycle(&mut c, 0, 5, 0, SIG);
+    edit::euclid(&mut c, 0, (9, 0), (200, 127), (SIG, 0.0));
+    assert_eq!(steps_of(&c, 0), [0, 1, 2, 3, 4]);
+    edit::euclid(&mut c, 0, (2, 0), (200, 127), (SIG, 0.0));
+    assert_eq!(steps_of(&c, 0), [0, 2]);
+}
+
+#[test]
+fn roll_and_mutate_follow_their_seed_and_stay_inside_the_pads_steps() {
+    let swing = (SIG, 0.0);
+    let (mut a, mut b) = (clip(4.0), clip(4.0));
+    edit::set_cycle(&mut a, 3, 9, 0, SIG);
+    edit::set_cycle(&mut b, 3, 9, 0, SIG);
+    edit::roll(&mut a, 3, (0.5, 0.5), 42, (200, 127), swing);
+    edit::roll(&mut b, 3, (0.5, 0.5), 42, (200, 127), swing);
+    assert_eq!(a.events, b.events, "the same seed, the same pattern");
+    assert!(steps_of(&a, 3).iter().all(|&s| s < 9));
+    // Density 0 is empty, 1 is every step; the velocities stay in range.
+    edit::roll(&mut a, 3, (0.0, 0.0), 7, (200, 127), swing);
+    assert!(a.events.is_empty());
+    edit::roll(&mut a, 3, (1.0, 1.0), 7, (200, 127), swing);
+    assert_eq!(steps_of(&a, 3), (0..9).collect::<Vec<_>>());
+    assert!(
+        a.events
+            .iter()
+            .all(|e| matches!(*e, Event::Drum { velocity, .. } if velocity >= 24))
+    );
+    // Mutate changes some steps of a full pattern with a high amount, none with 0.
+    let before = a.events.clone();
+    edit::mutate(&mut a, 3, 0.0, 5, (200, 127), swing);
+    assert_eq!(a.events, before);
+    edit::mutate(&mut a, 3, 1.0, 5, (200, 127), swing);
+    assert_ne!(a.events, before);
+    assert!(steps_of(&a, 3).iter().all(|&s| s < 9));
+}
+
+#[test]
+fn rotating_a_pad_with_its_own_length_stays_inside_it() {
+    let mut c = clip(4.0);
+    edit::set_cycle(&mut c, 0, 5, 0, SIG);
+    for step in [0, 4] {
+        tap(&mut c, 0, step);
+    }
+    rotate(&mut c, 0, true, (SIG, 0.0));
+    assert_eq!(steps_of(&c, 0), [0, 1], "4 wraps to 0 inside the 5 steps");
+}

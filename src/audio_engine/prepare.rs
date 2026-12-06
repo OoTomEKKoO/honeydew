@@ -616,12 +616,31 @@ pub(super) fn plays(song: &Song) -> Result<f64, EngineError> {
             let Some(loop_ticks) = clip.loop_ticks() else {
                 continue;
             };
+            // A drum pad with a cycle of its own plays its hits every `len` ticks, however short, not once a loop pass.
+            let mut cycled = 0.0;
             let events = match lane.kind {
                 LaneKind::Automation => automation_clip(clip, fine(lane))?.events.len(),
                 // A drum hit plays once plus its Repeat hits.
                 LaneKind::Drums => (clip.events.iter())
                     .map(|event| match *event {
-                        Event::Drum { repeat, .. } => 1 + (repeat as i8).max(0) as usize,
+                        Event::Drum {
+                            pad, pos, repeat, ..
+                        } => {
+                            let own = clip.pad_cycle(pad);
+                            let hits = 1 + (repeat as i8).max(0) as usize;
+                            match own {
+                                Some(c) => {
+                                    if pos < c.len_ticks {
+                                        cycled += hits as f64
+                                            * ((clip.visible_ticks() / f64::from(c.len_ticks))
+                                                .ceil()
+                                                + 1.0);
+                                    }
+                                    0
+                                }
+                                None => hits,
+                            }
+                        }
                         _ => 1,
                     })
                     .sum(),
@@ -630,6 +649,7 @@ pub(super) fn plays(song: &Song) -> Result<f64, EngineError> {
             };
             // It runs before `song_end_beat` validates the clips: a negative length adds nothing, a NaN one is over.
             let clip_plays = ((clip.visible_ticks() / loop_ticks).ceil() + 1.0) * events as f64;
+            let clip_plays = clip_plays + cycled;
             plays += if clip_plays.is_nan() {
                 f64::INFINITY
             } else {

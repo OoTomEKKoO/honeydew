@@ -371,3 +371,62 @@ fn through(
     }
     Ok(played)
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::song::{ChannelKind, Event, LaneKind, PPQ, PadCycle, Song};
+
+    fn hit(pos: u32, pad: u8) -> Event {
+        Event::Drum {
+            pos,
+            len_beats: 0.0,
+            pad,
+            velocity: 200,
+            pan: 128,
+            value: Event::DEFAULT_PITCH,
+            repeat: 0,
+        }
+    }
+
+    /// The steps (32 ticks) the engine strikes pad `pad` at over the first `to` steps.
+    fn struck(song: &Song, pad: u8, to: u32) -> Vec<u32> {
+        let hits = crate::audio_engine::prepare::burned_hits(song, 1, 44_100.0, 0, to * 32)
+            .expect("the song prepares");
+        let mut steps: Vec<u32> = (hits.iter())
+            .filter_map(|e| match *e {
+                Event::Drum { pad: p, pos, .. } if p == pad => Some(pos / 32),
+                _ => None,
+            })
+            .collect();
+        steps.sort_unstable();
+        steps
+    }
+
+    #[test]
+    fn the_engine_plays_a_pad_with_its_own_length_free_running_across_the_loop_passes() {
+        let mut song = Song::default();
+        song.add_channel(ChannelKind::Drums);
+        let lane = song.channels[1].add_lane(LaneKind::Drums);
+        let clip = song.channels[1].lanes[lane].add_clip(0, 4.0);
+        clip.visible_len_beats = 8.0;
+        clip.events = vec![hit(0, 0), hit(0, 1), hit(3 * 32, 1), hit(5 * 32, 1)];
+        clip.file.pad_cycles = vec![PadCycle {
+            pad: 1,
+            len_ticks: 7 * 32,
+            offset_ticks: 0,
+        }];
+        assert_eq!(PPQ, 128);
+        // The other pad follows the 16-step loop; the pad of 7 steps goes on counting through the second pass.
+        assert_eq!(struck(&song, 0, 32), [0, 16]);
+        assert_eq!(
+            struck(&song, 1, 32),
+            [0, 3, 5, 7, 10, 12, 14, 17, 19, 21, 24, 26, 28, 31]
+        );
+        // Without its own length the pad starts over with the loop.
+        song.channels[1].lanes[lane].clips[0]
+            .file
+            .pad_cycles
+            .clear();
+        assert_eq!(struck(&song, 1, 32), [0, 3, 5, 16, 19, 21]);
+    }
+}
