@@ -525,6 +525,18 @@ impl Scroller {
         }
     }
 
+    /// Ends any fling and spring at once: the content stays where the finger left it. For hosts that place the content
+    /// themselves (the rack's snapping scroll) and want no coasting.
+    pub fn halt(&mut self) {
+        self.v = [0.0, 0.0];
+        self.spring = [false, false];
+    }
+
+    /// Whether a finger is down on the content.
+    pub fn touching(&self) -> bool {
+        self.touch.is_some() || !self.fingers.is_empty()
+    }
+
     /// No touch, no fling and no spring: the content has come to rest.
     pub fn is_idle(&self) -> bool {
         self.touch.is_none()

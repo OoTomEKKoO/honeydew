@@ -415,12 +415,12 @@ impl DualFilterState {
                 x
             };
             let mut mix = 0.0;
-            for which in 0..2 {
+            for (which, gain) in gains.iter().enumerate() {
                 let mut y = driven;
-                for stage in 0..2 {
-                    y = self.stages[c][which][stage].run(&self.coefs[which][stage], y);
+                for (stage, coefs) in self.coefs[which].iter().enumerate() {
+                    y = self.stages[c][which][stage].run(coefs, y);
                 }
-                mix += gains[which] * y;
+                mix += gain * y;
             }
             self.fat[c] = crate::biquad::flush(self.fat[c] + fat_coef * (x - self.fat[c]));
             wet[c] = mix + fat * self.fat[c];

@@ -1487,12 +1487,13 @@ pub struct RackPanel {
     scroll: f32,
     /// Its scroll controller: the touch, the fling, the spring.
     scroller: Scroller,
-    /// SETTINGS `Rack scrolling` is `Snap` (set by the view each frame): once the content rests, it glides on so that
-    /// the next card in the direction of the scroll stands flush under the header.
+    /// SETTINGS `Rack scrolling` is `Snap` (set by the view each frame): the content follows the finger card by card,
+    /// each card standing flush under the header, with a haptic tick whenever the next one takes over.
     pub scroll_snap: bool,
-    /// The offset the content last rested at, and the card top it glides to now (points).
-    snap_rest: f32,
-    snap_target: Option<f32>,
+    /// While snapping: where the finger has pulled the content (points), which the shown offset [`Self::scroll`] is
+    /// the nearest card top to, and the index of that card top (to tick when it changes).
+    snap_free: f32,
+    snap_index: Option<usize>,
     /// Each card's panel state (its settings and tab page), by channel index, instance id and module type, so a
     /// reused id of another type starts afresh.
     panels: HashMap<(usize, i32, u16), Card>,
@@ -1701,13 +1702,10 @@ impl RackPanel {
         }
     }
 
-    /// One frame of the snapping scroll ([`Self::scroll_snap`]). The snap points are the offsets that put each card flush
-    /// under the header; the content glides to the first one past the rest in the direction it moved (the nearest if
-    /// it hardly moved), clamped to the end of the rack.
+    /// The snap points of the snapping scroll ([`Self::scroll_snap`]): the offsets (points) that put each card flush
+    /// under the header, clamped to the end of the rack (`max`).
     #[allow(clippy::too_many_arguments)]
-    fn snap(
-        &mut self,
-        ui: &Ui,
+    fn snap_points(
         rack: Rect,
         u: f32,
         ppp: f32,
@@ -1715,54 +1713,57 @@ impl RackPanel {
         heights: &[f32],
         sends: Option<SendRows>,
         max: f32,
-    ) {
-        if !self.scroller.is_idle() {
-            self.snap_target = None;
+    ) -> Vec<f32> {
+        let cards = flow_sends(rack, 0.0, u, input, heights, sends).cards;
+        let Some(first) = cards.first().map(|c| c.top()) else {
+            return Vec::new();
+        };
+        let mut points: Vec<f32> = cards
+            .iter()
+            .map(|c| ((c.top() - first) / ppp).clamp(0.0, max.max(0.0)))
+            .collect();
+        points.dedup_by(|a, b| (*a - *b).abs() < 0.5);
+        points
+    }
+
+    /// One frame of the snapping scroll, after the scroller moved `snap_free` (the finger's position): the shown
+    /// offset is the card top nearest to it, so the content jumps from card to card as the finger drags (with a fine
+    /// haptic tick for each), and never coasts: a lifted finger leaves the content on the card it showed. A wheel or
+    /// key step too small to cross half a card still moves one card in its direction.
+    fn snap(&mut self, ui: &Ui, points: &[f32], stepped_from: Option<f32>) {
+        if points.is_empty() {
             return;
         }
-        let target = match self.snap_target {
-            Some(t) => t,
-            None => {
-                let cards = flow_sends(rack, 0.0, u, input, heights, sends).cards;
-                let Some(first) = cards.first().map(|c| c.top()) else {
-                    return;
-                };
-                let points: Vec<f32> = cards
-                    .iter()
-                    .map(|c| ((c.top() - first) / ppp).clamp(0.0, max.max(0.0)))
-                    .collect();
-                let moved = self.scroll - self.snap_rest;
-                let pick = if moved > 1.0 {
-                    points.iter().copied().find(|&p| p >= self.scroll - 0.5)
-                } else if moved < -1.0 {
-                    points
-                        .iter()
-                        .copied()
-                        .rev()
-                        .find(|&p| p <= self.scroll + 0.5)
+        let free = self.snap_free;
+        let nearest = (0..points.len())
+            .min_by(|&a, &b| {
+                (points[a] - free)
+                    .abs()
+                    .total_cmp(&(points[b] - free).abs())
+            })
+            .unwrap_or(0);
+        let index = match (stepped_from, self.snap_index) {
+            // A step without a finger: one card on from the card shown, whatever the distance.
+            (Some(from), Some(at)) if nearest == at && (free - from).abs() > 0.5 => {
+                if free > from {
+                    (at + 1).min(points.len() - 1)
                 } else {
-                    None
-                };
-                let nearest = || {
-                    points
-                        .iter()
-                        .copied()
-                        .min_by(|a, b| (a - self.scroll).abs().total_cmp(&(b - self.scroll).abs()))
-                };
-                let Some(t) = pick.or_else(nearest) else {
-                    return;
-                };
-                self.snap_target = Some(t);
-                t
+                    at.saturating_sub(1)
+                }
             }
+            _ => nearest,
         };
-        let gap = target - self.scroll;
-        if gap.abs() < 0.5 {
-            self.scroll = target;
-            self.snap_rest = target;
-            self.snap_target = None;
-        } else {
-            self.scroll += gap * 0.3;
+        if self.snap_index.is_some_and(|at| at != index) && self.scroller.touching() {
+            crate::haptics::fine(ui.ctx());
+        }
+        self.snap_index = Some(index);
+        self.scroll = points[index];
+        if !self.scroller.touching() {
+            // The finger is up: no fling, no spring; the content rests on the card.
+            self.scroller.halt();
+            self.snap_free = self.scroll;
+        }
+        if (self.snap_free - self.scroll).abs() > 0.5 {
             ui.ctx().request_repaint();
         }
     }
@@ -1879,21 +1880,30 @@ impl RackPanel {
                 covered: self.covered || !ui.is_enabled(),
                 follow: false,
             };
-            let mut axes = axes(self.scroll);
+            // Snap: the scroller moves a free position with the finger; the shown offset is the nearest card top.
+            let snapping = self.scroll_snap && self.drag.is_none() && !self.covered;
+            let rest = self.scroller.is_idle();
+            if snapping && rest {
+                self.snap_free = self.scroll;
+            }
+            let start = if snapping {
+                self.snap_free
+            } else {
+                self.scroll
+            };
+            let mut axes = axes(start);
             (self.scroller).update(ui, scroll_id, m.u(1.0), &zones, &mut axes, opts);
-            self.scroll = axes[Y].pos as f32;
-            // Snap: once the content rests, it glides to the next card top in the direction it was scrolled.
-            if self.scroll_snap && self.drag.is_none() && !self.covered {
-                self.snap(
-                    ui,
-                    rack,
-                    u,
-                    ppp,
-                    input,
-                    &heights,
-                    sends,
-                    axes[Y].max() as f32,
-                );
+            let moved = axes[Y].pos as f32;
+            if snapping {
+                self.snap_free = moved;
+                let points =
+                    Self::snap_points(rack, u, ppp, input, &heights, sends, axes[Y].max() as f32);
+                let stepped = (rest && self.scroller.is_idle() && (moved - start).abs() > 0.5)
+                    .then_some(start);
+                self.snap(ui, &points, stepped);
+            } else {
+                self.scroll = moved;
+                self.snap_index = None;
             }
         }
         // Clicks that nothing on the rack takes are the rack's (not a control a few points off, such as the collapse
