@@ -157,7 +157,9 @@ fn request_over(rig: &mut Rig, op: RegionOp, s: u32, e: u32) {
 
 fn painted(rig: &Rig, text: &str) -> Option<egui::Rect> {
     rig.out.shapes.iter().find_map(|s| match &s.shape {
-        egui::Shape::Text(t) if t.galley.text() == text => Some(t.visual_bounding_rect()),
+        egui::Shape::Text(t) if t.galley.text().eq_ignore_ascii_case(text) => {
+            Some(t.visual_bounding_rect())
+        }
         _ => None,
     })
 }

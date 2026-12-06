@@ -984,6 +984,12 @@ pub fn show(
             Some(name) if leaf.widget == Widget::Knob => Cow::Owned(name.clone()),
             _ => leaf.label_for(&module.params),
         };
+        // Parameter captions (knobs, dropdowns) are in capitals on every card, as the Wavetable Osc's are.
+        let label = if matches!(leaf.widget, Widget::Knob | Widget::Spinner) {
+            Cow::Owned(label.to_uppercase())
+        } else {
+            label
+        };
         let enabled = leaf.enabled.holds(module, state);
         // Labels are FontSize 1, but text toggles and right labels FontSize 2.
         let label_font = match leaf.widget {
@@ -1040,7 +1046,13 @@ pub fn show(
                     Some(ring)
                 }
             }),
-            label_color: leaf.label_ink.map(|l| l.color(&cx.theme.colors, tinted)),
+            // Every parameter caption is the muted text colour, never the module's (the Wavetable Osc's look, app wide); a
+            // module that wants another ink for one control says so with `label_ink`.
+            label_color: Some(
+                leaf.label_ink
+                    .unwrap_or(Ink::TextMuted)
+                    .color(&cx.theme.colors, tinted),
+            ),
             ..Control::new(id, rect, &label, ink, reset)
         };
         let text = |v: f32| match (leaf.value_fn, pspec) {

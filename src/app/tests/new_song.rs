@@ -16,7 +16,9 @@ fn click_part(rig: &mut Rig, part: &str) {
 fn click_painted(rig: &mut Rig, text: &str) {
     let at = (rig.out.shapes.iter().rev())
         .find_map(|s| match &s.shape {
-            Shape::Text(t) if t.galley.text() == text => Some(t.visual_bounding_rect().center()),
+            Shape::Text(t) if t.galley.text().eq_ignore_ascii_case(text) => {
+                Some(t.visual_bounding_rect().center())
+            }
             _ => None,
         })
         .unwrap_or_else(|| panic!("{text:?} not painted"));

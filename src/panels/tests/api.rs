@@ -35,7 +35,7 @@ impl Rig {
     /// The last text shape painted with `text`.
     pub(crate) fn text_shape(&self, text: &str) -> Option<TextShape> {
         self.shapes.iter().rev().find_map(|c| match &c.shape {
-            egui::Shape::Text(t) if t.galley.text() == text => Some(t.clone()),
+            egui::Shape::Text(t) if t.galley.text().eq_ignore_ascii_case(text) => Some(t.clone()),
             _ => None,
         })
     }
@@ -212,7 +212,7 @@ fn texts_take_their_alignment_colour_and_font() {
     let gain = rig.text_shape("Gain").unwrap();
     assert_eq!(
         gain.galley.job.sections[0].format.color,
-        colors.text.to_color32()
+        colors.text.to_color32().gamma_multiply(0.75)
     );
 }
 
@@ -1173,7 +1173,7 @@ fn the_3x_osc_sample_name_hangs_from_the_module_area_while_a_shape_is_custom() {
         assert_eq!(format.font_id.size, metrics().font_id(FontSize::Pt8).size);
         assert_eq!(format.color, egui::Color32::RED);
         let clip = rig.shapes.iter().rev().find_map(|c| match &c.shape {
-            egui::Shape::Text(t) if t.galley.text() == text => Some(c.clip_rect),
+            egui::Shape::Text(t) if t.galley.text().eq_ignore_ascii_case(text) => Some(c.clip_rect),
             _ => None,
         });
         let clip = clip.unwrap();
@@ -1408,7 +1408,7 @@ fn a_draw_that_changes_the_clip_leaves_the_later_controls_the_card_clip() {
     let rig = Rig::new(3, panel, RECT);
     let clip = |text: &str| {
         let mut clips = rig.shapes.iter().filter_map(|c| match &c.shape {
-            egui::Shape::Text(t) if t.galley.text() == text => Some(c.clip_rect),
+            egui::Shape::Text(t) if t.galley.text().eq_ignore_ascii_case(text) => Some(c.clip_rect),
             _ => None,
         });
         clips
@@ -1540,7 +1540,7 @@ fn display_shapes_gives_what_one_display_draws_where_show_lays_it_out() {
     let default = ModuleInstance::new(3, 2).params[1];
     assert!(
         shapes.iter().any(
-            |s| matches!(s, egui::Shape::Text(t) if t.galley.text() == format!("{default} 0"))
+            |s| matches!(s, egui::Shape::Text(t) if t.galley.text().eq_ignore_ascii_case(&format!("{default} 0")))
         )
     );
 }

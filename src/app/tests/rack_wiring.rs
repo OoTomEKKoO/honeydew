@@ -980,8 +980,8 @@ fn pitcher_scale_key(rig: &Rig, channel: usize) -> Vec<String> {
         .collect()
 }
 
-const MAJOR_D: [&str; 4] = ["Scale", "Major", "Key", "D"];
-const MINOR_C: [&str; 4] = ["Scale", "Minor", "Key", "C"];
+const MAJOR_D: [&str; 4] = ["SCALE", "Major", "KEY", "D"];
+const MINOR_C: [&str; 4] = ["SCALE", "Minor", "KEY", "C"];
 
 #[test]
 fn panel_settings_and_tab_pages_survive_another_channels_rack() {

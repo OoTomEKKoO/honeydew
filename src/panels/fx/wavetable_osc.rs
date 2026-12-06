@@ -164,7 +164,7 @@ fn wave(table: &honeydew_audio::wavetable::FrameTable, pos: f32, params: &[f32])
 fn stack(
     ui: &mut Ui,
     cx: &UiCtx,
-    _: Id,
+    id: Id,
     rect: Rect,
     module: &mut ModuleInstance,
     state: &mut PanelState,
@@ -246,47 +246,165 @@ fn stack(
         return Vec::new();
     };
 
-    // The box the frames stand in: the floor and the top, each a closed quad, and the four posts between them.
-    let frame = Stroke::new(1.0_f32, Color32::from_gray(90));
-    let corner = |depth: f32, x: f32, s: f32| project(rect, depth, x, s);
-    let ring = |s: f32| {
-        vec![
-            corner(0.0, 0.0, s),
-            corner(0.0, 1.0, s),
-            corner(1.0, 1.0, s),
-            corner(1.0, 0.0, s),
-        ]
-    };
-    painter.add(Shape::closed_line(ring(-RANGE), frame));
-    painter.add(Shape::closed_line(ring(RANGE), frame));
-    for (depth, x) in [(0.0, 0.0), (0.0, 1.0), (1.0, 1.0), (1.0, 0.0)] {
-        painter.add(Shape::line_segment(
-            [corner(depth, x, -RANGE), corner(depth, x, RANGE)],
-            frame,
-        ));
+    // The 2D toggle in the picture's top left corner (grey): on, the table is hidden and only the current wave is drawn,
+    // flat, in yellow.
+    let flat_id = id.with("flat");
+    let mut flat = ui.data(|d| d.get_temp::<bool>(flat_id)).unwrap_or(false);
+    let size = cx.m.u(1.3);
+    // No box: just the text in the very corner; it names the view a tap switches to ("2D" in the 3D picture, "3D" in the flat one).
+    let button = Rect::from_min_size(rect.min, vec2(size * 1.6, size * 1.1));
+    let tap = ui.interact(button, id.with("flat toggle"), Sense::click());
+    if tap.clicked() {
+        flat = !flat;
+        ui.data_mut(|d| d.insert_temp(flat_id, flat));
+        crate::haptics::fine(ui.ctx());
     }
+    let grey = Color32::from_gray(if tap.is_pointer_button_down_on() {
+        210
+    } else {
+        140
+    });
+    let painter = ui.painter();
+    painter.text(
+        rect.min + vec2(pad, pad * 0.6),
+        Align2::LEFT_TOP,
+        if flat { "3D" } else { "2D" },
+        cx.m.font_id(FontSize::Pt10),
+        grey,
+    );
+    if flat {
+        let bright = Color32::from_rgb(255, 230, 20);
+        let samples = wave(&table, pos, &live);
+        let (mid, half) = (rect.center().y, rect.height() * 0.5 / RANGE * 0.92);
+        let line: Vec<Pos2> = samples
+            .iter()
+            .enumerate()
+            .map(|(i, &s)| {
+                let x = rect.left() + rect.width() * i as f32 / (POINTS - 1) as f32;
+                pos2(x, mid - s.clamp(-RANGE, RANGE) * half)
+            })
+            .collect();
+        painter.line_segment(
+            [pos2(rect.left(), mid), pos2(rect.right(), mid)],
+            Stroke::new(1.0_f32, Color32::from_gray(90)),
+        );
+        painter.add(Shape::line(
+            line.clone(),
+            Stroke::new(4.0_f32, Color32::from_rgba_unmultiplied(255, 230, 20, 45)),
+        ));
+        painter.add(Shape::line(line, Stroke::new(1.6_f32, bright)));
+    } else {
+        // The box the frames stand in: the floor and the top, each a closed quad, and the four posts between them.
+        let frame = Stroke::new(1.0_f32, Color32::from_gray(90));
+        let corner = |depth: f32, x: f32, s: f32| project(rect, depth, x, s);
+        let ring = |s: f32| {
+            vec![
+                corner(0.0, 0.0, s),
+                corner(0.0, 1.0, s),
+                corner(1.0, 1.0, s),
+                corner(1.0, 0.0, s),
+            ]
+        };
+        painter.add(Shape::closed_line(ring(-RANGE), frame));
+        painter.add(Shape::closed_line(ring(RANGE), frame));
+        for (depth, x) in [(0.0, 0.0), (0.0, 1.0), (1.0, 1.0), (1.0, 0.0)] {
+            painter.add(Shape::line_segment(
+                [corner(depth, x, -RANGE), corner(depth, x, RANGE)],
+                frame,
+            ));
+        }
 
-    // The frames, back to front (every other one, and the last): a dark fill under each line, so that the frames behind
-    // show through a little, then the line itself, fainter the further back.
-    let frames = table.frames();
-    // The middle line (the value 0) under point `x` of the frame at `depth`: Serum fills a wave only down to it, not to
-    // the floor of the box, and the line runs on a slant like the floor.
-    let middle_y = |depth: f32, x: f32| project(rect, depth, x, 0.0).y;
-    // A light petrol, one flat tint from the line to the middle line (no gradient, as Serum's): the frames behind show
-    // through, and the layers read as one body.
-    let fill = Color32::from_rgba_unmultiplied(72, 152, 126, 60);
-    // Serum draws fewer, stronger waves: every other frame, and the last, so the layers read as a landscape.
-    for f in (0..frames).rev().filter(|f| f % 2 == 0 || *f == frames - 1) {
-        let depth = f as f32 / (frames - 1) as f32;
-        let samples = outline(&table, f, &live);
-        let at = |i: usize, s: f32| project(rect, depth, i as f32 / (POINTS - 1) as f32, s);
-        let line: Vec<Pos2> = samples.iter().enumerate().map(|(i, &s)| at(i, s)).collect();
-        // One mesh per frame: the strip between the line and the floor.
+        // The frames, back to front (every other one, and the last): a dark fill under each line, so that the frames behind
+        // show through a little, then the line itself, fainter the further back.
+        let frames = table.frames();
+        // The middle line (the value 0) under point `x` of the frame at `depth`: Serum fills a wave only down to it, not to
+        // the floor of the box, and the line runs on a slant like the floor.
+        let middle_y = |depth: f32, x: f32| project(rect, depth, x, 0.0).y;
+        // A light petrol, one flat tint from the line to the middle line (no gradient, as Serum's): the frames behind show
+        // through, and the layers read as one body.
+        let fill = Color32::from_rgba_unmultiplied(72, 152, 126, 60);
+        // Serum draws fewer, stronger waves: every other frame, and the last, so the layers read as a landscape.
+        for f in (0..frames).rev().filter(|f| f % 2 == 0 || *f == frames - 1) {
+            let depth = f as f32 / (frames - 1) as f32;
+            let samples = outline(&table, f, &live);
+            let at = |i: usize, s: f32| project(rect, depth, i as f32 / (POINTS - 1) as f32, s);
+            let line: Vec<Pos2> = samples.iter().enumerate().map(|(i, &s)| at(i, s)).collect();
+            // One mesh per frame: the strip between the line and the floor.
+            let mut mesh = Mesh::default();
+            for (i, p) in line.iter().enumerate() {
+                mesh.colored_vertex(*p, fill);
+                let bottom = middle_y(depth, i as f32 / (POINTS - 1) as f32);
+                mesh.colored_vertex(pos2(p.x, bottom), fill);
+            }
+            for i in 0..line.len() as u32 - 1 {
+                let k = 2 * i;
+                mesh.add_triangle(k, k + 1, k + 2);
+                mesh.add_triangle(k + 1, k + 3, k + 2);
+            }
+            painter.add(Shape::mesh(mesh));
+            // A calm, dim teal for the body of the wave, and a lighter one only where it reaches its extremes (Serum's
+            // ridges), so the picture reads as a landscape and not as a bundle of bright lines.
+            let alpha = (150.0 - 60.0 * depth) as u8;
+            painter.add(Shape::line(
+                line,
+                Stroke::new(
+                    1.3_f32,
+                    Color32::from_rgba_unmultiplied(110, 180, 128, alpha),
+                ),
+            ));
+            let light =
+                Color32::from_rgba_unmultiplied(160, 232, 135, (160.0 - 70.0 * depth) as u8);
+            // A soft glow only on the upper peaks (not in the troughs), like light breaking on the ridges of the waves.
+            let glow = Color32::from_rgba_unmultiplied(160, 232, 125, (30.0 - 14.0 * depth) as u8);
+            let mut peak: Vec<Pos2> = Vec::new();
+            for (i, &s) in samples.iter().enumerate() {
+                if s >= EXTREME {
+                    peak.push(at(i, s));
+                } else if !peak.is_empty() {
+                    if peak.len() > 1 {
+                        painter.add(Shape::line(peak.clone(), Stroke::new(4.0_f32, glow)));
+                    }
+                    peak.clear();
+                }
+            }
+            if peak.len() > 1 {
+                painter.add(Shape::line(peak, Stroke::new(4.0_f32, glow)));
+            }
+            let mut run: Vec<Pos2> = Vec::new();
+            for (i, &s) in samples.iter().enumerate() {
+                if s.abs() >= EXTREME {
+                    run.push(at(i, s));
+                } else if !run.is_empty() {
+                    if run.len() > 1 {
+                        painter.add(Shape::line(
+                            std::mem::take(&mut run),
+                            Stroke::new(1.0_f32, light),
+                        ));
+                    }
+                    run.clear();
+                }
+            }
+            if run.len() > 1 {
+                painter.add(Shape::line(run, Stroke::new(1.0_f32, light)));
+            }
+        }
+
+        // The current wave: bright, with a faint yellow area under it down to the floor, as Serum's.
+        let bright = Color32::from_rgb(255, 230, 20);
+        let samples = wave(&table, pos, &live);
+        let line: Vec<Pos2> = samples
+            .iter()
+            .enumerate()
+            .map(|(i, &s)| project(rect, pos, i as f32 / (POINTS - 1) as f32, s))
+            .collect();
         let mut mesh = Mesh::default();
+        let tint = Color32::from_rgba_unmultiplied(235, 215, 20, 62);
         for (i, p) in line.iter().enumerate() {
-            mesh.colored_vertex(*p, fill);
-            let bottom = middle_y(depth, i as f32 / (POINTS - 1) as f32);
-            mesh.colored_vertex(pos2(p.x, bottom), fill);
+            mesh.colored_vertex(*p, tint);
+            mesh.colored_vertex(
+                pos2(p.x, middle_y(pos, i as f32 / (POINTS - 1) as f32)),
+                tint,
+            );
         }
         for i in 0..line.len() as u32 - 1 {
             let k = 2 * i;
@@ -294,81 +412,13 @@ fn stack(
             mesh.add_triangle(k + 1, k + 3, k + 2);
         }
         painter.add(Shape::mesh(mesh));
-        // A calm, dim teal for the body of the wave, and a lighter one only where it reaches its extremes (Serum's
-        // ridges), so the picture reads as a landscape and not as a bundle of bright lines.
-        let alpha = (150.0 - 60.0 * depth) as u8;
+        // A soft glow behind the line, then the line: the current wave is the one bright thing in the picture.
         painter.add(Shape::line(
-            line,
-            Stroke::new(
-                1.3_f32,
-                Color32::from_rgba_unmultiplied(110, 180, 128, alpha),
-            ),
+            line.clone(),
+            Stroke::new(4.0_f32, Color32::from_rgba_unmultiplied(255, 230, 20, 45)),
         ));
-        let light = Color32::from_rgba_unmultiplied(160, 232, 135, (160.0 - 70.0 * depth) as u8);
-        // A soft glow only on the upper peaks (not in the troughs), like light breaking on the ridges of the waves.
-        let glow = Color32::from_rgba_unmultiplied(160, 232, 125, (30.0 - 14.0 * depth) as u8);
-        let mut peak: Vec<Pos2> = Vec::new();
-        for (i, &s) in samples.iter().enumerate() {
-            if s >= EXTREME {
-                peak.push(at(i, s));
-            } else if !peak.is_empty() {
-                if peak.len() > 1 {
-                    painter.add(Shape::line(peak.clone(), Stroke::new(4.0_f32, glow)));
-                }
-                peak.clear();
-            }
-        }
-        if peak.len() > 1 {
-            painter.add(Shape::line(peak, Stroke::new(4.0_f32, glow)));
-        }
-        let mut run: Vec<Pos2> = Vec::new();
-        for (i, &s) in samples.iter().enumerate() {
-            if s.abs() >= EXTREME {
-                run.push(at(i, s));
-            } else if !run.is_empty() {
-                if run.len() > 1 {
-                    painter.add(Shape::line(
-                        std::mem::take(&mut run),
-                        Stroke::new(1.0_f32, light),
-                    ));
-                }
-                run.clear();
-            }
-        }
-        if run.len() > 1 {
-            painter.add(Shape::line(run, Stroke::new(1.0_f32, light)));
-        }
+        painter.add(Shape::line(line, Stroke::new(1.6_f32, bright)));
     }
-
-    // The current wave: bright, with a faint yellow area under it down to the floor, as Serum's.
-    let bright = Color32::from_rgb(255, 230, 20);
-    let samples = wave(&table, pos, &live);
-    let line: Vec<Pos2> = samples
-        .iter()
-        .enumerate()
-        .map(|(i, &s)| project(rect, pos, i as f32 / (POINTS - 1) as f32, s))
-        .collect();
-    let mut mesh = Mesh::default();
-    let tint = Color32::from_rgba_unmultiplied(235, 215, 20, 62);
-    for (i, p) in line.iter().enumerate() {
-        mesh.colored_vertex(*p, tint);
-        mesh.colored_vertex(
-            pos2(p.x, middle_y(pos, i as f32 / (POINTS - 1) as f32)),
-            tint,
-        );
-    }
-    for i in 0..line.len() as u32 - 1 {
-        let k = 2 * i;
-        mesh.add_triangle(k, k + 1, k + 2);
-        mesh.add_triangle(k + 1, k + 3, k + 2);
-    }
-    painter.add(Shape::mesh(mesh));
-    // A soft glow behind the line, then the line: the current wave is the one bright thing in the picture.
-    painter.add(Shape::line(
-        line.clone(),
-        Stroke::new(4.0_f32, Color32::from_rgba_unmultiplied(255, 230, 20, 45)),
-    ));
-    painter.add(Shape::line(line, Stroke::new(1.6_f32, bright)));
 
     // While a knob of the envelope or the unison is held, the picture shows what it does; let go, it fades out.
     let now = ui.input(|i| i.time);

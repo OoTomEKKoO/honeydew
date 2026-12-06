@@ -56,7 +56,9 @@ fn picker_row(rig: &mut Rig, i: usize) {
 /// Where the last frame drew `text`.
 fn text_rect(rig: &Rig, text: &str) -> egui::Rect {
     let found = rig.out.shapes.iter().find_map(|s| match &s.shape {
-        egui::Shape::Text(t) if t.galley.text() == text => Some(t.visual_bounding_rect()),
+        egui::Shape::Text(t) if t.galley.text().eq_ignore_ascii_case(text) => {
+            Some(t.visual_bounding_rect())
+        }
         _ => None,
     });
     found.unwrap_or_else(|| panic!("{text} not drawn"))
@@ -64,7 +66,7 @@ fn text_rect(rig: &Rig, text: &str) -> egui::Rect {
 
 fn shows(rig: &Rig, text: &str) -> bool {
     rig.out.shapes.iter().any(|s| match &s.shape {
-        egui::Shape::Text(t) => t.galley.text() == text,
+        egui::Shape::Text(t) => t.galley.text().eq_ignore_ascii_case(text),
         _ => false,
     })
 }

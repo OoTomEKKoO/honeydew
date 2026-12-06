@@ -497,7 +497,11 @@ mod tests {
     fn the_pages_container_switches_the_page_and_the_texts_follow() {
         let mut rig = rig();
         // The defaults on the Notes page: C2 first (the scale's C), the next the D above it.
-        let has = |rig: &Rig, text: &str| rig.texts().iter().any(|(t, _)| t == text);
+        let has = |rig: &Rig, text: &str| {
+            rig.texts()
+                .iter()
+                .any(|(t, _)| t.eq_ignore_ascii_case(text))
+        };
         assert!(has(&rig, "C2") && has(&rig, "D2"), "{:?}", rig.texts());
         for name in PAGE_NAMES {
             assert!(has(&rig, name), "{name}");
@@ -667,7 +671,11 @@ mod tests {
             .texts
             .insert(crate::panels::SNAKE_TARGET_TEXT, "Cutoff".to_owned());
         rig.frame(vec![]);
-        let has = |text: &str| rig.texts().iter().any(|(t, _)| t == text);
+        let has = |text: &str| {
+            rig.texts()
+                .iter()
+                .any(|(t, _)| t.eq_ignore_ascii_case(text))
+        };
         assert!(has("Cutoff") && !has("Custom"), "{:?}", rig.texts());
         // A name too long for the container stays `Custom`.
         rig.state.texts.insert(
@@ -675,14 +683,22 @@ mod tests {
             "A very long parameter name indeed".to_owned(),
         );
         rig.frame(vec![]);
-        assert!(rig.texts().iter().any(|(t, _)| t == "Custom"));
+        assert!(
+            rig.texts()
+                .iter()
+                .any(|(t, _)| t.eq_ignore_ascii_case("Custom"))
+        );
     }
 
     /// On the Custom page the last knob is the modulation's Amount, `M.Amount`, in Swing's place.
     #[test]
     fn the_custom_page_shows_m_amount_in_place_of_swing() {
         let mut rig = rig();
-        let has = |rig: &Rig, text: &str| rig.texts().iter().any(|(t, _)| t == text);
+        let has = |rig: &Rig, text: &str| {
+            rig.texts()
+                .iter()
+                .any(|(t, _)| t.eq_ignore_ascii_case(text))
+        };
         assert!(has(&rig, "Swing") && !has(&rig, "M.Amount"));
         rig.module.params[PAGE] = s::menu_value(3);
         rig.frame(vec![]);

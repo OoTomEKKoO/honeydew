@@ -956,7 +956,7 @@ impl Rig {
         self.shapes
             .iter()
             .find_map(|c| match &c.shape {
-                egui::Shape::Text(t) if t.galley.text() == text => {
+                egui::Shape::Text(t) if t.galley.text().eq_ignore_ascii_case(text) => {
                     Some(t.galley.rect.translate(t.pos.to_vec2()))
                 }
                 _ => None,
@@ -970,7 +970,7 @@ impl Rig {
             .iter()
             .rev()
             .find_map(|c| match &c.shape {
-                egui::Shape::Text(t) if t.galley.text() == text => {
+                egui::Shape::Text(t) if t.galley.text().eq_ignore_ascii_case(text) => {
                     Some(t.galley.rect.translate(t.pos.to_vec2()))
                 }
                 _ => None,
@@ -981,7 +981,7 @@ impl Rig {
     fn drawn(&self, text: &str) -> bool {
         self.shapes
             .iter()
-            .any(|c| matches!(&c.shape, egui::Shape::Text(t) if t.galley.text() == text))
+            .any(|c| matches!(&c.shape, egui::Shape::Text(t) if t.galley.text().eq_ignore_ascii_case(text)))
     }
 
     /// The cards (points = px at ppp 1) as the rack lays them out unscrolled.
@@ -1628,7 +1628,7 @@ impl Rig {
         self.shapes
             .iter()
             .find_map(|c| match &c.shape {
-                egui::Shape::Text(t) if t.galley.text() == text => {
+                egui::Shape::Text(t) if t.galley.text().eq_ignore_ascii_case(text) => {
                     Some(t.galley.job.sections[0].format.font_id.size)
                 }
                 _ => None,
@@ -4476,7 +4476,7 @@ fn the_held_card_draws_over_the_others() {
     rig.frame(vec![]);
     let index = |rig: &Rig, text: &str| {
         (rig.shapes.iter())
-            .position(|c| matches!(&c.shape, egui::Shape::Text(t) if t.galley.text() == text))
+            .position(|c| matches!(&c.shape, egui::Shape::Text(t) if t.galley.text().eq_ignore_ascii_case(text)))
             .unwrap()
     };
     assert!(index(&rig, "Distortion") > index(&rig, "Stereoizer"));
@@ -5031,7 +5031,7 @@ fn a_level_dialog_sliders_menu_is_above_the_dialog_and_a_tap_on_the_dialog_close
     };
     let index = |rig: &Rig, text: &str| {
         (rig.shapes.iter())
-            .position(|c| matches!(&c.shape, egui::Shape::Text(t) if t.galley.text() == text))
+            .position(|c| matches!(&c.shape, egui::Shape::Text(t) if t.galley.text().eq_ignore_ascii_case(text)))
             .unwrap_or_else(|| panic!("{text:?} not drawn"))
     };
     for label in ["Mix", "Mix", "Post Gain"] {

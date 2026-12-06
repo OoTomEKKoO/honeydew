@@ -630,7 +630,10 @@ mod tests {
     /// Where the last frame drew `text`.
     fn drawn(rig: &Rig, text: &str) -> Vec<Rect> {
         let texts = rig.texts().into_iter();
-        texts.filter(|(t, _)| t == text).map(|(_, r)| r).collect()
+        texts
+            .filter(|(t, _)| t.eq_ignore_ascii_case(text))
+            .map(|(_, r)| r)
+            .collect()
     }
 
     #[test]

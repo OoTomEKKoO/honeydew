@@ -10,7 +10,9 @@ impl Rig {
     /// The painted text `text`: its position among the shapes and its visual rect.
     fn text_shape(&self, text: &str) -> Option<(usize, egui::Rect)> {
         (self.out.shapes.iter().enumerate()).find_map(|(i, s)| match &s.shape {
-            Shape::Text(t) if t.galley.text() == text => Some((i, t.visual_bounding_rect())),
+            Shape::Text(t) if t.galley.text().eq_ignore_ascii_case(text) => {
+                Some((i, t.visual_bounding_rect()))
+            }
             _ => None,
         })
     }

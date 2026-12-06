@@ -1526,8 +1526,14 @@ fn swing_is_a_button_that_opens_a_popup() {
     assert!(matches!(rig.view.overlay, Some(Overlay::Swing { .. })));
     assert!(rig.area("swing").is_some());
     let texts: Vec<String> = rig.texts().into_iter().map(|t| t.0).collect();
-    assert!(texts.iter().any(|t| t == "Swing"), "{texts:?}");
-    assert!(texts.iter().any(|t| t == "0%"), "{texts:?}");
+    assert!(
+        texts.iter().any(|t| t.eq_ignore_ascii_case("Swing")),
+        "{texts:?}"
+    );
+    assert!(
+        texts.iter().any(|t| t.eq_ignore_ascii_case("0%")),
+        "{texts:?}"
+    );
     assert!(rig.actions.is_empty());
 }
 
@@ -1655,7 +1661,10 @@ fn the_swing_text_is_clamped() {
         let mut rig = Rig::new(channel);
         rig.click(SWING);
         let texts: Vec<String> = rig.texts().into_iter().map(|t| t.0).collect();
-        assert!(texts.iter().any(|t| t == shown), "{swing}: {texts:?}");
+        assert!(
+            texts.iter().any(|t| t.eq_ignore_ascii_case(shown)),
+            "{swing}: {texts:?}"
+        );
     }
 }
 
@@ -1755,7 +1764,10 @@ fn rows_without_a_kit_pad_get_a_plain_name() {
         })
         .collect();
     for name in ["Kick", "808 Kick", "Clap", "Pad 5", "Pad 6"] {
-        assert!(texts.iter().any(|t| t == name), "{name}: {texts:?}");
+        assert!(
+            texts.iter().any(|t| t.eq_ignore_ascii_case(name)),
+            "{name}: {texts:?}"
+        );
     }
 }
 
@@ -2255,7 +2267,7 @@ impl Rig {
     /// Centre of the text `label` painted in the last frame.
     fn text_at(&self, label: &str) -> Option<Pos2> {
         self.shapes.iter().find_map(|s| match &s.shape {
-            egui::Shape::Text(t) if t.galley.text() == label => {
+            egui::Shape::Text(t) if t.galley.text().eq_ignore_ascii_case(label) => {
                 Some(t.visual_bounding_rect().center())
             }
             _ => None,
@@ -4252,7 +4264,9 @@ fn the_rulers_bar_numbers_are_song_bars() {
     // A label's left, on the ruler.
     let label = |n: &str| {
         (rig.shapes.iter()).find_map(|s| match &s.shape {
-            egui::Shape::Text(t) if t.galley.text() == n && t.pos.y < TOP => Some(t.pos.x),
+            egui::Shape::Text(t) if t.galley.text().eq_ignore_ascii_case(n) && t.pos.y < TOP => {
+                Some(t.pos.x)
+            }
             _ => None,
         })
     };

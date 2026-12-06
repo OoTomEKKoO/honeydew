@@ -1230,7 +1230,10 @@ mod tests {
             "Tail",
             "Render",
         ] {
-            assert!(drawn.iter().any(|t| t == s), "{s} is not drawn: {drawn:?}");
+            assert!(
+                drawn.iter().any(|t| t.eq_ignore_ascii_case(s)),
+                "{s} is not drawn: {drawn:?}"
+            );
         }
         for gone in [
             "Enable master FX",
@@ -1240,7 +1243,10 @@ mod tests {
             "WAV",
             "Audio Wave",
         ] {
-            assert!(!drawn.iter().any(|t| t == gone), "{gone} is drawn");
+            assert!(
+                !drawn.iter().any(|t| t.eq_ignore_ascii_case(gone)),
+                "{gone} is drawn"
+            );
         }
         // The format row's places do nothing here.
         assert_eq!(rig.click(l.save.center()), None);
@@ -1248,7 +1254,7 @@ mod tests {
         assert_eq!((rig.dialog.format, rig.dialog.page), (Wav, Page::Render));
         assert_eq!(rig.click(l.back.center()), None);
         assert_eq!(rig.dialog.page, Page::Formats);
-        assert!(rig.drawn().iter().any(|t| t == "Save"));
+        assert!(rig.drawn().iter().any(|t| t.eq_ignore_ascii_case("Save")));
         // Enter in the name field does what Save does.
         rig.save_as(Flac);
         rig.click(l.back.center());
@@ -1257,7 +1263,11 @@ mod tests {
         rig.frame(vec![]);
         assert_eq!(rig.key(Key::Enter), None);
         assert_eq!(rig.dialog.page, Page::Render);
-        assert!(rig.drawn().iter().any(|t| t == "New Song.flac"));
+        assert!(
+            rig.drawn()
+                .iter()
+                .any(|t| t.eq_ignore_ascii_case("New Song.flac"))
+        );
     }
 
     #[test]
@@ -1288,15 +1298,23 @@ mod tests {
         let l = layout(SCREEN, &metrics());
         let mut rig = Rig::new();
         rig.save_as(Flac);
-        assert!(rig.drawn().iter().any(|t| t == "New Song.flac"));
+        assert!(
+            rig.drawn()
+                .iter()
+                .any(|t| t.eq_ignore_ascii_case("New Song.flac"))
+        );
         rig.click(l.toggles[2].center());
         assert!(
             rig.drawn()
                 .iter()
-                .any(|t| t == "New Song - Multitrack flac")
+                .any(|t| t.eq_ignore_ascii_case("New Song - Multitrack flac"))
         );
         rig.click(l.toggles[2].center());
-        assert!(rig.drawn().iter().any(|t| t == "New Song.flac"));
+        assert!(
+            rig.drawn()
+                .iter()
+                .any(|t| t.eq_ignore_ascii_case("New Song.flac"))
+        );
     }
 
     #[test]
@@ -1309,12 +1327,20 @@ mod tests {
         assert!(!rig.dialog.render.master_effects);
         rig.click(l.toggles[2].center());
         assert!(rig.dialog.render.split);
-        assert!(rig.drawn().iter().any(|t| t == "Enable master FX"));
+        assert!(
+            rig.drawn()
+                .iter()
+                .any(|t| t.eq_ignore_ascii_case("Enable master FX"))
+        );
         rig.click(l.toggles[3].center());
         assert!(rig.dialog.render.master_effects);
         rig.click(l.toggles[2].center());
         assert!(!rig.dialog.render.split);
-        assert!(!rig.drawn().iter().any(|t| t == "Enable master FX"));
+        assert!(
+            !rig.drawn()
+                .iter()
+                .any(|t| t.eq_ignore_ascii_case("Enable master FX"))
+        );
         // It keeps its state while hidden, but `Render` reports it off: it only acts with Split on.
         assert!(rig.dialog.render.master_effects);
         let Some(DialogAction::Render(page)) = rig.click(l.render.center()) else {
@@ -1336,9 +1362,17 @@ mod tests {
         rig.save_as(Wav);
         // A tap on the range spinner's value opens its item popup.
         assert_eq!(rig.click(l.spinners[0].center()), None);
-        assert!(rig.drawn().iter().any(|t| t == "Trim initial silence"));
+        assert!(
+            rig.drawn()
+                .iter()
+                .any(|t| t.eq_ignore_ascii_case("Trim initial silence"))
+        );
         assert_eq!(rig.key(Key::Escape), None);
-        assert!(!rig.drawn().iter().any(|t| t == "Trim initial silence"));
+        assert!(
+            !rig.drawn()
+                .iter()
+                .any(|t| t.eq_ignore_ascii_case("Trim initial silence"))
+        );
         assert_eq!(rig.dialog.page, Page::Render);
         assert_eq!(rig.key(Key::Escape), Some(DialogAction::Close));
     }
@@ -1382,7 +1416,11 @@ mod tests {
         let range = |rig: &Rig| rig.dialog.render.range;
         rig.click(range_down);
         assert_eq!(range(&rig), RenderRange::TrimSilence);
-        assert!(rig.drawn().iter().any(|t| t == "Trim initial silence"));
+        assert!(
+            rig.drawn()
+                .iter()
+                .any(|t| t.eq_ignore_ascii_case("Trim initial silence"))
+        );
         // No selection: `Selection` is skipped, the end stays.
         rig.click(range_down);
         assert_eq!(range(&rig), RenderRange::TrimSilence);
@@ -1391,20 +1429,32 @@ mod tests {
         // With one, it is the last item, and the estimate is its length.
         rig.dialog.song_secs = 125.0;
         rig.dialog.selection_secs = Some(3.5);
-        assert!(rig.drawn().iter().any(|t| t == "Estimated length: 2m 5s"));
+        assert!(
+            rig.drawn()
+                .iter()
+                .any(|t| t.eq_ignore_ascii_case("Estimated length: 2m 5s"))
+        );
         rig.click(range_down);
         rig.click(range_down);
         assert_eq!(range(&rig), RenderRange::Selection);
         let drawn = rig.drawn();
-        assert!(drawn.iter().any(|t| t == "Selection"));
-        assert!(drawn.iter().any(|t| t == "Estimated length: 0m 3s"));
+        assert!(drawn.iter().any(|t| t.eq_ignore_ascii_case("Selection")));
+        assert!(
+            drawn
+                .iter()
+                .any(|t| t.eq_ignore_ascii_case("Estimated length: 0m 3s"))
+        );
 
         let remainder = |rig: &Rig| rig.dialog.render.remainder;
         for expected in [Remainder::Cut, Remainder::Wrap, Remainder::Wrap] {
             rig.click(rem_down);
             assert_eq!(remainder(&rig), expected);
         }
-        assert!(rig.drawn().iter().any(|t| t == "Wrap remainder"));
+        assert!(
+            rig.drawn()
+                .iter()
+                .any(|t| t.eq_ignore_ascii_case("Wrap remainder"))
+        );
         rig.click(rem_up);
         assert_eq!(remainder(&rig), Remainder::Cut);
     }
@@ -1421,7 +1471,10 @@ mod tests {
             ..SaveDialog::new("A")
         });
         let drawn = rig.drawn();
-        assert!(drawn.iter().any(|t| t == "Full song"), "{drawn:?}");
+        assert!(
+            drawn.iter().any(|t| t.eq_ignore_ascii_case("Full song")),
+            "{drawn:?}"
+        );
         assert_eq!(rig.dialog.render.range, RenderRange::Full);
     }
 

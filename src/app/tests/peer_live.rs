@@ -459,7 +459,7 @@ fn presence_is_in_song_terms_and_shows_the_others_through_this_view() {
     rig.frame(vec![]);
     let text = |t: &str| {
         (rig.out.shapes.iter()).find_map(|s| match &s.shape {
-            egui::Shape::Text(x) if x.galley.text() == t => Some(x.pos),
+            egui::Shape::Text(x) if x.galley.text().eq_ignore_ascii_case(t) => Some(x.pos),
             _ => None,
         })
     };

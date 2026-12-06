@@ -841,7 +841,7 @@ mod tests {
                 .iter()
                 .rev()
                 .find_map(|s| match &s.shape {
-                    egui::Shape::Text(t) if t.galley.text() == label => {
+                    egui::Shape::Text(t) if t.galley.text().eq_ignore_ascii_case(label) => {
                         Some(t.pos + t.galley.rect.center().to_vec2())
                     }
                     _ => None,
@@ -919,7 +919,10 @@ mod tests {
             "Keyboard",
             "Classic",
         ] {
-            assert!(texts.iter().any(|t| t == want), "{want} in {texts:?}");
+            assert!(
+                texts.iter().any(|t| t.eq_ignore_ascii_case(want)),
+                "{want} in {texts:?}"
+            );
         }
     }
 
@@ -932,7 +935,11 @@ mod tests {
         rig.click(chevrons(l.key).0);
         assert_eq!(rig.actions, [A::Key(1), A::Key(2), A::Key(1)]);
         assert_eq!(rig.settings.key, 1);
-        assert!(rig.texts().iter().any(|t| t == "C# / Db"));
+        assert!(
+            rig.texts()
+                .iter()
+                .any(|t| t.eq_ignore_ascii_case("C# / Db"))
+        );
         // `Keyboard`: 0 Classic, 1 Scale, 2 Chords, 3 Strum.
         for want in [
             KeyboardMode::Scale,
@@ -944,7 +951,7 @@ mod tests {
             assert_eq!(rig.settings.mode, want);
             assert_eq!(rig.actions.last(), Some(&A::Mode(want)));
         }
-        assert!(rig.texts().iter().any(|t| t == "Strum"));
+        assert!(rig.texts().iter().any(|t| t.eq_ignore_ascii_case("Strum")));
         rig.click(chevrons(rig.layout().mode).0);
         assert_eq!(rig.settings.mode, KeyboardMode::Chords);
         // The scale steps in reading order, column by column.
@@ -961,7 +968,14 @@ mod tests {
         // The headers are painted dimmed: the popup's ink at 30 %.
         let ink = crate::ui::popup::label_ink(&crate::theme::theme_by_id(0).colors);
         let colors = Offscreen::texts(&rig.shapes);
-        let color = |label: &str| colors.iter().rev().find(|(t, _)| t == label).unwrap().1;
+        let color = |label: &str| {
+            colors
+                .iter()
+                .rev()
+                .find(|(t, _)| t.eq_ignore_ascii_case(label))
+                .unwrap()
+                .1
+        };
         assert_eq!(color("Other"), ink.gamma_multiply(0.3));
         assert_eq!(color("Dorian"), ink);
         let dorian = rig.text_at("Dorian");
@@ -969,7 +983,7 @@ mod tests {
         assert_eq!(rig.settings.scale, 17);
         assert_eq!(rig.actions, [A::Scale(17)]);
         assert!(
-            !rig.texts().iter().any(|t| t == "Other"),
+            !rig.texts().iter().any(|t| t.eq_ignore_ascii_case("Other")),
             "the popup closed"
         );
     }
@@ -1009,7 +1023,7 @@ mod tests {
         // The mode's text is at full strength.
         let ink = |label: &str| {
             rig.shapes.iter().find_map(|s| match &s.shape {
-                egui::Shape::Text(t) if t.galley.text() == label => {
+                egui::Shape::Text(t) if t.galley.text().eq_ignore_ascii_case(label) => {
                     Some(t.galley.rows[0].visuals.mesh.vertices[0].color)
                 }
                 _ => None,
@@ -1163,7 +1177,7 @@ mod tests {
         }
 
         fn painted(&self, label: &str) -> bool {
-            self.texts().iter().any(|t| t == label)
+            self.texts().iter().any(|t| t.eq_ignore_ascii_case(label))
         }
 
         /// A disc is painted centred on `at`.
@@ -1257,7 +1271,7 @@ mod tests {
         ] {
             let (_, color) = colors
                 .iter()
-                .find(|(t, _)| t == label)
+                .find(|(t, _)| t.eq_ignore_ascii_case(label))
                 .unwrap_or_else(|| panic!("{label}"));
             assert_eq!(*color, text, "{label}");
         }

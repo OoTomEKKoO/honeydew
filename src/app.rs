@@ -2491,9 +2491,10 @@ impl HoneydewApp {
                 let split_open = editor_view && !wanted;
                 let view_rect = app.regions.editor;
                 let half_open = self.main_screen.half_open && app.settings.half_open_editors;
-                // The editors fit their content into the half they open on (read by `ui::piano_roll`).
+                // The editors fit their content into the half they open on, or into the keys' area when the editor sits there
+                // (read by `ui::piano_roll`).
                 ui.ctx().data_mut(|d| {
-                    d.insert_temp(crate::ui::split::fit_content_id(), half_open);
+                    d.insert_temp(crate::ui::split::fit_content_id(), half_open || wanted);
                 });
                 let split = &mut self.main_screen.split;
                 let step = crate::ui::anim::step(ui.ctx(), crate::ui::anim::PANEL_KEEP);
@@ -2504,6 +2505,11 @@ impl HoneydewApp {
                 if !editor_view && half_open {
                     split.target = crate::ui::split::OPEN_SPLIT;
                     // A closed editor opens fitted afresh.
+                    (self.slots.piano_roll.rolls.values_mut()).for_each(|roll| roll.refit());
+                }
+                // The editor below the playlist that its panel hides (dragged down to its bar) opens fitted afresh when the panel
+                // comes back, as a closed one does: its zoom and scroll belong to a view that is gone.
+                if wanted && !visible {
                     (self.slots.piano_roll.rolls.values_mut()).for_each(|roll| roll.refit());
                 }
                 let split = *split;

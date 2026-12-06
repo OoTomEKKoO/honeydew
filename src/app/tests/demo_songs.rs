@@ -100,7 +100,7 @@ fn tap_restore(rig: &mut Rig) {
     let label = "Restore demo songs";
     let at = (rig.output(vec![]).shapes.into_iter())
         .find_map(|c| match c.shape {
-            egui::Shape::Text(t) if t.galley.text() == label => {
+            egui::Shape::Text(t) if t.galley.text().eq_ignore_ascii_case(label) => {
                 Some(t.visual_bounding_rect().center())
             }
             _ => None,

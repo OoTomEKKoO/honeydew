@@ -533,7 +533,7 @@ fn the_distortion_panel_draws_each_control_in_its_rect() {
     let texts = rig.texts();
     let inside = |text: &str, id: u32| {
         let rect = rig.rect_of(id);
-        let found = texts.iter().find(|(t, _)| t == text);
+        let found = texts.iter().find(|(t, _)| t.eq_ignore_ascii_case(text));
         let (_, at) = found.unwrap_or_else(|| panic!("{text} not drawn: {texts:?}"));
         assert!(
             rect.contains(at.center()),
@@ -676,7 +676,7 @@ fn a_bound_controls_press_and_its_add_automation_pick_report_its_param() {
     let item = rig
         .texts()
         .into_iter()
-        .find(|(t, _)| t == "Add automation track");
+        .find(|(t, _)| t.eq_ignore_ascii_case("Add automation track"));
     let item = item.expect("menu open").1.center();
     rig.click(item);
     assert_eq!(
@@ -711,7 +711,11 @@ fn clicking_a_list_item_sets_the_menu_param() {
 #[test]
 fn the_spreader_readouts_follow_the_knobs() {
     let mut rig = Rig::new(44, fx::panel(44).unwrap(), card(8.0).1);
-    let drawn = |rig: &Rig, text: &str| rig.texts().iter().any(|(t, _)| t == text);
+    let drawn = |rig: &Rig, text: &str| {
+        rig.texts()
+            .iter()
+            .any(|(t, _)| t.eq_ignore_ascii_case(text))
+    };
     for text in ["0.0", "10 Hz", "Original"] {
         assert!(drawn(&rig, text), "{text} at the defaults");
     }
@@ -787,9 +791,15 @@ fn the_wow_and_flutter_spinners_show_item_trunc_9v() {
     let texts: Vec<String> = rig.texts().into_iter().map(|(t, _)| t).collect();
     // The defaults 0.2, 0.1 and 0.8: round(9v) would read 3/8, 1/4 and 4 beats.
     for text in ["1/4", "1/8", "4 beats"] {
-        assert!(texts.iter().any(|t| t == text), "{text} in {texts:?}");
+        assert!(
+            texts.iter().any(|t| t.eq_ignore_ascii_case(text)),
+            "{text} in {texts:?}"
+        );
     }
-    assert!(!texts.iter().any(|t| t == "3/8"), "{texts:?}");
+    assert!(
+        !texts.iter().any(|t| t.eq_ignore_ascii_case("3/8")),
+        "{texts:?}"
+    );
 }
 
 #[test]
@@ -799,7 +809,7 @@ fn a_tab_click_relays_out_on_the_same_frame() {
     let drawn = |rig: &Rig, label: &str| {
         rig.texts()
             .iter()
-            .find(|(t, _)| t == label)
+            .find(|(t, _)| t.eq_ignore_ascii_case(label))
             .map(|(_, r)| *r)
     };
     let gain = drawn(&rig, "Gain").expect("page 1");
@@ -822,7 +832,7 @@ fn a_tab_click_relays_out_on_the_same_frame() {
 fn a_visibility_param_relays_out_on_the_same_frame() {
     let rect = Rect::from_min_size(pos2(0.0, 0.0), vec2(14.0 * U, 5.0 * U - 1.0));
     let mut rig = Rig::new(40, comb(), rect);
-    let has = |rig: &Rig, s: &str| rig.texts().iter().any(|(t, _)| t == s);
+    let has = |rig: &Rig, s: &str| rig.texts().iter().any(|(t, _)| t.eq_ignore_ascii_case(s));
     assert!(has(&rig, "Note") && !has(&rig, "Freq"));
     // Snap off: Freq replaces Octave and Note in the frame that handled the click.
     let snap = rig.rect_of(3).center();
@@ -1002,7 +1012,7 @@ fn panel_labels_are_drawn_in_full_and_only_clipped_to_the_card() {
         for label in inside.iter().chain(edge) {
             let (t, _) = shapes
                 .iter()
-                .find(|(t, _)| t.galley.text() == *label)
+                .find(|(t, _)| t.galley.text().eq_ignore_ascii_case(label))
                 .unwrap_or_else(|| panic!("{label} not drawn"));
             let rect = Rect::from_min_size(t.pos, t.galley.size());
             assert!(!t.galley.elided, "{label}");
@@ -1168,7 +1178,7 @@ fn a_param_with_a_lent_cc_link_can_be_unlinked_and_the_others_cannot() {
         let item = rig
             .texts()
             .into_iter()
-            .find(|(t, _)| t == "Unlink from MIDI CC");
+            .find(|(t, _)| t.eq_ignore_ascii_case("Unlink from MIDI CC"));
         rig.click(item.expect("menu open").1.center());
         let pick = rig.pick;
         rig.frame(vec![Event::Key {

@@ -702,3 +702,198 @@ fn the_timeline_steppers_are_written_as_a_picture() {
         canvas.save("timeline_steppers").display()
     );
 }
+
+/// DRAFT of the Random modulator (derived from the MSEG's card): the same layout, but the curve window is a live
+/// picture of the running random wave, and the dropdowns and knobs have the random wave's meanings. Only a picture to
+/// agree on with the owner; nothing of it sounds yet. `shape` 0 Random glide, 1 Sample & hold, 2 Smooth sine,
+/// 3 Note random.
+fn draft_random(name: &str, shape: usize) {
+    use crate::panels::build::*;
+    use honeydew_audio::mseg as ms;
+    const SHAPES: [&[&str]; 4] = [
+        &["Glide"],
+        &["Sample & Hold"],
+        &["Smooth Sine"],
+        &["Note Random"],
+    ];
+    fn pic0(
+        ui: &mut egui::Ui,
+        cx: &crate::ui::UiCtx,
+        _: egui::Id,
+        rect: Rect,
+        _: &mut ModuleInstance,
+        _: &mut PanelState,
+        ink: Color32,
+    ) -> Vec<usize> {
+        draw_random(ui, cx, rect, ink, 0);
+        Vec::new()
+    }
+    fn pic1(
+        ui: &mut egui::Ui,
+        cx: &crate::ui::UiCtx,
+        _: egui::Id,
+        rect: Rect,
+        _: &mut ModuleInstance,
+        _: &mut PanelState,
+        ink: Color32,
+    ) -> Vec<usize> {
+        draw_random(ui, cx, rect, ink, 1);
+        Vec::new()
+    }
+    fn pic2(
+        ui: &mut egui::Ui,
+        cx: &crate::ui::UiCtx,
+        _: egui::Id,
+        rect: Rect,
+        _: &mut ModuleInstance,
+        _: &mut PanelState,
+        ink: Color32,
+    ) -> Vec<usize> {
+        draw_random(ui, cx, rect, ink, 2);
+        Vec::new()
+    }
+    fn pic3(
+        ui: &mut egui::Ui,
+        cx: &crate::ui::UiCtx,
+        _: egui::Id,
+        rect: Rect,
+        _: &mut ModuleInstance,
+        _: &mut PanelState,
+        ink: Color32,
+    ) -> Vec<usize> {
+        draw_random(ui, cx, rect, ink, 3);
+        Vec::new()
+    }
+    let draw = [pic0, pic1, pic2, pic3][shape];
+    let cell = |part: Part| part.margins(0.1, 0.1, 0.1, 0.1);
+    let drop = |id: u32, label: &'static str, items: &'static [&'static str]| {
+        cell(spinner(id, label).items(items).compact().stacked())
+    };
+    let panel = panels::Panel::new(vstack([
+        hstack([display(2).draw(draw).margins(0.1, 0.1, 0.1, 0.1)]).h(Size::U(7.35)),
+        hstack([
+            drop(3, "Dest", &["Cutoff"]),
+            drop(4, "Shape", SHAPES[shape]),
+            drop(5, "Trigger", &["Free"]),
+            cell(text_toggle(6, "Map").font(crate::metrics::FontSize::Pt12)),
+        ])
+        .h(Size::U(1.65)),
+        hstack([
+            drop(7, "Rate", &["1/4"]),
+            drop(8, "Grid", &["Straight"]),
+            drop(9, "Polarity", &["Bipolar"]),
+            drop(10, "Color", &["Orange"]),
+        ])
+        .h(Size::U(1.65)),
+        hstack([
+            knob(11, "Amount"),
+            knob(12, "Smooth"),
+            knob(13, "Chaos"),
+            knob(14, "Steps"),
+            knob(15, "Seed"),
+        ])
+        .h(Size::U(2.85)),
+    ]));
+    let mut module = ModuleInstance::new(ms::MSEG, 1);
+    render_card(
+        name,
+        &mut module,
+        "Random",
+        7.35 + 2.0 * 1.65 + 2.85 + 2.1,
+        None,
+        Some(&panel),
+    );
+}
+
+/// The random wave's window for the draft: the wave of `shape` over a few seconds, the "now" cursor near the right
+/// with a dot on the running value, a trail fading behind it (the real card draws it moving).
+fn draw_random(ui: &egui::Ui, cx: &crate::ui::UiCtx, rect: Rect, ink: Color32, shape: usize) {
+    let painter = ui.painter();
+    let colors = &cx.theme.colors;
+    painter.rect_filled(rect, 6.0, colors.control_fill.to_color32());
+    let mid = rect.center().y;
+    let amp = rect.height() * 0.38;
+    // Faint grid: the middle line and the four beats.
+    let grid = colors.text.to_color32().gamma_multiply(0.12);
+    painter.line_segment(
+        [pos2(rect.left(), mid), pos2(rect.right(), mid)],
+        egui::Stroke::new(1.0_f32, grid),
+    );
+    for i in 1..8 {
+        let x = rect.left() + rect.width() * i as f32 / 8.0;
+        painter.line_segment(
+            [pos2(x, rect.top()), pos2(x, rect.bottom())],
+            egui::Stroke::new(1.0_f32, grid.gamma_multiply(0.6)),
+        );
+    }
+    // A fixed pseudo random row of values for the picture.
+    let steps = [
+        0.55_f32, -0.7, 0.2, 0.85, -0.35, -0.9, 0.4, 0.1, -0.6, 0.75, -0.2, 0.5,
+    ];
+    let n = 240;
+    let now = 0.82;
+    let value = |t: f32| -> f32 {
+        let k = (t * 12.0).floor() as usize % 12;
+        match shape {
+            // Glide: eased between the random targets.
+            0 => {
+                let (a, b) = (steps[k], steps[(k + 1) % 12]);
+                let f = (t * 12.0).fract();
+                a + (b - a) * (f * f * (3.0 - 2.0 * f))
+            }
+            // Sample & hold: steps.
+            1 => steps[k],
+            // Smooth sine: a sine whose speed and height wander.
+            2 => (t * 17.0).sin() * (0.55 + 0.35 * (t * 5.0).sin()) * 0.95,
+            // Note random: a new value at each note on (irregular), held.
+            _ => steps[[0usize, 0, 0, 3, 3, 5, 5, 5, 8, 8, 10, 10][k]],
+        }
+    };
+    let pts: Vec<egui::Pos2> = (0..=n)
+        .map(|i| {
+            let t = i as f32 / n as f32;
+            pos2(rect.left() + rect.width() * t, mid - value(t) * amp)
+        })
+        .collect();
+    // The part right of "now" is not drawn yet; the wave before it is the trail, stronger towards now.
+    let upto = (now * n as f32) as usize;
+    let parts = 6;
+    for p in 0..parts {
+        let (a, b) = (upto * p / parts, upto * (p + 1) / parts + 1);
+        let strength = 0.25 + 0.75 * (p + 1) as f32 / parts as f32;
+        painter.add(egui::Shape::line(
+            pts[a..=b.min(upto)].to_vec(),
+            egui::Stroke::new(2.0_f32, ink.gamma_multiply(strength)),
+        ));
+    }
+    let x = rect.left() + rect.width() * now;
+    painter.line_segment(
+        [pos2(x, rect.top()), pos2(x, rect.bottom())],
+        egui::Stroke::new(1.0_f32, ink.gamma_multiply(0.45)),
+    );
+    painter.circle_filled(pts[upto], 5.0, ink);
+    painter.circle_stroke(
+        pts[upto],
+        9.0,
+        egui::Stroke::new(1.0_f32, ink.gamma_multiply(0.5)),
+    );
+    painter.text(
+        pos2(rect.right() - 8.0, rect.top() + 8.0),
+        egui::Align2::RIGHT_TOP,
+        format!("{:+.0} %", value(now) * 100.0),
+        egui::FontId::proportional(14.0),
+        ink,
+    );
+}
+
+#[test]
+fn the_random_modulator_draft_is_written_as_pictures() {
+    for (name, shape) in [
+        ("random_glide", 0),
+        ("random_hold", 1),
+        ("random_sine", 2),
+        ("random_note", 3),
+    ] {
+        draft_random(name, shape);
+    }
+}

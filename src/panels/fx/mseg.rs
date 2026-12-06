@@ -1108,7 +1108,7 @@ mod tests {
         let two = rig
             .texts()
             .into_iter()
-            .find(|(t, _)| t == "2")
+            .find(|(t, _)| t.eq_ignore_ascii_case("2"))
             .expect("tab 2")
             .1;
         tap(&mut rig, two.center());
@@ -1125,7 +1125,13 @@ mod tests {
     #[test]
     fn the_off_word_switches_the_open_page_off_and_on_and_the_controls_take_its_colour() {
         let mut rig = rig();
-        let off = |rig: &Rig| rig.texts().into_iter().find(|(t, _)| t == "Off").unwrap().1;
+        let off = |rig: &Rig| {
+            rig.texts()
+                .into_iter()
+                .find(|(t, _)| t.eq_ignore_ascii_case("Off"))
+                .unwrap()
+                .1
+        };
         assert_eq!(rig.module.params[g(0)], 1.0);
         let at = off(&rig).center();
         tap(&mut rig, at);
@@ -1294,10 +1300,14 @@ mod tests {
     #[test]
     fn the_fifth_knob_is_the_multiplier_threshold_or_hz_by_the_trigger_and_free_rests_the_rate() {
         let mut rig = rig();
-        let shown = |rig: &Rig| rig.texts().into_iter().map(|(t, _)| t).collect::<Vec<_>>();
+        let shown = |rig: &Rig| {
+            (rig.texts().into_iter())
+                .map(|(t, _)| t.to_lowercase())
+                .collect::<Vec<_>>()
+        };
         // Loop, Sync: the rate multiplier.
         assert!(
-            shown(&rig).contains(&"Rate".to_owned()),
+            shown(&rig).contains(&"rate".to_owned()),
             "{:?}",
             shown(&rig)
         );
@@ -1305,14 +1315,14 @@ mod tests {
         rig.module.params[g(TRIGGER)] = 1.0;
         rig.frame(vec![]);
         rig.frame(vec![]);
-        assert!(shown(&rig).contains(&"Hz".to_owned()), "{:?}", shown(&rig));
+        assert!(shown(&rig).contains(&"hz".to_owned()), "{:?}", shown(&rig));
         // One-Shot, Audio: the Threshold.
         rig.module.params[g(MODE)] = 0.5;
         rig.module.params[g(TRIGGER)] = 1.0 / 3.0;
         rig.frame(vec![]);
         rig.frame(vec![]);
         assert!(
-            shown(&rig).contains(&"Threshold".to_owned()),
+            shown(&rig).contains(&"threshold".to_owned()),
             "{:?}",
             shown(&rig)
         );

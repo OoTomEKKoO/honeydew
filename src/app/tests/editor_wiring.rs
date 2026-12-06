@@ -1811,7 +1811,7 @@ impl Rig {
     fn text_center(&self, label: &str) -> Pos2 {
         (self.out.shapes.iter())
             .find_map(|s| match &s.shape {
-                Shape::Text(t) if t.galley.text() == label => {
+                Shape::Text(t) if t.galley.text().eq_ignore_ascii_case(label) => {
                     Some(t.visual_bounding_rect().center())
                 }
                 _ => None,

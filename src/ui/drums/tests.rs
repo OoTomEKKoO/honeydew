@@ -387,7 +387,7 @@ impl Rig {
         self.shapes
             .iter()
             .find_map(|c| match &c.shape {
-                Shape::Text(t) if t.galley.text() == text => {
+                Shape::Text(t) if t.galley.text().eq_ignore_ascii_case(text) => {
                     Some(t.pos + t.galley.rect.center().to_vec2())
                 }
                 _ => None,
@@ -396,7 +396,10 @@ impl Rig {
     }
 
     fn count(&self, text: &str) -> usize {
-        self.texts().iter().filter(|(t, _)| t == text).count()
+        self.texts()
+            .iter()
+            .filter(|(t, _)| t.eq_ignore_ascii_case(text))
+            .count()
     }
 
     /// Each hexagon but the level rings ([`Self::rings`]): fill and visible circumradius (its top vertex's height over
@@ -467,7 +470,10 @@ fn used_pads_take_the_channel_colour_and_show_their_names() {
         assert!(near(radius, visible(62.0)), "{i}: {radius}");
     }
     for text in ["Kick", "Kick 01", "Snare", "Snare 01", "Hat", "Hat 01"] {
-        let found = rig.texts().into_iter().find(|(t, _)| t == text);
+        let found = rig
+            .texts()
+            .into_iter()
+            .find(|(t, _)| t.eq_ignore_ascii_case(text));
         assert_eq!(found.map(|(_, c)| c), Some(module_fill), "{text}");
     }
 }
@@ -1184,7 +1190,7 @@ fn the_header_cells_keep_their_room_but_are_neither_drawn_nor_sensed() {
 /// Width, font size (px) and clip rect of the text shape reading `text`.
 fn drawn(rig: &Rig, text: &str) -> Option<(f32, f32, Rect)> {
     rig.shapes.iter().find_map(|c| match &c.shape {
-        Shape::Text(t) if t.galley.text() == text => Some((
+        Shape::Text(t) if t.galley.text().eq_ignore_ascii_case(text) => Some((
             t.galley.rect.width(),
             t.galley.job.sections[0].format.font_id.size,
             c.clip_rect,

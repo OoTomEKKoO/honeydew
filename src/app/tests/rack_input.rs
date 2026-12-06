@@ -51,7 +51,9 @@ fn undo_steps(rig: &mut Rig) -> usize {
 /// Where the last frame painted `text`.
 fn text_at(rig: &Rig, text: &str) -> Pos2 {
     let found = rig.out.shapes.iter().find_map(|s| match &s.shape {
-        egui::Shape::Text(t) if t.galley.text() == text => Some(t.visual_bounding_rect().center()),
+        egui::Shape::Text(t) if t.galley.text().eq_ignore_ascii_case(text) => {
+            Some(t.visual_bounding_rect().center())
+        }
         _ => None,
     });
     found.unwrap_or_else(|| panic!("{text:?} not painted"))

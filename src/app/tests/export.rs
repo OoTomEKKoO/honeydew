@@ -89,8 +89,9 @@ impl Rig {
 
     /// The last frame painted `text`.
     fn shows(&self, text: &str) -> bool {
-        (self.out.shapes.iter())
-            .any(|s| matches!(&s.shape, Shape::Text(t) if t.galley.text() == text))
+        (self.out.shapes.iter()).any(
+            |s| matches!(&s.shape, Shape::Text(t) if t.galley.text().eq_ignore_ascii_case(text)),
+        )
     }
 
     fn flash_text(&self) -> Option<&str> {
