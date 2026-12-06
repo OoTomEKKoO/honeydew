@@ -13,6 +13,7 @@ pub mod dual_filter;
 pub mod dw_sampler;
 pub mod dwp;
 pub mod dynamic_eq;
+pub mod filter_models;
 pub mod flac_writer;
 pub mod fm_mod;
 pub mod gm_waveshapes;

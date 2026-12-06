@@ -2183,17 +2183,16 @@ fn the_wheel_zooms_no_piano_roll_under_the_main_menu() {
     rig.edit(1);
     rig.slide_split();
     // The key column: at the default zoom it shows middle C only; the wheel over it zooms the rows out, and it shows
-    // more Cs: their channel-colour bars, as rows that short have no labels. (Above the graph lane's tab, whose icon
+    // more white-key rows. (Above the graph lane's tab, whose icon
     // is in the channel colour too.)
     let keys = Rect::from_min_max(
         pos2(0.0, EDITOR_TOP + RULER),
         pos2(1.5 * U, PANEL_TOP - 1.25 * U),
     );
-    let ink =
-        crate::theme::channel_color(rig.app.song.channels[1].hue, &rig.app.theme).to_color32();
+    let white = crate::ui::piano_roll::PIANO_WHITE;
     let zoom_out = |rig: &mut Rig| {
         rig.wheel(pos2(0.75 * U, 200.0), -800.0);
-        let bar = |r: &egui::epaint::RectShape| r.fill == ink && keys.contains(r.rect.center());
+        let bar = |r: &egui::epaint::RectShape| r.fill == white && keys.contains(r.rect.center());
         (rig.out.shapes.iter())
             .filter(|s| matches!(&s.shape, Shape::Rect(r) if bar(r)))
             .count()
@@ -2201,10 +2200,11 @@ fn the_wheel_zooms_no_piano_roll_under_the_main_menu() {
     rig.app
         .navigate(Nav::Open(Overlay::MainMenu(MenuTab::Settings)));
     rig.frame(vec![]);
-    assert_eq!(zoom_out(&mut rig), 1);
+    let before = zoom_out(&mut rig);
+    assert_eq!(zoom_out(&mut rig), before);
     rig.app.nav.overlays.clear();
     rig.frame(vec![]);
-    assert!(zoom_out(&mut rig) > 1);
+    assert!(zoom_out(&mut rig) > before);
 }
 
 #[test]

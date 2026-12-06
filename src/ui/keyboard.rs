@@ -562,9 +562,17 @@ fn paint(
                 color.0
             };
             let named = settings.key_names && range && !(key.black && input.lock.is_none());
-            if root || named {
-                let text = key_name(midi, root, settings.middle_c_is_c4);
+            // Every C carries its octave label in the channel's colour (darkened until it reads on the key), so that the
+            // octaves can be told apart whatever the scale or the key names settings are.
+            let c_key = midi % 12 == 0 && !key.black && input.lock.is_some();
+            if root || named || c_key {
+                let text = key_name(midi, root || c_key, settings.middle_c_is_c4);
                 let at = label / ppp;
+                let color = if c_key && !root {
+                    channel_ink(channel, if range { white } else { white_off })
+                } else {
+                    color
+                };
                 widgets::shrink(painter, m, at, Align2::CENTER_BOTTOM, &text, 12, color);
             }
         }
@@ -573,6 +581,36 @@ fn paint(
             shade::from_above(painter, row.rect, 0.7 * u / ppp);
         }
     }
+}
+
+/// The channel's `colour` as an ink on `fill`: itself, or darkened step by step (or lightened on a dark key) until it reads
+/// (a lightness contrast of at least 2.5).
+fn channel_ink(colour: Color32, fill: Color32) -> Color32 {
+    let lightness = |c: Color32| {
+        let [r, g, b, _] = c.to_array();
+        (f32::from(r.max(g).max(b)) + f32::from(r.min(g).min(b))) / 510.0 + 0.05
+    };
+    let ratio = |c: Color32| {
+        let (a, b) = (lightness(c), lightness(fill));
+        a.max(b) / a.min(b)
+    };
+    let dark_key = lightness(fill) < 0.5;
+    let mut ink = colour;
+    for _ in 0..8 {
+        if ratio(ink) >= 2.5 {
+            break;
+        }
+        let [r, g, b, a] = ink.to_array();
+        let step = |v: u8| {
+            if dark_key {
+                v + (255 - v) / 3
+            } else {
+                (f32::from(v) * 0.72) as u8
+            }
+        };
+        ink = Color32::from_rgba_unmultiplied(step(r), step(g), step(b), a);
+    }
+    ink
 }
 
 /// `ink` where it reads on `fill` (a lightness contrast of at least 2), else whichever of `others` reads best.
@@ -1925,7 +1963,8 @@ mod tests {
         assert_eq!(at(128.0, 420.0), Some(c(colors.black_key_disabled)));
         // The root's label: `D4`, not `C4`.
         let names: Vec<String> = texts(&shapes).into_iter().map(|t| t.0).collect();
-        assert_eq!(names, ["D4", "D5", "D6"]);
+        // (The plain Cs, out of the scale, carry their octave in the channel colour as well.)
+        assert_eq!(names, ["C4", "D4", "C5", "D5", "C6", "D6"]);
     }
 
     #[test]
@@ -1936,8 +1975,10 @@ mod tests {
             ..Settings::default()
         };
         let first = |shapes: &[egui::Shape]| -> Vec<(String, Color32)> {
-            let t = texts(shapes).into_iter().take(4);
-            t.map(|(s, c, _)| (s, c)).collect()
+            // The labels of the roots and names; the plain C's octave label (channel colour) is another matter.
+            let t =
+                (texts(shapes).into_iter()).filter(|t| t.1 != Color32::from_rgb(0x30, 0x30, 0x30));
+            t.take(4).map(|(s, c, _)| (s, c)).collect()
         };
         // Chromatic: every white key is named, in `whiteKeyDisabled`; the black keys are not.
         let shapes = drawn(PLAY, &names, vec![]);
@@ -1968,7 +2009,7 @@ mod tests {
             ]
         );
         // C#'s label sits in its inner upper part, 0.1 U above the lip: (42, 405, 43, 76 − 3.2).
-        let (_, _, rect) = texts(&shapes)[0].clone();
+        let (_, _, rect) = (texts(&shapes).into_iter()).find(|t| t.0 == "C#").unwrap();
         assert!((rect.center().x - 64.0).abs() < 1.0, "{rect:?}");
         assert!(
             (rect.bottom() - (405.0 + 76.0 - 3.2)).abs() < 0.5,
@@ -2047,7 +2088,10 @@ mod tests {
             ..PLAY
         };
         let shapes = drawn(input, &Settings::default(), vec![]);
-        let first = texts(&shapes).into_iter().next().map(|t| (t.0, t.1));
+        // (The plain C's label, in the channel colour, comes first.)
+        let first = (texts(&shapes).into_iter())
+            .find(|t| t.0 == "C#4")
+            .map(|t| (t.0, t.1));
         let wkd = colors.white_key_disabled.to_color32();
         assert_eq!(first, Some(("C#4".into(), wkd)));
         // C# (41 … 86 × 405 … 486): the lip below t = 76 in the channel colour, `blackKey` inside the borders above.

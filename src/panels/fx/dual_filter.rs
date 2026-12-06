@@ -23,7 +23,7 @@ pub const HEIGHT: f32 = 15.2 + LEVEL_EXTRA + 2.0 + 0.2;
 const TYPE_LABEL: f32 = 0.8;
 /// The big knob's cell, as the Wavetable Osc's WT Pos.
 const CUTOFF_CELL: f32 = 3.9;
-/// The small Drift knob over the cut-off.
+/// The small Resonance knob over the cut-off.
 const DRIFT_CELL: f32 = 2.0;
 const CUTOFF_TOP: f32 = 0.4;
 const CUTOFF_SIDE: f32 = 0.6;
@@ -32,8 +32,9 @@ const CAPTION_FONT: FontSize = FontSize::Pt10;
 /// The picture's range: Hz on a log axis, dB up the side.
 const HZ_MIN: f32 = 20.0;
 const HZ_MAX: f32 = 20_000.0;
-const DB_TOP: f32 = 24.0;
-const DB_BOTTOM: f32 = -36.0;
+// The 0 dB line lies a little under the middle (55 % down), leaving room above it for a resonance peak.
+const DB_TOP: f32 = 36.0;
+const DB_BOTTOM: f32 = -30.0;
 /// The sample rate the picture's formulas assume.
 const SAMPLE_RATE: f32 = 48_000.0;
 /// The picture's plain dark background.
@@ -45,7 +46,7 @@ const BLUE: Color32 = Color32::from_rgb(46, 120, 160);
 const BLUE_SHADE: Color32 = Color32::from_rgba_premultiplied(4, 16, 23, 60);
 const YELLOW: Color32 = Color32::from_rgb(232, 200, 108);
 const YELLOW_SHADE: Color32 = Color32::from_rgba_premultiplied(36, 30, 11, 60);
-const POINTS: usize = 160;
+const POINTS: usize = 900;
 /// The module-state flags of the card: which filter the knobs show (0 = filter 1, 1 = filter 2) and whether the cut-off
 /// knob shown is filter 2's own (selected, and Link is Independent). Not saved: a song opens on filter 1.
 const SELECTED: &str = "dual filter selected";
@@ -241,9 +242,8 @@ fn response_picture(
         );
     }
     let hz_at = |i: usize| HZ_MIN * (HZ_MAX / HZ_MIN).powf(i as f32 / (POINTS - 1) as f32);
-    let curves: Vec<[f32; 3]> = (0..POINTS)
-        .map(|i| d::curves_db(&params, moves, hz_at(i), SAMPLE_RATE))
-        .collect();
+    let shown = d::Curves::new(&params, moves, SAMPLE_RATE);
+    let curves: Vec<[f32; 3]> = (0..POINTS).map(|i| shown.at(hz_at(i))).collect();
     // Each filter's shade fills what lies between its curve and the 0 dB line, above it as well as below, as Serum's picture does.
     let zero = at(rect, HZ_MIN, 0.0).y;
     for (which, shade) in [(0, BLUE_SHADE), (1, YELLOW_SHADE)] {
@@ -365,7 +365,7 @@ pub(in crate::panels) fn panel() -> Panel {
         hstack([
             vstack([
                 pair(
-                    per_filter("RES", SELECTED, (4, d::RES), (30, d::RES2)),
+                    caption(33, "DRIFT", d::DRIFT),
                     per_filter("DRIVE", SELECTED, (3, d::DRIVE), (31, d::DRIVE2)),
                 ),
                 hstack([
@@ -379,7 +379,7 @@ pub(in crate::panels) fn panel() -> Panel {
             ])
             .h(Size::U(ROWS[2] + ROWS[3] + ROWS[4] + LEVEL_EXTRA)),
             vstack([
-                caption(33, "DRIFT", d::DRIFT).h(Size::U(DRIFT_CELL)),
+                per_filter("RES", SELECTED, (4, d::RES), (30, d::RES2)).h(Size::U(DRIFT_CELL)),
                 per_filter("CUTOFF", OWN_CUTOFF, (2, d::CUTOFF), (32, d::CUTOFF2))
                     .h(Size::U(CUTOFF_CELL - 2.0 * CUTOFF_TOP))
                     .margins(CUTOFF_TOP, CUTOFF_SIDE, CUTOFF_TOP, CUTOFF_SIDE),

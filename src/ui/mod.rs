@@ -288,20 +288,23 @@ pub fn fingers(ui: &egui::Ui, id: egui::Id) -> Vec<Finger> {
     fingers_on(ui, |w| w == id)
 }
 
+/// The interactive widget that is on top at `pos` as the last pass drew it, if any.
+pub fn topmost_widget_at(ctx: &egui::Context, pos: egui::Pos2) -> Option<egui::Id> {
+    let layers: Vec<egui::LayerId> = ctx.memory(|m| m.layer_ids().collect());
+    ctx.viewport(|v| {
+        (layers.iter())
+            .flat_map(|&layer| v.prev_pass.widgets.get_layer(layer))
+            .filter(|w| w.sense.interactive() && w.interact_rect.contains(pos))
+            .last()
+            .map(|w| w.id)
+    })
+}
+
 /// [`fingers`] over every widget whose id `on` takes: a finger goes down where one of them is the top one.
 pub fn fingers_on(ui: &egui::Ui, on: impl Fn(egui::Id) -> bool) -> Vec<Finger> {
     use egui::{Event, PointerButton, TouchPhase};
     let ctx = ui.ctx();
-    let on_top = |pos: egui::Pos2| {
-        let layers: Vec<egui::LayerId> = ctx.memory(|m| m.layer_ids().collect());
-        ctx.viewport(|v| {
-            (layers.iter())
-                .flat_map(|&layer| v.prev_pass.widgets.get_layer(layer))
-                .filter(|w| w.sense.interactive() && w.interact_rect.contains(pos))
-                .last()
-                .is_some_and(|w| on(w.id))
-        })
-    };
+    let on_top = |pos: egui::Pos2| topmost_widget_at(ctx, pos).is_some_and(&on);
     let events = ui.input(|i| i.events.clone());
     let touches = events.iter().any(|e| matches!(e, Event::Touch { .. }));
     let down = |finger, pos| on_top(pos).then_some(Finger::Down(finger, pos));

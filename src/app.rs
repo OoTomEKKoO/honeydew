@@ -533,8 +533,56 @@ impl HoneydewApp {
         if let Some(song) = song {
             self.song = song;
             self.song_replaced(ctx);
+            self.restore_screen();
         }
         self.settings.interrupted_loading = false;
+    }
+
+    /// The screen to keep for the next start ([`Settings::last_screen`]): the view, and the rack that is open over it.
+    fn screen_code(&self) -> String {
+        let view = match self.nav.view {
+            View::Playlist => String::new(),
+            View::Mixer => "mixer".to_owned(),
+            View::PianoRoll(c) => format!("piano:{c}"),
+            View::DrumEditor(c) => format!("drum:{c}"),
+            View::AutomationEditor(c) => format!("automation:{c}"),
+            View::AudioEditor(c) => format!("audio:{c}"),
+        };
+        let rack = self.nav.overlays.iter().rev().find_map(|o| match o {
+            Overlay::Rack(c) => Some(*c),
+            _ => None,
+        });
+        match rack {
+            Some(c) => format!("{view};rack:{c}"),
+            None => view,
+        }
+    }
+
+    /// Opens the view and the rack the last exit left ([`Self::screen_code`]), as far as the song has the channel.
+    fn restore_screen(&mut self) {
+        let channels = self.song.channels.len();
+        let mut parts = self.settings.last_screen.split(';');
+        let channel = |text: &str, key: &str| {
+            text.strip_prefix(key)
+                .and_then(|n| n.parse::<usize>().ok())
+                .filter(|&n| n < channels)
+        };
+        let view = parts.next().unwrap_or("");
+        let view = match view {
+            "mixer" => Some(View::Mixer),
+            _ => channel(view, "piano:")
+                .map(View::PianoRoll)
+                .or_else(|| channel(view, "drum:").map(View::DrumEditor))
+                .or_else(|| channel(view, "automation:").map(View::AutomationEditor))
+                .or_else(|| channel(view, "audio:").map(View::AudioEditor)),
+        };
+        let rack = parts.next().and_then(|r| channel(r, "rack:"));
+        if let Some(view) = view {
+            self.nav.view = view;
+        }
+        if let Some(rack) = rack {
+            self.nav.overlays.push(Overlay::Rack(rack));
+        }
     }
 
     /// Applies and keeps what the frame changed in the settings: the theme and the metronome level at once (the UI
@@ -2965,6 +3013,11 @@ impl HoneydewApp {
                 &mut self.settings.performance_overlay_at,
             );
             crate::ui::performance::overlay(ctx, &cx, self.now, work, p, at);
+        }
+        // The screen the next start opens again.
+        let screen = self.screen_code();
+        if self.settings.last_screen != screen {
+            self.settings.last_screen = screen;
         }
         // The song file the next start opens again.
         let file = self.files.song_file().unwrap_or(std::path::Path::new(""));

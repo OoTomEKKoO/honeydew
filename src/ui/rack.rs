@@ -1479,6 +1479,60 @@ struct Drag {
 /// The snapping scroll ([`RackPanel::scroll_snap`]) goes on to the next card once the finger has moved this fraction of the
 /// way to it, and the shown offset glides to the card with this time constant (seconds).
 const SNAP_FRACTION: f32 = 0.25;
+/// How much nearer to the card before the finger must come to go back to it than it had to go to leave it.
+const SNAP_HYSTERESIS: f32 = 0.1;
+
+/// The card of the snapping scroll for a finger at `free`, `index` being the card shown: on to the next one once a
+/// quarter of the way is gone; back to the one before only once the finger is within 15 % of it again, so that a finger
+/// resting between the two cannot make the card flip.
+fn snap_index(points: &[f32], free: f32, mut index: usize) -> usize {
+    let Some(last) = points.len().checked_sub(1) else {
+        return 0;
+    };
+    index = index.min(last);
+    let before = index;
+    let forward = |at: usize| points[at] + SNAP_FRACTION * (points[at + 1] - points[at]);
+    let back = |at: usize| {
+        points[at - 1] + (SNAP_FRACTION - SNAP_HYSTERESIS) * (points[at] - points[at - 1])
+    };
+    while index < last && free > forward(index) {
+        index += 1;
+    }
+    if index == before {
+        while index > 0 && free < back(index) {
+            index -= 1;
+        }
+    }
+    index
+}
+
+#[cfg(test)]
+mod snap_tests {
+    use super::snap_index;
+
+    const POINTS: [f32; 4] = [0.0, 100.0, 300.0, 400.0];
+
+    #[test]
+    fn a_quarter_of_the_way_goes_on_and_a_resting_finger_never_flips() {
+        assert_eq!(snap_index(&POINTS, 20.0, 0), 0);
+        assert_eq!(snap_index(&POINTS, 30.0, 0), 1);
+        // Resting anywhere between the two thresholds keeps the card, whichever it was.
+        for rest in [30.0, 60.0, 90.0] {
+            let at = snap_index(&POINTS, rest, 0);
+            for _ in 0..5 {
+                assert_eq!(snap_index(&POINTS, rest, at), at, "{rest}");
+            }
+        }
+        // Back to the first card only near it.
+        assert_eq!(snap_index(&POINTS, 40.0, 1), 1);
+        assert_eq!(snap_index(&POINTS, 8.0, 1), 0);
+        // A long pull passes several cards at once, in both directions.
+        assert_eq!(snap_index(&POINTS, 390.0, 0), 3);
+        assert_eq!(snap_index(&POINTS, -5.0, 3), 0);
+        assert_eq!(snap_index(&[], 10.0, 2), 0);
+    }
+}
+
 const SNAP_GLIDE_SECS: f32 = 0.06;
 
 /// The rack panel's own state: scrolling, the open menu or dialog, and each card's panel state.
@@ -1755,25 +1809,7 @@ impl RackPanel {
                     index.saturating_sub(1)
                 };
             }
-            _ => {
-                if index < last
-                    && free > points[index] + SNAP_FRACTION * (points[index + 1] - points[index])
-                {
-                    while index < last
-                        && free
-                            > points[index] + SNAP_FRACTION * (points[index + 1] - points[index])
-                    {
-                        index += 1;
-                    }
-                } else {
-                    while index > 0
-                        && free
-                            < points[index] - SNAP_FRACTION * (points[index] - points[index - 1])
-                    {
-                        index -= 1;
-                    }
-                }
-            }
+            _ => index = snap_index(points, free, index),
         }
         if index != before && self.scroller.touching() {
             crate::haptics::fine(ui.ctx());

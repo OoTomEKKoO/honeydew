@@ -2473,7 +2473,7 @@ mod component {
     #[test]
     fn a_black_keys_row_spans_the_whole_key_column_and_plays_its_key_there() {
         let mut rig = Rig::new(vec![]);
-        let black = theme_by_id(0).colors.black_key.to_color32();
+        let black = super::super::PIANO_BLACK;
         // A#5 (70): the third row, the column's full 1.5 U.
         let row = Rect::from_x_y_ranges(0.0..=48.0, TOP + 32.0..=TOP + 48.0);
         assert!(shows(&rig, row, black), "{:?}", rig.visible);
@@ -2495,25 +2495,22 @@ mod component {
         assert!(shows(&rig, line, faint), "{:?}", rig.visible);
         // The line lies on C6's full row.
         let c6 = Rect::from_x_y_ranges(0.0..=48.0, TOP..=TOP + 16.0);
-        assert!(shows(&rig, c6, c.white_key.to_color32()));
+        assert!(shows(&rig, c6, super::super::PIANO_WHITE));
     }
 
     #[test]
-    fn a_c_row_has_a_channel_colour_bar_down_its_left_edge() {
+    fn the_key_column_is_a_piano_without_the_channel_colour() {
         let rig = Rig::new(vec![]);
         let theme = theme_by_id(0);
         let ink = crate::theme::channel_color(rig.song.channels[1].hue, &theme).to_color32();
-        // ceil(0.1 U) = 4 px wide, the row's full height: C6 (the top row) and C5, 12 rows down.
-        for top in [TOP, TOP + 12.0 * 16.0] {
-            let bar = Rect::from_x_y_ranges(0.0..=4.0, top..=top + 16.0);
-            assert!(shows(&rig, bar, ink), "{top}: {:?}", rig.visible);
-        }
+        let column = Rect::from_x_y_ranges(0.0..=4.0, TOP..=TOP + 16.0);
+        assert!(!shows(&rig, column, ink), "{:?}", rig.visible);
     }
 
     #[test]
     fn a_c_label_starts_just_right_of_the_bar_centred_on_its_row_in_black_key_disabled() {
         let rig = Rig::new(vec![]);
-        let grey = theme_by_id(0).colors.black_key_disabled.to_color32();
+        let grey = super::super::PIANO_BLACK;
         let labels = key_labels(&rig);
         let (_, color, rect, size) = (labels.iter())
             .find(|l| l.0 == "C6")
@@ -2529,8 +2526,6 @@ mod component {
     #[test]
     fn the_label_grows_with_the_rows_up_to_12_pt_and_short_rows_keep_the_bar_without_it() {
         let mut rig = Rig::new(vec![]);
-        let theme = theme_by_id(0);
-        let ink = crate::theme::channel_color(rig.song.channels[1].hue, &theme).to_color32();
         let size = |rig: &Rig| key_labels(rig).iter().find(|l| l.0 == "C6").map(|l| l.3);
         // 2 U rows: 0.95 × 64 px is over 12 pt (24 px).
         rows_at(&mut rig, 2.0);
@@ -2538,8 +2533,6 @@ mod component {
         // 0.375 U rows: 0.95 × 12 px is under 6 pt (12 px): no label, the bar stays.
         rows_at(&mut rig, 0.375);
         assert!(key_labels(&rig).is_empty(), "{:?}", key_labels(&rig));
-        let bar = Rect::from_x_y_ranges(0.0..=4.0, TOP..=TOP + 12.0);
-        assert!(shows(&rig, bar, ink), "{:?}", rig.visible);
         // 0.4375 U rows (14 px): 0.95 × 14 = 13.3 px, 6.65 pt.
         rows_at(&mut rig, 0.4375);
         assert_eq!(size(&rig), Some(13.0));
@@ -3349,20 +3342,19 @@ mod component {
         assert_eq!(rows(&rig), five);
         assert!(rig.all.is_empty());
         // The key column under Chromatic: every key in range. F5's row (65), 7 rows under C6.
-        let c = theme_by_id(0).colors;
         let row = |key: u8| {
             let top = TOP + f32::from(72 - key) * 16.0;
             Rect::from_x_y_ranges(0.0..=48.0, top..=top + 16.0)
         };
-        assert!(shows(&rig, row(65), c.white_key.to_color32()));
+        assert!(shows(&rig, row(65), super::super::PIANO_WHITE));
         rig.tap(rig.text(&five[0]).unwrap());
         assert_eq!(key_lock(&rig), (2, super::stored("Major")));
         assert_eq!(rig.all, [DONE]);
         rig.frame(vec![]);
         assert!(rows(&rig).is_empty(), "the dialog stayed open");
         // The picked scale shows on the keys as on the keyboard (#77): F is out of D major, F# in.
-        assert!(shows(&rig, row(65), c.white_key_disabled.to_color32()));
-        assert!(shows(&rig, row(66), c.black_key.to_color32()));
+        assert!(shows(&rig, row(65), super::super::PIANO_WHITE_OFF));
+        assert!(shows(&rig, row(66), super::super::PIANO_BLACK));
         // With key names on, the scale's keys are named, black ones too; C rows keep their octave label.
         rig.opts.key_names = true;
         rig.frame(vec![]);

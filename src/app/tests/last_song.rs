@@ -39,3 +39,34 @@ fn a_start_opens_the_song_saved_before_the_last_exit_again() {
     app.restore_last_song(&ctx);
     assert_eq!(app.song.channels.len(), 1, "the new song");
 }
+
+#[test]
+fn a_start_opens_the_view_and_the_rack_of_the_last_exit_again() {
+    let user = Temp::new("last-screen");
+    let beat = user.0.join(SONGS_FOLDER).join("Beat.flm");
+    put(&beat, &synthetic_file(1, FORMAT_VERSION, ""));
+    let spy = Spy::default();
+    let mut rig = Rig::new();
+    rig.app = start(&spy, &user.0);
+    rig.app.song = rig.app.files.replace(Replace::Open(beat)).unwrap();
+    rig.app.song_replaced(&rig.ctx);
+    rig.app.add_default_drums(0);
+    rig.app.files.save(&rig.app.song);
+    // The mixer is open with channel 2's rack over it.
+    rig.app.nav.view = View::Mixer;
+    rig.app.nav.overlays.push(Overlay::Rack(2));
+    rig.frame(vec![]);
+    assert_eq!(rig.app.settings.last_screen, "mixer;rack:2");
+    // The next start brings both back.
+    let ctx = egui::Context::default();
+    let mut app = start(&spy, &user.0);
+    app.restore_last_song(&ctx);
+    assert_eq!(app.nav.view, View::Mixer);
+    assert_eq!(app.nav.overlays, vec![Overlay::Rack(2)]);
+    // A channel the song does not have opens nothing.
+    app.settings.last_screen = "drum:9;rack:9".into();
+    app.nav = Navigation::default();
+    app.restore_screen();
+    assert_eq!(app.nav.view, View::Playlist);
+    assert!(app.nav.overlays.is_empty());
+}

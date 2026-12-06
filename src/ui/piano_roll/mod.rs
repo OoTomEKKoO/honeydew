@@ -839,7 +839,6 @@ impl PianoRoll {
             &g,
             (opts.middle_c_is_c4, opts.key_names),
             project_scale(song),
-            color,
             cx,
         );
         if let Some(lane) = lane {
@@ -3277,8 +3276,7 @@ fn paint_slide(painter: &egui::Painter, r: Rect, ink: Color32, m: &crate::metric
 /// The key column, vertical, keyed as the keyboard is (#77). A full-width row per
 /// key in `whiteKey` or `blackKey` while the key is in the project scale `(root, mask)` (every key under Chromatic),
 /// else in `whiteKeyDisabled` or `blackKeyDisabled`, and a 1 px `background` α 0.3 line where two white keys meet
-/// (under each C and F). Each C has a channel-colour bar down its left edge (the root marker colour) and its octave
-/// label in `blackKeyDisabled` (as a root white key's label), left-aligned after the bar and centred on the row. With
+/// (under each C and F). Each C has its octave label, left-aligned and centred on the row. With
 /// `key_names` every other in-scale key's name (no octave) sits there too, but no black key's under Chromatic, in the
 /// C labels' `blackKeyDisabled` (the keyboard's `whiteKeyDisabled` on a white key read too faint at row size, #77).
 fn paint_keys(
@@ -3287,7 +3285,6 @@ fn paint_keys(
     g: &Geom,
     (middle_c_is_c4, key_names): (bool, bool),
     (root, mask): (u8, u16),
-    color: Rgba,
     cx: &UiCtx,
 ) {
     let (c, m) = (&cx.theme.colors, cx.m);
@@ -3297,15 +3294,18 @@ fn paint_keys(
     let black = |key: u8| matches!(key % 12, 1 | 3 | 6 | 8 | 10);
     let line = c.background.to_color32().gamma_multiply(0.3);
     let rows = g.key(keys.bottom()).unwrap_or(0)..=g.key(keys.top()).unwrap_or(TOP_KEY);
+    // Whatever the theme: white keys white and black keys black, as on a piano (the live keyboard's own colours, with the
+    // channel's marker, are for playing; the roll's column is for reading the pitch). Keys out of the scale are a shade
+    // dimmer.
     for key in rows.clone() {
         let fill = match (black(key), in_scale(key, root, mask)) {
-            (false, true) => c.white_key,
-            (false, false) => c.white_key_disabled,
-            (true, true) => c.black_key,
-            (true, false) => c.black_key_disabled,
+            (false, true) => PIANO_WHITE,
+            (false, false) => PIANO_WHITE_OFF,
+            (true, true) => PIANO_BLACK,
+            (true, false) => PIANO_BLACK_OFF,
         };
         let r = row(key);
-        painter.rect_filled(r, 0.0, fill.to_color32());
+        painter.rect_filled(r, 0.0, fill);
         if matches!(key % 12, 0 | 5) {
             painter.rect_filled(r.with_min_y(r.bottom() - px), 0.0, line);
         }
@@ -3316,7 +3316,6 @@ fn paint_keys(
     for key in rows {
         let r = row(key);
         let text = if key % 12 == 0 {
-            painter.rect_filled(r.with_max_x(r.left() + bar), 0.0, color.to_color32());
             octave_label(key, middle_c_is_c4)
         } else if key_names && in_scale(key, root, mask) && !(black(key) && chromatic) {
             key_name(key, false, middle_c_is_c4)
@@ -3329,11 +3328,17 @@ fn paint_keys(
                 Align2::LEFT_CENTER,
                 text,
                 font.clone(),
-                c.black_key_disabled.to_color32(),
+                if black(key) { PIANO_WHITE } else { PIANO_BLACK },
             );
         }
     }
 }
+
+/// The key column's piano colours: white and black keys, and the shade of those out of the scale.
+pub(crate) const PIANO_WHITE: egui::Color32 = egui::Color32::from_rgb(0xF2, 0xF2, 0xF2);
+const PIANO_WHITE_OFF: egui::Color32 = egui::Color32::from_rgb(0xD0, 0xD0, 0xD0);
+const PIANO_BLACK: egui::Color32 = egui::Color32::from_rgb(0x1C, 0x1C, 0x1C);
+const PIANO_BLACK_OFF: egui::Color32 = egui::Color32::from_rgb(0x3A, 0x3A, 0x3A);
 
 #[cfg(test)]
 mod tests;

@@ -643,6 +643,13 @@ pub mod flag {
     pub const SNAKE_TARGET: &str = "snake_target";
 }
 
+/// Whether the press that is still down began on the control `id` itself, not on something drawn over it (the on-screen
+/// keyboard over a card that has scrolled under it): a key played must not hold a knob and bring up its picture.
+fn pressed_on_top(ui: &Ui, id: Id) -> bool {
+    let origin = ui.input(|i| i.pointer.press_origin());
+    origin.is_some_and(|at| crate::ui::topmost_widget_at(ui.ctx(), at) == Some(id))
+}
+
 /// Whether the primary button (or a finger) went down inside `rect` and is still down.
 pub fn held_on(ui: &Ui, rect: Rect) -> bool {
     ui.input(|i| {
@@ -1237,7 +1244,7 @@ pub fn show(
         // A finger besides the pointer's (the first holds a key) counts as well ([`finger_held`]).
         if let Some(p) = leaf.param.filter(|_| bound)
             && !swallowed
-            && (held_on(ui, rect) || finger_held(ui, id))
+            && (held_on(ui, rect) && pressed_on_top(ui, id) || finger_held(ui, id))
         {
             state.held = Some(p);
         }

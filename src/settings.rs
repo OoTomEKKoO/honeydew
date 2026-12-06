@@ -307,6 +307,11 @@ pub struct Settings {
     /// for none.
     #[serde(rename = "lastSong")]
     pub last_song: String,
+    /// The screen at the last exit (our own key): the view and the open rack, as `view[;rack:n]` with the view `playlist`,
+    /// `mixer` or `piano:n`, `drum:n`, `automation:n`, `audio:n` for channel n. The next start opens it again with the
+    /// song ([`crate::app`]); "" for the playlist.
+    #[serde(rename = "lastScreen")]
+    pub last_screen: String,
     /// A start is opening [`Self::last_song`]: still set at the next start, that one was cut short, and it opens no song.
     #[serde(rename = "interruptedWhenLoadingSong")]
     pub interrupted_loading: bool,
@@ -460,6 +465,7 @@ impl Default for Settings {
             sample_memory_limit: 0,
             screen_orientation: 0,
             last_song: String::new(),
+            last_screen: String::new(),
             interrupted_loading: false,
             grid_size: GridSize::Auto,
             version_size_limit: 256,
@@ -932,6 +938,7 @@ mod tests {
             sample_memory_limit: 3,
             screen_orientation: 2,
             last_song: "/songs/Beat.flm".into(),
+            last_screen: "piano:2;rack:1".into(),
             interrupted_loading: true,
             grid_size: GridSize::Note(16, true),
             version_size_limit: 4096,
@@ -1205,6 +1212,7 @@ mod tests {
                 "interruptedWhenLoadingSong",
                 "keyboardKind",
                 "lastAudioFileFormat",
+                "lastScreen",
                 "lastSong",
                 "libraryFolders",
                 "lockpads",
