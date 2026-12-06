@@ -115,6 +115,9 @@ Display: Die GUI lässt sich hier nur eingeschränkt ausprobieren (Tests + ggf. 
   (einmal rückversichern, was gebaut wird), dann ohne weitere Rückfragen codieren, testen, pushen und bis zur fertigen
   APK durchziehen und den Link melden. Pushen ist erlaubt, damit keine Zeit verloren geht. Reine Doku-Commits mit
   `[skip ci]` pushen (Markdown-Dateien lösen ohnehin keinen Build aus). Nach fertiger Antwort/APK eine Push-Nachricht senden **und dem Besitzer immer den Link zur APK nennen** (Actions-Lauf `https://github.com/ootomekkoo/honeydew/actions/runs/<ID>`, Artifact `honeydew-android-debug`); das hilft ihm beim Installieren.
+- **UI-Arbeit: erst PNG-Iteration (Besitzer, Tag 5).** Bei größeren UI-Änderungen (neue Bilder, Overlays, neues Layout) zuerst nur PNG-Vorschauen
+  (`src/ui/snapshot.rs`) schicken und mit dem Besitzer iterieren; **nicht pushen/bauen**, bis er „so bauen" sagt. Kleine Wünsche
+  (Knob tauschen o. ä.) direkt umsetzen. Hat der Besitzer schon „loslegen" gesagt, ohne weitere Rückfrage Code schreiben, testen, pushen und die APK bauen lassen.
 - **Rückfragen über das Fragen-Panel (AskUserQuestion).** Der Besitzer findet das angenehm: Bei Klärungsbedarf, Auswahl
   zwischen Varianten oder uneindeutigen Wünschen lieber öfter ein Fragen-Panel mit 2–4 klaren Optionen (Empfehlung zuerst)
   zeigen, statt zu raten oder lange Textfragen zu stellen. Nur echte Entscheidungen, keine Routinefragen.
