@@ -5123,3 +5123,67 @@ fn rotating_a_pad_with_its_own_length_stays_inside_it() {
     rotate(&mut c, 0, true, (SIG, 0.0));
     assert_eq!(steps_of(&c, 0), [0, 1], "4 wraps to 0 inside the 5 steps");
 }
+
+#[test]
+fn a_clip_longer_than_its_pattern_shows_the_loops_repeats_and_a_tap_there_edits_the_pattern() {
+    // A one-bar pattern (16 steps) shown for two bars: pad 1 has hits on 4 and 12.
+    let mut channel = drums();
+    let c = channel.lanes[0].add_clip(0, 4.0);
+    c.visible_len_beats = 8.0;
+    for step in [4, 12] {
+        tap(c, 1, step);
+    }
+    let mut rig = Rig::new(channel);
+    let clip = rig.song.channels[CH].lanes[0].clips[0].clone();
+    assert_eq!(edit::visible_steps(&clip, SIG), 32);
+    let shown = edit::display_cells(&clip, SIG);
+    let mut cols: Vec<usize> = shown.keys().filter(|k| k.0 == 1).map(|k| k.1).collect();
+    cols.sort_unstable();
+    assert_eq!(cols, [4, 12, 20, 28]);
+    // A tap on the repeat at 20 removes the pattern's step 4.
+    rig.view
+        .apply(&mut rig.song, CH, &StepAction::Toggle { pad: 1, step: 20 });
+    let clip = &rig.song.channels[CH].lanes[0].clips[0];
+    assert_eq!(steps_of(clip, 1), [12]);
+    // A tap past the clip's visible length is not a repeat: it stays where it is.
+    assert_eq!(edit::unfold(clip, 1, 40, SIG), 40);
+}
+
+#[test]
+fn the_dice_moves_one_property_of_the_rows_hits_and_adds_none() {
+    let mut c = clip(4.0);
+    for step in [0, 4, 8, 12] {
+        tap(&mut c, 2, step);
+    }
+    tap(&mut c, 3, 0);
+    let before = c.events.clone();
+    edit::randomize_prop(&mut c, 2, &[], (Prop::Velocity, 0.5), 9, SIG);
+    assert_eq!(c.events.len(), before.len(), "no hit is added or removed");
+    assert_ne!(c.events, before, "the velocities moved");
+    let value = |e: &Event, p: Prop| p.get(e).unwrap();
+    for (a, b) in c.events.iter().zip(&before) {
+        // Positions, pans and the other row are as they were.
+        assert_eq!(a.pos(), b.pos());
+        assert_eq!(value(a, Prop::Pan), value(b, Prop::Pan));
+        assert!(value(a, Prop::Velocity) >= 1);
+    }
+    let pad3 = |events: &[Event]| {
+        events
+            .iter()
+            .copied()
+            .find(|e| edit::cell_of(e, SIG).is_some_and(|c| c.0 == 3))
+    };
+    assert_eq!(pad3(&c.events), pad3(&before), "pad 3 is untouched");
+    // Only the given steps while there are any.
+    let mut d = clip(4.0);
+    for step in [0, 4, 8] {
+        tap(&mut d, 2, step);
+    }
+    let before = d.events.clone();
+    edit::randomize_prop(&mut d, 2, &[4], (Prop::Pan, 1.0), 3, SIG);
+    assert_eq!(d.events[0], before[0]);
+    assert_eq!(d.events[2], before[2]);
+    // Chance stays in 0…100.
+    edit::randomize_prop(&mut d, 2, &[], (Prop::Chance, 1.0), 5, SIG);
+    assert!(d.events.iter().all(|e| value(e, Prop::Chance) <= 100));
+}

@@ -528,6 +528,10 @@ pub fn show(state: &mut State, ui: &mut egui::Ui, app: &mut AppCtx, channel: usi
         edit_kit(kit, &action);
         match action {
             StepAction::Swing { final_edit, .. } => app.song_edited(final_edit),
+            // A strip field's preview writes the pattern while it is dragged, its last edit closes the undo step.
+            StepAction::Euclid { final_edit, .. } | StepAction::Roll { final_edit, .. } => {
+                app.song_edited(final_edit);
+            }
             // The play loop is no edit; the playhead is the transport's.
             StepAction::PlayLoop(_) => {}
             StepAction::SetPlayhead(tick) => app.set_playhead(tick),

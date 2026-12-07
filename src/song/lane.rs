@@ -333,10 +333,17 @@ impl Clip {
         start: u64,
         end: u64,
         min_pass: f64,
-    ) -> impl Iterator<Item = (u64, &Event)> {
+    ) -> Box<dyn Iterator<Item = (u64, &Event)> + '_> {
         let plays = (self.events.len() as f64 / MAX_PLAYS_A_PIXEL).max(1.0);
         let wide = self.loop_ticks().is_some_and(|lp| lp >= min_pass * plays);
-        self.events_in_song_range(start, if wide { end } else { start })
+        let end = if wide { end } else { start };
+        if self.file.pad_cycles.is_empty() {
+            return Box::new(self.events_in_song_range(start, end));
+        }
+        // Pads with a cycle of their own play free-running: draw what plays ([`Self::drum_plays`]), in time order.
+        let mut drawn: Vec<_> = self.drum_plays(start, end).collect();
+        drawn.sort_by_key(|p| p.0);
+        Box::new(drawn.into_iter())
     }
 
     /// The own cycle of drum pad `pad`, if its step lane has a length of its own ([`PadCycle`]).

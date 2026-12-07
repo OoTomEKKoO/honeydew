@@ -3053,10 +3053,13 @@ pub fn unlink_loop(clip: &mut Clip) -> bool {
         return false;
     }
     let start = u64::from(clip.start_tick);
-    let plays = || clip.events_in_song_range(start, end_tick(clip).ceil() as u64);
-    let events = plays()
+    // A drums clip's pads with a cycle of their own are written out as they play ([`Clip::drum_plays`]).
+    let plays = || clip.drum_plays(start, end_tick(clip).ceil() as u64);
+    let mut events: Vec<Event> = plays()
         .map(|(tick, e)| at_pos(*e, (tick - start) as u32))
         .collect();
+    // A cycle's plays come after the loop's: a clip's events are sorted by position.
+    events.sort_by_key(Event::pos);
     // An automation point's segment shape goes with each of its plays.
     let mut shapes: Vec<_> = (plays())
         .filter_map(|(tick, e)| match *e {
@@ -3071,6 +3074,8 @@ pub fn unlink_loop(clip: &mut Clip) -> bool {
     shapes.dedup_by_key(|s| s.0);
     let visible = clip.visible_ticks() / f64::from(PPQ);
     (clip.events, clip.file.shapes) = (events, shapes);
+    // What the cycles played is written out now.
+    clip.file.pad_cycles.clear();
     (
         clip.loop_len_beats,
         clip.visible_len_beats,

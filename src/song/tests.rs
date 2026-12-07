@@ -2652,3 +2652,31 @@ fn a_chance_draw_is_stable_and_matches_the_percent_over_many_passes() {
         Event::chance_plays(50, 4096, 2)
     );
 }
+
+#[test]
+fn the_playlist_draws_a_pad_cycle_as_it_plays_and_unlinking_writes_it_out() {
+    let mut lane = Lane::new(LaneKind::Drums);
+    let clip = lane.add_clip(0, 4.0);
+    clip.visible_len_beats = 8.0;
+    clip.events = vec![cycle_hit(0, 1), cycle_hit(3 * 32, 1)];
+    clip.file.pad_cycles = vec![PadCycle {
+        pad: 1,
+        len_ticks: 7 * 32,
+        offset_ticks: 0,
+    }];
+    let drawn: Vec<u64> = clip
+        .plays_to_draw(0, 32 * 32, 0.0)
+        .map(|(t, _)| t / 32)
+        .collect();
+    // Free-running, in time order: 0 3 | 7 10 | 14 17 | 21 24 | 28 31.
+    assert_eq!(drawn, [0, 3, 7, 10, 14, 17, 21, 24, 28, 31]);
+    let id = clip.id;
+    assert!(crate::ui::clips::unlink_loop(&mut lane.clips[0]));
+    let clip = lane.clips.iter().find(|c| c.id == id).unwrap();
+    assert!(
+        clip.file.pad_cycles.is_empty(),
+        "written out, no cycle left"
+    );
+    let steps: Vec<u32> = clip.events.iter().map(|e| e.pos() / 32).collect();
+    assert_eq!(steps, [0, 3, 7, 10, 14, 17, 21, 24, 28, 31]);
+}

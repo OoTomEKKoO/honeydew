@@ -279,6 +279,8 @@ pub enum StepAction {
         pad: u8,
         hits: usize,
         rotation: usize,
+        /// False while a field drag previews it: the host keeps the undo step open.
+        final_edit: bool,
     },
     /// The strip's `RANDOM` `ROLL`: a fresh pattern with the chance `density` per step and velocities lowered by up to
     /// `variation` (both 0…1). `seed` makes it repeatable.
@@ -286,6 +288,16 @@ pub enum StepAction {
         pad: u8,
         density: f32,
         variation: f32,
+        seed: u64,
+        /// False while a field drag previews it.
+        final_edit: bool,
+    },
+    /// The strip's dice: the shown graph-lane property `prop` of the hits of row `pad` (only the selected steps, while
+    /// steps are selected) moves by a random amount up to `amount` (0…1) of its range. It sets no hit.
+    RandomProp {
+        pad: u8,
+        prop: Prop,
+        amount: f32,
         seed: u64,
     },
     /// The strip's `RANDOM` `MUT`: each step of the pad flips with half the chance `amount` (0…1).
@@ -639,6 +651,8 @@ struct RowLook<'a> {
     cycles: &'a [(u8, usize)],
     /// L·d: the steps starting before the loop's end.
     loop_steps: f64,
+    /// The steps of the clip's visible length: past the loop's, its repeats show paler.
+    visible_steps: f64,
     d: usize,
     /// `controlFill`, `moduleFill`.
     shades: [Color32; 2],
@@ -1028,6 +1042,9 @@ impl StepSeqView {
             hits: &hits,
             cycles: &cycles,
             loop_steps: loop_beats * d as f64,
+            visible_steps: clip.map_or(0.0, |c| {
+                edit::visible_steps(c, sig).min(edit::MAX_STEPS) as f64
+            }),
             d,
             shades: [colors.control_fill, colors.module_fill].map(|c| c.to_color32()),
             bg,
@@ -1228,7 +1245,12 @@ impl StepSeqView {
         let whole = ui.max_rect();
         let seq_rect = whole.with_min_y(whole.bottom() - m.u(self.seq.reserve()));
         let seq_pad = u8::try_from(self.selected).unwrap_or(0);
-        let seq_action = self.seq.show(ui, cx, seq_rect, (clip, sig, seq_pad), ink);
+        let seq_prop = (graph_lane::DRUM_PROPS.get(self.graph.item))
+            .copied()
+            .unwrap_or(Prop::Velocity);
+        let seq_action = self
+            .seq
+            .show(ui, cx, seq_rect, (clip, sig, seq_pad, seq_prop), ink);
         let out = overlays(
             &mut self.overlay,
             ui.ctx(),
@@ -1311,7 +1333,11 @@ impl StepSeqView {
             let own = (look.cycles.iter())
                 .find(|c| usize::from(c.0) == row)
                 .map(|c| c.1)
-                .filter(|&len| step >= len && (step as f64) < look.loop_steps);
+                .filter(|&len| {
+                    step >= len && (step as f64) < look.visible_steps.max(look.loop_steps)
+                });
+            // A repeat of the loop (the clip is longer than its pattern) is paler too.
+            let beyond = step as f64 >= look.loop_steps && (step as f64) < look.visible_steps;
             if own.is_some_and(|len| step % len == 0) {
                 let line =
                     Rect::from_x_y_ranges(cell.left()..=cell.left() + 2.0 / l.ppp, cell.y_range());
@@ -1330,7 +1356,7 @@ impl StepSeqView {
             let value = look.prop.get(&e).unwrap_or(0);
             let fill = hit_color(&look.tints, look.prop, value, selected);
             // A repeat of the pad's cycle is the same hit, paler.
-            let fill = if own.is_some() {
+            let fill = if own.is_some() || beyond {
                 fill.lerp_to_gamma(shade, 0.55)
             } else {
                 fill
@@ -1848,6 +1874,7 @@ impl StepSeqView {
                 pad,
                 hits,
                 rotation,
+                ..
             } => {
                 let Remembered { velocity, pan, .. } = self.remembered;
                 edit::euclid(clip, pad, (hits, rotation), (velocity, pan), swing);
@@ -1857,6 +1884,7 @@ impl StepSeqView {
                 density,
                 variation,
                 seed,
+                ..
             } => {
                 let Remembered { velocity, pan, .. } = self.remembered;
                 edit::roll(
@@ -1867,6 +1895,19 @@ impl StepSeqView {
                     (velocity, pan),
                     swing,
                 );
+            }
+            &StepAction::RandomProp {
+                pad,
+                prop,
+                amount,
+                seed,
+            } => {
+                // The selected steps are columns of the grid: each is the pattern step it stands for.
+                let steps: Vec<usize> = (self.selection.iter())
+                    .filter(|c| c.0 == pad)
+                    .map(|c| edit::unfold(clip, pad, c.1, sig))
+                    .collect();
+                edit::randomize_prop(clip, pad, &steps, (prop, amount), seed, sig);
             }
             &StepAction::Mutate { pad, amount, seed } => {
                 let Remembered { velocity, pan, .. } = self.remembered;
@@ -1941,6 +1982,7 @@ impl StepSeqView {
                 | StepAction::Rotate { .. }
                 | StepAction::Euclid { .. }
                 | StepAction::Roll { .. }
+                | StepAction::RandomProp { .. }
                 | StepAction::Mutate { .. }
                 | StepAction::CopySteps { .. }
                 | StepAction::DeleteSteps { .. }
@@ -2194,7 +2236,9 @@ fn backdrop(ctx: &Context, id: Id) -> bool {
 /// `action` with the (pad, step) cells of a grid gesture turned from columns into pattern steps ([`edit::unfold`]), `None`
 /// when no pad of the clip has a cycle of its own or the action names no cells (then it is used as it is).
 fn fold_cells(clip: &Clip, sig: TimeSig, action: &StepAction) -> Option<StepAction> {
-    if clip.file.pad_cycles.is_empty() {
+    if clip.file.pad_cycles.is_empty()
+        && edit::visible_steps(clip, sig) <= edit::loop_steps(clip, sig)
+    {
         return None;
     }
     let cell = |&(pad, step): &(u8, usize)| (pad, edit::unfold(clip, pad, step, sig));

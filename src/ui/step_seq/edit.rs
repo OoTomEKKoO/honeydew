@@ -406,8 +406,22 @@ pub fn lane_span(clip: &Clip, pad: u8, sig: TimeSig) -> (usize, usize) {
 pub fn unfold(clip: &Clip, pad: u8, column: usize, sig: TimeSig) -> usize {
     match cycle_of(clip, pad, sig) {
         Some((len, ofs)) => (column + ofs) % len,
-        None => column,
+        // A column past the loop but inside the clip's visible length is a repeat of the loop.
+        None => {
+            let n = loop_steps(clip, sig);
+            if n > 0 && column >= n && column < visible_steps(clip, sig) {
+                column % n
+            } else {
+                column
+            }
+        }
     }
+}
+
+/// The steps of the clip's visible length: the loop's repeats show in the grid too.
+pub fn visible_steps(clip: &Clip, sig: TimeSig) -> usize {
+    // `as` saturates: NaN and negatives give 0.
+    (clip.visible_ticks() / f64::from(PPQ) * f64::from(sig.steps_per_beat())).round() as usize
 }
 
 /// Sets a pad's own length and offset in steps. A length of at least the clip's loop with no offset is no cycle (the pad
@@ -523,19 +537,65 @@ pub fn mutate(
 /// by its offset ([`unfold`]), and not the hits past the cycle, which are silent. Other pads are as in [`cells`].
 pub fn display_cells(clip: &Clip, sig: TimeSig) -> HashMap<(u8, usize), &Event> {
     let mut shown = cells(clip, sig);
-    if clip.file.pad_cycles.is_empty() {
+    let (n, visible) = (
+        loop_steps(clip, sig),
+        visible_steps(clip, sig).min(MAX_STEPS),
+    );
+    if clip.file.pad_cycles.is_empty() && visible <= n {
         return shown;
     }
     let pattern = shown.clone();
-    let columns = loop_steps(clip, sig).min(MAX_STEPS);
     for c in &clip.file.pad_cycles {
         shown.retain(|&(pad, _), _| pad != c.pad);
-        for column in 0..columns {
+    }
+    // A pad with a cycle of its own shows it over the whole clip, rotated by its offset; the others show the loop's
+    // repeats past the loop.
+    for c in &clip.file.pad_cycles {
+        for column in 0..n.max(visible).min(MAX_STEPS) {
             let step = unfold(clip, c.pad, column, sig);
             if let Some(&e) = pattern.get(&(c.pad, step)) {
                 shown.insert((c.pad, column), e);
             }
         }
     }
+    if n > 0 {
+        for (&(pad, step), &e) in &pattern {
+            if step >= n || clip.pad_cycle(pad).is_some() {
+                continue;
+            }
+            let mut column = step + n;
+            while column < visible {
+                shown.insert((pad, column), e);
+                column += n;
+            }
+        }
+    }
     shown
+}
+
+/// The dice of the shown graph-lane property: `prop` of the hits of row `pad` moves by a random amount of up to `amount`
+/// (0…1) of its range, either way, kept inside it. Only the hits on `steps` (pattern steps) while there are any given,
+/// else all the row's. No hit is added or removed.
+pub fn randomize_prop(
+    clip: &mut Clip,
+    pad: u8,
+    steps: &[usize],
+    (prop, amount): (Prop, f32),
+    seed: u64,
+    sig: TimeSig,
+) {
+    let mut state = seed | 1;
+    let amount = amount.clamp(0.0, 1.0);
+    for e in &mut clip.events {
+        if pad_of(e) != Some(pad) {
+            continue;
+        }
+        if !steps.is_empty() && !steps.contains(&step_of(e.pos(), sig)) {
+            continue;
+        }
+        let Some(now) = prop.get(e) else { continue };
+        // From −1 to 1, then the range's share; the stored law keeps a value in its limits.
+        let shift = (next(&mut state) * 2.0 - 1.0) * amount;
+        prop.set(e, prop.stored(prop.frac(now) + shift));
+    }
 }
