@@ -134,13 +134,14 @@ impl HoneydewApp {
             audio,
             ..
         } = bounce;
-        let title = self.song.title.trim();
-        let title = if title.is_empty() { "Bounce" } else { title };
-        let name = std::path::PathBuf::from(format!("{title} Bounce.wav"));
         let bytes = float32_wav(rate, &audio);
-        // In a folder of the song's name inside `My Recordings`: a project's bounces are together.
-        let folder = self.song.title.trim().to_string();
-        let Some(path) = self.files.keep_bounce(&folder, &name, bytes) else {
+        // In a folder of the project's name inside `My Recordings`, named after the channel and counting up.
+        let channel =
+            (self.song.channels.get(request.channel)).map_or("Bounce", |c| c.name.as_str());
+        let Some(path) =
+            self.files
+                .keep_bounce(&self.song.title.clone(), &channel.to_owned(), bytes)
+        else {
             return;
         };
         let place = Place::Insert {

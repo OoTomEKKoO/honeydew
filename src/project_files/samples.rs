@@ -140,11 +140,11 @@ impl ProjectFiles {
         Some(kept)
     }
 
-    /// A bounce of a song, kept in a folder of its own inside the user's [`RECORDINGS_FOLDER`] named after the song
-    /// (`folder`, cleaned of what a file name cannot hold; an empty one is "Bounces"), so that the bounces of a project
-    /// are together and not among every recording. A free `name (n)` where the name is taken, nothing overwritten.
-    /// Returns where it is kept.
-    pub fn keep_bounce(&mut self, folder: &str, name: &Path, bytes: Vec<u8>) -> Option<PathBuf> {
+    /// A bounce of channel `channel` of a song, kept in a folder named after the project (its file's name, else the song's
+    /// title `title`, else "New Song") inside the user's [`RECORDINGS_FOLDER`], so that the bounces of a project are
+    /// together. The file is named after the channel and counts up: `Lead 1.wav`, `Lead 2.wav`, … nothing is overwritten.
+    /// Names are cleaned of what a file name cannot hold. Returns where it is kept.
+    pub fn keep_bounce(&mut self, title: &str, channel: &str, bytes: Vec<u8>) -> Option<PathBuf> {
         let base = match self.recordings_dir() {
             Some(Ok(dir)) => dir,
             _ => self
@@ -152,20 +152,37 @@ impl ProjectFiles {
                 .unwrap_or(Path::new(""))
                 .join(RECORDINGS_FOLDER),
         };
-        let clean: String = (folder.chars())
-            .map(|c| {
-                if "/\\:*?\"<>|".contains(c) || c.is_control() {
-                    '_'
-                } else {
-                    c
-                }
-            })
-            .collect();
-        let clean = clean.trim().trim_matches('.');
-        let clean = if clean.is_empty() { "Bounces" } else { clean };
-        let dir = base.join(clean);
-        let kept = self.keep_audio(&dir, name, bytes)?;
-        self.flash = Some(format!("Bounce saved to {RECORDINGS_FOLDER}/{clean}"));
+        let clean = |name: &str, empty: &str| -> String {
+            let name: String = (name.chars())
+                .map(|c| {
+                    if "/\\:*?\"<>|".contains(c) || c.is_control() {
+                        '_'
+                    } else {
+                        c
+                    }
+                })
+                .collect();
+            let name = name.trim().trim_matches('.');
+            if name.is_empty() { empty } else { name }.to_owned()
+        };
+        let project = match self
+            .path
+            .as_deref()
+            .map(super::stem)
+            .filter(|s| !s.is_empty())
+        {
+            Some(stem) => stem,
+            None => title.trim().to_owned(),
+        };
+        let folder = clean(&project, "New Song");
+        let channel = clean(channel, "Bounce");
+        let dir = base.join(&folder);
+        // The first free number: `Lead 1`, then `Lead 2`, …
+        let n = (1..)
+            .find(|n| !self.taken(&dir.join(format!("{channel} {n}.wav"))))
+            .expect("an unbounded range has a free number");
+        let kept = self.keep_audio(&dir, Path::new(&format!("{channel} {n}.wav")), bytes)?;
+        self.flash = Some(format!("Bounce saved to {RECORDINGS_FOLDER}/{folder}"));
         Some(kept)
     }
 
