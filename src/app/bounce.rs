@@ -138,9 +138,9 @@ impl HoneydewApp {
         // In a folder of the project's name inside `My Recordings`, named after the channel and counting up.
         let channel =
             (self.song.channels.get(request.channel)).map_or("Bounce", |c| c.name.as_str());
-        let Some(path) =
-            self.files
-                .keep_bounce(&self.song.title.clone(), &channel.to_owned(), bytes)
+        let Some(path) = self
+            .files
+            .keep_bounce(&self.song.title.clone(), channel, bytes)
         else {
             return;
         };

@@ -3704,10 +3704,11 @@ fn the_graph_tab_wins_over_a_cut_off_header() {
     rig.click(seen(&rig, 9));
     rig.click(pos2(44.8, 310.0));
     assert_eq!((rig.view.graph.open, rig.view.graph.item), (true, 0));
-    // Beside the tab the header takes its tap.
+    // Beside the graph tab sits the SEQ tab, which covers the rest of that thin header part: it takes the tap.
     rig.click(row_4);
     rig.click(seen(&rig, 9) + vec2(45.0, 0.0));
-    assert_eq!((rig.view.graph.open, rig.view.selected), (false, 9));
+    assert_eq!((rig.view.graph.open, rig.view.selected), (false, 0));
+    assert!(rig.view.seq.open);
 }
 
 #[test]
