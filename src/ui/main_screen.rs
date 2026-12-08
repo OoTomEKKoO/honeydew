@@ -2625,6 +2625,87 @@ pub(crate) fn preview_transport(ui: &mut egui::Ui, cx: &UiCtx, bar: Rect, rack: 
     draw("hide", slots.hide, BarButton::icon(IconId::Hide));
 }
 
+/// A picture of the transport bar with the step pads' switch (design stage, preview pictures only): the real slots and
+/// button look; the new button sits right of the keyboard settings' one, which pushes the clip editor's one on, and shows a
+/// 16-step grid. `pads` lights it.
+#[cfg(test)]
+pub(crate) fn preview_transport_pads(ui: &mut egui::Ui, cx: &UiCtx, bar: Rect, pads: bool) {
+    let m = cx.m;
+    let slots = transport_slots(bar, bar.top(), false, false, false, m);
+    let b = m.u(SLOT_W);
+    ui.painter()
+        .rect_filled(bar, 0.0, cx.theme.colors.background.to_color32());
+    let mut draw = |name: &str, slot: Rect, look: BarButton| {
+        bar_button(ui, cx, Id::new(("preview", name.to_owned())), slot, look);
+    };
+    draw("mixer", slots.mixer, BarButton::icon(IconId::Mixer).ring());
+    draw(
+        "keys",
+        slots.keys,
+        BarButton::icon(IconId::KeyboardSettings).ring(),
+    );
+    // The clip editor's button a slot on, for the new switch.
+    draw(
+        "clip",
+        slots.clip_editor.translate(vec2(b, 0.0)),
+        BarButton::icon(IconId::MidiClip).ring(),
+    );
+    draw(
+        "browser",
+        slots.browser,
+        BarButton::icon(IconId::SampleBrowser).ring(),
+    );
+    draw(
+        "navigator",
+        slots.navigator,
+        BarButton::icon(IconId::Navigator).ring(),
+    );
+    draw(
+        "rec",
+        slots.rec,
+        BarButton::icon(IconId::Record).caption("REC"),
+    );
+    draw(
+        "rewind",
+        slots.rewind,
+        BarButton::icon(IconId::Rewind).caption("REWIND"),
+    );
+    draw("play", slots.play, BarButton::icon(IconId::Play).ring());
+    draw("bpm", slots.bpm, BarButton::default().caption("BPM"));
+    draw(
+        "control",
+        slots.control,
+        BarButton::icon(IconId::Knob).caption("CONTROL"),
+    );
+    draw("undo", slots.undo, BarButton::icon(IconId::Undo));
+    draw("redo", slots.redo, BarButton::icon(IconId::Redo));
+    draw("hide", slots.hide, BarButton::icon(IconId::Hide));
+    // The new switch: a 16-step grid.
+    let grid = slots.keys.translate(vec2(b, 0.0));
+    let look = BarButton::default().lit(pads).ring();
+    bar_button(ui, cx, Id::new(("preview", "pads")), grid, look);
+    let content = content_rect(grid, false, m);
+    let colors = &cx.theme.colors;
+    let ink = if pads {
+        colors.control_fill.to_color32()
+    } else {
+        colors.text.to_color32()
+    };
+    let side = content.width() * 0.56;
+    let gap = side * 0.12;
+    let cell = (side - 3.0 * gap) / 4.0;
+    let origin = content.center() - vec2(side / 2.0, side / 2.0);
+    for row in 0..4 {
+        for col in 0..4 {
+            let r = Rect::from_min_size(
+                origin + vec2(col as f32 * (cell + gap), row as f32 * (cell + gap)),
+                vec2(cell, cell),
+            );
+            ui.painter().rect_filled(r, cell * 0.2, ink);
+        }
+    }
+}
+
 /// The song scale's name in the bar: the short root name and the scale, e.g. `G Minor Natural`, while the project
 /// scale is not Chromatic.
 pub fn scale_name(song: &Song) -> Option<String> {
