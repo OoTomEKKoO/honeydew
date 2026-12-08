@@ -3305,18 +3305,21 @@ fn draft_pad(
         colors.control_fill
     };
     p.rect_filled(r, round, base.to_color32());
-    if look.set {
+    // A set step is only a glowing ring in the channel colour (no fill); a held one is filled and its ring swells.
+    let r = if look.held { r.expand(0.12 * u) } else { r };
+    if look.held || look.flash {
         let fill = if look.flash {
             ink.lerp_to_gamma(colors.text.to_color32(), 0.35)
         } else {
             ink.gamma_multiply(0.3)
         };
         p.rect_filled(r, round, fill);
-        let w = if look.held { 0.22 * u } else { 0.1 * u };
+    }
+    if look.set {
         p.rect_stroke(
             r,
             round,
-            egui::Stroke::new(w, ink),
+            egui::Stroke::new(0.22 * u, ink),
             egui::StrokeKind::Inside,
         );
     }

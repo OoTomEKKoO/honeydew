@@ -2684,15 +2684,16 @@ pub(crate) fn preview_transport_pads(ui: &mut egui::Ui, cx: &UiCtx, bar: Rect, p
     let grid = slots.keys;
     let look = BarButton::default().lit(pads).ring();
     bar_button(ui, cx, Id::new(("preview", "pads")), grid, look);
-    for (k, word) in ["CLEAR", "SHIFT"].into_iter().enumerate() {
-        let slot = slots
-            .clip_editor
-            .translate(vec2(b * (1.0 + 1.25 * (k as f32 + 1.0)), 0.0));
-        let r = Rect::from_center_size(slot.center(), vec2(b * 1.15, slot.height() * 0.62));
+    // CLEAR after the clip editor, SHIFT left of the undo arrow: square-cornered, thin frame, a tall button.
+    for (word, slot) in [
+        ("CLEAR", slots.clip_editor.translate(vec2(b * 2.25, 0.0))),
+        ("SHIFT", slots.undo.translate(vec2(-b * 1.25, 0.0))),
+    ] {
+        let r = Rect::from_center_size(slot.center(), vec2(b * 1.15, slot.height() * 0.9));
         let c = cx.theme.colors.text.to_color32();
         ui.painter().rect_stroke(
             r,
-            r.height() * 0.5,
+            r.height() * 0.12,
             egui::Stroke::new(1.0_f32, c),
             egui::StrokeKind::Inside,
         );
