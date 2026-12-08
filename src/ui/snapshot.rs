@@ -3270,524 +3270,715 @@ fn the_trance_delay_draft_is_written_as_a_picture() {
     });
 }
 
-/// One pad of the step-pads draft: a square, empty (dark), set (ring in `ink`), just struck (filled), under the playhead
-/// (white ring) or held (thick ring, brighter fill); `dim` is a step past the row's own length.
-#[allow(clippy::too_many_arguments)]
-fn draft_step_pad(
-    p: &egui::Painter,
-    u: f32,
-    r: Rect,
-    n: usize,
-    (set, flash, playhead, held, dim): (bool, bool, bool, bool, bool),
-    ink: Color32,
-) {
-    let round = 0.45 * u;
-    let base = if dim {
-        Color32::from_rgb(22, 23, 27)
+/// The accent of everything that is a parameter lock in the drafts (pads' corners, knobs, bars).
+const LOCK: Color32 = Color32::from_rgb(255, 184, 76);
+const PAD_GREY: Color32 = Color32::from_rgb(128, 129, 134);
+
+/// How one pad of the step-pads draft looks.
+#[derive(Clone, Copy, Default)]
+struct PadLook {
+    set: bool,
+    flash: bool,
+    playhead: bool,
+    held: bool,
+    dim: bool,
+    lock: bool,
+}
+
+/// One pad: dark when empty, a solid dimmed channel colour when set, fully lit when just struck, a white ring under the
+/// playhead, an amber ring while held, a small amber corner when it carries parameter locks, hatched past the row's end.
+fn draft_pad(p: &egui::Painter, u: f32, r: Rect, n: usize, look: PadLook, ink: Color32) {
+    let round = 0.5 * u;
+    let mix = |a: Color32, k: f32| {
+        Color32::from_rgb(
+            (f32::from(a.r()) * k) as u8,
+            (f32::from(a.g()) * k) as u8,
+            (f32::from(a.b()) * k) as u8,
+        )
+    };
+    let base = if look.dim {
+        Color32::from_rgb(22, 23, 26)
     } else {
-        Color32::from_rgb(33, 34, 40)
+        Color32::from_rgb(33, 34, 38)
     };
     p.rect_filled(r, round, base);
+    if look.set {
+        p.rect_filled(r, round, if look.flash { ink } else { mix(ink, 0.55) });
+        if look.flash {
+            // The strike: a lighter core.
+            p.rect_filled(
+                r.shrink(0.9 * u),
+                round,
+                Color32::from_rgba_unmultiplied(255, 255, 255, 70),
+            );
+        }
+    }
+    let border = if look.set {
+        ink
+    } else {
+        Color32::from_rgb(52, 54, 60)
+    };
+    let width = if look.set { 0.1 * u } else { 0.06 * u };
     p.rect_stroke(
         r,
         round,
-        egui::Stroke::new(0.06 * u, Color32::from_rgb(52, 54, 62)),
+        egui::Stroke::new(width, border),
         egui::StrokeKind::Inside,
     );
-    if dim {
-        // Hatching: this step does not exist in this row.
-        for k in 0..6 {
-            let o = k as f32 * 0.8 * u;
+    if look.dim {
+        for k in 0..8 {
+            let o = k as f32 * 0.9 * u;
             let a = pos2(r.left() + 0.3 * u + o, r.bottom() - 0.3 * u);
-            let b = pos2(r.left() + 0.3 * u + o + 1.0 * u, r.top() + 0.3 * u);
-            if b.x < r.right() {
+            let b = pos2(r.left() + 0.3 * u + o + 1.2 * u, r.top() + 0.3 * u);
+            if b.x < r.right() - 0.2 * u {
                 p.line_segment(
                     [a, b],
-                    egui::Stroke::new(0.05 * u, Color32::from_rgb(44, 46, 54)),
+                    egui::Stroke::new(0.05 * u, Color32::from_rgb(40, 42, 48)),
                 );
             }
         }
     }
-    if set {
-        let fill = if flash {
-            ink
-        } else {
-            Color32::from_rgba_unmultiplied(ink.r(), ink.g(), ink.b(), if held { 120 } else { 46 })
-        };
-        p.rect_filled(r.shrink(0.1 * u), round, fill);
-        let w = if held { 0.2 * u } else { 0.11 * u };
+    if look.playhead {
         p.rect_stroke(
-            r,
-            round,
-            egui::Stroke::new(w, ink),
-            egui::StrokeKind::Inside,
-        );
-    }
-    if playhead {
-        p.rect_stroke(
-            r.expand(0.05 * u),
+            r.expand(0.06 * u),
             round,
             egui::Stroke::new(0.17 * u, Color32::WHITE),
             egui::StrokeKind::Inside,
         );
     }
-    let beat = (n - 1).is_multiple_of(4);
-    let tint = if beat {
-        Color32::from_gray(170)
+    if look.held {
+        p.rect_stroke(
+            r.expand(0.12 * u),
+            round,
+            egui::Stroke::new(0.22 * u, LOCK),
+            egui::StrokeKind::Inside,
+        );
+    }
+    if look.lock {
+        let c = r.right_top();
+        p.add(egui::Shape::convex_polygon(
+            vec![c - vec2(1.5 * u, 0.0), c, c + vec2(0.0, 1.5 * u)],
+            LOCK,
+            egui::Stroke::NONE,
+        ));
+    }
+    let tint = if (n - 1).is_multiple_of(4) {
+        Color32::from_gray(200)
     } else {
-        Color32::from_gray(95)
+        PAD_GREY
+    };
+    let tint = if look.set {
+        Color32::from_gray(235)
+    } else {
+        tint
     };
     t(
         p,
         u,
-        r.left_bottom() + vec2(0.5 * u, -0.55 * u),
+        r.left_top() + vec2(0.7 * u, 0.9 * u),
         egui::Align2::LEFT_CENTER,
         &n.to_string(),
-        0.5,
+        0.75,
         tint,
     );
 }
 
-/// Draft: the step pads (after Groove Rider 2's pads, Elektron style) in place of the play pads, on a phone in portrait.
+/// A knob of the draft's rack card: the ring to `v`, the saved value as a tick when a lock moved it (`lock`), the value in
+/// the middle and the name under it.
+fn draft_knob(
+    p: &egui::Painter,
+    u: f32,
+    c: egui::Pos2,
+    name: &str,
+    text: &str,
+    v: f32,
+    lock: Option<f32>,
+    ink: Color32,
+) {
+    let radius = 1.05 * u;
+    let start = std::f32::consts::PI * 0.75;
+    let full = std::f32::consts::PI * 1.5;
+    let arc = |to: f32, w: f32, col: Color32, r: f32| {
+        let pts: Vec<egui::Pos2> = (0..=28)
+            .map(|k| {
+                let a = start + full * to * k as f32 / 28.0;
+                c + vec2(a.cos(), a.sin()) * r
+            })
+            .collect();
+        p.add(egui::Shape::line(pts, egui::Stroke::new(w, col)));
+    };
+    arc(1.0, 0.16 * u, Color32::from_rgb(52, 54, 62), radius);
+    match lock {
+        None => {
+            if v > 0.0 {
+                arc(v, 0.2 * u, ink, radius);
+            }
+        }
+        Some(l) => {
+            // The saved value stays as a ring in the channel colour, thin; the lock is the amber arc over it, with a tick.
+            arc(v, 0.1 * u, ink.gamma_multiply(0.55), radius + 0.3 * u);
+            arc(l, 0.24 * u, LOCK, radius);
+            let a = start + full * v;
+            let (i, o) = (radius - 0.25 * u, radius + 0.55 * u);
+            p.line_segment(
+                [
+                    c + vec2(a.cos(), a.sin()) * i,
+                    c + vec2(a.cos(), a.sin()) * o,
+                ],
+                egui::Stroke::new(0.1 * u, Color32::from_gray(200)),
+            );
+        }
+    }
+    let cc = egui::Align2::CENTER_CENTER;
+    t(
+        p,
+        u,
+        c,
+        cc,
+        text,
+        0.65,
+        if lock.is_some() {
+            LOCK
+        } else {
+            Color32::from_gray(225)
+        },
+    );
+    t(p, u, c + vec2(0.0, 1.9 * u), cc, name, 0.55, PAD_GREY);
+}
+
+/// A padlock of `size` U at `c`, in `col`.
+fn draft_padlock(p: &egui::Painter, u: f32, c: egui::Pos2, size: f32, col: Color32) {
+    let body = Rect::from_center_size(
+        c + vec2(0.0, 0.2 * size * u),
+        vec2(0.8 * size * u, 0.6 * size * u),
+    );
+    p.rect_filled(body, 0.1 * size * u, col);
+    let pts: Vec<egui::Pos2> = (0..=12)
+        .map(|k| {
+            let a = std::f32::consts::PI * (1.0 + k as f32 / 12.0);
+            c + vec2(0.0, -0.1 * size * u) + vec2(a.cos(), a.sin()) * 0.28 * size * u
+        })
+        .collect();
+    p.add(egui::Shape::line(
+        pts,
+        egui::Stroke::new(0.1 * size * u, col),
+    ));
+}
+
+/// A numbered callout of the draft.
+fn draft_callout(p: &egui::Painter, u: f32, c: egui::Pos2, n: usize) {
+    p.circle_filled(c, 0.7 * u, Color32::from_rgb(70, 140, 255));
+    t(
+        p,
+        u,
+        c,
+        egui::Align2::CENTER_CENTER,
+        &n.to_string(),
+        0.8,
+        Color32::WHITE,
+    );
+}
+
+/// Draft: the step pads beside the unchanged step sequencer, with parameter locks per held step (see the owner's brief).
 #[test]
 fn the_step_pads_draft_is_written_as_pictures() {
     let ink = Color32::from_rgb(237, 70, 86);
-    let grey = Color32::from_gray(150);
     let al = egui::Align2::LEFT_CENTER;
     let cc = egui::Align2::CENTER_CENTER;
-    // The phone: 22 U wide.
-    render_drawing("step_pads_phone", 22.0, 43.0, &|p, u, a| {
-        p.rect_filled(a, 0.0, Color32::from_rgb(24, 25, 31));
+    let field = Color32::from_rgb(33, 34, 38);
+    let chip_fill = Color32::from_rgb(37, 38, 43);
+    render_drawing("step_pads_phone", 22.0, 52.2, &|p, u, a| {
+        p.rect_filled(a, 0.0, Color32::from_rgb(20, 21, 24));
         let at = |x: f32, y: f32| a.left_top() + vec2(x * u, y * u);
+        let pill = |r: Rect, label: &str, on: bool, col: Color32| {
+            p.rect_filled(r, 0.5 * u, if on { col } else { chip_fill });
+            t(
+                p,
+                u,
+                r.center(),
+                cc,
+                label,
+                0.62,
+                if on {
+                    Color32::from_rgb(20, 20, 24)
+                } else {
+                    Color32::from_gray(200)
+                },
+            );
+        };
         // 1. The transport bar, as it is.
         p.rect_filled(
-            Rect::from_min_size(at(0.0, 0.0), vec2(22.0 * u, 2.4 * u)),
+            Rect::from_min_size(at(0.0, 0.0), vec2(22.0 * u, 2.2 * u)),
             0.0,
-            Color32::from_rgb(30, 31, 38),
+            Color32::from_rgb(28, 29, 33),
         );
         for (i, s) in ["■", "▶", "●"].iter().enumerate() {
-            let r = Rect::from_min_size(at(0.5 + i as f32 * 2.0, 0.4), vec2(1.7 * u, 1.6 * u));
-            chip(p, u, r, s, i == 1, ink);
+            pill(
+                Rect::from_min_size(at(0.5 + i as f32 * 2.0, 0.35), vec2(1.7 * u, 1.5 * u)),
+                s,
+                i == 1,
+                ink,
+            );
         }
         t(
             p,
             u,
-            at(9.5, 1.2),
+            at(11.0, 1.1),
             cc,
             "Drums · Clip 1",
-            0.6,
+            0.65,
             Color32::from_gray(210),
         );
-        t(p, u, at(20.6, 1.2), cc, "≡", 0.9, Color32::from_gray(210));
-        // 2. The step overview: the sequencer's grid as it is (rows), the bar shown below it framed.
-        let grid = Rect::from_min_size(at(0.0, 2.6), vec2(22.0 * u, 11.6 * u));
-        p.rect_filled(grid, 0.0, Color32::from_rgb(27, 28, 34));
-        let rows = ["Kick", "Snare", "Hat", "Clap", "Perc", "Tom"];
-        let kick = [0usize, 4, 8, 12, 16, 20, 24, 28];
-        let snare = [4usize, 12, 20, 28];
-        let hat: Vec<usize> = (0..32).filter(|s| s % 2 == 0).collect();
-        let clap = [12usize, 28];
-        let sets: [&[usize]; 6] = [&kick, &snare, &hat, &clap, &[7, 23], &[]];
-        let (hw, cw) = (4.2 * u, (22.0 * u - 4.2 * u - 0.3 * u) / 32.0);
+        // 2. The rack, open above: the sampler's card. A held step's locks show on its knobs (amber over the saved ring).
+        let rack = Rect::from_min_size(at(0.4, 2.5), vec2(21.2 * u, 11.2 * u));
+        p.rect_filled(rack, 0.6 * u, Color32::from_rgb(28, 29, 33));
+        t(
+            p,
+            u,
+            rack.left_top() + vec2(0.8 * u, 0.9 * u),
+            al,
+            "DW Sampler",
+            0.7,
+            Color32::from_gray(215),
+        );
+        t(
+            p,
+            u,
+            rack.left_top() + vec2(5.6 * u, 0.9 * u),
+            al,
+            "Kick",
+            0.62,
+            ink,
+        );
+        let badge = Rect::from_min_size(
+            rack.right_top() + vec2(-8.4 * u, 0.3 * u),
+            vec2(8.0 * u, 1.2 * u),
+        );
+        p.rect_filled(badge, 0.6 * u, Color32::from_rgb(58, 46, 26));
+        draft_padlock(p, u, badge.left_center() + vec2(0.8 * u, 0.0), 1.0, LOCK);
+        t(
+            p,
+            u,
+            badge.center() + vec2(0.7 * u, 0.0),
+            cc,
+            "STEP 9 · 2 LOCKS",
+            0.6,
+            LOCK,
+        );
+        let knobs = [
+            ("PITCH", "0", 0.5, None),
+            ("CUTOFF", "78", 0.40, Some(0.78)),
+            ("RESO", "20", 0.2, None),
+            ("ATTACK", "0", 0.05, None),
+            ("DECAY", "35", 0.60, Some(0.35)),
+            ("DRIVE", "10", 0.1, None),
+            ("PAN", "C", 0.5, None),
+            ("SEND A", "30", 0.3, None),
+            ("SEND B", "0", 0.0, None),
+            ("LEVEL", "80", 0.8, None),
+        ];
+        for (i, (name, text, v, lock)) in knobs.iter().enumerate() {
+            let c = rack.left_top()
+                + vec2(
+                    (2.4 + (i % 5) as f32 * 4.1) * u,
+                    (4.0 + (i / 5) as f32 * 3.9) * u,
+                );
+            draft_knob(p, u, c, name, text, *v, *lock, ink);
+        }
+        draft_callout(p, u, rack.left_bottom() + vec2(0.7 * u, -0.8 * u), 2);
+        // 3. The step sequencer, unchanged: rows and 16 steps of the shown bar, a lock mark in the cells that carry locks.
+        let grid = Rect::from_min_size(at(0.4, 14.0), vec2(21.2 * u, 7.0 * u));
+        p.rect_filled(grid, 0.0, Color32::from_rgb(24, 25, 28));
+        let rows = ["Kick", "Snare", "Hat", "Clap", "Perc"];
+        let kick = [0usize, 4, 8, 12];
+        let sets: [&[usize]; 5] = [
+            &kick,
+            &[4, 12],
+            &[0, 2, 4, 6, 8, 10, 12, 14],
+            &[12],
+            &[7, 15],
+        ];
+        let (hw, cw) = (4.0 * u, (21.2 * u - 4.0 * u) / 16.0);
         for (i, name) in rows.iter().enumerate() {
-            let y = grid.top() + 0.3 * u + i as f32 * 1.75 * u;
+            let y = grid.top() + 0.2 * u + i as f32 * 1.34 * u;
             let sel = i == 0;
-            let hr = Rect::from_min_size(pos2(grid.left(), y), vec2(hw - 0.2 * u, 1.6 * u));
-            p.rect_filled(
-                hr,
-                0.2 * u,
-                if sel {
-                    ink
-                } else {
-                    Color32::from_rgb(33, 34, 40)
-                },
-            );
+            let hr = Rect::from_min_size(pos2(grid.left(), y), vec2(hw - 0.2 * u, 1.24 * u));
+            p.rect_filled(hr, 0.0, if sel { ink } else { field });
             t(
                 p,
                 u,
-                hr.left_center() + vec2(0.4 * u, 0.0),
+                hr.left_center() + vec2(0.5 * u, 0.0),
                 al,
                 name,
-                0.55,
+                0.62,
                 if sel {
                     Color32::from_rgb(20, 20, 24)
                 } else {
                     Color32::from_gray(200)
                 },
             );
-            for s in 0..32 {
-                let x = grid.left() + hw + s as f32 * cw;
-                let r = Rect::from_min_size(pos2(x, y), vec2(cw - 1.0, 1.6 * u));
+            for s in 0..16usize {
+                let r = Rect::from_min_size(
+                    pos2(grid.left() + hw + s as f32 * cw, y),
+                    vec2(cw - 1.0, 1.24 * u),
+                );
                 let on = sets[i].contains(&s);
                 let col = if on {
                     ink
                 } else if (s / 4) % 2 == 0 {
-                    Color32::from_rgb(38, 39, 46)
+                    Color32::from_rgb(36, 37, 42)
                 } else {
-                    Color32::from_rgb(33, 34, 40)
+                    Color32::from_rgb(31, 32, 36)
                 };
-                p.rect_filled(
-                    r,
-                    0.0,
-                    if on && s >= 16 {
-                        ink.gamma_multiply(0.55)
-                    } else {
-                        col
-                    },
-                );
+                p.rect_filled(r, 0.0, col);
+                if i == 0 && (s == 4 || s == 8) {
+                    let c = r.right_top();
+                    p.add(egui::Shape::convex_polygon(
+                        vec![c - vec2(0.55 * u, 0.0), c, c + vec2(0.0, 0.55 * u)],
+                        LOCK,
+                        egui::Stroke::NONE,
+                    ));
+                }
             }
         }
-        // The shown bar (steps 1-16) framed, and the playhead.
-        let frame = Rect::from_min_size(
-            pos2(grid.left() + hw - 1.0, grid.top() + 0.15 * u),
-            vec2(16.0 * cw + 2.0, 10.6 * u),
-        );
+        // The held step's column, and the playhead.
+        let hx = grid.left() + hw + 8.0 * cw;
         p.rect_stroke(
-            frame,
-            0.2 * u,
-            egui::Stroke::new(0.12 * u, Color32::from_gray(235)),
+            Rect::from_min_max(
+                pos2(hx - 1.0, grid.top() + 0.1 * u),
+                pos2(hx + cw, grid.top() + 1.5 * u),
+            ),
+            0.0,
+            egui::Stroke::new(0.12 * u, LOCK),
             egui::StrokeKind::Outside,
         );
-        let ph = grid.left() + hw + 6.5 * cw;
+        let ph = grid.left() + hw + 6.4 * cw;
         p.line_segment(
-            [pos2(ph, grid.top()), pos2(ph, grid.bottom() - 1.0 * u)],
+            [pos2(ph, grid.top()), pos2(ph, grid.bottom())],
             egui::Stroke::new(0.1 * u, Color32::WHITE),
         );
-        t(
-            p,
-            u,
-            grid.left_bottom() + vec2(hw + 0.2 * u, -0.5 * u),
-            al,
-            "BAR 1",
-            0.45,
-            Color32::from_gray(235),
-        );
-        t(
-            p,
-            u,
-            grid.left_bottom() + vec2(hw + 16.0 * cw / u * 0.0 + 8.6 * u, -0.5 * u),
-            al,
-            "BAR 2",
-            0.45,
-            grey,
-        );
-        // 3. The held step's values: the four knobs of the graph lane (what a tap-and-hold on a pad shows).
-        let strip = Rect::from_min_size(at(0.0, 14.4), vec2(22.0 * u, 4.2 * u));
-        p.rect_filled(strip, 0.0, Color32::from_rgb(29, 30, 36));
-        t(p, u, at(0.6, 15.4), al, "STEP 9", 0.6, ink);
-        t(p, u, at(0.6, 17.0), al, "Kick", 0.45, grey);
-        for (i, (name, val, v)) in [
-            ("VEL", "200", 0.78),
-            ("PAN", "C", 0.5),
-            ("PITCH", "0", 0.5),
-            ("CHANCE", "100", 1.0),
-            ("LOCK", "+", 0.0),
-        ]
-        .iter()
-        .enumerate()
-        {
-            let r = Rect::from_min_size(at(4.6 + i as f32 * 3.5, 14.8), vec2(3.2 * u, 3.4 * u));
-            p.rect_filled(r, 0.5 * u, Color32::from_rgb(36, 37, 45));
-            t(
-                p,
-                u,
-                r.center_top() + vec2(0.0, 0.7 * u),
-                cc,
+        draft_callout(p, u, grid.right_top() + vec2(-0.7 * u, 0.8 * u), 3);
+        // 4. The graph lane, pulled up as today: the Lock item, now with as many parameter tabs as you like (scrolls).
+        let lane = Rect::from_min_size(at(0.4, 21.2), vec2(21.2 * u, 5.6 * u));
+        p.rect_filled(lane, 0.0, Color32::from_rgb(28, 29, 33));
+        let tabs = [
+            ("Cutoff", true),
+            ("Decay", false),
+            ("Reso", false),
+            ("Drive", false),
+            ("Attack", false),
+            ("+", false),
+        ];
+        let mut x = lane.left() + 0.3 * u;
+        for (name, on) in tabs {
+            let w = (0.55 * name.len() as f32 + 1.2) * u;
+            pill(
+                Rect::from_min_size(pos2(x, lane.top() + 0.25 * u), vec2(w, 1.1 * u)),
                 name,
-                0.42,
-                grey,
+                on,
+                LOCK,
             );
-            let c = r.center() + vec2(0.0, 0.2 * u);
-            p.circle_stroke(
-                c,
-                0.95 * u,
-                egui::Stroke::new(0.14 * u, Color32::from_rgb(60, 62, 72)),
-            );
-            let start = std::f32::consts::PI * 0.75;
-            let sweep = std::f32::consts::PI * 1.5 * *v;
-            let pts: Vec<egui::Pos2> = (0..=24)
-                .map(|k| {
-                    let ang = start + sweep * k as f32 / 24.0;
-                    c + vec2(ang.cos(), ang.sin()) * 0.95 * u
-                })
-                .collect();
-            if *v > 0.0 {
-                p.add(egui::Shape::line(pts, egui::Stroke::new(0.17 * u, ink)));
-            }
-            t(p, u, c, cc, val, 0.5, Color32::from_gray(235));
+            x += w + 0.25 * u;
         }
-        // 4. The control row: PLAY / STEPS switch, bar arrows, row arrows, erase, copy.
-        let y = 19.0;
-        let sw = Rect::from_min_size(at(0.5, y), vec2(5.6 * u, 1.8 * u));
-        p.rect_filled(sw, 0.4 * u, Color32::from_rgb(40, 41, 49));
-        chip(
+        let area = Rect::from_min_max(
+            pos2(lane.left() + hw, lane.top() + 1.7 * u),
+            pos2(lane.right() - 0.2 * u, lane.bottom() - 0.2 * u),
+        );
+        p.rect_filled(area, 0.0, Color32::from_rgb(33, 34, 38));
+        let saved = 0.4;
+        for s in [0usize, 4, 8, 12] {
+            let x0 = grid.left() + hw + s as f32 * cw + 2.0;
+            let lock = match s {
+                4 => Some(0.55),
+                8 => Some(0.78),
+                _ => None,
+            };
+            let (v, col) = match lock {
+                Some(v) => (v, LOCK),
+                None => (saved, LOCK.gamma_multiply(0.28)),
+            };
+            let h = area.height() * v;
+            p.rect_filled(
+                Rect::from_min_max(
+                    pos2(x0, area.bottom() - h),
+                    pos2(x0 + cw - 4.0, area.bottom()),
+                ),
+                0.0,
+                col,
+            );
+        }
+        p.rect_stroke(
+            Rect::from_min_max(pos2(hx - 1.0, area.top()), pos2(hx + cw, area.bottom())),
+            0.0,
+            egui::Stroke::new(0.1 * u, LOCK),
+            egui::StrokeKind::Outside,
+        );
+        t(
             p,
             u,
+            area.left_center() + vec2(-3.7 * u, 0.0),
+            al,
+            "same data",
+            0.55,
+            PAD_GREY,
+        );
+        draft_callout(p, u, lane.right_bottom() + vec2(-0.9 * u, -0.9 * u), 4);
+        // 5. The drag handle of the bottom panel, and the control row.
+        let handle = Rect::from_center_size(at(11.0, 27.3), vec2(4.0 * u, 0.5 * u));
+        p.rect_filled(handle, 0.25 * u, Color32::from_gray(90));
+        t(
+            p,
+            u,
+            at(13.4, 27.3),
+            al,
+            "drag to resize",
+            0.5,
+            Color32::from_gray(100),
+        );
+        draft_callout(p, u, at(8.2, 27.3), 5);
+        let y = 28.1;
+        let sw = Rect::from_min_size(at(0.4, y), vec2(5.2 * u, 1.7 * u));
+        p.rect_filled(sw, 0.5 * u, chip_fill);
+        pill(
             Rect::from_min_size(
                 sw.left_top() + vec2(0.15 * u, 0.15 * u),
-                vec2(2.7 * u, 1.5 * u),
+                vec2(2.4 * u, 1.4 * u),
             ),
             "PLAY",
             false,
             ink,
         );
-        chip(
-            p,
-            u,
+        pill(
             Rect::from_min_size(
-                sw.left_top() + vec2(2.85 * u, 0.15 * u),
-                vec2(2.6 * u, 1.5 * u),
+                sw.left_top() + vec2(2.65 * u, 0.15 * u),
+                vec2(2.4 * u, 1.4 * u),
             ),
             "STEPS",
             true,
             ink,
         );
-        let bar = Rect::from_min_size(at(6.5, y), vec2(4.8 * u, 1.8 * u));
-        p.rect_filled(bar, 0.4 * u, Color32::from_rgb(40, 41, 49));
-        t(
-            p,
-            u,
-            bar.left_center() + vec2(0.7 * u, 0.0),
-            cc,
-            "‹",
-            0.9,
-            Color32::from_gray(220),
+        let nav = |x: f32, w: f32, label: &str, col: Color32| {
+            let r = Rect::from_min_size(at(x, y), vec2(w * u, 1.7 * u));
+            p.rect_filled(r, 0.5 * u, chip_fill);
+            t(
+                p,
+                u,
+                r.left_center() + vec2(0.8 * u, 0.0),
+                cc,
+                "‹",
+                0.95,
+                Color32::from_gray(210),
+            );
+            t(p, u, r.center(), cc, label, 0.62, col);
+            t(
+                p,
+                u,
+                r.right_center() - vec2(0.8 * u, 0.0),
+                cc,
+                "›",
+                0.95,
+                Color32::from_gray(210),
+            );
+        };
+        nav(5.9, 4.4, "BAR 1/2", Color32::from_gray(225));
+        nav(10.6, 4.2, "KICK", ink);
+        pill(
+            Rect::from_min_size(at(15.2, y), vec2(2.9 * u, 1.7 * u)),
+            "LOCK",
+            true,
+            LOCK,
         );
-        t(
-            p,
-            u,
-            bar.center(),
-            cc,
-            "BAR 1/2",
-            0.5,
-            Color32::from_gray(235),
-        );
-        t(
-            p,
-            u,
-            bar.right_center() - vec2(0.7 * u, 0.0),
-            cc,
-            "›",
-            0.9,
-            Color32::from_gray(220),
-        );
-        let row = Rect::from_min_size(at(11.7, y), vec2(4.6 * u, 1.8 * u));
-        p.rect_filled(row, 0.4 * u, Color32::from_rgb(40, 41, 49));
-        t(
-            p,
-            u,
-            row.left_center() + vec2(0.7 * u, 0.0),
-            cc,
-            "‹",
-            0.9,
-            Color32::from_gray(220),
-        );
-        t(p, u, row.center(), cc, "KICK", 0.55, ink);
-        t(
-            p,
-            u,
-            row.right_center() - vec2(0.7 * u, 0.0),
-            cc,
-            "›",
-            0.9,
-            Color32::from_gray(220),
-        );
-        chip(
-            p,
-            u,
-            Rect::from_min_size(at(16.7, y), vec2(2.4 * u, 1.8 * u)),
-            "ERASE",
+        pill(
+            Rect::from_min_size(at(18.4, y), vec2(3.2 * u, 1.7 * u)),
+            "CLEAR",
             false,
-            ink,
+            LOCK,
         );
-        chip(
-            p,
-            u,
-            Rect::from_min_size(at(19.3, y), vec2(2.2 * u, 1.8 * u)),
-            "COPY",
-            false,
-            ink,
-        );
-        // 5. The pads: 4 × 4 steps of the shown bar. Kick: four on the floor; the playhead at step 7; step 5 just struck;
-        // step 9 held (its values are in the strip above); the row's length is 12, so steps 13-16 do not exist.
-        let set = [1usize, 5, 9];
+        draft_callout(p, u, at(18.1, y), 6);
+        // 6. The pads: 4 × 4 steps of the shown bar. Kick: four on the floor. Step 9 is held (amber ring), steps 5 and 9
+        // carry locks (amber corner), the playhead (white ring) is on step 7, step 1 was just struck. The row is 16 long.
         let pad = 4.95 * u;
-        let gap = 0.45 * u;
+        let gap = 0.4 * u;
         let x0 = a.left() + (22.0 * u - 4.0 * pad - 3.0 * gap) / 2.0;
+        let top = a.top() + 30.1 * u;
         for n in 1..=16usize {
             let (col, rowi) = ((n - 1) % 4, (n - 1) / 4);
             let r = Rect::from_min_size(
                 pos2(
                     x0 + col as f32 * (pad + gap),
-                    a.top() + 21.4 * u + rowi as f32 * (pad + gap),
+                    top + rowi as f32 * (pad + gap),
                 ),
                 vec2(pad, pad),
             );
-            let dim = n > 12;
-            let s = set.contains(&n);
-            draft_step_pad(p, u, r, n, (s, n == 5, n == 7, n == 9, dim), ink);
+            let look = PadLook {
+                set: [1, 5, 9, 13].contains(&n),
+                flash: n == 1,
+                playhead: n == 7,
+                held: n == 9,
+                dim: false,
+                lock: n == 5 || n == 9,
+            };
+            draft_pad(p, u, r, n, look, ink);
         }
-    });
-
-    // The states and gestures.
-    render_drawing("step_pads_states", 22.0, 20.0, &|p, u, a| {
-        p.rect_filled(a, 0.0, Color32::from_rgb(24, 25, 31));
-        let at = |x: f32, y: f32| a.left_top() + vec2(x * u, y * u);
-        let states = [
-            ("empty", (false, false, false, false, false)),
-            ("set", (true, false, false, false, false)),
-            ("struck", (true, true, false, false, false)),
-            ("playhead", (false, false, true, false, false)),
-            ("held", (true, false, false, true, false)),
-            ("no step", (false, false, false, false, true)),
-        ];
-        for (i, (name, s)) in states.iter().enumerate() {
-            let r = Rect::from_min_size(at(0.6 + i as f32 * 3.5, 0.6), vec2(3.1 * u, 3.1 * u));
-            draft_step_pad(p, u, r, 2 + i, *s, ink);
-            t(
-                p,
-                u,
-                r.center_bottom() + vec2(0.0, 0.8 * u),
-                cc,
-                name,
-                0.45,
-                Color32::from_gray(190),
-            );
-        }
-        let lines = [
-            ("TAP", "sets or clears the step (and plays its sound once)"),
-            (
-                "TAP + DRAG",
-                "paints along the pads: the first tap decides set or clear",
-            ),
-            (
-                "HOLD",
-                "selects the step: the strip above shows VEL, PAN, PITCH, CHANCE, LOCK; drag the knobs to change just it",
-            ),
-            (
-                "HOLD + TAP 2nd",
-                "copies the first step's values onto the second",
-            ),
-            ("ERASE + TAP", "clears; ERASE + ROW arrow clears the row"),
-            (
-                "BAR ‹ ›",
-                "pages the 16 pads over the bars; a longer pattern gets more bars, the framed part of the grid follows",
-            ),
-            (
-                "KICK ‹ ›",
-                "switches the row; tapping a row header in the grid does the same",
-            ),
-            (
-                "PLAY | STEPS",
-                "swaps the bottom panel between the play pads (as today) and the step pads",
-            ),
-            (
-                "COPY",
-                "copies this bar to the next (or pastes onto the next bar)",
-            ),
-        ];
-        for (i, (k, v)) in lines.iter().enumerate() {
-            let y = 5.8 + i as f32 * 1.5;
-            t(p, u, at(0.6, y), egui::Align2::LEFT_CENTER, k, 0.5, ink);
-            t(
-                p,
-                u,
-                at(5.6, y),
-                egui::Align2::LEFT_CENTER,
-                v,
-                0.45,
-                Color32::from_gray(205),
-            );
-        }
-        t(
+        draft_callout(
             p,
             u,
-            at(0.6, 19.2),
-            egui::Align2::LEFT_CENTER,
-            "the white ring runs through the pads with the playhead; a struck pad lights fully for a moment",
-            0.42,
-            Color32::from_gray(120),
+            pos2(
+                x0 + (pad + gap) - 0.9 * u,
+                top + 2.0 * (pad + gap) + 0.7 * u,
+            ),
+            1,
         );
     });
 
-    // The states and gestures.
-    render_drawing("step_pads_states", 22.0, 20.0, &|p, u, a| {
-        p.rect_filled(a, 0.0, Color32::from_rgb(24, 25, 31));
+    // The legend: the pad states, and what each numbered part of the phone picture does.
+    render_drawing("step_pads_states", 22.0, 27.0, &|p, u, a| {
+        p.rect_filled(a, 0.0, Color32::from_rgb(20, 21, 24));
         let at = |x: f32, y: f32| a.left_top() + vec2(x * u, y * u);
         let states = [
-            ("empty", (false, false, false, false, false)),
-            ("set", (true, false, false, false, false)),
-            ("struck", (true, true, false, false, false)),
-            ("playhead", (false, false, true, false, false)),
-            ("held", (true, false, false, true, false)),
-            ("no step", (false, false, false, false, true)),
+            ("empty", PadLook::default()),
+            (
+                "set",
+                PadLook {
+                    set: true,
+                    ..PadLook::default()
+                },
+            ),
+            (
+                "struck",
+                PadLook {
+                    set: true,
+                    flash: true,
+                    ..PadLook::default()
+                },
+            ),
+            (
+                "playhead",
+                PadLook {
+                    playhead: true,
+                    ..PadLook::default()
+                },
+            ),
+            (
+                "held",
+                PadLook {
+                    set: true,
+                    held: true,
+                    ..PadLook::default()
+                },
+            ),
+            (
+                "has locks",
+                PadLook {
+                    set: true,
+                    lock: true,
+                    ..PadLook::default()
+                },
+            ),
+            (
+                "no step",
+                PadLook {
+                    dim: true,
+                    ..PadLook::default()
+                },
+            ),
         ];
-        for (i, (name, s)) in states.iter().enumerate() {
-            let r = Rect::from_min_size(at(0.6 + i as f32 * 3.5, 0.6), vec2(3.1 * u, 3.1 * u));
-            draft_step_pad(p, u, r, 2 + i, *s, ink);
+        for (i, (name, look)) in states.iter().enumerate() {
+            let r = Rect::from_min_size(at(0.6 + i as f32 * 3.0, 0.6), vec2(2.7 * u, 2.7 * u));
+            draft_pad(p, u, r, 2 + i, *look, Color32::from_rgb(237, 70, 86));
             t(
                 p,
                 u,
                 r.center_bottom() + vec2(0.0, 0.8 * u),
                 cc,
                 name,
-                0.45,
+                0.55,
                 Color32::from_gray(190),
             );
         }
         let lines = [
-            ("TAP", "sets or clears the step (and plays its sound once)"),
             (
-                "TAP + DRAG",
-                "paints along the pads: the first tap decides set or clear",
+                1,
+                "PADS",
+                [
+                    "Tap sets or clears the step and plays it. Drag paints. Hold edits this step (amber ring).",
+                    "With the song stopped, a tap plays the step with its locks.",
+                ],
             ),
             (
-                "HOLD",
-                "selects the step: the strip above shows VEL, PAN, PITCH, CHANCE, LOCK; drag the knobs to change just it",
+                2,
+                "RACK",
+                [
+                    "With a step held, every knob you turn locks for this step only.",
+                    "Amber arc = the step's value. Thin ring and tick = the saved value. Turn it back to remove the lock.",
+                ],
             ),
             (
-                "HOLD + TAP 2nd",
-                "copies the first step's values onto the second",
-            ),
-            ("ERASE + TAP", "clears; ERASE + ROW arrow clears the row"),
-            (
-                "BAR ‹ ›",
-                "pages the 16 pads over the bars; a longer pattern gets more bars, the framed part of the grid follows",
-            ),
-            (
-                "KICK ‹ ›",
-                "switches the row; tapping a row header in the grid does the same",
+                3,
+                "SEQUENCER",
+                [
+                    "Unchanged. It shows the held step (amber frame) and a small amber corner",
+                    "where a hit carries locks.",
+                ],
             ),
             (
-                "PLAY | STEPS",
-                "swaps the bottom panel between the play pads (as today) and the step pads",
+                4,
+                "LOCK LANE",
+                [
+                    "The graph lane's Lock item, with one tab per locked parameter (it scrolls; + adds any rack knob).",
+                    "Same data as the pads: edit in either place, the other follows.",
+                ],
             ),
             (
-                "COPY",
-                "copies this bar to the next (or pastes onto the next bar)",
+                5,
+                "HANDLE",
+                [
+                    "Drag up or down: the pad panel resizes and the pads scale with it.",
+                    "The sequencer above keeps the rest of the room.",
+                ],
+            ),
+            (
+                6,
+                "LOCK / CLEAR",
+                [
+                    "LOCK on: a held step shows its locks in the rack.",
+                    "CLEAR with a step held removes all locks of that step, and only that step.",
+                ],
             ),
         ];
-        for (i, (k, v)) in lines.iter().enumerate() {
-            let y = 5.8 + i as f32 * 1.5;
-            t(p, u, at(0.6, y), egui::Align2::LEFT_CENTER, k, 0.5, ink);
-            t(
-                p,
-                u,
-                at(5.6, y),
-                egui::Align2::LEFT_CENTER,
-                v,
-                0.45,
-                Color32::from_gray(205),
-            );
+        for (i, (n, k, v)) in lines.iter().enumerate() {
+            let y = 5.6 + i as f32 * 3.0;
+            draft_callout(p, u, at(1.2, y), *n);
+            t(p, u, at(2.6, y - 0.8), al, k, 0.6, LOCK);
+            for (j, line) in v.iter().enumerate() {
+                t(
+                    p,
+                    u,
+                    at(2.6, y + 0.2 + j as f32 * 0.95),
+                    al,
+                    line,
+                    0.46,
+                    Color32::from_gray(205),
+                );
+            }
         }
         t(
             p,
             u,
-            at(0.6, 19.2),
-            egui::Align2::LEFT_CENTER,
-            "the white ring runs through the pads with the playhead; a struck pad lights fully for a moment",
-            0.42,
-            Color32::from_gray(120),
+            at(0.6, 24.3),
+            al,
+            "A MIDI clip gets the same panel: pads are the 16 steps of the picked key (C3 ‹ ›); a hold locks that note.",
+            0.46,
+            Color32::from_gray(150),
+        );
+        t(
+            p,
+            u,
+            at(0.6, 25.5),
+            al,
+            "Any knob of the rack can be locked (the Lock item today lists three; the new one scrolls).",
+            0.46,
+            Color32::from_gray(150),
         );
     });
 }
