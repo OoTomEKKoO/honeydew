@@ -3481,6 +3481,100 @@ fn the_step_pads_panel_is_written_as_pictures() {
             );
         }
     });
+    // 4. The sample pads: the long press on the switch offers Sequence | Pads; Pads triggers each sample of the lane's
+    // instrument on its own pad.
+    render_board("step_pads_sample_mode", 22.0, 26.0, &|p, ui, cx, board| {
+        let u = cx.m.u_px();
+        let bar = Rect::from_min_size(board.left_top(), vec2(board.width(), 3.5 * u));
+        crate::ui::main_screen::preview_transport_pads(ui, cx, bar, true);
+        // The popup over the switch (the switch sits at the third slot of the second row).
+        let b = cx.m.u(1.75_f32);
+        let pop = Rect::from_min_size(
+            pos2(board.left() + 2.0 * b, bar.top() + 2.0 * b + 0.15 * u),
+            vec2(6.2 * u, 3.6 * u),
+        );
+        p.rect_filled(pop, 0.5 * u, cx.theme.colors.menu_fill.to_color32());
+        p.rect_stroke(
+            pop,
+            0.5 * u,
+            egui::Stroke::new(1.0_f32, Color32::from_gray(70)),
+            egui::StrokeKind::Inside,
+        );
+        for (i, (word, on)) in [("Sequence", false), ("Pads", true)]
+            .into_iter()
+            .enumerate()
+        {
+            let row = Rect::from_min_size(
+                pop.left_top() + vec2(0.3 * u, 0.3 * u + i as f32 * 1.5 * u),
+                vec2(5.6 * u, 1.4 * u),
+            );
+            if on {
+                p.rect_filled(row, 0.3 * u, cx.theme.colors.control_fill.to_color32());
+            }
+            p.text(
+                row.left_center() + vec2(0.5 * u, 0.0),
+                egui::Align2::LEFT_CENTER,
+                word,
+                egui::FontId::proportional(u * 0.75),
+                cx.theme.colors.text.to_color32(),
+            );
+        }
+        let panel = Rect::from_min_max(
+            pos2(board.left(), bar.bottom() + 4.2 * u),
+            board.right_bottom(),
+        );
+        let names = [
+            "Kick", "Snare", "Clap", "Hat", "Open Hat", "Tom Lo", "Tom Hi", "Rim", "Crash", "Ride",
+            "Shaker", "Cowbell", "Perc 1", "Perc 2", "FX 1", "FX 2",
+        ];
+        let gap = 0.35 * u;
+        let area = panel
+            .with_min_y(panel.top() + 0.9 * u)
+            .shrink2(vec2(0.4 * u, 0.0));
+        let handle = Rect::from_center_size(
+            pos2(area.center().x, panel.top() + 0.45 * u),
+            vec2(3.5 * u, 0.35 * u),
+        );
+        p.rect_filled(handle, 0.18 * u, Color32::from_gray(80));
+        let pad = vec2(
+            (area.width() - 3.0 * gap) / 4.0,
+            (area.height() - 3.0 * gap) / 4.0,
+        );
+        for (n, name) in names.iter().enumerate() {
+            let (col, row) = (n % 4, n / 4);
+            let r = Rect::from_min_size(
+                area.left_top() + vec2(col as f32 * (pad.x + gap), row as f32 * (pad.y + gap)),
+                pad,
+            );
+            let r = if n == 1 { r.expand(0.12 * u) } else { r };
+            p.rect_filled(
+                r,
+                0.45 * u,
+                if (row + col) % 2 == 0 {
+                    cx.theme.colors.control_fill
+                } else {
+                    cx.theme.colors.module_fill
+                }
+                .to_color32(),
+            );
+            if n == 1 {
+                p.rect_filled(r, 0.45 * u, ink.gamma_multiply(0.3));
+                p.rect_stroke(
+                    r,
+                    0.45 * u,
+                    egui::Stroke::new(0.22 * u, ink),
+                    egui::StrokeKind::Inside,
+                );
+            }
+            p.text(
+                r.left_top() + vec2(0.6 * u, 0.9 * u),
+                egui::Align2::LEFT_CENTER,
+                *name,
+                egui::FontId::proportional(u * 0.72),
+                Color32::from_rgb(128, 129, 134),
+            );
+        }
+    });
     // 3. The pad states, and a row of 12 steps: the last four are hatched.
     render_board("step_pads_states", 22.0, 17.0, &|p, ui, cx, board| {
         let _ = ui;

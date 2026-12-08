@@ -2647,7 +2647,7 @@ pub(crate) fn preview_transport_pads(ui: &mut egui::Ui, cx: &UiCtx, bar: Rect, p
     );
     draw(
         "clip",
-        slots.clip_editor,
+        slots.clip_editor.translate(vec2(b * 2.4, 0.0)),
         BarButton::icon(IconId::MidiClip).ring(),
     );
     draw(
@@ -2681,15 +2681,15 @@ pub(crate) fn preview_transport_pads(ui: &mut egui::Ui, cx: &UiCtx, bar: Rect, p
     draw("redo", slots.redo, BarButton::icon(IconId::Redo));
     draw("hide", slots.hide, BarButton::icon(IconId::Hide));
     // The new switch: a 16-step grid.
-    let grid = slots.undo.translate(vec2(-b * 3.75, 0.0));
+    let grid = slots.keys.translate(vec2(b, 0.0));
     let look = BarButton::default().lit(pads).ring();
     bar_button(ui, cx, Id::new(("preview", "pads")), grid, look);
     // The right cluster, left of the undo arrow: pads switch, CLEAR, SHIFT: square-cornered, thin frame, a tall button.
     for (word, slot) in [
-        ("CLEAR", slots.undo.translate(vec2(-b * 2.5, 0.0))),
+        ("CLEAR", slots.keys.translate(vec2(b * 2.125, 0.0))),
         ("SHIFT", slots.undo.translate(vec2(-b * 1.25, 0.0))),
     ] {
-        let r = Rect::from_center_size(slot.center(), vec2(b * 1.15, slot.height() * 0.9));
+        let r = Rect::from_center_size(slot.center(), vec2(b * 1.15, slot.height() * 0.68));
         let c = cx.theme.colors.text.to_color32();
         ui.painter().rect_stroke(
             r,
@@ -2697,13 +2697,16 @@ pub(crate) fn preview_transport_pads(ui: &mut egui::Ui, cx: &UiCtx, bar: Rect, p
             egui::Stroke::new(1.0_f32, c),
             egui::StrokeKind::Inside,
         );
-        ui.painter().text(
-            r.center(),
-            egui::Align2::CENTER_CENTER,
-            word,
-            egui::FontId::proportional(m.u(0.5)),
-            c,
-        );
+        // The app's font has no bold: a second pass half a pixel over thickens the word.
+        for dx in [-0.3_f32, 0.3] {
+            ui.painter().text(
+                r.center() + vec2(dx, 0.0),
+                egui::Align2::CENTER_CENTER,
+                word,
+                egui::FontId::proportional(m.u(0.5)),
+                c,
+            );
+        }
     }
     let content = content_rect(grid, false, m);
     let colors = &cx.theme.colors;
