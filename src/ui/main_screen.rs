@@ -2639,15 +2639,15 @@ pub(crate) fn preview_transport_pads(ui: &mut egui::Ui, cx: &UiCtx, bar: Rect, p
         bar_button(ui, cx, Id::new(("preview", name.to_owned())), slot, look);
     };
     draw("mixer", slots.mixer, BarButton::icon(IconId::Mixer).ring());
-    // Row 2: mixer, pads (new), keys, clip editor, then CLEAR and SHIFT (new).
+    // Row 2: mixer, keys, clip editor; on the right pads (new), CLEAR (new), SHIFT (new), undo, redo, hide.
     draw(
         "keys",
-        slots.keys.translate(vec2(b, 0.0)),
+        slots.keys,
         BarButton::icon(IconId::KeyboardSettings).ring(),
     );
     draw(
         "clip",
-        slots.clip_editor.translate(vec2(b, 0.0)),
+        slots.clip_editor,
         BarButton::icon(IconId::MidiClip).ring(),
     );
     draw(
@@ -2681,12 +2681,12 @@ pub(crate) fn preview_transport_pads(ui: &mut egui::Ui, cx: &UiCtx, bar: Rect, p
     draw("redo", slots.redo, BarButton::icon(IconId::Redo));
     draw("hide", slots.hide, BarButton::icon(IconId::Hide));
     // The new switch: a 16-step grid.
-    let grid = slots.keys;
+    let grid = slots.undo.translate(vec2(-b * 3.75, 0.0));
     let look = BarButton::default().lit(pads).ring();
     bar_button(ui, cx, Id::new(("preview", "pads")), grid, look);
-    // CLEAR after the clip editor, SHIFT left of the undo arrow: square-cornered, thin frame, a tall button.
+    // The right cluster, left of the undo arrow: pads switch, CLEAR, SHIFT: square-cornered, thin frame, a tall button.
     for (word, slot) in [
-        ("CLEAR", slots.clip_editor.translate(vec2(b * 2.25, 0.0))),
+        ("CLEAR", slots.undo.translate(vec2(-b * 2.5, 0.0))),
         ("SHIFT", slots.undo.translate(vec2(-b * 1.25, 0.0))),
     ] {
         let r = Rect::from_center_size(slot.center(), vec2(b * 1.15, slot.height() * 0.9));
