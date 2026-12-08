@@ -229,7 +229,9 @@ pub fn paint_pad(p: &Painter, cx: &UiCtx, rect: Rect, n: usize, look: Look, ink:
         );
     }
     // Locks: one small dot per locked parameter along the top edge, from the right.
-    for k in 0..look.locks.min(5) {
+    // They and the number go early when the pads get small (a pad under 2.6 U tall has no dots, under 1.9 U no number).
+    let tall = rect.height();
+    for k in 0..look.locks.min(5).min(if tall < 2.6 * u { 0 } else { 5 }) {
         let c = pos2(
             rect.right() - 0.8 * u - k as f32 * 0.55 * u,
             rect.top() + 0.7 * u,
@@ -241,13 +243,15 @@ pub fn paint_pad(p: &Painter, cx: &UiCtx, rect: Rect, n: usize, look: Look, ink:
     } else {
         GREY
     };
-    p.text(
-        rect.left_top() + vec2(0.6 * u, 0.9 * u),
-        Align2::LEFT_CENTER,
-        n.to_string(),
-        cx.m.font_id(FontSize::Pt12),
-        number,
-    );
+    if tall >= 1.9 * u {
+        p.text(
+            rect.left_top() + vec2(0.6 * u, 0.9 * u),
+            Align2::LEFT_CENTER,
+            n.to_string(),
+            cx.m.font_id(FontSize::Pt12),
+            number,
+        );
+    }
 }
 
 #[cfg(test)]

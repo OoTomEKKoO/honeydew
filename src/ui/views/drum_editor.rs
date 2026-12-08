@@ -783,6 +783,7 @@ fn pads_clip_mut(
 fn end_hold(state: &mut State, app: &mut AppCtx) {
     // A CLEAR with nothing held is forgotten, not kept for the next hold.
     state.clear_held = false;
+    state.step.set_held_base(None);
     let Some(held) = state.step_pads.held.take() else {
         return;
     };
@@ -912,6 +913,9 @@ fn show_step_pads(state: &mut State, ui: &mut egui::Ui, app: &mut AppCtx, channe
             app.song_edited(false);
         }
     }
+    // The lock lane's faint bars read the saved values, not the held step's locked ones now in the rack.
+    let held_base = state.step_pads.held.as_ref().map(|h| h.base.clone());
+    state.step.set_held_base(held_base);
     // What the pads show.
     let clip = app.song.channels[channel].lanes[lane]
         .clips

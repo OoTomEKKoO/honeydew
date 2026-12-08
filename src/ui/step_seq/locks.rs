@@ -27,6 +27,9 @@ pub(crate) struct LockUi {
     pending: Option<AutomationTarget>,
     /// How far the tabs are scrolled sideways (points), when there are more than fit.
     scroll: f32,
+    /// While the step pads hold a step: the rack's parameter values from before the hold, per module. The faint bars of
+    /// hits without a lock read these (the rack's own values are the held step's locked ones meanwhile).
+    held_base: Option<Vec<Vec<f32>>>,
     /// The parameter list: where it opens, and the module it shows (`None`: the list of modules).
     menu: Option<Pos2>,
     module: Option<usize>,
@@ -232,7 +235,16 @@ impl StepSeqView {
         }
 
         // The bars: a locked hit at its value, a hit without a lock faintly at the saved one.
-        let base = roll::base_value(channel, target);
+        let base = match &self.locks.held_base {
+            Some(values) => (channel
+                .rack
+                .modules
+                .iter()
+                .position(|m| m.instance_id == target.instance_id))
+            .and_then(|i| values.get(i)?.get(usize::try_from(target.param).ok()?))
+            .copied(),
+            None => roll::base_value(channel, target),
+        };
         let painter = ui.painter_at(area);
         for e in events {
             let Event::Drum { pad: p, pos, .. } = *e else {
@@ -265,6 +277,11 @@ impl StepSeqView {
             }
         }
         action
+    }
+
+    /// The rack's saved parameter values while a step is held in the pads (`None` otherwise), for the bars' base.
+    pub(crate) fn set_held_base(&mut self, base: Option<Vec<Vec<f32>>>) {
+        self.locks.held_base = base;
     }
 
     /// The shown tab's parameter.

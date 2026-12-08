@@ -82,6 +82,8 @@ const ADD_ROOM: f32 = 2.0 * ADD_GAP + ADD_D;
 const SLOT_W: f32 = 1.75;
 /// The width of CLEAR and SHIFT (words, not icons), in slots.
 const WORD_W: f32 = 1.15;
+/// SHIFT's width, in slots: 0 while it has no function (it is not drawn and takes no room; the layout keeps its place left of Undo for later).
+const SHIFT_W: f32 = 0.0;
 /// The gap before CLEAR, in slots: a little air after the pads' switch.
 const CLEAR_GAP: f32 = 0.1;
 /// The CONTROL button's slot in the centre group.
@@ -2007,14 +2009,15 @@ impl MainScreen {
         if button(ui, "step_pads", slots.pads, pads).clicked() {
             actions.toggle_step_pads = true;
         }
-        // CLEAR: a held step's parameter locks go. SHIFT has no function yet.
-        let clear = ui.interact(slots.clear, Id::new(("transport", "clear")), Sense::click());
-        word_button(ui, cx, &clear, slots.clear, "CLEAR");
-        if clear.clicked() {
-            actions.clear_step = true;
+        // CLEAR, only while the step pads show: a held step's parameter locks go. (SHIFT has no function yet, so it is
+        // not drawn: `SHIFT_W`.)
+        if input.settings.step_pads_below {
+            let clear = ui.interact(slots.clear, Id::new(("transport", "clear")), Sense::click());
+            word_button(ui, cx, &clear, slots.clear, "CLEAR");
+            if clear.clicked() {
+                actions.clear_step = true;
+            }
         }
-        let shift = ui.interact(slots.shift, Id::new(("transport", "shift")), Sense::click());
-        word_button(ui, cx, &shift, slots.shift, "SHIFT");
         // The sample browser (Tag 4): the library's samples, to drag onto the playlist and the drum lanes.
         let browser = BarButton::icon(IconId::SampleBrowser).ring();
         if button(ui, "sample_browser", slots.browser, browser).clicked() {
@@ -2443,7 +2446,7 @@ fn right_inset(top: f32, m: &Metrics) -> f32 {
 pub fn bar_rows(w: f32, top: f32, meters: bool, m: &Metrics) -> u8 {
     let b = m.u(SLOT_W);
     let n = if meters { 4.0 } else { 3.0 };
-    let right = (7.0 + WORD_W + 2.0 * n) * b + m.u(1.0) + 2.0 * right_inset(top, m);
+    let right = (7.0 + SHIFT_W + 2.0 * n) * b + m.u(1.0) + 2.0 * right_inset(top, m);
     if w < 9.0 * b || w < right { 2 } else { 1 }
 }
 
@@ -2531,7 +2534,8 @@ pub fn transport_slots(
     // SHIFT: a word button right before Undo (two rows), or before the navigator's switch (one row).
     let word_w = WORD_W * b;
     let shift_right = if two { undo.left() } else { undo.left() - b };
-    let shift = Rect::from_min_size(pos2(shift_right - word_w, row.top()), vec2(word_w, b));
+    let shift_w = SHIFT_W * b;
+    let shift = Rect::from_min_size(pos2(shift_right - shift_w, row.top()), vec2(shift_w, b));
     let solo_slot = if two {
         slot(shift.left() - b)
     } else {
@@ -2753,7 +2757,7 @@ pub(crate) fn preview_transport_pads(ui: &mut egui::Ui, cx: &UiCtx, bar: Rect, p
     draw("undo", slots.undo, BarButton::icon(IconId::Undo));
     draw("redo", slots.redo, BarButton::icon(IconId::Redo));
     draw("hide", slots.hide, BarButton::icon(IconId::Hide));
-    for (word, slot) in [("CLEAR", slots.clear), ("SHIFT", slots.shift)] {
+    for (word, slot) in [("CLEAR", slots.clear)].into_iter().filter(|_| pads) {
         let response = ui.interact(slot, Id::new(("preview", word)), Sense::hover());
         word_button(ui, cx, &response, slot, word);
     }
@@ -3031,14 +3035,14 @@ mod tests {
     fn the_bar_takes_two_rows_when_either_group_does_not_fit_beside_the_centre_group() {
         let m = Metrics::from_pixels_per_point(1.0, DEFAULT_UI_SCALE);
         let (u, low) = (m.u(1.0), 300.0);
-        // With the meters: 29.2625 U (27.25 U and SHIFT's 1.15 b); without: 25.7625 U; and 9 b for the left group.
-        assert_eq!(bar_rows(29.2625 * u, low, true, &m), 1);
-        assert_eq!(bar_rows(29.2625 * u - 1.0, low, true, &m), 2);
-        assert_eq!(bar_rows(25.7625 * u, low, false, &m), 1);
-        assert_eq!(bar_rows(25.7625 * u - 1.0, low, false, &m), 2);
+        // With the meters: 27.25 U; without: 23.75 U; and 9 b for the left group.
+        assert_eq!(bar_rows(27.25 * u, low, true, &m), 1);
+        assert_eq!(bar_rows(27.25 * u - 1.0, low, true, &m), 2);
+        assert_eq!(bar_rows(23.75 * u, low, false, &m), 1);
+        assert_eq!(bar_rows(23.75 * u - 1.0, low, false, &m), 2);
         // A panel top under 1.5 U moves the right group 3.75 U in: 2R more.
         assert_eq!(bar_rows(30.0 * u, m.u(1.4), true, &m), 2);
-        assert_eq!(bar_rows(36.7625 * u, m.u(1.4), true, &m), 1);
+        assert_eq!(bar_rows(34.75 * u, m.u(1.4), true, &m), 1);
         // Two rows: the centre group on the top one, the right group right-aligned under it (no R) after SOLO CLIP,
         // the scale name's room up to SOLO CLIP.
         let bar = Rect::from_min_size(pos2(0.0, 100.0), vec2(20.0 * u, 3.5 * u));
@@ -3058,8 +3062,7 @@ mod tests {
                 s.hide.left(),
                 s.hide.left() - b,
                 s.hide.left() - 2.0 * b,
-                // SHIFT (1.15 b) sits between SOLO CLIP and Undo.
-                s.hide.left() - 3.0 * b - 1.15 * b
+                s.hide.left() - 3.0 * b - SHIFT_W * b
             ]
         );
         assert_eq!(

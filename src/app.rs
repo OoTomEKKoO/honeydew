@@ -6555,12 +6555,9 @@ mod tests {
                 rig.ctx.read_response(id).unwrap().rect
             };
             let (control, undo, solo) = (rect("CONTROL"), rect("Undo"), rect("SOLO CLIP"));
-            let shift = rect("shift");
             if rows == 2 {
                 assert!(
-                    undo.top() >= control.bottom()
-                        && solo.right() == shift.left()
-                        && shift.right() == undo.left(),
+                    undo.top() >= control.bottom() && solo.right() == undo.left(),
                     "{scale}"
                 );
             } else {
