@@ -179,9 +179,11 @@ impl HoneydewApp {
     /// Level and Pan they drive; a param no event has reached keeps its own value. A param a Modulator moves shows the
     /// value the engine `modulated` it to last, over that base (issue #36). The controls draw the song, so for the
     /// screens the song holds those values; [`Self::hide_automation`] puts its own back.
-    pub(super) fn show_automation(&mut self, tick: u64, modulated: &[Modulated]) {
+    pub(super) fn show_automation(&mut self, tick: u64, modulated: &[Modulated], lanes: bool) {
         let automated = &mut self.automated;
-        for ch in &self.song.channels {
+        // `lanes` false (Preview, which plays one clip alone): only what the engine modulates shows, not the song's
+        // automation lanes, which Preview does not play.
+        for ch in self.song.channels.iter().filter(|_| lanes) {
             for lane in (ch.lanes.iter()).filter(|l| l.kind == LaneKind::Automation) {
                 let (Some(t), Some((at, value))) = (lane.target, lane_value(lane, tick)) else {
                     continue;

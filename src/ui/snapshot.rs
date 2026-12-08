@@ -3054,7 +3054,7 @@ fn the_real_seq_strip_is_written_as_a_picture() {
     let mut view = crate::ui::step_seq::StepSeqView::default();
     (view.lane, view.clip, view.selected) = (lane, Some(id), 1);
     view.seq.open = true;
-    view.seq.cats = [true, false, true, true, false];
+    view.seq.cats = [true, false, true, true, true, false];
     // Real strip height 2.9 U: the picture is a little taller than before.
     let m = Metrics::from_pixels_per_point(1.0, UI_SCALE_PERCENT);
     let u = m.u_px();
@@ -3091,4 +3091,181 @@ fn the_real_seq_strip_is_written_as_a_picture() {
         "preview written: {}",
         canvas.save("stepseq_real_strip").display()
     );
+}
+
+/// A vertical slider of the Trance Delay draft: a track with a filled part to `v` (0…1), its value over it and its name
+/// under it.
+fn td_slider(p: &egui::Painter, u: f32, r: Rect, name: &str, value: &str, v: f32, ink: Color32) {
+    let track = Rect::from_center_size(r.center(), vec2(0.5 * u, r.height() - 2.6 * u));
+    p.rect_filled(track, 0.25 * u, Color32::from_rgb(34, 36, 45));
+    let fill = Rect::from_min_max(
+        pos2(track.left(), track.bottom() - track.height() * v),
+        track.right_bottom(),
+    );
+    p.rect_filled(fill, 0.25 * u, ink);
+    p.circle_filled(
+        pos2(track.center().x, fill.top()),
+        0.42 * u,
+        Color32::from_gray(235),
+    );
+    let c = egui::Align2::CENTER_CENTER;
+    t(
+        p,
+        u,
+        pos2(r.center().x, r.top() + 0.6 * u),
+        c,
+        value,
+        0.55,
+        ink,
+    );
+    t(
+        p,
+        u,
+        pos2(r.center().x, r.bottom() - 0.6 * u),
+        c,
+        name,
+        0.42,
+        Color32::from_gray(190),
+    );
+}
+
+/// A field with a small bar under it, as the draft's knobs.
+fn td_knob(p: &egui::Painter, u: f32, r: Rect, name: &str, value: &str, v: f32, ink: Color32) {
+    value_field(p, u, r.with_max_y(r.top() + 1.0 * u), name, value, ink);
+    let bar = Rect::from_min_size(r.left_top() + vec2(0.0, 1.2 * u), vec2(r.width(), 0.25 * u));
+    p.rect_filled(bar, 0.12 * u, Color32::from_rgb(45, 47, 58));
+    p.rect_filled(bar.with_max_x(bar.left() + bar.width() * v), 0.12 * u, ink);
+}
+
+/// Draft of the upgraded Trance Delay (ROADMAP: 3/16 timing, modern surface): note-value chips with dotted and triplet
+/// switches, a picture of the echoes (left and right lane, fading with the feedback), a 16-step gate row that shapes
+/// the echoes rhythmically (the "trance"), a mode list, knobs and sliders.
+#[test]
+fn the_trance_delay_draft_is_written_as_a_picture() {
+    let ink = Color32::from_rgb(237, 70, 86);
+    render_drawing("trance_delay_draft", 22.0, 13.0, &|p, u, a| {
+        p.rect_filled(a, 0.0, Color32::from_rgb(24, 25, 31));
+        let al = egui::Align2::LEFT_CENTER;
+        let at = |x: f32, y: f32| a.left_top() + vec2(x * u, y * u);
+        let grey = Color32::from_gray(150);
+        // Row 1: the time, as note values (with the 3/16 the old panel lacks), and the three switches.
+        t(p, u, at(0.6, 1.0), al, "TIME", 0.5, grey);
+        let times = [
+            "1/32", "1/16", "1/8", "3/16", "1/4", "3/8", "1/2", "3/4", "1/1",
+        ];
+        for (i, name) in times.iter().enumerate() {
+            let r = Rect::from_min_size(at(2.6 + i as f32 * 1.55, 0.4), vec2(1.4 * u, 1.2 * u));
+            chip(p, u, r, name, i == 3, ink);
+        }
+        for (i, name) in ["DOT", "TRIP", "SYNC"].iter().enumerate() {
+            let r = Rect::from_min_size(at(17.0 + i as f32 * 1.7, 0.4), vec2(1.55 * u, 1.2 * u));
+            chip(p, u, r, name, i == 2, ink);
+        }
+        // The echo picture: two lanes (L, R), bars falling off by the feedback; ping-pong alternates the lanes.
+        let echo = Rect::from_min_size(at(0.6, 2.2), vec2(13.0 * u, 4.6 * u));
+        p.rect_filled(echo, 0.5 * u, Color32::from_rgb(31, 32, 40));
+        for (lane, name) in ["L", "R"].iter().enumerate() {
+            let y = echo.top() + (2.1 + lane as f32 * 2.0) * u;
+            t(
+                p,
+                u,
+                pos2(echo.left() + 0.5 * u, y - 0.9 * u),
+                al,
+                name,
+                0.5,
+                grey,
+            );
+            let line = [
+                pos2(echo.left() + 1.4 * u, y),
+                pos2(echo.right() - 0.4 * u, y),
+            ];
+            p.line_segment(line, egui::Stroke::new(1.0_f32, Color32::from_gray(60)));
+        }
+        let feedback: f32 = 0.62;
+        for n in 0..9 {
+            let x = echo.left() + (1.6 + n as f32 * 1.3) * u;
+            let h = 1.7 * u * feedback.powi(n);
+            let y = echo.top() + (2.1 + (n % 2) as f32 * 2.0) * u;
+            let alpha = (255.0 * (1.0 - n as f32 * 0.07)) as u8;
+            let c = Color32::from_rgba_unmultiplied(ink.r(), ink.g(), ink.b(), alpha);
+            p.rect_filled(
+                Rect::from_min_max(pos2(x, y - h), pos2(x + 0.6 * u, y)),
+                0.1 * u,
+                c,
+            );
+        }
+        let end = egui::Align2::RIGHT_CENTER;
+        t(
+            p,
+            u,
+            echo.right_top() + vec2(-0.5 * u, 0.7 * u),
+            end,
+            "3/16  ·  281 ms",
+            0.5,
+            Color32::from_gray(190),
+        );
+        // The sliders: the old three and two new ones (low cut, drive).
+        let sliders = [
+            ("FDBK", "62", 0.62),
+            ("LO CUT", "120", 0.3),
+            ("HI CUT", "8k", 0.7),
+            ("DRIVE", "15", 0.15),
+            ("MIX", "40", 0.4),
+        ];
+        for (i, (name, value, v)) in sliders.iter().enumerate() {
+            let r = Rect::from_min_size(at(14.4 + i as f32 * 1.5, 2.2), vec2(1.5 * u, 4.6 * u));
+            td_slider(p, u, r, name, value, *v, ink);
+        }
+        // The gate row: a lit step lets the echoes through, a dark one mutes them.
+        t(p, u, at(0.6, 7.9), al, "GATE", 0.5, grey);
+        let pattern = [1, 0, 1, 1, 0, 1, 0, 1, 1, 0, 1, 0, 1, 1, 0, 1];
+        for (i, on) in pattern.iter().enumerate() {
+            let r = Rect::from_min_size(at(2.6 + i as f32 * 0.85, 7.3), vec2(0.7 * u, 1.2 * u));
+            p.rect_filled(
+                r,
+                0.12 * u,
+                if *on == 1 {
+                    ink
+                } else {
+                    Color32::from_rgb(45, 47, 58)
+                },
+            );
+        }
+        for (i, (name, value)) in [("RATE", "1/16"), ("DEPTH", "70"), ("SHAPE", "Hard")]
+            .iter()
+            .enumerate()
+        {
+            let r = Rect::from_min_size(at(2.6 + i as f32 * 3.9, 8.9), vec2(3.6 * u, 1.0 * u));
+            value_field(p, u, r, name, value, ink);
+        }
+        // The mode list and the knobs that belong to the modes.
+        t(p, u, at(0.6, 11.0), al, "MODE", 0.5, grey);
+        for (i, name) in ["Stereo", "Ping-Pong", "Mirror", "Cross"]
+            .iter()
+            .enumerate()
+        {
+            let r = Rect::from_min_size(at(2.6 + i as f32 * 2.9, 10.4), vec2(2.7 * u, 1.2 * u));
+            chip(p, u, r, name, i == 1, ink);
+        }
+        for (i, (name, value, v)) in [
+            ("PAN", "L 20", 0.4),
+            ("SPREAD", "60", 0.6),
+            ("DUCK", "35", 0.35),
+        ]
+        .iter()
+        .enumerate()
+        {
+            let r = Rect::from_min_size(at(14.4 + i as f32 * 2.5, 10.2), vec2(2.3 * u, 1.5 * u));
+            td_knob(p, u, r, name, value, *v, ink);
+        }
+        t(
+            p,
+            u,
+            at(0.6, 12.4),
+            al,
+            "new: 3/16, dotted and triplet, gate, spread, duck, low and high cut, drive",
+            0.42,
+            Color32::from_gray(110),
+        );
+    });
 }

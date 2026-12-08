@@ -3704,11 +3704,10 @@ fn the_graph_tab_wins_over_a_cut_off_header() {
     rig.click(seen(&rig, 9));
     rig.click(pos2(44.8, 310.0));
     assert_eq!((rig.view.graph.open, rig.view.graph.item), (true, 0));
-    // Beside the graph tab sits the SEQ tab, which covers the rest of that thin header part: it takes the tap.
+    // Beside the tab the header takes its tap (the SEQ tab sits at the editor's right edge).
     rig.click(row_4);
     rig.click(seen(&rig, 9) + vec2(45.0, 0.0));
-    assert_eq!((rig.view.graph.open, rig.view.selected), (false, 0));
-    assert!(rig.view.seq.open);
+    assert_eq!((rig.view.graph.open, rig.view.selected), (false, 9));
 }
 
 #[test]
@@ -5309,4 +5308,62 @@ fn clear_locks_removes_every_lock_of_the_target() {
     );
     view.apply_to(&mut channel, sig, &StepAction::ClearLocks { target });
     assert!(channel.lanes[0].clips[0].file.locks.is_empty());
+}
+
+#[test]
+fn a_row_swings_on_its_own_and_reads_its_swing_back() {
+    let sig = TimeSig::default();
+    let mut view = StepSeqView::default();
+    let mut channel = pattern();
+    view.clip = Some(channel.lanes[0].clips[0].id);
+    let pos_of = |channel: &Channel, pad: u8, step: usize| {
+        channel.lanes[0].clips[0]
+            .events
+            .iter()
+            .find_map(|e| match *e {
+                Event::Drum { pos, pad: p, .. } if p == pad && edit::step_of(pos, sig) == step => {
+                    Some(pos)
+                }
+                _ => None,
+            })
+    };
+    // Pad 1 has a hit on step 4 (even) and 12; add one on the odd step 5 first.
+    view.apply_to(&mut channel, sig, &StepAction::Toggle { pad: 1, step: 5 });
+    let straight = pos_of(&channel, 1, 5).unwrap();
+    assert_eq!(straight, 5 * 32);
+    view.apply_to(
+        &mut channel,
+        sig,
+        &StepAction::RowSwing {
+            pad: 1,
+            all: false,
+            percent: 50,
+            final_edit: true,
+        },
+    );
+    assert_eq!(
+        pos_of(&channel, 1, 5),
+        Some(5 * 32 + 8),
+        "odd steps are late"
+    );
+    assert_eq!(pos_of(&channel, 1, 4), Some(4 * 32), "even steps are not");
+    let clip = &channel.lanes[0].clips[0];
+    assert_eq!(edit::row_swing_of(clip, 1, sig), Some(0.5));
+    // Another row is untouched, and a new hit on the swung row is swung too.
+    assert_eq!(edit::row_swing_of(clip, 0, sig), None);
+    view.apply_to(&mut channel, sig, &StepAction::Toggle { pad: 1, step: 7 });
+    assert_eq!(pos_of(&channel, 1, 7), Some(7 * 32 + 8));
+    // `all` swings every row that has hits; a full swing stays on its step.
+    view.apply_to(
+        &mut channel,
+        sig,
+        &StepAction::RowSwing {
+            pad: 0,
+            all: true,
+            percent: 100,
+            final_edit: true,
+        },
+    );
+    let clip = &channel.lanes[0].clips[0];
+    assert_eq!(edit::row_swing_of(clip, 1, sig), Some(15.0 / 16.0));
 }

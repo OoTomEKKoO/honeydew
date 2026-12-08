@@ -7,13 +7,15 @@
 //! like the graph lane does ([`GraphLane::reserve`]); the graph lane sits above it.
 
 use eframe::egui::{
-    Align2, Color32, CornerRadius, FontId, Id, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2,
+    Align2, Color32, CornerRadius, FontId, Id, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, pos2,
+    vec2,
 };
 
 use super::{StepAction, edit};
 use crate::metrics::Metrics;
 use crate::song::{Clip, TimeSig};
 use crate::ui::graph_lane::Prop;
+use crate::ui::popup::{self, PopupItem};
 use crate::ui::{UiCtx, anim};
 
 /// The strip's height in U.
@@ -35,14 +37,27 @@ const CHIP: Color32 = Color32::from_rgb(37, 38, 43);
 const GREY: Color32 = Color32::from_rgb(128, 129, 134);
 
 /// The categories: caption, its fields (3 letters) and its buttons.
-const GROUPS: [(&str, &[&str], &[&str]); 5] = [
+const GROUPS: [(&str, &[&str], &[&str]); 6] = [
     ("LANE", &["LEN", "OFS"], &[]),
     ("EUCLID", &["HIT", "ROT"], &["SET"]),
     // The pattern's dice: they set and flip steps.
     ("RANDOM", &["DEN", "VAR"], &["ROLL", "MUT"]),
     // The values' dice: they only move the shown property of the row's hits, and set no step.
     ("DICE", &["AMT"], &["PROP"]),
+    // The row's own swing (it moves the row's hits on odd steps) and the groove presets.
+    ("GROOVE", &["SWG"], &["GRV"]),
     ("SHIFT", &[], &["<", ">", "CLR"]),
+];
+
+/// The groove presets: a name and the swing (%) it sets on a row, in the units of the `SWG` field (the share of a 32nd
+/// the odd steps are late by, so that 69 is the triplet feel and the MPC's 54, 58 and 62 % sit below it).
+const GROOVES: [(&str, u8); 6] = [
+    ("Straight", 0),
+    ("MPC 54", 19),
+    ("MPC 58", 31),
+    ("MPC 62", 50),
+    ("Triplet", 69),
+    ("Heavy", 81),
 ];
 
 /// How many digits a field's largest value has, which fixes the field's width (so that nothing moves while it is dragged).
@@ -71,13 +86,17 @@ pub struct SeqStrip {
     /// How far it is raised, 0…1.
     shown: f32,
     /// Which categories are open, and how far (0…1) each has slid out.
-    pub cats: [bool; 5],
-    slid: [f32; 5],
+    pub cats: [bool; 6],
+    slid: [f32; 6],
     /// `HIT`, `ROT`, `DEN` (%), `VAR` (%): not part of the song.
     euclid: (usize, usize),
     random: (u8, u8),
     /// `AMT` (%): how far the dice moves a property's values.
     amount: u8,
+    /// `SWG` (%): the row's swing, kept while its drag runs (else the field shows what the row's hits have).
+    swing: u8,
+    /// The `GRV` preset list, open at this point.
+    groove_menu: Option<Pos2>,
     /// A `LEN` or `OFS` drag's value while it runs, the edit goes out on release: (len, offset).
     pending: Option<(usize, usize)>,
     drag: Option<Drag>,
@@ -87,6 +106,10 @@ pub struct SeqStrip {
     /// How far the strip is scrolled sideways, in pixels, and how wide its content is (as of the last frame).
     scroll: f32,
     content_w: f32,
+    /// The category opened last, which scrolls into full view (`None` once the strip is scrolled by hand), and the
+    /// scroll it is heading for.
+    focus: Option<usize>,
+    goal: f32,
     /// The `SEQ` tab's own sideways shift from its place beside the graph lane's tab, in U (a drag moves it).
     pub tab_shift: f32,
     /// A field drag has written a preview into the pattern, so its end closes the undo step.
@@ -98,17 +121,21 @@ impl Default for SeqStrip {
         Self {
             open: false,
             shown: 0.0,
-            cats: [false; 5],
-            slid: [0.0; 5],
+            cats: [false; 6],
+            slid: [0.0; 6],
             euclid: (4, 0),
             random: (50, 30),
             amount: 40,
+            swing: 0,
+            groove_menu: None,
             pending: None,
             drag: None,
             seed: 0x9E37_79B9_7F4A_7C15,
             preview_seed: 1,
             scroll: 0.0,
             content_w: 0.0,
+            focus: None,
+            goal: 0.0,
             tab_shift: 0.0,
             previewed: false,
         }
@@ -156,14 +183,17 @@ impl SeqStrip {
 
     /// The `SEQ` tab, beside the graph lane's tab (its centre `graph_x`), over the strip's top: the same tab, `SEQ` in the
     /// channel colour `ink`. A tap raises or lowers the strip.
-    pub fn tab(&mut self, ui: &mut Ui, cx: &UiCtx, area: Rect, graph_x: f32, ink: Color32) {
+    pub fn tab(&mut self, ui: &mut Ui, cx: &UiCtx, area: Rect, _graph_x: f32, ink: Color32) {
         let m = cx.m;
         let px = 1.0 / m.ppp();
         let half = m.u(TAB_W) / 2.0;
         // Beside the graph lane's tab, plus a shift of its own that a sideways drag gives it: the two tabs move apart.
         let lo = area.left() + half + px;
         let hi = (area.right() - half - px).max(lo);
-        let x = (graph_x + m.u(TAB_W + 0.3 + self.tab_shift)).clamp(lo, hi);
+        // By default at the editor's right edge, as far in as the graph lane's tab is from the left one, so that the two
+        // sit symmetric; the shift moves it from there.
+        let anchor = area.right() - m.u(super::GRAPH_KNOB_X);
+        let x = (anchor + m.u(self.tab_shift)).clamp(lo, hi);
         let bottom = area.bottom() - m.u(self.reserve()) + 2.0 * px;
         let tab = Rect::from_x_y_ranges(
             m.round_px(x - half)..=m.round_px(x + half),
@@ -182,7 +212,7 @@ impl SeqStrip {
         if response.dragged() {
             // Only along the editor: the tab moves, the strip stays.
             let moved = (x + response.drag_delta().x).clamp(lo, hi);
-            self.tab_shift = (moved - graph_x) / m.u(1.0) - TAB_W - 0.3;
+            self.tab_shift = (moved - anchor) / m.u(1.0);
         }
         let colors = &cx.theme.colors;
         let painter = ui.painter_at(area);
@@ -240,18 +270,30 @@ impl SeqStrip {
         );
         let (len, offset) = clip.map_or((16, 0), |c| edit::lane_span(c, pad, sig));
         let (len, offset) = self.pending.unwrap_or((len, offset));
+        // The swing the row's hits have, unless its field is being dragged.
+        let swing = if self.drag.is_some_and(|d| d.field == 7) {
+            self.swing
+        } else {
+            clip.and_then(|c| edit::row_swing_of(c, pad, sig))
+                .map_or(0, |a| (a * 100.0).round() as u8)
+        };
         let u = m.u(1.0);
         // The strip scrolls sideways when its content is wider than the screen: a drag on it (the chips and fields take
         // their own touches, which are registered after this and so win) or the wheel.
         let max_scroll = (self.content_w - rect.width() + u).max(0.0);
+        let max_scroll = max_scroll.max(self.goal);
         self.scroll = self.scroll.clamp(0.0, max_scroll);
         let bed = ui.interact(rect, Id::new("seq strip bed"), Sense::drag());
         if bed.dragged() {
+            self.focus = None;
             self.scroll = (self.scroll - bed.drag_delta().x).clamp(0.0, max_scroll);
         }
         if bed.hovered() {
             // Only the sideways wheel: up and down is for the fields' values.
             let wheel = ui.input(|i| i.smooth_scroll_delta);
+            if wheel.x != 0.0 {
+                self.focus = None;
+            }
             self.scroll = (self.scroll - wheel.x).clamp(0.0, max_scroll);
         }
         let mut action = None;
@@ -259,6 +301,8 @@ impl SeqStrip {
         let origin = full.left() + 0.5 * u - self.scroll;
         let mut x = origin;
         let mut field_ix = 0;
+        // Where each category starts in the content and how wide it is when open.
+        let mut spans = [(0.0_f32, 0.0_f32); GROUPS.len()];
         let dice = match prop {
             Prop::Velocity => "VEL",
             Prop::Pan => "PAN",
@@ -297,7 +341,8 @@ impl SeqStrip {
                     3 => self.euclid.1 as i32,
                     4 => i32::from(self.random.0),
                     5 => i32::from(self.random.1),
-                    _ => i32::from(self.amount),
+                    6 => i32::from(self.amount),
+                    _ => i32::from(swing),
                 }
             };
             let texts: Vec<String> = (0..fields.len())
@@ -306,6 +351,7 @@ impl SeqStrip {
             let inner: f32 = fields.iter().map(|n| fw(n) + 0.14 * u).sum::<f32>()
                 + buttons.iter().map(|b| bw(b) + 0.14 * u).sum::<f32>();
             let w = cap_w + (inner + 0.12 * u) * te;
+            spans[g] = (x - origin, 0.46 * chars * u + 0.8 * u + inner + 0.12 * u);
             // A closed chip is smaller than an open container, and the height grows with it.
             let h = ch * lerp(0.74, 1.0);
             let c = Rect::from_center_size(pos2(x + w * 0.5, cy + ch * 0.5), vec2(w, h));
@@ -317,6 +363,7 @@ impl SeqStrip {
                 .clicked()
             {
                 self.cats[g] = !self.cats[g];
+                self.focus = self.cats[g].then_some(g);
                 crate::haptics::strong(ui.ctx());
             }
             painter.text(
@@ -397,7 +444,11 @@ impl SeqStrip {
                         let at = r.intersect(c).intersect(rect);
                         if ui.interact(at, id, Sense::click()).clicked() {
                             crate::haptics::fine(ui.ctx());
-                            action = Some(self.button(b, pad, len, prop));
+                            if *b == "GRV" {
+                                self.groove_menu = Some(at.left_top() - vec2(0.0, 0.2 * u));
+                            } else {
+                                action = Some(self.button(b, pad, len, prop));
+                            }
                         }
                     }
                     fx += bw(b) + 0.14 * u;
@@ -406,11 +457,76 @@ impl SeqStrip {
             x += w + 0.2 * u;
             field_ix += fields.len();
         }
+        if let Some(at) = self.groove_menu
+            && let Some(a) = self.groove_popup(ui, cx, at, pad)
+        {
+            action = Some(a);
+        }
         self.content_w = x - origin + 0.5 * u;
+        // The category opened last slides into full view, smoothly: the strip heads for the scroll that shows all of it.
+        match self.focus.filter(|&g| self.cats[g]) {
+            Some(g) => {
+                let (start, width) = spans[g];
+                let view = rect.width() - u;
+                let mut goal = self.scroll;
+                if start + width - goal > view {
+                    goal = start + width - view;
+                }
+                if start - goal < 0.0 {
+                    goal = start;
+                }
+                self.goal = goal.max(0.0);
+                if (self.goal - self.scroll).abs() > 0.5 {
+                    self.scroll += (self.goal - self.scroll) * 0.2;
+                    ui.ctx().request_repaint();
+                }
+            }
+            None => self.goal = 0.0,
+        }
         action
     }
 
     /// The edit a button tap makes on row `pad` of `len` steps.
+    /// The `GRV` preset list at `at`: the presets for the selected row in the first column, for every row in the second.
+    fn groove_popup(&mut self, ui: &mut Ui, cx: &UiCtx, at: Pos2, pad: u8) -> Option<StepAction> {
+        let mut items = vec![
+            PopupItem::header(0, 0, "ROW"),
+            PopupItem::header(1, 0, "ALL ROWS"),
+        ];
+        for (i, (name, percent)) in GROOVES.iter().enumerate() {
+            items.push(PopupItem::new(
+                u32::from(*percent),
+                0,
+                i + 1,
+                format!("{name}  {percent}%"),
+            ));
+            items.push(PopupItem::new(
+                1000 + u32::from(*percent),
+                1,
+                i + 1,
+                format!("{name}  {percent}%"),
+            ));
+        }
+        let ctx = ui.ctx().clone();
+        let result = popup::show(
+            &ctx,
+            Id::new("seq groove menu"),
+            at,
+            ctx.content_rect(),
+            &items,
+            cx,
+        );
+        if result.close {
+            self.groove_menu = None;
+        }
+        result.selected.map(|picked| StepAction::RowSwing {
+            pad,
+            all: picked >= 1000,
+            percent: (picked % 1000) as u8,
+            final_edit: true,
+        })
+    }
+
     fn button(&mut self, name: &str, pad: u8, len: usize, prop: Prop) -> StepAction {
         let seed = self.fresh_seed();
         match name {
@@ -470,7 +586,8 @@ impl SeqStrip {
             3 => s.euclid.1 as i32,
             4 => i32::from(s.random.0),
             5 => i32::from(s.random.1),
-            _ => i32::from(s.amount),
+            6 => i32::from(s.amount),
+            _ => i32::from(s.swing),
         };
         if response.drag_started() {
             self.drag = Some(Drag {
@@ -498,6 +615,12 @@ impl SeqStrip {
                 seed: s.preview_seed,
                 final_edit,
             }),
+            7 => Some(StepAction::RowSwing {
+                pad,
+                all: false,
+                percent: s.swing,
+                final_edit,
+            }),
             _ => None,
         };
         let mut action = None;
@@ -517,6 +640,7 @@ impl SeqStrip {
                 .drag
                 .filter(|d| d.field == f && d.vertical == Some(false))
         {
+            self.focus = None;
             self.scroll -= response.drag_delta().x;
             let _ = drag;
         }
@@ -542,6 +666,7 @@ impl SeqStrip {
                 4 => self.random.0 = cap(100) as u8,
                 5 => self.random.1 = cap(100) as u8,
                 6 => self.amount = cap(100) as u8,
+                7 => self.swing = cap(94) as u8,
                 _ => {}
             }
             let after = match f {

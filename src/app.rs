@@ -2318,6 +2318,7 @@ impl HoneydewApp {
         let mut shown_bpm = self.song.tempo_bpm;
         // A free-running MSEG (an Envelope on MIDI or audio) moves its target while the song is stopped too, so its ring's
         // dot follows then as well, though no automation shows.
+        let previewing = self.main_screen.playing && self.preview.is_some() && !saving;
         let dots = !shows && self.preview.is_none() && !saving;
         match snapshot.as_ref().filter(|_| dots) {
             Some(s) => {
@@ -2327,14 +2328,23 @@ impl HoneydewApp {
                 }
                 crate::panels::set_modulation_now(ctx, now);
             }
-            None if !shows => crate::panels::set_modulation_now(ctx, Vec::new()),
+            None if !shows && !previewing => crate::panels::set_modulation_now(ctx, Vec::new()),
             None => {}
+        }
+        // SOLO CLIP plays one clip alone: the modulation of its engine still moves the rings and the visualizers.
+        if let Some(s) = snapshot.as_ref().filter(|_| previewing) {
+            let tick = s
+                .transport_tick
+                .saturating_add_signed(self.audio.playhead_lead());
+            self.show_automation(tick, &s.modulated, false);
+            let now = self.modulation_now(&s.modulated);
+            crate::panels::set_modulation_now(ctx, now);
         }
         if let Some(s) = snapshot.as_ref().filter(|_| shows) {
             let tick = s
                 .transport_tick
                 .saturating_add_signed(self.audio.playhead_lead());
-            self.show_automation(tick, &s.modulated);
+            self.show_automation(tick, &s.modulated, true);
             let now = self.modulation_now(&s.modulated);
             crate::panels::set_modulation_now(ctx, now);
             // The BPM button shows the tempo the master's tempo automation has set.
