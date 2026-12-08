@@ -3487,38 +3487,22 @@ fn the_step_pads_panel_is_written_as_pictures() {
         let u = cx.m.u_px();
         let bar = Rect::from_min_size(board.left_top(), vec2(board.width(), 3.5 * u));
         crate::ui::main_screen::preview_transport_pads(ui, cx, bar, true);
-        // The popup over the switch (the switch sits at the third slot of the second row).
+        // The app's own popup over the switch (the switch is the fourth button of the second row).
         let b = cx.m.u(1.75_f32);
-        let pop = Rect::from_min_size(
-            pos2(board.left() + 2.0 * b, bar.top() + 2.0 * b + 0.15 * u),
-            vec2(6.2 * u, 3.6 * u),
+        let items = vec![
+            crate::ui::popup::PopupItem::new(0_u32, 0, 0, "Sequence"),
+            crate::ui::popup::PopupItem::new(1_u32, 0, 1, "Pads"),
+        ];
+        let at = pos2(board.left() + 3.5 * b, bar.top() + 2.0 * b + 1.6 * u);
+        let ctx = ui.ctx().clone();
+        let _ = crate::ui::popup::show(
+            &ctx,
+            egui::Id::new("pads mode popup"),
+            at,
+            ctx.content_rect(),
+            &items,
+            cx,
         );
-        p.rect_filled(pop, 0.5 * u, cx.theme.colors.menu_fill.to_color32());
-        p.rect_stroke(
-            pop,
-            0.5 * u,
-            egui::Stroke::new(1.0_f32, Color32::from_gray(70)),
-            egui::StrokeKind::Inside,
-        );
-        for (i, (word, on)) in [("Sequence", false), ("Pads", true)]
-            .into_iter()
-            .enumerate()
-        {
-            let row = Rect::from_min_size(
-                pop.left_top() + vec2(0.3 * u, 0.3 * u + i as f32 * 1.5 * u),
-                vec2(5.6 * u, 1.4 * u),
-            );
-            if on {
-                p.rect_filled(row, 0.3 * u, cx.theme.colors.control_fill.to_color32());
-            }
-            p.text(
-                row.left_center() + vec2(0.5 * u, 0.0),
-                egui::Align2::LEFT_CENTER,
-                word,
-                egui::FontId::proportional(u * 0.75),
-                cx.theme.colors.text.to_color32(),
-            );
-        }
         let panel = Rect::from_min_max(
             pos2(board.left(), bar.bottom() + 4.2 * u),
             board.right_bottom(),

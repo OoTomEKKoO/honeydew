@@ -2647,7 +2647,7 @@ pub(crate) fn preview_transport_pads(ui: &mut egui::Ui, cx: &UiCtx, bar: Rect, p
     );
     draw(
         "clip",
-        slots.clip_editor.translate(vec2(b * 2.4, 0.0)),
+        slots.clip_editor,
         BarButton::icon(IconId::MidiClip).ring(),
     );
     draw(
@@ -2681,12 +2681,12 @@ pub(crate) fn preview_transport_pads(ui: &mut egui::Ui, cx: &UiCtx, bar: Rect, p
     draw("redo", slots.redo, BarButton::icon(IconId::Redo));
     draw("hide", slots.hide, BarButton::icon(IconId::Hide));
     // The new switch: a 16-step grid.
-    let grid = slots.keys.translate(vec2(b, 0.0));
+    let grid = slots.clip_editor.translate(vec2(b, 0.0));
     let look = BarButton::default().lit(pads).ring();
     bar_button(ui, cx, Id::new(("preview", "pads")), grid, look);
     // The right cluster, left of the undo arrow: pads switch, CLEAR, SHIFT: square-cornered, thin frame, a tall button.
     for (word, slot) in [
-        ("CLEAR", slots.keys.translate(vec2(b * 2.125, 0.0))),
+        ("CLEAR", slots.clip_editor.translate(vec2(b * 2.125, 0.0))),
         ("SHIFT", slots.undo.translate(vec2(-b * 1.25, 0.0))),
     ] {
         let r = Rect::from_center_size(slot.center(), vec2(b * 1.15, slot.height() * 0.68));
