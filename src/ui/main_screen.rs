@@ -2686,7 +2686,7 @@ pub(crate) fn preview_transport_pads(ui: &mut egui::Ui, cx: &UiCtx, bar: Rect, p
     bar_button(ui, cx, Id::new(("preview", "pads")), grid, look);
     // The right cluster, left of the undo arrow: pads switch, CLEAR, SHIFT: square-cornered, thin frame, a tall button.
     for (word, slot) in [
-        ("CLEAR", slots.clip_editor.translate(vec2(b * 2.125, 0.0))),
+        ("CLEAR", slots.clip_editor.translate(vec2(b * 2.2, 0.0))),
         ("SHIFT", slots.undo.translate(vec2(-b * 1.25, 0.0))),
     ] {
         let r = Rect::from_center_size(slot.center(), vec2(b * 1.15, slot.height() * 0.68));
