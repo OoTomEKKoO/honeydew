@@ -211,6 +211,8 @@ pub fn reconcile(old: &[Event], new: &[Event], locks: &[Lock]) -> Option<Vec<Loc
             .iter()
             .filter_map(|e| match *e {
                 Event::Note { pos, key, .. } => Some((pos, key)),
+                // A drum hit is a note of its pad (the step sequencer's locks).
+                Event::Drum { pos, pad, .. } => Some((pos, pad)),
                 _ => None,
             })
             .collect()

@@ -2636,6 +2636,33 @@ fn notes(
             ink(velocity),
         );
     }
+    // Where a pad with a cycle of its own starts over (free-running from the clip's start), a faint hairline through
+    // its row: the lane only repeats from there. The loop's repeats have their triangles, so this reads as another
+    // thing.
+    if steps {
+        for cycle in clip.file.pad_cycles.iter().filter(|c| c.len_ticks > 0) {
+            if !(lo..=hi).contains(&cycle.pad) {
+                continue;
+            }
+            let len = f64::from(cycle.len_ticks);
+            if len < px_ticks * 3.0 {
+                continue;
+            }
+            let y = area.bottom() - t - (f32::from(cycle.pad) - f32::from(lo) + 1.0) * p;
+            let (top, bottom) = (y - 0.4 * p, y + t + 0.4 * p);
+            let first = ((from - start) / len).ceil().max(1.0);
+            let mut k = first;
+            while start + k * len < to {
+                let x = m.floor_px(axis.x(start + k * len));
+                painter.rect_filled(
+                    Rect::from_x_y_ranges(x..=x + px, top..=bottom),
+                    0.0,
+                    Color32::from_white_alpha(70),
+                );
+                k += 1.0;
+            }
+        }
+    }
 }
 
 /// An automation clip's points where the painter's clip rect reaches, every loop pass, as a stepped area in `area` in

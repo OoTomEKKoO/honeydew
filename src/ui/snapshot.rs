@@ -3054,7 +3054,7 @@ fn the_real_seq_strip_is_written_as_a_picture() {
     let mut view = crate::ui::step_seq::StepSeqView::default();
     (view.lane, view.clip, view.selected) = (lane, Some(id), 1);
     view.seq.open = true;
-    view.seq.cats = [true, false, true, false];
+    view.seq.cats = [true, false, true, true, false];
     // Real strip height 2.9 U: the picture is a little taller than before.
     let m = Metrics::from_pixels_per_point(1.0, UI_SCALE_PERCENT);
     let u = m.u_px();

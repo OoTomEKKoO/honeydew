@@ -17,7 +17,7 @@ use crate::ui::graph_lane::Prop;
 use crate::ui::{UiCtx, anim};
 
 /// The strip's height in U.
-pub(crate) const STRIP_H: f32 = 2.9;
+pub(crate) const STRIP_H: f32 = 2.6;
 /// The tab's size, as the graph lane's tab.
 const TAB_W: f32 = 1.7;
 const TAB_H: f32 = 1.25;
@@ -35,18 +35,32 @@ const CHIP: Color32 = Color32::from_rgb(37, 38, 43);
 const GREY: Color32 = Color32::from_rgb(128, 129, 134);
 
 /// The categories: caption, its fields (3 letters) and its buttons.
-const GROUPS: [(&str, &[&str], &[&str]); 4] = [
+const GROUPS: [(&str, &[&str], &[&str]); 5] = [
     ("LANE", &["LEN", "OFS"], &[]),
     ("EUCLID", &["HIT", "ROT"], &["SET"]),
-    ("RANDOM", &["DEN", "VAR"], &["ROLL", "MUT", "PROP"]),
+    // The pattern's dice: they set and flip steps.
+    ("RANDOM", &["DEN", "VAR"], &["ROLL", "MUT"]),
+    // The values' dice: they only move the shown property of the row's hits, and set no step.
+    ("DICE", &["AMT"], &["PROP"]),
     ("SHIFT", &[], &["<", ">", "CLR"]),
 ];
+
+/// How many digits a field's largest value has, which fixes the field's width (so that nothing moves while it is dragged).
+fn digits(field: &str) -> f32 {
+    match field {
+        "DEN" | "VAR" | "AMT" => 3.0,
+        _ => 2.0,
+    }
+}
 
 /// A drag on a field: which, where it started, the value it started from.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Drag {
     field: usize,
     from: i32,
+    /// Which way the drag goes once it has left the calm zone: `Some(true)` up and down (it sets the value), `Some(false)`
+    /// sideways (it scrolls the strip and leaves the value alone).
+    vertical: Option<bool>,
 }
 
 /// The strip's state in one editor. Nothing of it is saved with the song but the lane lengths it sets.
@@ -57,11 +71,13 @@ pub struct SeqStrip {
     /// How far it is raised, 0…1.
     shown: f32,
     /// Which categories are open, and how far (0…1) each has slid out.
-    pub cats: [bool; 4],
-    slid: [f32; 4],
+    pub cats: [bool; 5],
+    slid: [f32; 5],
     /// `HIT`, `ROT`, `DEN` (%), `VAR` (%): not part of the song.
     euclid: (usize, usize),
     random: (u8, u8),
+    /// `AMT` (%): how far the dice moves a property's values.
+    amount: u8,
     /// A `LEN` or `OFS` drag's value while it runs, the edit goes out on release: (len, offset).
     pending: Option<(usize, usize)>,
     drag: Option<Drag>,
@@ -82,10 +98,11 @@ impl Default for SeqStrip {
         Self {
             open: false,
             shown: 0.0,
-            cats: [false; 4],
-            slid: [0.0; 4],
+            cats: [false; 5],
+            slid: [0.0; 5],
             euclid: (4, 0),
             random: (50, 30),
+            amount: 40,
             pending: None,
             drag: None,
             seed: 0x9E37_79B9_7F4A_7C15,
@@ -233,9 +250,9 @@ impl SeqStrip {
             self.scroll = (self.scroll - bed.drag_delta().x).clamp(0.0, max_scroll);
         }
         if bed.hovered() {
+            // Only the sideways wheel: up and down is for the fields' values.
             let wheel = ui.input(|i| i.smooth_scroll_delta);
-            let along = if wheel.x != 0.0 { wheel.x } else { wheel.y };
-            self.scroll = (self.scroll - along).clamp(0.0, max_scroll);
+            self.scroll = (self.scroll - wheel.x).clamp(0.0, max_scroll);
         }
         let mut action = None;
         let (cy, ch) = (full.top() + 0.3 * u, full.height() - 0.6 * u);
@@ -251,13 +268,16 @@ impl SeqStrip {
         };
         for (g, &(caption, fields, buttons)) in GROUPS.iter().enumerate() {
             let t = self.slid[g];
+            // The animation's own curve on top of the approach: everything of a chip follows it continuously, so that
+            // nothing jumps when a category starts to open or has just closed.
+            let te = t * t * (3.0 - 2.0 * t);
             let open = self.cats[g];
-            let shown_open = t > 0.0;
-            // The sizes of everything scale with the text: a field is its name, its value and a little air.
-            let cap_w = (if shown_open { 0.72 } else { 0.58 } * caption.len() as f32
-                + if shown_open { 1.2 } else { 1.0 })
-                * u;
-            let fw = |n: &str, v: &str| (0.58 * n.len() as f32 + 0.62 * v.len() as f32 + 1.4) * u;
+            let lerp = |a: f32, b: f32| a + (b - a) * te;
+            let chars = caption.len() as f32;
+            let cap_w = lerp(0.42 * chars + 0.7, 0.46 * chars + 0.8) * u;
+            let cap_font = u * lerp(0.5, 0.6);
+            // A field is its name over its value, as wide as its largest value needs.
+            let fw = |n: &str| (0.62 * digits(n) + 1.0) * u;
             let label = |b: &str| {
                 if b == "PROP" {
                     dice.to_string()
@@ -265,7 +285,10 @@ impl SeqStrip {
                     b.to_string()
                 }
             };
-            let bw = |b: &str| (0.6 * label(b).chars().count() as f32 + 1.3) * u;
+            let bw = |b: &str| {
+                let lead = if b == "PROP" { 1.1 } else { 0.0 };
+                (0.46 * label(b).chars().count() as f32 + 0.9 + lead) * u
+            };
             let value = |f: usize| -> i32 {
                 match f {
                     0 => len as i32,
@@ -273,26 +296,20 @@ impl SeqStrip {
                     2 => self.euclid.0 as i32,
                     3 => self.euclid.1 as i32,
                     4 => i32::from(self.random.0),
-                    _ => i32::from(self.random.1),
+                    5 => i32::from(self.random.1),
+                    _ => i32::from(self.amount),
                 }
             };
             let texts: Vec<String> = (0..fields.len())
                 .map(|i| value(field_ix + i).to_string())
                 .collect();
-            let inner: f32 = fields
-                .iter()
-                .zip(&texts)
-                .map(|(n, v)| fw(n, v) + 0.16 * u)
-                .sum::<f32>()
-                + buttons.iter().map(|b| bw(b) + 0.16 * u).sum::<f32>();
-            let w = cap_w + (inner + 0.14 * u) * t;
-            // A closed chip is smaller than an open container.
-            let c = if shown_open {
-                Rect::from_min_size(pos2(x, cy), vec2(w, ch))
-            } else {
-                Rect::from_center_size(pos2(x + w * 0.5, cy + ch * 0.5), vec2(w, ch * 0.74))
-            };
-            painter.rect_filled(c, if shown_open { 0.6 * u } else { 0.45 * u }, CHIP);
+            let inner: f32 = fields.iter().map(|n| fw(n) + 0.14 * u).sum::<f32>()
+                + buttons.iter().map(|b| bw(b) + 0.14 * u).sum::<f32>();
+            let w = cap_w + (inner + 0.12 * u) * te;
+            // A closed chip is smaller than an open container, and the height grows with it.
+            let h = ch * lerp(0.74, 1.0);
+            let c = Rect::from_center_size(pos2(x + w * 0.5, cy + ch * 0.5), vec2(w, h));
+            painter.rect_filled(c, u * lerp(0.45, 0.6), CHIP);
             let cap = Rect::from_min_size(c.min, vec2(cap_w, c.height()));
             let id = Id::new(("seq strip chip", g));
             if ui
@@ -306,34 +323,34 @@ impl SeqStrip {
                 cap.center(),
                 Align2::CENTER_CENTER,
                 caption,
-                FontId::proportional(u * if shown_open { 0.72 } else { 0.58 }),
+                FontId::proportional(cap_font),
                 if open { ink } else { Color32::from_gray(190) },
             );
-            if shown_open {
+            if t > 0.0 {
                 // The fields slide out from behind the caption: they are clipped to the container.
                 let inside = painter.with_clip_rect(c.intersect(rect));
-                let slide = -(inner * (1.0 - t));
+                let slide = -(inner * (1.0 - te));
                 let (fy, fh) = (c.top() + 0.2 * u, c.height() - 0.4 * u);
                 let mut fx = x + cap_w + slide;
-                for (i, (n, v)) in fields.iter().zip(&texts).enumerate() {
-                    let r = Rect::from_min_size(pos2(fx, fy), vec2(fw(n, v), fh));
+                for (i, n) in fields.iter().enumerate() {
+                    let f = field_ix + i;
+                    let r = Rect::from_min_size(pos2(fx, fy), vec2(fw(n), fh));
                     inside.rect_filled(r, 0.45 * u, FIELD);
                     inside.text(
-                        r.left_center() + vec2(0.55 * u, 0.0),
-                        Align2::LEFT_CENTER,
+                        pos2(r.center().x, r.top() + 0.42 * u),
+                        Align2::CENTER_CENTER,
                         *n,
-                        FontId::proportional(u * 0.72),
+                        FontId::proportional(u * 0.5),
                         GREY,
                     );
                     inside.text(
-                        r.right_center() - vec2(0.55 * u, 0.0),
-                        Align2::RIGHT_CENTER,
-                        v,
-                        FontId::proportional(u * 0.72),
+                        pos2(r.center().x, r.bottom() - 0.58 * u),
+                        Align2::CENTER_CENTER,
+                        texts[i].clone(),
+                        FontId::proportional(u * 0.8),
                         ink,
                     );
                     if t >= 1.0 {
-                        let f = field_ix + i;
                         let at = r.intersect(c).intersect(rect);
                         if let Some(a) =
                             self.field_input(ui, m, at, f, (len, offset), clip.is_some(), pad)
@@ -341,23 +358,40 @@ impl SeqStrip {
                             action = Some(a);
                         }
                     }
-                    fx += fw(n, v) + 0.16 * u;
+                    fx += fw(n) + 0.14 * u;
                 }
                 for b in buttons {
                     let r = Rect::from_min_size(pos2(fx, fy), vec2(bw(b), fh));
                     let lit = *b == "SET" || *b == "ROLL";
                     inside.rect_filled(r, 0.45 * u, if lit { ink } else { FIELD });
-                    inside.text(
-                        r.center(),
-                        Align2::CENTER_CENTER,
-                        label(b),
-                        FontId::proportional(u * 0.66),
-                        if lit {
-                            Color32::from_rgb(20, 20, 24)
-                        } else {
-                            Color32::from_gray(205)
-                        },
-                    );
+                    let face = if lit {
+                        Color32::from_rgb(20, 20, 24)
+                    } else {
+                        Color32::from_gray(205)
+                    };
+                    if *b == "PROP" {
+                        // A die, then the property it moves.
+                        let die = Rect::from_center_size(
+                            pos2(r.left() + 0.85 * u, r.center().y),
+                            vec2(0.9 * u, 0.9 * u),
+                        );
+                        paint_die(&inside, die, ink);
+                        inside.text(
+                            pos2((r.left() + 1.45 * u + r.right()) / 2.0, r.center().y),
+                            Align2::CENTER_CENTER,
+                            label(b),
+                            FontId::proportional(u * 0.62),
+                            face,
+                        );
+                    } else {
+                        inside.text(
+                            r.center(),
+                            Align2::CENTER_CENTER,
+                            label(b),
+                            FontId::proportional(u * 0.7),
+                            face,
+                        );
+                    }
                     if t >= 1.0 && clip.is_some() {
                         let id = Id::new(("seq strip button", *b));
                         let at = r.intersect(c).intersect(rect);
@@ -366,7 +400,7 @@ impl SeqStrip {
                             action = Some(self.button(b, pad, len, prop));
                         }
                     }
-                    fx += bw(b) + 0.16 * u;
+                    fx += bw(b) + 0.14 * u;
                 }
             }
             x += w + 0.2 * u;
@@ -405,7 +439,7 @@ impl SeqStrip {
             "PROP" => StepAction::RandomProp {
                 pad,
                 prop,
-                amount: f32::from(self.random.1) / 100.0,
+                amount: f32::from(self.amount) / 100.0,
                 seed,
             },
             "<" => StepAction::Rotate { pad, right: false },
@@ -435,12 +469,14 @@ impl SeqStrip {
             2 => s.euclid.0 as i32,
             3 => s.euclid.1 as i32,
             4 => i32::from(s.random.0),
-            _ => i32::from(s.random.1),
+            5 => i32::from(s.random.1),
+            _ => i32::from(s.amount),
         };
         if response.drag_started() {
             self.drag = Some(Drag {
                 field: f,
                 from: current(self),
+                vertical: None,
             });
             if f == 4 {
                 // A fresh pattern for this drag, the density alone moves while it runs.
@@ -465,8 +501,29 @@ impl SeqStrip {
             _ => None,
         };
         let mut action = None;
+        // Which way the drag goes decides what it does: up and down sets the value, sideways scrolls the strip and leaves
+        // every value alone (a swipe along the strip must not turn the fields it starts on).
         if response.dragged()
-            && let Some(drag) = self.drag.filter(|d| d.field == f)
+            && let Some(drag) = self.drag.as_mut().filter(|d| d.field == f)
+            && drag.vertical.is_none()
+        {
+            let total = response.total_drag_delta().unwrap_or_default();
+            if total.length() >= 0.35 * m.u(1.0) {
+                drag.vertical = Some(total.y.abs() > total.x.abs());
+            }
+        }
+        if response.dragged()
+            && let Some(drag) = self
+                .drag
+                .filter(|d| d.field == f && d.vertical == Some(false))
+        {
+            self.scroll -= response.drag_delta().x;
+            let _ = drag;
+        }
+        if response.dragged()
+            && let Some(drag) = self
+                .drag
+                .filter(|d| d.field == f && d.vertical == Some(true))
         {
             let total = response.total_drag_delta().unwrap_or_default().y;
             // A percentage goes by smaller steps than a step count.
@@ -484,6 +541,7 @@ impl SeqStrip {
                 3 => self.euclid.1 = cap(MAX_LEN - 1),
                 4 => self.random.0 = cap(100) as u8,
                 5 => self.random.1 = cap(100) as u8,
+                6 => self.amount = cap(100) as u8,
                 _ => {}
             }
             let after = match f {
@@ -509,5 +567,20 @@ impl SeqStrip {
             }
         }
         action
+    }
+}
+
+/// A die in `r`: a rounded square with its five pips, in `ink`.
+fn paint_die(painter: &eframe::egui::Painter, r: Rect, ink: Color32) {
+    painter.rect_stroke(
+        r,
+        r.width() * 0.22,
+        Stroke::new((r.width() * 0.12).max(1.0), ink),
+        StrokeKind::Inside,
+    );
+    let pip = r.width() * 0.09;
+    let d = r.width() * 0.26;
+    for (dx, dy) in [(-d, -d), (d, -d), (0.0, 0.0), (-d, d), (d, d)] {
+        painter.circle_filled(r.center() + vec2(dx, dy), pip.max(0.6), ink);
     }
 }

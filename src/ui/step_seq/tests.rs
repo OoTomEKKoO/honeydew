@@ -5188,3 +5188,125 @@ fn the_dice_moves_one_property_of_the_rows_hits_and_adds_none() {
     edit::randomize_prop(&mut d, 2, &[], (Prop::Chance, 1.0), 5, SIG);
     assert!(d.events.iter().all(|e| value(e, Prop::Chance) <= 100));
 }
+
+/// The target a lock test uses: any param of any module (the edit keeps the target as it is).
+fn lock_target() -> crate::song::AutomationTarget {
+    crate::song::AutomationTarget {
+        instance_id: 7,
+        param: 2,
+    }
+}
+
+#[test]
+fn a_lock_paint_locks_the_hits_of_the_step_and_a_selection_limits_it() {
+    let sig = TimeSig::default();
+    let mut view = StepSeqView {
+        lane: 0,
+        clip: None,
+        ..Default::default()
+    };
+    let mut channel = pattern();
+    view.clip = Some(channel.lanes[0].clips[0].id);
+    let target = lock_target();
+    let act = StepAction::Lock {
+        pad: 1,
+        step: 4,
+        target,
+        value: 0.25,
+    };
+    view.apply_to(&mut channel, sig, &act);
+    let clip = &channel.lanes[0].clips[0];
+    let pos = clip.events.iter().find_map(|e| match *e {
+        Event::Drum { pad: 1, pos, .. } if edit::step_of(pos, sig) == 4 => Some(pos),
+        _ => None,
+    });
+    assert_eq!(
+        clip.lock(pos.unwrap(), 1, target).map(|l| l.value),
+        Some(0.25)
+    );
+    // Another hit is selected: the paint on an unselected step changes nothing.
+    view.selection = BTreeSet::from([(2, 2)]);
+    let other = StepAction::Lock {
+        pad: 1,
+        step: 12,
+        target,
+        value: 0.9,
+    };
+    view.apply_to(&mut channel, sig, &other);
+    assert_eq!(channel.lanes[0].clips[0].file.locks.len(), 1);
+}
+
+#[test]
+fn locks_follow_their_hits_through_a_move_and_a_row_delete_and_a_clone() {
+    let sig = TimeSig::default();
+    let mut view = StepSeqView::default();
+    let mut channel = pattern();
+    view.clip = Some(channel.lanes[0].clips[0].id);
+    let target = lock_target();
+    for (pad, step) in [(1u8, 4usize), (2, 2)] {
+        view.apply_to(
+            &mut channel,
+            sig,
+            &StepAction::Lock {
+                pad,
+                step,
+                target,
+                value: 0.5,
+            },
+        );
+    }
+    assert_eq!(channel.lanes[0].clips[0].file.locks.len(), 2);
+    // Clone row 1: its lock is copied to row 2, and row 2's old lock moves down to row 3.
+    view.apply_to(&mut channel, sig, &StepAction::Clone { pad: 1 });
+    let keys: Vec<u8> = channel.lanes[0].clips[0]
+        .file
+        .locks
+        .iter()
+        .map(|l| l.key)
+        .collect();
+    assert_eq!(keys.len(), 3);
+    assert!(
+        keys.contains(&1) && keys.contains(&2) && keys.contains(&3),
+        "{keys:?}"
+    );
+    // Delete row 1: its lock goes and the later rows' move up.
+    view.apply_to(&mut channel, sig, &StepAction::Delete { pad: 1 });
+    let mut keys: Vec<u8> = channel.lanes[0].clips[0]
+        .file
+        .locks
+        .iter()
+        .map(|l| l.key)
+        .collect();
+    keys.sort_unstable();
+    assert_eq!(keys, [1, 2]);
+    // Clearing a hit's row removes its locks with it.
+    view.apply_to(&mut channel, sig, &StepAction::Clear { pad: 1 });
+    assert!(
+        channel.lanes[0].clips[0]
+            .file
+            .locks
+            .iter()
+            .all(|l| l.key != 1)
+    );
+}
+
+#[test]
+fn clear_locks_removes_every_lock_of_the_target() {
+    let sig = TimeSig::default();
+    let mut view = StepSeqView::default();
+    let mut channel = pattern();
+    view.clip = Some(channel.lanes[0].clips[0].id);
+    let target = lock_target();
+    view.apply_to(
+        &mut channel,
+        sig,
+        &StepAction::Lock {
+            pad: 0,
+            step: 0,
+            target,
+            value: 0.1,
+        },
+    );
+    view.apply_to(&mut channel, sig, &StepAction::ClearLocks { target });
+    assert!(channel.lanes[0].clips[0].file.locks.is_empty());
+}

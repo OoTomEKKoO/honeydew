@@ -202,6 +202,59 @@ pub fn set_prop(clip: &mut Clip, pad: u8, step: usize, prop: Prop, value: u16, s
     }
 }
 
+/// The parameter lock `target` of the pad's hits in `step` set to `value` (0…1).
+pub fn set_lock(
+    clip: &mut Clip,
+    pad: u8,
+    step: usize,
+    target: crate::song::AutomationTarget,
+    value: f32,
+    sig: TimeSig,
+) {
+    let starts: Vec<u32> = (clip.events.iter())
+        .filter(|e| cell_of(e, sig) == Some((pad, step)))
+        .map(Event::pos)
+        .collect();
+    for pos in starts {
+        clip.set_lock(pos, pad, target, value);
+    }
+}
+
+/// The locks follow a row operation of the whole channel: `Delete` drops `pad`'s locks and the later pads' move up one,
+/// `Clone` (`copy`) moves the later pads' down one and gives the new row below `pad` a copy of `pad`'s.
+pub fn shift_locks(lanes: &mut [Lane], pad: u8, copy: bool) {
+    for lane in lanes.iter_mut().filter(|l| l.kind == LaneKind::Drums) {
+        for clip in &mut lane.clips {
+            let locks = &mut clip.file.locks;
+            if locks.is_empty() {
+                continue;
+            }
+            let mut out = Vec::with_capacity(locks.len());
+            for lock in locks.iter() {
+                let mut lock = *lock;
+                if copy {
+                    if lock.key == pad && pad < u8::MAX {
+                        out.push(crate::song::Lock {
+                            key: pad + 1,
+                            ..lock
+                        });
+                    }
+                    if lock.key > pad {
+                        lock.key = lock.key.saturating_add(1);
+                    }
+                } else if lock.key == pad {
+                    continue;
+                } else if lock.key > pad {
+                    lock.key -= 1;
+                }
+                out.push(lock);
+            }
+            out.sort_by_key(crate::song::Lock::order);
+            *locks = out;
+        }
+    }
+}
+
 /// The (pad, step) cell of a drum hit ([`step_of`]).
 pub fn cell_of(e: &Event, sig: TimeSig) -> Option<(u8, usize)> {
     pad_of(e).map(|pad| (pad, step_of(e.pos(), sig)))

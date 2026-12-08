@@ -8,7 +8,8 @@
 //! A lock can target a param of any module of the channel's rack, an effect's as well as an instrument's (both are
 //! `Action::Param`s of the channel).
 //!
-//! Limits, kept on purpose to keep this simple and safe: only notes lanes (not drum hits yet), only a module's params
+//! Limits, kept on purpose to keep this simple and safe: notes lanes and drum lanes (a hit at the time it is written,
+//! so a swung hit's lock lands on its unswung time), only a module's params
 //! (not the channel strip), and the value that comes back is the module's saved one, so a lock on a param that is also
 //! automated hands the param back to its saved value, not to the automation's current one. Notes that overlap hand the
 //! param back when the first of them ends.
@@ -31,20 +32,46 @@ pub(super) fn actions(
     let ch = &song.channels[channel];
     let end_tick = (end_beat * f64::from(PPQ)).ceil() as u64;
     let (mut starts, mut ends) = (Vec::new(), Vec::new());
-    for lane in ch.lanes.iter().filter(|l| l.kind == LaneKind::Notes) {
+    let lanes = ch
+        .lanes
+        .iter()
+        .filter(|l| matches!(l.kind, LaneKind::Notes | LaneKind::Drums));
+    for lane in lanes {
         for clip in playing_clips(lane).filter(|c| !c.file.locks.is_empty()) {
             let clip_end = (f64::from(clip.start_tick) + clip.visible_ticks()) / f64::from(PPQ);
-            for (tick, event) in clip.events_in_song_range(0, end_tick) {
-                let Event::Note {
-                    pos,
-                    len_beats,
-                    key,
-                    slide: false,
-                    ..
-                } = *event
-                else {
-                    continue;
-                };
+            // What plays: (song tick, the event's own start, key, length in beats). A drum hit is a note of its pad's key
+            // (the same plays as the engine's drums, pad cycles and chance draws included) and holds its lock for its own
+            // length, a step in the step sequencer.
+            let mut plays: Vec<(u64, u32, u8, f64)> = Vec::new();
+            if lane.kind == LaneKind::Notes {
+                for (tick, event) in clip.events_in_song_range(0, end_tick) {
+                    if let Event::Note {
+                        pos,
+                        len_beats,
+                        key,
+                        slide: false,
+                        ..
+                    } = *event
+                    {
+                        plays.push((tick, pos, key, len_beats));
+                    }
+                }
+            } else {
+                for (tick, event) in clip.drum_plays(0, end_tick) {
+                    if let Event::Drum {
+                        pos,
+                        len_beats,
+                        pad,
+                        chance,
+                        ..
+                    } = *event
+                        && Event::chance_plays(chance, tick, pad)
+                    {
+                        plays.push((tick, pos, pad, len_beats));
+                    }
+                }
+            }
+            for (tick, pos, key, len_beats) in plays {
                 if !(len_beats > 0.0 && len_beats.is_finite()) {
                     continue;
                 }
@@ -251,5 +278,54 @@ mod tests {
         // The first note's end (saved value) comes before the second note's start (0.9): the last write wins.
         assert_eq!(at_beat.len(), 2);
         assert_eq!(at_beat[1].2, 0.9);
+    }
+
+    /// A drum hit is a note of its pad's key: its lock writes at the hit and the saved value comes back after the hit's
+    /// own length; a hit that its chance keeps silent writes nothing.
+    #[test]
+    fn a_locked_drum_hit_writes_its_lock_for_its_own_length() {
+        let mut song = Song::default();
+        song.add_channel(ChannelKind::Drums);
+        let lane = song.channels[1].add_lane(LaneKind::Drums);
+        let fx = song.channels[1].rack.add(6);
+        let target = AutomationTarget {
+            instance_id: fx,
+            param: 0,
+        };
+        let saved = song.channels[1]
+            .rack
+            .modules
+            .iter()
+            .find(|m| m.instance_id == fx)
+            .unwrap()
+            .params[0];
+        let clip = song.channels[1].lanes[lane].add_clip(0, 1.0);
+        let hit = |chance| Event::Drum {
+            pos: 0,
+            len_beats: 0.25,
+            pad: 3,
+            velocity: 200,
+            pan: 128,
+            value: Event::DEFAULT_PITCH,
+            repeat: 0,
+            chance,
+        };
+        clip.events = vec![hit(Event::ALWAYS)];
+        clip.set_lock(0, 3, target, 0.8);
+        let mut out = Vec::new();
+        actions(&song, 1, 1.0, 48e3, 120.0, &mut out).unwrap();
+        let writes: Vec<_> = out
+            .iter()
+            .filter_map(|a| match a.action {
+                Action::Param { value, .. } => Some((a.frame, value)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(writes, [(6_000, saved), (0, 0.8)]);
+        // Never played: nothing written.
+        song.channels[1].lanes[lane].clips[0].events = vec![hit(0)];
+        let mut none = Vec::new();
+        actions(&song, 1, 1.0, 48e3, 120.0, &mut none).unwrap();
+        assert!(none.is_empty());
     }
 }

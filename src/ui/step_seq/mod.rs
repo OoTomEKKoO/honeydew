@@ -106,6 +106,7 @@
 //! ([`add_drum`]) change nothing here: the host opens their picker or dialog.
 
 pub(crate) mod edit;
+pub(crate) mod locks;
 pub(crate) mod ruler;
 pub(crate) mod strip;
 
@@ -333,6 +334,20 @@ pub enum StepAction {
         step: usize,
         value: u16,
     },
+    /// A `Lock` paint sample ([`locks`]): the pad's hits in `step` lock `target` to `value` (0…1; only a selected one,
+    /// while steps are selected). The drag goes on: the host records it as an ongoing edit.
+    Lock {
+        pad: u8,
+        step: usize,
+        target: crate::song::AutomationTarget,
+        value: f32,
+    },
+    /// The `Lock` drag that sent [`Self::Lock`] ended: the host closes its edits as one undo step.
+    LockEnd,
+    /// The `Lock` parameter list's `Clear locks`: every lock of `target` in the clip goes.
+    ClearLocks {
+        target: crate::song::AutomationTarget,
+    },
     /// The graph-lane drag that sent [`Self::Graph`] ended, its hits changed: the host closes its edits as one undo
     /// step.
     GraphEnd,
@@ -501,6 +516,8 @@ pub struct StepSeqView {
     pub graph: GraphLane,
     /// The SEQ strip under the grid ([`strip`]).
     pub seq: strip::SeqStrip,
+    /// The graph lane's `Lock` item ([`locks`]).
+    locks: locks::LockUi,
     graph_drag: Option<(Vec<Event>, bool)>,
     /// The drag's touch-down while it keeps to its column ([`graph_lane::drum_paint_x`]).
     graph_lock: Option<Pos2>,
@@ -1186,7 +1203,9 @@ impl StepSeqView {
         }
         ui.set_clip_rect(outer);
         let graph = match graph_rect {
-            Some(strip) => self.graph_lane(ui, cx, strip, &l, clip, (color, sig, loop_beats)),
+            Some(strip) => {
+                self.graph_lane(ui, cx, strip, &l, clip, (color, sig, loop_beats), channel)
+            }
             None => {
                 (self.graph_drag.take()).and_then(|(_, sent)| sent.then_some(StepAction::GraphEnd))
             }
@@ -1339,9 +1358,10 @@ impl StepSeqView {
             // A repeat of the loop (the clip is longer than its pattern) is paler too.
             let beyond = step as f64 >= look.loop_steps && (step as f64) < look.visible_steps;
             if own.is_some_and(|len| step % len == 0) {
+                // Where the pad's cycle starts over: a line that reads on the pale cells.
                 let line =
-                    Rect::from_x_y_ranges(cell.left()..=cell.left() + 2.0 / l.ppp, cell.y_range());
-                painter.rect_filled(line, 0.0, Color32::from_gray(150));
+                    Rect::from_x_y_ranges(cell.left()..=cell.left() + 3.0 / l.ppp, cell.y_range());
+                painter.rect_filled(line, 0.0, Color32::from_gray(230));
             }
             let at = (row as u8, step);
             let Some(&&e) = look.hits.get(&at) else {
@@ -1399,6 +1419,7 @@ impl StepSeqView {
     /// hits, which a drag paints step by step. This view is the step-sequencer mode, so `Repeat` is listed. The columns
     /// alternate per beat while they start at or before the loop's end (`loop_beats`), and are all `controlFill` past
     /// it (start ≤ L here, where the grid's cells take start < L).
+    #[allow(clippy::too_many_arguments)]
     fn graph_lane(
         &mut self,
         ui: &mut Ui,
@@ -1407,6 +1428,7 @@ impl StepSeqView {
         l: &Layout,
         clip: Option<&Clip>,
         (color, sig, loop_beats): (Rgba, TimeSig, f64),
+        channel: &Channel,
     ) -> Option<StepAction> {
         let (m, colors) = (cx.m, &cx.theme.colors);
         let ink = color.to_color32();
@@ -1428,7 +1450,8 @@ impl StepSeqView {
             ui.ctx().request_repaint();
         }
         let values = content.with_min_x(l.grid_left());
-        let prop = graph_lane::DRUM_PROPS[self.graph.item];
+        let lock_item = self.graph.item == graph_lane::DRUM_LOCK_ITEM;
+        let prop = (graph_lane::DRUM_PROPS.get(self.graph.item).copied()).unwrap_or(Prop::Velocity);
         let centred = matches!(prop, Prop::Pan | Prop::Pitch);
         let pad = u8::try_from(self.selected).ok()?;
         let events = clip.map_or(&[][..], |c| &c.events);
@@ -1450,6 +1473,9 @@ impl StepSeqView {
                 0.0,
                 fill.to_color32(),
             );
+        }
+        if lock_item {
+            return self.lock_lane(ui, cx, values, l, clip, channel, (color, sig, pad));
         }
         graph_lane::drum_band(&painter, values, prop, cx);
         let tints = hit_tints(colors, color, prop);
@@ -1803,6 +1829,38 @@ impl StepSeqView {
     }
 
     fn apply_to(&mut self, channel: &mut Channel, sig: TimeSig, action: &StepAction) {
+        // The parameter locks go with their hits: a row operation shifts them by pad, any other edit pairs the hits
+        // before and after ([`crate::ui::piano_roll::locks::reconcile`]).
+        let keep = (channel.lanes.iter().enumerate())
+            .filter(|(_, l)| l.kind == LaneKind::Drums)
+            .flat_map(|(i, l)| l.clips.iter().map(move |c| (i, c)))
+            .filter(|(_, c)| !c.file.locks.is_empty())
+            .map(|(i, c)| (i, c.id, c.events.clone()))
+            .collect::<Vec<_>>();
+        self.apply_edit(channel, sig, action);
+        match *action {
+            StepAction::Clone { pad } => edit::shift_locks(&mut channel.lanes, pad, true),
+            StepAction::Delete { pad } => edit::shift_locks(&mut channel.lanes, pad, false),
+            _ => {
+                for (lane, clip, old) in keep {
+                    let clip = (channel.lanes.get_mut(lane))
+                        .and_then(|l| l.clips.iter_mut().find(|c| c.id == clip));
+                    if let Some(clip) = clip
+                        && let Some(locks) = crate::ui::piano_roll::locks::reconcile(
+                            &old,
+                            &clip.events,
+                            &clip.file.locks,
+                        )
+                    {
+                        clip.file.locks = locks;
+                    }
+                }
+            }
+        }
+    }
+
+    /// [`Self::apply_to`] without the locks' bookkeeping.
+    fn apply_edit(&mut self, channel: &mut Channel, sig: TimeSig, action: &StepAction) {
         match *action {
             StepAction::Clone { pad } => {
                 // Both row edits move rows, and the selection's cells with them: it goes.
@@ -1827,7 +1885,10 @@ impl StepSeqView {
                 }
                 return;
             }
-            StepAction::Rename { .. } | StepAction::SetMidiNote { .. } | StepAction::GraphEnd => {
+            StepAction::Rename { .. }
+            | StepAction::SetMidiNote { .. }
+            | StepAction::GraphEnd
+            | StepAction::LockEnd => {
                 return;
             }
             _ => {}
@@ -1936,6 +1997,20 @@ impl StepSeqView {
                     edit::set_prop(clip, pad, step, prop, value, sig);
                     self.remembered.graph(prop, value);
                 }
+            }
+            &StepAction::Lock {
+                pad,
+                step,
+                target,
+                value,
+            } => {
+                // While steps are selected, only they are eligible.
+                if self.selection.is_empty() || self.selection.contains(&(pad, step)) {
+                    edit::set_lock(clip, pad, step, target, value, sig);
+                }
+            }
+            &StepAction::ClearLocks { target } => {
+                crate::ui::piano_roll::locks::clear_locks(clip, target);
             }
             StepAction::DeleteSteps { cells } => {
                 edit::delete_steps(clip, cells, sig);
@@ -2266,6 +2341,17 @@ fn fold_cells(clip: &Clip, sig: TimeSig, action: &StepAction) -> Option<StepActi
             pad,
             prop,
             step: edit::unfold(clip, pad, step, sig),
+            value,
+        },
+        &StepAction::Lock {
+            pad,
+            step,
+            target,
+            value,
+        } => StepAction::Lock {
+            pad,
+            step: edit::unfold(clip, pad, step, sig),
+            target,
             value,
         },
         _ => return None,
