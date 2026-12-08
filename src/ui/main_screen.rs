@@ -2693,7 +2693,7 @@ pub(crate) fn preview_transport_pads(ui: &mut egui::Ui, cx: &UiCtx, bar: Rect, p
         ui.painter().rect_stroke(
             r,
             r.height() * 0.5,
-            egui::Stroke::new(1.0, c),
+            egui::Stroke::new(1.0_f32, c),
             egui::StrokeKind::Inside,
         );
         ui.painter().text(
