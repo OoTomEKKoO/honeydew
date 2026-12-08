@@ -2691,17 +2691,29 @@ pub(crate) fn preview_transport_pads(ui: &mut egui::Ui, cx: &UiCtx, bar: Rect, p
     } else {
         colors.text.to_color32()
     };
-    let side = content.width() * 0.56;
-    let gap = side * 0.12;
+    // Square pads, not dots: big cells with a thin gap. Every pad is an outline; the first of each beat is filled,
+    // like a four-on-the-floor pattern, so the picture reads as a step-pad grid.
+    let side = content.width() * 0.5;
+    let gap = side * 0.09;
     let cell = (side - 3.0 * gap) / 4.0;
     let origin = content.center() - vec2(side / 2.0, side / 2.0);
+    let stroke = egui::Stroke::new((cell * 0.14).max(1.0), ink);
     for row in 0..4 {
         for col in 0..4 {
             let r = Rect::from_min_size(
                 origin + vec2(col as f32 * (cell + gap), row as f32 * (cell + gap)),
                 vec2(cell, cell),
             );
-            ui.painter().rect_filled(r, cell * 0.2, ink);
+            if col == 0 {
+                ui.painter().rect_filled(r, cell * 0.18, ink);
+            } else {
+                ui.painter().rect_stroke(
+                    r.shrink(stroke.width / 2.0),
+                    cell * 0.18,
+                    stroke,
+                    egui::StrokeKind::Inside,
+                );
+            }
         }
     }
 }

@@ -3270,9 +3270,6 @@ fn the_trance_delay_draft_is_written_as_a_picture() {
     });
 }
 
-/// The accent of the parameter-lock marks in the pads draft.
-const LOCK: Color32 = Color32::from_rgb(255, 184, 76);
-
 /// How one pad of the step-pads draft looks.
 #[derive(Clone, Copy, Default)]
 struct PadLook {
@@ -3281,7 +3278,7 @@ struct PadLook {
     playhead: bool,
     held: bool,
     dim: bool,
-    lock: bool,
+    lock: usize,
 }
 
 /// One step pad, in the app's colours: a dark rounded square (the grid's alternating beat fills), a set step is the channel
@@ -3344,13 +3341,11 @@ fn draft_pad(
             egui::StrokeKind::Inside,
         );
     }
-    if look.lock {
-        let c = r.right_top();
-        p.add(egui::Shape::convex_polygon(
-            vec![c - vec2(1.3 * u, 0.0), c, c + vec2(0.0, 1.3 * u)],
-            LOCK,
-            egui::Stroke::NONE,
-        ));
+    // Locks: a few small dots along the top edge, one per locked parameter (here 1 to 3), in the step's own ink,
+    // quiet enough to sit on any pad.
+    for k in 0..look.lock {
+        let c = pos2(r.right() - 0.8 * u - k as f32 * 0.55 * u, r.top() + 0.7 * u);
+        p.circle_filled(c, 0.17 * u, colors.text.to_color32().gamma_multiply(0.7));
     }
     let grey = Color32::from_rgb(128, 129, 134);
     p.text(
@@ -3395,7 +3390,11 @@ fn draft_pad_panel(p: &egui::Painter, cx: &crate::ui::UiCtx, area: Rect, ink: Co
             playhead: n == 7,
             held: n == 9,
             dim: n > len,
-            lock: n == 5 || n == 9,
+            lock: match n {
+                5 => 1,
+                9 => 3,
+                _ => 0,
+            },
         };
         draft_pad(p, cx, r, n, look, ink);
     }
@@ -3519,7 +3518,7 @@ fn the_step_pads_panel_is_written_as_pictures() {
                 "has locks",
                 PadLook {
                     set: true,
-                    lock: true,
+                    lock: 2,
                     ..PadLook::default()
                 },
             ),
