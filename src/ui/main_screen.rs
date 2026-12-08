@@ -2639,12 +2639,12 @@ pub(crate) fn preview_transport_pads(ui: &mut egui::Ui, cx: &UiCtx, bar: Rect, p
         bar_button(ui, cx, Id::new(("preview", name.to_owned())), slot, look);
     };
     draw("mixer", slots.mixer, BarButton::icon(IconId::Mixer).ring());
+    // Row 2: mixer, pads (new), keys, clip editor, then CLEAR and SHIFT (new).
     draw(
         "keys",
-        slots.keys,
+        slots.keys.translate(vec2(b, 0.0)),
         BarButton::icon(IconId::KeyboardSettings).ring(),
     );
-    // The clip editor's button a slot on, for the new switch.
     draw(
         "clip",
         slots.clip_editor.translate(vec2(b, 0.0)),
@@ -2681,9 +2681,29 @@ pub(crate) fn preview_transport_pads(ui: &mut egui::Ui, cx: &UiCtx, bar: Rect, p
     draw("redo", slots.redo, BarButton::icon(IconId::Redo));
     draw("hide", slots.hide, BarButton::icon(IconId::Hide));
     // The new switch: a 16-step grid.
-    let grid = slots.keys.translate(vec2(b, 0.0));
+    let grid = slots.keys;
     let look = BarButton::default().lit(pads).ring();
     bar_button(ui, cx, Id::new(("preview", "pads")), grid, look);
+    for (k, word) in ["CLEAR", "SHIFT"].into_iter().enumerate() {
+        let slot = slots
+            .clip_editor
+            .translate(vec2(b * (1.0 + 1.25 * (k as f32 + 1.0)), 0.0));
+        let r = Rect::from_center_size(slot.center(), vec2(b * 1.15, slot.height() * 0.62));
+        let c = cx.theme.colors.text.to_color32();
+        ui.painter().rect_stroke(
+            r,
+            r.height() * 0.5,
+            egui::Stroke::new(1.0, c),
+            egui::StrokeKind::Inside,
+        );
+        ui.painter().text(
+            r.center(),
+            egui::Align2::CENTER_CENTER,
+            word,
+            egui::FontId::proportional(m.u(0.5)),
+            c,
+        );
+    }
     let content = content_rect(grid, false, m);
     let colors = &cx.theme.colors;
     let ink = if pads {

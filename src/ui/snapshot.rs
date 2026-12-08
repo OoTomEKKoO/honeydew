@@ -3457,17 +3457,17 @@ fn the_step_pads_panel_is_written_as_pictures() {
         draft_pad_panel(p, cx, panel, ink, 16);
     });
     // 2. The switch itself: the bar with the keyboard (switch off) and with the pads (switch lit).
-    render_board("step_pads_switch", 22.0, 8.0, &|p, ui, cx, board| {
+    render_board("step_pads_switch", 22.0, 10.0, &|p, ui, cx, board| {
         let u = cx.m.u_px();
         for (i, on) in [false, true].iter().enumerate() {
             let bar = Rect::from_min_size(
-                board.left_top() + vec2(0.0, i as f32 * 4.0 * u),
+                board.left_top() + vec2(0.0, i as f32 * 5.0 * u),
                 vec2(board.width(), 3.5 * u),
             );
             crate::ui::main_screen::preview_transport_pads(ui, cx, bar, *on);
             p.text(
-                bar.right_bottom() - vec2(0.4 * u, 0.4 * u),
-                egui::Align2::RIGHT_CENTER,
+                bar.right_bottom() + vec2(-0.4 * u, 0.1 * u),
+                egui::Align2::RIGHT_TOP,
                 if *on {
                     "pads in the bottom panel"
                 } else {
