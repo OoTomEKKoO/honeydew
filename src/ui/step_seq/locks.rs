@@ -1,7 +1,8 @@
 //! The step sequencer's `Lock` item of the graph lane (Honeydew's own parameter locks, [`crate::song::Lock`]): a hit of
 //! the selected row plays a rack parameter of its channel at a value of its own, as the piano roll's `Lock` item does for
-//! notes. Three tabs hold one parameter each (a tap on a tab shows its lane, a second tap on the shown tab opens the
-//! parameter list), and under them the lane shows a bar over each hit at its locked value. A drag paints the locks of the
+//! notes. A tab for every parameter that a hit of the clip locks (a lock made by the step pads' hold has its tab at once,
+//! and a parameter that no hit locks any more loses it), a `+` tab to pick another (a second tap on the shown tab opens
+//! the parameter list), scrolling sideways when they are many; under them the lane shows a bar over each hit at its locked value. A drag paints the locks of the
 //! row's hits under the finger.
 //!
 //! The pure parts (which parameters a channel offers, clearing, following moved hits) are the piano roll's
@@ -20,9 +21,12 @@ use crate::ui::{UiCtx, pinch_press, primary_down_live, widgets};
 /// The `Lock` item's state in one editor (nothing of it is saved with the song).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct LockUi {
-    /// The three tabs' parameters and the shown tab.
-    targets: [Option<AutomationTarget>; 3],
-    tab: usize,
+    /// The shown tab's parameter (`None`, or one that has no tab any more: the first tab).
+    tab: Option<AutomationTarget>,
+    /// A parameter picked from the list that has no lock yet: it has a tab until another tab is shown.
+    pending: Option<AutomationTarget>,
+    /// How far the tabs are scrolled sideways (points), when there are more than fit.
+    scroll: f32,
     /// The parameter list: where it opens, and the module it shows (`None`: the list of modules).
     menu: Option<Pos2>,
     module: Option<usize>,
@@ -49,24 +53,77 @@ impl StepSeqView {
         let lane_id = id().with("lock lane");
         let painter = ui.painter_at(values);
         let options = roll::lockable(channel);
-        // A target the channel no longer offers (its instrument was removed) is none.
-        for slot in &mut self.locks.targets {
-            if slot.is_some_and(|t| !options.iter().any(|(o, _)| *o == t)) {
-                *slot = None;
-            }
-        }
         let ink = color.to_color32();
         let mut action = None;
-        // The tabs: solid, the shown one in the channel colour, the others in `menuFill`; only the name, centred.
+        // The tabs: one for every parameter that a hit of the clip locks, and the one just picked; so a lock made
+        // anywhere (the pads' hold included) has its tab, and a parameter no hit locks any more loses it. Solid, the
+        // shown one in the channel colour, the others in `menuFill`; only the name, centred. A `+` tab at the end picks
+        // another parameter. More tabs than fit scroll sideways.
+        // A picked parameter that never got a lock loses its tab once another tab is shown.
+        if let Some(p) = self.locks.pending
+            && self.locks.tab != Some(p)
+            && !clip.is_some_and(|c| c.file.locks.iter().any(|l| l.target == p))
+        {
+            self.locks.pending = None;
+        }
+        let mut tabs: Vec<AutomationTarget> = Vec::new();
+        for lock in clip.map_or(&[][..], |c| &c.file.locks) {
+            if !tabs.contains(&lock.target) && options.iter().any(|(o, _)| *o == lock.target) {
+                tabs.push(lock.target);
+            }
+        }
+        if let Some(p) = self.locks.pending
+            && !tabs.contains(&p)
+            && options.iter().any(|(o, _)| *o == p)
+        {
+            tabs.push(p);
+        }
+        // The shown tab is one of them, else the first.
+        let shown_target = self
+            .locks
+            .tab
+            .filter(|t| tabs.contains(t))
+            .or_else(|| tabs.first().copied());
+        self.locks.tab = shown_target;
         let tab_h = m.u(1.0).min(values.height() / 2.0);
         let gap = m.t();
-        let tab_w = (values.width() - 2.0 * gap) / 3.0;
-        for i in 0..3 {
-            let x = values.left() + i as f32 * (tab_w + gap);
+        let tab_w = ((values.width() - 2.0 * gap) / 3.0).max(m.u(3.0));
+        let count = tabs.len() + 1;
+        let total = count as f32 * (tab_w + gap) - gap;
+        let strip = Rect::from_min_size(values.min, vec2(values.width(), tab_h));
+        let max_scroll = (total - values.width()).max(0.0);
+        // A drag along the tabs scrolls them; the shown tab slides into view when it changes.
+        let drag = ui.interact(strip, lane_id.with("tab strip"), Sense::drag());
+        if drag.dragged() && max_scroll > 0.0 {
+            self.locks.scroll -= drag.drag_delta().x;
+        }
+        let shown_index = shown_target.and_then(|t| tabs.iter().position(|x| *x == t));
+        if let Some(i) = shown_index
+            && !drag.dragged()
+        {
+            let (left, right) = (i as f32 * (tab_w + gap), i as f32 * (tab_w + gap) + tab_w);
+            if left < self.locks.scroll {
+                self.locks.scroll = left;
+            } else if right > self.locks.scroll + values.width() {
+                self.locks.scroll = right - values.width();
+            }
+        }
+        self.locks.scroll = self.locks.scroll.clamp(0.0, max_scroll);
+        let tabs_painter = ui.painter_at(strip);
+        for i in 0..count {
+            let x = values.left() + i as f32 * (tab_w + gap) - self.locks.scroll;
             let tab = Rect::from_min_size(pos2(x, values.top()), vec2(tab_w, tab_h));
-            let response = ui.interact(tab, lane_id.with(("tab", i)), Sense::click());
-            let shown = self.locks.tab == i;
-            painter.rect_filled(
+            if tab.right() < strip.left() || tab.left() > strip.right() {
+                continue;
+            }
+            let target = tabs.get(i).copied();
+            let response = ui.interact(
+                tab.intersect(strip),
+                lane_id.with(("tab", i)),
+                Sense::click(),
+            );
+            let shown = target.is_some() && target == shown_target;
+            tabs_painter.rect_filled(
                 tab,
                 0.0,
                 if shown {
@@ -75,11 +132,11 @@ impl StepSeqView {
                     colors.menu_fill.to_color32()
                 },
             );
-            let name = (self.locks.targets[i])
+            let name = target
                 .and_then(|t| options.iter().find(|(o, _)| *o == t))
                 .map_or("+", |(_, n)| n.as_str());
             widgets::shrink(
-                &painter,
+                &tabs_painter,
                 m,
                 tab.shrink2(vec2(m.u(0.2), 0.0)),
                 Align2::CENTER_CENTER,
@@ -93,17 +150,22 @@ impl StepSeqView {
             );
             if response.clicked() {
                 crate::haptics::fine(ui.ctx());
-                if shown && !options.is_empty() {
-                    // Opens on the modules, or on the shown parameter's module.
-                    let modules = roll::lockable_modules(channel);
-                    self.locks.module = self.shown_target().and_then(|t| {
-                        modules
+                match target {
+                    // A second tap on the shown tab opens the parameter list on its module.
+                    Some(t) if shown && !options.is_empty() => {
+                        let modules = roll::lockable_modules(channel);
+                        self.locks.module = modules
                             .iter()
-                            .position(|m| m.params.iter().any(|(o, _)| *o == t))
-                    });
-                    self.locks.menu = Some(tab.left_bottom() + vec2(m.u(4.0), 0.0));
-                } else {
-                    self.locks.tab = i;
+                            .position(|m| m.params.iter().any(|(o, _)| *o == t));
+                        self.locks.menu = Some(tab.left_bottom() + vec2(m.u(4.0), 0.0));
+                    }
+                    Some(t) => self.locks.tab = Some(t),
+                    // The `+` tab: the list of modules.
+                    None if !options.is_empty() => {
+                        self.locks.module = None;
+                        self.locks.menu = Some(tab.left_bottom() + vec2(m.u(4.0), 0.0));
+                    }
+                    None => {}
                 }
             }
         }
@@ -207,7 +269,7 @@ impl StepSeqView {
 
     /// The shown tab's parameter.
     fn shown_target(&self) -> Option<AutomationTarget> {
-        self.locks.targets[self.locks.tab.min(2)]
+        self.locks.tab
     }
 
     /// The parameter list for the shown tab: `Clear locks` first (it removes the shown parameter's locks and empties the
@@ -269,7 +331,6 @@ impl StepSeqView {
             &items,
             cx,
         );
-        let tab = self.locks.tab.min(2);
         let mut close = result.close;
         let mut action = None;
         match result.selected {
@@ -277,7 +338,8 @@ impl StepSeqView {
                 if let Some(target) = target {
                     action = Some(StepAction::ClearLocks { target });
                 }
-                self.locks.targets[tab] = None;
+                self.locks.pending = None;
+                self.locks.tab = None;
                 close = true;
             }
             Some(BACK) => self.locks.module = None,
@@ -287,7 +349,10 @@ impl StepSeqView {
             }
             Some(i) => {
                 let picked = level.and_then(|m| modules[m].params.get(i));
-                self.locks.targets[tab] = picked.map(|(t, _)| *t);
+                if let Some((t, _)) = picked {
+                    self.locks.pending = Some(*t);
+                    self.locks.tab = Some(*t);
+                }
                 close = true;
             }
             None => {}

@@ -152,6 +152,11 @@ pub struct State {
     drawn: bool,
     /// The bottom panel's pads, kept here across the editor's channel switches.
     pub(crate) pads: Pads,
+    /// The step pads (`stepPadsBelow`): their page and the held step, kept across channel switches so that a hold always
+    /// ends by putting the rack's values back.
+    pub(crate) step_pads: step_seq::pads::StepPads,
+    /// CLEAR was tapped: the held step's locks go at the next frame.
+    pub(crate) clear_held: bool,
     /// A strip control's touch, with the channel: the app takes it after the frame for its recent control.
     pub(crate) touch: Option<(usize, crate::ui::ctrl_menu::Touch)>,
     /// The audio cache's `STR1` renders streaming in on the pick worker (a `Stretch` re-import, a pad pick, a render a
@@ -529,9 +534,7 @@ pub fn show(state: &mut State, ui: &mut egui::Ui, app: &mut AppCtx, channel: usi
         match action {
             StepAction::Swing { final_edit, .. } => app.song_edited(final_edit),
             // A strip field's preview writes the pattern while it is dragged, its last edit closes the undo step.
-            StepAction::Euclid { final_edit, .. }
-            | StepAction::Roll { final_edit, .. }
-            | StepAction::RowSwing { final_edit, .. } => {
+            StepAction::Euclid { final_edit, .. } | StepAction::Roll { final_edit, .. } => {
                 app.song_edited(final_edit);
             }
             // The play loop is no edit; the playhead is the transport's.
@@ -582,6 +585,8 @@ fn switch(state: &mut State, channel: usize) {
         channel: Some(channel),
         grid,
         pads: std::mem::take(&mut state.pads),
+        step_pads: std::mem::take(&mut state.step_pads),
+        clear_held: state.clear_held,
         stretches: std::mem::take(&mut state.stretches),
         stretch_ready: state.stretch_ready,
         rack_pending: state.rack_pending,
@@ -638,6 +643,8 @@ pub(crate) fn rekey(
             *state = State {
                 grid,
                 pads: std::mem::take(&mut state.pads),
+                step_pads: std::mem::take(&mut state.step_pads),
+                clear_held: state.clear_held,
                 stretches: std::mem::take(&mut state.stretches),
                 stretch_ready: state.stretch_ready,
                 rack_pending: state.rack_pending,
@@ -652,7 +659,13 @@ pub(crate) fn rekey(
 /// region menus and the range's `+`), so that none comes back with the editor. Then the current channel's pads, if it has
 /// any (else the release of a pad still held), and the end of a tap's gate: the frame that ends it is asked for, so
 /// the note never hangs. `editor_below`: the clip editor takes the keys' area, so no pads show there.
-pub fn after_chrome(state: &mut State, ui: &mut egui::Ui, app: &mut AppCtx, editor_below: bool) {
+pub fn after_chrome(
+    state: &mut State,
+    ui: &mut egui::Ui,
+    app: &mut AppCtx,
+    editor_below: bool,
+    step_pads: bool,
+) {
     if !std::mem::take(&mut state.drawn) {
         // A drag the hidden editor ended had edits out: their undo step closes. Both views close.
         if state.step.close_popups() | state.grid.close_popups() {
@@ -681,6 +694,350 @@ pub fn after_chrome(state: &mut State, ui: &mut egui::Ui, app: &mut AppCtx, edit
             ui.ctx().request_repaint_after_secs((off - now) as f32);
         } else {
             end_tap(pads, app.audio);
+        }
+    }
+    // The step pads, in the keys' area (`editor_below` is set for them, so no keys or hex pads show there): or, with
+    // them hidden, the end of a hold, which puts the rack's values back.
+    let channel = pads_channel(app.song, *app.selected);
+    match channel.filter(|_| step_pads && app.regions.keyboard.height() != 0.0) {
+        Some(channel) => show_step_pads(state, ui, app, channel),
+        None => end_hold(state, app),
+    }
+}
+
+/// The step pads' target: the editor's own lane and clip when they are `channel`'s, else the channel's first drum lane's
+/// first clip (the editor is not open, so it is pointed there).
+fn pads_target(state: &mut State, song: &Song, channel: usize) -> Option<(usize, u32)> {
+    let ch = song.channels.get(channel)?;
+    let valid = |lane: usize, id: Option<u32>| {
+        let l = ch.lanes.get(lane).filter(|l| l.kind == LaneKind::Drums)?;
+        let id = id?;
+        l.clips.iter().any(|c| c.id == id).then_some((lane, id))
+    };
+    if state.channel == Some(channel)
+        && let Some(found) = valid(state.step.lane, state.step.clip)
+    {
+        return Some(found);
+    }
+    let (lane, clip) = ch
+        .lanes
+        .iter()
+        .enumerate()
+        .filter(|(_, l)| l.kind == LaneKind::Drums)
+        .find_map(|(i, l)| l.clips.first().map(|c| (i, c.id)))?;
+    open(state, channel, lane, clip);
+    Some((lane, clip))
+}
+
+/// Per rack module of `channel`, its parameter values.
+fn rack_values(song: &Song, channel: usize) -> Vec<Vec<f32>> {
+    (song.channels.get(channel).into_iter())
+        .flat_map(|c| c.rack.modules.iter())
+        .map(|m| m.params.clone())
+        .collect()
+}
+
+/// Puts `values` back into `channel`'s rack modules, where the shapes still match.
+fn put_values(song: &mut Song, channel: usize, values: &[Vec<f32>]) {
+    let Some(ch) = song.channels.get_mut(channel) else {
+        return;
+    };
+    for (module, params) in ch.rack.modules.iter_mut().zip(values) {
+        if module.params.len() == params.len() {
+            module.params.clone_from(params);
+        }
+    }
+}
+
+/// The target of module `i`'s parameter `j` of `channel`.
+fn lock_target(
+    song: &Song,
+    channel: usize,
+    i: usize,
+    j: usize,
+) -> Option<crate::song::AutomationTarget> {
+    let module = song.channels.get(channel)?.rack.modules.get(i)?;
+    Some(crate::song::AutomationTarget {
+        instance_id: module.instance_id,
+        param: i32::try_from(j).ok()?,
+    })
+}
+
+/// The clip `id` of `channel`'s lane `lane`.
+fn pads_clip_mut(
+    song: &mut Song,
+    channel: usize,
+    lane: usize,
+    id: u32,
+) -> Option<&mut crate::song::Clip> {
+    song.channels
+        .get_mut(channel)?
+        .lanes
+        .get_mut(lane)?
+        .clips
+        .iter_mut()
+        .find(|c| c.id == id)
+}
+
+/// Lets go of the held step: the rack's values go back to what the hold found, and the locks it made are one undo step.
+fn end_hold(state: &mut State, app: &mut AppCtx) {
+    // A CLEAR with nothing held is forgotten, not kept for the next hold.
+    state.clear_held = false;
+    let Some(held) = state.step_pads.held.take() else {
+        return;
+    };
+    put_values(app.song, held.channel, &held.base);
+    app.song_edited(true);
+}
+
+/// The step pads, in `app.regions.keyboard`, for `channel`: the pads of the step view's selected row. A tap sets or
+/// clears a step, a long press holds it; while a step is held, a rack parameter moved is locked to that step alone
+/// (a reset of a locked parameter, a double tap on its knob, removes the lock), and CLEAR removes all the step's locks.
+/// The rack shows the step's locked values while it is held; letting go puts the saved values back.
+fn show_step_pads(state: &mut State, ui: &mut egui::Ui, app: &mut AppCtx, channel: usize) {
+    use crate::song::PPQ;
+    use crate::ui::step_seq::{edit, pads};
+    let sig = app.song.time_sig;
+    let target = pads_target(state, app.song, channel);
+    let pad_count = app.song.channels[channel]
+        .drum_kit
+        .as_ref()
+        .map_or(0, |k| k.slots.len());
+    if state.step.selected >= pad_count.max(1) {
+        state.step.selected = 0;
+    }
+    let pad = u8::try_from(state.step.selected).unwrap_or(0);
+    let hue = app.song.channels[channel].hue;
+    let ink = channel_color(hue, app.cx.theme).to_color32();
+    let rect = app.regions.keyboard;
+    ui.painter()
+        .rect_filled(rect, 0.0, app.cx.theme.colors.background.to_color32());
+    let Some((lane, clip_id)) = target else {
+        // No drum clip: dim pads, no touch.
+        end_hold(state, app);
+        let none = pads::PadsInput {
+            rect,
+            ink,
+            len: pads::PAGE,
+            set: &[],
+            locks: &[],
+            playing: None,
+            held: None,
+            enabled: false,
+        };
+        state.step_pads.show(ui, &app.cx, &none);
+        return;
+    };
+    // A hold that no longer fits (another channel, row or clip, or its hit gone) ends first.
+    let hit_of = |song: &Song, step: usize| {
+        let clip = song.channels[channel].lanes[lane]
+            .clips
+            .iter()
+            .find(|c| c.id == clip_id)?;
+        edit::cells(clip, sig).get(&(pad, step)).map(|e| e.pos())
+    };
+    if let Some(h) = &state.step_pads.held
+        && (h.channel != channel || h.pad != pad || hit_of(app.song, h.step) != Some(h.tick))
+    {
+        end_hold(state, app);
+    }
+    // CLEAR: every lock of the held step.
+    if std::mem::take(&mut state.clear_held)
+        && let Some(h) = state.step_pads.held.clone()
+    {
+        if let Some(clip) = pads_clip_mut(app.song, channel, lane, clip_id) {
+            clip.file
+                .locks
+                .retain(|l| !(l.tick == h.tick && l.key == h.pad));
+        }
+        put_values(app.song, channel, &h.base);
+        if let Some(held) = &mut state.step_pads.held {
+            held.shown = h.base.clone();
+        }
+        app.song_edited(true);
+    }
+    // The finger's change of a rack parameter while a step is held becomes a lock (or removes one: a parameter reset to
+    // its default that was locked).
+    if let Some(h) = state.step_pads.held.clone() {
+        let now = rack_values(app.song, channel);
+        let mut shown = h.shown.clone();
+        let mut changed = false;
+        for (i, (cur, was)) in now.iter().zip(&h.shown).enumerate() {
+            for (j, (&c, &w)) in cur.iter().zip(was).enumerate() {
+                if (c - w).abs() <= 1e-6 {
+                    continue;
+                }
+                let Some(t) = lock_target(app.song, channel, i, j) else {
+                    continue;
+                };
+                let default =
+                    crate::params::module_spec(app.song.channels[channel].rack.modules[i].type_id)
+                        .and_then(|spec| spec.params.get(j))
+                        .map(|p| p.default);
+                let had = hit_of(app.song, h.step).is_some()
+                    && app.song.channels[channel].lanes[lane]
+                        .clips
+                        .iter()
+                        .find(|k| k.id == clip_id)
+                        .is_some_and(|k| k.lock(h.tick, h.pad, t).is_some());
+                let reset = had && default.is_some_and(|d| (c - d).abs() < 1e-4);
+                if let Some(clip) = pads_clip_mut(app.song, channel, lane, clip_id) {
+                    if reset {
+                        clip.remove_lock(h.tick, h.pad, t);
+                    } else {
+                        clip.set_lock(h.tick, h.pad, t, c);
+                    }
+                }
+                let back = h.base.get(i).and_then(|b| b.get(j)).copied();
+                if reset
+                    && let Some(b) = back
+                    && let Some(v) = app.song.channels[channel]
+                        .rack
+                        .modules
+                        .get_mut(i)
+                        .and_then(|m| m.params.get_mut(j))
+                {
+                    *v = b;
+                    shown[i][j] = b;
+                } else {
+                    shown[i][j] = c;
+                }
+                changed = true;
+            }
+        }
+        if changed {
+            if let Some(held) = &mut state.step_pads.held {
+                held.shown = shown;
+            }
+            app.song_edited(false);
+        }
+    }
+    // What the pads show.
+    let clip = app.song.channels[channel].lanes[lane]
+        .clips
+        .iter()
+        .find(|c| c.id == clip_id);
+    let (len, offset) = clip.map_or((pads::PAGE, 0), |c| edit::lane_span(c, pad, sig));
+    let _ = offset;
+    let len = len.max(1);
+    let mut set = vec![false; len];
+    let mut locks = vec![0usize; len];
+    if let Some(c) = clip {
+        for &(p, step) in edit::cells(c, sig).keys() {
+            if p == pad && step < len {
+                set[step] = true;
+            }
+        }
+        for l in c.file.locks.iter().filter(|l| l.key == pad) {
+            let step = edit::step_of(l.tick, sig);
+            if step < len {
+                locks[step] += 1;
+            }
+        }
+    }
+    let playing = app
+        .playing
+        .then(|| {
+            let tick = app.snapshot.map_or(0, |s| s.transport_tick);
+            let c = clip?;
+            let content = crate::ui::region::playhead_tick(Some(c), tick)?;
+            let column = (content.max(0.0) * f64::from(sig.steps_per_beat()) / f64::from(PPQ))
+                .floor() as usize;
+            Some(edit::unfold(c, pad, column, sig) % len)
+        })
+        .flatten();
+    let held_step = state.step_pads.held.as_ref().map(|h| h.step);
+    let input = pads::PadsInput {
+        rect,
+        ink,
+        len,
+        set: &set,
+        locks: &locks,
+        playing,
+        held: held_step,
+        enabled: true,
+    };
+    let out = state.step_pads.show(ui, &app.cx, &input);
+    if playing.is_some() {
+        ui.ctx().request_repaint();
+    }
+    let now = ui.input(|i| i.time);
+    let toggle = |state: &mut State, app: &mut AppCtx, step: usize| {
+        let before = app.song.channels[channel].lanes[lane]
+            .clips
+            .iter()
+            .find(|c| c.id == clip_id)
+            .map_or(0, |c| c.events.len());
+        state
+            .step
+            .apply(app.song, channel, &StepAction::Toggle { pad, step });
+        let after = app.song.channels[channel].lanes[lane]
+            .clips
+            .iter()
+            .find(|c| c.id == clip_id)
+            .map_or(0, |c| c.events.len());
+        if after > before {
+            let key = app.song.channels[channel]
+                .drum_kit
+                .as_ref()
+                .and_then(|k| k.pad_note(usize::from(pad)));
+            audition(&mut state.pads, app.audio, channel, key, now);
+            app.quiet_edited();
+        } else {
+            app.song_edited(true);
+        }
+    };
+    if out.release {
+        end_hold(state, app);
+    }
+    if let Some(step) = out.toggle {
+        toggle(state, app, step);
+    }
+    if let Some(step) = out.hold {
+        end_hold(state, app);
+        if hit_of(app.song, step).is_none() {
+            toggle(state, app, step);
+        }
+        if let Some(tick) = hit_of(app.song, step) {
+            // The rack shows the step's locked values while it is held.
+            let base = rack_values(app.song, channel);
+            let mut shown = base.clone();
+            let locked: Vec<_> = pads_clip_mut(app.song, channel, lane, clip_id)
+                .map(|c| {
+                    c.file
+                        .locks
+                        .iter()
+                        .filter(|l| l.tick == tick && l.key == pad)
+                        .copied()
+                        .collect()
+                })
+                .unwrap_or_default();
+            if let Some(ch) = app.song.channels.get_mut(channel) {
+                for l in &locked {
+                    let module = ch
+                        .rack
+                        .modules
+                        .iter_mut()
+                        .enumerate()
+                        .find(|(_, m)| m.instance_id == l.target.instance_id);
+                    let slot = usize::try_from(l.target.param).ok();
+                    if let (Some((i, m)), Some(j)) = (module, slot)
+                        && let Some(v) = m.params.get_mut(j)
+                    {
+                        *v = l.value;
+                        shown[i][j] = l.value;
+                    }
+                }
+            }
+            state.step_pads.held = Some(pads::Held {
+                pad,
+                step,
+                tick,
+                channel,
+                base,
+                shown,
+            });
+            app.song_edited(false);
         }
     }
 }

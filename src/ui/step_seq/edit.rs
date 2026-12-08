@@ -430,40 +430,6 @@ pub fn swing(clip: &mut Clip, from: &[u32], sig: TimeSig, amount: f64) {
     clip.events.sort_by_key(Event::pos);
 }
 
-/// How late (in ticks) a row's odd-step hits are at the most: under half a step, so that a swung hit still reads as the
-/// step it is on ([`step_of`]).
-const MAX_SWING_TICKS: u32 = 15;
-
-/// One row's swing: its hits sit on their steps, the odd steps late by `percent` of the lane swing's 16 ticks (at most
-/// [`MAX_SWING_TICKS`]). Rows are swung one by one: the lane's Swing popup sets them all.
-pub fn row_swing(clip: &mut Clip, pad: u8, percent: u8, sig: TimeSig) {
-    let late = (f64::from(percent.min(100)) * 16.0 / 100.0).round() as u32;
-    let late = late.min(MAX_SWING_TICKS);
-    let w = f64::from(PPQ) / f64::from(sig.steps_per_beat().max(1));
-    for e in &mut clip.events {
-        if let Event::Drum { pos, pad: p, .. } = e
-            && *p == pad
-        {
-            let step = step_of(*pos, sig);
-            let base = (step as f64 * w).round() as u32;
-            *pos = base + if step % 2 == 1 { late } else { 0 };
-        }
-    }
-    clip.events.sort_by_key(Event::pos);
-}
-
-/// The swing a row has, 0…1 of the lane swing's 16 ticks, read off its first hit on an odd step; `None` without one.
-pub fn row_swing_of(clip: &Clip, pad: u8, sig: TimeSig) -> Option<f64> {
-    let w = f64::from(PPQ) / f64::from(sig.steps_per_beat().max(1));
-    clip.events.iter().find_map(|e| match *e {
-        Event::Drum { pos, pad: p, .. } if p == pad && step_of(pos, sig) % 2 == 1 => {
-            let base = (step_of(pos, sig) as f64 * w).round();
-            Some(((f64::from(pos) - base) / 16.0).clamp(0.0, 1.0))
-        }
-        _ => None,
-    })
-}
-
 // ---------------------------------------------------------------------------------------------------------------------
 // The SEQ strip's lane edits: a pad's own length (`LEN`, `OFS`), Euclid, Random and Mutate. A pad's pattern lives in the
 // first `len` steps of the clip's content; the engine plays it over and over from the clip's start

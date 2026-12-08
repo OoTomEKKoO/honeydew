@@ -107,6 +107,7 @@
 
 pub(crate) mod edit;
 pub(crate) mod locks;
+pub(crate) mod pads;
 pub(crate) mod ruler;
 pub(crate) mod strip;
 
@@ -300,14 +301,6 @@ pub enum StepAction {
         prop: Prop,
         amount: f32,
         seed: u64,
-    },
-    /// The strip's `GROOVE`: the odd-step hits of row `pad` (every row with `all`) are late by `percent` of the swing
-    /// ([`edit::row_swing`]). `final_edit` is false while a field drag previews it.
-    RowSwing {
-        pad: u8,
-        all: bool,
-        percent: u8,
-        final_edit: bool,
     },
     /// The strip's `RANDOM` `MUT`: each step of the pad flips with half the chance `amount` (0…1).
     Mutate {
@@ -1927,7 +1920,7 @@ impl StepSeqView {
         let action = folded.as_ref().unwrap_or(action);
         match action {
             &StepAction::Toggle { pad, step } => {
-                let swing = (sig, edit::row_swing_of(clip, pad, sig).unwrap_or(swing.1));
+                let swing = (sig, swing.1);
                 let Remembered { velocity, pan, .. } = self.remembered;
                 // The pop goes on the new hit's own cell: Swing may put it on the next step.
                 if let Some(cell) = edit::toggle(clip, pad, step, velocity, pan, swing) {
@@ -1937,7 +1930,7 @@ impl StepSeqView {
             &StepAction::Fill { pad, every } => edit::fill(clip, pad, every, sig),
             &StepAction::Clear { pad } => edit::clear(clip, pad),
             &StepAction::Rotate { pad, right } => {
-                let swing = (sig, edit::row_swing_of(clip, pad, sig).unwrap_or(swing.1));
+                let swing = (sig, swing.1);
                 edit::rotate(clip, pad, right, swing)
             }
             &StepAction::SetCycle { pad, len, offset } => {
@@ -1950,7 +1943,7 @@ impl StepSeqView {
                 ..
             } => {
                 let Remembered { velocity, pan, .. } = self.remembered;
-                let swing = (sig, edit::row_swing_of(clip, pad, sig).unwrap_or(swing.1));
+                let swing = (sig, swing.1);
                 edit::euclid(clip, pad, (hits, rotation), (velocity, pan), swing);
             }
             &StepAction::Roll {
@@ -1961,7 +1954,7 @@ impl StepSeqView {
                 ..
             } => {
                 let Remembered { velocity, pan, .. } = self.remembered;
-                let swing = (sig, edit::row_swing_of(clip, pad, sig).unwrap_or(swing.1));
+                let swing = (sig, swing.1);
                 edit::roll(
                     clip,
                     pad,
@@ -1984,23 +1977,9 @@ impl StepSeqView {
                     .collect();
                 edit::randomize_prop(clip, pad, &steps, (prop, amount), seed, sig);
             }
-            &StepAction::RowSwing {
-                pad, all, percent, ..
-            } => {
-                let pads: Vec<u8> = if all {
-                    (0..=u8::MAX)
-                        .filter(|p| clip.events.iter().any(|e| edit::pad_of(e) == Some(*p)))
-                        .collect()
-                } else {
-                    vec![pad]
-                };
-                for pad in pads {
-                    edit::row_swing(clip, pad, percent, sig);
-                }
-            }
             &StepAction::Mutate { pad, amount, seed } => {
                 let Remembered { velocity, pan, .. } = self.remembered;
-                let swing = (sig, edit::row_swing_of(clip, pad, sig).unwrap_or(swing.1));
+                let swing = (sig, swing.1);
                 edit::mutate(clip, pad, amount, seed, (velocity, pan), swing);
             }
             StepAction::CopySteps { cells } => {

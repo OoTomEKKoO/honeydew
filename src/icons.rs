@@ -115,12 +115,14 @@ pub enum IconId {
     /// The transport's rack steppers: the active module one to the left (up in the rack) or to the right (down).
     ChevronLeft = 94,
     ChevronRight = 95,
+    /// The transport's step pads switch: a 4 × 4 grid of pads, the first column filled (a four-on-the-floor pattern).
+    StepPads = 96,
 }
 
 impl IconId {
     /// Every icon, in ID order (`ALL[n] as u8 == n`).
     #[rustfmt::skip]
-    pub const ALL: [IconId; 96] = {
+    pub const ALL: [IconId; 97] = {
         use IconId::*;
         [
             Browser, StepSeq, Piano, Play, Rewind, Record, AppLogo, More, Mixer, Tempo, Collapse,
@@ -134,7 +136,7 @@ impl IconId {
             FavoriteOn, AddSmall, Confirm, Done, Filter, Music, Download, Randomize, CloudSync,
             SnapOff, SoloClip, Undo, Redo, Knob, Hide, Stop, GraphLane, ChevronDown, RackTab,
             Expand, SampleBrowser, Navigator, MidiClip, Pencil,
-            ChevronLeft, ChevronRight,
+            ChevronLeft, ChevronRight, StepPads,
         ]
     };
 }
@@ -829,6 +831,22 @@ pub fn icon_shapes(id: IconId, square: Rect, color: Color32) -> Vec<Shape> {
                 (27.0, 37.0, 28.0, 31.5),
             ] {
                 p.rect(x0, y0, x1, y1, 1.0);
+            }
+        }
+        // 4 × 4 pads: the first column filled, the rest as frames.
+        StepPads => {
+            let (x0, y0, side, gap) = (8.0_f32, 8.0_f32, 32.0_f32, 2.0_f32);
+            let cell = (side - 3.0 * gap) / 4.0;
+            for row in 0..4 {
+                for col in 0..4 {
+                    let x = x0 + col as f32 * (cell + gap);
+                    let y = y0 + row as f32 * (cell + gap);
+                    if col == 0 {
+                        p.rect(x, y, x + cell, y + cell, 1.2);
+                    } else {
+                        p.frame(x, y, x + cell, y + cell, 1.2, 1.6);
+                    }
+                }
             }
         }
         // A pen: a slanted body that narrows to a tip at the lower left.

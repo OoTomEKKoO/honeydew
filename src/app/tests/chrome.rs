@@ -932,7 +932,8 @@ fn the_scale_kind_with_key_lock_lays_out_only_the_scales_tones_where_classic_kee
 
 /// An empty part of the transport bar on a panel `h` points tall.
 fn bar_gap(h: f32) -> Pos2 {
-    pos2(OUTSIDE.x, 540.0 - h + TRANSPORT_H * U / 2.0)
+    // Right of CLEAR (which ends at 350 in a one-row bar) and left of the steppers (389).
+    pos2(370.0, 540.0 - h + TRANSPORT_H * U / 2.0)
 }
 
 impl Rig {
