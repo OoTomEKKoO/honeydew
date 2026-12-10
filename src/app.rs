@@ -1608,10 +1608,21 @@ impl HoneydewApp {
             self.auto_record.ended |= stopped;
             return;
         }
-        let Some((channel, target, old, new)) = moved.filter(|_| !self.audio.counting_in()) else {
-            return;
-        };
-        if self.record_point(channel, target, (old, new), tick) {
+        let moved = moved.filter(|_| !self.audio.counting_in());
+        // Latch: once a control changed, the take holds its last value until it stops; Touch writes only while it moves.
+        if self.main_screen.rec_latch {
+            if let Some((channel, target, ..)) = moved {
+                self.auto_record.latched = Some((self.song.channels[channel].id, target));
+            }
+        } else {
+            self.auto_record.latched = None;
+        }
+        let mut edited = false;
+        if let Some((channel, target, old, new)) = moved {
+            edited |= self.record_point(channel, target, (old, new), tick);
+        }
+        edited |= self.auto_record.hold(&mut self.song, tick);
+        if edited {
             self.song_edited(SongEdit::Ongoing, tick);
         }
     }

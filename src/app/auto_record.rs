@@ -30,6 +30,8 @@ pub(super) struct AutoRecord {
     /// A change made a lane this frame and moved the clips after it already: the app's re-key of that change, which
     /// comes next, leaves them where they are ([`Self::rekey`]).
     shifted: bool,
+    /// Latch: the control (channel id, target) whose last value the take holds until it stops; set by its first change.
+    pub(super) latched: Option<(i32, AutomationTarget)>,
 }
 
 /// Where a change at a song tick is recorded, in this order.
@@ -124,7 +126,35 @@ impl AutoRecord {
 
     /// The recording ended: its clips are forgotten. Whether it changed the song.
     pub(super) fn stop(&mut self) -> bool {
+        self.latched = None;
         !std::mem::take(&mut self.clips).is_empty()
+    }
+
+    /// Latch: the latched control holds its last value from here on: the clip's points after song tick `tick` (what an
+    /// earlier take left there) go, so the line goes on flat from the last point. Whether the song changed.
+    pub(super) fn hold(&self, song: &mut Song, tick: u64) -> bool {
+        let Some((id, target)) = self.latched else {
+            return false;
+        };
+        let Some(&(.., lane, clip)) = self.clips.iter().find(|c| (c.0, c.1) == (id, target)) else {
+            return false;
+        };
+        let Some(ch) = song.channels.iter_mut().find(|c| c.id == id) else {
+            return false;
+        };
+        let Some(clip) = (ch.lanes.get_mut(lane)).and_then(|l| l.clips.iter_mut().find(|c| c.id == clip))
+        else {
+            return false;
+        };
+        let pos = u32::try_from(tick.saturating_sub(u64::from(clip.start_tick))).unwrap_or(u32::MAX);
+        let mut pts = points::points(clip, PointKey::Automation);
+        let before = pts.len();
+        pts.retain(|p| p.tick <= pos);
+        if pts.len() == before {
+            return false;
+        }
+        points::set_points(clip, PointKey::Automation, pts);
+        true
     }
 
     /// The tracks moved (the app's re-key; `ids`: the channel ids before): each clip being recorded goes with its track,

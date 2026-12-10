@@ -573,6 +573,13 @@ pub struct MainScreen {
     pub(crate) active: Vec<(i32, crate::song::AutomationTarget)>,
     /// The channels (by id) whose active automation shows over their clips.
     pub(crate) overlay: Vec<i32>,
+    /// REC's mode for the automation it records: Latch holds the last value after the control is let go, Touch (the
+    /// default) writes only while it moves. REC held opens the list that sets it.
+    pub(crate) rec_latch: bool,
+    /// REC's mode list is open.
+    rec_menu: bool,
+    /// REC's hold already opened the list in this press.
+    rec_held: bool,
     /// The playlist / clip-editor split: the app lays an open clip editor out under the playlist by it.
     pub(crate) split: crate::ui::split::Split,
     /// A clip editor opens on half the view ([`crate::ui::split::OPEN_SPLIT`]) instead of the whole of it. The app sets it.
@@ -596,6 +603,63 @@ struct HeaderHold {
 }
 
 impl MainScreen {
+    /// REC's mode list: a rounded card over the transport bar, above REC, with Touch and Latch and a line on each.
+    fn rec_menu(&mut self, ui: &mut egui::Ui, cx: &UiCtx, rec: Rect) {
+        let (m, c) = (cx.m, &cx.theme.colors);
+        let row = m.u(1.6);
+        let card = Rect::from_min_size(
+            pos2(rec.center().x - m.u(4.0), rec.top() - 2.0 * row - m.u(0.8)),
+            vec2(m.u(8.0), 2.0 * row),
+        );
+        let layer = egui::LayerId::new(egui::Order::Tooltip, Id::new("rec_menu"));
+        let p = ui.ctx().layer_painter(layer);
+        p.rect_filled(card.expand(m.u(0.3)), m.u(0.6), c.menu_fill.to_color32());
+        let items = [
+            ("Touch", "writes only while you move it"),
+            ("Latch", "holds the last value after you let go"),
+        ];
+        let mut picked = None;
+        for (i, (name, hint)) in items.iter().enumerate() {
+            let line = Rect::from_min_size(
+                pos2(card.left(), card.top() + i as f32 * row),
+                vec2(card.width(), row),
+            );
+            let on = self.rec_latch == (i == 1);
+            if on {
+                p.rect_filled(line, m.u(0.4), c.control_fill.to_color32());
+            }
+            let text = c.text.to_color32();
+            let ink = if on { Color32::from_rgb(168, 208, 112) } else { text };
+            p.text(
+                pos2(line.left() + m.u(0.5), line.center().y - m.u(0.3)),
+                Align2::LEFT_CENTER,
+                *name,
+                m.font_id(FontSize::Pt12),
+                ink,
+            );
+            p.text(
+                pos2(line.left() + m.u(0.5), line.center().y + m.u(0.4)),
+                Align2::LEFT_CENTER,
+                *hint,
+                m.font_id(FontSize::Pt8),
+                text.gamma_multiply(0.6),
+            );
+            let id = Id::new(("rec_mode", i));
+            if ui.interact(line, id, Sense::click()).clicked() {
+                picked = Some(i == 1);
+            }
+        }
+        if let Some(latch) = picked {
+            self.rec_latch = latch;
+            self.rec_menu = false;
+        } else if ui.input(|i| i.pointer.any_pressed())
+            && ui.input(|i| i.pointer.interact_pos()).is_some_and(|at| !card.contains(at))
+            && !self.rec_held
+        {
+            self.rec_menu = false;
+        }
+    }
+
     /// `channel`'s active automation target, if it has one.
     pub(crate) fn active_target(&self, channel: i32) -> Option<crate::song::AutomationTarget> {
         (self.active.iter().find(|a| a.0 == channel)).map(|a| a.1)
@@ -2157,9 +2221,21 @@ impl MainScreen {
         // Centre group: REC, REWIND, play, tempo, CONTROL.
         // REC: a plain arm toggle, hint `Arm recording`. Armed, its icon is in the record colour.
         let rec = bar_response(ui, Id::new(("transport", "REC")), slots.rec, false);
-        if rec.clicked() {
+        // A hold on REC opens the mode list (Touch / Latch) instead of arming.
+        if rec.is_pointer_button_down_on() && !self.rec_held {
+            let since = ui.input(|i| i.time - i.pointer.press_start_time().unwrap_or(i.time));
+            if since > 0.5 {
+                self.rec_held = true;
+                self.rec_menu = true;
+                crate::haptics::strong(ui.ctx());
+            }
+        }
+        if rec.clicked() && !std::mem::take(&mut self.rec_held) {
             crate::haptics::strong(ui.ctx());
             self.armed = !self.armed;
+        }
+        if self.rec_menu {
+            self.rec_menu(ui, cx, slots.rec);
         }
         let look = BarButton::icon(IconId::Record).caption("REC");
         paint_bar_button(
