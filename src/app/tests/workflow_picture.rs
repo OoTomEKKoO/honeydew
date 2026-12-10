@@ -668,3 +668,160 @@ fn the_track_header_redesigns_are_written_as_one_picture() {
     });
     println!("preview written: {}", big.save("header_redesign").display());
 }
+
+/// Variant C, second round: the pan knob small on the far left, the volume as a bordered bar slider and the
+/// scrubber pill under it. `w` is the header's width; when it gets narrow the labels go first, then the name is cut.
+fn head_c2(p: &egui::Painter, o: egui::Pos2, w: f32, h: f32, open: bool, name: &str, col: Color32) {
+    let narrow = w < 200.0;
+    let mid = w < 260.0;
+    p.rect_filled(rr(o.x, o.y, w, h), 0.0, HEAD_BG);
+    p.rect_filled(rr(o.x, o.y, w, 32.0), 0.0, col);
+    let chip_w = if narrow { 30.0 } else { 40.0 };
+    let chips = 2.0 * chip_w + 14.0;
+    let icon = if narrow { 0.0 } else { 40.0 };
+    if !narrow {
+        glyph(p, rr(o.x + 4.0, o.y + 2.0, 36.0, 28.0));
+    }
+    let room = w - icon - chips - 14.0;
+    let max = (room / 10.0).floor() as usize;
+    let shown = if name.chars().count() > max {
+        format!(
+            "{}…",
+            name.chars().take(max.saturating_sub(1)).collect::<String>()
+        )
+    } else {
+        name.to_string()
+    };
+    txt(
+        p,
+        pos2(o.x + icon + 6.0, o.y + 16.0),
+        egui::Align2::LEFT_CENTER,
+        &shown,
+        18.0,
+        Color32::from_gray(25),
+    );
+    chip(
+        p,
+        rr(o.x + w - 2.0 * chip_w - 14.0, o.y + 3.0, chip_w, 26.0),
+        "M",
+        false,
+        col,
+    );
+    chip(
+        p,
+        rr(o.x + w - chip_w - 6.0, o.y + 3.0, chip_w, 26.0),
+        "S",
+        false,
+        col,
+    );
+    let lab = |s: &'static str| if mid { "" } else { s };
+    // The volume bar: a light border in the track colour, the fill shows the level.
+    let bar = |p: &egui::Painter, r: egui::Rect, label: &str, value: &str, amount: f32| {
+        p.rect_filled(r, 8.0, FIELD);
+        p.rect_filled(
+            egui::Rect::from_min_size(r.min, vec2(r.width() * amount, r.height())),
+            8.0,
+            col.gamma_multiply(0.45),
+        );
+        p.rect_stroke(
+            r,
+            8.0,
+            egui::Stroke::new(1.5_f32, col.gamma_multiply(0.7)),
+            egui::StrokeKind::Inside,
+        );
+        let s = r.height() * 0.55;
+        txt(
+            p,
+            pos2(r.left() + 10.0, r.center().y),
+            egui::Align2::LEFT_CENTER,
+            label,
+            s,
+            Color32::from_gray(210),
+        );
+        txt(
+            p,
+            pos2(r.right() - 10.0, r.center().y),
+            egui::Align2::RIGHT_CENTER,
+            value,
+            s,
+            LIME,
+        );
+    };
+    if open {
+        let kd = if narrow { 40.0 } else { 48.0 };
+        knob(
+            p,
+            pos2(o.x + 8.0 + kd / 2.0, o.y + 32.0 + (h - 32.0) / 2.0),
+            kd,
+            0.5,
+            col,
+            "C",
+        );
+        let x = o.x + kd + 16.0;
+        let fw = w - kd - 24.0;
+        bar(p, rr(x, o.y + 42.0, fw, 28.0), lab("VOL"), "0.0 dB", 0.8);
+        field(p, rr(x, o.y + 76.0, fw, 28.0), lab("CUT"), "74", None);
+    } else {
+        let half = (w - 24.0) / 2.0;
+        bar(
+            p,
+            rr(o.x + 8.0, o.y + 36.0, half, 24.0),
+            lab("VOL"),
+            "0 dB",
+            0.8,
+        );
+        field(
+            p,
+            rr(o.x + 16.0 + half, o.y + 36.0, half, 24.0),
+            lab("CUT"),
+            "74",
+            None,
+        );
+    }
+}
+
+#[test]
+fn the_track_header_variant_c_is_written_with_narrow_widths() {
+    let widths = [316.0_f32, 232.0, 168.0];
+    let (gap, title, hf, ho) = (28usize, 56usize, 64usize, 112usize);
+    let total_w = widths.iter().map(|w| *w as usize).sum::<usize>() + 2 * gap;
+    let col_h = 2 * hf + 44 + 2 * ho;
+    let mut big = Canvas::new(total_w, title + col_h + 16);
+    let size = vec2(big.w as f32, big.h as f32);
+    over(&mut big, size, &mut |p, _, _| {
+        let mut x = 0.0_f32;
+        for (i, w) in widths.iter().enumerate() {
+            let t = ["Breit (heute)", "Mittel", "Schmal"][i];
+            txt(
+                p,
+                pos2(x + 6.0, 28.0),
+                egui::Align2::LEFT_CENTER,
+                &format!("{t}  {w:.0} px"),
+                22.0,
+                Color32::from_gray(235),
+            );
+            for (r, (name, col)) in [("Lead", RED), ("Bass", MINT)].iter().enumerate() {
+                head_c2(
+                    p,
+                    pos2(x, (title + r * hf) as f32),
+                    *w,
+                    hf as f32,
+                    false,
+                    name,
+                    *col,
+                );
+                head_c2(
+                    p,
+                    pos2(x, (title + 2 * hf + 44 + r * ho) as f32),
+                    *w,
+                    ho as f32,
+                    true,
+                    name,
+                    *col,
+                );
+            }
+            x += *w + gap as f32;
+        }
+    });
+    println!("preview written: {}", big.save("header_c_narrow").display());
+}
