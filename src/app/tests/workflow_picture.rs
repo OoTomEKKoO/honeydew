@@ -282,7 +282,7 @@ fn the_automation_workflow_is_written_as_one_picture_on_the_real_screen() {
         );
     });
     // C: the long tap: the lanes of the clip as rows under it (the app's real automation rows).
-    let mut c = painted(&mut lead_rig(true, 3.4));
+    let mut c = painted(&mut lead_rig(true, ROW));
     over(&mut c, size, &mut |p, _, _| {
         let r = spots(3.4).pill;
         pill(p, r, "CUT", "74", true);
@@ -1205,8 +1205,8 @@ fn rounded_list(
 
 /// The new track header (variant C) drawn over a real row of height `h`.
 fn new_head(p: &egui::Painter, top: f32, h: f32, name: &str, target: &str, col: Color32) {
-    p.rect_filled(rr(0.0, top, HEAD_W, h), 0.0, HEAD_BG);
-    head_c3(p, pos2(0.0, top), HEAD_W, true, name, target, col);
+    let _ = h;
+    head_d(p, pos2(0.0, top), HEAD_W, true, name, target, col);
 }
 
 #[test]
@@ -1264,17 +1264,67 @@ fn the_timeline_is_written_as_one_picture() {
         p.circle_filled(pos2(150.0, scrub_y), 24.0, Color32::from_white_alpha(60));
     });
     // 3: a long tap: all lanes of the clip as rows under it, the chosen one is the one over the clip.
-    let mut c = painted(&mut lead_rig(true, 3.4));
+    let mut c = painted(&mut lead_rig(true, ROW));
     over(&mut c, size, &mut |p, _, _| {
-        let top = 52.0 + 3.4 * 32.0;
-        new_head(p, top, 3.4 * 32.0, "Lead", "MINI · CUT", RED);
+        let top = 52.0 + ROW * 32.0;
+        new_head(p, top, ROW * 32.0, "Lead", "MINI · CUT", RED);
+        // The automation clips: dark, with a lighter curve and a soft area under it, unlike the MIDI clips.
+        let rowh = ROW * 32.0;
+        let light = Color32::from_rgb(255, 175, 180);
+        for (i, pts) in [&CUT[..], &RES[..], &DRV[..]].iter().enumerate() {
+            let y = top + rowh * (i + 1) as f32;
+            let r = egui::Rect::from_min_max(
+                pos2(clips.left(), y + 2.0),
+                pos2(clips.right(), y + rowh - 2.0),
+            );
+            p.rect_filled(r, 0.0, Color32::from_rgb(36, 33, 40));
+            let inner = r.shrink2(vec2(6.0, 14.0));
+            let at = |(x, v): (f32, f32)| {
+                pos2(
+                    inner.left() + x * inner.width(),
+                    inner.bottom() - v * inner.height(),
+                )
+            };
+            let line: Vec<_> = pts.iter().map(|q| at(*q)).collect();
+            for pair in line.windows(2) {
+                p.add(egui::Shape::convex_polygon(
+                    vec![
+                        pair[0],
+                        pair[1],
+                        pos2(pair[1].x, inner.bottom()),
+                        pos2(pair[0].x, inner.bottom()),
+                    ],
+                    RED.gamma_multiply(0.35),
+                    egui::Stroke::NONE,
+                ));
+            }
+            p.add(egui::Shape::line(line, egui::Stroke::new(2.0_f32, light)));
+        }
     });
     // 4: REC held: the modes in a rounded list above the REC button.
     let mut d = painted(&mut lead_rig(false, ROW));
     over(&mut d, size, &mut |p, _, _| {
-        let modes = ["Overdub", "Touch", "Latch", "Replace"];
-        let h = modes.len() as f32 * 38.0 + 12.0;
-        rounded_list(p, pos2(150.0, 1075.0 - h), 170.0, &modes, 0);
+        let h = 2.0 * 38.0 + 12.0;
+        let r = rounded_list(p, pos2(130.0, 1075.0 - h), 250.0, &["Touch", "Latch"], 0);
+        for (i, sub) in [
+            "schreibt nur beim Anfassen",
+            "haelt den Wert nach dem Loslassen",
+        ]
+        .iter()
+        .enumerate()
+        {
+            txt(
+                p,
+                pos2(
+                    r.left() + 82.0 + if i == 1 { 10.0 } else { 0.0 },
+                    r.top() + 6.0 + 19.0 + i as f32 * 38.0,
+                ),
+                egui::Align2::LEFT_CENTER,
+                sub,
+                11.0,
+                Color32::from_gray(200).gamma_multiply(0.55),
+            );
+        }
     });
     let (gap, title) = (24usize, 56usize);
     let (cw, w) = (W as usize, 2 * W as usize + 24);
@@ -1340,15 +1390,8 @@ fn head_d(
         if narrow { 30.0 } else { 34.0 },
         if open { 34.0 } else { 26.0 },
     );
-    let ms_x = o.x + 5.0;
-    let (my, sy) = if open {
-        (o.y + h / 2.0 - ch - 4.0, o.y + h / 2.0 + 4.0)
-    } else {
-        (o.y + 4.0, o.y + 34.0)
-    };
-    chip(p, rr(ms_x, my, cw, ch), "M", false, col);
-    chip(p, rr(ms_x, sy, cw, ch), "S", false, col);
-    let tab_x = o.x + cw + 10.0;
+    // The colour tab on the far left, then Mute over Solo on its inner side.
+    let tab_x = o.x;
     let tab_w = (w * 0.17).clamp(40.0, 62.0);
     p.rect_filled(rr(tab_x, o.y, tab_w, h), 0.0, col);
     txt(
@@ -1362,6 +1405,14 @@ fn head_d(
     if open {
         glyph(p, rr(tab_x, o.y + h - 46.0, tab_w, 34.0));
     }
+    let ms_x = tab_x + tab_w + 5.0;
+    let (my, sy) = if open {
+        (o.y + h / 2.0 - ch - 4.0, o.y + h / 2.0 + 4.0)
+    } else {
+        (o.y + 4.0, o.y + 34.0)
+    };
+    chip(p, rr(ms_x, my, cw, ch), "M", false, col);
+    chip(p, rr(ms_x, sy, cw, ch), "S", false, col);
     let right = (w * 0.3).clamp(76.0, 104.0);
     let rx = o.x + w - right - 6.0;
     let cap = |p: &egui::Painter, x: f32, y: f32, s: &str| {
@@ -1375,7 +1426,7 @@ fn head_d(
         );
     };
     // The volume knob: the biggest.
-    let vx0 = tab_x + tab_w;
+    let vx0 = ms_x + cw + 4.0;
     let vcx = (vx0 + rx) / 2.0;
     let vd = if open {
         (rx - vx0 - 8.0).clamp(30.0, 96.0)
@@ -1399,18 +1450,28 @@ fn head_d(
         cap(p, rcx, o.y + 14.0, "PAN");
         knob(p, pos2(rcx, o.y + 24.0 + 25.0), 50.0, 0.5, col, "C");
     } else {
-        knob(p, pos2(rcx, o.y + 17.0), 26.0, 0.5, col, "");
+        knob(p, pos2(rcx, o.y + 13.0), 22.0, 0.5, col, "");
     }
-    let sh = if open { 22.0 } else { 20.0 };
-    let sr = rr(rx, o.y + h - sh - 8.0, right, sh);
+    // The scrubber: two lines, the module on top and the parameter under it (both cut with an ellipsis).
+    let sh = if open { 40.0 } else { 28.0 };
+    let sr = rr(rx, o.y + h - sh - if open { 6.0 } else { 4.0 }, right, sh);
     p.rect_filled(sr, 7.0, FIELD);
+    let (module, param) = target.split_once(" · ").unwrap_or((target, ""));
     txt(
         p,
-        pos2(sr.left() + 8.0, sr.center().y),
+        pos2(sr.left() + 8.0, sr.top() + sh * 0.3),
         egui::Align2::LEFT_CENTER,
-        &fit(target, sr.width() - 12.0, 7.5),
-        12.0,
-        Color32::from_gray(200).gamma_multiply(0.7),
+        &fit(module, sr.width() - 12.0, 7.0),
+        11.0,
+        Color32::from_gray(200).gamma_multiply(0.55),
+    );
+    txt(
+        p,
+        pos2(sr.left() + 8.0, sr.top() + sh * 0.72),
+        egui::Align2::LEFT_CENTER,
+        &fit(param, sr.width() - 12.0, 7.5),
+        12.5,
+        Color32::from_gray(200).gamma_multiply(0.8),
     );
     h
 }
