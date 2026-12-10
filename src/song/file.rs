@@ -542,9 +542,6 @@ pub struct ClipFileState {
     /// `HDSh` (Honeydew's own): on an automation clip, the shape of each segment that is not the straight line, by the
     /// tick of its point (sorted, one per tick: the last point at a tick starts the segment that has a length).
     pub shapes: Vec<(u32, honeydew_audio::automation::Shape)>,
-    /// `HDLk` (Honeydew's own): on a notes or drums clip, the parameter locks of its notes ([`super::Lock`]), sorted by
-    /// [`super::Lock::order`].
-    pub locks: Vec<super::Lock>,
     /// `HDLp` (Honeydew's own), flag 1: the loop length was set by hand (the playlist's loop handle: a polymeter) and
     /// is not `b`·2ᵏ, so [`super::Clip::fit_loop`] keeps it and grows it only when the content needs more room.
     pub loop_free: bool,
@@ -576,7 +573,6 @@ impl Default for ClipFileState {
             header_extra: Vec::new(),
             raw_events: Raw::default(),
             shapes: Vec::new(),
-            locks: Vec::new(),
             loop_free: false,
             pad_cycles: Vec::new(),
         }

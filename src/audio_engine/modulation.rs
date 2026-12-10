@@ -622,7 +622,7 @@ mod tests {
             params[sn::MOD_AMOUNT] = 1.0;
         }
         // The synth's Cutoff (a named knob the Lock menu offers too).
-        let cutoff = crate::ui::piano_roll::locks::lockable_modules(&song.channels[1])
+        let cutoff = crate::ui::targets::target_modules(&song.channels[1])
             .into_iter()
             .flat_map(|g| g.params)
             .find(|(t, n)| t.instance_id == synth && n == "Cutoff")
@@ -665,7 +665,7 @@ mod tests {
     /// Every param the Lock menu offers (a GM Synth and a few effects) works as a Snake's target: the engine builds
     /// the wire and reports it modulated while the sequence runs.
     #[test]
-    fn every_lockable_param_of_a_synth_and_some_effects_can_be_a_snakes_target() {
+    fn every_targetable_param_of_a_synth_and_some_effects_can_be_a_snakes_target() {
         use crate::song::Event;
         use honeydew_audio::snake as sn;
         let mut base = Song::default();
@@ -696,7 +696,7 @@ mod tests {
                 pan: 127,
                 slide: false,
             });
-        let targets: Vec<_> = crate::ui::piano_roll::locks::lockable_modules(&base.channels[1])
+        let targets: Vec<_> = crate::ui::targets::target_modules(&base.channels[1])
             .into_iter()
             .flat_map(|g| {
                 g.params

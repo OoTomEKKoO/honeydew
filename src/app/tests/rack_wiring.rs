@@ -889,7 +889,7 @@ fn every_effect_knob_in_view_follows_a_snakes_modulation() {
             pan: 127,
             slide: false,
         });
-        let lockable: Vec<i32> = crate::ui::piano_roll::locks::lockable_modules(ch)
+        let targets: Vec<i32> = crate::ui::targets::target_modules(ch)
             .into_iter()
             .flat_map(|g| g.params)
             .filter(|(t, _)| t.instance_id == id)
@@ -901,7 +901,7 @@ fn every_effect_knob_in_view_follows_a_snakes_modulation() {
         }
         let panel = crate::panels::panel_for(type_id).unwrap();
         for leaf in panel.root.leaves() {
-            let Some(param) = leaf.param.filter(|&p| lockable.contains(&(p as i32))) else {
+            let Some(param) = leaf.param.filter(|&p| targets.contains(&(p as i32))) else {
                 continue;
             };
             let control = rack_id(2).with(("module panel", id)).with(leaf.id);

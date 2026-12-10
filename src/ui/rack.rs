@@ -3449,7 +3449,7 @@ impl RackPanel {
     }
 
     /// The menu that picks what a Snake's Custom page modulates: first `Clear target` and the modules after the Snake in
-    /// the rack, then, for the module picked, its params (as the piano roll's `Lock` menu lists them). A pick sets the
+    /// the rack, then, for the module picked, its params (as [`crate::ui::targets::target_modules`] lists them). A pick sets the
     /// Snake's `Modulation` ([`retarget`]) on this channel.
     fn snake_menu(
         &mut self,
@@ -3477,7 +3477,7 @@ impl RackPanel {
                 .position(|m| m.instance_id == instance_id)
                 .is_some_and(|p| any || p > position)
         };
-        let modules: Vec<_> = crate::ui::piano_roll::locks::lockable_modules(channel)
+        let modules: Vec<_> = crate::ui::targets::target_modules(channel)
             .into_iter()
             .filter(|g| g.params.first().is_some_and(|(t, _)| after(t.instance_id)))
             .collect();

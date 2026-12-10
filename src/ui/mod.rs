@@ -30,6 +30,7 @@ pub mod settings_tab;
 pub mod song_options;
 pub mod soundfont_picker;
 pub mod step_seq;
+pub mod targets;
 pub mod timeline;
 pub mod track_menu;
 pub mod views;

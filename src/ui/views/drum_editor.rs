@@ -538,8 +538,7 @@ pub fn show(state: &mut State, ui: &mut egui::Ui, app: &mut AppCtx, channel: usi
             StepAction::Play => app.play(),
             StepAction::Seek(tick) => app.seek = Some(tick),
             // A graph-lane drag: one undo step, closed by its end.
-            StepAction::Graph { .. } | StepAction::Lock { .. } => app.song_edited(false),
-            StepAction::LockEnd | StepAction::ClearLocks { .. } => app.song_edited(true),
+            StepAction::Graph { .. } => app.song_edited(false),
             // The free note-grid's gestures: a drag's step stays open until its release.
             StepAction::Hits { quiet: true, .. } => app.quiet_edited(),
             StepAction::Hits { final_edit, .. } => app.song_edited(final_edit),

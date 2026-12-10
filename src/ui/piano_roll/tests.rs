@@ -1921,117 +1921,6 @@ mod component {
         assert_eq!(rig.all, [DONE]);
     }
 
-    /// The `Lock` menu has two levels: the rack's modules, then the picked module's parameters; a parameter pick sets
-    /// the tab's target and closes it, and `Back` returns to the modules.
-    #[test]
-    fn the_lock_menu_lists_modules_first_and_then_their_parameters() {
-        let mut rig = Rig::new(vec![n(0, 64.0, 60)]);
-        // A SuperSaw and an effect in the rack: the menu lists both.
-        rig.song.channels[1].rack.add(23);
-        rig.song.channels[1].rack.add(6);
-        let modules = super::super::locks::lockable_modules(&rig.song.channels[1]);
-        assert_eq!(modules.len(), 2);
-        let module = modules[0].clone();
-        rig.roll.menu = Some(super::super::Menu::LockParam(pos2(200.0, 150.0)));
-        rig.frame(vec![]);
-        rig.frame(vec![]);
-        assert!(rig.roll.menu.is_some(), "the menu closed");
-        assert!(rig.text("Clear locks").is_some(), "no first level");
-        let row = rig
-            .text(&format!("{}  \u{203a}", module.title))
-            .expect("the module's row");
-        rig.tap(row);
-        rig.frame(vec![]);
-        rig.frame(vec![]);
-        // The second level: `Back` with the module's name, then its parameters; the menu stayed open.
-        assert!(rig.roll.menu.is_some());
-        assert!(rig.text("Clear locks").is_none());
-        let back = rig
-            .text(&format!("\u{2039}  {}", module.title))
-            .expect("Back");
-        let (target, name) = module.params[0].clone();
-        let param = rig.text(&name).expect("the first parameter");
-        rig.tap(back);
-        rig.frame(vec![]);
-        rig.frame(vec![]);
-        assert!(
-            rig.text("Clear locks").is_some(),
-            "Back lists the modules again"
-        );
-        let row = rig.text(&format!("{}  \u{203a}", module.title)).unwrap();
-        rig.tap(row);
-        rig.frame(vec![]);
-        rig.frame(vec![]);
-        let param = rig.text(&name).unwrap_or(param);
-        rig.tap(param);
-        assert_eq!(rig.roll.lock_targets[0], Some(target));
-        assert!(rig.roll.menu.is_none(), "a pick closes the menu");
-    }
-
-    /// A paste carries the locks of the notes that were copied: the pasted notes stand at their new start and key with
-    /// the same locks, and the originals keep theirs.
-    #[test]
-    fn pasting_notes_carries_their_locks() {
-        use crate::song::AutomationTarget;
-        let mut rig = Rig::new(vec![n(0, 64.0, 60)]);
-        let target = AutomationTarget {
-            instance_id: 1,
-            param: 21,
-        };
-        // The clipboard: key 60 at tick 0 (the clip's own note) and key 62 a half beat later, the first one locked.
-        let clip = &mut rig.song.channels[1].lanes[0].clips[0];
-        clip.set_lock(0, 60, target, 0.4);
-        let lock = clip.lock(0, 60, target).unwrap();
-        super::super::set_note_clipboard(
-            &rig.ctx,
-            vec![lock],
-            vec![n(0, 64.0, 60), n(64, 64.0, 62)],
-        );
-        let finger = at(384.0, 66);
-        rig.hold(finger);
-        rig.release(finger);
-        rig.frame(vec![]);
-        let paste = rig.text("Paste").expect("the Paste button");
-        rig.tap(paste);
-        rig.frame(vec![]);
-        let clip = &rig.song.channels[1].lanes[0].clips[0];
-        assert_eq!(clip.lock(384, 66, target).map(|l| l.value), Some(0.4));
-        assert_eq!(
-            clip.lock(448, 68, target),
-            None,
-            "the unlocked note stays unlocked"
-        );
-        assert_eq!(
-            clip.lock(0, 60, target).map(|l| l.value),
-            Some(0.4),
-            "the original keeps its lock"
-        );
-    }
-
-    /// The locks go with their notes: deleting a note in the roll drops its locks and keeps those of the others.
-    #[test]
-    fn deleting_a_note_in_the_roll_drops_its_locks_and_keeps_the_others() {
-        use crate::song::AutomationTarget;
-        let mut rig = Rig::new(vec![n(128, 64.0, 70), n(256, 64.0, 60)]);
-        let target = AutomationTarget {
-            instance_id: 1,
-            param: 21,
-        };
-        let clip = &mut rig.song.channels[1].lanes[0].clips[0];
-        clip.set_lock(128, 70, target, 0.3);
-        clip.set_lock(256, 60, target, 0.8);
-        rig.hold(at(140.0, 70));
-        rig.release(at(140.0, 70));
-        let delete = rig.text("Delete").unwrap();
-        rig.tap(delete);
-        let locks = &rig.song.channels[1].lanes[0].clips[0].file.locks;
-        assert_eq!(locks.len(), 1);
-        assert_eq!(
-            (locks[0].tick, locks[0].key, locks[0].value),
-            (256, 60, 0.8)
-        );
-    }
-
     #[test]
     fn a_right_press_deletes_its_note_and_a_right_drag_every_note_its_path_crosses_in_one_undo_step()
      {
@@ -4262,7 +4151,7 @@ mod component {
 
     /// Two notes on the note clipboard: key 60 at tick 0 and key 62 a half beat later.
     fn copy_two(rig: &Rig) {
-        super::super::set_note_clipboard(&rig.ctx, vec![], vec![n(0, 64.0, 60), n(64, 64.0, 62)]);
+        super::super::set_note_clipboard(&rig.ctx, vec![n(0, 64.0, 60), n(64, 64.0, 62)]);
     }
 
     #[test]

@@ -4778,7 +4778,7 @@ fn the_snake_target_menu_picks_a_module_after_it_and_then_a_param() {
     rig.frame(vec![]);
     rig.frame(vec![]);
     // Second level: its params, the first picked.
-    let params = crate::ui::piano_roll::locks::lockable_modules(&rig.channel);
+    let params = crate::ui::targets::target_modules(&rig.channel);
     let group = params
         .iter()
         .find(|g| g.params[0].0.instance_id == distortion)

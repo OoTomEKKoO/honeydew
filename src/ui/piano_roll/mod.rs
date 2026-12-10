@@ -135,7 +135,6 @@
 mod compose;
 mod generate;
 mod humanize;
-pub(crate) mod locks;
 pub(crate) mod notes;
 
 use std::hash::{BuildHasher, RandomState};
@@ -339,14 +338,6 @@ pub struct PianoRoll {
     /// and whether the drag has reported an edit (its end then closes it, even with the notes back as they were).
     pub(crate) graph: GraphLane,
     graph_drag: Option<(Vec<Event>, bool)>,
-    /// The `Lock` item's parameter ([`locks::lockable`]), and whether the paint drag that runs has changed a lock (its
-    /// end then closes an undo step).
-    lock_targets: [Option<crate::song::AutomationTarget>; 3],
-    /// The shown one of the three lock tabs.
-    lock_tab: usize,
-    /// The module whose parameters the `Lock` menu lists (its second level); `None`: the list of the rack's modules.
-    lock_module: Option<usize>,
-    lock_drag: Option<bool>,
     /// The graph lane's value snap, `Vel`'s and `Pan`'s ([`graph_lane::ROLL_PROPS`]): app settings, off by default.
     pub value_snap: [ValueSnap; 2],
     /// The graph lane's tab's sideways place, in U from the key column's right edge (PR #87): an app setting, shared
@@ -429,9 +420,6 @@ struct Edit {
 #[derive(Clone, Copy)]
 enum Menu {
     Snap,
-    /// The parameter list of the graph lane's `Lock` item, below the point `Pos2`: its pick is the parameter the lane
-    /// paints, and `Clear` removes its locks ([`locks`]).
-    LockParam(Pos2),
     /// The note menu, centred on the `More...` button.
     More(Pos2),
     /// The note menu in slice mode, at the same place (`Slice...`, #62).
@@ -509,10 +497,6 @@ impl PianoRoll {
             region: RangeSelect::default(),
             graph: GraphLane::default(),
             graph_drag: None,
-            lock_targets: [None; 3],
-            lock_tab: 0,
-            lock_module: None,
-            lock_drag: None,
             value_snap: [ValueSnap::OFF; 2],
             graph_tab_shift: 0.0,
             row: clips::FloatingRow::default(),
@@ -949,14 +933,6 @@ impl PianoRoll {
         self.menus(ui, id, at, song, &mut actions, cx);
         // After the menus, which take Escape first.
         self.keys(ui, grid, cx, song, &mut actions);
-        // This frame's own edits are not outside changes, and the locks of the notes go with them: moved, transposed or
-        // quantized notes take their locks along, deleted ones drop them ([`locks::reconcile`]).
-        if let Some(clip) = self.clip_mut(song)
-            && clip.events != self.seen
-            && let Some(locks) = locks::reconcile(&self.seen, &clip.events, &clip.file.locks)
-        {
-            clip.file.locks = locks;
-        }
         let events = self.clip(song).map_or(&[][..], |c| &c.events);
         if events != self.seen.as_slice() {
             self.seen = events.to_vec();
@@ -1754,7 +1730,7 @@ impl PianoRoll {
                     .map(|(e, _)| *e);
                 let chosen: Vec<Event> = chosen.collect();
                 if key != EditKey::Delete && key != EditKey::SelectAll && !chosen.is_empty() {
-                    set_note_clipboard(ctx, locks::locks_of(clip, &chosen), chosen);
+                    set_note_clipboard(ctx, chosen);
                 }
                 match key {
                     EditKey::SelectAll => {
@@ -1843,13 +1819,10 @@ impl PianoRoll {
         };
         let mut which = vec![false; clip.events.len()];
         which.resize(clip.events.len() + notes.len(), true);
-        let first_pasted = clip.events.len();
         clip.events.extend(notes.iter().copied());
         let (tick, key) = self.cursor;
         let dk = i32::from(key) - i32::from(k0);
         let mut events = shift_notes(&clip.events, &which, snap_round(tick, snap) - t0, dk);
-        // The pasted notes (the last of `events`, before the sort) carry the locks they were copied with.
-        locks::carry(clip, &lock_clipboard(ctx), &notes, &events[first_pasted..]);
         sort(&mut events, &mut which);
         clip.events = events;
         clip.fit_loop(bpb);
@@ -1938,10 +1911,6 @@ impl PianoRoll {
         );
         // From the grid's x: the list column, then a t gap of the frame's `background` (as the grid's).
         let values = content.with_min_x(strip.left() + list_w + m.t());
-        if self.graph.item == graph_lane::LOCK_ITEM {
-            self.lock_lane(ui, id, values, g, song, color, cx, actions);
-            return;
-        }
         let prop = graph_lane::ROLL_PROPS[self.graph.item];
         let land = prop.land(self.value_snap[self.graph.item]);
 
@@ -2096,257 +2065,6 @@ impl PianoRoll {
         }
     }
 
-    /// The graph lane's `Lock` item over `values`: a header of three solid tabs, each holding one parameter (a tap on
-    /// a tab shows its lane, a second tap on the shown tab opens the parameter list), and under it the lane in the
-    /// drum editor's look: a bar over each note at its locked value, from the bottom, or from the centre band for a
-    /// parameter that rests in the middle (Pan, Pitch), and a faint mark at the saved value for a note with no lock.
-    /// A drag paints the locks of the notes under the finger ([`locks::paint_locks`]); one that changed a lock is a
-    /// final edit when it ends.
-    #[allow(clippy::too_many_arguments)]
-    fn lock_lane(
-        &mut self,
-        ui: &mut egui::Ui,
-        id: Id,
-        values: Rect,
-        g: &Geom,
-        song: &mut Song,
-        color: Rgba,
-        cx: &UiCtx,
-        actions: &mut Vec<PianoRollAction>,
-    ) {
-        let (m, colors) = (cx.m, &cx.theme.colors);
-        let px = 1.0 / m.ppp();
-        let painter = ui.painter_at(values);
-        painter.rect_filled(values, 0.0, colors.control_fill.to_color32());
-        let options = (song.channels.get(self.channel)).map_or_else(Vec::new, locks::lockable);
-        // A target the channel no longer offers (its instrument was removed) is none.
-        for slot in &mut self.lock_targets {
-            if slot.is_some_and(|t| !options.iter().any(|(o, _)| *o == t)) {
-                *slot = None;
-            }
-        }
-        let ink = color.to_color32();
-        // The tabs: solid, the shown one in the channel colour, the others in `menuFill`; only the name, centred.
-        let tab_h = m.u(1.0).min(values.height() / 2.0);
-        let gap = m.t();
-        let tab_w = (values.width() - 2.0 * gap) / 3.0;
-        for i in 0..3 {
-            let x = values.left() + i as f32 * (tab_w + gap);
-            let tab = Rect::from_min_size(pos2(x, values.top()), vec2(tab_w, tab_h));
-            let response = ui.interact(tab, id.with(("lock tab", i)), Sense::click());
-            let shown = self.lock_tab == i;
-            let fill = if shown {
-                ink
-            } else {
-                colors.menu_fill.to_color32()
-            };
-            painter.rect_filled(tab, 0.0, fill);
-            let name = (self.lock_targets[i])
-                .and_then(|t| options.iter().find(|(o, _)| *o == t))
-                .map_or("+", |(_, n)| n.as_str());
-            let text = if shown {
-                colors.module_fill.to_color32()
-            } else {
-                colors.text.to_color32()
-            };
-            widgets::shrink(
-                &painter,
-                m,
-                tab.shrink2(vec2(m.u(0.2), 0.0)),
-                Align2::CENTER_CENTER,
-                name,
-                10,
-                text,
-            );
-            if response.clicked() {
-                if shown && !options.is_empty() {
-                    // Opens on the modules, or on the shown parameter's module.
-                    self.lock_module = self.lock_target().and_then(|t| {
-                        let modules = (song.channels.get(self.channel))
-                            .map_or_else(Vec::new, locks::lockable_modules);
-                        modules
-                            .iter()
-                            .position(|m| m.params.iter().any(|(o, _)| *o == t))
-                    });
-                    self.menu = Some(Menu::LockParam(tab.left_bottom() + vec2(m.u(4.0), 0.0)));
-                } else {
-                    self.lock_tab = i;
-                }
-            }
-        }
-        let (Some(target), true) = (self.lock_target(), values.height() > tab_h + gap) else {
-            return;
-        };
-        let area = values.with_min_y(values.top() + tab_h + gap);
-        let bipolar =
-            (song.channels.get(self.channel)).is_some_and(|c| locks::is_bipolar(c, target));
-        let prop = if bipolar { Prop::Pan } else { Prop::Velocity };
-        // The value of a lock as the drum bars read it (`drum_bar`'s byte of the prop).
-        let byte = |v: f32| (v.clamp(0.0, 1.0) * f32::from(prop.max())).round() as u16;
-        graph_lane::drum_band(&painter, area, prop, cx);
-        // The paint.
-        let response = ui.interact(area, id.with("lock paint"), Sense::drag());
-        let live = primary_down_live(ui, response.id);
-        if response.drag_started() && live {
-            self.lock_drag = Some(false);
-        }
-        if let (Some(p), true) = (response.interact_pointer_pos(), response.dragged() && live) {
-            let value = if bipolar {
-                graph_lane::v_centred(area, p.y, m)
-            } else {
-                graph_lane::v_at(area, p.y)
-            };
-            let tick = g.tick(p.x);
-            let selected = self.selected.clone();
-            let painted = self
-                .clip_mut(song)
-                .is_some_and(|clip| locks::paint_locks(clip, &selected, target, tick, value));
-            if painted {
-                edited(actions, false);
-                self.lock_drag = self.lock_drag.map(|_| true);
-            }
-        }
-        if (response.drag_stopped() || !live) && self.lock_drag.take() == Some(true) {
-            edited(actions, true);
-        }
-        // The bars.
-        let base = song
-            .channels
-            .get(self.channel)
-            .and_then(|c| locks::base_value(c, target));
-        let Some(clip) = self.clip(song) else {
-            return;
-        };
-        let painter = ui.painter_at(area);
-        let pale =
-            crate::ui::clips::mix(color, colors.text, graph_lane::SELECTED_TINT).to_color32();
-        for pass in [false, true] {
-            for (i, e) in clip.events.iter().enumerate() {
-                if (self.selected.get(i) == Some(&true)) != pass {
-                    continue;
-                }
-                let Some((pos, len, key)) = note(e) else {
-                    continue;
-                };
-                let x0 = m.round_px(g.x(pos));
-                let x = Rangef::new(x0, m.round_px(g.x(pos + len)).max(x0 + px));
-                match clip.lock(pos as u32, key, target) {
-                    Some(lock) => {
-                        let fill = if pass { pale } else { ink };
-                        graph_lane::drum_bar(&painter, prop, byte(lock.value), x, area, fill, m);
-                    }
-                    None => {
-                        if let Some(v) = base {
-                            let faint = ink.gamma_multiply(0.3);
-                            graph_lane::drum_bar(&painter, prop, byte(v), x, area, faint, m);
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    /// The shown lock tab's parameter.
-    fn lock_target(&self) -> Option<crate::song::AutomationTarget> {
-        self.lock_targets[self.lock_tab.min(2)]
-    }
-
-    /// The `Lock` item's parameter list for the shown tab: `Clear locks` first (it removes the shown parameter's
-    /// locks and empties the tab), then one row per parameter of the channel's instruments, in columns.
-    fn lock_menu(
-        &mut self,
-        ctx: &egui::Context,
-        id: Id,
-        at: Pos2,
-        song: &mut Song,
-        actions: &mut Vec<PianoRollAction>,
-        cx: &UiCtx,
-    ) {
-        let modules =
-            (song.channels.get(self.channel)).map_or_else(Vec::new, locks::lockable_modules);
-        // A module that is gone since the menu opened sends it back to the list.
-        let level = self.lock_module.filter(|&m| m < modules.len());
-        const PER_COLUMN: usize = 9;
-        // Picks: `CLEAR`, `BACK`, a module (`MODULE + its index`) or, on the second level, the index of a parameter
-        // of the shown module.
-        const CLEAR: usize = usize::MAX;
-        const BACK: usize = usize::MAX - 1;
-        const MODULE: usize = 1 << 20;
-        let mut items = Vec::new();
-        match level {
-            // First level: `Clear locks`, then one row per module of the rack (instruments and effects), in columns.
-            None => {
-                items.push(PopupItem::new(CLEAR, 0, 0, "Clear locks"));
-                let target = self.lock_target();
-                for (i, module) in modules.iter().enumerate() {
-                    let slot = i + 1;
-                    items.push(PopupItem {
-                        current: target.is_some_and(|t| module.params.iter().any(|(o, _)| *o == t)),
-                        keep_open: true,
-                        ..PopupItem::new(
-                            MODULE + i,
-                            slot / PER_COLUMN,
-                            slot % PER_COLUMN,
-                            format!("{}  \u{203a}", module.title),
-                        )
-                    });
-                }
-            }
-            // Second level: `Back`, then the module's parameters, in columns.
-            Some(m) => {
-                items.push(PopupItem {
-                    keep_open: true,
-                    ..PopupItem::new(BACK, 0, 0, format!("\u{2039}  {}", modules[m].title))
-                });
-                let target = self.lock_target();
-                for (i, (t, name)) in modules[m].params.iter().enumerate() {
-                    let slot = i + 1;
-                    items.push(PopupItem {
-                        current: target == Some(*t),
-                        ..PopupItem::new(i, slot / PER_COLUMN, slot % PER_COLUMN, name.clone())
-                    });
-                }
-            }
-        }
-        let result = popup::show(
-            ctx,
-            id.with(("lock_menu", level)),
-            at,
-            ctx.content_rect(),
-            &items,
-            cx,
-        );
-        let tab = self.lock_tab.min(2);
-        let mut close = result.close;
-        match result.selected {
-            Some(CLEAR) => {
-                if let Some(target) = self.lock_target()
-                    && let Some(clip) = self.clip_mut(song)
-                    && locks::clear_locks(clip, target)
-                {
-                    edited(actions, true);
-                }
-                self.lock_targets[tab] = None;
-                close = true;
-            }
-            Some(BACK) => self.lock_module = None,
-            Some(i) if i >= MODULE => {
-                self.lock_module = Some(i - MODULE).filter(|&m| m < modules.len());
-                ctx.request_repaint();
-            }
-            Some(i) => {
-                let picked = level.and_then(|m| modules[m].params.get(i));
-                self.lock_targets[tab] = picked.map(|(t, _)| *t);
-                close = true;
-            }
-            None => {}
-        }
-        if close {
-            self.menu = None;
-            ctx.request_repaint();
-        }
-    }
-
     /// The snap button in `cell` ([`widgets::snap_button`]): a tap toggles snap, a long press or right click opens the
     /// snap menu.
     fn snap_button(&mut self, ui: &mut egui::Ui, id: Id, cell: Rect, ink: Color32, cx: &UiCtx) {
@@ -2414,15 +2132,8 @@ impl PianoRoll {
                     .filter(|(e, s)| **s && note(e).is_some())
                     .map(|(e, _)| *e)
                     .collect();
-                let locks = locks::locks_of(clip, &copied);
-                set_note_clipboard(ui.ctx(), locks.clone(), copied.clone());
+                set_note_clipboard(ui.ctx(), copied);
                 duplicate_selected(&mut clip.events, sel, grid_ticks);
-                // The duplicates (now the selection) have their originals' locks.
-                let duplicates: Vec<Event> = (clip.events.iter().zip(sel.iter()))
-                    .filter(|&(_, s)| *s)
-                    .map(|(e, _)| *e)
-                    .collect();
-                locks::carry(clip, &locks, &copied, &duplicates);
             }
             "Delete" => {
                 remove_selected(&mut clip.events, sel);
@@ -2492,7 +2203,6 @@ impl PianoRoll {
                     ctx.request_repaint();
                 }
             }
-            Some(Menu::LockParam(at)) => self.lock_menu(ctx, id, at, song, actions, cx),
             Some(menu @ (Menu::More(at) | Menu::Slice(at))) => {
                 let (name, items) = match menu {
                     Menu::Slice(_) => ("slice_menu", slice_items()),
@@ -2947,18 +2657,8 @@ pub(crate) fn note_clipboard(ctx: &egui::Context) -> Vec<Event> {
         .unwrap_or_default()
 }
 
-/// The locks of the notes on the [`note_clipboard`] (the copy's, at their original starts and keys), which a paste
-/// carries to the pasted notes ([`locks::carry`]).
-fn lock_clipboard(ctx: &egui::Context) -> Vec<crate::song::Lock> {
-    ctx.data(|d| d.get_temp(Id::new("lock_clipboard")))
-        .unwrap_or_default()
-}
-
-fn set_note_clipboard(ctx: &egui::Context, locks: Vec<crate::song::Lock>, notes: Vec<Event>) {
-    ctx.data_mut(|d| {
-        d.insert_temp(Id::new("note_clipboard"), notes);
-        d.insert_temp(Id::new("lock_clipboard"), locks);
-    });
+fn set_note_clipboard(ctx: &egui::Context, notes: Vec<Event>) {
+    ctx.data_mut(|d| d.insert_temp(Id::new("note_clipboard"), notes));
 }
 
 /// Only event `i` of `n` selected.

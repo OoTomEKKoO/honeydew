@@ -99,9 +99,7 @@ pub enum Prop {
 
 /// The piano roll's items.
 pub const ROLL_PROPS: [Prop; 2] = [Prop::Velocity, Prop::Pan];
-pub const ROLL_LABELS: [&str; 3] = ["Vel", "Pan", "Lock"];
-/// The piano roll's third item: parameter locks ([`crate::song::Lock`]), which has no [`Prop`] of its own.
-pub const LOCK_ITEM: usize = 2;
+pub const ROLL_LABELS: [&str; 2] = ["Vel", "Pan"];
 /// The drum editor's items; [`drum_items`] says how many show.
 pub const DRUM_PROPS: [Prop; 5] = [
     Prop::Velocity,
@@ -110,14 +108,11 @@ pub const DRUM_PROPS: [Prop; 5] = [
     Prop::Repeat,
     Prop::Chance,
 ];
-pub const DRUM_LABELS: [&str; 6] = ["Velocity", "Panning", "Pitch", "Repeat", "Chance", "Lock"];
-/// The step sequencer's last item: parameter locks ([`crate::song::Lock`]) of the row's hits, which has no [`Prop`] of
-/// its own (the item after [`DRUM_PROPS`]).
-pub const DRUM_LOCK_ITEM: usize = 5;
+pub const DRUM_LABELS: [&str; 5] = ["Velocity", "Panning", "Pitch", "Repeat", "Chance"];
 
-/// How many of [`DRUM_LABELS`] the drum editor lists: `Repeat`, `Chance` and `Lock` only in step-sequencer mode.
+/// How many of [`DRUM_PROPS`] the drum editor lists: `Repeat` and `Chance` only in step-sequencer mode.
 pub fn drum_items(step_mode: bool) -> usize {
-    if step_mode { 6 } else { 3 }
+    if step_mode { 5 } else { 3 }
 }
 
 impl Prop {
@@ -771,11 +766,11 @@ mod tests {
 
     #[test]
     fn the_selectors_list_the_spec_items_and_repeat_only_in_step_sequencer_mode() {
-        assert_eq!(ROLL_LABELS, ["Vel", "Pan", "Lock"]);
+        assert_eq!(ROLL_LABELS, ["Vel", "Pan"]);
         assert_eq!(ROLL_PROPS, [Prop::Velocity, Prop::Pan]);
         assert_eq!(
             DRUM_LABELS,
-            ["Velocity", "Panning", "Pitch", "Repeat", "Chance", "Lock"]
+            ["Velocity", "Panning", "Pitch", "Repeat", "Chance"]
         );
         assert_eq!(
             DRUM_PROPS,
@@ -787,7 +782,7 @@ mod tests {
                 Prop::Chance
             ]
         );
-        assert_eq!(drum_items(true), 6);
+        assert_eq!(drum_items(true), 5);
         assert_eq!(
             &DRUM_LABELS[..drum_items(false)],
             ["Velocity", "Panning", "Pitch"]
