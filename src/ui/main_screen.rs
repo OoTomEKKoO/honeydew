@@ -629,7 +629,11 @@ impl MainScreen {
                 p.rect_filled(line, m.u(0.4), c.control_fill.to_color32());
             }
             let text = c.text.to_color32();
-            let ink = if on { Color32::from_rgb(168, 208, 112) } else { text };
+            let ink = if on {
+                Color32::from_rgb(168, 208, 112)
+            } else {
+                text
+            };
             p.text(
                 pos2(line.left() + m.u(0.5), line.center().y - m.u(0.3)),
                 Align2::LEFT_CENTER,
@@ -653,7 +657,9 @@ impl MainScreen {
             self.rec_latch = latch;
             self.rec_menu = false;
         } else if ui.input(|i| i.pointer.any_pressed())
-            && ui.input(|i| i.pointer.interact_pos()).is_some_and(|at| !card.contains(at))
+            && ui
+                .input(|i| i.pointer.interact_pos())
+                .is_some_and(|at| !card.contains(at))
             && !self.rec_held
         {
             self.rec_menu = false;
@@ -666,7 +672,11 @@ impl MainScreen {
     }
 
     /// Makes `target` the active one of `channel`.
-    pub(crate) fn set_active_target(&mut self, channel: i32, target: crate::song::AutomationTarget) {
+    pub(crate) fn set_active_target(
+        &mut self,
+        channel: i32,
+        target: crate::song::AutomationTarget,
+    ) {
         match self.active.iter_mut().find(|a| a.0 == channel) {
             Some(a) => a.1 = target,
             None => self.active.push((channel, target)),

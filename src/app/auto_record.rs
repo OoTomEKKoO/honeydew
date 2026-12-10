@@ -142,11 +142,13 @@ impl AutoRecord {
         let Some(ch) = song.channels.iter_mut().find(|c| c.id == id) else {
             return false;
         };
-        let Some(clip) = (ch.lanes.get_mut(lane)).and_then(|l| l.clips.iter_mut().find(|c| c.id == clip))
+        let Some(clip) =
+            (ch.lanes.get_mut(lane)).and_then(|l| l.clips.iter_mut().find(|c| c.id == clip))
         else {
             return false;
         };
-        let pos = u32::try_from(tick.saturating_sub(u64::from(clip.start_tick))).unwrap_or(u32::MAX);
+        let pos =
+            u32::try_from(tick.saturating_sub(u64::from(clip.start_tick))).unwrap_or(u32::MAX);
         let mut pts = points::points(clip, PointKey::Automation);
         let before = pts.len();
         pts.retain(|p| p.tick <= pos);

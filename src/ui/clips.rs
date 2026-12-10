@@ -659,7 +659,10 @@ impl Clips {
                 };
                 draw(&painter);
                 if let Some(&(_, target)) = self.overlays.iter().find(|o| o.0 == r.channel)
-                    && matches!(channel.lanes[r.lane].kind, LaneKind::Notes | LaneKind::Drums)
+                    && matches!(
+                        channel.lanes[r.lane].kind,
+                        LaneKind::Notes | LaneKind::Drums
+                    )
                 {
                     paint_overlay(&painter, &app.cx, channel, target, clip_box(rect, m), axis);
                 }
@@ -2227,21 +2230,10 @@ impl Look {
     }
 }
 
-/// A clip of `lane` in its clip box `b` ([`clip_box`]) on `painter`, which is clipped to the grid
-/// (a = playlistTrackBackgroundTransparency). Every box has corners of radius 0.15 U:
-/// 1. the current clip only: its frame F ([`current_frame`]) filled with `background`, then with `text` at α a, so a
-///    ring 1.5t wide shows round the clip on every side; its outline comes after every clip ([`paint_outline`]);
-/// 2. the frame: `background` at α 0.3 over the box grown by a device pixel;
-/// 3. the body: the channel colour at α a; no header strip;
-/// 4. the name ([`clip_name`]): 8 pt in the content colour, in the top 0.7 U from 5 px in (or the grid's left edge)
-///    to 2 px before the right end, left-aligned and centred, a middle ellipsis keeping 5;
-/// 5. its loop repeats ([`repeats`]): a `background` triangle pointing down at each one's start from the second on,
-///    and the miniature of the notes ([`notes`]), automation ([`automation`]) or sample (`wave`, [`waveform`]) in the
-///    content rect, 0.7 U below the box's top to 6t above its bottom, in the tint ([`tint`]): notes by velocity, the
-///    rest at [`CURVE_TINT`], a dimmed repeat ([`Look::dims`]) at 0. A loop narrower than a pixel draws no repeats, and
-///    a collapsed track's clip none (#83): its name alone.
-/// The channel's active automation over a note clip's box `b`: the clip dimmed a little (its notes stay readable) and the
-/// target's curve, from the channel's automation lane of that target, drawn into it in a light tone.
+/// The channel's active automation over a note clip's box `b`.
+///
+/// The clip is dimmed a little (its notes stay readable) and the target's curve, from the channel's automation lane of
+/// that target, is drawn into it in a light tone.
 fn paint_overlay(
     painter: &Painter,
     cx: &UiCtx,
@@ -2268,6 +2260,19 @@ fn paint_overlay(
     }
 }
 
+/// A clip of `lane` in its clip box `b` ([`clip_box`]) on `painter`, which is clipped to the grid
+/// (a = playlistTrackBackgroundTransparency). Every box has corners of radius 0.15 U:
+/// 1. the current clip only: its frame F ([`current_frame`]) filled with `background`, then with `text` at α a, so a
+///    ring 1.5t wide shows round the clip on every side; its outline comes after every clip ([`paint_outline`]);
+/// 2. the frame: `background` at α 0.3 over the box grown by a device pixel;
+/// 3. the body: the channel colour at α a; no header strip;
+/// 4. the name ([`clip_name`]): 8 pt in the content colour, in the top 0.7 U from 5 px in (or the grid's left edge)
+///    to 2 px before the right end, left-aligned and centred, a middle ellipsis keeping 5;
+/// 5. its loop repeats ([`repeats`]): a `background` triangle pointing down at each one's start from the second on,
+///    and the miniature of the notes ([`notes`]), automation ([`automation`]) or sample (`wave`, [`waveform`]) in the
+///    content rect, 0.7 U below the box's top to 6t above its bottom, in the tint ([`tint`]): notes by velocity, the
+///    rest at [`CURVE_TINT`], a dimmed repeat ([`Look::dims`]) at 0. A loop narrower than a pixel draws no repeats, and
+///    a collapsed track's clip none (#83): its name alone.
 #[allow(clippy::too_many_arguments)]
 fn paint_clip(
     painter: &Painter,
@@ -2297,7 +2302,9 @@ fn paint_clip(
     // An automation clip is dark, its curve in a lighter tone: it stands apart from the note clips of the same colour.
     let automation_lane = lane.kind == LaneKind::Automation;
     if automation_lane {
-        let dark = color.to_color32().lerp_to_gamma(bg.to_color32(), AUTOMATION_DARK);
+        let dark = color
+            .to_color32()
+            .lerp_to_gamma(bg.to_color32(), AUTOMATION_DARK);
         body.rect_filled(b, r, dark);
     } else {
         body.rect_filled(b, r, alpha(color, a));

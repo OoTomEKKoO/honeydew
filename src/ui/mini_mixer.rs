@@ -60,7 +60,6 @@ pub const CELL_W: f32 = 2.0;
 const NAME_BAND: f32 = 0.65;
 const NAME_INSET: f32 = 0.1;
 const MUTE_W: f32 = 1.5;
-const SOLO_W: f32 = 1.5;
 /// The right column of a primary row (pan over the scrubber; on the master pan over `Unsolo All`), in U.
 const RIGHT_W: f32 = 3.0;
 /// Pan and level are knobs (Tag 4), as wide as the row is tall (2 U at least, 3 U at most): the expanded column is
@@ -145,7 +144,10 @@ pub fn parts(kind: RowKind, row: Rect, expanded: bool, m: &Metrics) -> Vec<(Node
             Node::leaf(LEVEL).visible(expanded),
             Node::vstack([
                 Node::leaf(PAN).visible(expanded),
-                Node::leaf(SCRUB).h(Size::U(scrub_h)).visible(expanded).mb(0.1),
+                Node::leaf(SCRUB)
+                    .h(Size::U(scrub_h))
+                    .visible(expanded)
+                    .mb(0.1),
             ])
             .w(Size::U(RIGHT_W))
             .mr(END_MARGIN)
@@ -157,7 +159,10 @@ pub fn parts(kind: RowKind, row: Rect, expanded: bool, m: &Metrics) -> Vec<(Node
             Node::leaf(LEVEL).visible(expanded),
             Node::vstack([
                 Node::leaf(PAN).visible(expanded),
-                Node::leaf(UNSOLO).h(Size::U(scrub_h)).visible(expanded).mb(0.1),
+                Node::leaf(UNSOLO)
+                    .h(Size::U(scrub_h))
+                    .visible(expanded)
+                    .mb(0.1),
             ])
             .w(Size::U(RIGHT_W))
             .mr(END_MARGIN)
@@ -376,7 +381,9 @@ pub fn show(
             if kind == RowKind::Primary {
                 let active = col.active.get(row.channel).copied().flatten();
                 let list_x = col.left + col.width;
-                scrubber(&mut ui, cx, song, row, &placed, ink, active, list_x, &mut out);
+                scrubber(
+                    &mut ui, cx, song, row, &placed, ink, active, list_x, &mut out,
+                );
             }
         }
         if let Some(&(_, r)) = placed.iter().find(|p| p.0 == UNSOLO) {
@@ -692,12 +699,26 @@ fn scrubber(
     };
     let font = m.font_id(FontSize::Pt8);
     // Characters that fit: the field's width over about 0.55 of the font's size.
-    let fit = ((r.width() - m.u(0.4)) / (font.size * 0.55)).floor().max(3.0) as usize;
+    let fit = ((r.width() - m.u(0.4)) / (font.size * 0.55))
+        .floor()
+        .max(3.0) as usize;
     let x = r.left() + m.u(0.25);
     let (top, bottom) = (r.top() + r.height() * 0.3, r.top() + r.height() * 0.72);
     let module = abbreviate(&module.to_uppercase(), fit);
-    painter.text(pos2(x, top), Align2::LEFT_CENTER, module, font.clone(), muted);
-    painter.text(pos2(x, bottom), Align2::LEFT_CENTER, abbreviate(param, fit), font, strong);
+    painter.text(
+        pos2(x, top),
+        Align2::LEFT_CENTER,
+        module,
+        font.clone(),
+        muted,
+    );
+    painter.text(
+        pos2(x, bottom),
+        Align2::LEFT_CENTER,
+        abbreviate(param, fit),
+        font,
+        strong,
+    );
     // The floating list while dragging: a rounded card over the timeline, the active item in the middle.
     if resp.dragged()
         && let Some(at) = shown
@@ -710,11 +731,14 @@ fn scrubber(
         let (row_h, w) = (m.u(1.3), m.u(7.0));
         let (lo, hi) = (at.saturating_sub(2), (at + 2).min(items.len() - 1));
         let card = Rect::from_min_size(
-            pos2(list_x + m.u(0.3), r.center().y - (at - lo) as f32 * row_h - row_h / 2.0),
+            pos2(
+                list_x + m.u(0.3),
+                r.center().y - (at - lo) as f32 * row_h - row_h / 2.0,
+            ),
             vec2(w, (hi - lo + 1) as f32 * row_h),
         );
         p.rect_filled(card.expand(m.u(0.3)), m.u(0.6), c.menu_fill.to_color32());
-        for i in lo..=hi {
+        for (i, item) in items.iter().enumerate().take(hi + 1).skip(lo) {
             let line = Rect::from_min_size(
                 pos2(card.left(), card.top() + (i - lo) as f32 * row_h),
                 vec2(w, row_h),
@@ -722,8 +746,12 @@ fn scrubber(
             if i == at {
                 p.rect_filled(line, m.u(0.4), c.control_fill.to_color32());
             }
-            let text = format!("{} · {}", items[i].0, items[i].2);
-            let ink = if i == at { ink } else { c.text.to_color32().gamma_multiply(0.8) };
+            let text = format!("{} · {}", item.0, item.2);
+            let ink = if i == at {
+                ink
+            } else {
+                c.text.to_color32().gamma_multiply(0.8)
+            };
             p.text(
                 pos2(line.left() + m.u(0.5), line.center().y),
                 Align2::LEFT_CENTER,
