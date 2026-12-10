@@ -6,6 +6,7 @@ use honeydew_audio::device::AudioRenderer;
 
 use super::*;
 use crate::song::{AutomationTarget, LaneKind, PPQ};
+use crate::ui::main_screen::RecMode;
 
 /// REC, in the transport bar's slot 0 (two slots left of play).
 const REC: Pos2 = pos2(585.0 - 2.0 * 1.75 * U, BAR_Y);
@@ -187,7 +188,8 @@ fn an_armed_fader_drag_starts_playback_and_records_points_after_the_count_in_in_
     rig.release(FADER_1 + vec2(0.0, 48.0));
     rig.rec.0.borrow_mut().tick = 7 * BEAT;
     rig.frame(vec![]);
-    // One clip at beat 4 (floor(5/4)·4), a point per change at playhead − clip start; the unmoved last frame adds none.
+    // One clip at beat 4 (floor(5/4)·4), points at playhead − clip start: the even steps of the drag are one straight
+    // line (its middle points thinned out), and the last frame, still held, writes on (a flat run's two ends).
     let [lane] = &rig.recorded(LEVEL)[..] else {
         panic!("{:?}", rig.recorded(LEVEL))
     };
@@ -198,9 +200,10 @@ fn an_armed_fader_drag_starts_playback_and_records_points_after_the_count_in_in_
             tick
         })
         .collect();
-    assert_eq!(at, ticks[..4]);
+    assert_eq!(at, [ticks[0], ticks[3], ticks[4]]);
     let values: Vec<u16> = lane.iter().map(|p| p.2).collect();
-    assert!(values.windows(2).all(|w| w[1] < w[0]), "{values:?}");
+    assert!(values.windows(2).all(|w| w[1] <= w[0]), "{values:?}");
+    assert!(values[2] < values[0], "{values:?}");
     let level = rig.app.song.channels[1].params.0[0];
     assert_eq!(*values.last().unwrap(), crate::song::points::raw(level));
     // A second gesture in the same take, released before Stop: its release closes no step of its own.
@@ -208,19 +211,27 @@ fn an_armed_fader_drag_starts_playback_and_records_points_after_the_count_in_in_
     rig.press(FADER_1 + vec2(0.0, 48.0));
     rig.drag_to(FADER_1 + vec2(0.0, 64.0));
     rig.release(FADER_1 + vec2(0.0, 64.0));
-    assert_eq!(rig.recorded(LEVEL)[0].len(), 5);
+    // It goes on from the point the first gesture wrote at its end; the points on one straight line are thinned out,
+    // so the second gesture's end at beat 7½ (content tick 448) is the last point.
+    let ticks: Vec<u32> = rig.recorded(LEVEL)[0].iter().map(|p| p.1).collect();
+    assert_eq!(ticks.first(), Some(&ticks[0]));
+    assert_eq!(ticks.last(), Some(&448), "{ticks:?}");
     let moved = rig.app.song.channels[1].params.0[0];
-    // Edits are ongoing while recording: the engine is rebuilt at Stop only, and the whole take is one undo step.
+    // Edits are ongoing while recording: the whole take is one undo step. The engine takes the take's curve over
+    // when a control is let go (the loop plays it from the next pass on), the rest goes live.
     let log = rig.take();
+    let known =
+        |c: &String| c.starts_with("SetParam 1 0 0 ") || c == "ReplaceSong adopting" || c == "Play";
     assert!(
-        !log.is_empty() && log.iter().all(|c| c.starts_with("SetParam 1 0 0 ")),
+        log.iter().any(|c| c.starts_with("SetParam")) && log.iter().all(known),
         "{log:?}"
     );
     rig.click(PLAY);
     assert!(!rig.app.main_screen.armed);
     let log = rig.take();
     assert!(
-        log.starts_with(&["Stop".to_owned()]) && log.contains(&"ReplaceSong adopting".to_owned()),
+        log.starts_with(&["Stop".to_owned()])
+            && log.iter().any(|c| c.starts_with("ReplaceSong adopting")),
         "{log:?}"
     );
     assert_eq!(rig.undo_steps(), undos + 1);
@@ -278,7 +289,8 @@ fn moves_while_not_armed_or_stopped_record_nothing_and_save_no_undo_step() {
 #[test]
 fn the_current_lane_of_another_channel_takes_no_recording() {
     // Channel 1 (Drums) has a Level lane (1) whose empty clip starts at 0; the playlist's selected clip is on lane 1 of
-    // channel 2. That is no current lane of channel 1: the recording makes a new Level lane, not that empty clip.
+    // channel 2. That is no current lane of channel 1: the recording goes to channel 1's own Level lane (one lane per
+    // parameter), never to the other channel's.
     let mut rig = rec_rig(false);
     let empty = rig.app.song.channels[1].add_automation_lane(LEVEL);
     empty.add_clip(0, 4.0);
@@ -303,9 +315,13 @@ fn the_current_lane_of_another_channel_takes_no_recording() {
     rig.drag_to(FADER_1 + vec2(0.0, 32.0));
     rig.release(FADER_1 + vec2(0.0, 32.0));
     let recorded = rig.recorded(LEVEL);
-    assert_eq!(recorded.len(), 2, "a new lane: {recorded:?}");
-    assert_eq!(recorded[0], [], "the empty clip stays empty");
-    assert!(!recorded[1].is_empty());
+    assert_eq!(recorded.len(), 1, "no second lane: {recorded:?}");
+    assert!(!recorded[0].is_empty(), "the lane's clip took it");
+    let other = &rig.app.song.channels[2].lanes[lane_2].clips[0];
+    assert!(
+        other.events.is_empty(),
+        "the other channel's clip stays empty"
+    );
 }
 
 #[test]
@@ -1606,4 +1622,94 @@ fn a_monitoring_channel_records_the_notes_and_ccs_a_midi_send_brings_it() {
         rig.app.song.channels[2], b,
         "B's own clip and lanes as they were"
     );
+}
+
+/// Channel 1's Level lane with an earlier take's points at beats 2½ and 3½ (content ticks 320 and 448 of a clip at 0).
+fn seed_level_curve(rig: &mut Rig) {
+    use crate::song::points::{self, Point, PointKey};
+    let lane = rig.app.song.channels[1].add_automation_lane(LEVEL);
+    let clip = lane.add_clip(0, 4.0);
+    let pts = [(320, 1000), (448, 2000)].map(|(tick, value)| Point {
+        tick,
+        value,
+        ..Default::default()
+    });
+    points::set_points(clip, PointKey::Automation, pts.to_vec());
+    rig.app.song_edited(SongEdit::Final, 0);
+    rig.frame(vec![]);
+    rig.take();
+}
+
+/// The ticks of channel 1's Level lane's points.
+fn level_ticks(rig: &Rig) -> Vec<u32> {
+    rig.recorded(LEVEL)[0].iter().map(|p| p.1).collect()
+}
+
+#[test]
+fn touch_writes_only_while_the_control_is_held_and_the_old_curve_stays_after_it() {
+    let mut rig = rec_rig(false);
+    seed_level_curve(&mut rig);
+    rig.app.main_screen.rec_mode = RecMode::Touch;
+    rig.click(REC);
+    rig.click(PLAY);
+    rig.rec.0.borrow_mut().tick = BEAT;
+    rig.press(FADER_1);
+    rig.drag_to(FADER_1 + vec2(0.0, 16.0));
+    rig.rec.0.borrow_mut().tick = 2 * BEAT;
+    rig.drag_to(FADER_1 + vec2(0.0, 32.0));
+    rig.release(FADER_1 + vec2(0.0, 32.0));
+    // Let go: the playhead goes on and writes nothing; the earlier points at 320 and 448 are untouched.
+    for beat in [3, 4] {
+        rig.rec.0.borrow_mut().tick = beat * BEAT;
+        rig.frame(vec![]);
+    }
+    let ticks = level_ticks(&rig);
+    assert_eq!(ticks.first(), Some(&128), "{ticks:?}");
+    assert!(ticks.ends_with(&[320, 448]), "{ticks:?}");
+    assert_eq!(rig.recorded(LEVEL).len(), 1, "one lane");
+}
+
+#[test]
+fn latch_keeps_writing_the_last_value_after_the_touch_and_overwrites_what_it_passes() {
+    let mut rig = rec_rig(false);
+    seed_level_curve(&mut rig);
+    rig.app.main_screen.rec_mode = RecMode::Latch;
+    rig.click(REC);
+    rig.click(PLAY);
+    rig.rec.0.borrow_mut().tick = BEAT;
+    rig.press(FADER_1);
+    rig.drag_to(FADER_1 + vec2(0.0, 16.0));
+    rig.release(FADER_1 + vec2(0.0, 16.0));
+    // The playhead passes the earlier point at 320 (beat 2½) and ends at beat 3 (384): the line holds to there.
+    for tick in [2 * BEAT, 2 * BEAT + BEAT / 2, 3 * BEAT] {
+        rig.rec.0.borrow_mut().tick = tick;
+        rig.frame(vec![]);
+    }
+    let lane = &rig.recorded(LEVEL)[0];
+    let ticks = level_ticks(&rig);
+    assert!(!ticks.contains(&320), "overwritten: {ticks:?}");
+    assert_eq!(ticks[ticks.len() - 2..], [384, 448], "{ticks:?}");
+    let held = lane[lane.len() - 2].2;
+    assert!(held != 2000 && held != 1000, "the held value: {lane:?}");
+    assert_eq!(rig.recorded(LEVEL).len(), 1, "one lane");
+}
+
+#[test]
+fn write_overwrites_from_the_takes_start_without_any_touch() {
+    let mut rig = rec_rig(false);
+    seed_level_curve(&mut rig);
+    // The fader is the recent control (touched while stopped); then REC and Play, and nothing is touched.
+    rig.press(FADER_1);
+    rig.drag_to(FADER_1 + vec2(0.0, 16.0));
+    rig.release(FADER_1 + vec2(0.0, 16.0));
+    rig.app.main_screen.rec_mode = RecMode::Write;
+    rig.click(REC);
+    rig.click(PLAY);
+    for tick in [BEAT, 2 * BEAT, 3 * BEAT] {
+        rig.rec.0.borrow_mut().tick = tick;
+        rig.frame(vec![]);
+    }
+    let ticks = level_ticks(&rig);
+    assert!(!ticks.contains(&320), "overwritten: {ticks:?}");
+    assert_eq!(ticks[ticks.len() - 2..], [384, 448], "{ticks:?}");
 }

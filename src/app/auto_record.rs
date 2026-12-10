@@ -30,8 +30,30 @@ pub(super) struct AutoRecord {
     /// A change made a lane this frame and moved the clips after it already: the app's re-key of that change, which
     /// comes next, leaves them where they are ([`Self::rekey`]).
     shifted: bool,
-    /// Latch: the control (channel id, target) whose last value the take holds until it stops; set by its first change.
-    pub(super) latched: Option<(i32, AutomationTarget)>,
+    /// Latch and Write: the controls (channel id, target, last value) the take writes every frame until it stops, even
+    /// untouched.
+    pub(super) held: Vec<(i32, AutomationTarget, f32)>,
+    /// What each control wrote last this take ([`Sweep`]): the range it overwrites from there.
+    sweeps: Vec<Sweep>,
+    /// A take is running (its first frame after any count-in has been seen).
+    pub(super) running: bool,
+    /// The song tick of the take's last frame: a smaller one is the loop's wrap.
+    pub(super) last_tick: u64,
+    /// The take changed the song since the engine was last rebuilt, and when that was (UI seconds).
+    pub(super) dirty: bool,
+    pub(super) rebuilt: f64,
+}
+
+/// The end of what a control wrote in the take so far: the next frame overwrites from there to the playhead, so a take
+/// replaces exactly the range it passes while the control is written, and the rest of the curve stays.
+#[derive(Clone, Copy, Debug)]
+struct Sweep {
+    id: i32,
+    target: AutomationTarget,
+    /// The song tick and the value of the last write, and the clip it went to.
+    tick: u64,
+    value: f32,
+    clip: u32,
 }
 
 /// Where a change at a song tick is recorded, in this order.
@@ -54,6 +76,11 @@ impl AutoRecord {
         let (id, target, old) = std::mem::replace(&mut self.seen, now)?;
         let (now_id, now_target, new) = now?;
         (id == now_id && target == now_target && old != new).then_some(old)
+    }
+
+    /// The recent control (channel id, target, value) as the last frame left it.
+    pub(super) fn seen(&self) -> Option<(i32, AutomationTarget, f32)> {
+        self.seen
     }
 
     /// Records the change of `target` on channel `channel` from `old` to `new` at song tick `tick`: into the
@@ -113,50 +140,49 @@ impl AutoRecord {
             None => self.clips.push((ch.id, target, lane, id)),
         }
         let spec = spec(ch, target);
+        let sweep_at = (self.sweeps.iter()).position(|s| (s.id, s.target) == (ch.id, target));
+        // Where the take's last write of this control ended: only on the same clip and while the playhead goes forward
+        // (a loop's wrap or a seek starts a new sweep, which overwrites nothing behind it).
+        let from = sweep_at
+            .map(|i| self.sweeps[i])
+            .filter(|s| s.clip == id && s.tick <= tick);
+        let old = from.map_or(old, |s| s.value);
         let (new, discrete) = spec.map_or((new, false), |s| quantized(s, new));
         let old = spec
             .map(|s| point_value(quantized(s, old).0))
             .filter(|_| discrete);
         let value = point_value(new);
         let clip = (ch.lanes[lane].clips.iter_mut()).find(|c| c.id == id)?;
-        let pos = u32::try_from(tick.saturating_sub(u64::from(clip.start_tick))).ok()?;
-        // A new clip is empty: its first point always goes in.
-        record(clip, pos, value, old.filter(|&o| o != value), bar).then_some(added)
+        let at = |t: u64| u32::try_from(t.saturating_sub(u64::from(clip.start_tick))).ok();
+        let pos = at(tick)?;
+        let from_pos = from.and_then(|s| at(s.tick));
+        let changed = sweep(clip, from_pos, pos, value, old.filter(|&o| o != value), bar);
+        let written = Sweep {
+            id: ch.id,
+            target,
+            tick,
+            value: new,
+            clip: id,
+        };
+        match sweep_at {
+            Some(i) => self.sweeps[i] = written,
+            None => self.sweeps.push(written),
+        }
+        changed.then_some(added)
+    }
+
+    /// The controls not in `live` (channel id, target) stopped writing this frame: a touch let go. Their next write
+    /// starts a new sweep.
+    pub(super) fn end_sweeps(&mut self, live: &[(i32, AutomationTarget)]) {
+        (self.sweeps).retain(|s| live.contains(&(s.id, s.target)));
     }
 
     /// The recording ended: its clips are forgotten. Whether it changed the song.
     pub(super) fn stop(&mut self) -> bool {
-        self.latched = None;
+        self.held.clear();
+        self.sweeps.clear();
+        (self.running, self.last_tick, self.dirty) = (false, 0, false);
         !std::mem::take(&mut self.clips).is_empty()
-    }
-
-    /// Latch: the latched control holds its last value from here on: the clip's points after song tick `tick` (what an
-    /// earlier take left there) go, so the line goes on flat from the last point. Whether the song changed.
-    pub(super) fn hold(&self, song: &mut Song, tick: u64) -> bool {
-        let Some((id, target)) = self.latched else {
-            return false;
-        };
-        let Some(&(.., lane, clip)) = self.clips.iter().find(|c| (c.0, c.1) == (id, target)) else {
-            return false;
-        };
-        let Some(ch) = song.channels.iter_mut().find(|c| c.id == id) else {
-            return false;
-        };
-        let Some(clip) =
-            (ch.lanes.get_mut(lane)).and_then(|l| l.clips.iter_mut().find(|c| c.id == clip))
-        else {
-            return false;
-        };
-        let pos =
-            u32::try_from(tick.saturating_sub(u64::from(clip.start_tick))).unwrap_or(u32::MAX);
-        let mut pts = points::points(clip, PointKey::Automation);
-        let before = pts.len();
-        pts.retain(|p| p.tick <= pos);
-        if pts.len() == before {
-            return false;
-        }
-        points::set_points(clip, PointKey::Automation, pts);
-        true
     }
 
     /// The tracks moved (the app's re-key; `ids`: the channel ids before): each clip being recorded goes with its track,
@@ -200,18 +226,27 @@ impl AutoRecord {
             return;
         };
         let mut pts = points::points(clip, PointKey::Automation);
-        let n = pts.len();
-        let [.., a, b, c] = pts[..] else {
-            return;
-        };
-        let (t, v) = (|p: Point| f64::from(p.tick), |p: Point| f64::from(p.value));
-        let line = v(a) + (v(c) - v(a)) * (t(b) - t(a)) / (t(c) - t(a));
-        let step = f64::from(PointKey::Automation.max()) / 127.0;
-        if a.tick < b.tick && b.tick < c.tick && (v(b) - line).abs() <= step {
-            pts.remove(n - 2);
+        if thin_last(&mut pts) {
             points::set_points(clip, PointKey::Automation, pts);
         }
     }
+}
+
+/// Drops the last point but one of `pts` when it lies on the straight line between its neighbours, within one MIDI
+/// value step (1/127 of the range): a flat hold keeps its two ends, a sweep its turns. Whether a point went.
+fn thin_last(pts: &mut Vec<Point>) -> bool {
+    let n = pts.len();
+    let [.., a, b, c] = pts[..] else {
+        return false;
+    };
+    let (t, v) = (|p: Point| f64::from(p.tick), |p: Point| f64::from(p.value));
+    let line = v(a) + (v(c) - v(a)) * (t(b) - t(a)) / (t(c) - t(a));
+    let step = f64::from(PointKey::Automation.max()) / 127.0;
+    let drop = a.tick < b.tick && b.tick < c.tick && (v(b) - line).abs() <= step;
+    if drop {
+        pts.remove(n - 2);
+    }
+    drop
 }
 
 impl HoneydewApp {
@@ -354,9 +389,10 @@ pub(super) fn point_value(v: f32) -> u16 {
     points::raw(v).min(PointKey::Automation.max())
 }
 
-/// The clip a change of `target` at song tick `tick` goes to: the clip `recording` (lane, clip id) while the
-/// playhead is not before its start; else, at start = floor(beat/4)·4, an empty clip there on the `current` lane if it
-/// automates `target`; else the first `target` lane free at the start; else a new lane.
+/// The clip a write of `target` at song tick `tick` goes to, in one lane per parameter: the clip `recording` (lane,
+/// clip id) while the playhead is not before its start; else, in the `current` lane if it automates `target`, or the
+/// first lane that does, the clip that covers the tick; else a new clip at start = floor(beat/4)·4 beats there; else
+/// a new lane. A loop's wrap thus never makes a lane or clip of its own: it goes on in the clip it left.
 pub(super) fn choose(
     ch: &Channel,
     target: AutomationTarget,
@@ -372,50 +408,59 @@ pub(super) fn choose(
         let clip = automates(lane)?.clips.iter().find(|c| c.id == id)?;
         (u64::from(clip.start_tick) <= tick).then_some(Choice::Clip(lane, id))
     });
-    let start = start(tick);
-    let replaced = current.and_then(|lane| {
-        let clips = &automates(lane)?.clips;
-        let empty = clips
-            .iter()
-            .find(|c| u64::from(c.start_tick) == start && c.events.is_empty())?;
-        Some(Choice::Clip(lane, empty.id))
-    });
-    let free = (0..ch.lanes.len()).find(|&lane| {
-        automates(lane).is_some_and(|l| {
-            let covers = |c: &Clip| {
+    let lane = current
+        .filter(|&lane| automates(lane).is_some())
+        .or_else(|| (0..ch.lanes.len()).find(|&lane| automates(lane).is_some()));
+    let in_lane = lane.map(|lane| {
+        let covering = automates(lane).and_then(|l| {
+            l.clips.iter().find(|c| {
                 let from = f64::from(c.start_tick);
-                (from..from + c.visible_ticks()).contains(&(start as f64))
-            };
-            !l.clips.iter().any(covers)
-        })
+                (from..from + c.visible_ticks()).contains(&(tick as f64))
+            })
+        });
+        covering.map_or(Choice::Lane(lane), |c| Choice::Clip(lane, c.id))
     });
-    recorded
-        .or(replaced)
-        .or(free.map(Choice::Lane))
-        .unwrap_or(Choice::NewLane)
+    recorded.or(in_lane).unwrap_or(Choice::NewLane)
 }
 
-/// Adds the change to `value` at content tick `pos` to `clip`: nothing when the clip's last point holds it
-/// already; for a discrete param a step point first, its `old` value at the same tick, unless that is the last point
-/// already. A last point at `pos` takes the value instead: a step pair's second point, or a lone point (unless it holds
-/// the old value, the step of a pair it then starts). The loop then fits the content, b = `bar` beats. Whether the clip
+/// Overwrites the range of `clip` the playhead passed since the take's last write of this control (content ticks
+/// `from`..`pos`; none: a fresh sweep) with the new value at `pos`: the points in between go, the points before and
+/// after stay, so a take replaces exactly the range it passes. A discrete param steps from its `old` value at `pos`
+/// first. A flat run keeps only its two ends. The loop then fits the content, b = `bar` beats. Whether the clip
 /// changed.
-pub(super) fn record(clip: &mut Clip, pos: u32, value: u16, old: Option<u16>, bar: u32) -> bool {
-    let mut pts = points::points(clip, PointKey::Automation);
+pub(super) fn sweep(
+    clip: &mut Clip,
+    from: Option<u32>,
+    pos: u32,
+    value: u16,
+    old: Option<u16>,
+    bar: u32,
+) -> bool {
+    let before = points::points(clip, PointKey::Automation);
+    let mut pts = before.clone();
+    // What lies after the playhead is an earlier take's and stays as it is.
+    let mut after = pts.split_off(pts.partition_point(|p| p.tick <= pos));
+    if let Some(from) = from {
+        pts.retain(|p| p.tick <= from);
+    }
     let n = pts.len();
     let pair = n >= 2 && pts[n - 2].tick == pos;
     match pts.last_mut() {
-        Some(last) if last.value == value => return false,
-        // A lone point at `pos` holding the old value is this change's step: the pair forms below.
+        // This frame's point again (a stopped playhead), or a step pair's second point.
         Some(last) if last.tick == pos && (pair || old != Some(last.value)) => last.value = value,
         _ => add(&mut pts, pos, value, old),
+    }
+    thin_last(&mut pts);
+    pts.append(&mut after);
+    if pts == before {
+        return false;
     }
     points::set_points(clip, PointKey::Automation, pts);
     clip.fit_loop(bar);
     true
 }
 
-/// [`record`]'s new point at `pos`, after the discrete step from `old` unless the last point is that already.
+/// [`sweep`]'s new point at `pos`, after the discrete step from `old` unless the last point is that already.
 fn add(pts: &mut Vec<Point>, pos: u32, value: u16, old: Option<u16>) {
     if let Some(old) = old {
         let step = Point {
@@ -608,13 +653,23 @@ mod tests {
 
     // ---- points ----
 
+    /// `clip`'s points set to `pts` (tick, value).
+    fn set(clip: &mut Clip, pts: &[(u32, u16)]) {
+        let pts = pts.iter().map(|&(tick, value)| Point {
+            tick,
+            value,
+            ..Default::default()
+        });
+        points::set_points(clip, PointKey::Automation, pts.collect());
+    }
+
     #[test]
-    fn a_change_adds_a_point_only_when_it_differs_from_the_last_one() {
+    fn a_sweep_adds_its_point_and_a_second_write_at_the_same_tick_replaces_it() {
         let mut clip = empty_clip();
-        assert!(record(&mut clip, 10, 100, None, 4));
-        assert!(!record(&mut clip, 20, 100, None, 4), "the same value");
-        assert!(record(&mut clip, 30, 200, None, 4));
-        assert_eq!(pts(&clip), [(10, 100), (30, 200)]);
+        assert!(sweep(&mut clip, None, 10, 100, None, 4));
+        assert!(sweep(&mut clip, Some(10), 10, 200, None, 4));
+        assert_eq!(pts(&clip), [(10, 200)]);
+        assert!(!sweep(&mut clip, Some(10), 10, 200, None, 4), "unchanged");
         // The generated steps are rebuilt from the points, never piled up.
         let generated = |c: &Clip| {
             c.events
@@ -623,33 +678,63 @@ mod tests {
                 .count()
         };
         let before = generated(&clip);
-        record(&mut clip, 40, 200, None, 4);
+        sweep(&mut clip, Some(10), 40, 200, None, 4);
         assert_eq!(generated(&clip), before);
+    }
+
+    #[test]
+    fn a_sweep_overwrites_the_range_it_passes_and_keeps_the_curve_around_it() {
+        let mut clip = empty_clip();
+        set(
+            &mut clip,
+            &[(0, 1000), (100, 20000), (200, 30000), (300, 40000)],
+        );
+        // From 100 to 250: the point at 200 goes, the ones at 0, 100 and 300 stay.
+        assert!(sweep(&mut clip, Some(100), 250, 60000, None, 4));
+        assert_eq!(
+            pts(&clip),
+            [(0, 1000), (100, 20000), (250, 60000), (300, 40000)]
+        );
+        // A fresh sweep (no `from`: a loop's wrap) overwrites nothing behind it.
+        let mut fresh = empty_clip();
+        set(&mut fresh, &[(0, 1000), (100, 20000), (200, 30000)]);
+        assert!(sweep(&mut fresh, None, 150, 50000, None, 4));
+        assert_eq!(
+            pts(&fresh),
+            [(0, 1000), (100, 20000), (150, 50000), (200, 30000)]
+        );
+    }
+
+    #[test]
+    fn a_held_value_keeps_only_the_two_ends_of_its_flat_run_and_ends_the_old_curve_there() {
+        let mut clip = empty_clip();
+        set(&mut clip, &[(0, 10), (50, 20), (100, 30), (400, 40)]);
+        sweep(&mut clip, None, 0, 777, None, 4);
+        for pos in (10..=200).step_by(10) {
+            sweep(&mut clip, Some(pos - 10), pos, 777, None, 4);
+        }
+        assert_eq!(pts(&clip), [(0, 777), (200, 777), (400, 40)]);
     }
 
     #[test]
     fn a_discrete_change_steps_from_its_old_value_at_the_same_tick() {
         let mut clip = empty_clip();
-        assert!(record(&mut clip, 0, 0, Some(65534), 4));
+        assert!(sweep(&mut clip, None, 0, 0, Some(65534), 4));
         assert_eq!(pts(&clip), [(0, 65534), (0, 0)]);
-        assert!(record(&mut clip, 256, 65534, Some(0), 4));
+        assert!(sweep(&mut clip, Some(0), 256, 65534, Some(0), 4));
         assert_eq!(pts(&clip), [(0, 65534), (0, 0), (256, 0), (256, 65534)]);
         // The step is the last point already: it is not added twice.
         let mut held = empty_clip();
-        record(&mut held, 64, 0, None, 4);
-        record(&mut held, 64, 65534, Some(0), 4);
+        sweep(&mut held, None, 64, 0, None, 4);
+        sweep(&mut held, Some(64), 64, 65534, Some(0), 4);
         assert_eq!(pts(&held), [(64, 0), (64, 65534)]);
     }
 
     #[test]
     fn a_change_at_the_last_points_tick_replaces_it_and_a_step_pair_keeps_its_step() {
-        let mut clip = empty_clip();
-        record(&mut clip, 10, 100, None, 4);
-        assert!(record(&mut clip, 10, 200, None, 4));
-        assert_eq!(pts(&clip), [(10, 200)]);
         let mut pair = empty_clip();
-        record(&mut pair, 0, 0, Some(65534), 4);
-        assert!(record(&mut pair, 0, 32768, Some(0), 4));
+        sweep(&mut pair, None, 0, 0, Some(65534), 4);
+        assert!(sweep(&mut pair, Some(0), 0, 32768, Some(0), 4));
         assert_eq!(pts(&pair), [(0, 65534), (0, 32768)]);
     }
 
@@ -657,7 +742,7 @@ mod tests {
     fn a_discrete_change_within_one_step_adds_no_step_point() {
         let mut song = song();
         let mut rec = AutoRecord::default();
-        rec.record(&mut song, 1, KIND_1, (0.0, 0.7), 0, None);
+        rec.record(&mut song, 1, KIND_1, (0.0, 0.1), 0, None);
         rekeyed(&mut rec, &song);
         // The control moved within item 0 (0.1 → 0.2): its old item is the new one, so no step precedes it.
         rec.record(&mut song, 1, KIND_1, (0.1, 0.2), 2 * BEAT, None);
@@ -666,7 +751,7 @@ mod tests {
             .iter()
             .find(|l| l.target == Some(KIND_1))
             .unwrap();
-        assert_eq!(pts(&lane.clips[0]), [(0, 0), (0, 32768), (2 * PPQ, 0)]);
+        assert_eq!(pts(&lane.clips[0]), [(0, 0), (2 * PPQ, 0)]);
     }
 
     #[test]
@@ -693,11 +778,11 @@ mod tests {
     #[test]
     fn the_loop_grows_to_hold_the_points_in_bars_doubled() {
         let mut clip = empty_clip();
-        record(&mut clip, 3 * PPQ, 1, None, 3);
+        sweep(&mut clip, None, 3 * PPQ, 1, None, 3);
         assert_eq!(clip.loop_len_beats, 3.0, "3 holds a point on beat 3");
-        record(&mut clip, 3 * PPQ + 1, 2, None, 3);
+        sweep(&mut clip, Some(3 * PPQ), 3 * PPQ + 1, 2, None, 3);
         assert_eq!(clip.loop_len_beats, 6.0, "3·2 holds a tick past it");
-        record(&mut clip, 7 * PPQ, 3, None, 3);
+        sweep(&mut clip, Some(3 * PPQ + 1), 7 * PPQ, 3, None, 3);
         assert_eq!(clip.loop_len_beats, 12.0);
     }
 
@@ -719,80 +804,67 @@ mod tests {
             choose(ch, LEVEL, 8 * BEAT, Some((lane, id)), None),
             Choice::Clip(lane, id)
         );
-        // Before it (the song loop wrapped): chosen again. Its lane is free at beat 4.
+        // Before it (a seek back): no clip covers the tick, so a new one in the same lane, never a new lane.
         assert_eq!(
             choose(ch, LEVEL, 5 * BEAT, Some((lane, id)), None),
             Choice::Lane(lane)
         );
-        // The clip being recorded comes first, even with the current lane's empty clip at the new start.
-        let mut song = song.clone();
-        let current = song.channels[1].add_automation_lane(LEVEL);
-        current.add_clip(8 * PPQ, 4.0);
-        let current = song.channels[1].lanes.len() - 1;
-        let ch = &song.channels[1];
-        assert_eq!(
-            choose(ch, LEVEL, 9 * BEAT, None, Some(current)),
-            Choice::Clip(current, 1)
-        );
-        let recording = choose(ch, LEVEL, 9 * BEAT, Some((lane, id)), Some(current));
-        assert_eq!(recording, Choice::Clip(lane, id));
-        // A reference gone stale (another target's lane, or no such clip) is chosen again too.
+        // A reference gone stale (another target's lane, or no such clip) falls back on the target's lane.
         assert_eq!(
             choose(ch, LEVEL, 9 * BEAT, Some((0, id)), None),
-            Choice::NewLane
+            Choice::Clip(lane, id)
         );
         assert_eq!(
             choose(ch, LEVEL, 9 * BEAT, Some((lane, 7)), None),
-            Choice::NewLane
+            Choice::Clip(lane, id)
         );
     }
 
     #[test]
-    fn the_current_lanes_empty_clip_at_the_four_beat_start_is_replaced() {
+    fn the_clip_that_covers_the_playhead_takes_the_recording_in_the_current_or_first_lane() {
         let mut song = song();
         let ch = &mut song.channels[1];
         let lane = ch.add_automation_lane(LEVEL);
         let id = lane.add_clip(4 * PPQ, 4.0).id;
         let lane = ch.lanes.len() - 1;
         let ch = &song.channels[1];
-        // Beat 7½: start = 4.
+        // Beat 7½.
         let tick = 7 * BEAT + 64;
         assert_eq!(
             choose(ch, LEVEL, tick, None, Some(lane)),
             Choice::Clip(lane, id)
         );
-        // Not the current lane, another target, or not at the start: a clip there covers the start, so a new lane.
-        assert_eq!(choose(ch, LEVEL, tick, None, None), Choice::NewLane);
+        assert_eq!(choose(ch, LEVEL, tick, None, None), Choice::Clip(lane, id));
+        // Another target has no lane: a new one. Past the clip's end: a new clip in the lane.
         assert_eq!(choose(ch, GAIN_1, tick, None, Some(lane)), Choice::NewLane);
         assert_eq!(
             choose(ch, LEVEL, 9 * BEAT, None, Some(lane)),
             Choice::Lane(lane)
         );
-        // A clip with points is no empty clip.
+        // A clip with points takes it as well: the take overwrites what it passes.
         let mut song = song.clone();
         let clip = &mut song.channels[1].lanes[lane].clips[0];
-        record(clip, 0, 5, None, 4);
+        sweep(clip, None, 0, 5, None, 4);
         assert_eq!(
             choose(&song.channels[1], LEVEL, tick, None, Some(lane)),
-            Choice::NewLane
+            Choice::Clip(lane, id)
         );
     }
 
     #[test]
-    fn the_first_lane_of_the_target_free_at_the_start_takes_a_new_clip() {
+    fn a_target_has_one_lane_whatever_the_playhead() {
         let mut song = song();
         let ch = &mut song.channels[1];
-        // Lane a: a clip over beats 0…8; lane b: free at 4; lane c: free too, but later.
+        // Lane a: a clip over beats 0…8; lane b: another over 8…12.
         let a = ch.add_automation_lane(LEVEL);
-        a.add_clip(0, 8.0);
+        let a_clip = a.add_clip(0, 8.0).id;
         let b = ch.add_automation_lane(LEVEL);
         b.add_clip(8 * PPQ, 4.0);
-        ch.add_automation_lane(LEVEL);
-        let first = ch.lanes.len() - 3;
+        let first = ch.lanes.len() - 2;
         let ch = &song.channels[1];
         assert_eq!(
             choose(ch, LEVEL, 5 * BEAT, None, None),
-            Choice::Lane(first + 1)
+            Choice::Clip(first, a_clip)
         );
         assert_eq!(choose(ch, LEVEL, 9 * BEAT, None, None), Choice::Lane(first));
         // No lane of the target: a new one.
@@ -820,26 +892,40 @@ mod tests {
         };
         assert_eq!(clip.start_tick, 4 * PPQ);
         assert_eq!(pts(clip), [(PPQ + 32, 32768)], "continuous: no step point");
-        // Later changes go to the same clip; the same value adds nothing.
+        // Later writes go to the same clip.
         assert_eq!(
             rec.record(&mut song, 1, LEVEL, (0.5, 0.25), 6 * BEAT, None),
             Some(None)
         );
-        assert_eq!(
-            rec.record(&mut song, 1, LEVEL, (0.25, 0.25), 7 * BEAT, None),
-            None
-        );
         let clip = &song.channels[1].lanes[lane].clips[0];
         assert_eq!(pts(clip), [(PPQ + 32, 32768), (2 * PPQ, 16384)]);
+        // The same value goes on as a flat run: its middle points go, its two ends stay.
+        for beat in [7, 8] {
+            rec.record(&mut song, 1, LEVEL, (0.25, 0.25), beat * BEAT, None);
+        }
+        let clip = &song.channels[1].lanes[lane].clips[0];
+        assert_eq!(
+            pts(clip),
+            [(PPQ + 32, 32768), (2 * PPQ, 16384), (4 * PPQ, 16384)]
+        );
         assert!(rec.stop());
         assert!(!rec.stop(), "forgotten");
-        // A new recording chooses again: the lane's clip covers beat 5, so another lane.
+        // A new take goes to the same lane and clip, and overwrites only the range it passes (a fresh sweep: from
+        // beat 5 to 6 here, the take's first write at 5 and its second at 6).
         rec.record(&mut song, 1, LEVEL, (0.25, 0.75), 5 * BEAT, None);
-        let levels = song.channels[1]
-            .lanes
-            .iter()
-            .filter(|l| l.target == Some(LEVEL));
-        assert_eq!(levels.count(), 2);
+        rec.record(&mut song, 1, LEVEL, (0.75, 0.75), 6 * BEAT, None);
+        let levels: Vec<_> = (song.channels[1].lanes.iter())
+            .filter(|l| l.target == Some(LEVEL))
+            .collect();
+        assert_eq!(levels.len(), 1, "one lane per parameter");
+        assert_eq!(levels[0].clips.len(), 1, "one clip");
+        let clip = &levels[0].clips[0];
+        // Beat 5 = content tick 128, beat 6 = 256: the earlier point at 160 went, the one at 256 took the new value,
+        // and the curve after it stays.
+        assert_eq!(
+            pts(clip),
+            [(PPQ, 49151), (2 * PPQ, 49151), (4 * PPQ, 16384)]
+        );
     }
 
     #[test]

@@ -573,9 +573,8 @@ pub struct MainScreen {
     pub(crate) active: Vec<(i32, crate::song::AutomationTarget)>,
     /// The channels (by id) whose active automation shows over their clips.
     pub(crate) overlay: Vec<i32>,
-    /// REC's mode for the automation it records: Latch holds the last value after the control is let go, Touch (the
-    /// default) writes only while it moves. REC held opens the list that sets it.
-    pub(crate) rec_latch: bool,
+    /// REC's mode for the automation it records ([`RecMode`]). REC held opens the list that sets it.
+    pub(crate) rec_mode: RecMode,
     /// REC's mode list is open.
     rec_menu: bool,
     /// REC's hold already opened the list in this press.
@@ -584,6 +583,38 @@ pub struct MainScreen {
     pub(crate) split: crate::ui::split::Split,
     /// A clip editor opens on half the view ([`crate::ui::split::OPEN_SPLIT`]) instead of the whole of it. The app sets it.
     pub(crate) half_open: bool,
+}
+
+/// How REC writes automation, as in Logic Pro: each mode overwrites only the range of the curve it writes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum RecMode {
+    /// Writes only while the control is touched; let go, the parameter follows the curve that was there again.
+    #[default]
+    Touch,
+    /// From the first touch on it keeps writing the control's last value until the take stops.
+    Latch,
+    /// Overwrites everything the playhead passes, from the take's start, touched or not.
+    Write,
+}
+
+impl RecMode {
+    const ALL: [Self; 3] = [Self::Touch, Self::Latch, Self::Write];
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Touch => "Touch",
+            Self::Latch => "Latch",
+            Self::Write => "Write",
+        }
+    }
+
+    fn hint(self) -> &'static str {
+        match self {
+            Self::Touch => "writes only while you touch it",
+            Self::Latch => "keeps the last value after you let go",
+            Self::Write => "overwrites all that the playhead passes",
+        }
+    }
 }
 
 /// A track header held past its 300 ms.
@@ -603,58 +634,64 @@ struct HeaderHold {
 }
 
 impl MainScreen {
-    /// REC's mode list: a rounded card over the transport bar, above REC, with Touch and Latch and a line on each.
+    /// REC's mode list: a rounded card over the transport bar, above REC, with a line on each mode. It is an area of
+    /// its own, above the playlist, so its taps reach it and not the clips under it.
     fn rec_menu(&mut self, ui: &mut egui::Ui, cx: &UiCtx, rec: Rect) {
         let (m, c) = (cx.m, &cx.theme.colors);
         let row = m.u(1.6);
+        let n = RecMode::ALL.len() as f32;
         let card = Rect::from_min_size(
-            pos2(rec.center().x - m.u(4.0), rec.top() - 2.0 * row - m.u(0.8)),
-            vec2(m.u(8.0), 2.0 * row),
+            pos2(rec.center().x - m.u(4.5), rec.top() - n * row - m.u(0.8)),
+            vec2(m.u(9.0), n * row),
         );
-        let layer = egui::LayerId::new(egui::Order::Tooltip, Id::new("rec_menu"));
-        let p = ui.ctx().layer_painter(layer);
-        p.rect_filled(card.expand(m.u(0.3)), m.u(0.6), c.menu_fill.to_color32());
-        let items = [
-            ("Touch", "writes only while you move it"),
-            ("Latch", "holds the last value after you let go"),
-        ];
         let mut picked = None;
-        for (i, (name, hint)) in items.iter().enumerate() {
-            let line = Rect::from_min_size(
-                pos2(card.left(), card.top() + i as f32 * row),
-                vec2(card.width(), row),
-            );
-            let on = self.rec_latch == (i == 1);
-            if on {
-                p.rect_filled(line, m.u(0.4), c.control_fill.to_color32());
-            }
-            let text = c.text.to_color32();
-            let ink = if on {
-                Color32::from_rgb(168, 208, 112)
-            } else {
-                text
-            };
-            p.text(
-                pos2(line.left() + m.u(0.5), line.center().y - m.u(0.3)),
-                Align2::LEFT_CENTER,
-                *name,
-                m.font_id(FontSize::Pt12),
-                ink,
-            );
-            p.text(
-                pos2(line.left() + m.u(0.5), line.center().y + m.u(0.4)),
-                Align2::LEFT_CENTER,
-                *hint,
-                m.font_id(FontSize::Pt8),
-                text.gamma_multiply(0.6),
-            );
-            let id = Id::new(("rec_mode", i));
-            if ui.interact(line, id, Sense::click()).clicked() {
-                picked = Some(i == 1);
-            }
-        }
-        if let Some(latch) = picked {
-            self.rec_latch = latch;
+        egui::Area::new(Id::new("rec_menu"))
+            .order(egui::Order::Tooltip)
+            .fixed_pos(card.min)
+            .show(ui.ctx(), |ui| {
+                ui.set_min_size(card.size());
+                let p = ui.painter();
+                p.rect_filled(card.expand(m.u(0.3)), m.u(0.6), c.menu_fill.to_color32());
+                for (i, mode) in RecMode::ALL.into_iter().enumerate() {
+                    let line = Rect::from_min_size(
+                        pos2(card.left(), card.top() + i as f32 * row),
+                        vec2(card.width(), row),
+                    );
+                    let on = self.rec_mode == mode;
+                    if on {
+                        p.rect_filled(line, m.u(0.4), c.control_fill.to_color32());
+                    }
+                    let text = c.text.to_color32();
+                    let ink = if on {
+                        Color32::from_rgb(168, 208, 112)
+                    } else {
+                        text
+                    };
+                    let at = pos2(line.left() + m.u(0.5), line.center().y);
+                    p.text(
+                        at - vec2(0.0, m.u(0.3)),
+                        Align2::LEFT_CENTER,
+                        mode.name(),
+                        m.font_id(FontSize::Pt12),
+                        ink,
+                    );
+                    p.text(
+                        at + vec2(0.0, m.u(0.4)),
+                        Align2::LEFT_CENTER,
+                        mode.hint(),
+                        m.font_id(FontSize::Pt8),
+                        text.gamma_multiply(0.6),
+                    );
+                    if ui
+                        .interact(line, Id::new(("rec_mode", i)), Sense::click())
+                        .clicked()
+                    {
+                        picked = Some(mode);
+                    }
+                }
+            });
+        if let Some(mode) = picked {
+            self.rec_mode = mode;
             self.rec_menu = false;
         } else if ui.input(|i| i.pointer.any_pressed())
             && ui
@@ -2201,7 +2238,7 @@ impl MainScreen {
         // Centre group: REC, REWIND, play, tempo, CONTROL.
         // REC: a plain arm toggle, hint `Arm recording`. Armed, its icon is in the record colour.
         let rec = bar_response(ui, Id::new(("transport", "REC")), slots.rec, false);
-        // A hold on REC opens the mode list (Touch / Latch) instead of arming.
+        // A hold on REC opens the mode list (Touch / Latch / Write) instead of arming.
         if rec.is_pointer_button_down_on() && !self.rec_held {
             let since = ui.input(|i| i.time - i.pointer.press_start_time().unwrap_or(i.time));
             if since > 0.5 {

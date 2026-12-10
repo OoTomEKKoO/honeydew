@@ -25,7 +25,7 @@ use crate::ui::clips::{LiveTake, song_end_beats};
 use crate::ui::focus;
 use crate::ui::keyboard::KeyInput;
 use crate::ui::keyboard_settings::KeyboardMode;
-use crate::ui::main_screen::{MainScreen, PenTap, ScreenActions, ScreenInput, track_rows};
+use crate::ui::main_screen::{MainScreen, PenTap, RecMode, ScreenActions, ScreenInput, track_rows};
 use crate::ui::performance;
 use crate::ui::piano_roll::notes::project_scale;
 use crate::ui::piano_roll::{PianoRoll, PianoRollAction};
@@ -1608,22 +1608,62 @@ impl HoneydewApp {
             self.auto_record.ended |= stopped;
             return;
         }
-        let moved = moved.filter(|_| !self.audio.counting_in());
-        // Latch: once a control changed, the take holds its last value until it stops; Touch writes only while it moves.
-        if self.main_screen.rec_latch {
-            if let Some((channel, target, ..)) = moved {
-                self.auto_record.latched = Some((self.song.channels[channel].id, target));
+        if self.audio.counting_in() {
+            return;
+        }
+        let mode = self.main_screen.rec_mode;
+        // The recent control, with its value after this frame ([`AutoRecord::moved`]).
+        let ctrl = self.auto_record.seen();
+        let touched = ctrl.filter(|_| moved.is_some() || self.recent_held);
+        if !std::mem::replace(&mut self.auto_record.running, true) {
+            self.auto_record.rebuilt = self.now;
+            if mode == RecMode::Write {
+                // Write: the take overwrites from its start, the recent control's value held where it is not touched.
+                self.auto_record.held.extend(ctrl);
             }
-        } else {
-            self.auto_record.latched = None;
+        }
+        if mode == RecMode::Touch {
+            self.auto_record.held.clear();
+        } else if let Some((id, target, value)) = touched {
+            // Latch: from the first touch on; Write: a touched control joins those held, with its latest value.
+            let held = &mut self.auto_record.held;
+            match held.iter_mut().find(|h| (h.0, h.1) == (id, target)) {
+                Some(h) => h.2 = value,
+                None => held.push((id, target, value)),
+            }
+        }
+        // Each control written this frame: the touched one from the value it had, the held ones at theirs.
+        let mut writes: Vec<(i32, AutomationTarget, f32, f32)> = Vec::new();
+        if let Some((id, target, value)) = touched {
+            writes.push((id, target, moved.map_or(value, |m| m.2), value));
+        }
+        for &(id, target, value) in &self.auto_record.held {
+            if !writes.iter().any(|w| (w.0, w.1) == (id, target)) {
+                writes.push((id, target, value, value));
+            }
         }
         let mut edited = false;
-        if let Some((channel, target, old, new)) = moved {
-            edited |= self.record_point(channel, target, (old, new), tick);
+        for &(id, target, old, new) in &writes {
+            if let Some(channel) = self.song.channels.iter().position(|c| c.id == id) {
+                edited |= self.record_point(channel, target, (old, new), tick);
+            }
         }
-        edited |= self.auto_record.hold(&mut self.song, tick);
+        let live: Vec<_> = writes.iter().map(|w| (w.0, w.1)).collect();
+        self.auto_record.end_sweeps(&live);
+        // The engine plays the take's curve from the next pass of the loop on: it is rebuilt when a control is let go,
+        // when the loop wraps and once a second while one is written.
+        // ponytail: a rebuild per second while writing; a live automation command to the engine would need none.
+        let wrapped = tick < self.auto_record.last_tick;
+        self.auto_record.last_tick = tick;
+        self.auto_record.dirty |= edited;
+        let due = self.now - self.auto_record.rebuilt >= 1.0;
         if edited {
             self.song_edited(SongEdit::Ongoing, tick);
+        }
+        if self.auto_record.dirty && (live.is_empty() || wrapped || due) {
+            self.auto_record.dirty = false;
+            self.auto_record.rebuilt = self.now;
+            self.rebuild_as(tick, Handover::Edit);
         }
     }
 
