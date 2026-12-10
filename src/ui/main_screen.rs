@@ -763,6 +763,11 @@ impl MainScreen {
         }
         let (preview, takes) = (input.preview, &self.takes);
         self.clips.left_calm = self.scroller.left_calm();
+        // The channels whose active automation shows over their clips.
+        self.clips.overlays = (app.song.channels.iter().enumerate())
+            .filter(|(_, ch)| self.overlay.contains(&ch.id))
+            .filter_map(|(i, ch)| Some((i, self.active_target(ch.id)?)))
+            .collect();
         let snap = self.snap;
         if let Some(nav) = self
             .clips

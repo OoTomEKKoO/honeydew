@@ -213,6 +213,10 @@ const FRAME_ALPHA: f32 = 0.3;
 const TINT_MID: f32 = 0.66;
 /// An automation miniature and an audio waveform sample the tint here.
 const CURVE_TINT: f32 = 0.8;
+/// How far an automation clip's body is mixed toward the background colour (0 = the channel colour).
+const AUTOMATION_DARK: f32 = 0.78;
+/// The dimming of a note clip while its channel's automation shows over it (alpha of black).
+const OVERLAY_DIM: u8 = 70;
 
 /// Song ticks to x and back. `origin` is the x of tick 0 (left of the grid once scrolled).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -297,6 +301,9 @@ pub struct LiveTake {
 /// The playlist's clip selection and the gesture on it.
 #[derive(Default)]
 pub struct Clips {
+    /// The channels (by index) whose active automation shows over their clips, with the target: the app sets it each frame
+    /// from the header scrubbers. Over a note clip the clip is dimmed a little and the target's curve is drawn into it.
+    pub(crate) overlays: Vec<(usize, crate::song::AutomationTarget)>,
     /// The paint slot [`Self::show`] leaves between the clips and their selection chrome, for the playhead line
     /// (clips, then the line, then the grid's children).
     pub(crate) line_slot: Option<egui::layers::ShapeIdx>,
@@ -651,6 +658,11 @@ impl Clips {
                     );
                 };
                 draw(&painter);
+                if let Some(&(_, target)) = self.overlays.iter().find(|o| o.0 == r.channel)
+                    && matches!(channel.lanes[r.lane].kind, LaneKind::Notes | LaneKind::Drums)
+                {
+                    paint_overlay(&painter, &app.cx, channel, target, clip_box(rect, m), axis);
+                }
                 // A marked clip again over the message's dim, outlined in `text` 2 px wide.
                 if self.marked.contains(&r) {
                     let lifted = painter.clone().with_layer_id(message::lift_layer());
@@ -2228,6 +2240,34 @@ impl Look {
 ///    content rect, 0.7 U below the box's top to 6t above its bottom, in the tint ([`tint`]): notes by velocity, the
 ///    rest at [`CURVE_TINT`], a dimmed repeat ([`Look::dims`]) at 0. A loop narrower than a pixel draws no repeats, and
 ///    a collapsed track's clip none (#83): its name alone.
+/// The channel's active automation over a note clip's box `b`: the clip dimmed a little (its notes stay readable) and the
+/// target's curve, from the channel's automation lane of that target, drawn into it in a light tone.
+fn paint_overlay(
+    painter: &Painter,
+    cx: &UiCtx,
+    channel: &Channel,
+    target: crate::song::AutomationTarget,
+    b: Rect,
+    axis: TimeAxis,
+) {
+    let m = cx.m;
+    let inside = painter.with_clip_rect(painter.clip_rect().intersect(b));
+    inside.rect_filled(b, m.u(CORNER), Color32::from_black_alpha(OVERLAY_DIM));
+    let area = Rect::from_x_y_ranges(
+        b.x_range(),
+        b.top() + m.u(NAME_H)..=b.bottom() - CONTENT_END_T * m.t(),
+    );
+    let ink = Color32::from_white_alpha(70);
+    for lane in &channel.lanes {
+        if lane.kind != LaneKind::Automation || lane.target != Some(target) {
+            continue;
+        }
+        for clip in &lane.clips {
+            automation(&inside, clip, area, axis, ink, m);
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn paint_clip(
     painter: &Painter,
@@ -2254,7 +2294,14 @@ fn paint_clip(
     painter.rect_filled(b.expand(px), r + px, alpha(bg, FRAME_ALPHA));
     let color = channel_color(channel.hue, theme);
     let body = painter.with_clip_rect(painter.clip_rect().intersect(b));
-    body.rect_filled(b, r, alpha(color, a));
+    // An automation clip is dark, its curve in a lighter tone: it stands apart from the note clips of the same colour.
+    let automation_lane = lane.kind == LaneKind::Automation;
+    if automation_lane {
+        let dark = color.to_color32().lerp_to_gamma(bg.to_color32(), AUTOMATION_DARK);
+        body.rect_filled(b, r, dark);
+    } else {
+        body.rect_filled(b, r, alpha(color, a));
+    }
     let (content, stops) = tint(theme, color);
     let left = (b.left() + NAME_IN_PX * px).max(painter.clip_rect().left());
     let name = Rect::from_x_y_ranges(
@@ -2326,7 +2373,8 @@ fn paint_clip(
             sample(&stops, t).to_color32()
         };
         notes(&painter, clip, steps, area, axis, ink, m);
-        let ink = sample(&stops, if dim { 0.0 } else { CURVE_TINT }).to_color32();
+        let tone = if automation_lane { 1.0 } else { CURVE_TINT };
+        let ink = sample(&stops, if dim { 0.0 } else { tone }).to_color32();
         automation(&painter, clip, area, axis, ink, m);
         if let Some(wave) = wave {
             waveform(&painter, clip, wave, area, axis, ink, m);
