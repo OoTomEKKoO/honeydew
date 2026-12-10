@@ -18,9 +18,9 @@ const SPEC: &[(&str, &[&str])] = &[
             "SuperSaw",
             "Transistor Bass",
             "Wavetable Osc",
-            "FM Mod",
         ],
     ),
+    ("MODULATION", &["FM Mod", "MSEG", "Random", "Snake"]),
     (
         "ECHO",
         &[
@@ -70,8 +70,6 @@ const SPEC: &[(&str, &[&str])] = &[
             "Flanger",
             "Half Time",
             "Modulator",
-            "MSEG",
-            "Random",
             "MultiFX",
             "Phaser",
             "Pitcher",
@@ -86,7 +84,6 @@ const SPEC: &[(&str, &[&str])] = &[
         "NOTE EFFECT",
         &[
             "Arpeggiator",
-            "Snake",
             "Note Echo",
             "Randomizer",
             "Scale",
@@ -157,6 +154,7 @@ fn the_list_is_the_spec_table() {
         headers,
         [
             "SYNTH",
+            "MODULATION",
             "ECHO",
             "LEVEL",
             "FILTER",
@@ -283,7 +281,7 @@ fn where_no_instrument_goes_the_list_leaves_out_instrument_the_synths_and_the_no
         assert_eq!(drums, kept, "{sort:?}: drums");
     }
     let gone = names(&super::rows("", ModuleOrdering::Category, Takes::Effects));
-    assert_eq!(&gone[..3], ["Paste", "Rack Preset", "ECHO"]);
+    assert_eq!(&gone[..3], ["Paste", "Rack Preset", "MODULATION"]);
 }
 
 #[test]

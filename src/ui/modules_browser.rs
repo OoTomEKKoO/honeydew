@@ -157,7 +157,7 @@ fn sections() -> Vec<(Option<&'static str>, Vec<Entry>)> {
 
 /// The Modules sections, in order. The first group has no header. Ids by display name; where a name is shared
 /// (Reverb, Limiter, Autoduck) the current, non-legacy id.
-const SECTIONS: [(Option<&str>, &[Entry]); 7] = [
+const SECTIONS: [(Option<&str>, &[Entry]); 8] = [
     (None, &[Entry::Paste, Entry::RackPreset, Entry::Instrument]),
     (
         Some("SYNTH"),
@@ -171,7 +171,16 @@ const SECTIONS: [(Option<&str>, &[Entry]); 7] = [
             Entry::Synth(S::SuperSaw),
             Entry::Synth(S::TransistorBass),
             M(honeydew_audio::wavetable_osc::WAVETABLE_OSC),
+        ],
+    ),
+    // The modulators: what moves other modules' parameters (the FM Mod, the MSEGs, the Random, the Snake).
+    (
+        Some("MODULATION"),
+        &[
             M(honeydew_audio::fm_mod::FM_MOD),
+            M(honeydew_audio::mseg::MSEG),
+            M(honeydew_audio::mseg::RANDOM),
+            M(honeydew_audio::snake::SNAKE),
         ],
     ),
     (
@@ -217,8 +226,6 @@ const SECTIONS: [(Option<&str>, &[Entry]); 7] = [
             M(13),
             M(honeydew_audio::half_time::HALF_TIME),
             M(honeydew_audio::modulator::MODULATOR),
-            M(honeydew_audio::mseg::MSEG),
-            M(honeydew_audio::mseg::RANDOM),
             M(4),
             M(14),
             M(25),
@@ -233,7 +240,6 @@ const SECTIONS: [(Option<&str>, &[Entry]); 7] = [
         Some("NOTE EFFECT"),
         &[
             M(51),
-            M(honeydew_audio::snake::SNAKE),
             M(47),
             M(49),
             M(50),
