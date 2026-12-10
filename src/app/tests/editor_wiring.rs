@@ -3897,8 +3897,7 @@ fn a_mini_mixer_edit_reaches_the_audio_as_set_param_and_saves_no_undo_step() {
     }
     rig.take();
     // Its mute switch, 1.5 U … 3 U along the row.
-    // (Mute stands over `Solo` now: the upper half of the row.)
-    rig.click(pos2(2.75 * U, header.y - 0.5 * U));
+    rig.click(pos2(2.25 * U, header.y));
     assert_eq!(rig.app.song.channels[1].params.0[2], 1.0);
     assert_eq!(rig.take(), ["SetParam 1 0 2 1.000"]);
     // A channel param: the song-changed flag, and no undo step.

@@ -39,56 +39,47 @@ fn xs_u(placed: &[(NodeId, Rect)]) -> Vec<(NodeId, f32, f32)> {
 // ---- the stack ----
 
 #[test]
-fn at_c_1_the_stack_is_header_mute_over_solo_level_and_pan_over_the_scrubber() {
-    // A 9 U row, 2 U less the 1 px gap: header 0–2, mute over `Solo` 2–3.5, level 3.5–5.75 (what is left, the biggest
-    // knob), pan over the scrubber 5.75–8.75. The same in points at ppp 1 and 2 (U = 32 points at both).
+fn at_c_1_the_stack_is_header_mute_solo_pan_and_level_at_their_u() {
+    // A 8.25 U row, 2 U less the 1 px gap: header 0–2, mute 2–3.5, `Solo` 3.5–5, pan 5–6.5, level 6.5–8 (Tag 4: knobs).
+    // The same in points at ppp 1 and 2 (U = 32 points at both).
     for ppp in [1.0, 2.0] {
-        let row = r(0.0, 0.0, 9.0 * U, ROW_H - 1.0 / ppp);
+        let row = r(0.0, 0.0, 8.25 * U, ROW_H - 1.0 / ppp);
         let placed = parts(RowKind::Primary, row, true, &m(ppp));
-        let mut xs = xs_u(&placed);
-        xs.sort_by_key(|x| x.0);
         assert_eq!(
-            xs,
+            xs_u(&placed),
             [
-                (LEVEL, 3.5, 5.75),
-                (PAN, 5.75, 8.75),
-                (MUTE, 2.0, 3.5),
-                (SOLO, 2.0, 3.5),
                 (HEADER, 0.0, 2.0),
-                (SCRUB, 5.75, 8.75),
+                (MUTE, 2.0, 3.5),
+                (SOLO, 3.5, 5.0),
+                (PAN, 5.0, 6.5),
+                (LEVEL, 6.5, 8.0)
             ],
             "ppp {ppp}"
         );
-        let at = |id| placed.iter().find(|p| p.0 == id).expect("part").1;
-        // The header and the level are the full row height; mute is over `Solo`, pan over the scrubber.
-        for id in [HEADER, LEVEL] {
-            assert_eq!(at(id).y_range(), row.y_range(), "ppp {ppp}");
-        }
-        assert!(at(MUTE).bottom() <= at(SOLO).top() + 0.01, "ppp {ppp}");
-        assert!(at(PAN).bottom() <= at(SCRUB).top() + 0.01, "ppp {ppp}");
-        // The level is wider than the pan's dial room is tall: it is the biggest.
-        assert!(at(LEVEL).height() >= at(PAN).height(), "ppp {ppp}");
+        // Every part is the full row height less the gap.
+        assert!(
+            placed.iter().all(|p| p.1.y_range() == row.y_range()),
+            "ppp {ppp}"
+        );
     }
 }
 
 #[test]
-fn the_masters_unsolo_all_stands_under_its_pan_where_the_scrubber_does() {
-    let row = r(0.0, 0.0, 9.0 * U, 63.0);
+fn the_masters_unsolo_all_takes_mute_and_solo_so_its_pan_and_level_line_up() {
+    let row = r(0.0, 0.0, 8.25 * U, 63.0);
     let placed = parts(RowKind::Master, row, true, &m(1.0));
-    let mut xs = xs_u(&placed);
-    xs.sort_by_key(|x| x.0);
     assert_eq!(
-        xs,
+        xs_u(&placed),
         [
-            (LEVEL, 3.5, 5.75),
-            (PAN, 5.75, 8.75),
-            (HEADER, 0.0, 3.5),
-            (UNSOLO, 5.75, 8.75)
+            (HEADER, 0.0, 2.0),
+            (UNSOLO, 2.0, 5.0),
+            (PAN, 5.0, 6.5),
+            (LEVEL, 6.5, 8.0)
         ]
     );
     assert_eq!(
         header_rect(RowKind::Master, row, true, &m(1.0)),
-        r(0.0, 0.0, 3.5 * U, 63.0)
+        r(0.0, 0.0, 2.0 * U, 63.0)
     );
     assert_eq!(
         header_rect(RowKind::Primary, row, true, &m(1.0)),
@@ -208,7 +199,6 @@ impl Rig {
             press: self.press,
             multitrack: self.multitrack,
             meters: Some(&self.meters),
-            active: &[],
         };
         let clip = r(0.0, 0.0, col.width, 540.0);
         let (song, mut out) = (&mut self.song, Output::default());
@@ -675,11 +665,10 @@ fn the_knobs_show_the_channels_pan_and_level_in_the_channel_colour() {
             .map(|c| c.1)
             .fold(0.0_f32, f32::max)
     };
-    // The pan knob shares its column with the scrubber, so it is the smaller; the level is the biggest.
-    for (at, least) in [(pan, 0.15 * U), (level, 0.3 * U)] {
+    for at in [pan, level] {
         let radius = bodies(at);
         assert!(
-            radius > least && radius <= 0.5 * at.width().min(at.height()),
+            radius > 0.3 * U && radius <= 0.5 * at.width().min(at.height()),
             "{radius}"
         );
     }
