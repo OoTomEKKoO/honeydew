@@ -80,12 +80,6 @@ const ADD_GAP: f32 = 0.75;
 const ADD_ROOM: f32 = 2.0 * ADD_GAP + ADD_D;
 /// One slot of the transport bar, b.
 const SLOT_W: f32 = 1.75;
-/// The width of CLEAR and SHIFT (words, not icons), in slots.
-const WORD_W: f32 = 1.15;
-/// SHIFT's width, in slots: 0 while it has no function (it is not drawn and takes no room; the layout keeps its place left of Undo for later).
-const SHIFT_W: f32 = 0.0;
-/// The gap before CLEAR, in slots: a little air after the pads' switch.
-const CLEAR_GAP: f32 = 0.1;
 /// The CONTROL button's slot in the centre group.
 const CTRL_SLOT: f32 = 4.0;
 /// The transport's row line, the scale name and a disabled icon: `text` at these alphas.
@@ -308,10 +302,6 @@ pub struct ScreenActions {
     pub generate: bool,
     /// The transport's clip editor button was clicked: the app flips Settings `clipEditorBelow`.
     pub toggle_clip_editor: bool,
-    /// The transport's step pads button was clicked: the app flips Settings `stepPadsBelow`.
-    pub toggle_step_pads: bool,
-    /// CLEAR was tapped: with a step held in the pads, the app removes that step's parameter locks.
-    pub clear_step: bool,
     /// The transport's pen was tapped, or its popup's `Stepped` picked (an automation clip only): the app flips that mode.
     pub pen: Option<PenTap>,
     /// A ruler's tap this frame, in any view ([`AppCtx::set_playhead`]): the playhead's song tick.
@@ -2002,22 +1992,6 @@ impl MainScreen {
         if button(ui, "clip_editor", slots.clip_editor, clip_editor).clicked() {
             actions.toggle_clip_editor = true;
         }
-        // The step pads' switch: the pads take the keyboard's place (`stepPadsBelow`), lit while they do.
-        let pads = BarButton::icon(IconId::StepPads)
-            .lit(input.settings.step_pads_below)
-            .ring();
-        if button(ui, "step_pads", slots.pads, pads).clicked() {
-            actions.toggle_step_pads = true;
-        }
-        // CLEAR, only while the step pads show: a held step's parameter locks go. (SHIFT has no function yet, so it is
-        // not drawn: `SHIFT_W`.)
-        if input.settings.step_pads_below {
-            let clear = ui.interact(slots.clear, Id::new(("transport", "clear")), Sense::click());
-            word_button(ui, cx, &clear, slots.clear, "CLEAR");
-            if clear.clicked() {
-                actions.clear_step = true;
-            }
-        }
         // The sample browser (Tag 4): the library's samples, to drag onto the playlist and the drum lanes.
         let browser = BarButton::icon(IconId::SampleBrowser).ring();
         if button(ui, "sample_browser", slots.browser, browser).clicked() {
@@ -2389,33 +2363,6 @@ fn paint_bar_button(
     }
 }
 
-/// A word button (CLEAR, SHIFT) over `slot`: a thin `text` frame with square-ish corners, 0.68 of a slot tall, and the
-/// word centred. The app's font has no bold: a second pass half a pixel over thickens the word. A hovering mouse
-/// brightens it like the icon buttons.
-fn word_button(ui: &egui::Ui, cx: &UiCtx, response: &egui::Response, slot: Rect, word: &str) {
-    let m = cx.m;
-    let hover = widgets::hovered(ui, response);
-    let color = if hover {
-        brighter(cx.theme.colors.text.to_color32(), HOVER_GAIN)
-    } else {
-        cx.theme.colors.text.to_color32()
-    };
-    let r = Rect::from_center_size(slot.center(), vec2(slot.width(), slot.height() * 0.68));
-    let stroke = egui::Stroke::new(1.0 / m.ppp(), color);
-    ui.painter()
-        .rect_stroke(r, r.height() * 0.12, stroke, egui::StrokeKind::Inside);
-    let font = m.font_id(FontSize::Pt10);
-    for dx in [-0.3 / m.ppp(), 0.3 / m.ppp()] {
-        ui.painter().text(
-            r.center() + vec2(dx, 0.0),
-            Align2::CENTER_CENTER,
-            word,
-            font.clone(),
-            color,
-        );
-    }
-}
-
 /// `color` with its RGB × `gain`, clamped, alpha unchanged.
 fn brighter(color: Color32, gain: f32) -> Color32 {
     let [r, g, b, a] = color.to_srgba_unmultiplied();
@@ -2446,7 +2393,7 @@ fn right_inset(top: f32, m: &Metrics) -> f32 {
 pub fn bar_rows(w: f32, top: f32, meters: bool, m: &Metrics) -> u8 {
     let b = m.u(SLOT_W);
     let n = if meters { 4.0 } else { 3.0 };
-    let right = (7.0 + SHIFT_W + 2.0 * n) * b + m.u(1.0) + 2.0 * right_inset(top, m);
+    let right = (7.0 + 2.0 * n) * b + m.u(1.0) + 2.0 * right_inset(top, m);
     if w < 9.0 * b || w < right { 2 } else { 1 }
 }
 
@@ -2461,12 +2408,6 @@ pub struct TransportSlots {
     pub keys: Rect,
     /// The clip editor's button (`clipEditorBelow`): right of the keyboard settings.
     pub clip_editor: Rect,
-    /// The step pads' switch (`stepPadsBelow`): right of the clip editor's button.
-    pub pads: Rect,
-    /// CLEAR (with a step held in the pads: removes that step's parameter locks): right of the pads' switch.
-    pub clear: Rect,
-    /// SHIFT (no function yet; later the alternative functions of the buttons): left of Undo.
-    pub shift: Rect,
     /// The pen (draw mode; a long press opens its `Stepped` popup): right of the sample browser's button, in an
     /// automation clip only, and only where the room up to REC (or the bar's centre group) holds it.
     pub pen: Option<Rect>,
@@ -2531,13 +2472,8 @@ pub fn transport_slots(
     let redo = slot(meters.unwrap_or(hide).left() - b);
     let undo = slot(redo.left() - b);
     let control = centre(CTRL_SLOT);
-    // SHIFT: a word button right before Undo (two rows), or before the navigator's switch (one row).
-    let word_w = WORD_W * b;
-    let shift_right = if two { undo.left() } else { undo.left() - b };
-    let shift_w = SHIFT_W * b;
-    let shift = Rect::from_min_size(pos2(shift_right - shift_w, row.top()), vec2(shift_w, b));
     let solo_slot = if two {
-        slot(shift.left() - b)
+        slot(undo.left() - b)
     } else {
         slot(control.right() + m.u(0.5))
     };
@@ -2570,19 +2506,11 @@ pub fn transport_slots(
         (at.right() <= room_end).then_some(at)
     };
     let pen = if automation { next(browser) } else { None };
-    // The pads' switch and CLEAR: after the clip editor's button (two rows; the browser is in the top row), or after the
-    // browser's button and the pen (one row, so that the buttons before them stay where they were).
-    let after = if two {
+    let scale_start = if two {
         clip_editor.right()
     } else {
         pen.unwrap_or(browser).right()
     };
-    let pads = Rect::from_min_size(pos2(after, row.top()), Vec2::splat(b));
-    let clear = Rect::from_min_size(
-        pos2(pads.right() + CLEAR_GAP * b, row.top()),
-        vec2(word_w, b),
-    );
-    let scale_start = clear.right();
     let scale = Rect::from_x_y_ranges(scale_start..=scale_end.max(scale_start), row.y_range());
     let generate = (scale.width() >= b).then(|| slot(scale.right() - b));
     let mut dividers = Vec::new();
@@ -2604,9 +2532,6 @@ pub fn transport_slots(
         mixer,
         keys,
         clip_editor,
-        pads,
-        clear,
-        shift,
         pen,
         scale,
         generate,
@@ -2698,69 +2623,6 @@ pub(crate) fn preview_transport(ui: &mut egui::Ui, cx: &UiCtx, bar: Rect, rack: 
     draw("undo", slots.undo, BarButton::icon(IconId::Undo));
     draw("redo", slots.redo, BarButton::icon(IconId::Redo));
     draw("hide", slots.hide, BarButton::icon(IconId::Hide));
-}
-
-/// A picture of the transport bar with the step pads' switch (design stage, preview pictures only): the real slots and
-/// button looks, with the pads' switch, CLEAR and SHIFT. `pads` lights the switch.
-#[cfg(test)]
-pub(crate) fn preview_transport_pads(ui: &mut egui::Ui, cx: &UiCtx, bar: Rect, pads: bool) {
-    let m = cx.m;
-    let slots = transport_slots(bar, bar.top(), false, false, false, m);
-    ui.painter()
-        .rect_filled(bar, 0.0, cx.theme.colors.background.to_color32());
-    let mut draw = |name: &str, slot: Rect, look: BarButton| {
-        bar_button(ui, cx, Id::new(("preview", name.to_owned())), slot, look);
-    };
-    draw("mixer", slots.mixer, BarButton::icon(IconId::Mixer).ring());
-    draw(
-        "keys",
-        slots.keys,
-        BarButton::icon(IconId::KeyboardSettings).ring(),
-    );
-    draw(
-        "clip",
-        slots.clip_editor,
-        BarButton::icon(IconId::MidiClip).ring(),
-    );
-    draw(
-        "pads",
-        slots.pads,
-        BarButton::icon(IconId::StepPads).lit(pads).ring(),
-    );
-    draw(
-        "browser",
-        slots.browser,
-        BarButton::icon(IconId::SampleBrowser).ring(),
-    );
-    draw(
-        "navigator",
-        slots.navigator,
-        BarButton::icon(IconId::Navigator).ring(),
-    );
-    draw(
-        "rec",
-        slots.rec,
-        BarButton::icon(IconId::Record).caption("REC"),
-    );
-    draw(
-        "rewind",
-        slots.rewind,
-        BarButton::icon(IconId::Rewind).caption("REWIND"),
-    );
-    draw("play", slots.play, BarButton::icon(IconId::Play).ring());
-    draw("bpm", slots.bpm, BarButton::default().caption("BPM"));
-    draw(
-        "control",
-        slots.control,
-        BarButton::icon(IconId::Knob).caption("CONTROL"),
-    );
-    draw("undo", slots.undo, BarButton::icon(IconId::Undo));
-    draw("redo", slots.redo, BarButton::icon(IconId::Redo));
-    draw("hide", slots.hide, BarButton::icon(IconId::Hide));
-    for (word, slot) in [("CLEAR", slots.clear)].into_iter().filter(|_| pads) {
-        let response = ui.interact(slot, Id::new(("preview", word)), Sense::hover());
-        word_button(ui, cx, &response, slot, word);
-    }
 }
 
 /// The song scale's name in the bar: the short root name and the scale, e.g. `G Minor Natural`, while the project
@@ -3045,10 +2907,10 @@ mod tests {
         assert_eq!(bar_rows(34.75 * u, m.u(1.4), true, &m), 1);
         // Two rows: the centre group on the top one, the right group right-aligned under it (no R) after SOLO CLIP,
         // the scale name's room up to SOLO CLIP.
-        let bar = Rect::from_min_size(pos2(0.0, 100.0), vec2(20.0 * u, 3.5 * u));
+        let bar = Rect::from_min_size(pos2(0.0, 100.0), vec2(16.0 * u, 3.5 * u));
         let s = transport_slots(bar, 0.0, true, true, false, &m);
         let b = 1.75 * u;
-        assert_eq!(s.play.center(), pos2(10.0 * u, 100.0 + b / 2.0));
+        assert_eq!(s.play.center(), pos2(8.0 * u, 100.0 + b / 2.0));
         assert_eq!(s.hide.right(), bar.right());
         assert_eq!(s.hide.top(), 100.0 + b);
         assert_eq!(
@@ -3062,7 +2924,7 @@ mod tests {
                 s.hide.left(),
                 s.hide.left() - b,
                 s.hide.left() - 2.0 * b,
-                s.hide.left() - 3.0 * b - SHIFT_W * b
+                s.hide.left() - 3.0 * b
             ]
         );
         assert_eq!(
@@ -3081,23 +2943,19 @@ mod tests {
         let s = transport_slots(bar, 300.0, false, false, false, &m);
         assert_eq!(s.solo.left(), s.control.right() + 0.5 * u);
         assert_eq!(s.scale.right(), s.rec.left());
-        // One row: the clip editor's button follows the keyboard settings, then the sample browser's, the pads' switch
-        // and CLEAR, and the scale name starts after them. No pen and stairs outside an automation clip.
+        // One row: the clip editor's button follows the keyboard settings, then the sample browser's, and the scale
+        // name starts after it. No pen and stairs outside an automation clip.
         assert_eq!(
-            (s.clip_editor.left(), s.browser.left(), s.pads.left()),
+            (s.clip_editor.left(), s.browser.left(), s.scale.left()),
             (s.keys.right(), s.clip_editor.right(), s.browser.right())
-        );
-        assert_eq!(
-            (s.clear.left(), s.scale.left()),
-            (s.pads.right() + 0.1 * b, s.clear.right())
         );
         assert_eq!(s.pen, None);
         // In an automation clip the pen follows the browser's button, and the scale name after it.
         let auto = transport_slots(bar, 300.0, false, false, true, &m);
         let pen = auto.pen.unwrap();
         assert_eq!(
-            (pen.left(), auto.pads.left(), auto.scale.left()),
-            (auto.browser.right(), pen.right(), auto.clear.right())
+            (pen.left(), auto.scale.left()),
+            (auto.browser.right(), pen.right())
         );
         // Two rows: the clip editor's button after the keyboard settings in the second row; the pen
         // after the browser's button in the top row, where they fit before REC.

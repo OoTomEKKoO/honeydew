@@ -379,11 +379,6 @@ pub struct Settings {
     /// restarts.
     #[serde(rename = "clipEditorBelow")]
     pub clip_editor_below: bool,
-    /// The step pads show in the keyboard panel's place (our own key): the transport's pads button toggles them. A 4 × 4
-    /// view of the step sequencer's selected row, to set steps quickly and to lock parameters on a step. Off by default;
-    /// kept over restarts. Never together with `clipEditorBelow` (the buttons turn each other off).
-    #[serde(rename = "stepPadsBelow")]
-    pub step_pads_below: bool,
     /// PROJECT's `Write tags on export` (our own key; #139): an audio render writes the song's title, author and other
     /// tag fields into the file ([`crate::project_files::export::tags`]). On by default.
     #[serde(rename = "writeTagsOnExport")]
@@ -490,7 +485,6 @@ impl Default for Settings {
             picker_keys: true,
             rack_tab_place: 0.5,
             clip_editor_below: false,
-            step_pads_below: false,
             write_tags: true,
             input_gain_db: 0.0,
             value_bubble: true,
@@ -965,7 +959,6 @@ mod tests {
             picker_keys: !d.picker_keys,
             rack_tab_place: 0.25,
             clip_editor_below: !d.clip_editor_below,
-            step_pads_below: !d.step_pads_below,
             write_tags: !d.write_tags,
             input_gain_db: 6.5,
             value_bubble: !d.value_bubble,
@@ -1267,7 +1260,6 @@ mod tests {
                 "soundModeAndr",
                 "soundsNoticeSeen",
                 "soundsOverMobileData",
-                "stepPadsBelow",
                 "theme",
                 "uiscalefactor",
                 "whatsNewSeen",

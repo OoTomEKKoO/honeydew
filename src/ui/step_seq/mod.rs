@@ -107,7 +107,6 @@
 
 pub(crate) mod edit;
 pub(crate) mod locks;
-pub(crate) mod pads;
 pub(crate) mod ruler;
 pub(crate) mod strip;
 

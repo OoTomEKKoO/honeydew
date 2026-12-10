@@ -2484,9 +2484,7 @@ impl HoneydewApp {
                 // `clipEditorBelow`: the editor of the current clip takes the keyboard's place (the keys' area, resized
                 // like the keyboard) and the playlist keeps the whole view, so the rack, the playlist and the editor
                 // show together. Not with the mixer.
-                // The step pads (`stepPadsBelow`) take the same place; the two never show together.
-                let pads_setting = app.settings.step_pads_below;
-                let setting = app.settings.clip_editor_below && !pads_setting;
+                let setting = app.settings.clip_editor_below;
                 let wanted = setting && self.nav.view != View::Mixer;
                 // With the panel hidden or collapsed to its bar there is no keys' area to draw in: the editor is
                 // neither drawn nor opened as the split, and keeps its clip, view and zoom for when the panel is back.
@@ -2663,14 +2661,6 @@ impl HoneydewApp {
                     (automation.draw, automation.stepped) = (false, false);
                     None
                 };
-                // The step pads show in the keys' area while the panel is there and the view is no mixer: the panel draws
-                // no keys over them, as for the clip editor below.
-                let pads_below = pads_setting
-                    && self.nav.view != View::Mixer
-                    && !self.main_screen.panel_hidden
-                    && app.regions.keyboard.height() > 0.0
-                    && views::drum_editor::pads_channel(app.song, *app.selected).is_some();
-                self.main_screen.editor_below |= pads_below;
                 self.main_screen
                     .chrome(ui, &cx, input, &regions, &mut actions);
                 views::drum_editor::after_chrome(
@@ -2678,7 +2668,6 @@ impl HoneydewApp {
                     ui,
                     &mut app,
                     self.main_screen.editor_below,
-                    pads_below,
                 );
                 // The corner buttons go over the rack and under the other overlays.
                 let hue = app.song.channels.get(input.selected).map_or(0.0, |c| c.hue);
@@ -3009,30 +2998,7 @@ impl HoneydewApp {
         }
         // A stepper beside REC or CONTROL with the rack open: the rack's active module moves.
         self.slots.rack.nav_step += std::mem::take(&mut actions.rack_step);
-        // The step pads' switch: the pads take the keyboard's place, the panel opens to half the screen as for the clip
-        // editor below (a panel already taller stays). Turning them on turns the clip editor below off.
-        if std::mem::take(&mut actions.toggle_step_pads) {
-            self.settings.step_pads_below = !self.settings.step_pads_below;
-            if self.settings.step_pads_below {
-                self.settings.clip_editor_below = false;
-                let (c, half) = (
-                    self.main_screen.collapsed(&metrics),
-                    0.5 * ctx.content_rect().height(),
-                );
-                if self.settings.preferred_kbd_size * metrics.u(1.0) < half {
-                    self.set_panel_sizes(panel_resize::Sizes::settled(half, c), &metrics);
-                }
-                self.main_screen.panel_hidden = false;
-            }
-        }
-        // CLEAR: the held step's locks go at the next frame.
-        if std::mem::take(&mut actions.clear_step) && self.settings.step_pads_below {
-            self.slots.drum_editor.clear_held = true;
-        }
         if std::mem::take(&mut actions.toggle_clip_editor) {
-            if !self.settings.clip_editor_below {
-                self.settings.step_pads_below = false;
-            }
             self.settings.clip_editor_below = !self.settings.clip_editor_below;
             // The editor takes the keyboard's place: the panel opens to half the screen, as the split under the
             // playlist does (a panel already taller stays), so the roll fits a view big enough to work in.
@@ -3244,7 +3210,6 @@ mod tests {
     mod sample_row;
     mod songs_archive;
     mod soundfont_wiring;
-    mod step_pads;
     mod track_menu;
     mod transport;
     mod typed;
