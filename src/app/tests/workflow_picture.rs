@@ -1225,13 +1225,7 @@ fn the_timeline_is_written_as_one_picture() {
     ];
     let dim = |p: &egui::Painter| {
         for c in halves {
-            p.rect_filled(c, 0.0, Color32::from_black_alpha(165));
-            p.rect_stroke(
-                c.shrink(5.0),
-                6.0,
-                egui::Stroke::new(1.0_f32, Color32::from_white_alpha(55)),
-                egui::StrokeKind::Inside,
-            );
+            p.rect_filled(c, 0.0, Color32::from_black_alpha(75));
         }
     };
     let line = |p: &egui::Painter, pts: &[(f32, f32)]| {
@@ -1325,4 +1319,147 @@ fn the_timeline_is_written_as_one_picture() {
         );
     });
     println!("preview written: {}", big.save("timeline").display());
+}
+
+/// Header, round four: the original layout, smaller knobs. Mute and Solo stacked on the far left, the colour tab with
+/// the name, the biggest knob is the volume, on the far right the pan knob over the slim scrubber. Knob captions in the
+/// grey capitals of the value fields (VOL, PAN).
+fn head_d(
+    p: &egui::Painter,
+    o: egui::Pos2,
+    w: f32,
+    open: bool,
+    name: &str,
+    target: &str,
+    col: Color32,
+) -> f32 {
+    let narrow = w < 240.0;
+    let h = if open { 134.0 } else { 64.0 };
+    p.rect_filled(rr(o.x, o.y, w, h), 0.0, HEAD_BG);
+    let (cw, ch) = (
+        if narrow { 30.0 } else { 34.0 },
+        if open { 34.0 } else { 26.0 },
+    );
+    let ms_x = o.x + 5.0;
+    let (my, sy) = if open {
+        (o.y + h / 2.0 - ch - 4.0, o.y + h / 2.0 + 4.0)
+    } else {
+        (o.y + 4.0, o.y + 34.0)
+    };
+    chip(p, rr(ms_x, my, cw, ch), "M", false, col);
+    chip(p, rr(ms_x, sy, cw, ch), "S", false, col);
+    let tab_x = o.x + cw + 10.0;
+    let tab_w = (w * 0.17).clamp(40.0, 62.0);
+    p.rect_filled(rr(tab_x, o.y, tab_w, h), 0.0, col);
+    txt(
+        p,
+        pos2(tab_x + 5.0, o.y + 13.0),
+        egui::Align2::LEFT_CENTER,
+        &fit(name, tab_w - 6.0, 9.5),
+        16.0,
+        Color32::from_gray(25),
+    );
+    if open {
+        glyph(p, rr(tab_x, o.y + h - 46.0, tab_w, 34.0));
+    }
+    let right = (w * 0.3).clamp(76.0, 104.0);
+    let rx = o.x + w - right - 6.0;
+    let cap = |p: &egui::Painter, x: f32, y: f32, s: &str| {
+        txt(
+            p,
+            pos2(x, y),
+            egui::Align2::CENTER_CENTER,
+            s,
+            12.0,
+            Color32::from_gray(200).gamma_multiply(0.75),
+        );
+    };
+    // The volume knob: the biggest.
+    let vx0 = tab_x + tab_w;
+    let vcx = (vx0 + rx) / 2.0;
+    let vd = if open {
+        (rx - vx0 - 8.0).clamp(30.0, 96.0)
+    } else {
+        50.0
+    };
+    if open {
+        cap(p, vcx, o.y + 14.0, "VOL");
+    }
+    knob(
+        p,
+        pos2(vcx, o.y + if open { 26.0 + vd / 2.0 } else { h / 2.0 }),
+        vd,
+        0.8,
+        col,
+        if open { "0.0 dB" } else { "" },
+    );
+    // Pan over the scrubber, on the far right.
+    let rcx = rx + right / 2.0;
+    if open {
+        cap(p, rcx, o.y + 14.0, "PAN");
+        knob(p, pos2(rcx, o.y + 24.0 + 25.0), 50.0, 0.5, col, "C");
+    } else {
+        knob(p, pos2(rcx, o.y + 17.0), 26.0, 0.5, col, "");
+    }
+    let sh = if open { 22.0 } else { 20.0 };
+    let sr = rr(rx, o.y + h - sh - 8.0, right, sh);
+    p.rect_filled(sr, 7.0, FIELD);
+    txt(
+        p,
+        pos2(sr.left() + 8.0, sr.center().y),
+        egui::Align2::LEFT_CENTER,
+        &fit(target, sr.width() - 12.0, 7.5),
+        12.0,
+        Color32::from_gray(200).gamma_multiply(0.7),
+    );
+    h
+}
+
+#[test]
+fn the_track_header_round_four_is_written() {
+    let widths = [316.0_f32, 260.0, 220.0];
+    let (gap, title) = (28usize, 56usize);
+    let total_w = widths.iter().map(|w| *w as usize).sum::<usize>() + 2 * gap;
+    let mut big = Canvas::new(total_w, title + 2 * 64 + 44 + 2 * 134 + 16);
+    let size = vec2(big.w as f32, big.h as f32);
+    over(&mut big, size, &mut |p, _, _| {
+        let mut x = 0.0_f32;
+        for (i, w) in widths.iter().enumerate() {
+            let t = ["Breit", "Mittel", "Schmal"][i];
+            txt(
+                p,
+                pos2(x + 6.0, 28.0),
+                egui::Align2::LEFT_CENTER,
+                &format!("{t}  {w:.0} px"),
+                22.0,
+                Color32::from_gray(235),
+            );
+            let rows = [
+                ("Lead", "MINI · CUT", RED),
+                ("Bass", "TRANSISTOR · RES", MINT),
+            ];
+            for (r, (name, target, col)) in rows.iter().enumerate() {
+                head_d(
+                    p,
+                    pos2(x, (title + r * 64) as f32),
+                    *w,
+                    false,
+                    name,
+                    target,
+                    *col,
+                );
+                head_d(
+                    p,
+                    pos2(x, (title + 2 * 64 + 44 + r * 134) as f32),
+                    *w,
+                    true,
+                    name,
+                    target,
+                    *col,
+                );
+            }
+            x += *w + gap as f32;
+        }
+    });
+    println!("preview written: {}", big.save("header_d").display());
 }
