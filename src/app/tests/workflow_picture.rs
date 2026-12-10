@@ -179,18 +179,27 @@ fn spots(row_u: f32) -> Spots {
 
 /// The value field's look (the Wavetable Osc's `OCT 0`): dark, the name grey, the value green.
 fn pill(p: &egui::Painter, r: egui::Rect, name: &str, value: &str, ring: bool) {
-    p.rect_filled(r, 12.0, Color32::from_rgb(32, 35, 44));
+    let green = Color32::from_rgb(160, 215, 110);
+    // Same look as the Wavetable OCT field: dark rounded field, grey label, green value.
+    p.rect_filled(r, 12.0, Color32::from_rgb(26, 28, 36));
     if ring {
         p.rect_stroke(
             r,
             12.0,
-            egui::Stroke::new(3.0_f32, Color32::from_gray(240)),
+            egui::Stroke::new(2.5_f32, green),
             egui::StrokeKind::Outside,
         );
     }
-    let f = egui::FontId::proportional(r.height() * 0.5);
+    // A tiny curve glyph says "automation" without a word.
+    let g = egui::Rect::from_center_size(pos2(r.left() + 20.0, r.center().y), vec2(20.0, 14.0));
+    let line: Vec<_> = [(0.0, 0.8), (0.35, 0.2), (0.65, 0.7), (1.0, 0.1)]
+        .iter()
+        .map(|(x, y)| pos2(g.left() + x * g.width(), g.top() + y * g.height()))
+        .collect();
+    p.add(egui::Shape::line(line, egui::Stroke::new(2.0_f32, green)));
+    let f = egui::FontId::proportional(r.height() * 0.6);
     p.text(
-        pos2(r.left() + 14.0, r.center().y),
+        pos2(r.left() + 38.0, r.center().y),
         egui::Align2::LEFT_CENTER,
         name,
         f.clone(),
@@ -201,17 +210,31 @@ fn pill(p: &egui::Painter, r: egui::Rect, name: &str, value: &str, ring: bool) {
         egui::Align2::RIGHT_CENTER,
         value,
         f,
-        Color32::from_rgb(160, 215, 110),
+        green,
     );
 }
 
-/// A curve in `r` (x, y in 0..1, y up).
+/// A curve in `r` (x, y in 0..1, y up): a soft area under a bright line, with a dot per point.
 fn curve(p: &egui::Painter, r: egui::Rect, pts: &[(f32, f32)], col: Color32, w: f32) {
     let at = |(x, y): (f32, f32)| pos2(r.left() + x * r.width(), r.bottom() - y * r.height());
     let line: Vec<_> = pts.iter().map(|q| at(*q)).collect();
+    for pair in line.windows(2) {
+        let fill = Color32::from_rgba_unmultiplied(col.r(), col.g(), col.b(), 40);
+        p.add(egui::Shape::convex_polygon(
+            vec![
+                pair[0],
+                pair[1],
+                pos2(pair[1].x, r.bottom()),
+                pos2(pair[0].x, r.bottom()),
+            ],
+            fill,
+            egui::Stroke::NONE,
+        ));
+    }
     p.add(egui::Shape::line(line.clone(), egui::Stroke::new(w, col)));
     for q in line {
-        p.circle_filled(q, w * 1.4, col);
+        p.circle_filled(q, w * 1.8, Color32::from_gray(25));
+        p.circle_filled(q, w * 1.3, col);
     }
 }
 
@@ -242,7 +265,7 @@ fn the_automation_workflow_is_written_as_one_picture_on_the_real_screen() {
             p,
             clips.shrink2(vec2(6.0, 34.0)),
             pts,
-            Color32::from_white_alpha(215),
+            Color32::from_rgb(190, 240, 130),
             2.5,
         );
     };
@@ -284,6 +307,10 @@ fn the_automation_workflow_is_written_as_one_picture_on_the_real_screen() {
     });
     // C: the long tap: the lanes of the clip as rows under it (the app's real automation rows).
     let mut c = painted(&mut lead_rig(true, 3.4));
+    over(&mut c, size, &mut |p, _, _| {
+        let r = spots(3.4).pill;
+        pill(p, r, "AUT", "FLT Freq", true);
+    });
     // D: REC held: the app's popup with the recording modes over the transport bar.
     let mut d = painted(&mut lead_rig(false, ROW));
     over(&mut d, size, &mut |_, ui, cx| {
