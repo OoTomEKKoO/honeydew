@@ -1165,3 +1165,146 @@ fn the_fully_folded_track_header_is_written_as_three_proposals() {
     });
     println!("preview written: {}", big.save("header_fold").display());
 }
+
+/// A rounded popup list in the app's colours: rows of text, the active one lifted and in lime.
+fn rounded_list(
+    p: &egui::Painter,
+    at: egui::Pos2,
+    w: f32,
+    items: &[&str],
+    active: usize,
+) -> egui::Rect {
+    let row = 38.0;
+    let r = rr(at.x, at.y, w, items.len() as f32 * row + 12.0);
+    p.rect_filled(
+        r.translate(vec2(0.0, 3.0)),
+        14.0,
+        Color32::from_black_alpha(70),
+    );
+    p.rect_filled(r, 14.0, Color32::from_rgb(40, 45, 52));
+    for (i, s) in items.iter().enumerate() {
+        let y = r.top() + 6.0 + i as f32 * row;
+        if i == active {
+            p.rect_filled(rr(r.left() + 6.0, y, w - 12.0, row), 9.0, FIELD);
+        }
+        txt(
+            p,
+            pos2(r.left() + 18.0, y + row / 2.0),
+            egui::Align2::LEFT_CENTER,
+            s,
+            17.0,
+            if i == active {
+                LIME
+            } else {
+                Color32::from_gray(215)
+            },
+        );
+    }
+    r
+}
+
+/// The new track header (variant C) drawn over a real row of height `h`.
+fn new_head(p: &egui::Painter, top: f32, h: f32, name: &str, target: &str, col: Color32) {
+    p.rect_filled(rr(0.0, top, HEAD_W, h), 0.0, HEAD_BG);
+    head_c3(p, pos2(0.0, top), HEAD_W, true, name, target, col);
+}
+
+#[test]
+fn the_timeline_is_written_as_one_picture() {
+    let size = vec2(W, H);
+    const ROW: f32 = 4.2;
+    let sp = spots(ROW);
+    let clips = sp.clips;
+    let (lead_top, row_h) = (52.0 + ROW * 32.0, ROW * 32.0);
+    let scrub_y = lead_top + 74.0 + 10.0;
+    let dim = |p: &egui::Painter| p.rect_filled(clips, 0.0, Color32::from_black_alpha(70));
+    let line = |p: &egui::Painter, pts: &[(f32, f32)]| {
+        curve(p, clips.shrink2(vec2(6.0, 34.0)), pts, Color32::WHITE, 2.5)
+    };
+    // 1: the selected lane over the clip: the clip dimmed, the notes readable, one white curve.
+    let mut a = painted(&mut lead_rig(false, ROW));
+    over(&mut a, size, &mut |p, _, _| {
+        new_head(p, lead_top, row_h, "Lead", "MINI · CUT", RED);
+        dim(p);
+        line(p, &CUT);
+    });
+    // 2: the scrubber dragged: a rounded list rising out of it over the timeline, the curve follows.
+    let mut b = painted(&mut lead_rig(false, ROW));
+    over(&mut b, size, &mut |p, _, _| {
+        new_head(p, lead_top, row_h, "Lead", "MINI · RES", RED);
+        dim(p);
+        line(p, &RES);
+        let names = [
+            "MINI · CUT",
+            "MINI · RES",
+            "MINI · DRV",
+            "DLY · MIX",
+            "AMP · ATK",
+        ];
+        let h = names.len() as f32 * 38.0 + 12.0;
+        rounded_list(
+            p,
+            pos2(clips.left() + 10.0, scrub_y - h + 8.0),
+            190.0,
+            &names,
+            1,
+        );
+        p.circle_filled(pos2(150.0, scrub_y), 24.0, Color32::from_white_alpha(60));
+    });
+    // 3: a long tap: all lanes of the clip as rows under it, the chosen one is the one over the clip.
+    let mut c = painted(&mut lead_rig(true, 3.4));
+    over(&mut c, size, &mut |p, _, _| {
+        let top = 52.0 + 3.4 * 32.0;
+        new_head(p, top, 3.4 * 32.0, "Lead", "MINI · CUT", RED);
+    });
+    // 4: REC held: the modes in a rounded list above the REC button.
+    let mut d = painted(&mut lead_rig(false, ROW));
+    over(&mut d, size, &mut |p, _, _| {
+        let modes = ["Overdub", "Touch", "Latch", "Replace"];
+        let h = modes.len() as f32 * 38.0 + 12.0;
+        rounded_list(p, pos2(150.0, 1075.0 - h), 170.0, &modes, 0);
+    });
+    let (gap, title) = (24usize, 56usize);
+    let (cw, w) = (W as usize, 2 * W as usize + 24);
+    let (h1, h2) = (52 + 2 * (ROW * 32.0) as usize + 100, 600usize);
+    let mut big = Canvas::new(w, title + h1 + gap + title + h2 + gap);
+    blit(&mut big, &a, (0, 0), (cw, h1), (0, title));
+    blit(&mut big, &b, (0, 0), (cw, h1), (cw + gap, title));
+    let y2 = title + h1 + gap + title;
+    blit(&mut big, &c, (0, 0), (cw, h2), (0, y2));
+    blit(&mut big, &d, (0, 1240 - h2), (cw, h2), (cw + gap, y2));
+    let bigsize = vec2(big.w as f32, big.h as f32);
+    over(&mut big, bigsize, &mut |p, _, _| {
+        let t = |x: f32, y: f32, s: &str| {
+            txt(
+                p,
+                pos2(x, y + 22.0),
+                egui::Align2::LEFT_CENTER,
+                s,
+                22.0,
+                Color32::from_gray(235),
+            )
+        };
+        t(
+            8.0,
+            4.0,
+            "1  Gewaehlte Lane ueber dem Clip, Clip abgedunkelt",
+        );
+        t(
+            (cw + gap) as f32 + 8.0,
+            4.0,
+            "2  Scrubber ziehen: runde Liste, Kurve folgt",
+        );
+        t(
+            8.0,
+            (title + h1 + gap) as f32 + 4.0,
+            "3  Lang halten: alle Lanes des Clips darunter",
+        );
+        t(
+            (cw + gap) as f32 + 8.0,
+            (title + h1 + gap) as f32 + 4.0,
+            "4  REC lang halten: Aufnahme-Modus",
+        );
+    });
+    println!("preview written: {}", big.save("timeline").display());
+}
