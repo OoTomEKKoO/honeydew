@@ -83,13 +83,13 @@ Aufwand: **S** klein, **M** mittel, **L** groß.
 - **Hüllkurven-Punkte mit dem Finger ziehen** (M).
 - **Oszillator-Qualität** gegen FL Mobile messen und verbessern (Interpolation, Aliasing) und **Filter „steril"** (Sättigung, Resonanz).
 
-## 4. Automation und P-Locks
+## 4. Automation (P-Locks sind entfernt, siehe Ideenfriedhof)
 **Offen**
-- **P-Locks vervollständigen** (M bis L): Locks folgen Kopieren/Verschieben/Teilen, Drum-/Step-Editor, Kanalregler.
+- **Automation ausbauen, sodass Jammen Spaß macht** (Plan des Besitzers, 10.12.): alles Zeitliche ist Automation, Modulation bleibt im Rack. Aufnahme im „Touch“-Modus (ein Clip pro Parameter, nur beim aktiven Bewegen wird überschrieben), Anzeige im Clip-Editor so minimal wie möglich, Step-Eingabe schreibt Automation. Erst planen, dann bauen.
 - **Automation im Piano Roll zeichnen** (L, B3).
 
 **Erledigt**
-- P-Locks Stufe 1 im Piano Roll, Locks folgen Noten.
+- (P-Locks Stufe 1 im Piano Roll: gebaut und wieder entfernt, 10.12.)
 - Zeichenmodus im Automations-Editor (Punkte/Zeichnen, glatt/Stufen).
 
 ## 5. Routing, Rack und Sequencing
@@ -121,6 +121,7 @@ Aufwand: **S** klein, **M** mittel, **L** groß.
 
 ## 9. Ideen (Parkplatz, keine Zusage und kein Termin)
 Hier landen Gedanken, die nicht auf der Roadmap stehen sollen, aber nicht verloren gehen dürfen. Neue Einträge: Datum, ein Satz, Herkunft.
+- **Ideenfriedhof: P-Lock-System** (gebaut 27.11. bis 8.12., entfernt 10.12., Besitzerentscheid: „alles ist Automation“). Es hatte drei Schichten: (1) Piano Roll: Lock-Lane mit drei Tabs, Lock-Menü Modul → Parameter, Locks folgen Noten (Kopieren, Verschieben, Teilen), Datenmodell `Lock` im Clip, Chunk `HDLk`, Engine `audio_engine/locks.rs`; (2) Drum-/Step-Sequencer: Lock-Lane mit Tabs, Drum-Hits mit Locks in der Engine; (3) Step-Pads: 4×4-Pad-Panel, Halten eines Steps und Knob drehen, CLEAR, SHIFT, dynamische Lock-Tabs. Fundort des letzten Standes: Commit `54521d8` (Branch `claude/rack-architektur-1796416907`); zurückholen: `git show 54521d8` ansehen oder per `git revert` dieses Rückbaus. Lehre: Der Lock hing am Step/an der Note, Automation hängt an der Zeit; zwei Systeme für dasselbe machten die App unübersichtlich und hielten den Regler beim Halten auf allen Steps hörbar. Die Ideen daraus (Step halten und Regler drehen schreibt Automation, Pad-Panel mit Sample-Namen) können später in die Automation einfließen.
 - **Sample-Browser-Umbau** (M bis L, zurückgestellt 1.12., Besitzer denkt noch darüber nach): **Kategorien-Leiste** oben im Theme; **automatischer Index** (neue User-Samples werden selbst eingeordnet; Cache im Nutzerordner, Neu-Einlesen bei Änderungen). Grundlage: `ui/preset_picker.rs`, `ui/views/sample_picker.rs` (`show_browser`), `ui/search_bar.rs` (Suche und Walk), `ui/file_drag.rs`. Dazu die Projekt-Sample-Crate (unten).
 - **Clips manuell einfärben** (S, D1, zurückgestellt 1.12.).
 - **Snake** (L, MDD Snake aus Ableton als Notiz-Effekt, zurückgestellt 30.11.): Stufe 1 Noten/Gates/Velocities, Stufe 2 „Custom" als Modulation auf Parameter nachfolgender Module. Entwurf: neuer Notiz-Effekt (Id aus Honeydews eigenem Bereich, die Bereichsprüfungen `47..=51` erweitern), Parametertabelle (4 Seiten × 16 Schritte plus Direction, Speed, Steps, Shift, Shape, Fundamental, Scale), Grundlage Arpeggiator (`crates/audio/src/note_effects.rs`, `src/panels/fx/arpeggiator.rs`) und Zielwahl des Modulators (`audio_engine/modulation.rs`).
