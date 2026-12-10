@@ -333,9 +333,18 @@ pub fn show(
         let font = m.font_id(FontSize::Pt8);
         let placed = parts(kind, rect, true, m);
         if row.collapsed {
-            let mini: Vec<_> = (placed.iter().copied())
-                .filter(|p| p.0 == MUTE || p.0 == SOLO)
-                .collect();
+            // A collapsed track's thin row keeps mute and `Solo` side by side after the icon cell (they do not stack: no room).
+            let mini: Vec<_> = if kind == RowKind::Primary {
+                let at = |x: f32| {
+                    Rect::from_x_y_ranges(
+                        rect.left() + m.u(x)..=rect.left() + m.u(x + MUTE_W),
+                        rect.y_range(),
+                    )
+                };
+                vec![(MUTE, at(CELL_W)), (SOLO, at(CELL_W + MUTE_W))]
+            } else {
+                Vec::new()
+            };
             if let Some(&(_, solo)) = mini.last() {
                 label.min.x = solo.right() + m.u(LABEL_INSET);
             }

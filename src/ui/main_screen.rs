@@ -6587,13 +6587,13 @@ mod tests {
             widths.push(rig.screen.header_w(&f.m) / 32.0);
         }
         // From the frame after the tap: 0.4, 0.64, 0.784 …, snapping at 0.953 (within 0.05 of 1).
-        let want = [0.4, 0.64, 0.784, 0.8704, 0.92224, 1.0, 1.0].map(|c: f32| 2.0 + 6.25 * c);
+        let want = [0.4, 0.64, 0.784, 0.8704, 0.92224, 1.0, 1.0].map(|c: f32| 2.0 + 7.0 * c);
         for (w, want) in widths.iter().zip(want) {
             assert!((w - want).abs() < 1e-3, "{widths:?}");
         }
         // The grid starts t = 2 points after it.
         let f = rig.frame(vec![]);
-        assert_eq!(f.grid_left, 8.25 * 32.0 + 2.0);
+        assert_eq!(f.grid_left, 9.0 * 32.0 + 2.0);
         // Two taps: no double-tap action, the second closes it again.
         rig.click(header_at(2));
         assert_eq!(rig.screen.column.1, 0.0);
@@ -7167,7 +7167,7 @@ mod tests {
         });
         assert_eq!(lane.map(|l| l.0.left()), Some(66.0));
         let f = expanded(song_with_a_clip()).frame(vec![]);
-        assert_eq!(f.grid_left, 8.25 * 32.0 + 2.0);
+        assert_eq!(f.grid_left, 9.0 * 32.0 + 2.0);
     }
 
     #[test]
@@ -7246,9 +7246,9 @@ mod tests {
             .into_iter()
             .find(|t| t.0 == "New Song")
             .expect("the song name");
-        // 12 pt at U = 32: 24 px, `text`, centred in (2 U, 0, 8.25 U − 2 U, ruler h).
+        // 12 pt at U = 32: 24 px, `text`, centred in (2 U, 0, 9 U − 2 U, ruler h).
         assert_eq!((name.1, name.2), (theme_colors().text.to_color32(), 24.0));
-        let want = Rect::from_min_size(pos2(64.0, 0.0), vec2(8.25 * 32.0 - 64.0, TOP)).center();
+        let want = Rect::from_min_size(pos2(64.0, 0.0), vec2(9.0 * 32.0 - 64.0, TOP)).center();
         assert!((name.3.center() - want).length() < 1.0, "{:?}", name.3);
         // A song with a title shows it.
         rig.song.title = "Groove".into();
@@ -7284,7 +7284,8 @@ mod tests {
         rig.click(header_at(2));
         // That made row 2 current (it was the keyboard's channel already); now the mute cell (1.5 U … 3 U).
         rig.screen.column = (1.0, 1.0);
-        let mute = pos2(2.25 * 32.0, header_at(2).y);
+        // (Mute is over `Solo` now: the upper half of the row.)
+        let mute = pos2(2.75 * 32.0, header_at(2).y - 16.0);
         let (edit, _) = rig.click(mute);
         assert_eq!(edit, Some(SongEdit::ChannelParam));
         assert_eq!(rig.song.channels[2].params.0[2], 1.0);
