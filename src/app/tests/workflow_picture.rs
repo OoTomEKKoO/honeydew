@@ -281,7 +281,7 @@ fn the_automation_workflow_is_written_as_one_picture_on_the_real_screen() {
         pill(p, sp.pill, "AUT", "FLT Peak", true);
         curve_in(p, &RES);
         p.circle_filled(
-            sp.pill.center() + vec2(50.0, 24.0),
+            sp.pill.center() + vec2(40.0, 4.0),
             26.0,
             Color32::from_white_alpha(70),
         );
@@ -299,7 +299,7 @@ fn the_automation_workflow_is_written_as_one_picture_on_the_real_screen() {
         let _ = crate::ui::popup::show(
             &ctx,
             egui::Id::new("scrub list"),
-            pos2(sp.pill.center().x + 40.0, sp.pill.bottom() + 6.0),
+            pos2(sp.clips.left() + 62.0, sp.pill.top() - 4.0),
             ctx.content_rect(),
             &items,
             cx,
