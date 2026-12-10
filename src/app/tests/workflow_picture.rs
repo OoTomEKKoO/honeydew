@@ -172,45 +172,39 @@ fn spots(row_u: f32) -> Spots {
     let r = row_u * 32.0;
     let (top, bottom): (f32, f32) = (52.0 + r, 52.0 + 2.0 * r);
     Spots {
-        pill: egui::Rect::from_min_size(pos2(70.0, bottom - 34.0), vec2(236.0, 28.0)),
+        pill: egui::Rect::from_min_size(pos2(70.0, bottom - 31.0), vec2(236.0, 25.0)),
         clips: egui::Rect::from_min_max(pos2(316.0, top + 6.0), pos2(621.0, bottom - 6.0)),
     }
 }
 
 /// The value field's look (the Wavetable Osc's `OCT 0`): dark, the name grey, the value green.
 fn pill(p: &egui::Painter, r: egui::Rect, name: &str, value: &str, ring: bool) {
-    let green = Color32::from_rgb(160, 215, 110);
-    // Same look as the Wavetable OCT field: dark rounded field, grey label, green value.
-    p.rect_filled(r, 12.0, Color32::from_rgb(26, 28, 36));
+    // Exactly the Wavetable value fields (OCT, SEM ...): the control fill, a rounded corner, the label in the
+    // muted text colour on the left, the value in the lime green on the right.
+    let lime = Color32::from_rgb(168, 208, 112);
+    p.rect_filled(r, 7.0, Color32::from_rgb(49, 55, 59));
     if ring {
         p.rect_stroke(
-            r,
-            12.0,
-            egui::Stroke::new(2.5_f32, green),
-            egui::StrokeKind::Outside,
+            r.shrink(1.0),
+            7.0,
+            egui::Stroke::new(2.0_f32, lime),
+            egui::StrokeKind::Inside,
         );
     }
-    // A tiny curve glyph says "automation" without a word.
-    let g = egui::Rect::from_center_size(pos2(r.left() + 20.0, r.center().y), vec2(20.0, 14.0));
-    let line: Vec<_> = [(0.0, 0.8), (0.35, 0.2), (0.65, 0.7), (1.0, 0.1)]
-        .iter()
-        .map(|(x, y)| pos2(g.left() + x * g.width(), g.top() + y * g.height()))
-        .collect();
-    p.add(egui::Shape::line(line, egui::Stroke::new(2.0_f32, green)));
-    let f = egui::FontId::proportional(r.height() * 0.6);
+    let f = egui::FontId::proportional(r.height() * 0.78);
     p.text(
-        pos2(r.left() + 38.0, r.center().y),
+        pos2(r.left() + 12.0, r.center().y),
         egui::Align2::LEFT_CENTER,
         name,
         f.clone(),
-        Color32::from_gray(150),
+        Color32::from_gray(200).gamma_multiply(0.75),
     );
     p.text(
-        pos2(r.right() - 14.0, r.center().y),
+        pos2(r.right() - 12.0, r.center().y),
         egui::Align2::RIGHT_CENTER,
         value,
         f,
-        green,
+        lime,
     );
 }
 
@@ -246,19 +240,21 @@ fn the_automation_workflow_is_written_as_one_picture_on_the_real_screen() {
     let sp = spots(ROW);
     let clips = sp.clips;
     let curve_in = |p: &egui::Painter, pts: &[(f32, f32)]| {
+        // The clip under an automation overlay is dimmed a little; its notes stay readable.
+        p.rect_filled(clips, 0.0, Color32::from_black_alpha(70));
         // The curve over the Lead's two clips, as one line over both.
         curve(p, clips.shrink2(vec2(6.0, 34.0)), pts, Color32::WHITE, 2.5);
     };
     // A: folded lanes, the pill in the Lead's header, the curve over its clips.
     let mut a = painted(&mut lead_rig(false, ROW));
     over(&mut a, size, &mut |p, _, _| {
-        pill(p, sp.pill, "AUT", "FLT Freq", false);
+        pill(p, sp.pill, "CUT", "74", false);
         curve_in(p, &CUT);
     });
     // B: the pill held and dragged: the app's popup list at the finger, the curve of the chosen one.
     let mut b = painted(&mut lead_rig(false, ROW));
     over(&mut b, size, &mut |p, ui, cx| {
-        pill(p, sp.pill, "AUT", "FLT Peak", true);
+        pill(p, sp.pill, "RES", "31", true);
         curve_in(p, &RES);
         p.circle_filled(
             sp.pill.center() + vec2(40.0, 4.0),
@@ -289,7 +285,7 @@ fn the_automation_workflow_is_written_as_one_picture_on_the_real_screen() {
     let mut c = painted(&mut lead_rig(true, 3.4));
     over(&mut c, size, &mut |p, _, _| {
         let r = spots(3.4).pill;
-        pill(p, r, "AUT", "FLT Freq", true);
+        pill(p, r, "CUT", "74", true);
     });
     // D: REC held: the app's popup with the recording modes over the transport bar.
     let mut d = painted(&mut lead_rig(false, ROW));
