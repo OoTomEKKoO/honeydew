@@ -172,7 +172,7 @@ fn spots(row_u: f32) -> Spots {
     let r = row_u * 32.0;
     let (top, bottom): (f32, f32) = (52.0 + r, 52.0 + 2.0 * r);
     Spots {
-        pill: egui::Rect::from_min_size(pos2(70.0, top + 5.0), vec2(236.0, 30.0)),
+        pill: egui::Rect::from_min_size(pos2(70.0, bottom - 34.0), vec2(236.0, 28.0)),
         clips: egui::Rect::from_min_max(pos2(316.0, top + 6.0), pos2(621.0, bottom - 6.0)),
     }
 }
@@ -214,27 +214,13 @@ fn pill(p: &egui::Painter, r: egui::Rect, name: &str, value: &str, ring: bool) {
     );
 }
 
-/// A curve in `r` (x, y in 0..1, y up): a soft area under a bright line, with a dot per point.
+/// A curve in `r` (x, y in 0..1, y up): a plain white line with a dot per point.
 fn curve(p: &egui::Painter, r: egui::Rect, pts: &[(f32, f32)], col: Color32, w: f32) {
     let at = |(x, y): (f32, f32)| pos2(r.left() + x * r.width(), r.bottom() - y * r.height());
     let line: Vec<_> = pts.iter().map(|q| at(*q)).collect();
-    for pair in line.windows(2) {
-        let fill = Color32::from_rgba_unmultiplied(col.r(), col.g(), col.b(), 40);
-        p.add(egui::Shape::convex_polygon(
-            vec![
-                pair[0],
-                pair[1],
-                pos2(pair[1].x, r.bottom()),
-                pos2(pair[0].x, r.bottom()),
-            ],
-            fill,
-            egui::Stroke::NONE,
-        ));
-    }
     p.add(egui::Shape::line(line.clone(), egui::Stroke::new(w, col)));
     for q in line {
-        p.circle_filled(q, w * 1.8, Color32::from_gray(25));
-        p.circle_filled(q, w * 1.3, col);
+        p.circle_filled(q, w * 1.4, col);
     }
 }
 
@@ -261,13 +247,7 @@ fn the_automation_workflow_is_written_as_one_picture_on_the_real_screen() {
     let clips = sp.clips;
     let curve_in = |p: &egui::Painter, pts: &[(f32, f32)]| {
         // The curve over the Lead's two clips, as one line over both.
-        curve(
-            p,
-            clips.shrink2(vec2(6.0, 34.0)),
-            pts,
-            Color32::from_rgb(190, 240, 130),
-            2.5,
-        );
+        curve(p, clips.shrink2(vec2(6.0, 34.0)), pts, Color32::WHITE, 2.5);
     };
     // A: folded lanes, the pill in the Lead's header, the curve over its clips.
     let mut a = painted(&mut lead_rig(false, ROW));
@@ -336,7 +316,7 @@ fn the_automation_workflow_is_written_as_one_picture_on_the_real_screen() {
     // The one big picture: A and B above, C and D below, each cropped to what matters, with a title line each.
     let (gap, title) = (24usize, 56usize);
     let (cw, w) = (W as usize, 2 * W as usize + 24);
-    let (h1, h2) = (52 + 2 * (ROW * 32.0) as usize + 36, 600usize);
+    let (h1, h2) = (52 + 2 * (ROW * 32.0) as usize + 100, 600usize);
     let mut big = Canvas::new(w, title + h1 + gap + title + h2 + gap);
     blit(&mut big, &a, (0, 0), (cw, h1), (0, title));
     blit(&mut big, &b, (0, 0), (cw, h1), (cw + gap, title));
