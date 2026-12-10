@@ -1217,9 +1217,27 @@ fn the_timeline_is_written_as_one_picture() {
     let clips = sp.clips;
     let (lead_top, row_h) = (52.0 + ROW * 32.0, ROW * 32.0);
     let scrub_y = lead_top + 74.0 + 10.0;
-    let dim = |p: &egui::Painter| p.rect_filled(clips, 0.0, Color32::from_black_alpha(70));
+    // The automation lives INSIDE each clip: the clip is muted (dark, little colour; the notes stay readable
+    // through it), a thin light frame marks the clip's inside, and the curve is drawn within that frame.
+    let halves = [
+        egui::Rect::from_min_max(clips.min, pos2(clips.min.x + 150.0, clips.max.y)),
+        egui::Rect::from_min_max(pos2(clips.min.x + 152.0, clips.min.y), clips.max),
+    ];
+    let dim = |p: &egui::Painter| {
+        for c in halves {
+            p.rect_filled(c, 0.0, Color32::from_black_alpha(165));
+            p.rect_stroke(
+                c.shrink(5.0),
+                6.0,
+                egui::Stroke::new(1.0_f32, Color32::from_white_alpha(55)),
+                egui::StrokeKind::Inside,
+            );
+        }
+    };
     let line = |p: &egui::Painter, pts: &[(f32, f32)]| {
-        curve(p, clips.shrink2(vec2(6.0, 34.0)), pts, Color32::WHITE, 2.5)
+        for c in halves {
+            curve(p, c.shrink2(vec2(14.0, 30.0)), pts, Color32::WHITE, 2.0);
+        }
     };
     // 1: the selected lane over the clip: the clip dimmed, the notes readable, one white curve.
     let mut a = painted(&mut lead_rig(false, ROW));
