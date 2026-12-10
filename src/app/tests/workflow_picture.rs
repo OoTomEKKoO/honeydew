@@ -366,3 +366,305 @@ fn the_automation_workflow_is_written_as_one_picture_on_the_real_screen() {
     });
     println!("preview written: {}", big.save("workflow_real").display());
 }
+
+// ---------------------------------------------------------------------------------------------------------
+// Track header redesign: three proposals next to the real header, folded and open.
+// ---------------------------------------------------------------------------------------------------------
+
+const HEAD_W: f32 = 316.0;
+const FIELD: Color32 = Color32::from_rgb(49, 55, 59);
+const LIME: Color32 = Color32::from_rgb(168, 208, 112);
+const HEAD_BG: Color32 = Color32::from_rgb(54, 58, 68);
+const RED: Color32 = Color32::from_rgb(247, 80, 90);
+const MINT: Color32 = Color32::from_rgb(70, 240, 180);
+
+fn rr(x: f32, y: f32, w: f32, h: f32) -> egui::Rect {
+    egui::Rect::from_min_size(pos2(x, y), vec2(w, h))
+}
+
+fn txt(p: &egui::Painter, at: egui::Pos2, a: egui::Align2, s: &str, size: f32, c: Color32) {
+    p.text(at, a, s, egui::FontId::proportional(size), c);
+}
+
+/// A value field in the Wavetable style: label grey on the left, value lime on the right.
+fn field(p: &egui::Painter, r: egui::Rect, label: &str, value: &str, fill: Option<(f32, Color32)>) {
+    p.rect_filled(r, 8.0, FIELD);
+    if let Some((amount, c)) = fill {
+        let f = egui::Rect::from_min_size(r.min, vec2(r.width() * amount, r.height()));
+        p.rect_filled(f, 8.0, c.gamma_multiply(0.45));
+    }
+    let s = r.height() * 0.55;
+    txt(
+        p,
+        pos2(r.left() + 10.0, r.center().y),
+        egui::Align2::LEFT_CENTER,
+        label,
+        s,
+        Color32::from_gray(200).gamma_multiply(0.75),
+    );
+    txt(
+        p,
+        pos2(r.right() - 10.0, r.center().y),
+        egui::Align2::RIGHT_CENTER,
+        value,
+        s,
+        LIME,
+    );
+}
+
+fn chip(p: &egui::Painter, r: egui::Rect, label: &str, on: bool, c: Color32) {
+    p.rect_filled(r, 8.0, if on { c } else { FIELD });
+    txt(
+        p,
+        r.center(),
+        egui::Align2::CENTER_CENTER,
+        label,
+        r.height() * 0.55,
+        if on {
+            Color32::from_gray(25)
+        } else {
+            Color32::from_gray(200).gamma_multiply(0.8)
+        },
+    );
+}
+
+/// A ring knob with its value inside.
+fn knob(p: &egui::Painter, c: egui::Pos2, d: f32, v: f32, col: Color32, label: &str) {
+    let rad = d / 2.0 - 3.0;
+    let arc = |from: f32, to: f32| -> Vec<egui::Pos2> {
+        (0..=24)
+            .map(|i| {
+                let a = (135.0 + (from + (to - from) * i as f32 / 24.0) * 270.0).to_radians();
+                pos2(c.x + rad * a.cos(), c.y + rad * a.sin())
+            })
+            .collect()
+    };
+    p.add(egui::Shape::line(
+        arc(0.0, 1.0),
+        egui::Stroke::new(3.5_f32, Color32::from_gray(80)),
+    ));
+    p.add(egui::Shape::line(
+        arc(0.0, v),
+        egui::Stroke::new(3.5_f32, col),
+    ));
+    txt(p, c, egui::Align2::CENTER_CENTER, label, d * 0.26, col);
+}
+
+fn glyph(p: &egui::Painter, r: egui::Rect) {
+    // The piano-keys icon of the track tab, drawn simply.
+    let g = egui::Rect::from_center_size(r.center(), vec2(18.0, 14.0));
+    p.rect_filled(g, 2.0, Color32::from_gray(25));
+    for i in 1..4 {
+        p.line_segment(
+            [
+                pos2(g.left() + i as f32 * 4.5, g.top()),
+                pos2(g.left() + i as f32 * 4.5, g.bottom()),
+            ],
+            egui::Stroke::new(1.0_f32, Color32::from_gray(150)),
+        );
+    }
+}
+
+/// Variant A: tab on the left, name and chips on top, two small knobs, the pill on the bottom.
+fn head_a(p: &egui::Painter, o: egui::Pos2, h: f32, open: bool, name: &str, col: Color32) {
+    p.rect_filled(rr(o.x, o.y, HEAD_W, h), 0.0, HEAD_BG);
+    p.rect_filled(rr(o.x, o.y, 44.0, h), 0.0, col);
+    glyph(p, rr(o.x, o.y + 6.0, 44.0, 28.0));
+    txt(
+        p,
+        pos2(o.x + 54.0, o.y + 22.0),
+        egui::Align2::LEFT_CENTER,
+        name,
+        18.0,
+        col,
+    );
+    chip(p, rr(o.x + 214.0, o.y + 8.0, 40.0, 28.0), "M", false, col);
+    chip(p, rr(o.x + 262.0, o.y + 8.0, 44.0, 28.0), "S", false, col);
+    if open {
+        knob(p, pos2(o.x + 100.0, o.y + 68.0), 52.0, 0.5, col, "C");
+        knob(p, pos2(o.x + 190.0, o.y + 68.0), 52.0, 0.8, col, "0 dB");
+        field(
+            p,
+            rr(o.x + 54.0, o.y + h - 34.0, 252.0, 28.0),
+            "CUT",
+            "74",
+            None,
+        );
+    } else {
+        p.rect_filled(
+            rr(o.x + 54.0, o.y + h - 14.0, 252.0, 6.0),
+            3.0,
+            Color32::from_gray(75),
+        );
+        p.rect_filled(rr(o.x + 54.0, o.y + h - 14.0, 200.0, 6.0), 3.0, col);
+    }
+}
+
+/// Variant B: value bars instead of knobs (big touch targets, readable numbers), the pill under them.
+fn head_b(p: &egui::Painter, o: egui::Pos2, h: f32, open: bool, name: &str, col: Color32) {
+    p.rect_filled(rr(o.x, o.y, HEAD_W, h), 0.0, HEAD_BG);
+    p.rect_filled(rr(o.x, o.y, 6.0, h), 0.0, col);
+    glyph(p, rr(o.x + 8.0, o.y + 6.0, 36.0, 28.0));
+    p.rect_filled(
+        rr(o.x + 8.0, o.y + 6.0, 36.0, 28.0),
+        6.0,
+        col.gamma_multiply(0.0),
+    );
+    txt(
+        p,
+        pos2(o.x + 52.0, o.y + 22.0),
+        egui::Align2::LEFT_CENTER,
+        name,
+        18.0,
+        col,
+    );
+    chip(p, rr(o.x + 214.0, o.y + 8.0, 40.0, 28.0), "M", false, col);
+    chip(p, rr(o.x + 262.0, o.y + 8.0, 44.0, 28.0), "S", false, col);
+    if open {
+        field(
+            p,
+            rr(o.x + 14.0, o.y + 42.0, 292.0, 26.0),
+            "VOL",
+            "0.0 dB",
+            Some((0.8, col)),
+        );
+        field(
+            p,
+            rr(o.x + 14.0, o.y + 72.0, 292.0, 26.0),
+            "PAN",
+            "C",
+            Some((0.5, col)),
+        );
+        field(
+            p,
+            rr(o.x + 14.0, o.y + 102.0, 292.0, 26.0),
+            "CUT",
+            "74",
+            None,
+        );
+    } else {
+        field(
+            p,
+            rr(o.x + 14.0, o.y + 36.0, 292.0, 24.0),
+            "VOL",
+            "0.0 dB",
+            Some((0.8, col)),
+        );
+    }
+}
+
+/// Variant C: a coloured strip with name and chips, a body with one big knob and two stacked fields.
+fn head_c(p: &egui::Painter, o: egui::Pos2, h: f32, open: bool, name: &str, col: Color32) {
+    p.rect_filled(rr(o.x, o.y, HEAD_W, h), 0.0, HEAD_BG);
+    p.rect_filled(rr(o.x, o.y, HEAD_W, 32.0), 0.0, col);
+    glyph(p, rr(o.x + 4.0, o.y + 2.0, 36.0, 28.0));
+    txt(
+        p,
+        pos2(o.x + 46.0, o.y + 16.0),
+        egui::Align2::LEFT_CENTER,
+        name,
+        18.0,
+        Color32::from_gray(25),
+    );
+    chip(p, rr(o.x + 214.0, o.y + 3.0, 40.0, 26.0), "M", false, col);
+    chip(p, rr(o.x + 262.0, o.y + 3.0, 44.0, 26.0), "S", false, col);
+    if open {
+        knob(p, pos2(o.x + 58.0, o.y + 80.0), 76.0, 0.8, col, "0 dB");
+        field(
+            p,
+            rr(o.x + 112.0, o.y + 42.0, 194.0, 28.0),
+            "PAN",
+            "C",
+            None,
+        );
+        field(
+            p,
+            rr(o.x + 112.0, o.y + 76.0, 194.0, 28.0),
+            "CUT",
+            "74",
+            None,
+        );
+        p.rect_filled(
+            rr(o.x + 112.0, o.y + 110.0, 194.0, 6.0),
+            3.0,
+            Color32::from_gray(75),
+        );
+    } else {
+        field(
+            p,
+            rr(o.x + 8.0, o.y + 36.0, 140.0, 24.0),
+            "VOL",
+            "0 dB",
+            Some((0.8, col)),
+        );
+        field(
+            p,
+            rr(o.x + 156.0, o.y + 36.0, 152.0, 24.0),
+            "CUT",
+            "74",
+            None,
+        );
+    }
+}
+
+#[test]
+fn the_track_header_redesigns_are_written_as_one_picture() {
+    let (cw, gap, title) = (HEAD_W as usize, 24usize, 56usize);
+    let (hf, ho) = (64usize, 134usize);
+    let rows = 2usize;
+    let col_h = rows * hf + 40 + rows * ho;
+    let mut big = Canvas::new(4 * cw + 3 * gap, title + col_h + 16);
+    // The real header today, folded and open (Lead, Bass).
+    for (open, rig_u, y) in [(false, 2.0, title), (true, 4.2, title + rows * hf + 40)] {
+        let mut rig = song_rig(rig_u);
+        let c = painted(&mut rig);
+        let r = (rig_u * 32.0) as usize;
+        blit(&mut big, &c, (0, 52 + r), (cw, rows * r), (0, y));
+        let _ = open;
+    }
+    let size = vec2(big.w as f32, big.h as f32);
+    over(&mut big, size, &mut |p, _, _| {
+        let heads: [(
+            &str,
+            fn(&egui::Painter, egui::Pos2, f32, bool, &str, Color32),
+        ); 3] = [("A", head_a), ("B", head_b), ("C", head_c)];
+        let titles = [
+            "Heute",
+            "A  Tab links, kleine Knobs, Pille unten",
+            "B  Wertebalken statt Knobs",
+            "C  Farbstreifen, ein grosser Knob",
+        ];
+        for (i, t) in titles.iter().enumerate() {
+            txt(
+                p,
+                pos2((i * (cw + gap)) as f32 + 6.0, 28.0),
+                egui::Align2::LEFT_CENTER,
+                t,
+                22.0,
+                Color32::from_gray(235),
+            );
+        }
+        for (i, (_, f)) in heads.iter().enumerate() {
+            let x = ((i + 1) * (cw + gap)) as f32;
+            for (r, (name, col)) in [("Lead", RED), ("Bass", MINT)].iter().enumerate() {
+                f(
+                    p,
+                    pos2(x, (title + r * hf) as f32),
+                    hf as f32,
+                    false,
+                    name,
+                    *col,
+                );
+                f(
+                    p,
+                    pos2(x, (title + rows * hf + 40 + r * ho) as f32),
+                    ho as f32,
+                    true,
+                    name,
+                    *col,
+                );
+            }
+        }
+    });
+    println!("preview written: {}", big.save("header_redesign").display());
+}
