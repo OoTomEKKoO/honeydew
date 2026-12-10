@@ -32,15 +32,15 @@ const HEADER: Color32 = Color32::from_rgb(236, 90, 40);
 const CARD_RADIUS: f32 = 14.0;
 
 /// A rasterised frame, straight RGBA bytes.
-struct Canvas {
-    w: usize,
-    h: usize,
-    px: Vec<u8>,
+pub(crate) struct Canvas {
+    pub(crate) w: usize,
+    pub(crate) h: usize,
+    pub(crate) px: Vec<u8>,
     textures: HashMap<TextureId, egui::ColorImage>,
 }
 
 impl Canvas {
-    fn new(w: usize, h: usize) -> Self {
+    pub(crate) fn new(w: usize, h: usize) -> Self {
         let mut px = vec![255; w * h * 4];
         for p in px.chunks_exact_mut(4) {
             p[..3].copy_from_slice(&BACKGROUND.to_array()[..3]);
@@ -54,7 +54,7 @@ impl Canvas {
     }
 
     /// Applies the font atlas (and any other texture) updates of a frame.
-    fn textures(&mut self, out: &FullOutput) {
+    pub(crate) fn textures(&mut self, out: &FullOutput) {
         for (id, delta) in &out.textures_delta.set {
             let egui::ImageData::Color(img) = &delta.image;
             match delta.pos {
@@ -99,7 +99,7 @@ impl Canvas {
     }
 
     /// Draws every mesh of `shapes` (premultiplied alpha, blended in gamma space like egui's own backends).
-    fn paint(&mut self, ctx: &egui::Context, out: FullOutput) {
+    pub(crate) fn paint(&mut self, ctx: &egui::Context, out: FullOutput) {
         let ppp = out.pixels_per_point;
         for clipped in ctx.tessellate(out.shapes, ppp) {
             let Primitive::Mesh(mesh) = &clipped.primitive else {
@@ -184,7 +184,7 @@ impl Canvas {
         }
     }
 
-    fn save(&self, name: &str) -> PathBuf {
+    pub(crate) fn save(&self, name: &str) -> PathBuf {
         let dir = std::env::var_os("HONEYDEW_PREVIEW_DIR")
             .map_or_else(|| PathBuf::from("target/preview"), PathBuf::from);
         std::fs::create_dir_all(&dir).expect("create the preview folder");

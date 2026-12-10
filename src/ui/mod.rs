@@ -43,7 +43,7 @@ pub mod keyboard_settings;
 #[cfg(test)]
 pub(crate) mod offscreen;
 #[cfg(test)]
-mod snapshot;
+pub(crate) mod snapshot;
 pub mod tempo;
 pub mod transport_extras;
 // The keyboard-area sample row.

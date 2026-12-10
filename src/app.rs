@@ -3213,6 +3213,7 @@ mod tests {
     mod track_menu;
     mod transport;
     mod typed;
+    mod workflow_picture;
     // The browsers' search bar.
     mod search_bar;
     // The song-changed flag.
@@ -3277,6 +3278,8 @@ mod tests {
         no_device: bool,
         /// What the last frame put out: its shapes and repaint request.
         out: egui::FullOutput,
+        /// The texture sets of every frame so far (the picture tests rebuild the font atlas from them).
+        texture_sets: Vec<egui::TexturesDelta>,
         /// The next frame brings the window's close request (its close button).
         close_request: bool,
         /// The screen the frames are laid out on: a rotation resizes it, as the surface is resized on a phone.
@@ -3378,6 +3381,7 @@ mod tests {
                 opens: 0,
                 no_device: false,
                 out: egui::FullOutput::default(),
+                texture_sets: Vec::new(),
                 close_request: false,
                 screen: vec2(1170.0, 540.0),
             };
@@ -3466,6 +3470,7 @@ mod tests {
                 opens,
                 no_device,
                 out,
+                texture_sets,
                 ..
             } = self;
             // As eframe calls it, before the frame.
@@ -3476,6 +3481,9 @@ mod tests {
                     (!*no_device).then(|| Box::new(rec.clone()) as Box<dyn AudioSink>)
                 });
             });
+            if !out.textures_delta.set.is_empty() {
+                texture_sets.push(out.textures_delta.clone());
+            }
         }
 
         fn button(&mut self, pos: Pos2, pressed: bool) {
