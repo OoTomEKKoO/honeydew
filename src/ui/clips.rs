@@ -5532,8 +5532,9 @@ mod tests {
             [("Drive : Distortion".to_owned(), content.to_color32())]
         );
         // In the miniature (123.4 ..= 149, 25.6 tall), a value v's box runs from 149 − 1 − ⌊25.6·v⌋ down to 149: from
-        // each point to the next, the last a pixel wide; each pass from its start. In the tint at 0.8.
-        let ink = sample(&stops, 0.8).to_color32();
+        // each point to the next, the last a pixel wide; each pass from its start. In the tint at 1 (an automation clip
+        // is dark, its curve in the lightest tone).
+        let ink = sample(&stops, 1.0).to_color32();
         let boxes = |x: f32| {
             [(0.0, 64.0, 148.0), (64.0, 96.0, 123.0), (96.0, 97.0, 136.0)]
                 .map(|(a, b, top)| (Rect::from_x_y_ranges(x + a..=x + b, top..=149.0), ink))
