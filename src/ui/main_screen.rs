@@ -568,6 +568,11 @@ pub struct MainScreen {
     snap_menu: bool,
     /// A mini-mixer control's touch (its channel and param), for the app's recent control; the app takes it.
     pub touch: Option<(usize, Touch)>,
+    /// Each channel's active automation target (by channel id): what its header scrubber shows and the clips' overlay draws.
+    /// It follows the control the user touched last ([`crate::app`]'s recent control) and the scrubber's drag.
+    pub(crate) active: Vec<(i32, crate::song::AutomationTarget)>,
+    /// The channels (by id) whose active automation shows over their clips.
+    pub(crate) overlay: Vec<i32>,
     /// The playlist / clip-editor split: the app lays an open clip editor out under the playlist by it.
     pub(crate) split: crate::ui::split::Split,
     /// A clip editor opens on half the view ([`crate::ui::split::OPEN_SPLIT`]) instead of the whole of it. The app sets it.
@@ -591,6 +596,19 @@ struct HeaderHold {
 }
 
 impl MainScreen {
+    /// `channel`'s active automation target, if it has one.
+    pub(crate) fn active_target(&self, channel: i32) -> Option<crate::song::AutomationTarget> {
+        (self.active.iter().find(|a| a.0 == channel)).map(|a| a.1)
+    }
+
+    /// Makes `target` the active one of `channel`.
+    pub(crate) fn set_active_target(&mut self, channel: i32, target: crate::song::AutomationTarget) {
+        match self.active.iter_mut().find(|a| a.0 == channel) {
+            Some(a) => a.1 = target,
+            None => self.active.push((channel, target)),
+        }
+    }
+
     /// The transport `RAM` readout's last value (`NNN MB`; `--` where the platform does not report it; empty before the
     /// first read).
     pub fn ram_text(&self) -> &str {
@@ -814,7 +832,11 @@ impl MainScreen {
         }
 
         // The header column over it (the mini mixer at c = 1), the current channel's rows last.
+        let active: Vec<_> = (app.song.channels.iter())
+            .map(|ch| self.active_target(ch.id))
+            .collect();
         let col = mini_mixer::Column {
+            active: &active,
             left: column.left(),
             width: column.width(),
             expanded,
@@ -844,6 +866,32 @@ impl MainScreen {
             });
         }
         self.touch = out.touch.or(self.touch);
+        if let Some((channel, target)) = out.scrub
+            && let Some(ch) = app.song.channels.get(channel)
+        {
+            self.set_active_target(ch.id, target);
+            // Choosing a parameter shows its automation over the clips.
+            if !self.overlay.contains(&ch.id) {
+                self.overlay.push(ch.id);
+            }
+        }
+        if let Some(channel) = out.scrub_tap
+            && let Some(ch) = app.song.channels.get(channel)
+        {
+            match self.overlay.iter().position(|&id| id == ch.id) {
+                Some(at) => {
+                    self.overlay.remove(at);
+                }
+                None => self.overlay.push(ch.id),
+            }
+        }
+        if let Some(channel) = out.scrub_hold
+            && let Some(ch) = app.song.channels.get_mut(channel)
+            && ch.lanes.len() > 1
+        {
+            // A hold opens (or closes) the channel's lanes, the group under its clips.
+            ch.zipped = !ch.zipped;
+        }
         self.ruler_corner(ui, app, ruler_area, column, expanded);
 
         // The `+` sits below the last row and scrolls with the rows, so it is clipped to the track area.

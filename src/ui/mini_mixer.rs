@@ -50,6 +50,8 @@ pub const HEADER: NodeId = 4;
 pub const SLIDER: NodeId = 5;
 /// The master row's `Unsolo All`.
 pub const UNSOLO: NodeId = 6;
+/// A primary row's scrubber: the module and parameter whose automation shows, dragged up and down to change it.
+pub const SCRUB: NodeId = 7;
 
 // Sizes in U.
 /// The icon cell's width, which is also the collapsed column's.
@@ -59,6 +61,8 @@ const NAME_BAND: f32 = 0.65;
 const NAME_INSET: f32 = 0.1;
 const MUTE_W: f32 = 1.5;
 const SOLO_W: f32 = 1.5;
+/// The right column of a primary row (pan over the scrubber; on the master pan over `Unsolo All`), in U.
+const RIGHT_W: f32 = 3.0;
 /// Pan and level are knobs (Tag 4), as wide as the row is tall (2 U at least, 3 U at most): the expanded column is
 /// [`expanded_u`] wide, 9.25 U for the default rows instead of the sliders' 13.5 U.
 const KNOB_W: [f32; 2] = [1.5, 2.25];
@@ -67,7 +71,7 @@ const KNOB_W: [f32; 2] = [1.5, 2.25];
 const LABEL_BAND: f32 = 0.85;
 const SUB_SLIDER_W: f32 = 4.0;
 /// The expanded column's fixed parts: the header's cell, mute, `Solo` and the level's right margin, in U.
-const FIXED_U: f32 = CELL_W + MUTE_W + SOLO_W + END_MARGIN;
+const FIXED_U: f32 = CELL_W + MUTE_W + RIGHT_W + END_MARGIN;
 
 /// The width of a pan or level knob in a row `row_u` U tall: as tall as the row below the name band, within [`KNOB_W`].
 pub fn knob_w(row_u: f32) -> f32 {
@@ -76,7 +80,8 @@ pub fn knob_w(row_u: f32) -> f32 {
 
 /// The expanded header column's width in U for rows `row_u` U tall: the fixed parts and two knobs.
 pub fn expanded_u(row_u: f32) -> f32 {
-    FIXED_U + 2.0 * knob_w(row_u)
+    // The level knob is the biggest control: it takes what the stack leaves, which grows with the row.
+    FIXED_U + knob_w(row_u) + 0.75
 }
 /// `Unsolo All`'s height at most.
 const UNSOLO_H: f32 = 1.25;
@@ -115,25 +120,49 @@ impl RowKind {
 /// [`HEADER`] alone unless `expanded` (c = 1), then the expanded stack. Solved in device pixels by the stack rules and
 /// returned in points.
 pub fn parts(kind: RowKind, row: Rect, expanded: bool, m: &Metrics) -> Vec<(NodeId, Rect)> {
-    // The knobs' width follows from the column's: it is `FIXED_U` and two of them.
-    let knob = ((row.width() / m.u(1.0) - FIXED_U) / 2.0).clamp(KNOB_W[0], KNOB_W[1]);
     let fixed = |id, w| Node::leaf(id).w(Size::U(w)).visible(expanded);
+    // The header's own part: its cell while expanded, the whole row otherwise.
+    let header = |w: f32| match expanded {
+        true => Node::leaf(HEADER).w(Size::U(w)),
+        false => Node::leaf(HEADER),
+    };
+    // The right column's scrubber is a little over a U tall on a short row, 1.5 U on a tall one.
+    let scrub_h = (row.height() / m.u(1.0) * 0.4).clamp(0.9, 1.5);
     let tree = match kind {
         RowKind::Sub => Node::hstack([
             Node::leaf(HEADER),
             fixed(SLIDER, SUB_SLIDER_W).mr(END_MARGIN),
         ]),
-        _ => {
-            let strip = |id, w| fixed(id, w).visible(expanded && kind == RowKind::Primary);
-            Node::hstack([
-                Node::leaf(HEADER),
-                strip(MUTE, MUTE_W),
-                strip(SOLO, SOLO_W),
-                fixed(UNSOLO, MUTE_W + SOLO_W).visible(expanded && kind == RowKind::Master),
-                fixed(PAN, knob),
-                fixed(LEVEL, knob).mr(END_MARGIN),
+        // Icon cell | mute over `Solo` | level (what is left, the biggest) | pan over the scrubber.
+        RowKind::Primary => Node::hstack([
+            header(CELL_W),
+            Node::vstack([
+                Node::leaf(MUTE).visible(expanded),
+                Node::leaf(SOLO).visible(expanded),
             ])
-        }
+            .w(Size::U(MUTE_W))
+            .visible(expanded),
+            Node::leaf(LEVEL).visible(expanded),
+            Node::vstack([
+                Node::leaf(PAN).visible(expanded),
+                Node::leaf(SCRUB).h(Size::U(scrub_h)).visible(expanded).mb(0.1),
+            ])
+            .w(Size::U(RIGHT_W))
+            .mr(END_MARGIN)
+            .visible(expanded),
+        ]),
+        // The master has no mute, `Solo` or scrubber: `Unsolo All` stands where the scrubber does.
+        RowKind::Master => Node::hstack([
+            header(CELL_W + MUTE_W),
+            Node::leaf(LEVEL).visible(expanded),
+            Node::vstack([
+                Node::leaf(PAN).visible(expanded),
+                Node::leaf(UNSOLO).h(Size::U(scrub_h)).visible(expanded).mb(0.1),
+            ])
+            .w(Size::U(RIGHT_W))
+            .mr(END_MARGIN)
+            .visible(expanded),
+        ]),
     };
     let ppp = m.ppp();
     (layout(&tree, row * ppp, m.u_px()).into_iter())
@@ -176,6 +205,8 @@ pub struct Column<'a> {
     pub multitrack: bool,
     /// This frame's meters (the channel strip's are instance 0), if the audio runs.
     pub meters: Option<&'a [ModuleMeter]>,
+    /// Each channel's active automation target (what its scrubber shows), by channel index.
+    pub active: &'a [Option<AutomationTarget>],
 }
 
 /// What the column's controls did this frame.
@@ -186,6 +217,11 @@ pub struct Output {
     pub changes: Vec<(usize, AutomationTarget, f32)>,
     /// A bound control's press or parameter-menu pick, for the app's recent control.
     pub touch: Option<(usize, Touch)>,
+    /// A scrubber dragged to another target: (channel, target).
+    pub scrub: Option<(usize, AutomationTarget)>,
+    /// A scrubber tapped (shows or hides its automation over the clips) or held (opens the channel's lanes).
+    pub scrub_tap: Option<usize>,
+    pub scrub_hold: Option<usize>,
 }
 
 /// Draws the header rows `rows` (each with its top edge; `row_h` points each, the last pixel the gap) of `col`,
@@ -328,6 +364,11 @@ pub fn show(
             sub_slider(&mut ui, cx, song, row, &placed, ink, &mut out);
         } else {
             strip(&mut ui, cx, song, row, &placed, ink, peaks, &mut out);
+            if kind == RowKind::Primary {
+                let active = col.active.get(row.channel).copied().flatten();
+                let list_x = col.left + col.width;
+                scrubber(&mut ui, cx, song, row, &placed, ink, active, list_x, &mut out);
+            }
         }
         if let Some(&(_, r)) = placed.iter().find(|p| p.0 == UNSOLO) {
             let r =
@@ -455,6 +496,19 @@ fn strip(
         };
         let none = |_| String::new();
         let grow = if held(ui, r) { PRESSED_GROWTH } else { 1.0 };
+        // The knobs' captions in the value fields' grey capitals (as the Wavetable card's OCT, SEM ...), over the dial.
+        if (leaf == PAN || leaf == LEVEL) && !row.collapsed && r.height() > m.u(1.9) {
+            let caption = if leaf == PAN { "PAN" } else { "VOL" };
+            let band = r.with_max_y(r.top() + m.u(LABEL_BAND));
+            let ink = c.text.to_color32().gamma_multiply(0.75);
+            ui.painter().text(
+                band.center_bottom(),
+                Align2::CENTER_BOTTOM,
+                caption,
+                m.font_id(FontSize::Pt8),
+                ink,
+            );
+        }
         let changed = match leaf {
             MUTE => {
                 // An invisible `moduleFill` disc behind the pill, which shows only pressed (× 1.15, radius × 1.05).
@@ -522,6 +576,152 @@ fn strip(
         }
         if let Some(touch) = Touch::new(target, widgets::signal(ui, id)) {
             out.touch = Some((channel, touch));
+        }
+    }
+}
+
+/// The targets a channel's scrubber can pick, in rack order: (module title, target, parameter name).
+fn scrub_items(ch: &crate::song::Channel) -> Vec<(String, AutomationTarget, String)> {
+    let mut items = Vec::new();
+    for module in crate::ui::targets::target_modules(ch) {
+        for (target, name) in module.params {
+            items.push((module.title.clone(), target, name));
+        }
+    }
+    items
+}
+
+/// `text` cut to about `max` characters: first its vowels go (from the end, never the first letter), then the rest is cut.
+pub(crate) fn abbreviate(text: &str, max: usize) -> String {
+    let mut chars: Vec<char> = text.chars().collect();
+    let mut i = chars.len();
+    while chars.len() > max && i > 1 {
+        i -= 1;
+        if "aeiouAEIOU".contains(chars[i]) {
+            chars.remove(i);
+        }
+    }
+    if chars.len() > max {
+        chars.truncate(max.saturating_sub(1));
+        chars.push('…');
+    }
+    chars.into_iter().collect()
+}
+
+/// The scrubber: a slim field (the Wavetable value fields' look) with the active target's module over its parameter in
+/// grey, abbreviated to fit. A tap shows or hides the automation over the clips, a hold opens the channel's lanes, a
+/// vertical drag runs through the channel's parameters (a floating list shows where) and changes only which one is active.
+#[allow(clippy::too_many_arguments)]
+fn scrubber(
+    ui: &mut Ui,
+    cx: &UiCtx,
+    song: &Song,
+    row: TrackRow,
+    placed: &[(NodeId, Rect)],
+    ink: Color32,
+    active: Option<AutomationTarget>,
+    list_x: f32,
+    out: &mut Output,
+) {
+    let (m, c) = (cx.m, &cx.theme.colors);
+    let Some(&(_, r)) = placed.iter().find(|p| p.0 == SCRUB) else {
+        return;
+    };
+    let items = scrub_items(&song.channels[row.channel]);
+    let id = Id::new("mini_mixer_scrub").with(row.channel);
+    let resp = ui.interact(r, id, eframe::egui::Sense::click_and_drag());
+    let index = active.and_then(|t| items.iter().position(|i| i.1 == t));
+    // The drag: where it began, then a step per 1.1 U of travel (up = on to the next).
+    let start_key = id.with("start");
+    if resp.drag_started() {
+        let at = index.unwrap_or(0) as i64;
+        ui.data_mut(|d| d.insert_temp(start_key, at));
+    }
+    let mut shown = index;
+    if resp.dragged()
+        && !items.is_empty()
+        && let (Some(start), Some(now), Some(origin)) = (
+            ui.data(|d| d.get_temp::<i64>(start_key)),
+            ui.input(|i| i.pointer.interact_pos()),
+            ui.input(|i| i.pointer.press_origin()),
+        )
+    {
+        let steps = ((origin.y - now.y) / m.u(1.1)).round() as i64;
+        let to = (start + steps).clamp(0, items.len() as i64 - 1) as usize;
+        shown = Some(to);
+        if index != Some(to) {
+            out.scrub = Some((row.channel, items[to].1));
+        }
+    } else if resp.clicked() {
+        out.scrub_tap = Some(row.channel);
+    }
+    // A hold (no drag) for half a second opens the lanes, once per press.
+    let hold_key = id.with("hold");
+    let down = resp.is_pointer_button_down_on() && !resp.dragged();
+    let fired = ui.data(|d| d.get_temp::<bool>(hold_key)).unwrap_or(false);
+    if down {
+        let since = ui.input(|i| i.time - i.pointer.press_start_time().unwrap_or(i.time));
+        if since > 0.5 && !fired {
+            out.scrub_hold = Some(row.channel);
+            ui.data_mut(|d| d.insert_temp(hold_key, true));
+        }
+    } else if fired && !resp.is_pointer_button_down_on() {
+        ui.data_mut(|d| d.insert_temp(hold_key, false));
+    }
+    // The field.
+    let painter = ui.painter();
+    painter.rect_filled(r, m.u(0.25), c.control_fill.to_color32());
+    if resp.dragged() || resp.is_pointer_button_down_on() {
+        let stroke = Stroke::new(m.t(), ink);
+        painter.rect_stroke(r, m.u(0.25), stroke, eframe::egui::StrokeKind::Inside);
+    }
+    let muted = c.text.to_color32().gamma_multiply(0.6);
+    let strong = c.text.to_color32().gamma_multiply(0.85);
+    let (module, param) = match shown.and_then(|i| items.get(i)) {
+        Some(item) => (item.0.as_str(), item.2.as_str()),
+        None => ("AUTOMATION", "—"),
+    };
+    let font = m.font_id(FontSize::Pt8);
+    // Characters that fit: the field's width over about 0.55 of the font's size.
+    let fit = ((r.width() - m.u(0.4)) / (font.size * 0.55)).floor().max(3.0) as usize;
+    let x = r.left() + m.u(0.25);
+    let (top, bottom) = (r.top() + r.height() * 0.3, r.top() + r.height() * 0.72);
+    let module = abbreviate(&module.to_uppercase(), fit);
+    painter.text(pos2(x, top), Align2::LEFT_CENTER, module, font.clone(), muted);
+    painter.text(pos2(x, bottom), Align2::LEFT_CENTER, abbreviate(param, fit), font, strong);
+    // The floating list while dragging: a rounded card over the timeline, the active item in the middle.
+    if resp.dragged()
+        && let Some(at) = shown
+    {
+        let layer = eframe::egui::LayerId::new(
+            eframe::egui::Order::Tooltip,
+            Id::new("mini_mixer_scrub_list"),
+        );
+        let p = ui.ctx().layer_painter(layer);
+        let (row_h, w) = (m.u(1.3), m.u(7.0));
+        let (lo, hi) = (at.saturating_sub(2), (at + 2).min(items.len() - 1));
+        let card = Rect::from_min_size(
+            pos2(list_x + m.u(0.3), r.center().y - (at - lo) as f32 * row_h - row_h / 2.0),
+            vec2(w, (hi - lo + 1) as f32 * row_h),
+        );
+        p.rect_filled(card.expand(m.u(0.3)), m.u(0.6), c.menu_fill.to_color32());
+        for i in lo..=hi {
+            let line = Rect::from_min_size(
+                pos2(card.left(), card.top() + (i - lo) as f32 * row_h),
+                vec2(w, row_h),
+            );
+            if i == at {
+                p.rect_filled(line, m.u(0.4), c.control_fill.to_color32());
+            }
+            let text = format!("{} · {}", items[i].0, items[i].2);
+            let ink = if i == at { ink } else { c.text.to_color32().gamma_multiply(0.8) };
+            p.text(
+                pos2(line.left() + m.u(0.5), line.center().y),
+                Align2::LEFT_CENTER,
+                abbreviate(&text, 28),
+                m.font_id(FontSize::Pt10),
+                ink,
+            );
         }
     }
 }

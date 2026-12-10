@@ -324,6 +324,8 @@ impl HoneydewApp {
         for (channel, touch) in touches.into_iter().flatten() {
             if let Some(ch) = self.song.channels.get(channel) {
                 self.recent = Some((ch.id, touch.target));
+                // The channel's scrubber follows the control touched last.
+                self.main_screen.set_active_target(ch.id, touch.target);
                 self.recent_held |= touch.pick.is_none();
                 pick = touch.pick.or(pick);
             }
