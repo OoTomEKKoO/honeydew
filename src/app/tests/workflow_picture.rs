@@ -988,3 +988,180 @@ fn the_track_header_variant_c_third_round_is_written() {
     });
     println!("preview written: {}", big.save("header_c3").display());
 }
+
+/// Fully folded header (64 px, the smallest row), three proposals. Pan never disappears; the volume is the biggest.
+fn fold_k(
+    k: usize,
+    p: &egui::Painter,
+    o: egui::Pos2,
+    w: f32,
+    name: &str,
+    target: &str,
+    col: Color32,
+    auto: bool,
+) {
+    let h = 64.0;
+    let narrow = w < 200.0;
+    p.rect_filled(rr(o.x, o.y, w, h), 0.0, HEAD_BG);
+    let bar = |p: &egui::Painter, r: egui::Rect, label: &str| {
+        p.rect_filled(r, 9.0, FIELD);
+        p.rect_filled(
+            egui::Rect::from_min_size(r.min, vec2(r.width() * 0.8, r.height())),
+            9.0,
+            col.gamma_multiply(0.45),
+        );
+        p.rect_stroke(
+            r,
+            9.0,
+            egui::Stroke::new(1.5_f32, col.gamma_multiply(0.7)),
+            egui::StrokeKind::Inside,
+        );
+        if !label.is_empty() {
+            txt(
+                p,
+                pos2(r.left() + 10.0, r.center().y),
+                egui::Align2::LEFT_CENTER,
+                label,
+                r.height() * 0.5,
+                Color32::from_gray(225),
+            );
+        }
+        txt(
+            p,
+            pos2(r.right() - 10.0, r.center().y),
+            egui::Align2::RIGHT_CENTER,
+            "0.0 dB",
+            r.height() * 0.46,
+            LIME,
+        );
+    };
+    let scrub = |p: &egui::Painter, r: egui::Rect| {
+        p.rect_filled(r, 7.0, FIELD);
+        txt(
+            p,
+            pos2(r.left() + 8.0, r.center().y),
+            egui::Align2::LEFT_CENTER,
+            &fit(target, r.width() - 12.0, 7.5),
+            12.0,
+            Color32::from_gray(200).gamma_multiply(0.7),
+        );
+    };
+    let ms = |p: &egui::Painter, x: f32, y: f32, cw: f32, ch: f32, stacked: bool| {
+        if stacked {
+            chip(p, rr(x, y + 4.0, cw, ch), "M", false, col);
+            chip(p, rr(x, y + 4.0 + ch + 4.0, cw, ch), "S", false, col);
+        } else {
+            chip(p, rr(x, y, cw, ch), "M", false, col);
+            chip(p, rr(x + cw + 6.0, y, cw, ch), "S", false, col);
+        }
+    };
+    match k {
+        // K1: thin colour stripe; name and chips on top; pan, volume and the scrubber below.
+        1 => {
+            p.rect_filled(rr(o.x, o.y, 6.0, h), 0.0, col);
+            txt(
+                p,
+                pos2(o.x + 16.0, o.y + 17.0),
+                egui::Align2::LEFT_CENTER,
+                &fit(name, w - 110.0, 10.0),
+                18.0,
+                col,
+            );
+            ms(p, o.x + w - 92.0, o.y + 4.0, 40.0, 26.0, false);
+            knob(p, pos2(o.x + 28.0, o.y + 47.0), 26.0, 0.5, col, "");
+            let x = o.x + 46.0;
+            let rest = w - 54.0;
+            if narrow {
+                bar(p, rr(x, o.y + 34.0, rest, 24.0), "");
+            } else {
+                let vw = rest * 0.58;
+                bar(p, rr(x, o.y + 34.0, vw, 24.0), "");
+                scrub(p, rr(x + vw + 6.0, o.y + 34.0, rest - vw - 6.0, 24.0));
+            }
+        }
+        // K2: colour tab with the icon; name and chips on top; pan and a wide volume bar below.
+        2 => {
+            p.rect_filled(rr(o.x, o.y, 44.0, h), 0.0, col);
+            glyph(p, rr(o.x, o.y + 18.0, 44.0, 28.0));
+            txt(
+                p,
+                pos2(o.x + 54.0, o.y + 17.0),
+                egui::Align2::LEFT_CENTER,
+                &fit(name, w - 150.0, 10.0),
+                18.0,
+                col,
+            );
+            if auto {
+                p.circle_filled(pos2(o.x + w - 100.0, o.y + 17.0), 4.0, LIME);
+            }
+            ms(p, o.x + w - 92.0, o.y + 4.0, 40.0, 26.0, false);
+            knob(p, pos2(o.x + 66.0, o.y + 47.0), 26.0, 0.5, col, "");
+            bar(p, rr(o.x + 86.0, o.y + 34.0, w - 94.0, 24.0), "");
+        }
+        // K3: everything in one band: pan, a tall volume bar that carries the name, M and S stacked on the right.
+        _ => {
+            p.rect_filled(rr(o.x, o.y, 6.0, h), 0.0, col);
+            knob(p, pos2(o.x + 30.0, o.y + 32.0), 34.0, 0.5, col, "");
+            let right = if narrow { 40.0 } else { 46.0 };
+            bar(
+                p,
+                rr(o.x + 52.0, o.y + 10.0, w - 52.0 - right - 14.0, 44.0),
+                &fit(name, w - 190.0, 10.0),
+            );
+            ms(p, o.x + w - right - 6.0, o.y + 2.0, right, 26.0, true);
+            if auto {
+                p.circle_filled(pos2(o.x + w - right - 14.0 - 6.0, o.y + 10.0), 3.5, LIME);
+            }
+            let _ = scrub;
+        }
+    }
+}
+
+#[test]
+fn the_fully_folded_track_header_is_written_as_three_proposals() {
+    let widths = [316.0_f32, 168.0];
+    let (gap, title) = (28usize, 56usize);
+    let total_w = (3 * 316 + 3 * 168) / 1 + 5 * gap;
+    let mut big = Canvas::new(total_w / 1, title + 2 * 64 + 16);
+    let size = vec2(big.w as f32, big.h as f32);
+    over(&mut big, size, &mut |p, _, _| {
+        let mut x = 0.0_f32;
+        let names = [
+            "K1  Streifen, zwei Zeilen",
+            "K2  Farbtab, Pan + Lautstaerke",
+            "K3  Ein Band: Name im Balken",
+        ];
+        for k in 1..=3usize {
+            for w in widths {
+                if w > 200.0 {
+                    txt(
+                        p,
+                        pos2(x + 6.0, 28.0),
+                        egui::Align2::LEFT_CENTER,
+                        names[k - 1],
+                        20.0,
+                        Color32::from_gray(235),
+                    );
+                }
+                let rows = [
+                    ("Lead", "MINI · CUT", RED, true),
+                    ("Bass", "TRANSISTOR · RES", MINT, false),
+                ];
+                for (r, (name, target, col, auto)) in rows.iter().enumerate() {
+                    fold_k(
+                        k,
+                        p,
+                        pos2(x, (title + r * 64) as f32),
+                        w,
+                        name,
+                        target,
+                        *col,
+                        *auto,
+                    );
+                }
+                x += w + gap as f32;
+            }
+        }
+    });
+    println!("preview written: {}", big.save("header_fold").display());
+}
