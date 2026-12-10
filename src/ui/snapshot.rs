@@ -3110,3 +3110,681 @@ fn the_trance_delay_draft_is_written_as_a_picture() {
         );
     });
 }
+
+// ---------------------------------------------------------------------------------------------------------------------
+// DRAFT of the automation workflow (design stage, owner's brief of day 8): ONE picture, a phone in portrait, top to
+// bottom: (1) the playlist with the parameter pill in an expanded track header and the curve over its clip, (2) the pill
+// held and dragged (the value field's scrub, as the Wavetable Osc's OCT field), (3) the long-tap group of all lanes under
+// the clip, (4) the REC button's long-press popup, (5) how a take overwrites only where the knob is moved and glides
+// back. Pictures only: nothing of it exists in the app yet.
+// ---------------------------------------------------------------------------------------------------------------------
+
+/// A polyline through `pts` (x, y in 0..1 of `r`, y up).
+fn wf_curve(
+    p: &egui::Painter,
+    u: f32,
+    r: Rect,
+    pts: &[(f32, f32)],
+    col: Color32,
+    w: f32,
+    dots: bool,
+) {
+    let at = |(x, y): (f32, f32)| pos2(r.left() + x * r.width(), r.bottom() - y * r.height());
+    let line: Vec<egui::Pos2> = pts.iter().map(|q| at(*q)).collect();
+    p.add(egui::Shape::line(
+        line.clone(),
+        egui::Stroke::new(w * u, col),
+    ));
+    if dots {
+        for q in line {
+            p.circle_filled(q, 0.2 * u, col);
+            p.circle_stroke(
+                q,
+                0.2 * u,
+                egui::Stroke::new(0.06 * u, Color32::from_rgb(24, 26, 32)),
+            );
+        }
+    }
+}
+
+/// The value field's look (the Wavetable Osc's `OCT 0`): a dark rounded pill, the name in grey, the value in green.
+fn wf_pill(p: &egui::Painter, u: f32, r: Rect, name: &str, value: &str, lit: bool) {
+    let fill = Color32::from_rgb(36, 39, 48);
+    p.rect_filled(r, 0.45 * u, fill);
+    if lit {
+        p.rect_stroke(
+            r,
+            0.45 * u,
+            egui::Stroke::new(0.12 * u, Color32::from_gray(235)),
+            egui::StrokeKind::Outside,
+        );
+    }
+    let size = (r.height() / u * 0.36).min(0.62);
+    t(
+        p,
+        u,
+        pos2(r.left() + 0.5 * u, r.center().y),
+        egui::Align2::LEFT_CENTER,
+        name,
+        size,
+        Color32::from_gray(150),
+    );
+    t(
+        p,
+        u,
+        pos2(r.right() - 0.5 * u, r.center().y),
+        egui::Align2::RIGHT_CENTER,
+        value,
+        size,
+        Color32::from_rgb(150, 205, 110),
+    );
+}
+
+/// A grey caption line.
+fn wf_cap(p: &egui::Painter, u: f32, at: egui::Pos2, s: &str) {
+    t(
+        p,
+        u,
+        at,
+        egui::Align2::LEFT_CENTER,
+        s,
+        0.5,
+        Color32::from_gray(150),
+    );
+}
+
+/// A section title: a number disc and a line of text.
+fn wf_title(p: &egui::Painter, u: f32, at: egui::Pos2, n: &str, s: &str) {
+    p.circle_filled(
+        at + vec2(0.6 * u, 0.0),
+        0.55 * u,
+        Color32::from_rgb(60, 64, 78),
+    );
+    t(
+        p,
+        u,
+        at + vec2(0.6 * u, 0.0),
+        egui::Align2::CENTER_CENTER,
+        n,
+        0.55,
+        Color32::from_gray(235),
+    );
+    t(
+        p,
+        u,
+        at + vec2(1.5 * u, 0.0),
+        egui::Align2::LEFT_CENTER,
+        s,
+        0.62,
+        Color32::from_gray(235),
+    );
+}
+
+/// A few note bars in `r`, for a clip's body.
+fn wf_notes(p: &egui::Painter, u: f32, r: Rect, col: Color32) {
+    let steps = [
+        (0.0, 0.12, 0.7),
+        (0.14, 0.12, 0.45),
+        (0.28, 0.2, 0.6),
+        (0.52, 0.1, 0.3),
+        (0.64, 0.14, 0.75),
+        (0.82, 0.14, 0.5),
+    ];
+    for (x, w, y) in steps {
+        let b = Rect::from_min_size(
+            pos2(
+                r.left() + x * r.width(),
+                r.top() + (1.0 - y) * (r.height() - 0.5 * u),
+            ),
+            vec2(w * r.width(), 0.32 * u),
+        );
+        p.rect_filled(b, 0.1 * u, col);
+    }
+}
+
+/// The automation lane of the group view: a name chip on the left and the lane with its curve, points and grid.
+fn wf_lane(
+    p: &egui::Painter,
+    u: f32,
+    r: Rect,
+    name: &str,
+    pts: &[(f32, f32)],
+    on: bool,
+    ink: Color32,
+) {
+    let chip_w = 4.6 * u;
+    let nb = Rect::from_min_size(
+        r.left_top() + vec2(0.2 * u, 0.2 * u),
+        vec2(chip_w, r.height() - 0.4 * u),
+    );
+    p.rect_filled(
+        nb,
+        0.3 * u,
+        if on {
+            ink
+        } else {
+            Color32::from_rgb(44, 48, 60)
+        },
+    );
+    t(
+        p,
+        u,
+        nb.center(),
+        egui::Align2::CENTER_CENTER,
+        name,
+        0.5,
+        if on {
+            Color32::from_rgb(20, 20, 24)
+        } else {
+            Color32::from_gray(215)
+        },
+    );
+    let lane = Rect::from_min_max(
+        pos2(nb.right() + 0.25 * u, r.top() + 0.2 * u),
+        pos2(r.right() - 0.2 * u, r.bottom() - 0.2 * u),
+    );
+    p.rect_filled(lane, 0.2 * u, Color32::from_rgb(24, 26, 33));
+    for c in 1..8 {
+        let x = lane.left() + lane.width() * c as f32 / 8.0;
+        p.line_segment(
+            [pos2(x, lane.top()), pos2(x, lane.bottom())],
+            egui::Stroke::new(0.03 * u, Color32::from_gray(50)),
+        );
+    }
+    wf_curve(
+        p,
+        u,
+        lane.shrink2(vec2(0.0, 0.4 * u)),
+        pts,
+        if on { ink } else { Color32::from_gray(170) },
+        0.13,
+        true,
+    );
+}
+
+const WF_CUT: [(f32, f32); 6] = [
+    (0.0, 0.25),
+    (0.2, 0.3),
+    (0.42, 0.8),
+    (0.62, 0.55),
+    (0.82, 0.9),
+    (1.0, 0.45),
+];
+const WF_RES: [(f32, f32); 4] = [(0.0, 0.2), (0.4, 0.2), (0.8, 0.6), (1.0, 0.7)];
+const WF_DRV: [(f32, f32); 3] = [(0.0, 0.5), (0.55, 0.5), (1.0, 0.5)];
+
+#[test]
+fn the_automation_workflow_is_written_as_one_picture() {
+    let ink = Color32::from_rgb(242, 44, 60);
+    let cyan = Color32::from_rgb(120, 200, 215);
+    render_drawing("automation_workflow", 22.0, 74.5, &|p, u, a| {
+        p.rect_filled(a, 0.0, Color32::from_rgb(20, 22, 28));
+        let x0 = a.left();
+        let w = a.width();
+        let mut y = a.top() + 1.0 * u;
+
+        // ---- 1. The playlist: pill in an expanded track header, curve over its clip.
+        wf_title(
+            p,
+            u,
+            pos2(x0 + 0.4 * u, y),
+            "1",
+            "Playlist: Pille im Track-Kopf, Kurve klebt am Clip",
+        );
+        y += 1.3 * u;
+        let ruler = Rect::from_min_size(pos2(x0, y), vec2(w, 1.1 * u));
+        p.rect_filled(ruler, 0.0, Color32::from_rgb(28, 30, 38));
+        for i in 0..5 {
+            t(
+                p,
+                u,
+                pos2(x0 + 6.2 * u + i as f32 * 3.8 * u, ruler.center().y),
+                egui::Align2::LEFT_CENTER,
+                &format!("{}", i + 1),
+                0.45,
+                Color32::from_gray(140),
+            );
+        }
+        y += 1.2 * u;
+        // Track A, expanded.
+        let ta = Rect::from_min_size(pos2(x0, y), vec2(w, 7.0 * u));
+        p.rect_filled(ta, 0.0, Color32::from_rgb(26, 28, 36));
+        let head = Rect::from_min_size(ta.left_top(), vec2(5.6 * u, ta.height()));
+        p.rect_filled(head, 0.0, ink.gamma_multiply(0.85));
+        t(
+            p,
+            u,
+            head.left_top() + vec2(0.5 * u, 1.0 * u),
+            egui::Align2::LEFT_CENTER,
+            "Lead",
+            0.75,
+            Color32::from_rgb(20, 20, 24),
+        );
+        t(
+            p,
+            u,
+            head.left_top() + vec2(0.5 * u, 2.0 * u),
+            egui::Align2::LEFT_CENTER,
+            "Wavetable",
+            0.42,
+            Color32::from_rgb(70, 20, 24),
+        );
+        let pill = Rect::from_min_size(
+            head.left_bottom() + vec2(0.4 * u, -2.5 * u),
+            vec2(4.8 * u, 1.8 * u),
+        );
+        wf_pill(p, u, pill, "AUT", "Cutoff", false);
+        let clip = Rect::from_min_size(
+            pos2(x0 + 6.0 * u, ta.top() + 0.5 * u),
+            vec2(8.0 * u, 6.0 * u),
+        );
+        p.rect_filled(clip, 0.25 * u, ink.gamma_multiply(0.35));
+        wf_notes(
+            p,
+            u,
+            clip.shrink2(vec2(0.3 * u, 0.4 * u)),
+            ink.gamma_multiply(0.95),
+        );
+        wf_curve(
+            p,
+            u,
+            clip.shrink2(vec2(0.2 * u, 0.5 * u)),
+            &WF_CUT,
+            cyan.gamma_multiply(0.85),
+            0.12,
+            false,
+        );
+        t(
+            p,
+            u,
+            clip.left_top() + vec2(0.4 * u, 0.5 * u),
+            egui::Align2::LEFT_CENTER,
+            "Cutoff",
+            0.4,
+            cyan,
+        );
+        // The second clip (the same clip pasted): its curve is its own.
+        let clip2 = Rect::from_min_size(
+            pos2(clip.right() + 0.3 * u, ta.top() + 0.5 * u),
+            vec2(7.4 * u, 6.0 * u),
+        );
+        p.rect_filled(clip2, 0.25 * u, ink.gamma_multiply(0.35));
+        wf_notes(
+            p,
+            u,
+            clip2.shrink2(vec2(0.3 * u, 0.4 * u)),
+            ink.gamma_multiply(0.95),
+        );
+        wf_curve(
+            p,
+            u,
+            clip2.shrink2(vec2(0.2 * u, 0.5 * u)),
+            &WF_CUT,
+            cyan.gamma_multiply(0.85),
+            0.12,
+            false,
+        );
+        y = ta.bottom() + 0.2 * u;
+        // Track B, folded: no room for the pill, name only.
+        let tb = Rect::from_min_size(pos2(x0, y), vec2(w, 2.4 * u));
+        p.rect_filled(tb, 0.0, Color32::from_rgb(26, 28, 36));
+        let hb = Rect::from_min_size(tb.left_top(), vec2(5.6 * u, tb.height()));
+        p.rect_filled(
+            hb,
+            0.0,
+            Color32::from_rgb(60, 130, 200).gamma_multiply(0.85),
+        );
+        t(
+            p,
+            u,
+            hb.left_center() + vec2(0.5 * u, 0.0),
+            egui::Align2::LEFT_CENTER,
+            "Bass",
+            0.65,
+            Color32::from_rgb(10, 20, 30),
+        );
+        let clipb = Rect::from_min_size(
+            pos2(x0 + 6.0 * u, tb.top() + 0.3 * u),
+            vec2(8.0 * u, 1.8 * u),
+        );
+        p.rect_filled(
+            clipb,
+            0.2 * u,
+            Color32::from_rgb(60, 130, 200).gamma_multiply(0.35),
+        );
+        y = tb.bottom() + 0.5 * u;
+        wf_cap(
+            p,
+            u,
+            pos2(x0 + 0.4 * u, y),
+            "Aufgeklappt hat der Kopf Platz fuer die Pille. Clip verschieben = Kurve wandert mit.",
+        );
+        y += 1.6 * u;
+
+        // ---- 2. The scrub: the same field as OCT, dragged up and down.
+        wf_title(
+            p,
+            u,
+            pos2(x0 + 0.4 * u, y + 0.3 * u),
+            "2",
+            "Pille halten und ziehen: scrubbt durch die Parameter",
+        );
+        y += 2.0 * u;
+        let sec2 = Rect::from_min_size(pos2(x0, y), vec2(w, 12.0 * u));
+        p.rect_filled(sec2, 0.0, Color32::from_rgb(24, 26, 32));
+        let pill2 = Rect::from_min_size(
+            sec2.left_top() + vec2(0.6 * u, 4.4 * u),
+            vec2(5.2 * u, 1.8 * u),
+        );
+        wf_pill(p, u, pill2, "AUT", "Reso", true);
+        p.circle_filled(
+            pill2.center() + vec2(1.6 * u, 1.3 * u),
+            0.9 * u,
+            Color32::from_white_alpha(70),
+        );
+        // The list beside the finger, the chosen row lit.
+        let card = Rect::from_min_size(
+            pill2.right_top() + vec2(1.6 * u, -3.6 * u),
+            vec2(11.5 * u, 9.6 * u),
+        );
+        p.rect_filled(card, 0.5 * u, Color32::from_rgb(40, 43, 54));
+        let rows = [
+            ("Cutoff", "Wavetable"),
+            ("Reso", "Filter"),
+            ("Drive", "Distortion"),
+            ("Mix", "Delay"),
+            ("Level", "Kanal"),
+        ];
+        for (i, (n, m)) in rows.iter().enumerate() {
+            let r = Rect::from_min_size(
+                card.left_top() + vec2(0.4 * u, 0.4 * u + i as f32 * 1.8 * u),
+                vec2(card.width() - 0.8 * u, 1.6 * u),
+            );
+            let on = i == 1;
+            p.rect_filled(
+                r,
+                0.3 * u,
+                if on {
+                    ink
+                } else {
+                    Color32::from_rgb(52, 56, 68)
+                },
+            );
+            let tc = if on {
+                Color32::from_rgb(20, 20, 24)
+            } else {
+                Color32::from_gray(225)
+            };
+            t(
+                p,
+                u,
+                r.left_center() + vec2(0.5 * u, 0.0),
+                egui::Align2::LEFT_CENTER,
+                n,
+                0.52,
+                tc,
+            );
+            t(
+                p,
+                u,
+                r.right_center() - vec2(0.5 * u, 0.0),
+                egui::Align2::RIGHT_CENTER,
+                m,
+                0.4,
+                tc.gamma_multiply(0.7),
+            );
+        }
+        // Up and down arrows over and under the pill: the drag's directions.
+        for (dy, up) in [(-1.4_f32, true), (3.3, false)] {
+            let c = pill2.center() + vec2(0.0, dy * u);
+            let a = 0.45 * u;
+            let tri = if up {
+                vec![
+                    c + vec2(-a, a * 0.6),
+                    c + vec2(a, a * 0.6),
+                    c + vec2(0.0, -a),
+                ]
+            } else {
+                vec![
+                    c + vec2(-a, -a * 0.6),
+                    c + vec2(a, -a * 0.6),
+                    c + vec2(0.0, a),
+                ]
+            };
+            p.add(egui::Shape::convex_polygon(
+                tri,
+                Color32::from_gray(150),
+                egui::Stroke::NONE,
+            ));
+        }
+        wf_cap(
+            p,
+            u,
+            pill2.left_bottom() + vec2(0.0, 4.5 * u),
+            "Haptik pro Einrasten, Mausrad am Desktop",
+        );
+        wf_cap(
+            p,
+            u,
+            pill2.left_bottom() + vec2(0.0, 5.7 * u),
+            "Die Kurve im Clip wechselt live mit",
+        );
+        y = sec2.bottom() + 0.8 * u;
+
+        // ---- 3. The long tap: all lanes in a group under the clip.
+        wf_title(
+            p,
+            u,
+            pos2(x0 + 0.4 * u, y + 0.3 * u),
+            "3",
+            "Lang halten auf die Pille: alle Lanes als Gruppe",
+        );
+        y += 2.0 * u;
+        let g = Rect::from_min_size(pos2(x0 + 0.6 * u, y), vec2(w - 1.2 * u, 15.6 * u));
+        p.rect_filled(g, 0.6 * u, Color32::from_rgb(40, 43, 54));
+        let gc = Rect::from_min_size(
+            g.left_top() + vec2(5.0 * u, 0.5 * u),
+            vec2(g.width() - 5.6 * u, 3.0 * u),
+        );
+        p.rect_filled(gc, 0.25 * u, ink.gamma_multiply(0.35));
+        wf_notes(
+            p,
+            u,
+            gc.shrink2(vec2(0.3 * u, 0.3 * u)),
+            ink.gamma_multiply(0.95),
+        );
+        t(
+            p,
+            u,
+            g.left_top() + vec2(0.6 * u, 2.0 * u),
+            egui::Align2::LEFT_CENTER,
+            "Clip",
+            0.5,
+            Color32::from_gray(200),
+        );
+        let lanes: [(&str, &[(f32, f32)]); 4] = [
+            ("Cutoff", &WF_CUT),
+            ("Reso", &WF_RES),
+            ("Drive", &WF_DRV),
+            ("Mix", &WF_RES),
+        ];
+        for (i, (n, c)) in lanes.iter().enumerate() {
+            let r = Rect::from_min_size(
+                g.left_top() + vec2(0.0, 3.8 * u + i as f32 * 2.9 * u),
+                vec2(g.width(), 2.8 * u),
+            );
+            wf_lane(p, u, r, n, c, i == 0, ink);
+        }
+        // A point being dragged, with its value.
+        let drag = pos2(
+            g.left() + 5.5 * u + (g.width() - 5.9 * u) * 0.42,
+            g.top() + 3.8 * u + 0.2 * u + 0.4 * u + (2.4 * u - 0.8 * u) * 0.2,
+        );
+        p.circle_stroke(
+            drag,
+            0.55 * u,
+            egui::Stroke::new(0.12 * u, Color32::from_gray(235)),
+        );
+        let bubble = Rect::from_center_size(drag + vec2(0.0, -1.2 * u), vec2(2.6 * u, 1.1 * u));
+        p.rect_filled(bubble, 0.3 * u, Color32::from_gray(235));
+        t(
+            p,
+            u,
+            bubble.center(),
+            egui::Align2::CENTER_CENTER,
+            "64 %",
+            0.45,
+            Color32::from_rgb(20, 20, 24),
+        );
+        y = g.bottom() + 0.6 * u;
+        wf_cap(
+            p,
+            u,
+            pos2(x0 + 0.4 * u, y),
+            "Alle Lanes des Clips untereinander, Punkte direkt verschieben",
+        );
+        y += 2.0 * u;
+
+        // ---- 4. REC long press.
+        wf_title(
+            p,
+            u,
+            pos2(x0 + 0.4 * u, y + 0.3 * u),
+            "4",
+            "REC lang druecken: Aufnahme-Modus",
+        );
+        y += 2.2 * u;
+        let pop = Rect::from_min_size(pos2(x0 + 6.0 * u, y), vec2(14.0 * u, 7.6 * u));
+        p.rect_filled(pop, 0.5 * u, Color32::from_rgb(40, 43, 54));
+        let modes = [
+            ("Overdub", "nur wo du schraubst"),
+            ("Touch", "beim Anfassen, dann zurueck"),
+            ("Latch", "ab Anfassen bis Stopp"),
+            ("Replace", "ganze Kurve im Loop"),
+        ];
+        for (i, (n, d)) in modes.iter().enumerate() {
+            let r = Rect::from_min_size(
+                pop.left_top() + vec2(0.4 * u, 0.4 * u + i as f32 * 1.8 * u),
+                vec2(pop.width() - 0.8 * u, 1.6 * u),
+            );
+            let on = i == 0;
+            p.rect_filled(
+                r,
+                0.3 * u,
+                if on {
+                    ink
+                } else {
+                    Color32::from_rgb(52, 56, 68)
+                },
+            );
+            let tc = if on {
+                Color32::from_rgb(20, 20, 24)
+            } else {
+                Color32::from_gray(225)
+            };
+            t(
+                p,
+                u,
+                r.left_center() + vec2(0.5 * u, 0.0),
+                egui::Align2::LEFT_CENTER,
+                n,
+                0.52,
+                tc,
+            );
+            t(
+                p,
+                u,
+                r.right_center() - vec2(0.5 * u, 0.0),
+                egui::Align2::RIGHT_CENTER,
+                d,
+                0.38,
+                tc.gamma_multiply(0.75),
+            );
+        }
+        let bar = Rect::from_min_size(pos2(x0, pop.bottom() + 0.4 * u), vec2(w, 2.6 * u));
+        p.rect_filled(bar, 0.0, Color32::from_rgb(28, 30, 38));
+        let rec = pos2(x0 + 6.5 * u, bar.center().y);
+        p.circle_filled(rec, 0.55 * u, ink);
+        p.circle_stroke(
+            rec,
+            1.0 * u,
+            egui::Stroke::new(0.12 * u, Color32::from_gray(235)),
+        );
+        t(
+            p,
+            u,
+            rec + vec2(0.0, 1.6 * u),
+            egui::Align2::CENTER_CENTER,
+            "REC",
+            0.4,
+            Color32::from_gray(180),
+        );
+        y = bar.bottom() + 1.0 * u;
+
+        // ---- 5. What a take does: overwrites where the knob moves, glides back after.
+        wf_title(
+            p,
+            u,
+            pos2(x0 + 0.4 * u, y + 0.3 * u),
+            "5",
+            "Aufnahme: nur ueberschrieben, wo du schraubst",
+        );
+        y += 1.8 * u;
+        let g5 = Rect::from_min_size(pos2(x0 + 0.6 * u, y), vec2(w - 1.2 * u, 7.4 * u));
+        p.rect_filled(g5, 0.3 * u, Color32::from_rgb(26, 28, 36));
+        let inner = g5.shrink2(vec2(0.4 * u, 1.2 * u));
+        let old = [
+            (0.0, 0.3),
+            (0.3, 0.35),
+            (0.55, 0.7),
+            (0.8, 0.5),
+            (1.0, 0.55),
+        ];
+        wf_curve(p, u, inner, &old, Color32::from_gray(120), 0.1, false);
+        // The touched span (x 0.36 to 0.6): the new values replace the old; after the release a glide back.
+        let new = [(0.36, 0.38), (0.44, 0.9), (0.52, 0.8), (0.6, 0.95)];
+        wf_curve(p, u, inner, &new, ink, 0.16, true);
+        let glide = [(0.6, 0.95), (0.7, 0.72), (0.8, 0.5)];
+        wf_curve(p, u, inner, &glide, ink.gamma_multiply(0.55), 0.12, false);
+        let tx = |x: f32| inner.left() + x * inner.width();
+        for (x, s) in [(0.36, "Anfassen"), (0.6, "Loslassen")] {
+            p.line_segment(
+                [
+                    pos2(tx(x), inner.top() - 0.3 * u),
+                    pos2(tx(x), inner.bottom()),
+                ],
+                egui::Stroke::new(0.05 * u, Color32::from_gray(110)),
+            );
+            t(
+                p,
+                u,
+                pos2(tx(x), g5.top() + 0.5 * u),
+                egui::Align2::CENTER_CENTER,
+                s,
+                0.4,
+                Color32::from_gray(200),
+            );
+        }
+        t(
+            p,
+            u,
+            pos2(tx(0.7), inner.bottom() + 0.7 * u),
+            egui::Align2::CENTER_CENTER,
+            "gleitet zurueck",
+            0.4,
+            Color32::from_gray(200),
+        );
+        let gl = Rect::from_min_size(
+            pos2(g5.right() - 6.4 * u, g5.top() + 0.4 * u),
+            vec2(6.0 * u, 1.3 * u),
+        );
+        wf_pill(p, u, gl, "GLIDE", "120 ms", false);
+        y = g5.bottom() + 0.6 * u;
+        wf_cap(
+            p,
+            u,
+            pos2(x0 + 0.4 * u, y),
+            "Grau: alte Kurve. Rot: neu aufgenommen. Gleitzeit noch offen.",
+        );
+    });
+}
