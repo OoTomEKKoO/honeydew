@@ -11,6 +11,9 @@ use crate::song::points::{self, Point, PointKey};
 use crate::song::{AutomationTarget, Channel, Clip, LaneKind, PPQ, Song};
 use crate::ui::views::SongEdit;
 
+/// How long a released Touch control takes to glide back onto the curve that was there: 1/4 beat.
+const GLIDE: u32 = PPQ / 4;
+
 /// The beats a recording clip starts on a multiple of: start = floor(beat/4)·4 (4, not the bar's b).
 const START_BEATS: u32 = 4;
 /// The count-in's beats.
@@ -46,7 +49,7 @@ pub(super) struct AutoRecord {
 
 /// The end of what a control wrote in the take so far: the next frame overwrites from there to the playhead, so a take
 /// replaces exactly the range it passes while the control is written, and the rest of the curve stays.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 struct Sweep {
     id: i32,
     target: AutomationTarget,
@@ -54,6 +57,8 @@ struct Sweep {
     tick: u64,
     value: f32,
     clip: u32,
+    /// The clip's points when the sweep began: the curve the control returns to when it is let go (Touch).
+    snap: Vec<Point>,
 }
 
 /// Where a change at a song tick is recorded, in this order.
@@ -144,9 +149,17 @@ impl AutoRecord {
         // Where the take's last write of this control ended: only on the same clip and while the playhead goes forward
         // (a loop's wrap or a seek starts a new sweep, which overwrites nothing behind it).
         let from = sweep_at
-            .map(|i| self.sweeps[i])
-            .filter(|s| s.clip == id && s.tick <= tick);
-        let old = from.map_or(old, |s| s.value);
+            .map(|i| {
+                (
+                    self.sweeps[i].tick,
+                    self.sweeps[i].value,
+                    self.sweeps[i].clip,
+                )
+            })
+            .filter(|s| s.2 == id && s.0 <= tick);
+        // The curve the sweep started on travels along with it (the glide back reads it).
+        let carried = (from.and(sweep_at)).map(|i| std::mem::take(&mut self.sweeps[i].snap));
+        let old = from.map_or(old, |s| s.1);
         let (new, discrete) = spec.map_or((new, false), |s| quantized(s, new));
         let old = spec
             .map(|s| point_value(quantized(s, old).0))
@@ -155,7 +168,8 @@ impl AutoRecord {
         let clip = (ch.lanes[lane].clips.iter_mut()).find(|c| c.id == id)?;
         let at = |t: u64| u32::try_from(t.saturating_sub(u64::from(clip.start_tick))).ok();
         let pos = at(tick)?;
-        let from_pos = from.and_then(|s| at(s.tick));
+        let from_pos = from.and_then(|s| at(s.0));
+        let before = carried.unwrap_or_else(|| points::points(clip, PointKey::Automation));
         let changed = sweep(clip, from_pos, pos, value, old.filter(|&o| o != value), bar);
         let written = Sweep {
             id: ch.id,
@@ -163,6 +177,7 @@ impl AutoRecord {
             tick,
             value: new,
             clip: id,
+            snap: before,
         };
         match sweep_at {
             Some(i) => self.sweeps[i] = written,
@@ -172,9 +187,90 @@ impl AutoRecord {
     }
 
     /// The controls not in `live` (channel id, target) stopped writing this frame: a touch let go. Their next write
-    /// starts a new sweep.
-    pub(super) fn end_sweeps(&mut self, live: &[(i32, AutomationTarget)]) {
-        (self.sweeps).retain(|s| live.contains(&(s.id, s.target)));
+    /// starts a new sweep. With `glide` (Touch) the control glides back onto the curve that was there: a point
+    /// [`GLIDE`] ticks on holds that curve's value there, instead of a slow ramp to its next point. Whether the song
+    /// changed.
+    pub(super) fn end_sweeps(
+        &mut self,
+        song: &mut Song,
+        live: &[(i32, AutomationTarget)],
+        glide: bool,
+    ) -> bool {
+        let mut changed = false;
+        let ended: Vec<Sweep> = (self.sweeps.iter())
+            .filter(|s| !live.contains(&(s.id, s.target)))
+            .cloned()
+            .collect();
+        self.sweeps.retain(|s| live.contains(&(s.id, s.target)));
+        for s in ended.into_iter().filter(|_| glide) {
+            let Some(&(.., lane, _)) = self.clips.iter().find(|c| (c.0, c.1) == (s.id, s.target))
+            else {
+                continue;
+            };
+            let clip = (song.channels.iter_mut().find(|c| c.id == s.id))
+                .and_then(|c| c.lanes.get_mut(lane))
+                .and_then(|l| l.clips.iter_mut().find(|c| c.id == s.clip));
+            let Some(clip) = clip.filter(|_| !s.snap.is_empty()) else {
+                continue;
+            };
+            let released = u32::try_from(s.tick.saturating_sub(u64::from(clip.start_tick)))
+                .unwrap_or(u32::MAX);
+            let at = released.saturating_add(GLIDE);
+            let mut pts = points::points(clip, PointKey::Automation);
+            // Only when the curve goes on past the glide: a take that ends the clip has nothing to glide onto.
+            if pts.last().is_none_or(|p| p.tick <= at) {
+                continue;
+            }
+            let value = curve_at(&s.snap, at);
+            pts.retain(|p| p.tick <= released || p.tick > at);
+            points::insert(
+                &mut pts,
+                Point {
+                    tick: at,
+                    value,
+                    ..Default::default()
+                },
+            );
+            points::set_points(clip, PointKey::Automation, pts);
+            changed = true;
+        }
+        changed
+    }
+
+    /// The recording ends: each clip it wrote into takes in the clips of its lane that it now reaches over (a take
+    /// across several clips is one long clip, not a pile of them). Whether the song changed.
+    pub(super) fn merge(&self, song: &mut Song) -> bool {
+        let mut changed = false;
+        for &(id, _, lane, clip) in &self.clips {
+            let Some(l) =
+                (song.channels.iter_mut().find(|c| c.id == id)).and_then(|c| c.lanes.get_mut(lane))
+            else {
+                continue;
+            };
+            let Some(mine) = l.clips.iter().find(|c| c.id == clip) else {
+                continue;
+            };
+            let (from, to) = (
+                f64::from(mine.start_tick),
+                f64::from(mine.start_tick) + mine.visible_ticks(),
+            );
+            let mut ids: Vec<(u32, u32)> = (l.clips.iter())
+                .filter(|c| {
+                    let (a, b) = (
+                        f64::from(c.start_tick),
+                        f64::from(c.start_tick) + c.visible_ticks(),
+                    );
+                    c.id == clip || (a < to && b > from)
+                })
+                .map(|c| (c.start_tick, c.id))
+                .collect();
+            if ids.len() > 1 {
+                ids.sort_unstable();
+                let ids: Vec<u32> = ids.into_iter().map(|p| p.1).collect();
+                changed |= crate::ui::clips::combine_points(l, &ids).is_some();
+            }
+        }
+        changed
     }
 
     /// The recording ended: its clips are forgotten. Whether it changed the song.
@@ -222,6 +318,21 @@ impl AutoRecord {
         if thin_last(&mut pts) {
             points::set_points(clip, PointKey::Automation, pts);
         }
+    }
+}
+
+/// The value of the straight-line curve through `pts` at content tick `at`: held before the first point and after the
+/// last.
+fn curve_at(pts: &[Point], at: u32) -> u16 {
+    let i = pts.partition_point(|p| p.tick <= at);
+    match (i.checked_sub(1).map(|j| pts[j]), pts.get(i)) {
+        (Some(a), Some(b)) if b.tick > a.tick => {
+            let k = f64::from(at - a.tick) / f64::from(b.tick - a.tick);
+            (f64::from(a.value) + (f64::from(b.value) - f64::from(a.value)) * k).round() as u16
+        }
+        (Some(a), _) => a.value,
+        (None, Some(b)) => b.value,
+        (None, None) => 0,
     }
 }
 
@@ -946,6 +1057,39 @@ mod tests {
             pts(clip),
             [(0, 0), (0, 32768), (2 * PPQ, 32768), (2 * PPQ, 0)]
         );
+    }
+
+    #[test]
+    fn a_take_that_reaches_over_other_clips_of_its_lane_takes_them_in() {
+        let mut song = song();
+        let mut rec = AutoRecord::default();
+        // Two earlier one-bar clips on the Level lane (beats 4…8 and 8…12), points in each.
+        rec.record(&mut song, 1, LEVEL, (0.1, 0.9), 4 * BEAT, None);
+        rekeyed(&mut rec, &song);
+        rec.stop();
+        let lane = song.channels[1]
+            .lanes
+            .iter()
+            .position(|l| l.target == Some(LEVEL))
+            .unwrap();
+        let ch = &mut song.channels[1];
+        let second = ch.lanes[lane].add_clip(8 * PPQ, 4.0);
+        set(second, &[(0, 20000), (100, 30000)]);
+        // A take from beat 4 on that writes on past beat 8 and 12 grows its clip over both.
+        for beat in [4, 6, 8, 10, 12, 13] {
+            let value = 0.2 + 0.05 * beat as f32;
+            rec.record(&mut song, 1, LEVEL, (0.2, value), beat * BEAT, None);
+        }
+        assert!(rec.merge(&mut song));
+        let clips = &song.channels[1].lanes[lane].clips;
+        assert_eq!(clips.len(), 1, "one long clip");
+        assert_eq!(clips[0].start_tick, 4 * PPQ);
+        assert!(
+            clips[0].visible_ticks() >= f64::from(9 * PPQ),
+            "{:?}",
+            clips[0].visible_ticks()
+        );
+        assert!(!rec.merge(&mut song), "nothing left to merge");
     }
 
     #[test]

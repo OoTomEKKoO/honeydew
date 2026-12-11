@@ -285,20 +285,37 @@ impl HoneydewApp {
         self.automated.clear();
     }
 
-    /// The transport's A: the automation view flips. Going on with the playlist alone showing, the selected channel's
-    /// tracks unfold (its automation lanes open and shown); going off folds back what it unfolded. With an editor
-    /// open, the view only decides what the note clips' editor shows (automation tabs or the roll).
+    /// The transport's A. With the playlist alone showing it toggles the selected channel's automation lanes: shown
+    /// (unfolded, open, not hidden) they fold away and the automation view goes off; otherwise they unfold and it goes on.
+    /// With an editor open it only flips the view, which decides whether a note clip's editor shows its automation lanes
+    /// or the roll.
     pub(super) fn toggle_automation_view(&mut self, tick: u64) {
-        let on = !self.main_screen.a_view;
-        self.main_screen.a_view = on;
         let channel = self.selected_channel;
-        let Some(ch) = self.song.channels.get_mut(channel) else {
+        let playlist = matches!(self.nav.view, View::Playlist);
+        let Some(ch) = self.song.channels.get_mut(channel).filter(|_| playlist) else {
+            self.main_screen.a_view = !self.main_screen.a_view;
             return;
         };
+        let has = |l: &&Lane| l.kind == LaneKind::Automation;
+        let shown = !ch.zipped
+            && ch
+                .lanes
+                .iter()
+                .filter(has)
+                .all(|l| !l.collapsed && !l.hidden);
+        let any = ch.lanes.iter().any(|l| l.kind == LaneKind::Automation);
         let mut edited = false;
-        if on && matches!(self.nav.view, View::Playlist) {
-            let had_lanes = ch.lanes.iter().any(|l| l.kind == LaneKind::Automation);
-            if had_lanes {
+        if any && shown {
+            ch.zipped = true;
+            edited = true;
+            self.main_screen.a_view = false;
+            let clips = &mut self.main_screen.clips;
+            if (clips.selected.as_ref()).is_some_and(|r| r.channel == channel && r.lane > 0) {
+                *clips = Default::default();
+            }
+        } else {
+            self.main_screen.a_view = true;
+            if any {
                 edited |= std::mem::replace(&mut ch.zipped, false);
                 for l in ch
                     .lanes
@@ -308,27 +325,63 @@ impl HoneydewApp {
                     edited |= std::mem::replace(&mut l.collapsed, false);
                     edited |= std::mem::replace(&mut l.hidden, false);
                 }
-                if edited {
-                    self.main_screen.a_unfolded = Some(ch.id);
-                }
-            }
-        } else if !on
-            && let Some(id) = self.main_screen.a_unfolded.take()
-            && let Some((index, ch)) =
-                (self.song.channels.iter_mut().enumerate()).find(|(_, c)| c.id == id)
-            && ch.lanes.len() > 1
-        {
-            ch.zipped = true;
-            edited = true;
-            let clips = &mut self.main_screen.clips;
-            if (clips.selected.as_ref()).is_some_and(|r| r.channel == index && r.lane > 0) {
-                *clips = Default::default();
             }
         }
         if edited {
             // A view change: an undo step with no rebuild, as the track menu's `Hide tracks`.
             self.song_edited(SongEdit::Param, tick);
         }
+    }
+
+    /// The controls whose automation the engine does not play right now: the recent control while it is held under a
+    /// finger with the song playing, and the controls a Latch or Write take holds. Only those with an automation lane. A
+    /// control you hold is heard alone, not mixed with the curve behind it.
+    pub(super) fn override_wanted(&self) -> Vec<(i32, AutomationTarget)> {
+        let mut keys = Vec::new();
+        if self.main_screen.playing && self.preview.is_none() {
+            keys.extend(self.recent.filter(|_| self.recent_held));
+            if self.recording() {
+                keys.extend(self.auto_record.held.iter().map(|h| (h.0, h.1)));
+            }
+        }
+        keys.retain(|&(id, target)| {
+            let norm = |t: AutomationTarget| strip_param(t.instance_id, t.param);
+            let ch = self.song.channels.iter().find(|c| c.id == id);
+            ch.is_some_and(|c| {
+                c.lanes.iter().any(|l| {
+                    l.kind == LaneKind::Automation
+                        && l.target.is_some_and(|t| {
+                            t.instance_id == target.instance_id && norm(t) == norm(target)
+                        })
+                })
+            })
+        });
+        keys.dedup();
+        keys
+    }
+
+    /// `song` as the engine plays it while controls are held ([`Self::override_wanted`]): their automation lanes with no
+    /// clips. `None` while none is.
+    pub(super) fn without_overridden(&self, song: &Song) -> Option<Song> {
+        if self.override_keys.is_empty() {
+            return None;
+        }
+        let norm = |t: AutomationTarget| strip_param(t.instance_id, t.param);
+        let mut song = song.clone();
+        for &(id, target) in &self.override_keys {
+            let Some(ch) = song.channels.iter_mut().find(|c| c.id == id) else {
+                continue;
+            };
+            for lane in ch.lanes.iter_mut().filter(|l| {
+                l.kind == LaneKind::Automation
+                    && l.target.is_some_and(|t| {
+                        t.instance_id == target.instance_id && norm(t) == norm(target)
+                    })
+            }) {
+                lane.clips.clear();
+            }
+        }
+        Some(song)
     }
 
     /// The recent control's channel index and target, while both still exist.

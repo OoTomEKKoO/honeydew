@@ -3187,7 +3187,9 @@ fn combine_groups(song: &Song, clips: &[ClipRef]) -> Vec<(usize, usize, Vec<u32>
             .channels
             .get(r.channel)
             .and_then(|c| c.lanes.get(r.lane));
-        if notes.is_none_or(|l| l.kind != LaneKind::Notes) || find(song, r).is_none() {
+        if notes.is_none_or(|l| !matches!(l.kind, LaneKind::Notes | LaneKind::Automation))
+            || find(song, r).is_none()
+        {
             continue;
         }
         match groups
@@ -3239,6 +3241,12 @@ pub fn combine(song: &mut Song, clips: &[ClipRef]) -> Vec<ClipRef> {
         let Some(lane_ref) = lane_mut(song, channel, lane) else {
             continue;
         };
+        if lane_ref.kind == LaneKind::Automation {
+            if let Some(id) = combine_points(lane_ref, &ids) {
+                combined.push(ClipRef { channel, lane, id });
+            }
+            continue;
+        }
         let first = ids[0];
         let start = (lane_ref.clips.iter().find(|c| c.id == first)).map_or(0, |c| c.start_tick);
         let mut end = f64::from(start);
@@ -3270,6 +3278,49 @@ pub fn combine(song: &mut Song, clips: &[ClipRef]) -> Vec<ClipRef> {
         });
     }
     combined
+}
+
+/// `Combine` on an automation lane: the clips `ids` (sorted by start) become the earliest one, from its start to the
+/// latest end. Each clip's control points go where they play (a looping clip's passes written out); a later clip
+/// replaces what an earlier one had from its own start on. Returns the combined clip's id.
+pub fn combine_points(lane: &mut Lane, ids: &[u32]) -> Option<u32> {
+    use crate::song::points::{self, Point, PointKey};
+    let first = *ids.first()?;
+    let start = lane.clips.iter().find(|c| c.id == first)?.start_tick;
+    let mut merged: Vec<Point> = Vec::new();
+    let mut end = f64::from(start);
+    for clip in lane.clips.iter().filter(|c| ids.contains(&c.id)) {
+        let rel = clip.start_tick.saturating_sub(start);
+        let visible = clip.visible_ticks();
+        let pts = points::points(clip, PointKey::Automation);
+        let looped = clip.loop_ticks().unwrap_or(visible).max(1.0);
+        let passes = ((visible / looped).ceil() as u32).clamp(1, 64);
+        let mut local = Vec::new();
+        for k in 0..passes {
+            for p in &pts {
+                let at = f64::from(p.tick) + f64::from(k) * looped;
+                if at < visible {
+                    local.push(Point {
+                        tick: rel + at as u32,
+                        ..*p
+                    });
+                }
+            }
+        }
+        merged.retain(|p| p.tick < rel);
+        merged.extend(local);
+        end = end.max(f64::from(clip.start_tick) + visible);
+    }
+    lane.clips.retain(|c| c.id == first || !ids.contains(&c.id));
+    let clip = lane.clips.iter_mut().find(|c| c.id == first)?;
+    let beats = ((end - f64::from(start)) / f64::from(PPQ)).max(1.0 / f64::from(PPQ));
+    (
+        clip.loop_len_beats,
+        clip.visible_len_beats,
+        clip.offset_beats,
+    ) = (beats, beats, 0.0);
+    points::set_points(clip, PointKey::Automation, merged);
+    Some(first)
 }
 
 /// `event` moved to content position `at`.

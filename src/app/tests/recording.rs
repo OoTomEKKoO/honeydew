@@ -179,8 +179,11 @@ fn an_armed_fader_drag_starts_playback_and_records_points_after_the_count_in_in_
         rig.rec.0.borrow_mut().tick = tick;
         rig.drag_to(FADER_1 + vec2(0.0, y));
         ticks.push(tick as u32 - 4 * PPQ);
-        // Mid-take each move still goes to the engine live, and nothing else does.
-        let log = rig.take();
+        // Mid-take each move still goes to the engine live; besides, the engine takes over when the held control's
+        // new lane appears (its automation then stays out of the engine while it is held).
+        let log: Vec<String> = (rig.take().into_iter())
+            .filter(|c| !c.starts_with("ReplaceSong") && c != "Play")
+            .collect();
         let live =
             log.len() == usize::from(i < 4) && log.iter().all(|c| c.starts_with("SetParam 1 0 0 "));
         assert!(live, "{i}: {log:?}");
@@ -220,8 +223,9 @@ fn an_armed_fader_drag_starts_playback_and_records_points_after_the_count_in_in_
     // Edits are ongoing while recording: the whole take is one undo step. The engine takes the take's curve over
     // when a control is let go (the loop plays it from the next pass on), the rest goes live.
     let log = rig.take();
-    let known =
-        |c: &String| c.starts_with("SetParam 1 0 0 ") || c == "ReplaceSong adopting" || c == "Play";
+    let known = |c: &String| {
+        c.starts_with("SetParam 1 0 0 ") || c.starts_with("ReplaceSong adopting") || c == "Play"
+    };
     assert!(
         log.iter().any(|c| c.starts_with("SetParam")) && log.iter().all(known),
         "{log:?}"
@@ -1666,6 +1670,8 @@ fn touch_writes_only_while_the_control_is_held_and_the_old_curve_stays_after_it(
     let ticks = level_ticks(&rig);
     assert_eq!(ticks.first(), Some(&128), "{ticks:?}");
     assert!(ticks.ends_with(&[320, 448]), "{ticks:?}");
+    // The control glides back onto the old curve a quarter beat after the release (tick 256 + 32).
+    assert!(ticks.contains(&(256 + 32)), "{ticks:?}");
     assert_eq!(rig.recorded(LEVEL).len(), 1, "one lane");
 }
 
@@ -1791,5 +1797,36 @@ fn a_note_clips_editor_in_the_automation_view_shows_the_lanes_and_makes_a_clip_u
     assert!(
         rig.app.slots.automation_editor.editor.ghosts.is_empty(),
         "its own editor has none"
+    );
+}
+
+#[test]
+fn a_held_control_plays_alone_and_the_engine_gets_its_automation_back_at_the_release() {
+    let mut rig = rec_rig(false);
+    seed_level_curve(&mut rig);
+    rig.click(PLAY);
+    rig.rec.0.borrow_mut().tick = BEAT;
+    rig.press(FADER_1);
+    rig.drag_to(FADER_1 + vec2(0.0, 16.0));
+    assert_eq!(
+        rig.app.override_keys.len(),
+        1,
+        "held: its lane is out of the engine"
+    );
+    let engine_song = rig
+        .app
+        .without_overridden(&rig.app.song)
+        .expect("a song without it");
+    let lane = engine_song.channels[1]
+        .lanes
+        .iter()
+        .find(|l| l.kind == LaneKind::Automation)
+        .unwrap();
+    assert!(lane.clips.is_empty());
+    rig.release(FADER_1 + vec2(0.0, 16.0));
+    rig.frame(vec![]);
+    assert!(
+        rig.app.override_keys.is_empty(),
+        "let go: the lane plays again"
     );
 }

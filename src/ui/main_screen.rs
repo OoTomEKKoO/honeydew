@@ -580,8 +580,6 @@ pub struct MainScreen {
     /// The automation view (the transport's A) is on: automation lanes of the selected channel show, their clips dark with
     /// the parameter in the name; a tap on a note clip opens its editor in automation mode.
     pub(crate) a_view: bool,
-    /// The channel (by id) the A button unfolded the tracks of, to fold them again when it goes off.
-    pub(crate) a_unfolded: Option<i32>,
     /// REC's mode list is open.
     rec_menu: bool,
     /// The time (UI seconds) the list closes at after a pick: it stays a moment, the pick lit, so it is seen.
@@ -2153,6 +2151,7 @@ impl MainScreen {
         // The automation view: lit while on. A tap flips it ([`ScreenActions::toggle_automation_view`]).
         let auto = BarButton::glyph("A").lit(self.a_view).ring();
         if button(ui, "automation_view", slots.auto, auto).clicked() {
+            crate::haptics::strong(ui.ctx());
             actions.toggle_automation_view = true;
         }
         // The sample browser (Tag 4): the library's samples, to drag onto the playlist and the drum lanes.

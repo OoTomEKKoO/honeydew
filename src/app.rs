@@ -228,6 +228,8 @@ pub struct HoneydewApp {
     recent: Option<(i32, AutomationTarget)>,
     /// The recent control's press goes on: the pointer has stayed down since it.
     recent_held: bool,
+    /// The controls the engine plays no automation for right now ([`Self::override_wanted`]).
+    override_keys: Vec<(i32, AutomationTarget)>,
     /// `Delete automation?` waiting for its answer: the channel's id and what goes on the answer.
     delete_asked: Option<(i32, automation::Pending)>,
     /// The params this frame's screens show at the value their automation has set ([`Self::show_automation`]).
@@ -346,6 +348,7 @@ impl Default for HoneydewApp {
             asked: None,
             recent: None,
             recent_held: false,
+            override_keys: Vec::new(),
             delete_asked: None,
             automated: Vec::new(),
             auto_record: Default::default(),
@@ -947,6 +950,11 @@ impl HoneydewApp {
         }
         // A take's clip stays out of playback while it records.
         let song = solo.or_else(|| self.note_record.without_take(&self.song));
+        // A control held under a finger plays alone: its automation lane is left out of the engine.
+        let song = match song {
+            Some(base) => self.without_overridden(&base).or(Some(base)),
+            None => self.without_overridden(&self.song),
+        };
         let song = song.as_ref().unwrap_or(&self.song);
         let read = sample_cache::reader(&self.files);
         // A new engine reads its loop from that song.
@@ -1603,9 +1611,15 @@ impl HoneydewApp {
             self.send_arm(true);
         }
         if !self.recording() {
-            // Its undo step closes with the notes' take, in one step ([`Self::record_notes`]).
+            // Its undo step closes with the notes' take, in one step ([`Self::record_notes`]). A take that reached
+            // over other clips of its lane has taken them in.
+            let merged = self.auto_record.merge(&mut self.song);
             let stopped = self.auto_record.stop();
             self.auto_record.ended |= stopped;
+            if merged {
+                self.song_edited(SongEdit::Ongoing, tick);
+                self.rebuild_as(tick, Handover::Edit);
+            }
             return;
         }
         if self.audio.counting_in() {
@@ -1661,7 +1675,9 @@ impl HoneydewApp {
             }
         }
         let live: Vec<_> = writes.iter().map(|w| (w.0, w.1)).collect();
-        self.auto_record.end_sweeps(&live);
+        edited |= self
+            .auto_record
+            .end_sweeps(&mut self.song, &live, mode == RecMode::Touch);
         // The engine plays the take's curve from the next pass of the loop on: it is rebuilt when a control is let go,
         // when the loop wraps and once a second while one is written.
         // ponytail: a rebuild per second while writing; a live automation command to the engine would need none.
@@ -2912,6 +2928,12 @@ impl HoneydewApp {
         }
         self.audio.hold_notes(false);
         self.rack_input();
+        // A control touched while the song plays sounds alone: the engine drops its automation until it is let go.
+        let wanted = self.override_wanted();
+        if wanted != self.override_keys {
+            self.override_keys = wanted;
+            self.rebuild_as(tick, Handover::Edit);
+        }
         self.auto_record(moved, was_playing, tick);
         self.audio_record(ctx, tick, was_recording);
         #[cfg(target_os = "android")]
