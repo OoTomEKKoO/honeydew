@@ -962,6 +962,7 @@ impl AppRig {
                 middle_c_is_c4: false,
                 settings,
                 ghost_notes: true,
+                automation_view: false,
                 files,
                 edit: None,
                 answer: None,

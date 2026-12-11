@@ -1713,3 +1713,83 @@ fn write_overwrites_from_the_takes_start_without_any_touch() {
     assert!(!ticks.contains(&320), "overwritten: {ticks:?}");
     assert_eq!(ticks[ticks.len() - 2..], [384, 448], "{ticks:?}");
 }
+
+#[test]
+fn the_a_button_unfolds_the_channels_automation_lanes_and_folds_them_again() {
+    let mut rig = rec_rig(false);
+    seed_level_curve(&mut rig);
+    {
+        let ch = &mut rig.app.song.channels[1];
+        ch.zipped = true;
+        let lane = ch
+            .lanes
+            .iter_mut()
+            .find(|l| l.kind == LaneKind::Automation)
+            .unwrap();
+        (lane.collapsed, lane.hidden) = (true, true);
+    }
+    rig.app.selected_channel = 1;
+    rig.app.nav.view = crate::ui::views::View::Playlist;
+    rig.app.toggle_automation_view(0);
+    let ch = &rig.app.song.channels[1];
+    assert!(rig.app.main_screen.a_view);
+    assert!(!ch.zipped, "the tracks unfold");
+    assert!(
+        ch.lanes
+            .iter()
+            .filter(|l| l.kind == LaneKind::Automation)
+            .all(|l| !l.collapsed && !l.hidden)
+    );
+    rig.app.toggle_automation_view(0);
+    assert!(!rig.app.main_screen.a_view);
+    assert!(rig.app.song.channels[1].zipped, "they fold again");
+}
+
+#[test]
+fn a_note_clips_editor_in_the_automation_view_shows_the_lanes_and_makes_a_clip_under_the_notes() {
+    use crate::song::Event;
+    let mut rig = Rig::with_synth();
+    // Channel 1: a note clip at beat 4, and a Level lane with no clip there.
+    let ch = &mut rig.app.song.channels[1];
+    let notes = ch
+        .lanes
+        .iter()
+        .position(|l| l.kind == LaneKind::Notes)
+        .expect("a notes lane");
+    let id = {
+        let clip = ch.lanes[notes].add_clip(4 * PPQ, 4.0);
+        clip.events.push(Event::Note {
+            pos: 0,
+            len_beats: 1.0,
+            key: 60,
+            velocity: 200,
+            pan: 128,
+            slide: false,
+        });
+        clip.id
+    };
+    ch.add_automation_lane(LEVEL);
+    rig.app.song_edited(SongEdit::Final, 0);
+    rig.app.main_screen.a_view = true;
+    rig.app.selected_channel = 1;
+    rig.app.navigate(Nav::EditClip(crate::ui::preview::ClipKey {
+        channel: 1,
+        lane: notes,
+        id,
+    }));
+    rig.frame(vec![]);
+    rig.frame(vec![]);
+    let lane = rig.app.song.channels[1]
+        .lanes
+        .iter()
+        .find(|l| l.kind == LaneKind::Automation)
+        .unwrap();
+    let [clip] = &lane.clips[..] else {
+        panic!("{:?}", lane.clips.len())
+    };
+    assert_eq!(clip.start_tick, 4 * PPQ, "a clip under the note clip");
+    assert!(
+        rig.app.slots.automation_editor.editor.ghosts.is_empty(),
+        "its own editor has none"
+    );
+}

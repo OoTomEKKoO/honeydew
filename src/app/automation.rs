@@ -285,6 +285,52 @@ impl HoneydewApp {
         self.automated.clear();
     }
 
+    /// The transport's A: the automation view flips. Going on with the playlist alone showing, the selected channel's
+    /// tracks unfold (its automation lanes open and shown); going off folds back what it unfolded. With an editor
+    /// open, the view only decides what the note clips' editor shows (automation tabs or the roll).
+    pub(super) fn toggle_automation_view(&mut self, tick: u64) {
+        let on = !self.main_screen.a_view;
+        self.main_screen.a_view = on;
+        let channel = self.selected_channel;
+        let Some(ch) = self.song.channels.get_mut(channel) else {
+            return;
+        };
+        let mut edited = false;
+        if on && matches!(self.nav.view, View::Playlist) {
+            let had_lanes = ch.lanes.iter().any(|l| l.kind == LaneKind::Automation);
+            if had_lanes {
+                edited |= std::mem::replace(&mut ch.zipped, false);
+                for l in ch
+                    .lanes
+                    .iter_mut()
+                    .filter(|l| l.kind == LaneKind::Automation)
+                {
+                    edited |= std::mem::replace(&mut l.collapsed, false);
+                    edited |= std::mem::replace(&mut l.hidden, false);
+                }
+                if edited {
+                    self.main_screen.a_unfolded = Some(ch.id);
+                }
+            }
+        } else if !on
+            && let Some(id) = self.main_screen.a_unfolded.take()
+            && let Some((index, ch)) =
+                (self.song.channels.iter_mut().enumerate()).find(|(_, c)| c.id == id)
+            && ch.lanes.len() > 1
+        {
+            ch.zipped = true;
+            edited = true;
+            let clips = &mut self.main_screen.clips;
+            if (clips.selected.as_ref()).is_some_and(|r| r.channel == index && r.lane > 0) {
+                *clips = Default::default();
+            }
+        }
+        if edited {
+            // A view change: an undo step with no rebuild, as the track menu's `Hide tracks`.
+            self.song_edited(SongEdit::Param, tick);
+        }
+    }
+
     /// The recent control's channel index and target, while both still exist.
     pub(super) fn recent_index(&self) -> Option<(usize, AutomationTarget)> {
         let (id, target) = self.recent?;

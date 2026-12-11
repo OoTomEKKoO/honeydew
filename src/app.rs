@@ -1643,6 +1643,18 @@ impl HoneydewApp {
             }
         }
         let mut edited = false;
+        let wrapped = tick < self.auto_record.last_tick;
+        // A loop's wrap cuts a move under way: its last value goes to the loop's end first, and the next write starts
+        // the new pass at the loop's start with the same value, so the curve runs on without a jump.
+        let loop_end = self.sent_loop.filter(|(start, end)| end > start);
+        if let (true, Some((_, end))) = (wrapped, loop_end) {
+            let last = u64::from(end).saturating_sub(1);
+            for &(id, target, _, new) in &writes {
+                if let Some(channel) = self.song.channels.iter().position(|c| c.id == id) {
+                    edited |= self.record_point(channel, target, (new, new), last);
+                }
+            }
+        }
         for &(id, target, old, new) in &writes {
             if let Some(channel) = self.song.channels.iter().position(|c| c.id == id) {
                 edited |= self.record_point(channel, target, (old, new), tick);
@@ -1653,7 +1665,6 @@ impl HoneydewApp {
         // The engine plays the take's curve from the next pass of the loop on: it is rebuilt when a control is let go,
         // when the loop wraps and once a second while one is written.
         // ponytail: a rebuild per second while writing; a live automation command to the engine would need none.
-        let wrapped = tick < self.auto_record.last_tick;
         self.auto_record.last_tick = tick;
         self.auto_record.dirty |= edited;
         let due = self.now - self.auto_record.rebuilt >= 1.0;
@@ -1969,18 +1980,14 @@ impl HoneydewApp {
         }
     }
 
-    /// The takes of the recording under way, for the playlist's live bars: each clip being recorded, notes, hits or
-    /// automation, from its start to the playhead `tick` (an automation clip the playhead is not past since a loop wrap
-    /// shows as itself); and each audio take on its track, from its start to the playhead while it runs, else to as far
+    /// The takes of the recording under way, for the playlist's live bars: each clip being recorded, notes or hits,
+    /// from its start to the playhead `tick`; and each audio take on its track, from its start to the playhead while it runs, else to as far
     /// as its frames reach. A take bound for a track still to be made shows once the recording stops (the
     /// playlist has no row for it yet).
     fn live_takes(&self, tick: u64) -> Vec<LiveTake> {
         let channels = &self.song.channels;
-        let auto = (self.auto_record.clips()).filter_map(|(id, lane, clip)| {
-            let channel = channels.iter().position(|c| c.id == id)?;
-            Some((channel, lane, clip))
-        });
-        let clips = (self.note_record.clips(&self.song).into_iter()).chain(auto);
+        // An automation clip being recorded is no live bar: it shows as itself, its curve growing with the take.
+        let clips = self.note_record.clips(&self.song).into_iter();
         let mut takes: Vec<LiveTake> = clips
             .filter_map(|(channel, lane, id)| {
                 let lane_clips = &channels[channel].lanes.get(lane)?.clips;
@@ -2515,6 +2522,7 @@ impl HoneydewApp {
                     middle_c_is_c4: shown.middle_c_is_c4,
                     settings: &mut self.settings,
                     ghost_notes: shown.ghost_notes,
+                    automation_view: self.main_screen.a_view,
                     files: &mut self.files,
                     edit: None,
                     answer,
@@ -3049,6 +3057,9 @@ impl HoneydewApp {
         }
         // A stepper beside REC or CONTROL with the rack open: the rack's active module moves.
         self.slots.rack.nav_step += std::mem::take(&mut actions.rack_step);
+        if std::mem::take(&mut actions.toggle_automation_view) {
+            self.toggle_automation_view(tick);
+        }
         if std::mem::take(&mut actions.toggle_clip_editor) {
             self.settings.clip_editor_below = !self.settings.clip_editor_below;
             // The editor takes the keyboard's place: the panel opens to half the screen, as the split under the

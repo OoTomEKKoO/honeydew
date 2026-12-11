@@ -1406,6 +1406,10 @@ fn the_transport_pen_sets_the_automation_editors_draw_mode_and_its_popup_the_sty
     // Points mode, and no separate stairs button.
     assert_eq!(editor(&rig), (false, false));
     assert!(at(&rig, "stairs").is_none());
+    // With the rack open its steppers take the pen's room: the pen is not shown until the rack closes.
+    assert!(at(&rig, "pen").is_none(), "the pen gives way to the rack");
+    rig.click(super::rack_wiring::collapse_tab());
+    rig.slide_rack();
     let pen = at(&rig, "pen").expect("the pen shows beside the sample browser");
     rig.click(pen);
     assert_eq!(editor(&rig), (true, false));

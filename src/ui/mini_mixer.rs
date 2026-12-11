@@ -513,6 +513,23 @@ fn strip(
                 widgets::knob(ui, cx, &control, &mut params[0], level).changed()
             }
         };
+        // The knobs' small captions, in the band under the dial; a knob too small for them goes without.
+        if let Some(text) = match leaf {
+            PAN => Some("PAN"),
+            LEVEL => Some("VOL"),
+            _ => None,
+        } {
+            let band = Rect::from_min_max(pos2(r.left(), dial_room(r, m).bottom()), r.max);
+            if band.height() >= m.u(0.4) && band.width() >= m.u(1.2) {
+                ui.painter().text(
+                    band.center(),
+                    Align2::CENTER_CENTER,
+                    text,
+                    m.font_id(FontSize::Pt8),
+                    c.text.to_color32().gamma_multiply(0.55),
+                );
+            }
+        }
         let target = AutomationTarget {
             instance_id: 0,
             param: leaf as i32,

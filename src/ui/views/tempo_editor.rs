@@ -138,6 +138,7 @@ mod tests {
                     middle_c_is_c4: false,
                     settings: &mut Settings::default(),
                     ghost_notes: true,
+                    automation_view: false,
                     files: &mut *files,
                     edit: None,
                     answer: None,

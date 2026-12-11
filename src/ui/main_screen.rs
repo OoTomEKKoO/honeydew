@@ -293,6 +293,8 @@ pub struct ScreenActions {
     pub preview: bool,
     /// The transport's navigator switch was clicked: the app flips Settings `Navigator bar`.
     pub toggle_navigator: bool,
+    /// The transport's A button was tapped: the automation view flips.
+    pub toggle_automation_view: bool,
     /// The same switch with the rack open: the app flips Settings `Rack navigator` (and maximizes the rack's cards when
     /// it goes on).
     pub toggle_rack_navigator: bool,
@@ -575,8 +577,15 @@ pub struct MainScreen {
     pub(crate) overlay: Vec<i32>,
     /// REC's mode for the automation it records ([`RecMode`]). REC held opens the list that sets it.
     pub(crate) rec_mode: RecMode,
+    /// The automation view (the transport's A) is on: automation lanes of the selected channel show, their clips dark with
+    /// the parameter in the name; a tap on a note clip opens its editor in automation mode.
+    pub(crate) a_view: bool,
+    /// The channel (by id) the A button unfolded the tracks of, to fold them again when it goes off.
+    pub(crate) a_unfolded: Option<i32>,
     /// REC's mode list is open.
     rec_menu: bool,
+    /// The time (UI seconds) the list closes at after a pick: it stays a moment, the pick lit, so it is seen.
+    rec_close_at: Option<f64>,
     /// REC's hold already opened the list in this press.
     rec_held: bool,
     /// The playlist / clip-editor split: the app lays an open clip editor out under the playlist by it.
@@ -690,9 +699,19 @@ impl MainScreen {
                     }
                 }
             });
+        let now = ui.input(|i| i.time);
         if let Some(mode) = picked {
             self.rec_mode = mode;
-            self.rec_menu = false;
+            crate::haptics::strong(ui.ctx());
+            self.rec_close_at = Some(now + 0.8);
+        }
+        if let Some(at) = self.rec_close_at {
+            if now >= at {
+                (self.rec_close_at, self.rec_menu) = (None, false);
+            } else {
+                ui.ctx()
+                    .request_repaint_after(std::time::Duration::from_millis(100));
+            }
         } else if ui.input(|i| i.pointer.any_pressed())
             && ui
                 .input(|i| i.pointer.interact_pos())
@@ -879,6 +898,7 @@ impl MainScreen {
             .filter(|(_, ch)| self.overlay.contains(&ch.id))
             .filter_map(|(i, ch)| Some((i, self.active_target(ch.id)?)))
             .collect();
+        self.clips.a_view = self.a_view;
         let snap = self.snap;
         if let Some(nav) = self
             .clips
@@ -2094,7 +2114,11 @@ impl MainScreen {
         let text = c.text.to_color32();
         let top = rect.top() - regions.screen.top();
         let meters = input.settings.hardware_meters;
-        let slots = transport_slots(rect, top, meters, input.can_preview, self.pen.is_some(), m);
+        // The pen gives way to the rack's steppers: with the rack open it is not shown (the clip editor below the
+        // playlist keeps it).
+        let rack_shown = regions.rack.left() < regions.area.right();
+        let pen = self.pen.is_some() && !rack_shown;
+        let slots = transport_slots(rect, top, meters, input.can_preview, pen, m);
         for &divider in &slots.dividers {
             let vertical = divider.height() > divider.width();
             let alpha = if vertical {
@@ -2125,6 +2149,11 @@ impl MainScreen {
             .ring();
         if button(ui, "clip_editor", slots.clip_editor, clip_editor).clicked() {
             actions.toggle_clip_editor = true;
+        }
+        // The automation view: lit while on. A tap flips it ([`ScreenActions::toggle_automation_view`]).
+        let auto = BarButton::glyph("A").lit(self.a_view).ring();
+        if button(ui, "automation_view", slots.auto, auto).clicked() {
+            actions.toggle_automation_view = true;
         }
         // The sample browser (Tag 4): the library's samples, to drag onto the playlist and the drum lanes.
         let browser = BarButton::icon(IconId::SampleBrowser).ring();
@@ -2243,7 +2272,7 @@ impl MainScreen {
             let since = ui.input(|i| i.time - i.pointer.press_start_time().unwrap_or(i.time));
             if since > 0.5 {
                 self.rec_held = true;
-                self.rec_menu = true;
+                (self.rec_menu, self.rec_close_at) = (true, None);
                 crate::haptics::strong(ui.ctx());
             }
         }
@@ -2389,9 +2418,18 @@ struct BarButton<'a> {
     disabled: bool,
     /// Play's ring round the icon.
     ring: bool,
+    /// A letter drawn in place of an icon (the automation button's A).
+    glyph: &'a str,
 }
 
 impl<'a> BarButton<'a> {
+    fn glyph(glyph: &'a str) -> Self {
+        Self {
+            glyph,
+            ..Self::default()
+        }
+    }
+
     fn icon(icon: IconId) -> Self {
         Self {
             icon: Some(icon),
@@ -2499,6 +2537,22 @@ fn paint_bar_button(
     if let Some(icon) = look.icon {
         draw_icon(ui.painter(), content, icon, tone(ink), 1.0, m);
     }
+    if look.glyph == "A" {
+        // The A is drawn as strokes, not text: a letter in the button's own ring, whatever the font.
+        let r = 0.2 * slot.width();
+        let c = content.center();
+        let stroke = egui::Stroke::new(2.0 * m.t().max(1.0 / m.ppp()), tone(ink));
+        let (apex, left, right) = (
+            c + vec2(0.0, -r * 1.1),
+            c + vec2(-r * 0.95, r * 1.1),
+            c + vec2(r * 0.95, r * 1.1),
+        );
+        let (bar_l, bar_r) = (left.lerp(apex, 0.4), right.lerp(apex, 0.4));
+        let painter = ui.painter();
+        painter.line_segment([left, apex], stroke);
+        painter.line_segment([apex, right], stroke);
+        painter.line_segment([bar_l, bar_r], stroke);
+    }
     if !look.caption.is_empty() {
         let at = caption_rect(content)
             .shrink2(vec2(m.u(CAPTION_INSET), 0.0))
@@ -2554,6 +2608,9 @@ pub struct TransportSlots {
     pub keys: Rect,
     /// The clip editor's button (`clipEditorBelow`): right of the keyboard settings.
     pub clip_editor: Rect,
+    /// The automation view's button, a round A: the fourth slot of the second row (two rows), else after the sample
+    /// browser's button.
+    pub auto: Rect,
     /// The pen (draw mode; a long press opens its `Stepped` popup): right of the sample browser's button, in an
     /// automation clip only, and only where the room up to REC (or the bar's centre group) holds it.
     pub pen: Option<Rect>,
@@ -2651,11 +2708,21 @@ pub fn transport_slots(
         let at = Rect::from_min_size(pos2(after.right(), browser.top()), Vec2::splat(b));
         (at.right() <= room_end).then_some(at)
     };
-    let pen = if automation { next(browser) } else { None };
-    let scale_start = if two {
-        clip_editor.right()
+    // The A button: the second row's fourth slot, or in one row right after the browser's button, then the pen.
+    let auto = if two {
+        slot(bar.left() + 3.0 * b)
     } else {
-        pen.unwrap_or(browser).right()
+        slot(browser.right())
+    };
+    let pen = if automation {
+        if two { next(browser) } else { next(auto) }
+    } else {
+        None
+    };
+    let scale_start = if two {
+        auto.right()
+    } else {
+        pen.unwrap_or(auto).right()
     };
     let scale = Rect::from_x_y_ranges(scale_start..=scale_end.max(scale_start), row.y_range());
     let generate = (scale.width() >= b).then(|| slot(scale.right() - b));
@@ -2678,6 +2745,7 @@ pub fn transport_slots(
         mixer,
         keys,
         clip_editor,
+        auto,
         pen,
         scale,
         generate,
@@ -3093,15 +3161,15 @@ mod tests {
         // name starts after it. No pen and stairs outside an automation clip.
         assert_eq!(
             (s.clip_editor.left(), s.browser.left(), s.scale.left()),
-            (s.keys.right(), s.clip_editor.right(), s.browser.right())
+            (s.keys.right(), s.clip_editor.right(), s.auto.right())
         );
         assert_eq!(s.pen, None);
-        // In an automation clip the pen follows the browser's button, and the scale name after it.
-        let auto = transport_slots(bar, 300.0, false, false, true, &m);
-        let pen = auto.pen.unwrap();
+        // In an automation clip the pen follows the A button (one row), and the scale name after it.
+        let in_clip = transport_slots(bar, 300.0, false, false, true, &m);
+        let pen = in_clip.pen.unwrap();
         assert_eq!(
-            (pen.left(), auto.scale.left()),
-            (auto.browser.right(), pen.right())
+            (pen.left(), in_clip.scale.left()),
+            (in_clip.auto.right(), pen.right())
         );
         // Two rows: the clip editor's button after the keyboard settings in the second row; the pen
         // after the browser's button in the top row, where they fit before REC.
@@ -3444,6 +3512,7 @@ mod tests {
                         middle_c_is_c4: false,
                         settings: &mut Settings::default(),
                         ghost_notes: true,
+                        automation_view: false,
                         files: &mut files,
                         edit: None,
                         answer: None,

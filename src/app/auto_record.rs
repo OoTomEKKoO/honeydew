@@ -202,13 +202,6 @@ impl AutoRecord {
         });
     }
 
-    /// The clips being recorded, as (channel id, lane, clip id).
-    pub(super) fn clips(&self) -> impl Iterator<Item = (i32, usize, u32)> + '_ {
-        self.clips
-            .iter()
-            .map(|&(id, _, lane, clip)| (id, lane, clip))
-    }
-
     /// Drops the last point but one of the clip recording `target` on `channel` when it lies on the straight line
     /// between its neighbours, within one MIDI value step (1/127 of the range): a controller's sweep keeps its turns.
     // ponytail: greedy, a point is checked once, against the neighbours it has then; a long gentle curve can drift a

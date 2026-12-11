@@ -1,6 +1,8 @@
 ## Honeydew 0.5.5 with fork changes (not in the upstream release)
 
 - Automation recording rewritten. Playing a knob while REC runs draws the curve live in the track: one lane and one clip per parameter (a loop's wrap no longer opens new lanes), and each take overwrites exactly the range it writes while the rest of the curve stays. The new curve plays from the next loop pass on.
+- Automation view. A round A button in the transport bar (second row, after the three round icons) turns the automation view on: the selected channel's tracks unfold with its automation lanes, and a tap on a note clip opens its editor in automation mode: tabs at the left for the channel's automation lanes, the curve editor on the right, and the clip's notes as faint ghost notes behind the curve. A again folds everything back. The pen in the transport bar steps aside while the rack is open.
+- Automation recording: the curve now draws live in the track while you play (no live bar any more), a move under way carries over a loop's wrap without a jump, the REC mode list gives a haptic tick and stays a moment so you see your pick, and the track header's knobs carry small VOL and PAN captions again.
 - Automation clips are dark with a light curve, so they stand apart from note clips.
 - REC held opens a list with three recording modes for automation, as in Logic Pro: Touch (writes only while you hold a control, then the old curve takes over again), Latch (from your first touch it keeps writing the last value until you stop) and Write (overwrites everything the playhead passes from the start of the take, touched or not).
 - Wavetable Osc is in the add-channel menu under Synth. The module list has a new MODULATION category (FM Mod, MSEG, Random, Snake).

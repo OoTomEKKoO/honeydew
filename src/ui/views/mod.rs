@@ -35,6 +35,7 @@ pub mod drum_editor;
 pub mod keyboard_settings;
 pub mod main_menu;
 pub mod message;
+pub mod midi_automation;
 pub mod midi_import;
 pub mod mixer;
 pub mod modules_browser;
@@ -426,6 +427,8 @@ pub struct AppCtx<'a> {
     pub middle_c_is_c4: bool,
     /// Setting "Enable ghost notes" (the piano roll).
     pub ghost_notes: bool,
+    /// The automation view is on (the transport's A): a note clip's editor shows the channel's automation lanes.
+    pub automation_view: bool,
     /// The SETTINGS values (ghost notes, key names …). The settings tab edits them; the app applies and keeps
     /// what changed after the frame.
     pub settings: &'a mut Settings,
@@ -1310,6 +1313,7 @@ mod tests {
             middle_c_is_c4: false,
             settings: &mut Settings::default(),
             ghost_notes: true,
+            automation_view: false,
             files: &mut files,
             edit: None,
             answer: None,
