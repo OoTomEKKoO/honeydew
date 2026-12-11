@@ -1,21 +1,17 @@
-//! A note clip's editor in the automation view (the transport's A): instead of the piano roll, tabs at the left for the
-//! channel's automation lanes and the automation editor of the picked lane, with the clip's notes as ghost notes
+//! A note clip's editor in the automation view (the transport's A): instead of the piano roll, the automation editor of
+//! the lane of the control touched last (no tabs: the playlist names the lanes), with the clip's notes as ghost notes
 //! behind the curve so it can be drawn against them. A lane with no clip under the note clip gets one, as long as it.
 
 use std::collections::HashMap;
 
-use eframe::egui::{self, Align2, Id, Rect, Sense, pos2, vec2};
+use eframe::egui::{self, Align2};
 
 use super::{AppCtx, held_clip};
+use crate::audio_engine::strip_param;
 use crate::metrics::FontSize;
 use crate::song::{Event, LaneKind, PPQ};
 use crate::ui::automation::{AutomationEditor, Options};
 use crate::ui::preview::ClipKey;
-use crate::ui::widgets;
-
-/// The tab column's width in U, and one tab's height.
-const TAB_W: f32 = 4.2;
-const TAB_H: f32 = 2.4;
 
 /// What the view keeps between frames.
 #[derive(Default)]
@@ -51,8 +47,7 @@ pub fn show(
 ) {
     let (m, c) = (app.cx.m, &app.cx.theme.colors);
     let rect = app.regions.editor;
-    let tabs = Rect::from_min_max(rect.min, pos2(rect.left() + m.u(TAB_W), rect.bottom()));
-    let body = Rect::from_min_max(pos2(tabs.right(), rect.top()), rect.max);
+    let body = rect;
     let painter = ui.painter_at(rect);
     painter.rect_filled(rect, 0.0, c.background.to_color32());
     let list = lanes(app, channel);
@@ -66,50 +61,27 @@ pub fn show(
         );
         return;
     };
+    // No tabs: the playlist already names the lanes. The lane of the control touched last shows; it stays when another
+    // control with no lane is touched, and the first lane shows until one was.
+    let of_recent = (app.recent_control)
+        .filter(|(id, _)| *id == app.song.channels[channel].id)
+        .and_then(|(_, t)| {
+            let norm = |t: crate::song::AutomationTarget| strip_param(t.instance_id, t.param);
+            (app.song.channels[channel].lanes.iter().enumerate())
+                .find(|(_, l)| {
+                    l.kind == LaneKind::Automation
+                        && l.target.is_some_and(|lt| {
+                            lt.instance_id == t.instance_id && norm(lt) == norm(t)
+                        })
+                })
+                .map(|(i, _)| i)
+        });
+    if let Some(i) = of_recent {
+        state.lane.insert(channel, i);
+    }
     let picked = (state.lane.get(&channel).copied())
         .filter(|p| list.iter().any(|l| l.0 == *p))
         .unwrap_or(first);
-    // The tabs: one per lane, the picked one lit.
-    let ink =
-        crate::theme::channel_color(app.song.channels[channel].hue, app.cx.theme).to_color32();
-    for (i, (index, name)) in list.iter().enumerate() {
-        let at = Rect::from_min_size(
-            pos2(tabs.left(), tabs.top() + i as f32 * m.u(TAB_H)),
-            vec2(tabs.width(), m.u(TAB_H)),
-        );
-        if at.top() >= tabs.bottom() {
-            break;
-        }
-        let on = *index == picked;
-        if on {
-            painter.rect_filled(at.shrink(m.u(0.1)), m.u(0.4), ink);
-        }
-        let color = if on {
-            c.background.to_color32()
-        } else {
-            c.text.to_color32()
-        };
-        widgets::truncated(
-            &painter,
-            at.shrink2(vec2(m.u(0.3), 0.0)),
-            Align2::CENTER_CENTER,
-            name,
-            m.font_id(FontSize::Pt8),
-            color,
-            5,
-        );
-        if ui
-            .interact(
-                at,
-                Id::new(("midi_auto_tab", channel, *index)),
-                Sense::click(),
-            )
-            .clicked()
-        {
-            state.lane.insert(channel, *index);
-            crate::haptics::fine(ui.ctx());
-        }
-    }
     // The picked lane's clip under the note clip: the one that covers its start, else a new one as long as the note clip.
     let notes = &app.song.channels[channel].lanes[lane];
     let Some(note_clip) = notes.clips.iter().find(|c| c.id == clip) else {

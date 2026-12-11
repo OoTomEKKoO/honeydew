@@ -1830,3 +1830,20 @@ fn a_held_control_plays_alone_and_the_engine_gets_its_automation_back_at_the_rel
         "let go: the lane plays again"
     );
 }
+
+#[test]
+fn touching_an_automated_control_keeps_the_value_its_curve_showed_instead_of_jumping_to_the_base() {
+    let mut rig = rec_rig(false);
+    seed_level_curve(&mut rig);
+    let base = rig.app.song.channels[1].params.0[0];
+    rig.click(PLAY);
+    rig.rec.0.borrow_mut().tick = 400;
+    rig.frame(vec![]);
+    rig.press(FADER_1);
+    rig.frame(vec![]);
+    let held = rig.app.song.channels[1].params.0[0];
+    assert!(
+        (held - base).abs() > 1e-4,
+        "the press keeps the curve's value ({held}), not the base ({base})"
+    );
+}

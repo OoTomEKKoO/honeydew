@@ -41,8 +41,19 @@ fn tick(ctx: &Context, strong: bool) {
         false => (Id::new("haptics_last_fine"), FINE_GAP_S),
     };
     let now = ctx.input(|i| i.time);
+    // A fine tick yields to any tick of the same frame (a tap on a button that also opens a window ticks once); a strong
+    // one only to another strong one, so it still wins over the button's own fine tap.
+    let any = Id::new("haptics_last_any");
+    let (strong_id, _) = (Id::new("haptics_last_strong"), ());
+    let same_frame = |id: Id| ctx.data(|d| d.get_temp::<f64>(id)) == Some(now);
+    if same_frame(if strong { strong_id } else { any }) {
+        return;
+    }
     if due(ctx.data(|d| d.get_temp::<f64>(id)), now, gap) {
-        ctx.data_mut(|d| d.insert_temp(id, now));
+        ctx.data_mut(|d| {
+            d.insert_temp(id, now);
+            d.insert_temp(any, now);
+        });
         vibrate(strong);
     }
 }

@@ -463,6 +463,27 @@ impl RangeSelect {
         items: &dyn Fn(TimeRange, Option<f64>) -> Vec<popup::PopupItem<RegionOp>>,
         cx: &UiCtx,
     ) -> RulerOutput {
+        let before = self.gesture;
+        let out = self.show_ruler(ui, id, at, items, cx);
+        // The ruler answers a touch: a press that starts a gesture, a playhead set, a range edge moved, a menu pick.
+        if before != self.gesture
+            || out.playhead.is_some()
+            || out.range.is_some()
+            || out.pick.is_some()
+        {
+            crate::haptics::fine(ui.ctx());
+        }
+        out
+    }
+
+    fn show_ruler(
+        &mut self,
+        ui: &mut egui::Ui,
+        id: Id,
+        at: &RangeRuler,
+        items: &dyn Fn(TimeRange, Option<f64>) -> Vec<popup::PopupItem<RegionOp>>,
+        cx: &UiCtx,
+    ) -> RulerOutput {
         let m = cx.m;
         let mut out = RulerOutput::default();
         let response = ui.interact(at.strip, id, Sense::click_and_drag());
@@ -585,6 +606,7 @@ impl RangeSelect {
                 c.text.to_color32(),
             );
             if button.clicked() {
+                crate::haptics::strong(ui.ctx());
                 self.menu = Some(center);
             }
         }

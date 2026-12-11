@@ -2539,6 +2539,7 @@ impl HoneydewApp {
                     settings: &mut self.settings,
                     ghost_notes: shown.ghost_notes,
                     automation_view: self.main_screen.a_view,
+                    recent_control: self.recent,
                     files: &mut self.files,
                     edit: None,
                     answer,

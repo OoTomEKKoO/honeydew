@@ -266,6 +266,18 @@ impl HoneydewApp {
     /// keeps the value it was moved to: moving a control sets its init value (automation.md §4b). `replaced`: the
     /// screens put another song in its place.
     pub(super) fn hide_automation(&mut self, replaced: bool) {
+        // A press of this frame is not the recent control yet ([`Self::take_touches`] runs after this): peek at it.
+        let pending = [
+            self.slots.rack.touch.as_ref(),
+            self.slots.mixer.touch.as_ref(),
+            self.slots.drum_editor.touch.as_ref(),
+            self.main_screen.touch.as_ref(),
+        ]
+        .into_iter()
+        .flatten()
+        .filter(|(_, t)| t.pick.is_none())
+        .filter_map(|(c, t)| Some((self.song.channels.get(*c)?.id, t.target)))
+        .next_back();
         let slots = &mut self.slots;
         let held = [
             &mut slots.rack.ask_remove,
@@ -274,9 +286,15 @@ impl HoneydewApp {
         ];
         let held = held.into_iter().flatten().map(|h| &mut h.after);
         let channels = (self.song.channels.iter_mut()).chain(held);
+        // The control under a finger keeps the value its automation showed at the touch: restoring the base value in the
+        // press frame made the knob jump away from the curve, and the drag went on from there.
+        let touched = pending.or(self.recent.filter(|_| self.recent_held));
         for ch in channels.filter(|_| !replaced) {
             let id = ch.id;
             for a in self.automated.iter().filter(|a| a.channel == id) {
+                if touched == Some((a.channel, a.target)) {
+                    continue;
+                }
                 if let Some(v) = ch.param_mut(a.target).filter(|v| **v == a.value) {
                     *v = a.saved;
                 }

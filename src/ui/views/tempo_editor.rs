@@ -139,6 +139,7 @@ mod tests {
                     settings: &mut Settings::default(),
                     ghost_notes: true,
                     automation_view: false,
+                    recent_control: None,
                     files: &mut *files,
                     edit: None,
                     answer: None,

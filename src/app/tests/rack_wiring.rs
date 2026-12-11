@@ -635,6 +635,10 @@ fn a_modulated_control_follows_the_engine_and_shows_its_base_once_stopped() {
     use honeydew_audio::device::AudioRenderer;
     use honeydew_audio::modulator as m;
     let mut rig = with_effects(&[6]);
+    // The classic ring knob prints its value on the ring; the arc knob (the app's default look) does not.
+    rig.app.settings.legacy_knobs = true;
+    rig.frame(vec![]);
+    rig.frame(vec![]);
     let id = instance_id(&rig, 2, 0);
     let ch = &mut rig.app.song.channels[2];
     let base = ch.rack.modules[0].params[1];

@@ -173,6 +173,7 @@ mod message_tests {
                     settings: &mut settings,
                     ghost_notes: true,
                     automation_view: false,
+                    recent_control: None,
                     files: &mut files,
                     edit: None,
                     answer: None,

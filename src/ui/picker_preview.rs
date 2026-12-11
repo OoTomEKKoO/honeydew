@@ -543,6 +543,7 @@ impl SampleStrip {
         // The play key plays or stops it too (`Play preview` / `Pause preview`), unless a text field has the keys.
         let key = !ui.ctx().wants_keyboard_input() && crate::keymap::pressed(ui.ctx(), "play");
         if button.clicked() || key {
+            crate::haptics::strong(ui.ctx());
             match self.playing.is_some() {
                 true => self.stop(),
                 false => self.play(0),
@@ -561,10 +562,12 @@ impl SampleStrip {
             match step {
                 Finger::Down(finger, _) if self.touching.is_none() => {
                     self.touching = Some(finger);
+                    crate::haptics::fine(ui.ctx());
                     self.stop();
                 }
                 Finger::Up(finger, pos) if self.touching == Some(finger) => {
                     self.touching = None;
+                    crate::haptics::fine(ui.ctx());
                     let u = ((pos.x - wave_rect.left()) / wave_rect.width()).clamp(0.0, 1.0);
                     let at = ((u * whole as f32) as usize).min(frames.saturating_sub(1));
                     self.play(at);

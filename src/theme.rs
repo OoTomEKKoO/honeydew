@@ -264,7 +264,7 @@ impl RawTheme {
     }
 }
 
-/// The 10 built-in themes, in ID order 0..=9.
+/// The 13 built-in themes, in ID order 0..=12.
 pub fn builtin_themes() -> Vec<Theme> {
     // [background, controlFill, moduleFill, menuFill, text, accent]
     type Main = [u32; 6];
@@ -383,11 +383,35 @@ pub fn builtin_themes() -> Vec<Theme> {
             Some([0x1B1D21, 0xD2D6DB, 0x131518, 0x8E9298]),
             Some([0.85, 0.55, 1.00, 0.20]),
         ),
+        // Themes 10 to 12 take their colour mood from well-known studio programs, with names and numbers of our own:
+        // a mid-grey session look with a warm yellow accent, a dark console look with a blue accent, and a near-black
+        // rack look with a green accent. Colours only, the layout is the app's.
+        row(
+            10,
+            "Session Gray",
+            [0x3B3B3B, 0x4A4A4A, 0x555555, 0x626262, 0xE6E6E6, 0xFFBE3D],
+            Some([0xE4E4E4, 0x2A2A2A, 0xA8A8A8, 0x6E6E6E]),
+            Some([1.00, 0.62, 0.90, 0.20]),
+        ),
+        row(
+            11,
+            "Console Blue",
+            [0x1E2024, 0x2A2D33, 0x33373E, 0x3D424A, 0xD5DAE2, 0x3E9BFF],
+            Some([0xE9EDF3, 0x22262B, 0xA9AEB6, 0x6F747C]),
+            Some([0.95, 0.60, 0.95, 0.18]),
+        ),
+        row(
+            12,
+            "Rack Green",
+            [0x121412, 0x1D211D, 0x252A25, 0x2F352F, 0xC8D4C8, 0x7BD84A],
+            Some([0xDDE6DA, 0x1A1E1A, 0x9CA79A, 0x667064]),
+            Some([0.80, 0.58, 1.00, 0.18]),
+        ),
     ]
     .into_iter()
     .map(RawTheme::resolve)
     .map(|mut theme| {
-        // The look options of the Graphite theme: arc knobs, shaded keys and roomy menus.
+        // The look options of the Graphite theme: arc knobs, shaded keys and roomy menus. (The app draws arc knobs in every theme unless `Legacy knobs` is on: `Settings::theme`.)
         theme.options.knob_arc = theme.id == 9;
         theme.options.key_shadow = theme.id == 9;
         theme.options.roomy_menus = theme.id == 9;
@@ -600,10 +624,10 @@ mod tests {
     #[test]
     fn builtins_are_numbered_in_order_and_unknown_id_is_classic_gray() {
         let themes = builtin_themes();
-        assert_eq!(themes.len(), 10);
+        assert_eq!(themes.len(), 13);
         assert!(themes.iter().enumerate().all(|(i, t)| t.id == i as u32));
         assert_eq!(themes[7].name, "High Contrast A");
-        assert_eq!(theme_by_id(10).id, 0);
+        assert_eq!(theme_by_id(13).id, 0);
         assert_eq!(theme_by_id(u32::MAX).name, "Classic Gray");
         // A theme that sets its own keys and options: Deep Purple.
         let deep = &themes[1];

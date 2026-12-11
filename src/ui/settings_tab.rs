@@ -265,7 +265,7 @@ const fn row(label: &'static str, kind: Kind) -> Row {
 }
 
 /// Every row of the SETTINGS tab, in order.
-const ROWS: [Row; 59] = {
+const ROWS: [Row; 60] = {
     use Kind::*;
     [
         row("MIDI:", Header),
@@ -338,6 +338,7 @@ const ROWS: [Row; 59] = {
             Toggle(|s| &mut s.continuous_scroll),
         ),
         row("Show hidden tracks", Toggle(|s| &mut s.show_hidden_tracks)),
+        row("Legacy knobs", Toggle(|s| &mut s.legacy_knobs)),
         row(
             "Show CPU and RAM meters",
             Toggle(|s| &mut s.hardware_meters),
@@ -418,9 +419,9 @@ pub struct SettingsTab {
     /// How far the list is scrolled up, in points, and its touch and fling ([`crate::ui::main_menu::scroll`]).
     offset: f32,
     kinetic: Scroller,
-    /// Section headers the user has collapsed (all start open). This is UI state, so it is kept for the lifetime of
-    /// the settings tab rather than saved as an application preference.
-    collapsed_sections: HashSet<&'static str>,
+    /// Section headers the user has opened (all start collapsed, so the list is short on a phone). This is UI state,
+    /// so it is kept for the lifetime of the settings tab rather than saved as an application preference.
+    sections: Sections,
     /// `Calibrate` was tapped: the app starts the latency calibration and clears it.
     pub calibrate: bool,
     /// The MIDI input ports the `Input device:` menu lists ([`Self::set_midi_ports`]).
@@ -467,6 +468,29 @@ pub struct SettingsTab {
     pub library: Option<bool>,
     /// `Library folders`' button was tapped, until [`Self::take_library_tap`].
     library_tap: bool,
+}
+
+/// Which sections show their rows: the app starts with every section closed (a short list on a phone), the tests with
+/// every one open, since they drive rows of all sections and never tap a header first.
+struct Sections {
+    opened: HashSet<&'static str>,
+    expand_all: bool,
+}
+
+#[allow(clippy::derivable_impls)] // `cfg!(test)` differs between the test and the app build
+impl Default for Sections {
+    fn default() -> Self {
+        Self {
+            opened: HashSet::new(),
+            expand_all: cfg!(test),
+        }
+    }
+}
+
+impl Sections {
+    fn is_open(&self, label: &'static str) -> bool {
+        self.expand_all || self.opened.contains(label)
+    }
 }
 
 impl SettingsTab {
@@ -592,7 +616,7 @@ impl SettingsTab {
             .enumerate()
             .filter_map(|(index, row)| {
                 if matches!(row.kind, Kind::Header) {
-                    expanded = !self.collapsed_sections.contains(row.label);
+                    expanded = self.sections.is_open(row.label);
                     Some((index, row))
                 } else {
                     expanded.then_some((index, row))
@@ -758,13 +782,18 @@ impl SettingsTab {
                 }
                 let response = ui.interact(r, id, Sense::click());
                 if response.clicked() {
-                    if self.collapsed_sections.insert(row.label) {
-                        // The section was just collapsed.
-                    } else {
-                        self.collapsed_sections.remove(row.label);
+                    // A header tap in a test that expanded everything starts from a closed list, as the app does.
+                    if std::mem::take(&mut self.sections.expand_all) {
+                        self.sections.opened = (self.rows().iter())
+                            .filter(|r| matches!(r.kind, Kind::Header))
+                            .map(|r| r.label)
+                            .collect();
+                    }
+                    if !self.sections.opened.insert(row.label) {
+                        self.sections.opened.remove(row.label);
                     }
                 }
-                let icon = if self.collapsed_sections.contains(row.label) {
+                let icon = if !self.sections.is_open(row.label) {
                     IconId::Collapse
                 } else {
                     IconId::ChevronDown
@@ -1550,6 +1579,7 @@ mod tests {
                 "Keyboard in pickers",
                 "Continuous scrolling during playback",
                 "Show hidden tracks",
+                "Legacy knobs",
                 "Show CPU and RAM meters",
                 "Show performance overlay",
                 "Project version size limit:",
@@ -1599,7 +1629,7 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert_eq!(toggles.len(), if cfg!(target_os = "ios") { 19 } else { 18 });
+        assert_eq!(toggles.len(), if cfg!(target_os = "ios") { 20 } else { 19 });
         for (label, field) in &toggles {
             let mut s = Settings::default();
             *field(&mut s) = !*field(&mut s);
@@ -1639,10 +1669,13 @@ mod tests {
                 "Mint",
                 "High Contrast A",
                 "High Contrast B",
-                "Graphite"
+                "Graphite",
+                "Session Gray",
+                "Console Blue",
+                "Rack Green"
             ]
         );
-        assert_eq!(values(Choice::Theme), (0..10).collect::<Vec<_>>());
+        assert_eq!(values(Choice::Theme), (0..13).collect::<Vec<_>>());
         assert_eq!(labels(Choice::Animation), ["Full", "Reduced", "Minimal"]);
         assert_eq!(values(Choice::Animation), [0, 1, 2]);
         // The buttons show the current item.
@@ -2144,7 +2177,7 @@ mod tests {
             let (u, t) = (m.u(1.0), m.t());
             let column_right = rig.width - 2.0 * u;
             let fills = fills(&rig);
-            assert_eq!(toggles().count(), 23);
+            assert_eq!(toggles().count(), 24);
             for r in toggles() {
                 let at = format!("ppp {ppp} scale {scale}: `{}`", r.label);
                 let control = rig.rect_of(row_id(index(r.label)));

@@ -226,6 +226,10 @@ pub struct Settings {
     /// `Show hidden tracks` (our own key): the playlist shows the tracks `Hide track` hid, dimmed. Off by default.
     #[serde(rename = "showHiddenTracks")]
     pub show_hidden_tracks: bool,
+    /// `Legacy knobs` (our own key): off, every theme draws the new arc knobs; on, the classic ring knobs of the
+    /// original app, whatever the theme asks for.
+    #[serde(rename = "legacyKnobs")]
+    pub legacy_knobs: bool,
     /// `Show CPU and RAM meters`.
     #[serde(rename = "showHardwareMeters")]
     pub hardware_meters: bool,
@@ -448,6 +452,7 @@ impl Default for Settings {
             haptic_feedback: true,
             show_hidden_tracks: false,
             hardware_meters: true,
+            legacy_knobs: false,
             lock_pads: true,
             last_audio_format: ExportFormat::Wav.id(),
             show_two_rows: false,
@@ -604,7 +609,11 @@ impl Settings {
 
     /// The theme in use: [`Self::custom_theme`]'s, else the built-in one `theme` names.
     pub fn theme(&self) -> Theme {
-        Theme::from_json(&self.custom_theme).unwrap_or_else(|_| theme_by_id(self.theme))
+        let mut theme =
+            Theme::from_json(&self.custom_theme).unwrap_or_else(|_| theme_by_id(self.theme));
+        // The app-wide knob switch beats the theme's own look option: the new arc knobs everywhere, or the classic ones.
+        theme.options.knob_arc = !self.legacy_knobs;
+        theme
     }
 
     /// The `ActivityInfo.SCREEN_ORIENTATION_*` constant `Screen orientation:` asks the Android activity for (an
@@ -913,6 +922,7 @@ mod tests {
             haptic_feedback: !d.haptic_feedback,
             show_hidden_tracks: !d.show_hidden_tracks,
             hardware_meters: !d.hardware_meters,
+            legacy_knobs: !d.legacy_knobs,
             lock_pads: !d.lock_pads,
             last_audio_format: 5,
             show_two_rows: !d.show_two_rows,
@@ -1107,9 +1117,22 @@ mod tests {
     }
 
     #[test]
+    fn the_new_knobs_draw_in_every_theme_until_legacy_knobs_is_on() {
+        for id in 0..13 {
+            let mut s = Settings {
+                theme: id,
+                ..Settings::default()
+            };
+            assert!(s.theme().options.knob_arc, "theme {id}");
+            s.legacy_knobs = true;
+            assert!(!s.theme().options.knob_arc, "theme {id} legacy");
+        }
+    }
+
+    #[test]
     fn out_of_range_values_load_as_defaults() {
         let s = Settings::load(&stored(
-            r#"{"theme": 10, "uiscale": 9, "soundModeAndr": 4, "mtmlevel": 1.5, "recInputGainDb": 30, "ghostnotes": false}"#,
+            r#"{"theme": 13, "uiscale": 9, "soundModeAndr": 4, "mtmlevel": 1.5, "recInputGainDb": 30, "ghostnotes": false}"#,
         ));
         assert_eq!(
             s,
@@ -1220,6 +1243,7 @@ mod tests {
                 "lastAudioFileFormat",
                 "lastScreen",
                 "lastSong",
+                "legacyKnobs",
                 "libraryFolders",
                 "lockpads",
                 "lowlatency",

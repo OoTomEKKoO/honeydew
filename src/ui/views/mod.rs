@@ -429,6 +429,8 @@ pub struct AppCtx<'a> {
     pub ghost_notes: bool,
     /// The automation view is on (the transport's A): a note clip's editor shows the channel's automation lanes.
     pub automation_view: bool,
+    /// The control touched last, as (channel id, target): the automation view shows its lane.
+    pub recent_control: Option<(i32, crate::song::AutomationTarget)>,
     /// The SETTINGS values (ghost notes, key names …). The settings tab edits them; the app applies and keeps
     /// what changed after the frame.
     pub settings: &'a mut Settings,
@@ -1314,6 +1316,7 @@ mod tests {
             settings: &mut Settings::default(),
             ghost_notes: true,
             automation_view: false,
+            recent_control: None,
             files: &mut files,
             edit: None,
             answer: None,

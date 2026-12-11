@@ -450,6 +450,15 @@ struct Drag {
     before: Option<(Vec<ClipRef>, Vec<TrackLane>)>,
 }
 
+/// What the timeline's haptics compare between the start and the end of a frame ([`Clips::feel`]).
+#[derive(Clone, PartialEq)]
+struct Feel {
+    selected: Option<ClipRef>,
+    group: usize,
+    drag: Option<(isize, Vec<Span>)>,
+    clips: usize,
+}
+
 /// A track (channel, lane) and its lane.
 type TrackLane = (usize, usize, Lane);
 
@@ -504,6 +513,53 @@ impl Clips {
     /// while off).
     #[allow(clippy::too_many_arguments)]
     pub fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+        app: &mut AppCtx,
+        grid: Rect,
+        rows: &[(usize, usize, Rect)],
+        axis: TimeAxis,
+        preview: Option<ClipKey>,
+        takes: &[LiveTake],
+        snap: Snap,
+    ) -> Option<Nav> {
+        let before = self.feel(app.song);
+        let nav = self.show_inner(ui, app, grid, rows, axis, preview, takes, snap);
+        // Haptics for the whole timeline in one place: a clip picked or let go, a drag starting, ending or stepping to
+        // the next snap position or track row, a clip added, split, combined or removed.
+        let after = self.feel(app.song);
+        if before != after {
+            if before.drag.is_some() != after.drag.is_some() || before.clips != after.clips {
+                crate::haptics::strong(ui.ctx());
+            } else {
+                crate::haptics::fine(ui.ctx());
+            }
+        }
+        nav
+    }
+
+    /// What the timeline's haptics watch: the selection, the drag with where it has put its clips, and the clip count.
+    fn feel(&self, song: &Song) -> Feel {
+        Feel {
+            selected: self.selected,
+            group: self.group.len(),
+            drag: self.drag.as_ref().map(|d| {
+                (
+                    d.rows_down,
+                    d.clips.iter().map(|c| c.2).collect::<Vec<Span>>(),
+                )
+            }),
+            clips: song
+                .channels
+                .iter()
+                .flat_map(|c| &c.lanes)
+                .map(|l| l.clips.len())
+                .sum(),
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn show_inner(
         &mut self,
         ui: &mut egui::Ui,
         app: &mut AppCtx,

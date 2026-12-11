@@ -976,12 +976,14 @@ impl SidePanel {
                 let surface = (c.menu_fill.to_color32(), 0.5);
                 let close = close_x(ui, cx, id.with("close"), cell, surface, CLOSE_ICON);
                 if close.clicked() {
+                    crate::haptics::strong(ui.ctx());
                     click = Some(PanelClick::Close);
                 }
                 if chrome.back {
                     let back = ui.interact(at.back, id.with("back"), Sense::click());
                     draw_icon(&painter, at.back, IconId::Previous, text, BACK_ICON, m);
                     if back.clicked() {
+                        crate::haptics::strong(ui.ctx());
                         click = Some(PanelClick::Back);
                     }
                 }
@@ -1007,6 +1009,7 @@ impl SidePanel {
                     let button_id = id.with(label.to_lowercase());
                     let response = outline_circle_button(ui, button_id, center, d, color, m);
                     if response.clicked() && enabled {
+                        crate::haptics::fine(ui.ctx());
                         match button {
                             SideButton::Search => {
                                 match self.search.shown() {
@@ -1196,6 +1199,7 @@ impl SidePanel {
                                 Sense::click(),
                             );
                             if response.clicked() {
+                                crate::haptics::fine(ui.ctx());
                                 click = Some(PanelClick::Row(pick));
                             }
                             continue;
@@ -1212,6 +1216,7 @@ impl SidePanel {
                                 click = Some(PanelClick::Drag(pick));
                             }
                             if response.clicked() {
+                                crate::haptics::fine(ui.ctx());
                                 click = Some(PanelClick::Row(pick));
                                 // Row flash on pick: every tap on an item row starts it over, a re-tap of the
                                 // picked row too; a tap in select mode only selects.
@@ -1220,6 +1225,7 @@ impl SidePanel {
                                 }
                             }
                             if selectable && response.secondary_clicked() {
+                                crate::haptics::strong(ui.ctx());
                                 let at = response.interact_pointer_pos().unwrap_or(rect.center());
                                 click = Some(PanelClick::Context(pick, at));
                             }
