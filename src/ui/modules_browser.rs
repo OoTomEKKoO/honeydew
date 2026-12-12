@@ -535,9 +535,6 @@ const MENU_ICON: f32 = 0.6;
 const NAME_LIMIT: usize = 255;
 /// The tail a too-long title keeps after its middle ellipsis.
 const TAIL_K: usize = 5;
-/// The tail a too-long breadcrumb keeps at most, as SONGS' (the nearest folders, and the bin's `30 days`, stay
-/// readable): its ellipsis then settles near the middle.
-const CRUMB_TAIL_K: usize = 40;
 /// The Back arrow's icon size factor.
 const BACK_ICON: f32 = 0.7;
 /// `text` alpha of a section header's band (disabled rows: [`DISABLED_ALPHA`]).
@@ -800,7 +797,11 @@ impl ModulesBrowser {
                 None
             }
             // The browser asks for no name and has no select mode.
-            PanelClick::Enter | PanelClick::Context(..) | PanelClick::Drag(_) | PanelClick::StartSelect(_) => None,
+            PanelClick::Enter
+            | PanelClick::Context(..)
+            | PanelClick::Drag(_)
+            | PanelClick::StartSelect(_)
+            | PanelClick::Crumb(_) => None,
         }
     }
 }
@@ -934,6 +935,8 @@ pub(crate) enum PanelClick<T> {
     /// A long press on the row that is already picked, outside select mode: the caller enters select mode with this
     /// row selected; the finger can then carry on over more rows (owner, 12.12.).
     StartSelect(T),
+    /// A tap on a part of the header's breadcrumb: go up to that part (0 is the root).
+    Crumb(usize),
 }
 
 /// The open panel's state: the search, the scroll, the slide-in. Make a fresh one each time it opens: every opening
@@ -976,6 +979,9 @@ pub(crate) struct SidePanel {
     scrub_last: Option<usize>,
     /// This press already picked its row (held a moment): its release is no second pick, and its long press no select.
     hold_picked: bool,
+    /// The breadcrumb's sideways scroll (points) and the path it was last placed for.
+    crumb_scroll: f32,
+    crumb_path: String,
     /// A category was opened (+1) or left (-1) at this input time: the rows glide in from that side (owner 12.12.).
     slide: Option<(f64, f32)>,
 }
@@ -1174,7 +1180,8 @@ impl SidePanel {
         };
         // Row `i`'s dot: later rows start a little after, ease-out.
         let swell = |lin: f32, i: usize| {
-            let t = (lin * (1.0 + CHECK_STAGGER * 14.0) - CHECK_STAGGER * i.min(14) as f32).clamp(0.0, 1.0);
+            let t = (lin * (1.0 + CHECK_STAGGER * 14.0) - CHECK_STAGGER * i.min(14) as f32)
+                .clamp(0.0, 1.0);
             1.0 - (1.0 - t).powi(3)
         };
         let outside =
@@ -1231,8 +1238,14 @@ impl SidePanel {
                     at.header.y_range(),
                 );
                 let (font, left) = (m.font_id(FontSize::Pt18), Align2::LEFT_CENTER);
-                let tail = if chrome.back { CRUMB_TAIL_K } else { TAIL_K };
-                truncated(&painter, title, left, chrome.title, font, text, tail);
+                if chrome.back {
+                    if let Some(part) = self.crumbs(ui, &painter, title, chrome, text, id, m) {
+                        crate::haptics::fine(ui.ctx());
+                        click = Some(PanelClick::Crumb(part));
+                    }
+                } else {
+                    truncated(&painter, title, left, chrome.title, font, text, TAIL_K);
+                }
                 let px = 1.0 / m.ppp();
                 let line = at.header.with_min_y(at.header.bottom() - px);
                 painter.rect_filled(line, 0.0, text);
@@ -1642,7 +1655,11 @@ impl SidePanel {
                                     let (o, p) =
                                         (i.pointer.press_origin()?, i.pointer.latest_pos()?);
                                     let t = i.time - i.pointer.press_start_time()?;
-                                    Some((t, crate::ui::gesture::left_calm(o, Some(p), m.u(1.0)), p - o))
+                                    Some((
+                                        t,
+                                        crate::ui::gesture::left_calm(o, Some(p), m.u(1.0)),
+                                        p - o,
+                                    ))
                                 });
                                 if selecting.is_none()
                                     && !self.hold_picked
@@ -1831,6 +1848,64 @@ impl SidePanel {
     pub(crate) fn end_search(&mut self) {
         self.search.end();
         self.refreshed();
+    }
+
+    /// The header's breadcrumb inside a folder: the parts in a line the finger moves sideways (it starts with the end
+    /// in view), a tap on a part going up to it ([`PanelClick::Crumb`], owner 12.12.). Gives the tapped part.
+    #[allow(clippy::too_many_arguments)]
+    fn crumbs(
+        &mut self,
+        ui: &mut eframe::egui::Ui,
+        painter: &eframe::egui::Painter,
+        area: Rect,
+        chrome: &Chrome,
+        text: Color32,
+        id: Id,
+        m: &Metrics,
+    ) -> Option<usize> {
+        let parts: Vec<&str> = chrome.title.trim_start().split(" | ").collect();
+        let font = m.font_id(FontSize::Pt18);
+        let sep = painter.layout_no_wrap(" | ".to_owned(), font.clone(), text.gamma_multiply(0.5));
+        let mut x = 0.0_f32;
+        let mut spans = Vec::new();
+        let mut galleys = Vec::new();
+        for (k, part) in parts.iter().enumerate() {
+            let ink = match k + 1 == parts.len() {
+                true => text,
+                false => text.gamma_multiply(0.7),
+            };
+            let galley = painter.layout_no_wrap((*part).to_owned(), font.clone(), ink);
+            spans.push((x, x + galley.size().x));
+            x += galley.size().x + sep.size().x;
+            galleys.push(galley);
+        }
+        let total = x - sep.size().x;
+        let max = (total - area.width()).max(0.0);
+        // A new path shows its end.
+        if self.crumb_path != chrome.title {
+            self.crumb_path = chrome.title.to_owned();
+            self.crumb_scroll = max;
+        }
+        let response = ui.interact(area, id.with("crumbs"), Sense::click_and_drag());
+        self.crumb_scroll = (self.crumb_scroll - response.drag_delta().x).clamp(0.0, max);
+        let clip = painter.with_clip_rect(area);
+        let left = area.left() - self.crumb_scroll;
+        for (k, galley) in galleys.into_iter().enumerate() {
+            let at = pos2(left + spans[k].0, area.center().y - galley.size().y / 2.0);
+            clip.galley(at, galley, text);
+            if k > 0 {
+                let at = pos2(left + spans[k - 1].1, area.center().y - sep.size().y / 2.0);
+                clip.galley(at, sep.clone(), text);
+            }
+        }
+        let tap = response
+            .clicked()
+            .then(|| response.interact_pointer_pos())
+            .flatten()?;
+        let x = tap.x - left;
+        spans
+            .iter()
+            .position(|(a, b)| x >= *a - m.u(0.3) && x <= *b + m.u(0.3))
     }
 
     /// The list was refreshed (a search, a folder entered or left, a sort, select mode): the audition strip turns off

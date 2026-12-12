@@ -258,7 +258,7 @@ impl SoundFontPicker {
             }
             // It asks for no name and has no select mode.
             PanelClick::Enter | PanelClick::Context(..) => None,
-            PanelClick::Drag(_) | PanelClick::StartSelect(_) => None,
+            PanelClick::Drag(_) | PanelClick::StartSelect(_) | PanelClick::Crumb(_) => None,
             PanelClick::Row(index) => {
                 open.current = Some(index);
                 Some(SoundFontAction::Patch {

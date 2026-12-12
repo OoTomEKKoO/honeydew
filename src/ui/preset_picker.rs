@@ -204,6 +204,8 @@ enum Go {
     Into(Vec<SongEntry>),
     /// Select mode: the row's selection toggles.
     Toggle(PathBuf),
+    /// A tap on the header's breadcrumb part: back up to that folder.
+    Crumb(usize),
     /// A long press on the picked row: select mode with this row selected.
     StartSelect(PathBuf),
     /// A secondary tap: select mode with the row selected, and the ≡ menu at this point.
@@ -991,6 +993,7 @@ impl PresetPicker {
                 trail.pop();
                 Go::Pick(Some(f.entry.path.clone()), trail)
             }
+            PanelClick::Crumb(part) => Go::Crumb(part),
             PanelClick::StartSelect(item) => match path_of(item) {
                 Some(path) => Go::StartSelect(path),
                 None => Go::Nothing,
@@ -1037,6 +1040,19 @@ impl PresetPicker {
                 match selection.iter().position(|p| *p == path) {
                     Some(at) => drop(selection.remove(at)),
                     None => selection.push(path),
+                }
+                return None;
+            }
+            Go::Crumb(part) => {
+                // The bin's trail starts at its own folder, which the breadcrumb's first part already is.
+                let target = part + usize::from(self.opened_from_bin_row());
+                if target < self.folders.len() {
+                    crate::haptics::fine(ctx);
+                    self.folders.truncate(target);
+                    self.search_return = None;
+                    self.panel.end_search();
+                    self.panel.refreshed();
+                    self.panel.scroll_y = 0.0;
                 }
                 return None;
             }
