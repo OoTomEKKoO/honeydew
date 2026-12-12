@@ -229,7 +229,7 @@ enum Popup {
     /// `Category...`: the tags as coloured chips to pick from (the sample picker's).
     Category,
     /// `Move to...`: the user's folders to move the selection into, by name and path.
-    MoveTo(Vec<(String, PathBuf)>),
+    MoveTo(PathBuf),
     /// `Find duplicates` is reading the files; a cancel button shows the progress.
     Scan,
     /// The duplicates it found, asked about: `Yes` moves them to `Recently Deleted`.
@@ -1137,12 +1137,10 @@ impl PresetPicker {
                 return;
             }
             Opt::MoveTo => {
-                let folders = self.user_folders(library);
-                self.popup = Some(match folders.is_empty() {
-                    true => {
-                        Popup::Message("There is no other folder yet. Create one first.".into())
-                    }
-                    false => Popup::MoveTo(folders),
+                // The popup walks the folders like the browser: it starts at the top folder.
+                self.popup = Some(match self.my_files.clone() {
+                    None => Popup::Message("There is no other folder yet. Create one first.".into()),
+                    Some(top) => Popup::MoveTo(top),
                 });
                 return;
             }
@@ -1173,77 +1171,82 @@ impl PresetPicker {
         }
     }
 
-    /// The user's folders a selection can move into, as `My Files › name › sub`, outermost first: the top folder
-    /// itself, then the folders below it, a few levels down.
-    fn user_folders(&self, library: &dyn SongLibrary) -> Vec<(String, PathBuf)> {
-        const DEPTH: usize = 4;
-        const MAX: usize = 80;
-        let Some(top) = self.my_files.clone() else {
-            return Vec::new();
-        };
-        let selected: Vec<&PathBuf> = self.selection.iter().flatten().collect();
-        let trash = self.trash.clone();
-        let mut out = Vec::new();
-        let mut level = vec![(MY_FILES.to_owned(), top)];
-        for _ in 0..DEPTH {
-            let mut next = Vec::new();
-            for (label, path) in &level {
-                let mut folders: Vec<SongEntry> = self
-                    .read_open(library, path)
-                    .into_iter()
-                    .filter(|e| e.is_folder && Some(&e.path) != trash.as_ref())
-                    .collect();
-                folders.sort_by(|a, b| natural(&a.name, &b.name));
-                for e in folders {
-                    // Never into itself, nor into what moves along.
-                    if selected.iter().any(|s| e.path.starts_with(s)) {
-                        continue;
-                    }
-                    next.push((format!("{label} > {}", e.name), e.path));
-                }
-            }
-            out.extend(next.iter().cloned());
-            level = next;
-            if out.len() >= MAX {
-                out.truncate(MAX);
-                break;
-            }
-        }
-        // The folder the files are in already is no target.
-        let here = self.folders.last().map(|f| &f.path);
-        out.retain(|(_, p)| Some(p) != here);
-        out
-    }
-
-    /// `Move to...`: the folders as a list in a popup; a pick cuts the selection and pastes it there.
+    /// `Move to...`: the folders as the browser walks them (the open folder's name big on top, `Move here`, `Up`, then
+    /// its subfolders; a tap on one goes into it). Not one huge tree (owner, 12.12.).
     fn move_popup(&mut self, ctx: &Context, cx: &UiCtx, id: Id, library: &mut dyn SongLibrary) {
-        let Some(Popup::MoveTo(folders)) = &self.popup else {
+        let Some(Popup::MoveTo(at)) = &self.popup else {
             return;
         };
-        let mut items = vec![PopupItem::header(0, 0, "Move to".to_owned())];
-        for (row, (label, _)) in folders.iter().enumerate() {
-            items.push(PopupItem::new(row, 0, row + 1, label.clone()));
+        let at = at.clone();
+        let Some(top) = self.my_files.clone() else {
+            self.popup = None;
+            return;
+        };
+        let selected: Vec<PathBuf> = self.selection.iter().flatten().cloned().collect();
+        let trash = self.trash.clone();
+        let mut subs: Vec<SongEntry> = self
+            .read_open(library, &at)
+            .into_iter()
+            .filter(|e| e.is_folder && Some(&e.path) != trash.as_ref())
+            // Never into what moves along.
+            .filter(|e| !selected.iter().any(|s| e.path.starts_with(s)))
+            .collect();
+        subs.sort_by(|a, b| natural(&a.name, &b.name));
+        // Where the open folder is below `My Files`.
+        let mut title = MY_FILES.to_owned();
+        if let Ok(rest) = at.strip_prefix(&top) {
+            for part in rest.components() {
+                title.push_str(" > ");
+                title.push_str(&part.as_os_str().to_string_lossy());
+            }
+        }
+        let here = self.folders.last().map(|f| f.path.clone());
+        let can_move = Some(&at) != here.as_ref();
+        let mut items = vec![PopupItem::header(0, 0, title)];
+        let mut next = 1;
+        let mut targets: Vec<(usize, Option<PathBuf>, bool)> = Vec::new();
+        if can_move {
+            items.push(PopupItem::new(next, 0, next, "Move here".to_owned()));
+            targets.push((next, Some(at.clone()), true));
+            next += 1;
+        }
+        if at != top {
+            items.push(PopupItem::new(next, 0, next, "Up".to_owned()));
+            targets.push((next, at.parent().map(Path::to_path_buf), false));
+            next += 1;
+        }
+        for e in &subs {
+            items.push(PopupItem::new(next, 0, next, format!("{} >", e.name)));
+            targets.push((next, Some(e.path.clone()), false));
+            next += 1;
         }
         let center = ctx.content_rect().center();
-        let result = modal(ctx, cx, id.with("move to"), center, &items);
-        let target = result
+        let result = modal(ctx, cx, id.with("move to").with(&at), center, &items);
+        let picked = result
             .selected
-            .and_then(|i| folders.get(i).map(|(_, p)| p.clone()));
-        if result.close {
-            self.popup = None;
-        }
-        if let Some(target) = target {
-            let picked = self.picked();
-            let from = self.folders.last().map(|f| f.path.clone());
-            self.actions.apply(Opt::Cut, picked, from, library);
-            let done = match self
-                .actions
-                .apply(Opt::Paste, Vec::new(), Some(target), library)
-            {
-                Step::Changed(done) => done,
-                _ => Ok(()),
-            };
-            self.changed(done);
+            .and_then(|i| targets.iter().find(|(n, ..)| *n == i).cloned());
+        match picked {
+            Some((_, Some(path), false)) => {
+                crate::haptics::fine(ctx);
+                self.popup = Some(Popup::MoveTo(path));
+            }
+            Some((_, Some(target), true)) => {
+                crate::haptics::strong(ctx);
+                self.popup = None;
+                let picked = self.picked();
+                let from = self.folders.last().map(|f| f.path.clone());
+                self.actions.apply(Opt::Cut, picked, from, library);
+                let done = match self
+                    .actions
+                    .apply(Opt::Paste, Vec::new(), Some(target), library)
+                {
+                    Step::Changed(done) => done,
+                    _ => Ok(()),
+                };
+                self.changed(done);
+            }
+            _ if result.close => self.popup = None,
+            _ => {}
         }
     }
 
