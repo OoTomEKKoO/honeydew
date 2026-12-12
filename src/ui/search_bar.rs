@@ -321,7 +321,7 @@ pub(crate) fn paint_row(painter: &Painter, cx: &UiCtx, rect: Rect, row: &RowLook
             let line = label
                 .with_min_y(name.bottom())
                 .with_max_y(name.bottom() + m.u(PLACE_LINE));
-            let font = m.font_id(FontSize::Pt12);
+            let font = m.font_id(FontSize::Pt14);
             draw(painter, name, left, row.name, font, ink, 0);
             let (font, dim) = (m.font_id(FontSize::Pt8), ink.gamma_multiply(PLACE_ALPHA));
             truncated(painter, line, left, place, font, dim, 0);

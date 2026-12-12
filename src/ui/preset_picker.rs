@@ -206,8 +206,6 @@ enum Go {
     Toggle(PathBuf),
     /// A tap on the header's breadcrumb part: back up to that folder.
     Crumb(usize),
-    /// A long press on the picked row: select mode with this row selected.
-    StartSelect(PathBuf),
     /// A secondary tap: select mode with the row selected, and the ≡ menu at this point.
     Context(PathBuf, Pos2),
     /// A filter chip: its tag toggles.
@@ -1047,10 +1045,6 @@ impl PresetPicker {
                 Go::Pick(Some(f.entry.path.clone()), trail)
             }
             PanelClick::Crumb(part) => Go::Crumb(part),
-            PanelClick::StartSelect(item) => match path_of(item) {
-                Some(path) => Go::StartSelect(path),
-                None => Go::Nothing,
-            },
             PanelClick::Drag(item) => drag_out(ctx, item),
         });
         self.panel = panel;
@@ -1107,16 +1101,6 @@ impl PresetPicker {
                 } else {
                     return None;
                 }
-            }
-            Go::StartSelect(path) => {
-                if self.selection.is_none() {
-                    self.panel.refreshed();
-                }
-                let selection = self.selection.get_or_insert_default();
-                if !selection.contains(&path) {
-                    selection.push(path);
-                }
-                return None;
             }
             Go::Context(path, at) => {
                 if self.selection.is_none() {

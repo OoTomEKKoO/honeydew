@@ -801,7 +801,6 @@ impl ModulesBrowser {
             PanelClick::Enter
             | PanelClick::Context(..)
             | PanelClick::Drag(_)
-            | PanelClick::StartSelect(_)
             | PanelClick::Crumb(_) => None,
         }
     }
@@ -933,9 +932,6 @@ pub(crate) enum PanelClick<T> {
     Back,
     /// A long press then a drag on an item row: the caller may drag it out ([`crate::ui::file_drag`]).
     Drag(T),
-    /// A long press on the row that is already picked, outside select mode: the caller enters select mode with this
-    /// row selected; the finger can then carry on over more rows (owner, 12.12.).
-    StartSelect(T),
     /// A tap on a part of the header's breadcrumb: go up to that part (0 is the root).
     Crumb(usize),
 }
@@ -1536,7 +1532,8 @@ impl SidePanel {
                 // Drags and the wheel scroll; rows sense clicks only, so a drag that starts on one still scrolls.
                 let rows = rows(self.search.query());
                 // A list with colours or filter chips draws all its rows in the smaller size, so that they line up.
-                let compact = !chrome.chips.is_empty() || rows.iter().any(|r| r.accent.is_some());
+                // The module lists' coloured rows are a little smaller; the sample lists keep the full row font (owner, 12.12.).
+                let compact = chrome.chips.is_empty() && rows.iter().any(|r| r.accent.is_some());
                 // Where each row starts and how tall it is: tiles are taller, and two of them share a line.
                 let tile_h = m.round_px(row_h * TILE_H);
                 let mut tops = Vec::with_capacity(rows.len());
@@ -1770,11 +1767,6 @@ impl SidePanel {
                                         crate::haptics::strong(ui.ctx());
                                         click = Some(PanelClick::Row(pick));
                                         self.scrub_last = Some(i);
-                                    } else if row.picked {
-                                        // The picked row held again: select mode, this row first.
-                                        crate::haptics::strong(ui.ctx());
-                                        click = Some(PanelClick::StartSelect(pick));
-                                        self.scrub_last = Some(i);
                                     }
                                 }
                                 // Rested and then moved along the list: it plays each row it passes (in select mode,
@@ -1797,7 +1789,7 @@ impl SidePanel {
                                 sideways = press.held
                                     && !self.scrub
                                     && rest.is_some_and(|(_, _, d)| {
-                                        d.length() > m.u(1.5) && d.x.abs() > d.y.abs()
+                                        d.length() > m.u(1.0) && d.x.abs() > d.y.abs()
                                     });
                             }
                             if !row.folder

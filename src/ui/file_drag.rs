@@ -53,7 +53,7 @@ const PULSE_DEPTH: f32 = 0.1;
 /// The dragged name's box: its height and side padding, and its gap above the pointer, in U.
 const LABEL_H: f32 = 1.0;
 const LABEL_PAD: f32 = 0.25;
-const LABEL_GAP: f32 = 1.4;
+const LABEL_GAP: f32 = 1.0;
 
 /// Marks this pass as one a browser was hidden in for the drag, so that it is not taken as closed ([`continuing`]).
 pub(crate) fn hidden_for_drag(ctx: &Context) {
@@ -770,7 +770,13 @@ pub fn end_frame(ctx: &Context, cx: &UiCtx) -> Option<Dropped> {
         let ink = c.text.to_color32();
         let galley = painter.layout_no_wrap(name.clone(), font, ink);
         let size = vec2(galley.size().x + 2.0 * m.u(LABEL_PAD), m.u(LABEL_H));
-        let rect = Rect::from_center_size(at - vec2(0.0, m.u(LABEL_GAP) + size.y / 2.0), size);
+        // Beside the finger, on the side with room, at its height: the drop mark above stays in sight.
+        let room_right = screen.right() - at.x > size.x + m.u(LABEL_GAP) + m.u(0.5);
+        let dx = match room_right {
+            true => m.u(LABEL_GAP) + size.x / 2.0,
+            false => -(m.u(LABEL_GAP) + size.x / 2.0),
+        };
+        let rect = Rect::from_center_size(at + vec2(dx, 0.0), size);
         let fill = c.menu_fill.to_color32();
         painter.rect(
             rect,
