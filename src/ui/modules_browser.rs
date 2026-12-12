@@ -1338,10 +1338,9 @@ impl SidePanel {
                                 eframe::egui::StrokeKind::Inside,
                             );
                         }
-                        let label = pos2(pill.left() + pad, pill.center().y);
                         strip_painter.text(
-                            label,
-                            Align2::LEFT_CENTER,
+                            pill.center(),
+                            Align2::CENTER_CENTER,
                             chip.label,
                             font.clone(),
                             ink_color,
