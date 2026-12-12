@@ -889,12 +889,15 @@ impl PresetPicker {
         let click = panel.show(ctx, cx, &chrome, |query| {
             // An empty query is the normal folder listing, even with the bar shown; any other lists what is below
             // the open folder.
-            let searching = !query.is_empty();
+            // A lit chip lists every matching sample below the open folder as well (owner, 12.12.).
+            let filtering = !self.tag_on.is_empty() || !self.shape_on.is_empty();
+            let searching = !query.is_empty() || filtering;
             let rows = match searching {
                 true => self.search_rows(query, lib),
                 false => self.rows(query),
             };
             let mut rows = rows;
+            let query_is_set = !query.is_empty();
             if !self.tag_on.is_empty() || !self.shape_on.is_empty() {
                 // The lit chips: samples of those tags and shapes only, folders stay to browse on.
                 let index = &self.tag_index;
@@ -909,6 +912,8 @@ impl PresetPicker {
                 rows.retain(|item| match item {
                     Item::Entry(e) if !e.is_folder => wanted(&e.path, &e.name),
                     Item::Found(f) if !f.entry.is_folder => wanted(&f.entry.path, &f.entry.name),
+                    // Folders only clutter the recursive list.
+                    Item::Found(_) => query_is_set,
                     _ => true,
                 });
             }
@@ -1506,7 +1511,8 @@ impl PresetPicker {
     fn shown(&self) -> Vec<&SongEntry> {
         let query = self.panel.query();
         let found = self.found.get().map(|found| matching(found, query));
-        match found.filter(|_| !query.is_empty()) {
+        let listing_below = !query.is_empty() || !self.tag_on.is_empty() || !self.shape_on.is_empty();
+        match found.filter(|_| listing_below) {
             Some(found) => found.into_iter().map(|f| &f.entry).collect(),
             None => (self.rows(query).into_iter())
                 .filter_map(|item| match item {
