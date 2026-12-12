@@ -1,10 +1,13 @@
-# ROADMAP.md – Plan des Forks, nach Kategorien (Stand 1.12., Slicer abgeschlossen)
+# ROADMAP.md – Plan des Forks, nach Kategorien (Stand 12.12.; Abschnitt 4 und „Erledigt am 12.12.“ aktuell)
 
 Der Besitzer sortiert hier; Claude trägt nach jedem Build nach. Kurzfassung: **was schon da ist**, **was als Nächstes kommt**,
 **was später kommt**, und **Ideen ohne Termin** (Parkplatz). Die ausführlichen alten Pläne mit Recherche stehen in
 `FORK_ARCHIV.md` (Abschnitt „Alter Plan bis 30.11."). Die Kennungen (A1, B3, C1 …) stammen aus diesem alten Plan. Entschieden am 30.11.: Kategorien passen so; **S-Pen/Stifteingabe ist gestrichen** (nicht auf der Roadmap, nicht im Parkplatz).
 
 Aufwand: **S** klein, **M** mittel, **L** groß.
+
+## Erledigt am 12.12. (Übersicht)
+Arc-Knobs in allen Themes plus „Legacy knobs“, vier neue Themes (Session Gray, Console Blue, Rack Green, Dark), Settings-Kategorien eingeklappt, Haptik in Timeline und Sample-Browser, Doppeltipp auf Navigator-Pille, Automation-Paket (Abschnitt 4).
 
 ## A. AKTUELLER PLAN (Besitzer, 4.12.) – Modulares Rack. Alles andere unten ist zurückgestellt.
 
@@ -85,12 +88,15 @@ Aufwand: **S** klein, **M** mittel, **L** groß.
 
 ## 4. Automation (P-Locks sind entfernt, siehe Ideenfriedhof)
 **Offen**
-- **Automation ausbauen, sodass Jammen Spaß macht** (Plan des Besitzers, 10.12.): alles Zeitliche ist Automation, Modulation bleibt im Rack. Aufnahme im „Touch“-Modus (ein Clip pro Parameter, nur beim aktiven Bewegen wird überschrieben), Anzeige im Clip-Editor so minimal wie möglich, Step-Eingabe schreibt Automation. Erst planen, dann bauen.
-- **Automation im Piano Roll zeichnen** (L, B3).
+- Snake-Map-Knopf und Lane abschalten; der Knob zeigt unter Snake-Modulation keine Bewegung.
 
 **Erledigt**
-- (P-Locks Stufe 1 im Piano Roll: gebaut und wieder entfernt, 10.12.)
+- Automation-Aufnahme (Touch/Latch/Write, ein Clip je Parameter, Gleiten zurück, Take über mehrere Clips wird ein Clip), gehaltener Regler spielt allein, kein Sprung beim Anfassen, A-Knopf klappt Lanes auf/zu, Combine für Automation-Clips (12.12.).
 - Zeichenmodus im Automations-Editor (Punkte/Zeichnen, glatt/Stufen).
+- (P-Locks Stufe 1 im Piano Roll: gebaut und wieder entfernt, 10.12.)
+
+**Gestrichen (Besitzer, 12.12.)**
+- Automation im MIDI-Clip-Editor ansehen/bearbeiten (Ghost-Noten, Lane-Tabs), Automation am MIDI-Clip befestigen, Kurve direkt in der Timeline bearbeiten, „Automation im Piano Roll zeichnen“.
 
 ## 5. Routing, Rack und Sequencing
 **Offen**
