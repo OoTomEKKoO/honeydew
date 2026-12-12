@@ -204,6 +204,8 @@ enum Go {
     Into(Vec<SongEntry>),
     /// Select mode: the row's selection toggles.
     Toggle(PathBuf),
+    /// A long press on the picked row: select mode with this row selected.
+    StartSelect(PathBuf),
     /// A secondary tap: select mode with the row selected, and the ≡ menu at this point.
     Context(PathBuf, Pos2),
     /// A filter chip: its tag toggles.
@@ -989,6 +991,10 @@ impl PresetPicker {
                 trail.pop();
                 Go::Pick(Some(f.entry.path.clone()), trail)
             }
+            PanelClick::StartSelect(item) => match path_of(item) {
+                Some(path) => Go::StartSelect(path),
+                None => Go::Nothing,
+            },
             PanelClick::Drag(item) => drag_out(ctx, item),
         });
         self.panel = panel;
@@ -1031,6 +1037,16 @@ impl PresetPicker {
                 match selection.iter().position(|p| *p == path) {
                     Some(at) => drop(selection.remove(at)),
                     None => selection.push(path),
+                }
+                return None;
+            }
+            Go::StartSelect(path) => {
+                if self.selection.is_none() {
+                    self.panel.refreshed();
+                }
+                let selection = self.selection.get_or_insert_default();
+                if !selection.contains(&path) {
+                    selection.push(path);
                 }
                 return None;
             }
@@ -1154,7 +1170,13 @@ impl PresetPicker {
                 let paths = self.shown().into_iter().map(|e| e.path.clone());
                 self.selection = Some(paths.collect());
             }
-            Step::Nothing => {}
+            Step::Nothing => {
+                // Cut leaves select mode: next comes the walk into the folder to paste in (owner, 12.12.).
+                if opt == Opt::Cut {
+                    self.selection = None;
+                    self.panel.refreshed();
+                }
+            }
             Step::Ask(renaming, text) => {
                 let title = match renaming {
                     Some(_) => "Enter name",

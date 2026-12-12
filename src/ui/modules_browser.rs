@@ -800,7 +800,7 @@ impl ModulesBrowser {
                 None
             }
             // The browser asks for no name and has no select mode.
-            PanelClick::Enter | PanelClick::Context(..) | PanelClick::Drag(_) => None,
+            PanelClick::Enter | PanelClick::Context(..) | PanelClick::Drag(_) | PanelClick::StartSelect(_) => None,
         }
     }
 }
@@ -931,6 +931,9 @@ pub(crate) enum PanelClick<T> {
     Back,
     /// A long press then a drag on an item row: the caller may drag it out ([`crate::ui::file_drag`]).
     Drag(T),
+    /// A long press on the row that is already picked, outside select mode: the caller enters select mode with this
+    /// row selected; the finger can then carry on over more rows (owner, 12.12.).
+    StartSelect(T),
 }
 
 /// The open panel's state: the search, the scroll, the slide-in. Make a fresh one each time it opens: every opening
@@ -971,12 +974,18 @@ pub(crate) struct SidePanel {
     scrub_decided: bool,
     /// The row the scrub played last, so that a row plays once while the finger is on it.
     scrub_last: Option<usize>,
+    /// This press already picked its row (held a moment): its release is no second pick, and its long press no select.
+    hold_picked: bool,
     /// A category was opened (+1) or left (-1) at this input time: the rows glide in from that side (owner 12.12.).
     slide: Option<(f64, f32)>,
 }
 
 /// How long (seconds) the rows glide in after a category opens or closes.
 const SLIDE_SECS: f64 = 0.22;
+
+/// How long (seconds) a finger rests on a sample row before the row is picked and its audition starts (owner, 12.12.:
+/// a hold only picks; a drag down scrolls).
+const HOLD_PICK_S: f64 = 0.12;
 
 /// How near the list's top or bottom edge (in U) the finger scrolls the list along while it scrubs, and how fast (U per
 /// second) at the very edge.
@@ -1444,6 +1453,7 @@ impl SidePanel {
                     self.scrub = false;
                     self.scrub_decided = false;
                     self.scrub_last = None;
+                    self.hold_picked = false;
                 }
                 if self.scrub {
                     moved = 0.0;
@@ -1595,29 +1605,60 @@ impl SidePanel {
                                 Sense::click(),
                             );
                             if !row.folder && self.scrub_enabled {
-                                // A long press, then a move, decides: along the list it scrubs (the row under the
-                                // finger plays once as it passes, or in select mode is selected); across it the row
-                                // is dragged out ([`crate::ui::file_drag`]).
-                                let held = crate::ui::gesture::press(
+                                let press = crate::ui::gesture::press(
                                     ui,
                                     &mut response.clone(),
                                     m,
                                     eframe::egui::Vec2::length,
-                                )
-                                .held;
-                                // Held and then moved: a long press that stays put is the row's context menu.
-                                let travel = ui.input(|i| {
+                                );
+                                // How long this press has rested, and whether it has left the calm zone.
+                                let rest = ui.input(|i| {
                                     let (o, p) =
                                         (i.pointer.press_origin()?, i.pointer.latest_pos()?);
-                                    crate::ui::gesture::left_calm(o, Some(p), m.u(1.0))
-                                        .then(|| p - o)
+                                    let t = i.time - i.pointer.press_start_time()?;
+                                    Some((t, crate::ui::gesture::left_calm(o, Some(p), m.u(1.0)), p - o))
                                 });
-                                if let (true, false, Some(d)) = (held, self.scrub_decided, travel) {
+                                if selecting.is_none()
+                                    && !self.hold_picked
+                                    && !row.picked
+                                    && response.is_pointer_button_down_on()
+                                    && let Some((t, left, _)) = rest
+                                    && !left
+                                {
+                                    if t >= HOLD_PICK_S {
+                                        // Resting on a sample picks it (its audition starts); no second pick on release.
+                                        self.hold_picked = true;
+                                        crate::haptics::fine(ui.ctx());
+                                        click = Some(PanelClick::Row(pick));
+                                        self.flash = Some((i, row.name.to_owned(), now));
+                                    } else {
+                                        ctx.request_repaint_after_secs((HOLD_PICK_S - t) as f32);
+                                    }
+                                }
+                                if press.long && !self.hold_picked {
+                                    if selecting.is_some() {
+                                        // Select mode: the row under the long press is selected, and the finger can
+                                        // carry on over more.
+                                        crate::haptics::strong(ui.ctx());
+                                        click = Some(PanelClick::Row(pick));
+                                        self.scrub_last = Some(i);
+                                    } else if row.picked {
+                                        // The picked row held again: select mode, this row first.
+                                        crate::haptics::strong(ui.ctx());
+                                        click = Some(PanelClick::StartSelect(pick));
+                                        self.scrub_last = Some(i);
+                                    }
+                                }
+                                // Held and then moved along the list in select mode: it selects each row it passes;
+                                // across the list the row is dragged out ([`crate::ui::file_drag`]).
+                                let travel = rest.filter(|(_, left, _)| *left).map(|(.., d)| d);
+                                let in_select = selecting.is_some() || self.scrub_last.is_some();
+                                if let (true, false, Some(d), true) =
+                                    (press.held, self.scrub_decided, travel, in_select)
+                                {
                                     self.scrub_decided = true;
                                     if d.y.abs() >= d.x.abs() {
                                         self.scrub = true;
-                                        self.scrub_last = None;
-                                        crate::haptics::strong(ui.ctx());
                                     }
                                 }
                             }
@@ -1639,7 +1680,7 @@ impl SidePanel {
                                     self.flash = Some((i, row.name.to_owned(), now));
                                 }
                             }
-                            if response.clicked() {
+                            if response.clicked() && !self.hold_picked {
                                 crate::haptics::fine(ui.ctx());
                                 click = Some(PanelClick::Row(pick));
                                 // Row flash on pick: every tap on an item row starts it over, a re-tap of the
@@ -1648,7 +1689,7 @@ impl SidePanel {
                                     self.flash = Some((i, row.name.to_owned(), now));
                                 }
                             }
-                            if selectable && response.secondary_clicked() {
+                            if selectable && !self.scrub_enabled && response.secondary_clicked() {
                                 crate::haptics::strong(ui.ctx());
                                 let at = response.interact_pointer_pos().unwrap_or(rect.center());
                                 click = Some(PanelClick::Context(pick, at));
