@@ -55,6 +55,20 @@ const LABEL_H: f32 = 1.5;
 const LABEL_PAD: f32 = 0.25;
 const LABEL_GAP: f32 = 0.25;
 
+/// Marks this pass as one a browser was hidden in for the drag, so that it is not taken as closed ([`continuing`]).
+pub(crate) fn hidden_for_drag(ctx: &Context) {
+    let pass = ctx.cumulative_pass_nr();
+    ctx.data_mut(|d| d.insert_temp(Id::new("drag_hidden_pass"), pass));
+}
+
+/// Whether a browser last drawn in pass `last` goes on in this one: it was drawn right before, or hidden for a drag
+/// right before (the sample browser keeps its search, folder and scroll across a drag onto the playlist, owner 12.12.).
+pub(crate) fn continuing(ctx: &Context, last: u64) -> bool {
+    let pass = ctx.cumulative_pass_nr();
+    last + 1 == pass
+        || ctx.data(|d| d.get_temp::<u64>(Id::new("drag_hidden_pass"))) == Some(pass.saturating_sub(1))
+}
+
 /// Where a drop on the playlist lands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Place {

@@ -137,7 +137,7 @@ impl State {
 /// does.
 fn opening(state: &mut State, ui: &egui::Ui) -> bool {
     let pass = ui.ctx().cumulative_pass_nr();
-    if state.pass + 1 != pass {
+    if !crate::ui::file_drag::continuing(ui.ctx(), state.pass) {
         state.picker = None;
         (state.made, state.picked, state.last) = (None, None, None);
         (state.loading, state.closing) = (None, false);

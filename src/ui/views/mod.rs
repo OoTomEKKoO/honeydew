@@ -734,6 +734,7 @@ impl Slots {
             | Overlay::MainMenu(_)
                 if crate::ui::file_drag::dragging(ui.ctx()) =>
             {
+                crate::ui::file_drag::hidden_for_drag(ui.ctx());
                 None
             }
             Overlay::MainMenu(tab) => main_menu::show(

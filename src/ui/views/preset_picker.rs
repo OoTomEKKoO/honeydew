@@ -463,7 +463,7 @@ pub fn show(
         return Some(Nav::Close);
     };
     let pass = ui.ctx().cumulative_pass_nr();
-    if state.pass + 1 != pass {
+    if !crate::ui::file_drag::continuing(ui.ctx(), state.pass) {
         state.picker = None;
         state.loading = None;
         state.closing = false;

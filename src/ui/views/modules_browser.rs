@@ -59,7 +59,7 @@ pub fn show(
     clipboard: &[ModuleInstance],
 ) -> Option<Nav> {
     let pass = ui.ctx().cumulative_pass_nr();
-    if state.pass + 1 != pass {
+    if !crate::ui::file_drag::continuing(ui.ctx(), state.pass) {
         // Its ordering is the stored one, applied at each opening. Back from a list in its place: no slide-in.
         let back = std::mem::take(&mut picker.back_to_modules);
         state.browser = match back {
