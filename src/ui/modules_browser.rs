@@ -987,6 +987,10 @@ const SLIDE_SECS: f64 = 0.22;
 /// a hold only picks; a drag down scrolls).
 const HOLD_PICK_S: f64 = 0.12;
 
+/// The selection dots' swell: its length (seconds) and each row's delay behind the one above (share of the length).
+const CHECK_SECS: f64 = 0.3;
+const CHECK_STAGGER: f32 = 0.03;
+
 /// How near the list's top or bottom edge (in U) the finger scrolls the list along while it scrubs, and how fast (U per
 /// second) at the very edge.
 const SCRUB_EDGE: f32 = 1.5;
@@ -1150,7 +1154,29 @@ impl SidePanel {
         let selectable =
             (chrome.buttons.iter()).any(|b| matches!(b, SideButton::Toggle(_, _, true)));
         // The checkboxes grow in as select mode starts.
-        let checks = selecting.map(|_| anim::browser_slide(anim::elapsed(ctx, id.with("select"))));
+        // The selection dots swell out of nothing, row after row from the top, on the clock (not per frame, so a slow
+        // frame of a big folder cannot show them half grown first, owner 12.12.): 0 → 1 over `CHECK_SECS`.
+        let checks = match selecting {
+            Some(_) if anim::enabled(ctx) => {
+                let (key, now) = (id.with("select since"), ctx.input(|i| i.time));
+                let since = ctx.data_mut(|d| *d.get_temp_mut_or_insert_with(key, || now));
+                let lin = (((now - since) / CHECK_SECS) as f32).clamp(0.0, 1.0);
+                if lin < 1.0 {
+                    ctx.request_repaint();
+                }
+                Some(lin)
+            }
+            Some(_) => Some(1.0),
+            None => {
+                ctx.data_mut(|d| d.remove::<f64>(id.with("select since")));
+                None
+            }
+        };
+        // Row `i`'s dot: later rows start a little after, ease-out.
+        let swell = |lin: f32, i: usize| {
+            let t = (lin * (1.0 + CHECK_STAGGER * 14.0) - CHECK_STAGGER * i.min(14) as f32).clamp(0.0, 1.0);
+            1.0 - (1.0 - t).powi(3)
+        };
         let outside =
             backdrop.clicked() || backdrop.secondary_clicked() || backdrop.middle_clicked();
         let mut click = outside.then_some(PanelClick::Close);
@@ -1697,11 +1723,11 @@ impl SidePanel {
                             look.pressed = response.is_pointer_button_down_on();
                             look.hovered = crate::ui::widgets::hovered(ui, &response);
                             let selected = matches!(row.kind, RowKind::Selected(_));
-                            look.select = checks.map(|t| (t, selected));
+                            look.select = checks.map(|t| (swell(t, i), selected));
                         }
                         RowKind::Disabled => {
                             look.ink = text.gamma_multiply(DISABLED_ALPHA);
-                            look.select = checks.map(|t| (t, false));
+                            look.select = checks.map(|t| (swell(t, i), false));
                         }
                     }
                     if (self.flash.as_ref()).is_some_and(|(f, name, _)| *f == i && name == row.name)
