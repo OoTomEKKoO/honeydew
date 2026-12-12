@@ -1281,7 +1281,7 @@ fn every_row_is_in_fontsize_4_and_the_button_labels_in_8_pt() {
     inner.open_section("INSTRUMENTS");
     assert_eq!(inner.font_size("3x Osc"), pt(FontSize::Pt12));
     let d = m.u(BUTTON_D);
-    for label in ["Sort"] {
+    for label in ["Sort", "Clear"] {
         let size = rig.font_size(label);
         assert!(
             size <= pt(FontSize::Pt8) && size > pt(FontSize::Pt6),
