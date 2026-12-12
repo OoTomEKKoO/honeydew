@@ -2323,7 +2323,8 @@ fn an_open_search_shows_1_5_u_rows_with_the_folder_path_small_and_dimmed_under_t
     );
     assert_eq!(row_h(&rig, 0), m.round_px(m.u(1.5)));
     // A found preset's name in FontSize 3, which leaves room for its path in the row.
-    assert_eq!(font_size(&rig, "Round"), m.font_id(FontSize::Pt12).size);
+    // A size up from before, as the owner asked (12.12.).
+    assert_eq!(font_size(&rig, "Round"), m.font_id(FontSize::Pt14).size);
     let (name, place) = (rig.find("Round").0, rig.find("Bass").0);
     assert!(place.top() > name.top(), "the path is under the name");
     assert_eq!(font_size(&rig, "Bass"), m.font_id(FontSize::Pt8).size);
@@ -2539,7 +2540,7 @@ fn a_found_folder_shows_with_its_path_and_a_tap_opens_it_and_ends_the_search() {
     );
     assert!(rig.find(MY_FILES).0.top() > rig.find("Vocal").0.top());
     assert_eq!(row_h(&rig, 0), m.round_px(m.u(1.5)));
-    assert_eq!(font_size(&rig, "Vocal"), m.font_id(FontSize::Pt12).size);
+    assert_eq!(font_size(&rig, "Vocal"), m.font_id(FontSize::Pt14).size);
     assert_eq!(rig.click_text("Vocal"), None);
     // Inside it, with the trail from the root: the search is over.
     assert!(rig.shows("Plate") && rig.shows("     Reverb | My Files | Vocal"));

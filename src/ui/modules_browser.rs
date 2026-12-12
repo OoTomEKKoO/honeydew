@@ -1742,14 +1742,12 @@ impl SidePanel {
                                         ctx.request_repaint_after_secs((HOLD_PICK_S - t) as f32);
                                     }
                                 }
-                                if press.long && !self.hold_picked {
-                                    if selecting.is_some() {
-                                        // Select mode: the row under the long press is selected, and the finger can
-                                        // carry on over more.
-                                        crate::haptics::strong(ui.ctx());
-                                        click = Some(PanelClick::Row(pick));
-                                        self.scrub_last = Some(i);
-                                    }
+                                // Select mode: the row under the long press is selected, and the finger can carry on
+                                // over more.
+                                if press.long && !self.hold_picked && selecting.is_some() {
+                                    crate::haptics::strong(ui.ctx());
+                                    click = Some(PanelClick::Row(pick));
+                                    self.scrub_last = Some(i);
                                 }
                                 // Rested and then moved along the list: it plays each row it passes (in select mode,
                                 // selects each); held long and moved across it, the row is dragged out
