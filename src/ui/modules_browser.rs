@@ -221,11 +221,25 @@ pub(crate) fn tag_color(tag: crate::ui::sample_tags::Tag) -> Color32 {
     let hex = match tag {
         Tag::Kick => 0xef6f6c,
         Tag::Snare => 0xf2a65a,
+        Tag::Clap => 0xd98b5f,
         Tag::Hat => 0xf2c744,
+        Tag::Cymbal => 0xe6d98a,
+        Tag::Tom => 0xc9a37e,
         Tag::Perc => 0xe58ccf,
+        Tag::Sub808 => 0xb06fe0,
         Tag::Bass => 0x7bd88f,
-        Tag::Synth => 0xb48cf2,
         Tag::Vocal => 0x8bc7ff,
+        Tag::Lead => 0xff8fa3,
+        Tag::Pad => 0x9fb0ff,
+        Tag::Pluck => 0xc9e05a,
+        Tag::Keys => 0xe4e08a,
+        Tag::Guitar => 0xd6b3ff,
+        Tag::Strings => 0x5fb4e8,
+        Tag::Brass => 0xc88f3c,
+        Tag::Synth => 0xb48cf2,
+        Tag::Riser => 0x7be0b5,
+        Tag::Noise => 0xa5adbb,
+        Tag::Ambient => 0x7fa6c9,
         Tag::Fx => 0x6fd3c8,
     };
     Color32::from_rgb((hex >> 16) as u8, (hex >> 8) as u8, hex as u8)
@@ -735,11 +749,18 @@ impl ModulesBrowser {
                             continue;
                         }
                         let label = here.or_else(|| section_of(entry));
+                        // The actions (Paste, Rack Preset, Instrument) have no category: in a hit list they wear a
+                        // grey `Action` pill, so that every hit ends in a chip.
+                        let action =
+                            matches!(entry, Entry::Paste | Entry::RackPreset | Entry::Instrument);
                         list.push(PanelRow {
                             accent: label.map(section_color),
                             mark: match (start, label) {
                                 (false, Some(l)) => {
                                     Some(Mark::Pill(section_name(l), section_color(l)))
+                                }
+                                (false, None) if action => {
+                                    Some(Mark::Pill("Action", section_color("TOOLS")))
                                 }
                                 _ => None,
                             },
@@ -938,7 +959,19 @@ pub(crate) struct SidePanel {
     /// Row flash on pick: the item row last tapped, by index and name (a list read again may move another row to that
     /// index: the flash then shows on none), and when (input time, in seconds), while its flash runs.
     flash: Option<(usize, String, f64)>,
+    /// Hold-and-drag over the rows plays each one the finger passes (a sample picker's, owner 12.12.): turned on by the
+    /// picker.
+    pub scrub_enabled: bool,
+    /// A long press on a row started a scrub that the finger still carries on.
+    scrub: bool,
+    /// The row the scrub played last, so that a row plays once while the finger is on it.
+    scrub_last: Option<usize>,
 }
+
+/// How near the list's top or bottom edge (in U) the finger scrolls the list along while it scrubs, and how fast (U per
+/// second) at the very edge.
+const SCRUB_EDGE: f32 = 1.5;
+const SCRUB_SPEED: f32 = 14.0;
 
 /// The name field over the list ([`SidePanel::ask`]).
 struct Prompt {
@@ -1395,8 +1428,27 @@ impl SidePanel {
                 }
                 let drag = ui.interact(list, id.with("list"), Sense::drag());
                 let mut moved = drag.drag_delta().y;
-                // A row dragged out of the list leaves it where it is.
-                if crate::ui::file_drag::dragging(ctx) {
+                let finger = ui.input(|i| i.pointer.latest_pos());
+                // A scrub ends with the finger's lift; while it runs the list does not follow the finger, it scrolls
+                // only when the finger nears its top or bottom edge.
+                if !ui.input(|i| i.pointer.any_down()) {
+                    self.scrub = false;
+                    self.scrub_last = None;
+                }
+                if self.scrub {
+                    moved = 0.0;
+                    if let Some(p) = finger {
+                        let edge = m.u(SCRUB_EDGE);
+                        let near = |d: f32| ((edge - d) / edge).clamp(0.0, 1.0);
+                        let (up, down) = (near(p.y - list.top()), near(list.bottom() - p.y));
+                        let dt = ui.input(|i| i.stable_dt).min(0.1);
+                        moved += (up - down) * m.u(SCRUB_SPEED) * dt;
+                        if up > 0.0 || down > 0.0 {
+                            ctx.request_repaint();
+                        }
+                    }
+                } else if crate::ui::file_drag::dragging(ctx) {
+                    // A row dragged out of the list leaves it where it is.
                     moved = 0.0;
                 } else if drag.contains_pointer() {
                     moved += ui.input(|i| i.smooth_scroll_delta.y);
@@ -1519,8 +1571,49 @@ impl SidePanel {
                                 row_id,
                                 Sense::click(),
                             );
-                            if !row.folder && crate::ui::file_drag::row_dragged(ui, &response, m) {
+                            if !row.folder && self.scrub_enabled && selecting.is_none() {
+                                // A long press, then a move, starts a scrub; the row under the finger plays once as it passes.
+                                let held = crate::ui::gesture::press(
+                                    ui,
+                                    &mut response.clone(),
+                                    m,
+                                    eframe::egui::Vec2::length,
+                                )
+                                .held;
+                                // Held and then moved: a long press that stays put is the row's context menu.
+                                let moved_off = ui.input(|i| {
+                                    (i.pointer.press_origin()).is_some_and(|o| {
+                                        crate::ui::gesture::left_calm(
+                                            o,
+                                            i.pointer.latest_pos(),
+                                            m.u(1.0),
+                                        )
+                                    })
+                                });
+                                if held && moved_off && !self.scrub {
+                                    self.scrub = true;
+                                    self.scrub_last = None;
+                                    crate::haptics::strong(ui.ctx());
+                                }
+                            }
+                            let inside = finger.is_some_and(|p| list.contains(p));
+                            // The file drag-out ([`crate::ui::file_drag`]) starts only where the finger left the list;
+                            // inside it a long press scrubs.
+                            if !row.folder
+                                && !(self.scrub && inside)
+                                && crate::ui::file_drag::row_dragged(ui, &response, m)
+                            {
                                 click = Some(PanelClick::Drag(pick));
+                            }
+                            if self.scrub
+                                && !row.folder
+                                && self.scrub_last != Some(i)
+                                && finger.is_some_and(|p| rect.intersect(list).contains(p))
+                            {
+                                self.scrub_last = Some(i);
+                                crate::haptics::fine(ui.ctx());
+                                click = Some(PanelClick::Row(pick));
+                                self.flash = Some((i, row.name.to_owned(), now));
                             }
                             if response.clicked() {
                                 crate::haptics::fine(ui.ctx());

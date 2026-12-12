@@ -71,7 +71,7 @@ use std::iter::Peekable;
 use std::path::{Path, PathBuf};
 use std::str::Chars;
 
-use eframe::egui::{Context, Id, Pos2};
+use eframe::egui::{self, Align2, Color32, Context, Id, Order, Pos2, Rect, Sense, pos2, vec2};
 
 use crate::content;
 use crate::project_files::content::{FOLD_CASE, inside};
@@ -87,7 +87,7 @@ use crate::ui::modules_browser::{
 };
 use crate::ui::picker_preview::{KeyStrip, Play, SampleStrip, Sound};
 use crate::ui::popup::{self, PopupItem, PopupResult};
-use crate::ui::sample_tags::{Shape, Tag, shape_of, tag_of};
+use crate::ui::sample_tags::{Shape, Tag, TagIndex, shape_of};
 use crate::ui::search_bar::{Found, Mark, Walk, matching};
 use crate::ui::{UiCtx, views};
 
@@ -226,6 +226,10 @@ enum Popup {
     Message(String),
     /// `Delete permanently`'s question, with `Yes` / `No`.
     Confirm(String),
+    /// `Category...`: the tags as coloured chips to pick from (the sample picker's).
+    Category,
+    /// `Move to...`: the user's folders to move the selection into, by name and path.
+    MoveTo(Vec<(String, PathBuf)>),
 }
 
 /// The open picker's state. Make a fresh one each time it opens.
@@ -237,6 +241,8 @@ pub struct PresetPicker {
     tags: bool,
     /// The tags whose chips are lit: only samples with one of them are listed (folders always).
     tag_on: Vec<Tag>,
+    /// The user's own tags of samples, over what their names say ([`Self::with_tags`]).
+    tag_index: TagIndex,
     /// The same for one-shots and loops; both kinds of filter narrow the list down together.
     shape_on: Vec<Shape>,
     my_files: Option<PathBuf>,
@@ -315,6 +321,7 @@ impl PresetPicker {
             title: title.into(),
             tags: false,
             tag_on: Vec::new(),
+            tag_index: TagIndex::default(),
             shape_on: Vec::new(),
             my_files,
             exts: vec![ext],
@@ -380,6 +387,8 @@ impl PresetPicker {
     /// A sample picker: rows tagged by their names, a line of filter chips, the search line in sight.
     pub fn with_tags(mut self) -> Self {
         self.tags = true;
+        self.tag_index = TagIndex::load(self.my_files.as_deref());
+        self.panel.scrub_enabled = true;
         self.panel.show_search_line();
         self
     }
@@ -669,7 +678,12 @@ impl PresetPicker {
     /// What the ≡ file actions moved (`Some` where to) or deleted since the last call, oldest first, for the open
     /// song's file to follow, as SONGS' moves do ([`crate::project_files::ProjectFiles::path_moved`]).
     pub fn take_moves(&mut self) -> Vec<(PathBuf, Option<PathBuf>)> {
-        self.actions.take_moves()
+        let moves = self.actions.take_moves();
+        // A tag the user chose follows its file.
+        for (from, to) in &moves {
+            self.tag_index.moved(from, to.as_deref());
+        }
+        moves
     }
 
     /// The sample strip stops, if it plays (take its plays after).
@@ -769,8 +783,13 @@ impl PresetPicker {
             "preset_picker"
         });
         // Before the panel, which would take Escape.
-        if let Some(popup) = &self.popup {
-            self.popup_shown(popup_items(popup, self.menu_state()), ctx, cx, id, library);
+        match &self.popup {
+            Some(Popup::Category) => self.category_popup(ctx, cx, id),
+            Some(Popup::MoveTo(_)) => self.move_popup(ctx, cx, id, library),
+            Some(popup) => {
+                self.popup_shown(popup_items(popup, self.menu_state()), ctx, cx, id, library);
+            }
+            None => {}
         }
         if self.folders.is_empty() && self.factory_listing.is_none() {
             self.read_factory(library);
@@ -830,21 +849,26 @@ impl PresetPicker {
             let mut rows = rows;
             if !self.tag_on.is_empty() || !self.shape_on.is_empty() {
                 // The lit chips: samples of those tags and shapes only, folders stay to browse on.
-                let wanted = |name: &str| {
+                let index = &self.tag_index;
+                let wanted = |path: &Path, name: &str| {
                     (self.tag_on.is_empty()
-                        || tag_of(name).is_some_and(|tag| self.tag_on.contains(&tag)))
+                        || index
+                            .tag(path, name)
+                            .is_some_and(|tag| self.tag_on.contains(&tag)))
                         && (self.shape_on.is_empty()
                             || shape_of(name).is_some_and(|shape| self.shape_on.contains(&shape)))
                 };
                 rows.retain(|item| match item {
-                    Item::Entry(e) if !e.is_folder => wanted(&e.name),
-                    Item::Found(f) if !f.entry.is_folder => wanted(&f.entry.name),
+                    Item::Entry(e) if !e.is_folder => wanted(&e.path, &e.name),
+                    Item::Found(f) if !f.entry.is_folder => wanted(&f.entry.path, &f.entry.name),
                     _ => true,
                 });
             }
             let tagged = |item: Item| match (self.tags, item) {
-                (true, Item::Entry(e)) if !e.is_folder => tag_of(&e.name),
-                (true, Item::Found(f)) if !f.entry.is_folder => tag_of(&f.entry.name),
+                (true, Item::Entry(e)) if !e.is_folder => self.tag_index.tag(&e.path, &e.name),
+                (true, Item::Found(f)) if !f.entry.is_folder => {
+                    self.tag_index.tag(&f.entry.path, &f.entry.name)
+                }
                 _ => None,
             };
             rows.into_iter()
@@ -1032,6 +1056,23 @@ impl PresetPicker {
 
     /// Does the ≡ menu's `opt` on the selection.
     fn apply(&mut self, opt: Opt, library: &mut dyn SongLibrary) {
+        match opt {
+            Opt::Category => {
+                self.popup = Some(Popup::Category);
+                return;
+            }
+            Opt::MoveTo => {
+                let folders = self.user_folders(library);
+                self.popup = Some(match folders.is_empty() {
+                    true => {
+                        Popup::Message("There is no other folder yet. Create one first.".into())
+                    }
+                    false => Popup::MoveTo(folders),
+                });
+                return;
+            }
+            _ => {}
+        }
         let dir = self.folders.last().map(|f| f.path.clone());
         match self.actions.apply(opt, self.picked(), dir, library) {
             Step::SelectAll => {
@@ -1054,6 +1095,193 @@ impl PresetPicker {
                 self.listing = None;
                 self.failed(done);
             }
+        }
+    }
+
+    /// The user's folders a selection can move into, as `My Files › name › sub`, outermost first: the top folder
+    /// itself, then the folders below it, a few levels down.
+    fn user_folders(&self, library: &dyn SongLibrary) -> Vec<(String, PathBuf)> {
+        const DEPTH: usize = 4;
+        const MAX: usize = 80;
+        let Some(top) = self.my_files.clone() else {
+            return Vec::new();
+        };
+        let selected: Vec<&PathBuf> = self.selection.iter().flatten().collect();
+        let trash = self.trash.clone();
+        let mut out = vec![(MY_FILES.to_owned(), top.clone())];
+        let mut level = vec![(MY_FILES.to_owned(), top)];
+        for _ in 0..DEPTH {
+            let mut next = Vec::new();
+            for (label, path) in &level {
+                let mut folders: Vec<SongEntry> = self
+                    .read_open(library, path)
+                    .into_iter()
+                    .filter(|e| e.is_folder && Some(&e.path) != trash.as_ref())
+                    .collect();
+                folders.sort_by(|a, b| natural(&a.name, &b.name));
+                for e in folders {
+                    // Never into itself, nor into what moves along.
+                    if selected.iter().any(|s| e.path.starts_with(s)) {
+                        continue;
+                    }
+                    next.push((format!("{label} > {}", e.name), e.path));
+                }
+            }
+            out.extend(next.iter().cloned());
+            level = next;
+            if out.len() >= MAX {
+                out.truncate(MAX);
+                break;
+            }
+        }
+        // The folder the files are in already is no target.
+        let here = self.folders.last().map(|f| &f.path);
+        out.retain(|(_, p)| Some(p) != here);
+        out
+    }
+
+    /// `Move to...`: the folders as a list in a popup; a pick cuts the selection and pastes it there.
+    fn move_popup(&mut self, ctx: &Context, cx: &UiCtx, id: Id, library: &mut dyn SongLibrary) {
+        let Some(Popup::MoveTo(folders)) = &self.popup else {
+            return;
+        };
+        let mut items = vec![PopupItem::header(0, 0, "Move to".to_owned())];
+        for (row, (label, _)) in folders.iter().enumerate() {
+            items.push(PopupItem::new(row, 0, row + 1, label.clone()));
+        }
+        let center = ctx.content_rect().center();
+        let result = modal(ctx, cx, id.with("move to"), center, &items);
+        let target = result
+            .selected
+            .and_then(|i| folders.get(i).map(|(_, p)| p.clone()));
+        if result.close {
+            self.popup = None;
+        }
+        if let Some(target) = target {
+            let picked = self.picked();
+            let from = self.folders.last().map(|f| f.path.clone());
+            self.actions.apply(Opt::Cut, picked, from, library);
+            let done = match self
+                .actions
+                .apply(Opt::Paste, Vec::new(), Some(target), library)
+            {
+                Step::Changed(done) => done,
+                _ => Ok(()),
+            };
+            self.changed(done);
+        }
+    }
+
+    /// `Category...`: every tag as a chip in its colour, `Auto` to go back to what the name says; the choice is
+    /// kept for the selected samples ([`TagIndex`]).
+    fn category_popup(&mut self, ctx: &Context, cx: &UiCtx, id: Id) {
+        let screen = ctx.content_rect();
+        let m = cx.m;
+        let mut chosen: Option<Option<Tag>> = None;
+        let mut close = crate::ui::close_pressed(ctx);
+        egui::Area::new(id.with("category backdrop"))
+            .order(Order::Tooltip)
+            .fixed_pos(screen.min)
+            .show(ctx, |ui| {
+                let backdrop = ui.allocate_rect(screen, Sense::click());
+                ui.painter()
+                    .rect_filled(screen, 0.0, Color32::from_black_alpha(150));
+                close |= backdrop.clicked();
+            });
+        let width = (screen.width() - m.u(2.0)).min(m.u(21.0));
+        egui::Area::new(id.with("category sheet"))
+            .order(Order::Tooltip)
+            .fixed_pos(pos2(
+                screen.center().x - width / 2.0,
+                screen.top() + m.u(3.0),
+            ))
+            .show(ctx, |ui| {
+                let font = m.font_id(crate::metrics::FontSize::Pt12);
+                let gap = m.u(0.35);
+                let chip_h = m.u(1.5);
+                // Lay the chips out in lines first, to know the sheet's height.
+                let mut chips: Vec<(Option<Tag>, &'static str, Color32, f32)> = Vec::new();
+                let auto = cx.theme.colors.control_fill.to_color32();
+                let measure = |label: &str| {
+                    ui.painter()
+                        .layout_no_wrap(label.to_owned(), font.clone(), Color32::WHITE)
+                        .size()
+                        .x
+                        + m.u(1.2)
+                };
+                chips.push((None, "Auto", auto, measure("Auto")));
+                for tag in Tag::ALL {
+                    let color = crate::ui::modules_browser::tag_color(tag);
+                    chips.push((Some(tag), tag.label(), color, measure(tag.label())));
+                }
+                let pad = m.u(0.8);
+                let (mut x, mut y) = (pad, m.u(2.2));
+                let mut placed = Vec::new();
+                for (tag, label, color, w) in chips {
+                    if x + w > width - pad && x > pad {
+                        x = pad;
+                        y += chip_h + gap;
+                    }
+                    placed.push((
+                        tag,
+                        label,
+                        color,
+                        Rect::from_min_size(pos2(x, y), vec2(w, chip_h)),
+                    ));
+                    x += w + gap;
+                }
+                let height = y + chip_h + pad;
+                let (sheet, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
+                let text = cx.theme.colors.text.to_color32();
+                ui.painter()
+                    .rect_filled(sheet, m.u(0.8), cx.theme.colors.menu_fill.to_color32());
+                ui.painter().text(
+                    sheet.min + vec2(pad, m.u(1.1)),
+                    Align2::LEFT_CENTER,
+                    "Category",
+                    m.font_id(crate::metrics::FontSize::Pt12),
+                    text,
+                );
+                for (tag, label, color, rect) in placed {
+                    let rect = rect.translate(sheet.min.to_vec2());
+                    let response = ui.allocate_rect(rect, Sense::click());
+                    let shade = if response.is_pointer_button_down_on() {
+                        0.7
+                    } else {
+                        1.0
+                    };
+                    ui.painter()
+                        .rect_filled(rect, chip_h / 2.0, color.gamma_multiply(shade));
+                    let ink = match tag {
+                        Some(_) => crate::ui::search_bar::ink_on(color),
+                        None => text,
+                    };
+                    ui.painter().text(
+                        rect.center(),
+                        Align2::CENTER_CENTER,
+                        label,
+                        font.clone(),
+                        ink,
+                    );
+                    if response.clicked() {
+                        chosen = Some(tag);
+                    }
+                }
+            });
+        if let Some(tag) = chosen {
+            for path in self.selection.iter().flatten() {
+                if !self.folders.is_empty() {
+                    self.tag_index.set(path, tag);
+                }
+            }
+            if let Some(selection) = &mut self.selection {
+                selection.clear();
+            }
+            self.listing = None;
+            close = true;
+        }
+        if close {
+            self.popup = None;
         }
     }
 
@@ -1136,6 +1364,8 @@ impl PresetPicker {
             export: !cfg!(mobile)
                 && (cfg!(not(target_arch = "wasm32")) || picked.iter().all(|e| !e.is_folder)),
             reveal: FILE_MANAGER,
+            category: self.tags,
+            move_to: self.tags && self.in_my_files(),
             ..MenuState::default()
         }
     }
@@ -1538,6 +1768,8 @@ fn popup_items(popup: &Popup, state: MenuState) -> Items {
         Popup::Options(at) => return Items::Options(*at, options_menu(state)),
         Popup::Message(line) => (line, &[(true, "OK")]),
         Popup::Confirm(line) => (line, &[(true, "Yes"), (false, "No")]),
+        // Drawn by their own functions, never listed here.
+        Popup::Category | Popup::MoveTo(_) => (&String::new(), &[]),
     };
     let header = PopupItem::header(0, 0, line.to_owned());
     let choices = (1..)

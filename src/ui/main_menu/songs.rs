@@ -1042,6 +1042,7 @@ impl SongsTab {
                 let shared = |e: &SongEntry| super::library::library_root_of(&e.path).is_none();
                 picked.iter().all(|e| !e.is_folder && shared(e))
             }),
+            ..MenuState::default()
         }
     }
 

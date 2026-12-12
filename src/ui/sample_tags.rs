@@ -5,29 +5,57 @@
 //! nothing is written to disk. A sample that matches no word has no tag. A tag is looked for in the order of [`Tag::ALL`],
 //! so a `Kick_Loop` is a kick, and `one-shot`/`loop` are a second, independent kind ([`Shape`]).
 
-/// What a sample is, by its name.
+/// What a sample is, by its name (or by the user's choice, [`TagIndex`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Tag {
     Kick,
     Snare,
+    Clap,
     Hat,
+    Cymbal,
+    Tom,
     Perc,
+    Sub808,
     Bass,
-    Synth,
     Vocal,
+    Lead,
+    Pad,
+    Pluck,
+    Keys,
+    Guitar,
+    Strings,
+    Brass,
+    Synth,
+    Riser,
+    Noise,
+    Ambient,
     Fx,
 }
 
 impl Tag {
     /// Every tag, in the order a name is tried and the chips are listed.
-    pub(crate) const ALL: [Tag; 8] = [
+    pub(crate) const ALL: [Tag; 22] = [
         Tag::Kick,
         Tag::Snare,
+        Tag::Clap,
         Tag::Hat,
+        Tag::Cymbal,
+        Tag::Tom,
         Tag::Perc,
+        Tag::Sub808,
         Tag::Bass,
-        Tag::Synth,
         Tag::Vocal,
+        Tag::Lead,
+        Tag::Pad,
+        Tag::Pluck,
+        Tag::Keys,
+        Tag::Guitar,
+        Tag::Strings,
+        Tag::Brass,
+        Tag::Synth,
+        Tag::Riser,
+        Tag::Noise,
+        Tag::Ambient,
         Tag::Fx,
     ];
 
@@ -36,57 +64,68 @@ impl Tag {
         match self {
             Tag::Kick => "Kick",
             Tag::Snare => "Snare",
+            Tag::Clap => "Clap",
             Tag::Hat => "Hat",
+            Tag::Cymbal => "Cymbal",
+            Tag::Tom => "Tom",
             Tag::Perc => "Perc",
+            Tag::Sub808 => "808",
             Tag::Bass => "Bass",
-            Tag::Synth => "Synth",
             Tag::Vocal => "Vocal",
+            Tag::Lead => "Lead",
+            Tag::Pad => "Pad",
+            Tag::Pluck => "Pluck",
+            Tag::Keys => "Keys",
+            Tag::Guitar => "Guitar",
+            Tag::Strings => "Strings",
+            Tag::Brass => "Brass",
+            Tag::Synth => "Synth",
+            Tag::Riser => "Riser",
+            Tag::Noise => "Noise",
+            Tag::Ambient => "Ambient",
             Tag::Fx => "FX",
         }
+    }
+
+    /// The tag a chip's text (as saved in the index) names.
+    pub(crate) fn from_label(label: &str) -> Option<Tag> {
+        Tag::ALL.into_iter().find(|t| t.label() == label)
     }
 
     /// The words (lower case) that give a name this tag. Short ones only count between separators ([`words`]).
     fn words(self) -> &'static [&'static str] {
         match self {
             Tag::Kick => &["kick", "bd", "bassdrum"],
-            Tag::Snare => &["snare", "snr", "clap", "rim"],
-            Tag::Hat => &["hat", "hihat", "hh", "cymbal", "ride", "crash"],
+            Tag::Snare => &["snare", "snr", "rim", "rimshot"],
+            Tag::Clap => &["clap", "claps"],
+            Tag::Hat => &["hat", "hihat", "hh", "openhat", "closedhat"],
+            Tag::Cymbal => &["cymbal", "ride", "crash", "splash"],
+            Tag::Tom => &["tom", "toms"],
             Tag::Perc => &[
                 "perc",
-                "tom",
                 "conga",
                 "bongo",
                 "shaker",
                 "tamb",
                 "cowbell",
                 "percussion",
+                "clave",
             ],
-            Tag::Bass => &["bass", "808", "sub", "reese"],
-            Tag::Synth => &[
-                "synth",
-                "chord",
-                "stab",
-                "pad",
-                "lead",
-                "pluck",
-                "arp",
-                "keys",
-                "piano",
-                "wavetable",
-                "organ",
-            ],
+            Tag::Sub808 => &["808", "808s"],
+            Tag::Bass => &["bass", "sub", "reese"],
             Tag::Vocal => &["vox", "vocal", "voice", "acapella", "choir"],
-            Tag::Fx => &[
-                "fx",
-                "riser",
-                "sweep",
-                "impact",
-                "laser",
-                "noise",
-                "downlifter",
-                "uplifter",
-                "whoosh",
-            ],
+            Tag::Lead => &["lead"],
+            Tag::Pad => &["pad", "pads"],
+            Tag::Pluck => &["pluck"],
+            Tag::Keys => &["keys", "piano", "organ", "rhodes", "epiano"],
+            Tag::Guitar => &["guitar", "gtr"],
+            Tag::Strings => &["strings", "violin", "cello", "orchestra"],
+            Tag::Brass => &["brass", "trumpet", "sax", "trombone"],
+            Tag::Synth => &["synth", "chord", "stab", "arp", "wavetable"],
+            Tag::Riser => &["riser", "sweep", "uplifter", "downlifter"],
+            Tag::Noise => &["noise"],
+            Tag::Ambient => &["ambient", "atmos", "texture", "drone"],
+            Tag::Fx => &["fx", "impact", "laser", "whoosh", "glitch"],
         }
     }
 }
@@ -166,6 +205,76 @@ pub(crate) fn shape_of(name: &str) -> Option<Shape> {
     }
 }
 
+/// The user's own choices of tag, by file path, kept in `sample_tags.json` in the user's folder (the names stay the
+/// automatic guess for every other sample, which costs next to nothing to work out, so nothing else is cached).
+#[derive(Default)]
+pub(crate) struct TagIndex {
+    manual: std::collections::HashMap<std::path::PathBuf, Tag>,
+    file: Option<std::path::PathBuf>,
+}
+
+/// The index file's name.
+const INDEX_FILE: &str = "sample_tags.json";
+
+impl TagIndex {
+    /// The index kept in folder `dir` (`None`: kept nowhere, for the session only), read now.
+    pub(crate) fn load(dir: Option<&std::path::Path>) -> Self {
+        let file = dir.map(|d| d.join(INDEX_FILE));
+        let mut manual = std::collections::HashMap::new();
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(text) = file.as_ref().and_then(|f| std::fs::read_to_string(f).ok())
+            && let Ok(map) =
+                serde_json::from_str::<std::collections::BTreeMap<String, String>>(&text)
+        {
+            for (path, label) in map {
+                if let Some(tag) = Tag::from_label(&label) {
+                    manual.insert(path.into(), tag);
+                }
+            }
+        }
+        Self { manual, file }
+    }
+
+    /// The tag of the sample at `path` named `name`: the user's choice, else the name's guess.
+    pub(crate) fn tag(&self, path: &std::path::Path, name: &str) -> Option<Tag> {
+        self.manual.get(path).copied().or_else(|| tag_of(name))
+    }
+
+    /// The user's choice for `path`; `None` goes back to the name's guess. Saved at once.
+    pub(crate) fn set(&mut self, path: &std::path::Path, tag: Option<Tag>) {
+        match tag {
+            Some(tag) => drop(self.manual.insert(path.to_owned(), tag)),
+            None => drop(self.manual.remove(path)),
+        }
+        self.save();
+    }
+
+    /// A file moved or renamed (`to`), or deleted (`None`): its choice goes along.
+    pub(crate) fn moved(&mut self, from: &std::path::Path, to: Option<&std::path::Path>) {
+        if let Some(tag) = self.manual.remove(from) {
+            if let Some(to) = to {
+                self.manual.insert(to.to_owned(), tag);
+            }
+            self.save();
+        }
+    }
+
+    fn save(&self) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(file) = &self.file {
+            let map: std::collections::BTreeMap<String, &str> = self
+                .manual
+                .iter()
+                .map(|(p, t)| (p.to_string_lossy().into_owned(), t.label()))
+                .collect();
+            if let Ok(text) = serde_json::to_string_pretty(&map) {
+                // A failure to write loses the choice at the next start only.
+                let _ = std::fs::write(file, text);
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -182,11 +291,34 @@ mod tests {
             ("BERLÍN FELICITÀ [QmA3dSZk3ow].mp3", None),
             ("Kick_Loop_01.wav", Some(Tag::Kick)),
             ("Snare Rim 3.wav", Some(Tag::Snare)),
+            ("Big_Clap_02.wav", Some(Tag::Clap)),
+            ("808_Long_C.wav", Some(Tag::Sub808)),
+            ("Warm_Pad_Cm.wav", Some(Tag::Pad)),
+            ("Riser_Epic_8bars.wav", Some(Tag::Riser)),
             ("Vocal_Chop_Am.flac", Some(Tag::Vocal)),
         ];
         for (name, tag) in cases {
             assert_eq!(tag_of(name), tag, "{name}");
         }
+    }
+
+    #[test]
+    fn a_manual_choice_wins_and_goes_along_with_a_moved_file() {
+        let dir = std::env::temp_dir().join(format!("hd_tags_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (a, b) = (dir.join("Kick_1.wav"), dir.join("sub").join("Kick_1.wav"));
+        let mut index = TagIndex::load(Some(&dir));
+        assert_eq!(index.tag(&a, "Kick_1.wav"), Some(Tag::Kick));
+        index.set(&a, Some(Tag::Perc));
+        assert_eq!(index.tag(&a, "Kick_1.wav"), Some(Tag::Perc));
+        // It was written: a new index reads it back.
+        assert_eq!(TagIndex::load(Some(&dir)).tag(&a, "x"), Some(Tag::Perc));
+        index.moved(&a, Some(&b));
+        assert_eq!(index.tag(&b, "Kick_1.wav"), Some(Tag::Perc));
+        assert_eq!(index.tag(&a, "Kick_1.wav"), Some(Tag::Kick));
+        index.set(&b, None);
+        assert_eq!(index.tag(&b, "Kick_1.wav"), Some(Tag::Kick));
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

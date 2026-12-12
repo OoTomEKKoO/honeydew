@@ -43,6 +43,10 @@ pub(crate) enum Opt {
     Reveal,
     /// `Send` (#72): the selected files to the phone's share sheet ([`crate::project_files::share`]).
     Send,
+    /// The sample picker only: the selected samples get a tag of the user's choice (the picker asks which).
+    Category,
+    /// The sample picker only: the selected files move into a folder the picker asks for.
+    MoveTo,
 }
 
 /// What the ≡ menu depends on.
@@ -70,6 +74,10 @@ pub(crate) struct MenuState {
     pub locked_picked: bool,
     /// `Send` (SONGS on a phone): whether the selection is files only, which it needs; `None` leaves it out.
     pub send: Option<bool>,
+    /// The sample picker: `Category...` is offered (every tag is the user's to choose).
+    pub category: bool,
+    /// The sample picker: `Move to...` is offered, inside `My Files`.
+    pub move_to: bool,
 }
 
 /// The ≡ menu, one column: `Select all`, then the file actions in their order. An item that is not present in this
@@ -81,7 +89,7 @@ pub(crate) fn options_menu(s: MenuState) -> Vec<PopupItem<Opt>> {
     let reveal: Option<Cow<'static, str>> =
         s.reveal.map(|name| format!("Show in {name}...").into());
     // (item, label, present, enabled)
-    let items: [(Opt, Cow<'static, str>, bool, bool); 15] = [
+    let items: [(Opt, Cow<'static, str>, bool, bool); 17] = [
         (SelectAll, "Select all".into(), true, true),
         (Restore, "Restore".into(), s.in_trash, any),
         (
@@ -95,6 +103,13 @@ pub(crate) fn options_menu(s: MenuState) -> Vec<PopupItem<Opt>> {
             "Create folder".into(),
             !s.in_trash,
             !s.locked_folder,
+        ),
+        (Category, "Category...".into(), s.category && any, true),
+        (
+            MoveTo,
+            "Move to...".into(),
+            s.move_to && any,
+            !s.locked_picked,
         ),
         (SendToPlaylist, "Send to playlist".into(), s.audio, true),
         (
@@ -231,7 +246,7 @@ impl FileActions {
                 self.purge = Some(picked);
                 return Step::Confirm(question);
             }
-            Opt::Unzip | Opt::SendToPlaylist => return Step::Nothing,
+            Opt::Unzip | Opt::SendToPlaylist | Opt::Category | Opt::MoveTo => return Step::Nothing,
             Opt::ConvertFlac => {
                 if let [entry] = &picked[..] {
                     self.convert = Some(Convert::Shown(entry.path.clone()));

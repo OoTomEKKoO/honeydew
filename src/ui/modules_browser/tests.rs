@@ -1687,3 +1687,40 @@ fn a_drag_on_the_scrollbar_moves_the_list_by_its_share_and_a_swipe_on_the_rows_s
         at + 120.0
     );
 }
+
+// ---- hold and drag over the rows (a sample picker's scrub) ----
+
+/// A long press that then moves plays each row the finger passes, once, and lets the list stand still; the same
+/// gesture does nothing where the picker did not turn it on, and a quick drag still scrolls.
+#[test]
+fn a_long_press_then_a_move_plays_each_row_the_finger_passes() {
+    let play = |enabled: bool, hold_frames: usize| {
+        let mut rig = Rig::new();
+        rig.browser.panel.scrub_enabled = enabled;
+        rig.open_section("LEMON STUDIO");
+        let (from, to) = (rig.text_at("Citrus"), rig.text_at("Lemon Slicer"));
+        let scroll = rig.browser.panel.scroll_y;
+        rig.frame(vec![Event::PointerMoved(from)]);
+        rig.button(from, PointerButton::Primary, true);
+        for _ in 0..hold_frames {
+            rig.frame(vec![]);
+        }
+        let mut played = Vec::new();
+        for i in 1..=16 {
+            let at = from + (to - from) * (i as f32 / 16.0);
+            rig.frame(vec![Event::PointerMoved(at)]);
+            played.extend(rig.action.clone());
+        }
+        rig.button(to, PointerButton::Primary, false);
+        (played, rig.browser.panel.scroll_y - scroll)
+    };
+    // Held 0.5 s, then moved: Citrus, Drum Sampler, Sampler, Slicer, each once; the list did not scroll.
+    let (played, scrolled) = play(true, 30);
+    assert_eq!(played.len(), 4, "{played:?}");
+    assert_eq!(scrolled, 0.0);
+    // Not turned on: nothing plays on the way.
+    assert!(play(false, 30).0.is_empty());
+    // Not held: a plain drag, which scrolls and plays nothing.
+    let (played, _) = play(true, 0);
+    assert!(played.is_empty(), "{played:?}");
+}
