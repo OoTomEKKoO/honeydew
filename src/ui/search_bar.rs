@@ -213,11 +213,9 @@ pub(crate) enum Mark<'a> {
     Pill(&'a str, Color32),
 }
 
-/// The text on a coloured tile, pill or chip: the colour itself, deep and dark, not black (owner, 12.12.).
-pub(crate) fn ink_on(color: Color32) -> Color32 {
-    let [r, g, b, _] = color.to_array();
-    let deep = |c: u8| (f32::from(c) * 0.27) as u8;
-    Color32::from_rgb(deep(r), deep(g), deep(b))
+/// The text on a coloured tile, pill or chip: dark grey, not black (owner, 12.12.).
+pub(crate) fn ink_on(_color: Color32) -> Color32 {
+    Color32::from_rgb(58, 60, 66)
 }
 
 /// A pill's side padding and its height.

@@ -173,12 +173,7 @@ const TILE_H: f32 = 1.7;
 const TILE_GAP: f32 = 0.3;
 const TILE_RADIUS: f32 = 0.45;
 const TILE_SUB_ALPHA: f32 = 0.7;
-/// The small round bar of a coloured row: its centre's distance from the row's left edge, its width and height, how
-/// far the text is shifted right, and the text's size (smaller than a plain row's).
-const BAR_X: f32 = 0.45;
-const BAR_W: f32 = 0.22;
-const BAR_H: f32 = 1.0;
-const BAR_INSET: f32 = 0.55;
+/// The text size of a coloured row (smaller than a plain row's).
 const COLOR_ROW_FONT: FontSize = FontSize::Pt12;
 
 /// A category's colour (the owner's pick from the first picture proposal, 12.12.): twelve distinct, soft but clear
@@ -1292,7 +1287,7 @@ impl SidePanel {
                         };
                         strip_painter.rect_filled(pill, radius, fill);
                         if chip.on {
-                            let ring = eframe::egui::Stroke::new(2.0_f32, text);
+                            let ring = eframe::egui::Stroke::new(3.0_f32, text);
                             strip_painter.rect_stroke(
                                 pill,
                                 radius,
@@ -1555,18 +1550,10 @@ impl SidePanel {
                     {
                         flashed = Some(rect);
                     }
-                    // A coloured row (a category's module, a tagged sample): a small round bar at the left, the text
-                    // a little smaller and shifted right of it.
-                    let mut text_rect = rect;
+                    // A coloured row (a category's module, a tagged sample): the text a little smaller; the pill at the
+                    // right says the category, no bar at the left (owner, 12.12.: too restless).
+                    let text_rect = rect;
                     if compact && matches!(row.kind, RowKind::Enabled(_) | RowKind::Selected(_)) {
-                        if let Some(color) = row.accent {
-                            let bar = Rect::from_center_size(
-                                pos2(rect.left() + m.u(BAR_X), rect.center().y),
-                                vec2(m.u(BAR_W), m.u(BAR_H)),
-                            );
-                            painter.rect_filled(bar, m.u(BAR_W) / 2.0, color);
-                        }
-                        text_rect.min.x += m.u(BAR_INSET);
                         look.font = COLOR_ROW_FONT;
                     }
                     search_bar::paint_row(&painter, cx, text_rect, &look);
