@@ -1094,7 +1094,9 @@ impl PresetPicker {
             }
             Go::Options => {
                 crate::haptics::fine(ctx);
-                let at = layout(ctx.content_rect(), 1.0, cx.m).button(OPTIONS);
+                // The `Search` button above it is gone where the line is always in sight.
+                let slot = OPTIONS - usize::from(self.panel.search_always());
+                let at = layout(ctx.content_rect(), 1.0, cx.m).button(slot);
                 self.popup = Some(Popup::Options(at));
                 return None;
             }

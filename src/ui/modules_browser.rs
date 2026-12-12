@@ -166,7 +166,8 @@ fn sections() -> Vec<(Option<&'static str>, Vec<Entry>)> {
 const CHIP_OFF_ALPHA: f32 = 0.55;
 
 /// The height of the line of filter chips.
-const CHIP_ROW_H: f32 = 1.6;
+/// A chip's height (U): two rows of them, taller than before and in a bigger font.
+const CHIP_H: f32 = 1.9;
 
 /// A tile's height in rows, its gap, the tint of its fill and the alpha of its examples line.
 const TILE_H: f32 = 1.7;
@@ -958,6 +959,8 @@ pub(crate) struct SidePanel {
     prompt: Option<Prompt>,
     /// How far the chip line is scrolled sideways, in points.
     chip_scroll: f32,
+    /// The chips are sliding to rest on a column.
+    chip_settling: bool,
     /// The audition strip over the picked row (instrument presets).
     pub audition: Audition,
     /// The sample strip at the bottom (sample pickers), once a sample is picked.
@@ -1063,6 +1066,11 @@ impl SidePanel {
     #[cfg(test)]
     pub(crate) fn preview_search(&mut self, query: &str) {
         self.search.preview(query);
+    }
+
+    /// Whether the search line is always in sight (so there is no `Search` button).
+    pub(crate) fn search_always(&self) -> bool {
+        self.search.always()
     }
 
     /// The search line in sight from the start, the keyboard not taken (a sample picker).
@@ -1271,15 +1279,19 @@ impl SidePanel {
                 focus::open(ui, browser_id, browser);
                 // Search toggles the bar; the others are the caller's.
                 let d = m.u(BUTTON_D);
+                // The `Search` button is not drawn where the line is always in sight; the buttons below it move up.
+                let mut slot = 0;
                 for (i, &button) in chrome.buttons.iter().enumerate() {
                     let (label, icon, enabled) = match button {
                         SideButton::SearchLine => continue,
+                        SideButton::Search if self.search.always() => continue,
                         SideButton::Search => ("Search", None, true),
                         SideButton::Plain(label, enabled)
                         | SideButton::Toggle(label, _, enabled) => (label, None, enabled),
                         SideButton::Menu(enabled) => ("options", Some(IconId::Menu), enabled),
                     };
-                    let center = at.button(i);
+                    let center = at.button(slot);
+                    slot += 1;
                     let mut color = text;
                     if !enabled {
                         color = text.gamma_multiply(DISABLED_ALPHA);
@@ -1343,30 +1355,102 @@ impl SidePanel {
                 }
 
                 if !chrome.chips.is_empty() {
-                    let strip = list.with_max_y(list.top() + m.u(CHIP_ROW_H));
+                    // Two rows of chips, in columns of two; a sideways drag moves them and, let go, they settle on a
+                    // column so that no chip is cut (owner, 12.12.). A tick of haptics for each column passed.
+                    let rows_n = 2.0;
+                    let (chip_h, gap) = (m.u(CHIP_H), m.u(0.35));
+                    let strip_h = rows_n * chip_h + (rows_n + 1.0) * gap;
+                    let strip = list.with_max_y(list.top() + strip_h);
                     list.min.y = strip.bottom();
                     let strip_painter = ui.painter_at(strip);
-                    let font = m.font_id(FontSize::Pt8);
-                    let (pad, gap) = (m.u(0.5), m.u(0.3));
+                    let font = m.font_id(FontSize::Pt10);
+                    let (pad, side) = (m.u(0.8), m.u(search_bar::ROW_PAD_U));
                     let widths: Vec<f32> = (chrome.chips.iter())
                         .map(|chip| {
                             let galley =
                                 painter.layout_no_wrap(chip.label.to_owned(), font.clone(), text);
-                            galley.size().x + 2.0 * pad + m.u(0.5)
+                            galley.size().x + 2.0 * pad
                         })
                         .collect();
-                    let total = widths.iter().sum::<f32>() + gap * widths.len() as f32;
+                    // Column c holds chips 2c and 2c + 1, as wide as the wider.
+                    let columns: Vec<(f32, f32)> = widths
+                        .chunks(2)
+                        .scan(0.0_f32, |x, pair| {
+                            let w = pair.iter().copied().fold(0.0, f32::max);
+                            let col = (*x, w);
+                            *x += w + gap;
+                            Some(col)
+                        })
+                        .collect();
+                    let total = columns.last().map_or(0.0, |(x, w)| x + w);
+                    let room = strip.width() - side;
+                    // The last place to rest: the first column from which the rest still fits.
+                    let last = columns
+                        .iter()
+                        .position(|(x, _)| total - x <= room)
+                        .unwrap_or(columns.len() - 1);
+                    let rest_max = columns[last].0;
                     let drag = ui.interact(strip, id.with("chips"), Sense::drag());
-                    self.chip_scroll = (self.chip_scroll - drag.drag_delta().x)
-                        .clamp(0.0, (total - strip.width() + gap).max(0.0));
-                    let mut x = strip.left() + gap - self.chip_scroll;
+                    let was = self.chip_scroll;
+                    if drag.dragged() {
+                        self.chip_scroll =
+                            (self.chip_scroll - drag.drag_delta().x).clamp(0.0, rest_max);
+                        self.chip_settling = false;
+                    } else if drag.drag_stopped() {
+                        self.chip_settling = true;
+                    }
+                    if self.chip_settling && !drag.dragged() {
+                        // Ease toward the nearest column's left edge.
+                        let goal = columns
+                            .iter()
+                            .take(last + 1)
+                            .map(|(x, _)| *x)
+                            .min_by(|a, b| {
+                                (a - self.chip_scroll)
+                                    .abs()
+                                    .total_cmp(&(b - self.chip_scroll).abs())
+                            })
+                            .unwrap_or(0.0);
+                        let dt = ui.input(|i| i.stable_dt).min(0.1);
+                        let step = 1.0 - (-dt / 0.06).exp();
+                        self.chip_scroll += (goal - self.chip_scroll) * step;
+                        if (goal - self.chip_scroll).abs() < 0.5 {
+                            self.chip_scroll = goal;
+                            self.chip_settling = false;
+                        } else {
+                            ctx.request_repaint();
+                        }
+                    }
+                    self.chip_scroll = self.chip_scroll.clamp(0.0, rest_max);
+                    // Settled where it is not on a column (first frame, a changed width): onto one.
+                    let at_col = |scroll: f32| {
+                        columns
+                            .iter()
+                            .rposition(|(x, _)| *x <= scroll + 1.0)
+                            .unwrap_or(0)
+                    };
+                    if at_col(was) != at_col(self.chip_scroll) {
+                        crate::haptics::fine(ui.ctx());
+                    }
+                    let moving = drag.dragged() || self.chip_settling;
+                    let origin = strip.left() + side - self.chip_scroll;
                     for (k, (chip, width)) in chrome.chips.iter().zip(&widths).enumerate() {
+                        let (col, row) = (k / 2, k % 2);
+                        let (cx0, cw) = columns[col];
                         let pill = Rect::from_min_size(
-                            pos2(x, strip.top() + m.u(0.2)),
-                            vec2(*width, strip.height() - m.u(0.4)),
+                            pos2(
+                                origin + cx0,
+                                strip.top() + gap + row as f32 * (chip_h + gap),
+                            ),
+                            vec2(cw.max(*width), chip_h),
                         );
-                        x += width + gap;
-                        if pill.right() < strip.left() || pill.left() > strip.right() {
+                        let inside = pill.left() >= strip.left() + side - 0.5
+                            && pill.right() <= strip.right() - side + 0.5;
+                        // At rest only whole chips show; while moving every one does.
+                        if (!moving && !inside)
+                            || pill.right() < strip.left()
+                            || pill.left() > strip.right()
+                        {
                             continue;
                         }
                         let radius = search_bar::corner(m);

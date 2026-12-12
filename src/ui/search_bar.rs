@@ -53,9 +53,9 @@ use crate::ui::widgets::{truncated, truncated_bold};
 pub(crate) const DROP: f32 = 1.75;
 /// The bar's inset from the browser's left edge (past the 1.5 U button column at x + 0.25 U) and top, the width it
 /// leaves out, and its height, in U.
-const LEFT: f32 = 1.75;
+const LEFT: f32 = 1.5 + ROW_PAD;
 const TOP: f32 = 0.25;
-const SHORT: f32 = 2.0;
+const SHORT: f32 = LEFT + ROW_PAD;
 const H: f32 = 1.5;
 /// `Clear`, at the bar's right end.
 const CLEAR_W: f32 = 2.0;
@@ -72,6 +72,8 @@ const TEXT_LIMIT: usize = 255;
 pub(crate) const ROW_H: f32 = 1.5;
 /// A row's label inset on either side, in U.
 const ROW_PAD: f32 = 0.6;
+/// [`ROW_PAD`] for the chips' line, which sits flush with the row names.
+pub(crate) const ROW_PAD_U: f32 = ROW_PAD;
 /// A search result's two lines: the name's and the path's heights (FontSize 3 and 1), in U, and the path's alpha.
 const NAME_LINE: f32 = 0.75;
 const PLACE_LINE: f32 = 0.5;
