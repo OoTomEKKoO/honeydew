@@ -1709,7 +1709,7 @@ fn a_long_press_then_a_move_plays_each_row_the_finger_passes() {
         for i in 1..=16 {
             let at = from + (to - from) * (i as f32 / 16.0);
             rig.frame(vec![Event::PointerMoved(at)]);
-            played.extend(rig.action.clone());
+            played.extend(rig.action);
         }
         rig.button(to, PointerButton::Primary, false);
         (played, rig.browser.panel.scroll_y - scroll)

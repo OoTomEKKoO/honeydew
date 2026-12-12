@@ -1769,7 +1769,7 @@ fn popup_items(popup: &Popup, state: MenuState) -> Items {
         Popup::Message(line) => (line, &[(true, "OK")]),
         Popup::Confirm(line) => (line, &[(true, "Yes"), (false, "No")]),
         // Drawn by their own functions, never listed here.
-        Popup::Category | Popup::MoveTo(_) => (&String::new(), &[]),
+        Popup::Category | Popup::MoveTo(_) => ("", &[]),
     };
     let header = PopupItem::header(0, 0, line.to_owned());
     let choices = (1..)

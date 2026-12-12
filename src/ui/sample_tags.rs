@@ -124,7 +124,7 @@ impl Tag {
             Tag::Synth => &["synth", "chord", "stab", "arp", "wavetable"],
             Tag::Riser => &["riser", "sweep", "uplifter", "downlifter"],
             Tag::Noise => &["noise"],
-            Tag::Ambient => &["ambient", "atmos", "texture", "drone"],
+            Tag::Ambient => &["ambient", "atmos", "drone"],
             Tag::Fx => &["fx", "impact", "laser", "whoosh", "glitch"],
         }
     }
