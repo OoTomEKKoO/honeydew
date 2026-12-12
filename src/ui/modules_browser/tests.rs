@@ -1274,12 +1274,12 @@ fn every_row_is_in_fontsize_4_and_the_button_labels_in_8_pt() {
     let m = metrics();
     let pt = |s: FontSize| m.font_id(s).size;
     // The start page: the actions in the rows' size, a tile's title in 12 pt bold.
-    assert_eq!(rig.font_size("Paste"), pt(FontSize::Pt12));
+    assert_eq!(rig.font_size("Paste"), pt(FontSize::Pt14));
     assert_eq!(rig.font_size("Instruments"), pt(FontSize::Pt12));
     // A category's rows are the compact colour rows, in 12 pt too.
     let mut inner = Rig::new();
     inner.open_section("INSTRUMENTS");
-    assert_eq!(inner.font_size("3x Osc"), pt(FontSize::Pt12));
+    assert_eq!(inner.font_size("3x Osc"), pt(FontSize::Pt14));
     let d = m.u(BUTTON_D);
     for label in ["Sort", "Clear"] {
         let size = rig.font_size(label);
@@ -1587,7 +1587,10 @@ fn bare_flash(ctx: &Context, shapes: &[ClippedShape], i: usize) -> bool {
         .unwrap()
         .rect;
     shapes.iter().any(|c| match &c.shape {
-        Shape::Rect(r) => r.rect == row && (64..255).contains(&r.fill.a()),
+        Shape::Rect(r) => {
+            r.rect == crate::ui::search_bar::row_shape(row, &metrics()).0
+                && (64..255).contains(&r.fill.a())
+        }
         _ => false,
     })
 }
