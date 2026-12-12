@@ -7,7 +7,7 @@ use super::*;
 const SPEC: &[(&str, &[&str])] = &[
     ("", &["Paste", "Rack Preset", "Instrument"]),
     (
-        "SYNTH",
+        "INSTRUMENTS",
         &[
             "3x Osc",
             "DW Sampler",
@@ -20,9 +20,39 @@ const SPEC: &[(&str, &[&str])] = &[
             "Wavetable Osc",
         ],
     ),
-    ("MODULATION", &["FM Mod", "MSEG", "Random", "Snake"]),
     (
-        "ECHO",
+        "MODULATORS",
+        &["FM Mod", "MSEG", "Random", "Snake", "Modulator"],
+    ),
+    (
+        "DYNAMICS",
+        &[
+            "Autoduck",
+            "Compressor",
+            "De-esser",
+            "Denoise",
+            "Gate",
+            "Leveller",
+            "Limiter",
+            "Lemon Limiter",
+            "Multiband Compressor",
+        ],
+    ),
+    (
+        "EQ & FILTER",
+        &[
+            "Comb Filter",
+            "Dynamic EQ",
+            "Dual Filter",
+            "Equalizer",
+            "Filter",
+            "Graphic EQ",
+            "Tuned EQ",
+        ],
+    ),
+    ("DISTORTION", &["Distortion", "Waveshaper"]),
+    (
+        "REVERB & DELAY",
         &[
             "Reverb",
             "Reverb 2",
@@ -32,56 +62,16 @@ const SPEC: &[(&str, &[&str])] = &[
         ],
     ),
     (
-        "LEVEL",
-        &[
-            "Autoduck",
-            "Compressor",
-            "De-esser",
-            "Denoise",
-            "Distortion",
-            "Gate",
-            "Leveller",
-            "Limiter",
-            "Lemon Limiter",
-            "Multiband Compressor",
-            "Waveshaper",
-        ],
+        "MOVEMENT",
+        &["Chorus", "Flanger", "Phaser", "Tremolo", "Wow & Flutter"],
+    ),
+    ("STEREO", &["Spacer", "Spreader", "Stereoizer"]),
+    (
+        "PITCH & TIME",
+        &["Pitcher", "Pitcher 2", "Half Time", "Tape Stop"],
     ),
     (
-        "FILTER",
-        &[
-            "Comb Filter",
-            "Dynamic EQ",
-            "Dual Filter",
-            "Equalizer",
-            "Filter",
-            "Graphic EQ",
-            "Spacer",
-            "Spreader",
-            "Stereoizer",
-            "Tuned EQ",
-        ],
-    ),
-    (
-        "MISC",
-        &[
-            "Analyzer",
-            "Chorus",
-            "Flanger",
-            "Half Time",
-            "Modulator",
-            "MultiFX",
-            "Phaser",
-            "Pitcher",
-            "Pitcher 2",
-            "Tape Stop",
-            "Tremolo",
-            "Tuner",
-            "Wow & Flutter",
-        ],
-    ),
-    (
-        "NOTE EFFECT",
+        "NOTE EFFECTS",
         &[
             "Arpeggiator",
             "Note Echo",
@@ -90,6 +80,7 @@ const SPEC: &[(&str, &[&str])] = &[
             "Transpose",
         ],
     ),
+    ("TOOLS", &["Analyzer", "Tuner", "MultiFX"]),
     (
         "LEMON STUDIO",
         &[
@@ -153,13 +144,17 @@ fn the_list_is_the_spec_table() {
     assert_eq!(
         headers,
         [
-            "SYNTH",
-            "MODULATION",
-            "ECHO",
-            "LEVEL",
-            "FILTER",
-            "MISC",
-            "NOTE EFFECT",
+            "INSTRUMENTS",
+            "MODULATORS",
+            "DYNAMICS",
+            "EQ & FILTER",
+            "DISTORTION",
+            "REVERB & DELAY",
+            "MOVEMENT",
+            "STEREO",
+            "PITCH & TIME",
+            "NOTE EFFECTS",
+            "TOOLS",
             "LEMON STUDIO"
         ]
     );
@@ -254,7 +249,7 @@ fn where_no_instrument_goes_the_list_leaves_out_instrument_the_synths_and_the_no
             "Lemon Slicer",
         ];
         let notes = [
-            "NOTE EFFECT",
+            "NOTE EFFECTS",
             "Arpeggiator",
             "Snake",
             "Note Echo",
@@ -264,7 +259,7 @@ fn where_no_instrument_goes_the_list_leaves_out_instrument_the_synths_and_the_no
         ];
         let gone = |n: &&str| {
             *n == "Instrument"
-                || *n == "SYNTH"
+                || *n == "INSTRUMENTS"
                 || synths.contains(n)
                 || lemon.contains(n)
                 || notes.contains(n)
@@ -281,7 +276,7 @@ fn where_no_instrument_goes_the_list_leaves_out_instrument_the_synths_and_the_no
         assert_eq!(drums, kept, "{sort:?}: drums");
     }
     let gone = names(&super::rows("", ModuleOrdering::Category, Takes::Effects));
-    assert_eq!(&gone[..3], ["Paste", "Rack Preset", "MODULATION"]);
+    assert_eq!(&gone[..3], ["Paste", "Rack Preset", "MODULATORS"]);
 }
 
 #[test]
@@ -289,7 +284,7 @@ fn search_keeps_matching_entries_and_hides_empty_sections() {
     assert_eq!(
         names(&rows("delay")),
         [
-            "ECHO",
+            "REVERB & DELAY",
             "Tape Delay",
             "Trance Delay",
             "LEMON STUDIO",
@@ -300,14 +295,14 @@ fn search_keeps_matching_entries_and_hides_empty_sections() {
     assert_eq!(names(&rows("DeLaY")), names(&rows("delay")));
     assert_eq!(
         names(&rows("echo")),
-        ["NOTE EFFECT", "Note Echo"],
+        ["NOTE EFFECTS", "Note Echo"],
         "section labels are not searched"
     );
     assert_eq!(
         names(&rows("pa")),
         [
             "Paste",
-            "FILTER",
+            "STEREO",
             "Spacer",
             "LEMON STUDIO",
             "Lemon Parametric EQ"
@@ -317,7 +312,7 @@ fn search_keeps_matching_entries_and_hides_empty_sections() {
     assert_eq!(
         names(&rows("eq")),
         [
-            "FILTER",
+            "EQ & FILTER",
             "Dynamic EQ",
             "Equalizer",
             "Graphic EQ",
@@ -330,13 +325,13 @@ fn search_keeps_matching_entries_and_hides_empty_sections() {
         names(&rows("tr")),
         [
             "Instrument",
-            "SYNTH",
+            "INSTRUMENTS",
             "Transistor Bass",
-            "ECHO",
+            "REVERB & DELAY",
             "Trance Delay",
-            "MISC",
+            "MOVEMENT",
             "Tremolo",
-            "NOTE EFFECT",
+            "NOTE EFFECTS",
             "Transpose",
             "LEMON STUDIO",
             "Citrus",
@@ -713,7 +708,7 @@ fn the_rows_are_drawn_in_order_down_the_list() {
     let ys: Vec<f32> = [
         "Paste",
         "Rack Preset",
-        "SYNTH",
+        "INSTRUMENTS",
         "3x Osc",
         "DW Sampler",
         "GMSynth",
@@ -731,10 +726,12 @@ fn the_rows_are_drawn_in_order_down_the_list() {
 
 #[test]
 fn picking_an_effect_returns_its_id() {
-    // ECHO in view: the list scrolled 360 points.
+    // REVERB & DELAY in view: the list scrolled 5 · 360 points (the categories above it are open in this rig).
     let scrolled = || {
         let mut rig = Rig::new();
-        rig.drag(pos2(200.0, 480.0), pos2(200.0, 120.0));
+        for _ in 0..5 {
+            rig.drag(pos2(200.0, 480.0), pos2(200.0, 120.0));
+        }
         rig
     };
     let mut rig = scrolled();
@@ -748,7 +745,7 @@ fn picking_an_effect_returns_its_id() {
 #[test]
 fn section_headers_pick_nothing_and_an_instrument_row_picks_its_module_id() {
     let mut rig = Rig::new();
-    let at = rig.text_at("SYNTH");
+    let at = rig.text_at("INSTRUMENTS");
     assert_eq!(rig.click(at), None);
     for (name, id) in SYNTH_IDS {
         let mut rig = Rig::new();
@@ -770,28 +767,25 @@ fn the_sections_start_folded_and_a_tap_on_a_header_opens_and_closes_it() {
     let mut rig = Rig::new();
     rig.browser.fold_all();
     rig.frame(vec![]);
-    assert!(rig.shows("SYNTH") && rig.shows("MISC") && rig.shows("FILTER"));
-    assert!(!rig.shows("MiniSynth") && !rig.shows("Modulator"));
-    // Opening MISC lists its entries, and the others stay closed.
-    let at = rig.text_at("MISC");
+    assert!(rig.shows("INSTRUMENTS") && rig.shows("MOVEMENT") && rig.shows("EQ & FILTER"));
+    assert!(!rig.shows("MiniSynth") && !rig.shows("Chorus"));
+    // Opening MOVEMENT lists its entries, and the others stay closed.
+    let at = rig.text_at("MOVEMENT");
     assert_eq!(rig.click(at), None, "a header picks nothing");
     rig.frame(vec![]);
-    assert!(rig.shows("Modulator"), "{:?}", rig.texts());
+    assert!(rig.shows("Chorus"), "{:?}", rig.texts());
     assert!(!rig.shows("MiniSynth"));
     // Folding it again.
-    let at = rig.text_at("MISC");
+    let at = rig.text_at("MOVEMENT");
     rig.click(at);
     rig.frame(vec![]);
-    assert!(!rig.shows("Modulator"));
+    assert!(!rig.shows("Chorus"));
     // A pick from an opened section works as before.
-    let at = rig.text_at("MISC");
+    let at = rig.text_at("MOVEMENT");
     rig.click(at);
     rig.frame(vec![]);
-    let at = rig.text_at("Modulator");
-    assert_eq!(
-        rig.click(at),
-        Some(BrowserAction::Pick(honeydew_audio::modulator::MODULATOR))
-    );
+    let at = rig.text_at("Chorus");
+    assert_eq!(rig.click(at), Some(BrowserAction::Pick(11)));
 }
 
 impl Rig {
@@ -863,6 +857,27 @@ fn a_secondary_or_middle_click_outside_closes_like_the_popup() {
     }
 }
 
+/// The browser opens with its search line in sight (`fold_all`, as the app opens it): Escape, the Back key of a phone,
+/// leaves at once while the line is untouched, and a tap on `Search` takes the line for typing instead of hiding it.
+#[test]
+fn the_search_line_in_sight_does_not_hold_back_escape_and_search_takes_it() {
+    let mut rig = Rig::new();
+    rig.browser.fold_all();
+    rig.frame(vec![]);
+    assert!(rig.shows("Clear"), "the line is in sight");
+    rig.escape();
+    assert_eq!(rig.action, Some(BrowserAction::Close), "one Escape leaves");
+    let mut rig = Rig::new();
+    rig.browser.fold_all();
+    rig.frame(vec![]);
+    let search = rig.layout().button(0);
+    assert_eq!(rig.click(search), None);
+    rig.frame(vec![Event::Text("de".into())]);
+    assert!(rig.typing() && rig.shows("de"), "Search focused the line");
+    rig.escape();
+    assert_eq!(rig.action, None, "typed text: the first Escape hides it");
+}
+
 #[test]
 fn escape_hides_the_search_bar_first_then_closes() {
     // Escape order: bar shown → hide it; else close.
@@ -894,15 +909,15 @@ fn search_filters_as_you_type_and_hides_again_keeping_its_text() {
     rig.frame(vec![Event::Text("de".into())]);
     rig.frame(vec![Event::Text("lay".into())]);
     rig.frame(vec![]);
-    assert!(rig.shows("ECHO") && rig.shows("Tape Delay") && rig.shows("Trance Delay"));
-    for gone in ["Paste", "SYNTH", "Reverb", "LEVEL"] {
+    assert!(rig.shows("REVERB & DELAY") && rig.shows("Tape Delay") && rig.shows("Trance Delay"));
+    for gone in ["Paste", "INSTRUMENTS", "Reverb", "DYNAMICS"] {
         assert!(!rig.shows(gone), "{gone}");
     }
     // The query is centred in the bar (y + 0.25 U, 1.5 U tall); the list starts 1.75 U lower.
     let list = rig.layout().list;
     let query = rig.text_at("delay").y - list.top();
     assert!((query - 32.0).abs() <= 1.0, "{query}");
-    assert_eq!(rig.text_at("ECHO").y, list.top() + 56.0 + 24.0);
+    assert_eq!(rig.text_at("REVERB & DELAY").y, list.top() + 56.0 + 24.0);
     let at = rig.text_at("Trance Delay");
     assert_eq!(rig.click(at), Some(BrowserAction::Pick(16)));
 
@@ -1085,7 +1100,7 @@ fn sort_offers_a_z_and_category_whose_pick_reorders_the_list() {
     // `Sort`: the Modules picker offers A-Z and Category in creation order, never Top Level; Category is active on
     // opening, and the active one is the highlighted row.
     let mut rig = Rig::new();
-    assert!(rig.shows("SYNTH"));
+    assert!(rig.shows("INSTRUMENTS"));
     rig.open_sort();
     assert!(rig.shows("A-Z") && rig.shows("Category"));
     assert!(!rig.shows("Top Level"));
@@ -1097,7 +1112,7 @@ fn sort_offers_a_z_and_category_whose_pick_reorders_the_list() {
     rig.frame(vec![]);
     assert_eq!(rig.browser.sort, ModuleOrdering::AZ);
     assert!(!rig.shows("Category"), "the menu closed");
-    assert!(!rig.shows("SYNTH"), "no section rows");
+    assert!(!rig.shows("INSTRUMENTS"), "no section rows");
     assert!(rig.text_at("3x Osc").y < rig.text_at("Analyzer").y);
     let osc = rig.text_at("3x Osc");
     assert_eq!(rig.click(osc), Some(BrowserAction::Pick(39)));
@@ -1186,7 +1201,7 @@ fn a_narrower_query_clamps_the_scroll_to_the_shorter_list() {
     let list = rig.layout().list;
     rig.frame(vec![Event::Text("delay".into())]);
     rig.frame(vec![]);
-    assert_eq!(rig.text_at("ECHO").y, list.top() + 56.0 + 24.0);
+    assert_eq!(rig.text_at("REVERB & DELAY").y, list.top() + 56.0 + 24.0);
     assert!(rig.shows("Tape Delay") && rig.shows("Trance Delay"));
 }
 
@@ -1250,7 +1265,7 @@ fn every_row_is_in_fontsize_4_and_the_button_labels_in_8_pt() {
     let pt = |s: FontSize| m.font_id(s).size;
     assert_eq!(rig.font_size("3x Osc"), pt(FontSize::Pt18));
     assert_eq!(rig.font_size("Paste"), pt(FontSize::Pt18));
-    assert_eq!(rig.font_size("SYNTH"), pt(FontSize::Pt12));
+    assert_eq!(rig.font_size("INSTRUMENTS"), pt(FontSize::Pt12));
     let d = m.u(BUTTON_D);
     for label in ["Search", "Sort"] {
         let size = rig.font_size(label);

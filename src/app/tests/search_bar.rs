@@ -66,7 +66,7 @@ fn ctrl_f_in_a_picker_needs_the_focus_inside_its_browser() {
     // A tap on the header's empty part: the focus goes to the root, out of the browser.
     rig.click(pos2(200.0, 30.0));
     rig.ctrl_f();
-    assert!(!rig.painted("Clear") && !rig.has_focus(browser_field()));
+    assert!(!rig.has_focus(browser_field()));
     // A tap on `Sort` puts it back inside; Escape then closes its menu only.
     rig.click_id(Id::new(BROWSER).with("sort"));
     rig.frame(escape());
@@ -101,7 +101,7 @@ fn reopening_a_picker_resets_its_search() {
     rig.app
         .navigate(Nav::Open(Overlay::ModulesBrowser { channel: 1, at }));
     rig.slide_rack();
-    assert!(!rig.painted("Clear") && rig.painted("Paste"));
+    assert!(!rig.painted("tape") && rig.painted("Paste"));
     rig.ctrl_f();
     assert!(rig.painted("Clear") && !rig.painted("tape") && rig.painted("Paste"));
 }

@@ -155,12 +155,35 @@ fn sections() -> Vec<(Option<&'static str>, Vec<Entry>)> {
         .collect()
 }
 
+/// The width of a category band's colour stripe.
+const STRIPE_W: f32 = 0.25;
+
+/// The hue (a `Pastel` value of [`crate::theme::channel_color`], so it follows the theme) of a category's stripe.
+fn section_hue(label: &str) -> Option<f32> {
+    let hue = match label {
+        "INSTRUMENTS" => 0.74,
+        "MODULATORS" => 0.10,
+        "DYNAMICS" => 0.99,
+        "EQ & FILTER" => 0.58,
+        "DISTORTION" => 0.05,
+        "REVERB & DELAY" => 0.48,
+        "MOVEMENT" => 0.33,
+        "STEREO" => 0.16,
+        "PITCH & TIME" => 0.88,
+        "NOTE EFFECTS" => 0.65,
+        "TOOLS" => 0.0,
+        "LEMON STUDIO" => 0.19,
+        _ => return None,
+    };
+    Some(crate::theme::Tone::Pastel.offset() + hue)
+}
+
 /// The Modules sections, in order. The first group has no header. Ids by display name; where a name is shared
 /// (Reverb, Limiter, Autoduck) the current, non-legacy id.
-const SECTIONS: [(Option<&str>, &[Entry]); 8] = [
+const SECTIONS: [(Option<&str>, &[Entry]); 12] = [
     (None, &[Entry::Paste, Entry::RackPreset, Entry::Instrument]),
     (
-        Some("SYNTH"),
+        Some("INSTRUMENTS"),
         &[
             Entry::Synth(S::ThreeXOsc),
             Entry::Synth(S::DwSampler),
@@ -173,38 +196,36 @@ const SECTIONS: [(Option<&str>, &[Entry]); 8] = [
             M(honeydew_audio::wavetable_osc::WAVETABLE_OSC),
         ],
     ),
-    // The modulators: what moves other modules' parameters (the FM Mod, the MSEGs, the Random, the Snake).
+    // The modulators: what moves other modules' parameters (the FM Mod, the MSEGs, the Random, the Snake, and the
+    // Modulator, an envelope/LFO/random source, which used to sit in MISC).
     (
-        Some("MODULATION"),
+        Some("MODULATORS"),
         &[
             M(honeydew_audio::fm_mod::FM_MOD),
             M(honeydew_audio::mseg::MSEG),
             M(honeydew_audio::mseg::RANDOM),
             M(honeydew_audio::snake::SNAKE),
+            M(honeydew_audio::modulator::MODULATOR),
         ],
     ),
+    // The old ECHO, LEVEL, FILTER and MISC were split by what a module does (feedback of the owner, 12.12.: nobody knew
+    // what lay in MISC). No module was dropped: every id of the four lists is in one of the sections below.
     (
-        Some("ECHO"),
-        &[M(32), M(35), M(lemon::REVERB), M(18), M(16)],
-    ),
-    (
-        Some("LEVEL"),
+        Some("DYNAMICS"),
         &[
             M(29),
             M(8),
             M(honeydew_audio::de_esser::DE_ESSER),
             M(honeydew_audio::denoise::DENOISE),
-            M(6),
             M(27),
             M(20),
             M(28),
             M(lemon::LIMITER),
             M(36),
-            M(41),
         ],
     ),
     (
-        Some("FILTER"),
+        Some("EQ & FILTER"),
         &[
             M(40),
             M(honeydew_audio::dynamic_eq::DYNAMIC_EQ),
@@ -212,31 +233,22 @@ const SECTIONS: [(Option<&str>, &[Entry]); 8] = [
             M(3),
             M(9),
             M(7),
-            M(34),
-            M(44),
-            M(15),
             M(30),
         ],
     ),
+    (Some("DISTORTION"), &[M(6), M(41)]),
     (
-        Some("MISC"),
-        &[
-            M(26),
-            M(11),
-            M(13),
-            M(honeydew_audio::half_time::HALF_TIME),
-            M(honeydew_audio::modulator::MODULATOR),
-            M(4),
-            M(14),
-            M(25),
-            M(45),
-            M(42),
-            M(46),
-            M(24),
-            M(43),
-        ],
+        Some("REVERB & DELAY"),
+        &[M(32), M(35), M(lemon::REVERB), M(18), M(16)],
     ),
-    (Some("NOTE EFFECT"), &[M(51), M(47), M(49), M(50), M(48)]),
+    (Some("MOVEMENT"), &[M(11), M(13), M(14), M(46), M(43)]),
+    (Some("STEREO"), &[M(34), M(44), M(15)]),
+    (
+        Some("PITCH & TIME"),
+        &[M(25), M(45), M(honeydew_audio::half_time::HALF_TIME), M(42)],
+    ),
+    (Some("NOTE EFFECTS"), &[M(51), M(47), M(49), M(50), M(48)]),
+    (Some("TOOLS"), &[M(26), M(24), M(4)]),
 ];
 
 /// The Modules picker's orderings, in creation order, each with its `ModuleBrowserOrdering` id.
@@ -541,8 +553,9 @@ impl ModulesBrowser {
         self.closed.clear();
     }
 
-    /// Closes every section of the Category list (the way the browser opens).
+    /// Closes every section of the Category list (the way the browser opens), with the search line already in sight.
     pub fn fold_all(&mut self) {
+        self.panel.search.show_idle();
         let headers = sections().into_iter().filter_map(|(header, _)| header);
         let plugins = plugin_sections().into_iter().map(|(header, _)| header);
         self.closed = headers.chain(plugins).collect();
@@ -926,7 +939,8 @@ impl SidePanel {
         // Escape drops an open name field first, then hides the search bar (leaving select mode, the focus on
         // `Search`), else leaves select mode, else closes.
         if crate::ui::close_pressed(ctx) && self.prompt.take().is_none() {
-            if self.search.shown() {
+            let idle = self.search.idle() && !ctx.memory(|m| m.has_focus(field));
+            if self.search.shown() && !idle {
                 self.search.end();
                 self.refreshed();
                 focus::move_to(ctx, id.with("search"));
@@ -1012,7 +1026,8 @@ impl SidePanel {
                         crate::haptics::fine(ui.ctx());
                         match button {
                             SideButton::Search => {
-                                match self.search.shown() {
+                                // The line that is only in sight takes the keyboard; a started one hides.
+                                match self.search.shown() && !self.search.idle() {
                                     true => self.search.end(),
                                     false => self.search.start(),
                                 }
@@ -1175,6 +1190,12 @@ impl SidePanel {
                         }
                         RowKind::Group(pick, open) => {
                             painter.rect_filled(rect, 0.0, text.gamma_multiply(SECTION_ALPHA));
+                            // The category's colour, a stripe at the band's left edge (from the theme's own tones).
+                            if let Some(hue) = section_hue(row.name) {
+                                let color = crate::theme::channel_color(hue, cx.theme);
+                                let stripe = rect.with_max_x(rect.left() + m.u(STRIPE_W));
+                                painter.rect_filled(stripe, 0.0, color.to_color32());
+                            }
                             let label = rect.with_min_x(rect.left() + m.u(SECTION_PAD));
                             let font = m.font_id(SECTION_FONT);
                             truncated(

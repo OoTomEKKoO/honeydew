@@ -187,10 +187,8 @@ fn insert_above_opens_the_browser_there_and_escape_closes_the_browser_only() {
     assert_eq!(rig.overlays(), [Overlay::Rack(1), browser]);
     rig.frame(vec![]);
     rig.frame(vec![]);
-    // The search is closed, so row 1 is `Rack Preset`, not the `Chorus` of the last search: it opens the rack
-    // preset list in the browser's place.
-    let query = Id::new(BROWSER).with("query");
-    assert!(rig.ctx.read_response(query).is_none());
+    // The search line is in sight but empty (it opens that way), so row 1 is `Rack Preset`, not the `Chorus` of the
+    // last search: it opens the rack preset list in the browser's place.
     rig.frame(vec![]);
     rig.click_id(Id::new(BROWSER).with(("row", 1_usize)));
     let target = PresetTarget::ModulesRack(at);
@@ -504,13 +502,8 @@ fn the_browser_opens_afresh_after_a_close_its_slot_did_not_see() {
     rig.app.navigate(Nav::Open(browser));
     rig.frame(vec![]);
     rig.frame(vec![]);
-    // The search is closed, so row 1 is `Rack Preset`, not the `Distortion` of the last search: the rack preset
-    // list takes the browser's place.
-    assert!(
-        rig.ctx
-            .read_response(Id::new(BROWSER).with("query"))
-            .is_none()
-    );
+    // The search line is empty again (it opens that way), so row 1 is `Rack Preset`, not the `Distortion` of the
+    // last search: the rack preset list takes the browser's place.
     rig.frame(vec![]);
     rig.click_id(row);
     let target = PresetTarget::ModulesRack(InsertAt::End);
@@ -3830,7 +3823,7 @@ fn picking_the_active_modules_sort_still_saves_its_id() {
     rig.frame(vec![]);
     let category = ModuleOrdering::Category.id();
     assert_eq!(rig.app.settings.module_browser_ordering, category);
-    assert!(rig.painted("SYNTH"));
+    assert!(rig.painted("INSTRUMENTS"));
 }
 
 #[test]
@@ -3855,7 +3848,7 @@ fn the_modules_sort_is_saved_as_module_browser_ordering_on_a_pick_and_applied_at
         "missing on a fresh install"
     );
     open(&mut rig);
-    assert!(rig.painted("SYNTH"), "Category, with its sections");
+    assert!(rig.painted("INSTRUMENTS"), "Category, with its sections");
     assert_eq!(rig.app.settings.module_browser_ordering, fresh);
     rig.click_id(Id::new(BROWSER).with("sort"));
     for _ in 0..25 {
@@ -3866,16 +3859,16 @@ fn the_modules_sort_is_saved_as_module_browser_ordering_on_a_pick_and_applied_at
     rig.frame(vec![]);
     let az = ModuleOrdering::AZ.id();
     assert_eq!(rig.app.settings.module_browser_ordering, az);
-    assert!(!rig.painted("SYNTH"));
+    assert!(!rig.painted("INSTRUMENTS"));
     close_picker(&mut rig);
     assert_eq!(rig.overlays(), [Overlay::Rack(1)]);
     open(&mut rig);
-    assert!(!rig.painted("SYNTH"), "restored");
+    assert!(!rig.painted("INSTRUMENTS"), "restored");
     close_picker(&mut rig);
     // The stored value is what an opening applies.
     rig.app.settings.module_browser_ordering = ModuleOrdering::Category.id();
     open(&mut rig);
-    assert!(rig.painted("SYNTH"));
+    assert!(rig.painted("INSTRUMENTS"));
 }
 
 /// Tremolo (ID 46) `Max` (p3) and `Min` (p4) after a song edit to `(max, min)`, its rack open.

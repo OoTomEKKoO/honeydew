@@ -294,6 +294,9 @@ pub(crate) struct SearchBar {
     query: String,
     /// The field takes the keyboard as it draws next.
     focus: bool,
+    /// The bar was shown by [`Self::show_idle`] and not started since: Escape then leaves the browser at once, as long
+    /// as the field is empty and has no focus (see [`Self::idle`]).
+    idle: bool,
     /// The field was edited: the query follows on the next frame.
     edited: bool,
     /// The keyboard focus was on the field last frame.
@@ -320,7 +323,23 @@ impl SearchBar {
             self.shown = true;
             self.query = self.text.trim().to_owned();
         }
+        self.idle = false;
         self.focus = true;
+    }
+
+    /// The bar shows with an empty query, the keyboard not taken: the Modules browser opens with its search line in sight,
+    /// and the soft keyboard comes only when the line is tapped. A bar already shown is left as it is.
+    pub(crate) fn show_idle(&mut self) {
+        if !self.shown {
+            self.shown = true;
+            self.idle = true;
+            self.query.clear();
+        }
+    }
+
+    /// The bar is only there to be tapped: shown by [`Self::show_idle`], never started, nothing typed.
+    pub(crate) fn idle(&self) -> bool {
+        self.idle && self.query.is_empty()
     }
 
     /// Escape, or a tap on a lit `Search`: the bar hides and the query clears; the field keeps its text. The browser
