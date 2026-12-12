@@ -1643,6 +1643,7 @@ impl SidePanel {
                                 row_id,
                                 Sense::click(),
                             );
+                            let mut sideways = false;
                             if !row.folder && self.scrub_enabled {
                                 let press = crate::ui::gesture::press(
                                     ui,
@@ -1692,22 +1693,35 @@ impl SidePanel {
                                         self.scrub_last = Some(i);
                                     }
                                 }
-                                // Held and then moved along the list in select mode: it selects each row it passes;
-                                // across the list the row is dragged out ([`crate::ui::file_drag`]).
+                                // Rested and then moved along the list: it plays each row it passes (in select mode,
+                                // selects each); held long and moved across it, the row is dragged out
+                                // ([`crate::ui::file_drag`]): further and surer than a wobble.
                                 let travel = rest.filter(|(_, left, _)| *left).map(|(.., d)| d);
-                                let in_select = selecting.is_some() || self.scrub_last.is_some();
-                                if let (true, false, Some(d), true) =
-                                    (press.held, self.scrub_decided, travel, in_select)
+                                let may_scrub = match selecting.is_some() {
+                                    true => press.held,
+                                    false => self.hold_picked,
+                                };
+                                if let (true, false, Some(d)) =
+                                    (may_scrub, self.scrub_decided, travel)
+                                    && d.y.abs() > d.x.abs()
                                 {
                                     self.scrub_decided = true;
-                                    if d.y.abs() >= d.x.abs() {
-                                        self.scrub = true;
-                                    }
+                                    self.scrub = true;
+                                    self.scrub_last = Some(i);
+                                    crate::haptics::fine(ui.ctx());
                                 }
+                                sideways = press.held
+                                    && !self.scrub
+                                    && rest.is_some_and(|(_, _, d)| {
+                                        d.length() > m.u(1.5) && d.x.abs() > d.y.abs()
+                                    });
                             }
                             if !row.folder
                                 && !self.scrub
-                                && crate::ui::file_drag::row_dragged(ui, &response, m)
+                                && match self.scrub_enabled {
+                                    true => sideways,
+                                    false => crate::ui::file_drag::row_dragged(ui, &response, m),
+                                }
                             {
                                 click = Some(PanelClick::Drag(pick));
                             }
