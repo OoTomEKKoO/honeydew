@@ -371,11 +371,11 @@ fn the_modules_picker_stays_open_and_each_later_pick_replaces_the_first_in_its_s
         .navigate(Nav::Open(Overlay::ModulesBrowser { channel: 2, at }));
     browser_row(&mut rig, 0);
     // Rows: Paste 0, Rack Preset 1, SYNTH 2 (dimmed on an effect track), …, ECHO, Reverb …
-    rig.click_id(Id::new(BROWSER).with("search"));
+    rig.click_id(Id::new(BROWSER).with("query"));
     let browse = |rig: &mut Rig, name: &str| {
         rig.frame(vec![eframe::egui::Event::Text(name.into())]);
         rig.frame(vec![]);
-        let hit = browser_row(rig, 1).expect("the search finds it");
+        let hit = browser_row(rig, 0).expect("the search finds it");
         rig.click(hit.center());
         // Search again from an empty field: `Clear` keeps the bar open.
         rig.click_id(Id::new(BROWSER).with("query").with("clear"));
@@ -400,7 +400,7 @@ fn the_modules_picker_stays_open_and_each_later_pick_replaces_the_first_in_its_s
     rig.app
         .navigate(Nav::Open(Overlay::ModulesBrowser { channel: 2, at }));
     browser_row(&mut rig, 0);
-    rig.click_id(Id::new(BROWSER).with("search"));
+    rig.click_id(Id::new(BROWSER).with("query"));
     browse(&mut rig, "Tape D");
     assert_eq!(types(&rig, 2), [6, 18, 13, 11]);
 }

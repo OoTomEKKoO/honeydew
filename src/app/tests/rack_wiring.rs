@@ -105,10 +105,10 @@ pub(super) fn pick(rig: &mut Rig, query: &str) {
     for _ in 0..3 {
         rig.frame(vec![]);
     }
-    rig.click_id(Id::new(BROWSER).with("search"));
+    rig.click_id(Id::new(BROWSER).with("query"));
     rig.frame(vec![Event::Text(query.into())]);
     rig.frame(vec![]);
-    rig.click_id(Id::new(BROWSER).with(("row", 1_usize)));
+    rig.click_id(Id::new(BROWSER).with(("row", 0_usize)));
 }
 
 /// Undoes the last undo step, the effect track's add ([`with_effects`]), and redoes it: the rack is not covered by
@@ -489,7 +489,7 @@ fn the_browser_opens_afresh_after_a_close_its_slot_did_not_see() {
     for _ in 0..3 {
         rig.frame(vec![]);
     }
-    rig.click_id(Id::new(BROWSER).with("search"));
+    rig.click_id(Id::new(BROWSER).with("query"));
     rig.frame(vec![Event::Text("Dist".into())]);
     rig.frame(vec![]);
     let row = Id::new(BROWSER).with(("row", 1_usize));
@@ -1301,13 +1301,22 @@ fn a_panel_setting_saved_and_opened_again_is_in_the_modules_cstm() {
 const COPY: (usize, usize) = (1, 0);
 const REPLACE: (usize, usize) = (1, 3);
 
-/// The browser's row `i` (no search: 0 is `Paste`), once its slide-in is over.
+/// The browser's row `i` (no search), once its slide-in is over. Rows 0-3 are the start page's own rows (`Paste`, `Rack
+/// Preset`, `Instrument`, the INSTRUMENTS tile); row 4 and up count the instruments as the start page once listed
+/// them, now read from the drilled-in INSTRUMENTS category (row 4 is its first).
 pub(super) fn browser_row(rig: &mut Rig, i: usize) -> Option<Rect> {
     for _ in 0..3 {
         rig.frame(vec![]);
     }
     // The browser opens with its sections folded; the rows' indices here count them all open.
     rig.app.slots.modules_browser.unfold();
+    let i = match i {
+        0..=3 => i,
+        _ => {
+            rig.app.slots.modules_browser.open_section("INSTRUMENTS");
+            i - 4
+        }
+    };
     rig.frame(vec![]);
     let row = rig.ctx.read_response(Id::new(BROWSER).with(("row", i)));
     row.map(|r| r.rect)
@@ -2213,7 +2222,7 @@ fn the_instruments_are_not_listed_on_a_drums_channel_and_an_effect_track() {
             .navigate(Nav::Open(Overlay::ModulesBrowser { channel, at }));
     };
     let search = |rig: &mut Rig, text: &str| {
-        rig.click_id(Id::new(BROWSER).with("search"));
+        rig.click_id(Id::new(BROWSER).with("query"));
         rig.frame(vec![Event::Text(text.into())]);
         rig.frame(vec![]);
     };
@@ -2235,7 +2244,7 @@ fn the_instruments_are_not_listed_on_a_drums_channel_and_an_effect_track() {
     open(&mut rig, 1);
     assert!(browser_row(&mut rig, 2).is_some() && browser_row(&mut rig, THREE_X_OSC).is_some());
     search(&mut rig, "MiniSynth");
-    assert!(browser_row(&mut rig, 1).is_some());
+    assert!(browser_row(&mut rig, 0).is_some());
 }
 
 #[test]
@@ -3823,7 +3832,7 @@ fn picking_the_active_modules_sort_still_saves_its_id() {
     rig.frame(vec![]);
     let category = ModuleOrdering::Category.id();
     assert_eq!(rig.app.settings.module_browser_ordering, category);
-    assert!(rig.painted("INSTRUMENTS"));
+    assert!(rig.painted("Instruments"));
 }
 
 #[test]
@@ -3848,7 +3857,7 @@ fn the_modules_sort_is_saved_as_module_browser_ordering_on_a_pick_and_applied_at
         "missing on a fresh install"
     );
     open(&mut rig);
-    assert!(rig.painted("INSTRUMENTS"), "Category, with its sections");
+    assert!(rig.painted("Instruments"), "Category, with its sections");
     assert_eq!(rig.app.settings.module_browser_ordering, fresh);
     rig.click_id(Id::new(BROWSER).with("sort"));
     for _ in 0..25 {
@@ -3859,16 +3868,16 @@ fn the_modules_sort_is_saved_as_module_browser_ordering_on_a_pick_and_applied_at
     rig.frame(vec![]);
     let az = ModuleOrdering::AZ.id();
     assert_eq!(rig.app.settings.module_browser_ordering, az);
-    assert!(!rig.painted("INSTRUMENTS"));
+    assert!(!rig.painted("Paste"));
     close_picker(&mut rig);
     assert_eq!(rig.overlays(), [Overlay::Rack(1)]);
     open(&mut rig);
-    assert!(!rig.painted("INSTRUMENTS"), "restored");
+    assert!(!rig.painted("Paste"), "restored");
     close_picker(&mut rig);
     // The stored value is what an opening applies.
     rig.app.settings.module_browser_ordering = ModuleOrdering::Category.id();
     open(&mut rig);
-    assert!(rig.painted("INSTRUMENTS"));
+    assert!(rig.painted("Paste"));
 }
 
 /// Tremolo (ID 46) `Max` (p3) and `Min` (p4) after a song edit to `(max, min)`, its rack open.

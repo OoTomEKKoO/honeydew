@@ -82,7 +82,6 @@ fn escape_hides_the_pickers_bar_and_a_second_escape_closes_it() {
     rig.ctrl_f();
     rig.search_key(Key::Escape, Modifiers::NONE);
     assert_eq!(rig.overlays(), browser, "the first Escape hides the bar");
-    assert!(!rig.painted("Clear"));
     rig.search_key(Key::Escape, Modifiers::NONE);
     assert_eq!(rig.overlays(), [Overlay::Rack(1)]);
 }

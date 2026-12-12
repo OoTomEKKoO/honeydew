@@ -45,7 +45,7 @@ use crate::ui::picker_preview::{Audition, KEYS_H, KeyStrip, STRIP_H, SampleStrip
 use crate::ui::popup::{PopupItem, PopupResult};
 use crate::ui::preset_picker::{modal, natural};
 use crate::ui::search_bar::{self, Mark, RowLook, SearchBar};
-use crate::ui::widgets::{shrink, truncated};
+use crate::ui::widgets::{shrink, truncated, truncated_bold};
 use crate::ui::{Finger, UiCtx, anim, fingers, focus, focus_lost, scroller};
 use honeydew_audio::lemon;
 
@@ -162,36 +162,78 @@ fn sections() -> Vec<(Option<&'static str>, Vec<Entry>)> {
         .collect()
 }
 
+/// The alpha of a chip that is not lit.
+const CHIP_OFF_ALPHA: f32 = 0.55;
+
+/// The height of the line of filter chips.
+const CHIP_ROW_H: f32 = 1.6;
+
 /// A tile's height in rows, its gap, the tint of its fill and the alpha of its examples line.
 const TILE_H: f32 = 1.7;
-const TILE_GAP: f32 = 0.25;
-const TILE_TINT: f32 = 0.3;
-const TILE_SUB_ALPHA: f32 = 0.6;
+const TILE_GAP: f32 = 0.3;
+const TILE_RADIUS: f32 = 0.45;
+const TILE_SUB_ALPHA: f32 = 0.7;
+/// The small round bar of a coloured row: its centre's distance from the row's left edge, its width and height, how
+/// far the text is shifted right, and the text's size (smaller than a plain row's).
+const BAR_X: f32 = 0.45;
+const BAR_W: f32 = 0.22;
+const BAR_H: f32 = 1.0;
+const BAR_INSET: f32 = 0.55;
+const COLOR_ROW_FONT: FontSize = FontSize::Pt12;
 
-/// The width of a category's colour stripe on a band or a result row.
-const STRIPE_W: f32 = 0.14;
-
-/// A category's colour: one distinct, strong hue each (the theme's own saturation and lightness, so it follows the
-/// theme), spread round the colour wheel so that no two categories look alike; TOOLS is a neutral grey (owner,
-/// 12.12.: the first, pastel colours were too flat and some alike).
-pub(crate) fn section_color(label: &str, cx: &UiCtx) -> Color32 {
-    // The theme's colour scale is not an even wheel (0.02 is violet, 0.2 red, 0.47 yellow, 0.66 green, 0.84 teal, 0.99
-    // blue), so the hues are picked by sight, spread so that tiles side by side never look alike.
-    let hue = match label {
-        "INSTRUMENTS" => 0.02,
-        "MODULATORS" => 0.29,
-        "DYNAMICS" => 0.99,
-        "EQ & FILTER" => 0.56,
-        "DISTORTION" => 0.20,
-        "REVERB & DELAY" => 0.84,
-        "MOVEMENT" => 0.66,
-        "STEREO" => 0.11,
-        "PITCH & TIME" => 0.38,
-        "NOTE EFFECTS" => 0.92,
-        "LEMON STUDIO" => 0.47,
-        _ => return cx.theme.colors.text.to_color32().gamma_multiply(0.5),
+/// A category's colour (the owner's pick from the first picture proposal, 12.12.): twelve distinct, soft but clear
+/// colours, solid on the tiles and in the pills and bars of the lists, the same in every theme; TOOLS is a neutral grey.
+pub(crate) fn section_color(label: &str) -> Color32 {
+    let hex = match label {
+        "INSTRUMENTS" => 0xb48cf2,
+        "MODULATORS" => 0xc9a37e,
+        "DYNAMICS" => 0xef6f6c,
+        "EQ & FILTER" => 0x8bc7ff,
+        "DISTORTION" => 0xf2a65a,
+        "REVERB & DELAY" => 0x6fd3c8,
+        "MOVEMENT" => 0x7bd88f,
+        "STEREO" => 0xf2c744,
+        "PITCH & TIME" => 0xe58ccf,
+        "NOTE EFFECTS" => 0x9fb0ff,
+        "LEMON STUDIO" => 0xc9e05a,
+        _ => 0xa5adbb,
     };
-    crate::theme::channel_color(hue, cx.theme).to_color32()
+    Color32::from_rgb((hex >> 16) as u8, (hex >> 8) as u8, hex as u8)
+}
+
+/// A category's name as the tiles, the crumb and the pills show it.
+pub(crate) fn section_name(label: &str) -> &'static str {
+    match label {
+        "INSTRUMENTS" => "Instruments",
+        "MODULATORS" => "Modulators",
+        "DYNAMICS" => "Dynamics",
+        "EQ & FILTER" => "EQ & Filter",
+        "DISTORTION" => "Distortion",
+        "REVERB & DELAY" => "Reverb & Delay",
+        "MOVEMENT" => "Movement",
+        "STEREO" => "Stereo",
+        "PITCH & TIME" => "Pitch & Time",
+        "NOTE EFFECTS" => "Note Effects",
+        "TOOLS" => "Tools",
+        "LEMON STUDIO" => "Lemon Studio",
+        _ => "Plugins",
+    }
+}
+
+/// A sample tag's colour (the sample browser's chips and pills), from the same palette as the categories'.
+pub(crate) fn tag_color(tag: crate::ui::sample_tags::Tag) -> Color32 {
+    use crate::ui::sample_tags::Tag;
+    let hex = match tag {
+        Tag::Kick => 0xef6f6c,
+        Tag::Snare => 0xf2a65a,
+        Tag::Hat => 0xf2c744,
+        Tag::Perc => 0xe58ccf,
+        Tag::Bass => 0x7bd88f,
+        Tag::Synth => 0xb48cf2,
+        Tag::Vocal => 0x8bc7ff,
+        Tag::Fx => 0x6fd3c8,
+    };
+    Color32::from_rgb((hex >> 16) as u8, (hex >> 8) as u8, hex as u8)
 }
 
 /// The category an entry is listed under, for its colour in a search result or the A-Z list.
@@ -200,7 +242,7 @@ fn section_of(entry: Entry) -> Option<&'static str> {
         .into_iter()
         .find(|(_, entries)| entries.contains(&entry))
         .and_then(|(header, _)| header)
-        .or_else(|| match entry {
+        .or(match entry {
             Entry::Plugin(p) if !p.instrument => Some("PLUGIN EFFECTS"),
             Entry::Plugin(_) => Some("PLUGIN INSTRUMENTS"),
             _ => None,
@@ -586,6 +628,13 @@ impl ModulesBrowser {
         self.open = None;
     }
 
+    /// Drilled into category `label`, as a tap on its tile does.
+    #[cfg(test)]
+    pub(crate) fn open_section(&mut self, label: &'static str) {
+        self.open = Some(label);
+        self.panel.refreshed();
+    }
+
     /// A browser showing category `open` and the search `query`, for the picture previews.
     #[cfg(test)]
     pub(crate) fn preview(&mut self, open: Option<&'static str>, query: &str) {
@@ -619,13 +668,16 @@ impl ModulesBrowser {
                 self.sort_menu = None;
             }
         }
-        let crumb = self.open.map(|label| crumb_text(["Modules", label]));
+        let crumb = self
+            .open
+            .map(|label| crumb_text(["Modules", section_name(label)]));
         let chrome = Chrome {
             id,
             title: crumb.as_deref().unwrap_or("Modules"),
             back: self.open.is_some(),
             buttons: &[SideButton::Plain("Sort", true), SideButton::SearchLine],
             popup: self.sort_menu.is_some(),
+            chips: &[],
         };
         let (sort, picked, open) = (self.sort, self.picked, self.open);
         let click = self.panel.show(ctx, cx, &chrome, |query| {
@@ -659,6 +711,7 @@ impl ModulesBrowser {
                 }
                 let mut left = true;
                 for (label, names) in groups {
+                    let title = section_name(label);
                     let examples: Vec<&str> = names.iter().copied().take(3).collect();
                     let more = if names.len() > 3 { ", ..." } else { "" };
                     list.push(PanelRow {
@@ -669,35 +722,32 @@ impl ModulesBrowser {
                         mark: Some(Mark::Ext(crate::song::plugin::intern(
                             &names.len().to_string(),
                         ))),
-                        accent: Some(section_color(label, cx)),
-                        ..plain(label, RowKind::Tile(Entry::Section(label), !left), false)
+                        accent: Some(section_color(label)),
+                        ..plain(title, RowKind::Tile(Entry::Section(label), !left), false)
                     });
                     left = !left;
                 }
                 return list;
             }
-            // A category's list (Back leaves it), or a search's or the A-Z list's hits, each in its category's colour.
+            // A category's list (Back leaves it), or a search's or the A-Z list's hits: flat, each with a bar in its
+            // category's colour and, in the hits, a pill naming the category.
             let mut here: Option<&'static str> = None;
             for r in all {
                 match r {
-                    Row::Section(label) => {
-                        here = Some(label);
-                        if start {
-                            continue;
-                        }
-                        let accent = Some(section_color(label, cx));
-                        list.push(PanelRow {
-                            accent,
-                            ..plain(label, RowKind::Section, false)
-                        });
-                    }
+                    Row::Section(label) => here = Some(label),
                     Row::Item(entry) => {
                         if start && here != open {
                             continue;
                         }
                         let label = here.or_else(|| section_of(entry));
                         list.push(PanelRow {
-                            accent: label.map(|l| section_color(l, cx)),
+                            accent: label.map(section_color),
+                            mark: match (start, label) {
+                                (false, Some(l)) => {
+                                    Some(Mark::Pill(section_name(l), section_color(l)))
+                                }
+                                _ => None,
+                            },
                             ..plain(entry.name(), RowKind::Enabled(entry), Some(entry) == picked)
                         });
                     }
@@ -785,6 +835,8 @@ pub(crate) struct Chrome<'a> {
     pub back: bool,
     /// Down the left edge, in order.
     pub buttons: &'a [SideButton<'a>],
+    /// A line of filter chips under the search line, scrolled sideways by a drag; empty: none.
+    pub chips: &'a [Chip<'a>],
     /// A popup of the caller's is open over the panel (its ≡ menu, a message): it has the keyboard, so `startSearch`
     /// waits.
     pub popup: bool,
@@ -795,6 +847,17 @@ pub(crate) struct Chrome<'a> {
 pub(crate) fn crumb_text<'a>(parts: impl IntoIterator<Item = &'a str>) -> String {
     let parts: Vec<&str> = parts.into_iter().collect();
     format!("     {}", parts.join(" | "))
+}
+
+/// A filter chip under the search line: a tap on it comes back as [`PanelClick::Button`] with the index
+/// `buttons.len() + its place`.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Chip<'a> {
+    pub label: &'a str,
+    /// Lit: its filter is on.
+    pub on: bool,
+    /// Its colour when lit, and the dot before its label.
+    pub color: Color32,
 }
 
 /// How a row looks, and what a click on it gives.
@@ -869,6 +932,8 @@ pub(crate) struct SidePanel {
     pub reveal: bool,
     /// The name field, while the caller asks for a name.
     prompt: Option<Prompt>,
+    /// How far the chip line is scrolled sideways, in points.
+    chip_scroll: f32,
     /// The audition strip over the picked row (instrument presets).
     pub audition: Audition,
     /// The sample strip at the bottom (sample pickers), once a sample is picked.
@@ -937,6 +1002,17 @@ pub(crate) fn layout(screen: Rect, p: f32, m: &Metrics) -> Layout {
 }
 
 impl SidePanel {
+    /// A search showing `query`, for the picture previews.
+    #[cfg(test)]
+    pub(crate) fn preview_search(&mut self, query: &str) {
+        self.search.preview(query);
+    }
+
+    /// The search line in sight from the start, the keyboard not taken (a sample picker).
+    pub(crate) fn show_search_line(&mut self) {
+        self.search.show_idle();
+    }
+
     /// Asks for a name in a field over the list (`Create folder`, `Rename`), under the small `title`, starting with
     /// `text`. Enter gives [`PanelClick::Enter`], and [`Self::take_prompt`] the name; Escape or a click elsewhere
     /// drops it, and the panel stays open.
@@ -1038,7 +1114,13 @@ impl SidePanel {
             if self.search.shown() && !idle {
                 self.search.end();
                 self.refreshed();
-                focus::move_to(ctx, id.with("search"));
+                // The focus stays in the browser: on `Search`, or, where the line has no button, on `Sort`.
+                let button = if self.search.always() {
+                    "sort"
+                } else {
+                    "search"
+                };
+                focus::move_to(ctx, id.with(button));
                 click = click.or(selecting);
             } else {
                 click = click.or(selecting).or(Some(PanelClick::Close));
@@ -1135,7 +1217,8 @@ impl SidePanel {
                         }
                     }
                     let on = match button {
-                        SideButton::Search => self.search.shown(),
+                        // Lit while a search is going on, not while the line is only in sight.
+                        SideButton::Search => self.search.shown() && !self.search.idle(),
                         SideButton::Toggle(_, on, _) => on,
                         _ => false,
                     };
@@ -1170,6 +1253,71 @@ impl SidePanel {
                     list.min.y += m.u(search_bar::DROP);
                     if self.search.show(ui, cx, field, browser) {
                         self.refreshed();
+                    }
+                }
+
+                if !chrome.chips.is_empty() {
+                    let strip = list.with_max_y(list.top() + m.u(CHIP_ROW_H));
+                    list.min.y = strip.bottom();
+                    let strip_painter = ui.painter_at(strip);
+                    let font = m.font_id(FontSize::Pt8);
+                    let (pad, gap) = (m.u(0.5), m.u(0.3));
+                    let widths: Vec<f32> = (chrome.chips.iter())
+                        .map(|chip| {
+                            let galley =
+                                painter.layout_no_wrap(chip.label.to_owned(), font.clone(), text);
+                            galley.size().x + 2.0 * pad + m.u(0.5)
+                        })
+                        .collect();
+                    let total = widths.iter().sum::<f32>() + gap * widths.len() as f32;
+                    let drag = ui.interact(strip, id.with("chips"), Sense::drag());
+                    self.chip_scroll = (self.chip_scroll - drag.drag_delta().x)
+                        .clamp(0.0, (total - strip.width() + gap).max(0.0));
+                    let mut x = strip.left() + gap - self.chip_scroll;
+                    for (k, (chip, width)) in chrome.chips.iter().zip(&widths).enumerate() {
+                        let pill = Rect::from_min_size(
+                            pos2(x, strip.top() + m.u(0.2)),
+                            vec2(*width, strip.height() - m.u(0.4)),
+                        );
+                        x += width + gap;
+                        if pill.right() < strip.left() || pill.left() > strip.right() {
+                            continue;
+                        }
+                        let radius = pill.height() / 2.0;
+                        // Every chip is filled with its colour; a lit one is full and ringed, the others softer.
+                        let ink_color = search_bar::ink_on(chip.color);
+                        let fill = match chip.on {
+                            true => chip.color,
+                            false => chip.color.gamma_multiply(CHIP_OFF_ALPHA),
+                        };
+                        strip_painter.rect_filled(pill, radius, fill);
+                        if chip.on {
+                            let ring = eframe::egui::Stroke::new(2.0_f32, text);
+                            strip_painter.rect_stroke(
+                                pill,
+                                radius,
+                                ring,
+                                eframe::egui::StrokeKind::Inside,
+                            );
+                        }
+                        let label = pos2(pill.left() + pad, pill.center().y);
+                        strip_painter.text(
+                            label,
+                            Align2::LEFT_CENTER,
+                            chip.label,
+                            font.clone(),
+                            ink_color,
+                        );
+                        let response = crate::ui::focus::interact(
+                            ui,
+                            pill.intersect(strip),
+                            id.with(("chip", k)),
+                            Sense::click(),
+                        );
+                        if response.clicked() {
+                            crate::haptics::fine(ui.ctx());
+                            click = Some(PanelClick::Button(chrome.buttons.len() + k));
+                        }
                     }
                 }
 
@@ -1218,6 +1366,8 @@ impl SidePanel {
 
                 // Drags and the wheel scroll; rows sense clicks only, so a drag that starts on one still scrolls.
                 let rows = rows(self.search.query());
+                // A list with colours or filter chips draws all its rows in the smaller size, so that they line up.
+                let compact = !chrome.chips.is_empty() || rows.iter().any(|r| r.accent.is_some());
                 // Where each row starts and how tall it is: tiles are taller, and two of them share a line.
                 let tile_h = m.round_px(row_h * TILE_H);
                 let mut tops = Vec::with_capacity(rows.len());
@@ -1291,19 +1441,9 @@ impl SidePanel {
                         bold: false,
                         mark: row.mark,
                     };
-                    if let (Some(color), RowKind::Enabled(_) | RowKind::Selected(_)) =
-                        (row.accent, &row.kind)
-                    {
-                        let stripe = rect.with_max_x(rect.left() + m.u(STRIPE_W));
-                        painter.rect_filled(stripe, 0.0, color);
-                    }
                     match row.kind {
                         RowKind::Section => {
                             painter.rect_filled(rect, 0.0, text.gamma_multiply(SECTION_ALPHA));
-                            if let Some(color) = row.accent {
-                                let stripe = rect.with_max_x(rect.left() + m.u(STRIPE_W));
-                                painter.rect_filled(stripe, 0.0, color);
-                            }
                             let label = rect.with_min_x(rect.left() + m.u(SECTION_PAD));
                             let font = m.font_id(SECTION_FONT);
                             truncated(
@@ -1327,24 +1467,21 @@ impl SidePanel {
                                 vec2(w, rect.height() - gap),
                             );
                             let color = row.accent.unwrap_or(text);
-                            painter.rect_filled(tile, m.u(0.5), color.gamma_multiply(TILE_TINT));
-                            let bar = Rect::from_min_size(
-                                tile.min + vec2(0.0, m.u(0.6)),
-                                vec2(m.u(STRIPE_W), tile.height() - m.u(1.2)),
-                            );
-                            painter.rect_filled(bar, m.u(0.12), color);
+                            painter.rect_filled(tile, m.u(TILE_RADIUS), color);
                             let pad = m.u(0.7);
                             let title = Rect::from_x_y_ranges(
                                 tile.left() + pad..=tile.right() - m.u(1.6),
                                 tile.top() + m.u(0.2)..=tile.center().y + m.u(0.1),
                             );
-                            truncated(
+                            let font = m.font_id(FontSize::Pt12);
+                            let ink = search_bar::ink_on(color);
+                            truncated_bold(
                                 &painter,
                                 title,
                                 Align2::LEFT_CENTER,
                                 row.name,
-                                m.font_id(FontSize::Pt10),
-                                text,
+                                font,
+                                ink,
                                 0,
                             );
                             if let Some(sub) = row.sub {
@@ -1352,14 +1489,20 @@ impl SidePanel {
                                     tile.left() + pad..=tile.right() - m.u(0.4),
                                     tile.center().y..=tile.bottom() - m.u(0.2),
                                 );
-                                let dim = text.gamma_multiply(TILE_SUB_ALPHA);
+                                let dim = ink.gamma_multiply(TILE_SUB_ALPHA);
                                 let font = m.font_id(FontSize::Pt8);
                                 truncated(&painter, line, Align2::LEFT_CENTER, sub, font, dim, 0);
                             }
                             if let Some(Mark::Ext(count)) = row.mark {
                                 let at = pos2(tile.right() - m.u(0.5), tile.top() + m.u(0.5));
                                 let font = m.font_id(FontSize::Pt8);
-                                painter.text(at, Align2::RIGHT_TOP, count, font, color);
+                                painter.text(
+                                    at,
+                                    Align2::RIGHT_TOP,
+                                    count,
+                                    font,
+                                    ink.gamma_multiply(0.7),
+                                );
                             }
                             let response = crate::ui::focus::interact(
                                 ui,
@@ -1412,7 +1555,21 @@ impl SidePanel {
                     {
                         flashed = Some(rect);
                     }
-                    search_bar::paint_row(&painter, cx, rect, &look);
+                    // A coloured row (a category's module, a tagged sample): a small round bar at the left, the text
+                    // a little smaller and shifted right of it.
+                    let mut text_rect = rect;
+                    if compact && matches!(row.kind, RowKind::Enabled(_) | RowKind::Selected(_)) {
+                        if let Some(color) = row.accent {
+                            let bar = Rect::from_center_size(
+                                pos2(rect.left() + m.u(BAR_X), rect.center().y),
+                                vec2(m.u(BAR_W), m.u(BAR_H)),
+                            );
+                            painter.rect_filled(bar, m.u(BAR_W) / 2.0, color);
+                        }
+                        text_rect.min.x += m.u(BAR_INSET);
+                        look.font = COLOR_ROW_FONT;
+                    }
+                    search_bar::paint_row(&painter, cx, text_rect, &look);
                 }
                 focus::close(ctx, rows_id);
                 // The loading pulse over the picked row, the audition strip's or not (a Slicer's or a sample picker's

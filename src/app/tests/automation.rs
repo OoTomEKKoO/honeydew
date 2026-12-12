@@ -742,10 +742,10 @@ fn replace_asks_and_delete_removes_the_replaced_modules_lanes_in_one_undo_step()
     for _ in 0..3 {
         rig.frame(vec![]);
     }
-    rig.click_id(egui::Id::new("modules_browser").with("search"));
+    rig.click_id(egui::Id::new("modules_browser").with("query"));
     rig.frame(vec![egui::Event::Text("Tape D".into())]);
     rig.frame(vec![]);
-    rig.click_id(egui::Id::new("modules_browser").with(("row", 1_usize)));
+    rig.click_id(egui::Id::new("modules_browser").with(("row", 0_usize)));
     rig.frame(vec![]);
     assert_eq!(asking(&rig), Some(DELETE_AUTOMATION_TAG));
     assert_eq!(modules(&rig), [6, 11], "kept until the answer");

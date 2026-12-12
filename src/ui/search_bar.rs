@@ -209,7 +209,20 @@ pub(crate) struct RowLook<'a> {
 pub(crate) enum Mark<'a> {
     Folder,
     Ext(&'a str),
+    /// A small round label in a colour, dark text on it: a category in a search result, a sample's tag.
+    Pill(&'a str, Color32),
 }
+
+/// The text on a coloured tile, pill or chip: the colour itself, deep and dark, not black (owner, 12.12.).
+pub(crate) fn ink_on(color: Color32) -> Color32 {
+    let [r, g, b, _] = color.to_array();
+    let deep = |c: u8| (f32::from(c) * 0.27) as u8;
+    Color32::from_rgb(deep(r), deep(g), deep(b))
+}
+
+/// A pill's side padding and its height.
+const PILL_PAD: f32 = 0.4;
+const PILL_H: f32 = 0.85;
 
 /// A mark's icon box at the row's right end, and its icons' size factor.
 const MARK_W: f32 = 1.0;
@@ -225,6 +238,24 @@ fn paint_mark(painter: &Painter, m: &Metrics, rect: Rect, mark: Mark, ink: Color
     };
     match mark {
         Mark::Folder => icon(IconId::Collapse),
+        Mark::Pill(label, color) => {
+            let font = m.font_id(FontSize::Pt8);
+            let ink = ink_on(color);
+            let galley = painter.layout_no_wrap(label.to_owned(), font, ink);
+            let (pad, height) = (m.u(PILL_PAD), m.u(PILL_H));
+            let width = galley.size().x + 2.0 * pad;
+            let pill = Rect::from_min_size(
+                pos2(right - width, rect.center().y - height / 2.0),
+                vec2(width, height),
+            );
+            painter.rect_filled(pill, height / 2.0, color);
+            painter.galley(
+                pos2(pill.left() + pad, pill.center().y - galley.size().y / 2.0),
+                galley,
+                ink,
+            );
+            width
+        }
         Mark::Ext(ext) => {
             let at = pos2(right, rect.center().y);
             let (text, font) = (
@@ -298,6 +329,8 @@ pub(crate) struct SearchBar {
     /// The bar was shown by [`Self::show_idle`] and not started since: Escape then leaves the browser at once, as long
     /// as the field is empty and has no focus (see [`Self::idle`]).
     idle: bool,
+    /// The line is always in sight ([`Self::show_idle`]): ending a search empties it but does not hide it.
+    always: bool,
     /// The field was edited: the query follows on the next frame.
     edited: bool,
     /// The keyboard focus was on the field last frame.
@@ -345,6 +378,12 @@ impl SearchBar {
             self.idle = true;
             self.query.clear();
         }
+        self.always = true;
+    }
+
+    /// The line stays in sight when a search ends ([`Self::show_idle`]).
+    pub(crate) fn always(&self) -> bool {
+        self.always
     }
 
     /// The bar is only there to be tapped: shown by [`Self::show_idle`], never started, nothing typed.
@@ -355,9 +394,14 @@ impl SearchBar {
     /// Escape, or a tap on a lit `Search`: the bar hides and the query clears; the field keeps its text. The browser
     /// leaves select mode.
     pub(crate) fn end(&mut self) {
-        self.shown = false;
         self.query.clear();
         self.edited = false;
+        if self.always {
+            self.text.clear();
+            self.idle = true;
+        } else {
+            self.shown = false;
+        }
     }
 
     /// `startSearch` (Ctrl+F; Cmd+F on a Mac) for the browser in focus container `browser`, whose field is `field`: it
@@ -458,7 +502,7 @@ impl SearchBar {
                 ui.put(rect, edit)
             })
             .inner;
-        crate::android_text::edit(&mut response, &mut self.text, TEXT_LIMIT);
+        crate::android_text::edit_inline(&mut response, &mut self.text, TEXT_LIMIT);
         if take {
             response.request_focus();
         }

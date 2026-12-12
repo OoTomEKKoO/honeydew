@@ -20,10 +20,7 @@ const SPEC: &[(&str, &[&str])] = &[
             "Wavetable Osc",
         ],
     ),
-    (
-        "MODULATORS",
-        &["FM Mod", "MSEG", "Random", "Snake", "Modulator"],
-    ),
+    ("MODULATORS", &["FM Mod", "MSEG", "Random", "Modulator"]),
     (
         "DYNAMICS",
         &[
@@ -34,7 +31,6 @@ const SPEC: &[(&str, &[&str])] = &[
             "Gate",
             "Leveller",
             "Limiter",
-            "Lemon Limiter",
             "Multiband Compressor",
         ],
     ),
@@ -53,13 +49,7 @@ const SPEC: &[(&str, &[&str])] = &[
     ("DISTORTION", &["Distortion", "Waveshaper"]),
     (
         "REVERB & DELAY",
-        &[
-            "Reverb",
-            "Reverb 2",
-            "Lemon Reverb",
-            "Tape Delay",
-            "Trance Delay",
-        ],
+        &["Reverb", "Reverb 2", "Tape Delay", "Trance Delay"],
     ),
     (
         "MOVEMENT",
@@ -78,6 +68,7 @@ const SPEC: &[(&str, &[&str])] = &[
             "Randomizer",
             "Scale",
             "Transpose",
+            "Snake",
         ],
     ),
     ("TOOLS", &["Analyzer", "Tuner", "MultiFX"]),
@@ -96,9 +87,11 @@ const SPEC: &[(&str, &[&str])] = &[
             "Lemon Filter",
             "Lemon Flanger",
             "Lemon Formula Controller",
+            "Lemon Limiter",
             "Lemon Parametric EQ",
             "Lemon Peak Controller",
             "Lemon Phaser",
+            "Lemon Reverb",
             "Lemon Soft Clipper",
             "Lemon Stereo Enhancer",
             "Lemon Stereo Shaper",
@@ -507,10 +500,24 @@ impl Rig {
             shapes: Vec::new(),
             focus: false,
         };
+        // As the app opens it: the start page, the search line in sight.
+        rig.browser.fold_all();
         for _ in 0..30 {
             rig.frame(vec![]);
         }
         rig
+    }
+
+    /// Drills into category `label`, as a tap on its tile does.
+    fn open_section(&mut self, label: &'static str) {
+        self.browser.open_section(label);
+        self.frame(vec![]);
+    }
+
+    /// A tap on the search line: it takes the keyboard.
+    fn start_search(&mut self) {
+        self.browser.panel.search.start();
+        self.frame(vec![]);
     }
 
     fn frame(&mut self, events: Vec<Event>) {
@@ -673,6 +680,7 @@ fn the_panel_slides_in_from_the_left_with_p_halving_its_gap_a_frame_as_the_scree
         focus: false,
     };
     crate::ui::anim::enable(&rig.ctx);
+    rig.browser.fold_all();
     let colors = theme_by_id(0).colors;
     let (fill, bg) = (
         colors.menu_fill.to_color32(),
@@ -703,22 +711,22 @@ fn the_panel_slides_in_from_the_left_with_p_halving_its_gap_a_frame_as_the_scree
 #[test]
 fn the_rows_are_drawn_in_order_down_the_list() {
     let rig = Rig::new();
-    assert!(rig.shows("Modules") && rig.shows("Search") && rig.shows("Sort"));
+    assert!(rig.shows("Modules") && rig.shows("Sort") && rig.shows("Clear"));
     let list = rig.layout().list;
+    // The actions, then the category tiles (two to a line: Instruments and Modulators share one).
     let ys: Vec<f32> = [
         "Paste",
         "Rack Preset",
-        "INSTRUMENTS",
-        "3x Osc",
-        "DW Sampler",
-        "GMSynth",
+        "Instrument",
+        "Instruments",
+        "Dynamics",
     ]
     .iter()
     .map(|t| rig.text_at(t).y)
     .collect();
     assert!(ys.windows(2).all(|w| w[1] > w[0]), "{ys:?}");
-    // One row per 1.5 U, the first at the top of the list.
-    assert_eq!(ys[0], list.top() + 24.0);
+    // One row per 1.5 U, the first under the search line (1.75 U).
+    assert_eq!(ys[0], list.top() + 56.0 + 24.0);
     assert_eq!(ys[1] - ys[0], 48.0);
     // Rows below the list are not drawn.
     assert!(!rig.shows("Transpose"));
@@ -726,12 +734,10 @@ fn the_rows_are_drawn_in_order_down_the_list() {
 
 #[test]
 fn picking_an_effect_returns_its_id() {
-    // REVERB & DELAY in view: the list scrolled 5 · 360 points (the categories above it are open in this rig).
+    // REVERB & DELAY drilled into from its tile.
     let scrolled = || {
         let mut rig = Rig::new();
-        for _ in 0..5 {
-            rig.drag(pos2(200.0, 480.0), pos2(200.0, 120.0));
-        }
+        rig.open_section("REVERB & DELAY");
         rig
     };
     let mut rig = scrolled();
@@ -745,10 +751,15 @@ fn picking_an_effect_returns_its_id() {
 #[test]
 fn section_headers_pick_nothing_and_an_instrument_row_picks_its_module_id() {
     let mut rig = Rig::new();
-    let at = rig.text_at("INSTRUMENTS");
-    assert_eq!(rig.click(at), None);
+    let at = rig.text_at("Instruments");
+    assert_eq!(
+        rig.click(at),
+        None,
+        "a tile opens its category, picking nothing"
+    );
     for (name, id) in SYNTH_IDS {
         let mut rig = Rig::new();
+        rig.open_section("INSTRUMENTS");
         // The last rows scrolled into view.
         let bottom = rig.layout().list.bottom() - 48.0;
         if !rig.shows(name) || rig.text_at(name).y > bottom {
@@ -759,31 +770,28 @@ fn section_headers_pick_nothing_and_an_instrument_row_picks_its_module_id() {
     }
 }
 
-/// The browser opened by the app starts with every section folded (a header with a small arrow each, so that no
-/// scrolling is needed): a tap on a header opens it and lists its entries, a second tap folds it again, and a search
-/// lists its hits whether their section is open or not.
+/// The browser opened by the app starts on the page of category tiles (no list to scroll): a tap on a tile opens its
+/// category and lists its entries, and the browser's Back leaves it again; a search lists its hits whether their
+/// category is open or not.
 #[test]
-fn the_sections_start_folded_and_a_tap_on_a_header_opens_and_closes_it() {
+fn the_start_page_shows_tiles_and_a_tap_on_a_tile_opens_its_category() {
     let mut rig = Rig::new();
     rig.browser.fold_all();
     rig.frame(vec![]);
-    assert!(rig.shows("INSTRUMENTS") && rig.shows("MOVEMENT") && rig.shows("EQ & FILTER"));
+    assert!(rig.shows("Instruments") && rig.shows("Movement") && rig.shows("EQ & Filter"));
     assert!(!rig.shows("MiniSynth") && !rig.shows("Chorus"));
-    // Opening MOVEMENT lists its entries, and the others stay closed.
-    let at = rig.text_at("MOVEMENT");
-    assert_eq!(rig.click(at), None, "a header picks nothing");
+    // Opening Movement lists its entries only.
+    let at = rig.text_at("Movement");
+    assert_eq!(rig.click(at), None, "a tile picks nothing");
     rig.frame(vec![]);
     assert!(rig.shows("Chorus"), "{:?}", rig.texts());
-    assert!(!rig.shows("MiniSynth"));
-    // Folding it again.
-    let at = rig.text_at("MOVEMENT");
-    rig.click(at);
+    assert!(!rig.shows("MiniSynth") && !rig.shows("Paste"));
+    // Back leaves it for the tiles.
+    rig.browser.fold_all();
     rig.frame(vec![]);
-    assert!(!rig.shows("Chorus"));
-    // A pick from an opened section works as before.
-    let at = rig.text_at("MOVEMENT");
-    rig.click(at);
-    rig.frame(vec![]);
+    assert!(!rig.shows("Chorus") && rig.shows("Movement"));
+    // A pick from an opened category works as before.
+    rig.open_section("MOVEMENT");
     let at = rig.text_at("Chorus");
     assert_eq!(rig.click(at), Some(BrowserAction::Pick(11)));
 }
@@ -870,10 +878,9 @@ fn the_search_line_in_sight_does_not_hold_back_escape_and_search_takes_it() {
     let mut rig = Rig::new();
     rig.browser.fold_all();
     rig.frame(vec![]);
-    let search = rig.layout().button(0);
-    assert_eq!(rig.click(search), None);
+    rig.start_search();
     rig.frame(vec![Event::Text("de".into())]);
-    assert!(rig.typing() && rig.shows("de"), "Search focused the line");
+    assert!(rig.typing() && rig.shows("de"), "a tap focused the line");
     rig.escape();
     assert_eq!(rig.action, None, "typed text: the first Escape hides it");
 }
@@ -882,8 +889,7 @@ fn the_search_line_in_sight_does_not_hold_back_escape_and_search_takes_it() {
 fn escape_hides_the_search_bar_first_then_closes() {
     // Escape order: bar shown → hide it; else close.
     let mut rig = Rig::new();
-    let search = rig.layout().button(0);
-    assert_eq!(rig.click(search), None);
+    rig.start_search();
     rig.frame(vec![Event::Text("de".into())]);
     // Typing reached the field, so it has focus.
     assert!(rig.typing());
@@ -892,11 +898,9 @@ fn escape_hides_the_search_bar_first_then_closes() {
     assert_eq!(rig.action, None, "the first Escape only hides the bar");
     rig.frame(vec![]);
     assert!(
-        !rig.shows("Clear") && rig.shows("Paste"),
-        "hidden, the query cleared"
+        rig.shows("Paste") && !rig.shows("de"),
+        "the query cleared, the line stays"
     );
-    let text = theme_by_id(0).colors.text.to_color32();
-    assert_eq!(rig.color("Search"), text, "Search unlit");
     rig.escape();
     assert_eq!(rig.action, Some(BrowserAction::Close));
 }
@@ -904,35 +908,33 @@ fn escape_hides_the_search_bar_first_then_closes() {
 #[test]
 fn search_filters_as_you_type_and_hides_again_keeping_its_text() {
     let mut rig = Rig::new();
-    let search = rig.layout().button(0);
-    assert_eq!(rig.click(search), None);
+    rig.start_search();
     rig.frame(vec![Event::Text("de".into())]);
     rig.frame(vec![Event::Text("lay".into())]);
     rig.frame(vec![]);
-    assert!(rig.shows("REVERB & DELAY") && rig.shows("Tape Delay") && rig.shows("Trance Delay"));
-    for gone in ["Paste", "INSTRUMENTS", "Reverb", "DYNAMICS"] {
+    // The hits carry a pill naming their category.
+    assert!(rig.shows("Reverb & Delay") && rig.shows("Tape Delay") && rig.shows("Trance Delay"));
+    for gone in ["Paste", "Instruments", "Reverb", "Dynamics"] {
         assert!(!rig.shows(gone), "{gone}");
     }
     // The query is centred in the bar (y + 0.25 U, 1.5 U tall); the list starts 1.75 U lower.
     let list = rig.layout().list;
     let query = rig.text_at("delay").y - list.top();
     assert!((query - 32.0).abs() <= 1.0, "{query}");
-    assert_eq!(rig.text_at("REVERB & DELAY").y, list.top() + 56.0 + 24.0);
+    assert_eq!(rig.text_at("Tape Delay").y, list.top() + 56.0 + 24.0);
     let at = rig.text_at("Trance Delay");
     assert_eq!(rig.click(at), Some(BrowserAction::Pick(16)));
 
-    // Search again hides the bar and clears the filter; the field keeps its text, so showing it again filters again.
+    // Escape clears the filter: the start page is back, the line stays in sight, empty.
     let mut rig = Rig::new();
-    rig.click(search);
+    rig.start_search();
     rig.frame(vec![Event::Text("zzz".into())]);
     rig.frame(vec![]);
     assert!(!rig.shows("Paste"));
-    rig.click(search);
+    rig.escape();
     rig.frame(vec![]);
-    assert!(rig.shows("Paste") && rig.shows("3x Osc") && !rig.shows("zzz"));
-    rig.click(search);
-    rig.frame(vec![]);
-    assert!(rig.shows("zzz") && !rig.shows("Paste"));
+    assert!(rig.shows("Paste") && rig.shows("Instruments") && !rig.shows("zzz"));
+    assert!(rig.shows("Clear"));
 }
 
 // ---- the orderings and the `Sort` menu ----
@@ -1088,7 +1090,7 @@ fn a_z_lists_every_entry_by_its_name_naturally_with_no_sections() {
 impl Rig {
     /// Taps `Sort`, then lets its menu settle: egui lays a new area out unseen the first time it shows it.
     fn open_sort(&mut self) {
-        let sort = self.layout().button(1);
+        let sort = self.layout().button(0);
         assert_eq!(self.click(sort), None);
         self.frame(vec![]);
         self.frame(vec![]);
@@ -1100,7 +1102,7 @@ fn sort_offers_a_z_and_category_whose_pick_reorders_the_list() {
     // `Sort`: the Modules picker offers A-Z and Category in creation order, never Top Level; Category is active on
     // opening, and the active one is the highlighted row.
     let mut rig = Rig::new();
-    assert!(rig.shows("INSTRUMENTS"));
+    assert!(rig.shows("Instruments"));
     rig.open_sort();
     assert!(rig.shows("A-Z") && rig.shows("Category"));
     assert!(!rig.shows("Top Level"));
@@ -1112,7 +1114,7 @@ fn sort_offers_a_z_and_category_whose_pick_reorders_the_list() {
     rig.frame(vec![]);
     assert_eq!(rig.browser.sort, ModuleOrdering::AZ);
     assert!(!rig.shows("Category"), "the menu closed");
-    assert!(!rig.shows("INSTRUMENTS"), "no section rows");
+    assert!(!rig.shows("Paste"), "no start page");
     assert!(rig.text_at("3x Osc").y < rig.text_at("Analyzer").y);
     let osc = rig.text_at("3x Osc");
     assert_eq!(rig.click(osc), Some(BrowserAction::Pick(39)));
@@ -1133,13 +1135,15 @@ fn sort_offers_a_z_and_category_whose_pick_reorders_the_list() {
 #[test]
 fn dragging_scrolls_to_the_end_of_the_list_and_no_further() {
     let mut rig = Rig::new();
+    // The longest category: LEMON STUDIO.
+    rig.open_section("LEMON STUDIO");
     let list = rig.layout().list;
     for _ in 0..12 {
         rig.drag(pos2(200.0, 480.0), pos2(200.0, 80.0));
     }
     // The drags pick nothing, and the last row now sits at the bottom of the list.
     assert_eq!(rig.action, None);
-    assert!(!rig.shows("Paste"));
+    assert!(!rig.shows("Citrus"));
     assert_eq!(rig.text_at("Tesla").y, list.bottom() - 24.0);
     let at = rig.text_at("Tesla");
     let tesla = "clap:org.openstudio.tesla";
@@ -1149,20 +1153,22 @@ fn dragging_scrolls_to_the_end_of_the_list_and_no_further() {
 #[test]
 fn the_wheel_scrolls_the_list_only_over_it() {
     let mut rig = Rig::new();
+    rig.open_section("LEMON STUDIO");
     let list = rig.layout().list;
-    let first = rig.text_at("3x Osc").y;
-    assert_eq!(first, list.top() + 4.0 * 48.0 + 24.0);
+    let first = rig.text_at("Lemon Trio").y;
+    // The search line (1.75 U) is above the rows; Lemon Trio is the fifth.
+    assert_eq!(first, list.top() + 56.0 + 4.0 * 48.0 + 24.0);
     // Over the panel's button column: nothing moves.
     rig.wheel(pos2(30.0, 400.0), -80.0);
-    assert_eq!(rig.text_at("3x Osc").y, first);
+    assert_eq!(rig.text_at("Lemon Trio").y, first);
     // Over the list, a turn of 80 points moves the rows up by that much, and back.
     rig.wheel(pos2(200.0, 400.0), -80.0);
-    assert_eq!(rig.text_at("3x Osc").y, first - 80.0);
+    assert_eq!(rig.text_at("Lemon Trio").y, first - 80.0);
     rig.wheel(pos2(200.0, 400.0), 40.0);
-    assert_eq!(rig.text_at("3x Osc").y, first - 40.0);
+    assert_eq!(rig.text_at("Lemon Trio").y, first - 40.0);
     // It stops at the top.
     rig.wheel(pos2(200.0, 400.0), 1000.0);
-    assert_eq!(rig.text_at("3x Osc").y, first);
+    assert_eq!(rig.text_at("Lemon Trio").y, first);
     // And at the end.
     rig.wheel(pos2(200.0, 400.0), -5000.0);
     assert_eq!(rig.text_at("Tesla").y, list.bottom() - 24.0);
@@ -1170,23 +1176,25 @@ fn the_wheel_scrolls_the_list_only_over_it() {
 
 #[test]
 fn a_narrower_query_clamps_the_scroll_to_the_shorter_list() {
-    // Scrolled to the end of the full list, with the search field open.
+    let az = |query: &str| super::rows(query, ModuleOrdering::AZ, Takes::Instruments);
+    // Scrolled to the end of the full A-Z list, with the search line started.
     let scrolled = || {
         let mut rig = Rig::new();
-        let search = rig.layout().button(0);
-        rig.click(search);
-        for _ in 0..12 {
+        rig.browser.sort = ModuleOrdering::AZ;
+        rig.start_search();
+        for _ in 0..20 {
             rig.drag(pos2(200.0, 480.0), pos2(200.0, 120.0));
         }
-        assert!(rig.shows("Tesla"));
+        let last = az("").last().unwrap().name();
+        assert!(rig.shows(last));
         rig
     };
 
     // Still longer than the list: the end of the new list sits at the bottom, not past it.
     let mut rig = scrolled();
     let list = rig.layout().list;
-    // The search bar moves the list down 1.75 U; the rows are 48 points high.
-    let shown = rows("e");
+    // The search line moves the list down 1.75 U; the rows are 48 points high.
+    let shown = az("e");
     assert!(
         shown.len() as f32 * 48.0 > list.height() - 56.0,
         "pick a longer query"
@@ -1196,12 +1204,12 @@ fn a_narrower_query_clamps_the_scroll_to_the_shorter_list() {
     let last = shown.last().unwrap().name();
     assert_eq!(rig.text_at(last).y, list.bottom() - 24.0);
 
-    // Short enough to fit: back at the top, under the search bar, not scrolled out of sight.
+    // Short enough to fit: back at the top, under the search line, not scrolled out of sight.
     let mut rig = scrolled();
     let list = rig.layout().list;
     rig.frame(vec![Event::Text("delay".into())]);
     rig.frame(vec![]);
-    assert_eq!(rig.text_at("REVERB & DELAY").y, list.top() + 56.0 + 24.0);
+    assert_eq!(rig.text_at("Lemon Delay").y, list.top() + 56.0 + 24.0);
     assert!(rig.shows("Tape Delay") && rig.shows("Trance Delay"));
 }
 
@@ -1222,6 +1230,7 @@ fn the_rows_take_touches_at_rest_while_the_panel_slides_in() {
         focus: false,
     };
     crate::ui::anim::enable(&rig.ctx);
+    rig.browser.fold_all();
     rig.frame(vec![]);
     assert_eq!(rig.click(at), Some(BrowserAction::Paste));
     // Drawn where it is in the slide meanwhile: the row text is still left of its rest.
@@ -1235,6 +1244,7 @@ fn the_rows_take_touches_at_rest_while_the_panel_slides_in() {
         focus: false,
     };
     crate::ui::anim::enable(&rig.ctx);
+    rig.browser.fold_all();
     rig.frame(vec![]);
     rig.frame(vec![]);
     assert!(
@@ -1263,11 +1273,15 @@ fn every_row_is_in_fontsize_4_and_the_button_labels_in_8_pt() {
     let rig = Rig::new();
     let m = metrics();
     let pt = |s: FontSize| m.font_id(s).size;
-    assert_eq!(rig.font_size("3x Osc"), pt(FontSize::Pt18));
-    assert_eq!(rig.font_size("Paste"), pt(FontSize::Pt18));
-    assert_eq!(rig.font_size("INSTRUMENTS"), pt(FontSize::Pt12));
+    // The start page: the actions in the rows' size, a tile's title in 12 pt bold.
+    assert_eq!(rig.font_size("Paste"), pt(FontSize::Pt12));
+    assert_eq!(rig.font_size("Instruments"), pt(FontSize::Pt12));
+    // A category's rows are the compact colour rows, in 12 pt too.
+    let mut inner = Rig::new();
+    inner.open_section("INSTRUMENTS");
+    assert_eq!(inner.font_size("3x Osc"), pt(FontSize::Pt12));
     let d = m.u(BUTTON_D);
-    for label in ["Search", "Sort"] {
+    for label in ["Sort"] {
         let size = rig.font_size(label);
         assert!(
             size <= pt(FontSize::Pt8) && size > pt(FontSize::Pt6),
@@ -1287,15 +1301,19 @@ fn a_sort_pick_lists_from_the_top_and_refreshes_the_list() {
     // A sort is a list refresh (`SidePanel::refreshed`): the audition strip turns off; the reordered list starts at
     // its top.
     let mut rig = Rig::new();
+    rig.open_section("LEMON STUDIO");
     rig.drag(pos2(200.0, 480.0), pos2(200.0, 80.0));
-    assert!(!rig.shows("Paste") && rig.browser.panel.scroll_y > 0.0);
+    assert!(!rig.shows("Citrus") && rig.browser.panel.scroll_y > 0.0);
     rig.browser.panel.audition.on = true;
     rig.open_sort();
     let item = rig.text_at("A-Z");
     rig.click(item);
     rig.frame(vec![]);
     assert_eq!(rig.browser.panel.scroll_y, 0.0);
-    assert_eq!(rig.text_at("3x Osc").y, rig.layout().list.top() + 24.0);
+    assert_eq!(
+        rig.text_at("3x Osc").y,
+        rig.layout().list.top() + 56.0 + 24.0
+    );
     assert!(!rig.browser.panel.audition.on, "refreshed");
 }
 
@@ -1346,7 +1364,7 @@ impl Rig {
 fn ctrl_f_shows_the_bar_lit_moves_the_list_down_and_gives_the_field_the_keyboard() {
     // The picker moved the focus into its browser as it opened, so Ctrl+F is the browser's.
     let mut rig = Rig::new();
-    assert!(!rig.shows("Clear") && !rig.typing());
+    assert!(rig.shows("Clear") && !rig.typing(), "in sight, not typing");
     let paste = rig.text_at("Paste").y;
     rig.ctrl_f();
     rig.frame(vec![]);
@@ -1354,28 +1372,27 @@ fn ctrl_f_shows_the_bar_lit_moves_the_list_down_and_gives_the_field_the_keyboard
     // (x + 1.75 U, y + 0.25 U, w − 2 U, 1.5 U) under the 2 U header (U = 32, the panel 576 wide); `Clear` 2 U wide at
     // its right end, the field the rest.
     let bar = Rect::from_min_size(pos2(56.0, 72.0), vec2(512.0, 48.0));
+    // `Clear` is a round pill inside the line's right end (0.1 U in from the sides, 0.25 U from top and bottom).
     assert_eq!(
         rig.rect_of(id.with("query").with("clear")),
-        bar.with_min_x(bar.right() - 64.0)
+        bar.with_min_x(bar.right() - 64.0).shrink2(vec2(3.2, 8.0))
     );
     assert_eq!(
         rig.rect_of(id.with("query")),
         bar.with_max_x(bar.right() - 64.0)
     );
     assert!(rig.typing());
-    // `Search` is lit: its label in the ink of a filled circle.
     let c = theme_by_id(0).colors;
-    let (text, ink) = (c.text.to_color32(), c.background.to_color32());
-    assert_eq!(rig.color("Search"), ink);
-    // The empty field shows `Search` at 25 % alpha, in 12 pt; `Clear` is a `menuFill` label on its `text` fill.
+    let text = c.text.to_color32();
+    // The empty field shows `Search` at 25 % alpha, in 12 pt; `Clear` is a label in the text colour on a round pill.
     let m = metrics();
-    let hint = rig.painted_as("Search")[1];
+    let hint = rig.painted_as("Search")[0];
     assert!(bar.contains(hint.0.center()));
     assert_eq!(hint.1, text.gamma_multiply(0.25));
     assert_eq!(hint.2, m.font_id(FontSize::Pt12).size);
-    assert_eq!(rig.color("Clear"), c.menu_fill.to_color32());
-    // The list moves down 1.75 U.
-    assert_eq!(rig.text_at("Paste").y, paste + 56.0);
+    assert_eq!(rig.color("Clear"), text);
+    // The list was already below the line.
+    assert_eq!(rig.text_at("Paste").y, paste);
     // Typing goes to the field.
     rig.frame(vec![Event::Text("tape".into())]);
     rig.frame(vec![]);
@@ -1395,7 +1412,8 @@ fn a_second_ctrl_f_keeps_the_bar_its_text_and_its_filter() {
 }
 
 #[test]
-fn ctrl_f_brings_back_the_hidden_fields_text_as_the_query() {
+fn escape_empties_the_line_which_stays_and_ctrl_f_takes_it_again() {
+    // The Modules browser's line is always in sight: Escape clears what was typed instead of hiding the line.
     let mut rig = Rig::new();
     rig.ctrl_f();
     rig.frame(vec![Event::Text("tape".into())]);
@@ -1403,11 +1421,11 @@ fn ctrl_f_brings_back_the_hidden_fields_text_as_the_query() {
     rig.frame(vec![]);
     assert!(rig.shows("Paste") && !rig.shows("tape"));
     rig.ctrl_f();
+    rig.frame(vec![]);
     assert!(
-        rig.shows("Tape Delay") && !rig.shows("Paste"),
-        "filtered at once"
+        rig.shows("Paste") && rig.typing(),
+        "the empty line took the keyboard"
     );
-    assert!(rig.shows("tape") && rig.typing());
 }
 
 #[test]
@@ -1487,20 +1505,6 @@ fn the_caret_is_1_px_wide_and_shows_for_half_of_a_60_frame_cycle() {
 }
 
 #[test]
-fn ctrl_f_restores_the_hidden_text_trimmed() {
-    let mut rig = Rig::new();
-    rig.ctrl_f();
-    rig.frame(vec![Event::Text(" tape ".into())]);
-    rig.escape();
-    rig.frame(vec![]);
-    rig.ctrl_f();
-    assert!(
-        rig.shows("Tape Delay") && !rig.shows("Paste"),
-        "filtered at once, trimmed"
-    );
-}
-
-#[test]
 fn up_or_down_in_the_field_leaves_it_for_the_list() {
     // The field's keys are Left/Right, Backspace, Delete, paste and the printable ones.
     let mut rig = Rig::new();
@@ -1521,8 +1525,7 @@ fn a_search_tap_then_down_moves_from_the_field_into_the_list() {
     // The tap puts the keyboard focus on `Search`; the field taking the keyboard moves it onto the field.
     let mut rig = Rig::new();
     rig.focus = true;
-    let search = rig.layout().button(0);
-    rig.click(search);
+    rig.start_search();
     rig.frame(vec![]);
     assert!(rig.typing());
     rig.key(Key::ArrowDown, Modifiers::NONE);
@@ -1556,6 +1559,7 @@ fn bare_frame(
         back: false,
         buttons: &[SideButton::Search],
         popup: false,
+        chips: &[],
     };
     let output = ctx.run(raw, |ctx| {
         panel.show(ctx, &cx, &chrome, |_| {

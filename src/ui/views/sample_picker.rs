@@ -513,6 +513,7 @@ pub(crate) fn picker(files: &ProjectFiles) -> PresetPicker {
     let ours = Path::new(ROOT).join(SAMPLES);
     PresetPicker::new(TITLE, user, SAMPLE_EXTS[0], false)
         .of_exts(&SAMPLE_EXTS)
+        .with_tags()
         .with_factory(std::iter::once(ours).chain(files.content_folder(DRUM_SAMPLES)))
         .with_import(files.imports_audio())
 }

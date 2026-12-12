@@ -41,6 +41,7 @@ pub fn show(state: &mut State, ui: &mut egui::Ui, app: &mut AppCtx, channel: usi
         back: false,
         buttons: &[SideButton::Search],
         popup: false,
+        chips: &[],
     };
     let click = state.panel.show(ui.ctx(), &app.cx, &chrome, |query| {
         let query = query.to_lowercase();

@@ -174,6 +174,7 @@ pub fn show(
         back: false,
         buttons: &buttons,
         popup: state.popup.is_some(),
+        chips: &[],
     };
     let sections = [
         format!("Tokens, split at {}", quoted(&state.separator)),

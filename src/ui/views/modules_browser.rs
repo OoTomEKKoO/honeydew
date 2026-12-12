@@ -28,6 +28,12 @@ impl State {
     pub(crate) fn unfold(&mut self) {
         self.browser.unfold();
     }
+
+    /// Tests: drilled into category `label`.
+    #[cfg(test)]
+    pub(crate) fn open_section(&mut self, label: &'static str) {
+        self.browser.open_section(label);
+    }
 }
 
 /// Draws the browser, modal, over the left of the screen. A pick adds the module to `channel`'s rack at `at` (an

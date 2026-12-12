@@ -230,6 +230,10 @@ pub struct Settings {
     /// original app, whatever the theme asks for.
     #[serde(rename = "legacyKnobs")]
     pub legacy_knobs: bool,
+    /// `Classic text input dialog` (our own key): off, the browsers' search lines take the keyboard inline; on, a tap
+    /// on them opens the text dialog as every other field does (the way back should typing inline fail on a phone).
+    #[serde(rename = "classicTextDialog")]
+    pub classic_text_dialog: bool,
     /// `Show CPU and RAM meters`.
     #[serde(rename = "showHardwareMeters")]
     pub hardware_meters: bool,
@@ -453,6 +457,7 @@ impl Default for Settings {
             show_hidden_tracks: false,
             hardware_meters: true,
             legacy_knobs: false,
+            classic_text_dialog: false,
             lock_pads: true,
             last_audio_format: ExportFormat::Wav.id(),
             show_two_rows: false,
@@ -923,6 +928,7 @@ mod tests {
             show_hidden_tracks: !d.show_hidden_tracks,
             hardware_meters: !d.hardware_meters,
             legacy_knobs: !d.legacy_knobs,
+            classic_text_dialog: !d.classic_text_dialog,
             lock_pads: !d.lock_pads,
             last_audio_format: 5,
             show_two_rows: !d.show_two_rows,
@@ -1226,6 +1232,7 @@ mod tests {
                 "automationValueSnap",
                 "bgAudio",
                 "checkForUpdates",
+                "classicTextDialog",
                 "clipEditorBelow",
                 "continuousScroll",
                 "demoSongsVersion",

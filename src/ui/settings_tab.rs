@@ -265,7 +265,7 @@ const fn row(label: &'static str, kind: Kind) -> Row {
 }
 
 /// Every row of the SETTINGS tab, in order.
-const ROWS: [Row; 60] = {
+const ROWS: [Row; 61] = {
     use Kind::*;
     [
         row("MIDI:", Header),
@@ -339,6 +339,10 @@ const ROWS: [Row; 60] = {
         ),
         row("Show hidden tracks", Toggle(|s| &mut s.show_hidden_tracks)),
         row("Legacy knobs", Toggle(|s| &mut s.legacy_knobs)),
+        row(
+            "Classic text input dialog",
+            Toggle(|s| &mut s.classic_text_dialog),
+        ),
         row(
             "Show CPU and RAM meters",
             Toggle(|s| &mut s.hardware_meters),
@@ -1580,6 +1584,7 @@ mod tests {
                 "Continuous scrolling during playback",
                 "Show hidden tracks",
                 "Legacy knobs",
+                "Classic text input dialog",
                 "Show CPU and RAM meters",
                 "Show performance overlay",
                 "Project version size limit:",
@@ -1629,7 +1634,7 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert_eq!(toggles.len(), if cfg!(target_os = "ios") { 20 } else { 19 });
+        assert_eq!(toggles.len(), if cfg!(target_os = "ios") { 21 } else { 20 });
         for (label, field) in &toggles {
             let mut s = Settings::default();
             *field(&mut s) = !*field(&mut s);
@@ -2178,7 +2183,7 @@ mod tests {
             let (u, t) = (m.u(1.0), m.t());
             let column_right = rig.width - 2.0 * u;
             let fills = fills(&rig);
-            assert_eq!(toggles().count(), 24);
+            assert_eq!(toggles().count(), 25);
             for r in toggles() {
                 let at = format!("ppp {ppp} scale {scale}: `{}`", r.label);
                 let control = rig.rect_of(row_id(index(r.label)));

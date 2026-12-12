@@ -336,6 +336,7 @@ pub fn fingers_on(ui: &egui::Ui, on: impl Fn(egui::Id) -> bool) -> Vec<Finger> {
 // Keyboard focus and the focus cursor.
 pub mod focus;
 // The browsers' search bar.
+pub mod sample_tags;
 pub mod search_bar;
 // Desktop tooltips.
 pub mod tooltip;

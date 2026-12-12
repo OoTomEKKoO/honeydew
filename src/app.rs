@@ -2163,6 +2163,7 @@ fn setup_context(ctx: &egui::Context) {
 impl eframe::App for HoneydewApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         crate::haptics::set_enabled(ctx, self.settings.haptic_feedback);
+        crate::android_text::set_live(!self.settings.classic_text_dialog);
         #[cfg(target_os = "android")]
         crate::android_text::begin_frame(ctx);
         let sound_mode = self.settings.sound_mode;

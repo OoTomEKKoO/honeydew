@@ -9,6 +9,8 @@ struct Editor {
     serial: u64,
     active: Option<(u64, Id, Context)>,
     result: Option<Option<String>>,
+    /// The text of an inline editor ([`edit_inline`]) as typed, until the field takes it.
+    live: Option<String>,
     #[cfg(target_os = "android")]
     last_focus: Option<Id>,
     #[cfg(target_os = "android")]
@@ -23,6 +25,7 @@ impl Editor {
         self.serial += 1;
         self.active = Some((self.serial, field, ctx.clone()));
         self.result = None;
+        self.live = None;
         #[cfg(target_os = "android")]
         {
             self.seen = true;
@@ -35,6 +38,17 @@ impl Editor {
             && *current == serial
         {
             self.result = Some(text);
+            ctx.request_repaint();
+        }
+    }
+
+    /// The inline editor of request `serial` reports its text.
+    #[cfg(target_os = "android")]
+    fn live(&mut self, serial: u64, text: String) {
+        if let Some((current, _, ctx)) = &self.active
+            && *current == serial
+        {
+            self.live = Some(text);
             ctx.request_repaint();
         }
     }
@@ -68,6 +82,7 @@ static EDITOR: Mutex<Editor> = Mutex::new(Editor {
     serial: 0,
     active: None,
     result: None,
+    live: None,
     last_focus: None,
     enter: None,
     seen: false,
@@ -118,9 +133,35 @@ pub fn begin_frame(ctx: &Context) {
     }
 }
 
+/// Whether the browsers' search lines type inline ([`edit_inline`]); off: the text dialog of [`edit`] (the setting
+/// `Classic text input dialog`).
+#[cfg(target_os = "android")]
+static LIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+#[cfg(target_os = "android")]
+pub fn set_live(on: bool) {
+    LIVE.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+#[cfg(not(target_os = "android"))]
+pub fn set_live(_: bool) {}
+
 /// Call after each text field is drawn, before its changed/Enter handling.
 #[cfg(target_os = "android")]
 pub fn edit(response: &mut Response, value: &mut String, limit: usize) {
+    edit_with(response, value, limit, false);
+}
+
+/// [`edit`] for a search line: the keyboard types straight into the line, which follows every letter at once (the
+/// activity's invisible editor, `editTextLive`); with `Classic text input dialog` on, as [`edit`].
+#[cfg(target_os = "android")]
+pub fn edit_inline(response: &mut Response, value: &mut String, limit: usize) {
+    let live = LIVE.load(std::sync::atomic::Ordering::Relaxed);
+    edit_with(response, value, limit, live);
+}
+
+#[cfg(target_os = "android")]
+fn edit_with(response: &mut Response, value: &mut String, limit: usize, live: bool) {
     let ctx = response.ctx.clone();
     let focused = ctx.memory(|m| m.has_focus(response.id));
     let mut editor = EDITOR.lock().unwrap();
@@ -130,6 +171,11 @@ pub fn edit(response: &mut Response, value: &mut String, limit: usize) {
         .is_some_and(|(_, id, _)| *id == response.id)
     {
         editor.seen = focused;
+        if focused && let Some(text) = editor.live.take() {
+            *value = text.chars().take(limit).collect();
+            response.mark_changed();
+            response.ctx.request_repaint();
+        }
         if focused && let Some(result) = editor.take(response.id) {
             if let Some(text) = result {
                 *value = text.chars().take(limit).collect();
@@ -155,7 +201,7 @@ pub fn edit(response: &mut Response, value: &mut String, limit: usize) {
         let text = env.auto_local(env.new_string(value.as_str())?);
         env.call_method(
             activity,
-            "editText",
+            if live { "editTextLive" } else { "editText" },
             "(JLjava/lang/String;Z)V",
             &[
                 jni::objects::JValue::Long(serial as i64),
@@ -208,8 +254,26 @@ pub extern "system" fn Java_dev_daijro_honeydew_HoneydewActivity_onTextResult(
     }
 }
 
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_daijro_honeydew_HoneydewActivity_onTextLive(
+    mut env: jni::JNIEnv<'_>,
+    _: jni::objects::JClass<'_>,
+    serial: jni::sys::jlong,
+    text: jni::objects::JString<'_>,
+) {
+    if let Ok(text) = env.get_string(&text).map(String::from)
+        && let Ok(mut editor) = EDITOR.lock()
+    {
+        editor.live(serial as u64, text);
+    }
+}
+
 #[cfg(not(target_os = "android"))]
 pub fn edit(_: &mut eframe::egui::Response, _: &mut String, _: usize) {}
+
+#[cfg(not(target_os = "android"))]
+pub fn edit_inline(_: &mut eframe::egui::Response, _: &mut String, _: usize) {}
 
 /// Whether a dialog's text field takes the focus back whenever nothing has it, so that typing goes there: on the
 /// desktop. On a phone a tap elsewhere drops the field and its keyboard (Android's text editor) until the field is

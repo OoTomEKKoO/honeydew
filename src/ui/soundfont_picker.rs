@@ -226,6 +226,7 @@ impl SoundFontPicker {
             back: true,
             buttons: &[SideButton::Search, SideButton::Plain("Sort", true)],
             popup: self.sort_menu.is_some(),
+            chips: &[],
         };
         let (patches, current) = (&open.patches, open.current);
         let click = open.panel.show(ctx, cx, &chrome, |query| {

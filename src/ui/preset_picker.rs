@@ -83,10 +83,11 @@ use crate::ui::main_menu::{
     options_menu,
 };
 use crate::ui::modules_browser::{
-    Chrome, PanelClick, PanelRow, RowKind, SideButton, SidePanel, crumb_text, layout,
+    self, Chip, Chrome, PanelClick, PanelRow, RowKind, SideButton, SidePanel, crumb_text, layout,
 };
 use crate::ui::picker_preview::{KeyStrip, Play, SampleStrip, Sound};
 use crate::ui::popup::{self, PopupItem, PopupResult};
+use crate::ui::sample_tags::{Shape, Tag, shape_of, tag_of};
 use crate::ui::search_bar::{Found, Mark, Walk, matching};
 use crate::ui::{UiCtx, views};
 
@@ -205,6 +206,8 @@ enum Go {
     Toggle(PathBuf),
     /// A secondary tap: select mode with the row selected, and the ≡ menu at this point.
     Context(PathBuf, Pos2),
+    /// A filter chip: its tag toggles.
+    Chip(usize),
     /// `Select` toggles select mode.
     Select,
     /// The ≡ menu.
@@ -229,6 +232,13 @@ enum Popup {
 pub struct PresetPicker {
     /// The root's title.
     title: String,
+    /// A sample picker: its rows are tagged by their names (colour stripes), a line of filter chips sits under the
+    /// search line, which is always in sight ([`Self::with_tags`]).
+    tags: bool,
+    /// The tags whose chips are lit: only samples with one of them are listed (folders always).
+    tag_on: Vec<Tag>,
+    /// The same for one-shots and loops; both kinds of filter narrow the list down together.
+    shape_on: Vec<Shape>,
     my_files: Option<PathBuf>,
     /// The scope's file types, any of them matched without case.
     exts: Vec<&'static str>,
@@ -303,6 +313,9 @@ impl PresetPicker {
     ) -> Self {
         Self {
             title: title.into(),
+            tags: false,
+            tag_on: Vec::new(),
+            shape_on: Vec::new(),
             my_files,
             exts: vec![ext],
             default_row,
@@ -354,6 +367,23 @@ impl PresetPicker {
 
     /// Lists the files of any of `exts` in place of `new`'s one type (the sample picker's audio files; MiniSynth's and
     /// GMSynth's legacy presets, [`crate::project_files::preset_exts`]).
+    /// The picker as the previews show it: inside `My Files`, with `tags` lit.
+    #[cfg(test)]
+    pub(crate) fn preview(&mut self, lit: &[Tag], query: &str) {
+        self.folders.push(folder(MY_FILES, Path::new("")));
+        self.tag_on = lit.to_vec();
+        if !query.is_empty() {
+            self.panel.preview_search(query);
+        }
+    }
+
+    /// A sample picker: rows tagged by their names, a line of filter chips, the search line in sight.
+    pub fn with_tags(mut self) -> Self {
+        self.tags = true;
+        self.panel.show_search_line();
+        self
+    }
+
     pub fn of_exts(self, exts: &[&'static str]) -> Self {
         Self {
             exts: exts.to_vec(),
@@ -765,11 +795,27 @@ impl PresetPicker {
         if import.is_some() {
             buttons.push(SideButton::Plain(IMPORT, true));
         }
+        let chips: Vec<Chip> = match self.tags {
+            true => (Tag::ALL.iter())
+                .map(|&tag| Chip {
+                    label: tag.label(),
+                    on: self.tag_on.contains(&tag),
+                    color: modules_browser::tag_color(tag),
+                })
+                .chain(Shape::ALL.iter().map(|&shape| Chip {
+                    label: shape.label(),
+                    on: self.shape_on.contains(&shape),
+                    color: cx.theme.colors.accent.to_color32(),
+                }))
+                .collect(),
+            false => Vec::new(),
+        };
         let chrome = Chrome {
             id,
             title: &header,
             back,
             buttons: &buttons,
+            chips: &chips,
             popup: self.popup.is_some(),
         };
         let lib = &*library;
@@ -781,8 +827,29 @@ impl PresetPicker {
                 true => self.search_rows(query, lib),
                 false => self.rows(query),
             };
+            let mut rows = rows;
+            if !self.tag_on.is_empty() || !self.shape_on.is_empty() {
+                // The lit chips: samples of those tags and shapes only, folders stay to browse on.
+                let wanted = |name: &str| {
+                    (self.tag_on.is_empty()
+                        || tag_of(name).is_some_and(|tag| self.tag_on.contains(&tag)))
+                        && (self.shape_on.is_empty()
+                            || shape_of(name).is_some_and(|shape| self.shape_on.contains(&shape)))
+                };
+                rows.retain(|item| match item {
+                    Item::Entry(e) if !e.is_folder => wanted(&e.name),
+                    Item::Found(f) if !f.entry.is_folder => wanted(&f.entry.name),
+                    _ => true,
+                });
+            }
+            let tagged = |item: Item| match (self.tags, item) {
+                (true, Item::Entry(e)) if !e.is_folder => tag_of(&e.name),
+                (true, Item::Found(f)) if !f.entry.is_folder => tag_of(&f.entry.name),
+                _ => None,
+            };
             rows.into_iter()
                 .map(|item| PanelRow {
+                    accent: tagged(item).map(modules_browser::tag_color),
                     name: item.name(),
                     folder: item.is_folder(),
                     sub: match item {
@@ -797,8 +864,10 @@ impl PresetPicker {
                         _ => RowKind::Enabled(item),
                     },
                     picked: self.is_picked(item),
-                    mark: item.mark(self.exts[0]),
-                    accent: None,
+                    mark: match tagged(item) {
+                        Some(tag) => Some(Mark::Pill(tag.label(), modules_browser::tag_color(tag))),
+                        None => item.mark(self.exts[0]),
+                    },
                 })
                 .collect()
         });
@@ -812,6 +881,7 @@ impl PresetPicker {
         };
         let go = click.map(|click| match click {
             PanelClick::Close => Go::Done(PickerAction::Close),
+            PanelClick::Button(i) if self.tags && i >= buttons.len() => Go::Chip(i - buttons.len()),
             PanelClick::Button(i) if Some(i) == import => Go::Done(PickerAction::Import),
             PanelClick::Button(SELECT) => Go::Select,
             PanelClick::Button(_) => Go::Options,
@@ -878,6 +948,16 @@ impl PresetPicker {
                     selection.push(path);
                 }
                 self.popup = Some(Popup::Options(at));
+                return None;
+            }
+            Go::Chip(i) => {
+                if let Some(&tag) = Tag::ALL.get(i) {
+                    toggle(&mut self.tag_on, tag);
+                } else if let Some(&shape) = Shape::ALL.get(i - Tag::ALL.len()) {
+                    toggle(&mut self.shape_on, shape);
+                }
+                self.panel.refreshed();
+                self.panel.scroll_y = 0.0;
                 return None;
             }
             Go::Select => {
@@ -1587,3 +1667,13 @@ pub mod categories;
 
 #[cfg(test)]
 mod tests;
+
+/// Turns `value` on in a list of lit filters, or off when it is lit.
+fn toggle<T: PartialEq>(lit: &mut Vec<T>, value: T) {
+    match lit.iter().position(|v| *v == value) {
+        Some(at) => {
+            lit.remove(at);
+        }
+        None => lit.push(value),
+    }
+}

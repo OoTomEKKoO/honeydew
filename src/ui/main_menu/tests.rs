@@ -2144,7 +2144,8 @@ fn ctrl_f_shows_the_songs_bar_over_the_breadcrumb_and_list_which_move_down_1_75_
     let bar = Rect::from_min_size(pos2(546.0 + 56.0, 104.0 + 8.0), vec2(528.0 - 64.0, 48.0));
     assert_eq!(
         rig.rect_of(id.with("search").with("clear")),
-        bar.with_min_x(bar.right() - 64.0)
+        // A round pill inside the right end (0.1 U in from the sides, 0.25 U from top and bottom).
+        bar.with_min_x(bar.right() - 64.0).shrink2(vec2(3.2, 8.0))
     );
     assert_eq!(
         rig.rect_of(id.with("search")),

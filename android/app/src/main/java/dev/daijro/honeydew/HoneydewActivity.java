@@ -51,10 +51,11 @@ import java.util.ArrayList;
 public final class HoneydewActivity extends NativeActivity {
     static { System.loadLibrary("honeydew"); }
 
-    private AlertDialog editorDialog;
+    private android.app.Dialog editorDialog;
     private long activeRequestId;
 
     private static native void onTextResult(long requestId, String text, boolean accepted);
+    private static native void onTextLive(long requestId, String text);
     private static native void onDisplayDpi(float dpi);
     private static native void onDocumentPicked(String path, String error);
     private static native void onFolderPicked(String files, String error);
@@ -289,6 +290,71 @@ public final class HoneydewActivity extends NativeActivity {
             input.requestFocus();
             dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE
                     | WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        });
+    }
+
+    // The search lines of the browsers: the keyboard types straight into the app's own line, with no visible dialog. A
+    // 1 x 1 pixel, transparent window holds the EditText the keyboard needs, takes no touch (taps go to the app below
+    // it) and reports every change at once (onTextLive). Back or Done close it and hand the text back as accepted.
+    public void editTextLive(long requestId, String text, boolean multiline) {
+        runOnUiThread(() -> {
+            if (isFinishing() || isDestroyed()) {
+                onTextResult(requestId, text, false);
+                return;
+            }
+            if (editorDialog != null) editorDialog.dismiss();
+
+            EditText input = new EditText(this);
+            input.setInputType(InputType.TYPE_CLASS_TEXT);
+            input.setSingleLine(true);
+            input.setImeOptions(EditorInfo.IME_FLAG_NO_FULLSCREEN | EditorInfo.IME_ACTION_DONE);
+            input.setBackgroundColor(android.graphics.Color.TRANSPARENT);
+            input.setText(text);
+            input.setSelection(input.length());
+            input.addTextChangedListener(new android.text.TextWatcher() {
+                @Override
+                public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+
+                @Override
+                public void onTextChanged(CharSequence s, int start, int before, int count) {}
+
+                @Override
+                public void afterTextChanged(android.text.Editable s) {
+                    onTextLive(requestId, s.toString());
+                }
+            });
+
+            android.app.Dialog dialog = new android.app.Dialog(this);
+            dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
+            dialog.setContentView(input, new android.view.ViewGroup.LayoutParams(1, 1));
+            android.view.Window window = dialog.getWindow();
+            if (window != null) {
+                window.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT));
+                window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+                window.addFlags(WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL);
+                window.setLayout(1, 1);
+                window.setGravity(android.view.Gravity.TOP | android.view.Gravity.START);
+                window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE
+                        | WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING);
+            }
+            dialog.setOnDismissListener(whichDialog -> {
+                if (editorDialog == dialog) {
+                    editorDialog = null;
+                    activeRequestId = 0;
+                }
+                onTextResult(requestId, input.getText().toString(), true);
+            });
+            input.setOnEditorActionListener((view, action, event) -> {
+                if (action == EditorInfo.IME_ACTION_DONE) {
+                    dialog.dismiss();
+                    return true;
+                }
+                return false;
+            });
+            editorDialog = dialog;
+            activeRequestId = requestId;
+            dialog.show();
+            input.requestFocus();
         });
     }
 

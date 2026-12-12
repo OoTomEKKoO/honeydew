@@ -3828,3 +3828,92 @@ fn the_modules_browser_is_written_as_pictures() {
     render_modules_browser("modules_category", Some("DYNAMICS"), "");
     render_modules_browser("modules_search", None, "re");
 }
+
+/// A sample folder for the previews: the names of the owner's own library (the sample browser's screenshot).
+struct PreviewSamples;
+
+impl crate::ui::main_menu::library::SongLibrary for PreviewSamples {
+    fn list(
+        &self,
+        _: Option<&std::path::Path>,
+    ) -> std::io::Result<Vec<crate::ui::main_menu::SongEntry>> {
+        let entry = |name: &str, is_folder| crate::ui::main_menu::SongEntry {
+            name: name.to_owned(),
+            path: PathBuf::from("/samples").join(name),
+            is_folder,
+            recency: 0,
+        };
+        let mut rows = vec![
+            entry("BVKER - Custom Wavetables", true),
+            entry("Riemann Techno Oneshots Bundle 2", true),
+            entry("SerumTables", true),
+        ];
+        for name in [
+            "AKWF_0001.wav",
+            "BERLÍN FELICITÀ [QmA3dSZk3ow].mp3",
+            "EDMGP_UP_E_Bass_Multi_06_4135783.wav",
+            "EO_90sDT_124_G_Synth_Chord_Stab_01.wav",
+            "ETERNAL_Wavetable_FM_1_3213596.wav",
+            "LA_ALT_FD_140_Bm_FX_Psy_Oracle_01.wav",
+            "LK_6AMS_one-shot_HiHat_02_5205505.wav",
+            "Kick_Punch_02_one-shot.wav",
+            "Snare_Rim_Loop_03.wav",
+            "PCDO_Chords_keyFm_115bpm_5203.wav",
+            "PSA1_Laser_2_5202810.wav",
+            "SAP3_E_Kick_23_4392026.wav",
+            "Vocal_Chop_Am_one-shot.wav",
+        ] {
+            rows.push(entry(name, false));
+        }
+        Ok(rows)
+    }
+
+    fn read(&self, _: &std::path::Path) -> std::io::Result<Vec<u8>> {
+        Err(std::io::ErrorKind::Unsupported.into())
+    }
+
+    fn store(&mut self, _: &str, _: &[u8]) -> std::io::Result<()> {
+        Err(std::io::ErrorKind::Unsupported.into())
+    }
+}
+
+/// The sample browser as the app draws it (the real picker), in the phone's size.
+fn render_sample_browser(name: &str, lit: &[crate::ui::sample_tags::Tag], query: &str) {
+    use crate::ui::preset_picker::PresetPicker;
+    let m = Metrics::from_pixels_per_point(1.0, UI_SCALE_PERCENT);
+    let u = m.u_px();
+    let (w, h) = ((18.0 * u) as usize, (36.0 * u) as usize);
+    let mut rig = Offscreen::with_app_font();
+    rig.ctx.set_pixels_per_point(1.0);
+    rig.scale_percent = UI_SCALE_PERCENT;
+    rig.theme_id = THEME_ID;
+    rig.screen = Rect::from_min_size(pos2(0.0, 0.0), vec2(w as f32, h as f32));
+    let mut picker = PresetPicker::new("Samples", Some(PathBuf::from("/samples")), "wav", false)
+        .of_exts(&["wav", "mp3"])
+        .with_tags();
+    picker.preview(lit, query);
+    let library = PreviewSamples;
+    let mut canvas = Canvas::new(w, h);
+    for _ in 0..4 {
+        let out = rig.full_frame(Vec::new(), &mut |ui, cx| {
+            let _ = picker.show(ui.ctx(), cx, &library);
+        });
+        canvas.textures(&out);
+        canvas = {
+            let mut next = Canvas {
+                px: Canvas::new(w, h).px,
+                ..canvas
+            };
+            next.paint(&rig.ctx, out);
+            next
+        };
+    }
+    println!("preview written: {}", canvas.save(name).display());
+}
+
+#[test]
+fn the_sample_browser_is_written_as_pictures() {
+    use crate::ui::sample_tags::Tag;
+    render_sample_browser("samples_start", &[], "");
+    render_sample_browser("samples_filtered", &[Tag::Kick, Tag::Hat], "");
+}
