@@ -1051,10 +1051,9 @@ impl PresetPicker {
                     self.folders.truncate(target);
                     self.search_return = None;
                     self.panel.end_search();
-                    self.panel.refreshed();
-                    self.panel.scroll_y = 0.0;
+                } else {
+                    return None;
                 }
-                return None;
             }
             Go::StartSelect(path) => {
                 if self.selection.is_none() {
