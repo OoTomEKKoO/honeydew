@@ -524,6 +524,7 @@ pub(crate) fn picker(files: &ProjectFiles) -> PresetPicker {
         .with_tags()
         .with_factory(std::iter::once(ours).chain(files.content_folder(DRUM_SAMPLES)))
         .with_import(files.imports_audio())
+        .recalled()
 }
 
 /// Draws the picker for `channel`'s pad `pad` (`None`: a new pad, which the first pick adds and later picks reload),

@@ -222,6 +222,57 @@ enum Go {
     Dragged,
 }
 
+/// Where the sample browser stood when it was last drawn: its folder, search, lit chips and scroll. The next one opens
+/// there (owner, 12.12.: the browser keeps its last state, closed and opened again too). Not kept in tests, which
+/// share one process.
+#[cfg(not(test))]
+static MEMORY: std::sync::Mutex<Option<Memory>> = std::sync::Mutex::new(None);
+
+#[cfg(not(test))]
+struct Memory {
+    folders: Vec<SongEntry>,
+    query: String,
+    tags: Vec<Tag>,
+    shapes: Vec<Shape>,
+    scroll: f32,
+}
+
+impl PresetPicker {
+    /// Notes where this picker stands, if it is a sample browser (the one with tag chips).
+    fn remember(&self) {
+        #[cfg(not(test))]
+        if self.tags
+            && let Ok(mut memory) = MEMORY.lock()
+        {
+            *memory = Some(Memory {
+                folders: self.folders.clone(),
+                query: self.panel.search_text().to_owned(),
+                tags: self.tag_on.clone(),
+                shapes: self.shape_on.clone(),
+                scroll: self.panel.scroll_y,
+            });
+        }
+    }
+
+    /// Goes back to where the last sample browser stood, if there was one.
+    pub(crate) fn recalled(mut self) -> Self {
+        #[cfg(not(test))]
+        if self.tags
+            && let Ok(memory) = MEMORY.lock()
+            && let Some(m) = memory.as_ref()
+        {
+            self.folders = m.folders.clone();
+            self.tag_on = m.tags.clone();
+            self.shape_on = m.shapes.clone();
+            if !m.query.is_empty() {
+                self.panel.restore_search(&m.query);
+            }
+            self.panel.scroll_y = m.scroll;
+        }
+        self
+    }
+}
+
 /// A popup over the panel.
 enum Popup {
     /// The ≡ menu, centred on its button.
@@ -847,6 +898,7 @@ impl PresetPicker {
             self.read_factory(library);
         }
         // Out of `self` while it shows, as the rows borrow `self`.
+        self.remember();
         let mut panel = std::mem::take(&mut self.panel);
         let header = self.header();
         let back = !self.folders.is_empty() || self.nested;
