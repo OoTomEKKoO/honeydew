@@ -255,6 +255,7 @@ impl PresetPicker {
     }
 
     /// Goes back to where the last sample browser stood, if there was one.
+    #[cfg_attr(test, allow(unused_mut))]
     pub(crate) fn recalled(mut self) -> Self {
         #[cfg(not(test))]
         if self.tags

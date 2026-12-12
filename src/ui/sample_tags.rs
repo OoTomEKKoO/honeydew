@@ -88,6 +88,7 @@ impl Tag {
     }
 
     /// The tag a chip's text (as saved in the index) names.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(crate) fn from_label(label: &str) -> Option<Tag> {
         Tag::ALL.into_iter().find(|t| t.label() == label)
     }
