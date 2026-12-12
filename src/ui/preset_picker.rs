@@ -1139,7 +1139,9 @@ impl PresetPicker {
             Opt::MoveTo => {
                 // The popup walks the folders like the browser: it starts at the top folder.
                 self.popup = Some(match self.my_files.clone() {
-                    None => Popup::Message("There is no other folder yet. Create one first.".into()),
+                    None => {
+                        Popup::Message("There is no other folder yet. Create one first.".into())
+                    }
                     Some(top) => Popup::MoveTo(top),
                 });
                 return;
@@ -1514,7 +1516,8 @@ impl PresetPicker {
     fn shown(&self) -> Vec<&SongEntry> {
         let query = self.panel.query();
         let found = self.found.get().map(|found| matching(found, query));
-        let listing_below = !query.is_empty() || !self.tag_on.is_empty() || !self.shape_on.is_empty();
+        let listing_below =
+            !query.is_empty() || !self.tag_on.is_empty() || !self.shape_on.is_empty();
         match found.filter(|_| listing_below) {
             Some(found) => found.into_iter().map(|f| &f.entry).collect(),
             None => (self.rows(query).into_iter())

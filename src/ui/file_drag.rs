@@ -51,9 +51,9 @@ const HIGHLIGHT_ALPHA: [f32; 2] = [0.05, 0.25];
 const PULSE_HZ: f64 = 0.4;
 const PULSE_DEPTH: f32 = 0.1;
 /// The dragged name's box: its height and side padding, and its gap above the pointer, in U.
-const LABEL_H: f32 = 1.5;
+const LABEL_H: f32 = 1.0;
 const LABEL_PAD: f32 = 0.25;
-const LABEL_GAP: f32 = 0.25;
+const LABEL_GAP: f32 = 1.4;
 
 /// Marks this pass as one a browser was hidden in for the drag, so that it is not taken as closed ([`continuing`]).
 pub(crate) fn hidden_for_drag(ctx: &Context) {
@@ -66,7 +66,8 @@ pub(crate) fn hidden_for_drag(ctx: &Context) {
 pub(crate) fn continuing(ctx: &Context, last: u64) -> bool {
     let pass = ctx.cumulative_pass_nr();
     last + 1 == pass
-        || ctx.data(|d| d.get_temp::<u64>(Id::new("drag_hidden_pass"))) == Some(pass.saturating_sub(1))
+        || ctx.data(|d| d.get_temp::<u64>(Id::new("drag_hidden_pass")))
+            == Some(pass.saturating_sub(1))
 }
 
 /// Where a drop on the playlist lands.
@@ -292,12 +293,29 @@ pub fn playlist(
         // A pad's row is the drum editor's ([`drum_rows`]), a Slicer's card the rack's ([`slicer_card`]): never found
         // over the playlist.
         Place::Pad { .. } | Place::Slicer { .. } | Place::Wavetable { .. } => return,
-        Place::Insert { .. } => {
+        Place::Insert { tick, .. } => {
             let y = y.clamp(area.top(), area.bottom().max(area.top()));
-            vec![Shape::line_segment(
-                [pos2(area.left(), y), pos2(area.right(), y)],
-                line,
-            )]
+            // The new track's row as it would sit below the line (above it at the bottom edge), with the snapped beat's
+            // line in it: where in the new track the sample starts (owner, 12.12.).
+            let (top, bottom) = match y + row_h <= area.bottom() {
+                true => (y, y + row_h),
+                false => ((y - row_h).max(area.top()), y),
+            };
+            let band = Rect::from_x_y_ranges(grid.x_range(), top..=bottom).intersect(area);
+            let x = axis
+                .x(f64::from(tick))
+                .clamp(band.left(), band.right().max(band.left()));
+            let [edge, peak] = HIGHLIGHT_ALPHA.map(|a| accent.gamma_multiply(a * k));
+            vec![
+                highlight(
+                    band,
+                    pos.x.clamp(band.left(), band.right().max(band.left())),
+                    edge,
+                    peak,
+                ),
+                Shape::line_segment([pos2(x, band.top()), pos2(x, band.bottom())], line),
+                Shape::line_segment([pos2(area.left(), y), pos2(area.right(), y)], line),
+            ]
         }
     };
     s.target = Some((ctx.cumulative_frame_nr(), place, shapes));
@@ -754,7 +772,7 @@ pub fn end_frame(ctx: &Context, cx: &UiCtx) -> Option<Dropped> {
         painter.extend(shapes.iter().cloned());
     }
     if let (Some((_, name)), Some(at)) = (&s.dragged, pointer) {
-        let font = m.font_id(FontSize::Pt18);
+        let font = m.font_id(FontSize::Pt10);
         let ink = c.text.to_color32();
         let galley = painter.layout_no_wrap(name.clone(), font, ink);
         let size = vec2(galley.size().x + 2.0 * m.u(LABEL_PAD), m.u(LABEL_H));
