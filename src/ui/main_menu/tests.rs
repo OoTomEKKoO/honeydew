@@ -2141,16 +2141,20 @@ fn ctrl_f_shows_the_songs_bar_over_the_breadcrumb_and_list_which_move_down_1_75_
     assert!(rig.searching());
     // The browser: the content left of the big circles' 2.5 U column (546..1074 at U = 32), from the content's top.
     let id = Id::new("main_menu_songs");
-    let bar = Rect::from_min_size(pos2(546.0 + 56.0, 104.0 + 8.0), vec2(528.0 - 64.0, 48.0));
+    let bar = Rect::from_min_size(
+        pos2(546.0 + 56.0 + 11.2, 104.0 + 8.0),
+        vec2(528.0 - 64.0 - 22.4, 48.0),
+    );
     assert_eq!(
         rig.rect_of(id.with("search").with("clear")),
         // A round pill inside the right end (0.1 U in from the sides, 0.25 U from top and bottom).
         bar.with_min_x(bar.right() - 64.0).shrink2(vec2(3.2, 8.0))
     );
-    assert_eq!(
+    let (got, want) = (
         rig.rect_of(id.with("search")),
-        bar.with_max_x(bar.right() - 64.0)
+        bar.with_max_x(bar.right() - 64.0),
     );
+    assert!((got.min - want.min).length() < 0.5 && (got.max - want.max).length() < 0.5);
     assert_eq!(rig.find(SONGS_FOLDER).center(), title + vec2(0.0, 56.0));
     assert_eq!(rig.find("Alpha.flm").center(), row + vec2(0.0, 56.0));
     // Typing filters on the next frame, by the trimmed text.

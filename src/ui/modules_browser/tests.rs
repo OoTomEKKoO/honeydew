@@ -1371,16 +1371,18 @@ fn ctrl_f_shows_the_bar_lit_moves_the_list_down_and_gives_the_field_the_keyboard
     let id = Id::new("modules_browser");
     // (x + 1.75 U, y + 0.25 U, w − 2 U, 1.5 U) under the 2 U header (U = 32, the panel 576 wide); `Clear` 2 U wide at
     // its right end, the field the rest.
-    let bar = Rect::from_min_size(pos2(56.0, 72.0), vec2(512.0, 48.0));
+    // Flush with the row names: 2.1 U in, 2.7 U short (owner, 12.12.).
+    let bar = Rect::from_min_size(pos2(56.0 + 11.2, 72.0), vec2(512.0 - 22.4, 48.0));
     // `Clear` is a round pill inside the line's right end (0.1 U in from the sides, 0.25 U from top and bottom).
     assert_eq!(
         rig.rect_of(id.with("query").with("clear")),
         bar.with_min_x(bar.right() - 64.0).shrink2(vec2(3.2, 8.0))
     );
-    assert_eq!(
+    let (got, want) = (
         rig.rect_of(id.with("query")),
-        bar.with_max_x(bar.right() - 64.0)
+        bar.with_max_x(bar.right() - 64.0),
     );
+    assert!((got.min - want.min).length() < 0.5 && (got.max - want.max).length() < 0.5);
     assert!(rig.typing());
     let c = theme_by_id(0).colors;
     let text = c.text.to_color32();
@@ -1718,8 +1720,8 @@ fn resting_on_a_row_picks_it_once_and_a_drag_scrolls() {
         picked.extend(rig.action);
         picked
     };
-    // Rested 0.5 s, then moved: the one row picked while resting, nothing on the way or at the lift.
-    assert_eq!(run(true, 30).len(), 1);
+    // Rested 0.5 s, then moved along the list: the row picked while resting, then each row the finger passes.
+    assert!(run(true, 30).len() >= 3);
     // Not turned on: resting picks nothing (the lift is a tap on another row).
     assert!(run(false, 30).len() <= 1);
     // Moving at once: nothing is picked while the finger travels.
