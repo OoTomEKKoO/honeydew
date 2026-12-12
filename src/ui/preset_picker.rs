@@ -153,7 +153,24 @@ enum Item<'a> {
     Entry(&'a SongEntry),
     /// A folder or a preset the search found below the open folder.
     Found(&'a Found),
+    /// The head of a big pack's hits in a search ([`PresetPicker::arrange`]): a tap shows all of them or only a few.
+    Group(&'a Group),
 }
+
+/// A folder with many hits in a search: its name and hit count, and whether all its hits show.
+#[derive(Debug, PartialEq, Eq)]
+struct Group {
+    /// The folder's path from the browser's root, as [`Found::place`] has it: what the hits share.
+    place: String,
+    /// `Pack name (123)`.
+    label: String,
+    open: bool,
+}
+
+/// A folder with more hits than this is a pack: its hits are grouped under a head.
+const GROUP_MIN: usize = 6;
+/// The hits of a closed pack that show under its head.
+const GROUP_SHOWN: usize = 3;
 
 impl<'a> Item<'a> {
     fn name(self) -> &'a str {
@@ -164,6 +181,7 @@ impl<'a> Item<'a> {
             Self::Bin(_) => RECENTLY_DELETED,
             Self::Entry(entry) => &entry.name,
             Self::Found(found) => &found.entry.name,
+            Self::Group(group) => &group.label,
         }
     }
 
@@ -173,7 +191,7 @@ impl<'a> Item<'a> {
             Self::MyFiles(_) | Self::Extra(_) | Self::Bin(_) => true,
             Self::Entry(e) => e.is_folder,
             Self::Found(f) => f.entry.is_folder,
-            Self::Default => false,
+            Self::Default | Self::Group(_) => false,
         }
     }
 
@@ -181,6 +199,10 @@ impl<'a> Item<'a> {
     /// preset files (`own`, what every plain row there is) have none; an audio file always has its extension (Honeydew
     /// change, #123: the sample picker's own files are audio).
     fn mark(self, own: &str) -> Option<Mark<'a>> {
+        if let Self::Group(group) = self {
+            let label = if group.open { "Fewer" } else { "All" };
+            return Some(Mark::Pill(label, modules_browser::section_color("TOOLS")));
+        }
         let path = match self {
             _ if self.is_folder() => return Some(Mark::Folder),
             Self::Entry(entry) => &entry.path,
@@ -208,6 +230,8 @@ enum Go {
     Crumb(usize),
     /// A secondary tap: select mode with the row selected, and the ≡ menu at this point.
     Context(PathBuf, Pos2),
+    /// A pack's head: its hits show all or only a few.
+    ToggleGroup(String),
     /// A filter chip: its tag toggles.
     Chip(usize),
     /// `Select` toggles select mode.
@@ -360,6 +384,9 @@ pub struct PresetPicker {
     categories: Option<Vec<categories::Category>>,
     /// The search rows below the open folder, walked once a search needs them, until the folder is read again.
     found: OnceCell<Vec<Found>>,
+    /// The big packs among the search's hits, planned each frame ([`Self::plan_groups`]), and which of them are open.
+    groups: Vec<Group>,
+    groups_open: Vec<String>,
     /// The web: a pick of our bundled content waiting for its download ([`content::web::picked`]).
     download: Option<(PathBuf, content::web::Ticket)>,
     /// Where it keeps its place ([`Self::keep_place`]).
@@ -431,6 +458,8 @@ impl PresetPicker {
             held_plays: Vec::new(),
             categories: None,
             found: OnceCell::new(),
+            groups: Vec::new(),
+            groups_open: Vec::new(),
             download: None,
             place: None,
             roots: crate::ui::main_menu::library::library_rows(),
@@ -940,6 +969,7 @@ impl PresetPicker {
             chips: &chips,
             popup: self.popup.is_some(),
         };
+        self.plan_groups(&*library, panel.query());
         let lib = &*library;
         let click = panel.show(ctx, cx, &chrome, |query| {
             // An empty query is the normal folder listing, even with the bar shown; any other lists what is below
@@ -972,6 +1002,9 @@ impl PresetPicker {
                     _ => true,
                 });
             }
+            if searching && self.tags {
+                rows = self.arrange(rows);
+            }
             let tagged = |item: Item| match (self.tags, item) {
                 (true, Item::Entry(e)) if !e.is_folder => self.tag_index.tag(&e.path, &e.name),
                 (true, Item::Found(f)) if !f.entry.is_folder => {
@@ -986,6 +1019,7 @@ impl PresetPicker {
                     folder: item.is_folder(),
                     sub: match item {
                         Item::Found(found) => Some(&found.place),
+                        Item::Group(group) => Some(&group.place),
                         _ => None,
                     },
                     kind: match item {
@@ -1036,6 +1070,7 @@ impl PresetPicker {
             PanelClick::Row(Item::Entry(e)) if selecting && !place(e) => Go::Toggle(e.path.clone()),
             PanelClick::Row(Item::Entry(e)) if e.is_folder => Go::Open(e.clone()),
             PanelClick::Row(Item::Entry(e)) => Go::Pick(Some(e.path.clone()), Vec::new()),
+            PanelClick::Row(Item::Group(group)) => Go::ToggleGroup(group.place.clone()),
             PanelClick::Row(Item::Found(f)) if selecting => Go::Toggle(f.entry.path.clone()),
             PanelClick::Row(Item::Found(f)) if f.entry.is_folder => Go::Into(f.folders()),
             PanelClick::Row(Item::Found(f)) => {
@@ -1115,6 +1150,14 @@ impl PresetPicker {
                     selection.push(path);
                 }
                 self.popup = Some(Popup::Options(at));
+                return None;
+            }
+            Go::ToggleGroup(place) => {
+                crate::haptics::fine(ctx);
+                match self.groups_open.iter().position(|p| *p == place) {
+                    Some(at) => drop(self.groups_open.remove(at)),
+                    None => self.groups_open.push(place),
+                }
                 return None;
             }
             Go::Chip(i) => {
@@ -1875,6 +1918,77 @@ impl PresetPicker {
         rows
     }
 
+    /// Finds the packs among this frame's hits: folders holding more than [`GROUP_MIN`] audio hits, as [`Self::arrange`]
+    /// groups them.
+    fn plan_groups(&mut self, library: &dyn SongLibrary, query: &str) {
+        let filtering = !self.tag_on.is_empty() || !self.shape_on.is_empty();
+        if !self.tags || (query.is_empty() && !filtering) {
+            self.groups.clear();
+            return;
+        }
+        let index = &self.tag_index;
+        let wanted = |path: &Path, name: &str| {
+            (self.tag_on.is_empty()
+                || index
+                    .tag(path, name)
+                    .is_some_and(|tag| self.tag_on.contains(&tag)))
+                && (self.shape_on.is_empty()
+                    || shape_of(name).is_some_and(|shape| self.shape_on.contains(&shape)))
+        };
+        let mut counts: Vec<(&str, usize)> = Vec::new();
+        for found in matching(self.found(library), query) {
+            if found.entry.is_folder || !wanted(&found.entry.path, &found.entry.name) {
+                continue;
+            }
+            match counts.iter_mut().find(|(place, _)| *place == found.place) {
+                Some((_, n)) => *n += 1,
+                None => counts.push((&found.place, 1)),
+            }
+        }
+        let open = &self.groups_open;
+        let groups: Vec<Group> = counts
+            .into_iter()
+            .filter(|(_, n)| *n > GROUP_MIN)
+            .map(|(place, n)| {
+                let name = place
+                    .rsplit('/')
+                    .next()
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or(MY_FILES);
+                Group {
+                    place: place.to_owned(),
+                    label: format!("{name} ({n})"),
+                    open: open.iter().any(|p| p == place),
+                }
+            })
+            .collect();
+        self.groups = groups;
+    }
+
+    /// The hits of a search with the big packs gathered (owner, 12.12.): folders and the rest first, then the loose and
+    /// small folders' samples, then each pack under its head, closed to a few hits unless opened.
+    fn arrange<'a>(&'a self, rows: Vec<Item<'a>>) -> Vec<Item<'a>> {
+        if self.groups.is_empty() {
+            return rows;
+        }
+        let pack = |item: &Item| match item {
+            Item::Found(f) if !f.entry.is_folder => {
+                self.groups.iter().position(|g| g.place == f.place)
+            }
+            _ => None,
+        };
+        let mut out: Vec<Item<'a>> = rows.iter().copied().filter(|i| pack(i).is_none()).collect();
+        for (k, group) in self.groups.iter().enumerate() {
+            out.push(Item::Group(group));
+            let hits = rows.iter().copied().filter(|i| pack(i) == Some(k));
+            match group.open {
+                true => out.extend(hits),
+                false => out.extend(hits.take(GROUP_SHOWN)),
+            }
+        }
+        out
+    }
+
     /// The search rows for `query`: at the root `Default` if its name holds it, then the found folders and presets that
     /// do.
     fn search_rows<'a>(&'a self, query: &str, library: &dyn SongLibrary) -> Vec<Item<'a>> {
@@ -1956,8 +2070,8 @@ impl PresetPicker {
             // At the root: every folder before every preset; the sort is stable, so each kind keeps the folders' order.
             factory.sort_by_key(|e| !e.is_folder);
             let categories = self.categories.as_deref().unwrap_or_default();
-            let categories = (categories.iter().map(|c| &c.folder))
-                .filter(|e| lower.matches(&e.name));
+            let categories =
+                (categories.iter().map(|c| &c.folder)).filter(|e| lower.matches(&e.name));
             let rows = root.chain(factory.into_iter().chain(categories).map(Item::Entry));
             return rows.collect();
         }

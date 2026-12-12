@@ -2712,3 +2712,33 @@ fn the_audition_strip_keeps_the_focus_while_its_row_is_scrolled_out_of_view() {
     assert!(!rig.shows("P 00"), "scrolled out of view");
     assert_eq!(crate::ui::focus::focused(&rig.ctx), Some(strip));
 }
+
+/// A pack with many hits is gathered under a head with the hit count and shows only a few of them until the head is
+/// tapped; the loose hits stay above it (owner, 12.12.).
+#[test]
+fn a_big_pack_in_the_hits_is_gathered_under_a_head_and_opens_on_a_tap() {
+    let mut paths = vec![
+        "My Presets/".to_owned(),
+        "My Presets/Reverb/".to_owned(),
+        "My Presets/Reverb/Big Pack/".to_owned(),
+        "My Presets/Reverb/Loose Kick.wav".to_owned(),
+    ];
+    paths.extend((1..=10).map(|i| format!("My Presets/Reverb/Big Pack/Kick_{i:02}.wav")));
+    let refs: Vec<&str> = paths.iter().map(String::as_str).collect();
+    let picker = PresetPicker::new("Samples", Some(REVERB.into()), "wav", false)
+        .of_exts(&["wav"])
+        .with_tags();
+    let mut rig = Rig::with(picker, library(&refs));
+    rig.search("kick");
+    assert!(rig.shows("Loose Kick"), "{:?}", rig.texts());
+    assert!(rig.shows("Big Pack (10)"), "{:?}", rig.texts());
+    // Closed: only the first three of the pack show.
+    assert!(rig.shows("Kick_01") && rig.shows("Kick_03") && !rig.shows("Kick_04"));
+    rig.click_text("Big Pack (10)");
+    rig.frame(vec![]);
+    assert!(rig.shows("Kick_10"), "{:?}", rig.texts());
+    // And shut again.
+    rig.click_text("Big Pack (10)");
+    rig.frame(vec![]);
+    assert!(!rig.shows("Kick_10"));
+}

@@ -5,7 +5,7 @@
 //! The render is the export's ([`crate::render`]), solo on the channel and without the master's effects, run in slices
 //! behind the busy screen like an export. The audio is written as a WAV file into a folder named after the song inside `My Recordings` and then goes in as a
 //! dropped file does ([`HoneydewApp::import_paths`]), so the new clip is an ordinary audio clip (undoable, saved with
-//! the song, editable in the audio editor). The source channel stays as it is: mute it to hear only the bounce.
+//! the song, editable in the audio editor). The source channel is muted by the bounce, so that only the bounce is heard (unmute it to hear both).
 
 use eframe::egui;
 use honeydew_audio::wav_writer::float32_wav;
@@ -148,6 +148,11 @@ impl HoneydewApp {
             at: request.channel + 1,
             tick: request.start,
         };
+        // The source stays silent from now on, so that the bounce is not heard twice (owner, 12.12.): muted before the
+        // clip goes in, so one undo step takes both back.
+        if let Some(source) = self.song.channels.get_mut(request.channel) {
+            source.params.0[2] = 1.0;
+        }
         self.import_paths(ctx, vec![path], Some(place), u64::from(request.start));
     }
 }

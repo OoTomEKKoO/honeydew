@@ -634,3 +634,24 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod query_tests {
+    use super::Query;
+
+    /// Words in any order, `*` as a space, `-word` to leave out, case ignored, one word as it always was.
+    #[test]
+    fn several_words_in_any_order_and_minus_leaves_out() {
+        let q = |t: &str| Query::new(t);
+        assert!(q("kick psy").matches("Psy_Kick_03"));
+        assert!(q("Kick *Psy").matches("My Files/Psy Pack Kick 7"));
+        assert!(q("kick*psy").matches("kick psy"));
+        assert!(!q("kick psy").matches("Kick_03"));
+        assert!(q("kick -loop").matches("Kick_03"));
+        assert!(!q("kick -loop").matches("Kick_Loop_03"));
+        // A lone minus is still being typed: it leaves nothing out yet.
+        assert!(q("kick -").matches("Kick_03"));
+        assert!(q("HAT").matches("hihat"));
+        assert!(q("").matches("anything"));
+    }
+}
