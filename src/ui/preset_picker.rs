@@ -798,6 +798,7 @@ impl PresetPicker {
                     },
                     picked: self.is_picked(item),
                     mark: item.mark(self.exts[0]),
+                    accent: None,
                 })
                 .collect()
         });

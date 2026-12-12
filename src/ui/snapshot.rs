@@ -3788,3 +3788,43 @@ fn the_automation_workflow_is_written_as_one_picture() {
         );
     });
 }
+
+/// The Modules browser as the app draws it (the real panel, `ui::modules_browser`), in the phone's size: the start
+/// page of tiles, a category's list and a search with its coloured results.
+fn render_modules_browser(name: &str, open: Option<&'static str>, query: &str) {
+    use crate::ui::modules_browser::{ModulesBrowser, Takes};
+    let m = Metrics::from_pixels_per_point(1.0, UI_SCALE_PERCENT);
+    let u = m.u_px();
+    let (w, h) = ((18.0 * u) as usize, (36.0 * u) as usize);
+    let mut rig = Offscreen::with_app_font();
+    rig.ctx.set_pixels_per_point(1.0);
+    rig.scale_percent = UI_SCALE_PERCENT;
+    rig.theme_id = THEME_ID;
+    rig.screen = Rect::from_min_size(pos2(0.0, 0.0), vec2(w as f32, h as f32));
+    let mut browser = ModulesBrowser::in_place();
+    browser.fold_all();
+    browser.preview(open, query);
+    let mut canvas = Canvas::new(w, h);
+    for _ in 0..4 {
+        let out = rig.full_frame(Vec::new(), &mut |ui, cx| {
+            let _ = browser.show(ui.ctx(), cx, Takes::Instruments);
+        });
+        canvas.textures(&out);
+        canvas = {
+            let mut next = Canvas {
+                px: Canvas::new(w, h).px,
+                ..canvas
+            };
+            next.paint(&rig.ctx, out);
+            next
+        };
+    }
+    println!("preview written: {}", canvas.save(name).display());
+}
+
+#[test]
+fn the_modules_browser_is_written_as_pictures() {
+    render_modules_browser("modules_start", None, "");
+    render_modules_browser("modules_category", Some("DYNAMICS"), "");
+    render_modules_browser("modules_search", None, "re");
+}

@@ -30,7 +30,7 @@
 use eframe::egui::text::{CCursor, CCursorRange};
 use eframe::egui::text_edit::TextEditState;
 use eframe::egui::{
-    Align, Align2, Area, Context, Id, Key, LayerId, Order, Pos2, Rect, Sense, TextEdit,
+    Align, Align2, Area, Color32, Context, Id, Key, LayerId, Order, Pos2, Rect, Sense, TextEdit,
     emath::TSTransform, pos2, vec2,
 };
 
@@ -145,9 +145,16 @@ fn sections() -> Vec<(Option<&'static str>, Vec<Entry>)> {
         })
         .collect();
     lemon.sort_by(|a, b| (b.instrument.cmp(&a.instrument)).then_with(|| natural(a.name, b.name)));
+    // Honeydew's own Lemon Reverb and Lemon Limiter are modules, not plugins, but they belong here and nowhere else
+    // (owner, 12.12.): they join the effects by name.
+    let mut lemon: Vec<(bool, Entry)> = (lemon.into_iter())
+        .map(|p| (p.instrument, Entry::Plugin(p)))
+        .chain([lemon::REVERB, lemon::LIMITER].map(|id| (false, M(id))))
+        .collect();
+    lemon.sort_by(|a, b| (b.0.cmp(&a.0)).then_with(|| natural(a.1.name(), b.1.name())));
     let lemon = (
         Some("LEMON STUDIO"),
-        lemon.into_iter().map(Entry::Plugin).collect(),
+        lemon.into_iter().map(|(_, e)| e).collect(),
     );
     (SECTIONS.iter())
         .map(|&(header, entries)| (header, entries.to_vec()))
@@ -155,27 +162,49 @@ fn sections() -> Vec<(Option<&'static str>, Vec<Entry>)> {
         .collect()
 }
 
-/// The width of a category band's colour stripe.
-const STRIPE_W: f32 = 0.25;
+/// A tile's height in rows, its gap, the tint of its fill and the alpha of its examples line.
+const TILE_H: f32 = 1.7;
+const TILE_GAP: f32 = 0.25;
+const TILE_TINT: f32 = 0.3;
+const TILE_SUB_ALPHA: f32 = 0.6;
 
-/// The hue (a `Pastel` value of [`crate::theme::channel_color`], so it follows the theme) of a category's stripe.
-fn section_hue(label: &str) -> Option<f32> {
+/// The width of a category's colour stripe on a band or a result row.
+const STRIPE_W: f32 = 0.14;
+
+/// A category's colour: one distinct, strong hue each (the theme's own saturation and lightness, so it follows the
+/// theme), spread round the colour wheel so that no two categories look alike; TOOLS is a neutral grey (owner,
+/// 12.12.: the first, pastel colours were too flat and some alike).
+pub(crate) fn section_color(label: &str, cx: &UiCtx) -> Color32 {
+    // The theme's colour scale is not an even wheel (0.02 is violet, 0.2 red, 0.47 yellow, 0.66 green, 0.84 teal, 0.99
+    // blue), so the hues are picked by sight, spread so that tiles side by side never look alike.
     let hue = match label {
-        "INSTRUMENTS" => 0.74,
-        "MODULATORS" => 0.10,
+        "INSTRUMENTS" => 0.02,
+        "MODULATORS" => 0.29,
         "DYNAMICS" => 0.99,
-        "EQ & FILTER" => 0.58,
-        "DISTORTION" => 0.05,
-        "REVERB & DELAY" => 0.48,
-        "MOVEMENT" => 0.33,
-        "STEREO" => 0.16,
-        "PITCH & TIME" => 0.88,
-        "NOTE EFFECTS" => 0.65,
-        "TOOLS" => 0.0,
-        "LEMON STUDIO" => 0.19,
-        _ => return None,
+        "EQ & FILTER" => 0.56,
+        "DISTORTION" => 0.20,
+        "REVERB & DELAY" => 0.84,
+        "MOVEMENT" => 0.66,
+        "STEREO" => 0.11,
+        "PITCH & TIME" => 0.38,
+        "NOTE EFFECTS" => 0.92,
+        "LEMON STUDIO" => 0.47,
+        _ => return cx.theme.colors.text.to_color32().gamma_multiply(0.5),
     };
-    Some(crate::theme::Tone::Pastel.offset() + hue)
+    crate::theme::channel_color(hue, cx.theme).to_color32()
+}
+
+/// The category an entry is listed under, for its colour in a search result or the A-Z list.
+fn section_of(entry: Entry) -> Option<&'static str> {
+    sections()
+        .into_iter()
+        .find(|(_, entries)| entries.contains(&entry))
+        .and_then(|(header, _)| header)
+        .or_else(|| match entry {
+            Entry::Plugin(p) if !p.instrument => Some("PLUGIN EFFECTS"),
+            Entry::Plugin(_) => Some("PLUGIN INSTRUMENTS"),
+            _ => None,
+        })
 }
 
 /// The Modules sections, in order. The first group has no header. Ids by display name; where a name is shared
@@ -196,15 +225,14 @@ const SECTIONS: [(Option<&str>, &[Entry]); 12] = [
             M(honeydew_audio::wavetable_osc::WAVETABLE_OSC),
         ],
     ),
-    // The modulators: what moves other modules' parameters (the FM Mod, the MSEGs, the Random, the Snake, and the
-    // Modulator, an envelope/LFO/random source, which used to sit in MISC).
+    // The modulators: what moves other modules' parameters (the FM Mod, the MSEGs, the Random, and the Modulator, an
+    // envelope/LFO/random source, which used to sit in MISC). The Snake is a note effect (owner, 12.12.).
     (
         Some("MODULATORS"),
         &[
             M(honeydew_audio::fm_mod::FM_MOD),
             M(honeydew_audio::mseg::MSEG),
             M(honeydew_audio::mseg::RANDOM),
-            M(honeydew_audio::snake::SNAKE),
             M(honeydew_audio::modulator::MODULATOR),
         ],
     ),
@@ -220,7 +248,6 @@ const SECTIONS: [(Option<&str>, &[Entry]); 12] = [
             M(27),
             M(20),
             M(28),
-            M(lemon::LIMITER),
             M(36),
         ],
     ),
@@ -237,17 +264,24 @@ const SECTIONS: [(Option<&str>, &[Entry]); 12] = [
         ],
     ),
     (Some("DISTORTION"), &[M(6), M(41)]),
-    (
-        Some("REVERB & DELAY"),
-        &[M(32), M(35), M(lemon::REVERB), M(18), M(16)],
-    ),
+    (Some("REVERB & DELAY"), &[M(32), M(35), M(18), M(16)]),
     (Some("MOVEMENT"), &[M(11), M(13), M(14), M(46), M(43)]),
     (Some("STEREO"), &[M(34), M(44), M(15)]),
     (
         Some("PITCH & TIME"),
         &[M(25), M(45), M(honeydew_audio::half_time::HALF_TIME), M(42)],
     ),
-    (Some("NOTE EFFECTS"), &[M(51), M(47), M(49), M(50), M(48)]),
+    (
+        Some("NOTE EFFECTS"),
+        &[
+            M(51),
+            M(47),
+            M(49),
+            M(50),
+            M(48),
+            M(honeydew_audio::snake::SNAKE),
+        ],
+    ),
     (Some("TOOLS"), &[M(26), M(24), M(4)]),
 ];
 
@@ -532,10 +566,9 @@ pub struct ModulesBrowser {
     sort_menu: Option<Pos2>,
     /// The last pick: the current row.
     picked: Option<Entry>,
-    /// The sections that are folded: the browser's view calls [`Self::fold_all`] as it opens, so that the Category list
-    /// starts with every section closed, each with a small arrow, and needs no scrolling; a tap on a header opens or
-    /// closes it. A search lists every hit, folded or not.
-    closed: Vec<&'static str>,
+    /// The category whose list is open (the Category list's start page is the tiles of the categories: a tap on a tile
+    /// opens it, Back returns). A search or the A-Z list lists every hit, whatever is open.
+    open: Option<&'static str>,
 }
 
 impl ModulesBrowser {
@@ -547,18 +580,23 @@ impl ModulesBrowser {
         }
     }
 
-    /// Opens every section again.
+    /// Back to the start page of tiles.
     #[cfg(test)]
     pub(crate) fn unfold(&mut self) {
-        self.closed.clear();
+        self.open = None;
     }
 
-    /// Closes every section of the Category list (the way the browser opens), with the search line already in sight.
+    /// A browser showing category `open` and the search `query`, for the picture previews.
+    #[cfg(test)]
+    pub(crate) fn preview(&mut self, open: Option<&'static str>, query: &str) {
+        self.open = open;
+        self.panel.search.preview(query);
+    }
+
+    /// The way the browser opens: the start page of tiles, the search line in sight.
     pub fn fold_all(&mut self) {
+        self.open = None;
         self.panel.search.show_idle();
-        let headers = sections().into_iter().filter_map(|(header, _)| header);
-        let plugins = plugin_sections().into_iter().map(|(header, _)| header);
-        self.closed = headers.chain(plugins).collect();
     }
 
     /// Shows the panel over everything else; call it every frame while it is open. `takes`: what the channel takes, so
@@ -581,50 +619,104 @@ impl ModulesBrowser {
                 self.sort_menu = None;
             }
         }
+        let crumb = self.open.map(|label| crumb_text(["Modules", label]));
         let chrome = Chrome {
             id,
-            title: "Modules",
-            back: false,
-            buttons: &[SideButton::Search, SideButton::Plain("Sort", true)],
+            title: crumb.as_deref().unwrap_or("Modules"),
+            back: self.open.is_some(),
+            buttons: &[SideButton::Plain("Sort", true), SideButton::SearchLine],
             popup: self.sort_menu.is_some(),
         };
-        let (sort, picked) = (self.sort, self.picked);
-        let closed = &self.closed;
+        let (sort, picked, open) = (self.sort, self.picked, self.open);
         let click = self.panel.show(ctx, cx, &chrome, |query| {
-            let folds = query.is_empty() && sort == ModuleOrdering::Category;
-            // While folding, the entries of a closed section are left out.
-            let mut shown = true;
-            let mut list = Vec::new();
-            for r in rows(query, sort, takes) {
-                let kind = match r {
-                    Row::Section(label) if folds => {
-                        shown = !closed.contains(&label);
-                        RowKind::Group(Entry::Section(label), shown)
+            let all = rows(query, sort, takes);
+            let start = query.is_empty() && sort == ModuleOrdering::Category;
+            let mut list: Vec<PanelRow<'_, Entry>> = Vec::new();
+            let plain = |name, kind, picked| PanelRow {
+                name,
+                folder: false,
+                sub: None,
+                kind,
+                picked,
+                mark: None,
+                accent: None,
+            };
+            if start && open.is_none() {
+                // The start page: the actions, then the categories as tiles, two to a line.
+                let mut groups: Vec<(&'static str, Vec<&'static str>)> = Vec::new();
+                for r in &all {
+                    match *r {
+                        Row::Item(e) if groups.is_empty() => {
+                            list.push(plain(e.name(), RowKind::Enabled(e), false));
+                        }
+                        Row::Section(label) => groups.push((label, Vec::new())),
+                        Row::Item(e) => {
+                            if let Some(group) = groups.last_mut() {
+                                group.1.push(e.name());
+                            }
+                        }
                     }
-                    Row::Section(_) => RowKind::Section,
-                    Row::Item(_) if !shown => continue,
-                    Row::Item(entry) => RowKind::Enabled(entry),
-                };
-                list.push(PanelRow {
-                    name: r.name(),
-                    folder: false,
-                    sub: None,
-                    kind,
-                    picked: matches!(r, Row::Item(e) if Some(e) == picked),
-                    mark: None,
-                });
+                }
+                let mut left = true;
+                for (label, names) in groups {
+                    let examples: Vec<&str> = names.iter().copied().take(3).collect();
+                    let more = if names.len() > 3 { ", ..." } else { "" };
+                    list.push(PanelRow {
+                        sub: Some(crate::song::plugin::intern(&format!(
+                            "{}{more}",
+                            examples.join(", ")
+                        ))),
+                        mark: Some(Mark::Ext(crate::song::plugin::intern(
+                            &names.len().to_string(),
+                        ))),
+                        accent: Some(section_color(label, cx)),
+                        ..plain(label, RowKind::Tile(Entry::Section(label), !left), false)
+                    });
+                    left = !left;
+                }
+                return list;
+            }
+            // A category's list (Back leaves it), or a search's or the A-Z list's hits, each in its category's colour.
+            let mut here: Option<&'static str> = None;
+            for r in all {
+                match r {
+                    Row::Section(label) => {
+                        here = Some(label);
+                        if start {
+                            continue;
+                        }
+                        let accent = Some(section_color(label, cx));
+                        list.push(PanelRow {
+                            accent,
+                            ..plain(label, RowKind::Section, false)
+                        });
+                    }
+                    Row::Item(entry) => {
+                        if start && here != open {
+                            continue;
+                        }
+                        let label = here.or_else(|| section_of(entry));
+                        list.push(PanelRow {
+                            accent: label.map(|l| section_color(l, cx)),
+                            ..plain(entry.name(), RowKind::Enabled(entry), Some(entry) == picked)
+                        });
+                    }
+                }
             }
             list
         })?;
         match click {
             PanelClick::Close => Some(BrowserAction::Close),
             PanelClick::Row(Entry::Section(label)) => {
-                match self.closed.iter().position(|&o| o == label) {
-                    Some(at) => {
-                        self.closed.remove(at);
-                    }
-                    None => self.closed.push(label),
-                }
+                self.open = Some(label);
+                self.panel.refreshed();
+                self.panel.scroll_y = 0.0;
+                None
+            }
+            PanelClick::Back => {
+                self.open = None;
+                self.panel.refreshed();
+                self.panel.scroll_y = 0.0;
                 None
             }
             PanelClick::Row(entry) => {
@@ -639,11 +731,8 @@ impl ModulesBrowser {
                 self.sort_menu = Some(layout(ctx.content_rect(), 1.0, cx.m).button(i));
                 None
             }
-            // The browser asks for no name, has no folders and no select mode.
-            PanelClick::Enter
-            | PanelClick::Back
-            | PanelClick::Context(..)
-            | PanelClick::Drag(_) => None,
+            // The browser asks for no name and has no select mode.
+            PanelClick::Enter | PanelClick::Context(..) | PanelClick::Drag(_) => None,
         }
     }
 }
@@ -681,6 +770,9 @@ pub(crate) enum SideButton<'a> {
     Toggle(&'a str, bool, bool),
     /// The ≡ options button (icon 27), enabled or not. Its id is `options`.
     Menu(bool),
+    /// No button is drawn: the panel handles search (Ctrl+F, the bar and its query) while the caller's search line is
+    /// always in sight (the Modules browser). Put it last, so that the other buttons keep their places.
+    SearchLine,
 }
 
 /// The panel around its rows.
@@ -709,9 +801,10 @@ pub(crate) fn crumb_text<'a>(parts: impl IntoIterator<Item = &'a str>) -> String
 pub(crate) enum RowKind<T> {
     /// A section header on a `text` α 0.05 band; inert.
     Section,
-    /// A section header that folds: as [`Self::Section`] with a small arrow at the right (down while closed, up while
-    /// open, the `bool`); a tap gives this.
-    Group(T, bool),
+    /// A category tile of the Modules start page: two tiles share one line (`true`: the right one). The row's name is
+    /// the tile's title, its `sub` the line of examples under it, its `mark` (an `Ext`) the count at the top right,
+    /// and `accent` its colour. A click gives this.
+    Tile(T, bool),
     /// A click gives this.
     Enabled(T),
     /// [`Self::Enabled`], selected in select mode: its checkbox has the inner disc.
@@ -734,6 +827,8 @@ pub(crate) struct PanelRow<'a, T> {
     pub picked: bool,
     /// Its mark at the right end (the pickers' folders and files).
     pub mark: Option<Mark<'a>>,
+    /// A colour stripe at its left edge (a category's colour in a search result), a tile's colour.
+    pub accent: Option<Color32>,
 }
 
 /// What the user clicked in the panel this frame.
@@ -949,7 +1044,8 @@ impl SidePanel {
                 click = click.or(selecting).or(Some(PanelClick::Close));
             }
         }
-        let search = chrome.buttons.contains(&SideButton::Search);
+        let search = (chrome.buttons.iter())
+            .any(|b| matches!(b, SideButton::Search | SideButton::SearchLine));
         let free = self.prompt.is_none() && !chrome.popup;
         if search && free && self.search.start_key(ctx, browser_id, field) {
             self.refreshed();
@@ -1009,6 +1105,7 @@ impl SidePanel {
                 let d = m.u(BUTTON_D);
                 for (i, &button) in chrome.buttons.iter().enumerate() {
                     let (label, icon, enabled) = match button {
+                        SideButton::SearchLine => continue,
                         SideButton::Search => ("Search", None, true),
                         SideButton::Plain(label, enabled)
                         | SideButton::Toggle(label, _, enabled) => (label, None, enabled),
@@ -1121,12 +1218,34 @@ impl SidePanel {
 
                 // Drags and the wheel scroll; rows sense clicks only, so a drag that starts on one still scrolls.
                 let rows = rows(self.search.query());
-                let content_h = rows.len() as f32 * row_h;
+                // Where each row starts and how tall it is: tiles are taller, and two of them share a line.
+                let tile_h = m.round_px(row_h * TILE_H);
+                let mut tops = Vec::with_capacity(rows.len());
+                let mut heights = Vec::with_capacity(rows.len());
+                let mut content_h = 0.0_f32;
+                for row in &rows {
+                    match row.kind {
+                        RowKind::Tile(_, true) => {
+                            tops.push(tops.last().copied().unwrap_or(0.0));
+                            heights.push(tile_h);
+                        }
+                        RowKind::Tile(_, false) => {
+                            tops.push(content_h);
+                            heights.push(tile_h);
+                            content_h += tile_h;
+                        }
+                        _ => {
+                            tops.push(content_h);
+                            heights.push(row_h);
+                            content_h += row_h;
+                        }
+                    }
+                }
                 if std::mem::take(&mut self.reveal)
                     && let Some(i) = rows.iter().position(|r| r.picked)
                 {
-                    let top = i as f32 * row_h;
-                    let shown = self.scroll_y.max(top + row_h - list.height());
+                    let top = tops[i];
+                    let shown = self.scroll_y.max(top + heights[i] - list.height());
                     self.scroll_y = shown.min(top);
                 }
                 let drag = ui.interact(list, id.with("list"), Sense::drag());
@@ -1149,7 +1268,7 @@ impl SidePanel {
                 let mut flashed = None;
                 let now = ui.input(|i| i.time);
                 for (i, row) in rows.into_iter().enumerate() {
-                    let top = list.top() - scroll + i as f32 * row_h;
+                    let (row_h, top) = (heights[i], list.top() - scroll + tops[i]);
                     let rect = Rect::from_x_y_ranges(list.x_range(), top..=top + row_h);
                     let item = !row.folder && row.picked;
                     if let (true, RowKind::Enabled(pick) | RowKind::Selected(pick)) =
@@ -1172,9 +1291,19 @@ impl SidePanel {
                         bold: false,
                         mark: row.mark,
                     };
+                    if let (Some(color), RowKind::Enabled(_) | RowKind::Selected(_)) =
+                        (row.accent, &row.kind)
+                    {
+                        let stripe = rect.with_max_x(rect.left() + m.u(STRIPE_W));
+                        painter.rect_filled(stripe, 0.0, color);
+                    }
                     match row.kind {
                         RowKind::Section => {
                             painter.rect_filled(rect, 0.0, text.gamma_multiply(SECTION_ALPHA));
+                            if let Some(color) = row.accent {
+                                let stripe = rect.with_max_x(rect.left() + m.u(STRIPE_W));
+                                painter.rect_filled(stripe, 0.0, color);
+                            }
                             let label = rect.with_min_x(rect.left() + m.u(SECTION_PAD));
                             let font = m.font_id(SECTION_FONT);
                             truncated(
@@ -1188,35 +1317,54 @@ impl SidePanel {
                             );
                             continue;
                         }
-                        RowKind::Group(pick, open) => {
-                            painter.rect_filled(rect, 0.0, text.gamma_multiply(SECTION_ALPHA));
-                            // The category's colour, a stripe at the band's left edge (from the theme's own tones).
-                            if let Some(hue) = section_hue(row.name) {
-                                let color = crate::theme::channel_color(hue, cx.theme);
-                                let stripe = rect.with_max_x(rect.left() + m.u(STRIPE_W));
-                                painter.rect_filled(stripe, 0.0, color.to_color32());
-                            }
-                            let label = rect.with_min_x(rect.left() + m.u(SECTION_PAD));
-                            let font = m.font_id(SECTION_FONT);
+                        RowKind::Tile(pick, right) => {
+                            // A category tile: tinted in the category's colour, its title, the examples, the count.
+                            let gap = m.u(TILE_GAP);
+                            let w = (rect.width() - 3.0 * gap) / 2.0;
+                            let x = rect.left() + gap + if right { w + gap } else { 0.0 };
+                            let tile = Rect::from_min_size(
+                                pos2(x, rect.top() + gap / 2.0),
+                                vec2(w, rect.height() - gap),
+                            );
+                            let color = row.accent.unwrap_or(text);
+                            painter.rect_filled(tile, m.u(0.5), color.gamma_multiply(TILE_TINT));
+                            let bar = Rect::from_min_size(
+                                tile.min + vec2(0.0, m.u(0.6)),
+                                vec2(m.u(STRIPE_W), tile.height() - m.u(1.2)),
+                            );
+                            painter.rect_filled(bar, m.u(0.12), color);
+                            let pad = m.u(0.7);
+                            let title = Rect::from_x_y_ranges(
+                                tile.left() + pad..=tile.right() - m.u(1.6),
+                                tile.top() + m.u(0.2)..=tile.center().y + m.u(0.1),
+                            );
                             truncated(
                                 &painter,
-                                label,
+                                title,
                                 Align2::LEFT_CENTER,
                                 row.name,
-                                font,
+                                m.font_id(FontSize::Pt10),
                                 text,
                                 0,
                             );
-                            // The arrow: a chevron of two strokes.
-                            let c = pos2(rect.right() - m.u(1.2), rect.center().y);
-                            let (w, h) = (m.u(0.45), if open { -m.u(0.25) } else { m.u(0.25) });
-                            let stroke = eframe::egui::Stroke::new(1.5_f32, text);
-                            painter.line_segment([c + vec2(-w, -h), c + vec2(0.0, h)], stroke);
-                            painter.line_segment([c + vec2(0.0, h), c + vec2(w, -h)], stroke);
+                            if let Some(sub) = row.sub {
+                                let line = Rect::from_x_y_ranges(
+                                    tile.left() + pad..=tile.right() - m.u(0.4),
+                                    tile.center().y..=tile.bottom() - m.u(0.2),
+                                );
+                                let dim = text.gamma_multiply(TILE_SUB_ALPHA);
+                                let font = m.font_id(FontSize::Pt8);
+                                truncated(&painter, line, Align2::LEFT_CENTER, sub, font, dim, 0);
+                            }
+                            if let Some(Mark::Ext(count)) = row.mark {
+                                let at = pos2(tile.right() - m.u(0.5), tile.top() + m.u(0.5));
+                                let font = m.font_id(FontSize::Pt8);
+                                painter.text(at, Align2::RIGHT_TOP, count, font, color);
+                            }
                             let response = crate::ui::focus::interact(
                                 ui,
-                                rect.intersect(list),
-                                id.with(("group", i)),
+                                tile.intersect(list),
+                                id.with(("tile", i)),
                                 Sense::click(),
                             );
                             if response.clicked() {

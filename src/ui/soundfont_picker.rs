@@ -237,6 +237,7 @@ impl SoundFontPicker {
                 kind: RowKind::Enabled(i),
                 picked: current == Some(i),
                 mark: None,
+                accent: None,
             })
             .collect()
         });

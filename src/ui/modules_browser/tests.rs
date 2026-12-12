@@ -1567,6 +1567,7 @@ fn bare_frame(
                     kind: RowKind::Enabled(()),
                     picked: false,
                     mark: None,
+                    accent: None,
                 })
                 .collect()
         });

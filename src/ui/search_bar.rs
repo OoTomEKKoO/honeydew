@@ -36,7 +36,8 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use eframe::egui::{
-    Align, Align2, Color32, Context, Id, Painter, Rect, RichText, Stroke, TextEdit, Ui, pos2, vec2,
+    Align, Align2, Color32, Context, Id, Painter, Rect, RichText, Sense, Stroke, TextEdit, Ui,
+    pos2, vec2,
 };
 
 use crate::icons::{IconId, draw_icon};
@@ -46,7 +47,7 @@ use crate::ui::UiCtx;
 use crate::ui::focus::{self, Dir, Kind};
 use crate::ui::main_menu::SongEntry;
 use crate::ui::main_menu::library::MAX_LISTED;
-use crate::ui::widgets::{Button, button, truncated, truncated_bold};
+use crate::ui::widgets::{truncated, truncated_bold};
 
 /// How far the bar moves the breadcrumbs and the list down while it shows, in U.
 pub(crate) const DROP: f32 = 1.75;
@@ -327,6 +328,15 @@ impl SearchBar {
         self.focus = true;
     }
 
+    /// A bar showing `query` as typed, for the picture previews.
+    #[cfg(test)]
+    pub(crate) fn preview(&mut self, query: &str) {
+        self.shown = true;
+        self.idle = false;
+        self.text = query.to_owned();
+        self.query = query.to_owned();
+    }
+
     /// The bar shows with an empty query, the keyboard not taken: the Modules browser opens with its search line in sight,
     /// and the soft keyboard comes only when the line is tapped. A bar already shown is left as it is.
     pub(crate) fn show_idle(&mut self) {
@@ -380,7 +390,16 @@ impl SearchBar {
         let (c, m) = (&cx.theme.colors, cx.m);
         let text = c.text.to_color32();
         let bar = Self::rect(browser, m);
-        ui.painter().rect_filled(bar, 0.0, c.menu_fill.to_color32());
+        // A pill, not a square band (owner, 12.12.).
+        let pill = bar.height() / 2.0;
+        ui.painter()
+            .rect_filled(bar, pill, c.menu_fill.to_color32());
+        ui.painter().rect_stroke(
+            bar,
+            pill,
+            Stroke::new(1.0_f32, text.gamma_multiply(0.25)),
+            eframe::egui::StrokeKind::Inside,
+        );
         let (rect, clear) = bar.split_left_right_at_x(bar.right() - m.u(CLEAR_W));
         let ctx = ui.ctx().clone();
         // A target of the browser's focus, with no `open` of its own (Enter does nothing).
@@ -444,8 +463,25 @@ impl SearchBar {
             response.request_focus();
         }
         let mut edited = response.changed();
-        let clear = Button::new(field.with("clear"), clear, "Clear", false, c);
-        if button(ui, cx, &clear, true).clicked() {
+        // `Clear` is a round pill of its own inside the line's right end.
+        let clear = clear.shrink2(vec2(m.u(0.1), m.u(0.25)));
+        let clear_response = focus::interact(ui, clear, field.with("clear"), Sense::click());
+        let shade = if clear_response.is_pointer_button_down_on() {
+            0.3
+        } else {
+            0.15
+        };
+        ui.painter()
+            .rect_filled(clear, clear.height() / 2.0, text.gamma_multiply(shade));
+        ui.painter().text(
+            clear.center(),
+            Align2::CENTER_CENTER,
+            "Clear",
+            m.font_id(FontSize::Pt8),
+            text,
+        );
+        if clear_response.clicked() {
+            crate::haptics::fine(ui.ctx());
             self.text.clear();
             edited = true;
             // The field keeps the keyboard: typing goes on into it from the next frame.

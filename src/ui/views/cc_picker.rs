@@ -53,6 +53,7 @@ pub fn show(state: &mut State, ui: &mut egui::Ui, app: &mut AppCtx, channel: usi
                 kind: RowKind::Enabled(*param),
                 picked: false,
                 mark: None,
+                accent: None,
             })
             .collect()
     });
