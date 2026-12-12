@@ -1687,6 +1687,11 @@ pub struct RackPanel {
     drag: Option<Drag>,
     /// The swap slides by instance id: how far (U) each card is drawn from its laid-out place.
     slides: HashMap<i32, f32>,
+    /// The height (U) each card settled at last frame, by instance id: a change of it (minimize, maximize) starts
+    /// the ease in [`Self::eased`].
+    settled: HashMap<i32, f32>,
+    /// The height (U) of each card on its way to a new one, by instance id. Its content is hidden meanwhile.
+    eased: HashMap<i32, f32>,
     /// The frame the slides last decayed in.
     slid: u64,
     /// The shown channel's id, for its plugin cards.
@@ -1782,6 +1787,14 @@ impl RackPanel {
     /// A card's height in U ([`card_height`]). A built-in Lemon plugin's card is as tall as its editor at the card
     /// column's width, its aspect kept.
     fn card_height(&self, module: &ModuleInstance) -> f32 {
+        self.eased
+            .get(&module.instance_id)
+            .copied()
+            .unwrap_or_else(|| self.card_target(module))
+    }
+
+    /// The height a card settles at: [`Self::card_height`] without the minimize animation.
+    fn card_target(&self, module: &ModuleInstance) -> f32 {
         let (column, u) = self.column;
         // A Slicer with a loop grows: the slice controls show under the waveform, and `EXPAND` makes it taller still.
         if module.type_id == slicer::TYPE_ID && !module.minimized && slicer::has_loop(module) {
@@ -1819,6 +1832,45 @@ impl RackPanel {
                 2.0 + (lemon_card::body_height(size, column - 4.0) + 1.0) / u
             }
             _ => card_height(module),
+        }
+    }
+
+    /// Eases each card's height toward its target, so that minimizing or maximizing a card does not jump. Done once a
+    /// frame before the layout; with `Animation` reduced, or while a card is held (every card shows minimized then),
+    /// a change takes effect at once.
+    fn ease_heights(
+        &mut self,
+        ctx: &eframe::egui::Context,
+        modules: &[ModuleInstance],
+        held: bool,
+    ) {
+        let mut live = Vec::with_capacity(modules.len());
+        let mut moving = false;
+        for m in modules {
+            live.push(m.instance_id);
+            let target = self.card_target(m);
+            let before = self.settled.insert(m.instance_id, target);
+            if held || !crate::ui::anim::enabled(ctx) {
+                self.eased.remove(&m.instance_id);
+                continue;
+            }
+            let from = self.eased.get(&m.instance_id).copied().or(before);
+            let Some(from) = from.filter(|f| (f - target).abs() > 0.01) else {
+                self.eased.remove(&m.instance_id);
+                continue;
+            };
+            let next = from + (target - from) * crate::ui::anim::step(ctx, 0.8);
+            if (next - target).abs() < 0.05 {
+                self.eased.remove(&m.instance_id);
+            } else {
+                self.eased.insert(m.instance_id, next);
+                moving = true;
+            }
+        }
+        self.settled.retain(|id, _| live.contains(id));
+        self.eased.retain(|id, _| live.contains(id));
+        if moving {
+            ctx.request_repaint();
         }
     }
 
@@ -2009,6 +2061,7 @@ impl RackPanel {
             });
         let phone = screen.width().min(screen.height()) * ppp < PHONE_SIDE * u;
         self.gmsynth_portrait = phone && crate::metrics::is_portrait(screen);
+        self.ease_heights(ui.ctx(), &channel.rack.modules, held.is_some());
         let heights: Vec<f32> = (channel.rack.modules.iter())
             .map(|m| held.map_or(self.card_height(m), |_| CARD_HEADER))
             .collect();
@@ -3033,7 +3086,8 @@ impl RackPanel {
             self.card_menu = Some((id, menu.center()));
         }
 
-        let shown = !(module.minimized || minimized);
+        // The content waits while the card grows or shrinks (the minimize ease, [`Self::ease_heights`]).
+        let shown = !(module.minimized || minimized || self.eased.contains_key(&id));
         if let (true, Some(plugin)) = (shown, lemon) {
             let content = content_rect(card * ppp, self.card_height(module), u) / ppp;
             let state = self.lemon_cards.entry((self.channel, id)).or_default();

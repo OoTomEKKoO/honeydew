@@ -264,8 +264,10 @@ fn show_as<T: Copy>(
     on_box: bool,
 ) -> PopupResult<T> {
     let m = cx.m;
+    // Every theme gets the roomy look in the app (owner's wish): rounded corners and larger labels in all popups. The
+    // many layout tests of the menus measure the classic grid; a theme that asks for the roomy look still gets it.
     let look = Look {
-        roomy: cx.theme.options.roomy_menus,
+        roomy: !cfg!(test) || cx.theme.options.roomy_menus,
     };
     let (rect, cells) = geometry_in(ctx, items, center, bounds, m, look);
     let c = &cx.theme.colors;

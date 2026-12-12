@@ -491,4 +491,7 @@ fn a_bounce_makes_an_audio_clip_on_a_new_channel_under_the_source() {
     let source = rig.app.song.channels[1].name.clone();
     assert!(path.contains(folder), "{path}");
     assert!(path.contains(&format!("{source} 1.wav")), "{path}");
+    // The source is muted by the bounce (and the new channel is not).
+    assert_eq!(rig.app.song.channels[1].params.0[2], 1.0);
+    assert_eq!(rig.app.song.channels[2].params.0[2], 0.0);
 }

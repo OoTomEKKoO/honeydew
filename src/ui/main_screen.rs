@@ -1223,6 +1223,8 @@ impl MainScreen {
         let p = gesture::press(ui, response, m, gesture::vertical);
         self.header_busy |= p.long || p.held;
         if p.tap {
+            // A track header opening (or closing its column) is felt (owner, 12.12.).
+            crate::haptics::fine(ui.ctx());
             if (channel, lane) == self.clips.current_track(app) {
                 self.column.1 = 1.0 - self.column.1;
             } else {
@@ -1230,6 +1232,7 @@ impl MainScreen {
             }
         }
         if p.long {
+            crate::haptics::strong(ui.ctx());
             self.make_current(app, channel, lane, actions);
             let origin = ui.input(|i| i.pointer.press_origin());
             self.hold = origin.map(|origin| HeaderHold {

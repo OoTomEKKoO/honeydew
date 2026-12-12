@@ -209,11 +209,17 @@ impl Query {
     }
 }
 
-/// The rows of `found` that `query` fits, by name and folder path, in their order.
+/// The rows of `found` that `query` fits, in their order. One word looks at the name only (every path starts with
+/// `My Files`, so a path hit would flood the list); several words may also be found in the folder path, so that
+/// `kick psy` finds `Kick 01` in a `Psy` folder.
 pub(crate) fn matching<'a>(found: &'a [Found], query: &str) -> Vec<&'a Found> {
     let query = Query::new(query);
+    let with_path = query.words.len() > 1;
     (found.iter())
-        .filter(|f| query.matches(&format!("{} {}", f.entry.name, f.place)))
+        .filter(|f| match with_path {
+            true => query.matches(&format!("{} {}", f.entry.name, f.place)),
+            false => query.matches(&f.entry.name),
+        })
         .collect()
 }
 
