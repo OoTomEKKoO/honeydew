@@ -173,7 +173,11 @@ impl Audition {
         self.text_alpha = 0.95 * self.text_alpha + 0.05;
         let (c, m) = (&cx.theme.colors, cx.m);
         let fill = row.shrink(m.u(LOADING_INSET));
-        painter.rect_filled(fill, 0.0, c.text.to_color32().gamma_multiply(pulse(t)));
+        painter.rect_filled(
+            fill,
+            fill.height() / 2.0,
+            c.text.to_color32().gamma_multiply(pulse(t)),
+        );
         let ink = c.menu_fill.to_color32().gamma_multiply(self.text_alpha);
         let font = m.font_id(FontSize::Pt10);
         painter.text(fill.center(), Align2::CENTER_CENTER, LOADING, font, ink);

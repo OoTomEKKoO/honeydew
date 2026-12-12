@@ -268,13 +268,21 @@ fn paint_mark(painter: &Painter, m: &Metrics, rect: Rect, mark: Mark, ink: Color
     }
 }
 
+/// The rounded shape of a row's mark (the picked row, a press, the flash) inside the row's `rect`, and its radius.
+pub(crate) fn row_shape(rect: Rect, m: &Metrics) -> (Rect, f32) {
+    let shape = rect.shrink2(vec2(m.u(0.25), m.u(0.08)));
+    (shape, shape.height() / 2.0)
+}
+
 /// Paints a browser row in `rect` (see the module docs).
 pub(crate) fn paint_row(painter: &Painter, cx: &UiCtx, rect: Rect, row: &RowLook) {
     let (c, m) = (&cx.theme.colors, cx.m);
     let text = c.text.to_color32();
     let mut ink = row.ink;
+    // The marks are rounded, as the rest of the app (owner, 12.12.).
+    let (shape, radius) = row_shape(rect, m);
     if row.current && row.select.is_none() {
-        painter.rect_filled(rect, 0.0, text);
+        painter.rect_filled(shape, radius, text);
         ink = c.menu_fill.to_color32();
     } else if row.pressed || row.hovered {
         let alpha = if row.pressed {
@@ -282,7 +290,7 @@ pub(crate) fn paint_row(painter: &Painter, cx: &UiCtx, rect: Rect, row: &RowLook
         } else {
             HOVER_ALPHA
         };
-        painter.rect_filled(rect, 0.0, text.gamma_multiply(alpha));
+        painter.rect_filled(shape, radius, text.gamma_multiply(alpha));
     }
     let mut label = rect.shrink2(vec2(m.u(ROW_PAD), 0.0));
     if let Some((t, selected)) = row.select {
@@ -357,6 +365,15 @@ impl SearchBar {
         }
         self.idle = false;
         self.focus = true;
+    }
+
+    /// The bar shows `query` as typed again, the keyboard not taken: a search left to look into a found folder comes
+    /// back with its results.
+    pub(crate) fn restore(&mut self, query: &str) {
+        self.shown = true;
+        self.idle = false;
+        self.text = query.to_owned();
+        self.query = query.to_owned();
     }
 
     /// A bar showing `query` as typed, for the picture previews.
@@ -500,6 +517,9 @@ impl SearchBar {
                 ui.put(rect, edit)
             })
             .inner;
+        if response.clicked() {
+            crate::haptics::fine(ui.ctx());
+        }
         crate::android_text::edit_inline(&mut response, &mut self.text, TEXT_LIMIT);
         if take {
             response.request_focus();

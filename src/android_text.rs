@@ -160,6 +160,18 @@ pub fn edit_inline(response: &mut Response, value: &mut String, limit: usize) {
     edit_with(response, value, limit, live);
 }
 
+/// The text came from the phone's keyboard: egui's own cursor goes after it, where the typing is (it stayed at the
+/// start otherwise).
+#[cfg(target_os = "android")]
+fn cursor_to_end(ctx: &Context, id: Id, text: &str) {
+    use eframe::egui::text::{CCursor, CCursorRange};
+    use eframe::egui::text_edit::TextEditState;
+    let mut state = TextEditState::load(ctx, id).unwrap_or_default();
+    let end = CCursor::new(text.chars().count());
+    state.cursor.set_char_range(Some(CCursorRange::one(end)));
+    state.store(ctx, id);
+}
+
 #[cfg(target_os = "android")]
 fn edit_with(response: &mut Response, value: &mut String, limit: usize, live: bool) {
     let ctx = response.ctx.clone();
@@ -173,12 +185,14 @@ fn edit_with(response: &mut Response, value: &mut String, limit: usize, live: bo
         editor.seen = focused;
         if focused && let Some(text) = editor.live.take() {
             *value = text.chars().take(limit).collect();
+            cursor_to_end(&response.ctx, response.id, value);
             response.mark_changed();
             response.ctx.request_repaint();
         }
         if focused && let Some(result) = editor.take(response.id) {
             if let Some(text) = result {
                 *value = text.chars().take(limit).collect();
+                cursor_to_end(&response.ctx, response.id, value);
                 response.mark_changed();
                 editor.enter = Some(response.id);
                 response.ctx.request_repaint();

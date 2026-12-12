@@ -58,6 +58,14 @@ impl ProjectFiles {
         Box::new(Samples(self))
     }
 
+    /// Runs `f` on the sample picker's library with the file actions on: the same listing as [`Self::sample_library`]
+    /// (the user folder shows [`SAMPLES_FOLDER`] and [`RECORDINGS_FOLDER`]), but the files and folders under them can be
+    /// moved, renamed, deleted and made, as the other pickers' ≡ menu does ([`Self::with_preset_files`]).
+    pub fn with_sample_files<R>(&mut self, f: impl FnOnce(&mut dyn SongLibrary) -> R) -> R {
+        let user = self.user_dir().map(Path::to_owned);
+        self.with_preset_files("", &SAMPLE_EXTS, |inner| f(&mut SamplesMut { inner, user }))
+    }
+
     /// The pickers that list audio files offer `Import`: where this session keeps the files (the web) or the app's
     /// private storage holds them (Android), as nothing else puts audio there. The desktop's pickers list its folders.
     pub fn imports_audio(&self) -> bool {
@@ -349,6 +357,104 @@ pub(crate) fn import_folder(path: &Path) -> Option<&'static str> {
 }
 
 /// [`ProjectFiles::sample_library`].
+/// [`Samples`] over a library that can change: it lists the user folder as the two sample folders and leaves
+/// everything else to the library underneath.
+struct SamplesMut<'a> {
+    inner: &'a mut dyn SongLibrary,
+    user: Option<PathBuf>,
+}
+
+impl SongLibrary for SamplesMut<'_> {
+    fn list(&self, folder: Option<&Path>) -> io::Result<Vec<SongEntry>> {
+        if let (Some(dir), Some(user)) = (folder, &self.user)
+            && dir == user
+        {
+            let folder = |name: &str| SongEntry {
+                name: name.into(),
+                path: user.join(name),
+                is_folder: true,
+                recency: 0,
+            };
+            return Ok(vec![folder(SAMPLES_FOLDER), folder(RECORDINGS_FOLDER)]);
+        }
+        let mut entries = self.inner.list(folder)?;
+        entries.sort_by(|a, b| a.path.cmp(&b.path));
+        Ok(entries)
+    }
+    fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
+        self.inner.read(path)
+    }
+    fn store(&mut self, name: &str, bytes: &[u8]) -> io::Result<()> {
+        self.inner.store(name, bytes)
+    }
+    fn store_in(&mut self, folder: &Path, name: &str, bytes: &[u8]) -> io::Result<()> {
+        self.inner.store_in(folder, name, bytes)
+    }
+    fn root(&self) -> Option<&Path> {
+        self.inner.root()
+    }
+    fn trash(&self) -> Option<PathBuf> {
+        self.inner.trash()
+    }
+    fn places(&self) -> Vec<PathBuf> {
+        self.inner.places()
+    }
+    fn user_folder(&self) -> Option<PathBuf> {
+        self.inner.user_folder()
+    }
+    fn bin_path(&self, path: &Path) -> Option<PathBuf> {
+        self.inner.bin_path(path)
+    }
+    fn restore_path(&self, path: &Path) -> Option<PathBuf> {
+        self.inner.restore_path(path)
+    }
+    fn canonical(&self, path: &Path) -> io::Result<PathBuf> {
+        self.inner.canonical(path)
+    }
+    fn is_link(&self, path: &Path) -> bool {
+        self.inner.is_link(path)
+    }
+    fn shadowed(&self, path: &Path) -> bool {
+        self.inner.shadowed(path)
+    }
+    fn list_all(&self, folder: &Path) -> io::Result<Vec<SongEntry>> {
+        self.inner.list_all(folder)
+    }
+    fn list_raw(&self, folder: &Path) -> io::Result<Vec<SongEntry>> {
+        self.inner.list_raw(folder)
+    }
+    fn move_link(&mut self, from: &Path, to: &Path) -> io::Result<()> {
+        self.inner.move_link(from, to)
+    }
+    fn is_empty_folder(&self, path: &Path) -> bool {
+        self.inner.is_empty_folder(path)
+    }
+    fn exists(&self, path: &Path) -> bool {
+        self.inner.exists(path)
+    }
+    fn make_folder(&mut self, path: &Path) -> io::Result<()> {
+        self.inner.make_folder(path)
+    }
+    fn move_to(&mut self, from: &Path, to: &Path) -> io::Result<()> {
+        self.inner.move_to(from, to)
+    }
+    fn copy_to(&mut self, from: &Path, to: &Path) -> io::Result<()> {
+        self.inner.copy_to(from, to)
+    }
+    fn remove(&mut self, path: &Path) -> io::Result<()> {
+        self.inner.remove(path)
+    }
+    fn write_new(&mut self, path: &Path, bytes: &[u8]) -> io::Result<()> {
+        self.inner.write_new(path, bytes)
+    }
+    fn read_only(&self, path: &Path) -> bool {
+        self.inner.read_only(path)
+    }
+    fn templates(&self) -> Vec<SongEntry> {
+        self.inner.templates()
+    }
+}
+
 struct Samples<'a>(&'a ProjectFiles);
 
 impl SongLibrary for Samples<'_> {

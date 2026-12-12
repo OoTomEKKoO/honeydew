@@ -174,7 +174,7 @@ const TILE_GAP: f32 = 0.3;
 const TILE_RADIUS: f32 = 0.45;
 const TILE_SUB_ALPHA: f32 = 0.7;
 /// The text size of a coloured row (smaller than a plain row's).
-const COLOR_ROW_FONT: FontSize = FontSize::Pt12;
+const COLOR_ROW_FONT: FontSize = FontSize::Pt14;
 
 /// A category's colour (the owner's pick from the first picture proposal, 12.12.): twelve distinct, soft but clear
 /// colours, solid on the tiles and in the pills and bars of the lists, the same in every theme; TOOLS is a neutral grey.
@@ -775,12 +775,14 @@ impl ModulesBrowser {
             PanelClick::Close => Some(BrowserAction::Close),
             PanelClick::Row(Entry::Section(label)) => {
                 self.open = Some(label);
+                self.panel.slide = Some((ctx.input(|i| i.time), 1.0));
                 self.panel.refreshed();
                 self.panel.scroll_y = 0.0;
                 None
             }
             PanelClick::Back => {
                 self.open = None;
+                self.panel.slide = Some((ctx.input(|i| i.time), -1.0));
                 self.panel.refreshed();
                 self.panel.scroll_y = 0.0;
                 None
@@ -964,9 +966,17 @@ pub(crate) struct SidePanel {
     pub scrub_enabled: bool,
     /// A long press on a row started a scrub that the finger still carries on.
     scrub: bool,
+    /// The long press has been told apart already (a scrub, or a drag-out): it is not decided again until the finger
+    /// lifts.
+    scrub_decided: bool,
     /// The row the scrub played last, so that a row plays once while the finger is on it.
     scrub_last: Option<usize>,
+    /// A category was opened (+1) or left (-1) at this input time: the rows glide in from that side (owner 12.12.).
+    slide: Option<(f64, f32)>,
 }
+
+/// How long (seconds) the rows glide in after a category opens or closes.
+const SLIDE_SECS: f64 = 0.22;
 
 /// How near the list's top or bottom edge (in U) the finger scrolls the list along while it scrubs, and how fast (U per
 /// second) at the very edge.
@@ -1433,6 +1443,7 @@ impl SidePanel {
                 // only when the finger nears its top or bottom edge.
                 if !ui.input(|i| i.pointer.any_down()) {
                     self.scrub = false;
+                    self.scrub_decided = false;
                     self.scrub_last = None;
                 }
                 if self.scrub {
@@ -1464,9 +1475,22 @@ impl SidePanel {
                 // The flashing row's full rect, when it shows.
                 let mut flashed = None;
                 let now = ui.input(|i| i.time);
+                // The slide after a category opens (from the right) or closes (from the left): ease-out cubic.
+                let shift = match self.slide {
+                    Some((t0, dir)) if anim::enabled(ui.ctx()) && now - t0 < SLIDE_SECS => {
+                        let k = 1.0 - ((now - t0) / SLIDE_SECS) as f32;
+                        ui.ctx().request_repaint();
+                        dir * k * k * k * list.width() * 0.5
+                    }
+                    _ => {
+                        self.slide = None;
+                        0.0
+                    }
+                };
                 for (i, row) in rows.into_iter().enumerate() {
                     let (row_h, top) = (heights[i], list.top() - scroll + tops[i]);
-                    let rect = Rect::from_x_y_ranges(list.x_range(), top..=top + row_h);
+                    let rect = Rect::from_x_y_ranges(list.x_range(), top..=top + row_h)
+                        .translate(vec2(shift, 0.0));
                     let item = !row.folder && row.picked;
                     if let (true, RowKind::Enabled(pick) | RowKind::Selected(pick)) =
                         (item, &row.kind)
@@ -1571,8 +1595,10 @@ impl SidePanel {
                                 row_id,
                                 Sense::click(),
                             );
-                            if !row.folder && self.scrub_enabled && selecting.is_none() {
-                                // A long press, then a move, starts a scrub; the row under the finger plays once as it passes.
+                            if !row.folder && self.scrub_enabled {
+                                // A long press, then a move, decides: along the list it scrubs (the row under the
+                                // finger plays once as it passes, or in select mode is selected); across it the row
+                                // is dragged out ([`crate::ui::file_drag`]).
                                 let held = crate::ui::gesture::press(
                                     ui,
                                     &mut response.clone(),
@@ -1581,26 +1607,23 @@ impl SidePanel {
                                 )
                                 .held;
                                 // Held and then moved: a long press that stays put is the row's context menu.
-                                let moved_off = ui.input(|i| {
-                                    (i.pointer.press_origin()).is_some_and(|o| {
-                                        crate::ui::gesture::left_calm(
-                                            o,
-                                            i.pointer.latest_pos(),
-                                            m.u(1.0),
-                                        )
-                                    })
+                                let travel = ui.input(|i| {
+                                    let (o, p) =
+                                        (i.pointer.press_origin()?, i.pointer.latest_pos()?);
+                                    crate::ui::gesture::left_calm(o, Some(p), m.u(1.0))
+                                        .then(|| p - o)
                                 });
-                                if held && moved_off && !self.scrub {
-                                    self.scrub = true;
-                                    self.scrub_last = None;
-                                    crate::haptics::strong(ui.ctx());
+                                if let (true, false, Some(d)) = (held, self.scrub_decided, travel) {
+                                    self.scrub_decided = true;
+                                    if d.y.abs() >= d.x.abs() {
+                                        self.scrub = true;
+                                        self.scrub_last = None;
+                                        crate::haptics::strong(ui.ctx());
+                                    }
                                 }
                             }
-                            let scrubbing = self.scrub && finger.is_some_and(|p| list.contains(p));
-                            // The file drag-out ([`crate::ui::file_drag`]) starts only where the finger left the list;
-                            // inside it a long press scrubs.
                             if !row.folder
-                                && !scrubbing
+                                && !self.scrub
                                 && crate::ui::file_drag::row_dragged(ui, &response, m)
                             {
                                 click = Some(PanelClick::Drag(pick));
@@ -1613,7 +1636,9 @@ impl SidePanel {
                                 self.scrub_last = Some(i);
                                 crate::haptics::fine(ui.ctx());
                                 click = Some(PanelClick::Row(pick));
-                                self.flash = Some((i, row.name.to_owned(), now));
+                                if selecting.is_none() {
+                                    self.flash = Some((i, row.name.to_owned(), now));
+                                }
                             }
                             if response.clicked() {
                                 crate::haptics::fine(ui.ctx());
@@ -1695,7 +1720,8 @@ impl SidePanel {
                         true => {
                             if let (true, Some(rect)) = (now > t0, flashed) {
                                 let fill = text.gamma_multiply(FLASH_ALPHA * left);
-                                painter.rect_filled(rect, 0.0, fill);
+                                let (shape, radius) = search_bar::row_shape(rect, m);
+                                painter.rect_filled(shape, radius, fill);
                             }
                             ui.ctx().request_repaint();
                         }
@@ -1722,6 +1748,17 @@ impl SidePanel {
             ctx.request_repaint();
         }
         click
+    }
+
+    /// The search shows `query` again, as typed before (a found folder was left).
+    pub(crate) fn restore_search(&mut self, query: &str) {
+        self.search.restore(query);
+        self.refreshed();
+    }
+
+    /// The text of the search as typed.
+    pub(crate) fn search_text(&self) -> &str {
+        self.search.query()
     }
 
     /// The search ends as a found folder opens: the bar hides, its query cleared, the list refreshed.

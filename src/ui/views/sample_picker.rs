@@ -379,13 +379,21 @@ fn pick(
                 picker.reload();
             }
             picker.set_loading(state.loading.is_some());
-            picker.show(ctx, &app.cx, &*files.sample_library())
+            let cx = &app.cx;
+            let action = files.with_sample_files(|library| picker.show_mut(ctx, cx, library));
+            // What the file actions moved or deleted: the user's tags follow their files.
+            drop(picker.take_moves());
+            action
         }
     };
     match action {
         Some(PickerAction::Import) => {
             if let Some(user) = files.user_dir() {
                 files.import_audio(user.join(SAMPLES_FOLDER));
+                // Once its files have come in, they are checked for twins of what is there.
+                if let Some(picker) = &mut state.picker {
+                    picker.expect_import();
+                }
             }
         }
         Some(PickerAction::Close) => {

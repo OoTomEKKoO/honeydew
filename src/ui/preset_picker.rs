@@ -230,6 +230,10 @@ enum Popup {
     Category,
     /// `Move to...`: the user's folders to move the selection into, by name and path.
     MoveTo(Vec<(String, PathBuf)>),
+    /// `Find duplicates` is reading the files; a cancel button shows the progress.
+    Scan,
+    /// The duplicates it found, asked about: `Yes` moves them to `Recently Deleted`.
+    Dups(Vec<SongEntry>),
 }
 
 /// The open picker's state. Make a fresh one each time it opens.
@@ -279,6 +283,17 @@ pub struct PresetPicker {
     /// What `Rename` renames while the name field asks; `None`: `Create folder`.
     renaming: Option<SongEntry>,
     popup: Option<Popup>,
+    /// A search left for a found folder: its text, how many folders were open then, and its scroll, so that Back
+    /// brings the results back.
+    search_return: Option<(String, usize, f32)>,
+    /// `Find duplicates` under way.
+    scan: Option<Scan>,
+    /// An import was asked for: the next change of the folders starts counting [`Self::import_wait`].
+    import_pending: bool,
+    /// Frames left until the files an import brought are checked for duplicates (each new file starts it over).
+    import_wait: u32,
+    /// The scroll to give the list once the folder it is read again.
+    pending_scroll: Option<f32>,
     /// The last pick, by its path (`None` in it: `Default`): the audition strip's row.
     picked: Option<Option<PathBuf>>,
     /// The folders open at the last pick, from the root down to the one it is in: their rows are current above it.
@@ -298,6 +313,16 @@ pub struct PresetPicker {
     /// The library folders, which `My Files` lists after its own rows, read-only (Honeydew change, #144, #155, #165:
     /// [`crate::ui::main_menu::library::library_folders`]).
     roots: Vec<SongEntry>,
+}
+
+/// A `Find duplicates` run: the files still to read, the fingerprints seen (by length and hash) with the first file
+/// that had each, and the twins found.
+struct Scan {
+    todo: Vec<SongEntry>,
+    total: usize,
+    seen: std::collections::HashMap<(usize, u64), SongEntry>,
+    dups: Vec<SongEntry>,
+    quiet: bool,
 }
 
 /// Where a picker was left: its folders open and its scroll.
@@ -341,6 +366,11 @@ impl PresetPicker {
             import: false,
             renaming: None,
             popup: None,
+            search_return: None,
+            scan: None,
+            import_pending: false,
+            import_wait: 0,
+            pending_scroll: None,
             picked: None,
             picked_in: Vec::new(),
             nested: false,
@@ -554,6 +584,14 @@ impl PresetPicker {
     /// Reads the open folder again: a file came into it from outside the picker (`Import`).
     pub fn reload(&mut self) {
         self.listing = None;
+        if self.import_pending {
+            self.import_wait = 90;
+        }
+    }
+
+    /// The sample picker asked for an `Import`: once its files have come in, they are checked for duplicates.
+    pub fn expect_import(&mut self) {
+        self.import_pending = true;
     }
 
     /// `My Files` is the open folder.
@@ -782,10 +820,20 @@ impl PresetPicker {
         } else {
             "preset_picker"
         });
+        // The files an import brought are checked for twins once they have stopped coming.
+        if self.import_wait > 0 {
+            self.import_wait -= 1;
+            ctx.request_repaint();
+            if self.import_wait == 0 && self.scan.is_none() && self.popup.is_none() {
+                self.start_scan(library, true);
+            }
+        }
         // Before the panel, which would take Escape.
         match &self.popup {
             Some(Popup::Category) => self.category_popup(ctx, cx, id),
             Some(Popup::MoveTo(_)) => self.move_popup(ctx, cx, id, library),
+            Some(Popup::Scan) => self.scan_step(ctx, cx, id, library),
+            Some(Popup::Dups(_)) => self.dups_popup(ctx, cx, id, library),
             Some(popup) => {
                 self.popup_shown(popup_items(popup, self.menu_state()), ctx, cx, id, library);
             }
@@ -949,9 +997,27 @@ impl PresetPicker {
             }
             Go::Done(action) => return Some(action),
             Go::Nothing => return None,
-            Go::Back => drop(self.folders.pop()),
-            Go::Open(folder) => self.folders.push(folder),
+            Go::Back => {
+                drop(self.folders.pop());
+                // Back out of a folder a search led into: the search and its scroll come back.
+                match self.search_return.take() {
+                    Some((query, open, scroll)) if open == self.folders.len() => {
+                        self.panel.restore_search(&query);
+                        self.pending_scroll = Some(scroll);
+                    }
+                    _ => {}
+                }
+            }
+            Go::Open(folder) => {
+                self.search_return = None;
+                self.folders.push(folder);
+            }
             Go::Into(folders) => {
+                self.search_return = Some((
+                    self.panel.search_text().to_owned(),
+                    self.folders.len(),
+                    self.panel.scroll_y,
+                ));
                 self.folders.extend(folders);
                 self.panel.end_search();
             }
@@ -1010,7 +1076,7 @@ impl PresetPicker {
         }
         // The open folder changed: read it, from the top, with nothing selected.
         self.listing = None;
-        self.panel.scroll_y = 0.0;
+        self.panel.scroll_y = self.pending_scroll.take().unwrap_or(0.0);
         self.panel.refreshed();
         if let Some(selection) = &mut self.selection {
             selection.clear();
@@ -1061,6 +1127,10 @@ impl PresetPicker {
                 self.popup = Some(Popup::Category);
                 return;
             }
+            Opt::Duplicates => {
+                self.start_scan(library, false);
+                return;
+            }
             Opt::MoveTo => {
                 let folders = self.user_folders(library);
                 self.popup = Some(match folders.is_empty() {
@@ -1108,7 +1178,7 @@ impl PresetPicker {
         };
         let selected: Vec<&PathBuf> = self.selection.iter().flatten().collect();
         let trash = self.trash.clone();
-        let mut out = vec![(MY_FILES.to_owned(), top.clone())];
+        let mut out = Vec::new();
         let mut level = vec![(MY_FILES.to_owned(), top)];
         for _ in 0..DEPTH {
             let mut next = Vec::new();
@@ -1264,6 +1334,7 @@ impl PresetPicker {
                         ink,
                     );
                     if response.clicked() {
+                        crate::haptics::fine(ctx);
                         chosen = Some(tag);
                     }
                 }
@@ -1282,6 +1353,131 @@ impl PresetPicker {
         }
         if close {
             self.popup = None;
+        }
+    }
+
+    /// Every sample file the user keeps, shallowest and shortest names first (the copy that stays among twins).
+    fn sample_files(&self, library: &dyn SongLibrary) -> Vec<SongEntry> {
+        const MAX_FOLDERS: usize = 2000;
+        let Some(top) = self.my_files.clone() else {
+            return Vec::new();
+        };
+        let (mut files, mut stack, mut seen) = (Vec::new(), vec![top], 0);
+        while let Some(dir) = stack.pop() {
+            seen += 1;
+            if seen > MAX_FOLDERS {
+                break;
+            }
+            for e in self.read_open(library, &dir) {
+                let binned =
+                    Some(&e.path) == self.trash.as_ref() || Some(&e.path) == self.bin.as_ref();
+                match (e.is_folder, binned) {
+                    (_, true) => {}
+                    (true, _) => stack.push(e.path),
+                    (false, _) => files.push(e),
+                }
+            }
+        }
+        files.sort_by(|a, b| {
+            let depth = |e: &SongEntry| e.path.components().count();
+            (depth(a), a.name.len(), &a.path).cmp(&(depth(b), b.name.len(), &b.path))
+        });
+        files
+    }
+
+    /// `Find duplicates`: reads the user's samples a few a frame ([`Self::scan_step`]). `quiet`: after an import,
+    /// nothing is said if there are none.
+    fn start_scan(&mut self, library: &dyn SongLibrary, quiet: bool) {
+        self.import_pending = false;
+        self.import_wait = 0;
+        let mut todo = self.sample_files(library);
+        let total = todo.len();
+        todo.reverse();
+        self.scan = Some(Scan {
+            todo,
+            total,
+            seen: std::collections::HashMap::new(),
+            dups: Vec::new(),
+            quiet,
+        });
+        self.popup = Some(Popup::Scan);
+    }
+
+    /// One frame of the scan: a few files read and fingerprinted (length and hash of the bytes; a file that has the
+    /// fingerprint of an earlier one is its twin), the progress in a popup with `Cancel`.
+    fn scan_step(&mut self, ctx: &Context, cx: &UiCtx, id: Id, library: &mut dyn SongLibrary) {
+        use std::hash::{Hash, Hasher};
+        let Some(scan) = &mut self.scan else {
+            self.popup = None;
+            return;
+        };
+        for _ in 0..4 {
+            let Some(entry) = scan.todo.pop() else {
+                break;
+            };
+            let Ok(bytes) = library.read(&entry.path) else {
+                continue;
+            };
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            bytes.hash(&mut hasher);
+            match scan.seen.entry((bytes.len(), hasher.finish())) {
+                std::collections::hash_map::Entry::Occupied(_) => scan.dups.push(entry),
+                std::collections::hash_map::Entry::Vacant(slot) => {
+                    slot.insert(entry);
+                }
+            }
+        }
+        let (done, total) = (scan.total - scan.todo.len(), scan.total);
+        let finished = scan.todo.is_empty();
+        let items = [
+            PopupItem::header(0, 0, format!("Looking for duplicates... {done}/{total}")),
+            PopupItem::new(false, 0, 1, "Cancel"),
+        ];
+        let center = ctx.content_rect().center();
+        let result = modal(ctx, cx, id.with("scan"), center, &items);
+        ctx.request_repaint();
+        if result.close {
+            self.scan = None;
+            self.popup = None;
+        } else if finished && let Some(scan) = self.scan.take() {
+            self.popup = match (scan.dups.is_empty(), scan.quiet) {
+                (true, true) => None,
+                (true, false) => Some(Popup::Message("No duplicates found.".into())),
+                (false, _) => Some(Popup::Dups(scan.dups)),
+            };
+        }
+    }
+
+    /// The duplicates found, asked about: `Yes` moves them to `Recently Deleted`, the first copy of each stays.
+    fn dups_popup(&mut self, ctx: &Context, cx: &UiCtx, id: Id, library: &mut dyn SongLibrary) {
+        let Some(Popup::Dups(dups)) = &self.popup else {
+            return;
+        };
+        let n = dups.len();
+        let line = format!(
+            "{n} duplicate sample{} found (same content, another name or folder). Move {} to Recently Deleted? The first copy of each stays.",
+            if n == 1 { "" } else { "s" },
+            if n == 1 { "it" } else { "them" },
+        );
+        let items = [
+            PopupItem::header(0, 0, line),
+            PopupItem::new(true, 0, 1, "Yes"),
+            PopupItem::new(false, 0, 2, "No"),
+        ];
+        let center = ctx.content_rect().center();
+        let result = modal(ctx, cx, id.with("duplicates"), center, &items);
+        if !result.close {
+            return;
+        }
+        let dups = match self.popup.take() {
+            Some(Popup::Dups(dups)) => dups,
+            _ => Vec::new(),
+        };
+        if result.selected == Some(true) {
+            let dir = self.folders.last().map(|f| f.path.clone());
+            if let Step::Changed(done) = self.actions.apply(Opt::Delete, dups, dir, library) {
+                self.changed(done);
+            }
         }
     }
 
@@ -1365,7 +1561,16 @@ impl PresetPicker {
                 && (cfg!(not(target_arch = "wasm32")) || picked.iter().all(|e| !e.is_folder)),
             reveal: FILE_MANAGER,
             category: self.tags,
-            move_to: self.tags && self.in_my_files(),
+            duplicates: self.tags
+                && !self.folders.is_empty()
+                && !self.in_factory()
+                && !self.in_extra()
+                && !self.in_library_folder(),
+            move_to: self.tags
+                && !self.folders.is_empty()
+                && !self.in_factory()
+                && !self.in_extra()
+                && !self.in_library_folder(),
             ..MenuState::default()
         }
     }
@@ -1769,7 +1974,7 @@ fn popup_items(popup: &Popup, state: MenuState) -> Items {
         Popup::Message(line) => (line, &[(true, "OK")]),
         Popup::Confirm(line) => (line, &[(true, "Yes"), (false, "No")]),
         // Drawn by their own functions, never listed here.
-        Popup::Category | Popup::MoveTo(_) => ("", &[]),
+        Popup::Category | Popup::MoveTo(_) | Popup::Scan | Popup::Dups(_) => ("", &[]),
     };
     let header = PopupItem::header(0, 0, line.to_owned());
     let choices = (1..)
