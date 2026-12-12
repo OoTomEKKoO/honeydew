@@ -295,26 +295,20 @@ pub fn playlist(
         Place::Pad { .. } | Place::Slicer { .. } | Place::Wavetable { .. } => return,
         Place::Insert { tick, .. } => {
             let y = y.clamp(area.top(), area.bottom().max(area.top()));
-            // The new track's row as it would sit below the line (above it at the bottom edge), with the snapped beat's
-            // line in it: where in the new track the sample starts (owner, 12.12.).
-            let (top, bottom) = match y + row_h <= area.bottom() {
-                true => (y, y + row_h),
-                false => ((y - row_h).max(area.top()), y),
-            };
-            let band = Rect::from_x_y_ranges(grid.x_range(), top..=bottom).intersect(area);
+            // The line between the tracks, and a small arrow on it where the sample starts, pointing down at the
+            // new track's place: as it was before, no band over the track above (owner, 12.12.).
             let x = axis
                 .x(f64::from(tick))
-                .clamp(band.left(), band.right().max(band.left()));
-            let [edge, peak] = HIGHLIGHT_ALPHA.map(|a| accent.gamma_multiply(a * k));
+                .clamp(area.left(), area.right().max(area.left()));
+            let size = m.u(0.5);
+            let arrow = vec![
+                pos2(x - size, y - size * 1.6),
+                pos2(x + size, y - size * 1.6),
+                pos2(x, y),
+            ];
             vec![
-                highlight(
-                    band,
-                    pos.x.clamp(band.left(), band.right().max(band.left())),
-                    edge,
-                    peak,
-                ),
-                Shape::line_segment([pos2(x, band.top()), pos2(x, band.bottom())], line),
                 Shape::line_segment([pos2(area.left(), y), pos2(area.right(), y)], line),
+                Shape::convex_polygon(arrow, accent.gamma_multiply(k), Stroke::NONE),
             ]
         }
     };
