@@ -1321,7 +1321,7 @@ impl SidePanel {
                         if pill.right() < strip.left() || pill.left() > strip.right() {
                             continue;
                         }
-                        let radius = pill.height() / 2.0;
+                        let radius = search_bar::corner(m);
                         // Every chip is filled with its colour; a lit one is full and ringed, the others softer.
                         let ink_color = search_bar::ink_on(chip.color);
                         let fill = match chip.on {

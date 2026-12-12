@@ -71,7 +71,7 @@ const TEXT_LIMIT: usize = 255;
 /// Every browser row's height, search results included, in U.
 pub(crate) const ROW_H: f32 = 1.5;
 /// A row's label inset on either side, in U.
-const ROW_PAD: f32 = 0.25;
+const ROW_PAD: f32 = 0.6;
 /// A search result's two lines: the name's and the path's heights (FontSize 3 and 1), in U, and the path's alpha.
 const NAME_LINE: f32 = 0.75;
 const PLACE_LINE: f32 = 0.5;
@@ -246,7 +246,7 @@ fn paint_mark(painter: &Painter, m: &Metrics, rect: Rect, mark: Mark, ink: Color
                 pos2(right - width, rect.center().y - height / 2.0),
                 vec2(width, height),
             );
-            painter.rect_filled(pill, height / 2.0, color);
+            painter.rect_filled(pill, corner(m).min(height / 2.0), color);
             painter.galley(
                 pos2(pill.left() + pad, pill.center().y - galley.size().y / 2.0),
                 galley,
@@ -270,8 +270,14 @@ fn paint_mark(painter: &Painter, m: &Metrics, rect: Rect, mark: Mark, ink: Color
 
 /// The rounded shape of a row's mark (the picked row, a press, the flash) inside the row's `rect`, and its radius.
 pub(crate) fn row_shape(rect: Rect, m: &Metrics) -> (Rect, f32) {
-    let shape = rect.shrink2(vec2(m.u(0.25), m.u(0.08)));
-    (shape, shape.height() / 2.0)
+    let shape = rect.shrink2(vec2(m.u(0.15), m.u(0.08)));
+    (shape, corner(m))
+}
+
+/// The corner radius of the browsers' shapes (rows' marks, the search line, its Clear button, the chips): a rounded
+/// rectangle as the category tiles and the parameter scrubbers, not a pill (owner, 12.12.).
+pub(crate) fn corner(m: &Metrics) -> f32 {
+    m.u(0.45)
 }
 
 /// Paints a browser row in `rect` (see the module docs).
@@ -449,8 +455,8 @@ impl SearchBar {
         let (c, m) = (&cx.theme.colors, cx.m);
         let text = c.text.to_color32();
         let bar = Self::rect(browser, m);
-        // A pill, not a square band (owner, 12.12.).
-        let pill = bar.height() / 2.0;
+        // A rounded rectangle, not a pill (owner, 12.12.).
+        let pill = corner(m);
         ui.painter()
             .rect_filled(bar, pill, c.menu_fill.to_color32());
         ui.painter().rect_stroke(
@@ -534,7 +540,7 @@ impl SearchBar {
             0.15
         };
         ui.painter()
-            .rect_filled(clear, clear.height() / 2.0, text.gamma_multiply(shade));
+            .rect_filled(clear, corner(m), text.gamma_multiply(shade));
         ui.painter().text(
             clear.center(),
             Align2::CENTER_CENTER,

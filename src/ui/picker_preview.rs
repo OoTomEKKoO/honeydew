@@ -175,7 +175,7 @@ impl Audition {
         let fill = row.shrink(m.u(LOADING_INSET));
         painter.rect_filled(
             fill,
-            fill.height() / 2.0,
+            crate::ui::search_bar::corner(m),
             c.text.to_color32().gamma_multiply(pulse(t)),
         );
         let ink = c.menu_fill.to_color32().gamma_multiply(self.text_alpha);
