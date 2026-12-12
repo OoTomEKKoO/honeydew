@@ -400,8 +400,8 @@ pub enum Takes {
 /// (`takes`, [`Entry::fits`]). In `Category` each section header is kept while one of its entries is; the other
 /// orderings have no section rows.
 pub fn rows(query: &str, sort: ModuleOrdering, takes: Takes) -> Vec<Row> {
-    let query = query.to_lowercase();
-    let hit = |e: &&Entry| e.fits(takes) && e.name().to_lowercase().contains(&query);
+    let query = search_bar::Query::new(query);
+    let hit = |e: &&Entry| e.fits(takes) && query.matches(e.name());
     let plugins = plugin_sections();
     let sections = sections();
     if sort != ModuleOrdering::Category {

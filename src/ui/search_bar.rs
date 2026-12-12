@@ -175,11 +175,45 @@ impl Walk {
     }
 }
 
-/// The rows of `found` whose name holds `query`, ignoring case, in their order.
+/// What a search line asks for (owner, 12.12.): words in any order that must all be in the text (`kick psy`; a `*` is
+/// the same as a space, so `kick*psy` and `Kick *Psy` work too), and `-word` to leave out what holds it. Case is ignored.
+/// One word is what it always was: the text holds it.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Query {
+    words: Vec<String>,
+    without: Vec<String>,
+}
+
+impl Query {
+    /// Reads the line `text`.
+    pub(crate) fn new(text: &str) -> Self {
+        let lower = text.to_lowercase();
+        let mut query = Self::default();
+        for word in lower.split(|c: char| c.is_whitespace() || c == '*') {
+            match word.strip_prefix('-') {
+                // A lone `-` is still being typed.
+                Some("") => {}
+                Some(out) => query.without.push(out.to_owned()),
+                None if !word.is_empty() => query.words.push(word.to_owned()),
+                None => {}
+            }
+        }
+        query
+    }
+
+    /// Whether `text` fits: all the words in it, none of the left-out ones.
+    pub(crate) fn matches(&self, text: &str) -> bool {
+        let lower = text.to_lowercase();
+        self.words.iter().all(|w| lower.contains(w.as_str()))
+            && !self.without.iter().any(|w| lower.contains(w.as_str()))
+    }
+}
+
+/// The rows of `found` that `query` fits, by name and folder path, in their order.
 pub(crate) fn matching<'a>(found: &'a [Found], query: &str) -> Vec<&'a Found> {
-    let query = query.to_lowercase();
+    let query = Query::new(query);
     (found.iter())
-        .filter(|f| f.entry.name.to_lowercase().contains(&query))
+        .filter(|f| query.matches(&format!("{} {}", f.entry.name, f.place)))
         .collect()
 }
 

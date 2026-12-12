@@ -88,7 +88,7 @@ use crate::ui::modules_browser::{
 use crate::ui::picker_preview::{KeyStrip, Play, SampleStrip, Sound};
 use crate::ui::popup::{self, PopupItem, PopupResult};
 use crate::ui::sample_tags::{Shape, Tag, TagIndex, shape_of};
-use crate::ui::search_bar::{Found, Mark, Walk, matching};
+use crate::ui::search_bar::{Found, Mark, Query, Walk, matching};
 use crate::ui::{UiCtx, views};
 
 /// The root row that opens the user's folder for the scope.
@@ -1879,7 +1879,7 @@ impl PresetPicker {
     /// do.
     fn search_rows<'a>(&'a self, query: &str, library: &dyn SongLibrary) -> Vec<Item<'a>> {
         let default = self.folders.is_empty() && self.default_row;
-        let default = default && DEFAULT.to_lowercase().contains(&query.to_lowercase());
+        let default = default && Query::new(query).matches(DEFAULT);
         let default = default.then_some(Item::Default);
         default
             .into_iter()
@@ -1944,30 +1944,28 @@ impl PresetPicker {
     /// folder. Only those whose name holds `query`, ignoring case.
     fn rows(&self, query: &str) -> Vec<Item<'_>> {
         if self.folders.is_empty() {
-            let lower = query.to_lowercase();
+            let lower = Query::new(query);
             let my_files = Item::MyFiles(self.my_files.as_deref());
             let root = std::iter::once(my_files)
                 .chain(self.extra.as_ref().map(Item::Extra))
                 .chain(self.default_row.then_some(Item::Default))
                 .chain(self.bin.as_deref().map(Item::Bin));
-            let root = root.filter(|item| item.name().to_lowercase().contains(&lower));
+            let root = root.filter(|item| lower.matches(item.name()));
             let factory = self.factory_listing.as_deref().unwrap_or_default();
             let mut factory: Vec<_> = factory.iter().flat_map(|f| indexed(f, query)).collect();
             // At the root: every folder before every preset; the sort is stable, so each kind keeps the folders' order.
             factory.sort_by_key(|e| !e.is_folder);
             let categories = self.categories.as_deref().unwrap_or_default();
             let categories = (categories.iter().map(|c| &c.folder))
-                .filter(|e| e.name.to_lowercase().contains(&lower));
+                .filter(|e| lower.matches(&e.name));
             let rows = root.chain(factory.into_iter().chain(categories).map(Item::Entry));
             return rows.collect();
         }
         let listing = self.listing.as_deref().unwrap_or_default();
         // A category keeps its index order.
         if self.in_category() {
-            let lower = query.to_lowercase();
-            let rows = listing
-                .iter()
-                .filter(|e| e.name.to_lowercase().contains(&lower));
+            let lower = Query::new(query);
+            let rows = listing.iter().filter(|e| lower.matches(&e.name));
             return rows.map(Item::Entry).collect();
         }
         let mut rows = indexed(listing, query);
@@ -1977,13 +1975,13 @@ impl PresetPicker {
             });
         }
         // `My Files` ends in the library folders.
-        let lower = query.to_lowercase();
+        let lower = Query::new(query);
         let roots = (self
             .in_my_files()
             .then_some(&self.roots)
             .into_iter()
             .flatten())
-        .filter(|e| e.name.to_lowercase().contains(&lower));
+        .filter(|e| lower.matches(&e.name));
         rows.into_iter().chain(roots).map(Item::Entry).collect()
     }
 
@@ -2090,9 +2088,9 @@ impl PresetPicker {
 /// A factory folder's rows for `query` (a factory bank keeps the index order): those whose name holds `query`, ignoring
 /// case; folders first, then files, each by the bytes of their paths.
 fn indexed<'a>(entries: &'a [SongEntry], query: &str) -> Vec<&'a SongEntry> {
-    let query = query.to_lowercase();
+    let query = Query::new(query);
     let mut rows: Vec<_> = (entries.iter())
-        .filter(|e| e.name.to_lowercase().contains(&query))
+        .filter(|e| query.matches(&e.name))
         .collect();
     rows.sort_by(|a, b| (b.is_folder.cmp(&a.is_folder)).then_with(|| a.path.cmp(&b.path)));
     rows
