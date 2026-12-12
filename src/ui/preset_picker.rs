@@ -1059,6 +1059,7 @@ impl PresetPicker {
             Go::Done(action) => return Some(action),
             Go::Nothing => return None,
             Go::Back => {
+                self.panel.start_slide(ctx, -1.0);
                 drop(self.folders.pop());
                 // Back out of a folder a search led into: the search and its scroll come back.
                 match self.search_return.take() {
@@ -1070,10 +1071,12 @@ impl PresetPicker {
                 }
             }
             Go::Open(folder) => {
+                self.panel.start_slide(ctx, 1.0);
                 self.search_return = None;
                 self.folders.push(folder);
             }
             Go::Into(folders) => {
+                self.panel.start_slide(ctx, 1.0);
                 self.search_return = Some((
                     self.panel.search_text().to_owned(),
                     self.folders.len(),
@@ -1095,6 +1098,7 @@ impl PresetPicker {
                 let target = part + usize::from(self.opened_from_bin_row());
                 if target < self.folders.len() {
                     crate::haptics::fine(ctx);
+                    self.panel.start_slide(ctx, -1.0);
                     self.folders.truncate(target);
                     self.search_return = None;
                     self.panel.end_search();
@@ -1355,7 +1359,7 @@ impl PresetPicker {
                 }
                 // The folders: a row each, big, with an arrow into it; `Up` first.
                 let list = Rect::from_x_y_ranges(screen.x_range(), header.bottom()..=bar.top());
-                let row_h = m.u(2.6);
+                let row_h = m.u(1.9);
                 let mut rows: Vec<(String, Option<PathBuf>, bool)> = Vec::new();
                 if at != top {
                     rows.push(("Up".to_owned(), at.parent().map(Path::to_path_buf), false));
@@ -1383,7 +1387,9 @@ impl PresetPicker {
                                 true => text,
                                 false => text.gamma_multiply(0.7),
                             };
-                            ui.painter().text(
+                            // The name stops before the arrow.
+                            let name_area = rect.with_max_x(rect.right() - m.u(2.2));
+                            ui.painter().with_clip_rect(name_area).text(
                                 pos2(rect.left() + m.u(0.8), rect.center().y),
                                 Align2::LEFT_CENTER,
                                 name,

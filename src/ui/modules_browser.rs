@@ -166,8 +166,8 @@ fn sections() -> Vec<(Option<&'static str>, Vec<Entry>)> {
 const CHIP_OFF_ALPHA: f32 = 0.55;
 
 /// The height of the line of filter chips.
-/// A chip's height (U): two rows of them, taller than before and in a bigger font.
-const CHIP_H: f32 = 1.9;
+/// A chip's height (U), its font a size up from before.
+const CHIP_H: f32 = 1.6;
 
 /// A tile's height in rows, its gap, the tint of its fill and the alpha of its examples line.
 const TILE_H: f32 = 1.7;
@@ -954,9 +954,9 @@ pub(crate) struct SidePanel {
     /// The name field, while the caller asks for a name.
     prompt: Option<Prompt>,
     /// How far the chip line is scrolled sideways, in points.
-    chip_scroll: f32,
-    /// The chips are sliding to rest on a column.
-    chip_settling: bool,
+    chip_pos: f32,
+    /// The chips' page.
+    chip_page: usize,
     /// The audition strip over the picked row (instrument presets).
     pub audition: Audition,
     /// The sample strip at the bottom (sample pickers), once a sample is picked.
@@ -1062,6 +1062,11 @@ impl SidePanel {
     #[cfg(test)]
     pub(crate) fn preview_search(&mut self, query: &str) {
         self.search.preview(query);
+    }
+
+    /// The rows glide in from the right (`dir` 1: a folder opened) or the left (-1: back up).
+    pub(crate) fn start_slide(&mut self, ctx: &Context, dir: f32) {
+        self.slide = Some((ctx.input(|i| i.time), dir));
     }
 
     /// Whether the search line is always in sight (so there is no `Search` button).
@@ -1351,16 +1356,14 @@ impl SidePanel {
                 }
 
                 if !chrome.chips.is_empty() {
-                    // Two rows of chips, in columns of two; a sideways drag moves them and, let go, they settle on a
-                    // column so that no chip is cut (owner, 12.12.). A tick of haptics for each column passed.
-                    let rows_n = 2.0;
-                    let (chip_h, gap) = (m.u(CHIP_H), m.u(0.35));
-                    let strip_h = rows_n * chip_h + (rows_n + 1.0) * gap;
-                    let strip = list.with_max_y(list.top() + strip_h);
+                    // One line of chips, each as wide as its word needs. They come in pages: as many as fit whole;
+                    // a swipe sideways turns to the next page with one haptic click, sliding (owner, 12.12.).
+                    let (chip_h, gap) = (m.u(CHIP_H), m.u(0.3));
+                    let strip = list.with_max_y(list.top() + chip_h + 2.0 * gap);
                     list.min.y = strip.bottom();
                     let strip_painter = ui.painter_at(strip);
                     let font = m.font_id(FontSize::Pt10);
-                    let (pad, side) = (m.u(0.8), m.u(search_bar::ROW_PAD_U));
+                    let (pad, side) = (m.u(0.7), m.u(search_bar::ROW_PAD_U));
                     let widths: Vec<f32> = (chrome.chips.iter())
                         .map(|chip| {
                             let galley =
@@ -1368,85 +1371,64 @@ impl SidePanel {
                             galley.size().x + 2.0 * pad
                         })
                         .collect();
-                    // Column c holds chips 2c and 2c + 1, as wide as the wider.
-                    let columns: Vec<(f32, f32)> = widths
-                        .chunks(2)
-                        .scan(0.0_f32, |x, pair| {
-                            let w = pair.iter().copied().fold(0.0, f32::max);
-                            let col = (*x, w);
-                            *x += w + gap;
-                            Some(col)
-                        })
-                        .collect();
-                    let total = columns.last().map_or(0.0, |(x, w)| x + w);
-                    let room = strip.width() - side;
-                    // The last place to rest: the first column from which the rest still fits.
-                    let last = columns
-                        .iter()
-                        .position(|(x, _)| total - x <= room)
-                        .unwrap_or(columns.len() - 1);
-                    let rest_max = columns[last].0;
-                    let drag = ui.interact(strip, id.with("chips"), Sense::drag());
-                    let was = self.chip_scroll;
-                    if drag.dragged() {
-                        self.chip_scroll =
-                            (self.chip_scroll - drag.drag_delta().x).clamp(0.0, rest_max);
-                        self.chip_settling = false;
-                    } else if drag.drag_stopped() {
-                        self.chip_settling = true;
+                    // The pages: chip k's page and its x within it.
+                    let page_w = strip.width();
+                    let mut places: Vec<(usize, f32)> = Vec::new();
+                    let (mut page, mut x) = (0_usize, side);
+                    for w in &widths {
+                        if x + w > page_w - side && x > side {
+                            page += 1;
+                            x = side;
+                        }
+                        places.push((page, x));
+                        x += w + gap;
                     }
-                    if self.chip_settling && !drag.dragged() {
-                        // Ease toward the nearest column's left edge.
-                        let goal = columns
-                            .iter()
-                            .take(last + 1)
-                            .map(|(x, _)| *x)
-                            .min_by(|a, b| {
-                                (a - self.chip_scroll)
-                                    .abs()
-                                    .total_cmp(&(b - self.chip_scroll).abs())
-                            })
-                            .unwrap_or(0.0);
+                    let pages = places.last().map_or(1, |(p, _)| p + 1);
+                    self.chip_page = self.chip_page.min(pages - 1);
+                    let drag = ui.interact(strip, id.with("chips"), Sense::drag());
+                    let target = self.chip_page as f32 * page_w;
+                    if drag.dragged() {
+                        // The page follows the finger, with a little give past the ends.
+                        let lo = -0.25 * page_w;
+                        let hi = (pages - 1) as f32 * page_w + 0.25 * page_w;
+                        self.chip_pos = (self.chip_pos - drag.drag_delta().x).clamp(lo, hi);
+                    } else if drag.drag_stopped() {
+                        // Past a fifth of a page, or flung: the next page that way, one click.
+                        let from = self.chip_page as f32 * page_w;
+                        let fling = ui.input(|i| i.pointer.delta().x);
+                        let moved = self.chip_pos - from;
+                        let turn = match (moved, fling) {
+                            (d, _) if d > 0.2 * page_w => 1,
+                            (d, _) if d < -0.2 * page_w => -1,
+                            (_, f) if f < -4.0 => 1,
+                            (_, f) if f > 4.0 => -1,
+                            _ => 0,
+                        };
+                        let next =
+                            (self.chip_page as i64 + turn).clamp(0, pages as i64 - 1) as usize;
+                        if next != self.chip_page {
+                            crate::haptics::strong(ui.ctx());
+                        }
+                        self.chip_page = next;
+                    } else {
+                        // Slide to the page (ease-out), no snapping by hand.
                         let dt = ui.input(|i| i.stable_dt).min(0.1);
-                        let step = 1.0 - (-dt / 0.06).exp();
-                        self.chip_scroll += (goal - self.chip_scroll) * step;
-                        if (goal - self.chip_scroll).abs() < 0.5 {
-                            self.chip_scroll = goal;
-                            self.chip_settling = false;
+                        let step = 1.0 - (-dt / 0.07).exp();
+                        self.chip_pos += (target - self.chip_pos) * step;
+                        if (target - self.chip_pos).abs() < 0.5 {
+                            self.chip_pos = target;
                         } else {
                             ctx.request_repaint();
                         }
                     }
-                    self.chip_scroll = self.chip_scroll.clamp(0.0, rest_max);
-                    // Settled where it is not on a column (first frame, a changed width): onto one.
-                    let at_col = |scroll: f32| {
-                        columns
-                            .iter()
-                            .rposition(|(x, _)| *x <= scroll + 1.0)
-                            .unwrap_or(0)
-                    };
-                    if at_col(was) != at_col(self.chip_scroll) {
-                        crate::haptics::fine(ui.ctx());
-                    }
-                    let moving = drag.dragged() || self.chip_settling;
-                    let origin = strip.left() + side - self.chip_scroll;
+                    let origin = strip.left() - self.chip_pos;
                     for (k, (chip, width)) in chrome.chips.iter().zip(&widths).enumerate() {
-                        let (col, row) = (k / 2, k % 2);
-                        let (cx0, cw) = columns[col];
+                        let (page, x) = places[k];
                         let pill = Rect::from_min_size(
-                            pos2(
-                                origin + cx0,
-                                strip.top() + gap + row as f32 * (chip_h + gap),
-                            ),
-                            vec2(cw.max(*width), chip_h),
+                            pos2(origin + page as f32 * page_w + x, strip.top() + gap),
+                            vec2(*width, chip_h),
                         );
-                        let inside = pill.left() >= strip.left() + side - 0.5
-                            && pill.right() <= strip.right() - side + 0.5;
-                        // At rest only whole chips show; while moving every one does.
-                        if (!moving && !inside)
-                            || pill.right() < strip.left()
-                            || pill.left() > strip.right()
-                        {
+                        if pill.right() < strip.left() || pill.left() > strip.right() {
                             continue;
                         }
                         let radius = search_bar::corner(m);
