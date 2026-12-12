@@ -1596,11 +1596,11 @@ impl SidePanel {
                                     crate::haptics::strong(ui.ctx());
                                 }
                             }
-                            let inside = finger.is_some_and(|p| list.contains(p));
+                            let scrubbing = self.scrub && finger.is_some_and(|p| list.contains(p));
                             // The file drag-out ([`crate::ui::file_drag`]) starts only where the finger left the list;
                             // inside it a long press scrubs.
                             if !row.folder
-                                && !(self.scrub && inside)
+                                && !scrubbing
                                 && crate::ui::file_drag::row_dragged(ui, &response, m)
                             {
                                 click = Some(PanelClick::Drag(pick));
