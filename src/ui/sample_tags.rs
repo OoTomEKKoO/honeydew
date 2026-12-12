@@ -220,6 +220,7 @@ impl TagIndex {
     /// The index kept in folder `dir` (`None`: kept nowhere, for the session only), read now.
     pub(crate) fn load(dir: Option<&std::path::Path>) -> Self {
         let file = dir.map(|d| d.join(INDEX_FILE));
+        #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
         let mut manual = std::collections::HashMap::new();
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(text) = file.as_ref().and_then(|f| std::fs::read_to_string(f).ok())
