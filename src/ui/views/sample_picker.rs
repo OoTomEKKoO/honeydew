@@ -1266,19 +1266,41 @@ pub(super) fn slicer_pick(
 /// content's when it is there: the 3x Osc's shapes, the Slicer's loops (another type has none); with `Import` into `My
 /// Samples` where `files` takes one, as [`picker`].
 pub fn module_picker(files: &ProjectFiles, type_id: u16) -> PresetPicker {
-    let folders = match type_id {
-        three_osc::TYPE_ID => Some((SHAPES, "3xOsc Shapes")),
-        slicer::TYPE_ID => Some((LOOPS, "Loop Samples")),
-        _ => None,
-    };
-    let factory = folders.into_iter().flat_map(|(ours, original)| {
-        std::iter::once(Path::new(ROOT).join(ours)).chain(files.content_folder(original))
-    });
-    let user = files.user_dir().map(Path::to_owned);
-    PresetPicker::new(TITLE, user, SAMPLE_EXTS[0], false)
+    // The 3x Osc's shapes are a short list of its own. Every other sample module (DW Sampler, Slicer) gets the sample
+    // browser of the drum pads: tags, search, Move to, and the last place it stood (owner, 12.12.), with the Slicer's
+    // loops next to the samples.
+    if type_id == three_osc::TYPE_ID {
+        let factory = std::iter::once(Path::new(ROOT).join(SHAPES))
+            .chain(files.content_folder("3xOsc Shapes"));
+        return PresetPicker::new(
+            TITLE,
+            files.user_dir().map(Path::to_owned),
+            SAMPLE_EXTS[0],
+            false,
+        )
         .of_exts(&SAMPLE_EXTS)
         .with_factory(factory)
-        .with_import(files.imports_audio())
+        .with_import(files.imports_audio());
+    }
+    let factory: Vec<PathBuf> = match type_id {
+        slicer::TYPE_ID => std::iter::once(Path::new(ROOT).join(LOOPS))
+            .chain(files.content_folder("Loop Samples"))
+            .collect(),
+        _ => std::iter::once(Path::new(ROOT).join(SAMPLES))
+            .chain(files.content_folder(DRUM_SAMPLES))
+            .collect(),
+    };
+    PresetPicker::new(
+        TITLE,
+        files.user_dir().map(Path::to_owned),
+        SAMPLE_EXTS[0],
+        false,
+    )
+    .of_exts(&SAMPLE_EXTS)
+    .with_tags()
+    .with_factory(factory)
+    .with_import(files.imports_audio())
+    .recalled()
 }
 
 /// The shorthand a module's `PATH` takes for the picked file `path`: our own `<built-in>/<rel>` is `@R@Built-in/<rel>`
