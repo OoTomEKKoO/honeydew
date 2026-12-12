@@ -1234,60 +1234,162 @@ impl PresetPicker {
             .collect();
         subs.sort_by(|a, b| natural(&a.name, &b.name));
         // Where the open folder is below `My Files`.
-        let mut title = MY_FILES.to_owned();
+        let mut title_text = MY_FILES.to_owned();
         if let Ok(rest) = at.strip_prefix(&top) {
             for part in rest.components() {
-                title.push_str(" > ");
-                title.push_str(&part.as_os_str().to_string_lossy());
+                title_text.push_str(" > ");
+                title_text.push_str(&part.as_os_str().to_string_lossy());
             }
         }
         let here = self.folders.last().map(|f| f.path.clone());
         let can_move = Some(&at) != here.as_ref();
-        let mut items = vec![PopupItem::header(0, 0, title)];
-        let mut next = 1;
-        let mut targets: Vec<(usize, Option<PathBuf>, bool)> = Vec::new();
-        if can_move {
-            items.push(PopupItem::new(next, 0, next, "Move here".to_owned()));
-            targets.push((next, Some(at.clone()), true));
-            next += 1;
+        // What a tap does: go into a folder (or up), or move here.
+        enum Step2 {
+            Go(PathBuf),
+            Move,
+            Close,
         }
-        if at != top {
-            items.push(PopupItem::new(next, 0, next, "Up".to_owned()));
-            targets.push((next, at.parent().map(Path::to_path_buf), false));
-            next += 1;
+        let mut step = None;
+        let screen = ctx.content_rect();
+        let (c, m) = (&cx.theme.colors, cx.m);
+        let text = c.text.to_color32();
+        egui::Area::new(id.with("move to"))
+            .order(Order::Tooltip)
+            .fixed_pos(screen.min)
+            .constrain(false)
+            .show(ctx, |ui| {
+                ui.allocate_exact_size(screen.size(), Sense::hover());
+                let painter = ui.painter().clone();
+                painter.rect_filled(screen, 0.0, c.menu_fill.to_color32());
+                // The header: the open folder's path (its end in view), the close X.
+                let header = screen.with_max_y(screen.top() + m.u(2.0));
+                let cell = Rect::from_center_size(
+                    pos2(screen.right() - m.u(1.5), header.center().y),
+                    vec2(m.u(1.5), m.u(1.5)),
+                );
+                let surface = (c.menu_fill.to_color32(), 0.5);
+                if crate::ui::buttons::close_x(ui, cx, id.with("move close"), cell, surface, 0.9)
+                    .clicked()
+                {
+                    crate::haptics::strong(ui.ctx());
+                    step = Some(Step2::Close);
+                }
+                let title = Rect::from_x_y_ranges(
+                    screen.left() + m.u(0.8)..=cell.left() - m.u(0.5),
+                    header.y_range(),
+                );
+                let font = m.font_id(crate::metrics::FontSize::Pt18);
+                let galley = painter.layout_no_wrap(title_text.clone(), font, text);
+                let x = (title.right() - galley.size().x).max(title.left());
+                painter.with_clip_rect(title).galley(
+                    pos2(x, title.center().y - galley.size().y / 2.0),
+                    galley,
+                    text,
+                );
+                let px = 1.0 / m.ppp();
+                painter.rect_filled(header.with_min_y(header.bottom() - px), 0.0, text);
+                // The bottom button: the folder is the target.
+                let bar_h = m.u(2.6);
+                let bar = screen.with_min_y(screen.bottom() - bar_h - m.u(0.6));
+                let button = bar.shrink2(vec2(m.u(0.8), m.u(0.3)));
+                let response = ui.interact(button, id.with("move here"), Sense::click());
+                let fill = match (can_move, response.is_pointer_button_down_on()) {
+                    (false, _) => text.gamma_multiply(0.12),
+                    (true, true) => text.gamma_multiply(0.8),
+                    (true, false) => text,
+                };
+                painter.rect_filled(button, crate::ui::search_bar::corner(m), fill);
+                let ink = match can_move {
+                    true => c.menu_fill.to_color32(),
+                    false => text.gamma_multiply(0.4),
+                };
+                painter.text(
+                    button.center(),
+                    Align2::CENTER_CENTER,
+                    "Move here",
+                    m.font_id(crate::metrics::FontSize::Pt18),
+                    ink,
+                );
+                if can_move && response.clicked() {
+                    crate::haptics::strong(ui.ctx());
+                    step = Some(Step2::Move);
+                }
+                // The folders: a row each, big, with an arrow into it; `Up` first.
+                let list = Rect::from_x_y_ranges(screen.x_range(), header.bottom()..=bar.top());
+                let row_h = m.u(2.6);
+                let mut rows: Vec<(String, Option<PathBuf>, bool)> = Vec::new();
+                if at != top {
+                    rows.push(("Up".to_owned(), at.parent().map(Path::to_path_buf), false));
+                }
+                for e in &subs {
+                    rows.push((e.name.clone(), Some(e.path.clone()), true));
+                }
+                let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(list));
+                inner.set_clip_rect(list);
+                egui::ScrollArea::vertical()
+                    .id_salt(id.with(("move list", &at)))
+                    .auto_shrink([false, false])
+                    .show(&mut inner, |ui| {
+                        for (name, target, deeper) in &rows {
+                            let (rect, response) =
+                                ui.allocate_exact_size(vec2(list.width(), row_h), Sense::click());
+                            if response.is_pointer_button_down_on() {
+                                ui.painter().rect_filled(
+                                    rect.shrink2(vec2(m.u(0.3), m.u(0.1))),
+                                    crate::ui::search_bar::corner(m),
+                                    text.gamma_multiply(0.15),
+                                );
+                            }
+                            let ink = match deeper {
+                                true => text,
+                                false => text.gamma_multiply(0.7),
+                            };
+                            ui.painter().text(
+                                pos2(rect.left() + m.u(0.8), rect.center().y),
+                                Align2::LEFT_CENTER,
+                                name,
+                                m.font_id(crate::metrics::FontSize::Pt18),
+                                ink,
+                            );
+                            if *deeper {
+                                ui.painter().text(
+                                    pos2(rect.right() - m.u(0.8), rect.center().y),
+                                    Align2::RIGHT_CENTER,
+                                    ">",
+                                    m.font_id(crate::metrics::FontSize::Pt18),
+                                    ink,
+                                );
+                            }
+                            if response.clicked()
+                                && let Some(target) = target
+                            {
+                                crate::haptics::fine(ui.ctx());
+                                step = Some(Step2::Go(target.clone()));
+                            }
+                        }
+                    });
+            });
+        if crate::ui::close_pressed(ctx) && step.is_none() {
+            step = Some(Step2::Close);
         }
-        for e in &subs {
-            items.push(PopupItem::new(next, 0, next, format!("{} >", e.name)));
-            targets.push((next, Some(e.path.clone()), false));
-            next += 1;
-        }
-        let center = ctx.content_rect().center();
-        let result = modal(ctx, cx, id.with("move to").with(&at), center, &items);
-        let picked = result
-            .selected
-            .and_then(|i| targets.iter().find(|(n, ..)| *n == i).cloned());
-        match picked {
-            Some((_, Some(path), false)) => {
-                crate::haptics::fine(ctx);
-                self.popup = Some(Popup::MoveTo(path));
-            }
-            Some((_, Some(target), true)) => {
-                crate::haptics::strong(ctx);
+        match step {
+            Some(Step2::Go(path)) => self.popup = Some(Popup::MoveTo(path)),
+            Some(Step2::Close) => self.popup = None,
+            Some(Step2::Move) => {
                 self.popup = None;
                 let picked = self.picked();
                 let from = self.folders.last().map(|f| f.path.clone());
                 self.actions.apply(Opt::Cut, picked, from, library);
                 let done = match self
                     .actions
-                    .apply(Opt::Paste, Vec::new(), Some(target), library)
+                    .apply(Opt::Paste, Vec::new(), Some(at), library)
                 {
                     Step::Changed(done) => done,
                     _ => Ok(()),
                 };
                 self.changed(done);
             }
-            _ if result.close => self.popup = None,
-            _ => {}
+            None => {}
         }
     }
 
