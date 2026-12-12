@@ -1485,7 +1485,7 @@ fn copy_paste_keeps_both_and_cut_paste_moves_into_a_folder() {
     assert!(rig.shows("A Room (2)"));
     rig.click_text("b Hall");
     rig.pick("Cut");
-    rig.click_text("Select");
+    // Cut ends select mode, for the walk into the folder (owner, 12.12.).
     rig.click_text("Archive");
     rig.pick("Paste");
     assert!(rig.shows("b Hall"));

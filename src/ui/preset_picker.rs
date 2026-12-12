@@ -1088,11 +1088,13 @@ impl PresetPicker {
                 return None;
             }
             Go::Select => {
+                crate::haptics::fine(ctx);
                 self.selection = self.selection.is_none().then(Vec::new);
                 self.panel.refreshed();
                 return None;
             }
             Go::Options => {
+                crate::haptics::fine(ctx);
                 let at = layout(ctx.content_rect(), 1.0, cx.m).button(OPTIONS);
                 self.popup = Some(Popup::Options(at));
                 return None;
