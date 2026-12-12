@@ -1863,24 +1863,37 @@ impl SidePanel {
         id: Id,
         m: &Metrics,
     ) -> Option<usize> {
+        use eframe::egui::TextFormat;
+        use eframe::egui::text::{CCursor, LayoutJob};
+        let lead = chrome.title.len() - chrome.title.trim_start().len();
         let parts: Vec<&str> = chrome.title.trim_start().split(" | ").collect();
         let font = m.font_id(FontSize::Pt18);
-        let sep = painter.layout_no_wrap(" | ".to_owned(), font.clone(), text.gamma_multiply(0.5));
-        let mut x = 0.0_f32;
-        let mut spans = Vec::new();
-        let mut galleys = Vec::new();
+        let format = |color| TextFormat::simple(font.clone(), color);
+        // One galley of the whole breadcrumb (its text is the title as it is), the parts in their own colours.
+        let mut job = LayoutJob::default();
+        job.append(&chrome.title[..lead], 0.0, format(text));
+        let mut chars = chrome.title[..lead].chars().count();
+        let mut bounds = Vec::new();
         for (k, part) in parts.iter().enumerate() {
+            if k > 0 {
+                job.append(" | ", 0.0, format(text.gamma_multiply(0.5)));
+                chars += 3;
+            }
             let ink = match k + 1 == parts.len() {
                 true => text,
                 false => text.gamma_multiply(0.7),
             };
-            let galley = painter.layout_no_wrap((*part).to_owned(), font.clone(), ink);
-            spans.push((x, x + galley.size().x));
-            x += galley.size().x + sep.size().x;
-            galleys.push(galley);
+            job.append(part, 0.0, format(ink));
+            bounds.push((chars, chars + part.chars().count()));
+            chars += part.chars().count();
         }
-        let total = x - sep.size().x;
-        let max = (total - area.width()).max(0.0);
+        let galley = painter.layout_job(job);
+        let x_of = |c: usize| galley.pos_from_cursor(CCursor::new(c)).left();
+        let spans: Vec<(f32, f32)> = bounds.iter().map(|(a, b)| (x_of(*a), x_of(*b))).collect();
+        // The spaces clear the Back arrow; the line moves right of them.
+        let (start, end) = (spans[0].0, spans[spans.len() - 1].1);
+        let area = area.with_min_x(area.left() + start);
+        let max = (end - start - area.width()).max(0.0);
         // A new path shows its end.
         if self.crumb_path != chrome.title {
             self.crumb_path = chrome.title.to_owned();
@@ -1888,16 +1901,10 @@ impl SidePanel {
         }
         let response = ui.interact(area, id.with("crumbs"), Sense::click_and_drag());
         self.crumb_scroll = (self.crumb_scroll - response.drag_delta().x).clamp(0.0, max);
-        let clip = painter.with_clip_rect(area);
-        let left = area.left() - self.crumb_scroll;
-        for (k, galley) in galleys.into_iter().enumerate() {
-            let at = pos2(left + spans[k].0, area.center().y - galley.size().y / 2.0);
-            clip.galley(at, galley, text);
-            if k > 0 {
-                let at = pos2(left + spans[k - 1].1, area.center().y - sep.size().y / 2.0);
-                clip.galley(at, sep.clone(), text);
-            }
-        }
+        // The galley's left, so that part 0 starts at the area's left minus the scroll.
+        let left = area.left() - start - self.crumb_scroll;
+        let at = pos2(left, area.center().y - galley.size().y / 2.0);
+        painter.with_clip_rect(area).galley(at, galley, text);
         let tap = response
             .clicked()
             .then(|| response.interact_pointer_pos())
