@@ -264,7 +264,7 @@ impl RawTheme {
     }
 }
 
-/// The 13 built-in themes, in ID order 0..=12.
+/// The 14 built-in themes, in ID order 0..=13.
 pub fn builtin_themes() -> Vec<Theme> {
     // [background, controlFill, moduleFill, menuFill, text, accent]
     type Main = [u32; 6];
@@ -383,29 +383,38 @@ pub fn builtin_themes() -> Vec<Theme> {
             Some([0x1B1D21, 0xD2D6DB, 0x131518, 0x8E9298]),
             Some([0.85, 0.55, 1.00, 0.20]),
         ),
-        // Themes 10 to 12 take their colour mood from well-known studio programs, with names and numbers of our own:
-        // a mid-grey session look with a warm yellow accent, a dark console look with a blue accent, and a near-black
-        // rack look with a green accent. Colours only, the layout is the app's.
+        // Themes 10 to 13 are far apart on purpose: a light grey session look with an amber accent, a deep navy
+        // console look with a cyan accent, a forest-green rack look with a lime accent, and `Dark`, nearly black for
+        // OLED screens with grey panels that still tell the grid and the modules apart. The first three take a mood
+        // from well-known studio programs (a light grey arrangement view, a blue-grey mixing desk, a green-tinted
+        // utilitarian one); names, numbers and colours are our own. Colours only, the layout is the app's.
         row(
             10,
             "Session Gray",
-            [0x3B3B3B, 0x4A4A4A, 0x555555, 0x626262, 0xE6E6E6, 0xFFBE3D],
-            Some([0xE4E4E4, 0x2A2A2A, 0xA8A8A8, 0x6E6E6E]),
-            Some([1.00, 0.62, 0.90, 0.20]),
+            [0xA3A3A3, 0xC2C2C2, 0xD2D2D2, 0xE0E0E0, 0x1C1C1C, 0xFF9F1A],
+            Some([0xFAFAFA, 0x2E2E2E, 0xCFCFCF, 0x8C8C8C]),
+            Some([0.95, 0.52, 0.80, 0.62]),
         ),
         row(
             11,
             "Console Blue",
-            [0x1E2024, 0x2A2D33, 0x33373E, 0x3D424A, 0xD5DAE2, 0x3E9BFF],
-            Some([0xE9EDF3, 0x22262B, 0xA9AEB6, 0x6F747C]),
-            Some([0.95, 0.60, 0.95, 0.18]),
+            [0x0D1626, 0x16243D, 0x1E3254, 0x2A426B, 0xD8E6FF, 0x2EC4F5],
+            Some([0xEAF2FF, 0x13203A, 0x9FB2D4, 0x5B6F94]),
+            Some([0.90, 0.58, 0.95, 0.20]),
         ),
         row(
             12,
             "Rack Green",
-            [0x121412, 0x1D211D, 0x252A25, 0x2F352F, 0xC8D4C8, 0x7BD84A],
-            Some([0xDDE6DA, 0x1A1E1A, 0x9CA79A, 0x667064]),
-            Some([0.80, 0.58, 1.00, 0.18]),
+            [0x0F1B14, 0x1A2D21, 0x24402F, 0x2F5240, 0xD3F0DC, 0xA4E22B],
+            Some([0xE2F2E5, 0x13241A, 0xA2BDA9, 0x6C8574]),
+            Some([0.85, 0.56, 1.00, 0.22]),
+        ),
+        row(
+            13,
+            "Dark",
+            [0x000000, 0x0B0B0B, 0x151515, 0x1F1F1F, 0xCFCFCF, ACCENT],
+            Some([0xDADADA, 0x050505, 0x7E7E7E, 0x303030]),
+            Some([0.90, 0.60, 1.00, 0.30]),
         ),
     ]
     .into_iter()
@@ -624,10 +633,10 @@ mod tests {
     #[test]
     fn builtins_are_numbered_in_order_and_unknown_id_is_classic_gray() {
         let themes = builtin_themes();
-        assert_eq!(themes.len(), 13);
+        assert_eq!(themes.len(), 14);
         assert!(themes.iter().enumerate().all(|(i, t)| t.id == i as u32));
         assert_eq!(themes[7].name, "High Contrast A");
-        assert_eq!(theme_by_id(13).id, 0);
+        assert_eq!(theme_by_id(14).id, 0);
         assert_eq!(theme_by_id(u32::MAX).name, "Classic Gray");
         // A theme that sets its own keys and options: Deep Purple.
         let deep = &themes[1];

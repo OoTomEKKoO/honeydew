@@ -261,9 +261,6 @@ struct Drag {
 pub struct AutomationEditor {
     /// Snap on, mode `Auto`, when the editor starts.
     pub snap: Snap,
-    /// Ghost notes the host sets before a frame (the note clip's editor in the automation view): (tick in this clip's
-    /// content, length in ticks, key). They show faintly behind the curve, so it can be drawn against the notes.
-    pub ghosts: Vec<(u32, u32, u8)>,
     /// Each clip's view, by (channel, lane, clip id).
     pub(crate) views: HashMap<(usize, usize, u32), View>,
     /// The clip the selection belongs to and its points as the editor last left them: anything else (another clip, an
@@ -1120,23 +1117,6 @@ impl AutomationEditor {
         for i in 0..5 {
             let y = value.top() - 0.5 * px + value.height() * i as f32 / 4.0;
             hline(&gp, grid.x_range(), y, 1.0, bg, m);
-        }
-        // The ghost notes of the clip the host shows this editor for: faint bars, by key across the value area.
-        for &(tick, len, key) in &self.ghosts {
-            let (x0, x1) = (
-                ax.x(f64::from(tick)),
-                ax.x(f64::from(tick) + f64::from(len)),
-            );
-            if x1 < grid.left() || x0 > grid.right() {
-                continue;
-            }
-            let (top, h) = (value.top(), value.height());
-            let y = top + h * (1.0 - (f32::from(key) + 0.5) / 128.0);
-            let bar = Rect::from_x_y_ranges(
-                x0..=x1.max(x0 + 2.0),
-                (y - 2.0 * px.max(1.0))..=(y + 2.0 * px.max(1.0)),
-            );
-            gp.rect_filled(bar, 2.0, color.gamma_multiply(0.55));
         }
         // The value grid with value snap on: a line through the centre of each value it lands on, when at least
         // 0.25 U apart (rows never are at the editor's sizes).

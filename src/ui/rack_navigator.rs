@@ -141,7 +141,8 @@ pub struct BarState {
     ticked: Option<usize>,
 }
 
-/// Draws the bar and its pills in `rect`, and returns the pill that was tapped. Dragging along the bar slides only the row
+/// Draws the bar and its pills in `rect`, and returns the pill that was tapped, with `true` for a double tap (the rack
+/// minimizes or maximizes that module; the tap before it has already glided to it). Dragging along the bar slides only the row
 /// of pills (a tick for each pill that passes the middle); the rack itself moves only by a tap on a pill.
 pub fn show(
     ui: &mut Ui,
@@ -150,7 +151,7 @@ pub fn show(
     pills: &[Pill],
     ink: Color32,
     state: &mut BarState,
-) -> Option<usize> {
+) -> Option<(usize, bool)> {
     let anchor = pills.iter().position(|p| p.anchor).unwrap_or(0);
     // The hand's shift ends when another module becomes the active one.
     if state.offset.is_some_and(|(_, at)| at != anchor) {
@@ -185,10 +186,11 @@ pub fn show(
         .then(|| response.interact_pointer_pos())
         .flatten()?;
     // The pill under the finger, else the nearest one.
-    (0..rects.len()).min_by(|&a, &b| {
+    let pill = (0..rects.len()).min_by(|&a, &b| {
         let d = |i: usize| (rects[i].center().x - tap.x).abs();
         d(a).total_cmp(&d(b))
-    })
+    })?;
+    Some((pill, response.double_clicked()))
 }
 
 /// Draws the bar and its pills in `rect`; `ink` is the channel's colour. Where pills run on under the rim, the bar's ends

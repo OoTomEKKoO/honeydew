@@ -1672,10 +1672,11 @@ mod tests {
                 "Graphite",
                 "Session Gray",
                 "Console Blue",
-                "Rack Green"
+                "Rack Green",
+                "Dark"
             ]
         );
-        assert_eq!(values(Choice::Theme), (0..13).collect::<Vec<_>>());
+        assert_eq!(values(Choice::Theme), (0..14).collect::<Vec<_>>());
         assert_eq!(labels(Choice::Animation), ["Full", "Reduced", "Minimal"]);
         assert_eq!(values(Choice::Animation), [0, 1, 2]);
         // The buttons show the current item.

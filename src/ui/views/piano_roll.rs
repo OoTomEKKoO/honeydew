@@ -22,8 +22,6 @@ pub struct State {
     /// The takes being recorded (the app sets them each frame): a roll on one's clip shows it live
     /// ([`RollOptions::recording`]).
     pub(crate) takes: Vec<LiveTake>,
-    /// The automation view's tabs and editor ([`super::midi_automation`]).
-    pub(crate) automation: super::midi_automation::State,
 }
 
 impl State {
@@ -46,14 +44,6 @@ pub fn show(state: &mut State, ui: &mut egui::Ui, app: &mut AppCtx, channel: usi
         .rolls
         .entry(channel)
         .or_insert_with(|| PianoRoll::for_channel(app.song, channel));
-    // The automation view: a note clip's editor shows the channel's automation lanes in the roll's place.
-    if app.automation_view
-        && let Some(id) = roll.clip_id
-    {
-        let lane = roll.lane;
-        super::midi_automation::show(&mut state.automation, ui, app, channel, (lane, id));
-        return None;
-    }
     let opts = RollOptions {
         ghost_notes: app.ghost_notes,
         middle_c_is_c4: app.middle_c_is_c4,

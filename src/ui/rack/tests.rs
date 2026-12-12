@@ -5180,3 +5180,24 @@ fn the_navigator_going_on_maximizes_every_card() {
     rig.frame(vec![]);
     assert!(rig.channel.rack.modules[1].minimized);
 }
+
+/// A double tap on a pill folds that module's card, and opens it again when it is folded.
+#[test]
+fn a_double_tap_on_a_navigator_pill_minimizes_and_maximizes_that_module() {
+    for folded_before in [false, true] {
+        let mut rig = Rig::new(&[3, 3, 3]);
+        rig.rack.navigator = true;
+        if folded_before {
+            rig.minimize_all();
+        }
+        rig.frame(vec![]);
+        let m = Metrics::from_pixels_per_point(rig.ppp, DEFAULT_UI_SCALE);
+        let bar = crate::ui::rack_navigator::bar_rect(super::rack_rect(SCREEN, 1.0, false, &m), &m);
+        rig.click(bar.center());
+        rig.click(bar.center());
+        let folded = (rig.channel.rack.modules.iter())
+            .filter(|m| m.minimized)
+            .count();
+        assert_eq!(folded, if folded_before { 2 } else { 1 }, "{folded_before}");
+    }
+}

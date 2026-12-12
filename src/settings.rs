@@ -1118,7 +1118,7 @@ mod tests {
 
     #[test]
     fn the_new_knobs_draw_in_every_theme_until_legacy_knobs_is_on() {
-        for id in 0..13 {
+        for id in 0..14 {
             let mut s = Settings {
                 theme: id,
                 ..Settings::default()
@@ -1132,7 +1132,7 @@ mod tests {
     #[test]
     fn out_of_range_values_load_as_defaults() {
         let s = Settings::load(&stored(
-            r#"{"theme": 13, "uiscale": 9, "soundModeAndr": 4, "mtmlevel": 1.5, "recInputGainDb": 30, "ghostnotes": false}"#,
+            r#"{"theme": 14, "uiscale": 9, "soundModeAndr": 4, "mtmlevel": 1.5, "recInputGainDb": 30, "ghostnotes": false}"#,
         ));
         assert_eq!(
             s,

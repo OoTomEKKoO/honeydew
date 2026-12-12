@@ -2231,9 +2231,18 @@ impl RackPanel {
             let bar = crate::ui::rack_navigator::bar_rect(rect, m);
             let tapped =
                 crate::ui::rack_navigator::show(ui, cx, bar, &pills, ink, &mut self.nav_bar);
-            if let Some(i) = tapped {
-                crate::haptics::fine(ui.ctx());
-                self.nav_to(i, &tops, max_scroll);
+            if let Some((i, double)) = tapped {
+                if double {
+                    // A double tap minimizes the module, or maximizes it when it is minimized.
+                    crate::haptics::strong(ui.ctx());
+                    if let Some(module) = channel.rack.modules.get_mut(i) {
+                        module.minimized ^= true;
+                        actions.minimized = true;
+                    }
+                } else {
+                    crate::haptics::fine(ui.ctx());
+                    self.nav_to(i, &tops, max_scroll);
+                }
             }
         }
         // The swap slides decay once a drawn frame, by 0.7 each 1/60 s.

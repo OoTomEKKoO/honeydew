@@ -2538,8 +2538,6 @@ impl HoneydewApp {
                     middle_c_is_c4: shown.middle_c_is_c4,
                     settings: &mut self.settings,
                     ghost_notes: shown.ghost_notes,
-                    automation_view: self.main_screen.a_view,
-                    recent_control: self.recent,
                     files: &mut self.files,
                     edit: None,
                     answer,

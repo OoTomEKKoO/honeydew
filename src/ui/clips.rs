@@ -304,9 +304,6 @@ pub struct Clips {
     /// The channels (by index) whose active automation shows over their clips, with the target: the app sets it each frame
     /// from the header scrubbers. Over a note clip the clip is dimmed a little and the target's curve is drawn into it.
     pub(crate) overlays: Vec<(usize, crate::song::AutomationTarget)>,
-    /// The automation view is on (the transport's A; the app sets it each frame): a tap on a note clip opens its editor,
-    /// which then shows the channel's automation lanes.
-    pub(crate) a_view: bool,
     /// The paint slot [`Self::show`] leaves between the clips and their selection chrome, for the playhead line
     /// (clips, then the line, then the grid's children).
     pub(crate) line_slot: Option<egui::layers::ShapeIdx>,
@@ -1197,14 +1194,6 @@ impl Clips {
     /// the current clip < 0.3 s after the previous clip tap it opens its editor instead.
     fn tap_clip(&mut self, app: &mut AppCtx, r: ClipRef, touch: &Touch, now: f64) -> Option<Nav> {
         let double = self.current_clip(app) == Some(r) && now - self.last_tap < DOUBLE_TAP_S;
-        // In the automation view a tap on a note clip opens its editor at once.
-        let notes = (app
-            .song
-            .channels
-            .get(r.channel)
-            .and_then(|c| c.lanes.get(r.lane)))
-        .is_some_and(|l| matches!(l.kind, LaneKind::Notes | LaneKind::Drums));
-        let double = double || (self.a_view && notes);
         self.last_tap = now;
         if double {
             self.selected = touch.prior;

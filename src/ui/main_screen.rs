@@ -896,7 +896,6 @@ impl MainScreen {
             .filter(|(_, ch)| self.overlay.contains(&ch.id))
             .filter_map(|(i, ch)| Some((i, self.active_target(ch.id)?)))
             .collect();
-        self.clips.a_view = self.a_view;
         let snap = self.snap;
         if let Some(nav) = self
             .clips
@@ -3511,8 +3510,6 @@ mod tests {
                         middle_c_is_c4: false,
                         settings: &mut Settings::default(),
                         ghost_notes: true,
-                        automation_view: false,
-                        recent_control: None,
                         files: &mut files,
                         edit: None,
                         answer: None,
