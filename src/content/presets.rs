@@ -54,6 +54,7 @@ fn banks() -> impl Iterator<Item = (u16, &'static [Preset])> {
         .chain(once((19, TRANSISTOR_BASS)))
         .chain(once((2, gm_synth::BANK)))
         .chain(once((39, three_osc::BANK)))
+        .chain(once((honeydew_audio::ott::OTT, OTT_BANK)))
 }
 
 /// The param `name` names in `spec`, as [`ModuleInstance::param`] indexes it: `#n` (digits only), or the one param or
@@ -746,3 +747,71 @@ const TRANSISTOR_BASS: &[Preset] = &[
 
 #[cfg(test)]
 mod tests;
+
+// ---- OTT (1015) ----
+// `Depth` is the overall amount, `Up` / `Down` how far quiet parts are lifted and loud ones pressed, `Time` the speed
+// (0.5 is the middle, 1 slower), `In` and the three band gains ±12 dB (0.5 = 0 dB). `Mix` blends the dry sound in.
+const OTT_BANK: &[Preset] = &[
+    p(
+        "",
+        "Classic OTT",
+        &[
+            ("Depth", 1.0),
+            ("Time", 0.5),
+            ("Up", 0.5),
+            ("Down", 1.0),
+            ("Low", 0.58),
+            ("High", 0.62),
+        ],
+    ),
+    p(
+        "",
+        "Gentle Glue",
+        &[
+            ("Depth", 0.35),
+            ("Time", 0.75),
+            ("Up", 0.3),
+            ("Down", 0.5),
+            ("Mix", 0.8),
+        ],
+    ),
+    p(
+        "",
+        "Drum Smash",
+        &[
+            ("Depth", 0.9),
+            ("Time", 0.2),
+            ("In", 0.6),
+            ("Up", 0.6),
+            ("Down", 1.0),
+            ("Low", 0.6),
+            ("Mid", 0.45),
+        ],
+    ),
+    p(
+        "",
+        "Vocal Air",
+        &[
+            ("Depth", 0.55),
+            ("Time", 0.6),
+            ("Up", 0.7),
+            ("Down", 0.4),
+            ("Mid", 0.45),
+            ("High", 0.72),
+            ("Mix", 0.7),
+        ],
+    ),
+    p(
+        "",
+        "Bass Tamer",
+        &[
+            ("Depth", 0.7),
+            ("Time", 0.4),
+            ("Up", 0.2),
+            ("Down", 0.9),
+            ("Low", 0.42),
+            ("Mid", 0.55),
+            ("High", 0.4),
+        ],
+    ),
+];

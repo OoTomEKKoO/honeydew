@@ -32,6 +32,7 @@ const SPEC: &[(&str, &[&str])] = &[
             "Leveller",
             "Limiter",
             "Multiband Compressor",
+            "OTT",
         ],
     ),
     (
@@ -177,6 +178,7 @@ fn every_current_effect_is_listed_once_and_legacy_ids_never() {
             &params::FM_MOD,
             &params::DUAL_FILTER,
             &params::RANDOM,
+            &params::OTT,
         ])
         .filter(|m| !m.legacy)
         .map(|m| m.id)
@@ -1035,6 +1037,7 @@ fn top_level_lists_the_actions_then_the_instruments_then_the_effects_each_by_typ
             "FM Mod",
             "Dual Filter",
             "Random",
+            "OTT",
             "Lemon Balance",
             "Lemon Chorus",
             "Lemon Delay",

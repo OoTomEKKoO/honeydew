@@ -841,7 +841,13 @@ fn draft_ott(name: &str) {
         _: &mut PanelState,
         ink: Color32,
     ) -> Vec<usize> {
-        draw_ott(ui, cx, rect, ink);
+        panels::fx_ott_draw(
+            ui,
+            cx,
+            rect,
+            ink,
+            [[-14.0, -17.0], [-31.0, -29.0], [-50.0, -43.0]],
+        );
         Vec::new()
     }
     let cell = |part: Part| part.margins(0.1, 0.1, 0.1, 0.1);
@@ -900,141 +906,6 @@ fn draft_ott(name: &str) {
         None,
         Some(&panel),
     );
-}
-
-/// The OTT's window for the draft: three bands side by side. Each has a dark track in dB (0 at the top, -60 at the
-/// bottom) with two zones: below the lower line the compression lifts quiet parts (up arrows, green), above the upper
-/// line it presses loud ones down (down arrows, orange). The thin bar is what comes in, the thick one what goes out
-/// (it has been pulled in between the lines), and under each band the lift or press in dB. The crossovers are the two
-/// dividers, with their frequencies.
-fn draw_ott(ui: &egui::Ui, cx: &crate::ui::UiCtx, rect: Rect, ink: Color32) {
-    let painter = ui.painter();
-    let colors = &cx.theme.colors;
-    let text = colors.text.to_color32();
-    let muted = text.gamma_multiply(0.55);
-    let up = Color32::from_rgb(98, 206, 160);
-    let down = Color32::from_rgb(242, 140, 96);
-    painter.rect_filled(rect, 6.0, colors.control_fill.to_color32());
-    let pad = 10.0;
-    let head = 26.0;
-    let foot = 30.0;
-    let inner = Rect::from_min_max(
-        pos2(rect.left() + pad, rect.top() + head),
-        pos2(rect.right() - pad, rect.bottom() - foot),
-    );
-    let db = |v: f32| inner.top() + inner.height() * (-v / 60.0);
-    // The two lines every band shares in the picture (lift below the lower one, press above the upper one).
-    let (lower, upper) = (-42.0_f32, -20.0_f32);
-    let third = inner.width() / 3.0;
-    let names = ["LOW", "MID", "HIGH"];
-    // (input, output) per band, in dB, and the gain change (positive: lifted) that gets them there.
-    let levels = [(-14.0_f32, -17.0_f32), (-31.0, -29.0), (-50.0, -43.0)];
-    for (b, name) in names.iter().enumerate() {
-        let col = Rect::from_min_size(
-            pos2(inner.left() + third * b as f32, inner.top()),
-            vec2(third, inner.height()),
-        )
-        .shrink2(vec2(6.0, 0.0));
-        // The zones.
-        let top_zone = Rect::from_x_y_ranges(col.x_range(), db(0.0)..=db(upper));
-        let low_zone = Rect::from_x_y_ranges(col.x_range(), db(lower)..=db(-60.0));
-        painter.rect_filled(top_zone, 3.0, down.gamma_multiply(0.13));
-        painter.rect_filled(low_zone, 3.0, up.gamma_multiply(0.13));
-        for (y, color) in [(db(upper), down), (db(lower), up)] {
-            painter.line_segment(
-                [pos2(col.left(), y), pos2(col.right(), y)],
-                egui::Stroke::new(1.0_f32, color.gamma_multiply(0.8)),
-            );
-        }
-        // Faint dB marks.
-        for v in [-10.0_f32, -30.0, -50.0] {
-            painter.line_segment(
-                [pos2(col.left(), db(v)), pos2(col.left() + 6.0, db(v))],
-                egui::Stroke::new(1.0_f32, muted.gamma_multiply(0.6)),
-            );
-        }
-        let (input, output) = levels[b];
-        let bar_w = col.width() * 0.16;
-        let x_in = col.center().x - bar_w * 1.1;
-        let x_out = col.center().x + bar_w * 0.2;
-        let bar =
-            |x: f32, w: f32, level: f32| Rect::from_x_y_ranges(x..=x + w, db(level)..=db(-60.0));
-        painter.rect_filled(
-            bar(x_in, bar_w * 0.55, input),
-            2.0,
-            text.gamma_multiply(0.38),
-        );
-        painter.rect_filled(bar(x_out, bar_w * 1.2, output), 2.0, ink);
-        // The arrow between the two bar tops: where the module moved the level, and which way.
-        let (from, to) = (db(input), db(output));
-        if (from - to).abs() > 3.0 {
-            let (color, x) = (
-                if to < from { up } else { down },
-                col.center().x + bar_w * 1.9,
-            );
-            painter.line_segment(
-                [pos2(x, from), pos2(x, to)],
-                egui::Stroke::new(3.0_f32, color),
-            );
-            let tip = if to < from { -10.0 } else { 10.0 };
-            painter.add(egui::Shape::convex_polygon(
-                vec![
-                    pos2(x, to),
-                    pos2(x - 8.0, to - tip),
-                    pos2(x + 8.0, to - tip),
-                ],
-                color,
-                egui::Stroke::NONE,
-            ));
-        }
-        // The band's name and what it did, as signed dB.
-        painter.text(
-            pos2(col.center().x, rect.top() + head * 0.5),
-            egui::Align2::CENTER_CENTER,
-            *name,
-            egui::FontId::proportional(16.0),
-            muted,
-        );
-        // What each zone does, in its corner.
-        painter.text(
-            top_zone.left_top() + vec2(6.0, 5.0),
-            egui::Align2::LEFT_TOP,
-            "DOWN",
-            egui::FontId::proportional(11.0),
-            down.gamma_multiply(0.85),
-        );
-        painter.text(
-            low_zone.left_bottom() + vec2(6.0, -5.0),
-            egui::Align2::LEFT_BOTTOM,
-            "UP",
-            egui::FontId::proportional(11.0),
-            up.gamma_multiply(0.85),
-        );
-        let change = input - output;
-        painter.text(
-            pos2(col.center().x, rect.bottom() - foot * 0.5),
-            egui::Align2::CENTER_CENTER,
-            format!("{:+.1} dB", -change),
-            egui::FontId::proportional(16.0),
-            // Lifted green, pressed down orange, as the zones and arrows.
-            if change < 0.0 { up } else { down },
-        );
-    }
-    // The crossovers between the bands.
-    for (b, hz) in ["88 Hz", "2.5 kHz"].iter().enumerate() {
-        let x = inner.left() + third * (b + 1) as f32;
-        painter.line_segment(
-            [pos2(x, rect.top() + head * 0.55), pos2(x, inner.bottom())],
-            egui::Stroke::new(1.0_f32, muted.gamma_multiply(0.5)),
-        );
-        painter.text(
-            pos2(x, rect.bottom() - foot * 0.5),
-            egui::Align2::CENTER_CENTER,
-            *hz,
-            egui::FontId::proportional(13.0),
-            muted,
-        );
-    }
 }
 
 #[test]

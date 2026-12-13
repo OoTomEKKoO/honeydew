@@ -392,7 +392,7 @@ impl MultibandState {
 }
 
 /// `(left, right)` in its low, mid and high bands, by the crossover `splitters`.
-fn split(splitters: &mut [Splitter; 3], (left, right): (f32, f32)) -> [(f32, f32); 3] {
+pub(crate) fn split(splitters: &mut [Splitter; 3], (left, right): (f32, f32)) -> [(f32, f32); 3] {
     let (low, upper) = splitters[0].process(left, right);
     let (mid, high) = splitters[1].process(upper.0, upper.1);
     let (low_a, low_b) = splitters[2].process(low.0, low.1);

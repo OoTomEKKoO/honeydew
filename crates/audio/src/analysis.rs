@@ -75,6 +75,8 @@ enum Kind {
     Mseg,
     /// Dual Filter: how many octaves the envelope, key and drift move each filter's cut-off now.
     DualFilter,
+    /// OTT: per band the level in and the level out, dB.
+    Ott,
 }
 
 impl Probe {
@@ -105,6 +107,7 @@ impl Probe {
             crate::modulator::MODULATOR => (Kind::Modulator, 1),
             crate::mseg::MSEG | crate::mseg::RANDOM => (Kind::Mseg, 2 * crate::mseg::PAGES),
             crate::dual_filter::DUAL_FILTER => (Kind::DualFilter, 2),
+            crate::ott::OTT => (Kind::Ott, 6),
             _ => (Kind::None, 0),
         };
         let mut probe = Self {
@@ -154,7 +157,8 @@ impl Probe {
             | Kind::DynamicEq
             | Kind::Modulator
             | Kind::Mseg
-            | Kind::DualFilter => {}
+            | Kind::DualFilter
+            | Kind::Ott => {}
         }
     }
 
@@ -236,6 +240,11 @@ impl Probe {
             (Kind::Mseg, Processor::Mseg(state)) => {
                 for k in 0..crate::mseg::PAGES {
                     (slab[2 * k], slab[2 * k + 1]) = state.shown(k);
+                }
+            }
+            (Kind::Ott, Processor::Ott(state)) => {
+                for (pair, levels) in slab.chunks_mut(2).zip(state.levels()) {
+                    pair.copy_from_slice(&levels);
                 }
             }
             (Kind::DualFilter, Processor::DualFilter(state)) => {
@@ -665,6 +674,12 @@ pub fn mseg(slab: &[f32], page: usize) -> Option<(f32, f32)> {
 /// Dual Filter: the octaves each filter's cut-off is moved by now (envelope, key, drift).
 pub fn dual_filter(slab: &[f32]) -> Option<[f32; 2]> {
     slab.try_into().ok()
+}
+
+/// OTT: per band (low, mid, high) the level in and the level out, dB.
+pub fn ott(slab: &[f32]) -> Option<[[f32; 2]; 3]> {
+    let [a, b, c, d, e, f] = *<&[f32; 6]>::try_from(slab).ok()?;
+    Some([[a, b], [c, d], [e, f]])
 }
 
 /// Modulator: its signal now, 0…1 (−1…1 for an LFO).

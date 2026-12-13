@@ -22,6 +22,7 @@ mod instruments;
 mod lemon;
 mod modulator;
 mod mseg;
+mod ott;
 mod random;
 mod snake;
 #[cfg(test)]
@@ -53,6 +54,8 @@ pub use lemon::MODULES as LEMON_MODULES;
 /// The Modulator, Honeydew's own effect (`honeydew_audio::modulator`).
 pub use modulator::MODULE as MODULATOR;
 pub use mseg::MODULE as MSEG;
+/// The OTT, Honeydew's own multiband compressor (`honeydew_audio::ott`).
+pub use ott::MODULE as OTT;
 pub use random::MODULE as RANDOM;
 /// Snake, Honeydew's own note effect (`honeydew_audio::snake`).
 pub use snake::MODULE as SNAKE;
@@ -339,6 +342,7 @@ pub fn module_spec(id: u16) -> Option<&'static ModuleSpec> {
             &DE_ESSER,
             &DENOISE,
             &HALF_TIME,
+            &OTT,
             &SNAKE,
             &WAVETABLE_OSC,
             &FM_MOD,

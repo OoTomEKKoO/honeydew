@@ -77,6 +77,15 @@ pub fn fx_dual_filter_height() -> f32 {
     fx::dual_filter::HEIGHT
 }
 
+/// The card height of an OTT, in U ([`crate::ui::rack`]).
+pub fn fx_ott_height() -> f32 {
+    fx::ott::HEIGHT
+}
+
+/// The OTT's band picture, for the preview pictures ([`crate::ui::snapshot`]).
+#[cfg(test)]
+pub(crate) use fx::ott::draw_bands as fx_ott_draw;
+
 /// The card height of an FM Mod, in U ([`crate::ui::rack`]).
 pub fn fx_fm_mod_height() -> f32 {
     fx::fm_mod::HEIGHT
@@ -616,6 +625,7 @@ pub fn panel_for(type_id: u16) -> Option<&'static Panel> {
             (honeydew_audio::de_esser::DE_ESSER, fx::de_esser::panel()),
             (honeydew_audio::denoise::DENOISE, fx::denoise::panel()),
             (honeydew_audio::half_time::HALF_TIME, fx::half_time::panel()),
+            (honeydew_audio::ott::OTT, fx::ott::panel()),
         ];
         fx.chain(inst).chain(lemon).collect()
     });
