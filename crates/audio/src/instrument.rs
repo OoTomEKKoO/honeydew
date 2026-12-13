@@ -134,6 +134,8 @@ pub struct InstrumentModule {
     learning: bool,
     /// How many of the channel's effects sit above it in the rack: the engine runs those first.
     pub effects_above: usize,
+    /// An FM Mod's: the effects between its modulator and itself, which the engine runs on the modulator's signal.
+    pub fm_pre: Option<crate::fm_mod::FmPre>,
     /// What the host built it from besides its params (its type and the data it was built with), 0 by default: an
     /// engine built after an edit takes over a running module only when this matches.
     pub origin: u64,
@@ -157,6 +159,7 @@ impl InstrumentModule {
             keys: (0, 127),
             learning: false,
             effects_above: 0,
+            fm_pre: None,
             origin: 0,
         }
     }

@@ -353,7 +353,7 @@ fn chain(
 ) -> (SharedOsc, FmMod, WavetableOsc) {
     let mut modulator = osc(modulator_set);
     modulator.set_tempo_bpm(120.0);
-    let link = FmLink::new(fm_mod::Modulator::Wave(Box::new(modulator)));
+    let link = FmLink::new(fm_mod::Modulator::Wave(Box::new(modulator)), 256);
     let mut fm = FmMod::new(Some(link.clone()));
     for &(i, v) in mod_set {
         fm.set_parameter(i, v);
@@ -550,7 +550,7 @@ fn other_chain(
     source: Box<dyn honeydew_audio::instrument::Instrument>,
     amount: f32,
 ) -> (SharedOsc, FmMod, WavetableOsc) {
-    let link = FmLink::new(fm_mod::Modulator::other(source));
+    let link = FmLink::new(fm_mod::Modulator::other(source), 256);
     let mut fm = FmMod::new(Some(link.clone()));
     fm.set_parameter(fm_mod::AMOUNT, amount);
     fm.set_parameter(fm_mod::MOD_LEVEL, 0.0);
@@ -588,4 +588,133 @@ fn a_silent_other_modulator_leaves_the_carrier_plain() {
     c.2.note_on(60, 1.0, 0.5);
     let (l, _) = render(&mut c.2, 4800);
     assert!(reference.iter().zip(&l).all(|(a, b)| (a - b).abs() < 1e-6));
+}
+
+// ---- Any instrument as the carrier below an FM Mod: a delay the modulator moves (owner, 13.12.).
+
+use honeydew_audio::fm_carrier::FmCarrier;
+use std::sync::Arc;
+
+/// A chain of an octave-up Wavetable modulator and `inner` as the carrier; the Mod set to `amount`, Mod Level 0.
+fn carrier_chain(
+    inner: Box<dyn Instrument>,
+    amount: f32,
+    alias: f32,
+) -> (SharedOsc, FmMod, FmCarrier, Arc<FmLink>) {
+    let mut modulator = osc(&[(OCT, 5.0 / 8.0)]);
+    modulator.set_tempo_bpm(120.0);
+    let link = FmLink::new(fm_mod::Modulator::Wave(Box::new(modulator)), 256);
+    let mut fm = FmMod::new(Some(link.clone()));
+    fm.set_parameter(fm_mod::AMOUNT, amount);
+    fm.set_parameter(fm_mod::MOD_LEVEL, 0.0);
+    fm.set_parameter(fm_mod::ALIAS, alias);
+    let carrier = FmCarrier::new(inner, link.clone(), SR, 256);
+    (SharedOsc(link.clone()), fm, carrier, link)
+}
+
+fn play_carrier(
+    c: &mut (SharedOsc, FmMod, FmCarrier, Arc<FmLink>),
+    key: u8,
+    frames: usize,
+) -> Vec<f32> {
+    c.0.note_on(key, 1.0, 0.5);
+    c.2.note_on(key, 1.0, 0.5);
+    let (mut l, mut r) = (vec![0.0; frames], vec![0.0; frames]);
+    for (cl, cr) in l.chunks_mut(256).zip(r.chunks_mut(256)) {
+        c.2.process(cl, cr, CONTEXT);
+    }
+    l
+}
+
+#[test]
+fn a_carrier_without_amount_passes_the_instrument_on_with_a_short_delay() {
+    let mut plain = osc(&[]);
+    plain.note_on(60, 1.0, 0.5);
+    let (reference, _) = render(&mut plain, 9600);
+    let mut c = carrier_chain(Box::new(osc(&[])), 0.0, 0.0);
+    let out = play_carrier(&mut c, 60, 9600);
+    let energy = |x: &[f32]| x[2000..].iter().map(|s| s * s).sum::<f32>();
+    let ratio = energy(&out) / energy(&reference);
+    assert!((0.9..1.1).contains(&ratio), "energy {ratio}");
+    assert_eq!(
+        rising_crossings(&out[2000..]),
+        rising_crossings(&reference[2000..])
+    );
+}
+
+#[test]
+fn another_instrument_as_carrier_is_bent() {
+    let mut plain = osc(&[]);
+    plain.note_on(60, 1.0, 0.5);
+    let (reference, _) = render(&mut plain, 48_000);
+    for alias in [0.0, 0.5, 1.0] {
+        let mut c = carrier_chain(Box::new(osc(&[])), 0.5, alias);
+        let bent = play_carrier(&mut c, 60, 48_000);
+        let diff: f32 = reference
+            .iter()
+            .zip(&bent)
+            .map(|(a, b)| (a - b).abs())
+            .sum();
+        assert!(diff > 100.0, "alias {alias}: no bend ({diff})");
+        assert!(
+            bent.iter().all(|s| s.is_finite() && s.abs() < 4.0),
+            "alias {alias}"
+        );
+    }
+}
+
+/// A phase modulation moves the phase, not the average frequency: with a light index the carrier keeps its cycles.
+#[test]
+fn a_light_modulation_keeps_the_carriers_pitch() {
+    let mut plain = osc(&[]);
+    plain.note_on(60, 1.0, 0.5);
+    let (reference, _) = render(&mut plain, 48_000);
+    for alias in [0.0, 1.0] {
+        let mut c = carrier_chain(Box::new(osc(&[])), 0.05, alias);
+        let bent = play_carrier(&mut c, 60, 48_000);
+        let (a, b) = (rising_crossings(&reference), rising_crossings(&bent));
+        assert!(
+            (a as f32 - b as f32).abs() <= a as f32 * 0.02,
+            "alias {alias}: {a} cycles vs {b}"
+        );
+    }
+}
+
+#[test]
+fn a_block_rendered_ahead_replaces_the_modulator_and_is_heard_once() {
+    let frames = 256;
+    let mut c = carrier_chain(Box::new(osc(&[])), 0.6, 0.0);
+    c.0.note_on(60, 1.0, 0.5);
+    c.2.note_on(60, 1.0, 0.5);
+    let run = |c: &mut (SharedOsc, FmMod, FmCarrier, Arc<FmLink>), silence: bool| {
+        let (mut l, mut r) = (vec![0.0; frames], vec![0.0; frames]);
+        c.3.render_pre(&mut l, &mut r, CONTEXT, |pl, pr| -> Result<(), ()> {
+            // An effect between the modulator and the Mod: here one that silences it.
+            if silence {
+                pl.fill(0.0);
+                pr.fill(0.0);
+            }
+            Ok(())
+        })
+        .unwrap();
+        let (mut out_l, mut out_r) = (vec![0.0; frames], vec![0.0; frames]);
+        c.2.process(&mut out_l, &mut out_r, CONTEXT);
+        out_l
+    };
+    // Warm up so that the delay line is full, then compare a silenced modulator with a plain carrier.
+    for _ in 0..8 {
+        run(&mut c, true);
+    }
+    let silenced = run(&mut c, true);
+    let mut plain = osc(&[]);
+    plain.note_on(60, 1.0, 0.5);
+    let mut reference = Vec::new();
+    for _ in 0..10 {
+        reference = render(&mut plain, frames).0;
+    }
+    let energy = |x: &[f32]| x.iter().map(|s| s * s).sum::<f32>();
+    assert!(
+        (energy(&silenced) / energy(&reference) - 1.0).abs() < 0.1,
+        "a silenced modulator bends nothing"
+    );
 }

@@ -71,6 +71,23 @@ fn process_rack(
 ) -> Result<(), PlaybackError> {
     let mut done = 0;
     for (_, module) in instruments {
+        // An FM Mod with effects between its modulator and itself: those work on the modulator's signal, which the
+        // carrier then hears, and not on the mix.
+        let pre = module
+            .fm_pre
+            .as_ref()
+            .filter(|pre| !pre.effects.is_empty())
+            .map(|pre| (pre.link.clone(), pre.effects.clone()));
+        if let Some((link, effects)) = pre {
+            let start = effects.start.max(done);
+            audio.process_effects(done..start, left, right, context)?;
+            link.render_pre(left, right, context, |l, r| {
+                audio.process_effects(start..effects.end, l, r, context)
+            })?;
+            module.process(left, right, context);
+            done = effects.end.max(start);
+            continue;
+        }
         audio.process_effects(done..module.effects_above, left, right, context)?;
         module.process(left, right, context);
         done = module.effects_above;
@@ -366,6 +383,21 @@ impl SongAudioEngine {
                     effects += 1;
                 } else if let Some((_, instrument)) = modules.iter_mut().find(|(i, _)| *i == id) {
                     instrument.effects_above = effects;
+                }
+            }
+            // The effects between an FM Mod's modulator and the Mod work on the modulator's signal alone.
+            let above: Vec<(i32, usize)> = modules
+                .iter()
+                .map(|(id, m)| (*id, m.effects_above))
+                .collect();
+            for (_, module) in modules.iter_mut() {
+                let own = module.effects_above;
+                if let Some(pre) = &mut module.fm_pre {
+                    let from = above
+                        .iter()
+                        .find(|(id, _)| *id == pre.source)
+                        .map_or(own, |(_, e)| *e);
+                    pre.effects = from.min(own)..own;
                 }
             }
             for module in &channel.rack.modules {
@@ -2229,6 +2261,43 @@ fn set_key(keys: &mut u128, key: u8, on: bool) {
 mod tests {
     use super::*;
     use crate::song::{ChannelKind, Event, SynthKind};
+
+    /// The effects between an FM Mod's modulator and the Mod are the modulator's, not the mix's (owner, 13.12.): the
+    /// Mod's module holds which they are, and only the ones between.
+    #[test]
+    fn the_effects_between_the_modulator_and_the_fm_mod_are_the_mods_pre_effects() {
+        use honeydew_audio::fm_mod::FM_MOD;
+        use honeydew_audio::wavetable_osc::WAVETABLE_OSC;
+        let mut song = Song::default();
+        song.add_channel(ChannelKind::Rack);
+        let rack = &mut song.channels[1].rack;
+        // An effect above the modulator, a MiniSynth (type 0) as modulator, a Distortion between, the Mod, the carrier,
+        // and an effect after it.
+        let _above = rack.add(6);
+        let source = rack.add(0);
+        let _between = rack.add(6);
+        let fm = rack.add(FM_MOD);
+        let _carrier = rack.add(WAVETABLE_OSC);
+        let _after = rack.add(6);
+        let engine = SongAudioEngine::new(&song, 48_000.0).unwrap();
+        let module = |id: i32| {
+            &engine.instruments[1]
+                .iter()
+                .find(|(i, _)| *i == id)
+                .unwrap()
+                .1
+        };
+        let pre = module(fm).fm_pre.as_ref().expect("the Mod has a link");
+        assert_eq!(pre.source, source);
+        assert_eq!(pre.effects, 1..2, "only the Distortion between");
+        // And the chain plays through them: a note sounds, finite.
+        let mut engine = engine;
+        engine.note_on(1, 60, 1.0);
+        let mut output = vec![0.0; 4096 * 2];
+        honeydew_audio::device::AudioRenderer::render(&mut engine, &mut output, 2);
+        assert!(output.iter().all(|s| s.is_finite()));
+        assert!(output.iter().any(|s| s.abs() > 1e-4));
+    }
 
     /// The RT cost of a jump: the loop wrap releases what the sequencer holds before its re-sync, so that re-sync
     /// replays no events, however many wraps; a seek over a held note does replay them.

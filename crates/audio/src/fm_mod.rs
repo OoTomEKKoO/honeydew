@@ -78,11 +78,35 @@ pub(crate) struct FmSettings {
 pub struct FmLink {
     settings: [AtomicU32; PARAMS],
     pub(crate) modulator: Mutex<Modulator>,
+    /// The modulator's block as the engine rendered it at the Mod's turn, when effects sit between the modulator and
+    /// the Mod ([`Self::render_pre`]).
+    pub(crate) pre: Mutex<PreRender>,
+}
+
+/// The modulator's block rendered ahead, with the effects between it and the Mod applied: what the carrier hears.
+#[derive(Default)]
+pub(crate) struct PreRender {
+    left: Vec<f32>,
+    right: Vec<f32>,
+    /// The mono mix of `left` and `right`: the signal that bends every carrier voice.
+    pub(crate) mono: Vec<f32>,
+    pub(crate) frames: usize,
+    pub(crate) ready: bool,
+}
+
+/// What the engine needs of an FM Mod's module to run the effects between the modulator and the Mod on the
+/// modulator's signal alone (owner, 13.12.): the link, and which of the channel's effects they are.
+pub struct FmPre {
+    pub link: Arc<FmLink>,
+    /// The instance id of the modulator instrument above the Mod.
+    pub source: i32,
+    /// The channel's effect indices between the modulator and the Mod.
+    pub effects: std::ops::Range<usize>,
 }
 
 /// The key a non-wavetable modulator's one mixed signal is filed under: no real note has it, so every carrier voice
 /// hears it as "all modulator voices mixed".
-const MIXED_KEY: i16 = 1000;
+pub(crate) const MIXED_KEY: i16 = 1000;
 
 /// The instrument above an FM Mod. A Wavetable Osc is rendered voice for voice, so that the carrier voice of a key
 /// is bent by the modulator voice of the same key. Any other instrument (MiniSynth, SuperSaw, 3x Osc, GM Synth,
@@ -149,6 +173,22 @@ impl Modulator {
         keys
     }
 
+    /// The modulator as a plain instrument: its voices mixed into `left` and `right`, as a rack would hear it.
+    fn render_plain(&mut self, left: &mut [f32], right: &mut [f32], context: ProcessContext) {
+        match self {
+            Self::Wave(osc) => {
+                if osc.is_enabled() {
+                    osc.process(left, right, context);
+                }
+            }
+            Self::Other(o) => {
+                if o.enabled {
+                    o.instrument.process(left, right, context);
+                }
+            }
+        }
+    }
+
     fn set_parameter(&mut self, index: usize, value: f32) {
         match self {
             Self::Wave(osc) => osc.set_parameter(index, value),
@@ -172,11 +212,79 @@ impl Modulator {
 
 impl FmLink {
     /// App thread: a link around `modulator`, the osc above the Mod, with the default settings.
-    pub fn new(modulator: Modulator) -> Arc<Self> {
+    pub fn new(modulator: Modulator, max_block: usize) -> Arc<Self> {
+        let room = max_block.max(1);
         Arc::new(Self {
             settings: DEFAULTS.map(|v| AtomicU32::new(v.to_bits())),
             modulator: Mutex::new(modulator),
+            pre: Mutex::new(PreRender {
+                left: vec![0.0; room],
+                right: vec![0.0; room],
+                mono: vec![0.0; room],
+                frames: 0,
+                ready: false,
+            }),
         })
+    }
+
+    /// Audio thread, at the Mod's turn in the rack when effects sit between the modulator and the Mod: renders the
+    /// modulator's block plain (one voice mix, no per-voice signal: the effects see a stereo signal), lets `effects`
+    /// work on it, and keeps its mono mix for the carrier. The modulator's audible mix (× Mod Level) goes into `left` and
+    /// `right`. A carrier that finds the block ([`Self::take_pre`]) bends by it.
+    pub fn render_pre<E>(
+        &self,
+        left: &mut [f32],
+        right: &mut [f32],
+        context: ProcessContext,
+        effects: impl FnOnce(&mut [f32], &mut [f32]) -> Result<(), E>,
+    ) -> Result<(), E> {
+        let level = self.settings().level;
+        let (Ok(mut modulator), Ok(mut pre)) = (self.modulator.lock(), self.pre.lock()) else {
+            return Ok(());
+        };
+        let n = left.len().min(right.len()).min(pre.left.len());
+        pre.ready = false;
+        if n == 0 {
+            return Ok(());
+        }
+        let PreRender {
+            left: pl,
+            right: pr,
+            mono,
+            frames,
+            ready,
+        } = &mut *pre;
+        pl[..n].fill(0.0);
+        pr[..n].fill(0.0);
+        modulator.render_plain(&mut pl[..n], &mut pr[..n], context);
+        effects(&mut pl[..n], &mut pr[..n])?;
+        for i in 0..n {
+            mono[i] = 0.5 * (pl[i] + pr[i]);
+            left[i] += pl[i] * level;
+            right[i] += pr[i] * level;
+        }
+        *frames = n;
+        *ready = true;
+        Ok(())
+    }
+
+    /// The most frames a pre-rendered block holds.
+    pub(crate) fn capacity(&self) -> usize {
+        self.pre.lock().map_or(0, |pre| pre.mono.len())
+    }
+
+    /// The carrier, at its turn: copies the block [`Self::render_pre`] made for `frames` frames into `into`, and
+    /// takes it (a block is heard once). `false` when there is none, and the carrier renders the modulator itself.
+    pub(crate) fn take_pre(&self, frames: usize, into: &mut [f32]) -> bool {
+        let Ok(mut pre) = self.pre.lock() else {
+            return false;
+        };
+        if !pre.ready || pre.frames != frames || into.len() < frames {
+            return false;
+        }
+        pre.ready = false;
+        into[..frames].copy_from_slice(&pre.mono[..frames]);
+        true
     }
 
     fn set(&self, index: usize, value: f32) {

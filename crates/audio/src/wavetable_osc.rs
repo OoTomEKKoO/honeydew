@@ -309,6 +309,8 @@ pub struct WavetableOsc {
     /// The FM Mod this osc is the carrier of (below it in the rack), and the buffer for its modulator's signal.
     fm: Option<Arc<crate::fm_mod::FmLink>>,
     fm_buf: Box<[f32]>,
+    /// The block the engine rendered ahead when effects sit between the modulator and the Mod (mono).
+    fm_pre: Box<[f32]>,
 }
 
 /// What a carrier hears of its modulator in one chunk: the signal per modulator voice (`buf`, voices × frames), the
@@ -343,13 +345,15 @@ impl WavetableOsc {
             primed: false,
             fm: None,
             fm_buf: Box::default(),
+            fm_pre: Box::default(),
         }
     }
 
     /// App thread: makes this osc the carrier of the FM Mod `link` (the osc above the Mod is the modulator).
     pub fn with_fm(mut self, link: Arc<crate::fm_mod::FmLink>) -> Self {
-        self.fm = Some(link);
+        self.fm = Some(link.clone());
         self.fm_buf = vec![0.0; MAX_VOICES * crate::fm_mod::FM_CHUNK].into_boxed_slice();
+        self.fm_pre = vec![0.0; link.capacity()].into_boxed_slice();
         self
     }
 
@@ -376,6 +380,11 @@ impl WavetableOsc {
         let used = (MAX_VOICES * frames).min(buf.len());
         self.render(left, right, Some((&mut buf[..used], gain)), None);
         keys
+    }
+
+    /// Whether the osc's Enable is on.
+    pub(crate) fn is_enabled(&self) -> bool {
+        self.params[ENABLE] >= 0.5
     }
 
     fn random(&mut self) -> u32 {
@@ -505,15 +514,31 @@ impl Instrument for WavetableOsc {
         };
         let frames = left.len().min(right.len());
         let settings = link.settings();
+        // Effects between the modulator and the Mod: the engine rendered the modulator through them, one mix for all
+        // voices, and every carrier voice is bent by that.
+        let mut pre = std::mem::take(&mut self.fm_pre);
+        let has_pre = link.take_pre(frames, &mut pre);
         let mut start = 0;
         while start < frames {
             let n = (frames - start).min(crate::fm_mod::FM_CHUNK);
             let (l, r) = (&mut left[start..start + n], &mut right[start..start + n]);
             // Taking the buffer out leaves an empty boxed slice behind: no allocation.
             let mut buf = std::mem::take(&mut self.fm_buf);
-            let keys = match link.modulator.lock() {
-                Ok(mut modulator) => modulator.render(l, r, &mut buf, settings.level, context),
-                Err(_) => [-1; MAX_VOICES],
+            let keys = if has_pre {
+                let peak = pre[start..start + n]
+                    .iter()
+                    .fold(0.0_f32, |p, s| p.max(s.abs()));
+                buf[..n].copy_from_slice(&pre[start..start + n]);
+                let mut keys = [-1; MAX_VOICES];
+                if peak > 1e-5 {
+                    keys[0] = crate::fm_mod::MIXED_KEY;
+                }
+                keys
+            } else {
+                match link.modulator.lock() {
+                    Ok(mut modulator) => modulator.render(l, r, &mut buf, settings.level, context),
+                    Err(_) => [-1; MAX_VOICES],
+                }
             };
             let input = FmIn {
                 buf: &buf,
@@ -524,6 +549,7 @@ impl Instrument for WavetableOsc {
             self.fm_buf = buf;
             start += n;
         }
+        self.fm_pre = pre;
     }
 
     fn set_controller(&mut self, index: usize, value: f32) {

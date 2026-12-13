@@ -15,7 +15,8 @@ use crate::song::plugin::PLUGIN_INSTRUMENT;
 use crate::song::{Channel, ModuleInstance, TimeSig};
 use honeydew_audio::dw_sampler::{DwSampler, DwZone};
 use honeydew_audio::dwp::Cstm;
-use honeydew_audio::fm_mod::{FmLink, FmMod, SharedOsc};
+use honeydew_audio::fm_carrier::FmCarrier;
+use honeydew_audio::fm_mod::{FmLink, FmMod, FmPre, Modulator, SharedOsc};
 use honeydew_audio::gmsynth::{self, GmSynth};
 use honeydew_audio::instrument::{Instrument, InstrumentModule};
 use honeydew_audio::minisynth::MiniSynth;
@@ -114,64 +115,97 @@ fn fm_chains(
     channel: &Channel,
     modules: &[&ModuleInstance],
     sample_rate: f32,
+    max_block: usize,
     samples: &SampleCache,
     time_sig: TimeSig,
-) -> (HashMap<i32, Box<dyn Instrument>>, HashMap<i32, u64>) {
+) -> FmChains {
     use honeydew_audio::fm_mod::FM_MOD;
     use honeydew_audio::wavetable_osc::WAVETABLE_OSC;
-    let (mut built, mut chain_origin): (HashMap<i32, Box<dyn Instrument>>, HashMap<i32, u64>) =
-        Default::default();
+    let mut chains = FmChains::default();
     let mut used = vec![false; modules.len()];
     for (m, module) in modules.iter().enumerate() {
         if module.type_id != FM_MOD {
             continue;
         }
-        // The carrier is a Wavetable Osc (the other synths follow); the modulator can be any instrument the engine
-        // builds itself (not a hosted plugin, not another Mod).
-        let free_osc = |at: usize| modules[at].type_id == WAVETABLE_OSC && !used[at];
-        let free_source = |at: usize| {
+        // Any instrument the engine builds itself (not a hosted plugin, not another Mod) can stand on either side.
+        let free = |at: usize| {
             let t = modules[at].type_id;
             !used[at] && t != FM_MOD && t != PLUGIN_INSTRUMENT && !crate::song::plugin::is_plugin(t)
         };
-        let above = (0..m).rev().find(|&at| free_source(at));
-        let below = (m + 1..modules.len()).find(|&at| free_osc(at));
+        let above = (0..m).rev().find(|&at| free(at));
+        let below = (m + 1..modules.len()).find(|&at| free(at));
         let (Some(above), Some(below)) = (above, below) else {
             continue;
         };
         let mut hash = DefaultHasher::new();
+        // The modulator and the carrier: a Wavetable Osc is used as it is (voice for voice); any other instrument
+        // is a mono-mixed modulator, or sits in a delay that the modulator moves ([`FmCarrier`]).
         modules[above].type_id.hash(&mut hash);
         let modulator = match modules[above].type_id {
-            WAVETABLE_OSC => honeydew_audio::fm_mod::Modulator::Wave(Box::new(wavetable_osc(
+            WAVETABLE_OSC => Some(Modulator::Wave(Box::new(wavetable_osc(
                 modules[above],
                 sample_rate,
                 &mut hash,
-            ))),
-            _ => {
-                let Some(source) = instrument(
-                    channel,
-                    modules[above],
-                    sample_rate,
-                    samples,
-                    time_sig,
-                    &mut hash,
-                ) else {
-                    continue;
-                };
-                honeydew_audio::fm_mod::Modulator::other(source)
-            }
+            )))),
+            _ => instrument(
+                channel,
+                modules[above],
+                sample_rate,
+                samples,
+                time_sig,
+                &mut hash,
+            )
+            .map(Modulator::other),
+        };
+        let Some(modulator) = modulator else {
+            continue;
+        };
+        let link = FmLink::new(modulator, max_block);
+        modules[below].type_id.hash(&mut hash);
+        let carrier: Option<Box<dyn Instrument>> = match modules[below].type_id {
+            WAVETABLE_OSC => Some(Box::new(
+                wavetable_osc(modules[below], sample_rate, &mut hash).with_fm(link.clone()),
+            )),
+            _ => instrument(
+                channel,
+                modules[below],
+                sample_rate,
+                samples,
+                time_sig,
+                &mut hash,
+            )
+            .map(|inner| {
+                Box::new(FmCarrier::new(inner, link.clone(), sample_rate, max_block))
+                    as Box<dyn Instrument>
+            }),
+        };
+        let Some(carrier) = carrier else {
+            continue;
         };
         (used[above], used[below]) = (true, true);
-        let carrier = wavetable_osc(modules[below], sample_rate, &mut hash);
-        let link = FmLink::new(modulator);
         let ids = [modules[above], module, modules[below]].map(|m| m.instance_id);
         ids.hash(&mut hash);
         let origin = hash.finish();
-        built.insert(ids[0], Box::new(SharedOsc(link.clone())));
-        built.insert(ids[1], Box::new(FmMod::new(Some(link.clone()))));
-        built.insert(ids[2], Box::new(carrier.with_fm(link)));
-        chain_origin.extend(ids.map(|id| (id, origin)));
+        chains
+            .built
+            .insert(ids[0], Box::new(SharedOsc(link.clone())));
+        chains
+            .built
+            .insert(ids[1], Box::new(FmMod::new(Some(link.clone()))));
+        chains.built.insert(ids[2], carrier);
+        chains.origin.extend(ids.map(|id| (id, origin)));
+        chains.links.insert(ids[1], (link, ids[0]));
     }
-    (built, chain_origin)
+    chains
+}
+
+/// What [`fm_chains`] built: the chains' modules by instance id, the hash each chain adds to its modules' origins, and
+/// per Mod its link and its modulator's instance id.
+#[derive(Default)]
+struct FmChains {
+    built: HashMap<i32, Box<dyn Instrument>>,
+    origin: HashMap<i32, u64>,
+    links: HashMap<i32, (Arc<FmLink>, i32)>,
 }
 
 /// The DW Sampler with its `CSTM`'s zones ([`sampler_zones`]).
@@ -257,8 +291,18 @@ pub(super) fn build(
     };
     let instruments: Vec<&ModuleInstance> =
         channel.rack.modules.iter().filter(is_instrument).collect();
-    let (mut chained, chain_origin) =
-        fm_chains(channel, &instruments, sample_rate, samples, time_sig);
+    let FmChains {
+        built: mut chained,
+        origin: chain_origin,
+        links,
+    } = fm_chains(
+        channel,
+        &instruments,
+        sample_rate,
+        max_block,
+        samples,
+        time_sig,
+    );
     instruments
         .into_iter()
         .filter_map(|module| {
@@ -282,6 +326,13 @@ pub(super) fn build(
             // `ADD1`: the reader keeps low ≤ high and low ≥ 0; a negative high hears nothing.
             let (low, high) = (module.file.key_low, module.file.key_high);
             wrapped.keys = (low.max(0) as u8, high.max(0) as u8);
+            // An FM Mod runs the effects between its modulator and itself on the modulator's signal; the engine
+            // sets which they are once the rack's effects are counted.
+            wrapped.fm_pre = links.get(&module.instance_id).map(|(link, source)| FmPre {
+                link: link.clone(),
+                source: *source,
+                effects: 0..0,
+            });
             Some((module.instance_id, wrapped))
         })
         .collect()
@@ -797,6 +848,46 @@ mod tests {
         let with = origin(&song, ids[0]);
         song.channels[1].rack.remove(ids[2]);
         assert_ne!(with, origin(&song, ids[0]));
+    }
+
+    /// Any instrument can be the carrier below the Mod, and a Wavetable Osc the modulator above it: all three build,
+    /// and the carrier renders through the FM delay (finite audio).
+    #[test]
+    fn a_minisynth_below_the_mod_is_a_carrier() {
+        use honeydew_audio::fm_mod::FM_MOD;
+        use honeydew_audio::wavetable_osc::WAVETABLE_OSC;
+        let mut song = crate::song::Song::default();
+        song.add_channel(crate::song::ChannelKind::Rack);
+        let rack = &mut song.channels[1].rack;
+        let ids = [WAVETABLE_OSC, FM_MOD, 0, 23].map(|t| rack.add(t));
+        let mut built = build(
+            &song.channels[1],
+            48_000.0,
+            120.0,
+            256,
+            &SampleCache::default(),
+            Default::default(),
+        );
+        // The SuperSaw below the MiniSynth is no chain member (an Mod serves one pair): it builds on its own.
+        assert_eq!(built.len(), 4);
+        let context = ProcessContext {
+            sample_rate: 48_000.0,
+            tempo_bpm: 120.0,
+            start_beat: 0.0,
+            playing: false,
+        };
+        for (_, module) in &mut built {
+            module.instrument.note_on(60, 1.0, 0.5);
+        }
+        let (mut l, mut r) = (vec![0.0; 256], vec![0.0; 256]);
+        for _ in 0..8 {
+            for (id, module) in &mut built {
+                if *id == ids[2] || *id == ids[0] {
+                    module.process(&mut l, &mut r, context);
+                }
+            }
+        }
+        assert!(l.iter().chain(&r).all(|s| s.is_finite()));
     }
 
     fn origins_len(song: &crate::song::Song) -> usize {

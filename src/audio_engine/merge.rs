@@ -185,8 +185,13 @@ impl SongAudioEngine {
                 &mut self.instruments[channel][row].1,
                 &mut old.instruments[from][old_row].1,
             );
+            // An FM Mod's effects between its modulator and itself are this build's.
+            let fm_effects = built.fm_pre.as_ref().map(|pre| pre.effects.clone());
             std::mem::swap(built, running);
             (built.keys, built.effects_above) = (running.keys, running.effects_above);
+            if let (Some(pre), Some(effects)) = (&mut built.fm_pre, fm_effects) {
+                pre.effects = effects;
+            }
             take_applied(
                 (&self.initial, &mut self.applied),
                 (&old.initial, &old.applied),
