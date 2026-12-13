@@ -1090,6 +1090,11 @@ pub fn show(
                 slot(leaf, &mut module.params, &mut state.settings)
             };
         }
+        // The help line the value bubble shows under the value while this control is held.
+        widgets::set_bubble_help(
+            ui.ctx(),
+            pspec.and_then(|s| crate::params::help::param_help(module.type_id, s.name)),
+        );
         let edit = match leaf.widget {
             Widget::Knob => widgets::knob(ui, cx, &c, value!(), text).changed(),
             Widget::Arc {
@@ -1274,6 +1279,7 @@ pub fn show(
                 }
             }
         };
+        widgets::set_bubble_help(ui.ctx(), None);
         // `Custom` picked in an oscillator's menu asks for its wavetable file, also when it was already shown.
         if module.type_id == modulation::GMSYNTH_TYPE
             && let Some(item) = widgets::picked_item(ui, id)

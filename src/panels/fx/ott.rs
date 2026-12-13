@@ -2,7 +2,7 @@
 //! pictures, `src/ui/snapshot.rs`) has the picture of the three bands on top, the band levels under it and one row of
 //! the five knobs that shape the sound. Output level and dry/wet mix are the module's common Post Gain and Mix.
 
-use eframe::egui::{Align2, Color32, FontId, Id, Rect, Shape, Stroke, Ui, pos2, vec2};
+use eframe::egui::{Align2, Color32, FontId, Id, Rect, Stroke, Ui, pos2, vec2};
 use honeydew_audio::analysis;
 use honeydew_audio::ott as o;
 
@@ -107,8 +107,8 @@ pub(crate) fn draw_bands(ui: &Ui, cx: &UiCtx, rect: Rect, ink: Color32, levels: 
         }
         let [input, output] = levels[b];
         let bar_w = col.width() * 0.16;
-        let x_in = col.center().x - bar_w * 1.1;
-        let x_out = col.center().x + bar_w * 0.2;
+        let x_in = col.left() + bar_w * 0.6;
+        let x_out = x_in + bar_w * 1.3;
         let bar =
             |x: f32, w: f32, level: f32| Rect::from_x_y_ranges(x..=x + w, db(level)..=db(-60.0));
         painter.rect_filled(
@@ -117,24 +117,37 @@ pub(crate) fn draw_bands(ui: &Ui, cx: &UiCtx, rect: Rect, ink: Color32, levels: 
             text.gamma_multiply(0.38),
         );
         painter.rect_filled(bar(x_out, bar_w * 1.2, output), m.u(0.06), ink);
-        // The arrow between the two bar tops: where the module moved the level, and which way.
-        let (from, to) = (db(input), db(output));
-        if (from - to).abs() > m.u(0.1) {
-            let color = if to < from { UP_COLOR } else { DOWN_COLOR };
-            let x = col.center().x + bar_w * 1.9;
-            painter.line_segment([pos2(x, from), pos2(x, to)], stroke(m.u(0.1), color));
-            let tip = if to < from { -m.u(0.3) } else { m.u(0.3) };
-            let half = m.u(0.25);
-            painter.add(Shape::convex_polygon(
-                vec![
-                    pos2(x, to),
-                    pos2(x - half, to - tip),
-                    pos2(x + half, to - tip),
-                ],
-                color,
-                Stroke::NONE,
-            ));
-        }
+        // What the module does, as two meters on the band's right side that move with the level: green UP (how far a
+        // quiet part is lifted, full at +24 dB), orange DOWN (how far a loud one is pressed, full at -12 dB).
+        let change = output - input;
+        let lift = (change.max(0.0) / 24.0).clamp(0.0, 1.0);
+        let press = ((-change).max(0.0) / 12.0).clamp(0.0, 1.0);
+        let meter_w = bar_w * 0.9;
+        let x_up = col.right() - meter_w * 2.4;
+        let x_down = col.right() - meter_w * 1.2;
+        let track = Rect::from_x_y_ranges(x_up..=x_down + meter_w, inner.top()..=inner.bottom());
+        painter.rect_filled(
+            track.expand2(vec2(m.u(0.05), 0.0)),
+            m.u(0.06),
+            text.gamma_multiply(0.06),
+        );
+        let height = inner.height();
+        painter.rect_filled(
+            Rect::from_x_y_ranges(
+                x_up..=x_up + meter_w,
+                (inner.bottom() - height * lift)..=inner.bottom(),
+            ),
+            m.u(0.05),
+            UP_COLOR,
+        );
+        painter.rect_filled(
+            Rect::from_x_y_ranges(
+                x_down..=x_down + meter_w,
+                inner.top()..=(inner.top() + height * press),
+            ),
+            m.u(0.05),
+            DOWN_COLOR,
+        );
         painter.text(
             pos2(col.center().x, rect.top() + head * 0.5),
             Align2::CENTER_CENTER,

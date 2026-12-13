@@ -48,14 +48,17 @@ pub const DEFAULTS: [f32; PARAMS] = [1.0, 0.7, 0.5, 0.5, 1.0, 1.0, 0.5, 0.5, 0.5
 pub const LOW_HZ: f32 = 88.3;
 pub const HIGH_HZ: f32 = 2500.0;
 /// Above this level (dB, per band) the downward compression works; below [`UP_DB`] the upward.
-pub const DOWN_DB: f32 = -24.0;
-pub const UP_DB: f32 = -36.0;
+pub const DOWN_DB: f32 = -28.0;
+pub const UP_DB: f32 = -34.0;
 /// The most the upward half lifts, dB, and the level under which it fades out (silence stays silent).
-pub const MAX_BOOST_DB: f32 = 30.0;
+pub const MAX_BOOST_DB: f32 = 40.0;
 pub const FLOOR_DB: f32 = -84.0;
+/// How hard the upward half lifts per dB under [`UP_DB`] at full amount: 1 brings a quiet part up to the line at full amount
+/// (more would turn the order of loud and quiet around).
+const UP_SLOPE: f32 = 1.0;
 /// The bands' detector times at Time 1×, ms: attack and release, low to high.
-const ATTACK_MS: [f32; 3] = [12.0, 8.0, 4.0];
-const RELEASE_MS: [f32; 3] = [160.0, 110.0, 70.0];
+const ATTACK_MS: [f32; 3] = [8.0, 5.0, 2.5];
+const RELEASE_MS: [f32; 3] = [100.0, 70.0, 45.0];
 
 /// In, Low, Mid and High, dB.
 pub fn gain_db(v: f32) -> f32 {
@@ -170,7 +173,7 @@ impl OttState {
                 change = -self.down * (db - DOWN_DB);
             } else if db < UP_DB {
                 let fade = ((db - FLOOR_DB) / 14.0).clamp(0.0, 1.0);
-                change = (self.up * (UP_DB - db)).min(MAX_BOOST_DB) * fade;
+                change = (self.up * UP_SLOPE * (UP_DB - db)).min(MAX_BOOST_DB) * fade;
             }
             let total = change + self.band_gain[b];
             let g = db_to_gain(total);
@@ -242,7 +245,7 @@ mod tests {
         // At full depth the two are within the gap between the two lines (12 dB) and a little.
         let loud = rms_db(1000.0, 0.5, &[(DEPTH, 1.0)]);
         let quiet = rms_db(1000.0, 0.001, &[(DEPTH, 1.0)]);
-        assert!(loud - quiet < 16.0, "{loud} − {quiet}");
+        assert!(loud - quiet < 14.0, "{loud} − {quiet}");
     }
 
     #[test]

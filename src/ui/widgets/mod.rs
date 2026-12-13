@@ -55,6 +55,7 @@ use crate::ui::popup::{self, PopupItem};
 use crate::ui::{Finger, MOUSE, UiCtx, fingers, focus_lost, gesture, primary_down_live};
 
 mod bubble;
+pub use bubble::set_help as set_bubble_help;
 pub use bubble::set_shown as set_value_bubble;
 mod button;
 pub(crate) use button::{brighter, pressed};
@@ -468,7 +469,9 @@ fn drag_control(
     let finger = (ui.data(|d| d.get_temp::<OtherFinger>(c.id.with("other finger"))))
         .filter(|h| h.dragging && h.pass == pass);
     let at = match response.interact_pointer_pos() {
-        Some(p) if dragged => Some((p, ui.input(|i| i.any_touches()))),
+        Some(p) if dragged || (response.is_pointer_button_down_on() && !menu_open) => {
+            Some((p, ui.input(|i| i.any_touches())))
+        }
         _ => finger.map(|h| (h.last, true)),
     };
     if let Some((at, touch)) = at {

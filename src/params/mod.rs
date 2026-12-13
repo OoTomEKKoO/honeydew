@@ -14,6 +14,7 @@ mod effects;
 mod effects_24_51;
 mod fm_mod;
 mod half_time;
+pub mod help;
 #[cfg(test)]
 mod inst_rows;
 #[cfg(test)]
