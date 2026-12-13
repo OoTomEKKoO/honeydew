@@ -22,7 +22,7 @@ const SCRUB: f32 = 1.3;
 const PAD: f32 = 0.4;
 const KNOBS: f32 = 2.8;
 /// The card's height in U: the tab strip, the rows and the card's header and bottom edge.
-pub const HEIGHT: f32 = 1.25 + BUTTONS + 4.0 * SCRUB + 3.0 * PAD + KNOBS + PAD + 1.5;
+pub const HEIGHT: f32 = 1.25 + BUTTONS + 3.0 * SCRUB + 3.0 * PAD + KNOBS + PAD + 1.5;
 /// With `EXPAND` the card is this much taller, for the roll.
 pub const EXPANDED_HEIGHT: f32 = HEIGHT + 9.0;
 /// The semitones the roll shows: two octaves and the top note.
@@ -42,7 +42,7 @@ fn knob_cell(id: u32, label: &'static str, param: usize) -> Part {
         .margins(0.1, 0.1, 0.1, 0.1)
 }
 
-/// A very soft dark plate behind a group of controls.
+/// A very soft light plate behind a group of controls.
 fn backdrop(
     ui: &mut Ui,
     cx: &UiCtx,
@@ -53,7 +53,7 @@ fn backdrop(
     _: Color32,
 ) -> Vec<usize> {
     ui.painter()
-        .rect_filled(rect, cx.m.u(0.6), Color32::from_black_alpha(46));
+        .rect_filled(rect, cx.m.u(0.6), Color32::from_white_alpha(9));
     Vec::new()
 }
 
@@ -85,13 +85,9 @@ pub(in crate::panels) fn panel() -> Panel {
                 .show(Show::Setting(EXPAND, 1)),
             // The pattern: which slot, which seed, whether the knobs rewrite it.
             group(15, scrub_part(4, scrubs_pattern)).h(Size::U(SCRUB + PAD)),
-            // The notes: scale, root, transpose, octave and the length.
-            group(
-                16,
-                vstack([scrub_part(5, scrubs_key), scrub_part(12, scrubs_shift)]),
-            )
-            .h(Size::U(2.0 * SCRUB + PAD)),
-            // How it plays.
+            // The notes: scale, root, octave and transpose.
+            group(16, scrub_part(5, scrubs_key)).h(Size::U(SCRUB + PAD)),
+            // How it plays: length, direction, rate and loop.
             group(17, scrub_part(13, scrubs_play)).h(Size::U(SCRUB + PAD)),
             group(
                 18,
@@ -346,16 +342,9 @@ fn scrub_row(
             changed.push(spec.param);
         }
         let pressed = ui.data(|d| d.get_temp::<bool>(down_id)).unwrap_or(false);
-        let fill = colors.control_fill.to_color32();
-        ui.painter().rect_filled(
-            r,
-            m.u(0.4),
-            if pressed {
-                fill.gamma_multiply(1.6)
-            } else {
-                fill
-            },
-        );
+        // Dark on the group's light plate.
+        let fill = Color32::from_black_alpha(if pressed { 120 } else { 80 });
+        ui.painter().rect_filled(r, m.u(0.4), fill);
         let text = colors.text.to_color32();
         ui.painter().text(
             pos2(r.left() + m.u(0.4), r.center().y),
@@ -472,29 +461,9 @@ fn scrubs_key(
     _ink: Color32,
 ) -> Vec<usize> {
     let mut scale = names(s::SCALE, "SCALE", &s::SCALES);
-    scale.span = 1.5;
+    scale.span = 1.7;
     let mut root = names(s::ROOT, "ROOT", &s::ROOTS);
-    root.span = 0.75;
-    scrub_row(
-        ui,
-        cx,
-        id,
-        rect,
-        module,
-        &[scale, root, numbers(s::TRANSPOSE, "TRANSPOSE", 25, -12, "")],
-    )
-}
-
-/// Row three: the octave and the pattern length.
-fn scrubs_shift(
-    ui: &mut Ui,
-    cx: &UiCtx,
-    id: Id,
-    rect: Rect,
-    module: &mut ModuleInstance,
-    _: &mut PanelState,
-    _ink: Color32,
-) -> Vec<usize> {
+    root.span = 0.6;
     scrub_row(
         ui,
         cx,
@@ -502,13 +471,15 @@ fn scrubs_shift(
         rect,
         module,
         &[
+            scale,
+            root,
             numbers(s::OCTAVE, "OCTAVE", 5, -2, ""),
-            names(s::LENGTH, "LENGTH", &LENGTHS),
+            numbers(s::TRANSPOSE, "TRANSPOSE", 25, -12, ""),
         ],
     )
 }
 
-/// Row four: direction, rate and loop.
+/// Row three: the length, the direction, the rate and the loop.
 fn scrubs_play(
     ui: &mut Ui,
     cx: &UiCtx,
@@ -525,6 +496,7 @@ fn scrubs_play(
         rect,
         module,
         &[
+            names(s::LENGTH, "LENGTH", &LENGTHS),
             names(s::DIRECTION, "DIR", &["FWD", "BWD", "PING", "RAND"]),
             names(s::RATE, "RATE", &s::RATE_NAMES),
             names(s::LOOP, "LOOP", &["RST", "FREE"]),
