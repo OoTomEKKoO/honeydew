@@ -18,7 +18,7 @@
 //! The step that sounds is lit by a thin outline; there is no line running through the window.
 
 use eframe::egui::{
-    Align2, Color32, FontId, Id, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Ui, pos2, vec2,
+    Align2, Color32, FontId, Id, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2,
 };
 use honeydew_audio::analysis;
 use honeydew_audio::trance_gate as g;
@@ -28,7 +28,7 @@ use crate::metrics::FontSize;
 use crate::panels::build::*;
 use crate::panels::{Ink, PanelState};
 use crate::song::ModuleInstance;
-use crate::ui::UiCtx;
+use crate::ui::{Touch, UiCtx, touches};
 
 /// The rows' heights in U: the window (it takes what the card has over, more when expanded), the actions row, the
 /// switches row, the step length list, the knobs.
@@ -355,48 +355,60 @@ fn window(
     let mut edited = Vec::new();
     // Editing is off while the engine makes the patterns.
     if !auto {
-        let response = ui.interact(rect, id, Sense::click_and_drag());
+        // Any finger works, also while another one holds a keyboard key.
+        ui.interact(rect, id, Sense::click_and_drag());
         let last_id = id.with("last painted");
         let mut changed = [false; 2];
-        if let Some(p) = response.interact_pointer_pos() {
-            if response.clicked() {
-                if let Some((lane, i)) =
-                    layout.link_hit(p, m.u(0.5).min(layout.cell(0, 0).width() * 0.5))
-                {
-                    patterns[lane].toggle_tie(i);
-                    changed[lane] = true;
-                } else if let Some((lane, i)) = layout.bar_at(p) {
-                    let bar = layout.parts(lane, i).0;
-                    patterns[lane].tap(i, level_at(bar, p.y));
-                    changed[lane] = true;
+        let mut ticked = false;
+        for touch in touches(ui, id) {
+            match touch {
+                Touch::Press(_) => {
+                    ui.data_mut(|d| d.remove::<(usize, usize)>(last_id));
                 }
-            } else if response.dragged() {
-                // The steps the finger crossed since the last frame (in its lane) all take the height under it.
-                if let Some((lane, i)) = layout.bar_at(p) {
-                    let bar = layout.parts(lane, i).0;
-                    let level = level_at(bar, p.y);
-                    let last: Option<(usize, usize)> = ui.data(|d| d.get_temp(last_id));
-                    let (a, b) = match last {
-                        Some((l, j)) if l == lane => (j.min(i), j.max(i)),
-                        _ => (i, i),
-                    };
-                    for j in a..=b {
-                        patterns[lane].paint(j, level);
+                Touch::Release {
+                    at: p, tap: true, ..
+                } => {
+                    if let Some((lane, i)) =
+                        layout.link_hit(p, m.u(0.5).min(layout.cell(0, 0).width() * 0.5))
+                    {
+                        patterns[lane].toggle_tie(i);
+                        changed[lane] = true;
+                        ticked = true;
+                    } else if let Some((lane, i)) = layout.bar_at(p) {
+                        let bar = layout.parts(lane, i).0;
+                        patterns[lane].tap(i, level_at(bar, p.y));
+                        changed[lane] = true;
+                        ticked = true;
                     }
-                    ui.data_mut(|d| d.insert_temp(last_id, (lane, i)));
-                    changed[lane] = true;
+                }
+                Touch::Release { .. } => {
+                    ui.data_mut(|d| d.remove::<(usize, usize)>(last_id));
+                }
+                Touch::Drag(p, _) => {
+                    // The steps the finger crossed since the last step (in its lane) all take the height under it.
+                    if let Some((lane, i)) = layout.bar_at(p) {
+                        let bar = layout.parts(lane, i).0;
+                        let level = level_at(bar, p.y);
+                        let last: Option<(usize, usize)> = ui.data(|d| d.get_temp(last_id));
+                        let (a, b) = match last {
+                            Some((l, j)) if l == lane => (j.min(i), j.max(i)),
+                            _ => (i, i),
+                        };
+                        for j in a..=b {
+                            patterns[lane].paint(j, level);
+                        }
+                        ui.data_mut(|d| d.insert_temp(last_id, (lane, i)));
+                        changed[lane] = true;
+                    }
                 }
             }
-        }
-        if response.drag_stopped() || !response.dragged() {
-            ui.data_mut(|d| d.remove::<(usize, usize)>(last_id));
         }
         for lane in 0..lanes {
             if changed[lane] {
                 edited.extend(patterns[lane].write(&mut module.params, lane));
             }
         }
-        if response.clicked() && !edited.is_empty() {
+        if ticked && !edited.is_empty() {
             crate::haptics::fine(ui.ctx());
         }
     }
@@ -549,9 +561,23 @@ fn pills(
         let w = room * weights[k] / total;
         let r = Rect::from_min_size(pos2(x, rect.top()), vec2(w, rect.height()));
         x += w + gap;
-        let response = ui.interact(r, id.with(k), Sense::click());
+        ui.interact(r, id.with(k), Sense::click());
+        let down_id = id.with((k, "pill down"));
+        for touch in touches(ui, id.with(k)) {
+            match touch {
+                Touch::Press(_) => ui.data_mut(|d| d.insert_temp(down_id, true)),
+                Touch::Release { tap, .. } => {
+                    ui.data_mut(|d| d.remove::<bool>(down_id));
+                    if tap {
+                        picked = Some(k);
+                    }
+                }
+                Touch::Drag(..) => {}
+            }
+        }
+        let pressed = ui.data(|d| d.get_temp::<bool>(down_id)).unwrap_or(false);
         let fill = colors.control_fill.to_color32();
-        let fill = if response.is_pointer_button_down_on() {
+        let fill = if pressed {
             fill.gamma_multiply(1.6)
         } else {
             fill
@@ -564,9 +590,6 @@ fn pills(
             m.font_id(FontSize::Pt10),
             colors.text.to_color32().gamma_multiply(0.75),
         );
-        if response.clicked() {
-            picked = Some(k);
-        }
     }
     picked
 }
@@ -627,25 +650,15 @@ fn scrubs(
     if module.params.len() < g::PARAMS {
         return Vec::new();
     }
+    // Short words only: a caption and its value must fit side by side in a third of the card, without arrows.
     let specs: [(usize, &str, &[&str]); 3] = [
         (
             g::MODE,
             "MODE",
-            &[
-                "FORWARD",
-                "BACKWARD",
-                "PING-PONG",
-                "PENDULUM",
-                "RANDOM",
-                "DRUNK",
-            ],
+            &["FWD", "BWD", "PING", "PEND", "RAND", "DRUNK"],
         ),
-        (
-            g::REGEN,
-            "NEW PATTERN",
-            &["MANUAL", "EACH ROUND", "EVERY 2", "EVERY 4", "EVERY 8"],
-        ),
-        (g::LANES, "LANES", &["LINKED", "SPLIT"]),
+        (g::REGEN, "NEW", &["MAN", "EACH", "2", "4", "8"]),
+        (g::LANES, "LANES", &["LNK", "SPLIT"]),
     ];
     let (m, colors) = (cx.m, &cx.theme.colors);
     let gap = m.u(0.25);
@@ -656,30 +669,41 @@ fn scrubs(
             pos2(rect.left() + (w + gap) * k as f32, rect.top()),
             vec2(w, rect.height()),
         );
-        let response = ui.interact(r, id.with(k), Sense::click_and_drag());
+        ui.interact(r, id.with(k), Sense::click_and_drag());
         let count = items.len();
         let current = ((count - 1) as f32 * module.params[*param].clamp(0.0, 1.0)).round() as usize;
-        // A drag up goes on through the items, a drag down back; a tap goes on, round the end.
-        let acc_id = id.with((k, "scrub"));
+        // A drag up goes on through the items, a drag down back; a tap goes on, round the end. Any finger works.
+        let (acc_id, down_id) = (id.with((k, "scrub")), id.with((k, "scrub down")));
         let mut next = current;
-        if response.dragged() {
-            let step = m.u(0.7);
-            let mut acc: f32 = ui.data(|d| d.get_temp(acc_id)).unwrap_or(0.0);
-            acc -= response.drag_delta().y;
-            while acc >= step {
-                next = (next + 1).min(count - 1);
-                acc -= step;
+        for touch in touches(ui, id.with(k)) {
+            match touch {
+                Touch::Press(_) => {
+                    ui.data_mut(|d| {
+                        d.insert_temp(acc_id, 0.0f32);
+                        d.insert_temp(down_id, true);
+                    });
+                }
+                Touch::Drag(_, delta) => {
+                    let step = m.u(0.7);
+                    let mut acc: f32 = ui.data(|d| d.get_temp(acc_id)).unwrap_or(0.0);
+                    acc -= delta.y;
+                    while acc >= step {
+                        next = (next + 1).min(count - 1);
+                        acc -= step;
+                    }
+                    while acc <= -step {
+                        next = next.saturating_sub(1);
+                        acc += step;
+                    }
+                    ui.data_mut(|d| d.insert_temp(acc_id, acc));
+                }
+                Touch::Release { tap, .. } => {
+                    if tap {
+                        next = (next + 1) % count;
+                    }
+                    ui.data_mut(|d| d.remove::<bool>(down_id));
+                }
             }
-            while acc <= -step {
-                next = next.saturating_sub(1);
-                acc += step;
-            }
-            ui.data_mut(|d| d.insert_temp(acc_id, acc));
-        } else {
-            ui.data_mut(|d| d.remove::<f32>(acc_id));
-        }
-        if response.clicked() {
-            next = (current + 1) % count;
         }
         if next != current {
             crate::haptics::fine(ui.ctx());
@@ -687,15 +711,16 @@ fn scrubs(
             module.params[*param] = value;
             changed.push(*param);
         }
+        let pressed = ui.data(|d| d.get_temp::<bool>(down_id)).unwrap_or(false);
         let fill = colors.control_fill.to_color32();
-        let fill = if response.is_pointer_button_down_on() {
+        let fill = if pressed {
             fill.gamma_multiply(1.6)
         } else {
             fill
         };
         ui.painter().rect_filled(r, m.u(0.4), fill);
         let text = colors.text.to_color32();
-        // The caption small and pale, the value in the module's colour; two small arrows say it scrubs.
+        // The caption small and pale, the value in the module's colour; no arrows, the caption is short.
         ui.painter().text(
             pos2(r.left() + m.u(0.4), r.center().y),
             Align2::LEFT_CENTER,
@@ -705,23 +730,12 @@ fn scrubs(
         );
         let shown = items[next.min(count - 1)];
         ui.painter().text(
-            pos2(r.right() - m.u(0.9), r.center().y),
+            pos2(r.right() - m.u(0.4), r.center().y),
             Align2::RIGHT_CENTER,
             shown,
             m.font_id(FontSize::Pt10),
             ink,
         );
-        let ax = r.right() - m.u(0.5);
-        let half = m.u(0.12);
-        for (dy, up) in [(-m.u(0.17), true), (m.u(0.17), false)] {
-            let y = r.center().y + dy;
-            let tip = if up { y - half } else { y + half };
-            ui.painter().add(Shape::convex_polygon(
-                vec![pos2(ax, tip), pos2(ax - half, y), pos2(ax + half, y)],
-                text.gamma_multiply(0.45),
-                Stroke::NONE,
-            ));
-        }
     }
     changed
 }

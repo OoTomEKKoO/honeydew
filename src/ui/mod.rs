@@ -333,6 +333,89 @@ pub fn fingers_on(ui: &egui::Ui, on: impl Fn(egui::Id) -> bool) -> Vec<Finger> {
         })
         .collect()
 }
+/// One step of the finger that holds a control ([`touches`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Touch {
+    /// The finger went down on the control.
+    Press(egui::Pos2),
+    /// The finger moved past egui's click distance: where it is now and how far it went since the last step.
+    Drag(egui::Pos2, egui::Vec2),
+    /// The finger lifted: a `tap` when it never left the click distance, a `double` tap when the one before was just
+    /// before and close.
+    Release {
+        at: egui::Pos2,
+        tap: bool,
+        double: bool,
+    },
+}
+
+/// A custom control's gesture of ONE finger, whichever finger it is: egui's pointer follows the first finger down only,
+/// so a window or a display that reads `Response::dragged` is dead while another finger holds a keyboard key. This reads
+/// the touches themselves ([`fingers`]) instead; the mouse is one finger as well. Call `ui.interact(rect, id, ..)` first,
+/// so that `id` is a widget a finger can go down on. A frame without the control, or a focus loss, lets the finger go.
+pub fn touches(ui: &egui::Ui, id: egui::Id) -> Vec<Touch> {
+    #[derive(Clone, Copy)]
+    struct Held {
+        finger: u64,
+        origin: egui::Pos2,
+        last: egui::Pos2,
+        dragging: bool,
+        pass: u64,
+    }
+    const DOUBLE_S: f64 = 0.35;
+    let (key, tap_key) = (id.with("touch held"), id.with("touch last tap"));
+    let pass = ui.ctx().cumulative_pass_nr();
+    let mut held = (ui.data(|d| d.get_temp::<Held>(key)))
+        .filter(|h| h.pass + 1 == pass && !ui.input(focus_lost));
+    let click = ui.ctx().options(|o| o.input_options.max_click_dist);
+    let mut out = Vec::new();
+    for f in fingers(ui, id) {
+        match f {
+            Finger::Down(finger, at) if held.is_none() => {
+                held = Some(Held {
+                    finger,
+                    origin: at,
+                    last: at,
+                    dragging: false,
+                    pass,
+                });
+                out.push(Touch::Press(at));
+            }
+            Finger::Move(finger, at) => {
+                if let Some(h) = held.as_mut().filter(|h| h.finger == finger)
+                    && (h.dragging || at.distance(h.origin) > click)
+                {
+                    out.push(Touch::Drag(at, at - h.last));
+                    (h.last, h.dragging) = (at, true);
+                }
+            }
+            Finger::Up(finger, at) => {
+                if let Some(h) = held.filter(|h| h.finger == finger) {
+                    let tap = !h.dragging;
+                    let now = ui.input(|i| i.time);
+                    let before = ui.data(|d| d.get_temp::<(f64, egui::Pos2)>(tap_key));
+                    let double = tap
+                        && before.is_some_and(|(t, p)| {
+                            now - t < DOUBLE_S && p.distance(at) <= 4.0 * click
+                        });
+                    ui.data_mut(|d| match (tap, double) {
+                        (true, false) => d.insert_temp(tap_key, (now, at)),
+                        _ => d.remove::<(f64, egui::Pos2)>(tap_key),
+                    });
+                    out.push(Touch::Release { at, tap, double });
+                    held = None;
+                }
+            }
+            _ => {}
+        }
+    }
+    ui.data_mut(|d| match held {
+        Some(h) => d.insert_temp(key, Held { pass, ..h }),
+        None => d.remove::<Held>(key),
+    });
+    out
+}
+
 // Keyboard focus and the focus cursor.
 pub mod focus;
 // The browsers' search bar.

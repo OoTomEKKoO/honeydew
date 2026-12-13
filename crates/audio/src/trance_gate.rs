@@ -110,6 +110,9 @@ pub fn steps_value(n: usize) -> f32 {
     (n.clamp(1, MAX_STEPS) - 1) as f32 / (MAX_STEPS - 1) as f32
 }
 
+/// The fixed second smoothing stage's time constant, in ms (see `TranceGateState::out`).
+const SOFT_MS: f32 = 0.8;
+
 /// Attack and Release times in ms.
 pub fn time_ms(v: f32) -> f32 {
     0.5 * 100f32.powf(v.clamp(0.0, 1.0))
@@ -244,6 +247,10 @@ pub struct TranceGateState {
     beat: f64,
     beat_step: f64,
     gain: [f32; 2],
+    /// The second smoothing stage: `gain` followed by a fixed one-pole, so the curve has no kink at an edge (a single
+    /// one-pole starts with its steepest slope, which clicks with short times).
+    out: [f32; 2],
+    soft: f32,
     /// A key went down with none held: the clock restarts at the next block (while the transport stands still).
     restart: bool,
     keys_down: bool,
@@ -280,6 +287,8 @@ impl TranceGateState {
             beat: 0.0,
             beat_step: 0.0,
             gain: [1.0; 2],
+            out: [1.0; 2],
+            soft: 0.0,
             restart: false,
             keys_down: false,
             last_k: i64::MIN,
@@ -319,6 +328,7 @@ impl TranceGateState {
         let coef = |ms: f32| (-1000.0 / (ms * sample_rate)).exp();
         self.attack = coef(time_ms(v(ATTACK)));
         self.release = coef(time_ms(v(RELEASE)));
+        self.soft = coef(SOFT_MS);
         // What plays follows the params until a renewal replaces it.
         if self.regen == 0 {
             self.levels = self.base_levels;
@@ -332,6 +342,7 @@ impl TranceGateState {
 
     pub fn reset(&mut self) {
         self.gain = [1.0; 2];
+        self.out = [1.0; 2];
         self.last_k = i64::MIN;
         self.group = None;
     }
@@ -460,8 +471,13 @@ impl TranceGateState {
             };
             *gain = flush(target + coef * (*gain - target));
         }
+        // The second stage rounds the corner of every edge, whatever the times: no click at a wrap, a restart or a
+        // jump, nor with the shortest attack or release.
+        for (out, gain) in self.out.iter_mut().zip(self.gain) {
+            *out = flush(gain + self.soft * (*out - gain));
+        }
         self.beat += self.beat_step;
-        (l * self.gain[0], r * self.gain[1])
+        (l * self.out[0], r * self.out[1])
     }
 }
 
@@ -493,6 +509,33 @@ mod tests {
             effect.process(l, r, context).unwrap();
         }
         (0..steps).map(|k| left[(k + 1) * per - 1]).collect()
+    }
+
+    #[test]
+    fn the_gain_never_jumps_even_with_the_shortest_times_and_a_wrap() {
+        let mut effect = AudioEffect::new(TRANCE_GATE, RATE_HZ).unwrap();
+        effect.set_parameter(RATE, 0.0).unwrap(); // 1/32: very short steps
+        effect.set_parameter(STEPS, steps_value(2)).unwrap();
+        effect.set_parameter(ATTACK, 0.0).unwrap();
+        effect.set_parameter(RELEASE, 0.0).unwrap();
+        effect.set_parameter(LEVEL0, 1.0).unwrap();
+        effect.set_parameter(LEVEL0 + 1, 0.0).unwrap();
+        let mut left = vec![1.0f32; 48_000];
+        let mut right = left.clone();
+        for (i, (l, r)) in left.chunks_mut(480).zip(right.chunks_mut(480)).enumerate() {
+            let context = ProcessContext {
+                sample_rate: RATE_HZ,
+                tempo_bpm: 120.0,
+                start_beat: i as f64 * 480.0 / RATE_HZ as f64 * 2.0,
+                playing: true,
+            };
+            effect.process(l, r, context).unwrap();
+        }
+        let worst = left
+            .windows(2)
+            .map(|w| (w[1] - w[0]).abs())
+            .fold(0.0, f32::max);
+        assert!(worst < 0.03, "a jump of {worst} between two samples");
     }
 
     #[test]

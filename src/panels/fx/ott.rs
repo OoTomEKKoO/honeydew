@@ -11,7 +11,7 @@ use crate::metrics::FontSize;
 use crate::panels::build::*;
 use crate::panels::{Ink, PanelState};
 use crate::song::ModuleInstance;
-use crate::ui::UiCtx;
+use crate::ui::{Touch, UiCtx, touches};
 
 /// The panel's rows in U: the picture, the band levels, the five knobs.
 const ROWS: [f32; 3] = [5.4, 2.2, 2.9];
@@ -88,45 +88,54 @@ fn picture(
         let band_at = |x: f32| (((x - inner.left()) / third).floor().max(0.0) as usize).min(2);
         let y_of = |db: f32| inner.top() + inner.height() * (-db.clamp(-60.0, 0.0) / 60.0);
         let db_of = |y: f32| -60.0 * ((y - inner.top()) / inner.height().max(1.0)).clamp(0.0, 1.0);
-        let response = ui.interact(rect, id, Sense::click_and_drag());
+        // Any finger works, also while another one holds a keyboard key (egui's pointer follows the first only).
+        ui.interact(rect, id, Sense::click_and_drag());
         let grab_id = id.with("grabbed line");
         let params = module.params.clone();
         let knob = |i: usize| params[i];
-        if response.drag_started()
-            && let Some(p) = response.interact_pointer_pos()
-        {
-            let b = band_at(p.x);
-            let (down, up) = lines_of(&params)[b];
-            let is_down = (y_of(down) - p.y).abs() <= (y_of(up) - p.y).abs();
-            ui.data_mut(|d| d.insert_temp(grab_id, (b, is_down)));
-        }
-        if response.dragged()
-            && let Some(p) = response.interact_pointer_pos()
-            && let Some((b, is_down)) = ui.data(|d| d.get_temp::<(usize, bool)>(grab_id))
-        {
-            let db = db_of(p.y);
-            let (knob_line, at) = if is_down {
-                (o::down_threshold(knob(o::DOWN)), o::DOWN_OFF + b)
-            } else {
-                (o::up_threshold(knob(o::UP)), o::UP_OFF + b)
-            };
-            let value = o::offset_for(db, knob_line);
-            if module.params[at] != value {
-                module.params[at] = value;
-                changed.push(at);
-            }
-        }
-        if response.drag_stopped() {
-            ui.data_mut(|d| d.remove::<(usize, bool)>(grab_id));
-        }
-        if response.double_clicked()
-            && let Some(p) = response.interact_pointer_pos()
-        {
-            let b = band_at(p.x);
-            for at in [o::DOWN_OFF + b, o::UP_OFF + b] {
-                if module.params[at] != 0.5 {
-                    module.params[at] = 0.5;
-                    changed.push(at);
+        for touch in touches(ui, id) {
+            match touch {
+                Touch::Press(p) => {
+                    let b = band_at(p.x);
+                    let (down, up) = lines_of(&params)[b];
+                    let is_down = (y_of(down) - p.y).abs() <= (y_of(up) - p.y).abs();
+                    ui.data_mut(|d| d.insert_temp(grab_id, (b, is_down)));
+                    crate::haptics::fine(ui.ctx());
+                }
+                Touch::Drag(p, _) => {
+                    let Some((b, is_down)) = ui.data(|d| d.get_temp::<(usize, bool)>(grab_id))
+                    else {
+                        continue;
+                    };
+                    let db = db_of(p.y);
+                    let (knob_line, at) = if is_down {
+                        (o::down_threshold(knob(o::DOWN)), o::DOWN_OFF + b)
+                    } else {
+                        (o::up_threshold(knob(o::UP)), o::UP_OFF + b)
+                    };
+                    let value = o::offset_for(db, knob_line);
+                    if module.params[at] != value {
+                        // A tick for every whole dB the line crosses.
+                        let step = |v: f32| ((v - 0.5) * 2.0 * o::OFFSET_DB).round() as i32;
+                        if step(module.params[at]) != step(value) {
+                            crate::haptics::fine(ui.ctx());
+                        }
+                        module.params[at] = value;
+                        changed.push(at);
+                    }
+                }
+                Touch::Release { at, double, .. } => {
+                    ui.data_mut(|d| d.remove::<(usize, bool)>(grab_id));
+                    if double {
+                        let b = band_at(at.x);
+                        for i in [o::DOWN_OFF + b, o::UP_OFF + b] {
+                            if module.params[i] != 0.5 {
+                                module.params[i] = 0.5;
+                                changed.push(i);
+                                crate::haptics::fine(ui.ctx());
+                            }
+                        }
+                    }
                 }
             }
         }
