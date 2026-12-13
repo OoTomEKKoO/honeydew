@@ -20,6 +20,9 @@ const MODES: &[&str] = &[
 ];
 const REGENS: &[&str] = &["Off", "Every round", "Every 2", "Every 4", "Every 8"];
 
+/// One pattern for both channels, or one for each.
+const LANES: &[&str] = &["Linked", "Split"];
+
 static PARAM_SPECS: [P; g::PARAMS] = {
     let mut p = [P::plain("", 0.0); g::PARAMS];
     p[0] = P::ENABLE;
@@ -61,8 +64,11 @@ static PARAM_SPECS: [P; g::PARAMS] = {
         g::DEFAULTS[g::SWING],
         Display::linear(0.0, 100.0, 0, " %"),
     );
+    p[g::LANES] = P::menu("Lanes", g::DEFAULTS[g::LANES], LANES);
     let mut i = 0;
     while i < g::MAX_STEPS {
+        p[g::R_LEVEL0 + i] = P::plain("", g::DEFAULTS[g::R_LEVEL0 + i]);
+        p[g::R_TIE0 + i] = P::plain("", 0.0);
         p[g::LEVEL0 + i] = P::plain("", g::DEFAULTS[g::LEVEL0 + i]);
         p[g::TIE0 + i] = P::plain("", 0.0);
         i += 1;

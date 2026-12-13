@@ -23,6 +23,24 @@ static PARAM_SPECS: [P; o::PARAMS] = {
     p[o::LOW] = P::cont("Low", o::DEFAULTS[o::LOW], DECIBELS);
     p[o::MID] = P::cont("Mid", o::DEFAULTS[o::MID], DECIBELS);
     p[o::HIGH] = P::cont("High", o::DEFAULTS[o::HIGH], DECIBELS);
+    // The bands' own lines, moved by dragging them in the picture (the knobs' lines stay): ±24 dB.
+    let names = [
+        "Low Down",
+        "Mid Down",
+        "High Down",
+        "Low Up",
+        "Mid Up",
+        "High Up",
+    ];
+    let mut b = 0;
+    while b < 6 {
+        p[o::DOWN_OFF + b] = P::cont(
+            names[b],
+            o::DEFAULTS[o::DOWN_OFF + b],
+            Display::linear(-24.0, 24.0, 1, " dB"),
+        );
+        b += 1;
+    }
     p
 };
 

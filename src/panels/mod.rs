@@ -87,6 +87,16 @@ pub fn fx_trance_gate_height() -> f32 {
     fx::trance_gate::HEIGHT
 }
 
+/// The card height of an expanded Trance Gate, in U.
+pub fn fx_trance_gate_expanded_height() -> f32 {
+    fx::trance_gate::EXPANDED_HEIGHT
+}
+
+/// Whether a Trance Gate's panel `state` has `EXPAND` on.
+pub fn trance_gate_expanded(state: &PanelState) -> bool {
+    fx::trance_gate::expanded(state)
+}
+
 /// The OTT's band picture, for the preview pictures ([`crate::ui::snapshot`]).
 #[cfg(test)]
 pub(crate) use fx::ott::draw_bands as fx_ott_draw;

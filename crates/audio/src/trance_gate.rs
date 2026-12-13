@@ -47,7 +47,12 @@ pub const MODE: usize = TIE0 + MAX_STEPS;
 pub const REGEN: usize = MODE + 1;
 pub const DENSITY: usize = MODE + 2;
 pub const SWING: usize = MODE + 3;
-pub const PARAMS: usize = MODE + 4;
+/// Added after those: [`LANES`] (0 linked: one pattern for both channels; above ½ split: the left channel has the pattern
+/// above, the right channel its own from [`R_LEVEL0`] and [`R_TIE0`], laid out as the left one).
+pub const LANES: usize = MODE + 4;
+pub const R_LEVEL0: usize = LANES + 1;
+pub const R_TIE0: usize = R_LEVEL0 + MAX_STEPS;
+pub const PARAMS: usize = R_TIE0 + MAX_STEPS;
 
 /// The play modes: forward, backward, ping-pong (the ends sound twice), pendulum (the ends once), random, drunk (one step
 /// either way or stay).
@@ -82,6 +87,7 @@ const fn defaults() -> [f32; PARAMS] {
     let mut i = 0;
     while i < PATTERN.len() {
         d[LEVEL0 + i] = PATTERN[i];
+        d[R_LEVEL0 + i] = PATTERN[i];
         i += 1;
     }
     d
@@ -194,14 +200,19 @@ fn step_for(mode: usize, n: usize, k: i64) -> usize {
 
 /// The level step `i` really has: a tied step takes the one before it (a chain of ties goes back to its head).
 pub fn effective_levels(params: &[f32]) -> [f32; MAX_STEPS] {
+    effective_levels_at(params, LEVEL0, TIE0)
+}
+
+/// [`effective_levels`] of the lane whose levels start at `level0` and ties at `tie0`.
+pub fn effective_levels_at(params: &[f32], level0: usize, tie0: usize) -> [f32; MAX_STEPS] {
     let mut out = [0.0; MAX_STEPS];
     for i in 0..MAX_STEPS {
         let level = params
-            .get(LEVEL0 + i)
+            .get(level0 + i)
             .copied()
             .unwrap_or(0.0)
             .clamp(0.0, 1.0);
-        let tied = i > 0 && params.get(TIE0 + i).copied().unwrap_or(0.0) > 0.5;
+        let tied = i > 0 && params.get(tie0 + i).copied().unwrap_or(0.0) > 0.5;
         out[i] = if tied { out[i - 1] } else { level };
     }
     out
@@ -214,6 +225,12 @@ pub struct TranceGateState {
     base_ties: [bool; MAX_STEPS],
     levels: [f32; MAX_STEPS],
     ties: [bool; MAX_STEPS],
+    /// The right lane's, the same as the left one's unless the lanes are split.
+    base_levels_r: [f32; MAX_STEPS],
+    base_ties_r: [bool; MAX_STEPS],
+    levels_r: [f32; MAX_STEPS],
+    ties_r: [bool; MAX_STEPS],
+    split: bool,
     steps: usize,
     step_beats: f64,
     mode: usize,
@@ -226,7 +243,7 @@ pub struct TranceGateState {
     /// The clock, in beats: the song's while it plays, else its own (restarted by the first key).
     beat: f64,
     beat_step: f64,
-    gain: f32,
+    gain: [f32; 2],
     /// A key went down with none held: the clock restarts at the next block (while the transport stands still).
     restart: bool,
     keys_down: bool,
@@ -246,6 +263,11 @@ impl TranceGateState {
             base_ties: [false; MAX_STEPS],
             levels: [1.0; MAX_STEPS],
             ties: [false; MAX_STEPS],
+            base_levels_r: [1.0; MAX_STEPS],
+            base_ties_r: [false; MAX_STEPS],
+            levels_r: [1.0; MAX_STEPS],
+            ties_r: [false; MAX_STEPS],
+            split: false,
             steps: 16,
             step_beats: 0.25,
             mode: 0,
@@ -257,7 +279,7 @@ impl TranceGateState {
             release: 0.0,
             beat: 0.0,
             beat_step: 0.0,
-            gain: 1.0,
+            gain: [1.0; 2],
             restart: false,
             keys_down: false,
             last_k: i64::MIN,
@@ -277,6 +299,16 @@ impl TranceGateState {
         for i in 0..MAX_STEPS {
             self.base_ties[i] = i > 0 && v(TIE0 + i) > 0.5;
         }
+        self.split = v(LANES) > 0.5;
+        if self.split {
+            self.base_levels_r = effective_levels_at(params, R_LEVEL0, R_TIE0);
+            for i in 0..MAX_STEPS {
+                self.base_ties_r[i] = i > 0 && v(R_TIE0 + i) > 0.5;
+            }
+        } else {
+            self.base_levels_r = self.base_levels;
+            self.base_ties_r = self.base_ties;
+        }
         self.steps = steps_of(v(STEPS));
         self.step_beats = RATES[rate_index(v(RATE))];
         self.mode = mode_index(v(MODE));
@@ -291,13 +323,15 @@ impl TranceGateState {
         if self.regen == 0 {
             self.levels = self.base_levels;
             self.ties = self.base_ties;
+            self.levels_r = self.base_levels_r;
+            self.ties_r = self.base_ties_r;
             self.group = None;
         }
         self.dirty = true;
     }
 
     pub fn reset(&mut self) {
-        self.gain = 1.0;
+        self.gain = [1.0; 2];
         self.last_k = i64::MIN;
         self.group = None;
     }
@@ -327,7 +361,7 @@ impl TranceGateState {
 
     /// The step that sounds now and the pattern that plays, for the card: step, length, levels, ties.
     pub fn shown(&self, slab: &mut [f32]) {
-        if slab.len() < 2 + 2 * MAX_STEPS {
+        if slab.len() < 2 + 4 * MAX_STEPS {
             return;
         }
         slab[0] = self.step as f32;
@@ -335,6 +369,8 @@ impl TranceGateState {
         for i in 0..MAX_STEPS {
             slab[2 + i] = self.levels[i];
             slab[2 + MAX_STEPS + i] = if self.ties[i] { 1.0 } else { 0.0 };
+            slab[2 + 2 * MAX_STEPS + i] = self.levels_r[i];
+            slab[2 + 3 * MAX_STEPS + i] = if self.ties_r[i] { 1.0 } else { 0.0 };
         }
     }
 
@@ -368,6 +404,22 @@ impl TranceGateState {
             self.levels[i] = 0.0;
             self.ties[i] = false;
         }
+        if self.split {
+            // The right lane has a pattern of its own, from another seed.
+            random_pattern(
+                group as u64 ^ 0x0052_4947_4854,
+                self.density,
+                &mut self.levels_r[..n],
+                &mut self.ties_r[..n],
+            );
+            for i in n..MAX_STEPS {
+                self.levels_r[i] = 0.0;
+                self.ties_r[i] = false;
+            }
+        } else {
+            self.levels_r = self.levels;
+            self.ties_r = self.ties;
+        }
         self.dirty = false;
     }
 
@@ -397,15 +449,19 @@ impl TranceGateState {
             };
             self.last_k = k;
         }
-        let target = 1.0 - self.depth * (1.0 - self.levels[self.step.min(MAX_STEPS - 1)]);
-        let coef = if target > self.gain {
-            self.attack
-        } else {
-            self.release
-        };
-        self.gain = flush(target + coef * (self.gain - target));
+        let at = self.step.min(MAX_STEPS - 1);
+        let levels = [self.levels[at], self.levels_r[at]];
+        for (gain, level) in self.gain.iter_mut().zip(levels) {
+            let target = 1.0 - self.depth * (1.0 - level);
+            let coef = if target > *gain {
+                self.attack
+            } else {
+                self.release
+            };
+            *gain = flush(target + coef * (*gain - target));
+        }
         self.beat += self.beat_step;
-        (l * self.gain, r * self.gain)
+        (l * self.gain[0], r * self.gain[1])
     }
 }
 
@@ -609,7 +665,7 @@ mod tests {
                     playing: true,
                 });
                 state.process_frame(1.0, 1.0);
-                let mut slab = [0.0; 2 + 2 * MAX_STEPS];
+                let mut slab = [0.0; 2 + 4 * MAX_STEPS];
                 state.shown(&mut slab);
                 let mut levels = [0.0; MAX_STEPS];
                 levels.copy_from_slice(&slab[2..2 + MAX_STEPS]);
@@ -652,5 +708,33 @@ mod tests {
         for i in 1..32 {
             assert!(!ties[i] || levels[i - 1] > 0.0);
         }
+    }
+
+    #[test]
+    fn split_lanes_gate_the_channels_with_their_own_patterns() {
+        let mut params = DEFAULTS;
+        params[STEPS] = steps_value(1);
+        params[LANES] = 1.0;
+        params[LEVEL0] = 1.0;
+        params[R_LEVEL0] = 0.0;
+        let mut state = TranceGateState::new(&params, RATE_HZ);
+        state.prepare_block(ProcessContext {
+            sample_rate: RATE_HZ,
+            tempo_bpm: 120.0,
+            start_beat: 0.0,
+            playing: true,
+        });
+        let mut last = (0.0, 0.0);
+        for _ in 0..20_000 {
+            last = state.process_frame(1.0, 1.0);
+        }
+        assert!(last.0 > 0.99 && last.1 < 0.01, "{last:?}");
+        // Linked: the right channel follows the left pattern.
+        params[LANES] = 0.0;
+        state.refresh(&params, RATE_HZ);
+        for _ in 0..20_000 {
+            last = state.process_frame(1.0, 1.0);
+        }
+        assert!(last.0 > 0.99 && last.1 > 0.99, "{last:?}");
     }
 }

@@ -39,10 +39,20 @@ pub const LOW: usize = 6;
 pub const MID: usize = 7;
 pub const HIGH: usize = 8;
 /// Enable and the eight above.
-pub const PARAMS: usize = 9;
+/// The per-band offsets of the two lines (added later, so the earlier params keep their places): three Down offsets
+/// (low, mid, high) from [`DOWN_OFF`] and three Up offsets from [`UP_OFF`]. Each is a `v` that stands for
+/// `(v − ½) · 2 · OFFSET_DB` dB on top of the line the Up and Down knobs set; ½ is none. They are what a drag on a band's
+/// own lines changes: the knobs still move all lines together, the offsets stay.
+pub const DOWN_OFF: usize = 9;
+pub const UP_OFF: usize = 12;
+pub const PARAMS: usize = 15;
+/// How far a band's line can be moved from where the knob puts it, dB either way.
+pub const OFFSET_DB: f32 = 24.0;
 
 /// A new module's params: 70 % depth (a strong but musical start), middle Time, 0 dB In, full Up and Down, bands at 0 dB.
-pub const DEFAULTS: [f32; PARAMS] = [1.0, 0.7, 0.5, 0.5, 1.0, 1.0, 0.5, 0.5, 0.5];
+pub const DEFAULTS: [f32; PARAMS] = [
+    1.0, 0.7, 0.5, 0.5, 1.0, 1.0, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5,
+];
 
 /// The crossovers, Hz.
 pub const LOW_HZ: f32 = 88.3;
@@ -54,6 +64,20 @@ pub const UP_DB: f32 = -34.0;
 /// bottom, at 1 at [`UP_DB`]. So a turn of the knob is seen at once as a line that moves.
 pub fn down_threshold(down: f32) -> f32 {
     -6.0 + (DOWN_DB + 6.0) * down.clamp(0.0, 1.0)
+}
+
+/// The two lines of a band, dB: the knobs' lines moved by the band's offsets (`down_off`, `up_off`: the params' `v`),
+/// kept in the picture's range and the up line at least 3 dB under the down line.
+pub fn band_lines(down: f32, up: f32, down_off: f32, up_off: f32) -> (f32, f32) {
+    let moved = |line: f32, off: f32| line + (off.clamp(0.0, 1.0) - 0.5) * 2.0 * OFFSET_DB;
+    let top = moved(down_threshold(down), down_off).clamp(-57.0, -3.0);
+    let bottom = moved(up_threshold(up), up_off).clamp(-60.0, top - 3.0);
+    (top, bottom)
+}
+
+/// The offset param value that puts a band's line at `line` dB when the knob puts it at `knob_line`.
+pub fn offset_for(line: f32, knob_line: f32) -> f32 {
+    (0.5 + (line - knob_line) / (2.0 * OFFSET_DB)).clamp(0.0, 1.0)
 }
 
 /// See [`down_threshold`].
@@ -101,8 +125,8 @@ pub struct OttState {
     input: f32,
     up: f32,
     down: f32,
-    down_line: f32,
-    up_line: f32,
+    down_line: [f32; 3],
+    up_line: [f32; 3],
     band_gain: [f32; 3],
     attack: [f32; 3],
     release: [f32; 3],
@@ -121,8 +145,8 @@ impl OttState {
             input: 1.0,
             up: 0.0,
             down: 0.0,
-            down_line: DOWN_DB,
-            up_line: UP_DB,
+            down_line: [DOWN_DB; 3],
+            up_line: [UP_DB; 3],
             band_gain: [1.0; 3],
             attack: [0.0; 3],
             release: [0.0; 3],
@@ -144,8 +168,10 @@ impl OttState {
         let depth = v(DEPTH).clamp(0.0, 1.0);
         self.up = depth * v(UP).clamp(0.0, 1.0);
         self.down = depth * v(DOWN).clamp(0.0, 1.0);
-        self.down_line = down_threshold(v(DOWN));
-        self.up_line = up_threshold(v(UP));
+        for b in 0..3 {
+            (self.down_line[b], self.up_line[b]) =
+                band_lines(v(DOWN), v(UP), v(DOWN_OFF + b), v(UP_OFF + b));
+        }
         self.input = db_to_gain(gain_db(v(IN_GAIN)));
         self.band_gain = [LOW, MID, HIGH].map(|i| gain_db(v(i)));
         let scale = time_scale(v(TIME));
@@ -185,11 +211,11 @@ impl OttState {
             band.envelope = flush(level + coef * (band.envelope - level));
             let db = 20.0 * band.envelope.max(1e-6).log10();
             let mut change = 0.0;
-            if db > self.down_line {
-                change = -self.down * (db - self.down_line);
-            } else if db < self.up_line {
+            if db > self.down_line[b] {
+                change = -self.down * (db - self.down_line[b]);
+            } else if db < self.up_line[b] {
                 let fade = ((db - FLOOR_DB) / 14.0).clamp(0.0, 1.0);
-                change = (self.up * UP_SLOPE * (self.up_line - db)).min(MAX_BOOST_DB) * fade;
+                change = (self.up * UP_SLOPE * (self.up_line[b] - db)).min(MAX_BOOST_DB) * fade;
             }
             let total = change + self.band_gain[b];
             let g = db_to_gain(total);
@@ -262,6 +288,29 @@ mod tests {
         let loud = rms_db(1000.0, 0.5, &[(DEPTH, 1.0)]);
         let quiet = rms_db(1000.0, 0.001, &[(DEPTH, 1.0)]);
         assert!(loud - quiet < 14.0, "{loud} − {quiet}");
+    }
+
+    #[test]
+    fn a_bands_offsets_move_its_lines_and_keep_them_apart() {
+        let (d, u) = band_lines(1.0, 1.0, 0.5, 0.5);
+        assert_eq!((d, u), (DOWN_DB, UP_DB));
+        let (d2, _) = band_lines(1.0, 1.0, 0.75, 0.5);
+        assert!((d2 - (DOWN_DB + OFFSET_DB / 2.0)).abs() < 1e-4);
+        // The up line never reaches the down line.
+        let (d3, u3) = band_lines(1.0, 1.0, 0.0, 1.0);
+        assert!(u3 <= d3 - 3.0 + 1e-4, "{d3} {u3}");
+        // offset_for undoes the offset.
+        let knob = down_threshold(0.8);
+        let v = offset_for(knob - 7.0, knob);
+        let (d4, _) = band_lines(0.8, 1.0, v, 0.5);
+        assert!((d4 - (knob - 7.0)).abs() < 1e-3);
+    }
+
+    #[test]
+    fn a_band_with_its_down_line_moved_up_is_pressed_less() {
+        let plain = rms_db(1000.0, 0.5, &[(DEPTH, 1.0), (UP, 0.0)]);
+        let raised = rms_db(1000.0, 0.5, &[(DEPTH, 1.0), (UP, 0.0), (DOWN_OFF + 1, 1.0)]);
+        assert!(raised > plain + 6.0, "{raised} vs {plain}");
     }
 
     #[test]

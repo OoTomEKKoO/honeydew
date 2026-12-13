@@ -1811,6 +1811,19 @@ impl RackPanel {
                 slicer::LOADED_HEIGHT
             };
         }
+        // A Trance Gate with `EXPAND` on has a window taller by several U.
+        if module.type_id == honeydew_audio::trance_gate::TRANCE_GATE && !module.minimized {
+            let key = (self.channel, module.instance_id, module.type_id);
+            let expanded = self
+                .panels
+                .get(&key)
+                .is_some_and(|c| crate::panels::trance_gate_expanded(&c.state));
+            return if expanded {
+                crate::panels::fx_trance_gate_expanded_height()
+            } else {
+                crate::panels::fx_trance_gate_height()
+            };
+        }
         if let (Some((h, _)), soundfont_player::TYPE_ID, false) =
             (self.soundfont_phone, module.type_id, module.minimized)
         {

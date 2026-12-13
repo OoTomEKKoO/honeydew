@@ -847,7 +847,7 @@ fn draft_ott(name: &str) {
             rect,
             ink,
             [[-14.0, -17.0], [-31.0, -29.0], [-50.0, -43.0]],
-            (1.0, 1.0),
+            [(-28.0, -34.0), (-22.0, -40.0), (-30.0, -34.0)],
         );
         Vec::new()
     }
@@ -4028,6 +4028,29 @@ fn the_real_trance_gate_and_ott_cards_are_written_as_pictures() {
         &mut module,
         "TRANCE GATE",
         crate::panels::fx_trance_gate_height(),
+        None,
+        None,
+    );
+    // Split lanes with 16 steps, and expanded with 32 steps.
+    module.params[g::STEPS] = g::steps_value(16);
+    module.params[g::LANES] = 1.0;
+    for i in 0..16 {
+        module.params[g::R_LEVEL0 + i] = if i % 4 == 1 { 1.0 } else { 0.0 };
+    }
+    render_card(
+        "real_trance_gate_split",
+        &mut module,
+        "TRANCE GATE",
+        crate::panels::fx_trance_gate_height(),
+        None,
+        None,
+    );
+    module.params[g::STEPS] = g::steps_value(32);
+    render_card(
+        "real_trance_gate_expanded",
+        &mut module,
+        "TRANCE GATE",
+        crate::panels::fx_trance_gate_expanded_height(),
         None,
         None,
     );

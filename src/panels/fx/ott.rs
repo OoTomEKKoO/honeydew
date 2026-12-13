@@ -2,7 +2,7 @@
 //! pictures, `src/ui/snapshot.rs`) has the picture of the three bands on top, the band levels under it and one row of
 //! the five knobs that shape the sound. Output level and dry/wet mix are the module's common Post Gain and Mix.
 
-use eframe::egui::{Align2, Color32, FontId, Id, Rect, Stroke, Ui, pos2, vec2};
+use eframe::egui::{Align2, Color32, FontId, Id, Rect, Sense, Stroke, Ui, pos2, vec2};
 use honeydew_audio::analysis;
 use honeydew_audio::ott as o;
 
@@ -49,11 +49,29 @@ pub(in crate::panels) fn panel() -> Panel {
     ]))
 }
 
-/// The picture from the module's analysis ([`analysis::ott`]); at rest (no stream) the bands stand empty.
+/// The picture's drawing area inside `rect` (the dB tracks): [`draw_bands`] and the drag on the lines share it.
+fn tracks(m: &crate::metrics::Metrics, rect: Rect) -> Rect {
+    let (pad, head, foot) = (m.u(0.3), m.u(0.8), m.u(0.9));
+    Rect::from_min_max(
+        pos2(rect.left() + pad, rect.top() + head),
+        pos2(rect.right() - pad, rect.bottom() - foot),
+    )
+}
+
+/// The two lines of each band (down, up), dB, as the module's params put them: the Up and Down knobs' lines moved by
+/// the band's own offsets.
+fn lines_of(params: &[f32]) -> [(f32, f32); 3] {
+    let v = |i: usize| params.get(i).copied().unwrap_or(o::DEFAULTS[i]);
+    [0, 1, 2].map(|b| o::band_lines(v(o::DOWN), v(o::UP), v(o::DOWN_OFF + b), v(o::UP_OFF + b)))
+}
+
+/// The picture from the module's analysis ([`analysis::ott`]); at rest (no stream) the bands stand empty. A drag on a
+/// band takes the nearer of its two lines and moves it (the band's offset changes, the knob stays); a double tap
+/// puts both of the band's lines back where the knobs have them.
 fn picture(
     ui: &mut Ui,
     cx: &UiCtx,
-    _: Id,
+    id: Id,
     rect: Rect,
     module: &mut ModuleInstance,
     _: &mut PanelState,
@@ -62,26 +80,65 @@ fn picture(
     let levels = live_analysis_fast(ui, module.instance_id)
         .and_then(|slab| analysis::ott(&slab))
         .unwrap_or([[-90.0; 2]; 3]);
-    let (down, up) = (
-        module
-            .params
-            .get(o::DOWN)
-            .copied()
-            .unwrap_or(o::DEFAULTS[o::DOWN]),
-        module
-            .params
-            .get(o::UP)
-            .copied()
-            .unwrap_or(o::DEFAULTS[o::UP]),
-    );
-    draw_bands(ui, cx, rect, ink, levels, (down, up));
-    Vec::new()
+    let mut changed = Vec::new();
+    if module.params.len() >= o::PARAMS {
+        let m = cx.m;
+        let inner = tracks(m, rect);
+        let third = inner.width() / 3.0;
+        let band_at = |x: f32| (((x - inner.left()) / third).floor().max(0.0) as usize).min(2);
+        let y_of = |db: f32| inner.top() + inner.height() * (-db.clamp(-60.0, 0.0) / 60.0);
+        let db_of = |y: f32| -60.0 * ((y - inner.top()) / inner.height().max(1.0)).clamp(0.0, 1.0);
+        let response = ui.interact(rect, id, Sense::click_and_drag());
+        let grab_id = id.with("grabbed line");
+        let params = module.params.clone();
+        let knob = |i: usize| params[i];
+        if response.drag_started()
+            && let Some(p) = response.interact_pointer_pos()
+        {
+            let b = band_at(p.x);
+            let (down, up) = lines_of(&params)[b];
+            let is_down = (y_of(down) - p.y).abs() <= (y_of(up) - p.y).abs();
+            ui.data_mut(|d| d.insert_temp(grab_id, (b, is_down)));
+        }
+        if response.dragged()
+            && let Some(p) = response.interact_pointer_pos()
+            && let Some((b, is_down)) = ui.data(|d| d.get_temp::<(usize, bool)>(grab_id))
+        {
+            let db = db_of(p.y);
+            let (knob_line, at) = if is_down {
+                (o::down_threshold(knob(o::DOWN)), o::DOWN_OFF + b)
+            } else {
+                (o::up_threshold(knob(o::UP)), o::UP_OFF + b)
+            };
+            let value = o::offset_for(db, knob_line);
+            if module.params[at] != value {
+                module.params[at] = value;
+                changed.push(at);
+            }
+        }
+        if response.drag_stopped() {
+            ui.data_mut(|d| d.remove::<(usize, bool)>(grab_id));
+        }
+        if response.double_clicked()
+            && let Some(p) = response.interact_pointer_pos()
+        {
+            let b = band_at(p.x);
+            for at in [o::DOWN_OFF + b, o::UP_OFF + b] {
+                if module.params[at] != 0.5 {
+                    module.params[at] = 0.5;
+                    changed.push(at);
+                }
+            }
+        }
+    }
+    draw_bands(ui, cx, rect, ink, levels, lines_of(&module.params));
+    changed
 }
 
 /// The picture: three bands side by side. Each has a dark track in dB (0 at the top, −60 at the bottom) with two zones:
 /// below the lower line the compression lifts quiet parts (up arrow, green), above the upper line it presses loud
 /// ones down (down arrow, orange). The bar in the channel's colour is the level that goes out, a faint tick across it the
-/// level that came in; the two lines are where DOWN and UP begin and move with those knobs. Under each band stands what the module did in dB. The two dividers are the crossovers, with their
+/// level that came in; the two lines are where DOWN and UP begin: the knobs move all of them, a drag on a band moves its own. Under each band stands what the module did in dB. The two dividers are the crossovers, with their
 /// frequencies. `levels` are per band the level in and out, dB.
 pub(crate) fn draw_bands(
     ui: &Ui,
@@ -89,20 +146,16 @@ pub(crate) fn draw_bands(
     rect: Rect,
     ink: Color32,
     levels: [[f32; 2]; 3],
-    knobs: (f32, f32),
+    lines: [(f32, f32); 3],
 ) {
-    let (down_line, up_line) = (o::down_threshold(knobs.0), o::up_threshold(knobs.1));
     let m = cx.m;
     let painter = ui.painter();
     let colors = &cx.theme.colors;
     let text = colors.text.to_color32();
     let muted = text.gamma_multiply(0.55);
     painter.rect_filled(rect, m.u(0.3), colors.control_fill.to_color32());
-    let (pad, head, foot) = (m.u(0.3), m.u(0.8), m.u(0.9));
-    let inner = Rect::from_min_max(
-        pos2(rect.left() + pad, rect.top() + head),
-        pos2(rect.right() - pad, rect.bottom() - foot),
-    );
+    let (head, foot) = (m.u(0.8), m.u(0.9));
+    let inner = tracks(m, rect);
     let db = |v: f32| inner.top() + inner.height() * (-v.clamp(-60.0, 0.0) / 60.0);
     let third = inner.width() / 3.0;
     let stroke = |w: f32, c: Color32| Stroke::new(w, c);
@@ -115,6 +168,7 @@ pub(crate) fn draw_bands(
             vec2(third, inner.height()),
         )
         .shrink2(vec2(m.u(0.2), 0.0));
+        let (down_line, up_line) = lines[b];
         let top_zone = Rect::from_x_y_ranges(col.x_range(), db(0.0)..=db(down_line));
         let low_zone = Rect::from_x_y_ranges(col.x_range(), db(up_line)..=db(-60.0));
         painter.rect_filled(top_zone, m.u(0.1), DOWN_COLOR.gamma_multiply(0.13));

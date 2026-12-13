@@ -111,7 +111,7 @@ impl Probe {
             crate::dual_filter::DUAL_FILTER => (Kind::DualFilter, 2),
             crate::ott::OTT => (Kind::Ott, 6),
             crate::trance_gate::TRANCE_GATE => {
-                (Kind::TranceGate, 2 + 2 * crate::trance_gate::MAX_STEPS)
+                (Kind::TranceGate, 2 + 4 * crate::trance_gate::MAX_STEPS)
             }
             _ => (Kind::None, 0),
         };
@@ -696,11 +696,14 @@ pub struct GateView {
     pub steps: usize,
     pub levels: [f32; crate::trance_gate::MAX_STEPS],
     pub ties: [bool; crate::trance_gate::MAX_STEPS],
+    /// The right lane's pattern (the left one's unless the lanes are split).
+    pub levels_r: [f32; crate::trance_gate::MAX_STEPS],
+    pub ties_r: [bool; crate::trance_gate::MAX_STEPS],
 }
 
 pub fn trance_gate(slab: &[f32]) -> Option<GateView> {
     const N: usize = crate::trance_gate::MAX_STEPS;
-    if slab.len() != 2 + 2 * N {
+    if slab.len() != 2 + 4 * N {
         return None;
     }
     let mut view = GateView {
@@ -708,10 +711,14 @@ pub fn trance_gate(slab: &[f32]) -> Option<GateView> {
         steps: slab[1] as usize,
         levels: [0.0; N],
         ties: [false; N],
+        levels_r: [0.0; N],
+        ties_r: [false; N],
     };
     for i in 0..N {
         view.levels[i] = slab[2 + i];
         view.ties[i] = slab[2 + N + i] > 0.5;
+        view.levels_r[i] = slab[2 + 2 * N + i];
+        view.ties_r[i] = slab[2 + 3 * N + i] > 0.5;
     }
     Some(view)
 }
