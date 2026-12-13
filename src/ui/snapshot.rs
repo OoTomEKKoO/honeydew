@@ -4412,7 +4412,7 @@ fn the_real_trance_delay_card_is_written_as_pictures() {
         "real_trance_delay_stereo",
         &mut module,
         "TRANCE DELAY",
-        7.0,
+        9.0,
         None,
         None,
     );
@@ -4424,7 +4424,7 @@ fn the_real_trance_delay_card_is_written_as_pictures() {
         "real_trance_delay_pingpong",
         &mut module,
         "TRANCE DELAY",
-        7.0,
+        9.0,
         None,
         None,
     );

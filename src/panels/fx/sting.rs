@@ -16,19 +16,20 @@ use crate::ui::{Touch, UiCtx, touches};
 
 /// `EXPAND`: the card grows and the piano roll shows (screen only).
 const EXPAND: u32 = 20;
-const SLOT_ROW: f32 = 1.0;
 const BUTTONS: f32 = 1.5;
 const SCRUB: f32 = 1.1;
 const KNOBS: f32 = 2.8;
 /// The card's height in U: the tab strip, the rows and the card's header and bottom edge.
-pub const HEIGHT: f32 = 1.25 + SLOT_ROW + BUTTONS + 2.0 * SCRUB + 0.3 + KNOBS + 2.1;
+pub const HEIGHT: f32 = 1.25 + BUTTONS + 4.0 * SCRUB + 0.3 + KNOBS + 2.1;
 /// With `EXPAND` the card is this much taller, for the roll.
 pub const EXPANDED_HEIGHT: f32 = HEIGHT + 9.0;
 /// The semitones the roll shows: two octaves and the top note.
 const ROWS: usize = 25;
 
 pub fn expanded(state: &PanelState) -> bool {
-    state.settings.get(&EXPAND).is_some_and(|&v| v >= 0.5)
+    // Only the SEQ page has a roll to open: the other pages keep their height.
+    (state.tab == 0 || state.tab2 == Some(0))
+        && state.settings.get(&EXPAND).is_some_and(|&v| v >= 0.5)
 }
 
 fn knob_cell(id: u32, label: &'static str, param: usize) -> Part {
@@ -44,9 +45,6 @@ pub(in crate::panels) fn panel() -> Panel {
         tabs(0, "SEQ · SOUND · DRIVE").h(Size::U(1.25)),
         // The SEQ page.
         vstack([
-            list(1, "A · B · C · D", Bar::Bottom)
-                .p(s::SLOT)
-                .h(Size::U(SLOT_ROW)),
             hstack([
                 display(2).draw(buttons).margins(0.1, 0.05, 0.1, 0.05),
                 text_toggle(EXPAND, "EXPAND").w(Size::U(3.2)),
@@ -55,8 +53,14 @@ pub(in crate::panels) fn panel() -> Panel {
             hstack([display(3).draw(roll).margins(0.1, 0.1, 0.1, 0.1)])
                 .h(Size::Flex(1.0))
                 .show(Show::Setting(EXPAND, 1)),
-            hstack([display(4).draw(scrubs_top).margins(0.1, 0.05, 0.1, 0.05)]).h(Size::U(SCRUB)),
-            hstack([display(5).draw(scrubs_bottom).margins(0.1, 0.05, 0.1, 0.05)])
+            hstack([display(4)
+                .draw(scrubs_pattern)
+                .margins(0.1, 0.05, 0.1, 0.05)])
+            .h(Size::U(SCRUB)),
+            hstack([display(5).draw(scrubs_key).margins(0.1, 0.05, 0.1, 0.05)]).h(Size::U(SCRUB)),
+            hstack([display(12).draw(scrubs_shift).margins(0.1, 0.05, 0.1, 0.05)])
+                .h(Size::U(SCRUB)),
+            hstack([display(13).draw(scrubs_play).margins(0.1, 0.05, 0.1, 0.05)])
                 .h(Size::U(SCRUB + 0.3)),
             hstack([
                 knob_cell(6, "DENSITY", s::DENSITY),
@@ -65,6 +69,7 @@ pub(in crate::panels) fn panel() -> Panel {
                 knob_cell(9, "ACCENT", s::ACCENTS),
                 knob_cell(10, "SLIDE", s::SLIDES),
                 knob_cell(11, "SWING", s::SWING),
+                knob_cell(14, "RATCHET", s::RATCHET),
             ])
             .h(Size::U(KNOBS)),
         ])
@@ -80,12 +85,20 @@ pub(in crate::panels) fn panel() -> Panel {
                 v_slider(26, "WAVE").p(1),
             ]),
             hstack([
+                knob_cell(33, "ATTACK", s::ENV_ATTACK),
+                knob_cell(34, "CURVE", s::ENV_CURVE),
                 knob_cell(27, "SUB", s::SUB),
                 knob_cell(28, "DETUNE", s::DETUNE),
-                list(29, "12 dB · 24 dB", Bar::Bottom).p(s::SLOPE),
+                knob_cell(35, "UNISON", s::UNISON),
+                knob_cell(36, "NOISE", s::NOISE),
+            ]),
+            hstack([
                 knob_cell(30, "SLIDE TIME", s::SLIDE_TIME),
                 knob_cell(31, "WOBBLE", s::WOBBLE),
                 knob_cell(32, "KEY TRACK", s::KEY_TRACK),
+                list(29, "12 dB · 24 dB · BAND", Bar::Bottom)
+                    .p(s::SLOPE)
+                    .w(Size::Flex(3.0)),
             ]),
         ])
         .show(Show::Tab(1)),
@@ -155,8 +168,13 @@ fn buttons(
     match k {
         // A locked slot is left alone by the two that rewrite it.
         0 if !locked => {
-            let pattern = s::generate(seed(ui), generator);
-            write(&mut module.params, slot, &pattern)
+            // A new seed, kept in the Seed param: the pattern can be found again by its number.
+            let n = (seed(ui) % s::SEEDS as u64) as usize;
+            module.params[s::SEED] = s::seed_value(n);
+            let pattern = s::generate(s::seed_of(module.params[s::SEED]), generator);
+            let mut changed = write(&mut module.params, slot, &pattern);
+            changed.push(s::SEED);
+            changed
         }
         1 if !locked => {
             let current = s::read_pattern(&module.params, slot);
@@ -179,32 +197,80 @@ fn buttons(
     }
 }
 
-/// The scrub switches of a row: drag up and down to go through the items, a tap goes on. `(param, caption, items)`.
+/// One scrub switch: its param, caption, how many items it has, their names and how wide it is (a share of the row).
+struct Spec<'a> {
+    param: usize,
+    caption: &'a str,
+    count: usize,
+    name: Box<dyn Fn(usize) -> String + 'a>,
+    span: f32,
+}
+
+/// A switch over a list of names.
+fn names<'a>(param: usize, caption: &'a str, items: &'a [&'a str]) -> Spec<'a> {
+    Spec {
+        param,
+        caption,
+        count: items.len(),
+        name: Box::new(move |i| items[i.min(items.len() - 1)].to_string()),
+        span: 1.0,
+    }
+}
+
+/// A switch over `count` numbers shown as `first + i`.
+fn numbers<'a>(
+    param: usize,
+    caption: &'a str,
+    count: usize,
+    first: i32,
+    suffix: &'static str,
+) -> Spec<'a> {
+    Spec {
+        param,
+        caption,
+        count,
+        name: Box::new(move |i| {
+            let n = first + i as i32;
+            if first < 0 && n > 0 {
+                format!("+{n}{suffix}")
+            } else {
+                format!("{n}{suffix}")
+            }
+        }),
+        span: 1.0,
+    }
+}
+
+/// The scrub switches of a row: drag up and down to go through the items, a tap goes on.
 fn scrub_row(
     ui: &mut Ui,
     cx: &UiCtx,
     id: Id,
     rect: Rect,
     module: &mut ModuleInstance,
-    specs: &[(usize, &str, &[&str])],
+    specs: &[Spec],
 ) -> Vec<usize> {
     if module.params.len() < s::PARAMS {
         return Vec::new();
     }
     let (m, colors) = (cx.m, &cx.theme.colors);
     let gap = m.u(0.25);
-    let w = (rect.width() - gap * (specs.len() - 1) as f32) / specs.len() as f32;
+    let shares: f32 = specs.iter().map(|sp| sp.span).sum();
+    let unit_w = (rect.width() - gap * (specs.len() - 1) as f32) / shares;
     let mut changed = Vec::new();
-    for (k, (param, caption, items)) in specs.iter().enumerate() {
-        let r = Rect::from_min_size(
-            pos2(rect.left() + (w + gap) * k as f32, rect.top()),
-            vec2(w, rect.height()),
-        );
+    let mut x = rect.left();
+    for (k, spec) in specs.iter().enumerate() {
+        let w = unit_w * spec.span;
+        let r = Rect::from_min_size(pos2(x, rect.top()), vec2(w, rect.height()));
+        x += w + gap;
         ui.interact(r, id.with(k), Sense::click_and_drag());
-        let count = items.len();
-        let current = ((count - 1) as f32 * module.params[*param].clamp(0.0, 1.0)).round() as usize;
+        let count = spec.count;
+        let current =
+            ((count - 1) as f32 * module.params[spec.param].clamp(0.0, 1.0)).round() as usize;
         let (acc_id, down_id) = (id.with((k, "acc")), id.with((k, "down")));
         let mut next = current;
+        // A long list (the seeds) goes faster than a short one.
+        let step = if count > 40 { m.u(0.15) } else { m.u(0.7) };
         for touch in touches(ui, id.with(k)) {
             match touch {
                 Touch::Press(_) => ui.data_mut(|d| {
@@ -212,7 +278,6 @@ fn scrub_row(
                     d.insert_temp(down_id, true);
                 }),
                 Touch::Drag(_, delta) => {
-                    let step = m.u(0.7);
                     let mut acc: f32 = ui.data(|d| d.get_temp(acc_id)).unwrap_or(0.0);
                     acc -= delta.y;
                     while acc >= step {
@@ -235,8 +300,8 @@ fn scrub_row(
         }
         if next != current {
             crate::haptics::fine(ui.ctx());
-            module.params[*param] = next as f32 / (count - 1) as f32;
-            changed.push(*param);
+            module.params[spec.param] = next as f32 / (count - 1) as f32;
+            changed.push(spec.param);
         }
         let pressed = ui.data(|d| d.get_temp::<bool>(down_id)).unwrap_or(false);
         let fill = colors.control_fill.to_color32();
@@ -253,14 +318,14 @@ fn scrub_row(
         ui.painter().text(
             pos2(r.left() + m.u(0.4), r.center().y),
             Align2::LEFT_CENTER,
-            *caption,
+            spec.caption,
             m.font_id(FontSize::Pt8),
             text.gamma_multiply(0.5),
         );
         ui.painter().text(
             pos2(r.right() - m.u(0.4), r.center().y),
             Align2::RIGHT_CENTER,
-            items[next.min(count - 1)],
+            (spec.name)(next.min(count - 1)),
             m.font_id(FontSize::Pt10),
             colors.accent.to_color32(),
         );
@@ -268,12 +333,91 @@ fn scrub_row(
     changed
 }
 
-const SCALE_SHORT: [&str; 7] = ["MIN", "PHRYG", "DOR", "PENT", "HARM", "CHROM", "5TH"];
 const LENGTHS: [&str; 16] = [
     "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16",
 ];
 
-fn scrubs_top(
+/// The params whose turn writes the pattern again while LIVE is on.
+const LIVE_PARAMS: [usize; 6] = [
+    s::DENSITY,
+    s::JUMPS,
+    s::ACCENTS,
+    s::SLIDES,
+    s::SCALE,
+    s::LENGTH,
+];
+
+/// Row one: the pattern slot, the seed and LIVE. A new seed writes the slot's pattern from it at once; with LIVE on,
+/// a turn of the generator's macros writes it again from the same seed, so one setting always gives one pattern.
+fn scrubs_pattern(
+    ui: &mut Ui,
+    cx: &UiCtx,
+    id: Id,
+    rect: Rect,
+    module: &mut ModuleInstance,
+    _: &mut PanelState,
+    _ink: Color32,
+) -> Vec<usize> {
+    if module.params.len() < s::PARAMS {
+        return Vec::new();
+    }
+    let slots = ["A", "B", "C", "D"];
+    let mut changed = scrub_row(
+        ui,
+        cx,
+        id,
+        rect,
+        module,
+        &[
+            names(s::SLOT, "PATTERN", &slots),
+            Spec {
+                param: s::SEED,
+                caption: "SEED",
+                count: s::SEEDS,
+                name: Box::new(|i| format!("#{}", i + 1)),
+                span: 1.3,
+            },
+            names(s::LIVE, "LIVE", &["OFF", "ON"]),
+        ],
+    );
+    let macros: Vec<f32> = LIVE_PARAMS.iter().map(|&i| module.params[i]).collect();
+    let before: Option<Vec<f32>> = ui.data(|d| d.get_temp(id.with("macros")));
+    ui.data_mut(|d| d.insert_temp(id.with("macros"), macros.clone()));
+    let turned = before.is_some_and(|b| b != macros);
+    let new_seed = changed.contains(&s::SEED);
+    if module.params[s::LOCK] <= 0.5 && (new_seed || (turned && module.params[s::LIVE] > 0.5)) {
+        let slot = s::slot_of(module.params[s::SLOT]);
+        let generator = s::Generator::from_params(&module.params);
+        let pattern = s::generate(s::seed_of(module.params[s::SEED]), generator);
+        changed.extend(write(&mut module.params, slot, &pattern));
+    }
+    changed
+}
+
+/// Row two: the scale (every scale of the app) and the root.
+fn scrubs_key(
+    ui: &mut Ui,
+    cx: &UiCtx,
+    id: Id,
+    rect: Rect,
+    module: &mut ModuleInstance,
+    _: &mut PanelState,
+    _ink: Color32,
+) -> Vec<usize> {
+    let mut scale = names(s::SCALE, "SCALE", &s::SCALES);
+    scale.span = 2.0;
+    scrub_row(
+        ui,
+        cx,
+        id,
+        rect,
+        module,
+        &[scale, names(s::ROOT, "ROOT", &s::ROOTS)],
+    )
+}
+
+/// Row three: transpose, octave and the pattern length.
+fn scrubs_shift(
     ui: &mut Ui,
     cx: &UiCtx,
     id: Id,
@@ -289,14 +433,15 @@ fn scrubs_top(
         rect,
         module,
         &[
-            (s::SCALE, "SCALE", &SCALE_SHORT),
-            (s::ROOT, "ROOT", &s::ROOTS),
-            (s::LENGTH, "LENGTH", &LENGTHS),
+            numbers(s::TRANSPOSE, "TRANSPOSE", 25, -12, ""),
+            numbers(s::OCTAVE, "OCTAVE", 5, -2, ""),
+            names(s::LENGTH, "LENGTH", &LENGTHS),
         ],
     )
 }
 
-fn scrubs_bottom(
+/// Row four: direction, rate and loop.
+fn scrubs_play(
     ui: &mut Ui,
     cx: &UiCtx,
     id: Id,
@@ -312,9 +457,9 @@ fn scrubs_bottom(
         rect,
         module,
         &[
-            (s::DIRECTION, "DIR", &["FWD", "BWD", "PING", "RAND"]),
-            (s::RATE, "RATE", &s::RATE_NAMES),
-            (s::LOOP, "LOOP", &["RST", "FREE"]),
+            names(s::DIRECTION, "DIR", &["FWD", "BWD", "PING", "RAND"]),
+            names(s::RATE, "RATE", &s::RATE_NAMES),
+            names(s::LOOP, "LOOP", &["RST", "FREE"]),
         ],
     )
 }

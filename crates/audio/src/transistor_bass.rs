@@ -236,7 +236,8 @@ impl DiodeLadder {
     }
 
     /// The coefficients b, K and g are evaluated in f64 from f_c.
-    fn process(&mut self, input: f32, fc: f32, r: f32, fs: f32, twelve_db: bool) -> f32 {
+    /// `mode`: 0 the four poles (24 dB), 1 the tap after two (12 dB), 2 band-pass.
+    fn process(&mut self, input: f32, fc: f32, r: f32, fs: f32, mode: u8) -> f32 {
         let x = f64::from(fc) * std::f64::consts::FRAC_1_SQRT_2 / f64::from(fs);
         let b = (0.000_455_223_46 + 6.192_218_9 * x) / (1.0 + 12.358_354 * x + 4.415_634_5 * x * x);
         let k = (((((x + 7198.6997) * x - 5837.7917) * x - 476.47308) * x + 614.95611) * x
@@ -252,10 +253,10 @@ impl DiodeLadder {
         *y2 += b * (*y1 - 2.0 * *y2 + *y3);
         *y3 += b * (*y2 - 2.0 * *y3 + *y4);
         *y4 += b * (*y3 - 2.0 * *y4);
-        if twelve_db {
-            2.0 * g * *y2
-        } else {
-            2.0 * g * *y4
+        match mode {
+            1 => 2.0 * g * *y2,
+            2 => 4.0 * g * (*y2 - *y4),
+            _ => 2.0 * g * *y4,
         }
     }
 }
@@ -330,6 +331,16 @@ pub struct Extras {
     /// 0…1: a filter LFO's depth, and its phase (cycles) set by the caller from the song beat.
     pub wobble: f32,
     pub wobble_phase: f32,
+    /// Band-pass: the filter's output is the difference of its second and fourth pole.
+    pub band: bool,
+    /// 0…1: white noise mixed in before the filter.
+    pub noise: f32,
+    /// 0…1: two more saws, one up and one down, spread by up to 30 cents.
+    pub unison: f32,
+    /// 0…1: how slowly the filter envelope opens (0 at once, as the 303).
+    pub env_attack: f32,
+    /// 0…1: bends the filter envelope's fall (0 is the 303's exponential).
+    pub env_curve: f32,
 }
 
 impl Default for Extras {
@@ -342,6 +353,11 @@ impl Default for Extras {
             key_track: 0.5,
             wobble: 0.0,
             wobble_phase: 0.0,
+            band: false,
+            noise: 0.0,
+            unison: 0.0,
+            env_attack: 0.0,
+            env_curve: 0.0,
         }
     }
 }
@@ -389,6 +405,9 @@ pub struct TransistorBass {
     extras: Extras,
     phase_sub: f32,
     phase_detune: f32,
+    phase_unison: [f32; 2],
+    noise_state: u32,
+    meg_slow: f32,
 }
 
 impl TransistorBass {
@@ -434,6 +453,9 @@ impl TransistorBass {
             extras: Extras::default(),
             phase_sub: 0.0,
             phase_detune: 0.0,
+            phase_unison: [0.0; 2],
+            noise_state: 0x1234_5678,
+            meg_slow: 0.0,
         };
         synth.configure();
         synth
@@ -492,7 +514,11 @@ impl TransistorBass {
         );
         self.phase = wrap(self.phase + f / fs);
         self.lfo_phase = wrap(self.lfo_phase + self.lfo_step);
-        let osc = if self.extras.sub > 0.0 || self.extras.detune > 0.0 {
+        let osc = if self.extras.sub > 0.0
+            || self.extras.detune > 0.0
+            || self.extras.unison > 0.0
+            || self.extras.noise > 0.0
+        {
             let x = self.extras;
             let mut mixed = osc;
             if x.detune > 0.0 {
@@ -507,6 +533,32 @@ impl TransistorBass {
                 );
                 self.phase_detune = wrap(self.phase_detune + f2 / fs);
                 mixed = (osc + x.detune * second) / (1.0 + 0.5 * x.detune);
+            }
+            if x.unison > 0.0 {
+                // Two more saws, one up and one down, up to 30 cents.
+                let spread = x.unison * 0.025;
+                let mut sum = 0.0;
+                for (k, sign) in [1.0f32, -1.0].into_iter().enumerate() {
+                    let fu = f * (sign * spread).exp2();
+                    sum += oscillator(
+                        self.mips,
+                        SawMips::level(fu, fs),
+                        self.phase_unison[k],
+                        pulse_width(p, self.lfo_phase),
+                        p[WAVEFORM],
+                    );
+                    self.phase_unison[k] = wrap(self.phase_unison[k] + fu / fs);
+                }
+                mixed = (mixed + x.unison * sum) / (1.0 + x.unison);
+            }
+            if x.noise > 0.0 {
+                // xorshift white noise, ±1.
+                let mut n = self.noise_state;
+                n ^= n << 13;
+                n ^= n >> 17;
+                n ^= n << 5;
+                self.noise_state = n;
+                mixed += x.noise * 0.5 * ((n >> 8) as f32 / 8_388_608.0 - 1.0);
             }
             if x.sub > 0.0 {
                 let square = if self.phase_sub < 0.5 { 1.0 } else { -1.0 };
@@ -546,13 +598,23 @@ impl TransistorBass {
         } else {
             12.0 + (self.pitch - 12.0) * 2.0 * x.key_track
         };
-        let mut fc = cutoff_hz(p, tracked, meg, sweep, fs);
+        // The envelope's shape: bent toward a steeper fall, and opened slowly (up to 0.2 s) by Attack.
+        let mut meg_used = meg + x.env_curve * (meg * meg - meg);
+        if x.env_attack > 0.0 {
+            let rise = 1.0 / (1.0 + 0.2 * x.env_attack * x.env_attack * fs);
+            self.meg_slow += (meg_used - self.meg_slow) * rise;
+            meg_used = self.meg_slow;
+        } else {
+            self.meg_slow = meg_used;
+        }
+        let mut fc = cutoff_hz(p, tracked, meg_used, sweep, fs);
         if x.wobble > 0.0 {
             // The wobble moves the cutoff up to ±1.2 octaves.
             let lfo = (std::f32::consts::TAU * x.wobble_phase).sin();
             fc = (fc * (x.wobble * 1.2 * lfo).exp2()).clamp(CUTOFF_MIN_HZ, CUTOFF_MAX_FS * fs);
         }
-        let filtered = self.ladder.process(osc, fc, r, fs, x.twelve_db);
+        let filter_mode = if x.band { 2 } else { u8::from(x.twelve_db) };
+        let filtered = self.ladder.process(osc, fc, r, fs, filter_mode);
 
         let vca = match (self.held > 0, self.accent) {
             (false, _) => 0.0,

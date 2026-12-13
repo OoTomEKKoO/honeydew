@@ -25,11 +25,11 @@ static PARAM_SPECS: [P; s::PARAMS] = {
     p[13] = P::plain("", s::DEFAULTS[13]);
     p[s::SUB] = P::cont("Sub", 0.0, PERCENT);
     p[s::DETUNE] = P::cont("Detune", 0.0, PERCENT);
-    p[s::SLOPE] = P::menu("Filter", 1.0, &["12 dB", "24 dB"]);
+    p[s::SLOPE] = P::menu("Filter", 0.5, &["12 dB", "24 dB", "Band"]);
     p[s::SLIDE_TIME] = P::cont("Slide Time", 0.5, PERCENT);
     p[s::WOBBLE] = P::cont("Wobble", 0.0, PERCENT);
     p[s::KEY_TRACK] = P::cont("Key Track", 0.5, PERCENT);
-    p[s::SCALE] = P::menu("Scale", 0.0, &s::SCALES);
+    p[s::SCALE] = P::menu("Scale", s::DEFAULTS[s::SCALE], &s::SCALES);
     p[s::ROOT] = P::menu("Root", s::DEFAULTS[s::ROOT], &s::ROOTS);
     p[s::LENGTH] = P::cont(
         "Length",
@@ -53,10 +53,43 @@ static PARAM_SPECS: [P; s::PARAMS] = {
     p[s::FILL] = P::toggle("", 0.0);
     p[s::LOCK] = P::toggle("Lock", 0.0);
     let mut i = s::PATTERN0;
-    while i < s::PARAMS {
+    while i < s::SEED {
         p[i] = P::plain("", s::DEFAULTS[i]);
         i += 1;
     }
+    p[s::SEED] = P::cont(
+        "Seed",
+        0.0,
+        Display::Steps {
+            min: 1,
+            count: s::SEEDS as u32,
+            fmt: Fmt::new(0, ""),
+        },
+    );
+    p[s::LIVE] = P::toggle("Live", 0.0);
+    p[s::TRANSPOSE] = P::cont(
+        "Transpose",
+        0.5,
+        Display::Steps {
+            min: -12,
+            count: 25,
+            fmt: Fmt::new(0, " st"),
+        },
+    );
+    p[s::OCTAVE] = P::cont(
+        "Octave",
+        0.5,
+        Display::Steps {
+            min: -2,
+            count: 5,
+            fmt: Fmt::new(0, ""),
+        },
+    );
+    p[s::RATCHET] = P::cont("Ratchet", 0.0, PERCENT);
+    p[s::NOISE] = P::cont("Noise", 0.0, PERCENT);
+    p[s::UNISON] = P::cont("Unison", 0.0, PERCENT);
+    p[s::ENV_ATTACK] = P::cont("Env Attack", 0.0, PERCENT);
+    p[s::ENV_CURVE] = P::cont("Env Curve", 0.0, PERCENT);
     p
 };
 

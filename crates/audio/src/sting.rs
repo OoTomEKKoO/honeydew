@@ -48,17 +48,128 @@ pub const LOCK: usize = 34;
 pub const PATTERN0: usize = 36;
 pub const STEPS: usize = 16;
 pub const SLOTS: usize = 4;
-pub const PARAMS: usize = PATTERN0 + STEPS * SLOTS;
+const PATTERN_END: usize = PATTERN0 + STEPS * SLOTS;
+/// The params added after the first release of the pattern params (appended, so that a song keeps its values).
+/// The seed GENERATE rolled (0…999 over 0…1): the panel writes the pattern from it.
+pub const SEED: usize = PATTERN_END;
+/// 1: a turn of Density, Jumps, Accent, Slide or Length writes the pattern again from the seed (the panel does it).
+pub const LIVE: usize = PATTERN_END + 1;
+/// −12…+12 semitones over 0…1 (½ is none).
+pub const TRANSPOSE: usize = PATTERN_END + 2;
+/// −2…+2 octaves over 0…1 (½ is none).
+pub const OCTAVE: usize = PATTERN_END + 3;
+/// 0…1: the chance that a step plays twice.
+pub const RATCHET: usize = PATTERN_END + 4;
+pub const NOISE: usize = PATTERN_END + 5;
+pub const UNISON: usize = PATTERN_END + 6;
+/// The filter envelope's rise (0 is the 303's instant one) and its shape (0 the 303's curve, 1 bent).
+pub const ENV_ATTACK: usize = PATTERN_END + 7;
+pub const ENV_CURVE: usize = PATTERN_END + 8;
+pub const PARAMS: usize = PATTERN_END + 9;
+/// How many seeds the Seed switch has.
+pub const SEEDS: usize = 1000;
 
-pub const SCALES: [&str; 7] = [
-    "Minor",
-    "Phrygian",
+/// The seed the Seed param stands for, as the generator's 64-bit seed.
+pub fn seed_of(v: f32) -> u64 {
+    let n = (v.clamp(0.0, 1.0) * (SEEDS - 1) as f32).round() as u64;
+    (n + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+}
+
+/// The Seed param value of seed number `n` (0…999).
+pub fn seed_value(n: usize) -> f32 {
+    n.min(SEEDS - 1) as f32 / (SEEDS - 1) as f32
+}
+
+/// The semitones a Transpose value stands for.
+pub fn transpose_of(v: f32) -> i32 {
+    (v.clamp(0.0, 1.0) * 24.0).round() as i32 - 12
+}
+
+/// The octaves an Octave value stands for.
+pub fn octave_of(v: f32) -> i32 {
+    (v.clamp(0.0, 1.0) * 4.0).round() as i32 - 2
+}
+
+/// The project's scales, in the picker order of the song (`src/song/scales.rs`, which a test keeps equal).
+pub const SCALES: [&str; 33] = [
+    "Major",
+    "Major Bebop",
+    "Major Bulgarian",
+    "Major Pentatonic",
+    "Major Persian",
+    "Major Polymode",
+    "Lydian",
+    "Mixolydian",
+    "Phrygian Dominant",
+    "Minor Harmonic",
+    "Minor Hungarian",
+    "Minor Melodic",
+    "Minor Natural",
+    "Minor Neapolitan",
+    "Minor Pentatonic",
+    "Minor Polymode",
+    "Minor Romanian",
     "Dorian",
-    "Minor Pent",
-    "Harm Minor",
+    "Phrygian",
+    "Locrian",
     "Chromatic",
-    "Root + 5th",
+    "Arabic",
+    "Blues",
+    "Diminished",
+    "Dominant Bebop",
+    "Egyptian",
+    "Enigmatic",
+    "Hirajoshi",
+    "Iwato",
+    "Japanese Insen",
+    "Locrian Super",
+    "Neapolitan",
+    "Whole Tone",
 ];
+/// Each scale's tones, C…B over the key, the most significant of the 12 bits is C.
+pub const SCALE_MASKS: [u16; 33] = [
+    0b101011010101,
+    0b101011011101,
+    0b101001101101,
+    0b101010010100,
+    0b110011101001,
+    0b101101101011,
+    0b101010110101,
+    0b101011010110,
+    0b110011011010,
+    0b101101011001,
+    0b111100111001,
+    0b101101010101,
+    0b101101011010,
+    0b110101011001,
+    0b100101010010,
+    0b111011011010,
+    0b101100110110,
+    0b101101010110,
+    0b110101011010,
+    0b110101101010,
+    0b111111111111,
+    0b110011011001,
+    0b100101110010,
+    0b101101101101,
+    0b101011010111,
+    0b101001010010,
+    0b110010101011,
+    0b101100011000,
+    0b110001100010,
+    0b110001010010,
+    0b110110101010,
+    0b110101010101,
+    0b101010101010,
+];
+/// Minor Natural, the scale a new Sting plays in.
+pub const DEFAULT_SCALE: usize = 12;
+
+/// The scale a Scale param value stands for.
+pub fn scale_index(v: f32) -> usize {
+    ((v.clamp(0.0, 1.0) * (SCALES.len() - 1) as f32).round() as usize).min(SCALES.len() - 1)
+}
+
 pub const ROOTS: [&str; 12] = [
     "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
 ];
@@ -68,24 +179,36 @@ pub const RATES: [f64; 4] = [0.25, 0.5, 1.0 / 6.0, 0.125];
 pub const RATE_NAMES: [&str; 4] = ["1/16", "1/8", "1/16T", "1/32"];
 pub const LOOPS: [&str; 2] = ["Reset", "Free"];
 
+/// A scale's semitones over its key (ascending) and how many there are.
+const fn tones(mask: u16) -> ([u8; 12], usize) {
+    let mut out = [0u8; 12];
+    let (mut n, mut i) = (0, 0);
+    while i < 12 {
+        if mask >> (11 - i) & 1 == 1 {
+            out[n] = i as u8;
+            n += 1;
+        }
+        i += 1;
+    }
+    (out, n)
+}
+
+const fn all_tones() -> [([u8; 12], usize); 33] {
+    let mut out = [([0u8; 12], 0usize); 33];
+    let mut i = 0;
+    while i < 33 {
+        out[i] = tones(SCALE_MASKS[i]);
+        i += 1;
+    }
+    out
+}
+
+static TONES: [([u8; 12], usize); 33] = all_tones();
+
 /// The scale degrees in semitones.
 fn scale_notes(scale: usize) -> &'static [u8] {
-    const MINOR: [u8; 7] = [0, 2, 3, 5, 7, 8, 10];
-    const PHRYGIAN: [u8; 7] = [0, 1, 3, 5, 7, 8, 10];
-    const DORIAN: [u8; 7] = [0, 2, 3, 5, 7, 9, 10];
-    const PENT: [u8; 5] = [0, 3, 5, 7, 10];
-    const HARMONIC: [u8; 7] = [0, 2, 3, 5, 7, 8, 11];
-    const CHROMATIC: [u8; 12] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
-    const FIFTH: [u8; 2] = [0, 7];
-    match scale {
-        0 => &MINOR,
-        1 => &PHRYGIAN,
-        2 => &DORIAN,
-        3 => &PENT,
-        4 => &HARMONIC,
-        5 => &CHROMATIC,
-        _ => &FIFTH,
-    }
+    let (notes, n) = &TONES[scale.min(TONES.len() - 1)];
+    &notes[..*n]
 }
 
 /// How many degrees the pattern may use (three octaves of the scale, at most 32).
@@ -195,9 +318,12 @@ const fn defaults() -> [f32; PARAMS] {
         d[i] = tb[i];
         i += 1;
     }
-    d[SLOPE] = 1.0;
+    d[SLOPE] = 0.5; // 24 dB of 12 dB, 24 dB, band
+    d[TRANSPOSE] = 0.5;
+    d[OCTAVE] = 0.5;
     d[SLIDE_TIME] = 0.5;
     d[KEY_TRACK] = 0.5;
+    d[SCALE] = DEFAULT_SCALE as f32 / 32.0;
     d[ROOT] = 2.0 / 11.0; // D
     d[LENGTH] = 1.0;
     d[DENSITY] = 0.7;
@@ -243,7 +369,7 @@ impl Generator {
     pub fn from_params(params: &[f32]) -> Self {
         let v = |i: usize| params.get(i).copied().unwrap_or(DEFAULTS[i]);
         Self {
-            scale: ((v(SCALE) * (SCALES.len() - 1) as f32).round() as usize).min(SCALES.len() - 1),
+            scale: scale_index(v(SCALE)),
             density: v(DENSITY).clamp(0.0, 1.0),
             jumps: v(JUMPS).clamp(0.0, 1.0),
             accents: v(ACCENTS).clamp(0.0, 1.0),
@@ -346,6 +472,8 @@ pub struct Sting {
     next: i64,
     /// The note that sounds and the beat its gate ends (None: it runs into the next step, a slide).
     sounding: Option<(u8, Option<f64>)>,
+    /// A ratchet's second hit: the beat it plays at, its key and velocity.
+    retrig: Option<(f64, u8, f32)>,
     /// The Fill counter last seen, and the bar a fill plays in.
     fill_seen: f32,
     fill_bar: Option<i64>,
@@ -364,6 +492,7 @@ impl Sting {
             beat: 0.0,
             next: 0,
             sounding: None,
+            retrig: None,
             fill_seen: 0.0,
             fill_bar: None,
             view: [-1.0, STEPS as f32],
@@ -378,7 +507,12 @@ impl Sting {
         Extras {
             sub: self.p(SUB),
             detune: self.p(DETUNE),
-            twelve_db: self.p(SLOPE) < 0.5,
+            twelve_db: self.p(SLOPE) < 0.25,
+            band: self.p(SLOPE) > 0.75,
+            noise: self.p(NOISE),
+            unison: self.p(UNISON),
+            env_attack: self.p(ENV_ATTACK),
+            env_curve: self.p(ENV_CURVE),
             slide_time: self.p(SLIDE_TIME),
             key_track: self.p(KEY_TRACK),
             wobble: self.p(WOBBLE),
@@ -439,7 +573,7 @@ impl Sting {
             let h = |k: u64| unit(n as u64 * 31 + bar * 977 + k);
             if h(1) < types * 0.6 {
                 let shift = if h(2) < 0.5 { -1 } else { 1 } * (1 + (h(3) * 2.0) as i32);
-                let top = degrees(((self.p(SCALE) * 6.0).round() as usize).min(6)) as i32;
+                let top = degrees(scale_index(self.p(SCALE))) as i32;
                 step.degree = (i32::from(step.degree) + shift).clamp(0, top - 1) as u8;
             }
             if h(4) < types * 0.3 {
@@ -449,6 +583,7 @@ impl Sting {
         if in_fill {
             step.slide = false;
         }
+        self.retrig = None;
         let key_before = self.sounding.map(|(k, _)| k);
         if step.rest {
             if let Some(k) = key_before {
@@ -458,10 +593,12 @@ impl Sting {
             self.view[0] = self.position(n, rate, length) as f32;
             return;
         }
-        let scale = ((self.p(SCALE) * 6.0).round() as usize).min(6);
+        let scale = scale_index(self.p(SCALE));
         let root = 36 + ((self.p(ROOT) * 11.0).round() as i32);
         // The newest held key transposes: C3 (48) plays the pattern as written.
-        let transpose = self.keys[self.held.saturating_sub(1)] as i32 - 48;
+        let transpose = self.keys[self.held.saturating_sub(1)] as i32 - 48
+            + transpose_of(self.p(TRANSPOSE))
+            + 12 * octave_of(self.p(OCTAVE));
         let key = (key_of(root, scale, usize::from(step.degree)) + transpose).clamp(0, 127) as u8;
         let velocity = if step.accent { 1.0 } else { 0.6 };
         // A slide overlaps the notes: the new one starts before the old one ends.
@@ -475,13 +612,23 @@ impl Sting {
             self.voice.note_off(k);
             self.voice.note_on(key, velocity, 0.5);
         }
-        let off = (!step.slide).then(|| self.start_of(n, rate) + 0.55 * rate);
+        let start = self.start_of(n, rate);
+        // A ratchet plays the step twice, each hit short; never into a slide.
+        let bar = n.div_euclid(per_bar) as u64;
+        let ratcheted = !step.slide
+            && self.p(RATCHET) > 0.0
+            && unit(n as u64 * 131 + bar * 7 + 9) < self.p(RATCHET) * 0.5;
+        if ratcheted {
+            self.retrig = Some((start + 0.5 * rate, key, velocity * 0.85));
+        }
+        let off = (!step.slide).then(|| start + if ratcheted { 0.22 } else { 0.55 } * rate);
         self.sounding = Some((key, off));
         self.view[0] = self.position(n, rate, length) as f32;
         self.view[1] = length as f32;
     }
 
     fn stop(&mut self) {
+        self.retrig = None;
         if let Some((k, _)) = self.sounding.take() {
             self.voice.note_off(k);
         }
@@ -577,6 +724,14 @@ impl Instrument for Sting {
                 self.voice.note_off(k);
                 self.sounding = None;
             }
+            if let Some((at, k, velocity)) = self.retrig
+                && at <= self.beat + 1e-9
+            {
+                self.retrig = None;
+                self.voice.note_off(k);
+                self.voice.note_on(k, velocity, 0.5);
+                self.sounding = Some((k, Some(at + 0.22 * rate)));
+            }
             while self.start_of(self.next, rate) <= self.beat + 1e-9 {
                 let n = self.next;
                 self.next += 1;
@@ -585,6 +740,9 @@ impl Instrument for Sting {
             let mut until = self.start_of(self.next, rate);
             if let Some((_, Some(off))) = self.sounding {
                 until = until.min(off);
+            }
+            if let Some((at, ..)) = self.retrig {
+                until = until.min(at);
             }
             let chunk =
                 (((until - self.beat) / beat_step).ceil().max(1.0) as usize).min(frames - done);

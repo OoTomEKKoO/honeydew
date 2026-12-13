@@ -54,7 +54,7 @@ fn own(type_id: u16, name: &str) -> Option<&'static str> {
             "Eine zweite Säge leicht verstimmt dazu: fetter, breiter Klang."
         }
         (sting::STING, "Filter") => {
-            "24 dB ist das klassische 303-Filter, 12 dB klingt offener und weniger bissig."
+            "24 dB ist das klassische 303-Filter, 12 dB klingt offener, Band lässt nur ein Frequenzband durch (dünn, nasal)."
         }
         (sting::STING, "Slide Time") => {
             "Wie schnell Slides gleiten: links schnell, rechts langsam."
@@ -74,6 +74,27 @@ fn own(type_id: u16, name: &str) -> Option<&'static str> {
         }
         (sting::STING, "Loop") => {
             "Reset: das Muster beginnt in jedem Takt neu. Free: es läuft frei weiter."
+        }
+        (sting::STING, "Seed") => {
+            "Die Nummer des Würfelwurfs: dieselbe Nummer mit denselben Reglern ergibt immer dasselbe Muster. Drehen würfelt ein neues Muster."
+        }
+        (sting::STING, "Live") => {
+            "An: Density, Jumps, Accent, Slide und Length schreiben das Muster beim Drehen aus dem Seed neu. Aus: das Muster bleibt."
+        }
+        (sting::STING, "Transpose") => "Schiebt das ganze Muster um Halbtöne nach oben oder unten.",
+        (sting::STING, "Octave") => "Schiebt das ganze Muster um ganze Oktaven.",
+        (sting::STING, "Ratchet") => {
+            "Wie oft ein Step zweimal kurz hintereinander anschlägt (Roll-Effekt)."
+        }
+        (sting::STING, "Noise") => "Mischt Rauschen vor den Filter: rauchig, Hi-Hat-artig.",
+        (sting::STING, "Unison") => {
+            "Zwei weitere leicht verstimmte Sägen dazu: breiter, Trance-Lead-Klang."
+        }
+        (sting::STING, "Env Attack") => {
+            "Wie langsam sich der Filter pro Ton öffnet: 0 ist der harte 303-Zap, mehr ergibt ein weiches Wow."
+        }
+        (sting::STING, "Env Curve") => {
+            "Biegt den Filter-Verlauf: höher fällt er steiler ab (kürzer, knackiger)."
         }
         (dual_filter::DUAL_FILTER, "Link") => "Koppelt beide Filter, damit sie zusammen laufen.",
         _ => return None,
