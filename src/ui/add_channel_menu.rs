@@ -96,6 +96,7 @@ mod tests {
                 (1, 7, "3x Osc"),
                 (1, 8, "SoundFont Player"),
                 (1, 9, "Wavetable Osc"),
+                (1, 10, "Sting"),
             ]
         );
     }

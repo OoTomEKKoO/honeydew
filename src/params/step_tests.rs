@@ -100,6 +100,9 @@ const SELECTORS: &[(u16, &[usize], u32, Law)] = &[
     (14, &[8], 2, round::<2>),
     (16, &[1], 4, trunc::<4>),
     (16, &[5], 2, round::<2>),
+    // The newer Note and Feel menus.
+    (16, &[9], 5, round::<5>),
+    (16, &[10], 2, round::<2>),
     // Pitcher, Autoduck, Tuned EQ, Spacer, Multiband Compressor.
     (25, &[6], 2, trunc::<2>),
     (29, &[7], 5, trunc::<5>),

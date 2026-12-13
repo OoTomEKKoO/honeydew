@@ -220,13 +220,13 @@ fn render_card(
     )
 }
 
-/// [`render_card`] on a card `width_u` U wide (the step sequencer's bottom strip is as wide as the screen); no header
-/// band without a title.
 std::thread_local! {
     /// The page and the settings the next card is rendered with (a test sets them, the card takes them).
     static PREVIEW_STATE: std::cell::RefCell<(usize, Vec<(u32, f32)>)> = const { std::cell::RefCell::new((0, Vec::new())) };
 }
 
+/// [`render_card`] on a card `width_u` U wide (the step sequencer's bottom strip is as wide as the screen); no header
+/// band without a title.
 fn render_card_w(
     name: &str,
     module: &mut ModuleInstance,
@@ -3033,51 +3033,8 @@ fn the_real_seq_strip_is_written_as_a_picture() {
     );
 }
 
-/// A vertical slider of the Trance Delay draft: a track with a filled part to `v` (0…1), its value over it and its name
-/// under it.
-fn td_slider(p: &egui::Painter, u: f32, r: Rect, name: &str, value: &str, v: f32, ink: Color32) {
-    let track = Rect::from_center_size(r.center(), vec2(0.5 * u, r.height() - 2.6 * u));
-    p.rect_filled(track, 0.25 * u, Color32::from_rgb(34, 36, 45));
-    let fill = Rect::from_min_max(
-        pos2(track.left(), track.bottom() - track.height() * v),
-        track.right_bottom(),
-    );
-    p.rect_filled(fill, 0.25 * u, ink);
-    p.circle_filled(
-        pos2(track.center().x, fill.top()),
-        0.42 * u,
-        Color32::from_gray(235),
-    );
-    let c = egui::Align2::CENTER_CENTER;
-    t(
-        p,
-        u,
-        pos2(r.center().x, r.top() + 0.6 * u),
-        c,
-        value,
-        0.55,
-        ink,
-    );
-    t(
-        p,
-        u,
-        pos2(r.center().x, r.bottom() - 0.6 * u),
-        c,
-        name,
-        0.42,
-        Color32::from_gray(190),
-    );
-}
-
-/// A field with a small bar under it, as the draft's knobs.
-fn td_knob(p: &egui::Painter, u: f32, r: Rect, name: &str, value: &str, v: f32, ink: Color32) {
-    value_field(p, u, r.with_max_y(r.top() + 1.0 * u), name, value, ink);
-    let bar = Rect::from_min_size(r.left_top() + vec2(0.0, 1.2 * u), vec2(r.width(), 0.25 * u));
-    p.rect_filled(bar, 0.12 * u, Color32::from_rgb(45, 47, 58));
-    p.rect_filled(bar.with_max_x(bar.left() + bar.width() * v), 0.12 * u, ink);
-}
-
 /// A ring knob of the drafts: a thin track arc over 270°, the value arc in `ink`, the value inside, the name under it.
+#[allow(clippy::too_many_arguments)]
 fn ring_knob(
     p: &egui::Painter,
     u: f32,

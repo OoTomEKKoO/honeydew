@@ -16,7 +16,7 @@ const OVERVIEW: [(u16, &str, &str, usize, bool, Role); 39] = [
     (13, "Flanger", "Flanger", 12, false, Role::Effect),
     (14, "Phaser", "Phaser", 10, false, Role::Effect),
     (15, "Stereoizer", "Stereorizer", 7, false, Role::Effect),
-    (16, "Trance Delay", "Trance Delay", 7, false, Role::Effect),
+    (16, "Trance Delay", "Trance Delay", 14, false, Role::Effect),
     (18, "Tape Delay", "Tape Delay", 5, false, Role::Effect),
     (20, "Leveller", "Leveller", 3, false, Role::Effect),
     (24, "Tuner", "Tuner", 1, false, Role::Effect),

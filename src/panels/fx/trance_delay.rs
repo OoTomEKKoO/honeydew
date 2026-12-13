@@ -65,7 +65,7 @@ pub fn panel() -> Panel {
             knob_cell(6, "DRIVE", DRIVE),
             knob_cell(7, "DUCK", DUCK),
             // Ping-Pong has its Input Pan (the direction of the first echo), Stereo the right lane's time skew.
-            knob_cell(8, "PAN", PAN).show(Show::Item(MODE, 1)),
+            knob_cell(8, "INPUT PAN", PAN).show(Show::Item(MODE, 1)),
             knob_cell(9, "SKEW", SKEW).show(Show::Item(MODE, 0)),
             knob_cell(10, "DRY/WET", DRY_WET),
         ]),

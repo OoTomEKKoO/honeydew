@@ -357,13 +357,13 @@ const TRANCE_DELAY: &[P] = &[
     P::plain("", 0.5),
     // Newer than the original module (appended, so older songs read on): Dry/Wet (½ is the old dry plus the whole echo),
     // the note switch (off: the Time list rules), the note value, its feel, Drive, Duck and the right lane's Skew.
-    P::cont("Dry/Wet", 0.5, Display::linear(0.0, 100.0, 0, " %")),
+    P::cont("Dry/Wet", 0.5, Display::linear(0.0, 100.0, 0, "")),
     P::toggle("", 0.0),
     P::menu("", 0.4, TRANCE_NOTES),
     P::menu("", 0.5, &["Straight", "Dotted", "Triplet"]),
-    P::cont("Drive", 0.0, Display::linear(0.0, 100.0, 0, " %")),
-    P::cont("Duck", 0.0, Display::linear(0.0, 100.0, 0, " %")),
-    P::cont("Skew", 0.0, Display::linear(0.0, 100.0, 0, " %")),
+    P::cont("Drive", 0.0, Display::linear(0.0, 100.0, 0, "")),
+    P::cont("Duck", 0.0, Display::linear(0.0, 100.0, 0, "")),
+    P::cont("Skew", 0.0, Display::linear(0.0, 100.0, 0, "")),
 ];
 
 // ---- 18 Tape Delay ----

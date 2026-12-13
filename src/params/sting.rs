@@ -7,7 +7,7 @@ use super::{Display, Fmt, ModuleSpec, ParamSpec as P};
 
 const PERCENT: Display = Display::linear(0.0, 100.0, 0, "");
 
-const PARAM_SPECS: [P; s::PARAMS] = {
+static PARAM_SPECS: [P; s::PARAMS] = {
     let mut p = [P::plain("", 0.0); s::PARAMS];
     p[0] = P::ENABLE;
     p[1] = P::plain("Waveform", s::DEFAULTS[1]);
