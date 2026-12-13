@@ -3066,136 +3066,239 @@ fn td_knob(p: &egui::Painter, u: f32, r: Rect, name: &str, value: &str, v: f32, 
     p.rect_filled(bar.with_max_x(bar.left() + bar.width() * v), 0.12 * u, ink);
 }
 
-/// Draft of the upgraded Trance Delay (ROADMAP: 3/16 timing, modern surface): note-value chips with dotted and triplet
-/// switches, a picture of the echoes (left and right lane, fading with the feedback), a 16-step gate row that shapes
-/// the echoes rhythmically (the "trance"), a mode list, knobs and sliders.
+/// Draft of the upgraded Trance Delay (owner, day 11: deeper standard delay features, nothing crowded, no picture): a
+/// strip of note values with the 3/16 and a TRIP switch, the mode list, four sliders (feedback, filter, drive, mix) and
+/// two knobs (the right lane's time offset, which is the input pan in ping-pong; duck).
 #[test]
 fn the_trance_delay_draft_is_written_as_a_picture() {
     let ink = Color32::from_rgb(237, 70, 86);
-    render_drawing("trance_delay_draft", 22.0, 13.0, &|p, u, a| {
+    render_drawing("trance_delay_draft", 14.0, 7.0, &|p, u, a| {
         p.rect_filled(a, 0.0, Color32::from_rgb(24, 25, 31));
-        let al = egui::Align2::LEFT_CENTER;
         let at = |x: f32, y: f32| a.left_top() + vec2(x * u, y * u);
-        let grey = Color32::from_gray(150);
-        // Row 1: the time, as note values (with the 3/16 the old panel lacks), and the three switches.
-        t(p, u, at(0.6, 1.0), al, "TIME", 0.5, grey);
-        let times = [
-            "1/32", "1/16", "1/8", "3/16", "1/4", "3/8", "1/2", "3/4", "1/1",
-        ];
+        // Row 1: the time as note values (3/16 is new) and the triplet switch.
+        let times = ["1/16", "1/8", "3/16", "1/4", "3/8", "1/2", "3/4", "1/1"];
+        let w = 1.42;
         for (i, name) in times.iter().enumerate() {
-            let r = Rect::from_min_size(at(2.6 + i as f32 * 1.55, 0.4), vec2(1.4 * u, 1.2 * u));
-            chip(p, u, r, name, i == 3, ink);
-        }
-        for (i, name) in ["DOT", "TRIP", "SYNC"].iter().enumerate() {
-            let r = Rect::from_min_size(at(17.0 + i as f32 * 1.7, 0.4), vec2(1.55 * u, 1.2 * u));
+            let r = Rect::from_min_size(at(0.3 + i as f32 * (w + 0.1), 0.3), vec2(w * u, 1.0 * u));
             chip(p, u, r, name, i == 2, ink);
         }
-        // The echo picture: two lanes (L, R), bars falling off by the feedback; ping-pong alternates the lanes.
-        let echo = Rect::from_min_size(at(0.6, 2.2), vec2(13.0 * u, 4.6 * u));
-        p.rect_filled(echo, 0.5 * u, Color32::from_rgb(31, 32, 40));
-        for (lane, name) in ["L", "R"].iter().enumerate() {
-            let y = echo.top() + (2.1 + lane as f32 * 2.0) * u;
+        let trip = Rect::from_min_size(
+            at(0.3 + 8.0 * (w + 0.1) + 0.2, 0.3),
+            vec2(1.75 * u, 1.0 * u),
+        );
+        chip(p, u, trip, "TRIP", false, ink);
+        // The modes, stacked at the left.
+        for (i, name) in ["Stereo", "Ping-Pong", "Mirror"].iter().enumerate() {
+            let r = Rect::from_min_size(at(0.3, 1.7 + i as f32 * 1.25), vec2(3.3 * u, 1.1 * u));
+            chip(p, u, r, name, i == 0, ink);
+        }
+        // Sliders: the old feedback, filter and mix, and the new drive.
+        let sliders = [
+            ("FEEDBACK", "40", 0.40),
+            ("FILTER", "50", 0.50),
+            ("DRIVE", "0", 0.0),
+            ("MIX", "100", 1.0),
+        ];
+        for (i, (name, value, v)) in sliders.iter().enumerate() {
+            let r = Rect::from_min_size(at(3.8 + i as f32 * 1.85, 1.6), vec2(1.85 * u, 5.1 * u));
+            td_slider(p, u, r, name, value, *v, ink);
+        }
+        // Knobs: OFFSET (the right lane's time against the left: 1, 3/4, 2/3, 1/2 ...) and DUCK (the echoes make room
+        // for the dry signal).
+        for (i, (name, value, v)) in [("SKEW", "1:1", 0.0), ("DUCK", "0", 0.0)]
+            .iter()
+            .enumerate()
+        {
+            let r = Rect::from_min_size(at(11.3, 1.7 + i as f32 * 2.5), vec2(2.5 * u, 1.9 * u));
+            td_knob(p, u, r, name, value, *v, ink);
+        }
+    });
+}
+
+/// A scrub switch of the Sting draft: the caption small and pale at the left, the value in `ink` at the right.
+fn sting_scrub(p: &egui::Painter, u: f32, r: Rect, caption: &str, value: &str, ink: Color32) {
+    p.rect_filled(r, 0.4 * u, Color32::from_rgb(52, 56, 68));
+    t(
+        p,
+        u,
+        r.left_center() + vec2(0.4 * u, 0.0),
+        egui::Align2::LEFT_CENTER,
+        caption,
+        0.42,
+        Color32::from_gray(150),
+    );
+    t(
+        p,
+        u,
+        r.right_center() - vec2(0.4 * u, 0.0),
+        egui::Align2::RIGHT_CENTER,
+        value,
+        0.55,
+        ink,
+    );
+}
+
+/// Draft of "Sting" (owner, day 11: the Transistor Bass engine with a Sting 2 style generator): two cards, the SEQ page
+/// (Generate, Mutate, Lock, four slots, the picture of the sequence, scrub switches, six macro fields) and the SOUND page.
+#[test]
+fn the_sting_draft_is_written_as_a_picture() {
+    let ink = Color32::from_rgb(120, 200, 90);
+    render_drawing("sting_draft", 17.0, 18.0, &|p, u, a| {
+        p.rect_filled(a, 0.0, Color32::from_rgb(24, 25, 31));
+        let grey = Color32::from_gray(150);
+        let dim = Color32::from_rgb(45, 47, 58);
+        for (card, top) in [0.0f32, 9.2].iter().enumerate() {
+            let at = |x: f32, y: f32| a.left_top() + vec2(x * u, (y + top) * u);
+            // The tabs.
+            for (i, name) in ["SEQ", "SOUND", "DRIVE"].iter().enumerate() {
+                let r = Rect::from_min_size(at(0.3 + i as f32 * 3.0, 0.2), vec2(2.8 * u, 1.0 * u));
+                chip(p, u, r, name, i == card, ink);
+            }
+            if card == 1 {
+                // The SOUND page: the macros as vertical scrubbers.
+                let names = [
+                    ("CUTOFF", "62", 0.62),
+                    ("RESO", "70", 0.70),
+                    ("ENV MOD", "55", 0.55),
+                    ("DECAY", "30", 0.30),
+                    ("ACCENT", "60", 0.60),
+                    ("WAVE", "SAW", 0.0),
+                ];
+                for (i, (name, value, v)) in names.iter().enumerate() {
+                    let r =
+                        Rect::from_min_size(at(0.3 + i as f32 * 2.75, 1.5), vec2(2.7 * u, 6.8 * u));
+                    td_slider(p, u, r, name, value, *v, ink);
+                }
+                continue;
+            }
+            // Row 1: GENERATE big, MUTATE, LOCK and the four slots.
+            let gen_r = Rect::from_min_size(at(0.3, 1.5), vec2(4.6 * u, 1.5 * u));
+            p.rect_filled(gen_r, 0.5 * u, ink);
             t(
                 p,
                 u,
-                pos2(echo.left() + 0.5 * u, y - 0.9 * u),
-                al,
-                name,
-                0.5,
-                grey,
+                gen_r.center(),
+                egui::Align2::CENTER_CENTER,
+                "GENERATE",
+                0.7,
+                Color32::from_rgb(20, 24, 18),
             );
-            let line = [
-                pos2(echo.left() + 1.4 * u, y),
-                pos2(echo.right() - 0.4 * u, y),
+            let mut_r = Rect::from_min_size(at(5.1, 1.5), vec2(3.2 * u, 1.5 * u));
+            chip(p, u, mut_r, "MUTATE", false, ink);
+            let lock_r = Rect::from_min_size(at(8.5, 1.5), vec2(2.2 * u, 1.5 * u));
+            chip(p, u, lock_r, "LOCK", false, ink);
+            for (i, name) in ["A", "B", "C", "D"].iter().enumerate() {
+                let r =
+                    Rect::from_min_size(at(11.0 + i as f32 * 1.35, 1.5), vec2(1.25 * u, 1.5 * u));
+                chip(p, u, r, name, i == 0, ink);
+            }
+            let ex = Rect::from_min_size(at(16.4 - 0.0, 1.5), vec2(0.1 * u, 0.1 * u));
+            let _ = ex;
+            // The sequence picture: bar height is the pitch, a dot on top an accent, a bridge a slide, a dim dash a rest.
+            let pic = Rect::from_min_size(at(0.3, 3.2), vec2(16.4 * u, 2.9 * u));
+            p.rect_filled(pic, 0.4 * u, Color32::from_rgb(31, 32, 40));
+            // (pitch 0..1, accent, slide, rest)
+            let seq: [(f32, bool, bool, bool); 16] = [
+                (0.2, true, false, false),
+                (0.2, false, false, false),
+                (0.0, false, false, true),
+                (0.5, false, true, false),
+                (0.6, false, false, false),
+                (0.2, false, false, false),
+                (0.8, true, false, false),
+                (0.0, false, false, true),
+                (0.2, false, false, false),
+                (0.2, true, true, false),
+                (0.5, false, false, false),
+                (0.0, false, false, true),
+                (0.35, false, false, false),
+                (1.0, true, false, false),
+                (0.6, false, true, false),
+                (0.2, false, false, false),
             ];
-            p.line_segment(line, egui::Stroke::new(1.0_f32, Color32::from_gray(60)));
-        }
-        let feedback: f32 = 0.62;
-        for n in 0..9 {
-            let x = echo.left() + (1.6 + n as f32 * 1.3) * u;
-            let h = 1.7 * u * feedback.powi(n);
-            let y = echo.top() + (2.1 + (n % 2) as f32 * 2.0) * u;
-            let alpha = (255.0 * (1.0 - n as f32 * 0.07)) as u8;
-            let c = Color32::from_rgba_unmultiplied(ink.r(), ink.g(), ink.b(), alpha);
-            p.rect_filled(
-                Rect::from_min_max(pos2(x, y - h), pos2(x + 0.6 * u, y)),
-                0.1 * u,
-                c,
-            );
-        }
-        let end = egui::Align2::RIGHT_CENTER;
-        t(
-            p,
-            u,
-            echo.right_top() + vec2(-0.5 * u, 0.7 * u),
-            end,
-            "3/16  ·  281 ms",
-            0.5,
-            Color32::from_gray(190),
-        );
-        // The sliders: the old three and two new ones (low cut, drive).
-        let sliders = [
-            ("FDBK", "62", 0.62),
-            ("LO CUT", "120", 0.3),
-            ("HI CUT", "8k", 0.7),
-            ("DRIVE", "15", 0.15),
-            ("MIX", "40", 0.4),
-        ];
-        for (i, (name, value, v)) in sliders.iter().enumerate() {
-            let r = Rect::from_min_size(at(14.4 + i as f32 * 1.5, 2.2), vec2(1.5 * u, 4.6 * u));
-            td_slider(p, u, r, name, value, *v, ink);
-        }
-        // The gate row: a lit step lets the echoes through, a dark one mutes them.
-        t(p, u, at(0.6, 7.9), al, "GATE", 0.5, grey);
-        let pattern = [1, 0, 1, 1, 0, 1, 0, 1, 1, 0, 1, 0, 1, 1, 0, 1];
-        for (i, on) in pattern.iter().enumerate() {
-            let r = Rect::from_min_size(at(2.6 + i as f32 * 0.85, 7.3), vec2(0.7 * u, 1.2 * u));
-            p.rect_filled(
-                r,
-                0.12 * u,
-                if *on == 1 {
+            let w = pic.width() / 16.0;
+            for (i, (pitch, accent, slide, rest)) in seq.iter().enumerate() {
+                let x = pic.left() + i as f32 * w + w * 0.15;
+                let base = pic.bottom() - 0.35 * u;
+                if *rest {
+                    p.rect_filled(
+                        Rect::from_min_size(pos2(x, base - 0.1 * u), vec2(w * 0.7, 0.1 * u)),
+                        0.0,
+                        dim,
+                    );
+                    continue;
+                }
+                let h = (0.5 + 1.6 * pitch) * u;
+                let col = if *accent {
                     ink
                 } else {
-                    Color32::from_rgb(45, 47, 58)
-                },
+                    ink.gamma_multiply(0.55)
+                };
+                let bar = Rect::from_min_max(pos2(x, base - h), pos2(x + w * 0.7, base));
+                p.rect_filled(bar, 0.15 * u, col);
+                if *accent {
+                    p.circle_filled(
+                        pos2(bar.center().x, bar.top() - 0.3 * u),
+                        0.14 * u,
+                        Color32::from_gray(235),
+                    );
+                }
+                if *slide {
+                    let bridge = Rect::from_min_max(
+                        pos2(bar.right(), bar.top()),
+                        pos2(bar.right() + w * 0.3, bar.top() + 0.25 * u),
+                    );
+                    p.rect_filled(bridge, 0.1 * u, col);
+                }
+            }
+            // The playhead: a thin outline of the sounding step.
+            let ph = Rect::from_min_max(
+                pos2(pic.left() + 5.0 * w + w * 0.05, pic.top() + 0.15 * u),
+                pos2(pic.left() + 6.0 * w - w * 0.05, pic.bottom() - 0.15 * u),
             );
-        }
-        for (i, (name, value)) in [("RATE", "1/16"), ("DEPTH", "70"), ("SHAPE", "Hard")]
+            p.rect_stroke(
+                ph,
+                0.2 * u,
+                egui::Stroke::new(0.05 * u, Color32::from_gray(210)),
+                egui::StrokeKind::Inside,
+            );
+            t(
+                p,
+                u,
+                pic.right_top() + vec2(-0.4 * u, 0.4 * u),
+                egui::Align2::RIGHT_CENTER,
+                "EXPAND",
+                0.4,
+                grey,
+            );
+            // Scrub switches (drag up and down, a tap goes on).
+            for (i, (cap, val)) in [
+                ("SCALE", "PHRYG"),
+                ("ROOT", "D"),
+                ("LEN", "16"),
+                ("LOOP", "RESET"),
+            ]
             .iter()
             .enumerate()
-        {
-            let r = Rect::from_min_size(at(2.6 + i as f32 * 3.9, 8.9), vec2(3.6 * u, 1.0 * u));
-            value_field(p, u, r, name, value, ink);
+            {
+                let r = Rect::from_min_size(at(0.3 + i as f32 * 4.15, 6.3), vec2(4.0 * u, 1.1 * u));
+                sting_scrub(p, u, r, cap, val, ink);
+            }
+            // The macros, a field with a bar under it (drag up and down).
+            let fields = [
+                ("DENS", "70", 0.7),
+                ("OCT", "30", 0.3),
+                ("ACC", "40", 0.4),
+                ("SLD", "25", 0.25),
+                ("SWG", "10", 0.1),
+                ("HUM", "15", 0.15),
+            ];
+            for (i, (name, value, v)) in fields.iter().enumerate() {
+                let r =
+                    Rect::from_min_size(at(0.3 + i as f32 * 2.75, 7.6), vec2(2.6 * u, 1.45 * u));
+                td_knob(p, u, r, name, value, *v, ink);
+            }
         }
-        // The mode list and the knobs that belong to the modes.
-        t(p, u, at(0.6, 11.0), al, "MODE", 0.5, grey);
-        for (i, name) in ["Stereo", "Ping-Pong", "Mirror", "Cross"]
-            .iter()
-            .enumerate()
-        {
-            let r = Rect::from_min_size(at(2.6 + i as f32 * 2.9, 10.4), vec2(2.7 * u, 1.2 * u));
-            chip(p, u, r, name, i == 1, ink);
-        }
-        for (i, (name, value, v)) in [
-            ("PAN", "L 20", 0.4),
-            ("SPREAD", "60", 0.6),
-            ("DUCK", "35", 0.35),
-        ]
-        .iter()
-        .enumerate()
-        {
-            let r = Rect::from_min_size(at(14.4 + i as f32 * 2.5, 10.2), vec2(2.3 * u, 1.5 * u));
-            td_knob(p, u, r, name, value, *v, ink);
-        }
-        t(
-            p,
-            u,
-            at(0.6, 12.4),
-            al,
-            "new: 3/16, dotted and triplet, gate, spread, duck, low and high cut, drive",
-            0.42,
-            Color32::from_gray(110),
-        );
     });
 }
 
