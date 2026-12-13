@@ -837,6 +837,8 @@ impl AudioEffect {
     pub fn filter_notes(&mut self, sounding: u128, hits: u32) {
         if let Processor::DualFilter(state) = &mut self.processor {
             state.set_notes(sounding, hits);
+        } else if let Processor::TranceGate(state) = &mut self.processor {
+            state.set_notes(sounding);
         }
     }
 

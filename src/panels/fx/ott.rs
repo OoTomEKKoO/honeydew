@@ -80,7 +80,7 @@ fn picture(
 
 /// The picture: three bands side by side. Each has a dark track in dB (0 at the top, −60 at the bottom) with two zones:
 /// below the lower line the compression lifts quiet parts (up arrow, green), above the upper line it presses loud
-/// ones down (down arrow, orange). The bar in the channel's colour is the level that goes out, a white tick across it the
+/// ones down (down arrow, orange). The bar in the channel's colour is the level that goes out, a faint tick across it the
 /// level that came in; the two lines are where DOWN and UP begin and move with those knobs. Under each band stands what the module did in dB. The two dividers are the crossovers, with their
 /// frequencies. `levels` are per band the level in and out, dB.
 pub(crate) fn draw_bands(
@@ -125,21 +125,21 @@ pub(crate) fn draw_bands(
                 stroke(hair, color.gamma_multiply(0.8)),
             );
         }
-        // One bar per band: the level that comes out, in the channel's colour; a white tick across it marks the level
+        // One bar per band: the level that comes out, in the channel's colour; a faint tick across it marks the level
         // that went in. Where the tick sits above the bar's top the band is pressed, below it lifted.
         let [input, output] = levels[b];
         let bar = Rect::from_x_y_ranges(
             (col.center().x - col.width() * 0.2)..=(col.center().x + col.width() * 0.2),
             db(output)..=db(-60.0),
         );
-        painter.rect_filled(bar, m.u(0.08), ink);
+        painter.rect_filled(bar, m.u(0.08), ink.gamma_multiply(0.5));
         if input > -85.0 {
             painter.line_segment(
                 [
-                    pos2(bar.left() - m.u(0.25), db(input)),
-                    pos2(bar.right() + m.u(0.25), db(input)),
+                    pos2(bar.left() - m.u(0.15), db(input)),
+                    pos2(bar.right() + m.u(0.15), db(input)),
                 ],
-                stroke(m.u(0.12), Color32::WHITE),
+                stroke(m.u(0.05), text.gamma_multiply(0.45)),
             );
         }
         painter.text(

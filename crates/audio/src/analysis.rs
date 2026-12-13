@@ -110,7 +110,9 @@ impl Probe {
             crate::mseg::MSEG | crate::mseg::RANDOM => (Kind::Mseg, 2 * crate::mseg::PAGES),
             crate::dual_filter::DUAL_FILTER => (Kind::DualFilter, 2),
             crate::ott::OTT => (Kind::Ott, 6),
-            crate::trance_gate::TRANCE_GATE => (Kind::TranceGate, 2),
+            crate::trance_gate::TRANCE_GATE => {
+                (Kind::TranceGate, 2 + 2 * crate::trance_gate::MAX_STEPS)
+            }
             _ => (Kind::None, 0),
         };
         let mut probe = Self {
@@ -251,9 +253,7 @@ impl Probe {
                     pair.copy_from_slice(&levels);
                 }
             }
-            (Kind::TranceGate, Processor::TranceGate(state)) => {
-                slab.copy_from_slice(&[state.position(), state.steps() as f32])
-            }
+            (Kind::TranceGate, Processor::TranceGate(state)) => state.shown(slab),
             (Kind::DualFilter, Processor::DualFilter(state)) => {
                 slab.copy_from_slice(&state.moves())
             }
@@ -689,9 +689,31 @@ pub fn ott(slab: &[f32]) -> Option<[[f32; 2]; 3]> {
     Some([[a, b], [c, d], [e, f]])
 }
 
-/// Trance Gate: the pattern position now (steps, 0 … the length) and the pattern's length in steps.
-pub fn trance_gate(slab: &[f32]) -> Option<[f32; 2]> {
-    slab.try_into().ok()
+/// Trance Gate: the step that sounds now, the pattern's length and the pattern that plays (levels, ties).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GateView {
+    pub step: usize,
+    pub steps: usize,
+    pub levels: [f32; crate::trance_gate::MAX_STEPS],
+    pub ties: [bool; crate::trance_gate::MAX_STEPS],
+}
+
+pub fn trance_gate(slab: &[f32]) -> Option<GateView> {
+    const N: usize = crate::trance_gate::MAX_STEPS;
+    if slab.len() != 2 + 2 * N {
+        return None;
+    }
+    let mut view = GateView {
+        step: slab[0] as usize,
+        steps: slab[1] as usize,
+        levels: [0.0; N],
+        ties: [false; N],
+    };
+    for i in 0..N {
+        view.levels[i] = slab[2 + i];
+        view.ties[i] = slab[2 + N + i] > 0.5;
+    }
+    Some(view)
 }
 
 /// Modulator: its signal now, 0…1 (−1…1 for an LFO).

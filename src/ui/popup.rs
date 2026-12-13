@@ -46,6 +46,9 @@ impl Look {
 
     /// Labels: 10 pt and headers 12 pt, or 12 pt and 14 pt.
     fn font<T>(self, item: &PopupItem<T>, m: &Metrics) -> egui::FontId {
+        if item.is_note() {
+            return m.font_id(FontSize::Pt8);
+        }
         m.font_id(match (self.roomy, item.is_header()) {
             (false, false) => FontSize::Pt10,
             (false, true) => FontSize::Pt12,
@@ -103,6 +106,15 @@ pub(crate) fn label_ink(c: &crate::theme::ThemeColors) -> Color32 {
     )
 }
 
+/// The mark of a note ([`PopupItem::is_note`]); not drawn.
+pub const NOTE: char = '\u{1}';
+
+/// How high a row of notes is, of an item row.
+const NOTE_ROW: f32 = 0.55;
+
+/// A note's ink alpha.
+const NOTE_ALPHA: f32 = 0.5;
+
 /// One cell of a popup. Cells sit at (`col`, `row`); the grid is as large as the highest column and row.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PopupItem<T> {
@@ -144,6 +156,12 @@ impl<T> PopupItem<T> {
 
     pub fn is_header(&self) -> bool {
         self.id.is_none()
+    }
+
+    /// A note: a header whose label begins with [`NOTE`]. Smaller and paler than the items, in a row only half as high
+    /// (a control's help sentence).
+    pub fn is_note(&self) -> bool {
+        self.is_header() && self.label.starts_with(NOTE)
     }
 }
 
@@ -349,6 +367,8 @@ fn show_as<T: Copy>(
             };
             let color = if item.current {
                 current_label
+            } else if item.is_note() {
+                ink.gamma_multiply(NOTE_ALPHA)
             } else {
                 dim(ink)
             };
@@ -362,7 +382,7 @@ fn show_as<T: Copy>(
             painter.text(
                 pos2(cell.left() + m.u(look.pad_x()), cell.center().y),
                 Align2::LEFT_CENTER,
-                item.label.as_ref(),
+                item.label.trim_start_matches(NOTE),
                 look.font(item, m),
                 color,
             );
@@ -559,16 +579,28 @@ fn grid_in<T>(
     for c in 1..cols {
         col_x[c] = col_x[c - 1] + col_w[c - 1];
     }
+    // A row with nothing but notes is lower.
+    let heights: Vec<f32> = (0..rows)
+        .map(|r| {
+            let mut in_row = items.iter().filter(|i| i.row == r).peekable();
+            if in_row.peek().is_some() && in_row.all(PopupItem::is_note) {
+                m.round_px(row_h * NOTE_ROW)
+            } else {
+                row_h
+            }
+        })
+        .collect();
+    let top = |r: usize| heights[..r].iter().sum::<f32>();
     let cells = items
         .iter()
         .map(|item| {
             Rect::from_min_size(
-                pos2(col_x[item.col], item.row as f32 * row_h),
-                vec2(col_w[item.col], row_h),
+                pos2(col_x[item.col], top(item.row)),
+                vec2(col_w[item.col], heights[item.row]),
             )
         })
         .collect();
-    (vec2(col_w.iter().sum(), rows as f32 * row_h), cells)
+    (vec2(col_w.iter().sum(), heights.iter().sum()), cells)
 }
 
 /// A rect of `size` centred on `center`, moved to lie inside `bounds` (pinned to its top-left if too large).
@@ -592,6 +624,18 @@ mod tests {
     /// `U` = 32 points at ppp 1.
     fn metrics() -> Metrics {
         Metrics::from_pixels_per_point(1.0, DEFAULT_UI_SCALE)
+    }
+
+    #[test]
+    fn a_row_of_notes_is_lower_and_its_label_is_smaller() {
+        let m = metrics();
+        let note = PopupItem::<usize>::header(0, 0, format!("{NOTE}help"));
+        let items = [note, item(0, 1, "Reset")];
+        let widths: Vec<f32> = items.iter().map(|_| 100.0).collect();
+        let (size, cells) = grid(&items, &widths, 1000.0, &m);
+        assert!(cells[0].height() < 0.6 * cells[1].height(), "{cells:?}");
+        assert_eq!(size.y, cells[0].height() + cells[1].height());
+        assert!(items[0].is_note() && !items[1].is_note());
     }
 
     fn item(col: usize, row: usize, label: &'static str) -> PopupItem<usize> {

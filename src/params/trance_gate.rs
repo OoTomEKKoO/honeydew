@@ -9,6 +9,17 @@ use super::{Display, Fmt, ModuleSpec, ParamSpec as P};
 /// The Rate list, in the engine's order (`g::RATES`).
 const RATES: &[&str] = &["1/32", "1/16", "1/8", "1/4", "1/16T", "1/8T"];
 
+/// The play modes (`g::MODES`) and the renewal of a random pattern (`g::REGENS`).
+const MODES: &[&str] = &[
+    "Forward",
+    "Backward",
+    "Ping-Pong",
+    "Pendulum",
+    "Random",
+    "Drunk",
+];
+const REGENS: &[&str] = &["Off", "Every round", "Every 2", "Every 4", "Every 8"];
+
 static PARAM_SPECS: [P; g::PARAMS] = {
     let mut p = [P::plain("", 0.0); g::PARAMS];
     p[0] = P::ENABLE;
@@ -36,6 +47,18 @@ static PARAM_SPECS: [P; g::PARAMS] = {
     p[g::DEPTH] = P::cont(
         "Depth",
         g::DEFAULTS[g::DEPTH],
+        Display::linear(0.0, 100.0, 0, " %"),
+    );
+    p[g::MODE] = P::menu("Mode", g::DEFAULTS[g::MODE], MODES);
+    p[g::REGEN] = P::menu("New Pattern", g::DEFAULTS[g::REGEN], REGENS);
+    p[g::DENSITY] = P::cont(
+        "Density",
+        g::DEFAULTS[g::DENSITY],
+        Display::linear(0.0, 100.0, 0, " %"),
+    );
+    p[g::SWING] = P::cont(
+        "Swing",
+        g::DEFAULTS[g::SWING],
         Display::linear(0.0, 100.0, 0, " %"),
     );
     let mut i = 0;

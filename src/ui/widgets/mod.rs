@@ -634,13 +634,16 @@ fn context_menu(
     let help = ui
         .data(|d| d.get_temp::<&'static str>(bubble::help_id()))
         .unwrap_or("");
-    let lines = wrap_help(help, 30);
+    let lines = wrap_help(help, 44);
     if !lines.is_empty() {
         for item in &mut items {
             item.row += lines.len();
         }
         for (row, line) in lines.into_iter().enumerate() {
-            items.insert(row, PopupItem::header(0, row, line));
+            items.insert(
+                row,
+                PopupItem::header(0, row, format!("{}{line}", crate::ui::popup::NOTE)),
+            );
         }
     }
     let ctx = ui.ctx();

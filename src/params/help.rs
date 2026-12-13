@@ -3,7 +3,7 @@
 //! most modules share: Mix, Attack, Cutoff …). A control with no entry shows no help. The sentences are German, like
 //! the owner's talk with the app; the names stay as the specs have them.
 
-use honeydew_audio::{dual_filter, fm_mod, mseg, ott};
+use honeydew_audio::{dual_filter, fm_mod, mseg, ott, trance_gate};
 
 /// The help for the param called `name` of the module of type `type_id`, if there is some.
 pub fn param_help(type_id: u16, name: &str) -> Option<&'static str> {
@@ -27,6 +27,12 @@ fn own(type_id: u16, name: &str) -> Option<&'static str> {
         }
         (mseg::RANDOM, "Shape") => "Form zwischen den Werten: eckig oder weich.",
         (fm_mod::FM_MOD, "Anti-Alias") => "Mehr Oversampling gegen Zischen, braucht mehr CPU.",
+        (trance_gate::TRANCE_GATE, "Steps") => "Länge des Musters, bis 32 Steps.",
+        (trance_gate::TRANCE_GATE, "Attack") => "Wie schnell das Gate sich öffnet.",
+        (trance_gate::TRANCE_GATE, "Release") => "Wie schnell das Gate sich schließt.",
+        (trance_gate::TRANCE_GATE, "Depth") => "Wie tief die Lücken sind: 100 % ist ganz still.",
+        (trance_gate::TRANCE_GATE, "Density") => "Wie viele Steps ein Zufallsmuster einschaltet.",
+        (trance_gate::TRANCE_GATE, "Swing") => "Hält jeden zweiten Step zurück: shuffle-Gefühl.",
         (dual_filter::DUAL_FILTER, "Link") => "Koppelt beide Filter, damit sie zusammen laufen.",
         _ => return None,
     };

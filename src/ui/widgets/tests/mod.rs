@@ -475,3 +475,13 @@ fn every_kit_widget_tells_accessibility_tools_its_role_and_name() {
 }
 // The long press with a mouse.
 mod long_press;
+
+#[test]
+fn help_is_broken_at_spaces_into_short_lines() {
+    assert_eq!(
+        super::wrap_help("Hebt leise Stellen an: macht den Klang dicht", 20),
+        ["Hebt leise Stellen", "an: macht den Klang", "dicht"]
+    );
+    assert!(super::wrap_help("", 20).is_empty());
+    assert_eq!(super::wrap_help("Superlangeswort", 5), ["Superlangeswort"]);
+}
