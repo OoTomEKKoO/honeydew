@@ -3236,16 +3236,136 @@ fn the_trance_delay_draft_is_written_as_a_picture() {
     });
 }
 
-/// Draft 2 of "Sting": Sting 2 makes MIDI, so the picture is a piano roll of the generated notes (two rows of keys,
-/// the scale's notes lit, accents brighter, slides tied, rests empty). Three cards: SEQ, SEQ expanded, GEN.
+/// Draft 3 of "Sting" (owner, day 11: the compact card has every control but no picture, the picture comes with EXPAND;
+/// deeper sound and jam features; every control explained). Four cards: SEQ, SEQ expanded, SOUND, DRIVE is as the
+/// Transistor Bass.
 #[test]
 fn the_sting_draft_is_written_as_a_picture() {
     let ink = Color32::from_rgb(120, 200, 90);
-    render_drawing("sting_draft", 17.0, 27.0, &|p, u, a| {
+    render_drawing("sting_draft", 17.0, 36.0, &|p, u, a| {
         p.rect_filled(a, 0.0, Color32::from_rgb(22, 23, 29));
         let grey = Color32::from_gray(150);
         let c = egui::Align2::CENTER_CENTER;
-        // (step, length in steps, semitone above D2, accent, slide into the next)
+        let at = |x: f32, y: f32| a.left_top() + vec2(x * u, y * u);
+        // A ring knob with a one-line explanation under its name.
+        let ring = |x: f32, y: f32, v: f32, value: &str, name: &str, hint: &str| {
+            ring_knob(p, u, at(x, y), 0.85, v, value, name, ink);
+            t(p, u, at(x, y + 1.9), c, hint, 0.34, Color32::from_gray(105));
+        };
+        let tabs = |top: f32, on: usize| {
+            for (i, name) in ["SEQ", "SOUND", "DRIVE"].iter().enumerate() {
+                chip(
+                    p,
+                    u,
+                    Rect::from_min_size(
+                        at(0.3 + i as f32 * 2.7, top + 0.2),
+                        vec2(2.5 * u, 1.0 * u),
+                    ),
+                    name,
+                    i == on,
+                    ink,
+                );
+            }
+            t(
+                p,
+                u,
+                at(8.7, top + 0.7),
+                egui::Align2::LEFT_CENTER,
+                "PATTERN",
+                0.36,
+                grey,
+            );
+            for (i, name) in ["A", "B", "C", "D"].iter().enumerate() {
+                chip(
+                    p,
+                    u,
+                    Rect::from_min_size(
+                        at(10.5 + i as f32 * 1.55, top + 0.2),
+                        vec2(1.45 * u, 1.0 * u),
+                    ),
+                    name,
+                    i == 0,
+                    ink,
+                );
+            }
+        };
+        let buttons = |top: f32, expanded: bool| {
+            let g = Rect::from_min_size(at(0.3, top + 1.5), vec2(5.4 * u, 1.5 * u));
+            p.rect_filled(g, 0.75 * u, ink);
+            t(
+                p,
+                u,
+                g.center(),
+                c,
+                "GENERATE",
+                0.7,
+                Color32::from_rgb(18, 24, 16),
+            );
+            chip(
+                p,
+                u,
+                Rect::from_min_size(at(5.9, top + 1.5), vec2(3.3 * u, 1.5 * u)),
+                "MUTATE",
+                false,
+                ink,
+            );
+            chip(
+                p,
+                u,
+                Rect::from_min_size(at(9.4, top + 1.5), vec2(2.4 * u, 1.5 * u)),
+                "FILL",
+                false,
+                ink,
+            );
+            chip(
+                p,
+                u,
+                Rect::from_min_size(at(12.0, top + 1.5), vec2(2.1 * u, 1.5 * u)),
+                "LOCK",
+                false,
+                ink,
+            );
+            chip(
+                p,
+                u,
+                Rect::from_min_size(at(14.3, top + 1.5), vec2(2.4 * u, 1.5 * u)),
+                if expanded { "SHRINK" } else { "EXPAND" },
+                expanded,
+                ink,
+            );
+            t(
+                p,
+                u,
+                at(0.4, top + 3.3),
+                egui::Align2::LEFT_CENTER,
+                "New pattern  ·  vary a little  ·  one-bar fill  ·  freeze  ·  show the notes",
+                0.34,
+                Color32::from_gray(105),
+            );
+        };
+        let switch = |x: f32, y: f32, w: f32, cap: &str, val: &str| {
+            let r = Rect::from_min_size(at(x, y), vec2(w * u, 1.1 * u));
+            p.rect_filled(r, 0.4 * u, Color32::from_rgb(40, 43, 54));
+            t(
+                p,
+                u,
+                r.left_center() + vec2(0.4 * u, 0.0),
+                egui::Align2::LEFT_CENTER,
+                cap,
+                0.42,
+                grey,
+            );
+            t(
+                p,
+                u,
+                r.right_center() - vec2(0.4 * u, 0.0),
+                egui::Align2::RIGHT_CENTER,
+                val,
+                0.55,
+                ink,
+            );
+        };
+        // The piano roll as in draft 2.
         let notes: [(usize, f32, i32, bool, bool); 11] = [
             (0, 1.0, 0, true, false),
             (1, 1.0, 0, false, false),
@@ -3259,17 +3379,20 @@ fn the_sting_draft_is_written_as_a_picture() {
             (13, 1.0, 12, true, false),
             (14, 2.0, 9, false, true),
         ];
-        // The piano roll: `rows` semitones from the bottom, black keys shaded, a beat grid, the notes.
-        let roll = |r: Rect, rows: i32, labels: bool| {
+        let roll = |r: Rect| {
             p.rect_filled(r, 0.4 * u, Color32::from_rgb(29, 30, 38));
+            let rows = 13;
             let rh = r.height() / rows as f32;
             let keys_w = 1.0 * u;
-            let black = |s: i32| matches!(s.rem_euclid(12), 1 | 3 | 6 | 8 | 10); // from D: D#=1, F=3 ... as pitch classes
+            let black = |s: i32| matches!(s.rem_euclid(12), 1 | 3 | 6 | 8 | 10);
             for s in 0..rows {
                 let top = r.bottom() - (s + 1) as f32 * rh;
-                let row = Rect::from_min_size(pos2(r.left(), top), vec2(r.width(), rh));
                 if black(s) {
-                    p.rect_filled(row, 0.0, Color32::from_rgb(25, 26, 33));
+                    p.rect_filled(
+                        Rect::from_min_size(pos2(r.left(), top), vec2(r.width(), rh)),
+                        0.0,
+                        Color32::from_rgb(25, 26, 33),
+                    );
                 }
                 let key =
                     Rect::from_min_size(pos2(r.left(), top), vec2(keys_w, rh)).shrink(0.02 * u);
@@ -3282,7 +3405,7 @@ fn the_sting_draft_is_written_as_a_picture() {
                         Color32::from_rgb(70, 73, 88)
                     },
                 );
-                if labels && s % 12 == 0 {
+                if s % 12 == 0 {
                     t(
                         p,
                         u,
@@ -3298,11 +3421,10 @@ fn the_sting_draft_is_written_as_a_picture() {
             let w = grid.width() / 16.0;
             for i in 0..=16 {
                 let x = grid.left() + i as f32 * w;
-                let strong = i % 4 == 0;
                 p.line_segment(
                     [pos2(x, r.top()), pos2(x, r.bottom())],
                     egui::Stroke::new(
-                        if strong { 0.05 * u } else { 0.02 * u },
+                        if i % 4 == 0 { 0.05 * u } else { 0.02 * u },
                         Color32::from_rgb(50, 53, 66),
                     ),
                 );
@@ -3314,12 +3436,15 @@ fn the_sting_draft_is_written_as_a_picture() {
                     pos2(x, top + rh * 0.12),
                     vec2(w * len - w * 0.12, rh * 0.76),
                 );
-                let col = if *accent {
-                    ink
-                } else {
-                    ink.gamma_multiply(0.55)
-                };
-                p.rect_filled(nr, 0.12 * u, col);
+                p.rect_filled(
+                    nr,
+                    0.12 * u,
+                    if *accent {
+                        ink
+                    } else {
+                        ink.gamma_multiply(0.55)
+                    },
+                );
                 if *accent {
                     p.rect_stroke(
                         nr,
@@ -3337,166 +3462,110 @@ fn the_sting_draft_is_written_as_a_picture() {
                     );
                 }
             }
-            // The step that sounds: only a dim column.
-            let col = Rect::from_min_max(
-                pos2(grid.left() + 6.0 * w, r.top()),
-                pos2(grid.left() + 7.0 * w, r.bottom()),
-            );
-            p.rect_filled(col, 0.0, Color32::from_white_alpha(14));
-        };
-        let buttons = |top: f32| {
-            let at = |x: f32, y: f32| a.left_top() + vec2(x * u, y * u);
-            for (i, name) in ["SEQ", "GEN", "SOUND", "DRIVE"].iter().enumerate() {
-                chip(
-                    p,
-                    u,
-                    Rect::from_min_size(
-                        at(0.3 + i as f32 * 2.7, top + 0.2),
-                        vec2(2.5 * u, 1.0 * u),
-                    ),
-                    name,
-                    i == 0,
-                    ink,
-                );
-            }
-            for (i, name) in ["A", "B", "C", "D"].iter().enumerate() {
-                chip(
-                    p,
-                    u,
-                    Rect::from_min_size(
-                        at(11.6 + i as f32 * 1.3, top + 0.2),
-                        vec2(1.2 * u, 1.0 * u),
-                    ),
-                    name,
-                    i == 0,
-                    ink,
-                );
-            }
-            let g = Rect::from_min_size(at(0.3, top + 1.5), vec2(6.4 * u, 1.5 * u));
-            p.rect_filled(g, 0.75 * u, ink);
-            t(
-                p,
-                u,
-                g.center(),
-                c,
-                "GENERATE",
-                0.7,
-                Color32::from_rgb(18, 24, 16),
-            );
-            chip(
-                p,
-                u,
-                Rect::from_min_size(at(6.9, top + 1.5), vec2(4.2 * u, 1.5 * u)),
-                "MUTATE",
-                false,
-                ink,
-            );
-            chip(
-                p,
-                u,
-                Rect::from_min_size(at(11.3, top + 1.5), vec2(2.4 * u, 1.5 * u)),
-                "LOCK",
-                false,
-                ink,
-            );
-            chip(
-                p,
-                u,
-                Rect::from_min_size(at(13.9, top + 1.5), vec2(2.8 * u, 1.5 * u)),
-                "EXPAND",
-                false,
-                ink,
+            p.rect_filled(
+                Rect::from_min_max(
+                    pos2(grid.left() + 6.0 * w, r.top()),
+                    pos2(grid.left() + 7.0 * w, r.bottom()),
+                ),
+                0.0,
+                Color32::from_white_alpha(14),
             );
         };
-        let switches = |top: f32| {
-            let at = |x: f32, y: f32| a.left_top() + vec2(x * u, y * u);
-            for (i, (cap, val)) in [
-                ("SCALE", "PHRYG"),
-                ("ROOT", "D"),
-                ("LEN", "16"),
-                ("LOOP", "RST"),
-            ]
+        // Card 1: SEQ, compact: every control, no picture.
+        tabs(0.0, 0);
+        buttons(0.0, false);
+        for (i, (cap, val)) in [("SCALE", "PHRYGIAN"), ("ROOT", "D"), ("LENGTH", "16")]
             .iter()
             .enumerate()
-            {
-                let r = Rect::from_min_size(at(0.3 + i as f32 * 4.15, top), vec2(4.0 * u, 1.1 * u));
-                p.rect_filled(r, 0.4 * u, Color32::from_rgb(40, 43, 54));
-                t(
-                    p,
-                    u,
-                    r.left_center() + vec2(0.4 * u, 0.0),
-                    egui::Align2::LEFT_CENTER,
-                    cap,
-                    0.42,
-                    grey,
-                );
-                t(
-                    p,
-                    u,
-                    r.right_center() - vec2(0.4 * u, 0.0),
-                    egui::Align2::RIGHT_CENTER,
-                    val,
-                    0.55,
-                    ink,
-                );
-            }
-        };
-        let at = |x: f32, y: f32| a.left_top() + vec2(x * u, y * u);
-        // Card 1: SEQ.
-        buttons(0.0);
-        roll(
-            Rect::from_min_size(at(0.3, 3.2), vec2(16.4 * u, 3.6 * u)),
-            18,
-            false,
-        );
-        switches(7.1);
-        // Card 2: SEQ expanded (a bigger roll with note names, and the notes' count under it).
-        buttons(9.0);
-        roll(
-            Rect::from_min_size(at(0.3, 12.2), vec2(16.4 * u, 7.2 * u)),
-            24,
-            true,
-        );
-        switches(19.6);
+        {
+            switch(0.3 + i as f32 * 5.5, 4.0, 5.3, cap, val);
+        }
+        for (i, (cap, val)) in [("DIRECTION", "FWD"), ("RATE", "1/16"), ("LOOP", "RESET")]
+            .iter()
+            .enumerate()
+        {
+            switch(0.3 + i as f32 * 5.5, 5.3, 5.3, cap, val);
+        }
         t(
             p,
             u,
-            at(0.4, 21.2),
+            at(0.4, 6.7),
             egui::Align2::LEFT_CENTER,
-            "11 notes · 4 accents · 3 slides · 5 rests",
-            0.42,
+            "Scale and root pick the notes · length 1-16 steps · direction and rate set how it runs · loop: reset every bar or run free",
+            0.34,
+            Color32::from_gray(105),
+        );
+        let knobs = [
+            ("70", "DENSITY", 0.7, "notes vs rests"),
+            ("40", "TYPES", 0.4, "tame to wild"),
+            ("30", "JUMPS", 0.3, "octave leaps"),
+            ("45", "ACCENT", 0.45, "loud, bright hits"),
+            ("25", "SLIDE", 0.25, "glides between notes"),
+            ("15", "SWING", 0.15, "shuffle and drift"),
+        ];
+        for (i, (v, n, x, h)) in knobs.iter().enumerate() {
+            ring(1.5 + i as f32 * 2.75, 8.4, *x, v, n, h);
+        }
+        // Card 2: expanded: the roll; the controls stay.
+        tabs(11.6, 0);
+        buttons(11.6, true);
+        roll(Rect::from_min_size(at(0.3, 15.2), vec2(16.4 * u, 6.0 * u)));
+        t(
+            p,
+            u,
+            at(0.4, 21.7),
+            egui::Align2::LEFT_CENTER,
+            "11 notes · 4 accents · 3 slides · 5 rests   —   tap a step to change it, drag to move or stretch a note",
+            0.38,
             grey,
         );
-        // Card 3: GEN.
-        for (i, name) in ["SEQ", "GEN", "SOUND", "DRIVE"].iter().enumerate() {
-            chip(
-                p,
-                u,
-                Rect::from_min_size(at(0.3 + i as f32 * 2.7, 22.2), vec2(2.5 * u, 1.0 * u)),
-                name,
-                i == 1,
-                ink,
-            );
+        for (i, (cap, val)) in [("SCALE", "PHRYGIAN"), ("ROOT", "D"), ("LENGTH", "16")]
+            .iter()
+            .enumerate()
+        {
+            switch(0.3 + i as f32 * 5.5, 22.6, 5.3, cap, val);
         }
-        let macros = [
-            ("70", "DENSITY", 0.7),
-            ("30", "OCTAVES", 0.3),
-            ("40", "ACCENT", 0.4),
-            ("25", "SLIDE", 0.25),
-            ("10", "SWING", 0.1),
-            ("15", "HUMAN", 0.15),
+        // Card 3: SOUND: the acid core and the new depth.
+        tabs(24.6, 1);
+        t(
+            p,
+            u,
+            at(0.4, 26.4),
+            egui::Align2::LEFT_CENTER,
+            "ACID CORE",
+            0.4,
+            grey,
+        );
+        let core = [
+            ("62", "CUTOFF", 0.62, "filter opening"),
+            ("70", "RESO", 0.70, "filter squeal"),
+            ("55", "ENV MOD", 0.55, "how far the envelope opens it"),
+            ("30", "DECAY", 0.30, "how fast it closes"),
+            ("60", "ACCENT", 0.60, "extra punch on accents"),
+            ("SAW", "WAVE", 0.0, "saw to square"),
         ];
-        for (i, (value, name, v)) in macros.iter().enumerate() {
-            ring_knob(
-                p,
-                u,
-                at(1.6 + i as f32 * 2.75, 25.0),
-                1.0,
-                *v,
-                value,
-                name,
-                ink,
-            );
+        for (i, (v, n, x, h)) in core.iter().enumerate() {
+            ring(1.5 + i as f32 * 2.75, 28.2, *x, v, n, h);
+        }
+        t(
+            p,
+            u,
+            at(0.4, 31.2),
+            egui::Align2::LEFT_CENTER,
+            "DEPTH",
+            0.4,
+            grey,
+        );
+        let depth = [
+            ("0", "SUB", 0.0, "octave-down body"),
+            ("0", "DETUNE", 0.0, "second saw, fat"),
+            ("24dB", "FILTER", 1.0, "24 or 12 dB slope"),
+            ("50", "SLIDE TIME", 0.5, "glide speed"),
+            ("0", "WOBBLE", 0.0, "synced filter LFO"),
+            ("30", "KEY TRACK", 0.3, "filter follows pitch"),
+        ];
+        for (i, (v, n, x, h)) in depth.iter().enumerate() {
+            ring(1.5 + i as f32 * 2.75, 33.0, *x, v, n, h);
         }
     });
 }
