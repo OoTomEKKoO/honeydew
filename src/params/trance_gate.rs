@@ -40,12 +40,12 @@ static PARAM_SPECS: [P; g::PARAMS] = {
     p[g::ATTACK] = P::cont(
         "Attack",
         g::DEFAULTS[g::ATTACK],
-        Display::exp(0.5, 50.0, 1, " ms"),
+        Display::exp(2.0, 50.0, 1, " ms"),
     );
     p[g::RELEASE] = P::cont(
         "Release",
         g::DEFAULTS[g::RELEASE],
-        Display::exp(0.5, 50.0, 1, " ms"),
+        Display::exp(2.0, 50.0, 1, " ms"),
     );
     p[g::DEPTH] = P::cont(
         "Depth",

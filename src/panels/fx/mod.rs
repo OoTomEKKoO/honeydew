@@ -42,7 +42,6 @@ mod spreader;
 mod stereoizer;
 mod tape_delay;
 mod tape_stop;
-mod trance_delay;
 mod transpose;
 mod tremolo;
 mod tuned_eq;
@@ -63,6 +62,7 @@ pub(super) mod mseg;
 pub(super) mod ott;
 pub(super) mod random;
 pub(super) mod snake;
+pub(super) mod trance_delay;
 pub(super) mod trance_gate;
 pub(super) mod wavetable_osc;
 
@@ -80,7 +80,6 @@ modules! {
     13 => flanger,
     14 => phaser,
     15 => stereoizer,
-    16 => trance_delay,
     18 => tape_delay,
     20 => leveller,
     24 => tuner,

@@ -97,7 +97,7 @@ pub fn effect_info(id: u16) -> Option<EffectInfo> {
         13 => ("Flanger", 12),
         14 => ("Phaser", 10),
         15 => ("Stereoizer", 7),
-        16 => ("Trance Delay", 7),
+        16 => ("Trance Delay", 14),
         18 => ("Tape Delay", 5),
         20 => ("Leveller", 3),
         24 => ("Tuner", 1),
@@ -405,7 +405,11 @@ impl AudioEffect {
                 Processor::Stereoizer(StereoizerState::default()),
             ),
             16 => (
-                vec![1.0, 0.775, 0.4, 1.0, 0.5, 0.0, 0.5],
+                // 7…12 are the newer controls: Dry/Wet (½ is the old dry plus the whole echo), Note switch (off: the
+                // Time list rules), Note, Feel, Drive, Duck, Skew.
+                vec![
+                    1.0, 0.775, 0.4, 1.0, 0.5, 0.0, 0.5, 0.5, 0.0, 0.4, 0.5, 0.0, 0.0, 0.0,
+                ],
                 Processor::TranceDelay(TranceDelayState::default()),
             ),
             18 => (
@@ -2936,13 +2940,25 @@ struct TranceDelayState {
     filter_state: [f32; 2],
     input_pan: f32,
     current_pan: f32,
+    /// The newer controls (params 7…13): the dry/wet cross-fade, the note value (when its switch is on) with its feel,
+    /// the drive and duck amounts, and the right lane's time skew.
+    dry: f32,
+    wet: f32,
+    note_beats: Option<f64>,
+    drive: f32,
+    duck: f32,
+    skew: f32,
+    delay_right: usize,
+    envelope: f32,
 }
+
+const DELAY_SECONDS: f32 = 4.0;
 
 impl TranceDelayState {
     fn refresh(&mut self, params: &[f32], sample_rate: f32) {
         if self.sample_rate != sample_rate {
             self.sample_rate = sample_rate;
-            let length = (sample_rate * 2.0).trunc().max(1.0) as usize;
+            let length = (sample_rate * DELAY_SECONDS).trunc().max(1.0) as usize;
             self.left.resize(length, 0.0);
             self.right.resize(length, 0.0);
             self.aux.resize(length, 0.0);
@@ -2956,20 +2972,44 @@ impl TranceDelayState {
         }
         self.beat_period =
             [0.25, 0.375, 0.5, 0.75, 1.0][((params[1] * 4.0).trunc() as usize).min(4)];
+        // Older songs have 7 params: the newer ones then stand at their defaults, which sound as before.
+        let newer = |i: usize, default: f32| params.get(i).copied().unwrap_or(default);
+        self.note_beats = (newer(8, 0.0) > 0.5).then(|| {
+            // 1/32, 1/16, 1/8, 1/4, 1/2, 1/1 in beats, then straight, dotted or triplet.
+            let base =
+                [0.125, 0.25, 0.5, 1.0, 2.0, 4.0][((newer(9, 0.5) * 5.0).round() as usize).min(5)];
+            base * [1.0, 1.5, 2.0 / 3.0][((newer(10, 0.0) * 2.0).round() as usize).min(2)]
+        });
         self.feedback = params[2] * 0.99;
         self.mix = params[3].powi(2);
+        // Dry/Wet: ½ keeps the dry whole and the echo whole (what the Mix knob alone always did); above it the dry
+        // fades out down to the echo alone, below it the echo fades out down to the dry alone.
+        let x = newer(7, 0.5).clamp(0.0, 1.0);
+        self.dry = (2.0 * (1.0 - x)).min(1.0);
+        self.wet = (2.0 * x).min(1.0);
+        self.drive = newer(11, 0.0).clamp(0.0, 1.0);
+        self.duck = newer(12, 0.0).clamp(0.0, 1.0);
+        self.skew = newer(13, 0.0).clamp(0.0, 1.0);
         self.filter = params[4];
         self.input_pan = params[6];
     }
 
     fn prepare_block(&mut self, context: ProcessContext) {
-        let frames = (f64::from(context.sample_rate) * 60.0 * self.beat_period
-            / f64::from(context.tempo_bpm))
-        .trunc() as usize;
+        let frames =
+            (f64::from(context.sample_rate) * 60.0 * self.note_beats.unwrap_or(self.beat_period)
+                / f64::from(context.tempo_bpm))
+            .trunc() as usize;
         self.delay = frames.clamp(1, self.left.len());
+        // The right lane's own time (Stereo only): down to half of the left one.
+        let right = (self.delay as f64 * (1.0 - 0.5 * f64::from(self.skew))) as usize;
+        self.delay_right = right.clamp(1, self.left.len());
     }
 
     fn process_frame(&mut self, l: f32, r: f32) -> (f32, f32) {
+        // The duck follower: quick up, about 150 ms down; the echo makes room for what plays now.
+        let level = (l.abs() + r.abs()).min(2.0);
+        let coefficient = if level > self.envelope { 0.01 } else { 0.0003 };
+        self.envelope += (level - self.envelope) * coefficient;
         if self.mode == 1 {
             return self.process_ping_pong(l, r);
         }
@@ -2989,25 +3029,48 @@ impl TranceDelayState {
         } else {
             self.delay
         };
+        let length_right = if self.mode == 2 {
+            length
+        } else {
+            self.delay_right.max(1)
+        };
         if self.index_left >= length {
             self.index_left = 0;
         }
-        if self.index_right >= length {
+        if self.index_right >= length_right {
             self.index_right = 0;
         }
         let delayed_left = self.left[self.index_left] + 1e-30;
         let delayed_right = self.right[self.index_right] + 1e-30;
         let wet_left = self.filter_sample(0, delayed_left);
         let wet_right = self.filter_sample(1, delayed_right);
-        self.left[self.index_left] = (dry_left + wet_left) * self.feedback;
-        self.right[self.index_right] = (r + wet_right) * self.feedback;
+        self.left[self.index_left] = (dry_left + self.saturate(wet_left)) * self.feedback;
+        self.right[self.index_right] = (r + self.saturate(wet_right)) * self.feedback;
         self.index_left = (self.index_left + 1) % length;
-        self.index_right = (self.index_right + 1) % length;
+        self.index_right = (self.index_right + 1) % length_right;
         // The echo flushed as it is mixed: a low Mix scales a decaying tail into subnormals.
+        let echo = self.mix * self.wet * self.ducking();
         (
-            dry_left + flush(self.mix * wet_left),
-            r + flush(self.mix * wet_right),
+            dry_left * self.dry + flush(echo * wet_left),
+            r * self.dry + flush(echo * wet_right),
         )
+    }
+
+    /// A soft clip for the echo in the loop: nothing at Drive 0, up to a hard push at 1.
+    fn saturate(&self, x: f32) -> f32 {
+        if self.drive <= 0.0 {
+            return x;
+        }
+        let push = 1.0 + 7.0 * self.drive;
+        (x * push).tanh() / push.tanh().max(0.5)
+    }
+
+    /// The echo's gain under Duck: 1 with nothing playing, down to `1 − Duck` with a loud input.
+    fn ducking(&self) -> f32 {
+        if self.duck <= 0.0 {
+            return 1.0;
+        }
+        1.0 - self.duck * (self.envelope * 3.0).min(1.0)
     }
 
     fn process_ping_pong(&mut self, l: f32, r: f32) -> (f32, f32) {
@@ -3031,13 +3094,14 @@ impl TranceDelayState {
         let delayed_right = self.right[self.index_right] + 1e-30;
         let wet_left = self.filter_sample(0, delayed_left);
         let wet_right = self.filter_sample(1, delayed_right);
-        self.left[self.index_left] = (r * right_weight + wet_right) * self.feedback;
-        self.right[self.index_right] = (l * left_weight + wet_left) * self.feedback;
+        self.left[self.index_left] = (r * right_weight + self.saturate(wet_right)) * self.feedback;
+        self.right[self.index_right] = (l * left_weight + self.saturate(wet_left)) * self.feedback;
         self.index_left = (self.index_left + 1) % self.delay;
         self.index_right = (self.index_right + 1) % self.delay;
+        let echo = self.mix * self.wet * self.ducking();
         (
-            l + flush(self.mix * wet_left),
-            r + flush(self.mix * wet_right),
+            l * self.dry + flush(echo * wet_left),
+            r * self.dry + flush(echo * wet_right),
         )
     }
 
@@ -3178,6 +3242,51 @@ mod tests {
             step_edges(4, |v| spacer(7, v).mode),
             [vec![0, 1, 1, 2], vec![0, 1, 1, 2, 2], vec![0, 1, 1, 2]]
         );
+    }
+
+    /// Runs `seconds` of an impulse through Trance Delay at 120 BPM with `params`; the left output.
+    fn delay_run(params: &[(usize, f32)], seconds: f32) -> Vec<f32> {
+        let mut effect = effect_with(16, params);
+        let frames = (48_000.0 * seconds) as usize;
+        let (mut left, mut right) = (vec![0.0; frames], vec![0.0; frames]);
+        (left[0], right[0]) = (1.0, 1.0);
+        let context = ProcessContext {
+            sample_rate: 48_000.0,
+            tempo_bpm: 120.0,
+            start_beat: 0.0,
+            playing: true,
+        };
+        for (l, r) in left.chunks_mut(256).zip(right.chunks_mut(256)) {
+            effect.process(l, r, context).unwrap();
+        }
+        left
+    }
+
+    #[test]
+    fn trance_delay_full_wet_drops_the_dry_and_the_note_values_set_the_time() {
+        // The default (Dry/Wet ½) keeps the dry impulse; Dry/Wet 1 leaves only the echo.
+        let default = delay_run(&[], 0.5);
+        assert!(default[0] > 0.99);
+        let wet = delay_run(&[(7, 1.0)], 0.5);
+        assert!(wet[0].abs() < 1e-6);
+        // 3/16 (1/8 dotted) is 0.75 beats = 0.375 s at 120 BPM: 18 000 frames; the echo stands there.
+        let note = delay_run(&[(7, 1.0), (8, 1.0), (9, 2.0 / 5.0), (10, 0.5)], 0.5);
+        let peak = note
+            .iter()
+            .enumerate()
+            .max_by(|a, b| a.1.abs().total_cmp(&b.1.abs()))
+            .unwrap()
+            .0;
+        assert!(peak.abs_diff(18_000) <= 2, "the echo is at {peak}");
+        // A triplet 1/8 is 1/3 beat: 0.1667 s = 8 000 frames.
+        let trip = delay_run(&[(7, 1.0), (8, 1.0), (9, 2.0 / 5.0), (10, 1.0)], 0.5);
+        let peak = trip
+            .iter()
+            .enumerate()
+            .max_by(|a, b| a.1.abs().total_cmp(&b.1.abs()))
+            .unwrap()
+            .0;
+        assert!(peak.abs_diff(8_000) <= 2, "the triplet echo is at {peak}");
     }
 
     #[test]

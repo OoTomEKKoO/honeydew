@@ -4435,3 +4435,29 @@ fn the_real_trance_gate_and_ott_cards_are_written_as_pictures() {
         None,
     );
 }
+
+/// The real Trance Delay card: Stereo with the ruler untouched, and Ping-Pong with the ruler on a dotted note.
+#[test]
+fn the_real_trance_delay_card_is_written_as_pictures() {
+    let mut module = ModuleInstance::new(16, 3);
+    render_card(
+        "real_trance_delay_stereo",
+        &mut module,
+        "TRANCE DELAY",
+        7.0,
+        None,
+        None,
+    );
+    module.params[5] = 0.5; // Ping-Pong
+    module.params[8] = 1.0; // the note switch
+    module.params[9] = 0.4; // 1/8
+    module.params[10] = 0.5; // dotted
+    render_card(
+        "real_trance_delay_pingpong",
+        &mut module,
+        "TRANCE DELAY",
+        7.0,
+        None,
+        None,
+    );
+}

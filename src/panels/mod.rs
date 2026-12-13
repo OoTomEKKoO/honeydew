@@ -641,6 +641,7 @@ pub fn panel_for(type_id: u16) -> Option<&'static Panel> {
             (honeydew_audio::denoise::DENOISE, fx::denoise::panel()),
             (honeydew_audio::half_time::HALF_TIME, fx::half_time::panel()),
             (honeydew_audio::ott::OTT, fx::ott::panel()),
+            (16, fx::trance_delay::panel()),
             (
                 honeydew_audio::trance_gate::TRANCE_GATE,
                 fx::trance_gate::panel(),

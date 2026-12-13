@@ -113,9 +113,9 @@ pub fn steps_value(n: usize) -> f32 {
 /// The fixed second smoothing stage's time constant, in ms (see `TranceGateState::out`).
 const SOFT_MS: f32 = 0.8;
 
-/// Attack and Release times in ms.
+/// Attack and Release times in ms: 2…50, never shorter (a ramp of under 2 ms clicks on low notes).
 pub fn time_ms(v: f32) -> f32 {
-    0.5 * 100f32.powf(v.clamp(0.0, 1.0))
+    2.0 * 25f32.powf(v.clamp(0.0, 1.0))
 }
 
 /// The index into [`MODES`] a Mode value `v` stands for.
@@ -612,7 +612,7 @@ mod tests {
         }
         assert_eq!(rate_index(0.0), 0);
         assert_eq!(rate_index(1.0), 5);
-        assert!((time_ms(0.0) - 0.5).abs() < 1e-6 && (time_ms(1.0) - 50.0).abs() < 1e-3);
+        assert!((time_ms(0.0) - 2.0).abs() < 1e-6 && (time_ms(1.0) - 50.0).abs() < 1e-3);
     }
 
     #[test]

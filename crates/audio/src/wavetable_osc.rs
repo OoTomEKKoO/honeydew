@@ -55,11 +55,11 @@ pub const ATTACK_SKEW: usize = 22;
 pub const DECAY_SKEW: usize = 23;
 pub const RELEASE_SKEW: usize = 24;
 
-/// The defaults, normalized: level 70 %, centre, table 0, position 0, no transpose, phase 0, random 100 %, one voice,
+/// The defaults, normalized: level 70 %, centre, table 0, position 0, no transpose, phase 0, random 0 % (the same phase on every note), one voice,
 /// detune 25 %, blend 75 %, spread 50 %, both warps off, an envelope of 4 ms attack, 0.9 s decay (to a sustain of
 /// 100 %, so it does nothing) and 60 ms release: the fixed envelope the module had before it got knobs.
 pub const DEFAULTS: [f32; PARAMS] = [
-    1.0, 0.7, 0.5, 0.0, 0.0, 0.5, 0.5, 0.5, 0.0, 1.0, 0.0, 0.25, 0.75, 0.5, 0.0, 0.0, 0.0, 0.0,
+    1.0, 0.7, 0.5, 0.0, 0.0, 0.5, 0.5, 0.5, 0.0, 0.0, 0.0, 0.25, 0.75, 0.5, 0.0, 0.0, 0.0, 0.0,
     0.163, 0.8, 1.0, 0.48, 0.5, 0.5, 0.5,
 ];
 
