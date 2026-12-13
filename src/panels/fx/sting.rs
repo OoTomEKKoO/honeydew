@@ -17,10 +17,12 @@ use crate::ui::{Touch, UiCtx, touches};
 /// `EXPAND`: the card grows and the piano roll shows (screen only).
 const EXPAND: u32 = 20;
 const BUTTONS: f32 = 1.5;
-const SCRUB: f32 = 1.1;
+const SCRUB: f32 = 1.3;
+/// The air inside a group's soft backdrop, above and below its rows, and the gap between groups.
+const PAD: f32 = 0.4;
 const KNOBS: f32 = 2.8;
 /// The card's height in U: the tab strip, the rows and the card's header and bottom edge.
-pub const HEIGHT: f32 = 1.25 + BUTTONS + 4.0 * SCRUB + 0.3 + KNOBS + 2.1;
+pub const HEIGHT: f32 = 1.25 + BUTTONS + 4.0 * SCRUB + 3.0 * PAD + KNOBS + PAD + 1.5;
 /// With `EXPAND` the card is this much taller, for the roll.
 pub const EXPANDED_HEIGHT: f32 = HEIGHT + 9.0;
 /// The semitones the roll shows: two octaves and the top note.
@@ -40,6 +42,34 @@ fn knob_cell(id: u32, label: &'static str, param: usize) -> Part {
         .margins(0.1, 0.1, 0.1, 0.1)
 }
 
+/// A very soft dark plate behind a group of controls.
+fn backdrop(
+    ui: &mut Ui,
+    cx: &UiCtx,
+    _: Id,
+    rect: Rect,
+    _: &mut ModuleInstance,
+    _: &mut PanelState,
+    _: Color32,
+) -> Vec<usize> {
+    ui.painter()
+        .rect_filled(rect, cx.m.u(0.6), Color32::from_black_alpha(46));
+    Vec::new()
+}
+
+/// `content` on a soft backdrop; `id` is the backdrop's control id.
+fn group(id: u32, content: Part) -> Part {
+    layer([
+        display(id).draw(backdrop).margins(0.05, 0.1, 0.05, 0.1),
+        content.margins(0.2, 0.25, 0.2, 0.25),
+    ])
+}
+
+/// A row of one scrub display, `rows` high.
+fn scrub_part(id: u32, draw: Draw) -> Part {
+    display(id).draw(draw).margins(0.05, 0.0, 0.05, 0.0)
+}
+
 pub(in crate::panels) fn panel() -> Panel {
     Panel::new(vstack([
         tabs(0, "SEQ · SOUND · DRIVE").h(Size::U(1.25)),
@@ -53,53 +83,65 @@ pub(in crate::panels) fn panel() -> Panel {
             hstack([display(3).draw(roll).margins(0.1, 0.1, 0.1, 0.1)])
                 .h(Size::Flex(1.0))
                 .show(Show::Setting(EXPAND, 1)),
-            hstack([display(4)
-                .draw(scrubs_pattern)
-                .margins(0.1, 0.05, 0.1, 0.05)])
-            .h(Size::U(SCRUB)),
-            hstack([display(5).draw(scrubs_key).margins(0.1, 0.05, 0.1, 0.05)]).h(Size::U(SCRUB)),
-            hstack([display(12).draw(scrubs_shift).margins(0.1, 0.05, 0.1, 0.05)])
-                .h(Size::U(SCRUB)),
-            hstack([display(13).draw(scrubs_play).margins(0.1, 0.05, 0.1, 0.05)])
-                .h(Size::U(SCRUB + 0.3)),
-            hstack([
-                knob_cell(6, "DENSITY", s::DENSITY),
-                knob_cell(7, "TYPES", s::TYPES),
-                knob_cell(8, "JUMPS", s::JUMPS),
-                knob_cell(9, "ACCENT", s::ACCENTS),
-                knob_cell(10, "SLIDE", s::SLIDES),
-                knob_cell(11, "SWING", s::SWING),
-                knob_cell(14, "RATCHET", s::RATCHET),
-            ])
-            .h(Size::U(KNOBS)),
+            // The pattern: which slot, which seed, whether the knobs rewrite it.
+            group(15, scrub_part(4, scrubs_pattern)).h(Size::U(SCRUB + PAD)),
+            // The notes: scale, root, transpose, octave and the length.
+            group(
+                16,
+                vstack([scrub_part(5, scrubs_key), scrub_part(12, scrubs_shift)]),
+            )
+            .h(Size::U(2.0 * SCRUB + PAD)),
+            // How it plays.
+            group(17, scrub_part(13, scrubs_play)).h(Size::U(SCRUB + PAD)),
+            group(
+                18,
+                hstack([
+                    knob_cell(6, "DENSITY", s::DENSITY),
+                    knob_cell(7, "TYPES", s::TYPES),
+                    knob_cell(8, "JUMPS", s::JUMPS),
+                    knob_cell(9, "ACCENT", s::ACCENTS),
+                    knob_cell(10, "SLIDE", s::SLIDES),
+                    knob_cell(11, "SWING", s::SWING),
+                    knob_cell(14, "RATCHET", s::RATCHET),
+                ]),
+            )
+            .h(Size::U(KNOBS + PAD)),
         ])
         .show(Show::Tab(0)),
-        // The SOUND page.
+        // The SOUND page: the filter and its envelope, the oscillator and the voice.
         vstack([
-            hstack([
-                knob_cell(21, "CUTOFF", 2),
-                knob_cell(22, "RESO", 3),
-                knob_cell(23, "ENV MOD", 4),
-                knob_cell(24, "DECAY", 5),
-                knob_cell(25, "ACCENT", 6),
-                v_slider(26, "WAVE").p(1),
-            ]),
-            hstack([
-                knob_cell(33, "ATTACK", s::ENV_ATTACK),
-                knob_cell(34, "CURVE", s::ENV_CURVE),
-                knob_cell(27, "SUB", s::SUB),
-                knob_cell(28, "DETUNE", s::DETUNE),
-                knob_cell(35, "UNISON", s::UNISON),
-                knob_cell(36, "NOISE", s::NOISE),
-            ]),
-            hstack([
-                knob_cell(30, "SLIDE TIME", s::SLIDE_TIME),
-                knob_cell(31, "WOBBLE", s::WOBBLE),
-                knob_cell(32, "KEY TRACK", s::KEY_TRACK),
-                list(29, "12 dB · 24 dB · BAND", Bar::Bottom)
-                    .p(s::SLOPE)
-                    .w(Size::Flex(3.0)),
-            ]),
+            group(
+                31,
+                vstack([
+                    hstack([
+                        knob_cell(21, "CUTOFF", 2),
+                        knob_cell(22, "RESO", 3),
+                        knob_cell(23, "ENV MOD", 4),
+                        knob_cell(24, "DECAY", 5),
+                        knob_cell(25, "ACCENT", 6),
+                        knob_cell(32, "KEY TRACK", s::KEY_TRACK),
+                    ]),
+                    hstack([
+                        knob_cell(33, "ATTACK", s::ENV_ATTACK),
+                        knob_cell(34, "CURVE", s::ENV_CURVE),
+                        knob_cell(37, "WOBBLE", s::WOBBLE),
+                        display(29).draw(filter_scrub).w(Size::Flex(3.0)),
+                    ]),
+                ]),
+            )
+            .h(Size::Flex(2.0)),
+            group(
+                38,
+                hstack([
+                    knob_cell(27, "SUB", s::SUB),
+                    knob_cell(28, "DETUNE", s::DETUNE),
+                    knob_cell(35, "UNISON", s::UNISON),
+                    knob_cell(36, "NOISE", s::NOISE),
+                    knob_cell(30, "SLIDE TIME", s::SLIDE_TIME),
+                    v_slider(26, "WAVE").p(1),
+                ]),
+            )
+            .h(Size::Flex(1.0)),
         ])
         .show(Show::Tab(1)),
         // The DRIVE page, as the Transistor Bass's.
@@ -337,6 +379,31 @@ const LENGTHS: [&str; 16] = [
     "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16",
 ];
 
+/// The filter's type as a scrub switch, centred in its cell.
+fn filter_scrub(
+    ui: &mut Ui,
+    cx: &UiCtx,
+    id: Id,
+    rect: Rect,
+    module: &mut ModuleInstance,
+    _: &mut PanelState,
+    _ink: Color32,
+) -> Vec<usize> {
+    let r = Rect::from_center_size(rect.center(), vec2(rect.width(), cx.m.u(SCRUB)));
+    scrub_row(
+        ui,
+        cx,
+        id,
+        r,
+        module,
+        &[names(
+            s::SLOPE,
+            "FILTER",
+            &["LP 24", "LP 12", "LP 6", "BAND", "HIGH", "NOTCH"],
+        )],
+    )
+}
+
 /// The params whose turn writes the pattern again while LIVE is on.
 const LIVE_PARAMS: [usize; 6] = [
     s::DENSITY,
@@ -405,18 +472,20 @@ fn scrubs_key(
     _ink: Color32,
 ) -> Vec<usize> {
     let mut scale = names(s::SCALE, "SCALE", &s::SCALES);
-    scale.span = 2.0;
+    scale.span = 1.5;
+    let mut root = names(s::ROOT, "ROOT", &s::ROOTS);
+    root.span = 0.75;
     scrub_row(
         ui,
         cx,
         id,
         rect,
         module,
-        &[scale, names(s::ROOT, "ROOT", &s::ROOTS)],
+        &[scale, root, numbers(s::TRANSPOSE, "TRANSPOSE", 25, -12, "")],
     )
 }
 
-/// Row three: transpose, octave and the pattern length.
+/// Row three: the octave and the pattern length.
 fn scrubs_shift(
     ui: &mut Ui,
     cx: &UiCtx,
@@ -433,7 +502,6 @@ fn scrubs_shift(
         rect,
         module,
         &[
-            numbers(s::TRANSPOSE, "TRANSPOSE", 25, -12, ""),
             numbers(s::OCTAVE, "OCTAVE", 5, -2, ""),
             names(s::LENGTH, "LENGTH", &LENGTHS),
         ],

@@ -318,7 +318,7 @@ const fn defaults() -> [f32; PARAMS] {
         d[i] = tb[i];
         i += 1;
     }
-    d[SLOPE] = 0.5; // 24 dB of 12 dB, 24 dB, band
+    d[SLOPE] = 0.0; // 24 dB, the first of the six filters
     d[TRANSPOSE] = 0.5;
     d[OCTAVE] = 0.5;
     d[SLIDE_TIME] = 0.5;
@@ -507,8 +507,7 @@ impl Sting {
         Extras {
             sub: self.p(SUB),
             detune: self.p(DETUNE),
-            twelve_db: self.p(SLOPE) < 0.25,
-            band: self.p(SLOPE) > 0.75,
+            filter_mode: ((self.p(SLOPE) * 5.0).round() as u8).min(5),
             noise: self.p(NOISE),
             unison: self.p(UNISON),
             env_attack: self.p(ENV_ATTACK),

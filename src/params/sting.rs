@@ -25,7 +25,11 @@ static PARAM_SPECS: [P; s::PARAMS] = {
     p[13] = P::plain("", s::DEFAULTS[13]);
     p[s::SUB] = P::cont("Sub", 0.0, PERCENT);
     p[s::DETUNE] = P::cont("Detune", 0.0, PERCENT);
-    p[s::SLOPE] = P::menu("Filter", 0.5, &["12 dB", "24 dB", "Band"]);
+    p[s::SLOPE] = P::menu(
+        "Filter",
+        0.0,
+        &["LP 24", "LP 12", "LP 6", "Band", "High", "Notch"],
+    );
     p[s::SLIDE_TIME] = P::cont("Slide Time", 0.5, PERCENT);
     p[s::WOBBLE] = P::cont("Wobble", 0.0, PERCENT);
     p[s::KEY_TRACK] = P::cont("Key Track", 0.5, PERCENT);

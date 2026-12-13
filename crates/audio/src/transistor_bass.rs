@@ -236,7 +236,7 @@ impl DiodeLadder {
     }
 
     /// The coefficients b, K and g are evaluated in f64 from f_c.
-    /// `mode`: 0 the four poles (24 dB), 1 the tap after two (12 dB), 2 band-pass.
+    /// `mode`: see [`Extras::filter_mode`].
     fn process(&mut self, input: f32, fc: f32, r: f32, fs: f32, mode: u8) -> f32 {
         let x = f64::from(fc) * std::f64::consts::FRAC_1_SQRT_2 / f64::from(fs);
         let b = (0.000_455_223_46 + 6.192_218_9 * x) / (1.0 + 12.358_354 * x + 4.415_634_5 * x * x);
@@ -255,7 +255,11 @@ impl DiodeLadder {
         *y4 += b * (*y3 - 2.0 * *y4);
         match mode {
             1 => 2.0 * g * *y2,
-            2 => 4.0 * g * (*y2 - *y4),
+            2 => 2.0 * g * *y1,
+            3 => 4.0 * g * (*y2 - *y4),
+            // The input minus the four poles: what the low-pass leaves out.
+            4 => input - 2.0 * g * *y4,
+            5 => input - 4.0 * g * (*y2 - *y4),
             _ => 2.0 * g * *y4,
         }
     }
@@ -322,8 +326,9 @@ pub struct Extras {
     pub sub: f32,
     /// 0…1: a second saw a few cents up, mixed in before the filter.
     pub detune: f32,
-    /// The filter's slope: false is the diode ladder's four poles (24 dB), true takes the tap after two (12 dB).
-    pub twelve_db: bool,
+    /// The filter: 0 the four poles (24 dB), 1 two poles (12 dB), 2 one pole (6 dB), 3 band-pass, 4 high-pass,
+    /// 5 notch.
+    pub filter_mode: u8,
     /// 0…1: the glide speed; ½ is the 303's 0.05 s.
     pub slide_time: f32,
     /// 0…1: how far the filter follows the pitch; ½ is the 303's.
@@ -331,8 +336,6 @@ pub struct Extras {
     /// 0…1: a filter LFO's depth, and its phase (cycles) set by the caller from the song beat.
     pub wobble: f32,
     pub wobble_phase: f32,
-    /// Band-pass: the filter's output is the difference of its second and fourth pole.
-    pub band: bool,
     /// 0…1: white noise mixed in before the filter.
     pub noise: f32,
     /// 0…1: two more saws, one up and one down, spread by up to 30 cents.
@@ -348,12 +351,11 @@ impl Default for Extras {
         Self {
             sub: 0.0,
             detune: 0.0,
-            twelve_db: false,
+            filter_mode: 0,
             slide_time: 0.5,
             key_track: 0.5,
             wobble: 0.0,
             wobble_phase: 0.0,
-            band: false,
             noise: 0.0,
             unison: 0.0,
             env_attack: 0.0,
@@ -613,8 +615,7 @@ impl TransistorBass {
             let lfo = (std::f32::consts::TAU * x.wobble_phase).sin();
             fc = (fc * (x.wobble * 1.2 * lfo).exp2()).clamp(CUTOFF_MIN_HZ, CUTOFF_MAX_FS * fs);
         }
-        let filter_mode = if x.band { 2 } else { u8::from(x.twelve_db) };
-        let filtered = self.ladder.process(osc, fc, r, fs, filter_mode);
+        let filtered = self.ladder.process(osc, fc, r, fs, x.filter_mode);
 
         let vca = match (self.held > 0, self.accent) {
             (false, _) => 0.0,

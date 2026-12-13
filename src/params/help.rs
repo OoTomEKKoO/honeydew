@@ -54,7 +54,7 @@ fn own(type_id: u16, name: &str) -> Option<&'static str> {
             "Eine zweite Säge leicht verstimmt dazu: fetter, breiter Klang."
         }
         (sting::STING, "Filter") => {
-            "24 dB ist das klassische 303-Filter, 12 dB klingt offener, Band lässt nur ein Frequenzband durch (dünn, nasal)."
+            "LP 24 ist das klassische 303-Filter. LP 12 und LP 6 klingen offener und sanfter. Band lässt nur ein Frequenzband durch (nasal), High nimmt die Bässe weg, Notch schneidet eine Lücke hinein (phasig)."
         }
         (sting::STING, "Slide Time") => {
             "Wie schnell Slides gleiten: links schnell, rechts langsam."
