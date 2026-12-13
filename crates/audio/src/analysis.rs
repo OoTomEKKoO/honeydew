@@ -77,6 +77,8 @@ enum Kind {
     DualFilter,
     /// OTT: per band the level in and the level out, dB.
     Ott,
+    /// Trance Gate: the pattern position now in steps, and how many steps the pattern has.
+    TranceGate,
 }
 
 impl Probe {
@@ -108,6 +110,7 @@ impl Probe {
             crate::mseg::MSEG | crate::mseg::RANDOM => (Kind::Mseg, 2 * crate::mseg::PAGES),
             crate::dual_filter::DUAL_FILTER => (Kind::DualFilter, 2),
             crate::ott::OTT => (Kind::Ott, 6),
+            crate::trance_gate::TRANCE_GATE => (Kind::TranceGate, 2),
             _ => (Kind::None, 0),
         };
         let mut probe = Self {
@@ -158,7 +161,8 @@ impl Probe {
             | Kind::Modulator
             | Kind::Mseg
             | Kind::DualFilter
-            | Kind::Ott => {}
+            | Kind::Ott
+            | Kind::TranceGate => {}
         }
     }
 
@@ -246,6 +250,9 @@ impl Probe {
                 for (pair, levels) in slab.chunks_mut(2).zip(state.levels()) {
                     pair.copy_from_slice(&levels);
                 }
+            }
+            (Kind::TranceGate, Processor::TranceGate(state)) => {
+                slab.copy_from_slice(&[state.position(), state.steps() as f32])
             }
             (Kind::DualFilter, Processor::DualFilter(state)) => {
                 slab.copy_from_slice(&state.moves())
@@ -680,6 +687,11 @@ pub fn dual_filter(slab: &[f32]) -> Option<[f32; 2]> {
 pub fn ott(slab: &[f32]) -> Option<[[f32; 2]; 3]> {
     let [a, b, c, d, e, f] = *<&[f32; 6]>::try_from(slab).ok()?;
     Some([[a, b], [c, d], [e, f]])
+}
+
+/// Trance Gate: the pattern position now (steps, 0 … the length) and the pattern's length in steps.
+pub fn trance_gate(slab: &[f32]) -> Option<[f32; 2]> {
+    slab.try_into().ok()
 }
 
 /// Modulator: its signal now, 0…1 (−1…1 for an LFO).

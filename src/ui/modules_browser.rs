@@ -302,6 +302,7 @@ const SECTIONS: [(Option<&str>, &[Entry]); 12] = [
             M(28),
             M(36),
             M(honeydew_audio::ott::OTT),
+            M(honeydew_audio::trance_gate::TRANCE_GATE),
         ],
     ),
     (

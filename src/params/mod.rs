@@ -32,6 +32,7 @@ mod spec_rows;
 mod step_tests;
 #[cfg(test)]
 mod tests;
+mod trance_gate;
 mod wavetable_osc;
 
 pub use channel::{CHANNEL_PARAMS, COMMON_PARAMS, DRUM_SLOT_PARAMS};
@@ -60,6 +61,7 @@ pub use ott::MODULE as OTT;
 pub use random::MODULE as RANDOM;
 /// Snake, Honeydew's own note effect (`honeydew_audio::snake`).
 pub use snake::MODULE as SNAKE;
+pub use trance_gate::MODULE as TRANCE_GATE;
 pub use wavetable_osc::MODULE as WAVETABLE_OSC;
 
 /// What a module does with the signal.
@@ -344,6 +346,7 @@ pub fn module_spec(id: u16) -> Option<&'static ModuleSpec> {
             &DENOISE,
             &HALF_TIME,
             &OTT,
+            &TRANCE_GATE,
             &SNAKE,
             &WAVETABLE_OSC,
             &FM_MOD,

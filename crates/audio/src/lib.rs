@@ -54,6 +54,7 @@ pub mod stream;
 pub mod supersaw;
 mod tape_stop;
 pub mod three_osc;
+pub mod trance_gate;
 pub mod transistor_bass;
 pub mod voice;
 pub mod voice_bus;
@@ -128,6 +129,7 @@ pub fn effect_info(id: u16) -> Option<EffectInfo> {
         denoise::DENOISE => ("Denoise", denoise::PARAMS),
         half_time::HALF_TIME => ("Half Time", half_time::PARAMS),
         ott::OTT => ("OTT", ott::PARAMS),
+        trance_gate::TRANCE_GATE => ("Trance Gate", trance_gate::PARAMS),
         _ => return None,
     };
     Some(EffectInfo {
@@ -574,6 +576,13 @@ impl AudioEffect {
             ott::OTT => {
                 let state = ott::OttState::new(&ott::DEFAULTS, sample_rate);
                 (ott::DEFAULTS.to_vec(), Processor::Ott(Box::new(state)))
+            }
+            trance_gate::TRANCE_GATE => {
+                let state = trance_gate::TranceGateState::new(&trance_gate::DEFAULTS, sample_rate);
+                (
+                    trance_gate::DEFAULTS.to_vec(),
+                    Processor::TranceGate(Box::new(state)),
+                )
             }
             _ => return Err(EffectError::UnsupportedEffect(id)),
         };
@@ -1034,6 +1043,7 @@ enum Processor {
     Denoise(Box<denoise::DenoiseState>),
     HalfTime(Box<half_time::HalfTimeState>),
     Ott(Box<ott::OttState>),
+    TranceGate(Box<trance_gate::TranceGateState>),
     Monitor,
 }
 
@@ -1083,6 +1093,7 @@ impl Processor {
             Self::Denoise(state) => state.refresh(params, sample_rate),
             Self::HalfTime(state) => state.refresh(params, sample_rate),
             Self::Ott(state) => state.refresh(params, sample_rate),
+            Self::TranceGate(state) => state.refresh(params, sample_rate),
             Self::Monitor => {}
         }
     }
@@ -1106,6 +1117,7 @@ impl Processor {
             Self::Flanger(state) => state.prepare_block(context),
             Self::WowFlutter(state) => state.prepare_block(context),
             Self::TranceDelay(state) => state.prepare_block(context),
+            Self::TranceGate(state) => state.prepare_block(context),
             Self::Reverb(state) => state.prepare_block(context.tempo_bpm),
             Self::MultiFx(state) => {
                 state.prepare_block(context.tempo_bpm, context.start_beat, frames)
@@ -1167,6 +1179,7 @@ impl Processor {
             Self::Denoise(state) => state.process_frame(l, r),
             Self::HalfTime(state) => state.process_frame(l, r),
             Self::Ott(state) => state.process_frame(l, r),
+            Self::TranceGate(state) => state.process_frame(l, r),
             Self::Monitor => (l, r),
         }
     }
@@ -1232,6 +1245,7 @@ impl Processor {
             Self::Denoise(state) => state.reset(),
             Self::HalfTime(state) => state.reset(),
             Self::Ott(state) => state.reset(),
+            Self::TranceGate(state) => state.reset(),
             Self::Monitor => {}
         }
     }

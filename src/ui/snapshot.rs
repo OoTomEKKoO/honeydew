@@ -847,6 +847,7 @@ fn draft_ott(name: &str) {
             rect,
             ink,
             [[-14.0, -17.0], [-31.0, -29.0], [-50.0, -43.0]],
+            (1.0, 1.0),
         );
         Vec::new()
     }
@@ -4003,4 +4004,40 @@ fn the_sample_browser_is_written_as_pictures() {
     use crate::ui::sample_tags::Tag;
     render_sample_browser("samples_start", &[], "");
     render_sample_browser("samples_filtered", &[Tag::Kick, Tag::Hat], "");
+}
+
+/// The real Trance Gate card at its start pattern (16 steps) and with 32 steps, and the real OTT card at rest.
+#[test]
+fn the_real_trance_gate_and_ott_cards_are_written_as_pictures() {
+    use honeydew_audio::trance_gate as g;
+    let mut module = ModuleInstance::new(g::TRANCE_GATE, 1);
+    render_card(
+        "real_trance_gate_16",
+        &mut module,
+        "TRANCE GATE",
+        crate::panels::fx_trance_gate_height(),
+        None,
+        None,
+    );
+    module.params[g::STEPS] = g::steps_value(32);
+    for i in 16..32 {
+        module.params[g::LEVEL0 + i] = if i % 3 == 0 { 1.0 } else { 0.0 };
+    }
+    render_card(
+        "real_trance_gate_32",
+        &mut module,
+        "TRANCE GATE",
+        crate::panels::fx_trance_gate_height(),
+        None,
+        None,
+    );
+    let mut ott = ModuleInstance::new(honeydew_audio::ott::OTT, 2);
+    render_card(
+        "real_ott",
+        &mut ott,
+        "OTT",
+        crate::panels::fx_ott_height(),
+        None,
+        None,
+    );
 }

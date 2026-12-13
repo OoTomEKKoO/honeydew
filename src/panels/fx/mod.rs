@@ -63,6 +63,7 @@ pub(super) mod mseg;
 pub(super) mod ott;
 pub(super) mod random;
 pub(super) mod snake;
+pub(super) mod trance_gate;
 pub(super) mod wavetable_osc;
 
 modules! {

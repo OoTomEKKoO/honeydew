@@ -469,9 +469,7 @@ fn drag_control(
     let finger = (ui.data(|d| d.get_temp::<OtherFinger>(c.id.with("other finger"))))
         .filter(|h| h.dragging && h.pass == pass);
     let at = match response.interact_pointer_pos() {
-        Some(p) if dragged || (response.is_pointer_button_down_on() && !menu_open) => {
-            Some((p, ui.input(|i| i.any_touches())))
-        }
+        Some(p) if dragged => Some((p, ui.input(|i| i.any_touches()))),
         _ => finger.map(|h| (h.last, true)),
     };
     if let Some((at, touch)) = at {
@@ -631,7 +629,20 @@ fn context_menu(
     }
     let at = popup_anchor(ui, menu_id)?;
     // Built only while the menu is open, not every frame of every control.
-    let items = menu_items(reset, menu, fine_tune, modulate);
+    let mut items = menu_items(reset, menu, fine_tune, modulate);
+    // The control's help sentence on top of the menu, a few short header rows (a popup does not wrap).
+    let help = ui
+        .data(|d| d.get_temp::<&'static str>(bubble::help_id()))
+        .unwrap_or("");
+    let lines = wrap_help(help, 30);
+    if !lines.is_empty() {
+        for item in &mut items {
+            item.row += lines.len();
+        }
+        for (row, line) in lines.into_iter().enumerate() {
+            items.insert(row, PopupItem::header(0, row, line));
+        }
+    }
     let ctx = ui.ctx();
     let result = popup::show(ctx, menu_id, at, ctx.content_rect(), &items, cx);
     if result.close {
@@ -729,6 +740,21 @@ fn menu_items(
         .enumerate()
         .map(|(row, item)| PopupItem { row, ..item })
         .collect()
+}
+
+/// `text` broken at spaces into lines of at most `width` characters (a longer word has a line of its own).
+fn wrap_help(text: &str, width: usize) -> Vec<String> {
+    let mut lines: Vec<String> = Vec::new();
+    for word in text.split_whitespace() {
+        match lines.last_mut() {
+            Some(line) if line.chars().count() + 1 + word.chars().count() <= width => {
+                line.push(' ');
+                line.push_str(word);
+            }
+            _ => lines.push(word.to_string()),
+        }
+    }
+    lines
 }
 
 #[cfg(test)]

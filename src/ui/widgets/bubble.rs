@@ -29,12 +29,13 @@ pub fn set_shown(ctx: &Context, on: bool) {
     ctx.data_mut(|d| d.insert_temp(shown_id(), on));
 }
 
-/// The help sentence for the control about to be drawn (or none), kept until the next control sets its own.
+/// The help sentence for the control about to be drawn (or none), kept until the next control sets its own. It is
+/// shown at the top of the control's long-press menu, not in the drag bubble.
 pub fn set_help(ctx: &Context, help: Option<&'static str>) {
     ctx.data_mut(|d| d.insert_temp(help_id(), help.unwrap_or("")));
 }
 
-fn help_id() -> Id {
+pub(super) fn help_id() -> Id {
     Id::new("value bubble help")
 }
 
@@ -47,16 +48,7 @@ pub(super) fn show(ctx: &Context, cx: &UiCtx, at: Pos2, touch: bool, text: Strin
     let (m, c) = (cx.m, &cx.theme.colors);
     let painter = ctx.layer_painter(LayerId::new(Order::Tooltip, Id::new("value bubble")));
     let ink = c.text.to_color32();
-    // The control's help sentence under the value (set just before the control was drawn).
-    let help = ctx
-        .data(|d| d.get_temp::<&'static str>(help_id()))
-        .unwrap_or("");
-    let text = if help.is_empty() {
-        text
-    } else {
-        format!("{text}\n{help}")
-    };
-    let galley = painter.layout(text, m.font_id(FontSize::Pt12), ink, m.u(14.0));
+    let galley = painter.layout_no_wrap(text, m.font_id(FontSize::Pt12), ink);
     let pad = vec2(m.u(PAD_X), m.u(PAD_Y));
     let gap = m.u(if touch { TOUCH_GAP } else { MOUSE_GAP });
     let rect = place(ctx.content_rect(), at, galley.size() + 2.0 * pad, gap);

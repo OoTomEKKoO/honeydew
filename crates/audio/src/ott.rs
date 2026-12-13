@@ -50,6 +50,16 @@ pub const HIGH_HZ: f32 = 2500.0;
 /// Above this level (dB, per band) the downward compression works; below [`UP_DB`] the upward.
 pub const DOWN_DB: f32 = -28.0;
 pub const UP_DB: f32 = -34.0;
+/// The lines move with the knobs: DOWN at 0 puts the line at the top, at 1 at [`DOWN_DB`]; UP at 0 puts it at the
+/// bottom, at 1 at [`UP_DB`]. So a turn of the knob is seen at once as a line that moves.
+pub fn down_threshold(down: f32) -> f32 {
+    -6.0 + (DOWN_DB + 6.0) * down.clamp(0.0, 1.0)
+}
+
+/// See [`down_threshold`].
+pub fn up_threshold(up: f32) -> f32 {
+    -60.0 + (UP_DB + 60.0) * up.clamp(0.0, 1.0)
+}
 /// The most the upward half lifts, dB, and the level under which it fades out (silence stays silent).
 pub const MAX_BOOST_DB: f32 = 40.0;
 pub const FLOOR_DB: f32 = -84.0;
@@ -91,6 +101,8 @@ pub struct OttState {
     input: f32,
     up: f32,
     down: f32,
+    down_line: f32,
+    up_line: f32,
     band_gain: [f32; 3],
     attack: [f32; 3],
     release: [f32; 3],
@@ -109,6 +121,8 @@ impl OttState {
             input: 1.0,
             up: 0.0,
             down: 0.0,
+            down_line: DOWN_DB,
+            up_line: UP_DB,
             band_gain: [1.0; 3],
             attack: [0.0; 3],
             release: [0.0; 3],
@@ -130,6 +144,8 @@ impl OttState {
         let depth = v(DEPTH).clamp(0.0, 1.0);
         self.up = depth * v(UP).clamp(0.0, 1.0);
         self.down = depth * v(DOWN).clamp(0.0, 1.0);
+        self.down_line = down_threshold(v(DOWN));
+        self.up_line = up_threshold(v(UP));
         self.input = db_to_gain(gain_db(v(IN_GAIN)));
         self.band_gain = [LOW, MID, HIGH].map(|i| gain_db(v(i)));
         let scale = time_scale(v(TIME));
@@ -169,11 +185,11 @@ impl OttState {
             band.envelope = flush(level + coef * (band.envelope - level));
             let db = 20.0 * band.envelope.max(1e-6).log10();
             let mut change = 0.0;
-            if db > DOWN_DB {
-                change = -self.down * (db - DOWN_DB);
-            } else if db < UP_DB {
+            if db > self.down_line {
+                change = -self.down * (db - self.down_line);
+            } else if db < self.up_line {
                 let fade = ((db - FLOOR_DB) / 14.0).clamp(0.0, 1.0);
-                change = (self.up * UP_SLOPE * (UP_DB - db)).min(MAX_BOOST_DB) * fade;
+                change = (self.up * UP_SLOPE * (self.up_line - db)).min(MAX_BOOST_DB) * fade;
             }
             let total = change + self.band_gain[b];
             let g = db_to_gain(total);
@@ -246,6 +262,14 @@ mod tests {
         let loud = rms_db(1000.0, 0.5, &[(DEPTH, 1.0)]);
         let quiet = rms_db(1000.0, 0.001, &[(DEPTH, 1.0)]);
         assert!(loud - quiet < 14.0, "{loud} − {quiet}");
+    }
+
+    #[test]
+    fn the_lines_move_with_the_knobs() {
+        assert_eq!(down_threshold(1.0), DOWN_DB);
+        assert_eq!(up_threshold(1.0), UP_DB);
+        assert!(down_threshold(0.5) > DOWN_DB && down_threshold(0.0) > down_threshold(0.5));
+        assert!(up_threshold(0.5) < UP_DB && up_threshold(0.0) < up_threshold(0.5));
     }
 
     #[test]

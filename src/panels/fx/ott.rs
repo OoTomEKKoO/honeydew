@@ -62,16 +62,36 @@ fn picture(
     let levels = live_analysis_fast(ui, module.instance_id)
         .and_then(|slab| analysis::ott(&slab))
         .unwrap_or([[-90.0; 2]; 3]);
-    draw_bands(ui, cx, rect, ink, levels);
+    let (down, up) = (
+        module
+            .params
+            .get(o::DOWN)
+            .copied()
+            .unwrap_or(o::DEFAULTS[o::DOWN]),
+        module
+            .params
+            .get(o::UP)
+            .copied()
+            .unwrap_or(o::DEFAULTS[o::UP]),
+    );
+    draw_bands(ui, cx, rect, ink, levels, (down, up));
     Vec::new()
 }
 
 /// The picture: three bands side by side. Each has a dark track in dB (0 at the top, −60 at the bottom) with two zones:
 /// below the lower line the compression lifts quiet parts (up arrow, green), above the upper line it presses loud
-/// ones down (down arrow, orange). The thin bar is the level that comes in, the thick one in the channel's colour what
-/// goes out, and under each band stands what the module did in dB. The two dividers are the crossovers, with their
+/// ones down (down arrow, orange). The bar in the channel's colour is the level that goes out, a white tick across it the
+/// level that came in; the two lines are where DOWN and UP begin and move with those knobs. Under each band stands what the module did in dB. The two dividers are the crossovers, with their
 /// frequencies. `levels` are per band the level in and out, dB.
-pub(crate) fn draw_bands(ui: &Ui, cx: &UiCtx, rect: Rect, ink: Color32, levels: [[f32; 2]; 3]) {
+pub(crate) fn draw_bands(
+    ui: &Ui,
+    cx: &UiCtx,
+    rect: Rect,
+    ink: Color32,
+    levels: [[f32; 2]; 3],
+    knobs: (f32, f32),
+) {
+    let (down_line, up_line) = (o::down_threshold(knobs.0), o::up_threshold(knobs.1));
     let m = cx.m;
     let painter = ui.painter();
     let colors = &cx.theme.colors;
@@ -95,59 +115,33 @@ pub(crate) fn draw_bands(ui: &Ui, cx: &UiCtx, rect: Rect, ink: Color32, levels: 
             vec2(third, inner.height()),
         )
         .shrink2(vec2(m.u(0.2), 0.0));
-        let top_zone = Rect::from_x_y_ranges(col.x_range(), db(0.0)..=db(o::DOWN_DB));
-        let low_zone = Rect::from_x_y_ranges(col.x_range(), db(o::UP_DB)..=db(-60.0));
+        let top_zone = Rect::from_x_y_ranges(col.x_range(), db(0.0)..=db(down_line));
+        let low_zone = Rect::from_x_y_ranges(col.x_range(), db(up_line)..=db(-60.0));
         painter.rect_filled(top_zone, m.u(0.1), DOWN_COLOR.gamma_multiply(0.13));
         painter.rect_filled(low_zone, m.u(0.1), UP_COLOR.gamma_multiply(0.13));
-        for (y, color) in [(db(o::DOWN_DB), DOWN_COLOR), (db(o::UP_DB), UP_COLOR)] {
+        for (y, color) in [(db(down_line), DOWN_COLOR), (db(up_line), UP_COLOR)] {
             painter.line_segment(
                 [pos2(col.left(), y), pos2(col.right(), y)],
                 stroke(hair, color.gamma_multiply(0.8)),
             );
         }
+        // One bar per band: the level that comes out, in the channel's colour; a white tick across it marks the level
+        // that went in. Where the tick sits above the bar's top the band is pressed, below it lifted.
         let [input, output] = levels[b];
-        let bar_w = col.width() * 0.16;
-        let x_in = col.left() + bar_w * 0.6;
-        let x_out = x_in + bar_w * 1.3;
-        let bar =
-            |x: f32, w: f32, level: f32| Rect::from_x_y_ranges(x..=x + w, db(level)..=db(-60.0));
-        painter.rect_filled(
-            bar(x_in, bar_w * 0.55, input),
-            m.u(0.06),
-            text.gamma_multiply(0.38),
+        let bar = Rect::from_x_y_ranges(
+            (col.center().x - col.width() * 0.2)..=(col.center().x + col.width() * 0.2),
+            db(output)..=db(-60.0),
         );
-        painter.rect_filled(bar(x_out, bar_w * 1.2, output), m.u(0.06), ink);
-        // What the module does, as two meters on the band's right side that move with the level: green UP (how far a
-        // quiet part is lifted, full at +24 dB), orange DOWN (how far a loud one is pressed, full at -12 dB).
-        let change = output - input;
-        let lift = (change.max(0.0) / 24.0).clamp(0.0, 1.0);
-        let press = ((-change).max(0.0) / 12.0).clamp(0.0, 1.0);
-        let meter_w = bar_w * 0.9;
-        let x_up = col.right() - meter_w * 2.4;
-        let x_down = col.right() - meter_w * 1.2;
-        let track = Rect::from_x_y_ranges(x_up..=x_down + meter_w, inner.top()..=inner.bottom());
-        painter.rect_filled(
-            track.expand2(vec2(m.u(0.05), 0.0)),
-            m.u(0.06),
-            text.gamma_multiply(0.06),
-        );
-        let height = inner.height();
-        painter.rect_filled(
-            Rect::from_x_y_ranges(
-                x_up..=x_up + meter_w,
-                (inner.bottom() - height * lift)..=inner.bottom(),
-            ),
-            m.u(0.05),
-            UP_COLOR,
-        );
-        painter.rect_filled(
-            Rect::from_x_y_ranges(
-                x_down..=x_down + meter_w,
-                inner.top()..=(inner.top() + height * press),
-            ),
-            m.u(0.05),
-            DOWN_COLOR,
-        );
+        painter.rect_filled(bar, m.u(0.08), ink);
+        if input > -85.0 {
+            painter.line_segment(
+                [
+                    pos2(bar.left() - m.u(0.25), db(input)),
+                    pos2(bar.right() + m.u(0.25), db(input)),
+                ],
+                stroke(m.u(0.12), Color32::WHITE),
+            );
+        }
         painter.text(
             pos2(col.center().x, rect.top() + head * 0.5),
             Align2::CENTER_CENTER,

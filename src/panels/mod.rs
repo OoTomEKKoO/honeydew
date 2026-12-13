@@ -82,6 +82,11 @@ pub fn fx_ott_height() -> f32 {
     fx::ott::HEIGHT
 }
 
+/// The card height of a Trance Gate, in U ([`crate::ui::rack`]).
+pub fn fx_trance_gate_height() -> f32 {
+    fx::trance_gate::HEIGHT
+}
+
 /// The OTT's band picture, for the preview pictures ([`crate::ui::snapshot`]).
 #[cfg(test)]
 pub(crate) use fx::ott::draw_bands as fx_ott_draw;
@@ -626,6 +631,10 @@ pub fn panel_for(type_id: u16) -> Option<&'static Panel> {
             (honeydew_audio::denoise::DENOISE, fx::denoise::panel()),
             (honeydew_audio::half_time::HALF_TIME, fx::half_time::panel()),
             (honeydew_audio::ott::OTT, fx::ott::panel()),
+            (
+                honeydew_audio::trance_gate::TRANCE_GATE,
+                fx::trance_gate::panel(),
+            ),
         ];
         fx.chain(inst).chain(lemon).collect()
     });

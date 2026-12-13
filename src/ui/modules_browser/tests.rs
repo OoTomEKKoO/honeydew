@@ -33,6 +33,7 @@ const SPEC: &[(&str, &[&str])] = &[
             "Limiter",
             "Multiband Compressor",
             "OTT",
+            "Trance Gate",
         ],
     ),
     (
@@ -179,6 +180,7 @@ fn every_current_effect_is_listed_once_and_legacy_ids_never() {
             &params::DUAL_FILTER,
             &params::RANDOM,
             &params::OTT,
+            &params::TRANCE_GATE,
         ])
         .filter(|m| !m.legacy)
         .map(|m| m.id)
@@ -322,6 +324,8 @@ fn search_keeps_matching_entries_and_hides_empty_sections() {
             "Instrument",
             "INSTRUMENTS",
             "Transistor Bass",
+            "DYNAMICS",
+            "Trance Gate",
             "REVERB & DELAY",
             "Trance Delay",
             "MOVEMENT",
@@ -1038,6 +1042,7 @@ fn top_level_lists_the_actions_then_the_instruments_then_the_effects_each_by_typ
             "Dual Filter",
             "Random",
             "OTT",
+            "Trance Gate",
             "Lemon Balance",
             "Lemon Chorus",
             "Lemon Delay",
