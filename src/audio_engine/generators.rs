@@ -46,6 +46,9 @@ fn instrument(
         1 => Some(Box::new(dw_sampler(module, sample_rate, samples, origin))),
         2 => Some(Box::new(gm_synth(module, sample_rate))),
         19 => Some(Box::new(TransistorBass::new(sample_rate))),
+        honeydew_audio::sting::STING => {
+            Some(Box::new(honeydew_audio::sting::Sting::new(sample_rate)))
+        }
         // The Custom shape: its `CSTM` `PATH`'s table, built once by the sample cache; without it (or a file that is
         // missing) the table is all zeros.
         39 => {

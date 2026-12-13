@@ -236,7 +236,7 @@ impl DiodeLadder {
     }
 
     /// The coefficients b, K and g are evaluated in f64 from f_c.
-    fn process(&mut self, input: f32, fc: f32, r: f32, fs: f32) -> f32 {
+    fn process(&mut self, input: f32, fc: f32, r: f32, fs: f32, twelve_db: bool) -> f32 {
         let x = f64::from(fc) * std::f64::consts::FRAC_1_SQRT_2 / f64::from(fs);
         let b = (0.000_455_223_46 + 6.192_218_9 * x) / (1.0 + 12.358_354 * x + 4.415_634_5 * x * x);
         let k = (((((x + 7198.6997) * x - 5837.7917) * x - 476.47308) * x + 614.95611) * x
@@ -252,7 +252,11 @@ impl DiodeLadder {
         *y2 += b * (*y1 - 2.0 * *y2 + *y3);
         *y3 += b * (*y2 - 2.0 * *y3 + *y4);
         *y4 += b * (*y3 - 2.0 * *y4);
-        2.0 * g * *y4
+        if twelve_db {
+            2.0 * g * *y2
+        } else {
+            2.0 * g * *y4
+        }
     }
 }
 
@@ -309,6 +313,39 @@ impl Distortion {
     }
 }
 
+/// The extra voice controls Sting adds on top of the 303 engine. All at their neutral values (the `Default`), nothing
+/// of them is computed: the Transistor Bass itself never sets them and sounds as it always did.
+#[derive(Clone, Copy)]
+pub struct Extras {
+    /// 0…1: a square an octave under the note, mixed in before the filter.
+    pub sub: f32,
+    /// 0…1: a second saw a few cents up, mixed in before the filter.
+    pub detune: f32,
+    /// The filter's slope: false is the diode ladder's four poles (24 dB), true takes the tap after two (12 dB).
+    pub twelve_db: bool,
+    /// 0…1: the glide speed; ½ is the 303's 0.05 s.
+    pub slide_time: f32,
+    /// 0…1: how far the filter follows the pitch; ½ is the 303's.
+    pub key_track: f32,
+    /// 0…1: a filter LFO's depth, and its phase (cycles) set by the caller from the song beat.
+    pub wobble: f32,
+    pub wobble_phase: f32,
+}
+
+impl Default for Extras {
+    fn default() -> Self {
+        Self {
+            sub: 0.0,
+            detune: 0.0,
+            twelve_db: false,
+            slide_time: 0.5,
+            key_track: 0.5,
+            wobble: 0.0,
+            wobble_phase: 0.0,
+        }
+    }
+}
+
 /// The Transistor Bass. Everything it needs is allocated in [`Self::new`] (the mip set once per process).
 pub struct TransistorBass {
     fs: f32,
@@ -349,6 +386,9 @@ pub struct TransistorBass {
     meg_decay: f32,
     lfo_step: f32,
     tail_frames: usize,
+    extras: Extras,
+    phase_sub: f32,
+    phase_detune: f32,
 }
 
 impl TransistorBass {
@@ -391,9 +431,26 @@ impl TransistorBass {
             meg_decay: 1.0,
             lfo_step: 0.0,
             tail_frames: ((TAIL_S * fs).round() as usize).max(1),
+            extras: Extras::default(),
+            phase_sub: 0.0,
+            phase_detune: 0.0,
         };
         synth.configure();
         synth
+    }
+
+    /// Sets Sting's extra controls (the slide time takes effect at once).
+    pub fn set_extras(&mut self, extras: Extras) {
+        if (extras.slide_time - self.extras.slide_time).abs() > 1e-6 {
+            // 0.005 s … 0.5 s, 0.05 s in the middle.
+            self.slide_k = smoother(self.fs, 0.005 * 100f64.powf(f64::from(extras.slide_time)));
+        }
+        self.extras = extras;
+    }
+
+    /// Whether a note is sounding or still ringing.
+    pub fn is_active(&self) -> bool {
+        self.rendering
     }
 
     /// Recomputes what depends on params.
@@ -435,6 +492,31 @@ impl TransistorBass {
         );
         self.phase = wrap(self.phase + f / fs);
         self.lfo_phase = wrap(self.lfo_phase + self.lfo_step);
+        let osc = if self.extras.sub > 0.0 || self.extras.detune > 0.0 {
+            let x = self.extras;
+            let mut mixed = osc;
+            if x.detune > 0.0 {
+                // A second saw up to 24 cents sharp.
+                let f2 = f * (x.detune * 0.0138).exp2();
+                let second = oscillator(
+                    self.mips,
+                    SawMips::level(f2, fs),
+                    self.phase_detune,
+                    pulse_width(p, self.lfo_phase),
+                    p[WAVEFORM],
+                );
+                self.phase_detune = wrap(self.phase_detune + f2 / fs);
+                mixed = (osc + x.detune * second) / (1.0 + 0.5 * x.detune);
+            }
+            if x.sub > 0.0 {
+                let square = if self.phase_sub < 0.5 { 1.0 } else { -1.0 };
+                self.phase_sub = wrap(self.phase_sub + 0.5 * f / fs);
+                mixed += x.sub * 0.6 * square;
+            }
+            mixed
+        } else {
+            osc
+        };
 
         let (meg, veg) = (self.meg, self.veg);
         self.meg *= if self.accent {
@@ -457,8 +539,20 @@ impl TransistorBass {
         self.sweep += (accent - self.sweep) * k;
         let sweep = self.sweep + (3.0 - 3.0 * r) * accent;
 
-        let fc = cutoff_hz(p, self.pitch, meg, sweep, fs);
-        let filtered = self.ladder.process(osc, fc, r, fs);
+        let x = self.extras;
+        // Key track: the 303 follows the pitch by (n − 12)/288 of the knob range; ½ keeps that, 0 none, 1 twice.
+        let tracked = if x.key_track == 0.5 {
+            self.pitch
+        } else {
+            12.0 + (self.pitch - 12.0) * 2.0 * x.key_track
+        };
+        let mut fc = cutoff_hz(p, tracked, meg, sweep, fs);
+        if x.wobble > 0.0 {
+            // The wobble moves the cutoff up to ±1.2 octaves.
+            let lfo = (std::f32::consts::TAU * x.wobble_phase).sin();
+            fc = (fc * (x.wobble * 1.2 * lfo).exp2()).clamp(CUTOFF_MIN_HZ, CUTOFF_MAX_FS * fs);
+        }
+        let filtered = self.ladder.process(osc, fc, r, fs, x.twelve_db);
 
         let vca = match (self.held > 0, self.accent) {
             (false, _) => 0.0,

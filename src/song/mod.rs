@@ -56,10 +56,11 @@ pub enum SynthKind {
     ThreeXOsc,
     SoundFontPlayer,
     WavetableOsc,
+    Sting,
 }
 
 impl SynthKind {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::MiniSynth,
         Self::DwSampler,
         Self::GmSynth,
@@ -69,6 +70,7 @@ impl SynthKind {
         Self::ThreeXOsc,
         Self::SoundFontPlayer,
         Self::WavetableOsc,
+        Self::Sting,
     ];
 
     pub fn label(self) -> &'static str {
@@ -82,6 +84,7 @@ impl SynthKind {
             Self::ThreeXOsc => "3x Osc",
             Self::SoundFontPlayer => "SoundFont Player",
             Self::WavetableOsc => "Wavetable Osc",
+            Self::Sting => "Sting",
         }
     }
 
@@ -97,6 +100,7 @@ impl SynthKind {
             Self::ThreeXOsc => 39,
             Self::SoundFontPlayer => 52,
             Self::WavetableOsc => honeydew_audio::wavetable_osc::WAVETABLE_OSC,
+            Self::Sting => honeydew_audio::sting::STING,
         }
     }
 }

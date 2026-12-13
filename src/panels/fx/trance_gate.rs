@@ -543,7 +543,7 @@ fn draw_window(
 }
 
 /// One row of pills in `rect` with `labels` (relative widths `weights`). The index of a pill that was tapped, if any.
-fn pills(
+pub(super) fn pills(
     ui: &mut Ui,
     cx: &UiCtx,
     id: Id,

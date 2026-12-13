@@ -273,6 +273,7 @@ const SECTIONS: [(Option<&str>, &[Entry]); 12] = [
             Entry::Synth(S::Slicer),
             Entry::Synth(S::SoundFontPlayer),
             Entry::Synth(S::SuperSaw),
+            Entry::Synth(S::Sting),
             Entry::Synth(S::TransistorBass),
             M(honeydew_audio::wavetable_osc::WAVETABLE_OSC),
         ],

@@ -30,6 +30,7 @@ mod snake;
 mod spec_rows;
 #[cfg(test)]
 mod step_tests;
+mod sting;
 #[cfg(test)]
 mod tests;
 mod trance_gate;
@@ -61,6 +62,8 @@ pub use ott::MODULE as OTT;
 pub use random::MODULE as RANDOM;
 /// Snake, Honeydew's own note effect (`honeydew_audio::snake`).
 pub use snake::MODULE as SNAKE;
+/// Sting, Honeydew's acid instrument (`honeydew_audio::sting`).
+pub use sting::MODULE as STING;
 pub use trance_gate::MODULE as TRANCE_GATE;
 pub use wavetable_osc::MODULE as WAVETABLE_OSC;
 
@@ -350,6 +353,7 @@ pub fn module_spec(id: u16) -> Option<&'static ModuleSpec> {
             &SNAKE,
             &WAVETABLE_OSC,
             &FM_MOD,
+            &STING,
             &DUAL_FILTER,
         ])
         .find(|m| m.id == id)

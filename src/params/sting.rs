@@ -1,0 +1,69 @@
+//! Sting's params (type 1017): the Transistor Bass's fourteen, the voice extras, the generator's controls and the
+//! pattern slots. The order is the audio crate's (`honeydew_audio::sting`): the engine sets param `i` on its param `i`.
+
+use honeydew_audio::sting as s;
+
+use super::{Display, Fmt, ModuleSpec, ParamSpec as P};
+
+const PERCENT: Display = Display::linear(0.0, 100.0, 0, "");
+
+const PARAM_SPECS: [P; s::PARAMS] = {
+    let mut p = [P::plain("", 0.0); s::PARAMS];
+    p[0] = P::ENABLE;
+    p[1] = P::plain("Waveform", s::DEFAULTS[1]);
+    p[2] = P::plain("Cutoff", s::DEFAULTS[2]);
+    p[3] = P::plain("Reso", s::DEFAULTS[3]);
+    p[4] = P::plain("Env Mod", s::DEFAULTS[4]);
+    p[5] = P::plain("Decay", s::DEFAULTS[5]);
+    p[6] = P::plain("Accent", s::DEFAULTS[6]);
+    p[7] = P::toggle("", 0.0);
+    p[8] = P::plain("", s::DEFAULTS[8]);
+    p[9] = P::plain("", s::DEFAULTS[9]);
+    p[10] = P::plain("", s::DEFAULTS[10]);
+    p[11] = P::plain("", s::DEFAULTS[11]);
+    p[12] = P::plain("", s::DEFAULTS[12]);
+    p[13] = P::plain("", s::DEFAULTS[13]);
+    p[s::SUB] = P::cont("Sub", 0.0, PERCENT);
+    p[s::DETUNE] = P::cont("Detune", 0.0, PERCENT);
+    p[s::SLOPE] = P::menu("Filter", 1.0, &["12 dB", "24 dB"]);
+    p[s::SLIDE_TIME] = P::cont("Slide Time", 0.5, PERCENT);
+    p[s::WOBBLE] = P::cont("Wobble", 0.0, PERCENT);
+    p[s::KEY_TRACK] = P::cont("Key Track", 0.5, PERCENT);
+    p[s::SCALE] = P::menu("Scale", 0.0, &s::SCALES);
+    p[s::ROOT] = P::menu("Root", s::DEFAULTS[s::ROOT], &s::ROOTS);
+    p[s::LENGTH] = P::cont(
+        "Length",
+        1.0,
+        Display::Steps {
+            min: 1,
+            count: 16,
+            fmt: Fmt::new(0, ""),
+        },
+    );
+    p[s::DIRECTION] = P::menu("Direction", 0.0, &s::DIRECTIONS);
+    p[s::RATE] = P::menu("Rate", 0.0, &s::RATE_NAMES);
+    p[s::LOOP] = P::menu("Loop", 0.0, &s::LOOPS);
+    p[s::DENSITY] = P::cont("Density", s::DEFAULTS[s::DENSITY], PERCENT);
+    p[s::TYPES] = P::cont("Types", 0.0, PERCENT);
+    p[s::JUMPS] = P::cont("Jumps", s::DEFAULTS[s::JUMPS], PERCENT);
+    p[s::ACCENTS] = P::cont("Accents", s::DEFAULTS[s::ACCENTS], PERCENT);
+    p[s::SLIDES] = P::cont("Slides", s::DEFAULTS[s::SLIDES], PERCENT);
+    p[s::SWING] = P::cont("Swing", 0.0, PERCENT);
+    p[s::SLOT] = P::menu("Pattern", 0.0, &["A", "B", "C", "D"]);
+    p[s::FILL] = P::toggle("", 0.0);
+    p[s::LOCK] = P::toggle("Lock", 0.0);
+    let mut i = s::PATTERN0;
+    while i < s::PARAMS {
+        p[i] = P::plain("", s::DEFAULTS[i]);
+        i += 1;
+    }
+    p
+};
+
+pub static MODULE: ModuleSpec = ModuleSpec::instrument(
+    s::STING,
+    "Sting",
+    "Sting",
+    &PARAM_SPECS,
+    &["SEQ", "SOUND", "DRIVE"],
+);

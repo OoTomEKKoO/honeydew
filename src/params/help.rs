@@ -3,7 +3,7 @@
 //! most modules share: Mix, Attack, Cutoff …). A control with no entry shows no help. The sentences are German, like
 //! the owner's talk with the app; the names stay as the specs have them.
 
-use honeydew_audio::{dual_filter, fm_mod, mseg, ott, trance_gate};
+use honeydew_audio::{dual_filter, fm_mod, mseg, ott, sting, trance_gate};
 
 /// The help for the param called `name` of the module of type `type_id`, if there is some.
 pub fn param_help(type_id: u16, name: &str) -> Option<&'static str> {
@@ -33,6 +33,48 @@ fn own(type_id: u16, name: &str) -> Option<&'static str> {
         (trance_gate::TRANCE_GATE, "Depth") => "Wie tief die Lücken sind: 100 % ist ganz still.",
         (trance_gate::TRANCE_GATE, "Density") => "Wie viele Steps ein Zufallsmuster einschaltet.",
         (trance_gate::TRANCE_GATE, "Swing") => "Hält jeden zweiten Step zurück: shuffle-Gefühl.",
+        (sting::STING, "Density") => {
+            "Wie viele Steps beim nächsten GENERATE Töne bekommen, der Rest sind Pausen."
+        }
+        (sting::STING, "Types") => {
+            "Variation beim Spielen: von zahm (0) bis wild (100), bei jedem Takt anders, aber reproduzierbar."
+        }
+        (sting::STING, "Jumps") => {
+            "Wie oft das Muster eine Oktave hoch springt (der typische 303-Bounce)."
+        }
+        (sting::STING, "Accents") => {
+            "Wie viele Töne laut und hell akzentuiert werden: mehr Punch und Filter-Öffnung."
+        }
+        (sting::STING, "Slides") => "Wie viele Töne weich in den nächsten gleiten (Legato-Slide).",
+        (sting::STING, "Swing") => "Hält jeden zweiten Step zurück: shuffle-Gefühl.",
+        (sting::STING, "Sub") => {
+            "Mischt eine Oktave tiefer ein Rechteck dazu: mehr Körper im Bass."
+        }
+        (sting::STING, "Detune") => {
+            "Eine zweite Säge leicht verstimmt dazu: fetter, breiter Klang."
+        }
+        (sting::STING, "Filter") => {
+            "24 dB ist das klassische 303-Filter, 12 dB klingt offener und weniger bissig."
+        }
+        (sting::STING, "Slide Time") => {
+            "Wie schnell Slides gleiten: links schnell, rechts langsam."
+        }
+        (sting::STING, "Wobble") => {
+            "Ein zum Tempo laufender Filter-LFO: der Klang wabert im Achtel-Takt."
+        }
+        (sting::STING, "Key Track") => "Wie stark sich der Filter mit der Tonhöhe mitbewegt.",
+        (sting::STING, "Scale") => "Die Tonleiter, aus der das Muster seine Töne nimmt.",
+        (sting::STING, "Root") => "Der Grundton des Musters.",
+        (sting::STING, "Length") => {
+            "Wie viele Steps das Muster lang ist (1 bis 16), kürzer ergibt Polyrhythmen."
+        }
+        (sting::STING, "Direction") => "In welche Richtung das Muster läuft.",
+        (sting::STING, "Rate") => {
+            "Wie schnell die Steps laufen: 1/16 ist normal, 1/8 halb so schnell."
+        }
+        (sting::STING, "Loop") => {
+            "Reset: das Muster beginnt in jedem Takt neu. Free: es läuft frei weiter."
+        }
         (dual_filter::DUAL_FILTER, "Link") => "Koppelt beide Filter, damit sie zusammen laufen.",
         _ => return None,
     };

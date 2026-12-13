@@ -189,6 +189,7 @@ pub fn ui_height(type_id: u16) -> Option<f32> {
         honeydew_audio::half_time::HALF_TIME => 6.0,
         honeydew_audio::ott::OTT => crate::panels::fx_ott_height(),
         honeydew_audio::trance_gate::TRANCE_GATE => crate::panels::fx_trance_gate_height(),
+        honeydew_audio::sting::STING => crate::panels::fx_sting_height(),
         _ => return None,
     })
 }
@@ -1827,6 +1828,19 @@ impl RackPanel {
                 crate::panels::fx_trance_gate_expanded_height()
             } else {
                 crate::panels::fx_trance_gate_height()
+            };
+        }
+        // A Sting with `EXPAND` on shows its piano roll: the card is taller.
+        if module.type_id == honeydew_audio::sting::STING && !module.minimized {
+            let key = (self.channel, module.instance_id, module.type_id);
+            let expanded = self
+                .panels
+                .get(&key)
+                .is_some_and(|c| crate::panels::sting_expanded(&c.state));
+            return if expanded {
+                crate::panels::fx_sting_expanded_height()
+            } else {
+                crate::panels::fx_sting_height()
             };
         }
         if let (Some((h, _)), soundfont_player::TYPE_ID, false) =

@@ -50,6 +50,7 @@ pub mod snake;
 pub mod soundfont;
 pub mod spectrum;
 mod spreader;
+pub mod sting;
 pub mod stream;
 pub mod supersaw;
 mod tape_stop;

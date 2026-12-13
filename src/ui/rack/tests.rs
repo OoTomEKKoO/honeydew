@@ -93,6 +93,7 @@ fn instruments_take_the_card_heights_of_their_table() {
         (39, "3x Osc", 10.0),
         (52, "SoundFont Player", 8.5),
         (1011, "Wavetable Osc", 17.8),
+        (1017, "Sting", crate::panels::fx_sting_height()),
     ];
     for (id, name, height) in table {
         assert_eq!(ui_height(id), Some(height), "{name}");

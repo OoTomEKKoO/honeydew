@@ -83,6 +83,20 @@ pub fn fx_ott_height() -> f32 {
 }
 
 /// The card height of a Trance Gate, in U ([`crate::ui::rack`]).
+pub fn fx_sting_height() -> f32 {
+    fx::sting::HEIGHT
+}
+
+/// The card height of a Sting with the roll open, in U.
+pub fn fx_sting_expanded_height() -> f32 {
+    fx::sting::EXPANDED_HEIGHT
+}
+
+/// Whether `state` has the Sting's roll open.
+pub fn sting_expanded(state: &PanelState) -> bool {
+    fx::sting::expanded(state)
+}
+
 pub fn fx_trance_gate_height() -> f32 {
     fx::trance_gate::HEIGHT
 }
@@ -642,6 +656,7 @@ pub fn panel_for(type_id: u16) -> Option<&'static Panel> {
             (honeydew_audio::half_time::HALF_TIME, fx::half_time::panel()),
             (honeydew_audio::ott::OTT, fx::ott::panel()),
             (16, fx::trance_delay::panel()),
+            (honeydew_audio::sting::STING, fx::sting::panel()),
             (
                 honeydew_audio::trance_gate::TRANCE_GATE,
                 fx::trance_gate::panel(),

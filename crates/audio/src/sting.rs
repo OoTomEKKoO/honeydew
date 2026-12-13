@@ -1,0 +1,727 @@
+//! Sting (type 1017): the Transistor Bass voice with a built-in acid pattern generator, after Iftah's Sting 2.
+//!
+//! The voice is the 303 engine of [`crate::transistor_bass`] with a few extra controls (sub, detune, filter slope, glide
+//! time, key track, wobble). What plays it is a 16-step pattern kept in the module's params (four slots, A to D), so
+//! the song saves it, undo restores it and automation can switch slots. A step is a scale degree, an accent, a slide
+//! or a rest. The pattern runs while a key is held and follows the song's beat (from beat 0 at the first key when the
+//! transport stands still), and a held key transposes it: C3 plays the pattern as it is.
+//!
+//! Everything that makes patterns is here and deterministic: [`generate`] and [`mutate`] are given a seed (the app
+//! thread calls them for the GENERATE and MUTATE buttons and writes the result into the params), and the live
+//! variation (Types, Fill) is a hash of the step number, so a song plays the same every time. The audio thread
+//! allocates nothing: the pattern is read from a fixed array.
+
+use crate::ProcessContext;
+use crate::instrument::Instrument;
+use crate::transistor_bass::{Extras, TransistorBass};
+
+/// The module type id.
+pub const STING: u16 = 1017;
+
+pub const WAVEFORM: usize = 1;
+pub const CUTOFF: usize = 2;
+pub const SUB: usize = 14;
+pub const DETUNE: usize = 15;
+/// 1: the ladder's four poles (24 dB, the 303), 0: two poles (12 dB).
+pub const SLOPE: usize = 16;
+pub const SLIDE_TIME: usize = 17;
+pub const WOBBLE: usize = 18;
+pub const KEY_TRACK: usize = 19;
+pub const SCALE: usize = 20;
+pub const ROOT: usize = 21;
+pub const LENGTH: usize = 22;
+pub const DIRECTION: usize = 23;
+pub const RATE: usize = 24;
+pub const LOOP: usize = 25;
+pub const DENSITY: usize = 26;
+pub const TYPES: usize = 27;
+pub const JUMPS: usize = 28;
+pub const ACCENTS: usize = 29;
+pub const SLIDES: usize = 30;
+pub const SWING: usize = 31;
+pub const SLOT: usize = 32;
+/// Flips between 0 and 1 on each press of FILL: the next bar plays a variation.
+pub const FILL: usize = 33;
+/// 1: GENERATE and MUTATE leave the slot alone (the panel keeps to it).
+pub const LOCK: usize = 34;
+/// The first step param of slot A; slot `s` starts at `PATTERN0 + 16 * s`.
+pub const PATTERN0: usize = 36;
+pub const STEPS: usize = 16;
+pub const SLOTS: usize = 4;
+pub const PARAMS: usize = PATTERN0 + STEPS * SLOTS;
+
+pub const SCALES: [&str; 7] = [
+    "Minor",
+    "Phrygian",
+    "Dorian",
+    "Minor Pent",
+    "Harm Minor",
+    "Chromatic",
+    "Root + 5th",
+];
+pub const ROOTS: [&str; 12] = [
+    "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
+];
+pub const DIRECTIONS: [&str; 4] = ["Forward", "Backward", "Ping-Pong", "Random"];
+/// The step lengths in beats: 1/16, 1/8, 1/16 triplet, 1/32.
+pub const RATES: [f64; 4] = [0.25, 0.5, 1.0 / 6.0, 0.125];
+pub const RATE_NAMES: [&str; 4] = ["1/16", "1/8", "1/16T", "1/32"];
+pub const LOOPS: [&str; 2] = ["Reset", "Free"];
+
+/// The scale degrees in semitones.
+fn scale_notes(scale: usize) -> &'static [u8] {
+    const MINOR: [u8; 7] = [0, 2, 3, 5, 7, 8, 10];
+    const PHRYGIAN: [u8; 7] = [0, 1, 3, 5, 7, 8, 10];
+    const DORIAN: [u8; 7] = [0, 2, 3, 5, 7, 9, 10];
+    const PENT: [u8; 5] = [0, 3, 5, 7, 10];
+    const HARMONIC: [u8; 7] = [0, 2, 3, 5, 7, 8, 11];
+    const CHROMATIC: [u8; 12] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
+    const FIFTH: [u8; 2] = [0, 7];
+    match scale {
+        0 => &MINOR,
+        1 => &PHRYGIAN,
+        2 => &DORIAN,
+        3 => &PENT,
+        4 => &HARMONIC,
+        5 => &CHROMATIC,
+        _ => &FIFTH,
+    }
+}
+
+/// How many degrees the pattern may use (three octaves of the scale, at most 32).
+pub fn degrees(scale: usize) -> usize {
+    (scale_notes(scale).len() * 3).min(32)
+}
+
+/// The key of `degree` in `scale` over the key `root`.
+pub fn key_of(root: i32, scale: usize, degree: usize) -> i32 {
+    let notes = scale_notes(scale);
+    root + i32::from(notes[degree % notes.len()]) + 12 * (degree / notes.len()) as i32
+}
+
+/// One step of the pattern.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Step {
+    pub rest: bool,
+    /// The scale degree, 0 is the root.
+    pub degree: u8,
+    pub accent: bool,
+    /// Glide into the next step (the notes overlap).
+    pub slide: bool,
+}
+
+impl Step {
+    pub const REST: Self = Self {
+        rest: true,
+        degree: 0,
+        accent: false,
+        slide: false,
+    };
+
+    const fn note(degree: u8, accent: bool, slide: bool) -> Self {
+        Self {
+            rest: false,
+            degree,
+            accent,
+            slide,
+        }
+    }
+}
+
+const CODE_MAX: f32 = 128.0;
+
+/// A step as its param value: 0 is a rest, else 1 + 4 · degree + 2 · accent + slide, over 128.
+pub const fn encode(step: Step) -> f32 {
+    if step.rest {
+        return 0.0;
+    }
+    let code = 1 + step.degree as u32 * 4 + step.accent as u32 * 2 + step.slide as u32;
+    code as f32 / CODE_MAX
+}
+
+/// The step a param value stands for.
+pub fn decode(value: f32) -> Step {
+    let code = (value.clamp(0.0, 1.0) * CODE_MAX).round() as u32;
+    if code == 0 {
+        return Step::REST;
+    }
+    let c = code - 1;
+    Step {
+        rest: false,
+        degree: ((c / 4).min(31)) as u8,
+        accent: c & 2 != 0,
+        slide: c & 1 != 0,
+    }
+}
+
+/// The pattern a new Sting plays (and every slot starts with).
+const DEFAULT_PATTERN: [Step; STEPS] = [
+    Step::note(0, true, false),
+    Step::note(0, false, false),
+    Step::REST,
+    Step::note(2, false, true),
+    Step::note(3, false, false),
+    Step::note(0, false, false),
+    Step::note(7, true, false),
+    Step::REST,
+    Step::note(0, false, false),
+    Step::note(4, true, true),
+    Step::note(3, false, false),
+    Step::REST,
+    Step::note(2, false, false),
+    Step::note(7, true, false),
+    Step::note(5, false, true),
+    Step::note(0, false, false),
+];
+
+/// The step length value for `n` steps (1…16).
+pub fn length_value(n: usize) -> f32 {
+    (n.clamp(1, STEPS) - 1) as f32 / (STEPS - 1) as f32
+}
+
+/// The number of steps a Length value stands for.
+pub fn length_of(v: f32) -> usize {
+    ((v.clamp(0.0, 1.0) * (STEPS - 1) as f32).round() as usize) + 1
+}
+
+const fn defaults() -> [f32; PARAMS] {
+    let mut d = [0.0; PARAMS];
+    // The Transistor Bass's own 14.
+    let tb = [
+        1.0, 0.0, 1.0, 1.0, 0.1, 1.0, 0.1, 0.0, 0.0, 0.3, 0.5, 0.0, 0.0, 0.0,
+    ];
+    let mut i = 0;
+    while i < 14 {
+        d[i] = tb[i];
+        i += 1;
+    }
+    d[SLOPE] = 1.0;
+    d[SLIDE_TIME] = 0.5;
+    d[KEY_TRACK] = 0.5;
+    d[ROOT] = 2.0 / 11.0; // D
+    d[LENGTH] = 1.0;
+    d[DENSITY] = 0.7;
+    d[JUMPS] = 0.3;
+    d[ACCENTS] = 0.45;
+    d[SLIDES] = 0.25;
+    let mut slot = 0;
+    while slot < SLOTS {
+        let mut s = 0;
+        while s < STEPS {
+            d[PATTERN0 + slot * STEPS + s] = encode(DEFAULT_PATTERN[s]);
+            s += 1;
+        }
+        slot += 1;
+    }
+    d
+}
+
+pub const DEFAULTS: [f32; PARAMS] = defaults();
+
+/// A hash of `x`, 0…1 (the same mixer as the Trance Gate's, so that cards and engine agree).
+fn unit(x: u64) -> f32 {
+    let mut z = x.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^= z >> 31;
+    (z >> 40) as f32 / (1u64 << 24) as f32
+}
+
+/// What the generator takes: the scale and the macros (all 0…1) and the pattern length.
+#[derive(Clone, Copy, Debug)]
+pub struct Generator {
+    pub scale: usize,
+    pub density: f32,
+    pub jumps: f32,
+    pub accents: f32,
+    pub slides: f32,
+    pub length: usize,
+}
+
+impl Generator {
+    /// The generator as the module's params set it.
+    pub fn from_params(params: &[f32]) -> Self {
+        let v = |i: usize| params.get(i).copied().unwrap_or(DEFAULTS[i]);
+        Self {
+            scale: ((v(SCALE) * (SCALES.len() - 1) as f32).round() as usize).min(SCALES.len() - 1),
+            density: v(DENSITY).clamp(0.0, 1.0),
+            jumps: v(JUMPS).clamp(0.0, 1.0),
+            accents: v(ACCENTS).clamp(0.0, 1.0),
+            slides: v(SLIDES).clamp(0.0, 1.0),
+            length: length_of(v(LENGTH)),
+        }
+    }
+}
+
+/// A new acid pattern from `seed`: the root heavy, the first octave mostly, now and then a jump up an octave; rests by
+/// Density, accents and slides by their macros (a slide only into a note).
+pub fn generate(seed: u64, g: Generator) -> [Step; STEPS] {
+    let mut pattern = [Step::REST; STEPS];
+    let per_octave = scale_notes(g.scale).len();
+    let top = degrees(g.scale);
+    for (i, step) in pattern.iter_mut().enumerate().take(g.length) {
+        let r = |k: u64| {
+            unit(
+                seed.wrapping_mul(0x2545_F491)
+                    .wrapping_add(i as u64 * 16 + k),
+            )
+        };
+        // The first step is nearly always a note: a pattern starts on something.
+        let play = if i == 0 { 0.1 } else { r(0) } < g.density.max(0.05);
+        if !play {
+            continue;
+        }
+        let degree = if r(1) < 0.4 {
+            0
+        } else {
+            (r(2) * per_octave as f32) as usize % per_octave
+        };
+        let jump = r(3) < g.jumps * 0.6;
+        let degree = if jump {
+            (degree + per_octave).min(top - 1)
+        } else {
+            degree
+        };
+        *step = Step::note(degree as u8, r(4) < g.accents, r(5) < g.slides);
+    }
+    // A slide goes into a note, so one before a rest or at the end is none.
+    for i in 0..g.length {
+        let next_is_note = i + 1 < g.length && !pattern[i + 1].rest;
+        if !next_is_note {
+            pattern[i].slide = false;
+        }
+    }
+    pattern
+}
+
+/// `pattern` with one to three steps changed (a degree, an accent, a slide, a rest), so that the idea stays.
+pub fn mutate(pattern: &[Step; STEPS], seed: u64, g: Generator) -> [Step; STEPS] {
+    let mut out = *pattern;
+    let fresh = generate(seed ^ 0xA5A5, g);
+    let changes = 1 + (unit(seed) * 3.0) as usize;
+    for c in 0..changes {
+        let i = (unit(seed.wrapping_add(c as u64 * 7 + 1)) * g.length as f32) as usize % g.length;
+        match (unit(seed.wrapping_add(c as u64 * 13 + 2)) * 4.0) as usize {
+            0 => out[i] = fresh[i],
+            1 => out[i].accent = !out[i].accent,
+            2 => out[i].slide = !out[i].slide && i + 1 < g.length,
+            _ => out[i] = if out[i].rest { fresh[i] } else { Step::REST },
+        }
+        if out[i].rest {
+            out[i].accent = false;
+            out[i].slide = false;
+        }
+    }
+    out
+}
+
+/// The pattern of slot `slot` out of `params`.
+pub fn read_pattern(params: &[f32], slot: usize) -> [Step; STEPS] {
+    let mut p = [Step::REST; STEPS];
+    for (i, step) in p.iter_mut().enumerate() {
+        let at = PATTERN0 + slot.min(SLOTS - 1) * STEPS + i;
+        *step = decode(params.get(at).copied().unwrap_or(DEFAULTS[at]));
+    }
+    p
+}
+
+/// The slot a Slot value stands for.
+pub fn slot_of(v: f32) -> usize {
+    ((v.clamp(0.0, 1.0) * (SLOTS - 1) as f32).round() as usize).min(SLOTS - 1)
+}
+
+/// What the panel reads from the audio (the instrument's analysis): the step that sounds (−1 when none) and how many
+/// steps the pattern has.
+pub const VIEW: usize = 2;
+
+pub struct Sting {
+    voice: TransistorBass,
+    params: [f32; PARAMS],
+    fs: f32,
+    keys: [u8; 16],
+    held: usize,
+    restart: bool,
+    /// The song beat of the next frame, and the next step to start.
+    beat: f64,
+    next: i64,
+    /// The note that sounds and the beat its gate ends (None: it runs into the next step, a slide).
+    sounding: Option<(u8, Option<f64>)>,
+    /// The Fill counter last seen, and the bar a fill plays in.
+    fill_seen: f32,
+    fill_bar: Option<i64>,
+    view: [f32; VIEW],
+}
+
+impl Sting {
+    pub fn new(sample_rate: f32) -> Self {
+        Self {
+            voice: TransistorBass::new(sample_rate),
+            params: DEFAULTS,
+            fs: sample_rate.max(1.0),
+            keys: [0; 16],
+            held: 0,
+            restart: false,
+            beat: 0.0,
+            next: 0,
+            sounding: None,
+            fill_seen: 0.0,
+            fill_bar: None,
+            view: [-1.0, STEPS as f32],
+        }
+    }
+
+    fn p(&self, i: usize) -> f32 {
+        self.params[i]
+    }
+
+    fn extras(&self) -> Extras {
+        Extras {
+            sub: self.p(SUB),
+            detune: self.p(DETUNE),
+            twelve_db: self.p(SLOPE) < 0.5,
+            slide_time: self.p(SLIDE_TIME),
+            key_track: self.p(KEY_TRACK),
+            wobble: self.p(WOBBLE),
+            // One wobble cycle per 1/8 note.
+            wobble_phase: ((self.beat * 2.0).fract()) as f32,
+        }
+    }
+
+    fn rate(&self) -> f64 {
+        RATES[((self.p(RATE) * 3.0).round() as usize).min(3)]
+    }
+
+    /// When step `n` starts, in beats: every second step is held back by Swing, up to a third of a step.
+    fn start_of(&self, n: i64, rate: f64) -> f64 {
+        let late = if n.rem_euclid(2) == 1 {
+            f64::from(self.p(SWING)) / 3.0 * rate
+        } else {
+            0.0
+        };
+        n as f64 * rate + late
+    }
+
+    /// The pattern position (0…length−1) step `n` plays, by Loop and Direction.
+    fn position(&self, n: i64, rate: f64, length: i64) -> i64 {
+        if length <= 1 {
+            return 0;
+        }
+        let per_bar = (4.0 / rate).round() as i64;
+        let at = if self.p(LOOP) < 0.5 {
+            n.rem_euclid(per_bar.max(1))
+        } else {
+            n
+        };
+        let i = at.rem_euclid(length);
+        match ((self.p(DIRECTION) * 3.0).round() as usize).min(3) {
+            0 => i,
+            1 => length - 1 - i,
+            2 => {
+                let period = 2 * length - 2;
+                let p = at.rem_euclid(period);
+                if p < length { p } else { period - p }
+            }
+            _ => (unit(n as u64 ^ 0xD1CE) * length as f32) as i64 % length,
+        }
+    }
+
+    /// Starts step `n`: its note, a slide into it or the end of what sounded.
+    fn start_step(&mut self, n: i64, rate: f64) {
+        let length = length_of(self.p(LENGTH)) as i64;
+        let slot = slot_of(self.p(SLOT));
+        let mut step = read_pattern(&self.params, slot)[self.position(n, rate, length) as usize];
+        let per_bar = (4.0 / rate).round().max(1.0) as i64;
+        let in_fill = self.fill_bar == Some(n.div_euclid(per_bar));
+        // Types (and a fill, harder) vary the pattern: the same variation on every playing of the bar.
+        let types = if in_fill { 0.9 } else { self.p(TYPES) };
+        if types > 0.0 && !step.rest {
+            let bar = n.div_euclid(per_bar) as u64;
+            let h = |k: u64| unit(n as u64 * 31 + bar * 977 + k);
+            if h(1) < types * 0.6 {
+                let shift = if h(2) < 0.5 { -1 } else { 1 } * (1 + (h(3) * 2.0) as i32);
+                let top = degrees(((self.p(SCALE) * 6.0).round() as usize).min(6)) as i32;
+                step.degree = (i32::from(step.degree) + shift).clamp(0, top - 1) as u8;
+            }
+            if h(4) < types * 0.3 {
+                step.accent = !step.accent;
+            }
+        }
+        if in_fill {
+            step.slide = false;
+        }
+        let key_before = self.sounding.map(|(k, _)| k);
+        if step.rest {
+            if let Some(k) = key_before {
+                self.voice.note_off(k);
+                self.sounding = None;
+            }
+            self.view[0] = self.position(n, rate, length) as f32;
+            return;
+        }
+        let scale = ((self.p(SCALE) * 6.0).round() as usize).min(6);
+        let root = 36 + ((self.p(ROOT) * 11.0).round() as i32);
+        // The newest held key transposes: C3 (48) plays the pattern as written.
+        let transpose = self.keys[self.held.saturating_sub(1)] as i32 - 48;
+        let key = (key_of(root, scale, usize::from(step.degree)) + transpose).clamp(0, 127) as u8;
+        let velocity = if step.accent { 1.0 } else { 0.6 };
+        // A slide overlaps the notes: the new one starts before the old one ends.
+        self.voice.note_on(key, velocity, 0.5);
+        if let Some(k) = key_before
+            && k != key
+        {
+            self.voice.note_off(k);
+        } else if let Some(k) = key_before {
+            // The same key again: the voice ignores a second note-on, so let the old one go and start it anew.
+            self.voice.note_off(k);
+            self.voice.note_on(key, velocity, 0.5);
+        }
+        let off = (!step.slide).then(|| self.start_of(n, rate) + 0.55 * rate);
+        self.sounding = Some((key, off));
+        self.view[0] = self.position(n, rate, length) as f32;
+        self.view[1] = length as f32;
+    }
+
+    fn stop(&mut self) {
+        if let Some((k, _)) = self.sounding.take() {
+            self.voice.note_off(k);
+        }
+        self.view[0] = -1.0;
+    }
+}
+
+impl Instrument for Sting {
+    fn set_parameter(&mut self, index: usize, value: f32) {
+        if index >= PARAMS {
+            return;
+        }
+        self.params[index] = value.clamp(0.0, 1.0);
+        if index < 14 {
+            self.voice.set_parameter(index, value);
+        }
+    }
+
+    fn note_on(&mut self, key: u8, _velocity: f32, _pan: f32) {
+        if self.keys[..self.held].contains(&key) {
+            return;
+        }
+        if self.held == self.keys.len() {
+            self.keys.copy_within(1.., 0);
+            self.held -= 1;
+        }
+        if self.held == 0 {
+            self.restart = true;
+        }
+        self.keys[self.held] = key;
+        self.held += 1;
+    }
+
+    fn note_off(&mut self, key: u8) {
+        if let Some(i) = self.keys[..self.held].iter().position(|&k| k == key) {
+            self.keys.copy_within(i + 1..self.held, i);
+            self.held -= 1;
+        }
+    }
+
+    fn all_notes_off(&mut self) {
+        self.held = 0;
+    }
+
+    fn reset(&mut self) {
+        let params = self.params;
+        *self = Self::new(self.fs);
+        for (i, v) in params.iter().enumerate().take(14) {
+            self.voice.set_parameter(i, *v);
+        }
+        self.params = params;
+    }
+
+    fn process(&mut self, left: &mut [f32], right: &mut [f32], context: ProcessContext) {
+        let frames = left.len().min(right.len());
+        if self.held == 0 {
+            // No key: the last note's tail rings out, nothing starts.
+            if self.sounding.is_some() {
+                self.stop();
+            }
+            self.voice.set_extras(self.extras());
+            self.voice.process(left, right, context);
+            return;
+        }
+        let rate = self.rate();
+        let beat_step = f64::from(context.tempo_bpm) / (60.0 * f64::from(self.fs));
+        if context.playing && context.start_beat >= 0.0 {
+            // The transport rules the clock; a jump (a seek, a loop) starts the steps over from there.
+            if (context.start_beat - self.beat).abs() > beat_step * 4.0 + 1e-6 || self.restart {
+                self.next = (context.start_beat / rate - 1e-6).ceil() as i64;
+                self.stop();
+            }
+            self.beat = context.start_beat;
+        } else if self.restart {
+            // The transport stands still: the first key starts the pattern from its beginning.
+            self.beat = 0.0;
+            self.next = 0;
+            self.stop();
+        }
+        self.restart = false;
+        // A press of Fill plays the next bar as a variation.
+        if (self.p(FILL) - self.fill_seen).abs() > 0.5 {
+            self.fill_seen = self.p(FILL);
+            let per_bar = (4.0 / rate).round().max(1.0) as i64;
+            self.fill_bar = Some(self.next.div_euclid(per_bar) + 1);
+        }
+        let mut done = 0;
+        while done < frames {
+            // What is due at this beat: the end of a gate, then the start of a step.
+            if let Some((k, Some(off))) = self.sounding
+                && off <= self.beat + 1e-9
+            {
+                self.voice.note_off(k);
+                self.sounding = None;
+            }
+            while self.start_of(self.next, rate) <= self.beat + 1e-9 {
+                let n = self.next;
+                self.next += 1;
+                self.start_step(n, rate);
+            }
+            let mut until = self.start_of(self.next, rate);
+            if let Some((_, Some(off))) = self.sounding {
+                until = until.min(off);
+            }
+            let chunk =
+                (((until - self.beat) / beat_step).ceil().max(1.0) as usize).min(frames - done);
+            self.voice.set_extras(self.extras());
+            self.voice.process(
+                &mut left[done..done + chunk],
+                &mut right[done..done + chunk],
+                context,
+            );
+            self.beat += chunk as f64 * beat_step;
+            done += chunk;
+        }
+    }
+
+    fn set_tempo_bpm(&mut self, _bpm: f32) {}
+
+    fn analysis(&self) -> &[f32] {
+        &self.view
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const FS: f32 = 48_000.0;
+
+    fn context(playing: bool, beat: f64) -> ProcessContext {
+        ProcessContext {
+            sample_rate: FS,
+            tempo_bpm: 120.0,
+            start_beat: beat,
+            playing,
+        }
+    }
+
+    /// Renders `seconds` with the transport running from beat 0 and returns the left channel.
+    fn render(sting: &mut Sting, seconds: f32) -> Vec<f32> {
+        let frames = (FS * seconds) as usize;
+        let (mut left, mut right) = (vec![0.0; frames], vec![0.0; frames]);
+        for (i, (l, r)) in left.chunks_mut(480).zip(right.chunks_mut(480)).enumerate() {
+            let beat = i as f64 * 480.0 / f64::from(FS) * 2.0;
+            sting.process(l, r, context(true, beat));
+        }
+        left
+    }
+
+    fn energy(x: &[f32]) -> f32 {
+        x.iter().map(|v| v * v).sum::<f32>() / x.len().max(1) as f32
+    }
+
+    #[test]
+    fn a_step_is_stored_as_a_param_value_and_comes_back() {
+        for degree in [0u8, 1, 6, 7, 20, 31] {
+            for (accent, slide) in [(false, false), (true, false), (false, true), (true, true)] {
+                let s = Step::note(degree, accent, slide);
+                assert_eq!(decode(encode(s)), s);
+            }
+        }
+        assert_eq!(decode(encode(Step::REST)), Step::REST);
+        assert!(DEFAULTS.iter().all(|v| (0.0..=1.0).contains(v)));
+    }
+
+    #[test]
+    fn the_generator_is_deterministic_and_follows_density_and_length() {
+        let g = Generator {
+            scale: 1,
+            density: 0.7,
+            jumps: 0.3,
+            accents: 0.45,
+            slides: 0.25,
+            length: 16,
+        };
+        assert_eq!(generate(7, g), generate(7, g));
+        assert_ne!(generate(7, g), generate(8, g));
+        let count = |density: f32, seed: u64| {
+            generate(seed, Generator { density, ..g })
+                .iter()
+                .filter(|s| !s.rest)
+                .count()
+        };
+        let dense: usize = (0..20).map(|s| count(1.0, s)).sum();
+        let sparse: usize = (0..20).map(|s| count(0.2, s)).sum();
+        assert_eq!(dense, 20 * 16);
+        assert!(sparse < dense / 3, "{sparse} {dense}");
+        // Steps past the length stay rests, and a slide never goes into a rest.
+        let short = generate(3, Generator { length: 6, ..g });
+        assert!(short[6..].iter().all(|s| s.rest));
+        for seed in 0..50 {
+            let p = generate(seed, g);
+            for i in 0..16 {
+                if p[i].slide {
+                    assert!(i + 1 < 16 && !p[i + 1].rest);
+                }
+                assert!(usize::from(p[i].degree) < degrees(1));
+            }
+        }
+    }
+
+    #[test]
+    fn a_mutation_changes_a_few_steps_and_keeps_the_rest() {
+        let g = Generator::from_params(&DEFAULTS);
+        let base = generate(11, g);
+        for seed in 0..40 {
+            let m = mutate(&base, seed, g);
+            let changed = (0..16).filter(|&i| m[i] != base[i]).count();
+            assert!(changed <= 3, "{changed} steps changed");
+        }
+    }
+
+    #[test]
+    fn it_plays_while_a_key_is_held_and_follows_the_song() {
+        let mut sting = Sting::new(FS);
+        // No key: silence.
+        assert!(energy(&render(&mut sting, 1.0)) < 1e-9);
+        sting.note_on(48, 0.8, 0.5);
+        let held = render(&mut sting, 2.0);
+        assert!(energy(&held) > 1e-6, "{}", energy(&held));
+        // The key lifts: the pattern stops and the sound dies away.
+        sting.note_off(48);
+        let _ = render(&mut sting, 0.5);
+        assert!(energy(&render(&mut sting, 0.5)) < 1e-9);
+    }
+
+    #[test]
+    fn a_pattern_of_rests_is_silent_and_a_new_key_restarts_it_at_zero_while_stopped() {
+        let mut sting = Sting::new(FS);
+        for i in 0..STEPS {
+            sting.set_parameter(PATTERN0 + i, 0.0);
+        }
+        sting.note_on(48, 0.8, 0.5);
+        assert!(energy(&render(&mut sting, 1.0)) < 1e-9);
+        // Stopped transport: the first key starts at step 0.
+        let mut free = Sting::new(FS);
+        free.note_on(48, 0.8, 0.5);
+        let (mut l, mut r) = (vec![0.0; 480], vec![0.0; 480]);
+        free.process(&mut l, &mut r, context(false, -1.0));
+        assert_eq!(free.view[0], 0.0);
+    }
+}

@@ -83,6 +83,7 @@ pub fn code(id: u16) -> &'static str {
         1014 => "RAN",
         1015 => "OTT",
         1016 => "TGT",
+        1017 => "STG",
         _ => "???",
     }
 }

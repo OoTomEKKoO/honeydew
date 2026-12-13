@@ -222,6 +222,11 @@ fn render_card(
 
 /// [`render_card`] on a card `width_u` U wide (the step sequencer's bottom strip is as wide as the screen); no header
 /// band without a title.
+std::thread_local! {
+    /// The page and the settings the next card is rendered with (a test sets them, the card takes them).
+    static PREVIEW_STATE: std::cell::RefCell<(usize, Vec<(u32, f32)>)> = const { std::cell::RefCell::new((0, Vec::new())) };
+}
+
 fn render_card_w(
     name: &str,
     module: &mut ModuleInstance,
@@ -242,6 +247,12 @@ fn render_card_w(
     let panel =
         panel.unwrap_or_else(|| panels::panel_for(module.type_id).expect("the module has a panel"));
     let mut state = PanelState::new(panel);
+    // A page and screen-only settings the test asked for ([`PREVIEW_STATE`]).
+    PREVIEW_STATE.with(|p| {
+        let (tab, settings) = p.borrow().clone();
+        state.tab = tab;
+        state.settings.extend(settings);
+    });
     let mut rig = Offscreen::with_app_font();
     rig.ctx.set_pixels_per_point(1.0);
     rig.scale_percent = UI_SCALE_PERCENT;
@@ -4460,4 +4471,42 @@ fn the_real_trance_delay_card_is_written_as_pictures() {
         None,
         None,
     );
+}
+
+/// The real Sting card: the SEQ page compact and expanded, the SOUND page.
+#[test]
+fn the_real_sting_card_is_written_as_pictures() {
+    let mut module = ModuleInstance::new(honeydew_audio::sting::STING, 4);
+    let set = |tab: usize, expand: bool| {
+        PREVIEW_STATE
+            .with(|p| *p.borrow_mut() = (tab, if expand { vec![(20, 1.0)] } else { Vec::new() }));
+    };
+    set(0, false);
+    render_card(
+        "real_sting_seq",
+        &mut module,
+        "STING",
+        crate::panels::fx_sting_height(),
+        None,
+        None,
+    );
+    set(0, true);
+    render_card(
+        "real_sting_expanded",
+        &mut module,
+        "STING",
+        crate::panels::fx_sting_expanded_height(),
+        None,
+        None,
+    );
+    set(1, false);
+    render_card(
+        "real_sting_sound",
+        &mut module,
+        "STING",
+        crate::panels::fx_sting_height(),
+        None,
+        None,
+    );
+    set(0, false);
 }
