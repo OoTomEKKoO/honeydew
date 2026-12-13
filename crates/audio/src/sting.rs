@@ -620,7 +620,7 @@ impl Sting {
         if ratcheted {
             self.retrig = Some((start + 0.5 * rate, key, velocity * 0.85));
         }
-        let off = (!step.slide).then(|| start + if ratcheted { 0.22 } else { 0.55 } * rate);
+        let off = (!step.slide).then_some(start + if ratcheted { 0.22 } else { 0.55 } * rate);
         self.sounding = Some((key, off));
         self.view[0] = self.position(n, rate, length) as f32;
         self.view[1] = length as f32;
@@ -880,5 +880,72 @@ mod tests {
         let (mut l, mut r) = (vec![0.0; 480], vec![0.0; 480]);
         free.process(&mut l, &mut r, context(false, -1.0));
         assert_eq!(free.view[0], 0.0);
+    }
+
+    #[test]
+    fn every_project_scale_has_its_tones_and_the_default_is_minor() {
+        assert_eq!(scale_notes(DEFAULT_SCALE), &[0, 2, 3, 5, 7, 8, 10]);
+        assert_eq!(scale_notes(3).len(), 5, "Major Pentatonic");
+        assert_eq!(scale_notes(20).len(), 12, "Chromatic");
+        for (scale, name) in SCALES.iter().enumerate() {
+            let notes = scale_notes(scale);
+            assert_eq!(notes[0], 0, "{name} starts on the root");
+            assert!(notes.windows(2).all(|w| w[0] < w[1]) && *notes.last().unwrap() < 12);
+            assert!(degrees(scale) <= 32);
+        }
+    }
+
+    #[test]
+    fn seeds_are_stable_and_distinct_and_the_shifts_read_back() {
+        assert_eq!(seed_of(seed_value(41)), seed_of(seed_value(41)));
+        assert_ne!(seed_of(seed_value(41)), seed_of(seed_value(42)));
+        assert_eq!(transpose_of(0.5), 0);
+        assert_eq!((transpose_of(0.0), transpose_of(1.0)), (-12, 12));
+        assert_eq!((octave_of(0.0), octave_of(0.5), octave_of(1.0)), (-2, 0, 2));
+        let g = Generator::from_params(&DEFAULTS);
+        assert_eq!(generate(seed_of(0.3), g), generate(seed_of(0.3), g));
+        assert_ne!(generate(seed_of(0.3), g), generate(seed_of(0.7), g));
+    }
+
+    #[test]
+    fn every_filter_and_every_new_voice_control_renders_finite_sound() {
+        for mode in 0..6 {
+            let mut sting = Sting::new(FS);
+            sting.note_on(48, 1.0, 0.5);
+            sting.set_parameter(SLOPE, mode as f32 / 5.0);
+            for i in [
+                NOISE, UNISON, ENV_ATTACK, ENV_CURVE, RATCHET, TRANSPOSE, OCTAVE,
+            ] {
+                sting.set_parameter(i, 0.8);
+            }
+            let out = render(&mut sting, 1.0);
+            assert!(
+                out.iter().all(|v| v.is_finite() && v.abs() < 8.0),
+                "filter {mode}"
+            );
+            assert!(energy(&out) > 1e-9, "filter {mode} is silent");
+        }
+    }
+
+    #[test]
+    fn a_ratchet_plays_more_hits_than_the_plain_pattern() {
+        let hits = |ratchet: f32| {
+            let mut sting = Sting::new(FS);
+            sting.note_on(48, 1.0, 0.5);
+            sting.set_parameter(RATCHET, ratchet);
+            let out = render(&mut sting, 4.0);
+            // Count the starts of sound after a near-silent gap.
+            let mut count = 0;
+            let mut quiet = true;
+            for chunk in out.chunks(240) {
+                let loud = energy(chunk) > 1e-5;
+                if loud && quiet {
+                    count += 1;
+                }
+                quiet = !loud;
+            }
+            count
+        };
+        assert!(hits(1.0) > hits(0.0), "{} vs {}", hits(1.0), hits(0.0));
     }
 }

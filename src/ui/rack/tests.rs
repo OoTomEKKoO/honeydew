@@ -28,7 +28,7 @@ const HEADINGS: [&str; 39] = [
     r#"### 2.11 Flanger (ID 13, effect) — UIHeight 8 U"#,
     r#"### 2.12 Phaser (ID 14, effect) — UIHeight 8 U"#,
     r#"### 2.13 Stereoizer (ID 15, effect) — UIHeight 5.5 U"#,
-    r#"### 2.14 Trance Delay (ID 16, effect) — UIHeight 7 U"#,
+    r#"### 2.14 Trance Delay (ID 16, effect) — UIHeight 9 U"#,
     r#"### 2.15 Tape Delay (ID 18, effect) — UIHeight 5.5 U"#,
     r#"### 2.16 Leveller (ID 20, effect) — UIHeight 5 U"#,
     r#"### 2.17 Tuner (ID 24, effect) — UIHeight 7 U"#,

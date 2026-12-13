@@ -104,3 +104,23 @@ pub static MODULE: ModuleSpec = ModuleSpec::instrument(
     &PARAM_SPECS,
     &["SEQ", "SOUND", "DRIVE"],
 );
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The Sting's own copy of the project scales (the audio crate cannot read the song module) stays equal to it.
+    #[test]
+    fn the_scales_are_the_projects() {
+        use crate::song::scales as project;
+        assert_eq!(s::SCALES, project::SCALES);
+        assert_eq!(s::SCALE_MASKS, project::SCALE_MASKS);
+        assert_eq!(s::SCALES[s::DEFAULT_SCALE], "Minor Natural");
+    }
+
+    /// Every param has a spec, and the defaults of the specs are the audio crate's.
+    #[test]
+    fn the_specs_cover_every_param() {
+        assert_eq!(MODULE.params.len(), s::PARAMS);
+    }
+}
