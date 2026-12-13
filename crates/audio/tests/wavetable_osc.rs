@@ -718,3 +718,29 @@ fn a_block_rendered_ahead_replaces_the_modulator_and_is_heard_once() {
         "a silenced modulator bends nothing"
     );
 }
+
+/// The audio thread allocates nothing in the FM carrier either: the delay line, the filters and the buffers are made
+/// at construction, with and without a block rendered ahead.
+#[test]
+fn the_fm_carrier_and_the_block_rendered_ahead_allocate_nothing() {
+    let frames = 256;
+    let mut c = carrier_chain(Box::new(osc(&[])), 0.5, 1.0);
+    c.0.note_on(60, 1.0, 0.5);
+    c.2.note_on(60, 1.0, 0.5);
+    let (mut l, mut r) = (vec![0.0; frames], vec![0.0; frames]);
+    // One warm-up block (first use of the mutexes and thread-locals).
+    c.2.process(&mut l, &mut r, CONTEXT);
+    CALLS.with(|calls| calls.set(0));
+    for round in 0..64 {
+        if round % 2 == 0 {
+            c.3.render_pre(&mut l, &mut r, CONTEXT, |pl, _| -> Result<(), ()> {
+                pl.fill(0.1);
+                Ok(())
+            })
+            .unwrap();
+        }
+        c.2.process(&mut l, &mut r, CONTEXT);
+    }
+    let calls = CALLS.with(Cell::get);
+    assert_eq!(calls, 0, "{calls} allocator calls on the audio thread");
+}
