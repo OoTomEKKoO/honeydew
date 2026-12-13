@@ -353,7 +353,7 @@ fn chain(
 ) -> (SharedOsc, FmMod, WavetableOsc) {
     let mut modulator = osc(modulator_set);
     modulator.set_tempo_bpm(120.0);
-    let link = FmLink::new(modulator);
+    let link = FmLink::new(fm_mod::Modulator::Wave(Box::new(modulator)));
     let mut fm = FmMod::new(Some(link.clone()));
     for &(i, v) in mod_set {
         fm.set_parameter(i, v);
@@ -538,4 +538,54 @@ fn a_decay_below_full_fades_the_fm_out_and_full_holds_it() {
     };
     let (held, faded) = (late(1.0), late(0.3));
     assert!(faded < held * 0.2, "{faded} vs {held}");
+}
+
+// ---- Any instrument can be the modulator above an FM Mod (owner, 12.12.).
+
+use honeydew_audio::minisynth::MiniSynth;
+use honeydew_audio::supersaw::SuperSaw;
+
+/// An FM chain whose modulator is `source`, a carrier osc below.
+fn other_chain(
+    source: Box<dyn honeydew_audio::instrument::Instrument>,
+    amount: f32,
+) -> (SharedOsc, FmMod, WavetableOsc) {
+    let link = FmLink::new(fm_mod::Modulator::other(source));
+    let mut fm = FmMod::new(Some(link.clone()));
+    fm.set_parameter(fm_mod::AMOUNT, amount);
+    fm.set_parameter(fm_mod::MOD_LEVEL, 0.0);
+    (SharedOsc(link.clone()), fm, osc(&[]).with_fm(link))
+}
+
+#[test]
+fn another_instrument_as_modulator_bends_the_carrier_and_stays_finite() {
+    let mut plain = osc(&[]);
+    plain.note_on(60, 1.0, 0.5);
+    let (reference, _) = render(&mut plain, 4800);
+    for source in [
+        Box::new(MiniSynth::new(SR).unwrap()) as Box<dyn honeydew_audio::instrument::Instrument>,
+        Box::new(SuperSaw::new(SR)),
+    ] {
+        let mut c = other_chain(source, 0.6);
+        let bent = play_chain(&mut c, 60, 4800);
+        let diff: f32 = reference
+            .iter()
+            .zip(&bent)
+            .map(|(a, b)| (a - b).abs())
+            .sum();
+        assert!(diff > 10.0, "the modulator changed nothing: {diff}");
+        assert!(bent.iter().all(|s| s.is_finite() && s.abs() < 4.0));
+    }
+}
+
+#[test]
+fn a_silent_other_modulator_leaves_the_carrier_plain() {
+    let mut plain = osc(&[]);
+    plain.note_on(60, 1.0, 0.5);
+    let (reference, _) = render(&mut plain, 4800);
+    // No note on the modulator: nothing bends.
+    let mut c = other_chain(Box::new(MiniSynth::new(SR).unwrap()), 1.0);
+    c.2.note_on(60, 1.0, 0.5);
+    let (l, _) = render(&mut c.2, 4800);
+    assert!(reference.iter().zip(&l).all(|(a, b)| (a - b).abs() < 1e-6));
 }

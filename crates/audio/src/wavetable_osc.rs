@@ -497,7 +497,7 @@ impl Instrument for WavetableOsc {
         self.voices = [Voice::IDLE; MAX_VOICES];
     }
 
-    fn process(&mut self, left: &mut [f32], right: &mut [f32], _context: ProcessContext) {
+    fn process(&mut self, left: &mut [f32], right: &mut [f32], context: ProcessContext) {
         // A carrier (an osc below an FM Mod) renders the modulator above the Mod first, in chunks the buffers hold.
         let Some(link) = self.fm.clone() else {
             self.render(left, right, None, None);
@@ -512,7 +512,7 @@ impl Instrument for WavetableOsc {
             // Taking the buffer out leaves an empty boxed slice behind: no allocation.
             let mut buf = std::mem::take(&mut self.fm_buf);
             let keys = match link.modulator.lock() {
-                Ok(mut modulator) => modulator.render_modulator(l, r, &mut buf, settings.level),
+                Ok(mut modulator) => modulator.render(l, r, &mut buf, settings.level, context),
                 Err(_) => [-1; MAX_VOICES],
             };
             let input = FmIn {

@@ -77,12 +77,102 @@ pub(crate) struct FmSettings {
 /// The settings and the modulator osc, shared by the three modules of one FM chain.
 pub struct FmLink {
     settings: [AtomicU32; PARAMS],
-    pub(crate) modulator: Mutex<WavetableOsc>,
+    pub(crate) modulator: Mutex<Modulator>,
+}
+
+/// The key a non-wavetable modulator's one mixed signal is filed under: no real note has it, so every carrier voice
+/// hears it as "all modulator voices mixed".
+const MIXED_KEY: i16 = 1000;
+
+/// The instrument above an FM Mod. A Wavetable Osc is rendered voice for voice, so that the carrier voice of a key
+/// is bent by the modulator voice of the same key. Any other instrument (MiniSynth, SuperSaw, 3x Osc, GM Synth,
+/// DW Sampler, Slicer, ...) is rendered as it is, and its mono mix bends every carrier voice (owner, 12.12.: the Mod is
+/// universal between instruments).
+pub enum Modulator {
+    Wave(Box<WavetableOsc>),
+    Other(Box<OtherModulator>),
+}
+
+/// A modulator that is not a Wavetable Osc: the instrument, whether its Enable is on, and the block it renders to.
+pub struct OtherModulator {
+    instrument: Box<dyn Instrument>,
+    enabled: bool,
+    left: Box<[f32]>,
+    right: Box<[f32]>,
+}
+
+impl Modulator {
+    /// App thread: wraps `instrument`, with room for the largest chunk.
+    pub fn other(instrument: Box<dyn Instrument>) -> Self {
+        Self::Other(Box::new(OtherModulator {
+            instrument,
+            enabled: true,
+            left: vec![0.0; FM_CHUNK].into_boxed_slice(),
+            right: vec![0.0; FM_CHUNK].into_boxed_slice(),
+        }))
+    }
+
+    pub(crate) fn render(
+        &mut self,
+        left: &mut [f32],
+        right: &mut [f32],
+        buf: &mut [f32],
+        gain: f32,
+        context: ProcessContext,
+    ) -> [i16; crate::wavetable_osc::MAX_VOICES] {
+        let mut keys = [-1_i16; crate::wavetable_osc::MAX_VOICES];
+        match self {
+            Self::Wave(osc) => return osc.render_modulator(left, right, buf, gain),
+            Self::Other(o) => {
+                let n = left.len().min(right.len()).min(FM_CHUNK).min(buf.len());
+                if !o.enabled || n == 0 {
+                    return keys;
+                }
+                o.left[..n].fill(0.0);
+                o.right[..n].fill(0.0);
+                o.instrument
+                    .process(&mut o.left[..n], &mut o.right[..n], context);
+                let mut peak = 0.0_f32;
+                for i in 0..n {
+                    let mono = 0.5 * (o.left[i] + o.right[i]);
+                    buf[i] = mono;
+                    peak = peak.max(mono.abs());
+                    left[i] += o.left[i] * gain;
+                    right[i] += o.right[i] * gain;
+                }
+                // Silence is no modulator voice: the carrier then reads plainly and does not oversample.
+                if peak > 1e-5 {
+                    keys[0] = MIXED_KEY;
+                }
+            }
+        }
+        keys
+    }
+
+    fn set_parameter(&mut self, index: usize, value: f32) {
+        match self {
+            Self::Wave(osc) => osc.set_parameter(index, value),
+            Self::Other(o) => {
+                // Enable (param 0) gates the render here: the Mod's module never runs the modulator itself.
+                if index == 0 {
+                    o.enabled = value >= 0.5;
+                }
+                o.instrument.set_parameter(index, value);
+            }
+        }
+    }
+
+    fn instrument(&mut self) -> &mut dyn Instrument {
+        match self {
+            Self::Wave(osc) => &mut **osc,
+            Self::Other(o) => &mut *o.instrument,
+        }
+    }
 }
 
 impl FmLink {
     /// App thread: a link around `modulator`, the osc above the Mod, with the default settings.
-    pub fn new(modulator: WavetableOsc) -> Arc<Self> {
+    pub fn new(modulator: Modulator) -> Arc<Self> {
         Arc::new(Self {
             settings: DEFAULTS.map(|v| AtomicU32::new(v.to_bits())),
             modulator: Mutex::new(modulator),
@@ -161,16 +251,18 @@ impl Instrument for FmMod {
 pub struct SharedOsc(pub Arc<FmLink>);
 
 impl SharedOsc {
-    fn with(&self, f: impl FnOnce(&mut WavetableOsc)) {
-        if let Ok(mut osc) = self.0.modulator.lock() {
-            f(&mut osc);
+    fn with(&self, f: impl FnOnce(&mut dyn Instrument)) {
+        if let Ok(mut modulator) = self.0.modulator.lock() {
+            f(modulator.instrument());
         }
     }
 }
 
 impl Instrument for SharedOsc {
     fn set_parameter(&mut self, index: usize, value: f32) {
-        self.with(|osc| osc.set_parameter(index, value));
+        if let Ok(mut modulator) = self.0.modulator.lock() {
+            modulator.set_parameter(index, value);
+        }
     }
 
     fn note_on(&mut self, key: u8, velocity: f32, pan: f32) {
@@ -197,5 +289,13 @@ impl Instrument for SharedOsc {
 
     fn set_tempo_bpm(&mut self, bpm: f32) {
         self.with(|osc| osc.set_tempo_bpm(bpm));
+    }
+
+    fn set_setting(&mut self, key: u32, value: f32) {
+        self.with(|osc| osc.set_setting(key, value));
+    }
+
+    fn set_slide(&mut self, pitch: f32, pan: f32, velocity: f32) {
+        self.with(|osc| osc.set_slide(pitch, pan, velocity));
     }
 }
