@@ -127,10 +127,10 @@ pub(in crate::panels) fn panel() -> Panel {
             // How it plays: length, direction, rate and loop.
             group(17, scrub_part(13, scrubs_play)).h(Size::U(SCRUB + PAD)),
             // Compact: the knobs take the room; with the roll open they keep their height.
-            macro_knobs(18)
+            macro_knobs(200)
                 .h(Size::Flex(1.0))
                 .show(Show::Setting(EXPAND, 0)),
-            macro_knobs(70)
+            macro_knobs(220)
                 .h(Size::U(KNOBS + PAD))
                 .show(Show::Setting(EXPAND, 1)),
         ])
@@ -1197,5 +1197,22 @@ fn draw_roll(
         );
         ui.painter()
             .rect_filled(column, 0.0, Color32::from_white_alpha(16));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every control of the card has its own `#n`: a knob that shares the EXPAND toggle's number made EXPAND do nothing.
+    #[test]
+    fn every_control_has_its_own_number() {
+        let panel = panel();
+        let mut ids: Vec<u32> = panel.root.leaves().iter().map(|l| l.id).collect();
+        let count = ids.len();
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids.len(), count, "a control number is used twice");
+        assert!(ids.contains(&EXPAND));
     }
 }
