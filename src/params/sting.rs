@@ -71,6 +71,16 @@ static PARAM_SPECS: [P; s::PARAMS] = {
             fmt: Fmt::new(0, ""),
         },
     );
+    // The fill's number: 1 … 16, one variation each; a press of FILL rolls a new one.
+    p[s::FILL_NUM] = P::cont(
+        "Fill",
+        0.0,
+        Display::Steps {
+            min: 1,
+            count: s::FILLS as u32,
+            fmt: Fmt::new(0, ""),
+        },
+    );
     p[s::LIVE] = P::toggle("Live", 0.0);
     p[s::TRANSPOSE] = P::cont(
         "Transpose",

@@ -1274,6 +1274,31 @@ pub fn show(
                     let changed = draw(ui, cx, id, rect, module, state, ink);
                     // The card clip for the controls after it, whatever the draw did to it.
                     ui.set_clip_rect(clip);
+                    // The draw's own fields ([`widgets::add_field`]: the Sting's scrub switches) get a knob's parameter menu, automation
+                    // included, and can be the target of an MSEG `Map`.
+                    for (field_id, field_rect, p) in widgets::take_fields(ui, id) {
+                        if p >= module.params.len() {
+                            continue;
+                        }
+                        let menu =
+                            ParamMenu::bound(links::has(&linked, module.instance_id, p as i32));
+                        if widgets::field_menu(ui, cx, field_rect, field_id, menu) {
+                            module.params[p] =
+                                spec.and_then(|s| s.params.get(p)).map_or(0.0, |s| s.reset);
+                            add(&mut edits.params, p);
+                            edit = true;
+                        }
+                        let signal = widgets::signal(ui, field_id);
+                        if signal.pressed {
+                            edits.pressed = Some(p);
+                        }
+                        if let Some(pick) = signal.pick {
+                            edits.pick = Some((p, pick));
+                        }
+                        if signal.modulate {
+                            state.inspect = Some(p);
+                        }
+                    }
                     // A value field bound to a param (the Wavetable Osc's OCT) has the parameter menu of a knob and
                     // can be the target of an MSEG's `Map`: its press is signalled below like a knob's.
                     if let Some(p) = leaf.param.filter(|_| bound) {

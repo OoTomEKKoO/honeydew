@@ -46,6 +46,9 @@ fn own(type_id: u16, name: &str) -> Option<&'static str> {
             "Wie viele Töne laut und hell akzentuiert werden: mehr Punch und Filter-Öffnung."
         }
         (sting::STING, "Slides") => "Wie viele Töne weich in den nächsten gleiten (Legato-Slide).",
+        (sting::STING, "Fill") => {
+            "Welcher Fill beim Drücken von FILL kommt (1 bis 16). Jede Nummer ist eine feste Abwandlung deines Patterns: gleiche Nummer, gleicher Fill. Jeder Druck würfelt eine neue Nummer; automatisierbar."
+        }
         (sting::STING, "Swing") => "Hält jeden zweiten Step zurück: shuffle-Gefühl.",
         (sting::STING, "Sub") => {
             "Mischt eine Oktave tiefer ein Rechteck dazu: mehr Körper im Bass."

@@ -4,7 +4,7 @@
 //! blocks on the keys, an accent as a bright block, a slide as a bridge to the next note, a rest as a gap. A tap on a
 //! step sets its note (or clears it), the two strips under the roll switch a step's accent and slide.
 
-use eframe::egui::{Align2, Color32, Id, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
+use eframe::egui::{Align2, Color32, Id, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 use honeydew_audio::sting as s;
 
 use super::trance_gate::pills;
@@ -442,6 +442,19 @@ fn map_hook(
         return Vec::new();
     }
     let mut changed = Vec::new();
+    // EXPAND flips: the card springs open or folds shut (felt like a bounce).
+    let open = expanded(state);
+    let was: Option<bool> = ui.data(|d| d.get_temp(id.with("expanded")));
+    ui.data_mut(|d| d.insert_temp(id.with("expanded"), open));
+    if was.is_some_and(|w| w != open) {
+        crate::haptics::expand(ui.ctx(), open);
+    }
+    // The LFO's live offsets from the audio (only fetched once a knob is mapped: they keep the card repainting).
+    let any =
+        (0..s::LFO_TARGETS.len()).any(|k| (module.params[s::LFO_AMT0 + k] - 0.5).abs() > 1e-4);
+    let live = any
+        .then(|| super::live_analysis_fast(ui, module.instance_id))
+        .flatten();
     // The rings: from the knob's value by the depth, both ways round it (the LFO swings both ways).
     for (k, &(param, _)) in s::LFO_TARGETS.iter().enumerate() {
         let amount = module.params[s::LFO_AMT0 + k] * 2.0 - 1.0;
@@ -451,7 +464,11 @@ fn map_hook(
                 crate::ui::widgets::Modulation {
                     amount: amount.abs(),
                     color: ink,
-                    now: None,
+                    // The dot runs with the LFO: the knob's value plus what the LFO adds now.
+                    now: live
+                        .as_ref()
+                        .and_then(|slab| slab.get(3 + k))
+                        .map(|m| (module.params[param] + m).clamp(0.0, 1.0)),
                     bipolar: true,
                 },
             );
@@ -522,7 +539,7 @@ fn buttons(
     rect: Rect,
     module: &mut ModuleInstance,
     _: &mut PanelState,
-    _ink: Color32,
+    ink: Color32,
 ) -> Vec<usize> {
     if module.params.len() < s::PARAMS {
         return Vec::new();
@@ -534,12 +551,46 @@ fn buttons(
         "FILL",
         if locked { "LOCKED" } else { "LOCK" },
     ];
-    let Some(k) = pills(ui, cx, id, rect, &labels, &[2.4, 1.6, 1.0, 1.2]) else {
+    let weights = [2.4, 1.6, 1.0, 1.2];
+    let picked = pills(ui, cx, id, rect, &labels, &weights);
+    let gap = cx.m.u(0.25);
+    let room = rect.width() - gap * 3.0;
+    let total: f32 = weights.iter().sum();
+    let left = rect.left() + room * (weights[0] + weights[1]) / total + gap * 2.0;
+    let pill = Rect::from_min_size(
+        pos2(left, rect.top()),
+        vec2(room * weights[2] / total, rect.height()),
+    );
+    // FILL can be automated like a knob: its pill has the knob's long-press menu (Add automation track).
+    crate::ui::widgets::add_field(ui, id, id.with("fill field"), pill, s::FILL);
+    // While a fill plays, the FILL pill glows in the channel colour.
+    if super::live_analysis_fast(ui, module.instance_id)
+        .is_some_and(|slab| slab.get(2).is_some_and(|&f| f > 0.5))
+    {
+        ui.painter()
+            .rect_filled(pill, cx.m.u(0.4), ink.gamma_multiply(0.45));
+        ui.painter().text(
+            pill.center(),
+            Align2::CENTER_CENTER,
+            "FILL",
+            cx.m.font_id(FontSize::Pt10),
+            Color32::WHITE,
+        );
+    }
+    let Some(k) = picked else {
         return Vec::new();
     };
     let slot = s::slot_of(module.params[s::SLOT]);
     let generator = s::Generator::from_params(&module.params);
-    crate::haptics::fine(ui.ctx());
+    // Each button feels like what it does: a made pattern clicks, a locked slot refuses, a fill rolls, LOCK switches.
+    let ctx = ui.ctx().clone();
+    match k {
+        0 | 1 if locked => crate::haptics::play(&ctx, crate::haptics::Kind::Reject),
+        0 => crate::haptics::strong(&ctx),
+        1 => crate::haptics::fine(&ctx),
+        2 => crate::haptics::play(&ctx, crate::haptics::Kind::Roll),
+        _ => crate::haptics::toggle(&ctx, !locked),
+    }
     match k {
         // A locked slot is left alone by the two that rewrite it.
         0 if !locked => {
@@ -557,12 +608,20 @@ fn buttons(
             write(&mut module.params, slot, &pattern)
         }
         2 => {
+            // Every press plays the next bar as a fill and rolls a new fill number, so each press sounds different;
+            // a number worth keeping stays in the FILL scrubber (the same number always gives the same fill).
             module.params[s::FILL] = if module.params[s::FILL] > 0.5 {
                 0.0
             } else {
                 1.0
             };
-            vec![s::FILL]
+            let old = (module.params[s::FILL_NUM] * (s::FILLS - 1) as f32).round() as usize;
+            let mut n = (seed(ui) % s::FILLS as u64) as usize;
+            if n == old {
+                n = (n + 1) % s::FILLS;
+            }
+            module.params[s::FILL_NUM] = n as f32 / (s::FILLS - 1) as f32;
+            vec![s::FILL, s::FILL_NUM]
         }
         3 => {
             module.params[s::LOCK] = if locked { 0.0 } else { 1.0 };
@@ -640,6 +699,8 @@ fn scrub_row(
         let r = Rect::from_min_size(pos2(x, rect.top()), vec2(w, rect.height()));
         x += w + gap;
         ui.interact(r, id.with(k), Sense::click_and_drag());
+        // A knob's menu on a long press: Reset, MIDI link, Add automation track (the panel adds it).
+        crate::ui::widgets::add_field(ui, id, id.with(k), r, spec.param);
         let count = spec.count;
         let current =
             ((count - 1) as f32 * module.params[spec.param].clamp(0.0, 1.0)).round() as usize;
@@ -774,6 +835,13 @@ fn scrubs_pattern(
                 span: 1.3,
             },
             names(s::LIVE, "LIVE", &["OFF", "ON"]),
+            Spec {
+                param: s::FILL_NUM,
+                caption: "FILL",
+                count: s::FILLS,
+                name: Box::new(|i| format!("#{}", i + 1)),
+                span: 0.9,
+            },
         ],
     );
     let macros: Vec<f32> = LIVE_PARAMS.iter().map(|&i| module.params[i]).collect();
@@ -932,7 +1000,14 @@ fn roll(
             Touch::Press(at) => (Some(at), true),
             Touch::Drag(at, _) => (Some(at), false),
             Touch::Release { tap, at, .. } => {
-                ui.data_mut(|d| d.remove::<(usize, bool)>(paint_id));
+                // A swipe over the bars that painted something ends with a falling tick.
+                if ui
+                    .data_mut(|d| d.remove_temp::<(usize, bool)>(paint_id))
+                    .is_some()
+                    && !tap
+                {
+                    crate::haptics::play(ui.ctx(), crate::haptics::Kind::DragEnd);
+                }
                 if tap && layout.strip_at(at.y).is_none() && layout.grid.contains(at) {
                     let i = layout.column(at.x);
                     if i < length {
@@ -949,6 +1024,8 @@ fn roll(
                             };
                         }
                         changed.push(i);
+                        // A note set or taken away is struck like a key.
+                        crate::haptics::play(ui.ctx(), crate::haptics::Kind::Key);
                     }
                 }
                 (None, false)
@@ -978,6 +1055,13 @@ fn roll(
             continue;
         }
         if now != value {
+            // The first bar of a swipe grabs (a rise), each further one ticks.
+            let kind = if first {
+                crate::haptics::Kind::DragStart
+            } else {
+                crate::haptics::Kind::Tick
+            };
+            crate::haptics::play(ui.ctx(), kind);
             match strip {
                 0 => pattern[i].accent = value,
                 1 => pattern[i].slide = value,
@@ -1151,6 +1235,16 @@ fn draw_roll(
         } else {
             ink.gamma_multiply(0.55)
         };
+        // A slide: a smooth ribbon from the middle of this note to the middle of the next one, drawn under both so it
+        // grows out of the first and melts into the second.
+        if step.slide
+            && let Some(next) = pattern.get(i + 1).filter(|n| !n.rest && i + 1 < length)
+        {
+            let ny = grid.bottom() - (row_of(next) as f32 + 0.5) * rh;
+            let from = pos2(note.center().x, note.center().y);
+            let to = pos2(x + w + w * 0.5, ny);
+            slide_ribbon(painter, from, to, note.height(), colour);
+        }
         painter.rect_filled(note, m.u(0.12), colour);
         // A tied note holds on into the next step: the bar runs on to the next note, with no new start between.
         if tie_on && i + 1 < length && !pattern[i + 1].rest {
@@ -1171,19 +1265,6 @@ fn draw_roll(
                 StrokeKind::Outside,
             );
         }
-        // A slide: a bridge from the note's end to the next note's height.
-        if step.slide
-            && let Some(next) = pattern.get(i + 1).filter(|n| !n.rest && i + 1 < length)
-        {
-            let ny = grid.bottom() - (row_of(next) as f32 + 0.5) * rh;
-            painter.line_segment(
-                [
-                    pos2(note.right(), note.center().y),
-                    pos2(x + w + w * 0.06, ny),
-                ],
-                Stroke::new(m.u(0.1), ink.gamma_multiply(0.7)),
-            );
-        }
     }
     // The step that sounds now: a faint column.
     if let Some(slab) = super::live_analysis_fast(ui, module.instance_id)
@@ -1191,6 +1272,18 @@ fn draw_roll(
         && at >= 0.0
     {
         let i = at as usize;
+        // A fill plays: the whole roll takes the colour, so the variation is easy to see (and hear).
+        if slab.get(2).is_some_and(|&f| f > 0.5) {
+            ui.painter()
+                .rect_filled(grid, m.u(0.3), ink.gamma_multiply(0.14));
+            ui.painter().text(
+                pos2(grid.right() - m.u(0.4), grid.top() + m.u(0.4)),
+                Align2::RIGHT_TOP,
+                "FILL",
+                m.font_id(FontSize::Pt10),
+                ink,
+            );
+        }
         let column = Rect::from_min_size(
             pos2(grid.left() + i as f32 * w, grid.top()),
             vec2(w, grid.height()),
@@ -1198,6 +1291,40 @@ fn draw_roll(
         ui.painter()
             .rect_filled(column, 0.0, Color32::from_white_alpha(16));
     }
+}
+
+/// A slide between two notes: an S-shaped ribbon that leaves the first note and flows into the second, as thick as the
+/// notes at both ends and thinner in between (like the glide of the sound), so it melts into the notes.
+fn slide_ribbon(
+    painter: &eframe::egui::Painter,
+    from: Pos2,
+    to: Pos2,
+    thick: f32,
+    colour: Color32,
+) {
+    const STEPS: usize = 16;
+    let mut mesh = eframe::egui::Mesh::default();
+    let (mut top, mut bottom) = (Vec::with_capacity(STEPS + 1), Vec::with_capacity(STEPS + 1));
+    for i in 0..=STEPS {
+        let u = i as f32 / STEPS as f32;
+        // Smoothstep: flat at both ends, so the ribbon runs level into each note.
+        let e = u * u * (3.0 - 2.0 * u);
+        let centre = pos2(from.x + (to.x - from.x) * u, from.y + (to.y - from.y) * e);
+        // The half thickness: as thick as a note at the ends, a third of that in the middle.
+        let half = thick * 0.5 * (0.3 + 0.7 * (2.0 * u - 1.0).powi(2));
+        // The ribbon's width lies across its direction, so a steep slide keeps its body (not just a hairline).
+        let tangent = vec2(to.x - from.x, (to.y - from.y) * 6.0 * u * (1.0 - u));
+        let normal = vec2(-tangent.y, tangent.x) / tangent.length().max(1e-3);
+        mesh.colored_vertex(centre - normal * half, colour);
+        top.push(mesh.vertices.len() as u32 - 1);
+        mesh.colored_vertex(centre + normal * half, colour);
+        bottom.push(mesh.vertices.len() as u32 - 1);
+    }
+    for i in 0..STEPS {
+        mesh.add_triangle(top[i], top[i + 1], bottom[i]);
+        mesh.add_triangle(top[i + 1], bottom[i + 1], bottom[i]);
+    }
+    painter.add(eframe::egui::Shape::mesh(mesh));
 }
 
 #[cfg(test)]

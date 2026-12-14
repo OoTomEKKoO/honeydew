@@ -356,6 +356,7 @@ pub fn keyboard_at(
             Finger::Down(id, pos) => {
                 held.retain(|h| h.finger != id);
                 if let Some((key, velocity)) = play_at(&rows, pos, input) {
+                    crate::haptics::play(ui.ctx(), crate::haptics::Kind::Key);
                     held.push(Held {
                         finger: id,
                         key: Some(key),
@@ -366,7 +367,12 @@ pub fn keyboard_at(
             }
             Finger::Move(id, pos) if !input.hold => {
                 if let Some(h) = held.iter_mut().find(|h| h.finger == id) {
-                    h.key = play_at(&rows, pos, input).map(|k| k.0);
+                    let key = play_at(&rows, pos, input).map(|k| k.0);
+                    // Gliding onto the next key is felt like striking it.
+                    if key.is_some() && key != h.key {
+                        crate::haptics::play(ui.ctx(), crate::haptics::Kind::Key);
+                    }
+                    h.key = key;
                 }
             }
             Finger::Move(..) => {}

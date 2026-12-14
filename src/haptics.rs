@@ -1,18 +1,76 @@
-//! Haptic ticks (Tag 4): short vibration ticks on Android where they mean something. Everywhere else, and with Settings
-//! `Haptic feedback` off, nothing happens.
+//! Haptics on Android (Tag 4, redone Tag 7): short vibrations where they mean something. Everywhere else, and with
+//! Settings `Haptic feedback` off, nothing happens.
 //!
-//! Two strengths, as the owner asked (package 9 feedback: a tick on every touch was too much):
-//! - [`strong`]: UI navigation: a window or panel opens or closes ([`navigation`]), Play, Stop and Record.
-//! - [`fine`]: a knob or slider that moves one step of what it shows (a percent, a semitone: its displayed text changes), a
-//!   lighter tick. Ticks are never closer than [`FINE_GAP_S`], so that a quick turn gives separate ticks and not one buzz.
+//! Like Android itself, the feel follows the *action*, not just a strength ([Haptics design principles]): each [`Kind`]
+//! is one gesture of the interface with its own pattern. On phones whose motor supports Android's composition
+//! primitives (CLICK, TICK, LOW_TICK, QUICK_RISE, QUICK_FALL, THUD, SLOW_RISE) the patterns are composed from them (a
+//! bounce that fades, a rise into a grab, a double thud for "no"); on the others the system's own constants stand in
+//! (`HapticFeedbackConstants`, see `HoneydewActivity.haptic`). Rules kept from before: less is more, so quick
+//! repeats are spaced ([`Kind::gap`]) and a lighter kind yields to a heavier one in the same frame.
 //!
+//! [Haptics design principles]: https://developer.android.com/develop/ui/views/haptics/haptics-principles
+//!
+//! The old two strengths stay as [`fine`] (a control moved one step) and [`strong`] (a window, Play, a confirmed action).
 //! The state lives in the egui context (the setting, the time of the last ticks), so that widgets reach it with their `ui`.
 
 use eframe::egui::{Context, Id};
 
-/// The least time between two fine ticks and two strong ones (seconds).
-const FINE_GAP_S: f64 = 0.05;
-const STRONG_GAP_S: f64 = 0.12;
+/// One gesture of the interface, with its own feel. The numbers are the ones `HoneydewActivity.haptic` switches on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Kind {
+    /// A control moved one step: the lightest tick.
+    Tick = 0,
+    /// A control reached a stop (minimum, maximum, centre, a snap): a crisper tick.
+    Detent = 1,
+    /// A piano key or pad struck: short and dry.
+    Key = 2,
+    /// A switch turned on: two ticks, rising.
+    On = 3,
+    /// A switch turned off: two ticks, falling.
+    Off = 4,
+    /// A drag begins (a clip, a note, a swipe): a small rise into the grab.
+    DragStart = 5,
+    /// A drag lets go: a tick that falls away.
+    DragEnd = 6,
+    /// An action done: a window opens, a pattern is made. The strongest single click.
+    Confirm = 7,
+    /// Not possible (a locked slot): two dull thuds.
+    Reject = 8,
+    /// A long press recognised: a build-up and a thump.
+    LongPress = 9,
+    /// A card springs open: a click that bounces and fades.
+    Expand = 10,
+    /// A card folds shut: a click and a soft tick.
+    Collapse = 11,
+    /// Something rolls (a fill, a ratchet): ticks getting stronger.
+    Roll = 12,
+    /// Play: a rise into a click.
+    Play = 13,
+    /// Stop: a click that falls away.
+    Stop = 14,
+}
+
+impl Kind {
+    /// The least time before this kind may fire again (seconds): a quick turn gives separate ticks, not one buzz.
+    pub fn gap(self) -> f64 {
+        match self {
+            Kind::Tick | Kind::Detent => 0.05,
+            Kind::Key => 0.035,
+            Kind::DragStart | Kind::DragEnd | Kind::On | Kind::Off => 0.08,
+            _ => 0.12,
+        }
+    }
+
+    /// Light kinds give way to any other haptic of the same frame (a tap on a button that also opens a window feels
+    /// once); the others only to each other.
+    fn light(self) -> bool {
+        matches!(
+            self,
+            Kind::Tick | Kind::Detent | Kind::Key | Kind::On | Kind::Off
+        )
+    }
+}
 
 fn enabled_id() -> Id {
     Id::new("haptics_enabled")
@@ -28,44 +86,64 @@ pub fn due(last: Option<f64>, now: f64, gap: f64) -> bool {
     last.is_none_or(|t| now - t >= gap)
 }
 
-/// Ticks of strength `strong` unless off or too soon after the last of that strength.
-fn tick(ctx: &Context, strong: bool) {
+/// Plays `kind` unless off, too soon after the last of its kind, or outweighed in this frame.
+pub fn play(ctx: &Context, kind: Kind) {
     if !ctx
         .data(|d| d.get_temp::<bool>(enabled_id()))
         .unwrap_or(false)
     {
         return;
     }
-    let (id, gap) = match strong {
-        true => (Id::new("haptics_last_strong"), STRONG_GAP_S),
-        false => (Id::new("haptics_last_fine"), FINE_GAP_S),
-    };
     let now = ctx.input(|i| i.time);
-    // A fine tick yields to any tick of the same frame (a tap on a button that also opens a window ticks once); a strong
-    // one only to another strong one, so it still wins over the button's own fine tap.
-    let any = Id::new("haptics_last_any");
-    let (strong_id, _) = (Id::new("haptics_last_strong"), ());
+    let (id, any, heavy) = (
+        Id::new(("haptics_last", kind as u8)),
+        Id::new("haptics_last_any"),
+        Id::new("haptics_last_heavy"),
+    );
     let same_frame = |id: Id| ctx.data(|d| d.get_temp::<f64>(id)) == Some(now);
-    if same_frame(if strong { strong_id } else { any }) {
+    if same_frame(if kind.light() { any } else { heavy }) {
         return;
     }
-    if due(ctx.data(|d| d.get_temp::<f64>(id)), now, gap) {
+    if due(ctx.data(|d| d.get_temp::<f64>(id)), now, kind.gap()) {
         ctx.data_mut(|d| {
             d.insert_temp(id, now);
             d.insert_temp(any, now);
+            if !kind.light() {
+                d.insert_temp(heavy, now);
+            }
         });
-        vibrate(strong);
+        vibrate(kind);
     }
 }
 
-/// A strong tick: a window opens or closes, Play, Stop, Record.
+/// A strong click: a window opens or closes, an action is done.
 pub fn strong(ctx: &Context) {
-    tick(ctx, true);
+    play(ctx, Kind::Confirm);
 }
 
 /// A fine tick: a control moved one step.
 pub fn fine(ctx: &Context) {
-    tick(ctx, false);
+    play(ctx, Kind::Tick);
+}
+
+/// A step of a control, a crisper one when it lands on `stop` (an end, the centre or a snap).
+pub fn step(ctx: &Context, stop: bool) {
+    play(ctx, if stop { Kind::Detent } else { Kind::Tick });
+}
+
+/// A switch turned to `on`.
+pub fn toggle(ctx: &Context, on: bool) {
+    play(ctx, if on { Kind::On } else { Kind::Off });
+}
+
+/// A card opens (`open`) or folds shut.
+pub fn expand(ctx: &Context, open: bool) {
+    play(ctx, if open { Kind::Expand } else { Kind::Collapse });
+}
+
+/// The transport starts (`playing`) or stops.
+pub fn transport(ctx: &Context, playing: bool) {
+    play(ctx, if playing { Kind::Play } else { Kind::Stop });
 }
 
 /// The navigation as a frame left it: the view and how many overlays are open. A change between frames is a window opening or
@@ -79,11 +157,11 @@ pub fn navigation<T: PartialEq + Clone + Send + Sync + 'static>(ctx: &Context, n
     ctx.data_mut(|d| d.insert_temp(id, now));
 }
 
-fn vibrate(strong: bool) {
+fn vibrate(kind: Kind) {
     #[cfg(target_os = "android")]
-    crate::android::haptic(strong);
+    crate::android::haptic(kind as u8);
     #[cfg(not(target_os = "android"))]
-    let _ = strong;
+    let _ = kind;
 }
 
 #[cfg(test)]
@@ -92,9 +170,12 @@ mod tests {
 
     #[test]
     fn ticks_are_spaced() {
-        assert!(due(None, 1.0, FINE_GAP_S));
-        assert!(!due(Some(1.0), 1.01, FINE_GAP_S));
-        assert!(due(Some(1.0), 1.06, FINE_GAP_S));
+        let gap = Kind::Tick.gap();
+        assert!(due(None, 1.0, gap));
+        assert!(!due(Some(1.0), 1.01, gap));
+        assert!(due(Some(1.0), 1.06, gap));
+        // A key may repeat faster than a tick; a heavy kind waits longest.
+        assert!(Kind::Key.gap() < Kind::Tick.gap() && Kind::Tick.gap() < Kind::Confirm.gap());
     }
 
     #[test]

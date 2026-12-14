@@ -105,7 +105,11 @@ pub const MOD_MODE: usize = PATTERN_END + 35;
 pub const MOD_RATE: usize = PATTERN_END + 36;
 pub const MOD_DEPTH: usize = PATTERN_END + 37;
 pub const MOD_MIX: usize = PATTERN_END + 38;
-pub const PARAMS: usize = PATTERN_END + 39;
+/// Which fill a press of FILL plays: 16 numbers, one variation of the pattern each (the same number always sounds the same).
+pub const FILL_NUM: usize = PATTERN_END + 39;
+pub const PARAMS: usize = PATTERN_END + 40;
+/// How many fills there are.
+pub const FILLS: usize = 16;
 /// How many seeds the Seed switch has.
 pub const SEEDS: usize = 1000;
 
@@ -524,9 +528,9 @@ pub fn slot_of(v: f32) -> usize {
     ((v.clamp(0.0, 1.0) * (SLOTS - 1) as f32).round() as usize).min(SLOTS - 1)
 }
 
-/// What the panel reads from the audio (the instrument's analysis): the step that sounds (−1 when none) and how many
-/// steps the pattern has.
-pub const VIEW: usize = 2;
+/// What the panel reads from the audio (the instrument's analysis): the step that sounds (−1 when none), how many
+/// steps the pattern has, whether a fill plays, then the LFO's eleven live offsets (for the dots on the mapped knobs).
+pub const VIEW: usize = 3 + 11;
 
 pub struct Sting {
     voice: TransistorBass,
@@ -573,7 +577,12 @@ impl Sting {
             retrig: None,
             fill_seen: 0.0,
             fill_bar: None,
-            view: [-1.0, STEPS as f32],
+            view: {
+                let mut v = [0.0; VIEW];
+                v[0] = -1.0;
+                v[1] = STEPS as f32;
+                v
+            },
             fx: crate::sting_fx::StingFx::new(sample_rate.max(1.0)),
             lfo_phase: 0.0,
             mods: [0.0; 11],
@@ -682,6 +691,7 @@ impl Sting {
                 0.0
             };
         }
+        self.view[3..].copy_from_slice(&self.mods);
     }
 
     fn extras(&self) -> Extras {
@@ -779,6 +789,48 @@ impl Sting {
         }
     }
 
+    /// Bends step `n` of the bar that plays a fill: returns the octave jump (semitones) and whether it ratchets.
+    /// The fill number is the seed, so one number always gives the same variation of whatever the pattern is.
+    fn fill_step(&self, n: i64, per_bar: i64, step: &mut Step) -> (i32, bool) {
+        let num = ((self.p(FILL_NUM) * (FILLS - 1) as f32).round() as u64).min(FILLS as u64 - 1);
+        let bar = n.div_euclid(per_bar) as u64;
+        let h = |k: u64| unit(n as u64 * 53 + bar * 977 + num * 7919 + k * 13 + 5);
+        let top = degrees(scale_index(self.p(SCALE))) as i32;
+        let in_bar = n.rem_euclid(per_bar);
+        // The last quarter of the bar runs up (even numbers) or down (odd) through the scale: the classic roll-off.
+        let tail = in_bar >= per_bar - (per_bar / 4).max(1);
+        if tail {
+            let at = (in_bar - (per_bar - (per_bar / 4).max(1))) as i32;
+            let span = (per_bar / 4).max(1) as i32;
+            let degree = if num.is_multiple_of(2) {
+                top / 2 + at * top / (2 * span)
+            } else {
+                top - 1 - at * top / span
+            };
+            step.rest = false;
+            step.degree = degree.clamp(0, top - 1) as u8;
+            step.slide = false;
+            step.accent = at == span - 1 || h(9) < 0.3;
+            return (0, h(10) < 0.4);
+        }
+        if step.rest {
+            // A pause turns into a note now and then.
+            if h(1) < 0.3 {
+                step.rest = false;
+                step.degree = (h(2) * top as f32) as u8 % top as u8;
+                step.accent = h(3) < 0.4;
+            }
+        } else if h(4) < 0.7 {
+            let shift = if h(5) < 0.5 { -1 } else { 1 } * (1 + (h(6) * 3.0) as i32);
+            step.degree = (i32::from(step.degree) + shift).clamp(0, top - 1) as u8;
+        }
+        if h(7) < 0.35 {
+            step.accent = !step.accent;
+        }
+        step.slide = false;
+        (if h(8) < 0.18 { 12 } else { 0 }, h(11) < 0.3)
+    }
+
     /// Starts step `n`: its note, a slide into it or the end of what sounded.
     fn start_step(&mut self, n: i64, rate: f64) {
         let length = length_of(self.p(LENGTH)) as i64;
@@ -786,10 +838,10 @@ impl Sting {
         let mut step = read_pattern(&self.params, slot)[self.position(n, rate, length) as usize];
         let per_bar = (4.0 / rate).round().max(1.0) as i64;
         let in_fill = self.fill_bar == Some(n.div_euclid(per_bar));
-        // Types (and a fill, harder) vary the pattern: the same variation on every playing of the bar.
-        let types = if in_fill { 0.9 } else { self.p(TYPES) };
+        // Types vary the pattern: the same variation on every playing of the bar.
+        let bar = n.div_euclid(per_bar) as u64;
+        let types = self.p(TYPES);
         if types > 0.0 && !step.rest {
-            let bar = n.div_euclid(per_bar) as u64;
             let h = |k: u64| unit(n as u64 * 31 + bar * 977 + k);
             if h(1) < types * 0.6 {
                 let shift = if h(2) < 0.5 { -1 } else { 1 } * (1 + (h(3) * 2.0) as i32);
@@ -800,9 +852,12 @@ impl Sting {
                 step.accent = !step.accent;
             }
         }
+        let mut fill_octave = 0;
+        let mut fill_ratchet = false;
         if in_fill {
-            step.slide = false;
+            (fill_octave, fill_ratchet) = self.fill_step(n, per_bar, &mut step);
         }
+        self.view[2] = f32::from(u8::from(in_fill));
         self.retrig = None;
         let key_before = self.sounding.map(|(k, _)| k);
         if step.rest {
@@ -818,7 +873,8 @@ impl Sting {
         // The newest held key transposes: C3 (48) plays the pattern as written.
         let transpose = self.keys[self.held.saturating_sub(1)] as i32 - 48
             + transpose_of(self.p(TRANSPOSE))
-            + 12 * octave_of(self.p(OCTAVE));
+            + 12 * octave_of(self.p(OCTAVE))
+            + fill_octave;
         let key = (key_of(root, scale, usize::from(step.degree)) + transpose).clamp(0, 127) as u8;
         let velocity = if step.accent { 1.0 } else { 0.6 };
         let start = self.start_of(n, rate);
@@ -836,10 +892,10 @@ impl Sting {
             }
         }
         // A ratchet plays the step twice, each hit short; never into a held note.
-        let bar = n.div_euclid(per_bar) as u64;
         let ratcheted = !hold
-            && self.p(RATCHET) > 0.0
-            && unit(n as u64 * 131 + bar * 7 + 9) < self.p(RATCHET) * 0.5;
+            && (fill_ratchet
+                || self.p(RATCHET) > 0.0
+                    && unit(n as u64 * 131 + bar * 7 + 9) < self.p(RATCHET) * 0.5);
         // Gate: 10 … 100 % of the step for a note that is not held.
         let gate = 0.1 + 0.9 * f64::from(self.p(GATE));
         if ratcheted {
@@ -858,6 +914,7 @@ impl Sting {
             self.voice.note_off(k);
         }
         self.view[0] = -1.0;
+        self.view[2] = 0.0;
     }
 }
 
@@ -978,6 +1035,7 @@ impl Instrument for Sting {
                     self.update_lfo(self.beat + at as f64 * beat_step, n);
                 } else if self.mods != [0.0; 11] {
                     self.mods = [0.0; 11];
+                    self.view[3..].fill(0.0);
                 }
                 self.push_voice();
                 self.voice.set_extras(self.extras());
@@ -1185,6 +1243,26 @@ mod tests {
             count
         };
         assert!(hits(1.0) > hits(0.0), "{} vs {}", hits(1.0), hits(0.0));
+    }
+
+    #[test]
+    fn a_fill_varies_the_bar_and_one_number_always_gives_the_same_fill() {
+        let play = |fill: Option<usize>| {
+            let mut sting = Sting::new(FS);
+            sting.note_on(48, 1.0, 0.5);
+            sting.set_parameter(TYPES, 0.0);
+            sting.set_parameter(RATCHET, 0.0);
+            if let Some(n) = fill {
+                sting.set_parameter(FILL_NUM, n as f32 / (FILLS - 1) as f32);
+                sting.set_parameter(FILL, 1.0);
+            }
+            render(&mut sting, 4.0)
+        };
+        let plain = play(None);
+        let (a, a2, b) = (play(Some(3)), play(Some(3)), play(Some(4)));
+        assert_eq!(a, a2, "the same number must sound the same");
+        assert_ne!(a, plain, "a fill must change the bar");
+        assert_ne!(a, b, "another number must be another fill");
     }
 
     /// A Sting playing `steps` (degree, accent, slide, tie) on slot A, 2 steps long.

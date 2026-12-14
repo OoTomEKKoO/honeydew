@@ -809,23 +809,123 @@ public final class HoneydewActivity extends NativeActivity {
         return name == null ? "" : name.replace('/', '_').replace('\\', '_').replace('\0', '_');
     }
 
-    // A short tick (Rust `android::haptic`): the system's own touch feedback, so it follows the phone's "touch vibration"
-    // setting and needs no permission; strong for UI navigation, fine for a knob's steps. Called from the app thread, so
-    // it hops to the UI thread.
-    public void haptic(boolean strong) {
-        final int kind;
-        if (strong) {
-            // UI navigation: the strongest the system offers.
-            kind = Build.VERSION.SDK_INT >= 30 ? HapticFeedbackConstants.CONFIRM : HapticFeedbackConstants.LONG_PRESS;
-        } else if (Build.VERSION.SDK_INT >= 34) {
-            // A knob's step: the system's fine, frequent tick.
-            kind = HapticFeedbackConstants.SEGMENT_FREQUENT_TICK;
-        } else if (Build.VERSION.SDK_INT >= 27) {
-            kind = HapticFeedbackConstants.TEXT_HANDLE_MOVE;
-        } else {
-            kind = HapticFeedbackConstants.CLOCK_TICK;
+    // Haptics (Rust `android::haptic`, `haptics::Kind`): one gesture of the interface each, felt like Android's own. The
+    // pattern is composed from the motor's primitives (CLICK, TICK, LOW_TICK, rises, falls, thud) where it has them; a
+    // primitive the motor lacks is replaced by a near one, and a phone without CLICK and TICK gets the system's touch
+    // constants instead. All of it follows the phone's "touch vibration" setting. Called from the app thread, so it hops
+    // to the UI thread.
+    private int primitiveMask = -1;
+
+    public void haptic(int kind) {
+        runOnUiThread(() -> {
+            try {
+                if (!composeHaptic(kind)) {
+                    getWindow().getDecorView().performHapticFeedback(hapticConstant(kind));
+                }
+            } catch (RuntimeException ignored) {
+                // No vibrator, or the system refused: a missing haptic is no error.
+            }
+        });
+    }
+
+    // The primitives (bit = primitive id) this motor supports, asked once.
+    private int primitives() {
+        if (primitiveMask >= 0) return primitiveMask;
+        int mask = 0;
+        if (Build.VERSION.SDK_INT >= 30) {
+            android.os.Vibrator vibrator = getSystemService(android.os.Vibrator.class);
+            if (vibrator != null) {
+                for (int id = 1; id <= 8; id++) {
+                    if (vibrator.areAllPrimitivesSupported(id)) mask |= 1 << id;
+                }
+            }
         }
-        runOnUiThread(() -> getWindow().getDecorView().performHapticFeedback(kind));
+        primitiveMask = mask;
+        return mask;
+    }
+
+    // Adds a primitive, or the nearest one the motor has. Returns false when it has none of them.
+    private boolean addPrimitive(android.os.VibrationEffect.Composition c, int id, float scale, int delay) {
+        final int mask = primitives();
+        // The stand-ins: thud -> click, rises -> tick, fall -> low tick, spin -> tick, low tick -> tick.
+        final int[][] near = {{}, {1, 7}, {2, 1, 7}, {3, 7}, {4, 7, 1}, {5, 7, 1}, {6, 8, 7}, {7, 1}, {8, 7, 1}};
+        for (int candidate : near[id]) {
+            if ((mask >> candidate & 1) == 1) {
+                c.addPrimitive(candidate, scale, delay);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean composeHaptic(int kind) {
+        if (Build.VERSION.SDK_INT < 30) return false;
+        // The phone's own switch for touch vibration.
+        if (Settings.System.getInt(getContentResolver(), Settings.System.HAPTIC_FEEDBACK_ENABLED, 1) == 0) return true;
+        final int mask = primitives();
+        // CLICK and TICK are the minimum: without them the constants are the better choice.
+        if ((mask >> 1 & 1) == 0 || (mask >> 7 & 1) == 0) return false;
+        android.os.Vibrator vibrator = getSystemService(android.os.Vibrator.class);
+        if (vibrator == null) return false;
+        android.os.VibrationEffect.Composition c = android.os.VibrationEffect.startComposition();
+        // Primitive ids: 1 click, 2 thud, 3 spin, 4 quick rise, 5 slow rise, 6 quick fall, 7 tick, 8 low tick.
+        boolean ok;
+        switch (kind) {
+            case 0: ok = addPrimitive(c, 8, 0.7f, 0); break;
+            case 1: ok = addPrimitive(c, 7, 0.9f, 0); break;
+            case 2: ok = addPrimitive(c, 1, 0.35f, 0); break;
+            case 3: ok = addPrimitive(c, 8, 0.5f, 0) && addPrimitive(c, 7, 0.85f, 35); break;
+            case 4: ok = addPrimitive(c, 7, 0.85f, 0) && addPrimitive(c, 8, 0.4f, 35); break;
+            case 5: ok = addPrimitive(c, 4, 0.35f, 0) && addPrimitive(c, 7, 0.7f, 10); break;
+            case 6: ok = addPrimitive(c, 7, 0.65f, 0) && addPrimitive(c, 6, 0.3f, 15); break;
+            case 7: ok = addPrimitive(c, 1, 1.0f, 0); break;
+            case 8: ok = addPrimitive(c, 2, 0.7f, 0) && addPrimitive(c, 2, 0.5f, 70); break;
+            case 9: ok = addPrimitive(c, 5, 0.5f, 0) && addPrimitive(c, 1, 0.9f, 30); break;
+            case 10: ok = addPrimitive(c, 4, 0.4f, 0) && addPrimitive(c, 1, 0.8f, 15)
+                    && addPrimitive(c, 7, 0.5f, 80) && addPrimitive(c, 8, 0.3f, 70); break;
+            case 11: ok = addPrimitive(c, 1, 0.6f, 0) && addPrimitive(c, 7, 0.35f, 60); break;
+            case 12: ok = addPrimitive(c, 7, 0.4f, 0) && addPrimitive(c, 7, 0.55f, 40)
+                    && addPrimitive(c, 7, 0.7f, 40) && addPrimitive(c, 1, 0.9f, 40); break;
+            case 13: ok = addPrimitive(c, 4, 0.4f, 0) && addPrimitive(c, 1, 1.0f, 20); break;
+            case 14: ok = addPrimitive(c, 1, 0.9f, 0) && addPrimitive(c, 6, 0.4f, 20); break;
+            default: ok = false;
+        }
+        if (!ok) return false;
+        vibrator.vibrate(c.compose());
+        return true;
+    }
+
+    // The system's constants for a kind, where the motor cannot compose it.
+    private int hapticConstant(int kind) {
+        final int sdk = Build.VERSION.SDK_INT;
+        switch (kind) {
+            case 0:
+            case 12:
+                return sdk >= 34 ? HapticFeedbackConstants.SEGMENT_FREQUENT_TICK
+                        : sdk >= 27 ? HapticFeedbackConstants.TEXT_HANDLE_MOVE : HapticFeedbackConstants.CLOCK_TICK;
+            case 1:
+                return sdk >= 34 ? HapticFeedbackConstants.SEGMENT_TICK : HapticFeedbackConstants.CLOCK_TICK;
+            case 2:
+                return HapticFeedbackConstants.KEYBOARD_TAP;
+            case 3:
+                return sdk >= 34 ? HapticFeedbackConstants.TOGGLE_ON : HapticFeedbackConstants.VIRTUAL_KEY;
+            case 4:
+                return sdk >= 34 ? HapticFeedbackConstants.TOGGLE_OFF : HapticFeedbackConstants.CLOCK_TICK;
+            case 5:
+                return sdk >= 34 ? HapticFeedbackConstants.DRAG_START
+                        : sdk >= 30 ? HapticFeedbackConstants.GESTURE_START : HapticFeedbackConstants.VIRTUAL_KEY;
+            case 6:
+                return sdk >= 30 ? HapticFeedbackConstants.GESTURE_END : HapticFeedbackConstants.CLOCK_TICK;
+            case 8:
+                return sdk >= 30 ? HapticFeedbackConstants.REJECT : HapticFeedbackConstants.LONG_PRESS;
+            case 9:
+                return HapticFeedbackConstants.LONG_PRESS;
+            case 11:
+                return HapticFeedbackConstants.VIRTUAL_KEY;
+            default:
+                // Confirm, Expand, Play, Stop: the strongest the system offers.
+                return sdk >= 30 ? HapticFeedbackConstants.CONFIRM : HapticFeedbackConstants.LONG_PRESS;
+        }
     }
 
     // Exit (#147, Rust `android::quit`): the app closed (Back's "Exit Honeydew?", after the song's autosave) or failed to

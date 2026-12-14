@@ -700,7 +700,7 @@ impl MainScreen {
         let now = ui.input(|i| i.time);
         if let Some(mode) = picked {
             self.rec_mode = mode;
-            crate::haptics::strong(ui.ctx());
+            crate::haptics::step(ui.ctx(), true);
             self.rec_close_at = Some(now + 0.8);
         }
         if let Some(at) = self.rec_close_at {
@@ -1232,7 +1232,7 @@ impl MainScreen {
             }
         }
         if p.long {
-            crate::haptics::strong(ui.ctx());
+            crate::haptics::play(ui.ctx(), crate::haptics::Kind::LongPress);
             self.make_current(app, channel, lane, actions);
             let origin = ui.input(|i| i.pointer.press_origin());
             self.hold = origin.map(|origin| HeaderHold {
@@ -2274,7 +2274,7 @@ impl MainScreen {
             if since > 0.5 {
                 self.rec_held = true;
                 (self.rec_menu, self.rec_close_at) = (true, None);
-                crate::haptics::strong(ui.ctx());
+                crate::haptics::play(ui.ctx(), crate::haptics::Kind::LongPress);
             }
         }
         if rec.clicked() && !std::mem::take(&mut self.rec_held) {
@@ -2301,7 +2301,7 @@ impl MainScreen {
         // Play: its icon in a 2 px ring of radius 0.4 b; a stop square while playing.
         let play = bar_response(ui, Id::new(("transport", "play")), slots.play, false);
         if play.clicked() {
-            crate::haptics::strong(ui.ctx());
+            crate::haptics::transport(ui.ctx(), !self.playing);
             self.playing = !self.playing;
         }
         let icon = if self.playing {

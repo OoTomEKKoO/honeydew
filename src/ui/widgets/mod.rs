@@ -459,7 +459,10 @@ fn drag_control(
     if edited && v != *value {
         // A fine tick for each step the shown value takes (a percent, a semitone), not for every move (Tag 4).
         if dragged && text(v) != text(*value) {
-            crate::haptics::fine(ui.ctx());
+            // A crisper tick at a stop: the ends, the centre and the default.
+            let stop =
+                v <= 0.0 || v >= 1.0 || (v - 0.5).abs() < 0.004 || (v - c.default).abs() < 0.004;
+            crate::haptics::step(ui.ctx(), stop);
         }
         *value = v;
         response.mark_changed();
@@ -667,6 +670,23 @@ fn context_menu(
 pub fn field_menu(ui: &Ui, cx: &UiCtx, rect: Rect, id: Id, menu: ParamMenu) -> bool {
     let mut response = ui.interact(rect, id, Sense::click_and_drag());
     context_menu(ui, cx, id, menu, true, (false, false), &mut response) == Some(MenuAction::Reset)
+}
+
+/// A custom draw (display `display`) says that its own field `field`, in `rect`, is the control of param `param`: the
+/// panel then gives it the parameter menu of a knob ([`field_menu`], automation included) once the draw returned.
+pub fn add_field(ui: &Ui, display: Id, field: Id, rect: Rect, param: usize) {
+    ui.data_mut(|d| {
+        d.get_temp_mut_or_default::<Vec<(Id, Rect, usize)>>(display.with("fields"))
+            .push((field, rect, param));
+    });
+}
+
+/// The fields a custom draw added this pass ([`add_field`]), taken.
+pub fn take_fields(ui: &Ui, display: Id) -> Vec<(Id, Rect, usize)> {
+    ui.data_mut(|d| {
+        d.remove_temp::<Vec<(Id, Rect, usize)>>(display.with("fields"))
+            .unwrap_or_default()
+    })
 }
 
 /// Adds to control `id`'s [`Signal`] for [`signal`].

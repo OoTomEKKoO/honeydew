@@ -345,11 +345,11 @@ pub fn quit() {
     }
 }
 
-/// One short haptic tick (Tag 4, `HoneydewActivity.haptic`), strong or fine, as the system's touch feedback. Failures are ignored: a missing
-/// vibrator is no error.
-pub fn haptic(strong: bool) {
+/// One haptic of `kind` (`haptics::Kind as u8`, `HoneydewActivity.haptic`): composed from the motor's primitives, else the
+/// system's touch constants. Failures are ignored: a missing vibrator is no error.
+pub fn haptic(kind: u8) {
     let _ = with_activity(|env, activity| {
-        env.call_method(activity, "haptic", "(Z)V", &[strong.into()])
+        env.call_method(activity, "haptic", "(I)V", &[i32::from(kind).into()])
             .map(drop)
     });
 }

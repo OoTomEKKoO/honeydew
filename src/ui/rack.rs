@@ -1699,8 +1699,13 @@ pub struct RackPanel {
     /// The height (U) each card settled at last frame, by instance id: a change of it (minimize, maximize) starts
     /// the ease in [`Self::eased`].
     settled: HashMap<i32, f32>,
-    /// The height (U) of each card on its way to a new one, by instance id. Its content is hidden meanwhile.
+    /// The height (U) of each card on its way to a new one, by instance id. A card's content stays visible meanwhile,
+    /// laid out at the larger of the two heights and clipped to the card ([`Self::ease_span`]), so it unfolds.
     eased: HashMap<i32, f32>,
+    /// How fast (U/s) each easing card's height moves: the spring's velocity.
+    eased_speed: HashMap<i32, f32>,
+    /// The height (U) the content of an easing card is laid out at: the larger of where the ease began and its target.
+    ease_span: HashMap<i32, f32>,
     /// The frame the slides last decayed in.
     slid: u64,
     /// The shown channel's id, for its plugin cards.
@@ -1887,23 +1892,45 @@ impl RackPanel {
             let before = self.settled.insert(m.instance_id, target);
             if held || !crate::ui::anim::enabled(ctx) {
                 self.eased.remove(&m.instance_id);
+                self.eased_speed.remove(&m.instance_id);
+                self.ease_span.remove(&m.instance_id);
                 continue;
             }
             let from = self.eased.get(&m.instance_id).copied().or(before);
-            let Some(from) = from.filter(|f| (f - target).abs() > 0.01) else {
+            let speed = self.eased_speed.get(&m.instance_id).copied().unwrap_or(0.0);
+            let Some(from) = from.filter(|f| (f - target).abs() > 0.01 || speed.abs() > 0.3) else {
                 self.eased.remove(&m.instance_id);
+                self.eased_speed.remove(&m.instance_id);
+                self.ease_span.remove(&m.instance_id);
                 continue;
             };
-            let next = from + (target - from) * crate::ui::anim::step(ctx, 0.8);
-            if (next - target).abs() < 0.05 {
+            // A spring with a little weight and a slight overshoot (Material 3 expressive: a spatial spring, damping
+            // ratio 0.65, about 4 Hz): the card swings to its height, overshoots a touch and settles.
+            const OMEGA: f32 = 24.0;
+            const ZETA: f32 = 0.65;
+            let dt = crate::ui::anim::frame_dt(ctx).min(1.0 / 30.0);
+            let reduced = crate::ui::anim::step(ctx, 0.8) >= 1.0;
+            let mut v = speed;
+            v += (OMEGA * OMEGA * (target - from) - 2.0 * ZETA * OMEGA * v) * dt;
+            let next = (from + v * dt).max(2.0);
+            self.ease_span
+                .entry(m.instance_id)
+                .and_modify(|s| *s = s.max(target.max(from)))
+                .or_insert(target.max(from));
+            if reduced || ((next - target).abs() < 0.03 && v.abs() < 0.3) {
                 self.eased.remove(&m.instance_id);
+                self.eased_speed.remove(&m.instance_id);
+                self.ease_span.remove(&m.instance_id);
             } else {
                 self.eased.insert(m.instance_id, next);
+                self.eased_speed.insert(m.instance_id, v);
                 moving = true;
             }
         }
         self.settled.retain(|id, _| live.contains(id));
         self.eased.retain(|id, _| live.contains(id));
+        self.eased_speed.retain(|id, _| live.contains(id));
+        self.ease_span.retain(|id, _| live.contains(id));
         if moving {
             ctx.request_repaint();
         }
@@ -2274,8 +2301,8 @@ impl RackPanel {
             if edits.double_tap {
                 module.minimized ^= true;
                 actions.minimized = true;
-                // A strong tick, as when a window opens or closes.
-                crate::haptics::strong(ui.ctx());
+                // The card springs open or folds shut: a bounce or a soft click.
+                crate::haptics::expand(ui.ctx(), !module.minimized);
             }
             if header.long && header.held {
                 let origin = ui.input(|i| i.pointer.press_origin());
@@ -2341,10 +2368,10 @@ impl RackPanel {
             if let Some((i, double)) = tapped {
                 if double {
                     // A double tap minimizes the module, or maximizes it when it is minimized.
-                    crate::haptics::strong(ui.ctx());
                     if let Some(module) = channel.rack.modules.get_mut(i) {
                         module.minimized ^= true;
                         actions.minimized = true;
+                        crate::haptics::expand(ui.ctx(), !module.minimized);
                     }
                 } else {
                     crate::haptics::fine(ui.ctx());
@@ -3145,8 +3172,11 @@ impl RackPanel {
             self.card_menu = Some((id, menu.center()));
         }
 
-        // The content waits while the card grows or shrinks (the minimize ease, [`Self::ease_heights`]).
-        let shown = !(module.minimized || minimized || self.eased.contains_key(&id));
+        // A plugin's content waits while its card grows or shrinks (the ease, [`Self::ease_heights`]); a panel's stays
+        // visible: laid out at the larger height and clipped to the card, it unfolds with it.
+        let easing = self.eased.contains_key(&id);
+        let shown = !(module.minimized || minimized || easing);
+        let panel_shown = !(module.minimized || minimized);
         if let (true, Some(plugin)) = (shown, lemon) {
             let content = content_rect(card * ppp, self.card_height(module), u) / ppp;
             let state = self.lemon_cards.entry((self.channel, id)).or_default();
@@ -3161,8 +3191,17 @@ impl RackPanel {
                 return edits;
             }
         }
-        if shown && ui_height(module.type_id).is_some() {
-            let content = content_rect(card * ppp, self.card_height(module), u) / ppp;
+        if panel_shown && ui_height(module.type_id).is_some() && (shown || !plugin) {
+            let laid_out = self
+                .ease_span
+                .get(&id)
+                .copied()
+                .unwrap_or_else(|| self.card_height(module));
+            let content = content_rect(card * ppp, laid_out, u) / ppp;
+            let outer = ui.clip_rect();
+            if easing {
+                ui.set_clip_rect(outer.intersect(card));
+            }
             if plugin {
                 let key = (self.channel, id);
                 let state = self.plugin_cards.entry(key).or_default();
@@ -3181,6 +3220,7 @@ impl RackPanel {
             } else {
                 self.body(ui, cx, content, module, ink, channel_kind, &mut edits);
             }
+            ui.set_clip_rect(outer);
         }
         edits
     }

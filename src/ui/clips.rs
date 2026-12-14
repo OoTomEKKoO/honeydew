@@ -526,7 +526,11 @@ impl Clips {
         // the next snap position or track row, a clip added, split, combined or removed.
         let after = self.feel(app.song);
         if before != after {
-            if before.drag.is_some() != after.drag.is_some() || before.clips != after.clips {
+            if before.drag.is_none() && after.drag.is_some() {
+                crate::haptics::play(ui.ctx(), crate::haptics::Kind::DragStart);
+            } else if before.drag.is_some() && after.drag.is_none() {
+                crate::haptics::play(ui.ctx(), crate::haptics::Kind::DragEnd);
+            } else if before.clips != after.clips {
                 crate::haptics::strong(ui.ctx());
             } else {
                 crate::haptics::fine(ui.ctx());
