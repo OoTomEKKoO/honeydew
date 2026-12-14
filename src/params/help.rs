@@ -47,7 +47,7 @@ fn own(type_id: u16, name: &str) -> Option<&'static str> {
         }
         (sting::STING, "Slides") => "Wie viele Töne weich in den nächsten gleiten (Legato-Slide).",
         (sting::STING, "Fill") => {
-            "Welcher Fill beim Drücken von FILL kommt (1 bis 16). Jede Nummer ist eine feste Abwandlung deines Patterns: gleiche Nummer, gleicher Fill. Jeder Druck würfelt eine neue Nummer; automatisierbar."
+            "Welcher Fill gespielt wird, solange du FILL gedrückt hältst (1 bis 16). Jede Nummer baut sich aus Teilen deines Patterns zusammen: gleiche Nummer, gleicher Fill. Jeder Druck würfelt eine neue Nummer; automatisierbar."
         }
         (sting::STING, "Shift Mode") => {
             "Ring: das Signal mal einer Sinusschwingung (metallisch). Shift: alle Töne um gleich viele Hz verschoben (unharmonisch). FM: der Ton biegt seine eigene Verzögerung, also moduliert er sich selbst. Sine: eine Sinusschwingung, deren Phase vom Ton verbogen wird."

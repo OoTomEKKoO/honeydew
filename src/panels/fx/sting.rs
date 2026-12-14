@@ -649,7 +649,31 @@ fn buttons(
             Color32::WHITE,
         );
     }
-    let Some(k) = picked else {
+    // FILL plays only while the pill is held: the press rolls a new fill number and switches the fill on, the release
+    // switches it off again (the pattern is back at once). A FILL that automation switched on is left alone.
+    let down = ui
+        .data(|d| d.get_temp::<bool>(id.with((2usize, "pill down"))))
+        .unwrap_or(false);
+    let by_hand = id.with("fill held by hand");
+    let was_down = ui.data(|d| d.get_temp::<bool>(by_hand)).unwrap_or(false);
+    if down && !was_down {
+        ui.data_mut(|d| d.insert_temp(by_hand, true));
+        crate::haptics::play(ui.ctx(), crate::haptics::Kind::Roll);
+        module.params[s::FILL] = 1.0;
+        let old = (module.params[s::FILL_NUM] * (s::FILLS - 1) as f32).round() as usize;
+        let mut n = (seed(ui) % s::FILLS as u64) as usize;
+        if n == old {
+            n = (n + 1) % s::FILLS;
+        }
+        module.params[s::FILL_NUM] = n as f32 / (s::FILLS - 1) as f32;
+        return vec![s::FILL, s::FILL_NUM];
+    }
+    if !down && was_down {
+        ui.data_mut(|d| d.insert_temp(by_hand, false));
+        module.params[s::FILL] = 0.0;
+        return vec![s::FILL];
+    }
+    let Some(k) = picked.filter(|&k| k != 2) else {
         return Vec::new();
     };
     let slot = s::slot_of(module.params[s::SLOT]);
@@ -660,7 +684,6 @@ fn buttons(
         0 | 1 if locked => crate::haptics::play(&ctx, crate::haptics::Kind::Reject),
         0 => crate::haptics::strong(&ctx),
         1 => crate::haptics::fine(&ctx),
-        2 => crate::haptics::play(&ctx, crate::haptics::Kind::Roll),
         _ => crate::haptics::toggle(&ctx, !locked),
     }
     match k {
@@ -678,22 +701,6 @@ fn buttons(
             let current = s::read_pattern(&module.params, slot);
             let pattern = s::mutate(&current, seed(ui), generator);
             write(&mut module.params, slot, &pattern)
-        }
-        2 => {
-            // Every press plays the next bar as a fill and rolls a new fill number, so each press sounds different;
-            // a number worth keeping stays in the FILL scrubber (the same number always gives the same fill).
-            module.params[s::FILL] = if module.params[s::FILL] > 0.5 {
-                0.0
-            } else {
-                1.0
-            };
-            let old = (module.params[s::FILL_NUM] * (s::FILLS - 1) as f32).round() as usize;
-            let mut n = (seed(ui) % s::FILLS as u64) as usize;
-            if n == old {
-                n = (n + 1) % s::FILLS;
-            }
-            module.params[s::FILL_NUM] = n as f32 / (s::FILLS - 1) as f32;
-            vec![s::FILL, s::FILL_NUM]
         }
         3 => {
             module.params[s::LOCK] = if locked { 0.0 } else { 1.0 };

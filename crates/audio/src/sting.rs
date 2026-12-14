@@ -40,7 +40,7 @@ pub const ACCENTS: usize = 29;
 pub const SLIDES: usize = 30;
 pub const SWING: usize = 31;
 pub const SLOT: usize = 32;
-/// Flips between 0 and 1 on each press of FILL: the next bar plays a variation.
+/// 1 while FILL is held (or automated on): the steps play as a fill, number [`FILL_NUM`]; 0 plays the pattern.
 pub const FILL: usize = 33;
 /// 1: GENERATE and MUTATE leave the slot alone (the panel keeps to it).
 pub const LOCK: usize = 34;
@@ -557,9 +557,6 @@ pub struct Sting {
     sounding: Option<(u8, Option<f64>)>,
     /// A ratchet's second hit: the beat it plays at, its key and velocity.
     retrig: Option<(f64, u8, f32)>,
-    /// The Fill counter last seen, and the bar a fill plays in.
-    fill_seen: f32,
-    fill_bar: Option<i64>,
     view: [f32; VIEW],
     fx: crate::sting_fx::StingFx,
     /// The LFO: its free-running phase and what it adds to each of [`LFO_TARGETS`] (depth × signal).
@@ -591,8 +588,6 @@ impl Sting {
             next: 0,
             sounding: None,
             retrig: None,
-            fill_seen: 0.0,
-            fill_bar: None,
             view: {
                 let mut v = [0.0; VIEW];
                 v[0] = -1.0;
@@ -896,7 +891,7 @@ impl Sting {
         let at = self.position(n, rate, length) as usize;
         let mut step = pattern[at];
         let per_bar = (4.0 / rate).round().max(1.0) as i64;
-        let in_fill = self.fill_bar == Some(n.div_euclid(per_bar));
+        let in_fill = self.p(FILL) >= 0.5;
         // Types vary the pattern: the same variation on every playing of the bar.
         let bar = n.div_euclid(per_bar) as u64;
         let types = self.p(TYPES);
@@ -1058,12 +1053,6 @@ impl Instrument for Sting {
             self.stop();
         }
         self.restart = false;
-        // A press of Fill plays the next bar as a variation.
-        if (self.p(FILL) - self.fill_seen).abs() > 0.5 {
-            self.fill_seen = self.p(FILL);
-            let per_bar = (4.0 / rate).round().max(1.0) as i64;
-            self.fill_bar = Some(self.next.div_euclid(per_bar) + 1);
-        }
         let mut done = 0;
         while done < frames {
             // What is due at this beat: the end of a gate, then the start of a step.
@@ -1332,6 +1321,28 @@ mod tests {
         assert_eq!(a, a2, "the same number must sound the same");
         assert_ne!(a, plain, "a fill must change the bar");
         assert_ne!(a, b, "another number must be another fill");
+    }
+
+    /// The fill plays only while FILL is on: let go, and the pattern is back at once.
+    #[test]
+    fn the_fill_plays_only_while_fill_is_held() {
+        let mut sting = Sting::new(FS);
+        sting.note_on(48, 1.0, 0.5);
+        sting.set_parameter(TYPES, 0.0);
+        sting.set_parameter(RATCHET, 0.0);
+        let plain = render(&mut sting, 2.0);
+        let mut again = Sting::new(FS);
+        again.note_on(48, 1.0, 0.5);
+        again.set_parameter(TYPES, 0.0);
+        again.set_parameter(RATCHET, 0.0);
+        again.set_parameter(FILL_NUM, 3.0 / (FILLS - 1) as f32);
+        again.set_parameter(FILL, 1.0);
+        again.set_parameter(FILL, 0.0);
+        assert_eq!(
+            render(&mut again, 2.0),
+            plain,
+            "released FILL must play the pattern"
+        );
     }
 
     /// The Note LFO rolls once per note that strikes anew: a note slid into keeps the value of the one before.
