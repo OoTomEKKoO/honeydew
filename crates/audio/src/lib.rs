@@ -51,6 +51,7 @@ pub mod soundfont;
 pub mod spectrum;
 mod spreader;
 pub mod sting;
+pub mod sting_fx;
 pub mod stream;
 pub mod supersaw;
 mod tape_stop;

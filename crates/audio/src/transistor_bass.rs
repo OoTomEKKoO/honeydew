@@ -344,6 +344,11 @@ pub struct Extras {
     pub env_attack: f32,
     /// 0…1: bends the filter envelope's fall (0 is the 303's exponential).
     pub env_curve: f32,
+    /// 0…1: an accented note opens the filter further, adds a little resonance and lets the envelope fall faster (the
+    /// 303's biting "wow"), by this much.
+    pub accent_snap: f32,
+    /// 0…1: the drive chain's wet share (1 is the 303's: all of it).
+    pub dist_mix: f32,
 }
 
 impl Default for Extras {
@@ -360,6 +365,8 @@ impl Default for Extras {
             unison: 0.0,
             env_attack: 0.0,
             env_curve: 0.0,
+            accent_snap: 0.0,
+            dist_mix: 1.0,
         }
     }
 }
@@ -410,6 +417,7 @@ pub struct TransistorBass {
     phase_unison: [f32; 2],
     noise_state: u32,
     meg_slow: f32,
+    snap_decay: f32,
 }
 
 impl TransistorBass {
@@ -458,6 +466,7 @@ impl TransistorBass {
             phase_unison: [0.0; 2],
             noise_state: 0x1234_5678,
             meg_slow: 0.0,
+            snap_decay: decay(fs, 0.12),
         };
         synth.configure();
         synth
@@ -579,6 +588,15 @@ impl TransistorBass {
             self.meg_decay
         };
         self.veg *= self.veg_decay;
+        let snap = if self.accent {
+            self.extras.accent_snap
+        } else {
+            0.0
+        };
+        if snap > 0.0 {
+            // The accent's snap: the filter envelope falls faster on top of the 303's own decay.
+            self.meg *= self.snap_decay.powf(snap);
+        }
 
         let accent = if self.accent {
             meg * (0.5 + 0.5 * r) * a * a
@@ -601,7 +619,7 @@ impl TransistorBass {
             12.0 + (self.pitch - 12.0) * 2.0 * x.key_track
         };
         // The envelope's shape: bent toward a steeper fall, and opened slowly (up to 0.2 s) by Attack.
-        let mut meg_used = meg + x.env_curve * (meg * meg - meg);
+        let mut meg_used = (meg + x.env_curve * (meg * meg - meg)) * (1.0 + 0.6 * snap);
         if x.env_attack > 0.0 {
             let rise = 1.0 / (1.0 + 0.2 * x.env_attack * x.env_attack * fs);
             self.meg_slow += (meg_used - self.meg_slow) * rise;
@@ -615,7 +633,9 @@ impl TransistorBass {
             let lfo = (std::f32::consts::TAU * x.wobble_phase).sin();
             fc = (fc * (x.wobble * 1.2 * lfo).exp2()).clamp(CUTOFF_MIN_HZ, CUTOFF_MAX_FS * fs);
         }
-        let filtered = self.ladder.process(osc, fc, r, fs, x.filter_mode);
+        let filtered = self
+            .ladder
+            .process(osc, fc, (r + 0.12 * snap).min(1.0), fs, x.filter_mode);
 
         let vca = match (self.held > 0, self.accent) {
             (false, _) => 0.0,
@@ -625,7 +645,8 @@ impl TransistorBass {
         self.vca += (vca - self.vca) * self.vca_k;
         let out = self.hp_post.hp(self.vca * filtered) * POST_GAIN;
         if p[DISTORTION] >= 0.5 {
-            self.distortion.process(out)
+            let wet = self.distortion.process(out);
+            out + (wet - out) * x.dist_mix
         } else {
             out
         }

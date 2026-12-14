@@ -1582,10 +1582,10 @@ mod snap_tests {
     }
 }
 
-const SNAP_GLIDE_SECS: f32 = 0.06;
+const SNAP_GLIDE_SECS: f32 = 0.045;
 /// The time constant of the glide to a module that a pill or a stepper picked (seconds): about a quarter of a second to
 /// arrive, quick enough not to hold up the work and slow enough to follow with the eye.
-const NAV_GLIDE_SECS: f32 = 0.075;
+const NAV_GLIDE_SECS: f32 = 0.055;
 
 /// The rack panel's own state: scrolling, the open menu or dialog, and each card's panel state.
 #[derive(Debug, Default)]

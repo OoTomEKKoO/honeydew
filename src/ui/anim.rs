@@ -68,9 +68,13 @@ fn frame_dt(ctx: &Context) -> f32 {
     if cfg!(test) {
         1.0 / 60.0
     } else {
-        ctx.input(|i| i.stable_dt).clamp(0.0, 0.1)
+        ctx.input(|i| i.stable_dt).clamp(0.0, 0.1) * SPEED
     }
 }
+
+/// Every animation runs this much faster than its law says (owner, 14.12.: the glides were a little slow): the laws
+/// stay as they are, their clock runs ahead. Tests keep the plain 60 fps clock.
+const SPEED: f32 = 1.35;
 
 /// SETTINGS `Animation`, applied to `ctx`: `animations` off (`Reduced`) jumps every animation to its end, and
 /// `inertia` off (`Minimal`) also stops scrolls at once when let go.

@@ -96,6 +96,40 @@ fn own(type_id: u16, name: &str) -> Option<&'static str> {
         (sting::STING, "Env Curve") => {
             "Biegt den Filter-Verlauf: höher fällt er steiler ab (kürzer, knackiger)."
         }
+        (sting::STING, "Gate") => {
+            "Wie lang jeder Ton im Step klingt (10 bis 100 Prozent). Gebundene Töne (TIE) und Slides ignorieren das."
+        }
+        (sting::STING, "LFO Shape") => {
+            "Die Form des LFO: Sinus, Dreieck, Säge, Rechteck oder Zufallsstufen (S&H)."
+        }
+        (sting::STING, "LFO Sync") => {
+            "FREE läuft mit der Rate frei in Hz. Die Brüche (1/16 bis 4 Takte) laufen im Tempo des Songs."
+        }
+        (sting::STING, "LFO Depth") => {
+            "Wie stark der LFO den gewählten Regler bewegt. Minus dreht ihn um. Mit MAP wählst du den Regler."
+        }
+        (sting::STING, "LFO Target") => "Der Regler, dessen Tiefe der DEPTH-Knopf gerade zeigt.",
+        (sting::STING, "FX") => "Schaltet alle drei Effekte dieser Seite auf einmal aus (Bypass).",
+        (sting::STING, "Dist Mode") => {
+            "Die Verzerrung: Tube (weich), 303 (Diode des Originals), Clip (hart), Fold (faltet die Welle), Crush (Bits und Samplerate)."
+        }
+        (sting::STING, "Dist Mix") => "Wie viel verzerrtes Signal zum trockenen kommt.",
+        (sting::STING, "Res Mode") => {
+            "Der Resonator: Phaser (4 oder 8 Stufen), Comb plus (metallisch), Comb minus (hohl) oder Formant (Vokale)."
+        }
+        (sting::STING, "Res Freq") => {
+            "Die Frequenz des Resonators. Beim Formant wählt sie den Vokal (A, E, I, O, U)."
+        }
+        (sting::STING, "Res FB") => {
+            "Die Resonanz (Rückkopplung) des Resonators: mehr ist schärfer."
+        }
+        (sting::STING, "Res Mix") => "Wie viel Resonator zum trockenen Signal kommt.",
+        (sting::STING, "Mod Mode") => {
+            "Raum und Bewegung: Chorus (breit, weich), Flanger (jagender Kammfilter) oder Widener (macht ein Mono-Signal breit)."
+        }
+        (sting::STING, "Mod Rate") => "Wie schnell Chorus und Flanger schwingen.",
+        (sting::STING, "Mod Depth") => "Wie tief die Bewegung ist, beim Widener wie breit.",
+        (sting::STING, "Mod Mix") => "Wie viel Effekt zum trockenen Signal kommt.",
         (dual_filter::DUAL_FILTER, "Link") => "Koppelt beide Filter, damit sie zusammen laufen.",
         _ => return None,
     };

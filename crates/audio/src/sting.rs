@@ -374,7 +374,7 @@ const fn defaults() -> [f32; PARAMS] {
     }
     d[SLOPE] = 0.0; // 24 dB, the first of the six filters
     d[TRANSPOSE] = 0.5;
-    d[GATE] = 0.7; // 73 %
+    d[GATE] = 0.72; // 75 % of the step
     d[FX_ON] = 1.0;
     d[RES_FREQ] = 0.5;
     d[RES_FB] = 0.4;
@@ -546,6 +546,16 @@ pub struct Sting {
     fill_seen: f32,
     fill_bar: Option<i64>,
     view: [f32; VIEW],
+    fx: crate::sting_fx::StingFx,
+    /// The LFO: its free-running phase and what it adds to each of [`LFO_TARGETS`] (depth × signal).
+    lfo_phase: f64,
+    mods: [f32; 11],
+    /// The voice param values last sent, to send a change only.
+    sent: [f32; 14],
+    /// How often the free LFO has wrapped (the sample-and-hold's step).
+    cycles: i64,
+    /// The length of a ratchet's hits, in steps (set by the step that ratchets).
+    ratchet_len: f64,
 }
 
 impl Sting {
@@ -564,6 +574,12 @@ impl Sting {
             fill_seen: 0.0,
             fill_bar: None,
             view: [-1.0, STEPS as f32],
+            fx: crate::sting_fx::StingFx::new(sample_rate.max(1.0)),
+            lfo_phase: 0.0,
+            mods: [0.0; 11],
+            sent: [f32::NAN; 14],
+            cycles: 0,
+            ratchet_len: 0.22,
         }
     }
 
@@ -571,13 +587,114 @@ impl Sting {
         self.params[i]
     }
 
+    /// The grit mode (0 Off … 5 Crush).
+    fn grit_mode(&self) -> u8 {
+        ((self.p(DIST_MODE) * 5.0).round() as u8).min(5)
+    }
+
+    /// A voice param as it is now: the 303 chain on only in its mode, the LFO added on its targets.
+    fn voice_param(&self, i: usize) -> f32 {
+        if i == 7 {
+            return f32::from(self.p(FX_ON) >= 0.5 && self.grit_mode() == 2);
+        }
+        match LFO_TARGETS.iter().position(|&(p, _)| p == i) {
+            Some(k) => (self.params[i] + self.mods[k]).clamp(0.0, 1.0),
+            None => self.params[i],
+        }
+    }
+
+    /// Sends the voice the params that differ from what it has.
+    fn push_voice(&mut self) {
+        for i in 0..14 {
+            let v = self.voice_param(i);
+            if self.sent[i] != v {
+                self.sent[i] = v;
+                self.voice.set_parameter(i, v);
+            }
+        }
+    }
+
+    /// Whether any knob is mapped to the LFO.
+    fn modulated(&self) -> bool {
+        (0..LFO_TARGETS.len()).any(|k| (self.p(LFO_AMT0 + k) - 0.5).abs() > 1e-4)
+    }
+
+    /// The LFO's value (−1…1) at song beat `beat`, the free one running on by `dt` seconds.
+    fn lfo_value(&mut self, beat: f64, dt: f64) -> f32 {
+        let sync = ((self.p(LFO_SYNC) * 7.0).round() as usize).min(7);
+        let cycle = [0.0, 0.25, 0.5, 1.0, 2.0, 4.0, 8.0, 16.0][sync];
+        let (phase, count) = if sync == 0 {
+            let hz = 0.05 * 400f64.powf(f64::from(self.p(12)));
+            self.lfo_phase = (self.lfo_phase + hz * dt).fract();
+            (self.lfo_phase, 0.0)
+        } else {
+            ((beat / cycle).rem_euclid(1.0), (beat / cycle).floor())
+        };
+        let p = phase as f32;
+        match ((self.p(LFO_SHAPE) * 4.0).round() as usize).min(4) {
+            0 => (std::f32::consts::TAU * p).sin(),
+            1 => {
+                if p < 0.25 {
+                    4.0 * p
+                } else if p < 0.75 {
+                    2.0 - 4.0 * p
+                } else {
+                    4.0 * p - 4.0
+                }
+            }
+            2 => 2.0 * (p + 0.5).fract() - 1.0,
+            3 => {
+                if p < 0.5 {
+                    1.0
+                } else {
+                    -1.0
+                }
+            }
+            // Sample and hold: a new value each cycle (the free one counts its own wraps by the phase's quarter).
+            _ => {
+                let n = if sync == 0 {
+                    (self.lfo_phase_count()) as u64
+                } else {
+                    count as i64 as u64
+                };
+                unit(n ^ 0x5EED) * 2.0 - 1.0
+            }
+        }
+    }
+
+    /// The free LFO's cycle count, kept by [`Self::lfo_phase`] and the beat (a stable number per cycle).
+    fn lfo_phase_count(&self) -> i64 {
+        self.cycles
+    }
+
+    /// Updates what the LFO adds to each target for a stretch of `frames` frames starting at `beat`.
+    fn update_lfo(&mut self, beat: f64, frames: usize) {
+        let before = self.lfo_phase;
+        let value = self.lfo_value(beat, frames as f64 / f64::from(self.fs));
+        if self.lfo_phase < before {
+            self.cycles += 1;
+        }
+        for k in 0..LFO_TARGETS.len() {
+            let depth = self.p(LFO_AMT0 + k) * 2.0 - 1.0;
+            self.mods[k] = if depth.abs() > 1e-4 {
+                depth * value
+            } else {
+                0.0
+            };
+        }
+    }
+
     fn extras(&self) -> Extras {
+        let modded = |param: usize| {
+            let k = LFO_TARGETS.iter().position(|&(p, _)| p == param);
+            (self.p(param) + k.map_or(0.0, |k| self.mods[k])).clamp(0.0, 1.0)
+        };
         Extras {
-            sub: self.p(SUB),
-            detune: self.p(DETUNE),
+            sub: modded(SUB),
+            detune: modded(DETUNE),
             filter_mode: ((self.p(SLOPE) * 5.0).round() as u8).min(5),
-            noise: self.p(NOISE),
-            unison: self.p(UNISON),
+            noise: modded(NOISE),
+            unison: modded(UNISON),
             env_attack: self.p(ENV_ATTACK),
             env_curve: self.p(ENV_CURVE),
             slide_time: self.p(SLIDE_TIME),
@@ -585,7 +702,43 @@ impl Sting {
             wobble: self.p(WOBBLE),
             // One wobble cycle per 1/8 note.
             wobble_phase: ((self.beat * 2.0).fract()) as f32,
+            accent_snap: self.p(6),
+            dist_mix: if self.grit_mode() == 2 {
+                self.p(DIST_MIX)
+            } else {
+                1.0
+            },
         }
+    }
+
+    /// The FX page's settings now.
+    fn fx_settings(&self) -> crate::sting_fx::FxSettings {
+        let at = |param: usize| {
+            let k = LFO_TARGETS.iter().position(|&(p, _)| p == param);
+            (self.p(param) + k.map_or(0.0, |k| self.mods[k])).clamp(0.0, 1.0)
+        };
+        crate::sting_fx::FxSettings {
+            on: self.p(FX_ON) >= 0.5,
+            grit: self.grit_mode(),
+            drive: at(9),
+            drive_hp: self.p(8),
+            grit_mix: self.p(DIST_MIX),
+            vol: self.p(10),
+            res: ((self.p(RES_MODE) * 5.0).round() as u8).min(5),
+            res_freq: at(RES_FREQ),
+            res_fb: self.p(RES_FB),
+            res_mix: self.p(RES_MIX),
+            space: ((self.p(MOD_MODE) * 3.0).round() as u8).min(3),
+            rate: self.p(MOD_RATE),
+            depth: self.p(MOD_DEPTH),
+            space_mix: self.p(MOD_MIX),
+        }
+    }
+
+    /// The FX page on the block the voice rendered.
+    fn apply_fx(&mut self, left: &mut [f32], right: &mut [f32]) {
+        let settings = self.fx_settings();
+        self.fx.process(left, right, &settings);
     }
 
     fn rate(&self) -> f64 {
@@ -668,27 +821,32 @@ impl Sting {
             + 12 * octave_of(self.p(OCTAVE));
         let key = (key_of(root, scale, usize::from(step.degree)) + transpose).clamp(0, 127) as u8;
         let velocity = if step.accent { 1.0 } else { 0.6 };
-        // A slide overlaps the notes: the new one starts before the old one ends.
-        self.voice.note_on(key, velocity, 0.5);
-        if let Some(k) = key_before
-            && k != key
-        {
-            self.voice.note_off(k);
-        } else if let Some(k) = key_before {
-            // The same key again: the voice ignores a second note-on, so let the old one go and start it anew.
-            self.voice.note_off(k);
-            self.voice.note_on(key, velocity, 0.5);
-        }
         let start = self.start_of(n, rate);
-        // A ratchet plays the step twice, each hit short; never into a slide.
+        let at = self.position(n, rate, length) as usize;
+        // A tie holds the gate open into the next step, a slide too (and glides): neither starts the envelopes again.
+        let tied = tie_mask(&self.params, slot) >> at & 1 == 1 && at + 1 < length as usize;
+        let hold = step.slide || tied;
+        if key_before == Some(key) {
+            // The same key held on: it simply goes on (a 303 does not strike a slide into its own pitch again).
+        } else {
+            // A slide overlaps the notes: the new one starts before the old one ends.
+            self.voice.note_on(key, velocity, 0.5);
+            if let Some(k) = key_before {
+                self.voice.note_off(k);
+            }
+        }
+        // A ratchet plays the step twice, each hit short; never into a held note.
         let bar = n.div_euclid(per_bar) as u64;
-        let ratcheted = !step.slide
+        let ratcheted = !hold
             && self.p(RATCHET) > 0.0
             && unit(n as u64 * 131 + bar * 7 + 9) < self.p(RATCHET) * 0.5;
+        // Gate: 10 … 100 % of the step for a note that is not held.
+        let gate = 0.1 + 0.9 * f64::from(self.p(GATE));
         if ratcheted {
+            self.ratchet_len = 0.4 * gate;
             self.retrig = Some((start + 0.5 * rate, key, velocity * 0.85));
         }
-        let off = (!step.slide).then_some(start + if ratcheted { 0.22 } else { 0.55 } * rate);
+        let off = (!hold).then_some(start + if ratcheted { 0.4 * gate } else { gate } * rate);
         self.sounding = Some((key, off));
         self.view[0] = self.position(n, rate, length) as f32;
         self.view[1] = length as f32;
@@ -709,9 +867,7 @@ impl Instrument for Sting {
             return;
         }
         self.params[index] = value.clamp(0.0, 1.0);
-        if index < 14 {
-            self.voice.set_parameter(index, value);
-        }
+        self.push_voice();
     }
 
     fn note_on(&mut self, key: u8, _velocity: f32, _pan: f32) {
@@ -743,10 +899,8 @@ impl Instrument for Sting {
     fn reset(&mut self) {
         let params = self.params;
         *self = Self::new(self.fs);
-        for (i, v) in params.iter().enumerate().take(14) {
-            self.voice.set_parameter(i, *v);
-        }
         self.params = params;
+        self.push_voice();
     }
 
     fn process(&mut self, left: &mut [f32], right: &mut [f32], context: ProcessContext) {
@@ -756,8 +910,10 @@ impl Instrument for Sting {
             if self.sounding.is_some() {
                 self.stop();
             }
+            self.push_voice();
             self.voice.set_extras(self.extras());
             self.voice.process(left, right, context);
+            self.apply_fx(left, right);
             return;
         }
         let rate = self.rate();
@@ -797,7 +953,7 @@ impl Instrument for Sting {
                 self.retrig = None;
                 self.voice.note_off(k);
                 self.voice.note_on(k, velocity, 0.5);
-                self.sounding = Some((k, Some(at + 0.22 * rate)));
+                self.sounding = Some((k, Some(at + self.ratchet_len * rate)));
             }
             while self.start_of(self.next, rate) <= self.beat + 1e-9 {
                 let n = self.next;
@@ -813,15 +969,29 @@ impl Instrument for Sting {
             }
             let chunk =
                 (((until - self.beat) / beat_step).ceil().max(1.0) as usize).min(frames - done);
-            self.voice.set_extras(self.extras());
-            self.voice.process(
-                &mut left[done..done + chunk],
-                &mut right[done..done + chunk],
-                context,
-            );
+            // With a knob mapped to the LFO the chunk renders in short pieces, so that the LFO moves smoothly.
+            let piece = if self.modulated() { 64 } else { chunk };
+            let mut at = 0;
+            while at < chunk {
+                let n = piece.min(chunk - at);
+                if self.modulated() {
+                    self.update_lfo(self.beat + at as f64 * beat_step, n);
+                } else if self.mods != [0.0; 11] {
+                    self.mods = [0.0; 11];
+                }
+                self.push_voice();
+                self.voice.set_extras(self.extras());
+                self.voice.process(
+                    &mut left[done + at..done + at + n],
+                    &mut right[done + at..done + at + n],
+                    context,
+                );
+                at += n;
+            }
             self.beat += chunk as f64 * beat_step;
             done += chunk;
         }
+        self.apply_fx(left, right);
     }
 
     fn set_tempo_bpm(&mut self, _bpm: f32) {}
@@ -1015,5 +1185,85 @@ mod tests {
             count
         };
         assert!(hits(1.0) > hits(0.0), "{} vs {}", hits(1.0), hits(0.0));
+    }
+
+    /// A Sting playing `steps` (degree, accent, slide, tie) on slot A, 2 steps long.
+    fn two_steps(first: Step, tie: bool, gate: f32) -> Sting {
+        let mut sting = Sting::new(FS);
+        sting.set_parameter(LENGTH, length_value(2));
+        sting.set_parameter(PATTERN0, encode(first));
+        sting.set_parameter(PATTERN0 + 1, encode(Step::note(0, false, false)));
+        sting.set_parameter(TIE0, if tie { tie_value(1) } else { 0.0 });
+        sting.set_parameter(GATE, gate);
+        sting.set_parameter(TYPES, 0.0);
+        sting.set_parameter(RATCHET, 0.0);
+        sting.note_on(48, 1.0, 0.5);
+        sting
+    }
+
+    #[test]
+    fn a_tie_keeps_the_gate_open_into_the_next_step_and_gate_sets_the_length() {
+        // Step 0 lasts 0.125 s (120 BPM, 1/16): look at the second half of it.
+        let tail = |sting: &mut Sting| {
+            let out = render(sting, 0.125);
+            energy(&out[(FS * 0.09) as usize..])
+        };
+        let first = Step::note(0, false, false);
+        let short = tail(&mut two_steps(first, false, 0.0));
+        let tied = tail(&mut two_steps(first, true, 0.0));
+        let long = tail(&mut two_steps(first, false, 1.0));
+        assert!(tied > short * 4.0, "tied {tied} vs short {short}");
+        assert!(
+            long > short * 4.0,
+            "a long gate {long} vs a short one {short}"
+        );
+    }
+
+    #[test]
+    fn the_lfo_moves_a_mapped_knob_and_stays_quiet_when_nothing_is_mapped() {
+        let render_with = |amount: f32, shape: f32| {
+            let mut sting = two_steps(Step::note(0, false, false), false, 1.0);
+            sting.set_parameter(LFO_AMT0, amount);
+            sting.set_parameter(LFO_SHAPE, shape);
+            sting.set_parameter(LFO_SYNC, 2.0 / 7.0);
+            render(&mut sting, 1.0)
+        };
+        let plain = render_with(0.5, 0.0);
+        for shape in [0.0, 0.25, 0.5, 0.75, 1.0] {
+            let moved = render_with(1.0, shape);
+            assert!(moved.iter().all(|v| v.is_finite() && v.abs() < 8.0));
+            let diff: f32 = moved.iter().zip(&plain).map(|(a, b)| (a - b).abs()).sum();
+            assert!(diff > 1.0, "shape {shape} does nothing");
+        }
+        assert_eq!(
+            plain,
+            render_with(0.5, 0.75),
+            "an unmapped LFO changes nothing"
+        );
+    }
+
+    #[test]
+    fn the_fx_page_changes_the_sound_and_its_switch_bypasses_it() {
+        let render_fx = |on: f32, grit: f32, res: f32, space: f32| {
+            let mut sting = two_steps(Step::note(0, true, false), false, 1.0);
+            sting.set_parameter(FX_ON, on);
+            sting.set_parameter(DIST_MODE, grit);
+            sting.set_parameter(RES_MODE, res);
+            sting.set_parameter(MOD_MODE, space);
+            render(&mut sting, 0.5)
+        };
+        let plain = render_fx(1.0, 0.0, 0.0, 0.0);
+        assert_eq!(plain, render_fx(0.0, 0.6, 0.6, 1.0), "bypassed");
+        for (grit, res, space) in [
+            (0.4, 0.0, 0.0),
+            (0.0, 0.6, 0.0),
+            (0.0, 0.0, 1.0 / 3.0),
+            (1.0, 0.0, 0.0),
+        ] {
+            let out = render_fx(1.0, grit, res, space);
+            assert!(out.iter().all(|v| v.is_finite() && v.abs() < 8.0));
+            let diff: f32 = out.iter().zip(&plain).map(|(a, b)| (a - b).abs()).sum();
+            assert!(diff > 1.0, "{grit} {res} {space} does nothing");
+        }
     }
 }

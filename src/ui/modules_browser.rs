@@ -989,14 +989,14 @@ pub(crate) struct SidePanel {
 }
 
 /// How long (seconds) the rows glide in after a category opens or closes.
-const SLIDE_SECS: f64 = 0.22;
+const SLIDE_SECS: f64 = 0.16;
 
 /// How long (seconds) a finger rests on a sample row before the row is picked and its audition starts (owner, 12.12.:
 /// a hold only picks; a drag down scrolls).
 const HOLD_PICK_S: f64 = 0.12;
 
 /// The selection dots' swell: its length (seconds) and each row's delay behind the one above (share of the length).
-const CHECK_SECS: f64 = 0.3;
+const CHECK_SECS: f64 = 0.22;
 const CHECK_STAGGER: f32 = 0.03;
 
 /// How near the list's top or bottom edge (in U) the finger scrolls the list along while it scrubs, and how fast (U per
