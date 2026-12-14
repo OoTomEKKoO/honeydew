@@ -65,7 +65,47 @@ pub const UNISON: usize = PATTERN_END + 6;
 /// The filter envelope's rise (0 is the 303's instant one) and its shape (0 the 303's curve, 1 bent).
 pub const ENV_ATTACK: usize = PATTERN_END + 7;
 pub const ENV_CURVE: usize = PATTERN_END + 8;
-pub const PARAMS: usize = PATTERN_END + 9;
+/// The note length of a step that is not tied, 10 … 100 % of the step over 0…1.
+pub const GATE: usize = PATTERN_END + 9;
+/// The tie masks of the four slots (bit `i` is step `i`): a tied step's gate stays open into the next step.
+pub const TIE0: usize = PATTERN_END + 10;
+/// The LFO: its shape (Sine, Tri, Saw, Square, S&H) and its sync (Free, then 1/16 … 4 bars); the rate is `LFO_SPEED`.
+pub const LFO_SHAPE: usize = PATTERN_END + 14;
+pub const LFO_SYNC: usize = PATTERN_END + 15;
+/// The target the LFO DEPTH knob shows (index into [`LFO_TARGETS`]; panel only).
+pub const LFO_SEL: usize = PATTERN_END + 16;
+/// The depth of each target, −100 … +100 % over 0…1 (½ is not mapped).
+pub const LFO_AMT0: usize = PATTERN_END + 17;
+/// The knobs the LFO can modulate, in the order of their depth params.
+pub const LFO_TARGETS: [(usize, &str); 11] = [
+    (CUTOFF, "CUTOFF"),
+    (3, "RESO"),
+    (4, "ENV MOD"),
+    (5, "DECAY"),
+    (11, "PW"),
+    (SUB, "SUB"),
+    (DETUNE, "DETUNE"),
+    (UNISON, "UNISON"),
+    (NOISE, "NOISE"),
+    (9, "DRIVE"),
+    (RES_FREQ, "RES FREQ"),
+];
+/// The FX page: the master switch (1 on), then the three sections.
+pub const FX_ON: usize = PATTERN_END + 28;
+/// Distortion: OFF, Tube, 303 Diode, Hard Clip, Wavefold, Crush; its mix (the drive is `9`, the HP `8`, the volume `10`).
+pub const DIST_MODE: usize = PATTERN_END + 29;
+pub const DIST_MIX: usize = PATTERN_END + 30;
+/// Resonator: OFF, Phaser 4, Phaser 8, Comb +, Comb −, Formant; frequency, resonance / feedback, mix.
+pub const RES_MODE: usize = PATTERN_END + 31;
+pub const RES_FREQ: usize = PATTERN_END + 32;
+pub const RES_FB: usize = PATTERN_END + 33;
+pub const RES_MIX: usize = PATTERN_END + 34;
+/// Modulation: OFF, Chorus, Flanger, Widener; rate, depth, mix.
+pub const MOD_MODE: usize = PATTERN_END + 35;
+pub const MOD_RATE: usize = PATTERN_END + 36;
+pub const MOD_DEPTH: usize = PATTERN_END + 37;
+pub const MOD_MIX: usize = PATTERN_END + 38;
+pub const PARAMS: usize = PATTERN_END + 39;
 /// How many seeds the Seed switch has.
 pub const SEEDS: usize = 1000;
 
@@ -297,6 +337,20 @@ const DEFAULT_PATTERN: [Step; STEPS] = [
     Step::note(0, false, false),
 ];
 
+/// The tie mask of slot `slot`: bit `i` set means step `i`'s gate stays open into the next step.
+pub fn tie_mask(params: &[f32], slot: usize) -> u16 {
+    let v = params
+        .get(TIE0 + slot.min(SLOTS - 1))
+        .copied()
+        .unwrap_or(0.0);
+    (v.clamp(0.0, 1.0) * 65535.0).round() as u16
+}
+
+/// The param value of a tie mask.
+pub fn tie_value(mask: u16) -> f32 {
+    f32::from(mask) / 65535.0
+}
+
 /// The step length value for `n` steps (1…16).
 pub fn length_value(n: usize) -> f32 {
     (n.clamp(1, STEPS) - 1) as f32 / (STEPS - 1) as f32
@@ -320,6 +374,20 @@ const fn defaults() -> [f32; PARAMS] {
     }
     d[SLOPE] = 0.0; // 24 dB, the first of the six filters
     d[TRANSPOSE] = 0.5;
+    d[GATE] = 0.7; // 73 %
+    d[FX_ON] = 1.0;
+    d[RES_FREQ] = 0.5;
+    d[RES_FB] = 0.4;
+    d[MOD_RATE] = 0.3;
+    d[MOD_DEPTH] = 0.4;
+    d[DIST_MIX] = 1.0;
+    d[RES_MIX] = 0.5;
+    d[MOD_MIX] = 0.5;
+    let mut a = 0;
+    while a < 11 {
+        d[LFO_AMT0 + a] = 0.5;
+        a += 1;
+    }
     d[OCTAVE] = 0.5;
     d[SLIDE_TIME] = 0.5;
     d[KEY_TRACK] = 0.5;

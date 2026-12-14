@@ -4456,12 +4456,50 @@ fn the_real_sting_card_is_written_as_pictures() {
         None,
         None,
     );
+    // A few LFO routes, ties and a mapped FX target for the pictures.
+    use honeydew_audio::sting as st;
+    module.params[st::LFO_AMT0] = 0.8; // CUTOFF
+    module.params[st::LFO_AMT0 + 4] = 0.3; // PW
+    module.params[st::LFO_SEL] = 0.0;
+    module.params[st::LFO_SHAPE] = 0.25;
+    module.params[st::LFO_SYNC] = 2.0 / 7.0;
+    module.params[st::TIE0] = st::tie_value(0b0000_0000_0100_1001);
+    module.params[st::DIST_MODE] = 0.4;
+    module.params[st::RES_MODE] = 0.6;
+    module.params[st::MOD_MODE] = 1.0 / 3.0;
     set(1, false);
     render_card(
         "real_sting_sound",
         &mut module,
         "STING",
         crate::panels::fx_sting_height(),
+        None,
+        None,
+    );
+    set(2, false);
+    render_card(
+        "real_sting_fx",
+        &mut module,
+        "STING",
+        crate::panels::fx_sting_height(),
+        None,
+        None,
+    );
+    PREVIEW_STATE.with(|p| *p.borrow_mut() = (1, vec![(20, 1.0), (61, 1.0)]));
+    render_card(
+        "real_sting_sound_expanded_map",
+        &mut module,
+        "STING",
+        crate::panels::fx_sting_expanded_height(),
+        None,
+        None,
+    );
+    set(0, true);
+    render_card(
+        "real_sting_expanded",
+        &mut module,
+        "STING",
+        crate::panels::fx_sting_expanded_height(),
         None,
         None,
     );

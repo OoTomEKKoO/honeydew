@@ -6,6 +6,7 @@ use honeydew_audio::sting as s;
 use super::{Display, Fmt, ModuleSpec, ParamSpec as P};
 
 const PERCENT: Display = Display::linear(0.0, 100.0, 0, "");
+const BIPOLAR: Display = Display::linear(-100.0, 100.0, 0, "");
 
 static PARAM_SPECS: [P; s::PARAMS] = {
     let mut p = [P::plain("", 0.0); s::PARAMS];
@@ -94,6 +95,56 @@ static PARAM_SPECS: [P; s::PARAMS] = {
     p[s::UNISON] = P::cont("Unison", 0.0, PERCENT);
     p[s::ENV_ATTACK] = P::cont("Env Attack", 0.0, PERCENT);
     p[s::ENV_CURVE] = P::cont("Env Curve", 0.0, PERCENT);
+    p[s::GATE] = P::cont(
+        "Gate",
+        s::DEFAULTS[s::GATE],
+        Display::linear(10.0, 100.0, 0, "%"),
+    );
+    let mut t = 0;
+    while t < 4 {
+        p[s::TIE0 + t] = P::plain("", 0.0);
+        t += 1;
+    }
+    p[s::LFO_SHAPE] = P::menu("LFO Shape", 0.0, &["Sine", "Tri", "Saw", "Square", "S&H"]);
+    p[s::LFO_SYNC] = P::menu(
+        "LFO Sync",
+        0.0,
+        &[
+            "Free", "1/16", "1/8", "1/4", "1/2", "1 Bar", "2 Bars", "4 Bars",
+        ],
+    );
+    p[s::LFO_SEL] = P::menu(
+        "LFO Target",
+        0.0,
+        &[
+            "Cutoff", "Reso", "Env Mod", "Decay", "PW", "Sub", "Detune", "Unison", "Noise",
+            "Drive", "Res Freq",
+        ],
+    );
+    let mut a = 0;
+    while a < 11 {
+        p[s::LFO_AMT0 + a] = P::cont("LFO Depth", 0.5, BIPOLAR);
+        a += 1;
+    }
+    p[s::FX_ON] = P::toggle("FX", 1.0);
+    p[s::DIST_MODE] = P::menu(
+        "Dist Mode",
+        0.0,
+        &["Off", "Tube", "303", "Clip", "Fold", "Crush"],
+    );
+    p[s::DIST_MIX] = P::cont("Dist Mix", 1.0, PERCENT);
+    p[s::RES_MODE] = P::menu(
+        "Res Mode",
+        0.0,
+        &["Off", "Phaser 4", "Phaser 8", "Comb +", "Comb -", "Formant"],
+    );
+    p[s::RES_FREQ] = P::cont("Res Freq", 0.5, PERCENT);
+    p[s::RES_FB] = P::cont("Res FB", s::DEFAULTS[s::RES_FB], PERCENT);
+    p[s::RES_MIX] = P::cont("Res Mix", 0.5, PERCENT);
+    p[s::MOD_MODE] = P::menu("Mod Mode", 0.0, &["Off", "Chorus", "Flanger", "Widener"]);
+    p[s::MOD_RATE] = P::cont("Mod Rate", s::DEFAULTS[s::MOD_RATE], PERCENT);
+    p[s::MOD_DEPTH] = P::cont("Mod Depth", s::DEFAULTS[s::MOD_DEPTH], PERCENT);
+    p[s::MOD_MIX] = P::cont("Mod Mix", 0.5, PERCENT);
     p
 };
 

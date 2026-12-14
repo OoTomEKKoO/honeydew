@@ -16,22 +16,25 @@ use crate::ui::{Touch, UiCtx, touches};
 
 /// `EXPAND`: the card grows and the piano roll shows (screen only).
 const EXPAND: u32 = 20;
+/// MAP: the next tap on a target knob gives it to the LFO (screen only; two switches, one on SOUND, one on FX).
+const MAP_SOUND: u32 = 61;
+const MAP_FX: u32 = 62;
 const BUTTONS: f32 = 1.5;
 const SCRUB: f32 = 1.3;
 /// The air inside a group's soft backdrop, above and below its rows, and the gap between groups.
 const PAD: f32 = 0.4;
 const KNOBS: f32 = 2.8;
-/// The card's height in U: the tab strip, the rows and the card's header and bottom edge.
-pub const HEIGHT: f32 = 1.25 + BUTTONS + 3.0 * SCRUB + 3.0 * PAD + KNOBS + PAD + 1.5;
-/// With `EXPAND` the card is this much taller, for the roll.
-pub const EXPANDED_HEIGHT: f32 = HEIGHT + 9.0;
+/// The card's height in U, the same on every page (the SOUND page is the fullest).
+pub const HEIGHT: f32 = 17.0;
+/// With `EXPAND` the card is this much taller on every page, for the roll (which only SEQ shows).
+pub const EXPANDED_HEIGHT: f32 = HEIGHT + 10.0;
 /// The semitones the roll shows: two octaves and the top note.
 const ROWS: usize = 25;
+/// A strip under the roll (accent, slide, tie): tall enough for a thumb.
+const STRIP: f32 = 1.0;
 
 pub fn expanded(state: &PanelState) -> bool {
-    // Only the SEQ page has a roll to open: the other pages keep their height.
-    (state.tab == 0 || state.tab2 == Some(0))
-        && state.settings.get(&EXPAND).is_some_and(|&v| v >= 0.5)
+    state.settings.get(&EXPAND).is_some_and(|&v| v >= 0.5)
 }
 
 fn knob_cell(id: u32, label: &'static str, param: usize) -> Part {
@@ -70,9 +73,43 @@ fn scrub_part(id: u32, draw: Draw) -> Part {
     display(id).draw(draw).margins(0.05, 0.0, 0.05, 0.0)
 }
 
+/// The generator's macro knobs (two copies of the control ids: one for the compact SEQ page, one under the roll).
+fn macro_knobs(base: u32) -> Part {
+    group(
+        base,
+        hstack([
+            knob_cell(base + 1, "DENSITY", s::DENSITY),
+            knob_cell(base + 2, "TYPES", s::TYPES),
+            knob_cell(base + 3, "JUMPS", s::JUMPS),
+            knob_cell(base + 4, "ACCENT", s::ACCENTS),
+            knob_cell(base + 5, "SLIDE", s::SLIDES),
+            knob_cell(base + 6, "SWING", s::SWING),
+            knob_cell(base + 7, "RATCHET", s::RATCHET),
+            knob_cell(base + 8, "GATE", s::GATE),
+        ]),
+    )
+}
+
+/// A group of the LFO's depth knobs: one per target, only the selected target's shows.
+fn lfo_depth() -> Part {
+    layer((0..s::LFO_TARGETS.len()).map(|k| {
+        knob(100 + k as u32, "DEPTH")
+            .p(s::LFO_AMT0 + k)
+            .label_ink(Ink::TextMuted)
+            .font(FontSize::Pt10)
+            .margins(0.1, 0.1, 0.1, 0.1)
+            .show(Show::Item(s::LFO_SEL, k))
+    }))
+}
+
 pub(in crate::panels) fn panel() -> Panel {
     Panel::new(vstack([
-        tabs(0, "SEQ · SOUND · DRIVE").h(Size::U(1.25)),
+        // The tab strip, and the MAP hook (a sliver that draws nothing: it takes the taps of MAP, whatever page shows).
+        hstack([
+            tabs(0, "SEQ · SOUND · FX"),
+            display(60).draw(map_hook).w(Size::U(0.05)),
+        ])
+        .h(Size::U(1.25)),
         // The SEQ page.
         vstack([
             hstack([
@@ -89,22 +126,16 @@ pub(in crate::panels) fn panel() -> Panel {
             group(16, scrub_part(5, scrubs_key)).h(Size::U(SCRUB + PAD)),
             // How it plays: length, direction, rate and loop.
             group(17, scrub_part(13, scrubs_play)).h(Size::U(SCRUB + PAD)),
-            group(
-                18,
-                hstack([
-                    knob_cell(6, "DENSITY", s::DENSITY),
-                    knob_cell(7, "TYPES", s::TYPES),
-                    knob_cell(8, "JUMPS", s::JUMPS),
-                    knob_cell(9, "ACCENT", s::ACCENTS),
-                    knob_cell(10, "SLIDE", s::SLIDES),
-                    knob_cell(11, "SWING", s::SWING),
-                    knob_cell(14, "RATCHET", s::RATCHET),
-                ]),
-            )
-            .h(Size::U(KNOBS + PAD)),
+            // Compact: the knobs take the room; with the roll open they keep their height.
+            macro_knobs(18)
+                .h(Size::Flex(1.0))
+                .show(Show::Setting(EXPAND, 0)),
+            macro_knobs(70)
+                .h(Size::U(KNOBS + PAD))
+                .show(Show::Setting(EXPAND, 1)),
         ])
         .show(Show::Tab(0)),
-        // The SOUND page: the filter and its envelope, the oscillator and the voice.
+        // The SOUND page: the filter and its envelope, the oscillator, the LFO.
         vstack([
             group(
                 31,
@@ -125,7 +156,7 @@ pub(in crate::panels) fn panel() -> Panel {
                     ]),
                 ]),
             )
-            .h(Size::Flex(2.0)),
+            .h(Size::U(6.2)),
             group(
                 38,
                 hstack([
@@ -133,29 +164,335 @@ pub(in crate::panels) fn panel() -> Panel {
                     knob_cell(28, "DETUNE", s::DETUNE),
                     knob_cell(35, "UNISON", s::UNISON),
                     knob_cell(36, "NOISE", s::NOISE),
+                    knob_cell(39, "PW", 11),
                     knob_cell(30, "SLIDE TIME", s::SLIDE_TIME),
-                    v_slider(26, "WAVE").p(1),
+                    v_slider(26, "WAVE").p(1).w(Size::Flex(0.6)),
                 ]),
             )
-            .h(Size::Flex(1.0)),
+            .h(Size::U(3.1)),
+            group(
+                40,
+                vstack([
+                    hstack([
+                        display(41).draw(scrubs_lfo).margins(0.05, 0.0, 0.05, 0.0),
+                        text_toggle(MAP_SOUND, "MAP").w(Size::U(2.6)),
+                    ])
+                    .h(Size::U(SCRUB)),
+                    hstack([
+                        knob_cell(42, "RATE", 12),
+                        lfo_depth(),
+                        display(43).draw(lfo_label).w(Size::Flex(2.0)),
+                    ]),
+                ]),
+            )
+            .h(Size::U(5.0)),
         ])
         .show(Show::Tab(1)),
-        // The DRIVE page, as the Transistor Bass's.
+        // The FX page: distortion, resonator and modulation, each with its mode switch and its knobs.
         vstack([
             hstack([
-                toggle(41, "").p(7),
-                knob_cell(42, "DRIVE HP", 8),
-                knob_cell(43, "DRIVE", 9),
-                knob_cell(44, "DRIVE VOL.", 10),
-            ]),
-            hstack([
-                v_slider(45, "PW").p(11),
-                v_slider(46, "LFO SPEED").p(12),
-                v_slider(47, "LFO->PW").p(13),
-            ]),
+                text_toggle(44, "FX ON").p(s::FX_ON).w(Size::U(4.0)),
+                text_toggle(MAP_FX, "MAP").w(Size::U(2.6)),
+                display(45).draw(fx_hint),
+            ])
+            .h(Size::U(BUTTONS)),
+            group(
+                46,
+                hstack([
+                    display(47).draw(dist_scrub).w(Size::Flex(2.2)),
+                    knob_cell(48, "DRIVE", 9),
+                    knob_cell(49, "DRIVE HP", 8),
+                    knob_cell(50, "MIX", s::DIST_MIX),
+                    knob_cell(51, "VOL", 10),
+                ]),
+            )
+            .h(Size::U(4.25)),
+            group(
+                52,
+                hstack([
+                    display(53).draw(res_scrub).w(Size::Flex(3.2)),
+                    knob_cell(54, "FREQ", s::RES_FREQ),
+                    knob_cell(55, "RES / FB", s::RES_FB),
+                    knob_cell(56, "MIX", s::RES_MIX),
+                ]),
+            )
+            .h(Size::U(4.25)),
+            group(
+                57,
+                hstack([
+                    display(58).draw(mod_scrub).w(Size::Flex(3.2)),
+                    knob_cell(59, "RATE", s::MOD_RATE),
+                    knob_cell(63, "DEPTH", s::MOD_DEPTH),
+                    knob_cell(64, "MIX", s::MOD_MIX),
+                ]),
+            )
+            .h(Size::U(4.25)),
         ])
         .show(Show::Tab(2)),
     ]))
+}
+
+/// One mode switch centred in its cell: the section's modes.
+fn mode_scrub(
+    ui: &mut Ui,
+    cx: &UiCtx,
+    id: Id,
+    rect: Rect,
+    module: &mut ModuleInstance,
+    ink: Color32,
+    spec: Spec,
+) -> Vec<usize> {
+    let r = Rect::from_center_size(rect.center(), vec2(rect.width(), cx.m.u(SCRUB)));
+    scrub_row(ui, cx, id, r, module, ink, &[spec])
+}
+
+fn dist_scrub(
+    ui: &mut Ui,
+    cx: &UiCtx,
+    id: Id,
+    rect: Rect,
+    module: &mut ModuleInstance,
+    _: &mut PanelState,
+    ink: Color32,
+) -> Vec<usize> {
+    let items = ["OFF", "TUBE", "303", "CLIP", "FOLD", "CRUSH"];
+    mode_scrub(
+        ui,
+        cx,
+        id,
+        rect,
+        module,
+        ink,
+        names(s::DIST_MODE, "GRIT", &items),
+    )
+}
+
+fn res_scrub(
+    ui: &mut Ui,
+    cx: &UiCtx,
+    id: Id,
+    rect: Rect,
+    module: &mut ModuleInstance,
+    _: &mut PanelState,
+    ink: Color32,
+) -> Vec<usize> {
+    let items = ["OFF", "PHASER 4", "PHASER 8", "COMB +", "COMB -", "FORMANT"];
+    mode_scrub(
+        ui,
+        cx,
+        id,
+        rect,
+        module,
+        ink,
+        names(s::RES_MODE, "RESONATOR", &items),
+    )
+}
+
+fn mod_scrub(
+    ui: &mut Ui,
+    cx: &UiCtx,
+    id: Id,
+    rect: Rect,
+    module: &mut ModuleInstance,
+    _: &mut PanelState,
+    ink: Color32,
+) -> Vec<usize> {
+    let items = ["OFF", "CHORUS", "FLANGER", "WIDENER"];
+    mode_scrub(
+        ui,
+        cx,
+        id,
+        rect,
+        module,
+        ink,
+        names(s::MOD_MODE, "SPACE", &items),
+    )
+}
+
+/// The LFO's shape and sync as two switches in a row.
+fn scrubs_lfo(
+    ui: &mut Ui,
+    cx: &UiCtx,
+    id: Id,
+    rect: Rect,
+    module: &mut ModuleInstance,
+    _: &mut PanelState,
+    ink: Color32,
+) -> Vec<usize> {
+    let shapes = ["SINE", "TRI", "SAW", "SQUARE", "S&H"];
+    let syncs = [
+        "FREE", "1/16", "1/8", "1/4", "1/2", "1 BAR", "2 BARS", "4 BARS",
+    ];
+    scrub_row(
+        ui,
+        cx,
+        id,
+        rect,
+        module,
+        ink,
+        &[
+            names(s::LFO_SHAPE, "LFO", &shapes),
+            names(s::LFO_SYNC, "SYNC", &syncs),
+        ],
+    )
+}
+
+/// The name of the knob the depth knob works on, or what to do to map one.
+fn lfo_label(
+    ui: &mut Ui,
+    cx: &UiCtx,
+    _: Id,
+    rect: Rect,
+    module: &mut ModuleInstance,
+    state: &mut PanelState,
+    ink: Color32,
+) -> Vec<usize> {
+    if module.params.len() < s::PARAMS {
+        return Vec::new();
+    }
+    let m = cx.m;
+    let mapped = |k: usize| (module.params[s::LFO_AMT0 + k] - 0.5).abs() > 1e-4;
+    let any = (0..s::LFO_TARGETS.len()).any(mapped);
+    let map_on = map_on(state);
+    let sel = item_of(module.params[s::LFO_SEL], s::LFO_TARGETS.len());
+    let text = cx.theme.colors.text.to_color32();
+    let (line1, line2, colour) = if map_on {
+        ("MAP IS ON", "TAP A KNOB TO ADD OR REMOVE IT", ink)
+    } else if any {
+        let name = if mapped(sel) {
+            s::LFO_TARGETS[sel].1
+        } else {
+            "-"
+        };
+        ("DEPTH FOR", name, ink)
+    } else {
+        (
+            "NOTHING MAPPED",
+            "TAP MAP, THEN A KNOB",
+            text.gamma_multiply(0.5),
+        )
+    };
+    let p = ui.painter();
+    p.text(
+        pos2(rect.left() + m.u(0.3), rect.center().y - m.u(0.6)),
+        Align2::LEFT_CENTER,
+        line1,
+        m.font_id(FontSize::Pt8),
+        text.gamma_multiply(0.5),
+    );
+    p.text(
+        pos2(rect.left() + m.u(0.3), rect.center().y + m.u(0.35)),
+        Align2::LEFT_CENTER,
+        line2,
+        m.font_id(FontSize::Pt10),
+        colour,
+    );
+    Vec::new()
+}
+
+/// A line on the FX page: what MAP does there.
+fn fx_hint(
+    ui: &mut Ui,
+    cx: &UiCtx,
+    _: Id,
+    rect: Rect,
+    _: &mut ModuleInstance,
+    state: &mut PanelState,
+    ink: Color32,
+) -> Vec<usize> {
+    let m = cx.m;
+    let (text, colour) = if map_on(state) {
+        ("TAP DRIVE OR RES FREQ TO MAP THE LFO", ink)
+    } else {
+        ("", Color32::TRANSPARENT)
+    };
+    ui.painter().text(
+        pos2(rect.left() + m.u(0.4), rect.center().y),
+        Align2::LEFT_CENTER,
+        text,
+        m.font_id(FontSize::Pt8),
+        colour,
+    );
+    Vec::new()
+}
+
+/// A menu param's item index.
+fn item_of(v: f32, count: usize) -> usize {
+    ((count - 1) as f32 * v.clamp(0.0, 1.0)).round() as usize
+}
+
+fn map_on(state: &PanelState) -> bool {
+    [MAP_SOUND, MAP_FX]
+        .iter()
+        .any(|k| state.settings.get(k).is_some_and(|&v| v >= 0.5))
+}
+
+/// The LFO's routes: a press on a target knob while MAP is on gives the knob to the LFO (at +50 %) or takes it away
+/// again; a press on a mapped knob otherwise selects it for the depth knob. Every mapped knob gets its ring.
+fn map_hook(
+    ui: &mut Ui,
+    _: &UiCtx,
+    id: Id,
+    _: Rect,
+    module: &mut ModuleInstance,
+    state: &mut PanelState,
+    ink: Color32,
+) -> Vec<usize> {
+    if module.params.len() < s::PARAMS {
+        return Vec::new();
+    }
+    let mut changed = Vec::new();
+    // The rings: from the knob's value by the depth, both ways round it (the LFO swings both ways).
+    for (k, &(param, _)) in s::LFO_TARGETS.iter().enumerate() {
+        let amount = module.params[s::LFO_AMT0 + k] * 2.0 - 1.0;
+        if amount.abs() > 1e-4 {
+            state.rings.insert(
+                param,
+                crate::ui::widgets::Modulation {
+                    amount: amount.abs(),
+                    color: ink,
+                    now: None,
+                    bipolar: true,
+                },
+            );
+        }
+    }
+    // A press that has just begun on a target knob.
+    let held = state.held_shown;
+    let last: Option<usize> = ui.data(|d| d.get_temp(id.with("held")));
+    ui.data_mut(|d| match held {
+        Some(p) => d.insert_temp(id.with("held"), p),
+        None => d.remove::<usize>(id.with("held")),
+    });
+    let Some(param) = held.filter(|&p| Some(p) != last) else {
+        return changed;
+    };
+    let Some(k) = s::LFO_TARGETS.iter().position(|&(p, _)| p == param) else {
+        return changed;
+    };
+    let at = s::LFO_AMT0 + k;
+    let mapped = (module.params[at] - 0.5).abs() > 1e-4;
+    if map_on(state) {
+        if mapped {
+            module.params[at] = 0.5;
+        } else {
+            module.params[at] = 0.75;
+        }
+        changed.push(at);
+        crate::haptics::fine(ui.ctx());
+    }
+    if mapped || module.params[at] != 0.5 {
+        let sel = if s::LFO_TARGETS.len() > 1 {
+            k as f32 / (s::LFO_TARGETS.len() - 1) as f32
+        } else {
+            0.0
+        };
+        if module.params[s::LFO_SEL] != sel {
+            module.params[s::LFO_SEL] = sel;
+            changed.push(s::LFO_SEL);
+        }
+    }
+    changed
 }
 
 /// A seed that differs on every press.
@@ -286,6 +623,7 @@ fn scrub_row(
     id: Id,
     rect: Rect,
     module: &mut ModuleInstance,
+    ink: Color32,
     specs: &[Spec],
 ) -> Vec<usize> {
     if module.params.len() < s::PARAMS {
@@ -358,7 +696,7 @@ fn scrub_row(
             Align2::RIGHT_CENTER,
             (spec.name)(next.min(count - 1)),
             m.font_id(FontSize::Pt10),
-            colors.accent.to_color32(),
+            ink,
         );
     }
     changed
@@ -376,7 +714,7 @@ fn filter_scrub(
     rect: Rect,
     module: &mut ModuleInstance,
     _: &mut PanelState,
-    _ink: Color32,
+    ink: Color32,
 ) -> Vec<usize> {
     let r = Rect::from_center_size(rect.center(), vec2(rect.width(), cx.m.u(SCRUB)));
     scrub_row(
@@ -385,6 +723,7 @@ fn filter_scrub(
         id,
         r,
         module,
+        ink,
         &[names(
             s::SLOPE,
             "FILTER",
@@ -412,7 +751,7 @@ fn scrubs_pattern(
     rect: Rect,
     module: &mut ModuleInstance,
     _: &mut PanelState,
-    _ink: Color32,
+    ink: Color32,
 ) -> Vec<usize> {
     if module.params.len() < s::PARAMS {
         return Vec::new();
@@ -424,6 +763,7 @@ fn scrubs_pattern(
         id,
         rect,
         module,
+        ink,
         &[
             names(s::SLOT, "PATTERN", &slots),
             Spec {
@@ -458,7 +798,7 @@ fn scrubs_key(
     rect: Rect,
     module: &mut ModuleInstance,
     _: &mut PanelState,
-    _ink: Color32,
+    ink: Color32,
 ) -> Vec<usize> {
     let mut scale = names(s::SCALE, "SCALE", &s::SCALES);
     scale.span = 1.7;
@@ -470,6 +810,7 @@ fn scrubs_key(
         id,
         rect,
         module,
+        ink,
         &[
             scale,
             root,
@@ -487,7 +828,7 @@ fn scrubs_play(
     rect: Rect,
     module: &mut ModuleInstance,
     _: &mut PanelState,
-    _ink: Color32,
+    ink: Color32,
 ) -> Vec<usize> {
     scrub_row(
         ui,
@@ -495,6 +836,7 @@ fn scrubs_play(
         id,
         rect,
         module,
+        ink,
         &[
             names(s::LENGTH, "LENGTH", &LENGTHS),
             names(s::DIRECTION, "DIR", &["FWD", "BWD", "PING", "RAND"]),
@@ -508,16 +850,16 @@ fn scrubs_play(
 struct Layout {
     keys: Rect,
     grid: Rect,
-    accents: Rect,
-    slides: Rect,
+    /// The three strips under the grid, top to bottom: accent, slide, tie.
+    strips: [Rect; 3],
 }
 
 impl Layout {
     fn new(rect: Rect, m: &crate::metrics::Metrics) -> Self {
-        let strip = m.u(0.8);
+        let strip = m.u(STRIP);
         let roll = Rect::from_min_max(
             rect.min,
-            pos2(rect.right(), rect.bottom() - 2.0 * strip - m.u(0.2)),
+            pos2(rect.right(), rect.bottom() - 3.0 * strip - m.u(0.2)),
         );
         let keys_w = m.u(1.2);
         let grid = Rect::from_min_max(pos2(roll.left() + keys_w, roll.top()), roll.right_bottom());
@@ -530,9 +872,15 @@ impl Layout {
         Self {
             keys: Rect::from_min_max(roll.min, pos2(roll.left() + keys_w, roll.bottom())),
             grid,
-            accents: cell(0.0),
-            slides: cell(1.0),
+            strips: [cell(0.0), cell(1.0), cell(2.0)],
         }
+    }
+
+    /// The strip (0 accent, 1 slide, 2 tie) a point lies in.
+    fn strip_at(&self, y: f32) -> Option<usize> {
+        self.strips
+            .iter()
+            .position(|r| y >= r.top() && y <= r.bottom())
     }
 
     fn row_height(&self) -> f32 {
@@ -570,47 +918,82 @@ fn roll(
     let (m, colors) = (cx.m, &cx.theme.colors);
     let layout = Layout::new(rect, m);
     let slot = s::slot_of(module.params[s::SLOT]);
-    let scale = ((module.params[s::SCALE] * 6.0).round() as usize).min(6);
+    let scale = s::scale_index(module.params[s::SCALE]);
     let length = s::length_of(module.params[s::LENGTH]);
     let mut pattern = s::read_pattern(&module.params, slot);
-    let mut changed = Vec::new();
+    let mut ties = s::tie_mask(&module.params, slot);
+    let (mut changed, mut tie_changed) = (Vec::new(), false);
     ui.interact(rect, id, Sense::click_and_drag());
+    let paint_id = id.with("paint");
     for touch in touches(ui, id) {
-        let Touch::Release { at, tap: true, .. } = touch else {
+        // A press or a drag over a strip paints it: the first step's new state (the opposite of what it had) goes on
+        // every step the finger passes, so one swipe fills or clears a run.
+        let (at, first) = match touch {
+            Touch::Press(at) => (Some(at), true),
+            Touch::Drag(at, _) => (Some(at), false),
+            Touch::Release { tap, at, .. } => {
+                ui.data_mut(|d| d.remove::<(usize, bool)>(paint_id));
+                if tap && layout.strip_at(at.y).is_none() && layout.grid.contains(at) {
+                    let i = layout.column(at.x);
+                    if i < length {
+                        let row =
+                            ((layout.grid.bottom() - at.y) / layout.row_height()).floor() as i32;
+                        let degree = degree_near(scale, row.clamp(0, ROWS as i32 - 1));
+                        if !pattern[i].rest && pattern[i].degree == degree {
+                            pattern[i] = s::Step::REST;
+                        } else {
+                            pattern[i] = s::Step {
+                                rest: false,
+                                degree,
+                                ..pattern[i]
+                            };
+                        }
+                        changed.push(i);
+                    }
+                }
+                (None, false)
+            }
+        };
+        let Some(at) = at else { continue };
+        let Some(strip) = layout.strip_at(at.y) else {
             continue;
         };
         let i = layout.column(at.x);
-        if i >= length {
+        if i >= length || pattern[i].rest {
             continue;
         }
-        if layout
-            .accents
-            .contains(pos2(at.x, layout.accents.center().y))
-            && at.y >= layout.accents.top()
-            && at.y <= layout.accents.bottom()
-        {
-            if !pattern[i].rest {
-                pattern[i].accent = !pattern[i].accent;
+        let now = [pattern[i].accent, pattern[i].slide, ties >> i & 1 == 1][strip];
+        let value = if first {
+            let v = !now;
+            ui.data_mut(|d| d.insert_temp(paint_id, (strip, v)));
+            v
+        } else {
+            match ui.data(|d| d.get_temp::<(usize, bool)>(paint_id)) {
+                Some((painting, v)) if painting == strip => v,
+                _ => continue,
+            }
+        };
+        // A slide and a tie lead into the next step: the last one has none.
+        if strip > 0 && i + 1 >= length {
+            continue;
+        }
+        if now != value {
+            match strip {
+                0 => pattern[i].accent = value,
+                1 => pattern[i].slide = value,
+                _ => {
+                    ties = if value {
+                        ties | (1 << i)
+                    } else {
+                        ties & !(1 << i)
+                    };
+                    tie_changed = true;
+                }
+            }
+            if strip < 2 {
                 changed.push(i);
             }
-        } else if at.y >= layout.slides.top() && at.y <= layout.slides.bottom() {
-            if !pattern[i].rest && i + 1 < length {
-                pattern[i].slide = !pattern[i].slide;
-                changed.push(i);
-            }
-        } else if layout.grid.contains(at) {
-            let row = ((layout.grid.bottom() - at.y) / layout.row_height()).floor() as i32;
-            let degree = degree_near(scale, row.clamp(0, ROWS as i32 - 1));
-            if !pattern[i].rest && pattern[i].degree == degree {
-                pattern[i] = s::Step::REST;
-            } else {
-                pattern[i] = s::Step {
-                    rest: false,
-                    degree,
-                    ..pattern[i]
-                };
-            }
-            changed.push(i);
+            crate::haptics::fine(ui.ctx());
         }
     }
     let mut written = Vec::new();
@@ -619,10 +1002,12 @@ fn roll(
         module.params[at] = s::encode(pattern[i]);
         written.push(at);
     }
-    if !written.is_empty() {
-        crate::haptics::fine(ui.ctx());
+    if tie_changed {
+        let at = s::TIE0 + slot;
+        module.params[at] = s::tie_value(ties);
+        written.push(at);
     }
-    draw_roll(ui, cx, &layout, ink, &pattern, scale, length, module);
+    draw_roll(ui, cx, &layout, ink, &pattern, ties, scale, length, module);
     let _ = colors;
     written
 }
@@ -634,6 +1019,7 @@ fn draw_roll(
     layout: &Layout,
     ink: Color32,
     pattern: &[s::Step; s::STEPS],
+    ties: u16,
     scale: usize,
     length: usize,
     module: &ModuleInstance,
@@ -688,7 +1074,7 @@ fn draw_roll(
         );
     }
     // The strips' names, in the key column.
-    for (strip, name) in [(layout.accents, "ACC"), (layout.slides, "SLD")] {
+    for (strip, name) in layout.strips.iter().zip(["ACC", "SLD", "TIE"]) {
         painter.text(
             pos2(layout.keys.center().x, strip.center().y),
             Align2::CENTER_CENTER,
@@ -712,21 +1098,47 @@ fn draw_roll(
         |step: &s::Step| (s::key_of(0, scale, usize::from(step.degree)) as usize).min(ROWS - 1);
     for (i, step) in pattern.iter().enumerate().take(length) {
         let x = grid.left() + i as f32 * w;
-        // The accent and slide strips: a dot per step.
-        let dot = |strip: Rect, on: bool| {
-            let c = pos2(x + w * 0.5, strip.center().y);
+        // The accent, slide and tie strips: a wide rounded bar per step; neighbours that are both on run together.
+        let bar = |strip: Rect, on: bool, joined: bool| {
+            let h = strip.height() * 0.7;
+            let top = strip.center().y - h * 0.5;
+            let r = Rect::from_min_max(
+                pos2(x + w * 0.05, top),
+                pos2(x + w * if joined { 1.05 } else { 0.95 }, top + h),
+            );
             if on {
-                painter.circle_filled(c, m.u(0.22), ink);
+                painter.rect_filled(r, m.u(0.3), ink);
             } else {
-                painter.circle_stroke(
-                    c,
-                    m.u(0.22),
-                    Stroke::new(m.u(0.05), text.gamma_multiply(0.25)),
+                painter.rect_filled(
+                    Rect::from_min_max(pos2(x + w * 0.05, top), pos2(x + w * 0.95, top + h)),
+                    m.u(0.3),
+                    text.gamma_multiply(0.07),
                 );
             }
         };
-        dot(layout.accents, step.accent && !step.rest);
-        dot(layout.slides, step.slide && !step.rest);
+        let next_has = |f: &dyn Fn(&s::Step) -> bool, bit: Option<bool>| {
+            i + 1 < length
+                && match bit {
+                    Some(b) => b && !pattern[i + 1].rest,
+                    None => f(&pattern[i + 1]) && !pattern[i + 1].rest,
+                }
+        };
+        let tie_on = ties >> i & 1 == 1 && !step.rest;
+        bar(
+            layout.strips[0],
+            step.accent && !step.rest,
+            step.accent && !step.rest && next_has(&|n| n.accent, None),
+        );
+        bar(
+            layout.strips[1],
+            step.slide && !step.rest,
+            step.slide && !step.rest && next_has(&|n| n.slide, None),
+        );
+        bar(
+            layout.strips[2],
+            tie_on,
+            tie_on && next_has(&|_| false, Some(ties >> (i + 1) & 1 == 1)),
+        );
         if step.rest {
             continue;
         }
@@ -740,6 +1152,17 @@ fn draw_roll(
             ink.gamma_multiply(0.55)
         };
         painter.rect_filled(note, m.u(0.12), colour);
+        // A tied note holds on into the next step: the bar runs on to the next note, with no new start between.
+        if tie_on && i + 1 < length && !pattern[i + 1].rest {
+            painter.rect_filled(
+                Rect::from_min_max(
+                    pos2(note.right() - m.u(0.1), note.top() + note.height() * 0.2),
+                    pos2(x + w + w * 0.08, note.bottom() - note.height() * 0.2),
+                ),
+                m.u(0.05),
+                colour,
+            );
+        }
         if step.accent {
             painter.rect_stroke(
                 note,
