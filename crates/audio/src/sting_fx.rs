@@ -38,6 +38,10 @@ pub struct FxSettings {
     pub rate: f32,
     pub depth: f32,
     pub space_mix: f32,
+    /// 1 while an accented step sounds, else 0, and how much each stage (grit, resonator, shift, space) follows it:
+    /// 0 the stage runs as set, 1 it is only there on accents (and pushed: more drive, feedback, shift or depth).
+    pub accent: f32,
+    pub acc: [f32; 4],
 }
 
 impl Default for FxSettings {
@@ -60,6 +64,8 @@ impl Default for FxSettings {
             rate: 0.3,
             depth: 0.4,
             space_mix: 0.5,
+            accent: 0.0,
+            acc: [0.0; 4],
         }
     }
 }
@@ -163,6 +169,8 @@ pub struct StingFx {
     cur: [u8; 4],
     gate: [f32; 4],
     smooth: Option<FxSettings>,
+    /// The accent as an envelope: up at once on an accented step, down over about 150 ms.
+    acc_env: f32,
 }
 
 /// The pitch shifter's window, seconds.
@@ -195,6 +203,7 @@ impl StingFx {
             cur: [0; 4],
             gate: [1.0; 4],
             smooth: None,
+            acc_env: 0.0,
         }
     }
 
@@ -268,6 +277,23 @@ impl StingFx {
                     self.gate[j] = (self.gate[j] + step).min(1.0);
                 }
             }
+            // The accent envelope gates each stage by its amount and pushes the stage's main knob on accents.
+            if s.accent > 0.5 {
+                self.acc_env += (1.0 - self.acc_env) * 0.6;
+            } else {
+                self.acc_env *= (-(CHUNK as f32) / (self.fs * 0.15)).exp();
+            }
+            let env = self.acc_env;
+            let [a_grit, a_res, a_shift, a_space] = s.acc.map(|a| a.clamp(0.0, 1.0));
+            local.grit_mix *= 1.0 - a_grit * (1.0 - env);
+            local.res_mix *= 1.0 - a_res * (1.0 - env);
+            local.shift_mix *= 1.0 - a_shift * (1.0 - env);
+            local.space_mix *= 1.0 - a_space * (1.0 - env);
+            local.drive += 0.5 * (1.0 - local.drive) * a_grit * env;
+            local.res_fb = (local.res_fb + 0.3 * a_res * env).min(1.0);
+            local.res_freq = (local.res_freq + 0.15 * a_res * env).min(1.0);
+            local.shift_amt = (local.shift_amt + 0.2 * a_shift * env).min(1.0);
+            local.depth += 0.4 * (1.0 - local.depth) * a_space * env;
             local.on = true;
             local.grit = self.cur[0];
             local.res = self.cur[1];
@@ -611,6 +637,71 @@ mod tests {
             assert!(
                 worst < 0.9,
                 "{grit} {res} {space} {shift}: a step of {worst}"
+            );
+        }
+    }
+
+    /// The accent amount makes a stage sound only on accents: at 1 a plain step leaves the signal alone, an accent
+    /// changes it.
+    #[test]
+    fn the_accent_amount_keeps_a_stage_for_accents_only() {
+        let plain = run(FxSettings::default()).0;
+        for (stage, set) in [
+            (
+                0usize,
+                FxSettings {
+                    grit: 1,
+                    ..FxSettings::default()
+                },
+            ),
+            (
+                1,
+                FxSettings {
+                    res: 3,
+                    res_mix: 1.0,
+                    ..FxSettings::default()
+                },
+            ),
+            (
+                2,
+                FxSettings {
+                    shift: 1,
+                    shift_mix: 1.0,
+                    ..FxSettings::default()
+                },
+            ),
+            (
+                3,
+                FxSettings {
+                    space: 2,
+                    space_mix: 1.0,
+                    ..FxSettings::default()
+                },
+            ),
+        ] {
+            let mut acc = [0.0; 4];
+            acc[stage] = 1.0;
+            let quiet = run(FxSettings {
+                acc,
+                accent: 0.0,
+                ..set
+            })
+            .0;
+            let loud = run(FxSettings {
+                acc,
+                accent: 1.0,
+                ..set
+            })
+            .0;
+            let diff =
+                |a: &[f32], b: &[f32]| a.iter().zip(b).map(|(x, y)| (x - y).abs()).sum::<f32>();
+            assert!(
+                diff(&quiet, &plain) < 1.0,
+                "stage {stage} sounds without an accent"
+            );
+            assert!(
+                diff(&loud, &plain) > 5.0,
+                "stage {stage} is silent on an accent"
             );
         }
     }

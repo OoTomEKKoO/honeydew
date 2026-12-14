@@ -190,6 +190,10 @@ static PARAM_SPECS: [P; s::PARAMS] = {
             "Digital",
         ],
     );
+    p[s::ACC_FX] = P::cont("Grit Accent", 0.0, PERCENT);
+    p[s::ACC_FX + 1] = P::cont("Resonator Accent", 0.0, PERCENT);
+    p[s::ACC_FX + 2] = P::cont("Shift Accent", 0.0, PERCENT);
+    p[s::ACC_FX + 3] = P::cont("Space Accent", 0.0, PERCENT);
     p[s::SHIFT_AMT] = P::cont("Shift Amount", s::DEFAULTS[s::SHIFT_AMT], PERCENT);
     p[s::SHIFT_MIX] = P::cont("Shift Mix", s::DEFAULTS[s::SHIFT_MIX], PERCENT);
     p[s::MOD_MODE] = P::menu("Mod Mode", 0.0, &["Off", "Chorus", "Flanger", "Widener"]);

@@ -221,6 +221,7 @@ pub(in crate::panels) fn panel() -> Panel {
                     knob_cell(49, "DRIVE HP", 8),
                     knob_cell(50, "MIX", s::DIST_MIX),
                     knob_cell(51, "VOL", 10),
+                    knob_cell(75, "ACCENT", s::ACC_FX),
                 ]),
             )
             .h(Size::U(4.25)),
@@ -231,6 +232,7 @@ pub(in crate::panels) fn panel() -> Panel {
                     knob_cell(54, "FREQ", s::RES_FREQ),
                     knob_cell(55, "RES / FB", s::RES_FB),
                     knob_cell(56, "MIX", s::RES_MIX),
+                    knob_cell(76, "ACCENT", s::ACC_FX + 1),
                 ]),
             )
             .h(Size::U(4.25)),
@@ -240,6 +242,7 @@ pub(in crate::panels) fn panel() -> Panel {
                     display(71).draw(shift_scrub).w(Size::Flex(3.2)),
                     knob_cell(72, "AMOUNT", s::SHIFT_AMT),
                     knob_cell(73, "MIX", s::SHIFT_MIX),
+                    knob_cell(77, "ACCENT", s::ACC_FX + 2),
                 ]),
             )
             .h(Size::U(4.25)),
@@ -250,6 +253,7 @@ pub(in crate::panels) fn panel() -> Panel {
                     knob_cell(59, "RATE", s::MOD_RATE),
                     knob_cell(63, "DEPTH", s::MOD_DEPTH),
                     knob_cell(64, "MIX", s::MOD_MIX),
+                    knob_cell(78, "ACCENT", s::ACC_FX + 3),
                 ]),
             )
             .h(Size::U(4.25)),

@@ -58,6 +58,18 @@ fn own(type_id: u16, name: &str) -> Option<&'static str> {
         (sting::STING, "Osc Bank") => {
             "Die Wellenform-Familie. ACID ist Puls bis Säge wie beim 303; die anderen nutzen den WAVE-Regler anders: Sinus zur Säge, Wellenfalten, FM (Index), Hard-Sync, Resonanz-Säge, Dreieck zum Puls, Orgel-Obertöne, Ring und Digital-Stufen."
         }
+        (sting::STING, "Grit Accent") => {
+            "Wie stark dieser Effekt vom Accent abhängt. 0: der Effekt läuft immer wie eingestellt. Höher: auf Schritten ohne Accent wird er leiser, auf Accents bleibt er voll und wird zusätzlich mehr aufgedreht (Drive). 100: nur auf Accents."
+        }
+        (sting::STING, "Resonator Accent") => {
+            "Wie stark dieser Effekt vom Accent abhängt. 0: der Effekt läuft immer wie eingestellt. Höher: auf Schritten ohne Accent wird er leiser, auf Accents bleibt er voll und wird zusätzlich stärker rückgekoppelt und höher gestimmt. 100: nur auf Accents."
+        }
+        (sting::STING, "Shift Accent") => {
+            "Wie stark dieser Effekt vom Accent abhängt. 0: der Effekt läuft immer wie eingestellt. Höher: auf Schritten ohne Accent wird er leiser, auf Accents bleibt er voll und wird zusätzlich weiter verschoben (höhere Frequenz). 100: nur auf Accents."
+        }
+        (sting::STING, "Space Accent") => {
+            "Wie stark dieser Effekt vom Accent abhängt. 0: der Effekt läuft immer wie eingestellt. Höher: auf Schritten ohne Accent wird er leiser, auf Accents bleibt er voll und wird zusätzlich tiefer moduliert (mehr Tiefe). 100: nur auf Accents."
+        }
         (sting::STING, "Swing") => "Hält jeden zweiten Step zurück: shuffle-Gefühl.",
         (sting::STING, "Sub") => {
             "Mischt eine Oktave tiefer ein Rechteck dazu: mehr Körper im Bass."

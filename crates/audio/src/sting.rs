@@ -113,7 +113,9 @@ pub const SHIFT_AMT: usize = PATTERN_END + 41;
 pub const SHIFT_MIX: usize = PATTERN_END + 42;
 /// The oscillator bank ([`crate::transistor_bass::BANKS`]); the WAVE knob morphs inside it.
 pub const BANK: usize = PATTERN_END + 43;
-pub const PARAMS: usize = PATTERN_END + 44;
+/// How much each FX stage (grit, resonator, shift, space) follows the accent: 0 always on, 1 only on accents.
+pub const ACC_FX: usize = PATTERN_END + 44;
+pub const PARAMS: usize = PATTERN_END + 48;
 /// How many fills there are.
 pub const FILLS: usize = 16;
 /// How many seeds the Seed switch has.
@@ -570,6 +572,8 @@ pub struct Sting {
     run: u64,
     /// The Note LFO: the value (−1 … 1) rolled for the last note that struck anew, and whether the last step held.
     note_value: f32,
+    /// Whether the step that sounds last is accented (the FX page's accent amounts follow it).
+    accent_on: bool,
     prev_hold: bool,
     /// The length of a ratchet's hits, in steps (set by the step that ratchets).
     ratchet_len: f64,
@@ -601,6 +605,7 @@ impl Sting {
             cycles: 0,
             run: 0,
             note_value: 0.0,
+            accent_on: false,
             prev_hold: false,
             ratchet_len: 0.22,
         }
@@ -765,6 +770,8 @@ impl Sting {
             rate: self.p(MOD_RATE),
             depth: self.p(MOD_DEPTH),
             space_mix: self.p(MOD_MIX),
+            accent: f32::from(u8::from(self.accent_on)),
+            acc: [0, 1, 2, 3].map(|k| self.p(ACC_FX + k)),
         }
     }
 
@@ -914,6 +921,7 @@ impl Sting {
         self.view[2] = f32::from(u8::from(in_fill));
         self.retrig = None;
         let key_before = self.sounding.map(|(k, _)| k);
+        self.accent_on = !step.rest && step.accent;
         if step.rest {
             self.prev_hold = false;
             if let Some(k) = key_before {
