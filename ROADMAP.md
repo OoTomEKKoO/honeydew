@@ -158,3 +158,11 @@ Hier landen Gedanken, die nicht auf der Roadmap stehen sollen, aber nicht verlor
 - **Neu:** Gleitende Animationen appweit etwas beschleunigen (kürzere Dauern, einheitlich).
 - **Neu:** Scrubber im Sting in der Kanalfarbe (statt fester Akzentfarbe).
 - Weiter offen: OTT-Presets prüfen, Projekt-Sample-Crate, Dualfilter-/Wavetable-Visualiser, Branch-Aufräumen, `STAENDE.md` (bewährt: `42ec84a`; Sting/Delay-Build `22002db`, Lauf 49164850275).
+
+### Sting-Perfektionsbuild (Plan, Feedback Tag 14.12., noch nicht gebaut; weiteres Feedback folgt)
+- **Slides schöner:** geschwungene, verjüngte Linie statt eckiger Strecke; Noten laufen sichtbar ineinander über.
+- **Modulationspunkt:** der Mod-Ring der LFO-Ziele bekommt den Live-Punkt (der Engine-Wert des LFO geht über die Analyse an die Karte, `Modulation.now`).
+- **Expand-Animation app-weit:** Inhalt bleibt während der Höhenanimation sichtbar (`shown` in `ui/rack.rs` blendet ihn bisher aus), Feder mit leichtem Überschwingen (Material-3-expressive-Gefühl), Inhalt wird auf die Kartenhöhe geclippt.
+- **FILL:** sichtbar machen (Knopf leuchtet bis zum Fill-Takt, Marker in der Roll) und den Fill hörbarer machen.
+- **Automation:** alle Sting-Parameter und alle Scrubber automatisierbar (Scrubber ins Automations-Menü).
+- Optional: Ratchet-Reihe unter TIE (selbst wählen, welche Steps ratschen).
