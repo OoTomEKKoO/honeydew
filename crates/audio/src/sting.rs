@@ -808,53 +808,80 @@ impl Sting {
         }
     }
 
-    /// Bends step `n` of the bar that plays a fill: returns the octave jump (semitones) and whether it ratchets.
-    /// The fill number is the seed, so one number always gives the same variation of whatever the pattern is.
-    fn fill_step(&self, n: i64, per_bar: i64, step: &mut Step) -> (i32, bool) {
-        let num = ((self.p(FILL_NUM) * (FILLS - 1) as f32).round() as u64).min(FILLS as u64 - 1);
-        let bar = n.div_euclid(per_bar) as u64;
-        let h = |k: u64| unit(n as u64 * 53 + bar * 977 + num * 7919 + k * 13 + 5);
-        let top = degrees(scale_index(self.p(SCALE))) as i32;
-        let in_bar = n.rem_euclid(per_bar);
-        // The last quarter of the bar runs up (even numbers) or down (odd) through the scale: the classic roll-off.
-        let tail = in_bar >= per_bar - (per_bar / 4).max(1);
-        if tail {
-            let at = (in_bar - (per_bar - (per_bar / 4).max(1))) as i32;
-            let span = (per_bar / 4).max(1) as i32;
-            let degree = if num.is_multiple_of(2) {
-                top / 2 + at * top / (2 * span)
-            } else {
-                top - 1 - at * top / span
-            };
-            step.rest = false;
-            step.degree = degree.clamp(0, top - 1) as u8;
-            step.slide = false;
-            step.accent = at == span - 1 || h(9) < 0.3;
-            return (0, h(10) < 0.4);
-        }
-        if step.rest {
-            // A pause turns into a note now and then.
-            if h(1) < 0.3 {
-                step.rest = false;
-                step.degree = (h(2) * top as f32) as u8 % top as u8;
-                step.accent = h(3) < 0.4;
+    /// The step a fill plays at pattern position `at`: built only from parts of the pattern that is written (its own
+    /// notes, rests and accents moved around), never from new notes. The fill number picks the way: its low two bits
+    /// the arrangement (rotate, reverse the second half, stutter the end, mirror), its high two bits the dressing
+    /// (nothing, the accents taken from elsewhere in the pattern, ratchets and an octave on the pattern's top note, or
+    /// both and rests from elsewhere). So one number gives another fill for every pattern, and the same one always
+    /// the same for the same pattern. Returns the step, an octave jump (semitones) and whether it ratchets.
+    fn fill_step(&self, at: usize, length: usize, pattern: &[Step; STEPS]) -> (Step, i32, bool) {
+        let num = ((self.p(FILL_NUM) * (FILLS - 1) as f32).round() as usize).min(FILLS - 1);
+        let (way, dress) = (num % 4, num / 4);
+        let len = length.max(1);
+        let h = |k: u64| unit(num as u64 * 7919 + k * 131 + len as u64 * 17);
+        // The pattern's own notes, to pick a phrase to repeat from.
+        let notes: Vec<usize> = (0..len).filter(|&i| !pattern[i].rest).collect();
+        let tail = (len / 4).max(1);
+        let in_tail = at + tail >= len;
+        let source = match way {
+            // Rotate: every step takes the one a few places on.
+            0 => (at + 1 + (h(1) * (len.max(2) - 1) as f32) as usize) % len,
+            // Reverse the second half of the pattern.
+            1 if at >= len / 2 => len / 2 + (len - 1 - at),
+            1 => at,
+            // Stutter: the end repeats two steps of the pattern's own, back and forth.
+            2 if in_tail && !notes.is_empty() => {
+                let first = notes[(h(2) * notes.len() as f32) as usize % notes.len()];
+                let second = notes[(h(3) * notes.len() as f32) as usize % notes.len()];
+                if (at + tail - len).is_multiple_of(2) {
+                    first
+                } else {
+                    second
+                }
             }
-        } else if h(4) < 0.7 {
-            let shift = if h(5) < 0.5 { -1 } else { 1 } * (1 + (h(6) * 3.0) as i32);
-            step.degree = (i32::from(step.degree) + shift).clamp(0, top - 1) as u8;
+            2 => at,
+            // Mirror: the whole pattern backwards, or every second step twice.
+            _ if num % 8 < 4 => len - 1 - at,
+            _ => at / 2 * 2,
+        };
+        let mut step = pattern[source.min(STEPS - 1)];
+        // The dressing.
+        if dress == 1 || dress == 3 {
+            // The accents of another place of the pattern.
+            let accents = pattern[(at + len / 2 + 1 + (h(4) * 3.0) as usize) % len].accent;
+            step.accent = accents && !step.rest;
         }
-        if h(7) < 0.35 {
-            step.accent = !step.accent;
+        if dress == 3 {
+            // A rest of another place of the pattern.
+            if pattern[(at + 3) % len].rest && h(5) < 0.5 {
+                step.rest = true;
+            }
         }
+        let mut octave = 0;
+        let mut ratchet = false;
+        if dress >= 2 {
+            // The pattern's top note jumps an octave; the last steps ratchet.
+            let top = (0..len)
+                .filter(|&i| !pattern[i].rest)
+                .map(|i| pattern[i].degree)
+                .max();
+            if top == Some(step.degree) && !step.rest {
+                octave = 12;
+            }
+            ratchet = in_tail && !step.rest;
+        }
+        // A slide would run into a note the fill moved: the fill's steps are struck.
         step.slide = false;
-        (if h(8) < 0.18 { 12 } else { 0 }, h(11) < 0.3)
+        (step, octave, ratchet)
     }
 
     /// Starts step `n`: its note, a slide into it or the end of what sounded.
     fn start_step(&mut self, n: i64, rate: f64) {
         let length = length_of(self.p(LENGTH)) as i64;
         let slot = slot_of(self.p(SLOT));
-        let mut step = read_pattern(&self.params, slot)[self.position(n, rate, length) as usize];
+        let pattern = read_pattern(&self.params, slot);
+        let at = self.position(n, rate, length) as usize;
+        let mut step = pattern[at];
         let per_bar = (4.0 / rate).round().max(1.0) as i64;
         let in_fill = self.fill_bar == Some(n.div_euclid(per_bar));
         // Types vary the pattern: the same variation on every playing of the bar.
@@ -874,7 +901,7 @@ impl Sting {
         let mut fill_octave = 0;
         let mut fill_ratchet = false;
         if in_fill {
-            (fill_octave, fill_ratchet) = self.fill_step(n, per_bar, &mut step);
+            (step, fill_octave, fill_ratchet) = self.fill_step(at, length as usize, &pattern);
         }
         self.view[2] = f32::from(u8::from(in_fill));
         self.retrig = None;
@@ -1289,6 +1316,55 @@ mod tests {
         assert_eq!(a, a2, "the same number must sound the same");
         assert_ne!(a, plain, "a fill must change the bar");
         assert_ne!(a, b, "another number must be another fill");
+    }
+
+    #[test]
+    fn a_fill_only_rearranges_the_pattern_that_is_written() {
+        let mut sting = Sting::new(FS);
+        // A pattern of its own: degrees 2, 5 and 6 and some rests.
+        let mine = [
+            (false, 2, true),
+            (true, 0, false),
+            (false, 5, false),
+            (false, 2, false),
+            (true, 0, false),
+            (false, 6, true),
+            (false, 5, false),
+            (true, 0, false),
+        ];
+        for (i, &(rest, degree, accent)) in mine.iter().enumerate() {
+            let step = if rest {
+                Step::REST
+            } else {
+                Step::note(degree, accent, false)
+            };
+            sting.set_parameter(PATTERN0 + i, encode(step));
+        }
+        sting.set_parameter(LENGTH, length_value(8));
+        let pattern = read_pattern(&sting.params, 0);
+        let mut seen = std::collections::BTreeSet::new();
+        for num in 0..FILLS {
+            sting.set_parameter(FILL_NUM, num as f32 / (FILLS - 1) as f32);
+            let steps: Vec<(Step, i32, bool)> =
+                (0..8).map(|at| sting.fill_step(at, 8, &pattern)).collect();
+            for (step, _, _) in &steps {
+                assert!(
+                    step.rest || [2, 5, 6].contains(&step.degree),
+                    "fill {num} made a note the pattern does not have"
+                );
+            }
+            seen.insert(
+                steps
+                    .iter()
+                    .map(|s| (s.0.rest, s.0.degree, s.0.accent))
+                    .collect::<Vec<_>>(),
+            );
+        }
+        assert!(
+            seen.len() >= 12,
+            "the 16 fills are too alike: {}",
+            seen.len()
+        );
     }
 
     /// A Sting playing `steps` (degree, accent, slide, tie) on slot A, 2 steps long.
