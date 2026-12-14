@@ -50,10 +50,13 @@ fn own(type_id: u16, name: &str) -> Option<&'static str> {
             "Welcher Fill beim Drücken von FILL kommt (1 bis 16). Jede Nummer ist eine feste Abwandlung deines Patterns: gleiche Nummer, gleicher Fill. Jeder Druck würfelt eine neue Nummer; automatisierbar."
         }
         (sting::STING, "Shift Mode") => {
-            "Ring: das Signal mal einer Sinusschwingung (metallisch). Shift: alle Töne um gleich viele Hz verschoben (unharmonisch). Pitch: um einen Halbtonabstand höher oder tiefer."
+            "Ring: das Signal mal einer Sinusschwingung (metallisch). Shift: alle Töne um gleich viele Hz verschoben (unharmonisch). FM: der Ton biegt seine eigene Verzögerung, also moduliert er sich selbst. Sine: eine Sinusschwingung, deren Phase vom Ton verbogen wird."
         }
         (sting::STING, "Shift Amount") => {
-            "Ring: Frequenz der Schwingung (20 Hz bis 4 kHz). Shift: Verschiebung in Hz, Mitte = keine. Pitch: Intervall von minus 12 bis plus 12 Halbtönen, Mitte = keins."
+            "Ring: Frequenz der Schwingung (20 Hz bis 4 kHz). Shift: Verschiebung in Hz, Mitte = keine. FM: Stärke der Verbiegung. Sine: Frequenz der Sinusschwingung (20 Hz bis 4 kHz)."
+        }
+        (sting::STING, "Osc Bank") => {
+            "Die Wellenform-Familie. ACID ist Puls bis Säge wie beim 303; die anderen nutzen den WAVE-Regler anders: Sinus zur Säge, Wellenfalten, FM (Index), Hard-Sync, Resonanz-Säge, Dreieck zum Puls, Orgel-Obertöne, Ring und Digital-Stufen."
         }
         (sting::STING, "Swing") => "Hält jeden zweiten Step zurück: shuffle-Gefühl.",
         (sting::STING, "Sub") => {
@@ -109,7 +112,7 @@ fn own(type_id: u16, name: &str) -> Option<&'static str> {
             "Wie lang jeder Ton im Step klingt (10 bis 100 Prozent). Gebundene Töne (TIE) und Slides ignorieren das."
         }
         (sting::STING, "LFO Shape") => {
-            "Die Form des LFO: Sinus, Dreieck, Säge, Rechteck oder Zufallsstufen (S&H)."
+            "Die Form des LFO: Sinus, Dreieck, Säge, Rechteck, Zufallsstufen im Takt (S&H, nur synchron) oder NOTE: bei jedem neu angeschlagenen Ton ein neuer Zufallswert (Slides und gebundene Töne behalten ihn)."
         }
         (sting::STING, "LFO Sync") => {
             "FREE läuft mit der Rate frei in Hz. Die Brüche (1/16 bis 4 Takte) laufen im Tempo des Songs."

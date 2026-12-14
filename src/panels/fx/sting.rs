@@ -24,8 +24,10 @@ const SCRUB: f32 = 1.3;
 /// The air inside a group's soft backdrop, above and below its rows, and the gap between groups.
 const PAD: f32 = 0.4;
 const KNOBS: f32 = 2.8;
+/// The waveform row on the SOUND page (the bank switch and the WAVE slider).
+const WAVE_ROW: f32 = 2.0;
 /// The card's height in U, the same on every page (the SOUND page is the fullest).
-pub const HEIGHT: f32 = 21.5;
+pub const HEIGHT: f32 = 21.5 + 0.4;
 /// With `EXPAND` the card is this much taller on every page, for the roll (which only SEQ shows).
 pub const EXPANDED_HEIGHT: f32 = HEIGHT + 6.0;
 /// The semitones the roll shows: two octaves and the top note.
@@ -159,28 +161,32 @@ pub(in crate::panels) fn panel() -> Panel {
                         knob_cell(33, "ATTACK", s::ENV_ATTACK),
                         knob_cell(34, "CURVE", s::ENV_CURVE),
                         knob_cell(37, "WOBBLE", s::WOBBLE),
-                        // The filter type and, under it, the oscillator's waveform (saw to pulse).
-                        vstack([
-                            display(29).draw(filter_scrub).h(Size::U(SCRUB + 0.3)),
-                            h_slider(26, "WAVE").p(1),
-                        ])
-                        .w(Size::Flex(3.0)),
+                        // The filter type.
+                        display(29).draw(filter_scrub).w(Size::Flex(3.0)),
                     ]),
                 ]),
             )
-            .h(Size::U(7.6)),
+            .h(Size::U(6.0)),
             group(
                 38,
-                hstack([
-                    knob_cell(27, "SUB", s::SUB),
-                    knob_cell(28, "DETUNE", s::DETUNE),
-                    knob_cell(35, "UNISON", s::UNISON),
-                    knob_cell(36, "NOISE", s::NOISE),
-                    knob_cell(39, "PW", 11),
-                    knob_cell(30, "SLIDE TIME", s::SLIDE_TIME),
+                vstack([
+                    // The waveform: its bank (a scrub switch) and, beside it, the knob that morphs inside the bank.
+                    hstack([
+                        display(74).draw(bank_scrub).w(Size::Flex(1.0)),
+                        h_slider(26, "WAVE").p(1).w(Size::Flex(1.0)),
+                    ])
+                    .h(Size::U(WAVE_ROW)),
+                    hstack([
+                        knob_cell(27, "SUB", s::SUB),
+                        knob_cell(28, "DETUNE", s::DETUNE),
+                        knob_cell(35, "UNISON", s::UNISON),
+                        knob_cell(36, "NOISE", s::NOISE),
+                        knob_cell(39, "PW", 11),
+                        knob_cell(30, "SLIDE TIME", s::SLIDE_TIME),
+                    ]),
                 ]),
             )
-            .h(Size::U(4.0)),
+            .h(Size::U(4.0 + WAVE_ROW)),
             group(
                 40,
                 vstack([
@@ -264,6 +270,27 @@ fn mode_scrub(
 ) -> Vec<usize> {
     let r = Rect::from_center_size(rect.center(), vec2(rect.width(), cx.m.u(SCRUB)));
     scrub_row(ui, cx, id, r, module, ink, &[spec])
+}
+
+/// The oscillator's bank as a scrub switch.
+fn bank_scrub(
+    ui: &mut Ui,
+    cx: &UiCtx,
+    id: Id,
+    rect: Rect,
+    module: &mut ModuleInstance,
+    _: &mut PanelState,
+    ink: Color32,
+) -> Vec<usize> {
+    mode_scrub(
+        ui,
+        cx,
+        id,
+        rect,
+        module,
+        ink,
+        names(s::BANK, "OSC", &honeydew_audio::transistor_bass::BANKS),
+    )
 }
 
 fn shift_scrub(
@@ -363,7 +390,7 @@ fn scrubs_lfo(
     _: &mut PanelState,
     ink: Color32,
 ) -> Vec<usize> {
-    let shapes = ["SINE", "TRI", "SAW", "SQUARE", "S&H"];
+    let shapes = ["SINE", "TRI", "SAW", "SQUARE", "S&H", "NOTE"];
     let syncs = [
         "FREE", "1/16", "1/8", "1/4", "1/2", "1 BAR", "2 BARS", "4 BARS",
     ];

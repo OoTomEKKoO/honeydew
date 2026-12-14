@@ -111,7 +111,9 @@ pub const FILL_NUM: usize = PATTERN_END + 39;
 pub const SHIFT_MODE: usize = PATTERN_END + 40;
 pub const SHIFT_AMT: usize = PATTERN_END + 41;
 pub const SHIFT_MIX: usize = PATTERN_END + 42;
-pub const PARAMS: usize = PATTERN_END + 43;
+/// The oscillator bank ([`crate::transistor_bass::BANKS`]); the WAVE knob morphs inside it.
+pub const BANK: usize = PATTERN_END + 43;
+pub const PARAMS: usize = PATTERN_END + 44;
 /// How many fills there are.
 pub const FILLS: usize = 16;
 /// How many seeds the Seed switch has.
@@ -569,6 +571,9 @@ pub struct Sting {
     cycles: i64,
     /// How often the steps started over: the Random direction draws another order each time.
     run: u64,
+    /// The Note LFO: the value (−1 … 1) rolled for the last note that struck anew, and whether the last step held.
+    note_value: f32,
+    prev_hold: bool,
     /// The length of a ratchet's hits, in steps (set by the step that ratchets).
     ratchet_len: f64,
 }
@@ -600,6 +605,8 @@ impl Sting {
             sent: [f32::NAN; 14],
             cycles: 0,
             run: 0,
+            note_value: 0.0,
+            prev_hold: false,
             ratchet_len: 0.22,
         }
     }
@@ -642,7 +649,10 @@ impl Sting {
 
     /// The LFO's value (−1…1) at song beat `beat`, the free one running on by `dt` seconds.
     fn lfo_value(&mut self, beat: f64, dt: f64) -> f32 {
+        let shape = ((self.p(LFO_SHAPE) * 5.0).round() as usize).min(5);
         let sync = ((self.p(LFO_SYNC) * 7.0).round() as usize).min(7);
+        // Sample and hold only makes sense on the grid: a free S&H plays 1/8 instead.
+        let sync = if shape == 4 && sync == 0 { 2 } else { sync };
         let cycle = [0.0, 0.25, 0.5, 1.0, 2.0, 4.0, 8.0, 16.0][sync];
         let (phase, count) = if sync == 0 {
             let hz = 0.05 * 400f64.powf(f64::from(self.p(12)));
@@ -652,7 +662,7 @@ impl Sting {
             ((beat / cycle).rem_euclid(1.0), (beat / cycle).floor())
         };
         let p = phase as f32;
-        match ((self.p(LFO_SHAPE) * 4.0).round() as usize).min(4) {
+        match shape {
             0 => (std::f32::consts::TAU * p).sin(),
             1 => {
                 if p < 0.25 {
@@ -671,6 +681,8 @@ impl Sting {
                     -1.0
                 }
             }
+            // Note: the value rolled for the last note that struck (slides and ties keep it).
+            5 => self.note_value,
             // Sample and hold: a new value each cycle (the free one counts its own wraps by the phase's quarter).
             _ => {
                 let n = if sync == 0 {
@@ -712,6 +724,7 @@ impl Sting {
             (self.p(param) + k.map_or(0.0, |k| self.mods[k])).clamp(0.0, 1.0)
         };
         Extras {
+            bank: ((self.p(BANK) * 12.0).round() as u8).min(12),
             sub: modded(SUB),
             detune: modded(DETUNE),
             filter_mode: ((self.p(SLOPE) * 9.0).round() as u8).min(9),
@@ -750,7 +763,7 @@ impl Sting {
             res_freq: at(RES_FREQ),
             res_fb: self.p(RES_FB),
             res_mix: self.p(RES_MIX),
-            shift: ((self.p(SHIFT_MODE) * 3.0).round() as u8).min(3),
+            shift: ((self.p(SHIFT_MODE) * 4.0).round() as u8).min(4),
             shift_amt: self.p(SHIFT_AMT),
             shift_mix: self.p(SHIFT_MIX),
             space: ((self.p(MOD_MODE) * 3.0).round() as u8).min(3),
@@ -907,6 +920,7 @@ impl Sting {
         self.retrig = None;
         let key_before = self.sounding.map(|(k, _)| k);
         if step.rest {
+            self.prev_hold = false;
             if let Some(k) = key_before {
                 self.voice.note_off(k);
                 self.sounding = None;
@@ -928,6 +942,12 @@ impl Sting {
         // A tie holds the gate open into the next step, a slide too (and glides): neither starts the envelopes again.
         let tied = tie_mask(&self.params, slot) >> at & 1 == 1 && at + 1 < length as usize;
         let hold = step.slide || tied;
+        // A note that strikes anew (not a slide into it, not a tie, not the same key held on) rolls the Note LFO.
+        if !self.prev_hold && key_before != Some(key) {
+            self.note_value =
+                unit(n as u64 * 0x9E37 + bar * 7 + u64::from(self.run as u32) + 0x401E) * 2.0 - 1.0;
+        }
+        self.prev_hold = hold;
         if key_before == Some(key) {
             // The same key held on: it simply goes on (a 303 does not strike a slide into its own pitch again).
         } else {
@@ -942,13 +962,8 @@ impl Sting {
             && (fill_ratchet
                 || self.p(RATCHET) > 0.0
                     && unit(n as u64 * 131 + bar * 7 + 9) < self.p(RATCHET) * 0.5);
-        // Gate: 10 … 100 % of the step for a note that is not held.
-        // At the top the note holds on into the next step (legato) instead of ending a hair before it.
-        let gate = if self.p(GATE) >= 0.98 {
-            1.05
-        } else {
-            0.1 + 0.9 * f64::from(self.p(GATE))
-        };
+        // Gate: 10 … 98 % of the step (the knob's top is 98 %: a note that never lets go smears into the next).
+        let gate = 0.1 + 0.88 * f64::from(self.p(GATE));
         if ratcheted {
             self.ratchet_len = 0.4 * gate;
             self.retrig = Some((start + 0.5 * rate, key, velocity * 0.85));
@@ -961,6 +976,7 @@ impl Sting {
 
     fn stop(&mut self) {
         self.retrig = None;
+        self.prev_hold = false;
         if let Some((k, _)) = self.sounding.take() {
             self.voice.note_off(k);
         }
@@ -1316,6 +1332,68 @@ mod tests {
         assert_eq!(a, a2, "the same number must sound the same");
         assert_ne!(a, plain, "a fill must change the bar");
         assert_ne!(a, b, "another number must be another fill");
+    }
+
+    /// The Note LFO rolls once per note that strikes anew: a note slid into keeps the value of the one before.
+    #[test]
+    fn the_note_lfo_rolls_for_every_new_note_but_not_for_slides() {
+        let mut sting = Sting::new(FS);
+        let steps = [
+            Step::note(0, false, true),
+            Step::note(2, false, false),
+            Step::note(4, false, false),
+            Step::note(5, false, false),
+        ];
+        for (i, s) in steps.iter().enumerate() {
+            sting.set_parameter(PATTERN0 + i, encode(*s));
+        }
+        sting.set_parameter(LENGTH, length_value(4));
+        sting.set_parameter(TYPES, 0.0);
+        sting.set_parameter(RATCHET, 0.0);
+        sting.note_on(48, 1.0, 0.5);
+        sting.set_parameter(LFO_SHAPE, 1.0);
+        sting.set_parameter(LFO_AMT0, 1.0);
+        let mut seen = Vec::new();
+        let (mut l, mut r) = (vec![0.0; 480], vec![0.0; 480]);
+        for i in 0..200 {
+            sting.process(
+                &mut l,
+                &mut r,
+                context(true, i as f64 * 480.0 / f64::from(FS) * 2.0),
+            );
+            seen.push(sting.mods[0]);
+        }
+        let mut runs = 1;
+        for w in seen.windows(2) {
+            if (w[0] - w[1]).abs() > 1e-6 {
+                runs += 1;
+            }
+        }
+        // 2 s are 16 steps (4 bars): three values per bar, since the slid step shares its value.
+        assert!((10..=13).contains(&runs), "{runs} runs");
+        assert!(seen.iter().any(|v| v.abs() > 0.05));
+    }
+
+    /// Every oscillator bank plays through the whole Sting and sounds different from the acid one.
+    #[test]
+    fn every_oscillator_bank_plays_and_sounds_different() {
+        let render_bank = |bank: usize| {
+            let mut sting = two_steps(Step::note(0, false, false), false, 0.8);
+            sting.set_parameter(BANK, bank as f32 / 12.0);
+            sting.set_parameter(1, 0.6);
+            render(&mut sting, 0.5)
+        };
+        let acid = render_bank(0);
+        for bank in 1..crate::transistor_bass::BANKS.len() {
+            let x = render_bank(bank);
+            assert!(
+                x.iter().all(|v| v.is_finite() && v.abs() < 8.0),
+                "bank {bank}"
+            );
+            assert!(energy(&x) > 1e-6, "bank {bank} is silent");
+            let diff: f32 = x.iter().zip(&acid).map(|(a, b)| (a - b).abs()).sum();
+            assert!(diff > 1.0, "bank {bank} sounds like acid");
+        }
     }
 
     #[test]

@@ -127,7 +127,11 @@ static PARAM_SPECS: [P; s::PARAMS] = {
         p[s::TIE0 + t] = P::plain("", 0.0);
         t += 1;
     }
-    p[s::LFO_SHAPE] = P::menu("LFO Shape", 0.0, &["Sine", "Tri", "Saw", "Square", "S&H"]);
+    p[s::LFO_SHAPE] = P::menu(
+        "LFO Shape",
+        0.0,
+        &["Sine", "Tri", "Saw", "Square", "S&H", "Note"],
+    );
     p[s::LFO_SYNC] = P::menu(
         "LFO Sync",
         0.0,
@@ -166,7 +170,26 @@ static PARAM_SPECS: [P; s::PARAMS] = {
     p[s::RES_FREQ] = P::cont("Res Freq", s::DEFAULTS[s::RES_FREQ], PERCENT);
     p[s::RES_FB] = P::cont("Res FB", s::DEFAULTS[s::RES_FB], PERCENT);
     p[s::RES_MIX] = P::cont("Res Mix", s::DEFAULTS[s::RES_MIX], PERCENT);
-    p[s::SHIFT_MODE] = P::menu("Shift Mode", 0.0, &["Off", "Ring", "Shift", "Pitch"]);
+    p[s::SHIFT_MODE] = P::menu("Shift Mode", 0.0, &["Off", "Ring", "Shift", "FM", "Sine"]);
+    p[s::BANK] = P::menu(
+        "Osc Bank",
+        0.0,
+        &[
+            "Acid",
+            "Sine>Saw",
+            "Fold",
+            "FM 1:1",
+            "FM 1:2",
+            "FM 1:3",
+            "FM 1:5",
+            "Sync",
+            "Reso",
+            "Tri>Pulse",
+            "Organ",
+            "Ring",
+            "Digital",
+        ],
+    );
     p[s::SHIFT_AMT] = P::cont("Shift Amount", s::DEFAULTS[s::SHIFT_AMT], PERCENT);
     p[s::SHIFT_MIX] = P::cont("Shift Mix", s::DEFAULTS[s::SHIFT_MIX], PERCENT);
     p[s::MOD_MODE] = P::menu("Mod Mode", 0.0, &["Off", "Chorus", "Flanger", "Widener"]);

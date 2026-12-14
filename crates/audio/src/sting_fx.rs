@@ -29,7 +29,7 @@ pub struct FxSettings {
     pub res_freq: f32,
     pub res_fb: f32,
     pub res_mix: f32,
-    /// 0 Off, 1 Ring, 2 Shift, 3 Pitch.
+    /// 0 Off, 1 Ring, 2 Shift, 3 FM, 4 Sine.
     pub shift: u8,
     pub shift_amt: f32,
     pub shift_mix: f32,
@@ -72,7 +72,7 @@ pub const RES_MODES: [&str; 10] = [
 ];
 
 /// The shifter's modes.
-pub const SHIFT_MODES: [&str; 4] = ["OFF", "RING", "SHIFT", "PITCH"];
+pub const SHIFT_MODES: [&str; 5] = ["OFF", "RING", "SHIFT", "FM", "SINE"];
 
 /// The two all-pass chains of a Hilbert pair, as coefficients a² (Olli Niemitalo's 12-pole design): their outputs are
 /// 90° apart over the whole audio band.
@@ -158,10 +158,16 @@ pub struct StingFx {
     lfo: f32,
     /// The ring modulator's and the shifter's oscillator (0 … 1) and the pitch shifter's read phase.
     shift_phase: f32,
-    pitch_phase: f32,
+    /// The modes now running (grit, resonator, shift, space), how far each stage is faded in (0 … 1), and the knobs
+    /// smoothed toward the settings, so that a switch or a turn never clicks (`None` until the first block).
+    cur: [u8; 4],
+    gate: [f32; 4],
+    smooth: Option<FxSettings>,
 }
 
 /// The pitch shifter's window, seconds.
+/// The frames per chunk the knobs are smoothed over.
+const CHUNK: usize = 16;
 const PITCH_WINDOW_S: f32 = 0.04;
 /// The longest comb delay: 40 Hz.
 const COMB_MIN_HZ: f32 = 40.0;
@@ -186,7 +192,9 @@ impl StingFx {
             sweep: 0.0,
             lfo: 0.0,
             shift_phase: 0.0,
-            pitch_phase: 0.0,
+            cur: [0; 4],
+            gate: [1.0; 4],
+            smooth: None,
         }
     }
 
@@ -211,10 +219,71 @@ impl StingFx {
         s.on && (matches!(s.grit, 1 | 3 | 4 | 5) || s.res > 0 || s.shift > 0 || s.space > 0)
     }
 
+    /// Runs the page over a block: in chunks of [`CHUNK`] frames the knobs glide toward their settings, and a stage that
+    /// changes its mode fades out, switches while silent and fades in again (about 3 ms each way).
     pub fn process(&mut self, left: &mut [f32], right: &mut [f32], s: &FxSettings) {
-        if !Self::is_active(s) {
+        let frames = left.len().min(right.len());
+        let want = [
+            if s.on && matches!(s.grit, 1 | 3 | 4 | 5) {
+                s.grit
+            } else {
+                0
+            },
+            if s.on { s.res } else { 0 },
+            if s.on { s.shift } else { 0 },
+            if s.on { s.space } else { 0 },
+        ];
+        if want == [0; 4] && self.cur == [0; 4] {
+            self.smooth = Some(*s);
             return;
         }
+        let k = 1.0 - (-(CHUNK as f32) / (self.fs * 0.012)).exp();
+        let step = CHUNK as f32 / (self.fs * 0.003);
+        let mut at = 0;
+        while at < frames {
+            let end = (at + CHUNK).min(frames);
+            let sm = self.smooth.get_or_insert(*s);
+            let glide = |a: &mut f32, b: f32| *a += (b - *a) * k;
+            glide(&mut sm.drive, s.drive);
+            glide(&mut sm.drive_hp, s.drive_hp);
+            glide(&mut sm.grit_mix, s.grit_mix);
+            glide(&mut sm.vol, s.vol);
+            glide(&mut sm.res_freq, s.res_freq);
+            glide(&mut sm.res_fb, s.res_fb);
+            glide(&mut sm.res_mix, s.res_mix);
+            glide(&mut sm.shift_amt, s.shift_amt);
+            glide(&mut sm.shift_mix, s.shift_mix);
+            glide(&mut sm.rate, s.rate);
+            glide(&mut sm.depth, s.depth);
+            glide(&mut sm.space_mix, s.space_mix);
+            let mut local = *sm;
+            for (j, &wanted) in want.iter().enumerate() {
+                if wanted != self.cur[j] {
+                    self.gate[j] -= step;
+                    if self.gate[j] <= 0.0 {
+                        self.gate[j] = 0.0;
+                        self.cur[j] = wanted;
+                    }
+                } else {
+                    self.gate[j] = (self.gate[j] + step).min(1.0);
+                }
+            }
+            local.on = true;
+            local.grit = self.cur[0];
+            local.res = self.cur[1];
+            local.shift = self.cur[2];
+            local.space = self.cur[3];
+            local.grit_mix *= self.gate[0];
+            local.res_mix *= self.gate[1];
+            local.shift_mix *= self.gate[2];
+            local.space_mix *= self.gate[3];
+            self.run(&mut left[at..end], &mut right[at..end], &local);
+            at = end;
+        }
+    }
+
+    /// The stages over one chunk with settled settings.
+    fn run(&mut self, left: &mut [f32], right: &mut [f32], s: &FxSettings) {
         let frames = left.len().min(right.len());
         let fs = self.fs;
         let drive = s.drive.clamp(0.0, 1.0);
@@ -230,18 +299,14 @@ impl StingFx {
         for i in 0..frames {
             self.sweep = (self.sweep + 0.3 / fs).fract();
             self.lfo = (self.lfo + rate_hz / fs).fract();
-            // The shifter's oscillator and the pitch shifter's read phase move once per frame, for both channels.
+            // The shifter's oscillator moves once per frame, for both channels.
             if s.shift > 0 {
                 let amt = s.shift_amt.clamp(0.0, 1.0);
                 let hz = match s.shift {
-                    1 => 20.0 * 200f32.powf(amt),
+                    1 | 4 => 20.0 * 200f32.powf(amt),
                     _ => (amt - 0.5) * 2000.0,
                 };
                 self.shift_phase = (self.shift_phase + hz / fs).rem_euclid(1.0);
-                // Pitch: ±12 semitones, the middle is none; the phase moves by (1 − ratio) over the window.
-                let ratio = ((amt - 0.5) * 24.0 / 12.0).exp2();
-                self.pitch_phase =
-                    (self.pitch_phase + (1.0 - ratio) / (PITCH_WINDOW_S * fs)).rem_euclid(1.0);
             }
             let input = [left[i], right[i]];
             let mut out = input;
@@ -359,25 +424,23 @@ impl StingFx {
                             let (sin, cos) = (TAU * self.shift_phase).sin_cos();
                             i * cos - q * sin
                         }
-                        _ => {
-                            // Pitch: two read heads on a delay line, crossfaded by a window, one going round as the
-                            // other fades.
+                        3 => {
+                            // FM: the tone bends its own delay time (0.2 … 5 ms), so it frequency-modulates itself.
                             let len = ch.pitch.len();
                             ch.pitch[ch.pitch_pos] = dry_in;
-                            let window = PITCH_WINDOW_S * fs;
-                            let mut out_v = 0.0;
-                            for head in 0..2 {
-                                let p = (self.pitch_phase + 0.5 * head as f32).fract();
-                                let delay = 2.0 + p * window;
-                                let read = (ch.pitch_pos as f32 + len as f32 - delay)
-                                    .rem_euclid(len as f32);
-                                let (j, f) = (read as usize % len, read.fract());
-                                let v = ch.pitch[j] + (ch.pitch[(j + 1) % len] - ch.pitch[j]) * f;
-                                let w = (PI * p).sin();
-                                out_v += v * w * w;
-                            }
+                            let swing_ms = 0.2 + 5.0 * s.shift_amt.clamp(0.0, 1.0);
+                            let delay =
+                                (0.5 + 0.5 * dry_in.clamp(-1.0, 1.0)) * swing_ms * 0.001 * fs + 2.0;
+                            let read =
+                                (ch.pitch_pos as f32 + len as f32 - delay).rem_euclid(len as f32);
+                            let (j, f) = (read as usize % len, read.fract());
+                            let v = ch.pitch[j] + (ch.pitch[(j + 1) % len] - ch.pitch[j]) * f;
                             ch.pitch_pos = (ch.pitch_pos + 1) % len;
-                            out_v
+                            v
+                        }
+                        _ => {
+                            // Sine: a sine of 20 Hz … 4 kHz whose phase the tone bends (three radians a unit).
+                            (TAU * self.shift_phase + 3.0 * dry_in.clamp(-1.5, 1.5)).sin()
                         }
                     };
                     x += (wet - x) * s.shift_mix.clamp(0.0, 1.0);
@@ -479,6 +542,7 @@ mod tests {
             (0, 0, 0, 1),
             (0, 0, 0, 2),
             (0, 0, 0, 3),
+            (0, 0, 0, 4),
         ] {
             let settings = FxSettings {
                 grit,
@@ -504,6 +568,50 @@ mod tests {
                 .map(|(a, b)| (a - b).abs())
                 .sum();
             assert!(diff > 1.0, "{grit} {res} {space} {shift} does nothing");
+        }
+    }
+
+    /// Switching a stage on while a tone plays must not click: no sample jumps by much more than the tone itself moves.
+    #[test]
+    fn switching_a_mode_on_does_not_click() {
+        for (grit, res, space, shift) in [
+            (1, 0, 0, 0),
+            (0, 5, 0, 0),
+            (0, 0, 2, 0),
+            (0, 0, 0, 1),
+            (0, 0, 0, 3),
+        ] {
+            let mut fx = StingFx::new(FS);
+            let tone = |i: usize| 0.4 * (TAU * 110.0 * i as f32 / FS).sin();
+            let mut out = Vec::new();
+            for block in 0..60 {
+                let mut l: Vec<f32> = (0..256).map(|i| tone(block * 256 + i)).collect();
+                let mut r = l.clone();
+                // Off for the first 20 blocks, then the stage comes on.
+                let s = FxSettings {
+                    on: block >= 20,
+                    grit,
+                    res,
+                    space,
+                    shift,
+                    grit_mix: 1.0,
+                    res_mix: 1.0,
+                    shift_mix: 1.0,
+                    space_mix: 1.0,
+                    ..FxSettings::default()
+                };
+                fx.process(&mut l, &mut r, &s);
+                out.extend(l);
+            }
+            let worst = out
+                .windows(2)
+                .skip(20 * 256)
+                .map(|w| (w[1] - w[0]).abs())
+                .fold(0.0, f32::max);
+            assert!(
+                worst < 0.9,
+                "{grit} {res} {space} {shift}: a step of {worst}"
+            );
         }
     }
 

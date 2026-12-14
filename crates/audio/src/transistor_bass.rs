@@ -182,11 +182,114 @@ impl SawMips {
     }
 }
 
-/// Output = pulse + (saw − pulse)·W, pulse = saw(φ) − saw(φ + pw).
-fn oscillator(mips: &SawMips, level: usize, phase: f32, pw: f32, waveform: f32) -> f32 {
-    let saw = mips.read(level, phase);
-    let pulse = saw - mips.read(level, wrap(phase + pw));
-    pulse + (saw - pulse) * waveform
+/// The oscillator banks Sting can pick (the WAVE knob morphs inside the bank; bank 0 is the 303's pulse to saw).
+pub const BANKS: [&str; 13] = [
+    "ACID",
+    "SINE>SAW",
+    "FOLD",
+    "FM 1:1",
+    "FM 1:2",
+    "FM 1:3",
+    "FM 1:5",
+    "SYNC",
+    "RESO",
+    "TRI>PULSE",
+    "ORGAN",
+    "RING",
+    "DIGITAL",
+];
+
+/// Output = pulse + (saw − pulse)·W, pulse = saw(φ) − saw(φ + pw); other banks see [`bank_oscillator`].
+fn oscillator(mips: &SawMips, level: usize, phase: f32, pw: f32, waveform: f32, bank: u8) -> f32 {
+    if bank == 0 {
+        let saw = mips.read(level, phase);
+        let pulse = saw - mips.read(level, wrap(phase + pw));
+        return pulse + (saw - pulse) * waveform;
+    }
+    bank_oscillator(mips, level, phase, pw, waveform, bank)
+}
+
+/// The sine of `phase` (cycles).
+fn sine(phase: f32) -> f32 {
+    (std::f32::consts::TAU * phase).sin()
+}
+
+/// Phase modulation: a carrier of `c` cycles, a modulator of `m` cycles per cycle of `phase`, index `index` capped so
+/// that the highest sideband (≈ m·(index + 1)) stays under the harmonics `max_h` the note can carry.
+fn fm(phase: f32, c: f32, m: f32, index: f32, max_h: f32) -> f32 {
+    let index = index.min((max_h / m - 1.0).max(0.0));
+    sine(phase * c + index * sine(phase * m) / std::f32::consts::TAU)
+}
+
+/// The banks other than the 303's. `w` (0…1) morphs inside the bank; every bank is band-limited for the note by the
+/// number of harmonics `level`'s table can carry (the sine banks cap their index or their partials by it).
+fn bank_oscillator(mips: &SawMips, level: usize, phase: f32, pw: f32, w: f32, bank: u8) -> f32 {
+    let max_h = (mips.len[level] as f32 * 0.5).clamp(1.0, 40.0);
+    let shifted = |octaves: f32| {
+        (level as f32 + 4.0 * octaves)
+            .round()
+            .clamp(0.0, (MIP_LEVELS - 1) as f32) as usize
+    };
+    match bank {
+        // A sine that grows into the saw.
+        1 => sine(phase) * (1.0 - w) + mips.read(level, phase) * w,
+        // A sine folded back on itself: more gain, more folds.
+        2 => {
+            let gain = 1.0 + w * 6.0f32.min(max_h * 0.5);
+            let y = sine(phase) * gain;
+            ((y + 1.0).rem_euclid(4.0) - 2.0).abs() - 1.0
+        }
+        // Two-operator FM; the WAVE knob is the index (0 a sine, 1 about six radians of modulation).
+        3 => fm(phase, 1.0, 1.0, w * 6.0, max_h),
+        4 => fm(phase, 1.0, 2.0, w * 6.0, max_h),
+        5 => fm(phase, 1.0, 3.0, w * 6.0, max_h),
+        6 => fm(phase, 1.0, 5.0, w * 4.0, max_h),
+        // Hard sync: the saw restarts `ratio` times per cycle of the note.
+        7 => {
+            let ratio = 1.0 + 4.0 * w;
+            0.9 * mips.read(shifted(ratio.log2()), wrap(phase * ratio))
+        }
+        // A resonant saw: a sine of k cycles under a falling window, so the knob sweeps a resonance up the spectrum.
+        8 => {
+            let k = (1.0 + w * 9.0).min(max_h - 2.0).max(1.0);
+            let (whole, frac) = (k.floor(), k.fract());
+            let v = sine(phase * whole) * (1.0 - frac) + sine(phase * (whole + 1.0)) * frac;
+            1.4 * v * (1.0 - phase)
+        }
+        // A triangle that turns into the pulse.
+        9 => {
+            let tri = 4.0 * (phase - 0.5).abs() - 1.0;
+            let saw = mips.read(level, phase);
+            let pulse = saw - mips.read(level, wrap(phase + pw));
+            tri * (1.0 - w) + pulse * w
+        }
+        // Drawbars: the fundamental and the octave, then more and more partials (3, 4, 6, 8) as the knob opens.
+        10 => {
+            let mut sum = sine(phase) + 0.6 * sine(phase * 2.0);
+            let mut weight = 1.6;
+            for (i, h) in [3.0f32, 4.0, 6.0, 8.0].into_iter().enumerate() {
+                let g = (w * 4.0 - i as f32).clamp(0.0, 1.0);
+                if h <= max_h && g > 0.0 {
+                    sum += g * 0.5 * sine(phase * h);
+                    weight += g * 0.5;
+                }
+            }
+            sum / weight.max(1.0) * 1.1
+        }
+        // A sine times a saw running 2 … 8 times faster: bell-like partials around the multiples.
+        11 => {
+            let r = (2.0 + 6.0 * w).min(max_h * 0.5).max(2.0);
+            let (whole, frac) = (r.floor(), r.fract());
+            let a = mips.read(shifted(whole.log2()), wrap(phase * whole));
+            let b = mips.read(shifted((whole + 1.0).log2()), wrap(phase * (whole + 1.0)));
+            1.2 * sine(phase) * (a * (1.0 - frac) + b * frac)
+        }
+        // A sine cut into steps: 64 steps (smooth) down to 2 (a hard square-ish stair).
+        _ => {
+            let steps = (64.0 * (-6.0 * w).exp2()).max(1.5);
+            (sine(phase) * steps).round() / steps
+        }
+    }
 }
 
 /// A one-pole bilinear (TPT) filter, g = tan(π·fc/fs).
@@ -219,6 +322,11 @@ impl OnePole {
         x - self.lp(x)
     }
 }
+
+const PEAK_A: f32 = 0.3;
+const BAND_A: f32 = 2.0;
+const BAND12_A: f32 = 1.0;
+const NOTCH_A: f32 = 2.0;
 
 /// The 4-pole diode-ladder approximation with HP160 in the feedback.
 #[derive(Clone, Copy)]
@@ -255,18 +363,20 @@ impl DiodeLadder {
         *y4 += b * (*y3 - 2.0 * *y4);
         // The ten filters of the Sting's menu (the old six keep their places 0, 2, 4, 5, 7, 9 of ten items).
         match mode {
-            1 => 2.0 * g * *y3,
-            2 => 2.0 * g * *y2,
-            // A 12 dB low-pass with a peak at the corner: the first two poles' difference added back.
-            3 => 2.0 * g * (*y2 + 0.6 * (*y1 - *y3)),
-            4 => 2.0 * g * *y1,
-            5 => 4.0 * g * (*y2 - *y4),
-            // A wide band-pass from the first three poles.
-            6 => 4.0 * g * (*y1 - *y3),
-            // The input minus the four poles: what the low-pass leaves out.
-            7 => input - 2.0 * g * *y4,
-            8 => input - 2.0 * g * *y2,
-            9 => input - 4.0 * g * (*y2 - *y4),
+            // At DC the four poles carry 1, 2, 3 and 4 times the first pole's input, so every low-pass is scaled to
+            // the same passband gain (2, as the 24 dB one) and every other shape is built to be zero where it must be.
+            1 => g * *y3,
+            2 => (2.0 / 3.0) * g * *y2,
+            // A 12 dB low-pass with a peak at the corner: a zero-DC difference of the poles added back.
+            3 => (2.0 / 3.0) * g * (*y2 + PEAK_A * (*y1 - 2.0 * *y3)),
+            4 => 0.5 * g * *y1,
+            // Band-passes: zero at DC (the poles' DC weights cancel) and falling again above the corner.
+            5 => BAND_A * g * (*y2 - 3.0 * *y4),
+            6 => BAND12_A * g * (*y1 - 2.0 * *y3),
+            // High-passes and the notch: the input minus a low-pass with unit DC gain, so DC is gone.
+            7 => input - g * *y4,
+            8 => input - (1.0 / 3.0) * g * *y2,
+            9 => input - NOTCH_A * g * (*y2 - 3.0 * *y4),
             _ => 2.0 * g * *y4,
         }
     }
@@ -329,6 +439,8 @@ impl Distortion {
 /// of them is computed: the Transistor Bass itself never sets them and sounds as it always did.
 #[derive(Clone, Copy)]
 pub struct Extras {
+    /// The oscillator bank (see [`BANKS`]); 0 is the 303's own.
+    pub bank: u8,
     /// 0…1: a square an octave under the note, mixed in before the filter.
     pub sub: f32,
     /// 0…1: a second saw a few cents up, mixed in before the filter.
@@ -361,6 +473,7 @@ pub struct Extras {
 impl Default for Extras {
     fn default() -> Self {
         Self {
+            bank: 0,
             sub: 0.0,
             detune: 0.0,
             filter_mode: 0,
@@ -529,6 +642,7 @@ impl TransistorBass {
             self.phase,
             pulse_width(p, self.lfo_phase),
             p[WAVEFORM],
+            self.extras.bank,
         );
         self.phase = wrap(self.phase + f / fs);
         self.lfo_phase = wrap(self.lfo_phase + self.lfo_step);
@@ -548,6 +662,7 @@ impl TransistorBass {
                     self.phase_detune,
                     pulse_width(p, self.lfo_phase),
                     p[WAVEFORM],
+                    x.bank,
                 );
                 self.phase_detune = wrap(self.phase_detune + f2 / fs);
                 mixed = (osc + x.detune * second) / (1.0 + 0.5 * x.detune);
@@ -564,6 +679,7 @@ impl TransistorBass {
                         self.phase_unison[k],
                         pulse_width(p, self.lfo_phase),
                         p[WAVEFORM],
+                        x.bank,
                     );
                     self.phase_unison[k] = wrap(self.phase_unison[k] + fu / fs);
                 }
@@ -885,16 +1001,91 @@ mod tests {
         }
     }
 
+    /// Every bank, at every morph, stays finite and inside a sane range over the whole keyboard, and each bank sounds
+    /// different from the 303's own.
+    #[test]
+    fn every_bank_is_finite_bounded_and_its_own() {
+        let mips = SawMips::get();
+        for bank in 1..BANKS.len() as u8 {
+            let mut differs = false;
+            for note in [24.0f32, 48.0, 72.0, 96.0, 108.0] {
+                let f = 440.0 * ((note - 69.0) / 12.0).exp2();
+                let level = SawMips::level(f, 48_000.0);
+                for w in [0.0f32, 0.25, 0.5, 0.75, 1.0] {
+                    for k in 0..64 {
+                        let phase = k as f32 / 64.0;
+                        let v = oscillator(mips, level, phase, 0.5, w, bank);
+                        assert!(
+                            v.is_finite() && v.abs() < 2.5,
+                            "bank {bank} note {note} w {w}: {v}"
+                        );
+                        differs |= (v - oscillator(mips, level, phase, 0.5, w, 0)).abs() > 0.05;
+                    }
+                }
+            }
+            assert!(differs, "bank {bank} equals the acid bank");
+        }
+    }
+
+    /// The ten filter types have the shape of their names (gain in dB at 20 … 1600 Hz, the corner near 200 Hz).
+    #[test]
+    fn the_filter_types_have_the_shape_of_their_names() {
+        let fs = 48_000.0f32;
+        let response = |mode: u8| -> Vec<f32> {
+            [20.0f32, 100.0, 300.0, 1600.0]
+                .into_iter()
+                .map(|hz| {
+                    let mut l = DiodeLadder::new(fs);
+                    let mut peak = 0.0f32;
+                    for i in 0..48_000 {
+                        let x = 0.1 * (std::f32::consts::TAU * hz * i as f32 / fs).sin();
+                        let y = l.process(x, 1000.0, 0.0, fs, mode);
+                        if i > 24_000 {
+                            peak = peak.max(y.abs());
+                        }
+                    }
+                    20.0 * (peak / 0.1).max(1e-6).log10()
+                })
+                .collect()
+        };
+        for mode in [0u8, 1, 2, 3, 4] {
+            let r = response(mode);
+            assert!(
+                r[0] > r[3] + 8.0 && (r[0] - 5.0).abs() < 3.0,
+                "low-pass {mode}: {r:?}"
+            );
+        }
+        for mode in [7u8, 8] {
+            let r = response(mode);
+            assert!(
+                r[3] > r[0] + 8.0 && r[3].abs() < 3.0,
+                "high-pass {mode}: {r:?}"
+            );
+        }
+        for mode in [5u8, 6] {
+            let r = response(mode);
+            assert!(
+                r[2] > r[0] + 6.0 && r[2] > r[3] + 3.0,
+                "band-pass {mode}: {r:?}"
+            );
+        }
+        let r = response(9);
+        assert!(
+            r[1] < r[0] - 3.0 && r[1] < r[3] - 3.0 && r[0].abs() < 3.0,
+            "notch: {r:?}"
+        );
+    }
+
     #[test]
     fn waveform_endpoints_are_pulse_and_saw() {
         let mips = SawMips::get();
         for phase in [0.1, 0.3, 0.6, 0.9] {
             // Saw: +1 → −1.
-            let saw = oscillator(mips, 0, phase, 0.5, 1.0);
+            let saw = oscillator(mips, 0, phase, 0.5, 1.0, 0);
             assert!((saw - (1.0 - 2.0 * phase)).abs() < 2e-3, "{saw}");
             // Pulse levels +2pw and 2pw − 2.
             for pw in [0.5, 0.25] {
-                let pulse = oscillator(mips, 0, phase, pw, 0.0);
+                let pulse = oscillator(mips, 0, phase, pw, 0.0, 0);
                 let expected = if phase < 1.0 - pw {
                     2.0 * pw
                 } else {
