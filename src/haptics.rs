@@ -72,13 +72,18 @@ impl Kind {
     }
 }
 
-fn enabled_id() -> Id {
-    Id::new("haptics_enabled")
+fn level_id() -> Id {
+    Id::new("haptics_level")
 }
 
-/// Sets from Settings `Haptic feedback`, once a frame.
+/// Sets from Settings `Haptic feedback:`, once a frame: 0 off, 1 Soft, 2 Medium, 3 Hard, 4 Strong.
+pub fn set_level(ctx: &Context, level: u8) {
+    ctx.data_mut(|d| d.insert_temp(level_id(), level));
+}
+
+/// Sets from a switch (the old setting): on is Medium.
 pub fn set_enabled(ctx: &Context, on: bool) {
-    ctx.data_mut(|d| d.insert_temp(enabled_id(), on));
+    set_level(ctx, if on { 2 } else { 0 });
 }
 
 /// Whether a tick is due at `now`, given the time of the last one and the gap (pure, for the tests).
@@ -88,10 +93,8 @@ pub fn due(last: Option<f64>, now: f64, gap: f64) -> bool {
 
 /// Plays `kind` unless off, too soon after the last of its kind, or outweighed in this frame.
 pub fn play(ctx: &Context, kind: Kind) {
-    if !ctx
-        .data(|d| d.get_temp::<bool>(enabled_id()))
-        .unwrap_or(false)
-    {
+    let level = ctx.data(|d| d.get_temp::<u8>(level_id())).unwrap_or(0);
+    if level == 0 {
         return;
     }
     let now = ctx.input(|i| i.time);
@@ -112,7 +115,7 @@ pub fn play(ctx: &Context, kind: Kind) {
                 d.insert_temp(heavy, now);
             }
         });
-        vibrate(kind);
+        vibrate(kind, level);
     }
 }
 
@@ -146,6 +149,24 @@ pub fn transport(ctx: &Context, playing: bool) {
     play(ctx, if playing { Kind::Play } else { Kind::Stop });
 }
 
+/// What an edit of the song feels like, once a frame it was reported in: the first frame of a gesture (a note or a clip
+/// grabbed, a point dragged) is a rise, its end a falling tick, and a completed edit with no gesture before it (a tap that
+/// placed a note) a struck key. Each editor only has to report its edits ([`crate::ui::views::SongEdit`]).
+pub fn edit_feel(ctx: &Context, ongoing: bool, done: bool) {
+    let id = Id::new("haptics_gesture");
+    let was = ctx.data(|d| d.get_temp::<bool>(id)).unwrap_or(false);
+    if ongoing && !was {
+        play(ctx, Kind::DragStart);
+    } else if done && was {
+        play(ctx, Kind::DragEnd);
+    } else if done {
+        play(ctx, Kind::Key);
+    }
+    if ongoing || done {
+        ctx.data_mut(|d| d.insert_temp(id, ongoing && !done));
+    }
+}
+
 /// The navigation as a frame left it: the view and how many overlays are open. A change between frames is a window opening or
 /// closing, or the view changing.
 pub fn navigation<T: PartialEq + Clone + Send + Sync + 'static>(ctx: &Context, now: T) {
@@ -157,11 +178,11 @@ pub fn navigation<T: PartialEq + Clone + Send + Sync + 'static>(ctx: &Context, n
     ctx.data_mut(|d| d.insert_temp(id, now));
 }
 
-fn vibrate(kind: Kind) {
+fn vibrate(kind: Kind, level: u8) {
     #[cfg(target_os = "android")]
-    crate::android::haptic(kind as u8);
+    crate::android::haptic(kind as u8, level);
     #[cfg(not(target_os = "android"))]
-    let _ = kind;
+    let _ = (kind, level);
 }
 
 #[cfg(test)]

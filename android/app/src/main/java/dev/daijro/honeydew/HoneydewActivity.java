@@ -816,9 +816,13 @@ public final class HoneydewActivity extends NativeActivity {
     // to the UI thread.
     private int primitiveMask = -1;
 
-    public void haptic(int kind) {
+    // The strength of every pattern, from Settings: 1 Soft, 2 Medium, 3 Hard, 4 Strong.
+    private int hapticLevel = 2;
+
+    public void haptic(int kind, int level) {
         runOnUiThread(() -> {
             try {
+                hapticLevel = Math.max(1, Math.min(4, level));
                 if (!composeHaptic(kind)) {
                     getWindow().getDecorView().performHapticFeedback(hapticConstant(kind));
                 }
@@ -847,6 +851,13 @@ public final class HoneydewActivity extends NativeActivity {
     // Adds a primitive, or the nearest one the motor has. Returns false when it has none of them.
     private boolean addPrimitive(android.os.VibrationEffect.Composition c, int id, float scale, int delay) {
         final int mask = primitives();
+        // The strength: a factor on every primitive's scale; at Strong a tick becomes a click and a low tick a tick.
+        final float[] factor = {0f, 0.55f, 0.8f, 1.1f, 1.5f};
+        scale = Math.min(1.0f, scale * factor[hapticLevel]);
+        if (hapticLevel == 4) {
+            if (id == 8) id = 7;
+            else if (id == 7) id = 1;
+        }
         // The stand-ins: thud -> click, rises -> tick, fall -> low tick, spin -> tick, low tick -> tick.
         final int[][] near = {{}, {1, 7}, {2, 1, 7}, {3, 7}, {4, 7, 1}, {5, 7, 1}, {6, 8, 7}, {7, 1}, {8, 7, 1}};
         for (int candidate : near[id]) {

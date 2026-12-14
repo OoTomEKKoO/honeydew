@@ -5,7 +5,9 @@
 //! - **Grit** (modes Off, Tube, 303, Clip, Fold, Crush): the 303 mode is the voice's own diode chain (it is inside the
 //!   voice, so it is not done here). The others run on the voice's output: a one-pole high-pass first (Drive HP, 10 …
 //!   400 Hz, so that the sub stays tight), the shaper by Drive, the wet signal by Vol, then the Mix against the dry.
-//! - **Resonator** (Off, Phaser 4, Phaser 8, Comb +, Comb −, Formant): Freq tunes it, Res / FB is its resonance.
+//! - **Resonator** (ten modes, [`RES_MODES`]): Freq tunes it, Res / FB is its resonance.
+//! - **Shift** (Off, Ring, Shift, Pitch): a ring modulator, a frequency shifter (a Hilbert pair of all-passes) and a
+//!   pitch shifter (two crossfading read heads on a delay line); Amount sets the frequency or the interval.
 //! - **Space** (Off, Chorus, Flanger, Widener): Rate and Depth move a short delay (the widener is a Haas delay on the
 //!   right channel), Mix against the dry.
 
@@ -22,11 +24,15 @@ pub struct FxSettings {
     pub drive_hp: f32,
     pub grit_mix: f32,
     pub vol: f32,
-    /// 0 Off, 1 Phaser 4, 2 Phaser 8, 3 Comb +, 4 Comb −, 5 Formant.
+    /// The resonator's mode, 0 … 9 ([`RES_MODES`]).
     pub res: u8,
     pub res_freq: f32,
     pub res_fb: f32,
     pub res_mix: f32,
+    /// 0 Off, 1 Ring, 2 Shift, 3 Pitch.
+    pub shift: u8,
+    pub shift_amt: f32,
+    pub shift_mix: f32,
     /// 0 Off, 1 Chorus, 2 Flanger, 3 Widener.
     pub space: u8,
     pub rate: f32,
@@ -46,12 +52,51 @@ impl Default for FxSettings {
             res: 0,
             res_freq: 0.5,
             res_fb: 0.4,
-            res_mix: 0.5,
+            res_mix: 0.4,
+            shift: 0,
+            shift_amt: 0.3,
+            shift_mix: 0.4,
             space: 0,
             rate: 0.3,
             depth: 0.4,
             space_mix: 0.5,
         }
+    }
+}
+
+/// The resonator's modes, by menu index. The six old ones keep the places an old song's `i / 5` rounds to on ten items
+/// (0, 2, 4, 5, 7, 9), so that songs saved with the six-item menu still open on the same mode.
+pub const RES_MODES: [&str; 10] = [
+    "OFF", "PHASER 2", "PHASER 4", "PHASER 6", "PHASER 8", "COMB +", "COMB 2X", "COMB -", "BELL",
+    "FORMANT",
+];
+
+/// The shifter's modes.
+pub const SHIFT_MODES: [&str; 4] = ["OFF", "RING", "SHIFT", "PITCH"];
+
+/// The two all-pass chains of a Hilbert pair, as coefficients a² (Olli Niemitalo's 12-pole design): their outputs are
+/// 90° apart over the whole audio band.
+const HILBERT_A: [f32; 4] = [0.6923878, 0.936_065_4, 0.988_229_5, 0.998_748_8];
+const HILBERT_B: [f32; 4] = [0.402_192_1, 0.856_171_1, 0.972_291, 0.995_288_5];
+
+/// One chain of four second-order all-passes `(a + z⁻²) / (1 + a z⁻²)`.
+#[derive(Clone, Copy, Default)]
+struct Chain {
+    x: [[f32; 2]; 4],
+    y: [[f32; 2]; 4],
+}
+
+impl Chain {
+    fn run(&mut self, input: f32, coefficients: &[f32; 4]) -> f32 {
+        let mut v = input;
+        for (s, &a2) in coefficients.iter().enumerate() {
+            let a = a2 * a2;
+            let out = a * v + self.x[s][1] - a * self.y[s][1];
+            self.x[s] = [v, self.x[s][0]];
+            self.y[s] = [out, self.y[s][0]];
+            v = out;
+        }
+        v
     }
 }
 
@@ -99,6 +144,11 @@ struct Channel {
     delay: Vec<f32>,
     delay_pos: usize,
     flanger_last: f32,
+    bell: [Svf; 3],
+    hilbert: [Chain; 2],
+    hilbert_prev: f32,
+    pitch: Vec<f32>,
+    pitch_pos: usize,
 }
 
 pub struct StingFx {
@@ -106,8 +156,13 @@ pub struct StingFx {
     channels: [Channel; 2],
     sweep: f32,
     lfo: f32,
+    /// The ring modulator's and the shifter's oscillator (0 … 1) and the pitch shifter's read phase.
+    shift_phase: f32,
+    pitch_phase: f32,
 }
 
+/// The pitch shifter's window, seconds.
+const PITCH_WINDOW_S: f32 = 0.04;
 /// The longest comb delay: 40 Hz.
 const COMB_MIN_HZ: f32 = 40.0;
 /// The delay lines of the space stage, in seconds.
@@ -121,6 +176,7 @@ impl StingFx {
         let channel = || Channel {
             comb: vec![0.0; comb],
             delay: vec![0.0; delay],
+            pitch: vec![0.0; (fs * PITCH_WINDOW_S) as usize + 8],
             comb_delay: fs / 440.0,
             ..Channel::default()
         };
@@ -129,6 +185,8 @@ impl StingFx {
             channels: [channel(), channel()],
             sweep: 0.0,
             lfo: 0.0,
+            shift_phase: 0.0,
+            pitch_phase: 0.0,
         }
     }
 
@@ -137,6 +195,10 @@ impl StingFx {
         for c in &mut self.channels {
             c.comb.fill(0.0);
             c.delay.fill(0.0);
+            c.pitch.fill(0.0);
+            c.bell = [Svf::default(); 3];
+            c.hilbert = [Chain::default(); 2];
+            c.hilbert_prev = 0.0;
             c.allpass = [0.0; 8];
             c.phaser_last = 0.0;
             c.formant = [Svf::default(); 2];
@@ -146,7 +208,7 @@ impl StingFx {
 
     /// Whether the settings change the signal at all.
     pub fn is_active(s: &FxSettings) -> bool {
-        s.on && (matches!(s.grit, 1 | 3 | 4 | 5) || s.res > 0 || s.space > 0)
+        s.on && (matches!(s.grit, 1 | 3 | 4 | 5) || s.res > 0 || s.shift > 0 || s.space > 0)
     }
 
     pub fn process(&mut self, left: &mut [f32], right: &mut [f32], s: &FxSettings) {
@@ -168,6 +230,19 @@ impl StingFx {
         for i in 0..frames {
             self.sweep = (self.sweep + 0.3 / fs).fract();
             self.lfo = (self.lfo + rate_hz / fs).fract();
+            // The shifter's oscillator and the pitch shifter's read phase move once per frame, for both channels.
+            if s.shift > 0 {
+                let amt = s.shift_amt.clamp(0.0, 1.0);
+                let hz = match s.shift {
+                    1 => 20.0 * 200f32.powf(amt),
+                    _ => (amt - 0.5) * 2000.0,
+                };
+                self.shift_phase = (self.shift_phase + hz / fs).rem_euclid(1.0);
+                // Pitch: ±12 semitones, the middle is none; the phase moves by (1 − ratio) over the window.
+                let ratio = ((amt - 0.5) * 24.0 / 12.0).exp2();
+                self.pitch_phase =
+                    (self.pitch_phase + (1.0 - ratio) / (PITCH_WINDOW_S * fs)).rem_euclid(1.0);
+            }
             let input = [left[i], right[i]];
             let mut out = input;
             for (k, ch) in self.channels.iter_mut().enumerate() {
@@ -198,8 +273,8 @@ impl StingFx {
                 if s.res > 0 {
                     let wet_in = x;
                     let wet = match s.res {
-                        1 | 2 => {
-                            let stages = if s.res == 1 { 4 } else { 8 };
+                        1..=4 => {
+                            let stages = [2, 4, 6, 8][usize::from(s.res) - 1];
                             let centre =
                                 100.0 * 60f32.powf(freq) * (0.7 * (TAU * self.sweep).sin()).exp2();
                             let t = (PI * (centre / fs).min(0.45)).tan();
@@ -213,7 +288,7 @@ impl StingFx {
                             ch.phaser_last = y;
                             0.5 * (wet_in + y)
                         }
-                        3 | 4 => {
+                        5..=7 => {
                             let target = (fs / (COMB_MIN_HZ * 50f32.powf(freq)))
                                 .clamp(2.0, comb_len as f32 - 2.0);
                             ch.comb_delay += (target - ch.comb_delay) * 0.002;
@@ -223,11 +298,33 @@ impl StingFx {
                             let a = ch.comb[i0];
                             let b = ch.comb[(i0 + 1) % comb_len];
                             let delayed = a + (b - a) * frac;
-                            let g = 0.95 * fb * if s.res == 3 { 1.0 } else { -1.0 };
+                            let g = 0.95 * fb * if s.res == 7 { -1.0 } else { 1.0 };
                             let y = wet_in + g * delayed;
                             ch.comb[ch.comb_pos] = y.clamp(-4.0, 4.0);
+                            // COMB 2X: a second tap at one and a half times the delay thickens it.
+                            let second = if s.res == 6 {
+                                let read2 = (ch.comb_pos as f32 + comb_len as f32
+                                    - (ch.comb_delay * 1.5).min(comb_len as f32 - 2.0))
+                                .rem_euclid(comb_len as f32);
+                                let (j, f2) = (read2 as usize % comb_len, read2.fract());
+                                let (a2, b2) = (ch.comb[j], ch.comb[(j + 1) % comb_len]);
+                                0.5 * g * (a2 + (b2 - a2) * f2)
+                            } else {
+                                0.0
+                            };
                             ch.comb_pos = (ch.comb_pos + 1) % comb_len;
-                            y * (1.0 - 0.5 * g.abs())
+                            (y + second) * (1.0 - 0.5 * g.abs())
+                        }
+                        8 => {
+                            // Bell: three resonant band-passes at inharmonic ratios, a struck-metal ring tuned by Freq.
+                            let base = 80.0 * 40f32.powf(freq);
+                            let q = 1.0 / (4.0 + 60.0 * fb);
+                            let mut sum = 0.0;
+                            for (n, ratio) in [1.0f32, 2.76, 5.4].iter().enumerate() {
+                                let f = 2.0 * (PI * (base * ratio).min(0.4 * fs) / fs).sin();
+                                sum += ch.bell[n].band(wet_in, f, q) / (1.0 + n as f32);
+                            }
+                            sum * (1.0 + 3.0 * fb)
                         }
                         _ => {
                             // Formant: two band-passes on the vowels A E I O U, Freq picking the vowel.
@@ -245,6 +342,45 @@ impl StingFx {
                         }
                     };
                     x = wet_in + (wet - wet_in) * s.res_mix.clamp(0.0, 1.0);
+                }
+                // Shift: ring modulator, frequency shifter, pitch shifter.
+                if s.shift > 0 {
+                    let dry_in = x;
+                    let wet = match s.shift {
+                        1 => {
+                            // Ring: the signal times a sine of 20 Hz … 4 kHz.
+                            dry_in * (TAU * self.shift_phase).sin() * 1.4
+                        }
+                        2 => {
+                            // Shift: every partial moves by the same number of Hz (−1 … +1 kHz, the middle is none).
+                            let i = ch.hilbert[0].run(dry_in, &HILBERT_A);
+                            let q = ch.hilbert[1].run(ch.hilbert_prev, &HILBERT_B);
+                            ch.hilbert_prev = dry_in;
+                            let (sin, cos) = (TAU * self.shift_phase).sin_cos();
+                            i * cos - q * sin
+                        }
+                        _ => {
+                            // Pitch: two read heads on a delay line, crossfaded by a window, one going round as the
+                            // other fades.
+                            let len = ch.pitch.len();
+                            ch.pitch[ch.pitch_pos] = dry_in;
+                            let window = PITCH_WINDOW_S * fs;
+                            let mut out_v = 0.0;
+                            for head in 0..2 {
+                                let p = (self.pitch_phase + 0.5 * head as f32).fract();
+                                let delay = 2.0 + p * window;
+                                let read = (ch.pitch_pos as f32 + len as f32 - delay)
+                                    .rem_euclid(len as f32);
+                                let (j, f) = (read as usize % len, read.fract());
+                                let v = ch.pitch[j] + (ch.pitch[(j + 1) % len] - ch.pitch[j]) * f;
+                                let w = (PI * p).sin();
+                                out_v += v * w * w;
+                            }
+                            ch.pitch_pos = (ch.pitch_pos + 1) % len;
+                            out_v
+                        }
+                    };
+                    x += (wet - x) * s.shift_mix.clamp(0.0, 1.0);
                 }
                 // Space.
                 if s.space > 0 {
@@ -323,24 +459,34 @@ mod tests {
     #[test]
     fn every_mode_stays_finite_bounded_and_changes_the_sound() {
         let plain = run(FxSettings::default()).0;
-        for (grit, res, space) in [
-            (1, 0, 0),
-            (3, 0, 0),
-            (4, 0, 0),
-            (5, 0, 0),
-            (0, 1, 0),
-            (0, 2, 0),
-            (0, 3, 0),
-            (0, 4, 0),
-            (0, 5, 0),
-            (0, 0, 1),
-            (0, 0, 2),
-            (0, 0, 3),
+        for (grit, res, space, shift) in [
+            (1, 0, 0, 0),
+            (3, 0, 0, 0),
+            (4, 0, 0, 0),
+            (5, 0, 0, 0),
+            (0, 1, 0, 0),
+            (0, 2, 0, 0),
+            (0, 3, 0, 0),
+            (0, 4, 0, 0),
+            (0, 5, 0, 0),
+            (0, 6, 0, 0),
+            (0, 7, 0, 0),
+            (0, 8, 0, 0),
+            (0, 9, 0, 0),
+            (0, 0, 1, 0),
+            (0, 0, 2, 0),
+            (0, 0, 3, 0),
+            (0, 0, 0, 1),
+            (0, 0, 0, 2),
+            (0, 0, 0, 3),
         ] {
             let settings = FxSettings {
                 grit,
                 res,
                 space,
+                shift,
+                shift_amt: 0.8,
+                shift_mix: 1.0,
                 drive: 1.0,
                 res_fb: 1.0,
                 depth: 1.0,
@@ -349,7 +495,7 @@ mod tests {
             let (l, r) = run(settings);
             assert!(
                 l.iter().chain(&r).all(|v| v.is_finite() && v.abs() < 8.0),
-                "{grit} {res} {space}"
+                "{grit} {res} {space} {shift}"
             );
             let diff: f32 = l
                 .iter()
@@ -357,7 +503,7 @@ mod tests {
                 .zip(plain.iter().chain(&plain))
                 .map(|(a, b)| (a - b).abs())
                 .sum();
-            assert!(diff > 1.0, "{grit} {res} {space} does nothing");
+            assert!(diff > 1.0, "{grit} {res} {space} {shift} does nothing");
         }
     }
 

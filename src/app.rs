@@ -2162,7 +2162,14 @@ fn setup_context(ctx: &egui::Context) {
 
 impl eframe::App for HoneydewApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        crate::haptics::set_enabled(ctx, self.settings.haptic_feedback);
+        crate::haptics::set_level(
+            ctx,
+            if self.settings.haptic_feedback {
+                self.settings.haptic_level.clamp(1, 4)
+            } else {
+                0
+            },
+        );
         crate::android_text::set_live(!self.settings.classic_text_dialog);
         #[cfg(target_os = "android")]
         crate::android_text::begin_frame(ctx);
@@ -3021,7 +3028,14 @@ impl HoneydewApp {
         // After the navigation: a replaced song resets it.
         match edit {
             Some(SongEdit::Replaced) => self.song_replaced(ctx),
-            Some(edit) => self.song_edited(edit, tick),
+            Some(edit) => {
+                crate::haptics::edit_feel(
+                    ctx,
+                    matches!(edit, SongEdit::Ongoing | SongEdit::Audition),
+                    matches!(edit, SongEdit::Final | SongEdit::Quiet | SongEdit::Resync),
+                );
+                self.song_edited(edit, tick);
+            }
             None => {}
         }
         // After its step: a playlist delete asks whether what it emptied goes too (`app/tracks.rs`).

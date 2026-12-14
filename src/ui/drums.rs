@@ -483,6 +483,8 @@ pub fn show_pads(
                 let Some(pad) = pad else {
                     continue;
                 };
+                // A pad is struck like a key.
+                crate::haptics::play(ui.ctx(), crate::haptics::Kind::Key);
                 state.fingers.push(PadFinger {
                     id,
                     pad,

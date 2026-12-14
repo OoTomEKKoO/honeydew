@@ -347,10 +347,15 @@ pub fn quit() {
 
 /// One haptic of `kind` (`haptics::Kind as u8`, `HoneydewActivity.haptic`): composed from the motor's primitives, else the
 /// system's touch constants. Failures are ignored: a missing vibrator is no error.
-pub fn haptic(kind: u8) {
+pub fn haptic(kind: u8, level: u8) {
     let _ = with_activity(|env, activity| {
-        env.call_method(activity, "haptic", "(I)V", &[i32::from(kind).into()])
-            .map(drop)
+        env.call_method(
+            activity,
+            "haptic",
+            "(II)V",
+            &[i32::from(kind).into(), i32::from(level).into()],
+        )
+        .map(drop)
     });
 }
 

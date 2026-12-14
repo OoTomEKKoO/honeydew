@@ -29,7 +29,19 @@ static PARAM_SPECS: [P; s::PARAMS] = {
     p[s::SLOPE] = P::menu(
         "Filter",
         0.0,
-        &["LP 24", "LP 12", "LP 6", "Band", "High", "Notch"],
+        // The six of the first version keep the places an old song's value rounds to on ten items (0, 2, 4, 5, 7, 9).
+        &[
+            "LP 24",
+            "LP 18",
+            "LP 12",
+            "LP 12 Peak",
+            "LP 6",
+            "Band",
+            "Band 12",
+            "High",
+            "High 12",
+            "Notch",
+        ],
     );
     p[s::SLIDE_TIME] = P::cont("Slide Time", 0.5, PERCENT);
     p[s::WOBBLE] = P::cont("Wobble", 0.0, PERCENT);
@@ -146,15 +158,21 @@ static PARAM_SPECS: [P; s::PARAMS] = {
     p[s::RES_MODE] = P::menu(
         "Res Mode",
         0.0,
-        &["Off", "Phaser 4", "Phaser 8", "Comb +", "Comb -", "Formant"],
+        &[
+            "Off", "Phaser 2", "Phaser 4", "Phaser 6", "Phaser 8", "Comb +", "Comb 2x", "Comb -",
+            "Bell", "Formant",
+        ],
     );
-    p[s::RES_FREQ] = P::cont("Res Freq", 0.5, PERCENT);
+    p[s::RES_FREQ] = P::cont("Res Freq", s::DEFAULTS[s::RES_FREQ], PERCENT);
     p[s::RES_FB] = P::cont("Res FB", s::DEFAULTS[s::RES_FB], PERCENT);
-    p[s::RES_MIX] = P::cont("Res Mix", 0.5, PERCENT);
+    p[s::RES_MIX] = P::cont("Res Mix", s::DEFAULTS[s::RES_MIX], PERCENT);
+    p[s::SHIFT_MODE] = P::menu("Shift Mode", 0.0, &["Off", "Ring", "Shift", "Pitch"]);
+    p[s::SHIFT_AMT] = P::cont("Shift Amount", s::DEFAULTS[s::SHIFT_AMT], PERCENT);
+    p[s::SHIFT_MIX] = P::cont("Shift Mix", s::DEFAULTS[s::SHIFT_MIX], PERCENT);
     p[s::MOD_MODE] = P::menu("Mod Mode", 0.0, &["Off", "Chorus", "Flanger", "Widener"]);
     p[s::MOD_RATE] = P::cont("Mod Rate", s::DEFAULTS[s::MOD_RATE], PERCENT);
     p[s::MOD_DEPTH] = P::cont("Mod Depth", s::DEFAULTS[s::MOD_DEPTH], PERCENT);
-    p[s::MOD_MIX] = P::cont("Mod Mix", 0.5, PERCENT);
+    p[s::MOD_MIX] = P::cont("Mod Mix", s::DEFAULTS[s::MOD_MIX], PERCENT);
     p
 };
 

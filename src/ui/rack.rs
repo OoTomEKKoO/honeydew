@@ -1906,13 +1906,19 @@ impl RackPanel {
             };
             // A spring with a little weight and a slight overshoot (Material 3 expressive: a spatial spring, damping
             // ratio 0.65, about 4 Hz): the card swings to its height, overshoots a touch and settles.
-            const OMEGA: f32 = 24.0;
-            const ZETA: f32 = 0.65;
-            let dt = crate::ui::anim::frame_dt(ctx).min(1.0 / 30.0);
+            // A softer spring than a snap (about 6 Hz, a third of a second to arrive), integrated in short steps so that
+            // a slow frame cannot make it jump.
+            const OMEGA: f32 = 14.0;
+            const ZETA: f32 = 0.7;
+            let frame = crate::ui::anim::frame_dt(ctx).min(1.0 / 20.0);
             let reduced = crate::ui::anim::step(ctx, 0.8) >= 1.0;
-            let mut v = speed;
-            v += (OMEGA * OMEGA * (target - from) - 2.0 * ZETA * OMEGA * v) * dt;
-            let next = (from + v * dt).max(2.0);
+            let (mut v, mut next) = (speed, from);
+            let parts = (frame / (1.0 / 240.0)).ceil().max(1.0) as usize;
+            let dt = frame / parts as f32;
+            for _ in 0..parts {
+                v += (OMEGA * OMEGA * (target - next) - 2.0 * ZETA * OMEGA * v) * dt;
+                next = (next + v * dt).max(0.5);
+            }
             self.ease_span
                 .entry(m.instance_id)
                 .and_modify(|s| *s = s.max(target.max(from)))

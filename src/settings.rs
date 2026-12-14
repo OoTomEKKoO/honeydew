@@ -216,6 +216,10 @@ pub struct Settings {
     /// `Haptic feedback` (our own key): a short tick on Android when a finger presses a control. On by default.
     #[serde(rename = "hapticFeedback")]
     pub haptic_feedback: bool,
+    /// `Haptic feedback:` strength (our own key, Tag 7), 1 Soft, 2 Medium, 3 Hard, 4 Strong; off is `haptic_feedback`
+    /// false. Medium by default.
+    #[serde(rename = "hapticLevel")]
+    pub haptic_level: u8,
     /// `Navigator bar` (our own key): the playlist's overview bar over the transport. On by default.
     #[serde(rename = "navigatorBar")]
     pub navigator_bar: bool,
@@ -454,6 +458,7 @@ impl Default for Settings {
             navigator_bar: true,
             rack_navigator: false,
             haptic_feedback: true,
+            haptic_level: 2,
             show_hidden_tracks: false,
             hardware_meters: true,
             legacy_knobs: false,
@@ -925,6 +930,7 @@ mod tests {
             navigator_bar: !d.navigator_bar,
             rack_navigator: !d.rack_navigator,
             haptic_feedback: !d.haptic_feedback,
+            haptic_level: 4,
             show_hidden_tracks: !d.show_hidden_tracks,
             hardware_meters: !d.hardware_meters,
             legacy_knobs: !d.legacy_knobs,
@@ -1244,6 +1250,7 @@ mod tests {
                 "gridSize",
                 "halfOpenEditors",
                 "hapticFeedback",
+                "hapticLevel",
                 "importNoticeAccepted",
                 "interruptedWhenLoadingSong",
                 "keyboardKind",

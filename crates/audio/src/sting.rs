@@ -107,7 +107,11 @@ pub const MOD_DEPTH: usize = PATTERN_END + 37;
 pub const MOD_MIX: usize = PATTERN_END + 38;
 /// Which fill a press of FILL plays: 16 numbers, one variation of the pattern each (the same number always sounds the same).
 pub const FILL_NUM: usize = PATTERN_END + 39;
-pub const PARAMS: usize = PATTERN_END + 40;
+/// Shift: OFF, Ring, Shift, Pitch; its amount (a frequency, or the interval of Pitch) and mix.
+pub const SHIFT_MODE: usize = PATTERN_END + 40;
+pub const SHIFT_AMT: usize = PATTERN_END + 41;
+pub const SHIFT_MIX: usize = PATTERN_END + 42;
+pub const PARAMS: usize = PATTERN_END + 43;
 /// How many fills there are.
 pub const FILLS: usize = 16;
 /// How many seeds the Seed switch has.
@@ -376,17 +380,22 @@ const fn defaults() -> [f32; PARAMS] {
         d[i] = tb[i];
         i += 1;
     }
+    // The volume rests a hair above the middle: a reset of exactly 0.5 would draw its knob from the centre (bipolar),
+    // and a level is not bipolar.
+    d[10] = 0.52;
     d[SLOPE] = 0.0; // 24 dB, the first of the six filters
     d[TRANSPOSE] = 0.5;
     d[GATE] = 0.72; // 75 % of the step
     d[FX_ON] = 1.0;
-    d[RES_FREQ] = 0.5;
+    d[RES_FREQ] = 0.45;
     d[RES_FB] = 0.4;
     d[MOD_RATE] = 0.3;
     d[MOD_DEPTH] = 0.4;
     d[DIST_MIX] = 1.0;
-    d[RES_MIX] = 0.5;
-    d[MOD_MIX] = 0.5;
+    d[RES_MIX] = 0.4;
+    d[MOD_MIX] = 0.4;
+    d[SHIFT_AMT] = 0.3;
+    d[SHIFT_MIX] = 0.4;
     let mut a = 0;
     while a < 11 {
         d[LFO_AMT0 + a] = 0.5;
@@ -558,6 +567,8 @@ pub struct Sting {
     sent: [f32; 14],
     /// How often the free LFO has wrapped (the sample-and-hold's step).
     cycles: i64,
+    /// How often the steps started over: the Random direction draws another order each time.
+    run: u64,
     /// The length of a ratchet's hits, in steps (set by the step that ratchets).
     ratchet_len: f64,
 }
@@ -588,6 +599,7 @@ impl Sting {
             mods: [0.0; 11],
             sent: [f32::NAN; 14],
             cycles: 0,
+            run: 0,
             ratchet_len: 0.22,
         }
     }
@@ -702,7 +714,7 @@ impl Sting {
         Extras {
             sub: modded(SUB),
             detune: modded(DETUNE),
-            filter_mode: ((self.p(SLOPE) * 5.0).round() as u8).min(5),
+            filter_mode: ((self.p(SLOPE) * 9.0).round() as u8).min(9),
             noise: modded(NOISE),
             unison: modded(UNISON),
             env_attack: self.p(ENV_ATTACK),
@@ -734,10 +746,13 @@ impl Sting {
             drive_hp: self.p(8),
             grit_mix: self.p(DIST_MIX),
             vol: self.p(10),
-            res: ((self.p(RES_MODE) * 5.0).round() as u8).min(5),
+            res: ((self.p(RES_MODE) * 9.0).round() as u8).min(9),
             res_freq: at(RES_FREQ),
             res_fb: self.p(RES_FB),
             res_mix: self.p(RES_MIX),
+            shift: ((self.p(SHIFT_MODE) * 3.0).round() as u8).min(3),
+            shift_amt: self.p(SHIFT_AMT),
+            shift_mix: self.p(SHIFT_MIX),
             space: ((self.p(MOD_MODE) * 3.0).round() as u8).min(3),
             rate: self.p(MOD_RATE),
             depth: self.p(MOD_DEPTH),
@@ -785,7 +800,11 @@ impl Sting {
                 let p = at.rem_euclid(period);
                 if p < length { p } else { period - p }
             }
-            _ => (unit(n as u64 ^ 0xD1CE) * length as f32) as i64 % length,
+            _ => {
+                (unit(n as u64 ^ 0xD1CE ^ self.run.wrapping_mul(0x9E37_79B9_7F4A_7C15))
+                    * length as f32) as i64
+                    % length
+            }
         }
     }
 
@@ -897,7 +916,12 @@ impl Sting {
                 || self.p(RATCHET) > 0.0
                     && unit(n as u64 * 131 + bar * 7 + 9) < self.p(RATCHET) * 0.5);
         // Gate: 10 … 100 % of the step for a note that is not held.
-        let gate = 0.1 + 0.9 * f64::from(self.p(GATE));
+        // At the top the note holds on into the next step (legato) instead of ending a hair before it.
+        let gate = if self.p(GATE) >= 0.98 {
+            1.05
+        } else {
+            0.1 + 0.9 * f64::from(self.p(GATE))
+        };
         if ratcheted {
             self.ratchet_len = 0.4 * gate;
             self.retrig = Some((start + 0.5 * rate, key, velocity * 0.85));
@@ -979,6 +1003,7 @@ impl Instrument for Sting {
             // The transport rules the clock; a jump (a seek, a loop) starts the steps over from there.
             if (context.start_beat - self.beat).abs() > beat_step * 4.0 + 1e-6 || self.restart {
                 self.next = (context.start_beat / rate - 1e-6).ceil() as i64;
+                self.run = self.run.wrapping_add(1);
                 self.stop();
             }
             self.beat = context.start_beat;
@@ -986,6 +1011,7 @@ impl Instrument for Sting {
             // The transport stands still: the first key starts the pattern from its beginning.
             self.beat = 0.0;
             self.next = 0;
+            self.run = self.run.wrapping_add(1);
             self.stop();
         }
         self.restart = false;
@@ -1205,10 +1231,10 @@ mod tests {
 
     #[test]
     fn every_filter_and_every_new_voice_control_renders_finite_sound() {
-        for mode in 0..6 {
+        for mode in 0..10 {
             let mut sting = Sting::new(FS);
             sting.note_on(48, 1.0, 0.5);
-            sting.set_parameter(SLOPE, mode as f32 / 5.0);
+            sting.set_parameter(SLOPE, mode as f32 / 9.0);
             for i in [
                 NOISE, UNISON, ENV_ATTACK, ENV_CURVE, RATCHET, TRANSPOSE, OCTAVE,
             ] {
@@ -1318,6 +1344,36 @@ mod tests {
             render_with(0.5, 0.75),
             "an unmapped LFO changes nothing"
         );
+    }
+
+    #[test]
+    fn every_target_of_the_lfo_changes_the_sound() {
+        let render_with = |k: Option<usize>| {
+            let mut sting = two_steps(Step::note(0, false, false), false, 1.0);
+            sting.set_parameter(DIST_MODE, 0.2);
+            sting.set_parameter(DIST_MIX, 1.0);
+            // Something to hear for each target: the FX page's frequency needs a resonator, Unison and Noise start at 0.
+            sting.set_parameter(RES_MODE, 0.2);
+            sting.set_parameter(RES_MIX, 1.0);
+            sting.set_parameter(UNISON, 0.5);
+            sting.set_parameter(NOISE, 0.3);
+            sting.set_parameter(LFO_SHAPE, 0.0);
+            sting.set_parameter(LFO_SYNC, 2.0 / 7.0);
+            if let Some(k) = k {
+                sting.set_parameter(LFO_AMT0 + k, 1.0);
+            }
+            render(&mut sting, 1.0)
+        };
+        let plain = render_with(None);
+        let mut dead = Vec::new();
+        for (k, (_, name)) in LFO_TARGETS.iter().enumerate() {
+            let moved = render_with(Some(k));
+            let diff: f32 = moved.iter().zip(&plain).map(|(a, b)| (a - b).abs()).sum();
+            if diff <= 0.5 {
+                dead.push(format!("{name} ({diff})"));
+            }
+        }
+        assert!(dead.is_empty(), "no effect under the LFO: {dead:?}");
     }
 
     #[test]

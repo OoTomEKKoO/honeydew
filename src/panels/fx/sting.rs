@@ -25,9 +25,9 @@ const SCRUB: f32 = 1.3;
 const PAD: f32 = 0.4;
 const KNOBS: f32 = 2.8;
 /// The card's height in U, the same on every page (the SOUND page is the fullest).
-pub const HEIGHT: f32 = 17.0;
+pub const HEIGHT: f32 = 21.5;
 /// With `EXPAND` the card is this much taller on every page, for the roll (which only SEQ shows).
-pub const EXPANDED_HEIGHT: f32 = HEIGHT + 10.0;
+pub const EXPANDED_HEIGHT: f32 = HEIGHT + 6.0;
 /// The semitones the roll shows: two octaves and the top note.
 const ROWS: usize = 25;
 /// A strip under the roll (accent, slide, tie): tall enough for a thumb.
@@ -74,19 +74,26 @@ fn scrub_part(id: u32, draw: Draw) -> Part {
 }
 
 /// The generator's macro knobs (two copies of the control ids: one for the compact SEQ page, one under the roll).
-fn macro_knobs(base: u32) -> Part {
+fn macro_knobs(base: u32, two_rows: bool) -> Part {
+    let knobs = [
+        knob_cell(base + 1, "DENSITY", s::DENSITY),
+        knob_cell(base + 2, "VARY", s::TYPES),
+        knob_cell(base + 3, "JUMPS", s::JUMPS),
+        knob_cell(base + 4, "ACCENT", s::ACCENTS),
+        knob_cell(base + 5, "SLIDE", s::SLIDES),
+        knob_cell(base + 6, "SWING", s::SWING),
+        knob_cell(base + 7, "RATCHET", s::RATCHET),
+        knob_cell(base + 8, "GATE", s::GATE),
+    ];
+    let [a, b, c, d, e, f, g, h] = knobs;
     group(
         base,
-        hstack([
-            knob_cell(base + 1, "DENSITY", s::DENSITY),
-            knob_cell(base + 2, "TYPES", s::TYPES),
-            knob_cell(base + 3, "JUMPS", s::JUMPS),
-            knob_cell(base + 4, "ACCENT", s::ACCENTS),
-            knob_cell(base + 5, "SLIDE", s::SLIDES),
-            knob_cell(base + 6, "SWING", s::SWING),
-            knob_cell(base + 7, "RATCHET", s::RATCHET),
-            knob_cell(base + 8, "GATE", s::GATE),
-        ]),
+        // Compact, where the card has room to spare: two rows of four, so that the knobs are big.
+        if two_rows {
+            vstack([hstack([a, b, c, d]), hstack([e, f, g, h])])
+        } else {
+            hstack([a, b, c, d, e, f, g, h])
+        },
     )
 }
 
@@ -127,10 +134,10 @@ pub(in crate::panels) fn panel() -> Panel {
             // How it plays: length, direction, rate and loop.
             group(17, scrub_part(13, scrubs_play)).h(Size::U(SCRUB + PAD)),
             // Compact: the knobs take the room; with the roll open they keep their height.
-            macro_knobs(200)
+            macro_knobs(200, true)
                 .h(Size::Flex(1.0))
                 .show(Show::Setting(EXPAND, 0)),
-            macro_knobs(220)
+            macro_knobs(220, false)
                 .h(Size::U(KNOBS + PAD))
                 .show(Show::Setting(EXPAND, 1)),
         ])
@@ -152,11 +159,16 @@ pub(in crate::panels) fn panel() -> Panel {
                         knob_cell(33, "ATTACK", s::ENV_ATTACK),
                         knob_cell(34, "CURVE", s::ENV_CURVE),
                         knob_cell(37, "WOBBLE", s::WOBBLE),
-                        display(29).draw(filter_scrub).w(Size::Flex(3.0)),
+                        // The filter type and, under it, the oscillator's waveform (saw to pulse).
+                        vstack([
+                            display(29).draw(filter_scrub).h(Size::U(SCRUB + 0.3)),
+                            h_slider(26, "WAVE").p(1),
+                        ])
+                        .w(Size::Flex(3.0)),
                     ]),
                 ]),
             )
-            .h(Size::U(6.2)),
+            .h(Size::U(7.6)),
             group(
                 38,
                 hstack([
@@ -166,10 +178,9 @@ pub(in crate::panels) fn panel() -> Panel {
                     knob_cell(36, "NOISE", s::NOISE),
                     knob_cell(39, "PW", 11),
                     knob_cell(30, "SLIDE TIME", s::SLIDE_TIME),
-                    v_slider(26, "WAVE").p(1).w(Size::Flex(0.6)),
                 ]),
             )
-            .h(Size::U(3.1)),
+            .h(Size::U(4.0)),
             group(
                 40,
                 vstack([
@@ -185,7 +196,7 @@ pub(in crate::panels) fn panel() -> Panel {
                     ]),
                 ]),
             )
-            .h(Size::U(5.0)),
+            .h(Size::U(6.4)),
         ])
         .show(Show::Tab(1)),
         // The FX page: distortion, resonator and modulation, each with its mode switch and its knobs.
@@ -218,6 +229,15 @@ pub(in crate::panels) fn panel() -> Panel {
             )
             .h(Size::U(4.25)),
             group(
+                70,
+                hstack([
+                    display(71).draw(shift_scrub).w(Size::Flex(3.2)),
+                    knob_cell(72, "AMOUNT", s::SHIFT_AMT),
+                    knob_cell(73, "MIX", s::SHIFT_MIX),
+                ]),
+            )
+            .h(Size::U(4.25)),
+            group(
                 57,
                 hstack([
                     display(58).draw(mod_scrub).w(Size::Flex(3.2)),
@@ -244,6 +264,30 @@ fn mode_scrub(
 ) -> Vec<usize> {
     let r = Rect::from_center_size(rect.center(), vec2(rect.width(), cx.m.u(SCRUB)));
     scrub_row(ui, cx, id, r, module, ink, &[spec])
+}
+
+fn shift_scrub(
+    ui: &mut Ui,
+    cx: &UiCtx,
+    id: Id,
+    rect: Rect,
+    module: &mut ModuleInstance,
+    _: &mut PanelState,
+    ink: Color32,
+) -> Vec<usize> {
+    mode_scrub(
+        ui,
+        cx,
+        id,
+        rect,
+        module,
+        ink,
+        names(
+            s::SHIFT_MODE,
+            "SHIFT",
+            &honeydew_audio::sting_fx::SHIFT_MODES,
+        ),
+    )
 }
 
 fn dist_scrub(
@@ -276,7 +320,7 @@ fn res_scrub(
     _: &mut PanelState,
     ink: Color32,
 ) -> Vec<usize> {
-    let items = ["OFF", "PHASER 4", "PHASER 8", "COMB +", "COMB -", "FORMANT"];
+    let items = honeydew_audio::sting_fx::RES_MODES;
     mode_scrub(
         ui,
         cx,
@@ -562,7 +606,8 @@ fn buttons(
         vec2(room * weights[2] / total, rect.height()),
     );
     // FILL can be automated like a knob: its pill has the knob's long-press menu (Add automation track).
-    crate::ui::widgets::add_field(ui, id, id.with("fill field"), pill, s::FILL);
+    // (Under the pill's own id, so that the menu field does not take the tap away from it.)
+    crate::ui::widgets::add_field(ui, id, id.with(2), pill, s::FILL);
     // While a fill plays, the FILL pill glows in the channel colour.
     if super::live_analysis_fast(ui, module.instance_id)
         .is_some_and(|slab| slab.get(2).is_some_and(|&f| f > 0.5))
@@ -705,6 +750,7 @@ fn scrub_row(
         let current =
             ((count - 1) as f32 * module.params[spec.param].clamp(0.0, 1.0)).round() as usize;
         let (acc_id, down_id) = (id.with((k, "acc")), id.with((k, "down")));
+        let axis_id = id.with((k, "axis"));
         let mut next = current;
         // A long list (the seeds) goes faster than a short one.
         let step = if count > 40 { m.u(0.15) } else { m.u(0.7) };
@@ -713,8 +759,16 @@ fn scrub_row(
                 Touch::Press(_) => ui.data_mut(|d| {
                     d.insert_temp(acc_id, 0.0f32);
                     d.insert_temp(down_id, true);
+                    d.remove::<bool>(axis_id);
                 }),
                 Touch::Drag(_, delta) => {
+                    // A drag that starts sideways is no scrub: only an up and down drag turns the switch.
+                    let vertical = ui.data_mut(|d| {
+                        *d.get_temp_mut_or_insert_with(axis_id, || delta.y.abs() >= delta.x.abs())
+                    });
+                    if !vertical {
+                        continue;
+                    }
                     let mut acc: f32 = ui.data(|d| d.get_temp(acc_id)).unwrap_or(0.0);
                     acc -= delta.y;
                     while acc >= step {
@@ -788,7 +842,10 @@ fn filter_scrub(
         &[names(
             s::SLOPE,
             "FILTER",
-            &["LP 24", "LP 12", "LP 6", "BAND", "HIGH", "NOTCH"],
+            &[
+                "LP 24", "LP 18", "LP 12", "LP 12 PK", "LP 6", "BAND", "BAND 12", "HIGH",
+                "HIGH 12", "NOTCH",
+            ],
         )],
     )
 }

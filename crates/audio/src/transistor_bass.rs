@@ -253,13 +253,20 @@ impl DiodeLadder {
         *y2 += b * (*y1 - 2.0 * *y2 + *y3);
         *y3 += b * (*y2 - 2.0 * *y3 + *y4);
         *y4 += b * (*y3 - 2.0 * *y4);
+        // The ten filters of the Sting's menu (the old six keep their places 0, 2, 4, 5, 7, 9 of ten items).
         match mode {
-            1 => 2.0 * g * *y2,
-            2 => 2.0 * g * *y1,
-            3 => 4.0 * g * (*y2 - *y4),
+            1 => 2.0 * g * *y3,
+            2 => 2.0 * g * *y2,
+            // A 12 dB low-pass with a peak at the corner: the first two poles' difference added back.
+            3 => 2.0 * g * (*y2 + 0.6 * (*y1 - *y3)),
+            4 => 2.0 * g * *y1,
+            5 => 4.0 * g * (*y2 - *y4),
+            // A wide band-pass from the first three poles.
+            6 => 4.0 * g * (*y1 - *y3),
             // The input minus the four poles: what the low-pass leaves out.
-            4 => input - 2.0 * g * *y4,
-            5 => input - 4.0 * g * (*y2 - *y4),
+            7 => input - 2.0 * g * *y4,
+            8 => input - 2.0 * g * *y2,
+            9 => input - 4.0 * g * (*y2 - *y4),
             _ => 2.0 * g * *y4,
         }
     }

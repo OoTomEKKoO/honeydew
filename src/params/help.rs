@@ -37,7 +37,7 @@ fn own(type_id: u16, name: &str) -> Option<&'static str> {
             "Wie viele Steps beim nächsten GENERATE Töne bekommen, der Rest sind Pausen."
         }
         (sting::STING, "Types") => {
-            "Variation beim Spielen: von zahm (0) bis wild (100), bei jedem Takt anders, aber reproduzierbar."
+            "Wie stark jeder Takt vom geschriebenen Pattern abweicht: Töne rutschen um ein bis drei Stufen der Tonleiter, Accents kippen. 0 = genau wie geschrieben, 100 = fast jeder Ton verändert. Jeder Takt ist anders, aber beim erneuten Abspielen derselbe."
         }
         (sting::STING, "Jumps") => {
             "Wie oft das Muster eine Oktave hoch springt (der typische 303-Bounce)."
@@ -48,6 +48,12 @@ fn own(type_id: u16, name: &str) -> Option<&'static str> {
         (sting::STING, "Slides") => "Wie viele Töne weich in den nächsten gleiten (Legato-Slide).",
         (sting::STING, "Fill") => {
             "Welcher Fill beim Drücken von FILL kommt (1 bis 16). Jede Nummer ist eine feste Abwandlung deines Patterns: gleiche Nummer, gleicher Fill. Jeder Druck würfelt eine neue Nummer; automatisierbar."
+        }
+        (sting::STING, "Shift Mode") => {
+            "Ring: das Signal mal einer Sinusschwingung (metallisch). Shift: alle Töne um gleich viele Hz verschoben (unharmonisch). Pitch: um einen Halbtonabstand höher oder tiefer."
+        }
+        (sting::STING, "Shift Amount") => {
+            "Ring: Frequenz der Schwingung (20 Hz bis 4 kHz). Shift: Verschiebung in Hz, Mitte = keine. Pitch: Intervall von minus 12 bis plus 12 Halbtönen, Mitte = keins."
         }
         (sting::STING, "Swing") => "Hält jeden zweiten Step zurück: shuffle-Gefühl.",
         (sting::STING, "Sub") => {

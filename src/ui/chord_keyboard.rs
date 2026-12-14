@@ -469,6 +469,7 @@ impl ChordKeyboard {
                         continue;
                     };
                     self.target = strip;
+                    crate::haptics::play(ui.ctx(), crate::haptics::Kind::Key);
                     let mut touch = Touch {
                         finger: id,
                         strip,

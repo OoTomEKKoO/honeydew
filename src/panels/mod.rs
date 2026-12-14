@@ -1090,7 +1090,10 @@ pub fn show(
                 // An MSEG's ring (any module) first, its dot where the knob stands now; else the GM Synth's routes.
                 if let Some(ring) = state.rings.get(&p) {
                     // The knob rests at its base; the dot runs with the MSEG while the song plays, else it sits at the base.
-                    let now = modulation_now(ui, module.instance_id, p)
+                    // A card that works out the dot itself (the Sting's LFO) says so in `ring.now`.
+                    let now = ring
+                        .now
+                        .or_else(|| modulation_now(ui, module.instance_id, p))
                         .or_else(|| module.params.get(p).copied());
                     return Some(Modulation { now, ..*ring });
                 }

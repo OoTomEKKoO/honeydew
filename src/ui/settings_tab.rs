@@ -242,6 +242,8 @@ enum Choice {
     Theme,
     /// `Animation`: `Full`, `Reduced` (no animations) or `Minimal` (no scroll inertia either).
     Animation,
+    /// `Haptic feedback:` Off, Soft, Medium, Hard or Strong (the strength of every haptic pattern).
+    Haptics,
     /// `Sample memory limit` (#38): `Auto` or a fixed limit ([`crate::sample_cache::MEMORY_LIMITS`]); not on the web,
     /// whose budget is fixed.
     SampleMemory,
@@ -320,7 +322,7 @@ const ROWS: [Row; 61] = {
             Toggle(|s| &mut s.half_open_editors),
         ),
         row("Navigator bar", Toggle(|s| &mut s.navigator_bar)),
-        row("Haptic feedback", Toggle(|s| &mut s.haptic_feedback)),
+        row("Haptic feedback:", Dropdown(Choice::Haptics)),
         row("Application:", Header),
         row("Enable ghost notes", Toggle(|s| &mut s.ghost_notes)),
         row(
@@ -1381,6 +1383,11 @@ impl Choice {
                 .map(str::to_owned)
                 .enumerate()
                 .collect(),
+            Choice::Haptics => ["Off", "Soft", "Medium", "Hard", "Strong"]
+                .into_iter()
+                .map(str::to_owned)
+                .enumerate()
+                .collect(),
             Choice::SampleMemory => (crate::sample_cache::MEMORY_LIMITS.iter())
                 .map(|&(label, _)| label.to_owned())
                 .enumerate()
@@ -1404,6 +1411,8 @@ impl Choice {
             Choice::Theme => s.theme as usize,
             Choice::Animation if !s.inertia => 2,
             Choice::Animation => usize::from(!s.animations),
+            Choice::Haptics if !s.haptic_feedback => 0,
+            Choice::Haptics => usize::from(s.haptic_level.clamp(1, 4)),
             Choice::SampleMemory => usize::from(s.sample_memory_limit),
             Choice::Orientation => usize::from(s.screen_orientation),
             Choice::VersionSize => s.version_size_limit as usize,
@@ -1416,6 +1425,12 @@ impl Choice {
             Choice::SoundMode => s.sound_mode = value as u8,
             Choice::Theme => (s.theme, s.custom_theme) = (value as u32, String::new()),
             Choice::Animation => (s.animations, s.inertia) = (value == 0, value != 2),
+            Choice::Haptics => {
+                s.haptic_feedback = value > 0;
+                if value > 0 {
+                    s.haptic_level = value as u8;
+                }
+            }
             Choice::SampleMemory => s.sample_memory_limit = value as u8,
             Choice::Orientation => s.screen_orientation = value as u8,
             Choice::VersionSize => s.version_size_limit = value as u32,
@@ -1574,7 +1589,7 @@ mod tests {
                 "Show value while dragging",
                 "Open editors on half the screen",
                 "Navigator bar",
-                "Haptic feedback",
+                "Haptic feedback:",
                 "Application:",
                 "Enable ghost notes",
                 "Show key names on keyboard and piano roll",
@@ -1634,7 +1649,7 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert_eq!(toggles.len(), if cfg!(target_os = "ios") { 21 } else { 20 });
+        assert_eq!(toggles.len(), if cfg!(target_os = "ios") { 20 } else { 19 });
         for (label, field) in &toggles {
             let mut s = Settings::default();
             *field(&mut s) = !*field(&mut s);
@@ -2183,7 +2198,7 @@ mod tests {
             let (u, t) = (m.u(1.0), m.t());
             let column_right = rig.width - 2.0 * u;
             let fills = fills(&rig);
-            assert_eq!(toggles().count(), 25);
+            assert_eq!(toggles().count(), 24);
             for r in toggles() {
                 let at = format!("ppp {ppp} scale {scale}: `{}`", r.label);
                 let control = rig.rect_of(row_id(index(r.label)));
