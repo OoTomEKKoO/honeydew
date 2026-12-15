@@ -1293,158 +1293,120 @@ fn chain_grid(
     let (m, colors) = (cx.m, &cx.theme.colors);
     let text = colors.text.to_color32();
     let gap = m.u(0.3);
-    // On top the brush: a caption and six small dark buttons like the page's scrubbers. Under it the chain itself on
-    // a plate of its own, which takes the rest of the room.
-    let palette_h = m.u(SCRUB);
-    let caption_w = m.u(2.6);
-    let palette = Rect::from_min_size(rect.min, vec2(rect.width(), palette_h));
-    let plate = Rect::from_min_max(pos2(rect.left(), palette.bottom() + gap), rect.max);
-    let inner = plate.shrink2(vec2(m.u(0.35), m.u(0.35)));
-    let head_h = m.u(1.3);
-    // The chain's switch: it plays while on, whichever pattern is shown.
+    // Laid out like a recorder: a head (caption, length, play switch), the chain as a strip of small blocks, and
+    // under it big keys that append a pattern at the end. No brush, no empty giant cells.
+    let inner = rect.shrink2(vec2(m.u(0.35), m.u(0.35)));
+    let head_h = m.u(1.5);
+    let head = Rect::from_min_size(inner.min, vec2(inner.width(), head_h));
     let switch = Rect::from_min_size(
-        pos2(inner.right() - m.u(3.6), inner.top()),
-        vec2(m.u(3.6), head_h - m.u(0.2)),
+        pos2(head.right() - m.u(3.8), head.top()),
+        vec2(m.u(3.8), head_h),
     );
-    let grid = Rect::from_min_max(pos2(inner.left(), inner.top() + head_h), inner.max);
     let cols = 8usize;
     let rows = s::CHAIN_STEPS / cols;
-    let cell_w = (grid.width() - gap * (cols - 1) as f32) / cols as f32;
-    let cell_h = (grid.height() - gap * (rows - 1) as f32) / rows as f32;
-    let cell = |i: usize| {
+    let block_h = m.u(2.6);
+    let strip = Rect::from_min_size(
+        pos2(inner.left(), head.bottom() + gap * 2.0),
+        vec2(
+            inner.width(),
+            block_h * rows as f32 + gap * (rows - 1) as f32,
+        ),
+    );
+    let block_w = (strip.width() - gap * (cols - 1) as f32) / cols as f32;
+    let block = |i: usize| {
         let (r, c) = (i / cols, i % cols);
         Rect::from_min_size(
             pos2(
-                grid.left() + c as f32 * (cell_w + gap),
-                grid.top() + r as f32 * (cell_h + gap),
+                strip.left() + c as f32 * (block_w + gap),
+                strip.top() + r as f32 * (block_h + gap),
             ),
-            vec2(cell_w, cell_h),
+            vec2(block_w, block_h),
         )
     };
-    let buttons = Rect::from_min_max(pos2(palette.left() + caption_w, palette.top()), palette.max);
-    let brush_w = (buttons.width() - gap * 5.0) / 6.0;
-    let brush_rect = |k: usize| {
+    // Keys: A B C D FILL and a back key, two rows of three, taking the rest of the room.
+    let keys = Rect::from_min_max(pos2(inner.left(), strip.bottom() + gap * 3.0), inner.max);
+    let (key_cols, key_rows) = (3usize, 2usize);
+    let key_w = (keys.width() - gap * (key_cols - 1) as f32) / key_cols as f32;
+    let key_h = ((keys.height() - gap) / key_rows as f32).min(m.u(5.0));
+    let key = |k: usize| {
+        let (r, c) = (k / key_cols, k % key_cols);
         Rect::from_min_size(
-            pos2(buttons.left() + k as f32 * (brush_w + gap), buttons.top()),
-            vec2(brush_w, palette_h),
+            pos2(
+                keys.left() + c as f32 * (key_w + gap),
+                keys.top() + r as f32 * (key_h + gap),
+            ),
+            vec2(key_w, key_h),
         )
     };
-    let (brush_id, paint_id) = (id.with("brush"), id.with("paint"));
-    let mut brush = ui.data(|d| d.get_temp::<u8>(brush_id)).unwrap_or(1);
     ui.interact(rect, id, Sense::click_and_drag());
     let mut changed = Vec::new();
+    let len = s::chain_len(&module.params);
+    let read =
+        |params: &[f32]| -> Vec<u8> { (0..len).map(|i| s::chain_entry(params, i)).collect() };
     for touch in touches(ui, id) {
-        let (at, first) = match touch {
-            Touch::Press(at) => (at, true),
-            Touch::Drag(at, _) => (at, false),
-            Touch::Release { at, tap, .. } => {
-                ui.data_mut(|d| d.remove_temp::<u8>(paint_id));
-                if tap && switch.contains(at) {
-                    let on = module.params[s::CHAIN_ON] < 0.5;
-                    module.params[s::CHAIN_ON] = if on { 1.0 } else { 0.0 };
-                    changed.push(s::CHAIN_ON);
-                    crate::haptics::toggle(ui.ctx(), true);
-                }
-                continue;
-            }
+        let Touch::Release { at, tap: true, .. } = touch else {
+            continue;
         };
+        let mut list = read(&module.params);
+        let mut edited = false;
         if switch.contains(at) {
-            continue;
-        }
-        if first && let Some(k) = (0..6).find(|&k| brush_rect(k).contains(at)) {
-            brush = k as u8;
-            ui.data_mut(|d| d.insert_temp(brush_id, brush));
-            crate::haptics::toggle(ui.ctx(), true);
-            continue;
-        }
-        let Some(i) = (0..s::CHAIN_STEPS).find(|&i| cell(i).expand(gap * 0.5).contains(at)) else {
-            continue;
-        };
-        let now = s::chain_entry(&module.params, i);
-        let value = if first {
-            // A cell that holds the brush already is cleared, and so is every cell this swipe passes.
-            let v = if now == brush { 0 } else { brush };
-            ui.data_mut(|d| d.insert_temp(paint_id, v));
-            v
-        } else {
-            match ui.data(|d| d.get_temp::<u8>(paint_id)) {
-                Some(v) => v,
-                None => continue,
+            let on = module.params[s::CHAIN_ON] < 0.5;
+            module.params[s::CHAIN_ON] = if on { 1.0 } else { 0.0 };
+            changed.push(s::CHAIN_ON);
+            crate::haptics::toggle(ui.ctx(), on);
+        } else if let Some(k) = (0..6).find(|&k| key(k).contains(at)) {
+            if k < 5 && list.len() < s::CHAIN_STEPS {
+                list.push(k as u8 + 1);
+                edited = true;
+            } else if k == 5 && !list.is_empty() {
+                list.pop();
+                edited = true;
             }
-        };
-        if now != value {
-            changed.push(s::set_chain_entry(&mut module.params, i, value));
-            let kind = if first {
-                crate::haptics::Kind::DragStart
-            } else {
-                crate::haptics::Kind::Tick
-            };
-            crate::haptics::play(ui.ctx(), kind);
+        } else if let Some(i) = (0..len).find(|&i| block(i).contains(at)) {
+            // A block that is tapped leaves the chain, and the ones after it move up.
+            list.remove(i);
+            edited = true;
+        }
+        if edited {
+            for i in 0..s::CHAIN_STEPS {
+                let v = list.get(i).copied().unwrap_or(0);
+                if s::chain_entry(&module.params, i) != v {
+                    changed.push(s::set_chain_entry(&mut module.params, i, v));
+                }
+            }
+            crate::haptics::play(ui.ctx(), crate::haptics::Kind::Tick);
         }
     }
     changed.dedup();
-    // The playing cell, and where the chain ends.
     let playing = super::live_analysis_fast(ui, module.instance_id)
         .and_then(|slab| slab.get(14).copied())
         .filter(|&v| v >= 0.0)
         .map(|v| v as usize);
     let len = s::chain_len(&module.params);
+    let chain_on = module.params[s::CHAIN_ON] >= 0.5;
     let painter = ui.painter();
+    let dark = Color32::from_black_alpha(230);
     painter.text(
-        pos2(palette.left() + m.u(0.4), palette.center().y),
-        Align2::LEFT_CENTER,
-        "BRUSH",
-        m.font_id(FontSize::Pt8),
-        text.gamma_multiply(0.5),
-    );
-    for (k, name) in CHAIN_NAMES.iter().enumerate() {
-        let r = brush_rect(k);
-        let on = usize::from(brush) == k;
-        painter.rect_filled(
-            r,
-            m.u(0.4),
-            Color32::from_black_alpha(if on { 120 } else { 80 }),
-        );
-        if on {
-            painter.rect_stroke(
-                r,
-                m.u(0.4),
-                Stroke::new(m.u(0.1), ink),
-                eframe::egui::StrokeKind::Inside,
-            );
-        }
-        painter.text(
-            r.center(),
-            Align2::CENTER_CENTER,
-            if k == 0 { "ERASE" } else { name },
-            m.font_id(FontSize::Pt10),
-            if on { ink } else { text.gamma_multiply(0.6) },
-        );
-    }
-    // The chain's plate, its caption and its cells.
-    painter.rect_filled(plate, m.u(0.5), text.gamma_multiply(0.07));
-    painter.text(
-        pos2(inner.left() + m.u(0.1), switch.center().y),
+        pos2(head.left() + m.u(0.1), head.center().y),
         Align2::LEFT_CENTER,
         "CHAIN",
-        m.font_id(FontSize::Pt8),
-        text.gamma_multiply(0.55),
+        m.font_id(FontSize::Pt10),
+        text.gamma_multiply(0.7),
     );
     painter.text(
-        pos2(switch.left() - m.u(0.4), switch.center().y),
+        pos2(switch.left() - m.u(0.5), head.center().y),
         Align2::RIGHT_CENTER,
         if len == 0 {
             "EMPTY".to_string()
         } else {
-            format!("{len} PASSES, THEN AGAIN")
+            format!("{len} / {}", s::CHAIN_STEPS)
         },
-        m.font_id(FontSize::Pt8),
-        text.gamma_multiply(0.45),
+        m.font_id(FontSize::Pt10),
+        text.gamma_multiply(0.5),
     );
-    let chain_on = module.params[s::CHAIN_ON] >= 0.5;
     painter.rect_filled(
         switch,
-        m.u(0.4),
+        m.u(0.5),
         if chain_on {
             ink
         } else {
@@ -1457,49 +1419,24 @@ fn chain_grid(
         if chain_on { "PLAYING" } else { "OFF" },
         m.font_id(FontSize::Pt10),
         if chain_on {
-            Color32::from_black_alpha(230)
+            dark
         } else {
             text.gamma_multiply(0.6)
         },
     );
     for i in 0..s::CHAIN_STEPS {
-        let r = cell(i);
+        let r = block(i);
         let entry = s::chain_entry(&module.params, i);
-        let live = i < len;
-        let lit = playing == Some(i);
+        if i >= len {
+            painter.rect_filled(r, m.u(0.4), Color32::from_black_alpha(40));
+            continue;
+        }
+        let lit = chain_on && playing == Some(i);
         painter.rect_filled(
             r,
             m.u(0.4),
-            if live {
-                ink.gamma_multiply(if lit { 1.0 } else { 0.7 })
-            } else {
-                Color32::from_black_alpha(35)
-            },
+            ink.gamma_multiply(if lit { 1.0 } else { 0.85 }),
         );
-        painter.text(
-            pos2(r.left() + m.u(0.45), r.top() + m.u(0.4)),
-            Align2::LEFT_TOP,
-            format!("{}", i + 1),
-            m.font_id(FontSize::Pt8),
-            if live {
-                Color32::from_black_alpha(150)
-            } else {
-                text.gamma_multiply(0.45)
-            },
-        );
-        if entry > 0 {
-            painter.text(
-                r.center(),
-                Align2::CENTER_CENTER,
-                CHAIN_NAMES[usize::from(entry)],
-                m.font_id(FontSize::Pt14),
-                if live {
-                    Color32::from_black_alpha(230)
-                } else {
-                    text.gamma_multiply(0.4)
-                },
-            );
-        }
         if lit {
             painter.rect_stroke(
                 r,
@@ -1508,6 +1445,39 @@ fn chain_grid(
                 eframe::egui::StrokeKind::Inside,
             );
         }
+        painter.text(
+            r.center(),
+            Align2::CENTER_CENTER,
+            CHAIN_NAMES[usize::from(entry)],
+            m.font_id(FontSize::Pt14),
+            if lit {
+                dark
+            } else {
+                Color32::from_black_alpha(190)
+            },
+        );
+    }
+    painter.text(
+        pos2(keys.left() + m.u(0.1), keys.top() - gap * 1.5),
+        Align2::LEFT_CENTER,
+        "TAP TO ADD   -   TAP A BLOCK TO REMOVE IT",
+        m.font_id(FontSize::Pt8),
+        text.gamma_multiply(0.4),
+    );
+    for k in 0..6 {
+        let r = key(k);
+        painter.rect_filled(r, m.u(0.6), Color32::from_black_alpha(85));
+        painter.text(
+            r.center(),
+            Align2::CENTER_CENTER,
+            if k == 5 { "DEL" } else { CHAIN_NAMES[k + 1] },
+            m.font_id(FontSize::Pt14),
+            if k == 5 {
+                text.gamma_multiply(0.6)
+            } else {
+                ink
+            },
+        );
     }
     changed
 }
