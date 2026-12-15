@@ -4504,6 +4504,17 @@ fn the_real_sting_card_is_written_as_pictures() {
         None,
         None,
     );
+    // The same page with the order SPACE, SHIFT, RES, GRIT: the groups follow the order.
+    module.params[st::FX_ORDER] = honeydew_audio::sting_fx::order_value([3, 2, 1, 0]);
+    render_card(
+        "real_sting_fx_reordered",
+        &mut module,
+        "STING",
+        crate::panels::fx_sting_height(),
+        None,
+        None,
+    );
+    module.params[st::FX_ORDER] = 0.0;
     PREVIEW_STATE.with(|p| *p.borrow_mut() = (1, vec![(20, 1.0), (61, 1.0)]));
     render_card(
         "real_sting_sound_expanded_map",

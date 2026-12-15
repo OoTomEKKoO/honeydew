@@ -24,8 +24,6 @@ const SCRUB: f32 = 1.3;
 /// The air inside a group's soft backdrop, above and below its rows, and the gap between groups.
 const PAD: f32 = 0.4;
 const KNOBS: f32 = 2.8;
-/// The FX page's order strip: the four stages as cards to drag.
-const ORDER_ROW: f32 = 1.6;
 /// The waveform row on the SOUND page (the bank switch and the WAVE slider).
 const WAVE_ROW: f32 = 2.0;
 /// The card's height in U, the same on every page (the SOUND page is the fullest).
@@ -225,58 +223,158 @@ pub(in crate::panels) fn panel() -> Panel {
                 display(45).draw(fx_hint),
             ])
             .h(Size::U(BUTTONS)),
-            // The order the four stages run in: drag a card to a new place.
-            display(79)
-                .draw(order_strip)
-                .margins(0.2, 0.0, 0.2, 0.0)
-                .h(Size::U(ORDER_ROW)),
-            group(
-                46,
-                hstack([
-                    display(47).draw(dist_scrub).w(Size::Flex(2.2)),
-                    knob_cell(48, "DRIVE", 9),
-                    knob_cell(49, "DRIVE HP", 8),
-                    knob_cell(50, "MIX", s::DIST_MIX),
-                    knob_cell(51, "VOL", 10),
-                    knob_cell(75, "ACCENT", s::ACC_FX),
-                ]),
-            )
-            .h(Size::U(3.9)),
-            group(
-                52,
-                hstack([
-                    display(53).draw(res_scrub).w(Size::Flex(3.2)),
-                    knob_cell(54, "FREQ", s::RES_FREQ),
-                    knob_cell(55, "RES / FB", s::RES_FB),
-                    knob_cell(56, "MIX", s::RES_MIX),
-                    knob_cell(76, "ACCENT", s::ACC_FX + 1),
-                ]),
-            )
-            .h(Size::U(3.9)),
-            group(
-                70,
-                hstack([
-                    display(71).draw(shift_scrub).w(Size::Flex(3.2)),
-                    knob_cell(72, "AMOUNT", s::SHIFT_AMT),
-                    knob_cell(73, "MIX", s::SHIFT_MIX),
-                    knob_cell(77, "ACCENT", s::ACC_FX + 2),
-                ]),
-            )
-            .h(Size::U(3.9)),
-            group(
-                57,
-                hstack([
-                    display(58).draw(mod_scrub).w(Size::Flex(3.2)),
-                    knob_cell(59, "RATE", s::MOD_RATE),
-                    knob_cell(63, "DEPTH", s::MOD_DEPTH),
-                    knob_cell(64, "MIX", s::MOD_MIX),
-                    knob_cell(78, "ACCENT", s::ACC_FX + 3),
-                ]),
-            )
-            .h(Size::U(3.9)),
+            // The four stage groups in the order they run in: one layout per order (24), the one that matches
+            // shows. Every layout has control ids of its own.
+            layer((0..24).map(fx_layout)),
         ])
         .show(Show::Tab(2)),
     ]))
+}
+
+/// The height of a stage's group on the FX page, and so how far a drag must go to pass the next one.
+const FX_GROUP_H: f32 = 4.25;
+
+/// The FX page's four stage groups in the order `index` (one of the 24 orders) runs them in, top first.
+fn fx_layout(index: usize) -> Part {
+    let order = honeydew_audio::sting_fx::order_from_index(index);
+    // Ids: 1000 on, 40 per order, 10 per place (so every control of every layout has an id of its own).
+    let base = 1000 + index as u32 * 40;
+    vstack(
+        order.iter().enumerate().map(|(place, &stage)| {
+            fx_group(stage, base + place as u32 * 10).h(Size::U(FX_GROUP_H))
+        }),
+    )
+    .show(Show::Item(s::FX_ORDER, index))
+}
+
+/// One stage's group (its mode switch and knobs) with a grip on its left to drag it to another place.
+fn fx_group(stage: u8, b: u32) -> Part {
+    let (grip, body): (Part, Vec<Part>) = match stage {
+        0 => (
+            display(b + 8).draw(grip::<0>),
+            vec![
+                display(b + 1).draw(dist_scrub).w(Size::Flex(2.2)),
+                knob_cell(b + 2, "DRIVE", 9),
+                knob_cell(b + 3, "DRIVE HP", 8),
+                knob_cell(b + 4, "MIX", s::DIST_MIX),
+                knob_cell(b + 5, "VOL", 10),
+                knob_cell(b + 6, "ACCENT", s::ACC_FX),
+            ],
+        ),
+        1 => (
+            display(b + 8).draw(grip::<1>),
+            vec![
+                display(b + 1).draw(res_scrub).w(Size::Flex(3.2)),
+                knob_cell(b + 2, "FREQ", s::RES_FREQ),
+                knob_cell(b + 3, "RES / FB", s::RES_FB),
+                knob_cell(b + 4, "MIX", s::RES_MIX),
+                knob_cell(b + 5, "ACCENT", s::ACC_FX + 1),
+            ],
+        ),
+        2 => (
+            display(b + 8).draw(grip::<2>),
+            vec![
+                display(b + 1).draw(shift_scrub).w(Size::Flex(3.2)),
+                knob_cell(b + 2, "AMOUNT", s::SHIFT_AMT),
+                knob_cell(b + 3, "MIX", s::SHIFT_MIX),
+                knob_cell(b + 4, "ACCENT", s::ACC_FX + 2),
+            ],
+        ),
+        _ => (
+            display(b + 8).draw(grip::<3>),
+            vec![
+                display(b + 1).draw(mod_scrub).w(Size::Flex(3.2)),
+                knob_cell(b + 2, "RATE", s::MOD_RATE),
+                knob_cell(b + 3, "DEPTH", s::MOD_DEPTH),
+                knob_cell(b + 4, "MIX", s::MOD_MIX),
+                knob_cell(b + 5, "ACCENT", s::ACC_FX + 3),
+            ],
+        ),
+    };
+    let mut row = vec![grip.w(Size::U(1.1))];
+    row.extend(body);
+    group(b + 9, hstack(row))
+}
+
+/// The grip of the stage `S`'s group: six dots. Drag it up or down; passing a neighbour's height moves the group one
+/// place, and the new order is written when you let go (the layouts have their own control ids, so the grip that is
+/// held must not change under the finger).
+fn grip<const S: u8>(
+    ui: &mut Ui,
+    cx: &UiCtx,
+    id: Id,
+    rect: Rect,
+    module: &mut ModuleInstance,
+    _: &mut PanelState,
+    ink: Color32,
+) -> Vec<usize> {
+    if module.params.len() < s::PARAMS {
+        return Vec::new();
+    }
+    let (m, text) = (cx.m, cx.theme.colors.text.to_color32());
+    let order = honeydew_audio::sting_fx::order_of(module.params[s::FX_ORDER]);
+    let place = order.iter().position(|&o| o == S).unwrap_or(0);
+    let pitch = m.u(FX_GROUP_H);
+    ui.interact(rect, id, Sense::click_and_drag());
+    let drag_id = id.with("dy");
+    let mut dy: Option<f32> = ui.data(|d| d.get_temp(drag_id));
+    let mut changed = Vec::new();
+    for touch in touches(ui, id) {
+        match touch {
+            Touch::Press(_) => {
+                dy = Some(0.0);
+                crate::haptics::play(ui.ctx(), crate::haptics::Kind::DragStart);
+            }
+            Touch::Drag(_, delta) => {
+                let was = dy.unwrap_or(0.0);
+                let now = was + delta.y;
+                if (was / pitch).round() != (now / pitch).round() {
+                    crate::haptics::play(ui.ctx(), crate::haptics::Kind::Tick);
+                }
+                dy = Some(now);
+            }
+            Touch::Release { .. } => {
+                if let Some(d) = dy.take() {
+                    let target = (place as i32 + (d / pitch).round() as i32).clamp(0, 3) as usize;
+                    if target != place {
+                        let mut next: Vec<u8> = order.iter().copied().filter(|&o| o != S).collect();
+                        next.insert(target, S);
+                        module.params[s::FX_ORDER] = honeydew_audio::sting_fx::order_value([
+                            next[0], next[1], next[2], next[3],
+                        ]);
+                        changed.push(s::FX_ORDER);
+                        crate::haptics::play(ui.ctx(), crate::haptics::Kind::DragEnd);
+                    }
+                }
+            }
+        }
+    }
+    match dy {
+        Some(v) => ui.data_mut(|d| d.insert_temp(drag_id, v)),
+        None => ui.data_mut(|d| d.remove::<f32>(drag_id)),
+    }
+    let held = dy.is_some();
+    let painter = ui.painter();
+    let c = rect.center();
+    let dot =
+        Color32::from_rgba_unmultiplied(text.r(), text.g(), text.b(), if held { 220 } else { 110 });
+    for col in [-1.0f32, 1.0] {
+        for row in [-1.0f32, 0.0, 1.0] {
+            painter.circle_filled(c + vec2(col * m.u(0.22), row * m.u(0.45)), m.u(0.1), dot);
+        }
+    }
+    if let Some(d) = dy {
+        // Where the group lands: its place's number next to the grip.
+        let target = (place as i32 + (d / pitch).round() as i32).clamp(0, 3);
+        painter.text(
+            pos2(rect.center().x, rect.top() + m.u(0.5)),
+            Align2::CENTER_CENTER,
+            format!("{}", target + 1),
+            m.font_id(FontSize::Pt14),
+            ink,
+        );
+    }
+    changed
 }
 
 /// One mode switch centred in its cell: the section's modes.
@@ -1110,168 +1208,6 @@ fn degree_near(scale: usize, semitone: i32) -> u8 {
         .unwrap_or(0) as u8
 }
 
-/// The FX page's four stages as cards in the order they run in. Drag a card sideways to a new place: the others make room
-/// as you go and the order is written when you let go. A stage that is off shows dim.
-fn order_strip(
-    ui: &mut Ui,
-    cx: &UiCtx,
-    id: Id,
-    rect: Rect,
-    module: &mut ModuleInstance,
-    _: &mut PanelState,
-    ink: Color32,
-) -> Vec<usize> {
-    if module.params.len() < s::PARAMS {
-        return Vec::new();
-    }
-    let (m, colors) = (cx.m, &cx.theme.colors);
-    let text = colors.text.to_color32();
-    let order = honeydew_audio::sting_fx::order_of(module.params[s::FX_ORDER]);
-    let names = ["GRIT", "RESONATOR", "SHIFT", "SPACE"];
-    let on = [
-        matches!(
-            ((module.params[s::DIST_MODE] * 5.0).round() as u8).min(5),
-            1 | 3 | 4 | 5
-        ),
-        module.params[s::RES_MODE] > 0.05,
-        module.params[s::SHIFT_MODE] > 0.05,
-        module.params[s::MOD_MODE] > 0.05,
-    ];
-    let gap = m.u(0.3);
-    // A caption on the left, the four cards after it.
-    let caption_w = m.u(2.6);
-    let cards = Rect::from_min_max(
-        pos2(rect.left() + caption_w, rect.top()),
-        pos2(rect.right() - m.u(0.3), rect.bottom()),
-    );
-    let w = (cards.width() - gap * 3.0) / 4.0;
-    let slot_x = |slot: f32| cards.left() + slot * (w + gap);
-    ui.interact(rect, id, Sense::click_and_drag());
-    let drag_id = id.with("drag");
-    // (the card's stage, the finger's x while it holds it)
-    let mut held: Option<(u8, f32)> = ui.data(|d| d.get_temp(drag_id));
-    let mut written = Vec::new();
-    for touch in touches(ui, id) {
-        match touch {
-            Touch::Press(at) if cards.contains(at) => {
-                let slot = (((at.x - cards.left()) / (w + gap)) as usize).min(3);
-                held = Some((order[slot], at.x));
-                crate::haptics::play(ui.ctx(), crate::haptics::Kind::DragStart);
-            }
-            Touch::Drag(at, _) => {
-                if let Some((stage, _)) = held {
-                    held = Some((stage, at.x));
-                }
-            }
-            Touch::Release { .. } => {
-                if let Some((stage, x)) = held.take() {
-                    let target = target_slot(x, cards.left(), w, gap);
-                    let mut next: Vec<u8> = order.iter().copied().filter(|&o| o != stage).collect();
-                    next.insert(target, stage);
-                    let next = [next[0], next[1], next[2], next[3]];
-                    if next != order {
-                        module.params[s::FX_ORDER] = honeydew_audio::sting_fx::order_value(next);
-                        written.push(s::FX_ORDER);
-                        crate::haptics::play(ui.ctx(), crate::haptics::Kind::DragEnd);
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
-    match held {
-        Some(h) => ui.data_mut(|d| d.insert_temp(drag_id, h)),
-        None => ui.data_mut(|d| d.remove::<(u8, f32)>(drag_id)),
-    }
-    // Where each card is drawn: its slot (as it will be if the held card lands where the finger is), eased.
-    let shown: Vec<u8> = match held {
-        Some((stage, x)) => {
-            let mut next: Vec<u8> = order.iter().copied().filter(|&o| o != stage).collect();
-            next.insert(target_slot(x, cards.left(), w, gap), stage);
-            next
-        }
-        None => written
-            .first()
-            .map(|_| honeydew_audio::sting_fx::order_of(module.params[s::FX_ORDER]).to_vec())
-            .unwrap_or_else(|| order.to_vec()),
-    };
-    let painter = ui.painter();
-    painter.text(
-        pos2(rect.left() + m.u(0.4), rect.center().y),
-        Align2::LEFT_CENTER,
-        "ORDER",
-        m.font_id(FontSize::Pt8),
-        text.gamma_multiply(0.5),
-    );
-    let mut moving = false;
-    for (slot, &stage) in shown.iter().enumerate() {
-        let held_here = held.is_some_and(|(h, _)| h == stage);
-        let target_x = slot_x(slot as f32);
-        let x = if let Some((_, fx)) = held.filter(|_| held_here) {
-            (fx - w * 0.5).clamp(cards.left(), cards.right() - w)
-        } else {
-            let key = id.with(("card x", stage));
-            let at = ui.data(|d| d.get_temp::<f32>(key)).unwrap_or(target_x);
-            let next = at + (target_x - at) * crate::ui::anim::step(ui.ctx(), 0.7);
-            let next = if (next - target_x).abs() < 0.5 {
-                target_x
-            } else {
-                next
-            };
-            moving |= next != target_x;
-            ui.data_mut(|d| d.insert_temp(key, next));
-            next
-        };
-        if held_here {
-            ui.data_mut(|d| d.insert_temp(id.with(("card x", stage)), x));
-        }
-        let r = Rect::from_min_size(
-            pos2(x, rect.top() + m.u(0.1)),
-            vec2(w, rect.height() - m.u(0.2)),
-        );
-        let lit = on[usize::from(stage)];
-        let painter = ui.painter();
-        if held_here {
-            painter.rect_filled(
-                r.translate(vec2(0.0, m.u(0.15))),
-                m.u(0.5),
-                Color32::from_black_alpha(70),
-            );
-        }
-        painter.rect_filled(
-            r,
-            m.u(0.5),
-            if held_here {
-                ink.gamma_multiply(0.75)
-            } else if lit {
-                ink.gamma_multiply(0.3)
-            } else {
-                text.gamma_multiply(0.07)
-            },
-        );
-        painter.text(
-            r.center(),
-            Align2::CENTER_CENTER,
-            names[usize::from(stage)],
-            m.font_id(FontSize::Pt10),
-            if held_here {
-                Color32::WHITE
-            } else {
-                text.gamma_multiply(if lit { 0.95 } else { 0.45 })
-            },
-        );
-    }
-    if moving {
-        ui.ctx().request_repaint();
-    }
-    written
-}
-
-/// The slot (0 … 3) a held card's finger is over.
-fn target_slot(x: f32, left: f32, w: f32, gap: f32) -> usize {
-    (((x - left) / (w + gap)).floor().max(0.0) as usize).min(3)
-}
-
 /// The entry names of the chain's palette and cells: empty, A to D, FILL.
 const CHAIN_NAMES: [&str; 6] = ["-", "A", "B", "C", "D", "FILL"];
 
@@ -1779,9 +1715,23 @@ fn draw_roll(
         }
     }
     // The step that sounds now: a faint column.
+    // While the chain plays, the pattern that sounds is the chain's, so the column only runs on the pattern shown if it is
+    // the one that sounds (a fill takes the pattern of the closest slot before it).
+    let sounding = |slab: &[f32]| -> bool {
+        let Some(&idx) = slab.get(14).filter(|&&v| v >= 0.0) else {
+            return true;
+        };
+        let idx = idx as usize;
+        (0..=idx)
+            .rev()
+            .map(|i| s::chain_entry(&module.params, i))
+            .find(|&e| (1..=4).contains(&e))
+            .is_none_or(|e| usize::from(e) - 1 == s::slot_of(module.params[s::SLOT]))
+    };
     if let Some(slab) = super::live_analysis_fast(ui, module.instance_id)
         && let Some(&at) = slab.first()
         && at >= 0.0
+        && sounding(&slab)
     {
         let i = at as usize;
         // A fill plays: the whole roll takes the colour, so the variation is easy to see (and hear).

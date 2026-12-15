@@ -395,9 +395,10 @@ pub fn builtin_themes() -> Vec<Theme> {
             // colour at the "transparency" over the lane, and on a light theme the notes are the colour divided by the
             // brightness: a fuller body and notes in the plain colour make clips stand out from the lanes and the
             // notes from the clip.
-            [0xB0B0B0, 0xC5C5C5, 0xD6D6D6, 0xE6E6E6, 0x1C1C1C, 0xFF9F1A],
-            Some([0xFAFAFA, 0x2E2E2E, 0xCFCFCF, 0x8C8C8C]),
-            Some([0.95, 0.52, 1.00, 0.78]),
+            [0xB0B0B0, 0xC5C5C5, 0xD6D6D6, 0xE6E6E6, 0x2A2A2A, 0xFF9F1A],
+            // Soft greys instead of white against black: the keys are pale grey and charcoal, the text charcoal.
+            Some([0xE9E9E9, 0x4A4A4A, 0xCFCFCF, 0x8C8C8C]),
+            Some([0.95, 0.52, 1.00, 0.92]),
         ),
         row(
             11,

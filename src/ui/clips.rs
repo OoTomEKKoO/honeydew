@@ -2384,7 +2384,7 @@ fn paint_clip(
             Align2::LEFT_CENTER,
             label,
             font,
-            content.to_color32(),
+            name_color(theme, content).to_color32(),
             NAME_K,
         );
     }
@@ -2654,6 +2654,16 @@ pub(crate) fn tint(theme: &Theme, color: Rgba) -> (Rgba, [Rgba; 3]) {
     let ch = |x: f32| (x * b).min(1.0);
     let content = Rgba::rgb(ch(color.r), ch(color.g), ch(color.b));
     (content, tint_stops(colors, content))
+}
+
+/// The colour of a clip's name: on a light theme the clip's colour pulled 70 % toward the (dark) text, because the colour
+/// itself is as bright as the clip's body and could not be read on it; a dark theme keeps the colour.
+fn name_color(theme: &Theme, content: Rgba) -> Rgba {
+    if theme.colors.is_dark() {
+        content
+    } else {
+        mix(content, theme.colors.text, 0.7)
+    }
 }
 
 /// The tint stops at 0, [`TINT_MID`] and 1 for a `content` colour: the background mixed 75 % (25 % on a light theme)

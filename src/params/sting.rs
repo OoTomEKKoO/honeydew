@@ -94,7 +94,37 @@ static PARAM_SPECS: [P; s::PARAMS] = {
         },
     );
     p[s::LIVE] = P::toggle("Live", 0.0);
-    p[s::FX_ORDER] = P::plain("", 0.0);
+    // The order the four FX stages run in, as one of the 24 permutations (the panel shows one layout per item).
+    p[s::FX_ORDER] = P::menu(
+        "FX Order",
+        0.0,
+        &[
+            "GRIT > RES > SHIFT > SPACE",
+            "GRIT > RES > SPACE > SHIFT",
+            "GRIT > SHIFT > RES > SPACE",
+            "GRIT > SHIFT > SPACE > RES",
+            "GRIT > SPACE > RES > SHIFT",
+            "GRIT > SPACE > SHIFT > RES",
+            "RES > GRIT > SHIFT > SPACE",
+            "RES > GRIT > SPACE > SHIFT",
+            "RES > SHIFT > GRIT > SPACE",
+            "RES > SHIFT > SPACE > GRIT",
+            "RES > SPACE > GRIT > SHIFT",
+            "RES > SPACE > SHIFT > GRIT",
+            "SHIFT > GRIT > RES > SPACE",
+            "SHIFT > GRIT > SPACE > RES",
+            "SHIFT > RES > GRIT > SPACE",
+            "SHIFT > RES > SPACE > GRIT",
+            "SHIFT > SPACE > GRIT > RES",
+            "SHIFT > SPACE > RES > GRIT",
+            "SPACE > GRIT > RES > SHIFT",
+            "SPACE > GRIT > SHIFT > RES",
+            "SPACE > RES > GRIT > SHIFT",
+            "SPACE > RES > SHIFT > GRIT",
+            "SPACE > SHIFT > GRIT > RES",
+            "SPACE > SHIFT > RES > GRIT",
+        ],
+    );
     p[s::CHAIN_VIEW] = P::menu("Chain View", 0.0, &["Off", "On"]);
     p[s::PATTERN_VIEW] = P::menu("Pattern View", 0.0, &["A", "B", "C", "D", "Chain"]);
     p[s::CHAIN_ON] = P::menu("Chain", 0.0, &["Off", "On"]);
