@@ -4456,6 +4456,24 @@ fn the_real_sting_card_is_written_as_pictures() {
         None,
         None,
     );
+    // The chain in place of the roll: A B A C FILL, then empty.
+    {
+        use honeydew_audio::sting as st;
+        let mut chained = module.clone();
+        chained.params[st::CHAIN_ON] = 1.0;
+        for (i, e) in [1u8, 2, 1, 3, 5, 4, 4].iter().enumerate() {
+            st::set_chain_entry(&mut chained.params, i, *e);
+        }
+        set(0, true);
+        render_card(
+            "real_sting_chain",
+            &mut chained,
+            "STING",
+            crate::panels::fx_sting_expanded_height(),
+            None,
+            None,
+        );
+    }
     // A few LFO routes, ties and a mapped FX target for the pictures.
     use honeydew_audio::sting as st;
     module.params[st::LFO_AMT0] = 0.8; // CUTOFF

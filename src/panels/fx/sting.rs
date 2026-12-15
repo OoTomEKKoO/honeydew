@@ -24,6 +24,8 @@ const SCRUB: f32 = 1.3;
 /// The air inside a group's soft backdrop, above and below its rows, and the gap between groups.
 const PAD: f32 = 0.4;
 const KNOBS: f32 = 2.8;
+/// The FX page's order strip: the four stages as cards to drag.
+const ORDER_ROW: f32 = 1.6;
 /// The waveform row on the SOUND page (the bank switch and the WAVE slider).
 const WAVE_ROW: f32 = 2.0;
 /// The card's height in U, the same on every page (the SOUND page is the fullest).
@@ -126,9 +128,19 @@ pub(in crate::panels) fn panel() -> Panel {
                 text_toggle(EXPAND, "EXPAND").w(Size::U(3.2)),
             ])
             .h(Size::U(BUTTONS)),
-            hstack([display(3).draw(roll).margins(0.1, 0.1, 0.1, 0.1)])
-                .h(Size::Flex(1.0))
-                .show(Show::Setting(EXPAND, 1)),
+            // The roll of the pattern, or (CHAIN on) the chain's grid in its place.
+            hstack([layer([
+                display(3)
+                    .draw(roll)
+                    .margins(0.1, 0.1, 0.1, 0.1)
+                    .show(Show::Item(s::CHAIN_ON, 0)),
+                display(7)
+                    .draw(chain_grid)
+                    .margins(0.1, 0.1, 0.1, 0.1)
+                    .show(Show::Item(s::CHAIN_ON, 1)),
+            ])])
+            .h(Size::Flex(1.0))
+            .show(Show::Setting(EXPAND, 1)),
             // The pattern: which slot, which seed, whether the knobs rewrite it.
             group(15, scrub_part(4, scrubs_pattern)).h(Size::U(SCRUB + PAD)),
             // The notes: scale, root, octave and transpose.
@@ -213,6 +225,11 @@ pub(in crate::panels) fn panel() -> Panel {
                 display(45).draw(fx_hint),
             ])
             .h(Size::U(BUTTONS)),
+            // The order the four stages run in: drag a card to a new place.
+            display(79)
+                .draw(order_strip)
+                .margins(0.2, 0.0, 0.2, 0.0)
+                .h(Size::U(ORDER_ROW)),
             group(
                 46,
                 hstack([
@@ -224,7 +241,7 @@ pub(in crate::panels) fn panel() -> Panel {
                     knob_cell(75, "ACCENT", s::ACC_FX),
                 ]),
             )
-            .h(Size::U(4.25)),
+            .h(Size::U(3.9)),
             group(
                 52,
                 hstack([
@@ -235,7 +252,7 @@ pub(in crate::panels) fn panel() -> Panel {
                     knob_cell(76, "ACCENT", s::ACC_FX + 1),
                 ]),
             )
-            .h(Size::U(4.25)),
+            .h(Size::U(3.9)),
             group(
                 70,
                 hstack([
@@ -245,7 +262,7 @@ pub(in crate::panels) fn panel() -> Panel {
                     knob_cell(77, "ACCENT", s::ACC_FX + 2),
                 ]),
             )
-            .h(Size::U(4.25)),
+            .h(Size::U(3.9)),
             group(
                 57,
                 hstack([
@@ -256,7 +273,7 @@ pub(in crate::panels) fn panel() -> Panel {
                     knob_cell(78, "ACCENT", s::ACC_FX + 3),
                 ]),
             )
-            .h(Size::U(4.25)),
+            .h(Size::U(3.9)),
         ])
         .show(Show::Tab(2)),
     ]))
@@ -935,6 +952,7 @@ fn scrubs_pattern(
                 name: Box::new(|i| format!("#{}", i + 1)),
                 span: 0.9,
             },
+            names(s::CHAIN_ON, "CHAIN", &["OFF", "ON"]),
         ],
     );
     let macros: Vec<f32> = LIVE_PARAMS.iter().map(|&i| module.params[i]).collect();
@@ -1061,6 +1079,329 @@ fn degree_near(scale: usize, semitone: i32) -> u8 {
     (0..s::degrees(scale))
         .min_by_key(|&d| (s::key_of(0, scale, d) - semitone).abs())
         .unwrap_or(0) as u8
+}
+
+/// The FX page's four stages as cards in the order they run in. Drag a card sideways to a new place: the others make room
+/// as you go and the order is written when you let go. A stage that is off shows dim.
+fn order_strip(
+    ui: &mut Ui,
+    cx: &UiCtx,
+    id: Id,
+    rect: Rect,
+    module: &mut ModuleInstance,
+    _: &mut PanelState,
+    ink: Color32,
+) -> Vec<usize> {
+    if module.params.len() < s::PARAMS {
+        return Vec::new();
+    }
+    let (m, colors) = (cx.m, &cx.theme.colors);
+    let text = colors.text.to_color32();
+    let order = honeydew_audio::sting_fx::order_of(module.params[s::FX_ORDER]);
+    let names = ["GRIT", "RESONATOR", "SHIFT", "SPACE"];
+    let on = [
+        matches!(
+            ((module.params[s::DIST_MODE] * 5.0).round() as u8).min(5),
+            1 | 3 | 4 | 5
+        ),
+        module.params[s::RES_MODE] > 0.05,
+        module.params[s::SHIFT_MODE] > 0.05,
+        module.params[s::MOD_MODE] > 0.05,
+    ];
+    let gap = m.u(0.3);
+    // A caption on the left, the four cards after it.
+    let caption_w = m.u(2.6);
+    let cards = Rect::from_min_max(
+        pos2(rect.left() + caption_w, rect.top()),
+        pos2(rect.right() - m.u(0.3), rect.bottom()),
+    );
+    let w = (cards.width() - gap * 3.0) / 4.0;
+    let slot_x = |slot: f32| cards.left() + slot * (w + gap);
+    ui.interact(rect, id, Sense::click_and_drag());
+    let drag_id = id.with("drag");
+    // (the card's stage, the finger's x while it holds it)
+    let mut held: Option<(u8, f32)> = ui.data(|d| d.get_temp(drag_id));
+    let mut written = Vec::new();
+    for touch in touches(ui, id) {
+        match touch {
+            Touch::Press(at) if cards.contains(at) => {
+                let slot = (((at.x - cards.left()) / (w + gap)) as usize).min(3);
+                held = Some((order[slot], at.x));
+                crate::haptics::play(ui.ctx(), crate::haptics::Kind::DragStart);
+            }
+            Touch::Drag(at, _) => {
+                if let Some((stage, _)) = held {
+                    held = Some((stage, at.x));
+                }
+            }
+            Touch::Release { .. } => {
+                if let Some((stage, x)) = held.take() {
+                    let target = target_slot(x, cards.left(), w, gap);
+                    let mut next: Vec<u8> = order.iter().copied().filter(|&o| o != stage).collect();
+                    next.insert(target, stage);
+                    let next = [next[0], next[1], next[2], next[3]];
+                    if next != order {
+                        module.params[s::FX_ORDER] = honeydew_audio::sting_fx::order_value(next);
+                        written.push(s::FX_ORDER);
+                        crate::haptics::play(ui.ctx(), crate::haptics::Kind::DragEnd);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    match held {
+        Some(h) => ui.data_mut(|d| d.insert_temp(drag_id, h)),
+        None => ui.data_mut(|d| d.remove::<(u8, f32)>(drag_id)),
+    }
+    // Where each card is drawn: its slot (as it will be if the held card lands where the finger is), eased.
+    let shown: Vec<u8> = match held {
+        Some((stage, x)) => {
+            let mut next: Vec<u8> = order.iter().copied().filter(|&o| o != stage).collect();
+            next.insert(target_slot(x, cards.left(), w, gap), stage);
+            next
+        }
+        None => written
+            .first()
+            .map(|_| honeydew_audio::sting_fx::order_of(module.params[s::FX_ORDER]).to_vec())
+            .unwrap_or_else(|| order.to_vec()),
+    };
+    let painter = ui.painter();
+    painter.text(
+        pos2(rect.left() + m.u(0.4), rect.center().y),
+        Align2::LEFT_CENTER,
+        "ORDER",
+        m.font_id(FontSize::Pt8),
+        text.gamma_multiply(0.5),
+    );
+    let mut moving = false;
+    for (slot, &stage) in shown.iter().enumerate() {
+        let held_here = held.is_some_and(|(h, _)| h == stage);
+        let target_x = slot_x(slot as f32);
+        let x = if let Some((_, fx)) = held.filter(|_| held_here) {
+            (fx - w * 0.5).clamp(cards.left(), cards.right() - w)
+        } else {
+            let key = id.with(("card x", stage));
+            let at = ui.data(|d| d.get_temp::<f32>(key)).unwrap_or(target_x);
+            let next = at + (target_x - at) * crate::ui::anim::step(ui.ctx(), 0.7);
+            let next = if (next - target_x).abs() < 0.5 {
+                target_x
+            } else {
+                next
+            };
+            moving |= next != target_x;
+            ui.data_mut(|d| d.insert_temp(key, next));
+            next
+        };
+        if held_here {
+            ui.data_mut(|d| d.insert_temp(id.with(("card x", stage)), x));
+        }
+        let r = Rect::from_min_size(
+            pos2(x, rect.top() + m.u(0.1)),
+            vec2(w, rect.height() - m.u(0.2)),
+        );
+        let lit = on[usize::from(stage)];
+        let painter = ui.painter();
+        if held_here {
+            painter.rect_filled(
+                r.translate(vec2(0.0, m.u(0.15))),
+                m.u(0.5),
+                Color32::from_black_alpha(70),
+            );
+        }
+        painter.rect_filled(
+            r,
+            m.u(0.5),
+            if held_here {
+                ink.gamma_multiply(0.75)
+            } else if lit {
+                ink.gamma_multiply(0.3)
+            } else {
+                text.gamma_multiply(0.07)
+            },
+        );
+        painter.text(
+            r.center(),
+            Align2::CENTER_CENTER,
+            names[usize::from(stage)],
+            m.font_id(FontSize::Pt10),
+            if held_here {
+                Color32::WHITE
+            } else {
+                text.gamma_multiply(if lit { 0.95 } else { 0.45 })
+            },
+        );
+    }
+    if moving {
+        ui.ctx().request_repaint();
+    }
+    written
+}
+
+/// The slot (0 … 3) a held card's finger is over.
+fn target_slot(x: f32, left: f32, w: f32, gap: f32) -> usize {
+    (((x - left) / (w + gap)).floor().max(0.0) as usize).min(3)
+}
+
+/// The entry names of the chain's palette and cells: empty, A to D, FILL.
+const CHAIN_NAMES: [&str; 6] = ["-", "A", "B", "C", "D", "FILL"];
+
+/// The chain: a palette (the brush: A, B, C, D, FILL or an eraser) over the 16 cells. A finger on a cell paints the
+/// brush into it, dragging across cells paints each; a cell that already holds the brush is cleared instead (the whole
+/// swipe then clears). The chain ends at the first empty cell; the cell that plays shows lit.
+fn chain_grid(
+    ui: &mut Ui,
+    cx: &UiCtx,
+    id: Id,
+    rect: Rect,
+    module: &mut ModuleInstance,
+    _: &mut PanelState,
+    ink: Color32,
+) -> Vec<usize> {
+    if module.params.len() < s::PARAMS {
+        return Vec::new();
+    }
+    let (m, colors) = (cx.m, &cx.theme.colors);
+    let text = colors.text.to_color32();
+    let gap = m.u(0.3);
+    let palette_h = (rect.height() * 0.2).min(m.u(2.2));
+    let palette = Rect::from_min_size(rect.min, vec2(rect.width(), palette_h));
+    let grid = Rect::from_min_max(pos2(rect.left(), palette.bottom() + gap), rect.max);
+    let cols = 8usize;
+    let rows = s::CHAIN_STEPS / cols;
+    let cell_w = (grid.width() - gap * (cols - 1) as f32) / cols as f32;
+    let cell_h = (grid.height() - gap * (rows - 1) as f32) / rows as f32;
+    let cell = |i: usize| {
+        let (r, c) = (i / cols, i % cols);
+        Rect::from_min_size(
+            pos2(
+                grid.left() + c as f32 * (cell_w + gap),
+                grid.top() + r as f32 * (cell_h + gap),
+            ),
+            vec2(cell_w, cell_h),
+        )
+    };
+    let brush_w = (palette.width() - gap * 5.0) / 6.0;
+    let brush_rect = |k: usize| {
+        Rect::from_min_size(
+            pos2(palette.left() + k as f32 * (brush_w + gap), palette.top()),
+            vec2(brush_w, palette_h),
+        )
+    };
+    let (brush_id, paint_id) = (id.with("brush"), id.with("paint"));
+    let mut brush = ui.data(|d| d.get_temp::<u8>(brush_id)).unwrap_or(1);
+    ui.interact(rect, id, Sense::click_and_drag());
+    let mut changed = Vec::new();
+    for touch in touches(ui, id) {
+        let (at, first) = match touch {
+            Touch::Press(at) => (at, true),
+            Touch::Drag(at, _) => (at, false),
+            Touch::Release { .. } => {
+                ui.data_mut(|d| d.remove_temp::<u8>(paint_id));
+                continue;
+            }
+        };
+        if first && let Some(k) = (0..6).find(|&k| brush_rect(k).contains(at)) {
+            brush = k as u8;
+            ui.data_mut(|d| d.insert_temp(brush_id, brush));
+            crate::haptics::toggle(ui.ctx(), true);
+            continue;
+        }
+        let Some(i) = (0..s::CHAIN_STEPS).find(|&i| cell(i).expand(gap * 0.5).contains(at)) else {
+            continue;
+        };
+        let now = s::chain_entry(&module.params, i);
+        let value = if first {
+            // A cell that holds the brush already is cleared, and so is every cell this swipe passes.
+            let v = if now == brush { 0 } else { brush };
+            ui.data_mut(|d| d.insert_temp(paint_id, v));
+            v
+        } else {
+            match ui.data(|d| d.get_temp::<u8>(paint_id)) {
+                Some(v) => v,
+                None => continue,
+            }
+        };
+        if now != value {
+            changed.push(s::set_chain_entry(&mut module.params, i, value));
+            let kind = if first {
+                crate::haptics::Kind::DragStart
+            } else {
+                crate::haptics::Kind::Tick
+            };
+            crate::haptics::play(ui.ctx(), kind);
+        }
+    }
+    changed.dedup();
+    // The playing cell, and where the chain ends.
+    let playing = super::live_analysis_fast(ui, module.instance_id)
+        .and_then(|slab| slab.get(14).copied())
+        .filter(|&v| v >= 0.0)
+        .map(|v| v as usize);
+    let len = s::chain_len(&module.params);
+    let painter = ui.painter();
+    for (k, name) in CHAIN_NAMES.iter().enumerate() {
+        let r = brush_rect(k);
+        let on = usize::from(brush) == k;
+        painter.rect_filled(
+            r,
+            m.u(0.4),
+            if on {
+                ink.gamma_multiply(0.55)
+            } else {
+                text.gamma_multiply(0.08)
+            },
+        );
+        painter.text(
+            r.center(),
+            Align2::CENTER_CENTER,
+            if k == 0 { "ERASE" } else { name },
+            m.font_id(FontSize::Pt10),
+            if on {
+                Color32::WHITE
+            } else {
+                text.gamma_multiply(0.7)
+            },
+        );
+    }
+    for i in 0..s::CHAIN_STEPS {
+        let r = cell(i);
+        let entry = s::chain_entry(&module.params, i);
+        let live = i < len;
+        let lit = playing == Some(i);
+        painter.rect_filled(
+            r,
+            m.u(0.4),
+            if lit {
+                ink.gamma_multiply(0.9)
+            } else if live {
+                ink.gamma_multiply(0.28)
+            } else {
+                text.gamma_multiply(0.05)
+            },
+        );
+        painter.text(
+            pos2(r.left() + m.u(0.45), r.top() + m.u(0.4)),
+            Align2::LEFT_TOP,
+            format!("{}", i + 1),
+            m.font_id(FontSize::Pt8),
+            text.gamma_multiply(0.45),
+        );
+        if entry > 0 {
+            painter.text(
+                r.center(),
+                Align2::CENTER_CENTER,
+                CHAIN_NAMES[usize::from(entry)],
+                m.font_id(FontSize::Pt14),
+                if lit {
+                    Color32::WHITE
+                } else {
+                    text.gamma_multiply(if live { 0.95 } else { 0.4 })
+                },
+            );
+        }
+    }
+    changed
 }
 
 /// The piano roll of the pattern, with its two strips; a tap edits a step.

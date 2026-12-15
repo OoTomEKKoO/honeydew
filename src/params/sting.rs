@@ -94,6 +94,13 @@ static PARAM_SPECS: [P; s::PARAMS] = {
         },
     );
     p[s::LIVE] = P::toggle("Live", 0.0);
+    p[s::FX_ORDER] = P::plain("", 0.0);
+    p[s::CHAIN_ON] = P::menu("Chain", 0.0, &["Off", "On"]);
+    let mut c = 0;
+    while c < 4 {
+        p[s::CHAIN0 + c] = P::plain("", 0.0);
+        c += 1;
+    }
     p[s::TRANSPOSE] = P::cont(
         "Transpose",
         0.5,

@@ -70,6 +70,9 @@ fn own(type_id: u16, name: &str) -> Option<&'static str> {
         (sting::STING, "Space Accent") => {
             "Wie stark dieser Effekt vom Accent abhängt. 0: der Effekt läuft immer wie eingestellt. Höher: auf Schritten ohne Accent wird er leiser, auf Accents wird er voll nass und zusätzlich tiefer moduliert (mehr Tiefe). 100: nur auf Accents."
         }
+        (sting::STING, "Chain") => {
+            "AN: statt des einen Patterns spielt die Kette (bis zu 16 Felder aus A, B, C, D und FILL) ein Pattern nach dem anderen, jedes einmal. Mit EXPAND siehst du die Kette; das erste leere Feld beendet sie. FILL spielt das Pattern davor als Fill."
+        }
         (sting::STING, "Swing") => "Hält jeden zweiten Step zurück: shuffle-Gefühl.",
         (sting::STING, "Sub") => {
             "Mischt eine Oktave tiefer ein Rechteck dazu: mehr Körper im Bass."

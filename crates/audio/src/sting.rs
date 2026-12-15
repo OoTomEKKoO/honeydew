@@ -115,7 +115,14 @@ pub const SHIFT_MIX: usize = PATTERN_END + 42;
 pub const BANK: usize = PATTERN_END + 43;
 /// How much each FX stage (grit, resonator, shift, space) follows the accent: 0 always on, 1 only on accents.
 pub const ACC_FX: usize = PATTERN_END + 44;
-pub const PARAMS: usize = PATTERN_END + 48;
+/// The pattern chain: 1 plays the chain (one chain per Sting) instead of the one slot. 16 entries, 3 bits an entry,
+/// four entries to a param: [`chain_entry`].
+pub const CHAIN_ON: usize = PATTERN_END + 48;
+pub const CHAIN0: usize = PATTERN_END + 49;
+pub const CHAIN_STEPS: usize = 16;
+/// The order the FX page's four stages run in (a permutation, see [`crate::sting_fx::order_of`]).
+pub const FX_ORDER: usize = PATTERN_END + 53;
+pub const PARAMS: usize = PATTERN_END + 54;
 /// How many fills there are.
 pub const FILLS: usize = 16;
 /// How many seeds the Seed switch has.
@@ -349,6 +356,33 @@ const DEFAULT_PATTERN: [Step; STEPS] = [
     Step::note(0, false, false),
 ];
 
+/// Entry `i` (0 … 15) of the chain: 0 empty (the chain ends there), 1 … 4 slot A … D, 5 a fill of the slot before.
+pub fn chain_entry(params: &[f32], i: usize) -> u8 {
+    let v = params
+        .get(CHAIN0 + i.min(CHAIN_STEPS - 1) / 4)
+        .copied()
+        .unwrap_or(0.0);
+    let bits = (v.clamp(0.0, 1.0) * 4095.0).round() as u16;
+    ((bits >> (3 * (i % 4))) & 7).min(5) as u8
+}
+
+/// Sets entry `i` of the chain to `entry` in `params`; returns the param that changed.
+pub fn set_chain_entry(params: &mut [f32], i: usize, entry: u8) -> usize {
+    let at = CHAIN0 + i.min(CHAIN_STEPS - 1) / 4;
+    let mut bits = (params[at].clamp(0.0, 1.0) * 4095.0).round() as u16;
+    let shift = 3 * (i % 4);
+    bits = (bits & !(7 << shift)) | (u16::from(entry.min(5)) << shift);
+    params[at] = f32::from(bits) / 4095.0;
+    at
+}
+
+/// How many entries the chain plays: up to the first empty one (0 plays nothing, the one slot plays instead).
+pub fn chain_len(params: &[f32]) -> usize {
+    (0..CHAIN_STEPS)
+        .take_while(|&i| chain_entry(params, i) != 0)
+        .count()
+}
+
 /// The tie mask of slot `slot`: bit `i` set means step `i`'s gate stays open into the next step.
 pub fn tie_mask(params: &[f32], slot: usize) -> u16 {
     let v = params
@@ -543,7 +577,7 @@ pub fn slot_of(v: f32) -> usize {
 
 /// What the panel reads from the audio (the instrument's analysis): the step that sounds (−1 when none), how many
 /// steps the pattern has, whether a fill plays, then the LFO's eleven live offsets (for the dots on the mapped knobs).
-pub const VIEW: usize = 3 + 11;
+pub const VIEW: usize = 3 + 11 + 1;
 
 pub struct Sting {
     voice: TransistorBass,
@@ -715,7 +749,7 @@ impl Sting {
                 0.0
             };
         }
-        self.view[3..].copy_from_slice(&self.mods);
+        self.view[3..3 + 11].copy_from_slice(&self.mods);
     }
 
     fn extras(&self) -> Extras {
@@ -773,6 +807,7 @@ impl Sting {
             space_mix: self.p(MOD_MIX),
             accent: f32::from(u8::from(self.accent_on)),
             acc: [0, 1, 2, 3].map(|k| self.p(ACC_FX + k)),
+            order: crate::sting_fx::order_of(self.p(FX_ORDER)),
         }
     }
 
@@ -894,12 +929,40 @@ impl Sting {
     /// Starts step `n`: its note, a slide into it or the end of what sounded.
     fn start_step(&mut self, n: i64, rate: f64) {
         let length = length_of(self.p(LENGTH)) as i64;
-        let slot = slot_of(self.p(SLOT));
+        let mut slot = slot_of(self.p(SLOT));
+        // A chain plays its entries one after the other, one pass of the pattern each; a FILL entry plays the slot
+        // before it as a fill.
+        let chain_len = chain_len(&self.params);
+        let mut chain_fill = false;
+        self.view[14] = -1.0;
+        if self.p(CHAIN_ON) >= 0.5 && chain_len > 0 {
+            let per_bar = (4.0 / rate).round().max(1.0) as i64;
+            let pass_len = if self.p(LOOP) < 0.5 {
+                per_bar
+            } else {
+                length.max(1)
+            };
+            let idx = n.div_euclid(pass_len).rem_euclid(chain_len as i64) as usize;
+            let entry = chain_entry(&self.params, idx);
+            if entry == 5 {
+                chain_fill = true;
+                // The slot of the closest earlier slot entry (wrapping round the chain), else the chosen slot.
+                if let Some(k) = (1..=chain_len)
+                    .map(|back| (idx + chain_len - back) % chain_len)
+                    .find(|&k| (1..=4).contains(&chain_entry(&self.params, k)))
+                {
+                    slot = usize::from(chain_entry(&self.params, k) - 1);
+                }
+            } else {
+                slot = usize::from(entry - 1);
+            }
+            self.view[14] = idx as f32;
+        }
         let pattern = read_pattern(&self.params, slot);
         let at = self.position(n, rate, length) as usize;
         let mut step = pattern[at];
         let per_bar = (4.0 / rate).round().max(1.0) as i64;
-        let in_fill = self.p(FILL) >= 0.5;
+        let in_fill = self.p(FILL) >= 0.5 || chain_fill;
         // Types vary the pattern: the same variation on every playing of the bar.
         let bar = n.div_euclid(per_bar) as u64;
         let types = self.p(TYPES);
@@ -986,6 +1049,7 @@ impl Sting {
         }
         self.view[0] = -1.0;
         self.view[2] = 0.0;
+        self.view[14] = -1.0;
     }
 }
 
@@ -1416,6 +1480,84 @@ mod tests {
             assert!(energy(&x) > 1e-6, "bank {bank} is silent");
             let diff: f32 = x.iter().zip(&acid).map(|(a, b)| (a - b).abs()).sum();
             assert!(diff > 1.0, "bank {bank} sounds like acid");
+        }
+    }
+
+    #[test]
+    fn the_chain_stores_sixteen_entries_and_ends_at_the_first_empty_one() {
+        let mut params = DEFAULTS;
+        assert_eq!(chain_len(&params), 0);
+        let entries = [1u8, 2, 3, 4, 5, 1, 2, 3, 4, 1, 2, 3, 4, 5, 4, 3];
+        for (i, &e) in entries.iter().enumerate() {
+            set_chain_entry(&mut params, i, e);
+        }
+        for (i, &e) in entries.iter().enumerate() {
+            assert_eq!(chain_entry(&params, i), e, "entry {i}");
+        }
+        assert_eq!(chain_len(&params), 16);
+        set_chain_entry(&mut params, 5, 0);
+        assert_eq!(chain_len(&params), 5);
+        assert!(
+            params[CHAIN0..CHAIN0 + 4]
+                .iter()
+                .all(|v| (0.0..=1.0).contains(v))
+        );
+    }
+
+    /// A chain of one entry plays exactly that slot, and a chain alternates its slots pass by pass.
+    #[test]
+    fn a_chain_plays_its_slots_one_pass_after_the_other() {
+        let setup = |sting: &mut Sting| {
+            sting.set_parameter(LENGTH, length_value(2));
+            sting.set_parameter(TYPES, 0.0);
+            sting.set_parameter(RATCHET, 0.0);
+            // Slot A: degree 0, 0. Slot B: degree 4, 6.
+            sting.set_parameter(PATTERN0, encode(Step::note(0, false, false)));
+            sting.set_parameter(PATTERN0 + 1, encode(Step::note(0, false, false)));
+            sting.set_parameter(PATTERN0 + STEPS, encode(Step::note(4, false, false)));
+            sting.set_parameter(PATTERN0 + STEPS + 1, encode(Step::note(6, false, false)));
+            sting.set_parameter(LOOP, 1.0);
+            sting.note_on(48, 1.0, 0.5);
+        };
+        let play = |slot: usize, chain: &[u8]| {
+            let mut sting = Sting::new(FS);
+            setup(&mut sting);
+            sting.set_parameter(SLOT, slot as f32 / 3.0);
+            if !chain.is_empty() {
+                let mut params = [0.0; PARAMS];
+                for (i, &e) in chain.iter().enumerate() {
+                    set_chain_entry(&mut params, i, e);
+                }
+                for k in 0..4 {
+                    sting.set_parameter(CHAIN0 + k, params[CHAIN0 + k]);
+                }
+                sting.set_parameter(CHAIN_ON, 1.0);
+            }
+            render(&mut sting, 2.0)
+        };
+        let a = play(0, &[]);
+        let b = play(1, &[]);
+        assert_ne!(a, b);
+        assert_eq!(play(0, &[2]), b, "a chain of B plays B");
+        let ab = play(0, &[1, 2]);
+        // Each pass is two 1/16 steps, 0.25 s at 120 BPM: A, then B, then A again.
+        let pass = (FS * 0.25) as usize;
+        // Slot B is higher than A: a pass's pitch (zero crossings in its second half) says which slot played it.
+        let pitch = |x: &[f32], k: usize| -> usize {
+            let (from, to) = (k * pass + pass / 2, (k + 1) * pass);
+            (from + 1..to)
+                .filter(|&i| (x[i - 1] < 0.0) != (x[i] < 0.0))
+                .count()
+        };
+        let (low, high) = (pitch(&a, 0), pitch(&b, 0));
+        assert!(high > low + 2, "{low} {high}");
+        let near = |count: usize, want: usize| count.abs_diff(want) * 4 <= high - low;
+        for (k, want) in [(0usize, low), (1, high), (2, low), (3, high)] {
+            assert!(
+                near(pitch(&ab, k), want),
+                "pass {k}: {} not {want}",
+                pitch(&ab, k)
+            );
         }
     }
 

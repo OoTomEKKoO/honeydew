@@ -42,6 +42,8 @@ pub struct FxSettings {
     /// 0 the stage runs as set, 1 it is only there on accents (and pushed: more drive, feedback, shift or depth).
     pub accent: f32,
     pub acc: [f32; 4],
+    /// The order the stages run in: a permutation of 0 (grit), 1 (resonator), 2 (shift), 3 (space).
+    pub order: [u8; 4],
 }
 
 impl Default for FxSettings {
@@ -66,6 +68,7 @@ impl Default for FxSettings {
             space_mix: 0.5,
             accent: 0.0,
             acc: [0.0; 4],
+            order: [0, 1, 2, 3],
         }
     }
 }
@@ -76,6 +79,33 @@ pub const RES_MODES: [&str; 10] = [
     "OFF", "PHASER 2", "PHASER 4", "PHASER 6", "PHASER 8", "COMB +", "COMB 2X", "COMB -", "BELL",
     "FORMANT",
 ];
+
+/// The 24 orders of the four stages, by index (the number of a permutation in lexicographic order).
+pub fn order_from_index(index: usize) -> [u8; 4] {
+    let mut pool = vec![0u8, 1, 2, 3];
+    let mut left = index.min(23);
+    let mut order = [0u8; 4];
+    for (slot, factor) in [6usize, 2, 1, 1].into_iter().enumerate() {
+        let pick = (left / factor).min(pool.len() - 1);
+        left -= pick * factor;
+        order[slot] = pool.remove(pick);
+    }
+    order
+}
+
+/// The index of an order (the inverse of [`order_from_index`]); anything that is not a permutation counts as the first.
+pub fn index_of_order(order: [u8; 4]) -> usize {
+    (0..24).find(|&i| order_from_index(i) == order).unwrap_or(0)
+}
+
+/// The order a param value (0 … 1 over the 24 orders) stands for, and the value of an order.
+pub fn order_of(value: f32) -> [u8; 4] {
+    order_from_index((value.clamp(0.0, 1.0) * 23.0).round() as usize)
+}
+
+pub fn order_value(order: [u8; 4]) -> f32 {
+    index_of_order(order) as f32 / 23.0
+}
 
 /// The shifter's modes.
 pub const SHIFT_MODES: [&str; 5] = ["OFF", "RING", "SHIFT", "FM", "SQUARE"];
@@ -171,6 +201,9 @@ pub struct StingFx {
     smooth: Option<FxSettings>,
     /// The accent as an envelope: up at once on an accented step, down over about 150 ms.
     acc_env: f32,
+    /// The order running now and how far it is faded in: a new order fades the stages out, swaps and fades back in.
+    order_cur: [u8; 4],
+    order_gate: f32,
 }
 
 /// The pitch shifter's window, seconds.
@@ -204,6 +237,8 @@ impl StingFx {
             gate: [1.0; 4],
             smooth: None,
             acc_env: 0.0,
+            order_cur: [0, 1, 2, 3],
+            order_gate: 1.0,
         }
     }
 
@@ -302,6 +337,20 @@ impl StingFx {
             local.shift_amt = (local.shift_amt + 0.4 * a_shift * env).min(1.0);
             local.depth += (1.0 - local.depth) * a_space * env;
             local.rate = (local.rate + 0.25 * a_space * env).min(1.0);
+            if s.order != self.order_cur {
+                self.order_gate -= step;
+                if self.order_gate <= 0.0 {
+                    self.order_gate = 0.0;
+                    self.order_cur = s.order;
+                }
+            } else {
+                self.order_gate = (self.order_gate + step).min(1.0);
+            }
+            local.order = self.order_cur;
+            local.grit_mix *= self.order_gate;
+            local.res_mix *= self.order_gate;
+            local.shift_mix *= self.order_gate;
+            local.space_mix *= self.order_gate;
             local.on = true;
             local.grit = self.cur[0];
             local.res = self.cur[1];
@@ -317,6 +366,7 @@ impl StingFx {
     }
 
     /// The stages over one chunk with settled settings.
+    #[allow(clippy::collapsible_match)]
     fn run(&mut self, left: &mut [f32], right: &mut [f32], s: &FxSettings) {
         let frames = left.len().min(right.len());
         let fs = self.fs;
@@ -347,163 +397,193 @@ impl StingFx {
             for (k, ch) in self.channels.iter_mut().enumerate() {
                 let dry = out[k];
                 let mut x = dry;
-                // Grit.
-                if matches!(s.grit, 1 | 3 | 4 | 5) {
-                    let high = x - ch.hp.lp(x, hp_a);
-                    let shaped = match s.grit {
-                        1 => (high * gain).tanh() / gain.tanh().max(0.2),
-                        3 => (high * gain).clamp(-1.0, 1.0),
-                        4 => (high * gain * PI * 0.5).sin(),
-                        _ => {
-                            // Crush: fewer bits and a held sample.
-                            let levels = (2.0f32).powf(12.0 - 9.0 * drive);
-                            let hold = 1.0 + 15.0 * drive * drive;
-                            ch.crush_count += 1.0;
-                            if ch.crush_count >= hold {
-                                ch.crush_count -= hold;
-                                ch.crush_hold = (high * levels).round() / levels;
+                // The four stages, in the order the page sets (Grit 0, Resonator 1, Shift 2, Space 3).
+                for &stage in &s.order {
+                    match stage {
+                        0 => {
+                            // Grit.
+                            let dry_in = x;
+                            if matches!(s.grit, 1 | 3 | 4 | 5) {
+                                let high = x - ch.hp.lp(x, hp_a);
+                                let shaped = match s.grit {
+                                    1 => (high * gain).tanh() / gain.tanh().max(0.2),
+                                    3 => (high * gain).clamp(-1.0, 1.0),
+                                    4 => (high * gain * PI * 0.5).sin(),
+                                    _ => {
+                                        // Crush: fewer bits and a held sample.
+                                        let levels = (2.0f32).powf(12.0 - 9.0 * drive);
+                                        let hold = 1.0 + 15.0 * drive * drive;
+                                        ch.crush_count += 1.0;
+                                        if ch.crush_count >= hold {
+                                            ch.crush_count -= hold;
+                                            ch.crush_hold = (high * levels).round() / levels;
+                                        }
+                                        ch.crush_hold
+                                    }
+                                };
+                                x = dry_in + (shaped * vol - dry_in) * s.grit_mix.clamp(0.0, 1.0);
                             }
-                            ch.crush_hold
                         }
-                    };
-                    x = dry + (shaped * vol - dry) * s.grit_mix.clamp(0.0, 1.0);
-                }
-                // Resonator.
-                if s.res > 0 {
-                    let wet_in = x;
-                    let wet = match s.res {
-                        1..=4 => {
-                            let stages = [2, 4, 6, 8][usize::from(s.res) - 1];
-                            let centre =
-                                100.0 * 60f32.powf(freq) * (0.7 * (TAU * self.sweep).sin()).exp2();
-                            let t = (PI * (centre / fs).min(0.45)).tan();
-                            let a = (t - 1.0) / (t + 1.0);
-                            let mut y = wet_in + ch.phaser_last * 0.9 * fb;
-                            for z in ch.allpass.iter_mut().take(stages) {
-                                let v = a * y + *z;
-                                *z = y - a * v;
-                                y = v;
-                            }
-                            ch.phaser_last = y;
-                            0.5 * (wet_in + y)
-                        }
-                        5..=7 => {
-                            let target = (fs / (COMB_MIN_HZ * 50f32.powf(freq)))
-                                .clamp(2.0, comb_len as f32 - 2.0);
-                            ch.comb_delay += (target - ch.comb_delay) * 0.002;
-                            let read = (ch.comb_pos as f32 + comb_len as f32 - ch.comb_delay)
-                                .rem_euclid(comb_len as f32);
-                            let (i0, frac) = (read as usize % comb_len, read.fract());
-                            let a = ch.comb[i0];
-                            let b = ch.comb[(i0 + 1) % comb_len];
-                            let delayed = a + (b - a) * frac;
-                            let g = 0.95 * fb * if s.res == 7 { -1.0 } else { 1.0 };
-                            let y = wet_in + g * delayed;
-                            ch.comb[ch.comb_pos] = y.clamp(-4.0, 4.0);
-                            // COMB 2X: a second tap at one and a half times the delay thickens it.
-                            let second = if s.res == 6 {
-                                let read2 = (ch.comb_pos as f32 + comb_len as f32
-                                    - (ch.comb_delay * 1.5).min(comb_len as f32 - 2.0))
-                                .rem_euclid(comb_len as f32);
-                                let (j, f2) = (read2 as usize % comb_len, read2.fract());
-                                let (a2, b2) = (ch.comb[j], ch.comb[(j + 1) % comb_len]);
-                                0.5 * g * (a2 + (b2 - a2) * f2)
-                            } else {
-                                0.0
-                            };
-                            ch.comb_pos = (ch.comb_pos + 1) % comb_len;
-                            (y + second) * (1.0 - 0.5 * g.abs())
-                        }
-                        8 => {
-                            // Bell: three resonant band-passes at inharmonic ratios, a struck-metal ring tuned by Freq.
-                            let base = 80.0 * 40f32.powf(freq);
-                            let q = 1.0 / (4.0 + 60.0 * fb);
-                            let mut sum = 0.0;
-                            for (n, ratio) in [1.0f32, 2.76, 5.4].iter().enumerate() {
-                                let f = 2.0 * (PI * (base * ratio).min(0.4 * fs) / fs).sin();
-                                sum += ch.bell[n].band(wet_in, f, q) / (1.0 + n as f32);
-                            }
-                            sum * (1.0 + 3.0 * fb)
-                        }
-                        _ => {
-                            // Formant: two band-passes on the vowels A E I O U, Freq picking the vowel.
-                            const F1: [f32; 5] = [800.0, 400.0, 300.0, 450.0, 325.0];
-                            const F2: [f32; 5] = [1150.0, 2000.0, 2500.0, 800.0, 700.0];
-                            let pos = freq * 4.0;
-                            let (a, frac) = ((pos as usize).min(3), pos.fract().min(1.0));
-                            let lerp = |t: &[f32; 5]| t[a] + (t[a + 1] - t[a]) * frac;
-                            let q = 1.0 / (2.0 + 18.0 * fb);
-                            let f1 = 2.0 * (PI * lerp(&F1) / fs).sin();
-                            let f2 = 2.0 * (PI * lerp(&F2) / fs).sin();
-                            let b1 = ch.formant[0].band(wet_in, f1, q);
-                            let b2 = ch.formant[1].band(wet_in, f2, q);
-                            (b1 + 0.7 * b2) * (1.0 + 2.0 * fb)
-                        }
-                    };
-                    x = wet_in + (wet - wet_in) * s.res_mix.clamp(0.0, 1.0);
-                }
-                // Shift: ring modulator, frequency shifter, pitch shifter.
-                if s.shift > 0 {
-                    let dry_in = x;
-                    let wet = match s.shift {
                         1 => {
-                            // Ring: the signal times a sine of 20 Hz … 4 kHz.
-                            dry_in * (TAU * self.shift_phase).sin() * 1.4
+                            // Resonator.
+                            if s.res > 0 {
+                                let wet_in = x;
+                                let wet = match s.res {
+                                    1..=4 => {
+                                        let stages = [2, 4, 6, 8][usize::from(s.res) - 1];
+                                        let centre = 100.0
+                                            * 60f32.powf(freq)
+                                            * (0.7 * (TAU * self.sweep).sin()).exp2();
+                                        let t = (PI * (centre / fs).min(0.45)).tan();
+                                        let a = (t - 1.0) / (t + 1.0);
+                                        let mut y = wet_in + ch.phaser_last * 0.9 * fb;
+                                        for z in ch.allpass.iter_mut().take(stages) {
+                                            let v = a * y + *z;
+                                            *z = y - a * v;
+                                            y = v;
+                                        }
+                                        ch.phaser_last = y;
+                                        0.5 * (wet_in + y)
+                                    }
+                                    5..=7 => {
+                                        let target = (fs / (COMB_MIN_HZ * 50f32.powf(freq)))
+                                            .clamp(2.0, comb_len as f32 - 2.0);
+                                        ch.comb_delay += (target - ch.comb_delay) * 0.002;
+                                        let read = (ch.comb_pos as f32 + comb_len as f32
+                                            - ch.comb_delay)
+                                            .rem_euclid(comb_len as f32);
+                                        let (i0, frac) = (read as usize % comb_len, read.fract());
+                                        let a = ch.comb[i0];
+                                        let b = ch.comb[(i0 + 1) % comb_len];
+                                        let delayed = a + (b - a) * frac;
+                                        let g = 0.95 * fb * if s.res == 7 { -1.0 } else { 1.0 };
+                                        let y = wet_in + g * delayed;
+                                        ch.comb[ch.comb_pos] = y.clamp(-4.0, 4.0);
+                                        // COMB 2X: a second tap at one and a half times the delay thickens it.
+                                        let second = if s.res == 6 {
+                                            let read2 = (ch.comb_pos as f32 + comb_len as f32
+                                                - (ch.comb_delay * 1.5).min(comb_len as f32 - 2.0))
+                                            .rem_euclid(comb_len as f32);
+                                            let (j, f2) =
+                                                (read2 as usize % comb_len, read2.fract());
+                                            let (a2, b2) =
+                                                (ch.comb[j], ch.comb[(j + 1) % comb_len]);
+                                            0.5 * g * (a2 + (b2 - a2) * f2)
+                                        } else {
+                                            0.0
+                                        };
+                                        ch.comb_pos = (ch.comb_pos + 1) % comb_len;
+                                        (y + second) * (1.0 - 0.5 * g.abs())
+                                    }
+                                    8 => {
+                                        // Bell: three resonant band-passes at inharmonic ratios, a struck-metal ring tuned by Freq.
+                                        let base = 80.0 * 40f32.powf(freq);
+                                        let q = 1.0 / (4.0 + 60.0 * fb);
+                                        let mut sum = 0.0;
+                                        for (n, ratio) in [1.0f32, 2.76, 5.4].iter().enumerate() {
+                                            let f = 2.0
+                                                * (PI * (base * ratio).min(0.4 * fs) / fs).sin();
+                                            sum += ch.bell[n].band(wet_in, f, q) / (1.0 + n as f32);
+                                        }
+                                        sum * (1.0 + 3.0 * fb)
+                                    }
+                                    _ => {
+                                        // Formant: two band-passes on the vowels A E I O U, Freq picking the vowel.
+                                        const F1: [f32; 5] = [800.0, 400.0, 300.0, 450.0, 325.0];
+                                        const F2: [f32; 5] = [1150.0, 2000.0, 2500.0, 800.0, 700.0];
+                                        let pos = freq * 4.0;
+                                        let (a, frac) =
+                                            ((pos as usize).min(3), pos.fract().min(1.0));
+                                        let lerp = |t: &[f32; 5]| t[a] + (t[a + 1] - t[a]) * frac;
+                                        let q = 1.0 / (2.0 + 18.0 * fb);
+                                        let f1 = 2.0 * (PI * lerp(&F1) / fs).sin();
+                                        let f2 = 2.0 * (PI * lerp(&F2) / fs).sin();
+                                        let b1 = ch.formant[0].band(wet_in, f1, q);
+                                        let b2 = ch.formant[1].band(wet_in, f2, q);
+                                        (b1 + 0.7 * b2) * (1.0 + 2.0 * fb)
+                                    }
+                                };
+                                x = wet_in + (wet - wet_in) * s.res_mix.clamp(0.0, 1.0);
+                            }
                         }
                         2 => {
-                            // Shift: every partial moves by the same number of Hz (−1 … +1 kHz, the middle is none).
-                            let i = ch.hilbert[0].run(dry_in, &HILBERT_A);
-                            let q = ch.hilbert[1].run(ch.hilbert_prev, &HILBERT_B);
-                            ch.hilbert_prev = dry_in;
-                            let (sin, cos) = (TAU * self.shift_phase).sin_cos();
-                            i * cos - q * sin
+                            // Shift: ring modulator, frequency shifter, pitch shifter.
+                            if s.shift > 0 {
+                                let dry_in = x;
+                                let wet = match s.shift {
+                                    1 => {
+                                        // Ring: the signal times a sine of 20 Hz … 4 kHz.
+                                        dry_in * (TAU * self.shift_phase).sin() * 1.4
+                                    }
+                                    2 => {
+                                        // Shift: every partial moves by the same number of Hz (−1 … +1 kHz, the middle is none).
+                                        let i = ch.hilbert[0].run(dry_in, &HILBERT_A);
+                                        let q = ch.hilbert[1].run(ch.hilbert_prev, &HILBERT_B);
+                                        ch.hilbert_prev = dry_in;
+                                        let (sin, cos) = (TAU * self.shift_phase).sin_cos();
+                                        i * cos - q * sin
+                                    }
+                                    3 => {
+                                        // FM: the tone bends its own delay time (0.2 … 5 ms), so it frequency-modulates itself.
+                                        let len = ch.pitch.len();
+                                        ch.pitch[ch.pitch_pos] = dry_in;
+                                        let swing_ms = 0.2 + 5.0 * s.shift_amt.clamp(0.0, 1.0);
+                                        let delay = (0.5 + 0.5 * dry_in.clamp(-1.0, 1.0))
+                                            * swing_ms
+                                            * 0.001
+                                            * fs
+                                            + 2.0;
+                                        let read = (ch.pitch_pos as f32 + len as f32 - delay)
+                                            .rem_euclid(len as f32);
+                                        let (j, f) = (read as usize % len, read.fract());
+                                        let v = ch.pitch[j]
+                                            + (ch.pitch[(j + 1) % len] - ch.pitch[j]) * f;
+                                        ch.pitch_pos = (ch.pitch_pos + 1) % len;
+                                        v
+                                    }
+                                    _ => {
+                                        // Square: the ring modulator with a (softened) square wave as the carrier: harder and
+                                        // more intense than the sine ring, the odd harmonics of the carrier show up as extra bands.
+                                        dry_in * (4.0 * (TAU * self.shift_phase).sin()).tanh() * 1.2
+                                    }
+                                };
+                                x += (wet - x) * s.shift_mix.clamp(0.0, 1.0);
+                            }
                         }
                         3 => {
-                            // FM: the tone bends its own delay time (0.2 … 5 ms), so it frequency-modulates itself.
-                            let len = ch.pitch.len();
-                            ch.pitch[ch.pitch_pos] = dry_in;
-                            let swing_ms = 0.2 + 5.0 * s.shift_amt.clamp(0.0, 1.0);
-                            let delay =
-                                (0.5 + 0.5 * dry_in.clamp(-1.0, 1.0)) * swing_ms * 0.001 * fs + 2.0;
-                            let read =
-                                (ch.pitch_pos as f32 + len as f32 - delay).rem_euclid(len as f32);
-                            let (j, f) = (read as usize % len, read.fract());
-                            let v = ch.pitch[j] + (ch.pitch[(j + 1) % len] - ch.pitch[j]) * f;
-                            ch.pitch_pos = (ch.pitch_pos + 1) % len;
-                            v
+                            // Space.
+                            if s.space > 0 {
+                                ch.delay[ch.delay_pos] = x;
+                                let side = if k == 0 { 0.0 } else { 0.5 };
+                                let (delay_ms, feedback) = match s.space {
+                                    1 => {
+                                        (14.0 + 6.0 * depth * (TAU * (self.lfo + side)).sin(), 0.0)
+                                    }
+                                    2 => {
+                                        (1.6 + 1.3 * depth * (TAU * (self.lfo + side)).sin(), 0.55)
+                                    }
+                                    _ => (0.5 + 22.0 * depth, 0.0),
+                                };
+                                let samples =
+                                    (delay_ms * 0.001 * fs).clamp(1.0, delay_len as f32 - 2.0);
+                                let read = (ch.delay_pos as f32 + delay_len as f32 - samples)
+                                    .rem_euclid(delay_len as f32);
+                                let (i0, frac) = (read as usize % delay_len, read.fract());
+                                let a = ch.delay[i0];
+                                let b = ch.delay[(i0 + 1) % delay_len];
+                                let mut delayed = a + (b - a) * frac;
+                                if s.space == 2 {
+                                    delayed += feedback * ch.flanger_last;
+                                    ch.flanger_last = delayed.clamp(-4.0, 4.0);
+                                }
+                                ch.delay_pos = (ch.delay_pos + 1) % delay_len;
+                                // The widener keeps the left channel and delays the right one.
+                                let wet = if s.space == 3 && k == 0 { x } else { delayed };
+                                x += (wet - x) * s.space_mix.clamp(0.0, 1.0);
+                            }
                         }
-                        _ => {
-                            // Square: the ring modulator with a (softened) square wave as the carrier: harder and
-                            // more intense than the sine ring, the odd harmonics of the carrier show up as extra bands.
-                            dry_in * (4.0 * (TAU * self.shift_phase).sin()).tanh() * 1.2
-                        }
-                    };
-                    x += (wet - x) * s.shift_mix.clamp(0.0, 1.0);
-                }
-                // Space.
-                if s.space > 0 {
-                    ch.delay[ch.delay_pos] = x;
-                    let side = if k == 0 { 0.0 } else { 0.5 };
-                    let (delay_ms, feedback) = match s.space {
-                        1 => (14.0 + 6.0 * depth * (TAU * (self.lfo + side)).sin(), 0.0),
-                        2 => (1.6 + 1.3 * depth * (TAU * (self.lfo + side)).sin(), 0.55),
-                        _ => (0.5 + 22.0 * depth, 0.0),
-                    };
-                    let samples = (delay_ms * 0.001 * fs).clamp(1.0, delay_len as f32 - 2.0);
-                    let read = (ch.delay_pos as f32 + delay_len as f32 - samples)
-                        .rem_euclid(delay_len as f32);
-                    let (i0, frac) = (read as usize % delay_len, read.fract());
-                    let a = ch.delay[i0];
-                    let b = ch.delay[(i0 + 1) % delay_len];
-                    let mut delayed = a + (b - a) * frac;
-                    if s.space == 2 {
-                        delayed += feedback * ch.flanger_last;
-                        ch.flanger_last = delayed.clamp(-4.0, 4.0);
+                        _ => {}
                     }
-                    ch.delay_pos = (ch.delay_pos + 1) % delay_len;
-                    // The widener keeps the left channel and delays the right one.
-                    let wet = if s.space == 3 && k == 0 { x } else { delayed };
-                    x += (wet - x) * s.space_mix.clamp(0.0, 1.0);
                 }
                 out[k] = if x.is_finite() { x } else { 0.0 };
             }
@@ -713,6 +793,41 @@ mod tests {
                 "stage {stage} is silent on an accent"
             );
         }
+    }
+
+    #[test]
+    fn the_orders_are_the_24_permutations_and_the_order_changes_the_sound() {
+        let mut seen = std::collections::BTreeSet::new();
+        for i in 0..24 {
+            let o = order_from_index(i);
+            let mut sorted = o;
+            sorted.sort_unstable();
+            assert_eq!(sorted, [0, 1, 2, 3]);
+            assert_eq!(index_of_order(o), i);
+            assert_eq!(order_of(order_value(o)), o);
+            seen.insert(o);
+        }
+        assert_eq!(seen.len(), 24);
+        assert_eq!(order_from_index(0), [0, 1, 2, 3]);
+        // A hard grit then a ring modulator is not a ring modulator then a hard grit.
+        let base = FxSettings {
+            grit: 3,
+            drive: 0.9,
+            grit_mix: 1.0,
+            shift: 1,
+            shift_amt: 0.4,
+            shift_mix: 1.0,
+            ..FxSettings::default()
+        };
+        let first = run(base).0;
+        let swapped = run(FxSettings {
+            order: [2, 1, 0, 3],
+            ..base
+        })
+        .0;
+        let diff: f32 = first.iter().zip(&swapped).map(|(a, b)| (a - b).abs()).sum();
+        assert!(diff > 5.0, "{diff}");
+        assert!(swapped.iter().all(|v| v.is_finite()));
     }
 
     #[test]

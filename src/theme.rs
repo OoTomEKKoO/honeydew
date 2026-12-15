@@ -391,9 +391,13 @@ pub fn builtin_themes() -> Vec<Theme> {
         row(
             10,
             "Session Gray",
-            [0xA3A3A3, 0xC2C2C2, 0xD2D2D2, 0xE0E0E0, 0x1C1C1C, 0xFF9F1A],
+            // Calmer against the cards (the rack's backdrop was too far from them). In the playlist a clip's body is its
+            // colour at the "transparency" over the lane, and on a light theme the notes are the colour divided by the
+            // brightness: a fuller body and notes in the plain colour make clips stand out from the lanes and the
+            // notes from the clip.
+            [0xB0B0B0, 0xC5C5C5, 0xD6D6D6, 0xE6E6E6, 0x1C1C1C, 0xFF9F1A],
             Some([0xFAFAFA, 0x2E2E2E, 0xCFCFCF, 0x8C8C8C]),
-            Some([0.95, 0.52, 0.80, 0.62]),
+            Some([0.95, 0.52, 1.00, 0.78]),
         ),
         row(
             11,
