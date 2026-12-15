@@ -1107,9 +1107,9 @@ fn scrubs_key(
     ink: Color32,
 ) -> Vec<usize> {
     let mut scale = names(s::SCALE, "SCALE", &s::SCALES);
-    scale.span = 1.7;
+    scale.span = 1.75;
     let mut root = names(s::ROOT, "ROOT", &s::ROOTS);
-    root.span = 0.6;
+    root.span = 0.7;
     scrub_row(
         ui,
         cx,
