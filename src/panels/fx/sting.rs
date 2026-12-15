@@ -133,11 +133,11 @@ pub(in crate::panels) fn panel() -> Panel {
                 display(3)
                     .draw(roll)
                     .margins(0.1, 0.1, 0.1, 0.1)
-                    .show(Show::Item(s::CHAIN_ON, 0)),
+                    .show(Show::Item(s::CHAIN_VIEW, 0)),
                 display(7)
                     .draw(chain_grid)
                     .margins(0.1, 0.1, 0.1, 0.1)
-                    .show(Show::Item(s::CHAIN_ON, 1)),
+                    .show(Show::Item(s::CHAIN_VIEW, 1)),
             ])])
             .h(Size::Flex(1.0))
             .show(Show::Setting(EXPAND, 1)),
@@ -736,6 +736,8 @@ struct Spec<'a> {
     count: usize,
     name: Box<dyn Fn(usize) -> String + 'a>,
     span: f32,
+    /// The param the long-press menu (automation) belongs to, when it is not `param` (the pattern scrubber's).
+    menu: Option<usize>,
 }
 
 /// A switch over a list of names.
@@ -746,6 +748,7 @@ fn names<'a>(param: usize, caption: &'a str, items: &'a [&'a str]) -> Spec<'a> {
         count: items.len(),
         name: Box::new(move |i| items[i.min(items.len() - 1)].to_string()),
         span: 1.0,
+        menu: None,
     }
 }
 
@@ -770,6 +773,7 @@ fn numbers<'a>(
             }
         }),
         span: 1.0,
+        menu: None,
     }
 }
 
@@ -798,7 +802,7 @@ fn scrub_row(
         x += w + gap;
         ui.interact(r, id.with(k), Sense::click_and_drag());
         // A knob's menu on a long press: Reset, MIDI link, Add automation track (the panel adds it).
-        crate::ui::widgets::add_field(ui, id, id.with(k), r, spec.param);
+        crate::ui::widgets::add_field(ui, id, id.with(k), r, spec.menu.unwrap_or(spec.param));
         let count = spec.count;
         let current =
             ((count - 1) as f32 * module.params[spec.param].clamp(0.0, 1.0)).round() as usize;
@@ -927,7 +931,15 @@ fn scrubs_pattern(
     if module.params.len() < s::PARAMS {
         return Vec::new();
     }
-    let slots = ["A", "B", "C", "D"];
+    // The pattern scrubber has a fifth item, CHAIN: it shows the chain in the visualiser. A to D show (and edit) that
+    // pattern; the chain goes on playing whichever is shown. Its value is derived from the slot and the chain view.
+    let slots = ["A", "B", "C", "D", "CHAIN"];
+    let shown = if module.params[s::CHAIN_VIEW] >= 0.5 {
+        4
+    } else {
+        s::slot_of(module.params[s::SLOT])
+    };
+    module.params[s::PATTERN_VIEW] = shown as f32 / 4.0;
     let mut changed = scrub_row(
         ui,
         cx,
@@ -936,13 +948,17 @@ fn scrubs_pattern(
         module,
         ink,
         &[
-            names(s::SLOT, "PATTERN", &slots),
+            Spec {
+                menu: Some(s::SLOT),
+                ..names(s::PATTERN_VIEW, "PATTERN", &slots)
+            },
             Spec {
                 param: s::SEED,
                 caption: "SEED",
                 count: s::SEEDS,
                 name: Box::new(|i| format!("#{}", i + 1)),
                 span: 1.3,
+                menu: None,
             },
             names(s::LIVE, "LIVE", &["OFF", "ON"]),
             Spec {
@@ -951,10 +967,23 @@ fn scrubs_pattern(
                 count: s::FILLS,
                 name: Box::new(|i| format!("#{}", i + 1)),
                 span: 0.9,
+                menu: None,
             },
-            names(s::CHAIN_ON, "CHAIN", &["OFF", "ON"]),
         ],
     );
+    if let Some(at) = changed.iter().position(|&p| p == s::PATTERN_VIEW) {
+        changed.remove(at);
+        let picked = (module.params[s::PATTERN_VIEW] * 4.0).round() as usize;
+        let chain_view = if picked == 4 { 1.0 } else { 0.0 };
+        if (module.params[s::CHAIN_VIEW] - chain_view).abs() > 1e-6 {
+            module.params[s::CHAIN_VIEW] = chain_view;
+            changed.push(s::CHAIN_VIEW);
+        }
+        if picked < 4 {
+            module.params[s::SLOT] = picked as f32 / 3.0;
+            changed.push(s::SLOT);
+        }
+    }
     let macros: Vec<f32> = LIVE_PARAMS.iter().map(|&i| module.params[i]).collect();
     let before: Option<Vec<f32>> = ui.data(|d| d.get_temp(id.with("macros")));
     ui.data_mut(|d| d.insert_temp(id.with("macros"), macros.clone()));
@@ -1271,7 +1300,12 @@ fn chain_grid(
     let palette = Rect::from_min_size(rect.min, vec2(rect.width(), palette_h));
     let plate = Rect::from_min_max(pos2(rect.left(), palette.bottom() + gap), rect.max);
     let inner = plate.shrink2(vec2(m.u(0.35), m.u(0.35)));
-    let head_h = m.u(1.0);
+    let head_h = m.u(1.3);
+    // The chain's switch: it plays while on, whichever pattern is shown.
+    let switch = Rect::from_min_size(
+        pos2(inner.right() - m.u(3.6), inner.top()),
+        vec2(m.u(3.6), head_h - m.u(0.2)),
+    );
     let grid = Rect::from_min_max(pos2(inner.left(), inner.top() + head_h), inner.max);
     let cols = 8usize;
     let rows = s::CHAIN_STEPS / cols;
@@ -1303,11 +1337,20 @@ fn chain_grid(
         let (at, first) = match touch {
             Touch::Press(at) => (at, true),
             Touch::Drag(at, _) => (at, false),
-            Touch::Release { .. } => {
+            Touch::Release { at, tap, .. } => {
                 ui.data_mut(|d| d.remove_temp::<u8>(paint_id));
+                if tap && switch.contains(at) {
+                    let on = module.params[s::CHAIN_ON] < 0.5;
+                    module.params[s::CHAIN_ON] = if on { 1.0 } else { 0.0 };
+                    changed.push(s::CHAIN_ON);
+                    crate::haptics::toggle(ui.ctx(), true);
+                }
                 continue;
             }
         };
+        if switch.contains(at) {
+            continue;
+        }
         if first && let Some(k) = (0..6).find(|&k| brush_rect(k).contains(at)) {
             brush = k as u8;
             ui.data_mut(|d| d.insert_temp(brush_id, brush));
@@ -1381,22 +1424,43 @@ fn chain_grid(
     // The chain's plate, its caption and its cells.
     painter.rect_filled(plate, m.u(0.5), text.gamma_multiply(0.07));
     painter.text(
-        pos2(inner.left() + m.u(0.1), inner.top() + head_h * 0.5),
+        pos2(inner.left() + m.u(0.1), switch.center().y),
         Align2::LEFT_CENTER,
         "CHAIN",
         m.font_id(FontSize::Pt8),
         text.gamma_multiply(0.55),
     );
     painter.text(
-        pos2(inner.right() - m.u(0.1), inner.top() + head_h * 0.5),
+        pos2(switch.left() - m.u(0.4), switch.center().y),
         Align2::RIGHT_CENTER,
         if len == 0 {
-            "EMPTY: THE PATTERN PLAYS".to_string()
+            "EMPTY".to_string()
         } else {
             format!("{len} PASSES, THEN AGAIN")
         },
         m.font_id(FontSize::Pt8),
         text.gamma_multiply(0.45),
+    );
+    let chain_on = module.params[s::CHAIN_ON] >= 0.5;
+    painter.rect_filled(
+        switch,
+        m.u(0.4),
+        if chain_on {
+            ink
+        } else {
+            Color32::from_black_alpha(90)
+        },
+    );
+    painter.text(
+        switch.center(),
+        Align2::CENTER_CENTER,
+        if chain_on { "PLAYING" } else { "OFF" },
+        m.font_id(FontSize::Pt10),
+        if chain_on {
+            Color32::from_black_alpha(230)
+        } else {
+            text.gamma_multiply(0.6)
+        },
     );
     for i in 0..s::CHAIN_STEPS {
         let r = cell(i);
@@ -1406,10 +1470,8 @@ fn chain_grid(
         painter.rect_filled(
             r,
             m.u(0.4),
-            if lit {
-                ink
-            } else if live {
-                ink.gamma_multiply(0.4)
+            if live {
+                ink.gamma_multiply(if lit { 1.0 } else { 0.7 })
             } else {
                 Color32::from_black_alpha(35)
             },
@@ -1419,8 +1481,8 @@ fn chain_grid(
             Align2::LEFT_TOP,
             format!("{}", i + 1),
             m.font_id(FontSize::Pt8),
-            if lit {
-                Color32::from_black_alpha(160)
+            if live {
+                Color32::from_black_alpha(150)
             } else {
                 text.gamma_multiply(0.45)
             },
@@ -1431,11 +1493,19 @@ fn chain_grid(
                 Align2::CENTER_CENTER,
                 CHAIN_NAMES[usize::from(entry)],
                 m.font_id(FontSize::Pt14),
-                if lit {
-                    Color32::BLACK
+                if live {
+                    Color32::from_black_alpha(230)
                 } else {
-                    text.gamma_multiply(if live { 1.0 } else { 0.4 })
+                    text.gamma_multiply(0.4)
                 },
+            );
+        }
+        if lit {
+            painter.rect_stroke(
+                r,
+                m.u(0.4),
+                Stroke::new(m.u(0.2), Color32::WHITE),
+                eframe::egui::StrokeKind::Inside,
             );
         }
     }

@@ -95,6 +95,8 @@ static PARAM_SPECS: [P; s::PARAMS] = {
     );
     p[s::LIVE] = P::toggle("Live", 0.0);
     p[s::FX_ORDER] = P::plain("", 0.0);
+    p[s::CHAIN_VIEW] = P::menu("Chain View", 0.0, &["Off", "On"]);
+    p[s::PATTERN_VIEW] = P::menu("Pattern View", 0.0, &["A", "B", "C", "D", "Chain"]);
     p[s::CHAIN_ON] = P::menu("Chain", 0.0, &["Off", "On"]);
     let mut c = 0;
     while c < 4 {

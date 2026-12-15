@@ -122,7 +122,11 @@ pub const CHAIN0: usize = PATTERN_END + 49;
 pub const CHAIN_STEPS: usize = 16;
 /// The order the FX page's four stages run in (a permutation, see [`crate::sting_fx::order_of`]).
 pub const FX_ORDER: usize = PATTERN_END + 53;
-pub const PARAMS: usize = PATTERN_END + 54;
+/// Panel only: 1 shows the chain in the visualiser area instead of a pattern, and the pattern scrubber's own value
+/// (A to D, CHAIN; derived from the slot and the chain view, never read by the engine).
+pub const CHAIN_VIEW: usize = PATTERN_END + 54;
+pub const PATTERN_VIEW: usize = PATTERN_END + 55;
+pub const PARAMS: usize = PATTERN_END + 56;
 /// How many fills there are.
 pub const FILLS: usize = 16;
 /// How many seeds the Seed switch has.

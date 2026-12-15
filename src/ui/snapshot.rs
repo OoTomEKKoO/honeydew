@@ -4461,6 +4461,7 @@ fn the_real_sting_card_is_written_as_pictures() {
         use honeydew_audio::sting as st;
         let mut chained = module.clone();
         chained.params[st::CHAIN_ON] = 1.0;
+        chained.params[st::CHAIN_VIEW] = 1.0;
         for (i, e) in [1u8, 2, 1, 3, 5, 4, 4].iter().enumerate() {
             st::set_chain_entry(&mut chained.params, i, *e);
         }
