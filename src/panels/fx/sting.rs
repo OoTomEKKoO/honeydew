@@ -1264,9 +1264,15 @@ fn chain_grid(
     let (m, colors) = (cx.m, &cx.theme.colors);
     let text = colors.text.to_color32();
     let gap = m.u(0.3);
-    let palette_h = (rect.height() * 0.2).min(m.u(2.2));
+    // On top the brush: a caption and six small dark buttons like the page's scrubbers. Under it the chain itself on
+    // a plate of its own, which takes the rest of the room.
+    let palette_h = m.u(SCRUB);
+    let caption_w = m.u(2.6);
     let palette = Rect::from_min_size(rect.min, vec2(rect.width(), palette_h));
-    let grid = Rect::from_min_max(pos2(rect.left(), palette.bottom() + gap), rect.max);
+    let plate = Rect::from_min_max(pos2(rect.left(), palette.bottom() + gap), rect.max);
+    let inner = plate.shrink2(vec2(m.u(0.35), m.u(0.35)));
+    let head_h = m.u(1.0);
+    let grid = Rect::from_min_max(pos2(inner.left(), inner.top() + head_h), inner.max);
     let cols = 8usize;
     let rows = s::CHAIN_STEPS / cols;
     let cell_w = (grid.width() - gap * (cols - 1) as f32) / cols as f32;
@@ -1281,10 +1287,11 @@ fn chain_grid(
             vec2(cell_w, cell_h),
         )
     };
-    let brush_w = (palette.width() - gap * 5.0) / 6.0;
+    let buttons = Rect::from_min_max(pos2(palette.left() + caption_w, palette.top()), palette.max);
+    let brush_w = (buttons.width() - gap * 5.0) / 6.0;
     let brush_rect = |k: usize| {
         Rect::from_min_size(
-            pos2(palette.left() + k as f32 * (brush_w + gap), palette.top()),
+            pos2(buttons.left() + k as f32 * (brush_w + gap), buttons.top()),
             vec2(brush_w, palette_h),
         )
     };
@@ -1340,30 +1347,57 @@ fn chain_grid(
         .map(|v| v as usize);
     let len = s::chain_len(&module.params);
     let painter = ui.painter();
+    painter.text(
+        pos2(palette.left() + m.u(0.4), palette.center().y),
+        Align2::LEFT_CENTER,
+        "BRUSH",
+        m.font_id(FontSize::Pt8),
+        text.gamma_multiply(0.5),
+    );
     for (k, name) in CHAIN_NAMES.iter().enumerate() {
         let r = brush_rect(k);
         let on = usize::from(brush) == k;
         painter.rect_filled(
             r,
             m.u(0.4),
-            if on {
-                ink.gamma_multiply(0.55)
-            } else {
-                text.gamma_multiply(0.08)
-            },
+            Color32::from_black_alpha(if on { 120 } else { 80 }),
         );
+        if on {
+            painter.rect_stroke(
+                r,
+                m.u(0.4),
+                Stroke::new(m.u(0.1), ink),
+                eframe::egui::StrokeKind::Inside,
+            );
+        }
         painter.text(
             r.center(),
             Align2::CENTER_CENTER,
             if k == 0 { "ERASE" } else { name },
             m.font_id(FontSize::Pt10),
-            if on {
-                Color32::WHITE
-            } else {
-                text.gamma_multiply(0.7)
-            },
+            if on { ink } else { text.gamma_multiply(0.6) },
         );
     }
+    // The chain's plate, its caption and its cells.
+    painter.rect_filled(plate, m.u(0.5), text.gamma_multiply(0.07));
+    painter.text(
+        pos2(inner.left() + m.u(0.1), inner.top() + head_h * 0.5),
+        Align2::LEFT_CENTER,
+        "CHAIN",
+        m.font_id(FontSize::Pt8),
+        text.gamma_multiply(0.55),
+    );
+    painter.text(
+        pos2(inner.right() - m.u(0.1), inner.top() + head_h * 0.5),
+        Align2::RIGHT_CENTER,
+        if len == 0 {
+            "EMPTY: THE PATTERN PLAYS".to_string()
+        } else {
+            format!("{len} PASSES, THEN AGAIN")
+        },
+        m.font_id(FontSize::Pt8),
+        text.gamma_multiply(0.45),
+    );
     for i in 0..s::CHAIN_STEPS {
         let r = cell(i);
         let entry = s::chain_entry(&module.params, i);
@@ -1373,11 +1407,11 @@ fn chain_grid(
             r,
             m.u(0.4),
             if lit {
-                ink.gamma_multiply(0.9)
+                ink
             } else if live {
-                ink.gamma_multiply(0.28)
+                ink.gamma_multiply(0.4)
             } else {
-                text.gamma_multiply(0.05)
+                Color32::from_black_alpha(35)
             },
         );
         painter.text(
@@ -1385,7 +1419,11 @@ fn chain_grid(
             Align2::LEFT_TOP,
             format!("{}", i + 1),
             m.font_id(FontSize::Pt8),
-            text.gamma_multiply(0.45),
+            if lit {
+                Color32::from_black_alpha(160)
+            } else {
+                text.gamma_multiply(0.45)
+            },
         );
         if entry > 0 {
             painter.text(
@@ -1394,9 +1432,9 @@ fn chain_grid(
                 CHAIN_NAMES[usize::from(entry)],
                 m.font_id(FontSize::Pt14),
                 if lit {
-                    Color32::WHITE
+                    Color32::BLACK
                 } else {
-                    text.gamma_multiply(if live { 0.95 } else { 0.4 })
+                    text.gamma_multiply(if live { 1.0 } else { 0.4 })
                 },
             );
         }
