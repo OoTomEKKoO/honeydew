@@ -116,7 +116,14 @@ struct SawMips {
     table: Vec<f32>,
     start: [usize; MIP_LEVELS],
     len: [usize; MIP_LEVELS],
+    /// The mean of each bank's wave at [`MEAN_STEPS`] + 1 positions of the WAVE knob (bank-major), taken off so that no
+    /// bank carries a DC offset: it would thump through the filter at every note and crackle.
+    means: Vec<f32>,
 }
+
+const MEAN_STEPS: usize = 16;
+/// The means are kept for every fourth mip level (a bank's shape depends on the note through the harmonics it may use).
+const MEAN_LEVELS: usize = MIP_LEVELS / 4;
 
 static SAW_MIPS: OnceLock<SawMips> = OnceLock::new();
 
@@ -136,6 +143,7 @@ impl SawMips {
             table: Vec::new(),
             start: [0; MIP_LEVELS],
             len: [0; MIP_LEVELS],
+            means: Vec::new(),
         };
         for k in 0..MIP_LEVELS {
             let len = ((SAW_POINTS as f64 * (-(k as f64) / 4.0).exp2()).round() as usize).max(1);
@@ -162,7 +170,31 @@ impl SawMips {
                 mips.table.push((sum / weight) as f32);
             }
         }
+        let mut means = Vec::with_capacity(BANKS.len() * MEAN_LEVELS * (MEAN_STEPS + 1));
+        for bank in 0..BANKS.len() as u8 {
+            for slot in 0..MEAN_LEVELS {
+                for step in 0..=MEAN_STEPS {
+                    let w = step as f32 / MEAN_STEPS as f32;
+                    let n = 256;
+                    let sum: f32 = (0..n)
+                        .map(|k| bank_raw(&mips, slot * 4 + 2, k as f32 / n as f32, 0.5, w, bank))
+                        .sum();
+                    means.push(if bank == 0 { 0.0 } else { sum / n as f32 });
+                }
+            }
+        }
+        mips.means = means;
         mips
+    }
+
+    /// The mean of `bank`'s wave for a note of mip `level` at knob position `w`.
+    fn mean(&self, bank: u8, level: usize, w: f32) -> f32 {
+        let x = w.clamp(0.0, 1.0) * MEAN_STEPS as f32;
+        let i = (x as usize).min(MEAN_STEPS - 1);
+        let slot = (level / 4).min(MEAN_LEVELS - 1);
+        let base =
+            (usize::from(bank).min(BANKS.len() - 1) * MEAN_LEVELS + slot) * (MEAN_STEPS + 1) + i;
+        self.means[base] + (self.means[base + 1] - self.means[base]) * (x - i as f32)
     }
 
     fn level(f: f32, fs: f32) -> usize {
@@ -251,13 +283,27 @@ fn sine(phase: f32) -> f32 {
 /// Phase modulation: a carrier of `c` cycles, a modulator of `m` cycles per cycle of `phase`, index `index` capped so
 /// that the highest sideband (≈ m·(index + 1)) stays under the harmonics `max_h` the note can carry.
 fn fm(phase: f32, c: f32, m: f32, index: f32, max_h: f32) -> f32 {
-    let index = index.min((max_h / m - 1.0).max(0.0));
+    // The sidebands reach about c + m·(index + 1) harmonics: keep that under a third of what the note can carry, so the
+    // index falls as the note rises (as an FM synth's key scaling does) and nothing folds back.
+    let index = index.min(((0.35 * max_h - c) / m - 1.0).max(0.0));
     sine(phase * c + index * sine(phase * m) / std::f32::consts::TAU)
+}
+
+/// `x` quantized to whole numbers with rounded edges: each step's rise takes `1 / edge` of a step.
+fn stair(x: f32, edge: f32) -> f32 {
+    let t = x.fract();
+    let s = ((t - 0.5) * edge + 0.5).clamp(0.0, 1.0);
+    x.floor() + s * s * (3.0 - 2.0 * s)
 }
 
 /// The banks other than the 303's. `w` (0…1) morphs inside the bank; every bank is band-limited for the note by the
 /// number of harmonics `level`'s table can carry (the sine banks cap their index or their partials by it).
 fn bank_oscillator(mips: &SawMips, level: usize, phase: f32, pw: f32, w: f32, bank: u8) -> f32 {
+    bank_raw(mips, level, phase, pw, w, bank) - mips.mean(bank, level, w)
+}
+
+/// A bank's wave with its offset still on.
+fn bank_raw(mips: &SawMips, level: usize, phase: f32, pw: f32, w: f32, bank: u8) -> f32 {
     let max_h = (mips.len[level] as f32 * 0.5).clamp(1.0, 40.0);
     let shifted = |octaves: f32| {
         (level as f32 + 4.0 * octaves)
@@ -269,7 +315,7 @@ fn bank_oscillator(mips: &SawMips, level: usize, phase: f32, pw: f32, w: f32, ba
         1 => sine(phase) * (1.0 - w) + mips.read(level, phase) * w,
         // A sine folded back on itself: more gain, more folds.
         2 => {
-            let gain = 1.0 + w * 6.0f32.min(max_h * 0.5);
+            let gain = 1.0 + w * 6.0f32.min(max_h * 0.15);
             let y = sine(phase) * gain;
             ((y + 1.0).rem_euclid(4.0) - 2.0).abs() - 1.0
         }
@@ -280,15 +326,20 @@ fn bank_oscillator(mips: &SawMips, level: usize, phase: f32, pw: f32, w: f32, ba
         6 => fm(phase, 1.0, 5.0, w * 4.0, max_h),
         // Hard sync: the saw restarts `ratio` times per cycle of the note.
         7 => {
-            let ratio = 1.0 + 4.0 * w;
-            0.9 * mips.read(shifted(ratio.log2()), wrap(phase * ratio))
+            let ratio = 1.0 + 4.0 * w * (max_h / 25.0).min(1.0);
+            let inner = wrap(phase * ratio);
+            // The reset is faded through zero (shorter than a harmonic's period), not cut.
+            let fade = (2.0 / max_h).clamp(0.02, 0.3);
+            let gate = (inner / fade).min((1.0 - inner) / fade).clamp(0.0, 1.0);
+            0.9 * mips.read(shifted(ratio.log2()), inner) * gate * gate * (3.0 - 2.0 * gate)
         }
         // A resonant saw: a sine of k cycles under a falling window, so the knob sweeps a resonance up the spectrum.
         8 => {
-            let k = (1.0 + w * 9.0).min(max_h - 2.0).max(1.0);
+            let k = (1.0 + w * 9.0).min(max_h * 0.4).max(1.0);
             let (whole, frac) = (k.floor(), k.fract());
             let v = sine(phase * whole) * (1.0 - frac) + sine(phase * (whole + 1.0)) * frac;
-            1.4 * v * (1.0 - phase)
+            let edge = (phase / 0.12).clamp(0.0, 1.0);
+            1.4 * v * (1.0 - phase) * edge * edge * (3.0 - 2.0 * edge)
         }
         // A triangle that turns into the pulse.
         9 => {
@@ -312,7 +363,7 @@ fn bank_oscillator(mips: &SawMips, level: usize, phase: f32, pw: f32, w: f32, ba
         }
         // A sine times a saw running 2 … 8 times faster: bell-like partials around the multiples.
         11 => {
-            let r = (2.0 + 6.0 * w).min(max_h * 0.5).max(2.0);
+            let r = (2.0 + 6.0 * w).min(max_h * 0.25).max(2.0);
             let (whole, frac) = (r.floor(), r.fract());
             let a = mips.read(shifted(whole.log2()), wrap(phase * whole));
             let b = mips.read(shifted((whole + 1.0).log2()), wrap(phase * (whole + 1.0)));
@@ -320,8 +371,8 @@ fn bank_oscillator(mips: &SawMips, level: usize, phase: f32, pw: f32, w: f32, ba
         }
         // A sine cut into steps: 64 steps (smooth) down to 2 (a hard square-ish stair).
         12 => {
-            let steps = (64.0 * (-6.0 * w).exp2()).max(1.5);
-            (sine(phase) * steps).round() / steps
+            let steps = (64.0 * (-6.0 * w).exp2()).min(max_h * 0.5).max(2.0);
+            stair(sine(phase) * 0.5 * steps + 0.5 * steps, 2.0) / (0.5 * steps) - 1.0
         }
         // Saws stacked an octave and two octaves up: a thick, bright organ of saws.
         13 => {
@@ -354,7 +405,7 @@ fn bank_oscillator(mips: &SawMips, level: usize, phase: f32, pw: f32, w: f32, ba
         }
         // Casio-style phase distortion: the sine's first half runs fast, the second slow, ending as a sharp saw-like bite.
         18 => {
-            let d = 0.5 - 0.46 * w;
+            let d = 0.5 - 0.46 * w * (max_h / 30.0).min(1.0);
             let warped = if phase < d {
                 0.5 * phase / d
             } else {
@@ -364,7 +415,7 @@ fn bank_oscillator(mips: &SawMips, level: usize, phase: f32, pw: f32, w: f32, ba
         }
         // A sine that feeds itself: feedback FM from a sine to a rasping saw (the knob is the feedback, in radians).
         19 => {
-            let fb = w * 5.0f32.min(max_h * 0.35) / std::f32::consts::TAU;
+            let fb = w * 3.0f32.min(max_h * 0.07) / std::f32::consts::TAU;
             let mut y = sine(phase);
             for _ in 0..3 {
                 y = sine(phase + fb * y);
@@ -377,7 +428,7 @@ fn bank_oscillator(mips: &SawMips, level: usize, phase: f32, pw: f32, w: f32, ba
         22 => fm(phase, 1.0, 7.0, w * 3.0, max_h),
         // Three operators in a chain (1 ← 2 ← 3): dense, glassy and complex.
         23 => {
-            let index = (w * 6.0).min(max_h / 6.0) / std::f32::consts::TAU;
+            let index = (w * 6.0).min((0.35 * max_h / 3.0).sqrt()) / std::f32::consts::TAU;
             let inner = sine(phase * 3.0);
             let mid = sine(phase * 2.0 + index * inner);
             sine(phase + index * mid)
@@ -394,7 +445,15 @@ fn bank_oscillator(mips: &SawMips, level: usize, phase: f32, pw: f32, w: f32, ba
             1.8 * window * (mix(k1) + 0.6 * mix(k2)) * 0.6
         }
         // A struck tone: a sine of the 3rd harmonic dying away within the cycle, longer or shorter by the knob.
-        25 => 2.0 * (1.0 + 2.0 * w) * sine(phase * 3.0) * (-(1.0 + 9.0 * w) * phase).exp() * 0.5,
+        25 => {
+            // Faded in and out at the cycle's ends, so that the wave is smooth where it wraps.
+            let edge = |x: f32| {
+                let x = x.clamp(0.0, 1.0);
+                x * x * (3.0 - 2.0 * x)
+            };
+            let window = edge(phase / 0.08) * (1.0 - edge((phase - 0.85) / 0.15));
+            (1.0 + 2.0 * w) * sine(phase * 3.0) * (-(1.0 + 9.0 * w) * phase).exp() * window
+        }
         // A random wavetable (cosine-joined points): 4 … 16 points per cycle, the same table every time.
         26 => {
             let n = ((4.0 + w * 12.0).round() as usize).min((max_h as usize).max(3));
@@ -408,12 +467,8 @@ fn bank_oscillator(mips: &SawMips, level: usize, phase: f32, pw: f32, w: f32, ba
         // A stepped triangle: 24 stairs down to 3, the edges rounded so that nothing rattles above the note.
         27 => {
             let tri = 4.0 * (phase - 0.5).abs() - 1.0;
-            let levels = (24.0 * (-3.0 * w).exp2()).max(3.0);
-            let x = (tri * 0.5 + 0.5) * levels;
-            let t = x.fract();
-            let smooth = (t * 4.0 - 1.5).clamp(0.0, 1.0);
-            let smooth = smooth * smooth * (3.0 - 2.0 * smooth);
-            ((x.floor() + smooth) / levels - 0.5) * 2.0
+            let levels = (24.0 * (-3.0 * w).exp2()).min(max_h * 0.5).max(3.0);
+            (stair((tri * 0.5 + 0.5) * levels, 2.0) / levels - 0.5) * 2.0
         }
         // Thin Gaussian spikes: from a fat bump to needles (never thinner than the note's band allows).
         28 => {
@@ -1233,6 +1288,70 @@ mod tests {
             r[1] < r[0] - 3.0 && r[1] < r[3] - 3.0 && r[0].abs() < 3.0,
             "notch: {r:?}"
         );
+    }
+
+    /// How far the bank's samples are from an ideal band-limited version of the same wave (dB under the signal; the
+    /// ideal one keeps only the harmonics under Nyquist).
+    fn alias_db(mips: &SawMips, bank: u8, w: f32, f: f32) -> f32 {
+        let fs = 48_000.0f32;
+        let level = SawMips::level(f, fs);
+        let n_cycle = 2048usize;
+        let cycle: Vec<f32> = (0..n_cycle)
+            .map(|k| oscillator(mips, level, k as f32 / n_cycle as f32, 0.5, w, bank))
+            .collect();
+        let harmonics = ((0.5 * fs / f) as usize).min(n_cycle / 2 - 1);
+        let mut re = vec![0.0f64; harmonics + 1];
+        let mut im = vec![0.0f64; harmonics + 1];
+        for h in 0..=harmonics {
+            for (k, v) in cycle.iter().enumerate() {
+                let a = std::f64::consts::TAU * (h * k) as f64 / n_cycle as f64;
+                re[h] += f64::from(*v) * a.cos();
+                im[h] -= f64::from(*v) * a.sin();
+            }
+        }
+        let (mut err, mut sig) = (0.0f64, 0.0f64);
+        for n in 0..4000 {
+            let phase = (n as f64 * f64::from(f) / f64::from(fs)).fract();
+            let naive = f64::from(oscillator(mips, level, phase as f32, 0.5, w, bank));
+            let mut ideal = re[0] / n_cycle as f64;
+            for h in 1..=harmonics {
+                let a = std::f64::consts::TAU * h as f64 * phase;
+                ideal += 2.0 * (re[h] * a.cos() - im[h] * a.sin()) / n_cycle as f64;
+            }
+            err += (naive - ideal).powi(2);
+            sig += (ideal - re[0] / n_cycle as f64).powi(2);
+        }
+        (10.0 * (err / sig.max(1e-12)).max(1e-12).log10()) as f32
+    }
+
+    /// No bank carries a DC offset (it thumps through the filter at every note and crackles), and none folds much
+    /// back above Nyquist anywhere on the keyboard (the 303's own saw is about -30 dB here).
+    #[test]
+    fn no_bank_has_a_dc_offset_and_none_aliases_badly() {
+        let mips = SawMips::get();
+        for bank in 1..BANKS.len() as u8 {
+            for w in [0.0f32, 0.17, 0.5, 0.83, 1.0] {
+                for f in [110.0f32, 440.0, 2093.0] {
+                    let level = SawMips::level(f, 48_000.0);
+                    let n = 512;
+                    let mean: f32 = (0..n)
+                        .map(|k| oscillator(mips, level, k as f32 / n as f32, 0.5, w, bank))
+                        .sum::<f32>()
+                        / n as f32;
+                    assert!(
+                        mean.abs() < 0.03,
+                        "{} w {w} f {f}: DC {mean}",
+                        BANKS[bank as usize]
+                    );
+                    let db = alias_db(mips, bank, w, f);
+                    assert!(
+                        db < -12.0,
+                        "{} w {w} f {f}: aliasing {db} dB",
+                        BANKS[bank as usize]
+                    );
+                }
+            }
+        }
     }
 
     #[test]
