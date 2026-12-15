@@ -4514,7 +4514,18 @@ fn the_real_sting_card_is_written_as_pictures() {
         None,
         None,
     );
+    // A group lifted by its grip: the Resonator is dragged down a little over one place.
     module.params[st::FX_ORDER] = 0.0;
+    crate::panels::preview_fx_drag(Some(260.0));
+    render_card(
+        "real_sting_fx_drag",
+        &mut module,
+        "STING",
+        crate::panels::fx_sting_height(),
+        None,
+        None,
+    );
+    crate::panels::preview_fx_drag(None);
     PREVIEW_STATE.with(|p| *p.borrow_mut() = (1, vec![(20, 1.0), (61, 1.0)]));
     render_card(
         "real_sting_sound_expanded_map",

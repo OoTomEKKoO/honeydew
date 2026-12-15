@@ -87,6 +87,12 @@ pub fn fx_sting_height() -> f32 {
     fx::sting::HEIGHT
 }
 
+/// Holds the preview's Sting FX grip down (see [`crate::ui::snapshot`]).
+#[cfg(test)]
+pub(crate) fn preview_fx_drag(pixels: Option<f32>) {
+    fx::sting::PREVIEW_DRAG.with(|p| p.set(pixels));
+}
+
 /// The card height of a Sting with the roll open, in U.
 pub fn fx_sting_expanded_height() -> f32 {
     fx::sting::EXPANDED_HEIGHT

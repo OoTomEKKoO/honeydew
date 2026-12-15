@@ -231,6 +231,12 @@ pub(in crate::panels) fn panel() -> Panel {
     ]))
 }
 
+// The preview test holds the Resonator's grip down this far (in pixels), to picture a drag.
+#[cfg(test)]
+thread_local! {
+    pub(crate) static PREVIEW_DRAG: std::cell::Cell<Option<f32>> = const { std::cell::Cell::new(None) };
+}
+
 /// The height of a stage's group on the FX page, and so how far a drag must go to pass the next one.
 const FX_GROUP_H: f32 = 4.25;
 
@@ -291,7 +297,7 @@ fn fx_group(stage: u8, b: u32) -> Part {
             ],
         ),
     };
-    let mut row = vec![grip.w(Size::U(1.1))];
+    let mut row = vec![grip.w(Size::U(1.6))];
     row.extend(body);
     group(b + 9, hstack(row))
 }
@@ -353,25 +359,60 @@ fn grip<const S: u8>(
         Some(v) => ui.data_mut(|d| d.insert_temp(drag_id, v)),
         None => ui.data_mut(|d| d.remove::<f32>(drag_id)),
     }
+    #[cfg(test)]
+    if S == 1
+        && let Some(v) = PREVIEW_DRAG.with(|p| p.get())
+    {
+        dy = Some(v);
+    }
     let held = dy.is_some();
     let painter = ui.painter();
     let c = rect.center();
     let dot =
-        Color32::from_rgba_unmultiplied(text.r(), text.g(), text.b(), if held { 220 } else { 110 });
+        Color32::from_rgba_unmultiplied(text.r(), text.g(), text.b(), if held { 230 } else { 110 });
     for col in [-1.0f32, 1.0] {
         for row in [-1.0f32, 0.0, 1.0] {
-            painter.circle_filled(c + vec2(col * m.u(0.22), row * m.u(0.45)), m.u(0.1), dot);
+            painter.circle_filled(c + vec2(col * m.u(0.24), row * m.u(0.5)), m.u(0.11), dot);
         }
     }
     if let Some(d) = dy {
-        // Where the group lands: its place's number next to the grip.
+        // Drag and drop: the group lifts off as a card under the finger, its place is dimmed, and the place it would
+        // land in is framed; the groups swap when the finger lets go.
+        let names = ["GRIT", "RESONATOR", "SHIFT", "SPACE"];
+        let wide = (ui.max_rect().right() - m.u(0.5)).max(rect.right() + m.u(4.0));
+        let home = Rect::from_min_max(
+            pos2(rect.left() - m.u(0.25), rect.top() - m.u(0.25)),
+            pos2(wide, rect.top() - m.u(0.25) + pitch - m.u(0.1)),
+        );
         let target = (place as i32 + (d / pitch).round() as i32).clamp(0, 3);
-        painter.text(
-            pos2(rect.center().x, rect.top() + m.u(0.5)),
+        let slot = home.translate(vec2(0.0, (target - place as i32) as f32 * pitch));
+        // On a layer of its own, above the groups that are painted after this one.
+        let over = ui.ctx().layer_painter(eframe::egui::LayerId::new(
+            eframe::egui::Order::Foreground,
+            id.with("lifted"),
+        ));
+        over.rect_filled(home, m.u(0.6), Color32::from_black_alpha(70));
+        over.rect_stroke(
+            slot,
+            m.u(0.6),
+            Stroke::new(m.u(0.2), ink),
+            StrokeKind::Inside,
+        );
+        let low = -(place as f32) * pitch;
+        let high = (3 - place) as f32 * pitch;
+        let card = home.translate(vec2(0.0, d.clamp(low, high)));
+        over.rect_filled(
+            card.translate(vec2(0.0, m.u(0.25))),
+            m.u(0.6),
+            Color32::from_black_alpha(80),
+        );
+        over.rect_filled(card, m.u(0.6), ink.gamma_multiply(0.92));
+        over.text(
+            card.center(),
             Align2::CENTER_CENTER,
-            format!("{}", target + 1),
+            names[usize::from(S)],
             m.font_id(FontSize::Pt14),
-            ink,
+            Color32::from_black_alpha(230),
         );
     }
     changed

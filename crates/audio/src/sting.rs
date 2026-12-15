@@ -595,8 +595,11 @@ pub struct Sting {
     next: i64,
     /// The note that sounds and the beat its gate ends (None: it runs into the next step, a slide).
     sounding: Option<(u8, Option<f64>)>,
-    /// A ratchet's second hit: the beat it plays at, its key and velocity.
-    retrig: Option<(f64, u8, f32)>,
+    /// A ratchet's next hit: the beat it plays at, its key, its velocity and its length (in steps); a ratchet rolls: three
+    /// hits (the step's own, then at a half and at three quarters of the step), each softer than the one before.
+    retrig: Option<(f64, u8, f32, f64)>,
+    /// The hit after `retrig`.
+    retrig_next: Option<(f64, u8, f32, f64)>,
     view: [f32; VIEW],
     fx: crate::sting_fx::StingFx,
     /// The LFO: its free-running phase and what it adds to each of [`LFO_TARGETS`] (depth × signal).
@@ -613,8 +616,6 @@ pub struct Sting {
     /// Whether the step that sounds last is accented (the FX page's accent amounts follow it).
     accent_on: bool,
     prev_hold: bool,
-    /// The length of a ratchet's hits, in steps (set by the step that ratchets).
-    ratchet_len: f64,
 }
 
 impl Sting {
@@ -630,6 +631,7 @@ impl Sting {
             next: 0,
             sounding: None,
             retrig: None,
+            retrig_next: None,
             view: {
                 let mut v = [0.0; VIEW];
                 v[0] = -1.0;
@@ -645,7 +647,6 @@ impl Sting {
             note_value: 0.0,
             accent_on: false,
             prev_hold: false,
-            ratchet_len: 0.22,
         }
     }
 
@@ -988,6 +989,7 @@ impl Sting {
         }
         self.view[2] = f32::from(u8::from(in_fill));
         self.retrig = None;
+        self.retrig_next = None;
         let key_before = self.sounding.map(|(k, _)| k);
         self.accent_on = !step.rest && step.accent;
         if step.rest {
@@ -1028,18 +1030,26 @@ impl Sting {
                 self.voice.note_off(k);
             }
         }
-        // A ratchet plays the step twice, each hit short; never into a held note.
+        // A ratchet rolls: the step's own hit, then two quicker ones, each softer, the last one carrying on into the next
+        // note; never into a held note.
         let ratcheted = !hold
             && (fill_ratchet
                 || self.p(RATCHET) > 0.0
                     && unit(n as u64 * 131 + bar * 7 + 9) < self.p(RATCHET) * 0.5);
         // Gate: 2 … 98 % of the step (the knob's middle is 50 %) (the knob's top is 98 %: a note that never lets go smears into the next).
         let gate = 0.02 + 0.96 * f64::from(self.p(GATE));
+        // A hit sounds for a part of its room that the gate sets (a long gate: the hits run into each other, a roll).
+        let body = 0.5 + 0.45 * gate;
         if ratcheted {
-            self.ratchet_len = 0.4 * gate;
-            self.retrig = Some((start + 0.5 * rate, key, velocity * 0.85));
+            self.retrig = Some((start + 0.5 * rate, key, velocity * 0.8, 0.25 * body));
+            self.retrig_next = Some((
+                start + 0.75 * rate,
+                key,
+                velocity * 0.65,
+                0.25 * (0.6 + 0.4 * gate),
+            ));
         }
-        let off = (!hold).then_some(start + if ratcheted { 0.4 * gate } else { gate } * rate);
+        let off = (!hold).then_some(start + if ratcheted { 0.5 * body } else { gate } * rate);
         self.sounding = Some((key, off));
         self.view[0] = self.position(n, rate, length) as f32;
         self.view[1] = length as f32;
@@ -1047,6 +1057,7 @@ impl Sting {
 
     fn stop(&mut self) {
         self.retrig = None;
+        self.retrig_next = None;
         self.prev_hold = false;
         if let Some((k, _)) = self.sounding.take() {
             self.voice.note_off(k);
@@ -1139,13 +1150,13 @@ impl Instrument for Sting {
                 self.voice.note_off(k);
                 self.sounding = None;
             }
-            if let Some((at, k, velocity)) = self.retrig
+            if let Some((at, k, velocity, len)) = self.retrig
                 && at <= self.beat + 1e-9
             {
-                self.retrig = None;
+                self.retrig = self.retrig_next.take();
                 self.voice.note_off(k);
                 self.voice.note_on(k, velocity, 0.5);
-                self.sounding = Some((k, Some(at + self.ratchet_len * rate)));
+                self.sounding = Some((k, Some(at + len * rate)));
             }
             while self.start_of(self.next, rate) <= self.beat + 1e-9 {
                 let n = self.next;
@@ -1365,15 +1376,16 @@ mod tests {
             sting.note_on(48, 1.0, 0.5);
             sting.set_parameter(RATCHET, ratchet);
             let out = render(&mut sting, 4.0);
-            // Count the starts of sound after a near-silent gap.
+            // Count the strikes: a chunk that is loud and at least three times as loud as the one before (a roll's
+            // hits run into each other, so there is no silent gap between them any more).
             let mut count = 0;
-            let mut quiet = true;
-            for chunk in out.chunks(240) {
-                let loud = energy(chunk) > 1e-5;
-                if loud && quiet {
+            let mut before = 0.0f32;
+            for chunk in out.chunks(120) {
+                let now = energy(chunk);
+                if now > 1e-5 && now > 3.0 * before {
                     count += 1;
                 }
-                quiet = !loud;
+                before = now;
             }
             count
         };
