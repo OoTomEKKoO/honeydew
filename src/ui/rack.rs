@@ -1919,10 +1919,19 @@ impl RackPanel {
                 v += (OMEGA * OMEGA * (target - next) - 2.0 * ZETA * OMEGA * v) * dt;
                 next = (next + v * dt).max(0.5);
             }
-            self.ease_span
-                .entry(m.instance_id)
-                .and_modify(|s| *s = s.max(target.max(from)))
-                .or_insert(target.max(from));
+            // What the content is laid out at while the card moves. Folding or unfolding a card (one end is the header
+            // alone) keeps the content visible at the larger height, fixed for the whole move: the spring's overshoot
+            // must not stretch it, or a panel with flexible rows would breathe and snap at the end. Any other change
+            // (EXPAND) lays out at the new height at once, so that the panel does not stretch while the card grows or
+            // shrinks, and its end is no jump either.
+            if from.min(target) <= CARD_HEADER + 0.5 {
+                self.ease_span
+                    .entry(m.instance_id)
+                    .and_modify(|s| *s = s.max(target))
+                    .or_insert(target.max(from));
+            } else {
+                self.ease_span.insert(m.instance_id, target);
+            }
             if reduced || ((next - target).abs() < 0.03 && v.abs() < 0.3) {
                 self.eased.remove(&m.instance_id);
                 self.eased_speed.remove(&m.instance_id);

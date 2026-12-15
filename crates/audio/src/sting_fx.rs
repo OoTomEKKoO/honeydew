@@ -29,7 +29,7 @@ pub struct FxSettings {
     pub res_freq: f32,
     pub res_fb: f32,
     pub res_mix: f32,
-    /// 0 Off, 1 Ring, 2 Shift, 3 FM, 4 Sine.
+    /// 0 Off, 1 Ring, 2 Shift, 3 FM, 4 Square ring.
     pub shift: u8,
     pub shift_amt: f32,
     pub shift_mix: f32,
@@ -78,7 +78,7 @@ pub const RES_MODES: [&str; 10] = [
 ];
 
 /// The shifter's modes.
-pub const SHIFT_MODES: [&str; 5] = ["OFF", "RING", "SHIFT", "FM", "SINE"];
+pub const SHIFT_MODES: [&str; 5] = ["OFF", "RING", "SHIFT", "FM", "SQUARE"];
 
 /// The two all-pass chains of a Hilbert pair, as coefficients a² (Olli Niemitalo's 12-pole design): their outputs are
 /// 90° apart over the whole audio band.
@@ -285,15 +285,23 @@ impl StingFx {
             }
             let env = self.acc_env;
             let [a_grit, a_res, a_shift, a_space] = s.acc.map(|a| a.clamp(0.0, 1.0));
-            local.grit_mix *= 1.0 - a_grit * (1.0 - env);
-            local.res_mix *= 1.0 - a_res * (1.0 - env);
-            local.shift_mix *= 1.0 - a_shift * (1.0 - env);
-            local.space_mix *= 1.0 - a_space * (1.0 - env);
-            local.drive += 0.5 * (1.0 - local.drive) * a_grit * env;
-            local.res_fb = (local.res_fb + 0.3 * a_res * env).min(1.0);
-            local.res_freq = (local.res_freq + 0.15 * a_res * env).min(1.0);
-            local.shift_amt = (local.shift_amt + 0.2 * a_shift * env).min(1.0);
-            local.depth += 0.4 * (1.0 - local.depth) * a_space * env;
+            // Without an accent a stage is as loud as it is set, less its accent amount; on an accent it rises to as
+            // wet as its amount lets it (all the way at 100 %) and its main knob is pushed (up to all the way).
+            let level = |mix: f32, a: f32| {
+                let quiet = mix * (1.0 - a);
+                let loud = mix + (1.0 - mix) * a;
+                quiet + (loud - quiet) * env
+            };
+            local.grit_mix = level(local.grit_mix, a_grit);
+            local.res_mix = level(local.res_mix, a_res);
+            local.shift_mix = level(local.shift_mix, a_shift);
+            local.space_mix = level(local.space_mix, a_space);
+            local.drive += (1.0 - local.drive) * a_grit * env;
+            local.res_fb = (local.res_fb + 0.5 * a_res * env).min(1.0);
+            local.res_freq = (local.res_freq + 0.35 * a_res * env).min(1.0);
+            local.shift_amt = (local.shift_amt + 0.4 * a_shift * env).min(1.0);
+            local.depth += (1.0 - local.depth) * a_space * env;
+            local.rate = (local.rate + 0.25 * a_space * env).min(1.0);
             local.on = true;
             local.grit = self.cur[0];
             local.res = self.cur[1];
@@ -465,8 +473,9 @@ impl StingFx {
                             v
                         }
                         _ => {
-                            // Sine: a sine of 20 Hz … 4 kHz whose phase the tone bends (three radians a unit).
-                            (TAU * self.shift_phase + 3.0 * dry_in.clamp(-1.5, 1.5)).sin()
+                            // Square: the ring modulator with a (softened) square wave as the carrier: harder and
+                            // more intense than the sine ring, the odd harmonics of the carrier show up as extra bands.
+                            dry_in * (4.0 * (TAU * self.shift_phase).sin()).tanh() * 1.2
                         }
                     };
                     x += (wet - x) * s.shift_mix.clamp(0.0, 1.0);

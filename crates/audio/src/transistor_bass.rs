@@ -183,7 +183,7 @@ impl SawMips {
 }
 
 /// The oscillator banks Sting can pick (the WAVE knob morphs inside the bank; bank 0 is the 303's pulse to saw).
-pub const BANKS: [&str; 13] = [
+pub const BANKS: [&str; 30] = [
     "ACID",
     "SINE>SAW",
     "FOLD",
@@ -197,7 +197,41 @@ pub const BANKS: [&str; 13] = [
     "ORGAN",
     "RING",
     "DIGITAL",
+    "SAW STACK",
+    "5TH STACK",
+    "TANH",
+    "RECT",
+    "HALF",
+    "SQUASH",
+    "FB SAW",
+    "FM 2:3",
+    "FM 3:2",
+    "FM 1:7",
+    "FM CHAIN",
+    "VOWEL",
+    "PLUCK",
+    "RANDOM",
+    "STAIRS",
+    "SPIKE",
+    "SPECTRA",
 ];
+
+/// Each bank's level against the acid saw (the quiet banks are lifted a little, so that switching banks does not jump).
+const BANK_GAIN: [f32; 30] = [
+    1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.3, 1.3, 1.0, 1.4, 1.8, 1.0, 1.0, 1.0, 0.8, 1.0, 1.0, 1.0,
+    1.0, 1.0, 1.0, 1.0, 1.0, 1.6, 1.3, 1.3, 1.0, 1.0, 2.6,
+];
+
+/// A fixed pseudo-random number in 0 … 1 for `n` (the random banks).
+fn hash01(n: u32) -> f32 {
+    let mut x = n.wrapping_mul(0x9E37_79B1) ^ 0x85EB_CA6B;
+    x ^= x >> 15;
+    x = x.wrapping_mul(0x2C1B_3C6D);
+    x ^= x >> 12;
+    x = x.wrapping_mul(0x297A_2D39);
+    x ^= x >> 15;
+    (x >> 8) as f32 / 16_777_216.0
+}
 
 /// Output = pulse + (saw − pulse)·W, pulse = saw(φ) − saw(φ + pw); other banks see [`bank_oscillator`].
 fn oscillator(mips: &SawMips, level: usize, phase: f32, pw: f32, waveform: f32, bank: u8) -> f32 {
@@ -230,7 +264,7 @@ fn bank_oscillator(mips: &SawMips, level: usize, phase: f32, pw: f32, w: f32, ba
             .round()
             .clamp(0.0, (MIP_LEVELS - 1) as f32) as usize
     };
-    match bank {
+    let v = match bank {
         // A sine that grows into the saw.
         1 => sine(phase) * (1.0 - w) + mips.read(level, phase) * w,
         // A sine folded back on itself: more gain, more folds.
@@ -285,11 +319,128 @@ fn bank_oscillator(mips: &SawMips, level: usize, phase: f32, pw: f32, w: f32, ba
             1.2 * sine(phase) * (a * (1.0 - frac) + b * frac)
         }
         // A sine cut into steps: 64 steps (smooth) down to 2 (a hard square-ish stair).
-        _ => {
+        12 => {
             let steps = (64.0 * (-6.0 * w).exp2()).max(1.5);
             (sine(phase) * steps).round() / steps
         }
-    }
+        // Saws stacked an octave and two octaves up: a thick, bright organ of saws.
+        13 => {
+            let s = mips.read(level, phase)
+                + w * 0.7 * mips.read(shifted(1.0), wrap(phase * 2.0))
+                + w * 0.5 * mips.read(shifted(2.0), wrap(phase * 4.0));
+            s / (1.0 + 0.6 * w)
+        }
+        // Saws on the 3rd and 5th harmonic: an open power chord from one note.
+        14 => {
+            let s = mips.read(level, phase)
+                + w * 0.8 * mips.read(shifted(3f32.log2()), wrap(phase * 3.0))
+                + w * 0.55 * mips.read(shifted(5f32.log2()), wrap(phase * 5.0));
+            s / (1.0 + 0.7 * w)
+        }
+        // A sine driven into tanh: from a sine through a soft square to a hard one.
+        15 => {
+            let gain = 1.0 + w * (14.0f32).min(max_h * 0.6);
+            (sine(phase) * gain).tanh() / gain.tanh()
+        }
+        // The sine rectified: octave-up hum, from the plain sine (0) to the full-wave rectified one (1).
+        16 => {
+            let s = sine(phase);
+            s * (1.0 - w) + (s.abs() * 2.0 - 1.27) * w
+        }
+        // The positive half of the sine, sharpened into thin humps by the knob.
+        17 => {
+            let s = sine(phase).max(0.0).powf(1.0 + w * 5.0);
+            s * 2.0 - 0.8
+        }
+        // Casio-style phase distortion: the sine's first half runs fast, the second slow, ending as a sharp saw-like bite.
+        18 => {
+            let d = 0.5 - 0.46 * w;
+            let warped = if phase < d {
+                0.5 * phase / d
+            } else {
+                0.5 + 0.5 * (phase - d) / (1.0 - d)
+            };
+            sine(warped)
+        }
+        // A sine that feeds itself: feedback FM from a sine to a rasping saw (the knob is the feedback, in radians).
+        19 => {
+            let fb = w * 5.0f32.min(max_h * 0.35) / std::f32::consts::TAU;
+            let mut y = sine(phase);
+            for _ in 0..3 {
+                y = sine(phase + fb * y);
+            }
+            y
+        }
+        // Ratios whose common period is the note: 2:3, 3:2 and 1:7.
+        20 => fm(phase, 2.0, 3.0, w * 5.0, max_h),
+        21 => fm(phase, 3.0, 2.0, w * 5.0, max_h),
+        22 => fm(phase, 1.0, 7.0, w * 3.0, max_h),
+        // Three operators in a chain (1 ← 2 ← 3): dense, glassy and complex.
+        23 => {
+            let index = (w * 6.0).min(max_h / 6.0) / std::f32::consts::TAU;
+            let inner = sine(phase * 3.0);
+            let mid = sine(phase * 2.0 + index * inner);
+            sine(phase + index * mid)
+        }
+        // Two formant bursts under a smooth window: a vowel whose pitch of vowel the knob moves.
+        24 => {
+            let window = 0.5 - 0.5 * (std::f32::consts::TAU * phase).cos();
+            let k1 = (2.0 + w * 6.0f32).min(max_h / 3.0).max(1.0);
+            let k2 = (k1 * 2.5).min(max_h * 0.5).max(2.0);
+            let mix = |k: f32| {
+                let (whole, frac) = (k.floor(), k.fract());
+                sine(phase * whole) * (1.0 - frac) + sine(phase * (whole + 1.0)) * frac
+            };
+            1.8 * window * (mix(k1) + 0.6 * mix(k2)) * 0.6
+        }
+        // A struck tone: a sine of the 3rd harmonic dying away within the cycle, longer or shorter by the knob.
+        25 => 2.0 * (1.0 + 2.0 * w) * sine(phase * 3.0) * (-(1.0 + 9.0 * w) * phase).exp() * 0.5,
+        // A random wavetable (cosine-joined points): 4 … 16 points per cycle, the same table every time.
+        26 => {
+            let n = ((4.0 + w * 12.0).round() as usize).min((max_h as usize).max(3));
+            let x = phase * n as f32;
+            let i = (x as usize).min(n - 1);
+            let f = x - i as f32;
+            let value = |k: usize| hash01((k % n) as u32 + 17) * 2.0 - 1.0;
+            let c = 0.5 - 0.5 * (std::f32::consts::PI * f).cos();
+            value(i) + (value(i + 1) - value(i)) * c
+        }
+        // A stepped triangle: 24 stairs down to 3, the edges rounded so that nothing rattles above the note.
+        27 => {
+            let tri = 4.0 * (phase - 0.5).abs() - 1.0;
+            let levels = (24.0 * (-3.0 * w).exp2()).max(3.0);
+            let x = (tri * 0.5 + 0.5) * levels;
+            let t = x.fract();
+            let smooth = (t * 4.0 - 1.5).clamp(0.0, 1.0);
+            let smooth = smooth * smooth * (3.0 - 2.0 * smooth);
+            ((x.floor() + smooth) / levels - 0.5) * 2.0
+        }
+        // Thin Gaussian spikes: from a fat bump to needles (never thinner than the note's band allows).
+        28 => {
+            let d = (phase + 0.5).fract() - 0.5;
+            let sigma = (0.3 * (1.0 - w) * (1.0 - w) + 0.012).max(0.9 / max_h);
+            2.2 * (-(d / sigma) * (d / sigma)).exp() - 0.4
+        }
+        // Random spectra: twelve harmonics with amplitudes drawn from a seed; the knob walks through 16 seeds.
+        _ => {
+            let pos = w * 15.0;
+            let (a, f) = (pos.floor() as u32, pos.fract());
+            let mut sum = 0.0;
+            let mut norm = 0.0;
+            for h in 1..=12u32 {
+                if h as f32 > max_h {
+                    break;
+                }
+                let amp = |seed: u32| hash01(seed * 31 + h) * hash01(seed * 31 + h + 700);
+                let g = amp(a) * (1.0 - f) + amp(a + 1) * f;
+                let g = g / (h as f32).sqrt();
+                sum += g * sine(phase * h as f32 + hash01(h + 99));
+                norm += g;
+            }
+            sum / norm.max(0.3) * 0.9
+        }
+    };
+    v * BANK_GAIN[usize::from(bank).min(BANKS.len() - 1)]
 }
 
 /// A one-pole bilinear (TPT) filter, g = tan(π·fc/fs).
@@ -721,8 +872,12 @@ impl TransistorBass {
             self.meg *= self.snap_decay.powf(snap);
         }
 
+        // The accent's filter sweep is the 303's zap: a resonant peak rushing up through the saw's many harmonics. The
+        // other banks have few harmonics, so the same sweep stands out as a short whistle; it is softened there
+        // (the acid bank is unchanged).
+        let soft = if self.extras.bank == 0 { 1.0 } else { 0.5 };
         let accent = if self.accent {
-            meg * (0.5 + 0.5 * r) * a * a
+            meg * (0.5 + 0.5 * r) * a * a * soft
         } else {
             0.0
         };
@@ -756,9 +911,13 @@ impl TransistorBass {
             let lfo = (std::f32::consts::TAU * x.wobble_phase).sin();
             fc = (fc * (x.wobble * 1.2 * lfo).exp2()).clamp(CUTOFF_MIN_HZ, CUTOFF_MAX_FS * fs);
         }
-        let filtered = self
-            .ladder
-            .process(osc, fc, (r + 0.12 * snap).min(1.0), fs, x.filter_mode);
+        let filtered = self.ladder.process(
+            osc,
+            fc,
+            (r + 0.12 * snap * soft).min(1.0),
+            fs,
+            x.filter_mode,
+        );
 
         let vca = match (self.held > 0, self.accent) {
             (false, _) => 0.0,

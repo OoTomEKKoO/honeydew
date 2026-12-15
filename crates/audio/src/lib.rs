@@ -3046,10 +3046,8 @@ impl TranceDelayState {
         let delayed_right = self.right[self.index_right] + 1e-30;
         let wet_left = self.filter_sample(0, delayed_left);
         let wet_right = self.filter_sample(1, delayed_right);
-        // Feedback scales only what goes round again: the first echo is as loud as what played (it was Feedback × that,
-        // so a low Feedback made the echoes hard to hear), the ones after it fade by Feedback each.
-        self.left[self.index_left] = dry_left + self.saturate(wet_left) * self.feedback;
-        self.right[self.index_right] = r + self.saturate(wet_right) * self.feedback;
+        self.left[self.index_left] = (dry_left + self.saturate(wet_left)) * self.feedback;
+        self.right[self.index_right] = (r + self.saturate(wet_right)) * self.feedback;
         self.index_left = (self.index_left + 1) % length;
         self.index_right = (self.index_right + 1) % length_right;
         // The echo flushed as it is mixed: a low Mix scales a decaying tail into subnormals.
@@ -3098,8 +3096,8 @@ impl TranceDelayState {
         let delayed_right = self.right[self.index_right] + 1e-30;
         let wet_left = self.filter_sample(0, delayed_left);
         let wet_right = self.filter_sample(1, delayed_right);
-        self.left[self.index_left] = r * right_weight + self.saturate(wet_right) * self.feedback;
-        self.right[self.index_right] = l * left_weight + self.saturate(wet_left) * self.feedback;
+        self.left[self.index_left] = (r * right_weight + self.saturate(wet_right)) * self.feedback;
+        self.right[self.index_right] = (l * left_weight + self.saturate(wet_left)) * self.feedback;
         self.index_left = (self.index_left + 1) % self.delay;
         self.index_right = (self.index_right + 1) % self.delay;
         let echo = self.mix * self.wet * self.ducking();

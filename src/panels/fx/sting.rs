@@ -636,9 +636,7 @@ fn buttons(
         pos2(left, rect.top()),
         vec2(room * weights[2] / total, rect.height()),
     );
-    // FILL can be automated like a knob: its pill has the knob's long-press menu (Add automation track).
-    // (Under the pill's own id, so that the menu field does not take the tap away from it.)
-    crate::ui::widgets::add_field(ui, id, id.with(2), pill, s::FILL);
+    // FILL is held, so it has no long-press menu (a held finger would open it); the fill number scrubber can be automated.
     // While a fill plays, the FILL pill glows in the channel colour.
     if super::live_analysis_fast(ui, module.instance_id)
         .is_some_and(|slab| slab.get(2).is_some_and(|&f| f > 0.5))

@@ -651,7 +651,7 @@ fn trance_delay_echoes_on_the_selected_beat_and_ping_pongs() {
     left[0] = 1.0;
     stereo.process(&mut left, &mut right, CTX).unwrap();
     assert_eq!(left[0], 1.0);
-    assert!((left[6_000] - 1.0).abs() < 0.002);
+    assert!((left[6_000] - 0.396).abs() < 0.002);
     assert!(right.iter().all(|sample| sample.abs() < 1e-6));
 
     let mut ping_pong = AudioEffect::new(16, CTX.sample_rate).unwrap();
@@ -663,7 +663,7 @@ fn trance_delay_echoes_on_the_selected_beat_and_ping_pongs() {
     left[0] = 1.0;
     ping_pong.process(&mut left, &mut right, CTX).unwrap();
     assert!(left[6_000].abs() < 1e-6);
-    assert!((right[6_000] - 1.0).abs() < 0.002);
+    assert!((right[6_000] - 0.396).abs() < 0.002);
 }
 
 #[test]

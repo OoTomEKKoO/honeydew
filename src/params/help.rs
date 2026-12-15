@@ -50,25 +50,25 @@ fn own(type_id: u16, name: &str) -> Option<&'static str> {
             "Welcher Fill gespielt wird, solange du FILL gedrückt hältst (1 bis 16). Jede Nummer baut sich aus Teilen deines Patterns zusammen: gleiche Nummer, gleicher Fill. Jeder Druck würfelt eine neue Nummer; automatisierbar."
         }
         (sting::STING, "Shift Mode") => {
-            "Ring: das Signal mal einer Sinusschwingung (metallisch). Shift: alle Töne um gleich viele Hz verschoben (unharmonisch). FM: der Ton biegt seine eigene Verzögerung, also moduliert er sich selbst. Sine: eine Sinusschwingung, deren Phase vom Ton verbogen wird."
+            "Ring: das Signal mal einer Sinusschwingung (metallisch). Shift: alle Töne um gleich viele Hz verschoben (unharmonisch). FM: der Ton biegt seine eigene Verzögerung, also moduliert er sich selbst. Square: wie Ring, aber mit Rechteck als Träger (härter, intensiver)."
         }
         (sting::STING, "Shift Amount") => {
-            "Ring: Frequenz der Schwingung (20 Hz bis 4 kHz). Shift: Verschiebung in Hz, Mitte = keine. FM: Stärke der Verbiegung. Sine: Frequenz der Sinusschwingung (20 Hz bis 4 kHz)."
+            "Ring: Frequenz der Schwingung (20 Hz bis 4 kHz). Shift: Verschiebung in Hz, Mitte = keine. FM: Stärke der Verbiegung. Square: Frequenz des Rechtecks (20 Hz bis 4 kHz)."
         }
         (sting::STING, "Osc Bank") => {
-            "Die Wellenform-Familie. ACID ist Puls bis Säge wie beim 303; die anderen nutzen den WAVE-Regler anders: Sinus zur Säge, Wellenfalten, FM (Index), Hard-Sync, Resonanz-Säge, Dreieck zum Puls, Orgel-Obertöne, Ring und Digital-Stufen."
+            "Die Wellenform-Familie. ACID ist Puls bis Säge wie beim 303; die anderen 29 nutzen den WAVE-Regler jeweils anders: Sinus zur Säge, Wellenfalten, viele FM-Varianten (Index), Hard-Sync, Resonanz-Säge, Orgel, Ring, Stufen, Säge-Stapel, Quinten, Tanh-Sättigung, gleichgerichteter Sinus, Phase Distortion, Feedback-FM, Vokal-Formanten, Zupf-Ton, Zufalls-Wellen, Nadeln und Zufalls-Spektren."
         }
         (sting::STING, "Grit Accent") => {
-            "Wie stark dieser Effekt vom Accent abhängt. 0: der Effekt läuft immer wie eingestellt. Höher: auf Schritten ohne Accent wird er leiser, auf Accents bleibt er voll und wird zusätzlich mehr aufgedreht (Drive). 100: nur auf Accents."
+            "Wie stark dieser Effekt vom Accent abhängt. 0: der Effekt läuft immer wie eingestellt. Höher: auf Schritten ohne Accent wird er leiser, auf Accents wird er voll nass und zusätzlich mehr aufgedreht (Drive). 100: nur auf Accents."
         }
         (sting::STING, "Resonator Accent") => {
-            "Wie stark dieser Effekt vom Accent abhängt. 0: der Effekt läuft immer wie eingestellt. Höher: auf Schritten ohne Accent wird er leiser, auf Accents bleibt er voll und wird zusätzlich stärker rückgekoppelt und höher gestimmt. 100: nur auf Accents."
+            "Wie stark dieser Effekt vom Accent abhängt. 0: der Effekt läuft immer wie eingestellt. Höher: auf Schritten ohne Accent wird er leiser, auf Accents wird er voll nass und zusätzlich stärker rückgekoppelt und höher gestimmt. 100: nur auf Accents."
         }
         (sting::STING, "Shift Accent") => {
-            "Wie stark dieser Effekt vom Accent abhängt. 0: der Effekt läuft immer wie eingestellt. Höher: auf Schritten ohne Accent wird er leiser, auf Accents bleibt er voll und wird zusätzlich weiter verschoben (höhere Frequenz). 100: nur auf Accents."
+            "Wie stark dieser Effekt vom Accent abhängt. 0: der Effekt läuft immer wie eingestellt. Höher: auf Schritten ohne Accent wird er leiser, auf Accents wird er voll nass und zusätzlich weiter verschoben (höhere Frequenz). 100: nur auf Accents."
         }
         (sting::STING, "Space Accent") => {
-            "Wie stark dieser Effekt vom Accent abhängt. 0: der Effekt läuft immer wie eingestellt. Höher: auf Schritten ohne Accent wird er leiser, auf Accents bleibt er voll und wird zusätzlich tiefer moduliert (mehr Tiefe). 100: nur auf Accents."
+            "Wie stark dieser Effekt vom Accent abhängt. 0: der Effekt läuft immer wie eingestellt. Höher: auf Schritten ohne Accent wird er leiser, auf Accents wird er voll nass und zusätzlich tiefer moduliert (mehr Tiefe). 100: nur auf Accents."
         }
         (sting::STING, "Swing") => "Hält jeden zweiten Step zurück: shuffle-Gefühl.",
         (sting::STING, "Sub") => {
@@ -121,7 +121,7 @@ fn own(type_id: u16, name: &str) -> Option<&'static str> {
             "Biegt den Filter-Verlauf: höher fällt er steiler ab (kürzer, knackiger)."
         }
         (sting::STING, "Gate") => {
-            "Wie lang jeder Ton im Step klingt (10 bis 100 Prozent). Gebundene Töne (TIE) und Slides ignorieren das."
+            "Wie lang jeder Ton im Step klingt (2 bis 98 Prozent, Mitte = 50). Gebundene Töne (TIE) und Slides ignorieren das."
         }
         (sting::STING, "LFO Shape") => {
             "Die Form des LFO: Sinus, Dreieck, Säge, Rechteck, Zufallsstufen im Takt (S&H, nur synchron) oder NOTE: bei jedem neu angeschlagenen Ton ein neuer Zufallswert (Slides und gebundene Töne behalten ihn)."

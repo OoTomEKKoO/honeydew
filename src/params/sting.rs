@@ -120,7 +120,7 @@ static PARAM_SPECS: [P; s::PARAMS] = {
     p[s::GATE] = P::cont(
         "Gate",
         s::DEFAULTS[s::GATE],
-        Display::linear(10.0, 100.0, 0, "%"),
+        Display::linear(2.0, 98.0, 0, "%"),
     );
     let mut t = 0;
     while t < 4 {
@@ -170,7 +170,7 @@ static PARAM_SPECS: [P; s::PARAMS] = {
     p[s::RES_FREQ] = P::cont("Res Freq", s::DEFAULTS[s::RES_FREQ], PERCENT);
     p[s::RES_FB] = P::cont("Res FB", s::DEFAULTS[s::RES_FB], PERCENT);
     p[s::RES_MIX] = P::cont("Res Mix", s::DEFAULTS[s::RES_MIX], PERCENT);
-    p[s::SHIFT_MODE] = P::menu("Shift Mode", 0.0, &["Off", "Ring", "Shift", "FM", "Sine"]);
+    p[s::SHIFT_MODE] = P::menu("Shift Mode", 0.0, &["Off", "Ring", "Shift", "FM", "Square"]);
     p[s::BANK] = P::menu(
         "Osc Bank",
         0.0,
@@ -188,6 +188,23 @@ static PARAM_SPECS: [P; s::PARAMS] = {
             "Organ",
             "Ring",
             "Digital",
+            "Saw Stack",
+            "5th Stack",
+            "Tanh",
+            "Rect",
+            "Half",
+            "Squash",
+            "FB Saw",
+            "FM 2:3",
+            "FM 3:2",
+            "FM 1:7",
+            "FM Chain",
+            "Vowel",
+            "Pluck",
+            "Random",
+            "Stairs",
+            "Spike",
+            "Spectra",
         ],
     );
     p[s::ACC_FX] = P::cont("Grit Accent", 0.0, PERCENT);

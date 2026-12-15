@@ -389,7 +389,7 @@ const fn defaults() -> [f32; PARAMS] {
     d[10] = 0.52;
     d[SLOPE] = 0.0; // 24 dB, the first of the six filters
     d[TRANSPOSE] = 0.5;
-    d[GATE] = 0.72; // 75 % of the step
+    d[GATE] = 0.78; // 77 % of the step
     d[FX_ON] = 1.0;
     d[RES_FREQ] = 0.45;
     d[RES_FB] = 0.4;
@@ -724,7 +724,8 @@ impl Sting {
             (self.p(param) + k.map_or(0.0, |k| self.mods[k])).clamp(0.0, 1.0)
         };
         Extras {
-            bank: ((self.p(BANK) * 12.0).round() as u8).min(12),
+            bank: ((self.p(BANK) * (crate::transistor_bass::BANKS.len() - 1) as f32).round() as u8)
+                .min(crate::transistor_bass::BANKS.len() as u8 - 1),
             sub: modded(SUB),
             detune: modded(DETUNE),
             filter_mode: ((self.p(SLOPE) * 9.0).round() as u8).min(9),
@@ -965,8 +966,8 @@ impl Sting {
             && (fill_ratchet
                 || self.p(RATCHET) > 0.0
                     && unit(n as u64 * 131 + bar * 7 + 9) < self.p(RATCHET) * 0.5);
-        // Gate: 10 … 98 % of the step (the knob's top is 98 %: a note that never lets go smears into the next).
-        let gate = 0.1 + 0.88 * f64::from(self.p(GATE));
+        // Gate: 2 … 98 % of the step (the knob's middle is 50 %) (the knob's top is 98 %: a note that never lets go smears into the next).
+        let gate = 0.02 + 0.96 * f64::from(self.p(GATE));
         if ratcheted {
             self.ratchet_len = 0.4 * gate;
             self.retrig = Some((start + 0.5 * rate, key, velocity * 0.85));
@@ -1398,7 +1399,10 @@ mod tests {
     fn every_oscillator_bank_plays_and_sounds_different() {
         let render_bank = |bank: usize| {
             let mut sting = two_steps(Step::note(0, false, false), false, 0.8);
-            sting.set_parameter(BANK, bank as f32 / 12.0);
+            sting.set_parameter(
+                BANK,
+                bank as f32 / (crate::transistor_bass::BANKS.len() - 1) as f32,
+            );
             sting.set_parameter(1, 0.6);
             render(&mut sting, 0.5)
         };
