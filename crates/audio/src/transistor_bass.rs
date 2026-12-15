@@ -256,15 +256,15 @@ pub const BANKS: [&str; 41] = [
     "CLUSTER",
     "TRITONE",
     "GATED",
-    "BREATH",
+    "REED",
 ];
 
 /// Each bank's level against the acid saw (the quiet banks are lifted a little, so that switching banks does not jump).
 const BANK_GAIN: [f32; 41] = [
     1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.3, 1.3, 1.0, 1.4, 1.8, 1.0, 1.0, 1.0, 0.8, 1.0, 1.0, 1.0,
     1.0, 1.0, 1.0, 1.0, 1.0, 1.6, 1.3, 1.3, 1.0, 1.0, 2.6,
-    // BELL, METAL, COMB SAW, GROWL, BYTEBEAT, STRING, DIVE, CLUSTER, TRITONE, GATED, BREATH: set by `bank_report`.
-    0.8, 1.0, 1.3, 1.4, 2.3, 3.0, 0.9, 0.95, 1.3, 1.15, 1.8,
+    // BELL, METAL, COMB SAW, GROWL, BYTEBEAT, STRING, DIVE, CLUSTER, TRITONE, GATED, REED: set by `bank_report`.
+    0.75, 0.9, 1.15, 1.3, 1.9, 2.1, 0.85, 1.0, 1.2, 1.1, 0.86,
 ];
 
 /// A fixed pseudo-random number in 0 … 1 for `n` (the random banks).
@@ -640,23 +640,35 @@ fn bank_raw(mips: &SawMips, level: usize, phase: f32, pw: f32, w: f32, bank: u8)
             }
             mips.read(level, phase) * gate
         }
-        // Breath: harmonics around a centre one (3 … 23), each with a random phase and a Gaussian weight, a tuned noise
-        // that repeats every cycle; the knob moves the centre up the spectrum.
+        // A reed: the odd harmonics only (a clarinet's hollow tone, 1 / h), with a resonance hump of the knob's harmonic
+        // (3 … 25) that sweeps up the spectrum, so that it speaks like a reed that is blown harder.
         40 => {
-            let centre = (3.0 + 20.0 * w).min(max_h * 0.8);
-            let width = 2.0 + 0.1 * centre;
-            let lo = ((centre - 2.5 * width).floor().max(1.0)) as u32;
-            let hi = ((centre + 2.5 * width).ceil().min(max_h)) as u32;
+            let centre = (3.0 + 22.0 * w).min(max_h * 0.7).max(3.0);
             let mut sum = 0.0;
             let mut norm = 0.0;
-            for h in lo..=hi.max(lo) {
-                let g = (-((h as f32 - centre) / width).powi(2)).exp();
-                sum += g * sine(phase * h as f32 + hash01(h * 7 + 3));
+            let mut h = 1.0f32;
+            while h <= max_h.min(41.0) {
+                let hump = 1.0 + 7.0 * (-((h - centre) / 2.0).powi(2)).exp();
+                let g = hump / h;
+                sum += g * sine(phase * h);
                 norm += g;
+                h += 2.0;
             }
-            1.1 * sum / norm.max(0.8)
+            1.1 * sum / norm.max(0.5) * 1.6
         }
         _ => 0.0,
+    };
+    // The new banks are pushed through a tanh of their own: a sine-built bank is plain next to a saw, and the filter
+    // and the effects work on the harmonics a wave brings (they only spoke with Drive on).
+    let shape = |g: f32| (g * v).tanh() / g.tanh();
+    let v = match bank {
+        30 => shape(2.4),
+        35 => shape(2.0),
+        36 => shape(2.2),
+        37 => shape(1.5),
+        40 => shape(1.8),
+        31..=34 | 38 | 39 => shape(1.5),
+        _ => v,
     };
     v * BANK_GAIN[usize::from(bank).min(BANKS.len() - 1)]
 }

@@ -908,7 +908,7 @@ fn scrub_row(
         let axis_id = id.with((k, "axis"));
         let mut next = current;
         // A long list (the seeds) goes faster than a short one.
-        let step = if count > 40 { m.u(0.15) } else { m.u(0.7) };
+        let step = if count > 100 { m.u(0.15) } else { m.u(0.7) };
         for touch in touches(ui, id.with(k)) {
             match touch {
                 Touch::Press(_) => ui.data_mut(|d| {
