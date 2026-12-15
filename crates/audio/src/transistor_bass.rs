@@ -215,7 +215,7 @@ impl SawMips {
 }
 
 /// The oscillator banks Sting can pick (the WAVE knob morphs inside the bank; bank 0 is the 303's pulse to saw).
-pub const BANKS: [&str; 30] = [
+pub const BANKS: [&str; 41] = [
     "ACID",
     "SINE>SAW",
     "FOLD",
@@ -246,12 +246,25 @@ pub const BANKS: [&str; 30] = [
     "STAIRS",
     "SPIKE",
     "SPECTRA",
+    "BELL",
+    "METAL",
+    "COMB SAW",
+    "GROWL",
+    "BYTEBEAT",
+    "STRING",
+    "DIVE",
+    "CLUSTER",
+    "TRITONE",
+    "GATED",
+    "BREATH",
 ];
 
 /// Each bank's level against the acid saw (the quiet banks are lifted a little, so that switching banks does not jump).
-const BANK_GAIN: [f32; 30] = [
+const BANK_GAIN: [f32; 41] = [
     1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.3, 1.3, 1.0, 1.4, 1.8, 1.0, 1.0, 1.0, 0.8, 1.0, 1.0, 1.0,
     1.0, 1.0, 1.0, 1.0, 1.0, 1.6, 1.3, 1.3, 1.0, 1.0, 2.6,
+    // BELL, METAL, COMB SAW, GROWL, BYTEBEAT, STRING, DIVE, CLUSTER, TRITONE, GATED, BREATH: set by `bank_report`.
+    0.8, 1.0, 1.3, 1.4, 2.3, 3.0, 0.9, 0.95, 1.3, 1.15, 1.8,
 ];
 
 /// A fixed pseudo-random number in 0 … 1 for `n` (the random banks).
@@ -477,7 +490,7 @@ fn bank_raw(mips: &SawMips, level: usize, phase: f32, pw: f32, w: f32, bank: u8)
             2.2 * (-(d / sigma) * (d / sigma)).exp() - 0.4
         }
         // Random spectra: twelve harmonics with amplitudes drawn from a seed; the knob walks through 16 seeds.
-        _ => {
+        29 => {
             let pos = w * 15.0;
             let (a, f) = (pos.floor() as u32, pos.fract());
             let mut sum = 0.0;
@@ -494,6 +507,156 @@ fn bank_raw(mips: &SawMips, level: usize, phase: f32, pw: f32, w: f32, bank: u8)
             }
             sum / norm.max(0.3) * 0.9
         }
+        // A bell: the 5th and 7th harmonic as FM partners (sidebands at 5 ± 7k, no fundamental of its own, so the ear
+        // finds a metal ring), a quiet hum of the note under it.
+        30 => 0.9 * fm(phase, 5.0, 7.0, w * 4.0, max_h) + 0.35 * sine(phase),
+        // Metal: a square times a square of another rate (3 against 4 … 9), a ring modulation of two band-limited
+        // squares; both are kept an octave under the note's band, because their product doubles the bandwidth.
+        31 => {
+            let square = |rate: f32, offset: f32| {
+                let level = shifted(rate.log2() + 1.0);
+                mips.read(level, wrap(phase * rate + offset))
+                    - mips.read(level, wrap(phase * rate + offset + 0.5))
+            };
+            let b = (4.0 + 5.0 * w).min(max_h * 0.15).max(4.0);
+            let (whole, frac) = (b.floor(), b.fract());
+            0.7 * square(3.0, 0.0)
+                * (square(whole, 0.0) * (1.0 - frac) + square(whole + 1.0, 0.0) * frac)
+        }
+        // A comb: the saw plus the saw `d` of a cycle later. Harmonic h comes through as cos(π·h·d), so the knob sweeps
+        // the notches of a flanger up the spectrum inside the wave (the pulse is the same sum with the other sign).
+        32 => {
+            let d = 0.02 + 0.48 * w;
+            0.5 * (mips.read(level, phase) + mips.read(level, wrap(phase + d)))
+        }
+        // A growl: the saw times a sine of 2 … 7 cycles, a fast tremolo whose sidebands make the throat of a bass.
+        33 => {
+            let r = (2.0 + 5.0 * w).min(max_h * 0.2).max(2.0);
+            let (whole, frac) = (r.floor(), r.fract());
+            let am = sine(phase * whole) * (1.0 - frac) + sine(phase * (whole + 1.0)) * frac;
+            1.3 * mips.read(shifted(1.0), phase) * (0.35 + 0.65 * am)
+        }
+        // A bytebeat: the rolled bits of t·(t >> a | t >> b) over 256 steps of the cycle, then smoothed to what the note
+        // can carry. The knob walks through five formulas.
+        34 => {
+            let formula = |t: u32, k: u32| -> u32 {
+                match k {
+                    0 => t.wrapping_mul((t >> 5) | (t >> 8)),
+                    1 => t.wrapping_mul((t >> 3) | (t >> 9)),
+                    2 => (t ^ (t >> 4)).wrapping_mul(t >> 6 | 3),
+                    3 => (t >> 1).wrapping_mul((t >> 4) | (t >> 8)),
+                    _ => t.wrapping_mul((t >> 4) | (t >> 10)) ^ (t >> 2),
+                }
+            };
+            let pos = w * 4.0;
+            let k = (pos as u32).min(3);
+            let f = pos - k as f32;
+            let step_value = |t: u32| {
+                let t = t % 256;
+                let a = (formula(t, k) & 255) as f32 / 127.5 - 1.0;
+                let b = (formula(t, k + 1) & 255) as f32 / 127.5 - 1.0;
+                a + (b - a) * f
+            };
+            // A Hann window over every step it covers (a step is 1/256 of the cycle), so that the bits' own rattle is
+            // averaged away and the wave moves smoothly with the phase: wide for a high note, narrow for a low one.
+            let width = (6.0 / max_h).min(0.5);
+            let half = (width * 128.0).ceil().clamp(3.0, 64.0) as i32;
+            let centre = phase * 256.0;
+            let first = centre.floor() as i32 - half;
+            let (mut sum, mut norm) = (0.0, 0.0);
+            for i in 0..=2 * half + 1 {
+                let step = first + i;
+                // The distance of the step's middle from the phase, in half-windows.
+                let u = (step as f32 + 0.5 - centre) / (half as f32 + 0.5);
+                let g = 0.5 + 0.5 * (std::f32::consts::PI * u.clamp(-1.0, 1.0)).cos();
+                sum += g * step_value(step.rem_euclid(256) as u32);
+                norm += g;
+            }
+            0.8 * sum / norm
+        }
+        // A string: the sum of r^h·sin(hθ) in closed form, with r falling along the cycle, so that the upper partials
+        // die faster than the lower ones (as on a plucked string); the knob keeps it bright for longer.
+        35 => {
+            let theta = std::f32::consts::TAU * phase;
+            let d = (2.5 / max_h).max(0.5 * (1.0 - w) + 0.02);
+            let r = (-d * (1.0 + 6.0 * phase)).exp();
+            // Fade the wrap's start in, because the sum jumps there.
+            let edge = (phase / 0.03).clamp(0.0, 1.0);
+            let v = r * theta.sin() / (1.0 - 2.0 * r * theta.cos() + r * r);
+            1.6 * v * (1.0 - r) * edge * edge * (3.0 - 2.0 * edge) * (1.0 - phase)
+        }
+        // A dive: a sine that starts K·2 times the note's pitch and falls to nothing within the cycle (a kick or a zap);
+        // the knob raises K from 1 to 6 (kept to what the note can carry).
+        36 => {
+            let k = (1.0 + 5.0 * w).min(max_h / 3.0).max(1.0);
+            let (whole, frac) = (k.floor(), k.fract());
+            let at = |k: f32| sine(k * (1.0 - (1.0 - phase) * (1.0 - phase)));
+            at(whole) * (1.0 - frac) + at(whole + 1.0) * frac
+        }
+        // A cluster: sines on the neighbouring harmonics k, k + 1, k + 2 and k + 3, beating inside the cycle.
+        37 => {
+            let k = (3.0 + 12.0 * w).min(max_h - 4.0).max(1.0);
+            let (whole, frac) = (k.floor(), k.fract());
+            let band = |k: f32| (0..4).map(|i| sine(phase * (k + i as f32))).sum::<f32>();
+            0.4 * (band(whole) * (1.0 - frac) + band(whole + 1.0) * frac)
+        }
+        // A tritone: two saws a near tritone apart, 7:5, then 10:7 and 17:12 as the knob goes up.
+        38 => {
+            // A saw of `rate` times the note is dropped when the note's band cannot hold it (it fades out under half the band).
+            let saw = |rate: f32| {
+                let g = ((0.5 * max_h - rate) / 3.0).clamp(0.0, 1.0);
+                g * mips.read(shifted(rate.log2()), wrap(phase * rate))
+            };
+            let pair = |a: f32, b: f32| 0.6 * (saw(a) + saw(b)) + 0.25 * sine(phase);
+            let pos = w * 2.0;
+            let (lo, f) = (
+                pos.floor().min(1.0),
+                pos.fract().max(if pos >= 2.0 { 1.0 } else { 0.0 }),
+            );
+            let pairs = [(7.0, 5.0), (10.0, 7.0), (17.0, 12.0)];
+            let (a, b) = (pairs[lo as usize], pairs[lo as usize + 1]);
+            pair(a.0, a.1) * (1.0 - f) + pair(b.0, b.1) * f
+        }
+        // Gated: the saw cut into sixteen slots of the cycle, a slot open when its number drawn from a seed is under the
+        // knob's density; the edges are rounded, so that nothing clicks.
+        39 => {
+            let slots = 16.0;
+            let x = phase * slots;
+            let i = (x as u32).min(15);
+            let f = x - i as f32;
+            let open = |k: u32| hash01(k % 16 + 41) < 0.2 + 0.8 * w;
+            let edge = (2.0 / max_h * slots).clamp(0.08, 0.5);
+            let smooth = |x: f32| x * x * (3.0 - 2.0 * x);
+            // A slot fades in only where the one before it is shut, and out only where the one after it is.
+            let mut gate = 0.0;
+            if open(i) {
+                gate = 1.0;
+                if !open(i + 15) {
+                    gate *= smooth((f / edge).clamp(0.0, 1.0));
+                }
+                if !open(i + 1) {
+                    gate *= smooth(((1.0 - f) / edge).clamp(0.0, 1.0));
+                }
+            }
+            mips.read(level, phase) * gate
+        }
+        // Breath: harmonics around a centre one (3 … 23), each with a random phase and a Gaussian weight, a tuned noise
+        // that repeats every cycle; the knob moves the centre up the spectrum.
+        40 => {
+            let centre = (3.0 + 20.0 * w).min(max_h * 0.8);
+            let width = 2.0 + 0.1 * centre;
+            let lo = ((centre - 2.5 * width).floor().max(1.0)) as u32;
+            let hi = ((centre + 2.5 * width).ceil().min(max_h)) as u32;
+            let mut sum = 0.0;
+            let mut norm = 0.0;
+            for h in lo..=hi.max(lo) {
+                let g = (-((h as f32 - centre) / width).powi(2)).exp();
+                sum += g * sine(phase * h as f32 + hash01(h * 7 + 3));
+                norm += g;
+            }
+            1.1 * sum / norm.max(0.8)
+        }
+        _ => 0.0,
     };
     v * BANK_GAIN[usize::from(bank).min(BANKS.len() - 1)]
 }
@@ -1352,6 +1515,40 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// A development aid, not a check: `cargo test --release bank_report -- --ignored --nocapture` prints the new banks'
+    /// worst aliasing, peak and level (against the acid saw's 0.54), to set `BANK_GAIN` by.
+    #[test]
+    #[ignore]
+    fn bank_report() {
+        let mips = SawMips::get();
+        for bank in 30..BANKS.len() as u8 {
+            let (mut worst, mut peak, mut rms_sum, mut n_rms) = (-99.0f32, 0.0f32, 0.0f32, 0);
+            for w in [0.0f32, 0.17, 0.5, 0.83, 1.0] {
+                for f in [55.0f32, 110.0, 440.0, 2093.0] {
+                    let level = SawMips::level(f, 48_000.0);
+                    worst = worst.max(alias_db(mips, bank, w, f));
+                    for k in 0..512 {
+                        let v = oscillator(mips, level, k as f32 / 512.0, 0.5, w, bank);
+                        peak = peak.max(v.abs());
+                        rms_sum += v * v;
+                        n_rms += 1;
+                    }
+                }
+            }
+            eprintln!(
+                "REPORT {:10} alias {:6.1} dB peak {:5.2} rms {:5.2}",
+                BANKS[bank as usize],
+                worst,
+                peak,
+                (rms_sum / n_rms as f32).sqrt()
+            );
+        }
+        let saw: f32 = (0..512)
+            .map(|k| oscillator(mips, 20, k as f32 / 512.0, 0.5, 1.0, 0).powi(2))
+            .sum();
+        eprintln!("REPORT acid saw rms {:5.2}", (saw / 512.0).sqrt());
     }
 
     #[test]
