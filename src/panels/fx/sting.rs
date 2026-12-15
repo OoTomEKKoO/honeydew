@@ -27,7 +27,7 @@ const KNOBS: f32 = 2.8;
 /// The waveform row on the SOUND page (the bank switch and the WAVE slider).
 const WAVE_ROW: f32 = 2.0;
 /// The card's height in U, the same on every page (the SOUND page is the fullest).
-pub const HEIGHT: f32 = 21.5 + 0.4;
+pub const HEIGHT: f32 = 21.5 + 0.4 + SCRUB + 0.2;
 /// With `EXPAND` the card is this much taller on every page, for the roll (which only SEQ shows).
 pub const EXPANDED_HEIGHT: f32 = HEIGHT + 6.0;
 /// The semitones the roll shows: two octaves and the top note.
@@ -171,12 +171,20 @@ pub(in crate::panels) fn panel() -> Panel {
                         knob_cell(33, "ATTACK", s::ENV_ATTACK),
                         knob_cell(34, "CURVE", s::ENV_CURVE),
                         knob_cell(37, "WOBBLE", s::WOBBLE),
-                        // The filter type.
-                        display(29).draw(filter_scrub).w(Size::Flex(3.0)),
+                        // The smack, and how far the envelope carries the waveform and the pitch.
+                        knob_cell(181, "SMACK", s::SMACK),
+                        knob_cell(182, "ENV>WAVE", s::ENV_WAVE),
+                        knob_cell(183, "ENV>PITCH", s::ENV_PITCH),
                     ]),
+                    // The envelope's form and the filter's type, side by side.
+                    hstack([
+                        display(180).draw(env_scrub).margins(0.05, 0.0, 0.1, 0.0),
+                        display(29).draw(filter_scrub).margins(0.1, 0.0, 0.05, 0.0),
+                    ])
+                    .h(Size::U(SCRUB + 0.2)),
                 ]),
             )
-            .h(Size::U(6.0)),
+            .h(Size::U(6.0 + SCRUB + 0.2)),
             group(
                 38,
                 vstack([
@@ -1016,6 +1024,32 @@ fn scrub_row(
 const LENGTHS: [&str; 16] = [
     "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16",
 ];
+
+/// The filter envelope's form as a scrub switch, centred in its cell.
+fn env_scrub(
+    ui: &mut Ui,
+    cx: &UiCtx,
+    id: Id,
+    rect: Rect,
+    module: &mut ModuleInstance,
+    _: &mut PanelState,
+    ink: Color32,
+) -> Vec<usize> {
+    let r = Rect::from_center_size(rect.center(), vec2(rect.width(), cx.m.u(SCRUB)));
+    scrub_row(
+        ui,
+        cx,
+        id,
+        r,
+        module,
+        ink,
+        &[names(
+            s::ENV_SHAPE,
+            "ENV",
+            &["EXP", "LIN", "REVERSE", "PUMP", "BOUNCE"],
+        )],
+    )
+}
 
 /// The filter's type as a scrub switch, centred in its cell.
 fn filter_scrub(

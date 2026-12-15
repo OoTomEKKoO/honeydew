@@ -156,6 +156,14 @@ static PARAM_SPECS: [P; s::PARAMS] = {
     p[s::UNISON] = P::cont("Unison", 0.0, PERCENT);
     p[s::ENV_ATTACK] = P::cont("Env Attack", 0.0, PERCENT);
     p[s::ENV_CURVE] = P::cont("Env Curve", 0.0, PERCENT);
+    p[s::ENV_SHAPE] = P::menu(
+        "Env Shape",
+        0.0,
+        &["Exp", "Lin", "Reverse", "Pump", "Bounce"],
+    );
+    p[s::SMACK] = P::cont("Smack", 0.0, PERCENT);
+    p[s::ENV_WAVE] = P::cont("Env to Wave", 0.5, PERCENT);
+    p[s::ENV_PITCH] = P::cont("Env to Pitch", 0.5, PERCENT);
     p[s::GATE] = P::cont(
         "Gate",
         s::DEFAULTS[s::GATE],

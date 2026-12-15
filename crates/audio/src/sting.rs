@@ -126,7 +126,13 @@ pub const FX_ORDER: usize = PATTERN_END + 53;
 /// (A to D, CHAIN; derived from the slot and the chain view, never read by the engine).
 pub const CHAIN_VIEW: usize = PATTERN_END + 54;
 pub const PATTERN_VIEW: usize = PATTERN_END + 55;
-pub const PARAMS: usize = PATTERN_END + 56;
+/// The filter envelope's form (EXP the 303's own, LIN, REVERSE, PUMP, BOUNCE), the smack (a dip right after the strike that
+/// opens again), and what the envelope adds to the waveform's position and to the pitch (both bipolar, ½ none).
+pub const ENV_SHAPE: usize = PATTERN_END + 56;
+pub const SMACK: usize = PATTERN_END + 57;
+pub const ENV_WAVE: usize = PATTERN_END + 58;
+pub const ENV_PITCH: usize = PATTERN_END + 59;
+pub const PARAMS: usize = PATTERN_END + 60;
 /// How many fills there are.
 pub const FILLS: usize = 16;
 /// How many seeds the Seed switch has.
@@ -446,6 +452,8 @@ const fn defaults() -> [f32; PARAMS] {
     d[OCTAVE] = 0.5;
     d[SLIDE_TIME] = 0.5;
     d[KEY_TRACK] = 0.5;
+    d[ENV_WAVE] = 0.5;
+    d[ENV_PITCH] = 0.5;
     d[SCALE] = DEFAULT_SCALE as f32 / 32.0;
     d[ROOT] = 2.0 / 11.0; // D
     d[LENGTH] = 1.0;
@@ -772,6 +780,10 @@ impl Sting {
             unison: modded(UNISON),
             env_attack: self.p(ENV_ATTACK),
             env_curve: self.p(ENV_CURVE),
+            env_shape: (self.p(ENV_SHAPE) * 4.0).round() as u8,
+            smack: self.p(SMACK),
+            env_wave: 2.0 * self.p(ENV_WAVE) - 1.0,
+            env_pitch: 2.0 * self.p(ENV_PITCH) - 1.0,
             slide_time: self.p(SLIDE_TIME),
             key_track: self.p(KEY_TRACK),
             wobble: self.p(WOBBLE),
@@ -1366,6 +1378,44 @@ mod tests {
                 "filter {mode}"
             );
             assert!(energy(&out) > 1e-9, "filter {mode} is silent");
+        }
+    }
+
+    /// Every envelope form, the smack and the envelope's carry on the waveform and the pitch sound different from the
+    /// plain envelope, in both directions, and stay finite.
+    #[test]
+    fn the_envelope_forms_smack_and_carry_sound_different() {
+        let render_with = |settings: &[(usize, f32)]| {
+            let mut sting = Sting::new(FS);
+            sting.note_on(48, 1.0, 0.5);
+            sting.set_parameter(4, 0.8);
+            sting.set_parameter(1, 0.5);
+            sting.set_parameter(BANK, 3.0 / (crate::transistor_bass::BANKS.len() - 1) as f32);
+            for &(i, v) in settings {
+                sting.set_parameter(i, v);
+            }
+            render(&mut sting, 1.0)
+        };
+        let base = render_with(&[]);
+        for settings in [
+            [(ENV_SHAPE, 0.25)],
+            [(ENV_SHAPE, 0.5)],
+            [(ENV_SHAPE, 0.75)],
+            [(ENV_SHAPE, 1.0)],
+            [(SMACK, 1.0)],
+            [(ENV_WAVE, 1.0)],
+            [(ENV_WAVE, 0.0)],
+            [(ENV_PITCH, 1.0)],
+            [(ENV_PITCH, 0.0)],
+        ] {
+            let x = render_with(&settings);
+            assert!(
+                x.iter().all(|v| v.is_finite() && v.abs() < 8.0),
+                "{settings:?}"
+            );
+            assert!(energy(&x) > 1e-6, "{settings:?} is silent");
+            let diff: f32 = x.iter().zip(&base).map(|(a, b)| (a - b).abs()).sum();
+            assert!(diff > 1.0, "{settings:?} sounds like the plain envelope");
         }
     }
 

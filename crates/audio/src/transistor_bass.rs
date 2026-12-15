@@ -844,6 +844,12 @@ pub struct Extras {
     pub env_attack: f32,
     /// 0…1: bends the filter envelope's fall (0 is the 303's exponential).
     pub env_curve: f32,
+    /// The envelope's form (0 EXP, 1 LIN, 2 REVERSE, 3 PUMP, 4 BOUNCE) and its smack (0 … 1).
+    pub env_shape: u8,
+    pub smack: f32,
+    /// What the envelope adds to the waveform's position (−1 … 1) and to the pitch (−1 … 1, up to two octaves).
+    pub env_wave: f32,
+    pub env_pitch: f32,
     /// 0…1: an accented note opens the filter further, adds a little resonance and lets the envelope fall faster (the
     /// 303's biting "wow"), by this much.
     pub accent_snap: f32,
@@ -866,6 +872,10 @@ impl Default for Extras {
             unison: 0.0,
             env_attack: 0.0,
             env_curve: 0.0,
+            env_shape: 0,
+            smack: 0.0,
+            env_wave: 0.0,
+            env_pitch: 0.0,
             accent_snap: 0.0,
             dist_mix: 1.0,
         }
@@ -995,6 +1005,32 @@ impl TransistorBass {
         self.distortion.configure(&self.params, self.fs);
     }
 
+    /// The filter envelope `meg` (1 at the strike, falling) in the form the ENV SHAPE switch picks, and with the smack.
+    /// The fall's progress `p` (0 at the strike, 1 once it has dropped 95 %) is read off the envelope itself.
+    fn shape_env(&self, meg: f32) -> f32 {
+        let x = &self.extras;
+        if x.env_shape == 0 && x.smack <= 0.0 {
+            return meg;
+        }
+        let p = (-meg.max(1e-4).ln() / 3.0).clamp(0.0, 1.0);
+        let mut s = match x.env_shape {
+            // A straight fall in time.
+            1 => 1.0 - p,
+            // Shut at the strike and opening as the note goes on.
+            2 => 1.0 - meg,
+            // Open, shut, open again: the filter pumps once more before it dies away.
+            3 => meg.sqrt() * (0.5 + 0.5 * (std::f32::consts::TAU * 1.5 * p).cos()),
+            // A second, smaller fall shortly after the first.
+            4 => meg + 0.7 * (1.0 - p) * (-((p - 0.4) / 0.12).powi(2)).exp(),
+            _ => meg,
+        };
+        if x.smack > 0.0 {
+            // The smack: the filter starts partly shut and snaps open within the first twentieth of the fall.
+            s *= 1.0 - x.smack * (-p / 0.05).exp();
+        }
+        s
+    }
+
     /// Moves the balance gains 1 % toward the note pan's targets.
     fn step_balance(&mut self) {
         let p = (2.0 * self.pan - 1.0).clamp(-1.0, 1.0);
@@ -1015,14 +1051,20 @@ impl TransistorBass {
             } else {
                 self.pitch_k
             };
-        let f = 440.0 * ((self.pitch - 81.0) / 12.0).exp2();
+        // The filter envelope in its chosen form (it also moves the waveform and the pitch, if they are set to follow it).
+        let shaped = self.shape_env(self.meg);
+        let mut f = 440.0 * ((self.pitch - 81.0) / 12.0).exp2();
+        if self.extras.env_pitch != 0.0 {
+            f *= (2.0 * self.extras.env_pitch * shaped).exp2();
+        }
         let level = SawMips::level(f, fs);
+        let waveform = (p[WAVEFORM] + self.extras.env_wave * shaped).clamp(0.0, 1.0);
         let osc = oscillator(
             self.mips,
             level,
             self.phase,
             pulse_width(p, self.lfo_phase),
-            p[WAVEFORM],
+            waveform,
             self.extras.bank,
         );
         self.phase = wrap(self.phase + f / fs);
@@ -1042,7 +1084,7 @@ impl TransistorBass {
                     SawMips::level(f2, fs),
                     self.phase_detune,
                     pulse_width(p, self.lfo_phase),
-                    p[WAVEFORM],
+                    waveform,
                     x.bank,
                 );
                 self.phase_detune = wrap(self.phase_detune + f2 / fs);
@@ -1059,7 +1101,7 @@ impl TransistorBass {
                         SawMips::level(fu, fs),
                         self.phase_unison[k],
                         pulse_width(p, self.lfo_phase),
-                        p[WAVEFORM],
+                        waveform,
                         x.bank,
                     );
                     self.phase_unison[k] = wrap(self.phase_unison[k] + fu / fs);
@@ -1127,7 +1169,7 @@ impl TransistorBass {
             12.0 + (self.pitch - 12.0) * 2.0 * x.key_track
         };
         // The envelope's shape: bent toward a steeper fall, and opened slowly (up to 0.2 s) by Attack.
-        let mut meg_used = (meg + x.env_curve * (meg * meg - meg)) * (1.0 + 0.6 * snap);
+        let mut meg_used = (shaped + x.env_curve * (shaped * shaped - shaped)) * (1.0 + 0.6 * snap);
         if x.env_attack > 0.0 {
             let rise = 1.0 / (1.0 + 0.2 * x.env_attack * x.env_attack * fs);
             self.meg_slow += (meg_used - self.meg_slow) * rise;
