@@ -27,7 +27,7 @@ const KNOBS: f32 = 2.8;
 /// The waveform row on the SOUND page (the bank switch and the WAVE slider).
 const WAVE_ROW: f32 = 2.0;
 /// The card's height in U, the same on every page (the SOUND page is the fullest).
-pub const HEIGHT: f32 = 21.5 + 0.4 + SCRUB + 0.2;
+pub const HEIGHT: f32 = 21.5 + 0.4 + KNOBS;
 /// With `EXPAND` the card is this much taller on every page, for the roll (which only SEQ shows).
 pub const EXPANDED_HEIGHT: f32 = HEIGHT + 6.0;
 /// The semitones the roll shows: two octaves and the top note.
@@ -171,20 +171,19 @@ pub(in crate::panels) fn panel() -> Panel {
                         knob_cell(33, "ATTACK", s::ENV_ATTACK),
                         knob_cell(34, "CURVE", s::ENV_CURVE),
                         knob_cell(37, "WOBBLE", s::WOBBLE),
-                        // The smack, and how far the envelope carries the waveform and the pitch.
+                        // The filter type.
+                        display(29).draw(filter_scrub).w(Size::Flex(3.0)),
+                    ]),
+                    // The envelope's form, its smack, and how far it carries the waveform and the pitch.
+                    hstack([
+                        display(180).draw(env_scrub).w(Size::Flex(3.0)),
                         knob_cell(181, "SMACK", s::SMACK),
                         knob_cell(182, "ENV>WAVE", s::ENV_WAVE),
                         knob_cell(183, "ENV>PITCH", s::ENV_PITCH),
                     ]),
-                    // The envelope's form and the filter's type, side by side.
-                    hstack([
-                        display(180).draw(env_scrub).margins(0.05, 0.0, 0.1, 0.0),
-                        display(29).draw(filter_scrub).margins(0.1, 0.0, 0.05, 0.0),
-                    ])
-                    .h(Size::U(SCRUB + 0.2)),
                 ]),
             )
-            .h(Size::U(6.0 + SCRUB + 0.2)),
+            .h(Size::U(6.0 + KNOBS)),
             group(
                 38,
                 vstack([
