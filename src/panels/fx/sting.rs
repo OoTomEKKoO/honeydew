@@ -75,8 +75,8 @@ fn scrub_part(id: u32, draw: Draw) -> Part {
     display(id).draw(draw).margins(0.05, 0.0, 0.05, 0.0)
 }
 
-/// The generator's macro knobs, in two columns beside the roll.
-fn macro_knobs(base: u32) -> Part {
+/// The generator's macro knobs (two copies of the control ids: one for the compact SEQ page, one under the roll).
+fn macro_knobs(base: u32, two_rows: bool) -> Part {
     let knobs = [
         knob_cell(base + 1, "DENSITY", s::DENSITY),
         knob_cell(base + 2, "VARY", s::TYPES),
@@ -88,15 +88,14 @@ fn macro_knobs(base: u32) -> Part {
         knob_cell(base + 8, "GATE", s::GATE),
     ];
     let [a, b, c, d, e, f, g, h] = knobs;
-    // Two columns of four: the roll takes the left two thirds, the knobs stand beside it (owner, day 12).
     group(
         base,
-        vstack([
-            hstack([a, b]),
-            hstack([c, d]),
-            hstack([e, f]),
-            hstack([g, h]),
-        ]),
+        // Compact, where the card has room to spare: two rows of four, so that the knobs are big.
+        if two_rows {
+            vstack([hstack([a, b, c, d]), hstack([e, f, g, h])])
+        } else {
+            hstack([a, b, c, d, e, f, g, h])
+        },
     )
 }
 
@@ -124,31 +123,35 @@ pub(in crate::panels) fn panel() -> Panel {
         vstack([
             hstack([
                 display(2).draw(buttons).margins(0.1, 0.05, 0.1, 0.05),
-                text_toggle(EXPAND, "TALL").w(Size::U(2.6)),
+                text_toggle(EXPAND, "EXPAND").w(Size::U(3.2)),
             ])
             .h(Size::U(BUTTONS)),
-            // The roll of the pattern (or, CHAIN on, the chain's grid in its place), with the macro knobs beside it.
-            hstack([
-                layer([
-                    display(3)
-                        .draw(roll)
-                        .margins(0.1, 0.1, 0.1, 0.1)
-                        .show(Show::Item(s::CHAIN_VIEW, 0)),
-                    display(7)
-                        .draw(chain_grid)
-                        .margins(0.1, 0.1, 0.1, 0.1)
-                        .show(Show::Item(s::CHAIN_VIEW, 1)),
-                ])
-                .w(Size::Flex(2.1)),
-                macro_knobs(200).w(Size::Flex(1.0)),
-            ])
-            .h(Size::Flex(1.0)),
+            // The roll of the pattern, or (CHAIN on) the chain's grid in its place.
+            hstack([layer([
+                display(3)
+                    .draw(roll)
+                    .margins(0.1, 0.1, 0.1, 0.1)
+                    .show(Show::Item(s::CHAIN_VIEW, 0)),
+                display(7)
+                    .draw(chain_grid)
+                    .margins(0.1, 0.1, 0.1, 0.1)
+                    .show(Show::Item(s::CHAIN_VIEW, 1)),
+            ])])
+            .h(Size::Flex(1.0))
+            .show(Show::Setting(EXPAND, 1)),
             // The pattern: which slot, which seed, whether the knobs rewrite it.
             group(15, scrub_part(4, scrubs_pattern)).h(Size::U(SCRUB + PAD)),
             // The notes: scale, root, octave and transpose.
             group(16, scrub_part(5, scrubs_key)).h(Size::U(SCRUB + PAD)),
             // How it plays: length, direction, rate and loop.
             group(17, scrub_part(13, scrubs_play)).h(Size::U(SCRUB + PAD)),
+            // Compact: the knobs take the room; with the roll open they keep their height.
+            macro_knobs(200, true)
+                .h(Size::Flex(1.0))
+                .show(Show::Setting(EXPAND, 0)),
+            macro_knobs(220, false)
+                .h(Size::U(KNOBS + PAD))
+                .show(Show::Setting(EXPAND, 1)),
         ])
         .show(Show::Tab(0)),
         // The SOUND page: the filter and its envelope, the oscillator, the LFO.
