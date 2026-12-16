@@ -75,8 +75,8 @@ fn scrub_part(id: u32, draw: Draw) -> Part {
     display(id).draw(draw).margins(0.05, 0.0, 0.05, 0.0)
 }
 
-/// The generator's macro knobs (two copies of the control ids: one for the compact SEQ page, one under the roll).
-fn macro_knobs(base: u32, two_rows: bool) -> Part {
+/// The generator's macro knobs, in two columns beside the roll.
+fn macro_knobs(base: u32) -> Part {
     let knobs = [
         knob_cell(base + 1, "DENSITY", s::DENSITY),
         knob_cell(base + 2, "VARY", s::TYPES),
@@ -88,14 +88,15 @@ fn macro_knobs(base: u32, two_rows: bool) -> Part {
         knob_cell(base + 8, "GATE", s::GATE),
     ];
     let [a, b, c, d, e, f, g, h] = knobs;
+    // Two columns of four: the roll takes the left two thirds, the knobs stand beside it (owner, day 12).
     group(
         base,
-        // Compact, where the card has room to spare: two rows of four, so that the knobs are big.
-        if two_rows {
-            vstack([hstack([a, b, c, d]), hstack([e, f, g, h])])
-        } else {
-            hstack([a, b, c, d, e, f, g, h])
-        },
+        vstack([
+            hstack([a, b]),
+            hstack([c, d]),
+            hstack([e, f]),
+            hstack([g, h]),
+        ]),
     )
 }
 
@@ -123,35 +124,31 @@ pub(in crate::panels) fn panel() -> Panel {
         vstack([
             hstack([
                 display(2).draw(buttons).margins(0.1, 0.05, 0.1, 0.05),
-                text_toggle(EXPAND, "EXPAND").w(Size::U(3.2)),
+                text_toggle(EXPAND, "TALL").w(Size::U(2.6)),
             ])
             .h(Size::U(BUTTONS)),
-            // The roll of the pattern, or (CHAIN on) the chain's grid in its place.
-            hstack([layer([
-                display(3)
-                    .draw(roll)
-                    .margins(0.1, 0.1, 0.1, 0.1)
-                    .show(Show::Item(s::CHAIN_VIEW, 0)),
-                display(7)
-                    .draw(chain_grid)
-                    .margins(0.1, 0.1, 0.1, 0.1)
-                    .show(Show::Item(s::CHAIN_VIEW, 1)),
-            ])])
-            .h(Size::Flex(1.0))
-            .show(Show::Setting(EXPAND, 1)),
+            // The roll of the pattern (or, CHAIN on, the chain's grid in its place), with the macro knobs beside it.
+            hstack([
+                layer([
+                    display(3)
+                        .draw(roll)
+                        .margins(0.1, 0.1, 0.1, 0.1)
+                        .show(Show::Item(s::CHAIN_VIEW, 0)),
+                    display(7)
+                        .draw(chain_grid)
+                        .margins(0.1, 0.1, 0.1, 0.1)
+                        .show(Show::Item(s::CHAIN_VIEW, 1)),
+                ])
+                .w(Size::Flex(2.1)),
+                macro_knobs(200).w(Size::Flex(1.0)),
+            ])
+            .h(Size::Flex(1.0)),
             // The pattern: which slot, which seed, whether the knobs rewrite it.
             group(15, scrub_part(4, scrubs_pattern)).h(Size::U(SCRUB + PAD)),
             // The notes: scale, root, octave and transpose.
             group(16, scrub_part(5, scrubs_key)).h(Size::U(SCRUB + PAD)),
             // How it plays: length, direction, rate and loop.
             group(17, scrub_part(13, scrubs_play)).h(Size::U(SCRUB + PAD)),
-            // Compact: the knobs take the room; with the roll open they keep their height.
-            macro_knobs(200, true)
-                .h(Size::Flex(1.0))
-                .show(Show::Setting(EXPAND, 0)),
-            macro_knobs(220, false)
-                .h(Size::U(KNOBS + PAD))
-                .show(Show::Setting(EXPAND, 1)),
         ])
         .show(Show::Tab(0)),
         // The SOUND page: the filter and its envelope, the oscillator, the LFO.
@@ -783,16 +780,25 @@ fn buttons(
         return Vec::new();
     }
     let locked = module.params[s::LOCK] > 0.5;
-    let labels = [
-        "GENERATE",
-        "MUTATE",
-        "FILL",
-        if locked { "LOCKED" } else { "LOCK" },
-    ];
-    let weights = [2.4, 1.6, 1.0, 1.2];
-    let picked = pills(ui, cx, id, rect, &labels, &weights);
+    let labels = ["", "MUTATE", "FILL", if locked { "LOCKED" } else { "LOCK" }];
     let gap = cx.m.u(0.25);
     let room = rect.width() - gap * 3.0;
+    // GENERATE is a square with a die on it (owner, day 12): as wide as the row is high.
+    let rest = [1.6, 1.0, 1.2];
+    let rest_sum: f32 = rest.iter().sum();
+    let dice_w = rect.height().min(room * 0.3);
+    let weights = [
+        dice_w * rest_sum / (room - dice_w),
+        rest[0],
+        rest[1],
+        rest[2],
+    ];
+    let picked = pills(ui, cx, id, rect, &labels, &weights);
+    draw_die(
+        ui,
+        Rect::from_min_size(rect.min, vec2(dice_w, rect.height())),
+        ink,
+    );
     let total: f32 = weights.iter().sum();
     let left = rect.left() + room * (weights[0] + weights[1]) / total + gap * 2.0;
     let pill = Rect::from_min_size(
@@ -872,6 +878,35 @@ fn buttons(
             vec![s::LOCK]
         }
         _ => Vec::new(),
+    }
+}
+
+/// A die showing five: the GENERATE button's face.
+fn draw_die(ui: &Ui, r: Rect, ink: Color32) {
+    let side = r.width().min(r.height()) * 0.62;
+    let die = Rect::from_center_size(r.center(), vec2(side, side));
+    let painter = ui.painter();
+    painter.rect_stroke(
+        die,
+        side * 0.22,
+        Stroke::new(side * 0.09, ink),
+        StrokeKind::Inside,
+    );
+    for (dx, dy) in [
+        (-1.0, -1.0),
+        (1.0, -1.0),
+        (0.0, 0.0),
+        (-1.0, 1.0),
+        (1.0, 1.0),
+    ] {
+        painter.circle_filled(
+            pos2(
+                die.center().x + dx * side * 0.26,
+                die.center().y + dy * side * 0.26,
+            ),
+            side * 0.08,
+            ink,
+        );
     }
 }
 
@@ -1228,7 +1263,6 @@ fn scrubs_play(
 
 /// Where the roll's parts lie in `rect`: the keys, the grid, and the two strips under it (accents, slides).
 struct Layout {
-    keys: Rect,
     grid: Rect,
     /// The three strips under the grid, top to bottom: accent, slide, tie.
     strips: [Rect; 3],
@@ -1241,7 +1275,8 @@ impl Layout {
             rect.min,
             pos2(rect.right(), rect.bottom() - 3.0 * strip - m.u(0.2)),
         );
-        let keys_w = m.u(1.2);
+        // No keyboard (owner, day 12): only a slim label column is left, for the note names and the strips' names.
+        let keys_w = m.u(1.0);
         let grid = Rect::from_min_max(pos2(roll.left() + keys_w, roll.top()), roll.right_bottom());
         let cell = |row: f32| {
             Rect::from_min_size(
@@ -1250,7 +1285,6 @@ impl Layout {
             )
         };
         Self {
-            keys: Rect::from_min_max(roll.min, pos2(roll.left() + keys_w, roll.bottom())),
             grid,
             strips: [cell(0.0), cell(1.0), cell(2.0)],
         }
@@ -1646,25 +1680,17 @@ fn draw_roll(
         if black {
             painter.rect_filled(r, 0.0, Color32::from_black_alpha(40));
         }
-        let key = Rect::from_min_size(pos2(layout.keys.left(), top), vec2(layout.keys.width(), rh))
-            .shrink(0.5);
-        let in_scale = lit.contains(&(row as i32));
-        painter.rect_filled(
-            key,
-            m.u(0.1),
-            if black {
-                text.gamma_multiply(if in_scale { 0.3 } else { 0.12 })
-            } else {
-                text.gamma_multiply(if in_scale { 0.5 } else { 0.22 })
-            },
-        );
+        // The scale's rows are a little lighter; the root of each octave carries its note name at the left.
+        if lit.contains(&(row as i32)) {
+            painter.rect_filled(r, 0.0, text.gamma_multiply(0.07));
+        }
         if row % 12 == 0 {
             painter.text(
-                key.center(),
+                pos2(grid.left() - m.u(0.5), r.center().y),
                 Align2::CENTER_CENTER,
                 format!("{}{}", s::ROOTS[root as usize], 2 + row / 12),
                 m.font_id(FontSize::Pt8),
-                Color32::from_gray(235),
+                text.gamma_multiply(0.6),
             );
         }
     }
@@ -1679,10 +1705,10 @@ fn draw_roll(
             ),
         );
     }
-    // The strips' names, in the key column.
+    // The strips' names, at the label column.
     for (strip, name) in layout.strips.iter().zip(["ACC", "SLD", "TIE"]) {
         painter.text(
-            pos2(layout.keys.center().x, strip.center().y),
+            pos2(strip.left() - m.u(0.5), strip.center().y),
             Align2::CENTER_CENTER,
             name,
             m.font_id(FontSize::Pt8),

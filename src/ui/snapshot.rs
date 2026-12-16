@@ -4447,6 +4447,15 @@ fn the_real_sting_card_is_written_as_pictures() {
         None,
         None,
     );
+    // Draft C at a compact height (the SEQ page alone, owner day 12).
+    render_card(
+        "real_sting_seq_compact",
+        &mut module,
+        "STING",
+        17.0,
+        None,
+        None,
+    );
     set(0, true);
     render_card(
         "real_sting_expanded",
