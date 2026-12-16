@@ -4,7 +4,9 @@
 //! blocks on the keys, an accent as a bright block, a slide as a bridge to the next note, a rest as a gap. A tap on a
 //! step sets its note (or clears it), the two strips under the roll switch a step's accent and slide.
 
-use eframe::egui::{Align2, Color32, Id, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
+use eframe::egui::{
+    Align2, Color32, Id, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Ui, pos2, vec2,
+};
 use honeydew_audio::sting as s;
 
 use super::trance_gate::pills;
@@ -19,7 +21,7 @@ const EXPAND: u32 = 20;
 /// MAP: the next tap on a target knob gives it to the LFO (screen only; two switches, one on SOUND, one on FX).
 const MAP_SOUND: u32 = 61;
 const MAP_FX: u32 = 62;
-const BUTTONS: f32 = 1.5;
+const BUTTONS: f32 = 2.2;
 const SCRUB: f32 = 1.3;
 /// The air inside a group's soft backdrop, above and below its rows, and the gap between groups.
 const PAD: f32 = 0.4;
@@ -139,11 +141,9 @@ pub(in crate::panels) fn panel() -> Panel {
             ])])
             .h(Size::Flex(1.0))
             .show(Show::Setting(EXPAND, 1)),
-            // The pattern: which slot, which seed, whether the knobs rewrite it.
+            // The pattern, the seed, LIVE, the fill, and the scale and root.
             group(15, scrub_part(4, scrubs_pattern)).h(Size::U(SCRUB + PAD)),
-            // The notes: scale, root, octave and transpose.
-            group(16, scrub_part(5, scrubs_key)).h(Size::U(SCRUB + PAD)),
-            // How it plays: length, direction, rate and loop.
+            // The octave and transpose, the length (and rate on a tap), the direction and the loop.
             group(17, scrub_part(13, scrubs_play)).h(Size::U(SCRUB + PAD)),
             // Compact: the knobs take the room; with the roll open they keep their height.
             macro_knobs(200, true)
@@ -783,30 +783,56 @@ fn buttons(
         return Vec::new();
     }
     let locked = module.params[s::LOCK] > 0.5;
-    let labels = ["", "MUTATE", "FILL", if locked { "LOCKED" } else { "LOCK" }];
-    let gap = cx.m.u(0.25);
-    let room = rect.width() - gap * 3.0;
-    // GENERATE is a square with a die on it (owner, day 12): as wide as the row is high.
-    let rest = [1.6, 1.0, 1.2];
-    let rest_sum: f32 = rest.iter().sum();
-    let dice_w = rect.height().min(room * 0.3);
-    let weights = [
-        dice_w * rest_sum / (room - dice_w),
-        rest[0],
-        rest[1],
-        rest[2],
-    ];
-    let picked = pills(ui, cx, id, rect, &labels, &weights);
-    draw_die(
-        ui,
-        Rect::from_min_size(rect.min, vec2(dice_w, rect.height())),
-        ink,
+    let m = cx.m;
+    let gap = m.u(0.3);
+    // GENERATE is a big square with a die on it (owner, day 12); MUTATE, FILL and LOCK are small pills beside it.
+    let dice = Rect::from_min_size(rect.min, vec2(rect.height(), rect.height()));
+    let pills_rect = Rect::from_min_size(
+        pos2(dice.right() + gap, rect.center().y - m.u(0.65)),
+        vec2((rect.width() - dice.width() - gap).min(m.u(10.5)), m.u(1.3)),
     );
+    let labels = ["MUTATE", "FILL", if locked { "LOCKED" } else { "LOCK" }];
+    let weights = [1.3, 1.0, 1.15];
+    let tapped_pill = pills(ui, cx, id, pills_rect, &labels, &weights);
+    // The die: its own tap target, drawn as a rounded square like a pill.
+    ui.interact(dice, id.with("dice"), Sense::click());
+    let mut dice_tap = false;
+    let mut dice_down = false;
+    for touch in touches(ui, id.with("dice")) {
+        match touch {
+            Touch::Press(_) => dice_down = true,
+            Touch::Release { tap, .. } => dice_tap |= tap,
+            Touch::Drag(..) => {}
+        }
+    }
+    let held: bool = ui
+        .data(|d| d.get_temp(id.with("dice held")))
+        .unwrap_or(false);
+    let held = (held || dice_down) && !dice_tap;
+    ui.data_mut(|d| d.insert_temp(id.with("dice held"), held));
+    let fill = cx.theme.colors.control_fill.to_color32();
+    ui.painter().rect_filled(
+        dice,
+        m.u(0.6),
+        if held { fill.gamma_multiply(1.6) } else { fill },
+    );
+    draw_die(ui, dice, ink);
+    let picked = if dice_tap {
+        Some(0)
+    } else {
+        tapped_pill.map(|k| k + 1)
+    };
     let total: f32 = weights.iter().sum();
-    let left = rect.left() + room * (weights[0] + weights[1]) / total + gap * 2.0;
+    // `pills` leaves 0.25U between its pills.
+    let pill_gap = m.u(0.25);
+    let left =
+        pills_rect.left() + (pills_rect.width() - pill_gap * 2.0) * weights[0] / total + pill_gap;
     let pill = Rect::from_min_size(
-        pos2(left, rect.top()),
-        vec2(room * weights[2] / total, rect.height()),
+        pos2(left, pills_rect.top()),
+        vec2(
+            (pills_rect.width() - pill_gap * 2.0) * weights[1] / total,
+            pills_rect.height(),
+        ),
     );
     // FILL is held, so it has no long-press menu (a held finger would open it); the fill number scrubber can be automated.
     // While a fill plays, the FILL pill glows in the channel colour.
@@ -826,7 +852,7 @@ fn buttons(
     // FILL plays only while the pill is held: the press rolls a new fill number and switches the fill on, the release
     // switches it off again (the pattern is back at once). A FILL that automation switched on is left alone.
     let down = ui
-        .data(|d| d.get_temp::<bool>(id.with((2usize, "pill down"))))
+        .data(|d| d.get_temp::<bool>(id.with((1usize, "pill down"))))
         .unwrap_or(false);
     let by_hand = id.with("fill held by hand");
     let was_down = ui.data(|d| d.get_temp::<bool>(by_hand)).unwrap_or(false);
@@ -922,6 +948,9 @@ struct Spec<'a> {
     span: f32,
     /// The param the long-press menu (automation) belongs to, when it is not `param` (the pattern scrubber's).
     menu: Option<usize>,
+    /// A second param the tap steps instead of this one (a drag still turns `param`): the length switch's tap goes
+    /// through the rates. Its names show after the main name.
+    tap: Option<(usize, &'a [&'a str])>,
 }
 
 /// A switch over a list of names.
@@ -933,6 +962,7 @@ fn names<'a>(param: usize, caption: &'a str, items: &'a [&'a str]) -> Spec<'a> {
         name: Box::new(move |i| items[i.min(items.len() - 1)].to_string()),
         span: 1.0,
         menu: None,
+        tap: None,
     }
 }
 
@@ -958,6 +988,7 @@ fn numbers<'a>(
         }),
         span: 1.0,
         menu: None,
+        tap: None,
     }
 }
 
@@ -1024,7 +1055,16 @@ fn scrub_row(
                 }
                 Touch::Release { tap, .. } => {
                     if tap {
-                        next = (next + 1) % count;
+                        if let Some((tap_param, tap_names)) = spec.tap {
+                            let n = tap_names.len();
+                            let at = ((n - 1) as f32 * module.params[tap_param].clamp(0.0, 1.0))
+                                .round() as usize;
+                            module.params[tap_param] = ((at + 1) % n) as f32 / (n - 1) as f32;
+                            changed.push(tap_param);
+                            crate::haptics::fine(ui.ctx());
+                        } else {
+                            next = (next + 1) % count;
+                        }
                     }
                     ui.data_mut(|d| d.remove::<bool>(down_id));
                 }
@@ -1040,17 +1080,38 @@ fn scrub_row(
         let fill = Color32::from_black_alpha(if pressed { 120 } else { 80 });
         ui.painter().rect_filled(r, m.u(0.4), fill);
         let text = colors.text.to_color32();
-        ui.painter().text(
-            pos2(r.left() + m.u(0.4), r.center().y),
-            Align2::LEFT_CENTER,
-            spec.caption,
-            m.font_id(FontSize::Pt8),
-            text.gamma_multiply(0.5),
-        );
-        ui.painter().text(
+        let value = match spec.tap {
+            Some((tap_param, tap_names)) => {
+                let n = tap_names.len();
+                let at =
+                    ((n - 1) as f32 * module.params[tap_param].clamp(0.0, 1.0)).round() as usize;
+                format!("{} · {}", (spec.name)(next.min(count - 1)), tap_names[at])
+            }
+            None => (spec.name)(next.min(count - 1)),
+        };
+        // The caption only shows where it fits beside the value (a narrow switch shows just its value).
+        let painter = ui.painter();
+        let width_of = |s: &str, font: FontSize, colour: Color32| {
+            painter
+                .layout_no_wrap(s.to_string(), m.font_id(font), colour)
+                .size()
+                .x
+        };
+        let caption_w = width_of(spec.caption, FontSize::Pt8, text);
+        let value_w = width_of(&value, FontSize::Pt10, ink);
+        if caption_w + value_w + m.u(0.7) <= r.width() {
+            painter.text(
+                pos2(r.left() + m.u(0.4), r.center().y),
+                Align2::LEFT_CENTER,
+                spec.caption,
+                m.font_id(FontSize::Pt8),
+                text.gamma_multiply(0.5),
+            );
+        }
+        painter.text(
             pos2(r.right() - m.u(0.4), r.center().y),
             Align2::RIGHT_CENTER,
-            (spec.name)(next.min(count - 1)),
+            value,
             m.font_id(FontSize::Pt10),
             ink,
         );
@@ -1150,6 +1211,10 @@ fn scrubs_pattern(
         s::slot_of(module.params[s::SLOT])
     };
     module.params[s::PATTERN_VIEW] = shown as f32 / 4.0;
+    let mut scale = names(s::SCALE, "SCALE", &s::SCALES);
+    scale.span = 1.8;
+    let mut root = names(s::ROOT, "KEY", &s::ROOTS);
+    root.span = 0.65;
     let mut changed = scrub_row(
         ui,
         cx,
@@ -1160,25 +1225,33 @@ fn scrubs_pattern(
         &[
             Spec {
                 menu: Some(s::SLOT),
-                ..names(s::PATTERN_VIEW, "PATTERN", &slots)
+                span: 0.8,
+                ..names(s::PATTERN_VIEW, "PAT", &slots)
             },
             Spec {
                 param: s::SEED,
                 caption: "SEED",
                 count: s::SEEDS,
                 name: Box::new(|i| format!("#{}", i + 1)),
-                span: 1.3,
+                span: 0.8,
                 menu: None,
+                tap: None,
             },
-            names(s::LIVE, "LIVE", &["OFF", "ON"]),
+            Spec {
+                span: 0.95,
+                ..names(s::LIVE, "LIVE", &["OFF", "ON"])
+            },
             Spec {
                 param: s::FILL_NUM,
                 caption: "FILL",
                 count: s::FILLS,
                 name: Box::new(|i| format!("#{}", i + 1)),
-                span: 0.9,
+                span: 0.75,
                 menu: None,
+                tap: None,
             },
+            scale,
+            root,
         ],
     );
     if let Some(at) = changed.iter().position(|&p| p == s::PATTERN_VIEW) {
@@ -1208,37 +1281,7 @@ fn scrubs_pattern(
     changed
 }
 
-/// Row two: the scale (every scale of the app) and the root.
-fn scrubs_key(
-    ui: &mut Ui,
-    cx: &UiCtx,
-    id: Id,
-    rect: Rect,
-    module: &mut ModuleInstance,
-    _: &mut PanelState,
-    ink: Color32,
-) -> Vec<usize> {
-    let mut scale = names(s::SCALE, "SCALE", &s::SCALES);
-    scale.span = 1.75;
-    let mut root = names(s::ROOT, "ROOT", &s::ROOTS);
-    root.span = 0.7;
-    scrub_row(
-        ui,
-        cx,
-        id,
-        rect,
-        module,
-        ink,
-        &[
-            scale,
-            root,
-            numbers(s::OCTAVE, "OCTAVE", 5, -2, ""),
-            numbers(s::TRANSPOSE, "TRANSPOSE", 25, -12, ""),
-        ],
-    )
-}
-
-/// Row three: the length, the direction, the rate and the loop.
+/// Row two: the octave and transpose, the length (a tap goes through the rates), the direction and the loop.
 fn scrubs_play(
     ui: &mut Ui,
     cx: &UiCtx,
@@ -1248,6 +1291,19 @@ fn scrubs_play(
     _: &mut PanelState,
     ink: Color32,
 ) -> Vec<usize> {
+    let mut octave = numbers(s::OCTAVE, "OCT", 5, -2, "");
+    octave.span = 0.7;
+    let mut transpose = numbers(s::TRANSPOSE, "TRANSP", 25, -12, "");
+    transpose.span = 0.95;
+    let length = Spec {
+        tap: Some((s::RATE, &s::RATE_NAMES)),
+        span: 1.5,
+        ..names(s::LENGTH, "LENGTH", &LENGTHS)
+    };
+    let mut dir = names(s::DIRECTION, "DIR", &["FWD", "BWD", "PING", "RAND"]);
+    dir.span = 0.85;
+    let mut looped = names(s::LOOP, "LOOP", &["RST", "FREE"]);
+    looped.span = 0.8;
     scrub_row(
         ui,
         cx,
@@ -1255,12 +1311,7 @@ fn scrubs_play(
         rect,
         module,
         ink,
-        &[
-            names(s::LENGTH, "LENGTH", &LENGTHS),
-            names(s::DIRECTION, "DIR", &["FWD", "BWD", "PING", "RAND"]),
-            names(s::RATE, "RATE", &s::RATE_NAMES),
-            names(s::LOOP, "LOOP", &["RST", "FREE"]),
-        ],
+        &[octave, transpose, length, dir, looped],
     )
 }
 
@@ -1278,8 +1329,8 @@ impl Layout {
             rect.min,
             pos2(rect.right(), rect.bottom() - 3.0 * strip - m.u(0.2)),
         );
-        // No keyboard (owner, day 12): only a slim label column is left, for the note names and the strips' names.
-        let keys_w = m.u(1.0);
+        // No keyboard and no labels (owner, day 12): the grid has the full width.
+        let keys_w = 0.0;
         let grid = Rect::from_min_max(pos2(roll.left() + keys_w, roll.top()), roll.right_bottom());
         let cell = |row: f32| {
             Rect::from_min_size(
@@ -1687,15 +1738,6 @@ fn draw_roll(
         if lit.contains(&(row as i32)) {
             painter.rect_filled(r, 0.0, text.gamma_multiply(0.07));
         }
-        if row % 12 == 0 {
-            painter.text(
-                pos2(grid.left() - m.u(0.5), r.center().y),
-                Align2::CENTER_CENTER,
-                format!("{}{}", s::ROOTS[root as usize], 2 + row / 12),
-                m.font_id(FontSize::Pt8),
-                text.gamma_multiply(0.6),
-            );
-        }
     }
     let w = grid.width() / s::STEPS as f32;
     for i in 0..=s::STEPS {
@@ -1706,16 +1748,6 @@ fn draw_roll(
                 m.u(if i % 4 == 0 { 0.05 } else { 0.02 }),
                 text.gamma_multiply(0.18),
             ),
-        );
-    }
-    // The strips' names, at the label column.
-    for (strip, name) in layout.strips.iter().zip(["ACC", "SLD", "TIE"]) {
-        painter.text(
-            pos2(strip.left() - m.u(0.5), strip.center().y),
-            Align2::CENTER_CENTER,
-            name,
-            m.font_id(FontSize::Pt8),
-            text.gamma_multiply(0.5),
         );
     }
     // The steps past the length are dimmed.
@@ -1733,22 +1765,59 @@ fn draw_roll(
         |step: &s::Step| (s::key_of(0, scale, usize::from(step.degree)) as usize).min(ROWS - 1);
     for (i, step) in pattern.iter().enumerate().take(length) {
         let x = grid.left() + i as f32 * w;
-        // The accent, slide and tie strips: a wide rounded bar per step; neighbours that are both on run together.
-        let bar = |strip: Rect, on: bool, joined: bool| {
+        // The three strips look different (owner, day 12): ACCENT is a white outline only, SLIDE a bar filled in the
+        // channel colour, TIE a white arc that reaches over to the next step.
+        let bar = |strip: Rect, kind: usize, on: bool, joined: bool| {
             let h = strip.height() * 0.7;
             let top = strip.center().y - h * 0.5;
-            let r = Rect::from_min_max(
-                pos2(x + w * 0.05, top),
-                pos2(x + w * if joined { 1.05 } else { 0.95 }, top + h),
-            );
-            if on {
-                painter.rect_filled(r, m.u(0.3), ink);
-            } else {
-                painter.rect_filled(
-                    Rect::from_min_max(pos2(x + w * 0.05, top), pos2(x + w * 0.95, top + h)),
-                    m.u(0.3),
-                    text.gamma_multiply(0.07),
-                );
+            let cell = Rect::from_min_max(pos2(x + w * 0.05, top), pos2(x + w * 0.95, top + h));
+            painter.rect_filled(cell, m.u(0.3), text.gamma_multiply(0.07));
+            if !on {
+                return;
+            }
+            let white = Color32::from_gray(235);
+            match kind {
+                0 => {
+                    painter.rect_stroke(
+                        cell.shrink(m.u(0.04)),
+                        m.u(0.3),
+                        Stroke::new(m.u(0.09), white),
+                        StrokeKind::Inside,
+                    );
+                }
+                1 => {
+                    let r = Rect::from_min_max(
+                        cell.min,
+                        pos2(x + w * if joined { 1.05 } else { 0.95 }, cell.bottom()),
+                    );
+                    painter.rect_filled(r, m.u(0.3), ink);
+                }
+                _ => {
+                    // The arc: from the middle of this cell, dipping, to the middle of the next one (to the cell's
+                    // end on the last step).
+                    let from = pos2(cell.center().x, cell.center().y - h * 0.1);
+                    let to = pos2(
+                        if joined || i + 1 < s::STEPS {
+                            cell.center().x + w
+                        } else {
+                            cell.right()
+                        },
+                        from.y,
+                    );
+                    let points: Vec<Pos2> = (0..=12)
+                        .map(|k| {
+                            let u = k as f32 / 12.0;
+                            pos2(
+                                from.x + (to.x - from.x) * u,
+                                from.y + (4.0 * u * (1.0 - u)) * h * 0.55,
+                            )
+                        })
+                        .collect();
+                    painter.add(Shape::line(points, Stroke::new(m.u(0.12), white)));
+                    painter.circle_filled(from, m.u(0.14), white);
+                    painter.circle_filled(to, m.u(0.14), white);
+                    return;
+                }
             }
         };
         let next_has = |f: &dyn Fn(&s::Step) -> bool, bit: Option<bool>| {
@@ -1761,16 +1830,19 @@ fn draw_roll(
         let tie_on = ties >> i & 1 == 1 && !step.rest;
         bar(
             layout.strips[0],
+            0,
             step.accent && !step.rest,
             step.accent && !step.rest && next_has(&|n| n.accent, None),
         );
         bar(
             layout.strips[1],
+            1,
             step.slide && !step.rest,
             step.slide && !step.rest && next_has(&|n| n.slide, None),
         );
         bar(
             layout.strips[2],
+            2,
             tie_on,
             tie_on && next_has(&|_| false, Some(ties >> (i + 1) & 1 == 1)),
         );
@@ -1781,10 +1853,11 @@ fn draw_roll(
         let top = grid.bottom() - (row as f32 + 1.0) * rh;
         let note =
             Rect::from_min_size(pos2(x + w * 0.06, top + rh * 0.1), vec2(w * 0.88, rh * 0.8));
-        let colour = if step.accent {
+        // A slide note is the full channel colour, a plain note a little softer; an accent is only a white outline.
+        let colour = if step.slide {
             ink
         } else {
-            ink.gamma_multiply(0.55)
+            ink.gamma_multiply(0.6)
         };
         // A slide: a smooth ribbon from the middle of this note to the middle of the next one, drawn under both so it
         // grows out of the first and melts into the second.
@@ -1796,7 +1869,11 @@ fn draw_roll(
             let to = pos2(x + w + w * 0.5, ny);
             slide_ribbon(painter, from, to, note.height(), colour);
         }
-        painter.rect_filled(note, m.u(0.12), colour);
+        if step.accent {
+            painter.rect_filled(note, m.u(0.12), ink.gamma_multiply(0.1));
+        } else {
+            painter.rect_filled(note, m.u(0.12), colour);
+        }
         // A tied note holds on into the next step: the bar runs on to the next note, with no new start between.
         if tie_on && i + 1 < length && !pattern[i + 1].rest {
             painter.rect_filled(
