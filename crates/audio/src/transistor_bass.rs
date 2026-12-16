@@ -992,6 +992,19 @@ impl TransistorBass {
         self.extras = extras;
     }
 
+    /// A ratchet's later hit: the gate opens again on `key` with the amplitude envelope struck at `level` (0 … 1), but
+    /// the filter envelope, the accent and the pitch are left alone, so that the hits of a roll swell and fall like one
+    /// phrase instead of being a fresh note each (which is what made the first ratchets sound cut up).
+    pub fn regate(&mut self, key: u8, level: f32) {
+        if self.held == 0 {
+            self.keys[0] = key;
+            self.held = 1;
+            self.target = f32::from(key);
+        }
+        self.veg = level.clamp(0.0, 1.0);
+        self.rendering = true;
+    }
+
     /// Whether a note is sounding or still ringing.
     pub fn is_active(&self) -> bool {
         self.rendering

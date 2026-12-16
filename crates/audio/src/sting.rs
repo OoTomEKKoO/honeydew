@@ -603,8 +603,8 @@ pub struct Sting {
     next: i64,
     /// The note that sounds and the beat its gate ends (None: it runs into the next step, a slide).
     sounding: Option<(u8, Option<f64>)>,
-    /// A ratchet's next hit: the beat it plays at, its key, its velocity and its length (in steps); a ratchet rolls: three
-    /// hits (the step's own, then at a half and at three quarters of the step), each softer than the one before.
+    /// A ratchet's next hit: the beat it plays at, its key, the level its amplitude envelope is struck at and its length
+    /// (in steps); a ratchet rolls: three hits a third of the step apart (the step's own, a soft one, a swelling one).
     retrig: Option<(f64, u8, f32, f64)>,
     /// The hit after `retrig`.
     retrig_next: Option<(f64, u8, f32, f64)>,
@@ -1050,18 +1050,16 @@ impl Sting {
                     && unit(n as u64 * 131 + bar * 7 + 9) < self.p(RATCHET) * 0.5);
         // Gate: 2 … 98 % of the step (the knob's middle is 50 %) (the knob's top is 98 %: a note that never lets go smears into the next).
         let gate = 0.02 + 0.96 * f64::from(self.p(GATE));
-        // A hit sounds for a part of its room that the gate sets (a long gate: the hits run into each other, a roll).
-        let body = 0.5 + 0.45 * gate;
+        // A roll: three hits a third of the step apart. The step's own hit keeps its strength and its accent; the two that
+        // follow only open the gate again (see `TransistorBass::regate`), the first soft, the second swelling into the
+        // next step. A hit sounds for a part of its third that the gate sets (a long gate: the hits run into each other).
+        let third = 1.0 / 3.0;
+        let body = third * (0.4 + 0.55 * gate);
         if ratcheted {
-            self.retrig = Some((start + 0.5 * rate, key, velocity * 0.8, 0.25 * body));
-            self.retrig_next = Some((
-                start + 0.75 * rate,
-                key,
-                velocity * 0.65,
-                0.25 * (0.6 + 0.4 * gate),
-            ));
+            self.retrig = Some((start + third * rate, key, 0.55, body));
+            self.retrig_next = Some((start + 2.0 * third * rate, key, 0.8, body));
         }
-        let off = (!hold).then_some(start + if ratcheted { 0.5 * body } else { gate } * rate);
+        let off = (!hold).then_some(start + if ratcheted { body } else { gate } * rate);
         self.sounding = Some((key, off));
         self.view[0] = self.position(n, rate, length) as f32;
         self.view[1] = length as f32;
@@ -1162,12 +1160,11 @@ impl Instrument for Sting {
                 self.voice.note_off(k);
                 self.sounding = None;
             }
-            if let Some((at, k, velocity, len)) = self.retrig
+            if let Some((at, k, level, len)) = self.retrig
                 && at <= self.beat + 1e-9
             {
                 self.retrig = self.retrig_next.take();
-                self.voice.note_off(k);
-                self.voice.note_on(k, velocity, 0.5);
+                self.voice.regate(k, level);
                 self.sounding = Some((k, Some(at + len * rate)));
             }
             while self.start_of(self.next, rate) <= self.beat + 1e-9 {
