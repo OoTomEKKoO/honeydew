@@ -46,9 +46,13 @@ const PW_MIN: f32 = 0.001;
 const PW_MAX: f32 = 0.999;
 const LFO_MIN_HZ: f32 = 0.1;
 const LFO_RANGE_HZ: f32 = 9.9;
-/// Envelopes decay ×0.1 every T: MEG T = 0.2775 + 1.8825·D² s (0.2775 s accented), VEG T = 1 s.
-const MEG_T: f64 = 0.2775;
-const MEG_T_DECAY: f64 = 1.8825;
+/// Envelopes decay ×0.1 every T. The filter envelope's T runs from `MEG_T_MIN` to `MEG_T_MAX` over the whole Decay knob,
+/// evenly in feel (a power law: the lower half of the knob used to move it hardly at all, owner day 13). An accented
+/// note falls `ACCENT_FALL` times as fast as a plain one, so that it follows the knob too instead of always shutting at
+/// 0.28 s (which made accents sound short next to long plain notes). VEG T = 1 s.
+const MEG_T_MIN: f64 = 0.03;
+const MEG_T_MAX: f64 = 2.16;
+const ACCENT_FALL: f64 = 0.35;
 const VEG_T: f64 = 1.0;
 /// Accent sweep smoother: 0.05 s rising, 0.2 s falling.
 const SWEEP_RISE_T: f64 = 0.05;
@@ -967,7 +971,7 @@ impl TransistorBass {
             sweep_fall_k: smoother(fs, SWEEP_FALL_T),
             vca_k: smoother(fs, VCA_T),
             veg_decay: decay(fs, VEG_T),
-            meg_accent_decay: decay(fs, MEG_T),
+            meg_accent_decay: decay(fs, MEG_T_MAX * ACCENT_FALL),
             meg_decay: 1.0,
             lfo_step: 0.0,
             tail_frames: ((TAIL_S * fs).round() as usize).max(1),
@@ -1013,7 +1017,9 @@ impl TransistorBass {
     /// Recomputes what depends on params.
     fn configure(&mut self) {
         let d = f64::from(self.params[DECAY]);
-        self.meg_decay = decay(self.fs, MEG_T + MEG_T_DECAY * d * d);
+        let t = MEG_T_MIN * (MEG_T_MAX / MEG_T_MIN).powf(d);
+        self.meg_decay = decay(self.fs, t);
+        self.meg_accent_decay = decay(self.fs, (t * ACCENT_FALL).max(MEG_T_MIN));
         self.lfo_step = (LFO_MIN_HZ + LFO_RANGE_HZ * self.params[LFO_SPEED]) / self.fs;
         self.distortion.configure(&self.params, self.fs);
     }
@@ -1689,14 +1695,20 @@ mod tests {
         let mut synth = TransistorBass::new(FS);
         synth.set_parameter(DECAY, 0.5);
         synth.note_on(48, 0.5, 0.5);
-        let meg_t = 0.2775 + 1.8825 * 0.25;
-        run(&mut synth, (meg_t * FS) as usize);
+        let meg_t = MEG_T_MIN * (MEG_T_MAX / MEG_T_MIN).powf(0.5);
+        run(&mut synth, (meg_t * f64::from(FS)) as usize);
         assert!((synth.meg - 0.1).abs() < 1e-3, "MEG {}", synth.meg);
 
+        // An accented note falls faster, but by the same knob.
+        let mut synth = TransistorBass::new(FS);
+        synth.set_parameter(DECAY, 0.5);
+        synth.note_on(48, 1.0, 0.5);
+        let accent_t = meg_t * ACCENT_FALL;
+        run(&mut synth, (accent_t * f64::from(FS)) as usize);
+        assert!((synth.meg - 0.1).abs() < 1e-3, "accented MEG {}", synth.meg);
         let mut synth = TransistorBass::new(FS);
         synth.note_on(48, 1.0, 0.5);
         run(&mut synth, (0.2775 * FS) as usize);
-        assert!((synth.meg - 0.1).abs() < 1e-3, "accented MEG {}", synth.meg);
         run(&mut synth, FS as usize - (0.2775 * FS) as usize);
         assert!((synth.veg - 0.1).abs() < 1e-3, "VEG {}", synth.veg);
     }

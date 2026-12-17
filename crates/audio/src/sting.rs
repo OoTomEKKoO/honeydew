@@ -1394,6 +1394,7 @@ mod tests {
             let mut sting = Sting::new(FS);
             sting.note_on(48, 1.0, 0.5);
             sting.set_parameter(4, 0.8);
+            sting.set_parameter(5, 0.8);
             sting.set_parameter(1, 0.5);
             sting.set_parameter(BANK, 3.0 / (crate::transistor_bass::BANKS.len() - 1) as f32);
             for &(i, v) in settings {
