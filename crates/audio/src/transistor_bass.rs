@@ -857,6 +857,8 @@ pub struct Extras {
     /// 0…1: an accented note opens the filter further, adds a little resonance and lets the envelope fall faster (the
     /// 303's biting "wow"), by this much.
     pub accent_snap: f32,
+    /// 0…1: how far the 303's two high-passes (205 Hz at the output, 160 Hz in the filter's feedback) are lowered.
+    pub body: f32,
     /// 0…1: the drive chain's wet share (1 is the 303's: all of it).
     pub dist_mix: f32,
 }
@@ -881,6 +883,7 @@ impl Default for Extras {
             env_wave: 0.0,
             env_pitch: 0.0,
             accent_snap: 0.0,
+            body: 0.0,
             dist_mix: 1.0,
         }
     }
@@ -992,6 +995,15 @@ impl TransistorBass {
         if (extras.slide_time - self.extras.slide_time).abs() > 1e-6 {
             // 0.005 s … 0.5 s, 0.05 s in the middle.
             self.slide_k = smoother(self.fs, 0.005 * 100f64.powf(f64::from(extras.slide_time)));
+        }
+        if (extras.body - self.extras.body).abs() > 1e-6 {
+            // The 303's own high-passes at 0, down to 30 Hz and 25 Hz at 1 (evenly in octaves).
+            self.hp_post
+                .set(HP_POST_HZ * (30.0 / HP_POST_HZ).powf(extras.body), self.fs);
+            self.ladder.hp.set(
+                HP_FEEDBACK_HZ * (25.0 / HP_FEEDBACK_HZ).powf(extras.body),
+                self.fs,
+            );
         }
         self.extras = extras;
     }

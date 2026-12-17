@@ -185,6 +185,7 @@ pub(in crate::panels) fn panel() -> Panel {
                     .h(Size::U(WAVE_ROW)),
                     hstack([
                         knob_cell(27, "SUB", s::SUB),
+                        knob_cell(185, "BODY", s::BODY),
                         knob_cell(28, "DETUNE", s::DETUNE),
                         knob_cell(35, "UNISON", s::UNISON),
                         knob_cell(36, "NOISE", s::NOISE),
@@ -581,6 +582,7 @@ fn scrubs_lfo(
         &[
             names(s::LFO_SHAPE, "LFO", &shapes),
             names(s::LFO_SYNC, "SYNC", &syncs),
+            names(s::LFO_POLAR, "POLAR", &["UNI", "BI"]),
         ],
     )
 }

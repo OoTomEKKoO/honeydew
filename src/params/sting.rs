@@ -164,6 +164,8 @@ static PARAM_SPECS: [P; s::PARAMS] = {
     p[s::SMACK] = P::cont("Smack", 0.0, PERCENT);
     p[s::ENV_WAVE] = P::cont("Env to Wave", 0.5, PERCENT);
     p[s::ENV_PITCH] = P::cont("Env to Pitch", 0.5, PERCENT);
+    p[s::BODY] = P::cont("Body", 0.0, PERCENT);
+    p[s::LFO_POLAR] = P::menu("LFO Polarity", 0.0, &["Unipolar", "Bipolar"]);
     p[s::GATE] = P::cont(
         "Gate",
         s::DEFAULTS[s::GATE],

@@ -132,7 +132,12 @@ pub const ENV_SHAPE: usize = PATTERN_END + 56;
 pub const SMACK: usize = PATTERN_END + 57;
 pub const ENV_WAVE: usize = PATTERN_END + 58;
 pub const ENV_PITCH: usize = PATTERN_END + 59;
-pub const PARAMS: usize = PATTERN_END + 60;
+/// BODY lowers the two high-passes of the 303 (205 Hz at the output, 160 Hz in the filter's feedback) toward 30 Hz and
+/// 25 Hz, so that the sub and the low notes keep their weight (0 is the 303's own). LFO_POLAR: 0 the LFO only moves a
+/// knob up (a depth below the middle takes it down), 1 swings it both ways around the knob.
+pub const BODY: usize = PATTERN_END + 60;
+pub const LFO_POLAR: usize = PATTERN_END + 61;
+pub const PARAMS: usize = PATTERN_END + 62;
 /// How many fills there are.
 pub const FILLS: usize = 16;
 /// How many seeds the Seed switch has.
@@ -454,6 +459,7 @@ const fn defaults() -> [f32; PARAMS] {
     d[KEY_TRACK] = 0.5;
     d[ENV_WAVE] = 0.5;
     d[ENV_PITCH] = 0.5;
+    d[LFO_POLAR] = 0.0;
     d[SCALE] = DEFAULT_SCALE as f32 / 32.0;
     d[ROOT] = 2.0 / 11.0; // D
     d[LENGTH] = 1.0;
@@ -752,10 +758,16 @@ impl Sting {
         if self.lfo_phase < before {
             self.cycles += 1;
         }
+        // Unipolar: 0 … 1 instead of −1 … 1, so that the LFO pushes a knob one way only.
+        let lfo_value = if self.p(LFO_POLAR) < 0.5 {
+            0.5 * (value + 1.0)
+        } else {
+            value
+        };
         for k in 0..LFO_TARGETS.len() {
             let depth = self.p(LFO_AMT0 + k) * 2.0 - 1.0;
             self.mods[k] = if depth.abs() > 1e-4 {
-                depth * value
+                depth * lfo_value
             } else {
                 0.0
             };
@@ -788,6 +800,7 @@ impl Sting {
             // One wobble cycle per 1/8 note.
             wobble_phase: ((self.beat * 2.0).fract()) as f32,
             accent_snap: self.p(6),
+            body: self.p(BODY),
             dist_mix: if self.grit_mode() == 2 {
                 self.p(DIST_MIX)
             } else {
@@ -1287,6 +1300,45 @@ mod tests {
         }
     }
 
+    /// BODY lowers the 303's two high-passes: a low note carries more energy with it than without.
+    #[test]
+    fn body_gives_a_low_note_more_weight() {
+        let weight = |body: f32| {
+            let mut sting = Sting::new(FS);
+            sting.set_parameter(SUB, 1.0);
+            sting.set_parameter(BODY, body);
+            sting.note_on(28, 1.0, 0.5);
+            energy(&render(&mut sting, 0.5))
+        };
+        assert!(weight(1.0) > weight(0.0) * 1.5, "{} {}", weight(1.0), weight(0.0));
+    }
+
+    /// A unipolar LFO only pushes a knob one way; a bipolar one swings both ways.
+    #[test]
+    fn the_lfo_polarity_picks_one_way_or_both() {
+        let range = |polar: f32| {
+            let mut sting = Sting::new(FS);
+            sting.set_parameter(LFO_POLAR, polar);
+            sting.set_parameter(LFO_AMT0, 1.0);
+            sting.set_parameter(LFO_SHAPE, 0.0);
+            // The free LFO, fast.
+            sting.set_parameter(LFO_SYNC, 0.0);
+            sting.set_parameter(12, 1.0);
+            sting.note_on(48, 1.0, 0.5);
+            let (mut low, mut high) = (f32::MAX, f32::MIN);
+            for _ in 0..200 {
+                render(&mut sting, 0.02);
+                low = low.min(sting.mods[0]);
+                high = high.max(sting.mods[0]);
+            }
+            (low, high)
+        };
+        let (low, high) = range(0.0);
+        assert!(low >= -1e-4 && high > 0.5, "unipolar {low} {high}");
+        let (low, high) = range(1.0);
+        assert!(low < -0.5 && high > 0.5, "bipolar {low} {high}");
+    }
+
     #[test]
     fn a_pattern_is_made_in_full_whatever_the_length() {
         let mut params = DEFAULTS;
@@ -1722,6 +1774,7 @@ mod tests {
             let mut sting = two_steps(Step::note(0, false, false), false, 1.0);
             sting.set_parameter(LFO_AMT0, amount);
             sting.set_parameter(LFO_SHAPE, shape);
+            sting.set_parameter(LFO_POLAR, 1.0);
             sting.set_parameter(LFO_SYNC, 2.0 / 7.0);
             render(&mut sting, 1.0)
         };
@@ -1751,6 +1804,7 @@ mod tests {
             sting.set_parameter(UNISON, 0.5);
             sting.set_parameter(NOISE, 0.3);
             sting.set_parameter(LFO_SHAPE, 0.0);
+            sting.set_parameter(LFO_POLAR, 1.0);
             sting.set_parameter(LFO_SYNC, 2.0 / 7.0);
             if let Some(k) = k {
                 sting.set_parameter(LFO_AMT0 + k, 1.0);
