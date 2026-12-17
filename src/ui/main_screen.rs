@@ -2297,7 +2297,11 @@ impl MainScreen {
             egui::WidgetInfo::selected(egui::WidgetType::Checkbox, true, armed, "Arm recording")
         });
         let rewind = BarButton::icon(IconId::Rewind).caption("REWIND");
-        actions.rewind |= button(ui, "REWIND", slots.rewind, rewind).clicked();
+        // Like REC and Play, REWIND clicks under the finger (owner, day 13).
+        if button(ui, "REWIND", slots.rewind, rewind).clicked() {
+            crate::haptics::strong(ui.ctx());
+            actions.rewind = true;
+        }
         // Play: its icon in a 2 px ring of radius 0.4 b; a stop square while playing.
         let play = bar_response(ui, Id::new(("transport", "play")), slots.play, false);
         if play.clicked() {

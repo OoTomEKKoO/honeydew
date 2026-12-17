@@ -496,7 +496,8 @@ pub struct Generator {
 }
 
 impl Generator {
-    /// The generator as the module's params set it.
+    /// The generator as the module's params set it. It always makes all 16 steps, whatever the Length: the length only
+    /// says how many of them play, so that turning it up later plays the notes that were made all along (owner, day 13).
     pub fn from_params(params: &[f32]) -> Self {
         let v = |i: usize| params.get(i).copied().unwrap_or(DEFAULTS[i]);
         Self {
@@ -505,7 +506,7 @@ impl Generator {
             jumps: v(JUMPS).clamp(0.0, 1.0),
             accents: v(ACCENTS).clamp(0.0, 1.0),
             slides: v(SLIDES).clamp(0.0, 1.0),
-            length: length_of(v(LENGTH)),
+            length: STEPS,
         }
     }
 }
@@ -1284,6 +1285,19 @@ mod tests {
                 assert!(usize::from(p[i].degree) < degrees(1));
             }
         }
+    }
+
+    #[test]
+    fn a_pattern_is_made_in_full_whatever_the_length() {
+        let mut params = DEFAULTS;
+        params[LENGTH] = length_value(8);
+        let g = Generator::from_params(&params);
+        assert_eq!(g.length, STEPS);
+        // Steps past the shorter length hold notes, which play when the length is turned up.
+        let past = (0..20)
+            .map(|seed| generate(seed, g)[8..].iter().filter(|s| !s.rest).count())
+            .sum::<usize>();
+        assert!(past > 0);
     }
 
     #[test]
