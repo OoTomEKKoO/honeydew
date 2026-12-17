@@ -804,6 +804,7 @@ impl Sting {
             wobble_phase: ((self.beat * 2.0).fract()) as f32,
             accent_snap: self.p(6),
             body: self.p(BODY),
+            wide_decay: true,
             dist_mix: if self.grit_mode() == 2 {
                 self.p(DIST_MIX)
             } else {
