@@ -26,6 +26,8 @@ const SCRUB: f32 = 1.3;
 /// The air inside a group's soft backdrop, above and below its rows, and the gap between groups.
 const PAD: f32 = 0.4;
 const KNOBS: f32 = 2.8;
+/// The LFO's knobs are smaller than the rest (owner, day 13).
+const LFO_KNOBS: f32 = 2.0;
 /// The waveform row on the SOUND page (the bank switch and the WAVE slider).
 const WAVE_ROW: f32 = 2.0;
 /// The card's height in U, the same on every page (the SOUND page is the fullest).
@@ -87,16 +89,15 @@ fn macro_knobs(base: u32, two_rows: bool) -> Part {
         knob_cell(base + 5, "SLIDE", s::SLIDES),
         knob_cell(base + 6, "SWING", s::SWING),
         knob_cell(base + 7, "RATCHET", s::RATCHET),
-        knob_cell(base + 8, "GATE", s::GATE),
     ];
-    let [a, b, c, d, e, f, g, h] = knobs;
+    let [a, b, c, d, e, f, g] = knobs;
     group(
         base,
         // Compact, where the card has room to spare: two rows of four, so that the knobs are big.
         if two_rows {
-            vstack([hstack([a, b, c, d]), hstack([e, f, g, h])])
+            vstack([hstack([a, b, c, d]), hstack([e, f, g])])
         } else {
-            hstack([a, b, c, d, e, f, g, h])
+            hstack([a, b, c, d, e, f, g])
         },
     )
 }
@@ -154,36 +155,25 @@ pub(in crate::panels) fn panel() -> Panel {
                 .show(Show::Setting(EXPAND, 1)),
         ])
         .show(Show::Tab(0)),
-        // The SOUND page: the filter and its envelope, the oscillator, the LFO.
+        // The SOUND page, top to bottom: LFO (touched least), oscillator, envelope, filter (touched most, and the
+        // thumb works from the bottom: owner, day 13).
         vstack([
             group(
-                31,
+                40,
                 vstack([
                     hstack([
-                        knob_cell(21, "CUTOFF", 2),
-                        knob_cell(22, "RESO", 3),
-                        knob_cell(23, "ENV MOD", 4),
-                        knob_cell(24, "DECAY", 5),
-                        knob_cell(25, "ACCENT", 6),
-                        knob_cell(32, "KEY TRACK", s::KEY_TRACK),
-                    ]),
+                        display(41).draw(scrubs_lfo).margins(0.05, 0.0, 0.05, 0.0),
+                        text_toggle(MAP_SOUND, "MAP").w(Size::U(2.6)),
+                    ])
+                    .h(Size::U(SCRUB)),
                     hstack([
-                        knob_cell(33, "ATTACK", s::ENV_ATTACK),
-                        knob_cell(34, "CURVE", s::ENV_CURVE),
-                        knob_cell(37, "WOBBLE", s::WOBBLE),
-                        // The filter type.
-                        display(29).draw(filter_scrub).w(Size::Flex(3.0)),
-                    ]),
-                    // The envelope's form, its smack, and how far it carries the waveform and the pitch.
-                    hstack([
-                        display(180).draw(env_scrub).w(Size::Flex(3.0)),
-                        knob_cell(181, "SMACK", s::SMACK),
-                        knob_cell(182, "ENV>WAVE", s::ENV_WAVE),
-                        knob_cell(183, "ENV>PITCH", s::ENV_PITCH),
+                        knob_cell(42, "RATE", 12),
+                        lfo_depth(),
+                        display(43).draw(lfo_label).w(Size::Flex(3.0)),
                     ]),
                 ]),
             )
-            .h(Size::U(6.0 + KNOBS)),
+            .h(Size::U(SCRUB + LFO_KNOBS + PAD * 2.0)),
             group(
                 38,
                 vstack([
@@ -199,27 +189,47 @@ pub(in crate::panels) fn panel() -> Panel {
                         knob_cell(35, "UNISON", s::UNISON),
                         knob_cell(36, "NOISE", s::NOISE),
                         knob_cell(39, "PW", 11),
-                        knob_cell(30, "SLIDE TIME", s::SLIDE_TIME),
+                        knob_cell(30, "GLIDE", s::SLIDE_TIME),
                     ]),
                 ]),
             )
-            .h(Size::U(4.0 + WAVE_ROW)),
+            .h(Size::U(KNOBS + PAD * 2.0 + WAVE_ROW)),
+            // The envelope: its form, how far it opens the filter, how it falls, and what else it carries.
             group(
-                40,
+                36,
                 vstack([
                     hstack([
-                        display(41).draw(scrubs_lfo).margins(0.05, 0.0, 0.05, 0.0),
-                        text_toggle(MAP_SOUND, "MAP").w(Size::U(2.6)),
-                    ])
-                    .h(Size::U(SCRUB)),
+                        knob_cell(23, "ENV MOD", 4),
+                        knob_cell(24, "DECAY", 5),
+                        knob_cell(33, "ATTACK", s::ENV_ATTACK),
+                        knob_cell(34, "CURVE", s::ENV_CURVE),
+                        knob_cell(25, "ACCENT", 6),
+                        // The gate length is a sound knob (it changes live), not a pattern one.
+                        knob_cell(184, "GATE", s::GATE),
+                    ]),
                     hstack([
-                        knob_cell(42, "RATE", 12),
-                        lfo_depth(),
-                        display(43).draw(lfo_label).w(Size::Flex(2.0)),
+                        display(180).draw(env_scrub).w(Size::Flex(3.0)),
+                        knob_cell(181, "SMACK", s::SMACK),
+                        knob_cell(182, "ENV>WAVE", s::ENV_WAVE),
+                        knob_cell(183, "ENV>PITCH", s::ENV_PITCH),
                     ]),
                 ]),
             )
-            .h(Size::U(6.4)),
+            .h(Size::U(2.0 * KNOBS + PAD * 2.0)),
+            // The filter, at the bottom where the thumb is.
+            group(
+                31,
+                vstack([
+                    display(29).draw(filter_scrub).h(Size::U(1.4)),
+                    hstack([
+                        knob_cell(21, "CUTOFF", 2),
+                        knob_cell(22, "RESO", 3),
+                        knob_cell(32, "KEY TRACK", s::KEY_TRACK),
+                        knob_cell(37, "WOBBLE", s::WOBBLE),
+                    ]),
+                ]),
+            )
+            .h(Size::U(KNOBS + 1.4 + PAD * 2.0)),
         ])
         .show(Show::Tab(1)),
         // The FX page: distortion, resonator and modulation, each with its mode switch and its knobs.
@@ -1722,7 +1732,7 @@ fn draw_roll(
     let text = colors.text.to_color32();
     let painter = ui.painter();
     let (grid, rh) = (layout.grid, layout.row_height());
-    painter.rect_filled(grid, m.u(0.3), text.gamma_multiply(0.06));
+    painter.rect_filled(grid, m.u(0.3), Color32::from_black_alpha(80));
     let root = (module.params[s::ROOT] * 11.0).round() as i32;
     let lit: Vec<i32> = (0..s::degrees(scale))
         .map(|d| s::key_of(0, scale, d))
@@ -1745,8 +1755,8 @@ fn draw_roll(
         painter.line_segment(
             [pos2(x, grid.top()), pos2(x, grid.bottom())],
             Stroke::new(
-                m.u(if i % 4 == 0 { 0.05 } else { 0.02 }),
-                text.gamma_multiply(0.18),
+                m.u(if i % 4 == 0 { 0.05 } else { 0.025 }),
+                text.gamma_multiply(if i % 4 == 0 { 0.32 } else { 0.12 }),
             ),
         );
     }
@@ -1869,10 +1879,33 @@ fn draw_roll(
             let to = pos2(x + w + w * 0.5, ny);
             slide_ribbon(painter, from, to, note.height(), colour);
         }
+        // The note is a lit bar: a soft glow around it, the body, a bright upper half and a darker lower edge, so
+        // that it looks round and sharp instead of a flat patch (owner, day 13).
+        let radius = m.u(0.16);
+        painter.rect_filled(
+            note.expand(m.u(0.1)),
+            radius + m.u(0.1),
+            ink.gamma_multiply(if step.accent { 0.1 } else { 0.2 }),
+        );
         if step.accent {
-            painter.rect_filled(note, m.u(0.12), ink.gamma_multiply(0.1));
+            painter.rect_filled(note, radius, ink.gamma_multiply(0.12));
         } else {
-            painter.rect_filled(note, m.u(0.12), colour);
+            painter.rect_filled(note, radius, colour);
+            let upper = Rect::from_min_max(
+                note.min + vec2(m.u(0.06), m.u(0.06)),
+                pos2(note.right() - m.u(0.06), note.center().y),
+            );
+            painter.rect_filled(
+                upper,
+                radius * 0.7,
+                Color32::from_white_alpha(if step.slide { 46 } else { 34 }),
+            );
+            painter.rect_stroke(
+                note,
+                radius,
+                Stroke::new(m.u(0.04), Color32::from_black_alpha(90)),
+                StrokeKind::Inside,
+            );
         }
         // A tied note holds on into the next step: the bar runs on to the next note, with no new start between.
         if tie_on && i + 1 < length && !pattern[i + 1].rest {
