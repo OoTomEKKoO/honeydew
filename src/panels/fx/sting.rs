@@ -195,7 +195,7 @@ pub(in crate::panels) fn panel() -> Panel {
             .h(Size::U(KNOBS + PAD * 2.0 + WAVE_ROW)),
             // The envelope: its form, how far it opens the filter, how it falls, and what else it carries.
             group(
-                36,
+                186,
                 vstack([
                     hstack([
                         knob_cell(23, "ENV MOD", 4),
@@ -1912,7 +1912,6 @@ fn draw_roll(
                     painter.add(Shape::line(points, Stroke::new(m.u(0.12), white)));
                     painter.circle_filled(from, m.u(0.14), white);
                     painter.circle_filled(to, m.u(0.14), white);
-                    return;
                 }
             }
         };

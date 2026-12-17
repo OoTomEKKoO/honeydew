@@ -314,15 +314,54 @@ pub fn show(
             if let Some(x) = placed.iter().find(|p| p.0 == SLIDER).map(|p| p.1.left()) {
                 label.max.x = (x - m.u(LABEL_INSET)).max(label.min.x);
             }
-            widgets::truncated(
-                &painter,
-                label,
-                Align2::LEFT_TOP,
-                name,
-                font,
-                c.text.to_color32(),
-                5,
-            );
+            // An automation lane's name is `<Param> : <Module>`: the param on the first line and the module under it,
+            // each kept whole where the room allows (owner, day 13: the one line was cut to a stub), else as before.
+            let line_h = font.size * 1.25;
+            match name.split_once(" : ") {
+                Some((param, module)) if label.height() >= line_h * 2.0 => {
+                    let first = Rect::from_min_size(label.min, vec2(label.width(), line_h));
+                    let second = first.translate(vec2(0.0, line_h));
+                    let text = c.text.to_color32();
+                    widgets::truncated(
+                        &painter,
+                        first,
+                        Align2::LEFT_TOP,
+                        param,
+                        font.clone(),
+                        text,
+                        3,
+                    );
+                    widgets::truncated(
+                        &painter,
+                        second,
+                        Align2::LEFT_TOP,
+                        module,
+                        font,
+                        text.gamma_multiply(0.55),
+                        3,
+                    );
+                }
+                // Too short for two lines: the param alone (the module is the channel's own), which a stub of the
+                // whole name hid.
+                Some((param, _)) => widgets::truncated(
+                    &painter,
+                    label,
+                    Align2::LEFT_TOP,
+                    param,
+                    font,
+                    c.text.to_color32(),
+                    3,
+                ),
+                None => widgets::truncated(
+                    &painter,
+                    label,
+                    Align2::LEFT_TOP,
+                    name,
+                    font,
+                    c.text.to_color32(),
+                    5,
+                ),
+            }
         }
         if kind == RowKind::Sub {
             sub_slider(&mut ui, cx, song, row, &placed, ink, &mut out);
