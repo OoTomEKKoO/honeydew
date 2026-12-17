@@ -4439,6 +4439,7 @@ fn the_real_sting_card_is_written_as_pictures() {
             .with(|p| *p.borrow_mut() = (tab, if expand { vec![(20, 1.0)] } else { Vec::new() }));
     };
     set(0, false);
+    module.params[honeydew_audio::sting::EXPAND_VIEW] = 0.0;
     render_card(
         "real_sting_seq",
         &mut module,
@@ -4457,6 +4458,7 @@ fn the_real_sting_card_is_written_as_pictures() {
         None,
     );
     set(0, true);
+    module.params[honeydew_audio::sting::EXPAND_VIEW] = 1.0;
     render_card(
         "real_sting_expanded",
         &mut module,
@@ -4475,6 +4477,7 @@ fn the_real_sting_card_is_written_as_pictures() {
             st::set_chain_entry(&mut chained.params, i, *e);
         }
         set(0, true);
+        module.params[honeydew_audio::sting::EXPAND_VIEW] = 1.0;
         render_card(
             "real_sting_chain",
             &mut chained,
@@ -4496,6 +4499,7 @@ fn the_real_sting_card_is_written_as_pictures() {
     module.params[st::RES_MODE] = 0.6;
     module.params[st::MOD_MODE] = 1.0 / 3.0;
     set(1, false);
+    module.params[honeydew_audio::sting::EXPAND_VIEW] = 0.0;
     render_card(
         "real_sting_sound",
         &mut module,
@@ -4505,6 +4509,7 @@ fn the_real_sting_card_is_written_as_pictures() {
         None,
     );
     set(2, false);
+    module.params[honeydew_audio::sting::EXPAND_VIEW] = 0.0;
     render_card(
         "real_sting_fx",
         &mut module,
@@ -4545,6 +4550,7 @@ fn the_real_sting_card_is_written_as_pictures() {
         None,
     );
     set(0, true);
+    module.params[honeydew_audio::sting::EXPAND_VIEW] = 1.0;
     render_card(
         "real_sting_expanded",
         &mut module,
@@ -4554,4 +4560,5 @@ fn the_real_sting_card_is_written_as_pictures() {
         None,
     );
     set(0, false);
+    module.params[honeydew_audio::sting::EXPAND_VIEW] = 0.0;
 }

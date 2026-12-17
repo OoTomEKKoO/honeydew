@@ -99,8 +99,8 @@ pub fn fx_sting_expanded_height() -> f32 {
 }
 
 /// Whether `state` has the Sting's roll open.
-pub fn sting_expanded(state: &PanelState) -> bool {
-    fx::sting::expanded(state)
+pub fn sting_expanded(params: &[f32]) -> bool {
+    fx::sting::expanded(params)
 }
 
 pub fn fx_trance_gate_height() -> f32 {

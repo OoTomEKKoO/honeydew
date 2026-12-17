@@ -137,7 +137,10 @@ pub const ENV_PITCH: usize = PATTERN_END + 59;
 /// knob up (a depth below the middle takes it down), 1 swings it both ways around the knob.
 pub const BODY: usize = PATTERN_END + 60;
 pub const LFO_POLAR: usize = PATTERN_END + 61;
-pub const PARAMS: usize = PATTERN_END + 62;
+/// Panel only: 1 shows the piano roll and makes the card taller (EXPAND). A param so that the song keeps it, and the
+/// card opens the way it was left (owner, day 13); the engine never reads it.
+pub const EXPAND_VIEW: usize = PATTERN_END + 62;
+pub const PARAMS: usize = PATTERN_END + 63;
 /// How many fills there are.
 pub const FILLS: usize = 16;
 /// How many seeds the Seed switch has.
@@ -1310,7 +1313,12 @@ mod tests {
             sting.note_on(28, 1.0, 0.5);
             energy(&render(&mut sting, 0.5))
         };
-        assert!(weight(1.0) > weight(0.0) * 1.5, "{} {}", weight(1.0), weight(0.0));
+        assert!(
+            weight(1.0) > weight(0.0) * 1.5,
+            "{} {}",
+            weight(1.0),
+            weight(0.0)
+        );
     }
 
     /// A unipolar LFO only pushes a knob one way; a bipolar one swings both ways.

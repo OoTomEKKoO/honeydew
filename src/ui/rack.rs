@@ -1838,11 +1838,7 @@ impl RackPanel {
         }
         // A Sting with `EXPAND` on shows its piano roll: the card is taller.
         if module.type_id == honeydew_audio::sting::STING && !module.minimized {
-            let key = (self.channel, module.instance_id, module.type_id);
-            let expanded = self
-                .panels
-                .get(&key)
-                .is_some_and(|c| crate::panels::sting_expanded(&c.state));
+            let expanded = crate::panels::sting_expanded(&module.params);
             return if expanded {
                 crate::panels::fx_sting_expanded_height()
             } else {
