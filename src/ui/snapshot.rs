@@ -4440,30 +4440,18 @@ fn the_real_sting_card_is_written_as_pictures() {
     };
     set(0, false);
     module.params[honeydew_audio::sting::EXPAND_VIEW] = 0.0;
-    render_card(
-        "real_sting_seq",
-        &mut module,
-        "STING",
-        crate::panels::fx_sting_height(),
-        None,
-        None,
-    );
-    // Draft C at a compact height (the SEQ page alone, owner day 12).
-    render_card(
-        "real_sting_seq_compact",
-        &mut module,
-        "STING",
-        17.0,
-        None,
-        None,
-    );
+    let height =
+        crate::panels::fx_sting_card_height(&module.params, PREVIEW_STATE.with(|p| p.borrow().0));
+    render_card("real_sting_seq", &mut module, "STING", height, None, None);
     set(0, true);
     module.params[honeydew_audio::sting::EXPAND_VIEW] = 1.0;
+    let height =
+        crate::panels::fx_sting_card_height(&module.params, PREVIEW_STATE.with(|p| p.borrow().0));
     render_card(
         "real_sting_expanded",
         &mut module,
         "STING",
-        crate::panels::fx_sting_expanded_height(),
+        height,
         None,
         None,
     );
@@ -4478,11 +4466,15 @@ fn the_real_sting_card_is_written_as_pictures() {
         }
         set(0, true);
         module.params[honeydew_audio::sting::EXPAND_VIEW] = 1.0;
+        let height = crate::panels::fx_sting_card_height(
+            &chained.params,
+            PREVIEW_STATE.with(|p| p.borrow().0),
+        );
         render_card(
             "real_sting_chain",
             &mut chained,
             "STING",
-            crate::panels::fx_sting_expanded_height(),
+            height,
             None,
             None,
         );
@@ -4500,62 +4492,60 @@ fn the_real_sting_card_is_written_as_pictures() {
     module.params[st::MOD_MODE] = 1.0 / 3.0;
     set(1, false);
     module.params[honeydew_audio::sting::EXPAND_VIEW] = 0.0;
-    render_card(
-        "real_sting_sound",
-        &mut module,
-        "STING",
-        crate::panels::fx_sting_height(),
-        None,
-        None,
-    );
+    let height =
+        crate::panels::fx_sting_card_height(&module.params, PREVIEW_STATE.with(|p| p.borrow().0));
+    render_card("real_sting_sound", &mut module, "STING", height, None, None);
     set(2, false);
     module.params[honeydew_audio::sting::EXPAND_VIEW] = 0.0;
-    render_card(
-        "real_sting_fx",
-        &mut module,
-        "STING",
-        crate::panels::fx_sting_height(),
-        None,
-        None,
-    );
+    let height =
+        crate::panels::fx_sting_card_height(&module.params, PREVIEW_STATE.with(|p| p.borrow().0));
+    render_card("real_sting_fx", &mut module, "STING", height, None, None);
     // The same page with the order SPACE, SHIFT, RES, GRIT: the groups follow the order.
     module.params[st::FX_ORDER] = honeydew_audio::sting_fx::order_value([3, 2, 1, 0]);
+    let height =
+        crate::panels::fx_sting_card_height(&module.params, PREVIEW_STATE.with(|p| p.borrow().0));
     render_card(
         "real_sting_fx_reordered",
         &mut module,
         "STING",
-        crate::panels::fx_sting_height(),
+        height,
         None,
         None,
     );
     // A group lifted by its grip: the Resonator is dragged down a little over one place.
     module.params[st::FX_ORDER] = 0.0;
     crate::panels::preview_fx_drag(Some(260.0));
+    let height =
+        crate::panels::fx_sting_card_height(&module.params, PREVIEW_STATE.with(|p| p.borrow().0));
     render_card(
         "real_sting_fx_drag",
         &mut module,
         "STING",
-        crate::panels::fx_sting_height(),
+        height,
         None,
         None,
     );
     crate::panels::preview_fx_drag(None);
     PREVIEW_STATE.with(|p| *p.borrow_mut() = (1, vec![(20, 1.0), (61, 1.0)]));
+    let height =
+        crate::panels::fx_sting_card_height(&module.params, PREVIEW_STATE.with(|p| p.borrow().0));
     render_card(
         "real_sting_sound_expanded_map",
         &mut module,
         "STING",
-        crate::panels::fx_sting_expanded_height(),
+        height,
         None,
         None,
     );
     set(0, true);
     module.params[honeydew_audio::sting::EXPAND_VIEW] = 1.0;
+    let height =
+        crate::panels::fx_sting_card_height(&module.params, PREVIEW_STATE.with(|p| p.borrow().0));
     render_card(
         "real_sting_expanded",
         &mut module,
         "STING",
-        crate::panels::fx_sting_expanded_height(),
+        height,
         None,
         None,
     );

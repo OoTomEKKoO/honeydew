@@ -93,6 +93,11 @@ pub(crate) fn preview_fx_drag(pixels: Option<f32>) {
     fx::sting::PREVIEW_DRAG.with(|p| p.set(pixels));
 }
 
+/// The card height of a Sting showing page `tab` (SEQ, SOUND, FX), in U.
+pub fn fx_sting_card_height(params: &[f32], tab: usize) -> f32 {
+    fx::sting::card_height(params, tab)
+}
+
 /// The card height of a Sting with the roll open, in U.
 pub fn fx_sting_expanded_height() -> f32 {
     fx::sting::EXPANDED_HEIGHT
