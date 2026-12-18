@@ -194,12 +194,12 @@ static PARAM_SPECS: [P; s::PARAMS] = {
         0.0,
         &[
             "Cutoff", "Reso", "Env Mod", "Decay", "PW", "Sub", "Detune", "Unison", "Noise",
-            "Drive", "Res Freq",
+            "Drive", "Res Freq", "Wave",
         ],
     );
     let mut a = 0;
-    while a < 11 {
-        p[s::LFO_AMT0 + a] = P::cont("LFO Depth", 0.5, BIPOLAR);
+    while a < s::LFO_TARGETS.len() {
+        p[s::lfo_amt(a)] = P::cont("LFO Depth", 0.5, BIPOLAR);
         a += 1;
     }
     p[s::FX_ON] = P::toggle("FX", 1.0);
@@ -274,7 +274,7 @@ static PARAM_SPECS: [P; s::PARAMS] = {
         p[s::FX_SLOT0 + k] = P::menu(
             "FX Place",
             s::DEFAULTS[s::FX_SLOT0 + k],
-            &["Drive", "Resonator", "Shift", "Space", "Creative"],
+            &["Drive", "Resonator", "Shift", "Space"],
         );
         k += 1;
     }
@@ -327,22 +327,24 @@ static PARAM_SPECS: [P; s::PARAMS] = {
             "Space Rate",
             "Space Depth",
             "Space Mix",
-            "Creative A",
-            "Creative B",
-            "Creative Mix",
+            "Drive Vol",
+            "Drive Accent",
+            "Res Accent",
+            "Shift Accent",
+            "Space Accent",
         ],
     );
     let mut a = 0;
     while a < s::FX_TARGETS.len() {
-        p[s::LFO2_AMT0 + a] = P::cont("FX LFO Depth", 0.5, BIPOLAR);
+        p[s::lfo2_amt(a)] = P::cont("FX LFO Depth", 0.5, BIPOLAR);
         a += 1;
     }
     let mut v = 0;
     while v < 4 {
         p[s::FX_VIEW0 + v] = P::menu(
             "FX View",
-            (v * 2) as f32 / 9.0,
-            &["D", "D2", "R", "R2", "S", "S2", "M", "M2", "C", "C2"],
+            (v * 2) as f32 / 7.0,
+            &["D", "D2", "R", "R2", "S", "S2", "M", "M2"],
         );
         v += 1;
     }

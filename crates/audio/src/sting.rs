@@ -77,7 +77,7 @@ pub const LFO_SEL: usize = PATTERN_END + 16;
 /// The depth of each target, −100 … +100 % over 0…1 (½ is not mapped).
 pub const LFO_AMT0: usize = PATTERN_END + 17;
 /// The knobs the LFO can modulate, in the order of their depth params.
-pub const LFO_TARGETS: [(usize, &str); 11] = [
+pub const LFO_TARGETS: [(usize, &str); 12] = [
     (CUTOFF, "CUTOFF"),
     (3, "RESO"),
     (4, "ENV MOD"),
@@ -89,7 +89,18 @@ pub const LFO_TARGETS: [(usize, &str); 11] = [
     (NOISE, "NOISE"),
     (9, "DRIVE"),
     (RES_FREQ, "RES FREQ"),
+    (1, "WAVE"),
 ];
+/// How many depths sit in the block from [`LFO_AMT0`]; the targets after them keep theirs in [`LFO_AMT_X0`].
+pub const LFO_AMT_SLOTS: usize = 11;
+/// The param holding the depth of SOUND-LFO target `k`.
+pub const fn lfo_amt(k: usize) -> usize {
+    if k < LFO_AMT_SLOTS {
+        LFO_AMT0 + k
+    } else {
+        LFO_AMT_X0 + k - LFO_AMT_SLOTS
+    }
+}
 /// The FX page: the master switch (1 on), then the three sections.
 pub const FX_ON: usize = PATTERN_END + 28;
 /// Distortion: OFF, Tube, 303 Diode, Hard Clip, Wavefold, Crush; its mix (the drive is `9`, the HP `8`, the volume `10`).
@@ -162,7 +173,7 @@ pub const LFO2_POLAR: usize = PATTERN_END + 79;
 pub const LFO2_SEL: usize = PATTERN_END + 80;
 pub const LFO2_AMT0: usize = PATTERN_END + 81;
 /// The knobs the FX page's LFO can modulate, in the order of their depth params.
-pub const FX_TARGETS: [(usize, &str); 15] = [
+pub const FX_TARGETS: [(usize, &str); 17] = [
     (9, "DRIVE"),
     (8, "DRIVE HP"),
     (DRIVE_LP, "DRIVE LP"),
@@ -175,13 +186,25 @@ pub const FX_TARGETS: [(usize, &str); 15] = [
     (MOD_RATE, "SPACE RATE"),
     (MOD_DEPTH, "SPACE DEPTH"),
     (MOD_MIX, "SPACE MIX"),
-    (CR_A, "CREATIVE A"),
-    (CR_B, "CREATIVE B"),
-    (CR_MIX, "CREATIVE MIX"),
+    (10, "DRIVE VOL"),
+    (ACC_FX, "DRIVE ACCENT"),
+    (ACC_FX + 1, "RES ACCENT"),
+    (ACC_FX + 2, "SHIFT ACCENT"),
+    (ACC_FX + 3, "SPACE ACCENT"),
 ];
+/// How many depths sit in the block from [`LFO2_AMT0`]; the targets after them keep theirs in [`LFO2_AMT_X0`].
+pub const LFO2_AMT_SLOTS: usize = 15;
+/// The param holding the depth of FX-LFO target `k`.
+pub const fn lfo2_amt(k: usize) -> usize {
+    if k < LFO2_AMT_SLOTS {
+        LFO2_AMT0 + k
+    } else {
+        LFO2_AMT_X0 + k - LFO2_AMT_SLOTS
+    }
+}
 /// The second set of the FX knobs, for a category that two places hold (a Drive twice in a row): the same 29 params in
 /// the order of [`FX_SET_A`], so that `FX_B0 + k` is the second copy of `FX_SET_A[k]`.
-pub const FX_B0: usize = LFO2_AMT0 + FX_TARGETS.len();
+pub const FX_B0: usize = LFO2_AMT0 + LFO2_AMT_SLOTS;
 pub const FX_SET_A: [usize; 29] = [
     DIST_MODE,
     9,
@@ -218,7 +241,10 @@ pub const CR_STEPS0: usize = FX_B0 + FX_SET_A.len();
 /// Panel only: what each of the four places shows, `category * 2 + set` (set 1 when an earlier place holds the same
 /// category). The panel writes it every frame; the engine never reads it.
 pub const FX_VIEW0: usize = CR_STEPS0 + 2;
-pub const PARAMS: usize = FX_VIEW0 + 4;
+/// The depths of the targets that did not fit in the two blocks: the SOUND LFO's WAVE, then the FX LFO's last two.
+pub const LFO_AMT_X0: usize = FX_VIEW0 + 4;
+pub const LFO2_AMT_X0: usize = LFO_AMT_X0 + 1;
+pub const PARAMS: usize = LFO2_AMT_X0 + 2;
 /// The bits of the creative steps: bit `i` is step `i`.
 pub fn cr_steps(params: &[f32]) -> u16 {
     let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u16;
@@ -540,14 +566,14 @@ const fn defaults() -> [f32; PARAMS] {
     d[SHIFT_AMT] = 0.3;
     d[SHIFT_MIX] = 0.4;
     let mut a = 0;
-    while a < 11 {
-        d[LFO_AMT0 + a] = 0.5;
+    while a < LFO_TARGETS.len() {
+        d[lfo_amt(a)] = 0.5;
         a += 1;
     }
     d[DRIVE_LP] = 0.0;
     let mut k = 0;
     while k < 4 {
-        d[FX_SLOT0 + k] = k as f32 / 4.0;
+        d[FX_SLOT0 + k] = k as f32 / 3.0;
         k += 1;
     }
     d[CR_CHANCE] = 1.0;
@@ -557,7 +583,7 @@ const fn defaults() -> [f32; PARAMS] {
     d[CR_B] = 0.3;
     let mut a = 0;
     while a < FX_TARGETS.len() {
-        d[LFO2_AMT0 + a] = 0.5;
+        d[lfo2_amt(a)] = 0.5;
         a += 1;
     }
     d[OCTAVE] = 0.5;
@@ -584,7 +610,7 @@ const fn defaults() -> [f32; PARAMS] {
     }
     let mut v = 0;
     while v < 4 {
-        d[FX_VIEW0 + v] = (v * 2) as f32 / 9.0;
+        d[FX_VIEW0 + v] = (v * 2) as f32 / 7.0;
         v += 1;
     }
     // The second copy of the FX knobs starts like the first.
@@ -713,9 +739,10 @@ pub fn slot_of(v: f32) -> usize {
 
 /// What the panel reads from the audio (the instrument's analysis): the step that sounds (−1 when none), how many
 /// steps the pattern has, whether a fill plays, then the LFO's eleven live offsets (for the dots on the mapped knobs).
-pub const VIEW: usize = 3 + 11 + 1 + FX_TARGETS.len();
-/// Where the FX LFO's live offsets start in the view.
-pub const VIEW_FX: usize = 3 + 11 + 1;
+pub const VIEW: usize = VIEW_FX + FX_TARGETS.len();
+/// Where the step that sounds sits in the view (after the SOUND LFO's live offsets), and where the FX LFO's start.
+pub const VIEW_STEP: usize = 3 + LFO_TARGETS.len();
+pub const VIEW_FX: usize = VIEW_STEP + 1;
 
 pub struct Sting {
     voice: TransistorBass,
@@ -737,9 +764,11 @@ pub struct Sting {
     /// creative triggers: in the picked steps, accented, in a fill.
     fxs: [crate::sting_fx::StingFx; 4],
     cr_hit: [bool; 3],
+    /// The step rate (in beats) of the last block: when it changes, `next` (a step number of the old rate) is stale.
+    last_rate: f64,
     /// The LFO: its free-running phase and what it adds to each of [`LFO_TARGETS`] (depth × signal).
     lfo_phase: [f64; 2],
-    mods: [f32; 11],
+    mods: [f32; LFO_TARGETS.len()],
     /// What the FX page's LFO adds to each of [`FX_TARGETS`].
     mods2: [f32; FX_TARGETS.len()],
     /// The voice param values last sent, to send a change only.
@@ -776,8 +805,9 @@ impl Sting {
             },
             fxs: std::array::from_fn(|_| crate::sting_fx::StingFx::new(sample_rate.max(1.0))),
             cr_hit: [false; 3],
+            last_rate: 0.0,
             lfo_phase: [0.0; 2],
-            mods: [0.0; 11],
+            mods: [0.0; LFO_TARGETS.len()],
             mods2: [0.0; FX_TARGETS.len()],
             sent: [f32::NAN; 14],
             cycles: [0; 2],
@@ -831,7 +861,7 @@ impl Sting {
 
     /// Whether any knob is mapped to the LFO.
     fn modulated(&self) -> bool {
-        (0..LFO_TARGETS.len()).any(|k| (self.p(LFO_AMT0 + k) - 0.5).abs() > 1e-4)
+        (0..LFO_TARGETS.len()).any(|k| (self.p(lfo_amt(k)) - 0.5).abs() > 1e-4)
     }
 
     /// The LFO's value (−1…1) at song beat `beat`, the free one running on by `dt` seconds.
@@ -907,19 +937,19 @@ impl Sting {
     fn update_lfo(&mut self, beat: f64, frames: usize) {
         let lfo_value = self.lfo_step(0, beat, frames);
         for k in 0..LFO_TARGETS.len() {
-            let depth = self.p(LFO_AMT0 + k) * 2.0 - 1.0;
+            let depth = self.p(lfo_amt(k)) * 2.0 - 1.0;
             self.mods[k] = if depth.abs() > 1e-4 {
                 depth * lfo_value
             } else {
                 0.0
             };
         }
-        self.view[3..3 + 11].copy_from_slice(&self.mods);
+        self.view[3..VIEW_STEP].copy_from_slice(&self.mods);
     }
 
     /// The same for the FX page's LFO, once per block (the FX stages glide their knobs on from there).
     fn update_lfo2(&mut self, beat: f64, frames: usize) {
-        let any = (0..FX_TARGETS.len()).any(|k| (self.p(LFO2_AMT0 + k) - 0.5).abs() > 1e-4);
+        let any = (0..FX_TARGETS.len()).any(|k| (self.p(lfo2_amt(k)) - 0.5).abs() > 1e-4);
         if !any {
             if self.mods2 != [0.0; FX_TARGETS.len()] {
                 self.mods2 = [0.0; FX_TARGETS.len()];
@@ -929,7 +959,7 @@ impl Sting {
         }
         let lfo_value = self.lfo_step(1, beat, frames);
         for k in 0..FX_TARGETS.len() {
-            let depth = self.p(LFO2_AMT0 + k) * 2.0 - 1.0;
+            let depth = self.p(lfo2_amt(k)) * 2.0 - 1.0;
             self.mods2[k] = if depth.abs() > 1e-4 {
                 depth * lfo_value
             } else {
@@ -1031,7 +1061,7 @@ impl Sting {
             accent: f32::from(u8::from(self.accent_on)),
             acc: [f(6), f(11), f(15), f(20), 0.0],
             order: [cat, 9, 9, 9],
-            creative: item(21, 3.0),
+            creative: 0,
             cr_a: f(22),
             cr_b: f(23),
             cr_mix: f(24),
@@ -1048,7 +1078,7 @@ impl Sting {
     /// order of its own in [`FX_ORDER`]: that order counts then (the panel moves it into the places on first sight).
     fn fx_order(&self) -> [u8; 4] {
         let slots: [u8; 4] =
-            std::array::from_fn(|k| ((self.p(FX_SLOT0 + k) * 4.0).round() as u8).min(4));
+            std::array::from_fn(|k| ((self.p(FX_SLOT0 + k) * 3.0).round() as u8).min(3));
         let legacy = crate::sting_fx::order_of(self.p(FX_ORDER));
         if slots == [0, 1, 2, 3] { legacy } else { slots }
     }
@@ -1184,7 +1214,7 @@ impl Sting {
         // before it as a fill.
         let chain_len = chain_len(&self.params);
         let mut chain_fill = false;
-        self.view[14] = -1.0;
+        self.view[VIEW_STEP] = -1.0;
         if self.p(CHAIN_ON) >= 0.5 && chain_len > 0 {
             let per_bar = (4.0 / rate).round().max(1.0) as i64;
             let pass_len = if self.p(LOOP) < 0.5 {
@@ -1206,7 +1236,7 @@ impl Sting {
             } else {
                 slot = usize::from(entry - 1);
             }
-            self.view[14] = idx as f32;
+            self.view[VIEW_STEP] = idx as f32;
         }
         let pattern = read_pattern(&self.params, slot);
         let at = self.position(n, rate, length) as usize;
@@ -1310,7 +1340,7 @@ impl Sting {
         }
         self.view[0] = -1.0;
         self.view[2] = 0.0;
-        self.view[14] = -1.0;
+        self.view[VIEW_STEP] = -1.0;
     }
 }
 
@@ -1397,6 +1427,12 @@ impl Instrument for Sting {
             self.run = self.run.wrapping_add(1);
             self.stop();
         }
+        // A new step rate: `next` counts steps of the old one and would lie far ahead (or behind) in the new one, and the
+        // sequence would fall silent until the song caught up with it. The next step is the first one at or after now.
+        if self.last_rate > 0.0 && (rate - self.last_rate).abs() > 1e-9 {
+            self.next = (self.beat / rate - 1e-6).ceil() as i64;
+        }
+        self.last_rate = rate;
         self.restart = false;
         let mut done = 0;
         while done < frames {
@@ -1435,9 +1471,9 @@ impl Instrument for Sting {
                 let n = piece.min(chunk - at);
                 if self.modulated() {
                     self.update_lfo(self.beat + at as f64 * beat_step, n);
-                } else if self.mods != [0.0; 11] {
-                    self.mods = [0.0; 11];
-                    self.view[3..VIEW_FX].fill(0.0);
+                } else if self.mods != [0.0; LFO_TARGETS.len()] {
+                    self.mods = [0.0; LFO_TARGETS.len()];
+                    self.view[3..VIEW_STEP].fill(0.0);
                 }
                 self.push_voice();
                 self.voice.set_extras(self.extras());
@@ -1788,6 +1824,47 @@ mod tests {
         );
     }
 
+    /// Changing the step rate while playing must not silence the sequence: the step counter of the old rate would lie
+    /// far ahead in the new one (owner, day 14).
+    #[test]
+    fn a_new_step_rate_keeps_the_sequence_playing() {
+        for (from, to) in [(3.0 / 3.0, 1.0 / 3.0), (0.0, 1.0), (1.0, 0.0)] {
+            let mut sting = Sting::new(FS);
+            sting.note_on(48, 1.0, 0.5);
+            sting.set_parameter(TYPES, 0.0);
+            sting.set_parameter(RATCHET, 0.0);
+            sting.set_parameter(DENSITY, 1.0);
+            sting.set_parameter(RATE, from);
+            let block = 480;
+            let mut left = vec![0.0; block];
+            let mut right = vec![0.0; block];
+            let mut beat = 0.0;
+            let mut steps = std::collections::BTreeSet::new();
+            let mut starts = 0;
+            let mut last = -1.0;
+            for i in 0..1600 {
+                if i == 800 {
+                    sting.set_parameter(RATE, to);
+                }
+                sting.process(&mut left, &mut right, context(true, beat));
+                if i >= 800 {
+                    let now = sting.analysis()[0];
+                    steps.insert(now as i32);
+                    if now != last {
+                        starts += 1;
+                        last = now;
+                    }
+                }
+                beat += block as f64 / f64::from(FS) * 2.0;
+            }
+            // 16 beats after the switch the steps must keep coming (a stuck counter shows one place for a long time).
+            assert!(
+                starts >= 16,
+                "rate {from} -> {to}: only {starts} steps started ({steps:?})"
+            );
+        }
+    }
+
     /// The Note LFO rolls once per note that strikes anew: a note slid into keeps the value of the one before.
     #[test]
     fn the_note_lfo_rolls_for_every_new_note_but_not_for_slides() {
@@ -2040,7 +2117,7 @@ mod tests {
     fn the_fx_lfo_has_its_own_targets_and_every_one_changes_the_sound() {
         let render_with = |k: Option<usize>| {
             let mut sting = two_steps(Step::note(0, false, false), false, 1.0);
-            // Something to hear for each target: a tube, a resonator, a shifter, a chorus and a creative stage.
+            // Something to hear for each target: a tube, a resonator, a shifter and a chorus.
             sting.set_parameter(DIST_MODE, 0.2);
             sting.set_parameter(DRIVE_LP, 0.9);
             sting.set_parameter(RES_MODE, 0.2);
@@ -2049,21 +2126,14 @@ mod tests {
             sting.set_parameter(SHIFT_MIX, 0.5);
             sting.set_parameter(MOD_MODE, 1.0 / 3.0);
             sting.set_parameter(MOD_MIX, 0.5);
-            sting.set_parameter(CR_MODE, 1.0);
-            sting.set_parameter(CR_MIX, 0.5);
-            // Four places: the creative stage has one only for its own targets, instead of the chorus.
-            let creative = k.is_some_and(|k| FX_TARGETS[k].1.starts_with("CREATIVE"));
-            for (n, cat) in [0.0, 0.25, 0.5, if creative { 1.0 } else { 0.75 }]
-                .iter()
-                .enumerate()
-            {
+            for (n, cat) in [0.0, 1.0 / 3.0, 2.0 / 3.0, 1.0].iter().enumerate() {
                 sting.set_parameter(FX_SLOT0 + n, *cat);
             }
             sting.set_parameter(LFO2_SHAPE, 0.0);
             sting.set_parameter(LFO2_POLAR, 1.0);
             sting.set_parameter(LFO2_SYNC, 2.0 / 7.0);
             if let Some(k) = k {
-                sting.set_parameter(LFO2_AMT0 + k, 1.0);
+                sting.set_parameter(lfo2_amt(k), 1.0);
             }
             (render(&mut sting, 1.0), sting.analysis().to_vec())
         };
@@ -2091,7 +2161,7 @@ mod tests {
             sting.set_parameter(DIST_MODE, 0.2);
             sting.set_parameter(9, 0.5);
             // Drive in places 1 and 2; the second one is the second set (a clip, set by `second`).
-            for (n, cat) in [0.0, 0.0, 0.25, 0.5].iter().enumerate() {
+            for (n, cat) in [0.0, 0.0, 1.0 / 3.0, 2.0 / 3.0].iter().enumerate() {
                 sting.set_parameter(FX_SLOT0 + n, *cat);
             }
             sting.set_parameter(FX_B0, 0.6);
@@ -2120,10 +2190,10 @@ mod tests {
         // A song saved before the places existed: its order is read until a place is set.
         sting.set_parameter(FX_ORDER, crate::sting_fx::order_value([3, 2, 1, 0]));
         assert_eq!(sting.fx_order(), [3, 2, 1, 0]);
-        for (n, cat) in [4u8, 3, 0, 1].iter().enumerate() {
-            sting.set_parameter(FX_SLOT0 + n, f32::from(*cat) / 4.0);
+        for (n, cat) in [3u8, 3, 0, 1].iter().enumerate() {
+            sting.set_parameter(FX_SLOT0 + n, f32::from(*cat) / 3.0);
         }
-        assert_eq!(sting.fx_order(), [4, 3, 0, 1]);
+        assert_eq!(sting.fx_order(), [3, 3, 0, 1]);
     }
 
     #[test]
@@ -2141,7 +2211,7 @@ mod tests {
             sting.set_parameter(LFO_POLAR, 1.0);
             sting.set_parameter(LFO_SYNC, 2.0 / 7.0);
             if let Some(k) = k {
-                sting.set_parameter(LFO_AMT0 + k, 1.0);
+                sting.set_parameter(lfo_amt(k), 1.0);
             }
             render(&mut sting, 1.0)
         };

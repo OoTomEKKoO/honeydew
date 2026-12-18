@@ -30,7 +30,14 @@ const LFO_KNOBS: f32 = 2.0;
 const FX_SCRUB: f32 = 1.9;
 /// The waveform row on the SOUND page (the bank switch and the WAVE slider).
 const WAVE_ROW: f32 = 2.0;
-/// The card's height in U on the SOUND and FX pages (each page has its own: owner, day 14).
+/// The width of the oscillator bank's switch: just enough for the longest name ("TRI>PULSE"), so that the WAVE slider
+/// beside it gets the rest of the row (owner, day 14).
+const OSC_W: f32 = 4.6;
+/// The folded cards: the knobs' row height on the SOUND page, and the height of one place on the FX page.
+const MACRO_ROW: f32 = 4.2;
+const FX_COMPACT_H: f32 = 2.85;
+/// The card's height in U on the SOUND and FX pages with EXPAND on (each page has its own: owner, day 14). With EXPAND
+/// off both are as low as the folded SEQ page and show only the macro knobs (owner, day 14).
 pub const HEIGHT: f32 = 24.6;
 /// The FX page: the LFO and four rows that each hold a category (owner, day 14).
 pub const FX_HEIGHT: f32 = 25.8;
@@ -46,7 +53,8 @@ pub fn card_height(params: &[f32], tab: usize) -> f32 {
         // The chain's grid needs more room than the small picture of the pattern has: the card grows for it.
         (0, false) if params.get(s::CHAIN_VIEW).is_some_and(|&v| v >= 0.5) => SEQ_HEIGHT + 8.6,
         (0, false) => SEQ_HEIGHT,
-        (2, _) => FX_HEIGHT,
+        (1 | 2, false) => SEQ_HEIGHT,
+        (2, true) => FX_HEIGHT,
         _ => HEIGHT,
     }
 }
@@ -126,7 +134,8 @@ struct Bank {
     sync: usize,
     polar: usize,
     sel: usize,
-    amt0: usize,
+    /// The param holding the depth of target `k`.
+    amt: fn(usize) -> usize,
     rate: usize,
     targets: &'static [(usize, &'static str)],
     view: usize,
@@ -138,7 +147,7 @@ const BANKS: [Bank; 2] = [
         sync: s::LFO_SYNC,
         polar: s::LFO_POLAR,
         sel: s::LFO_SEL,
-        amt0: s::LFO_AMT0,
+        amt: s::lfo_amt,
         rate: 12,
         targets: &s::LFO_TARGETS,
         view: 3,
@@ -148,7 +157,7 @@ const BANKS: [Bank; 2] = [
         sync: s::LFO2_SYNC,
         polar: s::LFO2_POLAR,
         sel: s::LFO2_SEL,
-        amt0: s::LFO2_AMT0,
+        amt: s::lfo2_amt,
         rate: s::LFO2_RATE,
         targets: &s::FX_TARGETS,
         view: s::VIEW_FX,
@@ -160,7 +169,7 @@ fn lfo_depth(base: u32, bank: usize) -> Part {
     let b = &BANKS[bank];
     layer((0..b.targets.len()).map(|k| {
         knob(base + k as u32, "DEPTH")
-            .p(b.amt0 + k)
+            .p((b.amt)(k))
             .label_ink(Ink::TextMuted)
             .font(FontSize::Pt10)
             .margins(0.1, 0.1, 0.1, 0.1)
@@ -217,7 +226,11 @@ pub(in crate::panels) fn panel() -> Panel {
             // The top row: the die with the four small pills, PAT over SEED, and EXPAND at the outer edge.
             hstack([
                 display(2).draw(buttons).w(Size::Flex(1.7)),
-                display(4).draw(scrubs_pattern).w(Size::Flex(1.0)),
+                display(4)
+                    .draw(scrubs_pattern)
+                    .w(Size::Flex(1.0))
+                    .ml(0.5)
+                    .mr(0.4),
                 display(8).draw(expand_button).w(Size::U(BUTTONS)),
             ])
             .margins(0.1, 0.05, 0.1, 0.05)
@@ -249,66 +262,95 @@ pub(in crate::panels) fn panel() -> Panel {
         ])
         .show(Show::Tab(0)),
         // The SOUND page, top to bottom: LFO (touched least), oscillator, envelope, filter (touched most, and the
-        // thumb works from the bottom: owner, day 13).
+        // thumb works from the bottom: owner, day 13). With EXPAND off only the macro knobs show (owner, day 14).
         vstack([
             lfo_group(0, 40, 41, MAP_SOUND, 42, 100, 43),
-            group(
-                38,
-                vstack([
-                    // The waveform: its bank (a scrub switch) and, beside it, the knob that morphs inside the bank.
+            // Folded: WAVE, then ENV MOD, DECAY, ACCENT and GATE, then CUTOFF and RESO.
+            vstack([
+                group(
+                    602,
                     hstack([
-                        display(74).draw(bank_scrub).w(Size::Flex(1.0)),
-                        h_slider(26, "WAVE").p(1).w(Size::Flex(1.0)),
-                    ])
-                    .h(Size::U(WAVE_ROW)),
-                    hstack([
-                        knob_cell(27, "SUB", s::SUB),
-                        knob_cell(185, "BODY", s::BODY),
-                        knob_cell(28, "DETUNE", s::DETUNE),
-                        knob_cell(35, "UNISON", s::UNISON),
-                        knob_cell(36, "NOISE", s::NOISE),
-                        knob_cell(39, "PW", 11),
-                        knob_cell(30, "GLIDE", s::SLIDE_TIME),
+                        display(600).draw(bank_scrub).w(Size::U(OSC_W)),
+                        h_slider(601, "WAVE").p(1),
                     ]),
-                ]),
-            )
-            .h(Size::U(KNOBS + PAD * 2.0 + WAVE_ROW)),
-            // The envelope: its form, how far it opens the filter, how it falls, and what else it carries.
-            group(
-                186,
-                vstack([
+                )
+                .h(Size::U(WAVE_ROW + 0.4 + PAD * 2.0)),
+                group(
+                    603,
                     hstack([
-                        knob_cell(23, "ENV MOD", 4),
-                        knob_cell(24, "DECAY", 5),
-                        knob_cell(33, "ATTACK", s::ENV_ATTACK),
-                        knob_cell(34, "CURVE", s::ENV_CURVE),
-                        knob_cell(25, "ACCENT", 6),
-                        // The gate length is a sound knob (it changes live), not a pattern one.
-                        knob_cell(184, "GATE", s::GATE),
+                        knob_cell(610, "ENV MOD", 4),
+                        knob_cell(611, "DECAY", 5),
+                        knob_cell(612, "ACCENT", 6),
+                        knob_cell(613, "GATE", s::GATE),
                     ]),
-                    hstack([
-                        display(180).draw(env_scrub).w(Size::Flex(3.0)),
-                        knob_cell(181, "SMACK", s::SMACK),
-                        knob_cell(182, "ENV>WAVE", s::ENV_WAVE),
-                        knob_cell(183, "ENV>PITCH", s::ENV_PITCH),
+                )
+                .h(Size::U(MACRO_ROW + PAD * 2.0)),
+                group(
+                    604,
+                    hstack([knob_cell(614, "CUTOFF", 2), knob_cell(615, "RESO", 3)]),
+                ),
+            ])
+            .show(Show::Item(s::EXPAND_VIEW, 0)),
+            vstack([
+                group(
+                    38,
+                    vstack([
+                        // The waveform: its bank (a scrub switch) and, beside it, the knob that morphs inside the bank.
+                        hstack([
+                            display(74).draw(bank_scrub).w(Size::U(OSC_W)),
+                            h_slider(26, "WAVE").p(1),
+                        ])
+                        .h(Size::U(WAVE_ROW)),
+                        hstack([
+                            knob_cell(27, "SUB", s::SUB),
+                            knob_cell(185, "BODY", s::BODY),
+                            knob_cell(28, "DETUNE", s::DETUNE),
+                            knob_cell(35, "UNISON", s::UNISON),
+                            knob_cell(36, "NOISE", s::NOISE),
+                            knob_cell(39, "PW", 11),
+                            knob_cell(30, "GLIDE", s::SLIDE_TIME),
+                        ]),
                     ]),
-                ]),
-            )
-            .h(Size::U(2.0 * KNOBS + PAD * 2.0)),
-            // The filter, at the bottom where the thumb is.
-            group(
-                31,
-                vstack([
-                    display(29).draw(filter_scrub).h(Size::U(1.4)),
-                    hstack([
-                        knob_cell(21, "CUTOFF", 2),
-                        knob_cell(22, "RESO", 3),
-                        knob_cell(32, "KEY TRACK", s::KEY_TRACK),
-                        knob_cell(37, "WOBBLE", s::WOBBLE),
+                )
+                .h(Size::U(KNOBS + PAD * 2.0 + WAVE_ROW)),
+                // The envelope: its form, how far it opens the filter, how it falls, and what else it carries.
+                group(
+                    186,
+                    vstack([
+                        hstack([
+                            knob_cell(23, "ENV MOD", 4),
+                            knob_cell(24, "DECAY", 5),
+                            knob_cell(33, "ATTACK", s::ENV_ATTACK),
+                            knob_cell(34, "CURVE", s::ENV_CURVE),
+                            knob_cell(25, "ACCENT", 6),
+                            // The gate length is a sound knob (it changes live), not a pattern one.
+                            knob_cell(184, "GATE", s::GATE),
+                        ]),
+                        hstack([
+                            display(180).draw(env_scrub).w(Size::Flex(3.0)),
+                            knob_cell(181, "SMACK", s::SMACK),
+                            knob_cell(182, "ENV>WAVE", s::ENV_WAVE),
+                            knob_cell(183, "ENV>PITCH", s::ENV_PITCH),
+                        ]),
                     ]),
-                ]),
-            )
-            .h(Size::U(KNOBS + 1.4 + PAD * 2.0)),
+                )
+                .h(Size::U(2.0 * KNOBS + PAD * 2.0)),
+                // The filter, at the bottom where the thumb is.
+                group(
+                    31,
+                    vstack([
+                        display(29).draw(filter_scrub).h(Size::U(1.4)),
+                        hstack([
+                            knob_cell(21, "CUTOFF", 2),
+                            knob_cell(22, "RESO", 3),
+                            knob_cell(32, "KEY TRACK", s::KEY_TRACK),
+                            knob_cell(37, "WOBBLE", s::WOBBLE),
+                        ]),
+                    ]),
+                )
+                .h(Size::U(KNOBS + 1.4 + PAD * 2.0)),
+            ])
+            .show(Show::Item(s::EXPAND_VIEW, 1)),
         ])
         .show(Show::Tab(1)),
         // The FX page: distortion, resonator and modulation, each with its mode switch and its knobs.
@@ -317,21 +359,32 @@ pub(in crate::panels) fn panel() -> Panel {
                 text_toggle(44, "FX ON").p(s::FX_ON).w(Size::U(4.0)),
                 display(45).draw(fx_hint),
             ])
-            .h(Size::U(1.5)),
+            .h(Size::U(1.2)),
             // The page's own LFO, the same as the SOUND page's (its MAP switch is this one).
             lfo_group(1, 240, 241, MAP_FX, 242, 300, 243),
-            // The four places, first to last: each holds one of five categories (picked on its first switch).
-            fx_row(0).h(Size::U(FX_GROUP_H)),
-            fx_row(1).h(Size::U(FX_GROUP_H)),
-            fx_row(2).h(Size::U(FX_GROUP_H)),
-            fx_row(3).h(Size::U(FX_GROUP_H)),
+            // The four places, first to last: each holds one of four categories (picked on its first switch).
+            vstack([
+                fx_row(0, false).h(Size::U(FX_GROUP_H)),
+                fx_row(1, false).h(Size::U(FX_GROUP_H)),
+                fx_row(2, false).h(Size::U(FX_GROUP_H)),
+                fx_row(3, false).h(Size::U(FX_GROUP_H)),
+            ])
+            .show(Show::Item(s::EXPAND_VIEW, 1)),
+            // Folded: each place with its two main knobs.
+            vstack([
+                fx_row(0, true).h(Size::U(FX_COMPACT_H)),
+                fx_row(1, true).h(Size::U(FX_COMPACT_H)),
+                fx_row(2, true).h(Size::U(FX_COMPACT_H)),
+                fx_row(3, true).h(Size::U(FX_COMPACT_H)),
+            ])
+            .show(Show::Item(s::EXPAND_VIEW, 0)),
         ])
         .show(Show::Tab(2)),
     ]))
 }
 
 /// The width of a place's left cell (the same in every row, so that no switch is wider than another), in U.
-const FX_STACK_W: f32 = 5.0;
+const FX_STACK_W: f32 = 4.4;
 /// The height of one of the FX page's four rows, in U.
 const FX_GROUP_H: f32 = 4.3;
 
@@ -347,13 +400,41 @@ fn kp(inst: usize, k: usize) -> usize {
 
 /// One of the FX page's four places: every category's group (once for each knob set) on top of each other, the one the
 /// place shows (see `FX_VIEW0`: the category and the set) is drawn. The first switch of a place picks its category.
-fn fx_row(place: usize) -> Part {
-    layer((0..5u8).flat_map(move |cat| {
+fn fx_row(place: usize, folded: bool) -> Part {
+    layer((0..4u8).flat_map(move |cat| {
         (0..2usize).map(move |inst| {
-            fx_group(place, cat, inst)
-                .show(Show::Item(s::FX_VIEW0 + place, usize::from(cat) * 2 + inst))
+            let group = if folded {
+                fx_group_folded(place, cat, inst)
+            } else {
+                fx_group(place, cat, inst)
+            };
+            group.show(Show::Item(s::FX_VIEW0 + place, usize::from(cat) * 2 + inst))
         })
     }))
+}
+
+/// The folded card's group of a place: the place's switches and its two main knobs (the strength and one more: the
+/// depth, the amount or the rate). Own control ids: 3000, 80 per place, 8 per category and set.
+fn fx_group_folded(place: usize, cat: u8, inst: usize) -> Part {
+    let b = 3000 + place as u32 * 80 + (u32::from(cat) * 2 + inst as u32) * 8;
+    let k = |n: usize| kp(inst, n);
+    let stack = display(b + 1)
+        .draw(fx_stack_draw(place, cat, inst))
+        .w(Size::U(FX_STACK_W));
+    let knobs = match cat {
+        0 => [("DRIVE", 1), ("MIX", 4)],
+        1 => [("FREQ", 8), ("MIX", 10)],
+        2 => [("AMOUNT", 13), ("MIX", 14)],
+        _ => [("RATE", 17), ("DEPTH", 18)],
+    };
+    group(
+        b + 4,
+        hstack([
+            stack,
+            knob_cell(b + 2, knobs[0].0, k(knobs[0].1)),
+            knob_cell(b + 3, knobs[1].0, k(knobs[1].1)),
+        ]),
+    )
 }
 
 /// The left cell's draw function for category `cat`, knob set `inst`, in place `place`.
@@ -367,10 +448,8 @@ fn fx_stack_draw(place: usize, cat: u8, inst: usize) -> Draw {
                 (1, _) => fx_stack::<$p, 1, 1>,
                 (2, 0) => fx_stack::<$p, 2, 0>,
                 (2, _) => fx_stack::<$p, 2, 1>,
-                (3, 0) => fx_stack::<$p, 3, 0>,
-                (3, _) => fx_stack::<$p, 3, 1>,
-                (_, 0) => fx_stack::<$p, 4, 0>,
-                _ => fx_stack::<$p, 4, 1>,
+                (_, 0) => fx_stack::<$p, 3, 0>,
+                _ => fx_stack::<$p, 3, 1>,
             }
         };
     }
@@ -393,10 +472,11 @@ fn fx_group(place: usize, cat: u8, inst: usize) -> Part {
     let knobs: Vec<Part> = match cat {
         0 => vec![
             knob_cell(b + 2, "DRIVE", k(1)),
-            // HP and LP as one band: two handles that close in from the outer edges.
-            display(b + 3)
-                .draw(if inst == 0 { band::<0> } else { band::<1> })
-                .w(Size::Flex(3.2)),
+            // The two filters close in from the outer ends towards the middle (owner, day 14): the low-pass from the
+            // left (0 % is its left stop), the high-pass from the right (0 % is its right stop). At 50 % each, nothing
+            // passes.
+            knob_cell(b + 3, "LP", k(3)),
+            knob_cell(b + 7, "HP", k(2)).inverted(),
             knob_cell(b + 4, "MIX", k(4)),
             knob_cell(b + 5, "VOL", k(5)),
             knob_cell(b + 6, "ACCENT", k(6)),
@@ -412,258 +492,20 @@ fn fx_group(place: usize, cat: u8, inst: usize) -> Part {
             knob_cell(b + 3, "MIX", k(14)),
             knob_cell(b + 4, "ACCENT", k(15)),
         ],
-        3 => vec![
+        _ => vec![
             knob_cell(b + 2, "RATE", k(17)),
             knob_cell(b + 3, "DEPTH", k(18)),
             knob_cell(b + 4, "MIX", k(19)),
             knob_cell(b + 5, "ACCENT", k(20)),
         ],
-        _ => vec![creative_cell(b + 10, inst)],
     };
     let mut row = vec![stack];
     row.extend(knobs);
     group(b + 9, hstack(row))
 }
 
-/// The creative stage's right side: the 16 step dots over its knobs (A and B mean something else in each mode, the knobs of
-/// the mode that is set show), the mix and the chance.
-fn creative_cell(b: u32, inst: usize) -> Part {
-    const NAMES: [(&str, &str); 4] = [
-        ("A", "B"),
-        ("SLICE", "DECAY"),
-        ("SLICE", "DECAY"),
-        ("SIZE", "SPRAY"),
-    ];
-    let k = |n: usize| kp(inst, n);
-    let knobs = layer(NAMES.iter().enumerate().map(|(mode, &(a, c))| {
-        let at = b + mode as u32 * 7;
-        hstack([
-            knob_cell(at + 1, a, k(22)),
-            knob_cell(at + 2, c, k(23)),
-            knob_cell(at + 3, "MIX", k(24)),
-            knob_cell(at + 4, "CHANCE", k(27)),
-        ])
-        .show(Show::Item(k(21), mode))
-    }));
-    vstack([
-        display(b)
-            .draw(if inst == 0 {
-                cr_strip::<0>
-            } else {
-                cr_strip::<1>
-            })
-            .h(Size::U(1.0)),
-        knobs,
-    ])
-    .w(Size::Flex(4.0))
-}
-
-/// The 16 dots that pick the steps the creative stage fires on (WHEN = STEPS). A tap flips a step, and switches WHEN to
-/// STEPS when it was something else. The dots are dim while WHEN is not STEPS.
-fn cr_strip<const I: usize>(
-    ui: &mut Ui,
-    cx: &UiCtx,
-    id: Id,
-    rect: Rect,
-    module: &mut ModuleInstance,
-    _: &mut PanelState,
-    ink: Color32,
-) -> Vec<usize> {
-    if module.params.len() < s::PARAMS {
-        return Vec::new();
-    }
-    let m = cx.m;
-    let when = kp(I, 25);
-    let gap = m.u(0.12);
-    let group_gap = m.u(0.3);
-    let w = (rect.width() - 15.0 * gap - 3.0 * group_gap) / 16.0;
-    let cell = |n: usize| {
-        let x = rect.left() + n as f32 * (w + gap) + (n / 4) as f32 * group_gap;
-        Rect::from_min_size(
-            pos2(x, rect.top() + m.u(0.05)),
-            vec2(w, rect.height() - m.u(0.1)),
-        )
-    };
-    ui.interact(rect, id, Sense::click());
-    let mut mask = s::cr_steps(&module.params);
-    let mut changed = Vec::new();
-    for touch in touches(ui, id) {
-        if let Touch::Release { at, tap: true, .. } = touch
-            && let Some(n) = (0..16).find(|&n| {
-                let c = cell(n);
-                at.x >= c.left() - gap / 2.0 && at.x <= c.right() + gap / 2.0
-            })
-        {
-            mask ^= 1 << n;
-            let [a, b] = s::cr_steps_params(mask);
-            module.params[s::CR_STEPS0] = a;
-            module.params[s::CR_STEPS0 + 1] = b;
-            changed.extend([s::CR_STEPS0, s::CR_STEPS0 + 1]);
-            if item_of(module.params[when], 4) != 1 {
-                module.params[when] = 1.0 / 3.0;
-                changed.push(when);
-            }
-            crate::haptics::fine(ui.ctx());
-        }
-    }
-    let active = item_of(module.params[when], 4) == 1;
-    for n in 0..16 {
-        let on = mask >> n & 1 == 1;
-        let colour = match (on, active) {
-            (true, true) => ink,
-            (true, false) => ink.gamma_multiply(0.3),
-            (false, _) => Color32::from_black_alpha(if active { 90 } else { 50 }),
-        };
-        ui.painter().rect_filled(cell(n), m.u(0.2), colour);
-    }
-    changed
-}
-
-/// The drive's filter as one band: the low-pass handle comes in from the left, the high-pass handle from the right
-/// (0 % is the outer end of each, so nothing is filtered); where they meet, at 50 % each, nothing passes. The pass
-/// band is lit between them.
-fn band<const I: usize>(
-    ui: &mut Ui,
-    cx: &UiCtx,
-    id: Id,
-    rect: Rect,
-    module: &mut ModuleInstance,
-    state: &mut PanelState,
-    ink: Color32,
-) -> Vec<usize> {
-    if module.params.len() < s::PARAMS {
-        return Vec::new();
-    }
-    let (hp_p, lp_p) = (kp(I, 2), kp(I, 3));
-    let m = cx.m;
-    let text = cx.theme.colors.text.to_color32();
-    let x0 = rect.left() + m.u(0.7);
-    let x1 = rect.right() - m.u(0.7);
-    let span = (x1 - x0).max(1.0);
-    let label_y = rect.top() + m.u(0.55);
-    let track_y = rect.top() + (rect.height() + m.u(1.0)) / 2.0;
-    ui.interact(rect, id, Sense::click_and_drag());
-    let (hp, lp) = (module.params[hp_p], module.params[lp_p]);
-    let (xl, xr) = (x0 + lp * span, x1 - hp * span);
-    let held_id = id.with("handle");
-    let mut held: Option<usize> = ui.data(|d| d.get_temp(held_id));
-    let mut changed = Vec::new();
-    let set = |module: &mut ModuleInstance, handle: usize, x: f32| -> Option<usize> {
-        let (param, other) = if handle == 0 {
-            (lp_p, hp_p)
-        } else {
-            (hp_p, lp_p)
-        };
-        let v = if handle == 0 {
-            (x - x0) / span
-        } else {
-            (x1 - x) / span
-        };
-        // The handles never cross.
-        let v = v.clamp(0.0, 1.0).min(1.0 - module.params[other]);
-        if (module.params[param] - v).abs() > 1e-4 {
-            module.params[param] = v;
-            Some(param)
-        } else {
-            None
-        }
-    };
-    for touch in touches(ui, id) {
-        match touch {
-            Touch::Press(p) => {
-                // The handle that is closer; where they sit together the side of the press decides.
-                let handle = if (p.x - xl).abs() < (p.x - xr).abs() {
-                    0
-                } else if (p.x - xl).abs() > (p.x - xr).abs() {
-                    1
-                } else if p.x < xl {
-                    0
-                } else {
-                    1
-                };
-                held = Some(handle);
-                changed.extend(set(module, handle, p.x));
-            }
-            Touch::Drag(p, _) => {
-                if let Some(h) = held {
-                    changed.extend(set(module, h, p.x));
-                }
-            }
-            Touch::Release { double, .. } => {
-                if double {
-                    for param in [hp_p, lp_p] {
-                        module.params[param] = 0.0;
-                        changed.push(param);
-                    }
-                }
-                held = None;
-            }
-        }
-    }
-    match held {
-        Some(h) => {
-            ui.data_mut(|d| d.insert_temp(held_id, h));
-            // So that the LFO's MAP sees which knob is held.
-            state.held = Some(if h == 0 { lp_p } else { hp_p });
-        }
-        None => ui.data_mut(|d| d.remove::<usize>(held_id)),
-    }
-    let (hp, lp) = (module.params[hp_p], module.params[lp_p]);
-    let (xl, xr) = (x0 + lp * span, x1 - hp * span);
-    let painter = ui.painter();
-    painter.text(
-        pos2(x0, label_y),
-        Align2::LEFT_CENTER,
-        format!("LP {}%", (lp * 100.0).round()),
-        m.font_id(FontSize::Pt10),
-        if lp > 0.001 {
-            ink
-        } else {
-            text.gamma_multiply(0.5)
-        },
-    );
-    painter.text(
-        pos2(x1, label_y),
-        Align2::RIGHT_CENTER,
-        format!("HP {}%", (hp * 100.0).round()),
-        m.font_id(FontSize::Pt10),
-        if hp > 0.001 {
-            ink
-        } else {
-            text.gamma_multiply(0.5)
-        },
-    );
-    let h = m.u(0.4);
-    painter.rect_filled(
-        Rect::from_min_max(pos2(x0, track_y - h / 2.0), pos2(x1, track_y + h / 2.0)),
-        h / 2.0,
-        Color32::from_black_alpha(90),
-    );
-    if xr > xl {
-        painter.rect_filled(
-            Rect::from_min_max(pos2(xl, track_y - h / 2.0), pos2(xr, track_y + h / 2.0)),
-            h / 2.0,
-            ink.gamma_multiply(0.75),
-        );
-    }
-    for (x, on) in [(xl, held == Some(0)), (xr, held == Some(1))] {
-        painter.circle_filled(
-            pos2(x, track_y),
-            m.u(if on { 0.5 } else { 0.4 }),
-            Color32::from_gray(if on { 255 } else { 225 }),
-        );
-        painter.circle_stroke(
-            pos2(x, track_y),
-            m.u(0.4),
-            Stroke::new(m.u(0.08), Color32::from_black_alpha(160)),
-        );
-    }
-    changed
-}
-
-/// A place's left cell: the category as a scrub switch ("FX 2" and its name) over the category's own switches (the
-/// creative stage has two: its mode and what triggers it). A category can stand in two places (a Drive twice in a row):
-/// the second one gets its own knobs. A third one swaps with the first holder, so that no category is in more than two.
+/// A place's left cell: the category as a scrub switch ("FX 2" and its name) over the category's own type switch. A
+/// category can stand in two places (a Drive twice in a row): the second one gets its own knobs. A third one swaps with the first holder, so that no category is in more than two.
 fn fx_stack<const P: usize, const C: u8, const I: usize>(
     ui: &mut Ui,
     cx: &UiCtx,
@@ -681,7 +523,7 @@ fn fx_stack<const P: usize, const C: u8, const I: usize>(
     if P == 0 && C == 0 && I == 0 && module.params[s::FX_ORDER] != 0.0 {
         let order = honeydew_audio::sting_fx::order_of(module.params[s::FX_ORDER]);
         for (n, &cat) in order.iter().enumerate() {
-            module.params[s::FX_SLOT0 + n] = f32::from(cat) / 4.0;
+            module.params[s::FX_SLOT0 + n] = f32::from(cat.min(3)) / 3.0;
             changed.push(s::FX_SLOT0 + n);
         }
         module.params[s::FX_ORDER] = 0.0;
@@ -689,7 +531,7 @@ fn fx_stack<const P: usize, const C: u8, const I: usize>(
     }
     let m = cx.m;
     let gap = m.u(0.25);
-    let rows: usize = if C == 4 { 3 } else { 2 };
+    let rows: usize = 2;
     let each = ((rect.height() - gap * (rows - 1) as f32) / rows as f32).min(m.u(FX_SCRUB));
     let used = each * rows as f32 + gap * (rows - 1) as f32;
     let top = rect.center().y - used / 2.0;
@@ -700,7 +542,7 @@ fn fx_stack<const P: usize, const C: u8, const I: usize>(
         )
     };
     let slot = s::FX_SLOT0 + P;
-    let before = item_of(module.params[slot], 5);
+    let before = item_of(module.params[slot], 4);
     let captions = ["FX 1", "FX 2", "FX 3", "FX 4"];
     let moved = scrub_row(
         ui,
@@ -716,12 +558,12 @@ fn fx_stack<const P: usize, const C: u8, const I: usize>(
         )],
     );
     if moved.contains(&slot) {
-        let after = item_of(module.params[slot], 5);
+        let after = item_of(module.params[slot], 4);
         let holders: Vec<usize> = (0..4)
-            .filter(|&o| o != P && item_of(module.params[s::FX_SLOT0 + o], 5) == after)
+            .filter(|&o| o != P && item_of(module.params[s::FX_SLOT0 + o], 4) == after)
             .collect();
         if holders.len() >= 2 {
-            module.params[s::FX_SLOT0 + holders[0]] = before as f32 / 4.0;
+            module.params[s::FX_SLOT0 + holders[0]] = before as f32 / 3.0;
             changed.push(s::FX_SLOT0 + holders[0]);
         }
     }
@@ -733,8 +575,7 @@ fn fx_stack<const P: usize, const C: u8, const I: usize>(
         0 => names(kp(I, 0), "TYPE", if I == 0 { &dist } else { &dist_b }),
         1 => names(kp(I, 7), "TYPE", &honeydew_audio::sting_fx::RES_MODES),
         2 => names(kp(I, 12), "TYPE", &honeydew_audio::sting_fx::SHIFT_MODES),
-        3 => names(kp(I, 16), "TYPE", &["OFF", "CHORUS", "FLANGER", "WIDENER"]),
-        _ => names(kp(I, 21), "TYPE", &honeydew_audio::sting_fx::CREATIVE_MODES),
+        _ => names(kp(I, 16), "TYPE", &["OFF", "CHORUS", "FLANGER", "WIDENER"]),
     };
     changed.extend(scrub_row(
         ui,
@@ -745,21 +586,6 @@ fn fx_stack<const P: usize, const C: u8, const I: usize>(
         ink,
         &[spec],
     ));
-    if C == 4 {
-        changed.extend(scrub_row(
-            ui,
-            cx,
-            id.with("when"),
-            row(2),
-            module,
-            ink,
-            &[names(
-                kp(I, 25),
-                "WHEN",
-                &honeydew_audio::sting_fx::CREATIVE_WHEN,
-            )],
-        ));
-    }
     changed
 }
 
@@ -842,7 +668,7 @@ fn lfo_label<const B: usize>(
     }
     let m = cx.m;
     let bank = &BANKS[B];
-    let mapped = |k: usize| (module.params[bank.amt0 + k] - 0.5).abs() > 1e-4;
+    let mapped = |k: usize| (module.params[(bank.amt)(k)] - 0.5).abs() > 1e-4;
     let any = (0..bank.targets.len()).any(mapped);
     let map_on = map_on(state);
     let sel = item_of(module.params[bank.sel], bank.targets.len());
@@ -894,10 +720,10 @@ fn fx_hint(
     // What each place shows: its category and whether an earlier place holds the same one (then it has the second set of
     // knobs). Derived here each frame, before the places are drawn; the engine never reads it.
     if module.params.len() >= s::PARAMS {
-        let mut seen = [0usize; 5];
+        let mut seen = [0usize; 4];
         for place in 0..4 {
-            let cat = item_of(module.params[s::FX_SLOT0 + place], 5);
-            let view = (cat * 2 + seen[cat].min(1)) as f32 / 9.0;
+            let cat = item_of(module.params[s::FX_SLOT0 + place], 4);
+            let view = (cat * 2 + seen[cat].min(1)) as f32 / 7.0;
             seen[cat] += 1;
             module.params[s::FX_VIEW0 + place] = view;
         }
@@ -954,7 +780,7 @@ fn map_hook(
     // The LFOs' live offsets from the audio (only fetched once a knob is mapped: they keep the card repainting).
     let any = BANKS
         .iter()
-        .any(|b| (0..b.targets.len()).any(|k| (module.params[b.amt0 + k] - 0.5).abs() > 1e-4));
+        .any(|b| (0..b.targets.len()).any(|k| (module.params[(b.amt)(k)] - 0.5).abs() > 1e-4));
     let live = any
         .then(|| super::live_analysis_fast(ui, module.instance_id))
         .flatten();
@@ -962,7 +788,7 @@ fn map_hook(
     // goes second, so that its ring is the one a knob on the FX page shows.
     for b in &BANKS {
         for (k, &(param, _)) in b.targets.iter().enumerate() {
-            let amount = module.params[b.amt0 + k] * 2.0 - 1.0;
+            let amount = module.params[(b.amt)(k)] * 2.0 - 1.0;
             if amount.abs() > 1e-4 {
                 state.rings.insert(
                     param,
@@ -995,7 +821,7 @@ fn map_hook(
     let Some(k) = b.targets.iter().position(|&(p, _)| p == param) else {
         return changed;
     };
-    let at = b.amt0 + k;
+    let at = (b.amt)(k);
     let mapped = (module.params[at] - 0.5).abs() > 1e-4;
     if map_on(state) {
         if mapped {
@@ -1222,7 +1048,8 @@ fn expand_button(
         return Vec::new();
     }
     let m = cx.m;
-    let side = rect.width().min(rect.height()) * 0.8;
+    // The same square as the die at the other end of the row (owner, day 14: a mirror image of it).
+    let side = rect.width().min(rect.height());
     let square = Rect::from_center_size(rect.center(), vec2(side, side));
     let open = module.params[s::EXPAND_VIEW] >= 0.5;
     ui.interact(square, id, Sense::click());
@@ -1234,13 +1061,13 @@ fn expand_button(
             crate::haptics::toggle(ui.ctx(), !open);
         }
     }
-    // Dark with a white sign, open or shut (owner, day 14: not in the channel colour); open it gets a white rim.
-    ui.painter()
-        .rect_filled(square, m.u(0.5), Color32::from_black_alpha(150));
+    // The die's tile in the die's colour, with a white sign instead of the die; open it gets a white rim.
+    let fill = cx.theme.colors.control_fill.to_color32();
+    ui.painter().rect_filled(square, m.u(0.6), fill);
     if open {
         ui.painter().rect_stroke(
             square,
-            m.u(0.5),
+            m.u(0.6),
             Stroke::new(m.u(0.12), Color32::WHITE.gamma_multiply(0.85)),
             StrokeKind::Inside,
         );
@@ -1439,7 +1266,7 @@ fn scrub_row(
             painter.text(
                 pos2(r.left() + m.u(0.5), r.center().y),
                 Align2::LEFT_CENTER,
-                (spec.name)(next.min(count - 1)),
+                tap_names[at],
                 m.font_id(FontSize::Pt10),
                 ink,
             );
@@ -1453,7 +1280,7 @@ fn scrub_row(
             painter.text(
                 pos2(r.right() - m.u(0.5), r.center().y),
                 Align2::RIGHT_CENTER,
-                tap_names[at],
+                (spec.name)(next.min(count - 1)),
                 m.font_id(FontSize::Pt10),
                 ink,
             );
@@ -1688,7 +1515,7 @@ fn scrubs_play(
 ) -> Vec<usize> {
     let length = Spec {
         tap: Some((s::RATE, &s::RATE_NAMES)),
-        span: 2.0,
+        span: 2.8,
         ..names(s::LENGTH, "LENGTH", &LENGTHS)
     };
     let mut dir = names(s::DIRECTION, "DIR", &["FWD", "BWD", "PING", "RAND"]);
@@ -1864,7 +1691,7 @@ fn chain_grid(
     }
     changed.dedup();
     let playing = super::live_analysis_fast(ui, module.instance_id)
-        .and_then(|slab| slab.get(14).copied())
+        .and_then(|slab| slab.get(s::VIEW_STEP).copied())
         .filter(|&v| v >= 0.0)
         .map(|v| v as usize);
     let len = s::chain_len(&module.params);
@@ -2345,7 +2172,7 @@ fn draw_roll(
     // While the chain plays, the pattern that sounds is the chain's, so the column only runs on the pattern shown if it is
     // the one that sounds (a fill takes the pattern of the closest slot before it).
     let sounding = |slab: &[f32]| -> bool {
-        let Some(&idx) = slab.get(14).filter(|&&v| v >= 0.0) else {
+        let Some(&idx) = slab.get(s::VIEW_STEP).filter(|&&v| v >= 0.0) else {
             return true;
         };
         let idx = idx as usize;

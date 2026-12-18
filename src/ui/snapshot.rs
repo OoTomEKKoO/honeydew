@@ -4514,30 +4514,34 @@ fn the_real_sting_card_is_written_as_pictures() {
     let height =
         crate::panels::fx_sting_card_height(&module.params, PREVIEW_STATE.with(|p| p.borrow().0));
     render_card("real_sting_fx", &mut module, "STING", height, None, None);
-    // The places set by hand: Creative (grain, on picked steps) first, then Space, and Drive twice in a row (the second
-    // with its own knobs).
-    for (n, cat) in [4.0, 3.0, 0.0, 0.0].iter().enumerate() {
-        module.params[st::FX_SLOT0 + n] = cat / 4.0;
+    // The places set by hand: Space first, then Drive twice in a row (the second with its own knobs); EXPAND on.
+    for (n, cat) in [3.0, 0.0, 0.0, 1.0].iter().enumerate() {
+        module.params[st::FX_SLOT0 + n] = cat / 3.0;
     }
-    module.params[st::CR_MODE] = 1.0;
-    module.params[st::CR_EVERY] = 1.0 / 3.0;
-    let [a, b] = st::cr_steps_params(0b0010_0010_1000_1001);
-    module.params[st::CR_STEPS0] = a;
-    module.params[st::CR_STEPS0 + 1] = b;
     module.params[st::DRIVE_LP] = 0.25;
     module.params[8] = 0.15;
     module.params[st::FX_B0 + 3] = 0.4;
     module.params[st::FX_B0 + 2] = 0.3;
-    let height =
-        crate::panels::fx_sting_card_height(&module.params, PREVIEW_STATE.with(|p| p.borrow().0));
-    render_card(
-        "real_sting_fx_creative",
-        &mut module,
-        "STING",
-        height,
-        None,
-        None,
-    );
+    for expand in [0.0, 1.0] {
+        module.params[st::EXPAND_VIEW] = expand;
+        let height = crate::panels::fx_sting_card_height(
+            &module.params,
+            PREVIEW_STATE.with(|p| p.borrow().0),
+        );
+        render_card(
+            if expand > 0.5 {
+                "real_sting_fx_stacked_expanded"
+            } else {
+                "real_sting_fx_stacked"
+            },
+            &mut module,
+            "STING",
+            height,
+            None,
+            None,
+        );
+    }
+    module.params[st::EXPAND_VIEW] = 1.0;
     PREVIEW_STATE.with(|p| *p.borrow_mut() = (1, vec![(20, 1.0), (61, 1.0)]));
     let height =
         crate::panels::fx_sting_card_height(&module.params, PREVIEW_STATE.with(|p| p.borrow().0));

@@ -154,8 +154,8 @@ pub const STUTTER_SLICES: [f64; 4] = [1.0, 0.5, 0.25, 0.125];
 /// The length of the sound the grain mode freezes, seconds.
 const GRAIN_SOURCE_S: f32 = 0.3;
 
-/// The names of the five categories, by stage number.
-pub const CATEGORIES: [&str; 5] = ["DRIVE", "RESONATOR", "SHIFT", "SPACE", "CREATIVE"];
+/// The names of the four categories, by stage number.
+pub const CATEGORIES: [&str; 4] = ["DRIVE", "RESONATOR", "SHIFT", "SPACE"];
 
 /// The categories in the places of `order` as the stages see them: a category that comes twice only counts the first
 /// time (the repeat becomes 9, a stage that does not exist).

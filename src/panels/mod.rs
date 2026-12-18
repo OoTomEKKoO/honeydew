@@ -474,6 +474,8 @@ pub struct Leaf {
     /// Spinners: a tap anywhere on it is the card wiring's, reported in [`Edits::settings`], and opens no popup (the
     /// SoundFont's `Patch`, which opens the SoundFont picker). It shows [`PanelState::texts`]' text, else its first item.
     pub picker: bool,
+    /// Knobs: the travel runs the other way (the param's 0 at the right stop); see [`Part::inverted`].
+    pub inverted: bool,
     /// Spinners: the compact look, a box with the label over the value that a tap anywhere opens ([`Control::compact`]).
     pub compact: bool,
     /// Compact spinners with the label over a value that shrinks to fit ([`widgets::Control::stacked`]).
@@ -1139,6 +1141,24 @@ pub fn show(
             pspec.and_then(|s| crate::params::help::param_help(module.type_id, s.name)),
         );
         let edit = match leaf.widget {
+            Widget::Knob if leaf.inverted => {
+                // Drawn and dragged on the mirrored value; the text and the reset still speak the param's own.
+                let mirrored = Control {
+                    default: 1.0 - c.default,
+                    modulation: c.modulation.map(|m| Modulation {
+                        now: m.now.map(|n| 1.0 - n),
+                        ..m
+                    }),
+                    ..c
+                };
+                let mut flipped = 1.0 - *value!();
+                let edit =
+                    widgets::knob(ui, cx, &mirrored, &mut flipped, |v| text(1.0 - v)).changed();
+                if edit {
+                    *value!() = 1.0 - flipped;
+                }
+                edit
+            }
             Widget::Knob => widgets::knob(ui, cx, &c, value!(), text).changed(),
             Widget::Arc {
                 start,

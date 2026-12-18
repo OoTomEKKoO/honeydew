@@ -59,6 +59,7 @@ fn control(id: u32, widget: Widget, label: &'static str) -> Part {
         icon: None,
         momentary: false,
         picker: false,
+        inverted: false,
         compact: false,
         stacked: false,
         bare: false,
@@ -374,6 +375,20 @@ impl Part {
 
     pub fn icon(self, icon: IconId) -> Self {
         self.with_button(|l| l.icon = Some(icon))
+    }
+
+    /// Knobs: the travel runs the other way, the param's 0 at the right stop (the Sting's drive high-pass, whose 0 % is
+    /// open, like the low-pass's 0 % at the left stop: both close in towards the middle).
+    pub fn inverted(self) -> Self {
+        self.with_leaf(|l| {
+            debug_assert!(
+                l.widget == Widget::Knob,
+                "inverted on #{} {:?}",
+                l.id,
+                l.widget
+            );
+            l.inverted = true;
+        })
     }
 
     /// Buttons and text toggles: on only while pressed.

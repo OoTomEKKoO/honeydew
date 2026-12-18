@@ -121,8 +121,42 @@ fn slider(
             c.channel.gamma_multiply(HALO),
         );
     }
-    painter.rect_filled(track, 0.0, body_ink);
-    painter.rect_filled(fill(track, horizontal, v, c.bipolar), 0.0, ink);
+    // Rounded ends (the track is 3 t thick): softer than the square bar, and the fill follows the same curve.
+    let round = 1.5 * t;
+    painter.rect_filled(track, round, body_ink);
+    painter.rect_filled(fill(track, horizontal, v, c.bipolar), round, ink);
+    // A modulation source on this slider (the Sting's LFO): the span it can push the thumb over, lit beside the track,
+    // and a dot where it has the value now.
+    if let Some(mo) = c.modulation {
+        let lo = if mo.bipolar { v - mo.amount } else { v };
+        let hi = v + mo.amount;
+        let (a, b) = (
+            point(track, horizontal, lo.clamp(0.0, 1.0)),
+            point(track, horizontal, hi.clamp(0.0, 1.0)),
+        );
+        let half = if horizontal {
+            vec2(0.0, 0.6 * t)
+        } else {
+            vec2(0.6 * t, 0.0)
+        };
+        let off = if horizontal {
+            vec2(0.0, 2.6 * t)
+        } else {
+            vec2(2.6 * t, 0.0)
+        };
+        painter.rect_filled(
+            Rect::from_two_pos(a - off, b - off).expand2(half),
+            0.6 * t,
+            mo.color.gamma_multiply(0.8),
+        );
+        if let Some(now) = mo.now {
+            painter.circle_filled(
+                point(track, horizontal, now.clamp(0.0, 1.0)) - off,
+                1.1 * t,
+                mo.color,
+            );
+        }
+    }
     let (center, r) = thumb(track, horizontal, v, c.bipolar, t);
     painter.circle_filled(center, r, body_ink);
     painter.circle_filled(center, r - 2.0 * t, ink);
