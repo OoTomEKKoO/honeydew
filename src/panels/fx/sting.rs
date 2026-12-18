@@ -1023,8 +1023,8 @@ fn buttons(
     }
 }
 
-/// EXPAND: a small square with the app's full-screen sign, at the outer edge of the top row. It lights in the channel
-/// colour while the pattern is open for editing; its state is a param, so that the song keeps it.
+/// EXPAND: a small dark square with the app's full-screen sign in white, at the outer edge of the top row. A white rim
+/// shows while the pattern is open for editing; its state is a param, so that the song keeps it.
 fn expand_button(
     ui: &mut Ui,
     cx: &UiCtx,
@@ -1032,7 +1032,7 @@ fn expand_button(
     rect: Rect,
     module: &mut ModuleInstance,
     _: &mut PanelState,
-    ink: Color32,
+    _: Color32,
 ) -> Vec<usize> {
     if module.params.len() < s::PARAMS {
         return Vec::new();
@@ -1050,21 +1050,22 @@ fn expand_button(
             crate::haptics::toggle(ui.ctx(), !open);
         }
     }
-    let fill = cx.theme.colors.control_fill.to_color32();
-    ui.painter().rect_filled(
-        square,
-        m.u(0.5),
-        if open { ink.gamma_multiply(0.45) } else { fill },
-    );
+    // Dark with a white sign, open or shut (owner, day 14: not in the channel colour); open it gets a white rim.
+    ui.painter()
+        .rect_filled(square, m.u(0.5), Color32::from_black_alpha(150));
+    if open {
+        ui.painter().rect_stroke(
+            square,
+            m.u(0.5),
+            Stroke::new(m.u(0.12), Color32::WHITE.gamma_multiply(0.85)),
+            StrokeKind::Inside,
+        );
+    }
     crate::icons::draw_icon(
         ui.painter(),
         square,
         crate::icons::IconId::Expand,
-        if open {
-            Color32::WHITE
-        } else {
-            cx.theme.colors.text.to_color32().gamma_multiply(0.8)
-        },
+        Color32::WHITE,
         0.6,
         m,
     );
