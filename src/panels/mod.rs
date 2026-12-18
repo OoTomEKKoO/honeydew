@@ -87,12 +87,6 @@ pub fn fx_sting_height() -> f32 {
     fx::sting::HEIGHT
 }
 
-/// Holds the preview's Sting FX grip down (see [`crate::ui::snapshot`]).
-#[cfg(test)]
-pub(crate) fn preview_fx_drag(pixels: Option<f32>) {
-    fx::sting::PREVIEW_DRAG.with(|p| p.set(pixels));
-}
-
 /// The card height of a Sting showing page `tab` (SEQ, SOUND, FX), in U.
 pub fn fx_sting_card_height(params: &[f32], tab: usize) -> f32 {
     fx::sting::card_height(params, tab)

@@ -267,6 +267,74 @@ static PARAM_SPECS: [P; s::PARAMS] = {
     p[s::MOD_RATE] = P::cont("Mod Rate", s::DEFAULTS[s::MOD_RATE], PERCENT);
     p[s::MOD_DEPTH] = P::cont("Mod Depth", s::DEFAULTS[s::MOD_DEPTH], PERCENT);
     p[s::MOD_MIX] = P::cont("Mod Mix", s::DEFAULTS[s::MOD_MIX], PERCENT);
+    // The drive's low-pass (open at 100 %), the four places of the FX page and the creative stage.
+    p[s::DRIVE_LP] = P::cont("Drive LP", 1.0, PERCENT);
+    let mut k = 0;
+    while k < 4 {
+        p[s::FX_SLOT0 + k] = P::menu(
+            "FX Place",
+            s::DEFAULTS[s::FX_SLOT0 + k],
+            &["Drive", "Resonator", "Shift", "Space", "Creative"],
+        );
+        k += 1;
+    }
+    p[s::CR_MODE] = P::menu(
+        "Creative Mode",
+        0.0,
+        &["Off", "Transient", "Granular", "Stutter"],
+    );
+    p[s::CR_A] = P::cont("Creative A", 0.5, PERCENT);
+    p[s::CR_B] = P::cont("Creative B", 0.5, PERCENT);
+    p[s::CR_MIX] = P::cont("Creative Mix", s::DEFAULTS[s::CR_MIX], PERCENT);
+    p[s::CR_EVERY] = P::menu(
+        "Creative Every",
+        0.0,
+        &["Always", "1 Beat", "2 Beats", "1 Bar", "2 Bars", "4 Bars"],
+    );
+    p[s::CR_LEN] = P::cont("Creative Length", s::DEFAULTS[s::CR_LEN], PERCENT);
+    p[s::CR_CHANCE] = P::cont("Creative Chance", 1.0, PERCENT);
+    p[s::ACC_CR] = P::cont("Creative Accent", 0.0, PERCENT);
+    // The FX page's own LFO.
+    p[s::LFO2_SHAPE] = P::menu(
+        "FX LFO Shape",
+        0.0,
+        &["Sine", "Tri", "Saw", "Square", "S&H", "Note"],
+    );
+    p[s::LFO2_SYNC] = P::menu(
+        "FX LFO Sync",
+        0.0,
+        &[
+            "Free", "1/16", "1/8", "1/4", "1/2", "1 Bar", "2 Bars", "4 Bars",
+        ],
+    );
+    p[s::LFO2_RATE] = P::cont("FX LFO Rate", s::DEFAULTS[s::LFO2_RATE], PERCENT);
+    p[s::LFO2_POLAR] = P::menu("FX LFO Polarity", 0.0, &["Unipolar", "Bipolar"]);
+    p[s::LFO2_SEL] = P::menu(
+        "FX LFO Target",
+        0.0,
+        &[
+            "Drive",
+            "Drive HP",
+            "Drive LP",
+            "Drive Mix",
+            "Res Freq",
+            "Res FB",
+            "Res Mix",
+            "Shift Amount",
+            "Shift Mix",
+            "Space Rate",
+            "Space Depth",
+            "Space Mix",
+            "Creative A",
+            "Creative B",
+            "Creative Mix",
+        ],
+    );
+    let mut a = 0;
+    while a < s::FX_TARGETS.len() {
+        p[s::LFO2_AMT0 + a] = P::cont("FX LFO Depth", 0.5, BIPOLAR);
+        a += 1;
+    }
     p
 };
 

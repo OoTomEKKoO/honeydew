@@ -4500,32 +4500,23 @@ fn the_real_sting_card_is_written_as_pictures() {
     let height =
         crate::panels::fx_sting_card_height(&module.params, PREVIEW_STATE.with(|p| p.borrow().0));
     render_card("real_sting_fx", &mut module, "STING", height, None, None);
-    // The same page with the order SPACE, SHIFT, RES, GRIT: the groups follow the order.
-    module.params[st::FX_ORDER] = honeydew_audio::sting_fx::order_value([3, 2, 1, 0]);
+    // The places set by hand: Creative (granular, every bar) first, then Space, Drive and Resonator.
+    for (n, cat) in [4.0, 3.0, 0.0, 1.0].iter().enumerate() {
+        module.params[st::FX_SLOT0 + n] = cat / 4.0;
+    }
+    module.params[st::CR_MODE] = 2.0 / 3.0;
+    module.params[st::CR_EVERY] = 3.0 / 5.0;
+    module.params[st::DRIVE_LP] = 0.6;
     let height =
         crate::panels::fx_sting_card_height(&module.params, PREVIEW_STATE.with(|p| p.borrow().0));
     render_card(
-        "real_sting_fx_reordered",
+        "real_sting_fx_creative",
         &mut module,
         "STING",
         height,
         None,
         None,
     );
-    // A group lifted by its grip: the Resonator is dragged down a little over one place.
-    module.params[st::FX_ORDER] = 0.0;
-    crate::panels::preview_fx_drag(Some(260.0));
-    let height =
-        crate::panels::fx_sting_card_height(&module.params, PREVIEW_STATE.with(|p| p.borrow().0));
-    render_card(
-        "real_sting_fx_drag",
-        &mut module,
-        "STING",
-        height,
-        None,
-        None,
-    );
-    crate::panels::preview_fx_drag(None);
     PREVIEW_STATE.with(|p| *p.borrow_mut() = (1, vec![(20, 1.0), (61, 1.0)]));
     let height =
         crate::panels::fx_sting_card_height(&module.params, PREVIEW_STATE.with(|p| p.borrow().0));

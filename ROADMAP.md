@@ -166,3 +166,9 @@ Hier landen Gedanken, die nicht auf der Roadmap stehen sollen, aber nicht verlor
 - **FILL:** sichtbar machen (Knopf leuchtet bis zum Fill-Takt, Marker in der Roll) und den Fill hörbarer machen.
 - **Automation:** alle Sting-Parameter und alle Scrubber automatisierbar (Scrubber ins Automations-Menü).
 - Optional: Ratchet-Reihe unter TIE (selbst wählen, welche Steps ratschen).
+
+### Sting FX-Umbau (Besitzer, Tag 14, 18.12.) – gebaut im Build nach `d6a3000`
+- 4 Plätze für 5 Kategorien (Drive, Resonator, Shift, Space, Creative): erster Scrubber je Zeile wählt die Kategorie (Tausch mit dem Platz, der sie hält), Reihenfolge = Platzfolge. Eigener FX-LFO (15 Ziele). Creative: Transient, Granular, Stutter mit Fenster im Takt (EVERY/LENGTH/CHANCE). Drive-LP. EXPAND dunkel mit weißem Zeichen.
+- **Danach (übernächster Build): Track-Gruppen wie in Logic Pro** (Entwurf als PNG schon abgesprochen): Gruppen-Kopfzeile mit Name, Einklapp-Pfeil und Submix-Regler; Tracks einer Gruppe stehen immer zusammen (Klammer in der Gruppenfarbe); Track zwischen zwei Gruppen-Tracks ziehen = in die Gruppe; Lang-Drücken → „Zur Gruppe hinzufügen“ (Track rutscht an die Gruppe). **Lang-Drücken-Menü aufräumen** (Abschnitte Track / Gruppe / Channel / Ansicht, Löschen rot und unten im Abschnitt) und **„Ausgeblendete anzeigen“** ergänzen (heute gibt es „Hide track“, aber keinen Weg alle zurückzuholen; `src/ui/track_menu.rs`).
+- **Ideen-Parkplatz (eingefroren):** Crossfader/Morph A↔B im Sting (LOG-A/LOG-B-Fader, bei diskreten Parametern Doppel-Render mit Überblendung), Sound pro Pattern, weitere SEQ-Tricks, Granular-Oszillator, Wobble-Erweiterungen. **Verworfen (Besitzer):** WAVE-Sweet-Spots, Änderungen an der Resonanz.
+- **Weitere Creative-Ideen (noch nicht gebaut):** Freeze, Tape-Stop, Reverse-Hall, Shimmer, Octaver, Tilt-EQ, Stereobreite, Auto-Pan.
