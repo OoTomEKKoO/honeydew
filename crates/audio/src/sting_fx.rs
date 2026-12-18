@@ -10,9 +10,10 @@
 //!   pitch shifter (two crossfading read heads on a delay line); Amount sets the frequency or the interval.
 //! - **Space** (Off, Chorus, Flanger, Widener): Rate and Depth move a short delay (the widener is a Haas delay on the
 //!   right channel), Mix against the dry.
-//! - **Creative** (Off, Transient, Granular, Stutter): effects that are brought in on purpose, not left running: besides
-//!   its two knobs and Mix it has a window in the beat (EVERY, LEN: the end of each cycle) that opens with a chance
-//!   (CHANCE), so that it lands in the groove and varies from cycle to cycle.
+//! - **Creative** (Off, Stutter, Reverse, Grain): effects that are brought in on purpose, not left running. They take the
+//!   last slice of sound when they are triggered and play it back (looped, backwards, or as a freeze of grains). WHEN says
+//!   what triggers them: always, the steps the page picks, the accented steps, or a FILL; CHANCE decides how often a
+//!   trigger really fires, so that the sequence varies.
 //!
 //! The page has four places and five categories: the order of the places is the order the stages run in
 //! ([`FxSettings::order`], entries 0 … 4), and a category that has no place does not run.
@@ -53,14 +54,16 @@ pub struct FxSettings {
     /// The four places: the category in each (0 grit, 1 resonator, 2 shift, 3 space, 4 creative), first place first.
     /// A category in no place does not run; one in two places runs in the first only.
     pub order: [u8; 4],
-    /// The creative stage: its mode (0 Off, 1 Transient, 2 Granular, 3 Stutter), two knobs, mix, how often its window
-    /// comes (0 always, then every beat, 2 beats, bar, 2 bars, 4 bars), how long it is open and its chance.
+    /// The creative stage: its mode (0 Off, 1 Stutter, 2 Reverse, 3 Grain), two knobs (the slice and the decay, or the
+    /// grain size and its spray) and the mix.
     pub creative: u8,
     pub cr_a: f32,
     pub cr_b: f32,
     pub cr_mix: f32,
-    pub cr_every: u8,
-    pub cr_len: f32,
+    /// What triggers the stage: 0 always, 1 the picked steps, 2 accented steps, 3 a fill; `cr_trigger` is whether the
+    /// step that sounds is one of them (set by the instrument). `cr_chance` is how often a trigger really fires.
+    pub cr_when: u8,
+    pub cr_trigger: bool,
     pub cr_chance: f32,
     /// The song beat of the block's first frame and how far a frame moves it (0 when unknown: 120 bpm is assumed).
     pub beat: f64,
@@ -97,8 +100,8 @@ impl Default for FxSettings {
             cr_a: 0.5,
             cr_b: 0.5,
             cr_mix: 0.5,
-            cr_every: 0,
-            cr_len: 0.5,
+            cr_when: 0,
+            cr_trigger: false,
             cr_chance: 1.0,
             beat: 0.0,
             beat_step: 0.0,
@@ -142,13 +145,14 @@ pub fn order_value(order: [u8; 4]) -> f32 {
 }
 
 /// The creative stage's modes.
-pub const CREATIVE_MODES: [&str; 4] = ["OFF", "TRANSIENT", "GRANULAR", "STUTTER"];
+pub const CREATIVE_MODES: [&str; 4] = ["OFF", "STUTTER", "REVERSE", "GRAIN"];
 
-/// How long a creative cycle is, in beats, by the EVERY switch (0 is always on).
-pub const CREATIVE_EVERY: [&str; 6] = ["ALWAYS", "1 BEAT", "2 BEATS", "1 BAR", "2 BARS", "4 BARS"];
-const CREATIVE_BEATS: [f64; 6] = [0.0, 1.0, 2.0, 4.0, 8.0, 16.0];
-/// The stutter's slices, in beats, by its first knob: 1/4, 1/8, 1/16, 1/32 note.
+/// What triggers the creative stage.
+pub const CREATIVE_WHEN: [&str; 4] = ["ALWAYS", "STEPS", "ACCENTS", "FILL"];
+/// The slices of the stutter and the reverse, in beats, by the first knob: 1/4, 1/8, 1/16, 1/32 note.
 pub const STUTTER_SLICES: [f64; 4] = [1.0, 0.5, 0.25, 0.125];
+/// The length of the sound the grain mode freezes, seconds.
+const GRAIN_SOURCE_S: f32 = 0.3;
 
 /// The names of the five categories, by stage number.
 pub const CATEGORIES: [&str; 5] = ["DRIVE", "RESONATOR", "SHIFT", "SPACE", "CREATIVE"];
@@ -252,22 +256,20 @@ struct Channel {
     hilbert_prev: f32,
     pitch: Vec<f32>,
     pitch_pos: usize,
-    /// The drive's low-pass.
+    /// The drive's low-pass and the second pole of each filter.
     lp: OnePole,
-    /// The transient shaper's fast and slow envelopes.
-    tr_fast: f32,
-    tr_slow: f32,
+    lp2: OnePole,
+    hp2: OnePole,
     /// What the creative stage heard last (granular reads it, the stutter takes its slice from it) and the stutter's loop.
     ring: Vec<f32>,
     sloop: Vec<f32>,
 }
 
-/// One grain of the granular mode: how far it has played (0 … 1), its length in frames, its speed and the delay it started at.
+/// One grain of the grain mode: how far it has played (0 … 1), its length in frames and where in the slice it starts.
 #[derive(Clone, Copy, Default)]
 struct Grain {
     t: f32,
     len: f32,
-    rate: f32,
     d0: f32,
 }
 
@@ -294,7 +296,9 @@ pub struct StingFx {
     grains: [Grain; 4],
     rng: u64,
     win: f32,
+    /// Whether the trigger was on in the last chunk, and whether this trigger passed its chance.
     win_was_on: bool,
+    rolled: bool,
     last_bar: i64,
     sl_len: usize,
     sl_pos: usize,
@@ -346,6 +350,7 @@ impl StingFx {
             rng: 1,
             win: 0.0,
             win_was_on: false,
+            rolled: true,
             last_bar: -1,
             sl_len: 0,
             sl_pos: 0,
@@ -370,8 +375,8 @@ impl StingFx {
             c.formant = [Svf::default(); 2];
             c.flanger_last = 0.0;
             c.lp = OnePole::default();
-            c.tr_fast = 0.0;
-            c.tr_slow = 0.0;
+            c.lp2 = OnePole::default();
+            c.hp2 = OnePole::default();
             c.ring.fill(0.0);
             c.sloop.fill(0.0);
         }
@@ -425,8 +430,6 @@ impl StingFx {
             glide(&mut sm.cr_a, s.cr_a);
             glide(&mut sm.cr_b, s.cr_b);
             glide(&mut sm.cr_mix, s.cr_mix);
-            glide(&mut sm.cr_len, s.cr_len);
-            glide(&mut sm.cr_chance, s.cr_chance);
             glide(&mut sm.grit_mix, s.grit_mix);
             glide(&mut sm.vol, s.vol);
             glide(&mut sm.res_freq, s.res_freq);
@@ -496,40 +499,34 @@ impl StingFx {
             local.shift = self.cur[2];
             local.space = self.cur[3];
             local.creative = self.cur[4];
-            // The creative window: it opens at the end of each cycle (with its chance) and gates the stage's mix.
+            // The creative trigger: always, or while the step that sounds is one the page picks. It fires with its
+            // chance, rolled once when it comes on (the same step rolls the same way every time).
             let beat = s.beat + at as f64 * s.beat_step;
             let step = if s.beat_step > 0.0 {
                 s.beat_step
             } else {
                 2.0 / f64::from(self.fs)
             };
-            let cycle = CREATIVE_BEATS[usize::from(s.cr_every).min(5)];
-            let open = if cycle == 0.0 {
-                true
-            } else {
-                let c = beat / cycle;
-                let pos = c - c.floor();
-                let share = 0.06 + 0.44 * f64::from(local.cr_len.clamp(0.0, 1.0));
-                pos >= 1.0 - share
-                    && (local.cr_chance >= 0.999
-                        || unit(c.floor() as i64 as u64 ^ 0xC0FFEE) < local.cr_chance)
-            };
+            let raw = s.cr_when == 0 || s.cr_trigger;
+            let edge = raw && !self.win_was_on;
+            if edge {
+                let n = (beat * 4.0).floor() as i64;
+                self.rolled = s.cr_when == 0
+                    || s.cr_chance >= 0.999
+                    || unit(n as u64 ^ 0xC0FFEE) < s.cr_chance;
+            }
+            let open = raw && self.rolled;
             let win_k = 1.0 - (-(CHUNK as f32) / (self.fs * 0.004)).exp();
             self.win += (f32::from(u8::from(open)) - self.win) * win_k;
-            // The stutter takes its slice when the window opens (always: at the start of each bar).
+            // The slice is taken when the trigger fires (always: at the start of each bar), and when the stage comes on.
             let bar = (beat / 4.0).floor() as i64;
-            local.cr_capture = if cycle == 0.0 {
-                bar != self.last_bar
-            } else {
-                open && !self.win_was_on
-            };
-            // A stutter that has just come on takes a slice too.
+            local.cr_capture = (edge && self.rolled) || (s.cr_when == 0 && bar != self.last_bar);
             if local.creative != self.cr_seen {
                 self.cr_seen = local.creative;
                 local.cr_capture = true;
             }
             self.last_bar = bar;
-            self.win_was_on = open;
+            self.win_was_on = raw;
             local.beat = beat;
             local.beat_step = step;
             local.cr_mix *= self.win;
@@ -554,13 +551,23 @@ impl StingFx {
         ((beats / step) as usize).clamp(64, self.channels[0].ring.len() - 8)
     }
 
+    /// How much sound the mode takes when it is triggered: a slice, or the grain mode's source.
+    fn capture_len(&self, s: &FxSettings) -> usize {
+        if s.creative == 3 {
+            ((GRAIN_SOURCE_S * self.fs) as usize).min(self.channels[0].ring.len() - 8)
+        } else {
+            self.slice_len(s)
+        }
+    }
+
     /// The stages over one chunk with settled settings.
     #[allow(clippy::collapsible_match)]
     fn run(&mut self, left: &mut [f32], right: &mut [f32], s: &FxSettings) {
         let frames = left.len().min(right.len());
         let fs = self.fs;
         let drive = s.drive.clamp(0.0, 1.0);
-        let hp_a = 1.0 - (-TAU * 10.0 * 40f32.powf(s.drive_hp.clamp(0.0, 1.0)) / fs).exp();
+        let hp_a = 1.0
+            - (-TAU * (20.0 * 1000f32.powf(s.drive_hp.clamp(0.0, 1.0))).min(0.45 * fs) / fs).exp();
         let gain = 1.0 + 24.0 * drive * drive;
         let vol = 2.0 * s.vol.clamp(0.0, 1.0);
         let freq = s.res_freq.clamp(0.0, 1.0);
@@ -569,67 +576,58 @@ impl StingFx {
         let depth = s.depth.clamp(0.0, 1.0);
         let comb_len = self.channels[0].comb.len();
         let delay_len = self.channels[0].delay.len();
-        // The drive's low-pass: open at 1, down to 800 Hz.
+        // The drive's low-pass: open at 1 (20 kHz), down to 20 Hz at 0; the high-pass runs 20 Hz … 20 kHz over its knob.
         let lp_open = s.drive_lp >= 0.999;
-        let lp_a = 1.0 - (-TAU * 800.0 * 25f32.powf(s.drive_lp.clamp(0.0, 1.0)) / fs).exp();
-        // The creative stage: envelope speeds, the ring, the stutter's slice and the granular size.
+        let lp_a = 1.0
+            - (-TAU * (20.0 * 1000f32.powf(s.drive_lp.clamp(0.0, 1.0))).min(0.45 * fs) / fs).exp();
+        // The creative stage: the ring it listens to, the slice it takes when triggered, and the decay of the repeats.
         let ring_len = self.channels[0].ring.len();
-        let env = |tau: f32| 1.0 - (-1.0 / (fs * tau)).exp();
-        let (fast_up, fast_down, slow_up, slow_down) =
-            (env(0.0005), env(0.02), env(0.02), env(0.2));
-        let (tr_attack, tr_sustain) = (2.0 * s.cr_a - 1.0, 2.0 * s.cr_b - 1.0);
+        let cap_len = self.capture_len(s);
         if s.cr_capture {
             self.cap_pending = true;
         }
         if s.creative == 0 {
             self.ring_fill = 0;
         }
-        if s.creative == 3 && self.cap_pending && self.ring_fill >= self.slice_len(s) {
+        if s.creative > 0 && self.cap_pending && self.ring_fill >= cap_len {
             self.cap_pending = false;
-            let len = self.slice_len(s);
             for ch in &mut self.channels {
-                for j in 0..len {
-                    ch.sloop[j] = ch.ring[(self.cpos + ring_len - len + j) % ring_len];
+                for j in 0..cap_len {
+                    ch.sloop[j] = ch.ring[(self.cpos + ring_len - cap_len + j) % ring_len];
                 }
             }
-            self.sl_len = len;
+            self.sl_len = cap_len;
             self.sl_pos = 0;
             self.sl_gain = 1.0;
+            self.grains = [Grain::default(); 4];
         }
-        let decay = 1.0 - 0.45 * s.cr_b.clamp(0.0, 1.0);
+        let decay = 1.0 - 0.5 * s.cr_b.clamp(0.0, 1.0);
+        // A fade at both ends of the slice, so that the repeats never click.
+        let edge = (0.002 * fs).min(self.sl_len as f32 / 6.0).max(1.0);
         for i in 0..frames {
-            // The granular grains move once per frame, for both channels.
-            let mut taps = [(0.0f32, 0.0f32); 4];
-            if s.creative == 2 {
-                let size = (0.015 + 0.105 * s.cr_a.clamp(0.0, 1.0)) * fs;
-                let scatter = s.cr_b.clamp(0.0, 1.0);
+            // The grains move once per frame, for both channels: each reads the frozen slice forwards under a Hann
+            // window, four overlapping, so that the sum is even. The spray spreads where they start.
+            let mut taps = [(0usize, 0.0f32); 4];
+            if s.creative == 3 && self.sl_len > 0 {
+                let size = ((0.02 + 0.13 * s.cr_a.clamp(0.0, 1.0)) * fs).max(64.0);
+                let spray = s.cr_b.clamp(0.0, 1.0);
+                let room = (self.sl_len as f32 - size).max(1.0);
                 for (n, g) in self.grains.iter_mut().enumerate() {
                     if g.len < 1.0 {
                         g.len = size;
                         g.t = n as f32 * 0.25;
-                        g.rate = 1.0;
-                        g.d0 = 8.0;
+                        g.d0 = room * 0.5;
                     }
                     g.t += 1.0 / g.len;
                     if g.t >= 1.0 {
                         g.t -= 1.0;
                         self.rng = self.rng.wrapping_add(1);
-                        let seed = self.rng.wrapping_mul(7919);
-                        let r = |k: u64| unit(seed.wrapping_add(k * 104_729));
-                        g.len = size * (0.8 + 0.4 * r(1));
-                        // Scatter: more and more grains play a fifth or an octave away, and start further back.
-                        g.rate = if r(2) < scatter {
-                            [0.5, 0.75, 1.335, 1.5, 2.0][((r(3) * 5.0) as usize).min(4)]
-                        } else {
-                            1.0
-                        };
-                        let back = 8.0 + scatter * 0.25 * fs * r(4);
-                        g.d0 = g.len * (g.rate - 1.0).max(0.0) + back;
+                        let r = unit(self.rng.wrapping_mul(7919));
+                        g.len = size;
+                        g.d0 = (room * 0.5 + (r - 0.5) * spray * room).clamp(0.0, room);
                     }
-                    let delay =
-                        (g.d0 - g.t * g.len * (g.rate - 1.0)).clamp(2.0, ring_len as f32 - 4.0);
-                    let hann = 0.5 - 0.5 * (TAU * g.t).cos();
-                    taps[n] = (delay, hann * 0.5);
+                    let idx = (g.d0 + g.t * g.len) as usize % self.sl_len;
+                    taps[n] = (idx, 0.5 - 0.5 * (TAU * g.t).cos());
                 }
             }
             self.sweep = (self.sweep + 0.3 / fs).fract();
@@ -656,6 +654,7 @@ impl StingFx {
                             let dry_in = x;
                             if matches!(s.grit, 1 | 3 | 4 | 5) {
                                 let high = x - ch.hp.lp(x, hp_a);
+                                let high = high - ch.hp2.lp(high, hp_a);
                                 let shaped = match s.grit {
                                     1 => (high * gain).tanh() / gain.tanh().max(0.2),
                                     3 => (high * gain).clamp(-1.0, 1.0),
@@ -675,12 +674,14 @@ impl StingFx {
                                 let shaped = if lp_open {
                                     shaped
                                 } else {
-                                    ch.lp.lp(shaped, lp_a)
+                                    let once = ch.lp.lp(shaped, lp_a);
+                                    ch.lp2.lp(once, lp_a)
                                 };
                                 x = dry_in + (shaped * vol - dry_in) * s.grit_mix.clamp(0.0, 1.0);
                             } else if s.grit == 2 && !lp_open {
                                 // The 303's diode chain is in the voice; only the low-pass is done here.
-                                x = ch.lp.lp(x, lp_a);
+                                let once = ch.lp.lp(x, lp_a);
+                                x = ch.lp2.lp(once, lp_a);
                             }
                         }
                         1 => {
@@ -842,48 +843,28 @@ impl StingFx {
                             }
                         }
                         4 => {
-                            // Creative: transient shaper, granular, stutter.
+                            // Creative: stutter, reverse, grain.
                             if s.creative > 0 {
                                 let dry_in = x;
                                 ch.ring[self.cpos] = dry_in;
-                                let wet = match s.creative {
-                                    1 => {
-                                        // Two envelopes, fast and slow: the fast one ahead is the attack, behind the
-                                        // sustain; each is boosted or cut by up to 12 dB.
-                                        let a = dry_in.abs();
-                                        let follow = |v: f32, up: f32, down: f32| {
-                                            v + (a - v) * if a > v { up } else { down }
-                                        };
-                                        ch.tr_fast = follow(ch.tr_fast, fast_up, fast_down);
-                                        ch.tr_slow = follow(ch.tr_slow, slow_up, slow_down);
-                                        let total = ch.tr_fast + ch.tr_slow + 1e-4;
-                                        let hit = (2.0 * (ch.tr_fast - ch.tr_slow) / total)
-                                            .clamp(0.0, 1.0);
-                                        let tail = (2.0 * (ch.tr_slow - ch.tr_fast) / total)
-                                            .clamp(0.0, 1.0);
-                                        let db = 12.0 * (tr_attack * hit + tr_sustain * tail);
-                                        dry_in * 10f32.powf(db / 20.0)
+                                let wet = if self.sl_len == 0 {
+                                    dry_in
+                                } else if s.creative == 3 {
+                                    let mut sum = 0.0;
+                                    for &(idx, gain) in &taps {
+                                        sum += ch.sloop[idx] * gain * 0.5;
                                     }
-                                    2 => {
-                                        let mut sum = 0.0;
-                                        for &(delay, gain) in &taps {
-                                            let read = (self.cpos as f32 + ring_len as f32 - delay)
-                                                .rem_euclid(ring_len as f32);
-                                            let (j, f) = (read as usize % ring_len, read.fract());
-                                            let v = ch.ring[j]
-                                                + (ch.ring[(j + 1) % ring_len] - ch.ring[j]) * f;
-                                            sum += v * gain;
-                                        }
-                                        sum
-                                    }
-                                    _ => {
-                                        if self.sl_len > 0 {
-                                            ch.sloop[self.sl_pos.min(self.sl_len - 1)]
-                                                * self.sl_gain
-                                        } else {
-                                            dry_in
-                                        }
-                                    }
+                                    sum
+                                } else {
+                                    let at = self.sl_pos.min(self.sl_len - 1);
+                                    let fade =
+                                        (at.min(self.sl_len - 1 - at) as f32 / edge).min(1.0);
+                                    let idx = if s.creative == 1 {
+                                        at
+                                    } else {
+                                        self.sl_len - 1 - at
+                                    };
+                                    ch.sloop[idx] * fade * self.sl_gain
                                 };
                                 x = dry_in + (wet - dry_in) * s.cr_mix.clamp(0.0, 1.0);
                             }
@@ -896,7 +877,7 @@ impl StingFx {
             if s.creative > 0 {
                 self.ring_fill = (self.ring_fill + 1).min(ring_len);
                 self.cpos = (self.cpos + 1) % ring_len;
-                if s.creative == 3 && self.sl_len > 0 {
+                if matches!(s.creative, 1 | 2) && self.sl_len > 0 {
                     self.sl_pos += 1;
                     if self.sl_pos >= self.sl_len {
                         self.sl_pos = 0;
@@ -1262,11 +1243,10 @@ mod tests {
     fn the_creative_modes_sound_different_and_stay_clean() {
         let plain = run_hits(FxSettings::default());
         for (mode, a, b) in [
-            (1u8, 1.0, 0.5),
-            (1, 0.5, 0.0),
-            (2, 0.5, 0.8),
-            (2, 0.1, 0.0),
-            (3, 0.5, 0.5),
+            (1u8, 0.67, 0.0),
+            (1, 1.0, 1.0),
+            (2, 0.67, 0.3),
+            (3, 0.5, 0.0),
             (3, 1.0, 1.0),
         ] {
             let out = run_hits(FxSettings {
@@ -1274,65 +1254,62 @@ mod tests {
                 cr_a: a,
                 cr_b: b,
                 cr_mix: 1.0,
-                order: [4, 0, 1, 2],
+                order: [4, 9, 9, 9],
                 ..FxSettings::default()
             });
-            assert!(out.iter().all(|x| x.is_finite() && x.abs() < 4.0), "{mode}");
+            assert!(out.iter().all(|x| x.is_finite() && x.abs() < 2.0), "{mode}");
             let diff: f32 = out.iter().zip(&plain).map(|(a, b)| (a - b).abs()).sum();
-            assert!(diff > 1.0, "mode {mode} a {a} b {b}: {diff}");
+            assert!(diff > 100.0, "mode {mode} a {a} b {b}: {diff}");
         }
     }
 
     #[test]
-    fn the_transient_shaper_boosts_or_cuts_the_attack() {
-        let loud = |attack: f32| {
-            let out = run_hits(FxSettings {
-                creative: 1,
-                cr_a: attack,
-                cr_b: 0.5,
-                cr_mix: 1.0,
-                order: [4, 0, 1, 2],
-                ..FxSettings::default()
-            });
-            // The first 300 frames of each hit.
-            (0..4)
-                .map(|n| energy(&out[n * 12_000 + 2_000..n * 12_000 + 2_600]))
-                .sum::<f32>()
-        };
-        assert!(loud(1.0) > loud(0.5) * 1.2, "{} {}", loud(1.0), loud(0.5));
-        assert!(loud(0.0) < loud(0.5) * 0.9, "{} {}", loud(0.0), loud(0.5));
+    fn the_stutter_repeats_without_clicks() {
+        // A steady tone: the repeats must stay a tone, with no jump bigger than the tone's own slope plus the fades.
+        let out = run(FxSettings {
+            creative: 1,
+            cr_a: 0.67,
+            cr_b: 0.0,
+            cr_mix: 1.0,
+            order: [4, 9, 9, 9],
+            ..FxSettings::default()
+        })
+        .0;
+        let jumps = out[12_000..]
+            .windows(2)
+            .map(|w| (w[1] - w[0]).abs())
+            .fold(0.0f32, f32::max);
+        // The 110 Hz tone at 0.5 moves 0.0072 per frame at most.
+        assert!(jumps < 0.05, "{jumps}");
+        assert!(energy(&out[12_000..]) > 100.0);
     }
 
     #[test]
-    fn the_creative_window_only_opens_at_the_end_of_its_cycle() {
-        // Every beat, the window the last quarter of it (len 0 = 6 % … ): the stage is dry for most of the time.
-        let set = FxSettings {
-            creative: 2,
-            cr_a: 0.5,
-            cr_b: 0.5,
+    fn the_creative_stage_waits_for_its_trigger_and_its_chance() {
+        let plain = run_hits(FxSettings::default());
+        let base = FxSettings {
+            creative: 1,
+            cr_a: 0.67,
             cr_mix: 1.0,
-            cr_every: 1,
-            cr_len: 0.2,
-            order: [4, 0, 1, 2],
+            cr_when: 1,
+            order: [4, 9, 9, 9],
             ..FxSettings::default()
         };
-        let plain = run_hits(FxSettings::default());
-        let out = run_hits(set);
-        // A beat is 24 000 frames at beat_step 2/fs·… (two beats a second): the window is the last ~15 % of it.
-        let closed: f32 = (0..6_000)
-            .map(|i| (out[12_000 + i] - plain[12_000 + i]).abs())
-            .sum();
-        let open: f32 = (0..2_500)
-            .map(|i| (out[45_000 + i] - plain[45_000 + i]).abs())
-            .sum();
-        assert!(closed < 0.05 * open.max(1e-3) + 0.5, "{closed} {open}");
-        assert!(open > 1.0, "{open}");
-        // A chance of 0 never opens it.
-        let never = run_hits(FxSettings {
-            cr_chance: 0.0,
-            ..set
+        let dist = |a: &[f32], b: &[f32]| a.iter().zip(b).map(|(a, b)| (a - b).abs()).sum::<f32>();
+        // No trigger: the signal passes as it is.
+        assert!(dist(&run_hits(base), &plain) < 1.0);
+        // A trigger: it plays.
+        let hit = run_hits(FxSettings {
+            cr_trigger: true,
+            ..base
         });
-        let d: f32 = never.iter().zip(&plain).map(|(a, b)| (a - b).abs()).sum();
-        assert!(d < 1.0, "{d}");
+        assert!(dist(&hit, &plain) > 100.0);
+        // A trigger that never passes its chance: untouched again.
+        let never = run_hits(FxSettings {
+            cr_trigger: true,
+            cr_chance: 0.0,
+            ..base
+        });
+        assert!(dist(&never, &plain) < 1.0);
     }
 }

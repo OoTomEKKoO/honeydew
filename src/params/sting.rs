@@ -268,7 +268,7 @@ static PARAM_SPECS: [P; s::PARAMS] = {
     p[s::MOD_DEPTH] = P::cont("Mod Depth", s::DEFAULTS[s::MOD_DEPTH], PERCENT);
     p[s::MOD_MIX] = P::cont("Mod Mix", s::DEFAULTS[s::MOD_MIX], PERCENT);
     // The drive's low-pass (open at 100 %), the four places of the FX page and the creative stage.
-    p[s::DRIVE_LP] = P::cont("Drive LP", 1.0, PERCENT);
+    p[s::DRIVE_LP] = P::cont("Drive LP", 0.0, PERCENT);
     let mut k = 0;
     while k < 4 {
         p[s::FX_SLOT0 + k] = P::menu(
@@ -281,16 +281,18 @@ static PARAM_SPECS: [P; s::PARAMS] = {
     p[s::CR_MODE] = P::menu(
         "Creative Mode",
         0.0,
-        &["Off", "Transient", "Granular", "Stutter"],
+        &["Off", "Stutter", "Reverse", "Grain"],
     );
-    p[s::CR_A] = P::cont("Creative A", 0.5, PERCENT);
-    p[s::CR_B] = P::cont("Creative B", 0.5, PERCENT);
+    p[s::CR_A] = P::cont("Creative A", s::DEFAULTS[s::CR_A], PERCENT);
+    p[s::CR_B] = P::cont("Creative B", s::DEFAULTS[s::CR_B], PERCENT);
     p[s::CR_MIX] = P::cont("Creative Mix", s::DEFAULTS[s::CR_MIX], PERCENT);
     p[s::CR_EVERY] = P::menu(
-        "Creative Every",
+        "Creative When",
         0.0,
-        &["Always", "1 Beat", "2 Beats", "1 Bar", "2 Bars", "4 Bars"],
+        &["Always", "Steps", "Accents", "Fill"],
     );
+    p[s::CR_STEPS0] = P::plain("Creative Steps 1-8", 0.0);
+    p[s::CR_STEPS0 + 1] = P::plain("Creative Steps 9-16", 0.0);
     p[s::CR_LEN] = P::cont("Creative Length", s::DEFAULTS[s::CR_LEN], PERCENT);
     p[s::CR_CHANCE] = P::cont("Creative Chance", 1.0, PERCENT);
     p[s::ACC_CR] = P::cont("Creative Accent", 0.0, PERCENT);
@@ -334,6 +336,21 @@ static PARAM_SPECS: [P; s::PARAMS] = {
     while a < s::FX_TARGETS.len() {
         p[s::LFO2_AMT0 + a] = P::cont("FX LFO Depth", 0.5, BIPOLAR);
         a += 1;
+    }
+    let mut v = 0;
+    while v < 4 {
+        p[s::FX_VIEW0 + v] = P::menu(
+            "FX View",
+            (v * 2) as f32 / 9.0,
+            &["D", "D2", "R", "R2", "S", "S2", "M", "M2", "C", "C2"],
+        );
+        v += 1;
+    }
+    // The second set of the FX knobs (a category in two places) is a copy of the first.
+    let mut k = 0;
+    while k < s::FX_SET_A.len() {
+        p[s::FX_B0 + k] = p[s::FX_SET_A[k]];
+        k += 1;
     }
     p
 };

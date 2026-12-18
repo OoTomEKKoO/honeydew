@@ -179,7 +179,55 @@ pub const FX_TARGETS: [(usize, &str); 15] = [
     (CR_B, "CREATIVE B"),
     (CR_MIX, "CREATIVE MIX"),
 ];
-pub const PARAMS: usize = LFO2_AMT0 + FX_TARGETS.len();
+/// The second set of the FX knobs, for a category that two places hold (a Drive twice in a row): the same 29 params in
+/// the order of [`FX_SET_A`], so that `FX_B0 + k` is the second copy of `FX_SET_A[k]`.
+pub const FX_B0: usize = LFO2_AMT0 + FX_TARGETS.len();
+pub const FX_SET_A: [usize; 29] = [
+    DIST_MODE,
+    9,
+    8,
+    DRIVE_LP,
+    DIST_MIX,
+    10,
+    ACC_FX, // drive: mode, drive, HP, LP, mix, volume, accent
+    RES_MODE,
+    RES_FREQ,
+    RES_FB,
+    RES_MIX,
+    ACC_FX + 1, // resonator
+    SHIFT_MODE,
+    SHIFT_AMT,
+    SHIFT_MIX,
+    ACC_FX + 2, // shift
+    MOD_MODE,
+    MOD_RATE,
+    MOD_DEPTH,
+    MOD_MIX,
+    ACC_FX + 3, // space
+    CR_MODE,
+    CR_A,
+    CR_B,
+    CR_MIX,
+    CR_EVERY,
+    CR_LEN,
+    CR_CHANCE,
+    ACC_CR, // creative
+];
+/// Which steps trigger the creative stage (WHEN = Steps): 16 bits over two params of eight each (steps 1 … 8, 9 … 16).
+pub const CR_STEPS0: usize = FX_B0 + FX_SET_A.len();
+/// Panel only: what each of the four places shows, `category * 2 + set` (set 1 when an earlier place holds the same
+/// category). The panel writes it every frame; the engine never reads it.
+pub const FX_VIEW0: usize = CR_STEPS0 + 2;
+pub const PARAMS: usize = FX_VIEW0 + 4;
+/// The bits of the creative steps: bit `i` is step `i`.
+pub fn cr_steps(params: &[f32]) -> u16 {
+    let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u16;
+    byte(params[CR_STEPS0]) | byte(params[CR_STEPS0 + 1]) << 8
+}
+/// The two params of a step mask.
+pub fn cr_steps_params(mask: u16) -> [f32; 2] {
+    [f32::from(mask & 255) / 255.0, f32::from(mask >> 8) / 255.0]
+}
 /// How many fills there are.
 pub const FILLS: usize = 16;
 /// How many seeds the Seed switch has.
@@ -496,18 +544,17 @@ const fn defaults() -> [f32; PARAMS] {
         d[LFO_AMT0 + a] = 0.5;
         a += 1;
     }
-    d[DRIVE_LP] = 1.0;
+    d[DRIVE_LP] = 0.0;
     let mut k = 0;
     while k < 4 {
         d[FX_SLOT0 + k] = k as f32 / 4.0;
         k += 1;
     }
-    d[CR_A] = 0.5;
-    d[CR_B] = 0.5;
-    d[CR_MIX] = 0.6;
-    d[CR_LEN] = 0.5;
     d[CR_CHANCE] = 1.0;
     d[LFO2_RATE] = 0.5;
+    d[CR_MIX] = 1.0;
+    d[CR_A] = 0.67;
+    d[CR_B] = 0.3;
     let mut a = 0;
     while a < FX_TARGETS.len() {
         d[LFO2_AMT0 + a] = 0.5;
@@ -534,6 +581,17 @@ const fn defaults() -> [f32; PARAMS] {
             s += 1;
         }
         slot += 1;
+    }
+    let mut v = 0;
+    while v < 4 {
+        d[FX_VIEW0 + v] = (v * 2) as f32 / 9.0;
+        v += 1;
+    }
+    // The second copy of the FX knobs starts like the first.
+    let mut k = 0;
+    while k < FX_SET_A.len() {
+        d[FX_B0 + k] = d[FX_SET_A[k]];
+        k += 1;
     }
     d
 }
@@ -675,7 +733,10 @@ pub struct Sting {
     /// (in steps); a ratchet is a double (the step's own hit and this one).
     retrig: Option<(f64, u8, f32, f64)>,
     view: [f32; VIEW],
-    fx: crate::sting_fx::StingFx,
+    /// One engine for each of the four places (each keeps its own tails), and what the step that sounds is for the
+    /// creative triggers: in the picked steps, accented, in a fill.
+    fxs: [crate::sting_fx::StingFx; 4],
+    cr_hit: [bool; 3],
     /// The LFO: its free-running phase and what it adds to each of [`LFO_TARGETS`] (depth × signal).
     lfo_phase: [f64; 2],
     mods: [f32; 11],
@@ -713,7 +774,8 @@ impl Sting {
                 v[1] = STEPS as f32;
                 v
             },
-            fx: crate::sting_fx::StingFx::new(sample_rate.max(1.0)),
+            fxs: std::array::from_fn(|_| crate::sting_fx::StingFx::new(sample_rate.max(1.0))),
+            cr_hit: [false; 3],
             lfo_phase: [0.0; 2],
             mods: [0.0; 11],
             mods2: [0.0; FX_TARGETS.len()],
@@ -909,44 +971,73 @@ impl Sting {
         }
     }
 
-    /// The FX page's settings now.
-    fn fx_settings(&self, beat: f64, beat_step: f64) -> crate::sting_fx::FxSettings {
-        let at = |param: usize| (self.p(param) + self.modulation(param)).clamp(0.0, 1.0);
+    /// Param `k` of the FX knob set `inst` (0 the first, 1 the second copy), the LFOs' offsets on the first.
+    fn fxp(&self, inst: usize, k: usize) -> f32 {
+        if inst == 0 {
+            let a = FX_SET_A[k];
+            (self.p(a) + self.modulation(a)).clamp(0.0, 1.0)
+        } else {
+            self.p(FX_B0 + k)
+        }
+    }
+
+    /// The settings of one place of the FX page: its category `cat` (0 drive … 4 creative) with the knob set `inst`.
+    /// The engine of a place runs that one category.
+    fn fx_settings(
+        &self,
+        inst: usize,
+        cat: u8,
+        beat: f64,
+        beat_step: f64,
+    ) -> crate::sting_fx::FxSettings {
+        let f = |k: usize| self.fxp(inst, k);
+        let item = |k: usize, top: f32| ((f(k) * top).round() as u8).min(top as u8);
+        // The 303's diode chain is in the voice, so only the first set has it.
+        let grit = if inst == 0 {
+            self.grit_mode()
+        } else {
+            match item(0, 5.0) {
+                2 => 0,
+                m => m,
+            }
+        };
+        let when = item(25, 3.0);
+        let trigger = match when {
+            1 => self.cr_hit[0],
+            2 => self.cr_hit[1],
+            3 => self.cr_hit[2],
+            _ => false,
+        };
         crate::sting_fx::FxSettings {
             on: self.p(FX_ON) >= 0.5,
-            grit: self.grit_mode(),
-            drive: at(9),
-            drive_hp: at(8),
-            drive_lp: at(DRIVE_LP),
-            grit_mix: at(DIST_MIX),
-            vol: self.p(10),
-            res: ((self.p(RES_MODE) * 9.0).round() as u8).min(9),
-            res_freq: at(RES_FREQ),
-            res_fb: at(RES_FB),
-            res_mix: at(RES_MIX),
-            shift: ((self.p(SHIFT_MODE) * 4.0).round() as u8).min(4),
-            shift_amt: at(SHIFT_AMT),
-            shift_mix: at(SHIFT_MIX),
-            space: ((self.p(MOD_MODE) * 3.0).round() as u8).min(3),
-            rate: at(MOD_RATE),
-            depth: at(MOD_DEPTH),
-            space_mix: at(MOD_MIX),
+            grit,
+            drive: f(1),
+            drive_hp: f(2),
+            // The knob is how far the low-pass is closed (0 open); the engine's value is how open it is.
+            drive_lp: 1.0 - f(3),
+            grit_mix: f(4),
+            vol: f(5),
+            res: item(7, 9.0),
+            res_freq: f(8),
+            res_fb: f(9),
+            res_mix: f(10),
+            shift: item(12, 4.0),
+            shift_amt: f(13),
+            shift_mix: f(14),
+            space: item(16, 3.0),
+            rate: f(17),
+            depth: f(18),
+            space_mix: f(19),
             accent: f32::from(u8::from(self.accent_on)),
-            acc: [
-                self.p(ACC_FX),
-                self.p(ACC_FX + 1),
-                self.p(ACC_FX + 2),
-                self.p(ACC_FX + 3),
-                self.p(ACC_CR),
-            ],
-            order: self.fx_order(),
-            creative: ((self.p(CR_MODE) * 3.0).round() as u8).min(3),
-            cr_a: at(CR_A),
-            cr_b: at(CR_B),
-            cr_mix: at(CR_MIX),
-            cr_every: ((self.p(CR_EVERY) * 5.0).round() as u8).min(5),
-            cr_len: self.p(CR_LEN),
-            cr_chance: self.p(CR_CHANCE),
+            acc: [f(6), f(11), f(15), f(20), 0.0],
+            order: [cat, 9, 9, 9],
+            creative: item(21, 3.0),
+            cr_a: f(22),
+            cr_b: f(23),
+            cr_mix: f(24),
+            cr_when: when,
+            cr_trigger: trigger,
+            cr_chance: f(27),
             beat,
             beat_step,
             cr_capture: false,
@@ -962,11 +1053,18 @@ impl Sting {
         if slots == [0, 1, 2, 3] { legacy } else { slots }
     }
 
-    /// The FX page on the block the voice rendered.
+    /// The FX page on the block the voice rendered: the four places in turn, each with the knob set of its category (a
+    /// category that an earlier place holds too uses the second set, so that it can be set differently).
     fn apply_fx(&mut self, left: &mut [f32], right: &mut [f32], beat: f64, beat_step: f64) {
         self.update_lfo2(beat, left.len());
-        let settings = self.fx_settings(beat, beat_step);
-        self.fx.process(left, right, &settings);
+        let order = self.fx_order();
+        let mut seen = [0usize; 5];
+        for (place, &cat) in order.iter().enumerate() {
+            let inst = seen[usize::from(cat)].min(1);
+            seen[usize::from(cat)] += 1;
+            let settings = self.fx_settings(inst, cat, beat, beat_step);
+            self.fxs[place].process(left, right, &settings);
+        }
     }
 
     fn rate(&self) -> f64 {
@@ -1138,6 +1236,12 @@ impl Sting {
         self.retrig = None;
         let key_before = self.sounding.map(|(k, _)| k);
         self.accent_on = !step.rest && step.accent;
+        // What the creative stage can trigger on: this step is one the page picked, accented, or in a fill.
+        self.cr_hit = [
+            cr_steps(&self.params) >> at & 1 == 1,
+            !step.rest && step.accent,
+            in_fill,
+        ];
         if step.rest {
             self.prev_hold = false;
             if let Some(k) = key_before {
@@ -1978,6 +2082,35 @@ mod tests {
         let mut sting = two_steps(Step::note(0, false, false), false, 1.0);
         sting.set_parameter(LFO_AMT0, 1.0);
         assert!(sting.mods2.iter().all(|&m| m == 0.0));
+    }
+
+    #[test]
+    fn a_category_can_stand_in_two_places_and_the_second_has_its_own_knobs() {
+        let render_with = |second: f32| {
+            let mut sting = two_steps(Step::note(0, false, false), false, 1.0);
+            sting.set_parameter(DIST_MODE, 0.2);
+            sting.set_parameter(9, 0.5);
+            // Drive in places 1 and 2; the second one is the second set (a clip, set by `second`).
+            for (n, cat) in [0.0, 0.0, 0.25, 0.5].iter().enumerate() {
+                sting.set_parameter(FX_SLOT0 + n, *cat);
+            }
+            sting.set_parameter(FX_B0, 0.6);
+            sting.set_parameter(FX_B0 + 1, second);
+            render(&mut sting, 1.0)
+        };
+        let (soft, hard) = (render_with(0.05), render_with(0.9));
+        assert!(soft.iter().chain(&hard).all(|v| v.is_finite()));
+        let diff: f32 = soft.iter().zip(&hard).map(|(a, b)| (a - b).abs()).sum();
+        assert!(diff > 1.0, "the second Drive's knob does nothing");
+    }
+
+    #[test]
+    fn the_creative_steps_are_kept_in_two_params_and_trigger_by_step() {
+        let mut params = [0.0f32; PARAMS];
+        let [a, b] = cr_steps_params(0b1010_0000_0000_0101);
+        params[CR_STEPS0] = a;
+        params[CR_STEPS0 + 1] = b;
+        assert_eq!(cr_steps(&params), 0b1010_0000_0000_0101);
     }
 
     #[test]

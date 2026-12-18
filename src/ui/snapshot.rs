@@ -4478,6 +4478,20 @@ fn the_real_sting_card_is_written_as_pictures() {
             None,
             None,
         );
+        // The same with EXPAND off: the card grows for the chain's grid.
+        chained.params[st::EXPAND_VIEW] = 0.0;
+        let height = crate::panels::fx_sting_card_height(
+            &chained.params,
+            PREVIEW_STATE.with(|p| p.borrow().0),
+        );
+        render_card(
+            "real_sting_chain_compact",
+            &mut chained,
+            "STING",
+            height,
+            None,
+            None,
+        );
     }
     // A few LFO routes, ties and a mapped FX target for the pictures.
     use honeydew_audio::sting as st;
@@ -4500,13 +4514,20 @@ fn the_real_sting_card_is_written_as_pictures() {
     let height =
         crate::panels::fx_sting_card_height(&module.params, PREVIEW_STATE.with(|p| p.borrow().0));
     render_card("real_sting_fx", &mut module, "STING", height, None, None);
-    // The places set by hand: Creative (granular, every bar) first, then Space, Drive and Resonator.
-    for (n, cat) in [4.0, 3.0, 0.0, 1.0].iter().enumerate() {
+    // The places set by hand: Creative (grain, on picked steps) first, then Space, and Drive twice in a row (the second
+    // with its own knobs).
+    for (n, cat) in [4.0, 3.0, 0.0, 0.0].iter().enumerate() {
         module.params[st::FX_SLOT0 + n] = cat / 4.0;
     }
-    module.params[st::CR_MODE] = 2.0 / 3.0;
-    module.params[st::CR_EVERY] = 3.0 / 5.0;
-    module.params[st::DRIVE_LP] = 0.6;
+    module.params[st::CR_MODE] = 1.0;
+    module.params[st::CR_EVERY] = 1.0 / 3.0;
+    let [a, b] = st::cr_steps_params(0b0010_0010_1000_1001);
+    module.params[st::CR_STEPS0] = a;
+    module.params[st::CR_STEPS0 + 1] = b;
+    module.params[st::DRIVE_LP] = 0.25;
+    module.params[8] = 0.15;
+    module.params[st::FX_B0 + 3] = 0.4;
+    module.params[st::FX_B0 + 2] = 0.3;
     let height =
         crate::panels::fx_sting_card_height(&module.params, PREVIEW_STATE.with(|p| p.borrow().0));
     render_card(
