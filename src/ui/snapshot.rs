@@ -5338,23 +5338,197 @@ fn the_flux_synth_draft_is_written_as_pictures() {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// Draft: "Padlab" (working title) – a sampler/drum machine with its own step sequencer, trig conditions and per-step
-// parameter locks that live inside the module (so they never fight the song's automation). Pure painter drawing.
+// Draft v2: "Padlab" (working title) – a sampler/drum machine with its own step sequencer, trig conditions and
+// per-step parameter locks that live inside the module. Hardware look: lit LCD, raised keys with LEDs, glowing
+// knobs. Colours stay the app's graphite and orange; cyan marks everything that is a per-step lock.
+// Pure painter drawing, so the pictures show layout, colour and depth, not real DSP.
 // ---------------------------------------------------------------------------------------------------------------
 
-/// A tiny deterministic noise in -1..1 for the sample picture.
-fn padlab_noise(i: usize) -> f32 {
-    let mut x = (i as u32).wrapping_mul(2654435761).wrapping_add(12345);
-    x ^= x >> 13;
-    x = x.wrapping_mul(0x5bd1e995);
-    x ^= x >> 15;
-    (x % 2000) as f32 / 1000.0 - 1.0
+const HW_BODY: Color32 = Color32::from_rgb(33, 36, 44);
+const HW_KEY: Color32 = Color32::from_rgb(58, 62, 74);
+const HW_LCD: Color32 = Color32::from_rgb(16, 14, 12);
+const HW_AMBER: Color32 = Color32::from_rgb(255, 150, 50);
+
+/// A soft glow: stacked translucent discs.
+fn hw_glow(p: &egui::Painter, c: egui::Pos2, r: f32, col: Color32, strength: f32) {
+    for i in 0..7 {
+        let k = i as f32 / 6.0;
+        p.circle_filled(c, r * (1.0 - 0.6 * k), col.gamma_multiply(0.05 * strength));
+    }
 }
 
-/// A step pad. `on` = trig set, `play` = playhead is here, `held` = the step being edited, `locks` = it carries
-/// parameter locks, `cond` = the trig condition text shown under it.
+/// A raised hardware key: drop shadow, body, light top half, dark bottom edge; an optional LED on top.
 #[allow(clippy::too_many_arguments)]
-fn padlab_pad(
+fn hw_key(
+    p: &egui::Painter,
+    u: f32,
+    r: Rect,
+    lit: Option<Color32>,
+    led: bool,
+    label: &str,
+    size: f32,
+) {
+    let rad = (0.35 * u) as u8;
+    p.rect_filled(
+        r.translate(vec2(0.0, 0.14 * u)).expand(0.04 * u),
+        0.4 * u,
+        Color32::from_black_alpha(130),
+    );
+    let body = match lit {
+        Some(c) => c.gamma_multiply(0.55),
+        None => HW_KEY,
+    };
+    p.rect_filled(r, 0.38 * u, body);
+    let top = Rect::from_min_max(r.min, pos2(r.max.x, r.center().y));
+    p.rect_filled(
+        top,
+        egui::CornerRadius {
+            nw: rad,
+            ne: rad,
+            sw: 0,
+            se: 0,
+        },
+        Color32::from_white_alpha(20),
+    );
+    p.line_segment(
+        [
+            pos2(r.min.x + 0.3 * u, r.max.y - 0.06 * u),
+            pos2(r.max.x - 0.3 * u, r.max.y - 0.06 * u),
+        ],
+        egui::Stroke::new(0.08 * u, Color32::from_black_alpha(110)),
+    );
+    if let Some(c) = lit {
+        hw_glow(p, r.center(), r.width().max(r.height()) * 0.55, c, 0.6);
+        p.rect_stroke(
+            r,
+            0.38 * u,
+            egui::Stroke::new(0.1 * u, c),
+            egui::StrokeKind::Inside,
+        );
+    }
+    if led {
+        let c = pos2(r.center().x, r.min.y + 0.3 * u);
+        let col = lit.unwrap_or(HW_AMBER);
+        hw_glow(p, c, 0.7 * u, col, 1.6);
+        p.circle_filled(c, 0.1 * u, col);
+    }
+    if !label.is_empty() {
+        t(
+            p,
+            u,
+            r.center() + vec2(0.0, 0.05 * u),
+            egui::Align2::CENTER_CENTER,
+            label,
+            size,
+            Color32::from_gray(232),
+        );
+    }
+}
+
+/// The lit display: black glass with amber scan lines and a thin bezel.
+fn hw_lcd(p: &egui::Painter, u: f32, r: Rect) {
+    p.rect_filled(r.expand(0.12 * u), 0.55 * u, Color32::from_rgb(22, 24, 30));
+    p.rect_filled(r, 0.45 * u, HW_LCD);
+    let mut y = r.min.y + 0.3 * u;
+    while y < r.max.y - 0.2 * u {
+        p.line_segment(
+            [pos2(r.min.x + 0.3 * u, y), pos2(r.max.x - 0.3 * u, y)],
+            egui::Stroke::new(0.5_f32, Color32::from_rgba_unmultiplied(255, 150, 50, 7)),
+        );
+        y += 0.28 * u;
+    }
+}
+
+/// A knob with a recessed ring, glowing value arc, a lit cap and its letter; `lock` draws the cyan locked value and
+/// keeps the base value as a tick.
+#[allow(clippy::too_many_arguments)]
+fn hw_knob(
+    p: &egui::Painter,
+    u: f32,
+    c: egui::Pos2,
+    r: f32,
+    base: f32,
+    lock: Option<f32>,
+    letter: &str,
+    label: &str,
+    shown: &str,
+) {
+    use std::f32::consts::PI;
+    let (a0, span) = (0.75 * PI, 1.5 * PI);
+    let v = lock.unwrap_or(base);
+    let ink = if lock.is_some() { FLUX_CYAN } else { HW_AMBER };
+    let arc = |from: f32, to: f32, rad: f32, col: Color32, w: f32| {
+        let pts: Vec<_> = (0..=30)
+            .map(|i| {
+                let a = a0 + span * (from + (to - from) * i as f32 / 30.0);
+                c + vec2(a.cos(), a.sin()) * rad
+            })
+            .collect();
+        p.add(egui::Shape::line(pts, egui::Stroke::new(w, col)));
+    };
+    p.circle_filled(
+        c + vec2(0.0, 0.12 * u),
+        r * 1.18,
+        Color32::from_black_alpha(120),
+    );
+    p.circle_filled(c, r * 1.18, Color32::from_rgb(20, 22, 28));
+    arc(0.0, 1.0, r * 1.02, Color32::from_rgb(44, 47, 58), 0.22 * u);
+    arc(0.0, v, r * 1.02, ink.gamma_multiply(0.25), 0.55 * u);
+    arc(0.0, v, r * 1.02, ink, 0.22 * u);
+    // The cap: stacked discs fake a lit dome.
+    for (k, g) in [(1.0, 46u8), (0.88, 62), (0.72, 74), (0.5, 84)] {
+        p.circle_filled(
+            c - vec2(0.0, 0.05 * u * (1.0 - k)),
+            r * 0.8 * k,
+            Color32::from_gray(g),
+        );
+    }
+    let a = a0 + span * v;
+    let d = vec2(a.cos(), a.sin());
+    p.line_segment(
+        [c + d * r * 0.3, c + d * r * 0.72],
+        egui::Stroke::new(0.17 * u, ink),
+    );
+    if lock.is_some() {
+        let a = a0 + span * base;
+        let d = vec2(a.cos(), a.sin());
+        p.line_segment(
+            [c + d * r * 1.3, c + d * r * 1.55],
+            egui::Stroke::new(0.13 * u, HW_AMBER),
+        );
+    }
+    t(
+        p,
+        u,
+        c + vec2(-r * 1.0, -r * 1.0),
+        egui::Align2::CENTER_CENTER,
+        letter,
+        0.42,
+        Color32::from_gray(120),
+    );
+    t(
+        p,
+        u,
+        c + vec2(0.0, r * 1.55 + 0.45 * u),
+        egui::Align2::CENTER_CENTER,
+        label,
+        0.52,
+        Color32::from_gray(230),
+    );
+    t(
+        p,
+        u,
+        c + vec2(0.0, r * 1.55 + 1.15 * u),
+        egui::Align2::CENTER_CENTER,
+        shown,
+        0.5,
+        ink,
+    );
+}
+
+/// A step key: tall pad with its LED on top, the number, the condition tag and a corner mark for locks.
+#[allow(clippy::too_many_arguments)]
+fn hw_pad(
     p: &egui::Painter,
     u: f32,
     r: Rect,
@@ -5365,45 +5539,43 @@ fn padlab_pad(
     locks: bool,
     cond: &str,
 ) {
-    let fill = if on {
-        FLUX_ORANGE.gamma_multiply(0.30)
-    } else {
-        Color32::from_rgb(54, 58, 72)
-    };
-    p.rect_filled(r, 0.4 * u, fill);
-    let (stroke, w) = if held {
-        (FLUX_CYAN, 0.16 * u)
-    } else if play {
-        (Color32::from_gray(245), 0.14 * u)
+    let lit = if held {
+        Some(FLUX_CYAN)
     } else if on {
-        (FLUX_ORANGE, 0.12 * u)
+        Some(FLUX_ORANGE)
     } else {
-        (Color32::from_rgb(70, 75, 92), 0.06 * u)
+        None
     };
-    p.rect_stroke(
-        r,
-        0.4 * u,
-        egui::Stroke::new(w, stroke),
-        egui::StrokeKind::Inside,
-    );
+    hw_key(p, u, r, lit, on || held, "", 0.0);
+    if play {
+        p.rect_stroke(
+            r.expand(0.1 * u),
+            0.45 * u,
+            egui::Stroke::new(0.1 * u, Color32::from_gray(250)),
+            egui::StrokeKind::Outside,
+        );
+    }
     t(
         p,
         u,
-        r.center(),
+        r.center() + vec2(0.0, 0.35 * u),
         egui::Align2::CENTER_CENTER,
         &n.to_string(),
         0.62,
-        if on {
-            Color32::from_gray(245)
+        if on || held {
+            Color32::WHITE
         } else {
-            Color32::from_gray(140)
+            Color32::from_gray(150)
         },
     );
     if locks {
-        // The lock mark: a small cyan corner triangle.
         let c = r.right_top();
         p.add(egui::Shape::convex_polygon(
-            vec![c, c + vec2(-0.55 * u, 0.0), c + vec2(0.0, 0.55 * u)],
+            vec![
+                c + vec2(-0.2 * u, 0.0),
+                c + vec2(-0.7 * u, 0.0),
+                c + vec2(-0.2 * u, 0.5 * u),
+            ],
             FLUX_CYAN,
             egui::Stroke::NONE,
         ));
@@ -5412,100 +5584,30 @@ fn padlab_pad(
         t(
             p,
             u,
-            pos2(r.center().x, r.max.y + 0.3 * u),
+            pos2(r.center().x, r.max.y - 0.45 * u),
             egui::Align2::CENTER_CENTER,
             cond,
-            0.38,
-            FLUX_ORANGE,
+            0.36,
+            if on { Color32::WHITE } else { HW_AMBER },
         );
     }
 }
 
-/// One of the eight page knobs: the base value (orange arc) and, when the held step locks it, the locked value as a
-/// cyan arc with the base kept as a small tick, so you see what the lock changes.
-#[allow(clippy::too_many_arguments)]
-fn padlab_knob(
-    p: &egui::Painter,
-    u: f32,
-    c: egui::Pos2,
-    letter: &str,
-    label: &str,
-    shown: &str,
-    base: f32,
-    lock: Option<f32>,
-) {
-    let v = lock.unwrap_or(base);
-    flux_knob(
-        p,
-        u,
-        c,
-        0.95 * u,
-        v,
-        "",
-        if lock.is_some() {
-            FLUX_CYAN
-        } else {
-            FLUX_ORANGE
-        },
-        None,
-    );
-    t(
-        p,
-        u,
-        c,
-        egui::Align2::CENTER_CENTER,
-        letter,
-        0.62,
-        Color32::from_gray(150),
-    );
-    if lock.is_some() {
-        use std::f32::consts::PI;
-        let a = 0.75 * PI + 1.5 * PI * base;
-        let d = vec2(a.cos(), a.sin());
-        p.line_segment(
-            [c + d * 0.95 * u * 1.12, c + d * 0.95 * u * 1.38],
-            egui::Stroke::new(0.11 * u, FLUX_ORANGE),
-        );
-    }
-    t(
-        p,
-        u,
-        c + vec2(0.0, 1.95 * u),
-        egui::Align2::CENTER_CENTER,
-        label,
-        0.55,
-        Color32::from_gray(225),
-    );
-    t(
-        p,
-        u,
-        c + vec2(0.0, 2.65 * u),
-        egui::Align2::CENTER_CENTER,
-        shown,
-        0.5,
-        if lock.is_some() {
-            FLUX_CYAN
-        } else {
-            FLUX_ORANGE
-        },
-    );
-}
-
-fn padlab_head(p: &egui::Painter, u: f32, o: Rect) {
+fn hw_head(p: &egui::Painter, u: f32, o: Rect) {
     t(
         p,
         u,
         o.min + vec2(0.3 * u, 0.9 * u),
         egui::Align2::LEFT_CENTER,
         "PADLAB",
-        1.15,
-        Color32::from_gray(240),
+        1.2,
+        Color32::from_gray(245),
     );
     chip(
         p,
         u,
-        ur(o, u, 6.6, 0.4, 6.4, 1.0),
-        "SAMPLER + SEQUENCER",
+        ur(o, u, 6.9, 0.35, 5.6, 1.1),
+        "SAMPLER + SEQ",
         true,
         FLUX_ORANGE,
     );
@@ -5515,118 +5617,166 @@ fn padlab_head(p: &egui::Painter, u: f32, o: Rect) {
         o.min + vec2(o.width() - 0.3 * u, 0.9 * u),
         egui::Align2::RIGHT_CENTER,
         "WORKING TITLE",
-        0.5,
-        Color32::from_gray(120),
+        0.46,
+        Color32::from_gray(110),
     );
     let bar = ur(o, u, 0.0, 1.9, 17.0, 1.5);
-    p.rect_filled(bar, 0.4 * u, FLUX_WELL);
+    hw_lcd(p, u, bar);
     t(
         p,
         u,
         bar.center(),
         egui::Align2::CENTER_CENTER,
-        "Kit 01 - Tape Grit",
-        0.6,
-        Color32::from_gray(225),
+        "KIT 01  TAPE GRIT",
+        0.62,
+        HW_AMBER,
     );
-    for (x, s) in [(0.7, "<"), (16.3, ">")] {
+    for (x, s) in [(0.8, "<"), (16.2, ">")] {
         t(
             p,
             u,
             bar.min + vec2(x * u, 0.75 * u),
             egui::Align2::CENTER_CENTER,
             s,
-            0.7,
-            Color32::from_gray(170),
+            0.75,
+            HW_AMBER,
         );
     }
 }
 
+/// The amber wave with start / loop / end markers inside `r`.
+fn hw_wave(p: &egui::Painter, u: f32, r: Rect) {
+    let n = 230;
+    for i in 0..n {
+        let x = i as f32 / n as f32;
+        let env = (-x * 5.0).exp() * (1.0 - (-x * 80.0).exp());
+        let a = (0.2 + 0.8 * padlab_noise(i).abs()) * env;
+        let px = r.min.x + r.width() * x;
+        p.line_segment(
+            [
+                pos2(px, r.center().y - a * r.height() * 0.48),
+                pos2(px, r.center().y + a * r.height() * 0.48),
+            ],
+            egui::Stroke::new(r.width() / n as f32 + 0.5, HW_AMBER),
+        );
+    }
+    for (x, tag) in [(0.04, "S"), (0.55, "L"), (0.9, "E")] {
+        let px = r.min.x + r.width() * x;
+        p.line_segment(
+            [pos2(px, r.min.y), pos2(px, r.max.y)],
+            egui::Stroke::new(0.1 * u, Color32::from_gray(245)),
+        );
+        let tag_r = Rect::from_center_size(pos2(px, r.min.y + 0.35 * u), vec2(0.7 * u, 0.7 * u));
+        p.rect_filled(tag_r, 0.12 * u, Color32::from_gray(245));
+        t(
+            p,
+            u,
+            tag_r.center(),
+            egui::Align2::CENTER_CENTER,
+            tag,
+            0.4,
+            Color32::BLACK,
+        );
+    }
+}
+
+/// A deterministic noise in -1..1 for the sample picture.
+fn padlab_noise(i: usize) -> f32 {
+    let mut x = (i as u32).wrapping_mul(2654435761).wrapping_add(12345);
+    x ^= x >> 13;
+    x = x.wrapping_mul(0x5bd1e995);
+    x ^= x >> 15;
+    (x % 2000) as f32 / 1000.0 - 1.0
+}
+
+const PAD_CONDS: [(usize, &str); 4] = [(4, "1:2"), (8, "PRE"), (12, "NEI"), (14, "FILL")];
+const PAD_ON: [usize; 7] = [0, 4, 6, 8, 10, 12, 14];
+
 fn draft_padlab_main(name: &str) {
-    render_drawing(name, 17.0, 36.0, &|p, u, o| {
-        p.rect_filled(o.expand(0.5 * u), 0.8 * u, CARD);
-        padlab_head(p, u, o);
-        // --- the sample window: track chip, name, wave with start / loop / end, the two small machine icons ---
-        let wp = ur(o, u, 0.0, 3.7, 17.0, 5.6);
-        flux_panel(p, u, wp, "", None);
-        chip(
+    render_drawing(name, 17.0, 39.6, &|p, u, o| {
+        p.rect_filled(o.expand(0.5 * u), 0.8 * u, HW_BODY);
+        hw_head(p, u, o);
+        // --- the display: track tag, sample name bar, wave, and the signal chain as three small icons ---
+        let lcd = ur(o, u, 0.0, 3.8, 17.0, 6.4);
+        hw_lcd(p, u, lcd);
+        let tag = ur(o, u, 0.5, 4.2, 2.6, 2.0);
+        p.rect_filled(tag, 0.3 * u, HW_AMBER);
+        t(
             p,
             u,
-            ur(o, u, 0.4, 4.1, 2.4, 1.5),
-            "T1  KICK",
-            true,
-            FLUX_ORANGE,
+            tag.center() - vec2(0.0, 0.4 * u),
+            egui::Align2::CENTER_CENTER,
+            "T1",
+            0.8,
+            Color32::BLACK,
         );
         t(
             p,
             u,
-            o.min + vec2(3.2 * u, 4.85 * u),
+            tag.center() + vec2(0.0, 0.55 * u),
+            egui::Align2::CENTER_CENTER,
+            "KICK",
+            0.45,
+            Color32::BLACK,
+        );
+        let nm = ur(o, u, 3.4, 4.2, 13.1, 1.1);
+        p.rect_filled(nm, 0.2 * u, HW_AMBER);
+        t(
+            p,
+            u,
+            nm.min + vec2(0.4 * u, 0.55 * u),
             egui::Align2::LEFT_CENTER,
-            "BD_hard_01",
-            0.7,
-            Color32::from_gray(235),
+            "BD_HARD_01",
+            0.62,
+            Color32::BLACK,
         );
         t(
             p,
             u,
-            o.min + vec2(16.6 * u, 4.85 * u),
+            nm.max - vec2(0.4 * u, 0.55 * u),
             egui::Align2::RIGHT_CENTER,
-            "16 bit  48 kHz  stereo",
-            0.48,
-            Color32::from_gray(140),
+            "16B 48K ST",
+            0.46,
+            Color32::BLACK,
         );
-        let wd = ur(o, u, 0.4, 5.9, 16.2, 3.0);
-        p.rect_filled(wd, 0.4 * u, FLUX_WELL);
-        let inner = wd.shrink(0.25 * u);
-        let n = 220;
-        for i in 0..n {
-            let x = i as f32 / n as f32;
-            let env = (-x * 5.5).exp() * (1.0 - (-x * 90.0).exp());
-            let a = (0.15 + 0.85 * padlab_noise(i).abs()) * env;
-            let px = inner.min.x + inner.width() * x;
-            p.line_segment(
-                [
-                    pos2(px, inner.center().y - a * inner.height() * 0.46),
-                    pos2(px, inner.center().y + a * inner.height() * 0.46),
-                ],
-                egui::Stroke::new(inner.width() / n as f32 + 0.4, FLUX_ORANGE),
+        for (i, s) in ["SRC", "FLTR", "AMP"].iter().enumerate() {
+            let r = ur(o, u, 3.4 + 4.45 * i as f32, 5.45, 4.2, 0.8);
+            p.rect_stroke(
+                r,
+                0.2 * u,
+                egui::Stroke::new(
+                    0.07 * u,
+                    HW_AMBER.gamma_multiply(if i == 0 { 1.0 } else { 0.45 }),
+                ),
+                egui::StrokeKind::Inside,
             );
-        }
-        // Start, loop point and length markers with their handles.
-        for (x, col, s) in [
-            (0.04, Color32::from_gray(235), "S"),
-            (0.55, FLUX_VIOLET, "L"),
-            (0.88, Color32::from_gray(235), "E"),
-        ] {
-            let px = inner.min.x + inner.width() * x;
-            p.line_segment(
-                [pos2(px, inner.min.y), pos2(px, inner.max.y)],
-                egui::Stroke::new(0.1 * u, col),
-            );
-            p.circle_filled(pos2(px, inner.min.y + 0.1 * u), 0.3 * u, col);
             t(
                 p,
                 u,
-                pos2(px, inner.min.y + 0.1 * u),
+                r.center(),
                 egui::Align2::CENTER_CENTER,
                 s,
-                0.36,
-                Color32::from_rgb(20, 20, 24),
+                0.42,
+                HW_AMBER.gamma_multiply(if i == 0 { 1.0 } else { 0.6 }),
             );
         }
-        // --- the page tabs ---
-        let pages = ["TRIG", "SRC", "FLTR", "AMP", "LFO", "FX"];
-        for (i, s) in pages.iter().enumerate() {
-            chip(
+        hw_wave(p, u, ur(o, u, 0.5, 6.5, 16.0, 3.4));
+        // --- page keys, the selected one lit ---
+        for (i, s) in ["TRIG", "SRC", "FLTR", "AMP", "LFO", "FX"]
+            .iter()
+            .enumerate()
+        {
+            hw_key(
                 p,
                 u,
-                ur(o, u, 0.0 + 2.85 * i as f32, 9.6, 2.65, 1.3),
-                s,
+                ur(o, u, 2.85 * i as f32 + 0.05, 10.8, 2.6, 1.5),
+                if i == 1 { Some(FLUX_ORANGE) } else { None },
                 i == 1,
-                FLUX_ORANGE,
+                s,
+                0.55,
             );
         }
-        // --- the eight knobs A..H of the page; the held step locks TUNE, START and BITR ---
+        // --- the eight knobs: the held step locks TUNE, START and BITS (cyan, base value as a tick) ---
         let ks: [(&str, &str, &str, f32, Option<f32>); 8] = [
             ("A", "TUNE", "+3.0", 0.5, Some(0.62)),
             ("B", "SAMPLE", "BD 01", 0.2, None),
@@ -5637,273 +5787,257 @@ fn draft_padlab_main(name: &str) {
             ("G", "REVERSE", "OFF", 0.0, None),
             ("H", "LEVEL", "100", 0.78, None),
         ];
-        for (i, (l, name, shown, base, lock)) in ks.iter().enumerate() {
+        for (i, (l, n, sh, b, lk)) in ks.iter().enumerate() {
             let c = pos2(
-                o.min.x + (2.1 + 4.2 * (i % 4) as f32) * u,
-                o.min.y + (12.6 + 5.2 * (i / 4) as f32) * u,
+                o.min.x + (2.1 + 4.27 * (i % 4) as f32) * u,
+                o.min.y + (14.4 + 5.3 * (i / 4) as f32) * u,
             );
-            padlab_knob(p, u, c, l, name, shown, *base, *lock);
+            hw_knob(p, u, c, 1.1 * u, *b, *lk, l, n, sh);
         }
-        // --- the tracks: 16, two rows, each with its name, a mute dot and a level light ---
+        // --- 16 tracks as small keys, two rows ---
         let names = [
             "KICK", "SNARE", "RIM", "CLAP", "HAT", "OPEN", "PERC", "FX", "BASS", "STAB", "VOX",
             "LOOP", "NOISE", "TOM", "CRASH", "RISE",
         ];
         for (i, nm) in names.iter().enumerate() {
-            let (cx, cy) = (2.1 * (i % 8) as f32, 21.4 + 2.2 * (i / 8) as f32);
-            let r = ur(o, u, cx, cy, 2.0, 2.0);
-            p.rect_filled(
-                r,
-                0.35 * u,
-                if i == 0 {
-                    FLUX_ORANGE.gamma_multiply(0.3)
-                } else {
-                    FLUX_PANEL
-                },
+            let r = ur(
+                o,
+                u,
+                2.12 * (i % 8) as f32 + 0.02,
+                24.2 + 2.15 * (i / 8) as f32,
+                1.95,
+                1.85,
             );
-            if i == 0 {
-                p.rect_stroke(
-                    r,
-                    0.35 * u,
-                    egui::Stroke::new(0.12 * u, FLUX_ORANGE),
-                    egui::StrokeKind::Inside,
-                );
-            }
+            hw_key(
+                p,
+                u,
+                r,
+                if i == 0 { Some(FLUX_ORANGE) } else { None },
+                i == 0,
+                "",
+                0.0,
+            );
             t(
                 p,
                 u,
-                r.center() - vec2(0.0, 0.35 * u),
+                r.center() - vec2(0.0, 0.1 * u),
                 egui::Align2::CENTER_CENTER,
                 &format!("T{}", i + 1),
                 0.5,
-                Color32::from_gray(230),
+                Color32::from_gray(235),
             );
             t(
                 p,
                 u,
-                r.center() + vec2(0.0, 0.5 * u),
+                r.center() + vec2(0.0, 0.55 * u),
                 egui::Align2::CENTER_CENTER,
                 nm,
-                0.34,
-                Color32::from_gray(140),
-            );
-            let lv = [0.9, 0.5, 0.2, 0.6, 0.8, 0.0, 0.3, 0.0][i % 8] as f32;
-            p.rect_filled(
-                Rect::from_min_size(
-                    r.min + vec2(0.15 * u, 0.15 * u),
-                    vec2(0.12 * u, 0.9 * u * lv.max(0.05)),
-                ),
-                0.05 * u,
-                FLUX_ORANGE.gamma_multiply(0.8),
+                0.3,
+                Color32::from_gray(150),
             );
         }
-        // --- the held step: its trig sheet in one line, then the 16 pads and the function row ---
-        let sp = ur(o, u, 0.0, 25.9, 17.0, 2.4);
-        flux_panel(p, u, sp, "", Some(FLUX_CYAN));
+        // --- the held step on the display, then the pads and the function keys ---
+        let sd = ur(o, u, 0.0, 28.7, 17.0, 2.0);
+        hw_lcd(p, u, sd);
         t(
             p,
             u,
-            sp.min + vec2(0.5 * u, 0.8 * u),
+            sd.min + vec2(0.5 * u, 0.7 * u),
             egui::Align2::LEFT_CENTER,
-            "STEP 5",
-            0.62,
+            "STEP 05",
+            0.6,
             FLUX_CYAN,
         );
         t(
             p,
             u,
-            sp.min + vec2(0.5 * u, 1.7 * u),
+            sd.min + vec2(0.5 * u, 1.4 * u),
             egui::Align2::LEFT_CENTER,
-            "3 locks",
-            0.45,
-            Color32::from_gray(150),
+            "3 LOCKS",
+            0.4,
+            HW_AMBER.gamma_multiply(0.7),
         );
         for (i, (l, v)) in [
             ("COND", "1:2"),
             ("CHANCE", "75%"),
             ("MICRO", "+12"),
-            ("RETRIG", "1/16 x3"),
+            ("RETRIG", "1/16 X3"),
             ("VEL", "112"),
         ]
         .iter()
         .enumerate()
         {
-            let r = ur(o, u, 3.5 + 2.7 * i as f32, 26.15, 2.5, 1.9);
-            p.rect_filled(r, 0.3 * u, FLUX_WELL);
+            let x = 3.7 + 2.6 * i as f32;
             t(
                 p,
                 u,
-                r.center() - vec2(0.0, 0.5 * u),
+                o.min + vec2((x + 1.2) * u, 28.7 * u + 0.62 * u),
                 egui::Align2::CENTER_CENTER,
                 l,
-                0.38,
-                Color32::from_gray(140),
+                0.36,
+                HW_AMBER.gamma_multiply(0.6),
             );
             t(
                 p,
                 u,
-                r.center() + vec2(0.0, 0.35 * u),
+                o.min + vec2((x + 1.2) * u, 28.7 * u + 1.38 * u),
                 egui::Align2::CENTER_CENTER,
                 v,
-                0.55,
-                Color32::from_gray(235),
+                0.6,
+                HW_AMBER,
             );
         }
-        let on = [0, 4, 6, 8, 10, 12, 14];
-        let conds = [(4, "1:2"), (8, "PRE"), (12, "NEI"), (14, "FILL")];
         for i in 0..16 {
-            let (cx, cy) = (2.1 * (i % 8) as f32, 28.7 + 2.65 * (i / 8) as f32);
-            let cond = conds.iter().find(|(k, _)| *k == i).map_or("", |c| c.1);
-            padlab_pad(
+            let r = ur(
+                o,
+                u,
+                2.12 * (i % 8) as f32 + 0.02,
+                31.2 + 3.1 * (i / 8) as f32,
+                1.95,
+                2.8,
+            );
+            let cond = PAD_CONDS.iter().find(|(k, _)| *k == i).map_or("", |c| c.1);
+            hw_pad(
                 p,
                 u,
-                ur(o, u, cx, cy, 1.95, 1.95),
+                r,
                 i + 1,
-                on.contains(&i),
+                PAD_ON.contains(&i),
                 i == 10,
                 i == 4,
                 matches!(i, 4 | 8 | 12),
                 cond,
             );
         }
-        // function row: LOCK is the Elektron way (hold a step, turn a knob), the rest edits the pattern.
-        for (i, (s, lit)) in [
-            ("LOCK", true),
-            ("PAGE 1/4", false),
-            ("FILL", false),
-            ("MUTE", false),
-            ("COPY", false),
-            ("CLEAR", false),
-        ]
-        .iter()
-        .enumerate()
+        for (i, (s, lit)) in ["LOCK", "PAGE 1/4", "FILL", "MUTE", "COPY", "CLEAR"]
+            .iter()
+            .zip([true, false, false, false, false, false])
+            .enumerate()
         {
-            chip(
+            hw_key(
                 p,
                 u,
-                ur(o, u, 0.0 + 2.85 * i as f32, 33.9, 2.65, 1.3),
+                ur(o, u, 2.85 * i as f32 + 0.05, 37.6, 2.6, 1.4),
+                if lit { Some(FLUX_CYAN) } else { None },
+                false,
                 s,
-                *lit,
-                FLUX_CYAN,
+                0.5,
             );
         }
     });
 }
 
 fn draft_padlab_trig(name: &str) {
-    render_drawing(name, 17.0, 36.0, &|p, u, o| {
-        p.rect_filled(o.expand(0.5 * u), 0.8 * u, CARD);
-        padlab_head(p, u, o);
-        // The pad row stays on top so the step stays in view; the sheet below belongs to the held step.
+    render_drawing(name, 17.0, 39.0, &|p, u, o| {
+        p.rect_filled(o.expand(0.5 * u), 0.8 * u, HW_BODY);
+        hw_head(p, u, o);
+        let lcd = ur(o, u, 0.0, 3.8, 17.0, 3.0);
+        hw_lcd(p, u, lcd);
         t(
             p,
             u,
-            o.min + vec2(0.4 * u, 4.2 * u),
+            lcd.min + vec2(0.6 * u, 0.9 * u),
             egui::Align2::LEFT_CENTER,
             "T1 KICK   PATTERN A03   PAGE 1/4",
             0.55,
-            Color32::from_gray(190),
+            HW_AMBER,
+        );
+        t(
+            p,
+            u,
+            lcd.min + vec2(0.6 * u, 2.0 * u),
+            egui::Align2::LEFT_CENTER,
+            "STEP 05  -  TRIG SHEET",
+            0.8,
+            FLUX_CYAN,
         );
         for i in 0..16 {
-            let (cx, cy) = (2.1 * (i % 8) as f32, 5.0 + 2.65 * (i / 8) as f32);
-            let cond = [(4, "1:2"), (8, "PRE"), (12, "NEI"), (14, "FILL")]
-                .iter()
-                .find(|(k, _)| *k == i)
-                .map_or("", |c| c.1);
-            padlab_pad(
+            let r = ur(
+                o,
+                u,
+                2.12 * (i % 8) as f32 + 0.02,
+                7.2 + 3.1 * (i / 8) as f32,
+                1.95,
+                2.8,
+            );
+            let cond = PAD_CONDS.iter().find(|(k, _)| *k == i).map_or("", |c| c.1);
+            hw_pad(
                 p,
                 u,
-                ur(o, u, cx, cy, 1.95, 1.95),
+                r,
                 i + 1,
-                [0, 4, 6, 8, 10, 12, 14].contains(&i),
+                PAD_ON.contains(&i),
                 false,
                 i == 4,
                 matches!(i, 4 | 8 | 12),
                 cond,
             );
         }
-        // Conditions: every one is a chip; the chosen one is lit.
-        let cp = ur(o, u, 0.0, 10.9, 17.0, 9.4);
-        flux_panel(p, u, cp, "STEP 5  -  TRIG CONDITION", Some(FLUX_CYAN));
+        t(
+            p,
+            u,
+            o.min + vec2(0.4 * u, 13.9 * u),
+            egui::Align2::LEFT_CENTER,
+            "CONDITION",
+            0.5,
+            Color32::from_gray(170),
+        );
         let conds = [
-            "ALWAYS",
-            "1:2",
-            "2:2",
-            "1:3",
-            "2:3",
-            "3:3",
-            "1:4",
-            "2:4",
-            "3:4",
-            "4:4",
-            "FILL",
-            "NOT FILL",
-            "PRE",
-            "NOT PRE",
-            "NEI",
-            "NOT NEI",
-            "FIRST",
-            "NOT FIRST",
-            "LAST",
-            "NOT LAST",
+            "ALWAYS", "1:2", "2:2", "1:3", "2:3", "3:3", "1:4", "2:4", "3:4", "4:4", "FILL",
+            "!FILL", "PRE", "!PRE", "NEI", "!NEI", "1ST", "!1ST", "LAST", "!LAST",
         ];
         for (i, c) in conds.iter().enumerate() {
-            let (cx, cy) = (0.4 + 3.3 * (i % 5) as f32, 1.5 + 1.75 * (i / 5) as f32);
-            chip(
+            let r = ur(
+                o,
+                u,
+                3.4 * (i % 5) as f32 + 0.02,
+                14.6 + 1.75 * (i / 5) as f32,
+                3.2,
+                1.5,
+            );
+            hw_key(
                 p,
                 u,
-                ur(o, u, cx, 10.9 + cy, 3.1, 1.5),
+                r,
+                if i == 1 { Some(FLUX_ORANGE) } else { None },
+                false,
                 c,
-                i == 1,
-                FLUX_ORANGE,
+                0.5,
             );
         }
         t(
             p,
             u,
-            o.min + vec2(0.5 * u, 19.7 * u),
+            o.min + vec2(0.4 * u, 21.9 * u),
             egui::Align2::LEFT_CENTER,
-            "Plays on every 2nd loop of the pattern, starting with the first.",
+            "Plays on every 2nd loop, starting with the first.",
             0.42,
             Color32::from_gray(140),
         );
-        // Chance, micro timing, retrig, velocity.
-        let kp = ur(o, u, 0.0, 20.6, 17.0, 5.7);
-        flux_panel(p, u, kp, "", None);
         for (i, (l, v, s)) in [
             ("CHANCE", 0.75, "75%"),
             ("MICRO", 0.62, "+12/384"),
-            ("RETRIG", 0.4, "1/16 x3"),
+            ("RETRIG", 0.4, "1/16 X3"),
             ("VELOCITY", 0.88, "112"),
         ]
         .iter()
         .enumerate()
         {
-            let c = pos2(o.min.x + (2.1 + 4.2 * i as f32) * u, o.min.y + 22.9 * u);
-            flux_knob(p, u, c, 0.95 * u, *v, "", FLUX_CYAN, None);
-            t(
-                p,
-                u,
-                c + vec2(0.0, 1.9 * u),
-                egui::Align2::CENTER_CENTER,
-                l,
-                0.52,
-                Color32::from_gray(225),
-            );
-            t(
-                p,
-                u,
-                c + vec2(0.0, 2.6 * u),
-                egui::Align2::CENTER_CENTER,
-                s,
-                0.5,
-                FLUX_CYAN,
-            );
+            let c = pos2(o.min.x + (2.1 + 4.27 * i as f32) * u, o.min.y + 24.2 * u);
+            hw_knob(p, u, c, 1.1 * u, *v, Some(*v), "", l, s);
         }
-        // The locks of this step as a list: one tap removes one, so nothing is hidden.
-        let lp = ur(o, u, 0.0, 26.6, 17.0, 6.2);
-        flux_panel(p, u, lp, "LOCKS OF THIS STEP", None);
-        for (i, (pg, nm, from, to)) in [
+        t(
+            p,
+            u,
+            o.min + vec2(0.4 * u, 28.6 * u),
+            egui::Align2::LEFT_CENTER,
+            "LOCKS OF THIS STEP",
+            0.5,
+            Color32::from_gray(170),
+        );
+        let ld = ur(o, u, 0.0, 29.2, 17.0, 6.0);
+        hw_lcd(p, u, ld);
+        for (i, (pg, nm, a, b)) in [
             ("SRC", "TUNE", "+0.0", "+3.0"),
             ("SRC", "START", "18", "45"),
             ("SRC", "BITS", "10", "6"),
@@ -5911,68 +6045,70 @@ fn draft_padlab_trig(name: &str) {
         .iter()
         .enumerate()
         {
-            let r = ur(o, u, 0.4, 27.9 + 1.65 * i as f32, 16.2, 1.45);
-            p.rect_filled(r, 0.3 * u, FLUX_WELL);
+            let y = 29.2 + 0.4 + 1.8 * i as f32;
             t(
                 p,
                 u,
-                r.min + vec2(0.5 * u, 0.72 * u),
+                o.min + vec2(0.7 * u, (y + 0.7) * u),
                 egui::Align2::LEFT_CENTER,
                 pg,
                 0.42,
-                Color32::from_gray(130),
+                HW_AMBER.gamma_multiply(0.6),
             );
             t(
                 p,
                 u,
-                r.min + vec2(3.0 * u, 0.72 * u),
+                o.min + vec2(3.2 * u, (y + 0.7) * u),
                 egui::Align2::LEFT_CENTER,
                 nm,
-                0.55,
-                Color32::from_gray(235),
+                0.6,
+                HW_AMBER,
             );
             t(
                 p,
                 u,
-                r.min + vec2(8.5 * u, 0.72 * u),
+                o.min + vec2(8.6 * u, (y + 0.7) * u),
                 egui::Align2::LEFT_CENTER,
-                &format!("{from}  >  {to}"),
-                0.52,
+                &format!("{a}  >  {b}"),
+                0.58,
                 FLUX_CYAN,
             );
             t(
                 p,
                 u,
-                r.max - vec2(0.6 * u, 0.72 * u),
+                o.min + vec2(16.2 * u, (y + 0.7) * u),
                 egui::Align2::RIGHT_CENTER,
-                "x",
-                0.7,
-                Color32::from_gray(170),
+                "X",
+                0.6,
+                Color32::from_gray(190),
             );
         }
-        chip(
+        hw_key(
             p,
             u,
-            ur(o, u, 0.4, 33.0, 4.0, 1.3),
-            "+ LOCK ...",
+            ur(o, u, 0.1, 35.5, 4.2, 1.6),
+            None,
             false,
-            FLUX_CYAN,
+            "+ LOCK",
+            0.55,
         );
-        chip(
+        hw_key(
             p,
             u,
-            ur(o, u, 4.7, 33.0, 4.2, 1.3),
+            ur(o, u, 4.5, 35.5, 4.2, 1.6),
+            None,
+            false,
             "CLEAR ALL",
-            false,
-            FLUX_CYAN,
+            0.55,
         );
-        chip(
+        hw_key(
             p,
             u,
-            ur(o, u, 12.8, 33.0, 3.8, 1.3),
-            "DONE",
+            ur(o, u, 12.7, 35.5, 4.2, 1.6),
+            Some(FLUX_ORANGE),
             true,
-            FLUX_ORANGE,
+            "DONE",
+            0.6,
         );
     });
 }
