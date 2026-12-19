@@ -84,14 +84,18 @@ fn play_starts_at_the_song_position_and_a_second_tap_stops_there_with_recording_
 }
 
 #[test]
-fn rev_stops_and_goes_back_to_the_play_start_point_and_from_there_to_the_song_start() {
+fn rev_goes_back_to_the_play_start_point_and_plays_on_and_from_there_to_the_song_start() {
     let mut rig = song_rig();
     rig.at(4 * BEAT);
     rig.click(PLAY);
     rig.at(9 * BEAT);
     rig.click(REV);
+    // While playing, REV plays on from the play-start point (Tag 15).
+    assert!(rig.playing());
+    assert_eq!(rig.transport(), ["Play", "Seek 512"]);
+    rig.click(PLAY);
     assert!(!rig.playing());
-    assert_eq!(rig.transport(), ["Play", "Stop", "Seek 512"]);
+    assert_eq!(rig.transport(), ["Stop"]);
     // The transport is there now: the next REV goes to the song start, which becomes the play-start point, and resets
     // the sound.
     rig.at(4 * BEAT);
@@ -101,12 +105,13 @@ fn rev_stops_and_goes_back_to_the_play_start_point_and_from_there_to_the_song_st
     rig.at(0);
     rig.click(REV);
     assert_eq!(rig.transport(), ["Seek 0", "ResetSound"]);
-    // Armed and playing: REV stops the same way, so the recording ends too.
+    // Armed and playing: REV seeks, so the recording ends, and the transport plays on.
     rig.click(REC);
     rig.click(PLAY);
     rig.click(REV);
     assert!(!rig.app.main_screen.armed);
-    assert_eq!(rig.transport(), ["Play", "Stop", "Seek 0", "ResetSound"]);
+    assert!(rig.playing());
+    assert_eq!(rig.transport(), ["Play", "Seek 0", "ResetSound"]);
 }
 
 /// REV at the play-start point resets the sound: the engine silences every voice at once, a held keyboard note

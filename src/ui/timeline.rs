@@ -721,6 +721,8 @@ pub struct PlayheadKnob {
     /// The last drop, a tick on the host's axis, and when: the playhead shows there until the output reports it
     /// ([`Self::line_x`]).
     pub(crate) dropped: Option<(u64, f64)>,
+    /// While dragged: the tick the drop would seek to this frame, for the haptics ([`Self::line_x`]).
+    feel: Option<u64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -741,6 +743,7 @@ impl Default for PlayheadKnob {
             alpha: 1.0,
             press: None,
             dropped: None,
+            feel: None,
         }
     }
 }
@@ -783,6 +786,15 @@ impl PlayheadKnob {
             }
         }
         let dragged = self.dragging(ui, m).map(|x| at.knob_tick(x, end));
+        // Haptics (Tag 15): a rise when the box is picked up, a tick on every grid line the playhead steps to, a fall
+        // when it is let go.
+        match (self.feel, dragged) {
+            (None, Some(_)) => crate::haptics::play(ui.ctx(), crate::haptics::Kind::DragStart),
+            (Some(was), Some(t)) if was != t => crate::haptics::fine(ui.ctx()),
+            (Some(_), None) => crate::haptics::play(ui.ctx(), crate::haptics::Kind::DragEnd),
+            _ => {}
+        }
+        self.feel = dragged;
         (dragged.or(self.dropped.map(|d| d.0))).map_or(live, |t| at.axis.x(t as f64))
     }
 

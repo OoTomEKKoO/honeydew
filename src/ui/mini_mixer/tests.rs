@@ -690,31 +690,27 @@ fn peak(channel: usize, left: f32, right: f32) -> ModuleMeter {
 }
 
 #[test]
-fn expanded_meters_are_two_thin_bars_at_the_level_knobs_right_edge() {
+fn expanded_meters_stay_in_the_icon_cell_below_the_name_and_never_touch_a_knob() {
     let mut rig = Rig::new(true);
     rig.meters = vec![peak(2, 1.0, 0.5)];
     rig.frame(vec![]);
+    let cell = part(RowKind::Primary, 4, HEADER);
     let level = part(RowKind::Primary, 4, LEVEL);
+    let pan = part(RowKind::Primary, 4, PAN);
     let ink = rig.ink(2);
-    let span = super::dial_room(level, &m(1.0)).shrink2(vec2(0.0, 0.2 * U));
-    let want = vertical_meters(span, [1.0, 0.5], T);
-    let mut bars: Vec<Rect> = (rig.rects().into_iter())
+    let bars: Vec<Rect> = (rig.rects().into_iter())
         .filter(|&(rr, f)| {
-            f == ink
-                && want
-                    .iter()
-                    .any(|w| w.min.x == rr.min.x && w.max.x == rr.max.x)
+            f == ink && rr.width() <= 1.5 * T && rr.height() > 2.0 * T && cell.contains(rr.center())
         })
         .map(|p| p.0)
         .collect();
-    bars.sort_by(|a, b| a.left().total_cmp(&b.left()));
     assert_eq!(bars.len(), 2, "{bars:?}");
-    for (bar, want) in bars.iter().zip(&want) {
+    for bar in &bars {
         assert!(
-            (bar.min - want.min).length() < 1e-3 && (bar.max - want.max).length() < 1e-3,
-            "{bar:?} {want:?}"
+            bar.top() >= cell.top() + 0.65 * U,
+            "below the name band: {bar:?}"
         );
-        assert!(level.contains(bar.center()));
+        assert!(!bar.intersects(level) && !bar.intersects(pan));
     }
 }
 
@@ -754,10 +750,10 @@ fn collapsed_meters_are_two_t_wide_bars_at_the_cells_right_edge() {
     );
     // The drums' in their colour; the silent right one is not drawn.
     assert_eq!(bars(&rig, 4, rig.ink(2)).len(), 1);
-    // Expanded, none in the cells.
+    // Expanded, they stay in the cell (Tag 15), below the name band.
     rig.expanded = true;
     rig.frame(vec![]);
-    assert!(bars(&rig, 1, module_fill).is_empty());
+    assert_eq!(bars(&rig, 1, module_fill).len(), 2);
 }
 
 #[test]

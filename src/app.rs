@@ -2881,7 +2881,11 @@ impl HoneydewApp {
         }
         // REV at the play-start point goes to beat 0 and resets the sound, after the Stop and the seek.
         let reset_sound = actions.rewind && tick == screen.play_start;
-        if actions.rewind || stop_tap {
+        if actions.rewind && was_playing {
+            // REV while playing jumps back to the play-start point and plays on from there (Tag 15); a second press
+            // at that point goes to the song start, still playing.
+            seek = Some(if reset_sound { 0 } else { screen.play_start });
+        } else if actions.rewind || stop_tap {
             screen.playing = false;
             seek = Some(if reset_sound { 0 } else { screen.play_start });
         }
@@ -4110,7 +4114,7 @@ mod tests {
     }
 
     #[test]
-    fn play_toggles_play_and_stop_and_rev_stops_and_rewinds() {
+    fn play_toggles_play_and_stop_and_rev_rewinds_and_plays_on() {
         let mut rig = Rig::with_synth();
         rig.click(PLAY);
         assert!(rig.app.main_screen.playing);
@@ -4118,12 +4122,27 @@ mod tests {
         assert!(!rig.app.main_screen.playing);
         rig.click(PLAY);
         rig.click(REV);
+        // REV while playing keeps playing (Tag 15): the transport is at the play-start point (the rig reports tick 0),
+        // so it goes to the song start and resets the sound there, without a Stop.
+        assert!(rig.app.main_screen.playing);
+        assert_eq!(rig.take(), ["Play", "Stop", "Play", "Seek 0", "ResetSound"]);
+        // REV while stopped still goes back (and resets), and stays stopped.
+        rig.click(PLAY);
         assert!(!rig.app.main_screen.playing);
-        // The transport is at the play-start point (the rig reports tick 0): REV resets the sound there.
-        assert_eq!(
-            rig.take(),
-            ["Play", "Stop", "Play", "Stop", "Seek 0", "ResetSound"]
-        );
+        rig.click(REV);
+        assert!(!rig.app.main_screen.playing);
+    }
+
+    /// REV while playing from a point further on jumps back to the play-start point and plays on.
+    #[test]
+    fn rev_while_playing_jumps_to_the_play_start_point_and_goes_on() {
+        let mut rig = Rig::with_synth();
+        rig.rec.0.borrow_mut().tick = 500;
+        rig.click(PLAY);
+        rig.rec.0.borrow_mut().tick = 2000;
+        rig.click(REV);
+        assert!(rig.app.main_screen.playing);
+        assert_eq!(rig.take(), ["Play", "Seek 500"]);
     }
 
     /// A second REV before the audio has taken the first one's seek (a long callback): the transport counts as at the
@@ -4139,10 +4158,7 @@ mod tests {
         drop(rec);
         rig.click(REV);
         rig.click(REV);
-        assert_eq!(
-            rig.take(),
-            ["Play", "Stop", "Seek 500", "Seek 0", "ResetSound"]
-        );
+        assert_eq!(rig.take(), ["Play", "Seek 500", "Seek 0", "ResetSound"]);
     }
 
     #[test]

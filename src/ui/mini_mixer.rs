@@ -4,8 +4,10 @@
 //!
 //! - **Icon cell** (primary and master rows): the left 2 U at full row height. Only the current channel's is filled
 //!   with the channel colour (its fill grows with the header's press), its icon in `moduleFill`; every other icon is
-//!   in the channel colour on the row. While the column is not fully expanded the cell's right edge holds two vertical
-//!   level meters, and a channel whose sub-tracks are hidden shows a down triangle at its bottom.
+//!   in the channel colour on the row. The cell's right edge holds two thin vertical level meters, collapsed or
+//!   expanded (Tag 15: below the name band when open, so no knob ever overlaps them), with a small red dot above that
+//!   stays for 2 s after a peak reached full scale; a channel whose sub-tracks are hidden shows a down triangle at
+//!   its bottom.
 //! - **Expanded** (c = 1 exactly, no fade): a horizontal stack over the row: header (flex) | mute 1.5 U | `Solo` 1.5 U
 //!   | pan 2.75 U | level 6 U + a 0.25 U right margin. The master has no mute or `Solo`: `Unsolo All` takes their 3 U
 //!   (1.25 U tall at most, centred), so its pan and level line up with the others'. A sub-track row is header (flex) |
@@ -21,7 +23,7 @@
 //!
 //! The armed-record dot keeps its place and takes the icon's ink (the channel colour, `moduleFill` on the current
 //! cell); the sub-tracks triangle and the current sub-track's triangle show collapsed too (they are neither controls
-//! nor labels); the expanded meters are two thin vertical bars at the level knob's right edge (as the collapsed cell's, the left peak first).
+//! nor labels); the meters are two thin vertical bars at the icon cell's right edge, the left peak first.
 
 use eframe::egui::{Align2, Color32, Id, Rect, Shape, Stroke, Ui, UiBuilder, pos2, vec2};
 use honeydew_audio::device::ModuleMeter;
@@ -279,11 +281,11 @@ pub fn show(
             if ch.lanes.len() > 1 && ch.zipped {
                 painter.add(subtracks_triangle(cell, icon_ink, m));
             }
-            if !col.expanded {
-                for bar in collapsed_meters(cell, peaks, m) {
-                    painter.rect_filled(bar, 0.0, icon_ink);
-                }
+            // The meters live in the icon cell, collapsed or expanded (Tag 15): the knobs of an open row never overlap them.
+            for bar in collapsed_meters(cell, peaks, m, open) {
+                painter.rect_filled(bar, 0.0, icon_ink);
             }
+            clip_dot(&ui, cell, peaks, row.channel, m, open);
         }
         if !col.expanded {
             continue;
@@ -304,7 +306,7 @@ pub fn show(
                 label.min.x = solo.right() + m.u(LABEL_INSET);
             }
             widgets::truncated(&painter, label, Align2::RIGHT_CENTER, name, font, ink, 5);
-            strip(&mut ui, cx, song, row, &mini, ink, peaks, &mut out);
+            strip(&mut ui, cx, song, row, &mini, ink, &mut out);
             continue;
         }
         // A sub-track's name stands at the left of its row, in the app's text colour, up to its slider; a primary row's is in
@@ -366,7 +368,7 @@ pub fn show(
         if kind == RowKind::Sub {
             sub_slider(&mut ui, cx, song, row, &placed, ink, &mut out);
         } else {
-            strip(&mut ui, cx, song, row, &placed, ink, peaks, &mut out);
+            strip(&mut ui, cx, song, row, &placed, ink, &mut out);
         }
         if let Some(&(_, r)) = placed.iter().find(|p| p.0 == UNSOLO) {
             let r =
@@ -413,9 +415,22 @@ pub(crate) fn meter_peaks(meters: Option<&[ModuleMeter]>, channel: usize) -> [f3
 }
 
 /// The collapsed meters of `cell`: [`vertical_meters`] from top + 8t to bottom − 8t.
-fn collapsed_meters(cell: Rect, peaks: [f32; 2], m: &Metrics) -> Vec<Rect> {
+fn collapsed_meters(cell: Rect, peaks: [f32; 2], m: &Metrics, open: bool) -> Vec<Rect> {
     let t = m.t();
-    vertical_meters(cell.shrink2(vec2(0.0, 8.0 * t)), peaks, t)
+    let span = cell
+        .with_min_y(cell.top() + meters_top_pad(m, open))
+        .with_max_y(cell.bottom() - 8.0 * t);
+    vertical_meters(span, peaks, t)
+}
+
+/// The meters' distance from the cell's top: 8t, and below the name band of an open cell.
+fn meters_top_pad(m: &Metrics, open: bool) -> f32 {
+    let band = if open {
+        m.u(NAME_BAND) + 2.0 * m.t()
+    } else {
+        0.0
+    };
+    (8.0 * m.t()).max(band)
 }
 
 /// Two meter bars t wide at `span`'s right edge (x = right − 3t and right − 2t, the left peak first), each filled from
@@ -430,6 +445,31 @@ pub(crate) fn vertical_meters(span: Rect, peaks: [f32; 2], t: f32) -> Vec<Rect> 
             Rect::from_x_y_ranges(x..=x + t, y..=bottom)
         })
         .collect()
+}
+
+/// How long (s) the clip dot stays red after a peak reached full scale.
+const CLIP_HOLD_S: f64 = 2.0;
+
+/// The clip dot at the top of the icon cell's meters: red for [`CLIP_HOLD_S`] after either peak reached full scale, else
+/// not drawn (the bars alone show no clipping, and the strip stays minimal).
+fn clip_dot(ui: &Ui, cell: Rect, peaks: [f32; 2], channel: usize, m: &Metrics, open: bool) {
+    let t = m.t();
+    let now = ui.input(|i| i.time);
+    let id = Id::new("meter_clip").with(channel);
+    if peaks.iter().any(|&p| p >= 0.999) {
+        ui.ctx().data_mut(|d| d.insert_temp(id, now));
+    }
+    let clipped_at: Option<f64> = ui.ctx().data(|d| d.get_temp(id));
+    if clipped_at.is_some_and(|c| now - c < CLIP_HOLD_S) {
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(250));
+        let center = pos2(
+            cell.right() - 2.5 * t,
+            cell.top() + meters_top_pad(m, open) - 3.0 * t,
+        );
+        ui.painter()
+            .circle_filled(center, 1.6 * t, Color32::from_rgb(235, 60, 50));
+    }
 }
 
 /// The icon's largest scale in the closed column (the symbols say little, Tag 4).
@@ -477,7 +517,6 @@ fn strip(
     row: TrackRow,
     placed: &[(NodeId, Rect)],
     ink: Color32,
-    peaks: [f32; 2],
     out: &mut Output,
 ) {
     let (m, c) = (cx.m, &cx.theme.colors);
@@ -539,14 +578,9 @@ fn strip(
                 widgets::knob(ui, cx, &control, &mut params[1], pan).changed()
             }
             _ => {
-                // The level meters stand at the knob's right edge, thin, the left peak left of the right one.
-                let room = dial_room(r, m);
-                for bar in vertical_meters(room.shrink2(vec2(0.0, m.u(0.2))), peaks, m.t()) {
-                    ui.painter().rect_filled(bar, 0.0, ink);
-                }
                 let level = |v| CHANNEL_PARAMS[0].display_text(v);
                 let control = Control {
-                    rect: room,
+                    rect: dial_room(r, m),
                     ..control(widgets::UNITY)
                 };
                 widgets::knob(ui, cx, &control, &mut params[0], level).changed()
