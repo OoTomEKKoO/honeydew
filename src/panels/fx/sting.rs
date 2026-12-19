@@ -764,7 +764,7 @@ fn map_hook(
     _: Rect,
     module: &mut ModuleInstance,
     state: &mut PanelState,
-    ink: Color32,
+    _: Color32,
 ) -> Vec<usize> {
     if module.params.len() < s::PARAMS {
         return Vec::new();
@@ -789,18 +789,21 @@ fn map_hook(
     for b in &BANKS {
         for (k, &(param, _)) in b.targets.iter().enumerate() {
             let amount = module.params[(b.amt)(k)] * 2.0 - 1.0;
+            let bipolar = module.params[b.polar] >= 0.5;
             if amount.abs() > 1e-4 {
                 state.rings.insert(
                     param,
                     crate::ui::widgets::Modulation {
-                        amount: amount.abs(),
-                        color: ink,
+                        // A one-way LFO (UNI) shows the span it really has: up for a depth above the middle, down below
+                        // it; a two-way one (BI) shows both ways. White, so that it stands out from the knob's colour.
+                        amount: if bipolar { amount.abs() } else { amount },
+                        color: Color32::WHITE,
                         // The dot runs with the LFO: the knob's value plus what the LFO adds now.
                         now: live
                             .as_ref()
                             .and_then(|slab| slab.get(b.view + k))
                             .map(|m| (module.params[param] + m).clamp(0.0, 1.0)),
-                        bipolar: true,
+                        bipolar,
                     },
                 );
             }

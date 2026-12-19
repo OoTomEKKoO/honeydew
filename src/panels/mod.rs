@@ -1146,6 +1146,7 @@ pub fn show(
                 let mirrored = Control {
                     default: 1.0 - c.default,
                     modulation: c.modulation.map(|m| Modulation {
+                        amount: if m.bipolar { m.amount } else { -m.amount },
                         now: m.now.map(|n| 1.0 - n),
                         ..m
                     }),

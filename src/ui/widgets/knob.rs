@@ -110,7 +110,8 @@ fn paint_modulation(
 ) {
     let (amount, color) = (modulation.amount, modulation.color);
     let width = (0.035 * d).max(t * 0.6);
-    let radius = 0.5 * d - width / 2.0;
+    // A little outside the knob's own ring, so that the two do not run into each other (owner, day 15).
+    let radius = 0.5 * d - width / 2.0 + 0.8 * t;
     // The knob rests at its base: the ring anchors at its value, and a bipolar source spans both ways round it.
     let anchor = v;
     let points = if modulation.bipolar {

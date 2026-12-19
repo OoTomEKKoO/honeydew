@@ -140,9 +140,9 @@ fn slider(
             vec2(0.6 * t, 0.0)
         };
         let off = if horizontal {
-            vec2(0.0, 2.6 * t)
+            vec2(0.0, 3.4 * t)
         } else {
-            vec2(2.6 * t, 0.0)
+            vec2(3.4 * t, 0.0)
         };
         painter.rect_filled(
             Rect::from_two_pos(a - off, b - off).expand2(half),
