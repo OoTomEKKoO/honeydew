@@ -267,7 +267,7 @@ static PARAM_SPECS: [P; s::PARAMS] = {
     p[s::MOD_RATE] = P::cont("Mod Rate", s::DEFAULTS[s::MOD_RATE], PERCENT);
     p[s::MOD_DEPTH] = P::cont("Mod Depth", s::DEFAULTS[s::MOD_DEPTH], PERCENT);
     p[s::MOD_MIX] = P::cont("Mod Mix", s::DEFAULTS[s::MOD_MIX], PERCENT);
-    // The drive's low-pass (open at 100 %), the four places of the FX page and the creative stage.
+    // The drive's low-pass (open at 100 %), and the four places of the FX page.
     p[s::DRIVE_LP] = P::cont("Drive LP", 0.0, PERCENT);
     let mut k = 0;
     while k < 4 {
@@ -278,24 +278,6 @@ static PARAM_SPECS: [P; s::PARAMS] = {
         );
         k += 1;
     }
-    p[s::CR_MODE] = P::menu(
-        "Creative Mode",
-        0.0,
-        &["Off", "Stutter", "Reverse", "Grain"],
-    );
-    p[s::CR_A] = P::cont("Creative A", s::DEFAULTS[s::CR_A], PERCENT);
-    p[s::CR_B] = P::cont("Creative B", s::DEFAULTS[s::CR_B], PERCENT);
-    p[s::CR_MIX] = P::cont("Creative Mix", s::DEFAULTS[s::CR_MIX], PERCENT);
-    p[s::CR_EVERY] = P::menu(
-        "Creative When",
-        0.0,
-        &["Always", "Steps", "Accents", "Fill"],
-    );
-    p[s::CR_STEPS0] = P::plain("Creative Steps 1-8", 0.0);
-    p[s::CR_STEPS0 + 1] = P::plain("Creative Steps 9-16", 0.0);
-    p[s::CR_LEN] = P::cont("Creative Length", s::DEFAULTS[s::CR_LEN], PERCENT);
-    p[s::CR_CHANCE] = P::cont("Creative Chance", 1.0, PERCENT);
-    p[s::ACC_CR] = P::cont("Creative Accent", 0.0, PERCENT);
     // The FX page's own LFO.
     p[s::LFO2_SHAPE] = P::menu(
         "FX LFO Shape",
