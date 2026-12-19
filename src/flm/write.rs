@@ -71,6 +71,16 @@ pub fn write(song: &Song) -> Result<Vec<u8>, FlmError> {
             writer.vstr32(section.name.as_bytes())
         })?;
     }
+    // Honeydew's track groups (Tag 15): an `HDGr` each, `i32` bus channel id, `u8` folded, `u32` member count and the
+    // members' `i32` channel ids; a reader that does not know it skips it, and sees the bus as an Effect channel.
+    for group in &song.groups {
+        writer.chunk(*b"HDGr", |writer| {
+            writer.i32(group.bus)?;
+            writer.u8(u8::from(group.folded))?;
+            writer.u32(group.members.len() as u32)?;
+            group.members.iter().try_for_each(|&m| writer.i32(m))
+        })?;
+    }
     // The project sample rate (PR #87): an `HDSR`, `u32` Hz, only when the song has one (0 follows the output).
     if song.sample_rate != 0 {
         writer.chunk(*b"HDSR", |writer| writer.u32(song.sample_rate))?;

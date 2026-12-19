@@ -422,6 +422,17 @@ impl Reader {
                         None => self.unknown(&chunk, &mut song.file.unknown_chunks)?,
                     }
                 }
+                // A track group (Tag 15, `flm::write`); a short one is kept as unknown.
+                b"HDGr" => {
+                    self.charge(
+                        chunk.payload.len() + size_of::<crate::song::TrackGroup>(),
+                        &chunk.path,
+                    )?;
+                    match group(&chunk) {
+                        Some(group) => song.groups.push(group),
+                        None => self.unknown(&chunk, &mut song.file.unknown_chunks)?,
+                    }
+                }
                 // The project sample rate (PR #87, `flm::write`): a rate it does not offer is kept as unknown.
                 b"HDSR" => match <[u8; 4]>::try_from(chunk.payload).map(u32::from_le_bytes) {
                     Ok(rate) if crate::song::SAMPLE_RATES.contains(&rate) => {
@@ -512,6 +523,8 @@ impl Reader {
                 clip.fit_loop(bar);
             }
         }
+        // The track groups hold their invariants (Tag 15): a hand-made or damaged `HDGr` never breaks the playlist.
+        song.normalize_groups();
         Ok(song)
     }
 
@@ -1299,6 +1312,21 @@ fn head(chunk: &Chunk<'_>, song: &mut Song) -> Result<Option<i32>, FlmError> {
 }
 
 /// `META`: fields that are cut short take their loader defaults.
+/// An `HDGr` (`flm::write`); `None` for a short one or one whose member count the payload cannot hold.
+fn group(chunk: &Chunk<'_>) -> Option<crate::song::TrackGroup> {
+    let mut r = chunk.reader();
+    let (bus, folded, count) = (r.i32().ok()?, r.u8().ok()?, r.u32().ok()? as usize);
+    (count <= chunk.payload.len() / 4).then_some(())?;
+    let members = (0..count)
+        .map(|_| r.i32().ok())
+        .collect::<Option<Vec<_>>>()?;
+    Some(crate::song::TrackGroup {
+        bus,
+        members,
+        folded: folded != 0,
+    })
+}
+
 /// An `HDSe` (`flm::write`); `None` for a short one or one with no range or hue, which the reader keeps as unknown.
 fn section(chunk: &Chunk<'_>) -> Option<Section> {
     let mut r = chunk.reader();
