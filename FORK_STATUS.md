@@ -4,6 +4,12 @@
 Arbeitsregeln und die Architektur; diese Datei den Stand. Nach jedem Schritt hier nachtragen. Erledigtes und Überholtes liegt in
 `FORK_ARCHIV.md` (nur bei Bedarf lesen). Stand: 12.12. (Tag 10), Rücksprung `5df93f9`.
 
+## 0a. ÜBERGABE Sting (Tag 15, 19.12., Rücksprung `ae807c6`, APK-Lauf 50460018888)
+
+**Sting ist abgeschlossen** (Besitzer: „Passt Übergabe“). Branch `claude/rack-architektur-1796416907`. Stand: FX-Seite mit 4 Plätzen für 4 Kategorien (Drive, Resonator, Shift, Space; Stapeln erlaubt, zweiter Satz Knobs `FX_B0`), eigener FX-LFO (17 Ziele, `FX_TARGETS`, Tiefen über `s::lfo2_amt(k)`), SOUND-LFO mit WAVE als 12. Ziel (`s::lfo_amt(k)`, Zusatz-Tiefen in `LFO_AMT_X0`). Drive-LP/HP als Knobs, HP über `Part::inverted()` (0 % rechts). Eingeklappt (EXPAND aus) sind SOUND und FX `SEQ_HEIGHT` hoch mit Makro-Knobs. Raten-Wechsel-Fehler behoben (`last_rate`, Test `a_new_step_rate_keeps_the_sequence_playing`). LFO-Ring weiß, bei UNI mit echter Spanne.
+**Offen/Reste:** (1) Der Kreativ-Code in `crates/audio/src/sting_fx.rs` (und `CR_*`-Params in `sting.rs`) ist ungenutzt und kann gelöscht werden (Param-Plätze dann reserviert lassen oder Format bewusst ändern). (2) Zweites Feedback-Panel (eingeklappte Seiten, WAVE-Zeile, FX ausgeklappt) blieb unbeantwortet. (3) Zurückgestellte Ideen in `ROADMAP.md` (Crossfader/Morph, Pattern-Sounds, Granular-Oszillator). (4) **Nächstes Thema:** Track-Gruppen wie Logic Pro, aufgeräumtes Long-Press-Track-Menü, „Unhide all“ (Entwürfe und Details in `ROADMAP.md`, Abschnitt „Sting FX-Umbau“). (5) Ordner `.claude/` (8,5 GB, alter Hilfsagent-Worktree) nur lokal per `.git/info/exclude` versteckt; Löschen braucht die ausdrückliche Erlaubnis des Besitzers. (6) Alte Branches (z. B. `ccr-44e385ad-0sw9qz`) aufräumen.
+Vor dem Start: Besitzer nach dem nächsten Thema fragen, nichts bauen, bis er „Bauen“ sagt.
+
 ## 0. Aktueller Stand (Tag 10, 12.12., Rücksprung-Punkt `5df93f9`) und ÜBERGABE
 
 **Zuerst lesen: Dieser Abschnitt reicht für den Start.** Alle früheren Paket-Berichte (26 bis 36) liegen im Archiv (`FORK_ARCHIV.md`, letzter Abschnitt).

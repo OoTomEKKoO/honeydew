@@ -15,6 +15,9 @@ Die APK eines alten Standes lässt sich auch ohne Zurücksetzen neu bauen: GitHu
 
 | Commit | Datum | Was funktioniert | Build |
 |---|---|---|---|
+| `ae807c6` | 19.12. | **Sting-Abschluss (Cleanup-Build):** weißer LFO-Ring etwas weiter vom Knob, UNI zeigt echte Einseitig-Spanne | Lauf 50460018888 |
+| `4d61bc5` | 18.12. | **Sting 10:** Kreativ entfernt, Drive LP/HP als zwei Knobs (je 0 % außen), alle FX-Knobs und WAVE als LFO-Ziele, Raten-Wechsel-Fix, SOUND/FX eingeklappt auf SEQ-Höhe mit Makro-Knobs, EXPAND-Kachel wie der Würfel, LENGTH Rate links, abgerundete Slider | Lauf 50370864963 |
+| `7b58325` | 17.12. | Sting: stapelbare FX-Plätze, Drive-Band, PAT/SEED nach unten scrubben | Lauf 50342725003 |
 | `5df93f9` | 12.12. | **Cleanup-Build:** vier neue Themes (Session Gray, Console Blue, Rack Green, Dark), Doppeltipp auf Navigator-Pille, Automation-Ansicht im MIDI-Clip entfernt | Lauf 48944727980 |
 | `210a576` | 12.12. | **Letzter großer Build:** kein Knob-Sprung, Haptik in Timeline/Browser, Bogen-Knobs überall plus Legacy-Schalter, Settings eingeklappt | Lauf 48892888018 |
 | `e712714` | 11.12. | Automation: gehaltener Regler spielt allein, A-Knopf toggelt, Combine, Take-Merge, Gleiten zurück | Lauf 48881325091 |
