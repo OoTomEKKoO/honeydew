@@ -4568,3 +4568,771 @@ fn the_real_sting_card_is_written_as_pictures() {
     set(0, false);
     module.params[honeydew_audio::sting::EXPAND_VIEW] = 0.0;
 }
+
+// ---------------------------------------------------------------------------------------------------------------
+// Draft: the "Flux" synth (working title) – a three-oscillator morphing synth, portrait layout. Pure painter drawing,
+// no module yet: the pictures are for talking the layout through with the owner before any engine code is written.
+// ---------------------------------------------------------------------------------------------------------------
+
+const FLUX_ORANGE: Color32 = Color32::from_rgb(236, 100, 52);
+const FLUX_CYAN: Color32 = Color32::from_rgb(70, 190, 230);
+const FLUX_VIOLET: Color32 = Color32::from_rgb(176, 120, 240);
+const FLUX_PANEL: Color32 = Color32::from_rgb(46, 50, 62);
+const FLUX_WELL: Color32 = Color32::from_rgb(28, 30, 38);
+
+/// A rect given in U relative to `o`.
+fn ur(o: Rect, u: f32, x: f32, y: f32, w: f32, h: f32) -> Rect {
+    Rect::from_min_size(o.min + vec2(x * u, y * u), vec2(w * u, h * u))
+}
+
+/// A rounded sub-panel with an optional title at its top left.
+fn flux_panel(p: &egui::Painter, u: f32, r: Rect, title: &str, lit: Option<Color32>) {
+    p.rect_filled(r, 0.5 * u, FLUX_PANEL);
+    if let Some(c) = lit {
+        p.rect_stroke(
+            r,
+            0.5 * u,
+            egui::Stroke::new(0.12 * u, c),
+            egui::StrokeKind::Inside,
+        );
+    }
+    if !title.is_empty() {
+        t(
+            p,
+            u,
+            r.min + vec2(0.5 * u, 0.6 * u),
+            egui::Align2::LEFT_CENTER,
+            title,
+            0.55,
+            Color32::from_gray(215),
+        );
+    }
+}
+
+/// A knob with its value arc (`val` 0..1), an optional modulation ring (`modr` = depth) and its label underneath.
+#[allow(clippy::too_many_arguments)]
+fn flux_knob(
+    p: &egui::Painter,
+    u: f32,
+    c: egui::Pos2,
+    r: f32,
+    val: f32,
+    label: &str,
+    ink: Color32,
+    modr: Option<f32>,
+) {
+    use std::f32::consts::PI;
+    let (a0, span) = (0.75 * PI, 1.5 * PI);
+    let arc = |from: f32, to: f32, rad: f32, col: Color32, w: f32| {
+        let n = 28;
+        let pts: Vec<_> = (0..=n)
+            .map(|i| {
+                let a = a0 + span * (from + (to - from) * i as f32 / n as f32);
+                c + vec2(a.cos(), a.sin()) * rad
+            })
+            .collect();
+        p.add(egui::Shape::line(pts, egui::Stroke::new(w, col)));
+    };
+    p.circle_filled(c, r * 0.78, Color32::from_rgb(58, 62, 76));
+    arc(0.0, 1.0, r, Color32::from_rgb(30, 32, 40), 0.2 * u);
+    arc(0.0, val, r, ink, 0.2 * u);
+    if let Some(d) = modr {
+        arc(
+            (val - d).max(0.0),
+            (val + d).min(1.0),
+            r + 0.28 * u,
+            FLUX_CYAN,
+            0.1 * u,
+        );
+    }
+    let a = a0 + span * val;
+    p.line_segment(
+        [
+            c + vec2(a.cos(), a.sin()) * r * 0.25,
+            c + vec2(a.cos(), a.sin()) * r * 0.72,
+        ],
+        egui::Stroke::new(0.14 * u, Color32::from_gray(235)),
+    );
+    t(
+        p,
+        u,
+        c + vec2(0.0, r + 0.75 * u),
+        egui::Align2::CENTER_CENTER,
+        label,
+        0.46,
+        Color32::from_gray(170),
+    );
+}
+
+/// A filled curve `f(x in 0..1) -> y in -1..1` inside `r`, with a soft fill towards the middle line.
+fn flux_curve(
+    p: &egui::Painter,
+    r: Rect,
+    ink: Color32,
+    f: &dyn Fn(f32) -> f32,
+    w: f32,
+    fill: bool,
+) {
+    let n = 160;
+    let mid = r.center().y;
+    let pt = |i: usize| {
+        let x = i as f32 / n as f32;
+        pos2(
+            r.min.x + r.width() * x,
+            mid - f(x).clamp(-1.0, 1.0) * r.height() * 0.44,
+        )
+    };
+    if fill {
+        for i in 0..=n {
+            let q = pt(i);
+            p.line_segment(
+                [q, pos2(q.x, mid)],
+                egui::Stroke::new(r.width() / n as f32 + 0.5, ink.gamma_multiply(0.22)),
+            );
+        }
+    }
+    p.add(egui::Shape::line(
+        (0..=n).map(pt).collect(),
+        egui::Stroke::new(w, ink),
+    ));
+}
+
+/// A morphing wave: sine at `shape` 0, towards saw/square with `shape`, bent by `warp` and `skew`.
+fn flux_wave(x: f32, warp: f32, shape: f32, skew: f32, fm: f32) -> f32 {
+    use std::f32::consts::TAU;
+    let ph = (x * 2.0 + skew * 0.4 * (x * TAU).sin() * 0.3).fract();
+    let ph = ph + warp * 0.12 * (ph * TAU * 2.0).sin() + fm * 0.18 * (ph * TAU * 3.0).sin();
+    let sine = (ph * TAU).sin();
+    let saw = 2.0 * ph.rem_euclid(1.0) - 1.0;
+    let sq = if ph.rem_euclid(1.0) < 0.5 { 0.8 } else { -0.8 };
+    let a = (shape * 2.0).min(1.0);
+    let b = (shape * 2.0 - 1.0).max(0.0);
+    (sine * (1.0 - a) + saw * a) * (1.0 - b) + sq * b
+}
+
+/// The five-tab strip under the preset bar; `on` is the lit tab.
+fn flux_tabs(p: &egui::Painter, u: f32, r: Rect, on: usize) {
+    let names = ["OSC", "MOD", "ENV", "FX", "GENES"];
+    let w = r.width() / names.len() as f32;
+    for (i, n) in names.iter().enumerate() {
+        let tr = Rect::from_min_size(r.min + vec2(w * i as f32, 0.0), vec2(w, r.height()));
+        let col = if i == on {
+            FLUX_ORANGE
+        } else {
+            Color32::from_gray(150)
+        };
+        t(p, u, tr.center(), egui::Align2::CENTER_CENTER, n, 0.62, col);
+        if i == on {
+            p.rect_filled(
+                Rect::from_min_size(
+                    pos2(tr.min.x + 0.4 * u, tr.max.y - 0.14 * u),
+                    vec2(w - 0.8 * u, 0.14 * u),
+                ),
+                0.07 * u,
+                FLUX_ORANGE,
+            );
+        }
+    }
+}
+
+/// Header + preset bar + tabs shared by both pictures; returns the y (in U) where the page starts.
+fn flux_head(p: &egui::Painter, u: f32, o: Rect, tab: usize) -> f32 {
+    t(
+        p,
+        u,
+        o.min + vec2(0.3 * u, 0.9 * u),
+        egui::Align2::LEFT_CENTER,
+        "FLUX",
+        1.15,
+        Color32::from_gray(240),
+    );
+    t(
+        p,
+        u,
+        o.min + vec2(o.width() - 0.3 * u, 0.9 * u),
+        egui::Align2::RIGHT_CENTER,
+        "WORKING TITLE",
+        0.5,
+        Color32::from_gray(120),
+    );
+    let bar = ur(o, u, 0.0, 1.9, 17.0, 1.5);
+    p.rect_filled(bar, 0.4 * u, FLUX_WELL);
+    t(
+        p,
+        u,
+        bar.center(),
+        egui::Align2::CENTER_CENTER,
+        "Sub Wobble / Default",
+        0.6,
+        Color32::from_gray(225),
+    );
+    for (x, s) in [(0.7, "<"), (16.3, ">")] {
+        t(
+            p,
+            u,
+            bar.min + vec2(x * u, 0.75 * u),
+            egui::Align2::CENTER_CENTER,
+            s,
+            0.7,
+            Color32::from_gray(170),
+        );
+    }
+    flux_tabs(p, u, ur(o, u, 0.0, 3.6, 17.0, 1.4), tab);
+    5.4
+}
+
+/// One oscillator's mini card on the right (`on` = the one in the big editor).
+fn flux_mini_osc(p: &egui::Painter, u: f32, r: Rect, n: usize, on: bool, warp: f32, fm: f32) {
+    flux_panel(
+        p,
+        u,
+        r,
+        &format!("OSC {n}"),
+        if on { Some(FLUX_ORANGE) } else { None },
+    );
+    let d = Rect::from_min_max(
+        r.min + vec2(0.4 * u, 1.3 * u),
+        r.max - vec2(0.4 * u, 1.9 * u),
+    );
+    p.rect_filled(d, 0.3 * u, FLUX_WELL);
+    flux_curve(
+        p,
+        d.shrink(0.2 * u),
+        FLUX_ORANGE,
+        &|x| flux_wave(x, warp, 0.35 + n as f32 * 0.1, 0.2, fm),
+        0.12 * u,
+        true,
+    );
+    // Level bar and on/off dot along the bottom.
+    let bar = Rect::from_min_size(
+        pos2(r.min.x + 0.5 * u, r.max.y - 1.0 * u),
+        vec2(r.width() - 1.0 * u, 0.28 * u),
+    );
+    p.rect_filled(bar, 0.14 * u, Color32::from_rgb(30, 32, 40));
+    p.rect_filled(
+        Rect::from_min_size(
+            bar.min,
+            vec2(bar.width() * (0.8 - 0.2 * n as f32 * 0.5), bar.height()),
+        ),
+        0.14 * u,
+        FLUX_ORANGE,
+    );
+}
+
+fn draft_flux_osc(name: &str) {
+    render_drawing(name, 17.0, 36.0, &|p, u, o| {
+        p.rect_filled(o.expand(0.5 * u), 0.8 * u, CARD);
+        let y0 = flux_head(p, u, o, 0);
+        let osc_h = 10.6;
+        // --- the big oscillator editor (OSC 1) and the two small ones, click one = it moves into the big area ---
+        let big = ur(o, u, 0.0, y0, 12.8, osc_h);
+        flux_panel(p, u, big, "OSC 1", None);
+        chip(
+            p,
+            u,
+            ur(o, u, 8.4, y0 + 0.2, 4.2, 0.95),
+            "WARP-FM  v",
+            false,
+            FLUX_ORANGE,
+        );
+        let d = ur(o, u, 0.4, y0 + 1.4, 12.0, 3.6);
+        p.rect_filled(d, 0.4 * u, FLUX_WELL);
+        flux_curve(
+            p,
+            d.shrink(0.3 * u),
+            FLUX_ORANGE,
+            &|x| flux_wave(x, 0.45, 0.3, 0.3, 0.3),
+            0.15 * u,
+            true,
+        );
+        let kx = |i: usize| o.min.x + (1.6 + 3.2 * i as f32) * u;
+        let (k1, k2) = (o.min.y + (y0 + 6.3) * u, o.min.y + (y0 + 9.0) * u);
+        for (i, (l, v, m)) in [
+            ("WARP", 0.45, Some(0.15)),
+            ("SHAPE", 0.3, None),
+            ("SKEW", 0.55, None),
+            ("INDEX", 0.4, Some(0.2)),
+        ]
+        .iter()
+        .enumerate()
+        {
+            flux_knob(p, u, pos2(kx(i), k1), 0.8 * u, *v, l, FLUX_ORANGE, *m);
+        }
+        // The second row: what FM needs – how much of OSC 2 and OSC 3 phase-modulates this one, plus level and tune.
+        for (i, (l, v, ink)) in [
+            ("FM <-2", 0.35, FLUX_VIOLET),
+            ("FM <-3", 0.0, FLUX_VIOLET),
+            ("LEVEL", 0.8, FLUX_ORANGE),
+            ("TUNE", 0.5, FLUX_ORANGE),
+        ]
+        .iter()
+        .enumerate()
+        {
+            flux_knob(p, u, pos2(kx(i), k2), 0.8 * u, *v, l, *ink, None);
+        }
+        flux_mini_osc(p, u, ur(o, u, 13.1, y0, 3.9, 5.1), 2, false, 0.5, 0.2);
+        flux_mini_osc(p, u, ur(o, u, 13.1, y0 + 5.5, 3.9, 5.1), 3, false, 0.2, 0.0);
+        // --- filters: two filters that morph between types, series/parallel, and the drive/noise stack ---
+        let y1 = y0 + osc_h + 0.4;
+        let fh = 7.6;
+        let fp = ur(o, u, 0.0, y1, 13.2, fh);
+        flux_panel(p, u, fp, "FILTERS", None);
+        chip(
+            p,
+            u,
+            ur(o, u, 7.0, y1 + 0.2, 2.7, 0.95),
+            "SERIES",
+            true,
+            FLUX_CYAN,
+        );
+        chip(
+            p,
+            u,
+            ur(o, u, 9.9, y1 + 0.2, 3.0, 0.95),
+            "PARALLEL",
+            false,
+            FLUX_CYAN,
+        );
+        let fd = ur(o, u, 0.4, y1 + 1.4, 12.4, 3.4);
+        p.rect_filled(fd, 0.4 * u, FLUX_WELL);
+        let bell = |x: f32, c: f32, w: f32| (-((x - c) / w).powi(2)).exp();
+        flux_curve(
+            p,
+            fd.shrink(0.2 * u),
+            FLUX_CYAN,
+            &|x| -0.9 + 1.7 * bell(x, 0.42, 0.2) + 0.4 * bell(x, 0.42, 0.05),
+            0.13 * u,
+            true,
+        );
+        flux_curve(
+            p,
+            fd.shrink(0.2 * u),
+            FLUX_ORANGE,
+            &|x| -0.9 + 1.5 * bell(x, 0.62, 0.17) + 0.3 * bell(x, 0.62, 0.04),
+            0.13 * u,
+            true,
+        );
+        let fy = o.min.y + (y1 + 5.9) * u;
+        for (i, (l, v, m)) in [
+            ("CUTOFF", 0.45, Some(0.18)),
+            ("RESO", 0.3, None),
+            ("MORPH", 0.6, None),
+            ("SPLIT", 0.5, None),
+        ]
+        .iter()
+        .enumerate()
+        {
+            flux_knob(
+                p,
+                u,
+                pos2(o.min.x + (1.7 + 3.2 * i as f32) * u, fy),
+                0.8 * u,
+                *v,
+                l,
+                FLUX_CYAN,
+                *m,
+            );
+        }
+        flux_panel(p, u, ur(o, u, 13.5, y1, 3.5, 3.7), "DRIVE", None);
+        flux_knob(
+            p,
+            u,
+            pos2(o.min.x + 15.25 * u, o.min.y + (y1 + 2.2) * u),
+            0.75 * u,
+            0.35,
+            "PRE",
+            FLUX_ORANGE,
+            None,
+        );
+        flux_panel(p, u, ur(o, u, 13.5, y1 + 3.9, 3.5, 3.7), "NOISE", None);
+        flux_knob(
+            p,
+            u,
+            pos2(o.min.x + 15.25 * u, o.min.y + (y1 + 6.1) * u),
+            0.75 * u,
+            0.2,
+            "COLOR",
+            FLUX_ORANGE,
+            None,
+        );
+        // --- envelopes and LFOs ---
+        let y2 = y1 + fh + 0.4;
+        let eh = 6.9;
+        let ep = ur(o, u, 0.0, y2, 8.4, eh);
+        flux_panel(p, u, ep, "", None);
+        for (i, n) in ["AMP", "FILT", "ENV 3"].iter().enumerate() {
+            chip(
+                p,
+                u,
+                ur(o, u, 0.3 + 2.7 * i as f32, y2 + 0.25, 2.5, 0.95),
+                n,
+                i == 0,
+                FLUX_CYAN,
+            );
+        }
+        let ed = ur(o, u, 0.4, y2 + 1.4, 7.6, 2.6);
+        p.rect_filled(ed, 0.4 * u, FLUX_WELL);
+        flux_curve(
+            p,
+            ed.shrink(0.2 * u),
+            FLUX_CYAN,
+            &|x| {
+                if x < 0.15 {
+                    -0.9 + 1.7 * x / 0.15
+                } else if x < 0.35 {
+                    0.8 - 0.5 * (x - 0.15) / 0.2
+                } else if x < 0.7 {
+                    0.3
+                } else {
+                    0.3 - 1.2 * (x - 0.7) / 0.3
+                }
+            },
+            0.13 * u,
+            true,
+        );
+        for (i, l) in ["ATK", "DEC", "SUS", "REL"].iter().enumerate() {
+            flux_knob(
+                p,
+                u,
+                pos2(
+                    o.min.x + (1.2 + 2.0 * i as f32) * u,
+                    o.min.y + (y2 + 5.4) * u,
+                ),
+                0.6 * u,
+                [0.1, 0.4, 0.6, 0.35][i],
+                l,
+                FLUX_CYAN,
+                None,
+            );
+        }
+        let lp = ur(o, u, 8.7, y2, 8.3, eh);
+        flux_panel(p, u, lp, "LFO 1", None);
+        chip(
+            p,
+            u,
+            ur(o, u, 13.6, y2 + 0.25, 3.1, 0.95),
+            "SYNC  v",
+            false,
+            FLUX_CYAN,
+        );
+        let ld = ur(o, u, 9.1, y2 + 1.4, 7.5, 2.6);
+        p.rect_filled(ld, 0.4 * u, FLUX_WELL);
+        flux_curve(
+            p,
+            ld.shrink(0.2 * u),
+            FLUX_CYAN,
+            &|x| (x * 5.0 * std::f32::consts::TAU).sin() * 0.8,
+            0.13 * u,
+            true,
+        );
+        for (i, l) in ["RATE", "DEPTH", "PHASE"].iter().enumerate() {
+            flux_knob(
+                p,
+                u,
+                pos2(
+                    o.min.x + (10.3 + 2.5 * i as f32) * u,
+                    o.min.y + (y2 + 5.4) * u,
+                ),
+                0.6 * u,
+                [0.4, 0.6, 0.2][i],
+                l,
+                FLUX_CYAN,
+                None,
+            );
+        }
+        // --- the Genes strip: the entry to the mutate page ---
+        let y3 = y2 + eh + 0.4;
+        let gp = ur(o, u, 0.0, y3, 17.0, 2.9);
+        flux_panel(p, u, gp, "", Some(FLUX_VIOLET));
+        t(
+            p,
+            u,
+            gp.min + vec2(0.6 * u, 1.45 * u),
+            egui::Align2::LEFT_CENTER,
+            "GENES",
+            0.7,
+            FLUX_VIOLET,
+        );
+        chip(
+            p,
+            u,
+            ur(o, u, 4.0, y3 + 0.7, 3.4, 1.5),
+            "PARENT",
+            false,
+            FLUX_VIOLET,
+        );
+        chip(
+            p,
+            u,
+            ur(o, u, 7.7, y3 + 0.7, 3.8, 1.5),
+            "MUTATE",
+            true,
+            FLUX_VIOLET,
+        );
+        flux_knob(
+            p,
+            u,
+            pos2(o.min.x + 13.3 * u, o.min.y + (y3 + 1.2) * u),
+            0.55 * u,
+            0.3,
+            "AMOUNT",
+            FLUX_VIOLET,
+            None,
+        );
+        t(
+            p,
+            u,
+            gp.max - vec2(0.5 * u, 1.45 * u),
+            egui::Align2::RIGHT_CENTER,
+            "OPEN >",
+            0.55,
+            Color32::from_gray(170),
+        );
+    });
+}
+
+fn draft_flux_genes(name: &str) {
+    render_drawing(name, 17.0, 36.0, &|p, u, o| {
+        p.rect_filled(o.expand(0.5 * u), 0.8 * u, CARD);
+        let y0 = flux_head(p, u, o, 4);
+        // Parent (the sound you keep) and the amount of change.
+        let pp = ur(o, u, 0.0, y0, 17.0, 5.2);
+        flux_panel(p, u, pp, "PARENT", Some(FLUX_VIOLET));
+        let pd = ur(o, u, 0.4, y0 + 1.2, 8.2, 3.6);
+        p.rect_filled(pd, 0.4 * u, FLUX_WELL);
+        flux_curve(
+            p,
+            pd.shrink(0.2 * u),
+            FLUX_ORANGE,
+            &|x| flux_wave(x, 0.45, 0.3, 0.3, 0.3),
+            0.12 * u,
+            false,
+        );
+        flux_curve(
+            p,
+            pd.shrink(0.2 * u),
+            FLUX_CYAN,
+            &|x| -0.9 + 1.5 * (-((x - 0.5) / 0.2).powi(2)).exp(),
+            0.1 * u,
+            false,
+        );
+        t(
+            p,
+            u,
+            pos2(o.min.x + 8.9 * u, o.min.y + (y0 + 1.7) * u),
+            egui::Align2::LEFT_CENTER,
+            "Sub Wobble",
+            0.6,
+            Color32::from_gray(225),
+        );
+        t(
+            p,
+            u,
+            pos2(o.min.x + 8.9 * u, o.min.y + (y0 + 2.5) * u),
+            egui::Align2::LEFT_CENTER,
+            "from preset, unsaved edits",
+            0.42,
+            Color32::from_gray(140),
+        );
+        chip(
+            p,
+            u,
+            ur(o, u, 8.9, y0 + 3.3, 3.6, 1.2),
+            "FROM SOUND",
+            false,
+            FLUX_VIOLET,
+        );
+        chip(
+            p,
+            u,
+            ur(o, u, 12.8, y0 + 3.3, 3.8, 1.2),
+            "FROM PRESET",
+            false,
+            FLUX_VIOLET,
+        );
+        // What may change: lock the groups that must stay.
+        let y1 = y0 + 5.6;
+        let lp = ur(o, u, 0.0, y1, 17.0, 3.2);
+        flux_panel(p, u, lp, "WHAT MAY CHANGE", None);
+        for (i, (n, on)) in [
+            ("OSC", true),
+            ("FILTER", true),
+            ("MOD", true),
+            ("ENV", false),
+            ("FX", false),
+        ]
+        .iter()
+        .enumerate()
+        {
+            chip(
+                p,
+                u,
+                ur(o, u, 0.4 + 3.3 * i as f32, y1 + 1.5, 3.1, 1.3),
+                n,
+                *on,
+                FLUX_VIOLET,
+            );
+        }
+        // Amount, mutate button, how wild.
+        let y2 = y1 + 3.6;
+        let ap = ur(o, u, 0.0, y2, 17.0, 4.2);
+        flux_panel(p, u, ap, "", None);
+        flux_knob(
+            p,
+            u,
+            pos2(o.min.x + 2.2 * u, o.min.y + (y2 + 1.8) * u),
+            1.0 * u,
+            0.35,
+            "AMOUNT",
+            FLUX_VIOLET,
+            None,
+        );
+        flux_knob(
+            p,
+            u,
+            pos2(o.min.x + 5.6 * u, o.min.y + (y2 + 1.8) * u),
+            1.0 * u,
+            0.6,
+            "SPREAD",
+            FLUX_VIOLET,
+            None,
+        );
+        chip(
+            p,
+            u,
+            ur(o, u, 8.2, y2 + 0.7, 8.4, 1.8),
+            "MUTATE  (4 children)",
+            true,
+            FLUX_VIOLET,
+        );
+        chip(
+            p,
+            u,
+            ur(o, u, 8.2, y2 + 2.6, 4.1, 1.2),
+            "SEED  v",
+            false,
+            FLUX_VIOLET,
+        );
+        chip(
+            p,
+            u,
+            ur(o, u, 12.5, y2 + 2.6, 4.1, 1.2),
+            "BREED A+B",
+            false,
+            FLUX_VIOLET,
+        );
+        // The children: tap = listen, hold = take it as the new parent, > = load into the synth.
+        let y3 = y2 + 4.6;
+        t(
+            p,
+            u,
+            pos2(o.min.x + 0.4 * u, o.min.y + (y3 + 0.5) * u),
+            egui::Align2::LEFT_CENTER,
+            "CHILDREN",
+            0.55,
+            Color32::from_gray(215),
+        );
+        for (i, (wv, sh, wp)) in [
+            (0.5, 0.4, 0.3),
+            (0.7, 0.2, 0.5),
+            (0.3, 0.6, 0.2),
+            (0.6, 0.5, 0.7),
+        ]
+        .iter()
+        .enumerate()
+        {
+            let (cx, cy) = ((i % 2) as f32 * 8.6, (i / 2) as f32 * 5.6);
+            let r = ur(o, u, cx, y3 + 1.1 + cy, 8.4, 5.3);
+            flux_panel(
+                p,
+                u,
+                r,
+                &format!("#{}", i + 1),
+                if i == 1 { Some(FLUX_ORANGE) } else { None },
+            );
+            let d = ur(o, u, cx + 0.3, y3 + 2.2 + cy, 7.8, 2.4);
+            p.rect_filled(d, 0.3 * u, FLUX_WELL);
+            flux_curve(
+                p,
+                d.shrink(0.15 * u),
+                FLUX_ORANGE,
+                &|x| flux_wave(x, *wv, *sh, *wp, 0.2),
+                0.11 * u,
+                true,
+            );
+            flux_curve(
+                p,
+                d.shrink(0.15 * u),
+                FLUX_CYAN,
+                &|x| -0.9 + 1.4 * (-((x - 0.3 - wp * 0.4) / 0.18).powi(2)).exp(),
+                0.09 * u,
+                false,
+            );
+            chip(
+                p,
+                u,
+                ur(o, u, cx + 0.3, y3 + 4.8 + cy, 3.6, 0.9),
+                "LISTEN",
+                false,
+                FLUX_VIOLET,
+            );
+            chip(
+                p,
+                u,
+                ur(o, u, cx + 4.3, y3 + 4.8 + cy, 3.8, 0.9),
+                "KEEP",
+                i == 1,
+                FLUX_VIOLET,
+            );
+        }
+        // History line: undo for experiments.
+        let y4 = y3 + 12.6;
+        let hp = ur(o, u, 0.0, y4, 17.0, 1.9);
+        flux_panel(p, u, hp, "", None);
+        t(
+            p,
+            u,
+            hp.min + vec2(0.5 * u, 0.95 * u),
+            egui::Align2::LEFT_CENTER,
+            "GEN 3",
+            0.6,
+            FLUX_VIOLET,
+        );
+        for i in 0..4 {
+            p.circle_filled(
+                pos2(
+                    o.min.x + (4.4 + 1.2 * i as f32) * u,
+                    o.min.y + (y4 + 0.95) * u,
+                ),
+                0.3 * u,
+                if i == 3 {
+                    FLUX_VIOLET
+                } else {
+                    Color32::from_gray(90)
+                },
+            );
+        }
+        chip(
+            p,
+            u,
+            ur(o, u, 10.2, y4 + 0.35, 3.0, 1.2),
+            "BACK",
+            false,
+            FLUX_VIOLET,
+        );
+        chip(
+            p,
+            u,
+            ur(o, u, 13.5, y4 + 0.35, 3.2, 1.2),
+            "APPLY",
+            true,
+            FLUX_ORANGE,
+        );
+    });
+}
+
+#[test]
+fn the_flux_synth_draft_is_written_as_pictures() {
+    draft_flux_osc("draft_flux_osc");
+    draft_flux_genes("draft_flux_genes");
+}
