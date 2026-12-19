@@ -2974,7 +2974,13 @@ impl HoneydewApp {
         }
         // A track header's drop: the screen showed its drag live.
         if let Some(order) = actions.reorder {
-            self.set_playlist(&order, tick);
+            self.set_playlist(&order, actions.reorder_moved, tick);
+        }
+        if let Some(channel) = actions.group_fold {
+            self.fold_group(channel, tick);
+        }
+        if let Some(bar) = actions.hidden_bar {
+            self.hidden_bar(bar, tick);
         }
         // What the frame changed shows from the next frame on, which egui does not run by itself; so do the keys it
         // turned on or off.

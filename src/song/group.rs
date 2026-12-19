@@ -33,7 +33,7 @@ impl Song {
     }
 
     /// The channel index of channel id `id`.
-    fn index_of(&self, id: i32) -> Option<usize> {
+    pub fn index_of(&self, id: i32) -> Option<usize> {
         self.channels.iter().position(|c| c.id == id)
     }
 
@@ -205,6 +205,45 @@ impl Song {
         }
     }
 
+    /// After channel `dragged` (an id) was dropped somewhere new in the playlist: it joins the group it stands inside
+    /// (between its header and its last member), and leaves its own once a channel that is no member stands between
+    /// it and the header. A group's own bus drags the group: its members follow it.
+    pub fn regroup_after_move(&mut self, dragged: i32) {
+        if self.group_of_bus(dragged).is_none() {
+            let order: Vec<i32> = (self.playlist().into_iter())
+                .map(|c| self.channels[c].id)
+                .collect();
+            let pos = |id: i32| order.iter().position(|&o| o == id);
+            let p = pos(dragged);
+            let own = self.group_of_member(dragged);
+            let target = (0..self.groups.len()).find(|&g| {
+                let group = &self.groups[g];
+                let (Some(h), Some(p)) = (pos(group.bus), p) else {
+                    return false;
+                };
+                let others = group.members.iter().filter(|&&m| m != dragged);
+                let last = others.filter_map(|&m| pos(m)).max();
+                if own == Some(g) {
+                    // A member stays while only members stand between it and the header.
+                    p > h
+                        && order[h + 1..=p]
+                            .iter()
+                            .all(|id| *id == dragged || group.members.contains(id))
+                } else {
+                    // A stranger joins by standing between two of the group's rows.
+                    last.is_some_and(|last| p > h && p < last)
+                }
+            });
+            match (own, target) {
+                (Some(a), Some(b)) if a == b => {}
+                (_, Some(g)) => self.join_group(g, dragged),
+                (Some(_), None) => self.leave_group(dragged),
+                (None, None) => {}
+            }
+        }
+        self.normalize_groups();
+    }
+
     /// A channel whose group is gone sends to the master again (`bus` was its group's bus).
     fn reroute_to_master(&mut self, member: i32, bus: i32) {
         let Some(index) = self.index_of(member) else {
@@ -311,6 +350,42 @@ mod tests {
         // A second group may not claim a member of the first.
         let other = song.create_group(&[1]).unwrap_or(usize::MAX);
         assert_eq!(other, usize::MAX);
+    }
+
+    #[test]
+    fn a_dropped_channel_joins_a_group_it_stands_inside_and_leaves_one_it_left() {
+        let mut song = song(4);
+        let ids: Vec<i32> = song.channels.iter().skip(1).map(|c| c.id).collect();
+        let group = song.create_group(&[1, 2]).unwrap();
+        let bus = song.groups[group].bus;
+        let idx = |song: &Song, id: i32| song.index_of(id).unwrap();
+        // The playlist is now: bus, a, b, c, d. Drop `c` between `a` and `b`.
+        let master = 0;
+        let order = vec![
+            idx(&song, bus),
+            idx(&song, ids[0]),
+            idx(&song, ids[2]),
+            idx(&song, ids[1]),
+            idx(&song, ids[3]),
+        ];
+        let mut full = vec![master];
+        full.extend(order);
+        assert!(song.set_playlist(&full));
+        song.regroup_after_move(ids[2]);
+        assert_eq!(
+            song.groups[group].members,
+            [ids[0], ids[1], ids[2]].map(|i| i)
+        );
+        assert_eq!(target(&song, ids[2]), [bus]);
+        // Now drag `b` below `d`: a stranger stands between it and the header, so it leaves.
+        let mut order: Vec<usize> = song.playlist();
+        let b = idx(&song, ids[1]);
+        order.retain(|&c| c != b);
+        order.push(b);
+        assert!(song.set_playlist(&order));
+        song.regroup_after_move(ids[1]);
+        assert!(!song.groups[group].members.contains(&ids[1]));
+        assert_eq!(target(&song, ids[1]), [0]);
     }
 
     #[test]

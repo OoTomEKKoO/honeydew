@@ -132,7 +132,7 @@ fn a_clone_its_undo_and_deletes_take_the_rack_to_the_current_channel_down_to_the
     rig.open_rack(2);
     rig.slide_rack();
     // `Clone Channel`: the clone (3) is current.
-    rig.track_menu(2, (0, 2));
+    rig.track_menu(2, (1, 2));
     assert_eq!(rig.app.selected_channel, 3);
     assert_eq!(rig.overlays(), [Overlay::Rack(3)]);
     // Its undo: synth 2 is current again.
@@ -217,7 +217,7 @@ fn insert_channel_on_the_current_track_keeps_its_index_and_shows_the_new_channel
     rig.open_rack(2);
     rig.slide_rack();
     // `Insert Channel`, then `Effect` in its popup: the new channel takes index 2, synth 2 moves to 3.
-    rig.track_menu(2, (0, 3));
+    rig.track_menu(2, (1, 3));
     rig.click_id(Id::new("insert_channel_popup").with((0_usize, 4_usize)));
     assert_eq!(rig.app.song.channels[2].kind, ChannelKind::EffectTrack);
     assert_eq!(rig.app.selected_channel, 2);

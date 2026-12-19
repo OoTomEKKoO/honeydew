@@ -5504,6 +5504,7 @@ fn tg_track(
 
 /// A group's header row: the group-colour tab with the fold arrow, name and track count, M / S, the submix level, and
 /// in the clip area a quiet summary of what the group plays.
+#[allow(clippy::too_many_arguments)]
 fn tg_group(
     p: &egui::Painter,
     u: f32,

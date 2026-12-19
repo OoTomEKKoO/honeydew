@@ -32,7 +32,7 @@ fn apply(rig: &mut Rig, m: Move) {
         Move::Insert => {
             (rig.app).insert_channel(1, ChannelKind::Synth(SynthKind::MiniSynth), 0);
         }
-        Move::Reorder => rig.app.set_playlist(&[0, 2, 1], 0),
+        Move::Reorder => rig.app.set_playlist(&[0, 2, 1], None, 0),
     }
 }
 

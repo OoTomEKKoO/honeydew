@@ -16,16 +16,16 @@ fn item(col: usize, row: usize) -> Id {
     Id::new("track_menu").with((col, row))
 }
 
-const HIDE: (usize, usize) = (0, 0);
-const SETTINGS: (usize, usize) = (0, 1);
-const CLONE: (usize, usize) = (0, 2);
-const INSERT: (usize, usize) = (0, 3);
+const HIDE: (usize, usize) = (0, 1);
+const SETTINGS: (usize, usize) = (1, 1);
+const CLONE: (usize, usize) = (1, 2);
+const INSERT: (usize, usize) = (1, 3);
 const DELETE_TRACK: (usize, usize) = (0, 4);
-const DELETE_CHANNEL: (usize, usize) = (0, 8);
+const DELETE_CHANNEL: (usize, usize) = (1, 4);
 /// `Add Track` of an instrument, `Add StepSeq Track` and `Add Notes Track` of a drums channel.
-const ADD_TRACK: (usize, usize) = (1, 3);
-const ADD_STEP_SEQ: (usize, usize) = (1, 2);
-const ADD_NOTES: (usize, usize) = (1, 3);
+const ADD_TRACK: (usize, usize) = (1, 9);
+const ADD_STEP_SEQ: (usize, usize) = (1, 8);
+const ADD_NOTES: (usize, usize) = (1, 9);
 
 fn names(rig: &Rig) -> Vec<String> {
     (rig.app.song.channels.iter())
@@ -1008,8 +1008,8 @@ use crate::project_files::{LOAD_FAILED, PresetKind, ProjectFiles};
 use crate::song::DrumKit;
 use crate::ui::rack::PresetTarget;
 
-const LOAD_DRUMSET: (usize, usize) = (1, 0);
-const SAVE_DRUMSET: (usize, usize) = (1, 1);
+const LOAD_DRUMSET: (usize, usize) = (1, 6);
+const SAVE_DRUMSET: (usize, usize) = (1, 7);
 
 /// [`Rig::with_drums_and_synth`] on the web's files (a save downloads under the file name and the session keeps a
 /// copy), and a handle on them.
@@ -1043,7 +1043,7 @@ fn save_drumset_then_load_drumset_brings_the_kit_back_in_one_undo_step() {
     let (mut rig, mem) = drums_on_the_web();
     let menu: Vec<_> = crate::ui::track_menu::track_menu(&rig.app.song, 1, 0)
         .into_iter()
-        .filter(|i| i.col == 1 && i.row < 2)
+        .filter(|i| i.col == 1 && (6..8).contains(&i.row))
         .map(|i| (i.label.into_owned(), i.disabled))
         .collect();
     assert_eq!(
@@ -1475,7 +1475,7 @@ fn a_moved_channel_takes_what_is_kept_for_it_and_its_held_note_cannot_stick() {
     rig.press(E4);
     assert_eq!(rig.take(), ["SetLoop 0 512", "NoteOn 3 52 108"]);
     // The drop's edit: MiniSynth 2 below the master.
-    rig.app.set_playlist(&[0, 3, 1, 2], 0);
+    rig.app.set_playlist(&[0, 3, 1, 2], None, 0);
     assert_eq!(
         state(&rig),
         (
@@ -1520,7 +1520,7 @@ fn the_automation_editor_and_its_saved_view_follow_a_moved_channel() {
         views.keys().copied().collect()
     };
     assert_eq!(views(&rig), [(1, 1, 1)]);
-    rig.app.set_playlist(&[0, 2, 3, 1], 0);
+    rig.app.set_playlist(&[0, 2, 3, 1], None, 0);
     rig.frame(vec![]);
     assert_eq!(rig.app.nav.view, View::AutomationEditor(3));
     assert_eq!(views(&rig), [(3, 1, 1)]);
@@ -1608,7 +1608,7 @@ fn an_undo_under_a_header_drag_ends_the_drag_whether_or_not_it_changes_the_chann
             rig.app
                 .add_bare_channel(ChannelKind::Synth(SynthKind::MiniSynth), 0);
         } else {
-            rig.app.set_playlist(&[0, 2, 1, 3], 0);
+            rig.app.set_playlist(&[0, 2, 1, 3], None, 0);
         }
         rig.frame(vec![]);
         let undone = names(&rig);
@@ -1633,7 +1633,7 @@ fn a_current_sub_track_follows_its_channel_when_channels_move() {
     rig.app.song.channels[3].add_lane(LaneKind::Notes);
     rig.app.song_edited(SongEdit::Final, 0);
     rig.app.main_screen.clips.track = Some((3, 1));
-    rig.app.set_playlist(&[0, 3, 1, 2], 0);
+    rig.app.set_playlist(&[0, 3, 1, 2], None, 0);
     assert_eq!(rig.app.main_screen.clips.track, Some((1, 1)));
     rig.frame(undo());
     assert_eq!(rig.app.main_screen.clips.track, Some((3, 1)));
@@ -1650,9 +1650,9 @@ use crate::smf::{Smf, SmfEvent, smf_of};
 use crate::ui::midi_import::MidiImport;
 
 /// `Import MIDI Tracks` and `Save as MIDI` of a notes channel; `Save as MIDI` of a drums channel.
-const IMPORT_MIDI: (usize, usize) = (1, 0);
-const SAVE_MIDI: (usize, usize) = (1, 1);
-const SAVE_DRUMS_MIDI: (usize, usize) = (1, 4);
+const IMPORT_MIDI: (usize, usize) = (1, 6);
+const SAVE_MIDI: (usize, usize) = (1, 7);
+const SAVE_DRUMS_MIDI: (usize, usize) = (1, 10);
 
 /// The MIDI import dialog's widget `what`.
 fn import_id(what: &str) -> Id {
@@ -2237,7 +2237,7 @@ fn hide_track_takes_its_row_and_ghost_notes_but_not_its_sound() {
     use crate::audio_engine::SongAudioEngine;
     use crate::theme::channel_color;
     use honeydew_audio::device::AudioRenderer;
-    const HIDE_TRACK: (usize, usize) = (0, 5);
+    const HIDE_TRACK: (usize, usize) = (0, 3);
     let mut rig = Rig::with_drums_and_synth();
     rig.app
         .add_channel(ChannelKind::Synth(SynthKind::MiniSynth), 0);
@@ -2322,7 +2322,7 @@ fn header_rect(rig: &Rig, row: usize) -> egui::Rect {
 /// move up. Its menu then reads `Expand`, which makes the row whole again.
 #[test]
 fn collapse_makes_a_tracks_row_thin_and_expand_makes_it_whole() {
-    const COLLAPSE: (usize, usize) = (0, 6);
+    const COLLAPSE: (usize, usize) = (0, 2);
     let mut rig = Rig::with_drums_and_synth();
     let rect = header_rect;
     let collapsed = |rig: &Rig| rig.app.song.channels[1].lanes[0].collapsed;
@@ -2340,7 +2340,7 @@ fn collapse_makes_a_tracks_row_thin_and_expand_makes_it_whole() {
     let labels: Vec<_> = (crate::ui::track_menu::track_menu(&rig.app.song, 1, 0).into_iter())
         .map(|i| i.label.into_owned())
         .collect();
-    assert_eq!(labels[6], "Expand");
+    assert!(labels.iter().any(|l| l == "Expand"));
     rig.frame(undo());
     assert!(!collapsed(&rig));
     rig.frame(redo());
@@ -2359,13 +2359,12 @@ fn collapse_makes_a_tracks_row_thin_and_expand_makes_it_whole() {
 /// each; each shows while it has a track to change.
 #[test]
 fn collapse_all_and_expand_all_change_every_track_one_undo_step_each() {
-    const ALL: (usize, usize) = (0, 7);
+    const ALL: (usize, usize) = (0, 8);
     let mut rig = Rig::with_drums_and_synth();
     let labels = |rig: &Rig| -> Vec<String> {
         (crate::ui::track_menu::track_menu(&rig.app.song, 1, 0).into_iter())
-            .filter(|i| i.col == 0)
             .map(|i| i.label.into_owned())
-            .skip(6)
+            .filter(|l| ["Collapse", "Expand", "Collapse all", "Expand all"].contains(&l.as_str()))
             .collect()
     };
     let collapsed = |rig: &Rig| -> Vec<bool> {
@@ -2373,18 +2372,15 @@ fn collapse_all_and_expand_all_change_every_track_one_undo_step_each() {
             .flat_map(|c| c.lanes.iter().map(|l| l.collapsed))
             .collect()
     };
-    assert_eq!(labels(&rig), ["Collapse", "Collapse all", "Delete Channel"]);
+    assert_eq!(labels(&rig), ["Collapse", "Collapse all"]);
     rig.app.track_op(2, 0, TrackOp::ToggleCollapsed, 0);
     rig.frame(vec![]);
     let one = collapsed(&rig);
     assert_eq!(one, [false, false, true]);
-    assert_eq!(
-        labels(&rig),
-        ["Collapse", "Collapse all", "Expand all", "Delete Channel"]
-    );
+    assert_eq!(labels(&rig), ["Collapse", "Collapse all", "Expand all"]);
     rig.track_menu(1, ALL);
     assert_eq!(collapsed(&rig), [true; 3]);
-    assert_eq!(labels(&rig), ["Expand", "Expand all", "Delete Channel"]);
+    assert_eq!(labels(&rig), ["Expand", "Expand all"]);
     rig.frame(undo());
     assert_eq!(collapsed(&rig), one);
     rig.frame(redo());
@@ -2481,4 +2477,73 @@ fn a_palette_swatch_gives_the_channel_its_tone_and_hue_and_the_slider_keeps_the_
     assert!(base > 0.0);
     rig.frame(escape());
     let _ = before;
+}
+
+/// The menu's sections and the group ops behind them (Build 2): a channel offers `New group from track`, and the
+/// ops make, fold, leave and dissolve a group, each one undo step where the audio is rebuilt.
+#[test]
+fn the_group_items_make_fold_leave_and_dissolve_a_group() {
+    let mut rig = Rig::with_drums_and_synth();
+    let labels = |rig: &Rig, channel: usize| -> Vec<String> {
+        (crate::ui::track_menu::track_menu(&rig.app.song, channel, 0).into_iter())
+            .map(|i| i.label.into_owned())
+            .collect()
+    };
+    let before = labels(&rig, 1);
+    for title in ["Track", "Group", "View", "Channel", "Delete Track"] {
+        assert!(before.iter().any(|l| l == title), "{title}: {before:?}");
+    }
+    assert!(before.iter().any(|l| l == "New group from track"));
+    let channels = rig.app.song.channels.len();
+    rig.app.track_op(1, 0, TrackOp::NewGroup, 0);
+    rig.frame(vec![]);
+    assert_eq!(rig.app.song.groups.len(), 1);
+    assert_eq!(rig.app.song.channels.len(), channels + 1);
+    // The new bus stands where the track was; its menu offers the group items, not `New group`.
+    let bus = rig.app.song.groups[0].bus;
+    let bus_at = rig.app.song.index_of(bus).unwrap();
+    let on_bus = labels(&rig, bus_at);
+    assert!(on_bus.iter().any(|l| l == "Fold group"), "{on_bus:?}");
+    assert!(!on_bus.iter().any(|l| l == "New group from track"));
+    rig.app.track_op(bus_at, 0, TrackOp::FoldGroup, 0);
+    assert!(rig.app.song.groups[0].folded);
+    rig.app.track_op(bus_at, 0, TrackOp::FoldGroup, 0);
+    assert!(!rig.app.song.groups[0].folded);
+    let member = rig.app.song.groups[0].members[0];
+    let member_at = rig.app.song.index_of(member).unwrap();
+    assert!(
+        labels(&rig, member_at)
+            .iter()
+            .any(|l| l.starts_with("Remove from"))
+    );
+    rig.app.track_op(member_at, 0, TrackOp::LeaveGroup, 0);
+    assert!(rig.app.song.groups[0].members.is_empty() || rig.app.song.groups.is_empty());
+    rig.app.track_op(bus_at, 0, TrackOp::Ungroup, 0);
+    assert!(rig.app.song.groups.is_empty());
+    assert_eq!(rig.app.song.channels.len(), channels);
+}
+
+/// `Unhide all` shows every hidden track again and `Show hidden tracks` flips the view setting.
+#[test]
+fn unhide_all_and_show_hidden_tracks_work_from_the_menu() {
+    let mut rig = Rig::with_drums_and_synth();
+    rig.app.track_op(1, 0, TrackOp::ToggleHidden, 0);
+    assert!(rig.app.song.channels[1].lanes[0].hidden);
+    let labels: Vec<String> = (crate::ui::track_menu::track_menu(&rig.app.song, 1, 0).into_iter())
+        .map(|i| i.label.into_owned())
+        .collect();
+    assert!(labels.iter().any(|l| l == "Show hidden tracks (1)"));
+    assert!(labels.iter().any(|l| l == "Unhide all"));
+    let shown = rig.app.settings.show_hidden_tracks;
+    rig.app.track_op(1, 0, TrackOp::ToggleShowHidden, 0);
+    assert_eq!(rig.app.settings.show_hidden_tracks, !shown);
+    rig.app.track_op(1, 0, TrackOp::UnhideAll, 0);
+    assert!(
+        rig.app
+            .song
+            .channels
+            .iter()
+            .flat_map(|c| &c.lanes)
+            .all(|l| !l.hidden)
+    );
 }

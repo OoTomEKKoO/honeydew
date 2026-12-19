@@ -37,7 +37,7 @@ use crate::theme::channel_color;
 use crate::ui::UiCtx;
 use crate::ui::ctrl_menu::Touch;
 use crate::ui::layout::{Node, NodeId, Size, layout};
-use crate::ui::main_screen::{TrackRow, armed_dot};
+use crate::ui::main_screen::{GroupRole, TrackRow, armed_dot};
 use crate::ui::mixer;
 use crate::ui::widgets::{self, Button, Control, ParamMenu, Pill, toggle_on};
 
@@ -58,6 +58,11 @@ pub const UNSOLO: NodeId = 6;
 pub const CELL_W: f32 = 2.0;
 /// The line for the name at the top of an open column's coloured cell, and its inset from the cell's sides (U).
 const NAME_BAND: f32 = 0.65;
+/// A track group's header tint (the group colour's alpha over the row), its members' bracket bar width and its closing
+/// cap's width (U).
+const GROUP_TINT: f32 = 0.28;
+const BRACKET_W: f32 = 0.28;
+const BRACKET_CAP: f32 = 0.9;
 const NAME_INSET: f32 = 0.1;
 const MUTE_W: f32 = 1.5;
 const SOLO_W: f32 = 1.5;
@@ -226,6 +231,32 @@ pub fn show(
         // Flat in both states: the rounded closed cell did not look good (Tag 4, feedback on package 8).
         let round = 0.0;
         painter.rect_filled(rect, round, fill.to_color32());
+        // A track group (Tag 15): the header row tinted in the group's colour, a member's row under its bracket.
+        let group_ink = channel_color(row.group_hue, cx.theme).to_color32();
+        match row.group {
+            GroupRole::Header { .. } => {
+                painter.rect_filled(rect, round, group_ink.gamma_multiply(GROUP_TINT));
+            }
+            GroupRole::Member { last } => {
+                let bar = Rect::from_x_y_ranges(
+                    rect.left()..=rect.left() + m.u(BRACKET_W),
+                    rect.top()..=rect.bottom() + 1.0 / m.ppp(),
+                );
+                painter.rect_filled(bar, 0.0, group_ink);
+                let tail = (rows.iter().filter(|r| r.0.channel == row.channel))
+                    .map(|r| r.0.lane)
+                    .max()
+                    == Some(row.lane);
+                if last && tail {
+                    let cap = Rect::from_x_y_ranges(
+                        rect.left()..=rect.left() + m.u(BRACKET_CAP),
+                        rect.bottom() - m.u(BRACKET_W / 2.0)..=rect.bottom(),
+                    );
+                    painter.rect_filled(cap, 0.0, group_ink);
+                }
+            }
+            GroupRole::None => {}
+        }
         let is_current = row.channel == current;
         let peaks = meter_peaks(col.meters, row.channel);
         if kind == RowKind::Sub {
@@ -255,7 +286,11 @@ pub fn show(
                 cell
             };
             let scale = (room.height() / icon_edge(1.0, m)).min(ICON_SCALE);
-            draw_icon(&painter, room, row.icon, icon_ink, scale, m);
+            if let GroupRole::Header { folded, .. } = row.group {
+                painter.add(fold_arrow(room, folded, icon_ink, m));
+            } else {
+                draw_icon(&painter, room, row.icon, icon_ink, scale, m);
+            }
             if open {
                 let ch = &song.channels[row.channel];
                 let line = cell
@@ -470,6 +505,25 @@ fn clip_dot(ui: &Ui, cell: Rect, peaks: [f32; 2], channel: usize, m: &Metrics, o
         ui.painter()
             .circle_filled(center, 1.6 * t, Color32::from_rgb(235, 60, 50));
     }
+}
+
+/// A group header's fold arrow in `room`: pointing right while the group is folded, else down.
+fn fold_arrow(room: Rect, folded: bool, color: Color32, m: &Metrics) -> Shape {
+    let (c, d) = (room.center(), m.u(0.5).min(room.height() * 0.3));
+    let points = if folded {
+        vec![
+            pos2(c.x - d * 0.6, c.y - d),
+            pos2(c.x - d * 0.6, c.y + d),
+            pos2(c.x + d * 0.9, c.y),
+        ]
+    } else {
+        vec![
+            pos2(c.x - d, c.y - d * 0.6),
+            pos2(c.x + d, c.y - d * 0.6),
+            pos2(c.x, c.y + d * 0.9),
+        ]
+    };
+    Shape::convex_polygon(points, color, Stroke::NONE)
 }
 
 /// The icon's largest scale in the closed column (the symbols say little, Tag 4).

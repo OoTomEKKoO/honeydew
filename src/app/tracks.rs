@@ -17,6 +17,7 @@ use crate::song::{
     Channel, ChannelKind, DrumGrid, DrumKit, Lane, LaneKind, PPQ, SamplerSlot, Song,
 };
 use crate::ui::clips::{ClipRef, Emptied};
+use crate::ui::main_screen::HiddenBar;
 use crate::ui::preview::ClipKey;
 use crate::ui::rack::PresetTarget;
 use crate::ui::track_menu::TrackOp;
@@ -271,10 +272,21 @@ impl HoneydewApp {
     /// Carries out the track menu's `op` for track `lane` of channel `channel`. `tick` is the transport position
     /// before the edit. Each song change is one undo step; `Insert Channel` is [`Self::insert_channel`].
     pub(super) fn track_op(&mut self, channel: usize, lane: usize, op: TrackOp, tick: u64) {
+        if self.group_op(channel, op, tick) {
+            return;
+        }
         let Some(ch) = self.song.channels.get_mut(channel) else {
             return;
         };
         match op {
+            TrackOp::AddToGroup(_)
+            | TrackOp::NewGroup
+            | TrackOp::LeaveGroup
+            | TrackOp::FoldGroup
+            | TrackOp::Ungroup
+            | TrackOp::DeleteGroup
+            | TrackOp::ToggleShowHidden
+            | TrackOp::UnhideAll => {}
             TrackOp::ToggleZip => {
                 ch.zipped = !ch.zipped;
                 // A clip selected on a track that hides goes with it, as do such clips of the group.
@@ -708,9 +720,13 @@ impl HoneydewApp {
     /// the app keeps by channel index follows its channel ([`Self::rekey`], by id). Only the master's place moved: the
     /// audio has nothing to rebuild. Any other move is a completed edit whose engine takes over the playing one by
     /// channel id (`SongAudioEngine::adopting_edit`) without a re-sync, so every voice and tail sounds on.
-    pub(super) fn set_playlist(&mut self, order: &[usize], tick: u64) {
+    pub(super) fn set_playlist(&mut self, order: &[usize], moved: Option<usize>, tick: u64) {
         let ids = channel_ids(&self.song);
         if self.song.set_playlist(order) {
+            // A dropped channel joins or leaves the group it now stands in (or beside).
+            if let Some(id) = moved.and_then(|c| self.song.channels.get(c)).map(|c| c.id) {
+                self.song.regroup_after_move(id);
+            }
             let moved = channel_ids(&self.song) != ids;
             let edit = if moved {
                 SongEdit::Final
@@ -718,6 +734,82 @@ impl HoneydewApp {
                 SongEdit::Param
             };
             self.song_edited(edit, tick);
+        }
+    }
+
+    /// The track menu's group and view ops for channel index `channel`; false for any other op. Folding and the
+    /// show-hidden view are state the audio never reads (an undo step with no rebuild); the rest changes the routing
+    /// of the members' sends, so the engine is rebuilt.
+    fn group_op(&mut self, channel: usize, op: TrackOp, tick: u64) -> bool {
+        let Some(id) = self.song.channels.get(channel).map(|c| c.id) else {
+            return false;
+        };
+        let song = &mut self.song;
+        let edit = match op {
+            TrackOp::AddToGroup(g) => {
+                song.join_group(g, id);
+                SongEdit::Final
+            }
+            TrackOp::NewGroup => {
+                song.create_group(&[channel]);
+                SongEdit::Final
+            }
+            TrackOp::LeaveGroup => {
+                song.leave_group(id);
+                SongEdit::Final
+            }
+            TrackOp::FoldGroup => {
+                let Some(g) = song.group_of_bus(id) else {
+                    return true;
+                };
+                song.groups[g].folded = !song.groups[g].folded;
+                SongEdit::Param
+            }
+            TrackOp::Ungroup | TrackOp::DeleteGroup => {
+                let Some(g) = song.group_of_bus(id) else {
+                    return true;
+                };
+                if op == TrackOp::Ungroup {
+                    song.ungroup(g);
+                } else {
+                    song.delete_group(g);
+                }
+                SongEdit::Final
+            }
+            TrackOp::ToggleShowHidden => {
+                self.settings.show_hidden_tracks = !self.settings.show_hidden_tracks;
+                return true;
+            }
+            TrackOp::UnhideAll => {
+                for l in song.channels.iter_mut().flat_map(|c| &mut c.lanes) {
+                    l.hidden = false;
+                }
+                SongEdit::Param
+            }
+            _ => return false,
+        };
+        song.normalize_groups();
+        self.song_edited(edit, tick);
+        true
+    }
+
+    /// The group header at channel index `channel` folds or unfolds (a tap on its arrow).
+    pub(super) fn fold_group(&mut self, channel: usize, tick: u64) {
+        self.group_op(channel, TrackOp::FoldGroup, tick);
+    }
+
+    /// The bar at the foot of the playlist: shows or hides the hidden tracks, or unhides them all.
+    pub(super) fn hidden_bar(&mut self, bar: HiddenBar, tick: u64) {
+        match bar {
+            HiddenBar::Toggle => {
+                self.settings.show_hidden_tracks = !self.settings.show_hidden_tracks;
+            }
+            HiddenBar::ShowAll => {
+                for l in self.song.channels.iter_mut().flat_map(|c| &mut c.lanes) {
+                    l.hidden = false;
+                }
+                self.song_edited(SongEdit::Param, tick);
+            }
         }
     }
 

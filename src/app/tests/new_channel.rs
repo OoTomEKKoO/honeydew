@@ -101,7 +101,7 @@ fn drums_and_instrument_prompt_for_their_sound_from_the_plus_and_from_insert_cha
         assert_eq!(rig.overlays(), [picker(2, target)], "+ {target:?}");
         // `Insert Channel` on the synth's header: above it.
         let mut rig = Rig::with_synth();
-        rig.track_menu(1, (0, 3));
+        rig.track_menu(1, (1, 3));
         let item = Id::new("insert_channel_popup").with((0_usize, row));
         rig.click(center(&rig, item));
         assert_eq!(rig.overlays(), [picker(1, target)], "insert {target:?}");
@@ -119,7 +119,7 @@ fn a_plugin_pick_from_the_add_menu_creates_a_ready_instrument_track() {
         let mut rig = Rig::with_synth();
         let steps = rig.app.history.steps();
         let at = if insert {
-            rig.track_menu(1, (0, 3));
+            rig.track_menu(1, (1, 3));
             1
         } else {
             rig.click(center(&rig, Id::new("add_channel_button")));

@@ -115,6 +115,9 @@ const NOTE_ROW: f32 = 0.55;
 /// A note's ink alpha.
 const NOTE_ALPHA: f32 = 0.5;
 
+/// A destructive item's label colour.
+const DANGER_INK: Color32 = Color32::from_rgb(240, 90, 80);
+
 /// One cell of a popup. Cells sit at (`col`, `row`); the grid is as large as the highest column and row.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PopupItem<T> {
@@ -131,6 +134,8 @@ pub struct PopupItem<T> {
     pub keep_open: bool,
     /// The value the menu stands for: drawn as a `background` bar with a `text` label.
     pub current: bool,
+    /// A destructive item (a delete): its label in red.
+    pub danger: bool,
 }
 
 impl<T> PopupItem<T> {
@@ -151,6 +156,7 @@ impl<T> PopupItem<T> {
             dot: false,
             keep_open: false,
             current: false,
+            danger: false,
         }
     }
 
@@ -369,6 +375,8 @@ fn show_as<T: Copy>(
                 current_label
             } else if item.is_note() {
                 ink.gamma_multiply(NOTE_ALPHA)
+            } else if item.danger {
+                dim(DANGER_INK)
             } else {
                 dim(ink)
             };

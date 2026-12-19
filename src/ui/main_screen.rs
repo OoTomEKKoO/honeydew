@@ -123,6 +123,33 @@ pub struct TrackRow {
     pub hidden: bool,
     /// A collapsed track (`Collapse`, #83): a thin row.
     pub collapsed: bool,
+    /// The row's place in a track group (Tag 15), and the group's colour (its bus' hue).
+    pub group: GroupRole,
+    pub group_hue: f32,
+}
+
+/// A tap on the hidden-tracks bar at the foot of the playlist.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HiddenBar {
+    /// Show or hide the hidden tracks' rows (Settings `Show hidden tracks`).
+    Toggle,
+    /// Make every hidden track visible again.
+    ShowAll,
+}
+
+/// What a row is in a track group ([`crate::song::TrackGroup`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GroupRole {
+    None,
+    /// The group's header row, its bus channel's: `members` channels follow it unless it is `folded`.
+    Header {
+        folded: bool,
+        members: usize,
+    },
+    /// A member's row, under the group's bracket; `last` ends the bracket.
+    Member {
+        last: bool,
+    },
 }
 
 /// A collapsed track's row height, as a share of a full row's (#83): 5/8, 1.25 U at the default 2 U row, where the name
@@ -142,9 +169,50 @@ impl TrackRow {
 /// sub-track's its own kind's.
 pub fn track_rows(song: &Song, show_hidden: bool) -> Vec<TrackRow> {
     let mut rows = Vec::new();
-    for channel in song.playlist() {
+    let playlist = song.playlist();
+    for &channel in &playlist {
         let ch = &song.channels[channel];
-        let shown = if ch.zipped { 1 } else { ch.lanes.len() };
+        // A track group (Tag 15): the bus' row is the group's header, the members' rows stand under its bracket and
+        // go while the group is folded.
+        let (group, group_hue) = match song.group_of_bus(ch.id) {
+            Some(g) => {
+                let g = &song.groups[g];
+                (
+                    GroupRole::Header {
+                        folded: g.folded,
+                        members: g.members.len(),
+                    },
+                    ch.hue,
+                )
+            }
+            None => match song.group_of_member(ch.id) {
+                Some(g) => {
+                    let g = &song.groups[g];
+                    let last = (playlist.iter().rev())
+                        .map(|&c| song.channels[c].id)
+                        .find(|id| g.members.contains(id));
+                    let hue = (song.channels.iter())
+                        .find(|c| c.id == g.bus)
+                        .map_or(ch.hue, |c| c.hue);
+                    if g.folded {
+                        continue;
+                    }
+                    (
+                        GroupRole::Member {
+                            last: last == Some(ch.id),
+                        },
+                        hue,
+                    )
+                }
+                None => (GroupRole::None, ch.hue),
+            },
+        };
+        let header = matches!(group, GroupRole::Header { .. });
+        let shown = if ch.zipped || header {
+            1
+        } else {
+            ch.lanes.len()
+        };
         let lanes = ch.lanes.iter().enumerate().take(shown);
         for (lane, l) in lanes.filter(|(_, l)| show_hidden || !l.hidden) {
             rows.push(TrackRow {
@@ -159,6 +227,8 @@ pub fn track_rows(song: &Song, show_hidden: bool) -> Vec<TrackRow> {
                 armed: lane == 0 && ch.kind == ChannelKind::AudioRecord && ch.file.record_armed,
                 hidden: l.hidden,
                 collapsed: l.collapsed,
+                group,
+                group_hue,
             });
         }
     }
@@ -280,6 +350,12 @@ pub struct ScreenActions {
     /// A held track header's drag dropped: the channels' new playlist order, their indices top to bottom
     /// ([`Song::set_playlist`]). The rows show the drag live meanwhile.
     pub reorder: Option<Vec<usize>>,
+    /// The channel (index) whose drag `reorder` ends: it joins or leaves the track group it was dropped in or out of.
+    pub reorder_moved: Option<usize>,
+    /// A group header's fold arrow was tapped: the bus channel's index.
+    pub group_fold: Option<usize>,
+    /// The hidden-tracks bar: its `SHOW` toggles Settings `Show hidden tracks`, `ALL` shows every hidden track again.
+    pub hidden_bar: Option<HiddenBar>,
     /// The keyboard keys held, and those tapped (pressed and lifted) within this frame, which sound for a short gate.
     pub keys: keyboard::Played,
     /// REWIND was clicked.
@@ -1017,6 +1093,15 @@ impl MainScreen {
         for bar in plus_bars(add_center, m) {
             ui.painter().rect_filled(bar, 0.0, c.menu_fill.to_color32());
         }
+        // The hidden-tracks bar under the `+`, while a track is hidden: `SHOW` toggles their rows, `ALL` makes them visible.
+        let hidden = (app.song.channels.iter())
+            .flat_map(|c| &c.lanes)
+            .filter(|l| l.hidden)
+            .count();
+        if hidden > 0 {
+            actions.hidden_bar =
+                hidden_bar(ui, add_center, hidden, app.settings.show_hidden_tracks, &cx);
+        }
         ui.set_clip_rect(outer_clip);
         // While the popup is open its backdrop takes every click, so this is only ever a click that opens it.
         self.add_channel_open |= add.clicked();
@@ -1225,7 +1310,15 @@ impl MainScreen {
         if p.tap {
             // A track header opening (or closing its column) is felt (owner, 12.12.).
             crate::haptics::fine(ui.ctx());
-            if (channel, lane) == self.clips.current_track(app) {
+            // A group header's arrow (its icon cell) folds the group.
+            let arrow = tracks[i].group != GroupRole::None
+                && matches!(tracks[i].group, GroupRole::Header { .. })
+                && response
+                    .interact_pointer_pos()
+                    .is_some_and(|p| p.x < response.rect.left() + m.u(mini_mixer::CELL_W));
+            if arrow {
+                actions.group_fold = Some(channel);
+            } else if (channel, lane) == self.clips.current_track(app) {
                 self.column.1 = 1.0 - self.column.1;
             } else {
                 self.make_current(app, channel, lane, actions);
@@ -1273,6 +1366,7 @@ impl MainScreen {
                 }
                 if p.long_released && *order != primaries() {
                     actions.reorder = Some(whole_order(app.song, order));
+                    actions.reorder_moved = Some(channel);
                 }
             } else if p.long_released {
                 self.track_menu = Some((channel, lane, pos));
@@ -2923,6 +3017,77 @@ fn row_top(area: Rect, offset: f32, index: usize, row_h: f32) -> f32 {
 /// not of the playlist, so the open rack never moves it. [`ADD_GAP`] below the last row, scrolling with the rows; in an
 /// empty song (the master row alone) midway between that row and the bottom of `track_area`, in the middle of the
 /// playlist.
+/// The hidden-tracks bar below the add button at `add_center`: how many tracks are hidden, and two chips, `SHOW` / `HIDE`
+/// (their rows come and go, Settings `Show hidden tracks`) and `ALL` (they are visible again, for good). The tap, if any.
+fn hidden_bar(
+    ui: &mut egui::Ui,
+    add_center: Pos2,
+    count: usize,
+    shown: bool,
+    cx: &UiCtx,
+) -> Option<HiddenBar> {
+    let (m, c) = (cx.m, &cx.theme.colors);
+    let (w, h) = (m.u(HIDDEN_BAR_W), m.u(HIDDEN_BAR_H));
+    let top = add_center.y + m.u(ADD_D) / 2.0 + m.u(HIDDEN_BAR_GAP);
+    let bar = Rect::from_center_size(pos2(add_center.x, top + h / 2.0), vec2(w, h));
+    let painter = ui.painter().clone();
+    painter.rect_filled(bar, m.u(0.5), c.module_fill.to_color32());
+    let plural = if count == 1 { "" } else { "s" };
+    painter.text(
+        pos2(bar.left() + m.u(0.7), bar.center().y),
+        egui::Align2::LEFT_CENTER,
+        format!("{count} hidden track{plural}"),
+        m.font_id(FontSize::Pt10),
+        c.text.to_color32(),
+    );
+    let chip_h = h - m.u(0.4);
+    let all = Rect::from_center_size(
+        pos2(bar.right() - m.u(1.2) - m.u(1.0), bar.center().y),
+        vec2(m.u(2.4), chip_h),
+    );
+    let show = Rect::from_center_size(
+        pos2(all.left() - m.u(0.3) - m.u(1.4), bar.center().y),
+        vec2(m.u(2.8), chip_h),
+    );
+    let mut tap = None;
+    for (rect, label, which) in [
+        (show, if shown { "HIDE" } else { "SHOW" }, HiddenBar::Toggle),
+        (all, "ALL", HiddenBar::ShowAll),
+    ] {
+        let response = ui.interact(rect, Id::new(("hidden_bar", label)), Sense::click());
+        let fill = if which == HiddenBar::ShowAll {
+            c.menu_fill
+        } else {
+            c.control_fill
+        };
+        painter.rect_filled(rect, m.u(0.4), {
+            let fill = fill.to_color32();
+            if response.is_pointer_button_down_on() {
+                crate::ui::widgets::pressed(fill)
+            } else {
+                fill
+            }
+        });
+        painter.text(
+            rect.center(),
+            egui::Align2::CENTER_CENTER,
+            label,
+            m.font_id(FontSize::Pt8),
+            c.text.to_color32(),
+        );
+        if response.clicked() {
+            crate::haptics::fine(ui.ctx());
+            tap = Some(which);
+        }
+    }
+    tap
+}
+
+/// The hidden-tracks bar's width, height and distance from the add button (U).
+const HIDDEN_BAR_W: f32 = 15.0;
+const HIDDEN_BAR_H: f32 = 1.5;
+const HIDDEN_BAR_GAP: f32 = 0.6;
+
 fn add_button_center(
     screen: Rect,
     track_area: Rect,
@@ -6589,10 +6754,10 @@ mod tests {
         // Not a click: the rack stays shut and no track is picked.
         let f = secondary_click(&mut rig, header_at(2));
         assert_eq!((f.nav, f.track), (None, None));
-        // Column 1, row 3 of the MiniSynth's menu: `Add Track`.
+        // Column 1, row 1 of the MiniSynth's menu (below the Channel heading): `Channel Settings`.
         rig.frame(vec![]);
         let mut track = None;
-        let rect = rig.rect_of(track_item(1, 3)).expect("the menu is open");
+        let rect = rig.rect_of(track_item(1, 1)).expect("the menu is open");
         for events in [
             vec![egui::Event::PointerMoved(rect.center())],
             vec![button(rect.center(), true)],
@@ -6600,16 +6765,17 @@ mod tests {
         ] {
             track = track.or(rig.frame(events).track);
         }
-        assert_eq!(track, Some((2, 0, TrackOp::AddTrack)));
+        assert_eq!(track, Some((2, 0, TrackOp::ChannelSettings)));
         rig.frame(vec![]);
-        assert_eq!(rig.rect_of(track_item(1, 3)), None, "the menu closed");
+        assert_eq!(rig.rect_of(track_item(1, 1)), None, "the menu closed");
         // A disabled item (`Delete Track`, the only notes track) picks nothing and keeps the menu open.
         secondary_click(&mut rig, header_at(2));
-        // A disabled cell has no widget: it sits between `Insert Channel` and `Hide track`.
-        let (above, below) = (track_item(0, 3), track_item(0, 5));
+        // A disabled cell has no widget: `Delete Track` (row 4) sits a third of the way from `Hide track` (row 3)
+        // to `New group from track` (row 6, below the Group heading).
+        let (above, below) = (track_item(0, 3), track_item(0, 6));
         let above = rig.rect_of(above).expect("the menu is open").center();
         let below = rig.rect_of(below).expect("the menu is open").center();
-        let disabled = above + (below - above) / 2.0;
+        let disabled = above + (below - above) / 3.0;
         let mut track = None;
         for events in [
             vec![egui::Event::PointerMoved(disabled)],
@@ -6619,7 +6785,7 @@ mod tests {
             track = track.or(rig.frame(events).track);
         }
         assert_eq!(track, None);
-        assert!(rig.rect_of(track_item(0, 5)).is_some(), "still open");
+        assert!(rig.rect_of(track_item(0, 3)).is_some(), "still open");
     }
 
     /// Presses `pos` with the mouse and holds it still, a frame every 0.1 s, until just before `secs`: the next
@@ -6655,7 +6821,7 @@ mod tests {
             let f = rig.frame(vec![button(at, false)]);
             assert_eq!((f.nav, f.track, f.reorder), (None, None, None), "no click");
             assert_eq!(rig.screen.track_menu, Some((channel, 0, at)));
-            assert!(rig.rect_of(track_item(0, 1)).is_some(), "Channel Settings");
+            assert!(rig.rect_of(track_item(1, 1)).is_some(), "Channel Settings");
         }
     }
 
@@ -6955,7 +7121,7 @@ mod tests {
         let mut rig = Rig::new(song_with_a_clip());
         secondary_click(&mut rig, header_at(1));
         rig.frame(vec![]);
-        let rect = rig.rect_of(track_item(0, 3)).expect("Insert Channel");
+        let rect = rig.rect_of(track_item(1, 3)).expect("Insert Channel");
         let mut track = None;
         for events in [
             vec![egui::Event::PointerMoved(rect.center())],

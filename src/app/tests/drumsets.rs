@@ -59,7 +59,7 @@ fn load_drumset(rig: &mut Rig) {
         }]);
     }
     rig.frame(vec![]);
-    rig.click_id(Id::new("track_menu").with((1_usize, 0_usize)));
+    rig.click_id(Id::new("track_menu").with((1_usize, 6_usize)));
     rig.frame(vec![]);
 }
 
