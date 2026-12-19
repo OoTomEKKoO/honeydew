@@ -5336,3 +5336,645 @@ fn the_flux_synth_draft_is_written_as_pictures() {
     draft_flux_osc("draft_flux_osc");
     draft_flux_genes("draft_flux_genes");
 }
+
+// ---------------------------------------------------------------------------------------------------------------
+// Draft: track groups (like Logic Pro), the tidied long-press menu and "Show hidden tracks". Pure painter drawing: it
+// shows the playlist's header column and clip area in the app's graphite look, no real song data.
+// ---------------------------------------------------------------------------------------------------------------
+
+const TG_DRUMS: Color32 = Color32::from_rgb(232, 96, 72);
+const TG_BASS: Color32 = Color32::from_rgb(156, 116, 236);
+const TG_LEAD: Color32 = Color32::from_rgb(70, 190, 230);
+const TG_FX: Color32 = Color32::from_rgb(110, 200, 130);
+const TG_DANGER: Color32 = Color32::from_rgb(240, 90, 80);
+
+/// A small round mute / solo chip in a header.
+fn tg_ms(p: &egui::Painter, u: f32, c: egui::Pos2, label: &str, on: bool, ink: Color32) {
+    let r = 0.62 * u;
+    p.circle_filled(
+        c,
+        r,
+        if on {
+            ink
+        } else {
+            Color32::from_rgb(58, 62, 76)
+        },
+    );
+    t(
+        p,
+        u,
+        c,
+        egui::Align2::CENTER_CENTER,
+        label,
+        0.5,
+        if on {
+            Color32::from_rgb(20, 20, 24)
+        } else {
+            Color32::from_gray(190)
+        },
+    );
+}
+
+/// A clip block in `r`, with a few bars drawn inside as its content.
+fn tg_clip(p: &egui::Painter, u: f32, r: Rect, ink: Color32, seed: usize) {
+    p.rect_filled(r, 0.3 * u, ink.gamma_multiply(0.55));
+    p.rect_stroke(
+        r,
+        0.3 * u,
+        egui::Stroke::new(0.06 * u, ink),
+        egui::StrokeKind::Inside,
+    );
+    let n = 9;
+    for i in 0..n {
+        let h = (0.2 + 0.6 * ((padlab_free_noise(seed * 31 + i)).abs())) * (r.height() - 0.8 * u);
+        let x = r.min.x + 0.4 * u + (r.width() - 0.8 * u) * i as f32 / n as f32;
+        p.rect_filled(
+            Rect::from_min_size(pos2(x, r.max.y - 0.4 * u - h), vec2(0.28 * u, h)),
+            0.1 * u,
+            Color32::from_white_alpha(150),
+        );
+    }
+}
+
+/// A deterministic noise in -1..1 for the clip content.
+fn padlab_free_noise(i: usize) -> f32 {
+    let mut x = (i as u32).wrapping_mul(2654435761).wrapping_add(777);
+    x ^= x >> 13;
+    x = x.wrapping_mul(0x5bd1e995);
+    x ^= x >> 15;
+    (x % 2000) as f32 / 1000.0 - 1.0
+}
+
+/// One normal track row: the icon cell in the channel colour, name, M / S, a small level bar, and its clips. `indent` is
+/// the group bracket's width on its left, in the group's colour.
+#[allow(clippy::too_many_arguments)]
+fn tg_track(
+    p: &egui::Painter,
+    u: f32,
+    o: Rect,
+    y: f32,
+    h: f32,
+    name: &str,
+    ink: Color32,
+    group: Option<Color32>,
+    clips: &[(f32, f32)],
+    muted: bool,
+) {
+    let hx = if group.is_some() { 0.7 } else { 0.0 };
+    if let Some(g) = group {
+        // The bracket: a bar in the group colour that runs through all the group's rows.
+        p.rect_filled(ur(o, u, 0.0, y, 0.38, h), 0.0, g);
+    }
+    let head = ur(o, u, hx + 0.1, y + 0.1, 7.1 - hx, h - 0.2);
+    p.rect_filled(head, 0.35 * u, FLUX_PANEL);
+    let cell = ur(o, u, hx + 0.1, y + 0.1, 1.9, h - 0.2);
+    p.rect_filled(
+        cell,
+        0.35 * u,
+        ink.gamma_multiply(if muted { 0.35 } else { 0.9 }),
+    );
+    t(
+        p,
+        u,
+        cell.center(),
+        egui::Align2::CENTER_CENTER,
+        &name[..1],
+        0.9,
+        Color32::from_rgb(24, 24, 28),
+    );
+    t(
+        p,
+        u,
+        pos2(head.min.x + 2.3 * u, head.center().y - 0.55 * u),
+        egui::Align2::LEFT_CENTER,
+        name,
+        0.58,
+        Color32::from_gray(if muted { 130 } else { 235 }),
+    );
+    tg_ms(
+        p,
+        u,
+        pos2(head.min.x + 2.9 * u, head.center().y + 0.65 * u),
+        "M",
+        muted,
+        Color32::from_rgb(240, 180, 60),
+    );
+    tg_ms(
+        p,
+        u,
+        pos2(head.min.x + 4.3 * u, head.center().y + 0.65 * u),
+        "S",
+        false,
+        FLUX_CYAN,
+    );
+    // The level meters, two thin bars at the cell's right edge.
+    for (i, v) in [0.6f32, 0.45].iter().enumerate() {
+        let x = cell.max.x - (0.5 - 0.22 * i as f32) * u;
+        p.rect_filled(
+            Rect::from_min_max(
+                pos2(x, cell.max.y - 0.3 * u - (h - 0.9) * u * v * 0.7),
+                pos2(x + 0.12 * u, cell.max.y - 0.3 * u),
+            ),
+            0.0,
+            Color32::from_black_alpha(120),
+        );
+    }
+    flux_knob(
+        p,
+        u,
+        pos2(head.max.x - 0.95 * u, head.center().y),
+        0.5 * u,
+        0.7,
+        "",
+        ink,
+        None,
+    );
+    let lane = ur(o, u, 7.4, y, 9.6, h);
+    p.rect_filled(lane, 0.0, Color32::from_rgb(34, 37, 46));
+    for (i, (cx, cw)) in clips.iter().enumerate() {
+        tg_clip(
+            p,
+            u,
+            ur(o, u, 7.5 + cx, y + 0.3, *cw, h - 0.6),
+            if muted { ink.gamma_multiply(0.4) } else { ink },
+            i + name.len(),
+        );
+    }
+}
+
+/// A group's header row: the group-colour tab with the fold arrow, name and track count, M / S, the submix level, and
+/// in the clip area a quiet summary of what the group plays.
+fn tg_group(
+    p: &egui::Painter,
+    u: f32,
+    o: Rect,
+    y: f32,
+    name: &str,
+    count: usize,
+    ink: Color32,
+    open: bool,
+    drop_here: bool,
+) {
+    let h = 2.4;
+    let head = ur(o, u, 0.0, y + 0.1, 7.3, h - 0.2);
+    p.rect_filled(head, 0.35 * u, ink.gamma_multiply(0.30));
+    p.rect_stroke(
+        head,
+        0.35 * u,
+        egui::Stroke::new(0.08 * u, ink),
+        egui::StrokeKind::Inside,
+    );
+    t(
+        p,
+        u,
+        pos2(head.min.x + 0.65 * u, head.center().y),
+        egui::Align2::CENTER_CENTER,
+        if open { "v" } else { ">" },
+        0.8,
+        ink,
+    );
+    t(
+        p,
+        u,
+        pos2(head.min.x + 1.4 * u, head.center().y - 0.4 * u),
+        egui::Align2::LEFT_CENTER,
+        name,
+        0.62,
+        Color32::from_gray(245),
+    );
+    t(
+        p,
+        u,
+        pos2(head.min.x + 1.4 * u, head.center().y + 0.6 * u),
+        egui::Align2::LEFT_CENTER,
+        &format!("{count} tracks"),
+        0.42,
+        Color32::from_gray(170),
+    );
+    tg_ms(
+        p,
+        u,
+        pos2(head.min.x + 4.2 * u, head.center().y),
+        "M",
+        false,
+        Color32::from_rgb(240, 180, 60),
+    );
+    tg_ms(
+        p,
+        u,
+        pos2(head.min.x + 5.4 * u, head.center().y),
+        "S",
+        false,
+        FLUX_CYAN,
+    );
+    flux_knob(
+        p,
+        u,
+        pos2(head.max.x - 0.65 * u, head.center().y),
+        0.42 * u,
+        0.62,
+        "",
+        ink,
+        None,
+    );
+    let lane = ur(o, u, 7.4, y, 9.6, h);
+    p.rect_filled(lane, 0.0, Color32::from_rgb(34, 37, 46));
+    for cx in [0.1f32, 4.9] {
+        p.rect_filled(
+            ur(o, u, 7.5 + cx, y + 0.55, 4.5, h - 1.1),
+            0.25 * u,
+            ink.gamma_multiply(0.38),
+        );
+    }
+    if drop_here {
+        p.rect_filled(ur(o, u, 0.0, y + h - 0.15, 17.0, 0.3), 0.15 * u, FLUX_CYAN);
+    }
+}
+
+fn draft_groups(name: &str, drag: bool) {
+    render_drawing(name, 17.0, 25.0, &|p, u, o| {
+        p.rect_filled(o.expand(0.5 * u), 0.8 * u, CARD);
+        // The ruler row.
+        p.rect_filled(ur(o, u, 0.0, 0.0, 17.0, 1.6), 0.0, FLUX_WELL);
+        for i in 0..9 {
+            let x = 7.4 + 1.1 * i as f32;
+            p.line_segment(
+                [o.min + vec2(x * u, 0.9 * u), o.min + vec2(x * u, 1.6 * u)],
+                egui::Stroke::new(0.05 * u, Color32::from_gray(100)),
+            );
+            t(
+                p,
+                u,
+                o.min + vec2((x + 0.15) * u, 0.5 * u),
+                egui::Align2::LEFT_CENTER,
+                &(i + 1).to_string(),
+                0.42,
+                Color32::from_gray(150),
+            );
+        }
+        let mut y = 1.7;
+        tg_group(p, u, o, y, "DRUMS", 3, TG_DRUMS, true, false);
+        y += 2.4;
+        tg_track(
+            p,
+            u,
+            o,
+            y,
+            3.0,
+            "Kick",
+            TG_DRUMS,
+            Some(TG_DRUMS),
+            &[(0.1, 2.0), (2.6, 2.0), (5.1, 2.0), (7.6, 1.9)],
+            false,
+        );
+        y += 3.0;
+        tg_track(
+            p,
+            u,
+            o,
+            y,
+            3.0,
+            "Snare",
+            TG_DRUMS,
+            Some(TG_DRUMS),
+            &[(1.3, 2.0), (3.8, 2.0), (6.3, 2.0)],
+            false,
+        );
+        y += 3.0;
+        if drag {
+            // A track dragged between two group tracks: the gap opens, the group colour lights it, the finger holds the row.
+            p.rect_filled(
+                ur(o, u, 0.0, y, 17.0, 3.0),
+                0.0,
+                TG_DRUMS.gamma_multiply(0.12),
+            );
+            p.rect_stroke(
+                ur(o, u, 0.75, y + 0.2, 16.0, 2.6),
+                0.4 * u,
+                egui::Stroke::new(0.12 * u, FLUX_CYAN),
+                egui::StrokeKind::Inside,
+            );
+            t(
+                p,
+                u,
+                o.min + vec2(8.75 * u, (y + 1.5) * u),
+                egui::Align2::CENTER_CENTER,
+                "Drop to join DRUMS",
+                0.62,
+                FLUX_CYAN,
+            );
+            p.rect_filled(ur(o, u, 0.0, y, 0.38, 3.0), 0.0, TG_DRUMS);
+        } else {
+            tg_track(
+                p,
+                u,
+                o,
+                y,
+                3.0,
+                "Hats",
+                TG_DRUMS,
+                Some(TG_DRUMS),
+                &[
+                    (0.1, 1.2),
+                    (1.5, 1.2),
+                    (2.9, 1.2),
+                    (4.3, 1.2),
+                    (5.7, 1.2),
+                    (7.1, 1.2),
+                ],
+                false,
+            );
+        }
+        y += 3.0;
+        // Closing cap of the bracket.
+        p.rect_filled(ur(o, u, 0.0, y - 0.15, 0.9, 0.15), 0.0, TG_DRUMS);
+        y += 0.1;
+        if drag {
+            // The lifted track floats over the rows under the finger.
+            let fl = ur(o, u, 0.4, y + 0.2, 7.6, 3.0);
+            p.rect_filled(
+                fl.translate(vec2(0.0, 0.2 * u)),
+                0.4 * u,
+                Color32::from_black_alpha(120),
+            );
+            p.rect_filled(fl, 0.4 * u, FLUX_PANEL);
+            p.rect_stroke(
+                fl,
+                0.4 * u,
+                egui::Stroke::new(0.12 * u, TG_BASS),
+                egui::StrokeKind::Inside,
+            );
+            p.rect_filled(ur(o, u, 0.4, y + 0.2, 1.9, 3.0), 0.4 * u, TG_BASS);
+            t(
+                p,
+                u,
+                o.min + vec2(3.0 * u, (y + 1.7) * u),
+                egui::Align2::LEFT_CENTER,
+                "Bass",
+                0.62,
+                Color32::from_gray(240),
+            );
+            y += 3.4;
+        } else {
+            tg_track(
+                p,
+                u,
+                o,
+                y,
+                3.0,
+                "Bass",
+                TG_BASS,
+                None,
+                &[(0.1, 4.4), (4.8, 4.4)],
+                false,
+            );
+            y += 3.0;
+        }
+        tg_track(
+            p,
+            u,
+            o,
+            y,
+            3.0,
+            "Lead",
+            TG_LEAD,
+            None,
+            &[(2.4, 3.4), (6.0, 3.4)],
+            true,
+        );
+        y += 3.0;
+        tg_group(p, u, o, y, "FX BUS", 4, TG_FX, false, false);
+        y += 2.4;
+        // The hidden-tracks bar: always at the foot of the playlist while something is hidden.
+        let bar = ur(o, u, 0.0, y + 0.5, 17.0, 1.7);
+        p.rect_filled(bar, 0.5 * u, FLUX_WELL);
+        t(
+            p,
+            u,
+            bar.min + vec2(0.7 * u, 0.85 * u),
+            egui::Align2::LEFT_CENTER,
+            "2 hidden tracks",
+            0.55,
+            Color32::from_gray(190),
+        );
+        chip(
+            p,
+            u,
+            ur(o, u, 11.6, y + 0.7, 2.6, 1.3),
+            "SHOW",
+            false,
+            FLUX_CYAN,
+        );
+        chip(
+            p,
+            u,
+            ur(o, u, 14.4, y + 0.7, 2.4, 1.3),
+            "ALL",
+            true,
+            FLUX_CYAN,
+        );
+    });
+}
+
+/// A popup menu column: `sections` of (title, items), an item is (label, state): 0 normal, 1 danger, 2 disabled, 3 more (>).
+fn tg_menu(p: &egui::Painter, u: f32, r: Rect, title: &str, sections: &[(&str, &[(&str, u8)])]) {
+    p.rect_filled(
+        r.translate(vec2(0.0, 0.25 * u)).expand(0.1 * u),
+        0.7 * u,
+        Color32::from_black_alpha(110),
+    );
+    p.rect_filled(r, 0.7 * u, Color32::from_rgb(52, 56, 70));
+    t(
+        p,
+        u,
+        r.min + vec2(0.7 * u, 0.9 * u),
+        egui::Align2::LEFT_CENTER,
+        title,
+        0.6,
+        Color32::from_gray(245),
+    );
+    let mut y = r.min.y + 1.8 * u;
+    for (si, (name, items)) in sections.iter().enumerate() {
+        if si > 0 {
+            p.line_segment(
+                [pos2(r.min.x + 0.5 * u, y), pos2(r.max.x - 0.5 * u, y)],
+                egui::Stroke::new(0.05 * u, Color32::from_gray(80)),
+            );
+            y += 0.2 * u;
+        }
+        if !name.is_empty() {
+            t(
+                p,
+                u,
+                pos2(r.min.x + 0.7 * u, y + 0.5 * u),
+                egui::Align2::LEFT_CENTER,
+                &name.to_uppercase(),
+                0.4,
+                FLUX_ORANGE.gamma_multiply(0.9),
+            );
+            y += 1.0 * u;
+        }
+        for (label, st) in items.iter() {
+            let col = match st {
+                1 => TG_DANGER,
+                2 => Color32::from_gray(110),
+                _ => Color32::from_gray(235),
+            };
+            t(
+                p,
+                u,
+                pos2(r.min.x + 0.9 * u, y + 0.7 * u),
+                egui::Align2::LEFT_CENTER,
+                label,
+                0.56,
+                col,
+            );
+            if *st == 3 {
+                t(
+                    p,
+                    u,
+                    pos2(r.max.x - 0.8 * u, y + 0.7 * u),
+                    egui::Align2::CENTER_CENTER,
+                    ">",
+                    0.6,
+                    Color32::from_gray(170),
+                );
+            }
+            y += 1.4 * u;
+        }
+    }
+}
+
+fn draft_group_menus(name: &str) {
+    render_drawing(name, 17.0, 30.4, &|p, u, o| {
+        p.rect_filled(o.expand(0.5 * u), 0.8 * u, Color32::from_rgb(26, 28, 34));
+        t(
+            p,
+            u,
+            o.min + vec2(0.3 * u, 0.5 * u),
+            egui::Align2::LEFT_CENTER,
+            "Long press on a track",
+            0.5,
+            Color32::from_gray(150),
+        );
+        t(
+            p,
+            u,
+            o.min + vec2(8.9 * u, 0.5 * u),
+            egui::Align2::LEFT_CENTER,
+            "Long press on a group",
+            0.5,
+            Color32::from_gray(150),
+        );
+        tg_menu(
+            p,
+            u,
+            ur(o, u, 0.0, 1.2, 8.4, 28.2),
+            "Snare",
+            &[
+                (
+                    "Track",
+                    &[
+                        ("Add track", 0),
+                        ("Collapse", 0),
+                        ("Hide track", 0),
+                        ("Delete track", 1),
+                    ],
+                ),
+                (
+                    "Group",
+                    &[
+                        ("Add to group", 3),
+                        ("Remove from DRUMS", 0),
+                        ("New group from track", 0),
+                    ],
+                ),
+                (
+                    "Channel",
+                    &[
+                        ("Channel settings", 0),
+                        ("Clone channel", 0),
+                        ("Insert channel", 0),
+                        ("More for drums", 3),
+                        ("Delete channel", 1),
+                    ],
+                ),
+                (
+                    "View",
+                    &[
+                        ("Show hidden tracks (2)", 0),
+                        ("Collapse all", 0),
+                        ("Expand all", 2),
+                    ],
+                ),
+            ],
+        );
+        tg_menu(
+            p,
+            u,
+            ur(o, u, 8.7, 1.2, 8.3, 17.8),
+            "DRUMS",
+            &[
+                (
+                    "Group",
+                    &[
+                        ("Rename", 0),
+                        ("Colour", 3),
+                        ("Add track to group", 0),
+                        ("Fold group", 0),
+                    ],
+                ),
+                (
+                    "Danger",
+                    &[("Ungroup (keep tracks)", 0), ("Delete group and tracks", 1)],
+                ),
+                (
+                    "View",
+                    &[("Show hidden tracks (2)", 0), ("Collapse all", 0)],
+                ),
+            ],
+        );
+        // The "Add to group" submenu, as it opens from the track menu.
+        tg_menu(
+            p,
+            u,
+            ur(o, u, 8.7, 19.6, 8.3, 7.6),
+            "Add to group",
+            &[("", &[("DRUMS", 0), ("FX BUS", 0), ("New group...", 0)])],
+        );
+        t(
+            p,
+            u,
+            o.min + vec2(8.9 * u, 28.2 * u),
+            egui::Align2::LEFT_CENTER,
+            "Tracks of a group always sit together.",
+            0.42,
+            Color32::from_gray(140),
+        );
+        t(
+            p,
+            u,
+            o.min + vec2(8.9 * u, 29.1 * u),
+            egui::Align2::LEFT_CENTER,
+            "Dragging a track between two group",
+            0.42,
+            Color32::from_gray(140),
+        );
+        t(
+            p,
+            u,
+            o.min + vec2(8.9 * u, 29.9 * u),
+            egui::Align2::LEFT_CENTER,
+            "tracks adds it to the group too.",
+            0.42,
+            Color32::from_gray(140),
+        );
+    });
+}
+
+#[test]
+fn the_track_group_draft_is_written_as_pictures() {
+    draft_groups("draft_groups", false);
+    draft_groups("draft_groups_drag", true);
+    draft_group_menus("draft_group_menus");
+}
