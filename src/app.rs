@@ -51,6 +51,7 @@ mod midi;
 pub(crate) mod note_record;
 mod panel;
 mod plugins;
+mod slicing;
 mod tracks;
 mod typed;
 mod versions;
@@ -203,6 +204,9 @@ pub struct HoneydewApp {
     param_gesture: bool,
     /// A sample-row slider's ongoing edit waits for its release, or the pointer's lift once its row went.
     row_drag: bool,
+    /// The sample row's tab, and the slicer's Sensitivity.
+    sample_tab: sample_row::Tab,
+    slice_sens: f32,
     /// Channel params moved that the undo history does not have yet ([`History::sync`]).
     params_moved: bool,
     /// The quit question was answered `Yes`: the window's close request that follows is let through.
@@ -337,6 +341,8 @@ impl Default for HoneydewApp {
             shown: View::Playlist,
             param_gesture: false,
             row_drag: false,
+            sample_tab: sample_row::Tab::Clip,
+            slice_sens: 0.25,
             params_moved: false,
             quitting: false,
             flash: None,
@@ -2727,7 +2733,18 @@ impl HoneydewApp {
                     // As the view left it: the editor followed the playlist, or collapsed.
                     view: self.nav.view,
                     can_preview: current.is_some(),
-                    sample_row: row_clip.map(|key| sample_row::Row::of(row_slot(key))),
+                    sample_row: row_clip.map(|key| {
+                        let fades = key.clip(app.song).map_or((0, 0), |c| c.fades());
+                        let marks = (self.slots.audio_editor.editor.marks.as_ref())
+                            .filter(|(at, _)| *at == (key.channel, key.lane, key.id))
+                            .map_or(0, |(_, m)| m.len());
+                        sample_row::Row::of(row_slot(key)).on(
+                            self.sample_tab,
+                            fades,
+                            self.slice_sens,
+                            marks,
+                        )
+                    }),
                     pads: views::drum_editor::pads_channel(app.song, *app.selected).is_some(),
                     ..input
                 };
@@ -3005,6 +3022,37 @@ impl HoneydewApp {
         match (actions.sample_row, row_clip) {
             (Some(RowAction::Pick), Some(key)) => {
                 self.navigate(Nav::Open(Overlay::ClipSamplePicker(key)));
+            }
+            (Some(RowAction::Tab(tab)), _) => self.sample_tab = tab,
+            (Some(RowAction::Detect), Some(key)) => self.detect_slices(key),
+            (Some(RowAction::ClearMarks), _) => self.clear_slice_marks(),
+            (Some(RowAction::SliceClips), Some(key)) => self.slice_to_clips(key, tick),
+            (
+                Some(RowAction::Set {
+                    ctl: sample_row::Ctl::Sens,
+                    v,
+                    ..
+                }),
+                _,
+            ) => {
+                self.slice_sens = v;
+            }
+            (Some(RowAction::Set { ctl, v, done }), Some(key))
+                if matches!(ctl, sample_row::Ctl::FadeIn | sample_row::Ctl::FadeOut) =>
+            {
+                let (fi, fo) = match ctl {
+                    sample_row::Ctl::FadeIn => (Some(v), None),
+                    _ => (None, Some(v)),
+                };
+                if slicing::set_fade(&mut self.song, key, fi, fo) || done {
+                    self.row_drag = !done;
+                    let edit = if done {
+                        SongEdit::Final
+                    } else {
+                        SongEdit::Ongoing
+                    };
+                    self.song_edited(edit, tick);
+                }
             }
             (Some(RowAction::Set { ctl, v, done }), Some(key)) => {
                 if sample_row::apply(&mut self.song, key, ctl, v) || done {

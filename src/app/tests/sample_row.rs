@@ -451,3 +451,36 @@ fn speed_and_sync_refit_the_clip_to_the_sample_it_plays() {
     assert_eq!(rig.clip_slot().map(|s| s.params[2]), Some(0.75));
     assert_eq!(fitted(&rig), (4.0, 4.0), "Speed +12");
 }
+
+/// The tabs: FADE shows its two sliders and not the clip's, its slider writes the ramp (one undo step), and WARP
+/// keeps Speed and SYNC.
+#[test]
+fn the_tabs_switch_the_controls_and_the_fade_tab_writes_ramps() {
+    use crate::ui::sample_row::{Tab, tab_id};
+    let mut rig = audio_rig();
+    assert!(rig.row_drawn(Ctl::Level) && !rig.row_drawn(Ctl::FadeIn));
+    rig.click_id(tab_id(Tab::Warp));
+    rig.frame(vec![]);
+    rig.frame(vec![]);
+    assert_eq!(rig.app.sample_tab, Tab::Warp);
+    assert!(rig.row_drawn(Ctl::Speed) && rig.row_drawn(Ctl::Sync) && !rig.row_drawn(Ctl::Level));
+    rig.click_id(tab_id(Tab::Fade));
+    rig.frame(vec![]);
+    rig.frame(vec![]);
+    assert!(
+        rig.row_drawn(Ctl::FadeIn) && rig.row_drawn(Ctl::FadeOut) && !rig.row_drawn(Ctl::Speed)
+    );
+    // A drag of the fade-in slider to the right sets a fade; the clip has it, one undo step.
+    let rect = rig.ctx.read_response(id(Ctl::FadeIn)).unwrap().rect;
+    let at = rect.center();
+    let d = vec2((rect.width() - U) / 4.0, 0.0);
+    rig.press(at);
+    rig.drag_to(at + d / 2.0);
+    rig.drag_to(at + d);
+    rig.release(at + d);
+    rig.frame(vec![]);
+    let (fade_in, _) = KEY.clip(&rig.app.song).unwrap().fades();
+    assert!(fade_in > 0, "{fade_in}");
+    rig.undo();
+    assert_eq!(KEY.clip(&rig.app.song).unwrap().fades(), (0, 0));
+}

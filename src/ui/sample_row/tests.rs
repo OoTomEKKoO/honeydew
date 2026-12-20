@@ -124,7 +124,8 @@ fn the_row_shows_the_slots_params_pitch_reverse_and_sync() {
             speed: 0.75,
             pitch: 0.25,
             reverse: true,
-            sync: true
+            sync: true,
+            ..row
         }
     );
     let values: Vec<f32> = CTLS[1..].iter().map(|&c| row.get(c)).collect();

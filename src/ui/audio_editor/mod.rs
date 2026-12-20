@@ -59,7 +59,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Weak};
 
 use eframe::egui::{
-    self, Color32, Id, Mesh, Painter, Pos2, Rangef, Rect, Response, Sense, Stroke, Ui, pos2,
+    self, Color32, Id, Mesh, Painter, Pos2, Rangef, Rect, Response, Sense, Shape, Stroke, Ui, pos2,
 };
 use honeydew_audio::sample::SampleData;
 use honeydew_audio::sample_edit::{peaks, speed_ratio};
@@ -84,6 +84,50 @@ use crate::ui::step_seq::pop_in;
 use crate::ui::timeline::{self, KnobGesture, PlayheadKnob, RangeRuler, RangeSelect};
 use crate::ui::widgets::{self, Bar, ItemList, SnapTouch, item_list_index};
 use crate::ui::{UiCtx, gesture, pinch_press, primary_down_live};
+
+/// The slice marks: each a fine line from top to bottom with a round head, and at its two sides the slices' fades as
+/// two small triangles in the clip's colour (the fade each slice gets when sliced to clips,
+/// [`SLICE_FADE_TICKS`]). They follow the marks, so a new detection or a `CLEAR` redraws them at once.
+fn paint_slice_marks(
+    p: &Painter,
+    f: &Frame,
+    axis: TimeAxis,
+    marks: &[f64],
+    clip: &Clip,
+    ink: Color32,
+    m: &Metrics,
+) {
+    let (w, head) = (m.u(0.07).max(1.0), m.u(0.22));
+    let fade_w = axis.beat_w * (SLICE_FADE_TICKS as f32 / PPQ as f32);
+    let fill = ink.gamma_multiply(0.55);
+    let (top, bottom) = (f.grid.top(), f.grid.bottom());
+    for &beat in marks {
+        // Content beats to the clip's song ticks: the clip's window starts at its offset.
+        let x = axis.x((beat - clip.offset_beats) * f64::from(PPQ) + f64::from(clip.start_tick));
+        if x <= f.grid.left() || x >= f.grid.right() {
+            continue;
+        }
+        let tri = |a: f32, b: f32| {
+            Shape::convex_polygon(
+                vec![pos2(a, top), pos2(b, top), pos2(x, bottom)],
+                fill,
+                Stroke::NONE,
+            )
+        };
+        p.add(tri(x - fade_w.max(2.0), x));
+        p.add(tri(x, x + fade_w.max(2.0)));
+        p.rect_filled(
+            Rect::from_x_y_ranges(x - w / 2.0..=x + w / 2.0, top..=bottom),
+            0.0,
+            Color32::from_white_alpha(200),
+        );
+        p.circle_filled(pos2(x, top + head), head, Color32::WHITE);
+        p.circle_stroke(pos2(x, top + head), head, Stroke::new(w, ink));
+    }
+}
+
+/// Each slice gets a fade this long (ticks) at both ends, so a cut never clicks: 2 ticks, about 8 ms at 120 BPM.
+pub const SLICE_FADE_TICKS: u32 = 2;
 
 /// The lane list, top to bottom: lane i edits the clip's envelope key ±(i + 1).
 pub const LANES: [&str; 3] = ["VOL", "PAN", "SPEED"];
@@ -537,6 +581,9 @@ pub struct AudioEditor {
     handle: Option<Rect>,
     /// The view's scroll and zoom controller.
     scroller: Scroller,
+    /// The slice marks of a clip (the SLICE tab's `DETECT`), in beats of its content: drawn over the waveform, with the
+    /// slices' fades at their edges, until `CLEAR` or a slice to clips.
+    pub marks: Option<(At, Vec<f64>)>,
 }
 
 impl AudioEditor {
@@ -743,6 +790,9 @@ impl AudioEditor {
             for edge in [s, e] {
                 marker(axis.x((i64::from(edge) - origin) as f64), ink);
             }
+        }
+        if let Some((_, marks)) = self.marks.as_ref().filter(|(m_at, _)| *m_at == at) {
+            paint_slice_marks(&gp, &f, axis, marks, clip, ink, m);
         }
         let shown = match &self.gesture {
             Gesture::Points(Move {
