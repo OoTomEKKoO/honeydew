@@ -722,9 +722,11 @@ impl HoneydewApp {
     /// channel id (`SongAudioEngine::adopting_edit`) without a re-sync, so every voice and tail sounds on.
     pub(super) fn set_playlist(&mut self, order: &[usize], moved: Option<usize>, tick: u64) {
         let ids = channel_ids(&self.song);
+        // The dragged channel's id, read before the channels move.
+        let dragged = moved.and_then(|c| self.song.channels.get(c)).map(|c| c.id);
         if self.song.set_playlist(order) {
-            // A dropped channel joins or leaves the group it now stands in (or beside).
-            if let Some(id) = moved.and_then(|c| self.song.channels.get(c)).map(|c| c.id) {
+            // A dropped member leaves its group by standing above the header; the rest is put back in order.
+            if let Some(id) = dragged {
                 self.song.regroup_after_move(id);
             }
             let moved = channel_ids(&self.song) != ids;

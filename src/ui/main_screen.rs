@@ -1321,18 +1321,25 @@ impl MainScreen {
         if p.tap {
             // A track header opening (or closing its column) is felt (owner, 12.12.).
             crate::haptics::fine(ui.ctx());
-            if (channel, lane) == self.clips.current_track(app) {
+            let fold = match tracks[i].group {
+                GroupRole::Header { folded, .. } => response
+                    .interact_pointer_pos()
+                    .filter(|p| {
+                        let cell_right = response.rect.left() + m.u(mini_mixer::CELL_W);
+                        p.x > cell_right - m.u(FOLD_TAP_U)
+                            && p.x < cell_right
+                            && p.y > response.rect.bottom() - m.u(FOLD_TAP_U)
+                    })
+                    .map(|_| !folded),
+                _ => None,
+            };
+            if let Some(fold) = fold {
+                actions.group_fold = Some((channel, fold));
+            } else if (channel, lane) == self.clips.current_track(app) {
                 self.column.1 = 1.0 - self.column.1;
             } else {
                 self.make_current(app, channel, lane, actions);
             }
-        }
-        // A quick vertical swipe on a group header folds (up) or unfolds (down) the group (owner, Tag 16): it never
-        // collides with a tap (which opens the column as on any track) nor with the hold (300 ms) that drags.
-        let header = matches!(tracks[i].group, GroupRole::Header { .. });
-        if let Some(fold) = group_flick(ui, response, m).filter(|_| header) {
-            crate::haptics::fine(ui.ctx());
-            actions.group_fold = Some((channel, fold));
         }
         if p.long {
             crate::haptics::play(ui.ctx(), crate::haptics::Kind::LongPress);
@@ -1357,14 +1364,18 @@ impl MainScreen {
                 let finger = h.start + (pos.y - h.origin.y + scroll - h.scroll) / row_h + h.grab;
                 let ch = app.song.channels.get(channel)?;
                 let own = app.song.group_of_member(ch.id);
-                self.placed(tracks).into_iter().find_map(|(r, top)| {
-                    let t = &tracks[r];
+                // The rows as they stand, not as the live drag shows them: a header does not slip away under the
+                // finger (the drag keeps its order while the finger rests on one).
+                let mut top = 0.0;
+                tracks.iter().find_map(|t| {
+                    let at = top;
+                    top += t.rows();
                     let GroupRole::Header { .. } = t.group else {
                         return None;
                     };
                     let g = app.song.group_of_bus(app.song.channels[t.channel].id)?;
                     let fits = t.channel != channel
-                        && (top..top + t.rows()).contains(&finger)
+                        && (at..at + t.rows()).contains(&finger)
                         && app.song.can_be_grouped(channel)
                         && own != Some(g);
                     fits.then_some(t.channel)
@@ -1398,11 +1409,17 @@ impl MainScreen {
                 for t in tracks {
                     heights[t.channel] += t.rows();
                 }
+                let resting = rest.is_some();
                 let (order, at) = hold.live.get_or_insert_with(|| (primaries(), 0.0));
                 let was = (order.clone(), *at);
                 // The row's top plus the finger's travel in full rows (and any scroll since).
                 let raw = hold.start + (dy + scroll - hold.scroll) / row_h;
-                *at = drag_step(order, &heights, channel, raw);
+                // Resting on a group header, the rows keep their order: the track floats over the header.
+                let mut stepped = order.clone();
+                *at = drag_step(&mut stepped, &heights, channel, raw);
+                if !resting {
+                    *order = stepped;
+                }
                 if (&*order, *at) != (&was.0, was.1) {
                     ui.ctx().request_repaint();
                 }
@@ -3208,40 +3225,9 @@ fn join_ring(ui: &egui::Ui, c: Pos2, r: f32, f: f32) {
     }
 }
 
-/// The swipe that folds a group: a press that went down on `response`, released within [`FLICK_S`] after travelling
-/// at least [`FLICK_U`] U vertically and clearly more vertically than sideways. `Some(true)` for a swipe up (fold),
-/// `Some(false)` for one down (unfold), on the frame of the release.
-fn group_flick(ui: &egui::Ui, response: &egui::Response, m: &Metrics) -> Option<bool> {
-    let id = response.id.with("group flick");
-    let (pressed, released, origin, start, pos, now) = ui.input(|i| {
-        let p = &i.pointer;
-        (
-            p.primary_pressed(),
-            p.primary_released(),
-            p.press_origin(),
-            p.press_start_time(),
-            p.interact_pos().or(p.latest_pos()),
-            i.time,
-        )
-    });
-    if pressed {
-        let on = origin.is_some_and(|o| response.rect.contains(o));
-        ui.data_mut(|d| d.insert_temp(id, on));
-    }
-    if !released {
-        return None;
-    }
-    let on = ui.data_mut(|d| d.remove_temp::<bool>(id)).unwrap_or(false);
-    let (origin, start, pos) = (origin?, start?, pos?);
-    let d = pos - origin;
-    let quick = now - start <= FLICK_S;
-    (on && quick && d.y.abs() >= m.u(FLICK_U) && d.y.abs() > 2.0 * d.x.abs()).then_some(d.y < 0.0)
-}
-
-/// A group-fold swipe lasts at most this long (seconds) ...
-const FLICK_S: f64 = 0.3;
-/// ... and travels at least this far (U).
-const FLICK_U: f32 = 0.8;
+/// The fold target of a group header: its icon cell's lower right corner, this many U square, where the small chevron
+/// sits. A tap there folds or unfolds the group; a tap elsewhere on the header opens the column as on any track.
+const FOLD_TAP_U: f32 = 1.1;
 
 const HIDDEN_BAR_W: f32 = 15.0;
 const HIDDEN_BAR_H: f32 = 1.5;

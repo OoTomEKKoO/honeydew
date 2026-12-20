@@ -2581,3 +2581,61 @@ fn fold_swipes_set_the_state_and_a_drop_on_a_header_joins_the_group() {
     rig.frame(undo());
     assert!(!rig.app.song.groups[0].members.contains(&id));
 }
+
+/// A track held and dragged onto a group header, rested there past the join hold and let go, joins the group.
+#[test]
+fn a_track_rested_on_a_group_header_and_let_go_joins_it() {
+    let mut rig = three_channels();
+    rig.app.track_op(3, 0, TrackOp::NewGroup, 0);
+    rig.frame(vec![]);
+    let order = shown(&mut rig);
+    let bus = rig.app.song.groups[0].bus;
+    let bus_channel = rig.app.song.index_of(bus).unwrap();
+    let bus_row = order.iter().position(|&c| c == bus_channel).unwrap();
+    let drums_row = order.iter().position(|&c| c == 1).unwrap();
+    eprintln!("order {order:?} bus_row {bus_row} drums_row {drums_row}");
+    rig.hold_header(drums_row);
+    rig.drag_to(header(bus_row));
+    for _ in 0..14 {
+        rig.frame(vec![]);
+    }
+    rig.release(header(bus_row));
+    let drums = rig
+        .app
+        .song
+        .channels
+        .iter()
+        .find(|c| c.name == "Drums")
+        .unwrap()
+        .id;
+    assert!(
+        rig.app.song.groups[0].members.contains(&drums),
+        "{:?}",
+        rig.app.song.groups
+    );
+}
+
+/// A member held and let go above its group's header leaves the group; let go anywhere below the header it stays.
+#[test]
+fn a_member_let_go_above_the_header_leaves_its_group() {
+    let mut rig = three_channels();
+    rig.app.track_op(3, 0, TrackOp::NewGroup, 0);
+    rig.frame(vec![]);
+    let order = shown(&mut rig);
+    let bus = rig.app.song.groups[0].bus;
+    let member = rig.app.song.groups[0].members[0];
+    let row_of = |rig: &Rig, id: i32| {
+        let c = rig.app.song.index_of(id).unwrap();
+        order.iter().position(|&x| x == c).unwrap()
+    };
+    let (bus_row, member_row) = (row_of(&rig, bus), row_of(&rig, member));
+    assert!(member_row > bus_row);
+    rig.hold_header(member_row);
+    rig.drag_to(header(bus_row - 1));
+    rig.release(header(bus_row - 1));
+    assert!(
+        rig.app.song.groups.is_empty() || !rig.app.song.groups[0].members.contains(&member),
+        "{:?}",
+        rig.app.song.groups
+    );
+}
