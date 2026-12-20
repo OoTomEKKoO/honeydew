@@ -6024,3 +6024,566 @@ fn the_track_group_draft_is_written_as_pictures() {
     draft_groups("draft_groups_drag", true);
     draft_group_menus("draft_group_menus");
 }
+
+// ---------------------------------------------------------------------------------------------------------------
+// Audio clip inspector drafts (Bitwig-style, Build 3): cards for Sample, Fades, Warp and Slice, and the clip view.
+// ---------------------------------------------------------------------------------------------------------------
+
+const AU_INK: Color32 = Color32::from_rgb(70, 190, 230);
+
+/// A pseudo waveform of `n` bars across `r`: a decaying hit pattern, in `ink`; bars before `fade_in` x and after
+/// `fade_out` x (shares of the width) shrink with the fade.
+fn au_wave(
+    p: &egui::Painter,
+    r: Rect,
+    n: usize,
+    ink: Color32,
+    fade_in: f32,
+    fade_out: f32,
+    gain: f32,
+) {
+    let w = r.width() / n as f32;
+    for i in 0..n {
+        let x = i as f32 / n as f32;
+        let hit = (x * 8.0).fract();
+        let env = (1.0 - hit).powf(2.2) * 0.8 + 0.12;
+        let noise = ((i * 7919) % 13) as f32 / 13.0 * 0.3 + 0.7;
+        let mut a = env * noise * gain;
+        if x < fade_in {
+            a *= x / fade_in;
+        }
+        if x > 1.0 - fade_out {
+            a *= (1.0 - x) / fade_out;
+        }
+        let h = (a * r.height() * 0.46).max(1.0);
+        p.rect_filled(
+            Rect::from_center_size(
+                pos2(r.min.x + (i as f32 + 0.5) * w, r.center().y),
+                vec2((w * 0.62).max(1.0), h * 2.0),
+            ),
+            w * 0.3,
+            ink,
+        );
+    }
+}
+
+/// A card: a panel with a title and a fine rule under it (the menus' heading look).
+fn au_card(p: &egui::Painter, u: f32, r: Rect, title: &str) {
+    p.rect_filled(r, 0.6 * u, FLUX_PANEL);
+    t(
+        p,
+        u,
+        r.min + vec2(0.7 * u, 0.75 * u),
+        egui::Align2::LEFT_CENTER,
+        &title.to_uppercase(),
+        0.45,
+        FLUX_ORANGE.gamma_multiply(0.9),
+    );
+    p.line_segment(
+        [
+            pos2(r.min.x + 0.7 * u, r.min.y + 1.45 * u),
+            pos2(r.max.x - 0.7 * u, r.min.y + 1.45 * u),
+        ],
+        egui::Stroke::new(0.04 * u, Color32::from_white_alpha(45)),
+    );
+}
+
+/// A value readout in a well: big number, small unit.
+fn au_value(p: &egui::Painter, u: f32, r: Rect, value: &str, unit: &str) {
+    p.rect_filled(r, 0.4 * u, FLUX_WELL);
+    t(
+        p,
+        u,
+        r.center() + vec2(0.0, -0.1 * u),
+        egui::Align2::CENTER_CENTER,
+        value,
+        0.9,
+        Color32::from_gray(240),
+    );
+    t(
+        p,
+        u,
+        pos2(r.center().x, r.max.y - 0.35 * u),
+        egui::Align2::CENTER_CENTER,
+        unit,
+        0.36,
+        Color32::from_gray(140),
+    );
+}
+
+fn draft_audio_inspector(name: &str) {
+    render_drawing(name, 17.0, 41.0, &|p, u, o| {
+        p.rect_filled(o.expand(0.5 * u), 0.8 * u, CARD);
+        // Header: the clip's name, the waveform thumbnail.
+        t(
+            p,
+            u,
+            o.min + vec2(0.3 * u, 0.8 * u),
+            egui::Align2::LEFT_CENTER,
+            "Vocal Chop 02",
+            0.7,
+            Color32::from_gray(245),
+        );
+        t(
+            p,
+            u,
+            o.min + vec2(16.7 * u, 0.8 * u),
+            egui::Align2::RIGHT_CENTER,
+            "4 bars  |  120 BPM  |  stereo",
+            0.42,
+            Color32::from_gray(150),
+        );
+        let thumb = ur(o, u, 0.0, 1.7, 17.0, 3.2);
+        p.rect_filled(thumb, 0.5 * u, FLUX_WELL);
+        au_wave(
+            p,
+            thumb.shrink2(vec2(0.4 * u, 0.3 * u)),
+            90,
+            AU_INK,
+            0.06,
+            0.1,
+            0.9,
+        );
+        // Sample card: Gain, Pan, Pitch, Fine, Reverse.
+        let y = 5.2;
+        au_card(p, u, ur(o, u, 0.0, y, 17.0, 8.4), "Sample");
+        for (i, (l, v, un, val)) in [
+            ("GAIN", "-2.5", "dB", 0.62),
+            ("PAN", "C", "", 0.5),
+            ("PITCH", "+3", "semitones", 0.56),
+            ("FINE", "-12", "cents", 0.45),
+        ]
+        .iter()
+        .enumerate()
+        {
+            let cx = 2.2 + 4.2 * i as f32;
+            flux_knob(
+                p,
+                u,
+                o.min + vec2(cx * u, (y + 3.6) * u),
+                1.25 * u,
+                *val,
+                "",
+                AU_INK,
+                None,
+            );
+            t(
+                p,
+                u,
+                o.min + vec2(cx * u, (y + 5.6) * u),
+                egui::Align2::CENTER_CENTER,
+                l,
+                0.42,
+                Color32::from_gray(190),
+            );
+            au_value(p, u, ur(o, u, cx - 1.7, y + 6.0, 3.4, 1.9), v, un);
+        }
+        chip(
+            p,
+            u,
+            ur(o, u, 0.6, y + 2.0 - 0.1, 0.0, 0.0),
+            "",
+            false,
+            AU_INK,
+        );
+        // Reverse and Sync live on the card's title row.
+        chip(
+            p,
+            u,
+            ur(o, u, 11.6, y + 0.25, 2.5, 1.0),
+            "REVERSE",
+            false,
+            AU_INK,
+        );
+        chip(
+            p,
+            u,
+            ur(o, u, 14.3, y + 0.25, 2.4, 1.0),
+            "NORMALIZE",
+            false,
+            AU_INK,
+        );
+        // Fades card.
+        let y = 14.0;
+        au_card(p, u, ur(o, u, 0.0, y, 17.0, 7.4), "Fades & clip gain");
+        let fw = ur(o, u, 0.7, y + 1.9, 15.6, 2.6);
+        p.rect_filled(fw, 0.4 * u, FLUX_WELL);
+        au_wave(
+            p,
+            fw.shrink2(vec2(0.2 * u, 0.2 * u)),
+            70,
+            AU_INK.gamma_multiply(0.6),
+            0.2,
+            0.3,
+            0.9,
+        );
+        // Fade shapes and the clip gain line.
+        let g = |x: f32| {
+            let top = fw.min.y + 0.55 * u;
+            let bot = fw.max.y - 0.35 * u;
+            let v = if x < 0.2 {
+                x / 0.2
+            } else if x > 0.7 {
+                (1.0 - x) / 0.3
+            } else {
+                1.0 - 0.18 * ((x - 0.2) / 0.5)
+            };
+            pos2(
+                fw.min.x + 0.3 * u + x * (fw.width() - 0.6 * u),
+                bot - v * (bot - top),
+            )
+        };
+        let pts: Vec<_> = (0..=40).map(|i| g(i as f32 / 40.0)).collect();
+        p.add(egui::Shape::line(
+            pts,
+            egui::Stroke::new(0.12 * u, FLUX_ORANGE),
+        ));
+        for x in [0.2f32, 0.7] {
+            p.circle_filled(g(x), 0.28 * u, FLUX_ORANGE);
+        }
+        for (i, (l, v)) in [("FADE IN", "120 ms"), ("FADE OUT", "450 ms")]
+            .iter()
+            .enumerate()
+        {
+            let x = 0.7 + 3.4 * i as f32;
+            t(
+                p,
+                u,
+                o.min + vec2((x + 1.5) * u, (y + 5.0) * u),
+                egui::Align2::CENTER_CENTER,
+                l,
+                0.38,
+                Color32::from_gray(170),
+            );
+            au_value(p, u, ur(o, u, x, y + 5.4, 3.0, 1.7), v, "");
+        }
+        for (i, l) in ["LIN", "EXP", "S"].iter().enumerate() {
+            chip(
+                p,
+                u,
+                ur(o, u, 8.0 + 2.0 * i as f32, y + 5.4, 1.8, 1.0),
+                l,
+                i == 1,
+                AU_INK,
+            );
+        }
+        chip(
+            p,
+            u,
+            ur(o, u, 14.2, y + 5.4, 2.4, 1.0),
+            "GAIN ENV",
+            true,
+            FLUX_ORANGE,
+        );
+        t(
+            p,
+            u,
+            o.min + vec2(8.0 * u, (y + 6.9) * u),
+            egui::Align2::LEFT_CENTER,
+            "Drag the orange dots on the clip; tap the line to add points.",
+            0.36,
+            Color32::from_gray(140),
+        );
+        // Warp card.
+        let y = 21.8;
+        au_card(p, u, ur(o, u, 0.0, y, 17.0, 8.6), "Warp");
+        chip(p, u, ur(o, u, 14.5, y + 0.25, 2.2, 1.0), "ON", true, AU_INK);
+        for (i, l) in ["BEATS", "TONES", "TEXTURE", "RE-PITCH", "COMPLEX"]
+            .iter()
+            .enumerate()
+        {
+            chip(
+                p,
+                u,
+                ur(o, u, 0.7 + 3.1 * i as f32, y + 1.9, 2.9, 1.1),
+                l,
+                i == 0,
+                AU_INK,
+            );
+        }
+        au_value(p, u, ur(o, u, 0.7, y + 3.5, 4.2, 2.2), "120.0", "clip BPM");
+        chip(p, u, ur(o, u, 5.2, y + 3.9, 1.5, 1.3), "/2", false, AU_INK);
+        chip(p, u, ur(o, u, 6.9, y + 3.9, 1.5, 1.3), "x2", false, AU_INK);
+        chip(
+            p,
+            u,
+            ur(o, u, 8.6, y + 3.9, 3.0, 1.3),
+            "TAP BPM",
+            false,
+            AU_INK,
+        );
+        au_value(p, u, ur(o, u, 12.0, y + 3.5, 4.3, 2.2), "100 %", "stretch");
+        chip(
+            p,
+            u,
+            ur(o, u, 0.7, y + 6.2, 5.6, 1.5),
+            "SYNC TO SONG",
+            true,
+            AU_INK,
+        );
+        flux_knob(
+            p,
+            u,
+            o.min + vec2(8.6 * u, (y + 6.95) * u),
+            0.7 * u,
+            0.5,
+            "",
+            AU_INK,
+            None,
+        );
+        t(
+            p,
+            u,
+            o.min + vec2(9.6 * u, (y + 6.95) * u),
+            egui::Align2::LEFT_CENTER,
+            "GRAIN / TRANSIENTS",
+            0.4,
+            Color32::from_gray(170),
+        );
+        // Slice card.
+        let y = 30.8;
+        au_card(p, u, ur(o, u, 0.0, y, 17.0, 9.8), "Slice");
+        let sw = ur(o, u, 0.7, y + 1.9, 15.6, 3.2);
+        p.rect_filled(sw, 0.4 * u, FLUX_WELL);
+        au_wave(
+            p,
+            sw.shrink2(vec2(0.2 * u, 0.2 * u)),
+            80,
+            AU_INK.gamma_multiply(0.7),
+            0.0,
+            0.0,
+            0.9,
+        );
+        for k in 0..8 {
+            let x = sw.min.x + 0.2 * u + (sw.width() - 0.4 * u) * k as f32 / 8.0;
+            p.line_segment(
+                [pos2(x, sw.min.y + 0.1 * u), pos2(x, sw.max.y - 0.1 * u)],
+                egui::Stroke::new(0.08 * u, FLUX_ORANGE),
+            );
+            p.circle_filled(pos2(x, sw.min.y + 0.25 * u), 0.22 * u, FLUX_ORANGE);
+        }
+        t(
+            p,
+            u,
+            o.min + vec2(0.7 * u, (y + 5.75) * u),
+            egui::Align2::LEFT_CENTER,
+            "SENSITIVITY",
+            0.4,
+            Color32::from_gray(170),
+        );
+        let track = ur(o, u, 4.2, y + 5.55, 8.0, 0.4);
+        p.rect_filled(track, 0.2 * u, FLUX_WELL);
+        p.rect_filled(
+            track.with_max_x(track.min.x + track.width() * 0.62),
+            0.2 * u,
+            AU_INK,
+        );
+        p.circle_filled(
+            pos2(track.min.x + track.width() * 0.62, track.center().y),
+            0.5 * u,
+            Color32::from_gray(230),
+        );
+        au_value(p, u, ur(o, u, 13.0, y + 5.1, 3.3, 1.3), "8 slices", "");
+        chip(
+            p,
+            u,
+            ur(o, u, 0.7, y + 6.7, 3.6, 1.3),
+            "DETECT",
+            true,
+            AU_INK,
+        );
+        chip(
+            p,
+            u,
+            ur(o, u, 4.5, y + 6.7, 3.6, 1.3),
+            "GRID 1/8",
+            false,
+            AU_INK,
+        );
+        chip(
+            p,
+            u,
+            ur(o, u, 8.3, y + 6.7, 3.6, 1.3),
+            "CLEAR",
+            false,
+            AU_INK,
+        );
+        chip(
+            p,
+            u,
+            ur(o, u, 0.7, y + 8.2, 7.6, 1.3),
+            "SLICE TO CLIPS",
+            false,
+            FLUX_ORANGE,
+        );
+        chip(
+            p,
+            u,
+            ur(o, u, 8.7, y + 8.2, 7.6, 1.3),
+            "SLICE TO DRUM PADS",
+            false,
+            FLUX_ORANGE,
+        );
+    });
+}
+
+fn draft_audio_wave(name: &str) {
+    render_drawing(name, 17.0, 13.0, &|p, u, o| {
+        p.rect_filled(o.expand(0.5 * u), 0.8 * u, CARD);
+        // The ruler and the lane list on the left, as the audio editor has them.
+        p.rect_filled(ur(o, u, 0.0, 0.0, 17.0, 1.6), 0.0, FLUX_WELL);
+        for i in 0..9 {
+            t(
+                p,
+                u,
+                o.min + vec2((2.4 + 1.8 * i as f32) * u, 0.8 * u),
+                egui::Align2::LEFT_CENTER,
+                &(i / 2 + 1).to_string(),
+                0.42,
+                Color32::from_gray(150),
+            );
+        }
+        for (i, l) in ["VOL", "PAN", "SPEED", "GAIN"].iter().enumerate() {
+            chip(
+                p,
+                u,
+                ur(o, u, 0.1, 1.9 + 1.6 * i as f32, 1.9, 1.4),
+                l,
+                i == 3,
+                FLUX_ORANGE,
+            );
+        }
+        let wave = ur(o, u, 2.2, 1.7, 14.8, 7.4);
+        p.rect_filled(wave, 0.0, Color32::from_rgb(34, 37, 46));
+        au_wave(
+            p,
+            wave.shrink2(vec2(0.0, 0.3 * u)),
+            120,
+            AU_INK,
+            0.12,
+            0.18,
+            0.95,
+        );
+        // Fade triangles.
+        let fi = Rect::from_min_max(wave.min, pos2(wave.min.x + wave.width() * 0.12, wave.max.y));
+        p.add(egui::Shape::convex_polygon(
+            vec![fi.left_top(), fi.right_top(), fi.left_bottom()],
+            Color32::from_black_alpha(90),
+            egui::Stroke::NONE,
+        ));
+        let fo = Rect::from_min_max(pos2(wave.max.x - wave.width() * 0.18, wave.min.y), wave.max);
+        p.add(egui::Shape::convex_polygon(
+            vec![fo.left_top(), fo.right_top(), fo.right_bottom()],
+            Color32::from_black_alpha(90),
+            egui::Stroke::NONE,
+        ));
+        for (x, y) in [(0.12f32, 0.0f32), (0.82, 0.0)] {
+            p.circle_filled(
+                pos2(wave.min.x + wave.width() * x, wave.min.y + 0.3 * u + y * u),
+                0.3 * u,
+                Color32::from_gray(240),
+            );
+        }
+        // Clip gain line with its points.
+        let gp = [
+            (0.0f32, 0.9f32),
+            (0.12, 0.2),
+            (0.5, 0.3),
+            (0.82, 0.2),
+            (1.0, 0.9),
+        ];
+        let pts: Vec<_> = gp
+            .iter()
+            .map(|(x, y)| {
+                pos2(
+                    wave.min.x + x * wave.width(),
+                    wave.min.y + y * wave.height(),
+                )
+            })
+            .collect();
+        p.add(egui::Shape::line(
+            pts.clone(),
+            egui::Stroke::new(0.12 * u, FLUX_ORANGE),
+        ));
+        for q in &pts[1..4] {
+            p.circle_filled(*q, 0.3 * u, FLUX_ORANGE);
+        }
+        t(
+            p,
+            u,
+            pts[2] + vec2(0.4 * u, -0.7 * u),
+            egui::Align2::LEFT_CENTER,
+            "-3.1 dB",
+            0.42,
+            FLUX_ORANGE,
+        );
+        // Slice markers.
+        for x in [0.25f32, 0.5, 0.75] {
+            let px = wave.min.x + x * wave.width();
+            p.line_segment(
+                [pos2(px, wave.min.y), pos2(px, wave.max.y)],
+                egui::Stroke::new(0.07 * u, Color32::from_white_alpha(150)),
+            );
+        }
+        // The floating row under the selected marker.
+        let fr = ur(o, u, 6.2, 9.3, 7.2, 1.4);
+        p.rect_filled(fr, 0.5 * u, Color32::from_rgb(52, 56, 70));
+        for (i, l) in ["Move", "Delete", "Split here"].iter().enumerate() {
+            t(
+                p,
+                u,
+                fr.min + vec2((1.2 + 2.4 * i as f32) * u, 0.7 * u),
+                egui::Align2::CENTER_CENTER,
+                l,
+                0.42,
+                Color32::from_gray(230),
+            );
+        }
+        // The bottom strip: the inspector's collapsed row.
+        let strip = ur(o, u, 0.0, 11.0, 17.0, 2.0);
+        p.rect_filled(strip, 0.5 * u, FLUX_PANEL);
+        for (i, (l, v)) in [
+            ("GAIN", "-2.5"),
+            ("PITCH", "+3"),
+            ("FADE", "120"),
+            ("WARP", "BEATS"),
+        ]
+        .iter()
+        .enumerate()
+        {
+            let x = 0.7 + 3.4 * i as f32;
+            t(
+                p,
+                u,
+                o.min + vec2(x * u, 11.7 * u),
+                egui::Align2::LEFT_CENTER,
+                l,
+                0.36,
+                Color32::from_gray(150),
+            );
+            t(
+                p,
+                u,
+                o.min + vec2(x * u, 12.4 * u),
+                egui::Align2::LEFT_CENTER,
+                v,
+                0.55,
+                Color32::from_gray(240),
+            );
+        }
+        chip(
+            p,
+            u,
+            ur(o, u, 14.0, 11.3, 2.7, 1.4),
+            "MORE  ^",
+            true,
+            AU_INK,
+        );
+    });
+}
+
+#[test]
+fn the_audio_inspector_draft_is_written_as_pictures() {
+    draft_audio_inspector("draft_audio_inspector");
+    draft_audio_wave("draft_audio_wave");
+}
