@@ -352,8 +352,10 @@ pub struct ScreenActions {
     pub reorder: Option<Vec<usize>>,
     /// The channel (index) whose drag `reorder` ends: it joins or leaves the track group it was dropped in or out of.
     pub reorder_moved: Option<usize>,
+    /// A dragged track released on a group header after [`JOIN_S`]: (the track's channel, the group's bus channel).
+    pub group_join: Option<(usize, usize)>,
     /// A group header's fold arrow was tapped: the bus channel's index.
-    pub group_fold: Option<usize>,
+    pub group_fold: Option<(usize, bool)>,
     /// The hidden-tracks bar: its `SHOW` toggles Settings `Show hidden tracks`, `ALL` shows every hidden track again.
     pub hidden_bar: Option<HiddenBar>,
     /// The keyboard keys held, and those tapped (pressed and lifted) within this frame, which sound for a short gate.
@@ -714,7 +716,15 @@ struct HeaderHold {
     /// While it drags: the channels in the order the rows show ([`drag_step`]), and where the dragged primary's top
     /// shows, in full rows.
     live: Option<(Vec<usize>, f32)>,
+    /// Where on its row the finger went down, in full rows from the row's top.
+    grab: f32,
+    /// While it drags: the group header (a channel index) the finger rests on and since when (seconds). Released after
+    /// [`JOIN_S`] there, the track joins that group.
+    join: Option<(usize, f64)>,
 }
+
+/// How long a dragged track must rest on a group header before its release joins the group (seconds).
+pub const JOIN_S: f64 = 1.0;
 
 impl MainScreen {
     /// REC's mode list: a rounded card over the transport bar, above REC, with a line on each mode. It is an area of
@@ -979,6 +989,7 @@ impl MainScreen {
         {
             actions.nav = Some(nav);
         }
+        group_previews(ui, app, tracks, &lanes, grid, axis);
         #[cfg(any(target_arch = "wasm32", test))]
         crate::app::live::playlist(
             ui,
@@ -1310,19 +1321,18 @@ impl MainScreen {
         if p.tap {
             // A track header opening (or closing its column) is felt (owner, 12.12.).
             crate::haptics::fine(ui.ctx());
-            // A group header's arrow (its icon cell) folds the group.
-            let arrow = tracks[i].group != GroupRole::None
-                && matches!(tracks[i].group, GroupRole::Header { .. })
-                && response
-                    .interact_pointer_pos()
-                    .is_some_and(|p| p.x < response.rect.left() + m.u(mini_mixer::CELL_W));
-            if arrow {
-                actions.group_fold = Some(channel);
-            } else if (channel, lane) == self.clips.current_track(app) {
+            if (channel, lane) == self.clips.current_track(app) {
                 self.column.1 = 1.0 - self.column.1;
             } else {
                 self.make_current(app, channel, lane, actions);
             }
+        }
+        // A quick vertical swipe on a group header folds (up) or unfolds (down) the group (owner, Tag 16): it never
+        // collides with a tap (which opens the column as on any track) nor with the hold (300 ms) that drags.
+        let header = matches!(tracks[i].group, GroupRole::Header { .. });
+        if let Some(fold) = group_flick(ui, response, m).filter(|_| header) {
+            crate::haptics::fine(ui.ctx());
+            actions.group_fold = Some((channel, fold));
         }
         if p.long {
             crate::haptics::play(ui.ctx(), crate::haptics::Kind::LongPress);
@@ -1335,13 +1345,45 @@ impl MainScreen {
                 scroll,
                 dragging: false,
                 live: None,
+                grab: (origin.y - response.rect.top()) / row_h,
+                join: None,
             });
         }
+        // The group header a dragged track rests on, if it may join it: found from the rows as they show now.
+        let rest = (self.hold.as_ref())
+            .filter(|h| h.row == i && h.dragging && (p.held || p.long_released))
+            .and_then(|h| {
+                let pos = ui.input(|i| i.pointer.interact_pos()).unwrap_or(h.origin);
+                let finger = h.start + (pos.y - h.origin.y + scroll - h.scroll) / row_h + h.grab;
+                let ch = app.song.channels.get(channel)?;
+                let own = app.song.group_of_member(ch.id);
+                self.placed(tracks).into_iter().find_map(|(r, top)| {
+                    let t = &tracks[r];
+                    let GroupRole::Header { .. } = t.group else {
+                        return None;
+                    };
+                    let g = app.song.group_of_bus(app.song.channels[t.channel].id)?;
+                    let fits = t.channel != channel
+                        && (top..top + t.rows()).contains(&finger)
+                        && app.song.can_be_grouped(channel)
+                        && own != Some(g);
+                    fits.then_some(t.channel)
+                })
+            });
         if let Some(hold) = self
             .hold
             .as_mut()
             .filter(|h| h.row == i && (p.held || p.long_released))
         {
+            let now = ui.input(|i| i.time);
+            hold.join = match (rest, hold.join) {
+                (Some(c), Some((was, since))) if c == was => Some((c, since)),
+                (Some(c), _) => Some((c, now)),
+                (None, _) => None,
+            };
+            if hold.join.is_some() {
+                ui.ctx().request_repaint();
+            }
             // The interact position: a finger's lift clears the latest one in its release frame (`PointerGone`, #68).
             let pos = ui
                 .input(|i| i.pointer.interact_pos())
@@ -1364,12 +1406,26 @@ impl MainScreen {
                 if (&*order, *at) != (&was.0, was.1) {
                     ui.ctx().request_repaint();
                 }
-                if p.long_released && *order != primaries() {
+                let joined = hold.join.filter(|(_, since)| now - since >= JOIN_S);
+                if let (true, Some((group, _))) = (p.long_released, joined) {
+                    actions.group_join = Some((channel, group));
+                } else if p.long_released && *order != primaries() {
                     actions.reorder = Some(whole_order(app.song, order));
                     actions.reorder_moved = Some(channel);
                 }
             } else if p.long_released {
                 self.track_menu = Some((channel, lane, pos));
+            }
+        }
+        // The join ring: fills around the group header's cell while a dragged track rests on it.
+        if let Some((target, since)) = self.hold.as_ref().and_then(|h| h.join) {
+            let first = tracks.iter().position(|t| t.channel == channel) == Some(i);
+            if target == channel && first {
+                let f = ((ui.input(|i| i.time) - since) / JOIN_S).clamp(0.0, 1.0) as f32;
+                let cell = response
+                    .rect
+                    .with_max_x(response.rect.left() + m.u(mini_mixer::CELL_W));
+                join_ring(ui, cell.center(), m.u(0.7), f);
             }
         }
         if p.long_released {
@@ -3084,6 +3140,109 @@ fn hidden_bar(
 }
 
 /// The hidden-tracks bar's width, height and distance from the add button (U).
+/// A folded group's lane: a quiet preview of where its members have clips, one thin stripe per member track in the
+/// member's colour, as bars over the group's own lane (at most [`PREVIEW_STRIPES`] stripes).
+fn group_previews(
+    ui: &egui::Ui,
+    app: &AppCtx,
+    tracks: &[TrackRow],
+    lanes: &[(usize, usize, Rect)],
+    grid: Rect,
+    axis: TimeAxis,
+) {
+    let painter = ui.painter().with_clip_rect(grid);
+    for &(channel, lane, rect) in lanes {
+        let folded = tracks.iter().any(|t| {
+            (t.channel, t.lane) == (channel, lane)
+                && matches!(t.group, GroupRole::Header { folded: true, .. })
+        });
+        let Some(g) = folded
+            .then(|| app.song.group_of_bus(app.song.channels[channel].id))
+            .flatten()
+        else {
+            continue;
+        };
+        let stripes: Vec<(&crate::song::Lane, f32)> = (app.song.groups[g].members.iter())
+            .filter_map(|&id| app.song.channels.iter().find(|c| c.id == id))
+            .flat_map(|c| c.lanes.iter().map(move |l| (l, c.hue)))
+            .filter(|(l, _)| !l.clips.is_empty())
+            .take(PREVIEW_STRIPES)
+            .collect();
+        if stripes.is_empty() {
+            continue;
+        }
+        let body = rect.shrink2(vec2(0.0, rect.height() * 0.14));
+        let h = body.height() / stripes.len() as f32;
+        for (k, (l, hue)) in stripes.iter().enumerate() {
+            let ink = channel_color(*hue, app.cx.theme).to_color32();
+            let (top, bottom) = (body.top() + h * k as f32, body.top() + h * (k + 1) as f32);
+            let gap = (h * 0.18).min(2.0);
+            for clip in &l.clips {
+                let r = crate::ui::clips::clip_rect(clip, rect, axis);
+                let bar = Rect::from_x_y_ranges(r.x_range(), top + gap..=bottom - gap);
+                painter.rect_filled(bar, h * 0.25, ink.gamma_multiply(0.85));
+            }
+        }
+    }
+}
+
+/// Most stripes a folded group's preview shows.
+const PREVIEW_STRIPES: usize = 6;
+
+/// The join ring: a faint circle of radius `r` about `c` with an arc over it, `f` (0 to 1) of the way round from the
+/// top, in the accent colour; full, a release joins the group.
+fn join_ring(ui: &egui::Ui, c: Pos2, r: f32, f: f32) {
+    let accent = Color32::from_rgb(70, 190, 230);
+    let w = r * 0.22;
+    let painter = ui.painter();
+    painter.circle_stroke(c, r, egui::Stroke::new(w, Color32::from_white_alpha(50)));
+    let n = 32;
+    let points: Vec<Pos2> = (0..=((n as f32 * f) as usize))
+        .map(|k| {
+            let a = -std::f32::consts::FRAC_PI_2 + k as f32 / n as f32 * std::f32::consts::TAU;
+            c + vec2(a.cos(), a.sin()) * r
+        })
+        .collect();
+    if points.len() > 1 {
+        painter.add(egui::Shape::line(points, egui::Stroke::new(w, accent)));
+    }
+}
+
+/// The swipe that folds a group: a press that went down on `response`, released within [`FLICK_S`] after travelling
+/// at least [`FLICK_U`] U vertically and clearly more vertically than sideways. `Some(true)` for a swipe up (fold),
+/// `Some(false)` for one down (unfold), on the frame of the release.
+fn group_flick(ui: &egui::Ui, response: &egui::Response, m: &Metrics) -> Option<bool> {
+    let id = response.id.with("group flick");
+    let (pressed, released, origin, start, pos, now) = ui.input(|i| {
+        let p = &i.pointer;
+        (
+            p.primary_pressed(),
+            p.primary_released(),
+            p.press_origin(),
+            p.press_start_time(),
+            p.interact_pos().or(p.latest_pos()),
+            i.time,
+        )
+    });
+    if pressed {
+        let on = origin.is_some_and(|o| response.rect.contains(o));
+        ui.data_mut(|d| d.insert_temp(id, on));
+    }
+    if !released {
+        return None;
+    }
+    let on = ui.data_mut(|d| d.remove_temp::<bool>(id)).unwrap_or(false);
+    let (origin, start, pos) = (origin?, start?, pos?);
+    let d = pos - origin;
+    let quick = now - start <= FLICK_S;
+    (on && quick && d.y.abs() >= m.u(FLICK_U) && d.y.abs() > 2.0 * d.x.abs()).then_some(d.y < 0.0)
+}
+
+/// A group-fold swipe lasts at most this long (seconds) ...
+const FLICK_S: f64 = 0.3;
+/// ... and travels at least this far (U).
+const FLICK_U: f32 = 0.8;
+
 const HIDDEN_BAR_W: f32 = 15.0;
 const HIDDEN_BAR_H: f32 = 1.5;
 const HIDDEN_BAR_GAP: f32 = 0.6;

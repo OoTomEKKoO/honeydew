@@ -2547,3 +2547,37 @@ fn unhide_all_and_show_hidden_tracks_work_from_the_menu() {
             .all(|l| !l.hidden)
     );
 }
+
+/// A swipe folds or unfolds, setting a state (not toggling it), and a track let go on a group header after the hold
+/// joins the group: one undo step each, the track's send now going to the group's bus.
+#[test]
+fn fold_swipes_set_the_state_and_a_drop_on_a_header_joins_the_group() {
+    let mut rig = Rig::with_drums_and_synth();
+    rig.app.track_op(1, 0, TrackOp::NewGroup, 0);
+    rig.frame(vec![]);
+    let bus = rig.app.song.groups[0].bus;
+    let bus_at = rig.app.song.index_of(bus).unwrap();
+    rig.app.fold_group(bus_at, true, 0);
+    rig.app.fold_group(bus_at, true, 0);
+    assert!(rig.app.song.groups[0].folded, "a second fold stays folded");
+    rig.app.fold_group(bus_at, false, 0);
+    assert!(!rig.app.song.groups[0].folded);
+    let other = rig
+        .app
+        .song
+        .channels
+        .iter()
+        .position(|c| {
+            rig.app
+                .song
+                .can_be_grouped(rig.app.song.index_of(c.id).unwrap())
+                && rig.app.song.group_of_member(c.id).is_none()
+                && c.id != bus
+        })
+        .expect("a channel outside the group");
+    let id = rig.app.song.channels[other].id;
+    rig.app.join_group_by_drop(other, bus_at, 0);
+    assert!(rig.app.song.groups[0].members.contains(&id));
+    rig.frame(undo());
+    assert!(!rig.app.song.groups[0].members.contains(&id));
+}

@@ -205,40 +205,19 @@ impl Song {
         }
     }
 
-    /// After channel `dragged` (an id) was dropped somewhere new in the playlist: it joins the group it stands inside
-    /// (between its header and its last member), and leaves its own once a channel that is no member stands between
-    /// it and the header. A group's own bus drags the group: its members follow it.
+    /// After channel `dragged` (an id) was dropped somewhere new in the playlist. A member leaves its group only by
+    /// being dropped above the group's header; dropped anywhere else (even below the last member) it stays and
+    /// [`Self::normalize_groups`] puts it back under the header. A stranger never joins by position (a hold on the
+    /// header does that, [`Self::join_group`]): one dropped among the members is moved below the group. A group's own
+    /// bus drags the group: its members follow it.
     pub fn regroup_after_move(&mut self, dragged: i32) {
-        if self.group_of_bus(dragged).is_none() {
+        if let Some(g) = self.group_of_member(dragged) {
             let order: Vec<i32> = (self.playlist().into_iter())
                 .map(|c| self.channels[c].id)
                 .collect();
             let pos = |id: i32| order.iter().position(|&o| o == id);
-            let p = pos(dragged);
-            let own = self.group_of_member(dragged);
-            let target = (0..self.groups.len()).find(|&g| {
-                let group = &self.groups[g];
-                let (Some(h), Some(p)) = (pos(group.bus), p) else {
-                    return false;
-                };
-                let others = group.members.iter().filter(|&&m| m != dragged);
-                let last = others.filter_map(|&m| pos(m)).max();
-                if own == Some(g) {
-                    // A member stays while only members stand between it and the header.
-                    p > h
-                        && order[h + 1..=p]
-                            .iter()
-                            .all(|id| *id == dragged || group.members.contains(id))
-                } else {
-                    // A stranger joins by standing between two of the group's rows.
-                    last.is_some_and(|last| p > h && p < last)
-                }
-            });
-            match (own, target) {
-                (Some(a), Some(b)) if a == b => {}
-                (_, Some(g)) => self.join_group(g, dragged),
-                (Some(_), None) => self.leave_group(dragged),
-                (None, None) => {}
+            if pos(dragged) < pos(self.groups[g].bus) {
+                self.leave_group(dragged);
             }
         }
         self.normalize_groups();
@@ -353,38 +332,36 @@ mod tests {
     }
 
     #[test]
-    fn a_dropped_channel_joins_a_group_it_stands_inside_and_leaves_one_it_left() {
+    fn a_member_leaves_only_above_the_header_and_a_stranger_never_joins_by_position() {
         let mut song = song(4);
         let ids: Vec<i32> = song.channels.iter().skip(1).map(|c| c.id).collect();
         let group = song.create_group(&[1, 2]).unwrap();
         let bus = song.groups[group].bus;
         let idx = |song: &Song, id: i32| song.index_of(id).unwrap();
-        // The playlist is now: bus, a, b, c, d. Drop `c` between `a` and `b`.
-        let master = 0;
-        let order = vec![
-            idx(&song, bus),
-            idx(&song, ids[0]),
-            idx(&song, ids[2]),
-            idx(&song, ids[1]),
-            idx(&song, ids[3]),
-        ];
-        let mut full = vec![master];
-        full.extend(order);
-        assert!(song.set_playlist(&full));
+        let place = |song: &mut Song, order: Vec<i32>| {
+            let mut full = vec![0];
+            full.extend(order.iter().map(|&id| idx(song, id)));
+            assert!(song.set_playlist(&full));
+        };
+        // Playlist: bus, a, b, c, d. Drop `c` between `a` and `b`: it lands below the group, not in it.
+        place(&mut song, vec![bus, ids[0], ids[2], ids[1], ids[3]]);
         song.regroup_after_move(ids[2]);
-        assert_eq!(
-            song.groups[group].members,
-            [ids[0], ids[1], ids[2]].map(|i| i)
-        );
-        assert_eq!(target(&song, ids[2]), [bus]);
-        // Now drag `b` below `d`: a stranger stands between it and the header, so it leaves.
-        let mut order: Vec<usize> = song.playlist();
-        let b = idx(&song, ids[1]);
-        order.retain(|&c| c != b);
-        order.push(b);
-        assert!(song.set_playlist(&order));
+        assert_eq!(song.groups[group].members, [ids[0], ids[1]]);
+        assert_eq!(target(&song, ids[2]), [0]);
+        let order: Vec<i32> = song
+            .playlist()
+            .iter()
+            .map(|&c| song.channels[c].id)
+            .collect();
+        assert_eq!(&order[1..4], [bus, ids[0], ids[1]]);
+        // Drop `b` below `d`: it stays a member and returns under the header.
+        place(&mut song, vec![bus, ids[0], ids[2], ids[3], ids[1]]);
         song.regroup_after_move(ids[1]);
-        assert!(!song.groups[group].members.contains(&ids[1]));
+        assert_eq!(song.groups[group].members, [ids[0], ids[1]]);
+        // Drop `b` above the header: it leaves and sends to the master again.
+        place(&mut song, vec![ids[1], bus, ids[0], ids[2], ids[3]]);
+        song.regroup_after_move(ids[1]);
+        assert_eq!(song.groups[group].members, [ids[0]]);
         assert_eq!(target(&song, ids[1]), [0]);
     }
 

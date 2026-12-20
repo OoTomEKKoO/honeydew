@@ -201,7 +201,10 @@ pub fn track_menu(song: &Song, channel: usize, lane: usize) -> Vec<PopupItem<Tra
         if entries.is_empty() {
             return;
         }
-        items.push(PopupItem::header(col, *row, title.to_owned()));
+        items.push(PopupItem {
+            section: true,
+            ..PopupItem::header(col, *row, title.to_owned())
+        });
         *row += 1;
         for (op, label, enabled, danger) in entries {
             items.push(PopupItem {

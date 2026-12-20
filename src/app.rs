@@ -2976,8 +2976,11 @@ impl HoneydewApp {
         if let Some(order) = actions.reorder {
             self.set_playlist(&order, actions.reorder_moved, tick);
         }
-        if let Some(channel) = actions.group_fold {
-            self.fold_group(channel, tick);
+        if let Some((channel, group)) = actions.group_join {
+            self.join_group_by_drop(channel, group, tick);
+        }
+        if let Some((channel, folded)) = actions.group_fold {
+            self.fold_group(channel, folded, tick);
         }
         if let Some(bar) = actions.hidden_bar {
             self.hidden_bar(bar, tick);

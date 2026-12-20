@@ -793,9 +793,31 @@ impl HoneydewApp {
         true
     }
 
-    /// The group header at channel index `channel` folds or unfolds (a tap on its arrow).
-    pub(super) fn fold_group(&mut self, channel: usize, tick: u64) {
-        self.group_op(channel, TrackOp::FoldGroup, tick);
+    /// The group header at channel index `channel` folds (`folded`) or unfolds (a swipe up or down on it).
+    pub(super) fn fold_group(&mut self, channel: usize, folded: bool, tick: u64) {
+        let Some(g) = (self.song.channels.get(channel)).and_then(|c| self.song.group_of_bus(c.id))
+        else {
+            return;
+        };
+        if self.song.groups[g].folded != folded {
+            self.group_op(channel, TrackOp::FoldGroup, tick);
+        }
+    }
+
+    /// A track dragged onto a group header and let go after the hold: channel index `channel` joins the group whose
+    /// header is channel index `group`.
+    pub(super) fn join_group_by_drop(&mut self, channel: usize, group: usize, tick: u64) {
+        let (Some(id), Some(bus)) = (
+            self.song.channels.get(channel).map(|c| c.id),
+            self.song.channels.get(group).map(|c| c.id),
+        ) else {
+            return;
+        };
+        if let Some(g) = self.song.group_of_bus(bus) {
+            self.song.join_group(g, id);
+            self.song.normalize_groups();
+            self.song_edited(SongEdit::Final, tick);
+        }
     }
 
     /// The bar at the foot of the playlist: shows or hides the hidden tracks, or unhides them all.

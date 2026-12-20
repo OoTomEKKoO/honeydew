@@ -116,6 +116,10 @@ const NOTE_ROW: f32 = 0.55;
 const NOTE_ALPHA: f32 = 0.5;
 
 /// A destructive item's label colour.
+/// A section heading's band, line and label strength (shares of the menu ink).
+const SECTION_TINT: f32 = 0.10;
+const SECTION_LINE: f32 = 0.30;
+const SECTION_INK: f32 = 0.65;
 const DANGER_INK: Color32 = Color32::from_rgb(240, 90, 80);
 
 /// One cell of a popup. Cells sit at (`col`, `row`); the grid is as large as the highest column and row.
@@ -136,6 +140,9 @@ pub struct PopupItem<T> {
     pub current: bool,
     /// A destructive item (a delete): its label in red.
     pub danger: bool,
+    /// A header drawn as a section heading: a tinted band across its cell, a thin line above it (not in the first
+    /// row), its label in a softer ink. Menus with several sections use it (the track menu).
+    pub section: bool,
 }
 
 impl<T> PopupItem<T> {
@@ -157,6 +164,7 @@ impl<T> PopupItem<T> {
             keep_open: false,
             current: false,
             danger: false,
+            section: false,
         }
     }
 
@@ -375,11 +383,22 @@ fn show_as<T: Copy>(
                 current_label
             } else if item.is_note() {
                 ink.gamma_multiply(NOTE_ALPHA)
+            } else if item.section {
+                dim(ink.gamma_multiply(SECTION_INK))
             } else if item.danger {
                 dim(DANGER_INK)
             } else {
                 dim(ink)
             };
+            if item.section {
+                painter.rect_filled(cell, 0.0, ink.gamma_multiply(SECTION_TINT));
+                if item.row > 0 {
+                    painter.line_segment(
+                        [cell.left_top(), cell.right_top()],
+                        egui::Stroke::new(m.t(), ink.gamma_multiply(SECTION_LINE)),
+                    );
+                }
+            }
             if item.current {
                 painter.rect_filled(
                     look.band(cell, m),

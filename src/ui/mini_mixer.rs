@@ -60,9 +60,8 @@ pub const CELL_W: f32 = 2.0;
 const NAME_BAND: f32 = 0.65;
 /// A track group's header tint (the group colour's alpha over the row), its members' bracket bar width and its closing
 /// cap's width (U).
-const GROUP_TINT: f32 = 0.28;
-const BRACKET_W: f32 = 0.28;
-const BRACKET_CAP: f32 = 0.9;
+const BRACKET_W: f32 = 0.12;
+const BRACKET_CAP: f32 = 0.6;
 const NAME_INSET: f32 = 0.1;
 const MUTE_W: f32 = 1.5;
 const SOLO_W: f32 = 1.5;
@@ -234,9 +233,8 @@ pub fn show(
         // A track group (Tag 15): the header row tinted in the group's colour, a member's row under its bracket.
         let group_ink = channel_color(row.group_hue, cx.theme).to_color32();
         match row.group {
-            GroupRole::Header { .. } => {
-                painter.rect_filled(rect, round, group_ink.gamma_multiply(GROUP_TINT));
-            }
+            // A header looks like any track's (owner, Tag 16); only its small chevron tells it from one.
+            GroupRole::Header { .. } => {}
             GroupRole::Member { last } => {
                 let bar = Rect::from_x_y_ranges(
                     rect.left()..=rect.left() + m.u(BRACKET_W),
@@ -286,10 +284,9 @@ pub fn show(
                 cell
             };
             let scale = (room.height() / icon_edge(1.0, m)).min(ICON_SCALE);
+            draw_icon(&painter, room, row.icon, icon_ink, scale, m);
             if let GroupRole::Header { folded, .. } = row.group {
-                painter.add(fold_arrow(room, folded, icon_ink, m));
-            } else {
-                draw_icon(&painter, room, row.icon, icon_ink, scale, m);
+                painter.add(fold_arrow(cell, folded, icon_ink, m));
             }
             if open {
                 let ch = &song.channels[row.channel];
@@ -507,20 +504,22 @@ fn clip_dot(ui: &Ui, cell: Rect, peaks: [f32; 2], channel: usize, m: &Metrics, o
     }
 }
 
-/// A group header's fold arrow in `room`: pointing right while the group is folded, else down.
-fn fold_arrow(room: Rect, folded: bool, color: Color32, m: &Metrics) -> Shape {
-    let (c, d) = (room.center(), m.u(0.5).min(room.height() * 0.3));
+/// A group header's fold chevron, small, in the lower right corner of its cell `cell`: pointing right while the group
+/// is folded, else down.
+fn fold_arrow(cell: Rect, folded: bool, color: Color32, m: &Metrics) -> Shape {
+    let d = m.u(0.16);
+    let c = pos2(cell.right() - m.u(0.34), cell.bottom() - m.u(0.34));
     let points = if folded {
         vec![
-            pos2(c.x - d * 0.6, c.y - d),
-            pos2(c.x - d * 0.6, c.y + d),
-            pos2(c.x + d * 0.9, c.y),
+            pos2(c.x - d * 0.5, c.y - d),
+            pos2(c.x - d * 0.5, c.y + d),
+            pos2(c.x + d * 0.7, c.y),
         ]
     } else {
         vec![
-            pos2(c.x - d, c.y - d * 0.6),
-            pos2(c.x + d, c.y - d * 0.6),
-            pos2(c.x, c.y + d * 0.9),
+            pos2(c.x - d, c.y - d * 0.5),
+            pos2(c.x + d, c.y - d * 0.5),
+            pos2(c.x, c.y + d * 0.7),
         ]
     };
     Shape::convex_polygon(points, color, Stroke::NONE)
