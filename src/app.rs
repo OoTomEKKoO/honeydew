@@ -3066,6 +3066,12 @@ impl HoneydewApp {
             }
             None => {}
         }
+        // Renders that streamed in are played whole, but not from under a drag: its end rebuilds the engine anyway.
+        if self.slots.drum_editor.stretch_landed && !self.history.in_gesture() {
+            self.slots.drum_editor.stretch_landed = false;
+            self.rebuild_as(tick, Handover::Edit);
+            ctx.request_repaint();
+        }
         // After its step: a playlist delete asks whether what it emptied goes too (`app/tracks.rs`).
         self.ask_emptied();
         // `Replace sample...`'s closed picker asks before it replaces (`app/tracks.rs`).

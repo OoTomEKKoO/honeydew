@@ -160,6 +160,9 @@ pub struct State {
     stretches: Vec<Receiver<StretchJob>>,
     /// A landed re-import went into the audio's cache, for the rebuild after the last.
     stretch_ready: bool,
+    /// They all landed: the app rebuilds the engine once no edit is under way. It is no edit itself, so it neither makes
+    /// an undo step nor closes a drag's.
+    pub(crate) stretch_landed: bool,
     /// The strips changed rack state that the undo history has not been told of: it is, once no pointer is down
     /// ([`after_chrome`]), so a drag is one report.
     rack_pending: bool,
@@ -581,6 +584,7 @@ fn switch(state: &mut State, channel: usize) {
         pads: std::mem::take(&mut state.pads),
         stretches: std::mem::take(&mut state.stretches),
         stretch_ready: state.stretch_ready,
+        stretch_landed: state.stretch_landed,
         rack_pending: state.rack_pending,
         ..State::default()
     };
@@ -637,6 +641,7 @@ pub(crate) fn rekey(
                 pads: std::mem::take(&mut state.pads),
                 stretches: std::mem::take(&mut state.stretches),
                 stretch_ready: state.stretch_ready,
+                stretch_landed: state.stretch_landed,
                 rack_pending: state.rack_pending,
                 ..State::default()
             };
@@ -873,8 +878,8 @@ fn send_slot_param(audio: &mut AudioLink, channel: usize, slot: u32, param: usiz
 
 /// Every frame: the audio cache's renders started streaming in since the last frame go to the pick worker for their
 /// rest; each that landed goes into the cache in place of its stream, unless the cache has let that stream go (no slot
-/// plays its ratio any more, or the file was read again), and once none is left rendering, the engine is rebuilt with
-/// what went in, with no undo step.
+/// plays its ratio any more, or the file was read again), and once none is left rendering, the app rebuilds the engine
+/// with what went in ([`State::stretch_landed`]).
 fn restretched(state: &mut State, ui: &egui::Ui, app: &mut AppCtx) {
     let (ready, samples) = (&mut state.stretch_ready, &mut app.audio.samples);
     let started = samples.take_jobs().into_iter();
@@ -890,7 +895,7 @@ fn restretched(state: &mut State, ui: &egui::Ui, app: &mut AppCtx) {
     if !state.stretches.is_empty() {
         ui.ctx().request_repaint();
     } else if std::mem::take(&mut state.stretch_ready) {
-        app.rack_state_rebuilt();
+        state.stretch_landed = true;
     }
 }
 

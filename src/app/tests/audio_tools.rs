@@ -277,6 +277,33 @@ fn slicing_shows_at_once_and_reaches_the_song_with_the_first_thing_done() {
     picture(&mut rig, "tools_slice_grid");
 }
 
+/// The render of an edit lands on a worker's time, here in the middle of the next field's drag: that stays one undo step.
+#[test]
+fn a_render_that_lands_during_a_drag_does_not_split_its_undo_step() {
+    let mut rig = rig_on(PHONE, 4);
+    let at = rig.at_beat(2.2, 8.0);
+    rig.click(at);
+    rig.frame(vec![]);
+    rig.frame(vec![]);
+    let picked = (rig.app.slots.audio_editor.editor.tools.picked).expect("a slice");
+    rig.tap_ctl(Ctl::SliceRev);
+    let r = rig.ctx.read_response(id(Ctl::SlicePitch)).unwrap().rect;
+    let (from, way) = (r.center(), vec2(2.0 * rig.u(), 0.0));
+    rig.press(from);
+    rig.drag_to(from + way / 2.0);
+    rig.app.slots.drum_editor.stretch_landed = true;
+    rig.frame(vec![]);
+    assert!(rig.app.slots.drum_editor.stretch_landed, "it waits");
+    rig.drag_to(from + way);
+    rig.release(from + way);
+    rig.frame(vec![]);
+    assert!(!rig.app.slots.drum_editor.stretch_landed);
+    assert!(rig.edit_of().unwrap().slices[picked].pitch > 0.0);
+    rig.undo_once();
+    let s = rig.edit_of().unwrap().slices[picked];
+    assert!(s.pitch == 0.0 && s.reverse, "{s:?}");
+}
+
 #[test]
 fn a_held_slice_moves_and_a_flag_moves_the_cut() {
     let mut rig = rig_on(PHONE, 4);

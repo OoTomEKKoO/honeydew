@@ -556,6 +556,11 @@ impl History {
         self.undo.len()
     }
 
+    /// Whether a gesture is under way: edits with no final one yet.
+    pub fn in_gesture(&self) -> bool {
+        self.open
+    }
+
     pub fn can_undo(&self) -> bool {
         self.open || !self.undo.is_empty()
     }
