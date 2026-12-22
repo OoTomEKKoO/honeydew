@@ -2999,9 +2999,6 @@ impl HoneydewApp {
         if let Some((channel, folded)) = actions.group_fold {
             self.fold_group(channel, folded, tick);
         }
-        if let Some(bar) = actions.hidden_bar {
-            self.hidden_bar(bar, tick);
-        }
         // What the frame changed shows from the next frame on, which egui does not run by itself; so do the keys it
         // turned on or off.
         if !(overlay_navs.is_empty() && navs.is_empty() && edit.is_none() && step.is_none())

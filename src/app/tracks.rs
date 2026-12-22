@@ -17,7 +17,6 @@ use crate::song::{
     Channel, ChannelKind, DrumGrid, DrumKit, Lane, LaneKind, PPQ, SamplerSlot, Song,
 };
 use crate::ui::clips::{ClipRef, Emptied};
-use crate::ui::main_screen::HiddenBar;
 use crate::ui::preview::ClipKey;
 use crate::ui::rack::PresetTarget;
 use crate::ui::track_menu::TrackOp;
@@ -819,21 +818,6 @@ impl HoneydewApp {
             self.song.join_group(g, id);
             self.song.normalize_groups();
             self.song_edited(SongEdit::Final, tick);
-        }
-    }
-
-    /// The bar at the foot of the playlist: shows or hides the hidden tracks, or unhides them all.
-    pub(super) fn hidden_bar(&mut self, bar: HiddenBar, tick: u64) {
-        match bar {
-            HiddenBar::Toggle => {
-                self.settings.show_hidden_tracks = !self.settings.show_hidden_tracks;
-            }
-            HiddenBar::ShowAll => {
-                for l in self.song.channels.iter_mut().flat_map(|c| &mut c.lanes) {
-                    l.hidden = false;
-                }
-                self.song_edited(SongEdit::Param, tick);
-            }
         }
     }
 
