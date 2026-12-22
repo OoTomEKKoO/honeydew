@@ -71,6 +71,8 @@ pub(super) struct Pending {
     channels: Vec<Vec<f32>>,
     /// The file it is written to.
     target: PathBuf,
+    /// The clip's warp markers and slices, stretch and pitch are in the frames: the slot loses them.
+    baked: bool,
     stage: Stage,
 }
 
@@ -163,6 +165,14 @@ pub fn target(slot: &SamplerSlot, user: &Path) -> PathBuf {
         .join(format!("{name}.wav"))
 }
 
+/// `slot` for a sample that has its edit, stretch and pitch in it already.
+fn plain(slot: &SamplerSlot) -> SamplerSlot {
+    let mut slot = slot.clone();
+    slot.file.edit = None;
+    (slot.file.stretch_ratio, slot.file.pitch_semitones) = (1.0, 0.0);
+    slot
+}
+
 fn key((channel, lane, id): At) -> ClipKey {
     ClipKey { channel, lane, id }
 }
@@ -211,9 +221,19 @@ impl HoneydewApp {
         };
         let slot = slot_at(&self.song, at);
         // The source the editor draws, not the engine's stretch or pitch render: the file gets no `STR1` baked in.
-        let sample = (slot.and_then(SampleKey::of_slot)).and_then(|k| self.audio.samples.get(&k));
+        // A warped or sliced clip is edited as it sounds, though: its render is saved, as a file of its own.
+        let baked = slot
+            .filter(|s| s.file.edit.is_some())
+            .and_then(|s| Some((plain(s), self.audio.samples.slot(s)?)));
+        let raw = || {
+            let slot = slot?;
+            let key = SampleKey::of_slot(slot)?;
+            Some((slot.clone(), self.audio.samples.get(&key)?))
+        };
+        let is_baked = baked.is_some();
+        let (played, sample) = baked.or_else(raw).unzip();
         let tempo = self.song.tempo_bpm;
-        let edited = (slot.zip(sample.as_deref()))
+        let edited = (played.as_ref().zip(sample.as_deref()))
             .and_then(|(slot, s)| edit_frames(s, slot, tempo, op, range, playhead));
         let (Some(channels), Some(slot), Some(sample)) = (edited, slot, sample) else {
             if audio_editor::apply(&mut self.song, at, &action) {
@@ -221,7 +241,13 @@ impl HoneydewApp {
             }
             return None;
         };
-        let target = self.files.user_dir().map(|user| target(slot, user));
+        let target = self.files.user_dir().map(|user| {
+            let mut target = target(slot, user);
+            if is_baked && let Some(name) = target.file_stem().map(|n| n.to_string_lossy()) {
+                target.set_file_name(format!("{name} edit.wav"));
+            }
+            target
+        });
         let Some(target) = target.filter(|_| channels.first().is_some_and(|c| !c.is_empty()))
         else {
             self.sample_failed();
@@ -233,6 +259,7 @@ impl HoneydewApp {
             rate: sample.sample_rate,
             channels,
             target,
+            baked: is_baked,
             action,
             stage: Stage::Writing,
         };
@@ -309,9 +336,13 @@ impl HoneydewApp {
         let user = self.files.user_dir().unwrap_or(Path::new(""));
         if let Some(slot) =
             clip_mut(&mut self.song, key(p.at)).and_then(|c| c.file.sample.as_deref_mut())
-            && slot.file.path.as_ref() != Some(&file)
         {
-            give(slot, &p.target, user);
+            if p.baked {
+                *slot = plain(slot);
+            }
+            if slot.file.path.as_ref() != Some(&file) {
+                give(slot, &p.target, user);
+            }
         }
         // The new file decoded here, and its stretch and pitch render streaming in (`load_live`: its first frames now,
         // the rest on the pickers' worker, by the pump `drum_editor::after_chrome` runs every frame whatever view

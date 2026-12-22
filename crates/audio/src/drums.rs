@@ -6,6 +6,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 
+use crate::clip_edit::{ClipEdit, Render};
 use crate::sample::{MAX_FRAMES, SampleData, SampleMeta, clamp_loop};
 use crate::sample_edit::speed_ratio;
 
@@ -659,6 +660,8 @@ pub struct Stretching {
     factor: f64,
     /// The source start of each output grain so far ([`Self::grains`]).
     starts: Vec<isize>,
+    /// An audio clip's edit ([`Self::edited`]), which renders in its own way.
+    edit: Option<Render>,
     meta: SampleMeta,
 }
 
@@ -697,8 +700,24 @@ impl Stretching {
             source: (Pitched::new(&sample.left, pitch), right),
             factor: ratio * pitch,
             starts: Vec::with_capacity(frames / (GRAIN / 2) + 2),
+            edit: None,
             meta,
         }
+    }
+
+    /// [`Self::new`] with an audio clip's `edit` (its warp markers and slices), at the same length.
+    pub fn edited(sample: &SampleData, ratio: f64, semitones: f64, edit: &ClipEdit) -> Self {
+        let mut stretching = Self::new(sample, ratio, semitones);
+        let frames = stretching.stream.frames();
+        // Unstretched it is whole already: a stream of its own, to be filled.
+        stretching.stream = Arc::new(Stream::new(
+            sample.sample_rate,
+            frames,
+            sample.right.is_some(),
+        ));
+        let semitones = 12.0 * factors(1.0, semitones).1.log2();
+        stretching.edit = Some(Render::new(sample, edit, frames, semitones));
+        stretching
     }
 
     /// The stream it renders into.
@@ -710,6 +729,11 @@ impl Stretching {
     pub fn fill(&mut self, upto: usize) {
         let (from, upto) = (self.stream.filled(), upto.min(self.stream.frames()));
         if from >= upto {
+            return;
+        }
+        if let Some(edit) = &mut self.edit {
+            let (left, right) = edit.upto(upto);
+            self.stream.push(&left, right.as_deref());
             return;
         }
         let hop = GRAIN / 2;

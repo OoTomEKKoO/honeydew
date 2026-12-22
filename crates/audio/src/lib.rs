@@ -4,6 +4,7 @@ mod biquad;
 pub mod builtin_drums;
 pub mod builtin_loops;
 pub mod builtin_shapes;
+pub mod clip_edit;
 mod comb;
 pub mod de_esser;
 pub mod denoise;

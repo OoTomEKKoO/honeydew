@@ -32,6 +32,7 @@ use crate::song::{
     DrumKit, Event, KeyboardState, Lane, LaneKind, MetaState, MidiSend, Modulation, ModuleInstance,
     PPQ, PadCycle, Raw, RawChunk, SamplerSlot, SendState, Song, SynthKind, TimeSig,
 };
+use honeydew_audio::clip_edit::{ClipEdit, MAX_ITEMS, Pin, Slice, WarpMode};
 use honeydew_audio::dwp::Cstm;
 
 /// The memory every file may use whatever its size.
@@ -727,6 +728,13 @@ impl Reader {
                 b"PATH" => {
                     slot.file.path = child.reader().content_path::<2048>().ok().filter(writable)
                 }
+                b"HDWp" => match clip_edit(&child) {
+                    Some(edit) => {
+                        self.charge(child.payload.len(), &child.path)?;
+                        slot.file.edit = Some(Box::new(edit));
+                    }
+                    None => self.unknown(&child, &mut slot.file.unknown_chunks)?,
+                },
                 b"PRST" => {
                     let mut reader = child.reader();
                     if let (Ok(path), Ok(provenance)) = (reader.vstr32(), reader.vstr32()) {
@@ -1214,6 +1222,42 @@ fn table_chunk(payload: &[u8]) -> Option<(usize, crate::song::TableData)> {
         data,
     )?;
     (osc < 2).then_some((usize::from(osc), table))
+}
+
+/// An `HDWp` (`flm::write`), mended ([`ClipEdit::mend`]); `None` for one that is cut short, counts more than a plan holds
+/// or has another version.
+fn clip_edit(chunk: &Chunk<'_>) -> Option<ClipEdit> {
+    let mut r = chunk.reader();
+    if r.u8().ok()? != 1 {
+        return None;
+    }
+    let mut edit = ClipEdit {
+        mode: WarpMode::from_byte(r.u8().ok()?),
+        tighten: r.f32().ok()?,
+        swing: r.f32().ok()?,
+        ..ClipEdit::default()
+    };
+    let count = |n: u32| (n as usize <= MAX_ITEMS).then_some(n);
+    for _ in 0..count(r.u32().ok()?)? {
+        edit.hits.push(r.f64().ok()?);
+    }
+    for _ in 0..count(r.u32().ok()?)? {
+        edit.pins.push(Pin {
+            src: r.f64().ok()?,
+            dst: r.f64().ok()?,
+            hand: r.u8().ok()? != 0,
+        });
+    }
+    for _ in 0..count(r.u32().ok()?)? {
+        let mut s = Slice::new(r.f64().ok()?, r.f64().ok()?);
+        (s.gain, s.pitch, s.decay) = (r.f32().ok()?, r.f32().ok()?, r.f32().ok()?);
+        s.repeat = r.u8().ok()?;
+        let flags = r.u8().ok()?;
+        (s.reverse, s.mute) = (flags & 1 != 0, flags & 2 != 0);
+        edit.slices.push(s);
+    }
+    edit.mend();
+    Some(edit)
 }
 
 /// An `HDLp` (`flm::write`): a flags byte (bit 0: the loop was set by hand) and a count byte. Records after them (pad

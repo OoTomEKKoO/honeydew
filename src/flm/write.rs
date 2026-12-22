@@ -8,6 +8,7 @@
 use std::borrow::Cow;
 use std::collections::HashSet;
 
+use honeydew_audio::clip_edit::ClipEdit;
 use honeydew_audio::dwp::Cstm;
 
 use super::chunk::{
@@ -785,6 +786,37 @@ pub(super) fn encode_events(events: &[Event], kind: LaneKind, param: i32) -> Opt
     Some(bytes)
 }
 
+/// An `HDWp`: u8 version 1, u8 mode, f32 tighten, f32 swing; then the hits, the markers and the slices, each a u32 count
+/// and its records: f64 | f64 src, f64 dst, u8 by hand | f64 start, f64 end, f32 gain, f32 semitones, f32 decay, u8
+/// repeats, u8 flags (1 reversed, 2 muted).
+fn write_clip_edit(writer: &mut ChunkWriter, edit: &ClipEdit) -> Result<(), FlmError> {
+    writer.u8(1)?;
+    writer.u8(edit.mode.byte())?;
+    writer.f32(edit.tighten)?;
+    writer.f32(edit.swing)?;
+    writer.u32(edit.hits.len() as u32)?;
+    for &hit in &edit.hits {
+        writer.f64(hit)?;
+    }
+    writer.u32(edit.pins.len() as u32)?;
+    for pin in &edit.pins {
+        writer.f64(pin.src)?;
+        writer.f64(pin.dst)?;
+        writer.u8(pin.hand.into())?;
+    }
+    writer.u32(edit.slices.len() as u32)?;
+    for s in &edit.slices {
+        writer.f64(s.start)?;
+        writer.f64(s.end)?;
+        writer.f32(s.gain)?;
+        writer.f32(s.pitch)?;
+        writer.f32(s.decay)?;
+        writer.u8(s.repeat)?;
+        writer.u8(u8::from(s.reverse) | u8::from(s.mute) << 1)?;
+    }
+    Ok(())
+}
+
 /// A slot on pad `pad_index` (−1 for an audio clip's).
 fn write_slot(
     writer: &mut ChunkWriter,
@@ -843,6 +875,10 @@ fn write_slot(
         writer.f64(file.stretch_ratio)?;
         writer.f64(file.pitch_semitones)
     })?;
+    // Honeydew's warp markers and slices of an audio clip: an `HDWp`, which a reader that does not know it skips.
+    if let Some(edit) = file.edit.as_deref() {
+        writer.chunk(*b"HDWp", |writer| write_clip_edit(writer, edit))?;
+    }
     // PTH1 holds only a shorthand into the content or user root, or a library folder's file by its own path
     // (`read::writable`); any other sample is not saved.
     if let Some(path) = file.path.as_ref().filter(|p| writable(p)) {

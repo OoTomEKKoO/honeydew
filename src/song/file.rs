@@ -2,6 +2,7 @@
 //! The new-song values; the few placeholders that [`super::Song::stamp_save`] fills at save time say so.
 
 use crate::flm::chunk::ContentPath;
+use honeydew_audio::clip_edit::ClipEdit;
 
 /// A chunk this model does not know, kept per container and written back after the known children.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -625,6 +626,8 @@ pub struct SlotFileState {
     pub stretch_mode: u8,
     pub stretch_ratio: f64,
     pub pitch_semitones: f64,
+    /// An audio clip's warp markers and slices (Honeydew's own, an `HDWp` in the slot); `None` for a clip that has none.
+    pub edit: Option<Box<ClipEdit>>,
     /// `STRC` / `STR1` as read, with the (mode, ratio, semitones) they gave; written back while that is unchanged.
     pub raw_strc: Raw<Vec<u8>>,
     pub raw_str1: Raw<Vec<u8>>,
@@ -657,6 +660,7 @@ impl Default for SlotFileState {
             stretch_mode: 0,
             stretch_ratio: 1.0,
             pitch_semitones: 0.0,
+            edit: None,
             raw_strc: Raw::default(),
             raw_str1: Raw::default(),
             raw_stretch_state: Raw::default(),

@@ -1325,7 +1325,7 @@ pub(crate) fn give(slot: &mut SamplerSlot, path: &Path, user: &Path) -> Option<(
 /// [`ProjectFiles::shorthand`]): its sample path, its folder and sample name (the file's, below that root) and its
 /// `PRST` (the file's path and `<folder>/<name>`, as a module preset's is). A file in a library folder (Honeydew
 /// change, #144) is named by its own path, and below the library folder's parent. The custom pad name (`MAIN`@1051) is
-/// untouched. `None`, leaving `slot` as it was, for a path with no name.
+/// untouched; the clip's warp markers and slices go. `None`, leaving `slot` as it was, for a path with no name.
 fn give_file(slot: &mut SamplerSlot, path: &Path, shorthand: ContentPath) -> Option<()> {
     let relative = match &shorthand {
         ContentPath::Shorthand { relative, .. } => relative.clone(),
@@ -1341,6 +1341,8 @@ fn give_file(slot: &mut SamplerSlot, path: &Path, shorthand: ContentPath) -> Opt
     slot.file.provenance = named.to_str()?.to_owned();
     (slot.name, slot.folder) = (name, folder);
     slot.file.path = Some(shorthand);
+    // Markers and slices are of the old file.
+    slot.file.edit = None;
     slot.file.preset_path = path.to_string_lossy().replace('\\', "/");
     Some(())
 }
