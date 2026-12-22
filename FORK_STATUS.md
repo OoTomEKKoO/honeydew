@@ -4,6 +4,31 @@
 Arbeitsregeln und die Architektur; diese Datei den Stand. Nach jedem Schritt hier nachtragen. Erledigtes und Überholtes liegt in
 `FORK_ARCHIV.md` (nur bei Bedarf lesen). Stand: 19.12. (Tag 15), Rücksprung `ae807c6`.
 
+
+## ÜBERGABE Tag 16 (22.12.) – Gruppen + Audio-Inspektor, Stand und was der Besitzer will
+
+**Branch** `claude/elegant-hopper-7ava93`, letzter Code-Commit `3615677` (Build 3a), danach nur Doku. Alles gepusht. **Letzte APK:** Actions-Lauf 50670024702 (Artifact `honeydew-android-debug`; enthält Gruppen 2c + Audio 3a). Tests/Clippy/wasm waren grün; auf dem Handy getestet wurde nur das Folgende (Rückmeldung des Besitzers).
+
+### Track-Gruppen (Build 2, 2b, 2c) – Rückmeldung
+- **Gut / bleibt:** Gruppe = echter Submix-Bus (FX-Kanal, Mitglieder routen ihren Master-Send darauf; `.flm`-Chunk `HDGr`; `src/song/group.rs`), Gruppen-Kopf wie normaler Track, Falten per Tipp auf den kleinen Pfeil (untere rechte Ecke der Icon-Zelle), Vorschau-Balken der Mitglieder bei gefalteter Gruppe, Lang-Drücken-Menü mit Abschnitten und fein unterstrichenen Überschriften, rote Löschen-Einträge.
+- **Funktioniert nicht auf dem Handy (Besitzer: „lassen wir erstmal damit“):** Track auf Gruppen-Kopf ziehen und halten (Lade-Ring, 1 s) = beitreten; Mitglied über den Kopf hinaus ablegen = austreten. Im Test (`app/tests/track_menu.rs`) klappt beides; auf dem Gerät nicht. Beitreten geht weiter über das Menü („Add to …“). Nicht weiter anfassen, bis der Besitzer es will.
+- **Offen, zugesagt für den nächsten Build:** Die „Hidden“-Leiste unter dem `+` entfernen (`hidden_bar` in `src/ui/main_screen.rs`, `HiddenBar`, `actions.hidden_bar`, `App::hidden_bar`). Unhide bleibt nur im Lang-Drücken-Menü (`TrackOp::ToggleShowHidden` / `UnhideAll`). Tests der Leiste mit anpassen.
+- **Ungeklärt:** der „komische Button unter dem On/Off“ am Gruppen-Kopf (vermutlich die Mute-Pille jedes Tracks). Besitzer hat nicht geantwortet; nichts geändert.
+
+### Audio-Inspektor (Build 3a) – vom Besitzer ABGELEHNT
+Gebaut war: Reiter CLIP/WARP/FADE/SLICE über der Sample-Zeile (`src/ui/sample_row.rs`, `Tab`, neue `Ctl`-Varianten, `RowAction::Tab/Detect/SliceClips/ClearMarks`), nicht-destruktive Fades als Rampen in der Level-Hüllkurve (`src/song/fades.rs`), Onset-Erkennung (`crates/audio/src/slicer.rs::detect`) mit Markern im Audio-Editor (`paint_slice_marks` in `src/ui/audio_editor/mod.rs`, `AudioEditor.marks`), `SLICE TO CLIPS` (`src/app/slicing.rs`, nutzt `clips::slice`), App-Felder `sample_tab`, `slice_sens`. **Urteil des Besitzers: „wirklich nicht gut geworden“.** Gründe: (1) Slicing ist nicht im Audio-Editor selbst wie bei Bitwig; (2) man kann nicht richtig warpen (keine Warp-Marker, keine Modi); (3) das Panel unten hat extrem kleine Slider, schwer bedienbar; (4) insgesamt nicht wie Bitwig („möglichst einfach, aber deep“). Die beiden ersten PNG-Entwürfe (Karten-Inspektor als eigener Bildschirm) hatte er schon vorher als falsch abgelehnt: es muss in den **bestehenden** Audio-Editor (`src/ui/audio_editor/`, Lanes VOL/PAN/SPEED) und die **bestehende** Zeile unter der Transportbar (`sample_row`) eingebettet sein.
+- **Entscheidung offen:** den Build-3a-Code entweder zurückbauen (Commit `3615677` revertieren; `git revert`, nie Force-Push) oder als Ausgangsbasis umbauen. Der Besitzer hat „zurück auf den Stand davor“ nicht ausdrücklich gewählt; mit ihm klären.
+- **Gewünschtes Konzept (mein Vorschlag, vom Besitzer noch nicht bestätigt):** erst PNG-Entwurf (`src/ui/snapshot.rs`), nicht bauen, bis „so bauen“. (a) Slicing im Audio-Editor: Marker auf der Wellenform, ziehbar/setzbar/löschbar, „zu Clips“ mit Fades pro Slice. (b) Warp-Marker auf dem Lineal, Dehnen pro Segment. (c) Unteres Panel mit großen Bedienelementen (≥ 2 U, große Wertefelder statt winziger Slider, weniger Controls pro Seite).
+- **Technische Grenzen (wichtig):** Die Engine kennt pro Audio-Clip nur die Hüllkurven Level/Pan/Speed (Schlüssel ±1/±2/±3, `PointKey::Envelope(k)`), einen einzigen Stretch-Algorithmus (`STR1`, ganzer Clip, gerendert über `sample_cache::StretchJob`) und `pitch_semitones` als f64. **Warp-Modi und Warp-Marker (Dehnen pro Segment) und eine Pitch-Lane brauchen neue Engine-Arbeit** in `crates/audio` (Echtzeit-Thread: nicht allozieren, Test `tests/rt_alloc.rs`). „Gain“ als Lane wurde vom Besitzer abgelehnt (redundant zu Volume); er wünscht stattdessen sinnvolle neue Lanes wie Pitch-Automation.
+- **Nicht gebaut:** Pitch-Lane, Warp-Modi, Warp-Marker, Fine (Cent), Slice zu Drum-Pads, Fade-Griffe auf dem Clip, Normalize-Knopf in der Zeile (Normalize gibt es im Region-Menü, `RegionOp::Normalize`).
+- Entwürfe liegen als Test `the_audio_inspector_draft_is_written_as_pictures` in `src/ui/snapshot.rs` (Ausgabe `target/preview/draft_audio_*.png`), die Gruppen-Entwürfe in `the_track_group_draft_is_written_as_pictures`.
+
+### Weitere offene Punkte
+- Workflow-Cleanup-Build 1 (REV spielt weiter, Pegel in der Icon-Zelle, Haptik am Ruler) ist gebaut (`1101c52`), Rückmeldung des Besitzers dazu steht aus.
+- Prototyp Flux (Synth) liegt geparkt in `prototypes/flux/`.
+- Der Besitzer hat die Original-APKs auf GitHub teils gelöscht: eine neue APK entsteht bei jedem Push auf `claude/**` (Workflow „Android debug APK“); Doku-Commits mit `[skip ci]`.
+- Arbeitsregeln wie in `CLAUDE.md`: einfaches Deutsch, ein UI-Thema pro Testbuild, PNG-Vorschau zuerst, erst auf „so bauen“ pushen, Feedback per Fragen-Panel, `cargo test --workspace` braucht ~15 Min (im Hintergrund mit langem Timeout laufen lassen, nicht mit 10-Minuten-Limit).
+
 ## 0. Aktueller Stand (Tag 15, 19.12., Rücksprung `ae807c6`, APK-Lauf 50460018888) und ÜBERGABE
 
 **Sting ist abgeschlossen** (Besitzer: „Passt Übergabe“) und aufgeräumt. Arbeitsbranch `claude/rack-architektur-1796416907` (einziger Arbeitsbranch neben `main`; die Alt-Branches und der Hilfsagent-Ordner `.claude/` sind gelöscht, siehe unten). Der Kreativ-Code ist komplett aus Motor, Params und Oberfläche entfernt.
