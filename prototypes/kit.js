@@ -49,14 +49,14 @@ function explain(y, list) {
   }); return y;
 }
 const pages = {};
-function page(name, fn) { out = []; const h = fn(); pages[name] = `<svg xmlns="http://www.w3.org/2000/svg" width="${PW}" height="${Math.round(h)}" font-family="App"><rect width="100%" height="100%" fill="${C.page}"/>${out.join('')}</svg>`; }
+function page(name, fn, w = PW) { out = []; const h = fn(); pages[name] = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${Math.round(h)}" font-family="App"><rect width="100%" height="100%" fill="${C.page}"/>${out.join('')}</svg>`; }
 // Writes every page (or those whose name holds the first argument) next to the script.
 async function render(dir) {
   const b = await chromium.launch(), only = process.argv[2];
   const font = fs.readFileSync(FONT).toString('base64');
   for (const [n, svg] of Object.entries(pages)) {
     if (only && !n.includes(only)) continue;
-    const h = +svg.match(/height="(\d+)"/)[1], p = await b.newPage({ viewport: { width: PW, height: h }, deviceScaleFactor: 2 });
+    const w = +svg.match(/width="(\d+)"/)[1], h = +svg.match(/height="(\d+)"/)[1], p = await b.newPage({ viewport: { width: w, height: h }, deviceScaleFactor: 2 });
     await p.setContent(`<style>@font-face{font-family:App;src:url(data:font/ttf;base64,${font})}body{margin:0}svg{display:block}</style>${svg}`);
     await p.evaluate(() => document.fonts.load('20px App')); await p.screenshot({ path: path.join(dir, n + '.png') }); await p.close(); console.log(n, h);
   }

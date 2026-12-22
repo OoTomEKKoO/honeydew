@@ -36,6 +36,9 @@ Branch `claude/exciting-johnson-fcsrtx`. Bilder der echten App: `cargo test --li
 - **Korrektur (`0b7cf3c`):** Ein fertiger Stretch-Render, der mitten in einem Zug eintraf, teilte dessen Undo-Schritt (von der CI gefunden, zufällig). Der Engine-Neubau dafür ist kein Edit mehr und wartet das Ende des Zugs ab (`stretch_landed`, `History::in_gesture`).
 - **Ideen für später:** Slices per Zufall auch umkehren/wiederholen (DICE-Varianten), Fine-Tune in Cent, Marker im laufenden Song setzen.
 
+### GROOVE (Groovebox-Startbildschirm) – VORSCHLAG, nichts gebaut
+Besitzer (22.12.): Groovebox-Unmittelbarkeit wie Drambo / Groove Rider 2 fehlt, „keine Lust, die App zu benutzen“, toter Punkt; nicht fummelig, hoch/quer, DeX. Vorschlag mit Bildern: `prototypes/groove/README.md`. Empfehlung: vor FLUX und SHARD. Wartet auf Rückmeldung.
+
 ### SHARD (Effectrix + Beat Breaker, neues Modul) – NUR ENTWURF, nichts gebaut
 Bilder und Funktionsweise: `prototypes/shard/README.md`. Auf Wunsch des Besitzers jetzt 30 Effekte auf bis zu acht freien Spuren. Nicht bauen, bis er „so bauen“ sagt. Offen: in Stufen bauen; S-Pen-Eingabe (am 30.11. gestrichen) zurück?
 
