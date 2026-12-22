@@ -37,13 +37,13 @@ Branch `claude/exciting-johnson-fcsrtx`. Bilder der echten App: `cargo test --li
 - **Ideen für später:** Slices per Zufall auch umkehren/wiederholen (DICE-Varianten), Fine-Tune in Cent, Marker im laufenden Song setzen.
 
 ### SHARD (Effectrix + Beat Breaker, neues Modul) – NUR ENTWURF, nichts gebaut
-Bilder `prototypes/shard/shard_*.png`, gezeichnet mit `node prototypes/shard/draw.js`. Seiten CUT, FX, GEN, LIVE. Nicht bauen, bis der Besitzer „so bauen“ sagt.
-- **Offene Fragen an den Besitzer:** passt die Aufteilung in vier Seiten; fehlt ein Effekt oder ist einer zu viel (Filter, Resonanz, Pan, Crush, Delay, Freeze); in Stufen bauen (CUT mit Puffer, dann FX, dann GEN und LIVE)?
-- Der Besitzer nennt dafür wieder S-Pen-Eingabe (Zeichnen, Radierer); die war am 30.11. gestrichen worden (`ROADMAP.md`). Vor dem Bau klären.
+Bilder und Funktionsweise: `prototypes/shard/README.md`. Auf Wunsch des Besitzers jetzt 30 Effekte auf bis zu acht freien Spuren. Nicht bauen, bis er „so bauen“ sagt. Offen: in Stufen bauen; S-Pen-Eingabe (am 30.11. gestrichen) zurück?
+
+### FLUX („Continua“-Prototyp des Besitzers) – NUR ENTWURF, nichts gebaut
+Am 22.12. wieder aufgenommen und auf acht Seiten ausgearbeitet: `prototypes/flux/README.md`. Kern: Quelle antippen, Feld ziehen = modulieren; GENES als Klang-Landkarte. Wartet auf Rückmeldung. Gemeinsame Zeichenteile: `prototypes/kit.js`.
 
 ### Weitere offene Punkte
 - Workflow-Cleanup-Build 1 (REV spielt weiter, Pegel in der Icon-Zelle, Haptik am Ruler) ist gebaut (`1101c52`), Rückmeldung des Besitzers dazu steht aus.
-- Prototyp Flux (Synth) liegt geparkt in `prototypes/flux/`.
 - Der Besitzer hat die Original-APKs auf GitHub teils gelöscht: eine neue APK entsteht bei jedem Push auf `claude/**` (Workflow „Android debug APK“); Doku-Commits mit `[skip ci]`.
 - Arbeitsregeln wie in `CLAUDE.md`: einfaches Deutsch, ein UI-Thema pro Testbuild, PNG-Vorschau zuerst, erst auf „so bauen“ pushen, Feedback per Fragen-Panel, `cargo test --workspace` braucht ~15 Min (im Hintergrund mit langem Timeout laufen lassen, nicht mit 10-Minuten-Limit).
 

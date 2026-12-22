@@ -142,6 +142,9 @@ Hier landen Gedanken, die nicht auf der Roadmap stehen sollen, aber nicht verlor
 ### Modul "SHARD" (Entwurf vom 22.12., wartet auf „so bauen“)
 Ring-Puffer-Slicer mit Effekt-Rampen pro Slice, Generator und Pattern-Slots. Bilder in `prototypes/shard/`, offene Fragen in `FORK_STATUS.md`.
 
+### Synth "FLUX" (Entwurf vom 22.12., wartet auf „so bauen“)
+Morph-Synth mit Zieh-Modulation, XY-Pads und Klang-Landkarte. Bilder, Funktionsweise und Stufen in `prototypes/flux/README.md`.
+
 ### Modul "Wavetable Osc" – Beschlüsse (Besitzer, 4.12.)
 - Klangquelle: **eine Welle mit Position** (wie Serum), keine A/B-Mischung.
 - Stimmung: Oktave, Halbton, Feinstimmung; Start-Phase / Key-Sync; **Phase-Random-Knob: ganz heruntergedreht = immer gleiche Phase**.
@@ -177,4 +180,3 @@ Ring-Puffer-Slicer mit Effekt-Rampen pro Slice, Generator und Pattern-Slots. Bil
 - **Ideen-Parkplatz (eingefroren):** Crossfader/Morph A↔B im Sting (LOG-A/LOG-B-Fader, bei diskreten Parametern Doppel-Render mit Überblendung), Sound pro Pattern, weitere SEQ-Tricks, Granular-Oszillator, Wobble-Erweiterungen. **Verworfen (Besitzer):** WAVE-Sweet-Spots, Änderungen an der Resonanz.
 - **Weitere Creative-Ideen (noch nicht gebaut):** Freeze, Tape-Stop, Reverse-Hall, Shimmer, Octaver, Tilt-EQ, Stereobreite, Auto-Pan.
 
-- **Prototyp „Flux“ (Tag 15, geparkt):** Dreifach-Oszillator-Synth mit FM, Morph-Filtern und Genes/Mutate (Kinder-Raster). Nur PNG-Entwürfe, Beschreibung und Zeichencode: `prototypes/flux/README.md`. Besitzer: „Wir bauen was anderes.“

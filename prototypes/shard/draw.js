@@ -1,16 +1,5 @@
 // Draws the SHARD drafts (pictures only, no app code): node prototypes/shard/draw.js
-const { chromium } = require('playwright');
-const fs = require('fs'), path = require('path');
-const FONT = path.join(__dirname, '../../assets/fonts/OpenSans_SemiCondensed-SemiBold.ttf');
-const U = 43, W = 20 * U, PW = 1000, X0 = 70;
-const C = { page: '#111217', card: '#262931', group: '#2e313a', tile: '#363a45', dark: '#1f2125', win: '#17191d', text: '#cdd0da', dim: '#8b8e98', off: '#5b5e68', ink: '#ec5b29', inkDark: '#7a3a26',
-  filter: '#4ea3ff', reso: '#8f9cff', pan: '#45d19a', crush: '#f3c14b', delay: '#c884ff', freeze: '#58d6e6' };
-let out = [];
-const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;');
-const rect = (x, y, w, h, r, f, extra = '') => out.push(`<rect x="${x}" y="${y}" width="${Math.max(0, w)}" height="${Math.max(0, h)}" rx="${r}" fill="${f}" ${extra}/>`);
-const text = (x, y, s, size = 22, f = C.text, a = 'middle', extra = '') => out.push(`<text x="${x}" y="${y + size * .36}" font-size="${size}" fill="${f}" text-anchor="${a}" ${extra}>${esc(s)}</text>`);
-const line = (x1, y1, x2, y2, c, w = 2, extra = '') => out.push(`<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${c}" stroke-width="${w}" ${extra}/>`);
-const pathd = (d, f, s = 'none', w = 0, extra = '') => out.push(`<path d="${d}" fill="${f}" stroke="${s}" stroke-width="${w}" stroke-linejoin="round" stroke-linecap="round" ${extra}/>`);
+const { U, W, X0, C, put, rect, text, line, pathd, pill, scrub, field, knob, lock, dice, num, title, wrap, explain, page, render } = require('../kit');
 
 // ---- the model: what a slice reads ----
 // The input: four on the floor with an off-beat hat and a clap, t in beats.
@@ -53,41 +42,14 @@ function wave(s, x, w, y, h, col) {
 const BAR = [S(0, 1, { dry: true }), S(1, .5, { rep: 2 }), S(1.5, .5, { back: 0, speed: -1 }), S(2, .75, { slope: .8, curve: .4, back: 1 }), S(2.75, .25, {}), S(3, 1, { rep: 8, accel: .55, slope: -.35 })];
 
 // ---- parts of the card ----
-const pill = (x, y, w, h, s, on = false, size = 21) => { rect(x, y, w, h, 16, on ? C.text : C.dark); text(x + w / 2, y + h / 2, s, size, on ? C.dark : C.text); };
-const scrub = (x, y, w, h, n, v, col = C.ink) => { rect(x, y, w, h, 18, C.dark); text(x + 18, y + h / 2, n, 17, C.dim, 'start'); text(x + w - 18, y + h / 2, v, 21, col, 'end'); };
-function field(x, y, w, h, n, v, share, col = C.ink, from = 0) {
-  const id = 'c' + out.length;
-  out.push(`<clipPath id="${id}"><rect x="${x}" y="${y}" width="${w}" height="${h}" rx="15"/></clipPath>`);
-  rect(x, y, w, h, 15, C.tile);
-  const a = Math.min(from, share), b = Math.max(from, share);
-  rect(x + w * a, y, w * (b - a), h, 0, col, `opacity=".42" clip-path="url(#${id})"`);
-  rect(x + Math.min(w - 9, Math.max(3, w * share - 3)), y + h * .72, 6, h * .22, 3, col);
-  text(x + w / 2, y + h * .26, n, 16, C.dim); text(x + w / 2, y + h * .56, v, 25, C.text);
-}
-function knob(cx, cy, r, n, v, col = C.ink) {
-  text(cx, cy - r - 20, n, 19, '#a5a8b2');
-  const at = (a, q) => [cx + Math.sin(a) * q, cy - Math.cos(a) * q], A = -2.8, B = 2.8, m = A + (B - A) * v;
-  const arc = (a, b, c) => { const [x1, y1] = at(a, r), [x2, y2] = at(b, r); pathd(`M${x1} ${y1}A${r} ${r} 0 ${b - a > Math.PI ? 1 : 0} 1 ${x2} ${y2}`, 'none', c, 5.5); };
-  arc(A, B, '#484c56'); if (v > .01) arc(A, m, col);
-  out.push(`<circle cx="${cx}" cy="${cy}" r="${r - 8}" fill="#373a43" stroke="#17181c" stroke-width="4"/>`);
-  const [x1, y1] = at(m, r * .28), [x2, y2] = at(m, r * .62); line(x1, y1, x2, y2, C.text, 5, 'stroke-linecap="round"');
-}
-function lock(x, y, on, col) {
-  pathd(`M${x - 6} ${y - 2}v-6a6 6 0 0 1 12 0${on ? 'v6' : 'v1'}`, 'none', col, 3); rect(x - 10, y - 2, 20, 15, 4, col);
-}
-function dice(x, y, s) {
-  rect(x, y, s, s, 24, C.dark); const p = s * .2, q = s - 2 * p;
-  rect(x + p, y + p, q, q, 13, 'none', `stroke="${C.ink}" stroke-width="6"`);
-  for (const [a, b] of [[.26, .26], [.74, .26], [.5, .5], [.26, .74], [.74, .74]]) out.push(`<circle cx="${x + p + q * a}" cy="${y + p + q * b}" r="6.5" fill="${C.ink}"/>`);
-}
 const TABS = ['CUT', 'FX', 'GEN', 'LIVE'];
 // The card's frame down to the actions row; returns the y under it.
-function head(y, tab, h, locks = [0, 0, 0, 0]) {
+function head(y, tab, h, locks = [0, 0, 0, 0], bare = false) {
   rect(X0, y, W, h, 14, C.card); rect(X0, y, W, 1.75 * U, 14, C.ink); text(X0 + W / 2, y + .87 * U, 'SHARD', 23, '#111');
   y += 1.75 * U;
   TABS.forEach((t, i) => { const w = W / 4; text(X0 + w * (i + .5), y + .65 * U, t, 22, i == tab ? C.text : C.off); rect(X0 + w * i + 2, y + 1.28 * U, w - 4, 7, 0, i == tab ? C.text : '#353841'); });
   y += 1.65 * U;
-  if (tab == 3) return y;
+  if (tab == 3 || bare) return y;
   dice(X0 + 6, y, 2.6 * U);
   const lx = X0 + 6 + 2.6 * U + 12, lw = W - 2.6 * U * 2 - 36, names = ['CUTS', 'TIME', 'SHAPE', 'FX'];
   names.forEach((n, i) => { const w = (lw - 24) / 4, x = lx + i * (w + 8), on = locks[i]; rect(x, y, w, 1.24 * U, 16, on ? C.text : C.dark); lock(x + 25, y + .6 * U, on, on ? C.dark : C.off); text(x + 46, y + .62 * U, n, 19, on ? C.dark : C.text, 'start'); });
@@ -130,21 +92,9 @@ function phrase(y, open, fills) {
 const FILLS = [[[4, 1], [4, 1], [4, 1], [4, 1]], [[4, 1], [4, 1], [4, 1], [2, 1], [2, 2]], [[4, 1], [2, 2], [2, 1], [3, 1], [1, 1], [4, 1]], [[4, 1], [2, 2], [2, 1], [3, 1], [1, 1], [4, 8]]];
 
 // ---- the page around it: a title, numbers on the card, and what they mean ----
-let notes = [];
-const num = (x, y, n) => { out.push(`<circle cx="${x}" cy="${y}" r="19" fill="#fff" stroke="#111217" stroke-width="4"/>`); text(x, y, n, 21, '#111'); };
-function title(t, s) { text(X0, 52, t, 38, '#fff', 'start'); text(X0, 98, s, 23, C.dim, 'start'); }
-function wrap(s, max) { const r = ['']; for (const w of s.split(' ')) (r[r.length - 1] + ' ' + w).length > max ? r.push(w) : r[r.length - 1] += (r[r.length - 1] ? ' ' : '') + w; return r; }
-function explain(y, list) {
-  list.forEach(([h, t], i) => {
-    num(X0 + 20, y + 14, i + 1); text(X0 + 56, y + 13, h, 25, '#fff', 'start'); y += 46;
-    for (const l of wrap(t, 78)) { text(X0 + 56, y, l, 22, '#b4b7c1', 'start'); y += 31; } y += 20;
-  }); return y;
-}
-const pages = {};
-function page(name, fn) { out = []; const h = fn(); pages[name] = `<svg xmlns="http://www.w3.org/2000/svg" width="${PW}" height="${Math.round(h)}" font-family="App"><rect width="100%" height="100%" fill="${C.page}"/>${out.join('')}</svg>`; }
 
 page('shard_1_cut', () => {
-  title('SHARD 1/6: CUT', 'Zeit-Ebene: jede Scherbe liest anders aus dem Puffer');
+  title('SHARD 1/7: CUT', 'Zeit-Ebene: jede Scherbe liest anders aus dem Puffer');
   const top = 140; let y = head(top, 0, 23.5 * U); const wy = y;
   y = windowOf(y, 7.4 * U, BAR, 5, { head: 1.72 }) + 8; const py = y; y = phrase(y, 3, FILLS) + 4;
   const g = 8, w5 = (W - 16 - 4 * g) / 5; const by = y;
@@ -162,7 +112,7 @@ page('shard_1_cut', () => {
 });
 
 page('shard_2_funktion', () => {
-  title('SHARD 2/6: So liest eine Scherbe', 'Oben: Leseposition im Puffer über die Zeit. Unten: was du hörst.');
+  title('SHARD 2/7: So liest eine Scherbe', 'Oben: Leseposition im Puffer über die Zeit. Unten: was du hörst.');
   const T = [
     ['DRY', 'Leseposition läuft mit der Zeit mit', S(4, 1)], ['REPEAT x4', 'springt 4-mal an den Anfang zurück', S(4, 1, { rep: 4 })],
     ['REPEAT x8 + ACCEL', 'Sprünge werden immer dichter', S(4, 1, { rep: 8, accel: .8 })], ['REVERSE', 'läuft ab dem Schnitt rückwärts', S(4, 1, { speed: -1 })],
@@ -188,7 +138,18 @@ page('shard_2_funktion', () => {
   ]);
 });
 
-const FX = [['FILTER', C.filter, [[.95, .95], [.95, .5], [.3, .9], [.15, .85], null, [1, .12]]], ['RESO', C.reso, [null, [.2, .5], null, [.3, .8], null, [.3, .9]]], ['PAN', C.pan, [null, [.1, .1], [.05, .95], null, [.9, .9], [.5, .5, 1]]], ['CRUSH', C.crush, [null, null, null, null, [.7, .7], [0, .8]]], ['DELAY', C.delay, [null, null, null, [0, .6], null, null]], ['FREEZE', C.freeze, [null, null, null, null, null, [0, .55]]]];
+const FX = [
+  ['FILTER', C.filter, [[.95, .95], [.95, .5], [.3, .9], [.15, .85], null, [1, .12]]], ['PITCH', '#c884ff', [null, null, null, [.5, .85], null, [.5, .1]]],
+  ['PAN', C.pan, [null, [.1, .1], [.05, .95], null, [.9, .9], [.5, .5, 1]]], ['CRUSH', C.crush, [null, null, null, null, [.7, .7], [0, .8]]],
+  ['COMB', C.filter, [null, [.2, .6], null, null, null, null]], ['DELAY', C.freeze, [null, null, null, [0, .6], null, null]],
+  ['FREEZE', C.freeze, [null, null, null, null, null, [0, .55]]]];
+// Every effect a lane can hold: [name, what the ramp moves, what the second value is].
+const GROUPS = [
+  ['FILTER', C.filter, [['FILTER', 'Cutoff + Resonanz'], ['COMB', 'metallischer Ton'], ['VOWEL', 'A-E-I-O-U'], ['PHASER', 'Tiefe + Lage'], ['FLANGER', 'Jet-Rauschen'], ['TILT', 'dumpf bis hell']]],
+  ['DIRT', C.crush, [['DRIVE', 'warm bis hart'], ['FOLD', 'Welle falten'], ['CRUSH', 'Bit + Samplerate'], ['RING', 'glockig, robotisch'], ['VINYL', 'Knistern, Leiern'], ['ERODE', 'Rauschen frisst Ton']]],
+  ['PITCH', '#c884ff', [['PITCH', '-24 bis +24, Tonart'], ['SHIFT', 'Frequenz schieben'], ['FORMANT', 'Körper groß / klein'], ['CHORD', 'macht Akkorde'], ['STRINGS', 'Saiten schwingen mit'], ['CHORUS', 'breit, schwebend']]],
+  ['TIME', C.freeze, [['DELAY', 'Echo auf Takt / Ton'], ['REVERB', 'Raum pro Scherbe'], ['FREEZE', 'Klang als Fläche'], ['GRAINS', 'Körner streuen'], ['SCRATCH', 'Platte per Finger'], ['SMEAR', 'verwischt Anschläge']]],
+  ['SPACE', C.pan, [['PAN', 'links / rechts'], ['WIDTH', 'Mono bis breit'], ['GATE', 'Hacker im Takt'], ['TREMOLO', 'Wippen, wird schneller'], ['PUNCH', 'Anschlag mehr / weniger'], ['SQUASH', 'platt drücken']]]];
 function lane(y, h, [n, col, v], big, sel) {
   const lx = 3.1 * U, x0 = X0 + 8 + lx, w = W - 16 - lx; rect(X0 + 8, y, lx - 5, h, 8, big ? col : C.dark); text(X0 + 8 + (lx - 5) / 2, y + h / 2, n, 18, big ? '#111' : col); rect(x0, y, w, h, 6, C.win);
   BAR.forEach((s, i) => {
@@ -198,30 +159,51 @@ function lane(y, h, [n, col, v], big, sel) {
     if (alt) { for (let k = 0; k < 8; k++) { const p0 = Math.pow(k / 8, 1 / Math.pow(2, .55)), p1 = Math.pow((k + 1) / 8, 1 / Math.pow(2, .55)), q = k % 2 ? .5 + k * .065 : .5 - k * .065; d += `${k ? 'L' : 'M'}${x + sw * p0} ${Y(q)}L${x + sw * p1} ${Y(q)}`; } }
     else for (let k = 0; k <= 24; k++) { const p = k / 24, q = a + (b - a) * (big ? Math.pow(p, .55) : p); d += `${k ? 'L' : 'M'}${x + 3 + (sw - 6) * p} ${Y(q)}`; }
     if (!alt) pathd(d + `L${x + sw - 3} ${y + h - 3}L${x + 3} ${y + h - 3}Z`, col, 'none', 0, 'opacity=".16"'); pathd(d, 'none', col, big ? 4.5 : 3);
-    if (big && i == sel) { for (const [px, q] of [[x + 12, a], [x + sw - 12, b]]) out.push(`<circle cx="${px}" cy="${Y(q)}" r="11" fill="${col}" stroke="#fff" stroke-width="3"/>`); }
+    if (big && i == sel) { for (const [px, q] of [[x + 12, a], [x + sw - 12, b]]) put(`<circle cx="${px}" cy="${Y(q)}" r="11" fill="${col}" stroke="#fff" stroke-width="3"/>`); }
   });
 }
 page('shard_3_fx', () => {
-  title('SHARD 3/6: FX', 'Effekt-Ebene: dieselben Scherben, jede mit eigener Rampe');
+  title('SHARD 3/7: FX', 'Effekt-Ebene: dieselben Scherben, jede mit eigener Rampe');
   const top = 140; let y = head(top, 1, 23.5 * U, [1, 1, 0, 0]);
   y += 2; const wy = y; const lx = 3.1 * U, x0 = X0 + 8 + lx, w = W - 16 - lx; rect(x0, y, w, 1.7 * U, 6, C.win); text(X0 + 8 + lx / 2, y + .85 * U, 'CUTS', 17, C.dim);
   BAR.forEach((s, i) => { const x = x0 + s.at / 4 * w, sw = s.len / 4 * w; if (i == 5) rect(x, y, sw, 1.7 * U, 0, C.ink, 'opacity=".2"'); wave(s, x + 2, sw - 4, y + 4, 1.7 * U - 8, s.dry ? '#6d717c' : '#c9896f'); line(x, y, x, y + 1.7 * U, C.text, 2); });
-  y += 1.8 * U; const ly = y; lane(y, 5.3 * U, FX[0], true, 5); y += 5.4 * U; const l2 = y;
-  FX.slice(1).forEach(l => { lane(y, 1.02 * U, l, false, 5); y += 1.1 * U; }); y += 6;
-  const g = 8, w4 = (W - 16 - 3 * g) / 4, sy = y; scrub(X0 + 8, y, w4 * 2 + g, 1.4 * U, 'RAMP', 'ACROSS SLICE', C.filter); scrub(X0 + 8 + 2 * (w4 + g), y, w4, 1.4 * U, 'TYPE', 'LP 24', C.filter); scrub(X0 + 8 + 3 * (w4 + g), y, w4, 1.4 * U, 'LANE', 'ON', C.filter); y += 1.4 * U + g; const fy = y;
+  y += 1.8 * U; const ly = y; lane(y, 4.1 * U, FX[0], true, 5); y += 4.2 * U; const l2 = y;
+  FX.slice(1).forEach(l => { lane(y, .9 * U, l, false, 5); y += .97 * U; });
+  rect(X0 + 8, y, W - 16, .7 * U, 8, 'none', 'stroke="#484c56" stroke-width="2" stroke-dasharray="9 7"'); text(X0 + W / 2, y + .35 * U, '+  EFFECT', 17, C.dim); y += .7 * U + 8;
+  const g = 8, w4 = (W - 16 - 3 * g) / 4, sy = y; scrub(X0 + 8, y, w4, 1.4 * U, 'DRAW', 'CUTOFF', C.filter); scrub(X0 + 8 + w4 + g, y, w4, 1.4 * U, 'RAMP', 'SLICE', C.filter); scrub(X0 + 8 + 2 * (w4 + g), y, w4, 1.4 * U, 'TYPE', 'LP 24', C.filter); scrub(X0 + 8 + 3 * (w4 + g), y, w4, 1.4 * U, 'LANE', 'ON', C.filter); y += 1.4 * U + g; const fy = y;
   [['FROM', '18.0 kHz', 1], ['TO', '140 Hz', .12], ['CURVE', '+40 %', .7, .5], ['AMOUNT', '100 %', 1]].forEach(([n, v, s, f], i) => field(X0 + 8 + i * (w4 + g), y, w4, 2.55 * U, n, v, s, C.filter, f || 0));
-  const L = X0 - 28, R = X0 + W + 28; num(L, l2 + 2.7 * U, 1); num(R, ly + 2.6 * U, 2); num(R, l2 + 1.6 * U, 3); num(L, sy + .7 * U, 4); num(L, top + 4.0 * U, 5);
+  const L = X0 - 28, R = X0 + W + 28; num(L, l2 + 2.7 * U, 1); num(R, ly + 2.1 * U, 2); num(R, l2 + 1.6 * U, 3); num(L, sy + .7 * U, 4); num(L, top + 4.0 * U, 5);
   return explain(top + 23.5 * U + 40, [
-    ['Sechs Effekt-Spuren', 'Antippen macht eine Spur groß. FILTER, RESO, PAN, CRUSH (Bit + Samplerate), DELAY (kurz, auf Töne der Tonart gestimmt), FREEZE (hält den Klang als Fläche).'],
-    ['Mit Finger oder S Pen einzeichnen', 'Ein Strich über mehrere Scherben zeichnet alle Rampen auf einmal. Die zwei Punkte der gewählten Scherbe sind Start und Ende, dazwischen ziehen biegt die Kurve.'],
+    ['Bis zu acht Spuren, frei belegt', 'Antippen macht eine Spur groß. Lang drücken auf den Namen tauscht den Effekt oder verschiebt die Spur: die Reihenfolge von oben nach unten ist auch der Signalweg. 30 Effekte zur Wahl, siehe Bild 4.'],
+    ['Mit Finger oder S Pen einzeichnen', 'Ein Strich über mehrere Scherben zeichnet alle Rampen auf einmal. Die zwei Punkte der gewählten Scherbe sind Start und Ende, dazwischen ziehen biegt die Kurve. DRAW wechselt zum zweiten Wert, beim Filter die Resonanz.'],
     ['Beispiel: Panorama-Fahrt rückwärts', 'Scherbe 3 läuft rückwärts und wandert dabei von links nach rechts. Schnitt und Effekt gehören immer zusammen, auch beim Verschieben.'],
-    ['RAMP: drei Arten', 'ACROSS SLICE: eine Fahrt über die ganze Scherbe. STAIRS: jeder Repeat hält seinen eigenen Wert (siehe PAN in Scherbe 6). EACH REPEAT: die Rampe startet bei jedem Repeat neu.'],
+    ['RAMP: drei Arten', 'SLICE: eine Fahrt über die ganze Scherbe. STAIRS: jeder Repeat hält seinen eigenen Wert (siehe PAN in Scherbe 6). REPEAT: die Rampe startet bei jedem Repeat neu.'],
     ['Schlösser immer sichtbar', 'Hier sind CUTS und TIME gesperrt. Der Würfel erfindet nur Hüllkurven und Effekte neu, der Stutter-Groove bleibt genau so.'],
   ]);
 });
 
-page('shard_4_gen', () => {
-  title('SHARD 4/6: GEN', 'Generator-Ebene: würfeln, aber musikalisch');
+page('shard_4_effekte', () => {
+  title('SHARD 4/7: Effekt-Auswahl', 'Öffnet sich über + EFFECT oder langes Drücken auf einen Spurnamen');
+  const top = 140, h = 23.5 * U; let y = head(top, 1, h, [], true); text(X0 + 14, y + 22, 'EFFECT FOR LANE 8', 21, C.text, 'start'); pathd(`M${X0 + W - 46} ${y + 10}l24 24m0 -24l-24 24`, 'none', C.text, 4); y += 56; const g = 8, w3 = (W - 32) / 3, used = ['FILTER', 'PITCH', 'PAN', 'CRUSH', 'COMB', 'DELAY', 'FREEZE'], ys = [];
+  GROUPS.forEach(([n, col, list]) => {
+    ys.push(y); text(X0 + 14, y + 13, n, 18, col, 'start'); y += 28;
+    list.forEach(([a, b], i) => {
+      const x = X0 + 8 + (i % 3) * (w3 + g), yy = y + Math.floor(i / 3) * 63, on = a == 'GRAINS'; rect(x, yy, w3, 57, 14, on ? col : C.tile); rect(x, yy + 12, 5, 33, 2, on ? '#111' : col);
+      text(x + 20, yy + 19, a, 19, on ? '#111' : C.text, 'start'); text(x + 20, yy + 41, b, 15, on ? '#22343a' : C.dim, 'start'); if (used.includes(a)) put(`<circle cx="${x + w3 - 20}" cy="${yy + 20}" r="6" fill="${col}"/>`);
+    }); y += 2 * 63 + 1;
+  });
+  const L = X0 - 28, R = X0 + W + 28; num(L, ys[0] + 60, 1); num(R, ys[0] + 48, 2); num(R, ys[3] + 118, 3);
+  return explain(top + h + 40, [
+    ['30 Effekte in fünf Farben', 'Die Farbe bleibt in der Spur erhalten. So siehst du später sofort, was für ein Effekt dort arbeitet, ohne zu lesen.'],
+    ['Punkt = liegt schon auf einer Spur', 'Nochmal antippen legt denselben Effekt ein zweites Mal an, zum Beispiel zwei Filter hintereinander.'],
+    ['Halten = vorhören', 'Solange dein Finger auf einem Effekt liegt, hörst du ihn auf der gewählten Scherbe. Loslassen übernimmt, wegziehen bricht ab. Jeder Effekt startet mit einer passenden Rampe statt bei null.'],
+    ['Jeder Effekt hat zwei zeichenbare Werte', 'Der erste ist die große Rampe, den zweiten holt DRAW nach vorn: DELAY hat Menge und Zeit, GRAINS Dichte und Korngröße, REVERB Menge und Raumgröße, PITCH Tonhöhe und Anteil.'],
+    ['Der Würfel nimmt nur, was du ausgewählt hast', 'Er zeichnet auf den vorhandenen Spuren. Neue Effekte legt er nur an, wenn du im GEN-Teil STYLE auf WILD stellst.'],
+  ]);
+});
+
+page('shard_5_gen', () => {
+  title('SHARD 5/7: GEN', 'Generator-Ebene: würfeln, aber musikalisch');
   const top = 140; let y = head(top, 2, 23.5 * U, [0, 0, 0, 1]);
   const wy = y; y = windowOf(y, 4.7 * U, BAR, undefined, { head: 2.3 }) + 8; const py = y; y = phrase(y, 3, FILLS) + 6;
   const my = y; rect(X0 + 8, y, W - 16, 1.75 * U, 18, C.dark); rect(X0 + 8, y, (W - 16) * .38, 1.75 * U, 18, C.ink, 'opacity=".42"'); rect(X0 + 8 + (W - 16) * .38 - 4, y + 8, 8, 1.75 * U - 16, 4, C.ink);
@@ -239,8 +221,8 @@ page('shard_4_gen', () => {
   ]);
 });
 
-page('shard_5_live', () => {
-  title('SHARD 5/6: LIVE', 'Acht Muster als Performance-Bänke');
+page('shard_6_live', () => {
+  title('SHARD 6/7: LIVE', 'Acht Muster als Performance-Bänke');
   const top = 140; let y = head(top, 3, 23.5 * U); y += 4; const g = 10, w2 = (W - 16 - g) / 2, ph = 3.65 * U, py = y;
   const P = [['1', 'MICRO GROOVE', 25, [[4, 1], [2, 1], [2, 2], [4, 1], [3, 1], [1, 2]]], ['2', 'STUTTER FILL', 80, [[4, 1], [2, 2], [2, 1], [4, 4], [4, 8]]], ['3', 'BUFFER TEAR', 100, [[2, 4], [2, 1], [4, 8], [1, 1], [3, 3], [4, 16]]], ['4', 'REVERSE SWELL', 70, [[4, 1], [4, 'up'], [2, 1], [6, 'up']]], ['5', 'FILTER WALK', 60, [[4, 'dn', C.filter], [4, 'up', C.filter], [4, 'dn', C.filter], [4, 'up', C.filter]]], ['6', 'TAPE STOP', 100, [[4, 1], [4, 1], [2, 1], [6, 'dn']]], ['7', 'EMPTY', 0, []], ['8', 'EMPTY', 0, []]];
   P.forEach(([n, t, m, f], i) => {
@@ -261,12 +243,12 @@ page('shard_5_live', () => {
   ]);
 });
 
-page('shard_6_aufbau', () => {
-  title('SHARD 6/6: Touch und Technik', 'Alle Gesten auf einen Blick, und was im Motor passiert');
+page('shard_7_aufbau', () => {
+  title('SHARD 7/7: Touch und Technik', 'Alle Gesten auf einen Blick, und was im Motor passiert');
   let y = 140; const G = [['Tippen', 'Scherbe wählen', 'tap'], ['Hoch / runter', 'Repeats (CUT) oder Wert (FX)', 'v'], ['Quer zeichnen', 'Verlauf über viele Scherben', 'h'], ['Fahne ziehen', 'Schnitt verschieben', 'flag'], ['Fahne hoch weg', 'Schnitt löschen', 'up'], ['Halten + ziehen', 'Scherbe umsortieren', 'hold']];
   const w3 = (W - 24) / 3; G.forEach(([a, b, k], i) => {
     const x = X0 + (i % 3) * (w3 + 12), yy = y + Math.floor(i / 3) * 232; rect(x, yy, w3, 220, 14, C.card); const cx = x + w3 / 2, cy = yy + 74; rect(x + 24, yy + 22, w3 - 48, 104, 8, C.win);
-    const dot = (a, b) => out.push(`<circle cx="${a}" cy="${b}" r="15" fill="${C.ink}" stroke="#fff" stroke-width="3"/>`), ar = (x1, y1, x2, y2) => { line(x1, y1, x2, y2, '#fff', 4, 'stroke-linecap="round"'); const t = Math.atan2(y2 - y1, x2 - x1); pathd(`M${x2 - 13 * Math.cos(t - .5)} ${y2 - 13 * Math.sin(t - .5)}L${x2} ${y2}L${x2 - 13 * Math.cos(t + .5)} ${y2 - 13 * Math.sin(t + .5)}`, 'none', '#fff', 4); };
+    const dot = (a, b) => put(`<circle cx="${a}" cy="${b}" r="15" fill="${C.ink}" stroke="#fff" stroke-width="3"/>`), ar = (x1, y1, x2, y2) => { line(x1, y1, x2, y2, '#fff', 4, 'stroke-linecap="round"'); const t = Math.atan2(y2 - y1, x2 - x1); pathd(`M${x2 - 13 * Math.cos(t - .5)} ${y2 - 13 * Math.sin(t - .5)}L${x2} ${y2}L${x2 - 13 * Math.cos(t + .5)} ${y2 - 13 * Math.sin(t + .5)}`, 'none', '#fff', 4); };
     if (k == 'tap') { rect(cx - 40, yy + 22, 80, 104, 0, C.ink, 'opacity=".25"'); dot(cx, cy); }
     if (k == 'v') { for (const d of [-24, 0, 24]) line(cx - 30 + d, yy + 30, cx - 30 + d, yy + 118, C.ink, 2, 'stroke-dasharray="6 5"'); dot(cx + 40, cy + 26); ar(cx + 40, cy + 4, cx + 40, cy - 36); }
     if (k == 'h') { pathd(`M${x + 44} ${cy + 30}C${cx - 30} ${cy + 26} ${cx} ${cy - 40} ${x + w3 - 62} ${cy - 24}`, 'none', C.filter, 5); dot(x + w3 - 56, cy - 24); }
@@ -280,26 +262,16 @@ page('shard_6_aufbau', () => {
   rect(X0, y, W, 390, 14, C.card); const a = X0 + 20;
   box(a, y + 30, 120, 74, 'INPUT'); arrow(a + 122, y + 67, a + 166, y + 67); box(a + 170, y + 30, 170, 74, 'LOW KEEP', 'Weiche'); arrow(a + 342, y + 67, a + 386, y + 67); box(a + 390, y + 30, 200, 74, 'RINGPUFFER', 'feste Größe'); arrow(a + 592, y + 67, a + 636, y + 67); box(a + 640, y + 30, 180, 74, '2 LESEKÖPFE', 'Slice, Repeat, Speed', C.ink, '#111');
   arrow(a + 730, y + 106, a + 730, y + 146); box(a + 640, y + 150, 180, 74, 'SLOPE', 'Hüllkurve', C.ink, '#111');
-  const f = [['CRUSH', C.crush], ['FILTER', C.filter], ['DELAY', C.delay], ['FREEZE', C.freeze], ['PAN', C.pan]]; f.forEach(([n, c], i) => { const x = a + 514 - i * 126; box(x, y + 150, 106, 74, n, '', c, '#111'); arrow(i ? x + 124 : a + 638, y + 187, x + 109, y + 187); });
+  const f = [['LANE 1', C.filter], ['LANE 2', '#c884ff'], ['LANE 3', C.pan], ['...', C.tile], ['LANE 8', C.freeze]]; f.forEach(([n, c], i) => { const x = a + 514 - i * 126; box(x, y + 150, 106, 74, n, '', c, '#111'); arrow(i ? x + 124 : a + 638, y + 187, x + 109, y + 187); });
   arrow(a + 62, y + 226, a + 62, y + 286); box(a, y + 290, 170, 74, 'MIX', 'Scherbe x Muster'); arrow(a + 172, y + 327, a + 636, y + 327); box(a + 640, y + 290, 180, 74, 'OUTPUT');
   pathd(`M${a + 255} ${y + 106}V${y + 127}H${a - 9}V${y + 306}H${a - 2}`, 'none', C.off, 3, 'stroke-dasharray="6 6"'); text(a + 270, y + 126, 'Bass unberührt', 15, C.off, 'start');
   y += 420;
   return explain(y, [
     ['Echtzeit-sicher', 'Der Puffer wird einmal beim Laden angelegt. Im Audio-Thread wird nichts angelegt und nichts gesperrt. Der Half-Time-Effekt in der App arbeitet schon nach diesem Prinzip.'],
-    ['Sparsam', 'Jeden Effekt gibt es genau einmal, die Scherben steuern ihn nur. Acht Muster kosten deshalb nicht mehr Akku als eins. Unbenutzte Effekte schlafen.'],
+    ['Sparsam', 'Es laufen höchstens die acht Effekte der Spuren, die Scherben steuern sie nur. Acht Muster kosten deshalb nicht mehr Akku als eins. Effekte ohne Rampe schlafen.'],
     ['Taktgenau', 'Die Scherben hängen am Songtakt. Der Loop klingt deshalb in jedem Durchlauf gleich. Beim Start mitten im Song ist der Puffer noch leer: bis er gefüllt ist, läuft DRY.'],
     ['S Pen', 'Zeichnet wie der Finger, nur genauer. Stifttaste als Radierer ist eine Idee, die ich auf deinem Gerät erst prüfen muss.'],
   ]);
 });
 
-(async () => {
-  const b = await chromium.launch(), only = process.argv[2];
-  const font = fs.readFileSync(FONT).toString('base64');
-  for (const [n, svg] of Object.entries(pages)) {
-    if (only && !n.includes(only)) continue;
-    const h = +svg.match(/height="(\d+)"/)[1], p = await b.newPage({ viewport: { width: PW, height: h }, deviceScaleFactor: 2 });
-    await p.setContent(`<style>@font-face{font-family:App;src:url(data:font/ttf;base64,${font})}body{margin:0}svg{display:block}</style>${svg}`);
-    await p.evaluate(() => document.fonts.load('20px App')); await p.screenshot({ path: path.join(__dirname, n + '.png') }); await p.close(); console.log(n, h);
-  }
-  await b.close();
-})();
+render(__dirname);
