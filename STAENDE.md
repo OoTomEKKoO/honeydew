@@ -42,3 +42,9 @@ Die APK eines alten Standes lässt sich auch ohne Zurücksetzen neu bauen: GitHu
 | `ed8fb6c` | 20.11. | **Unverändertes Honeydew 0.5.5** (Original, Ausgangspunkt) | per `ref` baubar |
 
 Neue Einträge trägt Claude nach jedem Build ein, der sich auf dem Handy bewährt hat.
+
+## Entwurfs-Stände (nur Bilder und Beschreibung, keine APK)
+
+| Commit | Datum | Inhalt |
+|---|---|---|
+| `77eae9e` | 22.12. | **FLUX** (Synth, „Continua“-Prototyp, acht Seiten) und **SHARD** (sieben Seiten, 30 Effekte), vom Besitzer so abgespeichert. Ordner `prototypes/flux` und `prototypes/shard`, je mit `README.md` |
