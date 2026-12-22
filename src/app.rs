@@ -3395,6 +3395,9 @@ mod tests {
     // A start opens the last song again.
     #[cfg(not(target_arch = "wasm32"))]
     mod last_song;
+    // Draft pictures of the audio editor's planned warp and slice modes.
+    #[cfg(not(target_arch = "wasm32"))]
+    mod draft_audio;
     // The surface resized between frames (a phone's rotation; PR #87).
     mod rotation;
     // SONGS' audio files: preview and `Send to playlist` (#106).

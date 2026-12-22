@@ -23,6 +23,16 @@ Gebaut war: Reiter CLIP/WARP/FADE/SLICE über der Sample-Zeile (`src/ui/sample_r
 - **Nicht gebaut:** Pitch-Lane, Warp-Modi, Warp-Marker, Fine (Cent), Slice zu Drum-Pads, Fade-Griffe auf dem Clip, Normalize-Knopf in der Zeile (Normalize gibt es im Region-Menü, `RegionOp::Normalize`).
 - Entwürfe liegen als Test `the_audio_inspector_draft_is_written_as_pictures` in `src/ui/snapshot.rs` (Ausgabe `target/preview/draft_audio_*.png`), die Gruppen-Entwürfe in `the_track_group_draft_is_written_as_pictures`.
 
+### Audio-Editor NEU (Entwürfe vom 22.12., vom Besitzer bestätigt; noch NICHT „so bauen“)
+Entwürfe: `src/app/tests/draft_audio.rs` (`cargo test --lib draft_audio`, Ausgabe `target/preview/new_*.png`; echte App im Hochformat, Entwurf darübergemalt). Arbeitsbranch: `claude/exciting-johnson-fcsrtx`.
+- **Build 3a:** Oberfläche (Reiter, Mini-Slider) entfernen, Technik behalten (`slicer::detect`, `song/fades.rs`, `app/slicing.rs`). Befund: Die Reiter überdeckten im Hochformat die zweite Reihe der Transportbar, die Slider waren unten abgeschnitten.
+- **Aufbau:** WARP und SLICE kommen links in die Lane-Liste unter VOL/PAN/SPEED; die Auswahl schaltet Wellenform und untere Bedienelemente um. Keine Reiter.
+- **Unten:** zwei Reihen (2,3 U Knöpfe, 3 U Felder), Panel bei Audio-Clips ca. 10 U statt 5 U hoch, Tastatur unverändert. Regler = große Felder (ganzes Feld ist der Slider), keine Knobs.
+- **SLICE:** nummerierte Marker, ziehen/antippen, Blase PLAY/SPLIT/DELETE; AT HITS/AT GRID, CLEAR, FADES, SENSITIVITY, TO CLIPS, TO PADS. **WARP:** Marker-Band, Punkte = erkannte Anschläge, Blase TO BEAT/DELETE; SYNC, ALL HITS TO GRID, CLEAR, MODE, CLIP BPM, /2, x2. **VOL/PAN/SPEED:** Fade-Griffe auf der Wellenform; Sample, REVERSE, NORMALIZE, LEVEL, PAN, SPEED, PITCH.
+- **Runde 2, eigene Ideen (Bilder `idea_*.png`, Antwort des Besitzers steht aus):** Er wünscht ausdrücklich Kreativität, gute Touch-Bedienung, schnellen Workflow auf dem Handy und trotzdem Tiefe. (1) Slice antippen = hören, untere Felder werden zu Slice-Reglern (GAIN, PITCH, REPEAT, DECAY, REVERSE, MUTE, SPLIT, JOIN) statt Blase; (2) Slice halten und umsortieren, DICE; (3) Lupe beim Ziehen eines Warp-Markers, TIGHTEN 0–100 % und SWING statt „alles aufs Raster“; (4) PITCH-Lane mit einem Block je Slice, SNAP TO SCALE.
+- **Technik-Befund:** Dehnen wird vorab gerendert (WSOLA, `crates/audio/src/drums.rs`, `Stretching`), nicht im Echtzeit-Thread. Warp-Marker = abschnittsweiser Faktor in `Stretching::grains`; braucht neue Song-Felder, `StretchKey` und Dateiformat, aber keinen neuen Echtzeit-Code.
+- **Im selben Build:** „Hidden“-Leiste unter dem `+` entfernen (siehe oben).
+
 ### Weitere offene Punkte
 - Workflow-Cleanup-Build 1 (REV spielt weiter, Pegel in der Icon-Zelle, Haptik am Ruler) ist gebaut (`1101c52`), Rückmeldung des Besitzers dazu steht aus.
 - Prototyp Flux (Synth) liegt geparkt in `prototypes/flux/`.
