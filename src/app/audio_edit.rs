@@ -365,7 +365,7 @@ impl HoneydewApp {
         self.song_edited(SongEdit::Resync, tick);
     }
 
-    fn sample_failed(&mut self) {
+    pub(super) fn sample_failed(&mut self) {
         self.navigate(Nav::Open(Overlay::Message {
             tag: ERROR_TAG,
             lines: vec![PROCESS_FAILED.into()],

@@ -426,7 +426,7 @@ pub struct ScreenInput<'a> {
     pub scale_name: Option<&'a str>,
     /// The sample row's values while it replaces the keyboard ([`sample_row::current`]: the selected channel's main
     /// lane is audio and a clip is current).
-    pub sample_row: Option<sample_row::Row>,
+    pub sample_row: Option<sample_row::Row<'a>>,
     /// The current channel's hex pads replace the keyboard ([`crate::ui::views::drum_editor::pads_channel`]: its first
     /// lane is a drum lane), in every view; the app draws them after the chrome.
     pub pads: bool,

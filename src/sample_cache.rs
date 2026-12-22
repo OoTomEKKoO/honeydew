@@ -144,6 +144,11 @@ fn stretching(slot: &SamplerSlot, sample: &SampleData) -> Stretching {
     }
 }
 
+/// What `slot` plays of its `sample`, rendered whole at once: for a job that has to have it now (`TO PADS`).
+pub fn rendered(slot: &SamplerSlot, sample: &SampleData) -> Arc<SampleData> {
+    Arc::new(stretching(slot, sample).finish())
+}
+
 /// A slot's `STR1` render streaming in (the drum strip's `Stretch`, a pad's sample pick and every render a live load
 /// misses), from the sample the cache already holds: [`SampleCache::stream_slot`] renders its first [`STREAM_FRAMES`]
 /// into the cache, which pads play at once ([`SampleCache::pad_sample`]); [`Self::render`] renders the rest into that
@@ -1670,6 +1675,36 @@ pub(crate) mod tests {
         bytes.extend((data.len() as u32).to_le_bytes());
         bytes.extend(data);
         bytes
+    }
+
+    /// A clip's edit is part of what the cache keeps a render by: with one the slot plays another sample, as long as the
+    /// file's, and without it the file's again.
+    #[test]
+    fn a_clip_s_edit_has_a_render_of_its_own() {
+        use honeydew_audio::clip_edit::{ClipEdit, Slice};
+        let saw: Vec<i16> = (0..8000).map(|i| (i % 400) * 50 * (i / 4000)).collect();
+        let bytes = wav(&saw);
+        let read = |_: &ContentPath| Some(bytes.clone());
+        let mut slot = SamplerSlot::default();
+        slot.file.path = Some(user("a.wav"));
+        let mut cache = SampleCache::default();
+        let file = cache.load_slot(&slot, &read).expect("the file");
+        let mut edited = slot.clone();
+        edited.file.edit = Some(Box::new(ClipEdit {
+            slices: vec![Slice::new(0.5, 1.0), Slice::new(0.0, 0.5)],
+            ..ClipEdit::default()
+        }));
+        cache.render_slot(&edited, &read);
+        let render = cache.slot(&edited).expect("its render");
+        assert_eq!(render.frames(), file.frames());
+        // Silence and a saw, swapped: the loud half first.
+        let loud = |s: &[f32]| s.iter().map(|v| v * v).sum::<f32>();
+        assert!(loud(&file.left[..4000]) == 0.0 && loud(&render.left[..4000]) > 1.0);
+        assert!(Arc::ptr_eq(&cache.slot(&slot).unwrap(), &file));
+        assert_eq!(rendered(&edited, &file).left, render.left);
+        // An edit that changes nothing needs no render.
+        edited.file.edit = Some(Box::default());
+        assert!(Arc::ptr_eq(&cache.slot(&edited).unwrap(), &file));
     }
 
     /// A song whose drum kit's first pad plays `path`; the other pads keep their built-in one-shots.

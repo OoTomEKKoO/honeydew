@@ -1,115 +1,156 @@
-//! The audio clip editor's sample row. It sits in the keyboard area instead of the keyboard while the current
-//! channel's main lane is audio and a clip is current ([`current`]), and edits that clip's sampler slot:
-//! - a sample-picker icon button (icon 21), which opens the sample picker for the slot;
-//! - the sliders `Level`, `Pan` and `Speed` (slot `PRMS` 0–2, with their value laws) and `Pitch` (`STR1` semitones,
-//!   normalised as `STRC`'s st/48 + 0.5);
-//! - the toggles `REV` (`MAIN`@1036) and `SYNC` (`STR1` mode; the ratio stays as stored, for a later SYNC-on).
+//! The audio clip's panel. It sits in the keyboard area instead of the keyboard while the current channel's main lane is
+//! audio and a clip is current ([`current`]), and works on that clip. Its controls are big tiles that fill the area:
+//! fields, whose whole face is the slider ([`widgets::field`]), and buttons.
 //!
-//! The row sits on the keyboard panel's `controlFill`, the colour a slider's track and thumb rim are drawn in, so it
-//! lends them `menuFill` (as the mini mixer's sub-track slider): each track shows whole at rest, the fill over it in
-//! the channel colour, from the middle on the bipolar Pan, Speed and Pitch. `REV` and `SYNC` are round toggles, the
-//! drum strip's [`widgets::disc_toggle`] at the icon button's size on a `menuFill` disc while off (issue #41: plain
-//! text toggles did not read as buttons).
+//! - **Pages** ([`Page`]) follow what is worked on, there are no tabs: the audio editor's lane list picks them. `Clip`
+//!   (the lanes `VOL`, `PAN`, `SPEED`, and every other view): the sample, `REVERSE`, `NORMALIZE`, and the sliders
+//!   `LEVEL`, `PAN`, `SPEED` (slot `PRMS` 0–2) and `PITCH` (`STR1` semitones as st/48 + 0.5). `Warp`: SYNC, the clip's
+//!   tempo, the warp mode, `TIGHTEN` and `SWING`. `Slice`: where the clip is cut and what becomes of the slices; while
+//!   one is picked, what is done to that slice.
+//! - **Layout** ([`layout`]): two rows, the buttons over the taller fields, where the area is [`TWO_ROWS`] U tall
+//!   (portrait's audio editor makes room for them, [`TOOLS_H`]); all in one row in a lower one (landscape).
 //!
-//! The row draws from a [`Row`] and returns a [`RowAction`]; the app writes it ([`apply`]) as a song edit, ongoing
-//! while a slider drags and final (one undo step and an engine rebuild, which re-renders the pitch) on its release or
-//! a toggle's click.
+//! The panel draws from a [`Row`] and returns a [`RowAction`]; the app writes it as a song edit, ongoing while a field
+//! drags and final (one undo step and an engine rebuild) on its release or a button's tap: a slot's value by [`apply`],
+//! a clip's edit in `app/slicing.rs`.
 
-use eframe::egui::{Color32, Id, Rect, Ui, pos2, vec2};
+use eframe::egui::{Color32, Id, Rect, Ui, pos2};
 
 use super::UiCtx;
 use super::keyboard_settings::pads_rect;
 use super::preview::ClipKey;
 use super::views::audio_editor;
 use super::widgets::{self, Button, Control, ParamMenu};
-use crate::icons::IconId;
 use crate::metrics::{FontSize, Metrics};
 use crate::params::{DRUM_SLOT_PARAMS, Fmt};
 use crate::song::{Clip, LaneKind, SamplerSlot, Song};
+use honeydew_audio::clip_edit::{Slice, WarpMode};
 use honeydew_audio::sample_edit::speed_semitones;
 
-/// The row's size, U: 30 wide (at most the area's width) and 2 high.
-const ROW_W: f32 = 30.0;
-const ROW_H: f32 = 2.0;
-/// The icon button and each text toggle, U wide.
-const CELL_W: f32 = 2.0;
-/// The icon button's disc, of the cell: the drum strip's sample button (`drums.rs`); the toggles' too.
-const ICON_SHAPE: f32 = 0.7;
+/// The widest the controls get, U: on a wide screen they stay under the thumbs.
+const MAX_W: f32 = 52.0;
+/// The margin at the sides and the gap between two controls, U.
+const MARGIN: f32 = 0.4;
+const GAP: f32 = 0.35;
+/// The two rows' heights, U, shrunk together in a lower area.
+const BUTTONS_H: f32 = 2.3;
+const FIELDS_H: f32 = 3.0;
+/// An area this tall (U, under its top gap) shows two rows.
+const TWO_ROWS: f32 = 3.9;
+/// The area the audio editor asks of the keyboard panel in portrait, U: both rows whole, with their margins.
+pub const TOOLS_H: f32 = 0.35 + BUTTONS_H + GAP + FIELDS_H + 0.4;
 /// Pitch steps: −24 … +24 semitones.
 const PITCH_STEPS: usize = 49;
+/// The clip tempo's range, BPM.
+const BPM: [f32; 2] = [40.0, 240.0];
+/// A slice's gain, dB.
+const GAIN: [f32; 2] = [-24.0, 12.0];
+/// How often a slice may repeat.
+pub const REPEATS: [u8; 8] = [1, 2, 3, 4, 6, 8, 12, 16];
+/// The steps `AT GRID` cuts at: in beats, and as they read.
+pub const CUT_STEPS: [(f64, &str); 6] = [
+    (4.0, "1 BAR"),
+    (2.0, "1/2"),
+    (1.0, "1/4"),
+    (0.5, "1/8"),
+    (0.25, "1/16"),
+    (0.125, "1/32"),
+];
 
-/// The row's controls, left to right.
+/// The panel's controls.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Ctl {
+    // Clip.
     Pick,
+    Rev,
+    Normalize,
     Level,
     Pan,
     Speed,
     Pitch,
-    Rev,
+    // Warp; SYNC is Clip's too, in one row.
     Sync,
-    /// The FADE tab: the clip's fade-in and fade-out ([`Row::fade_in`]).
-    FadeIn,
-    FadeOut,
-    /// The SLICE tab: Sensitivity, `DETECT`, `SLICE TO CLIPS`, `CLEAR`.
+    FitBars,
+    ToBeat,
+    Unpin,
+    Mode,
+    ClearWarp,
+    Bpm,
+    Tighten,
+    Swing,
     Sens,
-    Detect,
-    SliceClips,
-    ClearMarks,
+    // Slice.
+    CutHits,
+    CutGrid,
+    Dice,
+    Reset,
+    CutStep,
+    ToClips,
+    ToPads,
+    // A picked slice.
+    All,
+    SliceRev,
+    SliceMute,
+    Split,
+    Join,
+    SliceGain,
+    SlicePitch,
+    SliceRepeat,
+    SliceDecay,
 }
 
-/// The row's tabs, above it (Bitwig's clip inspector pages): `CLIP` is the row as it was, `WARP` its Speed and SYNC,
-/// `FADE` the clip's fades, `SLICE` the onset slicer.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub enum Tab {
+/// What the panel works on (module docs).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Page {
     #[default]
     Clip,
-    Warp,
-    Fade,
-    Slice,
+    Warp(WarpRow),
+    Slice(SliceRow),
 }
 
-impl Tab {
-    pub const ALL: [Tab; 4] = [Tab::Clip, Tab::Warp, Tab::Fade, Tab::Slice];
-
-    fn label(self) -> &'static str {
-        match self {
-            Tab::Clip => "CLIP",
-            Tab::Warp => "WARP",
-            Tab::Fade => "FADE",
-            Tab::Slice => "SLICE",
-        }
-    }
+/// What the Warp page shows.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct WarpRow {
+    /// A marker is picked: `TO BEAT` and `UNPIN` work on it.
+    pub picked: bool,
+    /// There is something for `CLEAR`.
+    pub warped: bool,
+    pub mode: WarpMode,
+    /// The clip's own tempo, BPM.
+    pub bpm: f32,
+    pub tighten: f32,
+    pub swing: f32,
+    pub sens: f32,
+    /// How many hits the Sensitivity finds.
+    pub hits: usize,
 }
 
-/// The id of tab `tab`'s button.
-pub fn tab_id(tab: Tab) -> Id {
-    Id::new("sample_row_tab").with(tab)
+/// What the Slice page shows.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct SliceRow {
+    /// The clip is cut at the grid, not at its hits; at the grid every [`CUT_STEPS`] `step`.
+    pub grid: bool,
+    pub step: usize,
+    pub sens: f32,
+    /// How many slices there are.
+    pub count: usize,
+    /// There is something for `RESET`.
+    pub edited: bool,
+    /// The picked slice.
+    pub picked: Option<Slice>,
 }
 
-/// The tab strip's height above the row, U.
-const TAB_H: f32 = 1.2;
-/// The gap between the strip and the row, U.
-const TAB_GAP: f32 = 0.15;
-
-const CTLS: [Ctl; 7] = [
-    Ctl::Pick,
-    Ctl::Level,
-    Ctl::Pan,
-    Ctl::Speed,
-    Ctl::Pitch,
-    Ctl::Rev,
-    Ctl::Sync,
-];
-
-/// The id of the row's control `ctl`.
+/// The id of the panel's control `ctl`.
 pub fn id(ctl: Ctl) -> Id {
     Id::new("sample_row").with(ctl)
 }
 
-/// What the row shows: the slot's values, the sliders' normalised.
+/// What the panel shows: the slot's values, the sliders' normalised.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Row {
+pub struct Row<'a> {
+    pub page: Page,
+    /// The sample's name.
+    pub name: &'a str,
     pub level: f32,
     pub pan: f32,
     pub speed: f32,
@@ -117,24 +158,17 @@ pub struct Row {
     pub pitch: f32,
     pub reverse: bool,
     pub sync: bool,
-    /// The tab showing, the fades as shares of [`FADE_MAX_BEATS`], the Sensitivity and how many slice marks show.
-    pub tab: Tab,
-    pub fade_in: f32,
-    pub fade_out: f32,
-    pub sens: f32,
-    pub marks: usize,
 }
 
-/// The slider's top is this many beats of fade.
-pub const FADE_MAX_BEATS: f64 = 2.0;
-
-impl Row {
+impl<'a> Row<'a> {
     /// `slot`'s values; a clip without a slot shows the default slot's.
-    pub fn of(slot: Option<&SamplerSlot>) -> Self {
+    pub fn of(slot: Option<&SamplerSlot>, name: &'a str, page: Page) -> Self {
         let default = SamplerSlot::default();
         let slot = slot.unwrap_or(&default);
         let [level, pan, speed, ..] = slot.params;
         Self {
+            page,
+            name,
             level,
             pan,
             speed,
@@ -142,64 +176,176 @@ impl Row {
             pitch: (slot.file.pitch_semitones / 48.0 + 0.5).clamp(0.0, 1.0) as f32,
             reverse: slot.file.reverse,
             sync: slot.file.stretch_mode != 0,
-            tab: Tab::Clip,
-            fade_in: 0.0,
-            fade_out: 0.0,
-            sens: 0.25,
-            marks: 0,
         }
     }
 
-    /// The row on `tab`, with the clip's fades (ticks) and the slicer's state.
-    pub fn on(self, tab: Tab, fades: (u32, u32), sens: f32, marks: usize) -> Self {
-        let share = |t: u32| {
-            (f64::from(t) / (FADE_MAX_BEATS * f64::from(crate::song::PPQ))).min(1.0) as f32
-        };
-        Self {
-            tab,
-            fade_in: share(fades.0),
-            fade_out: share(fades.1),
-            sens,
-            marks,
-            ..self
-        }
-    }
-
-    /// Control `ctl`'s value (the icon button has none).
+    /// Field `ctl`'s value, 0 … 1 (a button has none).
     fn get(self, ctl: Ctl) -> f32 {
+        let warp = match self.page {
+            Page::Warp(w) => w,
+            _ => WarpRow::default(),
+        };
+        let slices = match self.page {
+            Page::Slice(s) => s,
+            _ => SliceRow::default(),
+        };
+        let s = slices.picked.unwrap_or(Slice::new(0.0, 1.0));
         match ctl {
-            Ctl::Pick => 0.0,
             Ctl::Level => self.level,
             Ctl::Pan => self.pan,
             Ctl::Speed => self.speed,
             Ctl::Pitch => self.pitch,
-            Ctl::Rev => self.reverse.into(),
-            Ctl::Sync => self.sync.into(),
-            Ctl::FadeIn => self.fade_in,
-            Ctl::FadeOut => self.fade_out,
-            Ctl::Sens => self.sens,
-            Ctl::Detect | Ctl::SliceClips | Ctl::ClearMarks => 0.0,
+            Ctl::Bpm => share(BPM, warp.bpm),
+            Ctl::Tighten => warp.tighten,
+            Ctl::Swing => warp.swing,
+            Ctl::Sens if matches!(self.page, Page::Warp(_)) => warp.sens,
+            Ctl::Sens => slices.sens,
+            Ctl::CutStep => crate::params::menu_value(slices.step, CUT_STEPS.len()),
+            Ctl::SliceGain => share(GAIN, decibels(s.gain)),
+            Ctl::SlicePitch => share([-24.0, 24.0], s.pitch),
+            Ctl::SliceRepeat => {
+                let i = REPEATS.iter().rposition(|&n| n <= s.repeat).unwrap_or(0);
+                crate::params::menu_value(i, REPEATS.len())
+            }
+            Ctl::SliceDecay => s.decay,
+            _ => 0.0,
+        }
+    }
+
+    /// The panel's controls: the buttons' row and the fields' row, each with its share of the width.
+    fn rows(self, one_row: bool) -> [Vec<(Ctl, f32)>; 2] {
+        let even = |ctls: &[Ctl]| ctls.iter().map(|&c| (c, 1.0)).collect::<Vec<_>>();
+        match self.page {
+            Page::Clip if one_row => [
+                vec![(Ctl::Pick, 1.4)],
+                even(&[
+                    Ctl::Level,
+                    Ctl::Pan,
+                    Ctl::Speed,
+                    Ctl::Pitch,
+                    Ctl::Rev,
+                    Ctl::Sync,
+                ]),
+            ],
+            Page::Clip => [
+                vec![(Ctl::Pick, 2.0), (Ctl::Rev, 1.0), (Ctl::Normalize, 1.0)],
+                even(&[Ctl::Level, Ctl::Pan, Ctl::Speed, Ctl::Pitch]),
+            ],
+            Page::Warp(w) => [
+                if w.picked {
+                    even(&[Ctl::ToBeat, Ctl::Unpin, Ctl::Mode, Ctl::ClearWarp])
+                } else {
+                    even(&[Ctl::Sync, Ctl::FitBars, Ctl::Mode, Ctl::ClearWarp])
+                },
+                even(&[Ctl::Bpm, Ctl::Tighten, Ctl::Swing, Ctl::Sens]),
+            ],
+            Page::Slice(s) if s.picked.is_some() => [
+                even(&[
+                    Ctl::All,
+                    Ctl::SliceRev,
+                    Ctl::SliceMute,
+                    Ctl::Split,
+                    Ctl::Join,
+                ]),
+                even(&[
+                    Ctl::SliceGain,
+                    Ctl::SlicePitch,
+                    Ctl::SliceRepeat,
+                    Ctl::SliceDecay,
+                ]),
+            ],
+            Page::Slice(s) => {
+                let how = if s.grid { Ctl::CutStep } else { Ctl::Sens };
+                [
+                    even(&[Ctl::CutHits, Ctl::CutGrid, Ctl::Dice, Ctl::Reset]),
+                    vec![(how, 2.0), (Ctl::ToClips, 1.0), (Ctl::ToPads, 1.0)],
+                ]
+            }
+        }
+    }
+
+    /// Button `ctl`'s name, whether it is lit and whether it takes a tap.
+    fn button(self, ctl: Ctl) -> (&'static str, bool, bool) {
+        let (mut picked, mut warped) = (false, false);
+        if let Page::Warp(w) = self.page {
+            (picked, warped) = (w.picked, w.warped);
+        }
+        let s = match self.page {
+            Page::Slice(s) => s,
+            _ => SliceRow::default(),
+        };
+        let slice = s.picked.unwrap_or(Slice::new(0.0, 1.0));
+        match ctl {
+            Ctl::Rev => ("REVERSE", self.reverse, true),
+            Ctl::Normalize => ("NORMALIZE", false, true),
+            Ctl::Sync => ("SYNC", self.sync, true),
+            Ctl::FitBars => ("FIT TO BARS", false, true),
+            Ctl::ToBeat => ("TO BEAT", false, picked),
+            Ctl::Unpin => ("UNPIN", false, picked),
+            Ctl::ClearWarp => ("CLEAR", false, warped),
+            Ctl::CutHits => ("AT HITS", !s.grid, true),
+            Ctl::CutGrid => ("AT GRID", s.grid, true),
+            Ctl::Dice => ("DICE", false, s.count > 1),
+            Ctl::Reset => ("RESET", false, s.edited),
+            Ctl::ToClips => ("TO CLIPS", false, s.count > 1),
+            Ctl::ToPads => ("TO PADS", false, s.count > 1),
+            Ctl::All => ("ALL", false, true),
+            Ctl::SliceRev => ("REVERSE", slice.reverse, true),
+            Ctl::SliceMute => ("MUTE", slice.mute, true),
+            Ctl::Split => ("SPLIT", false, true),
+            Ctl::Join => ("JOIN", false, s.count > 1),
+            _ => ("", false, true),
         }
     }
 }
 
-/// What the user did on the row.
+/// `v` as its share of `range`, and back.
+fn share(range: [f32; 2], v: f32) -> f32 {
+    ((v - range[0]) / (range[1] - range[0])).clamp(0.0, 1.0)
+}
+
+fn unshare(range: [f32; 2], v: f32) -> f32 {
+    range[0] + (range[1] - range[0]) * v
+}
+
+fn decibels(gain: f32) -> f32 {
+    20.0 * gain.max(1e-4).log10()
+}
+
+/// The clip tempo field `v` sets, in tenths of a BPM.
+pub fn bpm_of(v: f32) -> f32 {
+    (unshare(BPM, v) * 10.0).round() / 10.0
+}
+
+/// Writes field `ctl`'s value `v` into slice `s`; whether it is one of a slice's.
+pub fn set_slice(s: &mut Slice, ctl: Ctl, v: f32) -> bool {
+    match ctl {
+        Ctl::SliceGain => {
+            // Half decibels.
+            let db = (unshare(GAIN, v) * 2.0).round() / 2.0;
+            s.gain = if db == 0.0 {
+                1.0
+            } else {
+                10f32.powf(db / 20.0)
+            };
+        }
+        Ctl::SlicePitch => s.pitch = unshare([-24.0, 24.0], v).round(),
+        Ctl::SliceRepeat => s.repeat = REPEATS[crate::params::menu_index(v, REPEATS.len())],
+        Ctl::SliceDecay => s.decay = v.max(0.05),
+        _ => return false,
+    }
+    true
+}
+
+/// What the user did on the panel.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum RowAction {
-    /// The icon button: open the sample picker for the slot.
+    /// The sample's button: open the sample picker for the slot.
     Pick,
-    /// Control `ctl` is now `v`; `done`: the gesture ended (a slider's release, a toggle's click, a reset).
-    Set {
-        ctl: Ctl,
-        v: f32,
-        done: bool,
-    },
-    /// A tab was tapped.
-    Tab(Tab),
-    /// `DETECT`, `SLICE TO CLIPS` or `CLEAR` was tapped.
-    Detect,
-    SliceClips,
-    ClearMarks,
+    /// Control `ctl` is now `v`; `done`: the gesture ended (a field's release, a toggle's tap, a reset).
+    Set { ctl: Ctl, v: f32, done: bool },
+    /// Button `ctl` was tapped.
+    Tap(Ctl),
 }
 
 /// The clip the row edits on `channel`: none unless the channel's main lane is audio and shows (not hidden, `Hide track`,
@@ -236,23 +382,16 @@ pub fn clip_mut(song: &mut Song, key: ClipKey) -> Option<&mut Clip> {
     lane.clips.iter_mut().find(|c| c.id == key.id)
 }
 
-/// Writes control `ctl`'s value `v` into `slot`.
+/// Writes slot control `ctl`'s value `v` into `slot`; the others are the clip's edit, not slot values.
 pub fn set(slot: &mut SamplerSlot, ctl: Ctl, v: f32) {
     match ctl {
-        Ctl::Pick => {}
         Ctl::Level => slot.params[0] = v,
         Ctl::Pan => slot.params[1] = v,
         Ctl::Speed => slot.params[2] = v,
         Ctl::Pitch => slot.file.pitch_semitones = semitones(v).round().into(),
         Ctl::Rev => slot.file.reverse = v >= 0.5,
         Ctl::Sync => slot.file.stretch_mode = u8::from(v >= 0.5),
-        // Fades are written to the clip's envelope, the slicer's controls to the app: not slot values.
-        Ctl::FadeIn
-        | Ctl::FadeOut
-        | Ctl::Sens
-        | Ctl::Detect
-        | Ctl::SliceClips
-        | Ctl::ClearMarks => {}
+        _ => {}
     }
 }
 
@@ -271,225 +410,244 @@ pub fn apply(song: &mut Song, key: ClipKey, ctl: Ctl, v: f32) -> bool {
     changed
 }
 
-/// The controls' rects in [`CTLS`] order, for the keys area `keys`: in its pads rect ([`pads_rect`], 0.35 U lower), the
-/// row is the width intersected with a centred [`ROW_W`] U span, and [`ROW_H`] U tall in a column of [flex, row, flex]
-/// (centred); under [`ROW_H`] U the flex spaces are 0 and the row sits at the top, overflowing below. It holds the icon
-/// button, the four sliders sharing what is left equally, and the two toggles. Edges sit on whole device pixels.
-pub fn layout(keys: Rect, m: &Metrics) -> [Rect; 7] {
-    let area = pads_rect(keys, m);
-    let top = area.top().max(area.center().y - m.u(ROW_H) / 2.0);
-    let row = Rect::from_min_size(
-        pos2(area.center().x - m.u(ROW_W).min(area.width()) / 2.0, top),
-        vec2(m.u(ROW_W).min(area.width()), m.u(ROW_H)),
-    );
-    let (top, cell) = (m.round_px(row.top()), m.u(CELL_W));
-    let slider = (row.width() - 3.0 * cell) / 4.0;
-    let mut x = row.left();
-    CTLS.map(|ctl| {
-        let w = match ctl {
-            Ctl::Pick | Ctl::Rev | Ctl::Sync => cell,
-            _ => slider,
-        };
-        let left = m.round_px(x);
-        x += w;
-        Rect::from_min_max(pos2(left, top), pos2(m.round_px(x), top + m.u(ROW_H)))
-    })
-}
-
 /// `48v − 24` in f32, Pitch's semitone law (Speed's is the engine's [`speed_semitones`]).
 fn semitones(v: f32) -> f32 {
     48.0f32.mul_add(v, -24.0)
 }
 
-/// `semitone` or `semitones`.
-fn plural(n: i32) -> &'static str {
-    if n.abs() == 1 { "" } else { "s" }
-}
-
-/// `Level: %.1f dB` (dB = 66·v^0.6 − 60), `Level: -inf.` at v = 0.
+/// `%.1f dB` (dB = 66·v^0.6 − 60), `-inf.` at v = 0.
 pub fn level_text(v: f32) -> String {
     if v <= 0.0 {
-        return "Level: -inf.".to_owned();
+        return "-inf.".to_owned();
     }
     let db = 66.0f32.mul_add(v.powf(0.6), -60.0);
-    format!("Level: {}", Fmt::new(1, " dB").apply(db.into()))
+    Fmt::new(1, " dB").apply(db.into())
 }
 
-/// `Pan: center` or `Pan: %d%% left|right`, as the slot's Pan reads.
+/// `center` or `%d%% left|right`, as the slot's Pan reads.
 pub fn pan_text(v: f32) -> String {
-    format!("Pan: {}", DRUM_SLOT_PARAMS[1].display_text(v))
+    DRUM_SLOT_PARAMS[1].display_text(v)
 }
 
-/// `Speed: 1.0x` or `Speed: %+d semitone%s`, trunc(48v − 24) as the engine plays it ([`speed_semitones`]).
+/// `1.0x` or `%+d st`, trunc(48v − 24) as the engine plays it ([`speed_semitones`]).
 pub fn speed_text(v: f32) -> String {
     match speed_semitones(v) {
-        0 => "Speed: 1.0x".to_owned(),
-        n => format!("Speed: {n:+} semitone{}", plural(n)),
+        0 => "1.0x".to_owned(),
+        n => format!("{n:+} st"),
     }
 }
 
-/// `Pitch: %s%d semitone%s`, lround(48v − 24): `+` on raised pitches.
+/// `%s%d st`, lround(48v − 24): `+` on raised pitches.
 pub fn pitch_text(v: f32) -> String {
     let n = semitones(v).round() as i32;
     let sign = if n > 0 { "+" } else { "" };
-    format!("Pitch: {sign}{n} semitone{}", plural(n))
+    format!("{sign}{n} st")
 }
 
-/// The text a slider shows.
-fn text(ctl: Ctl, v: f32, marks: usize) -> String {
+/// The name a field shows over its value, and the value as text.
+fn name(row: Row, ctl: Ctl) -> &'static str {
+    match ctl {
+        Ctl::Level => "LEVEL",
+        Ctl::Pan => "PAN",
+        Ctl::Speed => "SPEED",
+        Ctl::Pitch | Ctl::SlicePitch => "PITCH",
+        Ctl::Bpm => "CLIP BPM",
+        Ctl::Tighten => "TIGHTEN",
+        Ctl::Swing => "SWING",
+        Ctl::Sens if matches!(row.page, Page::Warp(_)) => "HITS",
+        Ctl::Sens => "SENSITIVITY",
+        Ctl::CutStep => "EVERY",
+        Ctl::SliceGain => "GAIN",
+        Ctl::SliceRepeat => "REPEAT",
+        Ctl::SliceDecay => "DECAY",
+        _ => "",
+    }
+}
+
+fn text(row: Row, ctl: Ctl, v: f32) -> String {
+    let percent = |v: f32| format!("{:.0} %", v * 100.0);
     match ctl {
         Ctl::Level => level_text(v),
         Ctl::Pan => pan_text(v),
         Ctl::Speed => speed_text(v),
-        Ctl::FadeIn => format!("Fade in: {:.2} beat", f64::from(v) * FADE_MAX_BEATS),
-        Ctl::FadeOut => format!("Fade out: {:.2} beat", f64::from(v) * FADE_MAX_BEATS),
-        Ctl::Sens => format!("Sensitivity: {:.0}% ({marks} marks)", v * 100.0),
-        _ => pitch_text(v),
+        Ctl::Pitch => pitch_text(v),
+        Ctl::SlicePitch => pitch_text(v),
+        Ctl::Bpm => format!("{:.1}", bpm_of(v)),
+        Ctl::Sens => match row.page {
+            Page::Warp(w) => format!("{} · {}", percent(v), w.hits),
+            Page::Slice(s) => format!("{} · {} slices", percent(v), s.count),
+            Page::Clip => percent(v),
+        },
+        Ctl::CutStep => {
+            let step = CUT_STEPS[crate::params::menu_index(v, CUT_STEPS.len())].1;
+            match row.page {
+                Page::Slice(s) => format!("{step} · {} slices", s.count),
+                _ => step.to_owned(),
+            }
+        }
+        Ctl::SliceGain => {
+            let db = (unshare(GAIN, v) * 2.0).round() / 2.0;
+            format!("{db:+.1} dB")
+        }
+        Ctl::SliceRepeat => format!("x{}", REPEATS[crate::params::menu_index(v, REPEATS.len())]),
+        _ => percent(v),
     }
 }
 
-/// Draws the row in the keys area `area` ([`layout`]; nothing while the area is 0 tall), its slider texts
-/// and fills in the channel colour `ink`, showing `row`.
-///
-/// The sliders put their text under the track (the value strip, so it follows a drag in its own frame), with the
-/// slot's default for a double click or `Reset`; the toggles are discs with their 10 pt label; the icon button is the
-/// drum strip's sample button.
+/// Where each control of `row` goes in the keys area `keys` (module docs), on whole device pixels.
+pub fn layout(row: Row, keys: Rect, m: &Metrics) -> Vec<(Ctl, Rect)> {
+    let area = pads_rect(keys, m);
+    let w = area.width().min(m.u(MAX_W)) - 2.0 * m.u(MARGIN);
+    let (left, gap) = (area.center().x - w / 2.0, m.u(GAP));
+    let line = |ctls: Vec<(Ctl, f32)>, top: f32, h: f32| {
+        let shares: f32 = ctls.iter().map(|c| c.1).sum();
+        let unit = (w - gap * (ctls.len() as f32 - 1.0)) / shares;
+        let mut x = left;
+        let place = move |(ctl, share): (Ctl, f32)| {
+            let from = x;
+            x += unit * share + gap;
+            let (a, b) = (pos2(from, top), pos2(from + unit * share, top + h));
+            let px = |p: eframe::egui::Pos2| pos2(m.round_px(p.x), m.round_px(p.y));
+            (ctl, Rect::from_min_max(px(a), px(b)))
+        };
+        ctls.into_iter().map(place).collect::<Vec<_>>()
+    };
+    let one = area.height() < m.u(TWO_ROWS);
+    let [buttons, fields] = row.rows(one);
+    let foot = m.u(MARGIN);
+    if one {
+        let h = (area.height() - foot / 2.0).clamp(m.u(1.0), m.u(FIELDS_H));
+        let all = buttons.into_iter().chain(fields).collect();
+        return line(all, area.top(), h);
+    }
+    let k = ((area.height() - foot - gap) / m.u(BUTTONS_H + FIELDS_H)).min(1.0);
+    let (a, b) = (m.u(BUTTONS_H) * k, m.u(FIELDS_H) * k);
+    // Spare height goes above and below.
+    let top = area.top() + ((area.height() - foot - gap - a - b) / 2.0).max(0.0);
+    let mut all = line(buttons, top, a);
+    all.extend(line(fields, top + a + gap, b));
+    all
+}
+
+/// Draws the panel in the keys area `area` ([`layout`]; nothing while the area is 0 tall) in the channel colour `ink`,
+/// showing `row`. The tiles are `menuFill`, over the panel's `controlFill`.
 pub fn show(ui: &mut Ui, cx: &UiCtx, area: Rect, ink: Color32, row: Row) -> Option<RowAction> {
     if area.height() == 0.0 {
         return None;
     }
-    let colors = &cx.theme.colors;
-    // `menuFill` in the roles of the sliders' track and the off toggles' disc, which are the panel's colours.
-    let mut theme = cx.theme.clone();
-    (theme.colors.control_fill, theme.colors.module_fill) = (colors.menu_fill, colors.menu_fill);
-    let lent = UiCtx {
-        theme: &theme,
-        m: cx.m,
-    };
+    let (m, colors) = (cx.m, &cx.theme.colors);
+    let text_color = colors.text.to_color32();
     let mut action = None;
-    let rects = layout(area, cx.m);
-    // The tab strip over the row, as wide as the row.
-    let m = cx.m;
-    let strip_h = m.u(TAB_H);
-    let strip = Rect::from_min_max(
-        pos2(rects[0].left(), rects[0].top() - m.u(TAB_GAP) - strip_h),
-        pos2(rects[6].right(), rects[0].top() - m.u(TAB_GAP)),
-    );
-    let tab_w = strip.width() / Tab::ALL.len() as f32;
-    for (i, tab) in Tab::ALL.into_iter().enumerate() {
-        let r = Rect::from_min_size(
-            pos2(strip.left() + tab_w * i as f32, strip.top()),
-            vec2(tab_w, strip_h),
-        )
-        .shrink(m.u(0.08));
-        let on = row.tab == tab;
-        let b = Button {
-            corner: m.u(0.3),
-            fill_on: ink,
-            fill_off: colors.menu_fill.to_color32(),
-            text_on: colors.module_fill.to_color32(),
-            text_off: Some(colors.text.to_color32()),
-            ..Button::new(tab_id(tab), r, tab.label(), false, colors)
-        };
-        if widgets::button(ui, cx, &b, on).clicked() && !on {
-            action = Some(RowAction::Tab(tab));
+    for (ctl, rect) in layout(row, area, m) {
+        let fields = !name(row, ctl).is_empty();
+        if fields {
+            let mut v = row.get(ctl);
+            let (default, steps) = match ctl {
+                Ctl::Level => (DRUM_SLOT_PARAMS[0].default, None),
+                Ctl::Pan | Ctl::Speed => (0.5, None),
+                Ctl::Pitch | Ctl::SlicePitch => (0.5, Some(PITCH_STEPS)),
+                Ctl::CutStep => (
+                    crate::params::menu_value(3, CUT_STEPS.len()),
+                    Some(CUT_STEPS.len()),
+                ),
+                Ctl::SliceRepeat => (0.0, Some(REPEATS.len())),
+                Ctl::SliceGain => (share(GAIN, 0.0), None),
+                Ctl::SliceDecay => (1.0, None),
+                Ctl::Sens => (DEFAULT_SENS, None),
+                // As the field shows it: a tempo has no default but its own.
+                Ctl::Bpm => (v, None),
+                _ => (0.0, None),
+            };
+            let c = Control {
+                steps,
+                menu: ParamMenu::Unbound,
+                ..Control::new(id(ctl), rect, name(row, ctl), ink, default)
+            };
+            let c = Control {
+                bipolar: matches!(ctl, Ctl::Pan | Ctl::Speed | Ctl::Pitch | Ctl::SlicePitch),
+                ..c
+            };
+            let r = widgets::field(ui, cx, &c, &mut v, |v| text(row, ctl, v));
+            if r.changed() || r.drag_stopped() {
+                let done = !r.dragged();
+                action = Some(RowAction::Set { ctl, v, done });
+            }
+            continue;
         }
-    }
-    // Which controls the tab shows, and in which of the row's seven places.
-    let shown: Vec<(Ctl, Rect)> = match row.tab {
-        Tab::Clip => CTLS.into_iter().zip(rects).collect(),
-        Tab::Warp => vec![
-            (Ctl::Pick, rects[0]),
-            (Ctl::Speed, rects[3]),
-            (Ctl::Sync, rects[6]),
-        ],
-        Tab::Fade => vec![
-            (Ctl::Pick, rects[0]),
-            (Ctl::FadeIn, rects[1]),
-            (Ctl::FadeOut, rects[2]),
-        ],
-        Tab::Slice => vec![
-            (Ctl::Pick, rects[0]),
-            (Ctl::Sens, rects[1]),
-            (Ctl::Detect, rects[2]),
-            (Ctl::SliceClips, rects[3]),
-            (Ctl::ClearMarks, rects[4]),
-        ],
-    };
-    for (ctl, rect) in shown {
-        let mut v = row.get(ctl);
-        let set = |v, done| Some(RowAction::Set { ctl, v, done });
+        let (label, on, enabled) = row.button(ctl);
+        // The one action a page is for stands out.
+        let main = matches!(ctl, Ctl::ToClips | Ctl::ToPads) && enabled;
+        let b = Button {
+            corner: m.u(0.35),
+            fill_on: if main { ink } else { text_color },
+            fill_off: colors.menu_fill.to_color32(),
+            text_on: if main {
+                on_ink(ink)
+            } else {
+                colors.menu_fill.to_color32()
+            },
+            text_off: Some(text_color.gamma_multiply(if enabled { 1.0 } else { 0.35 })),
+            font: if rect.width() < m.u(3.2) {
+                FontSize::Pt6
+            } else {
+                FontSize::Pt8
+            },
+            disabled: !enabled,
+            menu: ParamMenu::Off,
+            ..Button::new(id(ctl), rect, label, false, colors)
+        };
+        let tapped = widgets::button(ui, cx, &b, on || main).clicked();
         match ctl {
+            // Two lines: what it is over what it holds. A tap opens the picker, or goes on to the next mode.
             Ctl::Pick => {
-                let b = Button {
-                    icon: Some(IconId::AudioClip),
-                    shape: ICON_SHAPE,
-                    fill_on: colors.text.to_color32(),
-                    text_on: colors.module_fill.to_color32(),
-                    ..Button::new(id(ctl), rect, "", true, colors)
+                let name = if row.name.is_empty() {
+                    "LOAD"
+                } else {
+                    row.name
                 };
-                if widgets::button(ui, cx, &b, true).clicked() {
-                    action = Some(RowAction::Pick);
-                }
-                crate::ui::tooltip::tip(ui, rect, "Load sample", None);
+                let name = widgets::truncated_text(
+                    ui.painter(),
+                    name,
+                    m.font_id(FontSize::Pt14),
+                    rect.width() - m.u(0.4),
+                    3,
+                );
+                widgets::name_and_value(ui, cx, rect, "SAMPLE", &name, text_color);
             }
-            Ctl::Rev | Ctl::Sync => {
-                let label = if ctl == Ctl::Rev { "REV" } else { "SYNC" };
-                let c = Control {
-                    label_font: FontSize::Pt10,
-                    menu: ParamMenu::Off,
-                    ..Control::new(id(ctl), rect, label, ink, 0.0)
-                };
-                if widgets::disc_toggle(ui, &lent, &c, ICON_SHAPE, &mut v).changed() {
-                    action = set(v, true);
+            Ctl::Mode => {
+                if let Page::Warp(w) = row.page {
+                    widgets::name_and_value(ui, cx, rect, "MODE", w.mode.name(), text_color);
                 }
             }
-            Ctl::Detect | Ctl::SliceClips | Ctl::ClearMarks => {
-                let (label, enabled) = match ctl {
-                    Ctl::Detect => ("DETECT", true),
-                    Ctl::SliceClips => ("SLICE TO CLIPS", row.marks > 0),
-                    _ => ("CLEAR", row.marks > 0),
-                };
-                let b = Button {
-                    corner: m.u(0.4),
-                    fill_on: ink,
-                    fill_off: colors.menu_fill.to_color32(),
-                    text_on: colors.module_fill.to_color32(),
-                    text_off: Some(colors.text.to_color32()),
-                    font: FontSize::Pt8,
-                    disabled: !enabled,
-                    ..Button::new(
-                        id(ctl),
-                        rect.shrink2(vec2(m.u(0.15), m.u(0.3))),
-                        label,
-                        false,
-                        colors,
-                    )
-                };
-                if widgets::button(ui, cx, &b, ctl == Ctl::Detect).clicked() {
-                    action = Some(match ctl {
-                        Ctl::Detect => RowAction::Detect,
-                        Ctl::SliceClips => RowAction::SliceClips,
-                        _ => RowAction::ClearMarks,
-                    });
-                }
-            }
-            _ => {
-                let default = Row::of(None).get(ctl);
-                let c = Control {
-                    steps: (ctl == Ctl::Pitch).then_some(PITCH_STEPS),
-                    value_text: true,
-                    menu: ParamMenu::Unbound,
-                    ..Control::new(id(ctl), rect, "", ink, default)
-                };
-                let r = widgets::h_slider(ui, &lent, &c, &mut v, |v| text(ctl, v, row.marks));
-                if r.changed() || r.drag_stopped() {
-                    action = set(v, !r.dragged());
-                }
-            }
+            _ => {}
+        }
+        if tapped {
+            action = Some(match ctl {
+                Ctl::Pick => RowAction::Pick,
+                Ctl::Rev | Ctl::Sync => RowAction::Set {
+                    ctl,
+                    v: if on { 0.0 } else { 1.0 },
+                    done: true,
+                },
+                _ => RowAction::Tap(ctl),
+            });
         }
     }
     action
+}
+
+/// The Sensitivity a clip starts at.
+pub const DEFAULT_SENS: f32 = 0.25;
+
+/// Black or white, whichever reads on `ink`.
+pub(crate) fn on_ink(ink: Color32) -> Color32 {
+    let light =
+        0.299 * f32::from(ink.r()) + 0.587 * f32::from(ink.g()) + 0.114 * f32::from(ink.b());
+    if light > 150.0 {
+        Color32::BLACK
+    } else {
+        Color32::WHITE
+    }
 }
 
 #[cfg(test)]

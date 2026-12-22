@@ -13,18 +13,18 @@ use super::{Clip, PPQ};
 /// The envelope the fades live in: the clip's Level.
 const LEVEL: PointKey = PointKey::Envelope(0);
 
-/// The clip's window on its content, in content ticks: (start, end), end clamped to the loop.
-fn window(clip: &Clip) -> Option<(u32, u32)> {
-    let loop_end = clip.loop_ticks()?;
-    let start = (clip.offset_beats * f64::from(PPQ)).round().max(0.0);
-    let end = (start + clip.visible_ticks()).min(loop_end);
-    (end > start).then_some((start as u32, end as u32))
-}
-
 impl Clip {
+    /// Its window on its content, in content ticks: (start, end), the end clamped to the loop.
+    pub fn window(&self) -> Option<(u32, u32)> {
+        let loop_end = self.loop_ticks()?;
+        let start = (self.offset_beats * f64::from(PPQ)).round().max(0.0);
+        let end = (start + self.visible_ticks()).min(loop_end);
+        (end > start).then_some((start as u32, end as u32))
+    }
+
     /// The fade-in and fade-out lengths in ticks (0: none).
     pub fn fades(&self) -> (u32, u32) {
-        let Some((ws, we)) = window(self) else {
+        let Some((ws, we)) = self.window() else {
             return (0, 0);
         };
         let pts: Vec<Point> = points(self, LEVEL)
@@ -45,7 +45,7 @@ impl Clip {
     /// Makes the fades `fade_in` and `fade_out` ticks long (clamped so that together they fit the window), keeping
     /// any other Level points; `plateau` is the Level value (u16) held between them when no other point says.
     pub fn set_fades(&mut self, plateau: u16, fade_in: u32, fade_out: u32) {
-        let Some((ws, we)) = window(self) else {
+        let Some((ws, we)) = self.window() else {
             return;
         };
         let (old_in, old_out) = self.fades();

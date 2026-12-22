@@ -30,7 +30,7 @@ use crate::ui::performance;
 use crate::ui::piano_roll::notes::project_scale;
 use crate::ui::piano_roll::{PianoRoll, PianoRollAction};
 use crate::ui::preview::{self, ClipKey};
-use crate::ui::sample_row::{self, RowAction};
+use crate::ui::sample_row::{self, Row, RowAction};
 use crate::ui::split;
 use crate::ui::transport_extras::Load;
 use crate::ui::views::main_menu::{QUIT_TAG, exit_question, quit_question};
@@ -205,8 +205,6 @@ pub struct HoneydewApp {
     /// A sample-row slider's ongoing edit waits for its release, or the pointer's lift once its row went.
     row_drag: bool,
     /// The sample row's tab, and the slicer's Sensitivity.
-    sample_tab: sample_row::Tab,
-    slice_sens: f32,
     /// Channel params moved that the undo history does not have yet ([`History::sync`]).
     params_moved: bool,
     /// The quit question was answered `Yes`: the window's close request that follows is let through.
@@ -341,8 +339,6 @@ impl Default for HoneydewApp {
             shown: View::Playlist,
             param_gesture: false,
             row_drag: false,
-            sample_tab: sample_row::Tab::Clip,
-            slice_sens: 0.25,
             params_moved: false,
             quitting: false,
             flash: None,
@@ -2497,11 +2493,13 @@ impl HoneydewApp {
                 let grabbed = self
                     .main_screen
                     .grab(ui, &metrics, covered, screen.height());
+                // An audio clip's editor has its tools in the panel.
+                let tools = matches!(self.nav.view, View::AudioEditor(_));
                 let (mut regions, strip) = panel::panel_layout(
                     ui.ctx(),
                     screen,
                     grabbed,
-                    strip_n,
+                    (strip_n, tools),
                     &mut self.settings,
                     &mut self.main_screen,
                     &mut self.nav.overlays,
@@ -2573,7 +2571,9 @@ impl HoneydewApp {
                 // like the keyboard) and the playlist keeps the whole view, so the rack, the playlist and the editor
                 // show together. Not with the mixer.
                 let setting = app.settings.clip_editor_below;
-                let wanted = setting && self.nav.view != View::Mixer;
+                // An audio clip's keeps to the split: its tools are in the keys' area.
+                let apart = matches!(self.nav.view, View::Mixer | View::AudioEditor(_));
+                let wanted = setting && !apart;
                 // With the panel hidden or collapsed to its bar there is no keys' area to draw in: the editor is
                 // neither drawn nor opened as the split, and keeps its clip, view and zoom for when the panel is back.
                 let visible = !self.main_screen.panel_hidden && app.regions.keyboard.height() > 0.0;
@@ -2728,23 +2728,18 @@ impl HoneydewApp {
                 let show = app.settings.show_hidden_tracks;
                 row_clip =
                     sample_row::current(app.song, *app.selected, &self.slots.audio_editor, show);
-                let row_slot = |key: ClipKey| key.clip(app.song)?.file.sample.as_deref();
+                let row_slot = row_clip
+                    .and_then(|k: ClipKey| k.clip(app.song)?.file.sample.as_deref().cloned());
+                let row_name = row_slot.as_ref().map_or("", |s| s.name.as_str());
+                let row_page = row_clip.map(|key| {
+                    let editor = &self.slots.audio_editor.editor;
+                    slicing::page(app.song, &app.audio.samples, self.nav.view, editor, key)
+                });
                 let input = ScreenInput {
                     // As the view left it: the editor followed the playlist, or collapsed.
                     view: self.nav.view,
                     can_preview: current.is_some(),
-                    sample_row: row_clip.map(|key| {
-                        let fades = key.clip(app.song).map_or((0, 0), |c| c.fades());
-                        let marks = (self.slots.audio_editor.editor.marks.as_ref())
-                            .filter(|(at, _)| *at == (key.channel, key.lane, key.id))
-                            .map_or(0, |(_, m)| m.len());
-                        sample_row::Row::of(row_slot(key)).on(
-                            self.sample_tab,
-                            fades,
-                            self.slice_sens,
-                            marks,
-                        )
-                    }),
+                    sample_row: row_page.map(|p| Row::of(row_slot.as_ref(), row_name, p)),
                     pads: views::drum_editor::pads_channel(app.song, *app.selected).is_some(),
                     ..input
                 };
@@ -3020,37 +3015,11 @@ impl HoneydewApp {
             (Some(RowAction::Pick), Some(key)) => {
                 self.navigate(Nav::Open(Overlay::ClipSamplePicker(key)));
             }
-            (Some(RowAction::Tab(tab)), _) => self.sample_tab = tab,
-            (Some(RowAction::Detect), Some(key)) => self.detect_slices(key),
-            (Some(RowAction::ClearMarks), _) => self.clear_slice_marks(),
-            (Some(RowAction::SliceClips), Some(key)) => self.slice_to_clips(key, tick),
-            (
-                Some(RowAction::Set {
-                    ctl: sample_row::Ctl::Sens,
-                    v,
-                    ..
-                }),
-                _,
-            ) => {
-                self.slice_sens = v;
+            (Some(RowAction::Tap(ctl)), Some(key)) => {
+                self.tap_tool(key, ctl, ctx.input(|i| i.time).to_bits(), tick);
             }
             (Some(RowAction::Set { ctl, v, done }), Some(key))
-                if matches!(ctl, sample_row::Ctl::FadeIn | sample_row::Ctl::FadeOut) =>
-            {
-                let (fi, fo) = match ctl {
-                    sample_row::Ctl::FadeIn => (Some(v), None),
-                    _ => (None, Some(v)),
-                };
-                if slicing::set_fade(&mut self.song, key, fi, fo) || done {
-                    self.row_drag = !done;
-                    let edit = if done {
-                        SongEdit::Final
-                    } else {
-                        SongEdit::Ongoing
-                    };
-                    self.song_edited(edit, tick);
-                }
-            }
+                if self.set_tool(ctx, key, ctl, v, done, tick) => {}
             (Some(RowAction::Set { ctl, v, done }), Some(key)) => {
                 if sample_row::apply(&mut self.song, key, ctl, v) || done {
                     if matches!(ctl, sample_row::Ctl::Speed | sample_row::Ctl::Sync) {
@@ -3082,6 +3051,7 @@ impl HoneydewApp {
             }
             _ => {}
         }
+        self.audition_slice(ctx, row_clip);
         self.answered(tick);
         // After the navigation: a replaced song resets it.
         match edit {
@@ -3394,7 +3364,7 @@ mod tests {
     mod last_song;
     // Draft pictures of the audio editor's planned warp and slice modes.
     #[cfg(not(target_arch = "wasm32"))]
-    mod draft_audio;
+    mod audio_tools;
     // The surface resized between frames (a phone's rotation; PR #87).
     mod rotation;
     // SONGS' audio files: preview and `Send to playlist` (#106).

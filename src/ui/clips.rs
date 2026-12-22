@@ -32,6 +32,7 @@ use eframe::egui::{
     self, Align2, Color32, FontId, Id, Mesh, Painter, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2,
     pos2, vec2,
 };
+use honeydew_audio::clip_edit::ClipEdit;
 use honeydew_audio::drums::SPEED;
 use honeydew_audio::sample_edit::speed_ratio;
 use honeydew_audio::slicer;
@@ -46,7 +47,8 @@ use crate::song::{
 };
 use crate::theme::{Rgba, Theme, ThemeColors, channel_color};
 use crate::ui::audio_editor::{
-    self, Action, Wave, add_column, columns, stretch_of, stretch_ratio, wave_rows,
+    self, Action, Wave, add_column, columns, stretch_of, stretch_ratio, tools::edit_columns,
+    wave_rows,
 };
 use crate::ui::automation::pop_scale;
 use crate::ui::edit_keys::{self, EditKey};
@@ -2596,6 +2598,8 @@ fn waveform(
     let to = axis.tick(seen.right()).min(end_tick(clip));
     let sound = (wave.end() * ppq).min(lp);
     let rows = wave_rows(area, source.summary.len() > 1);
+    let edit = clip.file.sample.as_deref();
+    let edit = edit.and_then(|s| s.file.edit.as_deref());
     let passes =
         ((from - base) / lp).floor().max(0.0) as u64..((to - base) / lp).ceil().max(0.0) as u64;
     for k in passes {
@@ -2608,16 +2612,16 @@ fn waveform(
         let width = ((axis.x(b) - x0) / px).ceil() as usize;
         let left = (axis.tick(x0) - at) / ppq;
         let span = ((left, beats_per_px), (x0, width));
-        painter.add(wave_mesh(source, wave, &rows, span, px, ink));
+        painter.add(wave_mesh(source, (wave, edit), &rows, span, px, ink));
     }
 }
 
 /// The waveform's columns: `width` device-pixel columns (`px` wide) from `x0`, the first at content beat `left` and
-/// each `beats_per_px` on, of every channel ([`columns`]) about its row of `rows` ([`wave_rows`]), in `ink`. The sample
+/// each `beats_per_px` on, of every channel ([`columns`]; with an `edit`, its warped and sliced ones, [`edit_columns`]) about its row of `rows` ([`wave_rows`]), in `ink`. The sample
 /// strip draws its whole file with them too (Honeydew change, #124).
 pub(crate) fn wave_mesh(
     source: &Waveform,
-    wave: Wave,
+    (wave, edit): (Wave, Option<&ClipEdit>),
     rows: &[(f32, f32)],
     ((left, beats_per_px), (x0, width)): ((f64, f64), (f32, usize)),
     px: f32,
@@ -2625,7 +2629,10 @@ pub(crate) fn wave_mesh(
 ) -> Mesh {
     let mut mesh = Mesh::default();
     for ((samples, summary), &row) in source.channels().zip(rows) {
-        let cols = columns(samples, summary, wave, left, beats_per_px, width);
+        let cols = match edit {
+            Some(e) => edit_columns(samples, summary, wave, e, left, beats_per_px, width),
+            None => columns(samples, summary, wave, left, beats_per_px, width),
+        };
         for (i, peak) in cols.into_iter().enumerate() {
             add_column(&mut mesh, x0 + i as f32 * px, peak, row, px, ink);
         }

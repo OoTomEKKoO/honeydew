@@ -2,7 +2,9 @@
 //! by its rules ([`panel_resize`]):
 //! - a change of rows keeps a collapsed panel collapsed and an open one at least the new bar + 0.75 U;
 //! - the keyboard settings strip shows a hidden panel as it opens, and opens a collapsed one, or one with no keys area
-//!   under it, to min(M, max(recent, c + strip + 6.5 U)); it closes itself once the panel is hidden or collapsed.
+//!   under it, to min(M, max(recent, c + strip + 6.5 U)); it closes itself once the panel is hidden or collapsed;
+//! - in portrait an open panel is at least tall enough for an audio clip's tools while its editor shows
+//!   ([`TOOLS_H`]), and its own height again after.
 
 use eframe::egui;
 
@@ -11,18 +13,20 @@ use crate::settings::Settings;
 use crate::ui::keyboard_settings::{panel_target, strip_height};
 use crate::ui::main_screen::{MainScreen, Regions, bar_rows};
 use crate::ui::panel_resize::{self, Sizes, collapsed};
+use crate::ui::sample_row::TOOLS_H;
 use crate::ui::views::Overlay;
 
 /// The regions of `screen` for the keyboard panel (before the rack and the strip go in), and the open strip's height
 /// in U (0 while closed). `grabbed`: a hand resize let go this frame, which the panel aims at at once. `strip_n`: the
-/// strip's controls for the current channel ([`crate::ui::keyboard_settings::strip_controls`]). The app's settings, its
+/// strip's controls for the current channel ([`crate::ui::keyboard_settings::strip_controls`]). `tools`: an audio clip's
+/// editor is the view. The app's settings, its
 /// keyboard panel and its overlays are the ones it lays out by.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn panel_layout(
     ctx: &egui::Context,
     screen: egui::Rect,
     grabbed: Option<Sizes>,
-    strip_n: usize,
+    (strip_n, tools): (usize, bool),
     s: &mut Settings,
     ms: &mut MainScreen,
     overlays: &mut Vec<Overlay>,
@@ -57,7 +61,12 @@ pub(super) fn panel_layout(
         strip = false;
     }
     ms.strip_open = strip;
-    let target = panel_target(preferred, screen_h, c, m);
+    let open = (preferred * u - c) * m.ppp() > 0.5;
+    let shown = match tools && open && rows > 1 {
+        true => preferred.max(c / u + TOOLS_H),
+        false => preferred,
+    };
+    let target = panel_target(shown, screen_h, c, m);
     // A live height from a taller window (a rotation) is capped at once, not eased down over the screen (#57).
     ms.panel = ms.panel.map(|h| h.min(panel_resize::full(screen_h, c, m)));
     let panel_h = ms.panel_h(ctx, target, m);

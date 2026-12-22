@@ -12,13 +12,13 @@ const U: f32 = 32.0;
 fn level_reads_66_v_to_the_0_6_minus_60_db_and_minus_inf_at_zero() {
     // VOL: v = .25, .5, .75, 1 → −31.3, −16.5, −4.5, +6.0 dB; `%.1f` has no plus sign.
     let cases = [
-        (0.0, "Level: -inf."),
-        (0.25, "Level: -31.3 dB"),
-        (0.5, "Level: -16.5 dB"),
-        (0.75, "Level: -4.5 dB"),
-        (1.0, "Level: 6.0 dB"),
+        (0.0, "-inf."),
+        (0.25, "-31.3 dB"),
+        (0.5, "-16.5 dB"),
+        (0.75, "-4.5 dB"),
+        (1.0, "6.0 dB"),
         // The default slot level is 0 dB; a value that prints as zero has no minus sign.
-        (0.8531, "Level: 0.0 dB"),
+        (0.8531, "0.0 dB"),
     ];
     for (v, text) in cases {
         assert_eq!(level_text(v), text, "{v}");
@@ -28,11 +28,11 @@ fn level_reads_66_v_to_the_0_6_minus_60_db_and_minus_inf_at_zero() {
 #[test]
 fn pan_reads_center_or_the_percent_to_one_side() {
     let cases = [
-        (0.5, "Pan: center"),
-        (0.0, "Pan: 100% left"),
-        (0.25, "Pan: 50% left"),
-        (0.75, "Pan: 50% right"),
-        (1.0, "Pan: 100% right"),
+        (0.5, "center"),
+        (0.0, "100% left"),
+        (0.25, "50% left"),
+        (0.75, "50% right"),
+        (1.0, "100% right"),
     ];
     for (v, text) in cases {
         assert_eq!(pan_text(v), text, "{v}");
@@ -42,15 +42,15 @@ fn pan_reads_center_or_the_percent_to_one_side() {
 #[test]
 fn speed_truncates_48v_minus_24_to_whole_semitones_and_reads_1x_at_zero() {
     let cases = [
-        (0.5, "Speed: 1.0x"),
+        (0.5, "1.0x"),
         // 0.9 of a semitone truncates to none, either way.
-        (0.5 + 0.9 / 48.0, "Speed: 1.0x"),
-        (0.5 - 0.9 / 48.0, "Speed: 1.0x"),
-        (0.53, "Speed: +1 semitone"),
-        (0.47, "Speed: -1 semitone"),
-        (0.75, "Speed: +12 semitones"),
-        (0.0, "Speed: -24 semitones"),
-        (1.0, "Speed: +24 semitones"),
+        (0.5 + 0.9 / 48.0, "1.0x"),
+        (0.5 - 0.9 / 48.0, "1.0x"),
+        (0.53, "+1 st"),
+        (0.47, "-1 st"),
+        (0.75, "+12 st"),
+        (0.0, "-24 st"),
+        (1.0, "+24 st"),
     ];
     for (v, text) in cases {
         assert_eq!(speed_text(v), text, "{v}");
@@ -70,9 +70,9 @@ fn speed_reads_the_semitones_the_engine_plays_on_every_grid_step() {
         };
         assert_eq!(speed_semitones(v), n, "the premise, k = {k}");
         let want = match n {
-            0 => "Speed: 1.0x".to_owned(),
-            1 | -1 => format!("Speed: {n:+} semitone"),
-            _ => format!("Speed: {n:+} semitones"),
+            0 => "1.0x".to_owned(),
+            1 | -1 => format!("{n:+} st"),
+            _ => format!("{n:+} st"),
         };
         assert_eq!(speed_text(v), want, "k = {k}");
     }
@@ -83,20 +83,20 @@ fn a_pitch_past_the_sliders_range_shows_at_its_end() {
     let mut slot = SamplerSlot::default();
     for (st, v) in [(30.0, 1.0), (24.0, 1.0), (-30.0, 0.0), (-12.0, 0.25)] {
         slot.file.pitch_semitones = st;
-        assert_eq!(Row::of(Some(&slot)).pitch, v, "{st}");
+        assert_eq!(Row::of(Some(&slot), "", Page::Clip).pitch, v, "{st}");
     }
 }
 
 #[test]
 fn pitch_rounds_48v_minus_24_and_signs_only_raised_pitches() {
     let cases = [
-        (0.5, "Pitch: 0 semitones"),
+        (0.5, "0 st"),
         // lround: 0.9 of a semitone is one.
-        (0.5 + 0.9 / 48.0, "Pitch: +1 semitone"),
-        (0.5 - 0.9 / 48.0, "Pitch: -1 semitone"),
-        (0.75, "Pitch: +12 semitones"),
-        (0.0, "Pitch: -24 semitones"),
-        (1.0, "Pitch: +24 semitones"),
+        (0.5 + 0.9 / 48.0, "+1 st"),
+        (0.5 - 0.9 / 48.0, "-1 st"),
+        (0.75, "+12 st"),
+        (0.0, "-24 st"),
+        (1.0, "+24 st"),
     ];
     for (v, text) in cases {
         assert_eq!(pitch_text(v), text, "{v}");
@@ -115,7 +115,7 @@ fn slot() -> SamplerSlot {
 
 #[test]
 fn the_row_shows_the_slots_params_pitch_reverse_and_sync() {
-    let row = Row::of(Some(&slot()));
+    let row = Row::of(Some(&slot()), "", Page::Clip);
     assert_eq!(
         row,
         Row {
@@ -128,15 +128,15 @@ fn the_row_shows_the_slots_params_pitch_reverse_and_sync() {
             ..row
         }
     );
-    let values: Vec<f32> = CTLS[1..].iter().map(|&c| row.get(c)).collect();
-    assert_eq!(values, [0.3, 0.25, 0.75, 0.25, 1.0, 1.0]);
+    let fields = [Ctl::Level, Ctl::Pan, Ctl::Speed, Ctl::Pitch];
+    assert_eq!(fields.map(|c| row.get(c)), [0.3, 0.25, 0.75, 0.25]);
     // Any nonzero mode is on.
     let mut odd = slot();
     odd.file.stretch_mode = 7;
-    assert!(Row::of(Some(&odd)).sync);
+    assert!(Row::of(Some(&odd), "", Page::Clip).sync);
     // No slot: the default slot's values (0 dB, centre, 1.0x, no pitch, both off).
-    let none = Row::of(None);
-    assert_eq!(none, Row::of(Some(&SamplerSlot::default())));
+    let none = Row::of(None, "", Page::Clip);
+    assert_eq!(none, Row::of(Some(&SamplerSlot::default()), "", Page::Clip));
     assert_eq!(
         (none.level, none.pan, none.speed, none.pitch),
         (0.8531, 0.5, 0.5, 0.5)
@@ -265,9 +265,9 @@ fn pitch_plus_12_survives_a_save_and_a_load() {
     let read = crate::flm::read(&bytes).expect("reads");
     let slot = read.channels[1].lanes[0].clips[1].file.sample.as_deref();
     assert_eq!(slot.map(|s| s.file.pitch_semitones), Some(12.0));
-    let row = Row::of(slot);
+    let row = Row::of(slot, "", Page::Clip);
     assert_eq!(row.pitch, 0.75);
-    assert_eq!(pitch_text(row.pitch), "Pitch: +12 semitones");
+    assert_eq!(pitch_text(row.pitch), "+12 st");
 }
 
 /// The keys area of the 1170 × 540 screen at U = 32 under the default panel (y 436 … 540).
@@ -275,61 +275,59 @@ fn keyboard() -> Rect {
     crate::ui::main_screen::Regions::new(SCREEN, &crate::ui::offscreen::metrics()).keyboard
 }
 
-#[test]
-fn the_row_is_30_by_2_u_centred_with_2_u_cells_and_four_equal_sliders_at_ppp_1_and_2() {
-    for ppp in [1.0, 2.0] {
-        let m = Metrics::from_pixels_per_point(ppp, DEFAULT_UI_SCALE);
-        assert_eq!(m.u(1.0), U, "ppp {ppp}");
-        let rects = layout(keyboard(), &m);
-        // 960 × 64 points centred in the area 0.35 U under the keys' top (y 447.2 … 540): x 105 … 1065, y 461.6 …
-        // 525.6, the top on a whole device pixel.
-        let centre = (keyboard().top() + 0.35 * U + 540.0) / 2.0;
-        let top = m.round_px(centre - U);
-        assert_eq!(top, if ppp == 1.0 { 462.0 } else { 461.5 });
-        let widths: Vec<f32> = rects.iter().map(|r| r.width()).collect();
-        assert_eq!(
-            widths,
-            [
-                2.0 * U,
-                6.0 * U,
-                6.0 * U,
-                6.0 * U,
-                6.0 * U,
-                2.0 * U,
-                2.0 * U
-            ],
-            "ppp {ppp}"
-        );
-        assert_eq!(rects[0].min, pos2(105.0, top), "ppp {ppp}");
-        assert_eq!(rects[6].max, pos2(1065.0, top + 2.0 * U), "ppp {ppp}");
-        // Side by side, one height.
-        for pair in rects.windows(2) {
-            assert_eq!(pair[0].right(), pair[1].left());
-            assert_eq!(pair[0].y_range(), pair[1].y_range());
-        }
-    }
+/// Every page, with something on it.
+fn pages() -> [Page; 5] {
+    let slices = SliceRow {
+        count: 8,
+        ..SliceRow::default()
+    };
+    [
+        Page::Clip,
+        Page::Warp(WarpRow::default()),
+        Page::Slice(slices),
+        Page::Slice(SliceRow {
+            grid: true,
+            ..slices
+        }),
+        Page::Slice(SliceRow {
+            picked: Some(Slice::new(0.25, 0.5)),
+            ..slices
+        }),
+    ]
 }
 
 #[test]
-fn under_2_u_the_row_sits_at_the_top_of_its_area_and_overflows_below() {
-    // [flex, 2 U, flex] collapses to the row at the top.
+fn a_tall_area_has_the_buttons_over_the_fields_and_a_low_one_all_in_one_row() {
     for ppp in [1.0, 2.0] {
         let m = Metrics::from_pixels_per_point(ppp, DEFAULT_UI_SCALE);
-        // Keys areas 2.35 U tall (the row just fits: centred is the top), 1.25 U (the strip open on a 6 U panel), and
-        // −0.75 U (a 4 U panel: below the panel's bottom).
-        for k in [2.35, 1.25, -0.75] {
-            let keys = Rect::from_min_size(pos2(0.0, 400.0), vec2(1170.0, k * U));
-            let rects = layout(keys, &m);
-            let top = m.round_px(400.0 + 0.35 * U);
-            for r in rects {
-                assert_eq!((r.top(), r.height()), (top, 2.0 * U), "{k} U, ppp {ppp}");
+        for (page, w, h) in (pages().into_iter())
+            .flat_map(|p| [20.0, 41.0, 80.0].map(|w| (p, w)))
+            .flat_map(|(p, w)| [1.5, 2.9, 4.4, TOOLS_H, 11.0].map(|h| (p, w, h)))
+        {
+            let case = format!("{page:?} {w} x {h} U, ppp {ppp}");
+            let keys = Rect::from_min_size(pos2(10.0, 400.0), vec2(w * U, h * U));
+            let rects = layout(Row::of(None, "", page), keys, &m);
+            let tops = |r: &(Ctl, Rect)| r.1.top();
+            let first = rects.iter().map(tops).fold(f32::MAX, f32::min);
+            let rows = 1 + usize::from(rects.iter().any(|r| tops(r) != first));
+            assert_eq!(rows, if h > 4.3 { 2 } else { 1 }, "{case}");
+            for (i, (ctl, r)) in rects.iter().enumerate() {
+                assert!(
+                    r.left() >= keys.left() && r.right() <= keys.right(),
+                    "{case}"
+                );
+                assert!(
+                    r.top() >= keys.top() && r.bottom() <= keys.bottom(),
+                    "{case}"
+                );
+                // A finger's width, and whole device pixels.
+                assert!(r.width() >= 1.8 * U, "{case}: {ctl:?} {r:?}");
+                assert_eq!((r.left() * ppp).fract(), 0.0, "{case}");
+                for (other, o) in &rects[i + 1..] {
+                    assert!(!r.intersects(*o), "{case}: {ctl:?} on {other:?}");
+                }
             }
-            assert_eq!(rects[0].left(), 105.0, "still centred across: {k} U");
         }
-        // Taller, it is centred in the area.
-        let keys = Rect::from_min_size(pos2(0.0, 400.0), vec2(1170.0, 4.35 * U));
-        let centre = 400.0 + 0.35 * U + 2.0 * U;
-        assert_eq!(layout(keys, &m)[0].top(), m.round_px(centre - U));
     }
 }
 
@@ -340,32 +338,21 @@ fn a_keys_area_0_tall_hides_the_row() {
     let nothing = off.frame(vec![], &mut |_, _| {}).len();
     let mut drawn = None;
     let shapes = off.frame(vec![], &mut |ui, cx| {
-        drawn = Some(show(ui, cx, flat, INK, Row::of(None)));
+        drawn = Some(show(ui, cx, flat, INK, Row::of(None, "", Page::Clip)));
     });
     assert_eq!(drawn, Some(None));
     assert_eq!(shapes.len(), nothing);
     // 1 px tall, it draws (below the panel, as any overflow).
     let shapes = off.frame(vec![], &mut |ui, cx| {
-        show(ui, cx, flat.with_min_y(539.0), INK, Row::of(None));
+        show(
+            ui,
+            cx,
+            flat.with_min_y(539.0),
+            INK,
+            Row::of(None, "", Page::Clip),
+        );
     });
     assert!(shapes.len() > nothing);
-}
-
-#[test]
-fn a_narrow_keyboard_area_narrows_the_sliders_on_whole_pixels() {
-    let m = Metrics::from_pixels_per_point(2.0, DEFAULT_UI_SCALE);
-    let area = Rect::from_x_y_ranges(10.0..=(10.0 + 20.3 * U), 0.0..=(4.0 * U));
-    let rects = layout(area, &m);
-    // The row is the area's width (its right edge on a whole device pixel); the cells keep 2 U, and the sliders share
-    // 14.3 U.
-    assert_eq!(rects[0].left(), 10.0);
-    assert_eq!(rects[6].right(), m.round_px(area.right()));
-    assert_eq!(rects[0].width(), 2.0 * U);
-    assert_eq!((rects[5].width(), rects[6].width()), (2.0 * U, 2.0 * U));
-    for r in &rects[1..5] {
-        assert!((r.width() - 14.3 * U / 4.0).abs() <= 0.5, "{r:?}");
-        assert_eq!((r.left() * 2.0).fract(), 0.0, "{r:?}");
-    }
 }
 
 /// The keys area of [`SCREEN`].
@@ -377,14 +364,14 @@ const INK: Color32 = Color32::from_rgb(200, 80, 40);
 
 /// The row as the app keeps it: each `Set` written into a slot and read back, and the actions in order.
 struct Host {
-    row: Row,
+    row: Row<'static>,
     actions: Vec<RowAction>,
 }
 
 impl Host {
     fn new() -> Self {
         Self {
-            row: Row::of(None),
+            row: Row::of(None, "", Page::Clip),
             actions: Vec::new(),
         }
     }
@@ -404,23 +391,27 @@ impl Host {
                 slot.file.reverse = row.reverse;
                 slot.file.stretch_mode = row.sync.into();
                 set(&mut slot, ctl, v);
-                self.row = Row::of(Some(&slot));
+                self.row = Row::of(Some(&slot), "", Page::Clip);
             }
             self.actions.push(action);
         }
     }
 }
 
-fn center(ctl: Ctl) -> Pos2 {
-    let i = CTLS.iter().position(|&c| c == ctl).unwrap();
-    layout(area(), &crate::ui::offscreen::metrics())[i].center()
+/// Where the Clip page has `ctl`.
+fn rect(ctl: Ctl) -> Rect {
+    let row = Row::of(None, "", Page::Clip);
+    let rects = layout(row, area(), &crate::ui::offscreen::metrics());
+    rects.into_iter().find(|r| r.0 == ctl).unwrap().1
 }
 
-/// A quarter of slider `ctl`'s range: its thumb follows the pointer along the track, 1 U shorter than the control.
+fn center(ctl: Ctl) -> Pos2 {
+    rect(ctl).center()
+}
+
+/// A quarter of field `ctl`'s range: over its width, 9 U at least.
 fn quarter(ctl: Ctl) -> Vec2 {
-    let i = CTLS.iter().position(|&c| c == ctl).unwrap();
-    let rect = layout(area(), &crate::ui::offscreen::metrics())[i];
-    vec2((rect.width() - U) / 4.0, 0.0)
+    vec2(rect(ctl).width().max(9.0 * U) / 4.0, 0.0)
 }
 
 #[test]
@@ -465,24 +456,29 @@ fn a_slider_drag_is_ongoing_until_its_release_finishes_it() {
         done: true,
     };
     assert_eq!(last, Some(want));
-    assert_eq!(pitch_text(host.row.pitch), "Pitch: +12 semitones");
+    assert_eq!(pitch_text(host.row.pitch), "+12 st");
 }
 
 #[test]
-fn the_row_shows_each_text_law_in_the_channel_colour_and_the_toggles_lit_when_on() {
+fn the_panel_shows_each_field_s_name_and_value_and_the_toggles_lit_when_on() {
     let (mut off, mut host) = (Offscreen::new(), Host::new());
     host.row.reverse = true;
+    host.row.name = "loop";
     let shapes = off.frame(vec![], &mut host.draw());
     let texts = Offscreen::texts(&shapes);
     let colors = crate::theme::theme_by_id(0).colors;
     let (text, menu_fill) = (colors.text.to_color32(), colors.menu_fill.to_color32());
-    // The toggles' labels are on their discs: on, `menuFill` on `text`; off, `text` on `menuFill`.
+    let pale = text.gamma_multiply(0.7);
+    // On, `menuFill` on `text`; off, `text` on `menuFill`.
     let want = [
-        ("Level: 0.0 dB", INK),
-        ("Pan: center", INK),
-        ("Speed: 1.0x", INK),
-        ("Pitch: 0 semitones", INK),
-        ("REV", menu_fill),
+        ("LEVEL", pale),
+        ("0.0 dB", text),
+        ("center", text),
+        ("1.0x", text),
+        ("0 st", text),
+        ("SAMPLE", pale),
+        ("loop", text),
+        ("REVERSE", menu_fill),
         ("SYNC", text),
     ];
     for (label, color) in want {
@@ -491,4 +487,31 @@ fn the_row_shows_each_text_law_in_the_channel_colour_and_the_toggles_lit_when_on
             "{label}: {texts:?}"
         );
     }
+}
+
+#[test]
+fn a_slice_s_fields_read_what_they_write() {
+    let mut s = Slice::new(0.0, 0.5);
+    let read = |s: Slice, ctl| {
+        let page = Page::Slice(SliceRow {
+            picked: Some(s),
+            count: 2,
+            ..SliceRow::default()
+        });
+        let row = Row::of(None, "", page);
+        text(row, ctl, row.get(ctl))
+    };
+    assert_eq!(read(s, Ctl::SliceGain), "+0.0 dB");
+    assert_eq!(read(s, Ctl::SliceRepeat), "x1");
+    for (ctl, v, says) in [
+        (Ctl::SliceGain, 1.0, "+12.0 dB"),
+        (Ctl::SliceGain, 0.0, "-24.0 dB"),
+        (Ctl::SlicePitch, 0.75, "+12 st"),
+        (Ctl::SliceRepeat, 3.0 / 7.0, "x4"),
+        (Ctl::SliceDecay, 0.4, "40 %"),
+    ] {
+        assert!(set_slice(&mut s, ctl, v));
+        assert_eq!(read(s, ctl), says, "{ctl:?}");
+    }
+    assert!(!set_slice(&mut s, Ctl::Level, 1.0));
 }

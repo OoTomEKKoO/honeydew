@@ -611,8 +611,8 @@ fn the_lane_list_picks_the_envelope_the_grid_edits() {
     assert!(labels.contains(&("VOL".into(), text)), "{labels:?}");
     assert!(labels.contains(&("PAN".into(), ink)));
     assert!(labels.contains(&("SPEED".into(), ink)));
-    // Equal rows down the 1.5 U column below the ruler: PAN in the middle third.
-    rig.click(pos2(24.0, 194.0));
+    // Equal rows down the 1.5 U column below the ruler: PAN is the second of five.
+    rig.click(pos2(24.0, 142.0));
     assert_eq!(rig.ed.lane, 1);
     rig.click(pos2(306.0, 100.0));
     match &rig.take()[..] {

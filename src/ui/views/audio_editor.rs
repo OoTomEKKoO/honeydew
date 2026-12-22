@@ -73,8 +73,13 @@ pub fn show(state: &mut State, ui: &mut egui::Ui, app: &mut AppCtx, channel: usi
             // Its envelope part waits for its audio part: the app makes both, after the save.
             Action::Region { .. } => state.request = Some((at, action)),
             action => {
+                // A plan is another sound under a clip that may be playing: it starts over with it.
+                let plan = matches!(action, Action::Plan(_));
                 if audio_editor::apply(app.song, at, &action) {
-                    app.song_edited(true);
+                    match plan {
+                        true => app.resync_edited(),
+                        false => app.song_edited(true),
+                    }
                 }
             }
         }
