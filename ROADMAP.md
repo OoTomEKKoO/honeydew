@@ -74,6 +74,7 @@ Arc-Knobs in allen Themes plus „Legacy knobs“, vier neue Themes (Session Gra
 - **Trance Delay aufwerten** (M): 3/16-Timing, moderne Oberfläche.
 
 **Erledigt**
+- **Audio-Editor: WARP und SLICE** (22.12., Build 4, wartet auf den Handy-Test): Warp-Marker mit Lupe, Tighten, Swing, Modi; Slices mit eigenen Reglern, Umsortieren, Dice, To Clips, To Pads; Fade-Griffe; große Felder unter der Transportbar.
 - **Slicer-Umbau** (1.12., bestätigt, `de7327d`): Marker von Hand/Raster/Notenwerte, Zoom mit Scrollbalken und FOCUS, ZERO-Einrasten, Slice-Einstellungen live (Gain, Pan, Pitch/Fine, Attack/Decay als S-Kurve, Start/End, Mode, Reverse, NORM), Playheads, Anhören beim Antippen, Drag and Drop bis in den Slicer, neues Sample setzt auf Standard.
 - GM Synth mit Wavetable-Oszillatoren (12 Tabellen, POS A/B, 3D-Vorschau), Mod-Matrix, Hüllkurven mit Zeitachse, Filter mit Zusatztypen und DRIVE, Spektrum, LFO-Notenwerte.
 - Custom-WAV und Single-Cycle-Import (A2).
