@@ -33,7 +33,13 @@ Branch `claude/exciting-johnson-fcsrtx`. Bilder der echten App: `cargo test --li
 - **Fades:** Griffe an den Clip-Enden auf der VOL-Seite (`song/fades.rs`).
 - Die Einstellung „Clip-Editor unten“ gilt nicht für den Audio-Editor (sonst wären die Werkzeuge verdeckt).
 - **Erledigt:** „Hidden“-Leiste unter dem `+` entfernt.
+- **Korrektur (`0b7cf3c`):** Ein fertiger Stretch-Render, der mitten in einem Zug eintraf, teilte dessen Undo-Schritt (von der CI gefunden, zufällig). Der Engine-Neubau dafür ist kein Edit mehr und wartet das Ende des Zugs ab (`stretch_landed`, `History::in_gesture`).
 - **Ideen für später:** Slices per Zufall auch umkehren/wiederholen (DICE-Varianten), Fine-Tune in Cent, Marker im laufenden Song setzen.
+
+### SHARD (Effectrix + Beat Breaker, neues Modul) – NUR ENTWURF, nichts gebaut
+Bilder `prototypes/shard/shard_*.png`, gezeichnet mit `node prototypes/shard/draw.js`. Seiten CUT, FX, GEN, LIVE. Nicht bauen, bis der Besitzer „so bauen“ sagt.
+- **Offene Fragen an den Besitzer:** passt die Aufteilung in vier Seiten; fehlt ein Effekt oder ist einer zu viel (Filter, Resonanz, Pan, Crush, Delay, Freeze); in Stufen bauen (CUT mit Puffer, dann FX, dann GEN und LIVE)?
+- Der Besitzer nennt dafür wieder S-Pen-Eingabe (Zeichnen, Radierer); die war am 30.11. gestrichen worden (`ROADMAP.md`). Vor dem Bau klären.
 
 ### Weitere offene Punkte
 - Workflow-Cleanup-Build 1 (REV spielt weiter, Pegel in der Icon-Zelle, Haptik am Ruler) ist gebaut (`1101c52`), Rückmeldung des Besitzers dazu steht aus.
