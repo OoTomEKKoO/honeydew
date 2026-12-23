@@ -56,7 +56,7 @@ async function render(dir) {
   const font = fs.readFileSync(FONT).toString('base64');
   for (const [n, svg] of Object.entries(pages)) {
     if (only && !n.includes(only)) continue;
-    const w = +svg.match(/width="(\d+)"/)[1], h = +svg.match(/height="(\d+)"/)[1], p = await b.newPage({ viewport: { width: w, height: h }, deviceScaleFactor: 2 });
+    const w = +svg.match(/width="(\d+)"/)[1], h = +svg.match(/height="(\d+)"/)[1], p = await b.newPage({ viewport: { width: w, height: h }, deviceScaleFactor: +process.env.SCALE || 2 });
     await p.setContent(`<style>@font-face{font-family:App;src:url(data:font/ttf;base64,${font})}body{margin:0}svg{display:block}</style>${svg}`);
     await p.evaluate(() => document.fonts.load('20px App')); await p.screenshot({ path: path.join(process.env.OUT || dir, n + '.png') }); await p.close(); console.log(n, h);
   }
