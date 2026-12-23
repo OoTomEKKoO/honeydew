@@ -36,7 +36,18 @@ Branch `claude/exciting-johnson-fcsrtx`. Bilder der echten App: `cargo test --li
 - **Korrektur (`0b7cf3c`):** Ein fertiger Stretch-Render, der mitten in einem Zug eintraf, teilte dessen Undo-Schritt (von der CI gefunden, zufällig). Der Engine-Neubau dafür ist kein Edit mehr und wartet das Ende des Zugs ab (`stretch_landed`, `History::in_gesture`).
 - **Ideen für später:** Slices per Zufall auch umkehren/wiederholen (DICE-Varianten), Fine-Tune in Cent, Marker im laufenden Song setzen.
 
-### DEEP (Eintauchen, Fäden, Familie) und ABSTIMMSEITE – wartet auf die Antworten des Besitzers
+### AUSWAHL DES BESITZERS (23.12., 28 Karten) – noch NICHT bauen, erst kritisch weiterplanen
+- **Will ich (10):** Szenen in der Playlist (erster Tipp wählt aus, zweiter spielt ab, synchron zum Loop-Ende), Rack im unteren Panel,
+  Macros pro Spur („quasi ein Master-Strip für jeden Track, immer da"; muss klar sein, wo im Signalpfad es ansetzt und welche
+  Module betroffen sind), acht Werte an fester Stelle, Motion, Capture, Shape, Spuren aufklappen, Tiefenmesser, Look (**GERÄT** am
+  besten, „so wie heute" bleibt daneben).
+- **Anders (1):** Eintauchen mit zwei Fingern: Idee gut, kollidiert aber mit dem Zoom der Timeline.
+- **Später (5):** Szenen mit Eigenleben, Note-Seite, Punch, XY-Feld, Querformat für zwei Daumen.
+- **Nein (12):** Fäden, Arten zuzuhören, Akkord ändern/alles folgt, Familie, Schichten, Orbit, Roll, Harmony, Glide, Build, Starter-Kits, DeX.
+- **Sein Fazit:** viele coole Ideen, aber noch nicht überzeugt; der Kern des Problems ist nicht angegangen. Der DAW-Workflow ist gut
+  genug; unterwegs ist eine Groovebox besser, um mal eben ein paar Sounds zusammenzuschrauben. Szenen-Ansicht findet er super.
+
+### DEEP (Eintauchen, Fäden, Familie) und ABSTIMMSEITE – beantwortet, siehe oben
 Vierter Entwurf `prototypes/deep`. Das Fragen-Panel war bei so vielen Bildern unpraktisch („jeden Screenshot einzeln vorlegen"),
 darum gibt es eine private Seite „Ideen auswählen" (`prototypes/vote`, Artifact-Slug `cfc789a1-c82e-457d-83b7-62852d99c564`): 28 Karten, je Bild
 plus Will ich / Später / Anders / Nein und Notiz. Sagt der Besitzer „fertig": Sammlung `answers` mit `db_list` lesen, auswerten, daraus
