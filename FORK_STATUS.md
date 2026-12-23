@@ -36,7 +36,7 @@ Branch `claude/exciting-johnson-fcsrtx`. Bilder der echten App: `cargo test --li
 - **Korrektur (`0b7cf3c`):** Ein fertiger Stretch-Render, der mitten in einem Zug eintraf, teilte dessen Undo-Schritt (von der CI gefunden, zufällig). Der Engine-Neubau dafür ist kein Edit mehr und wartet das Ende des Zugs ab (`stretch_landed`, `History::in_gesture`).
 - **Ideen für später:** Slices per Zufall auch umkehren/wiederholen (DICE-Varianten), Fine-Tune in Cent, Marker im laufenden Song setzen.
 
-### DECK (23.12.) – aktueller Entwurf, wartet auf Rückmeldung, NICHT bauen
+### DECK (23.12.) – vom Besitzer gelobt („extrem durchdacht"); Runde 2 (Themes, Regler, Pads, Haptik, Wege) wartet auf Auswahl, NICHT bauen
 Antwort des Besitzers nach der Auswahl: **keine Szenen** (Aufwand groß, Gewinn klein), nicht zwölf Wege für dasselbe. Gewünscht: fester
 Kanalzug je Spur (Filter, EQ usw., immer am selben Ort), Pads statt Klaviatur (er spielt kein Keyboard) mit Sequencer, **P-Locks durch Halten
 und Drehen** (hebt „alles ist Automation“ vom 10.12. auf, falls er DECK zustimmt), Noten leichter auswählen und mit Tasten hoch/runter, Module

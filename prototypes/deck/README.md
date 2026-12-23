@@ -31,3 +31,14 @@ Querformat · 10 Licht, Weg, Klick
 ## Reihenfolge (Vorschlag)
 A Regler, Pads und Knopfreihe im neuen Look mit den vorhandenen Funktionen (abschaltbar) · B Noten-Werkzeug und Auswahl · C Kanalzug ·
 D P-Locks (Prototyp zuerst) · E MOD-Geste · F Module, je zwei pro Build · G Shape und Capture
+
+## Rückmeldung des Besitzers und zweite Runde (`look.js`, Bilder `look_1` bis `look_5`)
+„Extrem durchdacht", gefällt sehr. Wünsche: Haptik extrem genau auf die Bedienung abgestimmt und vielseitig, alle Panels gut erreichbar,
+andere Farben, schönere Knobs und Pads, vorhandene Errungenschaften wie die Wavetable-Ansicht nicht verlieren, nicht alles neu zeichnen.
+- `look_1_themes`: GRAPHIT, NACHTBLAU, BERNSTEIN, PORZELLAN, SALBEI, HONEYDEW. Die Wavetable-Ansicht ist das echte Bild der App
+  (`heute/tint.py` färbt es je Thema). In der App hieße das: ihre festen Farben kommen aus dem Theme (`src/panels/fx/wavetable_osc.rs`).
+- `look_2_regler`: RIFFEL, ALU, CREME, LED. `look_3_pads`: KANTE, SILIKON, PEGEL, GLAS (Empfehlung: KANTE beim Spielen, PEGEL bei Schritten).
+- `look_4_haptik`: Stärke folgt Wert, Lautstärke, Klang. Vorhanden: 15 Muster in `src/haptics.rs`. Neu: `play` braucht eine Stärke je Aufruf.
+- `look_5_wege`: **ersetzt die Anordnung aus Bild 1:** Ansichten (dazu BROWSE) als Tastenreihe über den Reglerseiten statt oben im Display.
+  Tippen = wechseln, halten = kurz hineinschauen, wischen = nächste, aktive Taste nochmal = letzte Ansicht.
+Zeichnen: `SCALE=1.5 node prototypes/deck/look.js [filter]`.
