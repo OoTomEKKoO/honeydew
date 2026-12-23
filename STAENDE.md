@@ -15,6 +15,8 @@ Die APK eines alten Standes lässt sich auch ohne Zurücksetzen neu bauen: GitHu
 
 | Commit | Datum | Was funktioniert | Build |
 |---|---|---|---|
+| `e3e09bd` | 23.12. | **EXPERIMENT, nicht bewährt:** DECK Build 1 (Regler, Schritte, Pads im Hochformat), nur zum Wiederfinden | Lauf 51436985010 |
+| `0b7cf3c` | 23.12. | **Normale App vor dem DECK-Experiment** (Warp und Slice im Audio-Editor); auf Wunsch des Besitzers wiederhergestellt | Lauf 51155777609 |
 | `ae807c6` | 19.12. | **Sting-Abschluss (Cleanup-Build):** weißer LFO-Ring etwas weiter vom Knob, UNI zeigt echte Einseitig-Spanne | Lauf 50460018888 |
 | `4d61bc5` | 18.12. | **Sting 10:** Kreativ entfernt, Drive LP/HP als zwei Knobs (je 0 % außen), alle FX-Knobs und WAVE als LFO-Ziele, Raten-Wechsel-Fix, SOUND/FX eingeklappt auf SEQ-Höhe mit Makro-Knobs, EXPAND-Kachel wie der Würfel, LENGTH Rate links, abgerundete Slider | Lauf 50370864963 |
 | `7b58325` | 17.12. | Sting: stapelbare FX-Plätze, Drive-Band, PAT/SEED nach unten scrubben | Lauf 50342725003 |

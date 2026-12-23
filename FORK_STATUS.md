@@ -36,7 +36,18 @@ Branch `claude/exciting-johnson-fcsrtx`. Bilder der echten App: `cargo test --li
 - **Korrektur (`0b7cf3c`):** Ein fertiger Stretch-Render, der mitten in einem Zug eintraf, teilte dessen Undo-Schritt (von der CI gefunden, zufällig). Der Engine-Neubau dafür ist kein Edit mehr und wartet das Ende des Zugs ab (`stretch_landed`, `History::in_gesture`).
 - **Ideen für später:** Slices per Zufall auch umkehren/wiederholen (DICE-Varianten), Fine-Tune in Cent, Marker im laufenden Song setzen.
 
-### DECK (23.12.) – vom Besitzer gelobt („extrem durchdacht"); Optik in Arbeit: `skin_2` (Anthrazit, weiche Kanten) ist die Grundlage, die Themes aus Runde 2 sind abgelehnt; **Build 1 ist gebaut, Rückmeldung offen**
+### AKTUELLER STAND (zuerst lesen): App = alter Stand, DECK getrennt
+Besitzer nach DECK-Build 1 und dem Entwurf „EIN BILDSCHIRM“: „Ich möchte den alten Stand der App komplett behalten ohne die Änderungen. Parallel möchte ich
+dieses Experiment weiterführen.“ Er ist **verwirrt und überfordert** und weiß selbst nicht, wie guter Workflow für ihn aussieht.
+- **App:** DECK ist komplett zurückgenommen, der Code gleicht `0b7cf3c` (APK Lauf 51155777609). Weiter an ihr nur auf ausdrücklichen Wunsch; nichts vom
+  DECK (auch Regler-Look und Haptik) in die normale App.
+- **Experiment:** DECK-Build 1 liegt im Verlauf bei `e3e09bd` (APK Lauf 51436985010), die Entwürfe in `prototypes/deck/`. Falls es weitergeht: als
+  **eigene App neben Honeydew** (andere App-ID und Name), dafür eigener Branch, den der Besitzer erst erlauben muss. Der Vier-Builds-Plan ruht.
+- **Umgang:** keine großen Fragen-Panels, keine neuen Entwurfsrunden von selbst, höchstens eine kleine Frage auf einmal. Angebot an ihn: beim normalen
+  Benutzen einzelne Sätze schicken, was stört oder Spaß macht; hier unter „Beobachtungen“ sammeln und erst daraus etwas ableiten.
+- **Beobachtungen:** (noch keine)
+
+### DECK (23.12.) – vom Besitzer gelobt („extrem durchdacht"); Optik in Arbeit: `skin_2` (Anthrazit, weiche Kanten) ist die Grundlage, die Themes aus Runde 2 sind abgelehnt; **Build 1 gebaut, aus der App wieder entfernt**
 Antwort des Besitzers nach der Auswahl: **keine Szenen** (Aufwand groß, Gewinn klein), nicht zwölf Wege für dasselbe. Gewünscht: fester
 Kanalzug je Spur (Filter, EQ usw., immer am selben Ort), Pads statt Klaviatur (er spielt kein Keyboard) mit Sequencer, **P-Locks durch Halten
 und Drehen** (hebt „alles ist Automation“ vom 10.12. auf, falls er DECK zustimmt), Noten leichter auswählen und mit Tasten hoch/runter, Module
