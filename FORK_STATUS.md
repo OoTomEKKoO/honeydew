@@ -43,6 +43,12 @@ und Drehen** (hebt „alles ist Automation“ vom 10.12. auf, falls er DECK zust
 ohne Scrollen, modulares Arbeiten ohne Verwaltung, Hardwaregefühl, wenig Knöpfe in der Leiste. Kein Totalumbau ohne Vorteil.
 Entwurf mit Bildern, Risiken und Reihenfolge: `prototypes/deck/README.md`.
 
+**BUILDPLAN (vom Besitzer freigegeben, „baue das mal so“):** vier Builds. **1:** Panel (8 Regler, Tastenreihen, 16 Pads), neue Optik und Regler auch in
+bestehenden Modulen, PLAY / STEPS / EDIT, Regler seitenweise für jedes Modul, Ansichtstasten, Modulreihe, Spurwahl, neue Haptik; STRIP und MOD noch
+ausgeblendet. **2:** P-Locks, MOD-Geste, Kanalzug. **3:** Modulkarten, Kette mit Vorhören, Notenauswahl. **4:** Shape, Capture, Motion, Querformat, Skins.
+Entschieden: Pads **LEISTE**, Modulreihe als **einzelne runde Felder** (nicht wie in `skin_2`), Panel nach der Installation **sofort an**, in den
+Einstellungen abschaltbar.
+
 ### AUSWAHL DES BESITZERS (23.12., 28 Karten) – noch NICHT bauen, erst kritisch weiterplanen
 - **Will ich (10):** Szenen in der Playlist (erster Tipp wählt aus, zweiter spielt ab, synchron zum Loop-Ende), Rack im unteren Panel,
   Macros pro Spur („quasi ein Master-Strip für jeden Track, immer da"; muss klar sein, wo im Signalpfad es ansetzt und welche
