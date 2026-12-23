@@ -525,35 +525,6 @@ impl Regions {
         }
     }
 
-    /// The regions over the DECK, `deck` points tall at the screen's bottom: the content reaches down to it, or to the
-    /// transport bar on it (`bar`), and there are no keys. Without the bar its rect lies below the screen.
-    pub fn over_deck(self, deck: f32, bar: bool) -> Self {
-        let edge = (self.screen.bottom() - deck).max(self.screen.top());
-        let h = self.transport.height();
-        let top = if bar {
-            (edge - h).max(self.screen.top())
-        } else {
-            edge
-        };
-        let to = if bar { top } else { self.screen.bottom() };
-        let down = Vec2::new(0.0, to - self.transport.top());
-        let transport = self.transport.translate(down);
-        let line = Rect::from_x_y_ranges(
-            self.screen.x_range(),
-            transport.bottom()..=transport.bottom(),
-        );
-        Self {
-            area: self.area.with_max_y(top),
-            editor: self.editor.with_max_y(top),
-            rack: self.rack.with_max_y(top),
-            transport,
-            keyboard: line,
-            strip: line,
-            ctrl: self.ctrl.translate(down),
-            ..self
-        }
-    }
-
     /// The regions with the rack slid in by `open` (0 closed … 1 open): the view's width is max(rack left − area left,
     /// 1 U), so the rack only overlaps it below 1 U.
     pub fn with_rack(self, open: f32, m: &Metrics) -> Self {
@@ -571,8 +542,6 @@ impl Regions {
 /// Transient state of the playlist screen.
 #[derive(Default)]
 pub struct MainScreen {
-    /// The DECK is in the panel's place this frame ([`crate::ui::deck`]).
-    pub(crate) over_deck: bool,
     /// Toggled by the play button; the app sends `Play` / `Stop` when it changes.
     pub playing: bool,
     /// The keyboard panel's height in points as last drawn, on its way to the preferred height ([`Self::panel_h`]);
@@ -1632,16 +1601,11 @@ impl MainScreen {
                 self.keyboard_panel(ui, cx, input, regions, actions)
             });
         } else {
-            self.chrome_off(actions);
+            // Hidden: no grab starts, the chord keyboard's notes stop and a bent PITCH springs back.
+            self.zone = None;
+            actions.chord_notes = self.chords.release_all();
+            self.pitch_back(actions);
         }
-    }
-
-    /// No panel this frame (it is hidden, or the DECK is in its place): no grab starts, the chord keyboard's notes stop and a
-    /// bent PITCH springs back.
-    pub(crate) fn chrome_off(&mut self, actions: &mut ScreenActions) {
-        self.zone = None;
-        actions.chord_notes = self.chords.release_all();
-        self.pitch_back(actions);
     }
 
     /// The floating panel buttons, bottom to top as they stack over the rack ([`open_panel_button`]): the
@@ -1672,8 +1636,7 @@ impl MainScreen {
         let rack_open = regions.rack.left() < area.right();
         let mut place = tab_place;
 
-        // The DECK's SOUND key opens the rack; the tab only comes for a file that is dragged onto it.
-        if !rack_open && (!self.over_deck || crate::ui::file_drag::dragging(ui.ctx())) {
+        if !rack_open {
             let pill = rack_tab_pill(regions, place, m);
             let hit = pill.with_max_x(screen.right());
             let icon = (IconId::RackTab, ink);

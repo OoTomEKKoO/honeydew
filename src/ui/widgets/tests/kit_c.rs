@@ -864,22 +864,18 @@ fn an_arc_theme_draws_a_knob_as_a_track_and_a_value_arc() {
     );
     let low = run(true, 0.2, 0.0);
     let high = run(true, 0.9, 0.0);
-    assert_eq!(
-        (low.len(), high.len()),
-        (3, 3),
-        "a value arc, the fluted ring and the cap"
-    );
-    assert_eq!(low[1..], high[1..], "the body is the same");
+    assert_eq!((low.len(), high.len()), (2, 2), "a track and a value arc");
+    assert_eq!(low[0], high[0], "the track is the same");
     assert!(
-        high[0] > low[0],
+        high[1] > low[1],
         "the value arc grows with the value: {low:?} {high:?}"
     );
-    // A bipolar knob at its middle has no value arc, only the body.
-    assert_eq!(run(true, 0.5, 0.5).len(), 2, "{:?}", run(true, 0.5, 0.5));
+    // A bipolar knob at its middle has no value arc, only the track and the pointer.
+    assert_eq!(run(true, 0.5, 0.5).len(), 1, "{:?}", run(true, 0.5, 0.5));
     // Left of the middle it has one, and it is as long as the same distance to the right.
     let (left, right) = (run(true, 0.25, 0.5), run(true, 0.75, 0.5));
-    assert_eq!((left.len(), right.len()), (3, 3));
-    assert_eq!(left[0], right[0]);
+    assert_eq!((left.len(), right.len()), (2, 2));
+    assert_eq!(left[1], right[1]);
 }
 
 /// The modulation ring is drawn on a knob of either style, the classic ring and the arc knob (which once lost it): one more

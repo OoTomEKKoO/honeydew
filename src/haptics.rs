@@ -49,14 +49,6 @@ pub enum Kind {
     Play = 13,
     /// Stop: a click that falls away.
     Stop = 14,
-    /// A deep pad (a kick, a low note): a dull thump, as strong as the hit.
-    PadLow = 15,
-    /// A bright pad (a hi-hat, a high note): a dry tick, as strong as the hit.
-    PadHigh = 16,
-    /// A step set: a click that lands.
-    StepOn = 17,
-    /// A step taken away: a tick that falls off.
-    StepOff = 18,
 }
 
 impl Kind {
@@ -64,9 +56,8 @@ impl Kind {
     pub fn gap(self) -> f64 {
         match self {
             Kind::Tick | Kind::Detent => 0.05,
-            Kind::Key | Kind::PadLow | Kind::PadHigh => 0.035,
+            Kind::Key => 0.035,
             Kind::DragStart | Kind::DragEnd | Kind::On | Kind::Off => 0.08,
-            Kind::StepOn | Kind::StepOff => 0.05,
             _ => 0.12,
         }
     }
@@ -102,20 +93,6 @@ pub fn due(last: Option<f64>, now: f64, gap: f64) -> bool {
 
 /// Plays `kind` unless off, too soon after the last of its kind, or outweighed in this frame.
 pub fn play(ctx: &Context, kind: Kind) {
-    play_at(ctx, kind, 1.0);
-}
-
-/// The part of a pattern's full strength for `amount` (0 to 1: a velocity, a knob's value), in percent. Even the softest hit
-/// is felt, and a value that is no number is full.
-pub fn strength(amount: f32) -> u8 {
-    match amount.is_nan() {
-        true => 100,
-        false => (30.0 + 70.0 * amount.clamp(0.0, 1.0)).round() as u8,
-    }
-}
-
-/// [`play`], as strong as `amount` (0 to 1): the finger feels how hard a pad was hit or how far a knob is up.
-pub fn play_at(ctx: &Context, kind: Kind, amount: f32) {
     let level = ctx.data(|d| d.get_temp::<u8>(level_id())).unwrap_or(0);
     if level == 0 {
         return;
@@ -138,7 +115,7 @@ pub fn play_at(ctx: &Context, kind: Kind, amount: f32) {
                 d.insert_temp(heavy, now);
             }
         });
-        vibrate(kind, level, strength(amount));
+        vibrate(kind, level);
     }
 }
 
@@ -155,38 +132,6 @@ pub fn fine(ctx: &Context) {
 /// A step of a control, a crisper one when it lands on `stop` (an end, the centre or a snap).
 pub fn step(ctx: &Context, stop: bool) {
     play(ctx, if stop { Kind::Detent } else { Kind::Tick });
-}
-
-/// [`step`] of a knob or slider now at `value`: the ticks grow with it, and a stop is always crisp.
-pub fn turn(ctx: &Context, stop: bool, value: f32) {
-    match stop {
-        true => play(ctx, Kind::Detent),
-        false => play_at(ctx, Kind::Tick, value),
-    }
-}
-
-/// A pad that plays MIDI `key` at `velocity` (0 to 1): deep ones thump, bright ones tick.
-pub fn pad(ctx: &Context, key: u8, velocity: f32) {
-    let kind = match key {
-        0..=47 => Kind::PadLow,
-        48..=76 => Kind::Key,
-        _ => Kind::PadHigh,
-    };
-    play_at(ctx, kind, velocity);
-}
-
-/// A drum pad called `name`, hit at `velocity` (0 to 1): a kick thumps, a hi-hat ticks, everything else clicks.
-pub fn drum(ctx: &Context, name: &str, velocity: f32) {
-    let name = name.to_lowercase();
-    let is = |words: &[&str]| words.iter().any(|w| name.contains(w));
-    let kind = if is(&["kick", "bass", "tom", "808", "bd"]) {
-        Kind::PadLow
-    } else if is(&["hat", "hh", "cymbal", "ride", "crash", "shaker", "tamb"]) {
-        Kind::PadHigh
-    } else {
-        Kind::Key
-    };
-    play_at(ctx, kind, velocity);
 }
 
 /// A switch turned to `on`.
@@ -233,11 +178,11 @@ pub fn navigation<T: PartialEq + Clone + Send + Sync + 'static>(ctx: &Context, n
     ctx.data_mut(|d| d.insert_temp(id, now));
 }
 
-fn vibrate(kind: Kind, level: u8, strength: u8) {
+fn vibrate(kind: Kind, level: u8) {
     #[cfg(target_os = "android")]
-    crate::android::haptic(kind as u8, level, strength);
+    crate::android::haptic(kind as u8, level);
     #[cfg(not(target_os = "android"))]
-    let _ = (kind, level, strength);
+    let _ = (kind, level);
 }
 
 #[cfg(test)]
@@ -252,13 +197,6 @@ mod tests {
         assert!(due(Some(1.0), 1.06, gap));
         // A key may repeat faster than a tick; a heavy kind waits longest.
         assert!(Kind::Key.gap() < Kind::Tick.gap() && Kind::Tick.gap() < Kind::Confirm.gap());
-    }
-
-    #[test]
-    fn a_harder_hit_is_felt_harder_and_the_softest_is_still_felt() {
-        assert_eq!((strength(0.0), strength(1.0)), (30, 100));
-        assert!(strength(0.3) < strength(0.6));
-        assert_eq!(strength(f32::NAN), 100);
     }
 
     #[test]

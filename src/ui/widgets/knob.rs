@@ -192,15 +192,12 @@ fn dial_ring(
     let text = colors.text.to_color32();
     let stroke = (ARC_STROKE * d).max(cx.m.t());
     let radius = ARC_RADIUS * d;
-    // The travel: eleven fine marks, the ends and the middle a little longer; the value's arc runs over them.
-    for i in 0..=10 {
-        let (sin, cos) = dot_angle(i as f32 / 10.0).sin_cos();
-        let long = if i % 5 == 0 { 0.034 } else { 0.022 };
-        let mark = |f: f32| center + f * d * vec2(-sin, cos);
-        let ends = [mark(ARC_RADIUS - long), mark(ARC_RADIUS + long)];
-        let line = Stroke::new((0.018 * d).max(cx.m.t()), text.gamma_multiply(0.3));
-        painter.line_segment(ends, line);
-    }
+    // The travel: dim, round at both ends.
+    let track = arc_between(center, radius, 0.0, 1.0);
+    painter.add(PathShape::line(
+        track,
+        Stroke::new(stroke, text.gamma_multiply(0.18)),
+    ));
     // The value, from the rest to where the knob stands.
     let rest = if bipolar { 0.5 } else { 0.0 };
     if (v - rest).abs() > 1e-4 {
@@ -210,20 +207,25 @@ fn dial_ring(
             painter.circle_filled(end, stroke * 0.5, channel);
         }
     }
-    // The body: a fluted ring and a domed cap (`ui::deck::skin`), the same in every card and on the DECK.
+    // The body: solid and a little lighter than the panel, with a soft light from above and a dark rim; brighter while touched.
     let body = ARC_BODY * d;
-    let shown = match (lit, touched) {
-        (_, true) => 1.0,
-        (true, false) => 0.4,
-        _ => 0.0,
-    };
-    let skin = &crate::ui::deck::skin::ANTHRACITE;
-    crate::ui::deck::skin::knob_body(painter, center, body, skin, channel, shown);
-    // A knob that is being turned shines a little.
-    if touched && (v - rest).abs() > 1e-4 {
-        let glow = arc_between(center, radius, rest, v);
-        let halo = Stroke::new(stroke * 2.6, channel.gamma_multiply(0.22));
-        painter.add(PathShape::line(glow, halo));
+    painter.circle_filled(center, body, colors.menu_fill.to_color32());
+    painter.circle_filled(
+        center - vec2(0.0, 0.04 * d),
+        body * 0.85,
+        Color32::from_white_alpha(9),
+    );
+    painter.circle_stroke(
+        center,
+        body,
+        Stroke::new(
+            cx.m.t() * 0.8,
+            colors.background.to_color32().gamma_multiply(0.9),
+        ),
+    );
+    if lit {
+        let wash = if touched { WASH * 2.0 } else { WASH };
+        painter.circle_filled(center, body, channel.gamma_multiply(wash));
     }
     // The pointer.
     let (sin, cos) = dot_angle(v).sin_cos();
@@ -304,31 +306,6 @@ pub fn knob(
     ui.painter()
         .galley(center - galley.size() / 2.0, galley, c.channel);
     response
-}
-
-/// A knob of the DECK in `c.rect`, all of which takes the touch: the dial `d` across at `center` (always the arc knob), the
-/// label and the value the caller's. Returns whether it is touched, by whichever finger, besides the response.
-pub fn deck_knob(
-    ui: &mut Ui,
-    cx: &UiCtx,
-    c: &Control,
-    value: &mut f32,
-    (center, d): (Pos2, f32),
-    display: impl Fn(f32) -> String,
-) -> (Response, bool) {
-    let (response, v) = drag_control(ui, cx, c, value, Law::Knob(1.0), &display);
-    let other = super::other_finger_on(ui, c.id);
-    let touched = primary_down_on(ui, &response) || other;
-    dial_ring(
-        ui,
-        cx,
-        center,
-        d,
-        v,
-        (c.channel, c.bipolar),
-        (touched, touched),
-    );
-    (response, touched)
 }
 
 /// The caption column of a drum-strip knob, in U.

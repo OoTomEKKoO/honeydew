@@ -391,10 +391,6 @@ pub struct Settings {
     /// restarts.
     #[serde(rename = "clipEditorBelow")]
     pub clip_editor_below: bool,
-    /// The DECK (our own key): in portrait, eight knobs, the pages and sixteen pads in place of the transport bar and the
-    /// keyboard ([`crate::ui::deck`]). On by default.
-    #[serde(rename = "deck")]
-    pub deck: bool,
     /// PROJECT's `Write tags on export` (our own key; #139): an audio render writes the song's title, author and other
     /// tag fields into the file ([`crate::project_files::export::tags`]). On by default.
     #[serde(rename = "writeTagsOnExport")]
@@ -504,7 +500,6 @@ impl Default for Settings {
             picker_keys: true,
             rack_tab_place: 0.5,
             clip_editor_below: false,
-            deck: true,
             write_tags: true,
             input_gain_db: 0.0,
             value_bubble: true,
@@ -986,7 +981,6 @@ mod tests {
             picker_keys: !d.picker_keys,
             rack_tab_place: 0.25,
             clip_editor_below: !d.clip_editor_below,
-            deck: !d.deck,
             write_tags: !d.write_tags,
             input_gain_db: 6.5,
             value_bubble: !d.value_bubble,
@@ -1247,7 +1241,6 @@ mod tests {
                 "classicTextDialog",
                 "clipEditorBelow",
                 "continuousScroll",
-                "deck",
                 "demoSongsVersion",
                 "editorRibbonShift",
                 "enableAnimations",

@@ -8,7 +8,6 @@ use crate::theme::Theme;
 pub mod add_channel_menu;
 pub mod buttons;
 pub mod clips;
-pub mod deck;
 pub mod drum_grid;
 pub mod drums;
 pub mod graph_lane;
