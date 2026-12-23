@@ -45,7 +45,7 @@ function sceneButton(x, y, on) { put(`<circle cx="${x}" cy="${y}" r="31" fill="$
 const head = (t, s) => { text(50, 62, t, 54, '#fff', 'start'); text(50, 122, s, 31, C.dim, 'start'); };
 const cap = (x, y, t, s) => { text(x, y, t, 34, '#fff', 'start'); if (s) text(x, y + 44, s, 25, C.dim, 'start'); };
 function points(y, list, w = 1960) { list.forEach(([a, b], i) => { put(`<circle cx="74" cy="${y + 6}" r="25" fill="#fff"/>`); text(74, y + 6, i + 1, 27, '#111'); text(122, y + 6, a, 34, '#fff', 'start'); y += 50; for (const l of wrap(b, 122)) { text(122, y, l, 28, '#b4b7c1', 'start'); y += 40; } y += 24; }); return y + 10; }
-const mark = (x, y, n) => { put(`<circle cx="${x}" cy="${y}" r="25" fill="#fff" stroke="#111" stroke-width="5"/>`); text(x, y, n, 27, '#111'); };
+const mark = (x, y, n) => { if (process.env.PLAIN) return; put(`<circle cx="${x}" cy="${y}" r="25" fill="#fff" stroke="#111" stroke-width="5"/>`); text(x, y, n, 27, '#111'); };
 
 // The rack in the panel: the chain, the picked module's real card, and the macros.
 function rackPanel(x, y, w, h) {
@@ -54,4 +54,25 @@ function rackPanel(x, y, w, h) {
   crop('rack', 60, 58, 740, 374, x + 12, y + 88, w - 24); const cy = y + 88 + (w - 24) * 374 / 740;
   const ky = cy + 10, kh = y + h - ky; if (kh > 120) { rect(x + 14, ky, w - 28, kh - 12, 14, SEL); ['CUTOFF', 'GROWL', 'DECAY', 'SPACE', 'WIDTH', 'DIRT'].forEach((n, i) => knob(x + 14 + (w - 28) * (i + .5) / 6, ky + kh * .58, Math.min(42, kh * .27, w * .058), n, [.62, .3, .45, .2, .5, .35][i], M)); }
 }
-module.exports = { BG, ROW, SEL, BOX, INK, R, M, Y, P, GR, L, DR, BA, CH, LE, TRACKS, defs, crop, tri, phone, clip, scenes, sceneButton, head, cap, points, mark, rackPanel };
+const DARK = '#17181b', DIM = '#6c7079';
+const dot = (x, y, r, f, extra = '') => put(`<circle cx="${x}" cy="${y}" r="${r}" fill="${f}" ${extra}/>`);
+// Where a finger rests.
+const finger = (x, y) => { dot(x, y, 54, '#fff', 'opacity=".10"'); dot(x, y, 38, '#fff', 'opacity=".22"'); dot(x, y, 38, 'none', 'stroke="#fff" stroke-width="3"'); };
+const rep = (notes, k) => [...Array(k).keys()].flatMap(i => notes.map(([a, l, v]) => [(a + i) / k, l / k, v]));
+
+// A track's icon from a frame that shows it unselected; the selected ones the frames lack are drawn.
+function icon(i, x, y, c, on) {
+  if (!on) return crop(i == 1 ? 'roll' : 'drums', 12, 72 + i * 86, 62, 78, x + 12, y); if (i == 1 || i == 2) return crop(i == 1 ? 'drums' : 'roll', 12, 72 + i * 86, 62, 78, x + 12, y);
+  if (!i) return [14, 26, 10, 18].forEach((h, k) => rect(x + 30 + k * 7, y + 52 - h, 4, h, 1, DARK)); rect(x + 29, y + 26, 28, 26, 3, DARK); for (let k = 0; k < 3; k++) rect(x + 32 + k * 8, y + 38, 6, 11, 1, c); 
+}
+// The timeline with a full song, as the app draws it.
+function timeline(x, y, w, { sel = 1, bars = 4, at = .4, extra, clips } = {}) {
+  const B = (w - 90) / bars, X = b => x + 88 + b * B; rect(x, y, w, 72, 0, ROW); rect(x, y, 86, 72, 0, BG); crop('closed', 8, 0, 72, 68, x + 7, y + 2);
+  for (let i = 0; i < bars * 4; i++) line(X(i / 4), y + (i % 4 ? 50 : 14), X(i / 4), y + 68, BOX, 2); for (let i = 0; i < bars; i++) text(X(i) + 12, y + 24, i + 1, 19, C.dim, 'start'); rect(x + 86, y + 68, w - 86, 3, 0, BOX);
+  TRACKS.forEach(([, c, r], i) => { const Y = y + 72 + i * 86, on = i == sel; rect(x, Y, 86, 84.5, 0, on ? c : SEL); icon(i, x, Y + 3, c, on); rect(x + 86, Y, w - 86, 84.5, 0, on ? SEL : ROW); for (let k = 0; k < bars * 4; k++) line(X(k / 4), Y, X(k / 4), Y + 84, BG, k % 4 ? 1 : 3); });
+  const put1 = (t, a, b, name, notes, c, o) => clip(X(a) + 2, y + 72 + t * 86 + 2, (b - a) * B - 4, 80, [name, notes], c, o);
+const all = clips || [[1, 0, 2, 'Drums', rep(DR(2), 2), R], [1, 2, 4, 'Drums 2', rep(DR(2), 2), R], [2, 0, 4, 'Velvet Sub', rep(BA(0), 4), M], [3, 0, 4, 'Glass Tines', rep(CH(0), 2), Y], [4, 1, 2, 'Reverb', 'auto', P], ...extra ? [] : [[5, 2, 4, 'Skyline', rep(LE(0), 2), GR]]]; all.forEach(c => put1(...c)); if (extra) extra(put1, X, i => y + 72 + i * 86);
+  line(X(at * bars), y, X(at * bars), y + 72 + 6 * 86, INK, 4); return y + 72 + 6 * 86;
+}
+const barRow = (x, y) => { crop('drums', 0, 1022, 860, 148, x, y); rect(x + 150, y + 70, 76, 78, 0, ROW); crop('closed', 156, 1740, 70, 76, x + 156, y + 74); };
+module.exports = { DARK, DIM, dot, finger, rep, icon, timeline, barRow, BG, ROW, SEL, BOX, INK, R, M, Y, P, GR, L, DR, BA, CH, LE, TRACKS, defs, crop, tri, phone, clip, scenes, sceneButton, head, cap, points, mark, rackPanel };

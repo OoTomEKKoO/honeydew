@@ -1,27 +1,6 @@
 // Draws the PLAY drafts (third idea: playing surfaces) into real frames of the app: node prototypes/play/draw.js [filter]
 const { C, put, rect, text, line, pathd, knob, page, render } = require('../kit');
-const { BG, ROW, SEL, BOX, INK, R, M, Y, P, GR, L, DR, BA, CH, LE, TRACKS, defs, crop, tri, phone, clip, scenes, sceneButton, head, cap, points, mark, rackPanel } = require('../session/parts');
-const DARK = '#17181b', DIM = '#6c7079';
-const dot = (x, y, r, f, extra = '') => put(`<circle cx="${x}" cy="${y}" r="${r}" fill="${f}" ${extra}/>`);
-// Where a finger rests.
-const finger = (x, y) => { dot(x, y, 54, '#fff', 'opacity=".10"'); dot(x, y, 38, '#fff', 'opacity=".22"'); dot(x, y, 38, 'none', 'stroke="#fff" stroke-width="3"'); };
-const rep = (notes, k) => [...Array(k).keys()].flatMap(i => notes.map(([a, l, v]) => [(a + i) / k, l / k, v]));
-
-// A track's icon from a frame that shows it unselected; the selected ones the frames lack are drawn.
-function icon(i, x, y, c, on) {
-  if (!on) return crop(i == 1 ? 'roll' : 'drums', 12, 72 + i * 86, 62, 78, x + 12, y); if (i == 1 || i == 2) return crop(i == 1 ? 'drums' : 'roll', 12, 72 + i * 86, 62, 78, x + 12, y);
-  if (!i) return [14, 26, 10, 18].forEach((h, k) => rect(x + 30 + k * 7, y + 52 - h, 4, h, 1, DARK)); rect(x + 29, y + 26, 28, 26, 3, DARK); for (let k = 0; k < 3; k++) rect(x + 32 + k * 8, y + 38, 6, 11, 1, c); 
-}
-// The timeline with a full song, as the app draws it.
-function timeline(x, y, w, { sel = 1, bars = 4, at = .4, extra } = {}) {
-  const B = (w - 90) / bars, X = b => x + 88 + b * B; rect(x, y, w, 72, 0, ROW); rect(x, y, 86, 72, 0, BG); crop('closed', 8, 0, 72, 68, x + 7, y + 2);
-  for (let i = 0; i < bars * 4; i++) line(X(i / 4), y + (i % 4 ? 50 : 14), X(i / 4), y + 68, BOX, 2); for (let i = 0; i < bars; i++) text(X(i) + 12, y + 24, i + 1, 19, C.dim, 'start'); rect(x + 86, y + 68, w - 86, 3, 0, BOX);
-  TRACKS.forEach(([, c, r], i) => { const Y = y + 72 + i * 86, on = i == sel; rect(x, Y, 86, 84.5, 0, on ? c : SEL); icon(i, x, Y + 3, c, on); rect(x + 86, Y, w - 86, 84.5, 0, on ? SEL : ROW); for (let k = 0; k < bars * 4; k++) line(X(k / 4), Y, X(k / 4), Y + 84, BG, k % 4 ? 1 : 3); });
-  const put1 = (t, a, b, name, notes, c, o) => clip(X(a) + 2, y + 72 + t * 86 + 2, (b - a) * B - 4, 80, [name, notes], c, o);
-  put1(1, 0, 2, 'Drums', rep(DR(2), 2), R); put1(1, 2, 4, 'Drums 2', rep(DR(2), 2), R); put1(2, 0, 4, 'Velvet Sub', rep(BA(0), 4), M); put1(3, 0, 4, 'Glass Tines', rep(CH(0), 2), Y); put1(4, 1, 2, 'Reverb', 'auto', P); if (!extra) put1(5, 2, 4, 'Skyline', rep(LE(0), 2), GR); if (extra) extra(put1, X, i => y + 72 + i * 86);
-  line(X(at * bars), y, X(at * bars), y + 72 + 6 * 86, INK, 4); return y + 72 + 6 * 86;
-}
-const barRow = (x, y) => { crop('drums', 0, 1022, 860, 148, x, y); rect(x + 150, y + 70, 76, 78, 0, ROW); crop('closed', 156, 1740, 70, 76, x + 156, y + 74); };
+const { BG, ROW, SEL, BOX, INK, R, M, Y, P, GR, L, DR, BA, CH, LE, TRACKS, defs, crop, tri, phone, clip, scenes, sceneButton, head, cap, points, mark, rackPanel, DARK, DIM, dot, finger, timeline, barRow } = require('../session/parts');
 const SURF = ['KEYS', 'ROLL', 'HARMONY', 'GLIDE', 'BUILD'];
 // The panel's head: which surface it shows, and CAPTURE, always in the same corner.
 function surfBar(x, y, w, on, c, lit) { rect(x, y, w, 80, 0, BG); const cw = (w - 28 - 170) / 5; SURF.forEach((s, i) => { rect(x + 10 + i * cw, y + 10, cw - 8, 60, 10, s == on ? c : SEL); text(x + 10 + i * cw + (cw - 8) / 2, y + 40, s, 18, s == on ? DARK : C.text); }); rect(x + w - 172, y + 10, 162, 60, 10, lit ? '#fff' : 'none', `stroke="${INK}" stroke-width="2.5"`); dot(x + w - 148, y + 40, 8, lit ? R : INK); text(x + w - 130, y + 40, 'CAPTURE', 18, lit ? DARK : C.text, 'start'); }

@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Ideen auswählen</title>
+<meta name="claude:search" content="Abstimmseite für Entwürfe einer Musik-App. Jede Idee ist eine Karte mit Bild, kurzer Erklärung und Antwortknöpfen, dazu Platz für eine Notiz. Am Ende eine Übersicht aller Antworten. Dunkel, für das Handy gemacht. Auch: Umfrage, Feature-Voting, Karten.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Open+Sans:wdth,wght@80..100,500..700&display=swap">
+<style>
+:root{color-scheme:dark;--bg:#17181b;--bar:#202226;--key:#292c31;--ink:#eceef2;--dim:#a6aab4;--yes:#2cf0a8;--later:#eae53c;--other:#5cb8ff;--no:#ff5a63}
+*{box-sizing:border-box;min-width:0}[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:500 16px/1.5 "Open Sans",system-ui,sans-serif;font-stretch:87%;overflow-x:clip}
+button{font:inherit;font-weight:600;color:var(--ink);background:var(--key);border:0;border-radius:10px;min-height:48px;padding:8px 14px;cursor:pointer}
+button:focus-visible,textarea:focus-visible{outline:3px solid #fff;outline-offset:2px}
+header{position:sticky;top:0;z-index:2;background:var(--bar);padding:10px 16px}
+header div{max-width:760px;margin:auto;display:flex;align-items:center;gap:12px}
+#where{flex:1;font-size:15px;color:var(--dim)}#where b{color:var(--ink)}
+#dots{gap:3px;margin-top:8px}#dots i{flex:1;height:6px;border-radius:2px;background:#3a3e45}#dots i.at{outline:2px solid #fff}
+main{max-width:760px;margin:auto;padding:0 16px 120px}
+#shot{display:block;width:calc(100% + 32px);margin:0 -16px;padding:0;background:#0e0f11;border-radius:0;position:relative}
+#shot img{display:block;width:100%;height:auto;max-height:52vh;object-fit:contain}
+#shot span{display:block;text-align:right;padding:4px 16px;font-size:14px;color:var(--dim)}
+h1{font-size:27px;line-height:1.15;margin:18px 0 6px;font-weight:700;text-wrap:balance}p{margin:0 0 16px;color:#d2d5dc;max-width:62ch}
+#pick{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}#pick button{padding:8px 4px;min-height:60px}
+[aria-pressed=true]{color:#101214}
+[data-v=yes][aria-pressed=true]{background:var(--yes)}[data-v=later][aria-pressed=true]{background:var(--later)}[data-v=other][aria-pressed=true]{background:var(--other)}[data-v=no][aria-pressed=true]{background:var(--no)}
+#ask{margin-top:18px}#ask p,label{display:block;font-weight:600;color:var(--ink);margin:0 0 8px}#ask div{display:flex;flex-wrap:wrap;gap:8px}#ask button[aria-pressed=true]{background:#fff}
+label{margin-top:18px}textarea{width:100%;min-height:76px;background:var(--bar);color:var(--ink);border:2px solid #3a3e45;border-radius:10px;padding:10px 12px;font:inherit;font-size:16px;resize:vertical}
+footer{position:fixed;inset:auto 0 0;background:var(--bar);padding:10px 16px}footer div{max-width:760px;margin:auto;display:grid;grid-template-columns:1fr 2fr;gap:8px}
+#next{background:var(--ink);color:#101214}
+#saved{font-size:14px;color:var(--dim);margin:10px 0 0;min-height:21px}
+#zoom{position:fixed;inset:0;z-index:5;background:#000;overflow:auto}#zoom img{display:block;margin:auto;max-width:none}#zoom button{position:fixed;right:12px;bottom:16px;background:#fff;color:#101214}
+#list h2{font-size:18px;margin:26px 0 8px}#list button{display:flex;align-items:center;gap:12px;width:100%;text-align:left;margin-bottom:6px;background:var(--bar)}#list img{width:64px;height:48px;object-fit:cover;object-position:top;border-radius:6px;flex:none}#list span{flex:1}#list small{display:block;color:var(--dim);font-weight:500;font-size:14px;overflow-wrap:anywhere}#list em{font-style:normal;font-size:14px;border-radius:6px;padding:3px 8px;background:#3a3e45;flex:none}
+em.yes{background:var(--yes)!important;color:#101214}em.later{background:var(--later)!important;color:#101214}em.other{background:var(--other)!important;color:#101214}em.no{background:var(--no)!important;color:#101214}
+@media(max-width:380px){#pick{grid-template-columns:1fr 1fr}}
+</style></head><body>
+<header><div><span id="where"></span><button id="all">Übersicht</button></div><div id="dots" aria-hidden="true"></div></header>
+<main>
+<section id="card"><button id="shot" aria-label="Bild vergrößern"><img id="img" alt=""><span>Tippen vergrößert</span></button>
+<h1 id="title"></h1><p id="text"></p>
+<div id="pick"><button data-v="yes">Will ich</button><button data-v="later">Später</button><button data-v="other">Anders</button><button data-v="no">Nein</button></div>
+<div id="ask"></div>
+<label for="note">Notiz (wenn du magst)</label><textarea id="note" placeholder="Was gefällt dir, was soll anders sein?"></textarea></section>
+<section id="list" hidden><h1>Deine Auswahl</h1><p id="sum"></p><div id="rows"></div><label for="free">Fehlt etwas? Was ist dir am wichtigsten?</label><textarea id="free"></textarea><p style="margin-top:18px">Alles ist gespeichert. Schreib im Chat einfach „fertig", dann lese ich deine Antworten und baue daraus den gemeinsamen Entwurf.</p><button id="copy">Antworten kopieren</button></section>
+<div id="saved" role="status"></div>
+</main>
+<footer><div><button id="prev">Zurück</button><button id="next">Weiter</button></div></footer>
+<div id="zoom" role="dialog" aria-label="Bild groß" hidden><img alt=""><button>Schließen</button></div>
+<script>
+{
+const CARDS = /*CARDS*/[];
+const $ = id => document.getElementById(id), NAMES = { yes: 'Will ich', later: 'Später', other: 'Anders', no: 'Nein' }, COLS = { yes: '#2cf0a8', later: '#eae53c', other: '#5cb8ff', no: '#ff5a63' }, KEY = 'ideen-v1';
+let st = { i: 0, a: {} }, db = null, tried = false; const busy = {}, again = {}, timers = {}, unsent = new Set();
+const keep = () => { try { localStorage.setItem(KEY, JSON.stringify(st)); } catch {} };
+const status = s => $('saved').textContent = s;
+const el = (t, s, c) => { const e = document.createElement(t); if (s) e.textContent = s; if (c) e.className = c; return e; };
+// One write at a time an answer; a change that comes meanwhile goes out after it.
+async function send(id) {
+  if (!db) { unsent.add(id); if (tried) status('Nur auf diesem Gerät gespeichert. Am Ende „Antworten kopieren" nutzen.'); return; }
+  if (busy[id]) { again[id] = 1; return; } busy[id] = 1; status('Speichert …');
+  try { await db.doc('answers/' + id).set({ ...st.a[id] }); unsent.delete(id); status(unsent.size ? 'Speichert …' : 'Gespeichert'); } catch { unsent.add(id); status('Nicht gespeichert, neuer Versuch bei der nächsten Antwort.'); }
+  busy[id] = 0; if (again[id]) { again[id] = 0; send(id); }
+}
+function change(id, patch, wait) { st.a[id] = { pick: '', extra: [], note: '', ...st.a[id], ...patch, at: Date.now() }; keep(); clearTimeout(timers[id]); const go = () => { [...unsent].filter(u => u != id).forEach(send); send(id); }; if (wait) { unsent.add(id); timers[id] = setTimeout(go, 700); } else go(); marks(); }
+function marks() { [...$('dots').children].forEach((d, k) => { d.style.background = COLS[(st.a[CARDS[k].id] || {}).pick] || ''; d.className = k == st.i ? 'at' : ''; }); }
+function show(top = true) {
+  const end = st.i >= CARDS.length; $('card').hidden = end; $('list').hidden = !end; $('prev').disabled = !st.i; $('next').hidden = end; $('all').hidden = end; keep(); marks(); if (top) scrollTo(0, 0); $('where').replaceChildren(); if (end) { $('where').append('Fertig'); return list(); }
+  const c = CARDS[st.i], a = st.a[c.id] || {}; $('where').append(el('b', c.group), ' · ' + (st.i + 1) + ' von ' + CARDS.length); if ($('img').dataset.id != c.id) { $('img').dataset.id = c.id; $('img').src = 'img/' + c.id + '.jpg'; } $('img').width = c.w; $('img').height = c.h; $('img').alt = 'Entwurf: ' + c.title; $('title').textContent = c.title; $('text').textContent = c.text;
+  for (const b of $('pick').children) b.setAttribute('aria-pressed', a.pick == b.dataset.v); $('ask').replaceChildren();
+  if (c.ask) { const row = el('div'); for (const o of c.ask.o) { const b = el('button', o), x = a.extra || []; b.setAttribute('aria-pressed', x.includes(o)); b.onclick = () => { const was = (st.a[c.id] || {}).extra || [], on = was.includes(o); change(c.id, { extra: on ? was.filter(q => q != o) : c.ask.many ? [...was, o] : [o] }); show(false); }; row.append(b); } $('ask').append(el('p', c.ask.q + (c.ask.many ? ' Mehrere möglich.' : '')), row); }
+  if (document.activeElement != $('note')) $('note').value = a.note || ''; if (CARDS[st.i + 1]) new Image().src = 'img/' + CARDS[st.i + 1].id + '.jpg'; $('next').textContent = st.i == CARDS.length - 1 ? 'Zur Übersicht' : a.pick ? 'Weiter' : 'Überspringen';
+}
+function list() {
+  const n = k => CARDS.filter(c => (st.a[c.id] || {}).pick == k).length, open = CARDS.filter(c => !(st.a[c.id] || {}).pick).length; $('sum').textContent = `${n('yes')} will ich, ${n('later')} später, ${n('other')} anders, ${n('no')} nein` + (open ? `, ${open} noch offen` : '') + '. Tippen führt zurück zur Karte.'; $('rows').replaceChildren(); let g = '';
+  CARDS.forEach((c, k) => { if (c.group != g) $('rows').append(el('h2', g = c.group)); const a = st.a[c.id] || {}, b = el('button'), i = el('img'), s = el('span', c.title), more = [(a.extra || []).join(', '), a.note].filter(Boolean).join(' · '); i.src = 'img/' + c.id + '.jpg'; i.alt = ''; i.loading = 'lazy'; if (more) s.append(el('small', more)); b.append(i, s, el('em', NAMES[a.pick] || 'Offen', a.pick)); b.onclick = () => { st.i = k; show(); }; $('rows').append(b); });
+  if (document.activeElement != $('free')) $('free').value = (st.a._free || {}).note || '';
+}
+$('dots').append(...CARDS.map(() => el('i')));
+$('pick').onclick = e => { const v = e.target.dataset.v; if (!v) return; const id = CARDS[st.i].id; change(id, { pick: (st.a[id] || {}).pick == v ? '' : v }); show(false); };
+$('note').oninput = () => change(CARDS[st.i].id, { note: $('note').value }, true); $('free').oninput = () => change('_free', { note: $('free').value }, true);
+const leave = () => document.activeElement && document.activeElement.blur();
+$('next').onclick = () => { leave(); st.i++; show(); }; $('prev').onclick = () => { leave(); st.i = Math.max(0, st.i - 1); show(); }; $('all').onclick = () => { leave(); st.i = CARDS.length; show(); };
+$('shot').onclick = () => { const c = CARDS[st.i], z = $('zoom'), i = z.firstElementChild; i.src = $('img').src; i.style.width = Math.max(innerWidth, Math.min(c.w, innerWidth * 2.2)) + 'px'; z.hidden = false; z.scrollTo(0, 0); z.lastElementChild.focus(); };
+const shut = () => { if (!$('zoom').hidden) { $('zoom').hidden = true; $('shot').focus({ preventScroll: true }); } }; $('zoom').lastElementChild.onclick = shut; addEventListener('keydown', e => { if (e.key == 'Escape') shut(); });
+$('copy').onclick = async () => { const t = CARDS.map(c => { const a = st.a[c.id] || {}; return c.title + ': ' + [NAMES[a.pick] || 'offen', (a.extra || []).join(', '), a.note].filter(Boolean).join(' | '); }).concat((st.a._free || {}).note || []).join('\n'); try { await navigator.clipboard.writeText(t); status('Kopiert. Du kannst es im Chat einfügen.'); } catch { status('Kopieren ging hier nicht.'); } };
+const start = d => { let l = null; try { l = JSON.parse(localStorage.getItem(KEY)); } catch {} for (const s of [l, d]) if (s && s.a) { st.i = Math.min(CARDS.length, s.i | 0); for (const k in s.a) if (!st.a[k] || s.a[k].at > st.a[k].at) st.a[k] = s.a[k]; } show(); };
+const hot = window.claude && window.claude.hot; if (hot && hot.snapshot) hot.snapshot(() => st); hot && hot.ready ? hot.ready(start) : start(hot && hot.data);
+(async () => {
+  let got = null; try { got = window.claude && window.claude.use ? await window.claude.use('db') : null; } catch {} tried = true;
+  if (!got) { if (unsent.size) send([...unsent][0]); return; }
+  try { const s = await got.collection('answers').limit(100).get(); const seen = {}; s.docs.forEach(x => { const v = x.data(); seen[x.id] = v.at; if (!st.a[x.id] || v.at > st.a[x.id].at) st.a[x.id] = { ...v }; }); db = got; keep(); show(false); for (const id in st.a) if (!(seen[id] >= st.a[id].at)) send(id); } catch { db = got; [...unsent].forEach(send); }
+})();
+}
+</script></body></html>

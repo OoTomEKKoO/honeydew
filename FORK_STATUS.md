@@ -36,6 +36,12 @@ Branch `claude/exciting-johnson-fcsrtx`. Bilder der echten App: `cargo test --li
 - **Korrektur (`0b7cf3c`):** Ein fertiger Stretch-Render, der mitten in einem Zug eintraf, teilte dessen Undo-Schritt (von der CI gefunden, zufällig). Der Engine-Neubau dafür ist kein Edit mehr und wartet das Ende des Zugs ab (`stretch_landed`, `History::in_gesture`).
 - **Ideen für später:** Slices per Zufall auch umkehren/wiederholen (DICE-Varianten), Fine-Tune in Cent, Marker im laufenden Song setzen.
 
+### DEEP (Eintauchen, Fäden, Familie) und ABSTIMMSEITE – wartet auf die Antworten des Besitzers
+Vierter Entwurf `prototypes/deep`. Das Fragen-Panel war bei so vielen Bildern unpraktisch („jeden Screenshot einzeln vorlegen"),
+darum gibt es eine private Seite „Ideen auswählen" (`prototypes/vote`, Artifact-Slug `cfc789a1-c82e-457d-83b7-62852d99c564`): 28 Karten, je Bild
+plus Will ich / Später / Anders / Nein und Notiz. Sagt der Besitzer „fertig": Sammlung `answers` mit `db_list` lesen, auswerten, daraus
+**einen** gemeinsamen Entwurf zeichnen. Nichts bauen vor „so bauen".
+
 ### PLAY (Spielflächen, CAPTURE, SHAPE, ORBIT, drei Looks) – VORSCHLAG, nichts gebaut
 Dritter Entwurf: `prototypes/play` (README dort). Wunsch des Besitzers (23.12.): alle drei Ansätze (GROOVE, SESSION, PLAY) per
 großem Fragen-Panel durchgehen und dann zu **einer** Version fusionieren. Antworten hier nachtragen.
