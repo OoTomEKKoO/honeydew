@@ -1,5 +1,8 @@
 # Groove – a groovebox home screen (design only, nothing built)
 
+> **Abgelehnt vom Besitzer:** gute Ansätze, aber zu generisch, zu weit weg vom Rest („eine App in der App"), darf nicht wie
+> ein Spielzeug wirken. Eine Szenen-Ansicht gefällt grundsätzlich. Nachfolger: `prototypes/session`.
+
 Status: first proposal, 22.12., answering the owner's "groovebox immediacy is missing, I don't feel like using the app".
 **Not to be built until the owner says "so bauen".** Redraw: `node prototypes/groove/draw.js [filter]`.
 

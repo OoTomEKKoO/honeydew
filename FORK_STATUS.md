@@ -36,7 +36,11 @@ Branch `claude/exciting-johnson-fcsrtx`. Bilder der echten App: `cargo test --li
 - **Korrektur (`0b7cf3c`):** Ein fertiger Stretch-Render, der mitten in einem Zug eintraf, teilte dessen Undo-Schritt (von der CI gefunden, zufällig). Der Engine-Neubau dafür ist kein Edit mehr und wartet das Ende des Zugs ab (`stretch_landed`, `History::in_gesture`).
 - **Ideen für später:** Slices per Zufall auch umkehren/wiederholen (DICE-Varianten), Fine-Tune in Cent, Marker im laufenden Song setzen.
 
-### GROOVE (Groovebox-Startbildschirm) – VORSCHLAG, nichts gebaut
+### SESSION (Szenen in der Playlist, Rack im unteren Panel) – VORSCHLAG, nichts gebaut
+Nachfolger von GROOVE, auf echten App-Bildschirmen gezeichnet: `prototypes/session` (README dort). Drei Ideen: Szenen statt
+Zeit, Rack unten, Spuren aufklappen. Empfehlung: erst Rack unten, dann Szenen. Wartet auf die Auswahl des Besitzers.
+
+### GROOVE (Groovebox-Startbildschirm) – ABGELEHNT (zu generisch, „App in der App", Spielzeug)
 Besitzer (22.12.): Groovebox-Unmittelbarkeit wie Drambo / Groove Rider 2 fehlt, „keine Lust, die App zu benutzen“, toter Punkt; nicht fummelig, hoch/quer, DeX. Vorschlag mit Bildern: `prototypes/groove/README.md`. Empfehlung: vor FLUX und SHARD. Wartet auf Rückmeldung.
 
 ### SHARD (Effectrix + Beat Breaker, neues Modul) – NUR ENTWURF, nichts gebaut
