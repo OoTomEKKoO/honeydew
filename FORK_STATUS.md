@@ -36,7 +36,7 @@ Branch `claude/exciting-johnson-fcsrtx`. Bilder der echten App: `cargo test --li
 - **Korrektur (`0b7cf3c`):** Ein fertiger Stretch-Render, der mitten in einem Zug eintraf, teilte dessen Undo-Schritt (von der CI gefunden, zufällig). Der Engine-Neubau dafür ist kein Edit mehr und wartet das Ende des Zugs ab (`stretch_landed`, `History::in_gesture`).
 - **Ideen für später:** Slices per Zufall auch umkehren/wiederholen (DICE-Varianten), Fine-Tune in Cent, Marker im laufenden Song setzen.
 
-### DECK (23.12.) – vom Besitzer gelobt („extrem durchdacht"); Optik in Arbeit: `skin_2` (Anthrazit, weiche Kanten) ist die Grundlage, die Themes aus Runde 2 sind abgelehnt; Pad-Art offen, NICHT bauen
+### DECK (23.12.) – vom Besitzer gelobt („extrem durchdacht"); Optik in Arbeit: `skin_2` (Anthrazit, weiche Kanten) ist die Grundlage, die Themes aus Runde 2 sind abgelehnt; **Build 1 ist gebaut, Rückmeldung offen**
 Antwort des Besitzers nach der Auswahl: **keine Szenen** (Aufwand groß, Gewinn klein), nicht zwölf Wege für dasselbe. Gewünscht: fester
 Kanalzug je Spur (Filter, EQ usw., immer am selben Ort), Pads statt Klaviatur (er spielt kein Keyboard) mit Sequencer, **P-Locks durch Halten
 und Drehen** (hebt „alles ist Automation“ vom 10.12. auf, falls er DECK zustimmt), Noten leichter auswählen und mit Tasten hoch/runter, Module
@@ -48,6 +48,12 @@ bestehenden Modulen, PLAY / STEPS / EDIT, Regler seitenweise für jedes Modul, A
 ausgeblendet. **2:** P-Locks, MOD-Geste, Kanalzug. **3:** Modulkarten, Kette mit Vorhören, Notenauswahl. **4:** Shape, Capture, Motion, Querformat, Skins.
 Entschieden: Pads **LEISTE**, Modulreihe als **einzelne runde Felder** (nicht wie in `skin_2`), Panel nach der Installation **sofort an**, in den
 Einstellungen abschaltbar.
+
+**Build 1, Stand:** Code in `src/ui/deck/` (`mod.rs` Aufbau und Finger, `skin.rs` Farben und Flächen, `parts.rs` Tasten und Felder, `pages.rs` Reglerseiten je
+Modul, `knobs.rs` was die Regler drehen, `steps.rs` Schritte), EDIT-Werkzeuge in `src/ui/piano_roll/tools.rs`, Tests und Bilder in `src/app/tests/deck.rs`
+(`target/preview/deck_*.png`). Einstellung `Settings::deck` (an), nur Hochformat; „•••“ blendet die alte Leiste ein. Die Reglerseiten der Module mit selbst
+gezeichneter Karte stehen von Hand in `pages.rs` (`OWN`): bei neuen Modulen dort ergänzen. Haptik hat jetzt eine Stärke je Impuls (`haptics::play_at`).
+**Bewusst noch offen:** gehaltener Schritt wirkt nur auf die STEP-Seite (P-Locks: Build 2); SOUND zeigt die alte Rack-Karte (Build 3); BROWSE ist der alte Browser.
 
 ### AUSWAHL DES BESITZERS (23.12., 28 Karten) – noch NICHT bauen, erst kritisch weiterplanen
 - **Will ich (10):** Szenen in der Playlist (erster Tipp wählt aus, zweiter spielt ab, synchron zum Loop-Ende), Rack im unteren Panel,

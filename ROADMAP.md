@@ -9,6 +9,12 @@ Aufwand: **S** klein, **M** mittel, **L** groß.
 ## Erledigt am 12.12. (Übersicht)
 Arc-Knobs in allen Themes plus „Legacy knobs“, vier neue Themes (Session Gray, Console Blue, Rack Green, Dark), Settings-Kategorien eingeklappt, Haptik in Timeline und Sample-Browser, Doppeltipp auf Navigator-Pille, Automation-Paket (Abschnitt 4).
 
+## DECK (Besitzer, 23.12.) – läuft: vier Builds
+- [x] **Build 1:** Panel mit acht Reglern, Tastenreihen und 16 Pads, PLAY / STEPS / EDIT, Reglerseiten je Modul, neue Regleroptik, Haptik nach Stärke (Rückmeldung offen).
+- [ ] **Build 2:** P-Locks (Schritt halten, Modulregler drehen), MOD-Geste, fester Kanalzug je Spur.
+- [ ] **Build 3:** Modulkarten für das Display, Kette mit Vorhören, Noten leichter auswählen.
+- [ ] **Build 4:** Shape, Capture, Motion, Querformat, Skins.
+
 ## A. AKTUELLER PLAN (Besitzer, 4.12.) – Modulares Rack. Alles andere unten ist zurückgestellt.
 
 **Der komplette frühere Plan (Kategorien 0 bis 9 unten) ist ZURÜCKGESTELLT.** Vieles davon ist durch das modulare Rack überholt. Wir sehen ihn uns erst wieder an, wenn dieser Plan durch ist (Track-Stacks, MAP/Routing im GM Synth, Wavetable-Import, Filter-Ausbau u. a. liegen dort). Nichts davon jetzt anfangen.
