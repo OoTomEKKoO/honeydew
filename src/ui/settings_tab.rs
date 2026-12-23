@@ -1651,7 +1651,7 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert_eq!(toggles.len(), if cfg!(target_os = "ios") { 20 } else { 19 });
+        assert_eq!(toggles.len(), if cfg!(target_os = "ios") { 21 } else { 20 });
         for (label, field) in &toggles {
             let mut s = Settings::default();
             *field(&mut s) = !*field(&mut s);
