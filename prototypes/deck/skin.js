@@ -1,5 +1,5 @@
 // The DECK's surface once more, grown up: near black, tight, small strong light. Three ways to light a pad. node prototypes/deck/skin.js
-const { C, put, rect, text, line, pathd, page, render } = require('../kit');
+const kit = require('../kit'), { C, put, rect, text, line, pathd } = kit, main = require.main === module, page = main ? kit.page : () => 0;
 const S = require('../session/parts'), { points, head } = S, { arc, circ, at, I } = require('./hw'), { defs, img, pt, ang, A, use, NN, VW, TN } = require('./look');
 const TX = '#d9dbdd', LO = '#73777c', TC = ['#ff2d20', '#00b7e6', '#ffab00', '#1fc24d', '#8446ff'];
 const g = (id, a, b) => `<linearGradient id="${id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${a}"/><stop offset="1" stop-color="${b}"/></linearGradient>`;
@@ -26,7 +26,8 @@ function pad(k, x, y, w, h, { l, s, v = 0, c, now, held, lock, tone, len = 1 } =
   if (k == 'schirm') { if (tone != null) { [.25, .5, .75].forEach(q => line(x + 12, y + 34 + q * (h - 50), x + w - 12, y + 34 + q * (h - 50), '#1e2124', 1.5)); if (v) { const yy = y + h - 20 - tone * (h - 62); rect(x + 14, yy, (w - 28) * len, 7, 1, c, `opacity="${.45 + v * .55}"`); line(x + 14, y + h - 12, x + 14 + (w - 28) * v, y + h - 12, '#d9dbdd', 2); } } else if (v) { rect(x + 14, y + h - 16, w - 28, 3, 1, c, dn ? '' : 'opacity=".7"'); if (dn) rect(x + 3, y + 3, w - 6, h - 6, 4, c, 'opacity=".28"'); } }
   if (l) text(x + 14, y + (k == 'schirm' ? 22 : 34), l, 17, dn ? '#fff' : v ? (P.soft ? '#fff' : TX) : P.lo, 'start'); if (lock) circ(x + w - (k == 'fuge' ? 34 : 17), y + (k == 'schirm' ? 21 : 33), 4.5, '#fff');
 }
-const glass = (x, y, w, h, fn) => { if (P.soft) rect(x - 2, y - 2, w + 4, h + 4, 30, 'none', 'stroke="#222428" stroke-width="4"'); else { rect(x - 3, y - 3, w + 6, h + 6, 11, '#000'); line(x + 6, y + h + 4, x + w - 6, y + h + 4, '#fff', 1.6, 'opacity=".16"'); } put(`<clipPath id="sg${x | 0}"><rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${P.soft ? 28 : 8}"/></clipPath><g clip-path="url(#sg${x | 0})">`); rect(x, y, w, h, 0, P.scr); fn(x, y, w, h); put('</g>'); };
+let uid = 0;
+const glass = (x, y, w, h, fn) => { const gid = 'gs' + uid++; if (P.soft) rect(x - 2, y - 2, w + 4, h + 4, 30, 'none', 'stroke="#222428" stroke-width="4"'); else { rect(x - 3, y - 3, w + 6, h + 6, 11, '#000'); line(x + 6, y + h + 4, x + w - 6, y + h + 4, '#fff', 1.6, 'opacity=".16"'); } put(`<clipPath id="${gid}"><rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${P.soft ? 28 : 8}"/></clipPath><g clip-path="url(#${gid})">`); rect(x, y, w, h, 0, P.scr); fn(x, y, w, h); put('</g>'); };
 const shell = (x, y, w, h, r = 30) => { rect(x - 9, y - 9, w + 18, h + 18, r + 9, P.gap); rect(x - 9, y - 9, w + 18, h + 18, r + 9, 'none', `stroke="${P.frame}" stroke-width="2"`); rect(x, y, w, h, r, 'url(#body)'); };
 const WT = [['POSITION', .34, '34 %', { hot: 1 }], ['WARP', .55, 'Bend', { mod: [.4, .7] }], ['UNISON', .25, '4'], ['DETUNE', .3, '18 ct'], ['OCTAVE', .5, '0', { from: .5 }], ['FINE', .58, '+8 ct', { from: .5 }], ['SPREAD', .6, '60 %'], ['LEVEL', .8, '-1 dB']];
 const STEPS = [{ v: 1 }, {}, { v: .4 }, { v: .7 }, { v: .8, held: 1 }, {}, { v: .55, lock: 1 }, {}, { v: 1, now: 1 }, {}, { v: .35 }, {}, { v: .75 }, { v: .3 }, { v: .6, lock: 1 }, {}];
@@ -51,4 +52,5 @@ page('skin_2', () => {
   text(50, 2206, 'B  FUGE und C  SCHIRM im selben Anthrazit', 32, '#fff', 'start'); [['fuge', TC[1]], ['schirm', TC[2]]].forEach(([k, c], i) => { const x = 60 + i * 954; shell(x, 2256, 860, 316, 34); [0, 1].forEach(ps => STEPS.slice(0, 8).forEach((p, j) => { if (!!(p.now || p.held) == !!ps) pad(k, x + 20 + j % 4 * 206.6, 2276 + (j >> 2) * 142, 199, 132, { l: String(j + 1), s: 1, c, tone: [.2, 0, .6, .4, .9, 0, .5, 0][j], len: [1, 1, .5, .8, .6, 1, 1, 1][j], ...p }); })); });
   return 2640;
 }, 1960);
-render(__dirname);
+if (main) kit.render(__dirname);
+module.exports = { SOFT, TC, TX, soft: () => { P = SOFT; }, own, key, knob, pad, glass, shell };

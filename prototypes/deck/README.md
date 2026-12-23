@@ -52,3 +52,10 @@ Farbe nur als kleines sattes Licht, keine gefüllten Tasten. Pads zur Wahl: LEIS
 Besitzer zu `skin_1`: „Richtung deutlich besser, Pads und Knobs sind besser", aber **kein tiefes Schwarz, keine harten Kanten**; weitere Skins
 können später kommen. `skin_2` = Anthrazit, runde Kanten, weiche Schatten statt Linien (`SOFT` in `skin.js`). Das ist die Grundlage.
 Alle Farben kommen aus einer Liste, damit spätere Skins nur neue Werte sind. Pad-Art (LEISTE empfohlen) noch nicht entschieden.
+
+## EIN BILDSCHIRM (nach der Enttäuschung über Build 1) – VORSCHLAG, nicht gebaut
+`one.js`, Bilder `one_1` bis `one_4` (`SCALE=1 node one.js`). Regel des Besitzers: „Wenn wir andauernd die Ansicht wechseln müssen, ist es im
+Vergleich zu vorher nicht besser.“ Darum: keine Ansichtstasten, keine Tab-Zeilen, kein PLAY / STEPS / EDIT. 16 Schritte und 12 Pads stehen gleichzeitig da;
+acht feste Regler (PITCH, COLOR, CUTOFF, RESO, ATTACK, DECAY, SPACE, LEVEL) in jeder Spur; das Display zeigt immer den Loop und darunter, was zuletzt
+gedreht wurde. TRACK, SOUND, COPY, CLEAR wirken gehalten; Display nach unten ziehen zeigt den Song. Zu klären: Spurwahl A (Zeile im Display) oder B (TRACK);
+wohin CUTOFF, SPACE usw. greifen, wenn die Spur kein Filter oder keinen Hall hat; Ort für lange Noten und feines Bearbeiten.
