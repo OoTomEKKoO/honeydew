@@ -36,6 +36,10 @@ Branch `claude/exciting-johnson-fcsrtx`. Bilder der echten App: `cargo test --li
 - **Korrektur (`0b7cf3c`):** Ein fertiger Stretch-Render, der mitten in einem Zug eintraf, teilte dessen Undo-Schritt (von der CI gefunden, zufällig). Der Engine-Neubau dafür ist kein Edit mehr und wartet das Ende des Zugs ab (`stretch_landed`, `History::in_gesture`).
 - **Ideen für später:** Slices per Zufall auch umkehren/wiederholen (DICE-Varianten), Fine-Tune in Cent, Marker im laufenden Song setzen.
 
+### PLAY (Spielflächen, CAPTURE, SHAPE, ORBIT, drei Looks) – VORSCHLAG, nichts gebaut
+Dritter Entwurf: `prototypes/play` (README dort). Wunsch des Besitzers (23.12.): alle drei Ansätze (GROOVE, SESSION, PLAY) per
+großem Fragen-Panel durchgehen und dann zu **einer** Version fusionieren. Antworten hier nachtragen.
+
 ### SESSION (Szenen in der Playlist, Rack im unteren Panel) – VORSCHLAG, nichts gebaut
 Nachfolger von GROOVE, auf echten App-Bildschirmen gezeichnet: `prototypes/session` (README dort). Drei Ideen: Szenen statt
 Zeit, Rack unten, Spuren aufklappen. Empfehlung: erst Rack unten, dann Szenen. Wartet auf die Auswahl des Besitzers.
