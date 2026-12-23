@@ -53,6 +53,10 @@ Einstellungen abschaltbar.
 Modul, `knobs.rs` was die Regler drehen, `steps.rs` Schritte), EDIT-Werkzeuge in `src/ui/piano_roll/tools.rs`, Tests und Bilder in `src/app/tests/deck.rs`
 (`target/preview/deck_*.png`). Einstellung `Settings::deck` (an), nur Hochformat; „•••“ blendet die alte Leiste ein. Die Reglerseiten der Module mit selbst
 gezeichneter Karte stehen von Hand in `pages.rs` (`OWN`): bei neuen Modulen dort ergänzen. Haptik hat jetzt eine Stärke je Impuls (`haptics::play_at`).
+**RÜCKMELDUNG Build 1 (Besitzer): „insgesamt sehr enttäuscht“.** (1) Hybrid aus Alt und Neu, (2) die vielen Tab-Zeilen direkt unter dem Display verwirren
+sehr, (3) die acht Regler wechseln ständig die Funktion und sind schwer auseinanderzuhalten, (4) unklar, ob der Workflow klickt. Vieles gefällt ihm
+aber, er weiß nur nicht, wie er es bewerten soll. Panel, PLAY und STEPS hat er NICHT beantwortet (offen, keine Zustimmung). Build 2 wie geplant
+ruht; erst Richtung klären und als PNG zeigen, nichts bauen. Weniger Fragen-Panels zu Einzelteilen, lieber eine kleine Aufgabe zum Ausprobieren.
 **Bewusst noch offen:** gehaltener Schritt wirkt nur auf die STEP-Seite (P-Locks: Build 2); SOUND zeigt die alte Rack-Karte (Build 3); BROWSE ist der alte Browser.
 
 ### AUSWAHL DES BESITZERS (23.12., 28 Karten) – noch NICHT bauen, erst kritisch weiterplanen
