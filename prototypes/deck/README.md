@@ -42,3 +42,8 @@ andere Farben, schönere Knobs und Pads, vorhandene Errungenschaften wie die Wav
 - `look_5_wege`: **ersetzt die Anordnung aus Bild 1:** Ansichten (dazu BROWSE) als Tastenreihe über den Reglerseiten statt oben im Display.
   Tippen = wechseln, halten = kurz hineinschauen, wischen = nächste, aktive Taste nochmal = letzte Ansicht.
 Zeichnen: `SCALE=1.5 node prototypes/deck/look.js [filter]`.
+
+## Dritte Runde: neue Oberfläche (`skin.js`, Bild `skin_1`)
+Besitzer zu `look_1` bis `look_3`: Skin, Pads und blasse Farben „sehen nach Spielzeug aus". **Diese sechs Themes und vier Pad-Arten sind damit
+abgelehnt**; Anordnung, Haptik (`look_4`) und Wege (`look_5`) bleiben. Neu: fast schwarz, enge Fugen, kleine Radien, kleine Schrift oben links,
+Farbe nur als kleines sattes Licht, keine gefüllten Tasten. Pads zur Wahl: LEISTE, FUGE, SCHIRM. Wartet auf Rückmeldung.

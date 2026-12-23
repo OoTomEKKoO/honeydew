@@ -1,6 +1,6 @@
 // The DECK's looks: six themes, four knobs, four pads, the haptic language and the way to every panel. node prototypes/deck/look.js [filter]
 const fs = require('fs'), path = require('path');
-const { C, put, rect, text, line, pathd, page, render } = require('../kit');
+const kit = require('../kit'), { C, put, rect, text, line, pathd } = kit, main = require.main === module, page = main ? kit.page : () => 0;
 const S = require('../session/parts'), { points, mark, head, cap, rep, LE } = S, { arc, circ, at, I, touch } = require('./hw');
 const th = (id, name, say, sh, key, tx, soft, gl, acc, tr, o = {}) => ({ id, name, say, sh, key, tx, soft, gl, acc, tr, cap: ['#5b5e63', '#1d1e20'], mark: '#fff', gr: '#0c0d0e', ...o });
 const T = {
@@ -94,5 +94,5 @@ page('look_5_wege', () => {
   text(rx, q, 'Linkshänder', 32, '#fff', 'start'); text(rx, q + 42, 'Ein Schalter spiegelt Knopfreihe und Seiten. Die Pads bleiben gleich.', 23, '#b4b7c1', 'start');
   mark(x + 875, y + 757, 1); mark(x - 14, y + 828, 2); mark(x + 875, y + 653, 3); return points(2170, [['Fünf Ansichten als feste Tasten', 'BROWSE holt Sounds, Samples und Presets dazu. Das Display gewinnt oben den Platz der alten Reiter.'], ['Seiten direkt darunter', 'Von der Ansicht zur Seite zum Regler: immer nur ein Stück nach unten.'], ['Spuren und Module im Display', 'Beide liegen am unteren Rand des Displays, nah am Daumen. Mehr als fünf Spuren: wischen.']]);
 }, 1960);
-module.exports = { T };
-render(__dirname);
+module.exports = { defs, img, pt, ang, A, use, NN, VW, TN };
+if (main) kit.render(__dirname);
