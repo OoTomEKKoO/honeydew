@@ -49,7 +49,7 @@ ausgeblendet. **2:** P-Locks, MOD-Geste, Kanalzug. **3:** Modulkarten, Kette mit
 Entschieden: Pads **LEISTE**, Modulreihe als **einzelne runde Felder** (nicht wie in `skin_2`), Panel nach der Installation **sofort an**, in den
 Einstellungen abschaltbar.
 
-**Build 1, Stand:** Code in `src/ui/deck/` (`mod.rs` Aufbau und Finger, `skin.rs` Farben und Flächen, `parts.rs` Tasten und Felder, `pages.rs` Reglerseiten je
+**Build 1, Stand:** APK https://github.com/ootomekkoo/honeydew/actions/runs/51436985010 (CI grün), Rückmeldung per Fragen-Panel offen. Code in `src/ui/deck/` (`mod.rs` Aufbau und Finger, `skin.rs` Farben und Flächen, `parts.rs` Tasten und Felder, `pages.rs` Reglerseiten je
 Modul, `knobs.rs` was die Regler drehen, `steps.rs` Schritte), EDIT-Werkzeuge in `src/ui/piano_roll/tools.rs`, Tests und Bilder in `src/app/tests/deck.rs`
 (`target/preview/deck_*.png`). Einstellung `Settings::deck` (an), nur Hochformat; „•••“ blendet die alte Leiste ein. Die Reglerseiten der Module mit selbst
 gezeichneter Karte stehen von Hand in `pages.rs` (`OWN`): bei neuen Modulen dort ergänzen. Haptik hat jetzt eine Stärke je Impuls (`haptics::play_at`).
