@@ -1612,6 +1612,8 @@ pub struct RackPanel {
     /// since the last frame and a request to maximize every card (the navigator went on), also set by the view.
     pub navigator: bool,
     pub nav_step: i32,
+    /// A module to go to, by its index in the rack.
+    pub nav_go: Option<usize>,
     pub nav_maximize: bool,
     /// Where a tap on a pill or a stepper sends the content (points), and the module it is for with the offset it rests
     /// at: that module is the active one while the content rests there, which the last cards of a rack (their tops lie
@@ -2096,6 +2098,7 @@ impl RackPanel {
                 middle_c_is_c4: self.middle_c_is_c4,
                 navigator: self.navigator,
                 nav_step: self.nav_step,
+                nav_go: self.nav_go,
                 nav_maximize: self.nav_maximize,
                 tab_y: self.tab_y,
                 ..Self::default()
@@ -2173,6 +2176,9 @@ impl RackPanel {
         let step = std::mem::take(&mut self.nav_step);
         if step != 0 && !tops.is_empty() {
             let to = (active as i32 + step).clamp(0, tops.len() as i32 - 1) as usize;
+            self.nav_to(to, &tops, max_scroll);
+        }
+        if let Some(to) = self.nav_go.take() {
             self.nav_to(to, &tops, max_scroll);
         }
         // A tap on a pill or a stepper glides the content to the module (fast, but seen); a finger on it ends the glide.

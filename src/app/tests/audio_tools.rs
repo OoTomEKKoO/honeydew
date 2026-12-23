@@ -55,7 +55,7 @@ fn drum_data(hits: &[(f64, f32)]) -> Vec<f32> {
 
 /// The app on a tall phone (or `screen`) with the loop as the clip of an audio track, its editor open on entry `lane`
 /// of the list and its hits found.
-fn rig_on(screen: egui::Vec2, lane: usize) -> Rig {
+pub(super) fn rig_on(screen: egui::Vec2, lane: usize) -> Rig {
     let mut rig = Rig::new();
     crate::fonts::install(&rig.ctx);
     rig.screen = screen;
@@ -99,7 +99,7 @@ fn rig_on(screen: egui::Vec2, lane: usize) -> Rig {
 }
 
 /// Writes the app's frame as `target/preview/<name>.png`.
-fn picture(rig: &mut Rig, name: &str) {
+pub(super) fn picture(rig: &mut Rig, name: &str) {
     let size = rig.screen;
     let mut canvas = Canvas::new(size.x as usize, size.y as usize);
     // A new context's font textures come whole with its first frames, so the picture keeps every frame's.
@@ -137,7 +137,7 @@ fn pictures_of_the_pages() {
 
 /// [`picture`] with a finger still down at the place it last was: the same context, whose font textures are asked for
 /// again by another size limit.
-fn picture_held(rig: &mut Rig, name: &str) {
+pub(super) fn picture_held(rig: &mut Rig, name: &str) {
     let size = rig.screen;
     let mut canvas = Canvas::new(size.x as usize, size.y as usize);
     for last in [false, true] {

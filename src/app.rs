@@ -160,6 +160,8 @@ pub struct HoneydewApp {
     /// ([`Song::zooms_to_units`]).
     u_px: f32,
     main_screen: MainScreen,
+    /// The DECK's state ([`crate::ui::deck`]).
+    deck: crate::ui::deck::State,
     /// The view shown and the overlays open.
     nav: Navigation,
     /// The views' and overlays' own state.
@@ -317,6 +319,7 @@ impl Default for HoneydewApp {
             song: Song::default(),
             u_px: Metrics::from_pixels_per_point(1.0, crate::metrics::DEFAULT_UI_SCALE).u_px(),
             main_screen: MainScreen::default(),
+            deck: crate::ui::deck::State::default(),
             nav: Navigation::default(),
             slots: Slots::default(),
             #[cfg(test)]
@@ -2505,6 +2508,25 @@ impl HoneydewApp {
                     &mut self.nav.overlays,
                     &metrics,
                 );
+                // The DECK stands in the panel's place in portrait, while the panel is not hidden.
+                let deck = (self.settings.deck
+                    && crate::metrics::is_portrait(screen)
+                    && !self.main_screen.panel_hidden)
+                    .then(|| {
+                        let tracks =
+                            crate::ui::deck::State::lists_tracks(self.nav.view, &self.nav.overlays);
+                        crate::ui::deck::Layout::new(screen, tracks, self.deck.folded())
+                    });
+                self.main_screen.over_deck = deck.is_some();
+                if let Some(deck) = &deck {
+                    // The keys' settings belong to the keyboard.
+                    (self.nav.overlays).retain(|o| !matches!(o, Overlay::KeyboardSettings));
+                    self.main_screen.strip_open = false;
+                    regions = regions.over_deck(deck.all.height(), self.deck.bar);
+                } else {
+                    self.deck.release();
+                }
+                let strip = if deck.is_some() { 0.0 } else { strip };
                 // The rack slides in and out a step per frame; the view is laid out left of it.
                 let racked = (self.nav.overlays.iter()).any(|o| matches!(o, Overlay::Rack(_)));
                 let width = regions.area.width() * metrics.ppp();
@@ -2514,7 +2536,9 @@ impl HoneydewApp {
                 }
                 regions = regions.with_rack(open, &metrics);
                 // The keyboard settings strip takes its height off the top of the keys.
-                regions = regions.with_strip(strip, &metrics);
+                if deck.is_none() {
+                    regions = regions.with_strip(strip, &metrics);
+                }
                 let input = ScreenInput {
                     view: self.nav.view,
                     tracks: &tracks,
@@ -2573,7 +2597,7 @@ impl HoneydewApp {
                 let setting = app.settings.clip_editor_below;
                 // An audio clip's keeps to the split: its tools are in the keys' area.
                 let apart = matches!(self.nav.view, View::Mixer | View::AudioEditor(_));
-                let wanted = setting && !apart;
+                let wanted = setting && !apart && deck.is_none();
                 // With the panel hidden or collapsed to its bar there is no keys' area to draw in: the editor is
                 // neither drawn nor opened as the split, and keeps its clip, view and zoom for when the panel is back.
                 let visible = !self.main_screen.panel_hidden && app.regions.keyboard.height() > 0.0;
@@ -2593,11 +2617,14 @@ impl HoneydewApp {
                 // The split under the playlist is open only for an editor that is not wanted below.
                 let split_open = editor_view && !wanted;
                 let view_rect = app.regions.editor;
-                let half_open = self.main_screen.half_open && app.settings.half_open_editors;
+                // Over the DECK an editor has the whole display.
+                let half_open =
+                    self.main_screen.half_open && app.settings.half_open_editors && deck.is_none();
                 // The editors fit their content into the half they open on, or into the keys' area when the editor sits there
                 // (read by `ui::piano_roll`).
                 ui.ctx().data_mut(|d| {
-                    d.insert_temp(crate::ui::split::fit_content_id(), half_open || wanted);
+                    let fit = half_open || wanted || deck.is_some();
+                    d.insert_temp(crate::ui::split::fit_content_id(), fit);
                 });
                 let split = &mut self.main_screen.split;
                 let step = crate::ui::anim::step(ui.ctx(), crate::ui::anim::PANEL_KEEP);
@@ -2605,6 +2632,9 @@ impl HoneydewApp {
                     ui.ctx().request_repaint();
                 }
                 // Closed, the split waits for the next opening: on half the view (the editor fits its content there).
+                if deck.is_some() {
+                    split.target = 0.0;
+                }
                 if !editor_view && half_open {
                     split.target = crate::ui::split::OPEN_SPLIT;
                     // A closed editor opens fitted afresh.
@@ -2755,8 +2785,32 @@ impl HoneydewApp {
                     (automation.draw, automation.stepped) = (false, false);
                     None
                 };
-                self.main_screen
-                    .chrome(ui, &cx, input, &regions, &mut actions);
+                if deck.is_none() || self.deck.bar {
+                    self.main_screen
+                        .chrome(ui, &cx, input, &regions, &mut actions);
+                }
+                if let Some(layout) = &deck {
+                    self.main_screen.chrome_off(&mut actions);
+                    // The bar over the DECK does not resize it.
+                    actions.panel_sizes = None;
+                    let host = crate::ui::deck::Host {
+                        view: self.nav.view,
+                        overlays: &self.nav.overlays,
+                        slots: &mut self.slots,
+                        screen: &mut self.main_screen,
+                        input,
+                    };
+                    let deck = &mut self.deck;
+                    crate::ui::deck::show(
+                        deck,
+                        ui,
+                        &mut app,
+                        host,
+                        layout,
+                        &mut actions,
+                        &mut navs,
+                    );
+                }
                 views::drum_editor::after_chrome(
                     &mut self.slots.drum_editor,
                     ui,
@@ -3314,6 +3368,7 @@ mod tests {
     mod automation;
     mod automation_editor;
     mod chrome;
+    mod deck;
     mod demo_songs;
     mod drumsets;
     mod editor_follow;
@@ -3504,6 +3559,8 @@ mod tests {
                     settings: Settings {
                         navigator_bar: false,
                         rack_scrollbar: false,
+                        // So is the DECK's place: the tests of the bar and the keyboard are the classic panel's.
+                        deck: false,
                         ..Settings::default()
                     },
                     ..HoneydewApp::default()

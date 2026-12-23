@@ -819,10 +819,14 @@ public final class HoneydewActivity extends NativeActivity {
     // The strength of every pattern, from Settings: 1 Soft, 2 Medium, 3 Hard, 4 Strong.
     private int hapticLevel = 2;
 
-    public void haptic(int kind, int level) {
+    // The strength of this one pattern, 0 to 1: how hard a pad was hit, how far a knob is up.
+    private float hapticAmount = 1.0f;
+
+    public void haptic(int kind, int level, int percent) {
         runOnUiThread(() -> {
             try {
                 hapticLevel = Math.max(1, Math.min(4, level));
+                hapticAmount = Math.max(0.1f, Math.min(1.0f, percent / 100.0f));
                 if (!composeHaptic(kind)) {
                     getWindow().getDecorView().performHapticFeedback(hapticConstant(kind));
                 }
@@ -853,7 +857,7 @@ public final class HoneydewActivity extends NativeActivity {
         final int mask = primitives();
         // The strength: a factor on every primitive's scale; at Strong a tick becomes a click and a low tick a tick.
         final float[] factor = {0f, 0.55f, 0.8f, 1.1f, 1.5f};
-        scale = Math.min(1.0f, scale * factor[hapticLevel]);
+        scale = Math.max(0.05f, Math.min(1.0f, scale * factor[hapticLevel] * hapticAmount));
         if (hapticLevel == 4) {
             if (id == 8) id = 7;
             else if (id == 7) id = 1;
@@ -899,6 +903,11 @@ public final class HoneydewActivity extends NativeActivity {
                     && addPrimitive(c, 7, 0.7f, 40) && addPrimitive(c, 1, 0.9f, 40); break;
             case 13: ok = addPrimitive(c, 4, 0.4f, 0) && addPrimitive(c, 1, 1.0f, 20); break;
             case 14: ok = addPrimitive(c, 1, 0.9f, 0) && addPrimitive(c, 6, 0.4f, 20); break;
+            // The DECK's pads and steps: a deep thump, a dry tick, a click that lands, a tick that falls off.
+            case 15: ok = addPrimitive(c, 2, 0.75f, 0) && addPrimitive(c, 1, 0.45f, 0); break;
+            case 16: ok = addPrimitive(c, 7, 0.95f, 0); break;
+            case 17: ok = addPrimitive(c, 8, 0.4f, 0) && addPrimitive(c, 1, 0.7f, 12); break;
+            case 18: ok = addPrimitive(c, 7, 0.6f, 0) && addPrimitive(c, 6, 0.35f, 12); break;
             default: ok = false;
         }
         if (!ok) return false;
@@ -917,6 +926,9 @@ public final class HoneydewActivity extends NativeActivity {
             case 1:
                 return sdk >= 34 ? HapticFeedbackConstants.SEGMENT_TICK : HapticFeedbackConstants.CLOCK_TICK;
             case 2:
+            case 15:
+            case 16:
+            case 17:
                 return HapticFeedbackConstants.KEYBOARD_TAP;
             case 3:
                 return sdk >= 34 ? HapticFeedbackConstants.TOGGLE_ON : HapticFeedbackConstants.VIRTUAL_KEY;
@@ -926,6 +938,7 @@ public final class HoneydewActivity extends NativeActivity {
                 return sdk >= 34 ? HapticFeedbackConstants.DRAG_START
                         : sdk >= 30 ? HapticFeedbackConstants.GESTURE_START : HapticFeedbackConstants.VIRTUAL_KEY;
             case 6:
+            case 18:
                 return sdk >= 30 ? HapticFeedbackConstants.GESTURE_END : HapticFeedbackConstants.CLOCK_TICK;
             case 8:
                 return sdk >= 30 ? HapticFeedbackConstants.REJECT : HapticFeedbackConstants.LONG_PRESS;

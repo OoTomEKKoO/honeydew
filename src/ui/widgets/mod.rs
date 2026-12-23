@@ -74,7 +74,7 @@ pub use button::{Button, button};
 pub use fader::CAP_W as FADER_CAP_W;
 pub use fader::{UNITY, below_cap, fader, fader_track};
 pub use field::{field, name_and_value};
-pub use knob::{knob, paint_arc_dial, strip_knob};
+pub use knob::{deck_knob, knob, paint_arc_dial, strip_knob};
 pub use list::{Bar, ItemList, item_list, item_list_index};
 pub use menu_button::menu_button;
 pub use plain::{display_area, separator, text_label};
@@ -407,7 +407,7 @@ fn drag_control(
     };
     let mut response = ui.interact(c.rect, c.id, sense);
     let mut v = clean(*value, c.default);
-    let mut edited = false;
+    let (mut edited, mut turned) = (false, false);
     if !c.disabled {
         focus::register(ui, c.id, c.rect, Kind::Value);
         if let Some(step) = focus::take_step(ui.ctx(), c.id) {
@@ -441,7 +441,7 @@ fn drag_control(
         && let Some(acc) = other_finger(ui, cx, c, &response, v, law)
     {
         v = snap(acc, c.steps, c.item);
-        edited = true;
+        (edited, turned) = (true, true);
     }
     // The menu first: it must be drawn every frame it is open, whatever else happened.
     let action = context_menu(
@@ -460,11 +460,11 @@ fn drag_control(
     // `!=` and not a comparison with the clean value: a NaN the user acted on is replaced.
     if edited && v != *value {
         // A fine tick for each step the shown value takes (a percent, a semitone), not for every move (Tag 4).
-        if dragged && text(v) != text(*value) {
+        if (dragged || turned) && text(v) != text(*value) {
             // A crisper tick at a stop: the ends, the centre and the default.
             let stop =
                 v <= 0.0 || v >= 1.0 || (v - 0.5).abs() < 0.004 || (v - c.default).abs() < 0.004;
-            crate::haptics::step(ui.ctx(), stop);
+            crate::haptics::turn(ui.ctx(), stop, v);
         }
         *value = v;
         response.mark_changed();
@@ -560,6 +560,13 @@ fn other_finger(
         None => d.remove::<OtherFinger>(key),
     });
     moved
+}
+
+/// Whether a finger that is not the pointer's holds the knob or slider `id` ([`other_finger`]).
+fn other_finger_on(ui: &Ui, id: Id) -> bool {
+    let pass = ui.ctx().cumulative_pass_nr();
+    ui.data(|d| d.get_temp::<OtherFinger>(id.with("other finger")))
+        .is_some_and(|h| h.pass == pass)
 }
 
 /// `v` after one `increment` / `decrement` key press: ± [`KEY_STEP`], × [`FINE`] when fine, kept in [0, 1]; a control

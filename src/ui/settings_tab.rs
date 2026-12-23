@@ -267,7 +267,7 @@ const fn row(label: &'static str, kind: Kind) -> Row {
 }
 
 /// Every row of the SETTINGS tab, in order.
-const ROWS: [Row; 61] = {
+const ROWS: [Row; 62] = {
     use Kind::*;
     [
         row("MIDI:", Header),
@@ -340,6 +340,7 @@ const ROWS: [Row; 61] = {
             Toggle(|s| &mut s.continuous_scroll),
         ),
         row("Show hidden tracks", Toggle(|s| &mut s.show_hidden_tracks)),
+        row("DECK (knobs and pads, portrait)", Toggle(|s| &mut s.deck)),
         row("Legacy knobs", Toggle(|s| &mut s.legacy_knobs)),
         row(
             "Classic text input dialog",
@@ -1598,6 +1599,7 @@ mod tests {
                 "Keyboard in pickers",
                 "Continuous scrolling during playback",
                 "Show hidden tracks",
+                "DECK (knobs and pads, portrait)",
                 "Legacy knobs",
                 "Classic text input dialog",
                 "Show CPU and RAM meters",
@@ -2198,7 +2200,7 @@ mod tests {
             let (u, t) = (m.u(1.0), m.t());
             let column_right = rig.width - 2.0 * u;
             let fills = fills(&rig);
-            assert_eq!(toggles().count(), 24);
+            assert_eq!(toggles().count(), 25);
             for r in toggles() {
                 let at = format!("ppp {ppp} scale {scale}: `{}`", r.label);
                 let control = rig.rect_of(row_id(index(r.label)));

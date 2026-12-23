@@ -22,7 +22,7 @@ pub enum DrumGrid {
 }
 
 /// What an automation lane drives.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct AutomationTarget {
     /// 0: the channel itself, `param` indexes [`super::ChannelParams`]. > 0: the module with this instance id in
     /// the same channel's rack. < 0: the drum-sampler slot with id −instance_id, `param` indexes its `PRMS`.
