@@ -228,7 +228,7 @@ pub fn note(e: &Event) -> Option<(f64, f64, u8)> {
     }
 }
 
-fn note_event(pos: f64, len: f64, key: u8) -> Event {
+pub fn note_event(pos: f64, len: f64, key: u8) -> Event {
     let blank = Event::Note {
         pos: 0,
         len_beats: 0.0,
@@ -241,7 +241,7 @@ fn note_event(pos: f64, len: f64, key: u8) -> Event {
 }
 
 /// `e` (a note) with a new position, length or key; velocity, pan and the slide flag are kept.
-fn with(e: Event, pos: f64, len: f64, key: u8) -> Event {
+pub fn with(e: Event, pos: f64, len: f64, key: u8) -> Event {
     match e {
         Event::Note {
             velocity,
