@@ -47,3 +47,8 @@ Zeichnen: `SCALE=1.5 node prototypes/deck/look.js [filter]`.
 Besitzer zu `look_1` bis `look_3`: Skin, Pads und blasse Farben „sehen nach Spielzeug aus". **Diese sechs Themes und vier Pad-Arten sind damit
 abgelehnt**; Anordnung, Haptik (`look_4`) und Wege (`look_5`) bleiben. Neu: fast schwarz, enge Fugen, kleine Radien, kleine Schrift oben links,
 Farbe nur als kleines sattes Licht, keine gefüllten Tasten. Pads zur Wahl: LEISTE, FUGE, SCHIRM. Wartet auf Rückmeldung.
+
+## Vierte Runde: weicher (`skin_2`)
+Besitzer zu `skin_1`: „Richtung deutlich besser, Pads und Knobs sind besser", aber **kein tiefes Schwarz, keine harten Kanten**; weitere Skins
+können später kommen. `skin_2` = Anthrazit, runde Kanten, weiche Schatten statt Linien (`SOFT` in `skin.js`). Das ist die Grundlage.
+Alle Farben kommen aus einer Liste, damit spätere Skins nur neue Werte sind. Pad-Art (LEISTE empfohlen) noch nicht entschieden.
