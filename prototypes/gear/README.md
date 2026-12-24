@@ -23,3 +23,9 @@ Sting auf einer Seite gut, aber keine FX-Regler verlieren und auch nur einen Tei
 Drum-Regler dauerhaft unten für die gewählte Reihe ist gut, aber ohne Parameterverlust und mit besserer Platznutzung.
 Vorschlag: Baukästen A Riffel, B Anzeige, C Metall, D Satin (mischbar); Sting = drei Bausteine SEQ, SOUND, FX; Drums = Raster, Werte pro Schlag, Reihen-Karte (alle Regler aus `src/ui/drums.rs` `page_specs`), Groove (alle aus `step_seq/strip.rs` `GROUPS` plus SWING), Pads statt Tasten.
 Offen: Mixer-Frage (EQ als gleiches Modul) hat er nicht beantwortet.
+
+## Runde 3 (`parts.js` geteilte Teile, `draw3.js`, Bilder `system_1` bis `system_5`)
+Antworten auf Runde 2: Knob-Richtung A gut, aber **Zacken wirken unecht**; **Slider A**; **Tasten C (Metall)**; Drums gut, aber erschlagend, SAMPLE und GROOVE nie gleichzeitig, Werte-Lane wirkt wie ein Fremdkörper. Sting zu voll und wieder wie Tabs.
+**Seine Regeln für das System:** jeder Baustein so hoch wie das Handy quer; komplexe Module hochkant doppelt so hoch; **Hauptteil immer sichtbar, darunter ein zweiter Teil per Tab (SOUND oder FX)**; Rack und Editoren rasten in gute Zustände ein statt stufenlos, ohne zu haken und ohne neue Buttons oder Leisten.
+Vorschlag: Bilder sind die Auswahl (OSC, ENVELOPE, FILTER, LFO bzw. FX 1 bis 4), Hauptknobs ziehen nie um; gewählte Drum-Reihe geht auf und zeigt die Werte in den Schlägen; Rack mit drei Plätzen SONG, HALB, VOLL; Modul-Leiste ist Griff und Navigation; zwei Finger scrollen überall; Zusammenziehen = Überblick.
+Regler je Bild: ENVELOPE = Attack, Curve, Accent, Gate, Smack, >Wave, >Pitch; FILTER = Key Track, Wobble; LFO = Shape, Sync, Polar, Rate, Depth, MAP.
