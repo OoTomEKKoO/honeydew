@@ -16,3 +16,10 @@ große Module = zwei Bausteine, hochkant untereinander, quer nebeneinander. EQ/C
 - **Anders:** 14 (kollidiert mit Steuerung, kleine Skalierung), 19 (halbe Höhe ja; an den vorhandenen Browser anknüpfen, kein Herz), 27, 28 (kohärent, kein Funktionsverlust).
 - **Nein:** 22 (Themes gibt es schon), 24, 25, 26, 29.
 - **31:** Grundidee klasse, muss genau ausgearbeitet werden; Modulhöhe höchstens Handy quer.
+
+## Runde 2 (`kits.js`, `draw2.js`, Bilder `kits_1` bis `kits_5`)
+Antworten auf Runde 1: Look gut, aber Knobs wie beim DECK: **Striche außen, die Striche leuchten, kein durchgehender Ring**. Slider-/Knob-/Tasten-Baukasten noch nicht gut, mehrere unterschiedliche Philosophien gewünscht.
+Sting auf einer Seite gut, aber keine FX-Regler verlieren und auch nur einen Teil neben der Timeline zeigen können. **Effekte höchstens ein Baustein: quer volle Höhe, halbe Breite, Timeline daneben.**
+Drum-Regler dauerhaft unten für die gewählte Reihe ist gut, aber ohne Parameterverlust und mit besserer Platznutzung.
+Vorschlag: Baukästen A Riffel, B Anzeige, C Metall, D Satin (mischbar); Sting = drei Bausteine SEQ, SOUND, FX; Drums = Raster, Werte pro Schlag, Reihen-Karte (alle Regler aus `src/ui/drums.rs` `page_specs`), Groove (alle aus `step_seq/strip.rs` `GROUPS` plus SWING), Pads statt Tasten.
+Offen: Mixer-Frage (EQ als gleiches Modul) hat er nicht beantwortet.
