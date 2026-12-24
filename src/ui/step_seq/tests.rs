@@ -1028,17 +1028,13 @@ fn a_drag_from_the_current_rows_header_scrolls_and_does_not_fold_the_mixer() {
 }
 
 #[test]
-fn the_current_header_is_channel_filled_with_module_fill_texts_the_others_channel_texts() {
+fn the_current_header_is_a_lit_plate_with_bright_texts_the_others_are_dim() {
     let rig = Rig::new(pattern());
-    let theme = theme_by_id(0);
-    let ink = channel_color(rig.channel().hue, &theme).to_color32();
-    let module = theme.colors.module_fill.to_color32();
-    let l = rig.layout();
-    assert!(rig.rects(ink).contains(&l.header(0)));
-    assert!(!rig.rects(ink).contains(&l.header(1)));
+    assert!(rig.header_light(0).is_some());
+    assert!(rig.header_light(1).is_none());
     let color = |name: &str| rig.texts().into_iter().find(|t| t.0 == name).unwrap().1;
     for (row, (pad, sample, _)) in kit().0.into_iter().enumerate() {
-        let want = if row == 0 { module } else { ink };
+        let want = in_gear(|cx| gear::ink(cx, if row == 0 { 1.0 } else { 0.62 }));
         assert_eq!((color(pad), color(sample)), (want, want), "row {row}");
     }
 }
@@ -1072,14 +1068,8 @@ fn the_current_header_grows_up_to_10_px_while_held_and_wobbles_back() {
     // The knobs' touch pulse (`widgets::pulse_growth`): q = 0.6 per 60 Hz frame from 1, the touch-down and release
     // frames included; f = 1 − q while held, (1 − q)·sin((1 − q)·2π) after; the growth is 10 px · f.
     let mut rig = Rig::new(pattern());
-    let ink = channel_color(rig.channel().hue, &theme_by_id(0)).to_color32();
     let h = rig.layout().header(0);
-    let fill = |rig: &Rig| {
-        (rig.rects(ink).into_iter())
-            .find(|r| r.center() == h.center())
-            .unwrap()
-    };
-    let growth = |rig: &Rig| fill(rig).height() - h.height();
+    let growth = |rig: &Rig| rig.header_light(0).unwrap().1 - h.height();
     rig.frame(vec![egui::Event::PointerMoved(h.center())]);
     rig.press(h.center(), PointerButton::Primary, true);
     assert!((growth(&rig) - 4.0).abs() < 1e-3, "{}", growth(&rig));
@@ -1087,17 +1077,16 @@ fn the_current_header_grows_up_to_10_px_while_held_and_wobbles_back() {
     assert!((growth(&rig) - 6.4).abs() < 1e-3, "{}", growth(&rig));
     // Held half a second: 9.9 px larger each way about its centre.
     rig.frame_after(0.5, vec![]);
-    let grown = fill(&rig);
-    assert!(
-        (grown.size() - h.size() - vec2(9.9, 9.9)).length() < 1e-3,
-        "{grown:?} from {h:?}"
-    );
+    assert!((growth(&rig) - 9.9).abs() < 1e-3, "{}", growth(&rig));
     // Painted over the steps it grows onto.
     let at = |want: &dyn Fn(Rect) -> bool| {
         (rig.shapes.iter()).position(|s| matches!(&s.shape, egui::Shape::Rect(r) if want(r.rect)))
     };
-    let cell = rig.layout().cell(0, 0);
-    assert!(at(&|r| r == cell) < at(&|r| r == grown));
+    let (key, light) = (
+        key_in(rig.layout().cell(1, 0)),
+        rig.header_light(0).unwrap().0,
+    );
+    assert!(at(&|r| r == key) < at(&|r| r == light));
     // Let go, it wobbles (over and under its size) and settles back. Held past 300 ms it was a long press (the row
     // menu), no tap: the mixer stays in.
     rig.press(h.center(), PointerButton::Primary, false);
@@ -1111,7 +1100,7 @@ fn the_current_header_grows_up_to_10_px_while_held_and_wobbles_back() {
         "{wobble:?}"
     );
     rig.frame_after(0.5, vec![]);
-    assert!(rig.rects(ink).contains(&h));
+    assert!(growth(&rig).abs() < 1e-2);
     assert!(!rig.view.fold.open);
 }
 
@@ -1180,18 +1169,16 @@ fn swing_has_the_3_u_ruler_cell_to_itself_in_step_sequencer_mode() {
 }
 
 #[test]
-fn the_selected_header_is_channel_coloured_and_the_hits_take_the_hit_colour() {
+fn the_selected_header_has_the_channels_light_and_the_hits_take_the_hit_colour() {
     let mut rig = Rig::new(pattern());
     let at = rig.header(2);
     rig.click(at);
-    let ink = channel_color(rig.channel().hue, &theme_by_id(0)).to_color32();
-    let painted = rig.rects(ink);
     let l = rig.layout();
-    assert!(painted.contains(&l.header(2)));
-    assert!(!painted.contains(&l.header(0)));
+    assert!(rig.header_light(2).is_some());
+    assert!(rig.header_light(0).is_none());
     // One tall hit per active step, inside its cell, and a dark dash on each. The pattern's hits are velocity 255.
     let hits: Vec<Rect> = rig
-        .rects(tinted(&rig, Prop::Velocity, 255, false))
+        .rects(lit(&rig, Prop::Velocity, 255))
         .iter()
         .copied()
         .filter(|r| l.grid().contains_rect(*r))
@@ -1204,7 +1191,7 @@ fn the_selected_header_is_channel_coloured_and_the_hits_take_the_hit_colour() {
             .unwrap();
         assert!(hit.height() > hit.width(), "tall: {hit:?}");
     }
-    let bg = theme_by_id(0).colors.background.to_color32();
+    let bg = in_gear(gear::floor);
     let dashes = rig
         .rects(bg)
         .into_iter()
@@ -1709,13 +1696,9 @@ fn the_swing_label_is_channel_coloured() {
 }
 
 #[test]
-fn beat_groups_alternate_control_and_module_fill() {
+fn beat_groups_alternate_two_shades() {
     let rig = Rig::new(pattern());
-    let colors = theme_by_id(0).colors;
-    let (even, odd) = (
-        rig.rects(colors.control_fill.to_color32()),
-        rig.rects(colors.module_fill.to_color32()),
-    );
+    let [even, odd, _] = key_shades().map(|c| rig.rects(c));
     let l = rig.layout();
     for step in 0..16 {
         let (on, off) = if (step / 4) % 2 == 0 {
@@ -1723,8 +1706,8 @@ fn beat_groups_alternate_control_and_module_fill() {
         } else {
             (&odd, &even)
         };
-        assert!(on.contains(&l.cell(3, step)), "step {step}");
-        assert!(!off.contains(&l.cell(3, step)), "step {step}");
+        assert!(on.contains(&key_in(l.cell(3, step))), "step {step}");
+        assert!(!off.contains(&key_in(l.cell(3, step))), "step {step}");
     }
 }
 
@@ -2306,7 +2289,7 @@ fn a_selected_hit_takes_the_selected_tint_and_the_others_the_tint() {
     let at = rig.cell(1, 4);
     rig.hold(at);
     rig.release(at);
-    let ink = tinted(&rig, Prop::Velocity, 255, false);
+    let ink = lit(&rig, Prop::Velocity, 255);
     let pale = tinted(&rig, Prop::Velocity, 255, true);
     let l = rig.layout();
     let in_grid = |color| -> Vec<Rect> {
@@ -3367,6 +3350,32 @@ const ODD_VALUES: [u16; 4] = [102, 190, 0xBFFF, 4];
 
 /// The hit colour on `prop`'s page for `value`: the note tint over the channel colour, or over its selected
 /// (whitened) colour, the bottom stop pulled as the page says.
+fn lit(rig: &Rig, prop: Prop, value: u16) -> Color32 {
+    let ink = channel_color(rig.channel().hue, &theme_by_id(0)).to_color32();
+    lit_hit(in_gear(gear::floor), ink, prop, value)
+}
+
+/// What `f` reads of the first theme at one pixel per point: the gear's own shades.
+fn in_gear<R>(f: impl FnOnce(&UiCtx) -> R) -> R {
+    let theme = theme_by_id(0);
+    let m = Metrics::from_pixels_per_point(1.0, DEFAULT_UI_SCALE);
+    f(&UiCtx {
+        theme: &theme,
+        m: &m,
+    })
+}
+
+/// The colours of a key in an even beat, in an odd one and past the loop.
+fn key_shades() -> [Color32; 3] {
+    in_gear(|cx| [0.02, 0.1, -0.3].map(|t| gear::shade(cx, t)))
+}
+
+/// The key drawn in the grid's `cell`: a little apart from its neighbours.
+fn key_in(cell: Rect) -> Rect {
+    let t = in_gear(|cx| cx.m.t());
+    cell.shrink((0.35 * t).min(cell.width() * 0.05))
+}
+
 fn tinted(rig: &Rig, prop: Prop, value: u16, selected: bool) -> Color32 {
     let theme = theme_by_id(0);
     let mut c = channel_color(rig.channel().hue, &theme);
@@ -3378,19 +3387,26 @@ fn tinted(rig: &Rig, prop: Prop, value: u16, selected: bool) -> Color32 {
 }
 
 impl Rig {
-    /// The fill of the hit drawn in cell (`row`, `step`): the tall rect inside it.
+    /// The fill of the hit drawn in cell (`row`, `step`).
     fn hit_fill(&self, row: usize, step: usize) -> Option<Color32> {
-        let cell = self.layout().cell(row, step);
+        let l = self.layout();
+        let hit = active_rect(l.cell(row, step), l.pitch, l.ppp);
         self.shapes.iter().find_map(|s| match &s.shape {
-            egui::Shape::Rect(r)
-                if r.rect != cell
-                    && cell.contains_rect(r.rect)
-                    && r.rect.height() > r.rect.width() =>
-            {
-                Some(r.fill)
-            }
+            egui::Shape::Rect(r) if r.rect == hit => Some(r.fill),
             _ => None,
         })
+    }
+
+    /// The light at the edge of row `row`'s header, which only the current row's plate has, and the plate's height.
+    fn header_light(&self, row: usize) -> Option<(Rect, f32)> {
+        let ink = channel_color(self.channel().hue, &theme_by_id(0)).to_color32();
+        let (h, t) = (self.layout().header(row), in_gear(|cx| cx.m.t()));
+        (self.rects(ink).into_iter())
+            .find(|r| {
+                let near = (r.center() - h.left_center()).abs();
+                (r.width() - 1.2 * t).abs() < 1e-2 && near.x < 10.0 && near.y < 1.0
+            })
+            .map(|r| (r, r.height() / 0.64 + 0.8 * t))
     }
 
     /// Shows graph-lane page `item` (the lane open or not) and draws a frame.
@@ -3410,7 +3426,7 @@ fn a_hit_takes_the_note_tint_with_t_from_the_graph_lane_page_and_a_selected_one_
         .enumerate()
     {
         rig.page(item);
-        let want = tinted(&rig, prop, value, false);
+        let want = lit(&rig, prop, value);
         assert_eq!(rig.hit_fill(1, 4), Some(want), "{prop:?}");
     }
     let at = rig.cell(1, 4);
@@ -3475,7 +3491,7 @@ fn a_tapped_hit_pops_in_from_text_to_its_colour() {
     assert_eq!(rig.hit_fill(2, 5), Some(text));
     // 0.1 s on: 0.9 per 60 Hz frame, six frames.
     rig.frame(vec![]);
-    let full = tinted(&rig, Prop::Velocity, 255, false);
+    let full = lit(&rig, Prop::Velocity, 255);
     let a = pop_in(STEP_POP, 0.1);
     assert!(0.5 < a && a < 0.55, "{a}");
     assert_eq!(rig.hit_fill(2, 5), Some(full.lerp_to_gamma(text, a)));
@@ -3660,17 +3676,11 @@ fn a_pop_stays_with_its_clip() {
     // Another clip: its hit in that cell shows its own colour, with no pop.
     rig.view.clip = Some(2);
     rig.frame(vec![]);
-    assert_eq!(
-        rig.hit_fill(2, 5),
-        Some(tinted(&rig, Prop::Velocity, 255, false))
-    );
+    assert_eq!(rig.hit_fill(2, 5), Some(lit(&rig, Prop::Velocity, 255)));
     // Back on clip 0 the pop is gone too.
     rig.view.clip = Some(1);
     rig.frame(vec![]);
-    assert_eq!(
-        rig.hit_fill(2, 5),
-        Some(tinted(&rig, Prop::Velocity, 255, false))
-    );
+    assert_eq!(rig.hit_fill(2, 5), Some(lit(&rig, Prop::Velocity, 255)));
 }
 
 #[test]
@@ -3959,32 +3969,29 @@ fn an_active_step_is_inset_2_px_and_trunc_r_4_tall_with_its_dashes_at_ppp_1_and_
 }
 
 #[test]
-fn cells_alternate_per_beat_in_the_loop_and_are_all_control_fill_past_it() {
+fn cells_alternate_per_beat_in_the_loop_and_are_all_dark_past_it() {
     let rig = Rig::new(pattern());
-    let colors = theme_by_id(0).colors;
-    let (dark, light) = (
-        colors.control_fill.to_color32(),
-        colors.module_fill.to_color32(),
-    );
+    let [dark, light, past] = key_shades();
     let l = rig.layout();
     // 3.03 U a beat: the 702-point grid shows 7.24 beats, 28 whole steps and a part.
     assert_eq!(l.visible_steps(), 0..29);
     for step in l.visible_steps() {
-        let want = if step < 16 && (step / 4) % 2 == 1 {
-            light
-        } else {
-            dark
+        let want = match step {
+            16.. => past,
+            _ if (step / 4) % 2 == 1 => light,
+            _ => dark,
         };
-        assert_eq!(rig.fill_at(l.cell(3, step)), Some(want), "step {step}");
+        assert_eq!(
+            rig.fill_at(key_in(l.cell(3, step))),
+            Some(want),
+            "step {step}"
+        );
     }
     // The hits: on their cells, inset; the Kick on step 0 in the hit colour with a `background` dash.
     let hit = active_rect(l.cell(0, 0), l.pitch, 1.0);
-    assert_eq!(
-        rig.fill_at(hit),
-        Some(tinted(&rig, Prop::Velocity, 255, false))
-    );
+    assert_eq!(rig.fill_at(hit), Some(lit(&rig, Prop::Velocity, 255)));
     let dash = dashes(hit, 0, 2.0).next().unwrap();
-    assert_eq!(rig.fill_at(dash), Some(colors.background.to_color32()));
+    assert_eq!(rig.fill_at(dash), Some(in_gear(gear::floor)));
     // Nothing is drawn as a line: every rect in the grid's rows is a cell, a hit or a dash.
     assert!(
         rig.fill_at(Rect::from_x_y_ranges(
@@ -4013,16 +4020,13 @@ fn a_swung_hit_is_drawn_on_its_own_step() {
     rig.frame_after(2.0, vec![]);
     let l = rig.layout();
     let hit = active_rect(l.cell(0, 5), l.pitch, 1.0);
-    assert_eq!(
-        rig.fill_at(hit),
-        Some(tinted(&rig, Prop::Velocity, 255, false))
-    );
+    assert_eq!(rig.fill_at(hit), Some(lit(&rig, Prop::Velocity, 255)));
 }
 
 #[test]
 fn the_graph_lanes_columns_take_the_loops_shading_with_start_at_most_l() {
     // b = 3, a one-bar loop: L = 3 beats, 12 steps. The column starting exactly at L (step 12, beat 3, odd) is in range
-    // there (moduleFill), where the grid's cell is past it (controlFill).
+    // there (moduleFill), where the grid's cell is past it (the dark shade).
     let mut channel = drums();
     channel.lanes[0].add_clip(0, 3.0);
     let mut rig = Rig::new(channel);
@@ -4051,8 +4055,8 @@ fn the_graph_lanes_columns_take_the_loops_shading_with_start_at_most_l() {
     assert_eq!(column(12), Some(light), "start = L is in range on the lane");
     assert_eq!(column(13), Some(dark));
     assert_eq!(
-        rig.fill_at(l.cell(0, 12)),
-        Some(dark),
+        rig.fill_at(key_in(l.cell(0, 12))),
+        Some(key_shades()[2]),
         "start = L is past the loop on the grid"
     );
 }
@@ -4066,10 +4070,10 @@ fn a_tap_past_the_loop_grows_it_to_b_2_k_in_one_action_and_deleting_shrinks_it()
     assert_eq!(rig.actions, [StepAction::Toggle { pad: 0, step: 20 }]);
     assert_eq!(rig.loop_beats(), 8.0);
     // The next frame shades it in range (beat 5, odd: light).
-    let light = theme_by_id(0).colors.module_fill.to_color32();
+    let light = key_shades()[1];
     rig.frame(vec![]);
     let l = rig.layout();
-    assert_eq!(rig.fill_at(l.cell(3, 20)), Some(light));
+    assert_eq!(rig.fill_at(key_in(l.cell(3, 20))), Some(light));
     // A hit at beat 8 makes L = 16 (scrolled to see it).
     rig.scroll_to(4.0);
     let at = rig.cell(1, 32);
@@ -4383,7 +4387,7 @@ fn the_knob_shows_stopped_plays_on_a_tap_and_a_drop_seeks_within_the_loop() {
 #[test]
 fn while_the_current_rows_header_is_held_its_row_is_drawn_last_and_grown() {
     let mut rig = Rig::new(pattern());
-    let bg = theme_by_id(0).colors.background.to_color32();
+    let bg = in_gear(gear::floor);
     let l = rig.layout();
     let band = l.cell(0, 0).y_range();
     let header = rig.header(0);
@@ -4396,7 +4400,7 @@ fn while_the_current_rows_header_is_held_its_row_is_drawn_last_and_grown() {
     });
     let grown = grown.expect("the grown band");
     let cell = (rig.shapes.iter()).rposition(|s| {
-        matches!(&s.shape, egui::Shape::Rect(r) if r.rect.x_range() == l.cell(0, 3).x_range() && r.rect.height() > band.span() + 2.0)
+        matches!(&s.shape, egui::Shape::Rect(r) if r.rect.x_range() == key_in(l.cell(0, 3)).x_range() && r.rect.height() > band.span() + 2.0)
     });
     assert!(
         cell.is_some_and(|c| c > grown),
@@ -4406,7 +4410,7 @@ fn while_the_current_rows_header_is_held_its_row_is_drawn_last_and_grown() {
     rig.press(header, PointerButton::Primary, false);
     rig.frame(vec![]);
     let l = rig.layout();
-    assert!(rig.fill_at(l.cell(0, 3)).is_some());
+    assert!(rig.fill_at(key_in(l.cell(0, 3))).is_some());
 }
 
 #[test]
@@ -4511,9 +4515,9 @@ fn scrolled_off_a_step_boundary_nothing_paints_into_the_header_column() {
     let l = rig.layout();
     let colors = theme_by_id(0).colors;
     let cells = [
-        colors.control_fill.to_color32(),
-        colors.module_fill.to_color32(),
-        tinted(&rig, Prop::Velocity, 255, false),
+        key_shades()[0],
+        key_shades()[1],
+        lit(&rig, Prop::Velocity, 255),
     ];
     let line = [
         colors.text.to_color32(),
@@ -4526,6 +4530,8 @@ fn scrolled_off_a_step_boundary_nothing_paints_into_the_header_column() {
                 egui::Shape::Rect(r)
                     if inks.contains(&r.fill)
                         && r.rect.left() > 0.0
+                        // Not the light at the current header's edge.
+                        && r.rect.width() > 2.5
                         && r.rect.left() < edge
                         && r.rect.top() < rows_bottom
                         && s.clip_rect.left() < edge =>
@@ -4548,7 +4554,7 @@ fn scrolled_off_a_step_boundary_nothing_paints_into_the_header_column() {
             matches!(&s.shape, egui::Shape::Rect(r) if r.rect == want) && s.clip_rect.left() == edge
         })
     };
-    assert!(cut(l.cell(3, 0), l.grid_left()));
+    assert!(cut(key_in(l.cell(3, 0)), l.grid_left()));
     let x = (l.x0 + 13.0 / 128.0 * 4.0 * l.step_w).round();
     assert!(
         x - 2.0 >= l.column_right() && x - 3.0 < l.column_right(),
@@ -4676,7 +4682,7 @@ fn a_repeat_2_hit_paints_three_dashes() {
     channel.lanes[0].add_clip(0, 4.0).events = vec![hit];
     let rig = Rig::new(channel);
     let l = rig.layout();
-    let bg = theme_by_id(0).colors.background.to_color32();
+    let bg = in_gear(gear::floor);
     let hit = active_rect(l.cell(1, 4), l.pitch, 1.0);
     let painted = |r: Rect| rig.fill_at(r) == Some(bg);
     let d: Vec<Rect> = dashes(hit, 2, 2.0).collect();

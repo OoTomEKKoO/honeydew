@@ -36,6 +36,14 @@ Branch `claude/exciting-johnson-fcsrtx`. Bilder der echten App: `cargo test --li
 - **Korrektur (`0b7cf3c`):** Ein fertiger Stretch-Render, der mitten in einem Zug eintraf, teilte dessen Undo-Schritt (von der CI gefunden, zufällig). Der Engine-Neubau dafür ist kein Edit mehr und wartet das Ende des Zugs ab (`stretch_landed`, `History::in_gesture`).
 - **Ideen für später:** Slices per Zufall auch umkehren/wiederholen (DICE-Varianten), Fine-Tune in Cent, Marker im laufenden Song setzen.
 
+### BUILD „Alles aus einem Guss“ (24.12., APK von `b4e73a2`: Lauf 51596202066) – wartet auf die Rückmeldung des Besitzers
+- Freigegeben mit „los gehts“: alle Module, Rack-Rahmen, Kanalzug, Modul-Köpfe und Drum-Editoren im Studio-Look (`src/ui/widgets/gear.rs`; `Panel.gear` ist jetzt Standard).
+- **Höhen (Regel des Besitzers):** nur drei, in `src/panels/mod.rs`: `HALF_BLOCK` 6,5 U, `BLOCK` 13,35 U (passt ganz ins Querformat), `DOUBLE_BLOCK` 27,05 U (Sting, geladener Slicer, Snake groß). Neue Module nehmen eine davon.
+- Drums: SAMPLE / GROOVE / VALUES als Reiter unten (`src/ui/step_seq/`, `src/ui/drum_grid/`), Tipp auf den offenen Reiter klappt zu.
+- **Rack-Navigator entfernt, verwahrt** in `prototypes/archiv/rack_navigator/` (README erklärt den Wiedereinbau). EXPAND im Slicer entfällt (Wellenform immer hoch).
+- Die Tests sind an Höhen und Look angepasst. Bekannter Rest: Fader „Reference“ im Tuner hat wenig Weg.
+- Danach offen: Mixer EQ/Comp, Rack-Übersicht per Zwei-Finger-Zoom, Einrast-Plätze im Querformat, Editor klappt zu, wenn der angetippte Track keinen aktuellen Clip hat (`src/app.rs`).
+
 ### TESTBUILD „Neuer Sting + Rack zum Einrasten“ (24.12., vom Besitzer mit „So bauen“ freigegeben; auf dem Handy getestet: Notenfeld flüssig, Aufbau genau richtig, Look für ALLE Module, Rack super)
 - Offen aus dem Feedback (24.12.): (1) FX-Knobs MIX 1–4 sind unklar (sie sind der Effekt-Anteil der Plätze 1–4, nach dem Effekt benennen); (2) obere Ecken des unteren Sting-Blocks: schwarze Eckchen hinter der Rundung, soll aus einem Guss sein; (3) Rack-Kopfzeile, Modul-Köpfe und Rest des Racks sind noch alt und sollen in den neuen Look; (4) danach alle Module.
 - Entscheidungen: Farbe ist Funktion (`theme.rs`, `Accent`, gilt app-weit), Tasten in einer Schiene, Knobs mit Metallrand und Leuchtstrichen, Slider „Riffel“. Zeichen-Bausteine in `src/ui/widgets/gear.rs`; eine Karte bekommt sie mit `Panel::gear()`.

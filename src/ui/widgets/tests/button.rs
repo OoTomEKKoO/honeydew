@@ -360,7 +360,7 @@ fn a_text_label_anchors_its_text_in_the_rect_and_does_not_clip_it() {
 }
 
 #[test]
-fn the_display_placeholder_is_a_control_fill_rect_with_a_one_pixel_background_outline() {
+fn the_display_placeholder_is_an_empty_glass_window() {
     let theme = theme_by_id(0);
     let m = Metrics::from_pixels_per_point(2.0, DEFAULT_UI_SCALE);
     let cx = UiCtx {
@@ -398,10 +398,10 @@ fn the_display_placeholder_is_a_control_fill_rect_with_a_one_pixel_background_ou
     assert_eq!(ours.len(), 1);
     let r = &ours[0];
     assert_eq!(r.rect, rect);
-    assert_eq!(r.fill, theme.colors.control_fill.to_color32());
-    // One device pixel is half a point at 2 pixels per point, drawn inside the rect.
+    // The window's rim, over its shaded ground: one device pixel is half a point at 2 pixels per point, drawn inside
+    // the rect.
+    assert_eq!(r.fill, Color32::TRANSPARENT);
     assert_eq!(r.stroke.width, 0.5);
-    assert_eq!(r.stroke.color, theme.colors.background.to_color32());
     assert_eq!(r.stroke_kind, egui::StrokeKind::Inside);
 }
 

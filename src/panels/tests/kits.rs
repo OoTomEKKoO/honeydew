@@ -49,7 +49,7 @@ fn a_right_label_toggle_is_the_kit_c_pill_with_its_label_on_the_right() {
     // Flanger (type 13): `Inv. Mix` p11.
     let panel = Panel::new(hstack([toggle_right(9, "Inv. Mix").p(11)]));
     no_problems(13, &panel);
-    let rig = Rig::new(13, panel, RECT);
+    let rig = Rig::plain(13, panel, RECT);
     let (rect, label) = (rig.rect_of(9), rig.text_rect("Inv. Mix"));
     // The label starts 1.7 U from the left, vertically centred; the pill is centred 0.75 U from the left.
     assert!(
@@ -79,7 +79,7 @@ fn a_text_toggle_has_no_background_and_a_text_button_lights_while_held() {
         text_toggle(7, "AUTO").momentary(),
     ]));
     no_problems(42, &panel);
-    let mut rig = Rig::new(42, panel, RECT);
+    let mut rig = Rig::plain(42, panel, RECT);
     let text = colors().text.to_color32();
     for id in [6, 7] {
         assert!(
@@ -111,7 +111,7 @@ fn a_menu_button_draws_its_caption_and_its_box() {
     // As 3x Osc's `Chord`, here on Tape Stop's p4 menu: `Chord: ` in `text`, then a `controlFill` box.
     let panel = Panel::new(hstack([menu_button(8, "Chord").p(4)]));
     no_problems(42, &panel);
-    let rig = Rig::new(42, panel, RECT);
+    let rig = Rig::plain(42, panel, RECT);
     let caption = rig.text_shape("Chord:   ").expect("caption drawn");
     assert_eq!(
         caption.galley.job.sections[0].format.color,
@@ -131,7 +131,7 @@ fn a_boxed_list_boxes_only_the_selected_item() {
     let panel = Panel::new(hstack([
         list(9, "DIST · DELAY · CHORUS", Bar::Boxed).default(1.0)
     ]));
-    let rig = Rig::new(42, panel, RECT);
+    let rig = Rig::plain(42, panel, RECT);
     let menu_fill = colors().menu_fill.to_color32();
     let rect = rig.rect_of(9);
     let boxes: Vec<Rect> = rig

@@ -32,6 +32,16 @@ fn clip(beats: f64) -> Clip {
 
 // The time axis.
 
+/// What `f` reads of the first theme at one pixel per point: the gear's own shades.
+fn in_gear<R>(f: impl FnOnce(&UiCtx) -> R) -> R {
+    let theme = theme_by_id(0);
+    let m = Metrics::from_pixels_per_point(1.0, DEFAULT_UI_SCALE);
+    f(&UiCtx {
+        theme: &theme,
+        m: &m,
+    })
+}
+
 #[test]
 fn the_beat_is_u_d_over_4k_with_k_from_0_01_to_1_and_a_new_clip_at_4_u_per_beat() {
     let u = 32.0;
@@ -896,6 +906,15 @@ impl Rig {
 
     /// The hit colour on page `prop` of a hit at `value`.
     fn hit_color(&self, prop: Prop, value: u16, selected: bool) -> Color32 {
+        if !selected {
+            let ink = channel_color(self.song.channels[CH].hue, &theme_by_id(0)).to_color32();
+            return lit_hit(in_gear(gear::floor), ink, prop, value);
+        }
+        self.bar_color(prop, value, true)
+    }
+
+    /// The colour of the hit's bar in the plain graph lane.
+    fn bar_color(&self, prop: Prop, value: u16, selected: bool) -> Color32 {
         let theme = theme_by_id(0);
         let color = channel_color(self.song.channels[CH].hue, &theme);
         hit_color(
@@ -1285,7 +1304,7 @@ fn hits_are_drawn_over_their_length_2_px_into_the_row_on_a_1_px_background_frame
     for (ppp, px) in [(1.0, 1.0), (2.0, 0.5)] {
         let rig = Rig::at_ppp(notes_lane(&[drum(1, 64, 32.0), drum(2, 128, 0.0)]), ppp);
         let fill = rig.hit_color(Prop::Velocity, 100, false);
-        let bg = theme_by_id(0).colors.background.to_color32();
+        let bg = in_gear(gear::floor);
         // Row 1 is Y0 + 64 … Y0 + 128 (the ruler cut to whole pixels: 52.5 points at ppp 2): the hit is 2 px in from
         // each.
         let (x, y) = (|tick: f32| GRID_X + tick, |y: f32| y + 2.0 * px);
@@ -1307,10 +1326,10 @@ fn hits_are_drawn_over_their_length_2_px_into_the_row_on_a_1_px_background_frame
 }
 
 #[test]
-fn rows_are_control_fill_bands_under_background_marks() {
+fn rows_are_bands_under_dark_marks() {
     let rig = Rig::new(notes_lane(&[]));
-    let fill = theme_by_id(0).colors.control_fill.to_color32();
-    let bg = theme_by_id(0).colors.background.to_color32();
+    let fill = in_gear(|cx| gear::shade(cx, 0.04));
+    let bg = in_gear(gear::floor);
     // Row 0, Y0 … Y0 + 64, inset 1 px; from the grid's left (beat 0) to its right.
     let bands = rig.rects(fill);
     assert!(
@@ -1340,7 +1359,10 @@ fn a_tapped_hit_pops_in_from_its_centre() {
     rig.click(at(1, 47.0));
     // The tap's frame and the next: the click helper's extra frame showed it first, at a = 1, nothing.
     let fill = rig.hit_color(Prop::Velocity, 255, false);
-    let size = |rig: &Rig| rig.rects(fill).first().map(|r| (r.center().x, r.width()));
+    let size = |rig: &Rig| {
+        let mut hits = rig.rects(fill).into_iter().filter(|r| r.left() >= GRID_X);
+        hits.next().map(|r| (r.center().x, r.width()))
+    };
     assert_eq!(size(&rig), Some((GRID_X + 48.0, 0.0)));
     rig.frame_after(1.0 / 60.0, vec![]);
     let (x, w) = size(&rig).unwrap();
@@ -1391,7 +1413,7 @@ fn the_graph_lane_lists_three_pages_and_bars_span_each_hit_of_the_current_row() 
     assert_eq!(rig.text_at("Repeat"), None);
     // The lane is 270 points tall from y 270 (f 0.5 of the 540-point view, whose top margin is 0); its value area starts
     // 4 px lower, right of the header column.
-    let fill = rig.hit_color(Prop::Velocity, 100, false);
+    let fill = rig.bar_color(Prop::Velocity, 100, false);
     let bar = |x0: f32, x1: f32| {
         let top = (540.0 - 266.0 * 100.0 / 255.0_f32).round();
         Rect::from_min_max(pos2(x0, top), pos2(x1, 540.0))

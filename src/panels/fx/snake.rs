@@ -373,9 +373,9 @@ const EXPANDED: Show = Show::Item(LAYOUT, 1);
 /// controls' ids start at `base`. `small`: the compact heights.
 fn block(base: u32, small: bool) -> Part {
     let (display_h, drop_h, knob_h) = if small {
-        (COMPACT_HEIGHT - 2.2 - 1.7 - 2.5, 1.7, 2.5)
+        (COMPACT_HEIGHT - 2.4 - 1.7 - 2.5, 1.7, 2.5)
     } else {
-        (EXPANDED_HEIGHT - 2.2 - 2.0 * 2.4 - 4.2, 2.4, 4.2)
+        (EXPANDED_HEIGHT - 2.4 - 2.0 * 2.4 - 4.2, 2.4, 4.2)
     };
     let dropdown = |id: u32, label: &'static str, p: usize| spinner(id, label).p(p).compact();
     let first = [

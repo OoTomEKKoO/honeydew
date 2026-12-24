@@ -6,6 +6,7 @@ use super::*;
 use crate::song::{DrumKit, Event, LaneKind, SamplerSlot};
 use crate::theme::channel_color;
 use crate::ui::drums::{self, Ctl};
+use crate::ui::step_seq::deck::Page;
 use honeydew_audio::drums::PadSample;
 
 /// A widget of the piano roll, of the step sequencer, of channel 1's drum editor, or of its strip `row`.
@@ -173,6 +174,16 @@ impl Rig {
     }
 }
 
+/// Unfolds the drum editor's lower block at `page`, in either of its views.
+fn unfold(rig: &mut Rig, page: Page) {
+    let editor = &mut rig.app.slots.drum_editor;
+    for deck in [&mut editor.step.deck, &mut editor.grid.deck] {
+        (deck.page, deck.open) = (page, Some(true));
+    }
+    rig.frame(vec![]);
+    rig.frame(vec![]);
+}
+
 /// A Drums channel (1) whose kit has Kick, Snare, Hat and Clap, shown in its drum editor, with the audio
 /// started and an empty log.
 fn drum_rig() -> Rig {
@@ -301,7 +312,8 @@ fn the_drum_editor_toggles_and_swings_steps_through_the_funnel() {
     rig.frame(vec![]);
     rig.take();
     // Half the swing slider's travel swings the offbeat hit once, on the release.
-    rig.click_id(steps("swing button"));
+    unfold(&mut rig, Page::Groove);
+    rig.click_id(egui::Id::new("drum deck swing"));
     rig.frame(vec![]);
     let slider = rig
         .ctx
@@ -346,7 +358,8 @@ fn the_row_menu_swing_cut_and_region_popups_close_with_the_editor() {
     assert!(!shown(&rig, menu), "the row menu came back");
 
     let slider = steps("swing").with("slider");
-    rig.click_id(steps("swing button"));
+    unfold(&mut rig, Page::Groove);
+    rig.click_id(egui::Id::new("drum deck swing"));
     rig.frame(vec![]);
     assert!(shown(&rig, slider), "the swing popup opened");
     away_and_back(&mut rig);
@@ -1331,10 +1344,15 @@ fn a_new_drums_channels_default_drumset_shows_and_its_pads_play_it() {
     let mut read_rows = |rig: &Rig| {
         for row in 0..=kit.slots.len() {
             let id = egui::Id::new("step_seq").with(("row", row));
-            if let Some(header) = rig.ctx.read_response(id) {
-                // A row read on screen once: the drag leaves the top one under the bar's labels.
-                rows.entry(row)
-                    .or_insert_with(|| rig.texts_in(header.rect).swap_remove(0));
+            // The lower block and the bar's labels lie over some rows: a row counts once its name stands in its header.
+            let Some(header) = rig.ctx.read_response(id) else {
+                continue;
+            };
+            let name = kit.slots.get(row).map(SamplerSlot::pad_name);
+            if let Some(name) = name
+                && rig.texts_in(header.rect).iter().any(|t| t == name)
+            {
+                rows.insert(row, name.to_owned());
             }
         }
     };
@@ -2456,10 +2474,8 @@ fn the_playhead_knob_takes_its_own_taps_and_the_ruler_beside_it_keeps_its_gestur
 
 // ---- the graph lanes ----
 
-/// The graph lanes' knobs on the editor's bottom edge while the lanes are hidden: the roll's at 0.75 U, the drum
-/// editor's at 1.4 U.
+/// The roll's graph lane knob on the editor's bottom edge while the lane is hidden.
 const ROLL_KNOB: Pos2 = pos2(0.75 * U, PANEL_TOP - 4.0);
-const DRUM_KNOB: Pos2 = pos2(1.4 * U, PANEL_TOP - 4.0);
 
 /// The note or hit values `prop` of `events`.
 fn values_of(events: &[Event], prop: crate::ui::graph_lane::Prop) -> Vec<u16> {
@@ -2558,7 +2574,7 @@ fn a_drag_in_the_drum_editors_graph_lane_is_heard_once_and_undone_in_one_step() 
         rig.ctx.read_response(steps("graph")).is_none(),
         "hidden first"
     );
-    rig.click(DRUM_KNOB);
+    unfold(&mut rig, Page::Values);
     rig.frame(vec![]);
     let hits = |rig: &Rig| rig.app.song.channels[1].lanes[0].clips[0].events.clone();
     rig.click(rig.step(0, 0));
@@ -2588,7 +2604,7 @@ fn a_drag_in_the_drum_editors_graph_lane_is_heard_once_and_undone_in_one_step() 
     rig.release(pos2(a, bars.bottom() + 10.0));
     assert_eq!(values_of(&hits(&rig), Prop::Velocity), [255, 255]);
     // The other items edit the other fields: Repeat at the top is 7.
-    rig.click(rig.text_center("Repeat"));
+    rig.click(rig.text_center("REPEAT"));
     rig.click(pos2(a, bars.top() + 1.0));
     assert_eq!(values_of(&hits(&rig), Prop::Repeat), [7, 0]);
 }
@@ -2598,7 +2614,7 @@ fn an_undo_mid_drag_in_the_drum_lane_reverts_it_and_ends_it() {
     // The roll's case, for the drum editor's lane.
     use crate::ui::graph_lane::Prop;
     let mut rig = drum_rig();
-    rig.click(DRUM_KNOB);
+    unfold(&mut rig, Page::Values);
     rig.frame(vec![]);
     let hits = |rig: &Rig| rig.app.song.channels[1].lanes[0].clips[0].events.clone();
     rig.click(rig.step(0, 0));
@@ -2639,7 +2655,7 @@ fn a_graph_lane_touch_that_changes_nothing_re_syncs() {
     assert_eq!(rig.notes(1), []);
 
     let mut rig = drum_rig();
-    rig.click(DRUM_KNOB);
+    unfold(&mut rig, Page::Values);
     rig.frame(vec![]);
     rig.click(rig.step(0, 0));
     rig.frame(vec![]);
@@ -2720,7 +2736,7 @@ fn a_graph_lane_drag_the_drum_editor_hides_mid_way_closes_its_undo_step_in_eithe
             0
         };
         let view = egui::Id::new(if free { "drum_grid" } else { "step_seq" });
-        rig.click(DRUM_KNOB);
+        unfold(&mut rig, Page::Values);
         rig.frame(vec![]);
         rig.take();
         let velocity = |rig: &Rig| {
@@ -2757,22 +2773,23 @@ fn a_graph_lane_drag_the_drum_editor_hides_mid_way_closes_its_undo_step_in_eithe
 }
 
 #[test]
-fn the_drum_lanes_knob_is_over_the_strips_of_a_full_kit() {
-    // The default kit's eight rows reach the editor's bottom edge, where the hidden lane's knob sits over row 4's
-    // strip.
+fn the_drum_editors_tabs_show_a_page_at_the_bottom_and_fold_it_down() {
     let mut rig = Rig::new();
     rig.app.add_default_drums(0);
     rig.edit(1);
     rig.slide_split();
-    rig.click(DRUM_KNOB);
-    rig.frame(vec![]);
+    unfold(&mut rig, Page::Values);
     let values = rig.rect_of(steps("graph"));
-    assert_eq!(values.bottom(), PANEL_TOP);
-    // And on the lane's top it hides it again.
-    rig.click(pos2(DRUM_KNOB.x, values.top() - 4.0));
-    rig.frame(vec![]);
-    rig.frame(vec![]);
-    assert!(rig.ctx.read_response(steps("graph")).is_none());
+    assert!((PANEL_TOP - 1.5 * U..=PANEL_TOP).contains(&values.bottom()));
+    // The shown page's own tab folds it down, and up again.
+    for shown in [false, true] {
+        rig.click(rig.text_center("VALUES"));
+        rig.frame(vec![]);
+        rig.frame(vec![]);
+        let page = rig.app.slots.drum_editor.step.deck.open;
+        assert_eq!(page, Some(shown));
+        assert_eq!(rig.ctx.read_response(steps("graph")).is_some(), shown);
+    }
 }
 
 // ---- A hidden web page stops every note without a frame ----
@@ -2912,6 +2929,8 @@ fn a_notes_lanes_clip_opens_the_drum_editor_in_free_grid_mode_and_a_step_lanes_i
         rig.app.navigate(Nav::EditClip(key));
         rig.slide_split();
         assert_eq!(rig.app.nav.view, View::DrumEditor(1));
+        // The groove page and its swing are the step sequencer's.
+        unfold(rig, Page::Groove);
         let swing = rig.texts_in(Rect::EVERYTHING).contains(&"SWING".to_owned());
         (rig.app.slots.drum_editor.mode(&rig.app.song), swing)
     };
@@ -3471,8 +3490,9 @@ mod samples {
             rig.frame(vec![]);
             let all = rig.texts_in(egui::Rect::EVERYTHING);
             assert_eq!(
+                // And the lower block's bar, which names the selected row.
                 all.iter().filter(|t| *t == "Mine").count(),
-                2,
+                3,
                 "grid {grid}"
             );
             for _ in 0.."Mine".len() {
@@ -3950,7 +3970,8 @@ fn the_step_views_swing_popup_marks_its_frames_and_holds_undo_under_it() {
     // The step view's own backdrop (`step_seq::backdrop`), under the swing popup.
     let mut rig = drum_rig();
     let kit = rig.kit().clone();
-    rig.click_id(steps("swing button"));
+    unfold(&mut rig, Page::Groove);
+    rig.click_id(egui::Id::new("drum deck swing"));
     rig.frame(vec![]);
     assert!(crate::ui::modal_was_open(&rig.ctx), "the popup is open");
     rig.frame(key_tap(egui::Key::Z, egui::Modifiers::COMMAND));
@@ -4118,7 +4139,7 @@ fn spacer_rig(grid: crate::song::DrumGrid) -> Rig {
     rig.app.song_edited(SongEdit::Final, 0);
     rig.edit(1);
     rig.slide_split();
-    rig.click(DRUM_KNOB);
+    unfold(&mut rig, Page::Values);
     rig.frame(vec![]);
     assert_eq!(rig.app.slots.drum_editor.mode(&rig.app.song), Some(grid));
     rig
@@ -4166,10 +4187,14 @@ fn spacer_columns(rig: &Rig) -> Vec<(i32, i32, i32)> {
     columns
 }
 
-/// The pixel columns of `columns`.
-fn column_xs(columns: &[(i32, i32, i32)]) -> Vec<i32> {
+/// Whether `columns` run over the pixel columns `room` from end to end: a low lane leaves the quietest ones out.
+fn spans(columns: &[(i32, i32, i32)], room: std::ops::Range<i32>) -> bool {
     let xs: std::collections::BTreeSet<_> = columns.iter().map(|c| c.0).collect();
-    xs.into_iter().collect()
+    let (Some(first), Some(last)) = (xs.first(), xs.last()) else {
+        return false;
+    };
+    let ends = *first >= room.start && *last < room.end && first - room.start < 16;
+    ends && room.end - last < 16 && xs.len() * 10 > room.len() * 8
 }
 
 #[test]
@@ -4182,7 +4207,7 @@ fn the_expanded_drum_mixers_graph_lane_spacer_shows_the_current_rows_sample_in_t
     tap_row(&mut rig, 0);
     let kick = spacer_columns(&rig);
     // The whole sample across the spacer's 12 U, a column a pixel.
-    assert_eq!(column_xs(&kick), (3 * 32..15 * 32).collect::<Vec<_>>());
+    assert!(spans(&kick, 3 * 32..15 * 32));
     // Another current row: its own sample.
     tap_row(&mut rig, 1);
     assert_eq!(rig.app.slots.drum_editor.step.selected, 1);
@@ -4201,7 +4226,7 @@ fn the_free_note_grids_spacer_shows_its_own_current_rows_sample() {
     assert_eq!(spacer_columns(&rig), [], "collapsed: no spacer");
     tap_row(&mut rig, 0);
     let kick = spacer_columns(&rig);
-    assert_eq!(column_xs(&kick), (3 * 32..15 * 32).collect::<Vec<_>>());
+    assert!(spans(&kick, 3 * 32..15 * 32));
     tap_row(&mut rig, 1);
     assert_eq!(rig.app.slots.drum_editor.grid.current, 1);
     let snare = spacer_columns(&rig);
@@ -4219,7 +4244,7 @@ fn a_folding_mixers_spacer_narrows_with_it() {
     rig.frame(vec![]);
     assert_eq!(rig.app.slots.drum_editor.step.mixer_w, 6.0 * U);
     let columns = spacer_columns(&rig);
-    assert_eq!(column_xs(&columns), (3 * 32..9 * 32).collect::<Vec<_>>());
+    assert!(spans(&columns, 3 * 32..9 * 32));
 }
 
 #[test]

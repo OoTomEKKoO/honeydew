@@ -423,7 +423,7 @@ const TABS: Row = row(
 /// Note button `i` (C = 0), `#2`… on p1…: no fill, `text` labels only, the off label at 25 %.
 #[cfg(test)]
 const fn note(i: usize) -> Row {
-    let rect = [NOTE_X[i], 1.65, NOTE_W[i], 1.5];
+    let rect = [NOTE_X[i], 1.65, NOTE_W[i], 2.2];
     row(
         2 + i as u32,
         Widget::Button { round: false },
@@ -452,21 +452,21 @@ macro_rules! rows {
 
 #[cfg(test)]
 pub const REFERENCE: Reference = Reference {
-    size: [14.0, 5.99],
+    size: [14.0, 11.34],
     settings: &[(14, 0.0), (15, 0.0)],
     cases: &[
         Case {
             name: "TUNING",
             rows: rows![
-                row(14, Widget::Spinner, "Key", [0.0, 3.35, 2.33, 2.64])
+                row(14, Widget::Spinner, "Key", [0.0, 5.05, 2.33, 4.0])
                     .items("C · C# · D · D# · E · F · F# · G · G# · A · A# · B"),
-                row(15, Widget::Spinner, "Scale", [2.33, 3.35, 2.33, 2.64])
+                row(15, Widget::Spinner, "Scale", [2.33, 5.05, 2.33, 4.0])
                     .items("Minor · Major · Pentatonic · Chromatic · Single · Custom"),
-                row(16, Widget::HSlider, "Speed", [4.66, 3.35, 4.67, 2.64])
+                row(16, Widget::HSlider, "Speed", [4.66, 5.05, 4.67, 4.0])
                     .p(13)
                     .w(Size::Flex(2.0)),
-                row(17, Widget::Toggle, "Formants", [9.33, 3.35, 2.33, 2.64]).p(16),
-                row(18, Widget::Knob, "F-Shift", [11.66, 3.35, 2.34, 2.64]).p(17),
+                row(17, Widget::Toggle, "Formants", [9.33, 5.05, 2.33, 4.0]).p(16),
+                row(18, Widget::Knob, "F-Shift", [11.66, 5.05, 2.34, 4.0]).p(17),
             ],
             ..Case::DEFAULT
         },
@@ -474,15 +474,15 @@ pub const REFERENCE: Reference = Reference {
             name: "EXPRESSION",
             tab: 1,
             rows: rows![
-                row(19, Widget::Knob, "Humanization", [0.0, 3.35, 2.8, 2.64]).p(20),
-                row(20, Widget::Knob, "Sensitivity", [2.8, 3.35, 2.8, 2.64]).p(23),
-                row(21, Widget::Knob, "Stability", [5.6, 3.35, 2.8, 2.64]).p(19),
-                row(22, Widget::Knob, "Vibrato", [8.4, 3.35, 2.8, 2.64]).p(24),
+                row(19, Widget::Knob, "Humanization", [0.0, 4.05, 2.8, 7.29]).p(20),
+                row(20, Widget::Knob, "Sensitivity", [2.8, 4.05, 2.8, 7.29]).p(23),
+                row(21, Widget::Knob, "Stability", [5.6, 4.05, 2.8, 7.29]).p(19),
+                row(22, Widget::Knob, "Vibrato", [8.4, 4.05, 2.8, 7.29]).p(24),
                 row(
                     23,
                     Widget::Toggle,
                     "Process Sibilants",
-                    [11.2, 3.35, 2.8, 2.64]
+                    [11.2, 4.05, 2.8, 7.29]
                 )
                 .p(26),
             ],
@@ -492,9 +492,9 @@ pub const REFERENCE: Reference = Reference {
             name: "OPTIONS",
             tab: 2,
             rows: rows![
-                row(24, Widget::Knob, "Mix", [0.0, 3.35, 4.66, 2.64]).p(22),
-                row(25, Widget::Spinner, "Pitch Ref.", [4.66, 3.35, 4.67, 2.64]).p(18),
-                row(26, Widget::Toggle, "Low Latency", [9.33, 3.35, 4.67, 2.64]).p(25),
+                row(24, Widget::Knob, "Mix", [0.0, 4.05, 4.66, 7.29]).p(22),
+                row(25, Widget::Spinner, "Pitch Ref.", [4.66, 4.05, 4.67, 7.29]).p(18),
+                row(26, Widget::Toggle, "Low Latency", [9.33, 4.05, 4.67, 7.29]).p(25),
             ],
             ..Case::DEFAULT
         },
@@ -805,14 +805,11 @@ mod tests {
             m: &metrics,
         };
         let u = metrics.u(1.0);
-        let content = Rect::from_min_size(pos2(0.0, 0.0), vec2(14.0 * u, 5.99 * u));
+        let content = Rect::from_min_size(pos2(0.0, 0.0), vec2(14.0 * u, 11.34 * u));
         let placed = place(&panel, &m, &state, content, u);
         let r = placed.iter().find(|(l, _)| l.id == SCALE).unwrap().1;
         // The `v` chevron: 0.85 U below the item text, which is centred under the 0.75 U caption.
-        let down = pos2(
-            r.center().x,
-            (r.top() + 0.75 * u + r.bottom()) / 2.0 + 0.85 * u,
-        );
+        let down = pos2(r.center().x, r.center().y + (0.375 + 0.85) * u);
         let ctx = Context::default();
         let screen = Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 600.0));
         let press = |pressed| Event::PointerButton {

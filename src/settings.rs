@@ -1277,7 +1277,6 @@ mod tests {
                 "preferredKbdSizeCells",
                 "projectVersionSizeLimit",
                 "rackHalfOpen",
-                "rackNavigator",
                 "rackScrollSnap",
                 "rackScrollbar",
                 "rackTabPlace",

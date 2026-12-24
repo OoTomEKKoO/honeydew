@@ -85,7 +85,7 @@ fn the_modules_browsers_instrument_lists_them_in_its_panel_and_a_later_pick_repl
     rig.slide_rack();
     rig.take();
     let steps = rig.app.history.steps();
-    rig.click(super::rack_wiring::layout(&rig, 1).add_module.center());
+    super::rack_wiring::tap_add(&mut rig, 1);
     // `Paste`, `Rack Preset`, `Instrument`.
     nested_row(&mut rig, 2);
     let at = crate::ui::modules_browser::InsertAt::End;

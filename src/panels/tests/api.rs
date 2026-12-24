@@ -156,7 +156,7 @@ fn controls_without_a_param_start_at_their_default_with_their_value_text() {
         button(6, "", true).default(1.0),
     ]));
     no_problems(24, &panel);
-    let mut rig = Rig::new(24, panel, RECT);
+    let mut rig = Rig::plain(24, panel, RECT);
     assert_eq!(rig.state.settings[&5], 0.5);
     assert_eq!(rig.state.settings[&6], 1.0);
     assert!(rig.drawn("440 Hz"));
@@ -312,7 +312,7 @@ fn kinds() -> Panel {
 #[test]
 fn every_new_leaf_kind_draws_in_its_rect_and_fits_its_param() {
     no_problems(42, &kinds());
-    let rig = Rig::new(42, kinds(), RECT);
+    let rig = Rig::plain(42, kinds(), RECT);
     // A right label starts 1.7 U into its rect and may run past it (`kits.rs` checks where).
     for (text, id) in [("Max", 3), ("A. Curve", 4), ("Play", 6), ("DELAY", 8)] {
         let at = rig.text_rect(text);
@@ -495,7 +495,7 @@ fn buttons_take_the_modules_colours() {
         .p(7)
         .colors(snap)
         .shape(0.7)]));
-    let mut rig = Rig::new(40, panel, RECT);
+    let mut rig = Rig::plain(40, panel, RECT);
     let colors = theme_by_id(0).colors;
     let (text, background) = (colors.text.to_color32(), colors.background.to_color32());
     let snap_rect = rig.rect_of(3);
@@ -525,7 +525,7 @@ fn a_button_is_on_for_any_value_but_0_and_a_tap_writes_1_only_from_0() {
         .p(7)
         .colors(snap)
         .shape(0.7)]));
-    let mut rig = Rig::new(40, panel, RECT);
+    let mut rig = Rig::plain(40, panel, RECT);
     let colors = theme_by_id(0).colors;
     let (text, background) = (colors.text.to_color32(), colors.background.to_color32());
     let snap_rect = rig.rect_of(3);
@@ -639,7 +639,7 @@ fn a_button_off_its_enabled_predicate_is_dimmed_and_takes_no_input() {
         .colors(stop)
         .enabled(Show::Flag(flag::PENDING, 1))]));
     no_problems(47, &panel);
-    let mut rig = Rig::new(47, panel, RECT);
+    let mut rig = Rig::plain(47, panel, RECT);
     let colors = theme_by_id(0).colors;
     let contrast = colors.best_contrasting(Rgba::hex(0xFF0000), &colors.contrast_candidates());
     // Red on Classic Gray: `background`, not `moduleFill`.
@@ -713,7 +713,7 @@ fn a_slider_off_its_lit_predicate_is_all_module_fill_and_still_takes_a_drag() {
         h_slider(2, "Drive").p(1).lit(pending),
     ]));
     no_problems(6, &panel);
-    let mut rig = Rig::new(6, panel, RECT);
+    let mut rig = Rig::plain(6, panel, RECT);
     let colors = theme_by_id(0).colors;
     let [control, module] = [colors.control_fill, colors.module_fill].map(|c| c.to_color32());
     for (flag, look) in [(0, [module, module]), (1, [control, egui::Color32::RED])] {
@@ -734,7 +734,11 @@ fn the_arpeggiator_rotation_is_flat_while_its_arp_has_no_rhythm_and_every_write_
     // `Rotation` (#19 p15, #31 p26) always takes touch. While its own arp's `Rhythm` (p14, p25) is `Off`
     // all four parts are `moduleFill` and a write snaps to 0.5; with a rhythm of n steps it snaps to
     // v = (k + n − 1)/(2(n − 1)), k = round((2v − 1)(n − 1)).
-    let mut rig = Rig::new(51, panel_for(51).unwrap().clone(), super::card(10.0).1);
+    let mut rig = Rig::plain(
+        51,
+        panel_for(51).unwrap().clone(),
+        super::card(crate::panels::BLOCK).1,
+    );
     let colors = theme_by_id(0).colors;
     let [control, module] = [colors.control_fill, colors.module_fill].map(|c| c.to_color32());
     let [r1, r7] = [1, 7].map(|k| menu_value(k, 22));
@@ -826,7 +830,7 @@ fn the_registrys_bipolar_reaches_the_widget() {
     // `Drive` and the bipolar `Stereo` both at 0.25: Stereo's ring is |0.25 − 0.5|·2 = 0.5 of the way to its full
     // stroke, Drive's 0.25, so their channel discs differ.
     let panel = Panel::new(hstack([knob(3, "Drive").p(1), knob(7, "Stereo").p(4)]));
-    let mut rig = Rig::new(6, panel, RECT);
+    let mut rig = Rig::plain(6, panel, RECT);
     rig.module.params[4] = 0.25;
     rig.frame(vec![]);
     let ring = |id: u32| {
@@ -881,7 +885,7 @@ fn a_halo_is_a_channel_disc_bigger_by_its_pad_unless_it_has_its_own_colour() {
             .halo(2.0)
             .halo_color(Ink::Text),
     ]));
-    let rig = Rig::new(25, panel, RECT);
+    let rig = Rig::plain(25, panel, RECT);
     let text = theme_by_id(0).colors.text.to_color32();
     let m = metrics();
     for (id, pad, halo) in [
@@ -1099,7 +1103,7 @@ fn a_button_takes_its_shape_icon_and_font() {
             .font(FontSize::Pt6),
         button(7, "Input", true),
     ]));
-    let rig = Rig::new(24, panel, RECT);
+    let rig = Rig::plain(24, panel, RECT);
     let disc = |id: u32| {
         let rect = rig.rect_of(id);
         let radii = rig.shapes.iter().filter_map(|c| match &c.shape {
@@ -1293,7 +1297,7 @@ fn a_display_with_a_draw_draws_itself_once_per_pass_instead_of_the_placeholder()
         display(4),
     ]));
     no_problems(51, &panel);
-    let mut rig = Rig::new(51, panel, RECT);
+    let mut rig = Rig::plain(51, panel, RECT);
     rig.frame(vec![]);
     // Two frames of one pass each: each display counted two under its own id, and drew in its rect.
     let passes: Vec<(String, Rect)> = rig
@@ -1317,9 +1321,8 @@ fn a_display_with_a_draw_draws_itself_once_per_pass_instead_of_the_placeholder()
     };
     assert_eq!(fills(2), [egui::Color32::GREEN]);
     assert_eq!(fills(3), [egui::Color32::GREEN]);
-    // Without a draw, the placeholder.
-    let colors = theme_by_id(0).colors;
-    assert_eq!(fills(4), [colors.control_fill.to_color32()]);
+    // Without a draw, the placeholder: an empty glass window, whose rim is a rect without a fill.
+    assert_eq!(fills(4), [egui::Color32::TRANSPARENT]);
     // Tree order: the ring after its knob.
     let at = |f: &dyn Fn(&egui::Shape) -> bool| rig.shapes.iter().rposition(|c| f(&c.shape));
     let knob = rig.rect_of(1);
@@ -1556,7 +1559,7 @@ fn display_shapes_names_a_display_it_cannot_find() {
 fn value_texts_read_the_tempo_the_sample_rate_and_the_modules_params() {
     let drawn = |rig: &Rig, text: &str| rig.texts().iter().any(|(t, _)| t == text);
     // Autoduck: Attack follows the song tempo, Hold reads Time (p4).
-    let mut rig = Rig::new(29, panel_for(29).unwrap().clone(), super::card(6.5).1);
+    let mut rig = Rig::plain(29, panel_for(29).unwrap().clone(), super::card(6.5).1);
     rig.module.params[2] = 0.5;
     (rig.module.params[4], rig.module.params[6]) = (0.5, 0.5);
     rig.frame(vec![]);
@@ -1569,7 +1572,7 @@ fn value_texts_read_the_tempo_the_sample_rate_and_the_modules_params() {
     rig.frame(vec![]);
     assert!(drawn(&rig, "125 ms"), "{:?}", rig.texts());
     // Spacer: M/S Delay follows the sample rate.
-    let mut rig = Rig::new(34, panel_for(34).unwrap().clone(), super::card(7.0).1);
+    let mut rig = Rig::plain(34, panel_for(34).unwrap().clone(), super::card(7.0).1);
     rig.module.params[5] = 0.4;
     rig.frame(vec![]);
     assert!(!drawn(&rig, "32.0 us"), "{:?}", rig.texts());

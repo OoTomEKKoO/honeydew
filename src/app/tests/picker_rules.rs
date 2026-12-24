@@ -6,8 +6,8 @@ use std::path::Path;
 use eframe::egui::{Id, Rect};
 
 use super::rack_wiring::{
-    BROWSER, DW, PICKER, browser_row, click_row, close_picker, instance_id, layout, pick_keys,
-    picker_root, picker_row, preset_button, types, with_dw_files, with_effects, worker_done,
+    BROWSER, DW, PICKER, browser_row, click_row, close_picker, instance_id, pick_keys, picker_root,
+    picker_row, preset_button, types, with_dw_files, with_effects, worker_done,
 };
 use super::*;
 use crate::audio_engine::slicer::detects_here;
@@ -306,7 +306,7 @@ fn a_tap_outside_closes_the_picker_and_reaches_nothing_under_it() {
     picker_row(&mut rig, 0);
     rig.take();
     // The rack's `+`, under the backdrop: the picker closes at once, and no Modules browser opens.
-    rig.click(layout(&rig, 1).add_module.center());
+    super::rack_wiring::tap_add(&mut rig, 1);
     rig.frame(vec![]);
     assert_eq!(rig.overlays(), [Overlay::Rack(1)]);
     assert_eq!(rig.take(), Vec::<String>::new());
@@ -408,7 +408,7 @@ fn the_modules_picker_stays_open_and_each_later_pick_replaces_the_first_in_its_s
 #[test]
 fn paste_in_the_modules_picker_closes_it() {
     let mut rig = with_effects(&[6]);
-    rig.click(layout(&rig, 2).add_module.center());
+    super::rack_wiring::tap_add(&mut rig, 2);
     let paste = browser_row(&mut rig, 0).expect("Paste");
     rig.click(paste.center());
     assert_eq!(rig.overlays(), [Overlay::Rack(2)]);

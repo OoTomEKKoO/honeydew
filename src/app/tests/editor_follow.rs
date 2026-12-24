@@ -223,11 +223,12 @@ fn the_drum_editor_follows_its_clip_by_id() {
     assert!(drawn_hit(&rig, 1, 0) && !drawn_hit(&rig, 2, 0));
 }
 
-/// The step grid drew a hit in step `step` of row `row`: a bar inside the cell, taller than wide.
+/// The step grid drew a hit in step `step` of row `row`: a bar inside the cell and its key, taller than wide.
 fn drawn_hit(rig: &Rig, row: usize, step: usize) -> bool {
     let cell = (rig.app.slots.drum_editor.step)
         .cell_rect(row, step)
         .expect("the step view drew");
+    let cell = cell.shrink2(egui::vec2(1.5, 0.0));
     rig.out.shapes.iter().any(|s| {
         matches!(&s.shape, egui::Shape::Rect(r)
             if r.rect != cell && cell.contains_rect(r.rect) && r.rect.height() > r.rect.width())

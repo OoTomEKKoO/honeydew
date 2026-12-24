@@ -541,10 +541,9 @@ mod tests {
 
     #[test]
     fn the_envelope_sliders_are_enabled_only_while_it_is_custom() {
-        use eframe::egui::{Color32, Event, PointerButton, Shape, vec2};
+        use eframe::egui::{Color32, Event, PointerButton, vec2};
         // `Original` while v ≤ 0.5, else `Custom`; the four sliders are enabled only when Custom. A disabled
-        // slider's fill and thumb centre are menuFill, not the channel's.
-        let menu = crate::theme::theme_by_id(0).colors.menu_fill.to_color32();
+        // slider's fill is dimmed.
         for (envelope, enabled) in [(0.0, false), (0.5, false), (0.51, true), (1.0, true)] {
             let mut rig = rig();
             rig.module.params[5] = envelope;
@@ -555,14 +554,12 @@ mod tests {
             for (id, p) in [(2200, 1), (2300, 2), (2400, 3), (2500, 4)] {
                 let what = format!("#{id} at Envelope {envelope}");
                 let r = rig.rect_of(id);
-                let inks: Vec<Color32> = (rig.shapes.iter())
-                    .filter_map(|c| match &c.shape {
-                        Shape::Circle(c) if r.contains(c.center) => Some(c.fill),
-                        _ => None,
-                    })
-                    .collect();
-                let ink = if enabled { Color32::RED } else { menu };
-                assert_eq!(inks.last(), Some(&ink), "{what}");
+                let ink = Color32::RED.gamma_multiply(if enabled { 1.0 } else { 0.3 });
+                let drawn = rig.shapes.iter().any(|c| {
+                    let inside = r.contains(c.shape.visual_bounding_rect().center());
+                    inside && format!("{:?}", c.shape).contains(&format!("{ink:?}"))
+                });
+                assert!(drawn, "{what}");
                 // A tap changes nothing either way. Each gesture starts a second after the last: no double tap.
                 let at = r.center();
                 rig.time += 1.0;

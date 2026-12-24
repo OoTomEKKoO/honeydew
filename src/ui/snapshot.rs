@@ -6316,10 +6316,6 @@ fn every_module_card_is_written_as_a_picture() {
         }
         let mut module = ModuleInstance::new(id, 3);
         let height = crate::ui::rack::card_height(&module);
-        let height = std::env::var("H")
-            .ok()
-            .and_then(|h| h.parse().ok())
-            .unwrap_or(height);
         let name = crate::ui::rack::module_name(id).to_owned();
         render_card(
             &format!("all_{id:04}"),
