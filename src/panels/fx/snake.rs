@@ -321,11 +321,16 @@ fn grid(
         let on = module.params[s::STEP_ON + cell] >= 0.5;
         let value = module.params[first + cell];
         let alpha = if on { 1.0 } else { 0.3 };
-        let d = (rect.width() * 0.85).min(rect.height() - label_h);
-        let centre = Pos2::new(
-            rect.center().x,
-            rect.top() + (rect.height() - label_h) / 2.0,
-        );
+        // In the compact card's low rows the value stands beside its knob, which so keeps a size to take hold of.
+        let beside = !expanded;
+        let (d, centre) = if beside {
+            let d = (rect.width() * 0.56).min(rect.height() * 0.98);
+            (d, Pos2::new(rect.left() + 0.55 * d, rect.center().y))
+        } else {
+            let high = rect.height() - label_h;
+            let centre = Pos2::new(rect.center().x, rect.top() + high / 2.0);
+            ((rect.width() * 0.85).min(high), centre)
+        };
         if playing == Some(cell) {
             // The note sounds: a bright disc in the channel colour behind the knob and a ring round it, for as long as
             // the note lasts.
@@ -346,7 +351,10 @@ fn grid(
             );
         }
         ui.painter().text(
-            Pos2::new(rect.center().x, rect.bottom() - label_h / 2.0),
+            match beside {
+                true => Pos2::new((centre.x + d / 2.0 + rect.right()) / 2.0, rect.center().y),
+                false => Pos2::new(rect.center().x, rect.bottom() - label_h / 2.0),
+            },
             Align2::CENTER_CENTER,
             value_text(page, value, &module.params),
             m.font_id(FontSize::Pt8),

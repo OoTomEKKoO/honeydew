@@ -3715,6 +3715,7 @@ impl RackPanel {
     /// The fixed chrome over the content ([`Chrome`]): the header bar with the rack ≡, the channel name and, full
     /// screen, the close X; a side rack's shadow, edge line and collapse tab. `rack` is in device pixels. Returns
     /// whether the X, the collapse tab or the left margin was tapped: the rack closes.
+    #[allow(clippy::too_many_arguments)]
     fn chrome(
         &mut self,
         ui: &mut Ui,
