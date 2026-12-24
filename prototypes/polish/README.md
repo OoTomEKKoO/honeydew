@@ -23,3 +23,9 @@ Antwort zu Runde 2: **11 und 13 gestrichen**; 6 nicht unten (Module brauchen Pla
 Neu gezeichnet: 6 Rack mit Kette, voller Breite, zugeklappten Modulen mit Hauptreglern; 8 Schiebekreuz; 10 Schläge/Drehen/Betonung/Locker (171 Rhythmen pro Takt); 12 Mixer mit Pegel im Regler und
 Details der gewählten Spur; 14 schmaler Kopf, M/S/R nur an der gewählten Spur. Neu: 16 CONTROL = letzter Regler, 17 Songs als Karten, 18 Projekt-Seite, 19 Samples als halbe Seite, 20 Undo mit Verlauf, 21 ein Stil für alles.
 Knöpfe dürfen nirgends verschwinden (≡, Schließen, Unsolo usw. bleiben).
+
+## Runde 4: `round4.js` (Wunsch: "noch weitere"; Runde 3 ist noch nicht beantwortet)
+22 drei Farbstimmungen (Graphit, Kupfer, Nachtblau), 23 Noten mit Namen und Kraft, 24 Anschlag malen, 25 Presets zum Wischen, 26 Aufnahme-Ansicht mit Versuchen, 27 leerer Song mit Einstieg,
+28 Einstellungen als Kacheln mit Suche, 29 Clip mal 2/4/8/bis Ende, 30 Tastatur mit Tonart und Akkord, 31 Querformat nebeneinander (alle Leistenknöpfe bleiben, auch die Pfeile).
+Schon vorhanden und deshalb nicht vorgeschlagen: Geisternoten, Tap-Tempo, Song-Teile, Vorlagen, Wertblase am Regler, Haptik.
+Gemeinsame Zeichenteile liegen in `lib.js`. Das Querformat-Vorher stammt aus einem älteren Testbild mit kleiner Tastaturfläche.

@@ -46,7 +46,7 @@ dieses Experiment weiterführen.“ Er ist **verwirrt und überfordert** und wei
 - **Umgang:** keine großen Fragen-Panels, keine neuen Entwurfsrunden von selbst, höchstens eine kleine Frage auf einmal. Angebot an ihn: beim normalen
   Benutzen einzelne Sätze schicken, was stört oder Spaß macht; hier unter „Beobachtungen“ sammeln und erst daraus etwas ableiten.
 - **Beobachtungen:** (noch keine)
-- **Neuer Auftrag:** App bleibt, aber Verbesserungen ohne Umbau suchen, gern mit PNGs. Fünf Vorschläge in `prototypes/polish/` (README dort), wartet auf Antwort; empfohlen ist, mit 1 und 3 anzufangen, ein Punkt pro Build. **Antwort 24.12.: 1 bis 4 gut, 5 nur ohne Verlust von Knöpfen (Pfeile bleiben); Runde 2 beantwortet (11 und 13 gestrichen), Runde 3 mit 6, 8, 10, 12, 14 neu und 16 bis 21 gezeichnet, wartet auf Antwort (README dort).**
+- **Neuer Auftrag:** App bleibt, aber Verbesserungen ohne Umbau suchen, gern mit PNGs. Fünf Vorschläge in `prototypes/polish/` (README dort), wartet auf Antwort; empfohlen ist, mit 1 und 3 anzufangen, ein Punkt pro Build. **Antwort 24.12.: 1 bis 4 gut, 5 nur ohne Verlust von Knöpfen (Pfeile bleiben); Runde 2 beantwortet (11 und 13 gestrichen), Runde 3 mit 6, 8, 10, 12, 14 neu und 16 bis 21, Runde 4 mit 22 bis 31 gezeichnet, warten auf Antwort (README dort).**
 
 ### DECK (23.12.) – vom Besitzer gelobt („extrem durchdacht"); Optik in Arbeit: `skin_2` (Anthrazit, weiche Kanten) ist die Grundlage, die Themes aus Runde 2 sind abgelehnt; **Build 1 gebaut, aus der App wieder entfernt**
 Antwort des Besitzers nach der Auswahl: **keine Szenen** (Aufwand groß, Gewinn klein), nicht zwölf Wege für dasselbe. Gewünscht: fester

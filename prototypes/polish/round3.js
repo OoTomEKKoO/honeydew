@@ -1,12 +1,6 @@
 // Round three: the owner's corrections (6, 8, 10, 12, 14) and eight more places that rub. node prototypes/polish/round3.js
 const { C, put, rect, text, line, pathd, page, render, circ, at, phone, cut, finger, card, tri, two, RED, GRN, YEL, LIM, BAR, CARD, KEY, INK } = require('./lib');
-const D = '#17191d', M = '#24272c', K = '#33363d', DIM = '#8d929d', arc = (x, y, r, v, c, w = 6) => { const p = (a) => [x + r * Math.cos(a), y + r * Math.sin(a)], A = 2.36, B = A + 4.71 * v, f = (a, b, c) => { const [p1, p2] = [p(a), p(b)]; put(`<path d="M${p1} A${r} ${r} 0 ${b - a > Math.PI ? 1 : 0} 1 ${p2}" fill="none" stroke="${c}" stroke-width="${w}" stroke-linecap="round"/>`); }; f(A, A + 4.71, '#3d4149'); if (v) f(A, B, c); };
-const knob = (x, y, r, v, c, n, val) => { arc(x, y, r, v, c, r > 40 ? 9 : 5); circ(x, y, r * .76, '#3a3e48'); const a = 2.36 + 4.71 * v; line(x + r * .3 * Math.cos(a), y + r * .3 * Math.sin(a), x + r * .62 * Math.cos(a), y + r * .62 * Math.sin(a), '#fff', r > 40 ? 6 : 4); if (n) text(x, y + r + 20, n, 15, C.dim); if (val) text(x, y - r - 16, val, 16, C.text); };
-const btn = (x, y, w, h, s, o = {}) => { rect(x, y, w, h, 14, o.f || K); if (o.o) rect(x, y, w, h, 14, 'none', `stroke="${o.o}" stroke-width="3"`); text(o.l ? x + 20 : x + w / 2, y + h / 2, s, o.s || 21, o.c || '#fff', o.l ? 'start' : 'middle'); };
-const notes = (x, y, w, h, N, c) => N.forEach(([a, b, l]) => rect(x + a * w, y + b * h, l * w, 6, 3, c));
-const MEL = [[.02, .8, .2], [.26, .5, .2], [.5, .8, .2], [.7, .2, .16], [.86, .35, .12]], DR = [0, 1, 2, 3, 4, 5, 6, 7].map(q => [q / 8 + .02, [.8, .45, .2, .45][q % 4], .05]), CH = [[.02, .2, .28], [.02, .45, .28], [.02, .7, .28], [.54, .3, .32], [.54, .55, .32], [.54, .8, .32]];
-const wave = (x, y, w, h, c, sd = 1, dec = 2) => { let s = ''; for (let i = 0; i < w; i += 5) { const v = Math.max(.05, Math.abs(Math.sin(i * .9 * sd) * Math.cos(i * .23 + sd)) * Math.exp(-dec * i / w)); s += `<rect x="${x + i}" y="${y - h * v / 2}" width="3" height="${h * v}" rx="1.5" fill="${c}"/>`; } put(s); };
-
+const { D, K, DIM, knob, btn, notes, wave, MEL, DR, CH } = require('./lib');
 page('runde3_1_rack_mixer', () => two('RACK UND MIXER, MODERNISIERT', '6 und 12 noch einmal, nach deiner Kritik.',
   ['6 Rack: volle Größe, voller Überblick', 'Module werden größer als heute, nicht kleiner', 's_rack', () => {
     rect(0, 0, 860, 1484, 0, D); rect(0, 0, 860, 62, 0, '#1d3a33'); rect(0, 58, 860, 4, 0, GRN); pathd('M30 18l-13 13l13 13M830 18l13 13l-13 13', 'none', '#fff', 5); text(50, 31, 'Drums', 19, DIM, 'start'); text(810, 31, 'SuperSaw', 19, DIM, 'end'); text(430, 31, 'Wavetable Osc', 25, '#fff'); [-8, 0, 8].forEach(q => line(246, 31 + q, 274, 31 + q, '#fff', 3)); pathd('M592 25l13 13l13 -13', 'none', '#fff', 5);
