@@ -16,3 +16,10 @@ Antwort des Besitzers zu Runde 1: **1 bis 4 gut**, 5 nur, wenn **kein Knopf vers
 6 Rack im unteren Bereich (NOTES | SOUND), 7 Melodie-Pads (fünfte Tastatur), 8 große Tasten für gewählte Noten, 9 KEEP (ohne REC Gespieltes behalten),
 10 Drum-Reihe mit Bildern füllen, 11 Kopie mit Variation, 12 Mixer mit Pegeln und Modulen, 13 Zuletzt benutzt und Probehören, 14 Spurköpfe mit Name/M/S/Pegel,
 15 Leiste mit allen Knöpfen, nur beschriftet (ersetzt 5).
+
+## Runde 3 (24.12.): `round3.js`
+Antwort zu Runde 2: **11 und 13 gestrichen**; 6 nicht unten (Module brauchen Platz), aber das Rack braucht Modernisierung; 8 Pfeile ganz rechts und ziehbar; 10 hat zu wenig Variation;
+12 nicht perfekt; 14 Optik gut, aber der aufgeklappte Kopf verschiebt die Timeline zu sehr (gemessen: 8,25 bis 9,75 von 20 U = 41 bis 49 %). Kein Einwand zu 7, 9, 15. Wunsch: viel mehr, einheitlich, modern, Reibung weg.
+Neu gezeichnet: 6 Rack mit Kette, voller Breite, zugeklappten Modulen mit Hauptreglern; 8 Schiebekreuz; 10 Schläge/Drehen/Betonung/Locker (171 Rhythmen pro Takt); 12 Mixer mit Pegel im Regler und
+Details der gewählten Spur; 14 schmaler Kopf, M/S/R nur an der gewählten Spur. Neu: 16 CONTROL = letzter Regler, 17 Songs als Karten, 18 Projekt-Seite, 19 Samples als halbe Seite, 20 Undo mit Verlauf, 21 ein Stil für alles.
+Knöpfe dürfen nirgends verschwinden (≡, Schließen, Unsolo usw. bleiben).
