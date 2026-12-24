@@ -2508,8 +2508,14 @@ impl HoneydewApp {
                 // The rack slides in and out a step per frame; the view is laid out left of it.
                 let racked = (self.nav.overlays.iter()).any(|o| matches!(o, Overlay::Rack(_)));
                 let width = regions.area.width() * metrics.ppp();
-                let open = self.slots.rack.slide(racked, width, ui.ctx());
-                if open > 0.0 && open < 1.0 {
+                let portrait = crate::metrics::is_portrait(regions.screen);
+                let place = match (racked, portrait && self.settings.rack_half_open) {
+                    (false, _) => 0.0,
+                    (true, true) => crate::ui::rack::half_place(regions.area, &metrics),
+                    (true, false) => 1.0,
+                };
+                let open = self.slots.rack.slide(place, width, ui.ctx());
+                if open != place {
                     ui.ctx().request_repaint();
                 }
                 regions = regions.with_rack(open, &metrics);

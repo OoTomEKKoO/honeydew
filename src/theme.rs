@@ -970,13 +970,13 @@ impl Accent {
     /// The role's colour on `colors`' panels.
     pub fn color(self, _colors: &ThemeColors) -> Color32 {
         let [r, g, b] = match self {
-            Self::Osc => [0xF5, 0xC5, 0x42],
-            Self::Mod => [0xF5, 0x8A, 0x3C],
-            Self::Filter => [0x3C, 0xC8, 0xD9],
-            Self::Level => [0x4F, 0x9B, 0xFF],
-            Self::Envelope => [0x4F, 0xD0, 0x8C],
-            Self::Lfo => [0xA9, 0x7B, 0xF5],
-            Self::Fx => [0xE3, 0x6B, 0xB5],
+            Self::Osc => [0xD9, 0xA6, 0x53],
+            Self::Mod => [0xD9, 0x87, 0x58],
+            Self::Filter => [0x58, 0xB8, 0x9C],
+            Self::Level => [0x93, 0xA6, 0xBA],
+            Self::Envelope => [0x6F, 0xA6, 0xD8],
+            Self::Lfo => [0xA4, 0x8F, 0xDB],
+            Self::Fx => [0xCF, 0x7F, 0xA9],
         };
         Color32::from_rgb(r, g, b)
     }

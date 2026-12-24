@@ -5202,3 +5202,23 @@ fn a_double_tap_on_a_navigator_pill_minimizes_and_maximizes_that_module() {
         assert_eq!(folded, if folded_before { 2 } else { 1 }, "{folded_before}");
     }
 }
+
+/// In a portrait window the rack is a sheet: half open, the song keeps the room above it and nothing overlaps; closed it is
+/// under the area's edge; full it covers the area.
+#[test]
+fn a_portrait_rack_leaves_the_song_its_room() {
+    let m = Metrics::from_pixels_per_point(1.0, 100);
+    let screen = Rect::from_min_size(Pos2::ZERO, vec2(412.0, 892.0));
+    let regions = |open: f32| crate::ui::main_screen::Regions::new(screen, &m).with_rack(open, &m);
+    let half = super::half_place(regions(0.0).area, &m);
+    let r = regions(half);
+    assert!(r.rack_shows());
+    assert!((r.editor.bottom() - r.rack.top()).abs() < 0.01);
+    assert!(r.editor.height() > 0.35 * r.area.height());
+    assert!((r.rack.bottom() - r.area.bottom()).abs() < 0.01);
+    assert!(!regions(0.0).rack_shows());
+    assert_eq!(regions(0.0).editor, regions(0.0).area);
+    assert_eq!(regions(1.0).rack, regions(1.0).area);
+    // Between the half and the full place the view keeps its size: the sheet passes over it.
+    assert_eq!(regions(0.9).editor, r.editor);
+}

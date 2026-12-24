@@ -3792,7 +3792,7 @@ fn the_rack_slides_a_step_a_frame_however_many_passes_the_frame_runs() {
     let mut open = Vec::new();
     for _ in 0..2 {
         let _ = ctx.run(egui::RawInput::default(), |ctx| {
-            open.push(state.slide(true, 1170.0, ctx));
+            open.push(state.slide(1.0, 1170.0, ctx));
             // A pass whose layout changed runs again.
             ctx.request_discard("a second pass");
         });
@@ -3931,4 +3931,58 @@ fn dragging_the_tremolos_max_below_min_lowers_min_in_the_song_live_with_no_undo_
     assert_eq!(rig.app.history.steps(), steps);
     undo_redo_the_track(&mut rig);
     assert_eq!(limits(&rig), (high, low));
+}
+
+/// In a portrait window the rack's header is the handle of a sheet: it follows the finger, comes to rest half open under
+/// the song, and is closed by a pull down. The half place is remembered.
+#[test]
+fn the_portrait_racks_header_drags_it_between_its_places() {
+    let mut rig = Rig::with_synth();
+    rig.screen = vec2(390.0, 1000.0);
+    rig.app.navigate(Nav::Open(Overlay::Rack(1)));
+    for _ in 0..14 {
+        rig.frame(vec![]);
+    }
+    let handle = Id::new(("rack", 1usize)).with("rack sheet");
+    let bar = |rig: &Rig| rig.ctx.read_response(handle).expect("the handle").rect;
+    let top = bar(&rig).top();
+    assert!(top < 1.0, "it opens full: {top}");
+    // Pulled down a good third and let go at rest.
+    let from = bar(&rig).center();
+    rig.press(from);
+    for k in 1..=10 {
+        rig.drag_to(from + vec2(0.0, 25.0 * k as f32));
+    }
+    for _ in 0..5 {
+        rig.frame(vec![]);
+    }
+    let under = bar(&rig).center().y - from.y;
+    assert!(
+        (under - 250.0).abs() < 2.0,
+        "it stays under the finger: {under}"
+    );
+    rig.release(from + vec2(0.0, 250.0));
+    for _ in 0..14 {
+        rig.frame(vec![]);
+    }
+    assert!(rig.app.settings.rack_half_open);
+    let half = bar(&rig).top();
+    assert!(half > 100.0 && half < 700.0, "half open: {half}");
+    assert_eq!(rig.overlays(), [Overlay::Rack(1)]);
+    // Down to the edge: closed, and it opens half the next time.
+    let from = bar(&rig).center();
+    rig.press(from);
+    for k in 1..=10 {
+        rig.drag_to(from + vec2(0.0, 45.0 * k as f32));
+    }
+    rig.release(from + vec2(0.0, 450.0));
+    for _ in 0..14 {
+        rig.frame(vec![]);
+    }
+    assert_eq!(rig.overlays(), []);
+    rig.app.navigate(Nav::Open(Overlay::Rack(1)));
+    for _ in 0..14 {
+        rig.frame(vec![]);
+    }
+    assert!((bar(&rig).top() - half).abs() < 1.0);
 }

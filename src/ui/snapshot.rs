@@ -222,6 +222,7 @@ fn render_card(
 
 std::thread_local! {
     /// The page and the settings the next card is rendered with (a test sets them, the card takes them).
+    static PREVIEW_FLAGS: std::cell::RefCell<Vec<(&'static str, usize)>> = const { std::cell::RefCell::new(Vec::new()) };
     static PREVIEW_STATE: std::cell::RefCell<(usize, Vec<(u32, f32)>)> = const { std::cell::RefCell::new((0, Vec::new())) };
 }
 
@@ -253,6 +254,7 @@ fn render_card_w(
         state.tab = tab;
         state.settings.extend(settings);
     });
+    PREVIEW_FLAGS.with(|p| state.flags.extend(p.borrow().iter().copied()));
     let mut rig = Offscreen::with_app_font();
     rig.ctx.set_pixels_per_point(1.0);
     rig.scale_percent = UI_SCALE_PERCENT;
@@ -4430,143 +4432,76 @@ fn the_real_trance_delay_card_is_written_as_pictures() {
     );
 }
 
-/// The real Sting card: the SEQ page compact and expanded, the SOUND page.
+/// The real Sting card: the roll over SOUND and FX with each picture chosen, the chain, a jump over three octaves, long
+/// notes, MAP.
 #[test]
 fn the_real_sting_card_is_written_as_pictures() {
-    let mut module = ModuleInstance::new(honeydew_audio::sting::STING, 4);
-    let set = |tab: usize, expand: bool| {
-        PREVIEW_STATE
-            .with(|p| *p.borrow_mut() = (tab, if expand { vec![(20, 1.0)] } else { Vec::new() }));
-    };
-    set(0, false);
-    module.params[honeydew_audio::sting::EXPAND_VIEW] = 0.0;
-    let height =
-        crate::panels::fx_sting_card_height(&module.params, PREVIEW_STATE.with(|p| p.borrow().0));
-    render_card("real_sting_seq", &mut module, "STING", height, None, None);
-    set(0, true);
-    module.params[honeydew_audio::sting::EXPAND_VIEW] = 1.0;
-    let height =
-        crate::panels::fx_sting_card_height(&module.params, PREVIEW_STATE.with(|p| p.borrow().0));
-    render_card(
-        "real_sting_expanded",
-        &mut module,
-        "STING",
-        height,
-        None,
-        None,
-    );
-    // The chain in place of the roll: A B A C FILL, then empty.
-    {
-        use honeydew_audio::sting as st;
-        let mut chained = module.clone();
-        chained.params[st::CHAIN_ON] = 1.0;
-        chained.params[st::CHAIN_VIEW] = 1.0;
-        for (i, e) in [1u8, 2, 1, 3, 5, 4, 4].iter().enumerate() {
-            st::set_chain_entry(&mut chained.params, i, *e);
-        }
-        set(0, true);
-        module.params[honeydew_audio::sting::EXPAND_VIEW] = 1.0;
-        let height = crate::panels::fx_sting_card_height(
-            &chained.params,
-            PREVIEW_STATE.with(|p| p.borrow().0),
-        );
-        render_card(
-            "real_sting_chain",
-            &mut chained,
-            "STING",
-            height,
-            None,
-            None,
-        );
-        // The same with EXPAND off: the card grows for the chain's grid.
-        chained.params[st::EXPAND_VIEW] = 0.0;
-        let height = crate::panels::fx_sting_card_height(
-            &chained.params,
-            PREVIEW_STATE.with(|p| p.borrow().0),
-        );
-        render_card(
-            "real_sting_chain_compact",
-            &mut chained,
-            "STING",
-            height,
-            None,
-            None,
-        );
-    }
-    // A few LFO routes, ties and a mapped FX target for the pictures.
     use honeydew_audio::sting as st;
-    module.params[st::LFO_AMT0] = 0.8; // CUTOFF
-    module.params[st::LFO_AMT0 + 4] = 0.3; // PW
-    module.params[st::LFO_SEL] = 0.0;
-    module.params[st::LFO_SHAPE] = 0.25;
-    module.params[st::LFO_SYNC] = 2.0 / 7.0;
-    module.params[st::TIE0] = st::tie_value(0b0000_0000_0100_1001);
+    let mut module = ModuleInstance::new(st::STING, 4);
+    let height = crate::panels::fx_sting_height();
+    let shot = |name: &str, module: &mut ModuleInstance, tab: usize, picture: usize, map: bool| {
+        let settings = if map { vec![(61, 1.0)] } else { Vec::new() };
+        PREVIEW_STATE.with(|p| *p.borrow_mut() = (tab, settings));
+        PREVIEW_FLAGS.with(|p| {
+            *p.borrow_mut() = vec![
+                ("sting sound picture", picture),
+                ("sting fx picture", picture),
+            ];
+        });
+        render_card(name, module, "STING", height, None, None);
+        PREVIEW_STATE.with(|p| *p.borrow_mut() = (0, Vec::new()));
+        PREVIEW_FLAGS.with(|p| p.borrow_mut().clear());
+    };
+    shot("real_sting_new", &mut module, 0, 0, false);
+    // A pattern over three octaves with a note of four steps, slides, ties and accents.
+    let step = |degree: u8, accent: bool, slide: bool| st::Step {
+        rest: false,
+        degree,
+        accent,
+        slide,
+    };
+    let mut wide = [st::Step::REST; st::STEPS];
+    for (k, held) in wide.iter_mut().enumerate().take(4) {
+        *held = step(0, k == 0, k == 3);
+    }
+    wide[4] = step(14, true, false);
+    wide[6] = step(20, false, true);
+    wide[7] = step(7, false, false);
+    wide[8] = step(7, false, false);
+    wide[10] = step(3, true, false);
+    wide[11] = step(4, false, false);
+    wide[13] = step(0, false, true);
+    wide[14] = step(10, true, false);
+    for (i, s) in wide.iter().enumerate() {
+        module.params[st::PATTERN0 + i] = st::encode(*s);
+    }
+    module.params[st::TIE0] = st::tie_value(0b0000_0100_1000_0111);
+    module.params[st::lfo_amt(0)] = 0.8;
+    module.params[st::lfo_amt(11)] = 0.3;
     module.params[st::DIST_MODE] = 0.4;
     module.params[st::RES_MODE] = 0.6;
     module.params[st::MOD_MODE] = 1.0 / 3.0;
-    set(1, false);
-    module.params[honeydew_audio::sting::EXPAND_VIEW] = 0.0;
-    let height =
-        crate::panels::fx_sting_card_height(&module.params, PREVIEW_STATE.with(|p| p.borrow().0));
-    render_card("real_sting_sound", &mut module, "STING", height, None, None);
-    set(2, false);
-    module.params[honeydew_audio::sting::EXPAND_VIEW] = 0.0;
-    let height =
-        crate::panels::fx_sting_card_height(&module.params, PREVIEW_STATE.with(|p| p.borrow().0));
-    render_card("real_sting_fx", &mut module, "STING", height, None, None);
-    // The places set by hand: Space first, then Drive twice in a row (the second with its own knobs); EXPAND on.
-    for (n, cat) in [3.0, 0.0, 0.0, 1.0].iter().enumerate() {
-        module.params[st::FX_SLOT0 + n] = cat / 3.0;
-    }
-    module.params[st::DRIVE_LP] = 0.25;
-    module.params[8] = 0.15;
-    module.params[st::FX_B0 + 3] = 0.4;
-    module.params[st::FX_B0 + 2] = 0.3;
-    for expand in [0.0, 1.0] {
-        module.params[st::EXPAND_VIEW] = expand;
-        let height = crate::panels::fx_sting_card_height(
-            &module.params,
-            PREVIEW_STATE.with(|p| p.borrow().0),
-        );
-        render_card(
-            if expand > 0.5 {
-                "real_sting_fx_stacked_expanded"
-            } else {
-                "real_sting_fx_stacked"
-            },
+    module.params[st::FX_ON] = 1.0;
+    for (k, name) in ["osc", "env", "filter", "lfo"].iter().enumerate() {
+        shot(
+            &format!("real_sting_sound_{name}"),
             &mut module,
-            "STING",
-            height,
-            None,
-            None,
+            0,
+            k,
+            false,
         );
     }
-    module.params[st::EXPAND_VIEW] = 1.0;
-    PREVIEW_STATE.with(|p| *p.borrow_mut() = (1, vec![(20, 1.0), (61, 1.0)]));
-    let height =
-        crate::panels::fx_sting_card_height(&module.params, PREVIEW_STATE.with(|p| p.borrow().0));
-    render_card(
-        "real_sting_sound_expanded_map",
-        &mut module,
-        "STING",
-        height,
-        None,
-        None,
-    );
-    set(0, true);
-    module.params[honeydew_audio::sting::EXPAND_VIEW] = 1.0;
-    let height =
-        crate::panels::fx_sting_card_height(&module.params, PREVIEW_STATE.with(|p| p.borrow().0));
-    render_card(
-        "real_sting_expanded",
-        &mut module,
-        "STING",
-        height,
-        None,
-        None,
-    );
-    set(0, false);
-    module.params[honeydew_audio::sting::EXPAND_VIEW] = 0.0;
+    shot("real_sting_map", &mut module, 0, 3, true);
+    for k in [0, 1, 4] {
+        shot(&format!("real_sting_fx_{k}"), &mut module, 1, k, false);
+    }
+    // The chain in place of the roll: A B A C FILL, then empty.
+    module.params[st::CHAIN_ON] = 1.0;
+    module.params[st::CHAIN_VIEW] = 1.0;
+    for (i, e) in [1u8, 2, 1, 3, 5, 4, 4].iter().enumerate() {
+        st::set_chain_entry(&mut module.params, i, *e);
+    }
+    shot("real_sting_chain", &mut module, 0, 0, false);
 }
 
 // ---------------------------------------------------------------------------------------------------------------

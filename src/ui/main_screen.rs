@@ -525,12 +525,32 @@ impl Regions {
         }
     }
 
+    /// Any part of the rack is on the screen.
+    pub fn rack_shows(&self) -> bool {
+        self.rack.left() < self.area.right() && self.rack.top() < self.area.bottom()
+    }
+
     /// The regions with the rack slid in by `open` (0 closed … 1 open): the view's width is max(rack left − area left,
-    /// 1 U), so the rack only overlaps it below 1 U.
+    /// 1 U), so the rack only overlaps it below 1 U. In a portrait window the view is what is over the rack's sheet, no lower
+    /// than over the half open one: on its way up to the full height the sheet covers a view that stays as it is.
     pub fn with_rack(self, open: f32, m: &Metrics) -> Self {
         let portrait = crate::metrics::is_portrait(self.screen);
         let rack = crate::ui::rack::rack_rect(self.area, open, portrait, m);
-        let right = rack.left().max(self.area.left() + m.u(1.0));
+        if portrait && open < 1.0 {
+            let half = crate::ui::rack::half_place(self.area, m);
+            let bottom = self.area.bottom() - open.min(half) * self.area.height();
+            return Self {
+                editor: self.area.with_max_y(bottom),
+                rack,
+                ..self
+            };
+        }
+        let right = if portrait {
+            self.area.left()
+        } else {
+            rack.left()
+        };
+        let right = right.max(self.area.left() + m.u(1.0));
         Self {
             editor: self.area.with_max_x(right),
             rack,
@@ -1188,7 +1208,7 @@ impl MainScreen {
         // drop), with a short vibration to say so.
         // Not while the rack is open: a file carried to the Slicer in it has no use for the headers behind the rack, and a
         // dwell there changed the channel under the drag.
-        let rack_open = app.regions.rack.left() < app.regions.area.right();
+        let rack_open = app.regions.rack_shows();
         if !rack_open
             && let Some((channel, lane)) =
                 crate::ui::file_drag::header_dwell(ui, &cx, column, &rows)
@@ -1633,7 +1653,7 @@ impl MainScreen {
         let text = cx.theme.colors.text.to_color32();
         self.show_keyboard_button(ui, cx, regions.screen);
         let (screen, area) = (regions.screen, regions.area);
-        let rack_open = regions.rack.left() < area.right();
+        let rack_open = regions.rack_shows();
         let mut place = tab_place;
 
         if !rack_open {
@@ -1677,7 +1697,8 @@ impl MainScreen {
             }
         }
 
-        if regions.rack.left() > area.left() + 0.5 / m.ppp() {
+        let eps = 0.5 / m.ppp();
+        if regions.rack.left() > area.left() + eps || regions.rack.top() > area.top() + eps {
             let d = m.u(PANEL_BUTTON_W);
             let circle = Rect::from_min_size(
                 pos2(screen.right() - m.u(2.1), screen.top() + m.u(0.2)),
@@ -2263,7 +2284,7 @@ impl MainScreen {
         let meters = input.settings.hardware_meters;
         // The pen gives way to the rack's steppers: with the rack open it is not shown (the clip editor below the
         // playlist keeps it).
-        let rack_shown = regions.rack.left() < regions.area.right();
+        let rack_shown = regions.rack_shows();
         let pen = self.pen.is_some() && !rack_shown;
         let slots = transport_slots(rect, top, meters, input.can_preview, pen, m);
         for &divider in &slots.dividers {
@@ -2352,7 +2373,7 @@ impl MainScreen {
         }
         // The navigator bar's switch (Tag 4), lit while the bar is on: it hides and shows the bar over the playlist.
         // With the rack open it switches the rack's bar of module pills instead.
-        let rack_open = regions.rack.left() < regions.area.right();
+        let rack_open = regions.rack_shows();
         let switch = BarButton::icon(IconId::Navigator)
             .lit(if rack_open {
                 input.settings.rack_navigator

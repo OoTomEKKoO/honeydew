@@ -368,20 +368,59 @@ pub fn flow_sends(
 /// The rack's width, in U, capped at the area's.
 const RACK_W: f32 = 20.0;
 
-/// The rack over the content `area` (the screen above the keyboard panel), slid in by `open` (0 closed … 1 open): R =
-/// trunc(min(20 U, W)) wide, or W in a `portrait` window ([`is_portrait`](crate::metrics::is_portrait)), and the
-/// area's height, its left edge at the area's right − `open`·R. Closed, it lies just past the area's right edge.
+/// The rack over the content `area` (the screen above the keyboard panel), slid in by `open` (0 closed … 1 open). In a
+/// `portrait` window ([`is_portrait`](crate::metrics::is_portrait)) it is a sheet as wide as the area that comes up from its
+/// bottom edge: `open` is the share of the height it covers, and it rests at [`half_place`] too, with the song in view
+/// above it. Below that it keeps its height and slides out under the edge. Else it comes in from the right:
+/// R = trunc(min(20 U, W)) wide and the area's height, its left edge at the area's right − `open`·R; closed, it lies just
+/// past the area's right edge.
 pub fn rack_rect(area: Rect, open: f32, portrait: bool, m: &Metrics) -> Rect {
+    if portrait {
+        let top = area.bottom() - open * area.height();
+        let height = open.max(half_place(area, m)) * area.height();
+        return Rect::from_x_y_ranges(area.x_range(), top..=top + height);
+    }
     let ppp = m.ppp();
     // Both are whole pixels: rounding the width first keeps float noise from truncating a pixel away.
     let full = (area.width() * ppp).round();
-    let w = if portrait {
-        full
-    } else {
-        (RACK_W * m.u_px()).min(full)
-    } / ppp;
+    let w = (RACK_W * m.u_px()).min(full) / ppp;
     let left = area.right() - open * w;
     Rect::from_x_y_ranges(left..=left + w, area.y_range())
+}
+
+/// How much of the area's height the half open rack of a portrait window takes: the header and one whole block of a card
+/// ([`crate::panels::fx_sting_lower_top`]), as long as the song keeps a good third.
+pub fn half_place(area: Rect, m: &Metrics) -> f32 {
+    let block = m.u(HEADER_FULL + crate::panels::fx_sting_lower_top() + 0.6);
+    (block / area.height().max(1.0)).clamp(0.4, 0.62)
+}
+
+/// A finger on a portrait rack's header, which is the sheet's handle ([`RackActions::sheet`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Sheet {
+    /// Moved by this much, in points (down is more).
+    Drag(f32),
+    /// Let go, at this speed (points per second).
+    Release(f32),
+    /// Tapped twice: to the other place.
+    Double,
+}
+
+/// Where a sheet let go at `open` with the finger at `speed` (shares of the height per second, up is more) comes to rest:
+/// closed (0), at `half` or full (1). A flick goes on to the next place in its direction, a slow finger to the closest.
+pub fn settle(open: f32, speed: f32, half: f32) -> f32 {
+    const FLICK: f32 = 0.7;
+    let places = [0.0, half, 1.0];
+    if speed > FLICK {
+        return places.into_iter().find(|&p| p > open).unwrap_or(1.0);
+    }
+    if speed < -FLICK {
+        return places.into_iter().rev().find(|&p| p < open).unwrap_or(0.0);
+    }
+    let near = |p: &f32| (p - open).abs();
+    (places.into_iter())
+        .min_by(|a, b| near(a).total_cmp(&near(b)))
+        .unwrap_or(1.0)
 }
 
 /// One frame of the rack's slide: `r` moves the share `step` of the way to `target` ([`anim::step`](crate::ui::anim::step),
@@ -1330,6 +1369,8 @@ pub struct RackActions {
     pub replace_song: bool,
     /// Cards were minimized or maximized: the song changed, with nothing for the audio.
     pub minimized: bool,
+    /// What a finger does on a portrait rack's header.
+    pub sheet: Option<Sheet>,
     /// The rack menu's `Scroll: Snap / Free` was picked: the view flips the setting.
     pub toggle_scroll_snap: bool,
     /// A card's settings changed its module's `CSTM`: the song changed. The audio gets the edits as
@@ -1553,6 +1594,40 @@ mod snap_tests {
         assert_eq!(snap_index(&POINTS, 516.0, 2, T), 3);
     }
 
+    /// A portrait rack let go comes to rest at the closest of its three places; a flick goes one place on.
+    #[test]
+    fn a_sheet_settles_at_one_of_its_places() {
+        assert_eq!(super::settle(0.9, 0.0, 0.6), 1.0);
+        assert_eq!(super::settle(0.7, 0.1, 0.6), 0.6);
+        assert_eq!(super::settle(0.2, 0.0, 0.6), 0.0);
+        assert_eq!(super::settle(0.95, -2.0, 0.6), 0.6);
+        assert_eq!(super::settle(0.55, -2.0, 0.6), 0.0);
+        assert_eq!(super::settle(0.62, 2.0, 0.6), 1.0);
+    }
+
+    /// A card with two blocks that is taller than the rack rests at both; one that fits only at its top.
+    #[test]
+    fn a_tall_card_rests_at_its_second_block_too() {
+        use eframe::egui::{Rect, pos2};
+        let points = |height: f32| {
+            let rack = Rect::from_min_max(pos2(0.0, 0.0), pos2(200.0, height));
+            let second = [Some(14.0), None];
+            super::RackPanel::snap_points(
+                rack,
+                10.0,
+                1.0,
+                false,
+                &[27.0, 8.0],
+                &second,
+                None,
+                1000.0,
+            )
+        };
+        assert_eq!(points(180.0)[..2], [0.0, 140.0]);
+        assert_eq!(points(180.0).len(), 3);
+        assert_eq!(points(400.0).len(), 2);
+    }
+
     #[test]
     fn a_resting_finger_never_flips() {
         // After a change the free position is rebased ([`snap_rebased`]); a finger resting there stays on its card.
@@ -1611,6 +1686,8 @@ pub struct RackPanel {
     /// The rack navigator (a bar of module pills over the bottom edge) shows: set by the view each frame. The steppers' moves
     /// since the last frame and a request to maximize every card (the navigator went on), also set by the view.
     pub navigator: bool,
+    /// The rack is a portrait window's sheet, whose header drags it ([`Sheet`]): set by the view each frame.
+    pub sheet: bool,
     pub nav_step: i32,
     pub nav_maximize: bool,
     /// Where a tap on a pill or a stepper sends the content (points), and the module it is for with the offset it rests
@@ -1836,12 +1913,6 @@ impl RackPanel {
                 crate::panels::fx_trance_gate_height()
             };
         }
-        // A Sting with `EXPAND` on shows its piano roll: the card is taller.
-        if module.type_id == honeydew_audio::sting::STING && !module.minimized {
-            let key = (self.channel, module.instance_id, module.type_id);
-            let tab = self.panels.get(&key).map_or(0, |c| c.state.tab);
-            return crate::panels::fx_sting_card_height(&module.params, tab);
-        }
         if let (Some((h, _)), soundfont_player::TYPE_ID, false) =
             (self.soundfont_phone, module.type_id, module.minimized)
         {
@@ -1945,7 +2016,8 @@ impl RackPanel {
     }
 
     /// The snap points of the snapping scroll ([`Self::scroll_snap`]): the offsets (points) that put each card flush
-    /// under the header, clamped to the end of the rack (`max`).
+    /// under the header, clamped to the end of the rack (`max`), and the second block of each card that has one (`second`,
+    /// in U under the card's top) where the whole card does not fit.
     #[allow(clippy::too_many_arguments)]
     fn snap_points(
         rack: Rect,
@@ -1953,6 +2025,7 @@ impl RackPanel {
         ppp: f32,
         input: bool,
         heights: &[f32],
+        second: &[Option<f32>],
         sends: Option<SendRows>,
         max: f32,
     ) -> Vec<f32> {
@@ -1960,10 +2033,14 @@ impl RackPanel {
         let Some(first) = cards.first().map(|c| c.top()) else {
             return Vec::new();
         };
-        let mut points: Vec<f32> = cards
-            .iter()
-            .map(|c| ((c.top() - first) / ppp).clamp(0.0, max.max(0.0)))
-            .collect();
+        let mut points: Vec<f32> = Vec::with_capacity(cards.len());
+        for (i, c) in cards.iter().enumerate() {
+            let fits = c.height() <= rack.bottom() - first;
+            let block = second.get(i).copied().flatten().filter(|_| !fits);
+            let tops = [Some(c.top()), block.map(|b| c.top() + b * u)];
+            let offset = |top: f32| ((top - first) / ppp).clamp(0.0, max.max(0.0));
+            points.extend(tops.into_iter().flatten().map(offset));
+        }
         points.dedup_by(|a, b| (*a - *b).abs() < 0.5);
         points
     }
@@ -2119,6 +2196,11 @@ impl RackPanel {
         // While a card is held, every card shows minimized.
         let held = self.drag.map(|d| d.id);
         let chrome = Chrome::new(rack, u);
+        let grab_bottom = if self.sheet {
+            chrome.header_bottom / ppp
+        } else {
+            rect.top()
+        };
         let column = (rack.right() - chrome.margin).floor() - (rack.left() + chrome.margin).floor();
         self.column = (column, u);
         let screen = ui.ctx().viewport_rect();
@@ -2203,7 +2285,8 @@ impl RackPanel {
                 rect
             };
             let zones = Zones {
-                touch: [Rect::NOTHING, rect],
+                // A sheet's header is its handle, not a place to scroll from.
+                touch: [Rect::NOTHING, rect.with_min_y(grab_bottom)],
                 wheel_scroll: wheel,
                 ..Zones::NONE
             };
@@ -2233,8 +2316,22 @@ impl RackPanel {
             if snapping {
                 let from = start;
                 self.snap_free = moved;
-                let points =
-                    Self::snap_points(rack, u, ppp, input, &heights, sends, axes[Y].max() as f32);
+                let second: Vec<Option<f32>> = (channel.rack.modules.iter())
+                    .map(|m| {
+                        (m.type_id == honeydew_audio::sting::STING && !m.minimized)
+                            .then(crate::panels::fx_sting_lower_top)
+                    })
+                    .collect();
+                let points = Self::snap_points(
+                    rack,
+                    u,
+                    ppp,
+                    input,
+                    &heights,
+                    &second,
+                    sends,
+                    axes[Y].max() as f32,
+                );
                 if self.snap_index.is_none() {
                     // First frame: the card nearest to the offset.
                     self.snap_index = (0..points.len()).min_by(|&a, &b| {
@@ -2428,6 +2525,7 @@ impl RackPanel {
             self.scroller.let_go(&axes(self.scroll));
         }
 
+        actions.sheet = self.sheet_handle(ui, m, rack);
         actions.close = self.chrome(ui, cx, rack, &channel.name, ink, contrast);
         self.popups(ui, cx, index, channel, &mut actions);
         // A control that took the drag (an Equalizer handle claims it), or a popup open over the rack (a long press's
@@ -3506,6 +3604,28 @@ impl RackPanel {
         }
     }
 
+    /// The finger on a portrait rack's header: drawn under the header's buttons, which keep their taps.
+    fn sheet_handle(&self, ui: &Ui, m: &Metrics, rack: Rect) -> Option<Sheet> {
+        if !self.sheet || self.covered {
+            return None;
+        }
+        let bar = Chrome::new(rack, m.u_px()).bar / m.ppp();
+        let handle = ui.interact(bar, ui.id().with("rack sheet"), Sense::click_and_drag());
+        if handle.drag_stopped() {
+            let speed = ui.input(|i| i.pointer.velocity().y);
+            return Some(Sheet::Release(speed));
+        }
+        if handle.dragged() {
+            // egui only starts a drag after a few points: they count too, so that the header stays under the finger.
+            let travel = match handle.drag_started() {
+                true => handle.total_drag_delta().unwrap_or_default(),
+                false => handle.drag_delta(),
+            };
+            return Some(Sheet::Drag(travel.y));
+        }
+        handle.double_clicked().then_some(Sheet::Double)
+    }
+
     /// The fixed chrome over the content ([`Chrome`]): the header bar with the rack ≡, the channel name and, full
     /// screen, the close X; a side rack's shadow, edge line and collapse tab. `rack` is in device pixels. Returns
     /// whether the X, the collapse tab or the left margin was tapped: the rack closes.
@@ -3544,6 +3664,15 @@ impl RackPanel {
             contrast,
             0,
         );
+        if self.sheet {
+            // The handle's grip, over the name.
+            let bar = px(c.bar);
+            let grip = Rect::from_center_size(
+                pos2(bar.center().x, bar.top() + m.u(0.2)),
+                vec2(m.u(1.7), m.u(0.1)),
+            );
+            painter.rect_filled(grip, grip.height() / 2.0, contrast.gamma_multiply(0.55));
+        }
         // The ≡: the rack menu.
         let menu = ui.interact(px(c.menu), ui.id().with("rack menu button"), Sense::click());
         draw_icon(

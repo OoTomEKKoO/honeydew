@@ -34,3 +34,7 @@ Regler je Bild: ENVELOPE = Attack, Curve, Accent, Gate, Smack, >Wave, >Pitch; FI
 Antworten auf Runde 3: **Knob 1 Metallrand beschlossen. Rack mit drei Plätzen gut.** Sting: Notenfeld, Noten und ACC/SLD/TIE **wie im ersten Entwurf** (`sting.js`); Tasten noch nicht gut; Vorschau kleiner, schöner und im SOUND-Teil live (Welle, Hüllkurve, Filter folgen den Reglern), bei FX genügt ein festes Bild je Modus.
 Drums: SAMPLE/GROOVE gut, **Reihe nicht aufklappen**, Werte (VEL, PAN, ...) als dritter Tab. **Farbeinsatz gefällt noch nicht.**
 Vorschlag: vier Farbregeln (A Funktion, B ruhige Spurfarbe, C neutral mit Akzent, D Kupfer und Eis), drei Tasten (1 Schrift leuchtet, 2 Schiene, 3 Licht am Rand), VALUES in den Spalten des Rasters.
+
+## Runde 5: „So bauen“ (Freigabe)
+**A Farbe ist Funktion, Tasten 2 Schiene, Knob 1 Metallrand, Drums passen (später bauen).** Erster Testbuild: Sting im neuen Look und einrastendes Rack.
+Auflagen für den Sequenzer: Oktavsprünge müssen sichtbar bleiben, auch wenn sie über das Bild hinausgehen; Notenlängen variabel und flüssig ziehbar (Tie wie im echten Sting heute, nicht schlechter); **Schriften dürfen nie überlappen**.

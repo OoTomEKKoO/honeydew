@@ -36,6 +36,12 @@ Branch `claude/exciting-johnson-fcsrtx`. Bilder der echten App: `cargo test --li
 - **Korrektur (`0b7cf3c`):** Ein fertiger Stretch-Render, der mitten in einem Zug eintraf, teilte dessen Undo-Schritt (von der CI gefunden, zufällig). Der Engine-Neubau dafür ist kein Edit mehr und wartet das Ende des Zugs ab (`stretch_landed`, `History::in_gesture`).
 - **Ideen für später:** Slices per Zufall auch umkehren/wiederholen (DICE-Varianten), Fine-Tune in Cent, Marker im laufenden Song setzen.
 
+### TESTBUILD „Neuer Sting + Rack zum Einrasten“ (24.12., vom Besitzer mit „So bauen“ freigegeben; auf dem Handy noch ungetestet)
+- Entscheidungen: Farbe ist Funktion (`theme.rs`, `Accent`, gilt app-weit), Tasten in einer Schiene, Knobs mit Metallrand und Leuchtstrichen, Slider „Riffel“. Zeichen-Bausteine in `src/ui/widgets/gear.rs`; eine Karte bekommt sie mit `Panel::gear()`.
+- Sting: `src/panels/fx/sting.rs` (Aufbau), `sting/roll.rs` (Notenfeld: Notenlänge seitlich ziehen, Tonhöhe hoch/runter ziehen, Ausschnitt passt sich an), `sting/pictures.rs` (Bilder). Kein EXPAND mehr (Param bleibt für alte Songs), feste Höhe aus zwei Blöcken.
+- Rack im Hochformat: SONG / HALB / VOLL über die Kopfzeile (`rack.rs`: `Sheet`, `settle`, `half_place`; Ort in `Settings::rack_half_open`). Querformat unverändert 20 U rechts.
+- Nächste Schritte nach dem Feedback: Drums (SAMPLE/GROOVE/VALUES in Reitern, Entwurf freigegeben), Effekte im gleichen System, Mixer EQ/Comp, kleiner Fehler: Editor klappt zu, wenn der angetippte Track keinen aktuellen Clip hat (`src/app.rs`).
+
 ### AKTUELLER STAND (zuerst lesen): App = alter Stand, DECK getrennt
 Besitzer nach DECK-Build 1 und dem Entwurf „EIN BILDSCHIRM“: „Ich möchte den alten Stand der App komplett behalten ohne die Änderungen. Parallel möchte ich
 dieses Experiment weiterführen.“ Er ist **verwirrt und überfordert** und weiß selbst nicht, wie guter Workflow für ihn aussieht.

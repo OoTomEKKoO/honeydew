@@ -385,6 +385,19 @@ pub fn key_of(root: i32, scale: usize, degree: usize) -> i32 {
     root + i32::from(notes[degree % notes.len()]) + 12 * (degree / notes.len()) as i32
 }
 
+/// How many notes an octave of `scale` has.
+pub fn notes_in(scale: usize) -> usize {
+    scale_notes(scale).len()
+}
+
+/// The key `degree` sounds at as the pattern is written: with the key, octave and transposition of `params`, without a
+/// held key or a fill.
+pub fn sounding_key(params: &[f32], scale: usize, degree: usize) -> i32 {
+    let root = 36 + (params[ROOT] * 11.0).round() as i32;
+    let shift = transpose_of(params[TRANSPOSE]) + 12 * octave_of(params[OCTAVE]);
+    (key_of(root, scale, degree) + shift).clamp(0, 127)
+}
+
 /// One step of the pattern.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Step {
@@ -600,6 +613,27 @@ fn unit(x: u64) -> f32 {
     z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
     z ^= z >> 31;
     (z >> 40) as f32 / (1u64 << 24) as f32
+}
+
+/// The LFO's periodic shapes (0 sine, 1 triangle, 2 saw, 3 square) at phase `p` (0 … 1), −1 … 1.
+fn lfo_wave(shape: usize, p: f32) -> f32 {
+    match shape {
+        0 => (std::f32::consts::TAU * p).sin(),
+        1 if p < 0.25 => 4.0 * p,
+        1 if p < 0.75 => 2.0 - 4.0 * p,
+        1 => 4.0 * p - 4.0,
+        2 => 2.0 * (p + 0.5).fract() - 1.0,
+        _ if p < 0.5 => 1.0,
+        _ => -1.0,
+    }
+}
+
+/// The LFO shape `shape` (the switch's six) at `x` cycles, −1 … 1, for a picture: the two random ones as steps.
+pub fn lfo_picture(shape: usize, x: f32) -> f32 {
+    match shape {
+        0..=3 => lfo_wave(shape, x.rem_euclid(1.0)),
+        _ => unit((x * 4.0).floor().max(0.0) as u64 ^ 0x5EED) * 2.0 - 1.0,
+    }
 }
 
 /// What the generator takes: the scale and the macros (all 0…1) and the pattern length.
@@ -851,24 +885,7 @@ impl Sting {
         };
         let p = phase as f32;
         match shape {
-            0 => (std::f32::consts::TAU * p).sin(),
-            1 => {
-                if p < 0.25 {
-                    4.0 * p
-                } else if p < 0.75 {
-                    2.0 - 4.0 * p
-                } else {
-                    4.0 * p - 4.0
-                }
-            }
-            2 => 2.0 * (p + 0.5).fract() - 1.0,
-            3 => {
-                if p < 0.5 {
-                    1.0
-                } else {
-                    -1.0
-                }
-            }
+            0..=3 => lfo_wave(shape, p),
             // Note: the value rolled for the last note that struck (slides and ties keep it).
             5 => self.note_value,
             // Sample and hold: a new value each cycle (the free one counts its own wraps by the phase's quarter).

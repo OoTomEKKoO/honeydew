@@ -92,6 +92,9 @@ fn slider(
     display: impl Fn(f32) -> String,
     horizontal: bool,
 ) -> Response {
+    if c.gear && horizontal {
+        return super::gear::slider(ui, cx, c, value, display);
+    }
     let (m, colors) = (cx.m, &cx.theme.colors);
     let (_, body, _) = c.strips(m);
     let t = m.t();

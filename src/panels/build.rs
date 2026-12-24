@@ -377,12 +377,12 @@ impl Part {
         self.with_button(|l| l.icon = Some(icon))
     }
 
-    /// Knobs: the travel runs the other way, the param's 0 at the right stop (the Sting's drive high-pass, whose 0 % is
+    /// Knobs and sliders: the travel runs the other way, the param's 0 at the right stop (the Sting's drive high-pass, whose 0 % is
     /// open, like the low-pass's 0 % at the left stop: both close in towards the middle).
     pub fn inverted(self) -> Self {
         self.with_leaf(|l| {
             debug_assert!(
-                l.widget == Widget::Knob,
+                matches!(l.widget, Widget::Knob | Widget::HSlider),
                 "inverted on #{} {:?}",
                 l.id,
                 l.widget

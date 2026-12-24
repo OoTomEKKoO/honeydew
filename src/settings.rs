@@ -227,6 +227,10 @@ pub struct Settings {
     /// navigator button switches it while the rack is open.
     #[serde(rename = "rackNavigator")]
     pub rack_navigator: bool,
+    /// Where a portrait window's rack opens (our own key): half open under the song, else over all of it. The place it was
+    /// last dragged to.
+    #[serde(rename = "rackHalfOpen")]
+    pub rack_half_open: bool,
     /// `Show hidden tracks` (our own key): the playlist shows the tracks `Hide track` hid, dimmed. Off by default.
     #[serde(rename = "showHiddenTracks")]
     pub show_hidden_tracks: bool,
@@ -457,6 +461,7 @@ impl Default for Settings {
             rack_scrollbar: true,
             navigator_bar: true,
             rack_navigator: false,
+            rack_half_open: false,
             haptic_feedback: true,
             haptic_level: 2,
             show_hidden_tracks: false,
@@ -929,6 +934,7 @@ mod tests {
             rack_scrollbar: !d.rack_scrollbar,
             navigator_bar: !d.navigator_bar,
             rack_navigator: !d.rack_navigator,
+            rack_half_open: !d.rack_half_open,
             haptic_feedback: !d.haptic_feedback,
             haptic_level: 4,
             show_hidden_tracks: !d.show_hidden_tracks,
@@ -1276,6 +1282,7 @@ mod tests {
                 "pluginFolders",
                 "preferredKbdSizeCells",
                 "projectVersionSizeLimit",
+                "rackHalfOpen",
                 "rackNavigator",
                 "rackScrollSnap",
                 "rackScrollbar",

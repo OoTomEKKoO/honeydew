@@ -71,6 +71,7 @@ mod text_toggle;
 mod toggle;
 
 pub use button::{Button, button};
+pub mod gear;
 pub use fader::CAP_W as FADER_CAP_W;
 pub use fader::{UNITY, below_cap, fader, fader_track};
 pub use field::{field, name_and_value};
@@ -172,6 +173,11 @@ pub struct Control<'a> {
     pub groups: &'a [Group],
     /// Knobs: the parameter menu offers `Modulate…`, which the panel answers with its inspector ([`Signal::modulate`]).
     pub modulate: bool,
+    /// Knobs and horizontal sliders: drawn as studio gear ([`gear`]), the look of the cards that ask for it
+    /// ([`crate::panels::Panel::gear`]).
+    pub gear: bool,
+    /// Gear sliders: the travel is lit from the right end (an inverted leaf, whose 0 lies there).
+    pub mirrored: bool,
 }
 
 /// The parameter menu of a knob, slider, toggle or button: knobs and sliders start it with `Reset`, and a control
@@ -222,6 +228,8 @@ impl<'a> Control<'a> {
             modulation: None,
             groups: &[],
             modulate: false,
+            gear: false,
+            mirrored: false,
         }
     }
 

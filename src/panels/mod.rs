@@ -82,24 +82,14 @@ pub fn fx_ott_height() -> f32 {
     fx::ott::HEIGHT
 }
 
-/// The card height of a Trance Gate, in U ([`crate::ui::rack`]).
+/// Where a Sting's second block starts, in U under the card's top.
+pub fn fx_sting_lower_top() -> f32 {
+    fx::sting::LOWER_TOP
+}
+
+/// The card height of a Sting, in U ([`crate::ui::rack`]).
 pub fn fx_sting_height() -> f32 {
     fx::sting::HEIGHT
-}
-
-/// The card height of a Sting showing page `tab` (SEQ, SOUND, FX), in U.
-pub fn fx_sting_card_height(params: &[f32], tab: usize) -> f32 {
-    fx::sting::card_height(params, tab)
-}
-
-/// The card height of a Sting with the roll open, in U.
-pub fn fx_sting_expanded_height() -> f32 {
-    fx::sting::EXPANDED_HEIGHT
-}
-
-/// Whether `state` has the Sting's roll open.
-pub fn sting_expanded(params: &[f32]) -> bool {
-    fx::sting::expanded(params)
 }
 
 pub fn fx_trance_gate_height() -> f32 {
@@ -580,6 +570,8 @@ pub struct Panel {
     pub overlay: Option<Overlay>,
     /// Drawn after the layout and before the first control (Pitcher 2's note bars).
     pub underlay: Option<Overlay>,
+    /// The knobs and sliders are drawn as studio gear ([`widgets::gear`]).
+    pub gear: bool,
 }
 
 impl Panel {
@@ -589,7 +581,13 @@ impl Panel {
             hook: None,
             overlay: None,
             underlay: None,
+            gear: false,
         }
+    }
+
+    /// The panel with its knobs and sliders drawn as studio gear.
+    pub fn gear(self) -> Self {
+        Self { gear: true, ..self }
     }
 
     pub fn overlay(self, overlay: Overlay) -> Self {
@@ -1088,6 +1086,7 @@ pub fn show(
             compact: leaf.compact,
             stacked: leaf.stacked,
             bare: leaf.bare,
+            gear: panel.gear,
             modulate: leaf.widget == Widget::Knob
                 && module.type_id == modulation::GMSYNTH_TYPE
                 && leaf
@@ -1141,9 +1140,10 @@ pub fn show(
             pspec.and_then(|s| crate::params::help::param_help(module.type_id, s.name)),
         );
         let edit = match leaf.widget {
-            Widget::Knob if leaf.inverted => {
+            Widget::Knob | Widget::HSlider if leaf.inverted => {
                 // Drawn and dragged on the mirrored value; the text and the reset still speak the param's own.
                 let mirrored = Control {
+                    mirrored: true,
                     default: 1.0 - c.default,
                     modulation: c.modulation.map(|m| Modulation {
                         amount: if m.bipolar { m.amount } else { -m.amount },
@@ -1153,8 +1153,13 @@ pub fn show(
                     ..c
                 };
                 let mut flipped = 1.0 - *value!();
-                let edit =
-                    widgets::knob(ui, cx, &mirrored, &mut flipped, |v| text(1.0 - v)).changed();
+                let shown = |v: f32| text(1.0 - v);
+                let edit = if leaf.widget == Widget::HSlider {
+                    widgets::h_slider(ui, cx, &mirrored, &mut flipped, shown)
+                } else {
+                    widgets::knob(ui, cx, &mirrored, &mut flipped, shown)
+                }
+                .changed();
                 if edit {
                     *value!() = 1.0 - flipped;
                 }
