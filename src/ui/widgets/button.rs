@@ -64,6 +64,8 @@ pub struct Button<'a> {
     /// [`ParamMenu::Bound`] or [`ParamMenu::Linked`]: a long press or secondary click opens the parameter menu (its
     /// items without `Reset`). Otherwise there is none.
     pub menu: ParamMenu,
+    /// Drawn as a raised key ([`super::gear`]), lit in the button's colour while it is on.
+    pub gear: bool,
 }
 
 impl<'a> Button<'a> {
@@ -86,6 +88,7 @@ impl<'a> Button<'a> {
             text_off: Some(text_color),
             disabled: false,
             menu: ParamMenu::Unbound,
+            gear: false,
         }
     }
 }
@@ -184,7 +187,21 @@ pub fn button(ui: &mut Ui, cx: &UiCtx, b: &Button, on: bool) -> Response {
         fill
     };
     let halo = b.halo.map(|(color, pad)| (shade(color), pad / m.ppp()));
-    if b.round {
+    if b.gear {
+        let light = if b.fill_on == cx.theme.colors.text.to_color32() || b.fill_on.a() == 0 {
+            b.text_on
+        } else {
+            b.fill_on
+        };
+        let face = match b.round {
+            true => Rect::from_center_size(
+                b.rect.center(),
+                Vec2::splat(2.0 * disc_radius(b.rect, b.shape)),
+            ),
+            false => b.rect,
+        };
+        super::gear::paint_button(painter, cx, face, b.round, on.then_some(light), down);
+    } else if b.round {
         let r = disc_radius(b.rect, b.shape);
         if let Some((color, pad)) = halo {
             painter.circle_filled(b.rect.center(), r + pad, color);
@@ -199,7 +216,20 @@ pub fn button(ui: &mut Ui, cx: &UiCtx, b: &Button, on: bool) -> Response {
     }
 
     let (icon_area, text_area) = content_rects(b.rect, b.icon.is_some(), !b.text.is_empty());
-    let ink = shade(text_color(on, b.text_on, b.text_off));
+    let ink = if b.gear {
+        super::gear::ink(
+            cx,
+            if b.disabled {
+                0.3
+            } else if on || down {
+                1.0
+            } else {
+                0.72
+            },
+        )
+    } else {
+        shade(text_color(on, b.text_on, b.text_off))
+    };
     if let Some(icon) = b.icon {
         let disc = b
             .round

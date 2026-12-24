@@ -32,13 +32,14 @@ use crate::icons::IconId;
 use crate::metrics::FontSize;
 use crate::panels::build::*;
 use crate::theme::{Accent, ThemeColors};
+use crate::ui::widgets::gear;
 use crate::ui::{UiCtx, widgets};
 
 /// The strip of small tiles above the curve window, the curve window's height, a dropdown row's, and the knob row's, in
 /// U. The window, the rows and the knobs are the owner's earlier sizes, each scaled by the same 0.918 to make room for
 /// the strip, so that their proportions and places stay as they were.
 const TOP: f32 = 1.2;
-const CURVE: f32 = 7.35;
+const CURVE: f32 = crate::panels::BLOCK - 2.1 - 2.0 * ROW - KNOBS;
 const ROW: f32 = 1.65;
 const KNOBS: f32 = 2.85;
 /// Shows while page `k`'s trigger is Free (a free Loop).
@@ -332,6 +333,7 @@ fn tile(
         fill_off: ground,
         text_on: color,
         text_off: Some(idle),
+        gear: true,
         ..widgets::Button::new(id, rect, "", false, colors)
     };
     widgets::button(ui, cx, &b, lit).clicked()
@@ -347,6 +349,7 @@ fn word_tile(ui: &mut Ui, cx: &UiCtx, id: Id, rect: Rect, ink: Color32) -> bool 
         fill_off: ground,
         text_on: ink,
         text_off: Some(ink),
+        gear: true,
         ..widgets::Button::new(id, rect, "Reset", false, colors)
     };
     widgets::button(ui, cx, &b, false).clicked()
@@ -500,6 +503,10 @@ fn editor(
         } else {
             text.gamma_multiply(0.35)
         };
+        if k == page {
+            let key = cell.shrink2(vec2(0.1 * u, 0.04 * u));
+            gear::raised(ui.painter(), cx, key, Some(tint));
+        }
         ui.painter().text(
             cell.center(),
             eframe::egui::Align2::CENTER_CENTER,
@@ -507,13 +514,6 @@ fn editor(
             m.font_id(FontSize::Pt14),
             tint,
         );
-        if k == page {
-            let bar = Rect::from_min_max(
-                pos2(cell.left() + 0.15 * u, cell.bottom() - 2.0 * t),
-                pos2(cell.right() - 0.15 * u, cell.bottom()),
-            );
-            ui.painter().rect_filled(bar, 0.0, tint);
-        }
     }
     if reset {
         // Back to the default curve; the knobs stay.
@@ -556,7 +556,7 @@ fn editor(
     } else {
         edit.view.unwrap_or(View::WHOLE)
     };
-    ui.painter().rect_filled(win, 0.0, fill);
+    gear::glass(ui.painter(), cx, win, 0.24 * u);
     let painter = ui.painter().with_clip_rect(win);
     // The grid: the columns and rows of the chosen division (the 0, 50 and 100 % lines when it is off), those inside
     // the view.

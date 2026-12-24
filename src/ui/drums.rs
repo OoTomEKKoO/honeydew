@@ -385,6 +385,8 @@ pub struct DrumsState {
     pub sends: Vec<(i32, String)>,
     /// The open `Cut...` or `AUX` popup: its slot, its control and its centre. The host closes it with the view.
     pub menu: Option<(usize, Ctl, Pos2)>,
+    /// The controls being drawn are the lower block's ([`show_sample`]), not a strip's.
+    gear: bool,
 }
 
 /// A peak `l` (linear) on the app's meter scale, −60 … +6 dB over 0 … 1: (20·log10 l + 60)/66, 0 below l = 0.001 (the
@@ -689,6 +691,287 @@ pub fn show_strips(
     actions
 }
 
+/// The selected row's sound on the drum editor's lower block: the sample with its envelope drawn over it, whose points are
+/// taken hold of (`START`, `ATK`, `DEC`, `SUS`, `REL`), the knobs, and the keys. The same controls as the strips' four
+/// pages have, for slot `row` of `kit` in `rect` (points); `draw_wave` paints the sample into its window.
+#[allow(clippy::too_many_arguments)]
+pub fn show_sample(
+    ui: &mut Ui,
+    cx: &UiCtx,
+    rect: Rect,
+    kit: &mut DrumKit,
+    row: usize,
+    state: &mut DrumsState,
+    channel: Color32,
+    links: &[CcLink],
+    draw_wave: impl FnOnce(&Painter, Rect, &SamplerSlot),
+) -> Vec<DrumsAction> {
+    let m = cx.m;
+    let Some(slot) = kit.slots.get_mut(row) else {
+        return Vec::new();
+    };
+    let base = ui.id().with(("drum sample", slot.file.id));
+    let instance_id = -(slot.file.id as i32);
+    let area = rect.shrink2(vec2(m.u(0.25), m.u(0.15)));
+    let keys_h = m.u(1.6).min(area.height() * 0.22);
+    let knobs_h = m.u(3.4).min(area.height() * 0.44);
+    let keys = area.with_min_y(area.bottom() - keys_h);
+    let knobs = Rect::from_x_y_ranges(
+        area.x_range(),
+        keys.top() - m.u(0.1) - knobs_h..=keys.top() - m.u(0.1),
+    );
+    let window = area.with_max_y(knobs.top() - m.u(0.15));
+    widgets::gear::glass(ui.painter(), cx, window, m.u(0.24));
+    let inner = window.shrink2(vec2(m.u(0.5), m.u(0.25)));
+    draw_wave(&ui.painter_at(inner), inner, slot);
+    let mut actions = envelope(ui, cx, inner, base, row, slot, state, channel);
+
+    const KNOBS: [Spec; 6] = [
+        spec(Ctl::Level, Kind::Knob(None), "LEVEL", Some(0), 1.0, 0.0),
+        spec(Ctl::Pan, Kind::Knob(None), "PAN", Some(1), 1.0, 0.0),
+        spec(
+            Ctl::Pitch,
+            Kind::Knob(Some(pitch_text)),
+            "PITCH",
+            Some(2),
+            1.0,
+            0.0,
+        ),
+        spec(
+            Ctl::Stretch,
+            Kind::Knob(Some(stretch_text)),
+            "STRETCH",
+            None,
+            1.0,
+            0.0,
+        ),
+        spec(
+            Ctl::Shift,
+            Kind::Knob(Some(shift_text)),
+            "SHIFT",
+            None,
+            1.0,
+            0.0,
+        ),
+        spec(Ctl::Hold, Kind::Knob(None), "HOLD", Some(5), 1.0, 0.0),
+    ];
+    const KEYS: [Spec; 7] = [
+        spec(Ctl::Sample, Kind::Icon, "LOAD", None, 1.0, 0.0),
+        spec(
+            Ctl::Mute,
+            Kind::Disc(1.0, FontSize::Pt10),
+            "M",
+            Some(3),
+            1.0,
+            0.0,
+        ),
+        spec(
+            Ctl::Solo,
+            Kind::Disc(1.0, FontSize::Pt10),
+            "S",
+            Some(4),
+            1.0,
+            0.0,
+        ),
+        spec(
+            Ctl::Poly,
+            Kind::Disc(1.0, FontSize::Pt10),
+            "POLY",
+            None,
+            1.0,
+            0.0,
+        ),
+        spec(
+            Ctl::Rev,
+            Kind::Disc(1.0, FontSize::Pt10),
+            "REV",
+            None,
+            1.0,
+            0.0,
+        ),
+        spec(Ctl::Cut, Kind::Menu, "CUT", None, 1.0, 0.0),
+        spec(Ctl::Aux, Kind::Menu, "AUX", None, 1.0, 0.0),
+    ];
+    let knob_cells = widgets::gear::key_rects(knobs, &[1.0; 6]);
+    let key_cells = widgets::gear::key_rects(keys, &[1.0; 7]);
+    state.gear = true;
+    let specs = KNOBS
+        .iter()
+        .zip(knob_cells)
+        .chain(KEYS.iter().zip(key_cells));
+    for (spec, rect) in specs {
+        let id = base.with(spec.ctl);
+        let menu = match spec.param {
+            Some(p) => ParamMenu::bound(links::has(links, instance_id, p as i32)),
+            None => ParamMenu::Unbound,
+        };
+        let action = control(ui, cx, spec, id, rect, menu, row, slot, state, channel);
+        actions.extend(action);
+        if let Some(param) = spec.param {
+            let target = AutomationTarget {
+                instance_id,
+                param: param as i32,
+            };
+            if let Some(touch) = Touch::new(target, widgets::signal(ui, id)) {
+                state.touch = Some(touch);
+            }
+        }
+    }
+    state.gear = false;
+    actions
+}
+
+/// The envelope over the sample's window `area`: its line and its five points. A point follows the finger by how far it
+/// moves; `DEC` and `SUS` share the level, `SUS` sets it alone.
+#[allow(clippy::too_many_arguments)]
+fn envelope(
+    ui: &mut Ui,
+    cx: &UiCtx,
+    area: Rect,
+    base: Id,
+    row: usize,
+    slot: &mut SamplerSlot,
+    state: &mut DrumsState,
+    ink: Color32,
+) -> Vec<DrumsAction> {
+    const START: usize = 10;
+    const ATK: usize = 6;
+    const DEC: usize = 7;
+    const SUS: usize = 8;
+    const REL: usize = 9;
+    let m = cx.m;
+    // Each time has this share of the width at its longest; the held level between them the rest.
+    const SHARE: f32 = 0.24;
+    const HELD: f32 = 0.16;
+    let share = SHARE * area.width();
+    let points = |p: &[f32]| {
+        let v = |k: usize| p[k].clamp(0.0, 1.0);
+        let (top, h) = (area.top() + m.u(0.25), area.height() - m.u(0.5));
+        let y = |level: f32| top + (1.0 - level) * h;
+        let start = area.left() + v(START) * share;
+        let atk = start + v(ATK) * share;
+        let dec = atk + v(DEC) * share;
+        let sus = dec + HELD * area.width();
+        [
+            pos2(start, y(0.0)),
+            pos2(atk, y(1.0)),
+            pos2(dec, y(v(SUS))),
+            pos2(sus, y(v(SUS))),
+            pos2((sus + v(REL) * share).min(area.right()), y(0.0)),
+        ]
+    };
+    let names = [
+        ("START", START, None),
+        ("ATK", ATK, None),
+        ("DEC", DEC, Some(SUS)),
+        ("SUS", SUS, Some(SUS)),
+        ("REL", REL, None),
+    ];
+    let mut actions = Vec::new();
+    let at = points(&slot.params);
+    // Where two points stand close together each keeps its half of the room between them.
+    let reach = m.u(1.1);
+    for (k, (name, param, level)) in names.into_iter().enumerate() {
+        let left = match k {
+            0 => at[0].x - reach,
+            _ => (at[k].x - reach).max((at[k - 1].x + at[k].x) / 2.0),
+        };
+        let right = match k {
+            4 => at[4].x + reach,
+            _ => (at[k].x + reach).min((at[k].x + at[k + 1].x) / 2.0),
+        };
+        let touch = Rect::from_x_y_ranges(left..=right.max(left + 1.0), area.y_range());
+        let response = ui.interact(touch, base.with(("env", name)), Sense::drag());
+        if response.drag_started() {
+            state.touch = Touch::new(
+                AutomationTarget {
+                    instance_id: -(slot.file.id as i32),
+                    param: param as i32,
+                },
+                widgets::Signal {
+                    pressed: true,
+                    ..Default::default()
+                },
+            )
+            .or(state.touch);
+        }
+        let delta = response.drag_delta();
+        let mut change = |param: usize, by: f32| {
+            let old = slot.params[param];
+            let new = (old + by).clamp(0.0, 1.0);
+            if new != old {
+                slot.params[param] = new;
+                actions.push(DrumsAction::Param { slot: row, param });
+            }
+        };
+        if response.dragged() && delta != eframe::egui::Vec2::ZERO {
+            if param != SUS {
+                // `Start` moves at half the finger's way, as its knob does.
+                let slow = if param == START { 0.5 } else { 1.0 };
+                change(param, slow * delta.x / share);
+            }
+            if let Some(level) = level {
+                change(level, -delta.y / (area.height() - m.u(0.5)));
+            }
+        }
+    }
+    let at = points(&slot.params);
+    let painter = ui.painter_at(area.expand2(vec2(m.u(0.5), m.u(0.25))));
+    let white = widgets::gear::ink(cx, 0.95);
+    let line = eframe::egui::Stroke::new(m.t() * 0.8, white);
+    // The falls are curved, as they are heard.
+    let mut path = vec![at[0], at[1]];
+    let fall = |path: &mut Vec<Pos2>, a: Pos2, b: Pos2| {
+        for i in 1..=14 {
+            let x = i as f32 / 14.0;
+            let bend = (1.0 - (-3.0 * x).exp()) / (1.0 - (-3.0f32).exp());
+            path.push(pos2(a.x + (b.x - a.x) * x, a.y + (b.y - a.y) * bend));
+        }
+    };
+    fall(&mut path, at[1], at[2]);
+    path.push(at[3]);
+    fall(&mut path, at[3], at[4]);
+    painter.add(Shape::line(path, line));
+    let start = Rect::from_x_y_ranges(
+        at[0].x - m.t() * 0.6..=at[0].x + m.t() * 0.6,
+        area.y_range(),
+    );
+    painter.rect_filled(start, m.t() * 0.6, ink);
+    // The names: at the point's free side, never on another one's.
+    let mut taken: Vec<Rect> = Vec::new();
+    for (k, (name, ..)) in names.into_iter().enumerate() {
+        if k > 0 {
+            painter.circle_filled(at[k], 1.9 * m.t(), white);
+        }
+        let below = matches!(k, 2 | 3) && at[k].y < area.center().y + m.u(0.3);
+        let size = vec2(m.u(1.6), m.u(0.55));
+        let y = match (k, below) {
+            (0, _) => at[0].y - m.u(0.35),
+            (1, _) => at[1].y + m.u(0.05),
+            (_, true) => at[k].y + m.u(0.65),
+            (_, false) => at[k].y - m.u(0.65),
+        };
+        let left = match k {
+            0 | 1 => at[k].x + m.u(0.35),
+            _ => at[k].x - size.x / 2.0,
+        };
+        let left = left.clamp(area.left(), area.right() - size.x);
+        let place = Rect::from_min_size(pos2(left, y - size.y / 2.0), size);
+        if taken.iter().any(|t| t.intersects(place)) {
+            continue;
+        }
+        taken.push(place);
+        let align = if k < 2 {
+            Align2::LEFT_CENTER
+        } else {
+            Align2::CENTER_CENTER
+        };
+        let color = widgets::gear::ink(cx, 0.75);
+        widgets::gear::label(&painter, cx, place, align, name, 7, color);
+    }
+    actions
+}
+
 /// Draws one strip control of slot `row`, with its parameter menu `menu`, and returns what it did.
 #[allow(clippy::too_many_arguments)]
 fn control(
@@ -716,6 +999,8 @@ fn control(
     let c = Control {
         menu,
         fine_tune: spec.param.is_some_and(|p| fine_tune::pad_param(p as i32)),
+        gear: state.gear,
+        label_color: state.gear.then(|| widgets::gear::ink(cx, 0.75)),
         ..Control::new(id, rect, spec.label, channel, reset)
     };
     let changed = match (spec.kind, spec.param) {
@@ -728,6 +1013,28 @@ fn control(
             };
             let value = &mut slot.params[p];
             widgets::pill_toggle(ui, cx, &c, pill, value, |_| String::new()).changed()
+        }
+        (Kind::Disc(_, _), param) if state.gear => {
+            let value = match (param, spec.ctl) {
+                (Some(p), _) => slot.params[p],
+                (None, Ctl::Rev) => f32::from(u8::from(slot.file.reverse)),
+                (None, _) => f32::from(u8::from(slot.file.overlapping_voices)),
+            };
+            let mut v = value;
+            let changed = widgets::text_toggle(ui, cx, &c, &mut v).changed();
+            match (changed, param, spec.ctl) {
+                (false, ..) => return None,
+                (true, Some(p), _) => slot.params[p] = v,
+                (true, None, Ctl::Rev) => {
+                    slot.file.reverse = v > 0.0;
+                    return Some(DrumsAction::Reverse(row));
+                }
+                (true, None, _) => {
+                    slot.file.overlapping_voices = v > 0.0;
+                    return Some(DrumsAction::Poly(row));
+                }
+            }
+            true
         }
         (Kind::Disc(k, font), param) => {
             let c = Control {
@@ -761,9 +1068,17 @@ fn control(
             let s = if spec.ctl == Ctl::Start { 0.5 } else { 1.0 };
             let param = |v| pspec.map_or_else(String::new, |s| s.display_text(v));
             let text = |v| text.map_or_else(|| param(v), |text| text(v));
-            widgets::strip_knob(ui, cx, &c, &mut slot.params[p], s, text).changed()
+            if state.gear {
+                widgets::knob(ui, cx, &shown_below(c), &mut slot.params[p], text).changed()
+            } else {
+                widgets::strip_knob(ui, cx, &c, &mut slot.params[p], s, text).changed()
+            }
         }
         (Kind::Knob(_), None) => return held_knob(ui, cx, &c, spec.ctl, row, slot, state),
+        (Kind::Icon, _) if state.gear => {
+            let clicked = widgets::text_button(ui, cx, &c).clicked();
+            return clicked.then_some(DrumsAction::LoadSample(row));
+        }
         (Kind::Icon, _) => {
             let b = Button {
                 icon: Some(IconId::AudioClip),
@@ -779,8 +1094,26 @@ fn control(
         (Kind::Menu, _) => {
             // Text buttons are 10 pt.
             let text = Control {
-                label_font: FontSize::Pt10,
+                label_font: match state.gear {
+                    true => c.label_font,
+                    false => FontSize::Pt10,
+                },
                 ..c
+            };
+            // The lower block's say what is picked.
+            let picked = match (state.gear, spec.ctl) {
+                (false, _) => None,
+                (true, Ctl::Cut) => Some(match slot.cut_group {
+                    0 => "CUT -".to_owned(),
+                    g => format!("CUT {}", char::from(b'@' + g.min(26))),
+                }),
+                (true, _) => (state.sends.iter())
+                    .find(|s| s.0 == slot.file.send_target)
+                    .map(|s| s.1.clone()),
+            };
+            let text = match &picked {
+                Some(label) => Control { label, ..text },
+                None => text,
             };
             let clicked = widgets::text_button(ui, cx, &text).clicked();
             if clicked {
@@ -806,6 +1139,15 @@ fn control(
         .then_some(spec.param)
         .flatten()
         .map(|param| DrumsAction::Param { slot: row, param })
+}
+
+/// A knob of the lower block: its value under it.
+fn shown_below(c: Control) -> Control {
+    Control {
+        value_text: true,
+        bipolar: c.default == 0.5,
+        ..c
+    }
 }
 
 /// `REV` or `Poly` (`ctl`): a disc over the slot's `MAIN` reverse or overlap flag. A flip is reported for the
@@ -854,7 +1196,10 @@ fn held_knob(
     } else {
         file.beat_offset_control
     });
-    let response = widgets::strip_knob(ui, cx, c, &mut v, 1.0, text);
+    let response = match state.gear {
+        true => widgets::knob(ui, cx, &shown_below(*c), &mut v, text),
+        false => widgets::strip_knob(ui, cx, c, &mut v, 1.0, text),
+    };
     if held.is_none() && !response.changed() {
         return None;
     }

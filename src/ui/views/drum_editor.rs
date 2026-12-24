@@ -42,7 +42,7 @@ use crate::theme::channel_color;
 use crate::ui::drum_grid::DrumGridView;
 use crate::ui::drums::{self, DrumsAction, DrumsState, PAD_COUNT, StripPage};
 use crate::ui::focus_lost;
-use crate::ui::graph_lane::{self, GraphLane};
+use crate::ui::graph_lane;
 use crate::ui::keyboard_settings::pads_rect;
 use crate::ui::rack::PresetTarget;
 use crate::ui::step_seq::{self, DrumPads, StepAction, StepSeqView};
@@ -270,6 +270,7 @@ pub fn show(state: &mut State, ui: &mut egui::Ui, app: &mut AppCtx, channel: usi
     grid.levels.clone_from(&levels);
     step_view.levels = levels;
     step_view.follow = app.settings.continuous_scroll;
+    (step_view.deck.on, grid.deck.on) = (true, true);
     let row = |state: &State| {
         if steps {
             state.step.selected
@@ -302,12 +303,12 @@ pub fn show(state: &mut State, ui: &mut egui::Ui, app: &mut AppCtx, channel: usi
         );
     }
     // The mixer as the shown view laid it out this frame: its room, and the tabs once it is fully out.
-    let (mixer_w, c, band, graph) = if steps {
+    let (mixer_w, c, band, (above, lane)) = if steps {
         let s = &state.step;
-        (s.mixer_w, s.fold.c, s.row_band(), s.graph)
+        (s.mixer_w, s.fold.c, s.row_band(), s.split(editor, m))
     } else {
         let g = &state.grid;
-        (g.mixer_w, g.fold.c, g.row_band(), g.graph)
+        (g.mixer_w, g.fold.c, g.row_band(), g.split(editor, m))
     };
     let (screen, shift) = (app.regions.screen.right(), app.settings.editor_ribbon_shift);
     let room = crate::ui::split::ribbon_room(editor, screen, shift, m);
@@ -334,7 +335,7 @@ pub fn show(state: &mut State, ui: &mut egui::Ui, app: &mut AppCtx, channel: usi
             pos2(editor.left(), top),
             pos2(right, top + pitch * kit.slots.len() as f32),
         );
-        let body = rows(editor, &graph, m);
+        let body = above.with_min_y(editor.top() + crate::ui::timeline::ruler_h(m));
         // A file dragged over the rows: the row under it takes it as its sample (Tag 4).
         let room = kit.slots.len() < crate::ui::drums::PAD_COUNT;
         let scroll = crate::ui::file_drag::drum_rows(
@@ -369,7 +370,7 @@ pub fn show(state: &mut State, ui: &mut egui::Ui, app: &mut AppCtx, channel: usi
                 state.touch = Some((channel, touch));
             }
             // The graph lane's spacer, the mixer's room in the lane: the current row's sample.
-            if let Some(lane) = step_seq::lane_split(editor, m, &graph).1 {
+            if let Some(lane) = lane {
                 let left = editor.left() + m.u(step_seq::HEADER_W);
                 let rows = graph_lane::content(lane, m).y_range();
                 let spacer = Rect::from_x_y_ranges(left..=left + mixer_w, rows);
@@ -388,16 +389,27 @@ pub fn show(state: &mut State, ui: &mut egui::Ui, app: &mut AppCtx, channel: usi
                 }
             }
         }
-        // Over the strips.
-        let shift = &mut app.settings.graph_tab_shift;
-        if steps {
-            state
-                .step
-                .graph_knob(&mut ui, &app.cx, editor, color, shift);
-        } else {
-            state
-                .grid
-                .graph_knob(&mut ui, &app.cx, editor, color, shift);
+    }
+    // The lower block's `SAMPLE` page: the selected row's sound.
+    let (page, row) = match steps {
+        true => (state.step.deck.sample, state.step.selected),
+        false => (state.grid.deck.sample, state.grid.current),
+    };
+    if let Some(page) = page {
+        let read = sample_cache::reader(app.files);
+        let wave = (kit.slots.get(row)).and_then(|s| app.audio.samples.waveform(s, &read));
+        let colors = &app.cx.theme.colors;
+        let draw = |painter: &egui::Painter, rect: Rect, slot: &crate::song::SamplerSlot| {
+            if let Some(wave) = &wave {
+                let ink = color.gamma_multiply(0.6);
+                graph_lane::spacer_wave(painter, rect, (wave, slot), (ink, colors), m);
+            }
+        };
+        let drums = &mut state.drums;
+        let done = drums::show_sample(&mut ui, &app.cx, page, kit, row, drums, color, &links, draw);
+        actions.extend(done);
+        if let Some(touch) = state.drums.touch.take() {
+            state.touch = Some((channel, touch));
         }
     }
     state.drawn = true;
@@ -921,12 +933,6 @@ fn tabs(editor: Rect, c: f32, m: &Metrics, room: f32) -> Option<Rect> {
         crate::ui::timeline::ruler_h(m) - 1.0 / m.ppp(),
     );
     (c == 1.0 && size.x > 0.0).then(|| Rect::from_min_size(at, size))
-}
-
-/// The rows' area in `editor`, between the top strip and the graph lane, if it shows.
-fn rows(editor: Rect, graph: &GraphLane, m: &Metrics) -> Rect {
-    let top = editor.top() + crate::ui::timeline::ruler_h(m);
-    step_seq::lane_split(editor, m, graph).0.with_min_y(top)
 }
 
 #[cfg(test)]

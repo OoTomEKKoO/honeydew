@@ -134,6 +134,13 @@ pub fn wave_picture(bank: u8, w: f32, pw: f32, phase: f32) -> f32 {
     oscillator(SawMips::get(), LEVEL, wrap(phase), width, w, bank)
 }
 
+/// How many seconds a picture of the envelope must show to have all of it, down to a hundredth: a short one keeps to the
+/// left part of the picture, a long one fills it.
+pub fn env_span(knob: f32, attack: f32) -> f32 {
+    let time = MEG_T_MIN * (MEG_T_MAX / MEG_T_MIN).powf(f64::from(knob));
+    2.0 * time as f32 / (0.4 + 0.6 * knob) + 0.4 * attack * attack
+}
+
 /// The filter envelope over `seconds` for a picture, one value per item of `out`: the law of the voice for a note at
 /// Decay `knob`, in the form `shape`, with Curve, Smack and Attack (each 0 … 1).
 pub fn env_picture(

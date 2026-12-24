@@ -190,6 +190,18 @@ impl Prop {
         }
     }
 
+    /// A stored value in a few characters: percent, or how far it is off the centre.
+    pub fn text(self, value: u16) -> String {
+        let f = self.frac(value);
+        match self {
+            Self::Velocity | Self::Chance => format!("{:.0}", f * 100.0),
+            Self::Pan | Self::Pitch => format!("{:+.0}", (2.0 * f - 1.0) * 100.0)
+                .replace("+0", "0")
+                .replace("-0", "0"),
+            Self::Repeat => value.to_string(),
+        }
+    }
+
     /// How far this page pulls the tint's bottom stop toward its middle one ([`tint`]): Velocity and Repeat 0.5,
     /// Panning 0.75, Pitch none.
     pub fn pull(self) -> f32 {
@@ -671,6 +683,59 @@ pub fn spacer_wave(
 fn band(values: Rect, m: &Metrics) -> Rect {
     let cy = values.center().y;
     Rect::from_x_y_ranges(values.x_range(), cy - m.u(0.5)..=cy + m.u(0.5))
+}
+
+/// One hit's value on the drum editor's lower block: a lit bar from the floor (Pan and Pitch: from the middle) with a
+/// metal cap at the value; Repeat's is a block per repeat.
+pub fn gear_bar(
+    painter: &Painter,
+    cx: &UiCtx,
+    prop: Prop,
+    value: u16,
+    x: Rangef,
+    values: Rect,
+    ink: Color32,
+) {
+    use crate::ui::widgets::gear;
+    let m = cx.m;
+    let (bottom, h, t) = (values.bottom(), values.height(), m.t());
+    let f = prop.frac(value);
+    let tone = |strength: f32| gear::mix(gear::floor(cx), ink, 0.55 + 0.45 * strength);
+    let bar = |y0: f32, y1: f32| Rect::from_x_y_ranges(x, y0.min(y1)..=y0.max(y1));
+    match prop {
+        Prop::Repeat => {
+            for k in 0..=value.min(7) {
+                let block = bar(
+                    bottom - (f32::from(k) + 1.0) * h / 8.0 + t,
+                    bottom - f32::from(k) * h / 8.0,
+                );
+                painter.rect_filled(block, t, tone(f));
+            }
+        }
+        _ => {
+            let centred = matches!(prop, Prop::Pan | Prop::Pitch);
+            let from = if centred { bottom - h / 2.0 } else { bottom };
+            // The place the finger's height stands for: [`v_centred`] keeps half a U free around the middle.
+            let y = if centred {
+                let off = 2.0 * f - 1.0;
+                let dead = if off == 0.0 {
+                    0.0
+                } else {
+                    0.5 * m.u(1.0) * off.signum()
+                };
+                from - off * (h - m.u(1.0)) / 2.0 - dead
+            } else {
+                bottom - h * f
+            };
+            let strength = if centred { (2.0 * f - 1.0).abs() } else { f };
+            painter.rect_filled(bar(from, y), t, tone(strength));
+            let cap = Rect::from_center_size(
+                pos2(x.center(), y.clamp(values.top(), bottom)),
+                vec2(x.span() + t, 2.2 * t),
+            );
+            gear::cap(painter, cx, cap);
+        }
+    }
 }
 
 /// Draws the centre band of the drum value area `values` on the Panning and Pitch pages: a 1 px `background` rim

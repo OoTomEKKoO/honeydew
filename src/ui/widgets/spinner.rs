@@ -266,7 +266,9 @@ fn paint_compact(ui: &Ui, cx: &UiCtx, c: &Control, item: &str) {
     } else {
         (colors.control_fill.to_color32()).lerp_to_gamma(colors.text.to_color32(), COMPACT_LIFT)
     };
-    if !c.bare {
+    if c.gear && !c.bare {
+        super::gear::glass(painter, cx, face, m.u(0.22));
+    } else if !c.bare {
         painter.rect_filled(face, t * 3.0, fill);
     }
     if one_line {
@@ -294,15 +296,14 @@ fn paint_compact(ui: &Ui, cx: &UiCtx, c: &Control, item: &str) {
             let room = (face_width - chevron_room - t * 4.0).max(0.0);
             let line = |y: f32| Rect::from_center_size(pos2(x, y), vec2(room, height * 0.4));
             // A point under the usual size, so the text sits clear of the box's edges.
-            let pt =
-                |font: &eframe::egui::FontId| (font.size.round() as u8).saturating_sub(1).max(1);
+            let pt = |size: crate::metrics::FontSize| size.points() as u8 - 1;
             crate::ui::widgets::shrink(
                 painter,
                 m,
                 line(face.top() + height * 0.3),
                 Align2::CENTER_CENTER,
                 c.label,
-                pt(&label_font),
+                pt(c.label_font),
                 channel.gamma_multiply(0.7),
             );
             crate::ui::widgets::shrink(
@@ -311,7 +312,7 @@ fn paint_compact(ui: &Ui, cx: &UiCtx, c: &Control, item: &str) {
                 line(face.top() + height * 0.7),
                 Align2::CENTER_CENTER,
                 item,
-                pt(&value_font),
+                pt(VALUE_FONT),
                 channel,
             );
         } else {
@@ -486,6 +487,10 @@ fn paint(ui: &Ui, cx: &UiCtx, c: &Control, item: &str) {
     let (_, body, _) = c.strips(m);
     let painter = ui.painter();
     c.strip_texts(painter, m, 0.0, |_| String::new());
+    if c.gear {
+        super::gear::paint_picker(painter, cx, body, item, c.channel);
+        return;
+    }
     painter.text(
         body.center(),
         Align2::CENTER_CENTER,

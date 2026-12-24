@@ -105,9 +105,9 @@
 //! host applies those to its kit too. `Load Sample`, `Load Drumset`, `Save Drumset` and the `+` add-drum button
 //! ([`add_drum`]) change nothing here: the host opens their picker or dialog.
 
+pub(crate) mod deck;
 pub(crate) mod edit;
 pub(crate) mod ruler;
-pub(crate) mod strip;
 
 use std::collections::{BTreeSet, HashMap};
 
@@ -135,6 +135,7 @@ use crate::ui::popup::{self, PopupItem, PopupResult};
 use crate::ui::region::{self, RegionOp, TimeRange};
 use crate::ui::scroller::{self, Axis, Scroller, X, Y, Zones};
 use crate::ui::timeline::{self, KnobGesture, PlayheadKnob, RangeRuler, RangeSelect};
+use crate::ui::widgets::gear;
 use crate::ui::widgets::{Control, ParamMenu, h_slider, pulse_growth};
 use crate::ui::{UiCtx, pinch_press, primary_down_live};
 use ruler::BEAT;
@@ -499,8 +500,8 @@ pub struct StepSeqView {
     /// The graph lane ([`graph_lane`]): its item, size and knob; and its drag: the clip's events at the drag's start,
     /// and whether it has sent an edit (its end then closes it, even with the hits back as they were).
     pub graph: GraphLane,
-    /// The SEQ strip under the grid ([`strip`]).
-    pub seq: strip::SeqStrip,
+    /// The lower block ([`deck`]): the selected row's sound, the pattern's tools and the values.
+    pub deck: deck::Deck,
     graph_drag: Option<(Vec<Event>, bool)>,
     /// The drag's touch-down while it keeps to its column ([`graph_lane::drum_paint_x`]).
     graph_lock: Option<Pos2>,
@@ -654,10 +655,11 @@ struct RowLook<'a> {
     /// The steps of the clip's visible length: past the loop's, its repeats show paler.
     visible_steps: f64,
     d: usize,
-    /// `controlFill`, `moduleFill`.
-    shades: [Color32; 2],
+    /// The keys of the even and the odd beats, and those past the loop.
+    shades: [Color32; 3],
     bg: Color32,
     text: Color32,
+    ink: Color32,
     tints: [[Rgba; 3]; 2],
     prop: Prop,
     t: f32,
@@ -669,6 +671,16 @@ struct RowLook<'a> {
 pub(crate) fn pop_in(rate: f32, elapsed: f64) -> f32 {
     let a = rate.powf((elapsed.max(0.0) * 60.0) as f32);
     if a < POP_FLOOR { 0.0 } else { a }
+}
+
+/// A hit's light: the channel's colour, dimmer the less its value is (Pan and Pitch: the nearer it is to the centre).
+pub(crate) fn lit_hit(floor: Color32, ink: Color32, prop: Prop, value: u16) -> Color32 {
+    let (low, room) = match prop {
+        Prop::Velocity | Prop::Chance => (0.35, 0.65),
+        // At rest (centred, no repeat) a hit still reads clearly.
+        _ => (0.7, 0.3),
+    };
+    gear::mix(floor, ink, low + room * prop.tint_t(value))
 }
 
 /// An active step on its `cell` in a row `pitch` points apart: 2 px in from the cell's left and right (so P − 5 px
@@ -763,7 +775,14 @@ pub(crate) fn row_headers(
         if selected {
             *press = response.is_pointer_button_down_on();
             let grow = header_pulse(ui, id, *press);
-            painter.rect_filled(header.expand(grow / 2.0 / l.ppp), 0.0, ink);
+            // The row that is worked on: a raised plate with a light in the channel's colour at its edge.
+            let plate = header.expand(grow / 2.0 / l.ppp).shrink(0.4 * m.t());
+            gear::raised(painter, cx, plate, None);
+            let edge = Rect::from_min_size(
+                plate.min + vec2(0.0, 0.18 * plate.height()),
+                vec2(1.2 * m.t(), 0.64 * plate.height()),
+            );
+            painter.rect_filled(edge, 0.6 * m.t(), ink);
         }
         let fallback;
         let (name, sample) = if row < pads.count() {
@@ -772,7 +791,7 @@ pub(crate) fn row_headers(
             fallback = format!("Pad {}", row + 1);
             (fallback.as_str(), "")
         };
-        let color = if selected { module_fill } else { ink };
+        let color = gear::ink(cx, if selected { 1.0 } else { 0.62 });
         // The drum mixer strip's header lines, kept to the header.
         let clip = painter.with_clip_rect(header);
         header_names(&clip, m, header, name, sample, color);
@@ -782,7 +801,7 @@ pub(crate) fn row_headers(
         let level = levels.get(row).map_or([0.0; 2], |p| p.map(meter_level));
         for bar in meter_bars(header, page, full, level, m.t()) {
             if bar.is_positive() {
-                painter.rect_filled(bar, 0.0, if full { ink } else { color });
+                painter.rect_filled(bar, 0.0, ink);
             }
         }
         // A tap on the current row's header folds the drum mixer in or out; on another's, makes it current.
@@ -882,7 +901,7 @@ impl StepSeqView {
             .filter(|l| l.kind == LaneKind::Drums)?;
         let clip = lane.clips.iter().find(|c| Some(c.id) == self.clip);
         let (colors, m) = (&cx.theme.colors, cx.m);
-        let (text, bg) = (colors.text.to_color32(), colors.background.to_color32());
+        let (text, bg) = (colors.text.to_color32(), gear::floor(cx));
         let color = channel_color(channel.hue, cx.theme);
         let ink = color.to_color32();
         let rows = edit::row_count(lane, pads.count());
@@ -898,10 +917,9 @@ impl StepSeqView {
             origin,
             loop_beats * BEAT,
         );
-        // The SEQ strip takes its room first; the graph lane sits above it.
-        self.seq.step(ui.ctx());
-        self.graph.reserve = self.seq.reserve();
-        let (rect, graph_rect) = lane_split(ui.max_rect(), m, &self.graph);
+        // The lower block takes its room first.
+        let split = self.deck.split(ui.max_rect(), m);
+        let (rect, graph_rect) = self.split(ui.max_rect(), m);
         // The drum mixer's fold: the header column is 3 U + c·12 U, and the layout follows it every frame.
         let (now, dt) = ui.input(|i| (i.time, i.stable_dt));
         if self.fold.step(now, dt) {
@@ -982,14 +1000,20 @@ impl StepSeqView {
         let strip = l.swing_strip();
         let button = Rect::from_min_size(strip.min, vec2(l.header_w, strip.height() - 1.0 / l.ppp));
         let font = m.font_id(FontSize::Pt10);
-        painter.text(button.center(), Align2::CENTER_CENTER, "SWING", font, ink);
+        if split.is_none() {
+            painter.text(button.center(), Align2::CENTER_CENTER, "SWING", font, ink);
+        }
         let positions =
             || clip.map_or_else(Vec::new, |c| c.events.iter().map(|e| e.pos()).collect());
         let swing = lane_swing(lane) as f32;
-        if ui
-            .interact(button, id().with("swing button"), Sense::click())
-            .clicked()
-        {
+        // With the lower block, `SWING` is on its groove page.
+        let tapped = match split {
+            Some(_) => std::mem::take(&mut self.deck.swing),
+            None => ui
+                .interact(button, id().with("swing button"), Sense::click())
+                .clicked(),
+        };
+        if tapped {
             let from = positions();
             self.overlay = Some(Overlay::Swing {
                 seen: from.clone(),
@@ -1046,9 +1070,10 @@ impl StepSeqView {
                 edit::visible_steps(c, sig).min(edit::MAX_STEPS) as f64
             }),
             d,
-            shades: [colors.control_fill, colors.module_fill].map(|c| c.to_color32()),
+            shades: [0.02, 0.1, -0.3].map(|t| gear::shade(cx, t)),
             bg,
             text,
+            ink,
             tints: hit_tints(colors, color, prop),
             prop,
             t: m.t(),
@@ -1185,12 +1210,6 @@ impl StepSeqView {
             action = Some(StepAction::AddDrum);
         }
         ui.set_clip_rect(outer);
-        let graph = match graph_rect {
-            Some(strip) => self.graph_lane(ui, cx, strip, &l, clip, (color, sig, loop_beats)),
-            None => {
-                (self.graph_drag.take()).and_then(|(_, sent)| sent.then_some(StepAction::GraphEnd))
-            }
-        };
 
         // The ruler over the steps in song ticks, its range and region menu, and the playhead knob (module docs).
         let ruler_painter = ui.painter_at(ruler);
@@ -1241,16 +1260,30 @@ impl StepSeqView {
             None => {}
         }
 
-        // The SEQ strip over the editor's bottom edge, on the selected row.
-        let whole = ui.max_rect();
-        let seq_rect = whole.with_min_y(whole.bottom() - m.u(self.seq.reserve()));
-        let seq_pad = u8::try_from(self.selected).unwrap_or(0);
-        let seq_prop = (graph_lane::DRUM_PROPS.get(self.graph.item))
-            .copied()
-            .unwrap_or(Prop::Velocity);
-        let seq_action = self
-            .seq
-            .show(ui, cx, seq_rect, (clip, sig, seq_pad, seq_prop), ink);
+        // The lower block, on the selected row.
+        let mut tool = None;
+        if let Some(split) = split {
+            let fallback = format!("Pad {}", self.selected + 1);
+            let name = match self.selected < pads.count() {
+                true => pads.names(self.selected).0,
+                false => fallback.as_str(),
+            };
+            self.deck.tabs(ui, cx, split, true, name, ink);
+            if let (Some(page), deck::Page::Groove) = (split.page, self.deck.page) {
+                let pad = u8::try_from(self.selected).unwrap_or(0);
+                let prop = (graph_lane::DRUM_PROPS.get(self.graph.item))
+                    .copied()
+                    .unwrap_or(Prop::Velocity);
+                let at = (clip, sig, pad, prop);
+                tool = self.deck.groove(ui, cx, page, at, swing, ink);
+            }
+        }
+        let graph = match graph_rect {
+            Some(strip) => self.graph_lane(ui, cx, strip, &l, clip, (color, sig, loop_beats)),
+            None => {
+                (self.graph_drag.take()).and_then(|(_, sent)| sent.then_some(StepAction::GraphEnd))
+            }
+        };
         let out = overlays(
             &mut self.overlay,
             ui.ctx(),
@@ -1262,7 +1295,7 @@ impl StepSeqView {
             true,
         )
         .or(graph)
-        .or(seq_action)
+        .or(tool)
         .or(action);
         // After the popups, which take Escape first.
         let keys = self.keys(ui, clip, sig);
@@ -1327,9 +1360,17 @@ impl StepSeqView {
             let shade = if (step as f64) < look.loop_steps {
                 look.shades[(step / look.d) % 2]
             } else {
-                look.shades[0]
+                look.shades[2]
             };
-            painter.rect_filled(cell, 0.0, shade);
+            // A flat key of the grid: a little apart from its neighbours, its upper edge lit.
+            let round = (cell.width().min(cell.height()) * 0.12).min(2.0 * look.t);
+            let key = cell.shrink((0.35 * look.t).min(cell.width() * 0.05));
+            painter.rect_filled(key, round, shade);
+            let edge = Rect::from_min_size(
+                key.min + vec2(round, 0.0),
+                vec2(key.width() - 2.0 * round, look.t * 0.3),
+            );
+            painter.rect_filled(edge, 0.0, look.text.gamma_multiply(0.09));
             let own = (look.cycles.iter())
                 .find(|c| usize::from(c.0) == row)
                 .map(|c| c.1)
@@ -1355,14 +1396,23 @@ impl StepSeqView {
                 .map_or(0.0, |t0| pop_in(STEP_POP, look.now - t0));
             let selected = self.selection.contains(&at);
             let value = look.prop.get(&e).unwrap_or(0);
-            let fill = hit_color(&look.tints, look.prop, value, selected);
+            let fill = match selected {
+                true => hit_color(&look.tints, look.prop, value, true),
+                false => lit_hit(look.bg, look.ink, look.prop, value),
+            };
             // A repeat of the pad's cycle is the same hit, paler.
             let fill = if own.is_some() || beyond {
                 fill.lerp_to_gamma(shade, 0.55)
             } else {
                 fill
             };
-            painter.rect_filled(hit, 0.0, fill.lerp_to_gamma(look.text, a));
+            let lit = fill.lerp_to_gamma(look.text, a);
+            painter.rect_filled(hit, round, lit);
+            let edge = Rect::from_min_size(
+                hit.min + vec2(round, 0.0),
+                vec2(hit.width() - 2.0 * round, look.t * 0.8),
+            );
+            painter.rect_filled(edge, 0.0, Color32::from_white_alpha(50));
             let repeat = match e {
                 Event::Drum { repeat, .. } => repeat,
                 _ => 0,
@@ -1370,6 +1420,15 @@ impl StepSeqView {
             for dash in dashes(hit, repeat, look.t) {
                 painter.rect_filled(dash, 0.0, look.bg);
             }
+        }
+    }
+
+    /// The view `rect` split into the part with the rows and the strip of the values, if they show: the lower block's page,
+    /// or without the block the graph lane.
+    pub(crate) fn split(&self, rect: Rect, m: &Metrics) -> (Rect, Option<Rect>) {
+        match self.deck.split(rect, m) {
+            Some(split) => (split.above, self.deck.values(Some(split), m)),
+            None => lane_split(rect, m, &self.graph),
         }
     }
 
@@ -1389,10 +1448,6 @@ impl StepSeqView {
         let below = (rect, rect.top() + timeline::ruler_h(m));
         let x = rect.left() + m.u(GRAPH_KNOB_X);
         (self.graph).tab_below(ui, cx, id().with("graph tab"), below, (x, shift), ink);
-        // The SEQ tab beside it, over the strip's top edge. The graph tab's shown shift is kept inside the editor, the
-        // same clamp from the left; its right end is the editor's own clamp, so only the left end is repeated here.
-        let graph_x = x + m.u((*shift).max(-(GRAPH_KNOB_X - 0.85)));
-        self.seq.tab(ui, cx, rect, graph_x, ink);
     }
 
     /// The graph lane in the strip `strip`: its items in the header column, the mixer's room left to the host (the
@@ -1414,21 +1469,28 @@ impl StepSeqView {
         let labels = &graph_lane::DRUM_LABELS[..graph_lane::drum_items(true)];
         let list = id().with("graph list");
         let item = self.graph.item;
-        let content = graph_lane::frame(
-            ui,
-            cx,
-            list,
-            strip,
-            l.header_w,
-            labels,
-            ink,
-            &mut self.graph.item,
-        );
+        let deck = self.deck.on;
+        let content = match deck {
+            true => strip,
+            false => graph_lane::frame(
+                ui,
+                cx,
+                list,
+                strip,
+                l.header_w,
+                labels,
+                ink,
+                &mut self.graph.item,
+            ),
+        };
         // The grid drew this frame in the old page's colours.
         if self.graph.item != item {
             ui.ctx().request_repaint();
         }
-        let values = content.with_min_x(l.grid_left());
+        let (values, numbers) = match deck {
+            true => deck::values_frame(ui, cx, (list, strip), l, 5, ink, &mut self.graph.item),
+            false => (content.with_min_x(l.grid_left()), Rect::NOTHING),
+        };
         let prop = graph_lane::DRUM_PROPS[self.graph.item];
         let centred = matches!(prop, Prop::Pan | Prop::Pitch);
         let pad = u8::try_from(self.selected).ok()?;
@@ -1446,13 +1508,18 @@ impl StepSeqView {
             } else {
                 colors.module_fill
             };
-            painter.rect_filled(
-                Rect::from_x_y_ranges(x, values.y_range()),
-                0.0,
-                fill.to_color32(),
-            );
+            let slot = Rect::from_x_y_ranges(x, values.y_range());
+            if deck {
+                let tone = if in_loop { 0.055 } else { 0.02 };
+                let slot = slot.shrink2(vec2((slot.width() * 0.1).min(m.u(0.12)), 0.0));
+                painter.rect_filled(slot, m.u(0.1), gear::ink(cx, tone));
+            } else {
+                painter.rect_filled(slot, 0.0, fill.to_color32());
+            }
         }
-        graph_lane::drum_band(&painter, values, prop, cx);
+        if !deck {
+            graph_lane::drum_band(&painter, values, prop, cx);
+        }
         let tints = hit_tints(colors, color, prop);
         for e in events {
             let step = edit::step_of(e.pos(), sig);
@@ -1464,7 +1531,11 @@ impl StepSeqView {
             let end = l.snap(l.x0 + (step + 1) as f32 * l.step_w);
             let x = Rangef::new(start + 2.0 * px, (end - 3.0 * px).max(start + 3.0 * px));
             let fill = hit_color(&tints, prop, v, self.selection.contains(&(pad, step)));
-            graph_lane::drum_bar(&painter, prop, v, x, values, fill, m);
+            if deck {
+                deck::value(ui, cx, prop, v, x, (values, numbers), ink);
+            } else {
+                graph_lane::drum_bar(&painter, prop, v, x, values, fill, m);
+            }
         }
 
         // The paint: at touch-down and at every move, the step under x takes the value under y.

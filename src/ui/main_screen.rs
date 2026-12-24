@@ -362,9 +362,6 @@ pub struct ScreenActions {
     pub toggle_navigator: bool,
     /// The transport's A button was tapped: the automation view flips.
     pub toggle_automation_view: bool,
-    /// The same switch with the rack open: the app flips Settings `Rack navigator` (and maximizes the rack's cards when
-    /// it goes on).
-    pub toggle_rack_navigator: bool,
     /// A stepper (◀ −1, ▶ +1) was tapped with the rack open: the rack moves its active module that many.
     pub rack_step: i32,
     /// The transport bar's GENERATE was clicked (the piano roll only, PR #87): open its `Generate` panel.
@@ -2372,21 +2369,12 @@ impl MainScreen {
             }
         }
         // The navigator bar's switch (Tag 4), lit while the bar is on: it hides and shows the bar over the playlist.
-        // With the rack open it switches the rack's bar of module pills instead.
         let rack_open = regions.rack_shows();
         let switch = BarButton::icon(IconId::Navigator)
-            .lit(if rack_open {
-                input.settings.rack_navigator
-            } else {
-                input.settings.navigator_bar
-            })
+            .lit(input.settings.navigator_bar)
             .ring();
         if button(ui, "navigator", slots.navigator, switch).clicked() {
-            if rack_open {
-                actions.toggle_rack_navigator = true;
-            } else {
-                actions.toggle_navigator = true;
-            }
+            actions.toggle_navigator = true;
         }
         // The steppers: with the rack open they move its active module one back or on; in the playlist they jump the
         // view one view-width left or right (the zoom and the rows stay), the next view starting where this one ends.

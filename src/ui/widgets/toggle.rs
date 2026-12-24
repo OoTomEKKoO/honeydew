@@ -94,6 +94,15 @@ pub fn toggle(
     pill_toggle(ui, cx, c, Pill::default(), value, display)
 }
 
+/// A toggle that is only a small lamp in the middle of `c.rect`, lit in the control's colour while it is on (a module's
+/// switch in its card's header).
+pub fn lamp(ui: &mut Ui, cx: &UiCtx, c: &Control, value: &mut f32) -> Response {
+    let (response, v) = flip(ui, cx, c, value);
+    let light = toggle_on(v).then_some(c.channel);
+    super::gear::paint_lamp(ui.painter(), cx, c.rect.center(), light);
+    response
+}
+
 /// A pill toggle in `c.rect`, laid out as `pill` says. On is any value but 0 ([`toggle_on`]; exactly 0 when inverted);
 /// a primary click flips the value to 0 or 1, and the parameter menu opens without `Reset`.
 pub fn pill_toggle(
@@ -124,6 +133,10 @@ pub fn pill_toggle(
     let t = m.t();
     let on = toggle_on(v) != pill.inverted;
     let (pill, dot) = switch(center, on, pill.flat, t);
+    if c.gear {
+        super::gear::paint_switch(painter, cx, pill, dot, on.then_some(c.channel));
+        return response;
+    }
     painter.rect_filled(pill, 5.0 * t, colors.control_fill.to_color32());
     let dot_color = if on {
         c.channel

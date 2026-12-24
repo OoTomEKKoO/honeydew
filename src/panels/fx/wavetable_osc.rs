@@ -19,21 +19,26 @@ use honeydew_audio::wavetable_osc as w;
 use crate::metrics::FontSize;
 use crate::panels::build::*;
 use crate::ui::UiCtx;
+use crate::ui::widgets::gear;
 
 /// The panel's rows in U: the Octave/Semi/Fine bar, the picture, the Phase/Rand bar, the knobs and the warp row.
-const ROWS: [f32; 5] = [1.4, 6.8, 2.6, 2.2, 2.2];
+const ROWS: [f32; 5] = [
+    1.6,
+    HEIGHT - 2.2 - 1.6 - 3.0 * 3.7 - LEVEL_EXTRA,
+    3.7,
+    3.7,
+    3.7,
+];
 /// The card's height in U: the rows plus the card's header and bottom edge (`ui::rack::content_rect` takes 2 U and 1 px
 /// off a card's UI height; the rows are 13.8 and the margins of the picture and the two bars add 0.2, and 0.2 more
 /// covers the pixel at the smallest scale).
-pub const HEIGHT: f32 = 15.2 + LEVEL_EXTRA + 2.0 + 0.2;
+pub const HEIGHT: f32 = crate::panels::DOUBLE_BLOCK;
 /// The widths of the value fields in U (every label has three letters, so the width follows the value: Octave `+3`,
 /// Semi `+12`, Fine `-100`, Unison one digit); Phase and Rand share what is left of the row.
 const FIELD_OCT: f32 = 2.1;
 const FIELD_SEMI: f32 = 2.6;
 const FIELD_FINE: f32 = 3.0;
 const FIELD_UNISON: f32 = 2.0;
-/// The value fields' number colour, a lime green as Serum's.
-pub(in crate::panels) const LIME: Color32 = Color32::from_rgb(168, 208, 112);
 /// Points drawn per frame (the table's own length is 2048; this is plenty for a picture a few hundred pixels wide).
 const POINTS: usize = 128;
 /// A value from this far from zero on counts as an extreme of the wave and is drawn lighter.
@@ -915,7 +920,7 @@ pub(in crate::panels) fn field(
     state: &mut PanelState,
     spec: &Field,
 ) -> Vec<usize> {
-    let (m, colors) = (cx.m, &cx.theme.colors);
+    let m = cx.m;
     let span = spec.max - spec.min;
     let value = module.params.get(spec.param).copied().unwrap_or(0.0);
     let shown = (spec.min + value * span).round();
@@ -958,23 +963,21 @@ pub(in crate::panels) fn field(
         *v = ((next - spec.min) / span).clamp(0.0, 1.0);
     }
     let painter = ui.painter();
-    let fill = colors.control_fill.to_color32();
-    painter.rect_filled(rect.shrink(m.t()), m.t() * 3.0, fill);
+    gear::glass(painter, cx, rect.shrink(m.t() * 0.5), m.t() * 3.0);
     let pad = m.t() * 4.0;
-    let text = colors.text.to_color32();
     painter.text(
         pos2(rect.left() + pad, rect.center().y),
         Align2::LEFT_CENTER,
         spec.label,
-        m.font_id(FontSize::Pt12),
-        text.gamma_multiply(0.75),
+        m.font_id(FontSize::Pt10),
+        gear::ink(cx, 0.6),
     );
     painter.text(
         pos2(rect.right() - pad, rect.center().y),
         Align2::RIGHT_CENTER,
         (spec.show)(if changed { next } else { live.unwrap_or(next) }),
         m.font_id(FontSize::Pt12),
-        LIME,
+        gear::ink(cx, 1.0),
     );
     if let Some(ring) = ring {
         painter.rect_stroke(
@@ -1040,9 +1043,8 @@ const WARP_LABEL: f32 = 0.8;
 /// The big WT Pos knob stands in a cell of this height in U (Level under it keeps its place); it is a little smaller
 /// than the cell allowed, so margins round it (margins add to a part's height: the knob's own height is the cell less
 /// the two margins at the top and bottom).
-const WT_POS_CELL: f32 = 5.0;
-/// The knobs' area is 7 U tall (the three rows of the side columns); the Level knob under the big one needs 0.4 U more
-/// (5 + 2.4), which only the middle column gets.
+const WT_POS_CELL: f32 = 7.4;
+/// The Level knob under the big one gets this much more than the side columns' rows.
 const LEVEL_EXTRA: f32 = 0.4;
 const WT_POS_TOP: f32 = 0.4;
 const WT_POS_SIDE: f32 = 1.0;

@@ -322,15 +322,21 @@ pub fn panel() -> Option<Panel> {
     let panel = Panel::new(vstack([
         tabs(1, "TUNING · EXPRESSION · OPTIONS").h(Size::U(1.25)),
         hstack(note_buttons(2, 1))
-            .h(Size::U(1.5))
+            .h(Size::U(2.2))
             .margins(0.4, 0.0, 0.2, 0.0),
         hstack([
             spinner(KEY, "Key").items(&NOTES),
             spinner(SCALE, "Scale").items(&SCALES),
-            h_slider(SPEED, "Speed").p(13).w(Size::Flex(2.0)),
+            h_slider(SPEED, "Speed")
+                .p(13)
+                .own_scale()
+                .w(Size::Flex(2.0)),
             toggle(17, "Formants").p(16),
             knob(18, "F-Shift").p(17),
         ])
+        // Its scale is drawn for a row of this height.
+        .h(Size::U(4.0))
+        .mt(1.0)
         .show(Show::Tab(0)),
         hstack([
             knob(19, "Humanization").p(20),

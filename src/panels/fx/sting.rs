@@ -30,7 +30,7 @@ const FX_PICTURE: &str = "sting fx picture";
 /// The upper block without the card's header, the gap and the lower block, in U: each fits a phone lying on its side.
 const MAIN_H: f32 = 12.3;
 const GAP_H: f32 = 0.35;
-const LOWER_H: f32 = 12.35;
+const LOWER_H: f32 = crate::panels::DOUBLE_BLOCK - 2.0 - MAIN_H - GAP_H;
 /// The card's height in U: the blocks, its header (1.5) and the foot (0.5) of [`crate::ui::rack::content_rect`].
 pub const HEIGHT: f32 = MAIN_H + GAP_H + LOWER_H + 2.0;
 /// Where the lower block starts, in U under the card's top: the rack's scroll rests there too.
@@ -148,14 +148,13 @@ fn kp(inst: usize, k: usize) -> usize {
     }
 }
 
-/// Each effect place's big knob: how much of it is heard. One per category and knob set, the place's shows.
+/// Each effect place's big knob, under its picture and with its effect's name: how much of it is heard. One per category and knob set, the place's shows.
 fn mix_knob(place: usize) -> Part {
-    const NAMES: [&str; 4] = ["MIX 1", "MIX 2", "MIX 3", "MIX 4"];
     layer((0..8usize).map(|view| {
         let mix = [4, 10, 14, 19][view / 2];
         main_knob(
             900 + (place * 8 + view) as u32,
-            NAMES[place],
+            honeydew_audio::sting_fx::CATEGORIES[view / 2],
             kp(view % 2, mix),
         )
         .show(Show::Item(s::FX_VIEW0 + place, view))
@@ -313,7 +312,8 @@ pub(in crate::panels) fn panel() -> Panel {
             .draw(pictures::fx)
             .h(Size::U(PICTURES_H))
             .margins(0.1, 0.05, 0.1, 0.05),
-        hstack((0..4).map(mix_knob)).h(Size::U(MAIN_KNOBS_H)),
+        // The fifth cell is empty: the LFO's picture is over it.
+        hstack((0..4).map(mix_knob).chain([spacer(42)])).h(Size::U(MAIN_KNOBS_H)),
         layer(places).h(Size::Flex(1.0)),
     ]);
     Panel::new(vstack([
@@ -331,17 +331,10 @@ pub(in crate::panels) fn panel() -> Panel {
         .h(Size::Flex(1.0)),
     ]))
     .underlay(|ui, cx, _, _, _, content, _| {
-        // The lower block is a plate of its own under the main one.
-        let top = content.top() + cx.m.u(MAIN_H + GAP_H * 0.5);
-        let lower = Rect::from_x_y_ranges(content.x_range(), top..=content.bottom() + cx.m.u(0.5));
-        let gap = lower.with_min_y(top - cx.m.u(0.1));
-        ui.painter()
-            .rect_filled(gap, 0.0, cx.theme.colors.background.to_color32());
-        let upper = content.with_max_y(gap.top());
-        gear::plate(ui.painter(), cx, upper, cx.m.u(0.3));
-        gear::plate(ui.painter(), cx, lower, cx.m.u(0.4));
+        // Both blocks are of one cast: only a groove tells the lower one from the main one.
+        let y = content.top() + cx.m.u(MAIN_H + GAP_H * 0.5);
+        gear::groove(ui.painter(), cx, content.x_range(), y);
     })
-    .gear()
 }
 
 /// What each effect place shows (its category, and whether an earlier place holds the same one: then it has the second set

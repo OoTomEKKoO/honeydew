@@ -72,6 +72,15 @@ mod fx;
 /// replaces the page's name when it fits ([`PanelState::texts`]).
 pub const SNAKE_TARGET_TEXT: u32 = 9000;
 
+/// The three heights a card has, in U (owner's system): a whole block fits a phone lying on its side; half a block is
+/// for a module with one row of controls; two blocks, one under the other, for a complex one. Two halves with the gap
+/// between two cards are as tall as a whole one, and two whole ones as a double one, so that cards stack evenly.
+pub const HALF_BLOCK: f32 = 6.5;
+pub const BLOCK: f32 = 2.0 * HALF_BLOCK + BLOCK_GAP;
+pub const DOUBLE_BLOCK: f32 = 2.0 * BLOCK + BLOCK_GAP;
+/// The gap between two cards, in U ([`crate::ui::rack`]).
+pub const BLOCK_GAP: f32 = 0.35;
+
 /// The card height of a Dual Filter, in U ([`crate::ui::rack`]).
 pub fn fx_dual_filter_height() -> f32 {
     fx::dual_filter::HEIGHT
@@ -461,6 +470,10 @@ pub struct Leaf {
     pub icon: Option<IconId>,
     /// Buttons and text toggles: on only while pressed, 1 from the press and 0 from the release, both reported.
     pub momentary: bool,
+    /// A horizontal slider whose panel draws the words and marks around it itself: only its track and cap are drawn.
+    pub own_scale: bool,
+    /// In a tall row its name and value stay close to it ([`Control::gathered`]).
+    pub gathered: bool,
     /// Spinners: a tap anywhere on it is the card wiring's, reported in [`Edits::settings`], and opens no popup (the
     /// SoundFont's `Patch`, which opens the SoundFont picker). It shows [`PanelState::texts`]' text, else its first item.
     pub picker: bool,
@@ -581,13 +594,8 @@ impl Panel {
             hook: None,
             overlay: None,
             underlay: None,
-            gear: false,
+            gear: true,
         }
-    }
-
-    /// The panel with its knobs and sliders drawn as studio gear.
-    pub fn gear(self) -> Self {
-        Self { gear: true, ..self }
     }
 
     pub fn overlay(self, overlay: Overlay) -> Self {
@@ -1087,6 +1095,8 @@ pub fn show(
             stacked: leaf.stacked,
             bare: leaf.bare,
             gear: panel.gear,
+            own_scale: leaf.own_scale,
+            gathered: leaf.gathered,
             modulate: leaf.widget == Widget::Knob
                 && module.type_id == modulation::GMSYNTH_TYPE
                 && leaf
@@ -1248,6 +1258,7 @@ pub fn show(
                 let names = item_names(&label);
                 let list = ItemList {
                     highlight: true,
+                    gear: panel.gear,
                     ..ItemList::new(id, rect, &names, bar, ink)
                 };
                 let pick = |i: &mut usize| widgets::item_list_index(ui, cx, &list, i);
@@ -1278,6 +1289,7 @@ pub fn show(
                 let list = ItemList {
                     accents: &accents,
                     highlight: true,
+                    gear: panel.gear,
                     ..ItemList::new(id, rect, &names, Bar::Bottom, ink)
                 };
                 if state.dual_tabs {
@@ -1506,6 +1518,7 @@ fn button_look<'a>(leaf: &Leaf, c: &Control<'a>, cx: &UiCtx, enabled: bool) -> B
         icon: leaf.icon,
         menu: c.menu,
         halo: leaf.halo.map(|pad| (halo, pad.px(cx.m))),
+        gear: c.gear,
         ..Button::new(c.id, c.rect, c.label, round, colors)
     };
     if let Some(set) = leaf.colors {

@@ -10,8 +10,8 @@
 //! No text ever runs into another: every label is drawn by [`label`], which shrinks and then cuts it to its own room.
 
 use eframe::egui::{
-    Align2, Color32, Id, Mesh, Painter, Pos2, Rect, Response, Sense, Shape, Stroke, StrokeKind, Ui,
-    pos2, vec2,
+    Align2, Color32, Id, Mesh, Painter, Pos2, Rangef, Rect, Response, Sense, Shape, Stroke,
+    StrokeKind, Ui, pos2, vec2,
 };
 
 use super::text::shrink;
@@ -29,7 +29,13 @@ fn base(cx: &UiCtx) -> Color32 {
 }
 
 /// The panel colour, lighter (`t` above 0) or darker (below).
-fn shade(cx: &UiCtx, t: f32) -> Color32 {
+pub fn shade(cx: &UiCtx, t: f32) -> Color32 {
+    // On a light theme the text is dark: its windows are only a shade darker than the plate, so that it stays readable.
+    let t = if t < -0.1 && !cx.theme.colors.is_dark() {
+        t * 0.3
+    } else {
+        t
+    };
     let to = if t > 0.0 {
         Color32::WHITE
     } else {
@@ -141,6 +147,61 @@ pub fn glass(painter: &Painter, cx: &UiCtx, rect: Rect, radius: f32) {
     );
 }
 
+/// What the plates lie on: the darkest tone of the look, well short of black.
+pub fn floor(cx: &UiCtx) -> Color32 {
+    shade(cx, -0.42)
+}
+
+/// A small metal cap to take hold of.
+pub fn cap(painter: &Painter, cx: &UiCtx, rect: Rect) {
+    let t = cx.m.t();
+    let shadow = rect.translate(vec2(0.0, t * 0.5));
+    painter.rect_filled(shadow, t, Color32::from_black_alpha(80));
+    slab(painter, rect, t, shade(cx, 0.72), shade(cx, 0.4));
+}
+
+/// The groove between two blocks of one plate: engraved, a dark line with a light one under it.
+pub fn groove(painter: &Painter, cx: &UiCtx, x: Rangef, y: f32) {
+    let t = cx.m.t() * 0.5;
+    let line = |y: f32, color: Color32| {
+        painter.rect_filled(Rect::from_x_y_ranges(x, y - t..=y), 0.0, color);
+    };
+    line(y, Color32::from_black_alpha(110));
+    line(y + t, Color32::from_white_alpha(20));
+}
+
+/// [`floor`] at `edge`, fading out over `reach` points (to the left when negative).
+pub fn fade(painter: &Painter, cx: &UiCtx, edge: f32, reach: f32, y: Rangef) {
+    let mut mesh = Mesh::default();
+    let color = floor(cx);
+    for (x, c) in [(edge, color), (edge + reach, color.gamma_multiply(0.0))] {
+        mesh.colored_vertex(pos2(x, y.min), c);
+        mesh.colored_vertex(pos2(x, y.max), c);
+    }
+    mesh.add_triangle(0, 1, 2);
+    mesh.add_triangle(1, 3, 2);
+    painter.add(Shape::mesh(mesh));
+}
+
+/// A lamp that says on or off.
+pub(super) fn paint_lamp(painter: &Painter, cx: &UiCtx, at: Pos2, light: Option<Color32>) {
+    let t = cx.m.t();
+    painter.circle_filled(at, 3.0 * t, shade(cx, -0.55));
+    if let Some(light) = light {
+        for k in 1..=5 {
+            painter.circle_filled(at, t * (2.1 + 0.6 * k as f32), light.gamma_multiply(0.09));
+        }
+        painter.circle_filled(at, 2.1 * t, light);
+        painter.circle_filled(
+            at - vec2(0.0, 0.6 * t),
+            0.9 * t,
+            Color32::from_white_alpha(80),
+        );
+    } else {
+        painter.circle_filled(at, 2.1 * t, shade(cx, 0.12));
+    }
+}
+
 /// A soft light under something lit.
 fn glow(painter: &Painter, rect: Rect, radius: f32, reach: f32, color: Color32) {
     const RINGS: usize = 6;
@@ -189,7 +250,7 @@ fn circle(center: Pos2, radius: f32) -> (Rect, Vec<Pos2>) {
 }
 
 /// The knob of diameter `d` at `center`, standing at `v`: the marks, the cap with its metal rim and the pointer.
-pub(super) fn knob_face(
+pub fn knob_face(
     painter: &Painter,
     cx: &UiCtx,
     center: Pos2,
@@ -272,8 +333,25 @@ pub(super) fn slider(
     let m = cx.m;
     let t = m.t();
     let area = c.rect.shrink2(vec2(m.u(0.3), 0.0));
-    let line = area.bottom() - (0.3 * area.height()).min(m.u(0.6));
-    let track = Rect::from_x_y_ranges(area.x_range(), line - t..=line + t);
+    // A low row has no room for words over the track: the name stands before it and the value after it.
+    let low = area.height() < m.u(1.45);
+    let line = if c.own_scale {
+        c.strips(m).1.center().y
+    } else if low {
+        area.center().y
+    } else {
+        area.bottom() - (0.3 * area.height()).min(m.u(0.6))
+    };
+    let (before, after) = match (low && !c.own_scale, c.label.is_empty()) {
+        (false, _) => (0.0, 0.0),
+        (true, true) => (0.0, m.u(1.9)),
+        (true, false) => ((area.width() * 0.34).min(m.u(4.0)), m.u(1.9)),
+    };
+    let after = after.min(area.width() * 0.3);
+    let track = Rect::from_x_y_ranges(
+        area.left() + before..=area.right() - after,
+        line - t..=line + t,
+    );
     let law = Law::Track {
         len: track.width(),
         horizontal: true,
@@ -287,28 +365,49 @@ pub(super) fn slider(
     };
     let idle = (v - rest).abs() < 1e-3;
     // The words: the value has its room first, the name what is left of the row.
-    let row = area.with_max_y(line - m.u(0.42));
+    let row = if low {
+        area
+    } else {
+        area.with_max_y(line - m.u(0.42))
+    };
     let text = display(v);
-    let taken = width(painter, cx, &text, 9.0).min(row.width() * 0.6);
+    let taken = if c.own_scale {
+        0.0
+    } else if low {
+        after - m.u(0.4)
+    } else {
+        width(painter, cx, &text, 9.0).min(row.width() * 0.6)
+    };
+    let name_end = if low {
+        track.left() - m.u(0.35)
+    } else {
+        row.right() - taken - m.u(0.2)
+    };
     let name = c.label_color.unwrap_or(c.channel);
-    label(
-        painter,
-        cx,
-        row.with_max_x(row.right() - taken - m.u(0.2)),
-        Align2::LEFT_CENTER,
-        c.label,
-        8,
-        name,
-    );
-    label(
-        painter,
-        cx,
-        row.with_min_x(row.right() - taken - 1.0),
-        Align2::RIGHT_CENTER,
-        &text,
-        9,
-        ink(cx, if idle { 0.45 } else { 1.0 }),
-    );
+    if c.own_scale {
+        if let Some(strip) = c.strips(m).0 {
+            label(painter, cx, strip, Align2::CENTER_CENTER, c.label, 8, name);
+        }
+    } else {
+        label(
+            painter,
+            cx,
+            row.with_max_x(name_end),
+            Align2::LEFT_CENTER,
+            c.label,
+            8,
+            name,
+        );
+        label(
+            painter,
+            cx,
+            row.with_min_x(row.right() - taken - 1.0),
+            Align2::RIGHT_CENTER,
+            &text,
+            9,
+            ink(cx, if idle { 0.45 } else { 1.0 }),
+        );
+    }
     let x = |f: f32| track.left() + f * track.width();
     let (from, to) = (rest.min(v), rest.max(v));
     let mark = |f: f32, color: Color32| {
@@ -318,7 +417,7 @@ pub(super) fn slider(
         );
     };
     let span = c.modulation.as_ref().map(|m| (reach(m, v), m.color));
-    for k in 0..=10 {
+    for k in (0..=10).filter(|_| !c.own_scale) {
         let f = k as f32 / 10.0;
         let on = !idle && f >= from - 1e-3 && f <= to + 1e-3;
         mark(f, if on { c.channel } else { ink(cx, 0.22) });
@@ -354,6 +453,251 @@ pub(super) fn slider(
         Stroke::new(t * 0.6, ink(cx, 1.0)),
     );
     response
+}
+
+/// The fader's look on `track` (upright): the lit travel, marks beside it and a wide metal cap.
+pub(super) fn paint_fader(
+    ui: &Ui,
+    cx: &UiCtx,
+    c: &Control,
+    track: Rect,
+    v: f32,
+    response: &Response,
+) {
+    let (m, t, painter) = (cx.m, cx.m.t(), ui.painter());
+    let rest: f32 = if c.bipolar { 0.5 } else { 0.0 };
+    let y = |f: f32| track.bottom() - f * track.height();
+    let x = track.center().x;
+    let live = if c.disabled { 0.3 } else { 1.0 };
+    let (from, to) = (rest.min(v), rest.max(v));
+    let idle = to - from < 1e-3;
+    for k in 0..=10 {
+        let f = k as f32 / 10.0;
+        let on = !idle && f >= from - 1e-3 && f <= to + 1e-3;
+        let color = if on {
+            c.channel.gamma_multiply(live)
+        } else {
+            ink(cx, 0.2)
+        };
+        for side in [-1.0, 1.0] {
+            let line = [
+                pos2(x + side * 2.2 * t, y(f)),
+                pos2(x + side * 3.6 * t, y(f)),
+            ];
+            painter.line_segment(line, Stroke::new(t * 0.5, color));
+        }
+    }
+    let groove = Rect::from_x_y_ranges(x - t..=x + t, track.y_range());
+    painter.rect_filled(groove, t, shade(cx, -0.6));
+    if !idle {
+        let lit = Rect::from_x_y_ranges(x - 0.7 * t..=x + 0.7 * t, y(to)..=y(from));
+        let color = c.channel.gamma_multiply(live);
+        glow(painter, lit, t * 0.7, t * 1.6, color);
+        painter.rect_filled(lit, t * 0.7, color);
+    }
+    if let Some(mo) = &c.modulation {
+        let (a, b) = reach(mo, v);
+        let bar = Rect::from_x_y_ranges(x + 4.4 * t..=x + 5.3 * t, y(b)..=y(a));
+        painter.rect_filled(bar, t * 0.45, mo.color);
+        if let Some(now) = mo.now {
+            painter.circle_filled(
+                pos2(x + 4.85 * t, y(now.clamp(0.0, 1.0))),
+                t,
+                Color32::WHITE,
+            );
+        }
+    }
+    let held = primary_down_on(ui, response) || hovered(ui, response);
+    let size = vec2(m.u(if held { 0.8 } else { 0.72 }), m.u(0.4));
+    let cap = Rect::from_center_size(pos2(x, y(v)), size);
+    painter.rect_filled(
+        cap.translate(vec2(0.0, t * 0.8)),
+        t,
+        Color32::from_black_alpha(90),
+    );
+    slab(painter, cap, t, shade(cx, 0.45), shade(cx, -0.2));
+    painter.line_segment(
+        [
+            cap.left_center() + vec2(1.4 * t, 0.0),
+            cap.right_center() - vec2(1.4 * t, 0.0),
+        ],
+        Stroke::new(t * 0.6, ink(cx, live)),
+    );
+}
+
+/// A key on its own: raised and lit under its name while it is on, else flat in its dark seat.
+pub fn paint_key(
+    painter: &Painter,
+    cx: &UiCtx,
+    rect: Rect,
+    text: &str,
+    pts: u8,
+    light: Color32,
+    on: bool,
+) {
+    let m = cx.m;
+    let inset = vec2(m.u(0.08), (rect.height() - m.u(1.7)).max(m.u(0.1)) / 2.0);
+    let seat = rect.shrink2(inset);
+    glass(painter, cx, seat, m.u(0.22));
+    if on {
+        raised(painter, cx, seat.shrink(m.u(0.06)), Some(light));
+    }
+    let color = ink(cx, if on { 1.0 } else { 0.62 });
+    let room = seat.shrink2(vec2(m.u(0.1), 0.0));
+    label(painter, cx, room, Align2::CENTER_CENTER, text, pts, color);
+}
+
+/// The raised face of a key, with its light at the lower edge.
+pub fn raised(painter: &Painter, cx: &UiCtx, r: Rect, light: Option<Color32>) {
+    let m = cx.m;
+    slab(painter, r, m.u(0.18), shade(cx, 0.17), shade(cx, 0.02));
+    let edge = Stroke::new(m.t() * 0.3, Color32::from_white_alpha(34));
+    painter.rect_stroke(r, m.u(0.18), edge, StrokeKind::Inside);
+    if let Some(light) = light {
+        let bar = Rect::from_center_size(
+            pos2(r.center().x, r.bottom() - m.u(0.17)),
+            vec2((r.width() * 0.4).min(m.u(0.8)), m.u(0.09)),
+        );
+        glow(painter, bar, bar.height() / 2.0, m.u(0.12), light);
+        painter.rect_filled(bar, bar.height() / 2.0, light);
+    }
+}
+
+/// The face of a button: raised; pressed or on it sinks in, and on it is lit.
+pub(super) fn paint_button(
+    painter: &Painter,
+    cx: &UiCtx,
+    rect: Rect,
+    round: bool,
+    light: Option<Color32>,
+    down: bool,
+) {
+    let m = cx.m;
+    let sunk = light.is_some() || down;
+    let (top, bottom) = if sunk {
+        (shade(cx, -0.38), shade(cx, -0.2))
+    } else {
+        (shade(cx, 0.15), shade(cx, -0.02))
+    };
+    let face = if round { rect } else { rect.shrink(m.u(0.05)) };
+    let radius = if round { face.width() / 2.0 } else { m.u(0.2) };
+    if !sunk {
+        let drop = face.translate(vec2(0.0, m.t() * 0.7));
+        painter.rect_filled(drop, radius, Color32::from_black_alpha(80));
+    }
+    if round {
+        let (r, points) = circle(face.center(), radius);
+        shaded(painter, r, &points, top, bottom);
+        painter.circle_stroke(
+            face.center(),
+            radius,
+            Stroke::new(m.t() * 0.4, shade(cx, 0.24)),
+        );
+    } else {
+        slab(painter, face, radius, top, bottom);
+        let edge = Stroke::new(
+            m.t() * 0.3,
+            Color32::from_white_alpha(if sunk { 14 } else { 34 }),
+        );
+        painter.rect_stroke(face, radius, edge, StrokeKind::Inside);
+    }
+    if let Some(light) = light {
+        if round {
+            painter.circle_stroke(face.center(), radius, Stroke::new(m.t() * 0.7, light));
+        } else {
+            let bar = Rect::from_center_size(
+                pos2(face.center().x, face.bottom() - m.u(0.17)),
+                vec2((face.width() * 0.4).min(m.u(0.8)), m.u(0.09)),
+            );
+            glow(painter, bar, bar.height() / 2.0, m.u(0.12), light);
+            painter.rect_filled(bar, bar.height() / 2.0, light);
+        }
+    }
+}
+
+/// The switch: a sunk slot with a small lamp in it, lit while it is on.
+pub(super) fn paint_switch(
+    painter: &Painter,
+    cx: &UiCtx,
+    slot: Rect,
+    dot: Pos2,
+    light: Option<Color32>,
+) {
+    let t = cx.m.t();
+    glass(painter, cx, slot, slot.width().min(slot.height()) / 2.0);
+    if let Some(light) = light {
+        for k in 1..=4 {
+            painter.circle_filled(dot, t * (2.6 + 0.7 * k as f32), light.gamma_multiply(0.09));
+        }
+        painter.circle_filled(dot, 2.6 * t, light);
+        painter.circle_filled(
+            dot - vec2(0.0, 0.8 * t),
+            1.1 * t,
+            Color32::from_white_alpha(70),
+        );
+    } else {
+        let (r, points) = circle(dot, 2.6 * t);
+        shaded(painter, r, &points, shade(cx, 0.3), shade(cx, -0.1));
+    }
+}
+
+/// What a picker shows: its item in a dark window, with quiet arrows over and under it for the steps.
+pub(super) fn paint_picker(painter: &Painter, cx: &UiCtx, body: Rect, item: &str, color: Color32) {
+    let m = cx.m;
+    let height = body.height().min(m.u(2.5));
+    let seat = Rect::from_center_size(body.center(), vec2(body.width() - m.u(0.12), height));
+    glass(painter, cx, seat, m.u(0.24));
+    let room = Rect::from_center_size(seat.center(), vec2(seat.width() - m.u(0.3), m.u(0.9)));
+    label(painter, cx, room, Align2::CENTER_CENTER, item, 11, color);
+    if height < m.u(1.9) {
+        return;
+    }
+    for side in [-1.0, 1.0] {
+        let tip = seat.center() + vec2(0.0, side * (height / 2.0 - m.u(0.24)));
+        let arm = vec2(m.u(0.2), -side * m.u(0.17));
+        let points = vec![tip + vec2(-arm.x, arm.y), tip, tip + arm];
+        painter.add(Shape::line(points, Stroke::new(m.t() * 0.7, ink(cx, 0.45))));
+    }
+}
+
+/// The items of a list as the keys of a rail: `cells` side by side or one over the other, the one that is on raised and
+/// lit. A header is only a word.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn paint_list(
+    painter: &Painter,
+    cx: &UiCtx,
+    rect: Rect,
+    cells: &[Rect],
+    items: &[&str],
+    (selected, light): (usize, Color32),
+    pressed: Option<usize>,
+    headers: &[usize],
+) {
+    let m = cx.m;
+    glass(painter, cx, rect.shrink(m.u(0.04)), m.u(0.24));
+    for (i, (cell, text)) in cells.iter().zip(items).enumerate() {
+        let on = i == selected && !headers.contains(&i);
+        let r = cell.shrink2(vec2(
+            (cell.width() * 0.04).min(m.u(0.11)),
+            (cell.height() * 0.08).min(m.u(0.11)),
+        ));
+        if on || pressed == Some(i) {
+            // A low key has no room for the light under its name: it stands at its side.
+            let low = r.height() < m.u(1.05);
+            raised(painter, cx, r, (on && !low).then_some(light));
+            if on && low {
+                let bar = Rect::from_min_size(
+                    pos2(r.left() + m.u(0.08), r.center().y - r.height() * 0.28),
+                    vec2(m.u(0.09), r.height() * 0.56),
+                );
+                painter.rect_filled(bar, bar.width() / 2.0, light);
+            }
+        }
+        let room = r.shrink2(vec2(m.u(0.08), 0.0));
+        let strength = if on || headers.contains(&i) { 1.0 } else { 0.6 };
+        let color = ink(cx, strength);
+        label(painter, cx, room, Align2::CENTER_CENTER, text, 10, color);
+    }
 }
 
 /// One key of a [`rail`].

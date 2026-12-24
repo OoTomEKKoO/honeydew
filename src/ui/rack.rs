@@ -38,8 +38,8 @@
 use std::collections::HashMap;
 
 use eframe::egui::{
-    Align2, Area, Color32, CornerRadius, Event, FontId, Id, Mesh, Order, Painter, Pos2, Rangef,
-    Rect, Sense, Shape, Stroke, StrokeKind, Ui, Vec2, pos2, vec2,
+    Align2, Area, Color32, Event, FontId, Id, Mesh, Order, Painter, Pos2, Rangef, Rect, Sense,
+    Shape, Stroke, StrokeKind, Ui, Vec2, pos2, vec2,
 };
 use honeydew_audio::MeterSnapshot;
 use honeydew_audio::device::{AudioCommand, ModuleKey, ModuleMeter};
@@ -53,6 +53,7 @@ use crate::midi::links;
 use crate::panels::inst::soundfont_player::{self, Press, SoundFonts};
 use crate::panels::inst::{slicer, three_osc};
 use crate::panels::{self, PanelState, cstm};
+use crate::panels::{BLOCK, DOUBLE_BLOCK, HALF_BLOCK};
 use crate::params::{COMMON_PARAMS, ParamSpec, Role, module_spec};
 use crate::project_files::PresetSource;
 use crate::song::{
@@ -69,8 +70,10 @@ use crate::ui::scroller::{self, Axis, Scroller, Y, Zones};
 use crate::ui::widgets::{self, Button, Control, ParamMenu};
 use crate::ui::{UiCtx, focus_lost};
 
+mod glyph;
 pub(crate) mod lemon_card;
 mod plugin_card;
+mod strip;
 #[cfg(test)]
 mod tests;
 
@@ -78,14 +81,12 @@ mod tests;
 /// The header at the top, its 2 px border included: in a full-screen rack, and in a side one.
 const HEADER_FULL: f32 = 1.75;
 const HEADER_SIDE: f32 = 1.3;
-/// The header bar's bottom corners.
-const HEADER_CORNER: f32 = 0.4;
 /// The margin on each side of the header and the card column: 1.5 U beside a 20 U rack, less as the rack narrows,
 /// down to 0.5 U.
 const MARGIN_MAX: f32 = 1.5;
 const MARGIN_MIN: f32 = 0.5;
 /// The gap between cards, trunc(0.35 U) px; the first card starts half of it under the header.
-const CARD_GAP: f32 = 0.35;
+const CARD_GAP: f32 = crate::panels::BLOCK_GAP;
 /// A card's header row; a minimized card is only that.
 const CARD_HEADER: f32 = 1.5;
 /// A card's corners.
@@ -139,58 +140,64 @@ const COMMON: [(i32, ParamSpec); 3] = [
 /// Honeydew change (GitHub #135): the SoundFont Player's card height in a phone-size window (its shorter side
 /// under [`PHONE_SIDE`]), for longer sliders, where it was 8.5 U; in a portrait one, whose full-width rack
 /// is too narrow for the ten labels side by side, they take two rows of five ([`soundfont_player::TWO_ROWS`]).
-const SOUNDFONT_PHONE: f32 = 11.0;
-const SOUNDFONT_PORTRAIT: f32 = 15.0;
+const SOUNDFONT_PHONE: f32 = BLOCK;
+const SOUNDFONT_PORTRAIT: f32 = BLOCK;
 /// The GMSynth's card height in a portrait phone window, where its tab strip shows two pages at once, one above the
 /// other, each under its own tab strip: two strips and two pages of about 5.7 U, close to a landscape card's page.
-const GMSYNTH_PORTRAIT: f32 = 18.0;
+const GMSYNTH_PORTRAIT: f32 = DOUBLE_BLOCK;
 /// The same card with one page under one tab strip.
-const GMSYNTH_SINGLE: f32 = 11.0;
+const GMSYNTH_SINGLE: f32 = BLOCK;
 /// The shorter side of a phone-size window: phones are about 16 U across (U = 1/6 inch), tablets and a 1280 × 800
 /// desktop window 25 U or more.
 const PHONE_SIDE: f32 = 20.0;
 
-/// The card height of module type `type_id` in U. `None` for an unknown type.
+/// The card height of module type `type_id` in U: half a block, a block or two ([`BLOCK`]). `None` for an unknown type.
 pub fn ui_height(type_id: u16) -> Option<f32> {
+    use honeydew_audio::{
+        de_esser, denoise, dual_filter, dynamic_eq, fm_mod, half_time, lemon, modulator, mseg, ott,
+        snake, sting, trance_gate, wavetable_osc,
+    };
     Some(match type_id {
-        // Instruments.
-        0 => 8.5,
-        1 => 7.5,
-        2 => 9.5,
-        19 => 7.0,
-        23 => 9.0,
-        33 => 8.5,
-        39 => 10.0,
-        52 => 8.5,
-        // Effects and note effects.
-        3 | 7 | 26 | 30 | 51 => 10.0,
-        4 | 35 | 36 | 43 | 46 => 9.0,
-        5 | 9 | 28 | 48 | 49 => 6.0,
-        6 | 10 | 11 | 15 | 18 => 5.5,
-        8 => 7.5,
-        12 | 24 | 32 | 34 | 40 => 7.0,
-        16 => 9.0,
-        13 | 14 | 25 | 27 | 44 | 45 => 8.0,
-        20 => 5.0,
-        29 | 50 => 6.5,
-        41 | 47 => 11.0,
-        42 => 8.4,
+        // One row of controls, some under a tab strip.
+        5 | 6 | 8..=13 | 15 | 18..=20 | 24 | 28 | 29 | 32 | 34 | 40 | 43 | 44 | 48..=50 => {
+            HALF_BLOCK
+        }
+        lemon::REVERB
+        | lemon::LIMITER
+        | de_esser::DE_ESSER
+        | denoise::DENOISE
+        | half_time::HALF_TIME
+        | fm_mod::FM_MOD => HALF_BLOCK,
+        // Pictures, several rows, or long faders.
+        0..=4
+        | 7
+        | 14
+        | 16
+        | 23
+        | 25..=27
+        | 30
+        | 33
+        | 35
+        | 36
+        | 39
+        | 41
+        | 42
+        | 45..=47
+        | 51
+        | 52 => BLOCK,
         // Plugin modules: their status, the editor button and a page of params.
-        crate::song::plugin::PLUGIN_INSTRUMENT | crate::song::plugin::PLUGIN_EFFECT => 8.0,
-        honeydew_audio::lemon::REVERB | honeydew_audio::lemon::LIMITER => 7.0,
-        honeydew_audio::dynamic_eq::DYNAMIC_EQ => 11.0,
-        honeydew_audio::modulator::MODULATOR => 8.5,
-        honeydew_audio::mseg::MSEG => crate::panels::fx_mseg_height(),
-        honeydew_audio::mseg::RANDOM => crate::panels::fx_random_height(),
-        honeydew_audio::wavetable_osc::WAVETABLE_OSC => crate::panels::fx_wavetable_osc_height(),
-        honeydew_audio::fm_mod::FM_MOD => crate::panels::fx_fm_mod_height(),
-        honeydew_audio::dual_filter::DUAL_FILTER => crate::panels::fx_dual_filter_height(),
-        honeydew_audio::snake::SNAKE => crate::panels::fx_snake_height(&[]),
-        honeydew_audio::de_esser::DE_ESSER | honeydew_audio::denoise::DENOISE => 7.5,
-        honeydew_audio::half_time::HALF_TIME => 6.0,
-        honeydew_audio::ott::OTT => crate::panels::fx_ott_height(),
-        honeydew_audio::trance_gate::TRANCE_GATE => crate::panels::fx_trance_gate_height(),
-        honeydew_audio::sting::STING => crate::panels::fx_sting_height(),
+        crate::song::plugin::PLUGIN_INSTRUMENT | crate::song::plugin::PLUGIN_EFFECT => BLOCK,
+        dynamic_eq::DYNAMIC_EQ
+        | modulator::MODULATOR
+        | mseg::MSEG
+        | mseg::RANDOM
+        | dual_filter::DUAL_FILTER
+        | ott::OTT
+        | trance_gate::TRANCE_GATE => BLOCK,
+        // Snake's is its compact size ([`card_height`]).
+        snake::SNAKE => crate::panels::fx_snake_height(&[]),
+        // A sequencer or a wavetable over a whole block of controls.
+        wavetable_osc::WAVETABLE_OSC | sting::STING => DOUBLE_BLOCK,
         _ => return None,
     })
 }
@@ -914,6 +921,11 @@ pub fn takes(channel: &Channel) -> Takes {
 /// instrument too ([`is_instrument`]), only where `notes` (the channel [takes instruments](takes_instruments)).
 fn attaches(module: &ModuleInstance, notes: bool) -> bool {
     module_spec(module.type_id).is_some() && (notes || !is_instrument(module.type_id))
+}
+
+/// A module that works on the notes before the instrument: it has no sound of its own to mix.
+fn is_note_effect(type_id: u16) -> bool {
+    module_spec(type_id).is_some_and(|s| s.role == Role::NoteEffect)
 }
 
 /// Whether module type `type_id` is an instrument: a built-in one or a plugin instrument.
@@ -1683,20 +1695,17 @@ pub struct RackPanel {
     /// The offset the snapping scroll last wrote to [`Self::scroll`]: another value there is a jump from elsewhere
     /// (a card scrolled into view), which the snapping follows from the nearest card.
     snap_written: f32,
-    /// The rack navigator (a bar of module pills over the bottom edge) shows: set by the view each frame. The steppers' moves
-    /// since the last frame and a request to maximize every card (the navigator went on), also set by the view.
-    pub navigator: bool,
     /// The rack is a portrait window's sheet, whose header drags it ([`Sheet`]): set by the view each frame.
     pub sheet: bool,
+    /// The steppers' moves since the last frame: set by the view.
     pub nav_step: i32,
-    pub nav_maximize: bool,
     /// Where a tap on a pill or a stepper sends the content (points), and the module it is for with the offset it rests
     /// at: that module is the active one while the content rests there, which the last cards of a rack (their tops lie
     /// past the end of the scroll) could not be otherwise.
     nav_glide: Option<f32>,
     nav_active: Option<(usize, f32)>,
-    /// The bar's own state (the hand's shift of its row).
-    nav_bar: crate::ui::rack_navigator::BarState,
+    /// Where a hand left the names on the strip over the cards.
+    strip: strip::Slid,
     /// The module a pill tap sent the rack to (its instance id) and when: its card swells and glows for a moment, so that
     /// one sees which module it is.
     nav_flash: Option<(i32, f64)>,
@@ -1887,18 +1896,9 @@ impl RackPanel {
     /// The height a card settles at: [`Self::card_height`] without the minimize animation.
     fn card_target(&self, module: &ModuleInstance) -> f32 {
         let (column, u) = self.column;
-        // A Slicer with a loop grows: the slice controls show under the waveform, and `EXPAND` makes it taller still.
+        // A Slicer with a loop grows: the slice controls show under the waveform.
         if module.type_id == slicer::TYPE_ID && !module.minimized && slicer::has_loop(module) {
-            let key = (self.channel, module.instance_id, module.type_id);
-            let expanded = self
-                .panels
-                .get(&key)
-                .is_some_and(|c| slicer::expanded(&c.state));
-            return if expanded {
-                slicer::EXPANDED_HEIGHT
-            } else {
-                slicer::LOADED_HEIGHT
-            };
+            return slicer::LOADED_HEIGHT;
         }
         // A Trance Gate with `EXPAND` on has a window taller by several U.
         if module.type_id == honeydew_audio::trance_gate::TRANCE_GATE && !module.minimized {
@@ -2134,14 +2134,12 @@ impl RackPanel {
         index: usize,
         channel: &mut Channel,
     ) -> RackActions {
-        let (m, colors) = (cx.m, &cx.theme.colors);
+        let m = cx.m;
         let (ppp, u) = (m.ppp(), m.u_px());
         let hue = channel_color(channel.hue, cx.theme);
         let ink = hue.to_color32();
-        // The theme colour that stands out most against the channel colour.
-        let contrast = colors
-            .best_contrasting(hue, &colors.contrast_candidates())
-            .to_color32();
+        // What the cards lie on.
+        let contrast = widgets::gear::floor(cx);
         let px = rect * ppp;
         let rack = Rect::from_min_max(px.min.round(), px.max.round());
         let rect = rack / ppp;
@@ -2171,21 +2169,10 @@ impl RackPanel {
                 multitrack: self.multitrack,
                 input_peaks: self.input_peaks,
                 middle_c_is_c4: self.middle_c_is_c4,
-                navigator: self.navigator,
                 nav_step: self.nav_step,
-                nav_maximize: self.nav_maximize,
                 tab_y: self.tab_y,
                 ..Self::default()
             };
-        }
-        // The rack navigator went on: every card is maximized, so that no card folds or unfolds by itself afterwards.
-        if std::mem::take(&mut self.nav_maximize) {
-            channel
-                .rack
-                .modules
-                .iter_mut()
-                .for_each(|m| m.minimized = false);
-            actions.minimized = true;
         }
         self.panels.retain(|&(ch, id, ty), _| {
             ch != index || channel.rack.get(id).is_some_and(|m| m.type_id == ty)
@@ -2223,13 +2210,7 @@ impl RackPanel {
             midi: (channel.kind.plays_notes()).then_some(channel.file.midi_sends.len()),
         });
         let input = channel.kind == ChannelKind::AudioRecord;
-        // Room under the last card for the navigator's bar, so that the add row is not hidden behind it.
-        let bar_room = if self.navigator {
-            u * (crate::ui::rack_navigator::BAR_H + 0.8)
-        } else {
-            0.0
-        };
-        let end = flow_sends(rack, 0.0, u, input, &heights, sends).bottom + bar_room;
+        let end = flow_sends(rack, 0.0, u, input, &heights, sends).bottom;
         // One axis, y in points over the whole rack. Not while a card is held: neither its finger nor the wheel scrolls
         // (the card steps instead), and the offset is not clamped, keeping the card in place as the cards shrink and
         // grow, until the scroller lets go of the touch with the hold and springs back from there.
@@ -2440,7 +2421,7 @@ impl RackPanel {
             self.input(ui, cx, &row, channel, &mut actions);
         }
         let add = f.add_module / ppp;
-        add_row(ui, cx, add, "Add Module", ink, Some(contrast));
+        add_row(ui, cx, add, "Add Module", ink);
         if ui
             .interact(add, ui.id().with("add module"), Sense::click())
             .clicked()
@@ -2457,38 +2438,6 @@ impl RackPanel {
                 .rect_stroke(r, m.u(CARD_CORNER), stroke, StrokeKind::Outside);
         }
         ui.set_clip_rect(outer);
-        // The rack navigator: one pill per module over the rack's bottom edge. A tap on one glides to that module.
-        if self.navigator && !channel.rack.modules.is_empty() {
-            let active = self.nav_active_module(&tops, max_scroll);
-            let pills: Vec<_> = (channel.rack.modules.iter().enumerate())
-                .map(|(i, module)| crate::ui::rack_navigator::Pill {
-                    code: crate::ui::rack_navigator::code(module.type_id),
-                    enabled: module.params.first().is_some_and(|&v| v >= 0.5),
-                    anchor: i == active,
-                })
-                .collect();
-            let bar = crate::ui::rack_navigator::bar_rect(rect, m);
-            let tapped =
-                crate::ui::rack_navigator::show(ui, cx, bar, &pills, ink, &mut self.nav_bar);
-            if let Some((i, double)) = tapped {
-                if double {
-                    // A double tap minimizes the module, or maximizes it when it is minimized.
-                    if let Some(module) = channel.rack.modules.get_mut(i) {
-                        module.minimized ^= true;
-                        actions.minimized = true;
-                        crate::haptics::expand(ui.ctx(), !module.minimized);
-                    }
-                } else {
-                    crate::haptics::fine(ui.ctx());
-                    self.nav_to(i, &tops, max_scroll);
-                    self.nav_flash = channel
-                        .rack
-                        .modules
-                        .get(i)
-                        .map(|module| (module.instance_id, ui.input(|i| i.time)));
-                }
-            }
-        }
         // The swap slides decay once a drawn frame, by 0.7 each 1/60 s.
         let frame = ui.ctx().cumulative_frame_nr();
         if self.slid != frame {
@@ -2525,8 +2474,50 @@ impl RackPanel {
             self.scroller.let_go(&axes(self.scroll));
         }
 
-        actions.sheet = self.sheet_handle(ui, m, rack);
-        actions.close = self.chrome(ui, cx, rack, &channel.name, ink, contrast);
+        let active = self.nav_active_module(&tops, max_scroll);
+        actions.sheet = self.sheet_handle(ui, m, rack, tops.len(), active);
+        // A module counts as shown when a good part of it, or of the room, is.
+        let shown: Vec<bool> = (f.cards.iter())
+            .map(|c| {
+                let part = c.y_range().intersection(view.y_range()).span();
+                part >= 0.4 * c.height().min(view.height())
+            })
+            .collect();
+        actions.close = self.chrome(ui, cx, rack, &channel.name, tops.is_empty(), ink, contrast);
+        let tabs: Vec<strip::Tab> = (channel.rack.modules.iter().zip(shown))
+            .map(|(module, shown)| strip::Tab {
+                id: module.instance_id,
+                name: match crate::song::plugin::is_plugin(module.type_id) {
+                    true => module.title().to_owned(),
+                    false => module_name(module.type_id).to_owned(),
+                },
+                type_id: module.type_id,
+                enabled: module.params.first().is_none_or(|&v| v >= 0.5),
+                shown,
+            })
+            .collect();
+        let room = Chrome::new(rack, u).name / ppp;
+        let tapped = if tabs.is_empty() {
+            None
+        } else {
+            strip::show(ui, cx, room, &tabs, active, &self.strip, ink)
+        };
+        match tapped {
+            Some(strip::Tap::Go(i)) => {
+                crate::haptics::fine(ui.ctx());
+                self.nav_to(i, &tops, max_scroll);
+                self.nav_flash = (tabs.get(i)).map(|tab| (tab.id, ui.input(|i| i.time)));
+            }
+            Some(strip::Tap::Fold(i)) => {
+                if let Some(module) = channel.rack.modules.get_mut(i) {
+                    module.minimized ^= true;
+                    actions.minimized = true;
+                    crate::haptics::expand(ui.ctx(), !module.minimized);
+                }
+            }
+            Some(strip::Tap::Add) => actions.open_browser = Some(InsertAt::End),
+            None => {}
+        }
         self.popups(ui, cx, index, channel, &mut actions);
         // A control that took the drag (an Equalizer handle claims it), or a popup open over the rack (a long press's
         // dialog with the finger still down), has the touch: the scroller yields it, as to a held track header, and no
@@ -2549,6 +2540,12 @@ impl RackPanel {
             ui.ctx().request_repaint();
         }
         actions
+    }
+
+    /// Where a picture of the rack is scrolled to, in points.
+    #[cfg(test)]
+    pub(crate) fn preview_scroll(&mut self, at: f32) {
+        self.scroll = at;
     }
 
     /// The held card's step rule. Nothing runs until the finger first moves more than 0.5 U vertically from where it
@@ -2730,6 +2727,7 @@ impl RackPanel {
             };
             let c = Control {
                 menu: menu(0x1000 + target),
+                gear: true,
                 ..Control::new(id.with("enable"), toggle, "", ink, 1.0)
             };
             let changed =
@@ -2743,6 +2741,7 @@ impl RackPanel {
             let c = Control {
                 menu: menu(0x2000 + target),
                 fine_tune: crate::ui::fine_tune::channel_param(0x2000 + target),
+                gear: true,
                 ..Control::new(id.with("level"), level, "", ink, SEND_UNITY)
             };
             // Honeydew change (#171): the drag bubble reads it as the channel Level.
@@ -2754,7 +2753,14 @@ impl RackPanel {
                 changed,
                 widgets::signal(ui, c.id),
             );
-            if icon_button(ui, cx, id.with("swap"), swap, IconId::Swap, ink) {
+            if icon_button(
+                ui,
+                cx,
+                id.with("swap"),
+                swap,
+                IconId::Swap,
+                widgets::gear::ink(cx, 0.7),
+            ) {
                 self.send_menu = Some((Some(i), swap.center()));
             }
             let named = self.targets.iter().find(|t| t.id == target);
@@ -2773,7 +2779,14 @@ impl RackPanel {
                 Align2::CENTER_CENTER,
                 ink,
             );
-            if icon_button(ui, cx, id.with("remove"), x, IconId::Close, ink) {
+            if icon_button(
+                ui,
+                cx,
+                id.with("remove"),
+                x,
+                IconId::Close,
+                widgets::gear::ink(cx, 0.6),
+            ) {
                 remove = Some(i);
             }
         }
@@ -2783,14 +2796,13 @@ impl RackPanel {
             actions.replace_song = true;
         }
         self.midi_sends(ui, cx, f, channel, ink, actions);
-        // The four trailing spaces shift the group left.
         let add = f.add / ppp;
-        add_row(ui, cx, add, "Add Send    ", ink, None);
+        add_row(ui, cx, add, "Add Send", ink);
         if ui.interact(add, base.with("add"), Sense::click()).clicked() {
             self.send_menu = Some((None, add.center()));
         }
         if let Some(add) = f.midi_add.map(|r| r / ppp) {
-            add_row(ui, cx, add, "Add MIDI Send    ", ink, None);
+            add_row(ui, cx, add, "Add MIDI Send", ink);
             if ui
                 .interact(add, base.with("add midi"), Sense::click())
                 .clicked()
@@ -2831,7 +2843,10 @@ impl RackPanel {
         for (i, (send, &row)) in sends.zip(&f.midi_rows).enumerate() {
             let [toggle, tag, name, rest, x] = send_row(ui, cx, row / ppp);
             let id = base.with(i);
-            let c = Control::new(id.with("enable"), toggle, "", ink, 1.0);
+            let c = Control {
+                gear: true,
+                ..Control::new(id.with("enable"), toggle, "", ink, 1.0)
+            };
             let mut on = if send.enabled { 1.0 } else { 0.0 };
             if widgets::toggle(ui, cx, &c, &mut on, |_| String::new()).changed() {
                 send.enabled = on > 0.5;
@@ -2847,7 +2862,14 @@ impl RackPanel {
             let fallback = || format!("Channel {target}");
             let name_text = named.map_or_else(fallback, |t| t.name.clone());
             label(name.union(rest), &name_text);
-            if icon_button(ui, cx, id.with("remove"), x, IconId::Close, ink) {
+            if icon_button(
+                ui,
+                cx,
+                id.with("remove"),
+                x,
+                IconId::Close,
+                widgets::gear::ink(cx, 0.6),
+            ) {
                 remove = Some(i);
             }
         }
@@ -3109,9 +3131,9 @@ impl RackPanel {
         let (text, fill) = (colors.text.to_color32(), colors.module_fill.to_color32());
         let id = module.instance_id;
         let base = ui.id().with(("rack card", id));
-        // A `moduleFill` rounded rect, with nothing framing it.
+        // One plate, lit from above: header and content are of the same cast.
         let corner = m.u(CARD_CORNER);
-        ui.painter().rect_filled(card, corner, fill);
+        widgets::gear::plate(ui.painter(), cx, card, corner);
 
         // A plugin module is named after its plugin, and its window is its own (its editor). A built-in Lemon plugin's
         // card shows its editor itself; an installed plugin with an editor window has the pop-out button, the only
@@ -3133,7 +3155,13 @@ impl RackPanel {
         let full = lemon.is_some() && crate::plugins::lemon_open(self.channel_id, id).is_some();
         let has_popout = window.is_some() || full;
         let preset = module.file.preset_name.clone();
-        let preset_w = preset_width(text_width(ui, &preset, m.font_id(FontSize::Pt10)), m.u(1.0));
+        // A card of its own window's button has no room for the small slider.
+        let wet = !has_popout && !is_note_effect(module.type_id);
+        let preset_w =
+            preset_width(text_width(ui, &preset, m.font_id(FontSize::Pt10)), m.u(1.0)) + 0.35;
+        // The preset's name takes what the module's leaves (the lamp, the icons, the arrows and the slider are 10.2 U).
+        let title_w = text_width(ui, module.title(), m.font_id(FontSize::Pt12)) / m.u(1.0);
+        let preset_w = preset_w.min((card.width() / m.u(1.0) - 10.2 - title_w).max(2.4));
         let [
             toggle,
             icon,
@@ -3143,7 +3171,8 @@ impl RackPanel {
             popout,
             previous,
             next,
-        ] = header_row(card * ppp, u, preset_w, true, has_popout).map(|r| r / ppp);
+            wet_rect,
+        ] = header_row(card * ppp, u, preset_w, true, has_popout, wet).map(|r| r / ppp);
         // The module-name label (its cell in the header row) takes the card's own gestures, not the header's buttons.
         let header_id = base.with("header");
         let mut held = ui.interact(name, header_id, Sense::click());
@@ -3165,14 +3194,39 @@ impl RackPanel {
             menu: ParamMenu::bound(linked),
             ..Control::new(base.with("enable"), toggle, "", ink, 1.0)
         };
-        if widgets::toggle(ui, cx, &c, enable, |_| String::new()).changed() {
+        if widgets::lamp(ui, cx, &c, enable).changed() {
             edits.changed.push(0);
         }
+        let running = !has_enable || widgets::toggle_on(*enable);
         let target = AutomationTarget {
             instance_id: id,
             param: 0,
         };
         edits.touch = Touch::new(target, widgets::signal(ui, c.id));
+        // How much of an effect is heard, or how loud an instrument is: the level popup's Mix or Post Gain, always at hand.
+        if wet {
+            let (index, name) = match is_instrument(module.type_id) {
+                true => (-1, "VOL"),
+                false => (-2, "WET"),
+            };
+            let spec = COMMON.iter().find(|c| c.0 == index).expect("common").1;
+            let value = module.param_mut(index).expect("a common param");
+            let c = Control {
+                menu: ParamMenu::bound(links::has(&panels::cc_links(ui), id, index)),
+                fine_tune: crate::ui::fine_tune::module_param(&spec),
+                label_color: Some(widgets::gear::ink(cx, 0.62)),
+                gear: true,
+                ..Control::new(base.with(name), wet_rect, name, ink, spec.default)
+            };
+            if widgets::h_slider(ui, cx, &c, value, |v| short_value(&spec, v)).changed() {
+                edits.changed.push(index);
+            }
+            let target = AutomationTarget {
+                instance_id: id,
+                param: index,
+            };
+            edits.touch = Touch::new(target, widgets::signal(ui, c.id)).or(edits.touch);
+        }
         // The header's icon buttons: a `text` icon on a `moduleFill` background, which is invisible on the card. A disc
         // would cut the icon down to fit it (`Button`'s rule), so the background is the rect and the icon a fixed size.
         // Rounded as the card is, so the ≡ (8 px in from its side) stays inside the card's corners.
@@ -3180,14 +3234,19 @@ impl RackPanel {
             icon: Some(icon),
             icon_scale: HEADER_ICON,
             corner,
-            fill_on: fill,
-            fill_off: fill,
+            fill_on: Color32::TRANSPARENT,
+            fill_off: Color32::TRANSPARENT,
             text_on: text,
             text_off: Some(text),
             ..Button::new(id, rect, "", false, colors)
         };
-        let b = icon_button(base.with("icon"), icon, module_icon(module.type_id));
+        let b = Button {
+            icon: None,
+            ..icon_button(base.with("icon"), icon, module_icon(module.type_id))
+        };
         let mut r = widgets::button(ui, cx, &b, true);
+        let color = widgets::gear::ink(cx, if running { 1.0 } else { 0.45 });
+        glyph::paint(ui.painter(), m, icon, m.u(0.9), module.type_id, color);
         // The dialog opens on a tap, a long press (mouse or touch) or a secondary click. Issue #68: an
         // instrument's level popup on a tap too, as an effect's.
         let long = gesture::long_press(ui, &mut r, m);
@@ -3229,22 +3288,27 @@ impl RackPanel {
             }
             None => name,
         };
-        widgets::truncated(
+        // Smaller before it is cut: a phone's card has little room beside the preset and the level.
+        let color = widgets::gear::ink(cx, if running { 1.0 } else { 0.45 });
+        let room = name.with_max_x(name.right() - m.u(0.1));
+        widgets::gear::label(
             ui.painter(),
-            name,
+            cx,
+            room,
             Align2::LEFT_CENTER,
             &label,
-            font,
-            text,
-            5,
+            11,
+            color,
         );
         // Honeydew change (#149, 0.5.5): a plugin module's too, over its plugin's presets.
-        preset_button(ui, cx, preset_rect, &preset, text);
+        preset_button(ui, cx, preset_rect, &preset, widgets::gear::ink(cx, 0.85));
         // Issue #98 (Honeydew addition): ◀ and ▶ either side of the name step through its folder's presets.
         for (rect, label, by) in [(previous, "Previous preset", -1), (next, "Next preset", 1)] {
             let tip = step_triangle(rect, m.u(1.0), by > 0).to_vec();
-            ui.painter()
-                .add(Shape::convex_polygon(tip, text, Stroke::NONE));
+            ui.painter().add(Shape::line(
+                vec![tip[0], tip[2], tip[1]],
+                Stroke::new(m.t() * 0.8, widgets::gear::ink(cx, 0.6)),
+            ));
             if ui
                 .interact(rect, base.with(label), Sense::click())
                 .clicked()
@@ -3605,12 +3669,34 @@ impl RackPanel {
     }
 
     /// The finger on a portrait rack's header: drawn under the header's buttons, which keep their taps.
-    fn sheet_handle(&self, ui: &Ui, m: &Metrics, rack: Rect) -> Option<Sheet> {
-        if !self.sheet || self.covered {
+    /// A drag that starts along the bar slides the names on it instead ([`strip`]), in every rack.
+    fn sheet_handle(
+        &mut self,
+        ui: &Ui,
+        m: &Metrics,
+        rack: Rect,
+        modules: usize,
+        active: usize,
+    ) -> Option<Sheet> {
+        if self.covered {
             return None;
         }
-        let bar = Chrome::new(rack, m.u_px()).bar / m.ppp();
+        let chrome = Chrome::new(rack, m.u_px());
+        let bar = chrome.bar / m.ppp();
         let handle = ui.interact(bar, ui.id().with("rack sheet"), Sense::click_and_drag());
+        if handle.drag_started() {
+            let way = handle.total_drag_delta().unwrap_or_default();
+            self.strip.along = way.x.abs() > way.y.abs();
+        }
+        if self.strip.along && (handle.dragged() || handle.drag_stopped()) {
+            let area = chrome.name / m.ppp();
+            self.strip
+                .slide(area, m, modules, active, handle.drag_delta().x);
+            return None;
+        }
+        if !self.sheet {
+            return None;
+        }
         if handle.drag_stopped() {
             let speed = ui.input(|i| i.pointer.velocity().y);
             return Some(Sheet::Release(speed));
@@ -3635,6 +3721,7 @@ impl RackPanel {
         cx: &UiCtx,
         rack: Rect,
         name: &str,
+        empty: bool,
         ink: Color32,
         contrast: Color32,
     ) -> bool {
@@ -3643,27 +3730,23 @@ impl RackPanel {
         let c = Chrome::new(rack, u);
         let px = |r: Rect| r / ppp;
         let painter = ui.painter().clone();
-        // The bar in the channel colour, its bottom corners rounded, inside a 2 px border of the panel's colour.
-        let r = (HEADER_CORNER * u / ppp) as u8;
-        let rounded = CornerRadius {
-            nw: 0,
-            ne: 0,
-            sw: r,
-            se: r,
-        };
-        let border = c.bar.expand2(vec2(2.0, 0.0)).with_max_y(c.header_bottom);
-        painter.rect_filled(px(border), rounded, contrast);
-        painter.rect_filled(px(c.bar), rounded, ink);
-        let font = m.font_id(FontSize::Pt12);
-        widgets::truncated(
-            &painter,
-            px(c.name),
-            Align2::CENTER_CENTER,
-            name,
-            font,
-            contrast,
-            0,
-        );
+        // The strip's dark bed over the whole width; the modules' names go on it ([`strip`]), the channel's when there are
+        // none.
+        let bed = Rect::from_x_y_ranges(rack.x_range(), c.bar.top()..=c.header_bottom);
+        strip::bed(&painter, cx, px(bed), ink);
+        if empty {
+            let color = widgets::gear::ink(cx, 0.8);
+            let name_at = px(c.name);
+            widgets::gear::label(
+                &painter,
+                cx,
+                name_at,
+                Align2::CENTER_CENTER,
+                name,
+                11,
+                color,
+            );
+        }
         if self.sheet {
             // The handle's grip, over the name.
             let bar = px(c.bar);
@@ -3671,7 +3754,7 @@ impl RackPanel {
                 pos2(bar.center().x, bar.top() + m.u(0.2)),
                 vec2(m.u(1.7), m.u(0.1)),
             );
-            painter.rect_filled(grip, grip.height() / 2.0, contrast.gamma_multiply(0.55));
+            painter.rect_filled(grip, grip.height() / 2.0, widgets::gear::ink(cx, 0.3));
         }
         // The ≡: the rack menu.
         let menu = ui.interact(px(c.menu), ui.id().with("rack menu button"), Sense::click());
@@ -3679,7 +3762,7 @@ impl RackPanel {
             &painter,
             px(c.menu),
             IconId::Menu,
-            contrast,
+            widgets::gear::ink(cx, 0.8),
             HEADER_BUTTON_ICON,
             m,
         );
@@ -3691,10 +3774,11 @@ impl RackPanel {
         if let Some(x) = c.close.map(px) {
             let response = ui.interact(x, ui.id().with("rack close"), Sense::click());
             if widgets::hovered(ui, &response) {
-                let lit = crate::ui::buttons::hover_lit(ink);
+                let lit = widgets::gear::ink(cx, 0.12);
                 painter.circle_filled(x.center(), CLOSE_DISC * x.width().min(x.height()), lit);
             }
-            draw_icon(&painter, x, IconId::Close, contrast, HEADER_BUTTON_ICON, m);
+            let color = widgets::gear::ink(cx, 0.8);
+            draw_icon(&painter, x, IconId::Close, color, HEADER_BUTTON_ICON, m);
             close |= response.clicked();
         }
         // A side rack: a shadow over the view on its left and a t-wide channel-colour line at its edge, and the
@@ -4073,25 +4157,45 @@ impl RackPanel {
 /// The header row's items in card `card` (device pixels, as `u`): enable toggle, icon, name, preset button, ≡, with
 /// `popout` the pop-out button left of the ≡, and with `steps` the ◀ and ▶ cells either side of the preset button
 /// (#98), [`STEP_W`] wide (else [`Rect::NOTHING`]). `preset_w` is the preset button's width in U.
-fn header_row(card: Rect, u: f32, preset_w: f32, steps: bool, popout: bool) -> [Rect; 8] {
+fn header_row(
+    card: Rect,
+    u: f32,
+    preset_w: f32,
+    steps: bool,
+    popout: bool,
+    wet: bool,
+) -> [Rect; 9] {
     let (px8, px4) = (8.0 / u, 4.0 / u);
     let fixed = |id, w| Node::leaf(id).w(Size::U(w)).margins(px8, 0.0, px8, 0.0);
     let step = |id| steps.then(|| fixed(id, STEP_W));
+    // The small slider's room is partly the lamp's and the icon's.
+    let (lamp, icon) = if wet { (1.1, 1.3) } else { (1.5, 1.5) };
     let row = Node::hstack(
         [
-            fixed(0, 1.5),
-            fixed(1, 1.5),
+            fixed(0, lamp),
+            fixed(1, icon),
             Node::leaf(2).margins(px4, 0.0, px4, 0.25),
         ]
         .into_iter()
         .chain(step(6))
         .chain([fixed(3, preset_w)])
         .chain(step(7))
+        .chain(wet.then(|| Node::leaf(8).w(Size::U(WET_W))))
         .chain(popout.then(|| fixed(5, 1.5)))
         .chain([fixed(4, 1.5)]),
     );
     let rects = layout::layout(&row, card.with_max_y(card.top() + CARD_HEADER * u), u);
     std::array::from_fn(|i| layout::rect_of(&rects, i as u32).unwrap_or(Rect::NOTHING))
+}
+
+/// The small level slider's cell in U, the header's whole height.
+const WET_W: f32 = 2.7;
+
+/// A common param's value without its unit, for the header's small slider.
+fn short_value(spec: &ParamSpec, v: f32) -> String {
+    let text = spec.display_text(v);
+    let number = text.split(' ').next().unwrap_or(&text);
+    number.trim_end_matches('%').to_owned()
 }
 
 /// The ◀ and ▶ cells' width beside the preset button, in U (#98).
@@ -4141,7 +4245,7 @@ fn preset_button(ui: &Ui, cx: &UiCtx, rect: Rect, name: &str, color: Color32) {
     widgets::truncated(
         ui.painter(),
         text,
-        Align2::LEFT_CENTER,
+        Align2::CENTER_CENTER,
         name,
         font,
         color,
@@ -4331,41 +4435,36 @@ fn input_row(ui: &mut Ui, cx: &UiCtx, r: &InputRow) -> InputClicks {
     }
 }
 
-/// Draws an `Add Module` / `Add Send` row, whose whole rect is the button: a centred group of a circle
-/// (radius 0.4 × the row height), a 0.5 U gap and the text (10 pt) in the channel colour `ink`. With `hole`, the
-/// circle is filled and the plus cut out of it in that colour; without, it is a 2 px ring with a plus in `ink`.
-fn add_row(ui: &Ui, cx: &UiCtx, row: Rect, text: &str, ink: Color32, hole: Option<Color32>) {
+/// Draws an `Add Module` / `Add Send` row, whose whole rect is the button: a sunk key with a plus in the channel's colour
+/// `ink` and the text (10 pt).
+fn add_row(ui: &Ui, cx: &UiCtx, row: Rect, text: &str, ink: Color32) {
     let m = cx.m;
     let painter = ui.painter();
-    let galley = painter.layout_no_wrap(text.to_owned(), m.font_id(FontSize::Pt10), ink);
-    let r = 0.4 * row.height();
-    let left = row.center().x - (2.0 * r + m.u(0.5) + galley.size().x) / 2.0;
-    let c = pos2(left + r, row.center().y);
-    let plus = match hole {
-        Some(hole) => {
-            painter.circle_filled(c, r, ink);
-            hole
-        }
-        None => {
-            let ring = 2.0 / m.ppp();
-            painter.circle_stroke(c, r - ring / 2.0, Stroke::new(ring, ink));
-            ink
-        }
-    };
-    let (len, t) = (1.2 * r, m.t());
-    painter.rect_filled(Rect::from_center_size(c, vec2(len, t)), 0.0, plus);
-    painter.rect_filled(Rect::from_center_size(c, vec2(t, len)), 0.0, plus);
-    let text_at = pos2(left + 2.0 * r + m.u(0.5), c.y - galley.size().y / 2.0);
-    painter.galley(text_at, galley, ink);
+    let quiet = widgets::gear::ink(cx, 0.72);
+    let galley = painter.layout_no_wrap(text.to_owned(), m.font_id(FontSize::Pt10), quiet);
+    let key = row.shrink2(vec2(0.0, m.u(0.08)));
+    widgets::gear::glass(painter, cx, key, m.u(CARD_CORNER));
+    let arm = m.u(0.28);
+    let left = row.center().x - (2.0 * arm + m.u(0.5) + galley.size().x) / 2.0;
+    let c = pos2(left + arm, row.center().y);
+    let stroke = Stroke::new(m.t(), ink);
+    painter.line_segment([c - vec2(arm, 0.0), c + vec2(arm, 0.0)], stroke);
+    painter.line_segment([c - vec2(0.0, arm), c + vec2(0.0, arm)], stroke);
+    let text_at = pos2(c.x + arm + m.u(0.5), c.y - galley.size().y / 2.0);
+    painter.galley(text_at, galley, quiet);
 }
 
-/// A send row in `row`: its 1 px `text` outline, and the rects of its pill toggle (1.5 U), swap icon (2 U),
+/// A send row in `row`: its plate, and the rects of its pill toggle (1.5 U), swap icon (2 U),
 /// target name and level slider (flex 1 each) and remove icon (2 U).
 fn send_row(ui: &Ui, cx: &UiCtx, row: Rect) -> [Rect; 5] {
-    let (m, text) = (cx.m, cx.theme.colors.text.to_color32());
+    let m = cx.m;
     let ppp = m.ppp();
-    ui.painter()
-        .rect_stroke(row, 0.0, Stroke::new(1.0 / ppp, text), StrokeKind::Inside);
+    widgets::gear::plate(
+        ui.painter(),
+        cx,
+        row.shrink2(vec2(0.0, m.u(0.06))),
+        m.u(CARD_CORNER),
+    );
     let items = Node::hstack([
         Node::leaf(0).w(Size::U(1.5)),
         Node::leaf(1).w(Size::U(2.0)),

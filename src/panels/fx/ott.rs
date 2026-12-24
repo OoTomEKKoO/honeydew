@@ -14,9 +14,9 @@ use crate::song::ModuleInstance;
 use crate::ui::{Touch, UiCtx, touches};
 
 /// The panel's rows in U: the picture, the band levels, the five knobs.
-const ROWS: [f32; 3] = [5.4, 2.2, 2.9];
+const ROWS: [f32; 3] = [HEIGHT - 2.0 - 2.4 - 3.1, 2.4, 3.1];
 /// The card's height in U: the rows, the card's header and bottom edge.
-pub const HEIGHT: f32 = 5.4 + 2.2 + 2.9 + 2.0;
+pub const HEIGHT: f32 = crate::panels::BLOCK;
 
 const UP_COLOR: Color32 = Color32::from_rgb(98, 206, 160);
 const DOWN_COLOR: Color32 = Color32::from_rgb(242, 140, 96);

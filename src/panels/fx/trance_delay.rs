@@ -8,6 +8,7 @@ use crate::metrics::FontSize;
 use crate::panels::build::*;
 use crate::panels::{Ink, PanelState};
 use crate::song::ModuleInstance;
+use crate::ui::widgets::gear;
 use crate::ui::{Touch, UiCtx, touches};
 
 const TIME: usize = 1;
@@ -201,14 +202,13 @@ fn readout(
     );
     // The ruler: a thin line, ticks with the note names, the part up to the handle in the module's colour.
     let y = ruler.top() + m.u(0.3);
-    let line = Stroke::new(m.u(0.08), text.gamma_multiply(0.18));
-    ui.painter()
-        .line_segment([pos2(ruler.left(), y), pos2(ruler.right(), y)], line);
+    let slot = Rect::from_x_y_ranges(ruler.x_range(), y - m.u(0.09)..=y + m.u(0.09));
+    gear::glass(ui.painter(), cx, slot, m.u(0.09));
     for (i, (_, name)) in NOTES.iter().enumerate() {
         let x = x_of(i);
         ui.painter().line_segment(
-            [pos2(x, y - m.u(0.22)), pos2(x, y + m.u(0.22))],
-            Stroke::new(m.u(0.08), text.gamma_multiply(0.3)),
+            [pos2(x, y - m.u(0.42)), pos2(x, y - m.u(0.22))],
+            Stroke::new(m.t() * 0.5, text.gamma_multiply(0.4)),
         );
         ui.painter().text(
             pos2(x, y + m.u(0.65)),
@@ -223,7 +223,10 @@ fn readout(
         [pos2(ruler.left(), y), pos2(hx, y)],
         Stroke::new(m.u(0.16), ink),
     );
-    ui.painter()
-        .circle_filled(pos2(hx, y), m.u(0.32), Color32::from_gray(240));
+    // The metal cap with its mark, as every slider's.
+    let cap = Rect::from_center_size(pos2(hx, y), vec2(m.u(0.4), m.u(0.72)));
+    gear::cap(ui.painter(), cx, cap);
+    let mark = Rect::from_center_size(cap.center(), vec2(m.t() * 0.7, m.u(0.4)));
+    ui.painter().rect_filled(mark, 0.0, gear::ink(cx, 0.9));
     changed
 }

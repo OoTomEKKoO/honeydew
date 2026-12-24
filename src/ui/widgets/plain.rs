@@ -27,6 +27,10 @@ pub fn text_label(
 /// The placeholder for a module-drawn display: a `controlFill` rect with a one-pixel `background` outline. A later
 /// milestone draws the meter, curve or graph on top of it.
 pub fn display_area(ui: &Ui, cx: &UiCtx, rect: Rect) {
+    if cx.theme.colors.is_dark() {
+        super::gear::glass(ui.painter(), cx, rect, cx.m.u(0.24));
+        return;
+    }
     let colors = &cx.theme.colors;
     ui.painter().rect(
         rect,

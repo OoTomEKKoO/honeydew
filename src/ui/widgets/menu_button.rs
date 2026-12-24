@@ -68,7 +68,11 @@ pub fn menu_button(
                 .min;
             painter.galley(pos, galley, colors.text.to_color32());
         }
-        painter.rect_filled(boxed, 0.0, colors.control_fill.to_color32());
+        if c.gear {
+            super::gear::glass(painter, cx, boxed, m.u(0.2));
+        } else {
+            painter.rect_filled(boxed, 0.0, colors.control_fill.to_color32());
+        }
         painter.text(boxed.center(), Align2::CENTER_CENTER, text, font, c.channel);
         response
     })

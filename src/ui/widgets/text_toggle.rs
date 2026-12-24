@@ -20,6 +20,18 @@ const DIM_ALPHA: f32 = 0.25;
 
 /// Draws `c.label` lit or dim, centred in `c.rect`.
 fn draw(ui: &Ui, cx: &UiCtx, c: &Control, lit: bool) {
+    if c.gear {
+        super::gear::paint_key(
+            ui.painter(),
+            cx,
+            c.rect,
+            c.label,
+            c.label_font.points() as u8,
+            c.channel,
+            lit,
+        );
+        return;
+    }
     let text = cx.theme.colors.text.to_color32();
     let color = if lit {
         text

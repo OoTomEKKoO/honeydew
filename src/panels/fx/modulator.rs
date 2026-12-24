@@ -68,7 +68,7 @@ pub(in crate::panels) fn panel() -> Panel {
                 .w(Size::U(3.5)),
             display(2).draw(meter).margins(0.5, 0.5, 0.5, 0.5),
         ])
-        .h(Size::U(2.5)),
+        .h(Size::U(5.2)),
         hstack([
             knob(3, "Amount").p(AMOUNT),
             knob(4, "Gain").p(GAIN).show(ENVELOPE),
@@ -77,12 +77,12 @@ pub(in crate::panels) fn panel() -> Panel {
             knob(7, "Rate").p(RATE).show(FREE),
             spinner(8, "Rate").p(DIVISION).show(SYNCED),
             vstack([toggle_right(9, "Sync").p(SYNC).h(Size::U(1.25))])
-                .mt(1.375)
+                .mt(2.275)
                 .w(Size::U(2.5))
                 .show(Show::Not(&ENVELOPE)),
             spinner(10, "Shape").p(SHAPE).show(LFO),
             knob(11, "Smooth").p(SMOOTH).show(RANDOM),
         ])
-        .h(Size::U(4.0)),
+        .h(Size::U(5.8)),
     ]))
 }

@@ -223,10 +223,6 @@ pub struct Settings {
     /// `Navigator bar` (our own key): the playlist's overview bar over the transport. On by default.
     #[serde(rename = "navigatorBar")]
     pub navigator_bar: bool,
-    /// `Rack navigator` (our own key): the rack's bar of module pills over its bottom edge. Off by default; the transport's
-    /// navigator button switches it while the rack is open.
-    #[serde(rename = "rackNavigator")]
-    pub rack_navigator: bool,
     /// Where a portrait window's rack opens (our own key): half open under the song, else over all of it. The place it was
     /// last dragged to.
     #[serde(rename = "rackHalfOpen")]
@@ -460,7 +456,6 @@ impl Default for Settings {
             half_open_editors: true,
             rack_scrollbar: true,
             navigator_bar: true,
-            rack_navigator: false,
             rack_half_open: false,
             haptic_feedback: true,
             haptic_level: 2,
@@ -933,7 +928,6 @@ mod tests {
             half_open_editors: !d.half_open_editors,
             rack_scrollbar: !d.rack_scrollbar,
             navigator_bar: !d.navigator_bar,
-            rack_navigator: !d.rack_navigator,
             rack_half_open: !d.rack_half_open,
             haptic_feedback: !d.haptic_feedback,
             haptic_level: 4,

@@ -28,18 +28,19 @@ use crate::metrics::FontSize;
 use crate::panels::build::*;
 use crate::panels::{Ink, PanelState};
 use crate::song::ModuleInstance;
+use crate::ui::widgets::gear;
 use crate::ui::{Touch, UiCtx, touches};
 
 /// The rows' heights in U: the window (it takes what the card has over, more when expanded), the actions row, the
 /// switches row, the step length list, the knobs.
-const WINDOW: f32 = 5.2;
-const PILLS: f32 = 1.0;
+const WINDOW: f32 = crate::panels::BLOCK - 2.1 - 2.0 * PILLS - LIST - KNOBS;
+const PILLS: f32 = 1.25;
 const LIST: f32 = 1.25;
 const KNOBS: f32 = 2.5;
 /// The card's height in U: the rows, the card's header and bottom edge.
 pub const HEIGHT: f32 = WINDOW + 2.0 * PILLS + LIST + KNOBS + 2.1;
-/// With `EXPAND` the window is this much taller, in U.
-pub const EXPANDED_HEIGHT: f32 = HEIGHT + 6.0;
+/// With `EXPAND` the window has the room of a second block.
+pub const EXPANDED_HEIGHT: f32 = crate::panels::DOUBLE_BLOCK;
 /// The strip under a row of bars (the step numbers and the links), in U, at most.
 const STRIP: f32 = 1.0;
 /// `EXPAND`: the card grows, and its window with it (screen only).
@@ -448,7 +449,7 @@ fn draw_window(
     let painter = ui.painter();
     let text = colors.text.to_color32();
     let muted = text.gamma_multiply(0.55);
-    painter.rect_filled(rect, m.u(0.3), colors.control_fill.to_color32());
+    gear::glass(painter, cx, rect, m.u(0.24));
     let n = layout.n;
     let numbers = FontId::proportional(m.u(if n > 16 { 0.34 } else { 0.42 }));
     let hair = 1.0 / m.ppp();
@@ -481,7 +482,12 @@ fn draw_window(
                 let left = col.left() - if tied_before { m.u(0.04) } else { 0.0 };
                 let right = col.right() + if tied_after { m.u(0.04) } else { 0.0 };
                 let bar = Rect::from_x_y_ranges(left..=right, (col.bottom() - h)..=col.bottom());
-                painter.rect_filled(bar, m.u(0.12), ink.gamma_multiply(0.45 + 0.35 * level));
+                let tone = gear::mix(gear::floor(cx), ink, 0.5 + 0.45 * level);
+                painter.rect_filled(bar, m.u(0.12), tone);
+                // The bar's height is what the finger takes hold of: a metal cap at its top.
+                let at = pos2(bar.center().x, bar.top().min(bar.bottom() - m.t()));
+                let cap = vec2(bar.width(), 2.0 * m.t());
+                gear::cap(painter, cx, Rect::from_center_size(at, cap));
             } else {
                 painter.rect_filled(
                     Rect::from_x_y_ranges(col.x_range(), (col.bottom() - m.u(0.1))..=col.bottom()),
@@ -551,7 +557,7 @@ pub(super) fn pills(
     labels: &[&str],
     weights: &[f32],
 ) -> Option<usize> {
-    let (m, colors) = (cx.m, &cx.theme.colors);
+    let m = cx.m;
     let gap = m.u(0.25);
     let total: f32 = weights.iter().sum();
     let room = rect.width() - gap * (labels.len() - 1) as f32;
@@ -576,19 +582,14 @@ pub(super) fn pills(
             }
         }
         let pressed = ui.data(|d| d.get_temp::<bool>(down_id)).unwrap_or(false);
-        let fill = colors.control_fill.to_color32();
-        let fill = if pressed {
-            fill.gamma_multiply(1.6)
-        } else {
-            fill
-        };
-        ui.painter().rect_filled(r, m.u(0.4), fill);
+        let light = pressed.then(|| gear::ink(cx, 0.8));
+        gear::raised(ui.painter(), cx, r, light);
         ui.painter().text(
             r.center(),
             Align2::CENTER_CENTER,
             label,
             m.font_id(FontSize::Pt10),
-            colors.text.to_color32().gamma_multiply(0.75),
+            gear::ink(cx, 0.8),
         );
     }
     picked
@@ -645,7 +646,7 @@ fn scrubs(
     rect: Rect,
     module: &mut ModuleInstance,
     _: &mut PanelState,
-    ink: Color32,
+    _ink: Color32,
 ) -> Vec<usize> {
     if module.params.len() < g::PARAMS {
         return Vec::new();
@@ -712,13 +713,10 @@ fn scrubs(
             changed.push(*param);
         }
         let pressed = ui.data(|d| d.get_temp::<bool>(down_id)).unwrap_or(false);
-        let fill = colors.control_fill.to_color32();
-        let fill = if pressed {
-            fill.gamma_multiply(1.6)
-        } else {
-            fill
-        };
-        ui.painter().rect_filled(r, m.u(0.4), fill);
+        gear::glass(ui.painter(), cx, r, m.u(0.2));
+        if pressed {
+            ui.painter().rect_filled(r, m.u(0.2), gear::ink(cx, 0.06));
+        }
         let text = colors.text.to_color32();
         // The caption small and pale, the value in the module's colour; no arrows, the caption is short.
         ui.painter().text(
@@ -734,7 +732,7 @@ fn scrubs(
             Align2::RIGHT_CENTER,
             shown,
             m.font_id(FontSize::Pt10),
-            ink,
+            gear::ink(cx, 1.0),
         );
     }
     changed

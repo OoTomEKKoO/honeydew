@@ -1456,7 +1456,7 @@ fn the_header_row_follows_section_3_3() {
     let r = |x0, y0, x1, y1| Rect::from_min_max(pos2(x0, y0), pos2(x1, y1));
     // Toggle, icon, preset and ≡: 8 px top and bottom; the name 4 px and 0.25 U left; the name takes what is left.
     assert_eq!(
-        header_row(card, 100.0, 2.0, false, false)[..5],
+        header_row(card, 100.0, 2.0, false, false, false)[..5],
         [
             r(150.0, 88.0, 300.0, 222.0),
             r(300.0, 88.0, 450.0, 222.0),
@@ -1466,9 +1466,9 @@ fn the_header_row_follows_section_3_3() {
         ]
     );
     // #98: a 1 U ◀ and ▶ either side of the preset button, out of the name's room.
-    let [.., previous, next] = header_row(card, 100.0, 2.0, true, false);
+    let [.., previous, next, _] = header_row(card, 100.0, 2.0, true, false, false);
     assert_eq!(
-        header_row(card, 100.0, 2.0, true, false)[2..5],
+        header_row(card, 100.0, 2.0, true, false, false)[2..5],
         [
             r(475.0, 84.0, 1300.0, 226.0),
             r(1400.0, 88.0, 1600.0, 222.0),
@@ -5138,7 +5138,6 @@ fn an_msegs_settings_copy_to_another_without_the_target() {
 #[test]
 fn a_stepper_glides_the_rack_to_the_next_module_and_back() {
     let mut rig = Rig::new(&[3, 3, 3, 3]);
-    rig.rack.navigator = true;
     rig.rack.nav_step = 1;
     rig.frame(vec![]);
     // Not at once: the first frame has moved only part of the way.
@@ -5165,37 +5164,20 @@ fn a_stepper_glides_the_rack_to_the_next_module_and_back() {
     assert_eq!(rig.rack.scroll, 0.0);
 }
 
-/// Going on maximizes every card, once.
+/// A double tap on a name of the strip over the cards folds that module's card, and opens it again when it is folded.
 #[test]
-fn the_navigator_going_on_maximizes_every_card() {
-    let mut rig = Rig::new(&[3, 3, 3]);
-    rig.minimize_all();
-    assert!(rig.channel.rack.modules.iter().all(|m| m.minimized));
-    rig.rack.navigator = true;
-    rig.rack.nav_maximize = true;
-    rig.frame(vec![]);
-    assert!(rig.channel.rack.modules.iter().all(|m| !m.minimized));
-    assert!(rig.actions.minimized);
-    // A card folded by hand afterwards stays folded.
-    rig.channel.rack.modules[1].minimized = true;
-    rig.frame(vec![]);
-    assert!(rig.channel.rack.modules[1].minimized);
-}
-
-/// A double tap on a pill folds that module's card, and opens it again when it is folded.
-#[test]
-fn a_double_tap_on_a_navigator_pill_minimizes_and_maximizes_that_module() {
+fn a_double_tap_on_a_name_of_the_strip_folds_and_opens_that_module() {
     for folded_before in [false, true] {
         let mut rig = Rig::new(&[3, 3, 3]);
-        rig.rack.navigator = true;
         if folded_before {
             rig.minimize_all();
         }
         rig.frame(vec![]);
-        let m = Metrics::from_pixels_per_point(rig.ppp, DEFAULT_UI_SCALE);
-        let bar = crate::ui::rack_navigator::bar_rect(super::rack_rect(SCREEN, 1.0, false, &m), &m);
-        rig.click(bar.center());
-        rig.click(bar.center());
+        // The strip's names are drawn over the cards; the shorter way is by place: the topmost one.
+        let (a, b) = (rig.text("Equalizer"), rig.text_last("Equalizer"));
+        let at = if a.top() < b.top() { a } else { b }.center();
+        rig.click(at);
+        rig.click(at);
         let folded = (rig.channel.rack.modules.iter())
             .filter(|m| m.minimized)
             .count();

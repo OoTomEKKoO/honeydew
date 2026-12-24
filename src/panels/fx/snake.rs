@@ -21,12 +21,13 @@ use super::live_analysis;
 use crate::icons::{IconId, draw_icon};
 use crate::metrics::FontSize;
 use crate::panels::build::*;
-use crate::ui::widgets::paint_arc_dial;
+use crate::ui::widgets::Control;
+use crate::ui::widgets::gear;
 use crate::ui::{UiCtx, gesture};
 
 /// The card's heights in U: compact (the default) and expanded.
-pub const COMPACT_HEIGHT: f32 = 19.2;
-pub const EXPANDED_HEIGHT: f32 = 25.6;
+pub const COMPACT_HEIGHT: f32 = crate::panels::BLOCK;
+pub const EXPANDED_HEIGHT: f32 = crate::panels::DOUBLE_BLOCK;
 
 /// The card's height for `params`: expanded while the Size param is on its second item.
 pub fn height(params: &[f32]) -> f32 {
@@ -137,11 +138,7 @@ fn grid(
 ) -> Vec<usize> {
     let (m, colors) = (cx.m, &cx.theme.colors);
     let u = m.u(1.0);
-    let (text, container_fill, lift) = (
-        colors.text.to_color32(),
-        colors.control_fill.to_color32(),
-        colors.menu_fill.to_color32(),
-    );
+    let text = colors.text.to_color32();
     let page = ((6.0 * 0.999 * module.params.get(PAGE).copied().unwrap_or(0.0)) as usize).min(5);
     let first = PAGES[page];
     let (container, bar, area) = areas(rect, u);
@@ -156,7 +153,7 @@ fn grid(
     };
 
     // The pages: a dark container at the left, the shown one lifted and in plain text, the others in the channel colour.
-    ui.painter().rect_filled(container, 0.5 * u, container_fill);
+    gear::glass(ui.painter(), cx, container, 0.24 * u);
     let row_h = container.height() / 6.0;
     for (i, name) in PAGE_NAMES.iter().enumerate() {
         let row = Rect::from_min_size(
@@ -166,8 +163,8 @@ fn grid(
         let mut response = ui.interact(row, id.with(("page", i)), Sense::click_and_drag());
         let press = gesture::press(ui, &mut response, m, Vec2::length);
         if i == page {
-            ui.painter()
-                .rect_filled(row.shrink2(vec2(0.2 * u, 0.1 * u)), 0.4 * u, lift);
+            let key = row.shrink2(vec2(0.12 * u, 0.08 * u));
+            gear::raised(ui.painter(), cx, key, Some(ink));
         }
         // The Custom page takes the name of the param it modulates, when that fits the container.
         let font = m.font_id(FontSize::Pt10);
@@ -192,11 +189,7 @@ fn grid(
             Align2::CENTER_CENTER,
             label,
             font,
-            if i == page {
-                text
-            } else {
-                ink.gamma_multiply(0.85)
-            },
+            if i == page { text } else { gear::ink(cx, 0.6) },
         );
         if i == 3 && (press.long || response.secondary_clicked()) {
             // A long press on Custom: the rack opens the menu of the module and param the page modulates.
@@ -217,19 +210,18 @@ fn grid(
             vec2(button_w, bar.height()),
         );
         let response = ui.interact(cell, id.with(("button", k)), Sense::click());
-        if response.is_pointer_button_down_on() {
-            ui.painter().rect_filled(
-                cell.shrink2(vec2(0.1 * u, 0.15 * u)),
-                0.4 * u,
-                ink.gamma_multiply(0.25),
-            );
-        }
-        ui.painter().text(
-            cell.center(),
+        let light = response.is_pointer_button_down_on().then_some(ink);
+        let key = cell.shrink2(vec2(0.08 * u, 0.12 * u));
+        gear::raised(ui.painter(), cx, key, light);
+        let name = key.shrink(0.1 * u);
+        gear::label(
+            ui.painter(),
+            cx,
+            name,
             Align2::CENTER_CENTER,
             label,
-            m.font_id(FontSize::Pt10),
-            text,
+            8,
+            gear::ink(cx, 0.85),
         );
         if response.clicked() {
             let mut seed = (ui.input(|i| i.time) * 1e6) as u64 | 1;
@@ -342,15 +334,9 @@ fn grid(
             ui.painter()
                 .circle_stroke(centre, 0.66 * d, Stroke::new(m.t() * 2.0, text));
         }
-        paint_arc_dial(
-            ui,
-            cx,
-            centre,
-            d,
-            value,
-            (ink.gamma_multiply(alpha), false),
-            (response.hovered(), response.is_pointer_button_down_on()),
-        );
+        let lit = response.hovered() || response.is_pointer_button_down_on();
+        let look = Control::new(response.id, rect, "", ink.gamma_multiply(alpha), 0.0);
+        gear::knob_face(ui.painter(), cx, centre, d, value, &look, lit);
         if !on {
             // A step that is off: the whole knob goes dark, the card's colour over it.
             ui.painter().circle_filled(
@@ -379,27 +365,38 @@ const EXPANDED: Show = Show::Item(LAYOUT, 1);
 /// controls' ids start at `base`. `small`: the compact heights.
 fn block(base: u32, small: bool) -> Part {
     let (display_h, drop_h, knob_h) = if small {
-        (9.7, 2.2, 2.6)
+        (COMPACT_HEIGHT - 2.2 - 1.7 - 2.5, 1.7, 2.5)
     } else {
-        (14.1, 2.4, 4.2)
+        (EXPANDED_HEIGHT - 2.2 - 2.0 * 2.4 - 4.2, 2.4, 4.2)
     };
     let dropdown = |id: u32, label: &'static str, p: usize| spinner(id, label).p(p).compact();
+    let first = [
+        dropdown(base + 1, "Direction", DIRECTION),
+        dropdown(base + 2, "Speed", SPEED),
+        dropdown(base + 3, "Shape", SHAPE),
+    ];
+    let second = |scale: f32| {
+        [
+            dropdown(base + 4, "Fundamental", FUNDAMENTAL).w(Size::Flex(1.0)),
+            dropdown(base + 5, "Scale", SCALE).w(Size::Flex(scale)),
+        ]
+    };
+    // The compact card has them in one row.
+    let dropdowns = if small {
+        hstack(first.into_iter().chain(second(1.4))).h(Size::U(drop_h))
+    } else {
+        vstack([
+            hstack(first).h(Size::U(drop_h)),
+            hstack(second(2.0)).h(Size::U(drop_h)),
+        ])
+        .h(Size::U(2.0 * drop_h))
+    };
     vstack([
         display(base)
             .draw(grid)
             .margins(0.2, 0.2, 0.2, 0.2)
             .h(Size::U(display_h)),
-        hstack([
-            dropdown(base + 1, "Direction", DIRECTION),
-            dropdown(base + 2, "Speed", SPEED),
-            dropdown(base + 3, "Shape", SHAPE),
-        ])
-        .h(Size::U(drop_h)),
-        hstack([
-            dropdown(base + 4, "Fundamental", FUNDAMENTAL).w(Size::Flex(1.0)),
-            dropdown(base + 5, "Scale", SCALE).w(Size::Flex(2.0)),
-        ])
-        .h(Size::U(drop_h)),
+        dropdowns,
         hstack([
             knob(base + 6, "Steps").p(STEPS),
             knob(base + 7, "Shift").p(SHIFT),

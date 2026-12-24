@@ -157,9 +157,15 @@ pub(super) fn sound(
     let mut fall = vec![0.0; POINTS];
     let bends = [p[s::ENV_CURVE], p[s::SMACK], p[s::ENV_ATTACK]];
     let shape = item_of(p[s::ENV_SHAPE], ENV_SHAPES.len()) as u8;
-    voice::env_picture(p[5], shape, bends, 1.2, &mut fall);
-    // As high as ENV MOD makes it, never quite flat: the form stays readable at any depth.
-    let depth = 0.25 + 0.7 * p[4];
+    voice::env_picture(
+        p[5],
+        shape,
+        bends,
+        voice::env_span(p[5], p[s::ENV_ATTACK]),
+        &mut fall,
+    );
+    // As high as ENV MOD makes it, but always high enough to read its form.
+    let depth = 0.55 + 0.38 * p[4];
     fall.iter_mut().for_each(|v| *v = 0.03 + *v * depth);
     let kind = item_of(p[s::SLOPE], FILTERS.len());
     let filter = curve(|x| filter_height(kind, p[s::CUTOFF], p[3], x));

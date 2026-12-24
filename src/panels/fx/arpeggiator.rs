@@ -47,7 +47,7 @@ fn pct(v: f32) -> Size {
 
 /// A page: 6 U high under a 0.5 U gap.
 fn page(k: usize, columns: Vec<Part>) -> Part {
-    hstack(columns).h(Size::U(6.0)).mt(0.5).show(Show::Tab(k))
+    hstack(columns).h(Size::U(9.2)).mt(0.5).show(Show::Tab(k))
 }
 
 /// A column or block `[h 100%; margin t0.25 r0 b0.25 l0]`.

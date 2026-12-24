@@ -552,90 +552,6 @@ fn the_dual_filter_overlays_are_written_as_pictures() {
     }
 }
 
-/// The rack's navigator bar (design stage) over a stylised rack: cards as plain frames, a transport strip under it with the
-/// navigator button lit. `current` is the pill of the card the rack is on; folded modules are outlines.
-fn render_rack_navigator(name: &str, modules: &[u16], anchor: usize, off: &[usize]) {
-    use crate::ui::rack_navigator::{self as nav, Pill};
-    let m = Metrics::from_pixels_per_point(1.0, UI_SCALE_PERCENT);
-    let u = m.u_px();
-    let (w, h) = (
-        (CARD_WIDTH_U * u + 2.0 * MARGIN) as usize,
-        (21.6 * u + 2.0 * MARGIN) as usize,
-    );
-    let area = Rect::from_min_size(pos2(MARGIN, MARGIN), vec2(CARD_WIDTH_U * u, 18.0 * u));
-    let transport = Rect::from_min_size(area.left_bottom(), vec2(area.width(), 3.5 * u));
-    let codes = modules;
-    let pills: Vec<Pill> = codes
-        .iter()
-        .enumerate()
-        .map(|(i, &id)| Pill {
-            code: nav::code(id),
-            enabled: !off.contains(&i),
-            anchor: i == anchor,
-        })
-        .collect();
-    let mut rig = Offscreen::with_app_font();
-    rig.ctx.set_pixels_per_point(1.0);
-    rig.scale_percent = UI_SCALE_PERCENT;
-    rig.theme_id = THEME_ID;
-    rig.screen = Rect::from_min_size(pos2(0.0, 0.0), vec2(w as f32, h as f32));
-    let mut canvas = Canvas::new(w, h);
-    for _ in 0..3 {
-        let out = rig.full_frame(Vec::new(), &mut |ui, cx| {
-            let painter = ui.painter().clone();
-            // Three cards of the rack, the middle one cut by the transport.
-            let mut top = area.top() + 0.4 * u;
-            for (k, title) in ["Wavetable Osc", "Dual Filter", "Reverb"]
-                .iter()
-                .enumerate()
-            {
-                let card = Rect::from_min_size(
-                    pos2(area.left() + 0.4 * u, top),
-                    vec2(
-                        area.width() - 0.8 * u,
-                        if k == 1 { 9.0 * u } else { 6.5 * u },
-                    ),
-                );
-                painter.rect_filled(card, CARD_RADIUS, CARD);
-                let head = Rect::from_min_size(card.min, vec2(card.width(), 1.5 * u));
-                painter.rect_filled(head, CARD_RADIUS, HEADER);
-                painter.text(
-                    head.center(),
-                    egui::Align2::CENTER_CENTER,
-                    *title,
-                    egui::FontId::proportional(u * 0.6),
-                    Color32::BLACK,
-                );
-                top = card.bottom() + 0.4 * u;
-            }
-            crate::ui::main_screen::preview_transport(ui, cx, transport, true);
-            let bar = nav::bar_rect(area, cx.m);
-            nav::draw(ui, cx, bar, &pills, HEADER, None);
-        });
-        canvas.textures(&out);
-        canvas = {
-            let mut next = Canvas {
-                px: Canvas::new(w, h).px,
-                ..canvas
-            };
-            next.paint(&rig.ctx, out);
-            next
-        };
-    }
-    println!("preview written: {}", canvas.save(name).display());
-}
-
-#[test]
-fn the_rack_navigator_is_written_as_pictures() {
-    let few = [29, 3, 6, 9, 1011, 1013, 12, 11, 5, 1010];
-    let many = [
-        29, 3, 6, 9, 1011, 1013, 12, 11, 5, 1010, 4, 8, 14, 13, 41, 46, 36, 33, 24, 26,
-    ];
-    render_rack_navigator("rack_navigator_top", &few, 0, &[]);
-    render_rack_navigator("rack_navigator_scrolled", &few, 4, &[2, 8]);
-    render_rack_navigator("rack_navigator_many", &many, 9, &[2, 12]);
-}
-
 /// The transport's steppers in the timeline (design stage): the playlist's view jumps one view-width to the left or right,
 /// zoom and rows unchanged. A stylised playlist with the current view, and the view a tap on ▶ goes to.
 #[test]
@@ -2961,9 +2877,10 @@ fn the_polyrhythm_clip_is_written_as_pictures() {
     }
 }
 
-/// The real step sequencer with the SEQ strip up, LANE and RANDOM open, and the Snare on a length of its own (7 steps).
+/// The real step sequencer on a phone held upright, with each page of its lower block, and the Snare on a length of its own
+/// (7 steps).
 #[test]
-fn the_real_seq_strip_is_written_as_a_picture() {
+fn the_step_sequencers_pages_are_written_as_pictures() {
     use crate::song::{ChannelKind, Event, LaneKind, Song};
     let mut song = Song::default();
     song.add_channel(ChannelKind::Drums);
@@ -2984,7 +2901,7 @@ fn the_real_seq_strip_is_written_as_a_picture() {
                 pos: s * 32,
                 len_beats: 0.25,
                 pad: pad as u8,
-                velocity: 200,
+                velocity: [250, 130, 190, 90][(s as usize / 2 + pad) % 4],
                 pan: 127,
                 value: Event::DEFAULT_PITCH,
                 repeat: 0,
@@ -2993,46 +2910,82 @@ fn the_real_seq_strip_is_written_as_a_picture() {
     }
     crate::ui::step_seq::edit::set_cycle(clip, 1, 7, 0, crate::song::TimeSig::default());
     let id = clip.id;
-    let mut view = crate::ui::step_seq::StepSeqView::default();
-    (view.lane, view.clip, view.selected) = (lane, Some(id), 1);
-    view.seq.open = true;
-    view.seq.cats = [true, false, true, true, true, false];
-    // Real strip height 2.9 U: the picture is a little taller than before.
+    use crate::ui::step_seq::deck::Page;
     let m = Metrics::from_pixels_per_point(1.0, UI_SCALE_PERCENT);
     let u = m.u_px();
-    let (w, h) = (
-        (40.0 * u + 2.0 * MARGIN) as usize,
-        (14.0 * u + 2.0 * MARGIN) as usize,
-    );
-    let area = Rect::from_min_size(pos2(MARGIN, MARGIN), vec2(40.0 * u, 14.0 * u));
-    let mut rig = Offscreen::with_app_font();
-    rig.ctx.set_pixels_per_point(1.0);
-    rig.scale_percent = UI_SCALE_PERCENT;
-    rig.theme_id = THEME_ID;
-    rig.screen = Rect::from_min_size(pos2(0.0, 0.0), vec2(w as f32, h as f32));
-    rig.ctx.options_mut(|o| o.warn_on_id_clash = false);
-    let mut canvas = Canvas::new(w, h);
-    for _ in 0..40 {
-        let out = rig.full_frame(Vec::new(), &mut |ui, cx| {
-            let mut child = ui.new_child(egui::UiBuilder::new().max_rect(area));
-            let _ = view.show(&mut child, cx, &song, 1, &DraftKit);
-            let ink = Color32::from_rgb(242, 44, 60);
-            view.graph_knob(&mut child, cx, area, ink, &mut 0.0);
-        });
-        canvas.textures(&out);
-        canvas = {
-            let mut next = Canvas {
-                px: Canvas::new(w, h).px,
-                ..canvas
+    let (w, h) = ((17.2 * u) as usize, (24.5 * u) as usize);
+    let area = Rect::from_min_size(pos2(0.0, 0.0), vec2(w as f32, h as f32));
+    for (name, page) in [
+        ("drums_sample", Page::Sample),
+        ("drums_groove", Page::Groove),
+        ("drums_values", Page::Values),
+    ] {
+        let mut view = crate::ui::step_seq::StepSeqView::default();
+        (view.lane, view.clip, view.selected) = (lane, Some(id), 2);
+        (view.deck.on, view.deck.page) = (true, page);
+        let mut kit = song.channels[1].drum_kit.clone().unwrap_or_default();
+        while kit.slots.len() < 4 {
+            kit.slots.push(crate::song::SamplerSlot::default());
+        }
+        let slot = &mut kit.slots[2];
+        for (param, v) in [(6, 0.2), (7, 0.7), (8, 0.35), (9, 0.6), (10, 0.0)] {
+            slot.params[param] = v;
+        }
+        let mut drums = crate::ui::drums::DrumsState::default();
+        let mut rig = Offscreen::with_app_font();
+        rig.ctx.set_pixels_per_point(1.0);
+        rig.scale_percent = UI_SCALE_PERCENT;
+        rig.theme_id = THEME_ID;
+        rig.screen = area;
+        let mut canvas = Canvas::new(w, h);
+        for _ in 0..4 {
+            let out = rig.full_frame(Vec::new(), &mut |ui, cx| {
+                let mut child = ui.new_child(egui::UiBuilder::new().max_rect(area));
+                let _ = view.show(&mut child, cx, &song, 1, &DraftKit);
+                let Some(page) = view.deck.sample else {
+                    return;
+                };
+                let hue = crate::theme::channel_color(song.channels[1].hue, cx.theme);
+                let ink = hue.to_color32();
+                // A stand-in for the sample: a burst that dies away.
+                let wave = |p: &egui::Painter, r: Rect, _: &crate::song::SamplerSlot| {
+                    let n = 150;
+                    for k in 0..n {
+                        let x = k as f32 / n as f32;
+                        let high = (-4.0 * x).exp() * (0.55 + 0.45 * (k as f32 * 2.3).sin().abs());
+                        let c = pos2(r.left() + x * r.width(), r.center().y);
+                        let size = vec2(r.width() / n as f32 * 0.6, high * r.height());
+                        p.rect_filled(
+                            Rect::from_center_size(c, size),
+                            0.0,
+                            ink.gamma_multiply(0.6),
+                        );
+                    }
+                };
+                let _ = crate::ui::drums::show_sample(
+                    &mut child,
+                    cx,
+                    page,
+                    &mut kit,
+                    2,
+                    &mut drums,
+                    ink,
+                    &[],
+                    wave,
+                );
+            });
+            canvas.textures(&out);
+            canvas = {
+                let mut next = Canvas {
+                    px: Canvas::new(w, h).px,
+                    ..canvas
+                };
+                next.paint(&rig.ctx, out);
+                next
             };
-            next.paint(&rig.ctx, out);
-            next
-        };
+        }
+        println!("preview written: {}", canvas.save(name).display());
     }
-    println!(
-        "preview written: {}",
-        canvas.save("stepseq_real_strip").display()
-    );
 }
 
 /// A ring knob of the drafts: a thin track arc over 270°, the value arc in `ink`, the value inside, the name under it.
@@ -6351,4 +6304,123 @@ fn the_audio_inspector_draft_is_written_as_pictures() {
         draft_audio_inspector(&format!("draft_audio_{tab}"), tab);
     }
     draft_audio_tabs("draft_audio_tabs");
+}
+
+/// Every module's card with its real panel, for looking over the whole system at once.
+#[test]
+fn every_module_card_is_written_as_a_picture() {
+    let ids = (0..=60u16).chain(1000..=1020);
+    for id in ids {
+        if panels::panel_for(id).is_none() {
+            continue;
+        }
+        let mut module = ModuleInstance::new(id, 3);
+        let height = crate::ui::rack::card_height(&module);
+        let height = std::env::var("H")
+            .ok()
+            .and_then(|h| h.parse().ok())
+            .unwrap_or(height);
+        let name = crate::ui::rack::module_name(id).to_owned();
+        render_card(
+            &format!("all_{id:04}"),
+            &mut module,
+            &name,
+            height,
+            None,
+            None,
+        );
+    }
+}
+
+/// The real rack as it stands on a phone held upright: its strip, the cards' headers and what follows them.
+#[test]
+fn the_rack_is_written_as_pictures() {
+    use crate::song::{Channel, ChannelKind};
+    use crate::ui::rack::RackPanel;
+    // Name, modules, folded ones, height in U, scroll in U, page and picture of the Sting.
+    type Case = (&'static str, &'static [u16], &'static [usize], f32, f32);
+    let cases: [Case; 4] = [
+        ("rack_full", &[1017, 1013, 16, 12], &[], 28.0, 0.0),
+        ("rack_effects", &[1017, 1013, 16, 12, 8, 6], &[], 28.0, 27.4),
+        (
+            "rack_folded",
+            &[1017, 1013, 16, 12, 8],
+            &[0, 1, 2, 3, 4],
+            18.0,
+            0.0,
+        ),
+        ("rack_half", &[1013, 16], &[], 14.5, 0.0),
+    ];
+    for (name, types, folded, height, scroll) in cases {
+        let m = Metrics::from_pixels_per_point(1.0, UI_SCALE_PERCENT);
+        let u = m.u_px();
+        let mut channel = Channel::new("Lead".into(), ChannelKind::Instrument, 0.055);
+        channel.file.sends.push(Default::default());
+        for &t in types {
+            channel.rack.add(t);
+        }
+        for (i, module) in channel.rack.modules.iter_mut().enumerate() {
+            module.minimized = folded.contains(&i);
+            module.file.preset_name =
+                ["Acid Rain", "Warm Sweep", "Ping Pong", "Hall"][i % 4].into();
+        }
+        if let Some(module) = channel.rack.modules.get_mut(3) {
+            module.params[0] = 0.0;
+        }
+        let mut rack = RackPanel::default();
+        rack.sheet = true;
+        let screen = Rect::from_min_size(
+            pos2(0.0, 0.0),
+            vec2((17.2 * u).round(), (height * u).round()),
+        );
+        let (w, h) = (screen.width() as usize, screen.height() as usize);
+        let mut rig = Offscreen::with_app_font();
+        rig.ctx.set_pixels_per_point(1.0);
+        rig.scale_percent = UI_SCALE_PERCENT;
+        rig.theme_id = THEME_ID;
+        rig.screen = screen;
+        let mut canvas = Canvas::new(w, h);
+        for k in 0..5 {
+            // The first frame takes the channel over, at its top.
+            if k > 0 {
+                rack.preview_scroll(scroll * m.u(1.0));
+            }
+            let out = rig.full_frame(Vec::new(), &mut |ui, cx| {
+                let _ = rack.show(ui, cx, screen, 1, &mut channel);
+            });
+            canvas.textures(&out);
+            canvas = {
+                let mut next = Canvas {
+                    px: Canvas::new(w, h).px,
+                    ..canvas
+                };
+                next.paint(&rig.ctx, out);
+                next
+            };
+        }
+        println!("preview written: {}", canvas.save(name).display());
+    }
+}
+
+/// The Sting's lower block on its pages: what stands under the pictures.
+#[test]
+fn the_sting_pages_are_written_as_pictures() {
+    let pages = [("sting_env", 0, 1), ("sting_fx", 1, 0)];
+    for (name, tab, picture) in pages {
+        PREVIEW_STATE.with(|p| p.borrow_mut().0 = tab);
+        PREVIEW_FLAGS.with(|p| {
+            *p.borrow_mut() = vec![("sting sound picture", picture), ("sting fx picture", 0)];
+        });
+        let mut module = ModuleInstance::new(honeydew_audio::sting::STING, 3);
+        render_card(
+            name,
+            &mut module,
+            "Sting",
+            crate::panels::fx_sting_height(),
+            None,
+            None,
+        );
+    }
+    PREVIEW_STATE.with(|p| p.borrow_mut().0 = 0);
+    PREVIEW_FLAGS.with(|p| p.borrow_mut().clear());
 }

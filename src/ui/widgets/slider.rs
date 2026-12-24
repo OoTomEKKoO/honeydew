@@ -81,6 +81,9 @@ pub fn h_slider(
     value: &mut f32,
     display: impl Fn(f32) -> String,
 ) -> Response {
+    if c.gear {
+        return super::gear::slider(ui, cx, c, value, display);
+    }
     slider(ui, cx, c, value, display, true)
 }
 
@@ -92,9 +95,6 @@ fn slider(
     display: impl Fn(f32) -> String,
     horizontal: bool,
 ) -> Response {
-    if c.gear && horizontal {
-        return super::gear::slider(ui, cx, c, value, display);
-    }
     let (m, colors) = (cx.m, &cx.theme.colors);
     let (_, body, _) = c.strips(m);
     let t = m.t();
@@ -109,6 +109,10 @@ fn slider(
     let painter = ui.painter();
     c.strip_texts(painter, m, v, display);
 
+    if c.gear {
+        super::gear::paint_fader(ui, cx, c, track, v, &response);
+        return response;
+    }
     let (body_ink, ink) = match c.flat {
         Some(flat) => (flat, flat),
         None if c.disabled => (
