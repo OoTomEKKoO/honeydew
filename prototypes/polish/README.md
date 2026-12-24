@@ -10,3 +10,9 @@ Auftrag des Besitzers (23.12.): die aktuelle App ansehen und herausfinden, wo si
 5. **Leiste:** Play und Undo oben, Ansichten mit Namen unten, Seltenes hinter MORE.
 
 Kleine Ecke: Der Editor klappt zu, wenn die angetippte Spur keinen ausgewählten Clip hat (`app.rs`, `current_clip`); besser den ersten Clip nehmen.
+
+## Runde 2 (24.12.): `more.js`, zehn weitere Ideen
+Antwort des Besitzers zu Runde 1: **1 bis 4 gut**, 5 nur, wenn **kein Knopf verschwindet** (die Pfeile hat er absichtlich gewollt); er will deutlich mehr Politur und Kreatives.
+6 Rack im unteren Bereich (NOTES | SOUND), 7 Melodie-Pads (fünfte Tastatur), 8 große Tasten für gewählte Noten, 9 KEEP (ohne REC Gespieltes behalten),
+10 Drum-Reihe mit Bildern füllen, 11 Kopie mit Variation, 12 Mixer mit Pegeln und Modulen, 13 Zuletzt benutzt und Probehören, 14 Spurköpfe mit Name/M/S/Pegel,
+15 Leiste mit allen Knöpfen, nur beschriftet (ersetzt 5).
