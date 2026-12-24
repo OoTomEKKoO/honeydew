@@ -29,3 +29,8 @@ Antworten auf Runde 2: Knob-Richtung A gut, aber **Zacken wirken unecht**; **Sli
 **Seine Regeln für das System:** jeder Baustein so hoch wie das Handy quer; komplexe Module hochkant doppelt so hoch; **Hauptteil immer sichtbar, darunter ein zweiter Teil per Tab (SOUND oder FX)**; Rack und Editoren rasten in gute Zustände ein statt stufenlos, ohne zu haken und ohne neue Buttons oder Leisten.
 Vorschlag: Bilder sind die Auswahl (OSC, ENVELOPE, FILTER, LFO bzw. FX 1 bis 4), Hauptknobs ziehen nie um; gewählte Drum-Reihe geht auf und zeigt die Werte in den Schlägen; Rack mit drei Plätzen SONG, HALB, VOLL; Modul-Leiste ist Griff und Navigation; zwei Finger scrollen überall; Zusammenziehen = Überblick.
 Regler je Bild: ENVELOPE = Attack, Curve, Accent, Gate, Smack, >Wave, >Pitch; FILTER = Key Track, Wobble; LFO = Shape, Sync, Polar, Rate, Depth, MAP.
+
+## Runde 4 (`parts3.js`, `draw4.js`, Bilder `ton_1` bis `ton_5`)
+Antworten auf Runde 3: **Knob 1 Metallrand beschlossen. Rack mit drei Plätzen gut.** Sting: Notenfeld, Noten und ACC/SLD/TIE **wie im ersten Entwurf** (`sting.js`); Tasten noch nicht gut; Vorschau kleiner, schöner und im SOUND-Teil live (Welle, Hüllkurve, Filter folgen den Reglern), bei FX genügt ein festes Bild je Modus.
+Drums: SAMPLE/GROOVE gut, **Reihe nicht aufklappen**, Werte (VEL, PAN, ...) als dritter Tab. **Farbeinsatz gefällt noch nicht.**
+Vorschlag: vier Farbregeln (A Funktion, B ruhige Spurfarbe, C neutral mit Akzent, D Kupfer und Eis), drei Tasten (1 Schrift leuchtet, 2 Schiene, 3 Licht am Rand), VALUES in den Spalten des Rasters.
