@@ -236,6 +236,21 @@ pub trait DrumPads {
     fn midi_note(&self, pad: usize) -> Option<u8>;
     /// Pad `pad`'s custom name, "" for none: what `Set Name` starts from.
     fn custom_name(&self, pad: usize) -> &str;
+    /// The one line of the row's header ([`crate::ui::drums::lane_title`]).
+    fn title(&self, pad: usize) -> &str {
+        self.names(pad).0
+    }
+    /// The row's sample by its full name, for the lower block's head.
+    fn sample(&self, pad: usize) -> &str {
+        match self.names(pad) {
+            (name, "") => name,
+            (_, sample) => sample,
+        }
+    }
+    /// The row's own colour, `None` for the channel's.
+    fn color(&self, _pad: usize) -> Option<Color32> {
+        None
+    }
 }
 
 /// What the user did this frame. [`StepSeqView::apply`] makes the song edit.
@@ -394,6 +409,11 @@ pub enum StepAction {
     LoadSample {
         pad: u8,
     },
+    /// The lane's colour, `None` for its kind's.
+    SetColor {
+        pad: u8,
+        color: Option<[u8; 3]>,
+    },
     /// The `+` add-drum button: the host opens the sample picker, whose pick adds a pad. No edit here.
     AddDrum,
     /// The row menu's `Load Drumset` and `Save Drumset`: the host opens the drumset picker, or the `Save Drumset` dialog.
@@ -405,6 +425,8 @@ pub enum StepAction {
 /// The modal thing on top of the grid, if any.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Overlay {
+    /// The colours for this row's lane.
+    Color(usize),
     /// The row menu, opened at `at`.
     Menu {
         row: usize,
@@ -659,8 +681,9 @@ struct RowLook<'a> {
     shades: [Color32; 3],
     bg: Color32,
     text: Color32,
-    ink: Color32,
-    tints: [[Rgba; 3]; 2],
+    /// Each row's colour ([`lane_rgba`]).
+    inks: Vec<Rgba>,
+    colors: &'a crate::theme::ThemeColors,
     prop: Prop,
     t: f32,
     now: f64,
@@ -740,6 +763,18 @@ fn header_pulse(ui: &Ui, id: Id, down: bool) -> f32 {
     pulse_growth(ui, id.with("header"), down)
 }
 
+/// The colour of row `row`: its lane's own, else the channel's `ink`.
+pub(crate) fn lane_ink(pads: &dyn DrumPads, row: usize, ink: Color32) -> Color32 {
+    let own = (row < pads.count()).then(|| pads.color(row)).flatten();
+    own.unwrap_or(ink)
+}
+
+/// [`lane_ink`] in the theme's own precision.
+pub(crate) fn lane_rgba(pads: &dyn DrumPads, row: usize, color: Rgba) -> Rgba {
+    let own = (row < pads.count()).then(|| pads.color(row)).flatten();
+    own.map_or(color, Rgba::from)
+}
+
 /// The row headers in `l`, with ids from `id`: pad name over sample name. The current row's (`selected`) is filled with
 /// the channel colour `ink` and its texts are `moduleFill`; it grows while pressed (`press`), over the grid. The others
 /// have no fill and channel-coloured texts. The mixer's strip row right of each header is `moduleFill`. The level
@@ -765,6 +800,7 @@ pub(crate) fn row_headers(
     for row in l.visible_rows() {
         let header = l.header(row);
         let selected = row == *current;
+        let ink = lane_ink(pads, row, ink);
         let mut response = ui.interact(header, id.with(("row", row)), Sense::click());
         let long = gesture::long_press(ui, &mut response, m);
         // The strip row right of the header, under the mixer's page: `moduleFill`, on which an off strip disc is unseen.
@@ -785,16 +821,19 @@ pub(crate) fn row_headers(
             painter.rect_filled(edge, 0.6 * m.t(), ink);
         }
         let fallback;
-        let (name, sample) = if row < pads.count() {
-            pads.names(row)
+        let name = if row < pads.count() {
+            pads.title(row)
         } else {
             fallback = format!("Pad {}", row + 1);
-            (fallback.as_str(), "")
+            fallback.as_str()
         };
-        let color = gear::ink(cx, if selected { 1.0 } else { 0.62 });
-        // The drum mixer strip's header lines, kept to the header.
+        // The kind of drum in the lane's colour; the sample's full name stands in the lower block's head.
+        let color = match selected {
+            true => ink,
+            false => ink.lerp_to_gamma(gear::floor(cx), 0.25),
+        };
         let clip = painter.with_clip_rect(header);
-        header_names(&clip, m, header, name, sample, color);
+        header_names(&clip, m, header, name, "", color);
         // The level meters: vertical at the header's edge, horizontal under the page once the mixer is out (in the
         // room the strip controls' 75 % high layer leaves at the bottom of the row).
         let full = fold.c == 1.0;
@@ -1073,8 +1112,8 @@ impl StepSeqView {
             shades: [0.02, 0.1, -0.3].map(|t| gear::shade(cx, t)),
             bg,
             text,
-            ink,
-            tints: hit_tints(colors, color, prop),
+            inks: (0..rows).map(|row| lane_rgba(pads, row, color)).collect(),
+            colors,
             prop,
             t: m.t(),
             now,
@@ -1144,12 +1183,14 @@ impl StepSeqView {
             crate::app::live::steps(ui, cx, song, (&l, sig), key, selection, self.covered);
         }
         // Row headers: pad name over sample name, and the long press's row menu.
+        let was = self.fold.open;
         let heads = (&mut self.selected, &mut self.press, &mut self.fold);
         if let Some((row, at)) =
             row_headers(ui, &painter, cx, id(), &l, pads, &self.levels, ink, heads)
         {
             self.overlay = Some(Overlay::Menu { row, at });
         }
+        self.deck.header_tap(was, &mut self.fold);
 
         // The marquee: a square growing while a touch is held on an empty step, then the box.
         let marquee = match (self.boxing, self.touch) {
@@ -1265,9 +1306,10 @@ impl StepSeqView {
         if let Some(split) = split {
             let fallback = format!("Pad {}", self.selected + 1);
             let name = match self.selected < pads.count() {
-                true => pads.names(self.selected).0,
+                true => pads.sample(self.selected),
                 false => fallback.as_str(),
             };
+            let ink = lane_ink(pads, self.selected, ink);
             self.deck.tabs(ui, cx, split, true, name, ink);
             if let (Some(page), deck::Page::Groove) = (split.page, self.deck.page) {
                 let pad = u8::try_from(self.selected).unwrap_or(0);
@@ -1279,7 +1321,10 @@ impl StepSeqView {
             }
         }
         let graph = match graph_rect {
-            Some(strip) => self.graph_lane(ui, cx, strip, &l, clip, (color, sig, loop_beats)),
+            Some(strip) => {
+                let color = lane_rgba(pads, self.selected, color);
+                self.graph_lane(ui, cx, strip, &l, clip, (color, sig, loop_beats))
+            }
             None => {
                 (self.graph_drag.take()).and_then(|(_, sent)| sent.then_some(StepAction::GraphEnd))
             }
@@ -1355,6 +1400,7 @@ impl StepSeqView {
     ///   2t below its top and each next 3t lower.
     fn paint_row(&self, painter: &Painter, l: &Layout, row: usize, grow: f32, look: &RowLook) {
         let band = l.cell(row, 0).y_range().expand(grow / 2.0);
+        let color = (look.inks.get(row).copied()).unwrap_or_else(|| Color32::GRAY.into());
         for step in l.visible_steps() {
             let cell = Rect::from_x_y_ranges(l.cell(row, step).x_range(), band);
             let shade = if (step as f64) < look.loop_steps {
@@ -1397,8 +1443,11 @@ impl StepSeqView {
             let selected = self.selection.contains(&at);
             let value = look.prop.get(&e).unwrap_or(0);
             let fill = match selected {
-                true => hit_color(&look.tints, look.prop, value, true),
-                false => lit_hit(look.bg, look.ink, look.prop, value),
+                true => {
+                    let tints = hit_tints(look.colors, color, look.prop);
+                    hit_color(&tints, look.prop, value, true)
+                }
+                false => lit_hit(look.bg, color.to_color32(), look.prop, value),
             };
             // A repeat of the pad's cycle is the same hit, paler.
             let fill = if own.is_some() || beyond {
@@ -1899,7 +1948,10 @@ impl StepSeqView {
                 }
                 return;
             }
-            StepAction::Rename { .. } | StepAction::SetMidiNote { .. } | StepAction::GraphEnd => {
+            StepAction::Rename { .. }
+            | StepAction::SetColor { .. }
+            | StepAction::SetMidiNote { .. }
+            | StepAction::GraphEnd => {
                 return;
             }
             _ => {}
@@ -2135,6 +2187,17 @@ pub(crate) fn overlays(
             }
             None
         }
+        Overlay::Color(row) => {
+            let current = (row < pads.count()).then(|| pads.color(row)).flatten();
+            let (close, picked) = color_prompt(ctx, id().with("lane color"), rect, current, cx);
+            if !close && picked.is_none() {
+                *overlay = Some(Overlay::Color(row));
+            }
+            picked.map(|color| StepAction::SetColor {
+                pad: row as u8,
+                color,
+            })
+        }
         Overlay::Rename { row, mut text } => {
             let result = name_prompt(ctx, id().with("rename"), rect, &mut text, cx);
             let action = result.selected.map(|()| StepAction::Rename {
@@ -2201,6 +2264,7 @@ fn pick(
         RowItem::RotateRight => return Some(StepAction::Rotate { pad, right: true }),
         RowItem::RotateLeft => return Some(StepAction::Rotate { pad, right: false }),
         RowItem::Delete => Overlay::ConfirmDelete(row),
+        RowItem::Color => Overlay::Color(row),
         RowItem::SetMidiNote => Overlay::LearnMidi(row),
         RowItem::SetName => Overlay::Rename {
             row,
@@ -2223,6 +2287,8 @@ enum RowItem {
     SaveDrumset,
     Clone,
     Delete,
+    /// The lane's own colour ([`Overlay::Color`]).
+    Color,
     /// Stores no note (−1): picking it returns `StepAction::SetMidiNote { note: None }`. Shows only for a pad with a
     /// stored note (`DrumPads::midi_note`, the kit's `SamplerSlot::midi_note` / `SlotFileState.midi_key`); a pad
     /// without one gets [`Self::SetMidiNote`] in its place (`row_menu`).
@@ -2265,6 +2331,7 @@ fn row_menu(rows: usize, midi_note: Option<u8>) -> Vec<PopupItem<RowItem>> {
             None => item(SetMidiNote, "Set MIDI Note"),
         },
         item(SetName, "Set Name"),
+        item(Color, "Color"),
     ]);
     let keep = |id, label| PopupItem {
         keep_open: true,
@@ -2391,6 +2458,70 @@ fn swing_popup(
         })
         .inner;
     (close, at_rest)
+}
+
+/// The lane's colour picker: a plate in the middle of `bounds` with the colours and `AUTO`, the kind's own. Returns whether
+/// it closes without a pick (Escape, a tap outside), and the pick (`None` in it for `AUTO`).
+fn color_prompt(
+    ctx: &Context,
+    id: Id,
+    bounds: Rect,
+    current: Option<Color32>,
+    cx: &UiCtx,
+) -> (bool, Option<Option<[u8; 3]>>) {
+    use crate::ui::drums::LANE_COLORS;
+    const COLUMNS: usize = 5;
+    let m = cx.m;
+    let (cell, pad) = (m.u(2.3), m.u(0.4));
+    let rows = LANE_COLORS.len().div_ceil(COLUMNS);
+    let size = vec2(
+        COLUMNS as f32 * cell + 2.0 * pad,
+        rows as f32 * cell + m.u(1.9) + 2.0 * pad,
+    );
+    let rect = Rect::from_center_size(bounds.center(), size);
+    let close = crate::ui::close_pressed(ctx) | backdrop(ctx, id);
+    let picked = Area::new(id)
+        .order(Order::Foreground)
+        .fixed_pos(rect.min)
+        .constrain(false)
+        .fade_in(false)
+        .show(ctx, |ui| {
+            ui.allocate_exact_size(rect.size(), Sense::click());
+            let painter = ui.painter().clone();
+            gear::plate(&painter, cx, rect, m.u(0.3));
+            let mut picked = None;
+            for (k, &[r, g, b]) in LANE_COLORS.iter().enumerate() {
+                let at = vec2((k % COLUMNS) as f32, (k / COLUMNS) as f32) * cell;
+                let seat = Rect::from_min_size(rect.min + vec2(pad, pad) + at, vec2(cell, cell));
+                let color = Color32::from_rgb(r, g, b);
+                let (centre, radius) = (seat.center(), 0.36 * cell);
+                painter.circle_filled(centre, radius + m.u(0.12), gear::floor(cx));
+                painter.circle_filled(centre, radius, color);
+                if current == Some(color) {
+                    let ring = egui::Stroke::new(m.t(), gear::ink(cx, 1.0));
+                    painter.circle_stroke(centre, radius + m.u(0.12), ring);
+                }
+                if ui.interact(seat, id.with(k), Sense::click()).clicked() {
+                    picked = Some(Some([r, g, b]));
+                }
+            }
+            let auto = Rect::from_min_max(
+                pos2(rect.left() + pad, rect.bottom() - pad - m.u(1.7)),
+                rect.max - vec2(pad, pad),
+            );
+            gear::raised(&painter, cx, auto, None);
+            let (centre, ink) = (Align2::CENTER_CENTER, gear::ink(cx, 1.0));
+            gear::label(&painter, cx, auto, centre, "AUTO", 9, ink);
+            if ui.interact(auto, id.with("auto"), Sense::click()).clicked() {
+                picked = Some(None);
+            }
+            if picked.is_some() {
+                crate::haptics::fine(ui.ctx());
+            }
+            picked
+        })
+        .inner;
+    (close, picked)
 }
 
 /// The `Set Name` prompt: a modal box in the popup style (`text` fill, `background` ink) with the title and a

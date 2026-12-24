@@ -203,7 +203,7 @@ pub(super) fn paint_lamp(painter: &Painter, cx: &UiCtx, at: Pos2, light: Option<
 }
 
 /// A soft light under something lit.
-fn glow(painter: &Painter, rect: Rect, radius: f32, reach: f32, color: Color32) {
+pub fn glow(painter: &Painter, rect: Rect, radius: f32, reach: f32, color: Color32) {
     const RINGS: usize = 6;
     for k in 1..=RINGS {
         let e = reach * k as f32 / RINGS as f32;
@@ -356,7 +356,12 @@ pub(super) fn slider(
         len: track.width(),
         horizontal: true,
     };
-    let (response, v) = drag_control(ui, cx, c, value, law, &display);
+    // It writes its value itself, but for the one with a scale.
+    let written = Control {
+        value_text: !c.own_scale,
+        ..*c
+    };
+    let (response, v) = drag_control(ui, cx, &written, value, law, &display);
     let painter = ui.painter();
     let rest: f32 = match (c.bipolar, c.mirrored) {
         (true, _) => 0.5,

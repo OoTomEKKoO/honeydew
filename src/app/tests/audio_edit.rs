@@ -202,6 +202,9 @@ fn screen_metrics() -> (egui::Rect, Metrics) {
 #[test]
 fn normalize_over_a_quiet_range_writes_a_float_wav_whose_peak_is_1() {
     let mut rig = quiet_rig();
+    let view = crate::ui::automation::geom::View::initial(None, U);
+    rig.app.slots.audio_editor.editor.set_view((1, 0, 1), view);
+    rig.frame(vec![]);
     // Through the editor: a ruler range over beats 1 … 2, its `+`, then `Normalize`.
     let (screen, m) = screen_metrics();
     // Under the playlist (`ui::split`, settled at f = 0).
@@ -658,6 +661,9 @@ fn the_audio_editors_saved_view_follows_its_channel_and_goes_with_its_clip() {
     rig.slide_split();
     rig.frame(vec![]);
     assert_eq!(rig.app.nav.view, View::AudioEditor(1));
+    let view = crate::ui::automation::geom::View::initial(None, U);
+    rig.app.slots.audio_editor.editor.set_view((1, 0, 1), view);
+    rig.frame(vec![]);
     // Panned two beats on (128 points a beat) on the ruler band.
     let grid = (rig.ctx)
         .read_response(egui::Id::new("audio_editor").with("grid"))

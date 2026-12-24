@@ -570,6 +570,8 @@ pub struct AudioEditor {
     pub snap: Snap,
     /// Each clip's view, by (channel, lane, clip id).
     pub(crate) views: HashMap<At, View>,
+    /// The clip whose view still fits itself to the editor ([`View::fitted`]).
+    fitting: Option<At>,
     /// One flag per point of the current lane, and the clip, lane and points they belong to: anything else is an
     /// outside change (another clip, an undo), which drops the selection and any gesture.
     sel: Vec<bool>,
@@ -612,6 +614,18 @@ impl AudioEditor {
         let pts = find(song, *at).map_or_else(Vec::new, |(_, c)| points::points(c, key));
         self.sel = crate::app::live::follow(seen, &self.sel, &pts, |p| p.tick);
         *seen = pts;
+    }
+
+    /// The clip's view as a user's own, for tests that work at a set zoom.
+    #[cfg(test)]
+    pub(crate) fn set_view(&mut self, at: At, view: View) {
+        self.fitting = None;
+        self.views.insert(at, view);
+    }
+
+    /// The editor closes: the next opening shows its clip whole again.
+    pub(crate) fn refit(&mut self) {
+        self.views.clear();
     }
 
     /// Follows every clip's view and the selection's clip to `track(channel, lane)` after channels or tracks moved;
@@ -696,8 +710,40 @@ impl AudioEditor {
         // two zoom it there; the wheel zooms it over the ruler and the grid, where a trackpad pinch zooms it too.
         // Views of gone clips go.
         (self.views).retain(|&clip, _| find(song, clip).is_some());
-        let view = (self.views.get(&at).copied()).unwrap_or_else(|| View::initial(None, u));
         let loop_beats = clip.loop_len_beats;
+        // A clip that opens shows whole: its loop, and its sample where that runs on past it. It keeps to that while the
+        // editor grows to its size and the sample loads, until the first touch or zoom, when the view is the user's.
+        if !self.views.contains_key(&at) {
+            self.fitting = Some(at);
+        }
+        let touched = ui.input(|i| {
+            let on = i.pointer.latest_pos().is_some_and(|p| rect.contains(p));
+            i.pointer.any_down() && on
+        });
+        if touched || self.fitting != Some(at) {
+            self.fitting = None;
+        }
+        let view = match self.views.get(&at) {
+            Some(&view) if self.fitting.is_none() => view,
+            _ => {
+                let length = (clip.file.sample.as_deref().zip(sample)).map_or(0.0, |(slot, s)| {
+                    let stretch = self.preview_stretch(s, song.tempo_bpm, slot);
+                    let wave = Wave::new(
+                        s.frames(),
+                        s.sample_rate,
+                        song.tempo_bpm,
+                        slot.params[2],
+                        stretch,
+                        slot.file.reverse,
+                    );
+                    match wave.per_beat > 0.0 && wave.end().is_finite() {
+                        true => wave.end(),
+                        false => 0.0,
+                    }
+                });
+                View::fitted(loop_beats.max(length), f.grid.width(), u, sig)
+            }
+        };
         let mut axes = [geom::axis(view, u, sig, loop_beats, f.grid), Axis::OFF];
         let was = axes[X];
         let options = scroller::Options {
@@ -713,6 +759,9 @@ impl AudioEditor {
         // The gestures: the grid's first, then the widgets over it.
         let grid = ui.interact(f.grid, id.with("grid"), Sense::click_and_drag());
         crate::ui::focus::register(ui, grid.id, grid.rect, crate::ui::focus::Kind::Container);
+        if report.scrolled[X] || report.zoomed[X] {
+            self.fitting = None;
+        }
         self.views.insert(at, view);
         let origin = region::clip_origin(Some(clip));
         let slot = clip.file.sample.as_deref();

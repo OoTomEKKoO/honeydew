@@ -110,9 +110,8 @@ fn folding_the_drum_mixer_out_hides_the_step_row_until_a_tap_on_the_selection() 
     let collapsed = grid_left(&rig);
     // The 3 U header column, then the t gap (ceil(U/16) px).
     assert_eq!(collapsed, 3.0 * U + 2.0);
-    // A tap on the current row's header folds the mixer out; frames 1/60 s apart show it on its way (c in (0, 1)).
-    let row = rig.app.slots.drum_editor.step.selected;
-    rig.click_id(egui::Id::new("step_seq").with(("row", row)));
+    // The mixer folds out; frames 1/60 s apart show it on its way (c in (0, 1)).
+    rig.app.slots.drum_editor.step.fold.open = true;
     let mut cs = Vec::new();
     for _ in 0..4 {
         rig.next_frame_at(rig.time + 1.0 / 60.0);

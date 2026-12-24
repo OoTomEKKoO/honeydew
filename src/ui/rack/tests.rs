@@ -5219,3 +5219,21 @@ fn a_portrait_rack_leaves_the_song_its_room() {
     // Between the half and the full place the view keeps its size: the sheet passes over it.
     assert_eq!(regions(0.9).editor, r.editor);
 }
+
+/// Mapping a Snake's Custom page at rest gives it a wave to hear at once; one with values of its own keeps them.
+#[test]
+fn a_mapped_snake_at_rest_gets_a_first_wave() {
+    use honeydew_audio::snake as s;
+    let mut snake = ModuleInstance::new(s::SNAKE, 1);
+    waken_custom(&mut snake);
+    let steps = s::CUSTOM..s::CUSTOM + s::CELLS;
+    let woken = snake.params[steps.clone()].to_vec();
+    assert!(woken.iter().any(|&v| v > 0.85) && woken.iter().any(|&v| v < 0.15));
+    assert_eq!(snake.params[s::MOD_AMOUNT], 0.75);
+    snake.params[s::MOD_AMOUNT] = 0.2;
+    snake.params[steps.clone()].fill(0.5);
+    snake.params[s::CUSTOM + 3] = 0.8;
+    let own = snake.params.clone();
+    waken_custom(&mut snake);
+    assert_eq!(snake.params, own);
+}

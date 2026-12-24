@@ -31,6 +31,13 @@ pub struct Rgba {
     pub a: f32,
 }
 
+impl From<Color32> for Rgba {
+    fn from(c: Color32) -> Self {
+        let [r, g, b, a] = c.to_srgba_unmultiplied().map(|v| f32::from(v) / 255.0);
+        Self { r, g, b, a }
+    }
+}
+
 impl Rgba {
     pub const fn rgb(r: f32, g: f32, b: f32) -> Self {
         Self { r, g, b, a: 1.0 }

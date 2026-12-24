@@ -679,6 +679,77 @@ pub fn spacer_wave(
     }
 }
 
+/// How many seconds a window over all of `slot`'s sample `wave` stands for: the longer of the sample and its stretched
+/// length ([`spacer_wave`]'s time line).
+pub fn wave_seconds(wave: &Waveform, slot: &SamplerSlot) -> f64 {
+    let rate = f64::from(wave.data.sample_rate.max(1));
+    wave.data.frames() as f64 / rate * stretch_of(slot).max(1.0)
+}
+
+/// The sample of the drum editor's `SAMPLE` page over `rect`: one closed shape about the middle, quiet as it lies in the
+/// file and lit as high as `gain` lets it through (at a share of the width, 0 … 1): what is lit is heard.
+pub fn gear_wave(
+    painter: &Painter,
+    rect: Rect,
+    (wave, slot): (&Waveform, &SamplerSlot),
+    ink: Color32,
+    gain: &dyn Fn(f32) -> f32,
+    m: &Metrics,
+) {
+    let px = 1.0 / m.ppp();
+    let (x0, width) = pixel_columns(rect, m);
+    let frames = wave.data.frames();
+    let stretch = stretch_of(slot);
+    let shown = ((width as f64 * stretch / stretch.max(1.0)).round() as usize).max(1);
+    let fit = Wave {
+        frames,
+        per_beat: 1.0,
+        reversed: slot.file.reverse,
+    };
+    let mut peaks = vec![0.0f32; shown];
+    for (samples, summary) in wave.channels() {
+        let cols = columns(
+            samples,
+            summary,
+            fit,
+            0.0,
+            frames as f64 / shown as f64,
+            shown,
+        );
+        for (peak, (low, high)) in peaks.iter_mut().zip(cols) {
+            *peak = peak.max(f32::max(high, -low));
+        }
+    }
+    // The outline runs over its neighbours' mean, so that it reads as a shape and not as a comb.
+    let smooth = |i: usize| {
+        let near = &peaks[i.saturating_sub(2)..(i + 3).min(shown)];
+        0.5 * peaks[i] + 0.5 * near.iter().sum::<f32>() / near.len() as f32
+    };
+    let (cy, half) = (rect.center().y, 0.5 * rect.height());
+    let (dim, edge) = (ink.gamma_multiply(0.2), ink.gamma_multiply(0.55));
+    let mut mesh = Mesh::default();
+    let mut shape = |height: &dyn Fn(usize) -> f32, middle: Color32, outer: Color32| {
+        let base = mesh.vertices.len() as u32;
+        for i in 0..shown {
+            let (x, h) = (x0 + (i as f32 + 0.5) * px, height(i).max(0.5 * px));
+            mesh.colored_vertex(eframe::egui::pos2(x, cy - h), outer);
+            mesh.colored_vertex(eframe::egui::pos2(x, cy), middle);
+            mesh.colored_vertex(eframe::egui::pos2(x, cy + h), outer);
+        }
+        for i in 1..shown as u32 {
+            let (a, b) = (base + 3 * (i - 1), base + 3 * i);
+            for k in 0..2 {
+                mesh.add_triangle(a + k, b + k, a + k + 1);
+                mesh.add_triangle(b + k, b + k + 1, a + k + 1);
+            }
+        }
+    };
+    shape(&|i| smooth(i).min(1.0) * half, dim, dim);
+    let through = |i: usize| gain((i as f32 + 0.5) / width.max(1) as f32).clamp(0.0, 1.0);
+    shape(&|i| smooth(i).min(1.0) * half * through(i), edge, ink);
+    painter.add(mesh);
+}
+
 /// A drum value area's centre band: 1 U tall across `values` at its centre.
 fn band(values: Rect, m: &Metrics) -> Rect {
     let cy = values.center().y;

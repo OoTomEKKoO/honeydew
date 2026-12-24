@@ -394,6 +394,7 @@ fn the_row_menu_is_the_spec_table() {
             (0, 4, "Delete", false, false),
             (0, 5, "Reset MIDI Note", false, false),
             (0, 6, "Set Name", false, false),
+            (0, 7, "Color", false, false),
             (1, 0, "Fill every step", false, false),
             (1, 1, "Fill each 2 step", false, false),
             (1, 2, "Fill each 4 step", false, false),
@@ -421,7 +422,8 @@ fn reset_midi_note_needs_a_note_and_delete_a_second_row() {
             "Clone",
             "Delete",
             "Set MIDI Note",
-            "Set Name"
+            "Set Name",
+            "Color"
         ]
     );
     let disabled = |menu: &[PopupItem<RowItem>], label: &str| {
@@ -1033,9 +1035,14 @@ fn the_current_header_is_a_lit_plate_with_bright_texts_the_others_are_dim() {
     assert!(rig.header_light(0).is_some());
     assert!(rig.header_light(1).is_none());
     let color = |name: &str| rig.texts().into_iter().find(|t| t.0 == name).unwrap().1;
-    for (row, (pad, sample, _)) in kit().0.into_iter().enumerate() {
-        let want = in_gear(|cx| gear::ink(cx, if row == 0 { 1.0 } else { 0.62 }));
-        assert_eq!((color(pad), color(sample)), (want, want), "row {row}");
+    // Without a kit's own colours the names are in the channel's, the ones not worked on dimmed into the floor.
+    let ink = channel_color(rig.channel().hue, &theme_by_id(0)).to_color32();
+    for (row, (pad, ..)) in kit().0.into_iter().enumerate() {
+        let want = match row {
+            0 => ink,
+            _ => in_gear(|cx| ink.lerp_to_gamma(gear::floor(cx), 0.25)),
+        };
+        assert_eq!(color(pad), want, "row {row}");
     }
 }
 
@@ -1748,7 +1755,7 @@ fn rows_without_a_kit_pad_get_a_plain_name() {
             _ => None,
         })
         .collect();
-    for name in ["Kick", "808 Kick", "Clap", "Pad 5", "Pad 6"] {
+    for name in ["Kick", "Clap", "Pad 5", "Pad 6"] {
         assert!(
             texts.iter().any(|t| t.eq_ignore_ascii_case(name)),
             "{name}: {texts:?}"
@@ -1766,34 +1773,25 @@ fn a_lane_that_is_not_a_drum_lane_shows_nothing() {
 }
 
 #[test]
-fn row_headers_shrink_the_pad_name_and_truncate_the_sample_name() {
-    // The drum mixer strip header: both lines left-aligned 2 hairlines into the header and at most its width less 7
-    // hairlines; the pad name shrunk from 12 pt and centred on the row, the sample name truncated at 6 pt keeping 5
-    // tail characters, 0.5 U lower.
-    let sample = "A sample name wider than the header";
+fn a_row_header_names_the_lanes_kind_and_shrinks_it_to_the_header() {
+    // One line, 2 hairlines into the header, centred on the row, at most the header's width less 7 hairlines; the
+    // sample's own name is not on it.
     let mut rig = Rig::new(drums());
-    rig.kit.0[0] = ("Kick", sample, None);
-    rig.frame(vec![]);
-    let (h, t) = (rig.layout().header(0), metrics().t());
-    let boxes = rig.header_lines(h);
-    assert_eq!(boxes.len(), 2, "{boxes:?}");
-    for b in &boxes {
-        assert!(
-            (b.1.left() - (h.left() + 2.0 * t)).abs() < 1e-3,
-            "{b:?} in {h:?}"
-        );
-        assert!(b.1.width() <= h.width() - 7.0 * t, "{b:?}");
+    for (kind, size) in [("Kick", Some(24.0)), ("A kind wider than its header", None)] {
+        rig.kit.0[0] = (kind, "A sample name", None);
+        rig.frame(vec![]);
+        let (h, t) = (rig.layout().header(0), metrics().t());
+        let boxes = rig.header_lines(h);
+        assert_eq!(boxes.len(), 1, "{boxes:?}");
+        let line = &boxes[0];
+        assert!((line.1.left() - (h.left() + 2.0 * t)).abs() < 1e-3);
+        assert!(line.1.width() <= h.width() - 7.0 * t, "{line:?}");
+        assert!((line.1.center().y - h.center().y).abs() < 1e-3, "{line:?}");
+        match size {
+            Some(size) => assert_eq!((line.0.as_str(), line.2), (kind, size)),
+            None => assert!(line.2 < 24.0, "{line:?}"),
+        }
     }
-    let (kick, cut) = (&boxes[0], &boxes[1]);
-    assert_eq!((kick.0.as_str(), kick.2), ("Kick", 24.0));
-    assert!((kick.1.center().y - h.center().y).abs() < 1e-3, "{kick:?}");
-    let (head, tail) = cut.0.split_once("...").expect("an ellipsis");
-    assert!(sample.starts_with(head) && !head.is_empty(), "{cut:?}");
-    assert_eq!((tail, cut.2), ("eader", 12.0));
-    assert!(
-        (cut.1.center().y - (h.center().y + 0.5 * 32.0)).abs() < 1e-3,
-        "{cut:?}"
-    );
 }
 
 /// Twelve pads.
@@ -1916,12 +1914,10 @@ fn headers_span_the_pitch_and_their_lines_sit_on_the_middle_and_half_a_u_below()
                 "{pitch} U, row {row}"
             );
             let lines = rig.header_lines(h);
-            assert_eq!(lines.len(), 2, "{lines:?}");
-            let (pad, sample) = (&lines[0], &lines[1]);
-            assert_eq!(
-                (pad.0.as_str(), sample.0.as_str()),
-                (kit().0[row].0, kit().0[row].1)
-            );
+            // The kind alone: the sample's name is on the lower block's head.
+            assert_eq!(lines.len(), 1, "{lines:?}");
+            let pad = &lines[0];
+            assert_eq!(pad.0.as_str(), kit().0[row].0);
             for line in &lines {
                 assert!((line.1.left() - 2.0 * t).abs() < 1e-3, "{line:?}");
             }
@@ -1929,17 +1925,13 @@ fn headers_span_the_pitch_and_their_lines_sit_on_the_middle_and_half_a_u_below()
                 (pad.1.center().y - h.center().y).abs() < 1e-3,
                 "{pad:?} in {h:?}"
             );
-            assert!(
-                (sample.1.center().y - (h.center().y + 16.0)).abs() < 1e-3,
-                "{sample:?} in {h:?}"
-            );
         }
     }
 }
 
 #[test]
 fn no_header_line_is_clipped_at_2_u() {
-    // With the app's font, twelve rows: at 2 U both lines of every header in view fit inside it.
+    // With the app's font, twelve rows: at 2 U the line of every header in view fit inside it.
     let mut rig = Rig::new(pattern());
     crate::fonts::install(&rig.ctx);
     rig.kit = twelve();
@@ -1961,7 +1953,7 @@ fn no_header_line_is_clipped_at_2_u() {
         }
     }
     // Rows 0 to 7 are wholly in view.
-    assert_eq!(lines, 16);
+    assert_eq!(lines, 8);
 }
 
 #[test]

@@ -44,6 +44,20 @@ Branch `claude/exciting-johnson-fcsrtx`. Bilder der echten App: `cargo test --li
 - Die Tests sind an Höhen und Look angepasst. Bekannter Rest: Fader „Reference“ im Tuner hat wenig Weg.
 - Danach offen: Mixer EQ/Comp, Rack-Übersicht per Zwei-Finger-Zoom, Einrast-Plätze im Querformat, Editor klappt zu, wenn der angetippte Track keinen aktuellen Clip hat (`src/app.rs`).
 
+#### Rückmeldung dazu und Plan (24.12., alles grün: 4859 Tests, CI, wasm; neuere APK `7cb4a39`: Lauf 51600631650)
+- **Build 1 (gebaut, Rückmeldung offen):** Alles aus der Liste ist umgesetzt. Fundstellen: Lane-Farbe `lane_color`/`lane_title` in `src/ui/drums.rs`, gespeichert als Chunk `HDCl`; Menü „Color“ in `src/ui/step_seq/mod.rs`; Hüllkurve `envelope` und `envelope_points` in `src/ui/drums.rs`, Zeiten aus `crates/audio/src/drums.rs`; Wellenform `gear_wave` in `src/ui/graph_lane.rs`; Zoom `View::fitted`; Wert am Finger: `Control::value_text`. Zusätzlich: Snake Custom bekommt beim Mappen eine erste Welle und Amount +50 %, wenn beides noch neutral ist (Amount stand ab Werk auf 0 %, das war der Grund für „kein Effekt“). Entwürfe fürs neue Snake: `prototypes/snake/`.
+  Rest zum Aufräumen: Die alten Mixer-Streifen im Drum-Editor (`show_strips`, `Fold`) sind in der App nicht mehr erreichbar, der Code und seine Tests stehen noch.
+  1. Snake: leuchtende Lampe überlappt den Seitennamen.
+  2. Drum-Sequencer: altes Aufklappen der Reihen-Köpfe weg; Kopf zeigt nur den Typ (Farbe wie die Kategorie im Browser), der volle Sample-Name steht unten rechts im Block-Kopf.
+  3. Drum-Lanes mit eigener Farbe: automatisch die Farbe des Typs, ein zweiter gleicher Typ bekommt einen anderen Ton, von Hand per Lang-Drücken.
+  4. SAMPLE-Seite: Wellenform schöner, Hüllkurve beginnt am echten Start und folgt der echten Zeit, größere Griffe. **Keine** eigenen Regler, **keine** neue Seite, Knobs **nicht** kleiner (passt sonst nicht).
+  5. Wert am Finger weg, wo der Wert schon am Regler steht.
+  6. Audio-Clips öffnen im Editor auf ganzer Breite (wie MIDI und Automation).
+  7. Sting: Envelope noch immer nicht ganz sichtbar, der Attack fällt links heraus.
+- **Snake neu denken (erst Bilder):** Kern bleibt der bekannte Schlangen-Sequencer (4×4, Richtungen), dazu eigene kreative Ideen, ganz nach unseren Regeln. Custom: MAP-Knopf (Ziel antippen), Modulation am Zielregler sichtbar, nach dem Mappen sofort hörbar (heute sind alle Custom-Werte neutral, daher kein Effekt).
+- **Höhen-Regel präzisiert:** nur noch halbe Höhe (eine Einheit) oder doppelte (zwei Einheiten, wie Sting, weil mehrere Seiten). Module, die abweichen, später mit Ideen verdichten, z. B. Wavetable Osc auf halbe Höhe.
+- **Danach, jeweils erst Bilder:** (1) Playlist + Transportleiste, (2) Mixer mit EQ/Comp, (3) Piano Roll + Audio-Editor, (4) Menüs + Browser. An/Aus-Knopf bleibt, wie er ist.
+
 ### TESTBUILD „Neuer Sting + Rack zum Einrasten“ (24.12., vom Besitzer mit „So bauen“ freigegeben; auf dem Handy getestet: Notenfeld flüssig, Aufbau genau richtig, Look für ALLE Module, Rack super)
 - Offen aus dem Feedback (24.12.): (1) FX-Knobs MIX 1–4 sind unklar (sie sind der Effekt-Anteil der Plätze 1–4, nach dem Effekt benennen); (2) obere Ecken des unteren Sting-Blocks: schwarze Eckchen hinter der Rundung, soll aus einem Guss sein; (3) Rack-Kopfzeile, Modul-Köpfe und Rest des Racks sind noch alt und sollen in den neuen Look; (4) danach alle Module.
 - Entscheidungen: Farbe ist Funktion (`theme.rs`, `Accent`, gilt app-weit), Tasten in einer Schiene, Knobs mit Metallrand und Leuchtstrichen, Slider „Riffel“. Zeichen-Bausteine in `src/ui/widgets/gear.rs`; eine Karte bekommt sie mit `Panel::gear()`.

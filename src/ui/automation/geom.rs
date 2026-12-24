@@ -217,6 +217,16 @@ impl View {
         }
     }
 
+    /// `beats` beats from the start across a grid `width` wide, within the zoom limits.
+    pub fn fitted(beats: f64, width: f32, u: f32, sig: TimeSig) -> Self {
+        let [low, high] = zoom_limits(u, sig);
+        let beat_w = (f64::from(width) / beats.max(1e-3)) as f32;
+        Self {
+            beat_w: beat_w.clamp(low, high),
+            ..Self::initial(None, u)
+        }
+    }
+
     /// The time axis of a grid whose left edge is at `grid_left`.
     pub fn axis(self, grid_left: f32) -> TimeAxis {
         TimeAxis {

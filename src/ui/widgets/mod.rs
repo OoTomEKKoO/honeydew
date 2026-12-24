@@ -429,8 +429,8 @@ fn through_index(
 
 /// Interaction of a knob or slider: primary-button drag by `law`, double-tap reset and the parameter menu. Returns the response, marked changed
 /// when the user moved `value`, and the value to draw ([`clean`]: an untouched NaN or out-of-range value is drawn
-/// as the default or the nearest end and left as it is). While dragged it shows the value bubble with `text` of the
-/// value ([`bubble`]).
+/// as the default or the nearest end and left as it is). While dragged a control that does not write its value itself
+/// ([`Control::value_text`]) shows the value bubble with `text` of the value ([`bubble`]).
 fn drag_control(
     ui: &mut Ui,
     cx: &UiCtx,
@@ -516,7 +516,8 @@ fn drag_control(
         Some(p) if dragged => Some((p, ui.input(|i| i.any_touches()))),
         _ => finger.map(|h| (h.last, true)),
     };
-    if let Some((at, touch)) = at {
+    // A control with its value written on it needs no second one at the finger.
+    if let Some((at, touch)) = at.filter(|_| !c.value_text) {
         bubble::show(ui.ctx(), cx, at, touch, text(v));
     }
     response.widget_info(|| WidgetInfo::slider(!c.disabled, f64::from(v), c.label));

@@ -86,6 +86,9 @@ fn rig_on(screen: egui::Vec2, lane: usize) -> Rig {
         rig.frame(vec![]);
     }
     rig.app.slots.audio_editor.editor.lane = lane;
+    // The gestures below are measured at 4 U a beat.
+    let view = crate::ui::automation::geom::View::initial(None, rig.u());
+    rig.app.slots.audio_editor.editor.set_view((1, 0, 1), view);
     for _ in 0..200 {
         rig.frame(vec![]);
         if lane < 3 || rig.app.slots.audio_editor.editor.tools.ready() {

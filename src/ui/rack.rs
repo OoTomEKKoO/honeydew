@@ -966,6 +966,30 @@ fn card_menu(minimized: bool, type_id: u16, full: bool, keyed: bool) -> Vec<Popu
     .collect()
 }
 
+/// A new Snake's Custom page would move its new target by nothing: its Amount is 0 % and every step is at rest. What is
+/// still at rest is woken, so that a mapping is heard at once: the Amount to +50 %, the steps to a wave to work on, one
+/// rise and fall over the grid.
+fn waken_custom(module: &mut ModuleInstance) {
+    use honeydew_audio::snake as s;
+    if module.type_id != s::SNAKE {
+        return;
+    }
+    if let Some(amount) = module.params.get_mut(s::MOD_AMOUNT)
+        && (*amount - 0.5).abs() < 1e-3
+    {
+        *amount = 0.75;
+    }
+    let Some(steps) = module.params.get_mut(s::CUSTOM..s::CUSTOM + s::CELLS) else {
+        return;
+    };
+    if steps.iter().all(|v| (v - 0.5).abs() < 1e-3) {
+        for (i, v) in steps.iter_mut().enumerate() {
+            let turn = i as f32 / s::CELLS as f32 * std::f32::consts::TAU;
+            *v = 0.5 + 0.4 * turn.sin();
+        }
+    }
+}
+
 /// A Modulator's ≡ menu items after [`card_menu`]'s, under `Sidechain`: `Modulate recent control`, enabled while there
 /// is a recent control, and `Clear target`, while it has one. A `controller` plugin's (0.4.9: its output
 /// drives the param, `audio_engine::modulation`), which has no `Sidechain`, are `Link recent control` and `Clear
@@ -3931,6 +3955,9 @@ impl RackPanel {
                 if let Some((target, _)) = level.and_then(|m| modules[m].params.get(i)) {
                     let to = Some((channel.id, *target));
                     actions.replace_song |= retarget(&mut channel.file.modulations, id, slot, to);
+                    if let Some(snake) = channel.rack.get_mut(id) {
+                        waken_custom(snake);
+                    }
                 }
                 close = true;
             }

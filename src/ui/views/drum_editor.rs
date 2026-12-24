@@ -74,6 +74,14 @@ impl DrumPads for DrumKit {
         self.slot_on_pad(pad)
             .map_or("", |s| s.file.custom_pad_name.as_str())
     }
+
+    fn title(&self, pad: usize) -> &str {
+        self.slot_on_pad(pad).map_or("", drums::lane_title)
+    }
+
+    fn color(&self, pad: usize) -> Option<egui::Color32> {
+        Some(drums::lane_color(self, pad))
+    }
 }
 
 /// The kit side of a row action on slot (row) `pad`. Clone and Delete shift the later slots, and the `PADS` map with
@@ -97,6 +105,11 @@ fn edit_kit(kit: &mut DrumKit, action: &StepAction) {
         StepAction::Rename { pad, name } => {
             if let Some(slot) = kit.slots.get_mut(usize::from(*pad)) {
                 slot.file.custom_pad_name.clone_from(name);
+            }
+        }
+        StepAction::SetColor { pad, color } => {
+            if let Some(slot) = kit.slots.get_mut(usize::from(*pad)) {
+                slot.file.lane_color = *color;
             }
         }
         // `LINk` @8: the stored note, or none (0xFFFF).
@@ -385,6 +398,7 @@ pub fn show(state: &mut State, ui: &mut egui::Ui, app: &mut AppCtx, channel: usi
                 {
                     let painter = ui.painter_at(spacer);
                     let colors = &app.cx.theme.colors;
+                    let color = drums::lane_color(kit, row);
                     graph_lane::spacer_wave(&painter, spacer, (&wave, slot), (color, colors), m);
                 }
             }
@@ -396,17 +410,36 @@ pub fn show(state: &mut State, ui: &mut egui::Ui, app: &mut AppCtx, channel: usi
         false => (state.grid.deck.sample, state.grid.current),
     };
     if let Some(page) = page {
+        let color = drums::lane_color(kit, row);
         let read = sample_cache::reader(app.files);
         let wave = (kit.slots.get(row)).and_then(|s| app.audio.samples.waveform(s, &read));
-        let colors = &app.cx.theme.colors;
-        let draw = |painter: &egui::Painter, rect: Rect, slot: &crate::song::SamplerSlot| {
+        // Without a sample the envelope runs over half a second.
+        let time = match (&wave, kit.slots.get(row)) {
+            (Some(wave), Some(slot)) if wave.data.frames() > 0 => {
+                let window = graph_lane::wave_seconds(wave, slot);
+                let stretch = crate::ui::audio_editor::stretch_of(slot);
+                drums::WaveTime {
+                    window,
+                    sample: window * stretch / stretch.max(1.0),
+                }
+            }
+            _ => drums::WaveTime {
+                window: 0.5,
+                sample: 0.5,
+            },
+        };
+        let draw = |painter: &egui::Painter,
+                    rect: Rect,
+                    slot: &crate::song::SamplerSlot,
+                    gain: &dyn Fn(f32) -> f32| {
             if let Some(wave) = &wave {
-                let ink = color.gamma_multiply(0.6);
-                graph_lane::spacer_wave(painter, rect, (wave, slot), (ink, colors), m);
+                graph_lane::gear_wave(painter, rect, (wave, slot), color, gain, m);
             }
         };
         let drums = &mut state.drums;
-        let done = drums::show_sample(&mut ui, &app.cx, page, kit, row, drums, color, &links, draw);
+        let done = drums::show_sample(
+            &mut ui, &app.cx, page, kit, row, drums, color, &links, time, draw,
+        );
         actions.extend(done);
         if let Some(touch) = state.drums.touch.take() {
             state.touch = Some((channel, touch));

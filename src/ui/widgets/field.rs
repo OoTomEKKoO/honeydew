@@ -61,7 +61,12 @@ pub fn field(
         len: c.rect.width().max(m.u(TRAVEL)),
         horizontal: true,
     };
-    let (response, v) = drag_control(ui, cx, c, value, law, &text);
+    // It writes its value itself.
+    let written = Control {
+        value_text: true,
+        ..*c
+    };
+    let (response, v) = drag_control(ui, cx, &written, value, law, &text);
     let (r, corner) = (c.rect, m.u(0.35));
     let tile = colors.menu_fill.to_color32();
     let ink = colors.text.to_color32();

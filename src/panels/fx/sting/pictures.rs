@@ -137,6 +137,20 @@ fn lfo(params: &[f32], bank: usize, color: Color32) -> Picture {
     }
 }
 
+/// The share of the envelope's picture before the note starts.
+const RUN_UP: f32 = 0.08;
+
+/// The envelope `fine` (evenly spaced in time) as its picture shows it: a short flat run-up, so that the rise stands clear
+/// of the window's edge, and then a time line that is wide at the start and closes up towards the end, so that an attack
+/// of a few milliseconds is as easy to see as a fall of seconds.
+fn envelope(fine: &[f32]) -> Vec<f32> {
+    let last = fine.len().saturating_sub(1) as f32;
+    curve(|x| match (x - RUN_UP) / (1.0 - RUN_UP) {
+        t if t < 0.0 => 0.0,
+        t => fine[(t.powi(2) * last).round() as usize],
+    })
+}
+
 /// The SOUND page's row.
 pub(super) fn sound(
     ui: &mut Ui,
@@ -154,16 +168,12 @@ pub(super) fn sound(
     let color = |a: Accent| a.color(&cx.theme.colors);
     let bank = item_of(p[s::BANK], voice::BANKS.len()) as u8;
     let wave = curve(|x| 0.5 + 0.44 * voice::wave_picture(bank, p[s::WAVEFORM], p[11], 1.5 * x));
-    let mut fall = vec![0.0; POINTS];
     let bends = [p[s::ENV_CURVE], p[s::SMACK], p[s::ENV_ATTACK]];
     let shape = item_of(p[s::ENV_SHAPE], ENV_SHAPES.len()) as u8;
-    voice::env_picture(
-        p[5],
-        shape,
-        bends,
-        voice::env_span(p[5], p[s::ENV_ATTACK]),
-        &mut fall,
-    );
+    let mut fine = vec![0.0; 16 * POINTS];
+    let span = voice::env_span(p[5], p[s::ENV_ATTACK]);
+    voice::env_picture(p[5], shape, bends, span, &mut fine);
+    let mut fall = envelope(&fine);
     // As high as ENV MOD makes it, but always high enough to read its form.
     let depth = 0.55 + 0.38 * p[4];
     fall.iter_mut().for_each(|v| *v = 0.03 + *v * depth);
@@ -250,6 +260,24 @@ pub(super) fn fx(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The whole attack is in the envelope's picture, at every length of attack and fall: it starts at nothing, inside the
+    /// window, and the peak stands clear of both ends.
+    #[test]
+    fn the_envelope_picture_shows_the_whole_attack() {
+        for (decay, attack) in [(0.0, 0.0), (0.3, 0.2), (1.0, 0.1), (0.2, 1.0), (1.0, 1.0)] {
+            let mut fine = vec![0.0; 16 * POINTS];
+            let span = voice::env_span(decay, attack);
+            voice::env_picture(decay, 0, [0.0, 0.0, attack], span, &mut fine);
+            let shown = envelope(&fine);
+            assert!(shown[..4].iter().all(|&v| v == 0.0), "{decay} {attack}");
+            let peak = (0..POINTS).max_by(|&a, &b| shown[a].total_cmp(&shown[b]));
+            let peak = peak.unwrap();
+            assert!((5..POINTS - 8).contains(&peak), "{decay} {attack}: {peak}");
+            // A fall much shorter than the attack leaves little of it, also to the ear.
+            assert!(shown[peak] > 0.1, "{decay} {attack}: {}", shown[peak]);
+        }
+    }
 
     /// The filter's picture stays in its window and has the form of its name: a low-pass falls, a high-pass rises, a notch
     /// has its hole at the cutoff.

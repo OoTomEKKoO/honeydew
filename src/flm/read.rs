@@ -728,6 +728,10 @@ impl Reader {
                 b"PATH" => {
                     slot.file.path = child.reader().content_path::<2048>().ok().filter(writable)
                 }
+                b"HDCl" => match <[u8; 3]>::try_from(child.payload) {
+                    Ok(color) => slot.file.lane_color = Some(color),
+                    Err(_) => self.unknown(&child, &mut slot.file.unknown_chunks)?,
+                },
                 b"HDWp" => match clip_edit(&child) {
                     Some(edit) => {
                         self.charge(child.payload.len(), &child.path)?;

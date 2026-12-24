@@ -13,9 +13,11 @@
 
 use std::collections::HashMap;
 
+use eframe::egui::ecolor::Hsva;
 use eframe::egui::{
     Align2, Color32, Id, Painter, Pos2, Rect, Sense, Shape, Stroke, Ui, pos2, vec2,
 };
+use honeydew_audio::drums as engine;
 use honeydew_audio::sample_edit::speed_semitones;
 
 use crate::icons::IconId;
@@ -26,7 +28,9 @@ use crate::song::{AutomationTarget, ChannelKind, DrumKit, SamplerSlot, Song};
 use crate::ui::ctrl_menu::Touch;
 use crate::ui::fine_tune;
 use crate::ui::layout::{self, Node, Size};
+use crate::ui::modules_browser;
 use crate::ui::popup::{self, PopupItem};
+use crate::ui::sample_tags::{Tag, tag_of};
 use crate::ui::widgets::{self, Button, Control, ParamMenu, Pill};
 use crate::ui::{Finger, UiCtx, fingers, focus_lost};
 
@@ -102,6 +106,70 @@ pub fn row_lines(slot: &SamplerSlot) -> (&str, &str) {
         _ => "",
     };
     (slot.display_name(), sample)
+}
+
+/// What kind of drum `slot` is: by its folder (`Closed Hat`), else by the sample's own name.
+fn lane_tag(slot: &SamplerSlot) -> Option<Tag> {
+    tag_of(slot.pad_name()).or_else(|| tag_of(&slot.name))
+}
+
+/// The one line of a drum lane's header: its custom name, else its kind in a word. A folder that names a kind says it
+/// best (`Closed Hat`); a sample from any other folder gets the kind its own name tells, so that no long file or folder
+/// name stands there.
+pub fn lane_title(slot: &SamplerSlot) -> &str {
+    match (slot.file.custom_pad_name.as_str(), slot.pad_name()) {
+        ("", folder) if tag_of(folder).is_some() => folder,
+        ("", folder) => tag_of(&slot.name).map_or(folder, |tag| tag.label()),
+        (custom, _) => custom,
+    }
+}
+
+/// The colours to pick from for a drum lane.
+pub const LANE_COLORS: [[u8; 3]; 15] = [
+    [0xef, 0x4b, 0x4b],
+    [0xf5, 0x7c, 0x2e],
+    [0xf2, 0xa6, 0x2c],
+    [0xf2, 0xc7, 0x44],
+    [0xb9, 0xd8, 0x3a],
+    [0x5c, 0xc9, 0x5c],
+    [0x2f, 0xc4, 0x9a],
+    [0x2f, 0xbf, 0xd6],
+    [0x4a, 0x9d, 0xf2],
+    [0x5f, 0x74, 0xf2],
+    [0x8d, 0x62, 0xf0],
+    [0xb9, 0x5f, 0xe6],
+    [0xe6, 0x5f, 0xc2],
+    [0xf0, 0x5f, 0x8b],
+    [0xb4, 0xbc, 0xc8],
+];
+
+/// The colour of the drum lane of slot `row`: the one it was given, else its kind's, as the browser's categories have it.
+/// A second lane of the same kind takes another tone of it, a third the next; a lane of no known kind the next hue
+/// round the circle.
+pub fn lane_color(kit: &DrumKit, row: usize) -> Color32 {
+    let Some(slot) = kit.slots.get(row) else {
+        return Color32::GRAY;
+    };
+    if let Some([r, g, b]) = slot.file.lane_color {
+        return Color32::from_rgb(r, g, b);
+    }
+    let tag = lane_tag(slot);
+    let before = (kit.slots[..row].iter())
+        .filter(|s| s.file.lane_color.is_none() && lane_tag(s) == tag)
+        .count() as f32;
+    let hsva = match tag {
+        Some(tag) => {
+            let base = Hsva::from(modules_browser::tag_color(tag));
+            Hsva {
+                h: (base.h + 0.045 * before).fract(),
+                s: (base.s + 0.12 * (before % 3.0)).min(1.0),
+                v: base.v * (1.0 - 0.1 * (before % 3.0)),
+                a: 1.0,
+            }
+        }
+        None => Hsva::new((0.55 + 0.618 * before).fract(), 0.62, 0.9, 1.0),
+    };
+    Color32::from(hsva)
 }
 
 /// A hex pad's two lines: always the parent folder over the file name, never the custom pad name. Every pad's names
@@ -704,7 +772,8 @@ pub fn show_sample(
     state: &mut DrumsState,
     channel: Color32,
     links: &[CcLink],
-    draw_wave: impl FnOnce(&Painter, Rect, &SamplerSlot),
+    time: WaveTime,
+    draw_wave: impl FnOnce(&Painter, Rect, &SamplerSlot, &dyn Fn(f32) -> f32),
 ) -> Vec<DrumsAction> {
     let m = cx.m;
     let Some(slot) = kit.slots.get_mut(row) else {
@@ -722,9 +791,11 @@ pub fn show_sample(
     );
     let window = area.with_max_y(knobs.top() - m.u(0.15));
     widgets::gear::glass(ui.painter(), cx, window, m.u(0.24));
-    let inner = window.shrink2(vec2(m.u(0.5), m.u(0.25)));
-    draw_wave(&ui.painter_at(inner), inner, slot);
-    let mut actions = envelope(ui, cx, inner, base, row, slot, state, channel);
+    let inner = window.shrink2(vec2(m.u(0.5), m.u(0.45)));
+    let draw = |painter: &Painter, slot: &SamplerSlot, gain: &dyn Fn(f32) -> f32| {
+        draw_wave(painter, inner, slot, gain);
+    };
+    let mut actions = envelope(ui, cx, inner, base, row, slot, state, channel, time, draw);
 
     const KNOBS: [Spec; 6] = [
         spec(Ctl::Level, Kind::Knob(None), "LEVEL", Some(0), 1.0, 0.0),
@@ -821,8 +892,70 @@ pub fn show_sample(
     actions
 }
 
-/// The envelope over the sample's window `area`: its line and its five points. A point follows the finger by how far it
-/// moves; `DEC` and `SUS` share the level, `SUS` sets it alone.
+/// How a time reads in the sample window's corner.
+fn time_text(seconds: f64) -> String {
+    match seconds.abs() {
+        s if s < 0.01 => format!("{:.1} ms", 1000.0 * seconds),
+        s if s < 1.0 => format!("{:.0} ms", 1000.0 * seconds),
+        _ => format!("{seconds:.2} s"),
+    }
+}
+
+/// What the sample window's picture is of: `window` seconds across it, of which the sample plays `sample`.
+#[derive(Clone, Copy, Debug)]
+pub struct WaveTime {
+    pub window: f64,
+    pub sample: f64,
+}
+
+/// The five points of the sample window, in the order their names are drawn.
+const POINTS: [(&str, usize); 5] = [
+    ("START", 10),
+    ("ATK", 6),
+    ("DEC", 7),
+    ("SUS", 8),
+    ("REL", 9),
+];
+
+/// Where the points of `params` stand in `area`, and the second the release starts at after the hit. The times are the
+/// engine's own ([`engine::attack_seconds`] …) along the sample's time; what goes on past the picture stands at its edge.
+/// Without a Hold the release starts when the key is let go, which no picture can know: it is shown near the end.
+fn envelope_points(area: Rect, params: &[f32], time: WaveTime, m: &Metrics) -> ([Pos2; 5], f32) {
+    let v = |k: usize| params[k].clamp(0.0, 1.0);
+    let per_second = envelope_scale(area, params, time);
+    let y = |level: f32| area.bottom() - level * area.height();
+    let start = engine::sample_start_seconds(v(10)).max(0.0) / time.window;
+    let x0 = area.left() + (start as f32).min(0.9) * area.width();
+    let release = match v(5) {
+        0.0 => area.left() + 0.8 * area.width(),
+        // Hold counts the sample's frames.
+        hold => x0 + (f64::from(hold) * time.sample) as f32 * per_second,
+    };
+    let release = release.clamp(x0, area.right() - m.u(1.2));
+    // The decay's point keeps clear of the sustain's.
+    let last = (release - m.u(2.4)).max(x0 + m.u(1.0));
+    let attack = (x0 + engine::attack_seconds(v(6)) * per_second).min(last);
+    let decay = (attack + engine::fall_seconds(v(7)) * per_second).min(last);
+    let end = (release + engine::fall_seconds(v(9)) * per_second).min(area.right());
+    let points = [
+        pos2(x0, y(0.0)),
+        pos2(attack, y(1.0)),
+        pos2(decay, y(v(8))),
+        pos2(release, y(v(8))),
+        pos2(end, y(0.0)),
+    ];
+    (points, (release - x0) / per_second)
+}
+
+/// Points of the picture per second of the envelope: it runs in real time, the sample `Pitch` times as fast.
+fn envelope_scale(area: Rect, params: &[f32], time: WaveTime) -> f32 {
+    let speed = 2.0f64.powf(f64::from(speed_semitones(params[2])) / 12.0);
+    (f64::from(area.width()) * speed / time.window) as f32
+}
+
+/// The sample in its window `area` with the envelope over it, both along the same time: `draw` draws the sample, lit as the
+/// envelope lets it through. The finger takes the point nearest to it, wherever in the window it lands, and moves it by
+/// its own way; `DEC` and `SUS` share the level.
 #[allow(clippy::too_many_arguments)]
 fn envelope(
     ui: &mut Ui,
@@ -833,141 +966,179 @@ fn envelope(
     slot: &mut SamplerSlot,
     state: &mut DrumsState,
     ink: Color32,
+    time: WaveTime,
+    draw: impl FnOnce(&Painter, &SamplerSlot, &dyn Fn(f32) -> f32),
 ) -> Vec<DrumsAction> {
-    const START: usize = 10;
-    const ATK: usize = 6;
-    const DEC: usize = 7;
-    const SUS: usize = 8;
-    const REL: usize = 9;
     let m = cx.m;
-    // Each time has this share of the width at its longest; the held level between them the rest.
-    const SHARE: f32 = 0.24;
-    const HELD: f32 = 0.16;
-    let share = SHARE * area.width();
-    let points = |p: &[f32]| {
-        let v = |k: usize| p[k].clamp(0.0, 1.0);
-        let (top, h) = (area.top() + m.u(0.25), area.height() - m.u(0.5));
-        let y = |level: f32| top + (1.0 - level) * h;
-        let start = area.left() + v(START) * share;
-        let atk = start + v(ATK) * share;
-        let dec = atk + v(DEC) * share;
-        let sus = dec + HELD * area.width();
-        [
-            pos2(start, y(0.0)),
-            pos2(atk, y(1.0)),
-            pos2(dec, y(v(SUS))),
-            pos2(sus, y(v(SUS))),
-            pos2((sus + v(REL) * share).min(area.right()), y(0.0)),
-        ]
-    };
-    let names = [
-        ("START", START, None),
-        ("ATK", ATK, None),
-        ("DEC", DEC, Some(SUS)),
-        ("SUS", SUS, Some(SUS)),
-        ("REL", REL, None),
-    ];
     let mut actions = Vec::new();
-    let at = points(&slot.params);
-    // Where two points stand close together each keeps its half of the room between them.
-    let reach = m.u(1.1);
-    for (k, (name, param, level)) in names.into_iter().enumerate() {
-        let left = match k {
-            0 => at[0].x - reach,
-            _ => (at[k].x - reach).max((at[k - 1].x + at[k].x) / 2.0),
+    let id = base.with("envelope");
+    let reach = area.expand2(vec2(m.u(0.5), m.u(0.45)));
+    let response = ui.interact(reach, id, Sense::drag());
+    let held_id = id.with("held");
+    if response.drag_started()
+        && let Some(at) = ui.input(|i| i.pointer.press_origin())
+    {
+        let points = ui
+            .data(|d| d.get_temp::<[Pos2; 5]>(id.with("points")))
+            .unwrap_or_else(|| envelope_points(area, &slot.params, time, m).0);
+        let near = (0..points.len())
+            .min_by(|&a, &b| {
+                let far = |k: usize| (points[k] - at).length_sq();
+                far(a).total_cmp(&far(b))
+            })
+            .unwrap_or(0);
+        ui.data_mut(|d| d.insert_temp(held_id, near));
+        crate::haptics::fine(ui.ctx());
+        let target = AutomationTarget {
+            instance_id: -(slot.file.id as i32),
+            param: POINTS[near].1 as i32,
         };
-        let right = match k {
-            4 => at[4].x + reach,
-            _ => (at[k].x + reach).min((at[k].x + at[k + 1].x) / 2.0),
+        let pressed = widgets::Signal {
+            pressed: true,
+            ..Default::default()
         };
-        let touch = Rect::from_x_y_ranges(left..=right.max(left + 1.0), area.y_range());
-        let response = ui.interact(touch, base.with(("env", name)), Sense::drag());
-        if response.drag_started() {
-            state.touch = Touch::new(
-                AutomationTarget {
-                    instance_id: -(slot.file.id as i32),
-                    param: param as i32,
-                },
-                widgets::Signal {
-                    pressed: true,
-                    ..Default::default()
-                },
-            )
-            .or(state.touch);
-        }
-        let delta = response.drag_delta();
-        let mut change = |param: usize, by: f32| {
-            let old = slot.params[param];
-            let new = (old + by).clamp(0.0, 1.0);
-            if new != old {
-                slot.params[param] = new;
+        state.touch = Touch::new(target, pressed).or(state.touch);
+    }
+    let held = (response.dragged())
+        .then(|| ui.data(|d| d.get_temp::<usize>(held_id)))
+        .flatten();
+    let delta = response.drag_delta();
+    if let Some(k) = held.filter(|_| delta != eframe::egui::Vec2::ZERO) {
+        let (points, _) = envelope_points(area, &slot.params, time, m);
+        let per_second = envelope_scale(area, &slot.params, time);
+        let old = slot.params;
+        let mut set = |param: usize, value: f32| {
+            let value = value.clamp(0.0, 1.0);
+            if slot.params[param] != value {
+                slot.params[param] = value;
                 actions.push(DrumsAction::Param { slot: row, param });
             }
         };
-        if response.dragged() && delta != eframe::egui::Vec2::ZERO {
-            if param != SUS {
-                // `Start` moves at half the finger's way, as its knob does.
-                let slow = if param == START { 0.5 } else { 1.0 };
-                change(param, slow * delta.x / share);
+        // A time from where its stage begins. At the last place a point can stand it is the longest there is.
+        let span = |from: f32, last: f32, value: fn(f32) -> f32| {
+            let x = points[k].x + delta.x;
+            match x >= last {
+                true => 1.0,
+                false => value((x - from) / per_second),
             }
-            if let Some(level) = level {
-                change(level, -delta.y / (area.height() - m.u(0.5)));
+        };
+        let last = (points[3].x - m.u(2.4)).max(points[0].x + m.u(1.0));
+        match k {
+            0 => {
+                let old = engine::sample_start_seconds(old[10]);
+                let by = f64::from(delta.x / area.width()) * time.window;
+                set(10, engine::sample_start_value(old + by));
             }
+            1 if delta.x != 0.0 => set(6, span(points[0].x, last, engine::attack_value)),
+            2 if delta.x != 0.0 => set(7, span(points[1].x, last, engine::fall_value)),
+            4 if delta.x != 0.0 => {
+                set(9, span(points[3].x, area.right(), engine::fall_value));
+            }
+            _ => {}
+        }
+        if matches!(k, 2 | 3) && delta.y != 0.0 {
+            set(8, old[8] - delta.y / area.height());
         }
     }
-    let at = points(&slot.params);
-    let painter = ui.painter_at(area.expand2(vec2(m.u(0.5), m.u(0.25))));
-    let white = widgets::gear::ink(cx, 0.95);
-    let line = eframe::egui::Stroke::new(m.t() * 0.8, white);
-    // The falls are curved, as they are heard.
-    let mut path = vec![at[0], at[1]];
-    let fall = |path: &mut Vec<Pos2>, a: Pos2, b: Pos2| {
-        for i in 1..=14 {
-            let x = i as f32 / 14.0;
-            let bend = (1.0 - (-3.0 * x).exp()) / (1.0 - (-3.0f32).exp());
-            path.push(pos2(a.x + (b.x - a.x) * x, a.y + (b.y - a.y) * bend));
-        }
+
+    let (mut points, gate) = envelope_points(area, &slot.params, time, m);
+    let per_second = envelope_scale(area, &slot.params, time);
+    let times = [
+        engine::attack_seconds(slot.params[6]),
+        engine::fall_seconds(slot.params[7]),
+        engine::fall_seconds(slot.params[9]),
+    ];
+    let hit = points[0].x;
+    let level = |x: f32| {
+        let t = (x - hit) / per_second;
+        engine::envelope_level(t, times, slot.params[8].clamp(0.0, 1.0), gate)
     };
-    fall(&mut path, at[1], at[2]);
-    path.push(at[3]);
-    fall(&mut path, at[3], at[4]);
-    painter.add(Shape::line(path, line));
+    let painter = ui.painter_at(reach);
+    draw(&painter, slot, &|share| {
+        level(area.left() + share * area.width())
+    });
+    let white = widgets::gear::ink(cx, 0.95);
+    let y = |level: f32| area.bottom() - level * area.height();
+    let step = (area.width() / 160.0).max(0.5);
+    let curve = |from: f32, to: f32| {
+        let n = ((to - from) / step).ceil().max(1.0) as usize;
+        let at = (0..=n).map(|i| from + (to - from) * i as f32 / n as f32);
+        at.map(|x| pos2(x, y(level(x)))).collect::<Vec<_>>()
+    };
+    // A point stands on the line, also where its stage goes on past the picture.
+    for point in &mut points[2..] {
+        point.y = y(level(point.x));
+    }
+    ui.data_mut(|d| d.insert_temp(id.with("points"), points));
+    let mut path = vec![points[0]];
+    path.extend(curve(points[0].x, points[1].x));
+    path.extend(curve(points[1].x, points[3].x));
+    painter.add(Shape::line(path, Stroke::new(m.t() * 0.8, white)));
+    // What comes once the key is let go.
+    let after = Stroke::new(m.t() * 0.8, white.gamma_multiply(0.5));
+    painter.add(Shape::line(curve(points[3].x, area.right()), after));
     let start = Rect::from_x_y_ranges(
-        at[0].x - m.t() * 0.6..=at[0].x + m.t() * 0.6,
+        points[0].x - m.t() * 0.6..=points[0].x + m.t() * 0.6,
         area.y_range(),
     );
     painter.rect_filled(start, m.t() * 0.6, ink);
-    // The names: at the point's free side, never on another one's.
+
+    // The points, big enough to be seen beside the finger, and their names on the free side, never on another one's.
     let mut taken: Vec<Rect> = Vec::new();
-    for (k, (name, ..)) in names.into_iter().enumerate() {
-        if k > 0 {
-            painter.circle_filled(at[k], 1.9 * m.t(), white);
-        }
-        let below = matches!(k, 2 | 3) && at[k].y < area.center().y + m.u(0.3);
-        let size = vec2(m.u(1.6), m.u(0.55));
-        let y = match (k, below) {
-            (0, _) => at[0].y - m.u(0.35),
-            (1, _) => at[1].y + m.u(0.05),
-            (_, true) => at[k].y + m.u(0.65),
-            (_, false) => at[k].y - m.u(0.65),
+    let quiet = widgets::gear::ink(cx, 0.75);
+    for (k, (name, _)) in POINTS.into_iter().enumerate() {
+        let on = held == Some(k);
+        let r = m.u(if on { 0.36 } else { 0.27 });
+        painter.circle_filled(points[k], r + m.t() * 0.7, widgets::gear::floor(cx));
+        painter.circle_filled(points[k], r, if on || k == 0 { ink } else { white });
+        let wide = match (on, k) {
+            (true, _) => 1.9,
+            (_, 0) => 1.35,
+            _ => 0.85,
         };
-        let left = match k {
-            0 | 1 => at[k].x + m.u(0.35),
-            _ => at[k].x - size.x / 2.0,
+        let size = vec2(m.u(wide), m.u(0.55));
+        let low = points[k].y > area.center().y;
+        let place = match k {
+            // Beside the point: the two on the left edge, the last to its left.
+            0 => pos2(points[k].x + m.u(0.5), points[k].y),
+            // Below the line that leaves it.
+            1 => pos2(points[k].x + m.u(0.5), points[k].y + m.u(0.65)),
+            4 => {
+                let up = if low { -m.u(0.85) } else { m.u(0.85) };
+                pos2(points[k].x - size.x + m.u(0.25), points[k].y + up)
+            }
+            _ => {
+                let up = if low { -m.u(0.75) } else { m.u(0.75) };
+                pos2(points[k].x - size.x / 2.0, points[k].y + up)
+            }
         };
-        let left = left.clamp(area.left(), area.right() - size.x);
-        let place = Rect::from_min_size(pos2(left, y - size.y / 2.0), size);
+        let left = place.x.clamp(area.left(), area.right() - size.x);
+        let mid = (place.y).clamp(area.top() + size.y / 2.0, area.bottom() - size.y / 2.0);
+        let place = Rect::from_min_size(pos2(left, mid - size.y / 2.0), size);
         if taken.iter().any(|t| t.intersects(place)) {
             continue;
         }
         taken.push(place);
-        let align = if k < 2 {
-            Align2::LEFT_CENTER
-        } else {
-            Align2::CENTER_CENTER
+        let align = match k {
+            0 | 1 => Align2::LEFT_CENTER,
+            4 => Align2::RIGHT_CENTER,
+            _ => Align2::CENTER_CENTER,
         };
-        let color = widgets::gear::ink(cx, 0.75);
-        widgets::gear::label(&painter, cx, place, align, name, 7, color);
+        // The held point says its value where its name stood.
+        let text = match (on, k) {
+            (false, _) => name.to_owned(),
+            (_, 0) => time_text(engine::sample_start_seconds(slot.params[10])),
+            (_, 3) => format!("{:.0} %", 100.0 * slot.params[8]),
+            (_, 4) => time_text(times[2].into()),
+            (_, k) => time_text(times[k - 1].into()),
+        };
+        let color = if on { white } else { quiet };
+        // Readable over the lit sample too: the names beside the start stand on it.
+        if k < 2 {
+            let back = widgets::gear::floor(cx).gamma_multiply(0.72);
+            painter.rect_filled(place.expand2(vec2(m.u(0.1), 0.0)), m.u(0.12), back);
+        }
+        widgets::gear::label(&painter, cx, place, align, &text, 7, color);
     }
     actions
 }

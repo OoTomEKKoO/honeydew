@@ -2615,12 +2615,14 @@ impl HoneydewApp {
                     split.target = crate::ui::split::OPEN_SPLIT;
                     // A closed editor opens fitted afresh.
                     (self.slots.piano_roll.rolls.values_mut()).for_each(|roll| roll.refit());
+                    self.slots.audio_editor.editor.refit();
                 }
                 // The editor below the playlist that its panel hides (dragged down to its bar) opens fitted afresh when the panel
                 // comes back, as a closed one does: its zoom and scroll belong to a view that is gone.
                 // The same while the panel grows or shrinks to its height: the fit follows it to the size it settles at.
                 if wanted && (!visible || self.main_screen.panel_moving) {
                     (self.slots.piano_roll.rolls.values_mut()).for_each(|roll| roll.refit());
+                    self.slots.audio_editor.editor.refit();
                 }
                 let split = *split;
                 // The mixer, the playlist and the bottom editor are focus containers (`showMainMixer`, `focusEditor`).

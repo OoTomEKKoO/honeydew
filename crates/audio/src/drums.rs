@@ -561,6 +561,63 @@ fn coefficient(v: f32, scale: f32) -> f32 {
     }
 }
 
+/// [`sample_start_seconds`] turned round: the Sample Start of `seconds`.
+pub fn sample_start_value(seconds: f64) -> f32 {
+    let u = (seconds.abs() / 0.5).sqrt().min(1.0) * seconds.signum();
+    (0.5 + 0.5 * u) as f32
+}
+
+/// The frames a second the envelope times below are told at; its coefficients are per frame.
+const TOLD_RATE: f32 = 48_000.0;
+/// ln(5/4): the attack runs towards 5 and ends at 1. A fall counts as done at 95 %, after 3 time constants.
+const RISE: (f32, f32) = (0.223_143_55, 500.0);
+const FALL: (f32, f32) = (3.0, 50.0);
+
+fn stage_seconds(v: f32, (span, scale): (f32, f32)) -> f32 {
+    match coefficient(v, scale) {
+        1.0 => 0.0,
+        c => span / c / TOLD_RATE,
+    }
+}
+
+fn stage_value(seconds: f32, (span, scale): (f32, f32)) -> f32 {
+    let x = (seconds.max(0.0) * 0.0002 * TOLD_RATE / (span * scale)).powf(0.25);
+    ((x - 0.05) / 0.95).clamp(0.0, 1.0)
+}
+
+/// How long the envelope's attack takes at EG A `v`, and the value that takes `seconds`.
+pub fn attack_seconds(v: f32) -> f32 {
+    stage_seconds(v, RISE)
+}
+pub fn attack_value(seconds: f32) -> f32 {
+    stage_value(seconds, RISE)
+}
+
+/// How long the envelope's decay or release takes, down to a twentieth, at EG D or EG R `v`, and the value that takes
+/// `seconds`.
+pub fn fall_seconds(v: f32) -> f32 {
+    stage_seconds(v, FALL)
+}
+pub fn fall_value(seconds: f32) -> f32 {
+    stage_value(seconds, FALL)
+}
+
+/// The envelope's level `t` seconds after the hit: `times` its attack, decay and release in seconds, `sustain` the level
+/// between, the release from `gate` seconds on.
+pub fn envelope_level(t: f32, times: [f32; 3], sustain: f32, gate: f32) -> f32 {
+    let [attack, decay, release] = times;
+    let fall = |t: f32, time: f32| (-FALL.0 * t / time.max(1e-5)).exp();
+    let held = |t: f32| match t < attack {
+        true => 5.0 * (1.0 - (-RISE.0 * t / attack).exp()),
+        false => sustain + (1.0 - sustain) * fall(t - attack, decay),
+    };
+    match t {
+        t if t < 0.0 => 0.0,
+        t if t <= gate => held(t),
+        t => held(gate) * fall(t - gate, release),
+    }
+}
+
 /// A drum hit's per-hit Pitch (`EVN2` value) as a ratio: 2^(2·value/65535 − 1), ±12 semitones, continuous.
 pub fn hit_pitch(value: u16) -> f32 {
     (2.0 * f32::from(value) / 65535.0 - 1.0).exp2()
@@ -826,6 +883,32 @@ mod tests {
     fn resampled(render: &Stretching) -> usize {
         let right = render.source.1.as_ref().map_or(0, |r| r.done.len());
         render.source.0.done.len() + right
+    }
+
+    /// The drawn envelope tells the time the sounding one takes, and its times turn back into their values.
+    #[test]
+    fn the_told_envelope_times_are_the_sounding_ones() {
+        for v in [0.2f32, 0.4, 0.7, 1.0] {
+            let c = coefficient(v, RISE.1);
+            let (mut level, mut frames) = (0.0f32, 0);
+            while level < 1.0 {
+                level += (5.0 - level) * c;
+                frames += 1;
+            }
+            let heard = frames as f32 / TOLD_RATE;
+            let told = attack_seconds(v);
+            assert!((heard / told - 1.0).abs() < 0.03, "{v}: {heard} {told}");
+            assert!((attack_value(told) - v).abs() < 1e-3);
+            assert!((fall_value(fall_seconds(v)) - v).abs() < 1e-3);
+            assert!((sample_start_value(sample_start_seconds(v)) - v).abs() < 1e-3);
+        }
+        assert_eq!((attack_seconds(0.0), attack_value(0.0)), (0.0, 0.0));
+        // The level: nothing before the hit, full after the attack, the sustain later, gone after the release.
+        let at = |t: f32| envelope_level(t, [0.1, 0.1, 0.1], 0.5, 1.0);
+        assert_eq!(at(-0.01), 0.0);
+        assert!((at(0.1) - 1.0).abs() < 1e-3);
+        assert!((at(0.9) - 0.5).abs() < 1e-3);
+        assert!(at(1.2) < 0.01);
     }
 
     #[test]

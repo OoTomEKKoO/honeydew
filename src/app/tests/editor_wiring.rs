@@ -211,12 +211,14 @@ fn drum_rig() -> Rig {
 }
 
 impl Rig {
-    /// Taps the drum editor's current row header, which folds its mixer in or out, and lets the fold finish.
-    fn fold_mixer(&mut self) {
-        let row = self.app.slots.drum_editor.step.selected;
-        self.click_id(egui::Id::new("step_seq").with(("row", row)));
-        self.frame(vec![]);
-        self.frame(vec![]);
+    /// Folds the step view's drum mixer in or out and lets the fold finish. No tap does so any more (a header opens the
+    /// lower block's `SAMPLE` page), but the strips are still drawn when it is out.
+    pub(super) fn fold_mixer(&mut self) {
+        let fold = &mut self.app.slots.drum_editor.step.fold;
+        fold.open = !fold.open;
+        for _ in 0..4 {
+            self.frame(vec![]);
+        }
     }
 }
 
@@ -233,7 +235,15 @@ fn the_drum_mixer_starts_folded_in_and_keeps_its_fold_across_closing_and_reopeni
     rig.click_id(egui::Id::new("step_seq").with(("row", 2_usize)));
     rig.frame(vec![]);
     assert_eq!(rig.rect_of(steps("grid")).left(), 3.0 * U + T);
-    // Its second tap folds the mixer out: strips and tabs. Closing and reopening the editor keeps it out.
+    // Its second tap shows the row's sound in the lower block, not the mixer over the grid.
+    rig.click_id(egui::Id::new("step_seq").with(("row", 2_usize)));
+    rig.frame(vec![]);
+    let step = &rig.app.slots.drum_editor.step;
+    assert_eq!((step.deck.page, step.deck.open), (Page::Sample, Some(true)));
+    assert!(!step.fold.open);
+    assert_eq!(rig.rect_of(steps("grid")).left(), 3.0 * U + T);
+    // Folded out, there are strips and tabs. Closing and reopening the editor keeps it out.
+    rig.app.slots.drum_editor.step.deck.open = None;
     rig.fold_mixer();
     assert_eq!(rig.rect_of(steps("grid")).left(), 15.0 * U + T);
     rig.app.navigate(Nav::Show(View::Playlist));
@@ -1794,8 +1804,7 @@ fn a_new_song_keeps_the_free_grids_drum_mixer_folded_out_too() {
     let grid = |name: &str| egui::Id::new("drum_grid").with(name);
     let mut rig = drum_rig();
     notes_lane(&mut rig);
-    // A tap on the current row's header folds it out.
-    rig.click_id(egui::Id::new("drum_grid").with(("row", 0_usize)));
+    rig.app.slots.drum_editor.grid.fold.open = true;
     for _ in 0..3 {
         rig.frame(vec![]);
     }
@@ -3275,10 +3284,7 @@ mod samples {
             let slot = &rig.kit().slots[1];
             assert_eq!(slot.file.path, user("My Samples/Kick 01.wav"));
             assert_eq!((slot.file.id, slot.folder.as_str()), (2, "My Samples"));
-            assert_eq!(
-                header_lines(&mut rig, view(grid), 1),
-                ["My Samples", "Kick 01"]
-            );
+            assert_eq!(header_lines(&mut rig, view(grid), 1), ["Kick"]);
             // No undo step.
             assert_eq!(rig.app.history.steps(), steps);
             assert_ne!(rig.kit(), &before);
@@ -3441,10 +3447,7 @@ mod samples {
                 editor.step.selected
             };
             assert_eq!(current, 4);
-            assert_eq!(
-                header_lines(&mut rig, view(grid), 4),
-                ["My Recordings", "Take"]
-            );
+            assert_eq!(header_lines(&mut rig, view(grid), 4), ["My Recordings"]);
             // The hex pad shows the folder (shrunk to fit its 1.5 r text box) over the file name; the slot's folder is
             // The file's real one.
             let pads = rig.texts_in(KEYBOARD);
@@ -3501,7 +3504,7 @@ mod samples {
             press(&mut rig, egui::Key::Enter);
             rig.frame(vec![]);
             assert_eq!(rig.kit(), &before);
-            assert_eq!(header_lines(&mut rig, view(grid), 1), ["Snare", "Snare 01"]);
+            assert_eq!(header_lines(&mut rig, view(grid), 1), ["Snare"]);
         }
     }
 
@@ -3931,7 +3934,7 @@ fn the_drum_strips_meters_show_each_slots_peak_from_the_engine() {
     use honeydew_audio::device::{ModuleKey, ModuleMeter};
     // The mixer is out (`drum_rig`): the rows' meters are horizontal bars along the bottom of each row's page.
     let mut rig = drum_rig();
-    let ink = channel_color(rig.app.song.channels[1].hue, &rig.app.theme).to_color32();
+    let ink = crate::ui::drums::lane_color(rig.kit(), 1);
     let bars = |rig: &Rig| {
         let rows = rig.rect_of(steps("grid")).y_range();
         let left = 3.0 * U;
@@ -4161,12 +4164,33 @@ fn tap_row(rig: &mut Rig, row: usize) {
     }
 }
 
-/// The 1 px channel-colour columns the last frame showed in the graph lane's spacer, the header column past the 3 U
+/// Folds the mixer of the drum view showing out, whose room in the graph lane is the spacer.
+fn spacer_out(rig: &mut Rig) {
+    let notes = drum_view(rig) == egui::Id::new("drum_grid");
+    let editor = &mut rig.app.slots.drum_editor;
+    let fold = if notes {
+        &mut editor.grid.fold
+    } else {
+        &mut editor.step.fold
+    };
+    fold.open = true;
+    for _ in 0..4 {
+        rig.frame(vec![]);
+    }
+}
+
+/// The 1 px lane-colour columns the last frame showed in the graph lane's spacer, the header column past the 3 U
 /// list (to 15 U, the expanded mixer's room), as (pixel column, top, bottom) in order: the quads of a mesh, which egui
 /// draws as they are (a 1 px wide `Shape::Rect` becomes a line segment, which at 1 px tall shrinks to nothing). The
 /// strips of the rows under the lane are there too, clipped away.
 fn spacer_columns(rig: &Rig) -> Vec<(i32, i32, i32)> {
-    let ink = channel_color(rig.app.song.channels[1].hue, &rig.app.theme).to_color32();
+    let editor = &rig.app.slots.drum_editor;
+    let row = if drum_view(rig) == egui::Id::new("drum_grid") {
+        editor.grid.current
+    } else {
+        editor.step.selected
+    };
+    let ink = crate::ui::drums::lane_color(rig.kit(), row);
     let lane = rig.rect_of(drum_view(rig).with("graph"));
     let spacer = Rect::from_x_y_ranges(3.0 * U..=15.0 * U, lane.y_range());
     let quads = |s: &egui::epaint::ClippedShape| {
@@ -4198,13 +4222,12 @@ fn spans(columns: &[(i32, i32, i32)], room: std::ops::Range<i32>) -> bool {
 }
 
 #[test]
-fn the_expanded_drum_mixers_graph_lane_spacer_shows_the_current_rows_sample_in_the_channel_colour()
-{
+fn the_expanded_drum_mixers_graph_lane_spacer_shows_the_current_rows_sample_in_the_lanes_colour() {
     // With the drum mixer expanded, a spacer fills the rest of the header width and shows the current row's sample
-    // waveform in the channel colour.
+    // waveform in the lane's colour.
     let mut rig = spacer_rig(crate::song::DrumGrid::Steps);
     assert_eq!(spacer_columns(&rig), [], "collapsed: no spacer");
-    tap_row(&mut rig, 0);
+    spacer_out(&mut rig);
     let kick = spacer_columns(&rig);
     // The whole sample across the spacer's 12 U, a column a pixel.
     assert!(spans(&kick, 3 * 32..15 * 32));
@@ -4224,7 +4247,7 @@ fn the_free_note_grids_spacer_shows_its_own_current_rows_sample() {
     // The free note-grid keeps its own current row.
     let mut rig = spacer_rig(crate::song::DrumGrid::Notes);
     assert_eq!(spacer_columns(&rig), [], "collapsed: no spacer");
-    tap_row(&mut rig, 0);
+    spacer_out(&mut rig);
     let kick = spacer_columns(&rig);
     assert!(spans(&kick, 3 * 32..15 * 32));
     tap_row(&mut rig, 1);
@@ -4237,7 +4260,7 @@ fn the_free_note_grids_spacer_shows_its_own_current_rows_sample() {
 fn a_folding_mixers_spacer_narrows_with_it() {
     // The spacer is the mixer's room, c·12 U, while it folds: the sample fits it.
     let mut rig = spacer_rig(crate::song::DrumGrid::Steps);
-    tap_row(&mut rig, 0);
+    spacer_out(&mut rig);
     // Half out: a frame at the same time steps the fold nothing (`Fold::step`).
     rig.app.slots.drum_editor.step.fold.c = 0.5;
     rig.time -= 0.1;
@@ -4251,7 +4274,7 @@ fn a_folding_mixers_spacer_narrows_with_it() {
 fn a_reversed_slots_spacer_waveform_is_mirrored() {
     // Reversed samples are mirrored.
     let mut rig = spacer_rig(crate::song::DrumGrid::Steps);
-    tap_row(&mut rig, 0);
+    spacer_out(&mut rig);
     let forward = spacer_columns(&rig);
     rig.app.song.channels[1].drum_kit.as_mut().unwrap().slots[0]
         .file

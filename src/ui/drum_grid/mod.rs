@@ -432,7 +432,10 @@ impl DrumGridView {
         ui.set_clip_rect(outer.intersect(l.body()));
         let painter = ui.painter().clone();
         let prop = graph_lane::DRUM_PROPS[self.graph.item.min(graph_lane::drum_items(false) - 1)];
-        self.paint_grid(&painter, &l, &place, events, (color, prop), sig, cx, now);
+        let inks: Vec<_> = (0..rows)
+            .map(|row| step_seq::lane_rgba(pads, row, color))
+            .collect();
+        self.paint_grid(&painter, &l, &place, events, (&inks, prop), sig, cx, now);
         #[cfg(any(target_arch = "wasm32", test))]
         crate::app::live::drum_grid(
             ui,
@@ -451,12 +454,14 @@ impl DrumGridView {
             },
             self.covered,
         );
+        let was = self.fold.open;
         let heads = (&mut self.current, &mut self.press, &mut self.fold);
         if let Some((row, at)) =
             step_seq::row_headers(ui, &painter, cx, id(), &l, pads, &self.levels, ink, heads)
         {
             self.overlay = Some(Overlay::Menu { row, at });
         }
+        self.deck.header_tap(was, &mut self.fold);
         // The marquee: a square growing while a touch is held on empty grid, then the box.
         let marquee = match self.gesture {
             Gesture::Press { origin, since, .. } => {
@@ -507,13 +512,15 @@ impl DrumGridView {
         if let Some(split) = split {
             let fallback = format!("Pad {}", self.current + 1);
             let name = match self.current < pads.count() {
-                true => pads.names(self.current).0,
+                true => pads.sample(self.current),
                 false => fallback.as_str(),
             };
+            let ink = step_seq::lane_ink(pads, self.current, ink);
             self.deck.tabs(ui, cx, split, false, name, ink);
         }
         let graph = match graph_rect {
             Some(strip) => {
+                let color = step_seq::lane_rgba(pads, self.current, color);
                 let lane = (strip, loop_beats * BEAT, prop, (color, sig));
                 self.graph_lane(ui, cx, lane, &l, &place, events, remembered)
             }
@@ -1010,7 +1017,7 @@ impl DrumGridView {
         l: &Layout,
         place: &Place,
         events: &[Event],
-        (color, prop): (Rgba, Prop),
+        (inks, prop): (&[Rgba], Prop),
         sig: TimeSig,
         cx: &UiCtx,
         now: f64,
@@ -1038,7 +1045,6 @@ impl DrumGridView {
         }
 
         // The hits, in clip order: a 1 px `background` frame, then the hit colour; a tap's new hit pops in.
-        let tints = hit_tints(colors, color, prop);
         for (i, e) in events.iter().enumerate() {
             let (Some(r), Some(value)) = (place.rect(e), prop.get(e)) else {
                 continue;
@@ -1046,11 +1052,9 @@ impl DrumGridView {
             if !r.expand(px).intersects(grid) {
                 continue;
             }
-            let span = l.span(
-                l.row_top(),
-                l.pitch,
-                usize::from(edit::hit(e).map_or(0, |h| h.0)),
-            );
+            let row = usize::from(edit::hit(e).map_or(0, |h| h.0));
+            let color = (inks.get(row).copied()).unwrap_or_else(|| egui::Color32::GRAY.into());
+            let span = l.span(l.row_top(), l.pitch, row);
             let mut hit = Rect::from_x_y_ranges(
                 l.snap(r.left())..=l.snap(r.right()),
                 span.min + 2.0 * px..=span.max - px,
@@ -1064,7 +1068,7 @@ impl DrumGridView {
             let selected = self.sel.get(i) == Some(&true);
             painter.rect_filled(hit.expand(px), 0.0, bg);
             let fill = match selected {
-                true => hit_color(&tints, prop, value, true),
+                true => hit_color(&hit_tints(colors, color, prop), prop, value, true),
                 false => lit_hit(gear::floor(cx), color.to_color32(), prop, value),
             };
             painter.rect_filled(hit, cx.m.t().min(hit.width() / 4.0), fill);

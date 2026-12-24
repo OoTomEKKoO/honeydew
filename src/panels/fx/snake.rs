@@ -164,7 +164,14 @@ fn grid(
         let press = gesture::press(ui, &mut response, m, Vec2::length);
         if i == page {
             let key = row.shrink2(vec2(0.12 * u, 0.08 * u));
-            gear::raised(ui.painter(), cx, key, Some(ink));
+            gear::raised(ui.painter(), cx, key, None);
+            // Its light stands at the key's side: under the name there is no room in rows this low.
+            let light = Rect::from_center_size(
+                Pos2::new(key.left() + 0.22 * u, key.center().y),
+                vec2(0.1 * u, 0.5 * key.height()),
+            );
+            gear::glow(ui.painter(), light, 0.05 * u, 0.12 * u, ink);
+            ui.painter().rect_filled(light, 0.05 * u, ink);
         }
         // The Custom page takes the name of the param it modulates, when that fits the container.
         let font = m.font_id(FontSize::Pt10);

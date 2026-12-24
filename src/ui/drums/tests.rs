@@ -1636,3 +1636,126 @@ fn the_pads_draw_no_background_and_rings_go_under_every_body() {
     assert_eq!(ring, Some(0), "{hexes:?}");
     assert_eq!((all.len(), hexes.len()), (22 + 1 + 22 + 1, 1 + 22 + 1));
 }
+
+/// The lane header's one line: a custom name, else the kind its folder or its sample's name tells, else the folder.
+#[test]
+fn a_lane_is_titled_by_its_kind() {
+    let title = |name: &str, folder: &str| lane_title(&slot(name, folder)).to_owned();
+    assert_eq!(title("808 01", "Drum Samples\\Closed Hat"), "Closed Hat");
+    assert_eq!(title("Deep Warehouse Kick 04", "My Samples"), "Kick");
+    assert_eq!(title("Door 7", "Field Recordings"), "Field Recordings");
+    let mut named = slot("Deep Kick", "My Samples");
+    named.file.custom_pad_name = "Mine".into();
+    assert_eq!(lane_title(&named), "Mine");
+}
+
+/// Lanes tell themselves apart by colour: each kind has its own, a second lane of a kind another tone, and a colour given
+/// by hand wins and leaves the others as they are.
+#[test]
+fn every_lane_of_a_kit_has_a_colour_of_its_own() {
+    let mut kit = DrumKit::default();
+    for (name, folder) in [
+        ("Kick 01", "Kick"),
+        ("Snare 01", "Snare"),
+        ("Kick 02", "Kick"),
+        ("Kick 03", "Kick"),
+        ("Door", "Field"),
+        ("Tap", "Field"),
+    ] {
+        kit.insert_slot(kit.slots.len(), slot(name, folder));
+    }
+    let colors = |kit: &DrumKit| -> Vec<Color32> { (0..6).map(|i| lane_color(kit, i)).collect() };
+    let all = colors(&kit);
+    for a in 0..6 {
+        for b in 0..a {
+            assert_ne!(all[a], all[b], "lanes {a} and {b}");
+        }
+    }
+    kit.slots[1].file.lane_color = Some([1, 2, 3]);
+    let given = colors(&kit);
+    assert_eq!(given[1], Color32::from_rgb(1, 2, 3));
+    assert_eq!((given[0], &given[2..]), (all[0], &all[2..]));
+    assert_eq!(lane_color(&kit, 9), Color32::GRAY);
+}
+
+/// The sample window's points stand where the engine's times are, never on each other but for an attack of nothing, and a
+/// drag moves the nearest one to the finger's time.
+#[test]
+fn the_envelopes_points_follow_the_time_and_the_finger() {
+    let m = Metrics::from_pixels_per_point(1.0, DEFAULT_UI_SCALE);
+    let time = WaveTime {
+        window: 0.5,
+        sample: 0.5,
+    };
+    let area = Rect::from_min_size(pos2(100.0, 100.0), vec2(800.0, 120.0));
+    // As a new sample has it: it starts at the very start, at full level.
+    let fresh = SamplerSlot::default();
+    let (points, _) = envelope_points(area, &fresh.params, time, &m);
+    assert_eq!(points[0], area.left_bottom());
+    assert_eq!(points[1], area.left_top());
+    // 100 ms of attack are a fifth of half a second.
+    let mut kit = DrumKit::default();
+    kit.insert_slot(0, slot("Kick 01", "Kick"));
+    kit.slots[0].params[6] = engine::attack_value(0.1);
+    let (points, _) = envelope_points(area, &kit.slots[0].params, time, &m);
+    assert!(
+        (points[1].x - (area.left() + 160.0)).abs() < 1.0,
+        "{points:?}"
+    );
+    for pair in points[1..].windows(2) {
+        assert!(pair[1].x - pair[0].x > m.u(1.0), "{points:?}");
+    }
+
+    // The finger lands beside the attack's point and moves it 80 points: 50 ms more.
+    let theme = theme_by_id(0);
+    let cx = UiCtx {
+        theme: &theme,
+        m: &m,
+    };
+    let ctx = Context::default();
+    let (mut state, mut done) = (DrumsState::default(), Vec::new());
+    let start = points[1] + vec2(20.0, 15.0);
+    let press = |pos: Pos2, pressed: bool| Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Default::default(),
+    };
+    let frames = [
+        vec![Event::PointerMoved(start)],
+        vec![press(start, true)],
+        vec![Event::PointerMoved(start + vec2(40.0, 0.0))],
+        vec![Event::PointerMoved(start + vec2(80.0, 0.0))],
+        vec![press(start + vec2(80.0, 0.0), false)],
+    ];
+    for (i, events) in frames.into_iter().enumerate() {
+        let raw = RawInput {
+            screen_rect: Some(SCREEN),
+            time: Some(i as f64 / 60.0),
+            events,
+            ..Default::default()
+        };
+        let _ = ctx.run(raw, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                done.extend(envelope(
+                    ui,
+                    &cx,
+                    area,
+                    Id::new("window"),
+                    0,
+                    &mut kit.slots[0],
+                    &mut state,
+                    Color32::RED,
+                    time,
+                    |_, _, _| {},
+                ));
+            });
+        });
+    }
+    let seconds = engine::attack_seconds(kit.slots[0].params[6]);
+    assert!((seconds - 0.15).abs() < 0.005, "{seconds}");
+    assert!(done.contains(&DrumsAction::Param { slot: 0, param: 6 }));
+    let mut others = kit.slots[0].params;
+    others[6] = fresh.params[6];
+    assert_eq!(others, slot("", "").params);
+}

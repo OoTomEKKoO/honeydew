@@ -106,6 +106,33 @@ pub(crate) struct Split {
     pub page: Option<Rect>,
 }
 
+/// `name` at the right of `room`, all of it: smaller and on two lines before anything is cut.
+fn full_name(painter: &eframe::egui::Painter, cx: &UiCtx, room: Rect, name: &str, ink: Color32) {
+    if !room.is_positive() {
+        return;
+    }
+    // A name of one long word breaks where it must.
+    let laid = |pts: f32| {
+        let mut job = eframe::egui::text::LayoutJob::simple(
+            name.to_owned(),
+            cx.m.font_id_pt(pts),
+            ink,
+            room.width(),
+        );
+        job.halign = eframe::egui::Align::RIGHT;
+        painter.layout_job(job)
+    };
+    let fits =
+        |g: &std::sync::Arc<eframe::egui::Galley>| g.rows.len() <= 2 && g.size().y <= room.height();
+    let galley = [10.0, 9.0, 8.0, 7.0, 6.0]
+        .into_iter()
+        .map(laid)
+        .find(fits)
+        .unwrap_or_else(|| laid(5.0));
+    let at = eframe::egui::pos2(room.right(), room.center().y - galley.size().y / 2.0);
+    painter.with_clip_rect(room).galley(at, galley, ink);
+}
+
 impl Deck {
     fn unfolded(&self, editor: Rect, m: &Metrics) -> bool {
         self.open.unwrap_or(editor.height() >= m.u(LOW))
@@ -167,19 +194,21 @@ impl Deck {
             self.open = Some(!(page == self.page && split.page.is_some()));
             self.page = page;
         }
-        gear::label(
-            ui.painter(),
-            cx,
-            Rect::from_x_y_ranges(
-                rail.right() + m.u(0.3)..=bar.right() - m.u(0.2),
-                bar.y_range(),
-            ),
-            Align2::RIGHT_CENTER,
-            name,
-            10,
-            gear::ink(cx, 0.7),
+        let room = Rect::from_x_y_ranges(
+            rail.right() + m.u(0.3)..=bar.right() - m.u(0.2),
+            bar.y_range(),
         );
+        full_name(ui.painter(), cx, room, name, ink);
         self.sample = split.page.filter(|_| self.page == Page::Sample);
+    }
+
+    /// A tap on the current row's header (`fold` opened, and `was` not open before): with the block, its `SAMPLE` page
+    /// shows, unfolded, instead of the drum mixer's strips over the grid.
+    pub(crate) fn header_tap(&mut self, was: bool, fold: &mut super::Fold) {
+        if self.on && fold.open && !was {
+            fold.open = false;
+            (self.page, self.open) = (Page::Sample, Some(true));
+        }
     }
 
     /// A fresh seed for a random tap: a step of a small generator, so that two taps never share one.

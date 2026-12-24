@@ -2919,18 +2919,50 @@ fn the_step_sequencers_pages_are_written_as_pictures() {
         ("drums_sample", Page::Sample),
         ("drums_groove", Page::Groove),
         ("drums_values", Page::Values),
+        ("drums_plain", Page::Sample),
     ] {
         let mut view = crate::ui::step_seq::StepSeqView::default();
         (view.lane, view.clip, view.selected) = (lane, Some(id), 2);
         (view.deck.on, view.deck.page) = (true, page);
-        let mut kit = song.channels[1].drum_kit.clone().unwrap_or_default();
-        while kit.slots.len() < 4 {
-            kit.slots.push(crate::song::SamplerSlot::default());
+        // A kit as people have it: samples of their own with long names, two of one kind, one from a named folder.
+        let mut kit = crate::song::DrumKit::default();
+        for (folder, sample) in [
+            ("My Samples", "TR8 Kick Deep Warehouse 04"),
+            ("Drum Samples/Snare", "808 Snare"),
+            ("My Samples", "Closed Hat Crispy Analog Take 12 (Processed)"),
+            ("Drum Samples/Clap", "808 Clap"),
+            ("My Samples", "Kick Layer Sub"),
+            ("Field Recordings", "Door 7"),
+        ] {
+            let slot = crate::song::SamplerSlot {
+                name: sample.to_owned(),
+                folder: folder.to_owned(),
+                ..Default::default()
+            };
+            kit.insert_slot(kit.slots.len(), slot);
         }
-        let slot = &mut kit.slots[2];
-        for (param, v) in [(6, 0.2), (7, 0.7), (8, 0.35), (9, 0.6), (10, 0.0)] {
-            slot.params[param] = v;
+        // Once with its envelope shaped, once as a new sample has it.
+        if name != "drums_plain" {
+            let slot = &mut kit.slots[2];
+            for (param, v) in [(6, 0.3), (7, 0.36), (8, 0.35), (9, 0.4), (10, 0.6)] {
+                slot.params[param] = v;
+            }
         }
+        // Half a second of a noisy hit that dies away.
+        let mut seed = 1u32;
+        let hit = |i: usize| {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let noise = (seed >> 16) as f32 / 32768.0 - 1.0;
+            let t = i as f32 / 44100.0;
+            (0.7 * noise + 0.5 * (t * 1300.0).sin()) * (-9.0 * t).exp() * (t * 900.0).min(1.0)
+        };
+        let data = honeydew_audio::sample::SampleData {
+            sample_rate: 44100,
+            left: (0..22050).map(hit).collect::<Vec<f32>>().into(),
+            right: None,
+            meta: Default::default(),
+        };
+        let wave = crate::sample_cache::Waveform::new(std::sync::Arc::new(data));
         let mut drums = crate::ui::drums::DrumsState::default();
         let mut rig = Offscreen::with_app_font();
         rig.ctx.set_pixels_per_point(1.0);
@@ -2941,26 +2973,20 @@ fn the_step_sequencers_pages_are_written_as_pictures() {
         for _ in 0..4 {
             let out = rig.full_frame(Vec::new(), &mut |ui, cx| {
                 let mut child = ui.new_child(egui::UiBuilder::new().max_rect(area));
-                let _ = view.show(&mut child, cx, &song, 1, &DraftKit);
+                let _ = view.show(&mut child, cx, &song, 1, &kit);
                 let Some(page) = view.deck.sample else {
                     return;
                 };
-                let hue = crate::theme::channel_color(song.channels[1].hue, cx.theme);
-                let ink = hue.to_color32();
-                // A stand-in for the sample: a burst that dies away.
-                let wave = |p: &egui::Painter, r: Rect, _: &crate::song::SamplerSlot| {
-                    let n = 150;
-                    for k in 0..n {
-                        let x = k as f32 / n as f32;
-                        let high = (-4.0 * x).exp() * (0.55 + 0.45 * (k as f32 * 2.3).sin().abs());
-                        let c = pos2(r.left() + x * r.width(), r.center().y);
-                        let size = vec2(r.width() / n as f32 * 0.6, high * r.height());
-                        p.rect_filled(
-                            Rect::from_center_size(c, size),
-                            0.0,
-                            ink.gamma_multiply(0.6),
-                        );
-                    }
+                let ink = crate::ui::drums::lane_color(&kit, 2);
+                let time = crate::ui::drums::WaveTime {
+                    window: 0.5,
+                    sample: 0.5,
+                };
+                let draw = |p: &egui::Painter,
+                            r: Rect,
+                            slot: &crate::song::SamplerSlot,
+                            gain: &dyn Fn(f32) -> f32| {
+                    crate::ui::graph_lane::gear_wave(p, r, (&wave, slot), ink, gain, cx.m);
                 };
                 let _ = crate::ui::drums::show_sample(
                     &mut child,
@@ -2971,7 +2997,8 @@ fn the_step_sequencers_pages_are_written_as_pictures() {
                     &mut drums,
                     ink,
                     &[],
-                    wave,
+                    time,
+                    draw,
                 );
             });
             canvas.textures(&out);

@@ -879,6 +879,10 @@ fn write_slot(
     if let Some(edit) = file.edit.as_deref() {
         writer.chunk(*b"HDWp", |writer| write_clip_edit(writer, edit))?;
     }
+    // A drum lane's own colour: an `HDCl` of red, green and blue, only for a lane that was given one.
+    if let Some(color) = file.lane_color {
+        writer.chunk(*b"HDCl", |writer| writer.raw(&color))?;
+    }
     // PTH1 holds only a shorthand into the content or user root, or a library folder's file by its own path
     // (`read::writable`); any other sample is not saved.
     if let Some(path) = file.path.as_ref().filter(|p| writable(p)) {
