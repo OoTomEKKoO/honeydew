@@ -1,0 +1,18 @@
+# Ein Guss: Designsprache für Module (gezeichnet, nichts gebaut)
+`node draw.js`; `gear.js` = Bauteile, `sting.js` = Sting als zwei Bausteine. `heute/` = echte Bilder der App.
+
+**Auftrag (Besitzer):** nicht mehr Funktionen, sondern Kohärenz. Keine Tabs in Modulen, weniger Balken und Kontextwechsel, einheitliche Auswahlfenster statt Listen, ein Ort pro Aufgabe, Studio-Gear mit
+Geschmack (kein Spielzeug, kein billiges 3D), fast alles auf einem Bildschirm. Handy zuerst, sauber auf DeX übertragbar, auch mit Maus. DECK abgelehnt, weil es keine Tiefe zulässt.
+
+**Regeln des Entwurfs:** vier Zonen (Kopf, Glas, 2 bis 4 Hauptregler, ruhige Werte); Farbe nur für Werte; grau = unberührt; weißer Bogen = Modulation; kein Baustein höher als das Handy quer (636 von 860 Einheiten);
+große Module = zwei Bausteine, hochkant untereinander, quer nebeneinander. EQ/Comp im Mixer sind dieselben Module wie im Rack.
+**Offen:** Wertfelder sind nur rund 25 dp hoch, auf dem Handy prüfen (Vergrößern beim Anfassen).
+
+## Abstimmung (28 Ideen)
+- **Will ich:** 1, 2, 3, 4 (Kopf besser nutzen, aber ohne viel Scrollen bei großen Projekten), 6 (Symbole, Wet; Leiste unten war im Weg; Scrollen darf keine Regler verstellen), 7 (Oktave, z. B. Wischen auf dem ersten Pad),
+  9 (auch Automation; keine Leiste, die dauernd Platz nimmt), 10 (mit dem vorhandenen SEQ-Panel zu EINEM Groove-Panel), 12 (unten Kanalzug mit EQ, Analyser nur wenn sichtbar, Sends mit +; nichts versteckt),
+  15 (hochauflösend), 16 (Knob schöner; ein einheitliches Modulations- und Mapping-System fehlt), 21 (Idee ja, Optik war Spielzeug), 30 (nur weiße Tasten + Tonart zeigen).
+- **Später:** 8 (zwei Ziehtasten hoch/runter und links/rechts; Kürzer/Länger am Raster, ohne Snap stufenlos per Ziehen), 17, 18 (Optik nicht), 20, 23.
+- **Anders:** 14 (kollidiert mit Steuerung, kleine Skalierung), 19 (halbe Höhe ja; an den vorhandenen Browser anknüpfen, kein Herz), 27, 28 (kohärent, kein Funktionsverlust).
+- **Nein:** 22 (Themes gibt es schon), 24, 25, 26, 29.
+- **31:** Grundidee klasse, muss genau ausgearbeitet werden; Modulhöhe höchstens Handy quer.
