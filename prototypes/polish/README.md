@@ -29,3 +29,7 @@ Knöpfe dürfen nirgends verschwinden (≡, Schließen, Unsolo usw. bleiben).
 28 Einstellungen als Kacheln mit Suche, 29 Clip mal 2/4/8/bis Ende, 30 Tastatur mit Tonart und Akkord, 31 Querformat nebeneinander (alle Leistenknöpfe bleiben, auch die Pfeile).
 Schon vorhanden und deshalb nicht vorgeschlagen: Geisternoten, Tap-Tempo, Song-Teile, Vorlagen, Wertblase am Regler, Haptik.
 Gemeinsame Zeichenteile liegen in `lib.js`. Das Querformat-Vorher stammt aus einem älteren Testbild mit kleiner Tastaturfläche.
+
+## Abstimmung (`vote/`, `python3 vote/build.py`)
+Seite „App verbessern: Abstimmung“, Artefakt `2f6df103-c50a-4ad2-8a4a-b82878b3fecc`: 28 Karten (ohne 11 und 13; 5 ist durch 15 ersetzt; 1 bis 4 vorausgewählt). Schreibt der Besitzer „fertig“,
+mit `db_list`, Sammlung `answers`, lesen: Kennung = Nummer der Idee, `pick` (yes, later, other, no), `extra`, `note`; `_free` = Freitext.
