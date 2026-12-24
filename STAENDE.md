@@ -15,6 +15,7 @@ Die APK eines alten Standes lässt sich auch ohne Zurücksetzen neu bauen: GitHu
 
 | Commit | Datum | Was funktioniert | Build |
 |---|---|---|---|
+| `ac763a4` | 24.12. | **Neuer Sting im Studio-Look + Rack zum Einrasten (Hochformat)**, vom Besitzer gelobt | Lauf 51569788668 |
 | `e3e09bd` | 23.12. | **EXPERIMENT, nicht bewährt:** DECK Build 1 (Regler, Schritte, Pads im Hochformat), nur zum Wiederfinden | Lauf 51436985010 |
 | `0b7cf3c` | 23.12. | **Normale App vor dem DECK-Experiment** (Warp und Slice im Audio-Editor); auf Wunsch des Besitzers wiederhergestellt | Lauf 51155777609 |
 | `ae807c6` | 19.12. | **Sting-Abschluss (Cleanup-Build):** weißer LFO-Ring etwas weiter vom Knob, UNI zeigt echte Einseitig-Spanne | Lauf 50460018888 |
