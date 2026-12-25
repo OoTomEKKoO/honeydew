@@ -7,3 +7,5 @@
 - Dazu ohne Bild: leerer Clip öffnet groß, Haptik beim Drücken, Schublade schließt flüssig, Editor klappt nicht zu, wenn die angetippte Spur keinen aktuellen Clip hat.
 - **Antworten Runde 1 (25.12.):** Querformat „So bauen“; Song-Teile verschieben **nur den Teil**, Clips bleiben liegen; Loop-Rand soll direkt am Track-Kopf abschließen (kein Abstand, nur kein Überlappen); zu Menü und übrigen Details kein Einwand. **Farbschema und Steps des Drum-Sequencers „zu verspielt und komikhaft“.**
 - `4_raster.png` (`draw2.py`): Runde 2, drei ernstere Varianten: A Metall, B nur Spurfarbe, C gedämpfte Farben. Wartet auf die Wahl.
+- **Antworten Runde 2:** A, B, C abgelehnt; der heutige Stand ist „schon ganz gut“, nur nicht comichaft; drei neue Ideen gewünscht. Loop-Rand freigegeben. Der Build ist freigegeben („so bauen“), sobald das Raster gewählt ist.
+- `5_raster.png` (`draw3.py`): Runde 3, nah am heutigen Raster: D verfeinert, E Lampe hinter Rauchglas, F wie die Clips im Song. Wartet auf die Wahl.
