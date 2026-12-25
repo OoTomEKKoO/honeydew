@@ -8,6 +8,7 @@ use honeydew_audio::device::AudioCommand;
 
 use super::{AppCtx, ClipKey, Nav, View};
 use crate::song::Song;
+use crate::ui::block::Block;
 use crate::ui::clips::LiveTake;
 use crate::ui::piano_roll::{PianoRoll, PianoRollAction, RollOptions};
 
@@ -22,6 +23,10 @@ pub struct State {
     /// The takes being recorded (the app sets them each frame): a roll on one's clip shows it live
     /// ([`RollOptions::recording`]).
     pub(crate) takes: Vec<LiveTake>,
+    /// The lower block, the same for every channel's roll.
+    pub(crate) block: Block,
+    /// The block stands beside the grid: the app sets it.
+    pub(crate) side: bool,
 }
 
 impl State {
@@ -44,7 +49,12 @@ pub fn show(state: &mut State, ui: &mut egui::Ui, app: &mut AppCtx, channel: usi
         .rolls
         .entry(channel)
         .or_insert_with(|| PianoRoll::for_channel(app.song, channel));
+    let screen = app.regions.screen.right();
+    let shift = app.settings.editor_ribbon_shift;
     let opts = RollOptions {
+        block: crate::ui::sheet::styled(&app.cx),
+        side: state.side,
+        room: crate::ui::split::ribbon_room(app.regions.editor, screen, shift, app.cx.m),
         ghost_notes: app.ghost_notes,
         middle_c_is_c4: app.middle_c_is_c4,
         key_names: app.settings.key_names,
@@ -66,7 +76,9 @@ pub fn show(state: &mut State, ui: &mut egui::Ui, app: &mut AppCtx, channel: usi
     roll.snap.size = app.settings.grid_size;
     // And the graph lane tab's place (PR #87).
     roll.graph_tab_shift = app.settings.graph_tab_shift;
+    std::mem::swap(&mut roll.block, &mut state.block);
     let actions = roll.show(ui, app.regions.editor, &app.cx, app.song, &opts);
+    std::mem::swap(&mut roll.block, &mut state.block);
     [app.settings.velocity_snap, app.settings.pan_snap] = roll.value_snap;
     app.settings.grid_size = roll.snap.size;
     app.settings.graph_tab_shift = roll.graph_tab_shift;

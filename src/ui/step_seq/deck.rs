@@ -36,7 +36,7 @@ const ROWS_LEFT: f32 = 3.4;
 const SIDE_SHARE: f32 = 0.37;
 const SIDE_W: [f32; 2] = [10.0, 15.0];
 const SIDE_PADS: f32 = 2.6;
-const SIDE_KEYS: f32 = 6.2;
+pub(crate) const SIDE_KEYS: f32 = 6.2;
 /// An editor lower than this starts with the page folded, in U.
 const LOW: f32 = 19.0;
 /// The longest a pad's own length goes.
@@ -104,6 +104,19 @@ pub struct Deck {
     pub sample: Option<Rect>,
     /// `SWING` was tapped in this frame.
     pub(super) swing: bool,
+    /// The page's height, the least it works in (both in U) and its share of a lower editor: another editor's block
+    /// ([`crate::ui::block`]) has its own.
+    pub(crate) size: PageSize,
+    /// No pads beside the rows: the page has all of the block.
+    pub(crate) bare: bool,
+}
+
+/// See [`Deck::size`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct PageSize {
+    pub tall: f32,
+    pub least: f32,
+    pub share: f32,
 }
 
 impl Default for Deck {
@@ -127,6 +140,12 @@ impl Default for Deck {
             preview_seed: 1,
             sample: None,
             swing: false,
+            size: PageSize {
+                tall: PAGE_H,
+                least: KNOBS_H,
+                share: SHARE,
+            },
+            bare: false,
         }
     }
 }
@@ -142,7 +161,13 @@ pub(crate) struct Split {
 }
 
 /// `name` at the right of `room`, all of it: smaller and on two lines before anything is cut.
-fn full_name(painter: &eframe::egui::Painter, cx: &UiCtx, room: Rect, name: &str, ink: Color32) {
+pub(crate) fn full_name(
+    painter: &eframe::egui::Painter,
+    cx: &UiCtx,
+    room: Rect,
+    name: &str,
+    ink: Color32,
+) {
     if !room.is_positive() {
         return;
     }
@@ -176,7 +201,7 @@ impl Deck {
 
     /// The editor's height, in points, at which every row shows over the whole block.
     pub(crate) fn fit_height(&self, m: &Metrics) -> f32 {
-        self.rows_h + m.u(BAR_H + PAGE_H)
+        self.rows_h + m.u(BAR_H + self.size.tall)
     }
 
     /// The editor opens: the block stands unfolded again, however it was left.
@@ -184,17 +209,25 @@ impl Deck {
         (self.open, self.forced, self.height) = (None, None, None);
     }
 
+    /// Folded or unfolded by hand, in an editor `h` points tall.
+    pub(crate) fn fold(&mut self, open: bool, h: f32) {
+        self.open = Some(open);
+        if open {
+            self.forced = Some(h);
+        }
+    }
+
     /// The height the page wants in `editor`, in points: 0 while it is folded, by hand or for want of room.
     fn wanted(&self, editor: Rect, m: &Metrics) -> f32 {
-        let (h, knobs) = (editor.height(), m.u(KNOBS_H));
+        let (h, knobs) = (editor.height(), m.u(self.size.least));
         if !self.unfolded(editor, m) {
             return 0.0;
         }
-        let room = (h * SHARE)
+        let room = (h * self.size.share)
             .max((h - m.u(BAR_H + ROWS_LEFT)).min(knobs))
             .max(h - m.u(BAR_H) - self.rows_h);
         if room >= knobs - 0.01 {
-            return room.min(m.u(PAGE_H));
+            return room.min(m.u(self.size.tall));
         }
         match self.forced {
             Some(at) if h > at - m.u(0.5) => knobs.min(h - m.u(BAR_H)).max(0.0),
@@ -209,7 +242,7 @@ impl Deck {
         let step = crate::ui::anim::step(ctx, 0.74);
         let now = self.height.unwrap_or(wanted);
         // The picture's part follows the finger at once; only folding and unfolding take their time.
-        let both = now >= m.u(KNOBS_H) - 0.01 && wanted > 0.0;
+        let both = now >= m.u(self.size.least) - 0.01 && wanted > 0.0;
         let next = now + (wanted - now) * step;
         let there = both || (wanted - next).abs() < 0.5 / m.ppp();
         self.height = Some(if there { wanted } else { next });
@@ -233,6 +266,14 @@ impl Deck {
             let left = m.round_px(editor.right() - w);
             let block = editor.with_min_x(left);
             let (bar, room) = block.split_top_bottom_at_y(m.round_px(block.top() + m.u(BAR_H)));
+            if self.bare {
+                return Some(Split {
+                    above: editor.with_max_x(left - m.t()),
+                    bar,
+                    page: Some(room),
+                    pads: None,
+                });
+            }
             let row = match self.pads {
                 true => room.top(),
                 false => m.round_px(room.bottom() - m.u(SIDE_PADS).min(0.35 * room.height())),
@@ -250,7 +291,7 @@ impl Deck {
         let page_top = m.round_px(editor.bottom() - page_h);
         let bar_top = m.round_px(page_top - m.u(BAR_H)).max(editor.top());
         // On its way shut the page keeps its size and goes down behind the editor's edge.
-        let full = page_h.max(m.u(KNOBS_H));
+        let full = page_h.max(m.u(self.size.least));
         let page = match page_h >= full {
             true => editor.with_min_y(page_top),
             false => Rect::from_x_y_ranges(editor.x_range(), page_top..=page_top + full),

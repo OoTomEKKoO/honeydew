@@ -484,6 +484,7 @@ fn a_drum_editor_let_go_near_its_height_takes_it_back() {
 #[test]
 fn the_piano_roll_is_written_as_pictures() {
     let roll = |r: &mut Rig| {
+        r.app.theme.options.roomy_menus = true;
         r.app.selected_channel = 2;
         r.app.navigate(Nav::Edit(2));
     };

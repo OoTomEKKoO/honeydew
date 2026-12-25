@@ -2494,21 +2494,21 @@ impl HoneydewApp {
             .show(ctx, |ui| {
                 // The keyboard panel animates to its preferred height (`preferredKbdSize`).
                 let screen = ui.max_rect();
+                let styled = crate::ui::sheet::styled(&UiCtx {
+                    theme: &self.theme,
+                    m: &metrics,
+                });
                 // The hand resize before the layout, so the panel follows the finger in this frame. The rack never
                 // covers the bar; any other overlay but the strip covers everything.
                 let over = |o: &Overlay| !matches!(o, Overlay::Rack(_) | Overlay::KeyboardSettings);
                 let covered = self.nav.overlays.iter().any(over);
                 // The height of a drum editor in the keys' place that fits its rows holds the resize a little.
-                let fit = match self.nav.view {
-                    View::DrumEditor(c)
-                        if self.settings.clip_editor_below
-                            && self.main_screen.half_open
-                            && !self.main_screen.beside =>
-                    {
-                        Some(self.slots.drum_editor.fit_height(&self.song, c, &metrics))
-                    }
-                    _ => None,
-                };
+                let view = self.nav.view;
+                let fit = (self.settings.clip_editor_below
+                    && self.main_screen.half_open
+                    && !self.main_screen.beside)
+                    .then(|| self.slots.fit_height(view, &self.song, &metrics, styled))
+                    .flatten();
                 let grabbed = (self.main_screen).grab(ui, &metrics, covered, screen.height(), fit);
                 // An audio clip's editor has its tools in the panel.
                 let tools = matches!(self.nav.view, View::AudioEditor(_));
@@ -2516,23 +2516,29 @@ impl HoneydewApp {
                 let strip_open =
                     (self.nav.overlays.iter()).any(|o| matches!(o, Overlay::KeyboardSettings));
                 // Wherever the clip editor stands (`clip_editor_below`): on its side the phone has room for this alone.
-                let side = matches!(self.nav.view, View::DrumEditor(_))
+                let blocked = match view {
+                    View::DrumEditor(_) => true,
+                    View::PianoRoll(_) => styled,
+                    _ => false,
+                };
+                let side = blocked
                     && self.slots.drum_editor.beside
                     && views::drum_editor::beside(screen, &metrics)
                     && !strip_open;
                 self.slots.drum_editor.side = side;
+                self.slots.piano_roll.side = side;
                 self.main_screen.beside = side;
                 // The drum editor opens as high as its rows and its whole block are, until a hand gives it another
-                // height.
-                let drums = match self.nav.view {
-                    View::DrumEditor(channel) => Some(channel),
-                    _ => None,
-                };
+                // height. So does the piano roll with its block.
+                let blocked = blocked.then_some(view);
                 let was = self.main_screen.fitted;
-                if drums != was.map(|f| f.0) {
-                    self.main_screen.fitted = drums.map(|c| (c, self.main_screen.half_open));
+                if blocked != was.map(|f| f.0) {
+                    self.main_screen.fitted = blocked.map(|v| (v, self.main_screen.half_open));
                     if self.main_screen.half_open {
-                        self.slots.drum_editor.opened();
+                        match view {
+                            View::PianoRoll(_) => self.slots.piano_roll.block.opened(),
+                            _ => self.slots.drum_editor.opened(),
+                        }
                     }
                     // The split it had does not go on to the next editor.
                     if matches!(was, Some((_, true))) && self.settings.half_open_editors {
@@ -2546,9 +2552,9 @@ impl HoneydewApp {
                     }
                 }
                 let fitted = self.main_screen.fitted.filter(|f| f.1 && !side);
-                let drums_h =
-                    fitted.map(|(c, _)| self.slots.drum_editor.fit_height(&self.song, c, &metrics));
-                let keys_h = drums_h.filter(|_| self.settings.clip_editor_below);
+                let block_h =
+                    fitted.and_then(|f| self.slots.fit_height(f.0, &self.song, &metrics, styled));
+                let keys_h = block_h.filter(|_| self.settings.clip_editor_below);
                 let (mut regions, strip) = panel::panel_layout(
                     ui.ctx(),
                     screen,
@@ -2678,7 +2684,7 @@ impl HoneydewApp {
                     (self.slots.piano_roll.rolls.values_mut()).for_each(|roll| roll.refit());
                     self.slots.audio_editor.editor.refit();
                 }
-                if let Some(h) = drums_h.filter(|_| split_open && app.settings.half_open_editors) {
+                if let Some(h) = block_h.filter(|_| split_open && app.settings.half_open_editors) {
                     split.fit(h, view_rect, &metrics);
                 }
                 let split = match side {
@@ -2775,17 +2781,18 @@ impl HoneydewApp {
                                 };
                                 let screen = app.regions.screen.right();
                                 let was = *split;
-                                // The height that fits the drum editor's rows holds the pull a little.
-                                let home = match self.nav.view {
-                                    View::DrumEditor(c) if self.main_screen.half_open && !side => {
-                                        let drums = &self.slots.drum_editor;
-                                        let h = drums.fit_height(app.song, c, &metrics);
+                                // The height that fits the editor holds the pull a little.
+                                let home = (self.main_screen.half_open && !side)
+                                    .then(|| {
+                                        let view = self.nav.view;
+                                        self.slots.fit_height(view, app.song, &metrics, styled)
+                                    })
+                                    .flatten()
+                                    .and_then(|h| {
                                         let mut fit = was;
                                         fit.fit(h, view_rect, &metrics);
                                         (fit.target > 0.0).then_some(fit.target)
-                                    }
-                                    _ => None,
-                                };
+                                    });
                                 let close = split::ribbon(
                                     ui,
                                     split,

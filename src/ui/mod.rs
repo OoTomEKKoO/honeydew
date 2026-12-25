@@ -6,6 +6,7 @@ use crate::metrics::Metrics;
 use crate::theme::Theme;
 
 pub mod add_channel_menu;
+pub(crate) mod block;
 pub mod buttons;
 pub mod clips;
 pub mod drum_grid;

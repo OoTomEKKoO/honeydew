@@ -139,12 +139,12 @@ pub(crate) struct Settings {
 
 /// The semitone offsets of the scale's degrees from the root, ascending: 0…11, seven of them in a diatonic scale and
 /// twelve in Chromatic.
-fn offsets(mask: u16) -> Vec<i32> {
+pub(super) fn offsets(mask: u16) -> Vec<i32> {
     (0..12).filter(|d| mask >> (11 - d) & 1 == 1).collect()
 }
 
 /// The key of scale degree `degree` (1 = the tonic), `octave` octaves above the tonic at `base`.
-fn key_of(base: i32, offs: &[i32], degree: i32, octave: i32) -> u8 {
+pub(super) fn key_of(base: i32, offs: &[i32], degree: i32, octave: i32) -> u8 {
     let n = offs.len() as i32;
     let i = degree - 1 + octave * n;
     let semis = offs[i.rem_euclid(n) as usize] + 12 * i.div_euclid(n);
@@ -223,7 +223,7 @@ fn walk(bars: usize, degrees: usize, rng: &mut Rng) -> Vec<u8> {
 
 /// The degrees the clip's notes suggest, one a bar: of the scale's triads, the one whose tones cover the bar's notes
 /// best (the first on a tie). A bar without notes keeps the one before it, or the tonic.
-fn fitted(notes: &[Event], offs: &[i32], bars: usize, bpb: f64) -> Vec<u8> {
+pub(super) fn fitted(notes: &[Event], offs: &[i32], bars: usize, bpb: f64) -> Vec<u8> {
     let degree_count = offs.len() as i32;
     let mut out = Vec::with_capacity(bars);
     let mut last = 1;
@@ -264,7 +264,7 @@ fn fitted(notes: &[Event], offs: &[i32], bars: usize, bpb: f64) -> Vec<u8> {
 /// `chord` (its keys from the root up) in the inversion nearest `prev`, the chord before it: of its inversions, as they
 /// are and an octave down, whose lowest key stays within a fifth of the tonic at `base`, the one whose voices move the
 /// least in all. With no chord before it, root position.
-fn voice_led(chord: &[i32], prev: Option<&[i32]>, base: i32) -> Vec<i32> {
+pub(super) fn voice_led(chord: &[i32], prev: Option<&[i32]>, base: i32) -> Vec<i32> {
     let Some(prev) = prev else {
         return chord.to_vec();
     };
@@ -389,7 +389,7 @@ fn melody(
 }
 
 /// `events` sorted by tick, then by key.
-fn sorted(mut events: Vec<Event>) -> Vec<Event> {
+pub(super) fn sorted(mut events: Vec<Event>) -> Vec<Event> {
     events.sort_by_key(|e| match e {
         Event::Note { pos, key, .. } => (*pos, *key),
         _ => (0, 0),

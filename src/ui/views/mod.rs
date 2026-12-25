@@ -621,6 +621,22 @@ impl Slots {
         }
     }
 
+    /// How high editor `view` wants to stand with its block, in points: its rows and the whole block (`styled`: the app's
+    /// look, where the piano roll has one). `None`: it takes any height.
+    pub(crate) fn fit_height(
+        &self,
+        view: View,
+        song: &Song,
+        m: &crate::metrics::Metrics,
+        styled: bool,
+    ) -> Option<f32> {
+        match view {
+            View::DrumEditor(c) => Some(self.drum_editor.fit_height(song, c, m)),
+            View::PianoRoll(_) if styled => Some(m.u(crate::ui::piano_roll::BLOCK_FIT)),
+            _ => None,
+        }
+    }
+
     /// Points the bottom editor at `key`, the current track's current clip ([`Self::open`]), and gives its view: the
     /// editor of the clip's lane. `None` once the clip is gone.
     pub fn follow(&mut self, key: ClipKey, song: &Song) -> Option<View> {

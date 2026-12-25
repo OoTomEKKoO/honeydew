@@ -685,7 +685,7 @@ pub struct MainScreen {
     pub(crate) half_open: bool,
     /// The channel whose drum editor is open, and whether it still has the height that fits its rows: until a hand
     /// gives it another. The next opening fits it again (owner, 25.12.).
-    pub(crate) fitted: Option<(usize, bool)>,
+    pub(crate) fitted: Option<(View, bool)>,
     /// The panel's height a hand resize asks for, in points: the panel itself is held a little at the one that fits
     /// ([`crate::ui::split::magnet`]).
     pulled: Option<f32>,
@@ -1626,6 +1626,7 @@ impl MainScreen {
             sig: app.song.time_sig,
             range: (app.song.play_loop).map(|(start, end)| TimeRange { start, end }),
             ink: self.loop_ink(app),
+            tap: None,
         };
         let out = (self.band).show(ui, Id::new("playlist_loop"), &row, &cx);
         if out.cleared {
@@ -3400,7 +3401,7 @@ fn follow_tick(audio: Option<&OutputSnapshot>, playing: bool, lead: i64) -> Opti
 }
 
 /// The light a playing playhead at `x` draws behind it over `grid`, at `strength` 0…1.
-fn playhead_trail(grid: Rect, x: f32, strength: f32, cx: &UiCtx) -> egui::Shape {
+pub(crate) fn playhead_trail(grid: Rect, x: f32, strength: f32, cx: &UiCtx) -> egui::Shape {
     // One soft fall in many narrow bands: it is steepest at the line and runs out without an edge. The bands' colours are
     // spread by a hair from one to the next row, so that no step of the screen's 256 shades reads as a line.
     let (w, m) = (cx.m.u(TRAIL_W), cx.m);

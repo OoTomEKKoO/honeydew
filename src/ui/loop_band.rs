@@ -60,6 +60,8 @@ pub struct BandRow {
     pub sig: TimeSig,
     pub range: Option<TimeRange>,
     pub ink: Color32,
+    /// What a tap in the empty row makes; `None`: [`TAP_BARS`] from the bar under the finger.
+    pub tap: Option<TimeRange>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -124,7 +126,9 @@ impl LoopBand {
                     } else if response.clicked_by(PointerButton::Primary) {
                         haptics::strong(ui.ctx());
                         match press.part {
-                            Part::New => out.range = Some(tapped(row, press.origin.x)),
+                            Part::New => {
+                                out.range = row.tap.or_else(|| Some(tapped(row, press.origin.x)));
+                            }
                             _ => out.menu = Some(pos2(p.x, row.rect.center().y)),
                         }
                     }
@@ -303,6 +307,7 @@ mod tests {
                 sig: SIG,
                 range: self.range,
                 ink: Color32::GREEN,
+                tap: None,
             };
             let (band, mut out) = (&mut self.band, BandOutput::default());
             self.screen.frame(events, &mut |ui, cx| {
@@ -389,6 +394,7 @@ mod tests {
             },
             grid: None,
             sig: SIG,
+            tap: None,
             range: Some(TimeRange { start: 0, end: 128 }),
             ink: Color32::GREEN,
         };
