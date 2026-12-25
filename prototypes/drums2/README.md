@@ -5,3 +5,5 @@
 - `2_quer.png`: Raster links in voller Höhe, rechts Reiter PADS/SAMPLE/GROOVE/VALUES. Knobs behalten ihre Größe (im Bild etwas kleiner, der Platz reicht).
 - `3_menue_details.png`: Neue-Spur-Menü, Song-Teile verschieben, Block klappt in Stufen zu, Greiffläche, runde Ecken, Loop-Rand.
 - Dazu ohne Bild: leerer Clip öffnet groß, Haptik beim Drücken, Schublade schließt flüssig, Editor klappt nicht zu, wenn die angetippte Spur keinen aktuellen Clip hat.
+- **Antworten Runde 1 (25.12.):** Querformat „So bauen“; Song-Teile verschieben **nur den Teil**, Clips bleiben liegen; Loop-Rand soll direkt am Track-Kopf abschließen (kein Abstand, nur kein Überlappen); zu Menü und übrigen Details kein Einwand. **Farbschema und Steps des Drum-Sequencers „zu verspielt und komikhaft“.**
+- `4_raster.png` (`draw2.py`): Runde 2, drei ernstere Varianten: A Metall, B nur Spurfarbe, C gedämpfte Farben. Wartet auf die Wahl.
