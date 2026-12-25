@@ -13,6 +13,7 @@ pub mod drums;
 pub mod graph_lane;
 pub mod keyboard;
 pub mod layout;
+pub mod loop_band;
 pub mod main_menu;
 pub mod main_screen;
 pub mod mixer;

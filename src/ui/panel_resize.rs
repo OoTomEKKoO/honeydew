@@ -353,7 +353,7 @@ mod tests {
         // Collapsed stays collapsed, either way; an open panel is at least the new c + 0.75 U.
         assert_eq!(rows_changed(one, one, two, &m), two);
         assert_eq!(rows_changed(two, two, one, &m), one);
-        assert_eq!(rows_changed(4.0 * u, one, two, &m), two + 0.75 * u);
+        assert_eq!(rows_changed(3.0 * u, one, two, &m), two + 0.75 * u);
         assert_eq!(rows_changed(8.0 * u, one, two, &m), 8.0 * u);
         // The strip (3 U): a panel with keys keeps its size; hidden, collapsed or without keys it opens to
         // max(recent, c + strip + 6.5 U), at most M.

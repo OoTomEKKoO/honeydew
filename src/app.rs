@@ -476,6 +476,8 @@ impl HoneydewApp {
         };
         // A clip editor opens on half the view, its content fitted into it (`ui::split`); the tests' apps open it whole.
         app.main_screen.half_open = true;
+        // The track heads start open.
+        app.main_screen.column = (1.0, 1.0);
         app.audio.set_multi_core(app.settings.multi_core);
         sample_cache::set_memory_limit(app.settings.sample_memory_limit);
         app.history.limit = history::set_size_limit(app.settings.version_size_limit);
@@ -3423,9 +3425,12 @@ mod tests {
     }
 
     const U: f32 = 32.0;
-    /// Every ruler's height (the playlist's and the clip editors'), 1.65 U cut to whole pixels, and so the playlist's track
-    /// rows' top.
+    /// The clip editors' ruler's height, 1.65 U cut to whole pixels.
     const RULER: f32 = 52.0;
+    /// The playlist's head's height, 2.85 U cut to whole pixels, and so its track rows' top.
+    const ROWS: f32 = 91.0;
+    /// On the time marks, the lowest row of the playlist's head.
+    const RULER_Y: f32 = 70.0;
 
     /// `x` to a thousandth of a point, for a play box's playhead x (its centre less half its width).
     fn r3(x: f32) -> f32 {
@@ -3485,7 +3490,7 @@ mod tests {
 
     /// The header of track `index` (rows are 2 U tall below the ruler).
     fn header(index: usize) -> Pos2 {
-        pos2(0.75 * U, RULER + (index as f32 + 0.5) * 2.0 * U)
+        pos2(0.75 * U, ROWS + (index as f32 + 0.5) * 2.0 * U)
     }
 
     /// `files` with an EMPTY factory in place of [`crate::content::factory`]: the real one grows (templates, presets) and
@@ -3508,6 +3513,8 @@ mod tests {
                     settings: Settings {
                         navigator_bar: false,
                         rack_scrollbar: false,
+                        // The keys' lights are read off the flat keys (`ui::keyboard` has the piano's own test).
+                        piano_keys: false,
                         ..Settings::default()
                     },
                     ..HoneydewApp::default()

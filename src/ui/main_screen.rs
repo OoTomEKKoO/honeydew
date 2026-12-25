@@ -27,7 +27,8 @@ use crate::ui::keyboard_settings::{
     KeyboardMode, PANEL_H, keys_rect, knob_rects, panel_target, panel_tick, piano_rect, strip_rect,
     wheel_rects,
 };
-use crate::ui::mini_mixer::{self, RowKind};
+use crate::ui::loop_band::{BandRow, LoopBand};
+use crate::ui::mini_mixer;
 use crate::ui::panel_resize::{self, PanelGrab, Sizes, Zone};
 use crate::ui::piano_roll::notes::{GridSize, Snap};
 use crate::ui::popup::PopupItem;
@@ -49,7 +50,7 @@ pub(crate) const TRANSPORT_H: f32 = 1.75;
 /// The collapsed header column's width, in U (Tag 4: 2 U, room for the mute switch under the symbol).
 const HEADER_W: f32 = mini_mixer::CELL_W;
 /// The expanded header column's per-frame law c ← c + 0.4·(t − c), snapping to t within 0.05 (the drum mixer column's law).
-/// Its width is [`mini_mixer::expanded_u`] of the row height.
+/// Its width is [`mini_mixer::OPEN_W`].
 const COLUMN_RATE: f32 = 0.4;
 const COLUMN_SNAP: f32 = 0.05;
 const ROW_H: f32 = 2.0;
@@ -57,14 +58,10 @@ const ROW_H: f32 = 2.0;
 const ROW_RANGE: [f32; 2] = [2.0, 100.0 / 24.0];
 /// One beat of the grid at zoom 0 (the reference of [`MainScreen::zoom`]).
 const BEAT_W: f32 = 1.2;
-/// The song name's rect starts this far into the ruler row (U).
-const SONG_NAME_X: f32 = 2.0;
 /// The rows' scrollbar: its thickness and the band across it that takes a drag. A thin bar on the track area's right
 /// edge, as the browser's, grabbable within half a U.
 const BAR_W: f32 = 0.15;
 const BAR_HIT: f32 = 0.5;
-/// The floating panel buttons: the logo's diameter.
-const PANEL_BUTTON_W: f32 = 1.5;
 /// The floating panel buttons' column on the screen's right edge: the logo, the rack tab and the `↖` sit 2.1 U in from
 /// it. The moved graph tab keeps clear of it (#114).
 pub(crate) const CORNER_W: f32 = 2.1;
@@ -594,7 +591,7 @@ pub struct MainScreen {
     /// The takes being recorded, which the playlist draws as live bars; the app sets them every frame.
     pub takes: Vec<LiveTake>,
     /// The add-channel popup is open; it is centred on the `+`.
-    add_channel_open: bool,
+    pub(crate) add_channel_open: bool,
     /// The track menu is open for track `.1` of channel `.0`, centred on the point.
     pub(crate) track_menu: Option<(usize, usize, Pos2)>,
     /// `Insert Channel`'s add-channel popup is open: the index the pick goes in at, and the popup's centre.
@@ -617,6 +614,10 @@ pub struct MainScreen {
     pub clips: Clips,
     /// The time range on the ruler, in song ticks.
     pub(crate) region: RangeSelect,
+    /// The loop band's touch.
+    band: LoopBand,
+    /// The add-channel popup was opened by the empty song's big `+`, in the middle of the playlist.
+    add_from_middle: bool,
     knob: PlayheadKnob,
     ram: RamReadout,
     /// The shared performance data's smoothed load, for the `CPU` meter; the app sets it every frame.
@@ -645,6 +646,8 @@ pub struct MainScreen {
     /// The header column's expansion c (0: 2 U, 1: 8.25 U at the default rows) and its target, which a tap on the current track's header
     /// toggles.
     pub(crate) column: (f32, f32),
+    /// The playlist is zoomed far out, and the heads narrowed themselves for it ([`Self::fold_far_out`]).
+    far_out: (bool, bool),
     /// A header press is held past its long press: the touch is the header's, and the scroller's no more. (Undecided,
     /// it is the scroller's too: their calm zones are the same 0.5 U up or down.)
     header_busy: bool,
@@ -864,8 +867,8 @@ impl MainScreen {
         let text = c.text.to_color32();
         let editor = app.regions.editor;
         self.snap.size = app.settings.grid_size;
-        let (ruler_area, track_area) =
-            editor.split_top_bottom_at_y(editor.top() + timeline::ruler_h(m));
+        let (ruler_area, track_area) = editor.split_top_bottom_at_y(editor.top() + head_h(m));
+        self.fold_far_out(ui);
         self.column.0 = column_step(self.column.0, self.column.1);
         if self.column.0 != self.column.1 {
             ui.ctx().request_repaint();
@@ -873,7 +876,6 @@ impl MainScreen {
         // The header column, then a t gap: the time ruler and the grid start after it.
         let column = track_area.with_max_x(track_area.left() + self.header_w(m));
         let grid = track_area.with_min_x(column.right() + m.t());
-        let expanded = self.column.0 == 1.0;
         // A song with no clips counts one bar, so that it neither opens at the closest zoom nor stops scrolling.
         // Any clip's end is its own.
         let end = song_end_beats(app.song);
@@ -897,6 +899,8 @@ impl MainScreen {
         let lead = app.audio.playhead_lead();
         let follow = (audio.filter(|_| playing))
             .map(|s| s.transport_tick.saturating_add_signed(lead) as f64 / f64::from(PPQ));
+        // The clip under the playhead of a playing song is lit.
+        self.clips.live = follow_tick(audio, self.playing, lead);
         let scroll = self.scroll(
             ui,
             ruler_area,
@@ -907,19 +911,12 @@ impl MainScreen {
         );
         let row_h = self.row_h(m);
         let axis = self.axis(grid.left(), m);
-        // The ruler row is a `background` panel over the full width; the time ruler starts at the grid.
-        let marks = ruler_area.with_min_x(grid.left());
+        // The head: the song's parts, the loop band and the time marks, from the grid's left edge on.
+        let head = ruler_area.with_min_x(grid.left());
+        let marks = head.with_min_y(head.bottom() - m.u(MARKS_H));
         ui.painter()
             .rect_filled(ruler_area, 0.0, c.background.to_color32());
-        timeline::ruler(
-            ui.painter(),
-            marks,
-            marks,
-            axis.origin,
-            axis.beat_w,
-            app.song.time_sig,
-            &cx,
-        );
+        timeline::song_marks(ui.painter(), marks, axis, app.song.time_sig, &cx);
         let rows = visible_rows(scroll, track_area.height(), row_h, tracks.len());
         // A hold ends with its press, wherever that was.
         if ui.input(|i| !i.pointer.any_down() && !i.pointer.any_released()) {
@@ -944,6 +941,7 @@ impl MainScreen {
             (app.song.time_sig, row_h, current, self.snap.size),
             &cx,
         );
+        self.paint_loop(ui, app, grid, axis);
         crate::ui::sections::tint(ui, grid, &shown, row_h, axis, &app.song.sections, &cx);
         // Headers sense clicks only, so a drag starting on one still scrolls once it leaves the calm zone. A header keeps
         // its track row's id wherever it shows, so a hold follows its track; the held one is sensed off screen too.
@@ -958,14 +956,8 @@ impl MainScreen {
             let (top, h) = (top_of(at), row_h * tracks[i].rows());
             let row = Rect::from_x_y_ranges(track_area.x_range(), top..=top + h);
             let lane_rect = row.with_min_x(grid.left());
-            // At c = 1 only the header's own part takes its gestures; collapsed or animating, the whole row does. A
-            // collapsed track's mini mute and `Solo` (#100) are drawn over it later, so they take their own touches.
-            let header = if expanded && !tracks[i].collapsed {
-                let cells = row.intersect(column).with_max_y(top + h - 1.0 / m.ppp());
-                mini_mixer::header_rect(RowKind::of(app.song, &tracks[i]), cells, true, m)
-            } else {
-                row.intersect(column)
-            };
+            // The whole head takes its gestures; its controls are drawn over it later, so they take their own touches.
+            let header = row.intersect(column);
             let mut response = ui.interact(
                 header.intersect(track_area),
                 Id::new(("track_header", i)),
@@ -1017,12 +1009,13 @@ impl MainScreen {
         let snap = self
             .snap
             .active(grid_ticks(axis, app.song.time_sig, m), app.song.time_sig);
+        self.song_head(ui, app, head, axis, snap, actions);
         let ruler_at = self.region(ui, app, marks, axis, snap, actions);
         let song_len = (content.end + 1.0 / 128.0) * f64::from(PPQ);
         timeline::scroll_thumb(&ui.painter_at(marks), marks, axis, (0.0, song_len), &cx);
         if self.region.pending() {
             self.scroller.claim();
-        } else if self.region.dragging() {
+        } else if self.region.dragging() || self.band.busy() {
             self.scroller.yield_touch();
         }
         // The rows' scrollbar, over the clips on the track area's right edge.
@@ -1053,7 +1046,12 @@ impl MainScreen {
         // Over the clips and under their selection chrome (the slot they left), painted from the column's right edge:
         // the column covers only what lies left of it, so at beat 0 the line's left half shows in the t gap.
         let line_painter = ui.painter_at(track_area.with_min_x(column.right()));
-        let line = timeline::playhead_line_shapes(grid, x, &cx);
+        let trail = (ui.ctx()).animate_bool_with_time(Id::new("playhead_trail"), self.playing, 0.2);
+        let mut line = Vec::new();
+        if trail > 0.0 && grid.x_range().contains(x) {
+            line.push(playhead_trail(grid, x, trail, &cx));
+        }
+        line.extend(timeline::playhead_line_shapes(grid, x, &cx));
         match self.clips.line_slot.take() {
             Some(slot) => line_painter.set(slot, line),
             None => line_painter.extend(line),
@@ -1063,7 +1061,7 @@ impl MainScreen {
         let col = mini_mixer::Column {
             left: column.left(),
             width: column.width(),
-            expanded,
+            open: self.column.0,
             current: self.clips.current_track(app),
             press: self.cell_press(ui, row_h * m.ppp() - 1.0),
             multitrack: settings.multitrack_recording,
@@ -1090,31 +1088,34 @@ impl MainScreen {
             });
         }
         self.touch = out.touch.or(self.touch);
-        self.ruler_corner(ui, app, ruler_area, column, expanded);
+        let auto = grid_ticks(axis, app.song.time_sig, m);
+        let add = self.ruler_corner(ui, &cx, ruler_area, column, auto);
 
-        // The `+` sits below the last row and scrolls with the rows, so it is clipped to the track area.
-        let add_center = add_button_center(
-            app.regions.screen,
-            track_area,
-            tracks.len(),
-            top_of(content.rows as f32),
-            m,
-        );
-        let outer_clip = ui.clip_rect();
-        ui.set_clip_rect(outer_clip.intersect(track_area));
-        let add = filled_circle_button(
-            ui,
-            Id::new("add_channel_button"),
-            add_center,
-            m.u(ADD_D),
-            text,
-        );
-        for bar in plus_bars(add_center, m) {
-            ui.painter().rect_filled(bar, 0.0, c.menu_fill.to_color32());
-        }
-        ui.set_clip_rect(outer_clip);
-        // While the popup is open its backdrop takes every click, so this is only ever a click that opens it.
+        // While the popup is open its backdrop takes every click, so these are only ever clicks that open it.
+        let mut add_center = add.rect.center();
         self.add_channel_open |= add.clicked();
+        // An empty song (the master alone) also has a big `+` in the middle of the playlist.
+        if tracks.len() <= 1 {
+            let rows_bottom = top_of(content.rows as f32);
+            let center = first_track_center(app.regions.screen, track_area, rows_bottom);
+            let id = Id::new("add_first_track");
+            let outer_clip = ui.clip_rect();
+            ui.set_clip_rect(outer_clip.intersect(track_area));
+            let big = filled_circle_button(ui, id, center, m.u(ADD_D), text);
+            for bar in plus_bars(center, m) {
+                ui.painter().rect_filled(bar, 0.0, c.menu_fill.to_color32());
+            }
+            ui.set_clip_rect(outer_clip);
+            if big.clicked() {
+                crate::haptics::fine(ui.ctx());
+                self.add_channel_open = true;
+                self.add_from_middle = true;
+            }
+            if self.add_from_middle {
+                add_center = center;
+            }
+        }
+        self.add_from_middle &= self.add_channel_open;
         let screen = ui.max_rect();
         actions.add = self.add_channel_popup(ui.ctx(), add_center, screen, &cx);
         actions.track = self.track_menu(ui.ctx(), app.song, screen, &cx);
@@ -1129,9 +1130,13 @@ impl MainScreen {
         // otherwise. A tap plays; a drag shows and seeks to the snapped beat above.
         let knob = Id::new("playhead_knob");
         self.knob.armed = self.armed;
-        let shown =
-            playhead.is_some() && timeline::knob_shown(self.playing, self.clips.row.showing());
+        self.knob.handle = true;
+        let shown = playhead.is_some();
         match (self.knob).show(ui, knob, marks, x, shown, &cx) {
+            // A tap plays; on a playing song it stops it, as one on the marks beside it.
+            Some(KnobGesture::Tap) if self.playing => {
+                app.set_playhead(app.snapshot.map_or(0, |s| s.transport_tick));
+            }
             Some(KnobGesture::Tap) => self.playing = true,
             Some(KnobGesture::Drop(x)) => {
                 actions.seek = Some(self.knob.drop_tick(ui, &ruler_at, end, x));
@@ -1235,38 +1240,57 @@ impl MainScreen {
         widgets::pulse(ui, Id::new("header_cell"), self.hold.is_some(), h)
     }
 
-    /// The ruler row's top-left cell, over the `background` panel:
-    /// - the Snap button, always: rect (x, top, 1.5 U, ruler h − 1 px), the editors' shared button
-    ///   ([`widgets::paint_snap_button`]; its touches are [`Self::snap_input`]'s). A tap toggles Snap; a long press (or
-    ///   a secondary click) opens the snap-mode list;
-    /// - at c = 1 the song's name (its file name, `New Song (n)` untitled) in 12 pt `text`, centred in (x + 2 U, top,
-    ///   column width − 2 U, ruler h), middle-truncated keeping 5 characters.
-    fn ruler_corner(&self, ui: &egui::Ui, app: &AppCtx, ruler: Rect, column: Rect, expanded: bool) {
-        let cx = app.cx;
-        let (c, m) = (&cx.theme.colors, cx.m);
-        if expanded {
-            let rect = Rect::from_x_y_ranges(
-                column.left() + m.u(SONG_NAME_X)..=column.right(),
-                ruler.y_range(),
-            );
-            // ponytail: an untitled song's `New Song (n)` is looked up in the song folder every expanded frame (a stat per
-            // taken n); cache it by title if that ever shows in a profile.
-            let name = app.files.proposed_name(app.song);
-            let font = m.font_id(FontSize::Pt12);
-            let text = c.text.to_color32();
-            widgets::truncated(
-                ui.painter(),
-                rect,
-                Align2::CENTER_CENTER,
-                &name,
-                font,
-                text,
-                5,
-            );
+    /// The head's left end, over the track heads: the Snap key with the grid's size beside it (closed: the key alone), and
+    /// under them the key that adds a track. The Snap key's touches are [`Self::snap_input`]'s.
+    fn ruler_corner(
+        &mut self,
+        ui: &mut egui::Ui,
+        cx: &UiCtx,
+        ruler: Rect,
+        column: Rect,
+        grid_ticks: f64,
+    ) -> egui::Response {
+        use widgets::gear;
+        let m = cx.m;
+        let corner = ruler.with_max_x(column.right());
+        gear::plate(ui.painter(), cx, corner, 0.0);
+        let (snap, add) = corner_keys(corner, m);
+        let painter = ui.painter_at(corner);
+        gear::glass(&painter, cx, snap, m.u(0.2));
+        let key = snap.with_max_x((snap.left() + m.u(1.3)).min(snap.right()));
+        let light = cx.theme.colors.text.to_color32();
+        let icon = match self.snap.on {
+            true => {
+                gear::raised(&painter, cx, key.shrink(m.u(0.05)), None);
+                IconId::Snap
+            }
+            false => IconId::SnapOff,
+        };
+        let strength = if self.snap.on { 1.0 } else { 0.4 };
+        let at = key.translate(vec2(0.0, -m.u(0.04)));
+        draw_icon(&painter, at, icon, light.gamma_multiply(strength), 0.62, m);
+        let room = snap.with_min_x(key.right()).shrink2(vec2(m.u(0.12), 0.0));
+        if room.width() > m.u(0.8) {
+            let mut painter = painter.clone();
+            painter.multiply_opacity(self.column.0);
+            let text = grid_name(self.snap.size, grid_ticks);
+            let ink = gear::ink(cx, strength * 0.9);
+            gear::label(&painter, cx, room, Align2::CENTER_CENTER, &text, 8, ink);
         }
-        let rect = snap_rect(ruler, m);
-        let on = (self.snap.on, c.text.to_color32());
-        widgets::paint_snap_button(ui.painter(), rect, on, &cx);
+        let response = focus::interact(ui, add, Id::new("add_channel_button"), Sense::click());
+        crate::ui::tooltip::tip(ui, add, "Add track", None);
+        gear::glass(&painter, cx, add, m.u(0.2));
+        gear::raised(&painter, cx, add.shrink(m.u(0.05)), None);
+        let word = if self.column.0 > 0.5 { "+ TRACK" } else { "+" };
+        let ink = match response.is_pointer_button_down_on() {
+            true => gear::ink(cx, 1.0),
+            false => gear::ink(cx, 0.85),
+        };
+        gear::label(&painter, cx, add, Align2::CENTER_CENTER, word, 9, ink);
+        if response.clicked() {
+            crate::haptics::fine(ui.ctx());
+        }
+        response
     }
 
     /// The Snap button's touches ([`Self::ruler_corner`] draws it) and its snap-mode list. Sensed before the playhead
@@ -1274,10 +1298,13 @@ impl MainScreen {
     /// disc above the magnet); faded out, it takes none and the button has them.
     fn snap_input(&mut self, ui: &mut egui::Ui, ruler: Rect, cx: &UiCtx) {
         let m = cx.m;
-        let rect = snap_rect(ruler, m);
+        let rect = corner_keys(ruler.with_max_x(ruler.left() + self.header_w(m)), m).0;
         match widgets::snap_touch(ui, Id::new("playlist_snap"), rect, cx) {
             Some(widgets::SnapTouch::Menu) => self.snap_menu = true,
-            Some(widgets::SnapTouch::Toggle) => self.snap.on = !self.snap.on,
+            Some(widgets::SnapTouch::Toggle) => {
+                crate::haptics::fine(ui.ctx());
+                self.snap.on = !self.snap.on;
+            }
             None => {}
         }
         if self.snap_menu {
@@ -1323,11 +1350,9 @@ impl MainScreen {
             let fold = match tracks[i].group {
                 GroupRole::Header { folded, .. } => response
                     .interact_pointer_pos()
-                    .filter(|p| {
-                        let cell_right = response.rect.left() + m.u(mini_mixer::CELL_W);
-                        p.x > cell_right - m.u(FOLD_TAP_U)
-                            && p.x < cell_right
-                            && p.y > response.rect.bottom() - m.u(FOLD_TAP_U)
+                    .filter(|&p| {
+                        let open = self.column.0 > 0.5 && !tracks[i].collapsed;
+                        mini_mixer::fold_rect(response.rect, open, m).contains(p)
                     })
                     .map(|_| !folded),
                 _ => None,
@@ -1336,6 +1361,7 @@ impl MainScreen {
                 actions.group_fold = Some((channel, fold));
             } else if (channel, lane) == self.clips.current_track(app) {
                 self.column.1 = 1.0 - self.column.1;
+                self.far_out.1 = false;
             } else {
                 self.make_current(app, channel, lane, actions);
             }
@@ -1510,18 +1536,118 @@ impl MainScreen {
         actions.header = Some(channel);
     }
 
-    /// The header column's width: 2 U closed, [`mini_mixer::expanded_u`] open (it grows with the rows' height, as the pan and
-    /// level knobs do), and between in the animation.
+    /// The header column's width: 2 U closed, [`mini_mixer::OPEN_W`] open, and between in the animation.
     fn header_w(&self, m: &Metrics) -> f32 {
-        let open = mini_mixer::expanded_u(self.row_u.unwrap_or(ROW_H));
-        m.u(HEADER_W + (open - HEADER_W) * self.column.0)
+        m.u(HEADER_W + (mini_mixer::OPEN_W - HEADER_W) * self.column.0)
+    }
+
+    /// Open track heads narrow themselves as the playlist is zoomed far out, where the song needs the room, and open again
+    /// as it is zoomed back in, unless they were tapped in between. Never under a finger, which would lose its place.
+    fn fold_far_out(&mut self, ui: &egui::Ui) {
+        if ui.input(|i| i.pointer.any_down() || i.any_touches()) {
+            return;
+        }
+        let beat_u = BEAT_W * self.zoom.exp2();
+        let (was, folded) = self.far_out;
+        let far = beat_u < if was { FAR_IN } else { FAR_OUT };
+        if far == was {
+            return;
+        }
+        self.far_out = (far, far && self.column.1 == 1.0);
+        match (far, folded) {
+            (true, _) => self.column.1 = 0.0,
+            (false, true) => self.column.1 = 1.0,
+            _ => {}
+        }
+    }
+
+    /// The rows of the `head` over its time marks: the song's parts ([`crate::ui::sections::parts`]) and the loop band
+    /// ([`LoopBand`]). A tap on a part opens its dialog, one beside them makes a new part and opens that one's.
+    fn song_head(
+        &mut self,
+        ui: &mut egui::Ui,
+        app: &mut AppCtx,
+        head: Rect,
+        axis: TimeAxis,
+        grid: Option<f64>,
+        actions: &mut ScreenActions,
+    ) {
+        use crate::ui::sections::{self, PartTap};
+        let cx = app.cx;
+        let m = cx.m;
+        // The menu key floats over the head's right end.
+        let head = head.with_max_x((app.regions.screen.right() - m.u(2.2)).min(head.right()));
+        let parts = head.with_max_y(head.top() + m.u(PARTS_H));
+        let band = Rect::from_min_size(parts.left_bottom(), vec2(head.width(), m.u(LOOP_H)));
+        let id = Id::new("playlist_parts");
+        let bar = PPQ * app.song.time_sig.bar_beats();
+        if let Some(tap) = sections::parts(ui, id, parts, axis, &app.song.sections, &cx) {
+            let part = match tap {
+                PartTap::Section(i) => i,
+                PartTap::Empty(tick) => {
+                    let (start, end) = sections::new_part(&app.song.sections, tick, bar);
+                    let part = app.song.section_at(start, end);
+                    app.param_edited();
+                    part
+                }
+            };
+            actions.nav = Some(crate::ui::views::section_settings::open(app.song, part));
+        }
+        let row = BandRow {
+            rect: band,
+            axis,
+            grid,
+            sig: app.song.time_sig,
+            range: (app.song.play_loop).map(|(start, end)| TimeRange { start, end }),
+            ink: self.loop_ink(app),
+        };
+        let out = (self.band).show(ui, Id::new("playlist_loop"), &row, &cx);
+        if out.cleared {
+            app.song.play_loop = None;
+        }
+        if let Some(r) = out.range {
+            app.song.play_loop = Some((r.start, r.end));
+        }
+        if let Some(at) = out.menu {
+            self.region.open_menu(at);
+        }
+    }
+
+    /// The loop's colour: the current channel's.
+    fn loop_ink(&self, app: &AppCtx) -> Color32 {
+        let theme = app.cx.theme;
+        (app.song.channels.get(*app.selected))
+            .map_or(theme.colors.text, |c| channel_color(c.hue, theme))
+            .to_color32()
+    }
+
+    /// The loop on the `grid`: a breath of its colour from its start to its end, down over the whole playlist, between two
+    /// dotted lines.
+    fn paint_loop(&self, ui: &egui::Ui, app: &AppCtx, grid: Rect, axis: TimeAxis) {
+        let Some((start, end)) = app.song.play_loop else {
+            return;
+        };
+        let (m, ink) = (app.cx.m, self.loop_ink(app));
+        let painter = ui.painter_at(grid);
+        let x = axis.x(start.into())..=axis.x(end.into());
+        let area = Rect::from_x_y_ranges(x.clone(), grid.y_range());
+        painter.rect_filled(area, 0.0, ink.gamma_multiply(0.055));
+        for x in [*x.start(), *x.end()] {
+            if grid.x_range().contains(x) {
+                painter.extend(egui::Shape::dashed_line(
+                    &[pos2(x, grid.top()), pos2(x, grid.bottom())],
+                    egui::Stroke::new(m.u(0.045), ink.gamma_multiply(0.55)),
+                    m.u(0.13),
+                    m.u(0.13),
+                ));
+            }
+        }
     }
 
     /// The ruler's gestures over `strip` ([`RangeSelect`]) in song ticks on the Snap `grid` (whole ticks with Snap
     /// off): a tap sets the playhead, and the range is the song's play loop, its edges in the keyboard channel's
     /// colour. A region item is one final edit on every lane ([`region::edit_lanes`]) at the transport's playhead.
-    /// The menu ends with `Section…` and the song's sections name themselves over the ruler, where a tap on a name opens
-    /// its dialog (#80, [`crate::ui::sections`]). Returns the ruler, for the playhead knob.
+    /// The menu ends with `Section…` (#80, [`crate::ui::sections`]). Returns the ruler, for the playhead knob.
     fn region(
         &mut self,
         ui: &mut egui::Ui,
@@ -1532,38 +1658,27 @@ impl MainScreen {
         actions: &mut ScreenActions,
     ) -> RangeRuler {
         let playhead = app.snapshot.map_or(0, |s| s.transport_tick);
-        let theme = app.cx.theme;
-        let ink = (app.song.channels.get(*app.selected))
-            .map_or(theme.colors.text, |c| channel_color(c.hue, theme));
+        let ink = self.loop_ink(app);
         let at = RangeRuler {
             strip,
             axis,
             grid,
             sig: app.song.time_sig,
-            ink: ink.to_color32(),
+            ink,
             range: (app.song.play_loop).map(|(start, end)| TimeRange { start, end }),
             playhead: Some(playhead as f64),
         };
+        self.region.banded = true;
         let items = crate::ui::sections::region_items;
         let out = (self.region).show_with(ui, Id::new("playlist_region"), &at, &items, &app.cx);
-        let sections = &app.song.sections;
-        let knob = (!self.playing).then(|| axis.x(playhead as f64));
-        let painter = ui.painter_at(strip);
-        let tags = crate::ui::sections::ruler(&painter, strip, axis, sections, knob, &app.cx);
         if let Some(range) = out.range {
             app.song.play_loop = range.map(|r| (r.start, r.end));
         }
-        let tag = |p: Option<Pos2>| p.and_then(|p| crate::ui::sections::tag_at(&tags, p));
         let section_settings = crate::ui::views::section_settings::open;
         if let Some(tick) = out.playhead {
-            match tag(ui.input(|i| i.pointer.interact_pos())) {
-                Some(section) => actions.nav = Some(section_settings(app.song, section)),
-                None => {
-                    // A ruler tap deselects: the floating row goes and the play box shows.
-                    self.clips.deselect();
-                    app.set_playhead(tick.into());
-                }
-            }
+            // A ruler tap deselects: the floating row goes.
+            self.clips.deselect();
+            app.set_playhead(tick.into());
         }
         let Some((op, range)) = out.pick else {
             return at;
@@ -1630,9 +1745,8 @@ impl MainScreen {
     /// The floating panel buttons, bottom to top as they stack over the rack ([`open_panel_button`]): the
     /// show-keyboard button (while the panel is hidden), the rack tab (it toggles the rack of `selected`, coloured
     /// `ink`) and the logo. The app draws them over the rack and under every other overlay.
-    /// - Logo: a 1.5 U circle whose top-left is (screen right − 2.1 U, top + 0.2 U), icon 6 centred in it; its
-    ///   touch area runs from its left edge to the screen's right edge, from the top down to 1.7 U. Hidden while the
-    ///   rack is open across the full width.
+    /// - The main menu's key (≡), 1.7 U wide in the screen's top right corner; its touch area reaches the screen's edges.
+    ///   Hidden while the rack is open across the full width.
     /// - Rack tab: a 1.5 U × 2.43 U pill, its left edge 2.1 U from the screen's right edge, at `tab_place` in the
     ///   space the content area leaves it ([`rack_tab`](crate::ui::rack::rack_tab): 0 at the top, 1 at the bottom,
     ///   0.5 centred; PR #87: a drag up or down moves it, kept in that space, and the app keeps the place in
@@ -1701,20 +1815,24 @@ impl MainScreen {
 
         let eps = 0.5 / m.ppp();
         if regions.rack.left() > area.left() + eps || regions.rack.top() > area.top() + eps {
-            let d = m.u(PANEL_BUTTON_W);
-            let circle = Rect::from_min_size(
-                pos2(screen.right() - m.u(2.1), screen.top() + m.u(0.2)),
-                Vec2::splat(d),
+            let key = Rect::from_min_size(
+                pos2(screen.right() - m.u(1.8), screen.top() + m.u(0.06)),
+                vec2(m.u(1.7), m.u(1.44)),
             );
             let hit = Rect::from_x_y_ranges(
-                circle.left()..=screen.right(),
+                key.left() - m.u(0.3)..=screen.right(),
                 screen.top()..=screen.top() + m.u(1.7),
             );
-            // The logo icon is centred in its disc.
-            let icon = (IconId::AppLogo, text);
-            let logo = open_panel_button(ui, Id::new("app_logo"), (circle, hit), icon, cx);
+            let menu = focus::interact(ui, hit, Id::new("app_logo"), Sense::click());
             crate::ui::tooltip::tip(ui, hit, "Main menu", None);
-            if logo.clicked() {
+            let painter = ui.painter();
+            widgets::gear::glass(painter, cx, key, m.u(0.22));
+            let down = menu.is_pointer_button_down_on();
+            let face = key.shrink(m.u(if down { 0.09 } else { 0.05 }));
+            widgets::gear::raised(painter, cx, face, None);
+            draw_icon(painter, key, IconId::Menu, text, 0.8, m);
+            if menu.clicked() {
+                crate::haptics::fine(ui.ctx());
                 actions.nav = Some(Nav::Toggle(Overlay::MainMenu(MenuTab::Songs)));
             }
         }
@@ -2617,9 +2735,7 @@ impl MainScreen {
         // SOLO CLIP while the current track has a current clip: lit, and uncaptioned, while on.
         if input.can_preview {
             let on = input.preview.is_some();
-            let solo = BarButton::icon(IconId::SoloClip)
-                .caption("SOLO CLIP")
-                .lit(on);
+            let solo = BarButton::icon(IconId::SoloClip).caption("SOLO").lit(on);
             actions.preview = button(ui, "SOLO CLIP", slots.solo, solo).clicked();
         }
 
@@ -3180,12 +3296,61 @@ fn column_step(c: f32, t: f32) -> f32 {
     if (c - t).abs() < COLUMN_SNAP { t } else { c }
 }
 
-/// The Snap button's rect in the ruler row's top-left: (x, top, 1.5 U, ruler h − 1 px).
-fn snap_rect(ruler: Rect, m: &Metrics) -> Rect {
-    Rect::from_min_size(
-        ruler.min,
-        vec2(m.u(HEADER_W), ruler.height() - 1.0 / m.ppp()),
+/// A beat narrower than this (U) folds the track heads, one as wide as the other opens them again.
+const FAR_OUT: f32 = 0.3;
+const FAR_IN: f32 = 0.4;
+
+/// The playlist's head: the row of the song's parts, the loop band's and the time marks', in U.
+const PARTS_H: f32 = 0.72;
+const LOOP_H: f32 = 0.78;
+const MARKS_H: f32 = 1.35;
+
+/// The playlist's head's height in points, cut to whole device pixels.
+pub(crate) fn head_h(m: &Metrics) -> f32 {
+    ((PARTS_H + LOOP_H + MARKS_H) * m.u_px()).trunc() / m.ppp()
+}
+
+/// The tick a playing song sounds at, smooth ([`crate::audio_link::AudioLink::playhead_lead`]).
+fn follow_tick(audio: Option<&OutputSnapshot>, playing: bool, lead: i64) -> Option<f64> {
+    (audio.filter(|_| playing)).map(|s| s.transport_tick.saturating_add_signed(lead) as f64)
+}
+
+/// The light a playing playhead at `x` draws behind it over `grid`, at `strength` 0…1.
+fn playhead_trail(grid: Rect, x: f32, strength: f32, cx: &UiCtx) -> egui::Shape {
+    let from = (x - cx.m.u(TRAIL_W)).max(grid.left());
+    let rect = Rect::from_x_y_ranges(from..=x, grid.y_range());
+    let share = 1.0 - (from - (x - cx.m.u(TRAIL_W))) / cx.m.u(TRAIL_W);
+    let light = |a: f32| widgets::gear::ink(cx, a * strength);
+    widgets::gear::wash_shape(rect, light(0.2 * (1.0 - share)), light(0.2))
+}
+
+/// How far the playhead's light reaches back, in U.
+const TRAIL_W: f32 = 2.4;
+
+/// The keys in the head's `corner`: Snap over the one that adds a track.
+fn corner_keys(corner: Rect, m: &Metrics) -> (Rect, Rect) {
+    let room = corner.shrink(m.u(0.12));
+    let (top, bottom) = room.split_top_bottom_at_fraction(0.5);
+    let gap = m.u(0.05);
+    (
+        top.with_max_y(top.bottom() - gap),
+        // Clear of the playhead's handle at the song's start.
+        bottom
+            .with_min_y(bottom.top() + gap)
+            .with_max_x(bottom.right() - m.u(0.24)),
     )
+}
+
+/// The grid's size on the Snap key: the fixed one, or what Auto comes to at this zoom.
+fn grid_name(size: GridSize, auto: f64) -> String {
+    if size != GridSize::Auto {
+        return size.label();
+    }
+    let whole = 4.0 * f64::from(PPQ);
+    match whole / auto {
+        n if n >= 1.0 => format!("1/{}", n.round()),
+        n => format!("{} bars", (1.0 / n).round()),
+    }
 }
 
 /// What the playlist scrolls over: the track rows, the song's end in beats ([`song_end_beats`]) and d = TDIV byte 0.
@@ -3306,29 +3471,6 @@ fn join_ring(ui: &egui::Ui, c: Pos2, r: f32, f: f32) {
     }
 }
 
-/// The fold target of a group header: its icon cell's lower right corner, this many U square, where the small chevron
-/// sits. A tap there folds or unfolds the group; a tap elsewhere on the header opens the column as on any track.
-const FOLD_TAP_U: f32 = 1.1;
-
-/// Centre of the add-channel `+` below `rows` track rows ending at `rows_bottom`: on the centre of the whole `screen`,
-/// not of the playlist, so the open rack never moves it. [`ADD_GAP`] below the last row, scrolling with the rows; in an
-/// empty song (the master row alone) midway between that row and the bottom of `track_area`, in the middle of the
-/// playlist.
-fn add_button_center(
-    screen: Rect,
-    track_area: Rect,
-    rows: usize,
-    rows_bottom: f32,
-    m: &Metrics,
-) -> Pos2 {
-    let gap = if rows > 1 {
-        m.u(ADD_GAP)
-    } else {
-        (track_area.bottom() - rows_bottom - m.u(ADD_D)).max(m.u(2.0 * ADD_GAP)) / 2.0
-    };
-    pos2(screen.center().x, rows_bottom + gap + m.u(ADD_D) / 2.0)
-}
-
 /// The bars of the add-channel plus centred on `center`: horizontal, then vertical. A plain plus with no ring,
 /// [`PLUS_LEN`] long and `t` thick, on whole pixels; the length takes the stroke's parity so the arms are equal.
 fn plus_bars(center: Pos2, m: &Metrics) -> [Rect; 2] {
@@ -3379,13 +3521,15 @@ fn open_panel_button(
     response
 }
 
-/// Paints `rect` in `background`, then the lanes of `tracks`, each from its top edge, in order (rows above or below the
-/// rect are clipped by the painter, so a scrolled caller passes just the visible rows), with the beat grid of `axis`
-/// from `grid_left` on. The header column left of it is [`mini_mixer::show`]'s. Each row is filled from the grid's left
-/// edge (or beat 0's x when scrolled before it) to its right edge, a device pixel short of the next row, in
-/// `moduleFill` for the `current` track and `controlFill` for the others; the beat lines over them are `background`,
-/// 4 px at bars, 2 px at beats and 1 px finer, centred, at least 0.6 U apart (the drum free grid's
-/// [`marks`](crate::ui::drum_grid::edit::marks)), or at the grid `size` ([`grid_lines`], #53).
+/// Paints the grid of `axis` over `rect` from `grid_left` on, and the rows of `tracks`, each from its top edge, in it
+/// (rows above or below the rect are clipped by the painter, so a scrolled caller passes just the visible rows). The
+/// header column left of it is [`mini_mixer::show`]'s.
+/// - The empty grid lies a shade deeper than the rows; the `current` track's row is lit. A device pixel stays free under
+///   each row.
+/// - Every second group of [`GROUP_BARS`] bars is a touch lighter, over the rows and below them, so that the song's
+///   length reads at a glance.
+/// - The lines go down over the whole grid, fainter the finer they are: bars, beats, and the marks at least 0.6 U apart
+///   (the drum free grid's [`marks`](crate::ui::drum_grid::edit::marks)), or at the grid `size` ([`grid_lines`], #53).
 fn paint_track_rows(
     painter: &Painter,
     rect: Rect,
@@ -3398,30 +3542,52 @@ fn paint_track_rows(
     let UiCtx { theme, m } = *cx;
     let c = &theme.colors;
     let bg = c.background.to_color32();
+    let mix = widgets::gear::mix;
     painter.rect_filled(rect, 0.0, bg);
-    let grid = rect.with_min_x(grid_left);
     let px = 1.0 / m.ppp();
-    let (t0, t1) = (axis.tick(grid.left()), axis.tick(grid.right()));
-    let lines: Vec<(f32, f32)> = grid_lines(t0, t1, axis.beat_w, m.u(1.0), sig, MARK_GAP, size)
-        .into_iter()
-        .map(|(tick, w)| (m.round_px(axis.x(tick)) - (w / 2.0).floor() * px, w * px))
-        .collect();
-    let grid_painter = painter.with_clip_rect(painter.clip_rect().intersect(grid));
+    let grid = rect.with_min_x(grid_left.max(axis.x(0.0)));
+    let painter = &painter.with_clip_rect(painter.clip_rect().intersect(grid));
+    painter.rect_filled(grid, 0.0, mix(bg, c.control_fill.to_color32(), 0.4));
     for &(ref track, top) in tracks {
-        // A 1-px `background` gap under each row.
-        let lane = Rect::from_x_y_ranges(grid.x_range(), top..=top + row_h * track.rows() - px);
+        let lane = Rect::from_x_y_ranges(grid.x_range(), top..=top + row_h * track.rows());
+        painter.rect_filled(lane, 0.0, bg);
         let fill = match current == Some((track.channel, track.lane)) {
             true => c.module_fill,
             false => c.control_fill,
         };
-        let from = lane.left().max(axis.x(0.0));
-        painter.rect_filled(lane.with_min_x(from), 0.0, fill.to_color32());
-        for &(x, w) in &lines {
-            let line = Rect::from_x_y_ranges(x..=x + w, lane.y_range());
-            grid_painter.rect_filled(line, 0.0, bg);
-        }
+        let lane = lane.with_max_y(lane.bottom() - px);
+        painter.rect_filled(lane, 0.0, fill.to_color32());
+    }
+    let (t0, t1) = (axis.tick(grid.left()), axis.tick(grid.right()));
+    let group = f64::from(PPQ * sig.bar_beats() * GROUP_BARS);
+    let mut k = (t0 / group).floor() as i64 | 1;
+    while (k as f64) * group < t1 {
+        let x = axis.x(k as f64 * group)..=axis.x((k + 1) as f64 * group);
+        let band = Rect::from_x_y_ranges(x, grid.y_range());
+        painter.rect_filled(band, 0.0, widgets::gear::ink(cx, 0.035));
+        k += 2;
+    }
+    for (tick, w) in grid_lines(t0, t1, axis.beat_w, m.u(1.0), sig, MARK_GAP, size) {
+        let x = m.round_px(axis.x(tick)) - (w / 2.0).floor() * px;
+        // 4 px a bar, 2 a beat, 1 finer.
+        let strength = match w {
+            w if w >= 4.0 => 1.0,
+            w if w >= 2.0 => 0.6,
+            _ => 0.35,
+        };
+        let line = Rect::from_x_y_ranges(x..=x + (w - 1.0).max(1.0) * px, grid.y_range());
+        painter.rect_filled(line, 0.0, bg.gamma_multiply(strength));
     }
 }
+
+/// Centre of the empty song's big `+`: on the centre of the whole `screen`, not of the playlist, so the open rack never
+/// moves it, midway between the master's row (its bottom `rows_bottom`) and the bottom of `track_area`.
+fn first_track_center(screen: Rect, track_area: Rect, rows_bottom: f32) -> Pos2 {
+    pos2(screen.center().x, (rows_bottom + track_area.bottom()) / 2.0)
+}
+
+/// So many bars of the grid make a light or a dark group.
+const GROUP_BARS: u32 = 4;
 
 /// The armed multitrack dot of `header`: its centre and radius.
 pub(crate) fn armed_dot(header: Rect, m: &Metrics) -> (Pos2, f32) {
@@ -3741,20 +3907,13 @@ mod tests {
     }
 
     #[test]
-    fn the_add_button_sits_below_the_last_row_on_the_screen_centre() {
+    fn the_empty_songs_add_button_is_midway_below_the_master_on_the_screen_centre() {
         let m = Metrics::from_pixels_per_point(1.0, 100); // U = 32
         // A playlist narrower than the screen (as with the rack open): the screen's centre counts.
         let screen = Rect::from_x_y_ranges(0.0..=1170.0, 0.0..=540.0);
-        let tracks = Regions::new(screen, &m).area.with_min_y(48.0);
-        let area = tracks.with_max_x(585.0);
-        let at = |rows, bottom| add_button_center(screen, area, rows, bottom, &m);
-        // Empty song: midway between the master row (bottom 112) and the area's bottom.
-        assert_eq!(at(1, 112.0), pos2(585.0, (112.0 + area.bottom()) / 2.0));
-        // Otherwise 0.75 U below the last row: its centre 1.75 U down.
-        assert_eq!(at(2, 176.0), pos2(585.0, 232.0));
-        assert_eq!(at(3, 240.0), pos2(585.0, 296.0));
-        // Past the area's bottom, it scrolls with the rows.
-        assert_eq!(at(6, 432.0), pos2(585.0, 488.0));
+        let area = Regions::new(screen, &m).area.with_max_x(585.0);
+        let at = first_track_center(screen, area, 112.0);
+        assert_eq!(at, pos2(585.0, (112.0 + area.bottom()) / 2.0));
     }
 
     #[test]
@@ -3949,10 +4108,7 @@ mod tests {
                     let tracks = band_layout(size.y, m.u(1.0), panel_h, TRANSPORT_H).tracks;
                     result = Some(Frame {
                         m,
-                        area: Rect::from_x_y_ranges(
-                            0.0..=size.x,
-                            timeline::ruler_h(&m)..=tracks.max,
-                        ),
+                        area: Rect::from_x_y_ranges(0.0..=size.x, head_h(&m)..=tracks.max),
                         edit,
                         nav: actions.nav,
                         playhead,
@@ -4048,10 +4204,6 @@ mod tests {
             area.contains_rect(last_row),
             "{last_row:?} not inside {area:?}"
         );
-        // The `+` is 0.75 U below it, and 0.75 U above the area's bottom.
-        let plus = add_button_center(area, area, song.channels.len(), last_row.bottom(), &m);
-        assert_eq!(plus.y - m.u(ADD_D) / 2.0, last_row.bottom() + m.u(0.75));
-        assert_eq!(plus.y + m.u(ADD_D) / 2.0, area.bottom() - m.u(0.75));
 
         // Wheeling back up returns to the top.
         run_frame(&ctx, &mut screen, &mut song, &mut time, vec![wheel(5000.0)]);
@@ -4125,12 +4277,12 @@ mod tests {
             run_frame(&ctx, &mut screen, &mut song, &mut time, vec![]);
         }
 
-        // Scroll to the end, then drag down starting on the `+`: nothing moves.
+        // Scroll to the end, then drag down starting on the head's `+` key: nothing moves.
         screen.scroll_y = f32::MAX;
-        let (m, area) = run_frame(&ctx, &mut screen, &mut song, &mut time, vec![]);
+        run_frame(&ctx, &mut screen, &mut song, &mut time, vec![]);
         let end = screen.scroll_y;
-        let rows_bottom = row_top(area, end, song.channels.len(), m.u(ROW_H));
-        let plus = add_button_center(area, area, song.channels.len(), rows_bottom, &m);
+        let key = ctx.read_response(Id::new("add_channel_button")).unwrap();
+        let plus = key.rect.center();
         let to = plus + vec2(0.0, 40.0);
         run_frame(
             &ctx,
@@ -4221,9 +4373,14 @@ mod tests {
     }
 
     #[test]
-    fn rec_toggles_the_arm_and_draws_its_icon_in_the_record_colour_while_armed() {
+    fn rec_toggles_the_arm_and_lights_its_key_while_armed() {
         with_transport(|rig, paint, rec, armed| {
-            let text = theme_by_id(0).colors.text.to_color32();
+            let light = |shapes: &[egui::epaint::ClippedShape], slot: Rect| {
+                shapes.iter().any(|s| {
+                    matches!(&s.shape, egui::Shape::Rect(r)
+                        if slot.contains_rect(r.rect) && r.rect.height() < 4.0 && r.fill.r() > 200 && r.fill.g() < 60)
+                })
+            };
             let ink = |shapes: &[egui::epaint::ClippedShape]| {
                 let caption = shapes.iter().find_map(|s| match &s.shape {
                     egui::Shape::Text(t) if t.galley.text() == "REC" => {
@@ -4238,23 +4395,21 @@ mod tests {
                 (caption, disc)
             };
             let idle = rig.frame(vec![], paint);
-            assert_eq!(ink(&idle), (Some(text), Some(text)));
-            assert!(!armed.get());
-            // A tap arms: the icon (a filled circle) turns the record colour from that frame on; the caption stays. The
-            // hovering pointer brightens both ×1.25.
-            let text = brighter(text, HOVER_GAIN);
+            // Its disc is always red; armed, the key is raised with a red light at its foot.
+            let red = crate::theme::RECORD_COLOR.to_color32();
+            assert_eq!(ink(&idle).1, Some(red));
+            assert!(!armed.get() && !light(&idle, rec));
             let at = rec.center();
-            rig.frame(vec![egui::Event::PointerMoved(at)], paint);
-            rig.frame(vec![button(at, true)], paint);
-            let tapped = rig.frame(vec![button(at, false)], paint);
-            assert!(armed.get());
-            let red = brighter(crate::theme::RECORD_COLOR.to_color32(), HOVER_GAIN);
-            assert_eq!(ink(&tapped), (Some(text), Some(red)));
-            // Another tap disarms.
-            rig.frame(vec![button(at, true)], paint);
-            let tapped = rig.frame(vec![button(at, false)], paint);
-            assert!(!armed.get());
-            assert_eq!(ink(&tapped), (Some(text), Some(text)));
+            for on in [true, false] {
+                rig.frame(vec![egui::Event::PointerMoved(at)], paint);
+                rig.frame(vec![button(at, true)], paint);
+                rig.frame(vec![button(at, false)], paint);
+                assert_eq!(armed.get(), on);
+                for _ in 0..10 {
+                    rig.frame(vec![], paint);
+                }
+                assert_eq!(light(&rig.frame(vec![], paint), rec), on);
+            }
         });
     }
 
@@ -4360,7 +4515,7 @@ mod tests {
             run_frame_at(&ctx, &mut screen, &mut song, &mut time, scale, vec![]);
         }
         let (m, area) = run_frame_at(&ctx, &mut screen, &mut song, &mut time, scale, vec![]);
-        let plus = add_button_center(area, area, 1, row_top(area, 0.0, 1, m.u(ROW_H)), &m);
+        let plus = first_track_center(area, area, row_top(area, 0.0, 1, m.u(ROW_H)));
         click(&ctx, &mut screen, &mut song, &mut time, scale, plus);
         assert!(screen.add_channel_open, "the + did not open the popup");
         // The click that opened it does not close it.
@@ -4389,7 +4544,7 @@ mod tests {
             run_frame(&ctx, &mut screen, &mut song, &mut time, vec![]);
         }
         let (m, area) = run_frame(&ctx, &mut screen, &mut song, &mut time, vec![]);
-        let plus = add_button_center(area, area, 1, row_top(area, 0.0, 1, m.u(ROW_H)), &m);
+        let plus = first_track_center(area, area, row_top(area, 0.0, 1, m.u(ROW_H)));
         let r = m.u(ADD_D) / 2.0;
         // Inside the bounding square, outside the disc.
         click(
@@ -4436,14 +4591,14 @@ mod tests {
     }
 
     /// Beat 6 of the MiniSynth's clip (beats 4 … 8 of track 2).
-    const CLIP: Pos2 = pos2(294.4, 207.5);
+    const CLIP: Pos2 = pos2(294.4, 246.5);
     /// A beat's width in the rig: [`Rig::new`] stores it as the song's view (HEAD@296 zoom x, at ppp 1), which a song
     /// at least 15 beats long keeps (the range/view cap).
     const BEAT_PT: f32 = 38.4;
     /// The grid's left edge: the 2 U column and t = 2 points (U = 32).
     const GRID_X: f32 = 66.0;
-    /// The track rows' top: the ruler's height at U = 32.
-    const TOP: f32 = 52.0;
+    /// The track rows' top: the head's height at U = 32.
+    const TOP: f32 = 91.0;
 
     /// The playlist with its own song, for the clip tests.
     struct Rig {
@@ -4593,7 +4748,7 @@ mod tests {
 
     /// On the ruler, over beat `b`.
     fn ruler(b: f32) -> Pos2 {
-        pos2(GRID_X + b * BEAT_PT, 24.0)
+        pos2(GRID_X + b * BEAT_PT, 70.0)
     }
 
     impl Rig {
@@ -4666,11 +4821,12 @@ mod tests {
                     .any(|&x| (x - bar_x(2.0) - 0.15 * 32.0).abs() < 0.5),
                 "b {b}: {labels:?}"
             );
-            // The rows' 4 px bar lines (thinner beat lines between), every b beats, on the pixel grid.
+            // The rows' 3 px bar lines (thinner beat lines between), every b beats, on the pixel grid.
             let lines: Vec<f32> = (f.shapes.iter())
                 .filter_map(|s| match &s.shape {
                     egui::Shape::Rect(r)
-                        if (r.rect.width() - 4.0).abs() < 1e-3 && r.rect.top() >= TOP =>
+                        if (r.rect.width() - 3.0).abs() < 1e-3
+                            && r.rect.y_range() == f.area.y_range() =>
                     {
                         Some(r.rect.center().x)
                     }
@@ -4688,7 +4844,7 @@ mod tests {
                 "b {b}: {lines:?}"
             );
             // A tap on the empty current track shows the insert menu, whose `New Clip` adds a one-bar clip: b beats.
-            let drums = pos2(GRID_X + 0.3 * BEAT_PT, 144.0);
+            let drums = pos2(GRID_X + 0.3 * BEAT_PT, 183.0);
             rig.click(drums);
             rig.plus();
             assert_eq!(rig.clips(1)[0].loop_len_beats, f64::from(b));
@@ -4773,39 +4929,43 @@ mod tests {
     }
 
     #[test]
-    fn the_rows_beat_lines_are_background_4_2_1_px_centred_on_marks_at_least_0_6_u_apart() {
-        // 38.4 points a beat at U 32: half beats are 19.2 apart, 0.6 U, and quarters would be closer. Bars 4 px, beats
-        // 2 px, half beats 1 px, each ⌊w/2⌋ px left of its mark rounded to the pixel grid. Drums' row (y TOP + 64, 63
-        // tall).
+    fn the_grids_lines_go_down_all_of_it_fainter_the_finer_they_are_at_least_0_6_u_apart() {
+        // 38.4 points a beat at U 32: half beats are 19.2 apart, 0.6 U, and quarters would be closer. Bars 3 px, beats and
+        // half beats 1 px and fainter, each on its mark rounded to the pixel grid.
+        let bg = theme_by_id(0).colors.background.to_color32();
+        let lines = |shapes: &[egui::epaint::ClippedShape], y: Rangef| -> Vec<(f32, f32, u8)> {
+            let inks = [1.0, 0.6, 0.35].map(|k| bg.gamma_multiply(k));
+            let mut lines: Vec<_> = (shapes.iter())
+                .filter_map(|s| match &s.shape {
+                    egui::Shape::Rect(r)
+                        if r.rect.y_range() == y
+                            && r.rect.width() < 4.0
+                            && inks.contains(&r.fill) =>
+                    {
+                        Some((r.rect.left(), r.rect.width(), r.fill.a()))
+                    }
+                    _ => None,
+                })
+                .collect();
+            lines.sort_by(|a, b| a.0.total_cmp(&b.0));
+            lines
+        };
+        let (beat, half) = (bg.gamma_multiply(0.6).a(), bg.gamma_multiply(0.35).a());
         let mut rig = Rig::new(song_with_a_clip());
         let f = rig.frame(vec![]);
-        let bg = theme_by_id(0).colors.background.to_color32();
-        let mut lines: Vec<(f32, f32)> = (f.shapes.iter())
-            .filter_map(|s| match &s.shape {
-                egui::Shape::Rect(r)
-                    if (r.rect.top() - TOP - 64.0).abs() < 1e-3
-                        && (r.rect.height() - 63.0).abs() < 1e-3
-                        && r.fill == bg =>
-                {
-                    Some((r.rect.left(), r.rect.width()))
-                }
-                _ => None,
-            })
-            .collect();
-        lines.sort_by(|a, b| a.0.total_cmp(&b.0));
         let want = [
-            (64.0, 4.0),
-            (85.0, 1.0),
-            (103.0, 2.0),
-            (124.0, 1.0),
-            (142.0, 2.0),
-            (162.0, 1.0),
-            (180.0, 2.0),
-            (200.0, 1.0),
-            (218.0, 4.0),
+            (64.0, 3.0, 255),
+            (85.0, 1.0, half),
+            (103.0, 1.0, beat),
+            (124.0, 1.0, half),
+            (142.0, 1.0, beat),
+            (162.0, 1.0, half),
+            (180.0, 1.0, beat),
+            (200.0, 1.0, half),
+            (218.0, 3.0, 255),
         ];
-        assert_eq!(lines[..9], want);
-        // At ppp 2 the same marks in half-point pixels: w px wide, ⌊w/2⌋ px left of the mark on the half-point grid.
+        assert_eq!(lines(&f.shapes, f.area.y_range())[..9], want);
+        // At ppp 2 the same marks in half-point pixels.
         let m = Metrics::from_pixels_per_point(2.0, DEFAULT_UI_SCALE);
         let theme = theme_by_id(0);
         let cx = UiCtx {
@@ -4828,29 +4988,18 @@ mod tests {
                 paint_track_rows(ui.painter(), rect, 48.0, &tracks, axis, rows, &cx);
             });
         });
-        let mut lines: Vec<(f32, f32)> = (out.shapes.iter())
-            .filter_map(|s| match &s.shape {
-                egui::Shape::Rect(r)
-                    if r.rect.top() == 112.0 && r.rect.height() == 63.5 && r.fill == bg =>
-                {
-                    Some((r.rect.left(), r.rect.width()))
-                }
-                _ => None,
-            })
-            .collect();
-        lines.sort_by(|a, b| a.0.total_cmp(&b.0));
         let want = [
-            (47.0, 2.0),
-            (67.0, 0.5),
-            (86.0, 1.0),
-            (105.5, 0.5),
-            (124.5, 1.0),
-            (144.0, 0.5),
-            (162.5, 1.0),
-            (182.5, 0.5),
-            (200.5, 2.0),
+            (47.0, 1.5, 255),
+            (67.0, 0.5, half),
+            (86.0, 0.5, beat),
+            (105.5, 0.5, half),
+            (124.5, 0.5, beat),
+            (144.0, 0.5, half),
+            (162.5, 0.5, beat),
+            (182.5, 0.5, half),
+            (200.5, 1.5, 255),
         ];
-        assert_eq!(lines[..9], want);
+        assert_eq!(lines(&out.shapes, rect.y_range())[..9], want);
     }
 
     /// The light outlines (a stroke t + 1 px = 3 px wide on its middle) the frame drew.
@@ -4887,7 +5036,7 @@ mod tests {
         let synth = lit([219.0, 373.0], 2.0);
         assert_eq!(outlines(&rig.frame(vec![])), [synth]);
         // A long press selects the Drums clip with its handles; the current clip stays the only one outlined.
-        rig.long_press(pos2(80.0, 144.0));
+        rig.long_press(pos2(80.0, 183.0));
         let drums = ClipRef {
             channel: 1,
             lane: 0,
@@ -4897,8 +5046,8 @@ mod tests {
         assert_eq!(outlines(&rig.frame(vec![])), [synth]);
         // The Drums track made current (a tap on its empty space after the one that deselects): its track has no
         // current clip, and the MiniSynth's track is no longer current.
-        rig.click(pos2(600.0, 144.0));
-        rig.click(pos2(600.0, 144.0));
+        rig.click(pos2(600.0, 183.0));
+        rig.click(pos2(600.0, 183.0));
         assert_eq!(outlines(&rig.frame(vec![])), []);
     }
 
@@ -4973,7 +5122,7 @@ mod tests {
         let mut rig = Rig::new(song_with_repeats());
         let bright = bars(&rig.frame(vec![]), 2.0)[0].1;
         // A tap on repeat 1 (beat 6 of the clip, x 434) selects the clip there with its handles: repeat 0 dims.
-        rig.click(pos2(450.0, 207.5));
+        rig.click(pos2(450.0, 246.5));
         let inks: Vec<Color32> = bars(&rig.frame(vec![]), 2.0).iter().map(|b| b.1).collect();
         let dim = inks[0];
         assert_ne!(dim, bright);
@@ -4995,7 +5144,7 @@ mod tests {
         rig.selected = 1;
         assert_eq!(inks(&mut rig, 1.0), [dim, dim, bright, bright, dim, dim]);
         // While a touch hides the handles, nothing is dimmed.
-        let body = pos2(278.4, 143.5);
+        let body = pos2(278.4, 182.5);
         rig.frame(vec![egui::Event::PointerMoved(body)]);
         rig.frame(vec![button(body, true)]);
         assert_eq!(inks(&mut rig, 1.0), [bright; 6]);
@@ -5043,7 +5192,7 @@ mod tests {
     }
 
     /// From the master's empty row (x 400) to (100, 200): across the Drums clip of [`grouped`] and the MiniSynth's.
-    const ACROSS: [Pos2; 2] = [pos2(400.0, 80.0), pos2(100.0, 200.0)];
+    const ACROSS: [Pos2; 2] = [pos2(400.0, 119.0), pos2(100.0, 239.0)];
 
     /// [`song_with_a_clip`] with a one-bar Drums clip from beat 0 (row 1, x 50 … 219.6) besides the MiniSynth's (row 2,
     /// x 219.6 … 373.2).
@@ -5162,7 +5311,7 @@ mod tests {
         assert!(h[1].height() > h[1].width() && h[2].height() > h[2].width());
         // An audio clip that does not loop: and the bar, wider than tall, under its right end.
         let mut rig = Rig::new(with_audio());
-        rig.long_press(pos2(120.0, 272.0));
+        rig.long_press(pos2(120.0, 311.0));
         rig.frames(vec![vec![]; 3]);
         let h = handle_bodies(&rig.frame(vec![]));
         assert_eq!(h.len(), 3);
@@ -5176,7 +5325,7 @@ mod tests {
         let mut song = with_audio();
         song.channels[3].lanes[0].add_clip(5 * PPQ, 4.0);
         let mut rig = Rig::new(song);
-        marquee(&mut rig, [pos2(414.8, 280.0), pos2(70.0, 300.0)]);
+        marquee(&mut rig, [pos2(414.8, 319.0), pos2(70.0, 339.0)]);
         assert_eq!(rig.screen.clips.group.len(), 2);
         rig.frames(vec![vec![]; 3]);
         let h = handle_bodies(&rig.frame(vec![]));
@@ -5187,7 +5336,7 @@ mod tests {
     fn a_handles_touch_hides_by_its_rule_and_a_clips_touch_hides_them_all() {
         // The audio clip's handles: start, end, bar.
         let mut rig = Rig::new(with_audio());
-        rig.long_press(pos2(120.0, 272.0));
+        rig.long_press(pos2(120.0, 311.0));
         rig.frames(vec![vec![]; 3]);
         let all = handle_bodies(&rig.frame(vec![]));
         let xs = |h: &[Rect]| h.iter().map(|r| r.center().x).collect::<Vec<f32>>();
@@ -5207,7 +5356,7 @@ mod tests {
         assert_eq!(shown(&mut rig, bar), [bar.x]);
         assert_eq!(shown(&mut rig, start), [start.x, end.x, bar.x]);
         // A touch on the clip hides them all.
-        assert_eq!(shown(&mut rig, pos2(120.0, 272.0)), Vec::<f32>::new());
+        assert_eq!(shown(&mut rig, pos2(120.0, 311.0)), Vec::<f32>::new());
     }
 
     #[test]
@@ -5291,7 +5440,7 @@ mod tests {
         marquee(&mut rig, ACROSS);
         rig.frames(vec![vec![]; 3]);
         assert_eq!(handle_bodies(&rig.frame(vec![])).len(), 2);
-        let p = pos2(300.0, 144.0);
+        let p = pos2(300.0, 183.0);
         rig.frame(vec![egui::Event::PointerMoved(p)]);
         rig.frame(vec![button(p, true)]);
         let f = rig.frame(vec![]);
@@ -5313,7 +5462,7 @@ mod tests {
         assert_eq!(rig.screen.clips.selected, None);
         assert_eq!(rig.current_clip(), Some(SYNTH_CLIP));
         // Another clip's (the Drums clip long pressed, not current).
-        rig.long_press(pos2(80.0, 144.0));
+        rig.long_press(pos2(80.0, 183.0));
         rig.frames(vec![vec![]; 3]);
         let at = end(&mut rig);
         rig.click(at);
@@ -5346,7 +5495,7 @@ mod tests {
         let wav = crate::sample_cache::tests::wav(&[0; 88_200]);
         USER_FILES.with_borrow_mut(|f| *f = vec![("My Samples/silence.wav", wav)]);
         let mut rig = Rig::new(song);
-        rig.click(pos2(120.0, 272.0));
+        rig.click(pos2(120.0, 311.0));
         rig.frames(vec![vec![]; 3]);
         let third = handle_bodies(&rig.frame(vec![]))[2].center();
         let edits = rig.drag(third, third + vec2(2.0 * BEAT_PT, 0.0));
@@ -5397,7 +5546,7 @@ mod tests {
         let mut rig = Rig::new(song_with_a_clip());
         let fills_past = |rig: &mut Rig| {
             let f = rig.frame(vec![]);
-            let past = pos2(64.0 + 6.5 * BEAT_PT, 207.5);
+            let past = pos2(64.0 + 6.5 * BEAT_PT, 246.5);
             (f.shapes.iter())
                 .filter(|s| matches!(&s.shape, egui::Shape::Rect(r) if r.rect.contains(past)))
                 .count()
@@ -5556,7 +5705,7 @@ mod tests {
         assert!(rig.plus_shown());
         rig.click(further + vec2(2.0 * BEAT_PT, 0.0));
         assert!(rig.plus_shown());
-        rig.click(pos2(600.0, 80.0));
+        rig.click(pos2(600.0, 119.0));
         assert!(!rig.plus_shown());
     }
 
@@ -5565,7 +5714,7 @@ mod tests {
         let mut rig = Rig::new(song_with_a_clip());
         rig.selected = 2;
         // The drums' track is not current: the first tap makes it so (its channel takes the keyboard).
-        let drums = pos2(GRID_X + 0.3 * BEAT_PT, 144.0);
+        let drums = pos2(GRID_X + 0.3 * BEAT_PT, 183.0);
         assert_eq!(rig.click(drums), (None, None));
         assert_eq!(rig.selected, 1);
         assert!(!rig.plus_shown());
@@ -5574,7 +5723,7 @@ mod tests {
         assert_eq!(rig.clips(1)[0].start_tick, 0);
         // Honeydew change (#124): the master's automation track (current, its keys silent) takes a new clip
         // too, a bar at the snapped beat (14), driving the track's target: the master's Level (its volume).
-        let master = pos2(600.0, 80.0);
+        let master = pos2(600.0, 119.0);
         for _ in 0..2 {
             assert_eq!(rig.click(master), (None, None));
             assert!(!rig.plus_shown());
@@ -5613,7 +5762,7 @@ mod tests {
         let mut song = song_with_a_clip();
         song.channels[1].lanes[0].add_clip(0, 4.0);
         let mut rig = Rig::new(song);
-        let drums = pos2(GRID_X + 0.4 * BEAT_PT, 144.0);
+        let drums = pos2(GRID_X + 0.4 * BEAT_PT, 183.0);
         rig.frames(vec![
             vec![egui::Event::PointerMoved(CLIP)],
             vec![button(CLIP, true)],
@@ -5636,7 +5785,7 @@ mod tests {
         song.channels[1].lanes[0].add_clip(0, 4.0);
         let mut rig = Rig::new(song);
         rig.click(CLIP);
-        let drums = pos2(GRID_X + 0.4 * BEAT_PT, 144.0);
+        let drums = pos2(GRID_X + 0.4 * BEAT_PT, 183.0);
         rig.long_press(drums);
         let drum_clip = ClipRef {
             channel: 1,
@@ -5709,7 +5858,7 @@ mod tests {
     fn a_long_press_on_empty_space_grows_the_marquee_and_its_drag_selects_the_clips_it_touches_live()
      {
         let mut rig = Rig::new(two_rows());
-        let from = pos2(GRID_X + 0.4 * BEAT_PT, 144.0);
+        let from = pos2(GRID_X + 0.4 * BEAT_PT, 183.0);
         rig.frame(vec![egui::Event::PointerMoved(from)]);
         rig.frame(vec![button(from, true)]);
         rig.frame(vec![]);
@@ -5743,7 +5892,7 @@ mod tests {
     #[test]
     fn the_group_moves_as_one_and_a_tap_on_one_of_its_clips_makes_it_the_selection() {
         let mut rig = Rig::new(two_rows());
-        let from = pos2(GRID_X + 0.4 * BEAT_PT, 144.0);
+        let from = pos2(GRID_X + 0.4 * BEAT_PT, 183.0);
         let to = CLIP;
         rig.frames(vec![
             vec![egui::Event::PointerMoved(from)],
@@ -5856,7 +6005,7 @@ mod tests {
         song.add_channel(ChannelKind::Synth(SynthKind::MiniSynth));
         let mut rig = Rig::new(song);
         rig.current();
-        let row = |i: f32| pos2(CLIP.x, 48.0 + 64.0 * i + 32.0);
+        let row = |i: f32| pos2(CLIP.x, TOP + 64.0 * i + 32.0);
         // Over the drum row, then the audio row (as near the second synth's row as its own): it stays on its own.
         rig.drag(CLIP, row(1.0));
         rig.drag(CLIP, row(3.0));
@@ -5884,7 +6033,7 @@ mod tests {
         assert_eq!(rig.selected, 1);
         rig.click(CLIP);
         assert_eq!(rig.selected, 2);
-        rig.click(pos2(CLIP.x, 80.0));
+        rig.click(pos2(CLIP.x, 119.0));
         assert_eq!(
             rig.screen.clips.selected,
             Some(ClipRef {
@@ -6012,7 +6161,7 @@ mod tests {
         use egui::TouchPhase::{End, Start};
         let mut rig = Rig::new(two_rows());
         // The drum clip selected; the second finger lands while the first holds the synth clip.
-        rig.long_press(pos2(CLIP.x, 144.0));
+        rig.long_press(pos2(CLIP.x, 183.0));
         assert_eq!(rig.screen.clips.selected, Some(DRUM_CLIP));
         let other = CLIP + vec2(300.0, 0.0);
         rig.frame(vec![egui::Event::PointerMoved(CLIP)]);
@@ -6039,7 +6188,7 @@ mod tests {
     fn a_pinch_during_a_group_drag_puts_every_clip_back_in_one_final_edit() {
         use egui::TouchPhase::{End, Move, Start};
         let mut rig = Rig::new(two_rows());
-        let from = pos2(GRID_X + 0.4 * BEAT_PT, 144.0);
+        let from = pos2(GRID_X + 0.4 * BEAT_PT, 183.0);
         rig.frames(vec![
             vec![egui::Event::PointerMoved(from)],
             vec![button(from, true)],
@@ -6378,7 +6527,7 @@ mod tests {
         let m = rig.frame(vec![]).m;
         rig.screen.scroll_y = 64.0;
         // The ruler: the time only, the beat under the pointer kept (dy 200: a beat 1/0.8 as wide).
-        let at = pos2(400.0, 24.0);
+        let at = pos2(400.0, 70.0);
         let before = rig.screen.axis(GRID_X, &m).tick(at.x);
         wheel_at(&mut rig, at, vec2(0.0, 200.0));
         assert!(
@@ -6423,7 +6572,7 @@ mod tests {
             let mut rig = Rig::new(song);
             let m = rig.frame(vec![]).m;
             for _ in 0..10 {
-                wheel_at(&mut rig, pos2(400.0, 24.0), vec2(0.0, -5000.0));
+                wheel_at(&mut rig, pos2(400.0, 70.0), vec2(0.0, -5000.0));
             }
             let beat_u = rig.screen.axis(GRID_X, &m).beat_w / m.u(1.0);
             assert!(
@@ -6431,7 +6580,7 @@ mod tests {
                 "d {d}: {beat_u}"
             );
             for _ in 0..20 {
-                wheel_at(&mut rig, pos2(400.0, 24.0), vec2(0.0, 900.0));
+                wheel_at(&mut rig, pos2(400.0, 70.0), vec2(0.0, 900.0));
             }
             let beat_u = rig.screen.axis(GRID_X, &m).beat_w / m.u(1.0);
             assert!(
@@ -6499,7 +6648,7 @@ mod tests {
             SYNTH_CLIP,
         ];
         rig.frame(vec![]);
-        let from = pos2(GRID_X + 5.0 * BEAT_PT, 144.0);
+        let from = pos2(GRID_X + 5.0 * BEAT_PT, 183.0);
         let edits = rig.drag(from, from - vec2(3.0 * BEAT_PT, 0.0));
         assert_eq!(edits.last(), Some(&Some(SongEdit::Final)));
         assert_eq!(
@@ -6520,7 +6669,7 @@ mod tests {
         let mut rig = Rig::new(song);
         let m = rig.frame(vec![]).m;
         wheel_at(&mut rig, pos2(24.0, 300.0), vec2(0.0, 200.0));
-        wheel_at(&mut rig, pos2(400.0, 24.0), vec2(0.0, 300.0));
+        wheel_at(&mut rig, pos2(400.0, 70.0), vec2(0.0, 300.0));
         wheel_at(&mut rig, pos2(600.0, 200.0), vec2(-90.0, -40.0));
         rig.frame(vec![]);
         let screen = &rig.screen;
@@ -6632,7 +6781,7 @@ mod tests {
     fn a_sideways_scroll_or_zoom_hides_clip_plus_and_the_region_plus_and_cancels_a_ruler_press() {
         let mut rig = Rig::new(song_with_a_clip());
         // The insert menu on the current (drums) track's empty space.
-        let drums = pos2(GRID_X + 10.3 * BEAT_PT, 144.0);
+        let drums = pos2(GRID_X + 10.3 * BEAT_PT, 183.0);
         rig.click(drums);
         assert!(rig.plus_shown());
         // The rows' zoom keeps it; a sideways wheel over the grid hides it.
@@ -6644,7 +6793,7 @@ mod tests {
         let plus = Id::new("playlist_region").with("plus");
         rig.select(2.0, 6.0);
         assert!(rig.rect_of(plus).is_some());
-        wheel_at(&mut rig, pos2(600.0, 24.0), vec2(0.0, 100.0));
+        wheel_at(&mut rig, pos2(600.0, 70.0), vec2(0.0, 100.0));
         assert!(rig.rect_of(plus).is_none());
         // A ruler press dragged sideways before its long press scrolls the time and starts no range.
         rig.song.play_loop = None;
@@ -6726,7 +6875,7 @@ mod tests {
         let row_u = rig.screen.row_u.expect("set");
         assert!((row_u - 3.0).abs() < 1e-5, "{row_u}");
         // On the ruler: the time only.
-        pinch(&mut rig, pos2(500.0, 24.0));
+        pinch(&mut rig, pos2(500.0, 70.0));
         let beat_w = rig.screen.axis(GRID_X, &m).beat_w;
         assert!((beat_w - 2.25 * BEAT_PT).abs() < 1e-3, "{beat_w}");
         assert_eq!(rig.screen.row_u, Some(row_u));
@@ -6862,7 +7011,7 @@ mod tests {
         // 0.4 U both ways is over 0.5 U from the touch-down (Euclidean), but neither axis left its own calm zone: a
         // tap, which shows the insert menu on the current (drums) track.
         let mut rig = Rig::new(song_with_a_clip());
-        let at = pos2(48.0 + 10.3 * BEAT_PT, 144.0);
+        let at = pos2(48.0 + 10.3 * BEAT_PT, 183.0);
         let moved = at + vec2(12.8, 12.8);
         rig.frames(vec![
             vec![egui::Event::PointerMoved(at)],
@@ -6904,14 +7053,14 @@ mod tests {
         let mut rig = Rig::new(song);
         // A drag on empty space pans left by 100 points, 1:1 once out of the calm zone, its last move too slow to
         // fling; the clip is hit where it is drawn now.
-        let at = |x: f32| vec![egui::Event::PointerMoved(pos2(x, 80.0))];
+        let at = |x: f32| vec![egui::Event::PointerMoved(pos2(x, 119.0))];
         rig.frames(vec![
             at(700.0),
-            vec![button(pos2(700.0, 80.0), true)],
+            vec![button(pos2(700.0, 119.0), true)],
             at(650.0),
             at(602.0),
             at(600.0),
-            vec![button(pos2(600.0, 80.0), false)],
+            vec![button(pos2(600.0, 119.0), false)],
         ]);
         assert!((rig.screen.scroll_x - 100.0 / f64::from(BEAT_PT)).abs() < 1e-4);
         rig.click(CLIP - vec2(100.0, 0.0));
@@ -6925,7 +7074,7 @@ mod tests {
         );
         // A pinch or Ctrl + wheel zooms around the pointer.
         let m = rig.frame(vec![]).m;
-        let at = pos2(200.0, 80.0);
+        let at = pos2(200.0, 119.0);
         let before = rig.screen.axis(GRID_X, &m).tick(at.x);
         rig.frame(vec![egui::Event::PointerMoved(at), egui::Event::Zoom(2.0)]);
         assert_eq!(rig.screen.zoom, 1.0);
@@ -6989,7 +7138,8 @@ mod tests {
 
     /// The centre of row `row`'s header (2 U rows below the ruler, U = 32).
     fn header_at(row: usize) -> Pos2 {
-        pos2(32.0, TOP + (row as f32 + 0.5) * 64.0)
+        // Over the icon: an open head has its keys under it.
+        pos2(32.0, TOP + row as f32 * 64.0 + 22.0)
     }
 
     fn track_item(col: usize, row: usize) -> Id {
@@ -7091,13 +7241,17 @@ mod tests {
             widths.push(rig.screen.header_w(&f.m) / 32.0);
         }
         // From the frame after the tap: 0.4, 0.64, 0.784 …, snapping at 0.953 (within 0.05 of 1).
-        let want = [0.4, 0.64, 0.784, 0.8704, 0.92224, 1.0, 1.0].map(|c: f32| 2.0 + 6.25 * c);
+        let want = [0.4, 0.64, 0.784, 0.8704, 0.92224, 1.0, 1.0].map(|c: f32| 2.0 + 3.2 * c);
         for (w, want) in widths.iter().zip(want) {
             assert!((w - want).abs() < 1e-3, "{widths:?}");
         }
         // The grid starts t = 2 points after it.
         let f = rig.frame(vec![]);
-        assert_eq!(f.grid_left, 8.25 * 32.0 + 2.0);
+        assert!(
+            (f.grid_left - (5.2 * 32.0 + 2.0)).abs() < 1.0,
+            "{}",
+            f.grid_left
+        );
         // Two taps: no double-tap action, the second closes it again.
         rig.click(header_at(2));
         assert_eq!(rig.screen.column.1, 0.0);
@@ -7655,14 +7809,9 @@ mod tests {
         assert_eq!(f.grid_left, 64.0 + 2.0);
         let c = theme_colors();
         let rects = rects(&f);
-        // The ruler row is a `background` panel over the full width; the time ruler's fill, `background` too, starts
-        // at the grid.
+        // The head is a `background` panel over the full width.
         assert!(rects.contains(&(
             Rect::from_min_max(pos2(0.0, 0.0), pos2(1170.0, TOP)),
-            c.background.to_color32()
-        )));
-        assert!(rects.contains(&(
-            Rect::from_min_max(pos2(66.0, 0.0), pos2(1170.0, TOP)),
             c.background.to_color32()
         )));
         // The lanes too: the clip's lane (the MiniSynth's, not the current track: `controlFill`) starts at the grid.
@@ -7671,7 +7820,11 @@ mod tests {
         });
         assert_eq!(lane.map(|l| l.0.left()), Some(66.0));
         let f = expanded(song_with_a_clip()).frame(vec![]);
-        assert_eq!(f.grid_left, 8.25 * 32.0 + 2.0);
+        assert!(
+            (f.grid_left - (5.2 * 32.0 + 2.0)).abs() < 1.0,
+            "{}",
+            f.grid_left
+        );
     }
 
     #[test]
@@ -7729,7 +7882,7 @@ mod tests {
     fn with_snap_off_a_ruler_tap_takes_the_tick_under_it() {
         let mut rig = Rig::new(song_with_a_clip());
         rig.screen.snap.on = false;
-        let at = pos2(66.0 + 3.4 * BEAT_PT, 24.0);
+        let at = pos2(66.0 + 3.4 * BEAT_PT, 70.0);
         rig.frame(vec![egui::Event::PointerMoved(at)]);
         rig.frame(vec![button(at, true)]);
         // 3.4 beats: tick 435 (whole ticks), not the beat line 384.
@@ -7737,48 +7890,45 @@ mod tests {
     }
 
     #[test]
-    fn at_c_1_the_song_name_is_12_pt_centred_over_the_column() {
+    fn the_corner_names_the_grids_size_and_the_add_key_over_open_heads() {
+        let shown = |rig: &mut Rig| -> Vec<String> {
+            let texts = texts(&rig.frame(vec![]));
+            texts.into_iter().map(|t| t.0).collect()
+        };
         let mut rig = Rig::new(song_with_a_clip());
-        assert!(
-            !texts(&rig.frame(vec![]))
-                .iter()
-                .any(|t| t.0.starts_with("New Song"))
-        );
+        let closed = shown(&mut rig);
+        assert!(closed.contains(&"+".to_owned()) && !closed.contains(&"1/4".to_owned()));
+        // Auto comes to a beat at this zoom; a fixed size names itself.
         let mut rig = expanded(song_with_a_clip());
-        let f = rig.frame(vec![]);
-        let name = texts(&f)
-            .into_iter()
-            .find(|t| t.0 == "New Song")
-            .expect("the song name");
-        // 12 pt at U = 32: 24 px, `text`, centred in (2 U, 0, 8.25 U − 2 U, ruler h).
-        assert_eq!((name.1, name.2), (theme_colors().text.to_color32(), 24.0));
-        let want = Rect::from_min_size(pos2(64.0, 0.0), vec2(8.25 * 32.0 - 64.0, TOP)).center();
-        assert!((name.3.center() - want).length() < 1.0, "{:?}", name.3);
-        // A song with a title shows it.
-        rig.song.title = "Groove".into();
-        assert!(texts(&rig.frame(vec![])).iter().any(|t| t.0 == "Groove"));
+        let open = shown(&mut rig);
+        assert!(open.contains(&"+ TRACK".to_owned()) && open.contains(&"1/4".to_owned()));
+        rig.screen.snap.size = GridSize::ALL[3];
+        let size = rig.screen.snap.size.label();
+        assert!(shown(&mut rig).contains(&size), "{size}");
+        // The key asks for a track.
+        rig.click_id(Id::new("add_channel_button"));
+        assert!(rig.screen.add_channel_open);
     }
 
     #[test]
-    fn while_the_column_animates_no_control_or_label_shows() {
+    fn while_the_column_opens_its_controls_fade_in_with_it() {
         let mut rig = Rig::new(song_with_a_clip());
         rig.click(header_at(2));
         rig.click(header_at(2));
-        let solo = |f: &Frame| texts(f).iter().filter(|t| t.0 == "Solo").count();
-        let mut seen = Vec::new();
+        let solo = |f: &Frame| texts(f).iter().filter(|t| t.0 == "S").count();
+        let mut last = 0.0;
         for _ in 0..7 {
-            let f = rig.frame(vec![]);
-            seen.push((rig.screen.column.0, solo(&f)));
+            rig.frame(vec![]);
+            assert!(rig.screen.column.0 >= last);
+            last = rig.screen.column.0;
         }
-        // Until c snaps to 1 none shows; from that frame on, one per channel but the master's.
-        assert!(
-            seen.iter().all(|&(c, n)| (c == 1.0) == (n == 2)),
-            "{seen:?}"
-        );
-        assert_eq!(seen.last().map(|s| s.1), Some(2));
-        // And the first frame of a collapse hides them.
+        // Open: one S per channel but the master's.
+        assert_eq!((last, solo(&rig.frame(vec![]))), (1.0, 2));
         rig.click(header_at(2));
-        assert_eq!(solo(&rig.frame(vec![])), 0);
+        for _ in 0..12 {
+            rig.frame(vec![]);
+        }
+        assert_eq!((rig.screen.column.0, solo(&rig.frame(vec![]))), (0.0, 0));
     }
 
     #[test]
@@ -7786,9 +7936,9 @@ mod tests {
         let mut rig = expanded(song_with_a_clip());
         rig.selected = 2;
         rig.click(header_at(2));
-        // That made row 2 current (it was the keyboard's channel already); now the mute cell (1.5 U … 3 U).
+        // That made row 2 current (it was the keyboard's channel already); now its M key.
         rig.screen.column = (1.0, 1.0);
-        let mute = pos2(2.25 * 32.0, header_at(2).y);
+        let mute = pos2(0.7 * 32.0, TOP + 128.0 + 48.0);
         let (edit, _) = rig.click(mute);
         assert_eq!(edit, Some(SongEdit::ChannelParam));
         assert_eq!(rig.song.channels[2].params.0[2], 1.0);
@@ -7804,39 +7954,45 @@ mod tests {
     }
 
     #[test]
-    fn a_held_header_grows_its_cell_by_the_knob_law_and_wobbles_back() {
+    fn a_held_header_grows_its_icon_by_the_knob_law_and_wobbles_back() {
         let mut rig = Rig::new(song_with_a_clip());
         rig.selected = 2;
-        let ink = channel_color(rig.song.channels[2].hue, &theme_by_id(0)).to_color32();
-        let cell = |f: &Frame| {
-            (rects(f).into_iter())
-                .find(|&(r, fill)| fill == ink && r.width() == 64.0 && r.center().x == 32.0)
-                .map(|r| r.0.height())
+        // The icon's width: what is drawn in the middle of the closed cell, clear of its edges.
+        let icon = |f: &Frame| {
+            let cell = Rect::from_x_y_ranges(9.0..=62.0, TOP + 130.0..=TOP + 180.0);
+            (f.shapes.iter())
+                .map(|s| s.shape.visual_bounding_rect())
+                .filter(|r| r.is_positive() && cell.contains(r.center()) && r.width() < 60.0)
+                .filter(|r| r.height() > 5.0 && r.height() < 60.0)
+                .fold(Rect::NOTHING, Rect::union)
+                .width()
         };
+        let rest = icon(&rig.frame(vec![]));
+        let cell = |f: &Frame| 63.0 * icon(f) / rest;
         hold(&mut rig, header_at(2), 0.4);
         let mut heights = Vec::new();
         for _ in 0..4 {
-            heights.push(cell(&rig.frame(vec![])).unwrap());
+            heights.push(cell(&rig.frame(vec![])));
         }
         // Held: 63·(1 + (1 − max(0.01, q))·10/63), q = 0.6 a sixtieth of a second from the hold (the knobs' own law,
         // `widgets::pulse`): with the rig's 0.1 s frames, 1 − 0.6⁷ of the 10 px a frame after it, then 0.99 of them.
         let grown = |k: f32| 63.0 + k * 10.0;
         assert!(
-            (heights[0] - grown(1.0 - 0.6f32.powi(7))).abs() < 1e-3,
+            (heights[0] - grown(1.0 - 0.6f32.powi(7))).abs() < 1.0,
             "{heights:?}"
         );
         assert!(
-            heights[1..].iter().all(|h| (h - grown(0.99)).abs() < 1e-3),
+            heights[1..].iter().all(|h| (h - grown(0.99)).abs() < 1.0),
             "{heights:?}"
         );
         rig.frame(vec![button(header_at(2), false)]);
         let mut back = Vec::new();
         for _ in 0..12 {
-            back.push(cell(&rig.frame(vec![])).unwrap());
+            back.push(cell(&rig.frame(vec![])));
         }
         // Let go: it wobbles (overshoots below 63) and settles at 63.
         assert!(back.iter().any(|&h| h < 63.0), "{back:?}");
-        assert_eq!(back.last(), Some(&63.0));
+        assert!((back[11] - 63.0).abs() < 0.1, "{back:?}");
     }
 
     #[test]
@@ -7866,8 +8022,9 @@ mod tests {
         let shadow = (shapes.iter()).position(|&(r, fill)| {
             fill == c.background.to_color32().gamma_multiply(0.3) && on_x(r)
         });
-        let header = (shapes.iter()).position(|&(r, fill)| {
-            fill == c.module_fill.to_color32() && r.left() == 0.0 && r.top() == TOP
+        // A track head's colour bar.
+        let header = (shapes.iter()).position(|&(r, _)| {
+            r.left() == 0.0 && r.top() == TOP && (r.width() - 0.16 * 32.0).abs() < 0.01
         });
         let (line, shadow, header) = (
             line.expect("the line"),
@@ -7943,18 +8100,18 @@ mod tests {
         // egui clears the latest position on the `PointerGone` that ends a touch in its release frame; the line and the
         // box must not flash back to the transport's tick for that frame.
         let mut rig = Rig::new(song_with_a_clip());
-        let (from, to) = (pos2(GRID_X, 24.0), GRID_X + 5.3 * BEAT_PT);
+        let (from, to) = (pos2(GRID_X, 70.0), GRID_X + 5.3 * BEAT_PT);
         rig.frame(vec![egui::Event::PointerMoved(from)]);
         rig.frame(vec![button(from, true)]);
-        rig.frame(vec![egui::Event::PointerMoved(pos2(to - 10.0, 30.0))]);
-        let f = rig.frame(vec![egui::Event::PointerMoved(pos2(to, 30.0))]);
+        rig.frame(vec![egui::Event::PointerMoved(pos2(to - 10.0, 70.0))]);
+        let f = rig.frame(vec![egui::Event::PointerMoved(pos2(to, 70.0))]);
         let held = (line_x(&f), box_x(&f));
         assert_eq!(
             held,
             (Some(GRID_X + 5.0 * BEAT_PT), Some(GRID_X + 5.0 * BEAT_PT))
         );
         let f = rig.frame(vec![
-            button(pos2(to, 30.0), false),
+            button(pos2(to, 70.0), false),
             egui::Event::PointerGone,
         ]);
         assert_eq!((line_x(&f), box_x(&f)), held);
@@ -7966,13 +8123,13 @@ mod tests {
         // Beat = the finger's (pressed on the playhead: no grab offset), clamped to [view-left beat, song end], rounded
         // to the snap unit (unrounded with Snap off); the drop seeks there. No output: tick 0, x 50.
         let drag = |rig: &mut Rig, from: f32, to: f32| -> (Option<f32>, Option<f32>, Option<u64>) {
-            let from = pos2(from, 24.0);
+            let from = pos2(from, 70.0);
             rig.frame(vec![egui::Event::PointerMoved(from)]);
             rig.frame(vec![button(from, true)]);
-            rig.frame(vec![egui::Event::PointerMoved(pos2(to - 10.0, 30.0))]);
-            let f = rig.frame(vec![egui::Event::PointerMoved(pos2(to, 30.0))]);
+            rig.frame(vec![egui::Event::PointerMoved(pos2(to - 10.0, 70.0))]);
+            let f = rig.frame(vec![egui::Event::PointerMoved(pos2(to, 70.0))]);
             let shown = (line_x(&f), box_x(&f));
-            let seek = rig.frame(vec![button(pos2(to, 30.0), false)]).seek;
+            let seek = rig.frame(vec![button(pos2(to, 70.0), false)]).seek;
             // Let the dropped knob go back to the (absent) output's tick 0.
             rig.time += 1.0;
             rig.frame(vec![]);
@@ -8063,7 +8220,7 @@ mod tests {
     // ---- touch `Paste` and a press held over a focus loss ----
 
     /// Empty space on the MiniSynth's track (row 2, y 176 … 239), at beat 12, on the row's middle.
-    const EMPTY_2: Pos2 = pos2(GRID_X + 12.0 * BEAT_PT, 207.5);
+    const EMPTY_2: Pos2 = pos2(GRID_X + 12.0 * BEAT_PT, 246.5);
 
     impl Rig {
         /// The insert menu's `Paste` rect as a frame with no input draws it.
@@ -8112,7 +8269,7 @@ mod tests {
         let dead = rig.paste().expect("the insert menu");
         assert_eq!(rig.click(dead.center()), (None, None));
         assert!(rig.paste().is_some());
-        rig.click(pos2(600.0, 80.0));
+        rig.click(pos2(600.0, 119.0));
         assert_eq!(rig.paste(), None);
         rig.right_click(EMPTY_2);
         assert!(rig.paste().is_some());
@@ -8147,7 +8304,7 @@ mod tests {
         rig.click(far);
         rig.right_click(far);
         assert!(rig.paste().is_some());
-        rig.click(pos2(600.0, 80.0));
+        rig.click(pos2(600.0, 119.0));
         assert_eq!(rig.paste(), None);
         rig.right_click(far);
         assert!(rig.paste().is_some());

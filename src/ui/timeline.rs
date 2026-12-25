@@ -67,6 +67,8 @@ const BOX_LINE_BELOW: f32 = 0.175;
 const BOX_TOUCH_LEFT: f32 = 0.56;
 const BOX_TOUCH_RIGHT: f32 = 2.29;
 const BOX_TOUCH_Y: f32 = 0.29;
+/// The playlist's handle: its touch to each side of the line.
+const HANDLE_TOUCH: f32 = 0.75;
 /// The armed box's fill: this share of `recordColor` over `menuFill`.
 const BOX_ARMED_MIX: f32 = 0.22;
 /// The play box's fade keeps this much of the way each 1/60 s (k = 13.33 a second), snapping within this.
@@ -268,6 +270,56 @@ fn ruler_marks(
     }
 }
 
+/// The playlist's marks over `rect`: every bar with its number, the beats in it (`1.2`) more quietly as soon as they have
+/// room, fine ticks along the lower edge down to the steps; the law of the marks is the other rulers'.
+pub fn song_marks(painter: &Painter, rect: Rect, axis: TimeAxis, sig: TimeSig, cx: &UiCtx) {
+    use widgets::gear;
+    let (m, beat_w) = (cx.m, axis.beat_w);
+    gear::plate(painter, cx, rect, 0.0);
+    if beat_w.is_nan() || beat_w <= 0.0 {
+        return;
+    }
+    let painter = painter.with_clip_rect(painter.clip_rect().intersect(rect));
+    let s = spacings(f64::from(m.u(MARK_U) / beat_w), sig);
+    let n = units_per_beat(s[0], sig.steps_per_beat());
+    let step_w = beat_w / n as f32;
+    let at = |x: f32| f64::from((x - axis.origin) / step_w);
+    let (from, to) = (
+        at(rect.left()).floor() as i64,
+        at(rect.right()).ceil() as i64,
+    );
+    let q = q(m);
+    let bar = i64::from(n) * i64::from(sig.bar_beats());
+    let beats = beat_w >= m.u(BEAT_LABEL_U);
+    for (j, level) in marks(from, to, s, n) {
+        let x = axis.origin + j as f32 * step_w;
+        let (is_bar, is_beat) = (j % bar == 0, j % i64::from(n) == 0);
+        let top = level == Level::Top;
+        let (h, ink) = match (is_bar && top, is_beat || top) {
+            (true, _) => (1.0, 0.55),
+            (_, true) => (0.32, 0.4),
+            _ => (0.2, 0.22),
+        };
+        let y = rect.bottom() - h * rect.height()..=rect.bottom();
+        let tick = Rect::from_x_y_ranges(x - q / 2.0..=x + q / 2.0, y);
+        painter.rect_filled(tick, 0.0, gear::ink(cx, ink));
+        if x < rect.left() || !(top || is_beat && beats) {
+            continue;
+        }
+        let (size, ink) = match is_bar {
+            true => (m.font_id(FontSize::Pt8), 0.95),
+            false => (m.font_id_pt(6.0), 0.45),
+        };
+        let y = rect.top() + m.u(0.42);
+        let text = label(j, n, sig);
+        let place = pos2(x + m.u(LABEL_X), y);
+        painter.text(place, Align2::LEFT_CENTER, text, size, gear::ink(cx, ink));
+    }
+}
+
+/// A beat this wide (U) has room for its label beside its bar's.
+const BEAT_LABEL_U: f32 = 1.1;
+
 /// The ruler `rect`'s scroll thumb (display only; a touch on it is a ruler touch), the ruler on `axis` showing ticks
 /// `from` to `from + len` of content: while the ruler spans less than that, a `text` α 0.3 bar t tall, t below the
 /// ruler top, on a track from the ruler's left to 0.15 U short of its right: span/length of the track wide (at least
@@ -367,6 +419,8 @@ pub struct RangeSelect {
     plus: Option<u32>,
     /// The region menu is open, centred here.
     menu: Option<Pos2>,
+    /// The range has a band of its own ([`crate::ui::loop_band`]): on the ruler it is only tinted. The host sets it.
+    pub banded: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -432,6 +486,11 @@ impl RangeSelect {
         if self.pending() {
             self.gesture = Gesture::Cancelled;
         }
+    }
+
+    /// Opens the range's region menu at `at` (a tap on the playlist's loop band).
+    pub fn open_menu(&mut self, at: Pos2) {
+        self.menu = Some(at);
     }
 
     /// Closes the region menu and the range's `+` button: their editor stopped showing. The range stays (the song's).
@@ -513,12 +572,12 @@ impl RangeSelect {
             && let Some(p) = pos
         {
             self.gesture = match handle(p) {
-                Some((_, moving, fixed)) => Gesture::Edge {
+                Some((_, moving, fixed)) if !self.banded => Gesture::Edge {
                     fixed,
                     moving,
                     was: at.range,
                 },
-                None => Gesture::Press {
+                _ => Gesture::Press {
                     origin: p,
                     since: now,
                 },
@@ -526,7 +585,7 @@ impl RangeSelect {
         } else if pressed
             && !pinch
             && response.clicked()
-            && let Some(p) = pos.filter(|&p| handle(p).is_none())
+            && let Some(p) = pos.filter(|&p| self.banded || handle(p).is_none())
         {
             // Pressed and let go in one frame (a touchpad's tap-to-click): egui reports only its click, a tap.
             out.playhead = Some(tick(p.x));
@@ -650,6 +709,13 @@ impl RangeSelect {
             c.control_fill
         };
         let painter = ui.painter_at(at.strip);
+        if self.banded {
+            let color = at
+                .ink
+                .gamma_multiply(if moving.is_some() { 0.3 } else { 0.14 });
+            painter.rect_filled(rect, 0.0, color);
+            return;
+        }
         painter.rect_filled(rect, 0.0, fill.to_color32());
         let over = painter.with_clip_rect(painter.clip_rect().intersect(rect));
         let (x0, beat_w) = (at.axis.origin, at.axis.beat_w);
@@ -716,6 +782,8 @@ pub enum KnobGesture {
 pub struct PlayheadKnob {
     /// Record is armed: the box shows icon 5 (REC) in place of 3 (play). The host sets it each frame.
     pub armed: bool,
+    /// The playlist's look: a slim handle on the line, in place of the box beside it. The host sets it each frame.
+    pub handle: bool,
     alpha: f32,
     press: Option<KnobPress>,
     /// The last drop, a tick on the host's axis, and when: the playhead shows there until the output reports it
@@ -740,6 +808,7 @@ impl Default for PlayheadKnob {
     fn default() -> Self {
         Self {
             armed: false,
+            handle: false,
             alpha: 1.0,
             press: None,
             dropped: None,
@@ -831,8 +900,12 @@ impl PlayheadKnob {
             (i.time, p.primary_pressed(), p.primary_released(), pos)
         });
         let live = on && (self.alpha > 0.0 || self.press.is_some());
+        let (left, right) = match self.handle {
+            true => (HANDLE_TOUCH, HANDLE_TOUCH),
+            false => (BOX_TOUCH_LEFT, BOX_TOUCH_RIGHT),
+        };
         let hit = Rect::from_x_y_ranges(
-            x - m.u(BOX_TOUCH_LEFT)..=x + m.u(BOX_TOUCH_RIGHT),
+            x - m.u(left)..=x + m.u(right),
             ruler.top() - m.u(BOX_TOUCH_Y)..=ruler.bottom() + m.u(BOX_TOUCH_Y),
         );
         let response = live.then(|| ui.interact(hit, id, Sense::click_and_drag()));
@@ -889,9 +962,60 @@ impl PlayheadKnob {
         }
         if self.alpha > 0.0 && on {
             let hovered = response.is_some_and(|r| r.hovered());
-            self.paint(ui, ruler, x, hovered, cx);
+            match self.handle {
+                true => self.paint_handle(ui, ruler, x, hovered, cx),
+                false => self.paint(ui, ruler, x, hovered, cx),
+            }
         }
         out
+    }
+
+    /// The playlist's handle: a light marker standing on the line at `x` on the lower part of `ruler`, its point down;
+    /// red with record armed. It grows a little under the finger.
+    fn paint_handle(&self, ui: &egui::Ui, ruler: Rect, x: f32, hovered: bool, cx: &UiCtx) {
+        let (m, a) = (cx.m, self.alpha);
+        let held = self.press.is_some();
+        let grow = ui
+            .ctx()
+            .animate_bool_with_time(Id::new("playhead_handle"), held, 0.1);
+        let w = m.u(0.34 + 0.08 * grow);
+        let (top, bottom) = (ruler.top() + m.u(0.1 - 0.06 * grow), ruler.bottom());
+        let shoulder = bottom - m.u(0.42);
+        let points = |d: f32| {
+            vec![
+                pos2(x - w - d, top - d),
+                pos2(x + w + d, top - d),
+                pos2(x + w + d, shoulder),
+                pos2(x, bottom + d),
+                pos2(x - w - d, shoulder),
+            ]
+        };
+        let color = match self.armed {
+            true => RECORD_COLOR.to_color32(),
+            false => widgets::gear::ink(cx, 1.0),
+        };
+        let color = if hovered && !held {
+            widgets::brighter(color, 1.1)
+        } else {
+            color
+        };
+        let painter = ui.painter();
+        let none = egui::Stroke::NONE;
+        let shadow = Color32::from_black_alpha((90.0 * a) as u8);
+        painter.add(Shape::convex_polygon(points(1.5 / m.ppp()), shadow, none));
+        painter.add(Shape::convex_polygon(
+            points(0.0),
+            color.gamma_multiply(a),
+            none,
+        ));
+        for d in [-0.09, 0.09] {
+            let line = [
+                pos2(x + m.u(d), top + m.u(0.22)),
+                pos2(x + m.u(d), shoulder - m.u(0.04)),
+            ];
+            let ink = Color32::from_black_alpha((110.0 * a) as u8);
+            painter.line_segment(line, egui::Stroke::new(m.u(0.05), ink));
+        }
     }
 
     /// The box at the playhead `x` on `ruler`, hovered or not (type docs).
@@ -940,6 +1064,7 @@ pub(crate) mod testing {
     use eframe::egui::{Rect, Shape};
 
     use crate::theme::RECORD_COLOR;
+    use eframe::egui::{Color32, Pos2};
 
     /// The play boxes among `shapes`, in paint order: the rects with square left and rounded right corners.
     pub(crate) fn play_boxes(shapes: &[ClippedShape]) -> impl Iterator<Item = &RectShape> {
@@ -960,13 +1085,28 @@ pub(crate) mod testing {
         rect.left() + (rect.width() * ppp / 2.0).floor() / ppp
     }
 
-    /// The first play box's playhead x ([`playhead_x`]) at U = `u`, if one is drawn.
-    pub(crate) fn play_box_x(shapes: &[ClippedShape], u: f32) -> Option<f32> {
-        play_boxes(shapes).next().map(|r| playhead_x(r.rect, u))
+    /// The playlist's handles among `shapes`: each one's point, on the playhead, and its colour.
+    pub(crate) fn handles(shapes: &[ClippedShape]) -> impl Iterator<Item = (Pos2, Color32)> {
+        shapes.iter().filter_map(|s| match &s.shape {
+            Shape::Path(p) if p.closed && p.points.len() == 5 && p.fill.r() > 0 => {
+                Some((p.points[3], p.fill))
+            }
+            _ => None,
+        })
     }
 
-    /// The first play box shows the REC icon (a `recordColor` disc on it), not the play icon.
+    /// The first play box's playhead x ([`playhead_x`]) at U = `u`, or the playlist's handle's, if one is drawn.
+    pub(crate) fn play_box_x(shapes: &[ClippedShape], u: f32) -> Option<f32> {
+        let handle = handles(shapes).next().map(|h| h.0.x);
+        handle.or_else(|| play_boxes(shapes).next().map(|r| playhead_x(r.rect, u)))
+    }
+
+    /// The first play box shows the REC icon (a `recordColor` disc on it), not the play icon; the playlist's handle is all
+    /// `recordColor`.
     pub(crate) fn play_box_armed(shapes: &[ClippedShape]) -> bool {
+        if let Some((_, color)) = handles(shapes).next() {
+            return color == RECORD_COLOR.to_color32();
+        }
         let Some(rect) = play_boxes(shapes).next().map(|r| r.rect) else {
             return false;
         };

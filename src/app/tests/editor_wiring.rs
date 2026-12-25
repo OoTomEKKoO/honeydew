@@ -96,9 +96,12 @@ impl Rig {
     }
 
     /// The play box drawn with its centre in the band `ys` (a ruler): the playhead x it shows ([`r3`]) and its alpha
-    /// (`menuFill` at the fade's alpha).
+    /// (`menuFill` at the fade's alpha); on the playlist's marks, its handle.
     pub(super) fn play_box_in(&self, ys: std::ops::Range<f32>) -> Option<(f32, u8)> {
-        use crate::ui::timeline::testing::{play_boxes, playhead_x};
+        use crate::ui::timeline::testing::{handles, play_boxes, playhead_x};
+        if let Some((at, color)) = handles(&self.out.shapes).find(|h| ys.contains(&(h.0.y - 1.0))) {
+            return Some((r3(at.x), color.a()));
+        }
         play_boxes(&self.out.shapes)
             .find(|b| ys.contains(&b.rect.center().y))
             .map(|b| (r3(playhead_x(b.rect, U)), b.fill.a()))
@@ -1581,9 +1584,9 @@ fn the_rolls_playhead_is_the_transports_and_its_line_shows_stopped_and_playing()
 }
 
 /// Every editor's play box fades as the drum editor's (`timeline::knob_shown`): out while playing, so that only the
-/// line shows, and back in once stopped.
+/// line shows, and back in once stopped. The playlist's handle stays: it can be dragged while the song plays.
 #[test]
-fn while_playing_the_playlists_and_the_rolls_play_boxes_fade_out_and_only_their_lines_show() {
+fn while_playing_the_rolls_play_box_fades_out_and_the_playlists_handle_stays() {
     let mut rig = Rig::with_synth();
     rig.app.song.channels[1].lanes[0].add_clip(0, 8.0);
     rig.rec.0.borrow_mut().tick = 300;
@@ -1594,10 +1597,8 @@ fn while_playing_the_playlists_and_the_rolls_play_boxes_fade_out_and_only_their_
     assert_eq!(playlist_playhead(&rig), (Some((x, 255)), true));
     rig.click(PLAY);
     rig.frame(vec![]);
-    let (disc, line) = playlist_playhead(&rig);
-    assert!(disc.is_some_and(|(_, a)| a < 255) && line, "{disc:?}");
     settle(&mut rig);
-    assert_eq!(playlist_playhead(&rig), (None, true));
+    assert_eq!(playlist_playhead(&rig), (Some((x, 255)), true));
     rig.click(PLAY);
     settle(&mut rig);
     assert_eq!(playlist_playhead(&rig), (Some((x, 255)), true));
@@ -1625,9 +1626,9 @@ fn while_playing_the_playlists_and_the_rolls_play_boxes_fade_out_and_only_their_
 /// line (`text`, narrower than U) runs down the track area.
 fn playlist_playhead(rig: &Rig) -> (Option<(f32, u8)>, bool) {
     let text = rig.app.theme.colors.text.to_color32();
-    let tracks = egui::Rangef::new(RULER, PANEL_TOP);
+    let tracks = egui::Rangef::new(ROWS, PANEL_TOP);
     let line = (rig.rects(text).iter()).any(|r| r.width() < U && r.y_range() == tracks);
-    (rig.play_box_in(0.0..RULER), line)
+    (rig.play_box_in(0.0..ROWS), line)
 }
 
 #[test]
@@ -2334,7 +2335,7 @@ fn a_playlist_region_edit_rebuilds_once_and_is_one_undo_step_that_keeps_the_loop
     rig.frame(vec![]);
     rig.take();
     // Beats 2 to 6 on the ruler (a beat is 38.4 points from x 48): the clip's first two beats go.
-    let beat = |b: f32| pos2(64.0 + b * 38.4, 24.0);
+    let beat = |b: f32| pos2(64.0 + b * 38.4, RULER_Y);
     rig.region(beat(2.0), beat(6.0), "Delete space");
     assert_eq!(rig.clip_spans(), [(256, 256.0)]);
     // The region's loop reached the engine; the edit clears it, and the new engine reads none.
@@ -2353,7 +2354,7 @@ fn a_playlist_region_edit_rebuilds_once_and_is_one_undo_step_that_keeps_the_loop
 fn the_playlist_region_menus_section_item_makes_a_section_whose_name_on_the_ruler_opens_it() {
     let mut rig = Rig::with_synth();
     rig.frame(vec![]);
-    let beat = |b: f32| pos2(64.0 + b * 38.4, 24.0);
+    let beat = |b: f32| pos2(64.0 + b * 38.4, RULER_Y);
     rig.region(beat(2.0), beat(6.0), "Section…");
     rig.frame(vec![]);
     let sections = |rig: &Rig| -> Vec<(u32, u32, String)> {
@@ -2396,7 +2397,7 @@ fn a_play_loop_is_no_undo_step_even_when_a_final_edit_follows_it() {
     rig.frame(vec![]);
     rig.app.files.saved();
     // A loop on the playlist's ruler: a long press on beat 2 dragged to beat 6 (a beat is 38.4 points from x 48).
-    let beat = |b: f32| pos2(64.0 + b * 38.4, 24.0);
+    let beat = |b: f32| pos2(64.0 + b * 38.4, RULER_Y);
     rig.press(beat(2.0));
     rig.next_frame_at(rig.time + 0.31);
     rig.frame(vec![]);
@@ -2458,7 +2459,7 @@ fn a_tap_on_any_ruler_sets_the_shared_playhead_or_stops_a_playing_transport() {
     let mut rig = Rig::with_synth();
     rig.app.song.channels[1].lanes[0].add_clip(512, 8.0);
     // The playlist's ruler: beat 3 (a beat is 38.4 points from x 48).
-    let ruler = pos2(64.0 + 3.1 * 38.4, 24.0);
+    let ruler = pos2(64.0 + 3.1 * 38.4, RULER_Y);
     rig.click(ruler);
     assert_eq!(rig.take(), ["Seek 384"]);
     rig.rec.0.borrow_mut().tick = 384;
@@ -2494,7 +2495,7 @@ fn the_playhead_knob_takes_its_own_taps_and_the_ruler_beside_it_keeps_its_gestur
     rig.rec.0.borrow_mut().tick = 384;
     rig.frame(vec![]);
     // Stopped at beat 3; 0.6 beat to its right is on the box (a beat is 38.4 points from x 48): a tap plays.
-    let beat = |b: f32| pos2(64.0 + b * 38.4, 24.0);
+    let beat = |b: f32| pos2(64.0 + b * 38.4, RULER_Y);
     rig.click(beat(3.6));
     assert_eq!(rig.take(), ["Play"]);
     rig.click(PLAY);
@@ -3791,7 +3792,7 @@ mod editors {
             rig.click_id(egui::Id::new(("clip_button", 4_usize)));
             rig.frame(vec![]);
             assert_eq!(shown(&rig), (view, Some(first(row, 0))));
-            assert!(rig.painted("SOLO CLIP"), "{view:?}");
+            assert!(rig.painted("SOLO"), "{view:?}");
             rig.click_text_button("SOLO CLIP");
             assert_eq!(rig.app.preview, Some(first(row, 0)), "{view:?}");
             rig.click_text_button("SOLO CLIP");
@@ -3949,8 +3950,8 @@ fn a_mini_mixer_edit_reaches_the_audio_as_set_param_and_saves_no_undo_step() {
         rig.frame(vec![]);
     }
     rig.take();
-    // Its mute switch, 1.5 U … 3 U along the row.
-    rig.click(pos2(2.25 * U, header.y));
+    // Its mute key, at the left of the row's lower half.
+    rig.click(pos2(0.7 * U, header.y + 0.5 * U));
     assert_eq!(rig.app.song.channels[1].params.0[2], 1.0);
     assert_eq!(rig.take(), ["SetParam 1 0 2 1.000"]);
     // A channel param: the song-changed flag, and no undo step.
@@ -4083,7 +4084,7 @@ fn rec_armed_gives_the_step_knob_its_record_icon_and_a_tap_on_the_knob_plays() {
 /// The whole keyboard panel is `controlFill` (bar, keys and pads alike) under a 1 px `background` line at its top; over
 /// The pads, it shows in the 0.35 U gap above them.
 #[test]
-fn the_keyboard_panel_is_control_fill_under_a_1_px_background_line_behind_the_piano_and_the_pads() {
+fn the_keyboard_panel_is_control_fill_under_a_light_edge_behind_the_piano_and_the_pads() {
     let m = Metrics::from_pixels_per_point(1.0, DEFAULT_UI_SCALE);
     let screen = egui::Rect::from_min_size(Pos2::ZERO, vec2(1170.0, 540.0));
     let regions = Regions::sized(
@@ -4101,16 +4102,15 @@ fn the_keyboard_panel_is_control_fill_under_a_1_px_background_line_behind_the_pi
     };
     for (rig, what) in [(Rig::with_synth(), "piano"), (drum_rig(), "pads")] {
         let colors = &rig.app.theme.colors;
-        let (control, bg) = (
-            colors.control_fill.to_color32(),
-            colors.background.to_color32(),
-        );
+        let control = colors.control_fill.to_color32();
+        // The transport's plate, with light on its upper edge.
+        let edge = egui::Color32::from_white_alpha(38);
         assert!(rig.rects(control).contains(&panel), "{what}");
         let px = 1.0 / rig.ctx.pixels_per_point();
         for x in [1.0, 300.0, 1100.0] {
             assert_eq!(
                 on_top(&rig, pos2(x, panel.top() + 0.25 * px)),
-                Some(bg),
+                Some(edge),
                 "{what} {x}"
             );
         }
@@ -4504,6 +4504,9 @@ fn the_generate_panels_dropdowns_open_one_at_a_time_and_a_tap_outside_closes_it(
         let layer = egui::LayerId::new(egui::Order::Foreground, id);
         rig.ctx.memory(|m| m.areas().visible_last_frame(&layer))
     };
+    // On a window this narrow the button is in the bar's drawer.
+    rig.app.main_screen.drawer = (1.0, 1.0);
+    rig.frame(vec![]);
     rig.click_id(egui::Id::new(("transport", "generate")));
     rig.frame(vec![]);
     let rect = rig

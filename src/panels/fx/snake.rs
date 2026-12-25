@@ -281,12 +281,12 @@ fn field(
     let active = s::active_cells(&module.params);
     let floor = gear::floor(cx);
     let radius = 0.16 * u;
-    for cell in 0..CELLS {
+    for (cell, &walks) in active.iter().enumerate() {
         let r = cell_rect(rect, cell, u);
         let walked = if drawing {
             stroke.contains(&cell)
         } else {
-            active[cell]
+            walks
         };
         if walked && !drawing {
             touch_step(ui, id, r, module, (page, first, cell), &mut edited);
@@ -472,17 +472,17 @@ fn actions(
             crate::haptics::strong(ui.ctx());
             let mut seed = (ui.input(|i| i.time) * 1e6) as u64 | 1;
             for &(_, first, item) in PAGES.iter().filter(shown) {
-                for at in first..first + CELLS {
+                for (at, &rest) in DEFAULTS.iter().enumerate().skip(first).take(CELLS) {
                     let new = match k {
                         0 => random_value(item, &mut seed),
-                        _ => DEFAULTS[at],
+                        _ => rest,
                     };
                     set(module, at, new, &mut edited);
                 }
             }
             if k == 1 && all {
-                for at in s::STEP_ON..s::STEP_ON + CELLS {
-                    set(module, at, DEFAULTS[at], &mut edited);
+                for (at, &rest) in DEFAULTS.iter().enumerate().skip(s::STEP_ON).take(CELLS) {
+                    set(module, at, rest, &mut edited);
                 }
             }
         }
@@ -536,7 +536,7 @@ fn targets(
     let u = m.u(1.0);
     let ink = page_ink(cx, MOD, Color32::WHITE);
     let height = rect.height() / TARGETS as f32;
-    for slot in 0..TARGETS {
+    for (slot, &amount_at) in AMOUNTS.iter().enumerate() {
         let row = Rect::from_min_size(
             rect.min + vec2(0.0, slot as f32 * height),
             vec2(rect.width(), height),
@@ -593,7 +593,7 @@ fn targets(
             7,
             gear::ink(cx, 0.55),
         );
-        let amount = 200.0 * module.params[AMOUNTS[slot]] - 100.0;
+        let amount = 200.0 * module.params[amount_at] - 100.0;
         let text = format!("{amount:+.0} %");
         let place = inner.with_min_x(split);
         gear::label(painter, cx, place, Align2::RIGHT_CENTER, &text, 10, ink);

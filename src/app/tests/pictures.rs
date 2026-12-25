@@ -87,7 +87,7 @@ fn shot(name: &str, set: impl Fn(&mut Rig)) {
 /// The playlist on a phone held upright: as it opens, and with the drawer out.
 #[test]
 fn the_playlist_is_written_as_pictures() {
-    shot("app_playlist", |_| ());
+    shot("app_playlist", |r| r.app.main_screen.column = (1.0, 1.0));
     shot("app_playlist_drawer", |r| {
         r.app.main_screen.drawer = (1.0, 1.0);
         r.app.song.play_loop = Some((512, 1536));
@@ -96,5 +96,21 @@ fn the_playlist_is_written_as_pictures() {
             r.app.song.sections[at].name = name.to_owned();
         }
         r.app.song.channels[2].lanes[0].clips[0].muted = true;
+        r.app.song.channels[3].params.0[2] = 1.0;
+        r.app.main_screen.column = (1.0, 1.0);
     });
+}
+
+/// The playlist under a light and two other themes, playing, with the keyboard's piano colours.
+#[test]
+fn the_playlist_is_written_under_other_themes() {
+    for theme in [0, 2, 5] {
+        shot(&format!("app_playlist_theme{theme}"), |r| {
+            r.app.settings.theme = theme;
+            r.app.main_screen.column = (1.0, 1.0);
+            r.app.song.play_loop = Some((512, 1536));
+            r.app.song.section_at(0, 1024);
+            r.app.main_screen.playing = true;
+        });
+    }
 }

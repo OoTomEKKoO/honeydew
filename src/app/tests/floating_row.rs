@@ -318,7 +318,7 @@ fn ruler_tap(rig: &mut Rig, editor: &str, tap: Pos2, one_frame: bool, (tick, x):
         rig.frame(vec![]);
     }
     assert!(!rig.painted("Copy"), "{editor}: no row");
-    let shown = rig.play_box_in(0.0..RULER);
+    let shown = rig.play_box_in(0.0..ROWS);
     assert_eq!(shown, Some((r3(x), 255)), "{editor}: the play box");
 }
 
@@ -333,7 +333,7 @@ fn a_ruler_tap_deselects_seeks_and_shows_the_play_box_where_it_tapped() {
     rig.frame(vec![]);
     assert!(rig.painted("Copy"), "playlist: shown");
     let left = 2.0 * U + 2.0;
-    let beat = |b: f32| pos2(left + b * 1.2 * U, 0.75 * U);
+    let beat = |b: f32| pos2(left + b * 1.2 * U, RULER_Y);
     ruler_tap(&mut rig, "playlist", beat(5.0), false, (640, beat(5.0).x));
     // The piano roll, a beat 2 U: a tap on an empty cell adds a note, a long press selects it.
     rig.edit(2);

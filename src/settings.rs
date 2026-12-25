@@ -197,6 +197,10 @@ pub struct Settings {
     /// `Show key names on keyboard and piano roll`.
     #[serde(rename = "showKeyNames")]
     pub key_names: bool,
+    /// `Piano colours on the keyboard` (our own key): white keys white and black keys black, the notes of the key bright and
+    /// the root with a light; off, the root keys are filled with the channel's colour. On by default.
+    #[serde(rename = "pianoKeys")]
+    pub piano_keys: bool,
     /// `Set middle C to C4` (off: middle C is labelled C5).
     #[serde(rename = "middlec4")]
     pub middle_c_is_c4: bool,
@@ -450,6 +454,7 @@ impl Default for Settings {
             inertia: true,
             ghost_notes: true,
             key_names: false,
+            piano_keys: true,
             middle_c_is_c4: false,
             range_labels: true,
             continuous_scroll: false,
@@ -922,6 +927,7 @@ mod tests {
             inertia: false,
             ghost_notes: !d.ghost_notes,
             key_names: !d.key_names,
+            piano_keys: !d.piano_keys,
             middle_c_is_c4: !d.middle_c_is_c4,
             range_labels: !d.range_labels,
             continuous_scroll: !d.continuous_scroll,
@@ -1270,6 +1276,7 @@ mod tests {
                 "multitrackrec",
                 "navigatorBar",
                 "performanceOverlay",
+                "pianoKeys",
                 "pianoRollPanSnap",
                 "pianoRollVelocitySnap",
                 "pickerKeys",

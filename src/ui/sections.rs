@@ -1,11 +1,10 @@
 //! The playlist's song sections (#80, a Honeydew addition): each tints the track rows' cells over its range in its colour
-//! at α [`TINT_ALPHA`], under the clips, and names itself on the ruler, where a tap on its name opens its dialog
-//! ([`crate::ui::views::section_settings`]). The ruler's region menu ends with `Section…`, which makes the range's
-//! section ([`crate::song::Song::section_at`]).
+//! at α [`TINT_ALPHA`], under the clips, and lies as a named band in the row of parts over the loop ([`parts`]), where a
+//! tap on it opens its dialog ([`crate::ui::views::section_settings`]) and a tap beside them makes a new one. The ruler's
+//! region menu ends with `Section…`, which makes the range's section ([`crate::song::Song::section_at`]).
 
-use eframe::egui::{Align2, Painter, Pos2, Rect, Ui, pos2, vec2};
+use eframe::egui::{Align2, Id, Rect, Sense, Ui, vec2};
 
-use crate::metrics::FontSize;
 use crate::song::Section;
 use crate::theme::channel_color;
 use crate::ui::UiCtx;
@@ -13,19 +12,10 @@ use crate::ui::clips::TimeAxis;
 use crate::ui::main_screen::TrackRow;
 use crate::ui::popup::PopupItem;
 use crate::ui::region::{self, RegionOp, TimeRange};
-use crate::ui::timeline::BOX_W;
-use crate::ui::widgets::truncated;
+use crate::ui::widgets::gear;
 
-/// The tint's alpha over the rows: low, so that it reads on every theme.
-const TINT_ALPHA: f32 = 0.2;
-/// The name tag on the ruler, in U: its height, its bottom above the ruler's bottom edge (clear of the baseline), the
-/// text's inset and the corner radius. Under the bar labels.
-const TAG_H: f32 = 0.6;
-const TAG_BOTTOM: f32 = 0.15;
-const TAG_PAD: f32 = 0.15;
-const TAG_R: f32 = 0.1;
-/// The section's line along the ruler over its range, under its tag, in hairlines t.
-const LINE_T: f32 = 2.0;
+/// The tint's alpha over the rows: only a breath, the parts' row names them.
+const TINT_ALPHA: f32 = 0.05;
 
 /// The playlist's region menu: the editors' items ([`region::items`]), then `Section…`.
 pub fn region_items(range: TimeRange, playhead: Option<f64>) -> Vec<PopupItem<RegionOp>> {
@@ -63,72 +53,95 @@ pub fn tint(
     }
 }
 
-/// Each section's name on the ruler `strip` (the marks part) on `axis`: a line in its colour along the ruler over its
-/// range, and on it at the range's start (or the strip's left edge while that is scrolled past) a tag in its colour
-/// with the name in the contrasting text colour, as wide as the name and never past the range. A tag the play box
-/// would cover (it shows right of the playhead at `knob` while the transport is stopped) starts right of the box.
-/// Returns each shown tag, by section index, for its tap.
-pub fn ruler(
-    painter: &Painter,
+/// What a tap on the song parts' row was on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PartTap {
+    /// The section of this index.
+    Section(usize),
+    /// No section, at this song tick.
+    Empty(u32),
+}
+
+/// The row of the song's parts over the loop band: each section a band in its colour over its range, with its full colour
+/// at its start and its name in what shows of it. Returns a tap on it.
+pub fn parts(
+    ui: &mut Ui,
+    id: Id,
     strip: Rect,
     axis: TimeAxis,
     sections: &[Section],
-    knob: Option<f32>,
     cx: &UiCtx,
-) -> Vec<(usize, Rect)> {
-    let (m, colors) = (cx.m, &cx.theme.colors);
-    let painter = painter.with_clip_rect(painter.clip_rect().intersect(strip));
-    let font = m.font_id(FontSize::Pt8);
-    let bottom = strip.bottom() - m.u(TAG_BOTTOM);
-    let mut tags = Vec::new();
+) -> Option<PartTap> {
+    let m = cx.m;
+    let response = ui.interact(strip, id, Sense::click());
+    let painter = ui.painter_at(strip);
+    painter.rect_filled(strip, 0.0, gear::shade(cx, -0.25));
+    if sections.is_empty() {
+        let room = strip.shrink2(vec2(m.u(0.25), 0.0));
+        let quiet = gear::ink(cx, 0.35);
+        gear::label(&painter, cx, room, Align2::LEFT_CENTER, "PARTS", 7, quiet);
+    }
+    let mut hit = None;
+    let at = (response.clicked())
+        .then(|| response.interact_pointer_pos())
+        .flatten();
     for (i, s) in sections.iter().enumerate() {
         let (x0, x1) = (axis.x(s.start.into()), axis.x(s.end.into()));
         if x1 <= strip.left() || x0 >= strip.right() {
             continue;
         }
-        let color = channel_color(s.hue, cx.theme);
-        let ink = colors.best_contrasting(color, &colors.contrast_candidates());
-        let line = Rect::from_x_y_ranges(x0..=x1, bottom - LINE_T * m.t()..=bottom);
-        painter.rect_filled(line, 0.0, color.to_color32());
-        let (ink, pad) = (ink.to_color32(), m.u(TAG_PAD));
-        let galley = painter.layout_no_wrap(s.name.clone(), font.clone(), ink);
-        let need = galley.size().x + 2.0 * pad;
-        let mut left = x0.max(strip.left());
-        if let Some(k) = knob.filter(|&k| k < left + need && left < k + m.u(BOX_W)) {
-            left = k + m.u(BOX_W);
+        let color = channel_color(s.hue, cx.theme).to_color32();
+        let gap = m.u(0.03);
+        let band = Rect::from_x_y_ranges(x0 + gap..=x1 - gap, strip.y_range())
+            .shrink2(vec2(0.0, m.u(0.06)));
+        let body = gear::mix(gear::shade(cx, -0.1), color, 0.38);
+        painter.rect_filled(band, m.u(0.12), body);
+        let start = band.with_max_x((band.left() + m.u(0.12)).min(band.right()));
+        painter.rect_filled(start, m.u(0.05), color);
+        let seen = Rect::from_x_y_ranges(start.right()..=band.right(), band.y_range());
+        let room = seen.intersect(strip).shrink2(vec2(m.u(0.16), 0.0));
+        let name = s.name.to_uppercase();
+        let ink = gear::ink(cx, 0.92);
+        gear::label(&painter, cx, room, Align2::LEFT_CENTER, &name, 8, ink);
+        // The last drawn (topmost) one takes the tap.
+        if at.is_some_and(|p| (x0..x1).contains(&p.x)) {
+            hit = Some(PartTap::Section(i));
         }
-        let room = x1 - left;
-        if room <= 2.0 * pad {
-            continue;
-        }
-        let tag = Rect::from_min_max(
-            pos2(left, bottom - m.u(TAG_H)),
-            pos2(left + need.min(room), bottom),
-        );
-        painter.rect_filled(tag, m.u(TAG_R), color.to_color32());
-        let text = tag.shrink2(vec2(pad, 0.0));
-        match need <= room {
-            true => painter.galley(
-                text.left_center() - vec2(0.0, galley.size().y / 2.0),
-                galley,
-                ink,
-            ),
-            false => truncated(
-                &painter,
-                text,
-                Align2::LEFT_CENTER,
-                &s.name,
-                font.clone(),
-                ink,
-                5,
-            ),
-        }
-        tags.push((i, tag));
     }
-    tags
+    let at = at?;
+    crate::haptics::fine(ui.ctx());
+    hit.or(Some(PartTap::Empty(axis.tick(at.x).max(0.0) as u32)))
 }
 
-/// The section whose tag (of [`ruler`]'s `tags`) is at `p`, the last drawn (topmost) first.
-pub fn tag_at(tags: &[(usize, Rect)], p: Pos2) -> Option<usize> {
-    tags.iter().rev().find(|t| t.1.contains(p)).map(|t| t.0)
+/// The range a tap on the empty row at `tick` makes a section over: four bars from the bar there, cut short where the next
+/// section starts.
+pub fn new_part(sections: &[Section], tick: u32, bar: u32) -> (u32, u32) {
+    let start = tick / bar * bar;
+    let start = (sections.iter().map(|s| s.end))
+        .filter(|&end| end <= tick)
+        .fold(start, u32::max);
+    let end = (sections.iter().map(|s| s.start))
+        .filter(|&s| s > start)
+        .fold(start + 4 * bar, u32::min);
+    (start, end)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_new_part_is_four_bars_or_what_the_next_one_leaves() {
+        let part = |start, end| Section {
+            start,
+            end,
+            name: String::new(),
+            hue: 0.0,
+        };
+        assert_eq!(new_part(&[], 1100, 512), (1024, 3072));
+        let sections = [part(0, 700), part(2048, 4096)];
+        assert_eq!(new_part(&sections, 1100, 512), (1024, 2048));
+        // In the bar another part ends in, it starts there.
+        assert_eq!(new_part(&sections, 800, 512), (700, 2048));
+    }
 }

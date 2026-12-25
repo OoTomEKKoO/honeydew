@@ -131,7 +131,7 @@ fn strip_tree(h: f32, master: bool) -> Node {
 /// The strip's level meters beside its `fader` rect's cap: two bars 3t wide with a 1t gap, the left peak first, from
 /// 1t right of the cap, over the fader's track (so that the meter law's 0…1 runs along it), each filled from the
 /// track's bottom up by its meter value ([`mini_mixer::meter`]). Empty bars are left out. Wider than the
-/// track headers' two t-wide bars ([`mini_mixer::vertical_meters`]), which read too thin on a phone in the mixer
+/// track headers' two t-wide bars, which read too thin on a phone in the mixer
 /// (#41).
 fn strip_meters(fader: Rect, peaks: [f32; 2], m: &Metrics) -> Vec<Rect> {
     let (t, track) = (m.t(), widgets::fader_track(fader, m));

@@ -66,13 +66,13 @@ fn rig() -> Rig {
     rig
 }
 
-/// [`rig`] with the piano roll open on the synth's first clip, the split moved to keep the playlist 0.6 of the view (it
+/// [`rig`] with the piano roll open on the synth's first clip, the split moved to keep the playlist 0.72 of the view (it
 /// opens fully expanded), so that its first three rows show over the editor.
 fn open_rig() -> Rig {
     let mut rig = rig();
     rig.app.navigate(Nav::EditClip(key(2, 1)));
     rig.frame(vec![]);
-    rig.app.main_screen.split.target = 0.6;
+    rig.app.main_screen.split.target = 0.72;
     rig.slide_split();
     assert_eq!(shown(&rig), (View::PianoRoll(2), Some(key(2, 1))));
     rig
@@ -264,7 +264,7 @@ fn preview_goes_off_when_the_editor_collapses_for_want_of_a_current_clip_but_not
     assert_eq!(rig.app.preview, Some(key(2, 1)));
     // The drums' clip was never made current: their header tap collapses the editor, and Preview goes off.
     rig.click(header(1));
-    assert!(!rig.painted("SOLO CLIP"));
+    assert!(!rig.painted("SOLO"));
     rig.frame(vec![]);
     assert_eq!(shown(&rig), (View::Playlist, None));
     assert_eq!(rig.app.preview, None);
@@ -412,7 +412,7 @@ fn a_tap_in_the_editor_gives_it_the_keys_over_the_playlists_selection() {
     // The clip selected in the playlist, then a tap on the roll's grid: the focus is the editor's.
     rig.click(at(2, 2.0));
     assert!(rig.app.main_screen.clips.selected.is_some());
-    rig.click(pos2(700.0, 330.0));
+    rig.click(pos2(700.0, PANEL_TOP - 10.0));
     rig.frame(vec![]);
     assert!(focus::within(&rig.ctx, editor()));
     let clips = |rig: &Rig| rig.app.song.channels[2].lanes[0].clips.len();

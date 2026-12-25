@@ -519,7 +519,8 @@ impl PadSampler {
                 if voice.stage == Stage::Decay && above && voice.env < sustain {
                     voice.env = sustain;
                 }
-                let ends = matches!(voice.stage, Stage::Release | Stage::Fade);
+                let ends = matches!(voice.stage, Stage::Release | Stage::Fade)
+                    || voice.stage == Stage::Decay && sustain < SILENT;
                 if voice.stage == Stage::Attack && voice.env > 1.0 {
                     voice.env = 1.0;
                     voice.stage = Stage::Decay;

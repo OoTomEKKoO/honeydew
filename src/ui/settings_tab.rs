@@ -267,7 +267,7 @@ const fn row(label: &'static str, kind: Kind) -> Row {
 }
 
 /// Every row of the SETTINGS tab, in order.
-const ROWS: [Row; 61] = {
+const ROWS: [Row; 62] = {
     use Kind::*;
     [
         row("MIDI:", Header),
@@ -328,6 +328,10 @@ const ROWS: [Row; 61] = {
         row(
             "Show key names on keyboard and piano roll",
             Toggle(|s| &mut s.key_names),
+        ),
+        row(
+            "Piano colours on the keyboard",
+            Toggle(|s| &mut s.piano_keys),
         ),
         row("Set middle C to C4", Toggle(|s| &mut s.middle_c_is_c4)),
         row(
@@ -1593,6 +1597,7 @@ mod tests {
                 "Application:",
                 "Enable ghost notes",
                 "Show key names on keyboard and piano roll",
+                "Piano colours on the keyboard",
                 "Set middle C to C4",
                 "Show range labels on keyboard",
                 "Keyboard in pickers",
@@ -1649,7 +1654,7 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert_eq!(toggles.len(), if cfg!(target_os = "ios") { 20 } else { 19 });
+        assert_eq!(toggles.len(), if cfg!(target_os = "ios") { 21 } else { 20 });
         for (label, field) in &toggles {
             let mut s = Settings::default();
             *field(&mut s) = !*field(&mut s);
@@ -2198,7 +2203,7 @@ mod tests {
             let (u, t) = (m.u(1.0), m.t());
             let column_right = rig.width - 2.0 * u;
             let fills = fills(&rig);
-            assert_eq!(toggles().count(), 24);
+            assert_eq!(toggles().count(), 25);
             for r in toggles() {
                 let at = format!("ppp {ppp} scale {scale}: `{}`", r.label);
                 let control = rig.rect_of(row_id(index(r.label)));

@@ -568,6 +568,112 @@ pub fn raised(painter: &Painter, cx: &UiCtx, r: Rect, light: Option<Color32>) {
     }
 }
 
+/// `rect` from `left` to `right`, one smooth wash of colour.
+pub fn wash(painter: &Painter, rect: Rect, left: Color32, right: Color32) {
+    painter.add(wash_shape(rect, left, right));
+}
+
+/// The shape of [`wash`], for a paint slot kept under others.
+pub fn wash_shape(rect: Rect, left: Color32, right: Color32) -> Shape {
+    let mut mesh = Mesh::default();
+    for (at, color) in [
+        (rect.left_top(), left),
+        (rect.right_top(), right),
+        (rect.right_bottom(), right),
+        (rect.left_bottom(), left),
+    ] {
+        mesh.colored_vertex(at, color);
+    }
+    mesh.add_triangle(0, 1, 2);
+    mesh.add_triangle(0, 2, 3);
+    Shape::mesh(mesh)
+}
+
+/// A small key with one letter on it that switches `value` (a track head's M and S): flat in its seat, raised under a
+/// finger, and lit in `light` while it is on. Its touch is all of the control's rect, the key itself `face`.
+pub fn switch_key(
+    ui: &mut Ui,
+    cx: &UiCtx,
+    c: &Control,
+    face: Rect,
+    (text, light): (&str, Color32),
+    value: &mut f32,
+) -> Response {
+    let m = cx.m;
+    let (response, v) = super::toggle::flip(ui, cx, c, value);
+    if response.changed() {
+        crate::haptics::fine(ui.ctx());
+    }
+    let on = super::toggle_on(v);
+    let painter = ui.painter();
+    glass(painter, cx, face, m.u(0.18));
+    let key = face.shrink(m.u(0.05));
+    if on || primary_down_on(ui, &response) {
+        raised(painter, cx, key, None);
+    }
+    if on {
+        painter.rect_filled(key, m.u(0.16), light.gamma_multiply(0.22));
+        glow(painter, key, m.u(0.16), m.u(0.1), light);
+    }
+    let color = if on { light } else { ink(cx, 0.62) };
+    label(painter, cx, key, Align2::CENTER_CENTER, text, 8, color);
+    response
+}
+
+/// A track's level: a small fader lying in a dark slot of `c.rect`, with the running level in it (`peaks`, each 0…1 of
+/// the slot). A drag anywhere on it moves the value, finer than the finger ([`LEVEL_TRAVEL`]).
+pub fn level(
+    ui: &mut Ui,
+    cx: &UiCtx,
+    c: &Control,
+    value: &mut f32,
+    display: impl Fn(f32) -> String,
+    peaks: [f32; 2],
+) -> Response {
+    let (m, t) = (cx.m, cx.m.t());
+    let track = level_track(c.rect, m);
+    let law = Law::Track {
+        len: track.width() * LEVEL_TRAVEL,
+        horizontal: true,
+    };
+    let (response, v) = drag_control(ui, cx, c, value, law, &display);
+    let painter = ui.painter();
+    let x = |f: f32| track.left() + f * track.width();
+    painter.rect_filled(track, track.height() / 2.0, shade(cx, -0.6));
+    let inner = track.shrink(t * 0.35);
+    let set = inner.with_max_x(x(v));
+    painter.rect_filled(set, inner.height() / 2.0, c.channel.gamma_multiply(0.38));
+    for (i, p) in peaks.into_iter().enumerate().filter(|p| p.1 > 0.0) {
+        let half = inner.height() / 2.0;
+        let bar = Rect::from_min_size(
+            pos2(inner.left(), inner.top() + half * i as f32),
+            vec2(inner.width() * p.min(1.0), half),
+        );
+        painter.rect_filled(bar, half / 2.0, c.channel);
+    }
+    let held = primary_down_on(ui, &response) || hovered(ui, &response);
+    let size = vec2(m.u(0.3), m.u(if held { 0.72 } else { 0.64 }));
+    let cap = Rect::from_center_size(pos2(x(v), track.center().y), size);
+    let drop = cap.translate(vec2(0.0, t * 0.6));
+    painter.rect_filled(drop, t, Color32::from_black_alpha(90));
+    slab(painter, cap, t, shade(cx, 0.45), shade(cx, -0.2));
+    let line = [
+        cap.center_top() + vec2(0.0, 1.4 * t),
+        cap.center_bottom() - vec2(0.0, 1.4 * t),
+    ];
+    painter.line_segment(line, Stroke::new(t * 0.6, ink(cx, 1.0)));
+    response
+}
+
+/// How far the finger goes for a level's whole range, in its slot's lengths.
+const LEVEL_TRAVEL: f32 = 1.5;
+
+/// The slot of [`level`] in `rect`: the cap's half free at both ends.
+pub fn level_track(rect: Rect, m: &crate::metrics::Metrics) -> Rect {
+    let size = vec2((rect.width() - m.u(0.36)).max(0.0), m.u(0.24));
+    Rect::from_center_size(rect.center(), size)
+}
+
 /// The face of a button: raised; pressed or on it sinks in, and on it is lit.
 pub(super) fn paint_button(
     painter: &Painter,

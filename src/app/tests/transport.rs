@@ -14,7 +14,7 @@ const REC: Pos2 = pos2(585.0 - 2.0 * 1.75 * U, BAR_Y);
 /// On the playlist's ruler at `beat`: tick 0 is at the grid's left edge (1.5 U + t, t = 2 points), a beat is 1.2 U at
 /// the default zoom.
 fn ruler(beat: f32) -> Pos2 {
-    pos2(2.0 * U + 2.0 + beat * 1.2 * U, 0.75 * U)
+    pos2(2.0 * U + 2.0 + beat * 1.2 * U, RULER_Y)
 }
 
 /// The playhead knob (the play box, its left edge on the playhead) on the ruler's middle line, on the transport at
@@ -27,7 +27,7 @@ impl Rig {
     /// The playhead x the play box on the ruler shows as last drawn (its centre less half its width), to a thousandth
     /// of a point ([`r3`]).
     fn box_x(&self) -> Option<f32> {
-        self.play_box_in(0.0..RULER).map(|b| b.0)
+        self.play_box_in(0.0..ROWS).map(|b| b.0)
     }
 
     /// Lets the play box fade out (or in): at alpha 0 it takes no touch.
@@ -209,7 +209,7 @@ fn a_ruler_tap_that_stops_goes_back_to_where_play_started() {
 fn playing_the_playlists_line_moves_on_every_frame_between_the_outputs_steps() {
     let mut rig = song_rig();
     let text = rig.app.theme.colors.text.to_color32();
-    let tracks = egui::Rangef::new(RULER, PANEL_TOP);
+    let tracks = egui::Rangef::new(ROWS, PANEL_TOP);
     let line = |rig: &Rig| {
         (rig.rects(text).iter())
             .find(|r| r.width() < U && r.y_range() == tracks)
@@ -304,7 +304,7 @@ fn following_the_playlists_line_stands_still_a_quarter_in() {
     rig.app.song.channels[1].lanes[0].add_clip(2048, 48.0);
     rig.app.settings.continuous_scroll = true;
     let text = rig.app.theme.colors.text.to_color32();
-    let tracks = egui::Rangef::new(RULER, PANEL_TOP);
+    let tracks = egui::Rangef::new(ROWS, PANEL_TOP);
     rig.at(20 * BEAT);
     rig.frame(vec![]);
     rig.click(PLAY);
@@ -332,8 +332,7 @@ fn a_tap_on_the_playhead_knob_plays() {
     assert!(rig.playing());
     assert_eq!(rig.transport(), ["Play"]);
     assert_eq!(rig.app.main_screen.play_start, 2 * BEAT);
-    // Playing, the knob fades out and, faded, takes no tap, as the drum editor's (`timeline::knob_shown`): the tap is
-    // the ruler's, which stops and goes back to the play-start point.
+    // Playing, a tap on it stops as one on the ruler does, and goes back to the play-start point.
     rig.fade();
     rig.click(knob(2 * BEAT));
     assert!(!rig.playing());
@@ -358,8 +357,7 @@ fn a_playhead_drag_seeks_to_the_beat_it_lets_go_on_within_the_song() {
     rig.at(5 * BEAT);
     drag(&mut rig, knob(5 * BEAT), ruler(25.0));
     assert_eq!(rig.transport(), ["Seek 2048"]);
-    // Playing, the knob fades out and, faded, takes no drag, as the drum editor's (`timeline::knob_shown`): no seek,
-    // and it plays on.
+    // Playing, it is dragged as well: the song plays on from there.
     rig.at(6 * BEAT);
     rig.click(REC);
     rig.click(PLAY);
@@ -367,9 +365,8 @@ fn a_playhead_drag_seeks_to_the_beat_it_lets_go_on_within_the_song() {
     rig.take();
     drag(&mut rig, knob(6 * BEAT), ruler(2.2));
     assert!(rig.playing());
-    assert!(rig.app.main_screen.armed);
-    assert_eq!(rig.transport(), Vec::<String>::new());
-    assert_eq!(rig.app.main_screen.play_start, 6 * BEAT);
+    assert_eq!(rig.transport(), ["Seek 256"]);
+    assert_eq!(rig.app.main_screen.play_start, 2 * BEAT);
 }
 
 /// Regression: the piano roll's handle did not drag. Every editor's play box is the playhead knob: stopped, a drag seeks to

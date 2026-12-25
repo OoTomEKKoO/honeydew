@@ -976,6 +976,8 @@ fn pitcher_scale_key(rig: &Rig, channel: usize) -> Vec<String> {
     [20, 21]
         .into_iter()
         .flat_map(|n| texts_in(rig, pitcher_rect(rig, channel, n)))
+        // The transport bar under the rack has a caption there.
+        .filter(|t| t != "MAP")
         .collect()
 }
 
@@ -3014,7 +3016,7 @@ impl Rig {
 fn grid_right(rig: &Rig) -> f32 {
     let fill = rig.app.theme.colors.control_fill.to_color32();
     let lane = |s: &egui::epaint::ClippedShape| match &s.shape {
-        egui::Shape::Rect(r) if r.fill == fill && r.rect.min == pos2(2.0 * U + 2.0, RULER) => {
+        egui::Shape::Rect(r) if r.fill == fill && r.rect.min == pos2(2.0 * U + 2.0, ROWS) => {
             Some(r.rect.right())
         }
         _ => None,
