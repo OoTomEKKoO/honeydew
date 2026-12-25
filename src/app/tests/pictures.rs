@@ -200,3 +200,33 @@ fn the_drum_block_pulled_smaller_is_written_as_pictures() {
         });
     }
 }
+
+/// The browsers, the settings and the pop-up menus, on a phone upright.
+#[test]
+fn the_menus_are_written_as_pictures() {
+    use crate::ui::rack::PresetTarget;
+    use crate::ui::views::MenuTab;
+    let open = |overlay: Overlay| move |r: &mut Rig| r.app.navigate(Nav::Open(overlay.clone()));
+    shot(
+        "menu_samples",
+        open(Overlay::SamplePicker {
+            channel: 1,
+            pad: Some(0),
+        }),
+    );
+    shot("menu_sounds", open(Overlay::SampleBrowser));
+    shot(
+        "menu_presets",
+        open(Overlay::PresetPicker {
+            channel: 1,
+            target: PresetTarget::Drumset,
+        }),
+    );
+    shot("menu_settings", open(Overlay::MainMenu(MenuTab::Settings)));
+    shot("menu_track", |r| {
+        r.app.main_screen.track_menu = {
+            r.app.theme.options.roomy_menus = true;
+            Some((2, 0, pos2(200.0, 400.0)))
+        };
+    });
+}
