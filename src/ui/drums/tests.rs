@@ -1678,35 +1678,14 @@ fn every_lane_of_a_kit_has_a_colour_of_its_own() {
     assert_eq!(lane_color(&kit, 9), Color32::GRAY);
 }
 
-/// The sample window's points stand where the engine's times are, never on each other but for an attack of nothing, and a
-/// drag moves the nearest one to the finger's time.
-#[test]
-fn the_envelopes_points_follow_the_time_and_the_finger() {
+/// The finger's way over the sample window, a frame each, as the page draws it: [`envelope`] under `id`.
+fn over_the_window(
+    area: Rect,
+    kit: &mut DrumKit,
+    time: WaveTime,
+    way: &[Pos2],
+) -> Vec<DrumsAction> {
     let m = Metrics::from_pixels_per_point(1.0, DEFAULT_UI_SCALE);
-    let time = WaveTime {
-        window: 0.5,
-        sample: 0.5,
-    };
-    let area = Rect::from_min_size(pos2(100.0, 100.0), vec2(800.0, 120.0));
-    // As a new sample has it: it starts at the very start, at full level.
-    let fresh = SamplerSlot::default();
-    let (points, _) = envelope_points(area, &fresh.params, time, &m);
-    assert_eq!(points[0], area.left_bottom());
-    assert_eq!(points[1], area.left_top());
-    // 100 ms of attack are a fifth of half a second.
-    let mut kit = DrumKit::default();
-    kit.insert_slot(0, slot("Kick 01", "Kick"));
-    kit.slots[0].params[6] = engine::attack_value(0.1);
-    let (points, _) = envelope_points(area, &kit.slots[0].params, time, &m);
-    assert!(
-        (points[1].x - (area.left() + 160.0)).abs() < 1.0,
-        "{points:?}"
-    );
-    for pair in points[1..].windows(2) {
-        assert!(pair[1].x - pair[0].x > m.u(1.0), "{points:?}");
-    }
-
-    // The finger lands beside the attack's point and moves it 80 points: 50 ms more.
     let theme = theme_by_id(0);
     let cx = UiCtx {
         theme: &theme,
@@ -1714,20 +1693,16 @@ fn the_envelopes_points_follow_the_time_and_the_finger() {
     };
     let ctx = Context::default();
     let (mut state, mut done) = (DrumsState::default(), Vec::new());
-    let start = points[1] + vec2(20.0, 15.0);
     let press = |pos: Pos2, pressed: bool| Event::PointerButton {
         pos,
         button: PointerButton::Primary,
         pressed,
         modifiers: Default::default(),
     };
-    let frames = [
-        vec![Event::PointerMoved(start)],
-        vec![press(start, true)],
-        vec![Event::PointerMoved(start + vec2(40.0, 0.0))],
-        vec![Event::PointerMoved(start + vec2(80.0, 0.0))],
-        vec![press(start + vec2(80.0, 0.0), false)],
-    ];
+    let (first, last) = (way[0], way[way.len() - 1]);
+    let mut frames = vec![vec![Event::PointerMoved(first)], vec![press(first, true)]];
+    frames.extend(way[1..].iter().map(|&p| vec![Event::PointerMoved(p)]));
+    frames.push(vec![press(last, false)]);
     for (i, events) in frames.into_iter().enumerate() {
         let raw = RawInput {
             screen_rect: Some(SCREEN),
@@ -1747,15 +1722,111 @@ fn the_envelopes_points_follow_the_time_and_the_finger() {
                     &mut state,
                     Color32::RED,
                     time,
-                    |_, _, _| {},
+                    |_, _, _, _| {},
                 ));
             });
         });
     }
+    done
+}
+
+const HALF_SECOND: WaveTime = WaveTime {
+    window: 0.5,
+    played: 0.5,
+    age: 0.0,
+};
+
+/// The sample window's points stand where the engine's times are, and a drag moves the nearest one to the finger's time.
+#[test]
+fn the_envelopes_points_follow_the_time_and_the_finger() {
+    let m = Metrics::from_pixels_per_point(1.0, DEFAULT_UI_SCALE);
+    let area = Rect::from_min_size(pos2(100.0, 100.0), vec2(800.0, 120.0));
+    // As a new sample has it: it starts at the very start, at full level.
+    let fresh = SamplerSlot::default();
+    let points = Curve::new(area, &fresh, HALF_SECOND, &m).points();
+    assert_eq!(points[0], area.left_bottom());
+    assert_eq!(points[1], area.left_top());
+    // 100 ms of attack are a fifth of half a second.
+    let mut kit = DrumKit::default();
+    kit.insert_slot(0, slot("Kick 01", "Kick"));
+    kit.slots[0].params[6] = engine::attack_value(0.1);
+    let points = Curve::new(area, &kit.slots[0], HALF_SECOND, &m).points();
+    assert!(
+        (points[1].x - (area.left() + 160.0)).abs() < 1.0,
+        "{points:?}"
+    );
+
+    // The finger lands beside the attack's point and moves it 80 points: 50 ms more.
+    let start = points[1] + vec2(20.0, 15.0);
+    let way = [start, start + vec2(40.0, 0.0), start + vec2(80.0, 0.0)];
+    let done = over_the_window(area, &mut kit, HALF_SECOND, &way);
     let seconds = engine::attack_seconds(kit.slots[0].params[6]);
     assert!((seconds - 0.15).abs() < 0.005, "{seconds}");
     assert!(done.contains(&DrumsAction::Param { slot: 0, param: 6 }));
     let mut others = kit.slots[0].params;
     others[6] = fresh.params[6];
     assert_eq!(others, slot("", "").params);
+}
+
+/// Whatever the times are, no point stands on another one or out of the window, so each can always be taken; a release
+/// brought to nothing is pulled out again.
+#[test]
+fn every_point_of_the_envelope_can_always_be_taken() {
+    let m = Metrics::from_pixels_per_point(1.0, DEFAULT_UI_SCALE);
+    let area = Rect::from_min_size(pos2(100.0, 100.0), vec2(800.0, 120.0));
+    let mut kit = DrumKit::default();
+    kit.insert_slot(0, slot("Kick 01", "Kick"));
+    let values = [0.0, 0.2, 0.5, 1.0];
+    for i in 0..4usize.pow(5) {
+        let pick = |k: u32| values[i / 4usize.pow(k) % 4];
+        let slot = &mut kit.slots[0];
+        for (k, param) in [5, 6, 7, 8, 9].into_iter().enumerate() {
+            slot.params[param] = pick(k as u32);
+        }
+        let points = Curve::new(area, slot, HALF_SECOND, &m).points();
+        for a in 1..5 {
+            let p = points[a];
+            assert!(area.expand2(vec2(m.u(1.3), 0.1)).contains(p), "{points:?}");
+            for b in 1..a {
+                let way = (points[b] - p).length();
+                assert!(way > m.u(POINT_GAP) - 0.1, "{a} {b} {way} {points:?}");
+            }
+        }
+    }
+    // The level at nothing too, where the sustain's point stands in the release's place.
+    let slot = &mut kit.slots[0];
+    slot.params = SamplerSlot::default().params;
+    (slot.params[7], slot.params[8], slot.params[9]) = (0.3, 0.0, 0.0);
+    let at = Curve::new(area, slot, HALF_SECOND, &m).points()[4];
+    over_the_window(area, &mut kit, HALF_SECOND, &[at, at + vec2(64.0, 0.0)]);
+    let seconds = engine::fall_seconds(kit.slots[0].params[9]);
+    assert!((seconds - 0.04).abs() < 0.005, "{seconds}");
+}
+
+/// The pitch and the stretch leave the envelope where it is; the sustain's point sets the Hold sideways and the level up
+/// and down.
+#[test]
+fn only_its_own_knobs_move_the_envelope() {
+    let m = Metrics::from_pixels_per_point(1.0, DEFAULT_UI_SCALE);
+    let area = Rect::from_min_size(pos2(100.0, 100.0), vec2(800.0, 120.0));
+    let mut kit = DrumKit::default();
+    kit.insert_slot(0, slot("Kick 01", "Kick"));
+    let slot = &mut kit.slots[0];
+    (slot.params[6], slot.params[7], slot.params[8]) = (0.2, 0.3, 0.5);
+    let before = Curve::new(area, slot, HALF_SECOND, &m).points();
+    slot.params[2] = 0.75;
+    slot.file.beat_offset = 0.25;
+    let stretched = WaveTime {
+        played: 1.0,
+        ..HALF_SECOND
+    };
+    assert_eq!(before, Curve::new(area, slot, stretched, &m).points());
+
+    let at = before[3];
+    let way = [at, at + vec2(-40.0, 0.0), at + vec2(-240.0, 30.0)];
+    over_the_window(area, &mut kit, HALF_SECOND, &way);
+    let params = kit.slots[0].params;
+    // From 80 % of the window by 240 of its 800 points.
+    assert!((params[5] - 0.5).abs() < 0.03, "{params:?}");
+    assert!((params[8] - 0.25).abs() < 0.01, "{params:?}");
 }

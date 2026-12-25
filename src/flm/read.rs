@@ -732,6 +732,10 @@ impl Reader {
                     Ok(color) => slot.file.lane_color = Some(color),
                     Err(_) => self.unknown(&child, &mut slot.file.unknown_chunks)?,
                 },
+                b"HDCv" => match curves(&child) {
+                    Some(curves) => slot.file.curves = curves,
+                    None => self.unknown(&child, &mut slot.file.unknown_chunks)?,
+                },
                 b"HDWp" => match clip_edit(&child) {
                     Some(edit) => {
                         self.charge(child.payload.len(), &child.path)?;
@@ -1226,6 +1230,16 @@ fn table_chunk(payload: &[u8]) -> Option<(usize, crate::song::TableData)> {
         data,
     )?;
     (osc < 2).then_some((usize::from(osc), table))
+}
+
+/// An `HDCv`: the bends of a drum envelope's three stages; `None` for one that is cut short or no bend at all.
+fn curves(chunk: &Chunk<'_>) -> Option<[f32; 3]> {
+    let mut r = chunk.reader();
+    let mut curves = [0.0; 3];
+    for curve in &mut curves {
+        *curve = r.f32().ok().filter(|v| (0.0..=1.0).contains(v))?;
+    }
+    Some(curves)
 }
 
 /// An `HDWp` (`flm::write`), mended ([`ClipEdit::mend`]); `None` for one that is cut short, counts more than a plan holds

@@ -176,6 +176,7 @@ pub(super) fn build(
             reverse: file.reverse,
             cut_group: 0,
             overlap: file.overlapping_voices,
+            curves: file.curves,
         });
         params.push(slot.params);
         let start_beat = f64::from(clip.start_tick) / f64::from(PPQ);

@@ -189,7 +189,13 @@ pub struct Pad {
     pub cut_group: u8,
     /// `MAIN`@1050: false, a retrigger fast-fades the pad's own voices first.
     pub overlap: bool,
+    /// How the attack, the decay and the release bend ([`CURVE`]): 0.5 as they always did, above it the line bulges up,
+    /// below it down.
+    pub curves: [f32; 3],
 }
+
+/// The bend of an envelope stage nobody bent.
+pub const CURVE: f32 = 0.5;
 
 impl Default for Pad {
     fn default() -> Self {
@@ -200,6 +206,7 @@ impl Default for Pad {
             reverse: false,
             cut_group: 0,
             overlap: true,
+            curves: [CURVE; 3],
         }
     }
 }
@@ -218,8 +225,10 @@ struct Voice {
     active: bool,
     stage: Stage,
     env: f32,
-    /// c_A, fixed at the voice's start.
-    attack: f32,
+    /// The level the release started from.
+    held: f32,
+    /// The attack's aim and coefficient (c_A), fixed at the voice's start.
+    attack: (f32, f32),
     /// Source frames, in the reversed sample when it plays reversed; negative is silence still to come.
     pos: f64,
     /// The pad's reverse when the voice launched.
@@ -300,6 +309,16 @@ impl PadSampler {
         }
     }
 
+    /// How stage `stage` of `pad` bends (0 attack, 1 decay, 2 release; [`Pad::curves`]): the attack from the next hit on,
+    /// the falls at the next block.
+    pub fn set_curve(&mut self, pad: usize, stage: usize, value: f32) {
+        if value.is_finite()
+            && let Some(curve) = self.pads.get_mut(pad).and_then(|p| p.curves.get_mut(stage))
+        {
+            *curve = value.clamp(0.0, 1.0);
+        }
+    }
+
     /// The channel's Pitch Bend v: drums apply 2^w, w = 4v − 2.
     pub fn set_bend(&mut self, v: f32) {
         if v.is_finite() {
@@ -322,7 +341,7 @@ impl PadSampler {
         let Some(p) = self.pads.get(pad).filter(|_| valid && offset.is_finite()) else {
             return;
         };
-        let (overlap, reverse, params) = (p.overlap, p.reverse, p.params);
+        let (overlap, reverse, params, curve) = (p.overlap, p.reverse, p.params, p.curves[0]);
         let Some(rate) = p.sample.as_ref().map(PadSample::sample_rate) else {
             self.choke(pad);
             return;
@@ -345,7 +364,8 @@ impl PadSampler {
             active: true,
             stage: Stage::Attack,
             env: 0.0,
-            attack: coefficient(params[EG_A], 500.0),
+            held: 0.0,
+            attack: rise(params[EG_A], curve),
             pos: ((sample_start_seconds(params[SAMPLE_START]) + offset) * f64::from(rate)).round(),
             reverse,
             pitch: f64::from(pitch),
@@ -365,7 +385,7 @@ impl PadSampler {
         }
         self.voices[pad * VOICES_PER_PAD..][..VOICES_PER_PAD]
             .iter_mut()
-            .for_each(release);
+            .for_each(release_voice);
         self.choke(pad);
     }
 
@@ -399,7 +419,7 @@ impl PadSampler {
 
     /// Releases every voice (Stop, AllNotesOff, the loop wrap); a fading voice keeps fading.
     pub fn all_notes_off(&mut self) {
-        self.voices.iter_mut().for_each(release);
+        self.voices.iter_mut().for_each(release_voice);
     }
 
     /// Silences every voice at once (a re-sync's cut of a channel whose first lane is audio); params kept.
@@ -424,6 +444,14 @@ impl PadSampler {
     pub fn active_voices(&self, pad: usize) -> usize {
         let voices = self.voices.chunks(VOICES_PER_PAD).nth(pad);
         voices.map_or(0, |v| v.iter().filter(|v| v.active).count())
+    }
+
+    /// How many seconds ago `pad`'s newest voice still sounding was hit; 0 with none.
+    pub fn newest_age(&self, pad: usize) -> f32 {
+        let voices = self.voices.chunks(VOICES_PER_PAD).nth(pad).unwrap_or(&[]);
+        let sounding = voices.iter().filter(|v| v.active);
+        let age = sounding.map(|v| v.age).min().unwrap_or(0);
+        age as f32 / self.sample_rate
     }
 
     /// Renders `pad`'s voices for one block and adds them into `left` and `right` (equal lengths). Speed, bend,
@@ -456,9 +484,9 @@ impl PadSampler {
         let step = speed_ratio(params[SPEED]) * self.bend * rate * f64::from(sample.sample_rate())
             / f64::from(self.sample_rate);
         let (decay, sustain, release) = (
-            coefficient(params[EG_D], 50.0),
+            fall(params[EG_D], p.curves[1]),
             params[EG_S],
-            coefficient(params[EG_R], 50.0),
+            fall(params[EG_R], p.curves[2]),
         );
         let frames = sample.frames();
         let gate =
@@ -475,19 +503,27 @@ impl PadSampler {
                 if gate.is_some_and(|gate| voice.age >= gate)
                     && matches!(voice.stage, Stage::Attack | Stage::Decay)
                 {
-                    voice.stage = Stage::Release;
+                    release_voice(voice);
                 }
+                let above = voice.env > sustain;
                 let (target, c) = match voice.stage {
-                    Stage::Attack => (5.0, voice.attack),
-                    Stage::Decay => (sustain, decay),
-                    Stage::Release => (0.0, release),
+                    Stage::Attack => voice.attack,
+                    // Down to the sustain on its curve; a sustain raised above it is reached as it always was.
+                    Stage::Decay if above => (sustain + (1.0 - sustain) * decay.aim, decay.c),
+                    Stage::Decay => (sustain, decay.plain),
+                    Stage::Release => (voice.held * release.aim, release.c),
                     Stage::Fade => (0.0, FAST_FADE),
                 };
                 voice.env += (target - voice.env) * c;
+                // A bent fall reaches its end, where a plain one only nears it.
+                if voice.stage == Stage::Decay && above && voice.env < sustain {
+                    voice.env = sustain;
+                }
+                let ends = matches!(voice.stage, Stage::Release | Stage::Fade);
                 if voice.stage == Stage::Attack && voice.env > 1.0 {
                     voice.env = 1.0;
                     voice.stage = Stage::Decay;
-                } else if target == 0.0 && voice.env < SILENT {
+                } else if ends && voice.env < SILENT {
                     voice.active = false;
                     break;
                 }
@@ -519,8 +555,11 @@ fn fade(voice: &mut Voice) {
     voice.stage = Stage::Fade;
 }
 
-fn release(voice: &mut Voice) {
+fn release_voice(voice: &mut Voice) {
     if voice.stage != Stage::Fade {
+        if voice.stage != Stage::Release {
+            voice.held = voice.env;
+        }
         voice.stage = Stage::Release;
     }
 }
@@ -559,6 +598,64 @@ fn coefficient(v: f32, scale: f32) -> f32 {
     } else {
         0.0002 / denominator
     }
+}
+
+/// The exponent a fall of bend `curve` runs with: 3 at the middle, where it is the plain one; from 14 (a sharp drop,
+/// then long and low) through 0 (straight) to −6 (holds, then drops).
+fn fall_exponent(curve: f32) -> f32 {
+    let s = 2.0 * curve - 1.0;
+    let k = if s < 0.0 {
+        3.0 - 11.0 * s
+    } else {
+        3.0 - 9.0 * s
+    };
+    straightened(k)
+}
+
+/// The exponent a rise of bend `curve` runs with: the plain one's at the middle, ±7 at the ends.
+fn rise_exponent(curve: f32) -> f32 {
+    straightened(RISE.0 + 7.0 * (2.0 * curve - 1.0))
+}
+
+/// A straight line is no exponential: one that bends too little to be seen stands for it.
+fn straightened(k: f32) -> f32 {
+    if k.abs() < 0.05 { 0.05 } else { k }
+}
+
+/// A decay or a release as its voices run it, a one-pole each: `aim` the level it heads for, past the end by the share of
+/// the way that makes it arrive in time, `c` its coefficient, and `plain` the coefficient without the bend.
+#[derive(Clone, Copy)]
+struct Fall {
+    aim: f32,
+    c: f32,
+    plain: f32,
+}
+
+fn fall(v: f32, curve: f32) -> Fall {
+    let plain = coefficient(v, FALL.1);
+    if curve == CURVE || plain >= 1.0 {
+        return Fall {
+            aim: 0.0,
+            c: plain,
+            plain,
+        };
+    }
+    let k = fall_exponent(curve);
+    Fall {
+        aim: 1.0 / (1.0 - k.exp()),
+        c: -(-k * plain / FALL.0).exp_m1(),
+        plain,
+    }
+}
+
+/// The attack's aim and coefficient: towards 5 as it always was, or on its bend.
+fn rise(v: f32, curve: f32) -> (f32, f32) {
+    let plain = coefficient(v, RISE.1);
+    if curve == CURVE || plain >= 1.0 {
+        return (5.0, plain);
+    }
+    let k = rise_exponent(curve);
+    (1.0 / (1.0 - (-k).exp()), -(-k * plain / RISE.0).exp_m1())
 }
 
 /// [`sample_start_seconds`] turned round: the Sample Start of `seconds`.
@@ -603,18 +700,28 @@ pub fn fall_value(seconds: f32) -> f32 {
 }
 
 /// The envelope's level `t` seconds after the hit: `times` its attack, decay and release in seconds, `sustain` the level
-/// between, the release from `gate` seconds on.
-pub fn envelope_level(t: f32, times: [f32; 3], sustain: f32, gate: f32) -> f32 {
+/// between, the release from `gate` seconds on, each stage on its bend of `curves`.
+pub fn envelope_level(t: f32, times: [f32; 3], curves: [f32; 3], sustain: f32, gate: f32) -> f32 {
     let [attack, decay, release] = times;
-    let fall = |t: f32, time: f32| (-FALL.0 * t / time.max(1e-5)).exp();
+    let fall = |t: f32, time: f32, curve: f32| {
+        let x = t / time.max(1e-7);
+        if curve == CURVE {
+            return (-FALL.0 * x).exp();
+        }
+        let end = (-fall_exponent(curve)).exp();
+        ((-fall_exponent(curve) * x.min(1.0)).exp() - end) / (1.0 - end)
+    };
     let held = |t: f32| match t < attack {
-        true => 5.0 * (1.0 - (-RISE.0 * t / attack).exp()),
-        false => sustain + (1.0 - sustain) * fall(t - attack, decay),
+        true => {
+            let k = rise_exponent(curves[0]);
+            (1.0 - (-k * t / attack).exp()) / (1.0 - (-k).exp())
+        }
+        false => sustain + (1.0 - sustain) * fall(t - attack, decay, curves[1]),
     };
     match t {
         t if t < 0.0 => 0.0,
         t if t <= gate => held(t),
-        t => held(gate) * fall(t - gate, release),
+        t => held(gate) * fall(t - gate, release, curves[2]),
     }
 }
 
@@ -904,11 +1011,49 @@ mod tests {
         }
         assert_eq!((attack_seconds(0.0), attack_value(0.0)), (0.0, 0.0));
         // The level: nothing before the hit, full after the attack, the sustain later, gone after the release.
-        let at = |t: f32| envelope_level(t, [0.1, 0.1, 0.1], 0.5, 1.0);
+        let at = |t: f32| envelope_level(t, [0.1, 0.1, 0.1], [CURVE; 3], 0.5, 1.0);
         assert_eq!(at(-0.01), 0.0);
         assert!((at(0.1) - 1.0).abs() < 1e-3);
         assert!((at(0.9) - 0.5).abs() < 1e-3);
         assert!(at(1.2) < 0.01);
+    }
+
+    /// A bent stage takes as long as a plain one, ends where it ends, and sounds as it is drawn.
+    #[test]
+    fn a_bent_envelope_sounds_as_it_is_drawn() {
+        let rate = TOLD_RATE;
+        let sample = SampleData {
+            sample_rate: rate as u32,
+            left: vec![1.0; 96_000].into(),
+            right: None,
+            ..Default::default()
+        };
+        let sample = PadSample::Whole(Arc::new(sample));
+        for curve in [0.0, 0.2, 0.49, 1.0 / 3.0 + 0.5, 0.9, 1.0] {
+            let mut params = DEFAULTS;
+            params[EG_A] = attack_value(0.1);
+            params[EG_D] = fall_value(0.2);
+            params[EG_S] = 0.4;
+            params[EG_R] = fall_value(0.3);
+            params[LENGTH] = 0.25;
+            let pad = Pad {
+                sample: Some(sample.clone()),
+                params,
+                curves: [curve; 3],
+                ..Pad::default()
+            };
+            let mut sampler = PadSampler::new(vec![pad], rate);
+            sampler.hit(0, 1.0, 0.5, 1.0);
+            let (mut l, mut r) = (vec![0.0; 48_000], vec![0.0; 48_000]);
+            sampler.process(0, &mut l, &mut r);
+            let times = [0.1, 0.2, 0.3];
+            for i in (0..48_000).step_by(480) {
+                let told = envelope_level(i as f32 / rate, times, [curve; 3], 0.4, 0.5);
+                let heard = l[i] / level_gain(params[LEVEL]);
+                assert!((heard - told).abs() < 0.02, "{curve} {i}: {heard} {told}");
+            }
+            assert_eq!((l[47_999], sampler.active_voices(0)), (0.0, 0));
+        }
     }
 
     #[test]

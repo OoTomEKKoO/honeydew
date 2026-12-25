@@ -679,18 +679,19 @@ pub fn spacer_wave(
     }
 }
 
-/// How many seconds a window over all of `slot`'s sample `wave` stands for: the longer of the sample and its stretched
-/// length ([`spacer_wave`]'s time line).
-pub fn wave_seconds(wave: &Waveform, slot: &SamplerSlot) -> f64 {
+/// How long the sample `wave` is, in seconds, at its own pitch and length.
+pub fn wave_seconds(wave: &Waveform) -> f64 {
     let rate = f64::from(wave.data.sample_rate.max(1));
-    wave.data.frames() as f64 / rate * stretch_of(slot).max(1.0)
+    wave.data.frames() as f64 / rate
 }
 
-/// The sample of the drum editor's `SAMPLE` page over `rect`: one closed shape about the middle, quiet as it lies in the
-/// file and lit as high as `gain` lets it through (at a share of the width, 0 … 1): what is lit is heard.
+/// The sample of the drum editor's `SAMPLE` page in `rect`, all of it over `span` (which may reach out of `rect`): one
+/// closed shape about the middle, quiet as it lies in the file and lit as high as `gain` lets it through (at a share of
+/// `rect`'s width, 0 … 1): what is lit is heard.
 pub fn gear_wave(
     painter: &Painter,
     rect: Rect,
+    span: Rangef,
     (wave, slot): (&Waveform, &SamplerSlot),
     ink: Color32,
     gain: &dyn Fn(f32) -> f32,
@@ -699,30 +700,26 @@ pub fn gear_wave(
     let px = 1.0 / m.ppp();
     let (x0, width) = pixel_columns(rect, m);
     let frames = wave.data.frames();
-    let stretch = stretch_of(slot);
-    let shown = ((width as f64 * stretch / stretch.max(1.0)).round() as usize).max(1);
     let fit = Wave {
         frames,
         per_beat: 1.0,
         reversed: slot.file.reverse,
     };
-    let mut peaks = vec![0.0f32; shown];
+    let per_px = frames as f64 / f64::from((span.span() / px).max(1.0));
+    let first = f64::from((x0 - span.min) / px) * per_px;
+    let mut peaks = vec![0.0f32; width];
     for (samples, summary) in wave.channels() {
-        let cols = columns(
-            samples,
-            summary,
-            fit,
-            0.0,
-            frames as f64 / shown as f64,
-            shown,
-        );
+        let cols = columns(samples, summary, fit, first, per_px, width);
         for (peak, (low, high)) in peaks.iter_mut().zip(cols) {
             *peak = peak.max(f32::max(high, -low));
         }
     }
+    // The columns the sample reaches; the others stay empty rather than a line at the middle.
+    let inside = |x: f32| (((x - x0) / px).round().max(0.0) as usize).min(width);
+    let (from, shown) = (inside(span.min), inside(span.max));
     // The outline runs over its neighbours' mean, so that it reads as a shape and not as a comb.
     let smooth = |i: usize| {
-        let near = &peaks[i.saturating_sub(2)..(i + 3).min(shown)];
+        let near = &peaks[i.saturating_sub(2).max(from)..(i + 3).min(shown)];
         0.5 * peaks[i] + 0.5 * near.iter().sum::<f32>() / near.len() as f32
     };
     let (cy, half) = (rect.center().y, 0.5 * rect.height());
@@ -730,13 +727,13 @@ pub fn gear_wave(
     let mut mesh = Mesh::default();
     let mut shape = |height: &dyn Fn(usize) -> f32, middle: Color32, outer: Color32| {
         let base = mesh.vertices.len() as u32;
-        for i in 0..shown {
+        for i in from..shown {
             let (x, h) = (x0 + (i as f32 + 0.5) * px, height(i).max(0.5 * px));
             mesh.colored_vertex(eframe::egui::pos2(x, cy - h), outer);
             mesh.colored_vertex(eframe::egui::pos2(x, cy), middle);
             mesh.colored_vertex(eframe::egui::pos2(x, cy + h), outer);
         }
-        for i in 1..shown as u32 {
+        for i in 1..shown.saturating_sub(from) as u32 {
             let (a, b) = (base + 3 * (i - 1), base + 3 * i);
             for k in 0..2 {
                 mesh.add_triangle(a + k, b + k, a + k + 1);

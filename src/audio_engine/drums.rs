@@ -53,6 +53,12 @@ impl Kit {
             super::settings::SLOT_CUT_GROUP => self
                 .sampler
                 .set_cut_group(pad, value.clamp(0.0, 255.0) as u8),
+            key if (super::settings::SLOT_CURVE..super::settings::SLOT_CURVE + 3)
+                .contains(&key) =>
+            {
+                let stage = (key - super::settings::SLOT_CURVE) as usize;
+                self.sampler.set_curve(pad, stage, value);
+            }
             _ => {}
         }
     }
@@ -104,6 +110,12 @@ impl Kit {
         let pad = self.ids.iter().position(|&slot| slot == id);
         pad.map_or([0.0; 2], |pad| self.peaks[pad])
     }
+
+    /// How many seconds ago the newest hit of the slot with id `id` that still sounds was; 0 with none.
+    pub fn age(&self, id: u32) -> f32 {
+        let pad = self.ids.iter().position(|&slot| slot == id);
+        pad.map_or(0.0, |pad| self.sampler.newest_age(pad))
+    }
 }
 
 /// The kit of channel `channel`, `None` without slots. Slot `i` is pad `i`. A slot plays what `samples` holds for it
@@ -126,6 +138,7 @@ pub(super) fn build(
             reverse: slot.file.reverse,
             cut_group: slot.cut_group,
             overlap: slot.file.overlapping_voices,
+            curves: slot.file.curves,
         })
         .collect();
     let output = |target: i32| {

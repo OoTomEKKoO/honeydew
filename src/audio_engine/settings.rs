@@ -20,6 +20,8 @@ use crate::song::Song;
 pub const SLOT_REVERSE: u32 = 1036;
 pub const SLOT_CUT_GROUP: u32 = 1049;
 pub const SLOT_OVERLAP: u32 = 1050;
+/// A drum slot's envelope bends (Honeydew's own; no `MAIN` offsets): the attack's, then the decay's and the release's.
+pub const SLOT_CURVE: u32 = 5000;
 
 /// A setting the engine reads only at build to derive app-thread data: the DW Sampler's zones
 /// from its `PATh`, `ZONE` and `MIDI` blob, and the Slicer's slices from Sensitivity. An edit rebuilds the

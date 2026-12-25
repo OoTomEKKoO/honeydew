@@ -338,6 +338,7 @@ impl Visual {
             .each_ref()
             .map(|v| f32::from_bits(v.load(Ordering::Relaxed)));
         MeterSnapshot {
+            age: 0.0,
             peak_left: left,
             peak_right: right,
             gain_reduction_db: reduction,
@@ -398,6 +399,7 @@ fn over_kept(raw: MeterSnapshot, fell: MeterSnapshot) -> MeterSnapshot {
 fn louder(a: MeterSnapshot, b: MeterSnapshot) -> MeterSnapshot {
     let max = |a: f32, b: f32| a.abs().max(b.abs());
     MeterSnapshot {
+        age: 0.0,
         peak_left: max(a.peak_left, b.peak_left),
         peak_right: max(a.peak_right, b.peak_right),
         gain_reduction_db: max(a.gain_reduction_db, b.gain_reduction_db),
@@ -1462,6 +1464,7 @@ mod tests {
 
         fn meter(&self, _: usize) -> MeterSnapshot {
             MeterSnapshot {
+                age: 0.0,
                 peak_left: self.gain,
                 peak_right: self.gain,
                 gain_reduction_db: if self.note { 12.0 * self.gain } else { 0.0 },

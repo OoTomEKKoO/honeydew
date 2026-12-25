@@ -1936,6 +1936,7 @@ impl SongAudioEngine {
             MeterSnapshot {
                 peak_left,
                 peak_right,
+                age: kit.map_or(0.0, |kit| kit.age(key.instance_id.unsigned_abs())),
                 ..MeterSnapshot::default()
             }
         } else if let Some((_, module)) = instruments.find(|(id, _)| *id == key.instance_id) {

@@ -2920,6 +2920,7 @@ fn the_step_sequencers_pages_are_written_as_pictures() {
         ("drums_groove", Page::Groove),
         ("drums_values", Page::Values),
         ("drums_plain", Page::Sample),
+        ("drums_curve", Page::Sample),
     ] {
         let mut view = crate::ui::step_seq::StepSeqView::default();
         (view.lane, view.clip, view.selected) = (lane, Some(id), 2);
@@ -2948,6 +2949,12 @@ fn the_step_sequencers_pages_are_written_as_pictures() {
                 slot.params[param] = v;
             }
         }
+        // Once with a finger on the decay's point: named, and `HOLD` its bend.
+        if name == "drums_curve" {
+            let slot = &mut kit.slots[2];
+            (slot.params[7], slot.params[9]) = (0.25, 0.0);
+            slot.file.curves = [0.8, 0.2, 0.5];
+        }
         // Half a second of a noisy hit that dies away.
         let mut seed = 1u32;
         let hit = |i: usize| {
@@ -2970,8 +2977,19 @@ fn the_step_sequencers_pages_are_written_as_pictures() {
         rig.theme_id = THEME_ID;
         rig.screen = area;
         let mut canvas = Canvas::new(w, h);
-        for _ in 0..4 {
-            let out = rig.full_frame(Vec::new(), &mut |ui, cx| {
+        for frame in 0..if name == "drums_curve" { 14 } else { 4 } {
+            let finger = pos2(500.0, 900.0);
+            let events = match (name, frame) {
+                ("drums_curve", 1) => vec![egui::Event::PointerMoved(finger)],
+                ("drums_curve", 2) => vec![egui::Event::PointerButton {
+                    pos: finger,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: Default::default(),
+                }],
+                _ => Vec::new(),
+            };
+            let out = rig.full_frame(events, &mut |ui, cx| {
                 let mut child = ui.new_child(egui::UiBuilder::new().max_rect(area));
                 let _ = view.show(&mut child, cx, &song, 1, &kit);
                 let Some(page) = view.deck.sample else {
@@ -2980,13 +2998,15 @@ fn the_step_sequencers_pages_are_written_as_pictures() {
                 let ink = crate::ui::drums::lane_color(&kit, 2);
                 let time = crate::ui::drums::WaveTime {
                     window: 0.5,
-                    sample: 0.5,
+                    played: 0.5,
+                    age: 0.15,
                 };
                 let draw = |p: &egui::Painter,
                             r: Rect,
+                            span: egui::Rangef,
                             slot: &crate::song::SamplerSlot,
                             gain: &dyn Fn(f32) -> f32| {
-                    crate::ui::graph_lane::gear_wave(p, r, (&wave, slot), ink, gain, cx.m);
+                    crate::ui::graph_lane::gear_wave(p, r, span, (&wave, slot), ink, gain, cx.m);
                 };
                 let _ = crate::ui::drums::show_sample(
                     &mut child,

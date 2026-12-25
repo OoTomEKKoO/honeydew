@@ -15,7 +15,8 @@ use std::collections::HashMap;
 
 use eframe::egui::ecolor::Hsva;
 use eframe::egui::{
-    Align2, Color32, Id, Painter, Pos2, Rect, Sense, Shape, Stroke, Ui, pos2, vec2,
+    Align2, Color32, Id, Painter, Pos2, Rangef, Rect, Sense, Shape, Stroke, StrokeKind, Ui, pos2,
+    vec2,
 };
 use honeydew_audio::drums as engine;
 use honeydew_audio::sample_edit::speed_semitones;
@@ -488,6 +489,8 @@ pub enum DrumsAction {
     Swap(usize, usize),
     /// Slot param `param` of slot `slot` changed in the kit: send it on.
     Param { slot: usize, param: usize },
+    /// The bend of the slot's envelope stage `stage` changed (0 attack, 1 decay, 2 release): send it on.
+    Curve { slot: usize, stage: usize },
     /// The slot's cut group changed.
     CutGroup(usize),
     /// The slot's send target (`LINk`@10) changed in the kit: a final song edit (the routing changes).
@@ -773,7 +776,7 @@ pub fn show_sample(
     channel: Color32,
     links: &[CcLink],
     time: WaveTime,
-    draw_wave: impl FnOnce(&Painter, Rect, &SamplerSlot, &dyn Fn(f32) -> f32),
+    draw_wave: impl FnOnce(&Painter, Rect, Rangef, &SamplerSlot, &dyn Fn(f32) -> f32),
 ) -> Vec<DrumsAction> {
     let m = cx.m;
     let Some(slot) = kit.slots.get_mut(row) else {
@@ -792,10 +795,13 @@ pub fn show_sample(
     let window = area.with_max_y(knobs.top() - m.u(0.15));
     widgets::gear::glass(ui.painter(), cx, window, m.u(0.24));
     let inner = window.shrink2(vec2(m.u(0.5), m.u(0.45)));
-    let draw = |painter: &Painter, slot: &SamplerSlot, gain: &dyn Fn(f32) -> f32| {
-        draw_wave(painter, inner, slot, gain);
+    let draw = |painter: &Painter, span, slot: &SamplerSlot, gain: &dyn Fn(f32) -> f32| {
+        draw_wave(painter, inner, span, slot, gain);
     };
-    let mut actions = envelope(ui, cx, inner, base, row, slot, state, channel, time, draw);
+    let picture = base.with("envelope");
+    let mut actions = envelope(
+        ui, cx, inner, picture, row, slot, state, channel, time, draw,
+    );
 
     const KNOBS: [Spec; 6] = [
         spec(Ctl::Level, Kind::Knob(None), "LEVEL", Some(0), 1.0, 0.0),
@@ -872,6 +878,12 @@ pub fn show_sample(
         .chain(KEYS.iter().zip(key_cells));
     for (spec, rect) in specs {
         let id = base.with(spec.ctl);
+        if spec.ctl == Ctl::Hold
+            && let Some(done) = bend_knob(ui, cx, picture, rect, row, slot, channel)
+        {
+            actions.extend(done);
+            continue;
+        }
         let menu = match spec.param {
             Some(p) => ParamMenu::bound(links::has(links, instance_id, p as i32)),
             None => ParamMenu::Unbound,
@@ -901,93 +913,252 @@ fn time_text(seconds: f64) -> String {
     }
 }
 
-/// What the sample window's picture is of: `window` seconds across it, of which the sample plays `sample`.
+/// What the sample window shows beside the slot: how long its sample is at its own pitch and length (`window`, the whole
+/// width), how long the stretched one the pad plays is (`played`, before its pitch), and how many seconds ago the newest
+/// hit that still sounds was (0: none).
 #[derive(Clone, Copy, Debug)]
 pub struct WaveTime {
     pub window: f64,
-    pub sample: f64,
+    pub played: f64,
+    pub age: f32,
 }
 
-/// The five points of the sample window, in the order their names are drawn.
+/// The five points of the sample window: what the corner calls each, and its param.
 const POINTS: [(&str, usize); 5] = [
     ("START", 10),
-    ("ATK", 6),
-    ("DEC", 7),
-    ("SUS", 8),
-    ("REL", 9),
+    ("ATTACK", 6),
+    ("DECAY", 7),
+    ("SUSTAIN", 8),
+    ("RELEASE", 9),
 ];
+/// How long, in seconds, the last point let go of stays named and `HOLD` stays its stage's `CURVE`.
+const POINT_LINGER: f64 = 1.5;
+/// The least way between two points, in U: they may stand side by side, never on each other.
+const POINT_GAP: f32 = 0.62;
 
-/// Where the points of `params` stand in `area`, and the second the release starts at after the hit. The times are the
-/// engine's own ([`engine::attack_seconds`] …) along the sample's time; what goes on past the picture stands at its edge.
-/// Without a Hold the release starts when the key is let go, which no picture can know: it is shown near the end.
-fn envelope_points(area: Rect, params: &[f32], time: WaveTime, m: &Metrics) -> ([Pos2; 5], f32) {
-    let v = |k: usize| params[k].clamp(0.0, 1.0);
-    let per_second = envelope_scale(area, params, time);
-    let y = |level: f32| area.bottom() - level * area.height();
-    let start = engine::sample_start_seconds(v(10)).max(0.0) / time.window;
-    let x0 = area.left() + (start as f32).min(0.9) * area.width();
-    let release = match v(5) {
-        0.0 => area.left() + 0.8 * area.width(),
-        // Hold counts the sample's frames.
-        hold => x0 + (f64::from(hold) * time.sample) as f32 * per_second,
+/// The stage whose bend point `k` sets (`SlotFileState::curves`).
+fn bend_of(k: usize) -> Option<usize> {
+    match k {
+        1 => Some(0),
+        2 => Some(1),
+        4 => Some(2),
+        _ => None,
+    }
+}
+
+/// The envelope as the sample window draws it over `area`, along real time from the hit: only its own params move it. The
+/// pitch, the stretch and the shift move the wave under it.
+#[derive(Clone, Copy, Debug)]
+struct Curve {
+    area: Rect,
+    /// Points of the picture per second.
+    per_second: f32,
+    times: [f32; 3],
+    curves: [f32; 3],
+    sustain: f32,
+    /// The hit, and where the release starts. Without a Hold that is when the key is let go, which no picture can know:
+    /// it is shown near the end, past the decay.
+    hit: f32,
+    release: f32,
+    gap: f32,
+}
+
+impl Curve {
+    fn new(area: Rect, slot: &SamplerSlot, time: WaveTime, m: &Metrics) -> Self {
+        let v = |k: usize| slot.params[k].clamp(0.0, 1.0);
+        let gap = m.u(POINT_GAP);
+        let per_second = (f64::from(area.width()) / time.window) as f32;
+        let start = engine::sample_start_seconds(v(10)).max(0.0) / time.window;
+        let hit = area.left() + (start as f32).min(0.9) * area.width();
+        let times = [
+            engine::attack_seconds(v(6)),
+            engine::fall_seconds(v(7)),
+            engine::fall_seconds(v(9)),
+        ];
+        let latest = area.right() - gap;
+        let release = match v(5) {
+            0.0 => {
+                let decayed = hit + (times[0] + times[1]) * per_second;
+                (area.left() + 0.8 * area.width()).max(decayed + gap)
+            }
+            hold => hit + (f64::from(hold) * time.played) as f32 * per_second,
+        };
+        Self {
+            area,
+            per_second,
+            times,
+            curves: slot.file.curves,
+            sustain: v(8),
+            hit,
+            release: release.min(latest).max(hit),
+            gap,
+        }
+    }
+
+    fn y(&self, level: f32) -> f32 {
+        self.area.bottom() - level * self.area.height()
+    }
+
+    /// The level at `x`.
+    fn level(&self, x: f32) -> f32 {
+        let at = |x: f32| (x - self.hit) / self.per_second;
+        engine::envelope_level(
+            at(x),
+            self.times,
+            self.curves,
+            self.sustain,
+            at(self.release),
+        )
+    }
+
+    /// The furthest the attack's and the decay's points go: past it their times go on out of the picture.
+    fn latest(&self) -> [f32; 2] {
+        let decay = (self.release - self.gap).max(self.hit + self.gap);
+        [(decay - self.gap).max(self.hit), decay]
+    }
+
+    /// Where the points stand: on the line, each with a place of its own. One that would stand on the one before it (a
+    /// stage of no time) moves beside it, so that it can always be taken again.
+    fn points(&self) -> [Pos2; 5] {
+        let (y, latest) = (|level| self.y(level), self.latest());
+        let beside = |p: Pos2, before: Pos2| {
+            let (dy, way) = (p.y - before.y, self.gap);
+            let dx = (way * way - dy * dy).max(0.0).sqrt();
+            pos2(p.x.max(before.x + dx), p.y)
+        };
+        let attack = pos2(
+            (self.hit + self.times[0] * self.per_second).min(latest[0]),
+            y(1.0),
+        );
+        let decay = pos2(
+            (self.hit + (self.times[0] + self.times[1]) * self.per_second).min(latest[1]),
+            y(self.sustain),
+        );
+        let decay = beside(decay, attack);
+        // One of no time drops at the peak, where the line is at both levels.
+        let on_line = match self.times[1] * self.per_second < 1.0 {
+            true => self.sustain,
+            false => self.level(decay.x).max(self.sustain),
+        };
+        let sustain = beside(pos2(self.release, y(self.level(self.release))), decay);
+        let end = self.release + self.times[2] * self.per_second;
+        let end = match end <= self.area.right() {
+            true => pos2(end, y(0.0)),
+            // It goes on past the picture: the point stands where the line leaves it.
+            false => pos2(self.area.right(), y(self.level(self.area.right()))),
+        };
+        [
+            pos2(self.hit, y(0.0)),
+            attack,
+            pos2(decay.x, y(on_line)),
+            sustain,
+            beside(end, sustain),
+        ]
+    }
+
+    /// The line from the hit to the right edge: every stage's ends exactly, the rest `step` apart.
+    fn line(&self, step: f32) -> Vec<Pos2> {
+        let mut path = vec![pos2(self.hit, self.y(0.0))];
+        let peak = self.hit + self.times[0] * self.per_second;
+        let right = self.area.right();
+        let ends = [self.hit, peak.min(self.release), self.release, right];
+        for pair in ends.windows(2) {
+            let (from, to) = (pair[0].min(right), pair[1].min(right));
+            let n = ((to - from) / step).ceil().max(1.0) as usize;
+            // Just past a corner the next stage has begun.
+            let at = |i: usize| (from + (to - from) * i as f32 / n as f32).max(from + 1e-3);
+            path.extend((0..=n).map(at).map(|x| pos2(x, self.y(self.level(x)))));
+        }
+        path
+    }
+}
+
+/// What the sample window keeps of the finger on it.
+#[derive(Clone, Copy, Debug, Default)]
+struct Grab {
+    /// The point it moves, and where on the time line that is: past the picture's edges it goes no further.
+    point: usize,
+    x: f32,
+    /// How far it has gone sideways: the sustain's point starts to move the Hold only once that is meant.
+    aside: f32,
+}
+
+/// The point last taken in the window `id` and how strongly it still shows, 0 … 1: all the way while it (or its `CURVE`)
+/// is held and for [`POINT_LINGER`] after.
+fn recent_point(ui: &Ui, id: Id) -> Option<(usize, f32)> {
+    let (point, at) = ui.data(|d| d.get_temp::<(usize, f64)>(id.with("recent")))?;
+    let left = at + POINT_LINGER - ui.input(|i| i.time);
+    let on = ui
+        .ctx()
+        .animate_bool_with_time(id.with("lit"), left > 0.0, 0.12);
+    if left > 0.0 {
+        let wait = std::time::Duration::from_secs_f64(left);
+        ui.ctx().request_repaint_after(wait);
+    }
+    (on > 0.0).then_some((point, on))
+}
+
+/// Point `k` of the window `id` was touched just now.
+fn touch_point(ui: &Ui, id: Id, k: usize) {
+    let now = ui.input(|i| i.time);
+    ui.data_mut(|d| d.insert_temp(id.with("recent"), (k, now)));
+}
+
+/// What the window's corner says of point `k`.
+fn point_text(k: usize, slot: &SamplerSlot, times: [f32; 3]) -> String {
+    let value = match k {
+        0 => time_text(engine::sample_start_seconds(slot.params[10])),
+        3 => format!("{:.0} %", 100.0 * slot.params[8]),
+        4 => time_text(times[2].into()),
+        k => time_text(times[k - 1].into()),
     };
-    let release = release.min(area.right() - m.u(1.2)).max(x0);
-    // The decay's point keeps clear of the sustain's.
-    let last = (release - m.u(2.4)).max(x0 + m.u(1.0));
-    let attack = (x0 + engine::attack_seconds(v(6)) * per_second).min(last);
-    let decay = (attack + engine::fall_seconds(v(7)) * per_second).min(last);
-    let end = (release + engine::fall_seconds(v(9)) * per_second).min(area.right());
-    let points = [
-        pos2(x0, y(0.0)),
-        pos2(attack, y(1.0)),
-        pos2(decay, y(v(8))),
-        pos2(release, y(v(8))),
-        pos2(end, y(0.0)),
-    ];
-    (points, (release - x0) / per_second)
+    format!("{} {value}", POINTS[k].0)
 }
 
-/// Points of the picture per second of the envelope: it runs in real time, the sample `Pitch` times as fast.
-fn envelope_scale(area: Rect, params: &[f32], time: WaveTime) -> f32 {
-    let speed = 2.0f64.powf(f64::from(speed_semitones(params[2])) / 12.0);
-    (f64::from(area.width()) * speed / time.window) as f32
-}
-
-/// The sample in its window `area` with the envelope over it, both along the same time: `draw` draws the sample, lit as the
+/// The sample in its window `area` with the envelope over it: `draw` draws the sample over the span it is given, lit as the
 /// envelope lets it through. The finger takes the point nearest to it, wherever in the window it lands, and moves it by
-/// its own way; `DEC` and `SUS` share the level.
+/// its own way; the decay's and the sustain's points share the level, and the sustain's moves the Hold sideways.
 #[allow(clippy::too_many_arguments)]
 fn envelope(
     ui: &mut Ui,
     cx: &UiCtx,
     area: Rect,
-    base: Id,
+    id: Id,
     row: usize,
     slot: &mut SamplerSlot,
     state: &mut DrumsState,
     ink: Color32,
     time: WaveTime,
-    draw: impl FnOnce(&Painter, &SamplerSlot, &dyn Fn(f32) -> f32),
+    draw: impl FnOnce(&Painter, Rangef, &SamplerSlot, &dyn Fn(f32) -> f32),
 ) -> Vec<DrumsAction> {
     let m = cx.m;
     let mut actions = Vec::new();
-    let id = base.with("envelope");
     let reach = area.expand2(vec2(m.u(0.5), m.u(0.45)));
     let response = ui.interact(reach, id, Sense::drag());
     let held_id = id.with("held");
     if response.drag_started()
         && let Some(at) = ui.input(|i| i.pointer.press_origin())
     {
-        let points = ui
-            .data(|d| d.get_temp::<[Pos2; 5]>(id.with("points")))
-            .unwrap_or_else(|| envelope_points(area, &slot.params, time, m).0);
+        let curve = Curve::new(area, slot, time, m);
+        let points = curve.points();
         let near = (0..points.len())
             .min_by(|&a, &b| {
                 let far = |k: usize| (points[k] - at).length_sq();
                 far(a).total_cmp(&far(b))
             })
             .unwrap_or(0);
-        ui.data_mut(|d| d.insert_temp(held_id, near));
+        let x = match near {
+            1 => curve.hit + curve.times[0] * curve.per_second,
+            2 => curve.hit + (curve.times[0] + curve.times[1]) * curve.per_second,
+            4 => curve.release + curve.times[2] * curve.per_second,
+            k => points[k].x,
+        };
+        let grab = Grab {
+            point: near,
+            x,
+            aside: 0.0,
+        };
+        ui.data_mut(|d| d.insert_temp(held_id, grab));
         crate::haptics::fine(ui.ctx());
         let target = AutomationTarget {
             instance_id: -(slot.file.id as i32),
@@ -1000,147 +1171,211 @@ fn envelope(
         state.touch = Touch::new(target, pressed).or(state.touch);
     }
     let held = (response.dragged())
-        .then(|| ui.data(|d| d.get_temp::<usize>(held_id)))
+        .then(|| ui.data(|d| d.get_temp::<Grab>(held_id)))
         .flatten();
     let delta = response.drag_delta();
-    if let Some(k) = held.filter(|_| delta != eframe::egui::Vec2::ZERO) {
-        let (points, _) = envelope_points(area, &slot.params, time, m);
-        let per_second = envelope_scale(area, &slot.params, time);
+    if let Some(mut grab) = held {
+        let k = grab.point;
+        touch_point(ui, id, k);
+        let curve = Curve::new(area, slot, time, m);
         let old = slot.params;
         let mut set = |param: usize, value: f32| {
             let value = value.clamp(0.0, 1.0);
             if slot.params[param] != value {
+                // An end of the way is felt.
+                if value == 0.0 || value == 1.0 {
+                    crate::haptics::fine(ui.ctx());
+                }
                 slot.params[param] = value;
                 actions.push(DrumsAction::Param { slot: row, param });
             }
         };
-        // A time from where its stage begins. At the last place a point can stand it is the longest there is.
-        let span = |from: f32, last: f32, value: fn(f32) -> f32| {
-            let x = points[k].x + delta.x;
-            match x >= last {
-                true => 1.0,
-                false => value((x - from) / per_second),
+        if delta.x != 0.0 {
+            // A time from where its stage begins. At the last place a point can stand it is the longest there is.
+            let mut time_to = |from: f32, last: f32, value: fn(f32) -> f32| {
+                grab.x = (grab.x.min(last) + delta.x).clamp(from, last.max(from));
+                match grab.x >= last {
+                    true => 1.0,
+                    false => value((grab.x - from) / curve.per_second),
+                }
+            };
+            let peak = curve.hit + curve.times[0] * curve.per_second;
+            // Without a Hold the release keeps out of the decay's way; with one it stands.
+            let decay_last = match old[5] == 0.0 {
+                true => area.right() - 2.0 * curve.gap,
+                false => curve.latest()[1],
+            };
+            match k {
+                0 => {
+                    let by = f64::from(delta.x / area.width()) * time.window;
+                    let was = engine::sample_start_seconds(old[10]);
+                    set(10, engine::sample_start_value(was + by));
+                }
+                1 => {
+                    let last = decay_last - curve.gap;
+                    set(6, time_to(curve.hit, last, engine::attack_value));
+                }
+                2 => set(7, time_to(peak, decay_last, engine::fall_value)),
+                4 => {
+                    let last = area.right();
+                    set(9, time_to(curve.release, last, engine::fall_value));
+                }
+                _ => {
+                    grab.aside += delta.x;
+                    if grab.aside.abs() > m.u(0.7) {
+                        grab.aside = f32::INFINITY;
+                        let last = area.right() - curve.gap;
+                        grab.x = (grab.x + delta.x).clamp(curve.hit, last.max(curve.hit));
+                        let seconds = f64::from((grab.x - curve.hit) / curve.per_second);
+                        // Never quite 0: that is no Hold at all.
+                        set(5, (seconds / time.played).max(0.002) as f32);
+                    }
+                }
             }
-        };
-        let last = (points[3].x - m.u(2.4)).max(points[0].x + m.u(1.0));
-        match k {
-            0 => {
-                let old = engine::sample_start_seconds(old[10]);
-                let by = f64::from(delta.x / area.width()) * time.window;
-                set(10, engine::sample_start_value(old + by));
-            }
-            1 if delta.x != 0.0 => set(6, span(points[0].x, last, engine::attack_value)),
-            2 if delta.x != 0.0 => set(7, span(points[1].x, last, engine::fall_value)),
-            4 if delta.x != 0.0 => {
-                set(9, span(points[3].x, area.right(), engine::fall_value));
-            }
-            _ => {}
+            ui.data_mut(|d| d.insert_temp(held_id, grab));
         }
         if matches!(k, 2 | 3) && delta.y != 0.0 {
             set(8, old[8] - delta.y / area.height());
         }
     }
 
-    let (mut points, gate) = envelope_points(area, &slot.params, time, m);
-    let per_second = envelope_scale(area, &slot.params, time);
-    let times = [
-        engine::attack_seconds(slot.params[6]),
-        engine::fall_seconds(slot.params[7]),
-        engine::fall_seconds(slot.params[9]),
-    ];
-    let hit = points[0].x;
-    let level = |x: f32| {
-        let t = (x - hit) / per_second;
-        engine::envelope_level(t, times, slot.params[8].clamp(0.0, 1.0), gate)
-    };
+    let curve = Curve::new(area, slot, time, m);
+    let points = curve.points();
     let painter = ui.painter_at(reach);
-    draw(&painter, slot, &|share| {
-        level(area.left() + share * area.width())
+    // The time, in steps of 1, 2 or 5: about eight across.
+    let rough = time.window / 6.0;
+    let tens = 10.0f64.powf(rough.log10().floor());
+    let round = [1.0, 2.0, 5.0, 10.0].map(|k| k * tens);
+    let step = round.into_iter().find(|&s| s >= rough).unwrap_or(rough);
+    let faint = Stroke::new(1.0 / m.ppp(), widgets::gear::ink(cx, 0.09));
+    for i in 1..=(time.window / step) as usize {
+        let x = area.left() + (i as f64 * step) as f32 * curve.per_second;
+        painter.vline(x, area.y_range(), faint);
+    }
+    // The sample starts to play at the hit, where its Start is: a pitch and a stretch pull its two sides from there.
+    let speed = 2.0f64.powf(f64::from(speed_semitones(slot.params[2])) / 12.0);
+    let start = engine::sample_start_seconds(slot.params[10]);
+    let first = curve.hit - (start / speed) as f32 * curve.per_second;
+    let long = (time.played / speed) as f32 * curve.per_second;
+    draw(&painter, Rangef::new(first, first + long), slot, &|share| {
+        curve.level(area.left() + share * area.width())
     });
     let white = widgets::gear::ink(cx, 0.95);
-    let y = |level: f32| area.bottom() - level * area.height();
-    let step = (area.width() / 160.0).max(0.5);
-    let curve = |from: f32, to: f32| {
-        let n = ((to - from) / step).ceil().max(1.0) as usize;
-        let at = (0..=n).map(|i| from + (to - from) * i as f32 / n as f32);
-        at.map(|x| pos2(x, y(level(x)))).collect::<Vec<_>>()
-    };
-    // A point stands on the line, also where its stage goes on past the picture.
-    for point in &mut points[2..] {
-        point.y = y(level(point.x));
+    let line = curve.line((area.width() / 160.0).max(0.5));
+    let mut fill = eframe::egui::Mesh::default();
+    let veil = widgets::gear::ink(cx, 0.07);
+    for (i, p) in line.iter().enumerate() {
+        fill.colored_vertex(*p, veil);
+        fill.colored_vertex(pos2(p.x, area.bottom()), veil);
+        if let Some(b) = (2 * i as u32).checked_sub(2) {
+            fill.add_triangle(b, b + 1, b + 2);
+            fill.add_triangle(b + 1, b + 2, b + 3);
+        }
     }
-    ui.data_mut(|d| d.insert_temp(id.with("points"), points));
-    let mut path = vec![points[0]];
-    path.extend(curve(points[0].x, points[1].x));
-    path.extend(curve(points[1].x, points[3].x));
-    painter.add(Shape::line(path, Stroke::new(m.t() * 0.8, white)));
-    // What comes once the key is let go.
-    let after = Stroke::new(m.t() * 0.8, white.gamma_multiply(0.5));
-    painter.add(Shape::line(curve(points[3].x, area.right()), after));
-    let start = Rect::from_x_y_ranges(
-        points[0].x - m.t() * 0.6..=points[0].x + m.t() * 0.6,
-        area.y_range(),
-    );
-    painter.rect_filled(start, m.t() * 0.6, ink);
+    painter.add(fill);
+    painter.add(Shape::line(line, Stroke::new(m.t() * 0.8, white)));
+    // A release of no time stands beside its place: a dotted line leads to it.
+    if points[4].x > curve.release + 0.5 && curve.times[2] * curve.per_second < 1.0 {
+        let from = pos2(curve.release, points[4].y);
+        let dots = Stroke::new(m.t() * 0.6, widgets::gear::ink(cx, 0.45));
+        painter.extend(Shape::dashed_line(
+            &[from, points[4]],
+            dots,
+            m.u(0.1),
+            m.u(0.1),
+        ));
+    }
+    // Where the newest hit is.
+    if time.age > 0.0 {
+        let x = curve.hit + time.age * curve.per_second;
+        if x <= area.right() {
+            let glow = widgets::gear::ink(cx, 0.16);
+            let bar = Rect::from_x_y_ranges(x - m.u(0.12)..=x + m.u(0.12), area.y_range());
+            painter.rect_filled(bar, m.u(0.12), glow);
+            painter.vline(x, area.y_range(), Stroke::new(m.t() * 0.6, white));
+        }
+        ui.ctx().request_repaint();
+    }
 
-    // The points, big enough to be seen beside the finger, and their names on the free side, never on another one's.
-    let mut taken: Vec<Rect> = Vec::new();
-    let quiet = widgets::gear::ink(cx, 0.75);
-    for (k, (name, _)) in POINTS.into_iter().enumerate() {
-        let on = held == Some(k);
-        let r = m.u(if on { 0.36 } else { 0.27 });
-        painter.circle_filled(points[k], r + m.t() * 0.7, widgets::gear::floor(cx));
-        painter.circle_filled(points[k], r, if on || k == 0 { ink } else { white });
-        let wide = match (on, k) {
-            (true, _) => 1.9,
-            (_, 0) => 1.35,
-            _ => 0.85,
-        };
-        let size = vec2(m.u(wide), m.u(0.55));
-        let low = points[k].y > area.center().y;
-        let place = match k {
-            // Beside the point: the two on the left edge, the last to its left.
-            0 => pos2(points[k].x + m.u(0.5), points[k].y),
-            // Below the line that leaves it.
-            1 => pos2(points[k].x + m.u(0.5), points[k].y + m.u(0.65)),
-            4 => {
-                let up = if low { -m.u(0.85) } else { m.u(0.85) };
-                pos2(points[k].x - size.x + m.u(0.25), points[k].y + up)
-            }
-            _ => {
-                let up = if low { -m.u(0.75) } else { m.u(0.75) };
-                pos2(points[k].x - size.x / 2.0, points[k].y + up)
-            }
-        };
-        let left = place.x.min(area.right() - size.x).max(area.left());
-        let mid = (place.y.min(area.bottom() - size.y / 2.0)).max(area.top() + size.y / 2.0);
-        let place = Rect::from_min_size(pos2(left, mid - size.y / 2.0), size);
-        if taken.iter().any(|t| t.intersects(place)) {
-            continue;
+    let recent = recent_point(ui, id);
+    let lit = |k: usize| recent.filter(|r| r.0 == k).map_or(0.0, |r| r.1);
+    // The start's own handle, under the picture where no point is.
+    let (x, w, low) = (points[0].x, m.u(0.3), reach.bottom());
+    let top = area.bottom() + m.u(0.03);
+    let handle = vec![
+        pos2(x, top),
+        pos2(x + w, top + m.u(0.15)),
+        pos2(x + w, low),
+        pos2(x - w, low),
+        pos2(x - w, top + m.u(0.15)),
+    ];
+    let edge = Stroke::new(m.t() * 0.7 * lit(0), white);
+    painter.add(Shape::convex_polygon(handle, ink, edge));
+    for (k, &point) in points.iter().enumerate().skip(1) {
+        let on = lit(k);
+        let r = m.u(0.25 + 0.05 * on);
+        let floor = widgets::gear::floor(cx);
+        painter.circle_filled(point, r + m.u(0.3) * on, ink.gamma_multiply(0.3 * on));
+        let (inside, rim) = (
+            widgets::gear::mix(floor, ink, on),
+            widgets::gear::mix(ink, cx.theme.colors.text.to_color32(), on),
+        );
+        painter.circle(point, r, inside, Stroke::new(m.t() * 0.8, rim));
+    }
+    if let Some((k, on)) = recent {
+        let mut text = point_text(k, slot, curve.times);
+        if k == 3 && slot.params[5] > 0.0 {
+            text = format!("HOLD {:.0} %   {text}", 100.0 * slot.params[5]);
         }
-        taken.push(place);
-        let align = match k {
-            0 | 1 => Align2::LEFT_CENTER,
-            4 => Align2::RIGHT_CENTER,
-            _ => Align2::CENTER_CENTER,
-        };
-        // The held point says its value where its name stood.
-        let text = match (on, k) {
-            (false, _) => name.to_owned(),
-            (_, 0) => time_text(engine::sample_start_seconds(slot.params[10])),
-            (_, 3) => format!("{:.0} %", 100.0 * slot.params[8]),
-            (_, 4) => time_text(times[2].into()),
-            (_, k) => time_text(times[k - 1].into()),
-        };
-        let color = if on { white } else { quiet };
-        // Readable over the lit sample too: the names beside the start stand on it.
-        if k < 2 {
-            let back = widgets::gear::floor(cx).gamma_multiply(0.72);
-            painter.rect_filled(place.expand2(vec2(m.u(0.1), 0.0)), m.u(0.12), back);
-        }
-        widgets::gear::label(&painter, cx, place, align, &text, 7, color);
+        let place = Rect::from_min_max(
+            pos2(area.center().x, reach.top() + m.u(0.1)),
+            pos2(area.right() + m.u(0.2), reach.top() + m.u(0.75)),
+        );
+        let color = ink.gamma_multiply(on);
+        widgets::gear::label(&painter, cx, place, Align2::RIGHT_CENTER, &text, 8, color);
     }
     actions
+}
+
+/// `HOLD` turned into the bend of the stage last touched, in the sixth knob's cell `rect`: a lit frame says that it is
+/// not its own self now. `None` where it stays `HOLD`.
+fn bend_knob(
+    ui: &mut Ui,
+    cx: &UiCtx,
+    window: Id,
+    rect: Rect,
+    row: usize,
+    slot: &mut SamplerSlot,
+    ink: Color32,
+) -> Option<Option<DrumsAction>> {
+    let (point, on) = recent_point(ui, window)?;
+    let stage = bend_of(point)?;
+    let m = cx.m;
+    let frame = rect.shrink(m.u(0.06));
+    let painter = ui.painter();
+    painter.rect_filled(frame, m.u(0.2), widgets::gear::floor(cx).gamma_multiply(on));
+    let edge = Stroke::new(m.t() * 0.6, ink.gamma_multiply(on));
+    painter.rect_stroke(frame, m.u(0.2), edge, StrokeKind::Inside);
+    let id = window.with(("bend", stage));
+    let c = Control {
+        gear: true,
+        label_color: Some(widgets::gear::ink(cx, 0.75)),
+        ..Control::new(id, rect, "CURVE", ink, engine::CURVE)
+    };
+    let text = |v: f32| match (200.0 * v - 100.0).round() {
+        0.0 => "0".to_owned(),
+        k => format!("{k:+.0}"),
+    };
+    let value = &mut slot.file.curves[stage];
+    let response = widgets::knob(ui, cx, &shown_below(c), value, text);
+    if response.is_pointer_button_down_on() || response.changed() {
+        touch_point(ui, window, point);
+    }
+    Some(
+        response
+            .changed()
+            .then_some(DrumsAction::Curve { slot: row, stage }),
+    )
 }
 
 /// Draws one strip control of slot `row`, with its parameter menu `menu`, and returns what it did.

@@ -883,6 +883,12 @@ fn write_slot(
     if let Some(color) = file.lane_color {
         writer.chunk(*b"HDCl", |writer| writer.raw(&color))?;
     }
+    // The bends of its envelope: an `HDCv` of three floats, only for one that was bent.
+    if file.curves != [honeydew_audio::drums::CURVE; 3] {
+        writer.chunk(*b"HDCv", |writer| {
+            file.curves.iter().try_for_each(|&curve| writer.f32(curve))
+        })?;
+    }
     // PTH1 holds only a shorthand into the content or user root, or a library folder's file by its own path
     // (`read::writable`); any other sample is not saved.
     if let Some(path) = file.path.as_ref().filter(|p| writable(p)) {

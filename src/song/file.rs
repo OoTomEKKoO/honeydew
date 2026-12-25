@@ -628,6 +628,8 @@ pub struct SlotFileState {
     pub pitch_semitones: f64,
     /// A drum lane's own colour as RGB (Honeydew's own, an `HDCl` in the slot); `None` for its type's.
     pub lane_color: Option<[u8; 3]>,
+    /// How the envelope's attack, decay and release bend, 0 … 1, 0.5 for a stage nobody bent (Honeydew's own, an `HDCv`).
+    pub curves: [f32; 3],
     /// An audio clip's warp markers and slices (Honeydew's own, an `HDWp` in the slot); `None` for a clip that has none.
     pub edit: Option<Box<ClipEdit>>,
     /// `STRC` / `STR1` as read, with the (mode, ratio, semitones) they gave; written back while that is unchanged.
@@ -663,6 +665,7 @@ impl Default for SlotFileState {
             stretch_ratio: 1.0,
             pitch_semitones: 0.0,
             lane_color: None,
+            curves: [honeydew_audio::drums::CURVE; 3],
             edit: None,
             raw_strc: Raw::default(),
             raw_str1: Raw::default(),

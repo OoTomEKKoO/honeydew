@@ -340,6 +340,7 @@ mod tests {
     #[test]
     fn the_feed_sets_gr_from_its_db_and_out_from_the_louder_channel() {
         let m = MeterSnapshot {
+            age: 0.0,
             peak_left: 0.25,
             peak_right: 0.5,
             gain_reduction_db: 20.0 * 2f32.log10(),
@@ -353,6 +354,7 @@ mod tests {
         // A silent feed is rest, so the meter comes to rest exactly; a bad value cannot stick.
         assert_eq!(Levels::target(MeterSnapshot::default()), REST);
         let bad = MeterSnapshot {
+            age: 0.0,
             peak_left: f32::NAN,
             peak_right: f32::NAN,
             gain_reduction_db: f32::NAN,
@@ -361,6 +363,7 @@ mod tests {
         assert_eq!(Levels::target(bad), REST);
         // The engine's residue (its anti-denormal 1e-30) is silence; an infinite peak is +12 dB, full reduction 0.
         let residue = MeterSnapshot {
+            age: 0.0,
             peak_left: 1e-30,
             peak_right: 1e-30,
             gain_reduction_db: 0.0,
@@ -368,6 +371,7 @@ mod tests {
         };
         assert_eq!(Levels::target(residue), REST);
         let wild = MeterSnapshot {
+            age: 0.0,
             peak_left: f32::INFINITY,
             peak_right: 0.0,
             gain_reduction_db: f32::INFINITY,

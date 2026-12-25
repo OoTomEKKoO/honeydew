@@ -27,12 +27,12 @@
 use std::sync::mpsc::{Receiver, TryRecvError};
 
 use eframe::egui::{self, Rect, UiBuilder, pos2, vec2};
-use honeydew_audio::device::{AudioCommand, ModuleMeter};
+use honeydew_audio::device::{AudioCommand, ModuleMeter, OutputSnapshot};
 
 use super::preset_picker::spawn;
 use super::{AppCtx, Nav, Overlay, View};
 use crate::app::TAP_GATE;
-use crate::audio_engine::settings::{SLOT_CUT_GROUP, SLOT_OVERLAP, SLOT_REVERSE};
+use crate::audio_engine::settings::{SLOT_CURVE, SLOT_CUT_GROUP, SLOT_OVERLAP, SLOT_REVERSE};
 use crate::audio_link::AudioLink;
 use crate::metrics::Metrics;
 use crate::project_files::PresetSource;
@@ -413,27 +413,32 @@ pub fn show(state: &mut State, ui: &mut egui::Ui, app: &mut AppCtx, channel: usi
         let color = drums::lane_color(kit, row);
         let read = sample_cache::reader(app.files);
         let wave = (kit.slots.get(row)).and_then(|s| app.audio.samples.waveform(s, &read));
+        let age =
+            (kit.slots.get(row)).map_or(0.0, |slot| slot_age(app.snapshot, channel, slot.file.id));
         // Without a sample the envelope runs over half a second.
         let time = match (&wave, kit.slots.get(row)) {
             (Some(wave), Some(slot)) if wave.data.frames() > 0 => {
-                let window = graph_lane::wave_seconds(wave, slot);
+                let window = graph_lane::wave_seconds(wave);
                 let stretch = crate::ui::audio_editor::stretch_of(slot);
                 drums::WaveTime {
                     window,
-                    sample: window * stretch / stretch.max(1.0),
+                    played: window * stretch,
+                    age,
                 }
             }
             _ => drums::WaveTime {
                 window: 0.5,
-                sample: 0.5,
+                played: 0.5,
+                age,
             },
         };
         let draw = |painter: &egui::Painter,
                     rect: Rect,
+                    span: egui::Rangef,
                     slot: &crate::song::SamplerSlot,
                     gain: &dyn Fn(f32) -> f32| {
             if let Some(wave) = &wave {
-                graph_lane::gear_wave(painter, rect, (wave, slot), color, gain, m);
+                graph_lane::gear_wave(painter, rect, span, (wave, slot), color, gain, m);
             }
         };
         let drums = &mut state.drums;
@@ -458,6 +463,13 @@ pub fn show(state: &mut State, ui: &mut egui::Ui, app: &mut AppCtx, channel: usi
             DrumsAction::Param { slot, param: index } => {
                 let slot = &kit.slots[slot];
                 send_slot_param(app.audio, channel, slot.file.id, index, slot.params[index]);
+                app.files.song_changed();
+                rack = true;
+            }
+            DrumsAction::Curve { slot, stage } => {
+                let file = &kit.slots[slot].file;
+                let key = SLOT_CURVE + stage as u32;
+                send_slot_setting(app.audio, channel, file.id, key, file.curves[stage]);
                 app.files.song_changed();
                 rack = true;
             }
@@ -852,6 +864,14 @@ fn slot_peaks(app: &AppCtx, channel: usize, kit: &DrumKit) -> Vec<[f32; 2]> {
             .map_or([0.0; 2], |m| [m.value.peak_left, m.value.peak_right])
     };
     kit.slots.iter().map(|slot| peak(slot.file.id)).collect()
+}
+
+/// How many seconds ago the newest hit of the slot with id `id` in `channel`'s kit that still sounds was; 0 with none.
+fn slot_age(snapshot: Option<&OutputSnapshot>, channel: usize, id: u32) -> f32 {
+    let snapshot = snapshot.filter(|s| !s.stream_failed && id > 0);
+    let meters = snapshot.map_or(&[][..], |s| &s.module_meters[..]);
+    let mine = |m: &&ModuleMeter| m.key.channel == channel && m.key.instance_id == -(id as i32);
+    meters.iter().find(mine).map_or(0.0, |m| m.value.age)
 }
 
 /// Stops every note the pads sound: the held pad's and the tapped pad's still in its gate.
