@@ -78,6 +78,14 @@ Branch `claude/exciting-johnson-fcsrtx`. Bilder der echten App: `cargo test --li
   - Runde Bildschirmecken (`src/corners.rs`, `HoneydewActivity.readCorners`, ab Android 12); auf dem Handy ungeprüft, die Cloud hat keine Ecken.
   - Leerer Clip öffnet groß (`fit_view` im Piano Roll); Tipp auf eine Spur ohne aktuellen Clip zeigt ihren ersten (`Clips::adopt_first`). Löschen des offenen Clips klappt den Editor weiter zu.
 - **NÄCHSTER BUILD, vom Besitzer schon gesetzt (25.12.):** SAMPLE-Seite im Drum-Editor: Beim Triggern fährt am Handy kein Playhead durch das Sample. Gewünscht ist **kein weißer Balken**: Die Wellenform selbst leuchtet an der gespielten Stelle auf und zieht einen Schweif nach.
+- **RÜCKMELDUNG zu „Feinschliff und Querformat“ (`6ca9be3`, Lauf 51769736378, CI grün):** Loop-Rand, Song-Teile, Transport, Drum-Block, Steps („wirklich sehr geil“), Pads, Klavier: „Passt so“. Zu ändern / dazu:
+  1. Lichtschweif in der Playlist: sichtbare Stufen, Playhead einen Hauch zu dick.
+  2. **Querformat im Drum-Editor kommt auf dem Handy gar nicht an** (Bedingung `beside` in `src/ui/views/drum_editor.rs`: Höhe < 20 U, außerdem nicht bei „Clip-Editor unten“).
+  3. SAMPLE-Fenster: Startpunkt lässt sich weit vor das Sample schieben; Absicht und Wirkung klären, sonst sauber machen.
+  4. Drum-Editor öffnet immer in der optimalen Höhe: alle Lanes perfekt im Bild, SAMPLE-Block ganz offen (3 Lanes = niedriger, 12 = Vollbild); das `+` muss dabei nicht sichtbar sein.
+  5. `+` im Drum-Editor schöner ins Interface einbauen; `+` in der Timeline sitzt versetzt zum Magnet darüber, soll zentriert und eingefasst sein.
+  6. Snake „funktioniert super“: Lanes wie Ratchet einzeln abschaltbar, Schlange dezenter, untere Auswahlmenüs etwas tiefer (gleichmäßiger Abstand).
+  7. Nächstes Thema: **Menüs und Browser**, zusammen mit den Verbesserungen in einem Build (zuerst Bilder).
 - **Später auf den Plan:** Theme-Editor überarbeiten (heute „fummelig und unklar“; soll einfach, aber tiefgreifend sein; alte Skins bleiben).
 - **Snake neu denken (erst Bilder):** Kern bleibt der bekannte Schlangen-Sequencer (4×4, Richtungen), dazu eigene kreative Ideen, ganz nach unseren Regeln. Custom: MAP-Knopf (Ziel antippen), Modulation am Zielregler sichtbar, nach dem Mappen sofort hörbar (heute sind alle Custom-Werte neutral, daher kein Effekt).
 - **Höhen-Regel präzisiert:** nur noch halbe Höhe (eine Einheit) oder doppelte (zwei Einheiten, wie Sting, weil mehrere Seiten). Module, die abweichen, später mit Ideen verdichten, z. B. Wavetable Osc auf halbe Höhe.
