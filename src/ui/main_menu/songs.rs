@@ -803,6 +803,10 @@ impl SongsTab {
                     .map(|t| (t, selected)),
                 bold: entry.is_folder,
                 mark: None,
+                gear: crate::ui::sheet::styled(cx),
+                lead: 0.0,
+                trail: 0.0,
+                light: None,
             };
             search_bar::paint_row(&painter, cx, rect, &look);
             // A right click, not egui's long touch (`secondary_clicked`): a touch's long press only selects.

@@ -65,7 +65,7 @@ pub fn label(
 }
 
 /// How wide `text` is at `pts` points.
-fn width(painter: &Painter, cx: &UiCtx, text: &str, pts: f32) -> f32 {
+pub fn width(painter: &Painter, cx: &UiCtx, text: &str, pts: f32) -> f32 {
     painter
         .layout_no_wrap(text.to_owned(), cx.m.font_id_pt(pts), Color32::PLACEHOLDER)
         .size()

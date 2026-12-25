@@ -459,8 +459,7 @@ impl MainMenu {
             if crate::ui::widgets::hovered(ui, &response) {
                 painter.rect_filled(cell, 0.0, text.gamma_multiply(TAB_HOVER_ALPHA));
             }
-            let current =
-                tab == self.tab || (tab, self.tab) == (Tab::Settings, Tab::ThemeCreator);
+            let current = tab == self.tab || (tab, self.tab) == (Tab::Settings, Tab::ThemeCreator);
             if rail && (current || response.is_pointer_button_down_on()) {
                 let light = current.then_some(crate::ui::sheet::LIGHT);
                 let key = cell.shrink(m.u(0.07));

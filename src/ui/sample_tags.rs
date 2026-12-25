@@ -206,6 +206,62 @@ pub(crate) fn shape_of(name: &str) -> Option<Shape> {
     }
 }
 
+/// The samples picked last, the latest first, kept in `sample_recent.json` in the user's folder: the browser's start page
+/// shows them.
+#[derive(Default)]
+pub(crate) struct Recent {
+    paths: Vec<std::path::PathBuf>,
+    file: Option<std::path::PathBuf>,
+    changed: bool,
+}
+
+impl Recent {
+    /// How many it keeps.
+    const KEPT: usize = 4;
+
+    /// The list kept in folder `dir`, without the files that are gone.
+    pub(crate) fn load(dir: Option<&std::path::Path>) -> Self {
+        let file = dir.map(|d| d.join("sample_recent.json"));
+        #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
+        let mut paths = Vec::new();
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(text) = file.as_ref().and_then(|f| std::fs::read_to_string(f).ok())
+            && let Ok(list) = serde_json::from_str::<Vec<std::path::PathBuf>>(&text)
+        {
+            paths = list;
+            paths.retain(|p| p.is_file());
+        }
+        Self {
+            paths,
+            file,
+            changed: false,
+        }
+    }
+
+    pub(crate) fn paths(&self) -> &[std::path::PathBuf] {
+        &self.paths
+    }
+
+    /// `path` was picked: it goes to the front.
+    pub(crate) fn add(&mut self, path: &std::path::Path) {
+        self.paths.retain(|p| p != path);
+        self.paths.insert(0, path.to_owned());
+        self.paths.truncate(Self::KEPT);
+        self.changed = true;
+    }
+
+    /// Writes the list, if it changed: once as the browser closes, not at each of the picks a finger runs through.
+    pub(crate) fn save(&mut self) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let (true, Some(file)) = (std::mem::take(&mut self.changed), &self.file)
+            && let Ok(text) = serde_json::to_string(&self.paths)
+        {
+            // A failure to write loses the list at the next start only.
+            let _ = std::fs::write(file, text);
+        }
+    }
+}
+
 /// The user's own choices of tag, by file path, kept in `sample_tags.json` in the user's folder (the names stay the
 /// automatic guess for every other sample, which costs next to nothing to work out, so nothing else is cached).
 #[derive(Default)]
@@ -280,6 +336,30 @@ impl TagIndex {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_last_picks_come_first_once_each_and_stay_for_the_next_start() {
+        let dir = std::env::temp_dir().join(format!("honeydew-recent-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = |n: usize| dir.join(format!("{n}.wav"));
+        for n in 0..6 {
+            std::fs::write(file(n), "x").unwrap();
+        }
+        let mut recent = Recent::load(Some(&dir));
+        for n in [0, 1, 2, 3, 4, 3] {
+            recent.add(&file(n));
+        }
+        assert_eq!(recent.paths(), [file(3), file(4), file(2), file(1)]);
+        recent.save();
+        std::fs::remove_file(file(4)).unwrap();
+        let next = Recent::load(Some(&dir));
+        assert_eq!(
+            next.paths(),
+            [file(3), file(2), file(1)],
+            "a file gone is left out"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn names_of_the_imported_libraries_get_their_tag() {

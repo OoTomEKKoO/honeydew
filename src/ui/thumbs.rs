@@ -1,0 +1,169 @@
+//! The small waveforms the sample browser shows before its names: each file's outline and length, read on a worker of
+//! their own while the row is in view, and kept while the app runs. The rows asked for last come first, so that a list
+//! flung past reads what it stops at, not what it passed. The web has no threads: it shows none.
+
+use std::path::Path;
+use std::sync::Arc;
+
+/// How many columns an outline has.
+pub(crate) const COLUMNS: usize = 32;
+
+/// A file's outline, each column's peak from 0 to 255 of the loudest, and its length in seconds.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Thumb {
+    pub peaks: [u8; COLUMNS],
+    pub seconds: f32,
+}
+
+impl Thumb {
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    fn of(data: &honeydew_audio::sample::SampleData) -> Self {
+        let frames = data.left.len();
+        let mut peaks = [0.0_f32; COLUMNS];
+        for (i, peak) in peaks.iter_mut().enumerate() {
+            let at = |k: usize| k * frames / COLUMNS;
+            for side in [Some(&data.left), data.right.as_ref()]
+                .into_iter()
+                .flatten()
+            {
+                *peak = (side[at(i)..at(i + 1)].iter()).fold(*peak, |p, v| p.max(v.abs()));
+            }
+        }
+        let loudest = peaks.iter().copied().fold(1e-6, f32::max);
+        Self {
+            peaks: peaks.map(|p| (p / loudest * 255.0).round() as u8),
+            seconds: frames as f32 / data.sample_rate.max(1) as f32,
+        }
+    }
+}
+
+/// `seconds` as a row shows them.
+pub(crate) fn length(seconds: f32) -> String {
+    match seconds {
+        s if s < 10.0 => format!("{s:.2} s"),
+        s if s < 60.0 => format!("{s:.1} s"),
+        s => format!("{}:{:02}", s as u32 / 60, s as u32 % 60),
+    }
+}
+
+/// The outline of the file at `path`, once it is known: the first call asks for it.
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn get(_: &eframe::egui::Context, _: &Path) -> Option<Arc<Thumb>> {
+    None
+}
+
+/// The outline of the file at `path`, once it is known: the first call asks for it.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn get(ctx: &eframe::egui::Context, path: &Path) -> Option<Arc<Thumb>> {
+    let mut state = worker::STATE.lock().ok()?;
+    if let Some(known) = state.known.get(path) {
+        return known.clone();
+    }
+    state.wanted.retain(|p| p != path);
+    state.wanted.push(path.to_owned());
+    if !std::mem::replace(&mut state.running, true) {
+        let ctx = ctx.clone();
+        let spawned = std::thread::Builder::new()
+            .name("thumbs".into())
+            .spawn(move || worker::run(&ctx));
+        state.running = spawned.is_ok();
+    }
+    None
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+mod worker {
+    use std::collections::HashMap;
+    use std::path::{Path, PathBuf};
+    use std::sync::{Arc, LazyLock, Mutex};
+
+    use super::Thumb;
+
+    /// A larger file has no outline: it would take the worker seconds and the phone its memory.
+    const LARGEST: u64 = 16 << 20;
+    /// How many rows wait at the most, and how many outlines are kept.
+    const WAITING: usize = 48;
+    const KEPT: usize = 8000;
+
+    #[derive(Default)]
+    pub(super) struct State {
+        /// `None`: the file has none (it does not decode, or is too large).
+        pub known: HashMap<PathBuf, Option<Arc<Thumb>>>,
+        /// The one asked for last is read first.
+        pub wanted: Vec<PathBuf>,
+        pub running: bool,
+    }
+
+    pub(super) static STATE: LazyLock<Mutex<State>> = LazyLock::new(Mutex::default);
+
+    fn read(path: &Path) -> Option<Arc<Thumb>> {
+        if std::fs::metadata(path).ok()?.len() > LARGEST {
+            return None;
+        }
+        let data = honeydew_audio::sample::decode(&std::fs::read(path).ok()?).ok()?;
+        Some(Arc::new(Thumb::of(&data)))
+    }
+
+    /// Reads what is wanted until nothing is.
+    pub(super) fn run(ctx: &eframe::egui::Context) {
+        loop {
+            let next = {
+                let Ok(mut state) = STATE.lock() else {
+                    return;
+                };
+                let old = state.wanted.len().saturating_sub(WAITING);
+                state.wanted.drain(..old);
+                let next = state.wanted.pop();
+                state.running = next.is_some();
+                next
+            };
+            let Some(path) = next else {
+                return;
+            };
+            let thumb = read(&path);
+            if let Ok(mut state) = STATE.lock() {
+                if state.known.len() >= KEPT {
+                    state.known.clear();
+                }
+                state.known.insert(path, thumb);
+            }
+            ctx.request_repaint();
+            // The song's own threads come first.
+            std::thread::sleep(std::time::Duration::from_millis(4));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_outline_has_the_loudest_column_full_and_the_files_length() {
+        let left: Vec<f32> = (0..3200)
+            .map(|i| if i < 1600 { 0.5 } else { 0.25 })
+            .collect();
+        let data = honeydew_audio::sample::SampleData {
+            sample_rate: 1600,
+            left: left.into(),
+            right: None,
+            meta: Default::default(),
+        };
+        let thumb = Thumb::of(&data);
+        assert_eq!((thumb.peaks[0], thumb.peaks[COLUMNS - 1]), (255, 128));
+        assert_eq!(thumb.seconds, 2.0);
+        assert_eq!(length(thumb.seconds), "2.00 s");
+        assert_eq!(length(75.0), "1:15");
+    }
+
+    #[test]
+    fn a_file_shorter_than_the_outline_has_one_too() {
+        let data = honeydew_audio::sample::SampleData {
+            sample_rate: 44_100,
+            left: vec![1.0; 3].into(),
+            right: None,
+            meta: Default::default(),
+        };
+        assert!(Thumb::of(&data).peaks.contains(&255));
+    }
+}

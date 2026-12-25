@@ -55,6 +55,7 @@ pub fn show(state: &mut State, ui: &mut egui::Ui, app: &mut AppCtx, channel: usi
                 picked: false,
                 mark: None,
                 accent: None,
+                file: None,
             })
             .collect()
     });

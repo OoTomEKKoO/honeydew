@@ -101,6 +101,22 @@ pub struct State {
     pub(crate) replace: Option<Replace>,
     /// A module's last pick that landed, which its picker's close loads ([`show_module`]).
     last: Option<(PathBuf, Box<Decoded>)>,
+    /// A picture draws the picker in a context of its own, whose passes count from 0: it is no new opening.
+    #[cfg(test)]
+    visited: bool,
+}
+
+impl State {
+    /// The open picker, for a picture: at `file`, whose waveform is on the strip.
+    #[cfg(test)]
+    pub(crate) fn visit(&mut self, files: &ProjectFiles, file: &Path) {
+        self.visited = true;
+        let picker = self.picker.as_mut().expect("open");
+        picker.reveal(&*files.sample_library(), file);
+        let bytes = std::fs::read(file).expect("the file");
+        let data = Arc::new(honeydew_audio::sample::decode(&bytes).expect("audio"));
+        show_strip(picker, file, Some(Waveform::new(data)));
+    }
 }
 
 /// `Replace sample...`'s pick ([`show_replace`]): the clip whose sample it replaces, the file and its tempo.
@@ -137,6 +153,11 @@ impl State {
 /// does.
 fn opening(state: &mut State, ui: &egui::Ui) -> bool {
     let pass = ui.ctx().cumulative_pass_nr();
+    #[cfg(test)]
+    if state.visited {
+        state.pass = pass;
+        return false;
+    }
     if !crate::ui::file_drag::continuing(ui.ctx(), state.pass) {
         state.picker = None;
         (state.made, state.picked, state.last) = (None, None, None);
@@ -560,8 +581,17 @@ pub fn show(
         let row = load_sample(&mut kit, at, path, files)?;
         Some(PickFor::Pad(kit.slots.swap_remove(row)))
     };
+    // The title says which pad the pick is for.
+    let whose = at.and_then(|row| {
+        let kit = kit?;
+        let name = kit.slots.get(row)?.display_name().to_owned();
+        Some((name, crate::ui::drums::lane_color(kit, row)))
+    });
     let make = |files: &ProjectFiles| {
         let mut picker = picker(files);
+        if let Some((name, color)) = &whose {
+            picker.for_what("Load sample", name, *color);
+        }
         if let Some(file) = &start {
             picker.reveal(&*files.sample_library(), file);
         }

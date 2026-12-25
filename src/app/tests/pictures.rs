@@ -262,3 +262,79 @@ fn the_settings_are_written_as_pictures() {
         });
     }
 }
+
+/// The sample browser over a user folder with real files: its start page, a folder with its pick playing, and the same
+/// pulled up and with the phone held sideways.
+#[test]
+fn the_sample_browser_is_written_as_pictures() {
+    let user = std::env::temp_dir().join(format!("honeydew-browser-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&user);
+    let folder = user.join("My Samples").join("Garage Drums");
+    for name in [
+        "Garage Drums",
+        "Vocals",
+        "Field recordings",
+        "Bass one shots",
+    ] {
+        std::fs::create_dir_all(user.join("My Samples").join(name)).unwrap();
+    }
+    let names = [
+        "Kick deep 01",
+        "Kick punchy",
+        "Snare tight",
+        "Clap room",
+        "Hat closed 3",
+        "Hat open long",
+        "Perc wood",
+        "Bass stab C",
+        "Loop shuffle 132",
+        "Vocal chop a very long name that does not fit",
+    ];
+    let mut paths = Vec::new();
+    for (n, name) in names.iter().enumerate() {
+        // A burst that dies away, each file its own length and shape.
+        let samples: Vec<i16> = (0..4000 + 5000 * n)
+            .map(|i| {
+                let t = i as f32 / 44_100.0;
+                let hit = (t * (8.0 + n as f32)) % 1.0;
+                let env = (-(6.0 + 3.0 * (n % 4) as f32) * hit).exp();
+                ((t * 900.0 * (1 + n) as f32).sin() * env * 30_000.0) as i16
+            })
+            .collect();
+        let path = folder.join(format!("{name}.wav"));
+        std::fs::write(&path, crate::sample_cache::tests::wav(&samples)).unwrap();
+        paths.push(path);
+    }
+    let recent = serde_json::to_string(&paths[..4]).unwrap();
+    std::fs::write(user.join("sample_recent.json"), recent).unwrap();
+    for (name, wide, at) in [
+        ("browser_start", false, None),
+        ("browser_folder", false, Some(1)),
+        ("browser_wide", true, Some(1)),
+    ] {
+        let mut rig = rig();
+        if wide {
+            rig.screen = vec2(1880.0, 860.0);
+        }
+        song(&mut rig);
+        rig.app.theme.options.roomy_menus = true;
+        rig.app.files = crate::project_files::ProjectFiles::on_disk(&user);
+        rig.app.navigate(Nav::Open(Overlay::SamplePicker {
+            channel: 1,
+            pad: Some(0),
+        }));
+        for _ in 0..12 {
+            rig.frame(vec![]);
+        }
+        if let Some(n) = at {
+            let app = &mut rig.app;
+            app.slots.sample_picker.visit(&app.files, &paths[n]);
+        }
+        for _ in 0..40 {
+            rig.frame(vec![]);
+            std::thread::sleep(std::time::Duration::from_millis(8));
+        }
+        picture(&mut rig, name);
+    }
+    std::fs::remove_dir_all(&user).unwrap();
+}

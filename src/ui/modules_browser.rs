@@ -27,6 +27,8 @@
 //!
 //! The panel itself, `SidePanel`, is shared with the preset picker ([`crate::ui::preset_picker`]).
 
+mod look;
+
 use eframe::egui::text::{CCursor, CCursorRange};
 use eframe::egui::text_edit::TextEditState;
 use eframe::egui::{
@@ -41,12 +43,12 @@ use crate::params::{self, Role};
 use crate::song::{ModuleInstance, Rack, SynthKind};
 use crate::theme::DISABLED_ALPHA;
 use crate::ui::buttons::{close_x, outline_circle_button};
-use crate::ui::picker_preview::{Audition, KEYS_H, KeyStrip, STRIP_H, SampleStrip};
+use crate::ui::picker_preview::{Audition, GEAR_STRIP_H, KEYS_H, KeyStrip, STRIP_H, SampleStrip};
 use crate::ui::popup::{PopupItem, PopupResult};
 use crate::ui::preset_picker::{modal, natural};
 use crate::ui::search_bar::{self, Mark, RowLook, SearchBar};
-use crate::ui::widgets::{shrink, truncated, truncated_bold};
-use crate::ui::{Finger, UiCtx, anim, fingers, focus, focus_lost, scroller};
+use crate::ui::widgets::{gear, shrink, truncated, truncated_bold};
+use crate::ui::{Finger, UiCtx, anim, fingers, focus, focus_lost, scroller, sheet};
 use honeydew_audio::lemon;
 
 use Entry::Module as M;
@@ -702,6 +704,7 @@ impl ModulesBrowser {
                 picked,
                 mark: None,
                 accent: None,
+                file: None,
             };
             if start && open.is_none() {
                 // The start page: the actions, then the categories as tiles, two to a line.
@@ -797,7 +800,8 @@ impl ModulesBrowser {
             }
             // `Sort`, the one button the panel hands back.
             PanelClick::Button(i) => {
-                self.sort_menu = Some(layout(ctx.content_rect(), 1.0, cx.m).button(i));
+                let edge = || layout(ctx.content_rect(), 1.0, cx.m).button(i);
+                self.sort_menu = Some(self.panel.menu_at().unwrap_or_else(edge));
                 None
             }
             // The browser asks for no name and has no select mode.
@@ -914,6 +918,8 @@ pub(crate) struct PanelRow<'a, T> {
     pub mark: Option<Mark<'a>>,
     /// A colour stripe at its left edge (a category's colour in a search result), a tile's colour.
     pub accent: Option<Color32>,
+    /// The audio file it is: the app's look shows its outline and length ([`crate::ui::thumbs`]).
+    pub file: Option<&'a std::path::Path>,
 }
 
 /// What the user clicked in the panel this frame.
@@ -986,6 +992,17 @@ pub(crate) struct SidePanel {
     crumb_path: String,
     /// A category was opened (+1) or left (-1) at this input time: the rows glide in from that side (owner 12.12.).
     slide: Option<(f64, f32)>,
+    /// The app's look: a browser that opens at half the window's height.
+    half: look::Half,
+    /// What a pick is for: the title in the panel's place, whose it is, and that one's colour.
+    pub purpose: Option<(String, String, Color32)>,
+    /// Where the menu of the button tapped last goes, in the app's look.
+    menu_at: Option<Pos2>,
+}
+
+/// The sample strip's height in U; the app's look gives it a taller waveform and a play key.
+fn strip_h(gear: bool) -> f32 {
+    if gear { GEAR_STRIP_H } else { STRIP_H }
 }
 
 /// How long (seconds) the rows glide in after a category opens or closes.
@@ -1146,12 +1163,23 @@ impl SidePanel {
         if p < 1.0 {
             ctx.request_repaint();
         }
+        let gear = sheet::styled(cx);
         // Laid out at rest: the touch handlers never check the animation. Only the drawing slides (below).
-        let at = layout(screen, 1.0, m);
-        let dx = layout(screen, p, m).panel.left() - at.panel.left();
+        let at = match gear {
+            true => self.gear_layout(ctx, screen, chrome, m),
+            false => layout(screen, 1.0, m),
+        };
+        // From the left; a browser that is a sheet, from below.
+        let half = gear && self.is_half(screen);
+        let slide = match half {
+            true => vec2(0.0, m.round_px((1.0 - p) * at.panel.height())),
+            false => vec2(m.round_px((p - 1.0) * at.panel.width()), 0.0),
+        };
+        // A sheet at half height leaves what is over it readable.
+        let dim = if half { 0.25 } else { anim::DIM_ALPHA };
         // The dim, straight into the backdrop's layer: egui shows it even in the frame it first lays the area out.
         ctx.layer_painter(LayerId::new(Order::Middle, id.with("backdrop")))
-            .rect_filled(screen, 0.0, anim::dim(ink, anim::DIM_ALPHA * p));
+            .rect_filled(screen, 0.0, anim::dim(ink, dim * p));
 
         // The popup's backdrop (popup.rs): below the panel, above the screens.
         let backdrop = crate::ui::backdrop(ctx, id);
@@ -1220,6 +1248,10 @@ impl SidePanel {
         }
         let search = (chrome.buttons.iter())
             .any(|b| matches!(b, SideButton::Search | SideButton::SearchLine));
+        // The app's look has the search line always in sight.
+        if gear && search {
+            self.search.show_idle();
+        }
         let free = self.prompt.is_none() && !chrome.popup;
         if search && free && self.search.start_key(ctx, browser_id, field) {
             self.refreshed();
@@ -1241,40 +1273,48 @@ impl SidePanel {
                 // The whole panel, so it swallows the clicks that hit no control.
                 ui.allocate_exact_size(at.panel.size(), Sense::hover());
                 let painter = ui.painter().clone();
-                painter.rect_filled(at.panel, 0.0, c.menu_fill.to_color32());
-                // The header's text runs up to the close X: the title at the root, the breadcrumb in a folder (its
-                // leading spaces clear the Back arrow).
-                let close_left = at.close.x - m.u(CLOSE_W / 2.0);
-                let title = Rect::from_x_y_ranges(
-                    at.panel.left() + m.u(PAD_X)..=close_left - m.u(PAD_X),
-                    at.header.y_range(),
-                );
-                let (font, left) = (m.font_id(FontSize::Pt18), Align2::LEFT_CENTER);
-                if chrome.back {
-                    if let Some(part) = self.crumbs(ui, &painter, title, chrome, text, id, m) {
-                        crate::haptics::fine(ui.ctx());
-                        click = Some(PanelClick::Crumb(part));
+                if gear {
+                    if self.head(ui, cx, &at, chrome, screen) {
+                        click = Some(PanelClick::Close);
                     }
                 } else {
-                    truncated(&painter, title, left, chrome.title, font, text, TAIL_K);
-                }
-                let px = 1.0 / m.ppp();
-                let line = at.header.with_min_y(at.header.bottom() - px);
-                painter.rect_filled(line, 0.0, text);
-                // The shared close X on the panel's `menuFill`.
-                let cell = Rect::from_center_size(at.close, vec2(m.u(CLOSE_W), m.u(CLOSE_W)));
-                let surface = (c.menu_fill.to_color32(), 0.5);
-                let close = close_x(ui, cx, id.with("close"), cell, surface, CLOSE_ICON);
-                if close.clicked() {
-                    crate::haptics::strong(ui.ctx());
-                    click = Some(PanelClick::Close);
-                }
-                if chrome.back {
-                    let back = ui.interact(at.back, id.with("back"), Sense::click());
-                    draw_icon(&painter, at.back, IconId::Previous, text, BACK_ICON, m);
-                    if back.clicked() {
+                    painter.rect_filled(at.panel, 0.0, c.menu_fill.to_color32());
+                    // The header's text runs up to the close X: the title at the root, the breadcrumb in a folder (its
+                    // leading spaces clear the Back arrow).
+                    let close_left = at.close.x - m.u(CLOSE_W / 2.0);
+                    let title = Rect::from_x_y_ranges(
+                        at.panel.left() + m.u(PAD_X)..=close_left - m.u(PAD_X),
+                        at.header.y_range(),
+                    );
+                    let (font, left) = (m.font_id(FontSize::Pt18), Align2::LEFT_CENTER);
+                    if chrome.back {
+                        if let Some(part) =
+                            self.crumbs(ui, &painter, title, chrome, text, (id, false), m)
+                        {
+                            crate::haptics::fine(ui.ctx());
+                            click = Some(PanelClick::Crumb(part));
+                        }
+                    } else {
+                        truncated(&painter, title, left, chrome.title, font, text, TAIL_K);
+                    }
+                    let px = 1.0 / m.ppp();
+                    let line = at.header.with_min_y(at.header.bottom() - px);
+                    painter.rect_filled(line, 0.0, text);
+                    // The shared close X on the panel's `menuFill`.
+                    let cell = Rect::from_center_size(at.close, vec2(m.u(CLOSE_W), m.u(CLOSE_W)));
+                    let surface = (c.menu_fill.to_color32(), 0.5);
+                    let close = close_x(ui, cx, id.with("close"), cell, surface, CLOSE_ICON);
+                    if close.clicked() {
                         crate::haptics::strong(ui.ctx());
-                        click = Some(PanelClick::Back);
+                        click = Some(PanelClick::Close);
+                    }
+                    if chrome.back {
+                        let back = ui.interact(at.back, id.with("back"), Sense::click());
+                        draw_icon(&painter, at.back, IconId::Previous, text, BACK_ICON, m);
+                        if back.clicked() {
+                            crate::haptics::strong(ui.ctx());
+                            click = Some(PanelClick::Back);
+                        }
                     }
                 }
 
@@ -1285,7 +1325,11 @@ impl SidePanel {
                 let d = m.u(BUTTON_D);
                 // The `Search` button is not drawn where the line is always in sight; the buttons below it move up.
                 let mut slot = 0;
-                for (i, &button) in chrome.buttons.iter().enumerate() {
+                if gear && let Some(i) = self.foot(ui, cx, &at, chrome) {
+                    click = Some(PanelClick::Button(i));
+                }
+                let round = if gear { &[] } else { chrome.buttons };
+                for (i, &button) in round.iter().enumerate() {
                     let (label, icon, enabled) = match button {
                         SideButton::SearchLine => continue,
                         SideButton::Search if self.search.always() => continue,
@@ -1343,17 +1387,26 @@ impl SidePanel {
                 let mut list = at.list;
                 // The sample strip takes the panel's bottom; the list shrinks by its height.
                 if let Some(strip) = &mut self.sample {
-                    list.max.y -= m.u(STRIP_H);
-                    strip.show(ui, cx, at.panel, id);
+                    let over = at.panel.with_max_y(at.list.bottom());
+                    list.max.y -= m.u(strip_h(gear));
+                    strip.show(ui, cx, over, id);
                 }
                 // As do the keys.
                 if let Some(keys) = &mut self.keys {
                     list.max.y -= m.u(KEYS_H);
-                    keys.show(ui, cx, at.panel, id);
+                    keys.show(ui, cx, at.panel.with_max_y(at.list.bottom()), id);
                 }
                 if self.search.shown() {
-                    list.min.y += m.u(search_bar::DROP);
-                    if self.search.show(ui, cx, field, browser) {
+                    let edited = if gear {
+                        let line = list.with_max_y(list.top() + m.u(1.45));
+                        list.min.y = line.bottom() + m.u(0.15);
+                        let line = line.shrink2(vec2(m.u(look::EDGE), 0.0));
+                        self.search.show_in(ui, cx, field, line)
+                    } else {
+                        list.min.y += m.u(search_bar::DROP);
+                        self.search.show(ui, cx, field, browser)
+                    };
+                    if edited {
                         self.refreshed();
                     }
                 }
@@ -1361,12 +1414,21 @@ impl SidePanel {
                 if !chrome.chips.is_empty() {
                     // One line of chips, each as wide as its word needs. They come in pages: as many as fit whole;
                     // a swipe sideways turns to the next page with one haptic click, sliding (owner, 12.12.).
-                    let (chip_h, gap) = (m.u(CHIP_H), m.u(0.3));
+                    let (chip_h, gap) = match gear {
+                        true => (m.u(1.3), m.u(0.16)),
+                        false => (m.u(CHIP_H), m.u(0.3)),
+                    };
                     let strip = list.with_max_y(list.top() + chip_h + 2.0 * gap);
                     list.min.y = strip.bottom();
                     let strip_painter = ui.painter_at(strip);
-                    let font = m.font_id(FontSize::Pt10);
-                    let (pad, side) = (m.u(0.7), m.u(search_bar::ROW_PAD_U));
+                    let font = match gear {
+                        true => m.font_id_pt(9.0),
+                        false => m.font_id(FontSize::Pt10),
+                    };
+                    let (pad, side) = match gear {
+                        true => (m.u(0.5), m.u(look::EDGE)),
+                        false => (m.u(0.7), m.u(search_bar::ROW_PAD_U)),
+                    };
                     let widths: Vec<f32> = (chrome.chips.iter())
                         .map(|chip| {
                             let galley =
@@ -1434,30 +1496,52 @@ impl SidePanel {
                         if pill.right() < strip.left() || pill.left() > strip.right() {
                             continue;
                         }
-                        let radius = search_bar::corner(m);
-                        // Every chip is filled with its colour; a lit one is full and ringed, the others softer.
-                        let ink_color = search_bar::ink_on(chip.color);
-                        let fill = match chip.on {
-                            true => chip.color,
-                            false => chip.color.gamma_multiply(CHIP_OFF_ALPHA),
-                        };
-                        strip_painter.rect_filled(pill, radius, fill);
-                        if chip.on {
-                            let ring = eframe::egui::Stroke::new(3.0_f32, text);
-                            strip_painter.rect_stroke(
-                                pill,
-                                radius,
-                                ring,
-                                eframe::egui::StrokeKind::Inside,
+                        if gear {
+                            // A key with its category's light under the word; lit, it stands out.
+                            if chip.on {
+                                gear::raised(&strip_painter, cx, pill, Some(chip.color));
+                            } else {
+                                gear::glass(&strip_painter, cx, pill, m.u(0.2));
+                                let bar = Rect::from_center_size(
+                                    pos2(pill.center().x, pill.bottom() - m.u(0.15)),
+                                    vec2(pill.width() - m.u(0.5), m.u(0.07)),
+                                );
+                                let light = chip.color.gamma_multiply(0.75);
+                                strip_painter.rect_filled(bar, bar.height() / 2.0, light);
+                            }
+                            strip_painter.text(
+                                pill.center() - vec2(0.0, m.u(0.05)),
+                                Align2::CENTER_CENTER,
+                                chip.label,
+                                font.clone(),
+                                gear::ink(cx, if chip.on { 1.0 } else { 0.8 }),
+                            );
+                        } else {
+                            let radius = search_bar::corner(m);
+                            // Every chip is filled with its colour; a lit one is full and ringed, the others softer.
+                            let ink_color = search_bar::ink_on(chip.color);
+                            let fill = match chip.on {
+                                true => chip.color,
+                                false => chip.color.gamma_multiply(CHIP_OFF_ALPHA),
+                            };
+                            strip_painter.rect_filled(pill, radius, fill);
+                            if chip.on {
+                                let ring = eframe::egui::Stroke::new(3.0_f32, text);
+                                strip_painter.rect_stroke(
+                                    pill,
+                                    radius,
+                                    ring,
+                                    eframe::egui::StrokeKind::Inside,
+                                );
+                            }
+                            strip_painter.text(
+                                pill.center(),
+                                Align2::CENTER_CENTER,
+                                chip.label,
+                                font.clone(),
+                                ink_color,
                             );
                         }
-                        strip_painter.text(
-                            pill.center(),
-                            Align2::CENTER_CENTER,
-                            chip.label,
-                            font.clone(),
-                            ink_color,
-                        );
                         let response = crate::ui::focus::interact(
                             ui,
                             pill.intersect(strip),
@@ -1468,6 +1552,24 @@ impl SidePanel {
                             crate::haptics::fine(ui.ctx());
                             click = Some(PanelClick::Button(chrome.buttons.len() + k));
                         }
+                    }
+                }
+
+                if gear && chrome.back {
+                    // The path on a line of its own, after the key that leads one folder up.
+                    let line = list.with_max_y(list.top() + m.u(look::PATH));
+                    list.min.y = line.bottom();
+                    if self.up_key(ui, cx, id, line) {
+                        click = Some(PanelClick::Back);
+                    }
+                    let path = Rect::from_x_y_ranges(
+                        line.left() + m.u(look::EDGE + 1.5)..=line.right() - m.u(look::EDGE),
+                        line.y_range(),
+                    );
+                    if let Some(part) = self.crumbs(ui, &painter, path, chrome, text, (id, true), m)
+                    {
+                        crate::haptics::fine(ui.ctx());
+                        click = Some(PanelClick::Crumb(part));
                     }
                 }
 
@@ -1536,9 +1638,13 @@ impl SidePanel {
                             content_h += tile_h;
                         }
                         _ => {
+                            let h = match row.kind {
+                                RowKind::Section if gear => m.round_px(row_h * look::HEADING),
+                                _ => row_h,
+                            };
                             tops.push(content_h);
-                            heights.push(row_h);
-                            content_h += row_h;
+                            heights.push(h);
+                            content_h += h;
                         }
                     }
                 }
@@ -1625,8 +1731,19 @@ impl SidePanel {
                         select: None,
                         bold: false,
                         mark: row.mark,
+                        gear,
+                        lead: 0.0,
+                        trail: 0.0,
+                        light: row.accent,
                     };
                     match row.kind {
+                        RowKind::Section if gear => {
+                            let label = rect.with_min_x(rect.left() + m.u(look::EDGE + 0.1));
+                            let left = Align2::LEFT_CENTER;
+                            let (name, ink) = (row.name.to_uppercase(), gear::ink(cx, 0.55));
+                            gear::label(&painter, cx, label, left, &name, 8, ink);
+                            continue;
+                        }
                         RowKind::Section => {
                             painter.rect_filled(rect, 0.0, text.gamma_multiply(SECTION_ALPHA));
                             let label = rect.with_min_x(rect.left() + m.u(SECTION_PAD));
@@ -1652,6 +1769,41 @@ impl SidePanel {
                                 vec2(w, rect.height() - gap),
                             );
                             let color = row.accent.unwrap_or(text);
+                            if gear {
+                                let gap = m.u(0.2);
+                                let edge = m.u(look::EDGE);
+                                let w = (rect.width() - 2.0 * edge - gap) / 2.0;
+                                let x = rect.left() + edge + if right { w + gap } else { 0.0 };
+                                let tile = Rect::from_min_size(
+                                    pos2(x, rect.top() + gap / 2.0),
+                                    vec2(w, rect.height() - gap),
+                                );
+                                let response = crate::ui::focus::interact(
+                                    ui,
+                                    tile.intersect(list),
+                                    id.with(("tile", i)),
+                                    Sense::click(),
+                                );
+                                let count = match row.mark {
+                                    Some(Mark::Ext(count)) if row.file.is_none() => Some(count),
+                                    _ => None,
+                                };
+                                let shown = look::Tile {
+                                    name: row.name,
+                                    sub: row.sub,
+                                    count,
+                                    file: row.file,
+                                    folder: row.folder,
+                                    color: row.accent.unwrap_or(look::FOLDER),
+                                    down: response.is_pointer_button_down_on(),
+                                };
+                                look::tile(&painter, cx, tile, &shown);
+                                if response.clicked() {
+                                    crate::haptics::fine(ui.ctx());
+                                    click = Some(PanelClick::Row(pick));
+                                }
+                                continue;
+                            }
                             painter.rect_filled(tile, m.u(TILE_RADIUS), color);
                             let pad = m.u(0.7);
                             let title = Rect::from_x_y_ranges(
@@ -1830,7 +1982,59 @@ impl SidePanel {
                     if compact && matches!(row.kind, RowKind::Enabled(_) | RowKind::Selected(_)) {
                         look.font = COLOR_ROW_FONT;
                     }
+                    // The app's look: a picture before the name, and a sample's length after it.
+                    let pictured = gear && (row.folder || row.file.is_some());
+                    let playing = look.current && row.file.is_some();
+                    if pictured {
+                        look.lead = match row.folder {
+                            true => 1.1,
+                            false => look::PICTURE + 0.3,
+                        };
+                        if row.file.is_some() {
+                            look.trail = if playing { 3.1 } else { 2.0 };
+                            // Its length says more than its type.
+                            look.mark = look.mark.filter(|k| !matches!(k, Mark::Ext(_)));
+                        }
+                    }
                     search_bar::paint_row(&painter, cx, text_rect, &look);
+                    if pictured {
+                        let shift = look.select.map_or(0.0, |(t, _)| m.u(0.75) * t);
+                        let x = rect.left() + m.u(search_bar::ROW_PAD_U) + shift;
+                        let seat = Rect::from_min_size(
+                            pos2(x, rect.top() + m.u(0.32)),
+                            vec2(m.u(look.lead - 0.3), rect.height() - m.u(0.64)),
+                        );
+                        let quiet = gear::ink(cx, 0.4);
+                        if let Some(file) = row.file {
+                            let color = match (row.accent, look.current) {
+                                (Some(c), true) => c,
+                                (Some(c), false) => c.gamma_multiply(0.7),
+                                (None, true) => sheet::LIGHT,
+                                (None, false) => quiet,
+                            };
+                            let seconds = look::wave(&painter, seat, file, color);
+                            let mut end = Rect::from_x_y_ranges(
+                                rect.right() - m.u(look.trail + 0.4)..=rect.right() - m.u(0.6),
+                                rect.y_range(),
+                            );
+                            if playing {
+                                let at = pos2(end.right() - m.u(0.4), rect.center().y);
+                                let ring = eframe::egui::Stroke::new(m.t() * 0.6, text);
+                                painter.circle_stroke(at, m.u(0.45), ring);
+                                let icon = Rect::from_center_size(at, vec2(m.u(0.8), m.u(0.8)));
+                                draw_icon(&painter, icon, IconId::Play, text, 0.55, m);
+                                end.max.x -= m.u(1.1);
+                            }
+                            if let Some(seconds) = seconds {
+                                let length = crate::ui::thumbs::length(seconds);
+                                let ink = gear::ink(cx, 0.5);
+                                let right = Align2::RIGHT_CENTER;
+                                gear::label(&painter, cx, end, right, &length, 8, ink);
+                            }
+                        } else {
+                            look::folder(&painter, m, seat, row.accent.unwrap_or(quiet));
+                        }
+                    }
                 }
                 focus::close(ctx, rows_id);
                 // The loading pulse over the picked row, the audition strip's or not (a Slicer's or a sample picker's
@@ -1897,7 +2101,7 @@ impl SidePanel {
         // The slide, on what the panel drew this frame (its layer only).
         ctx.transform_layer_shapes(
             LayerId::new(Order::Foreground, id),
-            TSTransform::from_translation(vec2(dx, 0.0)),
+            TSTransform::from_translation(slide),
         );
         if click.is_some() {
             // Nothing else redraws the screen without the panel, or with its new rows.
@@ -1933,14 +2137,22 @@ impl SidePanel {
         area: Rect,
         chrome: &Chrome,
         text: Color32,
-        id: Id,
+        (id, small): (Id, bool),
         m: &Metrics,
     ) -> Option<usize> {
         use eframe::egui::TextFormat;
         use eframe::egui::text::{CCursor, LayoutJob};
-        let lead = chrome.title.len() - chrome.title.trim_start().len();
+        // The line of its own that the app's look gives the path needs no room for the arrow.
+        let lead = match small {
+            true => 0,
+            false => chrome.title.len() - chrome.title.trim_start().len(),
+        };
         let parts: Vec<&str> = chrome.title.trim_start().split(" | ").collect();
-        let font = m.font_id(FontSize::Pt18);
+        let font = m.font_id(if small {
+            FontSize::Pt10
+        } else {
+            FontSize::Pt18
+        });
         let format = |color| TextFormat::simple(font.clone(), color);
         // One galley of the whole breadcrumb (its text is the title as it is), the parts in their own colours.
         let mut job = LayoutJob::default();
@@ -1986,6 +2198,12 @@ impl SidePanel {
         spans
             .iter()
             .position(|(a, b)| x >= *a - m.u(0.3) && x <= *b + m.u(0.3))
+    }
+
+    /// Where the menu of the button tapped last goes, over the rail: the app's look; `None` in the classic one, whose
+    /// buttons stand down the edge ([`Layout::button`]).
+    pub(crate) fn menu_at(&self) -> Option<Pos2> {
+        self.menu_at
     }
 
     /// The list was refreshed (a search, a folder entered or left, a sort, select mode): the audition strip turns off
