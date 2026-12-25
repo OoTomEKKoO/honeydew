@@ -479,3 +479,21 @@ fn a_drum_editor_let_go_near_its_height_takes_it_back() {
         assert!(r.app.main_screen.fitted.is_some_and(|f| f.1));
     }
 }
+
+/// The piano roll: open over half the view, in the keyboard's place with a note taken hold of, and on its side.
+#[test]
+fn the_piano_roll_is_written_as_pictures() {
+    let roll = |r: &mut Rig| {
+        r.app.selected_channel = 2;
+        r.app.navigate(Nav::Edit(2));
+    };
+    shot("app_roll", roll);
+    shot("app_roll_below", |r| {
+        r.app.settings.clip_editor_below = true;
+        roll(r);
+    });
+    shot("app_roll_side", |r| {
+        r.screen = vec2(1880.0, 860.0);
+        roll(r);
+    });
+}
