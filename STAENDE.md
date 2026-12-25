@@ -15,6 +15,7 @@ Die APK eines alten Standes lässt sich auch ohne Zurücksetzen neu bauen: GitHu
 
 | Commit | Datum | Was funktioniert | Build |
 |---|---|---|---|
+| `889aa18` | 25.12. | **Korrektur-Build**: Listen als Blätter von unten, Balken-Wellenform mit Schweif, Einrasten der Höhe, Tasten am Rand; vom Besitzer getestet („alles gut soweit“) | Lauf 51834001090 |
 | `bbec8a7` | 25.12. | **Menüs und Browser**: neuer Sound-Browser, Einstellungen, Blätter von unten, leuchtende Drum-Wellenform; vom Besitzer getestet („flüssig und stabil“; Querformat des Drum-Editors fehlt hier noch) | Lauf 51791154444 |
 | `6ca9be3` | 25.12. | **Feinschliff und Querformat**: Song-Teile, Drum-Editor im Querformat, neue Pads und Steps, Neue-Spur-Blatt; vom Besitzer getestet | Lauf 51769736378 |
 | `33a3447` | 25.12. | **Großer Build**: neue Playlist, Transport mit Schublade, Drum-Hüllkurve mit CURVE, neuer Snake; vom Besitzer getestet | Lauf 51751439341 |
