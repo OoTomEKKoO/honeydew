@@ -931,7 +931,7 @@ fn envelope_points(area: Rect, params: &[f32], time: WaveTime, m: &Metrics) -> (
         // Hold counts the sample's frames.
         hold => x0 + (f64::from(hold) * time.sample) as f32 * per_second,
     };
-    let release = release.clamp(x0, area.right() - m.u(1.2));
+    let release = release.min(area.right() - m.u(1.2)).max(x0);
     // The decay's point keeps clear of the sustain's.
     let last = (release - m.u(2.4)).max(x0 + m.u(1.0));
     let attack = (x0 + engine::attack_seconds(v(6)) * per_second).min(last);
@@ -1112,8 +1112,8 @@ fn envelope(
                 pos2(points[k].x - size.x / 2.0, points[k].y + up)
             }
         };
-        let left = place.x.clamp(area.left(), area.right() - size.x);
-        let mid = (place.y).clamp(area.top() + size.y / 2.0, area.bottom() - size.y / 2.0);
+        let left = place.x.min(area.right() - size.x).max(area.left());
+        let mid = (place.y.min(area.bottom() - size.y / 2.0)).max(area.top() + size.y / 2.0);
         let place = Rect::from_min_size(pos2(left, mid - size.y / 2.0), size);
         if taken.iter().any(|t| t.intersects(place)) {
             continue;

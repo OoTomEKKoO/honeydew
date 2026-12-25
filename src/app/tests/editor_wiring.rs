@@ -184,6 +184,35 @@ fn unfold(rig: &mut Rig, page: Page) {
     rig.frame(vec![]);
 }
 
+/// The drum editor at every height its divider can give it, with each page of the lower block open, on a tall phone and in
+/// landscape, in both of its views: nothing in it needs room it may not have (pulled down to half the height, the sample
+/// window was lower than its labels and the app stopped).
+#[test]
+fn the_drum_editor_draws_at_every_height() {
+    for screen in [vec2(411.0, 891.0), vec2(1170.0, 540.0), vec2(891.0, 380.0)] {
+        for grid in [crate::song::DrumGrid::Steps, crate::song::DrumGrid::Notes] {
+            for page in [Page::Sample, Page::Groove, Page::Values] {
+                let mut rig = Rig::new();
+                rig.screen = screen;
+                rig.app.add_default_drums(0);
+                rig.app.song.channels[1].lanes[0].grid = grid;
+                rig.app.song_edited(SongEdit::Final, 0);
+                rig.edit(1);
+                rig.slide_split();
+                unfold(&mut rig, page);
+                for step in 0..=40 {
+                    let f = step as f32 / 40.0;
+                    (
+                        rig.app.main_screen.split.f,
+                        rig.app.main_screen.split.target,
+                    ) = (f, f);
+                    rig.frame(vec![]);
+                }
+            }
+        }
+    }
+}
+
 /// A Drums channel (1) whose kit has Kick, Snare, Hat and Clap, shown in its drum editor, with the audio
 /// started and an empty log.
 fn drum_rig() -> Rig {
