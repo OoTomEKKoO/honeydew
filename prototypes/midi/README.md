@@ -7,3 +7,4 @@ Nur Bilder, nichts davon ist in der App. `python3 draw.py`, dann `node shoot.js`
 3. `3_quer.png`: beide im Querformat, links Raster, rechts Seitenteil.
 4. `4_noten.png` (`draw2.py`): vier Looks für die Noten, weil der erste „zu spielzeugmäßig“ war.
 5. `5_piano_roll.png` (`draw3.py`): matte Noten, echte schmale Klaviertasten in zwei Farbvarianten, Tonleiter nur über die Zeilen.
+6. `6_tasten.png` (`draw4.py`): Tasten weiß/schwarz, jede genau so hoch wie ihre Zeile. A = Klavierform, B = volle Zeile.
