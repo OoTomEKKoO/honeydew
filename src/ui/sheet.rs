@@ -25,14 +25,14 @@ pub(crate) const DANGER: Color32 = Color32::from_rgb(0xe8, 0x6a, 0x60);
 
 /// Measures in U: the edge at the sides and the bottom, the head with its grip, the gap between keys, a heading, an
 /// action's key, a list's row, an answer's key, a line of a question, and the widest sheet.
-const EDGE: f32 = 0.45;
+pub(crate) const EDGE: f32 = 0.45;
 const HEAD: f32 = 1.75;
 const GAP: f32 = 0.18;
 const TITLE: f32 = 0.85;
 const KEY: f32 = 1.95;
 const ROW: f32 = 1.4;
-const ANSWER: f32 = 1.8;
-const WIDEST: f32 = 24.0;
+pub(crate) const ANSWER: f32 = 1.8;
+pub(crate) const WIDEST: f32 = 24.0;
 /// The most of the window a sheet takes; past that its rows scroll.
 const TALLEST: f32 = 0.86;
 /// How long it takes to slide in, in seconds, and how far a pull on its head closes it, in U.
@@ -480,6 +480,7 @@ pub(crate) fn search_field(
             changed = true;
         }
     }
+    let before = query.clone();
     let edit = TextEdit::singleline(query)
         .id(id)
         .frame(false)
@@ -488,8 +489,10 @@ pub(crate) fn search_field(
         .text_color(gear::ink(cx, 0.95))
         .vertical_align(egui::Align::Center)
         .hint_text(egui::RichText::new(hint).color(quiet));
-    let response = ui.put(text, edit);
-    changed | response.changed()
+    let mut response = ui.put(text, edit);
+    // The phone's own keyboard types into it in place.
+    crate::android_text::edit_inline(&mut response, query, 64);
+    changed | (*query != before)
 }
 
 /// A track's menu: `head` over groups of keys, each with its icon over its name.
@@ -678,4 +681,110 @@ pub(crate) fn question<T: Copy>(
         picked.is_some_and(|c| !c.keep_open)
     });
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use eframe::egui::{Event, PointerButton, Pos2, RawInput};
+
+    use super::*;
+    use crate::metrics::Metrics;
+    use crate::theme::theme_by_id;
+    use crate::ui::popup;
+
+    const SCREEN: Rect = Rect {
+        min: pos2(0.0, 0.0),
+        max: pos2(860.0, 1880.0),
+    };
+
+    fn rows(n: usize) -> Vec<PopupItem<usize>> {
+        (0..n)
+            .map(|i| PopupItem {
+                current: i == 3,
+                ..PopupItem::new(i, 0, i, format!("Scale number {i}"))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_short_list_stays_at_its_control_a_long_one_and_a_question_are_sheets() {
+        assert_eq!(Kind::of(&rows(6), true), Kind::Popup);
+        assert_eq!(Kind::of(&rows(6), false), Kind::List);
+        assert_eq!(Kind::of(&rows(40), true), Kind::List);
+        let ask = |answers: usize| {
+            let mut items = vec![PopupItem::header(0, 0, "Delete the track?")];
+            items.extend((0..answers).map(|i| PopupItem::new(i, 0, i + 1, "Yes")));
+            items
+        };
+        assert_eq!(Kind::of(&ask(2), true), Kind::Question);
+        assert_eq!(Kind::of(&ask(5), true), Kind::Popup, "that many are a list");
+    }
+
+    #[test]
+    fn the_answer_that_takes_something_away_is_known_by_its_word() {
+        assert!(takes_away("Delete the track?") && takes_away("Discard"));
+        assert!(!takes_away("Keep") && !takes_away("Save"));
+    }
+
+    /// Shows `items` as a pop-up of the app's look for some frames, clicking at `at` in the end. Returns the pick.
+    fn picked(items: &[PopupItem<usize>], at: Option<Pos2>, name: Option<&str>) -> Option<usize> {
+        let ctx = Context::default();
+        crate::fonts::install(&ctx);
+        let mut theme = theme_by_id(9);
+        theme.options.roomy_menus = true;
+        let mut canvas = crate::ui::snapshot::Canvas::new(860, 1880);
+        let mut pick = None;
+        for frame in 0..14 {
+            let press = |pressed| Event::PointerButton {
+                pos: at.unwrap_or_default(),
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Default::default(),
+            };
+            let events = match (at, frame) {
+                (Some(at), 10) => vec![Event::PointerMoved(at)],
+                (Some(_), 11) => vec![press(true)],
+                (Some(_), 12) => vec![press(false)],
+                _ => vec![],
+            };
+            let input = RawInput {
+                screen_rect: Some(SCREEN),
+                time: Some(f64::from(frame) * 0.05),
+                events,
+                ..Default::default()
+            };
+            let out = ctx.run(input, |ctx| {
+                let m = Metrics::new(ctx, 160);
+                let cx = UiCtx {
+                    theme: &theme,
+                    m: &m,
+                };
+                let id = Id::new("menu");
+                let r = popup::show(ctx, id, pos2(300.0, 700.0), SCREEN, items, &cx);
+                pick = pick.or(r.selected);
+            });
+            canvas.textures(&out);
+            if let (13, Some(name)) = (frame, name) {
+                canvas.paint(&ctx, out);
+                canvas.save(name);
+            }
+        }
+        pick
+    }
+
+    #[test]
+    fn a_long_list_is_picked_from_in_its_sheet() {
+        let items = rows(40);
+        picked(&items, None, Some("menu_list"));
+        // Somewhere in the grid of keys low on the screen; above it is outside.
+        assert!(picked(&items, Some(pos2(200.0, 1500.0)), None).is_some());
+        assert_eq!(picked(&items, Some(pos2(400.0, 60.0)), None), None);
+    }
+
+    #[test]
+    fn a_short_list_is_picked_from_at_its_control() {
+        picked(&rows(6), None, Some("menu_short"));
+        assert_eq!(picked(&rows(6), Some(pos2(300.0, 1700.0)), None), None);
+        assert!(picked(&rows(6), Some(pos2(300.0, 700.0)), None).is_some());
+    }
 }

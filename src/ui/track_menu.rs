@@ -308,3 +308,30 @@ pub fn track_menu(song: &Song, channel: usize, lane: usize) -> Vec<PopupItem<Tra
     section(1, &mut row, kind_title, kind);
     items
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The sheet has every function the menu has, each once, off where the menu's is off.
+    #[test]
+    fn the_sheet_loses_none_of_the_menus_functions() {
+        let (_, bytes) = crate::content::demo_songs().remove(0);
+        let song = crate::flm::read(&bytes).unwrap();
+        for channel in 0..song.channels.len() {
+            for lane in 0..song.channels[channel].lanes.len() {
+                let ops = |items: &[PopupItem<TrackOp>]| {
+                    let mut ops: Vec<String> = (items.iter())
+                        .filter_map(|i| Some(format!("{:?} {}", i.id?, i.disabled)))
+                        .collect();
+                    ops.sort();
+                    ops
+                };
+                let menu = track_menu(&song, channel, lane);
+                let sheet = sheet_items(menu.clone());
+                assert!(!menu.is_empty());
+                assert_eq!(ops(&menu), ops(&sheet), "channel {channel} lane {lane}");
+            }
+        }
+    }
+}

@@ -338,3 +338,66 @@ fn the_sample_browser_is_written_as_pictures() {
     }
     std::fs::remove_dir_all(&user).unwrap();
 }
+
+/// The sheets that ask: a question whose answer takes something away, a message, and a long list.
+#[test]
+fn the_questions_are_written_as_pictures() {
+    shot("menu_question", |r| {
+        r.app.theme.options.roomy_menus = true;
+        r.app.navigate(Nav::Open(Overlay::Message {
+            tag: "test",
+            lines: vec![
+                "Delete the folder Garage Drums?".into(),
+                "Its 10 files go to Recently Deleted.".into(),
+            ],
+            confirm: Some(("Delete".into(), "Keep".into())),
+            extra: None,
+        }));
+    });
+    shot("menu_message", |r| {
+        r.app.theme.options.roomy_menus = true;
+        r.app.navigate(Nav::Open(Overlay::Message {
+            tag: "test",
+            lines: vec!["The song was exported.".into()],
+            confirm: None,
+            extra: None,
+        }));
+    });
+}
+
+/// The sample browser opens at half height over the beat; its head pulls it up and, from half height, away.
+#[test]
+fn the_sample_browser_is_pulled_up_and_away_by_its_head() {
+    let mut rig = rig();
+    song(&mut rig);
+    rig.app.theme.options.roomy_menus = true;
+    let open = Overlay::SamplePicker {
+        channel: 1,
+        pad: Some(0),
+    };
+    rig.app.navigate(Nav::Open(open.clone()));
+    let settle = |rig: &mut Rig| {
+        for _ in 0..40 {
+            rig.frame(vec![]);
+        }
+    };
+    let pull = |rig: &mut Rig, from: f32, to: f32| {
+        let at = |y: f32| pos2(400.0, y);
+        rig.press(at(from));
+        for i in 1..=6 {
+            rig.drag_to(at(from + (to - from) * i as f32 / 6.0));
+        }
+        rig.release(at(to));
+        settle(rig);
+    };
+    settle(&mut rig);
+    // The head is at 0.38 of the height; the beat above it is in sight.
+    let half = 0.38 * 1880.0 + 40.0;
+    pull(&mut rig, half, half - 300.0);
+    assert_eq!(rig.overlays(), [open.clone()]);
+    // Now it stands at the top: pulled down it is half as high again, and pulled down once more it goes.
+    pull(&mut rig, 40.0, 400.0);
+    assert_eq!(rig.overlays(), [open]);
+    pull(&mut rig, half, half + 300.0);
+    assert!(rig.overlays().is_empty());
+}

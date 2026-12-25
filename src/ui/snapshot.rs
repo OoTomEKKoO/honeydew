@@ -4416,24 +4416,34 @@ fn the_real_sting_card_is_written_as_pictures() {
     shot("real_sting_chain", &mut module, 0, 0, false);
 }
 
-/// The Snake's card: while it runs, with a drawn way, and its MOD page with two targets.
+/// The Snake's snake crawls along `cells`, some frames on each.
+fn crawl(cells: &[usize]) {
+    let slab = |&cell: &usize| {
+        let mut slab = vec![0.0; honeydew_audio::analysis::SNAKE_LEN];
+        slab[..4].copy_from_slice(&[1.0, cell as f32, 1.0, cell as f32]);
+        std::iter::repeat_n(slab, 6)
+    };
+    PREVIEW_FEED.with(|p| *p.borrow_mut() = cells.iter().flat_map(slab).collect());
+}
+
+/// The Snake's card while it runs.
 #[test]
-fn the_real_snake_card_is_written_as_pictures() {
+fn the_real_snake_card_is_written_as_a_picture() {
     use honeydew_audio::snake as s;
     let mut module = ModuleInstance::new(s::SNAKE, 4);
-    // The snake crawls along `cells`, four frames on each.
-    let run = |cells: &[usize]| {
-        let slab = |&cell: &usize| {
-            let mut slab = vec![0.0; honeydew_audio::analysis::SNAKE_LEN];
-            slab[..4].copy_from_slice(&[1.0, cell as f32, 1.0, cell as f32]);
-            std::iter::repeat_n(slab, 6)
-        };
-        PREVIEW_FEED.with(|p| *p.borrow_mut() = cells.iter().flat_map(slab).collect());
-    };
-    let height = crate::panels::BLOCK;
     module.params[s::STEP_ON + 9] = 0.0;
-    run(&[0, 1, 2, 3, 7, 6, 5]);
+    crawl(&[0, 1, 2, 3, 7, 6, 5]);
+    let height = crate::panels::BLOCK;
     render_card("snake_notes", &mut module, "Snake", height, None, None);
+    PREVIEW_FEED.with(|p| p.borrow_mut().clear());
+}
+
+/// The Snake's MOD page with two targets, along a drawn way.
+#[test]
+fn the_real_snake_mod_page_is_written_as_a_picture() {
+    use honeydew_audio::snake as s;
+    let mut module = ModuleInstance::new(s::SNAKE, 4);
+    module.params[s::STEP_ON + 9] = 0.0;
     let way = [0, 1, 5, 6, 2, 3, 7, 11, 10, 9, 13, 14, 4, 8, 12, 15];
     for (i, cell) in way.into_iter().enumerate() {
         module.params[s::WAY + i] = cell as f32 / 15.0;
@@ -4446,10 +4456,11 @@ fn the_real_snake_card_is_written_as_pictures() {
     module.params[s::MOD_AMOUNT] = 0.8;
     module.params[s::MOD_AMOUNT_2] = 0.35;
     module.params[s::GLIDE] = 0.4;
-    run(&way[..6]);
+    crawl(&way[..6]);
     PREVIEW_TEXTS.with(|p| {
         *p.borrow_mut() = vec![(9000, "Cutoff : Filter"), (9001, "Drive : Distortion")];
     });
+    let height = crate::panels::BLOCK;
     render_card("snake_mod", &mut module, "Snake", height, None, None);
     PREVIEW_TEXTS.with(|p| p.borrow_mut().clear());
     PREVIEW_FEED.with(|p| p.borrow_mut().clear());
