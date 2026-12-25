@@ -426,7 +426,7 @@ fn a_tap_in_the_editor_gives_it_the_keys_over_the_playlists_selection() {
 #[test]
 fn the_close_x_moves_the_focus_from_the_editor_to_the_playlist() {
     let mut rig = open_rig();
-    rig.click(pos2(700.0, 330.0));
+    rig.click(pos2(700.0, PANEL_TOP - 10.0));
     rig.frame(vec![]);
     assert!(focus::within(&rig.ctx, editor()));
     rig.click_id(egui::Id::new("editor_close"));

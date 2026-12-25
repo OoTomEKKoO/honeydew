@@ -114,3 +114,19 @@ fn the_playlist_is_written_under_other_themes() {
         });
     }
 }
+
+/// Playing, a clip under the playhead and closed track heads.
+#[test]
+fn the_playlist_is_written_while_it_plays() {
+    let mut rig = rig();
+    song(&mut rig);
+    rig.app.settings.count_in = false;
+    rig.click_id(egui::Id::new(("transport", "play")));
+    rig.frame(vec![]);
+    rig.rec.0.borrow_mut().tick = 300;
+    for _ in 0..25 {
+        rig.frame(vec![]);
+    }
+    assert!(rig.app.main_screen.playing);
+    picture(&mut rig, "app_playlist_playing");
+}
