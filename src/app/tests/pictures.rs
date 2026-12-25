@@ -10,6 +10,7 @@ fn rig() -> Rig {
     rig.screen = vec2(860.0, 1880.0);
     (rig.app.settings.ui_scale, rig.app.settings.theme) = (160, 9);
     rig.app.main_screen.half_open = true;
+    rig.app.slots.drum_editor.beside = true;
     (
         rig.app.settings.preferred_kbd_size,
         rig.app.settings.recent_kbd_size,
@@ -129,4 +130,73 @@ fn the_playlist_is_written_while_it_plays() {
     }
     assert!(rig.app.main_screen.playing);
     picture(&mut rig, "app_playlist_playing");
+}
+
+fn drums(r: &mut Rig) {
+    r.app.selected_channel = 1;
+    r.app.navigate(Nav::Edit(1));
+}
+
+/// The drum editor: upright with its block open and pulled lower, and on its side with each of its tabs.
+#[test]
+fn the_drum_editor_is_written_as_pictures() {
+    shot("app_drums", drums);
+    shot("app_drums_open", |r| {
+        drums(r);
+        r.app.slots.drum_editor.step.deck.open = Some(true);
+        r.app.main_screen.half_open = false;
+    });
+    shot("app_drums_low", |r| {
+        drums(r);
+        r.app.slots.drum_editor.step.deck.open = Some(true);
+    });
+}
+
+/// The drum editor on its side, with each of its tabs.
+#[test]
+fn the_drum_editor_is_written_on_its_side() {
+    use crate::ui::step_seq::deck::Page;
+    for (name, page) in [
+        ("pads", None),
+        ("sample", Some(Page::Sample)),
+        ("groove", Some(Page::Groove)),
+        ("values", Some(Page::Values)),
+    ] {
+        shot(&format!("app_drums_side_{name}"), |r| {
+            r.screen = vec2(1880.0, 860.0);
+            drums(r);
+            r.frame(vec![]);
+            let deck = &mut r.app.slots.drum_editor.step.deck;
+            deck.pads = page.is_none();
+            deck.page = page.unwrap_or_default();
+            r.app.main_screen.playing = page.is_none();
+        });
+    }
+}
+
+/// The sheet that adds a track, on a phone upright and on its side.
+#[test]
+fn the_new_track_sheet_is_written_as_pictures() {
+    shot("app_new_track", |r| {
+        r.app.main_screen.add_channel_open = true
+    });
+    shot("app_new_track_side", |r| {
+        r.screen = vec2(1880.0, 860.0);
+        r.app.main_screen.add_channel_open = true;
+    });
+}
+
+/// The drum editor's block while it is pulled smaller: the window fades, the knobs keep their size.
+#[test]
+fn the_drum_block_pulled_smaller_is_written_as_pictures() {
+    for (name, f) in [("a", 0.45), ("b", 0.6), ("c", 0.68)] {
+        shot(&format!("app_drums_pull_{name}"), |r| {
+            drums(r);
+            r.app.slots.drum_editor.step.deck.open = Some(true);
+            for _ in 0..25 {
+                r.frame(vec![]);
+            }
+            r.app.main_screen.split = crate::ui::split::Split { f, target: f };
+        });
+    }
 }

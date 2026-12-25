@@ -28,6 +28,20 @@ pub extern "system" fn Java_dev_daijro_honeydew_HoneydewActivity_onDisplayDpi(
     DISPLAY_DPI.store(dpi.to_bits(), Ordering::Relaxed);
 }
 
+/// The screen's corner radii in pixels, top left and on clockwise, with every change of the window's insets.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_daijro_honeydew_HoneydewActivity_onCorners(
+    _env: jni::JNIEnv<'_>,
+    _class: jni::objects::JClass<'_>,
+    top_left: jni::sys::jint,
+    top_right: jni::sys::jint,
+    bottom_right: jni::sys::jint,
+    bottom_left: jni::sys::jint,
+) {
+    let radii = [top_left, top_right, bottom_right, bottom_left];
+    crate::corners::set(radii.map(|r| r.max(0) as u32));
+}
+
 /// The microphone permission (`RECORD_AUDIO`): not asked (or the last answer was no, already told), asking, allowed,
 /// denied.
 static MIC: AtomicU8 = AtomicU8::new(UNASKED);

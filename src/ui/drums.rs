@@ -1,14 +1,14 @@
-//! The Drums channel: the hexagon pad grid and the pad editor strips, one per drum row, over a channel's [`DrumKit`].
+//! The Drums channel: the pads ([`pads`]) and the pad editor strips, one per drum row, over a channel's [`DrumKit`].
 //!
 //! Both views are self-contained: the caller owns the kit and a [`DrumsState`], picks the rect, and acts on the
 //! returned [`DrumsAction`]s (play a pad, send a changed slot param to the audio side). The geometry is pure
-//! ([`pad_grid`], [`strip_rect`], [`place_strip`]) and in device pixels, like the layout engine.
+//! ([`strip_rect`], [`place_strip`]) and in device pixels, like the layout engine.
 //!
 //! Strips draw with the widget kits: Mute as the mixer's inverted no-label pill (dot up while audible) and the
 //! sliders, and their own strip looks: knobs captioned in a left column ([`widgets::strip_knob`]), `Solo`, `REV` and
 //! `Poly` as discs ([`widgets::disc_toggle`]) and the icon 21 button as a hidden disc under a `text` icon. Their header
 //! cells are left to the host: the step view's row headers fill them, two lines that follow the drum mixer strip's own
-//! rule ([`header_names`]). The names shown are [`row_lines`] on a row header and [`hex_lines`] on a pad. Text is plain,
+//! rule ([`header_names`]). The names shown are [`row_lines`] on a row header. Text is plain,
 //! drawn in full and never clipped, except those header lines and the pad names, which shrink to fit.
 
 use std::collections::HashMap;
@@ -38,65 +38,10 @@ use crate::ui::{Finger, UiCtx, fingers, focus_lost};
 #[cfg(test)]
 mod tests;
 
-/// Pads in the grid: rows of 7, 8 and 7.
-pub const PAD_COUNT: usize = 22;
-/// The first pad of each row, and one past the last pad.
-const ROW_STARTS: [usize; 4] = [0, 7, 15, PAD_COUNT];
-
-/// The pad grid's size and centres, in device pixels.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct PadGrid {
-    /// The pad size r: half the horizontal pitch.
-    pub r: f32,
-    pub centres: [Pos2; PAD_COUNT],
-}
-
-/// The pad layout for the pad area `area`, a screen `screen_w` wide, at `u` per U (all device pixels): r =
-/// floor(H / (2 · 3 · 0.93)), at most floor(W / 16) and at least floor(min(screen width, 20 U) / 16) (the lower bound
-/// wins when they cross), on a centred honeycomb with pitch 2 r × 1.72 r whose even rows are half a pitch right.
-pub fn pad_grid(area: Rect, screen_w: f32, u: f32) -> PadGrid {
-    let (w, h) = (area.width(), area.height());
-    let r = (h / (2.0 * 3.0 * 0.93))
-        .floor()
-        .min((w / 16.0).floor())
-        .max((screen_w.min(20.0 * u) / 16.0).floor());
-    let top = area
-        .top()
-        .max((area.top() + (h - (2.0 * r * 3.0 * 0.86).floor()) / 2.0).floor());
-    let left = area.left() + (w - 16.0 * r) / 2.0;
-    let centres = std::array::from_fn(|i| {
-        let row = ROW_STARTS.iter().rposition(|&s| s <= i).unwrap_or(0);
-        let col = (i - ROW_STARTS[row]) as f32;
-        let shift = if row % 2 == 0 { r } else { 0.0 };
-        pos2(
-            left + r + 2.0 * r * col + shift,
-            top + r + 1.72 * r * row as f32,
-        )
-    });
-    PadGrid { r, centres }
-}
-
-/// The kit pad (slot index, [`DrumKit::slot_on_pad`]) hex pad `pad` plays: its `PADS` entry (read as pad → slot), which
-/// rearranging the pads swaps. The kit's slot order, its drum events and the step rows stay as they are. An entry past
-/// the kit's slots is an unused pad.
-pub fn pad_slot(kit: &DrumKit, pad: usize) -> usize {
-    usize::from(kit.file.pads[pad])
-}
-
-/// A ring fainter than this is not drawn, and asks for no more frames.
-const RING_MIN: f32 = 1.0 / 255.0;
-
-impl PadGrid {
-    /// The pad hit at `p` (device pixels): within r of its centre (the circle inscribed in the 2 r pitch), the nearer
-    /// centre where two circles overlap (rows are 1.99 r apart diagonally).
-    pub fn pad_at(&self, p: Pos2) -> Option<usize> {
-        (0..PAD_COUNT)
-            .map(|i| (i, (p - self.centres[i]).length_sq()))
-            .filter(|&(_, d)| d <= self.r * self.r)
-            .min_by(|a, b| a.1.total_cmp(&b.1))
-            .map(|(i, _)| i)
-    }
-}
+mod pads;
+#[cfg(test)]
+pub use pads::pad_centre;
+pub use pads::{PAD_COUNT, pad_slot, show_pads};
 
 /// A drum row header's two lines: the custom pad name (`MAIN`@1051, "" = none) alone, else the sample file's parent
 /// folder ([`SamplerSlot::pad_name`]) over its name without extension (`MAIN`@12). Every row header's names come from
@@ -173,29 +118,13 @@ pub fn lane_color(kit: &DrumKit, row: usize) -> Color32 {
     Color32::from(hsva)
 }
 
-/// A hex pad's two lines: always the parent folder over the file name, never the custom pad name. Every pad's names
-/// come from here.
-pub fn hex_lines(slot: &SamplerSlot) -> (&str, &str) {
-    (slot.pad_name(), &slot.name)
-}
-
-/// The pad outline's vertices, in R from the centre: a pointy-top hexagon walked edge by edge.
-const HEX: [(f32, f32); 6] = [
-    (0.86, -0.5),
-    (0.86, 0.5),
-    (-0.006, 1.0),
-    (-0.872, 0.5),
-    (-0.872, -0.5),
-    (-0.006, -1.0),
-];
-
-/// A pad of size `size_px` (device pixels: r, or a layer's radius) around `center` (points), as it shows: the outline
-/// at R = trunc(1.5 · size) scaled by 1/√2 about the centre, drawn directly as that visible hexagon:
-/// circumradius ≈ 1.06 r, ≈ 0.16 r between neighbours on the 2 r × 1.72 r pitch, egui's own ~1 px anti-aliased edge.
-fn hex(center: Pos2, size_px: f32, ppp: f32, color: Color32) -> Shape {
-    let s = (1.5 * size_px).trunc() * std::f32::consts::FRAC_1_SQRT_2 / ppp;
-    let points = HEX.iter().map(|&(x, y)| center + s * vec2(x, y)).collect();
-    Shape::convex_polygon(points, color, Stroke::NONE)
+/// A lane's colour as the drum grid and the pads show it: a little less colourful and darker, so that many of them stand
+/// side by side quietly, but never pale.
+pub fn calm(color: Color32) -> Color32 {
+    let [r, g, b, _] = color.to_array().map(f32::from);
+    let grey = 0.3 * r + 0.59 * g + 0.11 * b;
+    let part = |c: f32| ((c + (grey - c) * 0.16) * 0.9).round() as u8;
+    Color32::from_rgb(part(r), part(g), part(b))
 }
 
 /// The page every strip shows; the drum editor switches it for all of them at once.
@@ -435,12 +364,13 @@ pub fn place_strip(page: StripPage, strip: Rect, u: f32) -> (Rect, Vec<(Ctl, Rec
 pub struct DrumsState {
     /// The page every strip shows.
     pub page: StripPage,
-    /// The fingers on the pads. A finger holds its pad (drawn at r + 3) until it lifts or picks the pad up. When the
+    /// The fingers on the pads. A finger holds its pad until it lifts or picks the pad up. When the
     /// pad view stops being drawn while pads are held (the view is closed or switched mid-press), no `PadUp` comes:
     /// the caller sends `PadUp` for the pads held itself and clears them.
     pub fingers: Vec<PadFinger>,
-    /// Each pad's drop-target ring strength h, in [0, 1].
-    pub rings: [f32; PAD_COUNT],
+    /// The page of pads that shows, and where the slide to it is.
+    pub pad_page: usize,
+    pub pad_slide: f32,
     /// A held `Stretch` or `Shift` knob's value, by slot and control, until the finger lifts and the slot takes it
     /// ([`held_knob`]).
     pub settings: HashMap<(usize, Ctl), f32>,
@@ -475,6 +405,8 @@ pub struct PadFinger {
     pub pad: usize,
     pub at: Pos2,
     origin: Pos2,
+    /// When it went down, in input time.
+    since: f64,
     pub lifted: Option<f32>,
 }
 
@@ -508,185 +440,6 @@ pub enum DrumsAction {
     Shift(usize),
     /// `Stretch` changed the slot's `STR1` ratio and mode in the kit: re-import its sample.
     Stretch(usize),
-}
-
-/// The pad grid in `rect` (points) for `kit`, in the `channel` colour. No background: the keyboard panel's
-/// `controlFill` shows through. Pads with a slot ([`pad_slot`]) are channel-filled with the pad name (12 pt) over the
-/// sample name (10 pt), others `moduleFill`. Every finger ([`fingers`]) plays the pad it goes down on, until it lifts,
-/// wherever it goes (no glissando); a finger on a pad another finger holds ends that one's note first, as does a finger
-/// down again without its lift. Unless `locked` (`lockpads`), a held pad moved more than trunc(1.5 U) on x or y is
-/// picked up and its note ends: drawn under the finger in the channel colour without its names, it shrinks toward 85 %
-/// (f ← f + 0.2·(1 − f), size trunc((1 − 0.15·f)·r)), over a ring on the pad it would land on (size r + ceil(U/16),
-/// h ← 0.8·h + 0.2 there and h ← 0.8·h elsewhere, `controlFill` h of the way to the channel colour), while its home
-/// shows `moduleFill`. Dropped on another pad it swaps the two ([`DrumsAction::Swap`]); dropped anywhere else nothing
-/// happens. A focus loss lets go of every finger (the lift may never come). Held pads are released only by a frame of
-/// this view: see [`DrumsState::fingers`].
-pub fn show_pads(
-    ui: &mut Ui,
-    cx: &UiCtx,
-    rect: Rect,
-    kit: &DrumKit,
-    state: &mut DrumsState,
-    channel: Color32,
-    locked: bool,
-) -> Vec<DrumsAction> {
-    let (m, colors) = (cx.m, &cx.theme.colors);
-    let ppp = m.ppp();
-    let screen_w = ui.ctx().content_rect().width() * ppp;
-    let grid = pad_grid(rect * ppp, screen_w, m.u_px());
-    let response = ui.interact(rect, ui.id().with("drum pads"), Sense::click_and_drag());
-    let pad_at = |p: Pos2| grid.pad_at(p * ppp);
-
-    let mut actions = Vec::new();
-    if ui.input(focus_lost) {
-        let held = state.fingers.drain(..).filter(|f| f.lifted.is_none());
-        actions.extend(held.map(|f| DrumsAction::PadUp(f.pad)));
-    }
-    let reach = (1.5 * m.u_px()).trunc();
-    for finger in fingers(ui, response.id) {
-        match finger {
-            Finger::Down(id, at) => {
-                let pad = pad_at(at);
-                // The finger's own hold (its lift was lost) and another finger's hold on this pad end first.
-                let ended = (state.fingers).extract_if(.., |f| {
-                    f.id == id || (Some(f.pad) == pad && f.lifted.is_none())
-                });
-                let held = ended.filter(|f| f.lifted.is_none());
-                actions.extend(held.map(|f| DrumsAction::PadUp(f.pad)));
-                let Some(pad) = pad else {
-                    continue;
-                };
-                // A pad is struck like a key.
-                crate::haptics::play(ui.ctx(), crate::haptics::Kind::Key);
-                state.fingers.push(PadFinger {
-                    id,
-                    pad,
-                    at,
-                    origin: at,
-                    lifted: None,
-                });
-                actions.push(DrumsAction::PadDown(pad));
-            }
-            Finger::Move(id, at) => {
-                let Some(f) = state.fingers.iter_mut().find(|f| f.id == id) else {
-                    continue;
-                };
-                f.at = at;
-                let d = (at - f.origin) * ppp;
-                if f.lifted.is_none() && !locked && (d.x.abs() > reach || d.y.abs() > reach) {
-                    f.lifted = Some(0.0);
-                    actions.push(DrumsAction::PadUp(f.pad));
-                }
-            }
-            Finger::Up(id, at) => {
-                let Some(i) = state.fingers.iter().position(|f| f.id == id) else {
-                    continue;
-                };
-                let f = state.fingers.remove(i);
-                match (f.lifted, pad_at(at)) {
-                    (None, _) => actions.push(DrumsAction::PadUp(f.pad)),
-                    (Some(_), Some(to)) if to != f.pad => {
-                        actions.push(DrumsAction::Swap(f.pad, to))
-                    }
-                    _ => {}
-                }
-            }
-        }
-    }
-    // Once a frame: picked-up pads shrink, and the pads they are over ring.
-    let mut targets = Vec::new();
-    for f in &mut state.fingers {
-        if let Some(shrink) = &mut f.lifted {
-            *shrink += 0.2 * (1.0 - *shrink);
-            targets.extend(pad_at(f.at).filter(|&to| to != f.pad));
-        }
-    }
-    for (i, h) in state.rings.iter_mut().enumerate() {
-        *h = 0.8 * *h + if targets.contains(&i) { 0.2 } else { 0.0 };
-    }
-    let lifted = |pad| {
-        state
-            .fingers
-            .iter()
-            .any(|f| f.pad == pad && f.lifted.is_some())
-    };
-    if state.fingers.iter().any(|f| f.lifted.is_some()) || state.rings.iter().any(|&h| h > RING_MIN)
-    {
-        ui.ctx().request_repaint();
-    }
-
-    // Neither the pads nor the names are clipped to the area (text is never clipped, and the pads go with it): a grid
-    // at its lower size bound can be larger than the area. Draw order: level glows, drop highlights, pad bodies and
-    // their names, the dragged pads.
-    let painter = ui.painter();
-    let (module_fill, control_fill) = (
-        colors.module_fill.to_color32(),
-        colors.control_fill.to_color32(),
-    );
-    let r = grid.r;
-    let slot = |pad| kit.slot_on_pad(pad_slot(kit, pad));
-    let t = (m.u_px() / 16.0).ceil();
-    // The level glows: size r + 2·ceil(U/16), `controlFill` g of the way to the channel colour, g =
-    // (0.30303·log10 L + 0.90909)^1.6667, L the peak of the slot the pad plays (0 below 0.001); `controlFill` at rest.
-    for (i, &c) in grid.centres.iter().enumerate() {
-        let peak = state.peaks.get(pad_slot(kit, i)).copied().unwrap_or(0.0);
-        let g = meter_level(peak).powf(1.6667);
-        painter.add(hex(
-            c / ppp,
-            r + 2.0 * t,
-            ppp,
-            control_fill.lerp_to_gamma(channel, g),
-        ));
-    }
-    // The drop highlights: size r + ceil(U/16), `controlFill` h of the way to the channel colour.
-    for (i, &c) in grid.centres.iter().enumerate() {
-        let h = state.rings[i];
-        if h > RING_MIN {
-            let ring = control_fill.lerp_to_gamma(channel, h);
-            painter.add(hex(c / ppp, r + t, ppp, ring));
-        }
-    }
-    for (i, &c) in grid.centres.iter().enumerate() {
-        let held = (state.fingers.iter()).any(|f| f.pad == i && f.lifted.is_none());
-        let size = if held { r + 3.0 } else { r };
-        let used = slot(i).is_some() && !lifted(i);
-        painter.add(hex(
-            c / ppp,
-            size,
-            ppp,
-            if used { channel } else { module_fill },
-        ));
-    }
-    // Names in a box 1.5 r wide centred on the pad, 2 r tall, shrunk to fit (truncated at 6 pt): the folder at 12 pt
-    // centred 0.25 U above the centre, the file at 10 pt 0.25 U below it. On top of every pad (a held pad grows into
-    // its neighbours' gaps).
-    for (i, &c) in grid.centres.iter().enumerate() {
-        let Some(slot) = slot(i).filter(|_| !lifted(i)) else {
-            continue;
-        };
-        let (pad, sample) = hex_lines(slot);
-        for (text, pt, dy) in [(pad, 12, -0.25), (sample, 10, 0.25)] {
-            let line =
-                Rect::from_center_size(c / ppp + vec2(0.0, m.u(dy)), vec2(1.5 * r, 2.0 * r) / ppp);
-            widgets::shrink(
-                painter,
-                m,
-                line,
-                Align2::CENTER_CENTER,
-                text,
-                pt,
-                module_fill,
-            );
-        }
-    }
-    // Picked-up pads over everything, under their fingers.
-    for f in &state.fingers {
-        if let Some(shrink) = f.lifted {
-            let size = ((1.0 - 0.15 * shrink) * r).trunc();
-            painter.add(hex(f.at, size, ppp, channel));
-        }
-    }
-    actions
 }
 
 /// The two lines of a drum row's header (as on the drum mixer strip and the step sequencer's row headers), left-aligned
@@ -785,23 +538,31 @@ pub fn show_sample(
     let base = ui.id().with(("drum sample", slot.file.id));
     let instance_id = -(slot.file.id as i32);
     let area = rect.shrink2(vec2(m.u(0.25), m.u(0.15)));
-    let keys_h = m.u(1.6).min(area.height() * 0.22);
-    let knobs_h = m.u(3.4).min(area.height() * 0.44);
+    // The knobs and the keys keep their size whatever is left: the picture over them gives way.
+    let (keys_h, knobs_h) = (m.u(1.6), m.u(3.4));
     let keys = area.with_min_y(area.bottom() - keys_h);
     let knobs = Rect::from_x_y_ranges(
         area.x_range(),
         keys.top() - m.u(0.1) - knobs_h..=keys.top() - m.u(0.1),
     );
     let window = area.with_max_y(knobs.top() - m.u(0.15));
-    widgets::gear::glass(ui.painter(), cx, window, m.u(0.24));
     let inner = window.shrink2(vec2(m.u(0.5), m.u(0.45)));
     let draw = |painter: &Painter, span, slot: &SamplerSlot, gain: &dyn Fn(f32) -> f32| {
         draw_wave(painter, inner, span, slot, gain);
     };
     let picture = base.with("envelope");
-    let mut actions = envelope(
-        ui, cx, inner, picture, row, slot, state, channel, time, draw,
-    );
+    let mut actions = Vec::new();
+    // The picture fades well before it is too low to work in.
+    let seen = ((window.height() / m.u(1.0) - 1.1) / 1.1).clamp(0.0, 1.0);
+    if seen > 0.0 {
+        let opacity = ui.opacity();
+        ui.multiply_opacity(seen * seen * (3.0 - 2.0 * seen));
+        widgets::gear::glass(ui.painter(), cx, window, m.u(0.24));
+        actions = envelope(
+            ui, cx, inner, picture, row, slot, state, channel, time, draw,
+        );
+        ui.set_opacity(opacity);
+    }
 
     const KNOBS: [Spec; 6] = [
         spec(Ctl::Level, Kind::Knob(None), "LEVEL", Some(0), 1.0, 0.0),

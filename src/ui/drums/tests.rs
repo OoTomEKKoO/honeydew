@@ -18,124 +18,6 @@ fn area(x: f32, y: f32, w: f32, h: f32) -> Rect {
 
 // Pad grid geometry.
 
-#[test]
-fn pad_size_and_centres_follow_the_formulas() {
-    // (area, screen width, U) → (r, top, left edge of the 16 r wide grid), all px.
-    let cases = [
-        // Device-like: the height gives 107, the width caps it at 106, the screen's 20 U floor is 106.
-        (
-            area(0.0, 0.0, 1700.0, 600.0),
-            3120.0,
-            85.0,
-            106.0,
-            27.0,
-            2.0,
-        ),
-        // Height-limited: floor(400 / 5.58) = 71; top = floor(20 + (400 − floor(6·71·0.86)) / 2).
-        (
-            area(10.0, 20.0, 2000.0, 400.0),
-            2000.0,
-            32.0,
-            71.0,
-            37.0,
-            442.0,
-        ),
-        // Width-limited: floor(800 / 16) = 50.
-        (area(0.0, 0.0, 800.0, 1000.0), 800.0, 32.0, 50.0, 371.0, 0.0),
-    ];
-    for (area, screen, u, r, top, left) in cases {
-        let g = pad_grid(area, screen, u);
-        assert_eq!(g.r, r, "{area:?}");
-        for (i, c) in g.centres.iter().enumerate() {
-            let (row, col) = match i {
-                0..7 => (0, i),
-                7..15 => (1, i - 7),
-                _ => (2, i - 15),
-            };
-            let shift = if row == 1 { 0.0 } else { r };
-            let x = left + r + 2.0 * r * col as f32 + shift;
-            let y = top + r + 1.72 * r * row as f32;
-            assert!(near(c.x, x) && near(c.y, y), "{area:?} pad {i}: {c:?}");
-        }
-    }
-}
-
-#[test]
-fn the_lower_size_bound_wins_and_the_grid_top_stays_in_the_area() {
-    // 100 px high gives 17 and 300 px wide caps at 18, but the floor is floor(min(1280, 20 U) / 16) = 40. The
-    // centred top would be above the area, so it is the area's top.
-    let g = pad_grid(area(0.0, 50.0, 300.0, 100.0), 1280.0, 32.0);
-    assert_eq!(g.r, 40.0);
-    // Pad 0 sits r below the area's top; pad 7 (the middle row) starts the 16 r grid centred on the 300 px area.
-    assert_eq!(g.centres[0], pos2((300.0 - 640.0) / 2.0 + 80.0, 90.0));
-    assert_eq!(g.centres[7].x, (300.0 - 640.0) / 2.0 + 40.0);
-    // A narrow screen lowers the floor.
-    assert_eq!(pad_grid(area(0.0, 0.0, 300.0, 100.0), 320.0, 32.0).r, 20.0);
-}
-
-#[test]
-fn a_point_hits_the_pad_within_r_of_its_centre() {
-    // A touch hits a pad within radius R of its centre.
-    let g = pad_grid(area(0.0, 0.0, 1700.0, 600.0), 3120.0, 85.0);
-    let r = g.r;
-    for (i, &c) in g.centres.iter().enumerate() {
-        assert_eq!(g.pad_at(c), Some(i));
-    }
-    let c7 = g.centres[7];
-    // Pad 8 is 2 r to the right: the circles meet halfway.
-    assert_eq!(g.pad_at(c7 + vec2(r - 1.0, 0.0)), Some(7));
-    assert_eq!(g.pad_at(c7 + vec2(r + 1.0, 0.0)), Some(8));
-    // Left of the first pad of the middle row, and 1.1 r above a top-row pad (inside the honeycomb cell, whose apex is
-    // 2 r / √3 ≈ 1.155 r up, but outside the circle): nothing.
-    assert_eq!(g.pad_at(c7 - vec2(r + 1.0, 0.0)), None);
-    assert_eq!(g.pad_at(g.centres[3] - vec2(0.0, 1.1 * r)), None);
-    assert_eq!(g.pad_at(g.centres[3] - vec2(0.0, r - 1.0)), Some(3));
-    // Between rows the circles overlap a little (1.99 r apart), and the nearer centre wins: 0.8 r below pad 0 is still
-    // pad 0; half an r left of that and lower it is pad 7's.
-    assert_eq!(g.pad_at(g.centres[0] + vec2(0.0, 0.8 * r)), Some(0));
-    assert_eq!(g.pad_at(g.centres[0] + vec2(-0.5 * r, 0.95 * r)), Some(7));
-}
-
-/// A pad's visible circumradius for the pad size `size` (px): trunc(1.5 size) seen through the circle mask, 1/√2 of it.
-fn visible(size: f32) -> f32 {
-    (1.5 * size).trunc() * std::f32::consts::FRAC_1_SQRT_2
-}
-
-#[test]
-fn the_worked_example_r_106_draws_r_159_seen_as_a_hex_of_circumradius_112_17_px_apart() {
-    // U = 85, r = 106, R = 159, at ppp 1 and 2.
-    for ppp in [1.0, 2.0] {
-        let c = pos2(500.0, 300.0);
-        let Shape::Path(path) = hex(c, 106.0, ppp, Color32::RED) else {
-            panic!("a polygon");
-        };
-        assert!(path.closed);
-        assert_eq!((path.fill, path.stroke.width), (Color32::RED, 0.0));
-        // The outline's vertices, (0.86 R, −0.5 R) … (−0.006 R, −R), scaled by 1/√2 about the centre.
-        let s = 159.0 * std::f32::consts::FRAC_1_SQRT_2 / ppp;
-        let want = [
-            (0.86, -0.5),
-            (0.86, 0.5),
-            (-0.006, 1.0),
-            (-0.872, 0.5),
-            (-0.872, -0.5),
-            (-0.006, -1.0),
-        ]
-        .map(|(x, y)| c + s * vec2(x, y));
-        assert_eq!(path.points.len(), 6);
-        for (p, w) in path.points.iter().zip(want) {
-            assert!((*p - w).length() < 1e-3, "{p:?} vs {w:?}");
-        }
-        // Visible circumradius ≈ 112 px, flat-to-flat ≈ 195 px, and so ≈ 17 px apart at the 2 r pitch.
-        let px = |v: f32| v * ppp;
-        let radius = px(c.y - path.points[5].y);
-        let flat = px(path.points[0].x - path.points[3].x);
-        assert!((radius - 112.4).abs() < 0.1, "{radius}");
-        assert!((flat - 194.7).abs() < 0.1, "{flat}");
-        assert!((2.0 * 106.0 - flat - 17.3).abs() < 0.1);
-    }
-}
-
 // Strip geometry.
 
 #[test]
@@ -299,7 +181,7 @@ impl Rig {
         let output = self.ctx.run(raw, |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
                 actions = match view {
-                    View::Pads => show_pads(ui, &cx, PADS, kit, state, Color32::RED, locked),
+                    View::Pads => show_pads(ui, &cx, PADS, kit, state, None, locked),
                     View::Strips => show_strips(ui, &cx, STRIPS, kit, state, Color32::RED, links),
                 };
             });
@@ -402,41 +284,13 @@ impl Rig {
             .count()
     }
 
-    /// Each hexagon but the level rings ([`Self::rings`]): fill and visible circumradius (its top vertex's height over
-    /// its centre).
-    fn hexes(&self) -> Vec<(Color32, f32)> {
-        self.hexes_at()
-            .into_iter()
-            .map(|(c, _, r)| (c, r))
-            .collect()
-    }
-
-    /// Each pad's level ring, in pad order: fill and centre.
-    fn rings(&self) -> Vec<(Color32, Pos2)> {
-        let rings = self.all_hexes().into_iter().filter(|h| glow(h.2));
-        rings.map(|(c, centre, _)| (c, centre)).collect()
-    }
-
-    /// Each hexagon but the level rings: fill, centre and circumradius, in drawing order.
-    fn hexes_at(&self) -> Vec<(Color32, Pos2, f32)> {
-        self.all_hexes()
-            .into_iter()
-            .filter(|h| !glow(h.2))
-            .collect()
-    }
-
-    fn all_hexes(&self) -> Vec<(Color32, Pos2, f32)> {
-        self.shapes
-            .iter()
-            .filter_map(|c| match &c.shape {
-                Shape::Path(p) if p.points.len() == 6 => {
-                    let centre = p.points.iter().fold(Vec2::ZERO, |a, q| a + q.to_vec2()) / 6.0;
-                    let top = p.points.iter().map(|q| q.y).fold(f32::INFINITY, f32::min);
-                    Some((p.fill, centre.to_pos2(), centre.y - top))
-                }
-                _ => None,
-            })
-            .collect()
+    /// Whether something in lane `row`'s own colour is drawn round `at`: a chosen pad's edge.
+    fn edged(&self, row: usize, at: Pos2) -> bool {
+        let ink = calm(lane_color(&self.kit, row));
+        (self.shapes.iter()).any(|c| {
+            matches!(&c.shape, Shape::Rect(r)
+                if r.stroke.color == ink && r.stroke.width > 0.0 && r.rect.contains(at))
+        })
     }
 
     /// The pads held (not picked up).
@@ -446,102 +300,79 @@ impl Rig {
     }
 }
 
-fn grid() -> PadGrid {
-    pad_grid(PADS, SCREEN.width(), U)
+/// The middles of the pads of a kit of `n` sounds.
+fn centres(n: usize) -> Vec<Pos2> {
+    let pads: Vec<usize> = (0..n).collect();
+    let grid = pads::pad_grid(PADS, &pads, U);
+    grid.cells.iter().map(|c| c.1.center()).collect()
 }
 
-/// A level ring's visible circumradius: size r + 2·ceil(U/16), U = 32. A held pad is r + 3, a pickup ring r + 2.
-fn glow(radius: f32) -> bool {
-    (radius - visible(grid().r + 4.0)).abs() < 0.5
-}
-
-#[test]
-fn used_pads_take_the_channel_colour_and_show_their_names() {
-    let rig = Rig::new(View::Pads);
-    let g = grid();
-    // U = 32: floor(400 / 5.58) = 71, capped at floor(1000 / 16) = 62.
-    assert_eq!(g.r, 62.0);
-    let hexes = rig.hexes();
-    assert_eq!(hexes.len(), 22);
-    let module_fill = theme_by_id(0).colors.module_fill.to_color32();
-    for (i, &(color, radius)) in hexes.iter().enumerate() {
-        assert_eq!(color, if i < 3 { Color32::RED } else { module_fill }, "{i}");
-        // Drawn at R = trunc(1.5 r) = 93, seen at 93/√2 = 65.8.
-        assert!(near(radius, visible(62.0)), "{i}: {radius}");
+/// A kit of `n` sounds.
+fn kit_of(n: usize) -> DrumKit {
+    let mut kit = DrumKit::default();
+    for i in 0..n {
+        kit.slots
+            .push(slot(&format!("Take {i}"), "My Samples\\Kick"));
+        kit.slots[i].file.id = i as u32 + 1;
     }
-    for text in ["Kick", "Kick 01", "Snare", "Snare 01", "Hat", "Hat 01"] {
-        let found = rig
-            .texts()
-            .into_iter()
-            .find(|(t, _)| t.eq_ignore_ascii_case(text));
-        assert_eq!(found.map(|(_, c)| c), Some(module_fill), "{text}");
+    kit
+}
+
+#[test]
+fn a_kits_sounds_are_named_as_its_rows_and_a_new_kit_has_none() {
+    let mut rig = Rig::new(View::Pads);
+    for name in ["Kick", "Snare", "Hat"] {
+        assert_eq!(rig.count(name), 1, "{name}");
     }
-}
-
-#[test]
-fn long_names_shrink_to_a_box_1_5_r_wide() {
-    let mut rig = Rig::new(View::Pads);
-    rig.kit.slots[0] = slot("Hat Open Long Tail Take 2", "Drum Samples\\Open Hat Long");
-    rig.frame(vec![]);
-    // 1.5 r = 93 points.
-    let room = 1.5 * 62.0;
-    let widths: Vec<f32> = (rig.shapes.iter())
-        .filter_map(|c| match &c.shape {
-            Shape::Text(t) => Some(t.galley.rect.width()),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(widths.len(), 6);
-    assert!(widths.iter().all(|&w| w <= room), "{widths:?} > {room}");
-}
-
-#[test]
-fn a_new_kit_has_only_unused_pads() {
-    let mut rig = Rig::new(View::Pads);
+    rig.kit.slots[0].file.custom_pad_name = "Mine".into();
     rig.kit = DrumKit::default();
     rig.frame(vec![]);
-    let module_fill = theme_by_id(0).colors.module_fill.to_color32();
-    assert!(rig.hexes().iter().all(|&(c, _)| c == module_fill));
     assert!(rig.texts().is_empty());
 }
 
 #[test]
-fn pressing_a_pad_reports_it_and_grows_it_by_3_px() {
+fn a_pad_plays_until_its_finger_lifts_without_glissando() {
     let mut rig = Rig::new(View::Pads);
     rig.locked = true;
-    let g = grid();
-    rig.press(g.centres[1]);
+    let c = centres(3);
+    rig.press(c[1]);
     assert_eq!(rig.actions, [DrumsAction::PadDown(1)]);
     assert_eq!(rig.held(), [1]);
-    rig.frame(vec![]);
-    // Size r + 3 = 65 for the touched pad (R = 97, seen at 68.6), r = 62 for the others (seen at 65.8).
-    let radii: Vec<f32> = rig.hexes().iter().map(|h| h.1).collect();
-    assert!(
-        near(radii[1], visible(65.0)) && near(radii[0], visible(62.0)),
-        "{radii:?}"
-    );
-    // No glissando between pads: sliding onto pad 9 plays nothing, and the release ends pad 1.
-    rig.frame(vec![Event::PointerMoved(g.centres[9])]);
+    rig.frame(vec![Event::PointerMoved(c[2])]);
     assert!(rig.actions.is_empty());
     assert_eq!(rig.held(), [1]);
-    rig.release(g.centres[9]);
+    rig.release(c[2]);
     assert_eq!(rig.actions, [DrumsAction::PadUp(1)]);
     assert!(rig.held().is_empty());
-    // A press between the pads that slides onto one plays nothing either.
-    rig.press(pos2(2.0, 2.0));
-    rig.frame(vec![Event::PointerMoved(g.centres[0])]);
-    rig.release(g.centres[0]);
-    assert!(rig.actions.is_empty() && rig.held().is_empty());
-    // Outside every pad nothing happens.
-    rig.click(pos2(2.0, 2.0));
-    assert!(rig.actions.is_empty());
+}
+
+/// More sounds than a page holds: a quick swipe turns the page and ends the note, a slow drag picks the pad up.
+#[test]
+fn a_quick_swipe_turns_the_page() {
+    let mut rig = Rig::new(View::Pads);
+    rig.kit = kit_of(20);
+    let c = centres(20);
+    rig.frame(vec![touch(1, Start, c[5])]);
+    rig.frame(vec![touch(1, Move, c[5] - vec2(60.0, 0.0))]);
+    assert_eq!(rig.actions, [DrumsAction::PadUp(5)]);
+    rig.frame(vec![touch(1, End, c[5] - vec2(60.0, 0.0))]);
+    assert_eq!((rig.state.pad_page, rig.actions.len()), (1, 0));
+    // The first seat of the second page is pad 16.
+    rig.frame(vec![touch(1, Start, c[0])]);
+    assert_eq!(rig.actions, [DrumsAction::PadDown(16)]);
+    for _ in 0..20 {
+        rig.frame(vec![]);
+    }
+    rig.frame(vec![touch(1, Move, c[0] + vec2(60.0, 0.0))]);
+    assert!(rig.state.fingers[0].lifted.is_some());
+    assert_eq!(rig.state.pad_page, 1);
 }
 
 #[test]
 fn a_press_older_than_the_pads_state_plays_nothing() {
     // A song replace resets the pads while a press is held: the rest of that press, and its release, play nothing.
     let mut rig = Rig::new(View::Pads);
-    let at = grid().centres[1];
+    let at = centres(3)[1];
     rig.press(at);
     assert_eq!(rig.actions, [DrumsAction::PadDown(1)]);
     rig.state = DrumsState::default();
@@ -1141,38 +972,6 @@ fn the_cut_menu_shows_no_current_item() {
     }
 }
 
-/// The text shapes showing `full`, whole or with an ellipsis: text, the rect its galley covers, font size (px).
-fn showing(rig: &Rig, full: &str) -> Vec<(String, Rect, f32)> {
-    let shows = |t: &str| {
-        t == full
-            || t.split_once("...")
-                .is_some_and(|(h, _)| !h.is_empty() && full.starts_with(h))
-    };
-    rig.shapes
-        .iter()
-        .filter_map(|c| match &c.shape {
-            Shape::Text(t) if shows(t.galley.text()) => Some((
-                t.galley.text().to_owned(),
-                Rect::from_min_size(t.pos, t.galley.size()),
-                t.galley.job.sections[0].format.font_id.size,
-            )),
-            _ => None,
-        })
-        .collect()
-}
-
-/// `shown` is `full` with a middle ellipsis: the head a prefix, the tail (returned) a suffix.
-fn cut<'a>(shown: &'a str, full: &str) -> &'a str {
-    let (head, tail) = shown
-        .split_once("...")
-        .unwrap_or_else(|| panic!("{shown}: no ..."));
-    assert!(
-        !head.is_empty() && full.starts_with(head) && full.ends_with(tail),
-        "{shown}"
-    );
-    tail
-}
-
 #[test]
 fn the_header_cells_keep_their_room_but_are_neither_drawn_nor_sensed() {
     // The host's row headers (the step view's) fill them.
@@ -1185,45 +984,6 @@ fn the_header_cells_keep_their_room_but_are_neither_drawn_nor_sensed() {
     rig.button(rig.header(1), PointerButton::Secondary, false);
     assert!(rig.actions.is_empty());
     assert!(rig.header(1).x < rig.at(1, Ctl::Mute).x);
-}
-
-/// Width, font size (px) and clip rect of the text shape reading `text`.
-fn drawn(rig: &Rig, text: &str) -> Option<(f32, f32, Rect)> {
-    rig.shapes.iter().find_map(|c| match &c.shape {
-        Shape::Text(t) if t.galley.text().eq_ignore_ascii_case(text) => Some((
-            t.galley.rect.width(),
-            t.galley.job.sections[0].format.font_id.size,
-            c.clip_rect,
-        )),
-        _ => None,
-    })
-}
-
-#[test]
-fn pad_names_shrink_to_fit_and_are_truncated_at_6_pt() {
-    // Both lines shrink to fit, a point at a time down to 6 pt, then are truncated at 6 pt keeping 5 tail characters.
-    // A box 1.5 r wide, centred 0.25 U above / below the pad's centre.
-    let mut rig = Rig::new(View::Pads);
-    let long = "A sample name far too long for any pad";
-    rig.kit.slots[0].name = long.to_owned();
-    rig.kit.slots[1].name = "Snare Tight".to_owned();
-    rig.frame(vec![]);
-    // The text box: 1.5 r = 93 px.
-    let max_w = 1.5 * 62.0;
-    let found = showing(&rig, long);
-    assert_eq!(found.len(), 1, "{found:?}");
-    let (shown, rect, px) = found[0].clone();
-    assert_eq!((cut(&shown, long), px), ("y pad", 12.0));
-    assert!(rect.width() <= max_w, "{shown}: {rect:?}");
-    let below = grid().centres[0] + vec2(0.0, 0.25 * U);
-    assert!((rect.center() - below).length() < 1.0, "{rect:?}");
-    // A name that fits keeps its 10 pt (20 px); a longer one steps down a point at a time, in full.
-    assert_eq!(drawn(&rig, "Snare 01").map(|s| s.1), None);
-    assert_eq!(drawn(&rig, "Hat 01").map(|s| s.1), Some(20.0));
-    let (w, px, _) = drawn(&rig, "Snare Tight").expect("drawn");
-    assert!(w <= max_w && px < 20.0 && px > 12.0, "{w} {px}");
-    let above = grid().centres[1] - vec2(0.0, 0.25 * U);
-    assert!((rig.text_at("Snare") - above).length() < 1.0);
 }
 
 #[test]
@@ -1252,7 +1012,7 @@ fn the_level_slider_resets_to_its_own_value_not_the_stored_default() {
 #[test]
 fn a_tap_within_one_frame_still_plays_the_pad() {
     let mut rig = Rig::new(View::Pads);
-    let at = grid().centres[4];
+    let at = centres(3)[2];
     rig.frame(vec![Event::PointerMoved(at)]);
     let button = |pressed| Event::PointerButton {
         pos: at,
@@ -1263,29 +1023,20 @@ fn a_tap_within_one_frame_still_plays_the_pad() {
     rig.frame(vec![button(true), button(false)]);
     assert_eq!(
         rig.actions,
-        [DrumsAction::PadDown(4), DrumsAction::PadUp(4)]
+        [DrumsAction::PadDown(2), DrumsAction::PadUp(2)]
     );
     assert!(rig.state.fingers.is_empty());
-    // A tap outside every pad still does nothing.
-    rig.frame(vec![Event::PointerMoved(pos2(2.0, 2.0))]);
+    // A tap beside the pads still does nothing (the gaps between them belong to the nearest one).
+    let beside = PADS.right_bottom() + vec2(4.0, 4.0);
+    rig.frame(vec![Event::PointerMoved(beside)]);
     let off = |pressed| Event::PointerButton {
-        pos: pos2(2.0, 2.0),
+        pos: beside,
         button: PointerButton::Primary,
         pressed,
         modifiers: Default::default(),
     };
     rig.frame(vec![off(true), off(false)]);
     assert!(rig.actions.is_empty());
-}
-
-#[test]
-fn pad_fans_and_names_are_both_drawn_unclipped() {
-    let rig = Rig::new(View::Pads);
-    for c in &rig.shapes {
-        if matches!(c.shape, Shape::Mesh(_) | Shape::Text(_)) {
-            assert!(c.clip_rect.contains_rect(SCREEN), "{:?}", c.clip_rect);
-        }
-    }
 }
 
 #[test]
@@ -1303,24 +1054,6 @@ fn a_row_header_shows_the_custom_name_alone_else_the_folder_over_the_file_name()
 }
 
 #[test]
-fn a_hex_pad_shows_the_folder_over_the_file_name_and_never_the_custom_name() {
-    let mut slot = SamplerSlot {
-        name: "Big Kick".into(),
-        folder: "Drum Samples\\Kicks".into(),
-        ..SamplerSlot::default()
-    };
-    assert_eq!(hex_lines(&slot), ("Kicks", "Big Kick"));
-    slot.file.custom_pad_name = "Mine".into();
-    assert_eq!(hex_lines(&slot), ("Kicks", "Big Kick"));
-    // Drawn so on the pad.
-    let mut rig = Rig::new(View::Pads);
-    rig.kit.slots[0].file.custom_pad_name = "Mine".into();
-    rig.frame(vec![]);
-    assert_eq!((rig.count("Kick"), rig.count("Kick 01")), (1, 1));
-    assert_eq!(rig.count("Mine"), 0);
-}
-
-#[test]
 fn the_meter_level_is_minus_60_to_plus_6_db_over_0_to_1() {
     // f = (20·log10 L + 60)/66 = 0.30303·log10 L + 0.90909, 0 below L = 0.001, capped at 1.
     assert_eq!(meter_level(0.0), 0.0);
@@ -1329,43 +1062,6 @@ fn the_meter_level_is_minus_60_to_plus_6_db_over_0_to_1() {
     assert!((meter_level(1.0) - 60.0 / 66.0).abs() < 1e-6);
     assert!((meter_level(0.1) - 40.0 / 66.0).abs() < 1e-6);
     assert_eq!(meter_level(4.0), 1.0);
-}
-
-#[test]
-fn every_pad_has_a_level_ring_2_hairlines_out_mixed_toward_the_channel_colour() {
-    // mix(channel·g, controlFill·(1 − g)), so a silent pad's ring is controlFill.
-    let mut rig = Rig::new(View::Pads);
-    // Slot 0 at full level, slot 1 below the floor, slot 2 at −30 dB; the unused pads have no peak.
-    rig.state.peaks = vec![1.0, 0.0005, 0.0316];
-    rig.frame(vec![]);
-    let rings = rig.rings();
-    assert_eq!(rings.len(), 22);
-    let centres = grid().centres;
-    assert!(
-        rings
-            .iter()
-            .zip(centres)
-            .all(|(h, c)| (h.1 - c).length() <= 1.0)
-    );
-    let control = theme_by_id(0).colors.control_fill.to_color32();
-    let glow = |l: f32| control.lerp_to_gamma(Color32::RED, meter_level(l).powf(1.6667));
-    assert_eq!(rings[0].0, glow(1.0));
-    assert_eq!(rings[1].0, control, "a silent pad");
-    assert_eq!(rings[2].0, glow(0.0316));
-    assert!(rings[3..].iter().all(|h| h.0 == control), "unused pads");
-}
-
-#[test]
-fn a_rearranged_pad_glows_with_the_slot_it_plays() {
-    // Pads 0 and 4 swapped: slot 0 sounds, so pad 4 glows and pad 0 (slot 4, silent) is at rest.
-    let mut rig = Rig::new(View::Pads);
-    rig.kit.file.pads.swap(0, 4);
-    rig.state.peaks = vec![1.0];
-    rig.frame(vec![]);
-    let rings = rig.rings();
-    let control = theme_by_id(0).colors.control_fill.to_color32();
-    let lit = control.lerp_to_gamma(Color32::RED, meter_level(1.0).powf(1.6667));
-    assert_eq!((rings[4].0, rings[0].0), (lit, control));
 }
 
 // Touches and rearranging.
@@ -1385,7 +1081,7 @@ use egui::TouchPhase::{End, Move, Start};
 #[test]
 fn every_finger_plays_its_own_pad_and_one_on_a_held_pad_ends_that_note_first() {
     let mut rig = Rig::new(View::Pads);
-    let c = grid().centres;
+    let c = centres(3);
     rig.frame(vec![touch(1, Start, c[0])]);
     rig.frame(vec![touch(2, Start, c[1])]);
     assert_eq!(rig.actions, [DrumsAction::PadDown(1)]);
@@ -1409,7 +1105,7 @@ fn every_finger_plays_its_own_pad_and_one_on_a_held_pad_ends_that_note_first() {
 fn a_held_pad_moved_past_trunc_1_5_u_is_picked_up_unless_the_pads_are_locked() {
     // U = 32: trunc(48) px on x or y.
     let mut rig = Rig::new(View::Pads);
-    let c = grid().centres[0];
+    let c = centres(3)[0];
     rig.frame(vec![touch(1, Start, c)]);
     rig.frame(vec![touch(1, Move, c + vec2(48.0, -48.0))]);
     assert!(rig.actions.is_empty());
@@ -1428,79 +1124,26 @@ fn a_held_pad_moved_past_trunc_1_5_u_is_picked_up_unless_the_pads_are_locked() {
 
 /// Pad 0 picked up by finger 1 and carried to `to`; the frame that picks it up is the first of its shrinking.
 fn carry(rig: &mut Rig, to: Pos2) {
-    let c = grid().centres[0];
+    let c = centres(3)[0];
     rig.frame(vec![touch(1, Start, c)]);
     rig.frame(vec![touch(1, Move, to)]);
 }
 
 #[test]
-fn a_picked_up_pad_is_drawn_under_the_finger_shrinking_toward_85_percent_over_an_empty_home() {
-    let mut rig = Rig::new(View::Pads);
-    let to = pos2(30.0, 380.0);
-    carry(&mut rig, to);
-    let module_fill = theme_by_id(0).colors.module_fill.to_color32();
-    let r = grid().r;
-    let mut f = 0.0;
-    for _ in 0..4 {
-        f += 0.2 * (1.0 - f);
-        let hexes = rig.hexes_at();
-        // Home first, moduleFill; the carried pad last, over everything, in the channel colour.
-        assert_eq!(hexes[0].0, module_fill);
-        let (fill, centre, radius) = *hexes.last().unwrap();
-        assert_eq!(fill, Color32::RED);
-        assert!((centre - to).length() <= 1.0, "{centre:?}");
-        // Size trunc((1 − 0.15 f)·r).
-        assert!(
-            near(radius, visible(((1.0 - 0.15 * f) * r).trunc())),
-            "{radius} vs f {f}"
-        );
-        assert!(rig.state.fingers[0].lifted.is_some_and(|s| near(s, f)));
-        rig.frame(vec![]);
-    }
-    // No text on a picked-up pad, under the finger or at home.
-    assert_eq!(rig.count("Kick") + rig.count("Kick 01"), 0);
-    assert_eq!(rig.count("Snare"), 1);
-}
-
-#[test]
-fn the_pad_under_a_picked_up_pad_rings_and_the_ring_fades_when_it_leaves() {
-    let mut rig = Rig::new(View::Pads);
-    let g = grid();
-    carry(&mut rig, g.centres[5]);
-    let control_fill = theme_by_id(0).colors.control_fill.to_color32();
-    let mix = |h: f32| control_fill.lerp_to_gamma(Color32::RED, h);
-    // Size r + ceil(32 / 16) = r + 2 around pad 5, in the channel colour h of the way from `controlFill`: h = 0.2,
-    // then 0.36.
-    let ring = |rig: &Rig, pad: usize| {
-        (rig.hexes_at().into_iter())
-            .find(|&(_, c, radius)| {
-                (c - g.centres[pad]).length() <= 1.0 && near(radius, visible(g.r + 2.0))
-            })
-            .map(|(fill, ..)| fill)
-    };
-    assert_eq!(ring(&rig, 5), Some(mix(0.2)));
-    rig.frame(vec![]);
-    assert_eq!(ring(&rig, 5), Some(mix(0.36)));
-    assert!(near(rig.state.rings[5], 0.36));
-    // Over pad 6: pad 5 fades (0.8 h), pad 6 rings; its own home never rings.
-    rig.frame(vec![touch(1, Move, g.centres[6])]);
-    assert!(near(rig.state.rings[5], 0.288) && near(rig.state.rings[6], 0.2));
-    rig.frame(vec![touch(1, Move, g.centres[0])]);
-    assert!(near(rig.state.rings[0], 0.0) && near(rig.state.rings[6], 0.16));
-}
-
-#[test]
 fn dropping_on_another_pad_swaps_the_two_and_anywhere_else_does_nothing() {
-    let g = grid();
+    let c = centres(3);
     let mut rig = Rig::new(View::Pads);
-    carry(&mut rig, g.centres[5]);
-    rig.frame(vec![touch(1, End, g.centres[5])]);
-    assert_eq!(rig.actions, [DrumsAction::Swap(0, 5)]);
+    carry(&mut rig, c[2]);
+    rig.frame(vec![]);
+    // Outlined while it is under the finger's pad.
+    assert!(rig.edged(2, c[2]));
+    rig.frame(vec![touch(1, End, c[2])]);
+    assert_eq!(rig.actions, [DrumsAction::Swap(0, 2)]);
     assert!(rig.state.fingers.is_empty());
     // Between the pads, or back home: nothing.
-    for to in [pos2(2.0, 2.0), g.centres[0] + vec2(0.0, 30.0)] {
+    for to in [pos2(2.0, 2.0), c[0] + vec2(0.0, 30.0)] {
         let mut rig = Rig::new(View::Pads);
-        carry(&mut rig, g.centres[5]);
+        carry(&mut rig, c[2]);
         rig.frame(vec![touch(1, Move, to)]);
         rig.frame(vec![touch(1, End, to)]);
         assert!(rig.actions.is_empty(), "{to:?}");
@@ -1508,31 +1151,10 @@ fn dropping_on_another_pad_swaps_the_two_and_anywhere_else_does_nothing() {
 }
 
 #[test]
-fn each_pad_shows_and_plays_the_slot_its_pads_entry_names() {
-    let mut rig = Rig::new(View::Pads);
-    rig.kit.file.pads.swap(0, 4);
-    rig.frame(vec![]);
-    let module_fill = theme_by_id(0).colors.module_fill.to_color32();
-    let fills: Vec<Color32> = rig.hexes().iter().take(5).map(|h| h.0).collect();
-    assert_eq!(
-        fills,
-        [
-            module_fill,
-            Color32::RED,
-            Color32::RED,
-            module_fill,
-            Color32::RED
-        ]
-    );
-    assert!((rig.text_at("Kick") - grid().centres[4]).length() < grid().r);
-    assert_eq!((pad_slot(&rig.kit, 4), pad_slot(&rig.kit, 0)), (0, 4));
-}
-
-#[test]
 fn a_finger_down_again_without_its_lift_lets_go_of_its_pad_first() {
     // A lost lift (the finger id reused): the old hold ends, so its note never hangs.
     let mut rig = Rig::new(View::Pads);
-    let c = grid().centres;
+    let c = centres(3);
     rig.frame(vec![touch(1, Start, c[0])]);
     rig.frame(vec![touch(1, Start, c[2])]);
     assert_eq!(
@@ -1614,27 +1236,6 @@ fn create_fx_channel_targets_a_new_effect_channel_from_the_pad() {
     // No such slot: no channel.
     assert_eq!(create_pad_send(&mut song, 1, 99), None);
     assert_eq!(song.channels.len(), 4);
-}
-
-#[test]
-fn the_pads_draw_no_background_and_rings_go_under_every_body() {
-    // The keyboard panel's `controlFill` shows behind them: the view itself draws hexes and text only.
-    let mut rig = Rig::new(View::Pads);
-    // (The rig's egui panel fills the screen under them.)
-    let own = |s: &Shape| match s {
-        Shape::Rect(r) => r.rect != SCREEN,
-        _ => !matches!(s, Shape::Path(_) | Shape::Text(_)),
-    };
-    assert!(!rig.shapes.iter().any(|c| own(&c.shape)), "a background");
-    // Draw order: the level glows, the drop highlights, every body, then the dragged pad.
-    let g = grid();
-    carry(&mut rig, g.centres[20]);
-    let all = rig.all_hexes();
-    assert!(all[..22].iter().all(|h| glow(h.2)), "{all:?}");
-    let hexes = rig.hexes_at();
-    let ring = hexes.iter().position(|h| near(h.2, visible(g.r + 2.0)));
-    assert_eq!(ring, Some(0), "{hexes:?}");
-    assert_eq!((all.len(), hexes.len()), (22 + 1 + 22 + 1, 1 + 22 + 1));
 }
 
 /// The lane header's one line: a custom name, else the kind its folder or its sample's name tells, else the folder.

@@ -218,7 +218,10 @@ fn insert_channel_on_the_current_track_keeps_its_index_and_shows_the_new_channel
     rig.slide_rack();
     // `Insert Channel`, then `Effect` in its popup: the new channel takes index 2, synth 2 moves to 3.
     rig.track_menu(2, (1, 3));
-    rig.click_id(Id::new("insert_channel_popup").with((0_usize, 4_usize)));
+    rig.click_id(crate::ui::add_channel_menu::key_id(
+        Id::new("insert_channel_popup"),
+        ChannelKind::EffectTrack,
+    ));
     assert_eq!(rig.app.song.channels[2].kind, ChannelKind::EffectTrack);
     assert_eq!(rig.app.selected_channel, 2);
     assert_eq!(rig.overlays(), [Overlay::Rack(2)]);

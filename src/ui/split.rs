@@ -21,7 +21,7 @@
 //! resizes the split, and (PR #87) a sideways drag moves the ribbon along the band, out of the way of the editor's
 //! tabs (its place is kept in `Settings`).
 
-use eframe::egui::{Color32, CornerRadius, Id, Painter, Rect, Sense, Ui, pos2, vec2};
+use eframe::egui::{Color32, Id, Painter, Rect, Sense, Ui, pos2, vec2};
 
 use crate::icons::{IconId, draw_icon};
 use crate::metrics::Metrics;
@@ -92,6 +92,20 @@ impl Split {
         }
         self.f = crate::ui::rack::slide(self.f, self.target, height_px, step);
         self.f != self.target
+    }
+
+    /// The split of an editor that fills the view, as far on its way there as this one is on its own.
+    pub fn whole(&self) -> Self {
+        let way = 1.0 - self.target;
+        let f = if way > 0.0 {
+            (self.f - self.target) / way
+        } else {
+            0.0
+        };
+        Self {
+            f: f.clamp(0.0, 1.0),
+            target: 0.0,
+        }
     }
 
     /// This frame's rects in the view `view`: the playlist at f; the clip editor at the target's size, moved down to
@@ -275,21 +289,17 @@ pub fn ribbon(
     }
     closed |= response.clicked();
 
-    let fill = color.to_color32();
-    let fill = if widgets::hovered(ui, &response) {
-        widgets::brighter(fill, 1.25)
-    } else {
-        fill
+    // A raised key like the menu's, its light in the channel's colour.
+    let key = rect.shrink2(vec2(0.0, m.u(0.08)));
+    let r = m.u(RIBBON_R);
+    widgets::gear::glass(ui.painter(), cx, key, r);
+    let down = response.is_pointer_button_down_on();
+    let face = key.shrink(m.u(if down { 0.09 } else { 0.05 }));
+    widgets::gear::raised(ui.painter(), cx, face, None);
+    let ink = match widgets::hovered(ui, &response) {
+        true => color,
+        false => c.text,
     };
-    let r = m.u(RIBBON_R) as u8;
-    let radius = CornerRadius {
-        nw: 0,
-        ne: 0,
-        sw: r,
-        se: r,
-    };
-    ui.painter().rect_filled(rect, radius, fill);
-    let ink = c.best_contrasting(color, &c.contrast_candidates());
     crate::ui::tooltip::tip(ui, rect, "Close/Resize editor", Some("close"));
     draw_icon(
         ui.painter(),

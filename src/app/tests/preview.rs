@@ -257,8 +257,8 @@ fn turning_preview_on_or_off_silences_a_held_drum_pad_too() {
     // drops: the swap goes on.
     use crate::song::{DrumKit, SamplerSlot};
     use egui::TouchPhase::{End, Move, Start};
-    let pad = super::editor_wiring::pad_in(crate::ui::keyboard_settings::PANEL_H, 0);
-    let to = super::editor_wiring::pad_in(crate::ui::keyboard_settings::PANEL_H, 1);
+    let pad = super::editor_wiring::pad_in(crate::ui::keyboard_settings::PANEL_H, 4, 0);
+    let to = super::editor_wiring::pad_in(crate::ui::keyboard_settings::PANEL_H, 4, 1);
     let at = |phase, pos| egui::Event::Touch {
         device_id: egui::TouchDeviceId(1),
         id: egui::TouchId(7),
@@ -272,7 +272,9 @@ fn turning_preview_on_or_off_silences_a_held_drum_pad_too() {
         let mut rig = Rig::previewable();
         rig.app.settings.lock_pads = false;
         let mut kit = DrumKit::default();
-        kit.insert_slot(0, SamplerSlot::default());
+        for i in 0..4 {
+            kit.insert_slot(i, SamplerSlot::default());
+        }
         rig.app.song.channels[1].drum_kit = Some(kit);
         rig.app.song_edited(SongEdit::Final, 0);
         rig.app.navigate(Nav::EditClip(DRUMS));

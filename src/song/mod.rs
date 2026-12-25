@@ -123,7 +123,7 @@ pub enum ChannelKind {
 }
 
 impl ChannelKind {
-    /// The kinds of the add-channel popup's `Channel:` column, in menu order.
+    /// The kinds of the new-track sheet that are no synths.
     pub const ADDABLE: [Self; 6] = [
         Self::Drums,
         Self::Instrument,

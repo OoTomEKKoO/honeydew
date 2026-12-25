@@ -177,6 +177,9 @@ const BEAT_U: f32 = 2.0;
 const BEAT_U_RANGE: [f32; 2] = [1.0 / 32.0, 32.0];
 const ROW_U: f32 = 0.5;
 const ROW_U_RANGE: [f32; 2] = [1.0 / 16.0, 4.0];
+/// The rows an empty clip opens with, and how low they may get for it, in U.
+const EMPTY_ROWS: f32 = 18.0;
+const EMPTY_ROW_U: f32 = 0.5;
 /// The vertical key column: a C row's channel-colour bar is 0.1 U wide (ceil to whole px), its label starts 0.08 U
 /// after the bar at 0.95 × the row height (its cap height half the row), up to 12 pt; below 6 pt the row has no label.
 const ROOT_BAR: f32 = 0.1;
@@ -1074,7 +1077,8 @@ impl PianoRoll {
 
     /// Fits the clip's notes into `grid`: the zoom shows the whole clip (its loop or its last note, at least a bar)
     /// across the width and the notes' keys, with a row of room each way (at least an octave), down the height, within the
-    /// zoom ranges; scrolled to the clip's start and its highest note. An empty clip keeps the zoom, centred at middle C.
+    /// zoom ranges; scrolled to the clip's start and its highest note. An empty clip shows one bar and [`EMPTY_ROWS`] keys,
+    /// centred at middle C.
     /// Returns the scroll; sets the zoom ([`Self::beat_u`], [`Self::row_u`]).
     fn fit_view(&mut self, song: &Song, grid: Rect, u: f32) -> Vec2 {
         let clip = self.clip(song);
@@ -1083,10 +1087,18 @@ impl PianoRoll {
             .iter()
             .filter_map(note)
             .collect();
-        if notes.is_empty() || grid.width() < 1.0 || grid.height() < 1.0 || u <= 0.0 {
+        if grid.width() < 1.0 || grid.height() < 1.0 || u <= 0.0 {
             return self.initial_scroll(song, grid, u);
         }
         let bpb = song.time_sig.bar_beats();
+        if notes.is_empty() {
+            // Room to write in: one bar across, and no more rows than a finger hits.
+            let beat_u = grid.width() / (bpb as f32 * u);
+            self.beat_u = beat_u.clamp(BEAT_U_RANGE[0], BEAT_U_RANGE[1]);
+            let row_u = (grid.height() / (EMPTY_ROWS * u)).max(EMPTY_ROW_U);
+            self.row_u = row_u.clamp(ROW_U_RANGE[0], ROW_U_RANGE[1]);
+            return self.initial_scroll(song, grid, u);
+        }
         let loop_beats = clip.map_or(0.0, |c| c.loop_len_beats);
         let last = notes
             .iter()

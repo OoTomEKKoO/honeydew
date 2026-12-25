@@ -8,6 +8,11 @@
 //!   ([`super::StepSeqView::graph_lane`]).
 //!
 //! A tap on the tab that is shown folds the block down to its tabs, and up again; a low window starts with it folded.
+//! While the editor is pulled lower the block gives way in stages, and its knobs keep their size: first the picture over
+//! them gets lower and fades ([`PAGE_H`] to [`KNOBS_H`]), then the whole page slides shut ([`Deck::tick`]).
+//!
+//! On a phone on its side the block stands at the right of the rows ([`Deck::side`]), with a fourth tab, `PADS`; under
+//! the other pages one row of pads stays.
 
 use eframe::egui::{Align2, Color32, Id, Rangef, Rect, Sense, Ui, pos2, vec2};
 
@@ -22,6 +27,16 @@ use crate::ui::widgets::{self, Bar, Button, Control, ItemList, gear, item_list_i
 const BAR_H: f32 = 1.7;
 const PAGE_H: f32 = 8.7;
 const SHARE: f32 = 0.46;
+/// What the page takes without the picture: a row of knobs over a row of keys. It is never lower.
+const KNOBS_H: f32 = 5.4;
+/// What the rows and their ruler keep before the page folds itself shut.
+const ROWS_LEFT: f32 = 3.4;
+/// Beside the rows: the block's share of the editor's width and its limits, the row of pads under a page, and the
+/// room its tabs leave for the close key, in U.
+const SIDE_SHARE: f32 = 0.37;
+const SIDE_W: [f32; 2] = [10.0, 15.0];
+const SIDE_PADS: f32 = 2.6;
+const SIDE_KEYS: f32 = 6.2;
 /// An editor lower than this starts with the page folded, in U.
 const LOW: f32 = 19.0;
 /// The longest a pad's own length goes.
@@ -62,6 +77,16 @@ pub struct Deck {
     pub page: Page,
     /// Folded or not by hand; untouched, the editor's height decides.
     pub open: Option<bool>,
+    /// The block stands at the right of the rows (a phone on its side); the host sets it.
+    pub side: bool,
+    /// Beside the rows, the pads show in place of the page.
+    pub pads: bool,
+    /// The page's height on its way, in points ([`Self::tick`]).
+    height: Option<f32>,
+    /// It was unfolded by itself: once open it folds only when the rows need its room.
+    grown: bool,
+    /// Opened by hand in an editor this low: it stays until the editor gets lower still.
+    forced: Option<f32>,
     /// `HIT`, `ROT`, `DEN` (%), `VAR` (%), and how far the dice moves a value (%): not part of the song.
     euclid: (usize, usize),
     random: (u8, u8),
@@ -85,6 +110,11 @@ impl Default for Deck {
             on: false,
             page: Page::default(),
             open: None,
+            side: false,
+            pads: true,
+            height: None,
+            grown: false,
+            forced: None,
             euclid: (4, 0),
             random: (50, 30),
             amount: 40,
@@ -104,6 +134,8 @@ pub(crate) struct Split {
     pub above: Rect,
     pub bar: Rect,
     pub page: Option<Rect>,
+    /// Beside the rows: the room of the pads, all of the block's or a row under the page.
+    pub pads: Option<Rect>,
 }
 
 /// `name` at the right of `room`, all of it: smaller and on two lines before anything is cut.
@@ -135,7 +167,44 @@ fn full_name(painter: &eframe::egui::Painter, cx: &UiCtx, room: Rect, name: &str
 
 impl Deck {
     fn unfolded(&self, editor: Rect, m: &Metrics) -> bool {
-        self.open.unwrap_or(editor.height() >= m.u(LOW))
+        (self.open).unwrap_or(self.grown || editor.height() >= m.u(LOW))
+    }
+
+    /// The height the page wants in `editor`, in points: 0 while it is folded, by hand or for want of room.
+    fn wanted(&self, editor: Rect, m: &Metrics) -> f32 {
+        let (h, knobs) = (editor.height(), m.u(KNOBS_H));
+        if !self.unfolded(editor, m) {
+            return 0.0;
+        }
+        let room = (h * SHARE).max((h - m.u(BAR_H + ROWS_LEFT)).min(knobs));
+        if room >= knobs - 0.01 {
+            return room.min(m.u(PAGE_H));
+        }
+        match self.forced {
+            Some(at) if h > at - m.u(0.5) => knobs.min(h - m.u(BAR_H)).max(0.0),
+            _ => 0.0,
+        }
+    }
+
+    /// Moves the page toward the height it wants in `editor`: before anything of the frame is laid out by it.
+    pub(crate) fn tick(&mut self, ctx: &eframe::egui::Context, editor: Rect, m: &Metrics) {
+        self.grown |= editor.height() >= m.u(LOW);
+        let wanted = self.wanted(editor, m);
+        let step = crate::ui::anim::step(ctx, 0.74);
+        let now = self.height.unwrap_or(wanted);
+        // The picture's part follows the finger at once; only folding and unfolding take their time.
+        let both = now >= m.u(KNOBS_H) - 0.01 && wanted > 0.0;
+        let next = now + (wanted - now) * step;
+        let there = both || (wanted - next).abs() < 0.5 / m.ppp();
+        self.height = Some(if there { wanted } else { next });
+        if !there {
+            ctx.request_repaint();
+        }
+    }
+
+    /// The page shown, `None` while the pads have its place.
+    fn shown(&self) -> Option<Page> {
+        (!(self.side && self.pads)).then_some(self.page)
     }
 
     /// `editor` split for the block; `None` while the host shows none.
@@ -143,22 +212,42 @@ impl Deck {
         if !self.on {
             return None;
         }
-        let page_h = match self.unfolded(editor, m) {
-            true => m.u(PAGE_H).min(editor.height() * SHARE),
-            false => 0.0,
-        };
+        if self.side {
+            let w = (editor.width() * SIDE_SHARE).clamp(m.u(SIDE_W[0]), m.u(SIDE_W[1]));
+            let left = m.round_px(editor.right() - w);
+            let block = editor.with_min_x(left);
+            let (bar, room) = block.split_top_bottom_at_y(m.round_px(block.top() + m.u(BAR_H)));
+            let row = match self.pads {
+                true => room.top(),
+                false => m.round_px(room.bottom() - m.u(SIDE_PADS).min(0.35 * room.height())),
+            };
+            return Some(Split {
+                above: editor.with_max_x(left - m.t()),
+                bar,
+                page: (!self.pads).then(|| room.with_max_y(row)),
+                pads: Some(room.with_min_y(row)),
+            });
+        }
+        let page_h = self.height.unwrap_or_else(|| self.wanted(editor, m));
         let page_top = m.round_px(editor.bottom() - page_h);
         let bar_top = m.round_px(page_top - m.u(BAR_H)).max(editor.top());
+        // On its way shut the page keeps its size and goes down behind the editor's edge.
+        let full = page_h.max(m.u(KNOBS_H).min(editor.height() - m.u(BAR_H)));
+        let page = match page_h >= full {
+            true => editor.with_min_y(page_top),
+            false => Rect::from_x_y_ranges(editor.x_range(), page_top..=page_top + full),
+        };
         Some(Split {
             above: editor.with_max_y(bar_top),
             bar: Rect::from_x_y_ranges(editor.x_range(), bar_top..=page_top),
-            page: (page_h > 0.0).then(|| editor.with_min_y(page_top)),
+            page: (page_h > 0.0).then_some(page),
+            pads: None,
         })
     }
 
     /// The page of the values' bars, while it shows.
     pub(crate) fn values(&self, split: Option<Split>, m: &Metrics) -> Option<Rect> {
-        let page = split.filter(|_| self.page == Page::Values)?.page?;
+        let page = split.filter(|_| self.shown() == Some(Page::Values))?.page?;
         Some(page.with_max_y(page.bottom() - m.u(0.25)))
     }
 
@@ -178,12 +267,18 @@ impl Deck {
         gear::plate(ui.painter(), cx, whole, m.u(0.3));
         let bar = split.bar.shrink2(vec2(m.u(0.2), m.u(0.12)));
         let share = if groove { 0.72 } else { 0.48 };
-        let keys_w = (bar.width() * share).min(m.u(15.8 * share));
-        let pages: Vec<_> = (PAGES.into_iter())
-            .filter(|p| groove || p.0 != Page::Groove)
+        let keys_w = match self.side {
+            true => bar.width() - m.u(SIDE_KEYS),
+            false => (bar.width() * share).min(m.u(15.8 * share)),
+        };
+        let folded = split.page.is_none();
+        let pages: Vec<_> = (self.side.then_some((None, "PADS")).into_iter())
+            .chain(PAGES.map(|(page, name)| (Some(page), name)))
+            .filter(|p| groove || p.0 != Some(Page::Groove))
             .collect();
-        let key = |&(page, text): &(Page, &'static str)| {
-            let on = page == self.page && split.page.is_some();
+        let shown = self.shown();
+        let key = |&(page, text): &(Option<Page>, &'static str)| {
+            let on = page == shown && (self.side || !folded);
             gear::Key::new(text, on.then_some(ink))
         };
         let keys: Vec<_> = pages.iter().map(key).collect();
@@ -191,8 +286,19 @@ impl Deck {
         if let Some(k) = gear::rail(ui, cx, Id::new("drum deck tabs"), rail, &keys).tapped {
             crate::haptics::fine(ui.ctx());
             let page = pages[k].0;
-            self.open = Some(!(page == self.page && split.page.is_some()));
-            self.page = page;
+            if self.side {
+                self.pads = page.is_none();
+            } else {
+                self.open = Some(folded || page != shown);
+                if folded {
+                    self.forced = Some(split.above.height() + split.bar.height());
+                }
+            }
+            self.page = page.unwrap_or(self.page);
+        }
+        if self.side {
+            self.sample = split.page.filter(|_| self.shown() == Some(Page::Sample));
+            return;
         }
         let room = Rect::from_x_y_ranges(
             rail.right() + m.u(0.3)..=bar.right() - m.u(0.2),
@@ -207,7 +313,7 @@ impl Deck {
     pub(crate) fn header_tap(&mut self, was: bool, fold: &mut super::Fold) {
         if self.on && fold.open && !was {
             fold.open = false;
-            (self.page, self.open) = (Page::Sample, Some(true));
+            (self.page, self.open, self.pads) = (Page::Sample, Some(true), false);
         }
     }
 

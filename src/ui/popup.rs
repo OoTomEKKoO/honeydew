@@ -459,7 +459,7 @@ fn show_as<T: Copy>(
 /// The backdrop of popup `id` ([`crate::ui::backdrop`], which marks the pass): a full-screen area `id.with("backdrop")`
 /// that takes every click outside the popup, in the popup's own order (`Foreground`), so that it lies over the dialog
 /// or panel the popup opened from, under the popup ([`raise`]).
-fn backdrop(ctx: &Context, id: Id) -> egui::Response {
+pub(crate) fn backdrop(ctx: &Context, id: Id) -> egui::Response {
     crate::ui::modal_shown(ctx);
     crate::ui::focus::modal(ctx, Order::Foreground);
     let screen = ctx.content_rect();
@@ -479,7 +479,7 @@ fn backdrop(ctx: &Context, id: Id) -> egui::Response {
 /// popups open (shown this frame or the one before): over any dialog or panel a press raised, and over the popups it
 /// opened over, whichever is shown first. egui keeps the order of layers raised together: the backdrop, made first,
 /// stays under the popup, and a press on it (which raises it) cannot lift it over the popup.
-fn raise(ctx: &Context, id: Id, backdrop: LayerId) {
+pub(crate) fn raise(ctx: &Context, id: Id, backdrop: LayerId) {
     let frame = ctx.cumulative_frame_nr();
     let top = ctx.data_mut(|d| {
         let open = d.get_temp_mut_or_default::<Vec<(Id, u64)>>(Id::new("open popups"));

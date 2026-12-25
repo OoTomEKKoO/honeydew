@@ -16,7 +16,7 @@ use crate::metrics::{FontSize, Metrics};
 use crate::settings::Settings;
 use crate::song::{ChannelKind, LaneKind, PPQ, Song, TimeSig};
 use crate::theme::{RECORD_COLOR, channel_color};
-use crate::ui::add_channel_menu::{AddChannelPick, add_channel_menu};
+use crate::ui::add_channel_menu::{self, AddChannelPick};
 use crate::ui::automation::value::time_items;
 use crate::ui::buttons::{filled_circle_button, floating_button, gradient};
 use crate::ui::clips::{Clips, LiveTake, TimeAxis, grid_ticks, song_end_beats};
@@ -80,8 +80,12 @@ const SLOT_W: f32 = 1.75;
 /// The narrow transport bar's height in U, and what its open drawer adds.
 pub(crate) const NARROW_H: f32 = 2.4;
 pub(crate) const DRAWER_H: f32 = 2.4;
-/// The drawer keeps this much of its way left each 1/60 s: open in about a sixth of a second.
+/// The drawer's way takes this many seconds; under `Animation` reduced it is there at once ([`crate::ui::anim::step`]).
+const DRAWER_S: f32 = 0.2;
 const DRAWER_KEEP: f32 = 0.66;
+/// How far over and under the narrow bar's upper edge its grip takes a finger, in U.
+const GRIP_OVER: f32 = 0.4;
+const GRIP_UNDER: f32 = 0.45;
 /// The CONTROL button's slot in the centre group.
 const CTRL_SLOT: f32 = 4.0;
 /// The scale name and a disabled icon: `text` at these alphas.
@@ -616,8 +620,8 @@ pub struct MainScreen {
     pub(crate) region: RangeSelect,
     /// The loop band's touch.
     band: LoopBand,
-    /// The add-channel popup was opened by the empty song's big `+`, in the middle of the playlist.
-    add_from_middle: bool,
+    /// The touch on the row of the song's parts.
+    parts: crate::ui::sections::PartsRow,
     knob: PlayheadKnob,
     ram: RamReadout,
     /// The shared performance data's smoothed load, for the `CPU` meter; the app sets it every frame.
@@ -679,6 +683,8 @@ pub struct MainScreen {
     pub(crate) split: crate::ui::split::Split,
     /// A clip editor opens on half the view ([`crate::ui::split::OPEN_SPLIT`]) instead of the whole of it. The app sets it.
     pub(crate) half_open: bool,
+    /// The drum editor's rows stand beside its block ([`crate::ui::views::drum_editor::beside`]) this frame.
+    pub(crate) beside: bool,
 }
 
 /// How REC writes automation, as in Logic Pro: each mode overwrites only the range of the curve it writes.
@@ -1015,7 +1021,7 @@ impl MainScreen {
         timeline::scroll_thumb(&ui.painter_at(marks), marks, axis, (0.0, song_len), &cx);
         if self.region.pending() {
             self.scroller.claim();
-        } else if self.region.dragging() || self.band.busy() {
+        } else if self.region.dragging() || self.band.busy() || self.parts.busy() {
             self.scroller.yield_touch();
         }
         // The rows' scrollbar, over the clips on the track area's right edge.
@@ -1092,7 +1098,6 @@ impl MainScreen {
         let add = self.ruler_corner(ui, &cx, ruler_area, column, auto);
 
         // While the popup is open its backdrop takes every click, so these are only ever clicks that open it.
-        let mut add_center = add.rect.center();
         self.add_channel_open |= add.clicked();
         // An empty song (the master alone) also has a big `+` in the middle of the playlist.
         if tracks.len() <= 1 {
@@ -1109,17 +1114,12 @@ impl MainScreen {
             if big.clicked() {
                 crate::haptics::fine(ui.ctx());
                 self.add_channel_open = true;
-                self.add_from_middle = true;
-            }
-            if self.add_from_middle {
-                add_center = center;
             }
         }
-        self.add_from_middle &= self.add_channel_open;
         let screen = ui.max_rect();
-        actions.add = self.add_channel_popup(ui.ctx(), add_center, screen, &cx);
+        actions.add = self.add_channel_popup(ui.ctx(), &cx);
         actions.track = self.track_menu(ui.ctx(), app.song, screen, &cx);
-        actions.insert = self.insert_popup(ui.ctx(), screen, &cx);
+        actions.insert = self.insert_popup(ui.ctx(), &cx);
 
         // Before the knob, which covers it at beat 0 and takes the touches there while it shows. The grid size is an
         // app setting (#53): its menu's pick is saved with the settings.
@@ -1255,6 +1255,7 @@ impl MainScreen {
         let corner = ruler.with_max_x(column.right());
         gear::plate(ui.painter(), cx, corner, 0.0);
         let (snap, add) = corner_keys(corner, m);
+        let snap = crate::corners::fit(snap, ui.ctx().content_rect(), m);
         let painter = ui.painter_at(corner);
         gear::glass(&painter, cx, snap, m.u(0.2));
         let key = snap.with_max_x((snap.left() + m.u(1.3)).min(snap.right()));
@@ -1561,7 +1562,7 @@ impl MainScreen {
         }
     }
 
-    /// The rows of the `head` over its time marks: the song's parts ([`crate::ui::sections::parts`]) and the loop band
+    /// The rows of the `head` over its time marks: the song's parts ([`crate::ui::sections::PartsRow`]) and the loop band
     /// ([`LoopBand`]). A tap on a part opens its dialog, one beside them makes a new part and opens that one's.
     fn song_head(
         &mut self,
@@ -1581,7 +1582,14 @@ impl MainScreen {
         let band = Rect::from_min_size(parts.left_bottom(), vec2(head.width(), m.u(LOOP_H)));
         let id = Id::new("playlist_parts");
         let bar = PPQ * app.song.time_sig.bar_beats();
-        if let Some(tap) = sections::parts(ui, id, parts, axis, &app.song.sections, &cx) {
+        let snap = (grid, bar);
+        let out = (self.parts).show(ui, id, parts, axis, snap, &app.song.sections, &cx);
+        if let Some((i, start, end)) = out.moved {
+            let part = &mut app.song.sections[i];
+            (part.start, part.end) = (start, end);
+            app.param_edited();
+        }
+        if let Some(tap) = out.tap {
             let part = match tap {
                 PartTap::Section(i) => i,
                 PartTap::Empty(tick) => {
@@ -1634,6 +1642,8 @@ impl MainScreen {
         painter.rect_filled(area, 0.0, ink.gamma_multiply(0.055));
         for x in [*x.start(), *x.end()] {
             if grid.x_range().contains(x) {
+                // At the song's start the whole line shows beside the heads.
+                let x = x.max(grid.left() + m.u(0.025));
                 painter.extend(egui::Shape::dashed_line(
                     &[pos2(x, grid.top()), pos2(x, grid.bottom())],
                     egui::Stroke::new(m.u(0.045), ink.gamma_multiply(0.55)),
@@ -1772,7 +1782,24 @@ impl MainScreen {
         // The narrow bar has a RACK key; the tab then only takes a dragged file, and stands in for a hidden bar.
         let narrow = regions.transport.height() > m.u(TRANSPORT_H) * 1.1;
         let tab = !narrow || self.panel_hidden || crate::ui::file_drag::dragging(ui.ctx());
-        if !rack_open && tab {
+        // Beside the drum editor's block the tab is a key next to the editor's own, off the pads and the knobs.
+        if self.beside && !rack_open {
+            let key = Rect::from_min_size(
+                pos2(screen.right() - m.u(6.1), screen.top() + m.u(0.1)),
+                vec2(m.u(1.5), m.u(1.34)),
+            );
+            let tab = focus::interact(ui, key, Id::new("edge_tab"), Sense::click());
+            crate::ui::tooltip::tip(ui, key, "Channel rack", Some("showRack"));
+            widgets::gear::glass(ui.painter(), cx, key, m.u(0.2));
+            let down = tab.is_pointer_button_down_on();
+            let face = key.shrink(m.u(if down { 0.09 } else { 0.05 }));
+            widgets::gear::raised(ui.painter(), cx, face, None);
+            draw_icon(ui.painter(), key, IconId::RackTab, ink, 0.7, m);
+            if tab.clicked() {
+                crate::haptics::fine(ui.ctx());
+                actions.nav = Some(Nav::Toggle(Overlay::Rack(selected)));
+            }
+        } else if !rack_open && tab {
             let pill = rack_tab_pill(regions, place, m);
             let hit = pill.with_max_x(screen.right());
             let icon = (IconId::RackTab, ink);
@@ -1819,6 +1846,7 @@ impl MainScreen {
                 pos2(screen.right() - m.u(1.8), screen.top() + m.u(0.06)),
                 vec2(m.u(1.7), m.u(1.44)),
             );
+            let key = crate::corners::fit(key, screen, m);
             let hit = Rect::from_x_y_ranges(
                 key.left() - m.u(0.3)..=screen.right(),
                 screen.top()..=screen.top() + m.u(1.7),
@@ -1839,17 +1867,29 @@ impl MainScreen {
         place
     }
 
+    /// Moves the drawer on its way, before anything of the frame is laid out by it.
+    pub(crate) fn tick_drawer(&mut self, ctx: &egui::Context) {
+        let left = self.drawer.1 - self.drawer.0;
+        if left == 0.0 {
+            return;
+        }
+        ctx.request_repaint();
+        let k = match crate::ui::anim::step(ctx, DRAWER_KEEP) {
+            1.0 => 1.0,
+            _ => crate::ui::anim::frame_dt(ctx) / DRAWER_S,
+        };
+        self.drawer.0 += left.clamp(-k, k);
+    }
+
+    /// How far the drawer shows, 0…1: its way eased at both ends.
+    fn drawer_open(&self) -> f32 {
+        let t = self.drawer.0;
+        t * t * (3.0 - 2.0 * t)
+    }
+
     /// The keyboard panel's height this frame: the first frame takes `target` ([`panel_target`]) at once; then it moves
     /// a [`panel_tick`] by the frame's time and asks for the next frame until it is there.
     pub fn panel_h(&mut self, ctx: &egui::Context, target: f32, m: &Metrics) -> f32 {
-        self.drawer.0 = match (self.drawer.1 - self.drawer.0).abs() < 0.02 {
-            true => self.drawer.1,
-            false => {
-                ctx.request_repaint();
-                let k = crate::ui::anim::step(ctx, DRAWER_KEEP);
-                self.drawer.0 + k * (self.drawer.1 - self.drawer.0)
-            }
-        };
         // A hand resize holds the height the finger gave it.
         if let Some(h) = self.panel.filter(|_| self.grab.resizing()) {
             return h;
@@ -1876,7 +1916,7 @@ impl MainScreen {
     /// The bar's drawer adds this much to the panel's height, in U: the keys keep theirs, the view above gives it.
     pub(crate) fn drawer_u(&self) -> f32 {
         match self.bar_u > TRANSPORT_H {
-            true => DRAWER_H * self.drawer.0,
+            true => DRAWER_H * self.drawer_open(),
             false => 0.0,
         }
     }
@@ -1893,7 +1933,7 @@ impl MainScreen {
             if self.drawer.1 != to {
                 self.drawer.1 = to;
                 self.pull = Some(m.u(DRAWER_H + 1.0));
-                crate::haptics::strong(ui.ctx());
+                crate::haptics::expand(ui.ctx(), to > 0.0);
             }
         }
         let left = self.pull.get_or_insert(0.0);
@@ -2369,22 +2409,12 @@ impl MainScreen {
     }
 
     /// Shows the add-channel popup if it is open, centred on `anchor`. Returns the pick.
-    fn add_channel_popup(
-        &mut self,
-        ctx: &egui::Context,
-        anchor: Pos2,
-        screen: Rect,
-        cx: &UiCtx,
-    ) -> Option<AddChannelPick> {
+    fn add_channel_popup(&mut self, ctx: &egui::Context, cx: &UiCtx) -> Option<AddChannelPick> {
         if !self.add_channel_open {
             return None;
         }
         let id = Id::new("add_channel_popup");
-        // Keep a large plugin installation from making Add Track taller than a compact chooser. The
-        // popup still has the full contents and scrolls through them; eight plugin rows remain visible
-        // beneath the column headers.
-        let bounds = add_channel_popup_bounds(anchor, screen, *cx.m);
-        let result = popup::show(ctx, id, anchor, bounds, &add_channel_menu(), cx);
+        let result = add_channel_menu::show(ctx, id, cx);
         if result.close {
             self.add_channel_open = false;
             // Nothing else triggers a frame to redraw without the popup, or with the new row.
@@ -2420,16 +2450,10 @@ impl MainScreen {
 
     /// `Insert Channel`'s add-channel popup, while it is open. Returns the pick with the index it goes in at:
     /// the long-pressed channel's, so the new channel lands above it.
-    fn insert_popup(
-        &mut self,
-        ctx: &egui::Context,
-        screen: Rect,
-        cx: &UiCtx,
-    ) -> Option<(usize, AddChannelPick)> {
-        let (at, center) = self.insert?;
+    fn insert_popup(&mut self, ctx: &egui::Context, cx: &UiCtx) -> Option<(usize, AddChannelPick)> {
+        let (at, _) = self.insert?;
         let id = Id::new("insert_channel_popup");
-        let bounds = add_channel_popup_bounds(center, screen, *cx.m);
-        let result = popup::show(ctx, id, center, bounds, &add_channel_menu(), cx);
+        let result = add_channel_menu::show(ctx, id, cx);
         if result.close {
             self.insert = None;
             ctx.request_repaint();
@@ -2464,7 +2488,7 @@ impl MainScreen {
         };
         let slots = transport_slots(rect, top, parts, m);
         // What lies in the drawer shows and takes touches as far as it is open.
-        let (whole, open) = (ui.clip_rect(), self.drawer.0);
+        let (whole, open) = (ui.clip_rect(), self.drawer_open());
         let drawer = slots.drawer.map(|d| (d, rect.with_max_y(d.bottom())));
         let place = |ui: &mut egui::Ui, slot: Rect| match drawer {
             Some((d, seen)) if d.contains(slot.center()) => {
@@ -2495,10 +2519,9 @@ impl MainScreen {
                     bar_button(ui, cx, id, slot, look)
                 })
                 .inner;
-            // A tap is felt; those with a stronger tick of their own give it themselves.
-            let own = ["automation_view", "step_prev", "step_next", "REWIND"];
-            if response.clicked() && !own.contains(&name) {
-                crate::haptics::fine(ui.ctx());
+            // Felt as the finger goes down, not as it leaves (owner, 25.12.).
+            if !look.disabled {
+                crate::haptics::pressed(ui.ctx(), &response, crate::haptics::Kind::Key);
             }
             response
         };
@@ -2666,6 +2689,7 @@ impl MainScreen {
         // Centre group: REC, REWIND, play, tempo, CONTROL.
         // REC: a plain arm toggle, hint `Arm recording`. Armed, its icon is in the record colour.
         let rec = bar_response(ui, Id::new(("transport", "REC")), slots.rec, false);
+        crate::haptics::pressed(ui.ctx(), &rec, crate::haptics::Kind::Confirm);
         // A hold on REC opens the mode list (Touch / Latch / Write) instead of arming.
         if rec.is_pointer_button_down_on() && !self.rec_held {
             let since = ui.input(|i| i.time - i.pointer.press_start_time().unwrap_or(i.time));
@@ -2705,6 +2729,11 @@ impl MainScreen {
         }
         // Play: a raised key, lit and with a stop square while playing.
         let play = bar_response(ui, Id::new(("transport", "play")), slots.play, false);
+        let feel = match self.playing {
+            true => crate::haptics::Kind::Stop,
+            false => crate::haptics::Kind::Play,
+        };
+        crate::haptics::pressed(ui.ctx(), &play, feel);
         if play.clicked() {
             crate::haptics::transport(ui.ctx(), !self.playing);
             self.playing = !self.playing;
@@ -2781,12 +2810,23 @@ impl MainScreen {
     fn grip(&mut self, ui: &mut egui::Ui, cx: &UiCtx, bar: Rect) {
         let m = cx.m;
         let at = pos2(bar.center().x, bar.top() + m.u(0.07));
-        let hit = Rect::from_center_size(at, vec2(m.u(5.0), m.u(0.75)));
-        let grip = ui.interact(hit, Id::new(("transport", "drawer")), Sense::click());
+        // All of the bar's upper edge takes the finger, a little over it too; the buttons lie on top of it.
+        let hit = Rect::from_x_y_ranges(
+            bar.x_range(),
+            bar.top() - m.u(GRIP_OVER)..=bar.top() + m.u(GRIP_UNDER),
+        );
+        let id = Id::new(("transport", "drawer"));
+        let grip = ui.interact(hit, id, Sense::click_and_drag());
         crate::ui::tooltip::tip(ui, hit, "More buttons", None);
-        if grip.clicked() {
-            crate::haptics::strong(ui.ctx());
-            self.drawer.1 = 1.0 - self.drawer.1;
+        let to = match grip.drag_delta().y {
+            _ if grip.clicked() => 1.0 - self.drawer.1,
+            y if y < 0.0 => 1.0,
+            y if y > 0.0 => 0.0,
+            _ => self.drawer.1,
+        };
+        if to != self.drawer.1 {
+            crate::haptics::expand(ui.ctx(), to > 0.0);
+            self.drawer.1 = to;
             ui.ctx().request_repaint();
         }
         let line = Rect::from_center_size(at, vec2(m.u(1.5), m.u(0.09)));
@@ -2798,14 +2838,6 @@ impl MainScreen {
         let ink = widgets::gear::ink(cx, strength);
         ui.painter().rect_filled(line, line.height() / 2.0, ink);
     }
-}
-
-/// The compact viewport used by both ways of opening Add Track: a header plus eight item rows. It is centred around
-/// the trigger where possible, so a button near the bottom of the window does not make the popup jump to the top.
-fn add_channel_popup_bounds(anchor: Pos2, screen: Rect, m: Metrics) -> Rect {
-    let height = screen.height().min(m.u(1.25 * 9.0));
-    let top = (anchor.y - height / 2.0).clamp(screen.top(), screen.bottom() - height);
-    Rect::from_min_max(pos2(screen.left(), top), pos2(screen.right(), top + height))
 }
 
 /// The transport's tooltips ([`crate::ui::tooltip::tip`]): each slot's control while it shows, with its keymap action.
@@ -3321,11 +3353,13 @@ fn playhead_trail(grid: Rect, x: f32, strength: f32, cx: &UiCtx) -> egui::Shape 
     let rect = Rect::from_x_y_ranges(from..=x, grid.y_range());
     let share = 1.0 - (from - (x - cx.m.u(TRAIL_W))) / cx.m.u(TRAIL_W);
     let light = |a: f32| widgets::gear::ink(cx, a * strength);
-    widgets::gear::wash_shape(rect, light(0.2 * (1.0 - share)), light(0.2))
+    widgets::gear::wash_shape(rect, light(TRAIL_LIGHT * (1.0 - share)), light(TRAIL_LIGHT))
 }
 
 /// How far the playhead's light reaches back, in U.
-const TRAIL_W: f32 = 2.4;
+const TRAIL_W: f32 = 1.7;
+/// How bright that light is at the playhead: a hint, not a beam (owner, 25.12.).
+const TRAIL_LIGHT: f32 = 0.09;
 
 /// The keys in the head's `corner`: Snap over the one that adds a track.
 fn corner_keys(corner: Rect, m: &Metrics) -> (Rect, Rect) {
@@ -4524,15 +4558,16 @@ mod tests {
         }
         assert!(screen.add_channel_open, "the popup closed by itself");
 
-        let transport = Regions::new(crate::ui::offscreen::SCREEN, &m).transport;
-        let play = transport.center();
-        click(&ctx, &mut screen, &mut song, &mut time, scale, play);
+        // The Snap key lies above the sheet.
+        let snap = ctx.read_response(Id::new("playlist_snap")).unwrap().rect;
+        let (snap, on) = (snap.left_center() + vec2(4.0, 0.0), screen.snap.on);
+        click(&ctx, &mut screen, &mut song, &mut time, scale, snap);
         assert!(!screen.add_channel_open, "the outside click did not close");
-        assert!(!screen.playing, "the outside click toggled play");
+        assert_eq!(screen.snap.on, on, "the outside click toggled Snap");
 
-        // With the popup gone, the same click does reach the play button.
-        click(&ctx, &mut screen, &mut song, &mut time, scale, play);
-        assert!(screen.playing);
+        // With the popup gone, the same click does reach the key.
+        click(&ctx, &mut screen, &mut song, &mut time, scale, snap);
+        assert_eq!(screen.snap.on, !on);
     }
 
     #[test]
@@ -7533,8 +7568,9 @@ mod tests {
             track = track.or(rig.frame(events).track);
         }
         assert_eq!(track, None, "the screen handles it");
-        // `Instrument`, column 0 row 2 of the add-channel popup.
-        let item = Id::new("insert_channel_popup").with((0_usize, 2_usize));
+        // `Instrument` on the sheet.
+        let item =
+            add_channel_menu::key_id(Id::new("insert_channel_popup"), ChannelKind::Instrument);
         let rect = rig.rect_of(item).expect("the add-channel popup is open");
         let mut insert = None;
         for events in [

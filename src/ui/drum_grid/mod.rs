@@ -141,6 +141,8 @@ pub(crate) struct ClipView {
     pub rows: RowView,
     pub k: f32,
     pub x: f64,
+    /// The step view's time zoom still follows the grid's width, one bar in it: nobody has zoomed it.
+    pub fitted: bool,
 }
 
 impl ClipView {
@@ -150,6 +152,7 @@ impl ClipView {
             rows: RowView::default(),
             k: edit::new_k(d),
             x: 0.0,
+            fitted: false,
         }
     }
 }
@@ -322,6 +325,7 @@ impl DrumGridView {
         let (bpb, sig) = (song.time_sig.bar_beats(), song.time_sig);
         let d = sig.subdivision;
         let loop_beats = clip.map_or(f64::from(bpb), |c| c.loop_len_beats);
+        self.deck.tick(ui.ctx(), ui.max_rect(), m);
         let split = self.deck.split(ui.max_rect(), m);
         let (rect, graph_rect) = self.split(ui.max_rect(), m);
         let (now, dt) = ui.input(|i| (i.time, i.stable_dt));
@@ -1198,6 +1202,14 @@ impl DrumGridView {
         let item = self.graph.item;
         let list = id().with("graph list");
         let deck = self.deck.on;
+        let mut axis = place.axis;
+        let side = self.deck.side.then(|| l.onto(strip));
+        if let Some(side) = &side {
+            let k = side.step_w / l.step_w;
+            axis.origin = side.grid_left() + (axis.origin - l.grid_left()) * k;
+            axis.beat_w *= k;
+        }
+        let l = side.as_ref().unwrap_or(l);
         let (values, numbers) = if deck {
             let shown = &mut self.graph.item;
             deck::values_frame(ui, cx, (list, strip), l, labels.len(), ink, shown)
@@ -1210,7 +1222,6 @@ impl DrumGridView {
         if self.graph.item != item {
             ui.ctx().request_repaint();
         }
-        let axis = place.axis;
         let pad = u8::try_from(self.current).ok()?;
 
         let painter = ui.painter_at(values);

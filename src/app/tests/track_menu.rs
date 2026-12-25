@@ -327,7 +327,10 @@ fn insert_channel_puts_the_picked_kind_above_the_track_and_selects_it() {
     let mut rig = Rig::with_drums_and_synth();
     rig.track_menu(2, INSERT);
     // `Instrument` in the add-channel popup.
-    rig.click_id(Id::new("insert_channel_popup").with((0_usize, 2_usize)));
+    rig.click_id(crate::ui::add_channel_menu::key_id(
+        Id::new("insert_channel_popup"),
+        ChannelKind::Instrument,
+    ));
     assert_eq!(names(&rig), ["MASTER", "Drums", "Instrument", "MiniSynth"]);
     assert_eq!(rig.app.selected_channel, 2);
     // It holds a SuperSaw and opens the Instruments picker; undo waits while that modal picker is open.
@@ -1284,7 +1287,7 @@ fn the_playlists_plus_drums_is_drum_with_one_empty_pad_and_the_drumset_picker() 
     rig.frame(vec![]);
     rig.click(center(
         &rig,
-        Id::new("add_channel_popup").with((0_usize, 1_usize)),
+        crate::ui::add_channel_menu::key_id(Id::new("add_channel_popup"), ChannelKind::Drums),
     ));
     assert_eq!(names(&rig), ["MASTER", "Drum"]);
     assert_eq!(kit(&rig), one_empty_pad());

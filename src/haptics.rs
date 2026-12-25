@@ -98,6 +98,14 @@ pub fn play(ctx: &Context, kind: Kind) {
         return;
     }
     let now = ctx.input(|i| i.time);
+    // A key that was felt as it went down is not felt again for what it did as it came up.
+    let done = matches!(
+        kind,
+        Kind::Tick | Kind::On | Kind::Off | Kind::Confirm | Kind::Play | Kind::Stop
+    );
+    if done && ctx.data(|d| d.get_temp::<f64>(pressed_id())).is_some() {
+        return;
+    }
     let (id, any, heavy) = (
         Id::new(("haptics_last", kind as u8)),
         Id::new("haptics_last_any"),
@@ -118,6 +126,24 @@ pub fn play(ctx: &Context, kind: Kind) {
         vibrate(kind, level);
     }
 }
+
+fn pressed_id() -> Id {
+    Id::new("haptics_pressed")
+}
+
+/// A button went down (call it each frame with its `response`): it is felt at once as `kind`, and what its release does
+/// is not felt again ([`play`]).
+pub fn pressed(ctx: &Context, response: &eframe::egui::Response, kind: Kind) {
+    if response.is_pointer_button_down_on() && ctx.input(|i| i.pointer.primary_pressed()) {
+        ctx.data_mut(|d| d.remove::<f64>(pressed_id()));
+        play(ctx, kind);
+        let now = ctx.input(|i| i.time);
+        ctx.data_mut(|d| d.insert_temp(pressed_id(), now));
+    }
+}
+
+/// How long after its release a pressed button's effects are not felt: the frames in which a window opens for it.
+const PRESSED_KEEP: f64 = 0.12;
 
 /// A strong click: a window opens or closes, an action is done.
 pub fn strong(ctx: &Context) {
@@ -170,6 +196,14 @@ pub fn edit_feel(ctx: &Context, ongoing: bool, done: bool) {
 /// The navigation as a frame left it: the view and how many overlays are open. A change between frames is a window opening or
 /// closing, or the view changing.
 pub fn navigation<T: PartialEq + Clone + Send + Sync + 'static>(ctx: &Context, now: T) {
+    let (now_s, down) = ctx.input(|i| (i.time, i.pointer.any_down()));
+    if let Some(at) = ctx.data(|d| d.get_temp::<f64>(pressed_id())) {
+        if down {
+            ctx.data_mut(|d| d.insert_temp(pressed_id(), now_s));
+        } else if now_s - at > PRESSED_KEEP {
+            ctx.data_mut(|d| d.remove::<f64>(pressed_id()));
+        }
+    }
     let id = Id::new("haptics_navigation");
     let before = ctx.data(|d| d.get_temp::<T>(id));
     if before.is_some_and(|b| b != now) {

@@ -327,6 +327,8 @@ pub struct Clips {
     /// The track a tap last made current ([`Self::current_track`]). Each track keeps its own current clip, in the song
     /// (DESc@24, [`Self::current_clip`]).
     pub(crate) track: Option<(usize, usize)>,
+    /// The current track as the bottom editor last saw it ([`Self::adopt_first`]).
+    followed: Option<(usize, usize)>,
     /// When the last tap on a clip was released (egui time): the double-tap timer. It starts at 0, the egui time the
     /// app starts at, so it runs out 0.3 s after the playlist is created.
     last_tap: f64,
@@ -1046,6 +1048,23 @@ impl Clips {
     /// track has none, so a track hidden under it closes it).
     pub(crate) fn current_clip(&self, app: &AppCtx) -> Option<ClipRef> {
         self.clip_for(app.song, *app.selected, app.settings.show_hidden_tracks)
+    }
+
+    /// Under the open `editor`, a track that just became the current one and has no current clip takes its first one
+    /// (view state, no edit), so that a tap on a track shows its notes and does not fold the editor. A clip deleted or
+    /// deselected on the same track still folds it.
+    pub(crate) fn adopt_first(&mut self, app: &mut AppCtx, editor: bool) {
+        let track = self.track_for(*app.selected);
+        let moved = self.followed.replace(track).is_some_and(|t| t != track);
+        if !editor || !moved || self.current_clip(app).is_some() {
+            return;
+        }
+        let (channel, lane) = track;
+        if let Some(track) = lane_mut(app.song, channel, lane)
+            && let Some(first) = track.clips.iter().min_by_key(|c| c.start_tick)
+        {
+            track.file.current_clip_id = first.id;
+        }
     }
 
     /// [`Self::current_clip`] in `song` with channel `keys` on the keyboard; a hidden track has one only with
@@ -2367,6 +2386,7 @@ fn paint_clip(
     let r = m.u(CORNER);
     if look.current {
         let (lit, lit_r, lit_a) = current_frame(cx, b, look.dimmed);
+        let lit = beside_heads(painter, lit, b, cx);
         painter.rect_filled(lit, lit_r, bg.to_color32());
         painter.rect_filled(lit, lit_r, alpha(text, lit_a));
     }
@@ -2499,10 +2519,22 @@ fn current_frame(cx: &UiCtx, b: Rect, dimmed: bool) -> (Rect, f32, f32) {
     (b.expand(g), cx.m.u(CORNER) + g, a)
 }
 
+/// The frame `f` of a clip box `b` that starts at the view's left edge (the song's start) keeps its left side in view: it
+/// closes at the track heads and does not slip under them.
+fn beside_heads(painter: &Painter, f: Rect, b: Rect, cx: &UiCtx) -> Rect {
+    let (left, px) = (painter.clip_rect().left(), 1.0 / cx.m.ppp());
+    let inside = left + (cx.m.t() + px) / 2.0;
+    match b.left() >= left - 1.5 * px {
+        true => f.with_min_x(f.left().max(inside)),
+        false => f,
+    }
+}
+
 /// The current clip's outline, drawn after every row and clip so it lies over its neighbours: F's rounded edge
 /// ([`current_frame`]) in `text` at α 1 − a² while a² < 0.9, else a, a band t + 1 px wide centred on the edge.
 fn paint_outline(painter: &Painter, cx: &UiCtx, b: Rect, dimmed: bool) {
     let (f, r, a) = current_frame(cx, b, dimmed);
+    let f = beside_heads(painter, f, b, cx);
     let edge = if a * a < 0.9 { 1.0 - a * a } else { a };
     let color = Rgba {
         a: edge,

@@ -1085,25 +1085,6 @@ mod tests {
     }
 
     #[test]
-    fn on_a_short_panel_the_pads_keep_their_least_size_top_aligned_and_overflow_below() {
-        // Neither scrolling nor shrinking further.
-        for ppp in [1.0, 2.0] {
-            for h in [6.0, 5.0, 4.0] {
-                let (panel, m) = panel_of(h, ppp);
-                let bar = panel.with_max_y(panel.top() + m.u(1.75));
-                let area = pads_rect(keys_rect(panel, strip_rect(bar, STRIP_H, &m)), &m);
-                let g = crate::ui::drums::pad_grid(area * ppp, SCREEN.width() * ppp, m.u_px());
-                let what = format!("{h} U, ppp {ppp}");
-                // r = floor(min(screen w, 20 U) / 16) = 40 px a point, though the area is 0.9 U tall or less.
-                assert_eq!(g.r, 40.0 * ppp, "{what}");
-                // Pad 0 hangs r under the area's top; the grid runs past the panel's bottom.
-                near(g.centres[0].y, area.top() * ppp + g.r, &what);
-                assert!(g.centres[15].y - g.r > panel.bottom() * ppp, "{what}");
-            }
-        }
-    }
-
-    #[test]
     fn the_wheels_start_at_the_keys_top_at_most_5_u_tall_centred_when_capped_and_narrow_the_piano()
     {
         for ppp in [1.0, 2.0] {

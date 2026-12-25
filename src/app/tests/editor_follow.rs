@@ -139,11 +139,12 @@ fn edit_on_a_clip_that_is_not_current_makes_it_current() {
 }
 
 #[test]
-fn with_no_current_clip_on_the_current_track_the_editor_collapses_and_the_rack_stays() {
+fn a_track_without_a_clip_folds_the_editor_and_the_rack_stays() {
     let mut rig = open_rig();
+    rig.app.song.channels[1].lanes[0].clips.clear();
     rig.app.navigate(Nav::Open(Overlay::Rack(2)));
     rig.slide_rack();
-    // A tap on the drums' empty lane space makes that track current: it has no current clip.
+    // A tap on the drums' empty lane space makes that track current: it has no clip at all.
     rig.click(at(1, 8.0));
     assert_eq!(shown(&rig), (View::Playlist, None));
     // On the drums, now current (the open rack follows the current channel).
@@ -223,15 +224,16 @@ fn the_drum_editor_follows_its_clip_by_id() {
     assert!(drawn_hit(&rig, 1, 0) && !drawn_hit(&rig, 2, 0));
 }
 
-/// The step grid drew a hit in step `step` of row `row`: a bar inside the cell and its key, taller than wide.
+/// The step grid drew a hit in step `step` of row `row`: the short dash on its key, wider than tall.
 fn drawn_hit(rig: &Rig, row: usize, step: usize) -> bool {
     let cell = (rig.app.slots.drum_editor.step)
         .cell_rect(row, step)
         .expect("the step view drew");
-    let cell = cell.shrink2(egui::vec2(1.5, 0.0));
     rig.out.shapes.iter().any(|s| {
         matches!(&s.shape, egui::Shape::Rect(r)
-            if r.rect != cell && cell.contains_rect(r.rect) && r.rect.height() > r.rect.width())
+            if cell.contains_rect(r.rect)
+                && r.rect.width() > 2.0 * r.rect.height()
+                && r.rect.width() < 0.8 * cell.width())
     })
 }
 
@@ -262,7 +264,8 @@ fn preview_goes_off_when_the_editor_collapses_for_want_of_a_current_clip_but_not
     let mut rig = open_rig();
     rig.click_text_button("SOLO CLIP");
     assert_eq!(rig.app.preview, Some(key(2, 1)));
-    // The drums' clip was never made current: their header tap collapses the editor, and Preview goes off.
+    // The drums have no clip at all: their header tap collapses the editor, and Preview goes off.
+    rig.app.song.channels[1].lanes[0].clips.clear();
     rig.click(header(1));
     assert!(!rig.painted("SOLO"));
     rig.frame(vec![]);
@@ -468,4 +471,16 @@ fn an_editor_opened_from_the_focused_playlist_takes_the_editing_keys() {
     rig.frame(key_tap(egui::Key::Delete, egui::Modifiers::NONE));
     let lane = &rig.app.song.channels[2].lanes[0];
     assert_eq!((lane.clips.len(), lane.clips[0].events.len()), (2, 0));
+}
+
+/// A tap on a track whose clip was never made current shows its first clip: the editor stays open.
+#[test]
+fn a_tap_on_a_track_without_a_current_clip_shows_its_first_one() {
+    let mut rig = open_rig();
+    assert_eq!(rig.app.song.channels[1].lanes[0].file.current_clip_id, 0);
+    rig.click(header(1));
+    rig.frame(vec![]);
+    assert_eq!(shown(&rig), (View::DrumEditor(1), Some(key(1, 1))));
+    // View state alone: nothing to undo.
+    assert_eq!(rig.app.history.steps(), open_rig().app.history.steps());
 }

@@ -29,6 +29,7 @@ import android.text.InputType;
 import android.view.DragAndDropPermissions;
 import android.view.DragEvent;
 import android.view.HapticFeedbackConstants;
+import android.view.RoundedCorner;
 import android.view.View;
 import android.view.Window;
 import android.view.WindowInsets;
@@ -57,6 +58,7 @@ public final class HoneydewActivity extends NativeActivity {
     private static native void onTextResult(long requestId, String text, boolean accepted);
     private static native void onTextLive(long requestId, String text);
     private static native void onDisplayDpi(float dpi);
+    private static native void onCorners(int topLeft, int topRight, int bottomRight, int bottomLeft);
     private static native void onDocumentPicked(String path, String error);
     private static native void onFolderPicked(String files, String error);
     private static native void onFilesCopied(String error);
@@ -211,6 +213,23 @@ public final class HoneydewActivity extends NativeActivity {
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
         if (hasFocus) hideSystemBars();
+        readCorners();
+    }
+
+    // The screen's rounded corners (Android 12 and up): the keys in the corners stand in by them. Read again whenever the
+    // window has focus or turned.
+    private void readCorners() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return;
+        WindowInsets insets = getWindow().getDecorView().getRootWindowInsets();
+        if (insets == null) return;
+        onCorners(radius(insets, RoundedCorner.POSITION_TOP_LEFT), radius(insets, RoundedCorner.POSITION_TOP_RIGHT),
+                radius(insets, RoundedCorner.POSITION_BOTTOM_RIGHT), radius(insets, RoundedCorner.POSITION_BOTTOM_LEFT));
+    }
+
+    private static int radius(WindowInsets insets, int position) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return 0;
+        RoundedCorner corner = insets.getRoundedCorner(position);
+        return corner == null ? 0 : corner.getRadius();
     }
 
     private void hideSystemBars() {
@@ -233,6 +252,8 @@ public final class HoneydewActivity extends NativeActivity {
     public void onConfigurationChanged(Configuration configuration) {
         super.onConfigurationChanged(configuration);
         onDisplayDpi(getResources().getDisplayMetrics().xdpi);
+        // The insets of the turned window come after this call.
+        getWindow().getDecorView().post(this::readCorners);
     }
 
     // PR #87: the native side asks for an orientation (Settings' "Screen orientation") from its own thread; the window

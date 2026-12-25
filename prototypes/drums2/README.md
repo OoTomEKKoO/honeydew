@@ -9,3 +9,4 @@
 - `4_raster.png` (`draw2.py`): Runde 2, drei ernstere Varianten: A Metall, B nur Spurfarbe, C gedämpfte Farben. Wartet auf die Wahl.
 - **Antworten Runde 2:** A, B, C abgelehnt; der heutige Stand ist „schon ganz gut“, nur nicht comichaft; drei neue Ideen gewünscht. Loop-Rand freigegeben. Der Build ist freigegeben („so bauen“), sobald das Raster gewählt ist.
 - `5_raster.png` (`draw3.py`): Runde 3, nah am heutigen Raster: D verfeinert, E Lampe hinter Rauchglas, F wie die Clips im Song. Wartet auf die Wahl.
+- **Gewählt (25.12.): Raster D und Pads D, „so bauen“.** Der Build läuft.

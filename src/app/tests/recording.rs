@@ -1103,31 +1103,16 @@ fn a_drum_take_reuses_the_first_notes_lane_with_no_clip_at_its_start() {
     );
 }
 
-/// The level ring around pad `pad` (its centre, size r + 2·ceil(U/16), seen at trunc(1.5 size)/√2): its fill.
-fn glow(rig: &Rig, pad: usize) -> egui::Color32 {
-    let r = crate::ui::drums::pad_grid(
-        egui::Rect::from_min_max(pos2(0.0, KEYS_TOP), pos2(1170.0, 540.0)),
-        1170.0,
-        U,
-    )
-    .r;
-    (rig.out.shapes.iter())
-        .find_map(|s| match &s.shape {
-            egui::Shape::Path(p) if p.points.len() == 6 => {
-                let centre = p
-                    .points
-                    .iter()
-                    .fold(egui::Vec2::ZERO, |a, q| a + q.to_vec2())
-                    / 6.0;
-                let top = p.points.iter().map(|q| q.y).fold(f32::INFINITY, f32::min);
-                let visible = (1.5 * (r + 4.0)).trunc() * std::f32::consts::FRAC_1_SQRT_2;
-                ((centre.to_pos2() - pad_centre(pad)).length() <= 1.0
-                    && (centre.y - top - visible).abs() < 0.5)
-                    .then_some(p.fill)
-            }
-            _ => None,
-        })
-        .expect("a level ring")
+/// Whether pad `pad` is lit by slot `row`'s sound: the line at its foot is in the lane's full colour.
+fn glow(rig: &Rig, pad: usize, row: usize) -> bool {
+    use crate::ui::drums;
+    let kit = rig.app.song.channels[1].drum_kit.as_ref().unwrap();
+    let ink = drums::calm(drums::lane_color(kit, row));
+    let at = pad_centre(pad);
+    (rig.out.shapes.iter()).any(|s| {
+        matches!(&s.shape, egui::Shape::Rect(r)
+            if r.fill == ink && (r.rect.center().x - at.x).abs() < 1.0 && r.rect.top() > at.y)
+    })
 }
 
 #[test]
@@ -1151,25 +1136,22 @@ fn a_hit_on_a_rearranged_pad_records_its_slots_row_and_that_pad_glows() {
         [vec![(four, 2 * ppq, 0, 0.01)]],
         "slot 0's row"
     );
-    // Slot 0 sounds (the engine's meter keyed −id): the glow is on pad 4; pad 0 (slot 4) rests in controlFill.
+    // Slot 0 sounds (the engine's meter keyed −id): the light is on pad 4; pad 0 (slot 4) rests.
     rig.rec.0.borrow_mut().meters = vec![ModuleMeter {
         key: ModuleKey {
             channel: 1,
             instance_id: -(id as i32),
         },
         value: MeterSnapshot {
-            peak_left: 1.0,
+            // +6 dB: the top of the meter's scale.
+            peak_left: 2.0,
             ..MeterSnapshot::default()
         },
         analysis: vec![],
     }];
     rig.frame(vec![]);
-    let theme = &rig.app.theme;
-    let control = theme.colors.control_fill.to_color32();
-    let channel = crate::theme::channel_color(rig.app.song.channels[1].hue, theme).to_color32();
-    let g = crate::ui::drums::meter_level(1.0).powf(1.6667);
-    assert_eq!(glow(&rig, 4), control.lerp_to_gamma(channel, g));
-    assert_eq!(glow(&rig, 0), control);
+    assert!(glow(&rig, 4, 0));
+    assert!(!glow(&rig, 0, 4));
 }
 
 #[test]

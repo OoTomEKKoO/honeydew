@@ -476,6 +476,8 @@ impl HoneydewApp {
         };
         // A clip editor opens on half the view, its content fitted into it (`ui::split`); the tests' apps open it whole.
         app.main_screen.half_open = true;
+        // On a phone on its side the drum editor stands beside its block; the tests' apps keep it over it.
+        app.slots.drum_editor.beside = true;
         // The track heads start open.
         app.main_screen.column = (1.0, 1.0);
         app.audio.set_multi_core(app.settings.multi_core);
@@ -2497,11 +2499,21 @@ impl HoneydewApp {
                     .grab(ui, &metrics, covered, screen.height());
                 // An audio clip's editor has its tools in the panel.
                 let tools = matches!(self.nav.view, View::AudioEditor(_));
+                // On a phone on its side the drum editor has the pads in its own block and takes the whole view.
+                let strip_open =
+                    (self.nav.overlays.iter()).any(|o| matches!(o, Overlay::KeyboardSettings));
+                let side = matches!(self.nav.view, View::DrumEditor(_))
+                    && self.slots.drum_editor.beside
+                    && views::drum_editor::beside(screen, &metrics)
+                    && !self.settings.clip_editor_below
+                    && !strip_open;
+                self.slots.drum_editor.side = side;
+                self.main_screen.beside = side;
                 let (mut regions, strip) = panel::panel_layout(
                     ui.ctx(),
                     screen,
                     grabbed,
-                    (strip_n, tools),
+                    (strip_n, tools, side),
                     &mut self.settings,
                     &mut self.main_screen,
                     &mut self.nav.overlays,
@@ -2626,7 +2638,11 @@ impl HoneydewApp {
                     (self.slots.piano_roll.rolls.values_mut()).for_each(|roll| roll.refit());
                     self.slots.audio_editor.editor.refit();
                 }
-                let split = *split;
+                let split = match side {
+                    // The playlist slides all the way out, and has its share again when the phone is upright.
+                    true => split.whole(),
+                    false => *split,
+                };
                 // The mixer, the playlist and the bottom editor are focus containers (`showMainMixer`, `focusEditor`).
                 // The one holding the focus takes the editing and zoom keys while nothing covers the view (the strip
                 // and the rack do not, as for the pointer; the focused control first, so its Escape deselects before
@@ -2658,6 +2674,7 @@ impl HoneydewApp {
                     // The bottom editor shows the current track's current clip, and follows it: a tap, `Edit`, a double
                     // tap or `Select clip` re-targets it, after the playlist's frame. It collapses whenever the current
                     // track has no current clip.
+                    self.main_screen.clips.adopt_first(&mut app, editor);
                     let current = self.main_screen.clips.current_clip(&app);
                     let followed = || current.and_then(|r| self.slots.follow(r.into(), app.song));
                     match editor.then(followed) {
@@ -2708,7 +2725,11 @@ impl HoneydewApp {
                                     &metrics,
                                 );
                                 split::shadow(ui.painter(), top, &metrics);
-                                let split = &mut self.main_screen.split;
+                                let mut whole = split;
+                                let split = match side {
+                                    true => &mut whole,
+                                    false => &mut self.main_screen.split,
+                                };
                                 let screen = app.regions.screen.right();
                                 if split::ribbon(
                                     ui,
@@ -2885,9 +2906,9 @@ impl HoneydewApp {
         if (moved.is_some() || pressed) && start_armed {
             self.main_screen.playing = true;
         }
-        // A tap on the step grid's playhead knob plays.
+        // The step grid's play key plays and stops.
         if std::mem::take(&mut self.slots.drum_editor.step.play) {
-            self.main_screen.playing = true;
+            self.main_screen.playing ^= true;
         }
         // The transport: a ruler tap seeks, or stops a playing transport; REV stops and goes back to the play-start
         // point, or from there to the song start.
@@ -3459,7 +3480,12 @@ mod tests {
         let band = egui::Rect::from_min_max(pos2(0.0, KEYS_TOP), pos2(1170.0, 540.0));
         let m = Metrics::from_pixels_per_point(1.0, DEFAULT_UI_SCALE);
         let area = crate::ui::keyboard_settings::pads_rect(band, &m);
-        crate::ui::drums::pad_grid(area, 1170.0, U).centres[index]
+        crate::ui::drums::pad_centre(
+            area,
+            crate::song::DrumKit::default_kit().slots.len(),
+            index,
+            U,
+        )
     }
 
     #[test]
@@ -4257,8 +4283,10 @@ mod tests {
         let center = |rig: &Rig, id: egui::Id| rig.ctx.read_response(id).unwrap().rect.center();
         rig.click(center(&rig, egui::Id::new("add_channel_button")));
         rig.frame(vec![]);
-        // `Synth:` column, first item: MiniSynth.
-        let mini_synth = egui::Id::new("add_channel_popup").with((1_usize, 1_usize));
+        let mini_synth = crate::ui::add_channel_menu::key_id(
+            egui::Id::new("add_channel_popup"),
+            ChannelKind::Synth(SynthKind::MiniSynth),
+        );
         rig.click(center(&rig, mini_synth));
         assert_eq!(rig.app.song.channels.len(), 3);
         assert_eq!(rig.app.selected_channel, 2);

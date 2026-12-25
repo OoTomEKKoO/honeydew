@@ -10,6 +10,7 @@ pub mod audio_link;
 #[cfg(any(target_arch = "wasm32", test))]
 pub mod collaboration;
 pub mod content;
+pub(crate) mod corners;
 pub mod flm;
 pub mod flp;
 pub mod fonts;

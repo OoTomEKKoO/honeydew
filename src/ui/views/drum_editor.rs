@@ -80,7 +80,7 @@ impl DrumPads for DrumKit {
     }
 
     fn color(&self, pad: usize) -> Option<egui::Color32> {
-        Some(drums::lane_color(self, pad))
+        Some(drums::calm(drums::lane_color(self, pad)))
     }
 }
 
@@ -163,6 +163,12 @@ pub struct State {
     pub(crate) drums: DrumsState,
     /// The editor was drawn this frame: the transport shows its `Lock` (see [`after_chrome`]).
     drawn: bool,
+    /// The editor's rows stand beside its block, which has the pads: the app sets it ([`beside`]).
+    pub(crate) side: bool,
+    /// The app may lay it out so.
+    pub(crate) beside: bool,
+    /// The pads' room in the block this frame.
+    pads_at: Option<Rect>,
     /// The bottom panel's pads, kept here across the editor's channel switches.
     pub(crate) pads: Pads,
     /// A strip control's touch, with the channel: the app takes it after the frame for its recent control.
@@ -284,6 +290,14 @@ pub fn show(state: &mut State, ui: &mut egui::Ui, app: &mut AppCtx, channel: usi
     step_view.levels = levels;
     step_view.follow = app.settings.continuous_scroll;
     (step_view.deck.on, grid.deck.on) = (true, true);
+    (step_view.deck.side, grid.deck.side) = (state.side, state.side);
+    // One block, whatever the lane's mode: the pads stay where they were.
+    let pads = if steps {
+        step_view.deck.pads
+    } else {
+        grid.deck.pads
+    };
+    (step_view.deck.pads, grid.deck.pads) = (pads, pads);
     let row = |state: &State| {
         if steps {
             state.step.selected
@@ -323,6 +337,14 @@ pub fn show(state: &mut State, ui: &mut egui::Ui, app: &mut AppCtx, channel: usi
         let g = &state.grid;
         (g.mixer_w, g.fold.c, g.row_band(), g.split(editor, m))
     };
+    let deck = if steps {
+        &state.step.deck
+    } else {
+        &state.grid.deck
+    };
+    state.pads_at = deck.split(editor, m).and_then(|split| split.pads);
+    // Beside the block the values have no column for the mixer.
+    let lane = lane.filter(|_| !state.side);
     let (screen, shift) = (app.regions.screen.right(), app.settings.editor_ribbon_shift);
     let room = crate::ui::split::ribbon_room(editor, screen, shift, m);
     if let Some(tabs) = tabs(editor, c, m, room) {
@@ -410,7 +432,7 @@ pub fn show(state: &mut State, ui: &mut egui::Ui, app: &mut AppCtx, channel: usi
         false => (state.grid.deck.sample, state.grid.current),
     };
     if let Some(page) = page {
-        let color = drums::lane_color(kit, row);
+        let color = drums::calm(drums::lane_color(kit, row));
         let read = sample_cache::reader(app.files);
         let wave = (kit.slots.get(row)).and_then(|s| app.audio.samples.waveform(s, &read));
         let age =
@@ -643,6 +665,8 @@ fn switch(state: &mut State, channel: usize) {
         stretch_ready: state.stretch_ready,
         stretch_landed: state.stretch_landed,
         rack_pending: state.rack_pending,
+        side: state.side,
+        beside: state.beside,
         ..State::default()
     };
     state.step.views = views;
@@ -700,6 +724,8 @@ pub(crate) fn rekey(
                 stretch_ready: state.stretch_ready,
                 stretch_landed: state.stretch_landed,
                 rack_pending: state.rack_pending,
+                side: state.side,
+                beside: state.beside,
                 ..State::default()
             };
             (state.step.views, state.step.fold) = (views, fold);
@@ -726,13 +752,33 @@ pub fn after_chrome(state: &mut State, ui: &mut egui::Ui, app: &mut AppCtx, edit
         app.rack_state_edited();
     }
     restretched(state, ui, app);
-    let pads = &mut state.pads;
+    // On a phone on its side the pads are in the editor's block.
+    let at = state.pads_at.take().filter(|_| state.side);
     // A keys area exactly 0 tall hides them, and so does the clip editor drawn in it (`clipEditorBelow`).
     let shown = app.regions.keyboard.height() != 0.0 && !editor_below;
-    match pads_channel(app.song, *app.selected).filter(|_| shown) {
-        Some(channel) => show_pads(pads, ui, app, channel),
-        None => release(pads, app.audio),
+    let area = match at {
+        Some(at) => Some(at),
+        None => shown.then(|| pads_rect(app.regions.keyboard, app.cx.m)),
+    };
+    let channel = pads_channel(app.song, *app.selected);
+    match channel.zip(area) {
+        Some((channel, area)) => {
+            // The pads and the editor's rows are one selection.
+            let edited = state.channel == Some(channel);
+            let row = match state.mode(app.song) {
+                Some(DrumGrid::Notes) => state.grid.current,
+                _ => state.step.selected,
+            };
+            let chosen = edited.then_some(row);
+            if let Some(row) = show_pads(&mut state.pads, ui, app, (channel, area), chosen)
+                && edited
+            {
+                state.select_row(app.song, row);
+            }
+        }
+        None => release(&mut state.pads, app.audio),
     }
+    let pads = &mut state.pads;
     if let Some((.., off)) = pads.tap {
         // A hidden web page runs no frame to end the gate: the focus-loss frame does.
         let (now, lost) = ui.input(|i| (i.time, focus_lost(i)));
@@ -766,13 +812,25 @@ pub fn pads_channel(song: &Song, current: usize) -> Option<usize> {
     (first.kind == LaneKind::Drums).then_some(current)
 }
 
-/// `channel`'s pads in the pads rect of `app.regions.keyboard` ([`pads_rect`]: 0.35 U under the keys' top, overflowing
-/// below the panel when the grid is taller), playing its slots' notes: each finger's pad held until its lift (or
+/// Whether the drum editor lays its block out beside its rows on `screen`: a phone on its side, which is too low for the
+/// rows, the block and the pads over each other.
+pub fn beside(screen: Rect, m: &crate::metrics::Metrics) -> bool {
+    screen.width() > 1.5 * screen.height() && screen.height() < m.u(20.0)
+}
+
+/// `channel`'s pads in `area`, `chosen` the row the open editor works on; the slot pressed in this frame. They play its
+/// slots' notes: each finger's pad held until its lift (or
 /// until the pads go), a tap for [`TAP_GATE`]. A pad dropped on another swaps their slots in the kit's `PADS` map
 /// ([`drums::pad_slot`]), an undo step with nothing for the audio; unless the pads are locked (`lockpads`). A channel
 /// without a kit has only unused pads. Switching channel lets go of the held pads first; the ids are per channel, so
 /// a press carried over plays nothing.
-fn show_pads(pads: &mut Pads, ui: &mut egui::Ui, app: &mut AppCtx, channel: usize) {
+fn show_pads(
+    pads: &mut Pads,
+    ui: &mut egui::Ui,
+    app: &mut AppCtx,
+    (channel, area): (usize, Rect),
+    chosen: Option<usize>,
+) -> Option<usize> {
     if pads.channel != Some(channel) {
         release(pads, app.audio);
         pads.channel = Some(channel);
@@ -780,25 +838,11 @@ fn show_pads(pads: &mut Pads, ui: &mut egui::Ui, app: &mut AppCtx, channel: usiz
     let ch = &app.song.channels[channel];
     let empty = DrumKit::default();
     let kit = ch.drum_kit.as_ref().unwrap_or(&empty);
-    let color = channel_color(ch.hue, app.cx.theme).to_color32();
-    let keyboard = pads_rect(app.regions.keyboard, app.cx.m);
-    let mut ui = ui.new_child(
-        UiBuilder::new()
-            .id(("drum pads", channel))
-            .max_rect(keyboard),
-    );
+    let mut ui = ui.new_child(UiBuilder::new().id(("drum pads", channel)).max_rect(area));
     let peaks = slot_peaks(app, channel, kit).into_iter();
     pads.drums.peaks = peaks.map(|[l, r]| l.max(r)).collect();
     let locked = app.settings.lock_pads;
-    let actions = drums::show_pads(
-        &mut ui,
-        &app.cx,
-        keyboard,
-        kit,
-        &mut pads.drums,
-        color,
-        locked,
-    );
+    let actions = drums::show_pads(&mut ui, &app.cx, area, kit, &mut pads.drums, chosen, locked);
     let (now, mut pressed, mut swap) = (ui.input(|i| i.time), Vec::new(), None);
     for action in actions {
         let command = match action {
@@ -843,6 +887,8 @@ fn show_pads(pads: &mut Pads, ui: &mut egui::Ui, app: &mut AppCtx, channel: usiz
         kit.file.pads.swap(a, b);
         app.param_edited();
     }
+    let kit = app.song.channels[channel].drum_kit.as_ref()?;
+    pressed.last().map(|&pad| drums::pad_slot(kit, pad))
 }
 
 /// Each slot's output peaks (L, R) in `channel`'s `kit`, in slot order, from this frame's meters: the engine keys them
@@ -1122,6 +1168,7 @@ mod tests {
             rows: view(pitch),
             k: 0.2,
             x: f64::from(pitch),
+            fitted: false,
         };
         state.step.views = [
             ((4, 2, Some(1)), view(2.0)),
@@ -1272,6 +1319,7 @@ mod tests {
             rows: view(3.0),
             k: 0.5,
             x: 2.0,
+            fitted: false,
         };
         state.grid.views.insert((4, 0, Some(1)), view);
         assert!(!state.step.fold.open, "the step view's fold is its own");

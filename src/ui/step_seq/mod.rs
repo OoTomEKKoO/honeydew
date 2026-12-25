@@ -166,6 +166,8 @@ const SWING_INSET: f32 = 0.25;
 const STEP_K: [f32; 2] = [0.1, 0.33];
 /// A clip with no saved view asks for this many U per beat; the zoom clamp then applies (3.03 U at d = 4).
 const NEW_BEAT_U: f32 = 3.0;
+/// The top corner of the header column holds the play key: its inset, in U.
+const PLAY_INSET: f32 = 0.14;
 /// The pop-in: step mode's a ← 0.9·a per frame; a is 0 once under [`POP_FLOOR`].
 pub(crate) const STEP_POP: f32 = 0.9;
 const POP_FLOOR: f32 = 0.01;
@@ -644,9 +646,10 @@ fn step_k(k: f32) -> f32 {
 }
 
 /// The view of a clip with no saved view (step mode): 3 U per beat asked for, then the zoom clamp; posX at the beat of
-/// the clip's earliest hit (else 0); scrolled to the lowest used row (the row with the lowest index, at the new rows'
+/// the clip's earliest hit (else 0). With the lower block (`bar` beats a bar) it starts at that hit's bar and one bar fills
+/// the grid until the time is zoomed by hand ([`ClipView::fitted`]). Scrolled to the lowest used row (the row with the lowest index, at the new rows'
 /// pitch; the frame then clamps both scrolls to their ranges).
-fn new_view(clip: Option<&Clip>, sig: TimeSig) -> ClipView {
+fn new_view(clip: Option<&Clip>, sig: TimeSig, bar: Option<f64>) -> ClipView {
     let events = clip.map_or(&[][..], |c| &c.events);
     let first = events.iter().map(Event::pos).min();
     let row = (events.iter())
@@ -662,7 +665,11 @@ fn new_view(clip: Option<&Clip>, sig: TimeSig) -> ClipView {
             ..rows
         },
         k: step_k(sig.steps_per_beat() as f32 / (4.0 * NEW_BEAT_U)),
-        x: first.map_or(0.0, |p| f64::from(p) / BEAT),
+        x: first.map_or(0.0, |p| match bar {
+            Some(bar) => (f64::from(p) / BEAT / bar).floor() * bar,
+            None => f64::from(p) / BEAT,
+        }),
+        fitted: bar.is_some(),
     }
 }
 
@@ -687,6 +694,8 @@ struct RowLook<'a> {
     prop: Prop,
     t: f32,
     now: f64,
+    /// The step under the playhead while the song plays.
+    head: Option<usize>,
 }
 
 /// The pop-in's a `elapsed` seconds after a new hit first showed: 1, then times `rate` per 60 Hz frame, 0 once under
@@ -718,12 +727,13 @@ pub(crate) fn active_rect(cell: Rect, pitch: f32, ppp: f32) -> Rect {
     )
 }
 
-/// The `background` dashes on an active step `hit` with repeat `repeat`, `t` the hairline: r + 1 of them, t tall, from
-/// 2t in from its left to 2t in from its right; the first 2t below its top, each next 3t lower (not clipped to the hit).
+/// The `background` dashes on an active step `hit` with repeat `repeat`, `t` the hairline: r + 1 small ones, t tall, in
+/// the middle half of it; the first 2t below its top, each next 3t lower (not clipped to the hit).
 pub(crate) fn dashes(hit: Rect, repeat: u8, t: f32) -> impl Iterator<Item = Rect> {
     (0..=u32::from(repeat)).map(move |i| {
         let top = hit.top() + 2.0 * t + 3.0 * t * i as f32;
-        Rect::from_x_y_ranges(hit.left() + 2.0 * t..=hit.right() - 2.0 * t, top..=top + t)
+        let x = hit.x_range().shrink(0.26 * hit.width());
+        Rect::from_x_y_ranges(x, top..=top + t)
     })
 }
 
@@ -761,6 +771,35 @@ fn fold_step(c: f32, t: f32, dt: f32) -> f32 {
 /// grow by it.
 fn header_pulse(ui: &Ui, id: Id, down: bool) -> f32 {
     pulse_growth(ui, id.with("header"), down)
+}
+
+/// The play key in the header column's top corner: a raised key, lit in `ink` while the song plays. Whether it was
+/// tapped, which plays or stops.
+fn play_key(
+    ui: &Ui,
+    cx: &UiCtx,
+    id: Id,
+    rect: Rect,
+    (playing, armed): (bool, bool),
+    ink: Color32,
+) -> bool {
+    let key = ui.interact(rect, id, Sense::click());
+    crate::haptics::pressed(ui.ctx(), &key, crate::haptics::Kind::Play);
+    gear::glass(ui.painter(), cx, rect, cx.m.u(0.2));
+    if playing || key.is_pointer_button_down_on() {
+        let face = rect.shrink(cx.m.u(0.05));
+        gear::raised(ui.painter(), cx, face, playing.then_some(ink));
+    }
+    let icon = if playing { IconId::Stop } else { IconId::Play };
+    let text = gear::ink(cx, 0.95);
+    icons::draw_icon(ui.painter(), rect, icon, text, 0.7, cx.m);
+    // While REC is armed the key says what it starts.
+    if armed {
+        let at = rect.center() + vec2(cx.m.u(0.55), -cx.m.u(0.3));
+        let color = crate::theme::RECORD_COLOR.to_color32();
+        ui.painter().circle_filled(at, cx.m.u(0.15), color);
+    }
+    key.clicked()
 }
 
 /// The colour of row `row`: its lane's own, else the channel's `ink`.
@@ -833,7 +872,15 @@ pub(crate) fn row_headers(
             false => ink.lerp_to_gamma(gear::floor(cx), 0.25),
         };
         let clip = painter.with_clip_rect(header);
-        header_names(&clip, m, header, name, "", color);
+        if !selected {
+            let line = Rect::from_min_size(
+                header.min + vec2(0.4 * m.t(), 0.22 * header.height()),
+                vec2(0.7 * m.t(), 0.56 * header.height()),
+            );
+            painter.rect_filled(line, 0.35 * m.t(), color.gamma_multiply(0.75));
+        }
+        let room = header.with_min_x(header.left() + m.u(0.16));
+        header_names(&clip, m, room, name, "", color);
         // The level meters: vertical at the header's edge, horizontal under the page once the mixer is out (in the
         // room the strip controls' 75 % high layer leaves at the bottom of the row).
         let full = fold.c == 1.0;
@@ -957,6 +1004,7 @@ impl StepSeqView {
             loop_beats * BEAT,
         );
         // The lower block takes its room first.
+        self.deck.tick(ui.ctx(), ui.max_rect(), m);
         let split = self.deck.split(ui.max_rect(), m);
         let (rect, graph_rect) = self.split(ui.max_rect(), m);
         // The drum mixer's fold: the header column is 3 U + c·12 U, and the layout follows it every frame.
@@ -977,8 +1025,14 @@ impl StepSeqView {
             self.pops.clear();
         }
         // The clip's view; with none saved, a new clip's (step mode).
-        let mut view = (self.views.get(&key).copied()).unwrap_or_else(|| new_view(clip, sig));
+        let bar = f64::from(sig.bar_beats());
+        let fit = self.deck.on.then_some(bar);
+        let mut view = (self.views.get(&key).copied()).unwrap_or_else(|| new_view(clip, sig, fit));
         let u = m.u(1.0);
+        if view.fitted {
+            let room = rect.width() - m.u(HEADER_W) - m.t();
+            view.k = step_k(u * d as f32 * bar as f32 / (4.0 * room.max(u)));
+        }
         // The clip's zoom and scroll, by the scroller (step mode): one finger scrolls the rows below the ruler and the
         // time over the grid columns (a touch on the grid until it is a box, a ruler press until its range starts; the
         // headers take only taps), two zoom; the wheel zooms the rows over the header column and the time over the
@@ -1015,6 +1069,7 @@ impl StepSeqView {
             scroller::follow(&mut axes[X], drawn / BEAT);
         }
         if axes[X].zoom != was[X].zoom {
+            view.fitted = false;
             view.k = step_k((axes[X].zoom * f64::from(u * d as f32) / 4.0) as f32);
         }
         if axes[X] != was[X] {
@@ -1039,9 +1094,25 @@ impl StepSeqView {
         let strip = l.swing_strip();
         let button = Rect::from_min_size(strip.min, vec2(l.header_w, strip.height() - 1.0 / l.ppp));
         let font = m.font_id(FontSize::Pt10);
-        if split.is_none() {
-            painter.text(button.center(), Align2::CENTER_CENTER, "SWING", font, ink);
+        match split {
+            None => {
+                painter.text(button.center(), Align2::CENTER_CENTER, "SWING", font, ink);
+            }
+            // The corner plays and stops; the playhead is the playlist's flag then.
+            Some(_) => {
+                let key = button.shrink(m.u(PLAY_INSET));
+                let key = crate::corners::fit(key, ui.ctx().content_rect(), m);
+                self.play |= play_key(
+                    ui,
+                    cx,
+                    id().with("play key"),
+                    key,
+                    (self.playing, self.armed),
+                    ink,
+                );
+            }
         }
+        self.knob.handle = split.is_some();
         let positions =
             || clip.map_or_else(Vec::new, |c| c.events.iter().map(|e| e.pos()).collect());
         let swing = lane_swing(lane) as f32;
@@ -1117,6 +1188,7 @@ impl StepSeqView {
             prop,
             t: m.t(),
             now,
+            head: (self.playing).then(|| (drawn / BEAT * d as f64).max(0.0) as usize),
         };
         // While the current row's header is held, that row goes last: its band in `background`, then its cells and
         // hits, all grown by the header's press growth (in height only, so the steps keep their gaps).
@@ -1292,7 +1364,7 @@ impl StepSeqView {
         // The knob at the folded playhead: its fade's target is stopped, with no floating row; a tap plays; while
         // dragged, the line and the disc follow the finger (`line_x` above), and the drop seeks there.
         self.knob.armed = self.armed;
-        let shown = timeline::knob_shown(self.playing, self.row.showing());
+        let shown = self.knob.handle || timeline::knob_shown(self.playing, self.row.showing());
         match (self.knob).show(ui, id().with("knob"), ruler, line_x, shown, cx) {
             Some(KnobGesture::Tap) => self.play = true,
             Some(KnobGesture::Drop(x)) => {
@@ -1411,6 +1483,12 @@ impl StepSeqView {
             // A flat key of the grid: a little apart from its neighbours, its upper edge lit.
             let round = (cell.width().min(cell.height()) * 0.12).min(2.0 * look.t);
             let key = cell.shrink((0.35 * look.t).min(cell.width() * 0.05));
+            let lead = look.head == Some(step);
+            // The column that sounds is a little lit.
+            let shade = match lead {
+                true => gear::mix(shade, Color32::WHITE, 0.09),
+                false => shade,
+            };
             painter.rect_filled(key, round, shade);
             let edge = Rect::from_min_size(
                 key.min + vec2(round, 0.0),
@@ -1456,12 +1534,25 @@ impl StepSeqView {
                 fill
             };
             let lit = fill.lerp_to_gamma(look.text, a);
-            painter.rect_filled(hit, round, lit);
+            let sounds = lead && !beyond;
+            if sounds {
+                gear::glow(painter, hit, round, 3.0 * look.t, lit);
+            }
+            // A quiet plate: lighter at its fine upper edge, darker toward its foot.
+            let (top, foot) = (
+                gear::mix(lit, Color32::WHITE, if sounds { 0.16 } else { 0.05 }),
+                gear::mix(lit, look.bg, 0.24),
+            );
+            gear::slab(painter, hit, round, top, foot);
             let edge = Rect::from_min_size(
                 hit.min + vec2(round, 0.0),
-                vec2(hit.width() - 2.0 * round, look.t * 0.8),
+                vec2(hit.width() - 2.0 * round, look.t * 0.35),
             );
-            painter.rect_filled(edge, 0.0, Color32::from_white_alpha(50));
+            painter.rect_filled(edge, 0.0, Color32::from_white_alpha(70));
+            if sounds {
+                let line = eframe::egui::Stroke::new(look.t * 0.6, Color32::from_white_alpha(225));
+                painter.rect_stroke(hit, round, line, eframe::egui::StrokeKind::Inside);
+            }
             let repeat = match e {
                 Event::Drum { repeat, .. } => repeat,
                 _ => 0,
@@ -1536,6 +1627,9 @@ impl StepSeqView {
         if self.graph.item != item {
             ui.ctx().request_repaint();
         }
+        // Beside the rows the bars have the panel's width, else they stand under the grid's columns.
+        let side = self.deck.side.then(|| l.onto(strip));
+        let l = side.as_ref().unwrap_or(l);
         let (values, numbers) = match deck {
             true => deck::values_frame(ui, cx, (list, strip), l, 5, ink, &mut self.graph.item),
             false => (content.with_min_x(l.grid_left()), Rect::NOTHING),
@@ -2704,6 +2798,19 @@ impl Layout {
     /// The layout with content beat 0 at `x0` and steps `step_w` points wide: the step grid's time zoom and scroll.
     pub(crate) fn with_time(self, x0: f32, step_w: f32) -> Self {
         Self { x0, step_w, ..self }
+    }
+
+    /// The same time span over the strip `strip` elsewhere, a header column at its left.
+    pub(crate) fn onto(&self, strip: Rect) -> Self {
+        let left = strip.left() + self.header_w + self.t;
+        let k = (strip.right() - left) / (self.rect.right() - self.grid_left()).max(1.0);
+        Self {
+            rect: strip,
+            mixer_w: 0.0,
+            x0: left + (self.x0 - self.grid_left()) * k,
+            step_w: self.step_w * k,
+            ..self.clone()
+        }
     }
 
     /// The steps at least partly in view, from content beat 0 (nothing is drawn left of it) to the grid's right edge.

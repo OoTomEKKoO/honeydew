@@ -210,8 +210,8 @@ fn a_tap_on_the_rack_over_a_selection_brings_no_row_back_in_the_step_view() {
     let mut rig = Rig::with_drums_and_synth();
     rig.edit(1);
     rig.slide_split();
-    // Under the rack: step 20, past the first bar (the tap grows the loop to two bars).
-    let step = rig.step(0, 20);
+    // Under the rack: step 10, in the right half of the one bar on screen.
+    let step = rig.step(0, 10);
     rig.click(step);
     long_press(&mut rig, step);
     a_tap_on_the_rack_is_not_the_editors(&mut rig, "step view", step);

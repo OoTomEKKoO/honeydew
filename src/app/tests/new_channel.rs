@@ -8,7 +8,7 @@ use super::instruments_picker::PLUCK;
 use super::rack_wiring::{click_row, picker_root, types, worker_done};
 use super::*;
 use crate::song::ModuleInstance;
-use crate::ui::add_channel_menu::{AddChannelPick, add_channel_menu};
+use crate::ui::add_channel_menu::{AddChannelPick, key_id, plugin_items};
 use crate::ui::modules_browser::InsertAt;
 use crate::ui::rack::PresetTarget;
 
@@ -89,20 +89,20 @@ fn an_audio_clip_audio_record_or_effect_channel_gets_no_clip_and_no_editor() {
 
 #[test]
 fn drums_and_instrument_prompt_for_their_sound_from_the_plus_and_from_insert_channel() {
-    for (row, target) in [(1, PresetTarget::Drumset), (2, PresetTarget::Instruments)] {
+    for (kind, target) in [
+        (ChannelKind::Drums, PresetTarget::Drumset),
+        (ChannelKind::Instrument, PresetTarget::Instruments),
+    ] {
         // The `+`: at the end.
         let mut rig = Rig::with_synth();
         rig.click(center(&rig, Id::new("add_channel_button")));
         rig.frame(vec![]);
-        rig.click(center(
-            &rig,
-            Id::new("add_channel_popup").with((0_usize, row)),
-        ));
+        rig.click(center(&rig, key_id(Id::new("add_channel_popup"), kind)));
         assert_eq!(rig.overlays(), [picker(2, target)], "+ {target:?}");
         // `Insert Channel` on the synth's header: above it.
         let mut rig = Rig::with_synth();
         rig.track_menu(1, (1, 3));
-        let item = Id::new("insert_channel_popup").with((0_usize, row));
+        let item = key_id(Id::new("insert_channel_popup"), kind);
         rig.click(center(&rig, item));
         assert_eq!(rig.overlays(), [picker(1, target)], "insert {target:?}");
     }
@@ -111,7 +111,7 @@ fn drums_and_instrument_prompt_for_their_sound_from_the_plus_and_from_insert_cha
 #[test]
 fn a_plugin_pick_from_the_add_menu_creates_a_ready_instrument_track() {
     let uid = crate::plugins::builtin::named("Lemon Trio").uid;
-    let item = add_channel_menu()
+    let item = plugin_items()
         .into_iter()
         .find(|item| item.id == Some(AddChannelPick::Plugin(uid)))
         .expect("built-in instrument plugin is listed");
@@ -131,7 +131,14 @@ fn a_plugin_pick_from_the_add_menu_creates_a_ready_instrument_track() {
         } else {
             "add_channel_popup"
         };
-        rig.click(center(&rig, Id::new(popup).with((item.col, item.row))));
+        let sheet = Id::new(popup);
+        rig.click(center(&rig, sheet.with("plugins line")));
+        rig.frame(vec![]);
+        let row = sheet
+            .with("plugins")
+            .with("list")
+            .with((item.col, item.row));
+        rig.click(center(&rig, row));
         let channel = &rig.app.song.channels[at];
         assert_eq!(channel.name, "Lemon Trio");
         assert_eq!(channel.lanes[0].clips.len(), 1);
@@ -314,7 +321,10 @@ fn a_new_dw_sampler_channel_loads_close_grand_in_its_undo_step_named_by_the_chan
     rig.frame(vec![]);
     rig.click(center(
         &rig,
-        Id::new("add_channel_popup").with((1_usize, 2_usize)),
+        key_id(
+            Id::new("add_channel_popup"),
+            ChannelKind::Synth(SynthKind::DwSampler),
+        ),
     ));
     worker_done(&mut rig);
     let ch = &rig.app.song.channels[2];

@@ -1939,7 +1939,7 @@ fn the_add_channel_rack_picks_a_rack_preset_for_a_new_selected_channel() {
         rig.frame(vec![]);
         rig.click(center(
             rig,
-            Id::new("add_channel_popup").with((0_usize, 6_usize)),
+            crate::ui::add_channel_menu::key_id(Id::new("add_channel_popup"), ChannelKind::Rack),
         ));
     };
     // Closing the picker adds nothing.

@@ -168,7 +168,9 @@ impl LoopBand {
         for (part, x) in [(Part::Start, bar.left()), (Part::End, bar.right() - w)] {
             let grip = Rect::from_min_size(pos2(x, bar.top()), vec2(w, bar.height()));
             let grip = if held(part) {
-                grip.expand(m.u(0.05))
+                // At the song's start it grows away from the heads only.
+                let grown = grip.expand(m.u(0.05));
+                grown.with_min_x(grown.left().max(row.rect.left().min(grip.left())))
             } else {
                 grip
             };
