@@ -100,7 +100,9 @@ Branch `claude/exciting-johnson-fcsrtx`. Bilder der echten App: `cargo test --li
   **Teil 2:** Einstellungen, Spur-Menü, Fragen: „Passt so“. Zu ändern:
   4. **Alle** Auswahllisten als Blatt von unten, auch die kurzen („deutlich besser, wie im Sound-Browser“).
   5. Wellenform im Browser-Player soll wie im Drum-Editor aufleuchten (Schweif, **ohne** Playhead-Strich).
-  Antworten zum Sound-Browser und zum Drum-Editor stehen noch aus.
+  **Teil 3, Sound-Browser:** halbe Höhe, Liste, Kategorien, Player, Tasten und die anderen Browser: „Passt so“. Zu ändern:
+  6. RECENT auf der Startseite ganz weg („sinnlos, macht es auch aufgeräumter“).
+  Antworten zum Drum-Editor stehen noch aus.
 - **BUILD „Menüs und Browser“ (FREIGEGEBEN 25.12. nach den Bildern `prototypes/menus/`, alles „so bauen“, eine APK).** Reihenfolge: (1) Drum-Editor: Querformat auch bei „Clip-Editor unten“, Wisch-Schließen, Startpunkt stoppt am Anfang, Wellenform glüht, öffnet **immer** passend hoch, Zeile „+ SOUND“; (2) Lichtschweif ohne Stufen, Playhead dünner, Magnet und Plus in einer Schiene; (3) Snake: Lampe je Lane, ruhigere Schlange, Auswahlfelder tiefer; (4) Spur-Menü als Blatt (A), kurze Listen am Knopf, lange Listen als Blatt mit Suche, Fragen mit großen Tasten; (5) Einstellungen: Startseite mit neun Themen, Suche, QUICK; (6) Sound-Browser: öffnet halb (A), hochziehen macht ihn voll (B), Startseite mit RECENT/PLACES/MY FOLDERS, Player unten.
 - **Später auf den Plan:** Theme-Editor überarbeiten (heute „fummelig und unklar“; soll einfach, aber tiefgreifend sein; alte Skins bleiben).
 - **Snake neu denken (erst Bilder):** Kern bleibt der bekannte Schlangen-Sequencer (4×4, Richtungen), dazu eigene kreative Ideen, ganz nach unseren Regeln. Custom: MAP-Knopf (Ziel antippen), Modulation am Zielregler sichtbar, nach dem Mappen sofort hörbar (heute sind alle Custom-Werte neutral, daher kein Effekt).
