@@ -42,7 +42,7 @@ use crate::ui::track_menu::{TrackOp, track_menu};
 use crate::ui::transport_extras::{self, Load, RamReadout, SystemMemory};
 use crate::ui::views::{AppCtx, MenuTab, Nav, Overlay, View};
 use crate::ui::widgets;
-use crate::ui::{UiCtx, chord_editor, chord_keyboard, gesture, keyboard, popup, wheels};
+use crate::ui::{UiCtx, chord_editor, chord_keyboard, gesture, keyboard, popup, sheet, wheels};
 
 // Sizes in U unless noted.
 /// The transport bar's height, in U: the bottom panel's button bar, above the keyboard settings strip.
@@ -683,6 +683,9 @@ pub struct MainScreen {
     pub(crate) split: crate::ui::split::Split,
     /// A clip editor opens on half the view ([`crate::ui::split::OPEN_SPLIT`]) instead of the whole of it. The app sets it.
     pub(crate) half_open: bool,
+    /// The channel whose drum editor is open, and whether it still has the height that fits its rows: until a hand
+    /// gives it another. The next opening fits it again (owner, 25.12.).
+    pub(crate) fitted: Option<(usize, bool)>,
     /// The drum editor's rows stand beside its block ([`crate::ui::views::drum_editor::beside`]) this frame.
     pub(crate) beside: bool,
 }
@@ -1257,7 +1260,8 @@ impl MainScreen {
         let (snap, add) = corner_keys(corner, m);
         let snap = crate::corners::fit(snap, ui.ctx().content_rect(), m);
         let painter = ui.painter_at(corner);
-        gear::glass(&painter, cx, snap, m.u(0.2));
+        let rail = crate::corners::fit(corner_rail(corner, m), ui.ctx().content_rect(), m);
+        gear::glass(&painter, cx, rail, m.u(0.24));
         let key = snap.with_max_x((snap.left() + m.u(1.3)).min(snap.right()));
         let light = cx.theme.colors.text.to_color32();
         let icon = match self.snap.on {
@@ -1280,14 +1284,19 @@ impl MainScreen {
         }
         let response = focus::interact(ui, add, Id::new("add_channel_button"), Sense::click());
         crate::ui::tooltip::tip(ui, add, "Add track", None);
-        gear::glass(&painter, cx, add, m.u(0.2));
         gear::raised(&painter, cx, add.shrink(m.u(0.05)), None);
-        let word = if self.column.0 > 0.5 { "+ TRACK" } else { "+" };
         let ink = match response.is_pointer_button_down_on() {
             true => gear::ink(cx, 1.0),
             false => gear::ink(cx, 0.85),
         };
-        gear::label(&painter, cx, add, Align2::CENTER_CENTER, word, 9, ink);
+        if self.column.0 > 0.5 {
+            gear::label(&painter, cx, add, Align2::CENTER_CENTER, "+ TRACK", 9, ink);
+        } else {
+            let (at, arm) = (add.center(), m.u(0.24));
+            let line = egui::Stroke::new(m.t() * 0.9, ink);
+            painter.line_segment([at - vec2(arm, 0.0), at + vec2(arm, 0.0)], line);
+            painter.line_segment([at - vec2(0.0, arm), at + vec2(0.0, arm)], line);
+        }
         if response.clicked() {
             crate::haptics::fine(ui.ctx());
         }
@@ -2434,7 +2443,24 @@ impl MainScreen {
     ) -> Option<(usize, usize, TrackOp)> {
         let (channel, lane, at) = self.track_menu?;
         let items = track_menu(song, channel, lane);
-        let result = popup::show(ctx, Id::new("track_menu"), at, screen, &items, cx);
+        let id = Id::new("track_menu");
+        let result = match song.channels.get(channel) {
+            // The app's look: a sheet from below under the track's name.
+            Some(ch) if sheet::styled(cx) && !items.is_empty() => {
+                let word = match ch.kind {
+                    ChannelKind::Master => "Master".to_owned(),
+                    _ => format!("Track {channel}"),
+                };
+                let head = sheet::Head {
+                    title: &ch.name,
+                    word: &word,
+                    color: Some(channel_color(ch.hue, cx.theme).to_color32()),
+                };
+                let keys = crate::ui::track_menu::sheet_items(items.clone());
+                sheet::actions(ctx, id, &keys, head, TrackOp::icon, cx)
+            }
+            _ => popup::show(ctx, id, at, screen, &items, cx),
+        };
         if result.close || items.is_empty() {
             self.track_menu = None;
             ctx.request_repaint();
@@ -3349,30 +3375,60 @@ fn follow_tick(audio: Option<&OutputSnapshot>, playing: bool, lead: i64) -> Opti
 
 /// The light a playing playhead at `x` draws behind it over `grid`, at `strength` 0…1.
 fn playhead_trail(grid: Rect, x: f32, strength: f32, cx: &UiCtx) -> egui::Shape {
-    let from = (x - cx.m.u(TRAIL_W)).max(grid.left());
-    let rect = Rect::from_x_y_ranges(from..=x, grid.y_range());
-    let share = 1.0 - (from - (x - cx.m.u(TRAIL_W))) / cx.m.u(TRAIL_W);
-    let light = |a: f32| widgets::gear::ink(cx, a * strength);
-    widgets::gear::wash_shape(rect, light(TRAIL_LIGHT * (1.0 - share)), light(TRAIL_LIGHT))
+    // One soft fall in many narrow bands: it is steepest at the line and runs out without an edge. The bands' colours are
+    // spread by a hair from one to the next row, so that no step of the screen's 256 shades reads as a line.
+    let (w, m) = (cx.m.u(TRAIL_W), cx.m);
+    let text = cx.theme.colors.text.to_color32();
+    let mut mesh = egui::Mesh::default();
+    let bands = 32;
+    let rows = ((grid.height() / m.u(0.5)).ceil() as u32).max(1);
+    for j in 0..=rows {
+        let y = grid.top() + grid.height() * j as f32 / rows as f32;
+        for i in 0..=bands {
+            let t = i as f32 / bands as f32;
+            let at = x - w * (1.0 - t);
+            let dither = if (i + j) % 2 == 0 { 0.4 } else { -0.4 };
+            let alpha = 255.0 * TRAIL_LIGHT * strength * t * t * (0.35 + 0.65 * t);
+            let shade = if i == 0 {
+                0.0
+            } else {
+                (alpha + dither).max(0.0)
+            };
+            let color = text.gamma_multiply(shade / 255.0);
+            mesh.colored_vertex(pos2(at, y), color);
+        }
+    }
+    let n = bands + 1;
+    for j in 0..rows {
+        for i in 0..bands {
+            let a = j * n + i;
+            mesh.add_triangle(a, a + 1, a + n);
+            mesh.add_triangle(a + 1, a + n, a + n + 1);
+        }
+    }
+    egui::Shape::mesh(mesh)
 }
 
 /// How far the playhead's light reaches back, in U.
-const TRAIL_W: f32 = 1.7;
+const TRAIL_W: f32 = 2.4;
 /// How bright that light is at the playhead: a hint, not a beam (owner, 25.12.).
-const TRAIL_LIGHT: f32 = 0.09;
+const TRAIL_LIGHT: f32 = 0.11;
 
 /// The keys in the head's `corner`: Snap over the one that adds a track.
 fn corner_keys(corner: Rect, m: &Metrics) -> (Rect, Rect) {
-    let room = corner.shrink(m.u(0.12));
+    let room = corner_rail(corner, m).shrink(m.u(0.06));
     let (top, bottom) = room.split_top_bottom_at_fraction(0.5);
-    let gap = m.u(0.05);
+    let gap = m.u(0.03);
     (
         top.with_max_y(top.bottom() - gap),
-        // Clear of the playhead's handle at the song's start.
-        bottom
-            .with_min_y(bottom.top() + gap)
-            .with_max_x(bottom.right() - m.u(0.24)),
+        bottom.with_min_y(bottom.top() + gap),
     )
+}
+
+/// The one rail both keys sit in: as far from the column's left as from its right, where it is clear of the playhead's
+/// handle at the song's start.
+fn corner_rail(corner: Rect, m: &Metrics) -> Rect {
+    corner.shrink2(vec2(m.u(0.2), m.u(0.12)))
 }
 
 /// The grid's size on the Snap key: the fixed one, or what Auto comes to at this zoom.

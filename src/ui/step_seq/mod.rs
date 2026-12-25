@@ -153,11 +153,11 @@ const FOLD_SNAP: f32 = 0.05;
 const PITCH_MIN: f32 = 2.0;
 const PITCH_MAX: f32 = 100.0 / 24.0;
 const NEW_PITCH: f32 = 1.0;
-/// The scroll range is the rows plus this many rows of room, which holds the `+` add-drum button: `ADD_D` square,
-/// `ADD_GAP` below the last row.
+/// The scroll range is the rows plus this many rows of room, which holds the `+ SOUND` row: `ADD_D` tall,
+/// `ADD_GAP` below the last one.
 const ROOM_ROWS: f32 = 1.5;
-const ADD_D: f32 = 2.0;
-const ADD_GAP: f32 = 0.75;
+const ADD_D: f32 = 1.4;
+const ADD_GAP: f32 = 0.12;
 /// The swing popup below `SWING`, and the inset of its slider (label `Swing` on top, the % value below).
 const SWING_POPUP: [f32; 2] = [6.0, 3.0];
 const SWING_INSET: f32 = 0.25;
@@ -918,30 +918,66 @@ pub(crate) fn row_headers(
     menu
 }
 
-/// The `+` add-drum button in `l`, with id `id`: icon `AddLarge` in `text`, dimmed and inert once the kit's `pads` are
+/// The `+ SOUND` row in `l`, with id `id`: an empty lane under the last one, dimmed and inert once the kit's `pads` are
 /// all [`PAD_COUNT`] in use (the new pad goes on the next free one). Returns whether it was clicked: the host opens the
 /// sample picker ([`StepAction::AddDrum`]).
 pub(crate) fn add_drum(
     ui: &Ui,
     painter: &Painter,
+    cx: &UiCtx,
     id: Id,
     l: &Layout,
     pads: usize,
-    text: egui::Color32,
 ) -> bool {
     let (rect, full) = (l.add_button(), pads >= PAD_COUNT);
-    let ink = if full {
-        text.gamma_multiply(DISABLED_ALPHA)
+    let response = ui.interact(rect, id, Sense::click());
+    let (m, u) = (cx.m, l.u);
+    let strength = if full { DISABLED_ALPHA } else { 1.0 };
+    // An empty lane of its own under the last one: a key in the headers' column and the row it would fill.
+    let edge = egui::Stroke::new(m.t() * 0.4, gear::ink(cx, 0.2 * strength));
+    let r = rect.shrink(m.t() * 0.5);
+    let corners = [
+        r.left_top(),
+        r.right_top(),
+        r.right_bottom(),
+        r.left_bottom(),
+        r.left_top(),
+    ];
+    painter.extend(egui::Shape::dashed_line(&corners, edge, 0.14 * u, 0.14 * u));
+    let key = l.add_key();
+    let mut painter = painter.clone();
+    painter.multiply_opacity(strength);
+    gear::raised(&painter, cx, key, None);
+    if response.is_pointer_button_down_on() && !full {
+        painter.rect_filled(key, 0.18 * u, gear::ink(cx, 0.1));
+    }
+    let ink = gear::ink(cx, 0.9);
+    let (plus, arm) = (pos2(key.left() + 0.45 * u, key.center().y), 0.17 * u);
+    let line = egui::Stroke::new(m.t() * 0.7, ink);
+    painter.line_segment([plus - vec2(arm, 0.0), plus + vec2(arm, 0.0)], line);
+    painter.line_segment([plus - vec2(0.0, arm), plus + vec2(0.0, arm)], line);
+    let word = key
+        .with_min_x(plus.x + 0.3 * u)
+        .with_max_x(key.right() - 0.12 * u);
+    gear::label(&painter, cx, word, Align2::CENTER_CENTER, "SOUND", 8, ink);
+    let hint = rect
+        .with_min_x(key.right() + 0.35 * u)
+        .shrink2(vec2(0.1 * u, 0.0));
+    let text = if full {
+        "All pads are in use"
     } else {
-        text
+        "Add a sound to this kit"
     };
-    painter.extend(icons::painted_shapes(
-        painter.ctx(),
-        IconId::AddLarge,
-        rect,
-        ink,
-    ));
-    !full && ui.interact(rect, id, Sense::click()).clicked()
+    gear::label(
+        &painter,
+        cx,
+        hint,
+        Align2::LEFT_CENTER,
+        text,
+        8,
+        gear::ink(cx, 0.5),
+    );
+    !full && response.clicked()
 }
 
 /// A row's two level-meter bars (L, R) at `levels`, `t` being the hairline (2 hairlines thick, 1 apart).
@@ -1013,6 +1049,7 @@ impl StepSeqView {
             loop_beats * BEAT,
         );
         // The lower block takes its room first.
+        self.deck.rows_h = rows_height(rows, m);
         self.deck.tick(ui.ctx(), ui.max_rect(), m);
         let split = self.deck.split(ui.max_rect(), m);
         let (rect, graph_rect) = self.split(ui.max_rect(), m);
@@ -1036,7 +1073,14 @@ impl StepSeqView {
         // The clip's view; with none saved, a new clip's (step mode).
         let bar = f64::from(sig.bar_beats());
         let fit = self.deck.on.then_some(bar);
-        let mut view = (self.views.get(&key).copied()).unwrap_or_else(|| new_view(clip, sig, fit));
+        let mut view = (self.views.get(&key).copied()).unwrap_or_else(|| {
+            let mut view = new_view(clip, sig, fit);
+            // With the block the editor opens as high as its rows, the first one at the top.
+            if self.deck.on && rows <= FEW_ROWS {
+                view.rows.scroll = 0.0;
+            }
+            view
+        });
         let u = m.u(1.0);
         if view.fitted {
             let room = rect.width() - m.u(HEADER_W) - m.t();
@@ -1328,7 +1372,7 @@ impl StepSeqView {
                 action = Some(StepAction::PasteSteps { step, hits });
             }
         }
-        if add_drum(ui, &painter, id().with("add"), &l, pads.count(), text) {
+        if add_drum(ui, &painter, cx, id().with("add"), &l, pads.count()) {
             action = Some(StepAction::AddDrum);
         }
         ui.set_clip_rect(outer);
@@ -2740,6 +2784,16 @@ pub(crate) fn zones(l: &Layout) -> Zones {
     }
 }
 
+/// What `rows` rows of a new clip and their ruler take, in points, the cut under the last one included.
+pub(crate) fn rows_height(rows: usize, m: &Metrics) -> f32 {
+    let pitch = RowView::default().pitch;
+    timeline::ruler_h(m) + m.u(rows.max(1) as f32 * pitch + 0.1)
+}
+
+/// So many rows fit into an editor that opens on them ([`rows_height`]); with more, a new view starts at its lowest
+/// used one.
+const FEW_ROWS: usize = 12;
+
 /// A clip's rows as the scroller's y axis, in rows over the rows' area `body`: they scroll over every row and 1.5
 /// more, their pitch 2 U … 100/24 U.
 pub(crate) fn rows_axis(view: RowView, rows: usize, body: Rect, u: f32) -> Axis {
@@ -2878,12 +2932,17 @@ impl Layout {
         first.min(self.rows)..end.min(self.rows)
     }
 
-    /// The `+` add-drum button: `ADD_D` square, `ADD_GAP` below the last row, centred in the header cell.
+    /// The `+ SOUND` row: `ADD_D` tall, `ADD_GAP` below the last row, across the view.
     pub(crate) fn add_button(&self) -> Rect {
-        let d = self.u * ADD_D;
         let top = self.row_top() + self.rows as f32 * self.pitch + self.u * ADD_GAP;
-        let left = self.rect.left() + (self.header_w - d) / 2.0;
-        self.snap_rect(Rect::from_min_size(pos2(left, top), vec2(d, d)))
+        let x = self.rect.x_range().shrink(0.06 * self.u);
+        self.snap_rect(Rect::from_x_y_ranges(x, top..=top + self.u * ADD_D))
+    }
+
+    /// The key at that row's start, as wide as a header.
+    fn add_key(&self) -> Rect {
+        let row = self.add_button().shrink(0.1 * self.u);
+        row.with_max_x(self.header_right() - 0.1 * self.u)
     }
 
     /// Everything right of the headers and below the strip.

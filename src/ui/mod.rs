@@ -74,6 +74,7 @@ pub mod performance;
 // The keymap's editing and zoom actions in the editor grids.
 pub mod edit_keys;
 
+pub(crate) mod sheet;
 pub mod split;
 
 /// What every painter needs: the theme and this frame's metrics. The app builds it once per frame and

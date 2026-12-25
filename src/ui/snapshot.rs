@@ -2917,8 +2917,8 @@ fn the_step_sequencers_pages_are_written_as_pictures() {
                             r: Rect,
                             span: egui::Rangef,
                             slot: &crate::song::SamplerSlot,
-                            gain: &dyn Fn(f32) -> f32| {
-                    crate::ui::graph_lane::gear_wave(p, r, span, (&wave, slot), ink, gain, cx.m);
+                            look: &dyn Fn(f32) -> [f32; 2]| {
+                    crate::ui::graph_lane::gear_wave(p, r, span, (&wave, slot), ink, look, cx.m);
                 };
                 let _ = crate::ui::drums::show_sample(
                     &mut child,

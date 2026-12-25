@@ -94,6 +94,15 @@ impl Split {
         self.f != self.target
     }
 
+    /// Heads for an editor `h` points tall in `view`: the playlist has the rest, or nothing where that is too low.
+    pub fn fit(&mut self, h: f32, view: Rect, m: &Metrics) {
+        let rest = view.height() - h - m.t() - GAP_PX / m.ppp();
+        self.target = match rest >= m.u(PLAYLIST_MIN_U) {
+            true => rest / view.height(),
+            false => 0.0,
+        };
+    }
+
     /// The split of an editor that fills the view, as far on its way there as this one is on its own.
     pub fn whole(&self) -> Self {
         let way = 1.0 - self.target;

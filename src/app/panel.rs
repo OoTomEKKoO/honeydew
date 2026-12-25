@@ -19,14 +19,15 @@ use crate::ui::views::Overlay;
 /// The regions of `screen` for the keyboard panel (before the rack and the strip go in), and the open strip's height
 /// in U (0 while closed). `grabbed`: a hand resize let go this frame, which the panel aims at at once. `strip_n`: the
 /// strip's controls for the current channel ([`crate::ui::keyboard_settings::strip_controls`]). `tools`: an audio clip's
-/// editor is the view. `side`: the drum editor has the pads beside its rows, and the keys give it their room. The app's settings, its
+/// editor is the view. `side`: the drum editor has the pads beside its rows, and the keys give it their room. `keys_h`: the height the drum editor
+/// in the keys' place wants for itself, in points. The app's settings, its
 /// keyboard panel and its overlays are the ones it lays out by.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn panel_layout(
     ctx: &egui::Context,
     screen: egui::Rect,
     grabbed: Option<Sizes>,
-    (strip_n, tools, side): (usize, bool, bool),
+    (strip_n, tools, side, keys_h): (usize, bool, bool, Option<f32>),
     s: &mut Settings,
     ms: &mut MainScreen,
     overlays: &mut Vec<Overlay>,
@@ -69,6 +70,11 @@ pub(super) fn panel_layout(
     let shown = match tools && open && bar > TRANSPORT_H {
         true => preferred.max(c / u + TOOLS_H),
         false => preferred,
+    };
+    // The drum editor in the keys' place has the height that fits it.
+    let shown = match keys_h.filter(|_| open) {
+        Some(h) => (c + h) / u,
+        None => shown,
     };
     let target = match side {
         true => c,

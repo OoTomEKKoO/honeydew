@@ -268,8 +268,9 @@ struct Visual {
     end: AtomicU64,
     /// The transport tick its sub-block ended at.
     tick: AtomicU64,
-    /// Peak left, peak right, gain reduction and input peak over the sub-block, as f32 bits.
-    meter: [AtomicU32; 4],
+    /// Peak left, peak right, gain reduction and input peak over the sub-block, and a drum slot's age at its end, as
+    /// f32 bits.
+    meter: [AtomicU32; 5],
     /// The analysis as the sub-block left it, as f32 bits.
     analysis: Box<[AtomicU32]>,
 }
@@ -298,6 +299,7 @@ impl Visual {
             meter.peak_right,
             meter.gain_reduction_db,
             meter.input_peak,
+            meter.age,
         ];
         for (slot, value) in self.meter.iter().zip(values) {
             slot.store(value.to_bits(), Ordering::Relaxed);
@@ -333,12 +335,12 @@ impl Visual {
     }
 
     fn meter(&self) -> MeterSnapshot {
-        let [left, right, reduction, input] = self
+        let [left, right, reduction, input, age] = self
             .meter
             .each_ref()
             .map(|v| f32::from_bits(v.load(Ordering::Relaxed)));
         MeterSnapshot {
-            age: 0.0,
+            age,
             peak_left: left,
             peak_right: right,
             gain_reduction_db: reduction,
@@ -541,6 +543,15 @@ impl MeterBank {
                         ..released(*last, now - *seen, rate)
                     };
                     *last = louder(peaks, held);
+                }
+                // No level: a drum slot's newest hit is as old as the newest sub-block says, and nothing holds it.
+                if let Some((end, slot)) = newest
+                    && let Some((_, m)) = &read[slot]
+                {
+                    last.age = match m.age > 0.0 {
+                        true => m.age + now.saturating_sub(end) as f32 / rate.max(1) as f32,
+                        false => 0.0,
+                    };
                 }
                 *seen = now;
                 // ponytail: a callback longer than the ring beside the latency shows its oldest frame until the clock
@@ -1464,7 +1475,7 @@ mod tests {
 
         fn meter(&self, _: usize) -> MeterSnapshot {
             MeterSnapshot {
-                age: 0.0,
+                age: if self.note { 0.25 } else { 0.0 },
                 peak_left: self.gain,
                 peak_right: self.gain,
                 gain_reduction_db: if self.note { 12.0 * self.gain } else { 0.0 },
@@ -1873,6 +1884,19 @@ mod tests {
             (next - 0.5 * 10f32.powf(-3.0 / 48_000.0)).abs() < 1e-6,
             "{next}"
         );
+    }
+
+    /// A drum slot's age is no level: it reaches the app as the newest sub-block has it, and goes with the last voice.
+    /// (It was dropped here, so no light ran through the drum editor's sample.)
+    #[test]
+    fn a_slots_age_reaches_the_snapshot_and_goes_with_its_voice() {
+        let (mut output, mut state) = output();
+        state.renderer.note = true;
+        state.render(&mut [0.0; 2], 2);
+        assert_eq!(output.snapshot().module_meters[0].value.age, 0.25);
+        state.renderer.note = false;
+        state.render(&mut [0.0; 2], 2);
+        assert_eq!(output.snapshot().module_meters[0].value.age, 0.0);
     }
 
     /// A steady tone's meters must not flicker. The UI takes one snapshot a frame at its own rate and

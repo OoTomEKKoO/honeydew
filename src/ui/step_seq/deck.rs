@@ -81,6 +81,8 @@ pub struct Deck {
     pub side: bool,
     /// Beside the rows, the pads show in place of the page.
     pub pads: bool,
+    /// What the rows and their ruler take when all of them show, in points: the page gets all the room under them.
+    pub(crate) rows_h: f32,
     /// The page's height on its way, in points ([`Self::tick`]).
     height: Option<f32>,
     /// It was unfolded by itself: once open it folds only when the rows need its room.
@@ -112,6 +114,7 @@ impl Default for Deck {
             open: None,
             side: false,
             pads: true,
+            rows_h: f32::INFINITY,
             height: None,
             grown: false,
             forced: None,
@@ -167,7 +170,18 @@ fn full_name(painter: &eframe::egui::Painter, cx: &UiCtx, room: Rect, name: &str
 
 impl Deck {
     fn unfolded(&self, editor: Rect, m: &Metrics) -> bool {
-        (self.open).unwrap_or(self.grown || editor.height() >= m.u(LOW))
+        let roomy = editor.height() >= m.u(LOW) || editor.height() >= self.fit_height(m) - 1.0;
+        (self.open).unwrap_or(self.grown || roomy)
+    }
+
+    /// The editor's height, in points, at which every row shows over the whole block.
+    pub(crate) fn fit_height(&self, m: &Metrics) -> f32 {
+        self.rows_h + m.u(BAR_H + PAGE_H)
+    }
+
+    /// The editor opens: the block stands unfolded again, however it was left.
+    pub(crate) fn opened(&mut self) {
+        (self.open, self.forced, self.height) = (None, None, None);
     }
 
     /// The height the page wants in `editor`, in points: 0 while it is folded, by hand or for want of room.
@@ -176,7 +190,9 @@ impl Deck {
         if !self.unfolded(editor, m) {
             return 0.0;
         }
-        let room = (h * SHARE).max((h - m.u(BAR_H + ROWS_LEFT)).min(knobs));
+        let room = (h * SHARE)
+            .max((h - m.u(BAR_H + ROWS_LEFT)).min(knobs))
+            .max(h - m.u(BAR_H) - self.rows_h);
         if room >= knobs - 0.01 {
             return room.min(m.u(PAGE_H));
         }
@@ -188,7 +204,7 @@ impl Deck {
 
     /// Moves the page toward the height it wants in `editor`: before anything of the frame is laid out by it.
     pub(crate) fn tick(&mut self, ctx: &eframe::egui::Context, editor: Rect, m: &Metrics) {
-        self.grown |= editor.height() >= m.u(LOW);
+        self.grown |= self.open.is_none() && self.unfolded(editor, m);
         let wanted = self.wanted(editor, m);
         let step = crate::ui::anim::step(ctx, 0.74);
         let now = self.height.unwrap_or(wanted);
@@ -228,11 +244,13 @@ impl Deck {
                 pads: Some(room.with_min_y(row)),
             });
         }
-        let page_h = self.height.unwrap_or_else(|| self.wanted(editor, m));
+        // An editor pulled shut faster than the page folds takes the page along: it never stands over its own tabs.
+        let most = (editor.height() - m.u(BAR_H)).max(0.0);
+        let page_h = (self.height.unwrap_or_else(|| self.wanted(editor, m))).min(most);
         let page_top = m.round_px(editor.bottom() - page_h);
         let bar_top = m.round_px(page_top - m.u(BAR_H)).max(editor.top());
         // On its way shut the page keeps its size and goes down behind the editor's edge.
-        let full = page_h.max(m.u(KNOBS_H).min(editor.height() - m.u(BAR_H)));
+        let full = page_h.max(m.u(KNOBS_H));
         let page = match page_h >= full {
             true => editor.with_min_y(page_top),
             false => Rect::from_x_y_ranges(editor.x_range(), page_top..=page_top + full),

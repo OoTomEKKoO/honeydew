@@ -529,7 +529,7 @@ pub fn show_sample(
     channel: Color32,
     links: &[CcLink],
     time: WaveTime,
-    draw_wave: impl FnOnce(&Painter, Rect, Rangef, &SamplerSlot, &dyn Fn(f32) -> f32),
+    draw_wave: impl FnOnce(&Painter, Rect, Rangef, &SamplerSlot, &dyn Fn(f32) -> [f32; 2]),
 ) -> Vec<DrumsAction> {
     let m = cx.m;
     let Some(slot) = kit.slots.get_mut(row) else {
@@ -547,8 +547,8 @@ pub fn show_sample(
     );
     let window = area.with_max_y(knobs.top() - m.u(0.15));
     let inner = window.shrink2(vec2(m.u(0.5), m.u(0.45)));
-    let draw = |painter: &Painter, span, slot: &SamplerSlot, gain: &dyn Fn(f32) -> f32| {
-        draw_wave(painter, inner, span, slot, gain);
+    let draw = |painter: &Painter, span, slot: &SamplerSlot, look: &dyn Fn(f32) -> [f32; 2]| {
+        draw_wave(painter, inner, span, slot, look);
     };
     let picture = base.with("envelope");
     let mut actions = Vec::new();
@@ -844,6 +844,60 @@ struct Grab {
     aside: f32,
 }
 
+/// The light that runs through the sample while it plays: no line over the picture, the sound itself glows where it is
+/// and cools down behind (owner, 25.12.).
+#[derive(Clone, Copy)]
+struct Played {
+    /// Where the sound is.
+    x: f32,
+    /// How bright the light is: it fades out where the sound ended.
+    strength: f32,
+}
+
+/// How far the light trails behind the sound, and how soft its front is, in U; how long, in seconds, it takes to fade
+/// once the sound is over.
+const PLAYED_TAIL: f32 = 1.9;
+const PLAYED_FRONT: f32 = 0.12;
+const PLAYED_FADE: f64 = 0.3;
+
+impl Played {
+    /// The light of the window `id` whose newest hit is `age` seconds old (0: nothing sounds), `at` the place of an age.
+    fn now(ui: &Ui, id: Id, age: f32, at: impl Fn(f32) -> f32) -> Option<Self> {
+        let (id, now) = (id.with("played"), ui.input(|i| i.time));
+        if age > 0.0 {
+            ui.data_mut(|d| d.insert_temp(id, (age, now)));
+            ui.ctx().request_repaint();
+            return Some(Self {
+                x: at(age),
+                strength: 1.0,
+            });
+        }
+        let (last, seen) = ui.data(|d| d.get_temp::<(f32, f64)>(id))?;
+        let since = now - seen;
+        if !(0.0..PLAYED_FADE).contains(&since) {
+            ui.data_mut(|d| d.remove::<(f32, f64)>(id));
+            return None;
+        }
+        ui.ctx().request_repaint();
+        let left = 1.0 - (since / PLAYED_FADE) as f32;
+        Some(Self {
+            x: at(last + since as f32),
+            strength: left * left,
+        })
+    }
+
+    /// How brightly the sample glows at `x`, 0 … 1.
+    fn light(self, x: f32, m: &Metrics) -> f32 {
+        let behind = self.x - x;
+        let light = match behind < 0.0 {
+            true => 1.0 + behind / m.u(PLAYED_FRONT),
+            false => (-behind / m.u(PLAYED_TAIL)).exp(),
+        };
+        // Under a hint it is none, so that the tail ends softly and costs nothing.
+        self.strength * ((light - 0.03) / 0.97).max(0.0)
+    }
+}
+
 /// The point last taken in the window `id` and how strongly it still shows, 0 … 1: all the way while it (or its `CURVE`)
 /// is held and for [`POINT_LINGER`] after.
 fn recent_point(ui: &Ui, id: Id) -> Option<(usize, f32)> {
@@ -890,7 +944,7 @@ fn envelope(
     state: &mut DrumsState,
     ink: Color32,
     time: WaveTime,
-    draw: impl FnOnce(&Painter, Rangef, &SamplerSlot, &dyn Fn(f32) -> f32),
+    draw: impl FnOnce(&Painter, Rangef, &SamplerSlot, &dyn Fn(f32) -> [f32; 2]),
 ) -> Vec<DrumsAction> {
     let m = cx.m;
     let mut actions = Vec::new();
@@ -970,7 +1024,13 @@ fn envelope(
                 0 => {
                     let by = f64::from(delta.x / area.width()) * time.window;
                     let was = engine::sample_start_seconds(old[10]);
-                    set(10, engine::sample_start_value(was + by));
+                    // It stops where the sample begins (owner, 25.12.): before that it only made the pad late. A song
+                    // that starts there keeps it until it is moved, and then only comes nearer.
+                    let to = (was + by).max(was.min(0.0));
+                    if to == 0.0 && was > 0.0 {
+                        crate::haptics::fine(ui.ctx());
+                    }
+                    set(10, engine::sample_start_value(to));
                 }
                 1 => {
                     let last = decay_last - curve.gap;
@@ -1018,8 +1078,10 @@ fn envelope(
     let start = engine::sample_start_seconds(slot.params[10]);
     let first = curve.hit - (start / speed) as f32 * curve.per_second;
     let long = (time.played / speed) as f32 * curve.per_second;
+    let played = Played::now(ui, id, time.age, |age| curve.hit + age * curve.per_second);
     draw(&painter, Rangef::new(first, first + long), slot, &|share| {
-        curve.level(area.left() + share * area.width())
+        let x = area.left() + share * area.width();
+        [curve.level(x), played.map_or(0.0, |p| p.light(x, m))]
     });
     let white = widgets::gear::ink(cx, 0.95);
     let line = curve.line((area.width() / 160.0).max(0.5));
@@ -1046,18 +1108,6 @@ fn envelope(
             m.u(0.1),
         ));
     }
-    // Where the newest hit is.
-    if time.age > 0.0 {
-        let x = curve.hit + time.age * curve.per_second;
-        if x <= area.right() {
-            let glow = widgets::gear::ink(cx, 0.16);
-            let bar = Rect::from_x_y_ranges(x - m.u(0.12)..=x + m.u(0.12), area.y_range());
-            painter.rect_filled(bar, m.u(0.12), glow);
-            painter.vline(x, area.y_range(), Stroke::new(m.t() * 0.6, white));
-        }
-        ui.ctx().request_repaint();
-    }
-
     let recent = recent_point(ui, id);
     let lit = |k: usize| recent.filter(|r| r.0 == k).map_or(0.0, |r| r.1);
     // The start's own handle, under the picture where no point is.

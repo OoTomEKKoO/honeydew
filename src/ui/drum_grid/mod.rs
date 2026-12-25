@@ -317,14 +317,15 @@ impl DrumGridView {
         let ch = song.channels.get(channel)?;
         let lane = (ch.lanes.get(lane_index)).filter(|l| l.kind == LaneKind::Drums)?;
         let clip = lane.clips.iter().find(|c| Some(c.id) == clip_id);
-        let (colors, m) = (&cx.theme.colors, cx.m);
-        let (text, bg) = (colors.text.to_color32(), gear::floor(cx));
+        let m = cx.m;
+        let bg = gear::floor(cx);
         let color = channel_color(ch.hue, cx.theme);
         let ink = color.to_color32();
         let rows = steps::row_count(lane, pads.count());
         let (bpb, sig) = (song.time_sig.bar_beats(), song.time_sig);
         let d = sig.subdivision;
         let loop_beats = clip.map_or(f64::from(bpb), |c| c.loop_len_beats);
+        self.deck.rows_h = step_seq::rows_height(rows, m);
         self.deck.tick(ui.ctx(), ui.max_rect(), m);
         let split = self.deck.split(ui.max_rect(), m);
         let (rect, graph_rect) = self.split(ui.max_rect(), m);
@@ -508,7 +509,7 @@ impl DrumGridView {
                 action = Some(hits_edit(events, sel, true));
             }
         }
-        if step_seq::add_drum(ui, &painter, id().with("add"), &l, pads.count(), text) {
+        if step_seq::add_drum(ui, &painter, cx, id().with("add"), &l, pads.count()) {
             action = Some(StepAction::AddDrum);
         }
         ui.set_clip_rect(outer);

@@ -152,6 +152,21 @@ fn the_drum_editor_is_written_as_pictures() {
     });
 }
 
+/// The drum editor in the keyboard's place (`clip_editor_below`): upright as high as its rows need, on its side beside
+/// its block all the same.
+#[test]
+fn the_drum_editor_in_the_keyboards_place_is_written_as_pictures() {
+    shot("app_drums_below", |r| {
+        r.app.settings.clip_editor_below = true;
+        drums(r);
+    });
+    shot("app_drums_below_side", |r| {
+        r.app.settings.clip_editor_below = true;
+        r.screen = vec2(1880.0, 860.0);
+        drums(r);
+    });
+}
+
 /// The drum editor on its side, with each of its tabs.
 #[test]
 fn the_drum_editor_is_written_on_its_side() {
@@ -205,7 +220,6 @@ fn the_drum_block_pulled_smaller_is_written_as_pictures() {
 #[test]
 fn the_menus_are_written_as_pictures() {
     use crate::ui::rack::PresetTarget;
-    use crate::ui::views::MenuTab;
     let open = |overlay: Overlay| move |r: &mut Rig| r.app.navigate(Nav::Open(overlay.clone()));
     shot(
         "menu_samples",
@@ -222,11 +236,29 @@ fn the_menus_are_written_as_pictures() {
             target: PresetTarget::Drumset,
         }),
     );
-    shot("menu_settings", open(Overlay::MainMenu(MenuTab::Settings)));
     shot("menu_track", |r| {
         r.app.main_screen.track_menu = {
             r.app.theme.options.roomy_menus = true;
             Some((2, 0, pos2(200.0, 400.0)))
         };
     });
+}
+
+/// SETTINGS' start page and three of its topics.
+#[test]
+fn the_settings_are_written_as_pictures() {
+    use crate::ui::views::MenuTab;
+    for (name, topic) in [
+        ("", None),
+        ("_audio", Some(0)),
+        ("_rec", Some(1)),
+        ("_look", Some(3)),
+    ] {
+        shot(&format!("menu_settings{name}"), |r| {
+            r.app.theme.options.roomy_menus = true;
+            r.app.slots.settings_tab.show_topic(topic);
+            r.app
+                .navigate(Nav::Open(Overlay::MainMenu(MenuTab::Settings)));
+        });
+    }
 }

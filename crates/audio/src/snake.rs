@@ -19,6 +19,7 @@
 //!   odd steps come `v/3` of a step late.
 //! - Shape `round(7v)` of [`SHAPES`]: the order the 16 cells are walked in; with [`DRAWN`] on, the way drawn by hand
 //!   instead: the cell of its `n`th place is `round(15v)` of [`WAY`]` + n` ([`order`]).
+//! - A page's switch ([`LANES`]): off, its steps rest ([`REST`]) and keep their values.
 //! - Three targets ([`TARGETS`]), each moved by its own Amount ([`AMOUNTS`]); [`GLIDE`] `v²/2` seconds is the way from one
 //!   step's offset to the next ([`glide_seconds`]).
 //!
@@ -65,7 +66,27 @@ pub const MOD_AMOUNT_2: usize = WAY + CELLS;
 pub const MOD_AMOUNT_3: usize = MOD_AMOUNT_2 + 1;
 /// How long the targets take from one step's offset to the next.
 pub const GLIDE: usize = MOD_AMOUNT_3 + 1;
-pub const PARAMS: usize = GLIDE + 1;
+/// The pages' own switches, in the order of [`PAGES`]: on from 0.5. A page that is off keeps its steps' values, which
+/// rest meanwhile ([`REST`]).
+pub const LANES: usize = GLIDE + 1;
+pub const PARAMS: usize = LANES + PAGES.len();
+
+/// What every step of a page that is switched off plays: the base note, the gate and the velocity a new module has, no
+/// modulation, always, once.
+pub const REST: [f32; 6] = [0.0, 0.5, 100.0 / 127.0, 0.5, 1.0, 0.0];
+
+/// Whether page `page` is on under `params` (a list from before there were switches: all are).
+pub fn lane_on(params: &[f32], page: usize) -> bool {
+    params.get(LANES + page).is_none_or(|&v| v >= 0.5)
+}
+
+/// Step `cell`'s value on page `page` as it plays: its own, or the page's rest.
+fn step_value(params: &[f32], page: usize, cell: usize) -> f32 {
+    match lane_on(params, page) {
+        true => params[NOTES + page * CELLS + cell],
+        false => REST[page],
+    }
+}
 
 /// How many params the Custom page moves, and each one's Amount.
 pub const TARGETS: usize = 3;
@@ -161,6 +182,11 @@ pub const DEFAULTS: [f32; PARAMS] = {
     let mut i = 0;
     while i < CELLS {
         p[WAY + i] = i as f32 / 15.0;
+        i += 1;
+    }
+    let mut i = 0;
+    while i < PAGES.len() {
+        p[LANES + i] = 1.0;
         i += 1;
     }
     p
@@ -415,16 +441,16 @@ pub fn notes(
             } else {
                 0.0
             };
+            let own = |page: usize| step_value(&now, page, cell);
             steps.push(SnakeStep {
                 beat: t + swing_delay,
                 interval,
                 cell: cell as u8,
-                offsets: AMOUNTS.map(|a| (2.0 * now[CUSTOM + cell] - 1.0) * (2.0 * now[a] - 1.0)),
+                offsets: AMOUNTS.map(|a| (2.0 * own(3) - 1.0) * (2.0 * now[a] - 1.0)),
                 glide: glide_seconds(now[GLIDE]),
             });
             let beat_n = (t / interval).round() as i64;
-            let sure = now[PROBABILITY + cell] >= 1.0
-                || die(seed ^ 0xA5A5, beat_n) < now[PROBABILITY + cell];
+            let sure = own(4) >= 1.0 || die(seed ^ 0xA5A5, beat_n) < own(4);
             if on && sure {
                 let swing = if n % 2 == 1 {
                     now[SWING] as f64 / 3.0 * interval
@@ -432,18 +458,17 @@ pub fn notes(
                     0.0
                 };
                 let key = step_key(
-                    now[NOTES + cell],
+                    own(0),
                     now[OCTAVE],
                     now[RANGE],
                     now[FUNDAMENTAL],
                     now[SCALE],
                 );
-                let velocity = 1 + (254.0 * now[VELOCITIES + cell].clamp(0.0, 1.0)).round() as u8;
-                let repeats = 1 + index(now[RATCHETS + cell], 3);
+                let velocity = 1 + (254.0 * own(2).clamp(0.0, 1.0)).round() as u8;
+                let repeats = 1 + index(own(5), 3);
                 let length = interval / repeats as f64;
                 let gate_scale = 0.25 * 8f64.powf(f64::from(now[GATE_LENGTH]));
-                let gate =
-                    ((0.1 + 0.9 * f64::from(now[GATES + cell])) * gate_scale).clamp(0.02, 0.98);
+                let gate = ((0.1 + 0.9 * f64::from(own(1))) * gate_scale).clamp(0.02, 0.98);
                 for r in 0..repeats {
                     let start = t + swing + r as f64 * length;
                     out.push(SnakeNote {
@@ -466,6 +491,34 @@ pub fn notes(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A page switched off rests and keeps its values: they play again when it is back on. Params from before the
+    /// switches have every page on.
+    #[test]
+    fn a_page_switched_off_rests_and_keeps_its_values() {
+        let play = |p: &[f32]| {
+            let (mut out, mut steps) = (Vec::new(), Vec::new());
+            notes(1, p, &[], &[(0.0, 1.0)], 1.0, &mut out, &mut steps);
+            (out, steps)
+        };
+        let mut p = DEFAULTS;
+        p[RATCHETS] = 1.0;
+        p[VELOCITIES] = 1.0;
+        p[CUSTOM] = 1.0;
+        p[MOD_AMOUNT] = 1.0;
+        let on = play(&p);
+        assert_eq!(play(&p[..LANES]), on);
+        assert_eq!(on.0.iter().filter(|n| n.cell == 0).count(), 4);
+        for page in [2, 3, 5] {
+            p[LANES + page] = 0.0;
+        }
+        let (off, steps) = play(&p);
+        let first: Vec<_> = off.iter().filter(|n| n.cell == 0).collect();
+        assert_eq!((first.len(), first[0].velocity), (1, 201));
+        assert!(steps.iter().all(|s| s.offsets[0] == 0.0));
+        p[LANES..].fill(1.0);
+        assert_eq!(play(&p), on);
+    }
 
     #[test]
     fn the_defaults_have_every_param_and_stay_in_range() {

@@ -243,6 +243,33 @@ impl State {
         (lane.kind == LaneKind::Drums).then_some(lane.grid)
     }
 
+    /// The editor opens on a channel: every row shows again, over the whole block.
+    pub(crate) fn opened(&mut self) {
+        self.step.deck.opened();
+        self.grid.deck.opened();
+        let views = self.step.views.values_mut().map(|v| &mut v.rows);
+        let views = views.chain(self.grid.views.values_mut().map(|v| &mut v.rows));
+        views.for_each(|rows| *rows = Default::default());
+    }
+
+    /// How tall, in points, the editor of `channel` is with all of its rows over the whole block.
+    pub(crate) fn fit_height(
+        &self,
+        song: &Song,
+        channel: usize,
+        m: &crate::metrics::Metrics,
+    ) -> f32 {
+        let ch = song.channels.get(channel);
+        let pads = ch
+            .and_then(|c| c.drum_kit.as_ref())
+            .map_or(0, |k| k.slots.len());
+        let lane = ch.and_then(|c| c.lanes.get(self.step.lane));
+        let rows = lane.map_or(pads, |l| step_seq::edit::row_count(l, pads));
+        let mut deck = step_seq::deck::Deck::default();
+        deck.rows_h = step_seq::rows_height(rows, m);
+        deck.fit_height(m)
+    }
+
     /// Makes pad `pad` the current row of the editor showing ([`Self::mode`]).
     pub(crate) fn select_row(&mut self, song: &Song, pad: usize) {
         match self.mode(song) {
@@ -458,9 +485,9 @@ pub fn show(state: &mut State, ui: &mut egui::Ui, app: &mut AppCtx, channel: usi
                     rect: Rect,
                     span: egui::Rangef,
                     slot: &crate::song::SamplerSlot,
-                    gain: &dyn Fn(f32) -> f32| {
+                    look: &dyn Fn(f32) -> [f32; 2]| {
             if let Some(wave) = &wave {
-                graph_lane::gear_wave(painter, rect, span, (wave, slot), color, gain, m);
+                graph_lane::gear_wave(painter, rect, span, (wave, slot), color, look, m);
             }
         };
         let drums = &mut state.drums;
@@ -815,7 +842,7 @@ pub fn pads_channel(song: &Song, current: usize) -> Option<usize> {
 /// Whether the drum editor lays its block out beside its rows on `screen`: a phone on its side, which is too low for the
 /// rows, the block and the pads over each other.
 pub fn beside(screen: Rect, m: &crate::metrics::Metrics) -> bool {
-    screen.width() > 1.5 * screen.height() && screen.height() < m.u(20.0)
+    screen.width() > 1.4 * screen.height() && screen.height() < m.u(24.0)
 }
 
 /// `channel`'s pads in `area`, `chosen` the row the open editor works on; the slot pressed in this frame. They play its

@@ -2502,18 +2502,42 @@ impl HoneydewApp {
                 // On a phone on its side the drum editor has the pads in its own block and takes the whole view.
                 let strip_open =
                     (self.nav.overlays.iter()).any(|o| matches!(o, Overlay::KeyboardSettings));
+                // Wherever the clip editor stands (`clip_editor_below`): on its side the phone has room for this alone.
                 let side = matches!(self.nav.view, View::DrumEditor(_))
                     && self.slots.drum_editor.beside
                     && views::drum_editor::beside(screen, &metrics)
-                    && !self.settings.clip_editor_below
                     && !strip_open;
                 self.slots.drum_editor.side = side;
                 self.main_screen.beside = side;
+                // The drum editor opens as high as its rows and its whole block are, until a hand gives it another
+                // height.
+                let drums = match self.nav.view {
+                    View::DrumEditor(channel) => Some(channel),
+                    _ => None,
+                };
+                let was = self.main_screen.fitted;
+                if drums != was.map(|f| f.0) {
+                    self.main_screen.fitted = drums.map(|c| (c, self.main_screen.half_open));
+                    if self.main_screen.half_open {
+                        self.slots.drum_editor.opened();
+                    }
+                    // The split it had does not go on to the next editor.
+                    if matches!(was, Some((_, true))) && self.settings.half_open_editors {
+                        self.main_screen.split.target = crate::ui::split::OPEN_SPLIT;
+                    }
+                }
+                if let Some(fitted) = self.main_screen.fitted.as_mut() {
+                    fitted.1 &= grabbed.is_none();
+                }
+                let fitted = self.main_screen.fitted.filter(|f| f.1 && !side);
+                let drums_h =
+                    fitted.map(|(c, _)| self.slots.drum_editor.fit_height(&self.song, c, &metrics));
+                let keys_h = drums_h.filter(|_| self.settings.clip_editor_below);
                 let (mut regions, strip) = panel::panel_layout(
                     ui.ctx(),
                     screen,
                     grabbed,
-                    (strip_n, tools, side),
+                    (strip_n, tools, side, keys_h),
                     &mut self.settings,
                     &mut self.main_screen,
                     &mut self.nav.overlays,
@@ -2593,7 +2617,7 @@ impl HoneydewApp {
                 let setting = app.settings.clip_editor_below;
                 // An audio clip's keeps to the split: its tools are in the keys' area.
                 let apart = matches!(self.nav.view, View::Mixer | View::AudioEditor(_));
-                let wanted = setting && !apart;
+                let wanted = setting && !apart && !side;
                 // With the panel hidden or collapsed to its bar there is no keys' area to draw in: the editor is
                 // neither drawn nor opened as the split, and keeps its clip, view and zoom for when the panel is back.
                 let visible = !self.main_screen.panel_hidden && app.regions.keyboard.height() > 0.0;
@@ -2637,6 +2661,9 @@ impl HoneydewApp {
                 if wanted && (!visible || self.main_screen.panel_moving) {
                     (self.slots.piano_roll.rolls.values_mut()).for_each(|roll| roll.refit());
                     self.slots.audio_editor.editor.refit();
+                }
+                if let Some(h) = drums_h.filter(|_| split_open && app.settings.half_open_editors) {
+                    split.fit(h, view_rect, &metrics);
                 }
                 let split = match side {
                     // The playlist slides all the way out, and has its share again when the phone is upright.
@@ -2731,7 +2758,8 @@ impl HoneydewApp {
                                     false => &mut self.main_screen.split,
                                 };
                                 let screen = app.regions.screen.right();
-                                if split::ribbon(
+                                let was = *split;
+                                let close = split::ribbon(
                                     ui,
                                     split,
                                     (view_rect, shown.top()),
@@ -2739,7 +2767,14 @@ impl HoneydewApp {
                                     color,
                                     &mut app.settings.editor_ribbon_shift,
                                     &cx,
-                                ) {
+                                );
+                                // Its height is a hand's now.
+                                if *split != was
+                                    && let Some(fitted) = self.main_screen.fitted.as_mut()
+                                {
+                                    fitted.1 = false;
+                                }
+                                if close {
                                     navs.push(Nav::Collapse);
                                     if focus::within(ui.ctx(), egui::Id::new(focus::EDITOR)) {
                                         focus::move_to(ui.ctx(), egui::Id::new(focus::PLAYLIST));

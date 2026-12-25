@@ -97,6 +97,16 @@ const WAY_NAMES: [&str; 16] = [
     "Way 11", "Way 12", "Way 13", "Way 14", "Way 15", "Way 16",
 ];
 
+/// The pages' switches, in the order of [`PAGES`].
+const LANE_NAMES: [&str; 6] = [
+    "Notes On",
+    "Gates On",
+    "Velocities On",
+    "Custom On",
+    "Chance On",
+    "Ratchets On",
+];
+
 const DIVISION_NAMES: &[&str] = &{
     let mut names = [""; DIVISIONS.len()];
     let mut i = 0;
@@ -220,6 +230,11 @@ static PARAM_SPECS: [P; PARAMS] = {
         DEFAULTS[s::GLIDE],
         Display::Custom(|v| format!("{:.0} ms", 1000.0 * s::glide_seconds(v))),
     );
+    let mut i = 0;
+    while i < LANE_NAMES.len() {
+        p[s::LANES + i] = P::toggle(LANE_NAMES[i], DEFAULTS[s::LANES + i]);
+        i += 1;
+    }
     p
 };
 

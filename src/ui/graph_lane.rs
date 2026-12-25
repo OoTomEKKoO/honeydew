@@ -686,15 +686,16 @@ pub fn wave_seconds(wave: &Waveform) -> f64 {
 }
 
 /// The sample of the drum editor's `SAMPLE` page in `rect`, all of it over `span` (which may reach out of `rect`): one
-/// closed shape about the middle, quiet as it lies in the file and lit as high as `gain` lets it through (at a share of
-/// `rect`'s width, 0 … 1): what is lit is heard.
+/// closed shape about the middle, quiet as it lies in the file and lit as high as `look` lets it through (at a share of
+/// `rect`'s width, 0 … 1): what is lit is heard. `look`'s second value is the light of the place being played, 0 … 1:
+/// the shape itself glows there, with a soft edge around it.
 pub fn gear_wave(
     painter: &Painter,
     rect: Rect,
     span: Rangef,
     (wave, slot): (&Waveform, &SamplerSlot),
     ink: Color32,
-    gain: &dyn Fn(f32) -> f32,
+    look: &dyn Fn(f32) -> [f32; 2],
     m: &Metrics,
 ) {
     let px = 1.0 / m.ppp();
@@ -725,10 +726,11 @@ pub fn gear_wave(
     let (cy, half) = (rect.center().y, 0.5 * rect.height());
     let (dim, edge) = (ink.gamma_multiply(0.2), ink.gamma_multiply(0.55));
     let mut mesh = Mesh::default();
-    let mut shape = |height: &dyn Fn(usize) -> f32, middle: Color32, outer: Color32| {
+    let mut shape = |height: &dyn Fn(usize) -> f32, colors: &dyn Fn(usize) -> [Color32; 2]| {
         let base = mesh.vertices.len() as u32;
         for i in from..shown {
             let (x, h) = (x0 + (i as f32 + 0.5) * px, height(i).max(0.5 * px));
+            let [middle, outer] = colors(i);
             mesh.colored_vertex(eframe::egui::pos2(x, cy - h), outer);
             mesh.colored_vertex(eframe::egui::pos2(x, cy), middle);
             mesh.colored_vertex(eframe::egui::pos2(x, cy + h), outer);
@@ -741,9 +743,29 @@ pub fn gear_wave(
             }
         }
     };
-    shape(&|i| smooth(i).min(1.0) * half, dim, dim);
-    let through = |i: usize| gain((i as f32 + 0.5) / width.max(1) as f32).clamp(0.0, 1.0);
-    shape(&|i| smooth(i).min(1.0) * half * through(i), edge, ink);
+    let looks: Vec<[f32; 2]> = (0..width)
+        .map(|i| look((i as f32 + 0.5) / width.max(1) as f32).map(|v| v.clamp(0.0, 1.0)))
+        .collect();
+    let body = |i: usize| smooth(i).min(1.0) * half * looks[i][0];
+    shape(&|i| smooth(i).min(1.0) * half, &|_| [dim, dim]);
+    shape(&body, &|_| [edge, ink]);
+    if looks.iter().any(|l| l[1] > 0.0) {
+        // What the envelope keeps quiet glows along, faintly.
+        shape(&|i| smooth(i).min(1.0) * half, &|i| {
+            [ink.gamma_multiply(0.3 * looks[i][1]); 2]
+        });
+        // The halo first: the light spills a little past the shape and fades out there.
+        let clear = Color32::TRANSPARENT;
+        shape(&|i| body(i) + 0.22 * half * looks[i][1], &|i| {
+            [ink.gamma_multiply(0.5 * looks[i][1]), clear]
+        });
+        // Then the shape itself, from its own ink to nearly white where the sound is.
+        shape(&body, &|i| {
+            let on = looks[i][1];
+            let hot = crate::ui::widgets::gear::mix(ink, Color32::WHITE, 0.85 * on * on);
+            [hot.gamma_multiply(on), hot.gamma_multiply(on)]
+        });
+    }
     painter.add(mesh);
 }
 

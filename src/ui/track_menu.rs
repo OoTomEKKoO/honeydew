@@ -2,6 +2,7 @@
 //! column 0 `Track`, `Group` and `View`, column 1 `Channel` and the items of the channel's primary track kind. Every
 //! delete is red and the last of its section. The app carries the items out (`app/tracks.rs`).
 
+use crate::icons::IconId;
 use crate::song::{ChannelKind, LaneKind, Song};
 use crate::ui::popup::PopupItem;
 
@@ -58,6 +59,89 @@ pub enum TrackOp {
     ToggleShowHidden,
     /// `Unhide all`: every hidden track visible again.
     UnhideAll,
+}
+
+impl TrackOp {
+    /// The icon of its key on the sheet ([`crate::ui::sheet::actions`]).
+    pub fn icon(self) -> IconId {
+        use TrackOp::*;
+        match self {
+            ToggleZip | ToggleHidden | ToggleShowHidden => IconId::Hide,
+            UnhideAll => IconId::Tracks,
+            ToggleCollapsed | CollapseAll => IconId::Collapse,
+            ExpandAll => IconId::Expand,
+            ChannelSettings => IconId::KeyboardSettings,
+            CloneChannel => IconId::PatternClip,
+            InsertChannel | AddTrack => IconId::AddLarge,
+            DeleteTrack | DeleteChannel | DeleteGroup | LeaveGroup => IconId::Close,
+            ImportMidi | LoadDrumset => IconId::Import,
+            SaveMidi | SaveDrumset => IconId::Download,
+            BurnNotes => IconId::Freeze,
+            AddStepSeqTrack => IconId::StepSeq,
+            AddNotesTrack => IconId::Piano,
+            AddCcTrack => IconId::Knob,
+            AddPitchTrack => IconId::GraphLane,
+            SyncAllSamples => IconId::AudioClip,
+            AddToGroup(_) | NewGroup | Ungroup => IconId::Routing,
+            FoldGroup => IconId::ChevronDown,
+        }
+    }
+}
+
+/// The menu's `items` ([`track_menu`]) as the sheet shows them (owner's design): what is done to the track as a whole,
+/// then its notes and lanes, with shorter names. Every item is there; the red ones are the last of their group.
+pub fn sheet_items(items: Vec<PopupItem<TrackOp>>) -> Vec<PopupItem<TrackOp>> {
+    use TrackOp::*;
+    // (group, place in it, shorter name).
+    let place = |op: TrackOp| -> (usize, usize, Option<&'static str>) {
+        match op {
+            ChannelSettings => (0, 0, Some("Settings")),
+            CloneChannel => (0, 1, Some("Clone")),
+            InsertChannel => (0, 2, Some("Insert above")),
+            FoldGroup => (0, 3, None),
+            Ungroup => (0, 4, None),
+            NewGroup => (0, 5, Some("New group")),
+            AddToGroup(_) => (0, 6, None),
+            LeaveGroup => (0, 7, None),
+            ToggleCollapsed => (0, 8, None),
+            CollapseAll => (0, 9, None),
+            ExpandAll => (0, 10, None),
+            ToggleHidden => (0, 11, None),
+            ToggleShowHidden => (0, 12, None),
+            UnhideAll => (0, 13, None),
+            DeleteGroup => (0, 14, None),
+            DeleteChannel => (0, 15, Some("Delete")),
+            AddTrack => (1, 0, None),
+            AddStepSeqTrack => (1, 1, None),
+            AddNotesTrack => (1, 2, None),
+            AddCcTrack => (1, 3, Some("Add MIDI CC")),
+            AddPitchTrack => (1, 4, Some("Add pitch bend")),
+            BurnNotes => (1, 5, Some("Burn notes")),
+            LoadDrumset => (1, 6, None),
+            SaveDrumset => (1, 7, None),
+            ImportMidi => (1, 8, Some("Import MIDI")),
+            SaveMidi => (1, 9, None),
+            SyncAllSamples => (1, 10, None),
+            ToggleZip => (1, 11, None),
+            DeleteTrack => (1, 12, Some("Delete lane")),
+        }
+    };
+    let mut picks: Vec<_> = (items.into_iter())
+        .filter_map(|item| Some((place(item.id?), item)))
+        .collect();
+    picks.sort_by_key(|&((group, at, _), _)| (group, at));
+    let mut out = Vec::new();
+    for (group, name) in ["Track", "Notes and lanes"].into_iter().enumerate() {
+        out.push(PopupItem::header(group, 0, name));
+        let of = picks.iter().filter(|((g, ..), _)| *g == group);
+        out.extend((1..).zip(of).map(|(row, ((.., name), item))| PopupItem {
+            col: group,
+            row,
+            label: name.map_or_else(|| item.label.clone(), Into::into),
+            ..item.clone()
+        }));
+    }
+    out
 }
 
 /// The menu for track `lane` of channel `channel`. The primary track is the channel's lane 0.

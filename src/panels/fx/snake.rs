@@ -40,6 +40,8 @@ const ALL: &str = "snake all pages";
 const DRAWING: &str = "snake drawing";
 /// The target the MOD page's DEPTH, MAP and menu are of.
 const SLOT: &str = "snake slot";
+/// The share of a page's key, from its left, that is its lamp's.
+const LAMP_SHARE: f32 = 0.36;
 /// The cells of the snake's body, its head first.
 const LENGTH: usize = 5;
 
@@ -132,12 +134,46 @@ fn pages(
 ) -> Vec<usize> {
     let mut edited = Vec::new();
     let page = shown_page(&module.params);
-    let keys = PAGES.map(|(name, _, item)| {
-        gear::Key::new(name, (item == page).then(|| page_ink(cx, page, ink)))
-    });
-    if let Some(k) = gear::rail(ui, cx, id, rect, &keys).tapped {
-        crate::haptics::fine(ui.ctx());
-        set(module, PAGE, s::menu_value(PAGES[k].2), &mut edited);
+    let keys = PAGES
+        .map(|(_, _, item)| gear::Key::new("", (item == page).then(|| page_ink(cx, page, ink))));
+    let touch = gear::rail(ui, cx, id, rect, &keys);
+    let places = gear::key_rects(rect, &[1.0; PAGES.len()]);
+    // A page's lamp is its switch: a tap on the lamp's half of a key, or on the key that is shown already.
+    if let Some(k) = touch.tapped {
+        let item = PAGES[k].2;
+        let at = ui.input(|i| i.pointer.interact_pos().or(i.pointer.latest_pos()));
+        let lamp = at.is_some_and(|p| p.x < places[k].left() + LAMP_SHARE * places[k].width());
+        if lamp || item == page {
+            crate::haptics::strong(ui.ctx());
+            let on = if s::lane_on(&module.params, item) {
+                0.0
+            } else {
+                1.0
+            };
+            set(module, s::LANES + item, on, &mut edited);
+        } else {
+            crate::haptics::fine(ui.ctx());
+            set(module, PAGE, s::menu_value(item), &mut edited);
+        }
+    }
+    let u = cx.m.u(1.0);
+    for (&(name, _, item), place) in PAGES.iter().zip(places) {
+        let (on, shown) = (s::lane_on(&module.params, item), item == page);
+        let light = page_ink(cx, item, ink);
+        let lit = ui
+            .ctx()
+            .animate_bool_with_time(id.with(("lamp", item)), on, 0.12);
+        let at = Pos2::new(place.left() + 0.36 * u, place.center().y);
+        let painter = ui.painter();
+        let r = 0.1 * u;
+        painter.circle_filled(at, 1.45 * r, gear::floor(cx));
+        painter.circle_filled(at, r, gear::shade(cx, 0.2));
+        painter.circle_filled(at, 2.0 * r, light.gamma_multiply(0.2 * lit));
+        painter.circle_filled(at, r, light.gamma_multiply(lit));
+        let color = gear::ink(cx, if shown { 1.0 } else { 0.4 + 0.28 * lit });
+        let room = place.with_min_x(at.x + 0.22 * u);
+        let room = room.with_max_x(room.right() - 0.1 * u);
+        gear::label(painter, cx, room, Align2::CENTER_CENTER, name, 9, color);
     }
     edited
 }
@@ -203,20 +239,16 @@ fn crawl(ui: &Ui, cx: &UiCtx, id: Id, rect: Rect, step: Option<usize>, ink: Colo
     }
     let head = body[0];
     let painter = ui.painter_at(rect);
-    let r = 0.13 * u;
-    for (grow, alpha) in [(2.6, 0.12), (1.8, 0.18), (1.0, 1.0)] {
-        let color = ink.gamma_multiply(alpha * runs);
-        let line = Stroke::new(2.0 * r * grow, color);
-        painter.add(Shape::line(body.clone(), line));
-        if alpha == 1.0 {
-            for &p in &body {
-                painter.circle_filled(p, r, color);
-            }
-        }
+    // A calm thread, not a beam: thin, and paler from cell to cell toward its tail.
+    let r = 0.055 * u;
+    let thread = gear::mix(ink, cx.theme.colors.text.to_color32(), 0.25);
+    for (k, pair) in body.windows(2).enumerate().rev() {
+        let alpha = 0.62 * (1.0 - k as f32 / LENGTH as f32) * runs;
+        let color = gear::mix(gear::floor(cx), thread, 0.9).gamma_multiply(alpha);
+        painter.line_segment([pair[0], pair[1]], Stroke::new(2.0 * r, color));
     }
-    let white = gear::ink(cx, 0.97).gamma_multiply(runs);
-    painter.circle_filled(head, 0.28 * u, white);
-    painter.circle_filled(head, 0.17 * u, ink.gamma_multiply(runs));
+    painter.circle_filled(head, 0.26 * u, thread.gamma_multiply(0.16 * runs));
+    painter.circle_filled(head, 0.13 * u, thread.gamma_multiply(0.95 * runs));
 }
 
 /// The field: the steps of the shown page, their way and the snake on it; takes their touches, writes the params it
@@ -235,6 +267,10 @@ fn field(
     let page = shown_page(&module.params);
     let ink = page_ink(cx, page, ink);
     let first = PAGES.iter().find(|p| p.2 == page).map_or(s::NOTES, |p| p.1);
+    // A page that is switched off shows its values, resting.
+    let lane =
+        ui.ctx()
+            .animate_bool_with_time(id.with("lane"), s::lane_on(&module.params, page), 0.12);
     let mut edited = Vec::new();
     gear::glass(ui.painter(), cx, rect, 0.24 * u);
 
@@ -306,6 +342,7 @@ fn field(
                 0.12,
             );
             let strength = if on { 0.36 + 0.3 * glow } else { 0.1 };
+            let strength = 0.08 + (strength - 0.08) * lane;
             let top = r.bottom() - value * r.height();
             let filled = r.with_min_y(top.min(r.bottom() - 1.0));
             // Square where it ends under the cell's rounded top.
@@ -318,7 +355,10 @@ fn field(
             };
             painter.rect_filled(filled, corner, gear::mix(floor, ink, strength));
             let y = top.clamp(r.top() + m.t(), r.bottom() - m.t());
-            let line = Stroke::new(m.t() * 1.1, ink.gamma_multiply(if on { 1.0 } else { 0.3 }));
+            let line = Stroke::new(
+                m.t() * 1.1,
+                ink.gamma_multiply(if on { 0.25 + 0.75 * lane } else { 0.3 }),
+            );
             painter.hline(r.x_range().shrink(0.02 * u), y, line);
         }
         let edge = Stroke::new(
@@ -362,13 +402,35 @@ fn field(
         };
         // Named on a dark ground of its own, so that it reads over the fill, the way and the snake.
         let font = m.font_id_pt(8.0);
-        let color = gear::ink(cx, if on { 0.95 } else { 0.4 });
+        let color = gear::ink(cx, if on { 0.4 + 0.55 * lane } else { 0.4 });
         let galley = ui.painter().layout_no_wrap(text, font, color);
         let at = Pos2::new(r.left() + 0.14 * u, r.bottom() - 0.1 * u - galley.size().y);
         let ground = Rect::from_min_size(at, galley.size()).expand2(vec2(0.07 * u, 0.0));
         ui.painter()
             .rect_filled(ground, 0.1 * u, floor.gamma_multiply(0.62));
         ui.painter().galley(at, galley, color);
+    }
+    // The way back stands in the middle of a resting page; the steps around it can still be set.
+    if lane < 1.0 && !drawing {
+        let key = Rect::from_center_size(rect.center(), vec2(3.6 * u, 1.35 * u));
+        let response = ui.interact(key, id.with("lane on"), Sense::click());
+        if response.clicked() {
+            crate::haptics::strong(ui.ctx());
+            set(module, s::LANES + page, 1.0, &mut edited);
+        }
+        let mut painter = ui.painter().clone();
+        painter.multiply_opacity(1.0 - lane);
+        gear::raised(&painter, cx, key, None);
+        let text = "TURN ON";
+        gear::label(
+            &painter,
+            cx,
+            key,
+            Align2::CENTER_CENTER,
+            text,
+            10,
+            gear::ink(cx, 0.95),
+        );
     }
     if drawing && stroke.is_empty() {
         gear::label(
@@ -690,11 +752,13 @@ const OWN_WAY: Show = Show::Item(DRAWN, 1);
 
 pub(in crate::panels) fn panel() -> Panel {
     const RAIL_H: f32 = 1.4;
-    const MENUS_H: f32 = 1.85;
-    const MIDDLE_H: f32 = crate::panels::BLOCK - 2.4 - RAIL_H - MENUS_H;
+    const MENUS_H: f32 = 1.7;
+    /// The lower menus stand as far from the field above them as from the card's edge below.
+    const ABOVE_H: f32 = 0.3;
+    const MIDDLE_H: f32 = crate::panels::BLOCK - 2.4 - RAIL_H - MENUS_H - ABOVE_H;
     const ACTIONS_H: f32 = 1.35;
     let caption = |id: u32, label: &'static str, p: usize| knob(id, label).p(p);
-    let menu = |id: u32, label: &'static str, p: usize| spinner(id, label).p(p).compact();
+    let menu = |id: u32, label: &'static str, p: usize| spinner(id, label).p(p).compact().stacked();
     let knobs = vstack([
         hstack([
             caption(9, "STEPS", STEPS),
@@ -743,6 +807,7 @@ pub(in crate::panels) fn panel() -> Panel {
             .w(Size::Flex(1.0)),
         ])
         .h(Size::U(MIDDLE_H)),
+        spacer(23).h(Size::U(ABOVE_H)),
         hstack([
             menu(4, "DIR", DIRECTION),
             menu(5, "SPEED", SPEED),
