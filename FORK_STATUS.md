@@ -86,6 +86,9 @@ Branch `claude/exciting-johnson-fcsrtx`. Bilder der echten App: `cargo test --li
   5. `+` im Drum-Editor schöner ins Interface einbauen; `+` in der Timeline sitzt versetzt zum Magnet darüber, soll zentriert und eingefasst sein.
   6. Snake „funktioniert super“: Lanes wie Ratchet einzeln abschaltbar, Schlange dezenter, untere Auswahlmenüs etwas tiefer (gleichmäßiger Abstand).
   7. Nächstes Thema: **Menüs und Browser**, zusammen mit den Verbesserungen in einem Build (zuerst Bilder).
+  8. Drum-Editor schnell per Wischen am Griff schließen: Block mit Knobs hängt nach, steht kurz außerhalb seines Containers und verschwindet dann. Beheben.
+  Neue-Spur-Menü, leerer Clip, Editor bleibt offen, Bildschirmecken: „Passt so“.
+  **Entscheidungen:** Querformat-Aufbau gilt auch bei „Clip-Editor unten“ (das war bei ihm an, daher unsichtbar). Startpunkt stoppt am Sample-Anfang, alte Songs behalten ihren Wert. Menüs: es stören Sound-Browser, Einstellungen und die kleinen Aufklappmenüs. **Erst Bilder** (Browser, Einstellungen, Aufklappmenüs, `+`, leuchtende Wellenform, Snake), nach „so bauen“ alles in eine APK.
 - **Später auf den Plan:** Theme-Editor überarbeiten (heute „fummelig und unklar“; soll einfach, aber tiefgreifend sein; alte Skins bleiben).
 - **Snake neu denken (erst Bilder):** Kern bleibt der bekannte Schlangen-Sequencer (4×4, Richtungen), dazu eigene kreative Ideen, ganz nach unseren Regeln. Custom: MAP-Knopf (Ziel antippen), Modulation am Zielregler sichtbar, nach dem Mappen sofort hörbar (heute sind alle Custom-Werte neutral, daher kein Effekt).
 - **Höhen-Regel präzisiert:** nur noch halbe Höhe (eine Einheit) oder doppelte (zwei Einheiten, wie Sting, weil mehrere Seiten). Module, die abweichen, später mit Ideen verdichten, z. B. Wavetable Osc auf halbe Höhe.
