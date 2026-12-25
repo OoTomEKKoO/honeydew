@@ -1785,14 +1785,13 @@ impl SidePanel {
                                     Sense::click(),
                                 );
                                 let count = match row.mark {
-                                    Some(Mark::Ext(count)) if row.file.is_none() => Some(count),
+                                    Some(Mark::Ext(count)) => Some(count),
                                     _ => None,
                                 };
                                 let shown = look::Tile {
                                     name: row.name,
                                     sub: row.sub,
                                     count,
-                                    file: row.file,
                                     folder: row.folder,
                                     color: row.accent.unwrap_or(look::FOLDER),
                                     down: response.is_pointer_button_down_on(),

@@ -2918,7 +2918,15 @@ fn the_step_sequencers_pages_are_written_as_pictures() {
                             span: egui::Rangef,
                             slot: &crate::song::SamplerSlot,
                             look: &dyn Fn(f32) -> [f32; 2]| {
-                    crate::ui::graph_lane::gear_wave(p, r, span, (&wave, slot), ink, look, cx.m);
+                    crate::ui::graph_lane::gear_wave(
+                        p,
+                        r,
+                        span,
+                        (&wave, slot.file.reverse),
+                        ink,
+                        look,
+                        cx.m,
+                    );
                 };
                 let _ = crate::ui::drums::show_sample(
                     &mut child,
@@ -6428,4 +6436,65 @@ fn the_sting_pages_are_written_as_pictures() {
     }
     PREVIEW_STATE.with(|p| p.borrow_mut().0 = 0);
     PREVIEW_FLAGS.with(|p| p.borrow_mut().clear());
+}
+
+/// The browser's player while its sample sounds: the bars glow where the sound is, with no line.
+#[test]
+fn the_browsers_player_is_written_as_a_picture_while_it_plays() {
+    use crate::ui::picker_preview::SampleStrip;
+    let rate = 44_100;
+    let left: Vec<f32> = (0..rate)
+        .map(|i| {
+            let t = i as f32 / rate as f32;
+            (t * 900.0).sin() * (-4.0 * ((t * 4.0) % 1.0)).exp()
+        })
+        .collect();
+    let wave = crate::sample_cache::Waveform::new(std::sync::Arc::new(
+        honeydew_audio::sample::SampleData {
+            sample_rate: rate,
+            left: left.into(),
+            right: None,
+            meta: Default::default(),
+        },
+    ));
+    let (w, h) = (860, 160);
+    let mut rig = Offscreen::with_app_font();
+    rig.ctx.set_pixels_per_point(1.0);
+    rig.scale_percent = UI_SCALE_PERCENT;
+    rig.theme_id = THEME_ID;
+    rig.screen = Rect::from_min_size(pos2(0.0, 0.0), vec2(w as f32, h as f32));
+    let mut strip = SampleStrip::new("Drum loop".into(), Some(wave));
+    let mut canvas = Canvas::new(w, h);
+    // Half a second of its second.
+    for _ in 0..31 {
+        let screen = rig.screen;
+        let out = rig.full_frame(Vec::new(), &mut |ui, cx| {
+            let mut theme = cx.theme.clone();
+            theme.options.roomy_menus = true;
+            let cx = &crate::ui::UiCtx {
+                theme: &theme,
+                ..*cx
+            };
+            strip.show(ui, cx, screen, egui::Id::new("player"));
+        });
+        canvas.textures(&out);
+        canvas = {
+            let mut next = Canvas {
+                px: Canvas::new(w, h).px,
+                ..canvas
+            };
+            next.paint(&rig.ctx, out);
+            next
+        };
+    }
+    assert!(strip.playing());
+    let path = canvas.save("browser_player");
+    println!("preview written: {}", path.display());
+    // The hit under the sound is brighter than the equal one still to come.
+    let light = |x0: usize, x1: usize| {
+        let sums = (x0..x1).flat_map(|x| (60..130).map(move |y| 4 * (y * w + x)));
+        let sums = sums.map(|at| (canvas.px[at..at + 3].iter()).map(|&v| u32::from(v)).sum());
+        sums.max().unwrap_or(0u32)
+    };
+    assert!(light(340, 385) > light(510, 555) + 60);
 }

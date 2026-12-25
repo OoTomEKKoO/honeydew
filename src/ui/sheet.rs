@@ -1,9 +1,8 @@
 //! The sheet that comes up from the bottom of the window (owner's design, `prototypes/menus/3_menues.png`), and what the
-//! app's menus show on it: a track's actions as keys with icons ([`actions`]), a list too long for a pop-up in columns
-//! with a search field ([`list`]), and a question over its big answer keys ([`question`]).
+//! app's menus show on it: a track's actions as keys with icons ([`actions`]), a list in columns, a long one with a
+//! search field ([`list`]), and a question over its big answer keys ([`question`]).
 //!
-//! All of them take the items of [`popup`]: [`popup::show`] sends a menu here by itself when it fits a sheet better than
-//! a pop-up ([`Kind::of`]), so that every menu of the app looks and behaves the same.
+//! All of them take the items of [`popup`]: [`popup::show`] sends every menu here by itself ([`Kind::of`]), so that every menu of the app looks and behaves the same.
 
 use eframe::egui::{
     self, Align2, Area, Color32, Context, CornerRadius, Id, LayerId, Order, Rect, ScrollArea,
@@ -40,8 +39,6 @@ const RISE_S: f32 = 0.16;
 const PULL: f32 = 1.5;
 /// A list this long can be searched.
 const SEARCHED: usize = 25;
-/// A pop-up of more rows than this is a sheet's list.
-const ROWS: usize = 10;
 
 /// Whether menus have the app's look: always in the app. The many tests of the menus' layout measure the classic grid,
 /// but for a theme that asks for the `roomyMenus` look.
@@ -49,30 +46,24 @@ pub(crate) fn styled(cx: &UiCtx) -> bool {
     !cfg!(test) || cx.theme.options.roomy_menus
 }
 
-/// Where a menu of the app shows.
+/// What a menu of the app is: every one is a sheet from below (owner, 25.12.: like the sound browser).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Kind {
-    /// At the finger or its control.
-    Popup,
     List,
     Question,
 }
 
 impl Kind {
-    /// The place of `items`, whose pop-up `fits` its bounds or not.
-    pub(crate) fn of<T>(items: &[PopupItem<T>], fits: bool) -> Self {
+    pub(crate) fn of<T>(items: &[PopupItem<T>]) -> Self {
         let heads = items.iter().filter(|i| i.is_header() && !i.is_note());
         let choices = items.iter().filter(|i| !i.is_header()).count();
         let asks = items.first().is_some_and(|i| {
             i.is_header() && !i.section && (i.label.ends_with('?') || i.label.chars().count() > 24)
         });
-        let rows = items.iter().map(|i| i.row + 1).max().unwrap_or(0);
         if asks && heads.count() == 1 && (1..=3).contains(&choices) {
             Self::Question
-        } else if rows > ROWS || !fits {
-            Self::List
         } else {
-            Self::Popup
+            Self::List
         }
     }
 }
@@ -707,17 +698,16 @@ mod tests {
     }
 
     #[test]
-    fn a_short_list_stays_at_its_control_a_long_one_and_a_question_are_sheets() {
-        assert_eq!(Kind::of(&rows(6), true), Kind::Popup);
-        assert_eq!(Kind::of(&rows(6), false), Kind::List);
-        assert_eq!(Kind::of(&rows(40), true), Kind::List);
+    fn a_question_has_a_few_answers_and_all_else_is_a_list() {
+        assert_eq!(Kind::of(&rows(6)), Kind::List);
+        assert_eq!(Kind::of(&rows(40)), Kind::List);
         let ask = |answers: usize| {
             let mut items = vec![PopupItem::header(0, 0, "Delete the track?")];
             items.extend((0..answers).map(|i| PopupItem::new(i, 0, i + 1, "Yes")));
             items
         };
-        assert_eq!(Kind::of(&ask(2), true), Kind::Question);
-        assert_eq!(Kind::of(&ask(5), true), Kind::Popup, "that many are a list");
+        assert_eq!(Kind::of(&ask(2)), Kind::Question);
+        assert_eq!(Kind::of(&ask(5)), Kind::List, "that many are a list");
     }
 
     #[test]
@@ -782,9 +772,9 @@ mod tests {
     }
 
     #[test]
-    fn a_short_list_is_picked_from_at_its_control() {
+    fn a_short_list_is_picked_from_in_its_sheet_too() {
         picked(&rows(6), None, Some("menu_short"));
-        assert_eq!(picked(&rows(6), Some(pos2(300.0, 1700.0)), None), None);
-        assert!(picked(&rows(6), Some(pos2(300.0, 700.0)), None).is_some());
+        assert_eq!(picked(&rows(6), Some(pos2(300.0, 700.0)), None), None);
+        assert!(picked(&rows(6), Some(pos2(300.0, 1820.0)), None).is_some());
     }
 }

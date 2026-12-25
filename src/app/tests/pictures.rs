@@ -305,11 +305,9 @@ fn the_sample_browser_is_written_as_pictures() {
         std::fs::write(&path, crate::sample_cache::tests::wav(&samples)).unwrap();
         paths.push(path);
     }
-    let recent = serde_json::to_string(&paths[..4]).unwrap();
-    std::fs::write(user.join("sample_recent.json"), recent).unwrap();
     for (name, wide, at) in [
         ("browser_start", false, None),
-        ("browser_folder", false, Some(1)),
+        ("browser_folder", false, Some(9)),
         ("browser_wide", true, Some(1)),
     ] {
         let mut rig = rig();
@@ -425,5 +423,59 @@ fn an_opened_song_keeps_the_drum_editors_layout_on_its_side() {
             assert!(r.app.main_screen.beside, "{scale} %, below: {below}");
             assert!(r.app.slots.drum_editor.side);
         }
+    }
+}
+
+/// Pulled away from the height that fits it and let go near it again, the drum editor takes it back; further off it has
+/// the height it was given.
+#[test]
+fn a_drum_editor_let_go_near_its_height_takes_it_back() {
+    for below in [false, true] {
+        let mut r = rig();
+        r.app.settings.clip_editor_below = below;
+        song(&mut r);
+        drums(&mut r);
+        r.screen = vec2(860.0, 1880.0);
+        for _ in 0..30 {
+            r.frame(vec![]);
+        }
+        let u = r.app.u_px;
+        let top = |r: &Rig| {
+            let screen = &r.app.main_screen;
+            let view = 1880.0 - screen.panel.expect("the panel");
+            if below { view } else { screen.split.f * view }
+        };
+        let home = top(&r);
+        let pull = |r: &mut Rig, to: f32| {
+            // The bar takes the first U to tell a pull from a tap.
+            let to = if below { to + to.signum() * u } else { to };
+            let from = match below {
+                true => pos2(430.0, top(r) + 3.0),
+                false => {
+                    let id = egui::Id::new("editor_close");
+                    r.ctx.read_response(id).expect("the ribbon").rect.center()
+                }
+            };
+            r.press(from);
+            for i in 1..=60 {
+                r.drag_to(from + vec2(0.0, to * i as f32 / 60.0));
+            }
+            r.drag_to(from + vec2(0.0, to));
+            r.release(from + vec2(0.0, to));
+            for _ in 0..30 {
+                r.frame(vec![]);
+            }
+        };
+        pull(&mut r, 3.0 * u);
+        let away = top(&r);
+        // The bar throws a little on.
+        assert!(
+            (away - home - 3.0 * u).abs() < 0.8 * u,
+            "{below}: {away} {home}"
+        );
+        pull(&mut r, -2.4 * u);
+        assert!((top(&r) - home).abs() < 1.5, "{below}: {} {home}", top(&r));
+        // Its own height again: it goes along with its rows as after an opening.
+        assert!(r.app.main_screen.fitted.is_some_and(|f| f.1));
     }
 }

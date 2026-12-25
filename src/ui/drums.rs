@@ -847,7 +847,7 @@ struct Grab {
 /// The light that runs through the sample while it plays: no line over the picture, the sound itself glows where it is
 /// and cools down behind (owner, 25.12.).
 #[derive(Clone, Copy)]
-struct Played {
+pub(crate) struct Played {
     /// Where the sound is.
     x: f32,
     /// How bright the light is: it fades out where the sound ended.
@@ -862,7 +862,7 @@ const PLAYED_FADE: f64 = 0.3;
 
 impl Played {
     /// The light of the window `id` whose newest hit is `age` seconds old (0: nothing sounds), `at` the place of an age.
-    fn now(ui: &Ui, id: Id, age: f32, at: impl Fn(f32) -> f32) -> Option<Self> {
+    pub(crate) fn now(ui: &Ui, id: Id, age: f32, at: impl Fn(f32) -> f32) -> Option<Self> {
         let (id, now) = (id.with("played"), ui.input(|i| i.time));
         if age > 0.0 {
             ui.data_mut(|d| d.insert_temp(id, (age, now)));
@@ -887,7 +887,7 @@ impl Played {
     }
 
     /// How brightly the sample glows at `x`, 0 … 1.
-    fn light(self, x: f32, m: &Metrics) -> f32 {
+    pub(crate) fn light(self, x: f32, m: &Metrics) -> f32 {
         let behind = self.x - x;
         let light = match behind < 0.0 {
             true => 1.0 + behind / m.u(PLAYED_FRONT),

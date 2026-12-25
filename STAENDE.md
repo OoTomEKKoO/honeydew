@@ -15,6 +15,7 @@ Die APK eines alten Standes lässt sich auch ohne Zurücksetzen neu bauen: GitHu
 
 | Commit | Datum | Was funktioniert | Build |
 |---|---|---|---|
+| `bbec8a7` | 25.12. | **Menüs und Browser**: neuer Sound-Browser, Einstellungen, Blätter von unten, leuchtende Drum-Wellenform; vom Besitzer getestet („flüssig und stabil“; Querformat des Drum-Editors fehlt hier noch) | Lauf 51791154444 |
 | `6ca9be3` | 25.12. | **Feinschliff und Querformat**: Song-Teile, Drum-Editor im Querformat, neue Pads und Steps, Neue-Spur-Blatt; vom Besitzer getestet | Lauf 51769736378 |
 | `33a3447` | 25.12. | **Großer Build**: neue Playlist, Transport mit Schublade, Drum-Hüllkurve mit CURVE, neuer Snake; vom Besitzer getestet | Lauf 51751439341 |
 | `ac763a4` | 24.12. | **Neuer Sting im Studio-Look + Rack zum Einrasten (Hochformat)**, vom Besitzer gelobt | Lauf 51569788668 |

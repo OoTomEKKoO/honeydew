@@ -355,7 +355,7 @@ pub fn scroll_thumb(
 }
 
 /// The playhead line, the same in every editor grid: at `x`, from the top of `grid` to its bottom, a `text` line
-/// ceil(0.75·t) px wide on a `background` α 0.3 shadow 1 px wider each side (t = ceil(U/16) px), on whole device pixels
+/// ceil(1.5·t) px wide on a `background` α 0.3 shadow 1 px wider each side (t = ceil(U/16) px), on whole device pixels
 /// about the pixel edge nearest `x` (an odd width's extra pixel right of it). It is drawn whenever `x` lies within the
 /// grid's width, stopped or playing; `painter` clips it (the playlist's lets its left half show in the gap after the
 /// header column). The ruler part is the play box's.
@@ -375,7 +375,7 @@ pub fn playhead_line_shapes(grid: Rect, x: f32, cx: &UiCtx) -> Vec<Shape> {
 fn line_shapes(x: f32, ys: Rangef, alpha: f32, cx: &UiCtx) -> Vec<Shape> {
     let (c, m) = (&cx.theme.colors, cx.m);
     let (ppp, t) = (m.ppp(), m.t() * m.ppp());
-    let w = (0.75 * t).ceil();
+    let w = (1.5 * t).ceil();
     let left = (x * ppp).round() - (w / 2.0).floor();
     let band = |from: f32, w: f32, color: Color32| {
         let xs = from / ppp..=(from + w) / ppp;

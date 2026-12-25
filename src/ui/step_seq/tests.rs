@@ -4578,8 +4578,8 @@ fn scrolled_off_a_step_boundary_nothing_paints_into_the_header_column() {
         x - 2.0 >= l.column_right() && x - 3.0 < l.column_right(),
         "{x}"
     );
-    // The shadow: the 2 px line and 1 px each side, about the pixel edge at x.
-    let line = Rect::from_x_y_ranges(x - 2.0..=x + 2.0, l.top..=rows_bottom);
+    // The shadow: the 3 px line and 1 px each side, about the pixel edge at x.
+    let line = Rect::from_x_y_ranges(x - 2.0..=x + 3.0, l.top..=rows_bottom);
     assert!(cut(line, l.column_right()));
 }
 

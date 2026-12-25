@@ -685,88 +685,68 @@ pub fn wave_seconds(wave: &Waveform) -> f64 {
     wave.data.frames() as f64 / rate
 }
 
-/// The sample of the drum editor's `SAMPLE` page in `rect`, all of it over `span` (which may reach out of `rect`): one
-/// closed shape about the middle, quiet as it lies in the file and lit as high as `look` lets it through (at a share of
-/// `rect`'s width, 0 … 1): what is lit is heard. `look`'s second value is the light of the place being played, 0 … 1:
-/// the shape itself glows there, with a soft edge around it.
+/// A bar of [`gear_wave`] and the room to the next, in U.
+const BAR_STEP: f32 = 0.17;
+
+/// The sample of the drum editor's `SAMPLE` page in `rect`, all of it over `span` (which may reach out of `rect`): bars
+/// about the middle as the browser's rows have them, quiet as the sample lies in the file and lit as high as `look`
+/// lets it through (at a share of `rect`'s width, 0 … 1): what is lit is heard. `look`'s second value is the light of
+/// the place being played, 0 … 1: the bars themselves glow there.
 pub fn gear_wave(
     painter: &Painter,
     rect: Rect,
     span: Rangef,
-    (wave, slot): (&Waveform, &SamplerSlot),
+    (wave, reversed): (&Waveform, bool),
     ink: Color32,
     look: &dyn Fn(f32) -> [f32; 2],
     m: &Metrics,
 ) {
-    let px = 1.0 / m.ppp();
-    let (x0, width) = pixel_columns(rect, m);
     let frames = wave.data.frames();
     let fit = Wave {
         frames,
         per_beat: 1.0,
-        reversed: slot.file.reverse,
+        reversed,
     };
-    let per_px = frames as f64 / f64::from((span.span() / px).max(1.0));
-    let first = f64::from((x0 - span.min) / px) * per_px;
-    let mut peaks = vec![0.0f32; width];
+    // The bars go along with the sample, not with the window: one that is moved does not flicker.
+    let bars = (span.span() / m.u(BAR_STEP)).round().max(1.0);
+    let step = span.span() / bars;
+    let from = ((rect.left() - span.min) / step).floor().clamp(0.0, bars) as usize;
+    let to = ((rect.right() - span.min) / step).ceil().clamp(0.0, bars) as usize;
+    let count = to.saturating_sub(from);
+    let per_bar = frames as f64 / f64::from(bars);
+    let mut peaks = vec![0.0f32; count];
     for (samples, summary) in wave.channels() {
-        let cols = columns(samples, summary, fit, first, per_px, width);
+        let cols = columns(samples, summary, fit, from as f64 * per_bar, per_bar, count);
         for (peak, (low, high)) in peaks.iter_mut().zip(cols) {
             *peak = peak.max(f32::max(high, -low));
         }
     }
-    // The columns the sample reaches; the others stay empty rather than a line at the middle.
-    let inside = |x: f32| (((x - x0) / px).round().max(0.0) as usize).min(width);
-    let (from, shown) = (inside(span.min), inside(span.max));
-    // The outline runs over its neighbours' mean, so that it reads as a shape and not as a comb.
-    let smooth = |i: usize| {
-        let near = &peaks[i.saturating_sub(2).max(from)..(i + 3).min(shown)];
-        0.5 * peaks[i] + 0.5 * near.iter().sum::<f32>() / near.len() as f32
-    };
+    let painter = painter.with_clip_rect(painter.clip_rect().intersect(rect.expand(m.u(0.1))));
     let (cy, half) = (rect.center().y, 0.5 * rect.height());
-    let (dim, edge) = (ink.gamma_multiply(0.2), ink.gamma_multiply(0.55));
-    let mut mesh = Mesh::default();
-    let mut shape = |height: &dyn Fn(usize) -> f32, colors: &dyn Fn(usize) -> [Color32; 2]| {
-        let base = mesh.vertices.len() as u32;
-        for i in from..shown {
-            let (x, h) = (x0 + (i as f32 + 0.5) * px, height(i).max(0.5 * px));
-            let [middle, outer] = colors(i);
-            mesh.colored_vertex(eframe::egui::pos2(x, cy - h), outer);
-            mesh.colored_vertex(eframe::egui::pos2(x, cy), middle);
-            mesh.colored_vertex(eframe::egui::pos2(x, cy + h), outer);
-        }
-        for i in 1..shown.saturating_sub(from) as u32 {
-            let (a, b) = (base + 3 * (i - 1), base + 3 * i);
-            for k in 0..2 {
-                mesh.add_triangle(a + k, b + k, a + k + 1);
-                mesh.add_triangle(b + k, b + k + 1, a + k + 1);
-            }
-        }
+    let w = 0.58 * step;
+    let bar = |x: f32, h: f32, more: f32, color: Color32| {
+        let size = vec2(w + 2.0 * more, 2.0 * (h + more));
+        let at = Rect::from_center_size(pos2(x, cy), size);
+        painter.rect_filled(at, 0.5 * size.x, color);
     };
-    let looks: Vec<[f32; 2]> = (0..width)
-        .map(|i| look((i as f32 + 0.5) / width.max(1) as f32).map(|v| v.clamp(0.0, 1.0)))
-        .collect();
-    let body = |i: usize| smooth(i).min(1.0) * half * looks[i][0];
-    shape(&|i| smooth(i).min(1.0) * half, &|_| [dim, dim]);
-    shape(&body, &|_| [edge, ink]);
-    if looks.iter().any(|l| l[1] > 0.0) {
-        // What the envelope keeps quiet glows along, faintly.
-        shape(&|i| smooth(i).min(1.0) * half, &|i| {
-            [ink.gamma_multiply(0.3 * looks[i][1]); 2]
-        });
-        // The halo first: the light spills a little past the shape and fades out there.
-        let clear = Color32::TRANSPARENT;
-        shape(&|i| body(i) + 0.22 * half * looks[i][1], &|i| {
-            [ink.gamma_multiply(0.5 * looks[i][1]), clear]
-        });
-        // Then the shape itself, from its own ink to nearly white where the sound is.
-        shape(&body, &|i| {
-            let on = looks[i][1];
-            let hot = crate::ui::widgets::gear::mix(ink, Color32::WHITE, 0.85 * on * on);
-            [hot.gamma_multiply(on), hot.gamma_multiply(on)]
-        });
+    for (i, peak) in peaks.into_iter().enumerate() {
+        let x = span.min + ((from + i) as f32 + 0.5) * step;
+        let share = ((x - rect.left()) / rect.width()).clamp(0.0, 1.0);
+        let [through, light] = look(share).map(|v| v.clamp(0.0, 1.0));
+        // Silence is a row of dots.
+        let whole = (peak.min(1.0) * half).max(0.5 * w);
+        let heard = (whole * through).max(0.5 * w);
+        bar(x, whole, 0.0, ink.gamma_multiply(0.2 + 0.25 * light));
+        if light > 0.0 {
+            // The light spills a little past the bar.
+            bar(x, heard, 0.9 * w * light, ink.gamma_multiply(0.16 * light));
+            bar(x, heard, 0.4 * w * light, ink.gamma_multiply(0.3 * light));
+        }
+        if through > 0.0 {
+            let hot = crate::ui::widgets::gear::mix(ink, Color32::WHITE, 0.85 * light * light);
+            bar(x, heard, 0.0, hot.gamma_multiply(0.82 + 0.18 * light));
+        }
     }
-    painter.add(mesh);
 }
 
 /// A drum value area's centre band: 1 U tall across `values` at its centre.

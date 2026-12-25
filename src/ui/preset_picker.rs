@@ -87,7 +87,7 @@ use crate::ui::modules_browser::{
 };
 use crate::ui::picker_preview::{KeyStrip, Play, SampleStrip, Sound};
 use crate::ui::popup::{self, PopupItem, PopupResult};
-use crate::ui::sample_tags::{Recent, Shape, Tag, TagIndex, shape_of};
+use crate::ui::sample_tags::{Shape, Tag, TagIndex, shape_of};
 use crate::ui::search_bar::{Found, Mark, Query, Walk, matching};
 use crate::ui::{UiCtx, sheet, views};
 
@@ -149,8 +149,6 @@ enum Item<'a> {
     Default,
     /// `Recently Deleted`: the bin's copy of `My Files`, at this path.
     Bin(&'a Path),
-    /// A sample picked lately (the start page's).
-    Recent(&'a Path),
     /// A folder or a preset of the open folder.
     Entry(&'a SongEntry),
     /// A folder or a preset the search found below the open folder.
@@ -176,7 +174,6 @@ impl<'a> Item<'a> {
             Self::Extra(extra) => extra.name,
             Self::Default => DEFAULT,
             Self::Bin(_) => RECENTLY_DELETED,
-            Self::Recent(path) => path.file_stem().and_then(|n| n.to_str()).unwrap_or(""),
             Self::Entry(entry) => &entry.name,
             Self::Found(found) => &found.entry.name,
         }
@@ -187,7 +184,6 @@ impl<'a> Item<'a> {
         let path = match self {
             Self::Entry(e) if !e.is_folder => &e.path,
             Self::Found(f) if !f.entry.is_folder => &f.entry.path,
-            Self::Recent(path) => path,
             _ => return None,
         };
         is_audio(path).then_some(path)
@@ -199,7 +195,7 @@ impl<'a> Item<'a> {
             Self::MyFiles(_) | Self::Extra(_) | Self::Bin(_) => true,
             Self::Entry(e) => e.is_folder,
             Self::Found(f) => f.entry.is_folder,
-            Self::Default | Self::Recent(_) => false,
+            Self::Default => false,
         }
     }
 
@@ -332,8 +328,7 @@ pub struct PresetPicker {
     tag_on: Vec<Tag>,
     /// The user's own tags of samples, over what their names say ([`Self::with_tags`]).
     tag_index: TagIndex,
-    /// The samples picked last, and the folders of `My Samples`: the start page's.
-    recent: Recent,
+    /// The folders of `My Samples`: the start page's.
     home: Vec<Found>,
     /// The user's files with the newest first, not by name.
     newest: bool,
@@ -439,7 +434,6 @@ impl PresetPicker {
             tags: false,
             tag_on: Vec::new(),
             tag_index: TagIndex::default(),
-            recent: Recent::default(),
             home: Vec::new(),
             newest: false,
             shape_on: Vec::new(),
@@ -514,7 +508,6 @@ impl PresetPicker {
     pub fn with_tags(mut self) -> Self {
         self.tags = true;
         self.tag_index = TagIndex::load(self.my_files.as_deref());
-        self.recent = Recent::load(self.my_files.as_deref());
         self.panel.scrub_enabled = true;
         self.panel.open_half();
         self.panel.show_search_line();
@@ -838,7 +831,6 @@ impl PresetPicker {
     pub fn closing(&mut self) {
         self.release();
         self.stop_sample();
-        self.recent.save();
     }
 
     /// Shows the picker over everything else, listing from `library`; call it every frame while it is open. It is
@@ -984,7 +976,7 @@ impl PresetPicker {
             let enabled = home || mine && !self.in_trash();
             buttons.push(SideButton::Plain("New folder", enabled));
         }
-        // The start page: what was picked lately, the places, and the user's own folders.
+        // The start page: the places, and the user's own folders.
         let start = sheet::styled(cx)
             && self.tags
             && self.folders.is_empty()
@@ -1118,7 +1110,6 @@ impl PresetPicker {
                 Go::Open(folder(extra.name, path))
             }
             PanelClick::Row(Item::Bin(path)) => Go::Open(folder(RECENTLY_DELETED, path)),
-            PanelClick::Row(Item::Recent(path)) => Go::Pick(Some(path.to_owned()), Vec::new()),
             PanelClick::Row(Item::Default) => Go::Pick(None, Vec::new()),
             PanelClick::Row(Item::Entry(e)) if selecting && !place(e) => Go::Toggle(e.path.clone()),
             PanelClick::Row(Item::Entry(e)) if e.is_folder => Go::Open(e.clone()),
@@ -1138,9 +1129,6 @@ impl PresetPicker {
         match go? {
             Go::Dragged => return None,
             Go::Pick(path, trail) => {
-                if let Some(path) = path.as_deref().filter(|p| self.tags && p.is_absolute()) {
-                    self.recent.add(path);
-                }
                 let open = self.folders.iter().map(|f| f.path.clone());
                 self.picked_in = open.chain(trail).collect();
                 self.picked = Some(path.clone());
@@ -2156,7 +2144,7 @@ impl PresetPicker {
             .collect()
     }
 
-    /// The sample browser's start page: `RECENT`, the last picks; `PLACES`, the root's rows and the phone's own folders;
+    /// The sample browser's start page: `PLACES`, the root's rows and the phone's own folders;
     /// `MY FOLDERS`, those of `My Samples`.
     fn start_page(&self) -> Vec<PanelRow<'_, Item<'_>>> {
         let plain = |item: Item<'_>, kind| PanelRow {
@@ -2175,20 +2163,6 @@ impl PresetPicker {
             ..plain(Item::Default, RowKind::Section)
         };
         let mut rows = Vec::new();
-        let recent = self.recent.paths();
-        if !recent.is_empty() {
-            rows.push(head("Recent"));
-        }
-        for (i, path) in recent.iter().enumerate() {
-            let item = Item::Recent(path);
-            let tag = self.tag_index.tag(path, item.name());
-            rows.push(PanelRow {
-                name: item.name(),
-                file: Some(path),
-                accent: Some(tag.map_or(sheet::LIGHT, modules_browser::tag_color)),
-                ..plain(item, RowKind::Tile(item, i % 2 == 1))
-            });
-        }
         rows.push(head("Places"));
         let phone = self.roots.iter().map(Item::Entry);
         for (i, item) in self.rows("").into_iter().chain(phone).enumerate() {

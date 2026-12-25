@@ -686,6 +686,11 @@ pub struct MainScreen {
     /// The channel whose drum editor is open, and whether it still has the height that fits its rows: until a hand
     /// gives it another. The next opening fits it again (owner, 25.12.).
     pub(crate) fitted: Option<(usize, bool)>,
+    /// The panel's height a hand resize asks for, in points: the panel itself is held a little at the one that fits
+    /// ([`crate::ui::split::magnet`]).
+    pulled: Option<f32>,
+    /// The last resize was let go at the height that fits.
+    pub(crate) held: bool,
     /// The drum editor's rows stand beside its block ([`crate::ui::views::drum_editor::beside`]) this frame.
     pub(crate) beside: bool,
 }
@@ -1257,12 +1262,14 @@ impl MainScreen {
         let m = cx.m;
         let corner = ruler.with_max_x(column.right());
         gear::plate(ui.painter(), cx, corner, 0.0);
-        let (snap, add) = corner_keys(corner, m);
-        let snap = crate::corners::fit(snap, ui.ctx().content_rect(), m);
+        // Both keys come from the rail as a phone's rounded corner leaves it, so that they stay one over the other.
+        let rail = corner_rail(corner, ui.ctx().content_rect(), m);
+        let (snap, add) = corner_keys(rail, m);
         let painter = ui.painter_at(corner);
-        let rail = crate::corners::fit(corner_rail(corner, m), ui.ctx().content_rect(), m);
         gear::glass(&painter, cx, rail, m.u(0.24));
-        let key = snap.with_max_x((snap.left() + m.u(1.3)).min(snap.right()));
+        // Folded, the key is as wide as the one under it; it makes room for the grid's size as the column opens.
+        let short = (snap.left() + m.u(1.3)).min(snap.right());
+        let key = snap.with_max_x(egui::lerp(snap.right()..=short, self.column.0));
         let light = cx.theme.colors.text.to_color32();
         let icon = match self.snap.on {
             true => {
@@ -1272,7 +1279,8 @@ impl MainScreen {
             false => IconId::SnapOff,
         };
         let strength = if self.snap.on { 1.0 } else { 0.4 };
-        let at = key.translate(vec2(0.0, -m.u(0.04)));
+        // The magnet's ink lies a little left of its icon's middle.
+        let at = key.translate(vec2(m.u(0.08), m.u(0.03)));
         draw_icon(&painter, at, icon, light.gamma_multiply(strength), 0.62, m);
         let room = snap.with_min_x(key.right()).shrink2(vec2(m.u(0.12), 0.0));
         if room.width() > m.u(0.8) {
@@ -1308,7 +1316,8 @@ impl MainScreen {
     /// disc above the magnet); faded out, it takes none and the button has them.
     fn snap_input(&mut self, ui: &mut egui::Ui, ruler: Rect, cx: &UiCtx) {
         let m = cx.m;
-        let rect = corner_keys(ruler.with_max_x(ruler.left() + self.header_w(m)), m).0;
+        let corner = ruler.with_max_x(ruler.left() + self.header_w(m));
+        let rect = corner_keys(corner_rail(corner, ui.ctx().content_rect(), m), m).0;
         match widgets::snap_touch(ui, Id::new("playlist_snap"), rect, cx) {
             Some(widgets::SnapTouch::Menu) => self.snap_menu = true,
             Some(widgets::SnapTouch::Toggle) => {
@@ -1977,13 +1986,15 @@ impl MainScreen {
     /// The hand resize of the keyboard panel, before the frame's layout: a grab on the last drawn bar or strip sets the
     /// height at once, so the frame lays the panel out where the finger is; let go, it settles by
     /// [`panel_resize::released`], returned for the settings. `covered`: an overlay other than the rack and the strip
-    /// is open (the rack never lies over the bar). Its scroll and zoom move the keys in the chrome.
+    /// is open (the rack never lies over the bar). `fit`: the height of the clip editor in the keys' place that fits it, at
+    /// which the resize is held a little. Its scroll and zoom move the keys in the chrome.
     pub fn grab(
         &mut self,
         ui: &egui::Ui,
         m: &Metrics,
         covered: bool,
         screen_h: f32,
+        fit: Option<f32>,
     ) -> Option<Sizes> {
         let zone = self.zone.clone().filter(|_| !self.panel_hidden)?;
         let mut grabbed = self.grab.track(ui, &zone, covered, m);
@@ -1999,15 +2010,30 @@ impl MainScreen {
         self.grabbed = grabbed;
         let h = self.panel?;
         let c = self.collapsed(m);
+        let home = fit
+            .map(|fit| c + fit)
+            .filter(|&home| home < panel_resize::full(screen_h, c, m));
         if grabbed.grow != 0.0 {
-            self.panel = Some((h + grabbed.grow).clamp(c, panel_resize::full(screen_h, c, m)));
+            let raw = self.pulled.unwrap_or(h) + grabbed.grow;
+            let raw = raw.clamp(c, panel_resize::full(screen_h, c, m));
+            self.pulled = Some(raw);
+            let shown = home.map_or(raw, |home| crate::ui::split::magnet(raw, home, m));
+            if home == Some(shown) && shown != h {
+                crate::haptics::play(ui.ctx(), crate::haptics::Kind::Detent);
+            }
+            self.panel = Some(shown);
             ui.ctx().request_repaint();
         }
+        if !self.grab.resizing() {
+            self.pulled = None;
+        }
         let last_dy = grabbed.released?;
-        Some(Sizes::settled(
-            panel_resize::released(h, last_dy, c, screen_h, m),
-            c,
-        ))
+        let to = panel_resize::released(h, last_dy, c, screen_h, m);
+        let to = home
+            .filter(|&home| crate::ui::split::held(to, home, m))
+            .unwrap_or(to);
+        self.held = home == Some(to);
+        Some(Sizes::settled(to, c))
     }
 
     /// The grab's zone for the next frame, and the tap toggle: a tap on an empty part of the bar or the strip toggles
@@ -3414,9 +3440,9 @@ const TRAIL_W: f32 = 2.4;
 /// How bright that light is at the playhead: a hint, not a beam (owner, 25.12.).
 const TRAIL_LIGHT: f32 = 0.11;
 
-/// The keys in the head's `corner`: Snap over the one that adds a track.
-fn corner_keys(corner: Rect, m: &Metrics) -> (Rect, Rect) {
-    let room = corner_rail(corner, m).shrink(m.u(0.06));
+/// The keys in the head's `rail`: Snap over the one that adds a track, of one size.
+fn corner_keys(rail: Rect, m: &Metrics) -> (Rect, Rect) {
+    let room = rail.shrink(m.u(0.06));
     let (top, bottom) = room.split_top_bottom_at_fraction(0.5);
     let gap = m.u(0.03);
     (
@@ -3426,9 +3452,9 @@ fn corner_keys(corner: Rect, m: &Metrics) -> (Rect, Rect) {
 }
 
 /// The one rail both keys sit in: as far from the column's left as from its right, where it is clear of the playhead's
-/// handle at the song's start.
-fn corner_rail(corner: Rect, m: &Metrics) -> Rect {
-    corner.shrink2(vec2(m.u(0.2), m.u(0.12)))
+/// handle at the song's start, and clear of a rounded corner of the window `screen`.
+fn corner_rail(corner: Rect, screen: Rect, m: &Metrics) -> Rect {
+    crate::corners::fit(corner.shrink2(vec2(m.u(0.2), m.u(0.12))), screen, m)
 }
 
 /// The grid's size on the Snap key: the fixed one, or what Auto comes to at this zoom.

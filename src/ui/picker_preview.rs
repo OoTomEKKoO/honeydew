@@ -28,7 +28,8 @@
 //! while stopped). The waveform is the playlist's audio clips' of the whole file
 //! ([`crate::ui::clips::wave_mesh`]: each channel's min/max a device pixel a column, stereo in halves, at full scale;
 //! #124, where #108 drew one smoothed band of held peaks). While it plays, the editors' playhead line marks the
-//! position on it (#123).
+//! position on it (#123). In the app's look it is bars instead, which light up where the sound is, with no line
+//! ([`crate::ui::graph_lane::gear_wave`], owner, 25.12.).
 //!
 //! A big file plays as it decodes (a Honeydew addition, #131, #153): the strip starts on its first part and goes on in
 //! each longer one from where it is ([`SampleStrip::grow`]), its waveform filling in across about the whole's length.
@@ -605,30 +606,33 @@ impl SampleStrip {
             }
         }
 
-        // The playlist's audio clip waveform of the whole file: a frame a content beat (Honeydew change, #124).
-        let ink = if look { light } else { text }.gamma_multiply(WAVE_ALPHA);
-        let (x0, width) = pixel_columns(wave_rect, m);
-        let rows = wave_rows(wave_rect, wave.summary.len() > 1);
-        let all = Wave {
-            frames,
-            per_beat: 1.0,
-            reversed: false,
-        };
-        // The columns of what is known, at the whole's scale.
-        let per_px = whole as f64 / width.max(1) as f64;
-        let known = ((frames as f64 / per_px).ceil() as usize).min(width);
-        let span = ((0.0, per_px), (x0, known));
-        painter.add(wave_mesh(
-            &wave,
-            (all, None),
-            &rows,
-            span,
-            1.0 / m.ppp(),
-            ink,
-        ));
-        if let Some(at) = self.position(now) {
-            let x = wave_rect.left() + wave_rect.width() * (at / whole.max(1) as f64) as f32;
-            crate::ui::timeline::playhead_line(&painter, wave_rect, x, cx);
+        if look {
+            // Bars as in the rows over it, which light up where the sound is.
+            let rate = f64::from(wave.data.sample_rate.max(1));
+            let age = self.position(now).map_or(0.0, |at| (at / rate).max(1e-4)) as f32;
+            let place = |age: f32| {
+                let share = f64::from(age) * rate / whole.max(1) as f64;
+                wave_rect.left() + wave_rect.width() * share as f32
+            };
+            let played = crate::ui::drums::Played::now(ui, wave_id, age, place);
+            let known = wave_rect.width() * frames as f32 / whole.max(1) as f32;
+            let span = eframe::egui::Rangef::new(wave_rect.left(), wave_rect.left() + known);
+            let shine = |share: f32| {
+                let x = wave_rect.left() + share * wave_rect.width();
+                [1.0, played.map_or(0.0, |p| p.light(x, m))]
+            };
+            let ink = light.gamma_multiply(WAVE_ALPHA);
+            crate::ui::graph_lane::gear_wave(
+                &painter,
+                wave_rect,
+                span,
+                (&wave, false),
+                ink,
+                &shine,
+                m,
+            );
+        } else {
+            self.classic_wave(&painter, cx, (wave_rect, &wave, whole), now);
         }
 
         let seconds = self.position(now).unwrap_or(0.0) / f64::from(wave.data.sample_rate);
@@ -642,6 +646,39 @@ impl SampleStrip {
             text,
             5,
         );
+    }
+}
+
+impl SampleStrip {
+    /// The classic look's waveform in `rect`, `whole` frames long: the playlist's audio clip's of the whole file, a frame
+    /// a content beat (Honeydew change, #124), with the playhead line.
+    fn classic_wave(
+        &self,
+        painter: &Painter,
+        cx: &UiCtx,
+        (rect, wave, whole): (Rect, &Waveform, usize),
+        now: f64,
+    ) {
+        let m = cx.m;
+        let frames = wave.data.frames();
+        let ink = cx.theme.colors.text.to_color32().gamma_multiply(WAVE_ALPHA);
+        let (x0, width) = pixel_columns(rect, m);
+        let rows = wave_rows(rect, wave.summary.len() > 1);
+        let all = Wave {
+            frames,
+            per_beat: 1.0,
+            reversed: false,
+        };
+        // The columns of what is known, at the whole's scale.
+        let per_px = whole as f64 / width.max(1) as f64;
+        let known = ((frames as f64 / per_px).ceil() as usize).min(width);
+        let span = ((0.0, per_px), (x0, known));
+        let px = 1.0 / m.ppp();
+        painter.add(wave_mesh(wave, (all, None), &rows, span, px, ink));
+        if let Some(at) = self.position(now) {
+            let x = rect.left() + rect.width() * (at / whole.max(1) as f64) as f32;
+            crate::ui::timeline::playhead_line(painter, rect, x, cx);
+        }
     }
 }
 

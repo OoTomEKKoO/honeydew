@@ -42,6 +42,11 @@ const RIBBON_R: f32 = 0.3;
 const RIBBON_REACH: f32 = 0.3;
 const RIBBON_LOGO: f32 = 4.4;
 const RIBBON_EDGE: f32 = 1.8;
+/// An editor whose top is this far below the view's (in U) has the menu key's height over it: its ribbon goes on to
+/// the edge, over the first figure's way.
+const RIBBON_CLEAR: [f32; 2] = [1.5, 3.0];
+/// How near its own height an editor that is pulled is held, and lets go again, in U ([`magnet`]).
+const MAGNET_U: [f32; 2] = [0.35, 0.9];
 /// How far in from the editor area's left edge a sideways drag keeps the ribbon, in U: its touch area 0.25 U clear of
 /// the ruler row's top-left cell, the editors' Snap (1.5 U) or the step sequencer's SWING (3 U; #114).
 const RIBBON_INSET: f32 = step_seq::HEADER_W + CLEAR_U + RIBBON_REACH;
@@ -129,6 +134,22 @@ impl Split {
     }
 }
 
+/// Where `raw` is held by the place `home`: on it while near, and free again a little further out, without a jump.
+pub fn magnet(raw: f32, home: f32, m: &Metrics) -> f32 {
+    let [near, far] = MAGNET_U.map(|r| m.u(r));
+    let off = raw - home;
+    match off.abs() {
+        d if d >= far => raw,
+        d if d <= near => home,
+        d => home + off.signum() * (d - near) * far / (far - near),
+    }
+}
+
+/// Whether a pull let go at `raw` ends on `home` ([`magnet`]).
+pub fn held(raw: f32, home: f32, m: &Metrics) -> bool {
+    (raw - home).abs() < m.u(MAGNET_U[1])
+}
+
 /// The colour band over the editor that starts at `editor_top`: t tall, across `view`'s width, right above it, in
 /// `color` (the current channel's, `menuFill` without one). Not interactive.
 pub fn band(painter: &Painter, view: Rect, editor_top: f32, color: Color32, m: &Metrics) {
@@ -154,8 +175,8 @@ pub fn shadow(painter: &Painter, playlist: Rect, m: &Metrics) {
 /// page tabs end there, GitHub #71), with the ribbon `shift` U along the band from its home
 /// (`Settings::editor_ribbon_shift`), kept as [`ribbon`] keeps it.
 pub fn ribbon_room(view: Rect, screen_right: f32, shift: f32, m: &Metrics) -> f32 {
-    let (lo, hi) = ribbon_shifts(view, screen_right, m);
-    let home = ribbon_x(view.right(), screen_right, m);
+    let home = ribbon_x(view, view.top(), screen_right, m);
+    let (lo, hi) = ribbon_shifts(view, home, m);
     m.floor_px(home + m.u(shift.max(lo).min(hi))) - m.u(RIBBON_REACH)
 }
 
@@ -163,14 +184,18 @@ pub fn ribbon_room(view: Rect, screen_right: f32, shift: f32, m: &Metrics) -> f3
 /// [`RIBBON_INSET`] from the band's left edge, and no further right than home, which already sits next to the logo.
 /// Keep a shift in it with `max` then `min` rather than `clamp`: a view too narrow for the ribbon's home (a small
 /// window) leaves lo above hi, and `f32::clamp` panics on that.
-fn ribbon_shifts(view: Rect, screen_right: f32, m: &Metrics) -> (f32, f32) {
-    let home = ribbon_x(view.right(), screen_right, m);
+fn ribbon_shifts(view: Rect, home: f32, m: &Metrics) -> (f32, f32) {
     ((view.left() + m.u(RIBBON_INSET) - home) / m.u(1.0), 0.0)
 }
 
-/// The close ribbon's home left edge: min(screen right − 4.4 U, view right − 1.8 U), on a device pixel.
-fn ribbon_x(view_right: f32, screen_right: f32, m: &Metrics) -> f32 {
-    m.floor_px((screen_right - m.u(RIBBON_LOGO)).min(view_right - m.u(RIBBON_EDGE)))
+/// The close ribbon's home left edge, on a device pixel: 1.8 U in from `view`'s right, and at a height with the menu key
+/// left of it (4.4 U in from the window's right); between the two on the way down.
+fn ribbon_x(view: Rect, editor_top: f32, screen_right: f32, m: &Metrics) -> f32 {
+    let outer = view.right() - m.u(RIBBON_EDGE);
+    let inner = (screen_right - m.u(RIBBON_LOGO)).min(outer);
+    let [from, to] = RIBBON_CLEAR.map(|r| m.u(r));
+    let way = ((editor_top - view.top() - from) / (to - from)).clamp(0.0, 1.0);
+    m.floor_px(inner + (outer - inner) * way)
 }
 
 /// A ribbon press, between frames: the playlist's height at the press and the ribbon's place then, whether the touch
@@ -201,10 +226,13 @@ struct Grab {
 ///   playlist's height at the press plus the drag, with a rubber band (× 0.1) below the 2.5 U playlist floor and past
 ///   the 3 U editor floor. The last move counts ten times when over 0.25 U (a flick). Let go below the playlist floor
 ///   the editor fills the view (f = 0); past the editor floor it closes (returns true); else the split stays there.
+///
+/// `fit`: the split's f at which the editor has the height that fits it, where a pull is held a little ([`magnet`]).
 #[allow(clippy::too_many_arguments)]
 pub fn ribbon(
     ui: &mut Ui,
     split: &mut Split,
+    fit: Option<f32>,
     (view, editor_top): (Rect, f32),
     screen_right: f32,
     color: Rgba,
@@ -213,10 +241,10 @@ pub fn ribbon(
 ) -> bool {
     let (c, m) = (&cx.theme.colors, cx.m);
     let size = vec2(m.u(RIBBON[0]), m.u(RIBBON[1]));
-    let base = ribbon_x(view.right(), screen_right, m);
+    let base = ribbon_x(view, editor_top, screen_right, m);
     // Where the ribbon opens, and how far a drag may take it. Only a drag writes the place: a narrow window (or a
     // rotation) shows it clamped and keeps it.
-    let (lo_shift, hi_shift) = ribbon_shifts(view, screen_right, m);
+    let (lo_shift, hi_shift) = ribbon_shifts(view, base, m);
     let shown = shift.max(lo_shift).min(hi_shift);
     let left = base + m.u(shown);
     let rect = Rect::from_min_size(pos2(m.floor_px(left), editor_top), size);
@@ -259,7 +287,14 @@ pub fn ribbon(
                 if grab.dragging && h > 0.0 {
                     grab.last = grab.from + total.y - grab.raw;
                     grab.raw = grab.from + total.y;
-                    let shown = rubber(grab.raw, lo, hi);
+                    let mut shown = rubber(grab.raw, lo, hi);
+                    if let Some(home) = fit.map(|f| f * h) {
+                        let (was, on) = (split.f * h == home, magnet(shown, home, m));
+                        if on == home && !was {
+                            crate::haptics::play(ui.ctx(), crate::haptics::Kind::Detent);
+                        }
+                        shown = on;
+                    }
                     *split = Split {
                         f: shown / h,
                         target: shown / h,
@@ -287,6 +322,11 @@ pub fn ribbon(
                     };
                 } else if end > hi {
                     closed = true;
+                } else if let Some(home) = fit.filter(|f| held(end, f * h, m)) {
+                    *split = Split {
+                        f: split.f,
+                        target: home,
+                    };
                 } else {
                     *split = Split {
                         f: end / h,
@@ -414,10 +454,10 @@ mod tests {
         let m = metrics(1.0);
         let ribbon_at = |split: Split| {
             let top = split.layout(VIEW, &m).1.top();
-            pos2(1170.0 - 4.4 * 32.0 + 24.0, top + 20.0)
+            pos2(ribbon_x(VIEW, top, 1170.0, &m) + 24.0, top + 20.0)
         };
         // One gesture from `split`, through `ys` (finger y, from the press), on the rig: (closed, the split after).
-        let run = |split: Split, ys: &[f32]| {
+        let run_to = |fit: Option<f32>, split: Split, ys: &[f32]| {
             let (mut rig, mut split, mut closed) = (Offscreen::new(), split, false);
             let mut shift = 0.0;
             let from = ribbon_at(split);
@@ -425,7 +465,7 @@ mod tests {
                 rig.frame(events, &mut |ui, cx| {
                     let top = split.layout(VIEW, &m).1.top();
                     let red = Rgba::rgb(1.0, 0.0, 0.0);
-                    closed |= ribbon(ui, split, (VIEW, top), 1170.0, red, &mut shift, cx);
+                    closed |= ribbon(ui, split, fit, (VIEW, top), 1170.0, red, &mut shift, cx);
                 });
             };
             let button = |pos: Pos2, pressed| Event::PointerButton {
@@ -447,6 +487,7 @@ mod tests {
             frame(&mut rig, &mut split, vec![button(end, false)]);
             (closed, split)
         };
+        let run = |split: Split, ys: &[f32]| run_to(None, split, ys);
         let at = |f: f32| Split { f, target: f };
         // A tap, and a press that wandered 12 points sideways or 15 down, closes.
         assert!(run(at(0.5), &[]).0);
@@ -475,6 +516,39 @@ mod tests {
         let (closed, split) = run(at(100.0 / 349.0), &[10.0, 20.0, 30.0, 40.0]);
         assert!(!closed);
         assert!((split.f * 349.0 - 230.0).abs() < 1e-3, "{split:?}");
+        // The height that fits (a playlist of 150 points) holds a pull that comes near it, and only that.
+        let home = Some(150.0 / 349.0);
+        for (to, want) in [(24, None), (26, home), (30, home), (34, home), (40, None)] {
+            let (closed, split) = run_to(home, at(0.0), &slow(to));
+            assert!(!closed);
+            let want = want.unwrap_or(5.0 * to as f32 / 349.0);
+            assert!((split.target - want).abs() < 1e-4, "{to}: {split:?}");
+        }
+    }
+
+    /// A pull is on the fitting height while near it, and gets back to the finger without a jump.
+    #[test]
+    fn the_magnet_holds_near_its_place_and_lets_go_smoothly() {
+        let m = metrics(1.0);
+        let at = |raw: f32| magnet(raw, 200.0, &m);
+        assert_eq!((at(200.0), at(208.0), at(192.0)), (200.0, 200.0, 200.0));
+        assert_eq!((at(230.0), at(160.0)), (230.0, 160.0));
+        let mut last = at(150.0);
+        for i in 1..1000 {
+            let now = at(150.0 + 0.1 * i as f32);
+            assert!((0.0..0.25).contains(&(now - last)), "{i}: {last} {now}");
+            last = now;
+        }
+    }
+
+    /// The close key stands at the edge where nothing is over it, and left of the menu key at the view's top.
+    #[test]
+    fn the_ribbon_goes_out_to_the_edge_below_the_menu_key() {
+        let m = metrics(1.0);
+        let x = |top: f32| ribbon_x(VIEW, top, 1170.0, &m);
+        assert_eq!(x(0.0), (1170.0f32 - 4.4 * 32.0).floor());
+        assert_eq!(x(174.0), (1170.0f32 - 1.8 * 32.0).floor());
+        assert!(x(70.0) > x(0.0) && x(70.0) < x(174.0));
     }
 
     /// The first axis past the calm zone decides: a sideways drag moves the ribbon along the band (left of where it
@@ -490,10 +564,8 @@ mod tests {
         };
         let mut shift = 0.0;
         let red = Rgba::rgb(1.0, 0.0, 0.0);
-        let from = pos2(
-            1170.0 - 4.4 * 32.0 + 24.0,
-            split.layout(VIEW, &m).1.top() + 20.0,
-        );
+        let top = split.layout(VIEW, &m).1.top();
+        let from = pos2(ribbon_x(VIEW, top, 1170.0, &m) + 24.0, top + 20.0);
         let button = |pos: Pos2, pressed| Event::PointerButton {
             pos,
             button: PointerButton::Primary,
@@ -504,7 +576,16 @@ mod tests {
             let mut frame = |rig: &mut Offscreen, events: Vec<Event>| {
                 rig.frame(events, &mut |ui, cx| {
                     let top = split.layout(VIEW, &m).1.top();
-                    closed |= ribbon(ui, &mut split, (VIEW, top), 1170.0, red, &mut shift, cx);
+                    closed |= ribbon(
+                        ui,
+                        &mut split,
+                        None,
+                        (VIEW, top),
+                        1170.0,
+                        red,
+                        &mut shift,
+                        cx,
+                    );
                 });
             };
             frame(&mut rig, vec![Event::PointerMoved(from)]);
@@ -524,7 +605,7 @@ mod tests {
             },
             "the split stayed"
         );
-        // 160 points is 5 U at U = 32, and it opens at the logo: it can only go left.
+        // 160 points is 5 U at U = 32, and it opens furthest right: it can only go left.
         assert!((shift + 5.0).abs() < 1e-3, "moved left: {shift}");
     }
 

@@ -305,14 +305,12 @@ pub(super) struct Tile<'a> {
     pub name: &'a str,
     pub sub: Option<&'a str>,
     pub count: Option<&'a str>,
-    /// A sample, shown by its outline.
-    pub file: Option<&'a Path>,
     pub folder: bool,
     pub color: Color32,
     pub down: bool,
 }
 
-/// A tile of a start page: a raised key with its light, or with a sample's outline.
+/// A tile of a start page: a raised key with its light.
 pub(super) fn tile(painter: &Painter, cx: &UiCtx, r: Rect, tile: &Tile) {
     let m = cx.m;
     gear::raised(painter, cx, r, None);
@@ -320,14 +318,6 @@ pub(super) fn tile(painter: &Painter, cx: &UiCtx, r: Rect, tile: &Tile) {
         painter.rect_filled(r, m.u(0.18), tile.color.gamma_multiply(0.16));
     }
     let left = Align2::LEFT_CENTER;
-    if let Some(path) = tile.file {
-        let (up, low) = r
-            .shrink2(vec2(m.u(0.3), m.u(0.2)))
-            .split_top_bottom_at_fraction(0.6);
-        wave(painter, up, path, tile.color);
-        gear::label(painter, cx, low, left, tile.name, 8, gear::ink(cx, 0.9));
-        return;
-    }
     let mut room = r.shrink2(vec2(m.u(0.4), m.u(0.25)));
     if tile.folder {
         let seat = Rect::from_center_size(

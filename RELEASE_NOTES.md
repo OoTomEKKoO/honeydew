@@ -1,10 +1,10 @@
 ## Honeydew 0.5.5 with fork changes (not in the upstream release)
 
-- Sound browser, new look: it opens from below at half height, so the beat stays in sight, and is pulled up to the full screen. Its start page has the last sounds, the places and your folders; every sound shows its waveform and length; a player sits at the foot, over keys for Import, Select, Sort and New folder. All other browsers (presets, modules, instruments, SoundFonts) wear the same look.
+- Sound browser, new look: it opens from below at half height, so the beat stays in sight, and is pulled up to the full screen. Its start page has the places and your folders; every sound shows its waveform and length; a player whose waveform lights up as it plays sits at the foot, over keys for Import, Select, Sort and New folder. All other browsers (presets, modules, instruments, SoundFonts) wear the same look.
 - Settings: a start page with nine topics, a search over every setting, and the four you need most as quick keys.
-- Menus: a track's long-press menu is a sheet from below with a key and an icon for each function; short lists open at their control; long lists are a sheet with columns and a search; questions and messages come from below with large keys, the one that deletes in red.
-- Drum editor: opens at the height that fits its sounds, closes with a quick swipe down, has a "+ SOUND" row, and START stops at the beginning of the sample. The waveform itself lights up where the sound plays, with a trail. The layout for a phone on its side also works with "Clip editor below".
-- Playlist: a thin playhead with a light trail; Magnet and Plus sit in one rail.
+- Menus: a track's long-press menu is a sheet from below with a key and an icon for each function; every list is a sheet from below, a long one with a search; questions and messages come from below with large keys, the one that deletes in red.
+- Drum editor: opens at the height that fits its sounds, closes with a quick swipe down, has a "+ SOUND" row, and START stops at the beginning of the sample. The waveform is made of bars that light up where the sound plays, with a trail. Pulled near its best height, the editor clicks into it. The layout for a phone on its side also works with "Clip editor below".
+- Playlist: a playhead with a light trail; Magnet and Plus sit right over each other in one rail.
 - Snake: a lamp on every lane's key shows whether it is on, and the snake moves calmly.
 - Drum editor on a phone on its side: the step grid takes the full height at the left, and a panel at the right shows PADS, SAMPLE, GROOVE or VALUES.
 - Drum pads, new look: plates that fit the kit (4×2 up to eight sounds, two rows up to sixteen, more on pages turned by a swipe). Steps are quieter, and the column that sounds lights up.

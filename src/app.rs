@@ -2498,9 +2498,18 @@ impl HoneydewApp {
                 // covers the bar; any other overlay but the strip covers everything.
                 let over = |o: &Overlay| !matches!(o, Overlay::Rack(_) | Overlay::KeyboardSettings);
                 let covered = self.nav.overlays.iter().any(over);
-                let grabbed = self
-                    .main_screen
-                    .grab(ui, &metrics, covered, screen.height());
+                // The height of a drum editor in the keys' place that fits its rows holds the resize a little.
+                let fit = match self.nav.view {
+                    View::DrumEditor(c)
+                        if self.settings.clip_editor_below
+                            && self.main_screen.half_open
+                            && !self.main_screen.beside =>
+                    {
+                        Some(self.slots.drum_editor.fit_height(&self.song, c, &metrics))
+                    }
+                    _ => None,
+                };
+                let grabbed = (self.main_screen).grab(ui, &metrics, covered, screen.height(), fit);
                 // An audio clip's editor has its tools in the panel.
                 let tools = matches!(self.nav.view, View::AudioEditor(_));
                 // On a phone on its side the drum editor has the pads in its own block and takes the whole view.
@@ -2531,7 +2540,10 @@ impl HoneydewApp {
                     }
                 }
                 if let Some(fitted) = self.main_screen.fitted.as_mut() {
-                    fitted.1 &= grabbed.is_none();
+                    // A hand gave it another height, or this one again.
+                    if grabbed.is_some() {
+                        fitted.1 = self.main_screen.held;
+                    }
                 }
                 let fitted = self.main_screen.fitted.filter(|f| f.1 && !side);
                 let drums_h =
@@ -2763,9 +2775,21 @@ impl HoneydewApp {
                                 };
                                 let screen = app.regions.screen.right();
                                 let was = *split;
+                                // The height that fits the drum editor's rows holds the pull a little.
+                                let home = match self.nav.view {
+                                    View::DrumEditor(c) if self.main_screen.half_open && !side => {
+                                        let drums = &self.slots.drum_editor;
+                                        let h = drums.fit_height(app.song, c, &metrics);
+                                        let mut fit = was;
+                                        fit.fit(h, view_rect, &metrics);
+                                        (fit.target > 0.0).then_some(fit.target)
+                                    }
+                                    _ => None,
+                                };
                                 let close = split::ribbon(
                                     ui,
                                     split,
+                                    home,
                                     (view_rect, shown.top()),
                                     screen,
                                     color,
@@ -2776,7 +2800,7 @@ impl HoneydewApp {
                                 if *split != was
                                     && let Some(fitted) = self.main_screen.fitted.as_mut()
                                 {
-                                    fitted.1 = false;
+                                    fitted.1 = home == Some(split.target);
                                 }
                                 if close {
                                     navs.push(Nav::Collapse);

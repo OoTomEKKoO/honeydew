@@ -487,7 +487,15 @@ pub fn show(state: &mut State, ui: &mut egui::Ui, app: &mut AppCtx, channel: usi
                     slot: &crate::song::SamplerSlot,
                     look: &dyn Fn(f32) -> [f32; 2]| {
             if let Some(wave) = &wave {
-                graph_lane::gear_wave(painter, rect, span, (wave, slot), color, look, m);
+                graph_lane::gear_wave(
+                    painter,
+                    rect,
+                    span,
+                    (wave, slot.file.reverse),
+                    color,
+                    look,
+                    m,
+                );
             }
         };
         let drums = &mut state.drums;

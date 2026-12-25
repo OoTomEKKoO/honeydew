@@ -226,14 +226,10 @@ pub fn show<T: Copy>(
     cx: &UiCtx,
 ) -> PopupResult<T> {
     if sheet::styled(cx) {
-        let look = Look { roomy: true };
-        let (rect, _) = geometry_in(ctx, items, center, bounds, cx.m, look);
-        let fits = rect.width() <= bounds.width() && rect.height() <= bounds.height();
-        match sheet::Kind::of(items, fits) {
-            sheet::Kind::Popup => {}
-            sheet::Kind::List => return sheet::list(ctx, id, items, sheet::Head::default(), cx),
-            sheet::Kind::Question => return sheet::question(ctx, id, items, cx),
-        }
+        return match sheet::Kind::of(items) {
+            sheet::Kind::List => sheet::list(ctx, id, items, sheet::Head::default(), cx),
+            sheet::Kind::Question => sheet::question(ctx, id, items, cx),
+        };
     }
     let (phase, a) = anim::sweep(anim::elapsed(ctx, id));
     if phase < 3 {
