@@ -5,3 +5,4 @@ Nur Bilder, nichts davon ist in der App. `python3 draw.py`, dann `node shoot.js`
 1. `1_piano_roll.png`: A = Block unter dem Raster wie im Drum-Editor (EDIT, VALUES, CREATE), B = großes Raster, Blatt nur bei Auswahl.
 2. `2_audio_editor.png`: CLIP, WARP, SLICE mit Balken-Wellenform.
 3. `3_quer.png`: beide im Querformat, links Raster, rechts Seitenteil.
+4. `4_noten.png` (`draw2.py`): vier Looks für die Noten, weil der erste „zu spielzeugmäßig“ war.
