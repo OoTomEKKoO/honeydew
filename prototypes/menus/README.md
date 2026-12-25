@@ -4,4 +4,4 @@
 - `2_einstellungen.png`: heute, neue Startseite mit neun Themen und Suche, eine Themenseite.
 - `3_menues.png`: Spur halten als Blatt (A) oder kurzes Menü am Finger (B); Listen am Regler, lange Listen, Fragen.
 - `4_details.png`: `+` in Timeline und Drum-Editor, passende Öffnungshöhe, leuchtende Wellenform, Snake.
-- Wartet auf die Antworten des Besitzers.
+- **Gewählt (25.12.), „so bauen“:** Browser halb mit Hochziehen auf voll (A und B), Einstellungen, Spur-Menü A, Listen und Fragen, beide Plus, Wellenform, Snake; Drum-Editor öffnet immer passend.
