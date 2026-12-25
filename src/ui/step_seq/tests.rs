@@ -537,11 +537,10 @@ fn the_scroll_range_is_the_rows_and_one_and_a_half_more() {
     assert_eq!(l.cell(11, 0).y_range(), Rangef::new(288.0, 351.0));
     assert_eq!(l.hit(pos2(300.0, 340.0)), Some((11, 4)));
     assert_eq!(l.hit(pos2(300.0, 60.0)), Some((7, 4)));
-    // The `+`: 2 U square, 0.75 U below the last row, centred in the header cell; it ends 0.25 U above the range's
-    // end, the body's bottom.
+    // The `+ SOUND` row: 1.4 U tall, 0.12 U below the last row, across the view; the range's end leaves it in sight.
     assert_eq!(
         l.add_button(),
-        Rect::from_min_size(pos2(16.0, 376.0), vec2(64.0, 64.0))
+        Rect::from_min_max(pos2(2.0, 356.0), pos2(798.0, 401.0))
     );
     // Rows that fit do not scroll.
     let l = Layout::new(
@@ -1247,25 +1246,26 @@ fn the_rows_file_items_ask_the_host_and_change_nothing_here() {
     }
 }
 
-/// The `+` add-drum button's ring (icon `AddLarge`), in `color`.
-fn add_ring(rig: &Rig, color: Color32) -> bool {
-    let center = rig.layout().add_button().center();
-    rig.shapes.iter().any(|s| {
-        matches!(&s.shape, egui::Shape::Circle(c)
-            if c.center.distance(center) < 0.5 && c.stroke.color == color)
-    })
+/// The words of the `+ SOUND` row, in the order drawn.
+fn add_row(rig: &Rig) -> Vec<String> {
+    let row = rig.layout().add_button();
+    (rig.shapes.iter())
+        .filter_map(|s| match &s.shape {
+            egui::Shape::Text(t) if row.contains(t.pos) => Some(t.galley.text().to_owned()),
+            _ => None,
+        })
+        .collect()
 }
 
 #[test]
 fn the_add_drum_button_asks_the_host_until_the_pads_are_all_in_use() {
-    // The `+` add-drum button, 0.75 U below the last row. The host opens the sample picker, whose pick adds the pad.
-    let text = theme_by_id(0).colors.text.to_color32();
+    // The `+ SOUND` row below the last one. The host opens the sample picker, whose pick adds the pad.
     let mut rig = Rig::new(pattern());
-    assert!(add_ring(&rig, text));
+    assert_eq!(add_row(&rig), ["SOUND", "Add a sound to this kit"]);
     let at = rig.layout().add_button().center();
     rig.click(at);
     assert_eq!(rig.actions, [StepAction::AddDrum]);
-    // With a slot on every one of the 22 pads there is no pad to add: dimmed, and a click does nothing.
+    // With a slot on every one of the 22 pads there is no pad to add: it says so, and a click does nothing.
     rig.kit = Kit(vec![("Pad", "", None); PAD_COUNT]);
     // Scrolled to the bottom, where the button is.
     rig.set_row_view(RowView {
@@ -1273,10 +1273,7 @@ fn the_add_drum_button_asks_the_host_until_the_pads_are_all_in_use() {
         scroll: 99.0,
     });
     rig.actions.clear();
-    assert!(add_ring(
-        &rig,
-        text.gamma_multiply(crate::theme::DISABLED_ALPHA)
-    ));
+    assert_eq!(add_row(&rig), ["SOUND", "All pads are in use"]);
     let at = rig.layout().add_button().center();
     rig.click(at);
     assert_eq!(rig.actions, []);
@@ -1876,7 +1873,7 @@ fn twelve_rows_scroll_to_the_last_row_and_the_add_button() {
     let add = l.add_button();
     assert_eq!(
         add,
-        Rect::from_min_size(pos2(16.0, 528.0), vec2(64.0, 64.0))
+        Rect::from_min_max(pos2(2.0, 508.0), pos2(798.0, 553.0))
     );
     assert!(body.contains_rect(add));
     // The `+` is drawn there.
@@ -4581,8 +4578,8 @@ fn scrolled_off_a_step_boundary_nothing_paints_into_the_header_column() {
         x - 2.0 >= l.column_right() && x - 3.0 < l.column_right(),
         "{x}"
     );
-    // The shadow: the 3 px line and 1 px each side, about the pixel edge at x.
-    let line = Rect::from_x_y_ranges(x - 2.0..=x + 3.0, l.top..=rows_bottom);
+    // The shadow: the 2 px line and 1 px each side, about the pixel edge at x.
+    let line = Rect::from_x_y_ranges(x - 2.0..=x + 2.0, l.top..=rows_bottom);
     assert!(cut(line, l.column_right()));
 }
 

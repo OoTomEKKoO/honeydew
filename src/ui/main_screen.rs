@@ -7989,7 +7989,14 @@ mod tests {
         };
         let mut rig = Rig::new(song_with_a_clip());
         let closed = shown(&mut rig);
-        assert!(closed.contains(&"+".to_owned()) && !closed.contains(&"1/4".to_owned()));
+        // Folded heads leave room for the two keys' signs only (they are drawn, not written).
+        let said = |words: &[String], word: &str| words.iter().any(|w| w == word);
+        assert!(!said(&closed, "+ TRACK") && !said(&closed, "1/4"));
+        assert!(
+            rig.ctx
+                .read_response(Id::new("add_channel_button"))
+                .is_some()
+        );
         // Auto comes to a beat at this zoom; a fixed size names itself.
         let mut rig = expanded(song_with_a_clip());
         let open = shown(&mut rig);

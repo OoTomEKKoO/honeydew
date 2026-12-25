@@ -211,6 +211,7 @@ pub(crate) fn shape_of(name: &str) -> Option<Shape> {
 #[derive(Default)]
 pub(crate) struct Recent {
     paths: Vec<std::path::PathBuf>,
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     file: Option<std::path::PathBuf>,
     changed: bool,
 }

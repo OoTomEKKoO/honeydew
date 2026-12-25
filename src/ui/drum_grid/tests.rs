@@ -1526,12 +1526,12 @@ fn the_row_menus_file_items_and_the_add_drum_button_ask_the_host() {
         rig.click(p);
         assert_eq!(rig.actions, [action]);
     }
-    // The `+`, 0.75 U below the four rows.
+    // The `+ SOUND` row, below the four rows and across the view.
     rig.actions.clear();
     let add = rig.view.last.unwrap().add_button();
     assert_eq!(
         add,
-        Rect::from_min_size(pos2(16.0, Y0 + 256.0 + 24.0), vec2(64.0, 64.0))
+        Rect::from_min_max(pos2(2.0, Y0 + 256.0 + 4.0), pos2(1168.0, Y0 + 256.0 + 49.0))
     );
     rig.click(add.center());
     assert_eq!(rig.actions, [StepAction::AddDrum]);

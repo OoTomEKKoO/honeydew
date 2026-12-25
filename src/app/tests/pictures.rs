@@ -394,7 +394,7 @@ fn the_sample_browser_is_pulled_up_and_away_by_its_head() {
     // The head is at 0.38 of the height; the beat above it is in sight.
     let half = 0.38 * 1880.0 + 40.0;
     pull(&mut rig, half, half - 300.0);
-    assert_eq!(rig.overlays(), [open.clone()]);
+    assert_eq!(rig.overlays(), std::slice::from_ref(&open));
     // Now it stands at the top: pulled down it is half as high again, and pulled down once more it goes.
     pull(&mut rig, 40.0, 400.0);
     assert_eq!(rig.overlays(), [open]);
