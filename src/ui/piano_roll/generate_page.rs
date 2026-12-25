@@ -1035,7 +1035,7 @@ fn strokes(
 fn star(painter: &eframe::egui::Painter, at: Pos2, r: f32, ink: Color32) {
     let tip = |k: usize| {
         let a = std::f32::consts::PI * (k as f32 / 5.0 - 0.5);
-        let r = if k % 2 == 0 { r } else { r * 0.42 };
+        let r = if k.is_multiple_of(2) { r } else { r * 0.42 };
         at + vec2(a.cos(), a.sin()) * r
     };
     // Five tips on a middle: each a convex kite.

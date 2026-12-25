@@ -1279,6 +1279,7 @@ mod tests {
                 "mtmlevel",
                 "multiCore",
                 "multitrackrec",
+                "myRules",
                 "navigatorBar",
                 "performanceOverlay",
                 "pianoKeys",

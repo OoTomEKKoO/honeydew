@@ -15,6 +15,9 @@ Reihenfolge: Osc, dann Sampler, dann Sting.
 2. **Sampler:** großes Sampler-Modul, Vorbild Bitwig 6.1, nach unseren Design-Regeln, tiefe Funktionen, gute Steuerung. **Löst den Slicer ab.** Aus dem Slicer übernehmen: z. B. den Sample-Import. Nicht übernehmen: UI; Slice-Marker und Slice-Ende sind dort nur teilweise gut. Vorher genau absprechen. Alte Songs mit Slicer müssen weiter laden.
 3. **Sting als MIDI-Effekt:** Vorbild Sting 2.2 für Ableton, mit Modi usw.
 
+## Als Nächstes (Stand 25.12.)
+Piano Roll, GENERATE und Audio-Editor sind gebaut und warten auf den Handy-Test. Danach, jeweils erst Bilder: Mixer mit EQ/Comp und Kanalzug, Theme-Editor.
+
 ## Noch offen aus der Abstimmung (24.12., Artefakt `2f6df103`), Kurzfassung der Antworten
 - **1 Drums (ja):** Pads statt Waben, aber Lösung für mehr als 8 Sounds; Step-Raster kaum erkennbar, flach und leblos. **2 Neue-Spur-Menü (ja). 3 Leerer Clip öffnet groß (ja). (1 bis 3 gebaut am 25.12.)**
 - **4 Spur im Rack wechseln (Idee ja, Entwurf nein):** bei großen Projekten zu viel Scrollen. **6 Rack:** Kette oben, klare Symbole je Modul, Wet und Volume zugeklappt; Scrollen darf keine Regler verstellen.

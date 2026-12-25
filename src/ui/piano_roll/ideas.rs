@@ -217,7 +217,7 @@ impl Idea {
     fn roll(&self, seed: usize, what: u64, k: usize) -> f64 {
         let k = k as u64;
         let again = (1..=u64::from(self.age))
-            .filter(|&g| dice(self.seeds[2] ^ g.wrapping_mul(0x51_7cc1), k) < 0.12)
+            .filter(|&g| dice(self.seeds[2] ^ g.wrapping_mul(0x51_7cc1), k) < 0.08)
             .count() as u64;
         dice(self.seeds[seed], (what << 48) | (again << 32) | k)
     }
@@ -543,7 +543,13 @@ impl Writer<'_> {
             return false;
         }
         let mut w = weight(self.brief.style, &self.cells, k);
-        if part == BASS && k % self.cells.bar == 0 {
+        // The sixteenth right behind a beat sounds like a slip, unless the style lives on them; the one before the next
+        // beat leads into it. By the cell alone, so that more density only ever adds notes.
+        let runs = matches!(self.brief.style, Style::Acid | Style::Arp);
+        if part == MELODY && !runs && (self.cells.len - 0.25).abs() < 1e-6 && k % 4 == 1 {
+            w *= 0.3;
+        }
+        if part == BASS && k.is_multiple_of(self.cells.bar) {
             w = 1.0;
         }
         if self.brief.has(KICK) && !self.at.kicks.is_empty() {
@@ -634,18 +640,6 @@ impl Writer<'_> {
         let mut starts: Vec<usize> = (0..self.cells.all)
             .filter(|&k| self.starts(MELODY, k))
             .collect();
-        // Two short notes right behind each other sound like a slip unless many are wanted or the style lives on them.
-        if !b.has(KICK) && !matches!(b.style, Style::Acid | Style::Arp) && self.cells.len < 0.3 {
-            let few = 0.9 * (1.0 - f64::from(b.knobs[DENSITY]));
-            let mut before = None;
-            starts.retain(|&k| {
-                let close = k > 0 && before == Some(k - 1);
-                let weak = k % 2 == 1;
-                let kept = !(close && weak && self.idea.roll(0, 7, self.source(k)) < 0.3 + few);
-                before = if kept { Some(k) } else { before };
-                kept
-            });
-        }
         if starts.is_empty() {
             starts.push(0);
         }
