@@ -840,9 +840,10 @@ pub fn pads_channel(song: &Song, current: usize) -> Option<usize> {
 }
 
 /// Whether the drum editor lays its block out beside its rows on `screen`: a phone on its side, which is too low for the
-/// rows, the block and the pads over each other.
+/// rows, the block and the pads over each other. At the smallest UI scale such a phone is some 27 U high; a tablet, at
+/// any but a large one, is higher than this.
 pub fn beside(screen: Rect, m: &crate::metrics::Metrics) -> bool {
-    screen.width() > 1.4 * screen.height() && screen.height() < m.u(24.0)
+    screen.width() > 1.4 * screen.height() && screen.height() < m.u(30.0)
 }
 
 /// `channel`'s pads in `area`, `chosen` the row the open editor works on; the slot pressed in this frame. They play its

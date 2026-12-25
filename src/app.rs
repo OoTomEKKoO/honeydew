@@ -817,6 +817,9 @@ impl HoneydewApp {
                 }
                 let editor = &self.slots.drum_editor;
                 let folds = (editor.step.fold, editor.grid.fold);
+                // How the drum editor stands on a phone on its side is the app's as well: a song load that dropped it
+                // left the phone without that layout, as it opens a song first of all.
+                let beside = editor.beside;
                 // The performance monitor is the app's, not the song's: a song load changes nothing of it (visibility,
                 // idle, history) but its counters, which start from zero for the new song (#124).
                 let mut performance = std::mem::take(&mut self.slots.performance);
@@ -831,6 +834,7 @@ impl HoneydewApp {
                 self.slots.keyboard_settings.editor = chord_editor;
                 let editor = &mut self.slots.drum_editor;
                 (editor.step.fold, editor.grid.fold) = folds;
+                editor.beside = beside;
                 // The clip selection, the timeline's scroll and the ruler's gesture belong to the old song too.
                 self.main_screen.clips = Default::default();
                 self.main_screen.cancel_hold();

@@ -103,7 +103,7 @@ Branch `claude/exciting-johnson-fcsrtx`. Bilder der echten App: `cargo test --li
   **Teil 3, Sound-Browser:** halbe Höhe, Liste, Kategorien, Player, Tasten und die anderen Browser: „Passt so“. Zu ändern:
   6. RECENT auf der Startseite ganz weg („sinnlos, macht es auch aufgeräumter“).
   **Teil 4, Drum-Editor:** Öffnungshöhe, Wisch, „+ SOUND“, Aufleuchten, START: „Passt so“. Zu ändern:
-  7. **FEHLER, zuerst: Querformat zeigt auf dem Handy immer noch NICHT Raster und Seitenteil nebeneinander** (zweiter Anlauf; in den Testbildern ist es da). Ursache finden, nicht nur Bilder prüfen.
+  7. **FEHLER, zuerst: Querformat zeigt auf dem Handy immer noch NICHT Raster und Seitenteil nebeneinander** (zweiter Anlauf; in den Testbildern ist es da). **Ursache gefunden und behoben** (noch in keiner APK): `beside` stand in `Slots` und ging bei jedem Song-Öffnen verloren (`SongEdit::Replaced` in `src/app.rs`). Test `an_opened_song_keeps_the_drum_editors_layout_on_its_side`. **Lehre:** App-Schalter, die nur `new` setzt, nie in `Slots` ohne Übernahme beim Laden; Bilder auch mit geladenem Song prüfen.
   8. Pfeil zum Schließen weiter nach außen.
   9. Beim Ziehen rastet die optimale Höhe leicht magnetisch wieder ein.
   10. Wellenform auf der SAMPLE-Seite aus Balken wie im Browser, Aufleuchten bleibt.

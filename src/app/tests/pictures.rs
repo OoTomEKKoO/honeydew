@@ -401,3 +401,29 @@ fn the_sample_browser_is_pulled_up_and_away_by_its_head() {
     pull(&mut rig, half, half + 300.0);
     assert!(rig.overlays().is_empty());
 }
+
+/// A phone on its side shows the drum editor's rows beside its block after a song was opened too, which is how the app
+/// always starts on a phone: the load made the editor's state anew and forgot it. At the smallest scale as well.
+#[test]
+fn an_opened_song_keeps_the_drum_editors_layout_on_its_side() {
+    for scale in [60, 100, 160, 200] {
+        for below in [false, true] {
+            let mut r = rig();
+            r.app.settings.ui_scale = scale;
+            r.app.settings.clip_editor_below = below;
+            song(&mut r);
+            r.app.song_edited(SongEdit::Replaced, 0);
+            r.frame(vec![]);
+            drums(&mut r);
+            // A phone's size: 2.6 by 5.7 inches, an inch being six times 32 pixels here.
+            r.screen = vec2(495.0, 1100.0);
+            r.frame(vec![]);
+            assert!(!r.app.main_screen.beside, "upright at {scale}");
+            // The phone is turned while the editor is open.
+            r.screen = vec2(1100.0, 495.0);
+            r.frame(vec![]);
+            assert!(r.app.main_screen.beside, "{scale} %, below: {below}");
+            assert!(r.app.slots.drum_editor.side);
+        }
+    }
+}
