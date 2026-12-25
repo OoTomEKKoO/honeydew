@@ -9,6 +9,21 @@ Aufwand: **S** klein, **M** mittel, **L** groß.
 ## Erledigt am 12.12. (Übersicht)
 Arc-Knobs in allen Themes plus „Legacy knobs“, vier neue Themes (Session Gray, Console Blue, Rack Green, Dark), Settings-Kategorien eingeklappt, Haptik in Timeline und Sample-Browser, Doppeltipp auf Navigator-Pille, Automation-Paket (Abschnitt 4).
 
+## NACH DER MODERNISIERUNG (Besitzer, 25.12.) – nur gemerkt, erst planen und Bilder, dann bauen
+Reihenfolge: Osc, dann Sampler, dann Sting.
+1. **Universal-Osc:** der Wavetable Osc wird komplett auf die neue Architektur umgebaut (Höhe, Look). Ein Modul mit umschaltbaren Modi (Wavetable, Granular, später mehr). Erst ein gemeinsames Design festlegen; jeder Modus fügt sich in dieselben Plätze ein, damit das Modul vorhersehbar bleibt. Ersetzt den Einzelplan „Granular Osc“ in Abschnitt A.
+2. **Sampler:** großes Sampler-Modul, Vorbild Bitwig 6.1, nach unseren Design-Regeln, tiefe Funktionen, gute Steuerung. **Löst den Slicer ab.** Aus dem Slicer übernehmen: z. B. den Sample-Import. Nicht übernehmen: UI; Slice-Marker und Slice-Ende sind dort nur teilweise gut. Vorher genau absprechen. Alte Songs mit Slicer müssen weiter laden.
+3. **Sting als MIDI-Effekt:** Vorbild Sting 2.2 für Ableton, mit Modi usw.
+
+## Noch offen aus der Abstimmung (24.12., Artefakt `2f6df103`), Kurzfassung der Antworten
+- **1 Drums (ja):** Pads statt Waben, aber Lösung für mehr als 8 Sounds; Step-Raster kaum erkennbar, flach und leblos. **2 Neue-Spur-Menü (ja). 3 Leerer Clip öffnet groß (ja).**
+- **4 Spur im Rack wechseln (Idee ja, Entwurf nein):** bei großen Projekten zu viel Scrollen. **6 Rack:** Kette oben, klare Symbole je Modul, Wet und Volume zugeklappt; Scrollen darf keine Regler verstellen.
+- **7 Melodie-Pads (ja):** mit Oktave hoch/runter. **8 Noten schieben (später):** Tasten mit Pfeilen zum Ziehen; Länge folgt dem Raster, ohne Snap stufenlos. **9 KEEP (ja):** auch für Automation, darf keinen Platz fressen. **10 Drum-Reihe füllen (ja):** in das GROOVE-Panel, nicht doppelt.
+- **12 Mixer (ja):** unten Kanalzug mit EQ, Analyser (nur aktiv, wenn sichtbar), Sends mit +. Offene Frage: man muss sehen, wo ein Wert versteckt den Klang ändert.
+- **16 CONTROL = letzter Regler (ja):** mit KEEP und Modulation zusammendenken, keine fünf ähnlichen Funktionen. Modulation ist uneinheitlich und füllt das Rack.
+- **19 Samples als halbe Seite (anders):** auf dem heutigen Browser aufbauen, kein Herz. **21 Ein Stil (ja). 28 Einstellungen (anders):** übersichtlich, kein Funktionsverlust. **31 Querformat:** sehr durchdacht ausarbeiten, ein Modul muss ganz hineinpassen.
+- **Später:** 17 Songs als Karten, 18 Projekt-Seite, 20 Undo-Verlauf, 23 Noten mit Namen. **Nein:** 22, 24, 25, 26, 29.
+
 ## DECK (Besitzer, 23.12.) – ruht, Experiment getrennt von der App (siehe `FORK_STATUS.md`)
 - [x] **Build 1:** Panel mit acht Reglern, Tastenreihen und 16 Pads, PLAY / STEPS / EDIT, Reglerseiten je Modul, neue Regleroptik, Haptik nach Stärke (gebaut, aus der App wieder entfernt, Commit `e3e09bd`).
 - [ ] **Build 2:** P-Locks (Schritt halten, Modulregler drehen), MOD-Geste, fester Kanalzug je Spur.
