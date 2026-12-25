@@ -157,7 +157,7 @@ impl Working {
 }
 
 /// What the panel shows for clip `key`.
-pub(super) fn page(
+pub(crate) fn page(
     song: &Song,
     samples: &SampleCache,
     view: View,
@@ -314,6 +314,12 @@ impl HoneydewApp {
                 };
                 let line = (pin.dst / steps.step).round() * steps.step;
                 clip_ops::move_pin(&mut edit, i, line);
+            }
+            Ctl::PinAll => {
+                for hit in edit.hits.clone() {
+                    clip_ops::pin(&mut edit, hit);
+                }
+                tools.picked = None;
             }
             Ctl::Unpin => {
                 if let Some(i) = picked.filter(|&i| i < edit.pins.len()) {

@@ -51,7 +51,7 @@ mod midi;
 pub(crate) mod note_record;
 mod panel;
 mod plugins;
-mod slicing;
+pub(crate) mod slicing;
 mod tracks;
 mod typed;
 mod versions;
@@ -2511,14 +2511,17 @@ impl HoneydewApp {
                     .flatten();
                 let grabbed = (self.main_screen).grab(ui, &metrics, covered, screen.height(), fit);
                 // An audio clip's editor has its tools in the panel.
-                let tools = matches!(self.nav.view, View::AudioEditor(_));
+                // In the app's look they are in the editor's own block, and the panel has nothing more to show there.
+                let audio = matches!(self.nav.view, View::AudioEditor(_));
+                let tools = audio && !styled;
+                let bare = audio && styled && !self.settings.clip_editor_below;
                 // On a phone on its side the drum editor has the pads in its own block and takes the whole view.
                 let strip_open =
                     (self.nav.overlays.iter()).any(|o| matches!(o, Overlay::KeyboardSettings));
                 // Wherever the clip editor stands (`clip_editor_below`): on its side the phone has room for this alone.
                 let blocked = match view {
                     View::DrumEditor(_) => true,
-                    View::PianoRoll(_) => styled,
+                    View::PianoRoll(_) | View::AudioEditor(_) => styled,
                     _ => false,
                 };
                 let side = blocked
@@ -2527,6 +2530,7 @@ impl HoneydewApp {
                     && !strip_open;
                 self.slots.drum_editor.side = side;
                 self.slots.piano_roll.side = side;
+                self.slots.audio_editor.side = side;
                 self.main_screen.beside = side;
                 // The drum editor opens as high as its rows and its whole block are, until a hand gives it another
                 // height. So does the piano roll with its block.
@@ -2537,6 +2541,7 @@ impl HoneydewApp {
                     if self.main_screen.half_open {
                         match view {
                             View::PianoRoll(_) => self.slots.piano_roll.block.opened(),
+                            View::AudioEditor(_) => self.slots.audio_editor.editor.block.opened(),
                             _ => self.slots.drum_editor.opened(),
                         }
                     }
@@ -2559,7 +2564,7 @@ impl HoneydewApp {
                     ui.ctx(),
                     screen,
                     grabbed,
-                    (strip_n, tools, side, keys_h),
+                    (strip_n, tools, side || bare, keys_h),
                     &mut self.settings,
                     &mut self.main_screen,
                     &mut self.nav.overlays,
@@ -2890,7 +2895,7 @@ impl HoneydewApp {
                 }
                 // The transport bar's GENERATE (the piano roll only, PR #87) opens the roll's `Generate` panel.
                 if let (true, View::PianoRoll(channel)) = (actions.generate, self.nav.view) {
-                    (self.slots.piano_roll).open_generate(ui.ctx(), app.song, channel);
+                    (self.slots.piano_roll).open_generate(ui.ctx(), app.song, channel, styled);
                 }
                 navs.extend(actions.nav.take());
                 actions.playhead = app.playhead;
@@ -3112,7 +3117,8 @@ impl HoneydewApp {
         // The frame's edit takes in what ending a drag the view took away made.
         let edit = edit.max(self.left_view());
         // The sample row: its picker, or an edit of its clip's slot, ongoing while a slider drags.
-        match (actions.sample_row, row_clip) {
+        let asked = self.slots.audio_editor.asked.take();
+        match (actions.sample_row.or(asked), row_clip) {
             (Some(RowAction::Pick), Some(key)) => {
                 self.navigate(Nav::Open(Overlay::ClipSamplePicker(key)));
             }

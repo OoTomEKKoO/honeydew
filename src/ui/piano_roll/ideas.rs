@@ -34,6 +34,7 @@ pub(crate) mod rule {
     pub const SMOOTH: u32 = 1 << 13;
     pub const WIDE: u32 = 1 << 14;
     /// All of them.
+    #[cfg(test)]
     pub const ALL: u32 = (1 << 15) - 1;
 }
 use rule::*;
@@ -621,7 +622,7 @@ impl Writer<'_> {
         let reach = b.octaves() * n as f32 / 2.0;
         // The degrees within reach (0 the tonic), in the range of the keys.
         let floor = if b.has(ROOM) { 48 } else { 12 };
-        let mut lo = -reach.ceil() as i32;
+        let mut lo = (-reach.ceil()) as i32;
         let mut hi = reach.ceil() as i32;
         while self.key(lo) < floor && lo < 60 {
             lo += 1;
@@ -883,8 +884,8 @@ impl Writer<'_> {
     }
 }
 
-/// The notes of `idea` for `brief` in `at` (module docs), sorted.
-pub(crate) fn write(brief: &Brief, idea: &Idea, at: Place) -> Vec<Event> {
+/// The notes of `idea` for `brief` in `at` (module docs), sorted: the chords', the melody's and the bass's.
+pub(crate) fn write(brief: &Brief, idea: &Idea, at: Place) -> [Vec<Event>; 3] {
     let offs = scale_offsets(at.scale.1);
     let bars = usize::from(brief.bars.max(1));
     let mut degrees: Vec<u8> = (0..bars)
@@ -912,21 +913,31 @@ pub(crate) fn write(brief: &Brief, idea: &Idea, at: Place) -> Vec<Event> {
         offs,
         degrees,
     };
-    let mut out = Vec::new();
+    let mut out: [Vec<Event>; 3] = Default::default();
     match at.mine {
         Some(mine) => {
             let end = bars as f64 * at.bpb * f64::from(PPQ);
             let mine = mine.iter().filter(|e| span(e).is_some_and(|n| n.0 < end));
-            out.extend(mine.copied());
+            out[MELODY].extend(mine.copied());
         }
-        None if brief.parts[MELODY] => out.extend(writer.melody()),
+        None if brief.parts[MELODY] => out[MELODY] = writer.melody(),
         None => {}
     }
     if brief.parts[CHORDS] {
-        out.extend(writer.chords());
+        out[CHORDS] = writer.chords();
     }
     if brief.parts[BASS] {
-        out.extend(writer.bass());
+        out[BASS] = writer.bass();
     }
-    sorted(out)
+    out.map(sorted)
 }
+
+/// The lowest and the highest key the melody's curve reaches.
+pub(crate) fn reach(brief: &Brief, scale: (u8, u16)) -> (f32, f32) {
+    let base = 60.0 + f32::from(scale.0) + 12.0 * f32::from(brief.octave);
+    let half = 6.0 * brief.octaves();
+    (base - half, base + half)
+}
+
+#[cfg(test)]
+mod tests;

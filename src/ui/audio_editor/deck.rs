@@ -1,0 +1,404 @@
+//! The audio editor in the studio gear look (owner, `prototypes/midi/2_audio_editor.png`): the lower block with `CLIP`,
+//! `WARP` and `SLICE` ([`crate::ui::block`], as the drum editor and the piano roll have it), and over it the sound as the
+//! gear's bars, lit where it has just played.
+//!
+//! The block shows what the audio clip's panel under the transport bar has ([`crate::ui::sample_row`]), which it takes
+//! the place of: it draws from the same [`Row`] and asks the app for the same [`RowAction`]s.
+
+use eframe::egui::{Align2, Color32, Id, Painter, Pos2, Rect, Stroke, Ui, pos2, vec2};
+
+use super::{AudioEditor, LANES, Peaks, Wave};
+use crate::metrics::Metrics;
+use crate::sample_cache::Waveform;
+use crate::song::PPQ;
+use crate::song::points::Point;
+use crate::ui::UiCtx;
+use crate::ui::automation::geom::Frame;
+use crate::ui::block::{self, Key, Knob};
+use crate::ui::clips::TimeAxis;
+use crate::ui::sample_row::{Ctl, Page, Row, RowAction, level_text, pan_text, speed_text};
+use crate::ui::step_seq::deck::Split;
+use crate::ui::widgets::gear;
+use honeydew_audio::clip_edit::ClipEdit;
+
+/// The height the editor opens at with its block, in U: the ruler, a good stretch of sound and the whole page.
+pub(crate) const BLOCK_FIT: f32 = 21.5;
+const TABS: [&str; 3] = ["CLIP", "WARP", "SLICE"];
+/// The first of [`LANES`] that is a page.
+const PAGES: usize = 3;
+/// How far apart the bars of the sound stand, and how long the light behind the playhead is, in U.
+const STEP: f32 = 0.19;
+const LIGHT: f32 = 2.6;
+
+/// What the view gives the editor's block each frame, and what the block asks of the app.
+#[derive(Debug, Default)]
+pub(crate) struct Desk {
+    /// The clip's values and its sample's name; `None`: the editor is the classic one, without a block.
+    pub row: Option<(Row<'static>, String)>,
+    pub side: bool,
+    pub asked: Option<RowAction>,
+    /// `LOOP`: the clip is the song's play loop, or shall (not) be.
+    pub looped: bool,
+    pub set_loop: Option<bool>,
+}
+
+impl AudioEditor {
+    /// Draws the block in `split`; its tabs and its lane keys pick the editor's lane.
+    pub(super) fn deck(&mut self, ui: &mut Ui, cx: &UiCtx, id: Id, split: Split, ink: Color32) {
+        let Some((row, name)) = self.desk.row.clone() else {
+            return;
+        };
+        let page = self.lane.saturating_sub(PAGES - 1);
+        self.block.page = page;
+        let label = match row.page {
+            Page::Warp(w) => format!("{} hits", w.hits),
+            Page::Slice(s) => match (self.tools.picked, s.count) {
+                (Some(i), n) if s.picked.is_some() => format!("Slice {} of {n}", i + 1),
+                (_, 1) => "1 slice".to_owned(),
+                (_, n) => format!("{n} slices"),
+            },
+            Page::Clip if name.is_empty() => "No sample".to_owned(),
+            Page::Clip => name,
+        };
+        self.block
+            .tabs(ui, cx, (id.with("block"), split), &TABS, &label, ink);
+        if self.block.page != page {
+            self.lane = match self.block.page {
+                0 => self.envelope,
+                k => PAGES - 1 + k,
+            };
+        }
+        let Some(rect) = split.page else {
+            return;
+        };
+        let outer = ui.clip_rect();
+        ui.set_clip_rect(outer.intersect(rect));
+        self.page(ui, cx, (id, rect), row, ink);
+        ui.set_clip_rect(outer);
+    }
+
+    /// The page: a row of keys, the knobs, a row of keys. A page whose row has not come yet (its tab was tapped in this
+    /// frame) has none.
+    fn page(&mut self, ui: &mut Ui, cx: &UiCtx, (id, rect): (Id, Rect), row: Row, ink: Color32) {
+        let m = cx.m;
+        let mut room = block::area(rect, m);
+        let foot = block::row(&mut room, block::KEYS_H, m);
+        let turn = block::row(&mut room, block::KNOBS_H, m);
+        let head = block::row(&mut room, block::KEYS_H, m);
+        let keys = |ui: &mut Ui, name: &str, rect: Rect, ctls: &[(Ctl, Key)]| {
+            let keys: Vec<Key> = ctls.iter().map(|c| c.1).collect();
+            block::keys(ui, cx, (id.with(name), rect), &keys, ink).map(|(k, _)| ctls[k].0)
+        };
+        let of = |ctl: Ctl| {
+            let (name, on, enabled) = row.button(ctl);
+            let key = Key {
+                disabled: !enabled,
+                ..Key::lit(name, on)
+            };
+            (ctl, key)
+        };
+        let tapped = match row.page {
+            Page::Clip => {
+                // The curve that is drawn over the sound.
+                let lane = |k: usize, name| (Ctl::Pick, Key::lit(name, self.lane == k));
+                let lanes = [lane(0, "LEVEL"), lane(1, "PAN"), lane(2, "SPEED")];
+                let cells: Vec<Key> = lanes.iter().map(|l| l.1).collect();
+                if let Some((k, _)) = block::keys(ui, cx, (id.with("lanes"), head), &cells, ink) {
+                    self.lane = k;
+                    self.envelope = k;
+                }
+                let load = (Ctl::Pick, Key::new("LOAD"));
+                let looped = (Ctl::All, Key::lit("LOOP", self.desk.looped));
+                let foot_keys = [load, of(Ctl::Rev), of(Ctl::Normalize), looped];
+                let tapped = keys(ui, "clip foot", foot, &foot_keys);
+                // `LOOP` is the song's, not the clip's.
+                if tapped == Some(Ctl::All) {
+                    self.desk.set_loop = Some(!self.desk.looped);
+                }
+                tapped.filter(|c| *c != Ctl::All)
+            }
+            Page::Warp(w) => {
+                let mode = (Ctl::Mode, Key::of("MODE", w.mode.name()));
+                let head_keys = [mode, of(Ctl::Sync), of(Ctl::FitBars), of(Ctl::ToBeat)];
+                let all = (
+                    Ctl::PinAll,
+                    Key {
+                        disabled: w.hits == 0,
+                        ..Key::new("PIN ALL")
+                    },
+                );
+                keys(ui, "warp head", head, &head_keys).or(keys(
+                    ui,
+                    "warp foot",
+                    foot,
+                    &[all, of(Ctl::Unpin), of(Ctl::ClearWarp)],
+                ))
+            }
+            Page::Slice(s) => {
+                let cut = match s.grid {
+                    true => (Ctl::CutHits, Key::of("CUT AT", "Grid")),
+                    false => (Ctl::CutGrid, Key::of("CUT AT", "Hits")),
+                };
+                // What works on one slice waits until one is picked.
+                let one = |ctl: Ctl| {
+                    let (ctl, key) = of(ctl);
+                    let disabled = key.disabled || s.picked.is_none();
+                    (ctl, Key { disabled, ..key })
+                };
+                let head_keys = [
+                    cut,
+                    one(Ctl::Split),
+                    one(Ctl::Join),
+                    one(Ctl::SliceMute),
+                    of(Ctl::Reset),
+                ];
+                let (_, dice) = of(Ctl::Dice);
+                let shuffle = Key {
+                    name: "SHUFFLE",
+                    ..dice
+                };
+                let foot_keys = [
+                    one(Ctl::SliceRev),
+                    (Ctl::Dice, shuffle),
+                    of(Ctl::ToClips),
+                    of(Ctl::ToPads),
+                ];
+                let head = keys(ui, "slice head", head, &head_keys);
+                head.or(keys(ui, "slice foot", foot, &foot_keys))
+            }
+        };
+        if let Some(ctl) = tapped {
+            self.desk.asked = Some(match ctl {
+                Ctl::Pick => RowAction::Pick,
+                Ctl::Rev | Ctl::Sync => RowAction::Set {
+                    ctl,
+                    v: if row.button(ctl).1 { 0.0 } else { 1.0 },
+                    done: true,
+                },
+                _ => RowAction::Tap(ctl),
+            });
+        }
+
+        let ctls: &[Ctl] = match row.page {
+            Page::Clip => &[Ctl::Level, Ctl::Pan, Ctl::Speed, Ctl::Pitch],
+            Page::Warp(_) => &[Ctl::Tighten, Ctl::Swing, Ctl::Sens, Ctl::Bpm],
+            Page::Slice(s) if s.grid => &[
+                Ctl::SliceGain,
+                Ctl::SlicePitch,
+                Ctl::SliceRepeat,
+                Ctl::SliceDecay,
+                Ctl::CutStep,
+            ],
+            Page::Slice(_) => &[
+                Ctl::SliceGain,
+                Ctl::SlicePitch,
+                Ctl::SliceRepeat,
+                Ctl::SliceDecay,
+                Ctl::Sens,
+            ],
+        };
+        let says: Vec<_> = (ctls.iter())
+            .map(|&ctl| {
+                move |v: f32| match (ctl, row.page) {
+                    // The hits it finds, the slices it makes: the count is what is looked for.
+                    (Ctl::Sens, Page::Warp(w)) => w.hits.to_string(),
+                    (Ctl::Sens, Page::Slice(s)) => s.count.to_string(),
+                    (Ctl::CutStep, _) => row.step_name(v),
+                    _ => row.text(ctl, v),
+                }
+            })
+            .collect();
+        let one = matches!(row.page, Page::Slice(s) if s.picked.is_none());
+        let cells: Vec<Knob> = (ctls.iter().zip(&says))
+            .map(|(&ctl, text)| Knob {
+                name: match ctl {
+                    Ctl::Sens => "HITS",
+                    _ => row.name_of(ctl),
+                },
+                value: row.get(ctl),
+                default: row.default_of(ctl),
+                text,
+                steps: row.steps_of(ctl),
+                off: one && !matches!(ctl, Ctl::Sens | Ctl::CutStep),
+            })
+            .collect();
+        let id = id.with(("knobs", self.lane.max(PAGES - 1)));
+        let turned = block::knobs(ui, cx, (id, turn), &cells, ink, false);
+        // The one last turned is let go of a frame after its last value.
+        let last = id.with("last");
+        if let Some((k, v)) = turned.to {
+            self.desk.asked = Some(RowAction::Set {
+                ctl: ctls[k],
+                v,
+                done: turned.done,
+            });
+            ui.data_mut(|d| d.insert_temp(last, k));
+        } else if turned.done {
+            let k = ui.data(|d| d.get_temp::<usize>(last)).unwrap_or(0);
+            let ctl = ctls[k.min(ctls.len() - 1)];
+            self.desk.asked = Some(RowAction::Set {
+                ctl,
+                v: row.get(ctl),
+                done: true,
+            });
+        }
+    }
+}
+
+/// The scale at the left of the grid: what the curve's heights are, for `lane`.
+pub(super) fn scale(painter: &Painter, cx: &UiCtx, f: &Frame, lane: usize) {
+    let m = cx.m;
+    painter.rect_filled(f.column, 0.0, gear::shade(cx, -0.5));
+    let level = |db: f32| ((db + 60.0) / 66.0).powf(1.0 / 0.6);
+    let marks: Vec<(f32, String)> = match lane {
+        0 => ([6.0, 0.0, -6.0, -12.0, -24.0].iter())
+            .map(|&db| (level(db), format!("{db:+.0}").replace("+0", "0")))
+            .collect(),
+        1 => vec![(1.0, "R".into()), (0.5, "C".into()), (0.0, "L".into())],
+        2 => vec![(1.0, "+24".into()), (0.5, "0".into()), (0.0, "-24".into())],
+        _ => return,
+    };
+    let v = f.value;
+    for (at, text) in marks {
+        let y = v.bottom() - at * v.height();
+        let line = Stroke::new(m.t() * 0.5, gear::ink(cx, 0.25));
+        painter.hline(f.column.right() - m.u(0.22)..=f.column.right(), y, line);
+        let room = Rect::from_center_size(
+            pos2(f.column.center().x - m.u(0.1), y),
+            vec2(m.u(1.1), m.u(0.5)),
+        );
+        gear::label(
+            painter,
+            cx,
+            room,
+            Align2::RIGHT_CENTER,
+            &text,
+            7,
+            gear::ink(cx, 0.5),
+        );
+    }
+}
+
+/// How loud the sound is at content tick `at` by the level's `points`, against what it is without any: 1 at 0 dB.
+fn through(points: &[Point], at: f64, max: f32) -> f32 {
+    let value = |p: &Point| f32::from(p.value) / max;
+    let next = points.partition_point(|p| f64::from(p.tick) <= at);
+    let v = match (next.checked_sub(1).map(|i| &points[i]), points.get(next)) {
+        (Some(a), Some(b)) => {
+            let k = (at - f64::from(a.tick)) / f64::from(b.tick - a.tick).max(1.0);
+            value(a) + (value(b) - value(a)) * k as f32
+        }
+        (Some(p), None) | (None, Some(p)) => value(p),
+        (None, None) => return 1.0,
+    };
+    match v > 0.0 {
+        true => 10f32.powf((66.0 * v.powf(0.6) - 60.0) / 20.0).min(1.0),
+        false => 0.0,
+    }
+}
+
+/// The sound as the gear's bars: standing on the content's time, so that they go along as it scrolls; quiet where the
+/// level's `points` (of `max`) take it away, bright behind the playhead at `played` while the song goes.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn bars(
+    painter: &Painter,
+    m: &Metrics,
+    peaks: &mut Peaks,
+    (f, axis): (&Frame, TimeAxis),
+    (source, wave, edit): (&Waveform, Wave, Option<&ClipEdit>),
+    (points, max): (&[Point], u16),
+    (ink, light): (Color32, Color32),
+    played: Option<f32>,
+) {
+    let step = m.u(STEP);
+    let first = ((f.grid.left() - axis.origin) / step).floor().max(0.0);
+    let count = ((f.grid.right() - axis.origin) / step).ceil() - first;
+    if count <= 0.0 {
+        return;
+    }
+    let bpp = f64::from(step / axis.beat_w);
+    let left = f64::from(first) * bpp;
+    let cols = peaks.get(source, (wave, edit), left, bpp, count as usize);
+    let (cy, half, w) = (f.value.center().y, 0.5 * f.value.height(), 0.58 * step);
+    let end = wave.end();
+    for i in 0..count as usize {
+        let beat = left + (i as f64 + 0.5) * bpp;
+        if beat < 0.0 || beat >= end {
+            continue;
+        }
+        let peak = (cols.iter().filter_map(|c| c.get(i)))
+            .fold(0.0f32, |p, &(low, high)| p.max(high).max(-low));
+        let x = axis.origin + (first + i as f32 + 0.5) * step;
+        let bar = |h: f32, color: Color32| {
+            let r = Rect::from_center_size(pos2(x, cy), vec2(w, 2.0 * h.max(0.5 * w)));
+            painter.rect_filled(r, 0.5 * w, color);
+        };
+        let whole = peak.min(1.0) * half;
+        let heard = whole * through(points, beat * f64::from(PPQ), f32::from(max));
+        if whole - heard > 0.5 {
+            bar(whole, ink.gamma_multiply(0.22));
+        }
+        let glow = played.map_or(0.0, |p| {
+            let behind = (p - x) / m.u(LIGHT);
+            if (0.0..1.0).contains(&behind) {
+                (1.0 - behind).powi(2)
+            } else {
+                0.0
+            }
+        });
+        bar(heard, gear::mix(ink, light, 0.85 * glow));
+    }
+}
+
+/// What the curve's point at `at` is worth, in a small plate beside it.
+pub(super) fn bubble(painter: &Painter, cx: &UiCtx, f: &Frame, at: Pos2, lane: usize, v: f32) {
+    let m = cx.m;
+    let (name, text) = match lane {
+        0 => ("LEVEL", level_text(v)),
+        1 => ("PAN", pan_text(v)),
+        _ => ("SPEED", speed_text(v)),
+    };
+    let size = vec2(m.u(4.4), m.u(1.0));
+    let g = f.grid;
+    let low = at.y + m.u(1.7) + size.y < g.bottom();
+    let y = if low {
+        at.y + m.u(1.3)
+    } else {
+        at.y - m.u(1.3)
+    };
+    let x = at.x.clamp(
+        g.left() + size.x / 2.0,
+        (g.right() - size.x / 2.0).max(g.left() + size.x / 2.0),
+    );
+    let r = Rect::from_center_size(pos2(x, y), size);
+    gear::plate(painter, cx, r, m.u(0.2));
+    let ink = gear::ink(cx, 1.0);
+    gear::label(
+        painter,
+        cx,
+        r,
+        Align2::CENTER_CENTER,
+        &format!("{name} {text}"),
+        8,
+        ink,
+    );
+}
+
+/// The tab of a fade handle, over the end of the fade-in (`out`: the start of the fade-out), reaching into the clip.
+pub(super) fn fade_tab(at: Pos2, out: bool, m: &Metrics) -> Rect {
+    let size = vec2(m.u(2.3), m.u(0.72));
+    let from = match out {
+        false => at.x - m.u(0.42),
+        true => at.x + m.u(0.42) - size.x,
+    };
+    Rect::from_min_size(pos2(from, at.y - m.u(0.55)), size)
+}
+
+pub(super) fn paint_fade_tab(painter: &Painter, cx: &UiCtx, r: Rect, out: bool) {
+    gear::raised(painter, cx, r, None);
+    let text = if out { "FADE OUT" } else { "FADE IN" };
+    let ink = gear::ink(cx, 0.95);
+    gear::label(painter, cx, r, Align2::CENTER_CENTER, text, 7, ink);
+}
+
+const _: () = assert!(LANES.len() == PAGES + 2);

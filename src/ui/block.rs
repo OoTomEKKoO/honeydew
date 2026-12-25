@@ -45,10 +45,6 @@ impl Block {
         self.frame.on
     }
 
-    pub fn side(&self) -> bool {
-        self.frame.side
-    }
-
     /// The page's height and the least it works in, in U, and its share of a lower editor.
     pub fn size(&mut self, tall: f32, least: f32, share: f32) {
         self.frame.size = PageSize { tall, least, share };
@@ -57,12 +53,6 @@ impl Block {
     /// The editor opens: the block stands unfolded, however it was left.
     pub fn opened(&mut self) {
         self.frame.opened();
-    }
-
-    /// Shows page `page`, unfolded, in an editor `h` points tall.
-    pub fn show_page(&mut self, page: usize, h: f32) {
-        self.page = page;
-        self.frame.fold(true, h);
     }
 
     /// `editor` split for the block, its page moved on its way; `None` while the editor has none.
@@ -150,6 +140,10 @@ pub(crate) struct Knob<'a> {
     pub value: f32,
     pub default: f32,
     pub text: &'a dyn Fn(f32) -> String,
+    /// It clicks from one of this many values to the next.
+    pub steps: Option<usize>,
+    /// It has nothing to turn now.
+    pub off: bool,
 }
 
 /// What a finger did on a row of knobs: which one it turned to which value, and whether it let go in this frame.
@@ -175,7 +169,8 @@ pub(crate) fn knobs(
     for (k, (knob, cell)) in knobs.iter().zip(cells).enumerate() {
         let c = Control {
             gear: true,
-            disabled,
+            disabled: disabled || knob.off,
+            steps: knob.steps,
             value_text: true,
             menu: widgets::ParamMenu::Unbound,
             label_color: Some(gear::ink(cx, 0.72)),

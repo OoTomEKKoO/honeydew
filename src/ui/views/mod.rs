@@ -632,6 +632,7 @@ impl Slots {
     ) -> Option<f32> {
         match view {
             View::DrumEditor(c) => Some(self.drum_editor.fit_height(song, c, m)),
+            View::AudioEditor(_) if styled => Some(m.u(crate::ui::audio_editor::deck::BLOCK_FIT)),
             View::PianoRoll(_) if styled => Some(m.u(crate::ui::piano_roll::BLOCK_FIT)),
             _ => None,
         }

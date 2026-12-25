@@ -32,7 +32,19 @@ pub struct State {
 impl State {
     /// Opens the `Generate` panel of `channel`'s roll from the transport bar's GENERATE button (PR #87). A channel
     /// with no roll yet gets one; a second tap writes another progression.
-    pub(crate) fn open_generate(&mut self, ctx: &egui::Context, song: &Song, channel: usize) {
+    pub(crate) fn open_generate(
+        &mut self,
+        ctx: &egui::Context,
+        song: &Song,
+        channel: usize,
+        styled: bool,
+    ) {
+        // The app's look has a page for it in the roll's block.
+        if styled {
+            self.block.page = crate::ui::piano_roll::GENERATE_PAGE;
+            self.block.opened();
+            return ctx.request_repaint();
+        }
         let roll =
             (self.rolls.entry(channel)).or_insert_with(|| PianoRoll::for_channel(song, channel));
         roll.open_generate(ctx);
@@ -76,9 +88,11 @@ pub fn show(state: &mut State, ui: &mut egui::Ui, app: &mut AppCtx, channel: usi
     roll.snap.size = app.settings.grid_size;
     // And the graph lane tab's place (PR #87).
     roll.graph_tab_shift = app.settings.graph_tab_shift;
+    roll.my_rules = app.settings.my_rules;
     std::mem::swap(&mut roll.block, &mut state.block);
     let actions = roll.show(ui, app.regions.editor, &app.cx, app.song, &opts);
     std::mem::swap(&mut roll.block, &mut state.block);
+    app.settings.my_rules = roll.my_rules;
     [app.settings.velocity_snap, app.settings.pan_snap] = roll.value_snap;
     app.settings.grid_size = roll.snap.size;
     app.settings.graph_tab_shift = roll.graph_tab_shift;

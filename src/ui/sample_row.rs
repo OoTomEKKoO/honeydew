@@ -72,6 +72,8 @@ pub enum Ctl {
     Sync,
     FitBars,
     ToBeat,
+    /// The block's `PIN ALL` ([`crate::ui::audio_editor`]): a marker on every hit.
+    PinAll,
     Unpin,
     Mode,
     ClearWarp,
@@ -180,7 +182,7 @@ impl<'a> Row<'a> {
     }
 
     /// Field `ctl`'s value, 0 … 1 (a button has none).
-    fn get(self, ctl: Ctl) -> f32 {
+    pub(crate) fn get(self, ctl: Ctl) -> f32 {
         let warp = match self.page {
             Page::Warp(w) => w,
             _ => WarpRow::default(),
@@ -210,6 +212,30 @@ impl<'a> Row<'a> {
             Ctl::SliceDecay => s.decay,
             _ => 0.0,
         }
+    }
+
+    /// Field `ctl`'s name, its value `v` as text, its default and its steps.
+    pub(crate) fn name_of(self, ctl: Ctl) -> &'static str {
+        name(self, ctl)
+    }
+
+    pub(crate) fn text(self, ctl: Ctl, v: f32) -> String {
+        text(self, ctl, v)
+    }
+
+    /// `EVERY`'s step alone.
+    pub(crate) fn step_name(self, v: f32) -> String {
+        CUT_STEPS[crate::params::menu_index(v, CUT_STEPS.len())]
+            .1
+            .to_owned()
+    }
+
+    pub(crate) fn default_of(self, ctl: Ctl) -> f32 {
+        standing(ctl, self.get(ctl)).0
+    }
+
+    pub(crate) fn steps_of(self, ctl: Ctl) -> Option<usize> {
+        standing(ctl, 0.0).1
     }
 
     /// The panel's controls: the buttons' row and the fields' row, each with its share of the width.
@@ -265,7 +291,7 @@ impl<'a> Row<'a> {
     }
 
     /// Button `ctl`'s name, whether it is lit and whether it takes a tap.
-    fn button(self, ctl: Ctl) -> (&'static str, bool, bool) {
+    pub(crate) fn button(self, ctl: Ctl) -> (&'static str, bool, bool) {
         let (mut picked, mut warped) = (false, false);
         if let Page::Warp(w) = self.page {
             (picked, warped) = (w.picked, w.warped);
@@ -542,22 +568,7 @@ pub fn show(ui: &mut Ui, cx: &UiCtx, area: Rect, ink: Color32, row: Row) -> Opti
         let fields = !name(row, ctl).is_empty();
         if fields {
             let mut v = row.get(ctl);
-            let (default, steps) = match ctl {
-                Ctl::Level => (DRUM_SLOT_PARAMS[0].default, None),
-                Ctl::Pan | Ctl::Speed => (0.5, None),
-                Ctl::Pitch | Ctl::SlicePitch => (0.5, Some(PITCH_STEPS)),
-                Ctl::CutStep => (
-                    crate::params::menu_value(3, CUT_STEPS.len()),
-                    Some(CUT_STEPS.len()),
-                ),
-                Ctl::SliceRepeat => (0.0, Some(REPEATS.len())),
-                Ctl::SliceGain => (share(GAIN, 0.0), None),
-                Ctl::SliceDecay => (1.0, None),
-                Ctl::Sens => (DEFAULT_SENS, None),
-                // As the field shows it: a tempo has no default but its own.
-                Ctl::Bpm => (v, None),
-                _ => (0.0, None),
-            };
+            let (default, steps) = standing(ctl, v);
             let c = Control {
                 steps,
                 menu: ParamMenu::Unbound,
@@ -634,6 +645,26 @@ pub fn show(ui: &mut Ui, cx: &UiCtx, area: Rect, ink: Color32, row: Row) -> Opti
         }
     }
     action
+}
+
+/// Field `ctl`'s default and its steps; `v` is its value now.
+fn standing(ctl: Ctl, v: f32) -> (f32, Option<usize>) {
+    match ctl {
+        Ctl::Level => (DRUM_SLOT_PARAMS[0].default, None),
+        Ctl::Pan | Ctl::Speed => (0.5, None),
+        Ctl::Pitch | Ctl::SlicePitch => (0.5, Some(PITCH_STEPS)),
+        Ctl::CutStep => (
+            crate::params::menu_value(3, CUT_STEPS.len()),
+            Some(CUT_STEPS.len()),
+        ),
+        Ctl::SliceRepeat => (0.0, Some(REPEATS.len())),
+        Ctl::SliceGain => (share(GAIN, 0.0), None),
+        Ctl::SliceDecay => (1.0, None),
+        Ctl::Sens => (DEFAULT_SENS, None),
+        // As the field shows it: a tempo has no default but its own.
+        Ctl::Bpm => (v, None),
+        _ => (0.0, None),
+    }
 }
 
 /// The Sensitivity a clip starts at.

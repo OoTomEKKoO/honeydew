@@ -311,6 +311,9 @@ pub struct Settings {
     /// note effects play them. On by default.
     #[serde(rename = "midiApplyNoteEffects")]
     pub midi_note_effects: bool,
+    /// The piano roll's `Save as my rules` (`GENERATE`).
+    #[serde(rename = "myRules")]
+    pub(crate) my_rules: Option<crate::ui::piano_roll::ideas::Brief>,
     /// The piano roll graph lane's value snap, `Vel`'s and `Pan`'s (our own keys; #32): off by default.
     #[serde(rename = "pianoRollVelocitySnap")]
     pub velocity_snap: ValueSnap,
@@ -485,6 +488,7 @@ impl Default for Settings {
             sounds_notice_seen: String::new(),
             automation_value_snap: ValueSnap::default(),
             midi_note_effects: true,
+            my_rules: None,
             velocity_snap: ValueSnap::OFF,
             pan_snap: ValueSnap::OFF,
             sample_memory_limit: 0,
@@ -961,6 +965,7 @@ mod tests {
                 grid: crate::ui::automation::value::ValueGrid::Percent(10),
             },
             midi_note_effects: !d.midi_note_effects,
+            my_rules: Some(crate::ui::piano_roll::ideas::Brief::default()),
             velocity_snap: ValueSnap {
                 on: true,
                 grid: crate::ui::automation::value::ValueGrid::Steps,

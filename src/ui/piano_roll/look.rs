@@ -202,7 +202,7 @@ pub(super) fn keys(
 }
 
 /// The Snap key in the ruler's left `cell`: raised while it is on.
-pub(crate) fn snap_key(
+pub(crate) fn snap_face(
     ui: &mut Ui,
     cx: &UiCtx,
     (id, cell): (Id, Rect),

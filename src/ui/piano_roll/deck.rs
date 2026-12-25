@@ -275,6 +275,8 @@ impl PianoRoll {
             value: at[k],
             default: REST[k],
             text: texts[k],
+            steps: None,
+            off: false,
         });
         let turned = block::knobs(ui, cx, (id.with("edit knobs"), knobs), &cells, ink, none);
         if let Some((k, v)) = turned.to {

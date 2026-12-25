@@ -498,3 +498,46 @@ fn the_piano_roll_is_written_as_pictures() {
         roll(r);
     });
 }
+
+/// The piano roll's other pages: the notes' values, the generator with an idea in the clip, its eight ideas and its rules.
+#[test]
+fn the_piano_rolls_pages_are_written_as_pictures() {
+    let page = |r: &mut Rig, page: usize| {
+        r.app.theme.options.roomy_menus = true;
+        r.app.selected_channel = 2;
+        r.app.navigate(Nav::Edit(2));
+        r.app.slots.piano_roll.block.page = page;
+        (0..4).for_each(|_| r.frame(vec![]));
+    };
+    shot("app_roll_values", |r| page(r, 1));
+    shot("app_roll_generate", |r| {
+        page(r, 2);
+        r.app
+            .slots
+            .piano_roll
+            .rolls
+            .get_mut(&2)
+            .unwrap()
+            .try_idea(130, false);
+    });
+    shot("app_roll_eight", |r| {
+        page(r, 2);
+        r.app
+            .slots
+            .piano_roll
+            .rolls
+            .get_mut(&2)
+            .unwrap()
+            .try_idea(130, true);
+    });
+    shot("app_roll_rules", |r| {
+        page(r, 2);
+        let roll = r.app.slots.piano_roll.rolls.get_mut(&2).unwrap();
+        roll.try_idea(130, false);
+        roll.open_rules();
+    });
+    shot("app_roll_generate_side", |r| {
+        r.screen = vec2(1880.0, 860.0);
+        page(r, 2);
+    });
+}

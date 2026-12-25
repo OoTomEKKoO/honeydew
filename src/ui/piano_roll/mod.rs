@@ -135,9 +135,11 @@
 mod compose;
 mod deck;
 mod generate;
+mod generate_page;
 mod humanize;
 pub(crate) mod ideas;
 mod look;
+pub(crate) use look::snap_face;
 pub(crate) mod notes;
 
 use std::hash::{BuildHasher, RandomState};
@@ -182,6 +184,8 @@ const BEAT_U_RANGE: [f32; 2] = [1.0 / 32.0, 32.0];
 const ROW_U: f32 = 0.5;
 /// The loop's row over the ruler.
 const LOOP_H: f32 = 0.9;
+/// The block's page that writes ideas, for the transport's GENERATE.
+pub(crate) const GENERATE_PAGE: usize = deck::GENERATE;
 /// The height the roll opens at with its block, in U: some eighteen rows and the whole page.
 pub(crate) const BLOCK_FIT: f32 = 22.0;
 const ROW_U_RANGE: [f32; 2] = [1.0 / 16.0, 4.0];
@@ -393,6 +397,10 @@ pub struct PianoRoll {
     shape: Option<deck::Shape>,
     /// The loop's row over the ruler.
     band: LoopBand,
+    /// The block's `GENERATE` page.
+    generate: generate_page::Page,
+    /// `Save as my rules`: an app setting, lent by the view as the value snap is.
+    pub(crate) my_rules: Option<ideas::Brief>,
 }
 
 /// A touch on the grid (module docs). Outside a touch, the selection is the one showing.
@@ -449,6 +457,9 @@ enum Menu {
     Slice(Pos2),
     /// What the block's `SCALE` key offers.
     Scale(Pos2),
+    /// What `GENERATE`'s `STYLE` and `KEY` keys offer.
+    Style(Pos2),
+    Key(Pos2),
     /// The note menu in transpose mode, at the same place: the offset so far, and where this drag started.
     Transpose {
         at: Pos2,
@@ -541,6 +552,8 @@ impl PianoRoll {
             block: Default::default(),
             shape: None,
             band: LoopBand::default(),
+            generate: generate_page::Page::new(),
+            my_rules: None,
         }
     }
 
@@ -567,6 +580,8 @@ impl PianoRoll {
                 row_u: self.row_u,
                 graph: self.graph,
                 block: std::mem::take(&mut self.block),
+                generate: self.generate.clone(),
+                my_rules: self.my_rules,
                 remembered: self.remembered,
                 gate: self.gate,
                 keys_down,
@@ -810,7 +825,7 @@ impl PianoRoll {
         paint_grid(&grid_painter, grid, &g, &rows, color, sig, cx);
         // The content tick that sounds now, while the song plays; and where the playhead stands.
         let place = self.playhead_at(song, opts.playhead.saturating_add_signed(opts.lead));
-        let now = place.filter(|_| opts.playing);
+        let now_sounds = place.filter(|_| opts.playing);
         if block {
             let light = ui
                 .ctx()
@@ -832,7 +847,7 @@ impl PianoRoll {
                 (events, &self.selected),
                 &ghosts,
                 past,
-                now,
+                now_sounds,
                 (color, opts.middle_c_is_c4),
                 cx,
             );
@@ -891,7 +906,10 @@ impl PianoRoll {
             let scale = project_scale(song);
             paint_keys(&ui.painter_at(keys), keys, &g, names, scale, cx);
         }
-        let label = self.counted(events);
+        let label = match self.block.page {
+            deck::GENERATE => self.idea_label(),
+            _ => self.counted(events),
+        };
         // The block's `VALUES` page is the graph lane, under the grid's own columns.
         let values = split.filter(|_| self.block.page == deck::VALUES);
         let (lane, g_lane) = match values.and_then(|s| s.page) {
@@ -941,7 +959,7 @@ impl PianoRoll {
             cx,
             split,
             at,
-            place,
+            (place, now_sounds),
             look::calm(color),
             song,
             &mut actions,
@@ -1036,7 +1054,7 @@ impl PianoRoll {
         );
         let snap_center = snap_cell.center();
         if block {
-            match look::snap_key(ui, cx, (id.with("snap"), corner), self.snap.on) {
+            match look::snap_face(ui, cx, (id.with("snap"), corner), self.snap.on) {
                 Some(SnapTouch::Menu) => self.menu = Some(Menu::Snap),
                 Some(SnapTouch::Toggle) => {
                     self.snap.on = !self.snap.on;
@@ -1103,6 +1121,7 @@ impl PianoRoll {
         self.menu = None;
         let mut actions = self.end_touch();
         self.audition(song, None, &mut actions);
+        self.end_evolve(&mut actions);
         let column = column_keys(&std::mem::take(&mut self.keys_down));
         for key in column.into_iter().chain(self.gate.take().map(|g| g.0)) {
             actions.push(PianoRollAction::Note {
@@ -2256,11 +2275,15 @@ impl PianoRoll {
         cx: &UiCtx,
         split: Option<crate::ui::step_seq::deck::Split>,
         (id, grid): (Id, f64),
-        now: Option<f64>,
+        (now, sounds): (Option<f64>, Option<f64>),
         ink: Color32,
         song: &mut Song,
         actions: &mut Vec<PianoRollAction>,
     ) {
+        if split.is_some() {
+            self.evolve(song, sounds, actions);
+            self.rules_sheet(ui, cx, id, ink, song, actions);
+        }
         let Some(page) = split.and_then(|s| s.page) else {
             return;
         };
@@ -2269,13 +2292,19 @@ impl PianoRoll {
         ui.set_clip_rect(outer.intersect(page));
         if self.block.page == deck::EDIT {
             self.edit_page(ui, cx, (id, page), grid, now, ink, song, actions);
+        } else if self.block.page == deck::GENERATE {
+            self.generate_page(ui, cx, (id, page), sounds, ink, song, actions);
         }
         ui.set_clip_rect(outer);
     }
 
     /// The block's page as tall as what it shows.
     fn block_size(&mut self) {
-        self.block.size(8.7, 5.4, 0.46);
+        let [tall, least, share] = match self.block.page {
+            deck::GENERATE => generate_page::SIZE,
+            _ => [8.7, 5.4, 0.46],
+        };
+        self.block.size(tall, least, share);
     }
 
     /// The loop's own row at the editor's top (owner, 25.12.), as the playlist's: the song's play loop in the clip's
@@ -2473,6 +2502,18 @@ impl PianoRoll {
                 if let Some(op) = result.selected {
                     let seed = RandomState::new().hash_one(ctx.input(|i| i.time).to_bits());
                     self.more(op, (at, seed), song, actions);
+                }
+            }
+            Some(menu @ (Menu::Style(at) | Menu::Key(at))) => {
+                let style = matches!(menu, Menu::Style(_));
+                let items = self.pick_items(style, song);
+                let result = popup::show(ctx, id.with("ideas menu"), at, bounds, &items, cx);
+                if result.close {
+                    self.menu = None;
+                    ctx.request_repaint();
+                }
+                if let Some(pick) = result.selected {
+                    self.picked(pick, song, actions);
                 }
             }
             Some(Menu::Transpose { at, offset, from }) => {

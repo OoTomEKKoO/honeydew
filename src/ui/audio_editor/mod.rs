@@ -86,6 +86,7 @@ use crate::ui::widgets::{self, Bar, ItemList, SnapTouch, item_list_index};
 use crate::ui::{UiCtx, gesture, pinch_press, primary_down_live};
 use honeydew_audio::clip_edit::ClipEdit;
 
+pub(crate) mod deck;
 pub mod tools;
 
 use tools::{Scale, Tool, Tools, edit_columns};
@@ -597,6 +598,10 @@ pub struct AudioEditor {
     pub tools: Tools,
     /// The fade handle in the finger.
     fade: Option<FadeDrag>,
+    /// The lower block and what goes in and out of it ([`deck`]); the curve its `CLIP` page last had.
+    pub(crate) block: crate::ui::block::Block,
+    pub(crate) desk: deck::Desk,
+    envelope: usize,
 }
 
 impl AudioEditor {
@@ -670,6 +675,10 @@ impl AudioEditor {
         let (m, c) = (cx.m, &cx.theme.colors);
         let (u, px) = (m.u(1.0), 1.0 / m.ppp());
         let rect = ui.max_rect();
+        self.block.place(self.desk.row.is_some(), self.desk.side);
+        let split = self.block.split(ui, rect, m);
+        let rect = split.map_or(rect, |s| s.above);
+        let gear = split.is_some();
         let f = Frame::new(rect, m);
         let sig = song.time_sig;
         let now = ui.input(|i| i.time);
@@ -680,11 +689,23 @@ impl AudioEditor {
         // 1: the background (the ruler's rect too), and the lane list on `menuFill`.
         let painter = ui.painter_at(rect);
         painter.rect_filled(rect, 0.0, c.background.to_color32());
-        painter.rect_filled(f.column, 0.0, c.menu_fill.to_color32());
         let mut lane = self.lane.min(LANES.len() - 1);
-        let list = ItemList::new(id.with("lanes"), f.column, &LANES, Bar::Right, ink);
-        item_list_index(ui, cx, &list, &mut lane);
-        self.lane = lane;
+        if let Some(split) = split {
+            self.lane = lane;
+            deck::scale(&painter, cx, &f, lane);
+            let ink = crate::ui::drums::calm(ink);
+            self.deck(ui, cx, id, split, ink);
+        } else {
+            painter.rect_filled(f.column, 0.0, c.menu_fill.to_color32());
+            let list = ItemList::new(id.with("lanes"), f.column, &LANES, Bar::Right, ink);
+            item_list_index(ui, cx, &list, &mut lane);
+            self.lane = lane;
+        }
+        let ink = if gear {
+            crate::ui::drums::calm(ink)
+        } else {
+            ink
+        };
 
         // The selection follows the clip, the lane and their points.
         // A page has no envelope of its own: a region op takes the volume's along.
@@ -833,7 +854,31 @@ impl AudioEditor {
 
         // 2 … 7 over the grid.
         let gp = ui.painter_at(f.grid);
-        if let (Some(s), Some(w)) = (source, wave) {
+        let drawn = region::playhead_tick(Some(clip), t.tick.saturating_add_signed(t.lead))
+            .map(|p| geom::playhead(p, loop_beats * f64::from(PPQ)));
+        if let (true, Some(s), Some(w)) = (gear, source, wave) {
+            let vol = PointKey::Envelope(0);
+            // The level as a finger draws it now.
+            let level = match &self.gesture {
+                Gesture::Points(Move {
+                    preview: Some((p, _)),
+                    ..
+                }) if self.lane == 0 => p.clone(),
+                _ => points::points(clip, vol),
+            };
+            let played = drawn.filter(|_| t.playing).map(|tick| axis.x(tick));
+            let light = c.text.to_color32();
+            deck::bars(
+                &gp,
+                m,
+                &mut self.peaks,
+                (&f, axis),
+                (s, w, edit.as_ref()),
+                (&level, vol.max()),
+                (ink, light),
+                played,
+            );
+        } else if let (Some(s), Some(w)) = (source, wave) {
             let tint = mix(c.text, color, 1.0 - WAVE_TEXT).to_color32();
             let fill = tint.gamma_multiply(WAVE_ALPHA);
             self.paint_wave(&gp, &f, axis, s, (w, edit.as_ref()), fill, m);
@@ -844,7 +889,12 @@ impl AudioEditor {
         for (tick, w) in grid_lines(t0.max(0.0), t1, axis.beat_w, u, sig, MARK_GAP, size) {
             let x = m.floor_px(axis.x(tick)) - (w / 2.0).floor() * px;
             let r = Rect::from_x_y_ranges(x..=x + w * px, f.grid.y_range());
-            gp.rect_filled(r, 0.0, control);
+            let line = if gear {
+                Color32::from_white_alpha(14)
+            } else {
+                control
+            };
+            gp.rect_filled(r, 0.0, line);
         }
         let line_w = LINE_PX * px;
         let menu = c.menu_fill.to_color32();
@@ -895,7 +945,7 @@ impl AudioEditor {
             (self.tools).paint(&gp, cx, tool, plan, place, (s, w), snap, (ink, tempo));
         }
         if self.lane == 0 && slot.is_some() {
-            paint_fades(&gp, cx, &f, axis, clip, fades);
+            paint_fades(&gp, cx, &f, axis, clip, fades, gear);
         }
         let shown = match &self.gesture {
             Gesture::Points(Move {
@@ -960,7 +1010,12 @@ impl AudioEditor {
 
         // The ruler, its range and region menu, and the playhead.
         let rp = ui.painter_at(f.time);
-        timeline::ruler(&rp, f.time, f.time, axis.origin, axis.beat_w, sig, cx);
+        if gear {
+            crate::ui::widgets::gear::plate(&rp, cx, f.time, 0.0);
+            timeline::song_marks(&rp, f.time, axis, sig, cx);
+        } else {
+            timeline::ruler(&rp, f.time, f.time, axis.origin, axis.beat_w, sig, cx);
+        }
         let playhead =
             region::playhead_tick(Some(clip), t.tick).map(|p| geom::playhead(p, loop_ticks));
         let ruler = RangeRuler {
@@ -1006,8 +1061,6 @@ impl AudioEditor {
         // Clipped at the value column's right edge: at beat 0 the line's left half shows in the t gap. While the knob
         // is dragged, the line and the disc follow the finger.
         let line = ui.painter_at(f.grid.with_min_x(f.column.right()));
-        let drawn = region::playhead_tick(Some(clip), t.tick.saturating_add_signed(t.lead))
-            .map(|p| geom::playhead(p, loop_ticks));
         let x = (self.knob).line_x(
             ui,
             m,
@@ -1026,7 +1079,19 @@ impl AudioEditor {
             self.quiet = false;
             self.commit(at, key, new, sel, Anim::Pop, now, &mut out);
         }
-        self.snap_button(ui, id, f.snap, ink, cx);
+        if gear {
+            let key = (id.with("snap"), f.snap);
+            match crate::ui::piano_roll::snap_face(ui, cx, key, self.snap.on) {
+                Some(SnapTouch::Menu) => self.snap_menu = true,
+                Some(SnapTouch::Toggle) => {
+                    self.snap.on = !self.snap.on;
+                    crate::haptics::toggle(ui.ctx(), self.snap.on);
+                }
+                None => {}
+            }
+        } else {
+            self.snap_button(ui, id, f.snap, ink, cx);
+        }
         // The playhead knob over them all, the Snap button too, which it overhangs at beat 0 (the playhead line's
         // z-order), and whose touches it takes there while it shows, as the playlist's.
         self.knob.armed = t.armed;
@@ -1338,7 +1403,10 @@ impl AudioEditor {
             && clip.file.sample.is_some()
             && let Some(at) = pos
             && let Some(handles) = fade_handles(f, axis, clip, clip.fades(), m)
-            && let Some(i) = (handles.iter()).position(|h| h.distance(at) <= m.u(FADE_REACH))
+            && let Some(i) = (0..2).find(|&i| match self.block.on() {
+                true => (deck::fade_tab(handles[i], i == 1, m).expand(m.u(0.35))).contains(at),
+                false => handles[i].distance(at) <= m.u(FADE_REACH),
+            })
         {
             let from = clip.fades();
             self.fade = Some(FadeDrag {
@@ -1493,13 +1561,43 @@ impl AudioEditor {
         let (m, text) = (cx.m, cx.theme.colors.text.to_color32());
         let px = 1.0 / m.ppp();
         let on = |i: usize| sel.get(i) == Some(&true);
-        let seg = |i: usize| if on(i) || on(i + 1) { text } else { ink };
+        let gear = self.block.on();
+        let seg = |i: usize| match gear || on(i) || on(i + 1) {
+            true => text,
+            false => ink,
+        };
         curve(painter, f, axis, pts, max, LINE_PX * px, seg);
         let k = self.anim_scale(now);
         for (i, p) in pts.iter().enumerate() {
             let centre = pos2(axis.x(p.tick.into()), f.point_y(p.value, max));
             let r = m.u(POINT_R) * if on(i) { k } else { 1.0 };
+            if self.block.on() {
+                let dark = crate::ui::widgets::gear::shade(cx, -0.45);
+                let fill = if on(i) { ink } else { dark };
+                let rim = Stroke::new(m.u(0.07), if on(i) { text } else { ink });
+                painter.circle(centre, r * 1.35, fill, rim);
+                continue;
+            }
             painter.circle_filled(centre, r, if on(i) { text } else { ink });
+        }
+        // The point in the finger says what it is worth.
+        if gear
+            && let Gesture::Points(Move {
+                bound: Some((i, _)),
+                preview: Some(_),
+                ..
+            }) = &self.gesture
+            && let Some(p) = pts.get(*i)
+        {
+            let at = pos2(axis.x(p.tick.into()), f.point_y(p.value, max));
+            deck::bubble(
+                painter,
+                cx,
+                f,
+                at,
+                self.lane,
+                f32::from(p.value) / f32::from(max),
+            );
         }
         let Some(bx) = self.sel_box(f, axis, pts, sel, max) else {
             return;
@@ -1671,7 +1769,15 @@ fn fade_handles(
 }
 
 /// The fades: what they take of the sound shaded, over their slope (which the envelope draws), and a handle at each.
-fn paint_fades(p: &Painter, cx: &UiCtx, f: &Frame, axis: TimeAxis, clip: &Clip, fades: (u32, u32)) {
+fn paint_fades(
+    p: &Painter,
+    cx: &UiCtx,
+    f: &Frame,
+    axis: TimeAxis,
+    clip: &Clip,
+    fades: (u32, u32),
+    gear: bool,
+) {
     let (m, colors) = (cx.m, &cx.theme.colors);
     let Some(handles) = fade_handles(f, axis, clip, fades, m) else {
         return;
@@ -1702,6 +1808,11 @@ fn paint_fades(p: &Painter, cx: &UiCtx, f: &Frame, axis: TimeAxis, clip: &Clip, 
             ];
             let shade = back.gamma_multiply(0.65);
             p.add(Shape::convex_polygon(corners, shade, Stroke::NONE));
+        }
+        if gear {
+            let out = handle == handles[1];
+            deck::paint_fade_tab(p, cx, deck::fade_tab(handle, out, m), out);
+            continue;
         }
         p.circle_filled(handle, m.u(FADE_R), text);
         // Two short bars: it is pulled sideways.
