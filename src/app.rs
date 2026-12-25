@@ -3414,6 +3414,7 @@ mod tests {
     mod audio_edit;
     mod automation;
     mod automation_editor;
+    mod blocks;
     mod chrome;
     mod demo_songs;
     mod drumsets;

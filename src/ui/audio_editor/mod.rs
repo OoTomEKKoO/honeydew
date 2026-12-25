@@ -676,6 +676,7 @@ impl AudioEditor {
         let (u, px) = (m.u(1.0), 1.0 / m.ppp());
         let rect = ui.max_rect();
         self.block.place(self.desk.row.is_some(), self.desk.side);
+        self.block.size(7.1, 5.4, 0.46);
         let split = self.block.split(ui, rect, m);
         let rect = split.map_or(rect, |s| s.above);
         let gear = split.is_some();

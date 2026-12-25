@@ -1,0 +1,222 @@
+//! The lower blocks of the piano roll and the audio editor in the app's look: what their knobs and keys do to the song,
+//! each one undo step. The pictures go to `target/preview/`.
+
+use super::*;
+use crate::app::tests::audio_tools::{picture, rig_on};
+use crate::app::tests::pictures;
+use crate::song::Event;
+use crate::ui::sample_row::RowAction;
+
+/// The piano roll of the pictures' synth track (2) with the block on page `page`.
+fn roll(page: usize) -> Rig {
+    let mut rig = pictures::rig();
+    pictures::song(&mut rig);
+    rig.app.theme.options.roomy_menus = true;
+    rig.app.selected_channel = 2;
+    rig.app.song_edited(SongEdit::Final, 0);
+    rig.app.navigate(Nav::Edit(2));
+    rig.app.slots.piano_roll.block.page = page;
+    frames(&mut rig, 25);
+    rig
+}
+
+fn frames(rig: &mut Rig, n: usize) {
+    (0..n).for_each(|_| rig.frame(vec![]));
+}
+
+fn part(row: &str, name: &str) -> egui::Id {
+    egui::Id::new("piano_roll").with(row).with(name)
+}
+
+fn notes(rig: &Rig) -> Vec<Event> {
+    rig.app.song.channels[2].lanes[0].clips[0].events.clone()
+}
+
+/// A finger turns knob `id` up by `by` points and lets go.
+fn turn(rig: &mut Rig, id: egui::Id, by: f32) {
+    let at = rig.ctx.read_response(id).expect("drawn").rect.center();
+    rig.press(at);
+    for k in 1..=5 {
+        rig.drag_to(at - vec2(0.0, by * k as f32 / 5.0));
+    }
+    rig.release(at - vec2(0.0, by));
+    frames(rig, 3);
+}
+
+fn undo(rig: &mut Rig) {
+    let ctx = rig.ctx.clone();
+    rig.app.step(&ctx, Step::Undo, 0);
+    frames(rig, 2);
+}
+
+fn velocities(events: &[Event]) -> Vec<u8> {
+    (events.iter())
+        .filter_map(|e| match e {
+            Event::Note { velocity, .. } => Some(*velocity),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_knob_of_the_edit_page_shapes_the_notes_in_one_undo_step() {
+    let mut rig = roll(0);
+    let (before, steps) = (notes(&rig), rig.app.history.steps());
+    turn(&mut rig, part("edit knobs", "VELOCITY"), 60.0);
+    let louder = notes(&rig);
+    let pairs = velocities(&louder).into_iter().zip(velocities(&before));
+    assert!(pairs.clone().all(|(a, b)| a > b), "{louder:?}");
+    assert_eq!(rig.app.history.steps(), steps + 1);
+    // The next knob goes on from there, and its undo leaves the first.
+    turn(&mut rig, part("edit knobs", "PITCH"), 60.0);
+    let key = |e: &[Event]| match e[0] {
+        Event::Note { key, .. } => key,
+        _ => 0,
+    };
+    assert!(key(&notes(&rig)) > key(&louder));
+    assert_eq!(velocities(&notes(&rig)), velocities(&louder));
+    assert_eq!(rig.app.history.steps(), steps + 2);
+    undo(&mut rig);
+    assert_eq!(notes(&rig), louder);
+    undo(&mut rig);
+    assert_eq!(notes(&rig), before);
+}
+
+#[test]
+fn a_new_idea_goes_into_the_clip_and_then_follows_the_knobs() {
+    let mut rig = roll(2);
+    let (mine, steps) = (notes(&rig), rig.app.history.steps());
+    // A knob never touches notes that are not the page's.
+    turn(&mut rig, part("ideas knobs", "DENSITY"), 40.0);
+    assert_eq!(notes(&rig), mine);
+    assert_eq!(rig.app.history.steps(), steps);
+    rig.click_id(part("ideas foot", "NEW IDEA"));
+    frames(&mut rig, 8);
+    let idea = notes(&rig);
+    assert_ne!(idea, mine);
+    let clip = &rig.app.song.channels[2].lanes[0].clips[0];
+    assert_eq!(clip.loop_len_beats, 16.0, "four bars");
+    assert_eq!(rig.app.history.steps(), steps + 1);
+    turn(&mut rig, part("ideas knobs", "DENSITY"), -160.0);
+    let density = |rig: &Rig| rig.app.slots.piano_roll.rolls[&2].brief().knobs[0];
+    assert!(density(&rig) < 0.5, "{}", density(&rig));
+    assert!(notes(&rig).len() < idea.len());
+    assert_eq!(rig.app.history.steps(), steps + 2);
+    // A part's key is a step too.
+    rig.click_id(part("ideas head", "CHORDS"));
+    frames(&mut rig, 2);
+    assert_eq!(rig.app.history.steps(), steps + 3);
+    for _ in 0..3 {
+        undo(&mut rig);
+    }
+    assert_eq!(notes(&rig), mine);
+    // Undone, the notes are the user's again.
+    turn(&mut rig, part("ideas knobs", "DENSITY"), 40.0);
+    assert_eq!(notes(&rig), mine);
+}
+
+#[test]
+fn the_transports_generate_opens_the_page() {
+    let mut rig = roll(0);
+    let ctx = rig.ctx.clone();
+    let song = rig.app.song.clone();
+    (rig.app.slots.piano_roll).open_generate(&ctx, &song, 2, true);
+    frames(&mut rig, 3);
+    assert!(
+        rig.ctx
+            .read_response(part("ideas foot", "NEW IDEA"))
+            .is_some()
+    );
+}
+
+fn audio(lane: usize, name: &str) -> Rig {
+    let mut rig = rig_on(egui::vec2(860.0, 1880.0), lane);
+    rig.app.theme.options.roomy_menus = true;
+    rig.app.main_screen.half_open = true;
+    rig.app.navigate(Nav::Show(View::Playlist));
+    frames(&mut rig, 12);
+    rig.app.navigate(Nav::Edit(1));
+    rig.app.slots.audio_editor.editor.refit();
+    frames(&mut rig, 30);
+    picture(&mut rig, name);
+    frames(&mut rig, 3);
+    rig
+}
+
+fn desk(row: &str, name: &str) -> egui::Id {
+    egui::Id::new("audio_editor").with(row).with(name)
+}
+
+fn slot(rig: &Rig) -> &crate::song::SamplerSlot {
+    (rig.app.song.channels[1].lanes[0].clips[0]
+        .file
+        .sample
+        .as_deref())
+    .unwrap()
+}
+
+#[test]
+fn the_audio_editors_clip_page_works_on_the_clip() {
+    let mut rig = audio(0, "app_audio_clip");
+    let steps = rig.app.history.steps();
+    let level = slot(&rig).params[0];
+    let knobs = egui::Id::new("audio_editor").with(("knobs", 2usize));
+    turn(&mut rig, knobs.with("LEVEL"), -40.0);
+    assert!(slot(&rig).params[0] < level);
+    assert_eq!(rig.app.history.steps(), steps + 1);
+    rig.click_id(desk("clip foot", "REVERSE"));
+    frames(&mut rig, 2);
+    assert!(slot(&rig).file.reverse);
+    rig.click_id(desk("clip foot", "LOOP"));
+    frames(&mut rig, 2);
+    assert_eq!(rig.app.song.play_loop, Some((0, 512)));
+    rig.click_id(desk("clip foot", "LOOP"));
+    frames(&mut rig, 2);
+    assert_eq!(rig.app.song.play_loop, None);
+    // The lane keys pick the curve, and the tab comes back to it.
+    rig.click_id(desk("lanes", "PAN"));
+    assert_eq!(rig.app.slots.audio_editor.editor.lane, 1);
+    assert_eq!(rig.app.slots.audio_editor.asked, None::<RowAction>);
+}
+
+#[test]
+fn the_audio_editors_warp_and_slice_pages_work_on_the_clip() {
+    let mut rig = audio(3, "app_audio_warp");
+    rig.click_id(desk("warp foot", "PIN ALL"));
+    frames(&mut rig, 3);
+    let pins = |rig: &Rig| slot(rig).file.edit.as_ref().map_or(0, |e| e.pins.len());
+    assert!(pins(&rig) >= 5, "{}", pins(&rig));
+    picture(&mut rig, "app_audio_pins");
+    frames(&mut rig, 3);
+    rig.click_id(desk("warp foot", "CLEAR"));
+    frames(&mut rig, 3);
+    assert_eq!(pins(&rig), 0);
+    let mut rig = audio(4, "app_audio_slice");
+    rig.app.slots.audio_editor.editor.tools.picked = Some(5);
+    frames(&mut rig, 3);
+    picture(&mut rig, "app_audio_slice_picked");
+    frames(&mut rig, 3);
+    rig.click_id(desk("slice head", "MUTE"));
+    frames(&mut rig, 3);
+    let muted = |rig: &Rig| {
+        let edit = slot(rig).file.edit.as_ref();
+        edit.is_some_and(|e| e.slices.get(5).is_some_and(|s| s.mute))
+    };
+    assert!(muted(&rig));
+}
+
+/// Playing, the sound behind the playhead lights up; and on a phone on its side the block stands beside it.
+#[test]
+fn the_audio_editor_is_written_as_pictures() {
+    let mut rig = rig_on(egui::vec2(1880.0, 860.0), 0);
+    rig.app.theme.options.roomy_menus = true;
+    rig.app.slots.drum_editor.beside = true;
+    frames(&mut rig, 30);
+    picture(&mut rig, "app_audio_side");
+    let mut rig = roll(1);
+    rig.app.navigate(Nav::Edit(2));
+    rig.app.slots.drum_editor.beside = true;
+    rig.screen = egui::vec2(1880.0, 860.0);
+    frames(&mut rig, 25);
+    picture(&mut rig, "app_roll_values_side");
+}

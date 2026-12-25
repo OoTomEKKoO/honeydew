@@ -4,7 +4,7 @@ use super::*;
 use crate::song::Event;
 use egui::vec2;
 
-fn rig() -> Rig {
+pub(super) fn rig() -> Rig {
     let mut rig = Rig::new();
     crate::fonts::install(&rig.ctx);
     rig.screen = vec2(860.0, 1880.0);
@@ -18,7 +18,7 @@ fn rig() -> Rig {
     rig
 }
 
-fn song(rig: &mut Rig) {
+pub(super) fn song(rig: &mut Rig) {
     rig.app.add_default_drums(0);
     for kind in [SynthKind::WavetableOsc, SynthKind::SuperSaw] {
         rig.app.add_bare_channel(ChannelKind::Synth(kind), 0);

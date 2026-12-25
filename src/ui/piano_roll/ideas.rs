@@ -634,6 +634,18 @@ impl Writer<'_> {
         let mut starts: Vec<usize> = (0..self.cells.all)
             .filter(|&k| self.starts(MELODY, k))
             .collect();
+        // Two short notes right behind each other sound like a slip unless many are wanted or the style lives on them.
+        if !b.has(KICK) && !matches!(b.style, Style::Acid | Style::Arp) && self.cells.len < 0.3 {
+            let few = 0.9 * (1.0 - f64::from(b.knobs[DENSITY]));
+            let mut before = None;
+            starts.retain(|&k| {
+                let close = k > 0 && before == Some(k - 1);
+                let weak = k % 2 == 1;
+                let kept = !(close && weak && self.idea.roll(0, 7, self.source(k)) < 0.3 + few);
+                before = if kept { Some(k) } else { before };
+                kept
+            });
+        }
         if starts.is_empty() {
             starts.push(0);
         }

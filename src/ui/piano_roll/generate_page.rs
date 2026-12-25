@@ -231,6 +231,10 @@ impl PianoRoll {
         self.generate.all = all;
     }
 
+    pub(crate) fn brief(&self) -> Brief {
+        self.generate.brief
+    }
+
     pub(crate) fn open_rules(&mut self) {
         self.generate.rules = true;
     }
@@ -754,7 +758,10 @@ impl PianoRoll {
                     painter.rect_filled(cell, m.u(0.15), faint);
                 }
             }
-            let notes = parts.concat();
+            // What tells the ideas apart: the melody, else the bass, else the chords.
+            let first = |k: &usize| !parts[*k].is_empty();
+            let told = [MELODY, BASS, CHORDS].into_iter().find(first);
+            let notes = told.map_or(&[][..], |k| &parts[k]);
             let keys = || notes.iter().filter_map(note).map(|n| f32::from(n.2));
             let (lo, hi) = (keys().fold(127.0, f32::min), keys().fold(0.0, f32::max));
             let (lo, hi) = (lo - 1.0, hi.max(lo + 6.0) + 1.0);
@@ -765,7 +772,7 @@ impl PianoRoll {
             let x = |tick: f64| field.left() + (tick / end) as f32 * field.width();
             let y = |key: f32| field.bottom() - (key - lo) / (hi - lo) * field.height();
             let sounds = now.filter(|_| live && picked);
-            strokes(&painter, cx, &notes, sounds, ink, (&x, &y));
+            strokes(&painter, cx, notes, sounds, ink, (&x, &y));
             let foot = cell
                 .with_min_y(cell.bottom() - m.u(0.7))
                 .shrink2(vec2(m.u(0.2), 0.0));

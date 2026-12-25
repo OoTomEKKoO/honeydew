@@ -125,6 +125,8 @@ pub struct WarpRow {
     pub sens: f32,
     /// How many hits the Sensitivity finds.
     pub hits: usize,
+    /// How many markers there are.
+    pub pins: usize,
 }
 
 /// What the Slice page shows.

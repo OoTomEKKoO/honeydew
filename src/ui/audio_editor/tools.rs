@@ -25,6 +25,7 @@ use super::*;
 use crate::metrics::FontSize;
 use crate::song::clip_ops::{self, Steps};
 use crate::ui::sample_row::{CUT_STEPS, DEFAULT_SENS, Page, SliceRow, WarpRow, on_ink};
+use crate::ui::widgets;
 
 /// The marker band's height, and how far under it a touch still counts for it, U.
 const BAND: f32 = 2.0;
@@ -364,6 +365,7 @@ impl Tools {
         match tool {
             Tool::Warp => Page::Warp(WarpRow {
                 picked: self.picked.is_some_and(|i| i < plan.pins.len()),
+                pins: plan.pins.iter().filter(|p| p.hand).count(),
                 warped: !plan.pins.is_empty() || plan.tighten > 0.0 || plan.swing > 0.0,
                 mode: plan.mode,
                 bpm: (stretch_of(slot) * tempo) as f32,
@@ -653,6 +655,7 @@ impl Tools {
             _ => None,
         };
         let places = plan.places();
+        let gear = crate::ui::sheet::styled(cx);
         // Numbered as they lie on the screen.
         let n = places.len();
         let shown = places.iter().zip(&plan.slices).enumerate();
@@ -668,7 +671,22 @@ impl Tools {
                 painter.rect_filled(r, 0.0, back);
                 continue;
             }
-            if picked {
+            if gear {
+                // Plates beside each other: the picked one lit, with a light rim.
+                let air = (0.04 * u).min(r.width() * 0.2);
+                let plate = r.shrink2(egui::vec2(air, 0.12 * u));
+                let round = (0.2 * u).min(plate.width() * 0.3);
+                let (fill, rim) = match picked {
+                    true => (ink.gamma_multiply(0.24), text),
+                    false => (
+                        text.gamma_multiply(if number % 2 == 1 { 0.04 } else { 0.08 }),
+                        text.gamma_multiply(0.1),
+                    ),
+                };
+                painter.rect_filled(plate, round, fill);
+                let rim = Stroke::new(m.u(if picked { 0.06 } else { 0.03 }).max(1.0), rim);
+                painter.rect_stroke(plate, round, rim, egui::StrokeKind::Inside);
+            } else if picked {
                 painter.rect_filled(r, 0.0, ink.gamma_multiply(0.28));
             } else if number % 2 == 1 {
                 painter.rect_filled(r, 0.0, text.gamma_multiply(0.05));
@@ -687,14 +705,40 @@ impl Tools {
             } else {
                 (text, back)
             };
-            painter.vline(x0, g.y_range(), Stroke::new(m.u(0.06).max(1.0), fill));
+            if gear {
+                // Its number in a small plate, where it has the room.
+                let tag = Rect::from_min_size(
+                    pos2(x0 + 0.2 * u, g.top() + 0.3 * u),
+                    egui::vec2(0.85 * u, 0.75 * u),
+                );
+                if tag.right() + 0.1 * u < x1 {
+                    let plate = match picked {
+                        true => ink,
+                        false => widgets::gear::shade(cx, 0.12),
+                    };
+                    painter.rect_filled(tag, 0.14 * u, plate);
+                    let strong = if slice.mute { 0.35 } else { 0.9 };
+                    let color = if picked {
+                        on
+                    } else {
+                        text.gamma_multiply(strong)
+                    };
+                    let font = m.font_id_pt(if number > 99 { 6.0 } else { 8.0 });
+                    let center = egui::Align2::CENTER_CENTER;
+                    painter.text(tag.center(), center, number, font, color);
+                }
+            } else {
+                painter.vline(x0, g.y_range(), Stroke::new(m.u(0.06).max(1.0), fill));
+            }
             // A flag no wider than its slice, its number only where it has the room.
             let flag = Rect::from_min_size(
                 pos2(x0, g.top()),
                 egui::vec2(FLAG.x * u, FLAG.y * u).min(egui::vec2(x1 - x0, f32::INFINITY)),
             );
-            painter.rect_filled(flag, 0.12 * u, fill);
-            if flag.width() > 0.55 * u {
+            if !gear {
+                painter.rect_filled(flag, 0.12 * u, fill);
+            }
+            if !gear && flag.width() > 0.55 * u {
                 let font = m.font_id_pt(if number > 99 { 6.0 } else { 8.0 });
                 let center = egui::Align2::CENTER_CENTER;
                 painter.text(flag.center(), center, number, font, on);
@@ -757,7 +801,13 @@ impl Tools {
         let (u, g) = (m.u(1.0), f.grid);
         let text = colors.text.to_color32();
         let band = g.with_max_y(g.top() + BAND * u);
-        painter.rect_filled(band, 0.0, Color32::from_black_alpha(110));
+        let gear = crate::ui::sheet::styled(cx);
+        if gear {
+            let well = band.shrink2(egui::vec2(0.1 * u, 0.15 * u));
+            widgets::gear::glass(painter, cx, well, 0.2 * u);
+        } else {
+            painter.rect_filled(band, 0.0, Color32::from_black_alpha(110));
+        }
         let y = band.center().y;
         let seen = |x: f32| x > g.left() - u && x < g.right() + u;
         let dim = text.gamma_multiply(0.6);
@@ -798,6 +848,27 @@ impl Tools {
                 (_, true) => (text, 0.42, 0.07),
                 _ => (text.gamma_multiply(0.75), 0.28, 0.04),
             };
+            if gear {
+                // A flag standing on its line; `TIGHTEN`'s are smaller and quiet.
+                let k = if pin.hand || picked { 1.0 } else { 0.7 };
+                let line = text.gamma_multiply(if picked { 1.0 } else { 0.6 * k });
+                painter.vline(x, y..=g.bottom(), Stroke::new(m.u(0.045).max(1.0), line));
+                let (half, top, low) = (0.4 * k * u, y - 0.55 * k * u, y + 0.2 * k * u);
+                let points = vec![
+                    pos2(x - half, top),
+                    pos2(x + half, top),
+                    pos2(x + half, low),
+                    pos2(x, low + 0.45 * k * u),
+                    pos2(x - half, low),
+                ];
+                let fill = match pin.hand || picked {
+                    true => ink,
+                    false => widgets::gear::shade(cx, 0.2),
+                };
+                let rim = Stroke::new(m.u(if picked { 0.09 } else { 0.045 }), line);
+                painter.add(Shape::convex_polygon(points, fill, rim));
+                continue;
+            }
             painter.vline(x, y..=g.bottom(), Stroke::new(m.u(w).max(1.0), color));
             painter.circle_filled(pos2(x, y), r * u, color);
         }

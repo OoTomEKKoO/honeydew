@@ -22,7 +22,7 @@ use crate::ui::widgets::gear;
 use honeydew_audio::clip_edit::ClipEdit;
 
 /// The height the editor opens at with its block, in U: the ruler, a good stretch of sound and the whole page.
-pub(crate) const BLOCK_FIT: f32 = 21.5;
+pub(crate) const BLOCK_FIT: f32 = 20.0;
 const TABS: [&str; 3] = ["CLIP", "WARP", "SLICE"];
 /// The first of [`LANES`] that is a page.
 const PAGES: usize = 3;
@@ -51,7 +51,11 @@ impl AudioEditor {
         let page = self.lane.saturating_sub(PAGES - 1);
         self.block.page = page;
         let label = match row.page {
-            Page::Warp(w) => format!("{} hits", w.hits),
+            Page::Warp(w) => match w.pins {
+                0 => format!("{} hits", w.hits),
+                1 => "1 marker".to_owned(),
+                n => format!("{n} markers"),
+            },
             Page::Slice(s) => match (self.tools.picked, s.count) {
                 (Some(i), n) if s.picked.is_some() => format!("Slice {} of {n}", i + 1),
                 (_, 1) => "1 slice".to_owned(),
@@ -82,6 +86,10 @@ impl AudioEditor {
     fn page(&mut self, ui: &mut Ui, cx: &UiCtx, (id, rect): (Id, Rect), row: Row, ink: Color32) {
         let m = cx.m;
         let mut room = block::area(rect, m);
+        // The rows stand in the middle of a page with room to spare (a phone on its side).
+        let rows = m.u(block::KNOBS_H + 2.0 * (block::KEYS_H + block::GAP));
+        let spare = ((room.height() - rows) / 2.0).max(0.0);
+        room.max.y -= spare;
         let foot = block::row(&mut room, block::KEYS_H, m);
         let turn = block::row(&mut room, block::KNOBS_H, m);
         let head = block::row(&mut room, block::KEYS_H, m);

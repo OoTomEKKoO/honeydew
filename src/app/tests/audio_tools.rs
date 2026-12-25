@@ -55,7 +55,7 @@ fn drum_data(hits: &[(f64, f32)]) -> Vec<f32> {
 
 /// The app on a tall phone (or `screen`) with the loop as the clip of an audio track, its editor open on entry `lane`
 /// of the list and its hits found.
-fn rig_on(screen: egui::Vec2, lane: usize) -> Rig {
+pub(super) fn rig_on(screen: egui::Vec2, lane: usize) -> Rig {
     let mut rig = Rig::new();
     crate::fonts::install(&rig.ctx);
     rig.screen = screen;
@@ -82,6 +82,11 @@ fn rig_on(screen: egui::Vec2, lane: usize) -> Rig {
     track.file.current_clip_id = 1;
     rig.app.song_edited(SongEdit::Final, 0);
     rig.edit(1);
+    for _ in 0..12 {
+        rig.frame(vec![]);
+    }
+    // The clip's panel under the transport bar; what the app's look has in its place is `tests/blocks.rs`'s.
+    rig.app.theme.options.roomy_menus = false;
     for _ in 0..12 {
         rig.frame(vec![]);
     }
