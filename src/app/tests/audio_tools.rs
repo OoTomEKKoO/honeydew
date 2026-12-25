@@ -102,7 +102,7 @@ fn rig_on(screen: egui::Vec2, lane: usize) -> Rig {
 }
 
 /// Writes the app's frame as `target/preview/<name>.png`.
-fn picture(rig: &mut Rig, name: &str) {
+pub(super) fn picture(rig: &mut Rig, name: &str) {
     let size = rig.screen;
     let mut canvas = Canvas::new(size.x as usize, size.y as usize);
     // A new context's font textures come whole with its first frames, so the picture keeps every frame's.

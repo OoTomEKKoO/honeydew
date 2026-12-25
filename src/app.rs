@@ -3373,6 +3373,8 @@ mod tests {
     // Draft pictures of the audio editor's planned warp and slice modes.
     #[cfg(not(target_arch = "wasm32"))]
     mod audio_tools;
+    #[cfg(not(target_arch = "wasm32"))]
+    mod pictures;
     // The surface resized between frames (a phone's rotation; PR #87).
     mod rotation;
     // SONGS' audio files: preview and `Send to playlist` (#106).
@@ -6653,38 +6655,65 @@ mod tests {
     }
 
     #[test]
-    fn a_narrow_window_takes_two_transport_rows_and_keeps_every_button() {
+    fn a_narrow_windows_transport_is_one_row_over_a_drawer_with_the_other_buttons() {
         let mut rig = Rig::with_synth();
         rig.app.song.channels[1].lanes[0].add_clip(0, 4.0);
         rig.edit(1);
-        // At 100 % the 1170-point window is 36.6 U wide: one row. At 150 % it is 24.4 U, under the 27.25 U the right
-        // group needs with the meters: two rows, the right group under the centre one.
-        for (scale, rows) in [(1.0, 1), (1.5, 2)] {
-            rig.app.settings.ui_scale = (scale * 100.0) as u32;
+        let rect = |rig: &Rig, label: &str| {
+            let id = egui::Id::new(("transport", label));
+            rig.ctx.read_response(id).map(|r| r.rect)
+        };
+        // At 100 % the 1170-point window is 36.6 U wide: every button in the bar, no drawer.
+        for _ in 0..2 {
             rig.frame(vec![]);
-            rig.frame(vec![]);
-            assert_eq!(rig.app.main_screen.rows, rows, "{scale}");
-            let rect = |label: &str| {
-                let id = egui::Id::new(("transport", label));
-                rig.ctx.read_response(id).unwrap().rect
-            };
-            let (control, undo, solo) = (rect("CONTROL"), rect("Undo"), rect("SOLO CLIP"));
-            if rows == 2 {
-                assert!(
-                    undo.top() >= control.bottom() && solo.right() == undo.left(),
-                    "{scale}"
-                );
-            } else {
-                assert!(
-                    undo.top() == control.top() && solo.left() > control.right(),
-                    "{scale}"
-                );
-            }
-            // CONTROL still takes its taps.
-            rig.click_id(egui::Id::new(("transport", "CONTROL")));
-            assert_eq!(rig.overlays(), [Overlay::CtrlMenu], "{scale}");
-            rig.app.nav.overlays.clear();
         }
+        assert_eq!(rig.app.main_screen.bar_u, TRANSPORT_H);
+        assert!(rect(&rig, "drawer").is_none() && rect(&rig, "song").is_none());
+        let (control, undo) = (rect(&rig, "CONTROL").unwrap(), rect(&rig, "Undo").unwrap());
+        assert_eq!(undo.top(), control.top());
+        // At 150 % it is 24.4 U, under the 27.25 U the right group needs with the meters: the drawer.
+        rig.app.settings.ui_scale = 150;
+        for _ in 0..30 {
+            rig.frame(vec![]);
+        }
+        assert_eq!(rig.app.main_screen.bar_u, crate::ui::main_screen::NARROW_H);
+        let keys = rig.app.main_screen.panel.unwrap();
+        let play = rect(&rig, "play").unwrap();
+        rig.click_id(egui::Id::new(("transport", "drawer")));
+        for _ in 0..30 {
+            rig.frame(vec![]);
+        }
+        assert_eq!(rig.app.main_screen.drawer, (1.0, 1.0));
+        // The keys keep their height and the main row its place; the other buttons lie over it.
+        assert_eq!(rig.app.main_screen.panel.unwrap(), keys);
+        assert_eq!(rect(&rig, "play").unwrap(), play);
+        for label in [
+            "Redo",
+            "automation_view",
+            "keyboard_settings",
+            "sample_browser",
+            "clip_editor",
+            "navigator",
+            "step_prev",
+            "step_next",
+            "CONTROL",
+            "SOLO CLIP",
+            "generate",
+            "hide",
+            "meters",
+        ] {
+            let at = rect(&rig, label).unwrap_or_else(|| panic!("{label} is lost"));
+            assert!(at.bottom() <= play.top(), "{label}");
+        }
+        // CONTROL takes its taps there.
+        rig.click_id(egui::Id::new(("transport", "CONTROL")));
+        assert_eq!(rig.overlays(), [Overlay::CtrlMenu]);
+        rig.app.nav.overlays.clear();
+        rig.click_id(egui::Id::new(("transport", "drawer")));
+        for _ in 0..30 {
+            rig.frame(vec![]);
+        }
+        assert_eq!(rig.app.main_screen.drawer, (0.0, 0.0));
     }
 
     #[test]

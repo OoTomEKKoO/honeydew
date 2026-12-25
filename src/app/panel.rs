@@ -11,7 +11,7 @@ use eframe::egui;
 use crate::metrics::Metrics;
 use crate::settings::Settings;
 use crate::ui::keyboard_settings::{panel_target, strip_height};
-use crate::ui::main_screen::{MainScreen, Regions, bar_rows};
+use crate::ui::main_screen::{MainScreen, Regions, TRANSPORT_H, bar_height};
 use crate::ui::panel_resize::{self, Sizes, collapsed};
 use crate::ui::sample_row::TOOLS_H;
 use crate::ui::views::Overlay;
@@ -32,16 +32,18 @@ pub(super) fn panel_layout(
     overlays: &mut Vec<Overlay>,
     m: &Metrics,
 ) -> (Regions, f32) {
-    let (u, screen_h) = (m.u(1.0), screen.height());
+    // The panel's own heights leave the bar's drawer out: it takes its room from the view above, and the keys stay.
+    let drawer = m.u(ms.drawer_u());
+    let (u, screen_h) = (m.u(1.0), screen.height() - drawer);
     // The rows by the panel's last height: the right group moves in under a high panel top.
     let top = screen_h - ms.panel.unwrap_or(0.0);
-    let rows = bar_rows(screen.width(), top, s.hardware_meters, m);
-    let c = collapsed(rows, m);
-    if ms.rows != 0 && ms.rows != rows {
-        let old = collapsed(ms.rows, m);
+    let bar = bar_height(screen.width(), top, s.hardware_meters, m);
+    let c = collapsed(bar, m);
+    if ms.bar_u != 0.0 && ms.bar_u != bar {
+        let old = collapsed(ms.bar_u, m);
         s.preferred_kbd_size = panel_resize::rows_changed(s.preferred_kbd_size * u, old, c, m) / u;
     }
-    ms.rows = rows;
+    ms.bar_u = bar;
     let is_strip = |o: &Overlay| matches!(o, Overlay::KeyboardSettings);
     let mut strip = overlays.iter().any(is_strip);
     let strip_u = strip_height(strip_n, screen.width(), m);
@@ -62,7 +64,7 @@ pub(super) fn panel_layout(
     }
     ms.strip_open = strip;
     let open = (preferred * u - c) * m.ppp() > 0.5;
-    let shown = match tools && open && rows > 1 {
+    let shown = match tools && open && bar > TRANSPORT_H {
         true => preferred.max(c / u + TOOLS_H),
         false => preferred,
     };
@@ -70,7 +72,7 @@ pub(super) fn panel_layout(
     // A live height from a taller window (a rotation) is capped at once, not eased down over the screen (#57).
     ms.panel = ms.panel.map(|h| h.min(panel_resize::full(screen_h, c, m)));
     let panel_h = ms.panel_h(ctx, target, m);
-    let mut regions = Regions::sized(screen, panel_h, rows, m);
+    let mut regions = Regions::sized(screen, panel_h + drawer, bar + ms.drawer_u(), m);
     if ms.panel_hidden {
         regions = regions.without_panel();
     }

@@ -772,7 +772,7 @@ impl Rig {
 fn regions_at(panel_u: f32) -> Regions {
     let m = Metrics::from_pixels_per_point(1.0, DEFAULT_UI_SCALE);
     let screen = egui::Rect::from_min_size(Pos2::ZERO, vec2(1170.0, 540.0));
-    Regions::sized(screen, panel_u * U, 1, &m)
+    Regions::sized(screen, panel_u * U, crate::ui::main_screen::TRANSPORT_H, &m)
 }
 
 /// The keyboard settings button and the strip's icon 13 on a panel `panel_u` U tall.
@@ -1106,7 +1106,7 @@ fn the_shortcuts_toggle_snaps_like_a_release() {
             recent_kbd_size: recent,
             ..Settings::default()
         };
-        let c = crate::ui::panel_resize::collapsed(1, &m);
+        let c = crate::ui::panel_resize::collapsed(crate::ui::main_screen::TRANSPORT_H, &m);
         let sizes = toggle_snapped(&s, c, 540.0, &m);
         (sizes.preferred / U, sizes.recent.map(|r| r / U))
     };
@@ -1581,7 +1581,7 @@ fn the_shortcut_reopens_a_collapsed_panel_at_every_density_and_ui_scale() {
                 recent_kbd_size: 7.0,
                 ..Settings::default()
             };
-            let c = crate::ui::panel_resize::collapsed(1, &m);
+            let c = crate::ui::panel_resize::collapsed(crate::ui::main_screen::TRANSPORT_H, &m);
             let shut = toggle_snapped(&open, c, 2000.0, &m);
             let collapsed = Settings {
                 preferred_kbd_size: shut.preferred / u,

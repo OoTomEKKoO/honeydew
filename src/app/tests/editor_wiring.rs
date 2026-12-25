@@ -35,7 +35,8 @@ fn pad(index: usize) -> Pos2 {
 pub(super) fn pad_in(panel_u: f32, index: usize) -> Pos2 {
     let m = Metrics::from_pixels_per_point(1.0, DEFAULT_UI_SCALE);
     let screen = egui::Rect::from_min_size(Pos2::ZERO, vec2(1170.0, 540.0));
-    let keys = Regions::sized(screen, panel_u * U, 1, &m).keyboard;
+    let keys =
+        Regions::sized(screen, panel_u * U, crate::ui::main_screen::TRANSPORT_H, &m).keyboard;
     let area = crate::ui::keyboard_settings::pads_rect(keys, &m);
     drums::pad_grid(area, 1170.0, U).centres[index]
 }
@@ -4085,7 +4086,12 @@ fn rec_armed_gives_the_step_knob_its_record_icon_and_a_tap_on_the_knob_plays() {
 fn the_keyboard_panel_is_control_fill_under_a_1_px_background_line_behind_the_piano_and_the_pads() {
     let m = Metrics::from_pixels_per_point(1.0, DEFAULT_UI_SCALE);
     let screen = egui::Rect::from_min_size(Pos2::ZERO, vec2(1170.0, 540.0));
-    let regions = Regions::sized(screen, crate::ui::keyboard_settings::PANEL_H * U, 1, &m);
+    let regions = Regions::sized(
+        screen,
+        crate::ui::keyboard_settings::PANEL_H * U,
+        crate::ui::main_screen::TRANSPORT_H,
+        &m,
+    );
     let panel = Rect::from_min_max(regions.transport.min, regions.keyboard.max);
     let on_top = |rig: &Rig, at: Pos2| {
         (rig.out.shapes.iter().rev()).find_map(|s| match &s.shape {

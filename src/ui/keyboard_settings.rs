@@ -1134,7 +1134,7 @@ mod tests {
             let m = Metrics::from_pixels_per_point(ppp, DEFAULT_UI_SCALE);
             let u = m.u(1.0);
             // c … M (the screen less the ruler, #57, #92).
-            let min = crate::ui::panel_resize::collapsed(1, &m);
+            let min = crate::ui::panel_resize::collapsed(crate::ui::main_screen::TRANSPORT_H, &m);
             assert_eq!(panel_target(5.0, 540.0, min, &m), 5.0 * u);
             assert_eq!(panel_target(0.0, 540.0, min, &m), min);
             let full = crate::ui::panel_resize::full(540.0, min, &m);

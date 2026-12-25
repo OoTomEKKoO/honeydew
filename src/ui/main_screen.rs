@@ -78,23 +78,20 @@ const PLUS_LEN: f32 = 1.12;
 const ADD_GAP: f32 = 0.75;
 /// Room for the `+` below the last row: the gap, the circle, and the gap again below it.
 const ADD_ROOM: f32 = 2.0 * ADD_GAP + ADD_D;
-/// One slot of the transport bar, b.
+/// One slot of the wide transport bar, b.
 const SLOT_W: f32 = 1.75;
+/// The narrow transport bar's height in U, and what its open drawer adds.
+pub(crate) const NARROW_H: f32 = 2.4;
+pub(crate) const DRAWER_H: f32 = 2.4;
+/// The drawer keeps this much of its way left each 1/60 s: open in about a sixth of a second.
+const DRAWER_KEEP: f32 = 0.66;
 /// The CONTROL button's slot in the centre group.
 const CTRL_SLOT: f32 = 4.0;
-/// The transport's row line, the scale name and a disabled icon: `text` at these alphas.
-const DIVIDER_ALPHA: f32 = 0.18;
+/// The scale name and a disabled icon: `text` at these alphas.
 const SCALE_ALPHA: f32 = 0.6;
 const DISABLED_ALPHA: f32 = 0.25;
-/// The vertical dividers: fainter than the row line.
-const VERTICAL_DIVIDER_ALPHA: f32 = 0.12;
-/// The ring's radius (Play's, Mixer's, keyboard settings') and a lit button's disc radius, in slots (b).
-const PLAY_RING: f32 = 0.4;
-const LIT_R: f32 = 0.375;
 /// A hovered transport button's colours, × this.
 const HOVER_GAIN: f32 = 1.25;
-/// A caption's inset from each side of its slot.
-const CAPTION_INSET: f32 = 0.2;
 /// A captioned button's icon (or tempo) and caption move up together by this, in U, so the pair is centred in its row:
 /// from the icon art's top (about its centre − 0.3 U) to the 6 pt caption's bottom (about 0.13 U under the bottom
 /// third's centre) is centred on the slot's centre.
@@ -313,8 +310,8 @@ pub struct Bands {
 /// Splits a screen `screen_h` points tall into the four bands for a UI unit of `u` points and a keyboard panel (the
 /// transport bar of `rows` rows over the keys) `panel_h` points tall, at the screen's bottom (the panel's height is its
 /// preferred height, animated).
-pub fn band_layout(screen_h: f32, u: f32, panel_h: f32, rows: u8) -> Bands {
-    let bar = u * TRANSPORT_H * f32::from(rows);
+pub fn band_layout(screen_h: f32, u: f32, panel_h: f32, bar_u: f32) -> Bands {
+    let bar = u * bar_u;
     let transport = Rangef::new(screen_h - panel_h, screen_h - panel_h + bar);
     let keyboard = Rangef::new(transport.max, screen_h);
     let ruler = Rangef::new(0.0, u * RULER_H);
@@ -464,14 +461,15 @@ pub struct Regions {
 impl Regions {
     /// The regions of `screen` with the keyboard panel at its default height, [`PANEL_H`] U, under a one-row bar.
     pub fn new(screen: Rect, m: &Metrics) -> Self {
-        let c = panel_resize::collapsed(1, m);
-        Self::sized(screen, panel_target(PANEL_H, screen.height(), c, m), 1, m)
+        let c = panel_resize::collapsed(TRANSPORT_H, m);
+        let h = panel_target(PANEL_H, screen.height(), c, m);
+        Self::sized(screen, h, TRANSPORT_H, m)
     }
 
-    /// The regions of `screen` with the keyboard panel `panel_h` points tall under a transport bar of `rows` rows
+    /// The regions of `screen` with the keyboard panel `panel_h` points tall under a transport bar `bar_u` U tall
     /// ([`panel_target`], [`band_layout`]).
-    pub fn sized(screen: Rect, panel_h: f32, rows: u8, m: &Metrics) -> Self {
-        let bands = band_layout(screen.height(), m.u(1.0), panel_h, rows);
+    pub fn sized(screen: Rect, panel_h: f32, bar_u: f32, m: &Metrics) -> Self {
+        let bands = band_layout(screen.height(), m.u(1.0), panel_h, bar_u);
         let band = |y: Rangef| {
             Rect::from_x_y_ranges(
                 screen.x_range(),
@@ -481,7 +479,6 @@ impl Regions {
         let transport = band(bands.transport);
         let keyboard = band(bands.keyboard);
         let area = band(Rangef::new(bands.ruler.min, bands.tracks.max));
-        let row1 = transport.with_max_y(transport.top() + m.u(TRANSPORT_H));
         Self {
             screen,
             area,
@@ -490,7 +487,7 @@ impl Regions {
             transport,
             keyboard,
             strip: strip_rect(transport, 0.0, m),
-            ctrl: transport_slot(row1, CTRL_SLOT, m),
+            ctrl: ctrl_rect(transport, m),
         }
     }
 
@@ -566,8 +563,13 @@ pub struct MainScreen {
     pub(crate) panel: Option<f32>,
     /// The panel is still on its way to its height this frame: an editor in its place fits its content afresh meanwhile.
     pub(crate) panel_moving: bool,
-    /// The transport bar's rows as last laid out ([`bar_rows`]); 0 before the first frame, which counts as one.
-    pub(crate) rows: u8,
+    /// The transport bar's height in U as last laid out ([`bar_height`]), its drawer closed; 0 before the first frame,
+    /// which counts as [`TRANSPORT_H`].
+    pub(crate) bar_u: f32,
+    /// The narrow bar's drawer, the row of its other buttons: how far it is open (0…1), and its target.
+    pub(crate) drawer: (f32, f32),
+    /// A pull on the bar that opened or closed the drawer: how much of its travel is left before it resizes the keys.
+    pull: Option<f32>,
     /// The hand resize, tap toggle and scroll zone over the bar and the strip, with the keys' fling.
     pub(crate) grab: PanelGrab,
     /// Where the grab may start: the last drawn bar and strip (none while the panel is hidden).
@@ -1653,7 +1655,10 @@ impl MainScreen {
         let rack_open = regions.rack_shows();
         let mut place = tab_place;
 
-        if !rack_open {
+        // The narrow bar has a RACK key; the tab then only takes a dragged file, and stands in for a hidden bar.
+        let narrow = regions.transport.height() > m.u(TRANSPORT_H) * 1.1;
+        let tab = !narrow || self.panel_hidden || crate::ui::file_drag::dragging(ui.ctx());
+        if !rack_open && tab {
             let pill = rack_tab_pill(regions, place, m);
             let hit = pill.with_max_x(screen.right());
             let icon = (IconId::RackTab, ink);
@@ -1719,6 +1724,14 @@ impl MainScreen {
     /// The keyboard panel's height this frame: the first frame takes `target` ([`panel_target`]) at once; then it moves
     /// a [`panel_tick`] by the frame's time and asks for the next frame until it is there.
     pub fn panel_h(&mut self, ctx: &egui::Context, target: f32, m: &Metrics) -> f32 {
+        self.drawer.0 = match (self.drawer.1 - self.drawer.0).abs() < 0.02 {
+            true => self.drawer.1,
+            false => {
+                ctx.request_repaint();
+                let k = crate::ui::anim::step(ctx, DRAWER_KEEP);
+                self.drawer.0 + k * (self.drawer.1 - self.drawer.0)
+            }
+        };
         // A hand resize holds the height the finger gave it.
         if let Some(h) = self.panel.filter(|_| self.grab.resizing()) {
             return h;
@@ -1734,7 +1747,41 @@ impl MainScreen {
 
     /// c, the collapsed panel's height in points: the transport bar alone, as last laid out.
     pub fn collapsed(&self, m: &Metrics) -> f32 {
-        panel_resize::collapsed(self.rows.max(1), m)
+        let bar = if self.bar_u > 0.0 {
+            self.bar_u
+        } else {
+            TRANSPORT_H
+        };
+        panel_resize::collapsed(bar, m)
+    }
+
+    /// The bar's drawer adds this much to the panel's height, in U: the keys keep theirs, the view above gives it.
+    pub(crate) fn drawer_u(&self) -> f32 {
+        match self.bar_u > TRANSPORT_H {
+            true => DRAWER_H * self.drawer.0,
+            false => 0.0,
+        }
+    }
+
+    /// A pull on the narrow bar moves its drawer first: up opens it, down closes it, and only what the finger travels
+    /// past that resizes the keys. Returns the rest of `grow`.
+    fn pull_drawer(&mut self, ui: &egui::Ui, grow: f32, m: &Metrics) -> f32 {
+        if self.bar_u <= TRANSPORT_H || grow == 0.0 {
+            return grow;
+        }
+        let to = if grow > 0.0 { 1.0 } else { 0.0 };
+        if self.pull.is_none() {
+            self.pull = Some(0.0);
+            if self.drawer.1 != to {
+                self.drawer.1 = to;
+                self.pull = Some(m.u(DRAWER_H + 1.0));
+                crate::haptics::strong(ui.ctx());
+            }
+        }
+        let left = self.pull.get_or_insert(0.0);
+        let taken = left.min(grow.abs());
+        *left -= taken;
+        grow - taken.copysign(grow)
     }
 
     /// The channel of id `id` is current: the channel that was current keeps the piano's view, and `id`'s last one
@@ -1772,7 +1819,16 @@ impl MainScreen {
         screen_h: f32,
     ) -> Option<Sizes> {
         let zone = self.zone.clone().filter(|_| !self.panel_hidden)?;
-        let grabbed = self.grab.track(ui, &zone, covered, m);
+        let mut grabbed = self.grab.track(ui, &zone, covered, m);
+        let screen_h = screen_h - m.u(self.drawer_u());
+        grabbed.grow = self.pull_drawer(ui, grabbed.grow, m);
+        // A pull that went into the drawer alone leaves the keys as they are.
+        if self.pull.is_some_and(|left| left > 0.0) {
+            grabbed.released = None;
+        }
+        if !self.grab.resizing() {
+            self.pull = None;
+        }
         self.grabbed = grabbed;
         let h = self.panel?;
         let c = self.collapsed(m);
@@ -1820,7 +1876,8 @@ impl MainScreen {
         };
         if panel_resize::tap(ui, &zone, m) && actions.panel_sizes.is_none() {
             let s = input.settings;
-            let (screen_h, c) = (regions.screen.height(), self.collapsed(m));
+            let screen_h = regions.screen.height() - m.u(self.drawer_u());
+            let c = self.collapsed(m);
             let (preferred, recent) = (m.u(s.preferred_kbd_size), m.u(s.recent_kbd_size));
             let h = panel_resize::toggled(preferred, recent, c, screen_h, m);
             actions.panel_sizes = Some(Sizes::settled(h, c));
@@ -2278,51 +2335,98 @@ impl MainScreen {
         // Its `controlFill` is the keyboard panel's backdrop ([`keyboard::panel_backdrop`]).
         let text = c.text.to_color32();
         let top = rect.top() - regions.screen.top();
-        let meters = input.settings.hardware_meters;
         // The pen gives way to the rack's steppers: with the rack open it is not shown (the clip editor below the
         // playlist keeps it).
-        let rack_shown = regions.rack_shows();
-        let pen = self.pen.is_some() && !rack_shown;
-        let slots = transport_slots(rect, top, meters, input.can_preview, pen, m);
-        for &divider in &slots.dividers {
-            let vertical = divider.height() > divider.width();
-            let alpha = if vertical {
-                VERTICAL_DIVIDER_ALPHA
-            } else {
-                DIVIDER_ALPHA
-            };
-            ui.painter()
-                .rect_filled(divider, 0.0, text.gamma_multiply(alpha));
+        let rack_open = regions.rack_shows();
+        let parts = BarParts {
+            meters: input.settings.hardware_meters,
+            solo: input.can_preview,
+            pen: self.pen.is_some() && !rack_open,
+            generate: matches!(input.view, View::PianoRoll(_)),
+        };
+        let slots = transport_slots(rect, top, parts, m);
+        // What lies in the drawer shows and takes touches as far as it is open.
+        let (whole, open) = (ui.clip_rect(), self.drawer.0);
+        let drawer = slots.drawer.map(|d| (d, rect.with_max_y(d.bottom())));
+        let place = |ui: &mut egui::Ui, slot: Rect| match drawer {
+            Some((d, seen)) if d.contains(slot.center()) => {
+                ui.set_clip_rect(whole.intersect(seen));
+                ui.multiply_opacity(open);
+            }
+            _ => ui.set_clip_rect(whole),
+        };
+        let light = (input.tracks.iter().find(|t| t.channel == input.selected))
+            .map_or(c.text, |t| channel_color(t.hue, cx.theme))
+            .to_color32();
+        widgets::gear::plate(ui.painter(), cx, rect, 0.0);
+        for &seat in &slots.seats {
+            ui.scope(|ui| {
+                place(ui, seat);
+                widgets::gear::glass(ui.painter(), cx, seat, m.u(0.26));
+            });
+        }
+        if slots.drawer.is_some() {
+            self.grip(ui, cx, rect);
         }
         let button = |ui: &mut egui::Ui, name: &str, slot, look: BarButton| {
-            bar_button(ui, cx, Id::new(("transport", name)), slot, look)
+            let look = BarButton { light, ..look };
+            let id = Id::new(("transport", name));
+            let response = ui
+                .scope(|ui| {
+                    place(ui, slot);
+                    bar_button(ui, cx, id, slot, look)
+                })
+                .inner;
+            // A tap is felt; those with a stronger tick of their own give it themselves.
+            let own = ["automation_view", "step_prev", "step_next", "REWIND"];
+            if response.clicked() && !own.contains(&name) {
+                crate::haptics::fine(ui.ctx());
+            }
+            response
         };
         let mut nav = None;
 
-        // Left: mixer and keyboard settings, in Play's ring (issue #41: without the rings they did not read as
-        // buttons), lit while their view or strip shows; the scale name after them.
+        // The views. The narrow bar names all three; showing one closes the rack over it.
+        if let Some(slot) = slots.song {
+            let on = !rack_open && input.view != View::Mixer;
+            let look = BarButton::icon(IconId::MidiClip).caption("SONG").lit(on);
+            if button(ui, "song", slot, look).clicked() {
+                nav = Some(match (rack_open, input.view) {
+                    (true, View::Playlist) => Nav::Toggle(Overlay::Rack(input.selected)),
+                    _ => Nav::Show(View::Playlist),
+                });
+            }
+        }
         let mixer = BarButton::icon(IconId::Mixer)
-            .lit(input.view == View::Mixer)
-            .ring();
+            .caption("MIXER")
+            .lit(input.view == View::Mixer && !(rack_open && slots.rack.is_some()));
         if button(ui, "mixer", slots.mixer, mixer).clicked() {
             nav = Some(Nav::Show(View::Mixer));
         }
+        if let Some(slot) = slots.rack {
+            let look = BarButton::icon(IconId::RackTab)
+                .caption("RACK")
+                .lit(rack_open);
+            if button(ui, "rack", slot, look).clicked() {
+                nav = Some(Nav::Toggle(Overlay::Rack(input.selected)));
+            }
+        }
         // The clip editor's button: the editor of the current clip shows in the keyboard's place (`clipEditorBelow`),
         // lit while it does.
-        let clip_editor = BarButton::icon(IconId::MidiClip)
-            .lit(input.settings.clip_editor_below)
-            .ring();
+        let clip_editor = BarButton::icon(IconId::PatternClip)
+            .caption("EDITOR")
+            .lit(input.settings.clip_editor_below);
         if button(ui, "clip_editor", slots.clip_editor, clip_editor).clicked() {
             actions.toggle_clip_editor = true;
         }
         // The automation view: lit while on. A tap flips it ([`ScreenActions::toggle_automation_view`]).
-        let auto = BarButton::glyph("A").lit(self.a_view).ring();
+        let auto = BarButton::glyph("A").caption("AUTO").lit(self.a_view);
         if button(ui, "automation_view", slots.auto, auto).clicked() {
             crate::haptics::strong(ui.ctx());
             actions.toggle_automation_view = true;
         }
         // The sample browser (Tag 4): the library's samples, to drag onto the playlist and the drum lanes.
-        let browser = BarButton::icon(IconId::SampleBrowser).ring();
+        let browser = BarButton::icon(IconId::SampleBrowser).caption("SAMPLES");
         if button(ui, "sample_browser", slots.browser, browser).clicked() {
             nav = Some(Nav::Toggle(Overlay::SampleBrowser));
         }
@@ -2330,16 +2434,20 @@ impl MainScreen {
         // opens a small popup with `Stepped` (the stroke becomes steps), shown by a dot on the pen. Lit while drawing.
         if let (Some((draw, stepped)), Some(at)) = (self.pen, slots.pen) {
             let id = Id::new(("transport", "pen"));
-            let mut response = focus::interact(ui, at, id, Sense::click_and_drag());
-            let press = gesture::press(ui, &mut response, m, Vec2::length);
-            let look = BarButton::icon(IconId::Pencil).lit(draw).ring();
-            paint_bar_button(ui, cx, &response, at, look);
-            if stepped {
-                let dot = at.center() + vec2(0.3, -0.3) * at.width();
-                let (fill, back) = (text, cx.theme.colors.control_fill.to_color32());
-                ui.painter().circle_filled(dot, m.u(0.3), back);
-                ui.painter().circle_filled(dot, m.u(0.2), fill);
-            }
+            let (response, press) = ui
+                .scope(|ui| {
+                    place(ui, at);
+                    let mut response = focus::interact(ui, at, id, Sense::click_and_drag());
+                    let press = gesture::press(ui, &mut response, m, Vec2::length);
+                    let look = BarButton::icon(IconId::Pencil).caption("DRAW").lit(draw);
+                    paint_bar_button(ui, cx, &response, at, BarButton { light, ..look });
+                    if stepped {
+                        let dot = at.center() + vec2(0.3, -0.3) * at.width();
+                        ui.painter().circle_filled(dot, m.u(0.14), light);
+                    }
+                    (response, press)
+                })
+                .inner;
             if press.long || response.secondary_clicked() {
                 self.pen_menu = Some(pos2(at.center().x, at.top() - m.u(1.0)));
             } else if press.tap {
@@ -2369,22 +2477,35 @@ impl MainScreen {
             }
         }
         // The navigator bar's switch (Tag 4), lit while the bar is on: it hides and shows the bar over the playlist.
-        let rack_open = regions.rack_shows();
         let switch = BarButton::icon(IconId::Navigator)
-            .lit(input.settings.navigator_bar)
-            .ring();
+            .caption("MAP")
+            .lit(input.settings.navigator_bar);
         if button(ui, "navigator", slots.navigator, switch).clicked() {
             actions.toggle_navigator = true;
         }
         // The steppers: with the rack open they move its active module one back or on; in the playlist they jump the
         // view one view-width left or right (the zoom and the rows stay), the next view starting where this one ends.
         // A tick says it was taken.
-        if rack_open || input.view == View::Playlist {
-            for (name, slot, icon, by) in [
-                ("step_prev", slots.step_prev, IconId::ChevronLeft, -1),
-                ("step_next", slots.step_next, IconId::ChevronRight, 1),
+        let steps = rack_open || input.view == View::Playlist;
+        if steps || slots.drawer.is_some() {
+            for (name, slot, icon, caption, by) in [
+                (
+                    "step_prev",
+                    slots.step_prev,
+                    IconId::ChevronLeft,
+                    "BACK",
+                    -1,
+                ),
+                (
+                    "step_next",
+                    slots.step_next,
+                    IconId::ChevronRight,
+                    "NEXT",
+                    1,
+                ),
             ] {
-                if button(ui, name, slot, BarButton::icon(icon).ring()).clicked() {
+                let look = BarButton::icon(icon).caption(caption).enabled(steps);
+                if button(ui, name, slot, look).clicked() {
                     crate::haptics::strong(ui.ctx());
                     if rack_open {
                         actions.rack_step = by;
@@ -2398,17 +2519,14 @@ impl MainScreen {
             }
         }
         let strip = BarButton::icon(IconId::KeyboardSettings)
-            .lit(regions.strip.height() > 0.0)
-            .ring();
+            .caption("KEYS")
+            .lit(regions.strip.height() > 0.0);
         if button(ui, "keyboard_settings", slots.keys, strip).clicked() {
             nav = Some(Nav::Toggle(Overlay::KeyboardSettings));
         }
         // PR #87: GENERATE (`IconId::Randomize`), in the piano roll only, at the scale room's right end: it opens the
         // roll's `Generate` panel.
-        let generate = slots
-            .generate
-            .filter(|_| matches!(input.view, View::PianoRoll(_)));
-        if let Some(at) = generate {
+        if let Some(at) = slots.generate {
             let look = BarButton::icon(IconId::Randomize).caption("GENERATE");
             actions.generate = button(ui, "generate", at, look).clicked();
         }
@@ -2416,9 +2534,15 @@ impl MainScreen {
             // No control: a tap there is a tap on the empty bar. Its room ends where GENERATE's starts.
             let font = m.font_id(FontSize::Pt8);
             let ink = text.gamma_multiply(SCALE_ALPHA);
-            let painter = ui.painter();
-            let room = generate.map_or(slots.scale, |at| slots.scale.with_max_x(at.left()));
-            widgets::truncated(painter, room, Align2::LEFT_CENTER, name, font, ink, 5);
+            let room = match (slots.generate, slots.drawer) {
+                (Some(at), None) => slots.scale.with_max_x(at.left()),
+                _ => slots.scale,
+            };
+            ui.scope(|ui| {
+                place(ui, room);
+                let painter = ui.painter();
+                widgets::truncated(painter, room, Align2::LEFT_CENTER, name, font, ink, 5);
+            });
         }
 
         // Centre group: REC, REWIND, play, tempo, CONTROL.
@@ -2446,7 +2570,10 @@ impl MainScreen {
             cx,
             &rec,
             slots.rec,
-            look.ink(self.armed.then_some(RECORD_COLOR)),
+            BarButton {
+                light: RECORD_COLOR.to_color32(),
+                ..look.ink(Some(RECORD_COLOR)).lit(self.armed)
+            },
         );
         let armed = self.armed;
         rec.widget_info(|| {
@@ -2458,7 +2585,7 @@ impl MainScreen {
             crate::haptics::strong(ui.ctx());
             actions.rewind = true;
         }
-        // Play: its icon in a 2 px ring of radius 0.4 b; a stop square while playing.
+        // Play: a raised key, lit and with a stop square while playing.
         let play = bar_response(ui, Id::new(("transport", "play")), slots.play, false);
         if play.clicked() {
             crate::haptics::transport(ui.ctx(), !self.playing);
@@ -2469,7 +2596,11 @@ impl MainScreen {
         } else {
             IconId::Play
         };
-        paint_bar_button(ui, cx, &play, slots.play, BarButton::icon(icon).ring());
+        let look = BarButton {
+            light,
+            ..BarButton::icon(icon).lit(self.playing).raised()
+        };
+        paint_bar_button(ui, cx, &play, slots.play, look);
         let bpm = BarButton::default().caption("BPM");
         if button(ui, "BPM", slots.bpm, bpm).clicked() {
             nav = Some(Nav::Toggle(Overlay::TempoEditor));
@@ -2486,8 +2617,9 @@ impl MainScreen {
         // SOLO CLIP while the current track has a current clip: lit, and uncaptioned, while on.
         if input.can_preview {
             let on = input.preview.is_some();
-            let caption = if on { "" } else { "SOLO CLIP" };
-            let solo = BarButton::icon(IconId::SoloClip).caption(caption).lit(on);
+            let solo = BarButton::icon(IconId::SoloClip)
+                .caption("SOLO CLIP")
+                .lit(on);
             actions.preview = button(ui, "SOLO CLIP", slots.solo, solo).clicked();
         }
 
@@ -2497,7 +2629,9 @@ impl MainScreen {
             (slots.undo, "Undo", IconId::Undo, can_undo, Step::Undo),
             (slots.redo, "Redo", IconId::Redo, can_redo, Step::Redo),
         ] {
-            if button(ui, name, slot, BarButton::icon(icon).enabled(can)).clicked() {
+            let caption = if step == Step::Undo { "UNDO" } else { "REDO" };
+            let look = BarButton::icon(icon).caption(caption).enabled(can);
+            if button(ui, name, slot, look).clicked() {
                 actions.step = Some(step);
             }
         }
@@ -2506,21 +2640,47 @@ impl MainScreen {
             self.ram.poll(now);
             // The readout reads the memory on frames only.
             ui.ctx().request_repaint_after(Duration::from_secs(1));
-            transport_extras::meters(ui.painter(), cx, slot, self.meter.smoothed, self.ram.text());
-            if ui
-                .interact(slot, Id::new(("transport", "meters")), Sense::click())
-                .clicked()
-            {
+            let tapped = ui.scope(|ui| {
+                place(ui, slot);
+                let (load, ram) = (self.meter.smoothed, self.ram.text());
+                transport_extras::meters(ui.painter(), cx, slot, load, ram);
+                let id = Id::new(("transport", "meters"));
+                ui.interact(slot, id, Sense::click()).clicked()
+            });
+            if tapped.inner {
                 self.performance_tap = true;
                 nav = Some(Nav::Open(Overlay::MainMenu(MenuTab::Project)));
             }
         }
         // It only hides the keyboard panel, in every view; the `↖` brings it back. The view and the overlays stay.
-        if button(ui, "hide", slots.hide, BarButton::icon(IconId::Hide)).clicked() {
+        let hide = BarButton::icon(IconId::Hide).caption("HIDE");
+        if button(ui, "hide", slots.hide, hide).clicked() {
             self.panel_hidden = true;
         }
         actions.nav = nav.or(actions.nav.take());
         transport_tips(ui, &slots, input.can_preview, self.playing);
+    }
+
+    /// The narrow bar's grip on its top edge: a tap opens and closes the drawer, as a pull on the bar does.
+    fn grip(&mut self, ui: &mut egui::Ui, cx: &UiCtx, bar: Rect) {
+        let m = cx.m;
+        let at = pos2(bar.center().x, bar.top() + m.u(0.07));
+        let hit = Rect::from_center_size(at, vec2(m.u(5.0), m.u(0.75)));
+        let grip = ui.interact(hit, Id::new(("transport", "drawer")), Sense::click());
+        crate::ui::tooltip::tip(ui, hit, "More buttons", None);
+        if grip.clicked() {
+            crate::haptics::strong(ui.ctx());
+            self.drawer.1 = 1.0 - self.drawer.1;
+            ui.ctx().request_repaint();
+        }
+        let line = Rect::from_center_size(at, vec2(m.u(1.5), m.u(0.09)));
+        let strength = if grip.is_pointer_button_down_on() {
+            0.9
+        } else {
+            0.4
+        };
+        let ink = widgets::gear::ink(cx, strength);
+        ui.painter().rect_filled(line, line.height() / 2.0, ink);
     }
 }
 
@@ -2577,8 +2737,10 @@ struct BarButton<'a> {
     /// The icon's colour instead of `text`.
     ink: Option<crate::theme::Rgba>,
     disabled: bool,
-    /// Play's ring round the icon.
-    ring: bool,
+    /// A raised key even at rest (Play).
+    raised: bool,
+    /// The light of a lit key.
+    light: Color32,
     /// A letter drawn in place of an icon (the automation button's A).
     glyph: &'a str,
 }
@@ -2606,8 +2768,11 @@ impl<'a> BarButton<'a> {
         Self { lit, ..self }
     }
 
-    fn ring(self) -> Self {
-        Self { ring: true, ..self }
+    fn raised(self) -> Self {
+        Self {
+            raised: true,
+            ..self
+        }
     }
 
     fn ink(self, ink: Option<crate::theme::Rgba>) -> Self {
@@ -2622,17 +2787,11 @@ impl<'a> BarButton<'a> {
     }
 }
 
-/// Where a transport button in `slot` centres its icon (or tempo) and lays out its caption ([`caption_rect`]): the
+/// Where a transport button in `slot` centres its icon (or tempo) and lays out its caption: the
 /// slot, lifted by [`CAPTION_LIFT`] when `captioned`.
 fn content_rect(slot: Rect, captioned: bool, m: &Metrics) -> Rect {
     let lift = if captioned { m.u(CAPTION_LIFT) } else { 0.0 };
     slot.translate(vec2(0.0, -lift))
-}
-
-/// A transport caption's area in `slot` ([`content_rect`]): its bottom third. The icon (or the tempo) is centred in it.
-fn caption_rect(slot: Rect) -> Rect {
-    slot.split_top_bottom_at_y(slot.top() + slot.height() * 2.0 / 3.0)
-        .1
 }
 
 /// A transport button over `slot` ([`bar_response`], [`paint_bar_button`]).
@@ -2660,10 +2819,9 @@ fn bar_response(ui: &mut egui::Ui, id: Id, slot: Rect, disabled: bool) -> egui::
     }
 }
 
-/// A transport button's look over `slot`, with no fill at rest: its icon in `text` (or `look.ink`), over its 6 pt
-/// caption, inset 0.2 U each side; lit, a `text` disc of radius 0.375 b behind a `controlFill` icon; with `ring`, a 2
-/// px `text` ring of radius 0.4 b round it; a hovering mouse (on `response`) brightens it ×1.25. Disabled, the icon is
-/// at α 0.25.
+/// A transport button's look over `slot`: its icon over its 6 pt caption. At rest it lies flat in its seat; pressed or lit
+/// it is a raised key, lit with its light at the lower edge, which fades in and out. A hovering mouse (on `response`)
+/// brightens it. Disabled, it is at α 0.25.
 fn paint_bar_button(
     ui: &egui::Ui,
     cx: &UiCtx,
@@ -2671,56 +2829,80 @@ fn paint_bar_button(
     slot: Rect,
     look: BarButton,
 ) {
-    let (c, m) = (&cx.theme.colors, cx.m);
+    use widgets::gear;
+    let m = cx.m;
     let hover = !look.disabled && widgets::hovered(ui, response);
-    let tone = |color: Color32| {
-        if hover {
-            brighter(color, HOVER_GAIN)
-        } else {
-            color
-        }
+    let pressed = !look.disabled && response.is_pointer_button_down_on();
+    let lit = ui
+        .ctx()
+        .animate_bool_with_time(response.id.with("lit"), look.lit, 0.12);
+    let key = slot.shrink(m.u(if pressed { 0.09 } else { 0.05 }));
+    let up = if look.raised || pressed { 1.0 } else { lit };
+    if up > 0.0 {
+        let mut painter = ui.painter().clone();
+        painter.multiply_opacity(up);
+        gear::raised(&painter, cx, key, None);
+    }
+    if lit > 0.0 {
+        let w = (key.width() * 0.3).min(m.u(0.8));
+        let at = pos2(key.center().x, key.bottom() - m.u(0.14));
+        let bar = Rect::from_center_size(at, vec2(w * lit, m.u(0.09)));
+        gear::glow(
+            ui.painter(),
+            bar,
+            bar.height() / 2.0,
+            m.u(0.14),
+            look.light.gamma_multiply(lit),
+        );
+        let color = look.light.gamma_multiply(lit);
+        ui.painter().rect_filled(bar, bar.height() / 2.0, color);
+    }
+    let alpha = if look.disabled { DISABLED_ALPHA } else { 1.0 };
+    let tone = |color: Color32| match hover {
+        true => brighter(color, HOVER_GAIN).gamma_multiply(alpha),
+        false => color.gamma_multiply(alpha),
     };
-    let text = c.text.to_color32();
-    let mut ink = look.ink.unwrap_or(c.text).to_color32();
-    let content = content_rect(slot, !look.caption.is_empty(), m);
-    if look.lit {
-        let r = LIT_R * slot.width();
-        ui.painter().circle_filled(content.center(), r, tone(text));
-        ink = c.control_fill.to_color32();
-    }
-    if look.ring {
-        let ring = egui::Stroke::new(2.0 / m.ppp(), text);
-        (ui.painter()).circle_stroke(content.center(), PLAY_RING * slot.width(), ring);
-    }
-    if look.disabled {
-        ink = ink.gamma_multiply(DISABLED_ALPHA);
-    }
+    let ink = look
+        .ink
+        .map_or(gear::ink(cx, 0.95), crate::theme::Rgba::to_color32);
+    let captioned = !look.caption.is_empty();
+    let content = content_rect(slot, captioned, m);
     if let Some(icon) = look.icon {
-        draw_icon(ui.painter(), content, icon, tone(ink), 1.0, m);
+        let scale = if captioned { 0.86 } else { 1.0 };
+        draw_icon(ui.painter(), content, icon, tone(ink), scale, m);
     }
     if look.glyph == "A" {
-        // The A is drawn as strokes, not text: a letter in the button's own ring, whatever the font.
-        let r = 0.2 * slot.width();
+        // The A is drawn as strokes, not text: clean at any size, whatever the font.
+        let r = 0.36 * m.u(1.0);
         let c = content.center();
-        let stroke = egui::Stroke::new(2.0 * m.t().max(1.0 / m.ppp()), tone(ink));
+        let stroke = egui::Stroke::new(1.6 * m.t().max(1.0 / m.ppp()), tone(ink));
         let (apex, left, right) = (
-            c + vec2(0.0, -r * 1.1),
-            c + vec2(-r * 0.95, r * 1.1),
-            c + vec2(r * 0.95, r * 1.1),
+            c + vec2(0.0, -r),
+            c + vec2(-r * 0.86, r),
+            c + vec2(r * 0.86, r),
         );
-        let (bar_l, bar_r) = (left.lerp(apex, 0.4), right.lerp(apex, 0.4));
+        let (bar_l, bar_r) = (left.lerp(apex, 0.36), right.lerp(apex, 0.36));
         let painter = ui.painter();
         painter.line_segment([left, apex], stroke);
         painter.line_segment([apex, right], stroke);
         painter.line_segment([bar_l, bar_r], stroke);
     }
-    if !look.caption.is_empty() {
-        let at = caption_rect(content)
-            .shrink2(vec2(m.u(CAPTION_INSET), 0.0))
-            .center();
-        let font = m.font_id(FontSize::Pt6);
-        ui.painter()
-            .text(at, Align2::CENTER_CENTER, look.caption, font, tone(text));
+    if captioned {
+        let mid = content.center().y;
+        let at = Rect::from_x_y_ranges(
+            slot.x_range().shrink(m.u(0.04)),
+            mid + m.u(0.42)..=mid + m.u(0.86),
+        );
+        let ink = tone(gear::ink(cx, 0.6 + 0.35 * lit));
+        gear::label(
+            ui.painter(),
+            cx,
+            at,
+            Align2::CENTER_CENTER,
+            look.caption,
+            7,
+            ink,
+        );
     }
 }
 
@@ -2747,46 +2929,75 @@ fn right_inset(top: f32, m: &Metrics) -> f32 {
     if top < m.u(1.5) { m.u(3.75) } else { 0.0 }
 }
 
-/// The transport bar's rows for a panel `w` wide whose top is `top` points below the screen's: one, or two when either
-/// group does not fit beside the centre group. The left group needs two slots left of REC (w ≥ 9 b); the right group
-/// needs the 0.5 U divider gap, SOLO CLIP and n slots right of CONTROL, n = 4 with the CPU/RAM `meters`, else 3
-/// (w ≥ (7 + 2n)·b + 1 U + 2R).
-pub fn bar_rows(w: f32, top: f32, meters: bool, m: &Metrics) -> u8 {
+/// Whether a transport bar `w` wide whose top is `top` points below the screen's is the narrow one: one row of the main
+/// buttons over a drawer with the others. The wide one holds them all: its left group needs two slots left of REC
+/// (w ≥ 9 b), the right group the 0.5 U gap, SOLO CLIP and n slots right of CONTROL, n = 4 with the CPU/RAM `meters`,
+/// else 3 (w ≥ (7 + 2n)·b + 1 U + 2R).
+pub fn bar_narrow(w: f32, top: f32, meters: bool, m: &Metrics) -> bool {
     let b = m.u(SLOT_W);
     let n = if meters { 4.0 } else { 3.0 };
     let right = (7.0 + 2.0 * n) * b + m.u(1.0) + 2.0 * right_inset(top, m);
-    if w < 9.0 * b || w < right { 2 } else { 1 }
+    w < 9.0 * b || w < right
 }
 
-/// The transport bar's slots, each b × b (b = 1.75 U), the room left for the scale name, and the dividers.
+/// The transport bar's height in U without its drawer ([`bar_narrow`]).
+pub fn bar_height(w: f32, top: f32, meters: bool, m: &Metrics) -> f32 {
+    match bar_narrow(w, top, meters, m) {
+        true => NARROW_H,
+        false => TRANSPORT_H,
+    }
+}
+
+/// Where the recent control's menu opens: over CONTROL in the wide `bar`, over the middle of the narrow one.
+fn ctrl_rect(bar: Rect, m: &Metrics) -> Rect {
+    match bar.height() > m.u(TRANSPORT_H) * 1.1 {
+        true => Rect::from_center_size(bar.center(), Vec2::splat(m.u(SLOT_W))),
+        false => transport_slot(bar, CTRL_SLOT, m),
+    }
+}
+
+/// What shows in the transport bar only at times ([`transport_slots`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct BarParts {
+    /// The CPU/RAM setting.
+    pub meters: bool,
+    /// The current track has a current clip.
+    pub solo: bool,
+    /// An automation clip is open: the pen.
+    pub pen: bool,
+    /// The piano roll shows.
+    pub generate: bool,
+}
+
+/// The transport bar's slots, and the room left for the scale name.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TransportSlots {
-    /// The sample browser's button (Tag 4): far left above the mixer button (two rows), else right of the keyboard settings.
+    /// The narrow bar's views beside the mixer: the playlist and the rack. The wide one has the rack's tab instead.
+    pub song: Option<Rect>,
+    pub rack: Option<Rect>,
+    /// The sample browser's button.
     pub browser: Rect,
-    /// The navigator bar's switch (Tag 4): the top row's right end (two rows), else left of Undo.
+    /// The navigator bar's switch.
     pub navigator: Rect,
     pub mixer: Rect,
     pub keys: Rect,
-    /// The clip editor's button (`clipEditorBelow`): right of the keyboard settings.
+    /// The clip editor's button (`clipEditorBelow`).
     pub clip_editor: Rect,
-    /// The automation view's button, a round A: the fourth slot of the second row (two rows), else after the sample
-    /// browser's button.
+    /// The automation view's button.
     pub auto: Rect,
-    /// The pen (draw mode; a long press opens its `Stepped` popup): right of the sample browser's button, in an
-    /// automation clip only, and only where the room up to REC (or the bar's centre group) holds it.
+    /// The pen (draw mode; a long press opens its `Stepped` popup), in an automation clip only, and in the wide bar only
+    /// where the room up to REC holds it.
     pub pen: Option<Rect>,
-    /// The free space right of the last of those buttons, up to REC (one row) or SOLO CLIP's slot, shown or not (two rows).
+    /// The scale name's room.
     pub scale: Rect,
-    /// GENERATE (PR #87), one slot at the scale room's right end, drawn in the piano roll only; none when the room is
-    /// narrower than a slot.
+    /// GENERATE (PR #87), in the piano roll only; none when the wide bar's scale room is narrower than a slot.
     pub generate: Option<Rect>,
     pub rec: Rect,
     pub rewind: Rect,
     pub play: Rect,
     pub bpm: Rect,
     pub control: Rect,
-    /// The rack's steppers (design stage): left of REC and right of CONTROL, in the rack view; they move the active
-    /// module one back or on.
+    /// The steppers: the rack's active module, or the playlist's view, one back or on.
     pub step_prev: Rect,
     pub step_next: Rect,
     pub solo: Rect,
@@ -2796,111 +3007,125 @@ pub struct TransportSlots {
     pub meters: Option<Rect>,
     /// ↘, which hides the panel.
     pub hide: Rect,
-    /// The 1 px dividers, as rects to fill.
-    pub dividers: Vec<Rect>,
+    /// The seats the buttons lie in.
+    pub seats: Vec<Rect>,
+    /// The narrow bar's drawer: its slots over `drawer`'s bottom edge are seen as far as it is open.
+    pub drawer: Option<Rect>,
 }
 
-/// The slots of the transport `bar` (one or two rows by its height), whose top is `top` points below the screen's.
-/// `meters`: the CPU/RAM setting; `solo`: SOLO CLIP shows, and with it its divider; `automation`: an automation clip
-/// is open, so the pen shows beside the sample browser's button (when it fits).
-/// - Centre group, in the top row: REC, REWIND, Play, BPM, CONTROL from the bar's centre − 2.5 b, Play centred.
-/// - One row: Mixer, the keyboard settings, the clip editor's button and the sample browser's (then the pen) at the left, the scale name up to REC; SOLO CLIP 0.5 U right of CONTROL;
-///   Undo, Redo, CPU/RAM and ↘ right-aligned to the right edge − R ([`right_inset`]).
-/// - Two rows: the second has Mixer, the keyboard settings and the clip editor's button at the left (the sample browser's
-///   above the mixer's, then the pen), the scale name up to SOLO CLIP, then SOLO
-///   CLIP and the right group right-aligned to the edge (no R), under a horizontal divider inset 0.5 U.
-/// - The vertical dividers are row height − 0.7 U tall, centred in the row: right of CONTROL + 0.25 U (one row) or on
-///   Undo's left edge (two rows) while SOLO CLIP shows; centred on Redo's right edge and on ↘'s left edge (one x with
-///   the meters off).
-pub fn transport_slots(
-    bar: Rect,
-    top: f32,
-    meters: bool,
-    solo: bool,
-    automation: bool,
-    m: &Metrics,
-) -> TransportSlots {
+/// The slots of the transport `bar`, whose top is `top` points below the screen's.
+/// - Wide ([`TRANSPORT_H`] tall), each b × b (b = 1.75 U): the centre group REC, REWIND, Play, BPM, CONTROL from the bar's
+///   centre − 2.5 b, Play centred, between the steppers; Mixer, the keyboard settings, the clip editor's button, the sample
+///   browser's and the A (then the pen) at the left, the scale name up to REC; SOLO CLIP 0.5 U right of CONTROL; the
+///   navigator's switch, Undo, Redo, CPU/RAM and ↘ right-aligned to the right edge − R ([`right_inset`]).
+/// - Narrow: the bottom [`NARROW_H`] has the three groups used all the time: the views, REC / REWIND / Play, tempo / Undo.
+///   What the bar is taller than that is the open drawer, with every other button in one row under the scale name.
+pub fn transport_slots(bar: Rect, top: f32, parts: BarParts, m: &Metrics) -> TransportSlots {
+    match bar.height() > m.u(TRANSPORT_H) * 1.1 {
+        true => narrow_slots(bar, parts, m),
+        false => wide_slots(bar, top, parts, m),
+    }
+}
+
+/// `n` slots side by side in `seat`, by their `weights`.
+fn seat_slots<const N: usize>(seat: Rect, weights: [f32; N], m: &Metrics) -> [Rect; N] {
+    let rects = widgets::gear::key_rects(seat.shrink(m.u(0.04)), &weights);
+    std::array::from_fn(|i| rects[i])
+}
+
+fn narrow_slots(bar: Rect, parts: BarParts, m: &Metrics) -> TransportSlots {
+    let main = bar.with_min_y(bar.bottom() - m.u(NARROW_H));
+    let drawer = main.translate(vec2(0.0, -m.u(DRAWER_H)));
+    let drawer = drawer.with_max_y(main.top());
+    let (side, gap) = (m.u(0.2), m.u(0.2));
+    let row = main.shrink2(vec2(side, m.u(0.14)));
+    // The groups by the weights of their keys, Play the widest.
+    const PLAY_W: f32 = 1.7;
+    let unit = (row.width() - 2.0 * gap) / (7.0 + PLAY_W);
+    let views = row.with_max_x(row.left() + 3.0 * unit);
+    let run = Rect::from_min_size(
+        pos2(views.right() + gap, row.top()),
+        vec2((2.0 + PLAY_W) * unit, row.height()),
+    );
+    let tail = row.with_min_x(run.right() + gap);
+    let [song, mixer, rack] = seat_slots(views, [1.0; 3], m);
+    let [rec, rewind, play] = seat_slots(run, [1.0, 1.0, PLAY_W], m);
+    let [bpm, undo] = seat_slots(tail, [1.0; 2], m);
+    let (names, seat) = drawer.split_top_bottom_at_y(drawer.top() + m.u(0.42));
+    let seat = seat.shrink2(vec2(side, 0.0));
+    let count = [true; 10]
+        .into_iter()
+        .chain([parts.solo, parts.pen, parts.generate, parts.meters]);
+    let count = count.filter(|&on| on).count();
+    let rects = widgets::gear::key_rects(seat.shrink(m.u(0.04)), &vec![1.0; count]);
+    let mut rects = rects.into_iter();
+    let mut next = || rects.next().unwrap_or(Rect::NOTHING);
+    let (redo, auto, keys, browser) = (next(), next(), next(), next());
+    let (clip_editor, navigator, step_prev, step_next) = (next(), next(), next(), next());
+    let control = next();
+    let solo = if parts.solo { next() } else { control };
+    let pen = parts.pen.then(&mut next);
+    let generate = parts.generate.then(&mut next);
+    let hide = next();
+    let meters = parts.meters.then(&mut next);
+    TransportSlots {
+        song: Some(song),
+        rack: Some(rack),
+        browser,
+        navigator,
+        mixer,
+        keys,
+        clip_editor,
+        auto,
+        pen,
+        scale: names.shrink2(vec2(m.u(0.5), 0.0)),
+        generate,
+        rec,
+        rewind,
+        play,
+        bpm,
+        control,
+        step_prev,
+        step_next,
+        solo,
+        undo,
+        redo,
+        meters,
+        hide,
+        seats: vec![views, run, tail, seat],
+        drawer: Some(drawer),
+    }
+}
+
+fn wide_slots(bar: Rect, top: f32, parts: BarParts, m: &Metrics) -> TransportSlots {
     let b = m.u(SLOT_W);
-    let two = bar.height() > 1.5 * b;
-    let row1 = bar.with_max_y(bar.top() + b);
-    let row = if two {
-        row1.translate(vec2(0.0, b))
-    } else {
-        row1
-    };
-    let slot = |left: f32| Rect::from_min_size(pos2(left, row.top()), Vec2::splat(b));
-    let centre = |i: f32| transport_slot(row1, i, m);
-    let right = bar.right() - if two { 0.0 } else { right_inset(top, m) };
+    let slot = |left: f32| Rect::from_min_size(pos2(left, bar.top()), Vec2::splat(b));
+    let centre = |i: f32| transport_slot(bar, i, m);
+    let right = bar.right() - right_inset(top, m);
     let hide = slot(right - b);
-    let meters = meters.then(|| slot(hide.left() - b));
+    let meters = parts.meters.then(|| slot(hide.left() - b));
     let redo = slot(meters.unwrap_or(hide).left() - b);
     let undo = slot(redo.left() - b);
     let control = centre(CTRL_SLOT);
-    let solo_slot = if two {
-        slot(undo.left() - b)
-    } else {
-        slot(control.right() + m.u(0.5))
-    };
+    let solo = slot(control.right() + m.u(0.5));
     let (mixer, keys) = (slot(bar.left()), slot(bar.left() + b));
     let clip_editor = slot(bar.left() + 2.0 * b);
-    // The sample browser's button: in the top row above the mixer's, or (one row) after the clip editor's.
-    let browser = if two {
-        Rect::from_min_size(pos2(bar.left(), row1.top()), Vec2::splat(b))
-    } else {
-        slot(bar.left() + 3.0 * b)
-    };
+    let browser = slot(bar.left() + 3.0 * b);
     let rec = centre(0.0);
-    let scale_end = if two { solo_slot.left() } else { rec.left() };
-    let px = 1.0 / m.ppp();
-    let vertical = |x: f32| {
-        let h = row.height() - m.u(0.7);
-        Rect::from_center_size(pos2(x, row.center().y), vec2(px, h))
-    };
-    // The navigator bar's switch mirrors it: the right end of the top row, or in one row left of Undo.
-    let navigator = if two {
-        Rect::from_min_size(pos2(bar.right() - b, row1.top()), Vec2::splat(b))
-    } else {
-        slot(undo.left() - b)
-    };
-    // The pen and the stairs follow the browser's button in its row, up to the room's end: the centre group's REC
-    // (both layouts; in two rows the top row holds it).
-    let room_end = rec.left();
-    let next = |after: Rect| {
-        let at = Rect::from_min_size(pos2(after.right(), browser.top()), Vec2::splat(b));
-        (at.right() <= room_end).then_some(at)
-    };
-    // The A button: the second row's fourth slot, or in one row right after the browser's button, then the pen.
-    let auto = if two {
-        slot(bar.left() + 3.0 * b)
-    } else {
-        slot(browser.right())
-    };
-    let pen = if automation {
-        if two { next(browser) } else { next(auto) }
-    } else {
-        None
-    };
-    let scale_start = if two {
-        auto.right()
-    } else {
-        pen.unwrap_or(auto).right()
-    };
-    let scale = Rect::from_x_y_ranges(scale_start..=scale_end.max(scale_start), row.y_range());
-    let generate = (scale.width() >= b).then(|| slot(scale.right() - b));
-    let mut dividers = Vec::new();
-    if solo {
-        dividers.push(vertical(if two {
-            undo.left()
-        } else {
-            control.right() + m.u(0.25)
-        }));
-    }
-    dividers.extend([vertical(redo.right()), vertical(hide.left())]);
-    if two {
-        let x = bar.left() + m.u(0.5)..=bar.right() - m.u(0.5);
-        dividers.push(Rect::from_x_y_ranges(x, row.top()..=row.top() + px));
-    }
+    let navigator = slot(undo.left() - b);
+    let auto = slot(browser.right());
+    let pen = parts
+        .pen
+        .then(|| slot(auto.right()))
+        .filter(|at| at.right() <= rec.left());
+    let scale_start = pen.unwrap_or(auto).right();
+    let scale = Rect::from_x_y_ranges(scale_start..=rec.left().max(scale_start), bar.y_range());
+    let generate = (parts.generate && scale.width() >= b).then(|| slot(scale.right() - b));
+    let (step_prev, step_next) = (centre(-1.0), centre(5.0));
+    let seat = |from: Rect, to: Rect| from.union(to).shrink2(vec2(m.u(0.03), m.u(0.06)));
     TransportSlots {
+        song: None,
+        rack: None,
         browser,
         navigator,
         mixer,
@@ -2915,14 +3140,19 @@ pub fn transport_slots(
         play: centre(2.0),
         bpm: centre(3.0),
         control,
-        step_prev: centre(-1.0),
-        step_next: centre(5.0),
-        solo: solo_slot,
+        step_prev,
+        step_next,
+        solo,
         undo,
         redo,
         meters,
         hide,
-        dividers,
+        seats: vec![
+            seat(mixer, pen.unwrap_or(auto)),
+            seat(rec, control),
+            seat(navigator, hide),
+        ],
+        drawer: None,
     }
 }
 
@@ -2931,73 +3161,6 @@ fn transport_slot(rect: Rect, i: f32, m: &Metrics) -> Rect {
     let slot_w = m.u(SLOT_W);
     let left = rect.center().x + (i - 2.5) * slot_w;
     Rect::from_x_y_ranges(left..=left + slot_w, rect.y_range())
-}
-
-/// A picture of the transport bar's centre group with the rack's steppers (design stage, preview pictures only): the real
-/// slots and the real button look, over `bar`.
-#[cfg(test)]
-pub(crate) fn preview_transport(ui: &mut egui::Ui, cx: &UiCtx, bar: Rect, rack: bool) {
-    // The steppers show in the rack and in the timeline alike; `rack` lights the navigator's switch (the rack's bar is on).
-    let m = cx.m;
-    let slots = transport_slots(bar, bar.top(), false, false, false, m);
-    ui.painter()
-        .rect_filled(bar, 0.0, cx.theme.colors.background.to_color32());
-    let mut draw = |name: &str, slot: Rect, look: BarButton| {
-        bar_button(ui, cx, Id::new(("preview", name.to_owned())), slot, look);
-    };
-    draw("mixer", slots.mixer, BarButton::icon(IconId::Mixer).ring());
-    draw(
-        "clip",
-        slots.clip_editor,
-        BarButton::icon(IconId::MidiClip).ring(),
-    );
-    draw(
-        "browser",
-        slots.browser,
-        BarButton::icon(IconId::SampleBrowser).ring(),
-    );
-    draw(
-        "navigator",
-        slots.navigator,
-        BarButton::icon(IconId::Navigator).lit(rack).ring(),
-    );
-    draw(
-        "keys",
-        slots.keys,
-        BarButton::icon(IconId::KeyboardSettings).ring(),
-    );
-    {
-        draw(
-            "prev",
-            slots.step_prev,
-            BarButton::icon(IconId::ChevronLeft).ring(),
-        );
-        draw(
-            "next",
-            slots.step_next,
-            BarButton::icon(IconId::ChevronRight).ring(),
-        );
-    }
-    draw(
-        "rec",
-        slots.rec,
-        BarButton::icon(IconId::Record).caption("REC"),
-    );
-    draw(
-        "rewind",
-        slots.rewind,
-        BarButton::icon(IconId::Rewind).caption("REWIND"),
-    );
-    draw("play", slots.play, BarButton::icon(IconId::Play).ring());
-    draw("bpm", slots.bpm, BarButton::default().caption("BPM"));
-    draw(
-        "control",
-        slots.control,
-        BarButton::icon(IconId::Knob).caption("CONTROL"),
-    );
-    draw("undo", slots.undo, BarButton::icon(IconId::Undo));
-    draw("redo", slots.redo, BarButton::icon(IconId::Redo));
-    draw("hide", slots.hide, BarButton::icon(IconId::Hide));
 }
 
 /// The song scale's name in the bar: the short root name and the scale, e.g. `G Minor Natural`, while the project
@@ -3295,8 +3458,8 @@ mod tests {
     #[test]
     fn the_steppers_sit_beside_rec_and_control() {
         let m = Metrics::from_pixels_per_point(1.0, DEFAULT_UI_SCALE);
-        let bar = Rect::from_min_size(pos2(0.0, 700.0), vec2(m.u(17.0), m.u(3.5)));
-        let slots = transport_slots(bar, 700.0, false, false, false, &m);
+        let bar = Rect::from_min_size(pos2(0.0, 700.0), vec2(m.u(30.0), m.u(TRANSPORT_H)));
+        let slots = transport_slots(bar, 700.0, BarParts::default(), &m);
         assert_eq!(slots.step_prev.right(), slots.rec.left());
         assert_eq!(slots.step_next.left(), slots.control.right());
         assert_eq!(slots.step_prev.top(), slots.rec.top());
@@ -3341,53 +3504,80 @@ mod tests {
     }
 
     #[test]
-    fn the_bar_takes_two_rows_when_either_group_does_not_fit_beside_the_centre_group() {
+    fn a_narrow_bar_has_the_main_keys_over_a_drawer_with_every_other_one() {
         let m = Metrics::from_pixels_per_point(1.0, DEFAULT_UI_SCALE);
         let (u, low) = (m.u(1.0), 300.0);
         // With the meters: 27.25 U; without: 23.75 U; and 9 b for the left group.
-        assert_eq!(bar_rows(27.25 * u, low, true, &m), 1);
-        assert_eq!(bar_rows(27.25 * u - 1.0, low, true, &m), 2);
-        assert_eq!(bar_rows(23.75 * u, low, false, &m), 1);
-        assert_eq!(bar_rows(23.75 * u - 1.0, low, false, &m), 2);
+        assert!(!bar_narrow(27.25 * u, low, true, &m));
+        assert!(bar_narrow(27.25 * u - 1.0, low, true, &m));
+        assert!(!bar_narrow(23.75 * u, low, false, &m));
+        assert!(bar_narrow(23.75 * u - 1.0, low, false, &m));
         // A panel top under 1.5 U moves the right group 3.75 U in: 2R more.
-        assert_eq!(bar_rows(30.0 * u, m.u(1.4), true, &m), 2);
-        assert_eq!(bar_rows(34.75 * u, m.u(1.4), true, &m), 1);
-        // Two rows: the centre group on the top one, the right group right-aligned under it (no R) after SOLO CLIP,
-        // the scale name's room up to SOLO CLIP.
-        let bar = Rect::from_min_size(pos2(0.0, 100.0), vec2(16.0 * u, 3.5 * u));
-        let s = transport_slots(bar, 0.0, true, true, false, &m);
+        assert!(bar_narrow(30.0 * u, m.u(1.4), true, &m));
+        assert!(!bar_narrow(34.75 * u, m.u(1.4), true, &m));
+        // The narrow bar with its drawer open: no two slots overlap, all lie in the bar, and only the eight main ones
+        // lie under the drawer.
+        let h = NARROW_H + DRAWER_H;
+        let bar = Rect::from_min_size(pos2(0.0, 100.0), vec2(16.0 * u, h * u));
+        let parts = BarParts {
+            meters: true,
+            solo: true,
+            pen: true,
+            generate: true,
+        };
+        let s = transport_slots(bar, 300.0, parts, &m);
+        let main = [
+            s.song.unwrap(),
+            s.mixer,
+            s.rack.unwrap(),
+            s.rec,
+            s.rewind,
+            s.play,
+            s.bpm,
+            s.undo,
+        ];
+        let rest = [
+            s.redo,
+            s.auto,
+            s.keys,
+            s.browser,
+            s.clip_editor,
+            s.navigator,
+            s.step_prev,
+            s.step_next,
+            s.control,
+            s.solo,
+            s.pen.unwrap(),
+            s.generate.unwrap(),
+            s.hide,
+            s.meters.unwrap(),
+        ];
+        let drawer = s.drawer.unwrap();
+        assert_eq!(
+            (drawer.top(), drawer.bottom()),
+            (100.0, 100.0 + DRAWER_H * u)
+        );
+        for r in main {
+            assert!(bar.contains_rect(r) && r.top() >= drawer.bottom(), "{r:?}");
+            assert!(r.width() > 1.4 * u, "a finger's width: {r:?}");
+        }
+        for r in rest {
+            assert!(drawer.contains_rect(r) && r.width() > u, "{r:?}");
+        }
+        let all: Vec<Rect> = main.into_iter().chain(rest).collect();
+        for (i, a) in all.iter().enumerate() {
+            for b in &all[i + 1..] {
+                assert!(!a.shrink(0.1).intersects(*b), "{a:?} {b:?}");
+            }
+        }
+        // Closed, the drawer's slots hang over the bar, where nothing of them shows.
+        let closed = bar.with_min_y(drawer.bottom());
+        let shut = transport_slots(closed, 300.0, parts, &m);
+        assert_eq!((shut.play, shut.redo), (s.play, s.redo));
         let b = 1.75 * u;
-        assert_eq!(s.play.center(), pos2(8.0 * u, 100.0 + b / 2.0));
-        assert_eq!(s.hide.right(), bar.right());
-        assert_eq!(s.hide.top(), 100.0 + b);
-        assert_eq!(
-            [
-                s.meters.unwrap().right(),
-                s.redo.right(),
-                s.undo.right(),
-                s.solo.right()
-            ],
-            [
-                s.hide.left(),
-                s.hide.left() - b,
-                s.hide.left() - 2.0 * b,
-                s.hide.left() - 3.0 * b
-            ]
-        );
-        assert_eq!(
-            (s.mixer.left(), s.keys.left(), s.scale.right()),
-            (0.0, b, s.solo.left())
-        );
-        // The sample browser's button: far left in the top row, right above the mixer's.
-        assert_eq!(
-            (s.browser.left(), s.browser.top(), s.browser.bottom()),
-            (0.0, 100.0, s.mixer.top())
-        );
-        // Three vertical dividers (SOLO CLIP's on Undo's left edge) and the row line.
-        assert_eq!(s.dividers.len(), 4);
         // One row: SOLO CLIP 0.5 U right of CONTROL, the scale name up to REC.
         let bar = Rect::from_min_size(pos2(0.0, 100.0), vec2(36.0 * u, b));
-        let s = transport_slots(bar, 300.0, false, false, false, &m);
+        let s = transport_slots(bar, 300.0, BarParts::default(), &m);
         assert_eq!(s.solo.left(), s.control.right() + 0.5 * u);
         assert_eq!(s.scale.right(), s.rec.left());
         // One row: the clip editor's button follows the keyboard settings, then the sample browser's, and the scale
@@ -3398,26 +3588,21 @@ mod tests {
         );
         assert_eq!(s.pen, None);
         // In an automation clip the pen follows the A button (one row), and the scale name after it.
-        let in_clip = transport_slots(bar, 300.0, false, false, true, &m);
+        let in_clip = transport_slots(
+            bar,
+            300.0,
+            BarParts {
+                pen: true,
+                ..BarParts::default()
+            },
+            &m,
+        );
         let pen = in_clip.pen.unwrap();
         assert_eq!(
             (pen.left(), in_clip.scale.left()),
             (in_clip.auto.right(), pen.right())
         );
-        // Two rows: the clip editor's button after the keyboard settings in the second row; the pen
-        // after the browser's button in the top row, where they fit before REC.
-        let narrow = Rect::from_min_size(pos2(0.0, 100.0), vec2(16.0 * u, 3.5 * u));
-        let two = transport_slots(narrow, 0.0, true, true, true, &m);
-        assert_eq!(
-            (two.clip_editor.left(), two.clip_editor.top()),
-            (two.keys.right(), two.mixer.top())
-        );
-        assert_eq!(
-            two.pen.map(|r| (r.left(), r.top())),
-            Some((two.browser.right(), two.browser.top()))
-        );
         assert_eq!((s.meters, s.redo.right()), (None, s.hide.left()));
-        assert_eq!(s.dividers.len(), 2);
     }
 
     /// The navigator bar (Tag 4) draws over the playlist's bottom edge. A tap on it does nothing (the view must not jump to where
@@ -3526,7 +3711,7 @@ mod tests {
     #[test]
     fn bands_stack_ruler_tracks_transport_keyboard() {
         // A 5 U panel (160 points at U = 32): the transport bar 1.75 U, the keys the rest.
-        let b = band_layout(540.0, 32.0, 160.0, 1);
+        let b = band_layout(540.0, 32.0, 160.0, TRANSPORT_H);
         assert_eq!(b.ruler, Rangef::new(0.0, timeline::RULER_H * 32.0));
         assert_eq!(b.transport, Rangef::new(380.0, 380.0 + 1.75 * 32.0));
         assert_eq!(b.keyboard, Rangef::new(436.0, 540.0));
@@ -3549,7 +3734,7 @@ mod tests {
             );
             assert_eq!(r.area.bottom(), r.transport.top());
             // Sized: any height, the screen's at most.
-            let tall = Regions::sized(crate::ui::offscreen::SCREEN, 8.0 * u, 1, &m);
+            let tall = Regions::sized(crate::ui::offscreen::SCREEN, 8.0 * u, TRANSPORT_H, &m);
             assert_eq!(tall.transport.top(), 540.0 - 8.0 * u);
             assert_eq!(tall.keyboard.height(), 6.25 * u);
         }
@@ -3761,7 +3946,7 @@ mod tests {
                     let tab = (input.selected, Color32::WHITE);
                     let _ = screen.corner_buttons(ui, &cx, tab, &regions, &mut actions, 0.5);
                     let panel_h = size.y - regions.transport.top();
-                    let tracks = band_layout(size.y, m.u(1.0), panel_h, 1).tracks;
+                    let tracks = band_layout(size.y, m.u(1.0), panel_h, TRANSPORT_H).tracks;
                     result = Some(Frame {
                         m,
                         area: Rect::from_x_y_ranges(
