@@ -1,5 +1,12 @@
 ## Honeydew 0.5.5 with fork changes (not in the upstream release)
 
+- Drum editor on a phone on its side: the step grid takes the full height at the left, and a panel at the right shows PADS, SAMPLE, GROOVE or VALUES.
+- Drum pads, new look: plates that fit the kit (4×2 up to eight sounds, two rows up to sixteen, more on pages turned by a swipe). Steps are quieter, and the column that sounds lights up.
+- Drum editor pulled smaller: the knobs keep their size, the waveform fades first, then the block folds by itself.
+- New track: a sheet from below with a key for every kind of track in groups (BEAT, SYNTH, SAMPLES, AUDIO) and a line for the plugins.
+- Song parts can be dragged along the ruler; the clips stay where they are.
+- Keys in the screen's corners keep clear of a phone's rounded corners (Android 12 and later).
+- An empty clip opens large in the piano roll, and a tap on a track without a chosen clip shows its first one in the open editor.
 - Playlist, new look. Its head has three rows: the song's parts as named bands (a tap opens one, a tap beside them makes a new one), a LOOP band with a grab handle at each end (drag an end for the length, the middle to move it, a tap for its menu, a tap on the empty row for a four-bar loop), and bars with their beats. The playhead has a handle that can be dragged while the song plays, and draws a light behind it. The grid alternates lightly every four bars. Clips have a header in their colour, glow while they play and are dim when muted.
 - Track heads: icon, name, a PAN knob, M, S and a level slider with the meter in it. They start open, a tap on the current head folds them to the icon, and they fold by themselves when the playlist is zoomed far out. Snap with the grid's size and + TRACK have their place over them.
 - Transport on a phone held upright: one row of large keys with their names; pull it up for a drawer with the other buttons.

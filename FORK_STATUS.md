@@ -69,7 +69,14 @@ Branch `claude/exciting-johnson-fcsrtx`. Bilder der echten App: `cargo test --li
   6. Drum-Editor verkleinern: Knobs schrumpfen **nie**. Erst gehen Hüllkurve und Wellenform schnell und schön weg, danach klappt der Bereich von selbst ein.
   7. Runde Bildschirmecken schneiden Tasten an (Snap oben links, Menü oben rechts).
   8. Drum-Editor hat noch keine Querformat-Anpassung.
-- **Plan des nächsten Builds:** wird mit dem Besitzer abgestimmt, noch nichts bauen.
+- **BUILD „Feinschliff und Querformat“ (freigegeben mit „Ja, so bauen“, gebaut 25.12.), wartet auf den Handy-Test.** Enthalten und Fundstellen:
+  - LOOP und Clip-Rahmen schließen bündig am Track-Kopf (`beside_heads` in `src/ui/clips.rs`); Song-Teile erhaben und verschiebbar, nur der Teil, die Clips bleiben (`PartsRow` in `src/ui/sections.rs`); Lichtschweif dezenter; Haptik beim Drücken (`haptics::pressed`); Schublade (`src/app/panel.rs`).
+  - Drum-Block: Knobs behalten ihre Größe, zuerst geht das Bild, dann klappt der Block zu (`Deck::wanted`/`tick` in `src/ui/step_seq/deck.rs`).
+  - Pads neu (`src/ui/drums/pads.rs`): bis 8 als 4×2, bis 16 zwei Reihen, darüber Seiten zum Wischen. Steps „D“: ruhige Platten (`calm`, `hit_plate`).
+  - Querformat: Raster links, rechts Reiter PADS | SAMPLE | GROOVE | VALUES, Rack-Taste oben neben dem Pfeil (`Deck::side`, `beside` in `src/ui/views/drum_editor.rs`).
+  - Neue-Spur-Menü als Blatt von unten (`src/ui/add_channel_menu.rs`), Plugins in eigener Liste.
+  - Runde Bildschirmecken (`src/corners.rs`, `HoneydewActivity.readCorners`, ab Android 12); auf dem Handy ungeprüft, die Cloud hat keine Ecken.
+  - Leerer Clip öffnet groß (`fit_view` im Piano Roll); Tipp auf eine Spur ohne aktuellen Clip zeigt ihren ersten (`Clips::adopt_first`). Löschen des offenen Clips klappt den Editor weiter zu.
 - **Später auf den Plan:** Theme-Editor überarbeiten (heute „fummelig und unklar“; soll einfach, aber tiefgreifend sein; alte Skins bleiben).
 - **Snake neu denken (erst Bilder):** Kern bleibt der bekannte Schlangen-Sequencer (4×4, Richtungen), dazu eigene kreative Ideen, ganz nach unseren Regeln. Custom: MAP-Knopf (Ziel antippen), Modulation am Zielregler sichtbar, nach dem Mappen sofort hörbar (heute sind alle Custom-Werte neutral, daher kein Effekt).
 - **Höhen-Regel präzisiert:** nur noch halbe Höhe (eine Einheit) oder doppelte (zwei Einheiten, wie Sting, weil mehrere Seiten). Module, die abweichen, später mit Ideen verdichten, z. B. Wavetable Osc auf halbe Höhe.

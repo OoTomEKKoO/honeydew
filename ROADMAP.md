@@ -16,7 +16,7 @@ Reihenfolge: Osc, dann Sampler, dann Sting.
 3. **Sting als MIDI-Effekt:** Vorbild Sting 2.2 für Ableton, mit Modi usw.
 
 ## Noch offen aus der Abstimmung (24.12., Artefakt `2f6df103`), Kurzfassung der Antworten
-- **1 Drums (ja):** Pads statt Waben, aber Lösung für mehr als 8 Sounds; Step-Raster kaum erkennbar, flach und leblos. **2 Neue-Spur-Menü (ja). 3 Leerer Clip öffnet groß (ja).**
+- **1 Drums (ja):** Pads statt Waben, aber Lösung für mehr als 8 Sounds; Step-Raster kaum erkennbar, flach und leblos. **2 Neue-Spur-Menü (ja). 3 Leerer Clip öffnet groß (ja). (1 bis 3 gebaut am 25.12.)**
 - **4 Spur im Rack wechseln (Idee ja, Entwurf nein):** bei großen Projekten zu viel Scrollen. **6 Rack:** Kette oben, klare Symbole je Modul, Wet und Volume zugeklappt; Scrollen darf keine Regler verstellen.
 - **7 Melodie-Pads (ja):** mit Oktave hoch/runter. **8 Noten schieben (später):** Tasten mit Pfeilen zum Ziehen; Länge folgt dem Raster, ohne Snap stufenlos. **9 KEEP (ja):** auch für Automation, darf keinen Platz fressen. **10 Drum-Reihe füllen (ja):** in das GROOVE-Panel, nicht doppelt.
 - **12 Mixer (ja):** unten Kanalzug mit EQ, Analyser (nur aktiv, wenn sichtbar), Sends mit +. Offene Frage: man muss sehen, wo ein Wert versteckt den Klang ändert.

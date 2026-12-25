@@ -1185,9 +1185,8 @@ fn the_selected_header_has_the_channels_light_and_the_hits_take_the_hit_colour()
     assert!(rig.header_light(0).is_none());
     // One tall hit per active step, inside its cell, and a dark dash on each. The pattern's hits are velocity 255.
     let hits: Vec<Rect> = rig
-        .rects(lit(&rig, Prop::Velocity, 255))
-        .iter()
-        .copied()
+        .plates(lit(&rig, Prop::Velocity, 255))
+        .into_iter()
         .filter(|r| l.grid().contains_rect(*r))
         .collect();
     assert_eq!(hits.len(), 4);
@@ -1774,8 +1773,8 @@ fn a_lane_that_is_not_a_drum_lane_shows_nothing() {
 
 #[test]
 fn a_row_header_names_the_lanes_kind_and_shrinks_it_to_the_header() {
-    // One line, 2 hairlines into the header, centred on the row, at most the header's width less 7 hairlines; the
-    // sample's own name is not on it.
+    // One line, 0.16 U and 2 hairlines into the header (right of the lane's coloured line), centred on the row, at
+    // most the header's width less 7 hairlines; the sample's own name is not on it.
     let mut rig = Rig::new(drums());
     for (kind, size) in [("Kick", Some(24.0)), ("A kind wider than its header", None)] {
         rig.kit.0[0] = (kind, "A sample name", None);
@@ -1784,7 +1783,7 @@ fn a_row_header_names_the_lanes_kind_and_shrinks_it_to_the_header() {
         let boxes = rig.header_lines(h);
         assert_eq!(boxes.len(), 1, "{boxes:?}");
         let line = &boxes[0];
-        assert!((line.1.left() - (h.left() + 2.0 * t)).abs() < 1e-3);
+        assert!((line.1.left() - (h.left() + 0.16 * 32.0 + 2.0 * t)).abs() < 1e-3);
         assert!(line.1.width() <= h.width() - 7.0 * t, "{line:?}");
         assert!((line.1.center().y - h.center().y).abs() < 1e-3, "{line:?}");
         match size {
@@ -1919,7 +1918,10 @@ fn headers_span_the_pitch_and_their_lines_sit_on_the_middle_and_half_a_u_below()
             let pad = &lines[0];
             assert_eq!(pad.0.as_str(), kit().0[row].0);
             for line in &lines {
-                assert!((line.1.left() - 2.0 * t).abs() < 1e-3, "{line:?}");
+                assert!(
+                    (line.1.left() - 0.16 * 32.0 - 2.0 * t).abs() < 1e-3,
+                    "{line:?}"
+                );
             }
             assert!(
                 (pad.1.center().y - h.center().y).abs() < 1e-3,
@@ -2285,7 +2287,7 @@ fn a_selected_hit_takes_the_selected_tint_and_the_others_the_tint() {
     let pale = tinted(&rig, Prop::Velocity, 255, true);
     let l = rig.layout();
     let in_grid = |color| -> Vec<Rect> {
-        let rects = rig.rects(color).into_iter();
+        let rects = rig.plates(color).into_iter();
         rects.filter(|r| l.grid().contains_rect(*r)).collect()
     };
     let pale = in_grid(pale);
@@ -3368,6 +3370,12 @@ fn key_in(cell: Rect) -> Rect {
     cell.shrink((0.35 * t).min(cell.width() * 0.05))
 }
 
+/// The middle colour of a hit's plate in `color`, which its edge is drawn in.
+fn plated(color: Color32) -> Color32 {
+    let (top, foot) = hit_plate(color, in_gear(gear::floor), false);
+    gear::mix(top, foot, 0.5)
+}
+
 fn tinted(rig: &Rig, prop: Prop, value: u16, selected: bool) -> Color32 {
     let theme = theme_by_id(0);
     let mut c = channel_color(rig.channel().hue, &theme);
@@ -3379,14 +3387,25 @@ fn tinted(rig: &Rig, prop: Prop, value: u16, selected: bool) -> Color32 {
 }
 
 impl Rig {
-    /// The fill of the hit drawn in cell (`row`, `step`).
+    /// The edge of the hit drawn in cell (`row`, `step`): its plate's middle colour ([`plated`]).
     fn hit_fill(&self, row: usize, step: usize) -> Option<Color32> {
         let l = self.layout();
         let hit = active_rect(l.cell(row, step), l.pitch, l.ppp);
         self.shapes.iter().find_map(|s| match &s.shape {
-            egui::Shape::Rect(r) if r.rect == hit => Some(r.fill),
+            egui::Shape::Rect(r) if r.rect == hit => Some(r.stroke.color),
             _ => None,
         })
+    }
+
+    /// The hits whose plates are in `color`.
+    fn plates(&self, color: Color32) -> Vec<Rect> {
+        let edge = plated(color);
+        (self.shapes.iter())
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Rect(r) if r.stroke.color == edge => Some(r.rect),
+                _ => None,
+            })
+            .collect()
     }
 
     /// The light at the edge of row `row`'s header, which only the current row's plate has, and the plate's height.
@@ -3419,7 +3438,7 @@ fn a_hit_takes_the_note_tint_with_t_from_the_graph_lane_page_and_a_selected_one_
     {
         rig.page(item);
         let want = lit(&rig, prop, value);
-        assert_eq!(rig.hit_fill(1, 4), Some(want), "{prop:?}");
+        assert_eq!(rig.hit_fill(1, 4), Some(plated(want)), "{prop:?}");
     }
     let at = rig.cell(1, 4);
     rig.hold(at);
@@ -3432,7 +3451,7 @@ fn a_hit_takes_the_note_tint_with_t_from_the_graph_lane_page_and_a_selected_one_
     {
         rig.page(item);
         let want = tinted(&rig, prop, value, true);
-        assert_eq!(rig.hit_fill(1, 4), Some(want), "selected {prop:?}");
+        assert_eq!(rig.hit_fill(1, 4), Some(plated(want)), "selected {prop:?}");
     }
 }
 
@@ -3480,21 +3499,24 @@ fn a_tapped_hit_pops_in_from_text_to_its_colour() {
     let at = rig.cell(2, 5);
     rig.click(at);
     // Its first frame: all `text`.
-    assert_eq!(rig.hit_fill(2, 5), Some(text));
+    assert_eq!(rig.hit_fill(2, 5), Some(plated(text)));
     // 0.1 s on: 0.9 per 60 Hz frame, six frames.
     rig.frame(vec![]);
     let full = lit(&rig, Prop::Velocity, 255);
     let a = pop_in(STEP_POP, 0.1);
     assert!(0.5 < a && a < 0.55, "{a}");
-    assert_eq!(rig.hit_fill(2, 5), Some(full.lerp_to_gamma(text, a)));
+    assert_eq!(
+        rig.hit_fill(2, 5),
+        Some(plated(full.lerp_to_gamma(text, a)))
+    );
     // 0.8 s on, under 0.01: the hit colour.
     for _ in 0..7 {
         rig.frame(vec![]);
     }
-    assert_eq!(rig.hit_fill(2, 5), Some(full));
+    assert_eq!(rig.hit_fill(2, 5), Some(plated(full)));
     // A filled row does not pop.
     rig.menu(3, 1, 0);
-    assert_eq!(rig.hit_fill(3, 0), Some(full));
+    assert_eq!(rig.hit_fill(3, 0), Some(plated(full)));
 }
 
 #[test]
@@ -3664,15 +3686,21 @@ fn a_pop_stays_with_its_clip() {
     let at = rig.cell(2, 5);
     rig.click(at);
     let text = theme_by_id(0).colors.text.to_color32();
-    assert_eq!(rig.hit_fill(2, 5), Some(text));
+    assert_eq!(rig.hit_fill(2, 5), Some(plated(text)));
     // Another clip: its hit in that cell shows its own colour, with no pop.
     rig.view.clip = Some(2);
     rig.frame(vec![]);
-    assert_eq!(rig.hit_fill(2, 5), Some(lit(&rig, Prop::Velocity, 255)));
+    assert_eq!(
+        rig.hit_fill(2, 5),
+        Some(plated(lit(&rig, Prop::Velocity, 255)))
+    );
     // Back on clip 0 the pop is gone too.
     rig.view.clip = Some(1);
     rig.frame(vec![]);
-    assert_eq!(rig.hit_fill(2, 5), Some(lit(&rig, Prop::Velocity, 255)));
+    assert_eq!(
+        rig.hit_fill(2, 5),
+        Some(plated(lit(&rig, Prop::Velocity, 255)))
+    );
 }
 
 #[test]
@@ -3949,10 +3977,7 @@ fn an_active_step_is_inset_2_px_and_trunc_r_4_tall_with_its_dashes_at_ppp_1_and_
         let d: Vec<Rect> = dashes(hit, 2, t).collect();
         assert_eq!(d.len(), 3);
         for (i, dash) in d.iter().enumerate() {
-            assert_eq!(
-                dash.x_range(),
-                Rangef::new(hit.left() + 2.0 * t, hit.right() - 2.0 * t)
-            );
+            assert_eq!(dash.x_range(), hit.x_range().shrink(0.26 * hit.width()));
             assert_eq!(dash.top(), hit.top() + 2.0 * t + 3.0 * t * i as f32);
             assert_eq!(dash.height(), t);
         }
@@ -3981,7 +4006,10 @@ fn cells_alternate_per_beat_in_the_loop_and_are_all_dark_past_it() {
     }
     // The hits: on their cells, inset; the Kick on step 0 in the hit colour with a `background` dash.
     let hit = active_rect(l.cell(0, 0), l.pitch, 1.0);
-    assert_eq!(rig.fill_at(hit), Some(lit(&rig, Prop::Velocity, 255)));
+    assert_eq!(
+        rig.hit_fill(0, 0),
+        Some(plated(lit(&rig, Prop::Velocity, 255)))
+    );
     let dash = dashes(hit, 0, 2.0).next().unwrap();
     assert_eq!(rig.fill_at(dash), Some(in_gear(gear::floor)));
     // Nothing is drawn as a line: every rect in the grid's rows is a cell, a hit or a dash.
@@ -4010,9 +4038,10 @@ fn a_swung_hit_is_drawn_on_its_own_step() {
             .collect::<Vec<_>>()
     );
     rig.frame_after(2.0, vec![]);
-    let l = rig.layout();
-    let hit = active_rect(l.cell(0, 5), l.pitch, 1.0);
-    assert_eq!(rig.fill_at(hit), Some(lit(&rig, Prop::Velocity, 255)));
+    assert_eq!(
+        rig.hit_fill(0, 5),
+        Some(plated(lit(&rig, Prop::Velocity, 255)))
+    );
 }
 
 #[test]

@@ -727,6 +727,15 @@ pub(crate) fn active_rect(cell: Rect, pitch: f32, ppp: f32) -> Rect {
     )
 }
 
+/// The colours of a hit's quiet plate in the colour `lit`: lighter at its upper edge, darker toward its foot.
+fn hit_plate(lit: Color32, bg: Color32, sounds: bool) -> (Color32, Color32) {
+    let light = if sounds { 0.16 } else { 0.05 };
+    (
+        gear::mix(lit, Color32::WHITE, light),
+        gear::mix(lit, bg, 0.24),
+    )
+}
+
 /// The `background` dashes on an active step `hit` with repeat `repeat`, `t` the hairline: r + 1 small ones, t tall, in
 /// the middle half of it; the first 2t below its top, each next 3t lower (not clipped to the hit).
 pub(crate) fn dashes(hit: Rect, repeat: u8, t: f32) -> impl Iterator<Item = Rect> {
@@ -1467,8 +1476,8 @@ impl StepSeqView {
     /// - every visible step from content beat 0 to the grid's right edge has a cell, 1 px short of the step and the row
     ///   pitch; in the loop (start < L) beats alternate `controlFill` (even) and `moduleFill` (odd), past it every
     ///   cell is `controlFill`;
-    /// - a hit sits on its cell, inset 2 px left, right and top, trunc(R − 4) px tall, in the hit colour blended toward
-    ///   `text` by its pop-in a, with r + 1 `background` dashes (r its repeat) t tall, 2t in from its sides, the first
+    /// - a hit sits on its cell, inset 2 px left, right and top, trunc(R − 4) px tall, a plate ([`hit_plate`]) in the hit colour blended toward
+    ///   `text` by its pop-in a, with r + 1 `background` dashes (r its repeat) t tall, over its middle half, the first
     ///   2t below its top and each next 3t lower.
     fn paint_row(&self, painter: &Painter, l: &Layout, row: usize, grow: f32, look: &RowLook) {
         let band = l.cell(row, 0).y_range().expand(grow / 2.0);
@@ -1538,11 +1547,7 @@ impl StepSeqView {
             if sounds {
                 gear::glow(painter, hit, round, 3.0 * look.t, lit);
             }
-            // A quiet plate: lighter at its fine upper edge, darker toward its foot.
-            let (top, foot) = (
-                gear::mix(lit, Color32::WHITE, if sounds { 0.16 } else { 0.05 }),
-                gear::mix(lit, look.bg, 0.24),
-            );
+            let (top, foot) = hit_plate(lit, look.bg, sounds);
             gear::slab(painter, hit, round, top, foot);
             let edge = Rect::from_min_size(
                 hit.min + vec2(round, 0.0),
@@ -2809,7 +2814,7 @@ impl Layout {
             mixer_w: 0.0,
             x0: left + (self.x0 - self.grid_left()) * k,
             step_w: self.step_w * k,
-            ..self.clone()
+            ..*self
         }
     }
 
