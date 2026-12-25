@@ -92,6 +92,11 @@ const STEP_NAMES: [&str; 16] = [
     "Step 10", "Step 11", "Step 12", "Step 13", "Step 14", "Step 15", "Step 16",
 ];
 
+const WAY_NAMES: [&str; 16] = [
+    "Way 1", "Way 2", "Way 3", "Way 4", "Way 5", "Way 6", "Way 7", "Way 8", "Way 9", "Way 10",
+    "Way 11", "Way 12", "Way 13", "Way 14", "Way 15", "Way 16",
+];
+
 const DIVISION_NAMES: &[&str] = &{
     let mut names = [""; DIVISIONS.len()];
     let mut i = 0;
@@ -146,6 +151,11 @@ static PARAM_SPECS: [P; PARAMS] = {
             Display::Custom(|v| format!("{}x", 1 + (3.0 * v).round() as u32)),
         );
         p[s::STEP_ON + i] = P::toggle(STEP_NAMES[i], DEFAULTS[s::STEP_ON + i]);
+        p[s::WAY + i] = P::cont(
+            WAY_NAMES[i],
+            DEFAULTS[s::WAY + i],
+            Display::linear(1.0, 16.0, 0, ""),
+        );
         i += 1;
     }
     p[s::DIRECTION] = P::menu("Direction", DEFAULTS[s::DIRECTION], &DIRECTIONS);
@@ -190,16 +200,26 @@ static PARAM_SPECS: [P; PARAMS] = {
     );
     p[s::PAGE] = P::menu("Page", DEFAULTS[s::PAGE], &PAGES);
     p[s::LAYOUT] = P::menu("Size", DEFAULTS[s::LAYOUT], &["Compact", "Expanded"]);
-    p[s::MOD_AMOUNT] = P::cont(
-        "M.Amount",
-        DEFAULTS[s::MOD_AMOUNT],
-        Display::Linear {
-            min: -100.0,
-            max: 100.0,
-            fmt: Fmt::new(0, " %").sign(Sign::Positive),
-        },
-    )
-    .with_reset(0.5);
+    let mut i = 0;
+    while i < s::TARGETS {
+        p[s::AMOUNTS[i]] = P::cont(
+            ["M.Amount", "M.Amount 2", "M.Amount 3"][i],
+            DEFAULTS[s::AMOUNTS[i]],
+            Display::Linear {
+                min: -100.0,
+                max: 100.0,
+                fmt: Fmt::new(0, " %").sign(Sign::Positive),
+            },
+        )
+        .with_reset(0.5);
+        i += 1;
+    }
+    p[s::DRAWN] = P::toggle("Draw", DEFAULTS[s::DRAWN]);
+    p[s::GLIDE] = P::cont(
+        "Glide",
+        DEFAULTS[s::GLIDE],
+        Display::Custom(|v| format!("{:.0} ms", 1000.0 * s::glide_seconds(v))),
+    );
     p
 };
 

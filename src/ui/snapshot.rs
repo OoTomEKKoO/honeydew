@@ -223,6 +223,9 @@ fn render_card(
 std::thread_local! {
     /// The page and the settings the next card is rendered with (a test sets them, the card takes them).
     static PREVIEW_FLAGS: std::cell::RefCell<Vec<(&'static str, usize)>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// The names the rack gives the card, and the audio's analysis of each of its frames.
+    static PREVIEW_TEXTS: std::cell::RefCell<Vec<(u32, &'static str)>> = const { std::cell::RefCell::new(Vec::new()) };
+    static PREVIEW_FEED: std::cell::RefCell<Vec<Vec<f32>>> = const { std::cell::RefCell::new(Vec::new()) };
     static PREVIEW_STATE: std::cell::RefCell<(usize, Vec<(u32, f32)>)> = const { std::cell::RefCell::new((0, Vec::new())) };
 }
 
@@ -255,6 +258,13 @@ fn render_card_w(
         state.settings.extend(settings);
     });
     PREVIEW_FLAGS.with(|p| state.flags.extend(p.borrow().iter().copied()));
+    PREVIEW_TEXTS.with(|p| {
+        let texts = p.borrow();
+        state
+            .texts
+            .extend(texts.iter().map(|&(id, t)| (id, t.to_owned())));
+    });
+    let feed = PREVIEW_FEED.with(|p| p.borrow().clone());
     let mut rig = Offscreen::with_app_font();
     rig.ctx.set_pixels_per_point(1.0);
     rig.scale_percent = UI_SCALE_PERCENT;
@@ -262,7 +272,7 @@ fn render_card_w(
     rig.screen = Rect::from_min_size(pos2(0.0, 0.0), vec2(w as f32, h as f32));
     let mut canvas = Canvas::new(w, h);
     // Two frames: the first lays the fonts out, the second paints with the atlas in place.
-    for _ in 0..3 {
+    for frame in 0..feed.len().max(3) {
         // A knob held down in every pass: the card shows what it does.
         state.held = touched;
         let out = rig.full_frame(Vec::new(), &mut |ui, cx| {
@@ -278,6 +288,9 @@ fn render_card_w(
                     egui::FontId::proportional(u * 0.6),
                     Color32::BLACK,
                 );
+            }
+            if let Some(slab) = feed.get(frame) {
+                panels::post_feed(ui, module.instance_id, Some((Default::default(), slab)));
             }
             let _ = panels::show(ui, cx, panel, module, &mut state, content, HEADER);
         });
@@ -4502,6 +4515,45 @@ fn the_real_sting_card_is_written_as_pictures() {
         st::set_chain_entry(&mut module.params, i, *e);
     }
     shot("real_sting_chain", &mut module, 0, 0, false);
+}
+
+/// The Snake's card: while it runs, with a drawn way, and its MOD page with two targets.
+#[test]
+fn the_real_snake_card_is_written_as_pictures() {
+    use honeydew_audio::snake as s;
+    let mut module = ModuleInstance::new(s::SNAKE, 4);
+    // The snake crawls along `cells`, four frames on each.
+    let run = |cells: &[usize]| {
+        let slab = |&cell: &usize| {
+            let mut slab = vec![0.0; honeydew_audio::analysis::SNAKE_LEN];
+            slab[..4].copy_from_slice(&[1.0, cell as f32, 1.0, cell as f32]);
+            std::iter::repeat_n(slab, 6)
+        };
+        PREVIEW_FEED.with(|p| *p.borrow_mut() = cells.iter().flat_map(slab).collect());
+    };
+    let height = crate::panels::BLOCK;
+    module.params[s::STEP_ON + 9] = 0.0;
+    run(&[0, 1, 2, 3, 7, 6, 5]);
+    render_card("snake_notes", &mut module, "Snake", height, None, None);
+    let way = [0, 1, 5, 6, 2, 3, 7, 11, 10, 9, 13, 14, 4, 8, 12, 15];
+    for (i, cell) in way.into_iter().enumerate() {
+        module.params[s::WAY + i] = cell as f32 / 15.0;
+        let turn = i as f32 / 12.0 * std::f32::consts::TAU;
+        module.params[s::CUSTOM + cell] = 0.5 + 0.4 * turn.sin();
+    }
+    module.params[s::DRAWN] = 1.0;
+    module.params[s::STEPS] = 11.0 / 15.0;
+    module.params[s::PAGE] = s::menu_value(3);
+    module.params[s::MOD_AMOUNT] = 0.8;
+    module.params[s::MOD_AMOUNT_2] = 0.35;
+    module.params[s::GLIDE] = 0.4;
+    run(&way[..6]);
+    PREVIEW_TEXTS.with(|p| {
+        *p.borrow_mut() = vec![(9000, "Cutoff : Filter"), (9001, "Drive : Distortion")];
+    });
+    render_card("snake_mod", &mut module, "Snake", height, None, None);
+    PREVIEW_TEXTS.with(|p| p.borrow_mut().clear());
+    PREVIEW_FEED.with(|p| p.borrow_mut().clear());
 }
 
 // ---------------------------------------------------------------------------------------------------------------

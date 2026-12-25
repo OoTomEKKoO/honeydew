@@ -103,13 +103,23 @@ pub(super) struct Automated {
 }
 
 /// Whether an MSEG of the song drives `target` of the channel with id `channel_id`.
+///
+/// So does a Snake, where the param's controls can show it so ([`crate::panels::shows_ring`]).
 fn driven_by_mseg(song: &crate::song::Song, channel_id: i32, target: AutomationTarget) -> bool {
+    let rests = || {
+        (song.channels.iter())
+            .find(|c| c.id == channel_id)
+            .and_then(|c| c.rack.get(target.instance_id))
+            .is_some_and(|m| crate::panels::shows_ring(m.type_id, target.param.max(0) as usize))
+    };
     song.channels.iter().any(|ch| {
         ch.file.modulations.iter().any(|m| {
             m.channel == channel_id
                 && m.target == target
                 && ch.rack.modules.iter().any(|x| {
-                    x.instance_id == m.modulator && honeydew_audio::mseg::is_mseg_like(x.type_id)
+                    x.instance_id == m.modulator
+                        && (honeydew_audio::mseg::is_mseg_like(x.type_id)
+                            || x.type_id == honeydew_audio::snake::SNAKE && rests())
                 })
         })
     })
@@ -213,7 +223,7 @@ impl HoneydewApp {
                 instance_id: m.key.instance_id,
                 param: m.index,
             };
-            // An MSEG's target keeps its knob at the base: only the ring's dot runs ([`Self::modulation_now`]).
+            // An MSEG's or a Snake's target keeps its knob at the base: only the ring's dot runs ([`Self::modulation_now`]).
             if driven_by_mseg(&self.song, ch.id, target) {
                 continue;
             }
@@ -245,7 +255,7 @@ impl HoneydewApp {
         });
     }
 
-    /// The value an MSEG has each of its moved targets at now: (module instance id, param, value). The target's knob
+    /// The value an MSEG or a Snake has each of its moved targets at now: (module instance id, param, value). The target's knob
     /// stays at its base ([`Self::show_automation`]); the ring on it shows this as a dot ([`crate::panels::modulation_now`]).
     pub(super) fn modulation_now(&self, modulated: &[Modulated]) -> Vec<(i32, i32, f32)> {
         (modulated.iter().filter(|m| m.value.is_finite()))

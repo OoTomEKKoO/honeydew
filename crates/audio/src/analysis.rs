@@ -568,13 +568,17 @@ fn correlate(a: &[f32], b: &[f32]) -> (f32, f32) {
     (cross.iter().sum(), energy.iter().sum())
 }
 
+/// The length of a Snake's slab: the cell whose note sounds (1, cell), the step that runs (1, cell), what it moves each
+/// target by, and the Glide's seconds.
+pub const SNAKE_LEN: usize = 5 + crate::snake::TARGETS;
+
 /// A note effect's slab (it runs ahead of playback; the engine fills this from its [`NoteEffectTrace`]): an
 /// Arpeggiator's per engine running (1 or 0) and playhead in steps, a Note Echo's pending (1 or 0).
 pub fn note_effect_len(trace: &NoteEffectTrace) -> usize {
     match trace {
         NoteEffectTrace::Arp { .. } => 4,
         NoteEffectTrace::Echo { .. } => 1,
-        NoteEffectTrace::Snake { .. } => 4,
+        NoteEffectTrace::Snake { .. } => SNAKE_LEN,
     }
 }
 
@@ -602,7 +606,7 @@ pub fn note_effect_state(trace: &NoteEffectTrace, beat: f64, rolls: bool, slab: 
         }
         NoteEffectTrace::Snake { steps, flashes, .. } => {
             // The note that sounds now: its cell lights (1, cell) while it lasts; and the step whose span holds `beat`:
-            // its modulation offset (1, offset).
+            // its cell and its modulation offsets.
             let at = flashes.partition_point(|flash| flash.beat <= beat);
             let flash = at
                 .checked_sub(1)
@@ -616,7 +620,13 @@ pub fn note_effect_state(trace: &NoteEffectTrace, beat: f64, rolls: bool, slab: 
                 .map(|i| steps[i])
                 .filter(|step| rolls && beat < step.beat + step.interval);
             slab[2] = f32::from(u8::from(step.is_some()));
-            slab[3] = step.map_or(0.0, |step| step.offset);
+            slab[3] = step.map_or(0.0, |step| f32::from(step.cell));
+            let offsets = step.map_or([0.0; crate::snake::TARGETS], |step| step.offsets);
+            slab[4..4 + offsets.len()].copy_from_slice(&offsets);
+            // Between two runs the last one's Glide lets the targets back.
+            if let Some(step) = step {
+                slab[SNAKE_LEN - 1] = step.glide;
+            }
         }
         NoteEffectTrace::Echo { pending, .. } => {
             let at = pending.partition_point(|span| span.1 <= beat);
@@ -822,17 +832,27 @@ pub fn arpeggiator(slab: &[f32]) -> Option<[Option<f32>; 2]> {
 /// Snake: the grid cell whose note sounds now (`0..16`), else `None`.
 pub fn snake(slab: &[f32]) -> Option<usize> {
     match slab {
-        &[run, cell, _, _] => (run > 0.5).then_some(cell as usize),
+        &[run, cell, ..] if slab.len() == SNAKE_LEN => (run > 0.5).then_some(cell as usize),
         _ => None,
     }
 }
 
-/// Snake: what its Custom page moves its target by now, while a step runs, else 0.
-pub fn snake_modulation(slab: &[f32]) -> f32 {
+/// Snake: the grid cell of the step that runs now (`0..16`), whether its note sounds or not, else `None`.
+pub fn snake_step(slab: &[f32]) -> Option<usize> {
     match slab {
-        &[_, _, run, offset] if run > 0.5 && offset.is_finite() => offset,
-        _ => 0.0,
+        &[_, _, run, cell, ..] if slab.len() == SNAKE_LEN => (run > 0.5).then_some(cell as usize),
+        _ => None,
     }
+}
+
+/// Snake: what its Custom page moves its target `slot` by now, while a step runs, else 0; and the Glide's seconds.
+pub fn snake_modulation(slab: &[f32], slot: usize) -> (f32, f32) {
+    if slab.len() != SNAKE_LEN || slot >= crate::snake::TARGETS {
+        return (0.0, 0.0);
+    }
+    let finite = |v: f32| if v.is_finite() { v } else { 0.0 };
+    let offset = if slab[2] > 0.5 { slab[4 + slot] } else { 0.0 };
+    (finite(offset), finite(slab[SNAKE_LEN - 1]).max(0.0))
 }
 
 /// Note Echo: echoes are pending.

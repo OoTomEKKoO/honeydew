@@ -191,11 +191,21 @@ impl SongAudioEngine {
             let snake = (self.meter_keys.iter())
                 .position(|k| (k.channel, k.instance_id) == (channel, id))
                 .map(|at| &self.note_slabs[at])
-                .filter(|slab| slab.len() == 4);
+                .filter(|slab| slab.len() == honeydew_audio::analysis::SNAKE_LEN);
             if let Some(slab) = snake {
                 match on {
                     true => {
-                        let offset = honeydew_audio::analysis::snake_modulation(slab);
+                        let (to, glide) =
+                            honeydew_audio::analysis::snake_modulation(slab, usize::from(slot));
+                        // The Glide: a one-pole that is there (to a twentieth) after its seconds.
+                        let held = &mut self.modulation.sources[at].3;
+                        let way = 1.0
+                            - (-3.0 * frames as f32 / (glide * self.sample_rate).max(1e-3)).exp();
+                        *held = match held.is_nan() {
+                            true => to,
+                            false => *held + (to - *held) * way,
+                        };
+                        let offset = *held;
                         self.modulation.targets[t].sum += offset;
                         self.modulation.targets[t].shown_sum += offset;
                         self.modulation.targets[t].live = true;

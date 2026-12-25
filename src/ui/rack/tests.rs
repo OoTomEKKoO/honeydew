@@ -5225,7 +5225,7 @@ fn a_portrait_rack_leaves_the_song_its_room() {
 fn a_mapped_snake_at_rest_gets_a_first_wave() {
     use honeydew_audio::snake as s;
     let mut snake = ModuleInstance::new(s::SNAKE, 1);
-    waken_custom(&mut snake);
+    waken_custom(&mut snake, 0);
     let steps = s::CUSTOM..s::CUSTOM + s::CELLS;
     let woken = snake.params[steps.clone()].to_vec();
     assert!(woken.iter().any(|&v| v > 0.85) && woken.iter().any(|&v| v < 0.15));
@@ -5234,6 +5234,53 @@ fn a_mapped_snake_at_rest_gets_a_first_wave() {
     snake.params[steps.clone()].fill(0.5);
     snake.params[s::CUSTOM + 3] = 0.8;
     let own = snake.params.clone();
-    waken_custom(&mut snake);
+    waken_custom(&mut snake, 0);
     assert_eq!(snake.params, own);
+    // Another target has an Amount of its own.
+    snake.params[s::MOD_AMOUNT_3] = 0.5;
+    waken_custom(&mut snake, 2);
+    assert_eq!(snake.params[s::MOD_AMOUNT_3], 0.75);
+    assert_eq!(snake.params[s::MOD_AMOUNT], 0.2);
+}
+
+/// A Snake's MAP waits for a control for the target picked on its card; the next one touched on another card is it, and
+/// it rings in the Snake's colour by that target's Amount.
+#[test]
+fn a_snakes_map_takes_the_control_touched_next() {
+    use honeydew_audio::snake as s;
+    let mut rig = Rig::new(&[s::SNAKE, 9]);
+    let snake = rig.channel.rack.modules[0].instance_id;
+    let filter = rig.channel.rack.modules[1].instance_id;
+    rig.rack.mapping = Some((snake, 1));
+    rig.frame(vec![]);
+    // Under the Snake's own controls (its last row).
+    let under = rig.text("SPEED").bottom();
+    let texts: Vec<String> = rig.shapes_text();
+    for name in texts {
+        let r = rig.text(&name);
+        if rig.rack.mapping.is_some() && r.center().y > under + 110.0 {
+            rig.click(r.center());
+            rig.frame(vec![]);
+            rig.frame(vec![]);
+        }
+    }
+    let m = rig.channel.file.modulations.first().copied();
+    assert_eq!(
+        m.map(|m| (m.modulator, m.slot, m.target.instance_id)),
+        Some((snake, 1, filter))
+    );
+    assert_eq!(rig.rack.mapping, None);
+    let params = &rig.channel.rack.modules[0].params;
+    assert_eq!(
+        (params[s::MOD_AMOUNT_2], params[s::MOD_AMOUNT]),
+        (0.75, 0.5)
+    );
+    let mut song = Song::default();
+    let id = rig.channel.id;
+    song.channels = vec![rig.channel.clone()];
+    let ring = rings(&song, id)[0];
+    assert_eq!(
+        (ring.instance_id, ring.amount, ring.bipolar),
+        (filter, 0.5, true)
+    );
 }

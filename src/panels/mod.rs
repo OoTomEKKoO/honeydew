@@ -68,9 +68,11 @@ pub mod build;
 pub(crate) mod cstm;
 mod fx;
 
-/// The id (`#n`) of the text the rack gives Snake's panel: the name of the param its Custom page modulates, which
-/// replaces the page's name when it fits ([`PanelState::texts`]).
-pub const SNAKE_TARGET_TEXT: u32 = 9000;
+/// The id (`#n`) of the text the rack gives Snake's panel for the target `slot` of its MOD page: `Param : Module`
+/// ([`PanelState::texts`]).
+pub const fn snake_target_text(slot: usize) -> u32 {
+    9000 + slot as u32
+}
 
 /// The three heights a card has, in U (owner's system): a whole block fits a phone lying on its side; half a block is
 /// for a module with one row of controls; two blocks, one under the other, for a complex one. Two halves with the gap
@@ -194,15 +196,25 @@ pub fn mseg_color(index: usize, colors: &crate::theme::ThemeColors) -> eframe::e
     fx::mseg::palette(index, colors)
 }
 
+/// Whether every control of param `param` on the card of `type_id` draws a modulation as a ring (or a span beside its
+/// fader), so that it can rest at its base. Menus, switches and pads have none: they show it by moving themselves.
+pub fn shows_ring(type_id: u16, param: usize) -> bool {
+    let Some(panel) = panel_for(type_id) else {
+        return false;
+    };
+    let leaves = panel.root.leaves();
+    let mut own = (leaves.iter())
+        .filter(|l| l.param == Some(param) || l.y_param == Some(param))
+        .peekable();
+    own.peek().is_some()
+        && own.all(|l| matches!(l.widget, Widget::Knob | Widget::HSlider | Widget::VSlider))
+}
+
 /// The colour index in an MSEG's `params`.
 pub fn mseg_color_index(params: &[f32]) -> usize {
     fx::mseg::color_index(params)
 }
 
-/// Snake's card height in U for its `params` (compact, or expanded by its Size param): `ui::rack::card_height`.
-pub fn fx_snake_height(params: &[f32]) -> f32 {
-    fx::snake::height(params)
-}
 pub(crate) mod modulation;
 pub(crate) use fx::couple_param;
 pub(crate) use fx::couple_scale;
@@ -702,9 +714,14 @@ pub mod flag {
     /// The app octave offset that note names with an octave subtract (the Tuner): 1 with
     /// `Set middle C to C4` (MIDI 60 is `C4`), else 0 (`C5`).
     pub const OCTAVE_OFFSET: &str = "octave_offset";
-    /// Set by Snake's panel on a long press of its `Custom` page: the rack opens the menu that picks the module and the
-    /// param the page modulates, and clears the flag.
+    /// Set by Snake's panel, to a target of its MOD page plus 1: the rack opens the menu that picks the module and the
+    /// param it is, and clears the flag.
     pub const SNAKE_TARGET: &str = "snake_target";
+    /// Set by Snake's `MAP`, to its target plus 1: the rack waits for the control that is to be it, or no longer, and
+    /// clears the flag.
+    pub const SNAKE_MAP: &str = "snake_map";
+    /// The target of a Snake, plus 1, the rack waits for; 0 for none.
+    pub const SNAKE_MAPPING: &str = "snake_mapping";
 }
 
 /// Whether the press that is still down began on the control `id` itself, not on something drawn over it (the on-screen

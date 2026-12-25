@@ -1,66 +1,66 @@
-//! Snake (`honeydew_audio::snake`): Honeydew's own panel after the MDD Snake device, in two sizes (the Size param, the
-//! expand button at the right end of the button row): compact, the default, and expanded, with bigger knobs.
+//! Snake (`honeydew_audio::snake`): Honeydew's own panel after the MDD Snake device, one block high.
 //!
-//! The first display ([`grid`]) draws what the builder has no part for: at the left a dark container with the six
-//! pages (Notes, Gates, Velocities, Custom, Chance, Ratchets); over the grid a row of flat buttons (Random and Reset
-//! for the shown page, then for every page, and the expand button); and the 4 × 4 grid of step knobs, drawn as every
-//! arc knob of the app is ([`paint_arc_dial`]). A drag up or down sets a step, a tap switches it off and on; a step
-//! that is off is dimmed and plays nothing, its values kept. Under a knob its note name (Notes) or its value.
-//!
-//! Under the grid: Direction, Speed and Shape in a row of dropdowns, Fundamental and Scale in another, and the six
-//! small knobs Steps, Shift, Octave, Range, Gate and Swing in one row.
+//! Over it the six pages (NOTE, GATE, VEL, CHANCE, RATCHET and MOD, the Custom page) as a rail. At the left the field
+//! ([`field`]): the 4 × 4 steps, each filled as high as its value on the shown page; a drag up or down sets it, a tap
+//! switches the step off and on. The way the steps are walked shows as dots, and while a key is held the snake itself
+//! crawls along it. With `DRAW` on the next stroke over the field is the way ([`s::WAY`]).
+//! At the right the knobs, and under them what works on the whole page. The MOD page has its three targets there
+//! ([`targets`]): a tap picks one, `MAP` waits for the control it is to move. Under it all Direction, Speed, Shape and
+//! the key.
 
-use eframe::egui::{Align2, Color32, Id, Pos2, Rect, Sense, Stroke, Ui, Vec2, vec2};
+use eframe::egui::{Align2, Color32, CornerRadius, Id, Pos2, Rect, Sense, Shape, Stroke, Ui, vec2};
 use honeydew_audio::analysis;
 use honeydew_audio::snake::{
-    self as s, CELLS, DEFAULTS, DIRECTION, FUNDAMENTAL, GATE_LENGTH, KEYS, LAYOUT, MOD_AMOUNT,
-    OCTAVE, PAGE, RANGE, SCALE, SHAPE, SHIFT, SPEED, STEPS, SWING,
+    self as s, AMOUNTS, CELLS, DEFAULTS, DIRECTION, DRAWN, FUNDAMENTAL, GATE_LENGTH, GLIDE, KEYS,
+    OCTAVE, PAGE, RANGE, SCALE, SHAPE, SHIFT, SPEED, STEPS, SWING, TARGETS,
 };
 
 use super::live_analysis;
-use crate::icons::{IconId, draw_icon};
-use crate::metrics::FontSize;
 use crate::panels::build::*;
-use crate::ui::widgets::Control;
+use crate::panels::flag::{SNAKE_MAP, SNAKE_MAPPING, SNAKE_TARGET};
+use crate::theme::Accent;
 use crate::ui::widgets::gear;
 use crate::ui::{UiCtx, gesture};
 
-/// The card's heights in U: compact (the default) and expanded.
-pub const COMPACT_HEIGHT: f32 = crate::panels::BLOCK;
-pub const EXPANDED_HEIGHT: f32 = crate::panels::DOUBLE_BLOCK;
+/// The pages of the rail, in its order: the name, the steps' first param and the page's place among the Page param's
+/// items.
+const PAGES: [(&str, usize, usize); 6] = [
+    ("NOTE", s::NOTES, 0),
+    ("GATE", s::GATES, 1),
+    ("VEL", s::VELOCITIES, 2),
+    ("CHANCE", s::PROBABILITY, 4),
+    ("RATCHET", s::RATCHETS, 5),
+    ("MOD", s::CUSTOM, 3),
+];
+/// The Custom page's item.
+const MOD: usize = 3;
+/// `ALL`: DICE and RESET work on every page.
+const ALL: &str = "snake all pages";
+/// The next stroke over the field is the way.
+const DRAWING: &str = "snake drawing";
+/// The target the MOD page's DEPTH, MAP and menu are of.
+const SLOT: &str = "snake slot";
+/// The cells of the snake's body, its head first.
+const LENGTH: usize = 5;
 
-/// The card's height for `params`: expanded while the Size param is on its second item.
-pub fn height(params: &[f32]) -> f32 {
-    if params.get(LAYOUT).is_some_and(|&v| v >= 0.5) {
-        EXPANDED_HEIGHT
-    } else {
-        COMPACT_HEIGHT
+/// The shown page's item.
+fn shown_page(params: &[f32]) -> usize {
+    ((6.0 * 0.999 * params.get(PAGE).copied().unwrap_or(0.0)) as usize).min(5)
+}
+
+/// Sets param `at` and notes it as edited when that changes it.
+fn set(module: &mut ModuleInstance, at: usize, value: f32, edited: &mut Vec<usize>) {
+    if let Some(v) = module.params.get_mut(at)
+        && *v != value
+    {
+        *v = value;
+        edited.push(at);
     }
 }
 
-/// A page of the grid: its first param.
-const PAGES: [usize; 6] = [
-    s::NOTES,
-    s::GATES,
-    s::VELOCITIES,
-    s::CUSTOM,
-    s::PROBABILITY,
-    s::RATCHETS,
-];
-
-/// The pages' names on the container's rows.
-const PAGE_NAMES: [&str; 6] = [
-    "Notes",
-    "Gates",
-    "Velocities",
-    "Custom",
-    "Chance",
-    "Ratchets",
-];
-
-/// The buttons in the top row, left to right: Random All stands over the pages, then Random and Reset for the shown
-/// page, then Reset All.
-const BUTTONS: [&str; 4] = ["Random All", "Random", "Reset", "Reset All"];
+fn flag(state: &PanelState, key: &'static str) -> usize {
+    state.flags.get(key).copied().unwrap_or(0)
+}
 
 /// The note name of MIDI key `key` (C4 is 60).
 fn key_name(key: i16) -> String {
@@ -85,6 +85,10 @@ fn value_text(page: usize, v: f32, p: &[f32]) -> String {
         )),
         1 => format!("{:.0}%", 10.0 + 90.0 * v),
         5 => format!("{}x", 1 + (3.0 * v).round() as u32),
+        MOD => match (200.0 * v - 100.0).round() {
+            0.0 => "0".to_owned(),
+            v => format!("{v:+.0}"),
+        },
         _ => format!("{:.0}%", 100.0 * v),
     }
 }
@@ -108,26 +112,116 @@ fn random_value(page: usize, seed: &mut u64) -> f32 {
     }
 }
 
-/// The display `rect`'s parts, in points: the pages' container at the left, the button row across the whole width, and
-/// the grid under it, right of the container; the container is flush with the grid's top and bottom.
-fn areas(rect: Rect, u: f32) -> (Rect, Rect, Rect) {
-    let expanded = rect.height() > 12.0 * u;
-    let bar_h = if expanded { 1.8 * u } else { 1.4 * u };
-    let container_w = (0.3 * rect.width()).min(5.0 * u);
-    let gap = 0.3 * u;
-    let (x, top) = (rect.left() + container_w + gap, rect.top() + bar_h);
-    let grid = Rect::from_min_max(Pos2::new(x, top), rect.max);
-    let bar = Rect::from_min_max(rect.min, Pos2::new(rect.right(), top));
-    let container = Rect::from_min_max(
-        Pos2::new(rect.left(), top),
-        Pos2::new(rect.left() + container_w, rect.bottom()),
-    );
-    (container, bar, grid)
+/// The colour of page `page`: the module's, and the modulations' on MOD.
+fn page_ink(cx: &UiCtx, page: usize, ink: Color32) -> Color32 {
+    match page {
+        MOD => Accent::Lfo.color(&cx.theme.colors),
+        _ => ink,
+    }
 }
 
-/// The display: the pages' container, the buttons and the grid; takes their touches, writes the params it changes and
-/// returns their indices.
-fn grid(
+/// The pages' rail.
+fn pages(
+    ui: &mut Ui,
+    cx: &UiCtx,
+    id: Id,
+    rect: Rect,
+    module: &mut ModuleInstance,
+    _: &mut PanelState,
+    ink: Color32,
+) -> Vec<usize> {
+    let mut edited = Vec::new();
+    let page = shown_page(&module.params);
+    let keys = PAGES.map(|(name, _, item)| {
+        gear::Key::new(name, (item == page).then(|| page_ink(cx, page, ink)))
+    });
+    if let Some(k) = gear::rail(ui, cx, id, rect, &keys).tapped {
+        crate::haptics::fine(ui.ctx());
+        set(module, PAGE, s::menu_value(PAGES[k].2), &mut edited);
+    }
+    edited
+}
+
+/// Cell `cell`'s place in the field `rect`.
+fn cell_rect(rect: Rect, cell: usize, u: f32) -> Rect {
+    let inner = rect.shrink(0.08 * u);
+    let size = inner.size() / 4.0;
+    let at = vec2((cell % 4) as f32 * size.x, (cell / 4) as f32 * size.y);
+    Rect::from_min_size(inner.min + at, size).shrink(0.08 * u)
+}
+
+/// The cell of the field `rect` under `at`, if the finger is well inside it: a stroke that cuts a corner takes only the
+/// cells it means.
+fn cell_at(rect: Rect, at: Pos2, u: f32) -> Option<usize> {
+    (0..CELLS).find(|&c| cell_rect(rect, c, u).shrink(0.18 * u).contains(at))
+}
+
+/// Where the snake was: its cells, the head first, and when it came to the head's.
+#[derive(Clone, Copy, Debug, Default)]
+struct Trail {
+    cells: [u8; LENGTH],
+    len: usize,
+    since: f64,
+}
+
+/// The snake over the field, from the engine's feed: the head on the step that runs, its body on the ones before.
+fn crawl(ui: &Ui, cx: &UiCtx, id: Id, rect: Rect, step: Option<usize>, ink: Color32) {
+    let u = cx.m.u(1.0);
+    let now = ui.input(|i| i.time);
+    let key = id.with("trail");
+    let mut trail: Trail = ui.data(|d| d.get_temp(key)).unwrap_or_default();
+    let runs = ui
+        .ctx()
+        .animate_bool_with_time(id.with("runs"), step.is_some(), 0.18);
+    if let Some(cell) = step
+        && (trail.len == 0 || usize::from(trail.cells[0]) != cell)
+    {
+        // A new run starts with a short one.
+        if runs < 0.05 {
+            trail.len = 0;
+        }
+        trail.cells.rotate_right(1);
+        trail.cells[0] = cell as u8;
+        trail.len = (trail.len + 1).min(LENGTH);
+        trail.since = now;
+        ui.data_mut(|d| d.insert_temp(key, trail));
+    }
+    if runs <= 0.0 || trail.len == 0 {
+        return;
+    }
+    let centre = |k: usize| cell_rect(rect, usize::from(trail.cells[k]), u).center();
+    // The head slides on to its cell, and the tail's end draws in with it.
+    let way = (((now - trail.since) / 0.07) as f32).clamp(0.0, 1.0);
+    let way = way * (2.0 - way);
+    let mut body: Vec<Pos2> = (0..trail.len).map(centre).collect();
+    if body.len() > 1 {
+        body[0] = body[1] + (body[0] - body[1]) * way;
+        if body.len() == LENGTH {
+            let end = LENGTH - 1;
+            body[end] = body[end] + (body[end - 1] - body[end]) * way;
+        }
+    }
+    let head = body[0];
+    let painter = ui.painter_at(rect);
+    let r = 0.13 * u;
+    for (grow, alpha) in [(2.6, 0.12), (1.8, 0.18), (1.0, 1.0)] {
+        let color = ink.gamma_multiply(alpha * runs);
+        let line = Stroke::new(2.0 * r * grow, color);
+        painter.add(Shape::line(body.clone(), line));
+        if alpha == 1.0 {
+            for &p in &body {
+                painter.circle_filled(p, r, color);
+            }
+        }
+    }
+    let white = gear::ink(cx, 0.97).gamma_multiply(runs);
+    painter.circle_filled(head, 0.28 * u, white);
+    painter.circle_filled(head, 0.17 * u, ink.gamma_multiply(runs));
+}
+
+/// The field: the steps of the shown page, their way and the snake on it; takes their touches, writes the params it
+/// changes and returns their indices.
+fn field(
     ui: &mut Ui,
     cx: &UiCtx,
     id: Id,
@@ -136,301 +230,528 @@ fn grid(
     state: &mut PanelState,
     ink: Color32,
 ) -> Vec<usize> {
-    let (m, colors) = (cx.m, &cx.theme.colors);
+    let m = cx.m;
     let u = m.u(1.0);
-    let text = colors.text.to_color32();
-    let page = ((6.0 * 0.999 * module.params.get(PAGE).copied().unwrap_or(0.0)) as usize).min(5);
-    let first = PAGES[page];
-    let (container, bar, area) = areas(rect, u);
+    let page = shown_page(&module.params);
+    let ink = page_ink(cx, page, ink);
+    let first = PAGES.iter().find(|p| p.2 == page).map_or(s::NOTES, |p| p.1);
     let mut edited = Vec::new();
-    let set = |module: &mut ModuleInstance, at: usize, value: f32, edited: &mut Vec<usize>| {
-        if let Some(v) = module.params.get_mut(at)
-            && *v != value
-        {
-            *v = value;
-            edited.push(at);
-        }
-    };
+    gear::glass(ui.painter(), cx, rect, 0.24 * u);
 
-    // The pages: a dark container at the left, the shown one lifted and in plain text, the others in the channel colour.
-    gear::glass(ui.painter(), cx, container, 0.24 * u);
-    let row_h = container.height() / 6.0;
-    for (i, name) in PAGE_NAMES.iter().enumerate() {
-        let row = Rect::from_min_size(
-            container.min + vec2(0.0, i as f32 * row_h),
-            vec2(container.width(), row_h),
-        );
-        let mut response = ui.interact(row, id.with(("page", i)), Sense::click_and_drag());
-        let press = gesture::press(ui, &mut response, m, Vec2::length);
-        if i == page {
-            let key = row.shrink2(vec2(0.12 * u, 0.08 * u));
-            gear::raised(ui.painter(), cx, key, None);
-            // Its light stands at the key's side: under the name there is no room in rows this low.
-            let light = Rect::from_center_size(
-                Pos2::new(key.left() + 0.22 * u, key.center().y),
-                vec2(0.1 * u, 0.5 * key.height()),
-            );
-            gear::glow(ui.painter(), light, 0.05 * u, 0.12 * u, ink);
-            ui.painter().rect_filled(light, 0.05 * u, ink);
-        }
-        // The Custom page takes the name of the param it modulates, when that fits the container.
-        let font = m.font_id(FontSize::Pt10);
-        let target = state.texts.get(&crate::panels::SNAKE_TARGET_TEXT);
-        let label = match target {
-            Some(t) if i == 3 => {
-                let width = ui
-                    .painter()
-                    .layout_no_wrap(t.clone(), font.clone(), text)
-                    .size()
-                    .x;
-                if width <= container.width() - 0.6 * u {
-                    t.as_str()
-                } else {
-                    name
-                }
-            }
-            _ => name,
-        };
-        ui.painter().text(
-            row.center(),
-            Align2::CENTER_CENTER,
-            label,
-            font,
-            if i == page { text } else { gear::ink(cx, 0.6) },
-        );
-        if i == 3 && (press.long || response.secondary_clicked()) {
-            // A long press on Custom: the rack opens the menu of the module and param the page modulates.
-            state.flags.insert(crate::panels::flag::SNAKE_TARGET, 1);
-            crate::haptics::strong(ui.ctx());
-        } else if press.tap {
-            set(module, PAGE, s::menu_value(i), &mut edited);
+    // A stroke in progress: the cells it went over, in their order.
+    let drawing = flag(state, DRAWING) == 1;
+    let stroke_id = id.with("stroke");
+    let mut stroke: Vec<usize> = Vec::new();
+    if drawing {
+        let response = ui.interact(rect, id.with("draw"), Sense::drag());
+        stroke = ui.data(|d| d.get_temp(stroke_id)).unwrap_or_default();
+        if let Some(at) = response
+            .interact_pointer_pos()
+            .filter(|_| response.dragged())
+            && let Some(cell) = cell_at(rect, at, u)
+            && !stroke.contains(&cell)
+        {
+            stroke.push(cell);
             crate::haptics::fine(ui.ctx());
         }
+        if response.drag_stopped() && stroke.len() > 1 {
+            // The cells it left out come after it, for when Steps is turned up again.
+            let rest = (0..CELLS).filter(|c| !stroke.contains(c));
+            for (i, cell) in stroke.iter().copied().chain(rest).enumerate() {
+                set(module, s::WAY + i, cell as f32 / 15.0, &mut edited);
+            }
+            set(module, DRAWN, 1.0, &mut edited);
+            set(module, STEPS, (stroke.len() - 1) as f32 / 15.0, &mut edited);
+            state.flags.insert(DRAWING, 0);
+            crate::haptics::strong(ui.ctx());
+        }
+        if response.drag_stopped() {
+            stroke.clear();
+        }
+        ui.data_mut(|d| d.insert_temp(stroke_id, stroke.clone()));
     }
 
-    // The buttons over the grid, flat: only their text, lit while pressed, and the expand button at the right end.
-    let expand_w = 1.8 * u;
-    let button_w = (bar.width() - expand_w) / BUTTONS.len() as f32;
-    for (k, label) in BUTTONS.iter().enumerate() {
-        let cell = Rect::from_min_size(
-            bar.min + vec2(k as f32 * button_w, 0.0),
-            vec2(button_w, bar.height()),
+    let slab = live_analysis(ui, module.instance_id);
+    let sounds = slab.as_ref().and_then(|slab| analysis::snake(slab));
+    let step = slab.as_ref().and_then(|slab| analysis::snake_step(slab));
+    if step.is_some() {
+        ui.ctx().request_repaint();
+    }
+    // The cells past Steps are not walked: only their places stay.
+    let active = s::active_cells(&module.params);
+    let floor = gear::floor(cx);
+    let radius = 0.16 * u;
+    for cell in 0..CELLS {
+        let r = cell_rect(rect, cell, u);
+        let walked = if drawing {
+            stroke.contains(&cell)
+        } else {
+            active[cell]
+        };
+        if walked && !drawing {
+            touch_step(ui, id, r, module, (page, first, cell), &mut edited);
+        }
+        let on = walked && module.params[s::STEP_ON + cell] >= 0.5;
+        let value = module.params[first + cell].clamp(0.0, 1.0);
+        let painter = ui.painter();
+        painter.rect_filled(
+            r,
+            radius,
+            gear::shade(cx, if walked { -0.22 } else { -0.33 }),
         );
-        let response = ui.interact(cell, id.with(("button", k)), Sense::click());
-        let light = response.is_pointer_button_down_on().then_some(ink);
-        let key = cell.shrink2(vec2(0.08 * u, 0.12 * u));
-        gear::raised(ui.painter(), cx, key, light);
-        let name = key.shrink(0.1 * u);
+        if walked {
+            let glow = ui.ctx().animate_bool_with_time(
+                id.with(("sounds", cell)),
+                sounds == Some(cell),
+                0.12,
+            );
+            let strength = if on { 0.36 + 0.3 * glow } else { 0.1 };
+            let top = r.bottom() - value * r.height();
+            let filled = r.with_min_y(top.min(r.bottom() - 1.0));
+            // Square where it ends under the cell's rounded top.
+            let round = |far: f32| radius.min(far.max(0.0)) as u8;
+            let corner = CornerRadius {
+                nw: round(radius - (top - r.top())),
+                ne: round(radius - (top - r.top())),
+                sw: radius as u8,
+                se: radius as u8,
+            };
+            painter.rect_filled(filled, corner, gear::mix(floor, ink, strength));
+            let y = top.clamp(r.top() + m.t(), r.bottom() - m.t());
+            let line = Stroke::new(m.t() * 1.1, ink.gamma_multiply(if on { 1.0 } else { 0.3 }));
+            painter.hline(r.x_range().shrink(0.02 * u), y, line);
+        }
+        let edge = Stroke::new(
+            m.t() * 0.3,
+            Color32::from_white_alpha(if walked { 24 } else { 10 }),
+        );
+        painter.rect_stroke(r, radius, edge, eframe::egui::StrokeKind::Inside);
+    }
+
+    // The way, under the names and the snake.
+    let order = s::order(&module.params);
+    let count = active.iter().filter(|&&a| a).count();
+    let way: Vec<Pos2> = match drawing {
+        true => stroke
+            .iter()
+            .map(|&c| cell_rect(rect, c, u).center())
+            .collect(),
+        false => (order[..count].iter())
+            .map(|&c| cell_rect(rect, usize::from(c), u).center())
+            .collect(),
+    };
+    let quiet = gear::ink(cx, 0.3);
+    if drawing {
+        let line = Stroke::new(0.3 * u, ink);
+        ui.painter().add(Shape::line(way.clone(), line));
+        for &p in &way {
+            ui.painter().circle_filled(p, 0.15 * u, ink);
+        }
+    } else {
+        let dots = Shape::dotted_line(&way, quiet, 0.26 * u, 0.045 * u);
+        ui.painter().extend(dots);
+        crawl(ui, cx, id, rect, step, ink);
+    }
+
+    for cell in (0..CELLS).filter(|&c| !drawing && active[c]) {
+        let r = cell_rect(rect, cell, u);
+        let on = module.params[s::STEP_ON + cell] >= 0.5;
+        let text = match on {
+            true => value_text(page, module.params[first + cell], &module.params),
+            false => "OFF".to_owned(),
+        };
+        // Named on a dark ground of its own, so that it reads over the fill, the way and the snake.
+        let font = m.font_id_pt(8.0);
+        let color = gear::ink(cx, if on { 0.95 } else { 0.4 });
+        let galley = ui.painter().layout_no_wrap(text, font, color);
+        let at = Pos2::new(r.left() + 0.14 * u, r.bottom() - 0.1 * u - galley.size().y);
+        let ground = Rect::from_min_size(at, galley.size()).expand2(vec2(0.07 * u, 0.0));
+        ui.painter()
+            .rect_filled(ground, 0.1 * u, floor.gamma_multiply(0.62));
+        ui.painter().galley(at, galley, color);
+    }
+    if drawing && stroke.is_empty() {
         gear::label(
             ui.painter(),
             cx,
-            name,
+            rect.shrink(0.6 * u),
             Align2::CENTER_CENTER,
-            label,
-            8,
-            gear::ink(cx, 0.85),
-        );
-        if response.clicked() {
-            let mut seed = (ui.input(|i| i.time) * 1e6) as u64 | 1;
-            // The pages a button works on: this one, or all six (and, for Reset All, the step switches).
-            let all = k == 0 || k == 3;
-            let pages: Vec<usize> = if all { (0..6).collect() } else { vec![page] };
-            crate::haptics::strong(ui.ctx());
-            for &pg in &pages {
-                for cell in 0..CELLS {
-                    let at = PAGES[pg] + cell;
-                    let new = if k < 2 {
-                        random_value(pg, &mut seed)
-                    } else {
-                        DEFAULTS[at]
-                    };
-                    set(module, at, new, &mut edited);
-                }
-            }
-            if k == 3 {
-                for cell in 0..CELLS {
-                    let at = s::STEP_ON + cell;
-                    set(module, at, DEFAULTS[at], &mut edited);
-                }
-            }
-        }
-    }
-    let toggle = Rect::from_min_size(
-        Pos2::new(bar.right() - expand_w, bar.top()),
-        vec2(expand_w, bar.height()),
-    );
-    let expanded = module.params.get(LAYOUT).is_some_and(|&v| v >= 0.5);
-    let response = ui.interact(toggle, id.with("expand"), Sense::click());
-    draw_icon(
-        ui.painter(),
-        toggle,
-        IconId::Expand,
-        if expanded { ink } else { text },
-        0.6,
-        m,
-    );
-    if response.clicked() {
-        crate::haptics::strong(ui.ctx());
-        set(
-            module,
-            LAYOUT,
-            if expanded { 0.0 } else { 1.0 },
-            &mut edited,
-        );
-    }
-
-    // The 4 × 4 knobs. The one that plays is marked while the transport runs (the engine's feed).
-    let playing = live_analysis(ui, module.instance_id).and_then(|slab| analysis::snake(&slab));
-    if playing.is_some() {
-        ui.ctx().request_repaint();
-    }
-    let (cell_w, cell_h) = (area.width() / 4.0, area.height() / 4.0);
-    let label_h = 0.8 * u;
-    // The cells past Steps are not walked: their knobs are not drawn, only their places stay.
-    let active = s::active_cells(&module.params);
-    for cell in (0..CELLS).filter(|&cell| active[cell]) {
-        let (row, col) = (cell / 4, cell % 4);
-        let rect = Rect::from_min_size(
-            area.min + vec2(col as f32 * cell_w, row as f32 * cell_h),
-            vec2(cell_w, cell_h),
-        );
-        let value = module.params[first + cell];
-        let response = ui.interact(rect, id.with(("step", cell)), Sense::click_and_drag());
-        let raw_key = id.with(("raw", cell));
-        if response.drag_started() {
-            ui.data_mut(|d| d.insert_temp(raw_key, value));
-        }
-        if response.dragged() {
-            // The drag runs on its own value, so that the Notes' steps, which snap to the scale, still move slowly.
-            let raw = ui.data(|d| d.get_temp::<f32>(raw_key)).unwrap_or(value);
-            let raw = dragged(raw, -response.drag_delta().y, rect.height());
-            ui.data_mut(|d| d.insert_temp(raw_key, raw));
-            let get = |i: usize| module.params.get(i).copied().unwrap_or(0.0);
-            let new = if page == 0 {
-                s::snap_value(raw, get(OCTAVE), get(RANGE), get(FUNDAMENTAL), get(SCALE))
-            } else {
-                raw
-            };
-            if new != value {
-                crate::haptics::fine(ui.ctx());
-            }
-            set(module, first + cell, new, &mut edited);
-        } else if response.clicked() {
-            crate::haptics::fine(ui.ctx());
-            let on = module.params[s::STEP_ON + cell] >= 0.5;
-            set(
-                module,
-                s::STEP_ON + cell,
-                if on { 0.0 } else { 1.0 },
-                &mut edited,
-            );
-        }
-        let on = module.params[s::STEP_ON + cell] >= 0.5;
-        let value = module.params[first + cell];
-        let alpha = if on { 1.0 } else { 0.3 };
-        // In the compact card's low rows the value stands beside its knob, which so keeps a size to take hold of.
-        let beside = !expanded;
-        let (d, centre) = if beside {
-            let d = (rect.width() * 0.56).min(rect.height() * 0.98);
-            (d, Pos2::new(rect.left() + 0.55 * d, rect.center().y))
-        } else {
-            let high = rect.height() - label_h;
-            let centre = Pos2::new(rect.center().x, rect.top() + high / 2.0);
-            ((rect.width() * 0.85).min(high), centre)
-        };
-        if playing == Some(cell) {
-            // The note sounds: a bright disc in the channel colour behind the knob and a ring round it, for as long as
-            // the note lasts.
-            ui.painter()
-                .circle_filled(centre, 0.66 * d, ink.gamma_multiply(0.5));
-            ui.painter()
-                .circle_stroke(centre, 0.66 * d, Stroke::new(m.t() * 2.0, text));
-        }
-        let lit = response.hovered() || response.is_pointer_button_down_on();
-        let look = Control::new(response.id, rect, "", ink.gamma_multiply(alpha), 0.0);
-        gear::knob_face(ui.painter(), cx, centre, d, value, &look, lit);
-        if !on {
-            // A step that is off: the whole knob goes dark, the card's colour over it.
-            ui.painter().circle_filled(
-                centre,
-                0.56 * d,
-                colors.module_fill.to_color32().gamma_multiply(0.8),
-            );
-        }
-        ui.painter().text(
-            match beside {
-                true => Pos2::new((centre.x + d / 2.0 + rect.right()) / 2.0, rect.center().y),
-                false => Pos2::new(rect.center().x, rect.bottom() - label_h / 2.0),
-            },
-            Align2::CENTER_CENTER,
-            value_text(page, value, &module.params),
-            m.font_id(FontSize::Pt8),
-            ink.gamma_multiply(alpha),
+            "DRAW A WAY",
+            12,
+            gear::ink(cx, 0.8),
         );
     }
     edited
 }
 
-/// The Custom page is shown: the last knob is its modulation's Amount instead of Swing.
-const CUSTOM_PAGE: Show = Show::Item(PAGE, 3);
-const COMPACT: Show = Show::Item(LAYOUT, 0);
-const EXPANDED: Show = Show::Item(LAYOUT, 1);
-
-/// The panel's rows in one size: the display `id` of the given height, two rows of dropdowns and the knob row; the
-/// controls' ids start at `base`. `small`: the compact heights.
-fn block(base: u32, small: bool) -> Part {
-    let (display_h, drop_h, knob_h) = if small {
-        (COMPACT_HEIGHT - 2.4 - 1.7 - 2.5, 1.7, 2.5)
-    } else {
-        (EXPANDED_HEIGHT - 2.4 - 2.0 * 2.4 - 4.2, 2.4, 4.2)
-    };
-    let dropdown = |id: u32, label: &'static str, p: usize| spinner(id, label).p(p).compact();
-    let first = [
-        dropdown(base + 1, "Direction", DIRECTION),
-        dropdown(base + 2, "Speed", SPEED),
-        dropdown(base + 3, "Shape", SHAPE),
-    ];
-    let second = |scale: f32| {
-        [
-            dropdown(base + 4, "Fundamental", FUNDAMENTAL).w(Size::Flex(1.0)),
-            dropdown(base + 5, "Scale", SCALE).w(Size::Flex(scale)),
-        ]
-    };
-    // The compact card has them in one row.
-    let dropdowns = if small {
-        hstack(first.into_iter().chain(second(1.4))).h(Size::U(drop_h))
-    } else {
-        vstack([
-            hstack(first).h(Size::U(drop_h)),
-            hstack(second(2.0)).h(Size::U(drop_h)),
-        ])
-        .h(Size::U(2.0 * drop_h))
-    };
-    vstack([
-        display(base)
-            .draw(grid)
-            .margins(0.2, 0.2, 0.2, 0.2)
-            .h(Size::U(display_h)),
-        dropdowns,
-        hstack([
-            knob(base + 6, "Steps").p(STEPS),
-            knob(base + 7, "Shift").p(SHIFT),
-            knob(base + 8, "Octave").p(OCTAVE),
-            knob(base + 9, "Range").p(RANGE),
-            knob(base + 10, "Gate").p(GATE_LENGTH),
-            knob(base + 11, "Swing")
-                .p(SWING)
-                .show(Show::Not(&CUSTOM_PAGE)),
-            knob(base + 12, "M.Amount").p(MOD_AMOUNT).show(CUSTOM_PAGE),
-        ])
-        .h(Size::U(knob_h)),
-    ])
+/// The finger on step `cell` of the page `page` (whose steps start at param `first`) in `r`: a drag sets its value, a
+/// tap switches it off or on.
+fn touch_step(
+    ui: &Ui,
+    id: Id,
+    r: Rect,
+    module: &mut ModuleInstance,
+    (page, first, cell): (usize, usize, usize),
+    edited: &mut Vec<usize>,
+) {
+    let value = module.params[first + cell];
+    let response = ui.interact(r, id.with(("step", cell)), Sense::click_and_drag());
+    let raw_key = id.with(("raw", cell));
+    if response.drag_started() {
+        ui.data_mut(|d| d.insert_temp(raw_key, value));
+    }
+    if response.dragged() {
+        // The drag runs on its own value, so that the notes, which snap to the scale, still move slowly.
+        let raw = ui.data(|d| d.get_temp::<f32>(raw_key)).unwrap_or(value);
+        let raw = dragged(raw, -response.drag_delta().y, r.height());
+        ui.data_mut(|d| d.insert_temp(raw_key, raw));
+        let get = |i: usize| module.params.get(i).copied().unwrap_or(0.0);
+        let new = match page {
+            0 => s::snap_value(raw, get(OCTAVE), get(RANGE), get(FUNDAMENTAL), get(SCALE)),
+            _ => raw,
+        };
+        // A note, a repeat or an end of the way is felt.
+        let notch = match page {
+            0 => new != value,
+            5 => (3.0 * new).round() != (3.0 * value).round(),
+            _ => new != value && (new == 0.0 || new == 1.0),
+        };
+        if notch {
+            crate::haptics::fine(ui.ctx());
+        }
+        set(module, first + cell, new, edited);
+    } else if response.clicked() {
+        crate::haptics::fine(ui.ctx());
+        let on = module.params[s::STEP_ON + cell] >= 0.5;
+        set(
+            module,
+            s::STEP_ON + cell,
+            if on { 0.0 } else { 1.0 },
+            edited,
+        );
+    }
 }
 
+/// What works on the whole page: DICE, RESET, both for every page with ALL (MOD has the WAVE there), and DRAW.
+fn actions(
+    ui: &mut Ui,
+    cx: &UiCtx,
+    id: Id,
+    rect: Rect,
+    module: &mut ModuleInstance,
+    state: &mut PanelState,
+    ink: Color32,
+) -> Vec<usize> {
+    let mut edited = Vec::new();
+    let page = shown_page(&module.params);
+    let ink = page_ink(cx, page, ink);
+    let all = flag(state, ALL) == 1 && page != MOD;
+    let drawing = flag(state, DRAWING) == 1;
+    let drawn = module.params.get(DRAWN).is_some_and(|&v| v >= 0.5);
+    // DRAW blinks while it waits for its stroke.
+    let blink = !drawing || (ui.input(|i| i.time) * 2.5).fract() < 0.5;
+    if drawing {
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(100));
+    }
+    let keys = [
+        gear::Key::new("DICE", None),
+        gear::Key::new("RESET", None),
+        match page {
+            MOD => gear::Key::new("WAVE", None),
+            _ => gear::Key::new("ALL", all.then_some(ink)),
+        },
+        gear::Key::new("DRAW", ((drawing || drawn) && blink).then_some(ink)),
+    ];
+    let Some(k) = gear::rail(ui, cx, id, rect, &keys).tapped else {
+        return edited;
+    };
+    let shown = |p: &&(&str, usize, usize)| all || p.2 == page;
+    match (k, page) {
+        (0 | 1, _) => {
+            crate::haptics::strong(ui.ctx());
+            let mut seed = (ui.input(|i| i.time) * 1e6) as u64 | 1;
+            for &(_, first, item) in PAGES.iter().filter(shown) {
+                for at in first..first + CELLS {
+                    let new = match k {
+                        0 => random_value(item, &mut seed),
+                        _ => DEFAULTS[at],
+                    };
+                    set(module, at, new, &mut edited);
+                }
+            }
+            if k == 1 && all {
+                for at in s::STEP_ON..s::STEP_ON + CELLS {
+                    set(module, at, DEFAULTS[at], &mut edited);
+                }
+            }
+        }
+        // One rise and fall along the way the snake walks.
+        (2, MOD) => {
+            crate::haptics::strong(ui.ctx());
+            let order = s::order(&module.params);
+            let count = s::active_cells(&module.params)
+                .iter()
+                .filter(|&&a| a)
+                .count();
+            for (i, &cell) in order[..count].iter().enumerate() {
+                let turn = i as f32 / count as f32 * std::f32::consts::TAU;
+                set(
+                    module,
+                    s::CUSTOM + usize::from(cell),
+                    0.5 + 0.4 * turn.sin(),
+                    &mut edited,
+                );
+            }
+        }
+        (2, _) => {
+            crate::haptics::fine(ui.ctx());
+            state.flags.insert(ALL, usize::from(!all));
+        }
+        // Off, waiting for a stroke, off again: a drawn way is drawn anew by the first tap and left by the second.
+        _ => {
+            crate::haptics::fine(ui.ctx());
+            state.flags.insert(DRAWING, usize::from(!drawing));
+            if drawing && drawn {
+                set(module, DRAWN, 0.0, &mut edited);
+                set(module, STEPS, 1.0, &mut edited);
+            }
+        }
+    }
+    edited
+}
+
+/// The three targets of the MOD page: a tap picks one, a tap on the picked one or a free place opens the menu of the
+/// modules and their params.
+fn targets(
+    ui: &mut Ui,
+    cx: &UiCtx,
+    id: Id,
+    rect: Rect,
+    module: &mut ModuleInstance,
+    state: &mut PanelState,
+    _: Color32,
+) -> Vec<usize> {
+    let m = cx.m;
+    let u = m.u(1.0);
+    let ink = page_ink(cx, MOD, Color32::WHITE);
+    let height = rect.height() / TARGETS as f32;
+    for slot in 0..TARGETS {
+        let row = Rect::from_min_size(
+            rect.min + vec2(0.0, slot as f32 * height),
+            vec2(rect.width(), height),
+        );
+        let row = row.shrink2(vec2(0.0, 0.06 * u));
+        let mut response = ui.interact(row, id.with(("target", slot)), Sense::click_and_drag());
+        let press = gesture::press(ui, &mut response, m, eframe::egui::Vec2::length);
+        let name = state
+            .texts
+            .get(&crate::panels::snake_target_text(slot))
+            .cloned();
+        let picked = flag(state, SLOT) == slot;
+        if press.tap || press.long || response.secondary_clicked() {
+            crate::haptics::fine(ui.ctx());
+            if picked || press.long || name.is_none() {
+                state.flags.insert(SNAKE_TARGET, slot + 1);
+            }
+            state.flags.insert(SLOT, slot);
+        }
+        let painter = ui.painter();
+        if picked {
+            gear::raised(painter, cx, row, None);
+            let edge = Stroke::new(m.t() * 0.6, ink);
+            painter.rect_stroke(row, 0.18 * u, edge, eframe::egui::StrokeKind::Inside);
+        } else {
+            gear::glass(painter, cx, row, 0.18 * u);
+        }
+        let inner = row.shrink2(vec2(0.3 * u, 0.08 * u));
+        let Some(name) = name else {
+            let color = gear::ink(cx, 0.55);
+            gear::label(
+                painter,
+                cx,
+                inner,
+                Align2::CENTER_CENTER,
+                "+ TARGET",
+                9,
+                color,
+            );
+            continue;
+        };
+        let (param, of) = name.split_once(" : ").unwrap_or((&name, ""));
+        let split = inner.right() - 2.2 * u;
+        let names = inner.with_max_x(split - 0.1 * u);
+        let (up, low) = names.split_top_bottom_at_fraction(0.56);
+        let white = gear::ink(cx, 0.95);
+        gear::label(painter, cx, up, Align2::LEFT_CENTER, param, 10, white);
+        gear::label(
+            painter,
+            cx,
+            low,
+            Align2::LEFT_CENTER,
+            of,
+            7,
+            gear::ink(cx, 0.55),
+        );
+        let amount = 200.0 * module.params[AMOUNTS[slot]] - 100.0;
+        let text = format!("{amount:+.0} %");
+        let place = inner.with_min_x(split);
+        gear::label(painter, cx, place, Align2::RIGHT_CENTER, &text, 10, ink);
+    }
+    Vec::new()
+}
+
+/// MAP: the next control touched on any card is the picked target.
+fn map_key(
+    ui: &mut Ui,
+    cx: &UiCtx,
+    id: Id,
+    rect: Rect,
+    _: &mut ModuleInstance,
+    state: &mut PanelState,
+    _: Color32,
+) -> Vec<usize> {
+    let u = cx.m.u(1.0);
+    let ink = page_ink(cx, MOD, Color32::WHITE);
+    let key = Rect::from_center_size(
+        rect.center(),
+        vec2(rect.width() - 0.3 * u, (rect.height() * 0.62).min(1.9 * u)),
+    );
+    let response = ui.interact(rect, id, Sense::click());
+    let waits = flag(state, SNAKE_MAPPING) == flag(state, SLOT) + 1;
+    let lit = waits && (ui.input(|i| i.time) * 2.5).fract() < 0.6;
+    let painter = ui.painter();
+    if lit {
+        gear::glow(painter, key, 0.2 * u, 0.25 * u, ink);
+    }
+    let down = lit || response.is_pointer_button_down_on();
+    gear::raised(painter, cx, key, None);
+    if down {
+        painter.rect_filled(key, 0.18 * u, ink);
+    }
+    let edge = Stroke::new(cx.m.t() * 0.6, ink);
+    painter.rect_stroke(key, 0.18 * u, edge, eframe::egui::StrokeKind::Inside);
+    let color = match down {
+        true => gear::floor(cx),
+        false => gear::ink(cx, 0.95),
+    };
+    gear::label(painter, cx, key, Align2::CENTER_CENTER, "MAP", 12, color);
+    if response.clicked() {
+        crate::haptics::strong(ui.ctx());
+        state.flags.insert(SNAKE_MAP, flag(state, SLOT) + 1);
+    }
+    Vec::new()
+}
+
+/// The Shape's place while the way is a drawn one: a tap goes back to the Shape.
+fn drawn_shape(
+    ui: &mut Ui,
+    cx: &UiCtx,
+    id: Id,
+    rect: Rect,
+    module: &mut ModuleInstance,
+    _: &mut PanelState,
+    ink: Color32,
+) -> Vec<usize> {
+    let u = cx.m.u(1.0);
+    let mut edited = Vec::new();
+    let r = rect.shrink(0.1 * u);
+    if ui.interact(rect, id, Sense::click()).clicked() {
+        crate::haptics::fine(ui.ctx());
+        set(module, DRAWN, 0.0, &mut edited);
+        set(module, STEPS, 1.0, &mut edited);
+    }
+    gear::glass(ui.painter(), cx, r, 0.24 * u);
+    let (up, low) = r.shrink(0.12 * u).split_top_bottom_at_fraction(0.42);
+    let painter = ui.painter();
+    gear::label(
+        painter,
+        cx,
+        up,
+        Align2::CENTER_CENTER,
+        "SHAPE",
+        8,
+        gear::ink(cx, 0.6),
+    );
+    gear::label(
+        painter,
+        cx,
+        low,
+        Align2::CENTER_CENTER,
+        "Drawn  \u{00d7}",
+        11,
+        ink,
+    );
+    edited
+}
+
+const MOD_PAGE: Show = Show::Item(PAGE, MOD);
+const OWN_WAY: Show = Show::Item(DRAWN, 1);
+
 pub(in crate::panels) fn panel() -> Panel {
+    const RAIL_H: f32 = 1.4;
+    const MENUS_H: f32 = 1.85;
+    const MIDDLE_H: f32 = crate::panels::BLOCK - 2.4 - RAIL_H - MENUS_H;
+    const ACTIONS_H: f32 = 1.35;
+    let caption = |id: u32, label: &'static str, p: usize| knob(id, label).p(p);
+    let menu = |id: u32, label: &'static str, p: usize| spinner(id, label).p(p).compact();
+    let knobs = vstack([
+        hstack([
+            caption(9, "STEPS", STEPS),
+            caption(10, "SHIFT", SHIFT),
+            caption(11, "OCTAVE", OCTAVE),
+        ]),
+        hstack([
+            caption(12, "RANGE", RANGE),
+            caption(13, "GATE", GATE_LENGTH),
+            caption(14, "SWING", SWING),
+        ]),
+    ]);
+    let depth = |slot: usize| {
+        caption(17 + slot as u32, "DEPTH", AMOUNTS[slot]).show(Show::Flag(SLOT, slot))
+    };
+    let modulation = vstack([
+        display(16)
+            .draw(targets)
+            .margins(0.1, 0.2, 0.05, 0.1)
+            .h(Size::Flex(1.25)),
+        hstack([
+            tint(hstack([depth(0), depth(1), depth(2)]), Accent::Lfo),
+            tint(caption(20, "GLIDE", GLIDE), Accent::Lfo),
+            display(21).draw(map_key),
+        ])
+        .h(Size::Flex(1.0)),
+    ]);
     Panel::new(vstack([
-        block(2, true).show(COMPACT),
-        block(22, false).show(EXPANDED),
+        display(2)
+            .draw(pages)
+            .margins(0.15, 0.2, 0.05, 0.2)
+            .h(Size::U(RAIL_H)),
+        hstack([
+            display(3)
+                .draw(field)
+                .margins(0.05, 0.1, 0.05, 0.2)
+                .w(Size::Flex(1.05)),
+            vstack([
+                knobs.show(Show::Not(&MOD_PAGE)),
+                modulation.show(MOD_PAGE),
+                display(15)
+                    .draw(actions)
+                    .margins(0.05, 0.2, 0.05, 0.1)
+                    .h(Size::U(ACTIONS_H)),
+            ])
+            .w(Size::Flex(1.0)),
+        ])
+        .h(Size::U(MIDDLE_H)),
+        hstack([
+            menu(4, "DIR", DIRECTION),
+            menu(5, "SPEED", SPEED),
+            menu(6, "SHAPE", SHAPE).show(Show::Not(&OWN_WAY)),
+            display(22).draw(drawn_shape).show(OWN_WAY),
+            menu(7, "KEY", FUNDAMENTAL),
+            menu(8, "SCALE", SCALE).w(Size::Flex(1.2)),
+        ])
+        .h(Size::U(MENUS_H)),
     ]))
 }
 
@@ -441,36 +762,42 @@ mod tests {
     use eframe::egui::{Event, PointerButton, pos2};
 
     fn rig() -> Rig {
-        let (_, content) = card(COMPACT_HEIGHT);
+        let (_, content) = card(crate::panels::BLOCK);
         Rig::new(s::SNAKE, panel(), content)
     }
 
-    /// The display's rect without its margins (0.2 U).
-    fn display_rect(rig: &Rig) -> Rect {
-        rig.rect_of(2).shrink(0.2 * U)
+    /// The field's glass.
+    fn field_rect(rig: &Rig) -> Rect {
+        let r = rig.rect_of(3);
+        Rect::from_min_max(
+            r.min + vec2(0.2 * U, 0.05 * U),
+            r.max - vec2(0.1 * U, 0.05 * U),
+        )
     }
 
     fn cell_centre(rig: &Rig, cell: usize) -> Pos2 {
-        let (_, _, area) = areas(display_rect(rig), U);
-        let (w, h) = (area.width() / 4.0, area.height() / 4.0);
+        cell_rect(field_rect(rig), cell, U).center()
+    }
+
+    /// The middle of key `k` of the `n` on the rail `id`.
+    fn key(rig: &Rig, id: u32, k: usize, n: usize) -> Pos2 {
+        let r = rig.rect_of(id).shrink(0.2 * U);
         pos2(
-            area.left() + (cell % 4) as f32 * w + w / 2.0,
-            area.top() + (cell / 4) as f32 * h + h / 2.0,
+            r.left() + (k as f32 + 0.5) * r.width() / n as f32,
+            r.center().y,
         )
     }
 
-    fn button_centre(rig: &Rig, k: usize) -> Pos2 {
-        let (_, bar, _) = areas(display_rect(rig), U);
-        let w = (bar.width() - 1.8 * U) / 4.0;
-        pos2(bar.left() + (k as f32 + 0.5) * w, bar.center().y)
+    fn page_key(rig: &Rig, k: usize) -> Pos2 {
+        key(rig, 2, k, 6)
     }
 
-    fn page_centre(rig: &Rig, page: usize) -> Pos2 {
-        let (container, _, _) = areas(display_rect(rig), U);
-        pos2(
-            container.center().x,
-            container.top() + (page as f32 + 0.5) * container.height() / 6.0,
-        )
+    fn action(rig: &Rig, k: usize) -> Pos2 {
+        key(rig, 15, k, 4)
+    }
+
+    fn has(rig: &Rig, text: &str) -> bool {
+        (rig.texts().iter()).any(|(t, _)| t.eq_ignore_ascii_case(text))
     }
 
     fn press(rig: &mut Rig, at: Pos2, pressed: bool) {
@@ -480,6 +807,10 @@ mod tests {
             pressed,
             modifiers: Default::default(),
         }]);
+    }
+
+    fn values(rig: &Rig, first: usize) -> Vec<f32> {
+        rig.module.params[first..first + CELLS].to_vec()
     }
 
     #[test]
@@ -492,7 +823,7 @@ mod tests {
         for k in 1..=4 {
             rig.frame(vec![Event::PointerMoved(at - vec2(0.0, 8.0 * k as f32))]);
         }
-        assert!(rig.module.params[s::NOTES + 2] > before, "the knob went up");
+        assert!(rig.module.params[s::NOTES + 2] > before, "the step went up");
         assert!(rig.changed.contains(&(s::NOTES + 2)));
         press(&mut rig, at - vec2(0.0, 32.0), false);
         assert_eq!(rig.module.params[s::STEP_ON + 2], 1.0, "a drag is no tap");
@@ -506,130 +837,111 @@ mod tests {
     }
 
     #[test]
-    fn the_pages_container_switches_the_page_and_the_texts_follow() {
+    fn the_rail_switches_the_page_and_the_texts_follow() {
         let mut rig = rig();
         // The defaults on the Notes page: C2 first (the scale's C), the next the D above it.
-        let has = |rig: &Rig, text: &str| {
-            rig.texts()
-                .iter()
-                .any(|(t, _)| t.eq_ignore_ascii_case(text))
-        };
         assert!(has(&rig, "C2") && has(&rig, "D2"), "{:?}", rig.texts());
-        for name in PAGE_NAMES {
+        for (name, ..) in PAGES {
             assert!(has(&rig, name), "{name}");
         }
-        // The Velocities page (the third of six): every default is 100 of 127.
-        rig.click(page_centre(&rig, 2));
-        assert_eq!(rig.module.params[PAGE], s::menu_value(2));
-        // The next frame draws the new page.
-        rig.frame(vec![]);
-        assert!(has(&rig, "79%") && !has(&rig, "D2"), "{:?}", rig.texts());
+        for (k, (_, first, item)) in PAGES.into_iter().enumerate() {
+            rig.click(page_key(&rig, k));
+            assert_eq!(shown_page(&rig.module.params), item);
+            rig.frame(vec![]);
+            let text = value_text(item, rig.module.params[first], &rig.module.params);
+            assert!(has(&rig, &text), "{text}: {:?}", rig.texts());
+        }
     }
 
     #[test]
-    fn random_changes_the_shown_page_and_reset_puts_it_back() {
+    fn dice_changes_the_shown_page_and_reset_puts_it_back() {
         let mut rig = rig();
-        // Random (the second button) on the shown page.
-        rig.click(button_centre(&rig, 1));
-        let randomised: Vec<f32> = (0..CELLS)
-            .map(|i| rig.module.params[s::NOTES + i])
-            .collect();
-        let defaults: Vec<f32> = (0..CELLS).map(|i| DEFAULTS[s::NOTES + i]).collect();
-        assert_ne!(randomised, defaults);
-        // Only the shown page: the gates are as they were.
-        assert!((0..CELLS).all(|i| rig.module.params[s::GATES + i] == DEFAULTS[s::GATES + i]));
-        // Reset (the third) puts it back.
-        rig.click(button_centre(&rig, 2));
-        let reset: Vec<f32> = (0..CELLS)
-            .map(|i| rig.module.params[s::NOTES + i])
-            .collect();
-        assert_eq!(reset, defaults);
-        // Random All reaches the other pages; Reset All brings the step switches back too.
+        let default = |first: usize| DEFAULTS[first..first + CELLS].to_vec();
+        rig.click(action(&rig, 0));
+        assert_ne!(values(&rig, s::NOTES), default(s::NOTES));
+        assert_eq!(values(&rig, s::GATES), default(s::GATES), "only its page");
+        rig.click(action(&rig, 1));
+        assert_eq!(values(&rig, s::NOTES), default(s::NOTES));
+        // With ALL both reach the other pages, and RESET brings the step switches back too.
         rig.module.params[s::STEP_ON + 3] = 0.0;
-        rig.click(button_centre(&rig, 0));
-        assert!(
-            (0..CELLS).any(|i| rig.module.params[s::VELOCITIES + i] != DEFAULTS[s::VELOCITIES + i])
-        );
-        rig.click(button_centre(&rig, 3));
-        assert!(
-            (0..CELLS).all(|i| rig.module.params[s::VELOCITIES + i] == DEFAULTS[s::VELOCITIES + i])
-        );
+        rig.click(action(&rig, 2));
+        rig.click(action(&rig, 0));
+        for (_, first, _) in PAGES {
+            assert_ne!(values(&rig, first), default(first));
+        }
+        rig.click(action(&rig, 1));
+        for (_, first, _) in PAGES {
+            assert_eq!(values(&rig, first), default(first));
+        }
         assert_eq!(rig.module.params[s::STEP_ON + 3], 1.0);
     }
 
-    /// The expand button turns the card between its two sizes, and the height follows the Size param.
+    /// DRAW, then one stroke: the cells it went over are the way, as many as Steps then has. A tap on the Shape's place
+    /// goes back to the Shape.
     #[test]
-    fn the_expand_button_switches_between_the_compact_and_the_expanded_card() {
+    fn a_stroke_after_draw_is_the_way() {
         let mut rig = rig();
-        assert_eq!(height(&rig.module.params), COMPACT_HEIGHT);
-        let (_, bar, _) = areas(display_rect(&rig), U);
-        rig.click(pos2(bar.right() - 0.9 * U, bar.center().y));
-        assert_eq!(rig.module.params[LAYOUT], 1.0);
-        assert_eq!(height(&rig.module.params), EXPANDED_HEIGHT);
-        const { assert!(EXPANDED_HEIGHT > COMPACT_HEIGHT + 4.0) };
-        // No size in params saved before it: compact.
-        assert_eq!(height(&DEFAULTS[..LAYOUT]), COMPACT_HEIGHT);
+        rig.click(action(&rig, 3));
+        let cells = [0, 1, 2, 6, 5, 9];
+        let from = cell_centre(&rig, cells[0]);
+        rig.frame(vec![Event::PointerMoved(from)]);
+        press(&mut rig, from, true);
+        for pair in cells.windows(2) {
+            let (a, b) = (cell_centre(&rig, pair[0]), cell_centre(&rig, pair[1]));
+            for k in 1..=4 {
+                rig.frame(vec![Event::PointerMoved(a.lerp(b, k as f32 / 4.0))]);
+            }
+        }
+        let end = cell_centre(&rig, 9);
+        press(&mut rig, end, false);
+        let p = &rig.module.params;
+        assert_eq!(s::order(p)[..6], [0, 1, 2, 6, 5, 9]);
+        assert_eq!((p[DRAWN], p[STEPS]), (1.0, 5.0 / 15.0));
+        assert_eq!(values(&rig, s::NOTES), DEFAULTS[s::NOTES..s::NOTES + CELLS]);
+        assert!(p[s::STEP_ON..s::STEP_ON + CELLS].iter().all(|&v| v == 1.0));
+        rig.frame(vec![]);
+        // The next stroke sets values again.
+        rig.click(cell_centre(&rig, 0));
+        assert_eq!(rig.module.params[s::STEP_ON], 0.0);
+        rig.click(rig.rect_of(22).center());
+        assert_eq!(rig.module.params[DRAWN], 0.0);
+        assert_eq!(s::order(&rig.module.params), s::path(1));
     }
 
     #[test]
-    fn the_container_is_flush_with_the_grid_and_the_rows_fit_the_card() {
-        let rig = rig();
-        let (container, bar, area) = areas(display_rect(&rig), U);
-        assert_eq!(
-            (container.top(), container.bottom()),
-            (area.top(), area.bottom())
-        );
-        assert!(bar.bottom() == area.top() && container.right() < area.left());
-        // The display and the three rows under it fit the compact card's content rect.
-        let (_, content) = card(COMPACT_HEIGHT);
-        assert!(rig.rect_of(2).bottom() < content.bottom());
-        for id in [3, 6, 8, 9, 10, 11, 12, 13] {
-            assert!(
-                rig.rect_of(id).bottom() <= content.bottom() + 1.0,
-                "#{id}: {:?} vs {:?}",
-                rig.rect_of(id),
-                content
-            );
+    fn everything_fits_the_card() {
+        let mut rig = rig();
+        let (_, content) = card(crate::panels::BLOCK);
+        for (page, ids) in [
+            (0, &[2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15][..]),
+            (5, &[2, 3, 4, 5, 6, 7, 8, 15, 16, 17, 20, 21][..]),
+        ] {
+            rig.click(page_key(&rig, page));
+            rig.frame(vec![]);
+            for &id in ids {
+                let r = rig.rect_of(id);
+                assert!(content.expand(1.0).contains_rect(r), "#{id}: {r:?}");
+            }
         }
     }
 
-    /// The cells past Steps are hidden: no knob and no note name, only the active cells' places carry them.
+    /// The cells past Steps carry no name and take no touch.
     #[test]
-    fn the_cells_past_steps_are_not_drawn() {
+    fn the_cells_past_steps_are_not_walked() {
         let mut rig = rig();
         rig.module.params[STEPS] = 3.0 / 15.0; // four steps
         rig.module.params[SHAPE] = 0.0; // Rows: cells 0 to 3
         rig.frame(vec![]);
-        let notes = |rig: &Rig| {
-            rig.texts()
-                .iter()
-                .filter(|(t, r)| {
-                    // The grid's note names: under the knobs (right of the page container).
-                    r.left() > 100.0
-                        && t.chars().next().is_some_and(|c| "CDEFGAB".contains(c))
-                        && t.len() <= 3
-                        && t.chars().last().is_some_and(|c| c.is_ascii_digit())
-                })
-                .count()
-        };
-        // Four names in the grid (the Octave knob's own value reads C2 too and sits lower: counted apart by its place).
-        let (_, _, area) = areas(display_rect(&rig), U);
-        let in_grid = rig
-            .texts()
-            .iter()
-            .filter(|(t, r)| {
-                area.contains(r.center())
-                    && t.len() <= 3
-                    && t.chars().last().is_some_and(|c| c.is_ascii_digit())
-            })
+        let area = field_rect(&rig);
+        let names = (rig.texts().iter())
+            .filter(|(_, r)| area.contains(r.center()))
             .count();
-        assert_eq!(in_grid, 4, "{:?} ({} notes)", rig.texts(), notes(&rig));
-        // A hidden cell takes no touch: a tap on cell 8 switches nothing.
+        assert_eq!(names, 4, "{:?}", rig.texts());
         rig.click(cell_centre(&rig, 8));
         assert_eq!(rig.module.params[s::STEP_ON + 8], 1.0);
     }
 
-    /// The Notes knobs move over the notes of the scale only: whatever the drag, the value is one the scale plays.
+    /// The notes move over those of the scale only: whatever the drag, the value is one the scale plays.
     #[test]
     fn a_notes_drag_lands_on_the_scales_notes() {
         let mut rig = rig();
@@ -653,72 +965,48 @@ mod tests {
         );
     }
 
-    /// A long press on the Custom page asks the rack for the target menu (a flag); a tap only shows the page. With a
-    /// target, the page carries its param's name.
+    /// MOD: a tap on a free target asks the rack for its menu, one on a named target picks it, and DEPTH and MAP are of
+    /// the picked one.
     #[test]
-    fn a_long_press_on_custom_asks_for_the_target_menu_and_the_page_takes_the_params_name() {
+    fn the_mod_page_has_three_targets_with_a_depth_each() {
         let mut rig = rig();
-        let custom = page_centre(&rig, 3);
-        rig.click(custom);
-        assert!(
-            !rig.state
-                .flags
-                .contains_key(crate::panels::flag::SNAKE_TARGET)
-        );
-        assert_eq!(rig.module.params[PAGE], s::menu_value(3));
-        // Held for 0.4 s: the flag.
-        rig.frame(vec![Event::PointerMoved(custom)]);
-        press(&mut rig, custom, true);
-        for _ in 0..30 {
-            rig.frame(vec![]);
+        rig.click(page_key(&rig, 5));
+        rig.frame(vec![]);
+        assert!(!has(&rig, "Swing") && has(&rig, "Depth") && has(&rig, "Glide"));
+        let row = |rig: &Rig, slot: usize| {
+            let r = rig.rect_of(16);
+            pos2(
+                r.center().x,
+                r.top() + (slot as f32 + 0.5) * r.height() / 3.0,
+            )
+        };
+        rig.click(row(&rig, 1));
+        assert_eq!(rig.state.flags.remove(SNAKE_TARGET), Some(2));
+        for (slot, name) in ["Cutoff : Filter", "Drive : Distortion"].iter().enumerate() {
+            let id = crate::panels::snake_target_text(slot);
+            rig.state.texts.insert(id, (*name).to_owned());
         }
-        press(&mut rig, custom, false);
-        assert!(
-            rig.state
-                .flags
-                .contains_key(crate::panels::flag::SNAKE_TARGET)
-        );
-        // The rack gives the name; the page shows it in place of `Custom`.
-        rig.state
-            .texts
-            .insert(crate::panels::SNAKE_TARGET_TEXT, "Cutoff".to_owned());
         rig.frame(vec![]);
-        let has = |text: &str| {
-            rig.texts()
-                .iter()
-                .any(|(t, _)| t.eq_ignore_ascii_case(text))
-        };
-        assert!(has("Cutoff") && !has("Custom"), "{:?}", rig.texts());
-        // A name too long for the container stays `Custom`.
-        rig.state.texts.insert(
-            crate::panels::SNAKE_TARGET_TEXT,
-            "A very long parameter name indeed".to_owned(),
-        );
+        assert!(has(&rig, "Cutoff") && has(&rig, "Distortion") && has(&rig, "+ TARGET"));
+        rig.click(row(&rig, 0));
+        assert_eq!(rig.state.flags.get(SNAKE_TARGET), None, "only picked");
+        assert_eq!(flag(&rig.state, SLOT), 0);
+        rig.click(row(&rig, 1));
+        rig.click(rig.rect_of(21).center());
+        assert_eq!(rig.state.flags.get(SNAKE_MAP), Some(&2));
+        // The second target's DEPTH is in view.
         rig.frame(vec![]);
-        assert!(
-            rig.texts()
-                .iter()
-                .any(|(t, _)| t.eq_ignore_ascii_case("Custom"))
-        );
-    }
-
-    /// On the Custom page the last knob is the modulation's Amount, `M.Amount`, in Swing's place.
-    #[test]
-    fn the_custom_page_shows_m_amount_in_place_of_swing() {
-        let mut rig = rig();
-        let has = |rig: &Rig, text: &str| {
-            rig.texts()
-                .iter()
-                .any(|(t, _)| t.eq_ignore_ascii_case(text))
-        };
-        assert!(has(&rig, "Swing") && !has(&rig, "M.Amount"));
-        rig.module.params[PAGE] = s::menu_value(3);
-        rig.frame(vec![]);
-        assert!(
-            has(&rig, "M.Amount") && !has(&rig, "Swing"),
-            "{:?}",
-            rig.texts()
-        );
+        let knob = rig.rect_of(18).center();
+        rig.frame(vec![Event::PointerMoved(knob)]);
+        press(&mut rig, knob, true);
+        rig.frame(vec![Event::PointerMoved(knob - vec2(0.0, 30.0))]);
+        press(&mut rig, knob - vec2(0.0, 30.0), false);
+        let p = &rig.module.params;
+        assert!(p[s::MOD_AMOUNT_2] > 0.5 && p[s::MOD_AMOUNT] == 0.5);
+        // WAVE: a rise and fall along the way.
+        rig.click(action(&rig, 2));
+        let wave = values(&rig, s::CUSTOM);
+        assert!(wave.iter().any(|&v| v > 0.85) && wave.iter().any(|&v| v < 0.15));
     }
 
     #[test]

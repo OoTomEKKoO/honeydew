@@ -17,7 +17,10 @@
 //! - Direction `round(3v)`: forwards, backwards, pendulum, random. Steps `1 + round(15v)`, the first so many cells of
 //!   the Shape's path. Shift `round(15(2v − 1))` steps along it. Speed `round(7v)` of [`DIVISIONS`]. Swing `v`: the
 //!   odd steps come `v/3` of a step late.
-//! - Shape `round(7v)` of [`SHAPES`]: the order the 16 cells are walked in.
+//! - Shape `round(7v)` of [`SHAPES`]: the order the 16 cells are walked in; with [`DRAWN`] on, the way drawn by hand
+//!   instead: the cell of its `n`th place is `round(15v)` of [`WAY`]` + n` ([`order`]).
+//! - Three targets ([`TARGETS`]), each moved by its own Amount ([`AMOUNTS`]); [`GLIDE`] `v²/2` seconds is the way from one
+//!   step's offset to the next ([`glide_seconds`]).
 //!
 //! The steps sit on the song's beat grid at the Speed; a held span starts at the first grid line at or after its start
 //! with the first step of the path, so every press begins at the top. Random picks are a function of the module and the
@@ -53,7 +56,20 @@ pub const PAGE: usize = SWING + 1;
 pub const LAYOUT: usize = PAGE + 1;
 /// The Custom page as a modulation: its Amount, `−1 + 2v` (−100 … +100 %; the middle is none).
 pub const MOD_AMOUNT: usize = LAYOUT + 1;
-pub const PARAMS: usize = MOD_AMOUNT + 1;
+/// On from 0.5: the way is the one drawn by hand, not the Shape's.
+pub const DRAWN: usize = MOD_AMOUNT + 1;
+/// The drawn way: the cell of each of its 16 places.
+pub const WAY: usize = DRAWN + 1;
+/// The second and the third target's Amounts, as [`MOD_AMOUNT`] is the first's.
+pub const MOD_AMOUNT_2: usize = WAY + CELLS;
+pub const MOD_AMOUNT_3: usize = MOD_AMOUNT_2 + 1;
+/// How long the targets take from one step's offset to the next.
+pub const GLIDE: usize = MOD_AMOUNT_3 + 1;
+pub const PARAMS: usize = GLIDE + 1;
+
+/// How many params the Custom page moves, and each one's Amount.
+pub const TARGETS: usize = 3;
+pub const AMOUNTS: [usize; TARGETS] = [MOD_AMOUNT, MOD_AMOUNT_2, MOD_AMOUNT_3];
 
 /// The pages' names, in param order.
 pub const PAGES: [&str; 6] = [
@@ -140,6 +156,13 @@ pub const DEFAULTS: [f32; PARAMS] = {
     p[RANGE] = 1.0 / 5.0;
     p[GATE_LENGTH] = 2.0 / 3.0;
     p[MOD_AMOUNT] = 0.5;
+    p[MOD_AMOUNT_2] = 0.5;
+    p[MOD_AMOUNT_3] = 0.5;
+    let mut i = 0;
+    while i < CELLS {
+        p[WAY + i] = i as f32 / 15.0;
+        i += 1;
+    }
     p
 };
 
@@ -186,12 +209,36 @@ pub fn snap_value(v: f32, octave: f32, range: f32, fundamental: f32, scale: f32)
     (((key - base_key(octave)) as f32) / span).clamp(0.0, 1.0)
 }
 
+/// The Glide's seconds.
+pub fn glide_seconds(v: f32) -> f32 {
+    0.5 * v.clamp(0.0, 1.0).powi(2)
+}
+
+/// The order the cells are walked in under `params`: the Shape's, or the drawn one. A drawn way holds every cell once,
+/// whatever its params say: a cell it names twice keeps its first place, and those it leaves out come after it in turn.
+pub fn order(params: &[f32]) -> [u8; CELLS] {
+    let get = |i: usize| params.get(i).copied().unwrap_or(0.0);
+    if get(DRAWN) < 0.5 {
+        return path(index(get(SHAPE), 7));
+    }
+    let mut out = [0u8; CELLS];
+    let mut taken = [false; CELLS];
+    let mut n = 0;
+    for cell in (0..CELLS).map(|i| index(get(WAY + i), 15)).chain(0..CELLS) {
+        if !std::mem::replace(&mut taken[cell], true) {
+            out[n] = cell as u8;
+            n += 1;
+        }
+    }
+    out
+}
+
 /// Which cells the sequence walks under `params`: the first Steps cells of the Shape's path (a step the grid hides
 /// otherwise).
 pub fn active_cells(params: &[f32]) -> [bool; CELLS] {
     let get = |i: usize| params.get(i).copied().unwrap_or(0.0);
     let steps = 1 + index(get(STEPS), 15);
-    let order = path(index(get(SHAPE), 7));
+    let order = order(params);
     let mut active = [false; CELLS];
     for &cell in &order[..steps.min(CELLS)] {
         active[usize::from(cell)] = true;
@@ -279,8 +326,10 @@ pub struct SnakeStep {
     pub beat: f64,
     pub interval: f64,
     pub cell: u8,
-    /// What the Custom page moves its target by during the step: `(2v − 1) · Amount`.
-    pub offset: f32,
+    /// What the Custom page moves each of its targets by during the step: `(2v − 1) · Amount`.
+    pub offsets: [f32; TARGETS],
+    /// The Glide, in seconds.
+    pub glide: f32,
 }
 
 /// A deterministic value in 0…1 from `seed` and `n` (splitmix64), the Probability's and Random's die.
@@ -358,7 +407,7 @@ pub fn notes(
                 next_change += 1;
             }
             interval = DIVISIONS[index(now[SPEED], 7)].0;
-            let order = path(index(now[SHAPE], 7));
+            let order = order(&now);
             let cell = cell_at(&now, n, seed, &order);
             let on = now[0] >= 0.5 && now[STEP_ON + cell] >= 0.5;
             let swing_delay = if n % 2 == 1 {
@@ -370,7 +419,8 @@ pub fn notes(
                 beat: t + swing_delay,
                 interval,
                 cell: cell as u8,
-                offset: (2.0 * now[CUSTOM + cell] - 1.0) * (2.0 * now[MOD_AMOUNT] - 1.0),
+                offsets: AMOUNTS.map(|a| (2.0 * now[CUSTOM + cell] - 1.0) * (2.0 * now[a] - 1.0)),
+                glide: glide_seconds(now[GLIDE]),
             });
             let beat_n = (t / interval).round() as i64;
             let sure = now[PROBABILITY + cell] >= 1.0
@@ -422,6 +472,28 @@ mod tests {
         let p = DEFAULTS;
         assert_eq!(p.len(), PARAMS);
         assert!(p.iter().all(|v| (0.0..=1.0).contains(v)));
+    }
+
+    #[test]
+    fn a_drawn_way_is_walked_as_drawn_and_mends_itself() {
+        let mut p = DEFAULTS;
+        assert_eq!(order(&p), path(1));
+        // Only the switch on: row by row.
+        p[DRAWN] = 1.0;
+        assert_eq!(order(&p), path(0));
+        for (i, cell) in [5, 6, 2, 5].into_iter().enumerate() {
+            p[WAY + i] = cell as f32 / 15.0;
+        }
+        p[STEPS] = 2.0 / 15.0;
+        let way = order(&p);
+        assert_eq!(way[..3], [5, 6, 2]);
+        let mut all = way;
+        all.sort_unstable();
+        assert_eq!(all, std::array::from_fn(|i| i as u8));
+        let on: Vec<usize> = (0..CELLS).filter(|&c| active_cells(&p)[c]).collect();
+        assert_eq!(on, [2, 5, 6]);
+        // Params saved before there was a way: the Shape's.
+        assert_eq!(order(&DEFAULTS[..DRAWN]), path(1));
     }
 
     #[test]
@@ -551,17 +623,20 @@ mod tests {
         p[MOD_AMOUNT] = 1.0;
         let (mut notes_out, mut steps) = (Vec::new(), Vec::new());
         notes(7, &p, &[], &[(0.0, 2.0)], 100.0, &mut notes_out, &mut steps);
-        assert_eq!(steps[0].offset, 1.0, "full custom at full amount");
-        assert_eq!(steps[1].offset, 0.0, "the middle moves nothing");
+        assert_eq!(steps[0].offsets[0], 1.0, "full custom at full amount");
+        assert_eq!(steps[1].offsets[0], 0.0, "the middle moves nothing");
         p[MOD_AMOUNT] = 0.0;
         steps.clear();
         notes(7, &p, &[], &[(0.0, 2.0)], 100.0, &mut notes_out, &mut steps);
-        assert_eq!(steps[0].offset, -1.0, "a negative amount turns it round");
+        assert_eq!(
+            steps[0].offsets[0], -1.0,
+            "a negative amount turns it round"
+        );
         p[MOD_AMOUNT] = 0.5;
         steps.clear();
         notes(7, &p, &[], &[(0.0, 2.0)], 100.0, &mut notes_out, &mut steps);
         assert!(
-            steps.iter().all(|s| s.offset == 0.0),
+            steps.iter().all(|s| s.offsets == [0.0; TARGETS]),
             "no amount, no offset"
         );
     }

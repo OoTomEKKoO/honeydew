@@ -194,8 +194,7 @@ pub fn ui_height(type_id: u16) -> Option<f32> {
         | dual_filter::DUAL_FILTER
         | ott::OTT
         | trance_gate::TRANCE_GATE => BLOCK,
-        // Snake's is its compact size ([`card_height`]).
-        snake::SNAKE => crate::panels::fx_snake_height(&[]),
+        snake::SNAKE => crate::panels::BLOCK,
         // A sequencer or a wavetable over a whole block of controls.
         wavetable_osc::WAVETABLE_OSC | sting::STING => DOUBLE_BLOCK,
         _ => return None,
@@ -245,10 +244,6 @@ pub(crate) fn lemon_plugin(
 /// A card's height in U: its UI height, or the header alone when it is minimized or its type is unknown.
 pub fn card_height(module: &ModuleInstance) -> f32 {
     match ui_height(module.type_id) {
-        // Snake's card is compact or expanded, by its own Size param.
-        Some(_) if !module.minimized && module.type_id == honeydew_audio::snake::SNAKE => {
-            crate::panels::fx_snake_height(&module.params)
-        }
         Some(h) if !module.minimized => h,
         _ => CARD_HEADER,
     }
@@ -966,15 +961,16 @@ fn card_menu(minimized: bool, type_id: u16, full: bool, keyed: bool) -> Vec<Popu
     .collect()
 }
 
-/// A new Snake's Custom page would move its new target by nothing: its Amount is 0 % and every step is at rest. What is
+/// A new Snake's Custom page would move its new target `slot` by nothing: that one's Amount is 0 % and every step is at rest. What is
 /// still at rest is woken, so that a mapping is heard at once: the Amount to +50 %, the steps to a wave to work on, one
 /// rise and fall over the grid.
-fn waken_custom(module: &mut ModuleInstance) {
+fn waken_custom(module: &mut ModuleInstance, slot: u8) {
     use honeydew_audio::snake as s;
     if module.type_id != s::SNAKE {
         return;
     }
-    if let Some(amount) = module.params.get_mut(s::MOD_AMOUNT)
+    let amount = s::AMOUNTS.get(usize::from(slot));
+    if let Some(amount) = amount.and_then(|&at| module.params.get_mut(at))
         && (*amount - 0.5).abs() < 1e-3
     {
         *amount = 0.75;
@@ -1105,10 +1101,13 @@ pub struct Ring {
     pub bipolar: bool,
 }
 
-/// The rings of every MSEG of the song whose target is a module param on the channel with id `channel_id`: the MSEG's
+/// The [`Ring::color`] of a Snake's targets: its MOD page's colour, not one of the MSEG's.
+const SNAKE_RING: usize = usize::MAX;
+
+/// The rings of every MSEG and Snake of the song whose target is a module param on the channel with id `channel_id`: the MSEG's
 /// Amount, in the direction of its curve (a negative Amount rings downwards). Channel params have no card to ring.
 pub fn rings(song: &Song, channel_id: i32) -> Vec<Ring> {
-    use honeydew_audio::mseg::AMOUNT;
+    use honeydew_audio::{mseg::AMOUNT, snake};
     let mut rings = Vec::new();
     for ch in &song.channels {
         let msegs: Vec<_> = ch
@@ -1118,6 +1117,28 @@ pub fn rings(song: &Song, channel_id: i32) -> Vec<Ring> {
             .filter(|m| honeydew_audio::mseg::is_mseg_like(m.type_id))
             .collect();
         for m in &ch.file.modulations {
+            // A Snake's steps swing its target both ways by the target's own Amount.
+            let snake = (ch.rack.get(m.modulator)).filter(|x| x.type_id == snake::SNAKE);
+            if let Some(snake) = snake {
+                let at = snake::AMOUNTS.get(usize::from(m.slot));
+                let amount = at.and_then(|&at| snake.params.get(at)).copied();
+                let target = (song.channels.iter())
+                    .find(|c| c.id == channel_id)
+                    .and_then(|c| c.rack.get(m.target.instance_id));
+                let param = usize::try_from(m.target.param).unwrap_or(usize::MAX);
+                if m.channel == channel_id
+                    && target.is_some_and(|t| crate::panels::shows_ring(t.type_id, param))
+                {
+                    rings.push(Ring {
+                        instance_id: m.target.instance_id,
+                        param: m.target.param.max(0) as usize,
+                        amount: (2.0 * amount.unwrap_or(0.5) - 1.0).abs(),
+                        color: SNAKE_RING,
+                        bipolar: true,
+                    });
+                }
+                continue;
+            }
             let Some(mseg) = msegs.iter().find(|x| x.instance_id == m.modulator) else {
                 continue;
             };
@@ -1158,7 +1179,10 @@ fn rings_on_card(
         .map(|r| {
             let ring = crate::ui::widgets::Modulation {
                 amount: r.amount,
-                color: crate::panels::mseg_color(r.color, colors),
+                color: match r.color {
+                    SNAKE_RING => crate::theme::Accent::Lfo.color(colors),
+                    color => crate::panels::mseg_color(color, colors),
+                },
                 now: None,
                 bipolar: r.bipolar,
             };
@@ -3515,10 +3539,21 @@ impl RackPanel {
                     .and_then(|param| param.split(" : ").next())
                     .map(str::to_owned)
             };
-            match name_of(0) {
-                Some(name) => state.texts.insert(panels::SNAKE_TARGET_TEXT, name),
-                None => state.texts.remove(&panels::SNAKE_TARGET_TEXT),
-            };
+            for slot in 0..honeydew_audio::snake::TARGETS {
+                let tag = (self.modulations.iter()).find(|(k, _)| *k == (id, slot as u8));
+                let text = panels::snake_target_text(slot);
+                match tag.and_then(|(_, tag)| tag.rsplit(" · ").next()) {
+                    Some(name) => state.texts.insert(text, name.to_owned()),
+                    None => state.texts.remove(&text),
+                };
+            }
+            let waits = self.mapping.filter(|m| m.0 == id);
+            let waits = waits.map_or(0, |(_, slot)| usize::from(slot) + 1);
+            state.flags.insert(panels::flag::SNAKE_MAPPING, waits);
+            if waits > 0 {
+                ui.ctx()
+                    .request_repaint_after(std::time::Duration::from_millis(100));
+            }
             // An MSEG's `Dest` dropdown of each page shows its page's target.
             for page in 0..honeydew_audio::mseg::PAGES {
                 let dest = panels::mseg_dest(page);
@@ -3553,7 +3588,7 @@ impl RackPanel {
         }
         // A control touched while an MSEG waits for its target.
         if let (Some(p), true) = (shown.pressed.or(shown.pick.map(|(p, _)| p)), !is_mseg)
-            && self.mapping.is_some()
+            && self.mapping.is_some_and(|(source, _)| source != id)
         {
             self.map_pick = Some(AutomationTarget {
                 instance_id: id,
@@ -3561,9 +3596,14 @@ impl RackPanel {
             });
         }
         if module.type_id == honeydew_audio::snake::SNAKE
-            && state.flags.remove(panels::flag::SNAKE_TARGET).is_some()
+            && let Some(slot) = state.flags.remove(panels::flag::SNAKE_TARGET)
         {
-            (self.snake_menu, self.snake_slot) = (Some((id, content.center(), None)), 0);
+            let slot = slot.saturating_sub(1) as u8;
+            (self.snake_menu, self.snake_slot) = (Some((id, content.center(), None)), slot);
+        }
+        if let Some(slot) = state.flags.remove(panels::flag::SNAKE_MAP) {
+            let own = Some((id, slot.saturating_sub(1) as u8));
+            self.mapping = if self.mapping == own { None } else { own };
         }
         if is_mseg {
             let page = (0..honeydew_audio::mseg::PAGES)
@@ -3956,7 +3996,7 @@ impl RackPanel {
                     let to = Some((channel.id, *target));
                     actions.replace_song |= retarget(&mut channel.file.modulations, id, slot, to);
                     if let Some(snake) = channel.rack.get_mut(id) {
-                        waken_custom(snake);
+                        waken_custom(snake, slot);
                     }
                 }
                 close = true;
@@ -3990,6 +4030,10 @@ impl RackPanel {
         {
             let to = Some((channel.id, target));
             actions.replace_song |= retarget(&mut channel.file.modulations, mseg, slot, to);
+            if let Some(source) = channel.rack.get_mut(mseg) {
+                waken_custom(source, slot);
+            }
+            crate::haptics::strong(ui.ctx());
             self.mapping = None;
         }
         let ctx = ui.ctx();
