@@ -54,7 +54,7 @@ const PAGES: [&str; 4] = ["HOUSING", "CONTROLS", "DISPLAYS", "COLOURS"];
 
 /// What the page asks of the main menu.
 pub(super) enum Asked {
-    Do(MainMenuAction),
+    Do(Box<MainMenuAction>),
     /// Back to SETTINGS.
     Back,
     /// The theme creator, on the classic theme in use.
@@ -190,7 +190,7 @@ impl Desk {
         );
         let key = room.with_min_x(room.right() - m.u(4.0));
         if rail_of(ui, bars, id.with("import"), key, &[(0, "IMPORT")], 1).is_some() {
-            asked = Some(Asked::Do(MainMenuAction::ImportTheme));
+            asked = Some(Asked::Do(Box::new(MainMenuAction::ImportTheme)));
         }
         if self.builtins.is_empty() {
             self.builtins = builtin_themes();
@@ -303,9 +303,13 @@ impl Desk {
                     .unwrap_or_default();
                 copy.id = USER_THEME_ID;
                 s.custom_theme = copy.to_json();
-                asked = Some(Asked::Do(MainMenuAction::SaveTheme(copy)));
+                asked = Some(Asked::Do(Box::new(MainMenuAction::SaveTheme(copy))));
             }
-            Some(_) => asked = Some(Asked::Do(MainMenuAction::ShareTheme(cx.theme.clone()))),
+            Some(_) => {
+                asked = Some(Asked::Do(Box::new(MainMenuAction::ShareTheme(
+                    cx.theme.clone(),
+                ))))
+            }
             None => {}
         }
         asked
@@ -355,7 +359,7 @@ impl Desk {
                 let theme = self.apply(s);
                 self.name.clone_from(&theme.name);
                 self.kept = None;
-                asked = Some(Asked::Do(MainMenuAction::SaveTheme(theme)));
+                asked = Some(Asked::Do(Box::new(MainMenuAction::SaveTheme(theme))));
             }
             None => {}
         }
@@ -702,12 +706,7 @@ fn note(ui: &Ui, cx: &UiCtx, page: &mut Page, text: &str) {
 fn housing_page(ui: &mut Ui, cx: &UiCtx, id: Id, page: &mut Page, look: &mut Look) {
     let m = cx.m;
     page.heading(ui, cx, "METAL");
-    // A finished theme's metal lies near one of them.
-    let far = |a: Rgba, b: Rgba| (a.r - b.r).powi(2) + (a.g - b.g).powi(2) + (a.b - b.b).powi(2);
-    let near = (0..METALS.len()).min_by(|&a, &b| {
-        let of = |k: usize| far(look.metal, Rgba::hex(METALS[k]));
-        of(a).total_cmp(&of(b))
-    });
+    let near = nearest(look.metal, METALS.map(Rgba::hex));
     for (k, cell) in page.cells(6, 1.55, METALS.len()).into_iter().enumerate() {
         let touch = focus::interact(ui, cell, id.with(("metal", k)), Sense::click());
         crate::haptics::pressed(ui.ctx(), &touch, crate::haptics::Kind::Detent);
@@ -738,19 +737,18 @@ fn housing_page(ui: &mut Ui, cx: &UiCtx, id: Id, page: &mut Page, look: &mut Loo
     // A finished theme's own tone counts as the nearest of the four.
     let own = look.bars_tone.map(|_| look.bars_skin().metal);
     let on = match own {
-        Some(own) => {
-            let of = |k: usize| {
+        Some(own) => nearest(
+            own,
+            [0, 1, 2, 3].map(|k| {
                 let one = Look {
                     bars: Bars::ALL[k],
                     bars_tone: None,
                     ..look.clone()
                 };
-                far(own, one.bars_skin().metal)
-            };
-            (0..Bars::ALL.len())
-                .min_by(|&a, &b| of(a).total_cmp(&of(b)))
-                .unwrap_or(0)
-        }
+                one.bars_skin().metal
+            }),
+        )
+        .unwrap_or(0),
         None => Bars::ALL.iter().position(|b| *b == look.bars).unwrap_or(0),
     };
     if let Some(k) = rail_of(ui, cx, id.with("bars"), page.row(RAIL), &items, on) {
@@ -777,6 +775,15 @@ fn housing_page(ui: &mut Ui, cx: &UiCtx, id: Id, page: &mut Page, look: &mut Loo
         page,
         "Text and marks adjust themselves to stay readable.",
     );
+}
+
+/// Which of `all` is most like `c`: what a finished theme is made of need not be one of the editor's own.
+fn nearest<const N: usize>(c: Rgba, all: [Rgba; N]) -> Option<usize> {
+    let far = |k: usize| {
+        let o = all[k];
+        (c.r - o.r).powi(2) + (c.g - o.g).powi(2) + (c.b - o.b).powi(2)
+    };
+    (0..N).min_by(|&a, &b| far(a).total_cmp(&far(b)))
 }
 
 /// The choices of a set with their words.
@@ -922,7 +929,7 @@ fn displays_page(ui: &mut Ui, cx: &UiCtx, id: Id, page: &mut Page, look: &mut Lo
     let light = gear::light(cx);
     page.heading(ui, cx, "DISPLAY GLASS");
     let names = GLASSES.map(|(name, _)| name);
-    let now = (GLASSES.iter()).position(|(_, g)| Rgba::hex(*g) == look.glass);
+    let now = nearest(look.glass, GLASSES.map(|(_, g)| Rgba::hex(g)));
     let picked = samples(
         ui,
         cx,
@@ -945,7 +952,7 @@ fn displays_page(ui: &mut Ui, cx: &UiCtx, id: Id, page: &mut Page, look: &mut Lo
     }
     page.heading(ui, cx, "LIGHT OF TEXT AND SYMBOLS");
     let names = LIGHTS.map(|(name, _)| name);
-    let now = (LIGHTS.iter()).position(|(_, l)| Rgba::hex(*l) == look.light);
+    let now = nearest(look.light, LIGHTS.map(|(_, l)| Rgba::hex(l)));
     let glass = look.glass.to_color32();
     let picked = samples(
         ui,

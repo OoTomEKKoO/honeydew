@@ -286,7 +286,7 @@ impl Rig {
 
     /// Whether something in lane `row`'s own colour is drawn round `at`: a chosen pad's edge.
     fn edged(&self, row: usize, at: Pos2) -> bool {
-        let ink = calm(lane_color(&self.kit, row));
+        let ink = lane_color(&self.kit, row);
         (self.shapes.iter()).any(|c| {
             matches!(&c.shape, Shape::Rect(r)
                 if r.stroke.color == ink && r.stroke.width > 0.0 && r.rect.contains(at))
@@ -1274,7 +1274,7 @@ fn every_lane_of_a_kit_has_a_colour_of_its_own() {
     }
     kit.slots[1].file.lane_color = Some([1, 2, 3]);
     let given = colors(&kit);
-    assert_eq!(given[1], Color32::from_rgb(1, 2, 3));
+    assert_eq!(given[1], lane_look([1, 2, 3]));
     assert_eq!((given[0], &given[2..]), (all[0], &all[2..]));
     assert_eq!(lane_color(&kit, 9), Color32::GRAY);
 }

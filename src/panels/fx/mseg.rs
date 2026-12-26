@@ -31,7 +31,7 @@ use super::live_analysis;
 use crate::icons::IconId;
 use crate::metrics::FontSize;
 use crate::panels::build::*;
-use crate::theme::{Accent, ThemeColors};
+use crate::theme::ThemeColors;
 use crate::ui::widgets::gear;
 use crate::ui::{UiCtx, widgets};
 
@@ -1234,7 +1234,7 @@ mod tests {
         let mut p = m::defaults();
         assert_eq!(
             palette(color_index(&p), &colors),
-            Accent::Envelope.color(&colors)
+            crate::ui::widgets::gear::hue(crate::theme::Tint::Green)
         );
         p[COLOR] = 1.0;
         assert_eq!(color_index(&p), COLORS - 1);

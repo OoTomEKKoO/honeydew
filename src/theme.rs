@@ -255,7 +255,7 @@ impl Theme {
         match self.look.as_ref().map(|l| l.play) {
             Some(look::Play::Accent) => self.glow(),
             Some(look::Play::White) => self.colors.text,
-            _ => PLAY_COLOR,
+            _ => self.palette().of(PLAY_COLOR),
         }
     }
 
@@ -1150,7 +1150,7 @@ impl Accent {
 
     /// The role's colour on `colors`' panels.
     pub fn color(self, _colors: &ThemeColors) -> Color32 {
-        crate::ui::widgets::gear::hue(match self {
+        let hue = crate::ui::widgets::gear::hue(match self {
             Self::Osc => Tint::Ochre,
             Self::Mod => Tint::Orange,
             Self::Filter => Tint::Green,
@@ -1158,6 +1158,8 @@ impl Accent {
             Self::Envelope => Tint::Sky,
             Self::Lfo => Tint::Violet,
             Self::Fx => Tint::Rose,
-        })
+        });
+        // Thin marks and small words need a little more light than a surface has.
+        crate::ui::widgets::gear::mix(hue, Color32::WHITE, 0.24)
     }
 }

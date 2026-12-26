@@ -11,6 +11,8 @@ use crate::metrics::FontSize;
 use crate::panels::build::*;
 use crate::panels::{Ink, PanelState};
 use crate::song::ModuleInstance;
+use crate::theme::Tint;
+use crate::ui::widgets::gear;
 use crate::ui::{Touch, UiCtx, touches};
 
 /// The panel's rows in U: the picture, the band levels, the five knobs.
@@ -18,8 +20,8 @@ const ROWS: [f32; 3] = [HEIGHT - 2.0 - 2.4 - 3.1, 2.4, 3.1];
 /// The card's height in U: the rows, the card's header and bottom edge.
 pub const HEIGHT: f32 = crate::panels::BLOCK;
 
-const UP_COLOR: Color32 = Color32::from_rgb(98, 206, 160);
-const DOWN_COLOR: Color32 = Color32::from_rgb(242, 140, 96);
+const UP: Tint = Tint::Green;
+const DOWN: Tint = Tint::Orange;
 
 fn knob_cell(id: u32, label: &'static str, param: usize) -> Part {
     knob(id, label)
@@ -180,9 +182,12 @@ pub(crate) fn draw_bands(
         let (down_line, up_line) = lines[b];
         let top_zone = Rect::from_x_y_ranges(col.x_range(), db(0.0)..=db(down_line));
         let low_zone = Rect::from_x_y_ranges(col.x_range(), db(up_line)..=db(-60.0));
-        painter.rect_filled(top_zone, m.u(0.1), DOWN_COLOR.gamma_multiply(0.13));
-        painter.rect_filled(low_zone, m.u(0.1), UP_COLOR.gamma_multiply(0.13));
-        for (y, color) in [(db(down_line), DOWN_COLOR), (db(up_line), UP_COLOR)] {
+        painter.rect_filled(top_zone, m.u(0.1), gear::hue(DOWN).gamma_multiply(0.13));
+        painter.rect_filled(low_zone, m.u(0.1), gear::hue(UP).gamma_multiply(0.13));
+        for (y, color) in [
+            (db(down_line), gear::hue(DOWN)),
+            (db(up_line), gear::hue(UP)),
+        ] {
             painter.line_segment(
                 [pos2(col.left(), y), pos2(col.right(), y)],
                 stroke(hair, color.gamma_multiply(0.8)),
@@ -217,14 +222,14 @@ pub(crate) fn draw_bands(
             Align2::LEFT_TOP,
             "DOWN",
             small_font.clone(),
-            DOWN_COLOR.gamma_multiply(0.85),
+            gear::hue(DOWN).gamma_multiply(0.85),
         );
         painter.text(
             low_zone.left_bottom() + vec2(m.u(0.2), -m.u(0.15)),
             Align2::LEFT_BOTTOM,
             "UP",
             small_font.clone(),
-            UP_COLOR.gamma_multiply(0.85),
+            gear::hue(UP).gamma_multiply(0.85),
         );
         // What the band did, signed: lifted green, pressed down orange. Nothing to say without a signal.
         if input > -85.0 {
@@ -234,7 +239,11 @@ pub(crate) fn draw_bands(
                 Align2::CENTER_CENTER,
                 format!("{change:+.1} dB"),
                 name_font.clone(),
-                if change > 0.0 { UP_COLOR } else { DOWN_COLOR },
+                if change > 0.0 {
+                    gear::hue(UP)
+                } else {
+                    gear::hue(DOWN)
+                },
             );
         }
     }

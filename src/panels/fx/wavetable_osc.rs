@@ -64,6 +64,12 @@ const NAME_BAND: f32 = 0.27;
 
 /// A point of the box in camera space, x to the right and y up, before it is scaled to the display: point `x` (0…1
 /// across the cycle) with value `s` of the frame at `depth` (0 front, 1 back).
+/// The light the wave is drawn in.
+fn wave_light() -> Color32 {
+    let yellow = crate::ui::widgets::gear::hue(crate::theme::Tint::Ochre);
+    crate::ui::widgets::gear::mix(yellow, Color32::WHITE, 0.16)
+}
+
 fn camera(depth: f32, x: f32, s: f32) -> (f32, f32) {
     let (yaw, pitch) = (YAW_DEG.to_radians(), PITCH_DEG.to_radians());
     let persp = 1.0 - (1.0 - BACK_SCALE) * depth;
@@ -252,7 +258,7 @@ fn stack(
         .unwrap_or(false);
     let painter = ui.painter();
     if flat {
-        let bright = Color32::from_rgb(255, 230, 20);
+        let bright = wave_light();
         let samples = wave(&table, pos, &live);
         let (mid, half) = (rect.center().y, rect.height() * 0.5 / RANGE * 0.92);
         let line: Vec<Pos2> = samples
@@ -369,7 +375,7 @@ fn stack(
         }
 
         // The current wave: bright, with a faint yellow area under it down to the floor, as Serum's.
-        let bright = Color32::from_rgb(255, 230, 20);
+        let bright = wave_light();
         let samples = wave(&table, pos, &live);
         let line: Vec<Pos2> = samples
             .iter()
@@ -530,12 +536,12 @@ fn envelope_picture(
     painter.add(Shape::mesh(area));
     painter.add(Shape::line(
         points,
-        Stroke::new(2.6_f32, fade(Color32::from_rgb(255, 230, 20))),
+        Stroke::new(2.6_f32, fade(wave_light())),
     ));
 
     // The stage lines and the name of each stage; the one being turned is lit.
     let dim = fade(cx.theme.colors.text.to_color32().gamma_multiply(0.45));
-    let lit = fade(Color32::from_rgb(255, 230, 20));
+    let lit = fade(wave_light());
     let stages = [
         ("A", w::ATTACK, 0.0, a_end),
         ("D", w::DECAY, a_end, d_end),

@@ -364,7 +364,7 @@ impl MainMenu {
             let asked = (self.desk).show(ui, cx, area, settings, &tab.user_themes);
             crate::ui::leaving::drawn(ui, "menu", from, area, Color32::TRANSPARENT);
             return match asked? {
-                theme_desk::Asked::Do(action) => Some(action),
+                theme_desk::Asked::Do(action) => Some(*action),
                 theme_desk::Asked::Back => {
                     self.tab = Tab::Settings;
                     None

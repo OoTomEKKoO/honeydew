@@ -475,7 +475,7 @@ fn clip_dot(ui: &Ui, center: egui::Pos2, peaks: [f32; 2], channel: usize, m: &Me
         ui.ctx()
             .request_repaint_after(std::time::Duration::from_millis(250));
         ui.painter()
-            .circle_filled(center, 1.8 * m.t(), Color32::from_rgb(235, 60, 50));
+            .circle_filled(center, 1.8 * m.t(), Color32::from_rgb(212, 82, 74));
     }
 }
 

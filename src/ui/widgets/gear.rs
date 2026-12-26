@@ -107,16 +107,16 @@ thread_local! {
     /// The palette everything coloured is in ([`hue`]).
     static PALETTE: std::cell::Cell<crate::theme::look::Palette> =
         const { std::cell::Cell::new(crate::theme::look::Palette::Matt) };
-    /// How strong the light on edges is and how the metal is finished: the theme's, for what is painted without it.
-    static LOOK: std::cell::Cell<(f32, Finish, bool)> =
-        const { std::cell::Cell::new((1.0, Finish::Matt, false)) };
+    /// How strong the light on edges is, how the metal is finished, whether waves are smooth and how far lights glow: the theme's, for what is painted without it.
+    static LOOK: std::cell::Cell<(f32, Finish, bool, f32)> =
+        const { std::cell::Cell::new((1.0, Finish::Matt, false, 1.0)) };
 }
 
 /// Says once a frame which theme is painted ([`LOOK`]).
 pub fn set_look(theme: &crate::theme::Theme) {
-    let look = theme.skin.map_or((1.0, Finish::Matt, false), |s| {
+    let look = theme.skin.map_or((1.0, Finish::Matt, false, 1.0), |s| {
         let smooth = s.waves == crate::theme::look::Waves::Smooth;
-        (s.edge_light, s.finish, smooth)
+        (s.edge_light, s.finish, smooth, s.glow)
     });
     LOOK.with(|l| l.set(look));
     PALETTE.with(|p| p.set(theme.palette()));
@@ -317,9 +317,10 @@ pub fn metal(painter: &Painter, cx: &UiCtx, rect: Rect, (top, bottom): (f32, f32
 
 /// The metal's grain over `rect`: a small tile of fine noise, one texel a device pixel, that holds still on the screen.
 pub fn grain(painter: &Painter, rect: Rect) {
-    const TILE: usize = 128;
     let ctx = painter.ctx();
     let brushed = LOOK.with(|l| l.get().1) == Finish::Brushed;
+    // Hairs are long: their tile is too, so that it does not show that it comes again.
+    let size: usize = if brushed { 512 } else { 128 };
     let id = Id::new(("metal grain", brushed));
     let tile = ctx.data(|d| d.get_temp::<eframe::egui::TextureHandle>(id));
     let tile = tile.unwrap_or_else(|| {
@@ -330,24 +331,32 @@ pub fn grain(painter: &Painter, rect: Rect) {
             seed ^= seed << 5;
             (seed >> 24) as u8
         };
-        let mut last = 128_i32;
-        let pixels = (0..TILE * TILE)
-            .map(|k| {
-                let n = i32::from(noise());
-                // Brushed, the grain runs along the row in long hairs.
-                last = match brushed {
-                    true if k % TILE == 0 => n,
-                    true => last + (n - last) / 14,
-                    false => n,
-                };
-                let hair = if brushed { 2 } else { 1 };
-                match last {
-                    n if n < 128 => Color32::from_black_alpha((hair * (128 - n) / 13) as u8),
-                    n => Color32::from_white_alpha((hair * (n - 128) / 16) as u8),
-                }
+        let mut pixels = Vec::with_capacity(size * size);
+        for _ in 0..size {
+            let row: Vec<f32> = (0..size).map(|_| f32::from(noise()) - 128.0).collect();
+            if !brushed {
+                pixels.extend(row);
+                continue;
+            }
+            // Brushed, the grain runs along the row in long hairs, some rows a little lighter than others. The first
+            // round only sets it going, so that a row ends as it begins and no seam shows.
+            let base = 0.1 * (f32::from(noise()) - 128.0);
+            let mut last = 0.0;
+            for n in &row {
+                last += (n - last) / 14.0;
+            }
+            pixels.extend(row.iter().map(|n| {
+                last += (n - last) / 14.0;
+                2.0 * (last + base)
+            }));
+        }
+        let pixels = (pixels.into_iter())
+            .map(|n| match n < 0.0 {
+                true => Color32::from_black_alpha((-n / 13.0) as u8),
+                false => Color32::from_white_alpha((n / 16.0) as u8),
             })
             .collect();
-        let image = eframe::egui::ColorImage::new([TILE, TILE], pixels);
+        let image = eframe::egui::ColorImage::new([size, size], pixels);
         let look = eframe::egui::TextureOptions {
             wrap_mode: eframe::egui::TextureWrapMode::Repeat,
             ..eframe::egui::TextureOptions::NEAREST
@@ -356,7 +365,7 @@ pub fn grain(painter: &Painter, rect: Rect) {
         ctx.data_mut(|d| d.insert_temp(id, tile.clone()));
         tile
     });
-    let scale = ctx.pixels_per_point() / TILE as f32;
+    let scale = ctx.pixels_per_point() / size as f32;
     let uv = Rect::from_min_max(
         (rect.min.to_vec2() * scale).to_pos2(),
         (rect.max.to_vec2() * scale).to_pos2(),
@@ -527,9 +536,11 @@ pub(super) fn paint_lamp(painter: &Painter, cx: &UiCtx, at: Pos2, light: Option<
 /// A soft light under something lit.
 pub fn glow(painter: &Painter, rect: Rect, radius: f32, reach: f32, color: Color32) {
     const RINGS: usize = 6;
-    for k in 1..=RINGS {
+    let strong = LOOK.with(|l| l.get().3);
+    for k in (1..=RINGS).filter(|_| strong > 0.02) {
         let e = reach * k as f32 / RINGS as f32;
-        painter.rect_filled(rect.expand(e), radius + e, color.gamma_multiply(0.045));
+        let ring = color.gamma_multiply(0.045 * strong);
+        painter.rect_filled(rect.expand(e), radius + e, ring);
     }
 }
 
@@ -928,7 +939,11 @@ pub fn raised(painter: &Painter, cx: &UiCtx, r: Rect, light: Option<Color32>) {
     let core = Rect::from_center_size(r.center(), vec2(r.width() * 0.3, r.height() * 0.12));
     for k in 0..5 {
         let e = core.expand(r.height() * 0.07 * k as f32).intersect(r);
-        painter.rect_filled(e, e.height() / 2.0, light.gamma_multiply(0.022));
+        painter.rect_filled(
+            e,
+            e.height() / 2.0,
+            light.gamma_multiply(0.022 * LOOK.with(|l| l.get().3)),
+        );
     }
 }
 

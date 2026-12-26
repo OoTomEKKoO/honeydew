@@ -457,7 +457,8 @@ impl Default for Settings {
             count_in: true,
             rec_metronome: true,
             metronome_level: 0.5,
-            theme: 0,
+            // The app's own look. The tests measure the classic one.
+            theme: if cfg!(test) { 0 } else { 9 },
             custom_theme: String::new(),
             ui_scale: DEFAULT_UI_SCALE,
             animations: true,
@@ -579,7 +580,7 @@ impl Settings {
         });
         let mut s: Self = serde_json::from_value(Value::Object(fields)).unwrap_or_default();
         let d = Self::default();
-        if s.theme as usize >= builtin_themes().len() {
+        if !builtin_themes().iter().any(|t| t.id == s.theme) {
             s.theme = d.theme;
         }
         if Theme::from_json(&s.custom_theme).is_err() {
@@ -1163,6 +1164,15 @@ mod tests {
         );
     }
 
+    /// The solid themes' ids do not follow on the others': each one is still in use after a start.
+    #[test]
+    fn every_built_in_theme_is_kept() {
+        for t in builtin_themes() {
+            let s = Settings::load(&stored(&format!(r#"{{"theme":{}}}"#, t.id)));
+            assert_eq!(s.theme, t.id, "{}", t.name);
+        }
+    }
+
     #[test]
     fn the_new_knobs_draw_in_every_theme_until_legacy_knobs_is_on() {
         for id in 0..14 {
@@ -1179,7 +1189,7 @@ mod tests {
     #[test]
     fn out_of_range_values_load_as_defaults() {
         let s = Settings::load(&stored(
-            r#"{"theme": 14, "uiscale": 9, "soundModeAndr": 4, "mtmlevel": 1.5, "recInputGainDb": 30, "ghostnotes": false}"#,
+            r#"{"theme": 99, "uiscale": 9, "soundModeAndr": 4, "mtmlevel": 1.5, "recInputGainDb": 30, "ghostnotes": false}"#,
         ));
         assert_eq!(
             s,

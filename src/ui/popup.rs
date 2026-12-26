@@ -120,7 +120,7 @@ const NOTE_ALPHA: f32 = 0.5;
 /// A section heading's band, line and label strength (shares of the menu ink).
 const SECTION_LINE: f32 = 0.35;
 const SECTION_INK: f32 = 0.65;
-const DANGER_INK: Color32 = Color32::from_rgb(240, 90, 80);
+const DANGER_INK: Color32 = crate::ui::sheet::DANGER;
 
 /// One cell of a popup. Cells sit at (`col`, `row`); the grid is as large as the highest column and row.
 #[derive(Clone, Debug, PartialEq)]

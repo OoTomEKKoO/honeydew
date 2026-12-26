@@ -26,7 +26,7 @@ use crate::metrics::{FontSize, Metrics};
 use crate::midi::{CcLink, links};
 use crate::params::{DRUM_SLOT_PARAMS, ParamKind};
 use crate::song::{AutomationTarget, ChannelKind, DrumKit, SamplerSlot, Song};
-use crate::theme::Tint;
+use crate::theme::{Tint, matte_swatch};
 use crate::ui::ctrl_menu::Touch;
 use crate::ui::fine_tune;
 use crate::ui::layout::{self, Node, Size};
@@ -117,11 +117,14 @@ pub fn lane_color(kit: &DrumKit, row: usize) -> Color32 {
                 a: 1.0,
             }
         }
-        None => Hsva::from(
-            crate::theme::matte_swatch(before as usize)
-                .base()
-                .to_color32(),
-        ),
+        None => {
+            // A little deeper than the kinds' own, so that none of them is taken for one.
+            let base = Hsva::from(matte_swatch(before as usize + 1).base().to_color32());
+            Hsva {
+                v: 0.9 * base.v,
+                ..base
+            }
+        }
     };
     crate::ui::widgets::gear::in_palette(Color32::from(hsva))
 }

@@ -1730,14 +1730,26 @@ mod tests {
                 "Mint",
                 "High Contrast A",
                 "High Contrast B",
-                "Graphite",
-                "Session Gray",
+                "Graphite Classic",
                 "Console Blue",
                 "Rack Green",
-                "Dark"
+                "Dark",
+                "Graphite",
+                "Black Desk",
+                "Night Shift",
+                "Session Gray",
+                "Silver Deck",
+                "White Room",
+                "Cream",
+                "Champagne",
+                "Espresso",
+                "Slate Blue",
+                "Forest",
+                "Oxblood"
             ]
         );
-        assert_eq!(values(Choice::Theme), (0..14).collect::<Vec<_>>());
+        let ids: Vec<usize> = builtin_themes().iter().map(|t| t.id as usize).collect();
+        assert_eq!(values(Choice::Theme), ids);
         assert_eq!(labels(Choice::Animation), ["Full", "Reduced", "Minimal"]);
         assert_eq!(values(Choice::Animation), [0, 1, 2]);
         // The buttons show the current item.

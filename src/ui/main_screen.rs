@@ -3687,7 +3687,7 @@ const PREVIEW_STRIPES: usize = 6;
 /// The join ring: a faint circle of radius `r` about `c` with an arc over it, `f` (0 to 1) of the way round from the
 /// top, in the accent colour; full, a release joins the group.
 fn join_ring(ui: &egui::Ui, c: Pos2, r: f32, f: f32) {
-    let accent = Color32::from_rgb(70, 190, 230);
+    let accent = crate::ui::widgets::gear::hue(crate::theme::Tint::Sky);
     let w = r * 0.22;
     let painter = ui.painter();
     painter.circle_stroke(c, r, egui::Stroke::new(w, Color32::from_white_alpha(50)));

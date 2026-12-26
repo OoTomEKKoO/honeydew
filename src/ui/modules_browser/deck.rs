@@ -520,7 +520,7 @@ fn star_mark(painter: &Painter, cx: &UiCtx, at: eframe::egui::Pos2, on: bool) {
     }
     let point = |k: usize| {
         let a = k as f32 * std::f32::consts::PI / 5.0 - std::f32::consts::FRAC_PI_2;
-        at + if k % 2 == 0 { r } else { 0.45 * r } * vec2(a.cos(), a.sin())
+        at + if k.is_multiple_of(2) { r } else { 0.45 * r } * vec2(a.cos(), a.sin())
     };
     let line = Stroke::new(cx.m.u(0.045), gear::ink(cx, 0.4));
     painter.add(Shape::closed_line((0..10).map(point).collect(), line));
