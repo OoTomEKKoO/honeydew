@@ -7,7 +7,7 @@ Arbeitsregeln und die Architektur; diese Datei den Stand. Nach jedem Schritt hie
 
 ## GEHÄUSE-BUILD 4 (26.12., „so bauen in einer APK“) – ZUERST LESEN
 
-Bilder 88–93 in `prototypes/midi`, alles gebaut. APK: siehe unten „APK“; Rückmeldung des Besitzers offen.
+Bilder 88–93 in `prototypes/midi`, alles gebaut. APK: Actions-Lauf 52020436318 (`0f0b056`); Rückmeldung des Besitzers offen.
 - **Eine Höhe:** `split::ONE_U`/`TWO_U`, `places`, `pull_by`, `Split::housed`. Drum-Editor nach Inhalt.
 - **Themes:** `src/theme/look.rs` (`Look`, `Skin`, `Palette`, `Tint`, `finished()`), IDs 9, 10, 20–31; die alte Graphite ist jetzt „Graphite Classic“. Neue Installationen starten mit Graphite (9). Lesbarkeit auf hellem Metall: `src/ui/contrast.rs`.
 - **Theme-Seite:** `src/ui/main_menu/theme_desk.rs` (Galerie und Editor, Vorschau = echter Mixer). Die Transportleiste bleibt darunter bedienbar und räumt die Seite weg. Klassische Themes: EDIT öffnet den alten Theme creator. Ungespeichertes steht als „(not saved)“ in MY THEMES, bis die App schließt. Löschen eigener Themes gibt es noch nicht.
