@@ -14,6 +14,29 @@ Alles aus A und B (Liste im nächsten Abschnitt) ist gebaut. APK: Actions-Lauf 5
 - **Browser:** Sterne `Settings::favorite_folders`, Startseite `PresetPicker::start_page`, Schubladen `modules_browser/look.rs`. Zurück aus einem Lieblingsordner führt direkt zur Startseite.
 - **Settings:** Schränke `settings_tab/pages.rs` (`CABINETS`). **Clip-Griffe:** `clips.rs` (`grips`). **Rack-Namen:** `rack/strip.rs` (`let_go`, `glide`). **Ticks:** `haptics::notch`.
 
+### Rückmeldung zu Build 2 (26.12., Fragen-Panel; noch NICHT gebaut, erst Plan abstimmen)
+- **Editor-Höhe:** Drum-Editor soll **nur so hoch öffnen, wie seine Samples brauchen**; öffnet man unten den Block, schiebt er sich genau auf die Höhe, die er dann braucht (gab es schon, ist verloren gegangen). Der Audio-Editor öffnet noch höher als nötig. **Wunsch: PNGs der verschiedenen Zustände, in denen es leicht magnetisch einrastet.**
+- **Einrasten:** spürt nichts (kein Magnet, kein Klick), im Drum-Editor fehlt es ganz.
+- **Klaviatur, Block schiebt hoch:** passt.
+- **Sound-Browser:** Balken schön, aber fast alle Wellen sehen gleich aus; kleine Unterschiede und Eigenheiten der Samples müssen erkennbar sein.
+- **Transport:** passt. **Schließen:** Das Rack schließt flüssig; Editor und Browser verschwinden auf den letzten Millimetern einfach. Alle Fenster sollen realistisch und weich schließen.
+- **BPM oben:** passt. Das Tempo-Menü braucht später noch das Hardware-Design.
+- **Metall und Fuge:** passt. **Aber die Tasten gefallen nicht mehr:** Metallflächen gut, der eingeschaltete Zustand mit dem kleinen Strich unten braucht Politur. **Erst PNGs mit überarbeiteten Tasten.**
+- **Browser, ALL FOLDERS:** nicht gut: komisches Ordner-Symbol, auf der Startseite eine einzige lange Liste von Factory-Ordnern mit Zufallsfarben. Das Schubladen-Design selbst ist gut.
+- **Matte Farben:** passt.
+- **Fades:** Bedienung passt. Aber: (1) Im CLIP-Reiter liegen zusätzlich noch die Punkte mit den Kurven über der Welle, das ist unübersichtlich: weg damit. (2) **Fehler:** Der Fade lässt sich nicht an die richtige Stelle setzen, er stoppt bei Takt 2, obwohl die Slices woanders enden. (3) Im CLIP-Reiter sitzen die Fades am Ende des Samples; sind Slices gesetzt, sollen die Fades auch dort an den Slice-Stellen stehen.
+- **SLICE:** HITS-Knob ist plötzlich bipolar (sinnlos) und viel zu empfindlich: minimale Drehung = schon 24 Slices. **Höchstens 32 Slices.** DECAY-Knob gut, zeigt sich aber nicht sauber in der Wellenform.
+- **WARP:** Bedienung passt, Klang noch nicht getestet.
+- **Halten-Zoom:** Wellenform beim Heranzoomen **höher auflösen, Balken-Optik behalten** ; der Zoom muss dabei flüssig bleiben und **nach dem Loslassen etwas schneller** zurückgehen als jetzt (1 s).
+- **MODE, Clip-Griffe, S-Taste:** passt.
+- **Parts (Sections):** färben das Raster nicht mehr, passt. Aber der Part selbst muss **immer seine Farbe zeigen**, auch wenn sein Anfang nicht im Bild ist, ohne unecht zu wirken; sonst erkennt man nicht, welche Section wo ist.
+- **Favoriten, Settings:** passt. **Browser-Startseite: Drei Schubladen** FACTORY, MY SAMPLES, RECORDINGS; die langen Listen liegen erst darin.
+- **Rack:** passt, aber der **Schatten am linken Rand** der Modulnamen ist zu stark. **Vibration** wird später, nach dem großen Umbau, insgesamt neu bewertet.
+- **Gesamt:** flüssig und stabil.
+- **Wort „Gehäuse-Theme“:** Sagt der Besitzer künftig „Gehäuse-Theme“, meint er: Etwas sieht aus wie ein Fremdkörper und folgt nicht unserem Metall-Gehäuse-Design; anpassen.
+- **Tasten (eingeschaltet):** mehrere Varianten zeichnen, im Gehäuse-Theme bleiben.
+- **PLAN nächster Build:** alle Verbesserungen oben + **Mixer im Gehäuse** + **Tempo-Menü** + **Browser komplett**. Alles zuerst als Bilder, bauen erst nach „so bauen“.
+
 ## GEHÄUSE-BUILD (26.12., vom Besitzer mit „dann komplett alles so durch bauen“ freigegeben) – Vorgänger, mit der Rückmeldung dazu
 
 **Stand 26.12. nachts:** Code fertig und gepusht (`bb307bf`), lokal alles grün (4911 Tests, Audio- und Integrationstests, Clippy, wasm). **APK hier gebaut und dem Besitzer im Chat geschickt**, weil GitHub weiter „Actions has been disabled for this repository“ meldet, obwohl Actions in den Einstellungen an war. Ursache war der bekannte Fork-Schalter (Abschnitt „Fallstrick“ unten: grüner Knopf auf der Actions-Seite, **nicht** in den Einstellungen); der Besitzer hat ihn am 26.12. gedrückt, Actions-Lauf 51923236863. Die CI (`ci.yml`) lief für diesen Stand noch nicht, sie startet mit dem nächsten Code-Push. Rückmeldung des Besitzers offen.
