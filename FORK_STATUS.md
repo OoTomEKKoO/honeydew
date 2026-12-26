@@ -35,6 +35,7 @@ Arbeitsregeln und die Architektur; diese Datei den Stand. Nach jedem Schritt hie
   - **Weitere Antworten:** Clip-Griffe **C, fast unsichtbar** (zwei Verdickungen im hellen Rahmen, Wiederholen als Symbol im Titel). Browser Bild 65: **passt so**. BPM und Parts: **passt so**. **EDITOR muss links zu den Ansichten**, Reihenfolge logisch nach Hierarchie (Bild 66).
   - **Transport-Reihenfolge:** MIXER, SAMPLES, SONG, EDITOR, RACK. **Fades** (Bilder 60, 62): passt so. **Slices** (Bild 61): passt so.
   - **WARP:** Lupe weg, sie verwirrt. Dafür (Idee des Besitzers): **Warp- oder Slice-Griff 1 s still halten → zoomt flüssig auf eine angenehme Größe zum Feinjustieren; nach dem Loslassen (0,5–1 s) flüssig zurück** auf den alten Ausschnitt. Bilder 67, 68.
+  - **FREIGEGEBEN („Ja, so bauen“):** Halten-Zoom 0,6 s rein, 1 s raus. WARP passt; **MODE in die Reiterzeile** (in allen drei Tabs am selben Platz, statt des Namens), Knobs über die ganze Breite. Settings passen. Alles aus A und B in eine APK; Mixer im Gehäuse danach zeichnen.
 
 Maßstab: `DESIGN.md` und die Bilder `prototypes/midi/` 42–51. APK-Lauf: siehe `STAENDE.md` bzw. Actions; Rückmeldung des Besitzers offen.
 - **Neu im Code:** Kopfplatte und Transport `src/ui/main_screen/deck.rs`; Gehäuse (Rahmen, Rand, Fenster, Reiter-Ende, gemeinsame Loop-Zeile `Head`) `src/ui/housing.rs`; Rack `Chrome::housed`, `housed_head` in `src/ui/rack.rs`; Höhe aller Editoren `split::HOME_SHARE`, Rack halb `Regions::rack_half`; Ziehen am Rand `split::pull`.
