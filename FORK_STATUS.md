@@ -22,6 +22,10 @@ Alle zehn Punkte der Liste „FREIGEGEBEN“ (unten bei Build 2) sind gebaut, Bi
 - **Mixer:** schick. Aber: (1) beim Verstellen der Lautstärke **hängen die Pegel manchmal fest**. (2) **Ganz hochgezogen geht die Optik gar nicht:** Modulvorschauen sind nur Text, nicht wie im Gehäuse. (3) Modul öffnen aus dem Mixer ist cool, aber das Rack scrollt noch sichtbar zum Modul, während es aufgeht: es soll **schon mit dem Modul im Fokus öffnen**. (4) Greifpunkt zum Herunterziehen im Vollbild zu klein, greift nicht zuverlässig (optisch gut). (5) **Namensschilder** wirken unrealistisch und fügen sich nicht ein.
 - **Farben:** keine Neonfarben mehr, nur die matte Palette mit verschiedenen Farben und Tönungen; die alten Farben stehen noch zur Auswahl.
 - **Clip:** Das Wiederholen-/Loop-Symbol sitzt manchmal nicht im Clip-Kopf, sondern ragt darüber hinaus.
+- **Panel 1:** Tasten **passt**. Wellen **passt**. Parts passen im Aussehen, aber **Farben**: in der ganzen App nur noch die matte Palette mit **16 Farben** (auch für Parts), nirgends Neon; Drums behalten ihre Abstufungen der Farben.
+- **Schließen (Panel 1):** Player des Browsers und Lineal des Audio-Editors werden auf den letzten Zentimetern unrealistisch übereinandergeschoben, das zerstört die physikalische Illusion.
+- **Drum-Editor:** Öffnungshöhe gut, Block aufklappen schiebt hoch: top. **Zieht man dann die Transportleiste hoch, schiebt sich der Sample-Block über die Spuren, statt dass alles gemeinsam hochgeht.** Beim Aufklappen des Blocks öffnet es minimal zu niedrig und korrigiert sich nach einer Sekunde. **Die optimale Höhe zeigt nur die aktiven Spuren, ohne die Zeile „+ SOUND“** (die sieht man erst beim Scrollen).
+- **Mixer:** Die Modulzeilen **ploppen ab einer gewissen Höhe plötzlich auf**: unrealistisch, muss fließend sein.
 
 ## GEHÄUSE-BUILD 2 (26.12., „Ja, so bauen“) – Vorgänger, mit der Rückmeldung dazu
 
