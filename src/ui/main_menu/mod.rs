@@ -440,17 +440,31 @@ impl MainMenu {
         // when the cell is too narrow. The current tab is underlined (2t) along its cell's bottom; under the mouse a
         // cell lights (`text` α 0.05).
         let font = m.font_id(FontSize::Pt10);
-        let cell_w = l.tabs.width() / Tab::ALL.len() as f32;
+        // In the app's look the tabs are the keys of a rail.
+        let rail = crate::ui::sheet::styled(cx);
+        let tabs = match rail {
+            true => l.tabs.shrink2(vec2(m.u(0.3), m.u(0.06))),
+            false => l.tabs,
+        };
+        if rail {
+            crate::ui::widgets::gear::glass(ui.painter(), cx, tabs, m.u(0.24));
+        }
+        let cell_w = tabs.width() / Tab::ALL.len() as f32;
         for (i, tab) in Tab::ALL.into_iter().enumerate() {
-            let left = l.tabs.left() + i as f32 * cell_w;
-            let cell = Rect::from_x_y_ranges(left..=left + cell_w, l.tabs.y_range());
+            let left = tabs.left() + i as f32 * cell_w;
+            let cell = Rect::from_x_y_ranges(left..=left + cell_w, tabs.y_range());
             let response =
                 crate::ui::focus::interact(ui, cell, id.with(("tab", i)), Sense::click());
             let painter = ui.painter();
             if crate::ui::widgets::hovered(ui, &response) {
                 painter.rect_filled(cell, 0.0, text.gamma_multiply(TAB_HOVER_ALPHA));
             }
-            if response.is_pointer_button_down_on() {
+            let current = tab == self.tab || (tab, self.tab) == (Tab::Settings, Tab::ThemeCreator);
+            if rail && (current || response.is_pointer_button_down_on()) {
+                let light = current.then_some(crate::ui::sheet::LIGHT);
+                let key = cell.shrink(m.u(0.07));
+                crate::ui::widgets::gear::raised(painter, cx, key, light);
+            } else if response.is_pointer_button_down_on() {
                 pressed_box(painter, cell, cx);
             }
             let label = cell.shrink2(vec2(m.u(GAP), 0.0));
@@ -464,7 +478,7 @@ impl MainMenu {
                 text,
                 TAB_TAIL_K,
             );
-            if tab == self.tab || (tab, self.tab) == (Tab::Settings, Tab::ThemeCreator) {
+            if current && !rail {
                 let line = cell.with_min_y(cell.bottom() - 2.0 * m.t());
                 painter.rect_filled(line, 0.0, text);
             }
@@ -498,6 +512,13 @@ impl MainMenu {
                     if tab.take_creator() {
                         self.creator.open(cx.theme, settings);
                         self.tab = Tab::ThemeCreator;
+                    }
+                    // Back on a topic's page goes to the start page, and only there closes the menu.
+                    if tab.goes_back() && crate::ui::close_pressed(ui.ctx()) {
+                        tab.back();
+                    }
+                    if tab.take_whats_new() {
+                        return Some(MainMenuAction::WhatsNew);
                     }
                     let restore = tab.take_restore_demos();
                     (tab.take_reveal().map(MainMenuAction::Reveal))

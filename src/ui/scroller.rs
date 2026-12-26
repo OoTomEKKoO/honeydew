@@ -129,7 +129,12 @@ impl Axis {
 
     /// `zoom` within the limits; zoomMin wins over a zoomMax capped below it.
     pub fn clamp_zoom(&self, zoom: f64) -> f64 {
-        zoom.min(self.zoom_range[1]).max(self.zoom_range[0])
+        // An editor pulled down to nothing has no room, and a limit made from it (all keys in the view) is none.
+        let most = match self.zoom_range[1] > 0.0 {
+            true => self.zoom_range[1],
+            false => f64::INFINITY,
+        };
+        zoom.min(most).max(self.zoom_range[0])
     }
 
     /// The zoom and the position within their limits.

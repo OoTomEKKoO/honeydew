@@ -89,7 +89,7 @@ use crate::ui::picker_preview::{KeyStrip, Play, SampleStrip, Sound};
 use crate::ui::popup::{self, PopupItem, PopupResult};
 use crate::ui::sample_tags::{Shape, Tag, TagIndex, shape_of};
 use crate::ui::search_bar::{Found, Mark, Query, Walk, matching};
-use crate::ui::{UiCtx, views};
+use crate::ui::{UiCtx, sheet, views};
 
 /// The root row that opens the user's folder for the scope.
 pub const MY_FILES: &str = "My Files";
@@ -179,6 +179,16 @@ impl<'a> Item<'a> {
         }
     }
 
+    /// The audio file it is.
+    fn audio(self) -> Option<&'a Path> {
+        let path = match self {
+            Self::Entry(e) if !e.is_folder => &e.path,
+            Self::Found(f) if !f.entry.is_folder => &f.entry.path,
+            _ => return None,
+        };
+        is_audio(path).then_some(path)
+    }
+
     /// A folder row: it opens.
     fn is_folder(self) -> bool {
         match self {
@@ -227,6 +237,10 @@ enum Go {
     Select,
     /// The ≡ menu.
     Options,
+    /// The files by name, or the newest first.
+    Sort,
+    /// A new folder in the open one.
+    NewFolder,
     /// Enter in the name field.
     Name,
     /// A row dragged out ([`drag_out`]): nothing more.
@@ -314,6 +328,10 @@ pub struct PresetPicker {
     tag_on: Vec<Tag>,
     /// The user's own tags of samples, over what their names say ([`Self::with_tags`]).
     tag_index: TagIndex,
+    /// The folders of `My Samples`: the start page's.
+    home: Vec<Found>,
+    /// The user's files with the newest first, not by name.
+    newest: bool,
     /// The same for one-shots and loops; both kinds of filter narrow the list down together.
     shape_on: Vec<Shape>,
     my_files: Option<PathBuf>,
@@ -416,6 +434,8 @@ impl PresetPicker {
             tags: false,
             tag_on: Vec::new(),
             tag_index: TagIndex::default(),
+            home: Vec::new(),
+            newest: false,
             shape_on: Vec::new(),
             my_files,
             exts: vec![ext],
@@ -489,8 +509,14 @@ impl PresetPicker {
         self.tags = true;
         self.tag_index = TagIndex::load(self.my_files.as_deref());
         self.panel.scrub_enabled = true;
+        self.panel.open_half();
         self.panel.show_search_line();
         self
+    }
+
+    /// What the pick is for, in the title's place: `title`, then whose it is in `color`.
+    pub fn for_what(&mut self, title: &str, name: &str, color: eframe::egui::Color32) {
+        self.panel.purpose = Some((title.to_owned(), format!("for {name}"), color));
     }
 
     pub fn of_exts(self, exts: &[&'static str]) -> Self {
@@ -861,6 +887,9 @@ impl PresetPicker {
         if self.listing.is_none() {
             self.found = OnceCell::new();
             self.trash = library.trash();
+            if self.tags && self.folders.is_empty() {
+                self.home = self.home_folders(&*library);
+            }
             self.listing = Some(match self.folders.last() {
                 Some(folder) => self.read_open(library, &folder.path),
                 None => {
@@ -933,6 +962,26 @@ impl PresetPicker {
         if import.is_some() {
             buttons.push(SideButton::Plain(IMPORT, true));
         }
+        // The app's look has room for two more: the order of the files, and a new folder.
+        let look = sheet::styled(cx) && self.tags && actions;
+        let sort = look.then_some(buttons.len());
+        if look {
+            let label = if self.newest {
+                "Sort: new"
+            } else {
+                "Sort: name"
+            };
+            buttons.push(SideButton::Plain(label, mine));
+            let home = self.folders.is_empty() && self.my_files.is_some();
+            let enabled = home || mine && !self.in_trash();
+            buttons.push(SideButton::Plain("New folder", enabled));
+        }
+        // The start page: the places, and the user's own folders.
+        let start = sheet::styled(cx)
+            && self.tags
+            && self.folders.is_empty()
+            && self.tag_on.is_empty()
+            && self.shape_on.is_empty();
         let chips: Vec<Chip> = match self.tags {
             true => (Tag::ALL.iter())
                 .map(|&tag| Chip {
@@ -964,6 +1013,9 @@ impl PresetPicker {
             // A lit chip lists every matching sample below the open folder as well (owner, 12.12.).
             let filtering = !self.tag_on.is_empty() || !self.shape_on.is_empty();
             let searching = !query.is_empty() || filtering;
+            if start && !searching {
+                return self.start_page();
+            }
             let rows = match searching {
                 true => self.search_rows(query, lib),
                 false => self.rows(query),
@@ -1003,6 +1055,7 @@ impl PresetPicker {
             };
             rows.into_iter()
                 .map(|item| PanelRow {
+                    file: item.audio(),
                     accent: tagged(item).map(modules_browser::tag_color),
                     name: item.name(),
                     folder: item.is_folder(),
@@ -1038,6 +1091,8 @@ impl PresetPicker {
             PanelClick::Close => Go::Done(PickerAction::Close),
             PanelClick::Button(i) if self.tags && i >= buttons.len() => Go::Chip(i - buttons.len()),
             PanelClick::Button(i) if Some(i) == import => Go::Done(PickerAction::Import),
+            PanelClick::Button(i) if Some(i) == sort => Go::Sort,
+            PanelClick::Button(i) if sort.is_some_and(|s| i == s + 1) => Go::NewFolder,
             PanelClick::Button(SELECT) => Go::Select,
             PanelClick::Button(_) => Go::Options,
             PanelClick::Back if self.folders.is_empty() => Go::Done(PickerAction::Back),
@@ -1156,11 +1211,32 @@ impl PresetPicker {
                 self.panel.refreshed();
                 return None;
             }
+            Go::Sort => {
+                self.newest = !self.newest;
+                self.panel.refreshed();
+                self.panel.scroll_y = 0.0;
+                return None;
+            }
+            Go::NewFolder => {
+                // From the start page it goes among those it lists, into `My Samples`.
+                if self.folders.is_empty()
+                    && let Some(user) = &self.my_files
+                {
+                    let name = crate::project_files::SAMPLES_FOLDER;
+                    let samples = user.join(name);
+                    self.folders = vec![folder(MY_FILES, user), folder(name, &samples)];
+                    self.listing = Some(self.read_open(library, &samples));
+                    self.panel.scroll_y = 0.0;
+                }
+                self.apply(Opt::CreateFolder, library);
+                return None;
+            }
             Go::Options => {
                 crate::haptics::fine(ctx);
                 // The `Search` button above it is gone where the line is always in sight.
                 let slot = OPTIONS - usize::from(self.panel.search_always());
-                let at = layout(ctx.content_rect(), 1.0, cx.m).button(slot);
+                let edge = || layout(ctx.content_rect(), 1.0, cx.m).button(slot);
+                let at = self.panel.menu_at().unwrap_or_else(edge);
                 self.popup = Some(Popup::Options(at));
                 return None;
             }
@@ -2032,7 +2108,13 @@ impl PresetPicker {
         let mut rows = indexed(listing, query);
         if !self.in_factory() {
             rows.sort_by(|a, b| {
-                (b.is_folder.cmp(&a.is_folder)).then_with(|| natural(&a.name, &b.name))
+                let age = match self.newest && !a.is_folder {
+                    true => b.recency.cmp(&a.recency),
+                    false => Ordering::Equal,
+                };
+                (b.is_folder.cmp(&a.is_folder))
+                    .then(age)
+                    .then_with(|| natural(&a.name, &b.name))
             });
         }
         // `My Files` ends in the library folders.
@@ -2044,6 +2126,74 @@ impl PresetPicker {
             .flatten())
         .filter(|e| lower.matches(&e.name));
         rows.into_iter().chain(roots).map(Item::Entry).collect()
+    }
+
+    /// The folders of `My Samples`, each with the way there from the root.
+    fn home_folders(&self, library: &dyn SongLibrary) -> Vec<Found> {
+        let Some(user) = &self.my_files else {
+            return Vec::new();
+        };
+        let samples = user.join(crate::project_files::SAMPLES_FOLDER);
+        let name = crate::project_files::SAMPLES_FOLDER;
+        let trail = vec![folder(MY_FILES, user), folder(name, &samples)];
+        let mut folders = library.list(Some(&samples)).unwrap_or_default();
+        folders.retain(|e| e.is_folder && Some(&e.path) != self.trash.as_ref());
+        folders.sort_by(|a, b| natural(&a.name, &b.name));
+        (folders.into_iter())
+            .map(|e| Found::below(e, trail.clone()))
+            .collect()
+    }
+
+    /// The sample browser's start page: `PLACES`, the root's rows and the phone's own folders;
+    /// `MY FOLDERS`, those of `My Samples`.
+    fn start_page(&self) -> Vec<PanelRow<'_, Item<'_>>> {
+        let plain = |item: Item<'_>, kind| PanelRow {
+            file: None,
+            accent: None,
+            name: "",
+            folder: item.is_folder(),
+            sub: None,
+            kind,
+            picked: false,
+            mark: None,
+        };
+        let head = |name| PanelRow {
+            name,
+            folder: false,
+            ..plain(Item::Default, RowKind::Section)
+        };
+        let mut rows = Vec::new();
+        rows.push(head("Places"));
+        let phone = self.roots.iter().map(Item::Entry);
+        for (i, item) in self.rows("").into_iter().chain(phone).enumerate() {
+            use eframe::egui::Color32;
+            let (word, color) = match item {
+                Item::MyFiles(_) => ("Samples, recordings", sheet::LIGHT),
+                Item::Bin(_) => ("Deleted files", sheet::DANGER),
+                Item::Entry(e) if self.roots.contains(e) => {
+                    ("On the phone", Color32::from_rgb(0x4a, 0x9a, 0xe8))
+                }
+                _ => ("Built in", Color32::from_rgb(0xe0, 0xb0, 0x3c)),
+            };
+            rows.push(PanelRow {
+                name: item.name(),
+                sub: Some(word),
+                accent: Some(color),
+                ..plain(item, RowKind::Tile(item, i % 2 == 1))
+            });
+        }
+        if !self.home.is_empty() {
+            rows.push(head("My folders"));
+        }
+        rows.extend(self.home.iter().map(|found| {
+            let item = Item::Found(found);
+            PanelRow {
+                name: item.name(),
+                mark: Some(Mark::Folder),
+                ..plain(item, RowKind::Enabled(item))
+            }
+        }));
+        rows
     }
 
     /// The rows' names, for `query`, once the folders `path` are opened from the root one by one, as clicks would.

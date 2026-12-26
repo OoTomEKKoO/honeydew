@@ -88,50 +88,75 @@ pub fn detect(sample: &SampleData, sensitivity: f32) -> Vec<usize> {
 }
 
 fn onsets(sample: &SampleData, sensitivity: f64) -> Vec<usize> {
-    // 1. A copy of the first channel, normalised to peak 1 over all channels.
-    let channels = sample
-        .left
-        .iter()
-        .chain(sample.right.iter().flat_map(|r| r.iter()));
-    let peak = channels.fold(0.0_f32, |peak, s| peak.max(s.abs()));
-    if peak == 0.0 {
-        return Vec::new();
-    }
-    // The normalised first channel, read in place; the high-passes work on a copy.
-    let x = |k: usize| f64::from(sample.left[k]) / f64::from(peak);
-    let mut y: Vec<f64> = (0..sample.frames()).map(x).collect();
-    // 2. Three high-passes.
-    for _ in 0..3 {
-        high_pass(&mut y);
-    }
-    let d = detection(&y);
-    // 7–8. Onsets, their starts, and the next search after each.
-    let rms = |frame: usize| {
-        let window = frame * HOP..(frame * HOP + WINDOW).min(y.len());
-        (window.map(|k| x(k) * x(k)).sum::<f64>() / WINDOW as f64).sqrt()
-    };
-    let mut starts: Vec<usize> = Vec::new();
-    let mut i = 0;
-    while i < d.len() && starts.len() < MAX_SLICES {
-        if sensitivity * d[i] < ONSET {
-            i += 1;
-            continue;
+    Onsets::of(sample).starts(sample, sensitivity, MAX_SLICES)
+}
+
+/// A sample's onset strength over time: the slow part of [`detect`], after which every Sensitivity's starts are quick
+/// to find ([`Self::starts`]). The audio editor keeps it while its slider moves. Off the audio thread: it allocates.
+pub struct Onsets {
+    peak: f32,
+    d: Vec<f64>,
+}
+
+impl Onsets {
+    pub fn of(sample: &SampleData) -> Self {
+        // 1. A copy of the first channel, normalised to peak 1 over all channels.
+        let channels = sample
+            .left
+            .iter()
+            .chain(sample.right.iter().flat_map(|r| r.iter()));
+        let peak = channels.fold(0.0_f32, |peak, s| peak.max(s.abs()));
+        if peak == 0.0 {
+            return Self {
+                peak,
+                d: Vec::new(),
+            };
         }
-        let back = (i.saturating_sub(BACK_HOPS)..=i)
-            .find(|&j| sensitivity * d[j] > START)
-            .unwrap_or(i);
-        // The forward move stops at the onset's own frame.
-        let frame = (back..=i).find(|&j| rms(j) > RMS_FLOOR).unwrap_or(i);
-        let pos = zero_crossing(x, frame * HOP);
-        // Starts only grow: the search resumes at least 2703 frames on, and a start moves back at most 28 hops plus
-        // 882 frames. "minimum slice 60 ms" holds for the last slice too, so no slice starts in the
-        // last 60 ms (a loop cut mid-sound splatters into the zero-padded tail frames).
-        if y.len() - pos >= MIN_SLICE {
-            starts.push(pos);
+        // The high-passes work on a copy of the normalised first channel.
+        let x = |k: usize| f64::from(sample.left[k]) / f64::from(peak);
+        let mut y: Vec<f64> = (0..sample.frames()).map(x).collect();
+        // 2. Three high-passes.
+        for _ in 0..3 {
+            high_pass(&mut y);
         }
-        i = ((pos + MIN_SLICE + WINDOW / 2 + HOP / 2) / HOP).max(i + 1);
+        Self {
+            peak,
+            d: detection(&y),
+        }
     }
-    starts
+
+    /// The onsets' start frames in `sample`, the one it was made of, at `sensitivity`, at most `max`.
+    pub fn starts(&self, sample: &SampleData, sensitivity: f64, max: usize) -> Vec<usize> {
+        let (d, len) = (&self.d, sample.frames());
+        let x = |k: usize| f64::from(sample.left[k]) / f64::from(self.peak);
+        // 7–8. Onsets, their starts, and the next search after each.
+        let rms = |frame: usize| {
+            let window = frame * HOP..(frame * HOP + WINDOW).min(len);
+            (window.map(|k| x(k) * x(k)).sum::<f64>() / WINDOW as f64).sqrt()
+        };
+        let mut starts: Vec<usize> = Vec::new();
+        let mut i = 0;
+        while i < d.len() && starts.len() < max {
+            if sensitivity * d[i] < ONSET {
+                i += 1;
+                continue;
+            }
+            let back = (i.saturating_sub(BACK_HOPS)..=i)
+                .find(|&j| sensitivity * d[j] > START)
+                .unwrap_or(i);
+            // The forward move stops at the onset's own frame.
+            let frame = (back..=i).find(|&j| rms(j) > RMS_FLOOR).unwrap_or(i);
+            let pos = zero_crossing(x, frame * HOP);
+            // Starts only grow: the search resumes at least 2703 frames on, and a start moves back at most 28 hops plus
+            // 882 frames. "minimum slice 60 ms" holds for the last slice too, so no slice starts in the
+            // last 60 ms (a loop cut mid-sound splatters into the zero-padded tail frames).
+            if len - pos >= MIN_SLICE {
+                starts.push(pos);
+            }
+            i = ((pos + MIN_SLICE + WINDOW / 2 + HOP / 2) / HOP).max(i + 1);
+        }
+        starts
+    }
 }
 
 /// One high-pass from zero state: u = v + a(x − p); p += u; v = b·u; y = x − p.

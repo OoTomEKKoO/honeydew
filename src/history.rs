@@ -103,6 +103,7 @@ impl Snapshot {
             file,
             master_below,
             sections,
+            groups,
             sample_rate,
         } = song;
         let head = Song {
@@ -116,6 +117,7 @@ impl Snapshot {
             file: file.clone(),
             master_below: *master_below,
             sections: sections.clone(),
+            groups: groups.clone(),
             sample_rate: *sample_rate,
         };
         // The same index first, so that identical channels keep their own.
@@ -552,6 +554,11 @@ impl History {
     #[cfg(test)]
     pub(crate) fn steps(&self) -> usize {
         self.undo.len()
+    }
+
+    /// Whether a gesture is under way: edits with no final one yet.
+    pub fn in_gesture(&self) -> bool {
+        self.open
     }
 
     pub fn can_undo(&self) -> bool {

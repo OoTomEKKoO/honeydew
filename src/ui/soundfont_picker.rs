@@ -239,6 +239,7 @@ impl SoundFontPicker {
                 picked: current == Some(i),
                 mark: None,
                 accent: None,
+                file: None,
             })
             .collect()
         });
@@ -246,7 +247,8 @@ impl SoundFontPicker {
             PanelClick::Close => Some(SoundFontAction::Close),
             // `Sort`, the one button it hands back.
             PanelClick::Button(i) => {
-                self.sort_menu = Some(layout(ctx.content_rect(), 1.0, cx.m).button(i));
+                let edge = || layout(ctx.content_rect(), 1.0, cx.m).button(i);
+                self.sort_menu = Some(open.panel.menu_at().unwrap_or_else(edge));
                 None
             }
             PanelClick::Back => {

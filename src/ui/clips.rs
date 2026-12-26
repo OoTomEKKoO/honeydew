@@ -29,15 +29,16 @@
 //!   space shows the menu there too.
 
 use eframe::egui::{
-    self, Align2, Color32, FontId, Id, Mesh, Painter, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2,
-    pos2, vec2,
+    self, Align2, Color32, CornerRadius, FontId, Id, Mesh, Painter, Pos2, Rect, Sense, Stroke,
+    StrokeKind, Vec2, pos2, vec2,
 };
+use honeydew_audio::clip_edit::ClipEdit;
 use honeydew_audio::drums::SPEED;
 use honeydew_audio::sample_edit::speed_ratio;
 use honeydew_audio::slicer;
 
 use crate::app::note_record;
-use crate::metrics::{FontSize, Metrics};
+use crate::metrics::Metrics;
 use crate::project_files::ProjectFiles;
 use crate::sample_cache::{self, SampleCache, Waveform};
 use crate::song::{
@@ -46,7 +47,8 @@ use crate::song::{
 };
 use crate::theme::{Rgba, Theme, ThemeColors, channel_color};
 use crate::ui::audio_editor::{
-    self, Action, Wave, add_column, columns, stretch_of, stretch_ratio, wave_rows,
+    self, Action, Wave, add_column, columns, stretch_of, stretch_ratio, tools::edit_columns,
+    wave_rows,
 };
 use crate::ui::automation::pop_scale;
 use crate::ui::edit_keys::{self, EditKey};
@@ -59,7 +61,7 @@ use crate::ui::preview::ClipKey;
 use crate::ui::step_seq::pop_in;
 use crate::ui::tempo::{step_bpm, transport_bpm_text};
 use crate::ui::views::{AppCtx, Nav, Overlay, message};
-use crate::ui::widgets::truncated;
+use crate::ui::widgets::{gear, truncated};
 use crate::ui::{UiCtx, gesture, primary_down_live};
 
 /// The double-tap window: a tap on the current clip released this soon after the previous clip tap opens its editor.
@@ -199,6 +201,11 @@ const LABEL_FIT: f32 = 0.85;
 // The clip drawing.
 /// The name's strip, the top of the body, in U: the miniature starts this far below the clip box's top.
 const NAME_H: f32 = 0.7;
+/// The body's alpha at most: under the header in the channel's full colour.
+const BODY_MAX: f32 = 0.72;
+/// The header strip's height, in U, and its name's size in points.
+const HEAD_H: f32 = 0.6;
+const HEAD_PT: f32 = 7.0;
 /// The name starts this many device pixels right of the clip box (or at the grid's left edge), and ends this many
 /// left of its right end.
 const NAME_IN_PX: f32 = 5.0;
@@ -307,6 +314,8 @@ pub struct Clips {
     /// The paint slot [`Self::show`] leaves between the clips and their selection chrome, for the playhead line
     /// (clips, then the line, then the grid's children).
     pub(crate) line_slot: Option<egui::layers::ShapeIdx>,
+    /// The tick a playing song sounds at: the clip there is lit. The host sets it each frame.
+    pub(crate) live: Option<f64>,
     /// The clip selected with its handles and floating row.
     pub selected: Option<ClipRef>,
     /// The selection (the clip or the group) is quiet: kept, its handles and floating row hidden, as a move's release
@@ -318,6 +327,8 @@ pub struct Clips {
     /// The track a tap last made current ([`Self::current_track`]). Each track keeps its own current clip, in the song
     /// (DESc@24, [`Self::current_clip`]).
     pub(crate) track: Option<(usize, usize)>,
+    /// The current track as the bottom editor last saw it ([`Self::adopt_first`]).
+    followed: Option<(usize, usize)>,
     /// When the last tap on a clip was released (egui time): the double-tap timer. It starts at 0, the egui time the
     /// app starts at, so it runs out 0.3 s after the playlist is created.
     last_tap: f64,
@@ -698,6 +709,9 @@ impl Clips {
                     current: current == Some(r),
                     dimmed: clip.muted || silent,
                     picked: (self.selected == Some(r) && !body).then_some(pick),
+                    live: self
+                        .live
+                        .is_some_and(|t| t >= f64::from(clip.start_tick) && t < end_tick(clip)),
                 };
                 if look.current {
                     outline = Some((clip_box(rect, m), look.dimmed));
@@ -1034,6 +1048,23 @@ impl Clips {
     /// track has none, so a track hidden under it closes it).
     pub(crate) fn current_clip(&self, app: &AppCtx) -> Option<ClipRef> {
         self.clip_for(app.song, *app.selected, app.settings.show_hidden_tracks)
+    }
+
+    /// Under the open `editor`, a track that just became the current one and has no current clip takes its first one
+    /// (view state, no edit), so that a tap on a track shows its notes and does not fold the editor. A clip deleted or
+    /// deselected on the same track still folds it.
+    pub(crate) fn adopt_first(&mut self, app: &mut AppCtx, editor: bool) {
+        let track = self.track_for(*app.selected);
+        let moved = self.followed.replace(track).is_some_and(|t| t != track);
+        if !editor || !moved || self.current_clip(app).is_some() {
+            return;
+        }
+        let (channel, lane) = track;
+        if let Some(track) = lane_mut(app.song, channel, lane)
+            && let Some(first) = track.clips.iter().min_by_key(|c| c.start_tick)
+        {
+            track.file.current_clip_id = first.id;
+        }
     }
 
     /// [`Self::current_clip`] in `song` with channel `keys` on the keyboard; a hidden track has one only with
@@ -1709,14 +1740,26 @@ impl Clips {
     }
 
     fn copy_selection(&mut self, song: &Song) {
-        self.clipboard = self
-            .targets()
-            .iter()
+        self.clipboard = Self::copied(song, &self.targets());
+    }
+
+    /// Clip `key` alone goes to the clipboard, as its floating row's `Copy` does.
+    pub(crate) fn copy_one(&mut self, song: &Song, key: ClipKey) {
+        let at = ClipRef {
+            channel: key.channel,
+            lane: key.lane,
+            id: key.id,
+        };
+        self.clipboard = Self::copied(song, &[at]);
+    }
+
+    fn copied(song: &Song, clips: &[ClipRef]) -> Vec<(ClipRef, LaneKind, Clip)> {
+        (clips.iter())
             .filter_map(|&r| {
                 let kind = song.channels.get(r.channel)?.lanes.get(r.lane)?.kind;
                 Some((r, kind, find(song, r)?.clone()))
             })
-            .collect();
+            .collect()
     }
 
     /// Floating button `i`, at `center`, clicked over the selected clip or the group.
@@ -2281,6 +2324,8 @@ struct Look {
     dimmed: bool,
     /// Selected with its handles showing: every repeat but this one is dimmed.
     picked: Option<u64>,
+    /// The playing song sounds it now: lit.
+    live: bool,
 }
 
 impl Look {
@@ -2325,9 +2370,9 @@ fn paint_overlay(
 /// 1. the current clip only: its frame F ([`current_frame`]) filled with `background`, then with `text` at α a, so a
 ///    ring 1.5t wide shows round the clip on every side; its outline comes after every clip ([`paint_outline`]);
 /// 2. the frame: `background` at α 0.3 over the box grown by a device pixel;
-/// 3. the body: the channel colour at α a; no header strip;
-/// 4. the name ([`clip_name`]): 8 pt in the content colour, in the top 0.7 U from 5 px in (or the grid's left edge)
-///    to 2 px before the right end, left-aligned and centred, a middle ellipsis keeping 5;
+/// 3. the body: the channel colour at α a, half of it on a muted clip; the clip that sounds now ([`Look::live`]) glows;
+/// 4. the header strip ([`HEAD_H`]) in the channel colour, with the name ([`clip_name`]) in the colour that reads on it,
+///    from 5 px in (or the grid's left edge) to 2 px before the right end, a middle ellipsis keeping 5;
 /// 5. its loop repeats ([`repeats`]): a `background` triangle pointing down at each one's start from the second on,
 ///    and the miniature of the notes ([`notes`]), automation ([`automation`]) or sample (`wave`, [`waveform`]) in the
 ///    content rect, 0.7 U below the box's top to 6t above its bottom, in the tint ([`tint`]): notes by velocity, the
@@ -2353,40 +2398,68 @@ fn paint_clip(
     let r = m.u(CORNER);
     if look.current {
         let (lit, lit_r, lit_a) = current_frame(cx, b, look.dimmed);
+        let lit = beside_heads(painter, lit, b, cx);
         painter.rect_filled(lit, lit_r, bg.to_color32());
         painter.rect_filled(lit, lit_r, alpha(text, lit_a));
     }
-    painter.rect_filled(b.expand(px), r + px, alpha(bg, FRAME_ALPHA));
     let color = channel_color(channel.hue, theme);
+    let ink = color.to_color32();
+    if look.live && !look.dimmed {
+        gear::glow(painter, b, r, m.u(0.22), ink);
+    }
+    painter.rect_filled(b.expand(px), r + px, alpha(bg, FRAME_ALPHA));
     let body = painter.with_clip_rect(painter.clip_rect().intersect(b));
+    let ground = bg.to_color32();
     // An automation clip is dark, its curve in a lighter tone: it stands apart from the note clips of the same colour.
     let automation_lane = lane.kind == LaneKind::Automation;
     if automation_lane {
-        let dark = color
-            .to_color32()
-            .lerp_to_gamma(bg.to_color32(), AUTOMATION_DARK);
-        body.rect_filled(b, r, dark);
+        body.rect_filled(b, r, ink.lerp_to_gamma(ground, AUTOMATION_DARK));
     } else {
+        // A body as strong as the header would leave no header to see.
+        let a = a.min(BODY_MAX) * if look.dimmed { 0.5 } else { 1.0 };
         body.rect_filled(b, r, alpha(color, a));
     }
-    let (content, stops) = tint(theme, color);
-    let left = (b.left() + NAME_IN_PX * px).max(painter.clip_rect().left());
-    let name = Rect::from_x_y_ranges(
-        left..=b.right() - NAME_END_PX * px,
-        b.top()..=b.top() + m.u(NAME_H),
-    );
+    if look.live && !look.dimmed {
+        body.rect_filled(b, r, ink.gamma_multiply(0.12));
+    }
+    let (_, stops) = tint(theme, color);
+    // The header: a strip in the channel's colour with the clip's name on it; a muted clip's is dim.
+    let strip = match (look.dimmed, automation_lane) {
+        (true, _) => ink.lerp_to_gamma(ground, 0.62),
+        (_, true) => ink.lerp_to_gamma(ground, 0.42),
+        _ => ink,
+    };
+    let height = if lane.collapsed {
+        b.height()
+    } else {
+        m.u(HEAD_H)
+    };
+    let head = b.with_max_y(b.top() + height);
+    let corner = r.round() as u8;
+    let low = if lane.collapsed { corner } else { 0 };
+    let corners = CornerRadius {
+        nw: corner,
+        ne: corner,
+        sw: low,
+        se: low,
+    };
+    body.rect_filled(head, corners, strip);
+    let shine = Rect::from_min_max(head.min, pos2(head.right(), head.top() + 1.5 * px));
+    body.rect_filled(shine, corners, Color32::from_white_alpha(46));
+    let left = (b.left() + NAME_IN_PX * px).max(painter.clip_rect().left() + 2.0 * px);
+    let name = Rect::from_x_y_ranges(left..=b.right() - NAME_END_PX * px, head.y_range());
     if name.width() > 0.0 {
-        let font = m.font_id(FontSize::Pt8);
+        let colors = &theme.colors;
+        let on = Rgba::from(strip);
+        let mut ink = colors
+            .best_contrasting(on, &colors.contrast_candidates())
+            .to_color32();
+        if look.dimmed {
+            ink = ink.gamma_multiply(0.6);
+        }
+        let font = m.font_id_pt(HEAD_PT);
         let label = clip_name(channel, lane, clip);
-        truncated(
-            &body,
-            name,
-            Align2::LEFT_CENTER,
-            label,
-            font,
-            name_color(theme, content).to_color32(),
-            NAME_K,
-        );
+        truncated(&body, name, Align2::LEFT_CENTER, label, font, ink, NAME_K);
     }
     if lane.collapsed {
         return;
@@ -2431,6 +2504,7 @@ fn paint_clip(
         let span = Rect::from_x_y_ranges(x(run.start)..=x(run.end), seen.y_range());
         let painter = body.with_clip_rect(seen.intersect(span));
         let dim = look.dims(run.start);
+        let bars = crate::ui::sheet::styled(cx);
         let ink = |velocity: u8| {
             let t = if dim {
                 0.0
@@ -2444,7 +2518,7 @@ fn paint_clip(
         let ink = sample(&stops, if dim { 0.0 } else { tone }).to_color32();
         automation(&painter, clip, area, axis, ink, m);
         if let Some(wave) = wave {
-            waveform(&painter, clip, wave, area, axis, ink, m);
+            waveform(&painter, clip, wave, area, axis, ink, (m, bars));
         }
     }
 }
@@ -2458,10 +2532,22 @@ fn current_frame(cx: &UiCtx, b: Rect, dimmed: bool) -> (Rect, f32, f32) {
     (b.expand(g), cx.m.u(CORNER) + g, a)
 }
 
+/// The frame `f` of a clip box `b` that starts at the view's left edge (the song's start) keeps its left side in view: it
+/// closes at the track heads and does not slip under them.
+fn beside_heads(painter: &Painter, f: Rect, b: Rect, cx: &UiCtx) -> Rect {
+    let (left, px) = (painter.clip_rect().left(), 1.0 / cx.m.ppp());
+    let inside = left + (cx.m.t() + px) / 2.0;
+    match b.left() >= left - 1.5 * px {
+        true => f.with_min_x(f.left().max(inside)),
+        false => f,
+    }
+}
+
 /// The current clip's outline, drawn after every row and clip so it lies over its neighbours: F's rounded edge
 /// ([`current_frame`]) in `text` at α 1 − a² while a² < 0.9, else a, a band t + 1 px wide centred on the edge.
 fn paint_outline(painter: &Painter, cx: &UiCtx, b: Rect, dimmed: bool) {
     let (f, r, a) = current_frame(cx, b, dimmed);
+    let f = beside_heads(painter, f, b, cx);
     let edge = if a * a < 0.9 { 1.0 - a * a } else { a };
     let color = Rgba {
         a: edge,
@@ -2531,7 +2617,7 @@ fn paint_live(
 /// A clip's name (DESc@28): an automation lane's custom label, else its auto name (`<Param> : <Module>`, `Level`); an
 /// audio lane's clip its sample's name (MAIN@12, the file name); the channel name for any other lane, or when those
 /// are empty.
-fn clip_name<'a>(channel: &'a Channel, lane: &'a Lane, clip: &'a Clip) -> &'a str {
+pub(crate) fn clip_name<'a>(channel: &'a Channel, lane: &'a Lane, clip: &'a Clip) -> &'a str {
     let sample = || clip.file.sample.as_deref().map_or("", |s| s.name.as_str());
     let names = match lane.kind {
         LaneKind::Automation => [lane.file.custom_label.as_str(), lane.label.as_str()],
@@ -2581,7 +2667,7 @@ fn waveform(
     area: Rect,
     axis: TimeAxis,
     ink: Color32,
-    m: &Metrics,
+    (m, bars): (&Metrics, bool),
 ) {
     let (ppq, px) = (f64::from(PPQ), 1.0 / m.ppp());
     let beats_per_px = f64::from(px / axis.beat_w);
@@ -2596,6 +2682,8 @@ fn waveform(
     let to = axis.tick(seen.right()).min(end_tick(clip));
     let sound = (wave.end() * ppq).min(lp);
     let rows = wave_rows(area, source.summary.len() > 1);
+    let edit = clip.file.sample.as_deref();
+    let edit = edit.and_then(|s| s.file.edit.as_deref());
     let passes =
         ((from - base) / lp).floor().max(0.0) as u64..((to - base) / lp).ceil().max(0.0) as u64;
     for k in passes {
@@ -2604,20 +2692,75 @@ fn waveform(
         if b <= a {
             continue;
         }
+        if bars {
+            wave_bars(
+                painter,
+                (source, wave, edit),
+                axis,
+                (at, a, b),
+                area,
+                ink,
+                m,
+            );
+            continue;
+        }
         let x0 = (axis.x(a) / px).floor() * px;
         let width = ((axis.x(b) - x0) / px).ceil() as usize;
         let left = (axis.tick(x0) - at) / ppq;
         let span = ((left, beats_per_px), (x0, width));
-        painter.add(wave_mesh(source, wave, &rows, span, px, ink));
+        painter.add(wave_mesh(source, (wave, edit), &rows, span, px, ink));
     }
 }
 
+/// The app's look for a clip's sound (owner, 26.12.): the bars of the audio editor, standing on the content's time from
+/// song tick `at`, between `a` and `b`.
+fn wave_bars(
+    painter: &Painter,
+    (source, wave, edit): (&Waveform, Wave, Option<&ClipEdit>),
+    axis: TimeAxis,
+    (at, a, b): (f64, f64, f64),
+    area: Rect,
+    ink: Color32,
+    m: &Metrics,
+) {
+    let step = m.u(BAR_STEP);
+    let origin = axis.x(at);
+    let first = ((axis.x(a) - origin) / step).floor().max(0.0);
+    let count = ((axis.x(b) - origin) / step).ceil() - first;
+    if count < 1.0 {
+        return;
+    }
+    let bpp = f64::from(step / axis.beat_w);
+    let left = f64::from(first) * bpp;
+    let cols: Vec<_> = (source.channels())
+        .map(|(c, summary)| match edit {
+            Some(e) => edit_columns(c, summary, wave, e, left, bpp, count as usize),
+            None => columns(c, summary, wave, left, bpp, count as usize),
+        })
+        .collect();
+    let (cy, half, w) = (area.center().y, 0.5 * area.height(), 0.58 * step);
+    for i in 0..count as usize {
+        let x = origin + (first + i as f32 + 0.5) * step;
+        if x > axis.x(b) {
+            break;
+        }
+        let peak = (cols.iter().filter_map(|c| c.get(i)))
+            .fold(0.0f32, |p, &(low, high)| p.max(high).max(-low));
+        let h = (peak.min(1.0) * half).max(0.5 * w);
+        let bar = Rect::from_center_size(pos2(x, cy), vec2(w, 2.0 * h));
+        painter.rect_filled(bar, 0.5 * w, ink);
+    }
+}
+
+/// How far apart the bars of a clip's sound stand, in U.
+const BAR_STEP: f32 = 0.17;
+
 /// The waveform's columns: `width` device-pixel columns (`px` wide) from `x0`, the first at content beat `left` and
-/// each `beats_per_px` on, of every channel ([`columns`]) about its row of `rows` ([`wave_rows`]), in `ink`. The sample
+/// each `beats_per_px` on, of every channel ([`columns`]; with an `edit`, its warped and sliced ones, [`edit_columns`]) about its row of `rows` ([`wave_rows`]), in `ink`. The sample
 /// strip draws its whole file with them too (Honeydew change, #124).
 pub(crate) fn wave_mesh(
     source: &Waveform,
-    wave: Wave,
+    (wave, edit): (Wave, Option<&ClipEdit>),
     rows: &[(f32, f32)],
     ((left, beats_per_px), (x0, width)): ((f64, f64), (f32, usize)),
     px: f32,
@@ -2625,7 +2768,10 @@ pub(crate) fn wave_mesh(
 ) -> Mesh {
     let mut mesh = Mesh::default();
     for ((samples, summary), &row) in source.channels().zip(rows) {
-        let cols = columns(samples, summary, wave, left, beats_per_px, width);
+        let cols = match edit {
+            Some(e) => edit_columns(samples, summary, wave, e, left, beats_per_px, width),
+            None => columns(samples, summary, wave, left, beats_per_px, width),
+        };
         for (i, peak) in cols.into_iter().enumerate() {
             add_column(&mut mesh, x0 + i as f32 * px, peak, row, px, ink);
         }
@@ -2654,16 +2800,6 @@ pub(crate) fn tint(theme: &Theme, color: Rgba) -> (Rgba, [Rgba; 3]) {
     let ch = |x: f32| (x * b).min(1.0);
     let content = Rgba::rgb(ch(color.r), ch(color.g), ch(color.b));
     (content, tint_stops(colors, content))
-}
-
-/// The colour of a clip's name: on a light theme the clip's colour pulled 70 % toward the (dark) text, because the colour
-/// itself is as bright as the clip's body and could not be read on it; a dark theme keeps the colour.
-fn name_color(theme: &Theme, content: Rgba) -> Rgba {
-    if theme.colors.is_dark() {
-        content
-    } else {
-        mix(content, theme.colors.text, 0.7)
-    }
 }
 
 /// The tint stops at 0, [`TINT_MID`] and 1 for a `content` colour: the background mixed 75 % (25 % on a light theme)
@@ -3722,6 +3858,14 @@ impl FloatingRow {
         let press = press.filter(|&p| {
             !self.covered && view.grid.contains(p) && ui.ctx().layer_id_at(p) == Some(ui.layer_id())
         });
+        // Only a hand's scroll or zoom hides the row: a view that moves by itself (an editor or the keys opening, the
+        // playhead followed) takes it along, else the buttons of a clip that was just tapped would be gone at once.
+        let hand = ui.input(|i| {
+            i.pointer.any_down() || i.smooth_scroll_delta != Vec2::ZERO || i.zoom_delta() != 1.0
+        });
+        if crate::ui::sheet::styled(cx) && !hand && self.view.is_some() {
+            self.view = Some(view);
+        }
         self.track(view, sel.as_ref().map(|s| s.rect), press, release);
         let (c, m) = (&cx.theme.colors, cx.m);
         let size = vec2(m.u(ROW_SLOT) * labels.len() as f32, m.u(ROW_B));
@@ -4967,9 +5111,12 @@ mod tests {
         look: Look,
     ) -> (Vec<(Rect, Color32)>, Texts, Paths) {
         let (shapes, b) = paint_all(lane, wave, look, &theme_by_id(0), ALL, AXIS);
+        // The body is told from the header strip and its shine by its height.
+        let header = |r: Rect| r.top() == b.top() && r.height() < 0.7 * 32.0;
         let (mut fills, mut texts, mut paths) = (Vec::new(), Vec::new(), Vec::new());
         for shape in shapes {
             match shape {
+                egui::Shape::Rect(r) if header(r.rect) => {}
                 egui::Shape::Rect(r) if b.contains_rect(r.rect) => fills.push((r.rect, r.fill)),
                 egui::Shape::Text(t) => {
                     let color = t.galley.job.sections[0].format.color;
@@ -4998,6 +5145,18 @@ mod tests {
     fn stops() -> (Rgba, [Rgba; 3]) {
         let theme = theme_by_id(0);
         tint(&theme, channel_color(synth().channels[1].hue, &theme))
+    }
+
+    /// The colour that reads best on a header strip of colour `strip`, on theme 0.
+    fn name_ink(strip: Color32) -> Color32 {
+        let c = theme_by_id(0).colors;
+        c.best_contrasting(strip.into(), &c.contrast_candidates())
+            .to_color32()
+    }
+
+    /// The test channel's colour on theme 0.
+    fn strip_color() -> Color32 {
+        channel_color(synth().channels[1].hue, &theme_by_id(0)).to_color32()
     }
 
     /// A notes lane with a 4-beat clip at tick 0 shown `visible` beats, its notes on beats 0, 1 and 2 at velocities 0,
@@ -5134,7 +5293,8 @@ mod tests {
     }
 
     #[test]
-    fn the_body_is_the_channel_colour_at_the_track_transparency_and_has_no_header_strip() {
+    fn the_body_is_the_channel_colour_at_the_track_transparency_under_a_header_in_its_full_colour()
+    {
         let mut theme = theme_by_id(0);
         theme.options.playlist_track_background_transparency = 0.5;
         let (shapes, b) = paint_all(&notes_lane(4.0), None, Look::default(), &theme, ALL, AXIS);
@@ -5146,11 +5306,12 @@ mod tests {
             .collect();
         let color = channel_color(synth().channels[1].hue, &theme);
         assert_eq!(fills[1], (b, Rgba { a: 0.5, ..color }.to_color32()));
-        // The "header" is only the body's top 0.7 U: past the frame and the body, every fill is a note below it.
-        let strip = b.top() + 0.7 * 32.0;
-        assert!(fills.len() > 2);
+        // The header strip and its shine, then the notes under them.
+        let head = b.with_max_y(b.top() + HEAD_H * 32.0);
+        assert_eq!(fills[2], (head, color.to_color32()));
+        assert!(fills.len() > 4);
         assert!(
-            fills[2..].iter().all(|(r, _)| r.top() >= strip),
+            (fills[4..].iter()).all(|(r, _)| r.top() >= head.bottom()),
             "{fills:?}"
         );
     }
@@ -5189,32 +5350,29 @@ mod tests {
     }
 
     #[test]
-    fn the_name_is_8_pt_in_the_content_colour_from_5_px_in_centred_in_0_7_u_with_a_middle_ellipsis()
-    {
+    fn the_name_reads_on_the_header_from_5_px_in_centred_in_it_with_a_middle_ellipsis() {
         let m = m1();
-        let (content, _) = stops();
-        // 8 pt, from x0 + 5 px, centred in the body's top 0.7 U (101 ..= 123.4).
+        // From x0 + 5 px, centred in the header (101 ..= 120.2), which an automation clip has darker.
+        let ground = theme_by_id(0).colors.background.to_color32();
+        let strip = strip_color().lerp_to_gamma(ground, 0.42);
         let (text, at, color, font) = name("Drive : Distortion", 8.0, 0.0).unwrap();
         assert_eq!(text, "Drive : Distortion");
-        assert_eq!(
-            (color, font),
-            (content.to_color32(), m.font_id(FontSize::Pt8))
-        );
+        assert_eq!((color, font), (name_ink(strip), m.font_id_pt(HEAD_PT)));
         assert_eq!(at.left(), 105.0);
-        assert!((at.center().y - 112.2).abs() < 0.01, "{at:?}");
+        assert!((at.center().y - 110.6).abs() < 0.01, "{at:?}");
         // At ppp 2 the 5 px are 2.5 points, from y0 = 100.5.
         let m2 = Metrics::from_pixels_per_point(2.0, DEFAULT_UI_SCALE);
         let (_, at, _, font) = name_at("Drive : Distortion", 8.0, 0.0, &m2).unwrap();
-        assert_eq!((at.left(), font), (102.5, m2.font_id(FontSize::Pt8)));
-        assert!((at.center().y - 111.7).abs() < 0.01, "{at:?}");
+        assert_eq!((at.left(), font), (102.5, m2.font_id_pt(HEAD_PT)));
+        assert!((at.center().y - 110.1).abs() < 0.01, "{at:?}");
         // Too long for x0 + 5 px … x1 − 2 px (8 beats: 249 px): a middle ellipsis keeping the last 5 characters.
-        let long = "Cutoff Frequency : Analog Filter Bank";
+        let long = "The Cutoff Frequency : Analog Filter Bank in the Rack";
         let (text, ..) = name(long, 8.0, 0.0).unwrap();
         let (head, tail) = text.split_once("...").expect(&text);
-        assert_eq!(tail, " Bank");
+        assert_eq!(tail, " Rack");
         assert!(long.starts_with(head) && head.len() > 5, "{text}");
-        // Scrolled out to the left: from the grid's left edge.
-        assert_eq!(name("Level", 8.0, 150.0).unwrap().1.left(), 150.0);
+        // Scrolled out to the left: from 2 px past the grid's left edge.
+        assert_eq!(name("Level", 8.0, 150.0).unwrap().1.left(), 152.0);
         // No room (6 px: x1 − 2 < x0 + 5): no name.
         assert_eq!(name("Level", 6.0 / 32.0, 0.0), None);
     }
@@ -5258,7 +5416,13 @@ mod tests {
             dimmed: true,
             ..Look::default()
         };
-        assert_eq!(inks(dimmed), (body, texts.clone(), vec![low; 6]));
+        // … on a paler body under a paler name.
+        let (pale, names, notes) = inks(dimmed);
+        assert!(pale.1.a() < body.1.a() && names[0].1 != texts[0].1);
+        assert_eq!(
+            (names[0].0.clone(), notes),
+            (texts[0].0.clone(), vec![low; 6])
+        );
         // Selected with its handles on repeat 1, or on repeat 0: the other one.
         let picked = |i| Look {
             picked: Some(i),
@@ -5510,7 +5674,7 @@ mod tests {
     fn an_audio_clip_is_named_after_its_sample_and_draws_its_waveform_a_column_a_pixel_at_0_8() {
         // The clip's name is the file's; the audio editor's waveform routine over the miniature (123.4 ..= 149), in
         // the tint at 0.8, at stop 0 when dimmed. 64 frames a beat, 32 points a beat: two frames a column.
-        let (content, stops) = stops();
+        let (_, stops) = stops();
         let mut lane = Lane::new(LaneKind::Audio);
         lane.add_clip(0, 2.0).file.sample = Some(Box::new(crate::song::SamplerSlot {
             name: "Loop 01".into(),
@@ -5569,7 +5733,7 @@ mod tests {
         // Shown twice over: each loop pass from its start.
         lane.clips[0].visible_len_beats = 4.0;
         let (cols, texts) = columns(&lane, false, plain, ink);
-        assert_eq!(texts, [("Loop 01".to_owned(), content.to_color32())]);
+        assert_eq!(texts, [("Loop 01".to_owned(), name_ink(strip_color()))]);
         assert_eq!(cols.len(), 128);
         assert_eq!(
             (cols[63], cols[64], cols[96]),
@@ -5647,11 +5811,10 @@ mod tests {
     fn an_automation_clip_is_a_stepped_area_from_each_point_to_the_next_under_its_lane_name() {
         let lane = automation_lane("Drive : Distortion", "");
         let (fills, texts, _) = painted(&lane);
-        let (content, stops) = stops();
-        assert_eq!(
-            texts,
-            [("Drive : Distortion".to_owned(), content.to_color32())]
-        );
+        let (_, stops) = stops();
+        let ground = theme_by_id(0).colors.background.to_color32();
+        let strip = strip_color().lerp_to_gamma(ground, 0.42);
+        assert_eq!(texts, [("Drive : Distortion".to_owned(), name_ink(strip))]);
         // In the miniature (123.4 ..= 149, 25.6 tall), a value v's box runs from 149 − 1 − ⌊25.6·v⌋ down to 149: from
         // each point to the next, the last a pixel wide; each pass from its start. In the tint at 1 (an automation clip
         // is dark, its curve in the lightest tone).

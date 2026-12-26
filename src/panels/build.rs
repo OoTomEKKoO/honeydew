@@ -58,6 +58,8 @@ fn control(id: u32, widget: Widget, label: &'static str) -> Part {
         shape: 1.0,
         icon: None,
         momentary: false,
+        own_scale: false,
+        gathered: false,
         picker: false,
         inverted: false,
         compact: false,
@@ -71,7 +73,21 @@ fn control(id: u32, widget: Widget, label: &'static str) -> Part {
 }
 
 pub fn hstack(children: impl IntoIterator<Item = Part>) -> Part {
-    part(PartKind::HStack(children.into_iter().collect()))
+    let mut children: Vec<Part> = children.into_iter().collect();
+    // A row of nothing but knobs, pickers and switches keeps each name by its control when the row is tall; beside a
+    // fader, which uses the whole height, the names stay in one line at the top.
+    let compact = |p: &Part| {
+        matches!(&p.kind, PartKind::Leaf(l)
+            if matches!(l.widget, Widget::Knob | Widget::Spinner | Widget::Toggle | Widget::ToggleRight))
+    };
+    if children.iter().all(compact) {
+        for p in &mut children {
+            if let PartKind::Leaf(leaf) = &mut p.kind {
+                leaf.gathered = true;
+            }
+        }
+    }
+    part(PartKind::HStack(children))
 }
 
 pub fn vstack(children: impl IntoIterator<Item = Part>) -> Part {
@@ -377,18 +393,23 @@ impl Part {
         self.with_button(|l| l.icon = Some(icon))
     }
 
-    /// Knobs: the travel runs the other way, the param's 0 at the right stop (the Sting's drive high-pass, whose 0 % is
+    /// Knobs and sliders: the travel runs the other way, the param's 0 at the right stop (the Sting's drive high-pass, whose 0 % is
     /// open, like the low-pass's 0 % at the left stop: both close in towards the middle).
     pub fn inverted(self) -> Self {
         self.with_leaf(|l| {
             debug_assert!(
-                l.widget == Widget::Knob,
+                matches!(l.widget, Widget::Knob | Widget::HSlider),
                 "inverted on #{} {:?}",
                 l.id,
                 l.widget
             );
             l.inverted = true;
         })
+    }
+
+    /// Horizontal sliders: the panel draws the words and marks around the track itself.
+    pub fn own_scale(self) -> Self {
+        self.with_leaf(|l| l.own_scale = true)
     }
 
     /// Buttons and text toggles: on only while pressed.

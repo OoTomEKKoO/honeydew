@@ -57,8 +57,12 @@ fn ctrl_left_is_rev_and_alt_r_arms_without_playing() {
     rig.key(Key::Space, NONE);
     rig.rec.0.borrow_mut().tick = 9 * 128;
     rig.key(Key::ArrowLeft, CMD);
+    // REV while playing goes back and plays on (Tag 15).
+    assert!(rig.app.main_screen.playing);
+    assert_eq!(rig.sent(), ["Play", "Seek 512"]);
+    rig.key(Key::Space, NONE);
     assert!(!rig.app.main_screen.playing);
-    assert_eq!(rig.sent(), ["Play", "Stop", "Seek 512"]);
+    rig.sent();
     rig.key(Key::R, Modifiers::ALT);
     assert!(rig.app.main_screen.armed);
     assert!(!rig.app.main_screen.playing, "arming never starts playback");

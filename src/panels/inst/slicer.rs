@@ -35,20 +35,14 @@ use crate::ui::audio_editor::{add_column, pixel_columns, wave_rows};
 
 /// The Slicer's module type.
 pub const TYPE_ID: u16 = 33;
-/// The card height in U once a loop is loaded: the waveform over four rows of controls; and with `EXPAND` on, the
-/// waveform four times as tall.
-pub const LOADED_HEIGHT: f32 = 18.3;
-pub const EXPANDED_HEIGHT: f32 = 25.3;
+/// The card height in U once a loop is loaded: a tall waveform over five rows of controls.
+pub const LOADED_HEIGHT: f32 = crate::panels::DOUBLE_BLOCK;
 
 /// Whether `module` has a loop (its `CSTM` `PATH` names one).
 pub fn has_loop(module: &ModuleInstance) -> bool {
     loop_path(module).is_some()
 }
 
-/// Whether `state` has the card expanded.
-pub fn expanded(state: &PanelState) -> bool {
-    state.settings.get(&EXPANDED).is_some_and(|&v| v >= 0.5)
-}
 /// `LOAD SAMPLE`.
 const LOAD: u32 = 1000;
 /// `LOAD`, the button that replaces the loop once one is loaded (it takes the place of the waveform's old tap).
@@ -65,8 +59,6 @@ pub const SEL: u32 = 4000;
 /// The waveform's view: the first visible frame as a fraction of the loop, and the visible fraction. Screen only.
 const VIEW_START: u32 = 4010;
 const VIEW_SPAN: u32 = 4011;
-/// `EXPAND`: the card grows, and its waveform with it (screen only).
-const EXPANDED: u32 = 4020;
 /// `GRID`: the parts of the grid split (an item index, see [`GRID_PARTS`]); `SPLIT` applies it.
 const GRID: u32 = 4030;
 const SPLIT: u32 = 4031;
@@ -1082,7 +1074,6 @@ pub fn panel() -> Option<Panel> {
             text_toggle(JOIN, "JOIN").momentary(),
             text_toggle(DETECT, "DETECT").momentary(),
             text_toggle(LOAD_AGAIN, "LOAD").momentary(),
-            text_toggle(EXPANDED, "EXPAND"),
             text_toggle(ZERO, "ZERO"),
         ])
         .h(Size::U(1.5))
@@ -1134,7 +1125,6 @@ pub const REFERENCE: Reference = Reference {
         (1000, 0.0),
         (3100, 0.25),
         (3700, 0.0),
-        (4020, 0.0),
         (4030, 1.0),
         (4031, 0.0),
         (4032, 0.0),
@@ -1194,17 +1184,11 @@ pub const REFERENCE: Reference = Reference {
                 row(4107, Widget::Spinner, "Mode", [5.82, 5.25, 5.32, 2.25])
                     .items("Global · Shot · Gate · Loop"),
                 row(4060, Widget::Spinner, "Sustain", [11.14, 5.25, 5.32, 2.25]).p(5),
-                row(4031, Widget::TextToggle, "SPLIT", [0.00, 7.50, 2.82, 1.50]).momentary(),
-                row(4032, Widget::TextToggle, "JOIN", [2.82, 7.50, 2.83, 1.50]).momentary(),
-                row(4033, Widget::TextToggle, "DETECT", [5.65, 7.50, 2.83, 1.50]).momentary(),
-                row(4040, Widget::TextToggle, "LOAD", [8.48, 7.50, 2.82, 1.50]).momentary(),
-                row(
-                    4020,
-                    Widget::TextToggle,
-                    "EXPAND",
-                    [11.30, 7.50, 2.83, 1.50],
-                ),
-                row(4050, Widget::TextToggle, "ZERO", [14.13, 7.50, 2.82, 1.50]),
+                row(4031, Widget::TextToggle, "SPLIT", [0.00, 7.50, 3.39, 1.50]).momentary(),
+                row(4032, Widget::TextToggle, "JOIN", [3.39, 7.50, 3.39, 1.50]).momentary(),
+                row(4033, Widget::TextToggle, "DETECT", [6.78, 7.50, 3.39, 1.50]).momentary(),
+                row(4040, Widget::TextToggle, "LOAD", [10.17, 7.50, 3.39, 1.50]).momentary(),
+                row(4050, Widget::TextToggle, "ZERO", [13.56, 7.50, 3.40, 1.50]),
                 row(4053, Widget::TextToggle, "FOCUS", [0.00, 9.00, 2.82, 1.50]),
                 row(
                     4108,

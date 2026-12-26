@@ -17,7 +17,7 @@ use crate::panels::build::*;
 use crate::ui::UiCtx;
 
 /// The trace window's height, a dropdown row's and the knob row's, in U (the window is the MSEG's curve window cut in half).
-const WINDOW: f32 = 3.7;
+const WINDOW: f32 = crate::panels::BLOCK - 2.1 - 2.0 * ROW - KNOBS;
 const ROW: f32 = 1.65;
 const KNOBS: f32 = 2.85;
 /// Shows while the trigger is Free: the speed in Hz takes a knob, and the rate dropdowns rest.

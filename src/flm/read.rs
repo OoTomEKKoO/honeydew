@@ -32,6 +32,7 @@ use crate::song::{
     DrumKit, Event, KeyboardState, Lane, LaneKind, MetaState, MidiSend, Modulation, ModuleInstance,
     PPQ, PadCycle, Raw, RawChunk, SamplerSlot, SendState, Song, SynthKind, TimeSig,
 };
+use honeydew_audio::clip_edit::{ClipEdit, MAX_ITEMS, Pin, Slice, WarpMode};
 use honeydew_audio::dwp::Cstm;
 
 /// The memory every file may use whatever its size.
@@ -422,6 +423,17 @@ impl Reader {
                         None => self.unknown(&chunk, &mut song.file.unknown_chunks)?,
                     }
                 }
+                // A track group (Tag 15, `flm::write`); a short one is kept as unknown.
+                b"HDGr" => {
+                    self.charge(
+                        chunk.payload.len() + size_of::<crate::song::TrackGroup>(),
+                        &chunk.path,
+                    )?;
+                    match group(&chunk) {
+                        Some(group) => song.groups.push(group),
+                        None => self.unknown(&chunk, &mut song.file.unknown_chunks)?,
+                    }
+                }
                 // The project sample rate (PR #87, `flm::write`): a rate it does not offer is kept as unknown.
                 b"HDSR" => match <[u8; 4]>::try_from(chunk.payload).map(u32::from_le_bytes) {
                     Ok(rate) if crate::song::SAMPLE_RATES.contains(&rate) => {
@@ -512,6 +524,8 @@ impl Reader {
                 clip.fit_loop(bar);
             }
         }
+        // The track groups hold their invariants (Tag 15): a hand-made or damaged `HDGr` never breaks the playlist.
+        song.normalize_groups();
         Ok(song)
     }
 
@@ -714,6 +728,21 @@ impl Reader {
                 b"PATH" => {
                     slot.file.path = child.reader().content_path::<2048>().ok().filter(writable)
                 }
+                b"HDCl" => match <[u8; 3]>::try_from(child.payload) {
+                    Ok(color) => slot.file.lane_color = Some(color),
+                    Err(_) => self.unknown(&child, &mut slot.file.unknown_chunks)?,
+                },
+                b"HDCv" => match curves(&child) {
+                    Some(curves) => slot.file.curves = curves,
+                    None => self.unknown(&child, &mut slot.file.unknown_chunks)?,
+                },
+                b"HDWp" => match clip_edit(&child) {
+                    Some(edit) => {
+                        self.charge(child.payload.len(), &child.path)?;
+                        slot.file.edit = Some(Box::new(edit));
+                    }
+                    None => self.unknown(&child, &mut slot.file.unknown_chunks)?,
+                },
                 b"PRST" => {
                     let mut reader = child.reader();
                     if let (Ok(path), Ok(provenance)) = (reader.vstr32(), reader.vstr32()) {
@@ -1203,6 +1232,52 @@ fn table_chunk(payload: &[u8]) -> Option<(usize, crate::song::TableData)> {
     (osc < 2).then_some((usize::from(osc), table))
 }
 
+/// An `HDCv`: the bends of a drum envelope's three stages; `None` for one that is cut short or no bend at all.
+fn curves(chunk: &Chunk<'_>) -> Option<[f32; 3]> {
+    let mut r = chunk.reader();
+    let mut curves = [0.0; 3];
+    for curve in &mut curves {
+        *curve = r.f32().ok().filter(|v| (0.0..=1.0).contains(v))?;
+    }
+    Some(curves)
+}
+
+/// An `HDWp` (`flm::write`), mended ([`ClipEdit::mend`]); `None` for one that is cut short, counts more than a plan holds
+/// or has another version.
+fn clip_edit(chunk: &Chunk<'_>) -> Option<ClipEdit> {
+    let mut r = chunk.reader();
+    if r.u8().ok()? != 1 {
+        return None;
+    }
+    let mut edit = ClipEdit {
+        mode: WarpMode::from_byte(r.u8().ok()?),
+        tighten: r.f32().ok()?,
+        swing: r.f32().ok()?,
+        ..ClipEdit::default()
+    };
+    let count = |n: u32| (n as usize <= MAX_ITEMS).then_some(n);
+    for _ in 0..count(r.u32().ok()?)? {
+        edit.hits.push(r.f64().ok()?);
+    }
+    for _ in 0..count(r.u32().ok()?)? {
+        edit.pins.push(Pin {
+            src: r.f64().ok()?,
+            dst: r.f64().ok()?,
+            hand: r.u8().ok()? != 0,
+        });
+    }
+    for _ in 0..count(r.u32().ok()?)? {
+        let mut s = Slice::new(r.f64().ok()?, r.f64().ok()?);
+        (s.gain, s.pitch, s.decay) = (r.f32().ok()?, r.f32().ok()?, r.f32().ok()?);
+        s.repeat = r.u8().ok()?;
+        let flags = r.u8().ok()?;
+        (s.reverse, s.mute) = (flags & 1 != 0, flags & 2 != 0);
+        edit.slices.push(s);
+    }
+    edit.mend();
+    Some(edit)
+}
+
 /// An `HDLp` (`flm::write`): a flags byte (bit 0: the loop was set by hand) and a count byte. Records after them (pad
 /// lengths, written by builds 9 and 10 of the fork, which were taken out again) are ignored. A short payload is no flag.
 fn loop_free(payload: &[u8]) -> bool {
@@ -1299,6 +1374,21 @@ fn head(chunk: &Chunk<'_>, song: &mut Song) -> Result<Option<i32>, FlmError> {
 }
 
 /// `META`: fields that are cut short take their loader defaults.
+/// An `HDGr` (`flm::write`); `None` for a short one or one whose member count the payload cannot hold.
+fn group(chunk: &Chunk<'_>) -> Option<crate::song::TrackGroup> {
+    let mut r = chunk.reader();
+    let (bus, folded, count) = (r.i32().ok()?, r.u8().ok()?, r.u32().ok()? as usize);
+    (count <= chunk.payload.len() / 4).then_some(())?;
+    let members = (0..count)
+        .map(|_| r.i32().ok())
+        .collect::<Option<Vec<_>>>()?;
+    Some(crate::song::TrackGroup {
+        bus,
+        members,
+        folded: folded != 0,
+    })
+}
+
 /// An `HDSe` (`flm::write`); `None` for a short one or one with no range or hue, which the reader keeps as unknown.
 fn section(chunk: &Chunk<'_>) -> Option<Section> {
     let mut r = chunk.reader();

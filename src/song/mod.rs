@@ -4,7 +4,9 @@
 
 mod channel;
 pub mod chords;
+pub mod clip_ops;
 mod drum_kit;
+mod fades;
 mod file;
 mod lane;
 pub mod plugin;
@@ -13,6 +15,7 @@ mod rack;
 pub mod scales;
 mod tempo;
 // Song sections (#80).
+mod group;
 mod section;
 
 pub use channel::{Channel, ChannelParams};
@@ -22,6 +25,7 @@ pub use file::{
     LaneFileState, MetaState, MidiSend, Modulation, ModuleFileState, PadCycle, Raw, RawChunk,
     SET_DEFAULT, SET_EDITED, SET_LOADED, SendState, SlotFileState, SongFileState, TableData,
 };
+pub use group::TrackGroup;
 pub use lane::MAX_PLAYS_A_PIXEL;
 pub use lane::{AutomationTarget, Clip, DrumGrid, Event, Lane, LaneKind};
 pub use rack::{CommonParams, ModuleInstance, Rack};
@@ -119,7 +123,7 @@ pub enum ChannelKind {
 }
 
 impl ChannelKind {
-    /// The kinds of the add-channel popup's `Channel:` column, in menu order.
+    /// The kinds of the new-track sheet that are no synths.
     pub const ADDABLE: [Self; 6] = [
         Self::Drums,
         Self::Instrument,
@@ -245,6 +249,8 @@ pub struct Song {
     pub master_below: Option<i32>,
     /// The song's sections (Honeydew's own, #80), in the order they were made: `HDSe`s in the file.
     pub sections: Vec<Section>,
+    /// The track groups (Honeydew's own, Tag 15): `HDGr`s in the file, see [`TrackGroup`].
+    pub groups: Vec<TrackGroup>,
     /// The project's sample rate (PR #87, Honeydew's own: an `HDSR` in the file), one of [`SAMPLE_RATES`], or 0 to
     /// follow the output's own rate (the default, as before). The live output asks for it, and may fall back to the
     /// device's rate; a render runs at it.
@@ -267,6 +273,7 @@ impl Default for Song {
             file: SongFileState::default(),
             master_below: None,
             sections: Vec::new(),
+            groups: Vec::new(),
             sample_rate: 0,
         }
     }

@@ -210,6 +210,7 @@ pub fn show(
             picked: false,
             mark: None,
             accent: None,
+            file: None,
         });
         // The flagged files first, so that a long list shows what to fix.
         let mut mapped: Vec<_> = regions.iter().zip(&subs).collect();
@@ -225,6 +226,7 @@ pub fn show(
             picked: false,
             mark: None,
             accent: None,
+            file: None,
         });
         std::iter::once(section(&sections[0]))
             .chain(tokens)
@@ -296,6 +298,7 @@ fn section(name: &str) -> PanelRow<'_, Row> {
         picked: false,
         mark: None,
         accent: None,
+        file: None,
     }
 }
 

@@ -13,7 +13,9 @@ use crate::panels::inst::soundfont_player;
 use crate::sf2::{Preset, Sf2Error};
 use crate::song::ModuleInstance;
 use crate::ui::ctrl_menu::Touch;
-use crate::ui::rack::{Held, RackPanel, create_send, modulation_names, send_targets, slide};
+use crate::ui::rack::{
+    Held, RackPanel, Sheet, create_send, modulation_names, send_targets, settle, slide,
+};
 
 /// The rack of the channel it was last drawn for; see [`RackPanel`] for what another channel's rack keeps.
 #[derive(Default)]
@@ -21,6 +23,8 @@ pub struct State {
     panel: RackPanel,
     /// How far the rack has slid in: 0 closed … 1 open.
     open: f32,
+    /// A portrait rack's sheet is under a finger: it goes where that goes.
+    held: bool,
     /// The channel the rack last showed: it slides out showing that one.
     last: Option<usize>,
     /// The egui frame the slide last stepped in.
@@ -48,22 +52,62 @@ pub struct State {
     pub(crate) step: Option<(i32, i32, i32)>,
     /// The transport's steppers since the last frame (◀ −1, ▶ +1): the rack moves its active module that many.
     pub(crate) nav_step: i32,
-    /// The rack navigator went on: every card of the rack is maximized (once).
-    pub(crate) nav_maximize: bool,
 }
 
 impl State {
-    /// One frame of the slide: in while a rack is `shown`, else out, in an area `width_px` wide, a step per frame of
+    /// One frame of the slide: to its `place` while a rack is shown, else (`place` 0) out, in an area `width_px` wide, a step per frame of
     /// `ctx` ([`anim::PANEL_KEEP`](crate::ui::anim::PANEL_KEEP)), however many passes the frame runs. Returns how far in the
     /// rack is now, 0 closed … 1 open.
-    pub(crate) fn slide(&mut self, shown: bool, width_px: f32, ctx: &egui::Context) -> f32 {
+    pub(crate) fn slide(&mut self, place: f32, width_px: f32, ctx: &egui::Context) -> f32 {
         let frame = Some(ctx.cumulative_frame_nr());
         if self.slid != frame {
             self.slid = frame;
             let step = crate::ui::anim::step(ctx, crate::ui::anim::PANEL_KEEP);
-            self.open = slide(self.open, if shown { 1.0 } else { 0.0 }, width_px, step);
+            // A finger that is gone without letting go (the focus lost) holds nothing.
+            let gone = ctx.input(|i| !i.pointer.any_down() && !i.pointer.any_released());
+            if place == 0.0 || gone {
+                self.held = false;
+            }
+            if !self.held {
+                self.open = slide(self.open, place, width_px, step);
+            }
         }
         self.open
+    }
+
+    /// A finger's move on the sheet's header, in the area `area`. Returns whether the rack closes; the place it comes to
+    /// rest at is kept in `half_open`.
+    fn sheet(
+        &mut self,
+        ui: &egui::Ui,
+        (app_area, half): (egui::Rect, f32),
+        sheet: Sheet,
+        half_open: &mut bool,
+    ) -> bool {
+        let height = app_area.height().max(1.0);
+        let place = match sheet {
+            Sheet::Drag(dy) => {
+                let before = self.open;
+                self.held = true;
+                self.open = (self.open - dy / height).clamp(0.02, 1.0);
+                // A tick as the finger passes the half place.
+                if (before - half) * (self.open - half) < 0.0 {
+                    crate::haptics::fine(ui.ctx());
+                }
+                return false;
+            }
+            Sheet::Release(speed) => settle(self.open, -speed / height, half),
+            Sheet::Double if *half_open => 1.0,
+            Sheet::Double => half,
+        };
+        self.held = false;
+        crate::haptics::step(ui.ctx(), true);
+        ui.ctx().request_repaint();
+        if place == 0.0 {
+            return true;
+        }
+        *half_open = place < 1.0;
+        false
     }
 
     /// After channels moved: see [`RackPanel::rekey`].
@@ -180,6 +224,11 @@ pub fn show(
     // A fixed id scope per channel: the rack's widget ids do not depend on what the frame drew before it, and the
     // temp data egui keys by them (drags, menu positions) is not shared with another channel's same instance id.
     let mut ui = ui.new_child(UiBuilder::new().id(("rack", channel)).max_rect(rect));
+    state.panel.sheet = crate::metrics::is_portrait(app.regions.screen);
+    if state.panel.sheet {
+        // The sheet slides out under the area's bottom edge, not over the transport bar.
+        ui.set_clip_rect(ui.clip_rect().intersect(app.regions.area));
+    }
     state.panel.covered = app.covered;
     state.panel.middle_c_is_c4 = app.middle_c_is_c4;
     let place = app.settings.rack_tab_place;
@@ -215,10 +264,13 @@ pub fn show(
     let rate = app.audio.sample_rate().map_or(0.0, |r| r as f32);
     crate::panels::set_text_env(ui.ctx(), app.song.tempo_bpm, rate);
     state.panel.scroll_snap = app.settings.rack_scroll_snap;
-    state.panel.navigator = app.settings.rack_navigator;
     state.panel.nav_step = std::mem::take(&mut state.nav_step);
-    state.panel.nav_maximize = std::mem::take(&mut state.nav_maximize);
     let actions = state.panel.show(&mut ui, &app.cx, rect, channel, ch);
+    let sheet_closed = actions.sheet.is_some_and(|sheet| {
+        let half_open = &mut app.settings.rack_half_open;
+        let place = (app.regions.area, app.regions.rack_half(app.cx.m));
+        state.sheet(&ui, place, sheet, half_open)
+    });
     if actions.toggle_scroll_snap {
         app.settings.rack_scroll_snap ^= true;
     }
@@ -357,7 +409,7 @@ pub fn show(
     if let Some(module) = actions.lemon_full {
         return Some(Nav::Open(Overlay::LemonEditor { channel, module }));
     }
-    actions.close.then_some(Nav::Close)
+    (actions.close || sheet_closed).then_some(Nav::Close)
 }
 
 /// The rack sliding out after it closed: the channel it last showed, drawn as it was and taking no input.
@@ -367,10 +419,7 @@ pub fn show_closing(
     app: &mut AppCtx,
     clipboard: &mut Vec<ModuleInstance>,
 ) {
-    let Some(channel) = state
-        .last
-        .filter(|_| app.regions.rack.left() < app.regions.area.right())
-    else {
+    let Some(channel) = state.last.filter(|_| app.regions.rack_shows()) else {
         return;
     };
     let (mut ui, opacity) = (ui.new_child(UiBuilder::new()), ui.opacity());

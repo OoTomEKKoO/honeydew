@@ -59,7 +59,7 @@ fn load_drumset(rig: &mut Rig) {
         }]);
     }
     rig.frame(vec![]);
-    rig.click_id(Id::new("track_menu").with((1_usize, 0_usize)));
+    rig.click_id(Id::new("track_menu").with((1_usize, 6_usize)));
     rig.frame(vec![]);
 }
 
@@ -230,15 +230,15 @@ fn foundry_kit_pad_13_sounds_through_the_rig() {
     super::rack_wiring::close_picker(&mut rig);
     assert_eq!(kit(&rig).slots.len(), 14);
     assert_eq!(kit(&rig).slots[13].name, "Foundry Noise Hit");
-    // The drums channel is the current one: its pads are the keyboard band. Hex pad 13 is in the second pad row,
-    // below the default 5 U panel: an 8 U panel brings it on screen (the panel takes a few frames to grow).
+    // The drums channel is the current one: its pads are the keyboard band. Pad 13 is in the second pad row:
+    // an 8 U panel makes it large (the panel takes a few frames to grow).
     rig.app.selected_channel = 1;
     rig.app.settings.preferred_kbd_size = 8.0;
     for _ in 0..10 {
         rig.frame(vec![]);
     }
     rig.take();
-    let pad_centre = |i| super::editor_wiring::pad_in(8.0, i);
+    let pad_centre = |i| super::editor_wiring::pad_in(8.0, 14, i);
     rig.press(pad_centre(13));
     assert_eq!(rig.take(), ["NoteOn 1 61 127"]);
     // The pad is held while the engine renders.

@@ -1,0 +1,670 @@
+//! Pictures of the whole app, for the owner and for the look of a change (`target/preview/app_*.png`).
+use super::audio_tools::picture;
+use super::*;
+use crate::song::Event;
+use egui::vec2;
+
+pub(super) fn rig() -> Rig {
+    let mut rig = Rig::new();
+    crate::fonts::install(&rig.ctx);
+    rig.screen = vec2(860.0, 1880.0);
+    (rig.app.settings.ui_scale, rig.app.settings.theme) = (160, 9);
+    rig.app.main_screen.half_open = true;
+    rig.app.slots.drum_editor.beside = true;
+    (
+        rig.app.settings.preferred_kbd_size,
+        rig.app.settings.recent_kbd_size,
+    ) = (9.25, 9.25);
+    rig.app.theme.options.roomy_menus = true;
+    rig
+}
+
+pub(super) fn song(rig: &mut Rig) {
+    rig.app.add_default_drums(0);
+    for kind in [SynthKind::WavetableOsc, SynthKind::SuperSaw] {
+        rig.app.add_bare_channel(ChannelKind::Synth(kind), 0);
+    }
+    for (c, notes) in [
+        (
+            1,
+            vec![
+                (0, 60),
+                (128, 61),
+                (256, 60),
+                (384, 61),
+                (64, 63),
+                (192, 63),
+                (320, 63),
+                (448, 63),
+            ],
+        ),
+        (2, vec![(0, 36), (96, 39), (192, 36), (288, 43), (384, 41)]),
+        (
+            3,
+            vec![(0, 60), (0, 63), (0, 67), (256, 58), (256, 62), (256, 65)],
+        ),
+    ] {
+        let clip = rig.app.song.channels[c].lanes[0].add_clip(0, 4.0);
+        for (at, key) in notes {
+            clip.events.push(if c == 1 {
+                Event::Drum {
+                    pos: at,
+                    len_beats: 0.25,
+                    pad: key - 60,
+                    velocity: 100,
+                    pan: 64,
+                    value: 0x7fff,
+                    repeat: 0,
+                    chance: 100,
+                }
+            } else {
+                Event::Note {
+                    pos: at,
+                    len_beats: 0.7,
+                    key,
+                    velocity: 100,
+                    pan: 64,
+                    slide: false,
+                }
+            });
+        }
+        clip.events.sort_by_key(Event::pos);
+    }
+    rig.app.selected_channel = 2;
+    for _ in 0..4 {
+        rig.frame(vec![]);
+    }
+}
+
+fn shot(name: &str, set: impl Fn(&mut Rig)) {
+    let mut rig = rig();
+    song(&mut rig);
+    set(&mut rig);
+    for _ in 0..25 {
+        rig.frame(vec![]);
+    }
+    picture(&mut rig, name);
+}
+
+/// The playlist on a phone held upright: as it opens, and with the drawer out.
+#[test]
+fn the_playlist_is_written_as_pictures() {
+    shot("app_playlist", |r| r.app.main_screen.column = (1.0, 1.0));
+    shot("app_playlist_drawer", |r| {
+        r.app.main_screen.drawer = (1.0, 1.0);
+        r.app.song.play_loop = Some((512, 1536));
+        for (start, end, name) in [(0, 1024, "INTRO"), (1024, 3072, "VERSE")] {
+            let at = r.app.song.section_at(start, end);
+            r.app.song.sections[at].name = name.to_owned();
+        }
+        r.app.song.channels[2].lanes[0].clips[0].muted = true;
+        r.app.song.channels[3].params.0[2] = 1.0;
+        r.app.main_screen.column = (1.0, 1.0);
+    });
+}
+
+/// The playlist under a light and two other themes, playing, with the keyboard's piano colours.
+#[test]
+fn the_playlist_is_written_under_other_themes() {
+    for theme in [0, 2, 5] {
+        shot(&format!("app_playlist_theme{theme}"), |r| {
+            r.app.settings.theme = theme;
+            r.app.main_screen.column = (1.0, 1.0);
+            r.app.song.play_loop = Some((512, 1536));
+            r.app.song.section_at(0, 1024);
+            r.app.main_screen.playing = true;
+        });
+    }
+}
+
+/// Playing, a clip under the playhead and closed track heads.
+#[test]
+fn the_playlist_is_written_while_it_plays() {
+    let mut rig = rig();
+    song(&mut rig);
+    rig.app.settings.count_in = false;
+    rig.click_id(egui::Id::new(("transport", "play")));
+    rig.frame(vec![]);
+    rig.rec.0.borrow_mut().tick = 300;
+    for _ in 0..25 {
+        rig.frame(vec![]);
+    }
+    assert!(rig.app.main_screen.playing);
+    picture(&mut rig, "app_playlist_playing");
+}
+
+fn drums(r: &mut Rig) {
+    r.app.selected_channel = 1;
+    r.app.navigate(Nav::Edit(1));
+}
+
+/// The drum editor: upright with its block open and pulled lower, and on its side with each of its tabs.
+#[test]
+fn the_drum_editor_is_written_as_pictures() {
+    shot("app_drums", drums);
+    shot("app_drums_open", |r| {
+        drums(r);
+        r.app.slots.drum_editor.step.deck.open = Some(true);
+        r.app.main_screen.half_open = false;
+    });
+    shot("app_drums_low", |r| {
+        drums(r);
+        r.app.slots.drum_editor.step.deck.open = Some(true);
+    });
+}
+
+/// The drum editor in the keyboard's place (`clip_editor_below`): upright as high as its rows need, on its side beside
+/// its block all the same.
+#[test]
+fn the_drum_editor_in_the_keyboards_place_is_written_as_pictures() {
+    shot("app_drums_below", |r| {
+        r.app.settings.clip_editor_below = true;
+        drums(r);
+    });
+    shot("app_drums_below_side", |r| {
+        r.app.settings.clip_editor_below = true;
+        r.screen = vec2(1880.0, 860.0);
+        drums(r);
+    });
+}
+
+/// The drum editor on its side, with each of its tabs.
+#[test]
+fn the_drum_editor_is_written_on_its_side() {
+    use crate::ui::step_seq::deck::Page;
+    for (name, page) in [
+        ("pads", None),
+        ("sample", Some(Page::Sample)),
+        ("groove", Some(Page::Groove)),
+        ("values", Some(Page::Values)),
+    ] {
+        shot(&format!("app_drums_side_{name}"), |r| {
+            r.screen = vec2(1880.0, 860.0);
+            drums(r);
+            r.frame(vec![]);
+            let deck = &mut r.app.slots.drum_editor.step.deck;
+            deck.pads = page.is_none();
+            deck.page = page.unwrap_or_default();
+            r.app.main_screen.playing = page.is_none();
+        });
+    }
+}
+
+/// The sheet that adds a track, on a phone upright and on its side.
+#[test]
+fn the_new_track_sheet_is_written_as_pictures() {
+    shot("app_new_track", |r| {
+        r.app.main_screen.add_channel_open = true
+    });
+    shot("app_new_track_side", |r| {
+        r.screen = vec2(1880.0, 860.0);
+        r.app.main_screen.add_channel_open = true;
+    });
+}
+
+/// The drum editor's block while it is pulled smaller: the window fades, the knobs keep their size.
+#[test]
+fn the_drum_block_pulled_smaller_is_written_as_pictures() {
+    for (name, f) in [("a", 0.45), ("b", 0.6), ("c", 0.68)] {
+        shot(&format!("app_drums_pull_{name}"), |r| {
+            drums(r);
+            r.app.slots.drum_editor.step.deck.open = Some(true);
+            for _ in 0..25 {
+                r.frame(vec![]);
+            }
+            r.app.main_screen.split = crate::ui::split::Split { f, target: f };
+        });
+    }
+}
+
+/// The browsers, the settings and the pop-up menus, on a phone upright.
+#[test]
+fn the_menus_are_written_as_pictures() {
+    use crate::ui::rack::PresetTarget;
+    let open = |overlay: Overlay| move |r: &mut Rig| r.app.navigate(Nav::Open(overlay.clone()));
+    shot(
+        "menu_samples",
+        open(Overlay::SamplePicker {
+            channel: 1,
+            pad: Some(0),
+        }),
+    );
+    shot("menu_sounds", open(Overlay::SampleBrowser));
+    shot(
+        "menu_presets",
+        open(Overlay::PresetPicker {
+            channel: 1,
+            target: PresetTarget::Drumset,
+        }),
+    );
+    shot("menu_track", |r| {
+        r.app.main_screen.track_menu = {
+            r.app.theme.options.roomy_menus = true;
+            Some((2, 0, pos2(200.0, 400.0)))
+        };
+    });
+}
+
+/// SETTINGS' start page and three of its topics.
+#[test]
+fn the_settings_are_written_as_pictures() {
+    use crate::ui::views::MenuTab;
+    for (name, topic) in [
+        ("", None),
+        ("_audio", Some(0)),
+        ("_rec", Some(1)),
+        ("_look", Some(3)),
+    ] {
+        shot(&format!("menu_settings{name}"), |r| {
+            r.app.theme.options.roomy_menus = true;
+            r.app.slots.settings_tab.show_topic(topic);
+            r.app
+                .navigate(Nav::Open(Overlay::MainMenu(MenuTab::Settings)));
+        });
+    }
+}
+
+/// The sample browser over a user folder with real files: its start page, a folder with its pick playing, and the same
+/// pulled up and with the phone held sideways.
+#[test]
+fn the_sample_browser_is_written_as_pictures() {
+    let user = std::env::temp_dir().join(format!("honeydew-browser-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&user);
+    let folder = user.join("My Samples").join("Garage Drums");
+    for name in [
+        "Garage Drums",
+        "Vocals",
+        "Field recordings",
+        "Bass one shots",
+    ] {
+        std::fs::create_dir_all(user.join("My Samples").join(name)).unwrap();
+    }
+    let names = [
+        "Kick deep 01",
+        "Kick punchy",
+        "Snare tight",
+        "Clap room",
+        "Hat closed 3",
+        "Hat open long",
+        "Perc wood",
+        "Bass stab C",
+        "Loop shuffle 132",
+        "Vocal chop a very long name that does not fit",
+    ];
+    let mut paths = Vec::new();
+    for (n, name) in names.iter().enumerate() {
+        // A burst that dies away, each file its own length and shape.
+        let samples: Vec<i16> = (0..4000 + 5000 * n)
+            .map(|i| {
+                let t = i as f32 / 44_100.0;
+                let hit = (t * (8.0 + n as f32)) % 1.0;
+                let env = (-(6.0 + 3.0 * (n % 4) as f32) * hit).exp();
+                ((t * 900.0 * (1 + n) as f32).sin() * env * 30_000.0) as i16
+            })
+            .collect();
+        let path = folder.join(format!("{name}.wav"));
+        std::fs::write(&path, crate::sample_cache::tests::wav(&samples)).unwrap();
+        paths.push(path);
+    }
+    for (name, wide, at) in [
+        ("browser_start", false, None),
+        ("browser_folder", false, Some(9)),
+        ("browser_wide", true, Some(1)),
+    ] {
+        let mut rig = rig();
+        if wide {
+            rig.screen = vec2(1880.0, 860.0);
+        }
+        song(&mut rig);
+        rig.app.theme.options.roomy_menus = true;
+        rig.app.files = crate::project_files::ProjectFiles::on_disk(&user);
+        rig.app.navigate(Nav::Open(Overlay::SamplePicker {
+            channel: 1,
+            pad: Some(0),
+        }));
+        for _ in 0..12 {
+            rig.frame(vec![]);
+        }
+        if let Some(n) = at {
+            let app = &mut rig.app;
+            app.slots.sample_picker.visit(&app.files, &paths[n]);
+        }
+        for _ in 0..40 {
+            rig.frame(vec![]);
+            std::thread::sleep(std::time::Duration::from_millis(8));
+        }
+        picture(&mut rig, name);
+    }
+    std::fs::remove_dir_all(&user).unwrap();
+}
+
+/// The sheets that ask: a question whose answer takes something away, a message, and a long list.
+#[test]
+fn the_questions_are_written_as_pictures() {
+    shot("menu_question", |r| {
+        r.app.theme.options.roomy_menus = true;
+        r.app.navigate(Nav::Open(Overlay::Message {
+            tag: "test",
+            lines: vec![
+                "Delete the folder Garage Drums?".into(),
+                "Its 10 files go to Recently Deleted.".into(),
+            ],
+            confirm: Some(("Delete".into(), "Keep".into())),
+            extra: None,
+        }));
+    });
+    shot("menu_message", |r| {
+        r.app.theme.options.roomy_menus = true;
+        r.app.navigate(Nav::Open(Overlay::Message {
+            tag: "test",
+            lines: vec!["The song was exported.".into()],
+            confirm: None,
+            extra: None,
+        }));
+    });
+}
+
+/// The sample browser opens at half height over the beat; its head pulls it up and, from half height, away.
+#[test]
+fn the_sample_browser_is_pulled_up_and_away_by_its_head() {
+    let mut rig = rig();
+    song(&mut rig);
+    rig.app.theme.options.roomy_menus = true;
+    let open = Overlay::SamplePicker {
+        channel: 1,
+        pad: Some(0),
+    };
+    rig.app.navigate(Nav::Open(open.clone()));
+    let settle = |rig: &mut Rig| {
+        for _ in 0..40 {
+            rig.frame(vec![]);
+        }
+    };
+    let pull = |rig: &mut Rig, from: f32, to: f32| {
+        let at = |y: f32| pos2(400.0, y);
+        rig.press(at(from));
+        for i in 1..=6 {
+            rig.drag_to(at(from + (to - from) * i as f32 / 6.0));
+        }
+        rig.release(at(to));
+        settle(rig);
+    };
+    settle(&mut rig);
+    // The head is at 0.38 of the height; the beat above it is in sight.
+    let half = 0.38 * 1880.0 + 40.0;
+    pull(&mut rig, half, half - 300.0);
+    assert_eq!(rig.overlays(), std::slice::from_ref(&open));
+    // Now it stands at the top: pulled down it is half as high again, and pulled down once more it goes.
+    pull(&mut rig, 40.0, 400.0);
+    assert_eq!(rig.overlays(), [open]);
+    pull(&mut rig, half, half + 300.0);
+    assert!(rig.overlays().is_empty());
+}
+
+/// A phone on its side shows the drum editor's rows beside its block after a song was opened too, which is how the app
+/// always starts on a phone: the load made the editor's state anew and forgot it. At the smallest scale as well.
+#[test]
+fn an_opened_song_keeps_the_drum_editors_layout_on_its_side() {
+    for scale in [60, 100, 160, 200] {
+        for below in [false, true] {
+            let mut r = rig();
+            r.app.settings.ui_scale = scale;
+            r.app.settings.clip_editor_below = below;
+            song(&mut r);
+            r.app.song_edited(SongEdit::Replaced, 0);
+            r.frame(vec![]);
+            drums(&mut r);
+            // A phone's size: 2.6 by 5.7 inches, an inch being six times 32 pixels here.
+            r.screen = vec2(495.0, 1100.0);
+            r.frame(vec![]);
+            assert!(!r.app.main_screen.beside, "upright at {scale}");
+            // The phone is turned while the editor is open.
+            r.screen = vec2(1100.0, 495.0);
+            r.frame(vec![]);
+            assert!(r.app.main_screen.beside, "{scale} %, below: {below}");
+            assert!(r.app.slots.drum_editor.side);
+        }
+    }
+}
+
+/// Pulled away from the height that fits it and let go near it again, the drum editor takes it back; further off it has
+/// the height it was given.
+#[test]
+fn a_drum_editor_let_go_near_its_height_takes_it_back() {
+    for below in [false, true] {
+        let mut r = rig();
+        // The classic look's ribbon and panel; the housing's rim has its own test below.
+        r.app.settings.theme = 0;
+        r.app.theme = r.app.settings.theme();
+        r.app.settings.clip_editor_below = below;
+        song(&mut r);
+        drums(&mut r);
+        for _ in 0..30 {
+            r.frame(vec![]);
+        }
+        let u = r.app.u_px;
+        let top = |r: &Rig| {
+            let screen = &r.app.main_screen;
+            let view = 1880.0 - screen.panel.expect("the panel");
+            if below { view } else { screen.split.f * view }
+        };
+        let home = top(&r);
+        let pull = |r: &mut Rig, to: f32| {
+            // The bar takes the first U to tell a pull from a tap.
+            let to = if below { to + to.signum() * u } else { to };
+            let from = match below {
+                true => pos2(430.0, top(r) + 3.0),
+                false => {
+                    let id = egui::Id::new("editor_close");
+                    r.ctx.read_response(id).expect("the ribbon").rect.center()
+                }
+            };
+            r.press(from);
+            eprintln!(
+                "DBG {from:?} {} {:?} {:?}",
+                top(r),
+                r.app.main_screen.split,
+                r.app.main_screen.fitted.map(|f| f.1)
+            );
+            for i in 1..=60 {
+                r.drag_to(from + vec2(0.0, to * i as f32 / 60.0));
+            }
+            r.drag_to(from + vec2(0.0, to));
+            r.release(from + vec2(0.0, to));
+            for _ in 0..30 {
+                r.frame(vec![]);
+            }
+        };
+        pull(&mut r, 3.0 * u);
+        let away = top(&r);
+        // The bar throws a little on.
+        assert!(
+            (away - home - 3.0 * u).abs() < 0.8 * u,
+            "{below}: {away} {home}"
+        );
+        pull(&mut r, -2.4 * u);
+        assert!((top(&r) - home).abs() < 1.5, "{below}: {} {home}", top(&r));
+        // Its own height again: it goes along with its rows as after an opening.
+        assert!(r.app.main_screen.fitted.is_some_and(|f| f.1));
+    }
+}
+
+/// The piano roll: open over half the view, in the keyboard's place with a note taken hold of, and on its side.
+#[test]
+fn the_piano_roll_is_written_as_pictures() {
+    let roll = |r: &mut Rig| {
+        r.app.theme.options.roomy_menus = true;
+        r.app.selected_channel = 2;
+        r.app.navigate(Nav::Edit(2));
+    };
+    shot("app_roll", roll);
+    shot("app_roll_below", |r| {
+        r.app.settings.clip_editor_below = true;
+        roll(r);
+    });
+    shot("app_roll_side", |r| {
+        r.screen = vec2(1880.0, 860.0);
+        roll(r);
+    });
+}
+
+/// The piano roll's other pages: the notes' values, the generator with an idea in the clip, its eight ideas and its rules.
+#[test]
+fn the_piano_rolls_pages_are_written_as_pictures() {
+    let page = |r: &mut Rig, page: usize| {
+        r.app.theme.options.roomy_menus = true;
+        r.app.selected_channel = 2;
+        r.app.navigate(Nav::Edit(2));
+        (0..4).for_each(|_| r.frame(vec![]));
+        r.app.slots.piano_roll.block.opened();
+        r.app.slots.piano_roll.block.page = page;
+        (0..4).for_each(|_| r.frame(vec![]));
+    };
+    shot("app_roll_note", |r| page(r, 0));
+    shot("app_roll_groove", |r| page(r, 1));
+    shot("app_roll_values", |r| page(r, 2));
+    shot("app_roll_generate", |r| {
+        page(r, 3);
+        r.app
+            .slots
+            .piano_roll
+            .rolls
+            .get_mut(&2)
+            .unwrap()
+            .try_idea(130, false);
+    });
+    shot("app_roll_eight", |r| {
+        page(r, 3);
+        r.app
+            .slots
+            .piano_roll
+            .rolls
+            .get_mut(&2)
+            .unwrap()
+            .try_idea(130, true);
+    });
+    shot("app_roll_rules", |r| {
+        page(r, 3);
+        let roll = r.app.slots.piano_roll.rolls.get_mut(&2).unwrap();
+        roll.try_idea(130, false);
+        roll.open_rules();
+    });
+    shot("app_roll_generate_side", |r| {
+        r.screen = vec2(1880.0, 860.0);
+        page(r, 3);
+    });
+}
+
+/// The rack in its housing: half open, over an open editor, full and on a phone on its side.
+#[test]
+fn the_rack_is_written_as_pictures() {
+    let open = |r: &mut Rig, half: bool| {
+        r.app.settings.rack_half_open = half;
+        r.app.selected_channel = 2;
+        for id in [0x0e, honeydew_audio::sting::STING] {
+            let _ = r.app.song.channels[2].rack.add(id);
+        }
+        r.app.navigate(Nav::Toggle(Overlay::Rack(2)));
+    };
+    shot("app_rack_half", |r| open(r, true));
+    shot("app_rack_full", |r| open(r, false));
+    shot("app_rack_side", |r| {
+        r.screen = vec2(1880.0, 860.0);
+        open(r, true);
+    });
+}
+
+/// The housing's rim pulls an editor: its own height holds it again, a pull to the bottom closes it, and on the way down
+/// and on every opening its rows keep their height, with no frame of giant notes.
+#[test]
+fn a_housed_editor_is_pulled_by_its_rim_and_opens_fitted() {
+    let mut r = rig();
+    song(&mut r);
+    r.screen = vec2(860.0, 1880.0);
+    r.app.navigate(Nav::Edit(2));
+    let settle = |r: &mut Rig| {
+        for _ in 0..40 {
+            r.frame(vec![]);
+        }
+    };
+    settle(&mut r);
+    let rim = |r: &Rig| {
+        let id = egui::Id::new("editor_rim");
+        r.ctx.read_response(id).expect("the rim").rect.center()
+    };
+    let row = |r: &Rig| {
+        let rolls = &r.app.slots.piano_roll.rolls;
+        rolls.values().next().expect("a roll").row_height()
+    };
+    let pull = |r: &mut Rig, by: f32, fitted: f32| {
+        let from = rim(r);
+        r.press(from);
+        for i in 1..=40 {
+            r.drag_to(from + vec2(0.0, by * i as f32 / 40.0));
+            assert_eq!(row(r), fitted, "the rows keep their height");
+        }
+        r.release(from + vec2(0.0, by));
+    };
+    let (home, fitted, u) = (rim(&r).y, row(&r), r.app.u_px);
+    pull(&mut r, 3.0 * u, fitted);
+    settle(&mut r);
+    assert!(rim(&r).y > home + 2.0 * u);
+    let back = home - rim(&r).y + 0.4 * u;
+    pull(&mut r, back, fitted);
+    settle(&mut r);
+    assert!((rim(&r).y - home).abs() < 1.5, "{} {home}", rim(&r).y);
+    // Down to the bottom it closes; opened again it is fitted from its first frame on.
+    pull(&mut r, 1880.0 - home - 3.0 * u, fitted);
+    settle(&mut r);
+    assert!(matches!(r.app.nav.view, View::Playlist));
+    r.app.navigate(Nav::Edit(2));
+    for frame in 0..40 {
+        r.frame(vec![]);
+        assert!(
+            (row(&r) - fitted).abs() < 0.02,
+            "{frame}: {} {fitted}",
+            row(&r)
+        );
+    }
+    assert!((rim(&r).y - home).abs() < 1.5);
+}
+
+/// The editors with a loop set, which runs to the screen's edge, and the views that stand between the plate and the bar.
+#[test]
+fn loops_and_the_other_views_are_written_as_pictures() {
+    let looped = |r: &mut Rig| {
+        for c in [1, 2] {
+            r.app.song.channels[c].lanes[0].clips[0].loop_len_beats = 2.0;
+        }
+        r.app.song.play_loop = Some((256, 9000));
+    };
+    shot("app_loop_roll", |r| {
+        looped(r);
+        r.app.navigate(Nav::Edit(2));
+    });
+    shot("app_loop_drums", |r| {
+        looped(r);
+        r.app.navigate(Nav::Edit(1));
+    });
+    shot("app_mixer", |r| r.app.navigate(Nav::Show(View::Mixer)));
+}
+
+/// A phone turned with the piano roll open: the rows are fitted to the new shape, as if it had opened there.
+#[test]
+fn a_turned_phone_fits_the_open_editor_afresh() {
+    let row = |turned: bool| {
+        let mut r = rig();
+        song(&mut r);
+        let side = vec2(1880.0, 860.0);
+        if !turned {
+            r.screen = side;
+        }
+        r.app.navigate(Nav::Edit(2));
+        (0..30).for_each(|_| r.frame(vec![]));
+        r.screen = side;
+        (0..30).for_each(|_| r.frame(vec![]));
+        let rolls = &r.app.slots.piano_roll.rolls;
+        rolls.values().next().expect("a roll").row_height()
+    };
+    assert!((row(true) - row(false)).abs() < 0.02);
+}

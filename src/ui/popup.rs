@@ -13,7 +13,8 @@ use eframe::egui::{
 
 use crate::metrics::{FontSize, Metrics};
 use crate::theme::DISABLED_ALPHA;
-use crate::ui::{UiCtx, anim};
+use crate::ui::widgets::gear;
+use crate::ui::{UiCtx, anim, sheet};
 
 // Sizes in U.
 const ROW_H: f32 = 1.25;
@@ -44,7 +45,7 @@ impl Look {
         if self.roomy { ROOMY_PAD_X } else { PAD_X }
     }
 
-    /// Labels: 10 pt and headers 12 pt, or 12 pt and 14 pt.
+    /// Labels: 10 pt and headers 12 pt, or 12 pt under small headers of 10 pt.
     fn font<T>(self, item: &PopupItem<T>, m: &Metrics) -> egui::FontId {
         if item.is_note() {
             return m.font_id(FontSize::Pt8);
@@ -53,7 +54,7 @@ impl Look {
             (false, false) => FontSize::Pt10,
             (false, true) => FontSize::Pt12,
             (true, false) => FontSize::Pt12,
-            (true, true) => FontSize::Pt14,
+            (true, true) => FontSize::Pt10,
         })
     }
 
@@ -115,6 +116,12 @@ const NOTE_ROW: f32 = 0.55;
 /// A note's ink alpha.
 const NOTE_ALPHA: f32 = 0.5;
 
+/// A destructive item's label colour.
+/// A section heading's band, line and label strength (shares of the menu ink).
+const SECTION_LINE: f32 = 0.35;
+const SECTION_INK: f32 = 0.65;
+const DANGER_INK: Color32 = Color32::from_rgb(240, 90, 80);
+
 /// One cell of a popup. Cells sit at (`col`, `row`); the grid is as large as the highest column and row.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PopupItem<T> {
@@ -131,6 +138,10 @@ pub struct PopupItem<T> {
     pub keep_open: bool,
     /// The value the menu stands for: drawn as a `background` bar with a `text` label.
     pub current: bool,
+    /// A destructive item (a delete): its label in red.
+    pub danger: bool,
+    /// A header drawn as a section heading: a fine line under its label, in a softer ink. Menus with several sections use it (the track menu).
+    pub section: bool,
 }
 
 impl<T> PopupItem<T> {
@@ -151,6 +162,8 @@ impl<T> PopupItem<T> {
             dot: false,
             keep_open: false,
             current: false,
+            danger: false,
+            section: false,
         }
     }
 
@@ -176,7 +189,7 @@ pub struct PopupResult<T> {
 
 /// Whether popup `id` was opened this frame: it was not shown the frame before (callers show it every frame while it
 /// is open), or never. Every pass of the frame agrees.
-fn just_opened(ctx: &Context, id: Id) -> bool {
+pub(crate) fn just_opened(ctx: &Context, id: Id) -> bool {
     let (key, frame) = (id.with("opened"), ctx.cumulative_frame_nr());
     ctx.data_mut(|d| {
         let (opened, seen) = d.get_temp::<(u64, u64)>(key).unwrap_or((frame, frame));
@@ -198,6 +211,8 @@ fn just_opened(ctx: &Context, id: Id) -> bool {
 /// over another before that one (egui still draws the newer on top), as a container shows its popups before its
 /// own Escape check.
 ///
+/// In the app's look a list too long for a pop-up and a question come up as a sheet instead ([`sheet`]).
+///
 /// It opens with the menu sweep, on frame time: the screen dims (`background` α 0.6) at once (once however popups nest:
 /// the first shown in the frame dims it, under itself), a 2 px bar grows at the popup's left edge to full height, then
 /// the fill grows rightwards to full width ([`Sweep`]); the items show once it ends (frame 21 at 60 fps). The items take
@@ -210,6 +225,12 @@ pub fn show<T: Copy>(
     items: &[PopupItem<T>],
     cx: &UiCtx,
 ) -> PopupResult<T> {
+    if sheet::styled(cx) {
+        return match sheet::Kind::of(items) {
+            sheet::Kind::List => sheet::list(ctx, id, items, sheet::Head::default(), cx),
+            sheet::Kind::Question => sheet::question(ctx, id, items, cx),
+        };
+    }
     let (phase, a) = anim::sweep(anim::elapsed(ctx, id));
     if phase < 3 {
         ctx.request_repaint();
@@ -285,7 +306,7 @@ fn show_as<T: Copy>(
     // Every theme gets the roomy look in the app (owner's wish): rounded corners and larger labels in all popups. The
     // many layout tests of the menus measure the classic grid; a theme that asks for the roomy look still gets it.
     let look = Look {
-        roomy: !cfg!(test) || cx.theme.options.roomy_menus,
+        roomy: sheet::styled(cx),
     };
     let (rect, cells) = geometry_in(ctx, items, center, bounds, m, look);
     let c = &cx.theme.colors;
@@ -331,8 +352,16 @@ fn show_as<T: Copy>(
         // Makes the area as large as the popup, so it also swallows clicks on its disabled cells.
         ui.allocate_exact_size(rect.size(), Sense::hover());
         let painter = ui.painter();
+        let gear_look = look.roomy && !on_box;
         if let Some(shape) = sweep.fill(rect, m).filter(|_| !on_box) {
-            painter.rect_filled(shape, look.round(CORNER, m), fill);
+            let round = look.round(CORNER, m);
+            if gear_look {
+                painter.rect_filled(shape, round, gear::shade(cx, 0.03));
+                let line = egui::Stroke::new(m.t() * 0.5, gear::ink(cx, 0.18));
+                painter.rect_stroke(shape, round, line, egui::StrokeKind::Inside);
+            } else {
+                painter.rect_filled(shape, round, fill);
+            }
         }
         // Until the sweep is done (or while a message box opens) the items take input but are not drawn.
         let mut painter = painter.clone();
@@ -369,10 +398,29 @@ fn show_as<T: Copy>(
                 current_label
             } else if item.is_note() {
                 ink.gamma_multiply(NOTE_ALPHA)
+            } else if item.section || gear_look && item.is_header() {
+                dim(ink.gamma_multiply(SECTION_INK))
+            } else if item.danger {
+                dim(DANGER_INK)
             } else {
                 dim(ink)
             };
-            if item.current {
+            if item.section {
+                // A fine line under the heading, inside the cell's padding.
+                let y = cell.bottom() - m.t();
+                let inset = m.u(look.pad_x());
+                painter.line_segment(
+                    [pos2(cell.left() + inset, y), pos2(cell.right() - inset, y)],
+                    egui::Stroke::new(m.t() * 0.5, ink.gamma_multiply(SECTION_LINE)),
+                );
+            }
+            if item.current && gear_look {
+                let mut key = painter.clone();
+                if item.disabled {
+                    key.multiply_opacity(DISABLED_ALPHA);
+                }
+                gear::raised(&key, cx, look.band(cell, m), Some(sheet::LIGHT));
+            } else if item.current {
                 painter.rect_filled(
                     look.band(cell, m),
                     look.round(BAND_CORNER, m),
@@ -434,7 +482,7 @@ fn show_as<T: Copy>(
 /// The backdrop of popup `id` ([`crate::ui::backdrop`], which marks the pass): a full-screen area `id.with("backdrop")`
 /// that takes every click outside the popup, in the popup's own order (`Foreground`), so that it lies over the dialog
 /// or panel the popup opened from, under the popup ([`raise`]).
-fn backdrop(ctx: &Context, id: Id) -> egui::Response {
+pub(crate) fn backdrop(ctx: &Context, id: Id) -> egui::Response {
     crate::ui::modal_shown(ctx);
     crate::ui::focus::modal(ctx, Order::Foreground);
     let screen = ctx.content_rect();
@@ -454,7 +502,7 @@ fn backdrop(ctx: &Context, id: Id) -> egui::Response {
 /// popups open (shown this frame or the one before): over any dialog or panel a press raised, and over the popups it
 /// opened over, whichever is shown first. egui keeps the order of layers raised together: the backdrop, made first,
 /// stays under the popup, and a press on it (which raises it) cannot lift it over the popup.
-fn raise(ctx: &Context, id: Id, backdrop: LayerId) {
+pub(crate) fn raise(ctx: &Context, id: Id, backdrop: LayerId) {
     let frame = ctx.cumulative_frame_nr();
     let top = ctx.data_mut(|d| {
         let open = d.get_temp_mut_or_default::<Vec<(Id, u64)>>(Id::new("open popups"));

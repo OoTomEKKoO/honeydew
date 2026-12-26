@@ -394,6 +394,7 @@ fn the_row_menu_is_the_spec_table() {
             (0, 4, "Delete", false, false),
             (0, 5, "Reset MIDI Note", false, false),
             (0, 6, "Set Name", false, false),
+            (0, 7, "Color", false, false),
             (1, 0, "Fill every step", false, false),
             (1, 1, "Fill each 2 step", false, false),
             (1, 2, "Fill each 4 step", false, false),
@@ -421,7 +422,8 @@ fn reset_midi_note_needs_a_note_and_delete_a_second_row() {
             "Clone",
             "Delete",
             "Set MIDI Note",
-            "Set Name"
+            "Set Name",
+            "Color"
         ]
     );
     let disabled = |menu: &[PopupItem<RowItem>], label: &str| {
@@ -535,11 +537,10 @@ fn the_scroll_range_is_the_rows_and_one_and_a_half_more() {
     assert_eq!(l.cell(11, 0).y_range(), Rangef::new(288.0, 351.0));
     assert_eq!(l.hit(pos2(300.0, 340.0)), Some((11, 4)));
     assert_eq!(l.hit(pos2(300.0, 60.0)), Some((7, 4)));
-    // The `+`: 2 U square, 0.75 U below the last row, centred in the header cell; it ends 0.25 U above the range's
-    // end, the body's bottom.
+    // The `+ SOUND` row: 1.4 U tall, 0.12 U below the last row, across the view; the range's end leaves it in sight.
     assert_eq!(
         l.add_button(),
-        Rect::from_min_size(pos2(16.0, 376.0), vec2(64.0, 64.0))
+        Rect::from_min_max(pos2(2.0, 356.0), pos2(798.0, 401.0))
     );
     // Rows that fit do not scroll.
     let l = Layout::new(
@@ -1028,18 +1029,19 @@ fn a_drag_from_the_current_rows_header_scrolls_and_does_not_fold_the_mixer() {
 }
 
 #[test]
-fn the_current_header_is_channel_filled_with_module_fill_texts_the_others_channel_texts() {
+fn the_current_header_is_a_lit_plate_with_bright_texts_the_others_are_dim() {
     let rig = Rig::new(pattern());
-    let theme = theme_by_id(0);
-    let ink = channel_color(rig.channel().hue, &theme).to_color32();
-    let module = theme.colors.module_fill.to_color32();
-    let l = rig.layout();
-    assert!(rig.rects(ink).contains(&l.header(0)));
-    assert!(!rig.rects(ink).contains(&l.header(1)));
+    assert!(rig.header_light(0).is_some());
+    assert!(rig.header_light(1).is_none());
     let color = |name: &str| rig.texts().into_iter().find(|t| t.0 == name).unwrap().1;
-    for (row, (pad, sample, _)) in kit().0.into_iter().enumerate() {
-        let want = if row == 0 { module } else { ink };
-        assert_eq!((color(pad), color(sample)), (want, want), "row {row}");
+    // Without a kit's own colours the names are in the channel's, the ones not worked on dimmed into the floor.
+    let ink = channel_color(rig.channel().hue, &theme_by_id(0)).to_color32();
+    for (row, (pad, ..)) in kit().0.into_iter().enumerate() {
+        let want = match row {
+            0 => ink,
+            _ => in_gear(|cx| ink.lerp_to_gamma(gear::floor(cx), 0.25)),
+        };
+        assert_eq!(color(pad), want, "row {row}");
     }
 }
 
@@ -1072,14 +1074,8 @@ fn the_current_header_grows_up_to_10_px_while_held_and_wobbles_back() {
     // The knobs' touch pulse (`widgets::pulse_growth`): q = 0.6 per 60 Hz frame from 1, the touch-down and release
     // frames included; f = 1 − q while held, (1 − q)·sin((1 − q)·2π) after; the growth is 10 px · f.
     let mut rig = Rig::new(pattern());
-    let ink = channel_color(rig.channel().hue, &theme_by_id(0)).to_color32();
     let h = rig.layout().header(0);
-    let fill = |rig: &Rig| {
-        (rig.rects(ink).into_iter())
-            .find(|r| r.center() == h.center())
-            .unwrap()
-    };
-    let growth = |rig: &Rig| fill(rig).height() - h.height();
+    let growth = |rig: &Rig| rig.header_light(0).unwrap().1 - h.height();
     rig.frame(vec![egui::Event::PointerMoved(h.center())]);
     rig.press(h.center(), PointerButton::Primary, true);
     assert!((growth(&rig) - 4.0).abs() < 1e-3, "{}", growth(&rig));
@@ -1087,17 +1083,16 @@ fn the_current_header_grows_up_to_10_px_while_held_and_wobbles_back() {
     assert!((growth(&rig) - 6.4).abs() < 1e-3, "{}", growth(&rig));
     // Held half a second: 9.9 px larger each way about its centre.
     rig.frame_after(0.5, vec![]);
-    let grown = fill(&rig);
-    assert!(
-        (grown.size() - h.size() - vec2(9.9, 9.9)).length() < 1e-3,
-        "{grown:?} from {h:?}"
-    );
+    assert!((growth(&rig) - 9.9).abs() < 1e-3, "{}", growth(&rig));
     // Painted over the steps it grows onto.
     let at = |want: &dyn Fn(Rect) -> bool| {
         (rig.shapes.iter()).position(|s| matches!(&s.shape, egui::Shape::Rect(r) if want(r.rect)))
     };
-    let cell = rig.layout().cell(0, 0);
-    assert!(at(&|r| r == cell) < at(&|r| r == grown));
+    let (key, light) = (
+        key_in(rig.layout().cell(1, 0)),
+        rig.header_light(0).unwrap().0,
+    );
+    assert!(at(&|r| r == key) < at(&|r| r == light));
     // Let go, it wobbles (over and under its size) and settles back. Held past 300 ms it was a long press (the row
     // menu), no tap: the mixer stays in.
     rig.press(h.center(), PointerButton::Primary, false);
@@ -1111,7 +1106,7 @@ fn the_current_header_grows_up_to_10_px_while_held_and_wobbles_back() {
         "{wobble:?}"
     );
     rig.frame_after(0.5, vec![]);
-    assert!(rig.rects(ink).contains(&h));
+    assert!(growth(&rig).abs() < 1e-2);
     assert!(!rig.view.fold.open);
 }
 
@@ -1180,20 +1175,17 @@ fn swing_has_the_3_u_ruler_cell_to_itself_in_step_sequencer_mode() {
 }
 
 #[test]
-fn the_selected_header_is_channel_coloured_and_the_hits_take_the_hit_colour() {
+fn the_selected_header_has_the_channels_light_and_the_hits_take_the_hit_colour() {
     let mut rig = Rig::new(pattern());
     let at = rig.header(2);
     rig.click(at);
-    let ink = channel_color(rig.channel().hue, &theme_by_id(0)).to_color32();
-    let painted = rig.rects(ink);
     let l = rig.layout();
-    assert!(painted.contains(&l.header(2)));
-    assert!(!painted.contains(&l.header(0)));
+    assert!(rig.header_light(2).is_some());
+    assert!(rig.header_light(0).is_none());
     // One tall hit per active step, inside its cell, and a dark dash on each. The pattern's hits are velocity 255.
     let hits: Vec<Rect> = rig
-        .rects(tinted(&rig, Prop::Velocity, 255, false))
-        .iter()
-        .copied()
+        .plates(lit(&rig, Prop::Velocity, 255))
+        .into_iter()
         .filter(|r| l.grid().contains_rect(*r))
         .collect();
     assert_eq!(hits.len(), 4);
@@ -1204,7 +1196,7 @@ fn the_selected_header_is_channel_coloured_and_the_hits_take_the_hit_colour() {
             .unwrap();
         assert!(hit.height() > hit.width(), "tall: {hit:?}");
     }
-    let bg = theme_by_id(0).colors.background.to_color32();
+    let bg = in_gear(gear::floor);
     let dashes = rig
         .rects(bg)
         .into_iter()
@@ -1254,25 +1246,26 @@ fn the_rows_file_items_ask_the_host_and_change_nothing_here() {
     }
 }
 
-/// The `+` add-drum button's ring (icon `AddLarge`), in `color`.
-fn add_ring(rig: &Rig, color: Color32) -> bool {
-    let center = rig.layout().add_button().center();
-    rig.shapes.iter().any(|s| {
-        matches!(&s.shape, egui::Shape::Circle(c)
-            if c.center.distance(center) < 0.5 && c.stroke.color == color)
-    })
+/// The words of the `+ SOUND` row, in the order drawn.
+fn add_row(rig: &Rig) -> Vec<String> {
+    let row = rig.layout().add_button();
+    (rig.shapes.iter())
+        .filter_map(|s| match &s.shape {
+            egui::Shape::Text(t) if row.contains(t.pos) => Some(t.galley.text().to_owned()),
+            _ => None,
+        })
+        .collect()
 }
 
 #[test]
 fn the_add_drum_button_asks_the_host_until_the_pads_are_all_in_use() {
-    // The `+` add-drum button, 0.75 U below the last row. The host opens the sample picker, whose pick adds the pad.
-    let text = theme_by_id(0).colors.text.to_color32();
+    // The `+ SOUND` row below the last one. The host opens the sample picker, whose pick adds the pad.
     let mut rig = Rig::new(pattern());
-    assert!(add_ring(&rig, text));
+    assert_eq!(add_row(&rig), ["SOUND", "Add a sound to this kit"]);
     let at = rig.layout().add_button().center();
     rig.click(at);
     assert_eq!(rig.actions, [StepAction::AddDrum]);
-    // With a slot on every one of the 22 pads there is no pad to add: dimmed, and a click does nothing.
+    // With a slot on every one of the 22 pads there is no pad to add: it says so, and a click does nothing.
     rig.kit = Kit(vec![("Pad", "", None); PAD_COUNT]);
     // Scrolled to the bottom, where the button is.
     rig.set_row_view(RowView {
@@ -1280,10 +1273,7 @@ fn the_add_drum_button_asks_the_host_until_the_pads_are_all_in_use() {
         scroll: 99.0,
     });
     rig.actions.clear();
-    assert!(add_ring(
-        &rig,
-        text.gamma_multiply(crate::theme::DISABLED_ALPHA)
-    ));
+    assert_eq!(add_row(&rig), ["SOUND", "All pads are in use"]);
     let at = rig.layout().add_button().center();
     rig.click(at);
     assert_eq!(rig.actions, []);
@@ -1709,13 +1699,9 @@ fn the_swing_label_is_channel_coloured() {
 }
 
 #[test]
-fn beat_groups_alternate_control_and_module_fill() {
+fn beat_groups_alternate_two_shades() {
     let rig = Rig::new(pattern());
-    let colors = theme_by_id(0).colors;
-    let (even, odd) = (
-        rig.rects(colors.control_fill.to_color32()),
-        rig.rects(colors.module_fill.to_color32()),
-    );
+    let [even, odd, _] = key_shades().map(|c| rig.rects(c));
     let l = rig.layout();
     for step in 0..16 {
         let (on, off) = if (step / 4) % 2 == 0 {
@@ -1723,8 +1709,8 @@ fn beat_groups_alternate_control_and_module_fill() {
         } else {
             (&odd, &even)
         };
-        assert!(on.contains(&l.cell(3, step)), "step {step}");
-        assert!(!off.contains(&l.cell(3, step)), "step {step}");
+        assert!(on.contains(&key_in(l.cell(3, step))), "step {step}");
+        assert!(!off.contains(&key_in(l.cell(3, step))), "step {step}");
     }
 }
 
@@ -1765,7 +1751,7 @@ fn rows_without_a_kit_pad_get_a_plain_name() {
             _ => None,
         })
         .collect();
-    for name in ["Kick", "808 Kick", "Clap", "Pad 5", "Pad 6"] {
+    for name in ["Kick", "Clap", "Pad 5", "Pad 6"] {
         assert!(
             texts.iter().any(|t| t.eq_ignore_ascii_case(name)),
             "{name}: {texts:?}"
@@ -1783,34 +1769,25 @@ fn a_lane_that_is_not_a_drum_lane_shows_nothing() {
 }
 
 #[test]
-fn row_headers_shrink_the_pad_name_and_truncate_the_sample_name() {
-    // The drum mixer strip header: both lines left-aligned 2 hairlines into the header and at most its width less 7
-    // hairlines; the pad name shrunk from 12 pt and centred on the row, the sample name truncated at 6 pt keeping 5
-    // tail characters, 0.5 U lower.
-    let sample = "A sample name wider than the header";
+fn a_row_header_names_the_lanes_kind_and_shrinks_it_to_the_header() {
+    // One line, 0.16 U and 2 hairlines into the header (right of the lane's coloured line), centred on the row, at
+    // most the header's width less 7 hairlines; the sample's own name is not on it.
     let mut rig = Rig::new(drums());
-    rig.kit.0[0] = ("Kick", sample, None);
-    rig.frame(vec![]);
-    let (h, t) = (rig.layout().header(0), metrics().t());
-    let boxes = rig.header_lines(h);
-    assert_eq!(boxes.len(), 2, "{boxes:?}");
-    for b in &boxes {
-        assert!(
-            (b.1.left() - (h.left() + 2.0 * t)).abs() < 1e-3,
-            "{b:?} in {h:?}"
-        );
-        assert!(b.1.width() <= h.width() - 7.0 * t, "{b:?}");
+    for (kind, size) in [("Kick", Some(24.0)), ("A kind wider than its header", None)] {
+        rig.kit.0[0] = (kind, "A sample name", None);
+        rig.frame(vec![]);
+        let (h, t) = (rig.layout().header(0), metrics().t());
+        let boxes = rig.header_lines(h);
+        assert_eq!(boxes.len(), 1, "{boxes:?}");
+        let line = &boxes[0];
+        assert!((line.1.left() - (h.left() + 0.16 * 32.0 + 2.0 * t)).abs() < 1e-3);
+        assert!(line.1.width() <= h.width() - 7.0 * t, "{line:?}");
+        assert!((line.1.center().y - h.center().y).abs() < 1e-3, "{line:?}");
+        match size {
+            Some(size) => assert_eq!((line.0.as_str(), line.2), (kind, size)),
+            None => assert!(line.2 < 24.0, "{line:?}"),
+        }
     }
-    let (kick, cut) = (&boxes[0], &boxes[1]);
-    assert_eq!((kick.0.as_str(), kick.2), ("Kick", 24.0));
-    assert!((kick.1.center().y - h.center().y).abs() < 1e-3, "{kick:?}");
-    let (head, tail) = cut.0.split_once("...").expect("an ellipsis");
-    assert!(sample.starts_with(head) && !head.is_empty(), "{cut:?}");
-    assert_eq!((tail, cut.2), ("eader", 12.0));
-    assert!(
-        (cut.1.center().y - (h.center().y + 0.5 * 32.0)).abs() < 1e-3,
-        "{cut:?}"
-    );
 }
 
 /// Twelve pads.
@@ -1896,7 +1873,7 @@ fn twelve_rows_scroll_to_the_last_row_and_the_add_button() {
     let add = l.add_button();
     assert_eq!(
         add,
-        Rect::from_min_size(pos2(16.0, 528.0), vec2(64.0, 64.0))
+        Rect::from_min_max(pos2(2.0, 508.0), pos2(798.0, 553.0))
     );
     assert!(body.contains_rect(add));
     // The `+` is drawn there.
@@ -1933,22 +1910,19 @@ fn headers_span_the_pitch_and_their_lines_sit_on_the_middle_and_half_a_u_below()
                 "{pitch} U, row {row}"
             );
             let lines = rig.header_lines(h);
-            assert_eq!(lines.len(), 2, "{lines:?}");
-            let (pad, sample) = (&lines[0], &lines[1]);
-            assert_eq!(
-                (pad.0.as_str(), sample.0.as_str()),
-                (kit().0[row].0, kit().0[row].1)
-            );
+            // The kind alone: the sample's name is on the lower block's head.
+            assert_eq!(lines.len(), 1, "{lines:?}");
+            let pad = &lines[0];
+            assert_eq!(pad.0.as_str(), kit().0[row].0);
             for line in &lines {
-                assert!((line.1.left() - 2.0 * t).abs() < 1e-3, "{line:?}");
+                assert!(
+                    (line.1.left() - 0.16 * 32.0 - 2.0 * t).abs() < 1e-3,
+                    "{line:?}"
+                );
             }
             assert!(
                 (pad.1.center().y - h.center().y).abs() < 1e-3,
                 "{pad:?} in {h:?}"
-            );
-            assert!(
-                (sample.1.center().y - (h.center().y + 16.0)).abs() < 1e-3,
-                "{sample:?} in {h:?}"
             );
         }
     }
@@ -1956,7 +1930,7 @@ fn headers_span_the_pitch_and_their_lines_sit_on_the_middle_and_half_a_u_below()
 
 #[test]
 fn no_header_line_is_clipped_at_2_u() {
-    // With the app's font, twelve rows: at 2 U both lines of every header in view fit inside it.
+    // With the app's font, twelve rows: at 2 U the line of every header in view fit inside it.
     let mut rig = Rig::new(pattern());
     crate::fonts::install(&rig.ctx);
     rig.kit = twelve();
@@ -1978,7 +1952,7 @@ fn no_header_line_is_clipped_at_2_u() {
         }
     }
     // Rows 0 to 7 are wholly in view.
-    assert_eq!(lines, 16);
+    assert_eq!(lines, 8);
 }
 
 #[test]
@@ -2306,11 +2280,11 @@ fn a_selected_hit_takes_the_selected_tint_and_the_others_the_tint() {
     let at = rig.cell(1, 4);
     rig.hold(at);
     rig.release(at);
-    let ink = tinted(&rig, Prop::Velocity, 255, false);
+    let ink = lit(&rig, Prop::Velocity, 255);
     let pale = tinted(&rig, Prop::Velocity, 255, true);
     let l = rig.layout();
     let in_grid = |color| -> Vec<Rect> {
-        let rects = rig.rects(color).into_iter();
+        let rects = rig.plates(color).into_iter();
         rects.filter(|r| l.grid().contains_rect(*r)).collect()
     };
     let pale = in_grid(pale);
@@ -3367,6 +3341,38 @@ const ODD_VALUES: [u16; 4] = [102, 190, 0xBFFF, 4];
 
 /// The hit colour on `prop`'s page for `value`: the note tint over the channel colour, or over its selected
 /// (whitened) colour, the bottom stop pulled as the page says.
+fn lit(rig: &Rig, prop: Prop, value: u16) -> Color32 {
+    let ink = channel_color(rig.channel().hue, &theme_by_id(0)).to_color32();
+    lit_hit(in_gear(gear::floor), ink, prop, value)
+}
+
+/// What `f` reads of the first theme at one pixel per point: the gear's own shades.
+fn in_gear<R>(f: impl FnOnce(&UiCtx) -> R) -> R {
+    let theme = theme_by_id(0);
+    let m = Metrics::from_pixels_per_point(1.0, DEFAULT_UI_SCALE);
+    f(&UiCtx {
+        theme: &theme,
+        m: &m,
+    })
+}
+
+/// The colours of a key in an even beat, in an odd one and past the loop.
+fn key_shades() -> [Color32; 3] {
+    in_gear(|cx| [0.02, 0.1, -0.3].map(|t| gear::shade(cx, t)))
+}
+
+/// The key drawn in the grid's `cell`: a little apart from its neighbours.
+fn key_in(cell: Rect) -> Rect {
+    let t = in_gear(|cx| cx.m.t());
+    cell.shrink((0.35 * t).min(cell.width() * 0.05))
+}
+
+/// The middle colour of a hit's plate in `color`, which its edge is drawn in.
+fn plated(color: Color32) -> Color32 {
+    let (top, foot) = hit_plate(color, in_gear(gear::floor), false);
+    gear::mix(top, foot, 0.5)
+}
+
 fn tinted(rig: &Rig, prop: Prop, value: u16, selected: bool) -> Color32 {
     let theme = theme_by_id(0);
     let mut c = channel_color(rig.channel().hue, &theme);
@@ -3378,19 +3384,37 @@ fn tinted(rig: &Rig, prop: Prop, value: u16, selected: bool) -> Color32 {
 }
 
 impl Rig {
-    /// The fill of the hit drawn in cell (`row`, `step`): the tall rect inside it.
+    /// The edge of the hit drawn in cell (`row`, `step`): its plate's middle colour ([`plated`]).
     fn hit_fill(&self, row: usize, step: usize) -> Option<Color32> {
-        let cell = self.layout().cell(row, step);
+        let l = self.layout();
+        let hit = active_rect(l.cell(row, step), l.pitch, l.ppp);
         self.shapes.iter().find_map(|s| match &s.shape {
-            egui::Shape::Rect(r)
-                if r.rect != cell
-                    && cell.contains_rect(r.rect)
-                    && r.rect.height() > r.rect.width() =>
-            {
-                Some(r.fill)
-            }
+            egui::Shape::Rect(r) if r.rect == hit => Some(r.stroke.color),
             _ => None,
         })
+    }
+
+    /// The hits whose plates are in `color`.
+    fn plates(&self, color: Color32) -> Vec<Rect> {
+        let edge = plated(color);
+        (self.shapes.iter())
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Rect(r) if r.stroke.color == edge => Some(r.rect),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The light at the edge of row `row`'s header, which only the current row's plate has, and the plate's height.
+    fn header_light(&self, row: usize) -> Option<(Rect, f32)> {
+        let ink = channel_color(self.channel().hue, &theme_by_id(0)).to_color32();
+        let (h, t) = (self.layout().header(row), in_gear(|cx| cx.m.t()));
+        (self.rects(ink).into_iter())
+            .find(|r| {
+                let near = (r.center() - h.left_center()).abs();
+                (r.width() - 1.2 * t).abs() < 1e-2 && near.x < 10.0 && near.y < 1.0
+            })
+            .map(|r| (r, r.height() / 0.64 + 0.8 * t))
     }
 
     /// Shows graph-lane page `item` (the lane open or not) and draws a frame.
@@ -3410,8 +3434,8 @@ fn a_hit_takes_the_note_tint_with_t_from_the_graph_lane_page_and_a_selected_one_
         .enumerate()
     {
         rig.page(item);
-        let want = tinted(&rig, prop, value, false);
-        assert_eq!(rig.hit_fill(1, 4), Some(want), "{prop:?}");
+        let want = lit(&rig, prop, value);
+        assert_eq!(rig.hit_fill(1, 4), Some(plated(want)), "{prop:?}");
     }
     let at = rig.cell(1, 4);
     rig.hold(at);
@@ -3424,7 +3448,7 @@ fn a_hit_takes_the_note_tint_with_t_from_the_graph_lane_page_and_a_selected_one_
     {
         rig.page(item);
         let want = tinted(&rig, prop, value, true);
-        assert_eq!(rig.hit_fill(1, 4), Some(want), "selected {prop:?}");
+        assert_eq!(rig.hit_fill(1, 4), Some(plated(want)), "selected {prop:?}");
     }
 }
 
@@ -3472,21 +3496,24 @@ fn a_tapped_hit_pops_in_from_text_to_its_colour() {
     let at = rig.cell(2, 5);
     rig.click(at);
     // Its first frame: all `text`.
-    assert_eq!(rig.hit_fill(2, 5), Some(text));
+    assert_eq!(rig.hit_fill(2, 5), Some(plated(text)));
     // 0.1 s on: 0.9 per 60 Hz frame, six frames.
     rig.frame(vec![]);
-    let full = tinted(&rig, Prop::Velocity, 255, false);
+    let full = lit(&rig, Prop::Velocity, 255);
     let a = pop_in(STEP_POP, 0.1);
     assert!(0.5 < a && a < 0.55, "{a}");
-    assert_eq!(rig.hit_fill(2, 5), Some(full.lerp_to_gamma(text, a)));
+    assert_eq!(
+        rig.hit_fill(2, 5),
+        Some(plated(full.lerp_to_gamma(text, a)))
+    );
     // 0.8 s on, under 0.01: the hit colour.
     for _ in 0..7 {
         rig.frame(vec![]);
     }
-    assert_eq!(rig.hit_fill(2, 5), Some(full));
+    assert_eq!(rig.hit_fill(2, 5), Some(plated(full)));
     // A filled row does not pop.
     rig.menu(3, 1, 0);
-    assert_eq!(rig.hit_fill(3, 0), Some(full));
+    assert_eq!(rig.hit_fill(3, 0), Some(plated(full)));
 }
 
 #[test]
@@ -3656,20 +3683,20 @@ fn a_pop_stays_with_its_clip() {
     let at = rig.cell(2, 5);
     rig.click(at);
     let text = theme_by_id(0).colors.text.to_color32();
-    assert_eq!(rig.hit_fill(2, 5), Some(text));
+    assert_eq!(rig.hit_fill(2, 5), Some(plated(text)));
     // Another clip: its hit in that cell shows its own colour, with no pop.
     rig.view.clip = Some(2);
     rig.frame(vec![]);
     assert_eq!(
         rig.hit_fill(2, 5),
-        Some(tinted(&rig, Prop::Velocity, 255, false))
+        Some(plated(lit(&rig, Prop::Velocity, 255)))
     );
     // Back on clip 0 the pop is gone too.
     rig.view.clip = Some(1);
     rig.frame(vec![]);
     assert_eq!(
         rig.hit_fill(2, 5),
-        Some(tinted(&rig, Prop::Velocity, 255, false))
+        Some(plated(lit(&rig, Prop::Velocity, 255)))
     );
 }
 
@@ -3947,10 +3974,7 @@ fn an_active_step_is_inset_2_px_and_trunc_r_4_tall_with_its_dashes_at_ppp_1_and_
         let d: Vec<Rect> = dashes(hit, 2, t).collect();
         assert_eq!(d.len(), 3);
         for (i, dash) in d.iter().enumerate() {
-            assert_eq!(
-                dash.x_range(),
-                Rangef::new(hit.left() + 2.0 * t, hit.right() - 2.0 * t)
-            );
+            assert_eq!(dash.x_range(), hit.x_range().shrink(0.26 * hit.width()));
             assert_eq!(dash.top(), hit.top() + 2.0 * t + 3.0 * t * i as f32);
             assert_eq!(dash.height(), t);
         }
@@ -3959,32 +3983,32 @@ fn an_active_step_is_inset_2_px_and_trunc_r_4_tall_with_its_dashes_at_ppp_1_and_
 }
 
 #[test]
-fn cells_alternate_per_beat_in_the_loop_and_are_all_control_fill_past_it() {
+fn cells_alternate_per_beat_in_the_loop_and_are_all_dark_past_it() {
     let rig = Rig::new(pattern());
-    let colors = theme_by_id(0).colors;
-    let (dark, light) = (
-        colors.control_fill.to_color32(),
-        colors.module_fill.to_color32(),
-    );
+    let [dark, light, past] = key_shades();
     let l = rig.layout();
     // 3.03 U a beat: the 702-point grid shows 7.24 beats, 28 whole steps and a part.
     assert_eq!(l.visible_steps(), 0..29);
     for step in l.visible_steps() {
-        let want = if step < 16 && (step / 4) % 2 == 1 {
-            light
-        } else {
-            dark
+        let want = match step {
+            16.. => past,
+            _ if (step / 4) % 2 == 1 => light,
+            _ => dark,
         };
-        assert_eq!(rig.fill_at(l.cell(3, step)), Some(want), "step {step}");
+        assert_eq!(
+            rig.fill_at(key_in(l.cell(3, step))),
+            Some(want),
+            "step {step}"
+        );
     }
     // The hits: on their cells, inset; the Kick on step 0 in the hit colour with a `background` dash.
     let hit = active_rect(l.cell(0, 0), l.pitch, 1.0);
     assert_eq!(
-        rig.fill_at(hit),
-        Some(tinted(&rig, Prop::Velocity, 255, false))
+        rig.hit_fill(0, 0),
+        Some(plated(lit(&rig, Prop::Velocity, 255)))
     );
     let dash = dashes(hit, 0, 2.0).next().unwrap();
-    assert_eq!(rig.fill_at(dash), Some(colors.background.to_color32()));
+    assert_eq!(rig.fill_at(dash), Some(in_gear(gear::floor)));
     // Nothing is drawn as a line: every rect in the grid's rows is a cell, a hit or a dash.
     assert!(
         rig.fill_at(Rect::from_x_y_ranges(
@@ -4011,18 +4035,16 @@ fn a_swung_hit_is_drawn_on_its_own_step() {
             .collect::<Vec<_>>()
     );
     rig.frame_after(2.0, vec![]);
-    let l = rig.layout();
-    let hit = active_rect(l.cell(0, 5), l.pitch, 1.0);
     assert_eq!(
-        rig.fill_at(hit),
-        Some(tinted(&rig, Prop::Velocity, 255, false))
+        rig.hit_fill(0, 5),
+        Some(plated(lit(&rig, Prop::Velocity, 255)))
     );
 }
 
 #[test]
 fn the_graph_lanes_columns_take_the_loops_shading_with_start_at_most_l() {
     // b = 3, a one-bar loop: L = 3 beats, 12 steps. The column starting exactly at L (step 12, beat 3, odd) is in range
-    // there (moduleFill), where the grid's cell is past it (controlFill).
+    // there (moduleFill), where the grid's cell is past it (the dark shade).
     let mut channel = drums();
     channel.lanes[0].add_clip(0, 3.0);
     let mut rig = Rig::new(channel);
@@ -4051,8 +4073,8 @@ fn the_graph_lanes_columns_take_the_loops_shading_with_start_at_most_l() {
     assert_eq!(column(12), Some(light), "start = L is in range on the lane");
     assert_eq!(column(13), Some(dark));
     assert_eq!(
-        rig.fill_at(l.cell(0, 12)),
-        Some(dark),
+        rig.fill_at(key_in(l.cell(0, 12))),
+        Some(key_shades()[2]),
         "start = L is past the loop on the grid"
     );
 }
@@ -4066,10 +4088,10 @@ fn a_tap_past_the_loop_grows_it_to_b_2_k_in_one_action_and_deleting_shrinks_it()
     assert_eq!(rig.actions, [StepAction::Toggle { pad: 0, step: 20 }]);
     assert_eq!(rig.loop_beats(), 8.0);
     // The next frame shades it in range (beat 5, odd: light).
-    let light = theme_by_id(0).colors.module_fill.to_color32();
+    let light = key_shades()[1];
     rig.frame(vec![]);
     let l = rig.layout();
-    assert_eq!(rig.fill_at(l.cell(3, 20)), Some(light));
+    assert_eq!(rig.fill_at(key_in(l.cell(3, 20))), Some(light));
     // A hit at beat 8 makes L = 16 (scrolled to see it).
     rig.scroll_to(4.0);
     let at = rig.cell(1, 32);
@@ -4383,7 +4405,7 @@ fn the_knob_shows_stopped_plays_on_a_tap_and_a_drop_seeks_within_the_loop() {
 #[test]
 fn while_the_current_rows_header_is_held_its_row_is_drawn_last_and_grown() {
     let mut rig = Rig::new(pattern());
-    let bg = theme_by_id(0).colors.background.to_color32();
+    let bg = in_gear(gear::floor);
     let l = rig.layout();
     let band = l.cell(0, 0).y_range();
     let header = rig.header(0);
@@ -4396,7 +4418,7 @@ fn while_the_current_rows_header_is_held_its_row_is_drawn_last_and_grown() {
     });
     let grown = grown.expect("the grown band");
     let cell = (rig.shapes.iter()).rposition(|s| {
-        matches!(&s.shape, egui::Shape::Rect(r) if r.rect.x_range() == l.cell(0, 3).x_range() && r.rect.height() > band.span() + 2.0)
+        matches!(&s.shape, egui::Shape::Rect(r) if r.rect.x_range() == key_in(l.cell(0, 3)).x_range() && r.rect.height() > band.span() + 2.0)
     });
     assert!(
         cell.is_some_and(|c| c > grown),
@@ -4406,7 +4428,7 @@ fn while_the_current_rows_header_is_held_its_row_is_drawn_last_and_grown() {
     rig.press(header, PointerButton::Primary, false);
     rig.frame(vec![]);
     let l = rig.layout();
-    assert!(rig.fill_at(l.cell(0, 3)).is_some());
+    assert!(rig.fill_at(key_in(l.cell(0, 3))).is_some());
 }
 
 #[test]
@@ -4511,9 +4533,9 @@ fn scrolled_off_a_step_boundary_nothing_paints_into_the_header_column() {
     let l = rig.layout();
     let colors = theme_by_id(0).colors;
     let cells = [
-        colors.control_fill.to_color32(),
-        colors.module_fill.to_color32(),
-        tinted(&rig, Prop::Velocity, 255, false),
+        key_shades()[0],
+        key_shades()[1],
+        lit(&rig, Prop::Velocity, 255),
     ];
     let line = [
         colors.text.to_color32(),
@@ -4526,6 +4548,8 @@ fn scrolled_off_a_step_boundary_nothing_paints_into_the_header_column() {
                 egui::Shape::Rect(r)
                     if inks.contains(&r.fill)
                         && r.rect.left() > 0.0
+                        // Not the light at the current header's edge.
+                        && r.rect.width() > 2.5
                         && r.rect.left() < edge
                         && r.rect.top() < rows_bottom
                         && s.clip_rect.left() < edge =>
@@ -4548,7 +4572,7 @@ fn scrolled_off_a_step_boundary_nothing_paints_into_the_header_column() {
             matches!(&s.shape, egui::Shape::Rect(r) if r.rect == want) && s.clip_rect.left() == edge
         })
     };
-    assert!(cut(l.cell(3, 0), l.grid_left()));
+    assert!(cut(key_in(l.cell(3, 0)), l.grid_left()));
     let x = (l.x0 + 13.0 / 128.0 * 4.0 * l.step_w).round();
     assert!(
         x - 2.0 >= l.column_right() && x - 3.0 < l.column_right(),
@@ -4676,7 +4700,7 @@ fn a_repeat_2_hit_paints_three_dashes() {
     channel.lanes[0].add_clip(0, 4.0).events = vec![hit];
     let rig = Rig::new(channel);
     let l = rig.layout();
-    let bg = theme_by_id(0).colors.background.to_color32();
+    let bg = in_gear(gear::floor);
     let hit = active_rect(l.cell(1, 4), l.pitch, 1.0);
     let painted = |r: Rect| rig.fill_at(r) == Some(bg);
     let d: Vec<Rect> = dashes(hit, 2, 2.0).collect();

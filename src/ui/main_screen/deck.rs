@@ -1,0 +1,587 @@
+//! The app's fixed housing (`DESIGN.md`): the head plate over every view and the transport plate under it.
+//!
+//! - The **head plate**: Snap with the grid's size and `+ TRACK` in the left trough, the song's name on the plate, `AUTO`,
+//!   `MAP`, `KEYS` and the menu in the right one. It stands at the same place in every view.
+//! - The **transport plate**: the views, the transport and the tempo with the history, each group in its trough. It stays at
+//!   the bottom of the screen; only what is played (the keys, the pads) opens under it and pushes it up. Nothing folds out of
+//!   it: what the old second row held has a place of its own (`BACK` / `NEXT` at the navigator's ends and in the rack's
+//!   head, `CONTROL` on a hold of `AUTO`, `SOLO` in the editor's tab row, `HIDE` in `KEYS`).
+
+use super::*;
+use crate::theme::{LOOP_COLOR, PLAY_COLOR, Rgba};
+use widgets::gear;
+
+/// The head plate's height, in U, and the transport plate's: the bar and the foot under it at the screen's bottom.
+const HEAD_U: f32 = 1.54;
+pub(crate) const BAR_U: f32 = 2.14;
+const FOOT_U: f32 = 0.3;
+/// The keys' height as they first open.
+pub(crate) const KEYS_U: f32 = 6.8;
+/// The rows over the playlist in U: the song's parts, the loop and the time marks. An editor has the last two.
+pub(crate) const PARTS_U: f32 = 0.58;
+pub(crate) const LOOP_U: f32 = 0.7;
+pub(crate) const MARKS_U: f32 = 0.88;
+/// A trough's distance from the plate's edges and from the next one, and its corners, in U.
+const MARGIN: f32 = 0.13;
+const SIDE: f32 = 0.14;
+const GAP: f32 = 0.13;
+const ROUND: f32 = 0.24;
+/// The navigator's own plate over the transport, in U.
+pub(crate) const MAP_U: f32 = 2.0;
+
+/// The head plate's height in points on the screen: a little more under rounded corners.
+fn head_h(m: &Metrics) -> f32 {
+    let extra = match crate::corners::side_inset(true, 0.0, 0.0, m) > 0.0 {
+        true => 0.16,
+        false => 0.0,
+    };
+    m.floor_px(m.u(HEAD_U + extra))
+}
+
+/// The head plate's rect over `screen`.
+pub(crate) fn head_rect(screen: Rect, m: &Metrics) -> Rect {
+    screen.with_max_y(screen.top() + head_h(m))
+}
+
+/// The room between the head plate and the transport on `screen`, with no keys open.
+pub(crate) fn free_h(screen: Rect, m: &Metrics) -> f32 {
+    screen.height() - head_h(m) - m.u(BAR_U + foot_u(m))
+}
+
+/// How much plate stands under the bar while no keys are open, in U: enough that a rounded screen corner cuts no trough.
+pub(crate) fn foot_u(m: &Metrics) -> f32 {
+    let radius = crate::corners::side_inset(false, 0.0, 0.0, m) / m.u(1.0);
+    FOOT_U.max((radius - ROUND) * 0.2)
+}
+
+/// The keys of the head plate.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct HeadSlots {
+    left: Rect,
+    right: Rect,
+    snap: Rect,
+    add: Rect,
+    name: Rect,
+    auto: Rect,
+    map: Rect,
+    keys: Rect,
+    menu: Rect,
+}
+
+fn head_slots(head: Rect, m: &Metrics) -> HeadSlots {
+    let (gap, round) = (m.u(MARGIN), m.u(ROUND));
+    let row = head
+        .with_min_y(head.bottom() - m.u(HEAD_U))
+        .shrink2(vec2(0.0, gap));
+    let side = crate::corners::side_inset(true, row.top() - head.top(), round, m);
+    let row = row.shrink2(vec2(m.u(SIDE).max(side), 0.0));
+    // The keys are as wide on a wide screen as on a phone, and share a narrow one.
+    let unit = (row.width() / 19.6).min(m.u(1.0));
+    let left = row.with_max_x(row.left() + 5.6 * unit);
+    let right = row.with_min_x(row.right() - 8.6 * unit);
+    let [snap, add] = seat_slots(left, [1.0, 1.2], m);
+    let [auto, map, keys, menu] = seat_slots(right, [1.0, 1.0, 1.0, 0.95], m);
+    let name = Rect::from_x_y_ranges(
+        left.right() + gap..=(right.left() - gap).max(left.right() + gap),
+        row.y_range(),
+    );
+    HeadSlots {
+        left,
+        right,
+        snap,
+        add,
+        name,
+        auto,
+        map,
+        keys,
+        menu,
+    }
+}
+
+/// The keys of the transport plate, and its three troughs.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct BarSlots {
+    seats: [Rect; 3],
+    views: [Rect; 4],
+    rewind: Rect,
+    play: Rect,
+    rec: Rect,
+    bpm: Rect,
+    undo: Rect,
+    redo: Rect,
+}
+
+/// The slots in the bar at the top of `plate`; `foot`: what stands under it is the foot, at the screen's bottom.
+fn bar_slots(plate: Rect, foot: f32, m: &Metrics) -> BarSlots {
+    let round = m.u(ROUND);
+    let row = plate
+        .with_max_y(plate.top() + m.u(BAR_U))
+        .shrink2(vec2(0.0, m.u(MARGIN)));
+    let side = match foot > 0.0 {
+        true => crate::corners::side_inset(false, m.u(MARGIN) + foot, round, m),
+        false => 0.0,
+    };
+    let row = row.shrink2(vec2(m.u(SIDE).max(side), 0.0));
+    // On a wide screen the groups keep a phone's size and spread out: the views left, the transport in the middle.
+    let gap = m.u(GAP);
+    let unit = ((row.width() - 2.0 * gap) / 11.1).min(m.u(2.6));
+    let views = row.with_max_x(row.left() + 4.0 * unit);
+    let tail = row.with_min_x(row.right() - 2.9 * unit);
+    let room = Rect::from_x_y_ranges(views.right() + gap..=tail.left() - gap, row.y_range());
+    let w = (4.2 * unit).min(room.width());
+    let middle = row
+        .center()
+        .x
+        .clamp(room.left() + w / 2.0, room.right() - w / 2.0);
+    let run = Rect::from_center_size(pos2(middle, row.center().y), vec2(w, row.height()));
+    let [rewind, play, rec] = seat_slots(run, [1.0, 2.15, 1.0], m);
+    let [bpm, undo, redo] = seat_slots(tail, [1.05, 1.0, 1.0], m);
+    BarSlots {
+        seats: [views, run, tail],
+        views: seat_slots(views, [1.0; 4], m),
+        rewind,
+        play,
+        rec,
+        bpm,
+        undo,
+        redo,
+    }
+}
+
+/// A key of text in a trough: at rest the text alone, on or pressed a raised key, on with its light.
+fn text_key(
+    ui: &egui::Ui,
+    cx: &UiCtx,
+    response: &egui::Response,
+    slot: Rect,
+    text: &str,
+    (on, light): (bool, Color32),
+) {
+    gear::key_face(ui, cx, response, slot, (on, light));
+    let room = slot.shrink2(vec2(cx.m.u(0.08), 0.0));
+    let ink = gear::ink(cx, if on { 1.0 } else { 0.72 });
+    gear::label(ui.painter(), cx, room, Align2::CENTER_CENTER, text, 8, ink);
+}
+
+impl MainScreen {
+    /// The head plate over every view ([`Regions::head`]).
+    pub(crate) fn head_plate(
+        &mut self,
+        ui: &mut egui::Ui,
+        app: &mut AppCtx,
+        input: ScreenInput,
+        actions: &mut ScreenActions,
+    ) {
+        let cx = app.cx;
+        let (m, head) = (cx.m, app.regions.head);
+        if head.height() <= 0.0 {
+            return;
+        }
+        let slots = head_slots(head, m);
+        // The plate takes the touches between its keys, so that none reaches what lies under it.
+        ui.interact(head, Id::new("head_plate"), Sense::click_and_drag());
+        gear::plate(ui.painter(), &cx, head, 0.0);
+        for seat in [slots.left, slots.right] {
+            gear::glass(ui.painter(), &cx, seat, m.u(ROUND));
+        }
+        let light = (input.tracks.iter().find(|t| t.channel == input.selected))
+            .map_or(cx.theme.colors.text, |t| channel_color(t.hue, cx.theme))
+            .to_color32();
+
+        self.snap.size = app.settings.grid_size;
+        self.snap_key(ui, &cx, slots.snap, light);
+        app.settings.grid_size = self.snap.size;
+
+        let add = focus::interact(ui, slots.add, Id::new("add_channel_button"), Sense::click());
+        crate::ui::tooltip::tip(ui, slots.add, "Add track", None);
+        text_key(ui, &cx, &add, slots.add, "+ TRACK", (false, light));
+        crate::haptics::pressed(ui.ctx(), &add, crate::haptics::Kind::Key);
+        if add.clicked() {
+            self.add_channel_open = true;
+        }
+
+        self.plate_name(ui, &cx, slots.name, app, input, actions);
+
+        // A tap flips the automation view; a hold opens the menu of the control touched last.
+        let auto = Id::new(("transport", "automation_view"));
+        match self.hold_key(ui, &cx, auto, slots.auto, "AUTO", (self.a_view, light)) {
+            Some(true) => actions.nav = Some(Nav::Toggle(Overlay::CtrlMenu)),
+            Some(false) => actions.toggle_automation_view = true,
+            None => {}
+        }
+        crate::ui::tooltip::tip(ui, slots.auto, "Automation (hold: last control)", None);
+        let map = Id::new(("transport", "navigator"));
+        let map = focus::interact(ui, slots.map, map, Sense::click());
+        crate::haptics::pressed(ui.ctx(), &map, crate::haptics::Kind::Key);
+        crate::ui::tooltip::tip(ui, slots.map, "Navigator bar", None);
+        let on = input.settings.navigator_bar;
+        text_key(ui, &cx, &map, slots.map, "MAP", (on, light));
+        if map.clicked() {
+            actions.toggle_navigator = true;
+        }
+        // A tap shows and hides what is played, a hold opens its settings.
+        let open = app.regions.keyboard.height() > 0.0 || app.regions.strip.height() > 0.0;
+        let keys = Id::new(("transport", "keyboard_settings"));
+        match self.hold_key(ui, &cx, keys, slots.keys, "KEYS", (open, light)) {
+            Some(true) => actions.nav = Some(Nav::Toggle(Overlay::KeyboardSettings)),
+            Some(false) => {
+                let s = input.settings;
+                let screen_h = app.regions.screen.height() - head.height() - m.u(self.drawer_u());
+                let c = self.collapsed(m);
+                let (preferred, recent) = (m.u(s.preferred_kbd_size), m.u(s.recent_kbd_size));
+                let h = panel_resize::toggled(preferred, recent, c, screen_h, m);
+                actions.panel_sizes = Some(Sizes::settled(h, c));
+            }
+            None => {}
+        }
+        crate::ui::tooltip::tip(
+            ui,
+            slots.keys,
+            "Keyboard (hold: settings)",
+            Some("toggleKeyboardPanel"),
+        );
+
+        let menu = focus::interact(ui, slots.menu, Id::new("app_logo"), Sense::click());
+        crate::haptics::pressed(ui.ctx(), &menu, crate::haptics::Kind::Key);
+        crate::ui::tooltip::tip(ui, slots.menu, "Main menu", None);
+        gear::key_face(ui, &cx, &menu, slots.menu, (false, light));
+        let ink = gear::ink(&cx, 0.95);
+        draw_icon(ui.painter(), slots.menu, IconId::Menu, ink, 0.86, m);
+        if menu.clicked() {
+            actions.nav = Some(Nav::Toggle(Overlay::MainMenu(MenuTab::Songs)));
+        }
+    }
+
+    /// A key with two uses: a tap (`Some(false)`) and a hold (`Some(true)`).
+    fn hold_key(
+        &self,
+        ui: &mut egui::Ui,
+        cx: &UiCtx,
+        id: Id,
+        slot: Rect,
+        text: &str,
+        on: (bool, Color32),
+    ) -> Option<bool> {
+        let mut response = focus::interact(ui, slot, id, Sense::click_and_drag());
+        let press = gesture::press(ui, &mut response, cx.m, Vec2::length);
+        text_key(ui, cx, &response, slot, text, on);
+        if press.long || response.secondary_clicked() {
+            crate::haptics::play(ui.ctx(), crate::haptics::Kind::LongPress);
+            return Some(true);
+        }
+        if press.tap {
+            crate::haptics::strong(ui.ctx());
+            return Some(false);
+        }
+        None
+    }
+
+    /// Snap: a tap switches it, a hold picks the grid.
+    fn snap_key(&mut self, ui: &mut egui::Ui, cx: &UiCtx, slot: Rect, light: Color32) {
+        let text = grid_name(self.snap.size, self.auto_grid.max(1.0));
+        let touch = widgets::snap_touch(ui, Id::new("playlist_snap"), slot, cx);
+        magnet_key(ui, cx, slot, (&text, self.snap.on, light));
+        match touch {
+            Some(widgets::SnapTouch::Menu) => self.snap_menu = true,
+            Some(widgets::SnapTouch::Toggle) => {
+                crate::haptics::fine(ui.ctx());
+                self.snap.on = !self.snap.on;
+            }
+            None => {}
+        }
+        self.snap_list(ui, slot, cx);
+    }
+
+    /// The song's name on the plate, under it the song's scale and the CPU and memory readouts while they are on; a tap
+    /// opens the project's page.
+    fn plate_name(
+        &mut self,
+        ui: &mut egui::Ui,
+        cx: &UiCtx,
+        room: Rect,
+        app: &AppCtx,
+        input: ScreenInput,
+        actions: &mut ScreenActions,
+    ) {
+        if room.width() < cx.m.u(1.0) {
+            return;
+        }
+        let meta = &app.song.file.meta.display_title;
+        let names = [meta.trim(), app.song.title.trim(), "New Song"];
+        let title = names.into_iter().find(|n| !n.is_empty()).unwrap_or("");
+        let mut small = Vec::new();
+        if let Some(scale) = input.scale_name {
+            small.push(scale.to_owned());
+        }
+        if input.settings.hardware_meters {
+            self.ram.poll(ui.input(|i| i.time));
+            ui.ctx().request_repaint_after(Duration::from_secs(1));
+            let load = self.meter.smoothed.clamp(0.0, 1.0) * 100.0;
+            small.push(format!("{load:.0} %  {}", self.ram.text()));
+        }
+        let tap = focus::interact(ui, room, Id::new("head_name"), Sense::click());
+        if tap.clicked() {
+            crate::haptics::fine(ui.ctx());
+            self.performance_tap = input.settings.hardware_meters;
+            actions.nav = Some(Nav::Open(Overlay::MainMenu(MenuTab::Project)));
+        }
+        let mid = room.center().y;
+        let at = Align2::CENTER_CENTER;
+        let ink = gear::ink(cx, 0.62);
+        if small.is_empty() {
+            gear::label(ui.painter(), cx, room, at, title, 9, ink);
+            return;
+        }
+        let top = room.with_max_y(mid + cx.m.u(0.02));
+        gear::label(ui.painter(), cx, top, Align2::CENTER_BOTTOM, title, 8, ink);
+        let quiet = gear::ink(cx, 0.4);
+        let under = room.with_min_y(mid + cx.m.u(0.08));
+        let text = small.join("  ·  ");
+        gear::label(ui.painter(), cx, under, Align2::CENTER_TOP, &text, 6, quiet);
+    }
+
+    /// The transport plate: the bar and, with no keys under it, its foot.
+    pub(super) fn bar(
+        &mut self,
+        ui: &mut egui::Ui,
+        regions: &Regions,
+        cx: &UiCtx,
+        input: ScreenInput,
+        actions: &mut ScreenActions,
+    ) {
+        let m = cx.m;
+        let plate = regions.transport;
+        let foot = plate.height() - m.u(BAR_U);
+        let slots = bar_slots(plate, foot, m);
+        gear::plate(ui.painter(), cx, plate, 0.0);
+        for seat in slots.seats {
+            gear::glass(ui.painter(), cx, seat, m.u(ROUND));
+        }
+        let rack_open = regions.rack_shows();
+        let light = (input.tracks.iter().find(|t| t.channel == input.selected))
+            .map_or(cx.theme.colors.text, |t| channel_color(t.hue, cx.theme))
+            .to_color32();
+        let button = |ui: &mut egui::Ui, name: &str, slot, look: BarButton| {
+            let look = BarButton { light, ..look };
+            let response = bar_button(ui, cx, Id::new(("transport", name)), slot, look);
+            if !look.disabled {
+                crate::haptics::pressed(ui.ctx(), &response, crate::haptics::Kind::Key);
+            }
+            response.clicked()
+        };
+        let mut nav = None;
+        let [song, mixer, rack, browser] = slots.views;
+        let mixing = input.view == View::Mixer;
+        let look = BarButton::icon(IconId::MidiClip).caption("SONG");
+        if button(ui, "song", song, look.lit(!rack_open && !mixing)) {
+            nav = Some(match (rack_open, input.view) {
+                (true, View::Playlist) => Nav::Toggle(Overlay::Rack(input.selected)),
+                _ => Nav::Show(View::Playlist),
+            });
+        }
+        let look = BarButton::icon(IconId::Mixer).caption("MIXER");
+        if button(ui, "mixer", mixer, look.lit(mixing && !rack_open)) {
+            nav = Some(Nav::Show(View::Mixer));
+        }
+        let look = BarButton::icon(IconId::RackTab).caption("RACK");
+        if button(ui, "rack", rack, look.lit(rack_open)) {
+            nav = Some(Nav::Toggle(Overlay::Rack(input.selected)));
+        }
+        let look = BarButton::icon(IconId::SampleBrowser).caption("SAMPLES");
+        if button(ui, "sample_browser", browser, look) {
+            nav = Some(Nav::Toggle(Overlay::SampleBrowser));
+        }
+
+        let look = BarButton::icon(IconId::Rewind).caption("REWIND");
+        if button(ui, "REWIND", slots.rewind, look) {
+            crate::haptics::strong(ui.ctx());
+            actions.rewind = true;
+        }
+        self.play_key(ui, cx, slots.play, light);
+        self.rec_key(ui, cx, slots.rec);
+
+        let look = BarButton::default().caption("BPM");
+        if button(ui, "BPM", slots.bpm, look) {
+            nav = Some(Nav::Toggle(Overlay::TempoEditor));
+        }
+        let tempo = content_rect(slots.bpm, true, m);
+        let text = transport_bpm_text(input.bpm);
+        let ink = gear::ink(cx, 0.95);
+        gear::label(
+            ui.painter(),
+            cx,
+            tempo,
+            Align2::CENTER_CENTER,
+            &text,
+            12,
+            ink,
+        );
+        let (can_undo, can_redo) = input.history;
+        for (slot, name, icon, can, step) in [
+            (slots.undo, "Undo", IconId::Undo, can_undo, Step::Undo),
+            (slots.redo, "Redo", IconId::Redo, can_redo, Step::Redo),
+        ] {
+            let caption = if step == Step::Undo { "UNDO" } else { "REDO" };
+            let look = BarButton::icon(icon).caption(caption).enabled(can);
+            if button(ui, name, slot, look) {
+                actions.step = Some(step);
+            }
+        }
+        actions.nav = nav.or(actions.nav.take());
+        let play = if self.playing { "Stop" } else { "Play" };
+        for (slot, tip, action) in [
+            (mixer, "Main mixer", Some("showMainMixer")),
+            (rack, "Channel rack", Some("showRack")),
+            (browser, "Sample browser", None),
+            (slots.rewind, "Rewind", Some("rewind")),
+            (slots.play, play, Some("play")),
+            (slots.rec, "Record", Some("armRecord")),
+            (slots.bpm, "Tempo", Some("showTempo")),
+            (slots.undo, "Undo", Some("undo")),
+            (slots.redo, "Redo", Some("redo")),
+        ] {
+            crate::ui::tooltip::tip(ui, slot, tip, action);
+        }
+    }
+
+    /// Play: always a raised key, its triangle (its square while playing) lit green.
+    fn play_key(&mut self, ui: &mut egui::Ui, cx: &UiCtx, slot: Rect, light: Color32) {
+        let m = cx.m;
+        let play = bar_response(ui, Id::new(("transport", "play")), slot, false);
+        let feel = match self.playing {
+            true => crate::haptics::Kind::Stop,
+            false => crate::haptics::Kind::Play,
+        };
+        crate::haptics::pressed(ui.ctx(), &play, feel);
+        if play.clicked() {
+            crate::haptics::transport(ui.ctx(), !self.playing);
+            self.playing = !self.playing;
+        }
+        let look = BarButton::default().lit(self.playing).raised();
+        paint_bar_button(ui, cx, &play, slot, BarButton { light, ..look });
+        let ink = PLAY_COLOR.to_color32();
+        let (at, r) = (slot.center(), m.u(0.36));
+        let shape = |grow: f32| match self.playing {
+            true => {
+                let h = r * 0.82 + grow;
+                vec![
+                    at + vec2(-h, -h),
+                    at + vec2(h, -h),
+                    at + vec2(h, h),
+                    at + vec2(-h, h),
+                ]
+            }
+            // Its weight lies on the key's middle, a third of the way in from the upright side.
+            false => vec![
+                at + vec2(-0.72 * r - 0.6 * grow, -r - 1.2 * grow),
+                at + vec2(1.05 * r + 1.4 * grow, 0.0),
+                at + vec2(-0.72 * r - 0.6 * grow, r + 1.2 * grow),
+            ],
+        };
+        for k in 1..=6 {
+            let grow = m.u(0.05) * k as f32;
+            let light = ink.gamma_multiply(0.075);
+            let halo = egui::Stroke::new(grow, light);
+            (ui.painter()).add(egui::Shape::convex_polygon(shape(0.4 * grow), light, halo));
+        }
+        let edge = egui::Stroke::new(m.t(), ink);
+        (ui.painter()).add(egui::Shape::convex_polygon(shape(0.0), ink, edge));
+    }
+
+    /// REC: a tap arms, a hold opens the list of its modes.
+    fn rec_key(&mut self, ui: &mut egui::Ui, cx: &UiCtx, slot: Rect) {
+        let rec = bar_response(ui, Id::new(("transport", "REC")), slot, false);
+        crate::haptics::pressed(ui.ctx(), &rec, crate::haptics::Kind::Confirm);
+        if rec.is_pointer_button_down_on() && !self.rec_held {
+            let since = ui.input(|i| i.time - i.pointer.press_start_time().unwrap_or(i.time));
+            if since > 0.5 {
+                self.rec_held = true;
+                (self.rec_menu, self.rec_close_at) = (true, None);
+                crate::haptics::play(ui.ctx(), crate::haptics::Kind::LongPress);
+            }
+        }
+        if rec.clicked() && !std::mem::take(&mut self.rec_held) {
+            crate::haptics::strong(ui.ctx());
+            self.armed = !self.armed;
+        }
+        if self.rec_menu {
+            self.rec_menu(ui, cx, slot);
+        }
+        let look = BarButton::icon(IconId::Record).caption("REC");
+        let look = look.ink(Some(RECORD_COLOR)).lit(self.armed);
+        let light = RECORD_COLOR.to_color32();
+        paint_bar_button(ui, cx, &rec, slot, BarButton { light, ..look });
+        let armed = self.armed;
+        rec.widget_info(|| {
+            egui::WidgetInfo::selected(egui::WidgetType::Checkbox, true, armed, "Arm recording")
+        });
+    }
+
+    /// The playlist's left end beside its rows of parts, loop and time marks: their names on the plate of the track heads.
+    pub(super) fn row_names(&self, ui: &egui::Ui, cx: &UiCtx, head: Rect, column: Rect) {
+        let m = cx.m;
+        let corner = head.with_max_x(column.right());
+        gear::plate(ui.painter(), cx, corner, 0.0);
+        let right = corner.right() - m.u(0.3);
+        let mut top = corner.top();
+        for (name, h, ink) in [
+            ("PARTS", PARTS_U, gear::ink(cx, 0.6)),
+            ("LOOP", LOOP_U, LOOP_COLOR.to_color32()),
+        ] {
+            let row = Rect::from_x_y_ranges(corner.left()..=right, top..=top + m.u(h));
+            gear::label(ui.painter(), cx, row, Align2::RIGHT_CENTER, name, 6, ink);
+            top = row.bottom();
+        }
+    }
+}
+
+/// The key of a magnet with the grid's size beside it (`on`: snapping), wherever a grid has one.
+pub(crate) fn magnet_key(
+    ui: &egui::Ui,
+    cx: &UiCtx,
+    slot: Rect,
+    (text, on, light): (&str, bool, Color32),
+) {
+    let m = cx.m;
+    let painter = ui.painter();
+    if on {
+        gear::raised(painter, cx, slot.shrink(m.u(0.05)), Some(light));
+    }
+    let icon = if on { IconId::Snap } else { IconId::SnapOff };
+    let strength = if on { 1.0 } else { 0.45 };
+    let ink = gear::ink(cx, strength);
+    // Beside each other where the key is wide, over each other in a square one.
+    let (sign, room, align) = match slot.width() > 1.35 * slot.height() {
+        true => {
+            let x = slot.left() + 0.3 * slot.width();
+            let room = slot
+                .with_min_x(x + m.u(0.42))
+                .with_max_x(slot.right() - m.u(0.1));
+            (pos2(x, slot.center().y), room, Align2::LEFT_CENTER)
+        }
+        false => {
+            // The light's strip has the key's bottom.
+            let mid = slot.center().y;
+            let room = Rect::from_center_size(
+                pos2(slot.center().x, mid + m.u(0.2)),
+                vec2(slot.width() - m.u(0.12), m.u(0.45)),
+            );
+            let sign = pos2(slot.center().x, mid - m.u(0.3));
+            (sign, room, Align2::CENTER_CENTER)
+        }
+    };
+    let at = Rect::from_center_size(sign + vec2(m.u(0.05), 0.0), Vec2::splat(m.u(1.0)));
+    let size = if align == Align2::LEFT_CENTER {
+        0.6
+    } else {
+        0.5
+    };
+    draw_icon(painter, at, icon, ink, size, m);
+    gear::label(painter, cx, room, align, text, 8, ink);
+}
+
+/// The colour a loop has in every ruler.
+pub(crate) fn loop_ink() -> Color32 {
+    let color: Rgba = LOOP_COLOR;
+    color.to_color32()
+}

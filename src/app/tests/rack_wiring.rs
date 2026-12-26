@@ -45,6 +45,11 @@ pub(super) fn layout(rig: &Rig, channel: usize) -> Flow {
     flow(rack(), 0.0, U, false, &heights, sends)
 }
 
+/// Opens the modules browser for the end of `channel`'s open rack: the `+` of the strip, which is always in view.
+pub(super) fn tap_add(rig: &mut Rig, channel: usize) {
+    rig.click_id(rack_id(channel).with(("rack strip", i32::MIN)));
+}
+
 /// The module types in `channel`'s rack, top to bottom.
 pub(super) fn types(rig: &Rig, channel: usize) -> Vec<u16> {
     let modules = &rig.app.song.channels[channel].rack.modules;
@@ -141,8 +146,7 @@ fn add_module_opens_the_browser_whose_pick_adds_the_module_and_rebuilds_the_song
     let mut rig = Rig::with_synth();
     rig.open_rack(1);
     rig.slide_rack();
-    let add = layout(&rig, 1).add_module;
-    rig.click(add.center());
+    tap_add(&mut rig, 1);
     let at = InsertAt::End;
     let browser = Overlay::ModulesBrowser { channel: 1, at };
     assert_eq!(rig.overlays(), [Overlay::Rack(1), browser.clone()]);
@@ -160,6 +164,8 @@ fn add_module_opens_the_browser_whose_pick_adds_the_module_and_rebuilds_the_song
 fn insert_above_opens_the_browser_there_and_escape_closes_the_browser_only() {
     let mut rig = Rig::with_synth();
     add_module(&mut rig.app.song.channels[1].rack, 6, InsertAt::End);
+    // The synth folded, so that the second card is in view.
+    rig.app.song.channels[1].rack.modules[0].minimized = true;
     rig.open_rack(1);
     rig.slide_rack();
     rig.take();
@@ -464,7 +470,7 @@ fn an_undo_after_a_delete_and_a_pick_leaves_the_rack_as_it_is() {
     for _ in 0..20 {
         rig.frame(vec![]);
     }
-    rig.click(layout(&rig, 2).add_module.center());
+    tap_add(&mut rig, 2);
     pick(&mut rig, "Dist");
     assert_eq!(types(&rig, 2), [11, 6]);
     assert!(rig.app.files.modified());
@@ -628,10 +634,6 @@ fn a_modulated_control_follows_the_engine_and_shows_its_base_once_stopped() {
     use honeydew_audio::device::AudioRenderer;
     use honeydew_audio::modulator as m;
     let mut rig = with_effects(&[6]);
-    // The classic ring knob prints its value on the ring; the arc knob (the app's default look) does not.
-    rig.app.settings.legacy_knobs = true;
-    rig.frame(vec![]);
-    rig.frame(vec![]);
     let id = instance_id(&rig, 2, 0);
     let ch = &mut rig.app.song.channels[2];
     let base = ch.rack.modules[0].params[1];
@@ -651,7 +653,7 @@ fn a_modulated_control_follows_the_engine_and_shows_its_base_once_stopped() {
     rig.app.song_edited(SongEdit::Final, 0);
     rig.frame(vec![]);
     let drive = rack_id(2).with(("module panel", id)).with(3_u32);
-    let shown = |rig: &Rig| texts_in(rig, rig.ctx.read_response(drive).unwrap().rect);
+    let shown = |rig: &Rig| drawn_in(rig, rig.ctx.read_response(drive).unwrap().rect);
     let at_base = shown(&rig);
     rig.click(PLAY);
     let render = |rig: &Rig| {
@@ -718,7 +720,7 @@ fn a_snakes_target_on_another_module_follows_the_engine_on_its_card() {
     rig.app.song_edited(SongEdit::Final, 0);
     rig.frame(vec![]);
     let drive = rack_id(2).with(("module panel", drive_module)).with(3_u32);
-    let shown = |rig: &Rig| texts_in(rig, rig.ctx.read_response(drive).unwrap().rect);
+    let shown = |rig: &Rig| drawn_in(rig, rig.ctx.read_response(drive).unwrap().rect);
     let at_base = shown(&rig);
     rig.click(PLAY);
     let mut moved = false;
@@ -963,9 +965,9 @@ fn pitcher_rect(rig: &Rig, channel: usize, n: u32) -> Rect {
 /// Sets the Pitcher on top of `channel`'s open rack to Major (`Scale` `v` once) on D (`Key` `v` twice).
 fn pitcher_major_d(rig: &mut Rig, channel: usize) {
     for n in [20, 21, 21] {
-        // The `v` chevron: low in the spinner's body.
+        // The `v` chevron, over the bottom panel's bar.
         let r = pitcher_rect(rig, channel, n);
-        rig.click(pos2(r.center().x, r.bottom() - 0.1 * U));
+        rig.click(pos2(r.center().x, r.center().y + 1.1 * U));
     }
 }
 
@@ -974,6 +976,8 @@ fn pitcher_scale_key(rig: &Rig, channel: usize) -> Vec<String> {
     [20, 21]
         .into_iter()
         .flat_map(|n| texts_in(rig, pitcher_rect(rig, channel, n)))
+        // The transport bar under the rack has a caption there.
+        .filter(|t| t != "MAP")
         .collect()
 }
 
@@ -1507,7 +1511,7 @@ fn copy_rack_then_paste_adds_the_whole_rack_to_another_channel_with_no_undo_step
     // Into the DW Sampler channel from `+`: appended at the bottom, in order, with fresh ids and the settings.
     rig.open_rack(2);
     rig.slide_rack();
-    rig.click(layout(&rig, 2).add_module.center());
+    tap_add(&mut rig, 2);
     let paste = browser_row(&mut rig, 0).expect("Paste");
     rig.click(paste.center());
     assert_eq!(rig.overlays(), [Overlay::Rack(2)]);
@@ -1658,8 +1662,8 @@ fn save_preset_opens_its_dialog_whose_save_writes_the_module_into_my_presets() {
     assert_eq!(rig.app.song.channels, named.channels);
     let card = layout(&rig, 2).cards[0];
     let preset_button = Rect::from_min_max(
-        pos2(card.right() - 6.5 * U, card.top()),
-        pos2(card.right() - 1.5 * U, card.top() + 1.5 * U),
+        pos2(card.center().x, card.top()),
+        pos2(card.right() - 5.0 * U, card.top() + 1.5 * U),
     );
     assert_eq!(texts_in(&rig, preset_button), ["Distortion"]);
     assert_eq!(rig.app.history.steps(), steps);
@@ -1910,8 +1914,7 @@ fn the_browsers_rack_preset_lists_in_its_panel_and_each_pick_replaces_the_rack_s
 #[test]
 fn closing_the_picker_the_browser_gave_way_to_goes_back_to_the_rack() {
     let (mut rig, _) = with_web_files(&[6]);
-    let add = layout(&rig, 2).add_module;
-    rig.click(add.center());
+    tap_add(&mut rig, 2);
     browser_row(&mut rig, 1);
     rig.click_id(Id::new(BROWSER).with(("row", 1_usize)));
     let target = PresetTarget::ModulesRack(InsertAt::End);
@@ -1936,7 +1939,7 @@ fn the_add_channel_rack_picks_a_rack_preset_for_a_new_selected_channel() {
         rig.frame(vec![]);
         rig.click(center(
             rig,
-            Id::new("add_channel_popup").with((0_usize, 6_usize)),
+            crate::ui::add_channel_menu::key_id(Id::new("add_channel_popup"), ChannelKind::Rack),
         ));
     };
     // Closing the picker adds nothing.
@@ -2153,7 +2156,7 @@ fn an_instrument_is_added_from_plus_to_a_rack_or_synth_channel_with_its_defaults
     // A Rack channel, from its `+`: appended at the bottom, as any module.
     let mut rig = with_rack_channel(&[11]);
     let chorus = instance_id(&rig, 2, 0);
-    rig.click(layout(&rig, 2).add_module.center());
+    tap_add(&mut rig, 2);
     let osc = browser_row(&mut rig, THREE_X_OSC).expect("3x Osc is enabled on a Rack channel");
     rig.click(osc.center());
     assert_eq!(types(&rig, 2), [11, 39]);
@@ -2171,7 +2174,7 @@ fn an_instrument_is_added_from_plus_to_a_rack_or_synth_channel_with_its_defaults
     let mut rig = Rig::with_synth();
     rig.open_rack(1);
     rig.slide_rack();
-    rig.click(layout(&rig, 1).add_module.center());
+    tap_add(&mut rig, 1);
     let gm = browser_row(&mut rig, GM_SYNTH).expect("GMSynth is enabled on a Synth channel");
     rig.click(gm.center());
     assert_eq!(types(&rig, 1), [0, 2]);
@@ -2584,6 +2587,8 @@ fn a_tap_outside_while_a_pick_loads_closes_the_picker_once_the_pick_lands_and_op
     let mut rig = with_dw_files();
     // A Distortion under the DW Sampler, with its own preset button.
     add_module(&mut rig.app.song.channels[DW].rack, 6, InsertAt::End);
+    // Folded, so that the Distortion's header is in view.
+    rig.app.song.channels[DW].rack.modules[0].minimized = true;
     rig.app.song_edited(SongEdit::Final, 0);
     rig.frame(vec![]);
     let (id, distortion) = (instance_id(&rig, DW, 0), instance_id(&rig, DW, 1));
@@ -3011,7 +3016,7 @@ impl Rig {
 fn grid_right(rig: &Rig) -> f32 {
     let fill = rig.app.theme.colors.control_fill.to_color32();
     let lane = |s: &egui::epaint::ClippedShape| match &s.shape {
-        egui::Shape::Rect(r) if r.fill == fill && r.rect.min == pos2(2.0 * U + 2.0, RULER) => {
+        egui::Shape::Rect(r) if r.fill == fill && r.rect.min == pos2(2.0 * U + 2.0, ROWS) => {
             Some(r.rect.right())
         }
         _ => None,
@@ -3792,7 +3797,7 @@ fn the_rack_slides_a_step_a_frame_however_many_passes_the_frame_runs() {
     let mut open = Vec::new();
     for _ in 0..2 {
         let _ = ctx.run(egui::RawInput::default(), |ctx| {
-            open.push(state.slide(true, 1170.0, ctx));
+            open.push(state.slide(1.0, 1170.0, ctx));
             // A pass whose layout changed runs again.
             ctx.request_discard("a second pass");
         });
@@ -3817,7 +3822,7 @@ fn picking_the_active_modules_sort_still_saves_its_id() {
     let mut rig = Rig::with_synth();
     rig.open_rack(1);
     rig.slide_rack();
-    rig.click(layout(&rig, 1).add_module.center());
+    tap_add(&mut rig, 1);
     for _ in 0..3 {
         rig.frame(vec![]);
     }
@@ -3843,9 +3848,8 @@ fn the_modules_sort_is_saved_as_module_browser_ordering_on_a_pick_and_applied_at
     let mut rig = Rig::with_synth();
     rig.open_rack(1);
     rig.slide_rack();
-    let add = layout(&rig, 1).add_module;
     let open = |rig: &mut Rig| {
-        rig.click(add.center());
+        tap_add(rig, 1);
         for _ in 0..3 {
             rig.frame(vec![]);
         }
@@ -3904,7 +3908,8 @@ fn dragging_the_tremolos_max_below_min_lowers_min_in_the_song_live_with_no_undo_
     rig.app.files.saved();
     let steps = rig.app.history.steps();
     let id = instance_id(&rig, 2, 0);
-    let content = content_rect(layout(&rig, 2).cards[0], 9.0, U);
+    let height = card_height(&rig.app.song.channels[2].rack.modules[0]);
+    let content = content_rect(layout(&rig, 2).cards[0], height, U);
     let module = rig.app.song.channels[2].rack.modules[0].clone();
     let panel = panels::panel_for(46).unwrap();
     let placed = panels::place(panel, &module, &PanelState::default(), content, U);
@@ -3931,4 +3936,58 @@ fn dragging_the_tremolos_max_below_min_lowers_min_in_the_song_live_with_no_undo_
     assert_eq!(rig.app.history.steps(), steps);
     undo_redo_the_track(&mut rig);
     assert_eq!(limits(&rig), (high, low));
+}
+
+/// In a portrait window the rack's header is the handle of a sheet: it follows the finger, comes to rest half open under
+/// the song, and is closed by a pull down. The half place is remembered.
+#[test]
+fn the_portrait_racks_header_drags_it_between_its_places() {
+    let mut rig = Rig::with_synth();
+    rig.screen = vec2(390.0, 1000.0);
+    rig.app.navigate(Nav::Open(Overlay::Rack(1)));
+    for _ in 0..14 {
+        rig.frame(vec![]);
+    }
+    let handle = Id::new(("rack", 1usize)).with("rack sheet");
+    let bar = |rig: &Rig| rig.ctx.read_response(handle).expect("the handle").rect;
+    let top = bar(&rig).top();
+    assert!(top < 1.0, "it opens full: {top}");
+    // Pulled down a good third and let go at rest.
+    let from = bar(&rig).center();
+    rig.press(from);
+    for k in 1..=10 {
+        rig.drag_to(from + vec2(0.0, 25.0 * k as f32));
+    }
+    for _ in 0..5 {
+        rig.frame(vec![]);
+    }
+    let under = bar(&rig).center().y - from.y;
+    assert!(
+        (under - 250.0).abs() < 2.0,
+        "it stays under the finger: {under}"
+    );
+    rig.release(from + vec2(0.0, 250.0));
+    for _ in 0..14 {
+        rig.frame(vec![]);
+    }
+    assert!(rig.app.settings.rack_half_open);
+    let half = bar(&rig).top();
+    assert!(half > 100.0 && half < 700.0, "half open: {half}");
+    assert_eq!(rig.overlays(), [Overlay::Rack(1)]);
+    // Down to the edge: closed, and it opens half the next time.
+    let from = bar(&rig).center();
+    rig.press(from);
+    for k in 1..=10 {
+        rig.drag_to(from + vec2(0.0, 45.0 * k as f32));
+    }
+    rig.release(from + vec2(0.0, 450.0));
+    for _ in 0..14 {
+        rig.frame(vec![]);
+    }
+    assert_eq!(rig.overlays(), []);
+    rig.app.navigate(Nav::Open(Overlay::Rack(1)));
+    for _ in 0..14 {
+        rig.frame(vec![]);
+    }
+    assert!((bar(&rig).top() - half).abs() < 1.0);
 }

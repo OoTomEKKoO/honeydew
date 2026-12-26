@@ -166,6 +166,10 @@ einholen. Der erste Prototyp einer UI-Änderung kann ausdrücklich unfertig sein
 `.github/workflows/ui-preview.yml` legt die PNGs als Artifact `ui-preview` ab. Grenzen: Knob-Ringe und manche Striche sehen
 im Bild anders aus als auf dem Handy; Layout, Abstände, Texte und Farben stimmen.
 
+## Gestaltungsregeln
+
+**`DESIGN.md` vor jedem neuen Entwurf und jeder UI-Änderung lesen** (Maßstab ist der Drum-Editor; keine frei schwebenden Leisten oder Tasten).
+
 ## Stand und Roadmap
 
 Der Plan in Kategorien (offen, erledigt, Ideen-Parkplatz) steht in **`ROADMAP.md`**. Siehe **`FORK_STATUS.md`** (Abschnitt 0 genügt für den Start; Verlauf/Erledigtes liegt in `FORK_ARCHIV.md`, nur bei Bedarf lesen) (Stand, Entscheidungen, nächste Schritte, Rückmeldungen). Zu Beginn jeder Sitzung zuerst lesen und

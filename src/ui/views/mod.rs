@@ -584,6 +584,8 @@ pub struct Slots {
     pub lemon_editor: lemon_editor::State,
     /// `Import MIDI Tracks`' picker.
     pub midi_picker: midi_picker::State,
+    /// The one height every editor opens at in the app's housing, in points ([`crate::ui::split::HOME_SHARE`]).
+    pub home_h: Option<f32>,
 }
 
 impl Slots {
@@ -618,6 +620,33 @@ impl Slots {
             LaneKind::Audio => {
                 (self.audio_editor.clips).insert(key.channel, (key.lane, key.id));
             }
+        }
+    }
+
+    /// Folds every editor's block down to its tabs, at once: an editor opens on its grid.
+    pub(crate) fn fold_blocks(&mut self) {
+        self.piano_roll.block.fold();
+        self.audio_editor.editor.block.fold();
+        self.drum_editor.fold();
+    }
+
+    /// How high editor `view` wants to stand with its block, in points: its rows and the whole block (`styled`: the app's
+    /// look, where the piano roll has one). `None`: it takes any height.
+    pub(crate) fn fit_height(
+        &self,
+        view: View,
+        song: &Song,
+        m: &crate::metrics::Metrics,
+        styled: bool,
+    ) -> Option<f32> {
+        if self.home_h.is_some() && !matches!(view, View::Playlist | View::Mixer) {
+            return self.home_h;
+        }
+        match view {
+            View::DrumEditor(c) => Some(self.drum_editor.fit_height(song, c, m)),
+            View::AudioEditor(_) if styled => Some(m.u(crate::ui::audio_editor::deck::BLOCK_FIT)),
+            View::PianoRoll(_) if styled => Some(m.u(crate::ui::piano_roll::BLOCK_FIT)),
+            _ => None,
         }
     }
 

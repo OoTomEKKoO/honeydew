@@ -222,6 +222,10 @@ fn render_card(
 
 std::thread_local! {
     /// The page and the settings the next card is rendered with (a test sets them, the card takes them).
+    static PREVIEW_FLAGS: std::cell::RefCell<Vec<(&'static str, usize)>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// The names the rack gives the card, and the audio's analysis of each of its frames.
+    static PREVIEW_TEXTS: std::cell::RefCell<Vec<(u32, &'static str)>> = const { std::cell::RefCell::new(Vec::new()) };
+    static PREVIEW_FEED: std::cell::RefCell<Vec<Vec<f32>>> = const { std::cell::RefCell::new(Vec::new()) };
     static PREVIEW_STATE: std::cell::RefCell<(usize, Vec<(u32, f32)>)> = const { std::cell::RefCell::new((0, Vec::new())) };
 }
 
@@ -253,6 +257,14 @@ fn render_card_w(
         state.tab = tab;
         state.settings.extend(settings);
     });
+    PREVIEW_FLAGS.with(|p| state.flags.extend(p.borrow().iter().copied()));
+    PREVIEW_TEXTS.with(|p| {
+        let texts = p.borrow();
+        state
+            .texts
+            .extend(texts.iter().map(|&(id, t)| (id, t.to_owned())));
+    });
+    let feed = PREVIEW_FEED.with(|p| p.borrow().clone());
     let mut rig = Offscreen::with_app_font();
     rig.ctx.set_pixels_per_point(1.0);
     rig.scale_percent = UI_SCALE_PERCENT;
@@ -260,7 +272,7 @@ fn render_card_w(
     rig.screen = Rect::from_min_size(pos2(0.0, 0.0), vec2(w as f32, h as f32));
     let mut canvas = Canvas::new(w, h);
     // Two frames: the first lays the fonts out, the second paints with the atlas in place.
-    for _ in 0..3 {
+    for frame in 0..feed.len().max(3) {
         // A knob held down in every pass: the card shows what it does.
         state.held = touched;
         let out = rig.full_frame(Vec::new(), &mut |ui, cx| {
@@ -276,6 +288,9 @@ fn render_card_w(
                     egui::FontId::proportional(u * 0.6),
                     Color32::BLACK,
                 );
+            }
+            if let Some(slab) = feed.get(frame) {
+                panels::post_feed(ui, module.instance_id, Some((Default::default(), slab)));
             }
             let _ = panels::show(ui, cx, panel, module, &mut state, content, HEADER);
         });
@@ -548,191 +563,6 @@ fn the_dual_filter_overlays_are_written_as_pictures() {
             None,
         );
     }
-}
-
-/// The rack's navigator bar (design stage) over a stylised rack: cards as plain frames, a transport strip under it with the
-/// navigator button lit. `current` is the pill of the card the rack is on; folded modules are outlines.
-fn render_rack_navigator(name: &str, modules: &[u16], anchor: usize, off: &[usize]) {
-    use crate::ui::rack_navigator::{self as nav, Pill};
-    let m = Metrics::from_pixels_per_point(1.0, UI_SCALE_PERCENT);
-    let u = m.u_px();
-    let (w, h) = (
-        (CARD_WIDTH_U * u + 2.0 * MARGIN) as usize,
-        (21.6 * u + 2.0 * MARGIN) as usize,
-    );
-    let area = Rect::from_min_size(pos2(MARGIN, MARGIN), vec2(CARD_WIDTH_U * u, 18.0 * u));
-    let transport = Rect::from_min_size(area.left_bottom(), vec2(area.width(), 3.5 * u));
-    let codes = modules;
-    let pills: Vec<Pill> = codes
-        .iter()
-        .enumerate()
-        .map(|(i, &id)| Pill {
-            code: nav::code(id),
-            enabled: !off.contains(&i),
-            anchor: i == anchor,
-        })
-        .collect();
-    let mut rig = Offscreen::with_app_font();
-    rig.ctx.set_pixels_per_point(1.0);
-    rig.scale_percent = UI_SCALE_PERCENT;
-    rig.theme_id = THEME_ID;
-    rig.screen = Rect::from_min_size(pos2(0.0, 0.0), vec2(w as f32, h as f32));
-    let mut canvas = Canvas::new(w, h);
-    for _ in 0..3 {
-        let out = rig.full_frame(Vec::new(), &mut |ui, cx| {
-            let painter = ui.painter().clone();
-            // Three cards of the rack, the middle one cut by the transport.
-            let mut top = area.top() + 0.4 * u;
-            for (k, title) in ["Wavetable Osc", "Dual Filter", "Reverb"]
-                .iter()
-                .enumerate()
-            {
-                let card = Rect::from_min_size(
-                    pos2(area.left() + 0.4 * u, top),
-                    vec2(
-                        area.width() - 0.8 * u,
-                        if k == 1 { 9.0 * u } else { 6.5 * u },
-                    ),
-                );
-                painter.rect_filled(card, CARD_RADIUS, CARD);
-                let head = Rect::from_min_size(card.min, vec2(card.width(), 1.5 * u));
-                painter.rect_filled(head, CARD_RADIUS, HEADER);
-                painter.text(
-                    head.center(),
-                    egui::Align2::CENTER_CENTER,
-                    *title,
-                    egui::FontId::proportional(u * 0.6),
-                    Color32::BLACK,
-                );
-                top = card.bottom() + 0.4 * u;
-            }
-            crate::ui::main_screen::preview_transport(ui, cx, transport, true);
-            let bar = nav::bar_rect(area, cx.m);
-            nav::draw(ui, cx, bar, &pills, HEADER, None);
-        });
-        canvas.textures(&out);
-        canvas = {
-            let mut next = Canvas {
-                px: Canvas::new(w, h).px,
-                ..canvas
-            };
-            next.paint(&rig.ctx, out);
-            next
-        };
-    }
-    println!("preview written: {}", canvas.save(name).display());
-}
-
-#[test]
-fn the_rack_navigator_is_written_as_pictures() {
-    let few = [29, 3, 6, 9, 1011, 1013, 12, 11, 5, 1010];
-    let many = [
-        29, 3, 6, 9, 1011, 1013, 12, 11, 5, 1010, 4, 8, 14, 13, 41, 46, 36, 33, 24, 26,
-    ];
-    render_rack_navigator("rack_navigator_top", &few, 0, &[]);
-    render_rack_navigator("rack_navigator_scrolled", &few, 4, &[2, 8]);
-    render_rack_navigator("rack_navigator_many", &many, 9, &[2, 12]);
-}
-
-/// The transport's steppers in the timeline (design stage): the playlist's view jumps one view-width to the left or right,
-/// zoom and rows unchanged. A stylised playlist with the current view, and the view a tap on ▶ goes to.
-#[test]
-fn the_timeline_steppers_are_written_as_a_picture() {
-    let m = Metrics::from_pixels_per_point(1.0, UI_SCALE_PERCENT);
-    let u = m.u_px();
-    let (w, h) = (
-        (CARD_WIDTH_U * u + 2.0 * MARGIN) as usize,
-        (21.6 * u + 2.0 * MARGIN) as usize,
-    );
-    let area = Rect::from_min_size(pos2(MARGIN, MARGIN), vec2(CARD_WIDTH_U * u, 18.0 * u));
-    let transport = Rect::from_min_size(area.left_bottom(), vec2(area.width(), 3.5 * u));
-    let mut rig = Offscreen::with_app_font();
-    rig.ctx.set_pixels_per_point(1.0);
-    rig.scale_percent = UI_SCALE_PERCENT;
-    rig.theme_id = THEME_ID;
-    rig.screen = Rect::from_min_size(pos2(0.0, 0.0), vec2(w as f32, h as f32));
-    let mut canvas = Canvas::new(w, h);
-    for _ in 0..3 {
-        let out = rig.full_frame(Vec::new(), &mut |ui, cx| {
-            let painter = ui.painter().clone();
-            // The whole song as a strip of bars (four lanes of clips), twice the view's width and a bit more.
-            let lanes = 4;
-            let lane_h = 3.2 * u;
-            let colors = [
-                Color32::from_rgb(236, 90, 40),
-                Color32::from_rgb(46, 120, 160),
-                Color32::from_rgb(120, 170, 60),
-                Color32::from_rgb(190, 70, 130),
-            ];
-            let view_w = area.width() * 0.5;
-            let left = area.left() + 0.4 * u;
-            for (lane, color) in colors.iter().enumerate().take(lanes) {
-                let y = area.top() + 1.0 * u + lane as f32 * (lane_h + 0.3 * u);
-                painter.rect_filled(
-                    Rect::from_min_size(pos2(area.left(), y), vec2(area.width(), lane_h)),
-                    0.0,
-                    Color32::from_rgb(28, 30, 38),
-                );
-                for k in 0..6 {
-                    let x = left + (k as f32 * 0.17 + lane as f32 * 0.03) * area.width();
-                    painter.rect_filled(
-                        Rect::from_min_size(
-                            pos2(x, y + 0.3 * u),
-                            vec2(0.13 * area.width(), lane_h - 0.6 * u),
-                        ),
-                        6.0,
-                        color.gamma_multiply(0.7),
-                    );
-                }
-            }
-            // The current view and the one a tap on the right arrow reaches: the same size, side by side.
-            let band = Rect::from_min_size(
-                pos2(area.left() + 0.2 * u, area.top() + 0.5 * u),
-                vec2(view_w - 0.4 * u, 4.0 * (lane_h + 0.3 * u) + 0.6 * u),
-            );
-            painter.rect_stroke(
-                band,
-                8.0,
-                egui::Stroke::new(3.0_f32, Color32::WHITE),
-                egui::StrokeKind::Inside,
-            );
-            painter.text(
-                band.left_top() + vec2(0.5 * u, 0.2 * u),
-                egui::Align2::LEFT_TOP,
-                "view now",
-                egui::FontId::proportional(u * 0.5),
-                Color32::WHITE,
-            );
-            let next = band.translate(vec2(view_w, 0.0));
-            painter.rect_stroke(
-                next,
-                8.0,
-                egui::Stroke::new(2.0_f32, Color32::from_gray(150)),
-                egui::StrokeKind::Inside,
-            );
-            painter.text(
-                next.left_top() + vec2(0.5 * u, 0.2 * u),
-                egui::Align2::LEFT_TOP,
-                "after a tap on >",
-                egui::FontId::proportional(u * 0.5),
-                Color32::from_gray(170),
-            );
-            crate::ui::main_screen::preview_transport(ui, cx, transport, false);
-        });
-        canvas.textures(&out);
-        canvas = {
-            let mut next = Canvas {
-                px: Canvas::new(w, h).px,
-                ..canvas
-            };
-            next.paint(&rig.ctx, out);
-            next
-        };
-    }
-    println!(
-        "preview written: {}",
-        canvas.save("timeline_steppers").display()
-    );
 }
 
 /// DRAFT of the Random modulator (derived from the MSEG's card): the same layout, but the curve window is a live
@@ -2959,9 +2789,10 @@ fn the_polyrhythm_clip_is_written_as_pictures() {
     }
 }
 
-/// The real step sequencer with the SEQ strip up, LANE and RANDOM open, and the Snare on a length of its own (7 steps).
+/// The real step sequencer on a phone held upright, with each page of its lower block, and the Snare on a length of its own
+/// (7 steps).
 #[test]
-fn the_real_seq_strip_is_written_as_a_picture() {
+fn the_step_sequencers_pages_are_written_as_pictures() {
     use crate::song::{ChannelKind, Event, LaneKind, Song};
     let mut song = Song::default();
     song.add_channel(ChannelKind::Drums);
@@ -2982,7 +2813,7 @@ fn the_real_seq_strip_is_written_as_a_picture() {
                 pos: s * 32,
                 len_beats: 0.25,
                 pad: pad as u8,
-                velocity: 200,
+                velocity: [250, 130, 190, 90][(s as usize / 2 + pad) % 4],
                 pan: 127,
                 value: Event::DEFAULT_PITCH,
                 repeat: 0,
@@ -2991,46 +2822,137 @@ fn the_real_seq_strip_is_written_as_a_picture() {
     }
     crate::ui::step_seq::edit::set_cycle(clip, 1, 7, 0, crate::song::TimeSig::default());
     let id = clip.id;
-    let mut view = crate::ui::step_seq::StepSeqView::default();
-    (view.lane, view.clip, view.selected) = (lane, Some(id), 1);
-    view.seq.open = true;
-    view.seq.cats = [true, false, true, true, true, false];
-    // Real strip height 2.9 U: the picture is a little taller than before.
+    use crate::ui::step_seq::deck::Page;
     let m = Metrics::from_pixels_per_point(1.0, UI_SCALE_PERCENT);
     let u = m.u_px();
-    let (w, h) = (
-        (40.0 * u + 2.0 * MARGIN) as usize,
-        (14.0 * u + 2.0 * MARGIN) as usize,
-    );
-    let area = Rect::from_min_size(pos2(MARGIN, MARGIN), vec2(40.0 * u, 14.0 * u));
-    let mut rig = Offscreen::with_app_font();
-    rig.ctx.set_pixels_per_point(1.0);
-    rig.scale_percent = UI_SCALE_PERCENT;
-    rig.theme_id = THEME_ID;
-    rig.screen = Rect::from_min_size(pos2(0.0, 0.0), vec2(w as f32, h as f32));
-    rig.ctx.options_mut(|o| o.warn_on_id_clash = false);
-    let mut canvas = Canvas::new(w, h);
-    for _ in 0..40 {
-        let out = rig.full_frame(Vec::new(), &mut |ui, cx| {
-            let mut child = ui.new_child(egui::UiBuilder::new().max_rect(area));
-            let _ = view.show(&mut child, cx, &song, 1, &DraftKit);
-            let ink = Color32::from_rgb(242, 44, 60);
-            view.graph_knob(&mut child, cx, area, ink, &mut 0.0);
-        });
-        canvas.textures(&out);
-        canvas = {
-            let mut next = Canvas {
-                px: Canvas::new(w, h).px,
-                ..canvas
+    let (w, h) = ((17.2 * u) as usize, (24.5 * u) as usize);
+    let area = Rect::from_min_size(pos2(0.0, 0.0), vec2(w as f32, h as f32));
+    for (name, page) in [
+        ("drums_sample", Page::Sample),
+        ("drums_groove", Page::Groove),
+        ("drums_values", Page::Values),
+        ("drums_plain", Page::Sample),
+        ("drums_curve", Page::Sample),
+    ] {
+        let mut view = crate::ui::step_seq::StepSeqView::default();
+        (view.lane, view.clip, view.selected) = (lane, Some(id), 2);
+        (view.deck.on, view.deck.page) = (true, page);
+        // A kit as people have it: samples of their own with long names, two of one kind, one from a named folder.
+        let mut kit = crate::song::DrumKit::default();
+        for (folder, sample) in [
+            ("My Samples", "TR8 Kick Deep Warehouse 04"),
+            ("Drum Samples/Snare", "808 Snare"),
+            ("My Samples", "Closed Hat Crispy Analog Take 12 (Processed)"),
+            ("Drum Samples/Clap", "808 Clap"),
+            ("My Samples", "Kick Layer Sub"),
+            ("Field Recordings", "Door 7"),
+        ] {
+            let slot = crate::song::SamplerSlot {
+                name: sample.to_owned(),
+                folder: folder.to_owned(),
+                ..Default::default()
             };
-            next.paint(&rig.ctx, out);
-            next
+            kit.insert_slot(kit.slots.len(), slot);
+        }
+        // Once with its envelope shaped, once as a new sample has it.
+        if name != "drums_plain" {
+            let slot = &mut kit.slots[2];
+            for (param, v) in [(6, 0.3), (7, 0.36), (8, 0.35), (9, 0.4), (10, 0.6)] {
+                slot.params[param] = v;
+            }
+        }
+        // Once with a finger on the decay's point: named, and `HOLD` its bend.
+        if name == "drums_curve" {
+            let slot = &mut kit.slots[2];
+            (slot.params[7], slot.params[9]) = (0.25, 0.0);
+            slot.file.curves = [0.8, 0.2, 0.5];
+        }
+        // Half a second of a noisy hit that dies away.
+        let mut seed = 1u32;
+        let hit = |i: usize| {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let noise = (seed >> 16) as f32 / 32768.0 - 1.0;
+            let t = i as f32 / 44100.0;
+            (0.7 * noise + 0.5 * (t * 1300.0).sin()) * (-9.0 * t).exp() * (t * 900.0).min(1.0)
         };
+        let data = honeydew_audio::sample::SampleData {
+            sample_rate: 44100,
+            left: (0..22050).map(hit).collect::<Vec<f32>>().into(),
+            right: None,
+            meta: Default::default(),
+        };
+        let wave = crate::sample_cache::Waveform::new(std::sync::Arc::new(data));
+        let mut drums = crate::ui::drums::DrumsState::default();
+        let mut rig = Offscreen::with_app_font();
+        rig.ctx.set_pixels_per_point(1.0);
+        rig.scale_percent = UI_SCALE_PERCENT;
+        rig.theme_id = THEME_ID;
+        rig.screen = area;
+        let mut canvas = Canvas::new(w, h);
+        for frame in 0..if name == "drums_curve" { 14 } else { 4 } {
+            let finger = pos2(500.0, 900.0);
+            let events = match (name, frame) {
+                ("drums_curve", 1) => vec![egui::Event::PointerMoved(finger)],
+                ("drums_curve", 2) => vec![egui::Event::PointerButton {
+                    pos: finger,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: Default::default(),
+                }],
+                _ => Vec::new(),
+            };
+            let out = rig.full_frame(events, &mut |ui, cx| {
+                let mut child = ui.new_child(egui::UiBuilder::new().max_rect(area));
+                let _ = view.show(&mut child, cx, &song, 1, &kit);
+                let Some(page) = view.deck.sample else {
+                    return;
+                };
+                let ink = crate::ui::drums::lane_color(&kit, 2);
+                let time = crate::ui::drums::WaveTime {
+                    window: 0.5,
+                    played: 0.5,
+                    age: 0.15,
+                };
+                let draw = |p: &egui::Painter,
+                            r: Rect,
+                            span: egui::Rangef,
+                            slot: &crate::song::SamplerSlot,
+                            look: &dyn Fn(f32) -> [f32; 2]| {
+                    crate::ui::graph_lane::gear_wave(
+                        p,
+                        r,
+                        span,
+                        (&wave, slot.file.reverse),
+                        ink,
+                        look,
+                        cx.m,
+                    );
+                };
+                let _ = crate::ui::drums::show_sample(
+                    &mut child,
+                    cx,
+                    page,
+                    &mut kit,
+                    2,
+                    &mut drums,
+                    ink,
+                    &[],
+                    time,
+                    draw,
+                );
+            });
+            canvas.textures(&out);
+            canvas = {
+                let mut next = Canvas {
+                    px: Canvas::new(w, h).px,
+                    ..canvas
+                };
+                next.paint(&rig.ctx, out);
+                next
+            };
+        }
+        println!("preview written: {}", canvas.save(name).display());
     }
-    println!(
-        "preview written: {}",
-        canvas.save("stepseq_real_strip").display()
-    );
 }
 
 /// A ring knob of the drafts: a thin track arc over 270°, the value arc in `ink`, the value inside, the name under it.
@@ -4430,141 +4352,2149 @@ fn the_real_trance_delay_card_is_written_as_pictures() {
     );
 }
 
-/// The real Sting card: the SEQ page compact and expanded, the SOUND page.
+/// The real Sting card: the roll over SOUND and FX with each picture chosen, the chain, a jump over three octaves, long
+/// notes, MAP.
 #[test]
 fn the_real_sting_card_is_written_as_pictures() {
-    let mut module = ModuleInstance::new(honeydew_audio::sting::STING, 4);
-    let set = |tab: usize, expand: bool| {
-        PREVIEW_STATE
-            .with(|p| *p.borrow_mut() = (tab, if expand { vec![(20, 1.0)] } else { Vec::new() }));
-    };
-    set(0, false);
-    module.params[honeydew_audio::sting::EXPAND_VIEW] = 0.0;
-    let height =
-        crate::panels::fx_sting_card_height(&module.params, PREVIEW_STATE.with(|p| p.borrow().0));
-    render_card("real_sting_seq", &mut module, "STING", height, None, None);
-    set(0, true);
-    module.params[honeydew_audio::sting::EXPAND_VIEW] = 1.0;
-    let height =
-        crate::panels::fx_sting_card_height(&module.params, PREVIEW_STATE.with(|p| p.borrow().0));
-    render_card(
-        "real_sting_expanded",
-        &mut module,
-        "STING",
-        height,
-        None,
-        None,
-    );
-    // The chain in place of the roll: A B A C FILL, then empty.
-    {
-        use honeydew_audio::sting as st;
-        let mut chained = module.clone();
-        chained.params[st::CHAIN_ON] = 1.0;
-        chained.params[st::CHAIN_VIEW] = 1.0;
-        for (i, e) in [1u8, 2, 1, 3, 5, 4, 4].iter().enumerate() {
-            st::set_chain_entry(&mut chained.params, i, *e);
-        }
-        set(0, true);
-        module.params[honeydew_audio::sting::EXPAND_VIEW] = 1.0;
-        let height = crate::panels::fx_sting_card_height(
-            &chained.params,
-            PREVIEW_STATE.with(|p| p.borrow().0),
-        );
-        render_card(
-            "real_sting_chain",
-            &mut chained,
-            "STING",
-            height,
-            None,
-            None,
-        );
-        // The same with EXPAND off: the card grows for the chain's grid.
-        chained.params[st::EXPAND_VIEW] = 0.0;
-        let height = crate::panels::fx_sting_card_height(
-            &chained.params,
-            PREVIEW_STATE.with(|p| p.borrow().0),
-        );
-        render_card(
-            "real_sting_chain_compact",
-            &mut chained,
-            "STING",
-            height,
-            None,
-            None,
-        );
-    }
-    // A few LFO routes, ties and a mapped FX target for the pictures.
     use honeydew_audio::sting as st;
-    module.params[st::LFO_AMT0] = 0.8; // CUTOFF
-    module.params[st::LFO_AMT0 + 4] = 0.3; // PW
-    module.params[st::LFO_SEL] = 0.0;
-    module.params[st::LFO_SHAPE] = 0.25;
-    module.params[st::LFO_SYNC] = 2.0 / 7.0;
-    module.params[st::TIE0] = st::tie_value(0b0000_0000_0100_1001);
+    let mut module = ModuleInstance::new(st::STING, 4);
+    let height = crate::panels::fx_sting_height();
+    let shot = |name: &str, module: &mut ModuleInstance, tab: usize, picture: usize, map: bool| {
+        let settings = if map { vec![(61, 1.0)] } else { Vec::new() };
+        PREVIEW_STATE.with(|p| *p.borrow_mut() = (tab, settings));
+        PREVIEW_FLAGS.with(|p| {
+            *p.borrow_mut() = vec![
+                ("sting sound picture", picture),
+                ("sting fx picture", picture),
+            ];
+        });
+        render_card(name, module, "STING", height, None, None);
+        PREVIEW_STATE.with(|p| *p.borrow_mut() = (0, Vec::new()));
+        PREVIEW_FLAGS.with(|p| p.borrow_mut().clear());
+    };
+    shot("real_sting_new", &mut module, 0, 0, false);
+    // A pattern over three octaves with a note of four steps, slides, ties and accents.
+    let step = |degree: u8, accent: bool, slide: bool| st::Step {
+        rest: false,
+        degree,
+        accent,
+        slide,
+    };
+    let mut wide = [st::Step::REST; st::STEPS];
+    for (k, held) in wide.iter_mut().enumerate().take(4) {
+        *held = step(0, k == 0, k == 3);
+    }
+    wide[4] = step(14, true, false);
+    wide[6] = step(20, false, true);
+    wide[7] = step(7, false, false);
+    wide[8] = step(7, false, false);
+    wide[10] = step(3, true, false);
+    wide[11] = step(4, false, false);
+    wide[13] = step(0, false, true);
+    wide[14] = step(10, true, false);
+    for (i, s) in wide.iter().enumerate() {
+        module.params[st::PATTERN0 + i] = st::encode(*s);
+    }
+    module.params[st::TIE0] = st::tie_value(0b0000_0100_1000_0111);
+    module.params[st::lfo_amt(0)] = 0.8;
+    module.params[st::lfo_amt(11)] = 0.3;
     module.params[st::DIST_MODE] = 0.4;
     module.params[st::RES_MODE] = 0.6;
     module.params[st::MOD_MODE] = 1.0 / 3.0;
-    set(1, false);
-    module.params[honeydew_audio::sting::EXPAND_VIEW] = 0.0;
-    let height =
-        crate::panels::fx_sting_card_height(&module.params, PREVIEW_STATE.with(|p| p.borrow().0));
-    render_card("real_sting_sound", &mut module, "STING", height, None, None);
-    set(2, false);
-    module.params[honeydew_audio::sting::EXPAND_VIEW] = 0.0;
-    let height =
-        crate::panels::fx_sting_card_height(&module.params, PREVIEW_STATE.with(|p| p.borrow().0));
-    render_card("real_sting_fx", &mut module, "STING", height, None, None);
-    // The places set by hand: Space first, then Drive twice in a row (the second with its own knobs); EXPAND on.
-    for (n, cat) in [3.0, 0.0, 0.0, 1.0].iter().enumerate() {
-        module.params[st::FX_SLOT0 + n] = cat / 3.0;
-    }
-    module.params[st::DRIVE_LP] = 0.25;
-    module.params[8] = 0.15;
-    module.params[st::FX_B0 + 3] = 0.4;
-    module.params[st::FX_B0 + 2] = 0.3;
-    for expand in [0.0, 1.0] {
-        module.params[st::EXPAND_VIEW] = expand;
-        let height = crate::panels::fx_sting_card_height(
-            &module.params,
-            PREVIEW_STATE.with(|p| p.borrow().0),
-        );
-        render_card(
-            if expand > 0.5 {
-                "real_sting_fx_stacked_expanded"
-            } else {
-                "real_sting_fx_stacked"
-            },
+    module.params[st::FX_ON] = 1.0;
+    for (k, name) in ["osc", "env", "filter", "lfo"].iter().enumerate() {
+        shot(
+            &format!("real_sting_sound_{name}"),
             &mut module,
-            "STING",
+            0,
+            k,
+            false,
+        );
+    }
+    shot("real_sting_map", &mut module, 0, 3, true);
+    for k in [0, 1, 4] {
+        shot(&format!("real_sting_fx_{k}"), &mut module, 1, k, false);
+    }
+    // The chain in place of the roll: A B A C FILL, then empty.
+    module.params[st::CHAIN_ON] = 1.0;
+    module.params[st::CHAIN_VIEW] = 1.0;
+    for (i, e) in [1u8, 2, 1, 3, 5, 4, 4].iter().enumerate() {
+        st::set_chain_entry(&mut module.params, i, *e);
+    }
+    shot("real_sting_chain", &mut module, 0, 0, false);
+}
+
+/// The Snake's snake crawls along `cells`, some frames on each.
+fn crawl(cells: &[usize]) {
+    let slab = |&cell: &usize| {
+        let mut slab = vec![0.0; honeydew_audio::analysis::SNAKE_LEN];
+        slab[..4].copy_from_slice(&[1.0, cell as f32, 1.0, cell as f32]);
+        std::iter::repeat_n(slab, 6)
+    };
+    PREVIEW_FEED.with(|p| *p.borrow_mut() = cells.iter().flat_map(slab).collect());
+}
+
+/// The Snake's card while it runs.
+#[test]
+fn the_real_snake_card_is_written_as_a_picture() {
+    use honeydew_audio::snake as s;
+    let mut module = ModuleInstance::new(s::SNAKE, 4);
+    module.params[s::STEP_ON + 9] = 0.0;
+    crawl(&[0, 1, 2, 3, 7, 6, 5]);
+    let height = crate::panels::BLOCK;
+    render_card("snake_notes", &mut module, "Snake", height, None, None);
+    PREVIEW_FEED.with(|p| p.borrow_mut().clear());
+}
+
+/// The Snake's MOD page with two targets, along a drawn way.
+#[test]
+fn the_real_snake_mod_page_is_written_as_a_picture() {
+    use honeydew_audio::snake as s;
+    let mut module = ModuleInstance::new(s::SNAKE, 4);
+    module.params[s::STEP_ON + 9] = 0.0;
+    let way = [0, 1, 5, 6, 2, 3, 7, 11, 10, 9, 13, 14, 4, 8, 12, 15];
+    for (i, cell) in way.into_iter().enumerate() {
+        module.params[s::WAY + i] = cell as f32 / 15.0;
+        let turn = i as f32 / 12.0 * std::f32::consts::TAU;
+        module.params[s::CUSTOM + cell] = 0.5 + 0.4 * turn.sin();
+    }
+    module.params[s::DRAWN] = 1.0;
+    module.params[s::STEPS] = 11.0 / 15.0;
+    module.params[s::PAGE] = s::menu_value(3);
+    module.params[s::MOD_AMOUNT] = 0.8;
+    module.params[s::MOD_AMOUNT_2] = 0.35;
+    module.params[s::GLIDE] = 0.4;
+    crawl(&way[..6]);
+    PREVIEW_TEXTS.with(|p| {
+        *p.borrow_mut() = vec![(9000, "Cutoff : Filter"), (9001, "Drive : Distortion")];
+    });
+    let height = crate::panels::BLOCK;
+    render_card("snake_mod", &mut module, "Snake", height, None, None);
+    PREVIEW_TEXTS.with(|p| p.borrow_mut().clear());
+    PREVIEW_FEED.with(|p| p.borrow_mut().clear());
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Draft: the "Flux" synth (working title) – a three-oscillator morphing synth, portrait layout. Pure painter drawing,
+// no module yet: the pictures are for talking the layout through with the owner before any engine code is written.
+// ---------------------------------------------------------------------------------------------------------------
+
+const FLUX_ORANGE: Color32 = Color32::from_rgb(236, 100, 52);
+const FLUX_CYAN: Color32 = Color32::from_rgb(70, 190, 230);
+const FLUX_VIOLET: Color32 = Color32::from_rgb(176, 120, 240);
+const FLUX_PANEL: Color32 = Color32::from_rgb(46, 50, 62);
+const FLUX_WELL: Color32 = Color32::from_rgb(28, 30, 38);
+
+/// A rect given in U relative to `o`.
+fn ur(o: Rect, u: f32, x: f32, y: f32, w: f32, h: f32) -> Rect {
+    Rect::from_min_size(o.min + vec2(x * u, y * u), vec2(w * u, h * u))
+}
+
+/// A rounded sub-panel with an optional title at its top left.
+fn flux_panel(p: &egui::Painter, u: f32, r: Rect, title: &str, lit: Option<Color32>) {
+    p.rect_filled(r, 0.5 * u, FLUX_PANEL);
+    if let Some(c) = lit {
+        p.rect_stroke(
+            r,
+            0.5 * u,
+            egui::Stroke::new(0.12 * u, c),
+            egui::StrokeKind::Inside,
+        );
+    }
+    if !title.is_empty() {
+        t(
+            p,
+            u,
+            r.min + vec2(0.5 * u, 0.6 * u),
+            egui::Align2::LEFT_CENTER,
+            title,
+            0.55,
+            Color32::from_gray(215),
+        );
+    }
+}
+
+/// A knob with its value arc (`val` 0..1), an optional modulation ring (`modr` = depth) and its label underneath.
+#[allow(clippy::too_many_arguments)]
+fn flux_knob(
+    p: &egui::Painter,
+    u: f32,
+    c: egui::Pos2,
+    r: f32,
+    val: f32,
+    label: &str,
+    ink: Color32,
+    modr: Option<f32>,
+) {
+    use std::f32::consts::PI;
+    let (a0, span) = (0.75 * PI, 1.5 * PI);
+    let arc = |from: f32, to: f32, rad: f32, col: Color32, w: f32| {
+        let n = 28;
+        let pts: Vec<_> = (0..=n)
+            .map(|i| {
+                let a = a0 + span * (from + (to - from) * i as f32 / n as f32);
+                c + vec2(a.cos(), a.sin()) * rad
+            })
+            .collect();
+        p.add(egui::Shape::line(pts, egui::Stroke::new(w, col)));
+    };
+    p.circle_filled(c, r * 0.78, Color32::from_rgb(58, 62, 76));
+    arc(0.0, 1.0, r, Color32::from_rgb(30, 32, 40), 0.2 * u);
+    arc(0.0, val, r, ink, 0.2 * u);
+    if let Some(d) = modr {
+        arc(
+            (val - d).max(0.0),
+            (val + d).min(1.0),
+            r + 0.28 * u,
+            FLUX_CYAN,
+            0.1 * u,
+        );
+    }
+    let a = a0 + span * val;
+    p.line_segment(
+        [
+            c + vec2(a.cos(), a.sin()) * r * 0.25,
+            c + vec2(a.cos(), a.sin()) * r * 0.72,
+        ],
+        egui::Stroke::new(0.14 * u, Color32::from_gray(235)),
+    );
+    t(
+        p,
+        u,
+        c + vec2(0.0, r + 0.75 * u),
+        egui::Align2::CENTER_CENTER,
+        label,
+        0.46,
+        Color32::from_gray(170),
+    );
+}
+
+/// A filled curve `f(x in 0..1) -> y in -1..1` inside `r`, with a soft fill towards the middle line.
+fn flux_curve(
+    p: &egui::Painter,
+    r: Rect,
+    ink: Color32,
+    f: &dyn Fn(f32) -> f32,
+    w: f32,
+    fill: bool,
+) {
+    let n = 160;
+    let mid = r.center().y;
+    let pt = |i: usize| {
+        let x = i as f32 / n as f32;
+        pos2(
+            r.min.x + r.width() * x,
+            mid - f(x).clamp(-1.0, 1.0) * r.height() * 0.44,
+        )
+    };
+    if fill {
+        for i in 0..=n {
+            let q = pt(i);
+            p.line_segment(
+                [q, pos2(q.x, mid)],
+                egui::Stroke::new(r.width() / n as f32 + 0.5, ink.gamma_multiply(0.22)),
+            );
+        }
+    }
+    p.add(egui::Shape::line(
+        (0..=n).map(pt).collect(),
+        egui::Stroke::new(w, ink),
+    ));
+}
+
+/// A morphing wave: sine at `shape` 0, towards saw/square with `shape`, bent by `warp` and `skew`.
+fn flux_wave(x: f32, warp: f32, shape: f32, skew: f32, fm: f32) -> f32 {
+    use std::f32::consts::TAU;
+    let ph = (x * 2.0 + skew * 0.4 * (x * TAU).sin() * 0.3).fract();
+    let ph = ph + warp * 0.12 * (ph * TAU * 2.0).sin() + fm * 0.18 * (ph * TAU * 3.0).sin();
+    let sine = (ph * TAU).sin();
+    let saw = 2.0 * ph.rem_euclid(1.0) - 1.0;
+    let sq = if ph.rem_euclid(1.0) < 0.5 { 0.8 } else { -0.8 };
+    let a = (shape * 2.0).min(1.0);
+    let b = (shape * 2.0 - 1.0).max(0.0);
+    (sine * (1.0 - a) + saw * a) * (1.0 - b) + sq * b
+}
+
+/// The five-tab strip under the preset bar; `on` is the lit tab.
+fn flux_tabs(p: &egui::Painter, u: f32, r: Rect, on: usize) {
+    let names = ["OSC", "MOD", "ENV", "FX", "GENES"];
+    let w = r.width() / names.len() as f32;
+    for (i, n) in names.iter().enumerate() {
+        let tr = Rect::from_min_size(r.min + vec2(w * i as f32, 0.0), vec2(w, r.height()));
+        let col = if i == on {
+            FLUX_ORANGE
+        } else {
+            Color32::from_gray(150)
+        };
+        t(p, u, tr.center(), egui::Align2::CENTER_CENTER, n, 0.62, col);
+        if i == on {
+            p.rect_filled(
+                Rect::from_min_size(
+                    pos2(tr.min.x + 0.4 * u, tr.max.y - 0.14 * u),
+                    vec2(w - 0.8 * u, 0.14 * u),
+                ),
+                0.07 * u,
+                FLUX_ORANGE,
+            );
+        }
+    }
+}
+
+/// Header + preset bar + tabs shared by both pictures; returns the y (in U) where the page starts.
+fn flux_head(p: &egui::Painter, u: f32, o: Rect, tab: usize) -> f32 {
+    t(
+        p,
+        u,
+        o.min + vec2(0.3 * u, 0.9 * u),
+        egui::Align2::LEFT_CENTER,
+        "FLUX",
+        1.15,
+        Color32::from_gray(240),
+    );
+    t(
+        p,
+        u,
+        o.min + vec2(o.width() - 0.3 * u, 0.9 * u),
+        egui::Align2::RIGHT_CENTER,
+        "WORKING TITLE",
+        0.5,
+        Color32::from_gray(120),
+    );
+    let bar = ur(o, u, 0.0, 1.9, 17.0, 1.5);
+    p.rect_filled(bar, 0.4 * u, FLUX_WELL);
+    t(
+        p,
+        u,
+        bar.center(),
+        egui::Align2::CENTER_CENTER,
+        "Sub Wobble / Default",
+        0.6,
+        Color32::from_gray(225),
+    );
+    for (x, s) in [(0.7, "<"), (16.3, ">")] {
+        t(
+            p,
+            u,
+            bar.min + vec2(x * u, 0.75 * u),
+            egui::Align2::CENTER_CENTER,
+            s,
+            0.7,
+            Color32::from_gray(170),
+        );
+    }
+    flux_tabs(p, u, ur(o, u, 0.0, 3.6, 17.0, 1.4), tab);
+    5.4
+}
+
+/// One oscillator's mini card on the right (`on` = the one in the big editor).
+fn flux_mini_osc(p: &egui::Painter, u: f32, r: Rect, n: usize, on: bool, warp: f32, fm: f32) {
+    flux_panel(
+        p,
+        u,
+        r,
+        &format!("OSC {n}"),
+        if on { Some(FLUX_ORANGE) } else { None },
+    );
+    let d = Rect::from_min_max(
+        r.min + vec2(0.4 * u, 1.3 * u),
+        r.max - vec2(0.4 * u, 1.9 * u),
+    );
+    p.rect_filled(d, 0.3 * u, FLUX_WELL);
+    flux_curve(
+        p,
+        d.shrink(0.2 * u),
+        FLUX_ORANGE,
+        &|x| flux_wave(x, warp, 0.35 + n as f32 * 0.1, 0.2, fm),
+        0.12 * u,
+        true,
+    );
+    // Level bar and on/off dot along the bottom.
+    let bar = Rect::from_min_size(
+        pos2(r.min.x + 0.5 * u, r.max.y - 1.0 * u),
+        vec2(r.width() - 1.0 * u, 0.28 * u),
+    );
+    p.rect_filled(bar, 0.14 * u, Color32::from_rgb(30, 32, 40));
+    p.rect_filled(
+        Rect::from_min_size(
+            bar.min,
+            vec2(bar.width() * (0.8 - 0.2 * n as f32 * 0.5), bar.height()),
+        ),
+        0.14 * u,
+        FLUX_ORANGE,
+    );
+}
+
+fn draft_flux_osc(name: &str) {
+    render_drawing(name, 17.0, 36.0, &|p, u, o| {
+        p.rect_filled(o.expand(0.5 * u), 0.8 * u, CARD);
+        let y0 = flux_head(p, u, o, 0);
+        let osc_h = 10.6;
+        // --- the big oscillator editor (OSC 1) and the two small ones, click one = it moves into the big area ---
+        let big = ur(o, u, 0.0, y0, 12.8, osc_h);
+        flux_panel(p, u, big, "OSC 1", None);
+        chip(
+            p,
+            u,
+            ur(o, u, 8.4, y0 + 0.2, 4.2, 0.95),
+            "WARP-FM  v",
+            false,
+            FLUX_ORANGE,
+        );
+        let d = ur(o, u, 0.4, y0 + 1.4, 12.0, 3.6);
+        p.rect_filled(d, 0.4 * u, FLUX_WELL);
+        flux_curve(
+            p,
+            d.shrink(0.3 * u),
+            FLUX_ORANGE,
+            &|x| flux_wave(x, 0.45, 0.3, 0.3, 0.3),
+            0.15 * u,
+            true,
+        );
+        let kx = |i: usize| o.min.x + (1.6 + 3.2 * i as f32) * u;
+        let (k1, k2) = (o.min.y + (y0 + 6.3) * u, o.min.y + (y0 + 9.0) * u);
+        for (i, (l, v, m)) in [
+            ("WARP", 0.45, Some(0.15)),
+            ("SHAPE", 0.3, None),
+            ("SKEW", 0.55, None),
+            ("INDEX", 0.4, Some(0.2)),
+        ]
+        .iter()
+        .enumerate()
+        {
+            flux_knob(p, u, pos2(kx(i), k1), 0.8 * u, *v, l, FLUX_ORANGE, *m);
+        }
+        // The second row: what FM needs – how much of OSC 2 and OSC 3 phase-modulates this one, plus level and tune.
+        for (i, (l, v, ink)) in [
+            ("FM <-2", 0.35, FLUX_VIOLET),
+            ("FM <-3", 0.0, FLUX_VIOLET),
+            ("LEVEL", 0.8, FLUX_ORANGE),
+            ("TUNE", 0.5, FLUX_ORANGE),
+        ]
+        .iter()
+        .enumerate()
+        {
+            flux_knob(p, u, pos2(kx(i), k2), 0.8 * u, *v, l, *ink, None);
+        }
+        flux_mini_osc(p, u, ur(o, u, 13.1, y0, 3.9, 5.1), 2, false, 0.5, 0.2);
+        flux_mini_osc(p, u, ur(o, u, 13.1, y0 + 5.5, 3.9, 5.1), 3, false, 0.2, 0.0);
+        // --- filters: two filters that morph between types, series/parallel, and the drive/noise stack ---
+        let y1 = y0 + osc_h + 0.4;
+        let fh = 7.6;
+        let fp = ur(o, u, 0.0, y1, 13.2, fh);
+        flux_panel(p, u, fp, "FILTERS", None);
+        chip(
+            p,
+            u,
+            ur(o, u, 7.0, y1 + 0.2, 2.7, 0.95),
+            "SERIES",
+            true,
+            FLUX_CYAN,
+        );
+        chip(
+            p,
+            u,
+            ur(o, u, 9.9, y1 + 0.2, 3.0, 0.95),
+            "PARALLEL",
+            false,
+            FLUX_CYAN,
+        );
+        let fd = ur(o, u, 0.4, y1 + 1.4, 12.4, 3.4);
+        p.rect_filled(fd, 0.4 * u, FLUX_WELL);
+        let bell = |x: f32, c: f32, w: f32| (-((x - c) / w).powi(2)).exp();
+        flux_curve(
+            p,
+            fd.shrink(0.2 * u),
+            FLUX_CYAN,
+            &|x| -0.9 + 1.7 * bell(x, 0.42, 0.2) + 0.4 * bell(x, 0.42, 0.05),
+            0.13 * u,
+            true,
+        );
+        flux_curve(
+            p,
+            fd.shrink(0.2 * u),
+            FLUX_ORANGE,
+            &|x| -0.9 + 1.5 * bell(x, 0.62, 0.17) + 0.3 * bell(x, 0.62, 0.04),
+            0.13 * u,
+            true,
+        );
+        let fy = o.min.y + (y1 + 5.9) * u;
+        for (i, (l, v, m)) in [
+            ("CUTOFF", 0.45, Some(0.18)),
+            ("RESO", 0.3, None),
+            ("MORPH", 0.6, None),
+            ("SPLIT", 0.5, None),
+        ]
+        .iter()
+        .enumerate()
+        {
+            flux_knob(
+                p,
+                u,
+                pos2(o.min.x + (1.7 + 3.2 * i as f32) * u, fy),
+                0.8 * u,
+                *v,
+                l,
+                FLUX_CYAN,
+                *m,
+            );
+        }
+        flux_panel(p, u, ur(o, u, 13.5, y1, 3.5, 3.7), "DRIVE", None);
+        flux_knob(
+            p,
+            u,
+            pos2(o.min.x + 15.25 * u, o.min.y + (y1 + 2.2) * u),
+            0.75 * u,
+            0.35,
+            "PRE",
+            FLUX_ORANGE,
+            None,
+        );
+        flux_panel(p, u, ur(o, u, 13.5, y1 + 3.9, 3.5, 3.7), "NOISE", None);
+        flux_knob(
+            p,
+            u,
+            pos2(o.min.x + 15.25 * u, o.min.y + (y1 + 6.1) * u),
+            0.75 * u,
+            0.2,
+            "COLOR",
+            FLUX_ORANGE,
+            None,
+        );
+        // --- envelopes and LFOs ---
+        let y2 = y1 + fh + 0.4;
+        let eh = 6.9;
+        let ep = ur(o, u, 0.0, y2, 8.4, eh);
+        flux_panel(p, u, ep, "", None);
+        for (i, n) in ["AMP", "FILT", "ENV 3"].iter().enumerate() {
+            chip(
+                p,
+                u,
+                ur(o, u, 0.3 + 2.7 * i as f32, y2 + 0.25, 2.5, 0.95),
+                n,
+                i == 0,
+                FLUX_CYAN,
+            );
+        }
+        let ed = ur(o, u, 0.4, y2 + 1.4, 7.6, 2.6);
+        p.rect_filled(ed, 0.4 * u, FLUX_WELL);
+        flux_curve(
+            p,
+            ed.shrink(0.2 * u),
+            FLUX_CYAN,
+            &|x| {
+                if x < 0.15 {
+                    -0.9 + 1.7 * x / 0.15
+                } else if x < 0.35 {
+                    0.8 - 0.5 * (x - 0.15) / 0.2
+                } else if x < 0.7 {
+                    0.3
+                } else {
+                    0.3 - 1.2 * (x - 0.7) / 0.3
+                }
+            },
+            0.13 * u,
+            true,
+        );
+        for (i, l) in ["ATK", "DEC", "SUS", "REL"].iter().enumerate() {
+            flux_knob(
+                p,
+                u,
+                pos2(
+                    o.min.x + (1.2 + 2.0 * i as f32) * u,
+                    o.min.y + (y2 + 5.4) * u,
+                ),
+                0.6 * u,
+                [0.1, 0.4, 0.6, 0.35][i],
+                l,
+                FLUX_CYAN,
+                None,
+            );
+        }
+        let lp = ur(o, u, 8.7, y2, 8.3, eh);
+        flux_panel(p, u, lp, "LFO 1", None);
+        chip(
+            p,
+            u,
+            ur(o, u, 13.6, y2 + 0.25, 3.1, 0.95),
+            "SYNC  v",
+            false,
+            FLUX_CYAN,
+        );
+        let ld = ur(o, u, 9.1, y2 + 1.4, 7.5, 2.6);
+        p.rect_filled(ld, 0.4 * u, FLUX_WELL);
+        flux_curve(
+            p,
+            ld.shrink(0.2 * u),
+            FLUX_CYAN,
+            &|x| (x * 5.0 * std::f32::consts::TAU).sin() * 0.8,
+            0.13 * u,
+            true,
+        );
+        for (i, l) in ["RATE", "DEPTH", "PHASE"].iter().enumerate() {
+            flux_knob(
+                p,
+                u,
+                pos2(
+                    o.min.x + (10.3 + 2.5 * i as f32) * u,
+                    o.min.y + (y2 + 5.4) * u,
+                ),
+                0.6 * u,
+                [0.4, 0.6, 0.2][i],
+                l,
+                FLUX_CYAN,
+                None,
+            );
+        }
+        // --- the Genes strip: the entry to the mutate page ---
+        let y3 = y2 + eh + 0.4;
+        let gp = ur(o, u, 0.0, y3, 17.0, 2.9);
+        flux_panel(p, u, gp, "", Some(FLUX_VIOLET));
+        t(
+            p,
+            u,
+            gp.min + vec2(0.6 * u, 1.45 * u),
+            egui::Align2::LEFT_CENTER,
+            "GENES",
+            0.7,
+            FLUX_VIOLET,
+        );
+        chip(
+            p,
+            u,
+            ur(o, u, 4.0, y3 + 0.7, 3.4, 1.5),
+            "PARENT",
+            false,
+            FLUX_VIOLET,
+        );
+        chip(
+            p,
+            u,
+            ur(o, u, 7.7, y3 + 0.7, 3.8, 1.5),
+            "MUTATE",
+            true,
+            FLUX_VIOLET,
+        );
+        flux_knob(
+            p,
+            u,
+            pos2(o.min.x + 13.3 * u, o.min.y + (y3 + 1.2) * u),
+            0.55 * u,
+            0.3,
+            "AMOUNT",
+            FLUX_VIOLET,
+            None,
+        );
+        t(
+            p,
+            u,
+            gp.max - vec2(0.5 * u, 1.45 * u),
+            egui::Align2::RIGHT_CENTER,
+            "OPEN >",
+            0.55,
+            Color32::from_gray(170),
+        );
+    });
+}
+
+fn draft_flux_genes(name: &str) {
+    render_drawing(name, 17.0, 36.0, &|p, u, o| {
+        p.rect_filled(o.expand(0.5 * u), 0.8 * u, CARD);
+        let y0 = flux_head(p, u, o, 4);
+        // Parent (the sound you keep) and the amount of change.
+        let pp = ur(o, u, 0.0, y0, 17.0, 5.2);
+        flux_panel(p, u, pp, "PARENT", Some(FLUX_VIOLET));
+        let pd = ur(o, u, 0.4, y0 + 1.2, 8.2, 3.6);
+        p.rect_filled(pd, 0.4 * u, FLUX_WELL);
+        flux_curve(
+            p,
+            pd.shrink(0.2 * u),
+            FLUX_ORANGE,
+            &|x| flux_wave(x, 0.45, 0.3, 0.3, 0.3),
+            0.12 * u,
+            false,
+        );
+        flux_curve(
+            p,
+            pd.shrink(0.2 * u),
+            FLUX_CYAN,
+            &|x| -0.9 + 1.5 * (-((x - 0.5) / 0.2).powi(2)).exp(),
+            0.1 * u,
+            false,
+        );
+        t(
+            p,
+            u,
+            pos2(o.min.x + 8.9 * u, o.min.y + (y0 + 1.7) * u),
+            egui::Align2::LEFT_CENTER,
+            "Sub Wobble",
+            0.6,
+            Color32::from_gray(225),
+        );
+        t(
+            p,
+            u,
+            pos2(o.min.x + 8.9 * u, o.min.y + (y0 + 2.5) * u),
+            egui::Align2::LEFT_CENTER,
+            "from preset, unsaved edits",
+            0.42,
+            Color32::from_gray(140),
+        );
+        chip(
+            p,
+            u,
+            ur(o, u, 8.9, y0 + 3.3, 3.6, 1.2),
+            "FROM SOUND",
+            false,
+            FLUX_VIOLET,
+        );
+        chip(
+            p,
+            u,
+            ur(o, u, 12.8, y0 + 3.3, 3.8, 1.2),
+            "FROM PRESET",
+            false,
+            FLUX_VIOLET,
+        );
+        // What may change: lock the groups that must stay.
+        let y1 = y0 + 5.6;
+        let lp = ur(o, u, 0.0, y1, 17.0, 3.2);
+        flux_panel(p, u, lp, "WHAT MAY CHANGE", None);
+        for (i, (n, on)) in [
+            ("OSC", true),
+            ("FILTER", true),
+            ("MOD", true),
+            ("ENV", false),
+            ("FX", false),
+        ]
+        .iter()
+        .enumerate()
+        {
+            chip(
+                p,
+                u,
+                ur(o, u, 0.4 + 3.3 * i as f32, y1 + 1.5, 3.1, 1.3),
+                n,
+                *on,
+                FLUX_VIOLET,
+            );
+        }
+        // Amount, mutate button, how wild.
+        let y2 = y1 + 3.6;
+        let ap = ur(o, u, 0.0, y2, 17.0, 4.2);
+        flux_panel(p, u, ap, "", None);
+        flux_knob(
+            p,
+            u,
+            pos2(o.min.x + 2.2 * u, o.min.y + (y2 + 1.8) * u),
+            1.0 * u,
+            0.35,
+            "AMOUNT",
+            FLUX_VIOLET,
+            None,
+        );
+        flux_knob(
+            p,
+            u,
+            pos2(o.min.x + 5.6 * u, o.min.y + (y2 + 1.8) * u),
+            1.0 * u,
+            0.6,
+            "SPREAD",
+            FLUX_VIOLET,
+            None,
+        );
+        chip(
+            p,
+            u,
+            ur(o, u, 8.2, y2 + 0.7, 8.4, 1.8),
+            "MUTATE  (4 children)",
+            true,
+            FLUX_VIOLET,
+        );
+        chip(
+            p,
+            u,
+            ur(o, u, 8.2, y2 + 2.6, 4.1, 1.2),
+            "SEED  v",
+            false,
+            FLUX_VIOLET,
+        );
+        chip(
+            p,
+            u,
+            ur(o, u, 12.5, y2 + 2.6, 4.1, 1.2),
+            "BREED A+B",
+            false,
+            FLUX_VIOLET,
+        );
+        // The children: tap = listen, hold = take it as the new parent, > = load into the synth.
+        let y3 = y2 + 4.6;
+        t(
+            p,
+            u,
+            pos2(o.min.x + 0.4 * u, o.min.y + (y3 + 0.5) * u),
+            egui::Align2::LEFT_CENTER,
+            "CHILDREN",
+            0.55,
+            Color32::from_gray(215),
+        );
+        for (i, (wv, sh, wp)) in [
+            (0.5, 0.4, 0.3),
+            (0.7, 0.2, 0.5),
+            (0.3, 0.6, 0.2),
+            (0.6, 0.5, 0.7),
+        ]
+        .iter()
+        .enumerate()
+        {
+            let (cx, cy) = ((i % 2) as f32 * 8.6, (i / 2) as f32 * 5.6);
+            let r = ur(o, u, cx, y3 + 1.1 + cy, 8.4, 5.3);
+            flux_panel(
+                p,
+                u,
+                r,
+                &format!("#{}", i + 1),
+                if i == 1 { Some(FLUX_ORANGE) } else { None },
+            );
+            let d = ur(o, u, cx + 0.3, y3 + 2.2 + cy, 7.8, 2.4);
+            p.rect_filled(d, 0.3 * u, FLUX_WELL);
+            flux_curve(
+                p,
+                d.shrink(0.15 * u),
+                FLUX_ORANGE,
+                &|x| flux_wave(x, *wv, *sh, *wp, 0.2),
+                0.11 * u,
+                true,
+            );
+            flux_curve(
+                p,
+                d.shrink(0.15 * u),
+                FLUX_CYAN,
+                &|x| -0.9 + 1.4 * (-((x - 0.3 - wp * 0.4) / 0.18).powi(2)).exp(),
+                0.09 * u,
+                false,
+            );
+            chip(
+                p,
+                u,
+                ur(o, u, cx + 0.3, y3 + 4.8 + cy, 3.6, 0.9),
+                "LISTEN",
+                false,
+                FLUX_VIOLET,
+            );
+            chip(
+                p,
+                u,
+                ur(o, u, cx + 4.3, y3 + 4.8 + cy, 3.8, 0.9),
+                "KEEP",
+                i == 1,
+                FLUX_VIOLET,
+            );
+        }
+        // History line: undo for experiments.
+        let y4 = y3 + 12.6;
+        let hp = ur(o, u, 0.0, y4, 17.0, 1.9);
+        flux_panel(p, u, hp, "", None);
+        t(
+            p,
+            u,
+            hp.min + vec2(0.5 * u, 0.95 * u),
+            egui::Align2::LEFT_CENTER,
+            "GEN 3",
+            0.6,
+            FLUX_VIOLET,
+        );
+        for i in 0..4 {
+            p.circle_filled(
+                pos2(
+                    o.min.x + (4.4 + 1.2 * i as f32) * u,
+                    o.min.y + (y4 + 0.95) * u,
+                ),
+                0.3 * u,
+                if i == 3 {
+                    FLUX_VIOLET
+                } else {
+                    Color32::from_gray(90)
+                },
+            );
+        }
+        chip(
+            p,
+            u,
+            ur(o, u, 10.2, y4 + 0.35, 3.0, 1.2),
+            "BACK",
+            false,
+            FLUX_VIOLET,
+        );
+        chip(
+            p,
+            u,
+            ur(o, u, 13.5, y4 + 0.35, 3.2, 1.2),
+            "APPLY",
+            true,
+            FLUX_ORANGE,
+        );
+    });
+}
+
+#[test]
+fn the_flux_synth_draft_is_written_as_pictures() {
+    draft_flux_osc("draft_flux_osc");
+    draft_flux_genes("draft_flux_genes");
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Draft: track groups (like Logic Pro), the tidied long-press menu and "Show hidden tracks". Pure painter drawing: it
+// shows the playlist's header column and clip area in the app's graphite look, no real song data.
+// ---------------------------------------------------------------------------------------------------------------
+
+const TG_DRUMS: Color32 = Color32::from_rgb(232, 96, 72);
+const TG_BASS: Color32 = Color32::from_rgb(156, 116, 236);
+const TG_LEAD: Color32 = Color32::from_rgb(70, 190, 230);
+const TG_FX: Color32 = Color32::from_rgb(110, 200, 130);
+const TG_DANGER: Color32 = Color32::from_rgb(240, 90, 80);
+
+/// A small round mute / solo chip in a header.
+fn tg_ms(p: &egui::Painter, u: f32, c: egui::Pos2, label: &str, on: bool, ink: Color32) {
+    let r = 0.62 * u;
+    p.circle_filled(
+        c,
+        r,
+        if on {
+            ink
+        } else {
+            Color32::from_rgb(58, 62, 76)
+        },
+    );
+    t(
+        p,
+        u,
+        c,
+        egui::Align2::CENTER_CENTER,
+        label,
+        0.5,
+        if on {
+            Color32::from_rgb(20, 20, 24)
+        } else {
+            Color32::from_gray(190)
+        },
+    );
+}
+
+/// A clip block in `r`, with a few bars drawn inside as its content.
+fn tg_clip(p: &egui::Painter, u: f32, r: Rect, ink: Color32, seed: usize) {
+    p.rect_filled(r, 0.3 * u, ink.gamma_multiply(0.55));
+    p.rect_stroke(
+        r,
+        0.3 * u,
+        egui::Stroke::new(0.06 * u, ink),
+        egui::StrokeKind::Inside,
+    );
+    let n = 9;
+    for i in 0..n {
+        let h = (0.2 + 0.6 * ((padlab_free_noise(seed * 31 + i)).abs())) * (r.height() - 0.8 * u);
+        let x = r.min.x + 0.4 * u + (r.width() - 0.8 * u) * i as f32 / n as f32;
+        p.rect_filled(
+            Rect::from_min_size(pos2(x, r.max.y - 0.4 * u - h), vec2(0.28 * u, h)),
+            0.1 * u,
+            Color32::from_white_alpha(150),
+        );
+    }
+}
+
+/// A deterministic noise in -1..1 for the clip content.
+fn padlab_free_noise(i: usize) -> f32 {
+    let mut x = (i as u32).wrapping_mul(2654435761).wrapping_add(777);
+    x ^= x >> 13;
+    x = x.wrapping_mul(0x5bd1e995);
+    x ^= x >> 15;
+    (x % 2000) as f32 / 1000.0 - 1.0
+}
+
+/// One normal track row: the icon cell in the channel colour, name, M / S, a small level bar, and its clips. `indent` is
+/// the group bracket's width on its left, in the group's colour.
+#[allow(clippy::too_many_arguments)]
+fn tg_track(
+    p: &egui::Painter,
+    u: f32,
+    o: Rect,
+    y: f32,
+    h: f32,
+    name: &str,
+    ink: Color32,
+    group: Option<Color32>,
+    clips: &[(f32, f32)],
+    muted: bool,
+) {
+    let hx = if group.is_some() { 0.35 } else { 0.0 };
+    if let Some(g) = group {
+        // The bracket: a bar in the group colour that runs through all the group's rows.
+        p.rect_filled(ur(o, u, 0.0, y, 0.14, h), 0.0, g);
+    }
+    let head = ur(o, u, hx + 0.1, y + 0.1, 7.1 - hx, h - 0.2);
+    p.rect_filled(head, 0.35 * u, FLUX_PANEL);
+    let cell = ur(o, u, hx + 0.1, y + 0.1, 1.9, h - 0.2);
+    p.rect_filled(
+        cell,
+        0.35 * u,
+        ink.gamma_multiply(if muted { 0.35 } else { 0.9 }),
+    );
+    t(
+        p,
+        u,
+        cell.center(),
+        egui::Align2::CENTER_CENTER,
+        &name[..1],
+        0.9,
+        Color32::from_rgb(24, 24, 28),
+    );
+    t(
+        p,
+        u,
+        pos2(head.min.x + 2.3 * u, head.center().y - 0.55 * u),
+        egui::Align2::LEFT_CENTER,
+        name,
+        0.58,
+        Color32::from_gray(if muted { 130 } else { 235 }),
+    );
+    tg_ms(
+        p,
+        u,
+        pos2(head.min.x + 2.9 * u, head.center().y + 0.65 * u),
+        "M",
+        muted,
+        Color32::from_rgb(240, 180, 60),
+    );
+    tg_ms(
+        p,
+        u,
+        pos2(head.min.x + 4.3 * u, head.center().y + 0.65 * u),
+        "S",
+        false,
+        FLUX_CYAN,
+    );
+    // The level meters, two thin bars at the cell's right edge.
+    for (i, v) in [0.6f32, 0.45].iter().enumerate() {
+        let x = cell.max.x - (0.5 - 0.22 * i as f32) * u;
+        p.rect_filled(
+            Rect::from_min_max(
+                pos2(x, cell.max.y - 0.3 * u - (h - 0.9) * u * v * 0.7),
+                pos2(x + 0.12 * u, cell.max.y - 0.3 * u),
+            ),
+            0.0,
+            Color32::from_black_alpha(120),
+        );
+    }
+    flux_knob(
+        p,
+        u,
+        pos2(head.max.x - 0.95 * u, head.center().y),
+        0.5 * u,
+        0.7,
+        "",
+        ink,
+        None,
+    );
+    let lane = ur(o, u, 7.4, y, 9.6, h);
+    p.rect_filled(lane, 0.0, Color32::from_rgb(34, 37, 46));
+    for (i, (cx, cw)) in clips.iter().enumerate() {
+        tg_clip(
+            p,
+            u,
+            ur(o, u, 7.5 + cx, y + 0.3, *cw, h - 0.6),
+            if muted { ink.gamma_multiply(0.4) } else { ink },
+            i + name.len(),
+        );
+    }
+}
+
+/// A group's header row, dressed like any other track (no tint): the colour cell with its letter and a tiny fold
+/// chevron, the name with the track count, the submix knob; no M / S under it. In the clip area a folded group
+/// shows a quiet preview of where its sub-tracks have clips, as thin bars in their own colours. `ring` is the drop
+/// hold: a loading ring around the cell while a dragged track waits to join.
+#[allow(clippy::too_many_arguments)]
+fn tg_group(
+    p: &egui::Painter,
+    u: f32,
+    o: Rect,
+    y: f32,
+    name: &str,
+    count: usize,
+    ink: Color32,
+    open: bool,
+    ring: Option<f32>,
+) {
+    let h = 2.4;
+    let head = ur(o, u, 0.1, y + 0.1, 7.1, h - 0.2);
+    p.rect_filled(head, 0.35 * u, FLUX_PANEL);
+    let cell = ur(o, u, 0.1, y + 0.1, 1.9, h - 0.2);
+    p.rect_filled(cell, 0.35 * u, ink.gamma_multiply(0.9));
+    t(
+        p,
+        u,
+        cell.center() + vec2(0.0, -0.1 * u),
+        egui::Align2::CENTER_CENTER,
+        &name[..1],
+        0.9,
+        Color32::from_rgb(24, 24, 28),
+    );
+    // The fold chevron: small, in the cell's lower right corner.
+    let c = cell.max - vec2(0.36 * u, 0.36 * u);
+    let r = 0.16 * u;
+    let tri = if open {
+        vec![
+            c + vec2(-r, -r * 0.5),
+            c + vec2(r, -r * 0.5),
+            c + vec2(0.0, r * 0.7),
+        ]
+    } else {
+        vec![
+            c + vec2(-r * 0.5, -r),
+            c + vec2(-r * 0.5, r),
+            c + vec2(r * 0.7, 0.0),
+        ]
+    };
+    p.add(egui::Shape::convex_polygon(
+        tri,
+        Color32::from_rgb(24, 24, 28),
+        egui::Stroke::NONE,
+    ));
+    t(
+        p,
+        u,
+        pos2(head.min.x + 2.3 * u, head.center().y - 0.4 * u),
+        egui::Align2::LEFT_CENTER,
+        name,
+        0.58,
+        Color32::from_gray(235),
+    );
+    t(
+        p,
+        u,
+        pos2(head.min.x + 2.3 * u, head.center().y + 0.55 * u),
+        egui::Align2::LEFT_CENTER,
+        &format!("{count} tracks"),
+        0.4,
+        Color32::from_gray(150),
+    );
+    flux_knob(
+        p,
+        u,
+        pos2(head.max.x - 0.95 * u, head.center().y),
+        0.42 * u,
+        0.62,
+        "",
+        ink,
+        None,
+    );
+    let lane = ur(o, u, 7.4, y, 9.6, h);
+    p.rect_filled(lane, 0.0, Color32::from_rgb(34, 37, 46));
+    if !open {
+        // Folded: three thin rows of bars, one per sub-track colour, each as high as a third of the lane.
+        let rows: [(Color32, &[(f32, f32)]); 3] = [
+            (TG_DRUMS, &[(0.1, 2.0), (2.6, 2.0), (5.1, 2.0), (7.6, 1.9)]),
+            (TG_BASS, &[(0.1, 4.4), (4.8, 4.4)]),
+            (TG_LEAD, &[(2.4, 3.4), (6.0, 3.4)]),
+        ];
+        let bh = (h - 0.6) / 3.0;
+        for (i, (col, bars)) in rows.iter().enumerate() {
+            for (x, w) in bars.iter() {
+                p.rect_filled(
+                    ur(o, u, 7.5 + x, y + 0.3 + bh * i as f32 + 0.06, *w, bh - 0.12),
+                    0.12 * u,
+                    col.gamma_multiply(0.85),
+                );
+            }
+        }
+    }
+    if let Some(f) = ring {
+        let c = cell.center();
+        p.circle_stroke(
+            c,
+            0.95 * u,
+            egui::Stroke::new(0.14 * u, Color32::from_white_alpha(40)),
+        );
+        let n = 24;
+        let pts: Vec<_> = (0..=(n as f32 * f) as usize)
+            .map(|i| {
+                let a = -std::f32::consts::FRAC_PI_2 + i as f32 / n as f32 * std::f32::consts::TAU;
+                c + vec2(a.cos(), a.sin()) * 0.7 * u
+            })
+            .collect();
+        p.add(egui::Shape::line(
+            pts,
+            egui::Stroke::new(0.18 * u, FLUX_CYAN),
+        ));
+    }
+}
+
+fn draft_groups(name: &str, drag: bool) {
+    render_drawing(name, 17.0, 25.0, &|p, u, o| {
+        p.rect_filled(o.expand(0.5 * u), 0.8 * u, CARD);
+        // The ruler row.
+        p.rect_filled(ur(o, u, 0.0, 0.0, 17.0, 1.6), 0.0, FLUX_WELL);
+        for i in 0..9 {
+            let x = 7.4 + 1.1 * i as f32;
+            p.line_segment(
+                [o.min + vec2(x * u, 0.9 * u), o.min + vec2(x * u, 1.6 * u)],
+                egui::Stroke::new(0.05 * u, Color32::from_gray(100)),
+            );
+            t(
+                p,
+                u,
+                o.min + vec2((x + 0.15) * u, 0.5 * u),
+                egui::Align2::LEFT_CENTER,
+                &(i + 1).to_string(),
+                0.42,
+                Color32::from_gray(150),
+            );
+        }
+        let mut y = 1.7;
+        tg_group(
+            p,
+            u,
+            o,
+            y,
+            "DRUMS",
+            3,
+            TG_DRUMS,
+            true,
+            if drag { Some(0.6) } else { None },
+        );
+        y += 2.4;
+        tg_track(
+            p,
+            u,
+            o,
+            y,
+            3.0,
+            "Kick",
+            TG_DRUMS,
+            Some(TG_DRUMS),
+            &[(0.1, 2.0), (2.6, 2.0), (5.1, 2.0), (7.6, 1.9)],
+            false,
+        );
+        y += 3.0;
+        tg_track(
+            p,
+            u,
+            o,
+            y,
+            3.0,
+            "Snare",
+            TG_DRUMS,
+            Some(TG_DRUMS),
+            &[(1.3, 2.0), (3.8, 2.0), (6.3, 2.0)],
+            false,
+        );
+        y += 3.0;
+        if drag {
+            // A track dragged between two group tracks: the gap opens, the group colour lights it, the finger holds the row.
+            p.rect_filled(
+                ur(o, u, 0.0, y, 17.0, 3.0),
+                0.0,
+                TG_DRUMS.gamma_multiply(0.12),
+            );
+            p.rect_stroke(
+                ur(o, u, 0.75, y + 0.2, 16.0, 2.6),
+                0.4 * u,
+                egui::Stroke::new(0.12 * u, FLUX_CYAN),
+                egui::StrokeKind::Inside,
+            );
+            t(
+                p,
+                u,
+                o.min + vec2(8.75 * u, (y + 1.5) * u),
+                egui::Align2::CENTER_CENTER,
+                "Hold on DRUMS to join",
+                0.62,
+                FLUX_CYAN,
+            );
+            p.rect_filled(ur(o, u, 0.0, y, 0.14, 3.0), 0.0, TG_DRUMS);
+        } else {
+            tg_track(
+                p,
+                u,
+                o,
+                y,
+                3.0,
+                "Hats",
+                TG_DRUMS,
+                Some(TG_DRUMS),
+                &[
+                    (0.1, 1.2),
+                    (1.5, 1.2),
+                    (2.9, 1.2),
+                    (4.3, 1.2),
+                    (5.7, 1.2),
+                    (7.1, 1.2),
+                ],
+                false,
+            );
+        }
+        y += 3.0;
+        // Closing cap of the bracket.
+        p.rect_filled(ur(o, u, 0.0, y - 0.1, 0.6, 0.1), 0.0, TG_DRUMS);
+        y += 0.1;
+        if drag {
+            // The lifted track floats over the rows under the finger.
+            let fl = ur(o, u, 0.4, y + 0.2, 7.6, 3.0);
+            p.rect_filled(
+                fl.translate(vec2(0.0, 0.2 * u)),
+                0.4 * u,
+                Color32::from_black_alpha(120),
+            );
+            p.rect_filled(fl, 0.4 * u, FLUX_PANEL);
+            p.rect_stroke(
+                fl,
+                0.4 * u,
+                egui::Stroke::new(0.12 * u, TG_BASS),
+                egui::StrokeKind::Inside,
+            );
+            p.rect_filled(ur(o, u, 0.4, y + 0.2, 1.9, 3.0), 0.4 * u, TG_BASS);
+            t(
+                p,
+                u,
+                o.min + vec2(3.0 * u, (y + 1.7) * u),
+                egui::Align2::LEFT_CENTER,
+                "Bass",
+                0.62,
+                Color32::from_gray(240),
+            );
+            y += 3.4;
+        } else {
+            tg_track(
+                p,
+                u,
+                o,
+                y,
+                3.0,
+                "Bass",
+                TG_BASS,
+                None,
+                &[(0.1, 4.4), (4.8, 4.4)],
+                false,
+            );
+            y += 3.0;
+        }
+        tg_track(
+            p,
+            u,
+            o,
+            y,
+            3.0,
+            "Lead",
+            TG_LEAD,
+            None,
+            &[(2.4, 3.4), (6.0, 3.4)],
+            true,
+        );
+        y += 3.0;
+        tg_group(p, u, o, y, "FX BUS", 3, TG_FX, false, None);
+        y += 2.4;
+        // The hidden-tracks bar: always at the foot of the playlist while something is hidden.
+        let bar = ur(o, u, 0.0, y + 0.5, 17.0, 1.7);
+        p.rect_filled(bar, 0.5 * u, FLUX_WELL);
+        t(
+            p,
+            u,
+            bar.min + vec2(0.7 * u, 0.85 * u),
+            egui::Align2::LEFT_CENTER,
+            "2 hidden tracks",
+            0.55,
+            Color32::from_gray(190),
+        );
+        chip(
+            p,
+            u,
+            ur(o, u, 11.6, y + 0.7, 2.6, 1.3),
+            "SHOW",
+            false,
+            FLUX_CYAN,
+        );
+        chip(
+            p,
+            u,
+            ur(o, u, 14.4, y + 0.7, 2.4, 1.3),
+            "ALL",
+            true,
+            FLUX_CYAN,
+        );
+    });
+}
+
+/// A popup menu column: `sections` of (title, items), an item is (label, state): 0 normal, 1 danger, 2 disabled, 3 more (>).
+fn tg_menu(p: &egui::Painter, u: f32, r: Rect, title: &str, sections: &[(&str, &[(&str, u8)])]) {
+    p.rect_filled(
+        r.translate(vec2(0.0, 0.25 * u)).expand(0.1 * u),
+        0.7 * u,
+        Color32::from_black_alpha(110),
+    );
+    p.rect_filled(r, 0.7 * u, Color32::from_rgb(52, 56, 70));
+    t(
+        p,
+        u,
+        r.min + vec2(0.7 * u, 0.9 * u),
+        egui::Align2::LEFT_CENTER,
+        title,
+        0.6,
+        Color32::from_gray(245),
+    );
+    let mut y = r.min.y + 1.8 * u;
+    for (si, (name, items)) in sections.iter().enumerate() {
+        if !name.is_empty() {
+            // A heading: a thin line above, a tinted band across the menu, the name small in accent colour.
+            p.line_segment(
+                [pos2(r.min.x, y), pos2(r.max.x, y)],
+                egui::Stroke::new(0.05 * u, Color32::from_gray(95)),
+            );
+            p.rect_filled(
+                Rect::from_min_max(pos2(r.min.x, y + 0.05 * u), pos2(r.max.x, y + 1.1 * u)),
+                0.0,
+                Color32::from_rgb(40, 43, 55),
+            );
+            t(
+                p,
+                u,
+                pos2(r.min.x + 0.7 * u, y + 0.6 * u),
+                egui::Align2::LEFT_CENTER,
+                &name.to_uppercase(),
+                0.4,
+                FLUX_ORANGE.gamma_multiply(0.9),
+            );
+            y += 1.2 * u;
+        } else if si > 0 {
+            y += 0.2 * u;
+        }
+        for (label, st) in items.iter() {
+            let col = match st {
+                1 => TG_DANGER,
+                2 => Color32::from_gray(110),
+                _ => Color32::from_gray(235),
+            };
+            t(
+                p,
+                u,
+                pos2(r.min.x + 0.9 * u, y + 0.7 * u),
+                egui::Align2::LEFT_CENTER,
+                label,
+                0.56,
+                col,
+            );
+            if *st == 3 {
+                t(
+                    p,
+                    u,
+                    pos2(r.max.x - 0.8 * u, y + 0.7 * u),
+                    egui::Align2::CENTER_CENTER,
+                    ">",
+                    0.6,
+                    Color32::from_gray(170),
+                );
+            }
+            y += 1.4 * u;
+        }
+    }
+}
+
+fn draft_group_menus(name: &str) {
+    render_drawing(name, 17.0, 30.4, &|p, u, o| {
+        p.rect_filled(o.expand(0.5 * u), 0.8 * u, Color32::from_rgb(26, 28, 34));
+        t(
+            p,
+            u,
+            o.min + vec2(0.3 * u, 0.5 * u),
+            egui::Align2::LEFT_CENTER,
+            "Long press on a track",
+            0.5,
+            Color32::from_gray(150),
+        );
+        t(
+            p,
+            u,
+            o.min + vec2(8.9 * u, 0.5 * u),
+            egui::Align2::LEFT_CENTER,
+            "Long press on a group",
+            0.5,
+            Color32::from_gray(150),
+        );
+        tg_menu(
+            p,
+            u,
+            ur(o, u, 0.0, 1.2, 8.4, 28.2),
+            "Snare",
+            &[
+                (
+                    "Track",
+                    &[
+                        ("Add track", 0),
+                        ("Collapse", 0),
+                        ("Hide track", 0),
+                        ("Delete track", 1),
+                    ],
+                ),
+                (
+                    "Group",
+                    &[
+                        ("Add to group", 3),
+                        ("Remove from DRUMS", 0),
+                        ("New group from track", 0),
+                    ],
+                ),
+                (
+                    "Channel",
+                    &[
+                        ("Channel settings", 0),
+                        ("Clone channel", 0),
+                        ("Insert channel", 0),
+                        ("More for drums", 3),
+                        ("Delete channel", 1),
+                    ],
+                ),
+                (
+                    "View",
+                    &[
+                        ("Show hidden tracks (2)", 0),
+                        ("Collapse all", 0),
+                        ("Expand all", 2),
+                    ],
+                ),
+            ],
+        );
+        tg_menu(
+            p,
+            u,
+            ur(o, u, 8.7, 1.2, 8.3, 17.8),
+            "DRUMS",
+            &[
+                (
+                    "Group",
+                    &[
+                        ("Rename", 0),
+                        ("Colour", 3),
+                        ("Add track to group", 0),
+                        ("Fold group", 0),
+                    ],
+                ),
+                (
+                    "Danger",
+                    &[("Ungroup (keep tracks)", 0), ("Delete group and tracks", 1)],
+                ),
+                (
+                    "View",
+                    &[("Show hidden tracks (2)", 0), ("Collapse all", 0)],
+                ),
+            ],
+        );
+        // The "Add to group" submenu, as it opens from the track menu.
+        tg_menu(
+            p,
+            u,
+            ur(o, u, 8.7, 19.6, 8.3, 7.6),
+            "Add to group",
+            &[("", &[("DRUMS", 0), ("FX BUS", 0), ("New group...", 0)])],
+        );
+        t(
+            p,
+            u,
+            o.min + vec2(8.9 * u, 28.2 * u),
+            egui::Align2::LEFT_CENTER,
+            "Tracks of a group always sit together.",
+            0.42,
+            Color32::from_gray(140),
+        );
+        t(
+            p,
+            u,
+            o.min + vec2(8.9 * u, 29.1 * u),
+            egui::Align2::LEFT_CENTER,
+            "Drop a track on a group header: a ring",
+            0.42,
+            Color32::from_gray(140),
+        );
+        t(
+            p,
+            u,
+            o.min + vec2(8.9 * u, 29.9 * u),
+            egui::Align2::LEFT_CENTER,
+            "fills for 1 s, then it joins.",
+            0.42,
+            Color32::from_gray(140),
+        );
+    });
+}
+
+#[test]
+fn the_track_group_draft_is_written_as_pictures() {
+    draft_groups("draft_groups", false);
+    draft_groups("draft_groups_drag", true);
+    draft_group_menus("draft_group_menus");
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Audio clip inspector drafts v2 (Bitwig-style, Build 3): the existing sample row under the transport bar gets tabs
+// (CLIP, WARP, FADE, SLICE) and the existing audio editor gets a GAIN lane, fade handles and slice markers.
+// ---------------------------------------------------------------------------------------------------------------
+
+const AU_INK: Color32 = Color32::from_rgb(70, 190, 230);
+const AU_FILL: Color32 = Color32::from_rgb(52, 56, 68);
+
+/// A pseudo waveform of `n` bars across `r`, shrinking under fades (`fade_in`, `fade_out`: shares of the width).
+fn au_wave(p: &egui::Painter, r: Rect, n: usize, ink: Color32, fade_in: f32, fade_out: f32) {
+    let w = r.width() / n as f32;
+    for i in 0..n {
+        let x = i as f32 / n as f32;
+        let env = (1.0 - (x * 6.0).fract()).powf(2.2) * 0.8 + 0.12;
+        let mut a = env * (((i * 7919) % 13) as f32 / 13.0 * 0.3 + 0.7);
+        if x < fade_in {
+            a *= x / fade_in;
+        }
+        if x > 1.0 - fade_out {
+            a *= (1.0 - x) / fade_out;
+        }
+        let h = (a * r.height() * 0.46).max(0.5);
+        p.rect_filled(
+            Rect::from_center_size(
+                pos2(r.min.x + (i as f32 + 0.5) * w, r.center().y),
+                vec2((w * 0.62).max(1.0), h * 2.0),
+            ),
+            w * 0.3,
+            ink,
+        );
+    }
+}
+
+/// One control of the sample row: a label line, a slider track with its fill (`from` to `to`, shares) and the value
+/// under it, as the existing row draws its sliders.
+fn au_slider(p: &egui::Painter, u: f32, r: Rect, label: &str, value: &str, from: f32, to: f32) {
+    t(
+        p,
+        u,
+        pos2(r.center().x, r.min.y + 0.3 * u),
+        egui::Align2::CENTER_CENTER,
+        label,
+        0.36,
+        Color32::from_gray(150),
+    );
+    let track = Rect::from_min_size(
+        pos2(r.min.x + 0.2 * u, r.min.y + 0.78 * u),
+        vec2(r.width() - 0.4 * u, 0.3 * u),
+    );
+    p.rect_filled(track, 0.15 * u, FLUX_WELL);
+    let (a, b) = (from.min(to), from.max(to));
+    p.rect_filled(
+        Rect::from_min_max(
+            pos2(track.min.x + track.width() * a, track.min.y),
+            pos2(track.min.x + track.width() * b, track.max.y),
+        ),
+        0.15 * u,
+        AU_INK,
+    );
+    p.circle_filled(
+        pos2(track.min.x + track.width() * to, track.center().y),
+        0.3 * u,
+        Color32::from_gray(235),
+    );
+    t(
+        p,
+        u,
+        pos2(r.center().x, r.max.y - 0.35 * u),
+        egui::Align2::CENTER_CENTER,
+        value,
+        0.45,
+        Color32::from_gray(235),
+    );
+}
+
+/// A round toggle disc with its label, as the row's REV and SYNC.
+fn au_disc(p: &egui::Painter, u: f32, r: Rect, label: &str, on: bool) {
+    let c = pos2(r.center().x, r.min.y + 0.75 * u);
+    p.circle_filled(c, 0.7 * u, if on { AU_INK } else { FLUX_WELL });
+    t(
+        p,
+        u,
+        pos2(r.center().x, r.max.y - 0.3 * u),
+        egui::Align2::CENTER_CENTER,
+        label,
+        0.38,
+        if on {
+            Color32::from_gray(240)
+        } else {
+            Color32::from_gray(160)
+        },
+    );
+}
+
+/// A small button of the row (a dropdown or an action): a pill with a caption on top and its text.
+fn au_pill(p: &egui::Painter, u: f32, r: Rect, label: &str, text: &str, ink: Option<Color32>) {
+    t(
+        p,
+        u,
+        pos2(r.center().x, r.min.y + 0.3 * u),
+        egui::Align2::CENTER_CENTER,
+        label,
+        0.36,
+        Color32::from_gray(150),
+    );
+    let pill = Rect::from_min_max(
+        pos2(r.min.x + 0.15 * u, r.min.y + 0.65 * u),
+        pos2(r.max.x - 0.15 * u, r.max.y - 0.1 * u),
+    );
+    p.rect_filled(pill, 0.4 * u, ink.unwrap_or(FLUX_WELL));
+    t(
+        p,
+        u,
+        pill.center(),
+        egui::Align2::CENTER_CENTER,
+        text,
+        0.45,
+        if ink.is_some() {
+            Color32::from_rgb(20, 20, 24)
+        } else {
+            Color32::from_gray(235)
+        },
+    );
+}
+
+/// The sample icon button (the row's first cell).
+fn au_pick(p: &egui::Painter, u: f32, r: Rect) {
+    p.circle_filled(
+        pos2(r.center().x, r.center().y),
+        0.7 * u,
+        Color32::from_gray(230),
+    );
+    au_wave(
+        p,
+        Rect::from_center_size(r.center(), vec2(0.9 * u, 0.7 * u)),
+        5,
+        Color32::from_rgb(40, 44, 54),
+        0.0,
+        0.0,
+    );
+}
+
+/// The tab strip above the row.
+fn au_tabs(p: &egui::Painter, u: f32, r: Rect, on: usize) {
+    p.rect_filled(r, 0.4 * u, FLUX_WELL);
+    let w = r.width() / 4.0;
+    for (i, l) in ["CLIP", "WARP", "FADE", "SLICE"].iter().enumerate() {
+        let c = Rect::from_min_size(pos2(r.min.x + w * i as f32, r.min.y), vec2(w, r.height()))
+            .shrink(0.1 * u);
+        if i == on {
+            p.rect_filled(c, 0.3 * u, AU_INK);
+        }
+        t(
+            p,
+            u,
+            c.center(),
+            egui::Align2::CENTER_CENTER,
+            l,
+            0.45,
+            if i == on {
+                Color32::from_rgb(20, 20, 24)
+            } else {
+                Color32::from_gray(200)
+            },
+        );
+    }
+}
+
+/// The inspector block (tabs and the control row) at `y` in `o`, showing tab `tab`; 3.5 U tall.
+fn au_inspector(p: &egui::Painter, u: f32, o: Rect, y: f32, tab: usize) {
+    let block = ur(o, u, 0.0, y, 17.0, 3.5);
+    p.rect_filled(block, 0.5 * u, FLUX_PANEL);
+    au_tabs(p, u, ur(o, u, 0.5, y + 0.2, 16.0, 1.0), tab);
+    let row = |x: f32, w: f32| ur(o, u, x, y + 1.4, w, 2.0);
+    // Cells in a 17 U row: pick 1.6, then slider cells of 2.9 U, discs of 1.7 U.
+    au_pick(p, u, row(0.3, 1.6));
+    match tab {
+        0 => {
+            au_slider(p, u, row(2.0, 3.0), "GAIN", "-2.5 dB", 0.0, 0.62);
+            au_slider(p, u, row(5.1, 3.0), "PAN", "center", 0.5, 0.5);
+            au_slider(p, u, row(8.2, 3.0), "PITCH", "+3 st", 0.5, 0.56);
+            au_slider(p, u, row(11.3, 3.0), "FINE", "-12 ct", 0.5, 0.45);
+            au_disc(p, u, row(14.4, 1.2), "REV", false);
+            au_pill(p, u, row(15.5, 1.5), "", "NORM", None);
+        }
+        1 => {
+            au_disc(p, u, row(2.0, 1.4), "WARP", true);
+            au_pill(p, u, row(3.5, 3.4), "MODE", "BEATS  v", None);
+            au_slider(p, u, row(7.0, 3.0), "SPEED", "1.00x", 0.5, 0.5);
+            au_pill(p, u, row(10.1, 2.6), "CLIP BPM", "120.0", None);
+            au_pill(p, u, row(12.8, 1.6), "", "x2  /2", None);
+            au_disc(p, u, row(14.5, 1.3), "SYNC", true);
+            au_pill(p, u, row(15.7, 1.2), "", "TAP", None);
+        }
+        2 => {
+            au_slider(p, u, row(2.0, 3.0), "FADE IN", "120 ms", 0.0, 0.2);
+            au_slider(p, u, row(5.1, 3.0), "FADE OUT", "450 ms", 0.0, 0.45);
+            au_pill(p, u, row(8.2, 2.4), "CURVE", "EXP  v", None);
+            au_disc(p, u, row(10.7, 1.6), "GAIN ENV", true);
+            au_slider(p, u, row(12.4, 3.0), "CLIP GAIN", "-2.5 dB", 0.0, 0.62);
+            au_pill(p, u, row(15.5, 1.5), "", "NORM", None);
+        }
+        _ => {
+            au_slider(p, u, row(2.0, 3.4), "SENSITIVITY", "62 %", 0.0, 0.62);
+            au_pill(p, u, row(5.5, 2.3), "", "DETECT", Some(AU_INK));
+            au_pill(p, u, row(7.9, 2.4), "GRID", "1/8  v", None);
+            au_pill(p, u, row(10.4, 1.8), "", "CLEAR", None);
+            au_pill(p, u, row(12.3, 2.3), "SLICE TO", "CLIPS", Some(FLUX_ORANGE));
+            au_pill(p, u, row(14.7, 2.2), "", "PADS", Some(FLUX_ORANGE));
+        }
+    }
+}
+
+/// The audio clip editor as it is (ruler, lane list, waveform), with the new GAIN lane, fade handles and slice
+/// markers; `tab` decides what the clip shows over its waveform.
+fn au_editor(p: &egui::Painter, u: f32, o: Rect, h: f32, tab: usize) {
+    p.rect_filled(ur(o, u, 0.0, 0.0, 17.0, 1.4), 0.0, FLUX_WELL);
+    for i in 0..8 {
+        t(
+            p,
+            u,
+            o.min + vec2((2.3 + 1.9 * i as f32) * u, 0.7 * u),
+            egui::Align2::LEFT_CENTER,
+            &(i + 1).to_string(),
+            0.4,
+            Color32::from_gray(150),
+        );
+    }
+    for (i, l) in ["VOL", "PAN", "SPEED", "GAIN"].iter().enumerate() {
+        let lit = (tab == 2 && i == 3) || (tab != 2 && i == 0);
+        let r = ur(o, u, 0.1, 1.6 + 1.5 * i as f32, 1.9, 1.3);
+        p.rect_filled(r, 0.3 * u, if lit { FLUX_ORANGE } else { AU_FILL });
+        t(
+            p,
+            u,
+            r.center(),
+            egui::Align2::CENTER_CENTER,
+            l,
+            0.38,
+            if lit {
+                Color32::from_rgb(20, 20, 24)
+            } else {
+                Color32::from_gray(210)
+            },
+        );
+    }
+    let wave = ur(o, u, 2.2, 1.5, 14.8, h - 1.5);
+    p.rect_filled(wave, 0.0, Color32::from_rgb(34, 37, 46));
+    let (fi, fo) = if tab == 2 { (0.12, 0.2) } else { (0.02, 0.04) };
+    au_wave(p, wave.shrink2(vec2(0.0, 0.3 * u)), 100, AU_INK, fi, fo);
+    if tab == 2 {
+        // Fade triangles with their handles at the clip's top corners, and the clip gain line.
+        let wi = wave.width() * fi;
+        let wo = wave.width() * fo;
+        p.add(egui::Shape::convex_polygon(
+            vec![
+                wave.left_top(),
+                pos2(wave.min.x + wi, wave.min.y),
+                wave.left_bottom(),
+            ],
+            Color32::from_black_alpha(90),
+            egui::Stroke::NONE,
+        ));
+        p.add(egui::Shape::convex_polygon(
+            vec![
+                pos2(wave.max.x - wo, wave.min.y),
+                wave.right_top(),
+                wave.right_bottom(),
+            ],
+            Color32::from_black_alpha(90),
+            egui::Stroke::NONE,
+        ));
+        for x in [wave.min.x + wi, wave.max.x - wo] {
+            p.circle_filled(
+                pos2(x, wave.min.y + 0.35 * u),
+                0.3 * u,
+                Color32::from_gray(240),
+            );
+        }
+        let pts: Vec<_> = [
+            (0.0f32, 0.9f32),
+            (fi, 0.2),
+            (0.55, 0.3),
+            (1.0 - fo, 0.2),
+            (1.0, 0.9),
+        ]
+        .iter()
+        .map(|(x, y)| {
+            pos2(
+                wave.min.x + x * wave.width(),
+                wave.min.y + y * wave.height() * 0.5 + 0.3 * u,
+            )
+        })
+        .collect();
+        p.add(egui::Shape::line(
+            pts.clone(),
+            egui::Stroke::new(0.12 * u, FLUX_ORANGE),
+        ));
+        for q in &pts[1..4] {
+            p.circle_filled(*q, 0.28 * u, FLUX_ORANGE);
+        }
+    }
+    if tab == 3 {
+        for x in [0.14f32, 0.28, 0.43, 0.57, 0.71, 0.86] {
+            let px = wave.min.x + x * wave.width();
+            p.line_segment(
+                [pos2(px, wave.min.y), pos2(px, wave.max.y)],
+                egui::Stroke::new(0.08 * u, FLUX_ORANGE),
+            );
+            p.circle_filled(pos2(px, wave.min.y + 0.3 * u), 0.24 * u, FLUX_ORANGE);
+        }
+    }
+    if tab == 1 {
+        // Warp markers on the ruler: the beat grid pinned to transients.
+        for x in [0.12f32, 0.3, 0.5, 0.74] {
+            let px = wave.min.x + x * wave.width();
+            p.add(egui::Shape::convex_polygon(
+                vec![
+                    pos2(px - 0.25 * u, o.min.y + 0.6 * u),
+                    pos2(px + 0.25 * u, o.min.y + 0.6 * u),
+                    pos2(px, o.min.y + 1.3 * u),
+                ],
+                FLUX_ORANGE,
+                egui::Stroke::NONE,
+            ));
+        }
+    }
+}
+
+/// The screen: the audio editor, the transport bar and the inspector under it, on tab `tab`.
+fn draft_audio_inspector(name: &str, tab: usize) {
+    render_drawing(name, 17.0, 22.2, &|p, u, o| {
+        p.rect_filled(o.expand(0.5 * u), 0.8 * u, CARD);
+        au_editor(p, u, o, 13.0, tab);
+        // The transport bar, as the app has it: a plain strip here.
+        let bar = ur(o, u, 0.0, 13.4, 17.0, 2.2);
+        p.rect_filled(bar, 0.5 * u, Color32::from_rgb(58, 62, 76));
+        for (i, l) in ["REV", "PLAY", "REC", "SNAP"].iter().enumerate() {
+            chip(
+                p,
+                u,
+                ur(o, u, 0.5 + 2.6 * i as f32, 13.7, 2.4, 1.6),
+                l,
+                i == 1,
+                AU_INK,
+            );
+        }
+        t(
+            p,
+            u,
+            o.min + vec2(16.5 * u, 14.5 * u),
+            egui::Align2::RIGHT_CENTER,
+            "120 BPM   1.1.1",
+            0.5,
+            Color32::from_gray(200),
+        );
+        // Where the keyboard is on other tracks: the sample row, now with tabs.
+        au_inspector(p, u, o, 16.0, tab);
+        t(
+            p,
+            u,
+            o.min + vec2(0.3 * u, 20.3 * u),
+            egui::Align2::LEFT_CENTER,
+            [
+                "CLIP: the sliders you know, plus FINE and NORM",
+                "WARP: mode, speed, clip BPM, sync, tap",
+                "FADE: fades, clip-gain envelope on its own GAIN lane",
+                "SLICE: detect onsets, move markers, cut to clips or pads",
+            ][tab],
+            0.42,
+            Color32::from_gray(150),
+        );
+    });
+}
+
+/// The four tab states of the row, side by side as strips.
+fn draft_audio_tabs(name: &str) {
+    render_drawing(name, 17.0, 16.0, &|p, u, o| {
+        p.rect_filled(o.expand(0.5 * u), 0.8 * u, CARD);
+        for tab in 0..4 {
+            au_inspector(p, u, o, 0.2 + 3.9 * tab as f32, tab);
+        }
+    });
+}
+
+#[test]
+fn the_audio_inspector_draft_is_written_as_pictures() {
+    for tab in 0..4 {
+        draft_audio_inspector(&format!("draft_audio_{tab}"), tab);
+    }
+    draft_audio_tabs("draft_audio_tabs");
+}
+
+/// Every module's card with its real panel, for looking over the whole system at once.
+#[test]
+fn every_module_card_is_written_as_a_picture() {
+    let ids = (0..=60u16).chain(1000..=1020);
+    for id in ids {
+        if panels::panel_for(id).is_none() {
+            continue;
+        }
+        let mut module = ModuleInstance::new(id, 3);
+        let height = crate::ui::rack::card_height(&module);
+        let name = crate::ui::rack::module_name(id).to_owned();
+        render_card(
+            &format!("all_{id:04}"),
+            &mut module,
+            &name,
             height,
             None,
             None,
         );
     }
-    module.params[st::EXPAND_VIEW] = 1.0;
-    PREVIEW_STATE.with(|p| *p.borrow_mut() = (1, vec![(20, 1.0), (61, 1.0)]));
-    let height =
-        crate::panels::fx_sting_card_height(&module.params, PREVIEW_STATE.with(|p| p.borrow().0));
-    render_card(
-        "real_sting_sound_expanded_map",
-        &mut module,
-        "STING",
-        height,
-        None,
-        None,
-    );
-    set(0, true);
-    module.params[honeydew_audio::sting::EXPAND_VIEW] = 1.0;
-    let height =
-        crate::panels::fx_sting_card_height(&module.params, PREVIEW_STATE.with(|p| p.borrow().0));
-    render_card(
-        "real_sting_expanded",
-        &mut module,
-        "STING",
-        height,
-        None,
-        None,
-    );
-    set(0, false);
-    module.params[honeydew_audio::sting::EXPAND_VIEW] = 0.0;
+}
+
+/// The real rack as it stands on a phone held upright: its strip, the cards' headers and what follows them.
+#[test]
+fn the_rack_is_written_as_pictures() {
+    use crate::song::{Channel, ChannelKind};
+    use crate::ui::rack::RackPanel;
+    // Name, modules, folded ones, height in U, scroll in U, page and picture of the Sting.
+    type Case = (&'static str, &'static [u16], &'static [usize], f32, f32);
+    let cases: [Case; 4] = [
+        ("rack_full", &[1017, 1013, 16, 12], &[], 28.0, 0.0),
+        ("rack_effects", &[1017, 1013, 16, 12, 8, 6], &[], 28.0, 27.4),
+        (
+            "rack_folded",
+            &[1017, 1013, 16, 12, 8],
+            &[0, 1, 2, 3, 4],
+            18.0,
+            0.0,
+        ),
+        ("rack_half", &[1013, 16], &[], 14.5, 0.0),
+    ];
+    for (name, types, folded, height, scroll) in cases {
+        let m = Metrics::from_pixels_per_point(1.0, UI_SCALE_PERCENT);
+        let u = m.u_px();
+        let mut channel = Channel::new("Lead".into(), ChannelKind::Instrument, 0.055);
+        channel.file.sends.push(Default::default());
+        for &t in types {
+            channel.rack.add(t);
+        }
+        for (i, module) in channel.rack.modules.iter_mut().enumerate() {
+            module.minimized = folded.contains(&i);
+            module.file.preset_name =
+                ["Acid Rain", "Warm Sweep", "Ping Pong", "Hall"][i % 4].into();
+        }
+        if let Some(module) = channel.rack.modules.get_mut(3) {
+            module.params[0] = 0.0;
+        }
+        let mut rack = RackPanel::default();
+        rack.sheet = true;
+        let screen = Rect::from_min_size(
+            pos2(0.0, 0.0),
+            vec2((17.2 * u).round(), (height * u).round()),
+        );
+        let (w, h) = (screen.width() as usize, screen.height() as usize);
+        let mut rig = Offscreen::with_app_font();
+        rig.ctx.set_pixels_per_point(1.0);
+        rig.scale_percent = UI_SCALE_PERCENT;
+        rig.theme_id = THEME_ID;
+        rig.screen = screen;
+        let mut canvas = Canvas::new(w, h);
+        for k in 0..5 {
+            // The first frame takes the channel over, at its top.
+            if k > 0 {
+                rack.preview_scroll(scroll * m.u(1.0));
+            }
+            let out = rig.full_frame(Vec::new(), &mut |ui, cx| {
+                let _ = rack.show(ui, cx, screen, 1, &mut channel);
+            });
+            canvas.textures(&out);
+            canvas = {
+                let mut next = Canvas {
+                    px: Canvas::new(w, h).px,
+                    ..canvas
+                };
+                next.paint(&rig.ctx, out);
+                next
+            };
+        }
+        println!("preview written: {}", canvas.save(name).display());
+    }
+}
+
+/// The Sting's lower block on its pages: what stands under the pictures.
+#[test]
+fn the_sting_pages_are_written_as_pictures() {
+    let pages = [("sting_env", 0, 1), ("sting_fx", 1, 0)];
+    for (name, tab, picture) in pages {
+        PREVIEW_STATE.with(|p| p.borrow_mut().0 = tab);
+        PREVIEW_FLAGS.with(|p| {
+            *p.borrow_mut() = vec![("sting sound picture", picture), ("sting fx picture", 0)];
+        });
+        let mut module = ModuleInstance::new(honeydew_audio::sting::STING, 3);
+        render_card(
+            name,
+            &mut module,
+            "Sting",
+            crate::panels::fx_sting_height(),
+            None,
+            None,
+        );
+    }
+    PREVIEW_STATE.with(|p| p.borrow_mut().0 = 0);
+    PREVIEW_FLAGS.with(|p| p.borrow_mut().clear());
+}
+
+/// The browser's player while its sample sounds: the bars glow where the sound is, with no line.
+#[test]
+fn the_browsers_player_is_written_as_a_picture_while_it_plays() {
+    use crate::ui::picker_preview::SampleStrip;
+    let rate = 44_100;
+    let left: Vec<f32> = (0..rate)
+        .map(|i| {
+            let t = i as f32 / rate as f32;
+            (t * 900.0).sin() * (-4.0 * ((t * 4.0) % 1.0)).exp()
+        })
+        .collect();
+    let wave = crate::sample_cache::Waveform::new(std::sync::Arc::new(
+        honeydew_audio::sample::SampleData {
+            sample_rate: rate,
+            left: left.into(),
+            right: None,
+            meta: Default::default(),
+        },
+    ));
+    let (w, h) = (860, 160);
+    let mut rig = Offscreen::with_app_font();
+    rig.ctx.set_pixels_per_point(1.0);
+    rig.scale_percent = UI_SCALE_PERCENT;
+    rig.theme_id = THEME_ID;
+    rig.screen = Rect::from_min_size(pos2(0.0, 0.0), vec2(w as f32, h as f32));
+    let mut strip = SampleStrip::new("Drum loop".into(), Some(wave));
+    let mut canvas = Canvas::new(w, h);
+    // Half a second of its second.
+    for _ in 0..31 {
+        let screen = rig.screen;
+        let out = rig.full_frame(Vec::new(), &mut |ui, cx| {
+            let mut theme = cx.theme.clone();
+            theme.options.roomy_menus = true;
+            let cx = &crate::ui::UiCtx {
+                theme: &theme,
+                ..*cx
+            };
+            strip.show(ui, cx, screen, egui::Id::new("player"));
+        });
+        canvas.textures(&out);
+        canvas = {
+            let mut next = Canvas {
+                px: Canvas::new(w, h).px,
+                ..canvas
+            };
+            next.paint(&rig.ctx, out);
+            next
+        };
+    }
+    assert!(strip.playing());
+    let path = canvas.save("browser_player");
+    println!("preview written: {}", path.display());
+    // The hit under the sound is brighter than the equal one still to come.
+    let light = |x0: usize, x1: usize| {
+        let sums = (x0..x1).flat_map(|x| (60..130).map(move |y| 4 * (y * w + x)));
+        let sums = sums.map(|at| (canvas.px[at..at + 3].iter()).map(|&v| u32::from(v)).sum());
+        sums.max().unwrap_or(0u32)
+    };
+    assert!(light(340, 385) > light(510, 555) + 60);
 }

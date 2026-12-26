@@ -6,6 +6,7 @@ use super::*;
 use crate::song::{DrumKit, Event, LaneKind, SamplerSlot};
 use crate::theme::channel_color;
 use crate::ui::drums::{self, Ctl};
+use crate::ui::step_seq::deck::Page;
 use honeydew_audio::drums::PadSample;
 
 /// A widget of the piano roll, of the step sequencer, of channel 1's drum editor, or of its strip `row`.
@@ -26,17 +27,17 @@ fn strip(row: usize, ctl: Ctl) -> egui::Id {
 /// there.
 const KEYBOARD: egui::Rect = egui::Rect::from_min_max(pos2(0.0, KEYS_TOP), pos2(1170.0, 540.0));
 fn pad(index: usize) -> Pos2 {
-    pad_in(crate::ui::keyboard_settings::PANEL_H, index)
+    pad_in(crate::ui::keyboard_settings::PANEL_H, 4, index)
 }
 
-/// The centre of pad `index` under a keyboard panel `panel_u` U tall, once it has its height. On the default 5 U
-/// panel only the first row (pads 0–6) is on the screen: the grid keeps its least size and overflows below.
-pub(super) fn pad_in(panel_u: f32, index: usize) -> Pos2 {
+/// The centre of pad `index` of a kit of `n` sounds under a keyboard panel `panel_u` U tall, once it has its height.
+pub(super) fn pad_in(panel_u: f32, n: usize, index: usize) -> Pos2 {
     let m = Metrics::from_pixels_per_point(1.0, DEFAULT_UI_SCALE);
     let screen = egui::Rect::from_min_size(Pos2::ZERO, vec2(1170.0, 540.0));
-    let keys = Regions::sized(screen, panel_u * U, 1, &m).keyboard;
+    let keys =
+        Regions::sized(screen, panel_u * U, crate::ui::main_screen::TRANSPORT_H, &m).keyboard;
     let area = crate::ui::keyboard_settings::pads_rect(keys, &m);
-    drums::pad_grid(area, 1170.0, U).centres[index]
+    drums::pad_centre(area, n, index, U)
 }
 
 /// The bottom editors' one close X (`ui::split::close_button`).
@@ -94,9 +95,12 @@ impl Rig {
     }
 
     /// The play box drawn with its centre in the band `ys` (a ruler): the playhead x it shows ([`r3`]) and its alpha
-    /// (`menuFill` at the fade's alpha).
+    /// (`menuFill` at the fade's alpha); on the playlist's marks, its handle.
     pub(super) fn play_box_in(&self, ys: std::ops::Range<f32>) -> Option<(f32, u8)> {
-        use crate::ui::timeline::testing::{play_boxes, playhead_x};
+        use crate::ui::timeline::testing::{handles, play_boxes, playhead_x};
+        if let Some((at, color)) = handles(&self.out.shapes).find(|h| ys.contains(&(h.0.y - 1.0))) {
+            return Some((r3(at.x), color.a()));
+        }
         play_boxes(&self.out.shapes)
             .find(|b| ys.contains(&b.rect.center().y))
             .map(|b| (r3(playhead_x(b.rect, U)), b.fill.a()))
@@ -173,6 +177,47 @@ impl Rig {
     }
 }
 
+/// Unfolds the drum editor's lower block at `page`, in either of its views.
+fn unfold(rig: &mut Rig, page: Page) {
+    let editor = &mut rig.app.slots.drum_editor;
+    for deck in [&mut editor.step.deck, &mut editor.grid.deck] {
+        (deck.page, deck.open) = (page, Some(true));
+    }
+    // The block slides open.
+    for _ in 0..40 {
+        rig.frame(vec![]);
+    }
+}
+
+/// The drum editor at every height its divider can give it, with each page of the lower block open, on a tall phone and in
+/// landscape, in both of its views: nothing in it needs room it may not have (pulled down to half the height, the sample
+/// window was lower than its labels and the app stopped).
+#[test]
+fn the_drum_editor_draws_at_every_height() {
+    for screen in [vec2(411.0, 891.0), vec2(1170.0, 540.0), vec2(891.0, 380.0)] {
+        for grid in [crate::song::DrumGrid::Steps, crate::song::DrumGrid::Notes] {
+            for page in [Page::Sample, Page::Groove, Page::Values] {
+                let mut rig = Rig::new();
+                rig.screen = screen;
+                rig.app.add_default_drums(0);
+                rig.app.song.channels[1].lanes[0].grid = grid;
+                rig.app.song_edited(SongEdit::Final, 0);
+                rig.edit(1);
+                rig.slide_split();
+                unfold(&mut rig, page);
+                for step in 0..=40 {
+                    let f = step as f32 / 40.0;
+                    (
+                        rig.app.main_screen.split.f,
+                        rig.app.main_screen.split.target,
+                    ) = (f, f);
+                    rig.frame(vec![]);
+                }
+            }
+        }
+    }
+}
+
 /// A Drums channel (1) whose kit has Kick, Snare, Hat and Clap, shown in its drum editor, with the audio
 /// started and an empty log.
 fn drum_rig() -> Rig {
@@ -200,12 +245,14 @@ fn drum_rig() -> Rig {
 }
 
 impl Rig {
-    /// Taps the drum editor's current row header, which folds its mixer in or out, and lets the fold finish.
-    fn fold_mixer(&mut self) {
-        let row = self.app.slots.drum_editor.step.selected;
-        self.click_id(egui::Id::new("step_seq").with(("row", row)));
-        self.frame(vec![]);
-        self.frame(vec![]);
+    /// Folds the step view's drum mixer in or out and lets the fold finish. No tap does so any more (a header opens the
+    /// lower block's `SAMPLE` page), but the strips are still drawn when it is out.
+    pub(super) fn fold_mixer(&mut self) {
+        let fold = &mut self.app.slots.drum_editor.step.fold;
+        fold.open = !fold.open;
+        for _ in 0..4 {
+            self.frame(vec![]);
+        }
     }
 }
 
@@ -222,7 +269,15 @@ fn the_drum_mixer_starts_folded_in_and_keeps_its_fold_across_closing_and_reopeni
     rig.click_id(egui::Id::new("step_seq").with(("row", 2_usize)));
     rig.frame(vec![]);
     assert_eq!(rig.rect_of(steps("grid")).left(), 3.0 * U + T);
-    // Its second tap folds the mixer out: strips and tabs. Closing and reopening the editor keeps it out.
+    // Its second tap shows the row's sound in the lower block, not the mixer over the grid.
+    rig.click_id(egui::Id::new("step_seq").with(("row", 2_usize)));
+    rig.frame(vec![]);
+    let step = &rig.app.slots.drum_editor.step;
+    assert_eq!((step.deck.page, step.deck.open), (Page::Sample, Some(true)));
+    assert!(!step.fold.open);
+    assert_eq!(rig.rect_of(steps("grid")).left(), 3.0 * U + T);
+    // Folded out, there are strips and tabs. Closing and reopening the editor keeps it out.
+    rig.app.slots.drum_editor.step.deck.open = None;
     rig.fold_mixer();
     assert_eq!(rig.rect_of(steps("grid")).left(), 15.0 * U + T);
     rig.app.navigate(Nav::Show(View::Playlist));
@@ -301,7 +356,8 @@ fn the_drum_editor_toggles_and_swings_steps_through_the_funnel() {
     rig.frame(vec![]);
     rig.take();
     // Half the swing slider's travel swings the offbeat hit once, on the release.
-    rig.click_id(steps("swing button"));
+    unfold(&mut rig, Page::Groove);
+    rig.click_id(egui::Id::new("drum deck swing"));
     rig.frame(vec![]);
     let slider = rig
         .ctx
@@ -346,7 +402,8 @@ fn the_row_menu_swing_cut_and_region_popups_close_with_the_editor() {
     assert!(!shown(&rig, menu), "the row menu came back");
 
     let slider = steps("swing").with("slider");
-    rig.click_id(steps("swing button"));
+    unfold(&mut rig, Page::Groove);
+    rig.click_id(egui::Id::new("drum deck swing"));
     rig.frame(vec![]);
     assert!(shown(&rig, slider), "the swing popup opened");
     away_and_back(&mut rig);
@@ -1154,12 +1211,6 @@ fn the_pads_replace_the_keyboard_and_play_the_drums_channel() {
     rig.drag_to(pad(1));
     rig.release(pad(1));
     assert_eq!(rig.take(), ["NoteOn 1 48 127", "NoteOff 1 48"]);
-    // A pad with no slot plays nothing.
-    rig.click(pad(4));
-    assert_eq!(rig.take(), Vec::<String>::new());
-    // There is no keyboard under them.
-    rig.click(E4);
-    assert_eq!(rig.take(), Vec::<String>::new());
     // The playlist keeps the current Drums channel's pads: a pad held across the switch sounds until its release.
     rig.press(pad(2));
     rig.app.navigate(Nav::Show(View::Playlist));
@@ -1208,23 +1259,14 @@ fn a_pad_dropped_on_another_swaps_their_slots_as_one_undo_step() {
     rig.frame(z(egui::Modifiers::SHIFT));
     assert_eq!(pads(&rig)[..5], [3, 1, 2, 0, 4]);
     rig.take();
-    // Dropped on pad 5 (unused), the kick moves there and pad 3 plays nothing.
-    rig.press(pad(3));
-    rig.drag_to(pad(5));
-    rig.release(pad(5));
-    assert_eq!(pads(&rig)[..6], [3, 1, 2, 5, 4, 0]);
-    rig.take();
-    assert_eq!(click(&mut rig, 5), ["NoteOn 1 48 127", "NoteOff 1 48"]);
-    assert_eq!(click(&mut rig, 3), Vec::<String>::new());
-    rig.frame(z(egui::Modifiers::NONE));
     rig.frame(z(egui::Modifiers::NONE));
     assert_eq!(pads(&rig)[..6], [0, 1, 2, 3, 4, 5]);
     rig.take();
     // Locked pads stay where they are.
     rig.app.settings.lock_pads = true;
     rig.press(pad(0));
-    rig.drag_to(pad(5));
-    rig.release(pad(5));
+    rig.drag_to(pad(3));
+    rig.release(pad(3));
     assert_eq!(rig.take(), ["NoteOn 1 48 127", "NoteOff 1 48"]);
     assert_eq!(pads(&rig)[..6], [0, 1, 2, 3, 4, 5]);
 }
@@ -1252,11 +1294,22 @@ fn the_keys_take_no_touch_with_the_master_alone_and_key_lock_snaps_a_major_songs
     }
 }
 
+/// The lights on the drum pads below `top`: the short round bar at each plate's foot.
+fn pad_lights(rig: &Rig, top: f32) -> Vec<Rect> {
+    (rig.out.shapes.iter())
+        .filter_map(|s| match &s.shape {
+            Shape::Rect(r) if r.rect.top() > top && (r.rect.height() - 0.08 * U).abs() < 0.01 => {
+                Some(r.rect)
+            }
+            _ => None,
+        })
+        .collect()
+}
+
 impl Rig {
     /// The hexagons the last frame painted in the keyboard band: the pads, if they show.
-    fn pad_hexes(&self) -> usize {
-        let hex = |s: &&egui::epaint::ClippedShape| matches!(&s.shape, Shape::Path(p) if p.points.len() == 6 && KEYBOARD.contains(p.points[0]));
-        self.out.shapes.iter().filter(hex).count()
+    fn pad_plates(&self) -> usize {
+        pad_lights(self, KEYBOARD.top()).len()
     }
 }
 
@@ -1279,7 +1332,7 @@ fn the_bottom_panel_follows_the_current_channels_first_lane_in_every_view() {
     rig.take();
     assert_eq!(rig.app.selected_channel, 0);
     assert_eq!(rig.app.nav.view, View::AutomationEditor(0));
-    assert_eq!(rig.pad_hexes(), 0);
+    assert_eq!(rig.pad_plates(), 0);
     rig.press(E4);
     rig.release(E4);
     assert!(rig.take().iter().all(|c| !c.starts_with("NoteOn")));
@@ -1287,16 +1340,20 @@ fn the_bottom_panel_follows_the_current_channels_first_lane_in_every_view() {
     rig.app.selected_channel = 1;
     rig.app.navigate(Nav::Show(View::Playlist));
     rig.frame(vec![]);
-    assert!(rig.pad_hexes() > 0);
+    assert!(rig.pad_plates() > 0);
     rig.press(pad(1));
     rig.release(pad(1));
     assert_eq!(rig.take(), ["NoteOn 1 49 127", "NoteOff 1 49"]);
-    // The first lane, not the channel's kind: a MiniSynth whose first lane is a drum lane shows pads, all unused (it
-    // has no kit), which play nothing.
+    // The first lane, not the channel's kind: a MiniSynth whose first lane is a drum lane shows the pads'
+    // area, empty (it has no kit), which plays nothing.
     rig.app.song.channels[2].lanes[0].kind = LaneKind::Drums;
     rig.app.selected_channel = 2;
     rig.frame(vec![]);
-    assert!(rig.pad_hexes() > 0);
+    assert_eq!(rig.pad_plates(), 0);
+    assert!(
+        !rig.texts_in(KEYBOARD).contains(&"C4".to_owned()),
+        "no keys"
+    );
     rig.press(pad(0));
     rig.release(pad(0));
     assert_eq!(rig.take(), Vec::<String>::new());
@@ -1331,10 +1388,15 @@ fn a_new_drums_channels_default_drumset_shows_and_its_pads_play_it() {
     let mut read_rows = |rig: &Rig| {
         for row in 0..=kit.slots.len() {
             let id = egui::Id::new("step_seq").with(("row", row));
-            if let Some(header) = rig.ctx.read_response(id) {
-                // A row read on screen once: the drag leaves the top one under the bar's labels.
-                rows.entry(row)
-                    .or_insert_with(|| rig.texts_in(header.rect).swap_remove(0));
+            // The lower block and the bar's labels lie over some rows: a row counts once its name stands in its header.
+            let Some(header) = rig.ctx.read_response(id) else {
+                continue;
+            };
+            let name = kit.slots.get(row).map(SamplerSlot::pad_name);
+            if let Some(name) = name
+                && rig.texts_in(header.rect).iter().any(|t| t == name)
+            {
+                rows.insert(row, name.to_owned());
             }
         }
     };
@@ -1352,14 +1414,13 @@ fn a_new_drums_channels_default_drumset_shows_and_its_pads_play_it() {
     read_rows(&rig);
     let pads: Vec<&str> = kit.slots.iter().map(SamplerSlot::pad_name).collect();
     assert_eq!(rows.into_values().collect::<Vec<_>>(), pads);
-    // Pad i plays its slot, key 48 + i; the pads past the kit play nothing. The second pad row is below the default
-    // 5 U panel: an 8 U panel brings it on screen (the panel takes a few frames to grow).
+    // Pad i plays its slot, key 48 + i; an 8 U panel makes them large
+    // (the panel takes a few frames to grow).
     rig.app.settings.preferred_kbd_size = 8.0;
     for _ in 0..10 {
         rig.frame(vec![]);
     }
-    let pad = |i| pad_in(8.0, i);
-    assert!(pad(kit.slots.len()).y < 540.0);
+    let pad = |i| pad_in(8.0, 8, i);
     for i in 0..kit.slots.len() {
         rig.press(pad(i));
         rig.release(pad(i));
@@ -1369,8 +1430,6 @@ fn a_new_drums_channels_default_drumset_shows_and_its_pads_play_it() {
             [format!("NoteOn 1 {key} 127"), format!("NoteOff 1 {key}")]
         );
     }
-    rig.click(pad(kit.slots.len()));
-    assert_eq!(rig.take(), Vec::<String>::new());
 }
 
 #[test]
@@ -1523,9 +1582,9 @@ fn the_rolls_playhead_is_the_transports_and_its_line_shows_stopped_and_playing()
 }
 
 /// Every editor's play box fades as the drum editor's (`timeline::knob_shown`): out while playing, so that only the
-/// line shows, and back in once stopped.
+/// line shows, and back in once stopped. The playlist's handle stays: it can be dragged while the song plays.
 #[test]
-fn while_playing_the_playlists_and_the_rolls_play_boxes_fade_out_and_only_their_lines_show() {
+fn while_playing_the_rolls_play_box_fades_out_and_the_playlists_handle_stays() {
     let mut rig = Rig::with_synth();
     rig.app.song.channels[1].lanes[0].add_clip(0, 8.0);
     rig.rec.0.borrow_mut().tick = 300;
@@ -1536,10 +1595,8 @@ fn while_playing_the_playlists_and_the_rolls_play_boxes_fade_out_and_only_their_
     assert_eq!(playlist_playhead(&rig), (Some((x, 255)), true));
     rig.click(PLAY);
     rig.frame(vec![]);
-    let (disc, line) = playlist_playhead(&rig);
-    assert!(disc.is_some_and(|(_, a)| a < 255) && line, "{disc:?}");
     settle(&mut rig);
-    assert_eq!(playlist_playhead(&rig), (None, true));
+    assert_eq!(playlist_playhead(&rig), (Some((x, 255)), true));
     rig.click(PLAY);
     settle(&mut rig);
     assert_eq!(playlist_playhead(&rig), (Some((x, 255)), true));
@@ -1567,9 +1624,9 @@ fn while_playing_the_playlists_and_the_rolls_play_boxes_fade_out_and_only_their_
 /// line (`text`, narrower than U) runs down the track area.
 fn playlist_playhead(rig: &Rig) -> (Option<(f32, u8)>, bool) {
     let text = rig.app.theme.colors.text.to_color32();
-    let tracks = egui::Rangef::new(RULER, PANEL_TOP);
+    let tracks = egui::Rangef::new(ROWS, PANEL_TOP);
     let line = (rig.rects(text).iter()).any(|r| r.width() < U && r.y_range() == tracks);
-    (rig.play_box_in(0.0..RULER), line)
+    (rig.play_box_in(0.0..ROWS), line)
 }
 
 #[test]
@@ -1776,8 +1833,7 @@ fn a_new_song_keeps_the_free_grids_drum_mixer_folded_out_too() {
     let grid = |name: &str| egui::Id::new("drum_grid").with(name);
     let mut rig = drum_rig();
     notes_lane(&mut rig);
-    // A tap on the current row's header folds it out.
-    rig.click_id(egui::Id::new("drum_grid").with(("row", 0_usize)));
+    rig.app.slots.drum_editor.grid.fold.open = true;
     for _ in 0..3 {
         rig.frame(vec![]);
     }
@@ -1962,13 +2018,6 @@ fn a_pad_tap_within_one_frame_sounds_until_its_gate_ends() {
         // the note.
         rig.assert_gate(tapped, "NoteOff 1 48");
     }
-    // A tap on a pad with no slot plays nothing and leaves the tapped note to its gate.
-    rig.tap(pad(0), false);
-    rig.next_frame_soon();
-    rig.tap(pad(4), false);
-    assert_eq!(rig.take(), ["NoteOn 1 48 127"]);
-    rig.frame(vec![]);
-    assert_eq!(rig.take(), ["NoteOff 1 48"]);
 }
 
 #[test]
@@ -2277,7 +2326,7 @@ fn a_playlist_region_edit_rebuilds_once_and_is_one_undo_step_that_keeps_the_loop
     rig.frame(vec![]);
     rig.take();
     // Beats 2 to 6 on the ruler (a beat is 38.4 points from x 48): the clip's first two beats go.
-    let beat = |b: f32| pos2(64.0 + b * 38.4, 24.0);
+    let beat = |b: f32| pos2(64.0 + b * 38.4, RULER_Y);
     rig.region(beat(2.0), beat(6.0), "Delete space");
     assert_eq!(rig.clip_spans(), [(256, 256.0)]);
     // The region's loop reached the engine; the edit clears it, and the new engine reads none.
@@ -2296,7 +2345,7 @@ fn a_playlist_region_edit_rebuilds_once_and_is_one_undo_step_that_keeps_the_loop
 fn the_playlist_region_menus_section_item_makes_a_section_whose_name_on_the_ruler_opens_it() {
     let mut rig = Rig::with_synth();
     rig.frame(vec![]);
-    let beat = |b: f32| pos2(64.0 + b * 38.4, 24.0);
+    let beat = |b: f32| pos2(64.0 + b * 38.4, RULER_Y);
     rig.region(beat(2.0), beat(6.0), "Section…");
     rig.frame(vec![]);
     let sections = |rig: &Rig| -> Vec<(u32, u32, String)> {
@@ -2339,7 +2388,7 @@ fn a_play_loop_is_no_undo_step_even_when_a_final_edit_follows_it() {
     rig.frame(vec![]);
     rig.app.files.saved();
     // A loop on the playlist's ruler: a long press on beat 2 dragged to beat 6 (a beat is 38.4 points from x 48).
-    let beat = |b: f32| pos2(64.0 + b * 38.4, 24.0);
+    let beat = |b: f32| pos2(64.0 + b * 38.4, RULER_Y);
     rig.press(beat(2.0));
     rig.next_frame_at(rig.time + 0.31);
     rig.frame(vec![]);
@@ -2401,7 +2450,7 @@ fn a_tap_on_any_ruler_sets_the_shared_playhead_or_stops_a_playing_transport() {
     let mut rig = Rig::with_synth();
     rig.app.song.channels[1].lanes[0].add_clip(512, 8.0);
     // The playlist's ruler: beat 3 (a beat is 38.4 points from x 48).
-    let ruler = pos2(64.0 + 3.1 * 38.4, 24.0);
+    let ruler = pos2(64.0 + 3.1 * 38.4, RULER_Y);
     rig.click(ruler);
     assert_eq!(rig.take(), ["Seek 384"]);
     rig.rec.0.borrow_mut().tick = 384;
@@ -2437,7 +2486,7 @@ fn the_playhead_knob_takes_its_own_taps_and_the_ruler_beside_it_keeps_its_gestur
     rig.rec.0.borrow_mut().tick = 384;
     rig.frame(vec![]);
     // Stopped at beat 3; 0.6 beat to its right is on the box (a beat is 38.4 points from x 48): a tap plays.
-    let beat = |b: f32| pos2(64.0 + b * 38.4, 24.0);
+    let beat = |b: f32| pos2(64.0 + b * 38.4, RULER_Y);
     rig.click(beat(3.6));
     assert_eq!(rig.take(), ["Play"]);
     rig.click(PLAY);
@@ -2456,10 +2505,8 @@ fn the_playhead_knob_takes_its_own_taps_and_the_ruler_beside_it_keeps_its_gestur
 
 // ---- the graph lanes ----
 
-/// The graph lanes' knobs on the editor's bottom edge while the lanes are hidden: the roll's at 0.75 U, the drum
-/// editor's at 1.4 U.
+/// The roll's graph lane knob on the editor's bottom edge while the lane is hidden.
 const ROLL_KNOB: Pos2 = pos2(0.75 * U, PANEL_TOP - 4.0);
-const DRUM_KNOB: Pos2 = pos2(1.4 * U, PANEL_TOP - 4.0);
 
 /// The note or hit values `prop` of `events`.
 fn values_of(events: &[Event], prop: crate::ui::graph_lane::Prop) -> Vec<u16> {
@@ -2558,7 +2605,7 @@ fn a_drag_in_the_drum_editors_graph_lane_is_heard_once_and_undone_in_one_step() 
         rig.ctx.read_response(steps("graph")).is_none(),
         "hidden first"
     );
-    rig.click(DRUM_KNOB);
+    unfold(&mut rig, Page::Values);
     rig.frame(vec![]);
     let hits = |rig: &Rig| rig.app.song.channels[1].lanes[0].clips[0].events.clone();
     rig.click(rig.step(0, 0));
@@ -2588,7 +2635,7 @@ fn a_drag_in_the_drum_editors_graph_lane_is_heard_once_and_undone_in_one_step() 
     rig.release(pos2(a, bars.bottom() + 10.0));
     assert_eq!(values_of(&hits(&rig), Prop::Velocity), [255, 255]);
     // The other items edit the other fields: Repeat at the top is 7.
-    rig.click(rig.text_center("Repeat"));
+    rig.click(rig.text_center("REPEAT"));
     rig.click(pos2(a, bars.top() + 1.0));
     assert_eq!(values_of(&hits(&rig), Prop::Repeat), [7, 0]);
 }
@@ -2598,7 +2645,7 @@ fn an_undo_mid_drag_in_the_drum_lane_reverts_it_and_ends_it() {
     // The roll's case, for the drum editor's lane.
     use crate::ui::graph_lane::Prop;
     let mut rig = drum_rig();
-    rig.click(DRUM_KNOB);
+    unfold(&mut rig, Page::Values);
     rig.frame(vec![]);
     let hits = |rig: &Rig| rig.app.song.channels[1].lanes[0].clips[0].events.clone();
     rig.click(rig.step(0, 0));
@@ -2639,7 +2686,7 @@ fn a_graph_lane_touch_that_changes_nothing_re_syncs() {
     assert_eq!(rig.notes(1), []);
 
     let mut rig = drum_rig();
-    rig.click(DRUM_KNOB);
+    unfold(&mut rig, Page::Values);
     rig.frame(vec![]);
     rig.click(rig.step(0, 0));
     rig.frame(vec![]);
@@ -2720,7 +2767,7 @@ fn a_graph_lane_drag_the_drum_editor_hides_mid_way_closes_its_undo_step_in_eithe
             0
         };
         let view = egui::Id::new(if free { "drum_grid" } else { "step_seq" });
-        rig.click(DRUM_KNOB);
+        unfold(&mut rig, Page::Values);
         rig.frame(vec![]);
         rig.take();
         let velocity = |rig: &Rig| {
@@ -2757,22 +2804,24 @@ fn a_graph_lane_drag_the_drum_editor_hides_mid_way_closes_its_undo_step_in_eithe
 }
 
 #[test]
-fn the_drum_lanes_knob_is_over_the_strips_of_a_full_kit() {
-    // The default kit's eight rows reach the editor's bottom edge, where the hidden lane's knob sits over row 4's
-    // strip.
+fn the_drum_editors_tabs_show_a_page_at_the_bottom_and_fold_it_down() {
     let mut rig = Rig::new();
     rig.app.add_default_drums(0);
     rig.edit(1);
     rig.slide_split();
-    rig.click(DRUM_KNOB);
-    rig.frame(vec![]);
+    unfold(&mut rig, Page::Values);
     let values = rig.rect_of(steps("graph"));
-    assert_eq!(values.bottom(), PANEL_TOP);
-    // And on the lane's top it hides it again.
-    rig.click(pos2(DRUM_KNOB.x, values.top() - 4.0));
-    rig.frame(vec![]);
-    rig.frame(vec![]);
-    assert!(rig.ctx.read_response(steps("graph")).is_none());
+    assert!((PANEL_TOP - 1.5 * U..=PANEL_TOP).contains(&values.bottom()));
+    // The shown page's own tab folds it down, and up again; it slides.
+    for shown in [false, true] {
+        rig.click(rig.text_center("VALUES"));
+        for _ in 0..40 {
+            rig.frame(vec![]);
+        }
+        let page = rig.app.slots.drum_editor.step.deck.open;
+        assert_eq!(page, Some(shown));
+        assert_eq!(rig.ctx.read_response(steps("graph")).is_some(), shown);
+    }
 }
 
 // ---- A hidden web page stops every note without a frame ----
@@ -2912,6 +2961,8 @@ fn a_notes_lanes_clip_opens_the_drum_editor_in_free_grid_mode_and_a_step_lanes_i
         rig.app.navigate(Nav::EditClip(key));
         rig.slide_split();
         assert_eq!(rig.app.nav.view, View::DrumEditor(1));
+        // The groove page and its swing are the step sequencer's.
+        unfold(rig, Page::Groove);
         let swing = rig.texts_in(Rect::EVERYTHING).contains(&"SWING".to_owned());
         (rig.app.slots.drum_editor.mode(&rig.app.song), swing)
     };
@@ -3256,10 +3307,7 @@ mod samples {
             let slot = &rig.kit().slots[1];
             assert_eq!(slot.file.path, user("My Samples/Kick 01.wav"));
             assert_eq!((slot.file.id, slot.folder.as_str()), (2, "My Samples"));
-            assert_eq!(
-                header_lines(&mut rig, view(grid), 1),
-                ["My Samples", "Kick 01"]
-            );
+            assert_eq!(header_lines(&mut rig, view(grid), 1), ["Kick"]);
             // No undo step.
             assert_eq!(rig.app.history.steps(), steps);
             assert_ne!(rig.kit(), &before);
@@ -3422,15 +3470,14 @@ mod samples {
                 editor.step.selected
             };
             assert_eq!(current, 4);
-            assert_eq!(
-                header_lines(&mut rig, view(grid), 4),
-                ["My Recordings", "Take"]
-            );
-            // The hex pad shows the folder (shrunk to fit its 1.5 r text box) over the file name; the slot's folder is
+            assert_eq!(header_lines(&mut rig, view(grid), 4), ["My Re...dings"]);
+            // The pad shows the folder too, whole; the slot's folder is
             // The file's real one.
             let pads = rig.texts_in(KEYBOARD);
-            assert!(pads.contains(&"My R...ings".to_owned()), "{pads:?}");
-            assert_eq!(pads.iter().filter(|t| *t == "Take").count(), 1);
+            assert!(
+                pads.iter().any(|t| t.replace('\n', " ") == "My Recordings"),
+                "{pads:?}"
+            );
             assert_eq!(rig.kit().slots[4].folder, "My Recordings");
             assert_eq!(rig.kit().slots[4].file.custom_pad_name, "");
             // No undo step.
@@ -3464,15 +3511,16 @@ mod samples {
             assert_eq!(slot.name, before.slots[1].name);
             assert_eq!(header_lines(&mut rig, view(grid), 1), ["Mine"]);
             let pads = rig.texts_in(KEYBOARD);
-            assert!(pads.contains(&"Snare".to_owned()) && pads.contains(&"Snare 01".to_owned()));
-            assert!(!pads.contains(&"Mine".to_owned()));
+            assert!(pads.contains(&"Mine".to_owned()) && !pads.contains(&"Snare".to_owned()));
             // The prompt starts from the custom name: the field shows it, as the header does.
             row_item(&mut rig, view(grid), 1, (0, 6));
             rig.frame(vec![]);
             let all = rig.texts_in(egui::Rect::EVERYTHING);
             assert_eq!(
+                // And the lower block's bar, which names the selected row.
+                // And its pad.
                 all.iter().filter(|t| *t == "Mine").count(),
-                2,
+                4,
                 "grid {grid}"
             );
             for _ in 0.."Mine".len() {
@@ -3481,7 +3529,7 @@ mod samples {
             press(&mut rig, egui::Key::Enter);
             rig.frame(vec![]);
             assert_eq!(rig.kit(), &before);
-            assert_eq!(header_lines(&mut rig, view(grid), 1), ["Snare", "Snare 01"]);
+            assert_eq!(header_lines(&mut rig, view(grid), 1), ["Snare"]);
         }
     }
 
@@ -3738,7 +3786,7 @@ mod editors {
             rig.click_id(egui::Id::new(("clip_button", 4_usize)));
             rig.frame(vec![]);
             assert_eq!(shown(&rig), (view, Some(first(row, 0))));
-            assert!(rig.painted("SOLO CLIP"), "{view:?}");
+            assert!(rig.painted("SOLO"), "{view:?}");
             rig.click_text_button("SOLO CLIP");
             assert_eq!(rig.app.preview, Some(first(row, 0)), "{view:?}");
             rig.click_text_button("SOLO CLIP");
@@ -3896,8 +3944,8 @@ fn a_mini_mixer_edit_reaches_the_audio_as_set_param_and_saves_no_undo_step() {
         rig.frame(vec![]);
     }
     rig.take();
-    // Its mute switch, 1.5 U … 3 U along the row.
-    rig.click(pos2(2.25 * U, header.y));
+    // Its mute key, at the left of the row's lower half.
+    rig.click(pos2(0.7 * U, header.y + 0.5 * U));
     assert_eq!(rig.app.song.channels[1].params.0[2], 1.0);
     assert_eq!(rig.take(), ["SetParam 1 0 2 1.000"]);
     // A channel param: the song-changed flag, and no undo step.
@@ -3911,7 +3959,7 @@ fn the_drum_strips_meters_show_each_slots_peak_from_the_engine() {
     use honeydew_audio::device::{ModuleKey, ModuleMeter};
     // The mixer is out (`drum_rig`): the rows' meters are horizontal bars along the bottom of each row's page.
     let mut rig = drum_rig();
-    let ink = channel_color(rig.app.song.channels[1].hue, &rig.app.theme).to_color32();
+    let ink = crate::ui::drums::calm(crate::ui::drums::lane_color(rig.kit(), 1));
     let bars = |rig: &Rig| {
         let rows = rig.rect_of(steps("grid")).y_range();
         let left = 3.0 * U;
@@ -3950,7 +3998,8 @@ fn the_step_views_swing_popup_marks_its_frames_and_holds_undo_under_it() {
     // The step view's own backdrop (`step_seq::backdrop`), under the swing popup.
     let mut rig = drum_rig();
     let kit = rig.kit().clone();
-    rig.click_id(steps("swing button"));
+    unfold(&mut rig, Page::Groove);
+    rig.click_id(egui::Id::new("drum deck swing"));
     rig.frame(vec![]);
     assert!(crate::ui::modal_was_open(&rig.ctx), "the popup is open");
     rig.frame(key_tap(egui::Key::Z, egui::Modifiers::COMMAND));
@@ -3970,69 +4019,59 @@ fn a_keys_area_0_tall_hides_the_pads_and_a_press_there_plays_nothing() {
     rig.app.navigate(Nav::Open(Overlay::KeyboardSettings));
     rig.frame(vec![]);
     rig.app.settings.preferred_kbd_size = 4.75;
-    // Pads: 6-point paths under the bar (the keyboard-settings icon's keys are 6-point paths too).
     let under_bar = 540.0 - (4.75 - 1.75) * U;
-    let hexes = |rig: &Rig| {
-        (rig.out.shapes.iter())
-            .filter(|s| match &s.shape {
-                Shape::Path(p) => p.points.len() == 6 && p.points.iter().all(|q| q.y > under_bar),
-                _ => false,
-            })
-            .count()
-    };
+    let plates = |rig: &Rig| pad_lights(rig, under_bar).len();
     for _ in 0..10 {
         rig.frame(vec![]);
     }
     assert_eq!(rig.app.main_screen.panel, Some(4.75 * U));
-    assert_eq!(hexes(&rig), 0);
+    assert_eq!(plates(&rig), 0);
     rig.take();
     rig.click(pos2(pad(0).x, 539.5));
     assert_eq!(rig.take(), Vec::<String>::new());
-    // A hair taller (K > 0): they are laid out again, below the screen's bottom.
-    rig.app.settings.preferred_kbd_size = 4.8;
+    // Taller (K > 0): they are laid out again.
+    rig.app.settings.preferred_kbd_size = 6.0;
     for _ in 0..10 {
         rig.frame(vec![]);
     }
-    assert!(hexes(&rig) >= drums::PAD_COUNT, "{}", hexes(&rig));
+    assert_eq!(plates(&rig), rig.kit().slots.len());
 }
 
 #[test]
-fn rec_armed_gives_the_step_knob_its_record_icon_and_a_tap_on_the_knob_plays() {
-    // The app tells the step view REC's arm (the knob's icon 5) and starts playback on its tap.
+fn rec_armed_marks_the_step_views_play_key_and_a_tap_on_it_plays() {
+    // The app tells the step view REC's arm (the mark on its play key) and starts playback on its tap.
     let mut rig = drum_rig();
-    // On the editor's ruler, under the playlist and its own box (`ui::split`).
-    let ruler = EDITOR_TOP..EDITOR_TOP + RULER;
-    let play_box = |rig: &Rig| {
-        crate::ui::timeline::testing::play_boxes(&rig.out.shapes)
-            .find(|b| ruler.contains(&b.rect.center().y))
-            .map(|b| b.rect)
-    };
-    // The REC icon: a `recordColor` disc on the box.
+    // The key in the corner of the editor's ruler.
+    let key = rig.rect_of(steps("play key"));
+    assert!((EDITOR_TOP..EDITOR_TOP + RULER).contains(&key.center().y));
+    // The REC mark: a `recordColor` disc on the key.
     let rec = crate::theme::RECORD_COLOR.to_color32();
-    let armed = |rig: &Rig, on: Rect| {
-        (rig.out.shapes.iter())
-            .any(|s| matches!(&s.shape, Shape::Circle(c) if c.fill == rec && on.contains(c.center)))
+    let armed = |rig: &Rig| {
+        (rig.out.shapes.iter()).any(
+            |s| matches!(&s.shape, Shape::Circle(c) if c.fill == rec && key.contains(c.center)),
+        )
     };
-    let knob = play_box(&rig).expect("the stopped box");
-    assert!(!armed(&rig, knob));
+    assert!(!armed(&rig));
     rig.app.main_screen.armed = true;
     rig.frame(vec![]);
-    assert!(
-        armed(&rig, play_box(&rig).expect("the box")),
-        "the record icon"
-    );
+    assert!(armed(&rig), "the record mark");
     assert!(!rig.app.main_screen.playing);
-    rig.click(knob.center());
+    rig.click(key.center());
     assert!(rig.app.main_screen.playing);
 }
 
 /// The whole keyboard panel is `controlFill` (bar, keys and pads alike) under a 1 px `background` line at its top; over
 /// The pads, it shows in the 0.35 U gap above them.
 #[test]
-fn the_keyboard_panel_is_control_fill_under_a_1_px_background_line_behind_the_piano_and_the_pads() {
+fn the_keyboard_panel_is_control_fill_under_a_light_edge_behind_the_piano_and_the_pads() {
     let m = Metrics::from_pixels_per_point(1.0, DEFAULT_UI_SCALE);
     let screen = egui::Rect::from_min_size(Pos2::ZERO, vec2(1170.0, 540.0));
-    let regions = Regions::sized(screen, crate::ui::keyboard_settings::PANEL_H * U, 1, &m);
+    let regions = Regions::sized(
+        screen,
+        crate::ui::keyboard_settings::PANEL_H * U,
+        crate::ui::main_screen::TRANSPORT_H,
+        &m,
+    );
     let panel = Rect::from_min_max(regions.transport.min, regions.keyboard.max);
     let on_top = |rig: &Rig, at: Pos2| {
         (rig.out.shapes.iter().rev()).find_map(|s| match &s.shape {
@@ -4042,35 +4081,24 @@ fn the_keyboard_panel_is_control_fill_under_a_1_px_background_line_behind_the_pi
     };
     for (rig, what) in [(Rig::with_synth(), "piano"), (drum_rig(), "pads")] {
         let colors = &rig.app.theme.colors;
-        let (control, bg) = (
-            colors.control_fill.to_color32(),
-            colors.background.to_color32(),
-        );
+        let control = colors.control_fill.to_color32();
+        // The transport's plate, with light on its upper edge.
+        let edge = egui::Color32::from_white_alpha(38);
         assert!(rig.rects(control).contains(&panel), "{what}");
         let px = 1.0 / rig.ctx.pixels_per_point();
         for x in [1.0, 300.0, 1100.0] {
             assert_eq!(
                 on_top(&rig, pos2(x, panel.top() + 0.25 * px)),
-                Some(bg),
+                Some(edge),
                 "{what} {x}"
             );
         }
         if what == "pads" {
-            // The gap above the pads: `controlFill` on top, every pad below it (the top row's apexes reach 0.06 r
-            // above the pads' area).
+            // The gap above the pads: `controlFill` on top, every pad below it.
             let gap = pos2(300.0, regions.keyboard.top() + 0.1 * U);
             assert_eq!(on_top(&rig, gap), Some(control));
-            let apex = (rig.out.shapes.iter())
-                .filter_map(|s| match &s.shape {
-                    // Under the bar: its keyboard-settings icon has 6-point keys too.
-                    Shape::Path(p)
-                        if p.points.len() == 6
-                            && p.points.iter().all(|q| q.y > regions.transport.bottom()) =>
-                    {
-                        p.points.iter().map(|q| q.y).reduce(f32::min)
-                    }
-                    _ => None,
-                })
+            let apex = (pad_lights(&rig, regions.transport.bottom()).iter())
+                .map(|r| r.top())
                 .reduce(f32::min);
             assert!(apex.is_some_and(|y| y > gap.y), "{apex:?}");
         }
@@ -4118,7 +4146,7 @@ fn spacer_rig(grid: crate::song::DrumGrid) -> Rig {
     rig.app.song_edited(SongEdit::Final, 0);
     rig.edit(1);
     rig.slide_split();
-    rig.click(DRUM_KNOB);
+    unfold(&mut rig, Page::Values);
     rig.frame(vec![]);
     assert_eq!(rig.app.slots.drum_editor.mode(&rig.app.song), Some(grid));
     rig
@@ -4140,12 +4168,33 @@ fn tap_row(rig: &mut Rig, row: usize) {
     }
 }
 
-/// The 1 px channel-colour columns the last frame showed in the graph lane's spacer, the header column past the 3 U
+/// Folds the mixer of the drum view showing out, whose room in the graph lane is the spacer.
+fn spacer_out(rig: &mut Rig) {
+    let notes = drum_view(rig) == egui::Id::new("drum_grid");
+    let editor = &mut rig.app.slots.drum_editor;
+    let fold = if notes {
+        &mut editor.grid.fold
+    } else {
+        &mut editor.step.fold
+    };
+    fold.open = true;
+    for _ in 0..4 {
+        rig.frame(vec![]);
+    }
+}
+
+/// The 1 px lane-colour columns the last frame showed in the graph lane's spacer, the header column past the 3 U
 /// list (to 15 U, the expanded mixer's room), as (pixel column, top, bottom) in order: the quads of a mesh, which egui
 /// draws as they are (a 1 px wide `Shape::Rect` becomes a line segment, which at 1 px tall shrinks to nothing). The
 /// strips of the rows under the lane are there too, clipped away.
 fn spacer_columns(rig: &Rig) -> Vec<(i32, i32, i32)> {
-    let ink = channel_color(rig.app.song.channels[1].hue, &rig.app.theme).to_color32();
+    let editor = &rig.app.slots.drum_editor;
+    let row = if drum_view(rig) == egui::Id::new("drum_grid") {
+        editor.grid.current
+    } else {
+        editor.step.selected
+    };
+    let ink = crate::ui::drums::lane_color(rig.kit(), row);
     let lane = rig.rect_of(drum_view(rig).with("graph"));
     let spacer = Rect::from_x_y_ranges(3.0 * U..=15.0 * U, lane.y_range());
     let quads = |s: &egui::epaint::ClippedShape| {
@@ -4166,23 +4215,26 @@ fn spacer_columns(rig: &Rig) -> Vec<(i32, i32, i32)> {
     columns
 }
 
-/// The pixel columns of `columns`.
-fn column_xs(columns: &[(i32, i32, i32)]) -> Vec<i32> {
+/// Whether `columns` run over the pixel columns `room` from end to end: a low lane leaves the quietest ones out.
+fn spans(columns: &[(i32, i32, i32)], room: std::ops::Range<i32>) -> bool {
     let xs: std::collections::BTreeSet<_> = columns.iter().map(|c| c.0).collect();
-    xs.into_iter().collect()
+    let (Some(first), Some(last)) = (xs.first(), xs.last()) else {
+        return false;
+    };
+    let ends = *first >= room.start && *last < room.end && first - room.start < 16;
+    ends && room.end - last < 16 && xs.len() * 10 > room.len() * 8
 }
 
 #[test]
-fn the_expanded_drum_mixers_graph_lane_spacer_shows_the_current_rows_sample_in_the_channel_colour()
-{
+fn the_expanded_drum_mixers_graph_lane_spacer_shows_the_current_rows_sample_in_the_lanes_colour() {
     // With the drum mixer expanded, a spacer fills the rest of the header width and shows the current row's sample
-    // waveform in the channel colour.
+    // waveform in the lane's colour.
     let mut rig = spacer_rig(crate::song::DrumGrid::Steps);
     assert_eq!(spacer_columns(&rig), [], "collapsed: no spacer");
-    tap_row(&mut rig, 0);
+    spacer_out(&mut rig);
     let kick = spacer_columns(&rig);
     // The whole sample across the spacer's 12 U, a column a pixel.
-    assert_eq!(column_xs(&kick), (3 * 32..15 * 32).collect::<Vec<_>>());
+    assert!(spans(&kick, 3 * 32..15 * 32));
     // Another current row: its own sample.
     tap_row(&mut rig, 1);
     assert_eq!(rig.app.slots.drum_editor.step.selected, 1);
@@ -4199,9 +4251,9 @@ fn the_free_note_grids_spacer_shows_its_own_current_rows_sample() {
     // The free note-grid keeps its own current row.
     let mut rig = spacer_rig(crate::song::DrumGrid::Notes);
     assert_eq!(spacer_columns(&rig), [], "collapsed: no spacer");
-    tap_row(&mut rig, 0);
+    spacer_out(&mut rig);
     let kick = spacer_columns(&rig);
-    assert_eq!(column_xs(&kick), (3 * 32..15 * 32).collect::<Vec<_>>());
+    assert!(spans(&kick, 3 * 32..15 * 32));
     tap_row(&mut rig, 1);
     assert_eq!(rig.app.slots.drum_editor.grid.current, 1);
     let snare = spacer_columns(&rig);
@@ -4212,21 +4264,21 @@ fn the_free_note_grids_spacer_shows_its_own_current_rows_sample() {
 fn a_folding_mixers_spacer_narrows_with_it() {
     // The spacer is the mixer's room, c·12 U, while it folds: the sample fits it.
     let mut rig = spacer_rig(crate::song::DrumGrid::Steps);
-    tap_row(&mut rig, 0);
+    spacer_out(&mut rig);
     // Half out: a frame at the same time steps the fold nothing (`Fold::step`).
     rig.app.slots.drum_editor.step.fold.c = 0.5;
     rig.time -= 0.1;
     rig.frame(vec![]);
     assert_eq!(rig.app.slots.drum_editor.step.mixer_w, 6.0 * U);
     let columns = spacer_columns(&rig);
-    assert_eq!(column_xs(&columns), (3 * 32..9 * 32).collect::<Vec<_>>());
+    assert!(spans(&columns, 3 * 32..9 * 32));
 }
 
 #[test]
 fn a_reversed_slots_spacer_waveform_is_mirrored() {
     // Reversed samples are mirrored.
     let mut rig = spacer_rig(crate::song::DrumGrid::Steps);
-    tap_row(&mut rig, 0);
+    spacer_out(&mut rig);
     let forward = spacer_columns(&rig);
     rig.app.song.channels[1].drum_kit.as_mut().unwrap().slots[0]
         .file
@@ -4421,6 +4473,9 @@ fn the_generate_panels_dropdowns_open_one_at_a_time_and_a_tap_outside_closes_it(
         let layer = egui::LayerId::new(egui::Order::Foreground, id);
         rig.ctx.memory(|m| m.areas().visible_last_frame(&layer))
     };
+    // On a window this narrow the button is in the bar's drawer.
+    rig.app.main_screen.drawer = (1.0, 1.0);
+    rig.frame(vec![]);
     rig.click_id(egui::Id::new(("transport", "generate")));
     rig.frame(vec![]);
     let rect = rig

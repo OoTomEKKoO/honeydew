@@ -1,0 +1,2 @@
+// node shoot.js: writes each sheet of draw.py as a picture.
+const {chromium}=require('playwright');(async()=>{const b=await chromium.launch();for(const [n,w,h] of require('./sizes.json')){const p=await b.newPage({viewport:{width:Math.ceil(w),height:Math.ceil(h)},deviceScaleFactor:1});await p.goto('file://'+__dirname+'/'+n+'.html');await p.waitForTimeout(400);await p.screenshot({path:n+'.png'});}await b.close()})()

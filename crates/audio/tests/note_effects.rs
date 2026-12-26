@@ -1325,7 +1325,7 @@ fn a_snakes_trace_names_the_cell_that_plays_on_each_beat() {
         panic!("{traces:?}")
     };
     let at = |beat: f64, rolls: bool| {
-        let mut slab = [0.0; 4];
+        let mut slab = [0.0; honeydew_audio::analysis::SNAKE_LEN];
         note_effect_state(trace, beat, rolls, &mut slab);
         snake(&slab)
     };

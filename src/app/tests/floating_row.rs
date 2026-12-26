@@ -110,9 +110,8 @@ fn folding_the_drum_mixer_out_hides_the_step_row_until_a_tap_on_the_selection() 
     let collapsed = grid_left(&rig);
     // The 3 U header column, then the t gap (ceil(U/16) px).
     assert_eq!(collapsed, 3.0 * U + 2.0);
-    // A tap on the current row's header folds the mixer out; frames 1/60 s apart show it on its way (c in (0, 1)).
-    let row = rig.app.slots.drum_editor.step.selected;
-    rig.click_id(egui::Id::new("step_seq").with(("row", row)));
+    // The mixer folds out; frames 1/60 s apart show it on its way (c in (0, 1)).
+    rig.app.slots.drum_editor.step.fold.open = true;
     let mut cs = Vec::new();
     for _ in 0..4 {
         rig.next_frame_at(rig.time + 1.0 / 60.0);
@@ -211,8 +210,8 @@ fn a_tap_on_the_rack_over_a_selection_brings_no_row_back_in_the_step_view() {
     let mut rig = Rig::with_drums_and_synth();
     rig.edit(1);
     rig.slide_split();
-    // Under the rack: step 20, past the first bar (the tap grows the loop to two bars).
-    let step = rig.step(0, 20);
+    // Under the rack: step 10, in the right half of the one bar on screen.
+    let step = rig.step(0, 10);
     rig.click(step);
     long_press(&mut rig, step);
     a_tap_on_the_rack_is_not_the_editors(&mut rig, "step view", step);
@@ -319,7 +318,7 @@ fn ruler_tap(rig: &mut Rig, editor: &str, tap: Pos2, one_frame: bool, (tick, x):
         rig.frame(vec![]);
     }
     assert!(!rig.painted("Copy"), "{editor}: no row");
-    let shown = rig.play_box_in(0.0..RULER);
+    let shown = rig.play_box_in(0.0..ROWS);
     assert_eq!(shown, Some((r3(x), 255)), "{editor}: the play box");
 }
 
@@ -334,7 +333,7 @@ fn a_ruler_tap_deselects_seeks_and_shows_the_play_box_where_it_tapped() {
     rig.frame(vec![]);
     assert!(rig.painted("Copy"), "playlist: shown");
     let left = 2.0 * U + 2.0;
-    let beat = |b: f32| pos2(left + b * 1.2 * U, 0.75 * U);
+    let beat = |b: f32| pos2(left + b * 1.2 * U, RULER_Y);
     ruler_tap(&mut rig, "playlist", beat(5.0), false, (640, beat(5.0).x));
     // The piano roll, a beat 2 U: a tap on an empty cell adds a note, a long press selects it.
     rig.edit(2);

@@ -197,6 +197,10 @@ pub struct Settings {
     /// `Show key names on keyboard and piano roll`.
     #[serde(rename = "showKeyNames")]
     pub key_names: bool,
+    /// `Piano colours on the keyboard` (our own key): white keys white and black keys black, the notes of the key bright and
+    /// the root with a light; off, the root keys are filled with the channel's colour. On by default.
+    #[serde(rename = "pianoKeys")]
+    pub piano_keys: bool,
     /// `Set middle C to C4` (off: middle C is labelled C5).
     #[serde(rename = "middlec4")]
     pub middle_c_is_c4: bool,
@@ -223,10 +227,10 @@ pub struct Settings {
     /// `Navigator bar` (our own key): the playlist's overview bar over the transport. On by default.
     #[serde(rename = "navigatorBar")]
     pub navigator_bar: bool,
-    /// `Rack navigator` (our own key): the rack's bar of module pills over its bottom edge. Off by default; the transport's
-    /// navigator button switches it while the rack is open.
-    #[serde(rename = "rackNavigator")]
-    pub rack_navigator: bool,
+    /// Where a portrait window's rack opens (our own key): half open under the song, else over all of it. The place it was
+    /// last dragged to.
+    #[serde(rename = "rackHalfOpen")]
+    pub rack_half_open: bool,
     /// `Show hidden tracks` (our own key): the playlist shows the tracks `Hide track` hid, dimmed. Off by default.
     #[serde(rename = "showHiddenTracks")]
     pub show_hidden_tracks: bool,
@@ -307,6 +311,9 @@ pub struct Settings {
     /// note effects play them. On by default.
     #[serde(rename = "midiApplyNoteEffects")]
     pub midi_note_effects: bool,
+    /// The piano roll's `Save as my rules` (`GENERATE`).
+    #[serde(rename = "myRules")]
+    pub(crate) my_rules: Option<crate::ui::piano_roll::ideas::Brief>,
     /// The piano roll graph lane's value snap, `Vel`'s and `Pan`'s (our own keys; #32): off by default.
     #[serde(rename = "pianoRollVelocitySnap")]
     pub velocity_snap: ValueSnap,
@@ -391,6 +398,10 @@ pub struct Settings {
     /// restarts.
     #[serde(rename = "clipEditorBelow")]
     pub clip_editor_below: bool,
+    /// The panel's kept heights belong to the bar of today's look, which holds one row (our own key). Off in settings
+    /// from before it: they are set anew once ([`Self::take_deck`]).
+    #[serde(rename = "deckLayout")]
+    pub deck_layout: bool,
     /// PROJECT's `Write tags on export` (our own key; #139): an audio render writes the song's title, author and other
     /// tag fields into the file ([`crate::project_files::export::tags`]). On by default.
     #[serde(rename = "writeTagsOnExport")]
@@ -450,13 +461,14 @@ impl Default for Settings {
             inertia: true,
             ghost_notes: true,
             key_names: false,
+            piano_keys: true,
             middle_c_is_c4: false,
             range_labels: true,
             continuous_scroll: false,
             half_open_editors: true,
             rack_scrollbar: true,
             navigator_bar: true,
-            rack_navigator: false,
+            rack_half_open: false,
             haptic_feedback: true,
             haptic_level: 2,
             show_hidden_tracks: false,
@@ -480,6 +492,7 @@ impl Default for Settings {
             sounds_notice_seen: String::new(),
             automation_value_snap: ValueSnap::default(),
             midi_note_effects: true,
+            my_rules: None,
             velocity_snap: ValueSnap::OFF,
             pan_snap: ValueSnap::OFF,
             sample_memory_limit: 0,
@@ -500,6 +513,7 @@ impl Default for Settings {
             picker_keys: true,
             rack_tab_place: 0.5,
             clip_editor_below: false,
+            deck_layout: false,
             write_tags: true,
             input_gain_db: 0.0,
             value_bubble: true,
@@ -510,6 +524,19 @@ impl Default for Settings {
 }
 
 impl Settings {
+    /// The first start with the one-row bar, `bar` U high: the panel shows the bar alone and opens `keys` U of keys,
+    /// and the editors stand on the bar. Later starts keep what the hand set. Whether this was the first.
+    pub(crate) fn take_deck(&mut self, bar: f32, keys: f32) -> bool {
+        if self.deck_layout {
+            return false;
+        }
+        self.deck_layout = true;
+        self.preferred_kbd_size = bar;
+        self.recent_kbd_size = bar + keys;
+        self.clip_editor_below = false;
+        true
+    }
+
     /// The settings stored in `storage`. Anything missing or unreadable is the default, field by field, and so is an
     /// out-of-range value: an unknown theme is Classic Gray, an unknown scale 100 %.
     pub fn load(storage: &dyn eframe::Storage) -> Self {
@@ -922,13 +949,14 @@ mod tests {
             inertia: false,
             ghost_notes: !d.ghost_notes,
             key_names: !d.key_names,
+            piano_keys: !d.piano_keys,
             middle_c_is_c4: !d.middle_c_is_c4,
             range_labels: !d.range_labels,
             continuous_scroll: !d.continuous_scroll,
             half_open_editors: !d.half_open_editors,
             rack_scrollbar: !d.rack_scrollbar,
             navigator_bar: !d.navigator_bar,
-            rack_navigator: !d.rack_navigator,
+            rack_half_open: !d.rack_half_open,
             haptic_feedback: !d.haptic_feedback,
             haptic_level: 4,
             show_hidden_tracks: !d.show_hidden_tracks,
@@ -955,6 +983,7 @@ mod tests {
                 grid: crate::ui::automation::value::ValueGrid::Percent(10),
             },
             midi_note_effects: !d.midi_note_effects,
+            my_rules: Some(crate::ui::piano_roll::ideas::Brief::default()),
             velocity_snap: ValueSnap {
                 on: true,
                 grid: crate::ui::automation::value::ValueGrid::Steps,
@@ -981,6 +1010,7 @@ mod tests {
             picker_keys: !d.picker_keys,
             rack_tab_place: 0.25,
             clip_editor_below: !d.clip_editor_below,
+            deck_layout: !d.deck_layout,
             write_tags: !d.write_tags,
             input_gain_db: 6.5,
             value_bubble: !d.value_bubble,
@@ -1241,6 +1271,7 @@ mod tests {
                 "classicTextDialog",
                 "clipEditorBelow",
                 "continuousScroll",
+                "deckLayout",
                 "demoSongsVersion",
                 "editorRibbonShift",
                 "enableAnimations",
@@ -1268,15 +1299,17 @@ mod tests {
                 "mtmlevel",
                 "multiCore",
                 "multitrackrec",
+                "myRules",
                 "navigatorBar",
                 "performanceOverlay",
+                "pianoKeys",
                 "pianoRollPanSnap",
                 "pianoRollVelocitySnap",
                 "pickerKeys",
                 "pluginFolders",
                 "preferredKbdSizeCells",
                 "projectVersionSizeLimit",
-                "rackNavigator",
+                "rackHalfOpen",
                 "rackScrollSnap",
                 "rackScrollbar",
                 "rackTabPlace",

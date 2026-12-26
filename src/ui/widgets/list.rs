@@ -58,6 +58,8 @@ pub struct ItemList<'a> {
     pub accents: &'a [Color32],
     /// Cards' style: only the selected item (text and bar) is in `channel`; the others are pale text, not the module's colour.
     pub highlight: bool,
+    /// Drawn as a rail of keys ([`super::gear`]).
+    pub gear: bool,
 }
 
 impl<'a> ItemList<'a> {
@@ -73,6 +75,7 @@ impl<'a> ItemList<'a> {
             tabs: false,
             accents: &[],
             highlight: false,
+            gear: false,
         }
     }
 }
@@ -204,6 +207,23 @@ pub fn item_list_index(ui: &mut Ui, cx: &UiCtx, list: &ItemList, selected: &mut 
 
     let (text, menu_fill) = (colors.text.to_color32(), colors.menu_fill.to_color32());
     let accent = |i: usize| list.accents.get(i).copied();
+    if list.gear {
+        let cells: Vec<Rect> = (0..len)
+            .map(|i| cell(rect, len, i, list.bar, t).cell)
+            .collect();
+        let light = accent(*selected).unwrap_or(list.channel);
+        super::gear::paint_list(
+            ui.painter(),
+            cx,
+            rect,
+            &cells,
+            list.items,
+            (*selected, light),
+            pressed,
+            list.headers,
+        );
+        return response;
+    }
     // The cards' style: the selected item and its bar in the module's colour, the others pale (never the module's).
     let selected_ink = if list.highlight { list.channel } else { text };
     let painter = ui.painter();

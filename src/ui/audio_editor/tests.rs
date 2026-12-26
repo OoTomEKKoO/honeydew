@@ -99,6 +99,8 @@ impl Rig {
             shapes: Vec::new(),
             rect: RECT,
         };
+        // The tests work at 4 U a beat; what a clip opens with is `a_clip_opens_whole`'s.
+        rig.ed.set_view(AT, View::initial(None, 32.0));
         rig.run(vec![]);
         rig
     }
@@ -611,8 +613,8 @@ fn the_lane_list_picks_the_envelope_the_grid_edits() {
     assert!(labels.contains(&("VOL".into(), text)), "{labels:?}");
     assert!(labels.contains(&("PAN".into(), ink)));
     assert!(labels.contains(&("SPEED".into(), ink)));
-    // Equal rows down the 1.5 U column below the ruler: PAN in the middle third.
-    rig.click(pos2(24.0, 194.0));
+    // Equal rows down the 1.5 U column below the ruler: PAN is the second of five.
+    rig.click(pos2(24.0, 142.0));
     assert_eq!(rig.ed.lane, 1);
     rig.click(pos2(306.0, 100.0));
     match &rig.take()[..] {
@@ -993,6 +995,10 @@ fn a_clip_on_a_project_made_wav_shows_its_waveform_and_a_vol_drag_is_one_undo_st
         // On the clip, as the app opens it (`Slots::follow`).
         state: views::audio_editor::State {
             clips: [(1, (0, 1))].into(),
+            editor: AudioEditor {
+                views: [(AT, View::initial(None, 32.0))].into(),
+                ..Default::default()
+            },
             ..Default::default()
         },
         settings: Settings::default(),
@@ -1227,6 +1233,40 @@ fn a_ruler_tap_seeks_anywhere_with_a_loop_length_of_0() {
     assert_eq!(rig.take(), [Action::SetPlayhead(768)]);
 }
 
+/// The width a clip of `loop_beats` beats takes when the editor opens, in points, and that of its sample's last column.
+#[test]
+fn a_clip_opens_whole_and_a_zoom_ends_the_fit() {
+    for (loop_beats, seconds, want) in [(4.0, 1, 4.0), (1.0, 3, 6.0), (16.0, 1, 16.0)] {
+        let mut s = song();
+        s.channels[1].lanes[0].clips[0].loop_len_beats = loop_beats;
+        // 120 BPM: two beats a second.
+        let mut rig = Rig::new(s, Some(sample(1000, vec![0.3; 1000 * seconds], None)));
+        let set = rig.ed.views[&AT];
+        rig.ed.refit();
+        rig.run(vec![]);
+        rig.run(vec![]);
+        let fitted = rig.ed.views[&AT];
+        let grid = rig.ed.views[&AT].beat_w * want;
+        assert_eq!(fitted.left, 0.0);
+        assert!(
+            (grid - (RECT.right() - 50.0)).abs() < 1.0,
+            "{loop_beats}: {grid}"
+        );
+        assert_ne!(set, fitted);
+        // A narrower editor fits it again, as while the bottom part grows; after a touch the view stays.
+        let whole = rig.rect;
+        rig.rect.max.x -= 200.0;
+        rig.run(vec![]);
+        assert!(rig.ed.views[&AT].beat_w < fitted.beat_w);
+        rig.rect = whole;
+        rig.run(vec![]);
+        rig.click(pos2(300.0, 24.0));
+        rig.rect.max.x -= 200.0;
+        rig.run(vec![]);
+        assert_eq!(rig.ed.views[&AT].beat_w, fitted.beat_w);
+    }
+}
+
 #[test]
 fn at_speed_plus_12_the_waveform_and_its_end_take_half_the_beats() {
     let mut s = song();
@@ -1437,6 +1477,7 @@ fn a_copy_in_the_automation_editor_pastes_in_an_envelope_lane_and_back() {
         shapes: Vec::new(),
         actions: Vec::new(),
     };
+    both.audio.set_view(AT, View::initial(None, 32.0));
     for _ in 0..3 {
         both.run(false, vec![]);
     }

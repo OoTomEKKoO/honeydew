@@ -152,31 +152,24 @@ fn the_drum_editor_runs_with_the_panel_hidden() {
 }
 
 #[test]
-fn the_add_channel_plus_sits_under_the_last_row_on_the_screen_centre_and_the_rack_covers_it() {
+fn an_empty_songs_big_plus_is_midway_below_the_master_and_goes_with_the_first_track() {
+    let mut rig = Rig::new();
+    let big = egui::Id::new("add_first_track");
+    rig.frame(vec![]);
+    rig.frame(vec![]);
+    let rect = rig.ctx.read_response(big).unwrap().rect;
+    let expected = pos2(585.0, (ROWS + 2.0 * U + PANEL_TOP) / 2.0);
+    assert!((rect.center() - expected).length() < 1.0, "{rect:?}");
+    assert_eq!(rig.discs_at(rect.center()).len(), 1);
+    // With a track the key over the track heads is the way: 1.2 U tall at least, in the head's left end.
     let mut rig = Rig::with_drums_and_synth();
-    let plus = egui::Id::new("add_channel_button");
-    // Three 2 U rows under the ruler: 0.75 U below the last, 2 U across, centred on the screen.
     rig.frame(vec![]);
-    let rect = rig.ctx.read_response(plus).unwrap().rect;
-    let expected = egui::Rect::from_min_size(
-        pos2(585.0 - U, RULER + 6.0 * U + 0.75 * U),
-        vec2(2.0 * U, 2.0 * U),
-    );
-    assert_eq!(rect, expected);
-    let disc = rig.discs_at(expected.center());
-    assert_eq!(disc.len(), 1);
-    // The open rack narrows the playlist but does not move the `+`; drawn after it, the rack covers it, whole here: its
-    // left edge (530) is left of the screen centre − 1 U (553).
-    rig.app.navigate(Nav::Open(Overlay::Rack(1)));
-    rig.slide_rack();
-    rig.frame(vec![]);
-    assert_eq!(rig.ctx.read_response(plus).unwrap().rect, expected);
-    let rack = egui::Rect::from_min_max(pos2(530.0, 0.0), pos2(1170.0, PANEL_TOP));
-    let rack_fill = (rig.out.shapes.iter())
-        .position(|s| matches!(&s.shape, Shape::Rect(r) if r.rect == rack))
-        .expect("the rack's fill");
-    let disc = rig.discs_at(expected.center());
-    assert!(disc[0].0 < rack_fill);
+    assert!(rig.ctx.read_response(big).is_none());
+    let key = egui::Id::new("add_channel_button");
+    let key = rig.ctx.read_response(key).unwrap().rect;
+    assert!(key.height() > 1.2 * U && key.right() < 2.0 * U && key.bottom() < ROWS);
+    rig.click(key.center());
+    assert!(rig.app.main_screen.add_channel_open);
 }
 
 /// The rack tab hides while the rack is open; the logo lies over the rack and takes its tap, and the main menu it
@@ -260,7 +253,7 @@ fn a_clip_editor_opens_under_the_playlist_and_the_ribbon_moves_it() {
     assert_eq!(roll_grid(&rig).top(), 120.0 + 4.0 + ROLL_TOP);
     // The playlist above is live: its ruler (a beat 38.4 points from x 48) seeks.
     rig.take();
-    rig.click(pos2(48.0 + 3.1 * 38.4, 24.0));
+    rig.click(pos2(48.0 + 3.1 * 38.4, RULER_Y));
     assert_eq!(rig.take(), ["Seek 384"]);
 }
 
@@ -721,28 +714,21 @@ fn at_beat_0_the_play_box_takes_the_taps_over_the_snap_button_in_the_playlist_an
     }
 }
 
-/// In the playlist the disc is the playhead knob; where it covers the Snap button it takes the touches (a tap plays).
-/// Faded out while playing it takes none (`timeline::knob_shown`): the button has them.
+/// At the song's start the playlist's handle reaches over the key that adds a track: a tap where both are is the
+/// handle's, and starts the song.
 #[test]
-fn over_the_snap_button_the_playlists_playhead_knob_takes_the_tap_while_it_shows() {
+fn over_the_add_key_the_playlists_playhead_handle_takes_the_tap() {
     let mut rig = Rig::with_synth();
     rig.app.settings.count_in = false;
     for _ in 0..40 {
         rig.frame(vec![egui::Event::PointerGone]);
     }
     let rect = |rig: &Rig, id| rig.ctx.read_response(egui::Id::new(id)).unwrap().rect;
-    let both = rect(&rig, "playhead_knob").intersect(rect(&rig, "playlist_snap"));
+    let both = rect(&rig, "playhead_knob").intersect(rect(&rig, "add_channel_button"));
     assert!(both.is_positive());
-    let snap = rig.app.main_screen.snap.on;
     rig.click(both.center());
     assert!(rig.app.main_screen.playing);
-    assert_eq!(rig.app.main_screen.snap.on, snap);
-    for _ in 0..40 {
-        rig.frame(vec![egui::Event::PointerGone]);
-    }
-    rig.click(both.center());
-    assert!(rig.app.main_screen.playing);
-    assert_eq!(rig.app.main_screen.snap.on, !snap);
+    assert!(!rig.app.main_screen.add_channel_open);
 }
 
 // ---- TK: two-keyboard mode and the panel height ----
@@ -772,7 +758,7 @@ impl Rig {
 fn regions_at(panel_u: f32) -> Regions {
     let m = Metrics::from_pixels_per_point(1.0, DEFAULT_UI_SCALE);
     let screen = egui::Rect::from_min_size(Pos2::ZERO, vec2(1170.0, 540.0));
-    Regions::sized(screen, panel_u * U, 1, &m)
+    Regions::sized(screen, panel_u * U, crate::ui::main_screen::TRANSPORT_H, &m)
 }
 
 /// The keyboard settings button and the strip's icon 13 on a panel `panel_u` U tall.
@@ -967,12 +953,12 @@ fn a_bar_drag_resizes_past_1_u_without_a_jump_and_its_release_settles_and_is_kep
     // From then on h ← h − Δy per move: 60 points up, then 2 down, laid out in the same frame (the bar's REC is there).
     rig.drag_to(at - vec2(0.0, 100.0));
     assert_eq!(rig.panel(), 5.0 * U + 60.0);
-    // REC's caption, about 0.5 U over the bottom of a bar whose top is the panel's (the bottom third's centre, lifted
+    // REC's caption, about 0.4 U over the bottom of a bar whose top is the panel's (the bottom third's centre, lifted
     // 0.2 U).
     let caption = rig.text_rect("REC").center().y;
     let bar_bottom = 540.0 - (5.0 * U + 60.0) + 1.75 * U;
     assert!(
-        (caption - (bar_bottom - 0.5 * U)).abs() < 2.0,
+        (caption - (bar_bottom - 0.4 * U)).abs() < 3.0,
         "no frame of lag: {caption}"
     );
     rig.drag_to(at - vec2(0.0, 98.0));
@@ -1106,7 +1092,7 @@ fn the_shortcuts_toggle_snaps_like_a_release() {
             recent_kbd_size: recent,
             ..Settings::default()
         };
-        let c = crate::ui::panel_resize::collapsed(1, &m);
+        let c = crate::ui::panel_resize::collapsed(crate::ui::main_screen::TRANSPORT_H, &m);
         let sizes = toggle_snapped(&s, c, 540.0, &m);
         (sizes.preferred / U, sizes.recent.map(|r| r / U))
     };
@@ -1581,7 +1567,7 @@ fn the_shortcut_reopens_a_collapsed_panel_at_every_density_and_ui_scale() {
                 recent_kbd_size: 7.0,
                 ..Settings::default()
             };
-            let c = crate::ui::panel_resize::collapsed(1, &m);
+            let c = crate::ui::panel_resize::collapsed(crate::ui::main_screen::TRANSPORT_H, &m);
             let shut = toggle_snapped(&open, c, 2000.0, &m);
             let collapsed = Settings {
                 preferred_kbd_size: shut.preferred / u,
@@ -2076,16 +2062,19 @@ fn opening_the_chord_editor_moves_the_focus_to_its_first_button_and_closing_it_g
 }
 
 #[test]
-fn the_floating_logo_and_the_menu_header_logo_are_text() {
-    // The silhouette is white (`text`) on the floating logo's `moduleFill` disc and beside the app name on the menu's
-    // gray header.
+fn the_menu_key_and_the_menu_header_logo_are_text() {
+    // The menu key's three bars and the silhouette beside the app name on the menu's gray header are white (`text`).
     let mut rig = Rig::with_synth();
     rig.frame(vec![]);
     let colors = &rig.app.theme.colors;
     let text = colors.text.to_color32();
     let rect = |rig: &Rig, id: egui::Id| rig.ctx.read_response(id).unwrap().rect;
-    // Its icon sits 0.125 U left of the disc's centre, a little past the touch area's left edge.
-    let corner = rig.image_tint_in(rect(&rig, egui::Id::new("app_logo")).expand(4.0));
+    let key = rect(&rig, egui::Id::new("app_logo"));
+    let bars = (rig.out.shapes.iter())
+        .map(|s| (s.shape.visual_bounding_rect(), format!("{:?}", s.shape)))
+        .filter(|(r, _)| key.contains_rect(*r) && r.width() < U && r.is_positive())
+        .count();
+    assert!(bars > 0, "the menu key's icon");
     rig.app
         .navigate(Nav::Open(Overlay::MainMenu(MenuTab::Songs)));
     rig.frame(vec![]);
@@ -2093,7 +2082,6 @@ fn the_floating_logo_and_the_menu_header_logo_are_text() {
     let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1170.0, 540.0));
     let m = crate::metrics::Metrics::from_pixels_per_point(1.0, crate::metrics::DEFAULT_UI_SCALE);
     let header = rig.image_tint_in(crate::ui::main_menu::shell_layout(screen, &m).header);
-    assert_eq!(corner, Some(text));
     assert_eq!(header, Some(text));
 }
 

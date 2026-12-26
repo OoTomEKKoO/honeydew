@@ -47,7 +47,7 @@ fn pct(v: f32) -> Size {
 
 /// A page: 6 U high under a 0.5 U gap.
 fn page(k: usize, columns: Vec<Part>) -> Part {
-    hstack(columns).h(Size::U(6.0)).mt(0.5).show(Show::Tab(k))
+    hstack(columns).h(Size::U(9.2)).mt(0.5).show(Show::Tab(k))
 }
 
 /// A column or block `[h 100%; margin t0.25 r0 b0.25 l0]`.
@@ -507,18 +507,18 @@ const fn cell(row: Row, pct: f32) -> Row {
 const fn arp_rows(n: u32, p: [usize; 10], active: Show) -> [Row; 13] {
     [
         TABS,
-        row(n, Widget::Knob, "Rate", [0.0, 1.75, 2.33, 3.0])
+        row(n, Widget::Knob, "Rate", [0.0, 1.75, 2.33, 4.6])
             .p(p[0])
             .w(FULL),
-        row(n + 1, Widget::Knob, "Start note", [0.0, 4.75, 2.33, 3.0])
+        row(n + 1, Widget::Knob, "Start note", [0.0, 6.35, 2.33, 4.6])
             .p(p[1])
             .w(FULL),
         // 24 items, 3 columns of 8.
-        row(n + 2, Widget::Spinner, "Arp", [2.33, 1.75, 2.33, 3.0])
+        row(n + 2, Widget::Spinner, "Arp", [2.33, 1.75, 2.33, 4.6])
             .p(p[2])
             .w(FULL)
             .items_per_column(8),
-        row(n + 3, Widget::Knob, "Gate", [2.33, 4.75, 2.33, 3.0])
+        row(n + 3, Widget::Knob, "Gate", [2.33, 6.35, 2.33, 4.6])
             .p(p[3])
             .w(FULL),
         // The `Rhythm` caption: centred both ways in its 0.7 U strip, font step 2, channel colour.
@@ -527,33 +527,33 @@ const fn arp_rows(n: u32, p: [usize; 10], active: Show) -> [Row; 13] {
             .align(Align2::CENTER_CENTER)
             .h(Size::U(0.7)),
         // The knob's own label is hidden.
-        row(n + 5, Widget::Knob, "", [4.66, 3.67, 4.67, 2.45])
+        row(n + 5, Widget::Knob, "", [4.66, 4.47, 4.67, 4.05])
             .p(p[4])
             .w(FULL)
             .h(Size::Percent(50.0)),
-        row(n + 6, Widget::Display, "", [4.66, 2.45, 4.67, 4.9])
+        row(n + 6, Widget::Display, "", [4.66, 2.45, 4.67, 8.1])
             .w(FULL)
             .h(FULL),
         // No label.
-        row(n + 7, Widget::HSlider, "", [4.66, 7.35, 4.67, 0.4])
+        row(n + 7, Widget::HSlider, "", [4.66, 10.55, 4.67, 0.4])
             .p(p[5])
             .w(FULL)
             .h(Size::U(0.4))
             .lit(active),
-        row(n + 8, Widget::Knob, "Repeats", [9.33, 1.75, 2.33, 3.0])
+        row(n + 8, Widget::Knob, "Repeats", [9.33, 1.75, 2.33, 4.6])
             .p(p[6])
             .w(FULL),
-        row(n + 9, Widget::Spinner, "Retrig", [9.33, 4.75, 2.33, 3.0])
+        row(n + 9, Widget::Spinner, "Retrig", [9.33, 6.35, 2.33, 4.6])
             .p(p[7])
             .w(FULL),
-        row(n + 10, Widget::Knob, "Range", [11.66, 1.75, 2.34, 3.0])
+        row(n + 10, Widget::Knob, "Range", [11.66, 1.75, 2.34, 4.6])
             .p(p[8])
             .w(FULL),
         row(
             n + 11,
             Widget::Knob,
             "Octave shift",
-            [11.66, 4.75, 2.34, 3.0],
+            [11.66, 6.35, 2.34, 4.6],
         )
         .p(p[9])
         .w(FULL),
@@ -568,43 +568,43 @@ const ARP_2: [Row; 13] = arp_rows(24, [32, 24, 21, 20, 25, 26, 28, 29, 22, 23], 
 const LEFT: [Row; 5] = [
     TABS,
     cell(
-        row(2, Widget::Toggle, "Arp 1", [0.0, 1.75, 1.4, 3.0]).p(19),
+        row(2, Widget::Toggle, "Arp 1", [0.0, 1.75, 1.4, 4.6]).p(19),
         50.0,
     ),
     cell(
-        row(3, Widget::Toggle, "Arp 2", [0.0, 4.75, 1.4, 3.0]).p(30),
+        row(3, Widget::Toggle, "Arp 2", [0.0, 6.35, 1.4, 4.6]).p(30),
         50.0,
     ),
     cell(
-        row(4, Widget::HSlider, "Velocity 1", [1.4, 1.75, 3.85, 3.0]).p(7),
+        row(4, Widget::HSlider, "Velocity 1", [1.4, 1.75, 3.85, 4.6]).p(7),
         50.0,
     ),
     cell(
-        row(5, Widget::HSlider, "Velocity 2", [1.4, 4.75, 3.85, 3.0]).p(8),
+        row(5, Widget::HSlider, "Velocity 2", [1.4, 6.35, 3.85, 4.6]).p(8),
         50.0,
     ),
 ];
 #[cfg(test)]
 const RIGHT: [Row; 4] = [
     cell(
-        row(8, Widget::Toggle, "Sync", [5.25, 5.35, 3.5, 2.4]).p(3),
+        row(8, Widget::Toggle, "Sync", [5.25, 7.27, 3.5, 3.68]).p(3),
         40.0,
     ),
     cell(
-        row(9, Widget::VSlider, "Swing", [8.75, 1.75, 2.62, 6.0]).p(4),
+        row(9, Widget::VSlider, "Swing", [8.75, 1.75, 2.62, 9.2]).p(4),
         100.0,
     ),
-    row(10, Widget::Toggle, "Latch", [11.37, 1.75, 2.63, 3.0])
+    row(10, Widget::Toggle, "Latch", [11.37, 1.75, 2.63, 4.6])
         .p(6)
         .w(FULL),
-    row(11, Widget::Spinner, "Swing rate", [11.37, 4.75, 2.63, 3.0])
+    row(11, Widget::Spinner, "Swing rate", [11.37, 6.35, 2.63, 4.6])
         .p(5)
         .w(FULL),
 ];
 
 #[cfg(test)]
 pub const REFERENCE: Reference = Reference {
-    size: [14.0, 7.99],
+    size: [14.0, 11.34],
     settings: &[],
     cases: &[
         Case {
@@ -616,7 +616,7 @@ pub const REFERENCE: Reference = Reference {
                 LEFT[3],
                 LEFT[4],
                 cell(
-                    row(6, Widget::Knob, "Rate", [5.25, 1.75, 3.5, 3.6]).p(1),
+                    row(6, Widget::Knob, "Rate", [5.25, 1.75, 3.5, 5.52]).p(1),
                     60.0,
                 ),
                 RIGHT[0],
@@ -637,7 +637,7 @@ pub const REFERENCE: Reference = Reference {
                 LEFT[4],
                 // `Rate (ms)` in the `Rate` knob's slot.
                 cell(
-                    row(7, Widget::Knob, "Rate (ms)", [5.25, 1.75, 3.5, 3.6]).p(2),
+                    row(7, Widget::Knob, "Rate (ms)", [5.25, 1.75, 3.5, 5.52]).p(2),
                     60.0,
                 ),
                 RIGHT[0],
@@ -1087,7 +1087,15 @@ mod tests {
             let c = circles(1, 18, &[(14, r(7)), (15, 0.6)], ppp);
             assert_eq!(c.len(), 1 + 2 * 6 + 1, "at ppp {ppp}");
             let (ring, px) = (c[0], 1.0 / ppp);
-            let centre = pos2((4.66 + 4.67 / 2.0) * U, (2.45 + 4.9 / 2.0) * U);
+            let (panel, module) = (panel().unwrap(), ModuleInstance::new(51, 2));
+            let state = PanelState {
+                tab: 1,
+                ..PanelState::default()
+            };
+            let leaf = crate::panels::place(&panel, &module, &state, content(), U)
+                .into_iter()
+                .find(|(l, _)| l.id == 18);
+            let centre = leaf.unwrap().1.center();
             assert!(
                 (ring.center - centre).length() <= px,
                 "{ring:?} at ppp {ppp}"

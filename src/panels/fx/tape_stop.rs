@@ -169,7 +169,7 @@ pub fn panel() -> Option<Panel> {
                     .h(Size::Flex(0.8))
                     .margins(0.2, 0.0, 0.2, 0.0),
                 // `Warp`: its name and curve are the overlay's.
-                h_slider(5, "").p(6),
+                h_slider(5, "").p(6).own_scale(),
             ])
             .w(Size::Flex(0.67)),
             right(6).p(1).show(FREE),

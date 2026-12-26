@@ -28,7 +28,8 @@
 //! while stopped). The waveform is the playlist's audio clips' of the whole file
 //! ([`crate::ui::clips::wave_mesh`]: each channel's min/max a device pixel a column, stereo in halves, at full scale;
 //! #124, where #108 drew one smoothed band of held peaks). While it plays, the editors' playhead line marks the
-//! position on it (#123).
+//! position on it (#123). In the app's look it is bars instead, which light up where the sound is, with no line
+//! ([`crate::ui::graph_lane::gear_wave`], owner, 25.12.).
 //!
 //! A big file plays as it decodes (a Honeydew addition, #131, #153): the strip starts on its first part and goes on in
 //! each longer one from where it is ([`SampleStrip::grow`]), its waveform filling in across about the whole's length.
@@ -48,7 +49,7 @@ use crate::ui::clips::wave_mesh;
 use crate::ui::gesture::CALM_U;
 use crate::ui::keyboard::{self, KeyInput, KeyView, Piano};
 use crate::ui::panel_resize::{PanelGrab, Zone};
-use crate::ui::widgets::truncated;
+use crate::ui::widgets::{gear, truncated};
 use crate::ui::{Finger, UiCtx, fingers, focus_lost};
 
 /// The lowest and highest notes the strip plays, across the row (24 to 84).
@@ -489,6 +490,17 @@ impl SampleStrip {
     /// name and the progress.
     pub fn layout(panel: Rect, cx: &UiCtx) -> [Rect; 5] {
         let m = cx.m;
+        if crate::ui::sheet::styled(cx) {
+            // The waveform's window with the name and the time in it, and a big play key.
+            let strip = panel.with_min_y(panel.bottom() - m.u(GEAR_STRIP_H));
+            let room = strip.shrink2(vec2(m.u(0.45), m.u(0.2)));
+            let play = room.with_min_x(room.right() - m.u(2.6));
+            let window = room.with_max_x(play.left() - m.u(0.25));
+            let inner = window.shrink2(vec2(m.u(0.35), m.u(0.12)));
+            let (labels, wave) = inner.split_top_bottom_at_y(inner.top() + m.u(0.6));
+            let (name, progress) = labels.split_left_right_at_fraction(NAME_SHARE);
+            return [strip, play, wave, name, progress];
+        }
         let strip = panel.with_min_y(panel.bottom() - m.u(STRIP_H));
         let play = Rect::from_center_size(
             pos2(strip.left() + m.u(COLUMN_W / 2.0), strip.center().y),
@@ -515,7 +527,21 @@ impl SampleStrip {
         let painter = ui.painter().clone();
         // The whole strip, so it swallows the touches that hit no control.
         ui.interact(strip, id.with("sample strip"), Sense::click_and_drag());
-        painter.rect_filled(strip, 0.0, c.menu_fill.to_color32());
+        let look = crate::ui::sheet::styled(cx);
+        // A sample's own light: its category's.
+        let light = crate::ui::sample_tags::tag_of(&self.name).map_or(
+            crate::ui::sheet::LIGHT,
+            crate::ui::modules_browser::tag_color,
+        );
+        if look {
+            painter.rect_filled(strip, 0.0, gear::shade(cx, 0.1));
+            let window = Rect::from_min_max(name.min, wave_rect.max);
+            let window = window.expand2(vec2(m.u(0.35), m.u(0.12)));
+            gear::glass(&painter, cx, window, m.u(0.24));
+            gear::raised(&painter, cx, play, self.playing.is_some().then_some(light));
+        } else {
+            painter.rect_filled(strip, 0.0, c.menu_fill.to_color32());
+        }
         let font = m.font_id(FontSize::Pt8);
         truncated(
             &painter,
@@ -580,23 +606,33 @@ impl SampleStrip {
             }
         }
 
-        // The playlist's audio clip waveform of the whole file: a frame a content beat (Honeydew change, #124).
-        let ink = text.gamma_multiply(WAVE_ALPHA);
-        let (x0, width) = pixel_columns(wave_rect, m);
-        let rows = wave_rows(wave_rect, wave.summary.len() > 1);
-        let all = Wave {
-            frames,
-            per_beat: 1.0,
-            reversed: false,
-        };
-        // The columns of what is known, at the whole's scale.
-        let per_px = whole as f64 / width.max(1) as f64;
-        let known = ((frames as f64 / per_px).ceil() as usize).min(width);
-        let span = ((0.0, per_px), (x0, known));
-        painter.add(wave_mesh(&wave, all, &rows, span, 1.0 / m.ppp(), ink));
-        if let Some(at) = self.position(now) {
-            let x = wave_rect.left() + wave_rect.width() * (at / whole.max(1) as f64) as f32;
-            crate::ui::timeline::playhead_line(&painter, wave_rect, x, cx);
+        if look {
+            // Bars as in the rows over it, which light up where the sound is.
+            let rate = f64::from(wave.data.sample_rate.max(1));
+            let age = self.position(now).map_or(0.0, |at| (at / rate).max(1e-4)) as f32;
+            let place = |age: f32| {
+                let share = f64::from(age) * rate / whole.max(1) as f64;
+                wave_rect.left() + wave_rect.width() * share as f32
+            };
+            let played = crate::ui::drums::Played::now(ui, wave_id, age, place);
+            let known = wave_rect.width() * frames as f32 / whole.max(1) as f32;
+            let span = eframe::egui::Rangef::new(wave_rect.left(), wave_rect.left() + known);
+            let shine = |share: f32| {
+                let x = wave_rect.left() + share * wave_rect.width();
+                [1.0, played.map_or(0.0, |p| p.light(x, m))]
+            };
+            let ink = light.gamma_multiply(WAVE_ALPHA);
+            crate::ui::graph_lane::gear_wave(
+                &painter,
+                wave_rect,
+                span,
+                (&wave, false),
+                ink,
+                &shine,
+                m,
+            );
+        } else {
+            self.classic_wave(&painter, cx, (wave_rect, &wave, whole), now);
         }
 
         let seconds = self.position(now).unwrap_or(0.0) / f64::from(wave.data.sample_rate);
@@ -612,6 +648,42 @@ impl SampleStrip {
         );
     }
 }
+
+impl SampleStrip {
+    /// The classic look's waveform in `rect`, `whole` frames long: the playlist's audio clip's of the whole file, a frame
+    /// a content beat (Honeydew change, #124), with the playhead line.
+    fn classic_wave(
+        &self,
+        painter: &Painter,
+        cx: &UiCtx,
+        (rect, wave, whole): (Rect, &Waveform, usize),
+        now: f64,
+    ) {
+        let m = cx.m;
+        let frames = wave.data.frames();
+        let ink = cx.theme.colors.text.to_color32().gamma_multiply(WAVE_ALPHA);
+        let (x0, width) = pixel_columns(rect, m);
+        let rows = wave_rows(rect, wave.summary.len() > 1);
+        let all = Wave {
+            frames,
+            per_beat: 1.0,
+            reversed: false,
+        };
+        // The columns of what is known, at the whole's scale.
+        let per_px = whole as f64 / width.max(1) as f64;
+        let known = ((frames as f64 / per_px).ceil() as usize).min(width);
+        let span = ((0.0, per_px), (x0, known));
+        let px = 1.0 / m.ppp();
+        painter.add(wave_mesh(wave, (all, None), &rows, span, px, ink));
+        if let Some(at) = self.position(now) {
+            let x = rect.left() + rect.width() * (at / whole.max(1) as f64) as f32;
+            crate::ui::timeline::playhead_line(painter, rect, x, cx);
+        }
+    }
+}
+
+/// The strip's height in the app's look, in U.
+pub const GEAR_STRIP_H: f32 = 2.7;
 
 /// `seconds` as m:ss.
 pub fn clock(seconds: f64) -> String {

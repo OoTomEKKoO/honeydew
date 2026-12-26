@@ -72,15 +72,15 @@ fn solo_clip_shows_while_the_current_track_has_a_current_clip_in_every_view_and_
     let mut rig = Rig::with_synth();
     rig.app.navigate(Nav::Edit(1));
     rig.slide_split();
-    assert!(!rig.painted("SOLO CLIP"));
+    assert!(!rig.painted("SOLO"));
 
     let mut rig = Rig::previewable();
-    assert_eq!(rig.color_of("SOLO CLIP"), Some(ink()));
+    assert!(rig.painted("SOLO"));
     rig.preview();
     assert_eq!(rig.app.preview, Some(SYNTH_1));
     rig.frame(vec![]);
-    // Lit: a `text` disc behind the icon, and no caption.
-    assert!(!rig.painted("SOLO CLIP"));
+    // Lit: a raised key with a light at its foot.
+    (0..10).for_each(|_| rig.frame(vec![]));
     let slot = rig
         .ctx
         .read_response(egui::Id::new(("transport", "SOLO CLIP")))
@@ -89,14 +89,15 @@ fn solo_clip_shows_while_the_current_track_has_a_current_clip_in_every_view_and_
     let lit = |rig: &Rig| {
         rig.out.shapes.iter().any(|s| {
             matches!(&s.shape,
-            Shape::Circle(c) if c.center == slot.center() && c.radius > slot.width() / 3.0)
+            Shape::Rect(r) if (r.rect.center().x - slot.center().x).abs() < 1.0
+                && (r.rect.height() - 0.09 * U).abs() < 0.01 && slot.contains_rect(r.rect))
         })
     };
     assert!(lit(&rig));
     rig.preview();
     assert_eq!(rig.app.preview, None);
-    rig.frame(vec![]);
-    assert!(rig.painted("SOLO CLIP") && !lit(&rig));
+    (0..10).for_each(|_| rig.frame(vec![]));
+    assert!(rig.painted("SOLO") && !lit(&rig));
 
     // The drum editor, the playlist and the mixer have it too: the current track keeps its current clip.
     for nav in [
@@ -107,7 +108,7 @@ fn solo_clip_shows_while_the_current_track_has_a_current_clip_in_every_view_and_
         rig.app.navigate(nav.clone());
         rig.frame(vec![]);
         rig.frame(vec![]);
-        assert!(rig.painted("SOLO CLIP"), "{nav:?}");
+        assert!(rig.painted("SOLO"), "{nav:?}");
     }
 }
 
@@ -256,8 +257,8 @@ fn turning_preview_on_or_off_silences_a_held_drum_pad_too() {
     // drops: the swap goes on.
     use crate::song::{DrumKit, SamplerSlot};
     use egui::TouchPhase::{End, Move, Start};
-    let pad = super::editor_wiring::pad_in(crate::ui::keyboard_settings::PANEL_H, 0);
-    let to = super::editor_wiring::pad_in(crate::ui::keyboard_settings::PANEL_H, 1);
+    let pad = super::editor_wiring::pad_in(crate::ui::keyboard_settings::PANEL_H, 4, 0);
+    let to = super::editor_wiring::pad_in(crate::ui::keyboard_settings::PANEL_H, 4, 1);
     let at = |phase, pos| egui::Event::Touch {
         device_id: egui::TouchDeviceId(1),
         id: egui::TouchId(7),
@@ -271,7 +272,9 @@ fn turning_preview_on_or_off_silences_a_held_drum_pad_too() {
         let mut rig = Rig::previewable();
         rig.app.settings.lock_pads = false;
         let mut kit = DrumKit::default();
-        kit.insert_slot(0, SamplerSlot::default());
+        for i in 0..4 {
+            kit.insert_slot(i, SamplerSlot::default());
+        }
         rig.app.song.channels[1].drum_kit = Some(kit);
         rig.app.song_edited(SongEdit::Final, 0);
         rig.app.navigate(Nav::EditClip(DRUMS));
@@ -790,8 +793,11 @@ fn the_playlist_dims_every_clip_but_the_previewed_one() {
     rig.app.navigate(Nav::Show(View::Playlist));
     rig.frame(vec![]);
     rig.frame(vec![]);
-    // Row 2 spans y 176..240; a beat is 38.4 points from x 48.
-    let row = |from: f32, to: f32| Rect::from_x_y_ranges(from..=to, 176.0..=240.0);
+    // Row 2 is the synth's; a beat is 38.4 points from x 48.
+    let row = |from: f32, to: f32| {
+        let y = ROWS + 4.0 * U;
+        Rect::from_x_y_ranges(from..=to, y..=y + 2.0 * U)
+    };
     let (first, second) = (row(201.6, 355.0), row(355.2, 508.0));
     let (lit, dimmed) = (note_fills(&rig, first), note_fills(&rig, second));
     assert_eq!(lit.len(), 1, "{lit:?}");

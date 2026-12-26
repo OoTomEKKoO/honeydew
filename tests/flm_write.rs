@@ -1200,6 +1200,43 @@ fn a_slots_main_flags_and_beat_offset_round_trip() {
     );
 }
 
+/// A drum lane's own colour goes into its slot as an `HDCl` of three bytes and back; a lane without one writes none.
+#[test]
+fn a_drum_lanes_own_colour_round_trips() {
+    let mut song = Song::default();
+    song.add_channel(ChannelKind::Drums);
+    let chunks = |bytes: &[u8]| bytes.windows(4).filter(|w| w == b"HDCl").count();
+    assert_eq!(chunks(&write(&song).unwrap()), 0);
+    let color = Some([0x12, 0xab, 0xff]);
+    song.channels[1].drum_kit.as_mut().unwrap().slots[1]
+        .file
+        .lane_color = color;
+    let bytes = write(&song).unwrap();
+    assert_eq!(chunks(&bytes), 1);
+    let loaded = read(&bytes).unwrap();
+    let slots = &loaded.channels[1].drum_kit.as_ref().unwrap().slots;
+    let colors: Vec<_> = slots.iter().map(|s| s.file.lane_color).collect();
+    assert_eq!((colors[0], colors[1]), (None, color));
+}
+
+/// The bends of a drum envelope go into its slot as an `HDCv` and back; an envelope nobody bent writes none.
+#[test]
+fn a_drum_envelopes_bends_round_trip() {
+    let mut song = Song::default();
+    song.add_channel(ChannelKind::Drums);
+    let chunks = |bytes: &[u8]| bytes.windows(4).filter(|w| w == b"HDCv").count();
+    assert_eq!(chunks(&write(&song).unwrap()), 0);
+    let bent = [0.25, 0.5, 1.0];
+    let slot = &mut song.channels[1].drum_kit.as_mut().unwrap().slots[1];
+    slot.file.curves = bent;
+    let bytes = write(&song).unwrap();
+    assert_eq!(chunks(&bytes), 1);
+    let loaded = read(&bytes).unwrap();
+    let slots = &loaded.channels[1].drum_kit.as_ref().unwrap().slots;
+    let curves: Vec<_> = slots.iter().map(|s| s.file.curves).collect();
+    assert_eq!((curves[0], curves[1]), ([0.5; 3], bent));
+}
+
 /// PR #87: a project sample rate goes into an `HDSR` and back; a song that follows the output (0) writes none, as
 /// before.
 #[test]

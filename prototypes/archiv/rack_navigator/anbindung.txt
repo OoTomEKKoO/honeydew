@@ -1,0 +1,276 @@
+=== src/ui/rack.rs
+1689-    /// The rack is a portrait window's sheet, whose header drags it ([`Sheet`]): set by the view each frame.
+1690-    pub sheet: bool,
+1691-    pub nav_step: i32,
+1692:    pub nav_maximize: bool,
+1693-    /// Where a tap on a pill or a stepper sends the content (points), and the module it is for with the offset it rests
+1694-    /// at: that module is the active one while the content rests there, which the last cards of a rack (their tops lie
+1695-    /// past the end of the scroll) could not be otherwise.
+1696-    nav_glide: Option<f32>,
+1697-    nav_active: Option<(usize, f32)>,
+1698-    /// The bar's own state (the hand's shift of its row).
+1699:    nav_bar: crate::ui::rack_navigator::BarState,
+1700-    /// The module a pill tap sent the rack to (its instance id) and when: its card swells and glows for a moment, so that
+1701-    /// one sees which module it is.
+1702-    nav_flash: Option<(i32, f64)>,
+1703-    /// Each card's panel state (its settings and tab page), by channel index, instance id and module type, so a
+1704-    /// reused id of another type starts afresh.
+1705-    panels: HashMap<(usize, i32, u16), Card>,
+1706-    /// The settings an MSEG's `Copy settings` took (its params), for `Paste settings` on any MSEG.
+1707-    mseg_copy: Option<Vec<f32>>,
+1708-    /// The open card menu: its card and the point it is centred on.
+1709-    card_menu: Option<(i32, Pos2)>,
+1710-    /// The open rack menu's centre.
+1711-    rack_menu: Option<Pos2>,
+--
+2171-                multitrack: self.multitrack,
+2172-                input_peaks: self.input_peaks,
+2173-                middle_c_is_c4: self.middle_c_is_c4,
+2174:                navigator: self.navigator,
+2175-                nav_step: self.nav_step,
+2176:                nav_maximize: self.nav_maximize,
+2177-                tab_y: self.tab_y,
+2178-                ..Self::default()
+2179-            };
+2180-        }
+2181-        // The rack navigator went on: every card is maximized, so that no card folds or unfolds by itself afterwards.
+2182:        if std::mem::take(&mut self.nav_maximize) {
+2183-            channel
+2184-                .rack
+2185-                .modules
+2186-                .iter_mut()
+2187-                .for_each(|m| m.minimized = false);
+2188-            actions.minimized = true;
+2189-        }
+2190-        self.panels.retain(|&(ch, id, ty), _| {
+2191-            ch != index || channel.rack.get(id).is_some_and(|m| m.type_id == ty)
+2192-        });
+2193-
+2194-        // Scrolling first: the content is placed from the new offset, by the editors' law: the controls get the touch
+--
+2224-        });
+2225-        let input = channel.kind == ChannelKind::AudioRecord;
+2226-        // Room under the last card for the navigator's bar, so that the add row is not hidden behind it.
+2227:        let bar_room = if self.navigator {
+2228:            u * (crate::ui::rack_navigator::BAR_H + 0.8)
+2229-        } else {
+2230-            0.0
+2231-        };
+2232-        let end = flow_sends(rack, 0.0, u, input, &heights, sends).bottom + bar_room;
+2233-        // One axis, y in points over the whole rack. Not while a card is held: neither its finger nor the wheel scrolls
+2234-        // (the card steps instead), and the offset is not clamped, keeping the card in place as the cards shrink and
+2235-        // grow, until the scroller lets go of the touch with the hold and springs back from there.
+2236-        let axes = |scroll: f32| {
+2237-            let y = Axis {
+2238-                pos: f64::from(scroll),
+2239-                zoom: 1.0,
+2240-                range: [0.0, f64::from((end - rack.top()) / ppp)],
+--
+2458-        }
+2459-        ui.set_clip_rect(outer);
+2460-        // The rack navigator: one pill per module over the rack's bottom edge. A tap on one glides to that module.
+2461:        if self.navigator && !channel.rack.modules.is_empty() {
+2462-            let active = self.nav_active_module(&tops, max_scroll);
+2463-            let pills: Vec<_> = (channel.rack.modules.iter().enumerate())
+2464:                .map(|(i, module)| crate::ui::rack_navigator::Pill {
+2465:                    code: crate::ui::rack_navigator::code(module.type_id),
+2466-                    enabled: module.params.first().is_some_and(|&v| v >= 0.5),
+2467-                    anchor: i == active,
+2468-                })
+2469-                .collect();
+2470:            let bar = crate::ui::rack_navigator::bar_rect(rect, m);
+2471-            let tapped =
+2472:                crate::ui::rack_navigator::show(ui, cx, bar, &pills, ink, &mut self.nav_bar);
+2473-            if let Some((i, double)) = tapped {
+2474-                if double {
+2475-                    // A double tap minimizes the module, or maximizes it when it is minimized.
+2476-                    if let Some(module) = channel.rack.modules.get_mut(i) {
+2477-                        module.minimized ^= true;
+2478-                        actions.minimized = true;
+2479-                        crate::haptics::expand(ui.ctx(), !module.minimized);
+2480-                    }
+2481-                } else {
+2482-                    crate::haptics::fine(ui.ctx());
+2483-                    self.nav_to(i, &tops, max_scroll);
+2484-                    self.nav_flash = channel
+=== src/ui/main_screen.rs
+364-    pub toggle_automation_view: bool,
+365-    /// The same switch with the rack open: the app flips Settings `Rack navigator` (and maximizes the rack's cards when
+366-    /// it goes on).
+367:    pub toggle_rack_navigator: bool,
+368-    /// A stepper (◀ −1, ▶ +1) was tapped with the rack open: the rack moves its active module that many.
+369-    pub rack_step: i32,
+370-    /// The transport bar's GENERATE was clicked (the piano roll only, PR #87): open its `Generate` panel.
+371-    pub generate: bool,
+372-    /// The transport's clip editor button was clicked: the app flips Settings `clipEditorBelow`.
+373-    pub toggle_clip_editor: bool,
+374-    /// The transport's pen was tapped, or its popup's `Stepped` picked (an automation clip only): the app flips that mode.
+375-    pub pen: Option<PenTap>,
+376-    /// A ruler's tap this frame, in any view ([`AppCtx::set_playhead`]): the playhead's song tick.
+377-    pub playhead: Option<u64>,
+378-    /// A playhead knob's drag let go, the playlist's or an editor's ([`AppCtx::seek`]): seek to this song tick, playing
+379-    /// or stopped.
+--
+2376-        let rack_open = regions.rack_shows();
+2377-        let switch = BarButton::icon(IconId::Navigator)
+2378-            .lit(if rack_open {
+2379:                input.settings.rack_navigator
+2380-            } else {
+2381-                input.settings.navigator_bar
+2382-            })
+2383-            .ring();
+2384-        if button(ui, "navigator", slots.navigator, switch).clicked() {
+2385-            if rack_open {
+2386:                actions.toggle_rack_navigator = true;
+2387-            } else {
+2388-                actions.toggle_navigator = true;
+2389-            }
+2390-        }
+2391-        // The steppers: with the rack open they move its active module one back or on; in the playlist they jump the
+2392-        // view one view-width left or right (the zoom and the rows stay), the next view starting where this one ends.
+2393-        // A tick says it was taken.
+2394-        if rack_open || input.view == View::Playlist {
+2395-            for (name, slot, icon, by) in [
+2396-                ("step_prev", slots.step_prev, IconId::ChevronLeft, -1),
+2397-                ("step_next", slots.step_next, IconId::ChevronRight, 1),
+2398-            ] {
+=== src/ui/views/rack.rs
+53-    /// The transport's steppers since the last frame (◀ −1, ▶ +1): the rack moves its active module that many.
+54-    pub(crate) nav_step: i32,
+55-    /// The rack navigator went on: every card of the rack is maximized (once).
+56:    pub(crate) nav_maximize: bool,
+57-}
+58-
+59-impl State {
+60-    /// One frame of the slide: to its `place` while a rack is shown, else (`place` 0) out, in an area `width_px` wide, a step per frame of
+61-    /// `ctx` ([`anim::PANEL_KEEP`](crate::ui::anim::PANEL_KEEP)), however many passes the frame runs. Returns how far in the
+62-    /// rack is now, 0 closed … 1 open.
+63-    pub(crate) fn slide(&mut self, place: f32, width_px: f32, ctx: &egui::Context) -> f32 {
+64-        let frame = Some(ctx.cumulative_frame_nr());
+65-        if self.slid != frame {
+66-            self.slid = frame;
+67-            let step = crate::ui::anim::step(ctx, crate::ui::anim::PANEL_KEEP);
+68-            // A finger that is gone without letting go (the focus lost) holds nothing.
+--
+267-    let rate = app.audio.sample_rate().map_or(0.0, |r| r as f32);
+268-    crate::panels::set_text_env(ui.ctx(), app.song.tempo_bpm, rate);
+269-    state.panel.scroll_snap = app.settings.rack_scroll_snap;
+270:    state.panel.navigator = app.settings.rack_navigator;
+271-    state.panel.nav_step = std::mem::take(&mut state.nav_step);
+272:    state.panel.nav_maximize = std::mem::take(&mut state.nav_maximize);
+273-    let actions = state.panel.show(&mut ui, &app.cx, rect, channel, ch);
+274-    let sheet_closed = actions.sheet.is_some_and(|sheet| {
+275-        let half_open = &mut app.settings.rack_half_open;
+276-        state.sheet(&ui, app.regions.area, app.cx.m, sheet, half_open)
+277-    });
+278-    if actions.toggle_scroll_snap {
+279-        app.settings.rack_scroll_snap ^= true;
+280-    }
+281-    state.touch = actions.touch.map(|t| (channel, t)).or(state.touch);
+282-    state.ask_delete = actions
+283-        .ask_delete
+284-        .map(|id| (channel, id))
+=== src/app.rs
+3127-        }
+3128-        // The same switch with the rack open: its bar of module pills; going on, every card of the rack opens (a minimized
+3129-        // card has no height to scroll to, and cards that fold again by themselves would only animate and fight).
+3130:        if std::mem::take(&mut actions.toggle_rack_navigator) {
+3131:            self.settings.rack_navigator = !self.settings.rack_navigator;
+3132:            self.slots.rack.nav_maximize |= self.settings.rack_navigator;
+3133-        }
+3134-        // A stepper beside REC or CONTROL with the rack open: the rack's active module moves.
+3135-        self.slots.rack.nav_step += std::mem::take(&mut actions.rack_step);
+3136-        if std::mem::take(&mut actions.toggle_automation_view) {
+3137-            self.toggle_automation_view(tick);
+3138-        }
+3139-        if std::mem::take(&mut actions.toggle_clip_editor) {
+3140-            self.settings.clip_editor_below = !self.settings.clip_editor_below;
+3141-            // The editor takes the keyboard's place: the panel opens to half the screen, as the split under the
+3142-            // playlist does (a panel already taller stays), so the roll fits a view big enough to work in.
+3143-            if self.settings.clip_editor_below {
+3144-                let (c, half) = (
+=== src/settings.rs
+226-    /// `Rack navigator` (our own key): the rack's bar of module pills over its bottom edge. Off by default; the transport's
+227-    /// navigator button switches it while the rack is open.
+228-    #[serde(rename = "rackNavigator")]
+229:    pub rack_navigator: bool,
+230-    /// Where a portrait window's rack opens (our own key): half open under the song, else over all of it. The place it was
+231-    /// last dragged to.
+232-    #[serde(rename = "rackHalfOpen")]
+233-    pub rack_half_open: bool,
+234-    /// `Show hidden tracks` (our own key): the playlist shows the tracks `Hide track` hid, dimmed. Off by default.
+235-    #[serde(rename = "showHiddenTracks")]
+236-    pub show_hidden_tracks: bool,
+237-    /// `Legacy knobs` (our own key): off, every theme draws the new arc knobs; on, the classic ring knobs of the
+238-    /// original app, whatever the theme asks for.
+239-    #[serde(rename = "legacyKnobs")]
+240-    pub legacy_knobs: bool,
+241-    /// `Classic text input dialog` (our own key): off, the browsers' search lines take the keyboard inline; on, a tap
+--
+460-            half_open_editors: true,
+461-            rack_scrollbar: true,
+462-            navigator_bar: true,
+463:            rack_navigator: false,
+464-            rack_half_open: false,
+465-            haptic_feedback: true,
+466-            haptic_level: 2,
+467-            show_hidden_tracks: false,
+468-            hardware_meters: true,
+469-            legacy_knobs: false,
+470-            classic_text_dialog: false,
+471-            lock_pads: true,
+472-            last_audio_format: ExportFormat::Wav.id(),
+473-            show_two_rows: false,
+474-            preferred_kbd_size: crate::ui::keyboard_settings::PANEL_H,
+475-            recent_kbd_size: crate::ui::keyboard_settings::PANEL_H,
+--
+933-            half_open_editors: !d.half_open_editors,
+934-            rack_scrollbar: !d.rack_scrollbar,
+935-            navigator_bar: !d.navigator_bar,
+936:            rack_navigator: !d.rack_navigator,
+937-            rack_half_open: !d.rack_half_open,
+938-            haptic_feedback: !d.haptic_feedback,
+939-            haptic_level: 4,
+940-            show_hidden_tracks: !d.show_hidden_tracks,
+941-            hardware_meters: !d.hardware_meters,
+942-            legacy_knobs: !d.legacy_knobs,
+943-            classic_text_dialog: !d.classic_text_dialog,
+944-            lock_pads: !d.lock_pads,
+945-            last_audio_format: 5,
+946-            show_two_rows: !d.show_two_rows,
+947-            preferred_kbd_size: 7.5,
+948-            recent_kbd_size: 9.25,
+=== src/ui/rack/tests.rs
+5172-    rig.minimize_all();
+5173-    assert!(rig.channel.rack.modules.iter().all(|m| m.minimized));
+5174-    rig.rack.navigator = true;
+5175:    rig.rack.nav_maximize = true;
+5176-    rig.frame(vec![]);
+5177-    assert!(rig.channel.rack.modules.iter().all(|m| !m.minimized));
+5178-    assert!(rig.actions.minimized);
+5179-    // A card folded by hand afterwards stays folded.
+5180-    rig.channel.rack.modules[1].minimized = true;
+5181-    rig.frame(vec![]);
+5182-    assert!(rig.channel.rack.modules[1].minimized);
+5183-}
+5184-
+5185-/// A double tap on a pill folds that module's card, and opens it again when it is folded.
+5186-#[test]
+5187-fn a_double_tap_on_a_navigator_pill_minimizes_and_maximizes_that_module() {
+--
+5193-        }
+5194-        rig.frame(vec![]);
+5195-        let m = Metrics::from_pixels_per_point(rig.ppp, DEFAULT_UI_SCALE);
+5196:        let bar = crate::ui::rack_navigator::bar_rect(super::rack_rect(SCREEN, 1.0, false, &m), &m);
+5197-        rig.click(bar.center());
+5198-        rig.click(bar.center());
+5199-        let folded = (rig.channel.rack.modules.iter())
+5200-            .filter(|m| m.minimized)
+5201-            .count();
+5202-        assert_eq!(folded, if folded_before { 2 } else { 1 }, "{folded_before}");
+5203-    }
+5204-}
+5205-
+5206-/// In a portrait window the rack is a sheet: half open, the song keeps the room above it and nothing overlaps; closed it is
+5207-/// under the area's edge; full it covers the area.
+5208-#[test]

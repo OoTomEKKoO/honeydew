@@ -68,9 +68,20 @@ pub mod build;
 pub(crate) mod cstm;
 mod fx;
 
-/// The id (`#n`) of the text the rack gives Snake's panel: the name of the param its Custom page modulates, which
-/// replaces the page's name when it fits ([`PanelState::texts`]).
-pub const SNAKE_TARGET_TEXT: u32 = 9000;
+/// The id (`#n`) of the text the rack gives Snake's panel for the target `slot` of its MOD page: `Param : Module`
+/// ([`PanelState::texts`]).
+pub const fn snake_target_text(slot: usize) -> u32 {
+    9000 + slot as u32
+}
+
+/// The three heights a card has, in U (owner's system): a whole block fits a phone lying on its side; half a block is
+/// for a module with one row of controls; two blocks, one under the other, for a complex one. Two halves with the gap
+/// between two cards are as tall as a whole one, and two whole ones as a double one, so that cards stack evenly.
+pub const HALF_BLOCK: f32 = 6.5;
+pub const BLOCK: f32 = 2.0 * HALF_BLOCK + BLOCK_GAP;
+pub const DOUBLE_BLOCK: f32 = 2.0 * BLOCK + BLOCK_GAP;
+/// The gap between two cards, in U ([`crate::ui::rack`]).
+pub const BLOCK_GAP: f32 = 0.35;
 
 /// The card height of a Dual Filter, in U ([`crate::ui::rack`]).
 pub fn fx_dual_filter_height() -> f32 {
@@ -82,24 +93,14 @@ pub fn fx_ott_height() -> f32 {
     fx::ott::HEIGHT
 }
 
-/// The card height of a Trance Gate, in U ([`crate::ui::rack`]).
+/// Where a Sting's second block starts, in U under the card's top.
+pub fn fx_sting_lower_top() -> f32 {
+    fx::sting::LOWER_TOP
+}
+
+/// The card height of a Sting, in U ([`crate::ui::rack`]).
 pub fn fx_sting_height() -> f32 {
     fx::sting::HEIGHT
-}
-
-/// The card height of a Sting showing page `tab` (SEQ, SOUND, FX), in U.
-pub fn fx_sting_card_height(params: &[f32], tab: usize) -> f32 {
-    fx::sting::card_height(params, tab)
-}
-
-/// The card height of a Sting with the roll open, in U.
-pub fn fx_sting_expanded_height() -> f32 {
-    fx::sting::EXPANDED_HEIGHT
-}
-
-/// Whether `state` has the Sting's roll open.
-pub fn sting_expanded(params: &[f32]) -> bool {
-    fx::sting::expanded(params)
 }
 
 pub fn fx_trance_gate_height() -> f32 {
@@ -195,15 +196,25 @@ pub fn mseg_color(index: usize, colors: &crate::theme::ThemeColors) -> eframe::e
     fx::mseg::palette(index, colors)
 }
 
+/// Whether every control of param `param` on the card of `type_id` draws a modulation as a ring (or a span beside its
+/// fader), so that it can rest at its base. Menus, switches and pads have none: they show it by moving themselves.
+pub fn shows_ring(type_id: u16, param: usize) -> bool {
+    let Some(panel) = panel_for(type_id) else {
+        return false;
+    };
+    let leaves = panel.root.leaves();
+    let mut own = (leaves.iter())
+        .filter(|l| l.param == Some(param) || l.y_param == Some(param))
+        .peekable();
+    own.peek().is_some()
+        && own.all(|l| matches!(l.widget, Widget::Knob | Widget::HSlider | Widget::VSlider))
+}
+
 /// The colour index in an MSEG's `params`.
 pub fn mseg_color_index(params: &[f32]) -> usize {
     fx::mseg::color_index(params)
 }
 
-/// Snake's card height in U for its `params` (compact, or expanded by its Size param): `ui::rack::card_height`.
-pub fn fx_snake_height(params: &[f32]) -> f32 {
-    fx::snake::height(params)
-}
 pub(crate) mod modulation;
 pub(crate) use fx::couple_param;
 pub(crate) use fx::couple_scale;
@@ -471,6 +482,10 @@ pub struct Leaf {
     pub icon: Option<IconId>,
     /// Buttons and text toggles: on only while pressed, 1 from the press and 0 from the release, both reported.
     pub momentary: bool,
+    /// A horizontal slider whose panel draws the words and marks around it itself: only its track and cap are drawn.
+    pub own_scale: bool,
+    /// In a tall row its name and value stay close to it ([`Control::gathered`]).
+    pub gathered: bool,
     /// Spinners: a tap anywhere on it is the card wiring's, reported in [`Edits::settings`], and opens no popup (the
     /// SoundFont's `Patch`, which opens the SoundFont picker). It shows [`PanelState::texts`]' text, else its first item.
     pub picker: bool,
@@ -580,6 +595,8 @@ pub struct Panel {
     pub overlay: Option<Overlay>,
     /// Drawn after the layout and before the first control (Pitcher 2's note bars).
     pub underlay: Option<Overlay>,
+    /// The knobs and sliders are drawn as studio gear ([`widgets::gear`]).
+    pub gear: bool,
 }
 
 impl Panel {
@@ -589,6 +606,7 @@ impl Panel {
             hook: None,
             overlay: None,
             underlay: None,
+            gear: true,
         }
     }
 
@@ -696,9 +714,14 @@ pub mod flag {
     /// The app octave offset that note names with an octave subtract (the Tuner): 1 with
     /// `Set middle C to C4` (MIDI 60 is `C4`), else 0 (`C5`).
     pub const OCTAVE_OFFSET: &str = "octave_offset";
-    /// Set by Snake's panel on a long press of its `Custom` page: the rack opens the menu that picks the module and the
-    /// param the page modulates, and clears the flag.
+    /// Set by Snake's panel, to a target of its MOD page plus 1: the rack opens the menu that picks the module and the
+    /// param it is, and clears the flag.
     pub const SNAKE_TARGET: &str = "snake_target";
+    /// Set by Snake's `MAP`, to its target plus 1: the rack waits for the control that is to be it, or no longer, and
+    /// clears the flag.
+    pub const SNAKE_MAP: &str = "snake_map";
+    /// The target of a Snake, plus 1, the rack waits for; 0 for none.
+    pub const SNAKE_MAPPING: &str = "snake_mapping";
 }
 
 /// Whether the press that is still down began on the control `id` itself, not on something drawn over it (the on-screen
@@ -1088,6 +1111,9 @@ pub fn show(
             compact: leaf.compact,
             stacked: leaf.stacked,
             bare: leaf.bare,
+            gear: panel.gear,
+            own_scale: leaf.own_scale,
+            gathered: leaf.gathered,
             modulate: leaf.widget == Widget::Knob
                 && module.type_id == modulation::GMSYNTH_TYPE
                 && leaf
@@ -1141,9 +1167,10 @@ pub fn show(
             pspec.and_then(|s| crate::params::help::param_help(module.type_id, s.name)),
         );
         let edit = match leaf.widget {
-            Widget::Knob if leaf.inverted => {
+            Widget::Knob | Widget::HSlider if leaf.inverted => {
                 // Drawn and dragged on the mirrored value; the text and the reset still speak the param's own.
                 let mirrored = Control {
+                    mirrored: true,
                     default: 1.0 - c.default,
                     modulation: c.modulation.map(|m| Modulation {
                         amount: if m.bipolar { m.amount } else { -m.amount },
@@ -1153,8 +1180,13 @@ pub fn show(
                     ..c
                 };
                 let mut flipped = 1.0 - *value!();
-                let edit =
-                    widgets::knob(ui, cx, &mirrored, &mut flipped, |v| text(1.0 - v)).changed();
+                let shown = |v: f32| text(1.0 - v);
+                let edit = if leaf.widget == Widget::HSlider {
+                    widgets::h_slider(ui, cx, &mirrored, &mut flipped, shown)
+                } else {
+                    widgets::knob(ui, cx, &mirrored, &mut flipped, shown)
+                }
+                .changed();
                 if edit {
                     *value!() = 1.0 - flipped;
                 }
@@ -1243,6 +1275,7 @@ pub fn show(
                 let names = item_names(&label);
                 let list = ItemList {
                     highlight: true,
+                    gear: panel.gear,
                     ..ItemList::new(id, rect, &names, bar, ink)
                 };
                 let pick = |i: &mut usize| widgets::item_list_index(ui, cx, &list, i);
@@ -1273,6 +1306,7 @@ pub fn show(
                 let list = ItemList {
                     accents: &accents,
                     highlight: true,
+                    gear: panel.gear,
                     ..ItemList::new(id, rect, &names, Bar::Bottom, ink)
                 };
                 if state.dual_tabs {
@@ -1501,6 +1535,7 @@ fn button_look<'a>(leaf: &Leaf, c: &Control<'a>, cx: &UiCtx, enabled: bool) -> B
         icon: leaf.icon,
         menu: c.menu,
         halo: leaf.halo.map(|pad| (halo, pad.px(cx.m))),
+        gear: c.gear,
         ..Button::new(c.id, c.rect, c.label, round, colors)
     };
     if let Some(set) = leaf.colors {

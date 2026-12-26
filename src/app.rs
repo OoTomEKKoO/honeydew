@@ -30,7 +30,7 @@ use crate::ui::performance;
 use crate::ui::piano_roll::notes::project_scale;
 use crate::ui::piano_roll::{PianoRoll, PianoRollAction};
 use crate::ui::preview::{self, ClipKey};
-use crate::ui::sample_row::{self, RowAction};
+use crate::ui::sample_row::{self, Row, RowAction};
 use crate::ui::split;
 use crate::ui::transport_extras::Load;
 use crate::ui::views::main_menu::{QUIT_TAG, exit_question, quit_question};
@@ -51,6 +51,7 @@ mod midi;
 pub(crate) mod note_record;
 mod panel;
 mod plugins;
+pub(crate) mod slicing;
 mod tracks;
 mod typed;
 mod versions;
@@ -203,6 +204,7 @@ pub struct HoneydewApp {
     param_gesture: bool,
     /// A sample-row slider's ongoing edit waits for its release, or the pointer's lift once its row went.
     row_drag: bool,
+    /// The sample row's tab, and the slicer's Sensitivity.
     /// Channel params moved that the undo history does not have yet ([`History::sync`]).
     params_moved: bool,
     /// The quit question was answered `Yes`: the window's close request that follows is let through.
@@ -474,6 +476,10 @@ impl HoneydewApp {
         };
         // A clip editor opens on half the view, its content fitted into it (`ui::split`); the tests' apps open it whole.
         app.main_screen.half_open = true;
+        // On a phone on its side the drum editor stands beside its block; the tests' apps keep it over it.
+        app.slots.drum_editor.beside = true;
+        // The track heads start open.
+        app.main_screen.column = (1.0, 1.0);
         app.audio.set_multi_core(app.settings.multi_core);
         sample_cache::set_memory_limit(app.settings.sample_memory_limit);
         app.history.limit = history::set_size_limit(app.settings.version_size_limit);
@@ -811,6 +817,9 @@ impl HoneydewApp {
                 }
                 let editor = &self.slots.drum_editor;
                 let folds = (editor.step.fold, editor.grid.fold);
+                // How the drum editor stands on a phone on its side is the app's as well: a song load that dropped it
+                // left the phone without that layout, as it opens a song first of all.
+                let beside = editor.beside;
                 // The performance monitor is the app's, not the song's: a song load changes nothing of it (visibility,
                 // idle, history) but its counters, which start from zero for the new song (#124).
                 let mut performance = std::mem::take(&mut self.slots.performance);
@@ -825,6 +834,7 @@ impl HoneydewApp {
                 self.slots.keyboard_settings.editor = chord_editor;
                 let editor = &mut self.slots.drum_editor;
                 (editor.step.fold, editor.grid.fold) = folds;
+                editor.beside = beside;
                 // The clip selection, the timeline's scroll and the ruler's gesture belong to the old song too.
                 self.main_screen.clips = Default::default();
                 self.main_screen.cancel_hold();
@@ -2484,31 +2494,116 @@ impl HoneydewApp {
             .show(ctx, |ui| {
                 // The keyboard panel animates to its preferred height (`preferredKbdSize`).
                 let screen = ui.max_rect();
+                let styled = crate::ui::sheet::styled(&UiCtx {
+                    theme: &self.theme,
+                    m: &metrics,
+                });
                 // The hand resize before the layout, so the panel follows the finger in this frame. The rack never
                 // covers the bar; any other overlay but the strip covers everything.
                 let over = |o: &Overlay| !matches!(o, Overlay::Rack(_) | Overlay::KeyboardSettings);
                 let covered = self.nav.overlays.iter().any(over);
-                let grabbed = self
-                    .main_screen
-                    .grab(ui, &metrics, covered, screen.height());
+                // The height of a drum editor in the keys' place that fits its rows holds the resize a little.
+                let view = self.nav.view;
+                // The app's housing (`DESIGN.md`): every editor stands on the bar, and only what is played lies under it.
+                let below_wanted = self.settings.clip_editor_below && !styled;
+                if styled {
+                    use crate::ui::main_screen::deck::{BAR_U, KEYS_U};
+                    if self.settings.take_deck(BAR_U, KEYS_U) {
+                        self.main_screen.bar_u = 0.0;
+                    }
+                }
+                let fit = (below_wanted && self.main_screen.half_open && !self.main_screen.beside)
+                    .then(|| self.slots.fit_height(view, &self.song, &metrics, styled))
+                    .flatten();
+                let grabbed = (self.main_screen).grab(ui, &metrics, covered, screen.height(), fit);
+                // An audio clip's editor has its tools in the panel.
+                // In the app's look they are in the editor's own block, and the panel has nothing more to show there.
+                let audio = matches!(self.nav.view, View::AudioEditor(_));
+                let tools = audio && !styled;
+                let bare = false;
+                self.slots.home_h = styled.then(|| {
+                    crate::ui::main_screen::deck::free_h(screen, &metrics) * split::HOME_SHARE
+                });
+                // On a phone on its side the drum editor has the pads in its own block and takes the whole view.
+                let strip_open =
+                    (self.nav.overlays.iter()).any(|o| matches!(o, Overlay::KeyboardSettings));
+                // Wherever the clip editor stands (`clip_editor_below`): on its side the phone has room for this alone.
+                let blocked = match view {
+                    View::DrumEditor(_) => true,
+                    View::PianoRoll(_) | View::AudioEditor(_) => styled,
+                    View::AutomationEditor(_) => styled,
+                    _ => false,
+                };
+                let side = blocked
+                    && self.slots.drum_editor.beside
+                    && views::drum_editor::beside(screen, &metrics)
+                    && !strip_open;
+                self.slots.drum_editor.side = side;
+                self.slots.piano_roll.side = side;
+                self.slots.audio_editor.side = side;
+                self.main_screen.beside = side;
+                // The drum editor opens as high as its rows and its whole block are, until a hand gives it another
+                // height. So does the piano roll with its block.
+                let blocked = blocked.then_some(view);
+                let was = self.main_screen.fitted;
+                if blocked != was.map(|f| f.0) {
+                    self.main_screen.fitted = blocked.map(|v| (v, self.main_screen.half_open));
+                    if self.main_screen.half_open {
+                        match view {
+                            View::PianoRoll(_) => self.slots.piano_roll.block.opened(),
+                            View::AudioEditor(_) => self.slots.audio_editor.editor.block.opened(),
+                            _ => self.slots.drum_editor.opened(),
+                        }
+                        // In the housing it opens at its one height with the block folded: the notes first.
+                        if styled && was.is_none() {
+                            self.slots.fold_blocks();
+                        }
+                    }
+                    // The split it had does not go on to the next editor.
+                    if matches!(was, Some((_, true))) && self.settings.half_open_editors {
+                        self.main_screen.split.target = crate::ui::split::OPEN_SPLIT;
+                    }
+                }
+                if let Some(fitted) = self.main_screen.fitted.as_mut() {
+                    // A hand gave it another height, or this one again.
+                    if grabbed.is_some() {
+                        fitted.1 = self.main_screen.held;
+                    }
+                }
+                let fitted = self.main_screen.fitted.filter(|f| f.1 && !side);
+                let block_h =
+                    fitted.and_then(|f| self.slots.fit_height(f.0, &self.song, &metrics, styled));
+                let keys_h = block_h.filter(|_| below_wanted);
                 let (mut regions, strip) = panel::panel_layout(
                     ui.ctx(),
                     screen,
                     grabbed,
-                    strip_n,
+                    (strip_n, tools, side || bare, keys_h),
                     &mut self.settings,
                     &mut self.main_screen,
                     &mut self.nav.overlays,
                     &metrics,
+                    styled,
                 );
                 // The rack slides in and out a step per frame; the view is laid out left of it.
                 let racked = (self.nav.overlays.iter()).any(|o| matches!(o, Overlay::Rack(_)));
                 let width = regions.area.width() * metrics.ppp();
-                let open = self.slots.rack.slide(racked, width, ui.ctx());
-                if open > 0.0 && open < 1.0 {
+                let portrait = crate::metrics::is_portrait(regions.screen);
+                let place = match (racked, portrait && self.settings.rack_half_open) {
+                    (false, _) => 0.0,
+                    (true, true) => regions.rack_half(&metrics),
+                    (true, false) => 1.0,
+                };
+                let open = self.slots.rack.slide(place, width, ui.ctx());
+                if open != place {
                     ui.ctx().request_repaint();
                 }
                 regions = regions.with_rack(open, &metrics);
+                // The rack slides over an open editor of its height, which stays as it is under it.
+                let editing = !matches!(self.nav.view, View::Playlist | View::Mixer);
+                if styled && portrait && editing {
+                    regions.editor = regions.area;
+                }
                 // The keyboard settings strip takes its height off the top of the keys.
                 regions = regions.with_strip(strip, &metrics);
                 let input = ScreenInput {
@@ -2562,12 +2657,15 @@ impl HoneydewApp {
                     ..ScreenActions::default()
                 };
                 let mut navs = Vec::new();
+                let mut solo_tapped = false;
                 // A clip editor opens under the playlist (`ui::split`); the mixer replaces both.
                 // `clipEditorBelow`: the editor of the current clip takes the keyboard's place (the keys' area, resized
                 // like the keyboard) and the playlist keeps the whole view, so the rack, the playlist and the editor
                 // show together. Not with the mixer.
-                let setting = app.settings.clip_editor_below;
-                let wanted = setting && self.nav.view != View::Mixer;
+                let setting = below_wanted;
+                // An audio clip's keeps to the split: its tools are in the keys' area.
+                let apart = matches!(self.nav.view, View::Mixer | View::AudioEditor(_));
+                let wanted = setting && !apart && !side;
                 // With the panel hidden or collapsed to its bar there is no keys' area to draw in: the editor is
                 // neither drawn nor opened as the split, and keeps its clip, view and zoom for when the panel is back.
                 let visible = !self.main_screen.panel_hidden && app.regions.keyboard.height() > 0.0;
@@ -2603,14 +2701,36 @@ impl HoneydewApp {
                     split.target = crate::ui::split::OPEN_SPLIT;
                     // A closed editor opens fitted afresh.
                     (self.slots.piano_roll.rolls.values_mut()).for_each(|roll| roll.refit());
+                    self.slots.audio_editor.editor.refit();
                 }
                 // The editor below the playlist that its panel hides (dragged down to its bar) opens fitted afresh when the panel
                 // comes back, as a closed one does: its zoom and scroll belong to a view that is gone.
                 // The same while the panel grows or shrinks to its height: the fit follows it to the size it settles at.
                 if wanted && (!visible || self.main_screen.panel_moving) {
                     (self.slots.piano_roll.rolls.values_mut()).for_each(|roll| roll.refit());
+                    self.slots.audio_editor.editor.refit();
                 }
-                let split = *split;
+                // The phone was turned with an editor open: its view belongs to the other shape, and is fitted afresh.
+                if std::mem::replace(&mut self.main_screen.was_side, side) != side && styled {
+                    (self.slots.piano_roll.rolls.values_mut()).for_each(|roll| roll.refit());
+                    self.slots.audio_editor.editor.refit();
+                }
+                if let Some(h) = block_h.filter(|_| split_open && app.settings.half_open_editors) {
+                    match styled {
+                        true => split.fit_housed(h, view_rect, &metrics),
+                        false => split.fit(h, view_rect, &metrics),
+                    }
+                }
+                let housing = crate::ui::housing::State {
+                    on: styled,
+                    solo: previewing,
+                };
+                crate::ui::housing::set(ui.ctx(), housing);
+                let split = match side {
+                    // The playlist slides all the way out, and has its share again when the phone is upright.
+                    true => split.whole(),
+                    false => *split,
+                };
                 // The mixer, the playlist and the bottom editor are focus containers (`showMainMixer`, `focusEditor`).
                 // The one holding the focus takes the editing and zoom keys while nothing covers the view (the strip
                 // and the rack do not, as for the pointer; the focused control first, so its Escape deselects before
@@ -2629,7 +2749,10 @@ impl HoneydewApp {
                         navs.extend(self.slots.view(View::Mixer, ui, &mut app));
                     });
                 } else {
-                    let (top, bottom, shown) = split.layout(view_rect, &metrics);
+                    let (top, bottom, shown) = match styled {
+                        true => split.housed(view_rect, &metrics),
+                        false => split.layout(view_rect, &metrics),
+                    };
                     let top = if split_open { top } else { view_rect };
                     app.regions.editor = top;
                     // The editors may fill the window. A playlist under its ruler's height is 0 (`ui::split`) and not
@@ -2642,6 +2765,7 @@ impl HoneydewApp {
                     // The bottom editor shows the current track's current clip, and follows it: a tap, `Edit`, a double
                     // tap or `Select clip` re-targets it, after the playlist's frame. It collapses whenever the current
                     // track has no current clip.
+                    self.main_screen.clips.adopt_first(&mut app, editor);
                     let current = self.main_screen.clips.current_clip(&app);
                     let followed = || current.and_then(|r| self.slots.follow(r.into(), app.song));
                     match editor.then(followed) {
@@ -2670,6 +2794,50 @@ impl HoneydewApp {
                             self.main_screen.editor_below = below;
                             focus::container(ui, keys(focus::EDITOR, true), area, |ui| {
                                 let clip = ui.clip_rect();
+                                if styled {
+                                    use crate::ui::housing;
+                                    housing::body(ui.painter(), &cx, shown);
+                                    app.regions.editor = housing::inner(bottom, &metrics);
+                                    let window = housing::inner(shown, &metrics);
+                                    ui.set_clip_rect(clip.intersect(window));
+                                    navs.extend(self.slots.view(view, ui, &mut app));
+                                    ui.set_clip_rect(clip);
+                                    let split = &mut self.main_screen.split;
+                                    let was = *split;
+                                    let home = self.slots.home_h.filter(|_| !side).and_then(|h| {
+                                        let mut fit = was;
+                                        fit.fit_housed(h, view_rect, &metrics);
+                                        (fit.target > 0.0).then_some(fit.target)
+                                    });
+                                    // On its side the editor has the whole view, and its rim holds still.
+                                    let (close, held) = match side {
+                                        true => (false, false),
+                                        false => {
+                                            let at = (view_rect, shown.top());
+                                            split::pull(ui, split, home, at, &cx)
+                                        }
+                                    };
+                                    let grid = housing::window(ui.ctx(), window);
+                                    housing::edges(ui.painter(), &cx, shown, grid, held);
+                                    if *split != was
+                                        && let Some(fitted) = self.main_screen.fitted.as_mut()
+                                    {
+                                        fitted.1 = home == Some(split.target);
+                                    }
+                                    let asked = housing::take(ui.ctx());
+                                    solo_tapped = asked.solo;
+                                    if close || asked.close {
+                                        navs.push(Nav::Collapse);
+                                        let editor = egui::Id::new(focus::EDITOR);
+                                        if focus::within(ui.ctx(), editor) {
+                                            focus::move_to(
+                                                ui.ctx(),
+                                                egui::Id::new(focus::PLAYLIST),
+                                            );
+                                        }
+                                    }
+                                    return;
+                                }
                                 ui.set_clip_rect(clip.intersect(area));
                                 navs.extend(self.slots.view(view, ui, &mut app));
                                 ui.set_clip_rect(clip);
@@ -2692,17 +2860,42 @@ impl HoneydewApp {
                                     &metrics,
                                 );
                                 split::shadow(ui.painter(), top, &metrics);
-                                let split = &mut self.main_screen.split;
+                                let mut whole = split;
+                                let split = match side {
+                                    true => &mut whole,
+                                    false => &mut self.main_screen.split,
+                                };
                                 let screen = app.regions.screen.right();
-                                if split::ribbon(
+                                let was = *split;
+                                // The height that fits the editor holds the pull a little.
+                                let home = (self.main_screen.half_open && !side)
+                                    .then(|| {
+                                        let view = self.nav.view;
+                                        self.slots.fit_height(view, app.song, &metrics, styled)
+                                    })
+                                    .flatten()
+                                    .and_then(|h| {
+                                        let mut fit = was;
+                                        fit.fit(h, view_rect, &metrics);
+                                        (fit.target > 0.0).then_some(fit.target)
+                                    });
+                                let close = split::ribbon(
                                     ui,
                                     split,
+                                    home,
                                     (view_rect, shown.top()),
                                     screen,
                                     color,
                                     &mut app.settings.editor_ribbon_shift,
                                     &cx,
-                                ) {
+                                );
+                                // Its height is a hand's now.
+                                if *split != was
+                                    && let Some(fitted) = self.main_screen.fitted.as_mut()
+                                {
+                                    fitted.1 = home == Some(split.target);
+                                }
+                                if close {
                                     navs.push(Nav::Collapse);
                                     if focus::within(ui.ctx(), egui::Id::new(focus::EDITOR)) {
                                         focus::move_to(ui.ctx(), egui::Id::new(focus::PLAYLIST));
@@ -2722,12 +2915,20 @@ impl HoneydewApp {
                 let show = app.settings.show_hidden_tracks;
                 row_clip =
                     sample_row::current(app.song, *app.selected, &self.slots.audio_editor, show);
-                let row_slot = |key: ClipKey| key.clip(app.song)?.file.sample.as_deref();
+                let row_slot = row_clip
+                    .and_then(|k: ClipKey| k.clip(app.song)?.file.sample.as_deref().cloned());
+                let row_name = row_slot.as_ref().map_or("", |s| s.name.as_str());
+                let row_page = row_clip.map(|key| {
+                    let editor = &self.slots.audio_editor.editor;
+                    slicing::page(app.song, &app.audio.samples, self.nav.view, editor, key)
+                });
                 let input = ScreenInput {
                     // As the view left it: the editor followed the playlist, or collapsed.
                     view: self.nav.view,
                     can_preview: current.is_some(),
-                    sample_row: row_clip.map(|key| sample_row::Row::of(row_slot(key))),
+                    // Its values are in the editor's block; the keys keep their place.
+                    sample_row: (row_page.filter(|_| !styled))
+                        .map(|p| Row::of(row_slot.as_ref(), row_name, p)),
                     pads: views::drum_editor::pads_channel(app.song, *app.selected).is_some(),
                     ..input
                 };
@@ -2745,6 +2946,9 @@ impl HoneydewApp {
                 };
                 self.main_screen
                     .chrome(ui, &cx, input, &regions, &mut actions);
+                self.main_screen
+                    .head_plate(ui, &mut app, input, &mut actions);
+                actions.preview |= solo_tapped;
                 views::drum_editor::after_chrome(
                     &mut self.slots.drum_editor,
                     ui,
@@ -2777,7 +2981,7 @@ impl HoneydewApp {
                 }
                 // The transport bar's GENERATE (the piano roll only, PR #87) opens the roll's `Generate` panel.
                 if let (true, View::PianoRoll(channel)) = (actions.generate, self.nav.view) {
-                    (self.slots.piano_roll).open_generate(ui.ctx(), app.song, channel);
+                    (self.slots.piano_roll).open_generate(ui.ctx(), app.song, channel, styled);
                 }
                 navs.extend(actions.nav.take());
                 actions.playhead = app.playhead;
@@ -2863,9 +3067,9 @@ impl HoneydewApp {
         if (moved.is_some() || pressed) && start_armed {
             self.main_screen.playing = true;
         }
-        // A tap on the step grid's playhead knob plays.
+        // The step grid's play key plays and stops.
         if std::mem::take(&mut self.slots.drum_editor.step.play) {
-            self.main_screen.playing = true;
+            self.main_screen.playing ^= true;
         }
         // The transport: a ruler tap seeks, or stops a playing transport; REV stops and goes back to the play-start
         // point, or from there to the song start.
@@ -2881,7 +3085,11 @@ impl HoneydewApp {
         }
         // REV at the play-start point goes to beat 0 and resets the sound, after the Stop and the seek.
         let reset_sound = actions.rewind && tick == screen.play_start;
-        if actions.rewind || stop_tap {
+        if actions.rewind && was_playing {
+            // REV while playing jumps back to the play-start point and plays on from there (Tag 15); a second press
+            // at that point goes to the song start, still playing.
+            seek = Some(if reset_sound { 0 } else { screen.play_start });
+        } else if actions.rewind || stop_tap {
             screen.playing = false;
             seek = Some(if reset_sound { 0 } else { screen.play_start });
         }
@@ -2970,7 +3178,13 @@ impl HoneydewApp {
         }
         // A track header's drop: the screen showed its drag live.
         if let Some(order) = actions.reorder {
-            self.set_playlist(&order, tick);
+            self.set_playlist(&order, actions.reorder_moved, tick);
+        }
+        if let Some((channel, group)) = actions.group_join {
+            self.join_group_by_drop(channel, group, tick);
+        }
+        if let Some((channel, folded)) = actions.group_fold {
+            self.fold_group(channel, folded, tick);
         }
         // What the frame changed shows from the next frame on, which egui does not run by itself; so do the keys it
         // turned on or off.
@@ -2989,10 +3203,19 @@ impl HoneydewApp {
         // The frame's edit takes in what ending a drag the view took away made.
         let edit = edit.max(self.left_view());
         // The sample row: its picker, or an edit of its clip's slot, ongoing while a slider drags.
-        match (actions.sample_row, row_clip) {
+        if let Some(key) = self.slots.audio_editor.copy.take() {
+            self.main_screen.clips.copy_one(&self.song, key);
+        }
+        let asked = self.slots.audio_editor.asked.take();
+        match (actions.sample_row.or(asked), row_clip) {
             (Some(RowAction::Pick), Some(key)) => {
                 self.navigate(Nav::Open(Overlay::ClipSamplePicker(key)));
             }
+            (Some(RowAction::Tap(ctl)), Some(key)) => {
+                self.tap_tool(key, ctl, ctx.input(|i| i.time).to_bits(), tick);
+            }
+            (Some(RowAction::Set { ctl, v, done }), Some(key))
+                if self.set_tool(ctx, key, ctl, v, done, tick) => {}
             (Some(RowAction::Set { ctl, v, done }), Some(key)) => {
                 if sample_row::apply(&mut self.song, key, ctl, v) || done {
                     if matches!(ctl, sample_row::Ctl::Speed | sample_row::Ctl::Sync) {
@@ -3024,6 +3247,7 @@ impl HoneydewApp {
             }
             _ => {}
         }
+        self.audition_slice(ctx, row_clip);
         self.answered(tick);
         // After the navigation: a replaced song resets it.
         match edit {
@@ -3037,6 +3261,12 @@ impl HoneydewApp {
                 self.song_edited(edit, tick);
             }
             None => {}
+        }
+        // Renders that streamed in are played whole, but not from under a drag: its end rebuilds the engine anyway.
+        if self.slots.drum_editor.stretch_landed && !self.history.in_gesture() {
+            self.slots.drum_editor.stretch_landed = false;
+            self.rebuild_as(tick, Handover::Edit);
+            ctx.request_repaint();
         }
         // After its step: a playlist delete asks whether what it emptied goes too (`app/tracks.rs`).
         self.ask_emptied();
@@ -3084,12 +3314,6 @@ impl HoneydewApp {
         // key, `app/keys.rs`).
         if std::mem::take(&mut actions.toggle_navigator) {
             self.settings.navigator_bar = !self.settings.navigator_bar;
-        }
-        // The same switch with the rack open: its bar of module pills; going on, every card of the rack opens (a minimized
-        // card has no height to scroll to, and cards that fold again by themselves would only animate and fight).
-        if std::mem::take(&mut actions.toggle_rack_navigator) {
-            self.settings.rack_navigator = !self.settings.rack_navigator;
-            self.slots.rack.nav_maximize |= self.settings.rack_navigator;
         }
         // A stepper beside REC or CONTROL with the rack open: the rack's active module moves.
         self.slots.rack.nav_step += std::mem::take(&mut actions.rack_step);
@@ -3279,6 +3503,7 @@ mod tests {
     mod audio_edit;
     mod automation;
     mod automation_editor;
+    mod blocks;
     mod chrome;
     mod demo_songs;
     mod drumsets;
@@ -3334,6 +3559,11 @@ mod tests {
     // A start opens the last song again.
     #[cfg(not(target_arch = "wasm32"))]
     mod last_song;
+    // Draft pictures of the audio editor's planned warp and slice modes.
+    #[cfg(not(target_arch = "wasm32"))]
+    mod audio_tools;
+    #[cfg(not(target_arch = "wasm32"))]
+    mod pictures;
     // The surface resized between frames (a phone's rotation; PR #87).
     mod rotation;
     // SONGS' audio files: preview and `Send to playlist` (#106).
@@ -3382,9 +3612,12 @@ mod tests {
     }
 
     const U: f32 = 32.0;
-    /// Every ruler's height (the playlist's and the clip editors'), 1.65 U cut to whole pixels, and so the playlist's track
-    /// rows' top.
+    /// The clip editors' ruler's height, 1.65 U cut to whole pixels.
     const RULER: f32 = 52.0;
+    /// The playlist's head's height, 2.85 U cut to whole pixels, and so its track rows' top.
+    const ROWS: f32 = 91.0;
+    /// On the time marks, the lowest row of the playlist's head.
+    const RULER_Y: f32 = 70.0;
 
     /// `x` to a thousandth of a point, for a play box's playhead x (its centre less half its width).
     fn r3(x: f32) -> f32 {
@@ -3413,7 +3646,12 @@ mod tests {
         let band = egui::Rect::from_min_max(pos2(0.0, KEYS_TOP), pos2(1170.0, 540.0));
         let m = Metrics::from_pixels_per_point(1.0, DEFAULT_UI_SCALE);
         let area = crate::ui::keyboard_settings::pads_rect(band, &m);
-        crate::ui::drums::pad_grid(area, 1170.0, U).centres[index]
+        crate::ui::drums::pad_centre(
+            area,
+            crate::song::DrumKit::default_kit().slots.len(),
+            index,
+            U,
+        )
     }
 
     #[test]
@@ -3444,7 +3682,7 @@ mod tests {
 
     /// The header of track `index` (rows are 2 U tall below the ruler).
     fn header(index: usize) -> Pos2 {
-        pos2(0.75 * U, RULER + (index as f32 + 0.5) * 2.0 * U)
+        pos2(0.75 * U, ROWS + (index as f32 + 0.5) * 2.0 * U)
     }
 
     /// `files` with an EMPTY factory in place of [`crate::content::factory`]: the real one grows (templates, presets) and
@@ -3467,6 +3705,8 @@ mod tests {
                     settings: Settings {
                         navigator_bar: false,
                         rack_scrollbar: false,
+                        // The keys' lights are read off the flat keys (`ui::keyboard` has the piano's own test).
+                        piano_keys: false,
                         ..Settings::default()
                     },
                     ..HoneydewApp::default()
@@ -4110,7 +4350,7 @@ mod tests {
     }
 
     #[test]
-    fn play_toggles_play_and_stop_and_rev_stops_and_rewinds() {
+    fn play_toggles_play_and_stop_and_rev_rewinds_and_plays_on() {
         let mut rig = Rig::with_synth();
         rig.click(PLAY);
         assert!(rig.app.main_screen.playing);
@@ -4118,12 +4358,27 @@ mod tests {
         assert!(!rig.app.main_screen.playing);
         rig.click(PLAY);
         rig.click(REV);
+        // REV while playing keeps playing (Tag 15): the transport is at the play-start point (the rig reports tick 0),
+        // so it goes to the song start and resets the sound there, without a Stop.
+        assert!(rig.app.main_screen.playing);
+        assert_eq!(rig.take(), ["Play", "Stop", "Play", "Seek 0", "ResetSound"]);
+        // REV while stopped still goes back (and resets), and stays stopped.
+        rig.click(PLAY);
         assert!(!rig.app.main_screen.playing);
-        // The transport is at the play-start point (the rig reports tick 0): REV resets the sound there.
-        assert_eq!(
-            rig.take(),
-            ["Play", "Stop", "Play", "Stop", "Seek 0", "ResetSound"]
-        );
+        rig.click(REV);
+        assert!(!rig.app.main_screen.playing);
+    }
+
+    /// REV while playing from a point further on jumps back to the play-start point and plays on.
+    #[test]
+    fn rev_while_playing_jumps_to_the_play_start_point_and_goes_on() {
+        let mut rig = Rig::with_synth();
+        rig.rec.0.borrow_mut().tick = 500;
+        rig.click(PLAY);
+        rig.rec.0.borrow_mut().tick = 2000;
+        rig.click(REV);
+        assert!(rig.app.main_screen.playing);
+        assert_eq!(rig.take(), ["Play", "Seek 500"]);
     }
 
     /// A second REV before the audio has taken the first one's seek (a long callback): the transport counts as at the
@@ -4139,10 +4394,7 @@ mod tests {
         drop(rec);
         rig.click(REV);
         rig.click(REV);
-        assert_eq!(
-            rig.take(),
-            ["Play", "Stop", "Seek 500", "Seek 0", "ResetSound"]
-        );
+        assert_eq!(rig.take(), ["Play", "Seek 500", "Seek 0", "ResetSound"]);
     }
 
     #[test]
@@ -4197,8 +4449,10 @@ mod tests {
         let center = |rig: &Rig, id: egui::Id| rig.ctx.read_response(id).unwrap().rect.center();
         rig.click(center(&rig, egui::Id::new("add_channel_button")));
         rig.frame(vec![]);
-        // `Synth:` column, first item: MiniSynth.
-        let mini_synth = egui::Id::new("add_channel_popup").with((1_usize, 1_usize));
+        let mini_synth = crate::ui::add_channel_menu::key_id(
+            egui::Id::new("add_channel_popup"),
+            ChannelKind::Synth(SynthKind::MiniSynth),
+        );
         rig.click(center(&rig, mini_synth));
         assert_eq!(rig.app.song.channels.len(), 3);
         assert_eq!(rig.app.selected_channel, 2);
@@ -6602,38 +6856,65 @@ mod tests {
     }
 
     #[test]
-    fn a_narrow_window_takes_two_transport_rows_and_keeps_every_button() {
+    fn a_narrow_windows_transport_is_one_row_over_a_drawer_with_the_other_buttons() {
         let mut rig = Rig::with_synth();
         rig.app.song.channels[1].lanes[0].add_clip(0, 4.0);
         rig.edit(1);
-        // At 100 % the 1170-point window is 36.6 U wide: one row. At 150 % it is 24.4 U, under the 27.25 U the right
-        // group needs with the meters: two rows, the right group under the centre one.
-        for (scale, rows) in [(1.0, 1), (1.5, 2)] {
-            rig.app.settings.ui_scale = (scale * 100.0) as u32;
+        let rect = |rig: &Rig, label: &str| {
+            let id = egui::Id::new(("transport", label));
+            rig.ctx.read_response(id).map(|r| r.rect)
+        };
+        // At 100 % the 1170-point window is 36.6 U wide: every button in the bar, no drawer.
+        for _ in 0..2 {
             rig.frame(vec![]);
-            rig.frame(vec![]);
-            assert_eq!(rig.app.main_screen.rows, rows, "{scale}");
-            let rect = |label: &str| {
-                let id = egui::Id::new(("transport", label));
-                rig.ctx.read_response(id).unwrap().rect
-            };
-            let (control, undo, solo) = (rect("CONTROL"), rect("Undo"), rect("SOLO CLIP"));
-            if rows == 2 {
-                assert!(
-                    undo.top() >= control.bottom() && solo.right() == undo.left(),
-                    "{scale}"
-                );
-            } else {
-                assert!(
-                    undo.top() == control.top() && solo.left() > control.right(),
-                    "{scale}"
-                );
-            }
-            // CONTROL still takes its taps.
-            rig.click_id(egui::Id::new(("transport", "CONTROL")));
-            assert_eq!(rig.overlays(), [Overlay::CtrlMenu], "{scale}");
-            rig.app.nav.overlays.clear();
         }
+        assert_eq!(rig.app.main_screen.bar_u, TRANSPORT_H);
+        assert!(rect(&rig, "drawer").is_none() && rect(&rig, "song").is_none());
+        let (control, undo) = (rect(&rig, "CONTROL").unwrap(), rect(&rig, "Undo").unwrap());
+        assert_eq!(undo.top(), control.top());
+        // At 150 % it is 24.4 U, under the 27.25 U the right group needs with the meters: the drawer.
+        rig.app.settings.ui_scale = 150;
+        for _ in 0..30 {
+            rig.frame(vec![]);
+        }
+        assert_eq!(rig.app.main_screen.bar_u, crate::ui::main_screen::NARROW_H);
+        let keys = rig.app.main_screen.panel.unwrap();
+        let play = rect(&rig, "play").unwrap();
+        rig.click_id(egui::Id::new(("transport", "drawer")));
+        for _ in 0..30 {
+            rig.frame(vec![]);
+        }
+        assert_eq!(rig.app.main_screen.drawer, (1.0, 1.0));
+        // The keys keep their height and the main row its place; the other buttons lie over it.
+        assert_eq!(rig.app.main_screen.panel.unwrap(), keys);
+        assert_eq!(rect(&rig, "play").unwrap(), play);
+        for label in [
+            "Redo",
+            "automation_view",
+            "keyboard_settings",
+            "sample_browser",
+            "clip_editor",
+            "navigator",
+            "step_prev",
+            "step_next",
+            "CONTROL",
+            "SOLO CLIP",
+            "generate",
+            "hide",
+            "meters",
+        ] {
+            let at = rect(&rig, label).unwrap_or_else(|| panic!("{label} is lost"));
+            assert!(at.bottom() <= play.top(), "{label}");
+        }
+        // CONTROL takes its taps there.
+        rig.click_id(egui::Id::new(("transport", "CONTROL")));
+        assert_eq!(rig.overlays(), [Overlay::CtrlMenu]);
+        rig.app.nav.overlays.clear();
+        rig.click_id(egui::Id::new(("transport", "drawer")));
+        for _ in 0..30 {
+            rig.frame(vec![]);
+        }
+        assert_eq!(rig.app.main_screen.drawer, (0.0, 0.0));
     }
 
     #[test]

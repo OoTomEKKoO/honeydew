@@ -47,7 +47,7 @@ use crate::ui::UiCtx;
 use crate::ui::focus::{self, Dir, Kind};
 use crate::ui::main_menu::SongEntry;
 use crate::ui::main_menu::library::MAX_LISTED;
-use crate::ui::widgets::{truncated, truncated_bold};
+use crate::ui::widgets::{gear, truncated, truncated_bold};
 
 /// How far the bar moves the breadcrumbs and the list down while it shows, in U.
 pub(crate) const DROP: f32 = 1.75;
@@ -101,6 +101,15 @@ pub(crate) struct Found {
 }
 
 impl Found {
+    /// `entry`, found below the folders `trail`, outermost first.
+    pub(crate) fn below(entry: SongEntry, trail: Vec<SongEntry>) -> Self {
+        Self {
+            entry,
+            place: String::new(),
+            trail: Rc::new(trail),
+        }
+    }
+
     /// The folders a tap on a found folder opens, from the open folder's first child down to the folder itself.
     pub(crate) fn folders(&self) -> Vec<SongEntry> {
         let mut folders = (*self.trail).clone();
@@ -243,6 +252,12 @@ pub(crate) struct RowLook<'a> {
     pub bold: bool,
     /// What it shows at its right end, the label stopping short of it.
     pub mark: Option<Mark<'a>>,
+    /// The app's look: a hairline under the row, the current one a raised key with its `light` at the side, room for
+    /// the caller's picture before the name (`lead`, in U) and for what it writes at the end (`trail`).
+    pub gear: bool,
+    pub lead: f32,
+    pub trail: f32,
+    pub light: Option<Color32>,
 }
 
 /// What a picker row shows at its right end (a Honeydew addition, #109, #123): a folder's
@@ -310,6 +325,31 @@ fn paint_mark(painter: &Painter, m: &Metrics, rect: Rect, mark: Mark, ink: Color
     }
 }
 
+/// [`paint_mark`] in the app's look: quieter, a category as a word in its colour.
+fn paint_gear_mark(painter: &Painter, cx: &UiCtx, rect: Rect, mark: Mark) -> f32 {
+    let m = cx.m;
+    let right = rect.right() - m.u(ROW_PAD);
+    let (text, color) = match mark {
+        Mark::Folder => {
+            let square = Rect::from_x_y_ranges(right - m.u(0.8)..=right, rect.y_range());
+            draw_icon(
+                painter,
+                square,
+                IconId::ChevronRight,
+                gear::ink(cx, 0.45),
+                0.65,
+                m,
+            );
+            return m.u(0.8);
+        }
+        Mark::Pill(label, color) => (label.to_owned(), color),
+        Mark::Ext(ext) => (ext.to_lowercase(), gear::ink(cx, 0.45)),
+    };
+    let at = pos2(right, rect.center().y);
+    let font = m.font_id_pt(8.0);
+    (painter.text(at, Align2::RIGHT_CENTER, text, font, color)).width()
+}
+
 /// The rounded shape of a row's mark (the picked row, a press, the flash) inside the row's `rect`, and its radius.
 pub(crate) fn row_shape(rect: Rect, m: &Metrics) -> (Rect, f32) {
     let shape = rect.shrink2(vec2(m.u(0.15), m.u(0.08)));
@@ -329,7 +369,24 @@ pub(crate) fn paint_row(painter: &Painter, cx: &UiCtx, rect: Rect, row: &RowLook
     let mut ink = row.ink;
     // The marks are rounded, as the rest of the app (owner, 12.12.).
     let (shape, radius) = row_shape(rect, m);
-    if row.current && row.select.is_none() {
+    if row.gear {
+        let line = rect.with_min_y(rect.bottom() - m.t() * 0.4);
+        let line = line.shrink2(vec2(m.u(ROW_PAD), 0.0));
+        painter.rect_filled(line, 0.0, gear::ink(cx, 0.08));
+        if row.current && row.select.is_none() {
+            gear::raised(painter, cx, shape, None);
+            let bar = Rect::from_min_size(
+                shape.min + vec2(m.u(0.12), m.u(0.25)),
+                vec2(m.u(0.1), shape.height() - m.u(0.5)),
+            );
+            let light = row.light.unwrap_or(crate::ui::sheet::LIGHT);
+            gear::glow(painter, bar, m.u(0.05), m.u(0.14), light);
+            painter.rect_filled(bar, m.u(0.05), light);
+        } else if row.pressed || row.hovered {
+            let alpha = if row.pressed { 0.1 } else { HOVER_ALPHA };
+            painter.rect_filled(shape, m.u(0.18), gear::ink(cx, alpha));
+        }
+    } else if row.current && row.select.is_none() {
         painter.rect_filled(shape, radius, text);
         ink = c.menu_fill.to_color32();
     } else if row.pressed || row.hovered {
@@ -349,8 +406,14 @@ pub(crate) fn paint_row(painter: &Painter, cx: &UiCtx, rect: Rect, row: &RowLook
         }
         label.min.x += m.u(CHECK_SHIFT) * t;
     }
+    label.min.x += m.u(row.lead);
+    label.max.x -= m.u(row.trail);
     if let Some(mark) = row.mark {
-        label.max.x -= paint_mark(painter, m, rect, mark, ink) + m.u(ROW_PAD);
+        let room = rect.with_max_x(rect.right() - m.u(row.trail));
+        label.max.x -= match (row.gear, mark) {
+            (true, mark) => paint_gear_mark(painter, cx, room, mark),
+            (false, mark) => paint_mark(painter, m, room, mark, ink),
+        } + m.u(ROW_PAD);
     }
     let left = Align2::LEFT_CENTER;
     let draw = if row.bold { truncated_bold } else { truncated };
@@ -361,18 +424,34 @@ pub(crate) fn paint_row(painter: &Painter, cx: &UiCtx, rect: Rect, row: &RowLook
             let line = label
                 .with_min_y(name.bottom())
                 .with_max_y(name.bottom() + m.u(PLACE_LINE));
-            let font = m.font_id(FontSize::Pt14);
+            let font = match row.gear {
+                true => m.font_id_pt(11.0),
+                false => m.font_id(FontSize::Pt14),
+            };
             draw(painter, name, left, row.name, font, ink, 0);
-            let (font, dim) = (m.font_id(FontSize::Pt8), ink.gamma_multiply(PLACE_ALPHA));
+            let pts = if row.gear {
+                7.0
+            } else {
+                FontSize::Pt8.points()
+            };
+            let (font, dim) = (m.font_id_pt(pts), ink.gamma_multiply(PLACE_ALPHA));
             truncated(painter, line, left, place, font, dim, 0);
         }
-        None => draw(painter, label, left, row.name, m.font_id(row.font), ink, 0),
+        None => {
+            let font = match row.gear {
+                true => m.font_id_pt(12.0),
+                false => m.font_id(row.font),
+            };
+            draw(painter, label, left, row.name, font, ink, 0);
+        }
     }
 }
 
 /// One browser's search: the bar, its field's text and the query the list filters by.
 #[derive(Default)]
 pub(crate) struct SearchBar {
+    /// What the empty field of the app's look says, where that is more than `Search`.
+    pub(crate) hint: Option<&'static str>,
     shown: bool,
     /// The field's text. It stays while the bar hides, so showing it again brings its filter back.
     text: String,
@@ -490,24 +569,47 @@ impl SearchBar {
     /// browser) and `Clear` (`field.with("clear")`). Returns whether the query changed this frame (last frame's edit):
     /// the browser refreshes its list.
     pub(crate) fn show(&mut self, ui: &mut Ui, cx: &UiCtx, field: Id, browser: Rect) -> bool {
+        let bar = Self::rect(browser, cx.m);
+        self.show_in(ui, cx, field, bar)
+    }
+
+    /// [`Self::show`] in `bar`.
+    pub(crate) fn show_in(&mut self, ui: &mut Ui, cx: &UiCtx, field: Id, bar: Rect) -> bool {
         let refresh = std::mem::take(&mut self.edited);
         if refresh {
             self.query = self.text.trim().to_owned();
         }
         let (c, m) = (&cx.theme.colors, cx.m);
         let text = c.text.to_color32();
-        let bar = Self::rect(browser, m);
+        let look = crate::ui::sheet::styled(cx);
         // A rounded rectangle, not a pill (owner, 12.12.).
         let pill = corner(m);
-        ui.painter()
-            .rect_filled(bar, pill, c.menu_fill.to_color32());
-        ui.painter().rect_stroke(
-            bar,
-            pill,
-            Stroke::new(1.0_f32, text.gamma_multiply(0.25)),
-            eframe::egui::StrokeKind::Inside,
-        );
+        if look {
+            gear::glass(ui.painter(), cx, bar, m.u(0.28));
+            let glass = bar.with_max_x(bar.left() + bar.height());
+            draw_icon(
+                ui.painter(),
+                glass,
+                IconId::Search,
+                gear::ink(cx, 0.55),
+                0.6,
+                m,
+            );
+        } else {
+            let fill = c.menu_fill.to_color32();
+            ui.painter().rect_filled(bar, pill, fill);
+            ui.painter().rect_stroke(
+                bar,
+                pill,
+                Stroke::new(1.0_f32, text.gamma_multiply(0.25)),
+                eframe::egui::StrokeKind::Inside,
+            );
+        }
         let (rect, clear) = bar.split_left_right_at_x(bar.right() - m.u(CLEAR_W));
+        let rect = match look {
+            true => rect.with_min_x(rect.left() + bar.height() - m.u(MARGIN_X)),
+            false => rect,
+        };
         let ctx = ui.ctx().clone();
         // A target of the browser's focus, with no `open` of its own (Enter does nothing).
         focus::register(ui, field, rect, Kind::Container);
@@ -540,12 +642,16 @@ impl SearchBar {
             self.blink += 1;
             ctx.request_repaint();
         }
-        let hint = RichText::new("Search").color(text.gamma_multiply(HINT_ALPHA));
+        let hint = match look {
+            true => self.hint.unwrap_or("Search"),
+            false => "Search",
+        };
+        let hint = RichText::new(hint).color(text.gamma_multiply(HINT_ALPHA));
         let edit = TextEdit::singleline(&mut self.text)
             .id(field)
             .char_limit(TEXT_LIMIT)
             .frame(false)
-            .font(m.font_id(FontSize::Pt12))
+            .font(m.font_id_pt(if look { 10.0 } else { 12.0 }))
             .text_color(text)
             .hint_text(hint)
             .margin(vec2(m.u(MARGIN_X), m.u(MARGIN_Y)))
@@ -576,20 +682,28 @@ impl SearchBar {
         // `Clear` is a round pill of its own inside the line's right end.
         let clear = clear.shrink2(vec2(m.u(0.1), m.u(0.25)));
         let clear_response = focus::interact(ui, clear, field.with("clear"), Sense::click());
-        let shade = if clear_response.is_pointer_button_down_on() {
-            0.3
+        if look {
+            // A cross, while there is something to clear.
+            if !self.text.is_empty() {
+                let ink = gear::ink(cx, 0.6);
+                draw_icon(ui.painter(), clear, IconId::Close, ink, 0.5, m);
+            }
         } else {
-            0.15
-        };
-        ui.painter()
-            .rect_filled(clear, corner(m), text.gamma_multiply(shade));
-        ui.painter().text(
-            clear.center(),
-            Align2::CENTER_CENTER,
-            "Clear",
-            m.font_id(FontSize::Pt8),
-            text,
-        );
+            let shade = if clear_response.is_pointer_button_down_on() {
+                0.3
+            } else {
+                0.15
+            };
+            ui.painter()
+                .rect_filled(clear, corner(m), text.gamma_multiply(shade));
+            ui.painter().text(
+                clear.center(),
+                Align2::CENTER_CENTER,
+                "Clear",
+                m.font_id(FontSize::Pt8),
+                text,
+            );
+        }
         if clear_response.clicked() {
             crate::haptics::fine(ui.ctx());
             self.text.clear();

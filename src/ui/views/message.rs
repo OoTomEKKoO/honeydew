@@ -11,8 +11,9 @@ use eframe::egui::{self, Area, Color32, Id, LayerId, Order, Rect, ScrollArea, Se
 use super::wrap::wrap;
 use super::{Answer, AppCtx, Nav};
 use crate::metrics::FontSize;
-use crate::ui::widgets::{Button, button};
-use crate::ui::{anim, dialog};
+use crate::ui::sheet::{self, Head};
+use crate::ui::widgets::{Button, button, gear};
+use crate::ui::{UiCtx, anim, dialog};
 
 /// The panel's room above the text and below the buttons, in U.
 const PAD: f32 = 1.0;
@@ -68,6 +69,14 @@ pub fn show_wrapped(
         app.regions.screen,
     );
     let (m, c) = (cx.m, &cx.theme.colors);
+    // What the screen under it lifted shows over the classic panel's dim only.
+    let lifts = ctx.graphics_mut(|g| g.entry(lift_layer()).all_entries().next().is_some());
+    if sheet::styled(cx) && share == TEXT_SHARE && !lifts {
+        let labels = confirm.map(|(yes, no)| (yes.as_str(), no.as_str()));
+        if let Some(answer) = show_sheet(&ctx, cx, id, lines, labels, extra) {
+            return answer.map(|answer| nav(tag, confirm.is_some(), answer));
+        }
+    }
     let x = dialog::floating_x(screen, m);
     let font = m.font_id(FontSize::Pt12);
     let width = |text: &str, font: &egui::FontId| {
@@ -169,11 +178,75 @@ pub fn show_wrapped(
                 }
             }
         });
-    answer.map(|answer| match (confirm, answer) {
-        (None, _) => Nav::Close,
-        (Some(_), Answer::Extra) => Nav::Extra(tag),
-        (Some(_), answer) => Nav::Answer(tag, answer == Answer::Yes),
-    })
+    answer.map(|answer| nav(tag, confirm.is_some(), answer))
+}
+
+/// What `answer` to the message `tag` does, a question or not.
+fn nav(tag: &'static str, asks: bool, answer: Answer) -> Nav {
+    match (asks, answer) {
+        (false, _) => Nav::Close,
+        (true, Answer::Extra) => Nav::Extra(tag),
+        (true, answer) => Nav::Answer(tag, answer == Answer::Yes),
+    }
+}
+
+/// The message in the app's look: a sheet from below, the first line large, then the answers as wide keys, the one that
+/// takes something away in red. `None`: the text is too long for one, and the panel shows it.
+fn show_sheet(
+    ctx: &egui::Context,
+    cx: &UiCtx,
+    id: Id,
+    lines: &[String],
+    labels: Option<(&str, &str)>,
+    extra: Option<&str>,
+) -> Option<Option<Answer>> {
+    let m = cx.m;
+    let screen = ctx.content_rect();
+    let width = screen.width().min(m.u(sheet::WIDEST)) - 2.0 * m.u(sheet::EDGE);
+    let texts: Vec<_> = (lines.iter().filter(|l| !l.is_empty()).enumerate())
+        .map(|(i, line)| {
+            let (pts, ink) = if i == 0 { (12.0, 0.95) } else { (10.0, 0.7) };
+            let font = m.font_id_pt(pts);
+            ctx.fonts_mut(|f| f.layout(line.clone(), font, gear::ink(cx, ink), width))
+        })
+        .collect();
+    let gap = m.u(0.25);
+    let text_h: f32 = texts.iter().map(|t| t.size().y + gap).sum();
+    if text_h > 0.6 * screen.height() {
+        return None;
+    }
+    let choices: Vec<(Answer, &str)> = match labels {
+        None => vec![(Answer::Yes, "OK")],
+        Some((yes, no)) => (extra.map(|extra| (Answer::Extra, extra)).into_iter())
+            .chain([(Answer::Yes, yes), (Answer::No, no)])
+            .collect(),
+    };
+    // Only a question that offers a way back marks the answer that takes something away: by its own word, or, as a
+    // plain `Yes`, by the question's.
+    let asked = lines.first().is_some_and(|l| sheet::takes_away(l));
+    let keys: Vec<(&str, bool)> = (choices.iter())
+        .map(|&(answer, label)| {
+            let away = sheet::takes_away(label) || label == "Yes" && asked;
+            (label, labels.is_some() && answer == Answer::Yes && away)
+        })
+        .collect();
+    let mut answer = None;
+    let height = text_h + m.u(0.45 + sheet::ANSWER);
+    let sheet_id = id.with(lines);
+    let closed = sheet::show(ctx, sheet_id, cx, Head::default(), height, |ui, room| {
+        let mut y = room.top() + m.u(0.15);
+        for text in texts {
+            let h = text.size().y;
+            ui.painter()
+                .galley(pos2(room.left(), y), text, Color32::WHITE);
+            y += h + gap;
+        }
+        let row = room.with_min_y(room.bottom() - m.u(sheet::ANSWER));
+        let ids = |i: usize| id.with((0_usize, lines.len() + i));
+        answer = sheet::answers(ui, cx, row, &keys, ids).map(|i| choices[i].0);
+        answer.is_some()
+    });
+    Some(answer.or(closed.then_some(Answer::No)))
 }
 
 #[cfg(test)]
@@ -190,7 +263,6 @@ mod tests {
     use crate::settings::Settings;
     use crate::song::Song;
     use crate::theme::theme_by_id;
-    use crate::ui::UiCtx;
     use crate::ui::main_screen::Regions;
 
     const SCREEN: Rect = Rect {

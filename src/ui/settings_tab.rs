@@ -62,6 +62,12 @@
 //! the app answers either ([`SettingsTab::take_library_tap`]). `Remove a library folder` lists their paths under
 //! [`REMOVE_LIBRARY_FOLDER`], and a pick removes it.
 
+//!
+//! All of that is the list the tests measure and a theme without the app's look shows. The app shows the same rows on
+//! pages by topic (`pages.rs`).
+
+mod pages;
+
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
@@ -267,7 +273,7 @@ const fn row(label: &'static str, kind: Kind) -> Row {
 }
 
 /// Every row of the SETTINGS tab, in order.
-const ROWS: [Row; 61] = {
+const ROWS: [Row; 62] = {
     use Kind::*;
     [
         row("MIDI:", Header),
@@ -328,6 +334,10 @@ const ROWS: [Row; 61] = {
         row(
             "Show key names on keyboard and piano roll",
             Toggle(|s| &mut s.key_names),
+        ),
+        row(
+            "Piano colours on the keyboard",
+            Toggle(|s| &mut s.piano_keys),
         ),
         row("Set middle C to C4", Toggle(|s| &mut s.middle_c_is_c4)),
         row(
@@ -421,6 +431,8 @@ const DEFAULT_INPUT: &str = "Default";
 #[derive(Default)]
 pub struct SettingsTab {
     menu: Option<(Menu, Pos2)>,
+    /// The pages the app shows the rows on.
+    pages: pages::Pages,
     shown_frame: u64,
     /// How far the list is scrolled up, in points, and its touch and fling ([`crate::ui::main_menu::scroll`]).
     offset: f32,
@@ -640,6 +652,9 @@ impl SettingsTab {
             self.menu = None;
         }
         self.shown_frame = frame;
+        if crate::ui::sheet::styled(cx) {
+            return self.show_pages(ui, cx, page, settings);
+        }
         let m = cx.m;
         let rows = self.visible_rows(&self.rows());
         let pitch = m.u(ROW_PITCH);
@@ -963,12 +978,7 @@ impl SettingsTab {
                 if value != stored {
                     s.input_gain_db = lo + value.clamp(0.0, 1.0) * (hi - lo);
                 }
-                let db = (s.input_gain_db * 10.0).round() / 10.0;
-                let display = if db == 0.0 {
-                    "0.0 dB".to_owned()
-                } else {
-                    format!("{db:+.1} dB")
-                };
+                let display = gain_text(s.input_gain_db);
                 plain(
                     ui,
                     value_room,
@@ -1003,11 +1013,7 @@ impl SettingsTab {
                     s.low_latency = (value.clamp(0.0, 1.0) * max).round() as u8;
                 }
                 let index = (value.clamp(0.0, 1.0) * max).round() as usize;
-                let display = if index == 0 {
-                    "Native".to_owned()
-                } else {
-                    format!("{} frames", BUFFER_SIZES[index])
-                };
+                let display = buffer_text(index);
                 plain(
                     ui,
                     value_room,
@@ -1179,18 +1185,7 @@ impl SettingsTab {
             }
             Kind::LibraryFolders => {
                 let access = self.library == Some(true);
-                let names: Vec<String> = (s.library_folders.iter())
-                    .map(|f| {
-                        Path::new(f)
-                            .file_name()
-                            .map_or(f.clone(), |n| n.to_string_lossy().into())
-                    })
-                    .collect();
-                let folders = match (access, names.is_empty()) {
-                    (false, _) => "Needs All files access".to_owned(),
-                    (true, true) => "Folders anywhere on the phone".to_owned(),
-                    (true, false) => names.join(", "),
-                };
+                let folders = library_text(access, s);
                 let (room, size) = (before(button_rect), FontSize::Pt10.points() as u8);
                 shrink(
                     ui.painter(),
@@ -1220,17 +1215,9 @@ impl SettingsTab {
                 }
             }
             Kind::ContentFolder | Kind::UserFolder => {
-                use crate::project_files::README_FILE;
-                use crate::ui::main_menu::SONGS_FOLDER;
-                let content = self.content.as_deref();
-                let (folder, button, shown) = match row.kind {
-                    Kind::UserFolder => (
-                        content.and_then(Path::parent),
-                        OPEN_USER_FOLDER,
-                        SONGS_FOLDER,
-                    ),
-                    _ => (content, OPEN_FOLDER, README_FILE),
-                };
+                let user = matches!(row.kind, Kind::UserFolder);
+                let button = if user { OPEN_USER_FOLDER } else { OPEN_FOLDER };
+                let (folder, shown) = self.folder(user);
                 let path = folder.map_or_else(String::new, |p| p.display().to_string());
                 let (room, size) = (before(button_rect), FontSize::Pt10.points() as u8);
                 shrink(
@@ -1247,6 +1234,18 @@ impl SettingsTab {
                     self.reveal = folder.map(|f| f.join(shown));
                 }
             }
+        }
+    }
+
+    /// The `user` folder or the content folder, and what in it `Open` shows.
+    fn folder(&self, user: bool) -> (Option<&Path>, &'static str) {
+        let content = self.content.as_deref();
+        match user {
+            true => (
+                content.and_then(Path::parent),
+                crate::ui::main_menu::SONGS_FOLDER,
+            ),
+            false => (content, crate::project_files::README_FILE),
         }
     }
 
@@ -1348,6 +1347,39 @@ impl SettingsTab {
                 }
             }
             None => Choice::Theme.set(s, value),
+        }
+    }
+}
+
+/// The input gain, in words.
+fn gain_text(db: f32) -> String {
+    let db = (db * 10.0).round() / 10.0;
+    match db == 0.0 {
+        true => "0.0 dB".to_owned(),
+        false => format!("{db:+.1} dB"),
+    }
+}
+
+/// Buffer size `index`, in words.
+fn buffer_text(index: usize) -> String {
+    match index {
+        0 => "Native".to_owned(),
+        _ => format!("{} frames", BUFFER_SIZES[index]),
+    }
+}
+
+/// The library folders' names, or what the app needs to have some.
+fn library_text(access: bool, s: &Settings) -> String {
+    let name = |f: &String| match Path::new(f).file_name() {
+        Some(name) => name.to_string_lossy().into_owned(),
+        None => f.clone(),
+    };
+    match (access, s.library_folders.is_empty()) {
+        (false, _) => "Needs All files access".to_owned(),
+        (true, true) => "Folders anywhere on the phone".to_owned(),
+        (true, false) => {
+            let names: Vec<_> = s.library_folders.iter().map(name).collect();
+            names.join(", ")
         }
     }
 }
@@ -1593,6 +1625,7 @@ mod tests {
                 "Application:",
                 "Enable ghost notes",
                 "Show key names on keyboard and piano roll",
+                "Piano colours on the keyboard",
                 "Set middle C to C4",
                 "Show range labels on keyboard",
                 "Keyboard in pickers",
@@ -1649,7 +1682,7 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert_eq!(toggles.len(), if cfg!(target_os = "ios") { 20 } else { 19 });
+        assert_eq!(toggles.len(), if cfg!(target_os = "ios") { 21 } else { 20 });
         for (label, field) in &toggles {
             let mut s = Settings::default();
             *field(&mut s) = !*field(&mut s);
@@ -2198,7 +2231,7 @@ mod tests {
             let (u, t) = (m.u(1.0), m.t());
             let column_right = rig.width - 2.0 * u;
             let fills = fills(&rig);
-            assert_eq!(toggles().count(), 24);
+            assert_eq!(toggles().count(), 25);
             for r in toggles() {
                 let at = format!("ppp {ppp} scale {scale}: `{}`", r.label);
                 let control = rig.rect_of(row_id(index(r.label)));

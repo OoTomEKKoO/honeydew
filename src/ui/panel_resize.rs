@@ -23,7 +23,6 @@ use eframe::egui::{Id, Pos2, Rect, Sense, Ui, Vec2};
 
 use crate::metrics::Metrics;
 use crate::ui::gesture;
-use crate::ui::main_screen::TRANSPORT_H;
 use crate::ui::scroller::{WHEEL_FLOOR, WHEEL_ZOOM};
 use crate::ui::timeline::RULER_H;
 
@@ -37,9 +36,9 @@ const THROW: f32 = 10.0;
 const FLING_MIN_U: f32 = 0.125;
 const DECAY: f32 = 0.9;
 
-/// c, the collapsed panel's height (the transport bar alone, `rows` rows of 1.75 U): trunc(c · U) px, in points.
-pub fn collapsed(rows: u8, m: &Metrics) -> f32 {
-    (m.u_px() * TRANSPORT_H * f32::from(rows)).trunc() / m.ppp()
+/// c, the collapsed panel's height (the transport bar alone, `bar_u` U tall): trunc(c · U) px, in points.
+pub fn collapsed(bar_u: f32, m: &Metrics) -> f32 {
+    (m.u_px() * bar_u).trunc() / m.ppp()
 }
 
 /// M, the panel's greatest height on a screen `screen_h` points tall, at least the collapsed `c`: the screen less the
@@ -317,17 +316,17 @@ mod tests {
     }
 
     #[test]
-    fn a_let_go_height_follows_its_last_move_ten_times_and_snaps_to_full_or_collapsed_by_the_bars_rows()
+    fn a_let_go_height_follows_its_last_move_ten_times_and_snaps_to_full_or_collapsed_by_the_bars_height()
      {
         for ppp in [1.0, 2.0] {
             let m = metrics(ppp);
             let (u, screen) = (m.u(1.0), 540.0);
-            for rows in [1, 2] {
-                let c = collapsed(rows, &m);
+            for bar in [1.75, 2.4] {
+                let c = collapsed(bar, &m);
                 // M: the screen less the ruler, ceil(1.65 U) px, and the editor's colour band t (#57, #92).
                 let full = full(screen, c, &m);
                 assert_eq!(full, screen - (1.65 * m.u_px()).ceil() / ppp - m.t());
-                assert_eq!(c, (1.75 * f32::from(rows) * m.u_px()).trunc() / ppp);
+                assert_eq!(c, (bar * m.u_px()).trunc() / ppp);
                 // Still: h' = h; the last move 3 points up throws it 30 points taller.
                 assert_eq!(released(8.0 * u, 0.0, c, screen, &m), 8.0 * u);
                 assert_eq!(released(8.0 * u, -3.0, c, screen, &m), 8.0 * u + 30.0);
@@ -350,11 +349,11 @@ mod tests {
     fn a_row_switch_keeps_a_collapsed_panel_collapsed_and_the_strip_opens_a_panel_without_keys() {
         let m = metrics(1.0);
         let u = m.u(1.0);
-        let (one, two) = (collapsed(1, &m), collapsed(2, &m));
+        let (one, two) = (collapsed(1.75, &m), collapsed(2.4, &m));
         // Collapsed stays collapsed, either way; an open panel is at least the new c + 0.75 U.
         assert_eq!(rows_changed(one, one, two, &m), two);
         assert_eq!(rows_changed(two, two, one, &m), one);
-        assert_eq!(rows_changed(4.0 * u, one, two, &m), two + 0.75 * u);
+        assert_eq!(rows_changed(3.0 * u, one, two, &m), two + 0.75 * u);
         assert_eq!(rows_changed(8.0 * u, one, two, &m), 8.0 * u);
         // The strip (3 U): a panel with keys keeps its size; hidden, collapsed or without keys it opens to
         // max(recent, c + strip + 6.5 U), at most M.
@@ -393,7 +392,7 @@ mod tests {
         for ppp in [1.0, 1.25, 1.5, 2.0, 2.75, 3.0] {
             for factor in [60, 75, 90, 100, 110, 125, 150, 175, 200] {
                 let m = Metrics::from_pixels_per_point(ppp, factor);
-                let (u, c) = (m.u(1.0), collapsed(1, &m));
+                let (u, c) = (m.u(1.0), collapsed(1.75, &m));
                 let back = m.u(c / u);
                 assert_eq!(
                     toggled(back, 7.0 * u, c, 2000.0, &m),

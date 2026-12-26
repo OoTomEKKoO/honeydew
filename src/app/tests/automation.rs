@@ -151,11 +151,7 @@ fn the_recent_control_follows_presses_on_rack_mixer_and_drum_strip_controls() {
     rig.app.song_edited(SongEdit::Final, 0);
     rig.edit(drums);
     rig.slide_split();
-    let row = rig.app.slots.drum_editor.step.selected;
-    let header = egui::Id::new("step_seq").with(("row", row));
-    rig.click_id(header);
-    rig.frame(vec![]);
-    rig.frame(vec![]);
+    rig.fold_mixer();
     let level = egui::Id::new(("drum_editor", drums))
         .with("drum strips")
         .with((1_usize, Ctl::Level));
@@ -1089,10 +1085,7 @@ fn a_drum_pad_strips_dialog_names_the_pad_and_resets_to_the_spec_value() {
     rig.app.song_edited(SongEdit::Final, 0);
     rig.edit(drums);
     rig.slide_split();
-    let row = rig.app.slots.drum_editor.step.selected;
-    rig.click_id(egui::Id::new("step_seq").with(("row", row)));
-    rig.frame(vec![]);
-    rig.frame(vec![]);
+    rig.fold_mixer();
     let level = egui::Id::new(("drum_editor", drums))
         .with("drum strips")
         .with((1_usize, Ctl::Level));

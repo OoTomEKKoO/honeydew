@@ -15,6 +15,13 @@ Die APK eines alten Standes lässt sich auch ohne Zurücksetzen neu bauen: GitHu
 
 | Commit | Datum | Was funktioniert | Build |
 |---|---|---|---|
+| `889aa18` | 25.12. | **Korrektur-Build**: Listen als Blätter von unten, Balken-Wellenform mit Schweif, Einrasten der Höhe, Tasten am Rand; vom Besitzer getestet („alles gut soweit“) | Lauf 51834001090 |
+| `bbec8a7` | 25.12. | **Menüs und Browser**: neuer Sound-Browser, Einstellungen, Blätter von unten, leuchtende Drum-Wellenform; vom Besitzer getestet („flüssig und stabil“; Querformat des Drum-Editors fehlt hier noch) | Lauf 51791154444 |
+| `6ca9be3` | 25.12. | **Feinschliff und Querformat**: Song-Teile, Drum-Editor im Querformat, neue Pads und Steps, Neue-Spur-Blatt; vom Besitzer getestet | Lauf 51769736378 |
+| `33a3447` | 25.12. | **Großer Build**: neue Playlist, Transport mit Schublade, Drum-Hüllkurve mit CURVE, neuer Snake; vom Besitzer getestet | Lauf 51751439341 |
+| `ac763a4` | 24.12. | **Neuer Sting im Studio-Look + Rack zum Einrasten (Hochformat)**, vom Besitzer gelobt | Lauf 51569788668 |
+| `e3e09bd` | 23.12. | **EXPERIMENT, nicht bewährt:** DECK Build 1 (Regler, Schritte, Pads im Hochformat), nur zum Wiederfinden | Lauf 51436985010 |
+| `0b7cf3c` | 23.12. | **Normale App vor dem DECK-Experiment** (Warp und Slice im Audio-Editor); auf Wunsch des Besitzers wiederhergestellt | Lauf 51155777609 |
 | `ae807c6` | 19.12. | **Sting-Abschluss (Cleanup-Build):** weißer LFO-Ring etwas weiter vom Knob, UNI zeigt echte Einseitig-Spanne | Lauf 50460018888 |
 | `4d61bc5` | 18.12. | **Sting 10:** Kreativ entfernt, Drive LP/HP als zwei Knobs (je 0 % außen), alle FX-Knobs und WAVE als LFO-Ziele, Raten-Wechsel-Fix, SOUND/FX eingeklappt auf SEQ-Höhe mit Makro-Knobs, EXPAND-Kachel wie der Würfel, LENGTH Rate links, abgerundete Slider | Lauf 50370864963 |
 | `7b58325` | 17.12. | Sting: stapelbare FX-Plätze, Drive-Band, PAT/SEED nach unten scrubben | Lauf 50342725003 |
@@ -42,3 +49,9 @@ Die APK eines alten Standes lässt sich auch ohne Zurücksetzen neu bauen: GitHu
 | `ed8fb6c` | 20.11. | **Unverändertes Honeydew 0.5.5** (Original, Ausgangspunkt) | per `ref` baubar |
 
 Neue Einträge trägt Claude nach jedem Build ein, der sich auf dem Handy bewährt hat.
+
+## Entwurfs-Stände (nur Bilder und Beschreibung, keine APK)
+
+| Commit | Datum | Inhalt |
+|---|---|---|
+| `77eae9e` | 22.12. | **FLUX** (Synth, „Continua“-Prototyp, acht Seiten) und **SHARD** (sieben Seiten, 30 Effekte), vom Besitzer so abgespeichert. Ordner `prototypes/flux` und `prototypes/shard`, je mit `README.md` |

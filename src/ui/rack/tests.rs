@@ -15,45 +15,45 @@ use honeydew_audio::instrument::KEY_LEARN;
 
 /// One heading per module: its name, type id and card height (UIHeight).
 const HEADINGS: [&str; 39] = [
-    r#"### 2.1 Equalizer (ID 3, effect) — UIHeight 10 U"#,
-    r#"### 2.2 MultiFX (ID 4, effect) — UIHeight 9 U"#,
-    r#"### 2.3 Limiter (legacy) (ID 5, effect) — UIHeight 6 U"#,
-    r#"### 2.4 Distortion (ID 6, effect) — UIHeight 5.5 U"#,
-    r#"### 2.5 Graphic EQ (ID 7, effect) — UIHeight 10 U"#,
-    r#"### 2.6 Compressor (ID 8, effect) — UIHeight 7.5 U"#,
-    r#"### 2.7 Filter (ID 9, effect) — UIHeight 6 U"#,
-    r#"### 2.8 Autoduck (legacy) (ID 10, effect) — UIHeight 5.5 U"#,
-    r#"### 2.9 Chorus (ID 11, effect) — UIHeight 5.5 U"#,
-    r#"### 2.10 Reverb (legacy) (ID 12, effect) — UIHeight 7 U"#,
-    r#"### 2.11 Flanger (ID 13, effect) — UIHeight 8 U"#,
-    r#"### 2.12 Phaser (ID 14, effect) — UIHeight 8 U"#,
-    r#"### 2.13 Stereoizer (ID 15, effect) — UIHeight 5.5 U"#,
-    r#"### 2.14 Trance Delay (ID 16, effect) — UIHeight 9 U"#,
-    r#"### 2.15 Tape Delay (ID 18, effect) — UIHeight 5.5 U"#,
-    r#"### 2.16 Leveller (ID 20, effect) — UIHeight 5 U"#,
-    r#"### 2.17 Tuner (ID 24, effect) — UIHeight 7 U"#,
-    r#"### 2.18 Pitcher (ID 25, effect) — UIHeight 8 U"#,
-    r#"### 2.19 Analyzer (ID 26, effect) — UIHeight 10 U"#,
-    r#"### 2.20 Gate (ID 27, effect) — UIHeight 8 U"#,
-    r#"### 2.21 Limiter (ID 28, effect) — UIHeight 6 U"#,
+    r#"### 2.1 Equalizer (ID 3, effect) — UIHeight 13.35 U"#,
+    r#"### 2.2 MultiFX (ID 4, effect) — UIHeight 13.35 U"#,
+    r#"### 2.3 Limiter (legacy) (ID 5, effect) — UIHeight 6.5 U"#,
+    r#"### 2.4 Distortion (ID 6, effect) — UIHeight 6.5 U"#,
+    r#"### 2.5 Graphic EQ (ID 7, effect) — UIHeight 13.35 U"#,
+    r#"### 2.6 Compressor (ID 8, effect) — UIHeight 6.5 U"#,
+    r#"### 2.7 Filter (ID 9, effect) — UIHeight 6.5 U"#,
+    r#"### 2.8 Autoduck (legacy) (ID 10, effect) — UIHeight 6.5 U"#,
+    r#"### 2.9 Chorus (ID 11, effect) — UIHeight 6.5 U"#,
+    r#"### 2.10 Reverb (legacy) (ID 12, effect) — UIHeight 6.5 U"#,
+    r#"### 2.11 Flanger (ID 13, effect) — UIHeight 6.5 U"#,
+    r#"### 2.12 Phaser (ID 14, effect) — UIHeight 13.35 U"#,
+    r#"### 2.13 Stereoizer (ID 15, effect) — UIHeight 6.5 U"#,
+    r#"### 2.14 Trance Delay (ID 16, effect) — UIHeight 13.35 U"#,
+    r#"### 2.15 Tape Delay (ID 18, effect) — UIHeight 6.5 U"#,
+    r#"### 2.16 Leveller (ID 20, effect) — UIHeight 6.5 U"#,
+    r#"### 2.17 Tuner (ID 24, effect) — UIHeight 6.5 U"#,
+    r#"### 2.18 Pitcher (ID 25, effect) — UIHeight 13.35 U"#,
+    r#"### 2.19 Analyzer (ID 26, effect) — UIHeight 13.35 U"#,
+    r#"### 2.20 Gate (ID 27, effect) — UIHeight 13.35 U"#,
+    r#"### 2.21 Limiter (ID 28, effect) — UIHeight 6.5 U"#,
     r#"### 2.22 Autoduck (ID 29, effect) — UIHeight 6.5 U"#,
-    r#"### 2.23 Tuned EQ (ID 30, effect) — UIHeight 10 U"#,
-    r#"### 2.24 Reverb (ID 32, effect) — UIHeight 7 U"#,
-    r#"### 2.25 Spacer (ID 34, effect) — UIHeight 7 U"#,
-    r#"### 2.26 Reverb 2 (ID 35, effect) — UIHeight 9 U"#,
-    r#"### 2.27 Multiband Compressor (ID 36, effect) — UIHeight 9 U"#,
-    r#"### 2.28 Comb Filter (ID 40, effect) — UIHeight 7 U"#,
-    r#"### 2.29 Waveshaper (ID 41, effect) — UIHeight 11 U"#,
-    r#"### 2.30 Tape Stop (ID 42, effect) — UIHeight 8.4 U"#,
-    r#"### 2.31 Wow & Flutter (ID 43, effect) — UIHeight 9 U"#,
-    r#"### 2.32 Spreader (ID 44, effect) — UIHeight 8 U"#,
-    r#"### 2.33 Pitcher 2 (ID 45, effect) — UIHeight 8 U"#,
-    r#"### 2.34 Tremolo (ID 46, effect) — UIHeight 9 U"#,
-    r#"### 2.35 Note Echo (ID 47, note effect) — UIHeight 11 U"#,
-    r#"### 2.36 Transpose (ID 48, note effect) — UIHeight 6 U"#,
-    r#"### 2.37 Randomizer (ID 49, note effect) — UIHeight 6 U"#,
+    r#"### 2.23 Tuned EQ (ID 30, effect) — UIHeight 13.35 U"#,
+    r#"### 2.24 Reverb (ID 32, effect) — UIHeight 6.5 U"#,
+    r#"### 2.25 Spacer (ID 34, effect) — UIHeight 6.5 U"#,
+    r#"### 2.26 Reverb 2 (ID 35, effect) — UIHeight 13.35 U"#,
+    r#"### 2.27 Multiband Compressor (ID 36, effect) — UIHeight 13.35 U"#,
+    r#"### 2.28 Comb Filter (ID 40, effect) — UIHeight 6.5 U"#,
+    r#"### 2.29 Waveshaper (ID 41, effect) — UIHeight 13.35 U"#,
+    r#"### 2.30 Tape Stop (ID 42, effect) — UIHeight 13.35 U"#,
+    r#"### 2.31 Wow & Flutter (ID 43, effect) — UIHeight 6.5 U"#,
+    r#"### 2.32 Spreader (ID 44, effect) — UIHeight 6.5 U"#,
+    r#"### 2.33 Pitcher 2 (ID 45, effect) — UIHeight 13.35 U"#,
+    r#"### 2.34 Tremolo (ID 46, effect) — UIHeight 13.35 U"#,
+    r#"### 2.35 Note Echo (ID 47, note effect) — UIHeight 13.35 U"#,
+    r#"### 2.36 Transpose (ID 48, note effect) — UIHeight 6.5 U"#,
+    r#"### 2.37 Randomizer (ID 49, note effect) — UIHeight 6.5 U"#,
     r#"### 2.38 Scale (ID 50, note effect) — UIHeight 6.5 U"#,
-    r#"### 2.39 Arpeggiator (ID 51, note effect) — UIHeight 10 U"#,
+    r#"### 2.39 Arpeggiator (ID 51, note effect) — UIHeight 13.35 U"#,
 ];
 
 /// The text between `from` and the next `to`.
@@ -84,16 +84,16 @@ fn ui_height_follows_the_section_headings() {
 fn instruments_take_the_card_heights_of_their_table() {
     // By type id.
     let table = [
-        (0, "MiniSynth", 8.5),
-        (1, "DW Sampler", 7.5),
-        (2, "GMSynth", 9.5),
-        (19, "Transistor Bass", 7.0),
-        (23, "SuperSaw", 9.0),
-        (33, "Slicer", 8.5),
-        (39, "3x Osc", 10.0),
-        (52, "SoundFont Player", 8.5),
-        (1011, "Wavetable Osc", 17.8),
-        (1017, "Sting", crate::panels::fx_sting_height()),
+        (0, "MiniSynth", BLOCK),
+        (1, "DW Sampler", BLOCK),
+        (2, "GMSynth", BLOCK),
+        (19, "Transistor Bass", HALF_BLOCK),
+        (23, "SuperSaw", BLOCK),
+        (33, "Slicer", BLOCK),
+        (39, "3x Osc", BLOCK),
+        (52, "SoundFont Player", BLOCK),
+        (1011, "Wavetable Osc", DOUBLE_BLOCK),
+        (1017, "Sting", DOUBLE_BLOCK),
     ];
     for (id, name, height) in table {
         assert_eq!(ui_height(id), Some(height), "{name}");
@@ -151,7 +151,7 @@ fn cards_stack_a_card_gap_apart_from_half_a_gap_under_the_header() {
 #[test]
 fn a_minimized_card_is_1_5_u_and_others_their_ui_height() {
     let mut module = ModuleInstance::new(6, 2);
-    assert_eq!(card_height(&module), 5.5);
+    assert_eq!(card_height(&module), HALF_BLOCK);
     module.minimized = true;
     assert_eq!(card_height(&module), 1.5);
     // A type without a known height shows its header only.
@@ -1004,6 +1004,18 @@ impl Rig {
         pos2(x, c.top() + 0.75 * U)
     }
 
+    /// The cells of card `card`'s header ([`header_row`]) for a module of an effect or an instrument whose preset is
+    /// `preset` px wide.
+    fn cells(&self, card: usize, preset: f32) -> [Rect; 9] {
+        let preset = preset_width(preset, U) + 0.35;
+        header_row(self.cards()[card], U, preset, true, false, true)
+    }
+
+    /// The preset button of a module without a preset name: left of the ▶, the small level slider and the ≡.
+    fn preset(&self, card: usize) -> Pos2 {
+        self.cells(card, 0.0)[3].center()
+    }
+
     fn module(&self, id: i32) -> &ModuleInstance {
         self.channel.rack.get(id).unwrap()
     }
@@ -1418,9 +1430,10 @@ fn the_sends_section_shows_the_send_to_the_master() {
     let rig = Rig::new(&[6]);
     assert!(rig.drawn("SENDS"));
     assert!(rig.drawn("MASTER"));
-    assert!(rig.drawn("Add Send    "));
-    // The rack header carries the channel name.
-    assert!(rig.drawn("Lead"));
+    assert!(rig.drawn("Add Send"));
+    // The rack's head names the modules; without any, the channel.
+    assert!(rig.drawn("Distortion") && !rig.drawn("Lead"));
+    assert!(Rig::new(&[]).drawn("Lead"));
 }
 
 #[test]
@@ -1438,7 +1451,7 @@ fn the_rack_scrolls_when_the_cards_overflow_and_stops_at_the_end() {
     for _ in 0..60 {
         rig.frame(vec![]);
     }
-    let end = rig.text("Add Send    ").bottom();
+    let end = rig.text("Add Send").bottom();
     assert!(rig.text("Add Module").top() < top);
     // The end of the flow sits at the rack's bottom edge (the text is inside its 1.75 U row).
     assert!(
@@ -1456,7 +1469,7 @@ fn the_header_row_follows_section_3_3() {
     let r = |x0, y0, x1, y1| Rect::from_min_max(pos2(x0, y0), pos2(x1, y1));
     // Toggle, icon, preset and ≡: 8 px top and bottom; the name 4 px and 0.25 U left; the name takes what is left.
     assert_eq!(
-        header_row(card, 100.0, 2.0, false, false)[..5],
+        header_row(card, 100.0, 2.0, false, false, false)[..5],
         [
             r(150.0, 88.0, 300.0, 222.0),
             r(300.0, 88.0, 450.0, 222.0),
@@ -1466,9 +1479,9 @@ fn the_header_row_follows_section_3_3() {
         ]
     );
     // #98: a 1 U ◀ and ▶ either side of the preset button, out of the name's room.
-    let [.., previous, next] = header_row(card, 100.0, 2.0, true, false);
+    let [.., previous, next, _] = header_row(card, 100.0, 2.0, true, false, false);
     assert_eq!(
-        header_row(card, 100.0, 2.0, true, false)[2..5],
+        header_row(card, 100.0, 2.0, true, false, false)[2..5],
         [
             r(475.0, 84.0, 1300.0, 226.0),
             r(1400.0, 88.0, 1600.0, 222.0),
@@ -1509,14 +1522,14 @@ fn the_header_row_follows_section_3_3() {
 fn the_module_area_of_an_instrument_card_is_16_96_u_by_h_minus_2_01_u() {
     // At U = 100 a 17 U card's module area is 16.96 U × (H − 2.01) U, 2 px in and 1 px under the header.
     for (id, h) in [
-        (0, 8.5),
-        (1, 7.5),
-        (2, 9.5),
-        (19, 7.0),
-        (23, 9.0),
-        (33, 8.5),
-        (39, 10.0),
-        (52, 8.5),
+        (0, BLOCK),
+        (1, BLOCK),
+        (2, BLOCK),
+        (19, HALF_BLOCK),
+        (23, BLOCK),
+        (33, BLOCK),
+        (39, BLOCK),
+        (52, BLOCK),
     ] {
         let module = ModuleInstance::new(id, 2);
         assert_eq!(card_height(&module), h);
@@ -1643,10 +1656,10 @@ impl Rig {
         self.shapes.iter().any(|c| match &c.shape {
             egui::Shape::Path(p) => {
                 p.points.len() == 3
-                    && p.points
+                    // Whichever corner it starts with.
+                    && corners
                         .iter()
-                        .zip(corners)
-                        .all(|(a, b)| (*a - b).length() < 0.01)
+                        .all(|c| p.points.iter().any(|p| (*p - *c).length() < 0.01))
             }
             _ => false,
         })
@@ -1686,32 +1699,24 @@ fn a_new_synth_channel_shows_its_instrument_card() {
     let rig = Rig::synth(SynthKind::DwSampler);
     let m = Metrics::from_pixels_per_point(1.0, DEFAULT_UI_SCALE);
     let card = rig.cards()[0];
-    assert_eq!(card.height(), (7.5 * U).floor());
-    // The name: 12 pt, 0.25 U past the toggle and the icon.
+    assert_eq!(card.height(), (BLOCK * U).floor());
+    // The name: 11 pt, at the start of its cell past the lamp and the icon.
     let name = rig.text("DW Sampler");
-    assert_eq!(rig.font_size("DW Sampler"), m.font_id(FontSize::Pt12).size);
-    assert!(
-        (name.left() - (card.left() + 3.25 * U)).abs() <= 1.0,
-        "{name:?}"
-    );
-    // The preset button left of the ▶ cell (#98) and the ≡: `Default` 10 pt, 0.2 U in; the ▶ 0.175 U past it.
+    assert_eq!(rig.font_size("DW Sampler"), m.font_id_pt(11.0).size);
+    let cell = rig.cells(0, 0.0)[2];
+    assert!((name.left() - cell.left()).abs() <= 1.0, "{name:?}");
+    // The preset button left of the ▶ cell (#98): `Default` 10 pt, inside it; the ▶ 0.175 U past it.
     let preset = rig.text("Default");
     assert_eq!(rig.font_size("Default"), m.font_id(FontSize::Pt10).size);
-    let right = card.right() - 2.5 * U;
-    let left = right - (preset.width() + 0.4 * U);
-    assert!(
-        (preset.left() - (left + 0.2 * U)).abs() <= 1.0,
-        "{preset:?}"
-    );
-    let cy = card.top() + 0.75 * U;
-    assert!(rig.triangle_drawn([
-        pos2(right + 0.175 * U, cy - 0.175 * U),
-        pos2(right + 0.175 * U, cy + 0.175 * U),
-        pos2(right + 0.35 * U, cy),
-    ]));
+    // The module's name goes first: the button has what it leaves.
+    let left = card.width() / U - 10.2 - name.width() / U * 12.0 / 11.0;
+    let width = (preset_width(preset.width(), U) + 0.35).min(left.max(2.4));
+    let cells = header_row(card, U, width, true, false, true);
+    assert!(cells[3].expand(1.0).contains_rect(preset), "{preset:?}");
+    assert!(rig.triangle_drawn(step_triangle(cells[7], U, true)));
     // The body is the DW Sampler panel in the module area, its own tab strip on top; the card draws no strip and no
     // placeholder.
-    let area = content_rect(card, 7.5, U);
+    let area = content_rect(card, BLOCK, U);
     let tab = rig.text("SAMPLE");
     assert!(area.contains(tab.center()), "{tab:?} in {area:?}");
     let fill = theme_by_id(0).colors.control_fill.to_color32();
@@ -1755,14 +1760,17 @@ fn drag_the_common_params(rig: &mut Rig, id: i32) {
 
 #[test]
 fn the_level_popup_of_a_low_card_moves_up_onto_the_screen_bottom() {
-    // Two 10 U Equalizers push the MiniSynth card down: its icon centre is at y = 708 + 0.75 U = 732.
-    let mut rig = Rig::new(&[3, 3, 0]);
-    let icon = rig.header(2, 2.25);
-    assert_eq!(icon, pos2(760.0, 732.0));
+    // An Equalizer and a Distortion push the MiniSynth card down: its icon centre is at y = 703 + 0.75 U = 727.
+    let mut rig = Rig::new(&[3, 6, 0]);
+    let icon = rig.cells(2, 0.0)[1].center();
+    assert_eq!(icon.y, 727.0);
     rig.secondary_click(icon);
     rig.frame(vec![]);
     let menu_fill = theme_by_id(0).colors.menu_fill.to_color32();
-    let popup = Rect::from_min_size(pos2(760.0, 800.0 - 8.0 * U), vec2(10.0 * U, 8.0 * U));
+    let popup = Rect::from_min_size(
+        pos2(icon.x.round(), 800.0 - 8.0 * U),
+        vec2(10.0 * U, 8.0 * U),
+    );
     assert!(rig.rect_drawn(popup, menu_fill));
     assert!(rig.text("Post Gain").bottom() < SCREEN.bottom());
 }
@@ -1843,17 +1851,17 @@ fn the_collapse_tab_and_the_left_margin_close_the_rack_and_the_header_does_not()
 
 #[test]
 fn a_fractional_card_height_stacks_on_floored_edges() {
-    // Tape Stop (42) is 8.4 U: 268.8 px at U = 32.
-    assert_eq!(card_height(&ModuleInstance::new(42, 2)), 8.4);
+    // Tape Stop (42) is a block, 13.35 U: 427.2 px at U = 32.
+    assert_eq!(card_height(&ModuleInstance::new(42, 2)), 13.35);
     let rack = Rect::from_min_size(pos2(100.0, 50.0), vec2(640.0, 900.0));
-    let f = flow(rack, 0.0, U, false, &[8.4, 5.5], false);
+    let f = flow(rack, 0.0, U, false, &[13.35, 5.5], false);
     let col = |y0: f32, y1: f32| Rect::from_min_max(pos2(148.0, y0), pos2(692.0, y1));
-    // 96 → 364.8, + 11 px → 375.8 → 551.8, + 11 px → Add Module 562.8 → 618.8; each edge floored on its own.
-    assert_eq!(f.cards, [col(96.0, 364.0), col(375.0, 551.0)]);
-    assert_eq!(f.add_module, col(562.0, 618.0));
-    assert!((f.bottom - 618.8).abs() < 1e-3, "{}", f.bottom);
-    // The module area stays unrounded: 6.4 U − 1 px.
-    assert!((content_rect(f.cards[0], 8.4, U).height() - 203.8).abs() < 1e-3);
+    // 96 → 523.2, + 11 px → 534.2 → 710.2, + 11 px → Add Module 721.2 → 777.2; each edge floored on its own.
+    assert_eq!(f.cards, [col(96.0, 523.0), col(534.0, 710.0)]);
+    assert_eq!(f.add_module, col(721.0, 777.0));
+    assert!((f.bottom - 777.2).abs() < 1e-3, "{}", f.bottom);
+    // The module area stays unrounded: 11.35 U − 1 px.
+    assert!((content_rect(f.cards[0], 13.35, U).height() - 362.2).abs() < 1e-3);
 }
 
 #[test]
@@ -2275,9 +2283,9 @@ fn ellipsis<'a>(shown: &'a str, full: &str) -> (&'a str, &'a str) {
 }
 
 #[test]
-fn a_card_name_wider_than_its_label_is_truncated_keeping_5_tail_characters() {
-    // A 15.5 U (full-screen) rack: 0.5 U margins and 14.5 U cards, whose name label (3.25 U in, up to the ◀ of the
-    // preset button) is narrower than `SoundFont Player` at 12 pt.
+fn a_card_name_wider_than_its_cell_gets_smaller_before_it_is_cut() {
+    // A 15.5 U (full-screen) rack: 0.5 U margins and 14.5 U cards, whose name cell (up to the ◀ of the preset
+    // button) is narrower than `SoundFont Player` at 11 pt.
     let mut song = crate::song::Song::default();
     song.add_channel(ChannelKind::Synth(SynthKind::SoundFontPlayer));
     let mut channel = song.channels.pop().unwrap();
@@ -2292,10 +2300,8 @@ fn a_card_name_wider_than_its_label_is_truncated_keeping_5_tail_characters() {
         .find(|t| t.0.starts_with("Sound"))
         .expect("the name")
         .clone();
-    let (head, tail) = ellipsis(&shown, full);
-    assert_eq!(tail, "layer", "{shown}");
-    assert!(head.len() > 5, "{shown}");
-    assert_eq!(size, 24.0);
+    assert_eq!(shown, full, "not cut");
+    assert!((12.0..22.0).contains(&size), "{size}");
     let card = flow(
         view,
         0.0,
@@ -2305,9 +2311,10 @@ fn a_card_name_wider_than_its_label_is_truncated_keeping_5_tail_characters() {
         true,
     )
     .cards[0];
+    let cell = header_row(card, U, preset_width(0.0, U) + 0.35, true, false, true)[2];
     assert!(
-        (rect.left() - (card.left() + 3.25 * U)).abs() < 1e-3,
-        "{rect:?} {card:?}"
+        rect.left() >= cell.left() - 1.0 && rect.right() <= cell.right() + 1.0,
+        "{rect:?} {cell:?}"
     );
 }
 
@@ -2320,12 +2327,10 @@ fn the_preset_name_is_truncated_with_an_end_ellipsis() {
     let (head, tail) = ellipsis(&shown, full);
     assert!(head.len() > 3 && tail.is_empty(), "{shown}");
     assert_eq!(size, 20.0);
-    // Left-aligned in the button inset 0.2 U, and ending 0.2 U in (its ▶ is the ▶ cell's, #98).
-    assert!(
-        (rect.left() - (button.left() + 0.2 * U)).abs() < 1e-3,
-        "{rect:?}"
-    );
-    assert!(rect.right() <= button.right() - 0.2 * U, "{rect:?}");
+    // Centred in the button inset 0.2 U (its ▶ is the ▶ cell's, #98).
+    let room = button.shrink2(vec2(0.2 * U, 0.0));
+    assert!((rect.center().x - room.center().x).abs() < 1.0, "{rect:?}");
+    assert!(room.x_range().contains(rect.left()) && room.x_range().contains(rect.right()));
     assert!(rect.right() > button.right() - 1.5 * U, "{rect:?}");
 }
 
@@ -2476,8 +2481,9 @@ fn state(rig: &Rig) -> &PanelState {
 }
 
 /// The centre of control `n` of the rig's top card, of `ui_height` U, as a card on this channel lays it out.
-fn control(rig: &Rig, ui_height: f32, n: u32) -> Rect {
-    let content = content_rect(rig.cards()[0], ui_height, U);
+fn control(rig: &Rig, n: u32) -> Rect {
+    let height = card_height(rig.module(2));
+    let content = content_rect(rig.cards()[0], height, U);
     let module = rig.module(2);
     let panel = panels::panel_for(module.type_id).unwrap();
     (panels::place(panel, module, state(rig), content, U).into_iter())
@@ -2496,7 +2502,7 @@ fn a_card_shows_its_modules_cstm_and_a_setting_edit_writes_it_back() {
         (2.0, 0.25)
     );
     assert!(rig.drawn("Orbit"));
-    let steps = rig.drag(control(&rig, 7.0, 5).center(), vec2(0.0, -U));
+    let steps = rig.drag(control(&rig, 5).center(), vec2(0.0, -U));
     assert!(
         steps.iter().all(|a| a.params.is_empty()),
         "settings are no params"
@@ -2545,7 +2551,7 @@ fn the_analyzers_page_is_kept_in_its_cstm() {
     let mut rig = with_blob(26, blob);
     assert_eq!(state(&rig).tab, 2);
     // The fifth of six pages.
-    let tabs = control(&rig, 10.0, 19);
+    let tabs = control(&rig, 19);
     rig.click(pos2(
         tabs.left() + tabs.width() * 4.5 / 6.0,
         tabs.center().y,
@@ -2559,7 +2565,7 @@ fn the_analyzers_page_is_kept_in_its_cstm() {
 fn a_page_change_gives_a_module_at_its_new_settings_no_blob() {
     // DW Sampler: FILTER, then back. A module with no blob loads as a new one's.
     let mut rig = with_blob(1, None);
-    let tabs = control(&rig, 7.5, 0);
+    let tabs = control(&rig, 0);
     for page in [1, 0] {
         let x = tabs.left() + tabs.width() * (page as f32 + 0.5) / 5.0;
         rig.click(pos2(x, tabs.center().y));
@@ -2576,13 +2582,13 @@ fn the_preset_button_shows_the_modules_preset_name_and_is_as_wide_as_it() {
     channel.rack.modules[1].file.preset_name = long.into();
     let rig = Rig::with(channel);
     let cards = rig.cards();
-    // The name and its 0.4 U of room, left of the ▶ cell and the ≡; the name starts 0.2 U in. The layout snaps to
-    // pixels.
+    // The name and its 0.75 U of room, left of the ▶ cell, the small level slider and the ≡; the name in its middle.
+    // The layout snaps to pixels.
     let crunch = rig.text("Crunch");
-    let width = preset_width(crunch.width(), U);
-    let left = cards[0].right() - (1.5 + 1.0 + width) * U + 0.2 * U;
-    assert!((crunch.left() - left).abs() < 1.0, "{crunch:?} {left}");
-    // At most 4.5 U, the name cut short.
+    let cell = rig.cells(0, crunch.width())[3];
+    assert!((cell.width() - crunch.width() - 0.75 * U).abs() < 1.0);
+    assert!((crunch.center().x - cell.center().x).abs() < 1.0);
+    // A long one leaves the module's name its room, and is cut short.
     let (shown, rect) = (rig.shapes.iter())
         .find_map(|c| match &c.shape {
             egui::Shape::Text(t) if t.galley.text().starts_with("A preset") => Some((
@@ -2593,14 +2599,16 @@ fn the_preset_button_shows_the_modules_preset_name_and_is_as_wide_as_it() {
         })
         .expect("drawn");
     ellipsis(&shown, long);
-    let left = cards[1].right() - (1.5 + 1.0 + 4.5) * U + 0.2 * U;
-    assert!((rect.left() - left).abs() < 1.0, "{rect:?} {left}");
+    assert!(rect.width() <= 4.5 * U, "{rect:?}");
+    let name = rig.text("Chorus");
+    assert!(name.right() < rect.left(), "{name:?} {rect:?}");
+    assert!(cards[1].contains_rect(rect));
 }
 
 #[test]
 fn the_preset_button_and_load_rack_preset_ask_for_the_preset_picker() {
     let mut rig = Rig::new(&[6, 11]);
-    rig.click(rig.header(1, -3.0));
+    rig.click(rig.preset(1));
     assert_eq!(rig.actions.picker, Some(PresetTarget::Module(3)));
     let before = rig.channel.clone();
     rig.open(rack_menu_at());
@@ -2626,8 +2634,8 @@ fn load_drumset_asks_for_the_drumset_picker() {
 use honeydew_audio::MeterSnapshot;
 
 /// The rects filled in `fill` inside control `n` of the rig's card of `ui_height` U, in drawing order.
-fn fills(rig: &Rig, ui_height: f32, n: u32, fill: Color32) -> Vec<Rect> {
-    let at = control(rig, ui_height, n).expand(0.5);
+fn fills(rig: &Rig, n: u32, fill: Color32) -> Vec<Rect> {
+    let at = control(rig, n).expand(0.5);
     (rig.shapes.iter())
         .filter_map(|c| match &c.shape {
             egui::Shape::Rect(r) if r.fill == fill && at.contains_rect(r.rect) => Some(r.rect),
@@ -2676,7 +2684,7 @@ fn the_leveller_bars_follow_the_feed_hold_a_second_and_come_to_rest() {
     let ink = ink(&rig);
     feed(&mut rig, MeterSnapshot::default());
     until_rest(&mut rig, 5);
-    assert!(fills(&rig, 5.0, 1, ink).is_empty() && fills(&rig, 5.0, 3, ink).is_empty());
+    assert!(fills(&rig, 1, ink).is_empty() && fills(&rig, 3, ink).is_empty());
     // 0 dB left, −20 dB right: bars to 5/6 and 40/72 of the width at once, each with its hold tick at its end.
     feed(
         &mut rig,
@@ -2691,8 +2699,8 @@ fn the_leveller_bars_follow_the_feed_hold_a_second_and_come_to_rest() {
     assert!(rig.ctx.has_requested_repaint());
     let mut ticks = Vec::new();
     for (n, f) in [(1, 5.0 / 6.0), (3, 40.0 / 72.0)] {
-        let r = control(&rig, 5.0, n);
-        let [bar, tick] = fills(&rig, 5.0, n, ink)[..] else {
+        let r = control(&rig, n);
+        let [bar, tick] = fills(&rig, n, ink)[..] else {
             panic!("#{n}")
         };
         let end = r.left() + f * r.width();
@@ -2707,12 +2715,12 @@ fn the_leveller_bars_follow_the_feed_hold_a_second_and_come_to_rest() {
     for _ in 0..30 {
         rig.frame(vec![]);
     }
-    let [bar, tick] = fills(&rig, 5.0, 1, ink)[..] else {
+    let [bar, tick] = fills(&rig, 1, ink)[..] else {
         panic!()
     };
     let fell = ticks[0].0.right() - bar.right();
     assert!(
-        (fell - 9.6 / 72.0 * control(&rig, 5.0, 1).width()).abs() <= 1.0,
+        (fell - 9.6 / 72.0 * control(&rig, 1).width()).abs() <= 1.0,
         "{bar:?}"
     );
     assert_eq!(tick, ticks[0].1);
@@ -2720,20 +2728,20 @@ fn the_leveller_bars_follow_the_feed_hold_a_second_and_come_to_rest() {
     for _ in 0..40 {
         rig.frame(vec![]);
     }
-    let left = fills(&rig, 5.0, 1, ink);
+    let left = fills(&rig, 1, ink);
     assert!(
         left.last().unwrap().right() < ticks[0].1.right(),
         "{left:?}"
     );
     until_rest(&mut rig, 600);
-    assert!(fills(&rig, 5.0, 1, ink).is_empty() && fills(&rig, 5.0, 3, ink).is_empty());
+    assert!(fills(&rig, 1, ink).is_empty() && fills(&rig, 3, ink).is_empty());
 }
 
 #[test]
 fn the_compressor_gr_and_out_bars_ease_to_the_feed_and_in_stays_at_rest() {
     let mut rig = with_blob(8, None);
     let ink = ink(&rig);
-    let meter = control(&rig, 7.5, 9);
+    let meter = control(&rig, 9);
     // The bars: GR, IN, OUT 0.2 U wide at R − 3.2, − 2.0 and − 0.8 U; barH = h − 1.2 U from y + 0.4 U.
     let (top, bar_h) = (meter.top() + 0.4 * U, meter.height() - 1.2 * U);
     let at = |x: f32| meter.right() - x * U;
@@ -2748,12 +2756,12 @@ fn the_compressor_gr_and_out_bars_ease_to_the_feed_and_in_stays_at_rest() {
         },
     );
     rig.frame(vec![]);
-    let first = fills(&rig, 7.5, 9, ink);
+    let first = fills(&rig, 9, ink);
     for _ in 0..120 {
         rig.frame(vec![]);
     }
-    let [gr, out] = fills(&rig, 7.5, 9, ink)[..] else {
-        panic!("{:?}", fills(&rig, 7.5, 9, ink))
+    let [gr, out] = fills(&rig, 9, ink)[..] else {
+        panic!("{:?}", fills(&rig, 9, ink))
     };
     // A tenth of the way after a frame; there after two seconds. GR hangs from the top, OUT stands on the bottom.
     assert!(
@@ -2776,19 +2784,19 @@ fn the_compressor_gr_and_out_bars_ease_to_the_feed_and_in_stays_at_rest() {
     // Silence: both ease back down, then the meter rests and stops asking for frames.
     feed(&mut rig, MeterSnapshot::default());
     rig.frame(vec![]);
-    let [gr2, out2] = fills(&rig, 7.5, 9, ink)[..] else {
+    let [gr2, out2] = fills(&rig, 9, ink)[..] else {
         panic!()
     };
     assert!(gr2.height() < gr.height() && out2.height() < out.height());
     until_rest(&mut rig, 600);
-    assert!(fills(&rig, 7.5, 9, ink).is_empty());
+    assert!(fills(&rig, 9, ink).is_empty());
 }
 
 #[test]
 fn the_multiband_vu_lines_follow_the_feed_and_come_to_rest() {
     let mut rig = with_blob(36, None);
     let text = theme_by_id(0).colors.text.to_color32();
-    let vu = control(&rig, 9.0, 39);
+    let vu = control(&rig, 39);
     // 0 dB left at 60/66 of the width, −20 dB right at 40/66.
     feed(
         &mut rig,
@@ -2800,8 +2808,8 @@ fn the_multiband_vu_lines_follow_the_feed_and_come_to_rest() {
         },
     );
     rig.frame(vec![]);
-    let [left, right] = fills(&rig, 9.0, 39, text)[..] else {
-        panic!("{:?}", fills(&rig, 9.0, 39, text))
+    let [left, right] = fills(&rig, 39, text)[..] else {
+        panic!("{:?}", fills(&rig, 39, text))
     };
     assert!(
         (left.right() - (vu.left() + vu.width() * 60.0 / 66.0)).abs() <= 1.0,
@@ -2816,7 +2824,7 @@ fn the_multiband_vu_lines_follow_the_feed_and_come_to_rest() {
     for _ in 0..30 {
         rig.frame(vec![]);
     }
-    let [left2, _] = fills(&rig, 9.0, 39, text)[..] else {
+    let [left2, _] = fills(&rig, 39, text)[..] else {
         panic!()
     };
     assert!(
@@ -2824,23 +2832,23 @@ fn the_multiband_vu_lines_follow_the_feed_and_come_to_rest() {
         "{left2:?}"
     );
     until_rest(&mut rig, 600);
-    assert!(fills(&rig, 9.0, 39, text).is_empty());
+    assert!(fills(&rig, 39, text).is_empty());
 }
 
-/// The three live meters: (type, UIHeight, display, the fill its bars draw in).
-fn live_meters(rig: &Rig) -> [(u16, f32, u32, Color32); 3] {
+/// The three live meters: (type, display, the fill its bars draw in).
+fn live_meters(rig: &Rig) -> [(u16, u32, Color32); 3] {
     let (ink, text) = (ink(rig), theme_by_id(0).colors.text.to_color32());
-    [(20, 5.0, 1, ink), (8, 7.5, 9, ink), (36, 9.0, 39, text)]
+    [(20, 1, ink), (8, 9, ink), (36, 39, text)]
 }
 
 /// Whether display `n` draws any bar wider and taller than nothing (the VU's empty fill is a zero-width rect).
-fn shows_bars(rig: &Rig, ui_height: f32, n: u32, fill: Color32) -> bool {
-    (fills(rig, ui_height, n, fill).iter()).any(|r| r.width() > 0.0 && r.height() > 0.0)
+fn shows_bars(rig: &Rig, n: u32, fill: Color32) -> bool {
+    (fills(rig, n, fill).iter()).any(|r| r.width() > 0.0 && r.height() > 0.0)
 }
 
 #[test]
 fn residue_and_wild_values_in_the_feed_let_every_meter_rest() {
-    for (ty, h, n, fill) in live_meters(&with_blob(20, None)) {
+    for (ty, n, fill) in live_meters(&with_blob(20, None)) {
         let mut rig = with_blob(ty, None);
         // An infinite or NaN peak shows full scale, then falls like any other.
         let wild = MeterSnapshot {
@@ -2851,7 +2859,7 @@ fn residue_and_wild_values_in_the_feed_let_every_meter_rest() {
         };
         feed(&mut rig, wild);
         rig.frame(vec![]);
-        assert!(shows_bars(&rig, h, n, fill), "type {ty}");
+        assert!(shows_bars(&rig, n, fill), "type {ty}");
         // The engine's anti-denormal residue (1e-30, forever) is silence: the meter rests on it and stops repainting.
         let residue = MeterSnapshot {
             peak_left: 1e-30,
@@ -2862,13 +2870,13 @@ fn residue_and_wild_values_in_the_feed_let_every_meter_rest() {
         feed(&mut rig, residue);
         // A +12 dB hold falls 0.005 a buffer: about 19 s.
         until_rest(&mut rig, 1300);
-        assert!(!shows_bars(&rig, h, n, fill), "type {ty}");
+        assert!(!shows_bars(&rig, n, fill), "type {ty}");
     }
 }
 
 #[test]
 fn a_meter_whose_module_leaves_the_feed_falls_to_rest() {
-    for (ty, h, n, fill) in live_meters(&with_blob(20, None)) {
+    for (ty, n, fill) in live_meters(&with_blob(20, None)) {
         let mut rig = with_blob(ty, None);
         let loud = MeterSnapshot {
             peak_left: 0.5,
@@ -2878,11 +2886,11 @@ fn a_meter_whose_module_leaves_the_feed_falls_to_rest() {
         };
         feed(&mut rig, loud);
         rig.frame(vec![]);
-        assert!(shows_bars(&rig, h, n, fill), "type {ty}");
+        assert!(shows_bars(&rig, n, fill), "type {ty}");
         // Gone from the snapshot (an engine without it, a failed stream): the card posts silence, not the last value.
         (rig.rack.meters.as_mut().unwrap()).retain(|m| m.key.channel != CHANNEL);
         until_rest(&mut rig, 600);
-        assert!(!shows_bars(&rig, h, n, fill), "type {ty}");
+        assert!(!shows_bars(&rig, n, fill), "type {ty}");
         // The stream stops: no feed, no frames.
         rig.rack.meters = None;
         rig.frame(vec![]);
@@ -2903,7 +2911,7 @@ fn a_steady_gr_with_no_output_stops_repainting_once_eased() {
     feed(&mut rig, held);
     until_rest(&mut rig, 600);
     let ink = ink(&rig);
-    assert_eq!(fills(&rig, 7.5, 9, ink).len(), 1);
+    assert_eq!(fills(&rig, 9, ink).len(), 1);
 }
 
 #[test]
@@ -2930,7 +2938,7 @@ fn a_meter_follows_audio_that_rises_while_a_key_is_held_still() {
         rig.repaint
     );
     rig.frame(vec![]);
-    assert!(!fills(&rig, 5.0, 1, ink).is_empty());
+    assert!(!fills(&rig, 1, ink).is_empty());
 }
 
 #[test]
@@ -3043,7 +3051,7 @@ fn a_pitcher_note_press_sends_its_setting_and_nothing_else_does() {
     let mut rig = with_blob(25, None);
     assert_eq!(sent(&rig), [], "a new card sends nothing");
     // E (#9) is off in C minor: on.
-    rig.click(control(&rig, 8.0, 9).center());
+    rig.click(control(&rig, 9).center());
     assert_eq!(sent(&rig), [(9, 1.0)]);
     rig.frame(vec![]);
     assert_eq!(sent(&rig), [], "a frame without input sends nothing");
@@ -3068,8 +3076,8 @@ fn a_pitcher_note_press_sends_its_setting_and_nothing_else_does() {
 fn a_scale_change_sends_the_spinner_and_every_note_it_rewrote() {
     let mut rig = with_blob(25, None);
     // The `Scale` spinner's `v` chevron: Minor to Major, on C.
-    let r = control(&rig, 8.0, 20);
-    rig.click(pos2(r.center().x, r.bottom() - 0.1 * U));
+    let r = control(&rig, 20);
+    rig.click(pos2(r.center().x, r.center().y + 1.6 * U));
     // D#, G# and A# go off, E, A and B on.
     let want = [
         (8, 0.0),
@@ -3094,14 +3102,14 @@ fn the_multiband_sends_the_band_its_solo_logic_solos() {
             .collect::<Vec<_>>()
     };
     // The master list's `Mid`, the third of its four rows.
-    let list = control(&rig, 9.0, 2);
+    let list = control(&rig, 2);
     rig.click(pos2(
         list.center().x,
         list.top() + list.height() * 2.5 / 4.0,
     ));
     assert_eq!(solo(&rig), [2.0]);
     // The `High` page solos High: a page change alone sends it.
-    let tabs = control(&rig, 9.0, 1);
+    let tabs = control(&rig, 1);
     rig.click(pos2(
         tabs.left() + tabs.width() * 3.5 / 4.0,
         tabs.center().y,
@@ -3109,7 +3117,7 @@ fn the_multiband_sends_the_band_its_solo_logic_solos() {
     assert_eq!(state(&rig).tab, 3);
     assert_eq!(solo(&rig), [3.0]);
     // Its `Solo` button off: none.
-    rig.click(control(&rig, 9.0, 37).center());
+    rig.click(control(&rig, 37).center());
     assert_eq!(solo(&rig), [0.0]);
     rig.frame(vec![]);
     assert_eq!(sent(&rig), []);
@@ -3120,7 +3128,7 @@ fn a_clones_multiband_sends_its_soloed_band_on_its_first_pass() {
     // The clone's card sends the band its copied panel state holds, so its engine solos what the card shows.
     use crate::panels::cstm::MULTIBAND_SOLO_BAND;
     let mut rig = with_blob(36, None);
-    let list = control(&rig, 9.0, 2);
+    let list = control(&rig, 2);
     rig.click(pos2(
         list.center().x,
         list.top() + list.height() * 2.5 / 4.0,
@@ -3187,7 +3195,7 @@ fn a_slicer_sensitivity_edit_rebuilds_the_engine_once_the_pointer_is_up() {
     ]
     .concat();
     let mut rig = with_blob(33, Some(sens));
-    let knob = control(&rig, 8.5, 3100).center();
+    let knob = control(&rig, 3100).center();
     let steps = rig.drag(knob, vec2(0.0, -U));
     assert!(steps.iter().all(|a| a.settings), "stored: {steps:?}");
     assert!(
@@ -3435,7 +3443,7 @@ fn the_sends_section_has_one_row_per_send() {
     assert_eq!((label.top(), label.height()), (none.add.bottom(), 56.0));
 
     let rig = send_rig();
-    for name in ["SENDS", "MASTER", "Effect 5", "Add Send    "] {
+    for name in ["SENDS", "MASTER", "Effect 5", "Add Send"] {
         assert!(rig.drawn(name), "{name}");
     }
     assert!(!rig.drawn("Disconnected from MASTER"));
@@ -3642,13 +3650,13 @@ fn the_patch_spinner_opens_the_picker_with_or_without_patches_to_list() {
     // Over a SoundFont's patches (the picker starts in them), and with nothing loaded (the files). A SoundFont the
     // rack could not read shows its error instead, whose tap opens the picker: `soundfont_player::error_tap`.
     let mut rig = soundfont_rig(14, Some(30));
-    rig.click(control(&rig, 8.5, 1200).center());
+    rig.click(control(&rig, 1200).center());
     assert_eq!(rig.actions.soundfont, Some(2));
     assert_eq!(sf2d_patch(&rig), Some(14));
     let mut rig = soundfont_rig(0, None);
     rig.channel.rack.get_mut(2).unwrap().file.custom_data = None;
     rig.frame(vec![]);
-    rig.click(control(&rig, 8.5, 1200).center());
+    rig.click(control(&rig, 1200).center());
     assert_eq!(rig.actions.soundfont, Some(2));
 }
 
@@ -3658,7 +3666,7 @@ fn the_preset_button_of_a_soundfont_player_opens_the_preset_picker_like_every_mo
     // the `Patch` spinner's, when there are no patches to list.
     for read in [Some(5), None] {
         let mut rig = soundfont_rig(1, read);
-        rig.click(rig.header(0, -3.0));
+        rig.click(rig.preset(0));
         assert_eq!(rig.actions.picker, Some(PresetTarget::Module(2)));
         assert_eq!(rig.actions.soundfont, None);
     }
@@ -3914,8 +3922,8 @@ fn two_header_touch_downs_under_0_3_s_apart_toggle_the_card_and_the_rack_lays_ou
         assert!(!rig.actions.replace_song);
         rig.button(name, false);
         rig.frame(vec![]);
-        // Minimized, the Distortion card is its 1.5 U header row: the Chorus card comes up by the rest of its 5.5 U.
-        let up = if toggled { 4.0 * U } else { 0.0 };
+        // Minimized, the Distortion card is its 1.5 U header row: the Chorus card comes up by the rest of its 6.5 U.
+        let up = if toggled { 5.0 * U } else { 0.0 };
         assert_eq!(rig.text("Chorus").top(), chorus - up, "{gap}");
     }
 }
@@ -3926,7 +3934,9 @@ fn taps_and_holds_outside_the_name_label_neither_minimize_nor_hold_the_card() {
     let card = rig.cards()[0];
     let params = rig.module(2).params.clone();
     // The header margin between the icon and the name, and the blank strip under the module panel.
-    let margin = pos2(card.left() + 3.1 * U, card.top() + 0.75 * U);
+    let cells = rig.cells(0, 0.0);
+    let gap = (cells[1].right() + cells[2].left()) / 2.0;
+    let margin = pos2(gap, card.top() + 0.75 * U);
     let blank = pos2(card.center().x, card.bottom() - 0.25 * U);
     for at in [margin, blank] {
         rig.click(at);
@@ -3940,7 +3950,7 @@ fn taps_and_holds_outside_the_name_label_neither_minimize_nor_hold_the_card() {
     assert_eq!(rig.module(2).params, params);
     // The enable toggle takes both taps (off, then on again); so does the module panel under the header.
     let toggle = rig.header(0, 0.75);
-    let panel = content_rect(card, 5.5, U).center();
+    let panel = content_rect(card, HALF_BLOCK, U).center();
     for at in [toggle, panel] {
         rig.click(at);
         rig.click(at);
@@ -3979,8 +3989,8 @@ fn a_confirmed_hold_shows_every_card_minimized_keeps_the_held_one_in_place_and_r
     assert!(rig.channel.rack.modules.iter().all(|m| !m.minimized));
     assert!(!rig.actions.minimized && !rig.actions.replace_song);
     assert!(!rig.drawn("Drive"), "no module panel shows");
-    // The held card keeps its place: the offset moved by its top's shift (164 − 420) and is not clamped.
-    assert_eq!(rig.rack.scroll, -256.0);
+    // The held card keeps its place: the offset moved by its top's shift (164 − 484) and is not clamped.
+    assert_eq!(rig.rack.scroll, -320.0);
     assert_eq!(rig.shown()[2].top(), before[2].top());
     assert_eq!(rig.shown()[2].height(), 1.5 * U);
     // As drawn: its name where it was, the next card a minimized slot (1.5 U and an 11 px gap) under it.
@@ -3998,20 +4008,20 @@ fn a_confirmed_hold_shows_every_card_minimized_keeps_the_held_one_in_place_and_r
 
 #[test]
 fn a_release_moves_the_offset_back_by_the_held_cards_shift_when_it_lands_out_of_range() {
-    // Four 10 U cards scrolled to 400: card 2 shows at 708 − 400 = 308. Held, p = 400 + (164 − 708) = −144.
+    // Four blocks scrolled to 400: card 2 shows at 922 − 400 = 522. Held, p = 400 + (164 − 922) = −358.
     let mut rig = Rig::new(&[3, 7, 26, 30]);
     rig.rack.scroll = 400.0;
     rig.frame(vec![]);
     let top = rig.shown()[2].top();
-    assert_eq!(top, 308.0);
+    assert_eq!(top, 522.0);
     let at = pos2(rig.name(2).x, top + 0.75 * U);
     rig.hold(at, 0.3, false);
-    assert_eq!(rig.rack.scroll, -144.0);
-    // Let go: full again its top is 852, 811 down the viewport, past p + 0.9 H = 539.1: p += 852 − 308.
+    assert_eq!(rig.rack.scroll, -358.0);
+    // Let go: full again its top is 1280, 1239 down the viewport, past p + 0.9 H = 325.1: p += 1280 − 522.
     rig.button(at, false);
     assert_eq!(rig.rack.scroll, 400.0);
     rig.frame(vec![]);
-    assert_eq!(rig.shown()[2].top(), 308.0);
+    assert_eq!(rig.shown()[2].top(), 522.0);
 }
 
 #[test]
@@ -4155,22 +4165,26 @@ fn moves_within_d_of_a_step_are_dropped_not_queued() {
 
 #[test]
 fn past_90_percent_of_the_viewport_a_step_moves_the_offset_by_the_cards_shift() {
-    // Four 10 U cards; held, they show minimized and p = 105 − 377 = −272: [p, p + 0.9 H] = [−272, 411.1] (H = 759).
+    // Four blocks scrolled to 100; held, they show minimized and p = 100 + (105 − 484) = −279: [p, p + 0.9 H] =
+    // [−279, 404.1] (H = 759).
     let mut rig = Rig::new(&[3, 7, 26, 30]);
-    rig.grab(1);
-    assert_eq!(rig.rack.scroll, -272.0);
+    rig.rack.scroll = 100.0;
+    rig.frame(vec![]);
     let x = rig.name(1).x;
-    // Down into slot 2: its new top is 436 − 41 = 395 down the viewport, in range.
+    let at = pos2(x, rig.shown()[1].top() + 0.75 * U);
+    rig.hold(at, 0.3, false);
+    assert_eq!(rig.rack.scroll, -279.0);
+    // Down into slot 2: its new top is 443 − 41 = 402 down the viewport, in range.
     rig.to(0.1, pos2(x, 700.0));
     assert_eq!(rig.ids(), [2, 4, 3, 5]);
-    assert_eq!(rig.rack.scroll, -272.0);
+    assert_eq!(rig.rack.scroll, -279.0);
     rig.settle();
-    // Into slot 3: 454 is past 411.1, so p moves by y′ − y = 59 and the card keeps its place on screen.
+    // Into slot 3: 461 is past 404.1, so p moves by y′ − y = 59 and the card keeps its place on screen.
     rig.to(0.1, pos2(x, 701.0));
     assert_eq!(rig.ids(), [2, 4, 5, 3]);
-    assert_eq!(rig.rack.scroll, -213.0);
+    assert_eq!(rig.rack.scroll, -220.0);
     rig.frame(vec![]);
-    assert_eq!(rig.shown()[3].top(), 436.0);
+    assert_eq!(rig.shown()[3].top(), 443.0);
 }
 
 #[test]
@@ -4217,14 +4231,14 @@ fn a_focus_loss_cancels_the_hold_and_restores_the_cards() {
     let mut rig = Rig::new(&[6, 11, 15]);
     let before = rig.cards();
     rig.grab(1);
-    assert_eq!(rig.rack.scroll, -128.0);
+    assert_eq!(rig.rack.scroll, -160.0);
     rig.frame(vec![Event::WindowFocused(false)]);
     assert!(rig.rack.drag.is_none());
     // The offset the hold left springs back into range by the scroll law, a frame on: 10 % of the overshoot a frame.
     rig.frame(vec![]);
     assert!(rig.drawn("Drive"));
     assert!(
-        (rig.rack.scroll + 128.0 * 0.9).abs() < 1e-3,
+        (rig.rack.scroll + 160.0 * 0.9).abs() < 1e-3,
         "{}",
         rig.rack.scroll
     );
@@ -4243,15 +4257,15 @@ fn a_menu_move_slides_both_cards_from_their_old_places_decaying_0_7_a_frame() {
     let at = rig.text("Move down").center();
     rig.click(at);
     assert_eq!(rig.ids(), [3, 2]);
-    // The moved card (5.5 U tall Chorus above it now) starts 5.5 U up, toward its old place; the Chorus 5.5 U down.
-    assert_eq!(rig.rack.slides.get(&2), Some(&-5.5));
-    assert_eq!(rig.rack.slides.get(&3), Some(&5.5));
+    // The moved card (6.5 U tall Chorus above it now) starts 6.5 U up, toward its old place; the Chorus 6.5 U down.
+    assert_eq!(rig.rack.slides.get(&2), Some(&-6.5));
+    assert_eq!(rig.rack.slides.get(&3), Some(&6.5));
     rig.frame(vec![]);
-    // Drawn at its new top − 5.5 U: a card gap (11 px) under where it was.
+    // Drawn at its new top − 6.5 U: a card gap (11 px) under where it was.
     assert_eq!(rig.text("Distortion").top(), top + 11.0);
     let left = |rig: &Rig| rig.rack.slides.get(&2).copied();
-    assert!((left(&rig).unwrap() + 5.5 * 0.7).abs() < 1e-5);
-    // 176 px · 0.7^14 = 1.2 px still slides; · 0.7 = 0.83 px snaps to 0.
+    assert!((left(&rig).unwrap() + 6.5 * 0.7).abs() < 1e-5);
+    // 208 px · 0.7^14 = 1.41 px still slides; · 0.7 = 0.99 px snaps to 0.
     for _ in 0..13 {
         rig.frame(vec![]);
         assert_eq!(rig.repaint, std::time::Duration::ZERO);
@@ -4382,7 +4396,7 @@ fn a_second_finger_cancels_the_hold_and_restores_the_cards() {
     assert!(rig.drawn("Drive"));
     // The scroller has let go of the touch with the hold: the offset springs back while the fingers stay down.
     assert!(
-        (rig.rack.scroll + 128.0 * 0.9).abs() < 1e-3,
+        (rig.rack.scroll + 160.0 * 0.9).abs() < 1e-3,
         "{}",
         rig.rack.scroll
     );
@@ -4428,14 +4442,14 @@ fn the_0_9_h_rule_measures_down_the_viewport_below_the_header_bar() {
 fn a_release_moves_the_offset_only_past_its_thresholds() {
     // (cards, how many from the second on are minimized, the held card, p before, p as the release leaves it)
     let cases: [(&[u16], usize, usize, f32, f32); 4] = [
-        // Four 10 U cards, card 1 held at p = 98: p = −174, and let go its full top is 510 down the viewport, past
-        // p + 0.9 H = 509.1: p += 272. From 99 it lands at 509, short of 510.1: p stays.
-        (&[3, 7, 26, 30], 0, 1, 98.0, 98.0),
-        (&[3, 7, 26, 30], 0, 1, 99.0, -173.0),
-        // A 10 U card over 20 minimized ones, card 6 held at p = 588: p = 316, and its full top lands 315 down the
-        // viewport, above p: p += 272. From 587 it lands at 316, not above 315: p stays.
-        (&[3; 21], 20, 6, 588.0, 588.0),
-        (&[3; 21], 20, 6, 587.0, 315.0),
+        // Four blocks, card 1 held at p = 258: p = −121, and let go its full top is 564 down the viewport, past
+        // p + 0.9 H = 562.1: p += 379. From 259 it lands at 563, short of 563.1: p stays.
+        (&[3, 7, 26, 30], 0, 1, 258.0, 258.0),
+        (&[3, 7, 26, 30], 0, 1, 259.0, -120.0),
+        // A block over 20 minimized ones, card 6 held at p = 749: p = 370, and its full top lands 368 down the
+        // viewport, above p: p += 379. From 748 it lands at 369, not above 369: p stays.
+        (&[3; 21], 20, 6, 749.0, 749.0),
+        (&[3; 21], 20, 6, 748.0, 369.0),
     ];
     for (types, minimized, held, p, after) in cases {
         let mut rig = Rig::new(types);
@@ -4455,20 +4469,21 @@ fn a_release_moves_the_offset_only_past_its_thresholds() {
 
 #[test]
 fn a_menu_move_between_cards_of_different_heights_slides_each_by_the_others_height() {
-    // Distortion (5.5 U) over an Equalizer (10 U).
+    // Distortion (6.5 U) over an Equalizer (13.35 U).
     let mut rig = Rig::new(&[6, 3]);
     let (distortion, equalizer) = (rig.text("Distortion").top(), rig.text("Equalizer").top());
     rig.open(rig.header(0, -0.75));
     let at = rig.text("Move down").center();
     rig.click(at);
     assert_eq!(rig.ids(), [3, 2]);
-    // The moved card by the Equalizer's 10 U toward its old place, the Equalizer by the Distortion's 5.5 U.
-    assert_eq!(rig.rack.slides.get(&2), Some(&-10.0));
-    assert_eq!(rig.rack.slides.get(&3), Some(&5.5));
+    // The moved card by the Equalizer's 13.35 U toward its old place, the Equalizer by the Distortion's 6.5 U.
+    assert_eq!(rig.rack.slides.get(&2), Some(&-13.35));
+    assert_eq!(rig.rack.slides.get(&3), Some(&6.5));
     rig.frame(vec![]);
     // Each a card gap past its old place: the slide is a height, not the 11 px longer slot.
-    assert_eq!(rig.text("Distortion").top(), distortion + 11.0);
-    assert_eq!(rig.text("Equalizer").top(), equalizer - 11.0);
+    let near = |a: f32, b: f32| (a - b).abs() <= 1.0;
+    assert!(near(rig.text("Distortion").top(), distortion + 11.0));
+    assert!(near(rig.text("Equalizer").top(), equalizer - 11.0));
 }
 
 #[test]
@@ -4776,7 +4791,7 @@ fn the_snake_target_menu_picks_a_module_after_it_and_then_a_param() {
             .iter()
             .any(|t| *t == format!("{}  \u{203a}", name(9)))
     );
-    rig.click(rig.text(&after).center());
+    rig.click(rig.text_last(&after).center());
     rig.frame(vec![]);
     rig.frame(vec![]);
     // Second level: its params, the first picked.
@@ -4786,7 +4801,7 @@ fn the_snake_target_menu_picks_a_module_after_it_and_then_a_param() {
         .find(|g| g.params[0].0.instance_id == distortion)
         .unwrap();
     let (target, label) = group.params[0].clone();
-    rig.click(rig.text(&label).center());
+    rig.click(rig.text_last(&label).center());
     let modulation = rig
         .channel
         .file
@@ -5138,7 +5153,6 @@ fn an_msegs_settings_copy_to_another_without_the_target() {
 #[test]
 fn a_stepper_glides_the_rack_to_the_next_module_and_back() {
     let mut rig = Rig::new(&[3, 3, 3, 3]);
-    rig.rack.navigator = true;
     rig.rack.nav_step = 1;
     rig.frame(vec![]);
     // Not at once: the first frame has moved only part of the way.
@@ -5165,40 +5179,108 @@ fn a_stepper_glides_the_rack_to_the_next_module_and_back() {
     assert_eq!(rig.rack.scroll, 0.0);
 }
 
-/// Going on maximizes every card, once.
+/// A double tap on a name of the strip over the cards folds that module's card, and opens it again when it is folded.
 #[test]
-fn the_navigator_going_on_maximizes_every_card() {
-    let mut rig = Rig::new(&[3, 3, 3]);
-    rig.minimize_all();
-    assert!(rig.channel.rack.modules.iter().all(|m| m.minimized));
-    rig.rack.navigator = true;
-    rig.rack.nav_maximize = true;
-    rig.frame(vec![]);
-    assert!(rig.channel.rack.modules.iter().all(|m| !m.minimized));
-    assert!(rig.actions.minimized);
-    // A card folded by hand afterwards stays folded.
-    rig.channel.rack.modules[1].minimized = true;
-    rig.frame(vec![]);
-    assert!(rig.channel.rack.modules[1].minimized);
-}
-
-/// A double tap on a pill folds that module's card, and opens it again when it is folded.
-#[test]
-fn a_double_tap_on_a_navigator_pill_minimizes_and_maximizes_that_module() {
+fn a_double_tap_on_a_name_of_the_strip_folds_and_opens_that_module() {
     for folded_before in [false, true] {
         let mut rig = Rig::new(&[3, 3, 3]);
-        rig.rack.navigator = true;
         if folded_before {
             rig.minimize_all();
         }
         rig.frame(vec![]);
-        let m = Metrics::from_pixels_per_point(rig.ppp, DEFAULT_UI_SCALE);
-        let bar = crate::ui::rack_navigator::bar_rect(super::rack_rect(SCREEN, 1.0, false, &m), &m);
-        rig.click(bar.center());
-        rig.click(bar.center());
+        // The strip's names are drawn over the cards; the shorter way is by place: the topmost one.
+        let (a, b) = (rig.text("Equalizer"), rig.text_last("Equalizer"));
+        let at = if a.top() < b.top() { a } else { b }.center();
+        rig.click(at);
+        rig.click(at);
         let folded = (rig.channel.rack.modules.iter())
             .filter(|m| m.minimized)
             .count();
         assert_eq!(folded, if folded_before { 2 } else { 1 }, "{folded_before}");
     }
+}
+
+/// In a portrait window the rack is a sheet: half open, the song keeps the room above it and nothing overlaps; closed it is
+/// under the area's edge; full it covers the area.
+#[test]
+fn a_portrait_rack_leaves_the_song_its_room() {
+    let m = Metrics::from_pixels_per_point(1.0, 100);
+    let screen = Rect::from_min_size(Pos2::ZERO, vec2(412.0, 892.0));
+    let regions = |open: f32| crate::ui::main_screen::Regions::new(screen, &m).with_rack(open, &m);
+    let half = super::half_place(regions(0.0).area, &m);
+    let r = regions(half);
+    assert!(r.rack_shows());
+    assert!((r.editor.bottom() - r.rack.top()).abs() < 0.01);
+    assert!(r.editor.height() > 0.35 * r.area.height());
+    assert!((r.rack.bottom() - r.area.bottom()).abs() < 0.01);
+    assert!(!regions(0.0).rack_shows());
+    assert_eq!(regions(0.0).editor, regions(0.0).area);
+    assert_eq!(regions(1.0).rack, regions(1.0).area);
+    // Between the half and the full place the view keeps its size: the sheet passes over it.
+    assert_eq!(regions(0.9).editor, r.editor);
+}
+
+/// Mapping a Snake's Custom page at rest gives it a wave to hear at once; one with values of its own keeps them.
+#[test]
+fn a_mapped_snake_at_rest_gets_a_first_wave() {
+    use honeydew_audio::snake as s;
+    let mut snake = ModuleInstance::new(s::SNAKE, 1);
+    waken_custom(&mut snake, 0);
+    let steps = s::CUSTOM..s::CUSTOM + s::CELLS;
+    let woken = snake.params[steps.clone()].to_vec();
+    assert!(woken.iter().any(|&v| v > 0.85) && woken.iter().any(|&v| v < 0.15));
+    assert_eq!(snake.params[s::MOD_AMOUNT], 0.75);
+    snake.params[s::MOD_AMOUNT] = 0.2;
+    snake.params[steps.clone()].fill(0.5);
+    snake.params[s::CUSTOM + 3] = 0.8;
+    let own = snake.params.clone();
+    waken_custom(&mut snake, 0);
+    assert_eq!(snake.params, own);
+    // Another target has an Amount of its own.
+    snake.params[s::MOD_AMOUNT_3] = 0.5;
+    waken_custom(&mut snake, 2);
+    assert_eq!(snake.params[s::MOD_AMOUNT_3], 0.75);
+    assert_eq!(snake.params[s::MOD_AMOUNT], 0.2);
+}
+
+/// A Snake's MAP waits for a control for the target picked on its card; the next one touched on another card is it, and
+/// it rings in the Snake's colour by that target's Amount.
+#[test]
+fn a_snakes_map_takes_the_control_touched_next() {
+    use honeydew_audio::snake as s;
+    let mut rig = Rig::new(&[s::SNAKE, 9]);
+    let snake = rig.channel.rack.modules[0].instance_id;
+    let filter = rig.channel.rack.modules[1].instance_id;
+    rig.rack.mapping = Some((snake, 1));
+    rig.frame(vec![]);
+    // Under the Snake's own controls (its last row).
+    let under = rig.text("SPEED").bottom();
+    let texts: Vec<String> = rig.shapes_text();
+    for name in texts {
+        let r = rig.text(&name);
+        if rig.rack.mapping.is_some() && r.center().y > under + 110.0 {
+            rig.click(r.center());
+            rig.frame(vec![]);
+            rig.frame(vec![]);
+        }
+    }
+    let m = rig.channel.file.modulations.first().copied();
+    assert_eq!(
+        m.map(|m| (m.modulator, m.slot, m.target.instance_id)),
+        Some((snake, 1, filter))
+    );
+    assert_eq!(rig.rack.mapping, None);
+    let params = &rig.channel.rack.modules[0].params;
+    assert_eq!(
+        (params[s::MOD_AMOUNT_2], params[s::MOD_AMOUNT]),
+        (0.75, 0.5)
+    );
+    let mut song = Song::default();
+    let id = rig.channel.id;
+    song.channels = vec![rig.channel.clone()];
+    let ring = rings(&song, id)[0];
+    assert_eq!(
+        (ring.instance_id, ring.amount, ring.bipolar),
+        (filter, 0.5, true)
+    );
 }

@@ -6,13 +6,16 @@ use crate::metrics::Metrics;
 use crate::theme::Theme;
 
 pub mod add_channel_menu;
+pub(crate) mod block;
 pub mod buttons;
 pub mod clips;
 pub mod drum_grid;
 pub mod drums;
 pub mod graph_lane;
+pub(crate) mod housing;
 pub mod keyboard;
 pub mod layout;
+pub mod loop_band;
 pub mod main_menu;
 pub mod main_screen;
 pub mod mixer;
@@ -23,7 +26,6 @@ pub mod popup;
 pub mod preset_picker;
 pub mod preview;
 pub mod rack;
-pub mod rack_navigator;
 pub mod region;
 pub mod save_dialog;
 pub mod settings_tab;
@@ -31,6 +33,7 @@ pub mod song_options;
 pub mod soundfont_picker;
 pub mod step_seq;
 pub mod targets;
+pub(crate) mod thumbs;
 pub mod timeline;
 pub mod track_menu;
 pub mod views;
@@ -74,6 +77,7 @@ pub mod performance;
 // The keymap's editing and zoom actions in the editor grids.
 pub mod edit_keys;
 
+pub(crate) mod sheet;
 pub mod split;
 
 /// What every painter needs: the theme and this frame's metrics. The app builds it once per frame and

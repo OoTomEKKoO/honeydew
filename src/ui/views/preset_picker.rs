@@ -376,7 +376,7 @@ pub(super) const WORKER_LOST: &str = "The file could not be loaded.";
 // ponytail: no cancellation. A pick replaced or closed while it loads still runs to its end and its result is dropped
 // (`state.loading = None`); that is bounded by `MAX_FILE_BYTES` for the file and `MAX_FRAMES` of decoded samples.
 // Only a sample pick's own decode stops (`sample_picker::Decoding`, #153); do the same here if abandoned picks pile up.
-pub(super) fn spawn<T: Send + 'static>(job: impl FnOnce() -> T + Send + 'static) -> Receiver<T> {
+pub(crate) fn spawn<T: Send + 'static>(job: impl FnOnce() -> T + Send + 'static) -> Receiver<T> {
     let (tx, rx) = mpsc::channel();
     #[cfg(test)]
     let gate = GATE.get();

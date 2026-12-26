@@ -102,6 +102,75 @@ fn wrap(phase: f32) -> f32 {
     phase - phase.floor()
 }
 
+/// The envelope `meg` (1 at the strike, falling) in form `shape` with the smack (see [`TransistorBass::shape_env`]).
+fn env_form(meg: f32, shape: u8, smack: f32) -> f32 {
+    if shape == 0 && smack <= 0.0 {
+        return meg;
+    }
+    let p = (-meg.max(1e-4).ln() / 3.0).clamp(0.0, 1.0);
+    let mut s = match shape {
+        // A straight fall in time.
+        1 => 1.0 - p,
+        // Shut at the strike and opening as the note goes on.
+        2 => 1.0 - meg,
+        // Open, shut, open again: the filter pumps once more before it dies away.
+        3 => meg.sqrt() * (0.5 + 0.5 * (std::f32::consts::TAU * 1.5 * p).cos()),
+        // A second, smaller fall shortly after the first.
+        4 => meg + 0.7 * (1.0 - p) * (-((p - 0.4) / 0.12).powi(2)).exp(),
+        _ => meg,
+    };
+    if smack > 0.0 {
+        // The smack: the filter starts partly shut and snaps open within the first twentieth of the fall.
+        s *= 1.0 - smack * (-p / 0.05).exp();
+    }
+    s
+}
+
+/// One cycle's sample of oscillator bank `bank` at `phase` (0 … 1) for a picture: the wave the voice plays for a low note,
+/// with the WAVE and PW knobs at `w` and `pw`. For the app thread: the first call builds the wave tables.
+pub fn wave_picture(bank: u8, w: f32, pw: f32, phase: f32) -> f32 {
+    const LEVEL: usize = 14;
+    let width = (PW_CENTRE + PW_RANGE * pw).clamp(PW_MIN, PW_MAX);
+    oscillator(SawMips::get(), LEVEL, wrap(phase), width, w, bank)
+}
+
+/// How many seconds a picture of the envelope must show to have all of it, down to a hundredth: a short one keeps to the
+/// left part of the picture, a long one fills it.
+pub fn env_span(knob: f32, attack: f32) -> f32 {
+    let time = MEG_T_MIN * (MEG_T_MAX / MEG_T_MIN).powf(f64::from(knob));
+    2.0 * time as f32 / (0.4 + 0.6 * knob) + 0.4 * attack * attack
+}
+
+/// The filter envelope over `seconds` for a picture, one value per item of `out`: the law of the voice for a note at
+/// Decay `knob`, in the form `shape`, with Curve, Smack and Attack (each 0 … 1).
+pub fn env_picture(
+    knob: f32,
+    shape: u8,
+    [curve, smack, attack]: [f32; 3],
+    seconds: f32,
+    out: &mut [f32],
+) {
+    let time = MEG_T_MIN * (MEG_T_MAX / MEG_T_MIN).powf(f64::from(knob));
+    let step = seconds / out.len().max(1) as f32;
+    // The attack is a one-pole follower, run in short steps so that a coarse picture has the same rise.
+    const PARTS: usize = 8;
+    let rise = 1.0 - (-step / PARTS as f32 / (0.2 * attack * attack).max(1e-6)).exp();
+    let mut slow = 0.0;
+    for (i, v) in out.iter_mut().enumerate() {
+        for part in 0..PARTS {
+            let t = (i as f32 + part as f32 / PARTS as f32) * step;
+            let form = env_form(0.1f64.powf(f64::from(t) / time) as f32, shape, smack);
+            let bent = form + curve * (form * form - form);
+            slow = if attack > 0.0 {
+                slow + (bent - slow) * rise
+            } else {
+                bent
+            };
+        }
+        *v = slow;
+    }
+}
+
 /// The cutoff law: f_c in Hz for the (smoothed) key `n`, MEG and the accent `sweep`.
 fn cutoff_hz(params: &[f32; PARAMETERS], n: f32, meg: f32, sweep: f32, fs: f32) -> f32 {
     let (c, e) = (params[CUTOFF], params[ENV_MOD]);
@@ -1055,27 +1124,7 @@ impl TransistorBass {
     /// The filter envelope `meg` (1 at the strike, falling) in the form the ENV SHAPE switch picks, and with the smack.
     /// The fall's progress `p` (0 at the strike, 1 once it has dropped 95 %) is read off the envelope itself.
     fn shape_env(&self, meg: f32) -> f32 {
-        let x = &self.extras;
-        if x.env_shape == 0 && x.smack <= 0.0 {
-            return meg;
-        }
-        let p = (-meg.max(1e-4).ln() / 3.0).clamp(0.0, 1.0);
-        let mut s = match x.env_shape {
-            // A straight fall in time.
-            1 => 1.0 - p,
-            // Shut at the strike and opening as the note goes on.
-            2 => 1.0 - meg,
-            // Open, shut, open again: the filter pumps once more before it dies away.
-            3 => meg.sqrt() * (0.5 + 0.5 * (std::f32::consts::TAU * 1.5 * p).cos()),
-            // A second, smaller fall shortly after the first.
-            4 => meg + 0.7 * (1.0 - p) * (-((p - 0.4) / 0.12).powi(2)).exp(),
-            _ => meg,
-        };
-        if x.smack > 0.0 {
-            // The smack: the filter starts partly shut and snaps open within the first twentieth of the fall.
-            s *= 1.0 - x.smack * (-p / 0.05).exp();
-        }
-        s
+        env_form(meg, self.extras.env_shape, self.extras.smack)
     }
 
     /// Moves the balance gains 1 % toward the note pan's targets.

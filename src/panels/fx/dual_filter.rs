@@ -16,18 +16,13 @@ use crate::panels::{Ink, PanelState};
 use crate::ui::UiCtx;
 
 /// The panel's rows in U (as the Wavetable Osc's): the bar of fields, the picture, the knobs.
-const ROWS: [f32; 5] = [1.4, 6.8, 2.6, 2.2, 2.2];
-const LEVEL_EXTRA: f32 = 0.7;
+const ROWS: [f32; 5] = [1.35, HEIGHT - 2.2 - 1.35 - 3.0 * 2.2, 2.2, 2.2, 2.2];
 /// The card's height in U (the rows, the card's header and bottom edge, as the Wavetable Osc's).
-pub const HEIGHT: f32 = 15.2 + LEVEL_EXTRA + 2.0 + 0.2;
+pub const HEIGHT: f32 = crate::panels::BLOCK;
 /// The space over a dropdown, the height of the label above its knob.
 const TYPE_LABEL: f32 = 0.8;
-/// The big knob's cell, as the Wavetable Osc's WT Pos.
-const CUTOFF_CELL: f32 = 3.9;
-/// The small Resonance knob over the cut-off.
-const DRIFT_CELL: f32 = 2.0;
-const CUTOFF_TOP: f32 = 0.4;
-const CUTOFF_SIDE: f32 = 0.6;
+/// The width of the big cut-off knob's cell; the Resonance stands beside it.
+const CUTOFF_W: f32 = 3.6;
 const CAPTION_FONT: FontSize = FontSize::Pt10;
 
 /// The picture's range: Hz on a log axis, dB up the side.
@@ -437,12 +432,14 @@ pub(in crate::panels) fn panel() -> Panel {
                     caption(22, "DECAY", d::DECAY),
                 ),
             ])
-            .h(Size::U(ROWS[2] + ROWS[3] + ROWS[4] + LEVEL_EXTRA)),
+            .h(Size::U(ROWS[2] + ROWS[3] + ROWS[4])),
             vstack([
-                per_filter("RES", SELECTED, (4, d::RES), (30, d::RES2)).h(Size::U(DRIFT_CELL)),
-                per_filter("CUTOFF", OWN_CUTOFF, (2, d::CUTOFF), (32, d::CUTOFF2))
-                    .h(Size::U(CUTOFF_CELL - 2.0 * CUTOFF_TOP))
-                    .margins(CUTOFF_TOP, CUTOFF_SIDE, CUTOFF_TOP, CUTOFF_SIDE),
+                hstack([
+                    per_filter("CUTOFF", OWN_CUTOFF, (2, d::CUTOFF), (32, d::CUTOFF2))
+                        .w(Size::U(CUTOFF_W)),
+                    per_filter("RES", SELECTED, (4, d::RES), (30, d::RES2)),
+                ])
+                .h(Size::U(ROWS[2] + ROWS[3])),
                 hstack([
                     caption(8, "DRY/WET", d::DRY_WET),
                     // While an envelope knob is held the Level knob is that stage's Skew knob.
@@ -453,7 +450,7 @@ pub(in crate::panels) fn panel() -> Panel {
                 ])
                 .h(Size::U(ROWS[4])),
             ])
-            .w(Size::U(5.6)),
+            .w(Size::U(6.0)),
             vstack([
                 pair(caption(5, "FAT", d::FAT), caption(7, "PAN", d::PAN)),
                 hstack([type_menu(20, "TYPE 2", d::TYPE2), var_knob(1, d::VAR2)]),
@@ -462,8 +459,8 @@ pub(in crate::panels) fn panel() -> Panel {
                     caption(24, "RELEASE", d::RELEASE),
                 ),
             ])
-            .h(Size::U(ROWS[2] + ROWS[3] + ROWS[4] + LEVEL_EXTRA)),
+            .h(Size::U(ROWS[2] + ROWS[3] + ROWS[4])),
         ])
-        .h(Size::U(ROWS[2] + ROWS[3] + ROWS[4] + LEVEL_EXTRA)),
+        .h(Size::U(ROWS[2] + ROWS[3] + ROWS[4])),
     ]))
 }

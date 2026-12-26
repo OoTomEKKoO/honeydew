@@ -104,6 +104,7 @@ use crate::ui::clips::{
 };
 use crate::ui::edit_keys::{self, EditKey};
 use crate::ui::graph_lane::{self, GraphLane, Prop};
+use crate::ui::housing;
 use crate::ui::piano_roll::Snap;
 use crate::ui::piano_roll::notes::{auto_grid, remove_selected, snap_round};
 use crate::ui::popup;
@@ -112,10 +113,10 @@ use crate::ui::scroller::{self, Axis, Scroller, X, Y};
 use crate::ui::step_seq::edit as steps;
 use crate::ui::step_seq::{
     self, DrumPads, Fold, GRAPH_KNOB_X, Layout, MIXER_W, Overlay, Remembered, RowView, StepAction,
-    hit_color, hit_tints, lane_split, pop_in,
+    deck, hit_color, hit_tints, lane_split, lit_hit, pop_in,
 };
 use crate::ui::timeline::{self, KnobGesture, PlayheadKnob, RangeRuler, RangeSelect};
-use crate::ui::widgets::{self, SnapTouch};
+use crate::ui::widgets::{self, SnapTouch, gear};
 use crate::ui::{UiCtx, gesture, pinch_press, primary_down_live};
 use edit::{BEAT, Place};
 
@@ -141,6 +142,8 @@ pub(crate) struct ClipView {
     pub rows: RowView,
     pub k: f32,
     pub x: f64,
+    /// The step view's time zoom still follows the grid's width, one bar in it: nobody has zoomed it.
+    pub fitted: bool,
 }
 
 impl ClipView {
@@ -150,6 +153,7 @@ impl ClipView {
             rows: RowView::default(),
             k: edit::new_k(d),
             x: 0.0,
+            fitted: false,
         }
     }
 }
@@ -229,6 +233,8 @@ pub struct DrumGridView {
     /// The Snap button's state.
     pub snap: Snap,
     pub graph: GraphLane,
+    /// The lower block: `SAMPLE` and `VALUES` ([`deck`]).
+    pub deck: deck::Deck,
     /// The drum mixer's fold, this editor's own.
     pub(crate) fold: Fold,
     /// The current row (pad).
@@ -255,6 +261,8 @@ pub struct DrumGridView {
     region: RangeSelect,
     /// The playhead knob on the ruler.
     knob: PlayheadKnob,
+    /// The loop's row over the time marks, and the magnet beside them.
+    head: housing::Head,
     row: FloatingRow,
     /// The selection box's pulse ([`clips::paint_pulse`]) and its end capsule's press animation.
     pulse: f32,
@@ -272,6 +280,14 @@ pub struct DrumGridView {
 }
 
 impl DrumGridView {
+    /// The view `rect` split into the part with the rows and the strip of the values, as the step view's.
+    pub(crate) fn split(&self, rect: Rect, m: &Metrics) -> (Rect, Option<Rect>) {
+        match self.deck.split(rect, m) {
+            Some(split) => (split.above, self.deck.values(Some(split), m)),
+            None => lane_split(rect, m, &self.graph),
+        }
+    }
+
     /// Another person's change came into the song: the selection follows its hits ([`crate::app::live::follow`]), and
     /// the change is no outside change that drops it.
     #[cfg(any(target_arch = "wasm32", test))]
@@ -304,15 +320,18 @@ impl DrumGridView {
         let ch = song.channels.get(channel)?;
         let lane = (ch.lanes.get(lane_index)).filter(|l| l.kind == LaneKind::Drums)?;
         let clip = lane.clips.iter().find(|c| Some(c.id) == clip_id);
-        let (colors, m) = (&cx.theme.colors, cx.m);
-        let (text, bg) = (colors.text.to_color32(), colors.background.to_color32());
+        let m = cx.m;
+        let bg = gear::floor(cx);
         let color = channel_color(ch.hue, cx.theme);
         let ink = color.to_color32();
         let rows = steps::row_count(lane, pads.count());
         let (bpb, sig) = (song.time_sig.bar_beats(), song.time_sig);
         let d = sig.subdivision;
         let loop_beats = clip.map_or(f64::from(bpb), |c| c.loop_len_beats);
-        let (rect, graph_rect) = lane_split(ui.max_rect(), m, &self.graph);
+        self.deck.rows_h = step_seq::rows_height(rows, m);
+        self.deck.tick(ui.ctx(), ui.max_rect(), m);
+        let split = self.deck.split(ui.max_rect(), m);
+        let (rect, graph_rect) = self.split(ui.max_rect(), m);
         let (now, dt) = ui.input(|i| (i.time, i.stable_dt));
         if self.fold.step(now, dt) {
             ui.ctx().request_repaint();
@@ -414,14 +433,20 @@ impl DrumGridView {
             rect.min,
             vec2(m.u(SNAP_W), timeline::ruler_h(m) - 1.0 / l.ppp),
         );
-        self.snap_button(ui, snap_cell, ink, cx);
+        let housed = housing::state(ui.ctx()).on;
+        if !housed {
+            self.snap_button(ui, snap_cell, ink, cx);
+        }
 
         // The rows scroll under the strip: everything below is clipped to their area, input included.
         let outer = ui.clip_rect();
         ui.set_clip_rect(outer.intersect(l.body()));
         let painter = ui.painter().clone();
         let prop = graph_lane::DRUM_PROPS[self.graph.item.min(graph_lane::drum_items(false) - 1)];
-        self.paint_grid(&painter, &l, &place, events, (color, prop), sig, cx, now);
+        let inks: Vec<_> = (0..rows)
+            .map(|row| step_seq::lane_rgba(pads, row, color))
+            .collect();
+        self.paint_grid(&painter, &l, &place, events, (&inks, prop), sig, cx, now);
         #[cfg(any(target_arch = "wasm32", test))]
         crate::app::live::drum_grid(
             ui,
@@ -440,12 +465,14 @@ impl DrumGridView {
             },
             self.covered,
         );
+        let was = self.fold.open;
         let heads = (&mut self.current, &mut self.press, &mut self.fold);
         if let Some((row, at)) =
             step_seq::row_headers(ui, &painter, cx, id(), &l, pads, &self.levels, ink, heads)
         {
             self.overlay = Some(Overlay::Menu { row, at });
         }
+        self.deck.header_tap(was, &mut self.fold);
         // The marquee: a square growing while a touch is held on empty grid, then the box.
         let marquee = match self.gesture {
             Gesture::Press { origin, since, .. } => {
@@ -488,12 +515,23 @@ impl DrumGridView {
                 action = Some(hits_edit(events, sel, true));
             }
         }
-        if step_seq::add_drum(ui, &painter, id().with("add"), &l, pads.count(), text) {
+        if step_seq::add_drum(ui, &painter, cx, id().with("add"), &l, pads.count()) {
             action = Some(StepAction::AddDrum);
         }
         ui.set_clip_rect(outer);
+        // The lower block, on the current row.
+        if let Some(split) = split {
+            let fallback = format!("Pad {}", self.current + 1);
+            let name = match self.current < pads.count() {
+                true => pads.sample(self.current),
+                false => fallback.as_str(),
+            };
+            let ink = step_seq::lane_ink(pads, self.current, ink);
+            self.deck.tabs(ui, cx, split, false, name, ink);
+        }
         let graph = match graph_rect {
             Some(strip) => {
+                let color = step_seq::lane_rgba(pads, self.current, color);
                 let lane = (strip, loop_beats * BEAT, prop, (color, sig));
                 self.graph_lane(ui, cx, lane, &l, &place, events, remembered)
             }
@@ -503,18 +541,24 @@ impl DrumGridView {
         };
 
         // The ruler over the grid, its range and region menu, and the playhead (the step view's).
-        let ruler = l.swing_strip().with_min_x(l.grid_left());
+        let head = housing::rows(l.swing_strip(), l.grid_left(), cx.m);
+        let ruler = match housed {
+            true => head.marks,
+            false => l.swing_strip().with_min_x(l.grid_left()),
+        };
         let ruler_painter = ui.painter_at(ruler);
         let axis = place.axis;
-        timeline::ruler(
-            &ruler_painter,
-            ruler,
-            ruler,
-            axis.origin,
-            axis.beat_w,
-            sig,
-            cx,
-        );
+        if !housed {
+            timeline::ruler(
+                &ruler_painter,
+                ruler,
+                ruler,
+                axis.origin,
+                axis.beat_w,
+                sig,
+                cx,
+            );
+        }
         let origin = region::clip_origin(clip);
         let playhead = region::playhead_tick(clip, self.playhead);
         let at = RangeRuler {
@@ -529,12 +573,40 @@ impl DrumGridView {
         if report.scrolled[X] || report.zoomed[X] {
             self.region.view_moved();
         }
+        if housed {
+            let auto = auto_grid(axis.beat_w, cx.m.u(1.0), sig);
+            let text = crate::ui::main_screen::grid_name(self.snap.size, auto);
+            let magnet = housing::Magnet {
+                text: &text,
+                on: self.snap.on,
+                fixed: false,
+                ink,
+            };
+            let whole = (0.0, loop_beats * BEAT);
+            let o = (self.head).show(ui, cx, (id(), head), &at, whole, magnet);
+            if let Some(range) = o.range {
+                let play_loop = range.and_then(|r| r.song_loop(origin));
+                action = Some(StepAction::PlayLoop(play_loop));
+            }
+            if let Some(at) = o.menu {
+                self.region.open_menu(at);
+            }
+            match o.snap {
+                Some(SnapTouch::Menu) => self.snap_menu = true,
+                Some(SnapTouch::Toggle) => {
+                    self.snap.on = !self.snap.on;
+                    crate::haptics::toggle(ui.ctx(), self.snap.on);
+                }
+                None => {}
+            }
+        }
+        self.region.banded = housed;
         let out = self.region.show(ui, id().with("region"), &at, false, cx);
         timeline::scroll_thumb(&ruler_painter, ruler, axis, (0.0, loop_beats * BEAT), cx);
         // A ruler press waiting for its long press is the scroller's too, until its range starts.
         if self.region.pending() {
             self.scroller.claim();
-        } else if self.region.dragging() {
+        } else if self.region.dragging() || self.head.busy() {
             self.scroller.yield_touch();
         }
         if let Some(range) = out.range {
@@ -568,7 +640,8 @@ impl DrumGridView {
         let x = (self.knob).line_x(ui, cx.m, &at, end, axis.x(drawn.unwrap_or(0.0)));
         timeline::playhead_line(&line, l.grid(), x, cx);
         self.knob.armed = self.armed;
-        let shown = timeline::knob_shown(self.playing, self.row.showing());
+        self.knob.handle = housed;
+        let shown = housed || timeline::knob_shown(self.playing, self.row.showing());
         match (self.knob).show(ui, id().with("knob"), ruler, x, shown, cx) {
             Some(KnobGesture::Tap) => action = Some(StepAction::Play),
             Some(KnobGesture::Drop(x)) => {
@@ -990,19 +1063,19 @@ impl DrumGridView {
         l: &Layout,
         place: &Place,
         events: &[Event],
-        (color, prop): (Rgba, Prop),
+        (inks, prop): (&[Rgba], Prop),
         sig: TimeSig,
         cx: &UiCtx,
         now: f64,
     ) {
         let colors = &cx.theme.colors;
-        let bg = colors.background.to_color32();
+        let bg = gear::floor(cx);
         let px = 1.0 / l.ppp;
         let grid = l.grid();
         let axis = place.axis;
         // A `controlFill` band per row, 1 px in from its top and bottom, from beat 0 or the grid's left edge.
         let left = l.snap(axis.x(0.0)).max(grid.left());
-        let fill = colors.control_fill.to_color32();
+        let fill = gear::shade(cx, 0.04);
         for row in l.visible_rows() {
             let span = l.span(l.row_top(), l.pitch, row);
             let band = Rect::from_x_y_ranges(left..=grid.right(), span.min + px..=span.max);
@@ -1018,7 +1091,6 @@ impl DrumGridView {
         }
 
         // The hits, in clip order: a 1 px `background` frame, then the hit colour; a tap's new hit pops in.
-        let tints = hit_tints(colors, color, prop);
         for (i, e) in events.iter().enumerate() {
             let (Some(r), Some(value)) = (place.rect(e), prop.get(e)) else {
                 continue;
@@ -1026,11 +1098,9 @@ impl DrumGridView {
             if !r.expand(px).intersects(grid) {
                 continue;
             }
-            let span = l.span(
-                l.row_top(),
-                l.pitch,
-                usize::from(edit::hit(e).map_or(0, |h| h.0)),
-            );
+            let row = usize::from(edit::hit(e).map_or(0, |h| h.0));
+            let color = (inks.get(row).copied()).unwrap_or_else(|| egui::Color32::GRAY.into());
+            let span = l.span(l.row_top(), l.pitch, row);
             let mut hit = Rect::from_x_y_ranges(
                 l.snap(r.left())..=l.snap(r.right()),
                 span.min + 2.0 * px..=span.max - px,
@@ -1043,7 +1113,11 @@ impl DrumGridView {
             }
             let selected = self.sel.get(i) == Some(&true);
             painter.rect_filled(hit.expand(px), 0.0, bg);
-            painter.rect_filled(hit, 0.0, hit_color(&tints, prop, value, selected));
+            let fill = match selected {
+                true => hit_color(&hit_tints(colors, color, prop), prop, value, true),
+                false => lit_hit(gear::floor(cx), color.to_color32(), prop, value),
+            };
+            painter.rect_filled(hit, cx.m.t().min(hit.width() / 4.0), fill);
         }
         // The selection box pulses over the selected hits (a marquee's catch too), with its end capsule unless a touch
         // on the hits or a quiet selection hides it.
@@ -1169,22 +1243,27 @@ impl DrumGridView {
         let labels = &graph_lane::DRUM_LABELS[..graph_lane::drum_items(false)];
         let item = self.graph.item;
         let list = id().with("graph list");
-        let content = graph_lane::frame(
-            ui,
-            cx,
-            list,
-            strip,
-            l.header_w,
-            labels,
-            ink,
-            &mut self.graph.item,
-        );
+        let deck = self.deck.on;
+        let mut axis = place.axis;
+        let side = self.deck.side.then(|| l.onto(strip));
+        if let Some(side) = &side {
+            let k = side.step_w / l.step_w;
+            axis.origin = side.grid_left() + (axis.origin - l.grid_left()) * k;
+            axis.beat_w *= k;
+        }
+        let l = side.as_ref().unwrap_or(l);
+        let (values, numbers) = if deck {
+            let shown = &mut self.graph.item;
+            deck::values_frame(ui, cx, (list, strip), l, labels.len(), ink, shown)
+        } else {
+            let shown = &mut self.graph.item;
+            let content = graph_lane::frame(ui, cx, list, strip, l.header_w, labels, ink, shown);
+            (content.with_min_x(l.grid_left()), Rect::NOTHING)
+        };
         // The grid drew this frame in the old page's colours.
         if self.graph.item != item {
             ui.ctx().request_repaint();
         }
-        let values = content.with_min_x(l.grid_left());
-        let axis = place.axis;
         let pad = u8::try_from(self.current).ok()?;
 
         let painter = ui.painter_at(values);
@@ -1201,13 +1280,17 @@ impl DrumGridView {
                 colors.module_fill
             };
             let x = l.snap(axis.x(t))..=l.snap(axis.x(t + step)) - px;
-            painter.rect_filled(
-                Rect::from_x_y_ranges(x, values.y_range()),
-                0.0,
-                fill.to_color32(),
-            );
+            let slot = Rect::from_x_y_ranges(x, values.y_range());
+            if deck {
+                let tone = if even { 0.03 } else { 0.06 };
+                painter.rect_filled(slot, 0.0, gear::ink(cx, tone));
+            } else {
+                painter.rect_filled(slot, 0.0, fill.to_color32());
+            }
         }
-        graph_lane::drum_band(&painter, values, prop, cx);
+        if !deck {
+            graph_lane::drum_band(&painter, values, prop, cx);
+        }
         let tints = hit_tints(colors, color, prop);
         for pass in [false, true] {
             for (e, _) in (events.iter().zip(&self.sel)).filter(|(_, s)| **s == pass) {
@@ -1220,7 +1303,10 @@ impl DrumGridView {
                 let x0 = l.snap(axis.x(start));
                 let x = Rangef::new(x0, l.snap(axis.x(start + len)).max(x0 + px));
                 let fill = hit_color(&tints, prop, v, pass);
-                graph_lane::drum_bar(&painter, prop, v, x, values, fill, m);
+                match deck {
+                    true => deck::value(ui, cx, prop, v, x, (values, numbers), ink),
+                    false => graph_lane::drum_bar(&painter, prop, v, x, values, fill, m),
+                }
             }
         }
 

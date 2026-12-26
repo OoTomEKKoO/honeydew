@@ -752,10 +752,7 @@ fn a_mixer_strips_link_names_the_channel_and_a_drum_pads_its_slot() {
         .id as i32;
     rig.edit(drums);
     rig.slide_split();
-    let row = rig.app.slots.drum_editor.step.selected;
-    rig.click_id(egui::Id::new("step_seq").with(("row", row)));
-    rig.frame(vec![]);
-    rig.frame(vec![]);
+    rig.fold_mixer();
     let level = egui::Id::new(("drum_editor", drums))
         .with("drum strips")
         .with((1_usize, crate::ui::drums::Ctl::Level));

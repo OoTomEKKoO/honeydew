@@ -4,6 +4,7 @@ mod biquad;
 pub mod builtin_drums;
 pub mod builtin_loops;
 pub mod builtin_shapes;
+pub mod clip_edit;
 mod comb;
 pub mod de_esser;
 pub mod denoise;
@@ -174,15 +175,19 @@ pub struct MeterSnapshot {
     pub gain_reduction_db: f32,
     /// The peak max(|L|, |R|) of what reached the module, before it ran (the Compressor's IN bar).
     pub input_peak: f32,
+    /// A drum slot's: how many seconds ago the newest of its voices still sounding was hit; 0 with none.
+    pub age: f32,
 }
 
 impl MeterSnapshot {
-    /// Folds `other` in: the larger of each value, so two stretches read as one.
+    /// Folds the later `other` in: the larger of each level, so two stretches read as one.
     pub fn hold(&mut self, other: MeterSnapshot) {
         self.peak_left = self.peak_left.max(other.peak_left);
         self.peak_right = self.peak_right.max(other.peak_right);
         self.gain_reduction_db = self.gain_reduction_db.max(other.gain_reduction_db);
         self.input_peak = self.input_peak.max(other.input_peak);
+        // Not a level: where it is now.
+        self.age = other.age;
     }
 }
 

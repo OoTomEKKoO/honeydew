@@ -437,6 +437,13 @@ impl Rig {
         Self::with_ppp(type_id, panel, rect, 1.0)
     }
 
+    /// [`Self::new`] in the plain look, without the gear's faces: what a module's own colours, shapes and value texts
+    /// say on a control.
+    pub(crate) fn plain(type_id: u16, panel: Panel, rect: Rect) -> Self {
+        let gear = false;
+        Self::new(type_id, Panel { gear, ..panel }, rect)
+    }
+
     /// [`Self::new`] on a screen of `ppp` device pixels per point. `rect` and all input stay in points.
     pub(crate) fn with_ppp(type_id: u16, panel: Panel, rect: Rect, ppp: f32) -> Self {
         let mut rig = Self {
@@ -533,7 +540,7 @@ impl Rig {
 
 #[test]
 fn the_distortion_panel_draws_each_control_in_its_rect() {
-    let rig = Rig::new(6, distortion(), DISTORTION);
+    let rig = Rig::plain(6, distortion(), DISTORTION);
     let texts = rig.texts();
     let inside = |text: &str, id: u32| {
         let rect = rig.rect_of(id);
@@ -714,7 +721,7 @@ fn clicking_a_list_item_sets_the_menu_param() {
 
 #[test]
 fn the_spreader_readouts_follow_the_knobs() {
-    let mut rig = Rig::new(44, fx::panel(44).unwrap(), card(8.0).1);
+    let mut rig = Rig::plain(44, fx::panel(44).unwrap(), card(8.0).1);
     let drawn = |rig: &Rig, text: &str| {
         rig.texts()
             .iter()
@@ -911,12 +918,12 @@ fn show_draws_a_fractional_rect_from_a_whole_device_pixel_at_a_fractional_ppp() 
             show(ui, &cx, &panel, &mut module, &mut state, rect, Color32::RED);
         });
     });
-    let fill = theme.colors.control_fill.to_color32();
     let drawn = output
         .shapes
         .iter()
         .find_map(|c| match &c.shape {
-            egui::Shape::Rect(r) if r.fill == fill => Some(r.rect),
+            // The rim of its glass window.
+            egui::Shape::Rect(r) if r.stroke.width > 0.0 => Some(r.rect),
             _ => None,
         })
         .expect("the display is drawn");
@@ -1004,7 +1011,7 @@ fn panel_labels_are_drawn_in_full_and_only_clipped_to_the_card() {
         ),
     ] {
         let (card, content) = card(ui_height);
-        let rig = Rig::new(type_id, panel, content);
+        let rig = Rig::plain(type_id, panel, content);
         let shapes: Vec<_> = rig
             .shapes
             .iter()

@@ -49,7 +49,7 @@ fn picker_row(rig: &mut Rig, i: usize) {
 /// Osc 1's Shape `v` chevron: the next shape down the menu.
 fn next_shape(rig: &mut Rig) {
     let r = rig.ctx.read_response(control(SHAPE_1)).unwrap().rect;
-    rig.click(pos2(r.center().x, r.bottom() - 0.1 * U));
+    rig.click(pos2(r.center().x, r.center().y + 1.6 * U));
 }
 
 fn osc(rig: &Rig) -> &crate::song::ModuleInstance {

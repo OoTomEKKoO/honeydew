@@ -68,6 +68,11 @@ fn dial(ui: &Ui, cx: &UiCtx, c: &Control, response: &Response, v: f32) -> (Pos2,
     let lit = touched || hovered(ui, response);
     let swell = pulse(ui, c.id, touched, c.rect.height() * m.ppp());
     let center = body.center();
+    if c.gear {
+        let d = diameter(body) * swell;
+        super::gear::knob_face(painter, cx, center, d, v, c, lit);
+        return (center, ring(center, d, v, c.bipolar, m.t()));
+    }
     if cx.theme.options.knob_arc {
         let d = diameter(body) * swell;
         let r = paint_arc_knob(ui, cx, c, center, d, v, (lit, touched));
@@ -294,7 +299,7 @@ pub fn knob(
     c.strip_texts(ui.painter(), m, v, &display);
     let (center, _) = dial(ui, cx, c, &response, v);
     // An arc knob shows its value in the drag bubble only.
-    if !c.ring_text || cx.theme.options.knob_arc {
+    if !c.ring_text || cx.theme.options.knob_arc || c.gear {
         return response;
     }
     // Fit-only sizing: 12 pt down to 6 pt, and at 6 pt it is drawn whatever its width. Fitted to the resting ring,

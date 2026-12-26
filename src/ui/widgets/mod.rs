@@ -60,6 +60,7 @@ pub use bubble::set_shown as set_value_bubble;
 mod button;
 pub(crate) use button::{brighter, pressed};
 mod fader;
+mod field;
 mod knob;
 mod list;
 mod menu_button;
@@ -70,8 +71,10 @@ mod text_toggle;
 mod toggle;
 
 pub use button::{Button, button};
+pub mod gear;
 pub use fader::CAP_W as FADER_CAP_W;
 pub use fader::{UNITY, below_cap, fader, fader_track};
+pub use field::{field, name_and_value};
 pub use knob::{knob, paint_arc_dial, strip_knob};
 pub use list::{Bar, ItemList, item_list, item_list_index};
 pub use menu_button::menu_button;
@@ -79,7 +82,7 @@ pub use plain::{display_area, separator, text_label};
 pub use slider::{h_slider, v_slider};
 pub use spinner::{picked_item, spinner, spinner_button, spinner_grid, spinner_index, tap_picker};
 pub use text_toggle::{disc_toggle, text_button, text_toggle};
-pub use toggle::{Pill, pill_toggle, toggle};
+pub use toggle::{Pill, lamp, pill_toggle, toggle};
 
 /// Height of the label strip at the top and of the value strip at the bottom, in U.
 pub(crate) const STRIP_H: f32 = 0.75;
@@ -170,6 +173,15 @@ pub struct Control<'a> {
     pub groups: &'a [Group],
     /// Knobs: the parameter menu offers `Modulate…`, which the panel answers with its inspector ([`Signal::modulate`]).
     pub modulate: bool,
+    /// Knobs and horizontal sliders: drawn as studio gear ([`gear`]), the look of the cards that ask for it
+    /// ([`crate::panels::Panel::gear`]).
+    pub gear: bool,
+    /// A slider whose panel draws the scale and the value itself ([`gear::slider`]).
+    pub own_scale: bool,
+    /// Its name, face and value stay together in the middle of a rect taller than they need ([`GATHERED_H`]).
+    pub gathered: bool,
+    /// Gear sliders: the travel is lit from the right end (an inverted leaf, whose 0 lies there).
+    pub mirrored: bool,
 }
 
 /// The parameter menu of a knob, slider, toggle or button: knobs and sliders start it with `Reset`, and a control
@@ -192,6 +204,9 @@ impl ParamMenu {
         if linked { Self::Linked } else { Self::Bound }
     }
 }
+
+/// The most a gathered control's face takes of its rect's height, in U.
+const GATHERED_H: f32 = 3.6;
 
 impl<'a> Control<'a> {
     pub fn new(id: Id, rect: Rect, label: &'a str, channel: Color32, default: f32) -> Self {
@@ -220,6 +235,10 @@ impl<'a> Control<'a> {
             modulation: None,
             groups: &[],
             modulate: false,
+            gear: false,
+            own_scale: false,
+            gathered: false,
+            mirrored: false,
         }
     }
 
@@ -227,6 +246,14 @@ impl<'a> Control<'a> {
     fn strips(&self, m: &Metrics) -> (Option<Rect>, Rect, Option<Rect>) {
         let h = m.u(STRIP_H);
         let mut body = self.rect;
+        if self.gathered && self.gear {
+            let strips = f32::from(u8::from(!self.label.is_empty()) + u8::from(self.value_text));
+            let need = m.u(GATHERED_H) + strips * h;
+            if need < body.height() {
+                body =
+                    Rect::from_center_size(body.center(), eframe::egui::vec2(body.width(), need));
+            }
+        }
         // Each split stays inside what is left, so a rect shorter than its strips leaves an empty body, never an
         // inverted one.
         let label = (!self.label.is_empty()).then(|| {
@@ -252,7 +279,21 @@ impl<'a> Control<'a> {
     ) {
         let (label, _, value_strip) = self.strips(m);
         let font = m.font_id(self.label_font);
-        if let Some(rect) = label {
+        // In the look of the gear no name runs into its neighbour's: it gets smaller, and at last is cut.
+        let pts = self.label_font.points() as u8;
+        if let Some(rect) = label.filter(|_| self.gear) {
+            let color = self.label_color.unwrap_or(self.channel);
+            let room = rect.shrink2(eframe::egui::vec2(m.t() * 0.8, 0.0));
+            text::shrink(
+                painter,
+                m,
+                room,
+                Align2::CENTER_CENTER,
+                self.label,
+                pts,
+                color,
+            );
+        } else if let Some(rect) = label {
             painter.text(
                 rect.center(),
                 Align2::CENTER_CENTER,
@@ -388,8 +429,8 @@ fn through_index(
 
 /// Interaction of a knob or slider: primary-button drag by `law`, double-tap reset and the parameter menu. Returns the response, marked changed
 /// when the user moved `value`, and the value to draw ([`clean`]: an untouched NaN or out-of-range value is drawn
-/// as the default or the nearest end and left as it is). While dragged it shows the value bubble with `text` of the
-/// value ([`bubble`]).
+/// as the default or the nearest end and left as it is). While dragged a control that does not write its value itself
+/// ([`Control::value_text`]) shows the value bubble with `text` of the value ([`bubble`]).
 fn drag_control(
     ui: &mut Ui,
     cx: &UiCtx,
@@ -475,7 +516,8 @@ fn drag_control(
         Some(p) if dragged => Some((p, ui.input(|i| i.any_touches()))),
         _ => finger.map(|h| (h.last, true)),
     };
-    if let Some((at, touch)) = at {
+    // A control with its value written on it needs no second one at the finger.
+    if let Some((at, touch)) = at.filter(|_| !c.value_text) {
         bubble::show(ui.ctx(), cx, at, touch, text(v));
     }
     response.widget_info(|| WidgetInfo::slider(!c.disabled, f64::from(v), c.label));

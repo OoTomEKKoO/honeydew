@@ -59,7 +59,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Weak};
 
 use eframe::egui::{
-    self, Color32, Id, Mesh, Painter, Pos2, Rangef, Rect, Response, Sense, Stroke, Ui, pos2,
+    self, Color32, Id, Mesh, Painter, Pos2, Rangef, Rect, Response, Sense, Shape, Stroke, Ui, pos2,
 };
 use honeydew_audio::sample::SampleData;
 use honeydew_audio::sample_edit::{peaks, speed_ratio};
@@ -75,6 +75,7 @@ use crate::ui::automation::{clipboard, set_clipboard};
 use crate::ui::clips::{FloatingRow, GridView, Selection, TimeAxis, mix};
 use crate::ui::drum_grid::edit::grid_lines;
 use crate::ui::graph_lane::{grow, press_growth};
+use crate::ui::housing;
 use crate::ui::piano_roll::Snap;
 use crate::ui::piano_roll::notes::{auto_grid, snap_round};
 use crate::ui::popup;
@@ -84,9 +85,20 @@ use crate::ui::step_seq::pop_in;
 use crate::ui::timeline::{self, KnobGesture, PlayheadKnob, RangeRuler, RangeSelect};
 use crate::ui::widgets::{self, Bar, ItemList, SnapTouch, item_list_index};
 use crate::ui::{UiCtx, gesture, pinch_press, primary_down_live};
+use honeydew_audio::clip_edit::ClipEdit;
 
-/// The lane list, top to bottom: lane i edits the clip's envelope key ±(i + 1).
-pub const LANES: [&str; 3] = ["VOL", "PAN", "SPEED"];
+pub(crate) mod deck;
+pub mod tools;
+
+use tools::{Scale, Tool, Tools, edit_columns};
+
+/// Each slice gets a fade this long (ticks) at both ends, so a cut never clicks: 2 ticks, about 8 ms at 120 BPM.
+pub const SLICE_FADE_TICKS: u32 = 2;
+
+/// The lane list, top to bottom: lane i of the first [`ENVELOPES`] edits the clip's envelope key ±(i + 1), the last two are
+/// the pages of [`tools`].
+pub const LANES: [&str; 5] = ["VOL", "PAN", "SPEED", "WARP", "SLICE"];
+const ENVELOPES: usize = 3;
 /// Beat marks are never closer than this, in U.
 pub const MARK_GAP: f32 = 2.4;
 /// The waveform colour: `text` mixed this much with the channel colour's rest, at [`WAVE_ALPHA`].
@@ -137,6 +149,10 @@ pub enum Action {
     Points { key: PointKey, points: Vec<Point> },
     /// The sample-length handle's release: the length L in beats and the STR1 ratio (SYNC goes on).
     Stretch { len_beats: f64, ratio: f64 },
+    /// The clip's plan as a page's gesture left it (one undo step).
+    Plan(ClipEdit),
+    /// The fades' lengths in ticks, as a handle's release left them (one undo step).
+    Fades(u32, u32),
     /// The ruler's range, as the song's play loop.
     PlayLoop(Option<(u32, u32)>),
     /// A ruler tap: the song tick to seek to (the app stops instead while playing).
@@ -396,8 +412,43 @@ pub fn apply(song: &mut Song, at: At, action: &Action) -> bool {
             clip.fit_loop(b);
             old_ratio != ratio || !synced || lengths(clip) != before
         }
+        Action::Plan(edit) => set_plan(clip, edit.clone()),
+        &Action::Fades(fade_in, fade_out) => {
+            let level = clip.file.sample.as_deref().map(|s| s.params[0]);
+            let before = clip.events.clone();
+            let plateau = points::raw(level.unwrap_or(crate::params::DRUM_SLOT_PARAMS[0].default));
+            clip.set_fades(plateau, fade_in, fade_out);
+            clip.events != before
+        }
         Action::PlayLoop(_) | Action::SetPlayhead(_) | Action::Play | Action::Seek(_) => false,
     }
+}
+
+/// Gives `clip`'s slot the plan `edit`; whether it changed. A clip that plays unstretched goes on SYNC with its first
+/// marker, at the length it has: markers on the beat stay there when the tempo changes.
+pub fn set_plan(clip: &mut Clip, edit: ClipEdit) -> bool {
+    let Some(slot) = clip.file.sample.as_deref_mut() else {
+        return false;
+    };
+    let edit = tools::kept(edit);
+    if slot.file.edit == edit {
+        return false;
+    }
+    if slot.file.stretch_mode == 0 && edit.as_ref().is_some_and(|e| !e.pins.is_empty()) {
+        (slot.file.stretch_mode, slot.file.stretch_ratio) = (1, 1.0);
+    }
+    slot.file.edit = edit;
+    true
+}
+
+/// A fade handle in the finger: which end, where it went down, the fades then and now, and whether it has moved.
+#[derive(Clone, Copy, Debug)]
+struct FadeDrag {
+    out: bool,
+    at: Pos2,
+    from: (u32, u32),
+    now: (u32, u32),
+    armed: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -446,8 +497,8 @@ enum Gesture {
 
 /// What a waveform's columns were made for: the sample (its generation: a `Weak`, so a replaced sample's frames are
 /// freed; it pins only the small `SampleData` block, so no new sample takes its address), the wave, the left beat and
-/// the beats a column (as bits), and how many.
-type PeakKey = (Weak<SampleData>, Wave, u64, u64, usize);
+/// the beats a column (as bits), how many, and the clip's edit.
+type PeakKey = (Weak<SampleData>, Wave, Option<ClipEdit>, u64, u64, usize);
 
 /// A gesture's final points, their selection and the animation it starts.
 type Edit = (Vec<Point>, Vec<bool>, Anim);
@@ -468,15 +519,16 @@ impl Peaks {
     fn get(
         &mut self,
         source: &Waveform,
-        wave: Wave,
+        (wave, edit): (Wave, Option<&ClipEdit>),
         left: f64,
         bpp: f64,
         width: usize,
     ) -> &[Vec<(f32, f32)>] {
         let sample = &source.data;
-        let hit = (self.key.as_ref()).is_some_and(|(s, w, l, b, n)| {
+        let hit = (self.key.as_ref()).is_some_and(|(s, w, e, l, b, n)| {
             std::ptr::eq(s.as_ptr(), Arc::as_ptr(sample))
                 && *w == wave
+                && e.as_ref() == edit
                 && *l == left.to_bits()
                 && *b == bpp.to_bits()
                 && *n == width
@@ -484,11 +536,15 @@ impl Peaks {
         if !hit {
             self.misses += 1;
             self.cols = (source.channels())
-                .map(|(c, summary)| columns(c, summary, wave, left, bpp, width))
+                .map(|(c, summary)| match edit {
+                    Some(e) => edit_columns(c, summary, wave, e, left, bpp, width),
+                    None => columns(c, summary, wave, left, bpp, width),
+                })
                 .collect();
             let key = (
                 Arc::downgrade(sample),
                 wave,
+                edit.cloned(),
                 left.to_bits(),
                 bpp.to_bits(),
                 width,
@@ -516,6 +572,8 @@ pub struct AudioEditor {
     pub snap: Snap,
     /// Each clip's view, by (channel, lane, clip id).
     pub(crate) views: HashMap<At, View>,
+    /// The clip whose view still fits itself to the editor ([`View::fitted`]).
+    fitting: Option<At>,
     /// One flag per point of the current lane, and the clip, lane and points they belong to: anything else is an
     /// outside change (another clip, an undo), which drops the selection and any gesture.
     sel: Vec<bool>,
@@ -530,6 +588,8 @@ pub struct AudioEditor {
     region: RangeSelect,
     /// The playhead knob on the ruler.
     knob: PlayheadKnob,
+    /// The loop's row over the time marks, and the magnet beside them.
+    head: housing::Head,
     snap_menu: bool,
     peaks: Peaks,
     stretch: Stretch,
@@ -537,6 +597,14 @@ pub struct AudioEditor {
     handle: Option<Rect>,
     /// The view's scroll and zoom controller.
     scroller: Scroller,
+    /// The `WARP` and `SLICE` pages.
+    pub tools: Tools,
+    /// The fade handle in the finger.
+    fade: Option<FadeDrag>,
+    /// The lower block and what goes in and out of it ([`deck`]); the curve its `CLIP` page last had.
+    pub(crate) block: crate::ui::block::Block,
+    pub(crate) desk: deck::Desk,
+    envelope: usize,
 }
 
 impl AudioEditor {
@@ -547,10 +615,25 @@ impl AudioEditor {
         let Some((at, lane, seen)) = &mut self.seen else {
             return;
         };
+        if Tools::of(*lane).is_some() {
+            return;
+        }
         let key = PointKey::Envelope(*lane as i16);
         let pts = find(song, *at).map_or_else(Vec::new, |(_, c)| points::points(c, key));
         self.sel = crate::app::live::follow(seen, &self.sel, &pts, |p| p.tick);
         *seen = pts;
+    }
+
+    /// The clip's view as a user's own, for tests that work at a set zoom.
+    #[cfg(test)]
+    pub(crate) fn set_view(&mut self, at: At, view: View) {
+        self.fitting = None;
+        self.views.insert(at, view);
+    }
+
+    /// The editor closes: the next opening shows its clip whole again.
+    pub(crate) fn refit(&mut self) {
+        self.views.clear();
     }
 
     /// Follows every clip's view and the selection's clip to `track(channel, lane)` after channels or tracks moved;
@@ -570,6 +653,8 @@ impl AudioEditor {
     pub(crate) fn end_touch(&mut self) {
         self.gesture = Gesture::Idle;
         self.paste = None;
+        self.fade = None;
+        self.tools.end_touch();
         (self.stretch.len, self.stretch.origin, self.stretch.pressed) = (None, None, None);
     }
 
@@ -593,6 +678,11 @@ impl AudioEditor {
         let (m, c) = (cx.m, &cx.theme.colors);
         let (u, px) = (m.u(1.0), 1.0 / m.ppp());
         let rect = ui.max_rect();
+        self.block.place(self.desk.row.is_some(), self.desk.side);
+        self.block.size(5.4, 5.4, 0.46);
+        let split = self.block.split(ui, rect, m);
+        let rect = split.map_or(rect, |s| s.above);
+        let gear = split.is_some();
         let f = Frame::new(rect, m);
         let sig = song.time_sig;
         let now = ui.input(|i| i.time);
@@ -603,16 +693,34 @@ impl AudioEditor {
         // 1: the background (the ruler's rect too), and the lane list on `menuFill`.
         let painter = ui.painter_at(rect);
         painter.rect_filled(rect, 0.0, c.background.to_color32());
-        painter.rect_filled(f.column, 0.0, c.menu_fill.to_color32());
         let mut lane = self.lane.min(LANES.len() - 1);
-        let list = ItemList::new(id.with("lanes"), f.column, &LANES, Bar::Right, ink);
-        item_list_index(ui, cx, &list, &mut lane);
-        self.lane = lane;
+        if let Some(split) = split {
+            painter.rect_filled(rect, 0.0, widgets::gear::shade(cx, -0.42));
+            self.lane = lane;
+            deck::scale(&painter, cx, &f, lane);
+            let ink = crate::ui::drums::calm(ink);
+            self.deck(ui, cx, id, split, ink);
+        } else {
+            painter.rect_filled(f.column, 0.0, c.menu_fill.to_color32());
+            let list = ItemList::new(id.with("lanes"), f.column, &LANES, Bar::Right, ink);
+            item_list_index(ui, cx, &list, &mut lane);
+            self.lane = lane;
+        }
+        let ink = if gear {
+            crate::ui::drums::calm(ink)
+        } else {
+            ink
+        };
 
         // The selection follows the clip, the lane and their points.
-        let key = PointKey::Envelope(self.lane as i16);
+        // A page has no envelope of its own: a region op takes the volume's along.
+        let tool = Tools::of(self.lane);
+        let key = PointKey::Envelope(tool.map_or(self.lane, |_| 0) as i16);
         let max = key.max();
-        let mut pts = points::points(clip, key);
+        let mut pts = match tool {
+            Some(_) => Vec::new(),
+            None => points::points(clip, key),
+        };
         if (self.seen.as_ref()).is_none_or(|s| s.0 != at || s.1 != self.lane || s.2 != pts) {
             if self.seen.as_ref().is_some_and(|s| s.0 != at) {
                 // Another clip's view: a fling of the last one stops.
@@ -628,8 +736,40 @@ impl AudioEditor {
         // two zoom it there; the wheel zooms it over the ruler and the grid, where a trackpad pinch zooms it too.
         // Views of gone clips go.
         (self.views).retain(|&clip, _| find(song, clip).is_some());
-        let view = (self.views.get(&at).copied()).unwrap_or_else(|| View::initial(None, u));
         let loop_beats = clip.loop_len_beats;
+        // A clip that opens shows whole: its loop, and its sample where that runs on past it. It keeps to that while the
+        // editor grows to its size and the sample loads, until the first touch or zoom, when the view is the user's.
+        if !self.views.contains_key(&at) {
+            self.fitting = Some(at);
+        }
+        let touched = ui.input(|i| {
+            let on = i.pointer.latest_pos().is_some_and(|p| rect.contains(p));
+            i.pointer.any_down() && on
+        });
+        if touched || self.fitting != Some(at) {
+            self.fitting = None;
+        }
+        let view = match self.views.get(&at) {
+            Some(&view) if self.fitting.is_none() => view,
+            _ => {
+                let length = (clip.file.sample.as_deref().zip(sample)).map_or(0.0, |(slot, s)| {
+                    let stretch = self.preview_stretch(s, song.tempo_bpm, slot);
+                    let wave = Wave::new(
+                        s.frames(),
+                        s.sample_rate,
+                        song.tempo_bpm,
+                        slot.params[2],
+                        stretch,
+                        slot.file.reverse,
+                    );
+                    match wave.per_beat > 0.0 && wave.end().is_finite() {
+                        true => wave.end(),
+                        false => 0.0,
+                    }
+                });
+                View::fitted(loop_beats.max(length), f.grid.width(), u, sig)
+            }
+        };
         let mut axes = [geom::axis(view, u, sig, loop_beats, f.grid), Axis::OFF];
         let was = axes[X];
         let options = scroller::Options {
@@ -645,11 +785,10 @@ impl AudioEditor {
         // The gestures: the grid's first, then the widgets over it.
         let grid = ui.interact(f.grid, id.with("grid"), Sense::click_and_drag());
         crate::ui::focus::register(ui, grid.id, grid.rect, crate::ui::focus::Kind::Container);
-        let edit = self.grid_input(ui, &grid, &f, axis, &pts, max, snap, m, now);
-        self.views.insert(at, view);
-        if let Some((new, sel, anim)) = edit {
-            pts = self.commit(at, key, new, sel, anim, now, &mut out);
+        if report.scrolled[X] || report.zoomed[X] {
+            self.fitting = None;
         }
+        self.views.insert(at, view);
         let origin = region::clip_origin(Some(clip));
         let slot = clip.file.sample.as_deref();
         let tempo = song.tempo_bpm;
@@ -667,6 +806,7 @@ impl AudioEditor {
         };
         if let Some((slot, s)) = slot.zip(sample)
             && let Some(w) = wave_of(self.preview_stretch(s, tempo, slot))
+            && tool != Some(Tool::Slice)
         {
             let end_x = axis.x(w.end() * f64::from(PPQ));
             let src = s.frames() as f64 * tempo / (60.0 * f64::from(s.sample_rate));
@@ -686,11 +826,82 @@ impl AudioEditor {
             wave_of(self.preview_stretch(s, tempo, slot))
         });
 
+        // The grid's touches: a page's, a fade handle's, or the envelope's.
+        let fades = self.fade.map_or_else(|| clip.fades(), |d| d.now);
+        let mut plan = None;
+        if let Some(tool) = tool {
+            if let (Some(source), Some(slot), Some(wave)) = (source, slot, wave) {
+                self.tools.follow(at, tool, &source.data, ui.ctx());
+                let mut edit = self.tools.plan(slot, tool, wave.end());
+                let place = (Scale::new(axis, wave), &f);
+                let scroller = &mut self.scroller;
+                if let Some(new) =
+                    (self.tools).input(ui, &grid, scroller, tool, &edit, place, snap, m)
+                {
+                    edit = new.clone();
+                    out.push(Action::Plan(new));
+                }
+                plan = Some(self.tools.shown(&edit));
+            }
+        } else {
+            let taken =
+                self.lane == 0 && self.fade_input(ui, &grid, &f, axis, clip, snap, m, &mut out);
+            if !taken
+                && let Some((new, sel, anim)) =
+                    self.grid_input(ui, &grid, &f, axis, &pts, max, snap, m, now)
+            {
+                pts = self.commit(at, key, new, sel, anim, now, &mut out);
+            }
+        }
+        let edit = plan
+            .clone()
+            .or_else(|| slot.and_then(|s| s.file.edit.as_deref().cloned()));
+
         // 2 … 7 over the grid.
         let gp = ui.painter_at(f.grid);
-        if let (Some(s), Some(w)) = (source, wave) {
+        let drawn = region::playhead_tick(Some(clip), t.tick.saturating_add_signed(t.lead))
+            .map(|p| geom::playhead(p, loop_beats * f64::from(PPQ)));
+        if let (true, Some(s), Some(w)) = (gear, source, wave) {
+            let vol = PointKey::Envelope(0);
+            // The level as a finger draws it now.
+            let level = match &self.gesture {
+                Gesture::Points(Move {
+                    preview: Some((p, _)),
+                    ..
+                }) if self.lane == 0 => p.clone(),
+                _ => points::points(clip, vol),
+            };
+            let mut played = drawn.filter(|_| t.playing).map(|tick| axis.x(tick));
+            // A slice that was tapped lights up as it sounds.
+            if let Some(((a, b), since)) = self.tools.lit {
+                let beats = (now - since) * tempo / 60.0;
+                let at = a * w.end() + beats;
+                // The light goes out behind its end.
+                let tail = f64::from(deck::LIGHT * u / axis.beat_w);
+                if t.playing || beats < 0.0 || at > b * w.end() + tail {
+                    self.tools.lit = None;
+                } else {
+                    played = Some(axis.x(at * f64::from(PPQ)));
+                    ui.ctx().request_repaint();
+                }
+            }
+            let light = c.text.to_color32();
+            let lit = (self.tools.lit)
+                .map(|((a, b), _)| [a, b].map(|p| axis.x(p * w.end() * f64::from(PPQ))));
+            deck::bars(
+                &gp,
+                m,
+                &mut self.peaks,
+                (&f, axis),
+                (s, w, edit.as_ref()),
+                (&level, vol.max()),
+                (ink, light),
+                (played, lit),
+            );
+        } else if let (Some(s), Some(w)) = (source, wave) {
             let tint = mix(c.text, color, 1.0 - WAVE_TEXT).to_color32();
-            self.paint_wave(&gp, &f, axis, s, w, tint.gamma_multiply(WAVE_ALPHA), m);
+            let fill = tint.gamma_multiply(WAVE_ALPHA);
+            self.paint_wave(&gp, &f, axis, s, (w, edit.as_ref()), fill, m);
         }
         let (t0, t1) = (axis.tick(f.grid.left()), axis.tick(f.grid.right()));
         let control = c.control_fill.to_color32();
@@ -698,11 +909,16 @@ impl AudioEditor {
         for (tick, w) in grid_lines(t0.max(0.0), t1, axis.beat_w, u, sig, MARK_GAP, size) {
             let x = m.floor_px(axis.x(tick)) - (w / 2.0).floor() * px;
             let r = Rect::from_x_y_ranges(x..=x + w * px, f.grid.y_range());
-            gp.rect_filled(r, 0.0, control);
+            let line = if gear {
+                widgets::gear::shade(cx, if w > 2.0 { -0.95 } else { -0.72 })
+            } else {
+                control
+            };
+            gp.rect_filled(r, 0.0, line);
         }
         let line_w = LINE_PX * px;
         let menu = c.menu_fill.to_color32();
-        for other in (0..LANES.len()).filter(|&k| k != self.lane) {
+        for other in (0..ENVELOPES).filter(|&k| k != self.lane && tool.is_none()) {
             let key = PointKey::Envelope(other as i16);
             curve(
                 &gp,
@@ -714,7 +930,7 @@ impl AudioEditor {
                 |_| menu,
             );
         }
-        if self.lane > 0 {
+        if self.lane > 0 && tool.is_none() {
             let y = m.floor_px(f.value.center().y);
             let r = Rect::from_x_y_ranges(f.grid.x_range(), y..=y + px);
             gp.rect_filled(r, 0.0, control);
@@ -741,8 +957,20 @@ impl AudioEditor {
         }
         if let Some((s, e)) = song.play_loop {
             for edge in [s, e] {
-                marker(axis.x((i64::from(edge) - origin) as f64), ink);
+                let line = if gear {
+                    crate::ui::main_screen::deck::loop_ink().gamma_multiply(0.7)
+                } else {
+                    ink
+                };
+                marker(axis.x((i64::from(edge) - origin) as f64), line);
             }
+        }
+        if let (Some(tool), Some(plan), Some(s), Some(w)) = (tool, &plan, source, wave) {
+            let place = (Scale::new(axis, w), &f);
+            (self.tools).paint(&gp, cx, tool, plan, place, (s, w), snap, (ink, tempo));
+        }
+        if self.lane == 0 && slot.is_some() {
+            paint_fades(&gp, cx, &f, axis, clip, fades, (gear, ink));
         }
         let shown = match &self.gesture {
             Gesture::Points(Move {
@@ -766,7 +994,7 @@ impl AudioEditor {
         } else {
             false
         };
-        if let Some(w) = wave {
+        if let Some(w) = wave.filter(|_| tool != Some(Tool::Slice)) {
             self.paint_stretch(ui, cx, &f, axis.x(w.end() * f64::from(PPQ)), now);
         }
         #[cfg(any(target_arch = "wasm32", test))]
@@ -806,12 +1034,16 @@ impl AudioEditor {
         );
 
         // The ruler, its range and region menu, and the playhead.
-        let rp = ui.painter_at(f.time);
-        timeline::ruler(&rp, f.time, f.time, axis.origin, axis.beat_w, sig, cx);
+        let rows = housing::rows(f.time.with_min_x(f.snap.left()), f.time.left(), m);
+        let time = if gear { rows.marks } else { f.time };
+        let rp = ui.painter_at(time);
+        if !gear {
+            timeline::ruler(&rp, time, time, axis.origin, axis.beat_w, sig, cx);
+        }
         let playhead =
             region::playhead_tick(Some(clip), t.tick).map(|p| geom::playhead(p, loop_ticks));
         let ruler = RangeRuler {
-            strip: f.time,
+            strip: time,
             axis,
             grid: snap,
             sig,
@@ -822,14 +1054,34 @@ impl AudioEditor {
         if report.scrolled[X] || report.zoomed[X] {
             self.region.view_moved();
         }
+        let mut snap_touch = None;
+        if gear {
+            let auto = auto_grid(view.beat_w, u, sig);
+            let text = crate::ui::main_screen::grid_name(self.snap.size, auto);
+            let magnet = housing::Magnet {
+                text: &text,
+                on: self.snap.on,
+                fixed: false,
+                ink,
+            };
+            let o = (self.head).show(ui, cx, (id, rows), &ruler, (0.0, loop_ticks), magnet);
+            if let Some(range) = o.range {
+                out.push(Action::PlayLoop(range.and_then(|r| r.song_loop(origin))));
+            }
+            if let Some(at) = o.menu {
+                self.region.open_menu(at);
+            }
+            snap_touch = o.snap;
+        }
+        self.region.banded = gear;
         let r = self
             .region
             .show_with(ui, id.with("region"), &ruler, &region::audio_items, cx);
-        timeline::scroll_thumb(&rp, f.time, axis, (0.0, loop_ticks), cx);
+        timeline::scroll_thumb(&rp, time, axis, (0.0, loop_ticks), cx);
         // A ruler press waiting for its long press is the scroller's too, until its range starts.
         if self.region.pending() {
             self.scroller.claim();
-        } else if self.region.dragging() {
+        } else if self.region.dragging() || self.head.busy() {
             self.scroller.yield_touch();
         }
         if let Some(range) = r.range {
@@ -853,8 +1105,6 @@ impl AudioEditor {
         // Clipped at the value column's right edge: at beat 0 the line's left half shows in the t gap. While the knob
         // is dragged, the line and the disc follow the finger.
         let line = ui.painter_at(f.grid.with_min_x(f.column.right()));
-        let drawn = region::playhead_tick(Some(clip), t.tick.saturating_add_signed(t.lead))
-            .map(|p| geom::playhead(p, loop_ticks));
         let x = (self.knob).line_x(
             ui,
             m,
@@ -873,12 +1123,24 @@ impl AudioEditor {
             self.quiet = false;
             self.commit(at, key, new, sel, Anim::Pop, now, &mut out);
         }
-        self.snap_button(ui, id, f.snap, ink, cx);
+        if gear {
+            match snap_touch {
+                Some(SnapTouch::Menu) => self.snap_menu = true,
+                Some(SnapTouch::Toggle) => {
+                    self.snap.on = !self.snap.on;
+                    crate::haptics::toggle(ui.ctx(), self.snap.on);
+                }
+                None => {}
+            }
+        } else {
+            self.snap_button(ui, id, f.snap, ink, cx);
+        }
         // The playhead knob over them all, the Snap button too, which it overhangs at beat 0 (the playhead line's
         // z-order), and whose touches it takes there while it shows, as the playlist's.
         self.knob.armed = t.armed;
-        let shown = timeline::knob_shown(t.playing, self.row.showing());
-        match (self.knob).show(ui, id.with("knob"), f.time, x, shown, cx) {
+        self.knob.handle = gear;
+        let shown = gear || timeline::knob_shown(t.playing, self.row.showing());
+        match (self.knob).show(ui, id.with("knob"), time, x, shown, cx) {
             Some(KnobGesture::Tap) => out.push(Action::Play),
             Some(KnobGesture::Drop(x)) => {
                 let tick = self.knob.drop_tick(ui, &ruler, loop_ticks - 1.0, x) as u32;
@@ -1154,6 +1416,91 @@ impl AudioEditor {
         }
     }
 
+    /// The fade handles' touches: whether a finger is on one. A drag sets the fade live, its release is the edit.
+    #[allow(clippy::too_many_arguments)]
+    fn fade_input(
+        &mut self,
+        ui: &Ui,
+        grid: &Response,
+        f: &Frame,
+        axis: TimeAxis,
+        clip: &Clip,
+        snap: Option<f64>,
+        m: &Metrics,
+        out: &mut Vec<Action>,
+    ) -> bool {
+        let down = primary_down_live(ui, grid.id);
+        let (pressed, pos, multi) = ui.input(|i| {
+            let p = &i.pointer;
+            (
+                p.primary_pressed(),
+                p.interact_pos(),
+                i.multi_touch().is_some(),
+            )
+        });
+        if multi || ui.input(|i| !i.focused || crate::ui::focus_lost(i)) {
+            self.fade = None;
+            return false;
+        }
+        if pressed
+            && grid.is_pointer_button_down_on()
+            && clip.file.sample.is_some()
+            && let Some(at) = pos
+            && let Some(handles) = fade_handles(f, axis, clip, clip.fades(), m)
+            && let Some(i) = (0..2).find(|&i| match self.block.on() {
+                // Its point waits at the clip's edge, where a finger comes from the side.
+                true => handles[i].distance(at) <= m.u(1.1),
+                false => handles[i].distance(at) <= m.u(FADE_REACH),
+            })
+        {
+            let from = clip.fades();
+            self.fade = Some(FadeDrag {
+                out: i == 1,
+                at,
+                from,
+                now: from,
+                armed: false,
+            });
+        }
+        let (Some(drag), Some((start, end))) = (&mut self.fade, clip.window()) else {
+            return false;
+        };
+        ui.ctx().request_repaint();
+        if down {
+            if let Some(p) = pos {
+                drag.armed |= gesture::left_calm(drag.at, Some(p), m.u(1.0));
+                if drag.armed {
+                    let moved = f64::from((p.x - drag.at.x) / axis.beat_w) * f64::from(PPQ);
+                    let (fade_in, fade_out) = drag.from;
+                    let span = f64::from(end - start);
+                    // Short fades stay free: a line only draws the handle from close by.
+                    let near = f64::from(m.u(0.3) / axis.beat_w) * f64::from(PPQ);
+                    let drawn = |t: f64| match snap {
+                        Some(g) if ((t / g).round() * g - t).abs() < near && t > near => {
+                            (t / g).round() * g
+                        }
+                        _ => t,
+                    };
+                    let ticks = |t: f64, room: u32| {
+                        drawn(t).clamp(0.0, span - f64::from(room)).round() as u32
+                    };
+                    drag.now = if drag.out {
+                        (fade_in, ticks(f64::from(fade_out) - moved, fade_in))
+                    } else {
+                        (ticks(f64::from(fade_in) + moved, fade_out), fade_out)
+                    };
+                }
+            }
+            return true;
+        }
+        let (from, now) = (drag.from, drag.now);
+        self.fade = None;
+        if from != now {
+            out.push(Action::Fades(now.0, now.1));
+        }
+        true
+    }
+
     /// The stretch handle's input: a drag sets L; returns L on release (module docs).
     fn stretch_input(
         &mut self,
@@ -1219,7 +1566,7 @@ impl AudioEditor {
         f: &Frame,
         axis: TimeAxis,
         source: &Waveform,
-        wave: Wave,
+        (wave, edit): (Wave, Option<&ClipEdit>),
         fill: Color32,
         m: &Metrics,
     ) {
@@ -1228,7 +1575,7 @@ impl AudioEditor {
         let bpp = f64::from(px / axis.beat_w);
         let left = axis.tick(x0) / f64::from(PPQ);
         let end = wave.end();
-        let cols = self.peaks.get(source, wave, left, bpp, n);
+        let cols = self.peaks.get(source, (wave, edit), left, bpp, n);
         let rows = wave_rows(f.value, cols.len() == 2);
         let mut mesh = Mesh::default();
         for (col, &row) in cols.iter().zip(&rows) {
@@ -1259,13 +1606,43 @@ impl AudioEditor {
         let (m, text) = (cx.m, cx.theme.colors.text.to_color32());
         let px = 1.0 / m.ppp();
         let on = |i: usize| sel.get(i) == Some(&true);
-        let seg = |i: usize| if on(i) || on(i + 1) { text } else { ink };
+        let gear = self.block.on();
+        let seg = |i: usize| match gear || on(i) || on(i + 1) {
+            true => text,
+            false => ink,
+        };
         curve(painter, f, axis, pts, max, LINE_PX * px, seg);
         let k = self.anim_scale(now);
         for (i, p) in pts.iter().enumerate() {
             let centre = pos2(axis.x(p.tick.into()), f.point_y(p.value, max));
             let r = m.u(POINT_R) * if on(i) { k } else { 1.0 };
+            if self.block.on() {
+                let dark = crate::ui::widgets::gear::shade(cx, -0.45);
+                let fill = if on(i) { ink } else { dark };
+                let rim = Stroke::new(m.u(0.07), if on(i) { text } else { ink });
+                painter.circle(centre, r * 1.35, fill, rim);
+                continue;
+            }
             painter.circle_filled(centre, r, if on(i) { text } else { ink });
+        }
+        // The point in the finger says what it is worth.
+        if gear
+            && let Gesture::Points(Move {
+                bound: Some((i, _)),
+                preview: Some(_),
+                ..
+            }) = &self.gesture
+            && let Some(p) = pts.get(*i)
+        {
+            let at = pos2(axis.x(p.tick.into()), f.point_y(p.value, max));
+            deck::bubble(
+                painter,
+                cx,
+                f,
+                at,
+                self.lane,
+                f32::from(p.value) / f32::from(max),
+            );
         }
         let Some(bx) = self.sel_box(f, axis, pts, sel, max) else {
             return;
@@ -1407,6 +1784,86 @@ impl AudioEditor {
         if result.close {
             self.snap_menu = false;
             ctx.request_repaint();
+        }
+    }
+}
+
+/// How far around a fade handle's middle a touch takes it, U; its radius, and how far under the grid's top it hangs.
+const FADE_REACH: f32 = 0.95;
+const FADE_R: f32 = 0.42;
+const FADE_TOP: f32 = 0.85;
+
+/// The middles of the fade handles of `clip` with `fades` long ones: over the end of the fade-in and the start of the
+/// fade-out, inside the clip where there is none.
+fn fade_handles(
+    f: &Frame,
+    axis: TimeAxis,
+    clip: &Clip,
+    fades: (u32, u32),
+    m: &Metrics,
+) -> Option<[Pos2; 2]> {
+    let (start, end) = clip.window()?;
+    let (a, b) = (axis.x(start.into()), axis.x(end.into()));
+    let x = |t: u32| axis.x(t.into());
+    let inset = m.u(FADE_R + 0.15);
+    let y = f.grid.top() + m.u(FADE_TOP);
+    Some([
+        pos2(x(start + fades.0).max(a + inset), y),
+        pos2(x(end - fades.1.min(end)).min(b - inset), y),
+    ])
+}
+
+/// The fades: what they take of the sound shaded, over their slope (which the envelope draws), and a handle at each.
+fn paint_fades(
+    p: &Painter,
+    cx: &UiCtx,
+    f: &Frame,
+    axis: TimeAxis,
+    clip: &Clip,
+    fades: (u32, u32),
+    (gear, ink): (bool, Color32),
+) {
+    let (m, colors) = (cx.m, &cx.theme.colors);
+    let Some(handles) = fade_handles(f, axis, clip, fades, m) else {
+        return;
+    };
+    let Some((start, end)) = clip.window() else {
+        return;
+    };
+    let (text, back) = (colors.text.to_color32(), colors.background.to_color32());
+    let (top, bottom) = (f.grid.top(), f.grid.bottom());
+    let vol = PointKey::Envelope(0);
+    let pts = points::points(clip, vol);
+    let sides = [
+        (axis.x(start.into()), axis.x((start + fades.0).into())),
+        (axis.x(end.into()), axis.x((end - fades.1.min(end)).into())),
+    ];
+    for ((edge, inner), handle) in sides.into_iter().zip(handles) {
+        if edge != inner && !gear {
+            // Over the envelope between its points there.
+            let y = |x: f32| {
+                let at = |p: &&Point| (axis.x(p.tick.into()) - x).abs() < 0.5;
+                (pts.iter().find(at)).map(|p| f.point_y(p.value, vol.max()))
+            };
+            let corners = vec![
+                pos2(edge, top),
+                pos2(inner, top),
+                pos2(inner, y(inner).unwrap_or(top)),
+                pos2(edge, y(edge).unwrap_or(bottom)),
+            ];
+            let shade = back.gamma_multiply(0.65);
+            p.add(Shape::convex_polygon(corners, shade, Stroke::NONE));
+        }
+        if gear {
+            deck::paint_fade(p, cx, handle, inner, ink);
+            continue;
+        }
+        p.circle_filled(handle, m.u(FADE_R), text);
+        // Two short bars: it is pulled sideways.
+        for d in [-0.1, 0.1] {
+            let x = handle.x + m.u(d);
+            let bar = handle.y - m.u(0.17)..=handle.y + m.u(0.17);
+            p.vline(x, bar, Stroke::new(m.u(0.06).max(1.0), back));
         }
     }
 }

@@ -4508,12 +4508,13 @@ fn a_fitted_roll_shows_the_whole_clip_and_the_notes_keys() {
         let y = (f32::from(TOP_KEY) - key + 0.5) * row_h - scroll.y;
         assert!((0.0..=grid.height()).contains(&y), "key {key} at {y}");
     }
-    // An empty clip keeps its zoom and centres at middle C, as before.
+    // An empty clip opens large: one bar across, rows a finger hits, middle C in the middle.
     let mut empty = Song::default();
     empty.add_channel(ChannelKind::Instrument);
     empty.channels[1].lanes[0].add_clip(0, 4.0);
     let mut roll = PianoRoll::for_channel(&empty, 1);
-    let before = (roll.beat_u, roll.row_u);
-    roll.fit_view(&empty, grid, u);
-    assert_eq!((roll.beat_u, roll.row_u), before);
+    let scroll = roll.fit_view(&empty, grid, u);
+    assert_eq!((roll.beat_u * u, roll.row_u), (640.0 / 4.0, 0.5));
+    let y = (f32::from(TOP_KEY) - 60.0 + 0.5) * roll.row_u * u - scroll.y;
+    assert!((y - grid.center().y).abs() < 2.0 * roll.row_u * u, "{y}");
 }

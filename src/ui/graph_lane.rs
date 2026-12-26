@@ -190,6 +190,18 @@ impl Prop {
         }
     }
 
+    /// A stored value in a few characters: percent, or how far it is off the centre.
+    pub fn text(self, value: u16) -> String {
+        let f = self.frac(value);
+        match self {
+            Self::Velocity | Self::Chance => format!("{:.0}", f * 100.0),
+            Self::Pan | Self::Pitch => format!("{:+.0}", (2.0 * f - 1.0) * 100.0)
+                .replace("+0", "0")
+                .replace("-0", "0"),
+            Self::Repeat => value.to_string(),
+        }
+    }
+
     /// How far this page pulls the tint's bottom stop toward its middle one ([`tint`]): Velocity and Repeat 0.5,
     /// Panning 0.75, Pitch none.
     pub fn pull(self) -> f32 {
@@ -667,10 +679,133 @@ pub fn spacer_wave(
     }
 }
 
+/// How long the sample `wave` is, in seconds, at its own pitch and length.
+pub fn wave_seconds(wave: &Waveform) -> f64 {
+    let rate = f64::from(wave.data.sample_rate.max(1));
+    wave.data.frames() as f64 / rate
+}
+
+/// A bar of [`gear_wave`] and the room to the next, in U.
+const BAR_STEP: f32 = 0.17;
+
+/// The sample of the drum editor's `SAMPLE` page in `rect`, all of it over `span` (which may reach out of `rect`): bars
+/// about the middle as the browser's rows have them, quiet as the sample lies in the file and lit as high as `look`
+/// lets it through (at a share of `rect`'s width, 0 … 1): what is lit is heard. `look`'s second value is the light of
+/// the place being played, 0 … 1: the bars themselves glow there.
+pub fn gear_wave(
+    painter: &Painter,
+    rect: Rect,
+    span: Rangef,
+    (wave, reversed): (&Waveform, bool),
+    ink: Color32,
+    look: &dyn Fn(f32) -> [f32; 2],
+    m: &Metrics,
+) {
+    let frames = wave.data.frames();
+    let fit = Wave {
+        frames,
+        per_beat: 1.0,
+        reversed,
+    };
+    // The bars go along with the sample, not with the window: one that is moved does not flicker.
+    let bars = (span.span() / m.u(BAR_STEP)).round().max(1.0);
+    let step = span.span() / bars;
+    let from = ((rect.left() - span.min) / step).floor().clamp(0.0, bars) as usize;
+    let to = ((rect.right() - span.min) / step).ceil().clamp(0.0, bars) as usize;
+    let count = to.saturating_sub(from);
+    let per_bar = frames as f64 / f64::from(bars);
+    let mut peaks = vec![0.0f32; count];
+    for (samples, summary) in wave.channels() {
+        let cols = columns(samples, summary, fit, from as f64 * per_bar, per_bar, count);
+        for (peak, (low, high)) in peaks.iter_mut().zip(cols) {
+            *peak = peak.max(f32::max(high, -low));
+        }
+    }
+    let painter = painter.with_clip_rect(painter.clip_rect().intersect(rect.expand(m.u(0.1))));
+    let (cy, half) = (rect.center().y, 0.5 * rect.height());
+    let w = 0.58 * step;
+    let bar = |x: f32, h: f32, more: f32, color: Color32| {
+        let size = vec2(w + 2.0 * more, 2.0 * (h + more));
+        let at = Rect::from_center_size(pos2(x, cy), size);
+        painter.rect_filled(at, 0.5 * size.x, color);
+    };
+    for (i, peak) in peaks.into_iter().enumerate() {
+        let x = span.min + ((from + i) as f32 + 0.5) * step;
+        let share = ((x - rect.left()) / rect.width()).clamp(0.0, 1.0);
+        let [through, light] = look(share).map(|v| v.clamp(0.0, 1.0));
+        // Silence is a row of dots.
+        let whole = (peak.min(1.0) * half).max(0.5 * w);
+        let heard = (whole * through).max(0.5 * w);
+        bar(x, whole, 0.0, ink.gamma_multiply(0.2 + 0.25 * light));
+        if light > 0.0 {
+            // The light spills a little past the bar.
+            bar(x, heard, 0.9 * w * light, ink.gamma_multiply(0.16 * light));
+            bar(x, heard, 0.4 * w * light, ink.gamma_multiply(0.3 * light));
+        }
+        if through > 0.0 {
+            let hot = crate::ui::widgets::gear::mix(ink, Color32::WHITE, 0.85 * light * light);
+            bar(x, heard, 0.0, hot.gamma_multiply(0.82 + 0.18 * light));
+        }
+    }
+}
+
 /// A drum value area's centre band: 1 U tall across `values` at its centre.
 fn band(values: Rect, m: &Metrics) -> Rect {
     let cy = values.center().y;
     Rect::from_x_y_ranges(values.x_range(), cy - m.u(0.5)..=cy + m.u(0.5))
+}
+
+/// One hit's value on the drum editor's lower block: a lit bar from the floor (Pan and Pitch: from the middle) with a
+/// metal cap at the value; Repeat's is a block per repeat.
+pub fn gear_bar(
+    painter: &Painter,
+    cx: &UiCtx,
+    prop: Prop,
+    value: u16,
+    x: Rangef,
+    values: Rect,
+    ink: Color32,
+) {
+    use crate::ui::widgets::gear;
+    let m = cx.m;
+    let (bottom, h, t) = (values.bottom(), values.height(), m.t());
+    let f = prop.frac(value);
+    let tone = |strength: f32| gear::mix(gear::floor(cx), ink, 0.55 + 0.45 * strength);
+    let bar = |y0: f32, y1: f32| Rect::from_x_y_ranges(x, y0.min(y1)..=y0.max(y1));
+    match prop {
+        Prop::Repeat => {
+            for k in 0..=value.min(7) {
+                let block = bar(
+                    bottom - (f32::from(k) + 1.0) * h / 8.0 + t,
+                    bottom - f32::from(k) * h / 8.0,
+                );
+                painter.rect_filled(block, t, tone(f));
+            }
+        }
+        _ => {
+            let centred = matches!(prop, Prop::Pan | Prop::Pitch);
+            let from = if centred { bottom - h / 2.0 } else { bottom };
+            // The place the finger's height stands for: [`v_centred`] keeps half a U free around the middle.
+            let y = if centred {
+                let off = 2.0 * f - 1.0;
+                let dead = if off == 0.0 {
+                    0.0
+                } else {
+                    0.5 * m.u(1.0) * off.signum()
+                };
+                from - off * (h - m.u(1.0)) / 2.0 - dead
+            } else {
+                bottom - h * f
+            };
+            let strength = if centred { (2.0 * f - 1.0).abs() } else { f };
+            painter.rect_filled(bar(from, y), t, tone(strength));
+            let cap = Rect::from_center_size(
+                pos2(x.center(), y.clamp(values.top(), bottom)),
+                vec2(x.span() + t, 2.2 * t),
+            );
+            gear::cap(painter, cx, cap);
+        }
+    }
 }
 
 /// Draws the centre band of the drum value area `values` on the Panning and Pitch pages: a 1 px `background` rim

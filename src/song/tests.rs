@@ -2629,3 +2629,77 @@ fn the_playlist_draws_a_pad_cycle_as_it_plays_and_unlinking_writes_it_out() {
     let steps: Vec<u32> = clip.events.iter().map(|e| e.pos() / 32).collect();
     assert_eq!(steps, [0, 3, 7, 10, 14, 17, 21, 24, 28, 31]);
 }
+
+/// An audio clip's slot with warp markers and slices.
+#[cfg(test)]
+fn sliced_song() -> (Song, honeydew_audio::clip_edit::ClipEdit) {
+    use honeydew_audio::clip_edit::{ClipEdit, Pin, Slice, WarpMode};
+    let mut edit = ClipEdit {
+        mode: WarpMode::Beats,
+        hits: vec![0.0, 0.26, 0.5],
+        pins: vec![Pin {
+            src: 0.26,
+            dst: 0.25,
+            hand: true,
+        }],
+        tighten: 0.5,
+        swing: 0.25,
+        slices: vec![Slice::new(0.5, 1.0), Slice::new(0.0, 0.5)],
+    };
+    let s = &mut edit.slices[1];
+    (s.gain, s.pitch, s.repeat, s.decay) = (0.5, 7.0, 4, 0.5);
+    (s.reverse, s.mute) = (true, true);
+    let mut song = Song::default();
+    song.add_channel(ChannelKind::Rack);
+    let lane = &mut song.channels[1].lanes[0];
+    lane.kind = LaneKind::Audio;
+    let mut slot = SamplerSlot {
+        name: "loop".into(),
+        ..SamplerSlot::default()
+    };
+    slot.file.edit = Some(Box::new(edit.clone()));
+    lane.add_clip(0, 4.0).file.sample = Some(Box::new(slot));
+    (song, edit)
+}
+
+/// The edit in a song's first audio clip.
+#[cfg(test)]
+fn stored_edit(song: &Song) -> Option<&honeydew_audio::clip_edit::ClipEdit> {
+    let slot = song.channels[1].lanes[0].clips[0].file.sample.as_deref()?;
+    slot.file.edit.as_deref()
+}
+
+/// A clip's markers and slices (`HDWp`) come back as they were; a clip without any writes nothing new, so songs from
+/// before them, and FL Studio Mobile's, are the same bytes.
+#[test]
+fn warp_markers_and_slices_survive_a_save_and_a_reload() {
+    let (mut song, edit) = sliced_song();
+    let bytes = crate::flm::write(&song).unwrap();
+    assert_eq!(bytes.windows(4).filter(|w| *w == b"HDWp").count(), 1);
+    let read = crate::flm::read(&bytes).unwrap();
+    assert_eq!(stored_edit(&read), Some(&edit));
+    // Saved again it is the same (the reader fills in the default slot's `LINk` once).
+    let again = crate::flm::write(&read).unwrap();
+    let twice = crate::flm::read(&again).unwrap();
+    assert_eq!(stored_edit(&twice), Some(&edit));
+    assert!(crate::flm::write(&twice).unwrap() == again);
+    let slot = song.channels[1].lanes[0].clips[0].file.sample.as_mut();
+    slot.unwrap().file.edit = None;
+    let plain = crate::flm::write(&song).unwrap();
+    assert!(!plain.windows(4).any(|w| w == b"HDWp"));
+    assert_eq!(stored_edit(&crate::flm::read(&plain).unwrap()), None);
+}
+
+/// A plan of a later version is not guessed at: the clip opens without it, and saving keeps the chunk.
+#[test]
+fn a_clip_edit_of_another_version_opens_plain_and_is_kept() {
+    let (song, _) = sliced_song();
+    let mut bytes = crate::flm::write(&song).unwrap();
+    let at = bytes.windows(4).position(|w| w == b"HDWp").unwrap() + 8;
+    assert_eq!(bytes[at], 1);
+    bytes[at] = 9;
+    let read = crate::flm::read(&bytes).unwrap();
+    assert_eq!(stored_edit(&read), None);
+    let again = crate::flm::write(&read).unwrap();
+    assert!(again.windows(4).any(|w| w == b"HDWp"));
+}

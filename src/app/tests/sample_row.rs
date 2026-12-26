@@ -51,8 +51,8 @@ impl Rig {
 fn the_row_replaces_the_keyboard_while_an_audio_clip_is_current() {
     let mut rig = audio_rig();
     assert!(rig.row_drawn(Ctl::Pick) && rig.row_drawn(Ctl::Sync));
-    // No keyboard under it: a press on C4's place, left of the row (which now covers E4's), plays nothing.
-    rig.click(pos2(U, E4.y));
+    // No keyboard under it: a press on C4's place, in the margin left of the panel's tiles, plays nothing.
+    rig.click(pos2(2.0, E4.y));
     assert_eq!(rig.take(), Vec::<String>::new());
     // No current clip: the keyboard is back.
     rig.app.song.channels[1].lanes[0].file.current_clip_id = 0;
@@ -87,10 +87,10 @@ fn a_toggle_is_one_undo_step_and_one_rebuild() {
 #[test]
 fn a_slider_drag_writes_as_it_goes_and_its_release_is_one_undo_step_and_one_rebuild() {
     let mut rig = audio_rig();
-    // A quarter of a slider's range: the thumb follows the pointer along the track, 1 U shorter than the control.
+    // A quarter of a field's range: over its width, 9 U at least.
     let quarter = |rig: &Rig, ctl| {
         let rect = rig.ctx.read_response(id(ctl)).unwrap().rect;
-        (rect.center(), vec2((rect.width() - U) / 4.0, 0.0))
+        (rect.center(), vec2(rect.width().max(9.0 * U) / 4.0, 0.0))
     };
     let (at, d) = quarter(&rig, Ctl::Pan);
     rig.press(at);
@@ -442,7 +442,7 @@ fn speed_and_sync_refit_the_clip_to_the_sample_it_plays() {
     assert_eq!(fitted(&rig), (8.0, 8.0), "SYNC on");
     // Speed +12 (a quarter of the slider right) plays it twice as fast.
     let rect = rig.ctx.read_response(id(Ctl::Speed)).unwrap().rect;
-    let (at, d) = (rect.center(), vec2((rect.width() - U) / 4.0, 0.0));
+    let (at, d) = (rect.center(), vec2(rect.width().max(9.0 * U) / 4.0, 0.0));
     rig.press(at);
     rig.drag_to(at + d / 2.0);
     rig.drag_to(at + d);

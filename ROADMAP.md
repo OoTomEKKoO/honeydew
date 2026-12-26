@@ -9,6 +9,31 @@ Aufwand: **S** klein, **M** mittel, **L** groß.
 ## Erledigt am 12.12. (Übersicht)
 Arc-Knobs in allen Themes plus „Legacy knobs“, vier neue Themes (Session Gray, Console Blue, Rack Green, Dark), Settings-Kategorien eingeklappt, Haptik in Timeline und Sample-Browser, Doppeltipp auf Navigator-Pille, Automation-Paket (Abschnitt 4).
 
+## NACH DER MODERNISIERUNG (Besitzer, 25.12.) – nur gemerkt, erst planen und Bilder, dann bauen
+Reihenfolge: Osc, dann Sampler, dann Sting.
+1. **Universal-Osc:** der Wavetable Osc wird komplett auf die neue Architektur umgebaut (Höhe, Look). Ein Modul mit umschaltbaren Modi (Wavetable, Granular, später mehr). Erst ein gemeinsames Design festlegen; jeder Modus fügt sich in dieselben Plätze ein, damit das Modul vorhersehbar bleibt. Ersetzt den Einzelplan „Granular Osc“ in Abschnitt A.
+2. **Sampler:** großes Sampler-Modul, Vorbild Bitwig 6.1, nach unseren Design-Regeln, tiefe Funktionen, gute Steuerung. **Löst den Slicer ab.** Aus dem Slicer übernehmen: z. B. den Sample-Import. Nicht übernehmen: UI; Slice-Marker und Slice-Ende sind dort nur teilweise gut. Vorher genau absprechen. Alte Songs mit Slicer müssen weiter laden.
+3. **Sting als MIDI-Effekt:** Vorbild Sting 2.2 für Ableton, mit Modi usw.
+
+## Als Nächstes (Stand 26.12.)
+Der Gehäuse-Build (Kopfplatte, fester Transport, Editoren und Rack im Metallrahmen) ist gebaut und wartet auf den Handy-Test. Danach, jeweils erst Bilder: Mixer und Browser im selben Gehäuse, Mixer mit EQ/Comp und Kanalzug, klarerer Audio-Workflow, Theme-Editor.
+**Ganz ans Ende verschoben (Besitzer, 26.12.):** GENERATE im Piano Roll. Der Code (`piano_roll/ideas.rs`, `generate_page.rs`) bleibt verwahrt, wird aber aus der Oberfläche genommen, bis die Grundlagen stimmen.
+
+## Noch offen aus der Abstimmung (24.12., Artefakt `2f6df103`), Kurzfassung der Antworten
+- **1 Drums (ja):** Pads statt Waben, aber Lösung für mehr als 8 Sounds; Step-Raster kaum erkennbar, flach und leblos. **2 Neue-Spur-Menü (ja). 3 Leerer Clip öffnet groß (ja). (1 bis 3 gebaut am 25.12.)**
+- **4 Spur im Rack wechseln (Idee ja, Entwurf nein):** bei großen Projekten zu viel Scrollen. **6 Rack:** Kette oben, klare Symbole je Modul, Wet und Volume zugeklappt; Scrollen darf keine Regler verstellen.
+- **7 Melodie-Pads (ja):** mit Oktave hoch/runter. **8 Noten schieben (später):** Tasten mit Pfeilen zum Ziehen; Länge folgt dem Raster, ohne Snap stufenlos. **9 KEEP (ja):** auch für Automation, darf keinen Platz fressen. **10 Drum-Reihe füllen (ja):** in das GROOVE-Panel, nicht doppelt.
+- **12 Mixer (ja):** unten Kanalzug mit EQ, Analyser (nur aktiv, wenn sichtbar), Sends mit +. Offene Frage: man muss sehen, wo ein Wert versteckt den Klang ändert.
+- **16 CONTROL = letzter Regler (ja):** mit KEEP und Modulation zusammendenken, keine fünf ähnlichen Funktionen. Modulation ist uneinheitlich und füllt das Rack.
+- **19 Samples als halbe Seite (anders):** auf dem heutigen Browser aufbauen, kein Herz. **21 Ein Stil (ja). 28 Einstellungen (anders):** übersichtlich, kein Funktionsverlust. **31 Querformat:** sehr durchdacht ausarbeiten, ein Modul muss ganz hineinpassen.
+- **Später:** 17 Songs als Karten, 18 Projekt-Seite, 20 Undo-Verlauf, 23 Noten mit Namen. **Nein:** 22, 24, 25, 26, 29.
+
+## DECK (Besitzer, 23.12.) – ruht, Experiment getrennt von der App (siehe `FORK_STATUS.md`)
+- [x] **Build 1:** Panel mit acht Reglern, Tastenreihen und 16 Pads, PLAY / STEPS / EDIT, Reglerseiten je Modul, neue Regleroptik, Haptik nach Stärke (gebaut, aus der App wieder entfernt, Commit `e3e09bd`).
+- [ ] **Build 2:** P-Locks (Schritt halten, Modulregler drehen), MOD-Geste, fester Kanalzug je Spur.
+- [ ] **Build 3:** Modulkarten für das Display, Kette mit Vorhören, Noten leichter auswählen.
+- [ ] **Build 4:** Shape, Capture, Motion, Querformat, Skins.
+
 ## A. AKTUELLER PLAN (Besitzer, 4.12.) – Modulares Rack. Alles andere unten ist zurückgestellt.
 
 **Der komplette frühere Plan (Kategorien 0 bis 9 unten) ist ZURÜCKGESTELLT.** Vieles davon ist durch das modulare Rack überholt. Wir sehen ihn uns erst wieder an, wenn dieser Plan durch ist (Track-Stacks, MAP/Routing im GM Synth, Wavetable-Import, Filter-Ausbau u. a. liegen dort). Nichts davon jetzt anfangen.
@@ -74,6 +99,8 @@ Arc-Knobs in allen Themes plus „Legacy knobs“, vier neue Themes (Session Gra
 - **Trance Delay aufwerten** (M): 3/16-Timing, moderne Oberfläche.
 
 **Erledigt**
+- **Playlist, Transport, Köpfe, Klavierfarben, Drum-Hüllkurve, Snake neu** (25.12., großer Build, wartet auf den Handy-Test).
+- **Audio-Editor: WARP und SLICE** (22.12., Build 4, wartet auf den Handy-Test): Warp-Marker mit Lupe, Tighten, Swing, Modi; Slices mit eigenen Reglern, Umsortieren, Dice, To Clips, To Pads; Fade-Griffe; große Felder unter der Transportbar.
 - **Slicer-Umbau** (1.12., bestätigt, `de7327d`): Marker von Hand/Raster/Notenwerte, Zoom mit Scrollbalken und FOCUS, ZERO-Einrasten, Slice-Einstellungen live (Gain, Pan, Pitch/Fine, Attack/Decay als S-Kurve, Start/End, Mode, Reverse, NORM), Playheads, Anhören beim Antippen, Drag and Drop bis in den Slicer, neues Sample setzt auf Standard.
 - GM Synth mit Wavetable-Oszillatoren (12 Tabellen, POS A/B, 3D-Vorschau), Mod-Matrix, Hüllkurven mit Zeitachse, Filter mit Zusatztypen und DRIVE, Spektrum, LFO-Notenwerte.
 - Custom-WAV und Single-Cycle-Import (A2).
@@ -138,6 +165,12 @@ Hier landen Gedanken, die nicht auf der Roadmap stehen sollen, aber nicht verlor
 - **Level per Halte-Geste im zugeklappten Track-Kopf, Mute-Schalter dort**: probiert, störte das Verschieben der Tracks; entfernt.
 - **UI-Idee: Projekt-Sample-Crate** (30.11., Besitzer): ein Symbol am rechten Rand einer Sample-Zeile markiert das Sample; pro Projekt eine Crate (im Song gespeichert, Pfade, fehlende Dateien ausgegraut) mit **Mini-Browser** nur für die markierten Samples, mit Vorhören und Drag and Drop; erreichbar als **dritter Punkt im Insert-Menü einer Audiospur** (neben „New Clip" und „Paste", `ui/insert.rs`), später auch als Reiter im Sample-Browser oder aus dem Slicer. Beachten: die Griffzone der Scroll-Leiste liegt am rechten Rand der Liste; beim ZIP-Export entscheiden, ob Crate-Samples mitgehen. Der Besitzer will zuerst den normalen Browser optimieren.
 
+### Modul "SHARD" (Entwurf vom 22.12., wartet auf „so bauen“)
+Ring-Puffer-Slicer mit Effekt-Rampen pro Slice, Generator und Pattern-Slots. Bilder in `prototypes/shard/`, offene Fragen in `FORK_STATUS.md`.
+
+### Synth "FLUX" (Entwurf vom 22.12., wartet auf „so bauen“)
+Morph-Synth mit Zieh-Modulation, XY-Pads und Klang-Landkarte. Bilder, Funktionsweise und Stufen in `prototypes/flux/README.md`.
+
 ### Modul "Wavetable Osc" – Beschlüsse (Besitzer, 4.12.)
 - Klangquelle: **eine Welle mit Position** (wie Serum), keine A/B-Mischung.
 - Stimmung: Oktave, Halbton, Feinstimmung; Start-Phase / Key-Sync; **Phase-Random-Knob: ganz heruntergedreht = immer gleiche Phase**.
@@ -172,3 +205,4 @@ Hier landen Gedanken, die nicht auf der Roadmap stehen sollen, aber nicht verlor
 - **Danach (übernächster Build): Track-Gruppen wie in Logic Pro** (Entwurf als PNG schon abgesprochen): Gruppen-Kopfzeile mit Name, Einklapp-Pfeil und Submix-Regler; Tracks einer Gruppe stehen immer zusammen (Klammer in der Gruppenfarbe); Track zwischen zwei Gruppen-Tracks ziehen = in die Gruppe; Lang-Drücken → „Zur Gruppe hinzufügen“ (Track rutscht an die Gruppe). **Lang-Drücken-Menü aufräumen** (Abschnitte Track / Gruppe / Channel / Ansicht, Löschen rot und unten im Abschnitt) und **„Ausgeblendete anzeigen“** ergänzen (heute gibt es „Hide track“, aber keinen Weg alle zurückzuholen; `src/ui/track_menu.rs`).
 - **Ideen-Parkplatz (eingefroren):** Crossfader/Morph A↔B im Sting (LOG-A/LOG-B-Fader, bei diskreten Parametern Doppel-Render mit Überblendung), Sound pro Pattern, weitere SEQ-Tricks, Granular-Oszillator, Wobble-Erweiterungen. **Verworfen (Besitzer):** WAVE-Sweet-Spots, Änderungen an der Resonanz.
 - **Weitere Creative-Ideen (noch nicht gebaut):** Freeze, Tape-Stop, Reverse-Hall, Shimmer, Octaver, Tilt-EQ, Stereobreite, Auto-Pan.
+

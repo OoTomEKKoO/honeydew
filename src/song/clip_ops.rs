@@ -1,0 +1,417 @@
+//! What the audio editor's `SLICE` and `WARP` pages do to a clip's [`ClipEdit`]: cutting at places, splitting, joining,
+//! moving a cut, reordering and dicing slices; setting, moving and freeing warp markers, and pulling the hits to the
+//! grid (`TIGHTEN`, `SWING`). Pure data: positions are shares of the clip, as in the plan itself.
+
+use honeydew_audio::clip_edit::{ClipEdit, MAX_BEND, MAX_ITEMS, MIN_GAP, Pin, Slice};
+
+/// The grid the hits are pulled to, in shares of the clip: a line every `step`, every other one `SWING`'s.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Steps {
+    /// One step, as a share of the clip.
+    pub step: f64,
+}
+
+/// Cuts `edit` at the source places `cuts` (any order, ends not needed), in their natural order. A slice that starts
+/// where an old one did keeps what was done to that one.
+pub fn cut_at(edit: &mut ClipEdit, cuts: &[f64]) {
+    let mut at: Vec<f64> = (cuts.iter().copied())
+        .filter(|c| (MIN_GAP..=1.0 - MIN_GAP).contains(c))
+        .collect();
+    at.sort_by(f64::total_cmp);
+    at.dedup_by(|b, a| *b - *a < MIN_GAP);
+    at.truncate(MAX_ITEMS - 1);
+    let ends = at.iter().copied().chain([1.0]);
+    let old = std::mem::take(&mut edit.slices);
+    edit.slices = ([0.0].into_iter().chain(at.iter().copied()).zip(ends))
+        .map(|(start, end)| {
+            let was = old.iter().find(|s| (s.start - start).abs() < MIN_GAP);
+            was.map_or_else(|| Slice::new(start, end), |s| Slice { start, end, ..*s })
+        })
+        .collect();
+}
+
+/// Splits slice `index` where it plays the warped source's middle, or at the grid line nearest to that, if it has one
+/// inside. The new half follows it. Whether it did.
+pub fn split(edit: &mut ClipEdit, index: usize, grid: Option<f64>) -> bool {
+    let Some(&s) = edit.slices.get(index) else {
+        return false;
+    };
+    if edit.slices.len() >= MAX_ITEMS || s.end - s.start < 4.0 * MIN_GAP {
+        return false;
+    }
+    let (from, to) = (edit.warped(s.start), edit.warped(s.end));
+    let mut middle = (from + to) / 2.0;
+    if let Some(g) = grid.filter(|&g| g > 0.0) {
+        let line = (middle / g).round() * g;
+        // A line that leaves both halves at least a quarter of the slice.
+        if line > from + (to - from) / 4.0 && line < to - (to - from) / 4.0 {
+            middle = line;
+        }
+    }
+    let at = edit
+        .unwarped(middle)
+        .clamp(s.start + MIN_GAP, s.end - MIN_GAP);
+    edit.slices[index].end = at;
+    edit.slices.insert(index + 1, Slice { start: at, ..s });
+    // A reversed slice plays its end first.
+    if s.reverse {
+        edit.slices.swap(index, index + 1);
+    }
+    true
+}
+
+/// Joins slice `index` with the one of the source next to it, the later one where there is one; what was done to
+/// `index` holds for both. Returns the joined slice's place in the list.
+pub fn join(edit: &mut ClipEdit, index: usize) -> Option<usize> {
+    let s = *edit.slices.get(index)?;
+    let next = edit.slices.iter().position(|o| o.start == s.end);
+    let other = next.or_else(|| edit.slices.iter().position(|o| o.end == s.start))?;
+    let o = edit.slices[other];
+    (edit.slices[index].start, edit.slices[index].end) = (s.start.min(o.start), s.end.max(o.end));
+    edit.slices.remove(other);
+    Some(index - usize::from(other < index))
+}
+
+/// Moves the cut that starts slice `index` to the source place `to`, between the ends of its two neighbours in the
+/// source. Whether it moved; the source's own start does not.
+pub fn move_cut(edit: &mut ClipEdit, index: usize, to: f64) -> bool {
+    let Some(&s) = edit.slices.get(index) else {
+        return false;
+    };
+    let Some(before) = edit.slices.iter().position(|o| o.end == s.start) else {
+        return false;
+    };
+    let (low, high) = (edit.slices[before].start + MIN_GAP, s.end - MIN_GAP);
+    if low >= high {
+        return false;
+    }
+    let to = to.clamp(low, high);
+    (edit.slices[before].end, edit.slices[index].start) = (to, to);
+    to != s.start
+}
+
+/// Moves slice `index` so that it plays before the one now at `before` (the list's length: last). Returns its new
+/// place.
+pub fn reorder(edit: &mut ClipEdit, index: usize, before: usize) -> usize {
+    if index >= edit.slices.len() {
+        return index;
+    }
+    let s = edit.slices.remove(index);
+    let to = (before - usize::from(before > index)).min(edit.slices.len());
+    edit.slices.insert(to, s);
+    to
+}
+
+/// `DICE`: a new variation from the natural order with nothing done to the slices. The first slice stays (the downbeat);
+/// the others swap only with ones about as long, so that the beat stays, and a few are reversed, repeated or muted.
+pub fn dice(edit: &mut ClipEdit, seed: u64) {
+    let mut state = seed ^ 0x9e37_79b9_7f4a_7c15;
+    let mut roll = |n: usize| {
+        // splitmix64
+        state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = state;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        ((z ^ (z >> 31)) % n.max(1) as u64) as usize
+    };
+    let mut slices: Vec<Slice> = (edit.slices.iter())
+        .map(|s| Slice::new(s.start, s.end))
+        .collect();
+    slices.sort_by(|a, b| a.start.total_cmp(&b.start));
+    let long = |s: &Slice| edit.warped(s.end) - edit.warped(s.start);
+    for i in 1..slices.len() {
+        let mate = 1 + roll(slices.len() - 1);
+        let (a, b) = (long(&slices[i]), long(&slices[mate]));
+        if a.min(b) > 0.75 * a.max(b) {
+            slices.swap(i, mate);
+        }
+    }
+    for s in slices.iter_mut().skip(1) {
+        match roll(20) {
+            0..=2 => s.reverse = true,
+            3..=5 => s.repeat = [2, 2, 3, 4][roll(4)],
+            6 => s.mute = true,
+            _ => {}
+        }
+    }
+    edit.slices = slices;
+}
+
+/// How far a marker may go: its place in the source and the markers beside it, each part at most [`MAX_BEND`] times
+/// slower or faster.
+fn room(before: (f64, f64), src: f64, after: (f64, f64)) -> (f64, f64) {
+    let (a, b) = (src - before.0, after.0 - src);
+    let low = (before.1 + a / MAX_BEND).max(after.1 - b * MAX_BEND);
+    let high = (before.1 + a * MAX_BEND).min(after.1 - b / MAX_BEND);
+    (low.max(before.1 + MIN_GAP), high.min(after.1 - MIN_GAP))
+}
+
+/// The markers beside place `src` of `pins`, the clip's ends included, but for the one at `skip`.
+fn beside(pins: &[Pin], src: f64, skip: Option<usize>) -> ((f64, f64), (f64, f64)) {
+    let mut around = ((0.0, 0.0), (1.0, 1.0));
+    for (i, p) in pins.iter().enumerate() {
+        if skip == Some(i) {
+            continue;
+        }
+        if p.src < src {
+            around.0 = (p.src, p.dst);
+        } else {
+            around.1 = (p.src, p.dst);
+            break;
+        }
+    }
+    around
+}
+
+/// Sets a marker by hand on the source's place `src`, where it sounds now; the one that is there already becomes the
+/// hand's. Returns its place in the list, `None` where there is no room for one.
+pub fn pin(edit: &mut ClipEdit, src: f64) -> Option<usize> {
+    if let Some(i) = (edit.pins.iter()).position(|p| (p.src - src).abs() < MIN_GAP) {
+        edit.pins[i].hand = true;
+        return Some(i);
+    }
+    let dst = edit.warped(src);
+    let (before, after) = beside(&edit.pins, src, None);
+    let fits = src - before.0 >= MIN_GAP
+        && after.0 - src >= MIN_GAP
+        && dst - before.1 >= MIN_GAP
+        && after.1 - dst >= MIN_GAP;
+    if !fits || edit.pins.len() >= MAX_ITEMS {
+        return None;
+    }
+    let i = edit.pins.partition_point(|p| p.src < src);
+    let hand = true;
+    edit.pins.insert(i, Pin { src, dst, hand });
+    Some(i)
+}
+
+/// Moves marker `index` to `dst`, as far as its neighbours let it, and makes it the hand's.
+pub fn move_pin(edit: &mut ClipEdit, index: usize, dst: f64) {
+    let Some(&p) = edit.pins.get(index) else {
+        return;
+    };
+    let (before, after) = beside(&edit.pins, p.src, Some(index));
+    let (low, high) = room(before, p.src, after);
+    let dst = if low < high {
+        dst.clamp(low, high)
+    } else {
+        p.dst
+    };
+    edit.pins[index] = Pin {
+        dst,
+        hand: true,
+        ..p
+    };
+}
+
+/// `TIGHTEN` and `SWING` at the plan's settings: every hit gets a marker that pulls it `tighten` of the way to the
+/// nearest line of `steps`; `swing` delays the off steps by up to a third of a step (1: triplets). Markers set by hand
+/// stay, and hits that would pass a neighbour, or bend a part more than [`MAX_BEND`], go without.
+pub fn tighten(edit: &mut ClipEdit, steps: Steps) {
+    edit.pins.retain(|p| p.hand);
+    let (t, swing) = (f64::from(edit.tighten), f64::from(edit.swing));
+    if (t <= 0.0 && swing <= 0.0) || !(steps.step.is_finite() && steps.step > 0.0) {
+        return;
+    }
+    let (hand, step) = (edit.clone(), steps.step);
+    // Each hit's place now and the line it is nearest to; of two at one line, the nearer one keeps it.
+    let mut hits: Vec<(f64, f64, f64)> = Vec::new();
+    for &src in edit.hits.iter().filter(|&&h| h > MIN_GAP) {
+        let now = hand.warped(src);
+        let line = (now / step).round();
+        match hits.last_mut() {
+            Some(last) if last.2 == line => {
+                if (now - line * step).abs() < (last.1 - line * step).abs() {
+                    *last = (src, now, line);
+                }
+            }
+            _ => hits.push((src, now, line)),
+        }
+    }
+    let mut last = (0.0, 0.0);
+    let mut by_hand = hand.pins.iter().map(|p| (p.src, p.dst)).chain([(1.0, 1.0)]);
+    let mut next = by_hand.next().unwrap_or((1.0, 1.0));
+    for (src, now, line) in hits {
+        while next.0 <= src + MIN_GAP && next.0 < 1.0 {
+            last = next;
+            next = by_hand.next().unwrap_or((1.0, 1.0));
+        }
+        let off = if line.rem_euclid(2.0) == 1.0 {
+            swing * step / 3.0
+        } else {
+            0.0
+        };
+        let dst = now + t * (line * step - now) + off;
+        let (low, high) = room(last, src, next);
+        if src - last.0 < MIN_GAP || next.0 - src < MIN_GAP || !(low..=high).contains(&dst) {
+            continue;
+        }
+        let i = edit.pins.partition_point(|p| p.src < src);
+        let hand = false;
+        edit.pins.insert(i, Pin { src, dst, hand });
+        last = (src, dst);
+        if edit.pins.len() >= MAX_ITEMS {
+            break;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The slices as (start, end) in hundredths, in playing order.
+    fn parts(edit: &ClipEdit) -> Vec<(i32, i32)> {
+        let h = |x: f64| (x * 100.0).round() as i32;
+        edit.slices.iter().map(|s| (h(s.start), h(s.end))).collect()
+    }
+
+    /// The plan holds what a file must hold too: nothing is mended.
+    fn whole(edit: &ClipEdit) {
+        let mut mended = edit.clone();
+        mended.mend();
+        assert_eq!(&mended, edit);
+    }
+
+    fn quarters() -> ClipEdit {
+        let mut edit = ClipEdit::default();
+        cut_at(&mut edit, &[0.5, 0.25, 0.75]);
+        edit
+    }
+
+    #[test]
+    fn a_new_cut_keeps_what_was_done_to_the_slices_that_start_where_they_did() {
+        let mut edit = quarters();
+        assert_eq!(parts(&edit), [(0, 25), (25, 50), (50, 75), (75, 100)]);
+        edit.slices[2].reverse = true;
+        cut_at(&mut edit, &[0.0, 0.1, 0.5, 0.500_01, 1.0, 7.0]);
+        assert_eq!(parts(&edit), [(0, 10), (10, 50), (50, 100)]);
+        assert!(edit.slices[2].reverse && !edit.slices[1].reverse);
+        whole(&edit);
+        cut_at(&mut edit, &[]);
+        assert_eq!(parts(&edit), [(0, 100)]);
+    }
+
+    #[test]
+    fn a_split_goes_to_a_line_near_the_middle_and_join_takes_it_back() {
+        let mut edit = quarters();
+        assert!(split(&mut edit, 1, Some(0.11)));
+        // 0.375 is the middle, 0.33 the line.
+        assert_eq!(parts(&edit)[1..3], [(25, 33), (33, 50)]);
+        whole(&edit);
+        assert_eq!(join(&mut edit, 1), Some(1));
+        assert_eq!(parts(&edit), parts(&quarters()));
+        // The last joins backwards.
+        assert_eq!(join(&mut edit, 3), Some(2));
+        assert_eq!(parts(&edit), [(0, 25), (25, 50), (50, 100)]);
+        // No line inside: the middle. A reversed slice's end plays first.
+        edit.slices[2].reverse = true;
+        assert!(split(&mut edit, 2, Some(0.5)));
+        assert_eq!(parts(&edit)[2..], [(75, 100), (50, 75)]);
+        whole(&edit);
+        // One slice alone joins nothing.
+        let mut one = ClipEdit::default();
+        cut_at(&mut one, &[]);
+        assert_eq!(join(&mut one, 0), None);
+        assert!(!split(&mut one, 5, None));
+    }
+
+    #[test]
+    fn a_cut_moves_between_its_neighbours_wherever_they_play() {
+        let mut edit = quarters();
+        assert_eq!(reorder(&mut edit, 1, 4), 3);
+        assert_eq!(parts(&edit), [(0, 25), (50, 75), (75, 100), (25, 50)]);
+        // Slice (50, 75) starts where (25, 50), now last, ends.
+        assert!(move_cut(&mut edit, 1, 0.6));
+        assert_eq!(parts(&edit), [(0, 25), (60, 75), (75, 100), (25, 60)]);
+        assert!(move_cut(&mut edit, 1, 0.99));
+        assert!(edit.slices[1].start < 0.75);
+        assert!(!move_cut(&mut edit, 0, 0.1), "the source's start");
+        whole(&edit);
+        assert_eq!(reorder(&mut edit, 3, 0), 0);
+        assert_eq!(reorder(&mut edit, 9, 0), 9);
+        whole(&edit);
+    }
+
+    #[test]
+    fn dice_keeps_the_downbeat_and_every_slice_and_is_the_seeds() {
+        let mut edit = ClipEdit::default();
+        cut_at(
+            &mut edit,
+            &(1..16).map(|i| f64::from(i) / 16.0).collect::<Vec<_>>(),
+        );
+        let before = edit.clone();
+        let mut seen = Vec::new();
+        for seed in 0..20 {
+            dice(&mut edit, seed);
+            whole(&edit);
+            assert!(edit.slices[0].is_plain() && edit.slices[0].start == 0.0);
+            assert_eq!(edit.slices.len(), 16);
+            assert_ne!(edit, before);
+            seen.push(edit.clone());
+        }
+        dice(&mut edit, 3);
+        assert_eq!(edit, seen[3]);
+        assert_ne!(seen[3], seen[4]);
+        // Slices of other lengths do not swap.
+        let mut edit = ClipEdit::default();
+        cut_at(&mut edit, &[0.1, 0.4]);
+        dice(&mut edit, 1);
+        assert_eq!(parts(&edit), [(0, 10), (10, 40), (40, 100)]);
+    }
+
+    #[test]
+    fn a_marker_starts_where_it_sounds_and_stays_between_its_neighbours() {
+        let mut edit = ClipEdit::default();
+        assert_eq!(pin(&mut edit, 0.5), Some(0));
+        assert_eq!(edit.pins[0].dst, 0.5);
+        move_pin(&mut edit, 0, 0.6);
+        assert_eq!(pin(&mut edit, 0.25), Some(0));
+        assert!((edit.pins[0].dst - 0.3).abs() < 1e-9);
+        assert_eq!(pin(&mut edit, 0.5), Some(1), "the one that is there");
+        // No further than the parts bend.
+        move_pin(&mut edit, 0, 0.9);
+        assert!(edit.pins[0].dst < edit.pins[1].dst);
+        whole(&edit);
+        assert_eq!(pin(&mut edit, 0.0), None);
+        assert_eq!(pin(&mut edit, 1.0), None);
+    }
+
+    #[test]
+    fn tighten_pulls_the_hits_to_the_lines_and_swing_delays_the_off_ones() {
+        let steps = Steps { step: 0.125 };
+        let mut edit = ClipEdit {
+            hits: vec![0.0, 0.13, 0.26, 0.27, 0.49, 0.9],
+            ..ClipEdit::default()
+        };
+        edit.tighten = 1.0;
+        tighten(&mut edit, steps);
+        let at = |e: &ClipEdit| e.pins.iter().map(|p| (p.src, p.dst)).collect::<Vec<_>>();
+        // 0.27 is a second hit at the line of 0.26.
+        assert_eq!(
+            at(&edit),
+            [(0.13, 0.125), (0.26, 0.25), (0.49, 0.5), (0.9, 0.875)]
+        );
+        whole(&edit);
+        // Half way; and again from where the hits are, not from where they were pulled.
+        edit.tighten = 0.5;
+        tighten(&mut edit, steps);
+        assert!((edit.warped(0.26) - 0.255).abs() < 1e-9);
+        // Swing alone: the off steps, a third of a step late.
+        (edit.tighten, edit.swing) = (0.0, 1.0);
+        tighten(&mut edit, steps);
+        assert!((edit.warped(0.13) - (0.13 + 0.125 / 3.0)).abs() < 1e-9);
+        assert!((edit.warped(0.26) - 0.26).abs() < 1e-9);
+        // The hand's marker stays, and the hits go from where it puts them.
+        (edit.tighten, edit.swing) = (0.0, 0.0);
+        tighten(&mut edit, steps);
+        assert!(edit.pins.is_empty());
+        let i = pin(&mut edit, 0.49).unwrap();
+        move_pin(&mut edit, i, 0.55);
+        edit.tighten = 1.0;
+        tighten(&mut edit, steps);
+        assert!((edit.warped(0.49) - 0.55).abs() < 1e-9);
+        assert_eq!(edit.pins.iter().filter(|p| p.hand).count(), 1);
+        whole(&edit);
+    }
+}

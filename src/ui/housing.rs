@@ -1,0 +1,346 @@
+//! The metal housing every editor and the rack stand in (`DESIGN.md`): a thin, massive frame with round upper corners and a
+//! light edge, its lower part the block with the tabs. Frame and block are one piece: they have one tone and no seam; the
+//! ruler, the grid and the modules lie in it as in a window. The rim over the window is the handle that pulls it.
+//!
+//! The app says each frame whether the housing is drawn ([`set`]); an editor's tab row ends in the two keys all of them have,
+//! `play this clip alone` and `close` ([`tail`]), whose taps the app takes from [`take`].
+
+use eframe::egui::{
+    Color32, Context, Id, Mesh, Painter, Pos2, Rect, Sense, Shape, Stroke, Ui, pos2, vec2,
+};
+
+use crate::icons::{IconId, draw_icon};
+use crate::metrics::Metrics;
+use crate::ui::UiCtx;
+use crate::ui::loop_band::{BandRow, LoopBand};
+use crate::ui::region::TimeRange;
+use crate::ui::timeline::RangeRuler;
+use crate::ui::widgets::{SnapTouch, gear, snap_touch};
+
+/// The frame's sides and its rim over the window, the outer and the inner corners, in U.
+const SIDE: f32 = 0.11;
+const RIM: f32 = 0.24;
+const OUTER: f32 = 0.42;
+const INNER: f32 = 0.26;
+/// How far over and under the rim a finger takes it, in U.
+const REACH: [f32; 2] = [0.45, 0.2];
+/// The two keys at the tab row's right end, in U.
+pub(crate) const TAIL_W: f32 = 3.5;
+/// The loop's and the time marks' rows over an editor's grid, in U.
+pub(crate) const LOOP_U: f32 = crate::ui::main_screen::deck::LOOP_U;
+pub(crate) const MARKS_U: f32 = crate::ui::main_screen::deck::MARKS_U;
+
+/// The rows at the top of every editor in the housing: the loop over the time marks, and left of them the grid's magnet.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Rows {
+    pub corner: Rect,
+    pub band: Rect,
+    pub marks: Rect,
+}
+
+/// The rows in an editor's top `strip` whose grid starts at `left`.
+pub(crate) fn rows(strip: Rect, left: f32, m: &Metrics) -> Rows {
+    let share = LOOP_U / (LOOP_U + MARKS_U);
+    let y = m.round_px(strip.top() + share * strip.height());
+    let time = strip.with_min_x(left);
+    Rows {
+        corner: strip.with_max_x(left),
+        band: time.with_max_y(y),
+        marks: time.with_min_y(y),
+    }
+}
+
+/// What a finger did on the rows ([`Head::show`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct HeadOut {
+    /// The loop, in the ruler's ticks: a new one, or none (a first drag taken back).
+    pub range: Option<Option<TimeRange>>,
+    /// The loop was tapped here: its menu is wanted.
+    pub menu: Option<Pos2>,
+    pub snap: Option<SnapTouch>,
+}
+
+/// The magnet of an editor's grid: the size it snaps to, whether it does, and whether it can be changed (the steps of a
+/// drum pattern cannot).
+#[derive(Clone, Copy)]
+pub(crate) struct Magnet<'a> {
+    pub text: &'a str,
+    pub on: bool,
+    pub fixed: bool,
+    pub ink: Color32,
+}
+
+/// The state of the rows in one editor.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Head {
+    band: LoopBand,
+}
+
+impl Head {
+    /// A finger holds the loop: the touch is not the editor's scroll.
+    pub fn busy(&self) -> bool {
+        self.band.busy()
+    }
+
+    /// Draws `rows` for the ruler `at` (its strip the marks) and takes their touches but the marks' own; a tap in the
+    /// empty loop row loops `whole`, the clip's content.
+    pub fn show(
+        &mut self,
+        ui: &mut Ui,
+        cx: &UiCtx,
+        (id, rows): (Id, Rows),
+        at: &RangeRuler,
+        whole: (f64, f64),
+        magnet: Magnet,
+    ) -> HeadOut {
+        let m = cx.m;
+        let mut out = HeadOut::default();
+        ui.painter()
+            .rect_filled(rows.corner, 0.0, gear::shade(cx, -0.3));
+        crate::ui::timeline::slim_marks(ui.painter(), rows.marks, at.axis, at.sig, cx);
+        let row = BandRow {
+            rect: rows.band,
+            axis: at.axis,
+            grid: at.grid,
+            sig: at.sig,
+            range: at.range,
+            ink: crate::ui::main_screen::deck::loop_ink(),
+            tap: (whole.1 >= whole.0 + 1.0).then_some(TimeRange {
+                start: whole.0 as u32,
+                end: whole.1 as u32,
+            }),
+            named: false,
+        };
+        let band = self.band.show(ui, id.with("loop"), &row, cx);
+        if band.cleared {
+            out.range = Some(None);
+        }
+        if let Some(range) = band.range {
+            out.range = Some(Some(range));
+        }
+        out.menu = band.menu;
+        // The magnet sits in a trough of the housing.
+        let cell = rows.corner;
+        let seat = cell.shrink2(vec2(m.u(0.09), m.u(0.08)));
+        gear::glass(ui.painter(), cx, seat, m.u(0.2));
+        if !magnet.fixed {
+            out.snap = snap_touch(ui, id.with("snap"), cell, cx);
+        }
+        let face = (magnet.text, magnet.on, magnet.ink);
+        let lit = seat.shrink(m.u(0.03));
+        crate::ui::main_screen::deck::magnet_key(ui, cx, lit, face);
+        out
+    }
+}
+
+/// What the app says about this frame's housing.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct State {
+    /// The editors stand in it.
+    pub on: bool,
+    /// The clip shown plays alone.
+    pub solo: bool,
+}
+
+/// What the keys of a tab row asked for in this frame.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Asked {
+    pub solo: bool,
+    pub close: bool,
+}
+
+pub(crate) fn set(ctx: &Context, state: State) {
+    ctx.data_mut(|d| d.insert_temp(Id::new("housing"), state));
+}
+
+pub(crate) fn state(ctx: &Context) -> State {
+    ctx.data(|d| d.get_temp(Id::new("housing")))
+        .unwrap_or_default()
+}
+
+pub(crate) fn take(ctx: &Context) -> Asked {
+    ctx.data_mut(|d| d.remove_temp(Id::new("housing asked")))
+        .unwrap_or_default()
+}
+
+/// The housing's one tone, the same from its rim to its foot.
+pub(crate) fn metal(cx: &UiCtx) -> Color32 {
+    gear::shade(cx, 0.02)
+}
+
+/// The window in the housing `outer`; it is open at the bottom, where the block or the transport follows.
+pub(crate) fn inner(outer: Rect, m: &Metrics) -> Rect {
+    let side = m.round_px(m.u(SIDE));
+    let top = m.round_px(outer.top() + m.u(RIM)).min(outer.bottom());
+    Rect::from_min_max(
+        pos2(outer.left() + side, top),
+        pos2(outer.right() - side, outer.bottom()),
+    )
+}
+
+/// What the housing leaves open in `inner`: down to the block the editor drew in this frame ([`block_at`]).
+pub(crate) fn window(ctx: &Context, inner: Rect) -> Rect {
+    let block = ctx.data_mut(|d| {
+        let id = Id::new("housing block");
+        let block = d.get_temp::<Rect>(id);
+        d.remove::<Rect>(id);
+        block
+    });
+    match block {
+        Some(block) if block.top() > inner.top() && block.left() <= inner.left() + 1.0 => {
+            inner.with_max_y(block.top().min(inner.bottom()))
+        }
+        Some(block) if block.left() > inner.left() => inner.with_max_x(block.left()),
+        _ => inner,
+    }
+}
+
+/// The editor's block (its tabs and page) lies here: the lower part of the housing, its metal the frame's.
+pub(crate) fn block_at(painter: &Painter, cx: &UiCtx, block: Rect) {
+    painter.rect_filled(block, 0.0, metal(cx));
+    (painter.ctx()).data_mut(|d| d.insert_temp(Id::new("housing block"), block));
+}
+
+/// Where a finger takes the rim of `outer`.
+pub(crate) fn rim(outer: Rect, m: &Metrics) -> Rect {
+    let y = outer.top() - m.u(REACH[0])..=outer.top() + m.u(RIM + REACH[1]);
+    Rect::from_x_y_ranges(outer.x_range(), y)
+}
+
+/// The housing's body under everything in it: what lies behind it shows beside its round corners.
+pub(crate) fn body(painter: &Painter, cx: &UiCtx, outer: Rect) {
+    let m = cx.m;
+    let r = m.u(OUTER).min(outer.height());
+    let round = eframe::egui::CornerRadius {
+        nw: r.round().min(255.0) as u8,
+        ne: r.round().min(255.0) as u8,
+        sw: 0,
+        se: 0,
+    };
+    // Its shadow on what it stands over.
+    for k in 1..=4 {
+        let up = outer.with_min_y(outer.top() - m.u(0.05) * k as f32);
+        painter.rect_filled(up, round, Color32::from_black_alpha(26));
+    }
+    painter.rect_filled(outer, round, metal(cx));
+}
+
+/// The housing's edges over everything in it: the window's round corners, the light along its outer edge and the groove
+/// to take it by. `window`: what the housing leaves open ([`inner`], down to the block).
+pub(crate) fn edges(painter: &Painter, cx: &UiCtx, outer: Rect, window: Rect, held: bool) {
+    let m = cx.m;
+    let r = m.u(INNER);
+    if window.height() > 2.0 * r {
+        for (corner, dir) in [
+            (window.left_top(), vec2(1.0, 1.0)),
+            (window.right_top(), vec2(-1.0, 1.0)),
+            (window.left_bottom(), vec2(1.0, -1.0)),
+            (window.right_bottom(), vec2(-1.0, -1.0)),
+        ] {
+            painter.add(corner_piece(corner, dir * r, metal(cx)));
+        }
+        let dark = Stroke::new(m.t() * 0.6, gear::shade(cx, -0.55));
+        painter.rect_stroke(window, r, dark, eframe::egui::StrokeKind::Inside);
+    }
+    // The light runs up the left side, round both corners and down the right one, and fades on the way down.
+    let o = m.u(OUTER).min(outer.height() / 2.0);
+    let line = m.t() * 0.45;
+    let path = outer_edge(outer.shrink(line / 2.0), o);
+    painter.add(Shape::line(
+        path,
+        Stroke::new(line, Color32::from_white_alpha(62)),
+    ));
+    let rim = inner(outer, m).top();
+    let mid = pos2(outer.center().x, (outer.top() + rim) / 2.0);
+    let grip = Rect::from_center_size(mid, vec2(m.u(1.4), m.u(0.09)));
+    let ink = if held { 0.8 } else { 0.0 };
+    let dark = gear::mix(
+        gear::shade(cx, -0.55),
+        cx.theme.colors.text.to_color32(),
+        ink,
+    );
+    painter.rect_filled(grip, grip.height() / 2.0, dark);
+    let lit = grip.translate(vec2(0.0, m.t() * 0.5));
+    painter.line_segment(
+        [
+            lit.left_bottom() + vec2(m.u(0.05), 0.0),
+            lit.right_bottom() - vec2(m.u(0.05), 0.0),
+        ],
+        Stroke::new(m.t() * 0.35, Color32::from_white_alpha(40)),
+    );
+}
+
+/// The outer edge of `rect` from its left foot over the top to its right foot, its corners of radius `r`.
+fn outer_edge(rect: Rect, r: f32) -> Vec<Pos2> {
+    const ARC: usize = 8;
+    let mut path = vec![rect.left_bottom()];
+    for (centre, from) in [
+        (rect.left_top() + vec2(r, r), std::f32::consts::PI),
+        (rect.right_top() + vec2(-r, r), 1.5 * std::f32::consts::PI),
+    ] {
+        for k in 0..=ARC {
+            let a = from + std::f32::consts::FRAC_PI_2 * k as f32 / ARC as f32;
+            path.push(centre + r * vec2(a.cos(), a.sin()));
+        }
+    }
+    path.push(rect.right_bottom());
+    path
+}
+
+/// The metal between the sharp corner of a window at `at` and its round one, whose centre lies `to` from it.
+fn corner_piece(at: Pos2, to: eframe::egui::Vec2, color: Color32) -> Shape {
+    const ARC: usize = 8;
+    let centre = at + to;
+    let mut mesh = Mesh::default();
+    // A hair over the sharp corner, so that nothing of the window shows along the frame.
+    let over = vec2(to.x.signum(), to.y.signum()) * 0.5;
+    mesh.colored_vertex(at - over, color);
+    for k in 0..=ARC {
+        let a = std::f32::consts::FRAC_PI_2 * k as f32 / ARC as f32;
+        let p = centre - vec2(to.x * a.cos(), to.y * a.sin());
+        mesh.colored_vertex(p, color);
+    }
+    for k in 1..=ARC as u32 {
+        mesh.add_triangle(0, k, k + 1);
+    }
+    Shape::mesh(mesh)
+}
+
+/// The trough at the right end of a tab row, `bar` its row: play this clip alone, and close. Returns the trough's left edge,
+/// where the name's room ends.
+pub(crate) fn tail(ui: &mut Ui, cx: &UiCtx, bar: Rect, ink: Color32) -> f32 {
+    let m = cx.m;
+    let seat = bar.with_min_x(bar.right() - m.u(TAIL_W).min(bar.width() * 0.4));
+    gear::glass(ui.painter(), cx, seat, m.u(0.24));
+    let keys = gear::key_rects(seat.shrink(m.u(0.04)), &[1.0, 1.0]);
+    let (play, close) = (keys[0], keys[1]);
+    let solo = state(ui.ctx()).solo;
+    let mut asked = Asked::default();
+    let sense = Sense::click();
+    let key = crate::ui::focus::interact(ui, play, Id::new("editor_solo"), sense);
+    crate::ui::tooltip::tip(ui, play, "Play this clip alone", None);
+    crate::haptics::pressed(ui.ctx(), &key, crate::haptics::Kind::Key);
+    gear::key_face(ui, cx, &key, play, (solo, ink));
+    let icon = if solo { IconId::Stop } else { IconId::Play };
+    let tone = if solo { ink } else { gear::ink(cx, 0.85) };
+    draw_icon(ui.painter(), play, icon, tone, 0.62, m);
+    asked.solo = key.clicked();
+    let key = crate::ui::focus::interact(ui, close, Id::new("editor_close"), sense);
+    crate::ui::tooltip::tip(ui, close, "Close the editor", None);
+    crate::haptics::pressed(ui.ctx(), &key, crate::haptics::Kind::Key);
+    gear::key_face(ui, cx, &key, close, (false, ink));
+    draw_icon(
+        ui.painter(),
+        close,
+        IconId::ChevronDown,
+        gear::ink(cx, 0.85),
+        0.8,
+        m,
+    );
+    asked.close = key.clicked();
+    if asked != Asked::default() {
+        ui.ctx()
+            .data_mut(|d| d.insert_temp(Id::new("housing asked"), asked));
+    }
+    seat.left()
+}
