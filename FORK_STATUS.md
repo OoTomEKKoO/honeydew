@@ -34,6 +34,9 @@ Alle zehn Punkte der Liste „FREIGEGEBEN“ (unten bei Build 2) sind gebaut, Bi
 - CI zu `a5b23ba`: alles grün.
 - **SLICE, Fade-Stellen, Halten-Zoom (Panel 3):** passt alles.
 - **Rack-Kopf:** Schatten **ganz weg**; die Namen fahren einfach sauber unter die Kante (gilt sinngemäß auch für den Mixer, wo ein Schatten beim Scrollen erscheint).
+- **Gesamt:** flüssig und stabil.
+- **Mixer groß:** Module als **kleine Geräte** (Metallfront, Lampe, Mini-Anzeige). **Namensschilder:** drei Arten zeigen (Band in Mulde, dunkle Anzeige, graviert mit Farbstreifen).
+- **PLAN nächster Build:** alle Verbesserungen oben + **Theme-Editor**. Einfach, aber tiefgreifend, viele Möglichkeiten, und **immer stimmig: man darf keinen unrealistischen Mist erzeugen können**. Vielseitige, abwechslungsreiche fertige Themes zum Anpassen, vielleicht **Materialien** für die Gehäuseflächen, schön und nicht übertrieben. Bestehende Themes bleiben; **„Session Gray“ ist schlecht** (ganz weiß, kaum Kontrast) und muss neu. **Alles zuerst als PNG, bauen erst nach „so bauen“.**
 
 ## GEHÄUSE-BUILD 2 (26.12., „Ja, so bauen“) – Vorgänger, mit der Rückmeldung dazu
 
