@@ -50,6 +50,7 @@ Alle zehn Punkte der Liste „FREIGEGEBEN“ (unten bei Build 2) sind gebaut, Bi
   - **Browser (85):** sieht sehr gut aus. **Welle immer in der entsprechenden Farbe und wieder links, rechts der Name, daneben der Stern.** Filter im Gehäuse ist gut, aber zu allgemein: es braucht wieder **Kick, Snare usw.** Die **Startseite ist jetzt komisch**, neu zeichnen.
   - **Bewegung (86):** ja, **überall so** (nur die Liste wird kürzer, beim Schließen sinkt alles als ein Stück hinter die Leiste).
   - **Farben (87):** passt so, Auswahl wie im Sequencer. **Später** im Theme-Browser dieselbe Palette in anderen Voreinstellungen (Neon, Comic …), aber **immer nur eine Palette für die ganze App, nie gemischt**.
+- **ENTWÜRFE Runde 2, 89–93** (`draw35.py` = Baukasten, `draw36/37.py` = Blätter): 89 zwölf massive Themes in vier Richtungen (Finish nur als Licht: matt, satin, fein gebürstet; Leisten, Knöpfe, Kappen mit eigenem Ton), 90 Mixer auf 15,85 U / Einrastpunkt / ganz (Fader wachsen bis zur vollen Länge, dann kommt das Rack hinter der Leiste hervor), 91 Modul-Symbole mit Farbe nach Art, 92 Browser, 93 Theme-Editor mit vier Seiten. Gezeigt, Antworten stehen aus. **Noch nichts gebaut.**
 
 ## GEHÄUSE-BUILD 2 (26.12., „Ja, so bauen“) – Vorgänger, mit der Rückmeldung dazu
 
