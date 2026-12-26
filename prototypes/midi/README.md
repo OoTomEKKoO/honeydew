@@ -29,3 +29,4 @@ Nur Bilder, nichts davon ist in der App. `python3 draw.py`, dann `node shoot.js`
 
 ## Runde nach Build 2 (26.12., `draw22.py` bis `draw24.py`)
 - `69_tasten.png`: eingeschaltete Tasten in vier Arten. `70_hoehen.png`: wo die Editoren einrasten. `71_wellen.png`: Wellenformen mit mehr Charakter. `72_parts.png`: Parts immer in ihrer Farbe.
+- `73_wellen_fein.png`, `74_browser.png` (`draw25.py`): drei Feinheiten der Balken, Browser mit drei Schubladen. `75_mixer.png`, `76_tempo.png` (`draw26.py`): Mixer halb und ganz offen, Tempo-Menü als Platte von unten.

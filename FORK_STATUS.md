@@ -36,6 +36,7 @@ Alles aus A und B (Liste im nächsten Abschnitt) ist gebaut. APK: Actions-Lauf 5
 - **Wort „Gehäuse-Theme“:** Sagt der Besitzer künftig „Gehäuse-Theme“, meint er: Etwas sieht aus wie ein Fremdkörper und folgt nicht unserem Metall-Gehäuse-Design; anpassen.
 - **Tasten (eingeschaltet):** mehrere Varianten zeichnen, im Gehäuse-Theme bleiben.
 - **PLAN nächster Build:** alle Verbesserungen oben + **Mixer im Gehäuse** + **Tempo-Menü** + **Browser komplett**. Alles zuerst als Bilder, bauen erst nach „so bauen“.
+- **Antworten zu den Bildern 69–72:** Tasten **A Hinterleuchtet**. Höhen (Bild 70) **passen**. Wellen: **noch feiner, ohne Helligkeit nach Klang**, dunkler Hintergrund gut; feinere Stufen im Vergleich zeigen (Bild 73). Parts: **B Beschriftungsband**.
 
 ## GEHÄUSE-BUILD (26.12., vom Besitzer mit „dann komplett alles so durch bauen“ freigegeben) – Vorgänger, mit der Rückmeldung dazu
 
