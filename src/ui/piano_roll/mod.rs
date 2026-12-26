@@ -1230,6 +1230,12 @@ impl PianoRoll {
         Rows { light, lit, root }
     }
 
+    /// A row's height in U, for the tests.
+    #[cfg(test)]
+    pub(crate) fn row_height(&self) -> f32 {
+        self.row_u
+    }
+
     /// The next frame fits the view to the notes again (on half the view, a closed editor opens fitted afresh).
     pub fn refit(&mut self) {
         self.scroll = None;

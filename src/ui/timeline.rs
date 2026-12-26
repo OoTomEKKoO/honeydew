@@ -759,9 +759,9 @@ impl RangeSelect {
         };
         let painter = ui.painter_at(at.strip);
         if self.banded {
-            let color = at
-                .ink
-                .gamma_multiply(if moving.is_some() { 0.3 } else { 0.14 });
+            // The loop is yellow everywhere, whatever the track's colour.
+            let ink = crate::ui::main_screen::deck::loop_ink();
+            let color = ink.gamma_multiply(if moving.is_some() { 0.3 } else { 0.14 });
             painter.rect_filled(rect, 0.0, color);
             return;
         }

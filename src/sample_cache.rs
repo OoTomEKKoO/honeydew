@@ -1616,7 +1616,7 @@ pub fn reader(files: &ProjectFiles) -> impl Fn(&ContentPath) -> Option<Vec<u8>> 
 
 /// The bundled member our own `@R@Built-in/<rel>` names (either separator), `None` without one: no bundle, or no such
 /// member ([`crate::content::Bundle::read`]).
-fn bundled(factory: &crate::content::Factory, path: &ContentPath) -> Option<Vec<u8>> {
+pub(crate) fn bundled(factory: &crate::content::Factory, path: &ContentPath) -> Option<Vec<u8>> {
     let rel = built_in(path)?.replace('\\', "/");
     factory
         .bundle

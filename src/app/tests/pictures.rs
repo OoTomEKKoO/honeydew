@@ -433,10 +433,12 @@ fn an_opened_song_keeps_the_drum_editors_layout_on_its_side() {
 fn a_drum_editor_let_go_near_its_height_takes_it_back() {
     for below in [false, true] {
         let mut r = rig();
+        // The classic look's ribbon and panel; the housing's rim has its own test below.
+        r.app.settings.theme = 0;
+        r.app.theme = r.app.settings.theme();
         r.app.settings.clip_editor_below = below;
         song(&mut r);
         drums(&mut r);
-        r.screen = vec2(860.0, 1880.0);
         for _ in 0..30 {
             r.frame(vec![]);
         }
@@ -458,6 +460,12 @@ fn a_drum_editor_let_go_near_its_height_takes_it_back() {
                 }
             };
             r.press(from);
+            eprintln!(
+                "DBG {from:?} {} {:?} {:?}",
+                top(r),
+                r.app.main_screen.split,
+                r.app.main_screen.fitted.map(|f| f.1)
+            );
             for i in 1..=60 {
                 r.drag_to(from + vec2(0.0, to * i as f32 / 60.0));
             }
@@ -564,4 +572,79 @@ fn the_rack_is_written_as_pictures() {
         r.screen = vec2(1880.0, 860.0);
         open(r, true);
     });
+}
+
+/// The housing's rim pulls an editor: its own height holds it again, a pull to the bottom closes it, and on the way down
+/// and on every opening its rows keep their height, with no frame of giant notes.
+#[test]
+fn a_housed_editor_is_pulled_by_its_rim_and_opens_fitted() {
+    let mut r = rig();
+    song(&mut r);
+    r.screen = vec2(860.0, 1880.0);
+    r.app.navigate(Nav::Edit(2));
+    let settle = |r: &mut Rig| {
+        for _ in 0..40 {
+            r.frame(vec![]);
+        }
+    };
+    settle(&mut r);
+    let rim = |r: &Rig| {
+        let id = egui::Id::new("editor_rim");
+        r.ctx.read_response(id).expect("the rim").rect.center()
+    };
+    let row = |r: &Rig| {
+        let rolls = &r.app.slots.piano_roll.rolls;
+        rolls.values().next().expect("a roll").row_height()
+    };
+    let pull = |r: &mut Rig, by: f32, fitted: f32| {
+        let from = rim(r);
+        r.press(from);
+        for i in 1..=40 {
+            r.drag_to(from + vec2(0.0, by * i as f32 / 40.0));
+            assert_eq!(row(r), fitted, "the rows keep their height");
+        }
+        r.release(from + vec2(0.0, by));
+    };
+    let (home, fitted, u) = (rim(&r).y, row(&r), r.app.u_px);
+    pull(&mut r, 3.0 * u, fitted);
+    settle(&mut r);
+    assert!(rim(&r).y > home + 2.0 * u);
+    let back = home - rim(&r).y + 0.4 * u;
+    pull(&mut r, back, fitted);
+    settle(&mut r);
+    assert!((rim(&r).y - home).abs() < 1.5, "{} {home}", rim(&r).y);
+    // Down to the bottom it closes; opened again it is fitted from its first frame on.
+    pull(&mut r, 1880.0 - home - 3.0 * u, fitted);
+    settle(&mut r);
+    assert!(matches!(r.app.nav.view, View::Playlist));
+    r.app.navigate(Nav::Edit(2));
+    for frame in 0..40 {
+        r.frame(vec![]);
+        assert!(
+            (row(&r) - fitted).abs() < 0.02,
+            "{frame}: {} {fitted}",
+            row(&r)
+        );
+    }
+    assert!((rim(&r).y - home).abs() < 1.5);
+}
+
+/// The editors with a loop set, which runs to the screen's edge, and the views that stand between the plate and the bar.
+#[test]
+fn loops_and_the_other_views_are_written_as_pictures() {
+    let looped = |r: &mut Rig| {
+        for c in [1, 2] {
+            r.app.song.channels[c].lanes[0].clips[0].loop_len_beats = 2.0;
+        }
+        r.app.song.play_loop = Some((256, 9000));
+    };
+    shot("app_loop_roll", |r| {
+        looped(r);
+        r.app.navigate(Nav::Edit(2));
+    });
+    shot("app_loop_drums", |r| {
+        looped(r);
+        r.app.navigate(Nav::Edit(1));
+    });
+    shot("app_mixer", |r| r.app.navigate(Nav::Show(View::Mixer)));
 }

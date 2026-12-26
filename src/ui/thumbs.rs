@@ -8,7 +8,13 @@ use std::sync::Arc;
 /// How many columns an outline has.
 pub(crate) const COLUMNS: usize = 32;
 
-/// A file's outline, each column's peak from 0 to 255 of the loudest, and its length in seconds.
+/// What is this much quieter than the loudest frame at a file's end is silence: the outline stops before it, so that a short
+/// hit with a long tail is no line.
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+const SILENCE: f32 = 0.02;
+
+/// A file's outline, each column's peak from 0 to 255 of the loudest (quiet ones lifted, as the ear has them), and its
+/// length in seconds.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Thumb {
     pub peaks: [u8; COLUMNS],
@@ -18,21 +24,28 @@ pub(crate) struct Thumb {
 impl Thumb {
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     fn of(data: &honeydew_audio::sample::SampleData) -> Self {
-        let frames = data.left.len();
+        let sides = || {
+            [Some(&data.left), data.right.as_ref()]
+                .into_iter()
+                .flatten()
+        };
+        let top = (sides().flat_map(|s| s.iter())).fold(0.0_f32, |p, v| p.max(v.abs()));
+        let heard = |s: &[f32]| s.iter().rposition(|v| v.abs() > top * SILENCE);
+        let frames = sides().filter_map(|s| heard(s)).max().map_or(0, |i| i + 1);
         let mut peaks = [0.0_f32; COLUMNS];
         for (i, peak) in peaks.iter_mut().enumerate() {
             let at = |k: usize| k * frames / COLUMNS;
-            for side in [Some(&data.left), data.right.as_ref()]
-                .into_iter()
-                .flatten()
-            {
-                *peak = (side[at(i)..at(i + 1)].iter()).fold(*peak, |p, v| p.max(v.abs()));
+            for side in sides() {
+                // A file shorter than the outline has its frames in several columns.
+                let to = at(i + 1).max(at(i) + 1).min(side.len());
+                let part = side.get(at(i)..to).unwrap_or_default();
+                *peak = part.iter().fold(*peak, |p, v| p.max(v.abs()));
             }
         }
         let loudest = peaks.iter().copied().fold(1e-6, f32::max);
         Self {
-            peaks: peaks.map(|p| (p / loudest * 255.0).round() as u8),
-            seconds: frames as f32 / data.sample_rate.max(1) as f32,
+            peaks: peaks.map(|p| ((p / loudest).powf(0.7) * 255.0).round() as u8),
+            seconds: data.left.len() as f32 / data.sample_rate.max(1) as f32,
         }
     }
 }
@@ -80,7 +93,7 @@ mod worker {
     use super::Thumb;
 
     /// A larger file has no outline: it would take the worker seconds and the phone its memory.
-    const LARGEST: u64 = 16 << 20;
+    const LARGEST: u64 = 32 << 20;
     /// How many rows wait at the most, and how many outlines are kept.
     const WAITING: usize = 48;
     const KEPT: usize = 8000;
@@ -96,7 +109,17 @@ mod worker {
 
     pub(super) static STATE: LazyLock<Mutex<State>> = LazyLock::new(Mutex::default);
 
-    fn read(path: &Path) -> Option<Arc<Thumb>> {
+    pub(super) fn read(path: &Path) -> Option<Arc<Thumb>> {
+        // One of ours is no file: it lies in the app's own pack, or is made by code.
+        if let Some(ours) = crate::content::content_path(path) {
+            let factory = crate::content::factory();
+            let key = crate::sample_cache::SampleKey::of_path(&ours);
+            let mut samples = crate::sample_cache::SampleCache::default();
+            samples.load_sample(key.clone(), false, &|p| {
+                crate::sample_cache::bundled(factory, p)
+            });
+            return samples.get(&key).map(|data| Arc::new(Thumb::of(&data)));
+        }
         if std::fs::metadata(path).ok()?.len() > LARGEST {
             return None;
         }
@@ -150,10 +173,23 @@ mod tests {
             meta: Default::default(),
         };
         let thumb = Thumb::of(&data);
-        assert_eq!((thumb.peaks[0], thumb.peaks[COLUMNS - 1]), (255, 128));
+        assert_eq!((thumb.peaks[0], thumb.peaks[COLUMNS - 1]), (255, 157));
         assert_eq!(thumb.seconds, 2.0);
         assert_eq!(length(thumb.seconds), "2.00 s");
         assert_eq!(length(75.0), "1:15");
+    }
+
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn our_own_sounds_have_an_outline() {
+        use crate::ui::main_menu::library::SongLibrary;
+        let factory = crate::content::factory();
+        let loops = std::path::Path::new(crate::content::ROOT).join("Loops");
+        let files = factory.list(Some(&loops)).unwrap();
+        let file = files.iter().find(|e| !e.is_folder).unwrap();
+        let thumb = worker::read(&file.path).expect("an outline");
+        assert!(thumb.peaks.iter().filter(|p| **p > 40).count() > 4);
+        assert!(thumb.seconds > 0.0);
     }
 
     #[test]
