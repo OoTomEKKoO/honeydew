@@ -14,7 +14,8 @@ Vor jedem neuen Bild und jeder UI-Änderung lesen. Der Besitzer nennt den Drum-E
 8. **Feste Plätze** (Muskelgedächtnis): gleiche Aufgabe, gleiche Stelle in jedem Editor. Keine zweite Leiste, die von selbst aufklappt. Keine Funktion verlieren.
 
 9. **Transportleiste bleibt fest unten.** Nur Spielflächen (Klaviatur, Pads) liegen darunter und schieben sie hoch. Editoren, Mixer, Rack und Browser setzen oben auf ihr auf.
-10. **Rahmen:** Jeder Editor hat einen dünnen, massiven Metallrahmen mit runden oberen Ecken und Lichtkante, unten schließt er bündig an die Transportleiste an. Nicht dick, nicht klobig. Der Rahmen oben ist zugleich der Griff zum Ziehen.
+10. **Rahmen:** Jeder Editor hat einen dünnen, massiven Metallrahmen mit runden oberen Ecken und Lichtkante, unten schließt er bündig an die Transportleiste an. Nicht dick, nicht klobig. Der Rahmen oben ist zugleich der Griff zum Ziehen. **Rahmen und Block (auch zugeklappt) sind ein Stück Metall ohne Naht**; Loop, Lineal und Raster liegen darin wie in einem Fenster.
+11. **Loop ist immer gelb** (Band, Griffe und das Wort LOOP), in jedem Bildschirm. An beiden Enden sitzt ein kleiner Griff mit Rillen, breit genug für den Finger; die Trefferfläche ist größer als das Bild.
 
 ## Aufbau von oben nach unten
 Kopfplatte → Parts (schmal) → Loop (schmal) → Lineal (schmal) → Raster → Editor (wenn offen) → Transportplatte → Klaviatur oder Pads (wenn offen).
@@ -29,4 +30,4 @@ Editor: Loop → Lineal → Raster → Block (Reiterzeile, Knobs, eine Tastenrei
 | Editor, links neben Loop und Lineal | Magnet mit Rasterwert des Clips |
 | Reiterzeile des Blocks, rechts | Name, Clip allein anhören, Editor schließen |
 | Block, Reiter | 1 Klang, 2 Timing, 3 Einzelheiten |
-| Block, Knobs | Lautstärke, Pan, Pitch, Länge/Tempo, Shift/Fade in, Hold/Human/Fade out |
+| Block, Knobs | Lautstärke, Pan, Pitch, Länge/Tempo, Shift, Hold/Human (Audio: Feld MODE, Fades sind Punkte auf der Welle) |
