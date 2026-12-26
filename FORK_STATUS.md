@@ -26,6 +26,10 @@ Arbeitsregeln und die Architektur; diese Datei den Stand. Nach jedem Schritt hie
 - **Clips in der Playlist:** Balken und Clip-Tasten gut; die **Griffe am Clip-Ende** sollen besser zum Hardware-Design passen.
 - **Browser:** Wellen sind überall da; die **Ordner-Felder** sollen wie echte Metall-Teile aussehen.
 - **Querformat:** nicht getestet. **Gesamteindruck (flüssig, stabil?):** nicht beantwortet.
+- **PLAN (Besitzer, 26.12.): „Alles in einer APK“** – erst alle Bilder zu B abstimmen, dann A und B zusammen bauen, nichts vorher.
+  - **A (ohne Bilder):** feste Höhe aller Editoren (Verdacht: offenes Keyboard lässt zu wenig Platz, `fit_housed` springt auf 0), Einrasten mit Klick, Block öffnen schiebt den Editor nach oben, Transport wackelt nicht, Play ohne Glow, BPM in die Kopfplatte, Taste EDITOR im Transport, Solo = S, Parts färben das Raster nicht, Spurname im Rack mittig, Ticks und Einrasten beim Scrollen, Slices weniger empfindlich. **Editor öffnen schließt das Keyboard.**
+  - **B (erst Bilder):** Material/Lichtkante Transport–Editor, matte Farben überall, Parts, Clip-Griffe, Browser-Ordner als Metall, Fades, WARP mit eingebauter Lupe, **Settings im Metallplatten-Look**.
+  - **Danach zeichnen:** Mixer und Browser im Gehäuse.
 
 Maßstab: `DESIGN.md` und die Bilder `prototypes/midi/` 42–51. APK-Lauf: siehe `STAENDE.md` bzw. Actions; Rückmeldung des Besitzers offen.
 - **Neu im Code:** Kopfplatte und Transport `src/ui/main_screen/deck.rs`; Gehäuse (Rahmen, Rand, Fenster, Reiter-Ende, gemeinsame Loop-Zeile `Head`) `src/ui/housing.rs`; Rack `Chrome::housed`, `housed_head` in `src/ui/rack.rs`; Höhe aller Editoren `split::HOME_SHARE`, Rack halb `Regions::rack_half`; Ziehen am Rand `split::pull`.
