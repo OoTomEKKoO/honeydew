@@ -15,6 +15,14 @@ Alle zehn Punkte der Liste „FREIGEGEBEN“ (unten bei Build 2) sind gebaut, Bi
 - **Browser:** `preset_picker.rs` (`Drawer`, `start_page`, `factory_page`), `modules_browser/look.rs`.
 - **Danach (erst Bilder):** EQ/Comp im Mixer, klarerer Audio-Ablauf, Theme-Editor; Universal-Osc, Ultimate Sampler (ersetzt Slicer), Sting als MIDI-Effekt; Vibration insgesamt neu bewerten; GENERATE zuletzt.
 
+### Rückmeldung zu Build 3 (26.12., Freitext, Rest per Fragen-Panel; noch NICHT gebaut, erst Plan abstimmen)
+- **Browser, Höhe ziehen:** Samples laden währenddessen sprunghaft nach (schlecht). Beim langsamen Verkleinern schieben sich die Dinge unten über und in den Player, unrealistische Überlappung.
+- **Editor, Höhe ziehen:** ähnlicher Konflikt mit dem Lineal des Rasters.
+- **Einrasten/Vibration:** im Audio-Editor top, in den anderen Editoren nicht so gut. Im Mixer Vibration gut, aber es **springt am Magnetpunkt stark hin und her**.
+- **Mixer:** schick. Aber: (1) beim Verstellen der Lautstärke **hängen die Pegel manchmal fest**. (2) **Ganz hochgezogen geht die Optik gar nicht:** Modulvorschauen sind nur Text, nicht wie im Gehäuse. (3) Modul öffnen aus dem Mixer ist cool, aber das Rack scrollt noch sichtbar zum Modul, während es aufgeht: es soll **schon mit dem Modul im Fokus öffnen**. (4) Greifpunkt zum Herunterziehen im Vollbild zu klein, greift nicht zuverlässig (optisch gut). (5) **Namensschilder** wirken unrealistisch und fügen sich nicht ein.
+- **Farben:** keine Neonfarben mehr, nur die matte Palette mit verschiedenen Farben und Tönungen; die alten Farben stehen noch zur Auswahl.
+- **Clip:** Das Wiederholen-/Loop-Symbol sitzt manchmal nicht im Clip-Kopf, sondern ragt darüber hinaus.
+
 ## GEHÄUSE-BUILD 2 (26.12., „Ja, so bauen“) – Vorgänger, mit der Rückmeldung dazu
 
 Alles aus A und B (Liste im nächsten Abschnitt) ist gebaut. APK: Actions-Lauf 51953841722 (`bc4b6b1`); Rückmeldung des Besitzers offen. Bilder der echten App: `target/preview/app_*.png`, `browser_*`, `menu_settings*`.
