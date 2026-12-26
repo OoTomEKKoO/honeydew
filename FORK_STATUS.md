@@ -15,6 +15,10 @@ Arbeitsregeln und die Architektur; diese Datei den Stand. Nach jedem Schritt hie
 - **Transport:** passt; Play-Dreieck: **Glow weg, nur grün**. Auf den frei werdenden Platz eine Taste **EDITOR**, die den aktuellen Editor öffnet oder schließt.
 - **Parts/Loop/Lineal:** passt; Parts (Sections) wirken fremd, sie sollen **das Raster nicht färben**, nur oben sitzen.
 - **KEYS:** passt; Fehler: Zieht man den Transport über die halbe Höhe (über einen Track), wird er plötzlich etwas schmaler und springt an einem Punkt hin und her.
+- **Rahmen:** super. **FEHLER: Alle Editoren öffnen im Vollbild statt auf der gemeinsamen angenehmen Höhe** (Audio immer Vollbild), auch per Doppeltipp; das leichte Einrasten beim Ziehen (Drums) scheint weg. Öffnet man unten den Block (Reiter), soll sich das Drum-Fenster **mit nach oben schieben**.
+- **Material:** Zwischen Transport und Editor sieht man einen Unterschied, als wäre es nicht dasselbe Metall; die Lichtkante wirkt nicht echt. Es soll überall wie echte Hardware aussehen.
+- **Piano Roll:** passt. Die kleine Solo-Taste sieht wie Play aus: lieber ein **S**.
+- **Drums:** passt. Die **gedämpften matten Farben** der Drums sollen überall gelten (Timeline-Clips, alles mit Spurfarbe), Neon raus, trotzdem genug Farben zur Auswahl.
 
 Maßstab: `DESIGN.md` und die Bilder `prototypes/midi/` 42–51. APK-Lauf: siehe `STAENDE.md` bzw. Actions; Rückmeldung des Besitzers offen.
 - **Neu im Code:** Kopfplatte und Transport `src/ui/main_screen/deck.rs`; Gehäuse (Rahmen, Rand, Fenster, Reiter-Ende, gemeinsame Loop-Zeile `Head`) `src/ui/housing.rs`; Rack `Chrome::housed`, `housed_head` in `src/ui/rack.rs`; Höhe aller Editoren `split::HOME_SHARE`, Rack halb `Regions::rack_half`; Ziehen am Rand `split::pull`.
