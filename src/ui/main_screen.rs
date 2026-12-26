@@ -679,6 +679,8 @@ pub struct MainScreen {
     /// `clipEditorBelow` was on (and the view not the mixer) as the last frame was laid out: turning it off closes the
     /// editor that showed below, whatever the panel's state (the app sets it).
     pub below_wanted: bool,
+    /// The open editor had the phone on its side as the last frame was laid out (the app sets it).
+    pub was_side: bool,
     /// While an automation clip is open: its draw mode and its stepped style (the app sets it every frame), for the
     /// transport's pen; `None` otherwise, which hides it.
     pub pen: Option<(bool, bool)>,

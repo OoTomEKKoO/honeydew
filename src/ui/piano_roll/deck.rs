@@ -185,9 +185,7 @@ impl PianoRoll {
         if !self.shape.as_ref().is_some_and(kept) {
             self.shape = None;
         }
-        let mut room = block::area(page, m);
-        let keys = block::row(&mut room, block::KEYS_H, m);
-        let knobs = block::row(&mut room, block::KNOBS_H, m);
+        let (knobs, keys) = block::parts(block::area(page, m), m);
         let none = !events.iter().any(|e| note(e).is_some()) || self.recording;
 
         // What a finger asks of the notes: a new shape, and whether it let go.

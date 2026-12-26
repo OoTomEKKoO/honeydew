@@ -14,6 +14,8 @@ use crate::ui::{UiCtx, housing};
 pub(crate) const KNOBS_H: f32 = 3.4;
 pub(crate) const KEYS_H: f32 = 1.6;
 pub(crate) const GAP: f32 = 0.1;
+/// From how many times its height on a row of knobs or keys is cut in two.
+const TWO: f32 = 1.65;
 /// A tab's width, in U.
 const TAB_W: f32 = 3.8;
 /// The page's padding, in U.
@@ -118,8 +120,16 @@ impl Block {
                 bar.y_range(),
             );
             full_name(ui.painter(), cx, room, label, ink);
+            ui.data_mut(|d| d.remove::<(String, Color32)>(label_id()));
+        } else {
+            ui.data_mut(|d| d.insert_temp(label_id(), (label.to_owned(), ink)));
         }
     }
+}
+
+/// Where the tabs of a block at the side leave its label for the page ([`keys`]).
+fn label_id() -> Id {
+    Id::new("block label")
 }
 
 /// The room of a page's parts in `page`.
@@ -133,6 +143,40 @@ pub(crate) fn row(room: &mut Rect, h: f32, m: &Metrics) -> Rect {
     let row = room.with_min_y(top);
     room.max.y = top - m.u(GAP);
     row
+}
+
+/// A page's two parts in its `room`: the knobs and the keys under them. On a phone on its side, whose page is tall and
+/// narrow, both stand in two rows ([`cells`]) and fill it.
+pub(crate) fn parts(mut room: Rect, m: &Metrics) -> (Rect, Rect) {
+    let tall = room.height() >= m.u(TWO * KNOBS_H + 2.0 * KEYS_H + GAP);
+    let keys = row(&mut room, if tall { 2.0 * KEYS_H } else { KEYS_H }, m);
+    let knobs = match tall {
+        true => Rect::from_center_size(
+            room.center(),
+            vec2(room.width(), room.height().min(m.u(2.6 * KNOBS_H))),
+        ),
+        false => row(&mut room, KNOBS_H, m),
+    };
+    (knobs, keys)
+}
+
+/// The cells of `weights` in `rect`: one row, or two where it is as tall as two rows of `h` U and there are many.
+pub(crate) fn cells(rect: Rect, weights: &[f32], h: f32, m: &Metrics) -> Vec<Rect> {
+    if weights.len() < 4 || rect.height() < m.u(TWO * h) {
+        return gear::key_rects(rect, weights);
+    }
+    let n = weights.len().div_ceil(2);
+    let half = rect.center().y;
+    let rows = [rect.with_max_y(half), rect.with_min_y(half)];
+    (weights.chunks(n).zip(rows))
+        .flat_map(|(row, rect)| {
+            // A row with a place left keeps the width of the other's cells.
+            let all: Vec<f32> = (row.iter().copied().chain(std::iter::repeat(1.0)))
+                .take(n)
+                .collect();
+            gear::key_rects(rect, &all).into_iter().take(row.len())
+        })
+        .collect()
 }
 
 /// The window over the rows, `draw`n in its room while it is tall enough; it fades before it is too low to work in.
@@ -179,7 +223,7 @@ pub(crate) fn knobs(
 ) -> Turned {
     let mut out = Turned::default();
     let turning = id.with("turning");
-    let cells = gear::key_rects(rect, &vec![1.0; knobs.len()]);
+    let cells = cells(rect, &vec![1.0; knobs.len()], KNOBS_H, cx.m);
     let mut held = false;
     for (k, (knob, cell)) in knobs.iter().zip(cells).enumerate() {
         let c = Control {
@@ -254,7 +298,25 @@ pub(crate) fn keys(
     let gap = cx.m.u(0.08);
     let weights: Vec<f32> = keys.iter().map(|k| k.weight).collect();
     let mut tapped = None;
-    for (k, (key, cell)) in keys.iter().zip(gear::key_rects(rect, &weights)).enumerate() {
+    let cells = cells(rect, &weights, KEYS_H, cx.m);
+    // The place left in the second row says what is shown, as the tabs' row does on a phone held upright.
+    if let [first, .., last] = cells[..]
+        && last.top() > first.top()
+        && last.right() < rect.right() - 1.0
+        && let Some((label, ink)) = ui.data(|d| d.get_temp::<(String, Color32)>(label_id()))
+    {
+        let room = Rect::from_min_max(last.right_top(), rect.right_bottom()).shrink(cx.m.u(0.15));
+        gear::label(
+            ui.painter(),
+            cx,
+            room,
+            Align2::CENTER_CENTER,
+            &label,
+            10,
+            ink,
+        );
+    }
+    for (k, (key, cell)) in keys.iter().zip(cells).enumerate() {
         let face = cell.shrink2(vec2(gap, gap));
         if self::key(ui, cx, (id.with(key.name), face), key, ink).clicked() {
             haptics::fine(ui.ctx());

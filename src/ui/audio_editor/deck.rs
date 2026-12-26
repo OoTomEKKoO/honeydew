@@ -93,13 +93,7 @@ impl AudioEditor {
     /// has not come yet (its tab was tapped in this frame) has none.
     fn page(&mut self, ui: &mut Ui, cx: &UiCtx, (id, rect): (Id, Rect), row: Row, ink: Color32) {
         let m = cx.m;
-        let mut room = block::area(rect, m);
-        // The rows stand in the middle of a page with room to spare (a phone on its side).
-        let rows = m.u(block::KNOBS_H + block::KEYS_H + block::GAP);
-        let spare = ((room.height() - rows) / 2.0).max(0.0);
-        room.max.y -= spare;
-        let foot = block::row(&mut room, block::KEYS_H, m);
-        let turn = block::row(&mut room, block::KNOBS_H, m);
+        let (turn, foot) = block::parts(block::area(rect, m), m);
         let keys = |ui: &mut Ui, name: &str, rect: Rect, ctls: &[(Ctl, Key)]| {
             let keys: Vec<Key> = ctls.iter().map(|c| c.1).collect();
             block::keys(ui, cx, (id.with(name), rect), &keys, ink).map(|(k, at)| (ctls[k].0, at))
@@ -195,8 +189,9 @@ impl AudioEditor {
             if ctl != Ctl::All {
                 return Some(ctl);
             }
-            let k = (0..foot_keys.len())
-                .find(|&k| gear::key_rects(foot, &vec![1.0; foot_keys.len()])[k].contains(at));
+            let k = (0..foot_keys.len()).find(|&k| {
+                block::cells(foot, &vec![1.0; foot_keys.len()], block::KEYS_H, m)[k].contains(at)
+            });
             match k.map_or("", |k| foot_keys[k].1.name) {
                 "M" => self.desk.set_mute = Some(!self.desk.muted),
                 // The song's, not the clip's.

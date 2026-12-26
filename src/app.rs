@@ -2710,6 +2710,11 @@ impl HoneydewApp {
                     (self.slots.piano_roll.rolls.values_mut()).for_each(|roll| roll.refit());
                     self.slots.audio_editor.editor.refit();
                 }
+                // The phone was turned with an editor open: its view belongs to the other shape, and is fitted afresh.
+                if std::mem::replace(&mut self.main_screen.was_side, side) != side && styled {
+                    (self.slots.piano_roll.rolls.values_mut()).for_each(|roll| roll.refit());
+                    self.slots.audio_editor.editor.refit();
+                }
                 if let Some(h) = block_h.filter(|_| split_open && app.settings.half_open_editors) {
                     match styled {
                         true => split.fit_housed(h, view_rect, &metrics),
