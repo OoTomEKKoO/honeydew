@@ -23,6 +23,9 @@ Arbeitsregeln und die Architektur; diese Datei den Stand. Nach jedem Schritt hie
 - **Audio, SLICE/WARP:** Erkennung viel zu empfindlich (sofort sehr viele Slices). WARP ist nicht eindeutig zu bedienen und muss **einfacher** werden, mit Hardware-Gefühl. Die **Lupe** ist nützlich, sieht aber komisch aus und schwebt plötzlich frei: anders lösen.
 - **Audio, Licht/Raster:** passt.
 - **Fades:** funktionieren, sind aber zu kompliziert. Jeder Clip soll einfache, saubere, fein einstellbare Fades haben, die nicht wie Fremdkörper wirken; gerade bei Slices übersichtlich (Klicks vermeiden). **Überarbeiten.**
+- **Clips in der Playlist:** Balken und Clip-Tasten gut; die **Griffe am Clip-Ende** sollen besser zum Hardware-Design passen.
+- **Browser:** Wellen sind überall da; die **Ordner-Felder** sollen wie echte Metall-Teile aussehen.
+- **Querformat:** nicht getestet. **Gesamteindruck (flüssig, stabil?):** nicht beantwortet.
 
 Maßstab: `DESIGN.md` und die Bilder `prototypes/midi/` 42–51. APK-Lauf: siehe `STAENDE.md` bzw. Actions; Rückmeldung des Besitzers offen.
 - **Neu im Code:** Kopfplatte und Transport `src/ui/main_screen/deck.rs`; Gehäuse (Rahmen, Rand, Fenster, Reiter-Ende, gemeinsame Loop-Zeile `Head`) `src/ui/housing.rs`; Rack `Chrome::housed`, `housed_head` in `src/ui/rack.rs`; Höhe aller Editoren `split::HOME_SHARE`, Rack halb `Regions::rack_half`; Ziehen am Rand `split::pull`.
