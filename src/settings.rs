@@ -1271,6 +1271,7 @@ mod tests {
                 "classicTextDialog",
                 "clipEditorBelow",
                 "continuousScroll",
+                "deckLayout",
                 "demoSongsVersion",
                 "editorRibbonShift",
                 "enableAnimations",

@@ -60,6 +60,8 @@ pub(super) fn rig_on(screen: egui::Vec2, lane: usize) -> Rig {
     crate::fonts::install(&rig.ctx);
     rig.screen = screen;
     (rig.app.settings.ui_scale, rig.app.settings.theme) = (160, 9);
+    // The panel keeps the classic look's height.
+    rig.app.settings.deck_layout = true;
     rig.app
         .files
         .keep_user_file(Path::new("My Samples/loop.wav"), drum_loop(&HITS));

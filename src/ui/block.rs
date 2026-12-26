@@ -88,11 +88,13 @@ impl Block {
             false => gear::plate(ui.painter(), cx, whole, m.u(0.3)),
         }
         let mut bar = split.bar.shrink2(vec2(m.u(0.2), m.u(0.12)));
-        if housed && !self.frame.side {
+        // On its side too: the editor has no rim to pull there, so the close key is the way back.
+        if housed {
             bar.max.x = housing::tail(ui, cx, bar, ink) - m.u(0.05);
         }
         let n = names.len() as f32;
         let keys_w = match self.frame.side {
+            true if housed => bar.width() - m.u(0.1),
             true => bar.width() - m.u(SIDE_KEYS),
             false => (bar.width() * if housed { 0.72 } else { 0.6 })
                 .min(m.u(if housed { 3.7 } else { TAB_W }) * n),

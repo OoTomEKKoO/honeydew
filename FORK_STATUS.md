@@ -5,6 +5,15 @@ Arbeitsregeln und die Architektur; diese Datei den Stand. Nach jedem Schritt hie
 `FORK_ARCHIV.md` (nur bei Bedarf lesen). Stand: 19.12. (Tag 15), Rücksprung `ae807c6`.
 
 
+## GEHÄUSE-BUILD (26.12., vom Besitzer mit „dann komplett alles so durch bauen“ freigegeben) – ZUERST LESEN
+
+Maßstab: `DESIGN.md` und die Bilder `prototypes/midi/` 42–51. APK-Lauf: siehe `STAENDE.md` bzw. Actions; Rückmeldung des Besitzers offen.
+- **Neu im Code:** Kopfplatte und Transport `src/ui/main_screen/deck.rs`; Gehäuse (Rahmen, Rand, Fenster, Reiter-Ende, gemeinsame Loop-Zeile `Head`) `src/ui/housing.rs`; Rack `Chrome::housed`, `housed_head` in `src/ui/rack.rs`; Höhe aller Editoren `split::HOME_SHARE`, Rack halb `Regions::rack_half`; Ziehen am Rand `split::pull`.
+- Das neue Aussehen gilt, wenn `sheet::styled(cx)` wahr ist (in der App immer; Tests messen das klassische Layout, wenn `roomy_menus` aus ist). Beim ersten Start setzt `Settings::take_deck` die Höhen einmal neu.
+- **Entfallen, Funktion am neuen Ort:** zweite Transportzeile (alles in Kopfplatte/MAP/Rack-Kopf), EDITOR-Schalter (Editoren stehen immer auf dem Transport), SOLO = Play-Taste in der Reiterzeile, Level/Pan/Speed-Kurven unter MORE. GENERATE hat keinen Reiter mehr, der Code bleibt (Seite 3).
+- **Fehler behoben:** riesige Noten (Zoomgrenze aus negativer Höhe, `scroller::Axis::clamp_zoom`), Striche statt Wellen im Browser (mitgelieferte Sounds sind keine Dateien, `thumbs.rs`), fehlende Clip-Tasten.
+- **Noch nicht im Gehäuse gezeichnet:** Mixer, Browser. Danach: Audio-Workflow, EQ/Comp im Mixer, Theme-Editor, GENERATE zuletzt.
+
 ## ÜBERGABE Tag 16 (22.12.) – Gruppen + Audio-Inspektor, Stand und was der Besitzer will
 
 **Branch** `claude/elegant-hopper-7ava93`, letzter Code-Commit `3615677` (Build 3a), danach nur Doku. Alles gepusht. **Letzte APK:** Actions-Lauf 50670024702 (Artifact `honeydew-android-debug`; enthält Gruppen 2c + Audio 3a). Tests/Clippy/wasm waren grün; auf dem Handy getestet wurde nur das Folgende (Rückmeldung des Besitzers).
