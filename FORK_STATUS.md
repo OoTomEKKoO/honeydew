@@ -7,6 +7,8 @@ Arbeitsregeln und die Architektur; diese Datei den Stand. Nach jedem Schritt hie
 
 ## GEHÄUSE-BUILD (26.12., vom Besitzer mit „dann komplett alles so durch bauen“ freigegeben) – ZUERST LESEN
 
+**Stand 26.12. nachts:** Code fertig und gepusht (`bb307bf`), lokal alles grün (4911 Tests, Audio- und Integrationstests, Clippy, wasm). **APK fehlt noch:** GitHub meldet „Actions has been disabled for this repository“ (letzter Lauf war 25.12., 22:44 UTC). Der Besitzer muss Actions in den Repo-Einstellungen wieder erlauben; danach `android-debug.yml` und `ci.yml` starten, Link melden, Feedback-Panels.
+
 Maßstab: `DESIGN.md` und die Bilder `prototypes/midi/` 42–51. APK-Lauf: siehe `STAENDE.md` bzw. Actions; Rückmeldung des Besitzers offen.
 - **Neu im Code:** Kopfplatte und Transport `src/ui/main_screen/deck.rs`; Gehäuse (Rahmen, Rand, Fenster, Reiter-Ende, gemeinsame Loop-Zeile `Head`) `src/ui/housing.rs`; Rack `Chrome::housed`, `housed_head` in `src/ui/rack.rs`; Höhe aller Editoren `split::HOME_SHARE`, Rack halb `Regions::rack_half`; Ziehen am Rand `split::pull`.
 - Das neue Aussehen gilt, wenn `sheet::styled(cx)` wahr ist (in der App immer; Tests messen das klassische Layout, wenn `roomy_menus` aus ist). Beim ersten Start setzt `Settings::take_deck` die Höhen einmal neu.
