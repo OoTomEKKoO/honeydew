@@ -29,6 +29,15 @@ Bilder 88–93 in `prototypes/midi`, alles gebaut. APK: Actions-Lauf 52020436318
 - **Play-Taste im Browser:** optische Reaktion umkehren (außer dem grünen Symbol).
 - **Session Gray** mit der Palette: „sieht wirklich unglaublich gut aus“.
 
+**Panels zu Build 4:**
+- Öffnungshöhe, Einrasten, Schließen, Drum-Editor: **passt** (nur Mixer siehe oben). Mixer-Griff gut; **Pegel der anderen Spuren hängen noch kurz, wenn man den MASTER-Fader bewegt**.
+- Modul öffnen aus dem Mixer passt. **Das alte Leuchten um das Modul im Fokus beim Rack-Scrollen kann weg.** Rack-Kopf passt.
+- **Namensschilder:** Mulde leicht dicker. **Symbole:** gut, Einzelnes kommt später.
+- **Track-Einstellungen:** das Menü zum Zuweisen der Farbe ist noch das alte, an Design und Palette anpassen.
+- **Browser:** Filter, Ziehen, Player passen. **Stern schwer treffbar** (Fingerfläche größer). **Große Schubladen der Startseite** wirken falsch, weil die schwarze Kante unten dicker ist.
+- **Themes / Editor:** Rückmeldung später; Session Gray „sehr sehr nice“, Editor passt.
+- **Doppeltipp-Reset** fehlt noch bei den Fade-Griffen oben auf der **SLICE-Seite** des Audio-Editors.
+
 ## GEHÄUSE-BUILD 3 (26.12.) – Vorgänger, mit der Rückmeldung dazu
 
 Alle zehn Punkte der Liste „FREIGEGEBEN“ (unten bei Build 2) sind gebaut, Bilder 69–80 in `prototypes/midi`. APK: Actions-Lauf 51993990517 (`f006081`); Rückmeldung des Besitzers offen.
