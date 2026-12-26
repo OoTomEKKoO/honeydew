@@ -1,7 +1,7 @@
 # Gestaltungsregeln (Maßstab: der Drum-Editor)
 
 Vor jedem neuen Bild und jeder UI-Änderung lesen. Der Besitzer nennt den Drum-Editor „so gut gelungen“; alles andere sieht aus wie er.
-(Status 26.12.: Regeln 1 bis 8 folgen aus dem Drum-Editor und seinen Antworten. Die Plätze unten sind ein Vorschlag, noch nicht freigegeben.)
+(Status 26.12.: Regeln 1 bis 10 folgen aus dem Drum-Editor und seinen Antworten. Die Plätze unten sind ein Vorschlag, noch nicht freigegeben.)
 
 ## Bauteile
 1. **Platte:** graues, mattes Metall, von Rand zu Rand, leicht gerundete Ecken. Jede Leiste ist eine Platte. Nichts schwebt frei darüber.
@@ -13,8 +13,11 @@ Vor jedem neuen Bild und jeder UI-Änderung lesen. Der Besitzer nennt den Drum-E
 7. **Schrift:** Großbuchstaben für Tasten, nie überlappend. Name der Sache rechts auf der Platte in Spurfarbe.
 8. **Feste Plätze** (Muskelgedächtnis): gleiche Aufgabe, gleiche Stelle in jedem Editor. Keine zweite Leiste, die von selbst aufklappt. Keine Funktion verlieren.
 
+9. **Transportleiste bleibt fest unten.** Nur Spielflächen (Klaviatur, Pads) liegen darunter und schieben sie hoch. Editoren, Mixer, Rack und Browser setzen oben auf ihr auf.
+10. **Rahmen:** Jeder Editor hat einen dünnen, massiven Metallrahmen mit runden oberen Ecken und Lichtkante, unten schließt er bündig an die Transportleiste an. Nicht dick, nicht klobig. Der Rahmen oben ist zugleich der Griff zum Ziehen.
+
 ## Aufbau von oben nach unten
-Kopfplatte → Parts (schmal) → Loop (schmal) → Lineal (schmal) → Raster → Transportplatte → Klaviatur, Pads oder Editor.
+Kopfplatte → Parts (schmal) → Loop (schmal) → Lineal (schmal) → Raster → Editor (wenn offen) → Transportplatte → Klaviatur oder Pads (wenn offen).
 Editor: Loop → Lineal → Raster → Block (Reiterzeile, Knobs, eine Tastenreihe).
 
 ## Plätze (Vorschlag)
