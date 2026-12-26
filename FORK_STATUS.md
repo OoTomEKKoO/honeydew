@@ -7,7 +7,7 @@ Arbeitsregeln und die Architektur; diese Datei den Stand. Nach jedem Schritt hie
 
 ## GEHÄUSE-BUILD 2 (26.12., „Ja, so bauen“) – ZUERST LESEN
 
-Alles aus A und B (Liste im nächsten Abschnitt) ist gebaut. APK: Actions-Lauf zum letzten Code-Commit; Rückmeldung des Besitzers offen. Bilder der echten App: `target/preview/app_*.png`, `browser_*`, `menu_settings*`.
+Alles aus A und B (Liste im nächsten Abschnitt) ist gebaut. APK: Actions-Lauf 51953841722 (`bc4b6b1`); Rückmeldung des Besitzers offen. Bilder der echten App: `target/preview/app_*.png`, `browser_*`, `menu_settings*`.
 - **Metall:** `gear::metal/grain/sheen/joint/front` in `src/ui/widgets/gear.rs`; Farben `theme::MATTE`, `matte_swatch`, `RECORD_MATTE`.
 - **Editor-Höhe:** `Split::fit_housed`, `Slots::fit_height` + `page_h`; Öffnen schließt die Klaviatur und klappt den Block zu (`src/app.rs`, `opening`, `fold_blocks`). Ursache des Vollbild-Fehlers: die offene Klaviatur ließ zu wenig Platz.
 - **Audio-Editor:** Zeilen FADE und HITS `audio_editor/rows.rs`, Halten-Zoom `fine.rs`; Fade-Kurven `song/fades.rs` (als Form der Hüllkurvenpunkte, Chunk `HDSh` jetzt auch für Audio), Slice-Fades in `clip_edit.rs` (Anhang an `HDWp`), Treffer `slicer::Onsets::clear`.
