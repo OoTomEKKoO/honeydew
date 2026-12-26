@@ -15,3 +15,5 @@ Nur Bilder, nichts davon ist in der App. `python3 draw.py`, dann `node shoot.js`
 - `9_schlank.png`: Lineal und Loop in einem Streifen, Doppeltipp öffnet ohne Block, EDIT ohne Diagramm, GENERATE enger.
 - `10_transport.png`: drei Vorschläge für die Transportleiste (A Punkte-Menü, B wischen, C passt sich an).
 - `11_audio.png`: Audio-Editor mit Raster, Fades als Kurvenpunkten und Licht; Balken-Wellenform in der Timeline.
+- `12_transport.png` (`draw7.py`): zweite Runde Transport. D = jede Taste wohnt, wo sie wirkt; E = eine Ansichts-Taste; F = Text-Reiter.
+- `13_hochschieben.png`: ein geöffneter Block schiebt alles nach oben, das Raster bleibt gleich hoch.
