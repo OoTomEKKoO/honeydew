@@ -32,6 +32,8 @@ Alle zehn Punkte der Liste „FREIGEGEBEN“ (unten bei Build 2) sind gebaut, Bi
 - **Browser, Aufbau:** Schatten des Players geht bis ganz an den Rand, obwohl die Ecken rund sind (unecht). **Unter den Filtern scrollen Samples einfach durch:** oben dieselbe saubere Gehäusekante wie unten. **Tasten unten (SELECT, SORT, NEW FOLDER, Menü) nach oben in den Kopf integrieren**, dann ist der Player ganz unten.
 - **Haptik:** Doppeltipp-Reset bei **allen Knobs** überall spürbar; **Doppeltipp auf einen Fade setzt ihn zurück**; Haptik auch für die Fade-Griffe. Ob die Fades jetzt an der richtigen Stelle sitzen, blieb unbeantwortet.
 - CI zu `a5b23ba`: alles grün.
+- **SLICE, Fade-Stellen, Halten-Zoom (Panel 3):** passt alles.
+- **Rack-Kopf:** Schatten **ganz weg**; die Namen fahren einfach sauber unter die Kante (gilt sinngemäß auch für den Mixer, wo ein Schatten beim Scrollen erscheint).
 
 ## GEHÄUSE-BUILD 2 (26.12., „Ja, so bauen“) – Vorgänger, mit der Rückmeldung dazu
 
