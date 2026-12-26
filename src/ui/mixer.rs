@@ -82,6 +82,9 @@ pub struct MixerState {
     peak: Peak,
     /// What the mixer in the housing asks of the app, which takes it.
     pub asked: Option<housed::Asked>,
+    /// Where the last frame drew the controls in the housing, for the tests.
+    #[cfg(test)]
+    pub(crate) placed: Vec<((usize, NodeId), Rect)>,
     /// The height the mixer has over the song while it stands in the housing. The host sets it.
     pub home: Option<f32>,
 }

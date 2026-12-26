@@ -882,3 +882,94 @@ fn the_mixer_and_the_tempo_are_written_as_pictures() {
     }
     picture(&mut r, "app_tempo");
 }
+
+/// A finger works the mixer in the housing: its fader, its keys, the row of strips and the rim's keys; and it pulls the
+/// tempo's scale.
+#[test]
+fn a_finger_works_the_mixer_and_the_tempos_scale() {
+    let mut r = rig();
+    song(&mut r);
+    for _ in 0..8 {
+        let mut c = r.app.song.channels[3].clone();
+        c.id = 40 + r.app.song.channels.len() as i32;
+        r.app.song.channels.push(c);
+    }
+    let settle = |r: &mut Rig| (0..40).for_each(|_| r.frame(vec![]));
+    r.app.navigate(Nav::Show(View::Mixer));
+    settle(&mut r);
+    // The ids are the classic mixer's: (channel, param) in the view's.
+    let find = |r: &Rig, i: usize, leaf: u32| {
+        let all = r.app.slots.mixer.placed.iter();
+        let mut of = all.filter(|p| p.0 == (i, leaf));
+        of.next().map(|p| p.1)
+    };
+    let fader = find(&r, 2, 0).expect("a fader");
+    let unity = r.app.song.channels[2].params.0[0];
+    let u = r.app.u_px / r.ctx.pixels_per_point();
+    let cap = egui::pos2(fader.right() - 0.6 * u, fader.center().y);
+    r.press(cap);
+    for k in 1..=5 {
+        r.drag_to(cap + vec2(0.0, k as f32 * 0.6 * u));
+    }
+    r.release(cap + vec2(0.0, 3.0 * u));
+    settle(&mut r);
+    let level = r.app.song.channels[2].params.0[0];
+    assert!(level < unity - 0.1, "{unity} {level}");
+    let mute = find(&r, 2, 2).expect("M");
+    r.click(mute.center());
+    r.frame(vec![]);
+    assert!(r.app.song.channels[2].params.0[2] > 0.5);
+    // A tap on the name makes the track the current one, and a sideways pull there slides the row.
+    let place = find(&r, 1, 1).expect("the pan").center() - vec2(0.0, 2.0 * u);
+    r.click(place);
+    settle(&mut r);
+    assert_eq!(r.app.selected_channel, 1);
+    r.press(place + vec2(8.0 * u, 0.0));
+    for k in 1..=10 {
+        r.drag_to(place + vec2((8.0 - 0.8 * k as f32) * u, 0.0));
+    }
+    r.release(place);
+    assert!(
+        r.app.slots.mixer.scroll > 4.0 * u,
+        "{}",
+        r.app.slots.mixer.scroll
+    );
+    settle(&mut r);
+    // The master stands still.
+    assert!(find(&r, 0, 0).is_some_and(|m| m.left() < 1.0 * u));
+    r.app.slots.mixer.asked = Some(crate::ui::mixer::housed::Asked::Close);
+    r.frame(vec![]);
+    assert_eq!(r.app.nav.view, View::Playlist);
+    settle(&mut r);
+
+    r.app.navigate(Nav::Open(Overlay::TempoEditor));
+    settle(&mut r);
+    let scale = r
+        .ctx
+        .read_response(egui::Id::new("tempo_editor").with("scale"));
+    let at = scale.expect("the scale").rect.center();
+    let (was, steps) = (r.app.song.tempo_bpm, r.app.history.steps());
+    r.press(at);
+    for k in 1..=6 {
+        r.drag_to(at - vec2(0.55 * u * k as f32, 0.0));
+    }
+    r.release(at - vec2(3.3 * u, 0.0));
+    settle(&mut r);
+    let now = r.app.song.tempo_bpm;
+    assert!(now > was + 6.0 && now < was + 12.0, "{was} {now}");
+    assert_eq!(r.app.history.steps(), steps + 1);
+    let key = |r: &Rig, name: &str| {
+        let key = r
+            .ctx
+            .read_response(egui::Id::new("tempo_editor").with(name));
+        key.expect("a key").rect.center()
+    };
+    let minus = key(&r, "-10");
+    r.click(minus);
+    settle(&mut r);
+    assert!((r.app.song.tempo_bpm - (now - 10.0)).abs() < 1.0);
+    let close = key(&r, "close");
+    r.click(close);
+    settle(&mut r);
+    assert!(r.app.nav.overlays.is_empty());
+}

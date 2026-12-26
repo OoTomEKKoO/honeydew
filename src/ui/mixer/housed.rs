@@ -143,6 +143,8 @@ pub fn show_housed(
     });
     let racks = modules_h(rect.height(), home, m);
 
+    #[cfg(test)]
+    state.placed.clear();
     let mut changes = Vec::new();
     for &i in &master {
         let strip = body.with_max_x(body.left() + m.u(MASTER_W));
@@ -342,6 +344,12 @@ fn draw_strip(
         gear: true,
         ..Control::new(base.with((i, leaf)), r, "", color, default)
     };
+    #[cfg(test)]
+    state.placed.extend([
+        ((i, FADER), parts.fader_touch(m)),
+        ((i, KNOB), parts.pan),
+        ((i, MUTE), parts.keys.with_max_x(parts.keys.center().x)),
+    ]);
     let mut changed = Vec::new();
     if parts.pan.is_positive() {
         let c = Control {
