@@ -37,6 +37,8 @@ Alle zehn Punkte der Liste „FREIGEGEBEN“ (unten bei Build 2) sind gebaut, Bi
 - **Gesamt:** flüssig und stabil.
 - **Mixer groß:** Module als **kleine Geräte** (Metallfront, Lampe, Mini-Anzeige). **Namensschilder:** drei Arten zeigen (Band in Mulde, dunkle Anzeige, graviert mit Farbstreifen).
 - **PLAN nächster Build:** alle Verbesserungen oben + **Theme-Editor**. Einfach, aber tiefgreifend, viele Möglichkeiten, und **immer stimmig: man darf keinen unrealistischen Mist erzeugen können**. Vielseitige, abwechslungsreiche fertige Themes zum Anpassen, vielleicht **Materialien** für die Gehäuseflächen, schön und nicht übertrieben. Bestehende Themes bleiben; **„Session Gray“ ist schlecht** (ganz weiß, kaum Kontrast) und muss neu. **Alles zuerst als PNG, bauen erst nach „so bauen“.**
+- **Rack-Höhe (Nachtrag):** Beim Öffnen muss es genau so hoch stehen, dass **ein Modul perfekt zu sehen** ist; magnetische Höhen erst beim Höherziehen, nie beim ersten Öffnen. Ursache: `src/ui/main_screen.rs` `rack_half` nimmt immer `HOME_SHARE` (63 %), dazu merkt sich `rack_half_open` „ganz offen“.
+- **ENTWÜRFE 81–88** (`prototypes/midi`, gezeichnet mit `draw29.py` = Baukasten mit Themes/Materialien, `draw30–34.py` = Blätter): 81 Mixer mit kleinen Geräten, 82 drei Namensschilder, 83 zwölf Themes, 84 Theme-Editor, 85 Browser, 86 Bewegung beim Ziehen/Schließen, 87 16 Farben, 88 Rack-Höhe. Gezeigt, Antworten stehen noch aus. **Noch nichts gebaut.**
 
 ## GEHÄUSE-BUILD 2 (26.12., „Ja, so bauen“) – Vorgänger, mit der Rückmeldung dazu
 
