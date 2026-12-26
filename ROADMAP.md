@@ -17,6 +17,7 @@ Reihenfolge: Osc, dann Sampler, dann Sting.
 
 ## Als Nächstes (Stand 25.12.)
 Piano Roll, GENERATE und Audio-Editor sind gebaut und warten auf den Handy-Test. Danach, jeweils erst Bilder: Mixer mit EQ/Comp und Kanalzug, Theme-Editor.
+**Ganz ans Ende verschoben (Besitzer, 26.12.):** GENERATE im Piano Roll. Der Code (`piano_roll/ideas.rs`, `generate_page.rs`) bleibt verwahrt, wird aber aus der Oberfläche genommen, bis die Grundlagen stimmen.
 
 ## Noch offen aus der Abstimmung (24.12., Artefakt `2f6df103`), Kurzfassung der Antworten
 - **1 Drums (ja):** Pads statt Waben, aber Lösung für mehr als 8 Sounds; Step-Raster kaum erkennbar, flach und leblos. **2 Neue-Spur-Menü (ja). 3 Leerer Clip öffnet groß (ja). (1 bis 3 gebaut am 25.12.)**
