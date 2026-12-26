@@ -241,6 +241,7 @@ impl SoundFontPicker {
                 mark: None,
                 accent: None,
                 file: None,
+                sign: None,
             })
             .collect()
         });

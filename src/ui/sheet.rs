@@ -16,7 +16,7 @@ use crate::ui::widgets::gear;
 use crate::ui::{UiCtx, anim, focus};
 
 /// Lanes and what goes in and out of them.
-const LANES: Color32 = Color32::from_rgb(0x58, 0x92, 0xc4);
+const LANES: crate::theme::Tint = crate::theme::Tint::Sky;
 /// Deletes.
 pub(crate) const DANGER: Color32 = Color32::from_rgb(0xd4, 0x62, 0x5a);
 
@@ -566,7 +566,7 @@ pub(crate) fn actions<T: Copy>(
             // The second group is of the lanes.
             let light = match (item.danger, item.col) {
                 (true, _) => DANGER,
-                (_, 1) => LANES,
+                (_, 1) => gear::hue(LANES),
                 _ => gear::light(cx),
             };
             let face = if down { cell.shrink(m.u(0.04)) } else { cell };

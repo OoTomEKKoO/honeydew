@@ -91,7 +91,7 @@ const KNOB_PER_INCH: f32 = 0.24;
 /// Drag factor k while the fine-tweak modifier is held.
 const FINE: f32 = 0.25;
 /// A touch-down this soon after the previous one on the same control resets it, in seconds.
-const DOUBLE_TAP_S: f64 = 0.3;
+pub(crate) const DOUBLE_TAP_S: f64 = 0.3;
 /// An `increment` / `decrement` key press's step; [`FINE`] times it for the fine ones.
 const KEY_STEP: f32 = 0.05;
 
@@ -492,7 +492,11 @@ fn drag_control(
         (c.fine_tune, c.modulate),
         &mut response,
     );
-    if action == Some(MenuAction::Reset) || double_tap(ui, c.id, &response) {
+    let twice = double_tap(ui, c.id, &response);
+    if action == Some(MenuAction::Reset) || twice {
+        if v != c.default {
+            crate::haptics::play(ui.ctx(), crate::haptics::Kind::Confirm);
+        }
         v = c.default;
         edited = true;
     }

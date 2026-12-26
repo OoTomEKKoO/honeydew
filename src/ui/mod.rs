@@ -203,6 +203,21 @@ pub(crate) fn backdrop(ctx: &egui::Context, id: egui::Id) -> egui::Response {
     backdrop_part(ctx, id.with("backdrop"), ctx.content_rect())
 }
 
+/// [`backdrop`] of a window that stands on the transport plate: what lies under `bottom` stays in reach. Whether a click
+/// landed outside the window above it.
+pub(crate) fn backdrop_above(ctx: &egui::Context, id: egui::Id, bottom: f32) -> egui::Response {
+    modal_shown(ctx);
+    focus::modal(ctx, egui::Order::Foreground);
+    // Play is in reach, by its key as well.
+    let pass = ctx.cumulative_pass_nr();
+    ctx.data_mut(|d| d.insert_temp(egui::Id::new(PLAY_PASS), pass));
+    backdrop_part(
+        ctx,
+        id.with("backdrop"),
+        ctx.content_rect().with_max_y(bottom),
+    )
+}
+
 /// A backdrop area `id` over `rect` ([`backdrop`]).
 fn backdrop_part(ctx: &egui::Context, id: egui::Id, rect: egui::Rect) -> egui::Response {
     egui::Area::new(id)

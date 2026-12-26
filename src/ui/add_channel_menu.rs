@@ -11,6 +11,7 @@ use crate::icons::{IconId, draw_icon};
 use crate::plugins::{self, PluginKind};
 use crate::song::plugin::intern;
 use crate::song::{ChannelKind, SynthKind};
+use crate::theme::Tint;
 use crate::ui::popup::{self, PopupItem, PopupResult};
 use crate::ui::widgets::gear;
 use crate::ui::{UiCtx, anim};
@@ -33,14 +34,14 @@ const fn synth(kind: SynthKind) -> ChannelKind {
 /// A group: its heading, its light and its keys.
 struct Group {
     name: &'static str,
-    light: Color32,
+    light: Tint,
     keys: &'static [Key],
 }
 
 const GROUPS: [Group; 4] = [
     Group {
         name: "BEAT",
-        light: Color32::from_rgb(0xe8, 0x5a, 0x50),
+        light: Tint::Red,
         keys: &[
             (ChannelKind::Drums, "Drums", "Pads + steps", IconId::StepSeq),
             (
@@ -54,7 +55,7 @@ const GROUPS: [Group; 4] = [
     },
     Group {
         name: "SYNTH",
-        light: Color32::from_rgb(0x3f, 0xc8, 0x8a),
+        light: Tint::Green,
         keys: &[
             (
                 synth(SynthKind::WavetableOsc),
@@ -82,7 +83,7 @@ const GROUPS: [Group; 4] = [
     },
     Group {
         name: "SAMPLES",
-        light: Color32::from_rgb(0xe0, 0xb0, 0x3c),
+        light: Tint::Ochre,
         keys: &[
             (
                 synth(SynthKind::DwSampler),
@@ -106,7 +107,7 @@ const GROUPS: [Group; 4] = [
     },
     Group {
         name: "AUDIO",
-        light: Color32::from_rgb(0x4a, 0x9a, 0xe8),
+        light: Tint::Sky,
         keys: &[
             (
                 ChannelKind::AudioRecord,
@@ -321,7 +322,14 @@ pub fn show(ctx: &egui::Context, id: Id, cx: &UiCtx) -> PopupResult<AddChannelPi
                         );
                         let key_rect =
                             Rect::from_min_size(pos2(room.left(), y) + at, vec2(w, u(KEY_H)));
-                        if add_key(ui, cx, key_id(id, key.0), key_rect, key, group.light) {
+                        if add_key(
+                            ui,
+                            cx,
+                            key_id(id, key.0),
+                            key_rect,
+                            key,
+                            gear::hue(group.light),
+                        ) {
                             result.selected = Some(AddChannelPick::Kind(key.0));
                             result.close = true;
                         }

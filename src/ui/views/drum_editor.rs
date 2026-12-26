@@ -80,7 +80,7 @@ impl DrumPads for DrumKit {
     }
 
     fn color(&self, pad: usize) -> Option<egui::Color32> {
-        Some(drums::calm(drums::lane_color(self, pad)))
+        Some(drums::lane_color(self, pad))
     }
 }
 
@@ -496,7 +496,7 @@ pub fn show(state: &mut State, ui: &mut egui::Ui, app: &mut AppCtx, channel: usi
         false => (state.grid.deck.sample, state.grid.current),
     };
     if let Some(page) = page {
-        let color = drums::calm(drums::lane_color(kit, row));
+        let color = drums::lane_color(kit, row);
         let read = sample_cache::reader(app.files);
         let wave = (kit.slots.get(row)).and_then(|s| app.audio.samples.waveform(s, &read));
         let age =

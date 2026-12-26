@@ -67,20 +67,23 @@ pub const DEST: u32 = 3;
 /// The `#n` of the `Map` button of page 0 ([`crate::panels::mseg_map`]).
 pub const MAP: u32 = 17;
 
-/// The colour with index `index` of the Color param: green (the GM Synth EG's), blue, orange, red, pink, yellow, cyan, purple, brown, lime.
-pub fn palette(index: usize, colors: &ThemeColors) -> Color32 {
-    match index {
-        0 => Accent::Envelope.color(colors),
-        1 => Accent::Level.color(colors),
-        2 => Accent::Mod.color(colors),
-        3 => Color32::from_rgb(0xE5, 0x5A, 0x54),
-        4 => Accent::Fx.color(colors),
-        5 => Accent::Osc.color(colors),
-        6 => Color32::from_rgb(0x3F, 0xD0, 0xD8),
-        7 => Color32::from_rgb(0xA9, 0x72, 0xE8),
-        8 => Color32::from_rgb(0xB9, 0x82, 0x55),
-        _ => Color32::from_rgb(0xA8, 0xE0, 0x3C),
-    }
+/// The colour with index `index` of the Color param, of the app's sixteen: green, blue, orange, red, pink, yellow, cyan,
+/// purple, brown, lime.
+pub fn palette(index: usize, _: &ThemeColors) -> Color32 {
+    use crate::theme::Tint as T;
+    const TINTS: [T; COLORS] = [
+        T::Green,
+        T::Blue,
+        T::Orange,
+        T::Red,
+        T::Rose,
+        T::Ochre,
+        T::Teal,
+        T::Violet,
+        T::Sand,
+        T::Olive,
+    ];
+    crate::ui::widgets::gear::hue(TINTS[index.min(COLORS - 1)])
 }
 
 /// The Color param's index in an MSEG's `params`.

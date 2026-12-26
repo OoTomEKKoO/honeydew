@@ -202,7 +202,7 @@ const LABEL_FIT: f32 = 0.85;
 /// The name's strip, the top of the body, in U: the miniature starts this far below the clip box's top.
 const NAME_H: f32 = 0.7;
 /// The body's alpha at most: under the header in the channel's full colour.
-const BODY_MAX: f32 = 0.72;
+const BODY_MAX: f32 = 0.82;
 /// The header strip's height, in U, and its name's size in points.
 const HEAD_H: f32 = 0.6;
 const HEAD_PT: f32 = 7.0;
@@ -2518,7 +2518,18 @@ fn paint_clip(
     if look.live && !look.dimmed {
         body.rect_filled(b, r, ink.gamma_multiply(0.12));
     }
-    let (_, stops) = tint(theme, color);
+    use crate::theme::look::Clips;
+    let kind = theme.skin.map_or(Clips::Tinted, |s| s.clips);
+    if kind == Clips::Outline {
+        let line = Stroke::new(1.2 * px, ink.gamma_multiply(0.75));
+        body.rect_stroke(b, r, line, StrokeKind::Inside);
+    }
+    let (_, mut stops) = tint(theme, color);
+    if kind == Clips::Full && !automation_lane && !look.dimmed {
+        // In a body of the full colour what it holds is dark.
+        let dark = |k: f32| mix(color, Rgba::rgb(0.05, 0.05, 0.06), k);
+        stops = [dark(0.45), dark(0.72), dark(0.88)];
+    }
     // The header: a strip in the channel's colour with the clip's name on it; a muted clip's is dim.
     let strip = match (look.dimmed, automation_lane) {
         (true, _) => ink.lerp_to_gamma(ground, 0.62),
@@ -2570,7 +2581,16 @@ fn paint_clip(
     };
     let x = |i: u64| m.floor_px(axis.x(base + i as f64 * lp)).max(b.left());
     for i in all.clone().filter(|&i| i >= 1) {
-        let (x, top) = (x(i), m.floor_px(b.top()));
+        // A small notch in the head, under the light on its edge: nothing of it stands out over the clip.
+        let (x, top) = (
+            x(i),
+            m.floor_px(b.top())
+                + if theme.options.roomy_menus {
+                    0.7 * t
+                } else {
+                    0.0
+                },
+        );
         let points = vec![
             pos2(x - 2.0 * t, top),
             pos2(x + 2.0 * t, top),

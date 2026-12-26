@@ -36,6 +36,7 @@ pub mod library;
 mod project;
 mod songs;
 mod theme_creator;
+mod theme_desk;
 // Not on the web, always current, nor on iOS, which a sideloading app updates.
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 mod updates;
@@ -173,6 +174,8 @@ pub enum MainMenuAction {
     SaveTheme(crate::theme::Theme),
     /// The theme creator's `Export`: write this theme where the user puts it.
     ExportTheme(crate::theme::Theme),
+    /// THEMES' `SHARE`: this theme's file to the system's share sheet.
+    ShareTheme(crate::theme::Theme),
     /// The theme creator's `Import`: the file picker, then [`MainMenu::theme_imported`].
     ImportTheme,
     /// PROJECT `View project versions` (#69): the versions window.
@@ -252,6 +255,9 @@ pub struct MainMenu {
     /// The Help menu, open at this point (the `Help` button's centre).
     help_menu: Option<Pos2>,
     creator: theme_creator::ThemeCreator,
+    /// THEMES in the app's look, while [`Tab::ThemeCreator`] shows it and not the creator.
+    desk: theme_desk::Desk,
+    desk_open: bool,
 }
 
 impl MainMenu {
@@ -271,6 +277,7 @@ impl MainMenu {
     /// The theme `Import` read: the theme creator loads it, as the theme in use.
     pub fn theme_imported(&mut self, theme: crate::theme::Theme, settings: &mut Settings) {
         self.creator.load(theme, false, settings);
+        self.desk.gallery();
     }
 
     /// Reads the SONGS folder again on the next frame: call it after the library changed (a song was saved).
@@ -346,6 +353,28 @@ impl MainMenu {
         let dx = shift(n);
         if dx > 0.0 || page_dx > 0.0 || ease(n) > 0.0 {
             ctx.request_repaint();
+        }
+        if self.tab == Tab::ThemeCreator && self.desk_open && crate::ui::sheet::styled(cx) {
+            // THEMES lies over the song down to the transport, which goes on working.
+            let bottom =
+                crate::ui::main_screen::deck::free(&ctx).map_or(screen.bottom(), |f| f.bottom());
+            let area = screen.with_max_y(bottom);
+            let (tab, settings) = settings;
+            let from = crate::ui::leaving::mark(ui);
+            let asked = (self.desk).show(ui, cx, area, settings, &tab.user_themes);
+            crate::ui::leaving::drawn(ui, "menu", from, area, Color32::TRANSPARENT);
+            return match asked? {
+                theme_desk::Asked::Do(action) => Some(action),
+                theme_desk::Asked::Back => {
+                    self.tab = Tab::Settings;
+                    None
+                }
+                theme_desk::Asked::Classic => {
+                    self.creator.open(cx.theme, settings);
+                    self.desk_open = false;
+                    None
+                }
+            };
         }
         // Modal: everything left of the panel closes it ([`Self::panel`]), and undo and redo wait.
         crate::ui::modal_shown(&ctx);
@@ -525,8 +554,13 @@ impl MainMenu {
                         .with_max_x(l.panel.right());
                     tab.creator_unsaved = self.creator.unsaved(settings);
                     tab.show(ui, cx, page, settings);
-                    if tab.take_creator() {
+                    let (gallery, creator) = (tab.take_gallery(), tab.take_creator());
+                    if gallery || creator {
                         self.creator.open(cx.theme, settings);
+                        self.desk_open = crate::ui::sheet::styled(cx);
+                        if gallery || !self.desk.edit(cx.theme, settings) {
+                            self.desk.gallery();
+                        }
                         self.tab = Tab::ThemeCreator;
                     }
                     // Back on a topic's page goes to the start page, and only there closes the menu.

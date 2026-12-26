@@ -34,7 +34,7 @@ fn corner(cx: &UiCtx) -> (f32, f32) {
 }
 
 /// How far over and under the rim a finger takes it, in U.
-const REACH: [f32; 2] = [0.45, 0.2];
+const REACH: [f32; 2] = [0.65, 0.4];
 /// The two keys at the tab row's right end, in U.
 pub(crate) const TAIL_W: f32 = 3.5;
 /// The loop's and the time marks' rows over an editor's grid, in U.

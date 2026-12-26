@@ -27,6 +27,7 @@
 //!
 //! The panel itself, `SidePanel`, is shared with the preset picker ([`crate::ui::preset_picker`]).
 
+pub(crate) mod deck;
 mod look;
 
 use eframe::egui::text::{CCursor, CCursorRange};
@@ -46,6 +47,7 @@ use crate::ui::buttons::{close_x, outline_circle_button};
 use crate::ui::picker_preview::{Audition, GEAR_STRIP_H, KEYS_H, KeyStrip, STRIP_H, SampleStrip};
 use crate::ui::popup::{PopupItem, PopupResult};
 use crate::ui::preset_picker::{modal, natural};
+use crate::ui::rack::glyph::{self, Sign};
 use crate::ui::search_bar::{self, Mark, RowLook, SearchBar};
 use crate::ui::widgets::{gear, shrink, truncated, truncated_bold};
 use crate::ui::{Finger, UiCtx, anim, fingers, focus, focus_lost, scroller, sheet};
@@ -82,6 +84,19 @@ pub struct PluginEntry {
 }
 
 impl Entry {
+    /// The module's symbol; the actions have none.
+    fn sign(self) -> Option<Sign> {
+        match self {
+            Self::Synth(kind) => Some(glyph::sign(kind.type_id(), None)),
+            Self::Module(id) => Some(glyph::sign(id, None)),
+            Self::Plugin(plugin) => {
+                let id = crate::song::plugin::PLUGIN_EFFECT;
+                Some(glyph::sign(id, Some(plugin.uid)))
+            }
+            Self::Paste | Self::RackPreset | Self::Instrument | Self::Section(_) => None,
+        }
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             Self::Paste => "Paste",
@@ -179,24 +194,42 @@ const TILE_SUB_ALPHA: f32 = 0.7;
 /// The text size of a coloured row (smaller than a plain row's).
 const COLOR_ROW_FONT: FontSize = FontSize::Pt14;
 
-/// A category's colour (the owner's pick from the first picture proposal, 12.12.): twelve distinct, soft but clear
-/// colours, solid on the tiles and in the pills and bars of the lists, the same in every theme; TOOLS is a neutral grey.
+/// A category's colour: one of the app's sixteen, the same as its modules' symbols have in the rack.
 pub(crate) fn section_color(label: &str) -> Color32 {
-    let hex = match label {
-        "INSTRUMENTS" => 0xb48cf2,
-        "MODULATORS" => 0xc9a37e,
-        "DYNAMICS" => 0xef6f6c,
-        "EQ & FILTER" => 0x8bc7ff,
-        "DISTORTION" => 0xf2a65a,
-        "REVERB & DELAY" => 0x6fd3c8,
-        "MOVEMENT" => 0x7bd88f,
-        "STEREO" => 0xf2c744,
-        "PITCH & TIME" => 0xe58ccf,
-        "NOTE EFFECTS" => 0x9fb0ff,
-        "LEMON STUDIO" => 0xc9e05a,
-        _ => 0xa5adbb,
-    };
-    Color32::from_rgb((hex >> 16) as u8, (hex >> 8) as u8, hex as u8)
+    use crate::theme::Tint as T;
+    gear::hue(match label {
+        "INSTRUMENTS" => T::Green,
+        "MODULATORS" => T::Magenta,
+        "DYNAMICS" => T::Ochre,
+        "EQ & FILTER" => T::Sky,
+        "DISTORTION" => T::Coral,
+        "REVERB & DELAY" => T::Indigo,
+        "MOVEMENT" => T::Violet,
+        "STEREO" => T::Teal,
+        "PITCH & TIME" => T::Blue,
+        "NOTE EFFECTS" => T::Rose,
+        "LEMON STUDIO" => T::Olive,
+        _ => T::Sand,
+    })
+}
+
+/// A category's symbol, that of its best known module.
+fn section_sign(label: &str) -> Sign {
+    match label {
+        "INSTRUMENTS" => Sign::Keys,
+        "MODULATORS" => Sign::Lfo,
+        "DYNAMICS" => Sign::Comp,
+        "EQ & FILTER" => Sign::Eq,
+        "DISTORTION" => Sign::Drive,
+        "REVERB & DELAY" => Sign::Reverb,
+        "MOVEMENT" => Sign::Chorus,
+        "STEREO" => Sign::Width,
+        "PITCH & TIME" => Sign::Pitch,
+        "NOTE EFFECTS" => Sign::Arp,
+        "TOOLS" => Sign::Tuner,
+        "LEMON STUDIO" => Sign::Synth,
+        _ => Sign::Plugin,
+    }
 }
 
 /// A category's name as the tiles, the crumb and the pills show it.
@@ -218,34 +251,40 @@ pub(crate) fn section_name(label: &str) -> &'static str {
     }
 }
 
-/// A sample tag's colour (the sample browser's chips and pills), from the same palette as the categories'.
+/// A sample tag's colour (the sample browser's filters, waves and words): one of the app's sixteen, the same for the
+/// sound wherever it shows.
 pub(crate) fn tag_color(tag: crate::ui::sample_tags::Tag) -> Color32 {
+    gear::hue(tag_tint(tag))
+}
+
+/// Which of the sixteen a sample tag has.
+pub(crate) fn tag_tint(tag: crate::ui::sample_tags::Tag) -> crate::theme::Tint {
+    use crate::theme::Tint as T;
     use crate::ui::sample_tags::Tag;
-    let hex = match tag {
-        Tag::Kick => 0xef6f6c,
-        Tag::Snare => 0xf2a65a,
-        Tag::Clap => 0xd98b5f,
-        Tag::Hat => 0xf2c744,
-        Tag::Cymbal => 0xe6d98a,
-        Tag::Tom => 0xc9a37e,
-        Tag::Perc => 0xe58ccf,
-        Tag::Sub808 => 0xb06fe0,
-        Tag::Bass => 0x7bd88f,
-        Tag::Vocal => 0x8bc7ff,
-        Tag::Lead => 0xff8fa3,
-        Tag::Pad => 0x9fb0ff,
-        Tag::Pluck => 0xc9e05a,
-        Tag::Keys => 0xe4e08a,
-        Tag::Guitar => 0xd6b3ff,
-        Tag::Strings => 0x5fb4e8,
-        Tag::Brass => 0xc88f3c,
-        Tag::Synth => 0xb48cf2,
-        Tag::Riser => 0x7be0b5,
-        Tag::Noise => 0xa5adbb,
-        Tag::Ambient => 0x7fa6c9,
-        Tag::Fx => 0x6fd3c8,
-    };
-    Color32::from_rgb((hex >> 16) as u8, (hex >> 8) as u8, hex as u8)
+    match tag {
+        Tag::Kick => T::Red,
+        Tag::Snare => T::Orange,
+        Tag::Clap => T::Coral,
+        Tag::Hat => T::Ochre,
+        Tag::Cymbal => T::Sand,
+        Tag::Tom => T::Rose,
+        Tag::Perc => T::Magenta,
+        Tag::Sub808 => T::Violet,
+        Tag::Bass => T::Grass,
+        Tag::Vocal => T::Sky,
+        Tag::Lead => T::Coral,
+        Tag::Pad => T::Blue,
+        Tag::Pluck => T::Olive,
+        Tag::Keys => T::Sand,
+        Tag::Guitar => T::Orange,
+        Tag::Strings => T::Indigo,
+        Tag::Brass => T::Ochre,
+        Tag::Synth => T::Green,
+        Tag::Riser => T::Teal,
+        Tag::Noise => T::Sand,
+        Tag::Ambient => T::Indigo,
+        Tag::Fx => T::Teal,
+    }
 }
 
 /// The category an entry is listed under, for its colour in a search result or the A-Z list.
@@ -706,6 +745,7 @@ impl ModulesBrowser {
                 accent: None,
                 file: None,
                 star: false,
+                sign: None,
             };
             if start && open.is_none() {
                 // The start page: the actions, then the categories as tiles, two to a line.
@@ -737,6 +777,7 @@ impl ModulesBrowser {
                             &names.len().to_string(),
                         ))),
                         accent: Some(section_color(label)),
+                        sign: Some(section_sign(label)),
                         ..plain(title, RowKind::Tile(Entry::Section(label), !left), false)
                     });
                     left = !left;
@@ -760,6 +801,7 @@ impl ModulesBrowser {
                             matches!(entry, Entry::Paste | Entry::RackPreset | Entry::Instrument);
                         list.push(PanelRow {
                             accent: label.map(section_color),
+                            sign: entry.sign(),
                             mark: match (start, label) {
                                 (false, Some(l)) => {
                                     Some(Mark::Pill(section_name(l), section_color(l)))
@@ -901,7 +943,7 @@ pub(crate) enum RowKind<T> {
     /// pull. A click gives this.
     Drawer(T, u8),
     /// A slim drawer in a cabinet of them, of which it is the first and the last. A click gives this.
-    Shelf(T, (bool, bool)),
+    Shelf(T),
     /// A quiet line that says what to do here; inert.
     Note,
     /// A click gives this.
@@ -932,6 +974,8 @@ pub(crate) struct PanelRow<'a, T> {
     pub file: Option<&'a std::path::Path>,
     /// A folder with a star.
     pub star: bool,
+    /// The symbol of the module it is, or of its kind on a tile.
+    pub sign: Option<Sign>,
 }
 
 /// What the user clicked in the panel this frame.
@@ -980,6 +1024,8 @@ pub(crate) struct SidePanel {
     chip_pos: f32,
     /// The chips' page.
     chip_page: usize,
+    /// Where the housing's filters come to rest.
+    chip_to: Option<f32>,
     /// The audition strip over the picked row (instrument presets).
     pub audition: Audition,
     /// The sample strip at the bottom (sample pickers), once a sample is picked.
@@ -1012,7 +1058,7 @@ pub(crate) struct SidePanel {
     /// A category was opened (+1) or left (-1) at this input time: the rows glide in from that side (owner 12.12.).
     slide: Option<(f64, f32)>,
     /// The app's look: a browser that opens at half the window's height.
-    half: look::Half,
+    deck: deck::Deck,
     /// What a pick is for: the title in the panel's place, whose it is, and that one's colour.
     pub purpose: Option<(String, String, Color32)>,
     /// Where the menu of the button tapped last goes, in the app's look.
@@ -1177,6 +1223,9 @@ impl SidePanel {
         let (text, ink) = (c.text.to_color32(), c.background.to_color32());
         let screen = ctx.content_rect();
         let id = chrome.id;
+        if sheet::styled(cx) && self.deck.on {
+            self.search.put_away();
+        }
         // The slide-in: p ← (p + 1)/2 a drawn frame, the screen dimmed to α 0.6·p. The panel's touch areas move with it
         // (egui's widgets are where they are painted).
         let p = match self.in_place {
@@ -1189,8 +1238,15 @@ impl SidePanel {
         let gear = sheet::styled(cx);
         // Laid out at rest: the touch handlers never check the animation. Only the drawing slides (below).
         let at = match gear {
-            true => self.gear_layout(ctx, screen, chrome, m),
+            true if self.deck.on => self.deck_layout(ctx, screen, m),
+            true => self.gear_layout(screen, chrome, m),
             false => layout(screen, 1.0, m),
+        };
+        // In the housing it stands on the transport plate, which stays in reach under it.
+        let decked = gear && self.deck.on;
+        let shown = match decked {
+            true => self.deck_shown(at.panel),
+            false => at.panel,
         };
         // From the left; a browser that is a sheet, from below.
         let half = gear && self.is_half(screen);
@@ -1198,19 +1254,26 @@ impl SidePanel {
             true => vec2(0.0, m.round_px((1.0 - p) * at.panel.height())),
             false => vec2(m.round_px((p - 1.0) * at.panel.width()), 0.0),
         };
-        // A sheet at half height leaves what is over it readable.
-        let dim = if half { 0.25 } else { anim::DIM_ALPHA };
+        // One in the housing stands beside the song as an editor does: nothing is dimmed.
+        let dim = if decked { 0.0 } else { anim::DIM_ALPHA };
         // The dim, straight into the backdrop's layer: egui shows it even in the frame it first lays the area out.
         ctx.layer_painter(LayerId::new(Order::Middle, id.with("backdrop")))
             .rect_filled(screen, 0.0, anim::dim(ink, dim * p));
         if gear {
             let layer = LayerId::new(Order::Foreground, id);
-            let at = at.panel.translate(slide);
+            let at = match half {
+                // Its way down ends behind the transport.
+                true => shown.with_min_y((shown.top() + slide.y).min(shown.bottom())),
+                false => shown.translate(slide),
+            };
             crate::ui::leaving::shown(ctx, layer, at, anim::dim(ink, dim * p), 0);
         }
 
         // The popup's backdrop (popup.rs): below the panel, above the screens.
-        let backdrop = crate::ui::backdrop(ctx, id);
+        let backdrop = match self.deck.free.filter(|_| decked) {
+            Some(free) => crate::ui::backdrop_above(ctx, id, free.bottom()),
+            None => crate::ui::backdrop(ctx, id),
+        };
         let (browser_id, rows_id, field) = (id.with("browser"), id.with("rows"), id.with("query"));
         if !std::mem::replace(&mut self.opened, true) {
             focus::enter(ctx, rows_id);
@@ -1254,7 +1317,15 @@ impl SidePanel {
         };
         let outside =
             backdrop.clicked() || backdrop.secondary_clicked() || backdrop.middle_clicked();
-        let mut click = outside.then_some(PanelClick::Close);
+        // A key of the transport plate that leads elsewhere closes it on the way.
+        let away = decked
+            && ["song", "editor", "mixer", "rack", "sample_browser"]
+                .iter()
+                .any(|name| {
+                    let key = ctx.read_response(Id::new(("transport", *name)));
+                    key.is_some_and(|r| r.clicked())
+                });
+        let mut click = (outside || away).then_some(PanelClick::Close);
         // Escape drops an open name field first, then hides the search bar (leaving select mode, the focus on
         // `Search`), else leaves select mode, else closes.
         if crate::ui::close_pressed(ctx) && self.prompt.take().is_none() {
@@ -1277,7 +1348,7 @@ impl SidePanel {
         let search = (chrome.buttons.iter())
             .any(|b| matches!(b, SideButton::Search | SideButton::SearchLine));
         // The app's look has the search line always in sight.
-        if gear && search {
+        if gear && search && !decked {
             self.search.show_idle();
         }
         let free = self.prompt.is_none() && !chrome.popup;
@@ -1294,15 +1365,36 @@ impl SidePanel {
 
         Area::new(id)
             .order(Order::Foreground)
-            .fixed_pos(at.panel.min)
+            .fixed_pos(shown.min)
             .constrain(false)
             .fade_in(false)
             .show(ctx, |ui| {
                 // The whole panel, so it swallows the clicks that hit no control.
-                ui.allocate_exact_size(at.panel.size(), Sense::hover());
+                ui.allocate_exact_size(shown.size(), Sense::hover());
+                if decked {
+                    ui.set_clip_rect(ui.clip_rect().intersect(shown.with_min_y(screen.top())));
+                }
                 let painter = ui.painter().clone();
-                if gear {
-                    if self.head(ui, cx, &at, chrome, screen) {
+                if decked {
+                    match self.deck_head(ui, cx, &at, chrome, half) {
+                        Some(deck::Tapped::Close) => click = Some(PanelClick::Close),
+                        Some(deck::Tapped::Back) => click = Some(PanelClick::Back),
+                        Some(deck::Tapped::Home) => click = Some(PanelClick::Crumb(0)),
+                        Some(deck::Tapped::Key(i)) => match chrome.buttons[i] {
+                            SideButton::Search => {
+                                match self.search.shown() {
+                                    true => self.search.end(),
+                                    false => self.search.start(),
+                                }
+                                self.refreshed();
+                                click = click.or(selecting);
+                            }
+                            _ => click = Some(PanelClick::Button(i)),
+                        },
+                        None => {}
+                    }
+                } else if gear {
+                    if self.head(ui, cx, &at, chrome) {
                         click = Some(PanelClick::Close);
                     }
                 } else {
@@ -1358,10 +1450,15 @@ impl SidePanel {
                     let top = at.list.bottom() - m.u(strip_h(gear));
                     at.panel.with_min_y(top)
                 });
-                if let (true, Some(plate)) = (gear, plate) {
-                    look::plate(&painter, cx, plate);
+                match plate {
+                    Some(_) if decked => deck::player_joint(&painter, cx, at.panel),
+                    Some(plate) if gear => look::plate(&painter, cx, plate),
+                    _ => {}
                 }
-                if gear && let Some(i) = self.foot(ui, cx, &at, chrome) {
+                if gear
+                    && !decked
+                    && let Some(i) = self.foot(ui, cx, &at, chrome)
+                {
                     click = Some(PanelClick::Button(i));
                 }
                 let round = if gear { &[] } else { chrome.buttons };
@@ -1451,7 +1548,11 @@ impl SidePanel {
                     }
                 }
 
-                if !chrome.chips.is_empty() {
+                if decked && !chrome.chips.is_empty() {
+                    if let Some(k) = self.filters(ui, cx, id, chrome.chips, &mut list) {
+                        click = Some(PanelClick::Button(chrome.buttons.len() + k));
+                    }
+                } else if !chrome.chips.is_empty() {
                     // One line of chips, each as wide as its word needs. They come in pages: as many as fit whole;
                     // a swipe sideways turns to the next page with one haptic click, sliding (owner, 12.12.).
                     let (chip_h, gap) = match gear {
@@ -1618,7 +1719,7 @@ impl SidePanel {
                     }
                 }
 
-                if gear && chrome.back {
+                if gear && chrome.back && !decked {
                     // The path on a line of its own, after the key that leads one folder up.
                     let line = list.with_max_y(list.top() + m.u(look::PATH));
                     list.min.y = line.bottom();
@@ -1679,6 +1780,9 @@ impl SidePanel {
                     }
                 }
 
+                if decked {
+                    deck::window(&mut list, m);
+                }
                 // Drags and the wheel scroll; rows sense clicks only, so a drag that starts on one still scrolls.
                 let rows = rows(self.search.query());
                 // A list with colours or filter chips draws all its rows in the smaller size, so that they line up.
@@ -1696,18 +1800,20 @@ impl SidePanel {
                         let plain = matches!(r.kind, RowKind::Enabled(_) | RowKind::Selected(_));
                         !plain && !matches!(r.kind, RowKind::Disabled)
                     });
-                let row_h = match even {
-                    true => {
-                        let n = (list.height() / m.u(look::SOUND)).round().max(1.0);
-                        list.height() / n
-                    }
-                    false if gear && self.player => m.round_px(m.u(look::SOUND)),
-                    false => row_h,
-                };
+                // The housing's rows are one height: a lower browser shows fewer of them.
+                let paged = rows.iter().any(|r| {
+                    let shelf = matches!(r.kind, RowKind::Drawer(..) | RowKind::Shelf(..));
+                    shelf || matches!(r.kind, RowKind::Section | RowKind::Note)
+                });
+                if decked && !paged {
+                    gear::glass(&painter, cx, list, m.u(0.24));
+                    list = list.shrink(m.u(0.05));
+                }
+                let row_h = if decked { m.u(deck::SOUND) } else { row_h };
                 for row in &rows {
                     match row.kind {
                         RowKind::Drawer(_, place) => {
-                            let h = m.round_px(m.u(look::DRAWER));
+                            let h = m.round_px(m.u(deck::DRAWER));
                             heights.push(h);
                             if place > 0 {
                                 tops.push(tops.last().copied().unwrap_or(0.0));
@@ -1727,8 +1833,10 @@ impl SidePanel {
                         }
                         _ => {
                             let h = match row.kind {
+                                RowKind::Section if decked => m.round_px(m.u(deck::HEADING)),
+                                RowKind::Note if decked => m.round_px(m.u(deck::SHELF)),
                                 RowKind::Section if gear => m.round_px(row_h * look::HEADING),
-                                RowKind::Shelf(..) => m.round_px(m.u(look::SHELF)),
+                                RowKind::Shelf(..) => m.round_px(m.u(deck::SHELF)),
                                 _ => row_h,
                             };
                             tops.push(content_h);
@@ -1823,6 +1931,50 @@ impl SidePanel {
                         0.0
                     }
                 };
+                if decked {
+                    // The outlines of what comes next are read before it is in sight, those in sight first of all.
+                    let y = |i: usize| tops[i] - scroll;
+                    let near = |i: &usize| {
+                        let y = y(*i);
+                        y < 2.5 * list.height() && y > -1.5 * list.height()
+                    };
+                    let far = |i: &usize| {
+                        let mid = 0.5 * list.height();
+                        -((y(*i) - mid).abs() as i64)
+                    };
+                    let mut order: Vec<usize> = (0..rows.len()).filter(near).collect();
+                    order.sort_by_key(far);
+                    for file in order.into_iter().filter_map(|i| rows[i].file) {
+                        crate::ui::thumbs::get(ctx, file);
+                    }
+                }
+                // The start page's troughs: the drawers', and one for each run of shelves.
+                let mut seats: Vec<(usize, Rect)> = Vec::new();
+                if decked && paged {
+                    let at = |i: usize| {
+                        let top = list.top() - scroll + tops[i];
+                        Rect::from_x_y_ranges(list.x_range(), top..=top + heights[i])
+                            .translate(vec2(shift, 0.0))
+                    };
+                    for (i, row) in rows.iter().enumerate() {
+                        let whole = match row.kind {
+                            RowKind::Drawer(_, 0) => at(i).with_max_y(at(i).bottom() - m.u(0.3)),
+                            RowKind::Drawer(..) | RowKind::Section => continue,
+                            _ => at(i),
+                        };
+                        let follows = i > 0
+                            && !matches!(rows[i - 1].kind, RowKind::Section | RowKind::Drawer(..));
+                        match seats.last_mut().filter(|_| follows) {
+                            Some((_, seat)) => *seat = seat.union(whole),
+                            None => seats.push((i, whole)),
+                        }
+                    }
+                    for (_, seat) in &mut seats {
+                        *seat =
+                            deck::trough(&painter, cx, seat.expand2(vec2(0.0, m.u(0.05))), list);
+                    }
+                }
+                let seat_of = |i: usize| (seats.iter().rev()).find(|(k, _)| *k <= i).map(|s| s.1);
                 for (i, row) in rows.into_iter().enumerate() {
                     let (row_h, top) = (heights[i], list.top() - scroll + tops[i]);
                     let rect = Rect::from_x_y_ranges(list.x_range(), top..=top + row_h)
@@ -1853,6 +2005,20 @@ impl SidePanel {
                         light: row.accent,
                     };
                     match row.kind {
+                        RowKind::Section if decked => {
+                            let label = rect.with_min_x(rect.left() + m.u(0.25));
+                            let (left, name) = (Align2::LEFT_CENTER, row.name.to_uppercase());
+                            gear::label(
+                                &painter,
+                                cx,
+                                label,
+                                left,
+                                &name,
+                                8,
+                                gear::engraved(cx, 0.6),
+                            );
+                            continue;
+                        }
                         RowKind::Section if gear => {
                             let label = rect.with_min_x(rect.left() + m.u(look::EDGE + 0.1));
                             let left = Align2::LEFT_CENTER;
@@ -1881,8 +2047,11 @@ impl SidePanel {
                             gear::label(&painter, cx, room, left, row.name, 9, gear::ink(cx, 0.5));
                             continue;
                         }
-                        RowKind::Drawer(pick, _) | RowKind::Shelf(pick, _) => {
-                            let face = look::drawer_rect(rect, &row.kind, m);
+                        RowKind::Drawer(pick, _) | RowKind::Shelf(pick) => {
+                            let face = match row.kind {
+                                RowKind::Drawer(_, place) => deck::drawer_rect(rect, place, m),
+                                _ => rect,
+                            };
                             let mut response = crate::ui::focus::interact(
                                 ui,
                                 face.intersect(list),
@@ -1891,21 +2060,35 @@ impl SidePanel {
                             );
                             let calm = eframe::egui::Vec2::length;
                             let press = crate::ui::gesture::press(ui, &mut response, m, calm);
-                            let shown = look::Tile {
+                            let shown = deck::Sound {
                                 name: row.name,
-                                sub: row.sub,
-                                count: None,
-                                folder: row.folder,
+                                place: row.sub,
+                                file: None,
                                 color: row.accent.unwrap_or(look::STAR),
+                                word: None,
+                                star: row.star,
+                                current: false,
                                 down: response.is_pointer_button_down_on(),
+                                enabled: true,
+                                select: None,
                             };
+                            let cut = seat_of(i).map_or(painter.clone(), |seat| {
+                                painter.with_clip_rect(painter.clip_rect().intersect(seat))
+                            });
+                            // Its star's own place at the right end.
+                            let star = matches!(row.kind, RowKind::Shelf(_))
+                                && row.star
+                                && (response.interact_pointer_pos())
+                                    .is_some_and(|p| p.x > face.right() - m.u(deck::STAR_W))
+                                && (response.interact_pointer_pos())
+                                    .is_some_and(|p| p.x < face.right() - m.u(1.05));
                             match row.kind {
-                                RowKind::Shelf(_, ends) => {
-                                    look::shelf(&painter, cx, face, &shown, row.star, ends);
+                                RowKind::Drawer(_, place) => {
+                                    deck::drawer(&cut, cx, face, place, &shown);
                                 }
-                                _ => look::drawer(&painter, cx, face, &shown),
+                                _ => deck::shelf(&cut, cx, face, &shown, row.star),
                             }
-                            if press.long {
+                            if press.long || star && response.clicked() && !press.long_released {
                                 click = Some(PanelClick::Star(pick));
                             } else if response.clicked() && !press.long_released {
                                 crate::haptics::fine(ui.ctx());
@@ -1943,6 +2126,7 @@ impl SidePanel {
                                     _ => None,
                                 };
                                 let shown = look::Tile {
+                                    sign: row.sign,
                                     name: row.name,
                                     sub: row.sub,
                                     count,
@@ -2114,7 +2298,14 @@ impl SidePanel {
                                     self.flash = Some((i, row.name.to_owned(), now));
                                 }
                             }
-                            if response.clicked() && !self.hold_picked && !held {
+                            let starred = decked
+                                && self.scrub_enabled
+                                && selecting.is_none()
+                                && (response.interact_pointer_pos())
+                                    .is_some_and(|p| p.x > rect.right() - m.u(deck::STAR_W));
+                            if response.clicked() && !self.hold_picked && !held && starred {
+                                click = Some(PanelClick::Star(pick));
+                            } else if response.clicked() && !self.hold_picked && !held {
                                 crate::haptics::fine(ui.ctx());
                                 click = Some(PanelClick::Row(pick));
                                 // Row flash on pick: every tap on an item row starts it over, a re-tap of the
@@ -2145,6 +2336,31 @@ impl SidePanel {
                     // A coloured row (a category's module, a tagged sample): the text a little smaller; the pill at the
                     // right says the category, no bar at the left (owner, 12.12.: too restless).
                     let text_rect = rect;
+                    if decked {
+                        let shown = deck::Sound {
+                            name: row.name,
+                            place: row.sub,
+                            file: row.file,
+                            color: row.accent.unwrap_or(gear::ink(cx, 0.6)),
+                            word: match row.mark {
+                                Some(Mark::Pill(word, _)) => Some(word),
+                                _ => None,
+                            },
+                            star: row.star,
+                            current: look.current,
+                            down: look.pressed || look.hovered,
+                            enabled: !matches!(row.kind, RowKind::Disabled),
+                            select: look.select,
+                        };
+                        let cut = seat_of(i).map_or(painter.clone(), |seat| {
+                            painter.with_clip_rect(painter.clip_rect().intersect(seat))
+                        });
+                        match row.folder {
+                            true => deck::shelf(&cut, cx, text_rect, &shown, true),
+                            false => deck::sound(&cut, cx, text_rect, &shown),
+                        }
+                        continue;
+                    }
                     if compact && matches!(row.kind, RowKind::Enabled(_) | RowKind::Selected(_)) {
                         look.font = COLOR_ROW_FONT;
                     }
@@ -2165,7 +2381,21 @@ impl SidePanel {
                     if row.star {
                         look.trail = 0.9;
                     }
+                    let sign = row.sign.filter(|_| gear);
+                    if sign.is_some() {
+                        look.lead = 1.75;
+                    }
                     search_bar::paint_row(&painter, cx, text_rect, &look);
+                    if let Some(sign) = sign {
+                        let x = rect.left() + m.u(search_bar::ROW_PAD_U);
+                        let seat = Rect::from_center_size(
+                            pos2(x + m.u(0.65), rect.center().y),
+                            vec2(m.u(1.35), m.u(1.35)),
+                        );
+                        gear::glass(&painter, cx, seat, m.u(0.2));
+                        let on = !matches!(row.kind, RowKind::Disabled);
+                        glyph::paint(&painter, cx, (seat, m.u(1.05)), sign, on);
+                    }
                     if pictured {
                         let shift = look.select.map_or(0.0, |(t, _)| m.u(0.75) * t);
                         let x = rect.left() + m.u(search_bar::ROW_PAD_U) + shift;
@@ -2203,9 +2433,6 @@ impl SidePanel {
                     }
                 }
                 focus::close(ctx, rows_id);
-                if let (true, Some(plate)) = (gear, plate) {
-                    look::shadow(&painter, cx, plate);
-                }
                 // The loading pulse over the picked row, the audition strip's or not (a Slicer's or a sample picker's
                 // pick decoding on the worker pulses too).
                 let shown = picked.filter(|(rect, ..)| rect.intersect(list).is_positive());
@@ -2249,7 +2476,10 @@ impl SidePanel {
                         true => {
                             if let (true, Some(rect)) = (now > t0, flashed) {
                                 let fill = text.gamma_multiply(FLASH_ALPHA * left);
-                                let (shape, radius) = search_bar::row_shape(rect, m);
+                                let (shape, radius) = match decked {
+                                    true => deck::seat(rect, m),
+                                    false => search_bar::row_shape(rect, m),
+                                };
                                 painter.rect_filled(shape, radius, fill);
                             }
                             ui.ctx().request_repaint();
@@ -2259,6 +2489,11 @@ impl SidePanel {
                 }
                 // Over the rows: a finger on the thumb drags it (#111).
                 let (bar, u) = (id.with("scrollbar"), m.u(1.0));
+                let list = match decked {
+                    // On the metal beside the glass.
+                    true => list.with_max_x(at.panel.right() - m.u(0.03)),
+                    false => list,
+                };
                 scroller::list_scrollbar(ui, bar, list, u, content_h, &mut self.scroll_y, text);
                 focus::close(ctx, browser_id);
                 // The audition strip is no part of the browser: a focus target of its own, over the picked row, in view
@@ -2272,6 +2507,9 @@ impl SidePanel {
             LayerId::new(Order::Foreground, id),
             TSTransform::from_translation(slide),
         );
+        if decked {
+            self.deck_cut(ctx, id);
+        }
         if click.is_some() {
             // Nothing else redraws the screen without the panel, or with its new rows.
             ctx.request_repaint();

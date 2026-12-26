@@ -8,6 +8,7 @@ use super::notes::{Geom, Ghost, TOP_KEY, note};
 use super::{LABEL_GAP, PIANO_BLACK, Rows, SLIDE_ARROW, label_font, paint_slide};
 use crate::metrics::Metrics;
 use crate::song::Event;
+use crate::theme::look::Piano;
 use crate::theme::{Rgba, channel_color};
 use crate::ui::UiCtx;
 use crate::ui::graph_lane::{self, Prop};
@@ -160,7 +161,22 @@ pub(super) fn keys(
     let light = calm(color);
     for key in g.key(keys.bottom()).unwrap_or(0)..=g.key(keys.top()).unwrap_or(TOP_KEY) {
         let r = Rect::from_x_y_ranges(face.x_range(), g.y(key)..=g.y(key) + g.row_h);
-        let [left, right] = if black(key) { EBONY } else { IVORY };
+        let [left, right] = match cx.theme.look.as_ref().map(|l| l.piano) {
+            None | Some(Piano::Piano) => {
+                if black(key) {
+                    EBONY
+                } else {
+                    IVORY
+                }
+            }
+            // Lit from its far end as those are, of the theme's own colours.
+            Some(_) => {
+                let c = &cx.theme.colors;
+                let own = if black(key) { c.black_key } else { c.white_key };
+                let own = own.to_color32();
+                [gear::tone(own, -0.1), gear::tone(own, 0.08)]
+            }
+        };
         gear::wash(painter, r, left, right);
         let line = if black(key) {
             Color32::from_white_alpha(18)

@@ -132,6 +132,7 @@ pub(super) fn picture(rig: &mut Rig, name: &str) {
                 ctx,
                 |_, _| Some(Box::new(rec.clone()) as Box<dyn AudioSink>),
             );
+            crate::ui::contrast::pass(ctx, &app.theme);
         });
         canvas.textures(&out);
         if last {
@@ -168,6 +169,7 @@ fn picture_held(rig: &mut Rig, name: &str) {
                 ctx,
                 |_, _| Some(Box::new(rec.clone()) as Box<dyn AudioSink>),
             );
+            crate::ui::contrast::pass(ctx, &app.theme);
         });
         canvas.textures(&out);
         if last {

@@ -4,16 +4,15 @@
 
 use std::path::Path;
 
-use eframe::egui::{
-    Align2, Color32, Context, Id, Painter, Rect, Sense, Ui, Vec2, lerp, pos2, vec2,
-};
+use eframe::egui::{Align2, Color32, Id, Painter, Rect, Sense, Ui, Vec2, pos2, vec2};
 
 use super::{Chrome, Layout, SideButton, SidePanel, WIDTH};
 use crate::icons::{IconId, draw_icon};
 use crate::metrics::Metrics;
 use crate::theme::DISABLED_ALPHA;
+use crate::ui::rack::glyph;
 use crate::ui::widgets::gear;
-use crate::ui::{UiCtx, anim, focus, sheet, thumbs};
+use crate::ui::{UiCtx, focus, thumbs};
 
 /// Measures in U: the head with its grip, the edge at the sides, the path's line, the rail of keys with the room around
 /// it, and a row's picture.
@@ -23,68 +22,18 @@ pub(super) const PATH: f32 = 1.35;
 const FOOT: f32 = 1.9;
 const RAIL: f32 = 1.45;
 pub(super) const PICTURE: f32 = 5.5;
-/// A big drawer with the gap under it, a row of the cabinet and one of a sound.
-pub(super) const DRAWER: f32 = 4.6;
-pub(super) const SHELF: f32 = 2.1;
-pub(super) const SOUND: f32 = 2.0;
 /// A heading between rows, in rows.
 pub(super) const HEADING: f32 = 0.62;
-/// The share of the window's height a browser opens at that leaves what is over it in sight.
-const HALF: f32 = 0.62;
-/// How far (U) its head is pulled to change its height, or to close it.
-const PULL: f32 = 1.5;
-
 /// A favourite's star, and what has no colour of its own.
 pub(super) const STAR: Color32 = Color32::from_rgb(0xc9, 0xa2, 0x4c);
 
-/// A browser that leaves the beat over it in sight: how high it stands (0 half, 1 full), where it goes, and how far its
-/// head is pulled just now.
-#[derive(Default)]
-pub(super) struct Half {
-    pub on: bool,
-    tall: f32,
-    full: bool,
-    pull: f32,
-}
-
 impl SidePanel {
-    /// The panel stands at half height when it opens; its head pulls it up.
-    pub(crate) fn open_half(&mut self) {
-        self.half.on = true;
-        self.search.hint = Some("Search all sounds");
-    }
-
-    /// Whether the panel leaves part of the window in sight over it.
-    pub(super) fn is_half(&self, screen: Rect) -> bool {
-        self.half.on && crate::metrics::is_portrait(screen)
-    }
-
     /// The panel's parts at rest.
-    pub(super) fn gear_layout(
-        &mut self,
-        ctx: &Context,
-        screen: Rect,
-        chrome: &Chrome,
-        m: &Metrics,
-    ) -> Layout {
+    pub(super) fn gear_layout(&self, screen: Rect, chrome: &Chrome, m: &Metrics) -> Layout {
         let mut panel = super::layout(screen, 1.0, m).panel;
-        if self.is_half(screen) {
-            // Someone who types needs the room the keyboard leaves.
-            self.half.full |= ctx.wants_keyboard_input();
-            let to = if self.half.full { 1.0 } else { 0.0 };
-            self.half.tall += anim::step(ctx, 0.75) * (to - self.half.tall);
-            if (to - self.half.tall).abs() < 0.004 {
-                self.half.tall = to;
-            } else {
-                ctx.request_repaint();
-            }
-            let high = screen.height() * lerp(HALF..=1.0, self.half.tall) - self.half.pull;
-            panel.min.y = panel.max.y - high.clamp(m.u(6.0), screen.height());
-        } else {
-            panel.set_width(m.round_px(m.u(WIDTH)).min(screen.width()));
-            if crate::metrics::is_portrait(screen) {
-                panel = screen;
-            }
+        panel.set_width(m.round_px(m.u(WIDTH)).min(screen.width()));
+        if crate::metrics::is_portrait(screen) {
+            panel = screen;
         }
         let header = panel.with_max_y(panel.top() + m.u(HEAD));
         let foot = match self.keys_of(chrome).is_empty() {
@@ -116,69 +65,16 @@ impl SidePanel {
     }
 
     /// The panel's plate, its head with the grip and the close key. `true`: it closes.
-    pub(super) fn head(
-        &mut self,
-        ui: &mut Ui,
-        cx: &UiCtx,
-        at: &Layout,
-        chrome: &Chrome,
-        screen: Rect,
-    ) -> bool {
+    pub(super) fn head(&mut self, ui: &mut Ui, cx: &UiCtx, at: &Layout, chrome: &Chrome) -> bool {
         let m = cx.m;
         let id = chrome.id;
         let painter = ui.painter().clone();
-        let half = self.is_half(screen);
         let mut close = false;
-        if half && self.half.tall < 1.0 {
-            sheet::face(&painter, cx, at.panel);
-            // The metal under the round corners, and the light on the plate's upper edge.
-            let round = m.u(0.55);
-            let body = at
-                .panel
-                .with_min_y(at.panel.top() + round)
-                .shrink2(vec2(m.t(), 0.0));
-            gear::metal(&painter, cx, body, (0.03, -0.06));
-            let x = eframe::egui::Rangef::new(at.panel.left() + round, at.panel.right() - round);
-            gear::sheen(&painter, x, at.panel.top(), m.t() * 0.7, 96);
-        } else {
-            gear::metal(&painter, cx, at.panel, (0.05, -0.06));
-        }
-        if half {
-            let grab = ui.interact(at.header, id.with("grab"), Sense::click_and_drag());
-            if grab.dragged() {
-                self.half.pull += grab.drag_delta().y;
-            }
-            if grab.drag_stopped() {
-                let pull = std::mem::take(&mut self.half.pull);
-                // From where the finger left it, not from where it was.
-                let high = screen.height() * lerp(HALF..=1.0, self.half.tall) - pull;
-                self.half.tall = ((high / screen.height() - HALF) / (1.0 - HALF)).clamp(-0.6, 1.0);
-                if pull < -m.u(PULL) {
-                    self.half.full = true;
-                } else if pull > m.u(PULL) {
-                    close |= !self.half.full;
-                    self.half.full = false;
-                }
-                crate::haptics::play(ui.ctx(), crate::haptics::Kind::DragEnd);
-            }
-            if grab.clicked() {
-                self.half.full = !self.half.full;
-            }
-            let grip = Rect::from_center_size(
-                pos2(at.panel.center().x, at.panel.top() + m.u(0.26)),
-                vec2(m.u(1.3), m.u(0.1)),
-            );
-            painter.rect_filled(grip, grip.height() / 2.0, gear::ink(cx, 0.4));
-        }
+        gear::metal(&painter, cx, at.panel, (0.05, -0.06));
         let key = Rect::from_center_size(at.close, vec2(m.u(1.2), m.u(1.1)));
         let response = focus::interact(ui, key.expand(m.u(0.2)), id.with("close"), Sense::click());
         gear::raised(&painter, cx, key, None);
-        let icon = if half {
-            IconId::ChevronDown
-        } else {
-            IconId::Close
-        };
-        draw_icon(&painter, key, icon, gear::ink(cx, 0.9), 0.65, m);
+        draw_icon(&painter, key, IconId::Close, gear::ink(cx, 0.9), 0.65, m);
         if response.clicked() {
             crate::haptics::strong(ui.ctx());
             close = true;
@@ -310,17 +206,6 @@ pub(super) fn wave(painter: &Painter, r: Rect, path: &Path, color: Color32) -> O
     thumb.map(|t| t.seconds)
 }
 
-/// Where a drawer's front lies in its row's `rect`.
-pub(super) fn drawer_rect<T>(rect: Rect, kind: &super::RowKind<T>, m: &Metrics) -> Rect {
-    let (edge, gap) = (m.u(EDGE), m.u(0.2));
-    let super::RowKind::Drawer(_, place) = kind else {
-        return rect.shrink2(vec2(edge, 0.0));
-    };
-    let w = (rect.width() - 2.0 * edge - 2.0 * gap) / 3.0;
-    let x = rect.left() + edge + f32::from(*place) * (w + gap);
-    Rect::from_min_size(pos2(x, rect.top()), vec2(w, rect.height() - gap))
-}
-
 /// A star of the radius `r` round `at`: a favourite's.
 pub(super) fn star(painter: &Painter, at: eframe::egui::Pos2, r: f32) {
     let mut mesh = eframe::egui::Mesh::default();
@@ -334,17 +219,6 @@ pub(super) fn star(painter: &Painter, at: eframe::egui::Pos2, r: f32) {
         mesh.add_triangle(0, 1 + k, 1 + (k + 1) % 10);
     }
     painter.add(mesh);
-}
-
-/// The slot a finger pulls a drawer by, with the light on its lower lip.
-fn pull(painter: &Painter, cx: &UiCtx, at: Rect) {
-    let round = at.height() / 2.0;
-    gear::glass(painter, cx, at, round);
-    let lip = Rect::from_min_size(
-        pos2(at.left() + round, at.bottom()),
-        vec2(at.width() - 2.0 * round, cx.m.t() * 0.6),
-    );
-    painter.rect_filled(lip, 0.0, Color32::from_white_alpha(46));
 }
 
 /// The plate of the player with the keys under it, before the list: round upper corners and the light on their edge.
@@ -367,107 +241,6 @@ pub(super) fn plate(painter: &Painter, cx: &UiCtx, r: Rect) {
     gear::sheen(&cut, x, face.top(), m.t() * 0.6, 84);
 }
 
-/// The soft shadow the player's `plate` throws on the list that goes under it: short and faint, as a plate this close has.
-pub(super) fn shadow(painter: &Painter, cx: &UiCtx, plate: Rect) {
-    let (y, reach) = (plate.top(), cx.m.u(0.28));
-    let mut mesh = eframe::egui::Mesh::default();
-    for (y, alpha) in [(y - reach, 0), (y, 58)] {
-        mesh.colored_vertex(pos2(plate.left(), y), Color32::from_black_alpha(alpha));
-        mesh.colored_vertex(pos2(plate.right(), y), Color32::from_black_alpha(alpha));
-    }
-    mesh.add_triangle(0, 1, 2);
-    mesh.add_triangle(1, 3, 2);
-    painter.add(mesh);
-}
-
-/// A big drawer: its name, how much is in it, and the slot a finger pulls it by.
-pub(super) fn drawer(painter: &Painter, cx: &UiCtx, r: Rect, tile: &Tile) {
-    let m = cx.m;
-    let face = if tile.down { r.shrink(m.u(0.05)) } else { r };
-    gear::front(painter, cx, face, m.u(0.18));
-    if tile.down {
-        painter.rect_filled(face, m.u(0.18), gear::ink(cx, 0.06));
-    }
-    let line = |y: f32, h: f32| {
-        let at = pos2(r.center().x, r.top() + y * r.height());
-        Rect::from_center_size(at, vec2(r.width() - m.u(0.5), m.u(h)))
-    };
-    let mid = Align2::CENTER_CENTER;
-    let ink = gear::ink(cx, 0.95);
-    gear::label(painter, cx, line(0.34, 0.9), mid, tile.name, 11, ink);
-    if let Some(sub) = tile.sub {
-        gear::label(
-            painter,
-            cx,
-            line(0.51, 0.6),
-            mid,
-            sub,
-            7,
-            gear::ink(cx, 0.55),
-        );
-    }
-    let at = pos2(r.center().x, r.top() + 0.8 * r.height());
-    let slot = Rect::from_center_size(at, vec2((0.43 * r.width()).min(m.u(3.0)), m.u(0.32)));
-    pull(painter, cx, slot);
-}
-
-/// A row of the cabinet, its first and last (`ends`) with the cabinet's round corners: a name, how much is behind it, a
-/// favourite's star, and the chevron.
-pub(super) fn shelf(
-    painter: &Painter,
-    cx: &UiCtx,
-    r: Rect,
-    tile: &Tile,
-    starred: bool,
-    (first, last): (bool, bool),
-) {
-    let m = cx.m;
-    // Each is cut from the cabinet's whole front: the corners that are not its own lie outside the clip.
-    let cut = painter.with_clip_rect(painter.clip_rect().intersect(Rect::from_min_max(
-        pos2(
-            r.left() - m.u(0.2),
-            r.top() - if first { m.u(0.2) } else { 0.0 },
-        ),
-        pos2(
-            r.right() + m.u(0.2),
-            r.bottom() + if last { m.u(0.2) } else { 0.0 },
-        ),
-    )));
-    let round = m.u(0.2);
-    let whole = Rect::from_min_max(
-        pos2(r.left(), r.top() - if first { 0.0 } else { 2.0 * round }),
-        pos2(r.right(), r.bottom() + if last { 0.0 } else { 2.0 * round }),
-    );
-    gear::front(&cut, cx, whole, round);
-    if !first {
-        gear::joint(painter, cx, r.x_range(), r.top());
-    }
-    if tile.down {
-        painter.rect_filled(r, 0.0, gear::ink(cx, 0.06));
-    }
-    let y = r.center().y;
-    let seat = Rect::from_center_size(pos2(r.right() - m.u(0.65), y), Vec2::splat(m.u(0.9)));
-    let quiet = gear::ink(cx, 0.6);
-    draw_icon(painter, seat, IconId::ChevronRight, quiet, 0.65, m);
-    // The star keeps its place, so that the numbers stand under each other.
-    let at = pos2(r.right() - m.u(2.75), y);
-    if starred {
-        star(painter, at, m.u(0.3));
-    }
-    let room = Rect::from_x_y_ranges(r.left() + m.u(0.5)..=at.x - m.u(0.6), r.y_range());
-    let name = gear::width(painter, cx, tile.name, 11.0).min(room.width());
-    let ink = gear::ink(cx, 0.95);
-    gear::label(painter, cx, room, Align2::LEFT_CENTER, tile.name, 11, ink);
-    if let Some(sub) = tile.sub {
-        let rest = room.with_min_x(room.left() + name + m.u(0.4));
-        // A word that has no room for itself stays away rather than run together with the name.
-        if rest.width() > gear::width(painter, cx, sub, 7.0) {
-            let ink = gear::ink(cx, 0.55);
-            gear::label(painter, cx, rest, Align2::RIGHT_CENTER, sub, 7, ink);
-        }
-    }
-}
-
 /// What a tile shows.
 pub(super) struct Tile<'a> {
     pub name: &'a str,
@@ -476,6 +249,7 @@ pub(super) struct Tile<'a> {
     pub folder: bool,
     pub color: Color32,
     pub down: bool,
+    pub sign: Option<glyph::Sign>,
 }
 
 /// A tile of a start page: a raised key with its light.
@@ -494,6 +268,15 @@ pub(super) fn tile(painter: &Painter, cx: &UiCtx, r: Rect, tile: &Tile) {
         );
         folder(painter, m, seat, tile.color);
         room.min.x = seat.right() + m.u(0.25);
+    } else if let Some(sign) = tile.sign {
+        // The symbol of its kind in a window of its own.
+        let seat = Rect::from_center_size(
+            pos2(room.left() + m.u(0.72), room.center().y),
+            Vec2::splat(m.u(1.55)),
+        );
+        gear::glass(painter, cx, seat, m.u(0.2));
+        glyph::paint_in(painter, cx, (seat, m.u(1.2)), sign, tile.color);
+        room.min.x = seat.right() + m.u(0.3);
     } else {
         let bar = Rect::from_min_size(room.min, vec2(m.u(0.12), room.height()));
         gear::glow(painter, bar, m.u(0.06), m.u(0.14), tile.color);

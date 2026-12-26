@@ -386,7 +386,7 @@ impl Look {
         ThemeColors {
             background: skin.glass,
             control_fill: lift(0.05),
-            module_fill: skin.metal,
+            module_fill: lift(0.14),
             menu_fill: lift(0.11),
             text: skin.light,
             text_on_accent: skin.glass,

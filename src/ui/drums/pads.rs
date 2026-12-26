@@ -310,7 +310,7 @@ pub fn show_pads(
         let peak = state.peaks.get(row).copied().unwrap_or(0.0);
         (
             row,
-            calm(lane_color(kit, row)),
+            lane_color(kit, row),
             meter_level(peak).powf(1.6667),
             name,
         )

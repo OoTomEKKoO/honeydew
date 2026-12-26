@@ -1064,7 +1064,7 @@ impl ProjectFiles {
     }
 
     /// `Send`: `files`, just written, to the system's share sheet ([`FileProvider::share`]); one that cannot says why.
-    fn share(&mut self, files: &[PathBuf]) {
+    pub(super) fn share(&mut self, files: &[PathBuf]) {
         if let Err(err) = self.provider.share(files, mime(files)) {
             self.message = Some(vec![err]);
         }

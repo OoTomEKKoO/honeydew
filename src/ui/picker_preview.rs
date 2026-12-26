@@ -493,8 +493,9 @@ impl SampleStrip {
         if crate::ui::sheet::styled(cx) {
             // The waveform's window with the name and the time in it, and a big play key.
             let strip = panel.with_min_y(panel.bottom() - m.u(GEAR_STRIP_H));
-            let room = strip.shrink2(vec2(m.u(0.45), m.u(0.2)));
-            let play = room.with_min_x(room.right() - m.u(2.6));
+            let room = strip.with_max_y(strip.bottom() - m.u(0.3));
+            let room = (room.with_min_y(room.top() + m.u(0.3))).shrink2(vec2(m.u(0.3), 0.0));
+            let play = room.with_min_x(room.right() - m.u(3.1));
             let window = room.with_max_x(play.left() - m.u(0.25));
             let inner = window.shrink2(vec2(m.u(0.35), m.u(0.12)));
             let (labels, wave) = inner.split_top_bottom_at_y(inner.top() + m.u(0.6));
@@ -699,7 +700,7 @@ impl SampleStrip {
 }
 
 /// The strip's height in the app's look, in U.
-pub const GEAR_STRIP_H: f32 = 3.0;
+pub const GEAR_STRIP_H: f32 = 2.85;
 
 /// `seconds` as m:ss.
 pub fn clock(seconds: f64) -> String {

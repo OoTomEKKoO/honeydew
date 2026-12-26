@@ -623,6 +623,8 @@ pub struct AudioEditor {
     pub tools: Tools,
     /// The fade handle in the finger, and what the last one is worth.
     fade: Option<FadeDrag>,
+    /// The grip last tapped (the fade-out's) and when, for a second tap.
+    fade_tap: Option<(bool, f64)>,
     said: Option<Said>,
     /// The view brought closer while a handle is held, and what the finger did with the handles last.
     fine: fine::Fine,
@@ -1681,17 +1683,47 @@ impl AudioEditor {
                     let ticks = |t: f64, room: u32| {
                         drawn(t).clamp(0.0, span - f64::from(room)).round() as u32
                     };
+                    let last = drag.now;
                     drag.now = if drag.out {
                         (fade_in, ticks(f64::from(fade_out) - moved, fade_in))
                     } else {
                         (ticks(f64::from(fade_in) + moved, fade_out), fade_out)
                     };
+                    // The finger feels the grid's lines, and where the fade ends.
+                    let of = |f: (u32, u32)| if drag.out { f.1 } else { f.0 };
+                    let (was, now) = (of(last), of(drag.now));
+                    let cell = |t: u32| snap.map_or(0.0, |g| (f64::from(t) / g).round());
+                    if was != now && now == 0 {
+                        crate::haptics::play(ui.ctx(), crate::haptics::Kind::Snap);
+                    } else if cell(was) != cell(now) {
+                        crate::haptics::play(ui.ctx(), crate::haptics::Kind::Detent);
+                    }
                 }
             }
             return true;
         }
         let drag = *drag;
         self.fade = None;
+        // Two taps on a grip take its fade away, as two taps reset a knob.
+        let time = ui.input(|i| i.time);
+        let twice = (self.fade_tap.take())
+            .is_some_and(|(out, t)| out == drag.out && time - t < widgets::DOUBLE_TAP_S);
+        if !drag.armed && twice {
+            let mut lengths = drag.from;
+            let mut curves = drag.curved;
+            match drag.out {
+                true => lengths.1 = 0,
+                false => lengths.0 = 0,
+            }
+            curves[usize::from(drag.out)] = fades::SOFT;
+            if (lengths, curves) != (drag.from, drag.curved) {
+                crate::haptics::play(ui.ctx(), crate::haptics::Kind::Confirm);
+                out.push(Action::Fades(lengths, curves));
+            }
+            self.said = None;
+            return true;
+        }
+        self.fade_tap = (!drag.armed).then_some((drag.out, time));
         // A tap on a grip shows what it is worth, to type it.
         let mut said = fade_said(clip, axis, tempo, (drag.now, drag.curves), drag.out);
         said.until = ui.input(|i| i.time) + SAID_S;

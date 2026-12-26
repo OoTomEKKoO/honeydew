@@ -1075,7 +1075,7 @@ impl DrumGridView {
         let axis = place.axis;
         // A `controlFill` band per row, 1 px in from its top and bottom, from beat 0 or the grid's left edge.
         let left = l.snap(axis.x(0.0)).max(grid.left());
-        let fill = gear::shade(cx, 0.04);
+        let fill = gear::pane(cx, 0.04);
         for row in l.visible_rows() {
             let span = l.span(l.row_top(), l.pitch, row);
             let band = Rect::from_x_y_ranges(left..=grid.right(), span.min + px..=span.max);

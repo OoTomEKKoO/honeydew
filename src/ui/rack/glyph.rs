@@ -150,7 +150,8 @@ pub(crate) fn of(module: &ModuleInstance) -> Sign {
 
 /// The built-in plugins say in their ids what they are; any other keeps the plug.
 fn plugin_sign(uid: &str) -> Sign {
-    const KNOWN: [(&str, Sign); 27] = [
+    const KNOWN: [(&str, Sign); 28] = [
+        ("tesla", Sign::Sampler),
         ("3x-osc", Sign::ThreeOsc),
         ("drum-sampler", Sign::Drums),
         ("sampler", Sign::Sampler),

@@ -3319,11 +3319,28 @@ impl HoneydewApp {
             ctx.request_repaint();
         }
         // Top down, so that closing one leaves the indices below it valid.
+        // The transport's key that closed the browser over it does not open what was open already.
+        let closed = crate::ui::modules_browser::deck::open(ctx)
+            && (overlay_navs.iter()).any(|(_, nav)| matches!(nav, Nav::Close));
         for (index, nav) in overlay_navs.into_iter().rev() {
             self.nav.apply_from(index, nav, &self.song);
         }
+        // So does one over THEMES, which leaves the transport in reach: the menu makes room for what it opens.
+        if !navs.is_empty() {
+            (self.nav.overlays)
+                .retain(|o| !matches!(o, Overlay::MainMenu(views::MenuTab::ThemeCreator)));
+        }
         for nav in navs {
-            self.navigate(nav);
+            let stands = match &nav {
+                Nav::Toggle(Overlay::SampleBrowser) => true,
+                Nav::Toggle(Overlay::Rack(_)) => {
+                    (self.nav.overlays.iter()).any(|o| matches!(o, Overlay::Rack(_)))
+                }
+                _ => false,
+            };
+            if !(closed && stands) {
+                self.navigate(nav);
+            }
         }
         // A window that closes slides out, from what it drew in this frame.
         let gone = matches!(self.nav.view, View::Playlist);

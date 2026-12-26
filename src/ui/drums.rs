@@ -26,6 +26,7 @@ use crate::metrics::{FontSize, Metrics};
 use crate::midi::{CcLink, links};
 use crate::params::{DRUM_SLOT_PARAMS, ParamKind};
 use crate::song::{AutomationTarget, ChannelKind, DrumKit, SamplerSlot, Song};
+use crate::theme::Tint;
 use crate::ui::ctrl_menu::Touch;
 use crate::ui::fine_tune;
 use crate::ui::layout::{self, Node, Size};
@@ -70,24 +71,27 @@ pub fn lane_title(slot: &SamplerSlot) -> &str {
     }
 }
 
-/// The colours to pick from for a drum lane.
-pub const LANE_COLORS: [[u8; 3]; 15] = [
-    [0xef, 0x4b, 0x4b],
-    [0xf5, 0x7c, 0x2e],
-    [0xf2, 0xa6, 0x2c],
-    [0xf2, 0xc7, 0x44],
-    [0xb9, 0xd8, 0x3a],
-    [0x5c, 0xc9, 0x5c],
-    [0x2f, 0xc4, 0x9a],
-    [0x2f, 0xbf, 0xd6],
-    [0x4a, 0x9d, 0xf2],
-    [0x5f, 0x74, 0xf2],
-    [0x8d, 0x62, 0xf0],
-    [0xb9, 0x5f, 0xe6],
-    [0xe6, 0x5f, 0xc2],
-    [0xf0, 0x5f, 0x8b],
-    [0xb4, 0xbc, 0xc8],
-];
+/// How many colours a lane picks from: the app's sixteen, each in three tones.
+pub const LANE_COLORS: usize = 48;
+
+/// The lane colour number `k`, as a song keeps it: the sixteen plain, then lighter, then deeper.
+pub fn lane_shade(k: usize) -> [u8; 3] {
+    let base = Tint::ALL[k % 16].base().to_color32();
+    let to = match k / 16 {
+        0 => return [base.r(), base.g(), base.b()],
+        1 => crate::ui::widgets::gear::mix(base, Color32::WHITE, 0.26),
+        _ => crate::ui::widgets::gear::mix(base, Color32::BLACK, 0.3),
+    };
+    [to.r(), to.g(), to.b()]
+}
+
+/// The lane colour `rgb` as the theme's palette has it. One that older songs brought from outside the palette is matte
+/// too.
+pub fn lane_look([r, g, b]: [u8; 3]) -> Color32 {
+    let own = (0..LANE_COLORS).any(|k| lane_shade(k) == [r, g, b]);
+    let color = Color32::from_rgb(r, g, b);
+    crate::ui::widgets::gear::in_palette(if own { color } else { matte(color) })
+}
 
 /// The colour of the drum lane of slot `row`: the one it was given, else its kind's, as the browser's categories have it.
 /// A second lane of the same kind takes another tone of it, a third the next; a lane of no known kind the next hue
@@ -96,8 +100,8 @@ pub fn lane_color(kit: &DrumKit, row: usize) -> Color32 {
     let Some(slot) = kit.slots.get(row) else {
         return Color32::GRAY;
     };
-    if let Some([r, g, b]) = slot.file.lane_color {
-        return Color32::from_rgb(r, g, b);
+    if let Some(rgb) = slot.file.lane_color {
+        return lane_look(rgb);
     }
     let tag = lane_tag(slot);
     let before = (kit.slots[..row].iter())
@@ -105,7 +109,7 @@ pub fn lane_color(kit: &DrumKit, row: usize) -> Color32 {
         .count() as f32;
     let hsva = match tag {
         Some(tag) => {
-            let base = Hsva::from(modules_browser::tag_color(tag));
+            let base = Hsva::from(modules_browser::tag_tint(tag).base().to_color32());
             Hsva {
                 h: (base.h + 0.045 * before).fract(),
                 s: (base.s + 0.12 * (before % 3.0)).min(1.0),
@@ -113,14 +117,26 @@ pub fn lane_color(kit: &DrumKit, row: usize) -> Color32 {
                 a: 1.0,
             }
         }
-        None => Hsva::new((0.55 + 0.618 * before).fract(), 0.62, 0.9, 1.0),
+        None => Hsva::from(
+            crate::theme::matte_swatch(before as usize)
+                .base()
+                .to_color32(),
+        ),
     };
-    Color32::from(hsva)
+    crate::ui::widgets::gear::in_palette(Color32::from(hsva))
 }
 
 /// A lane's colour as the drum grid and the pads show it: matte as the app's own colours ([`crate::theme::channel_color`]),
 /// so that many of them stand side by side quietly. A colour that is matte already stays as it is, but for a little light.
 pub fn calm(color: Color32) -> Color32 {
+    // The one bright palette is bright on purpose.
+    match crate::ui::widgets::gear::is_neon() {
+        true => color,
+        false => matte(color),
+    }
+}
+
+fn matte(color: Color32) -> Color32 {
     /// How far a matte colour's strongest and weakest parts lie apart.
     const MATTE: f32 = 104.0;
     let [r, g, b, _] = color.to_array().map(f32::from);

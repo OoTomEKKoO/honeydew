@@ -193,15 +193,6 @@ pub fn show_housed(
             &mut changes,
         );
     }
-    // More strips beside the edge.
-    let painter = ui.painter_at(area);
-    if state.scroll > 1.0 {
-        gear::fade_soft(&painter, cx, area.left(), m.u(0.35), area.y_range());
-    }
-    if content - state.scroll > area.width() + 1.0 {
-        gear::fade_soft(&painter, cx, area.right(), -m.u(0.35), area.y_range());
-    }
-
     let solo_taps: Vec<usize> = (changes.iter()).filter(|c| c.1 == 3).map(|c| c.0).collect();
     for x in solo_taps {
         changes.extend(smart_solo(song, x).into_iter().map(|(c, v)| (c, 3, v)));
@@ -381,7 +372,7 @@ fn draw_strip(
         mid,
         &level,
         7,
-        gear::key_ink(cx, Some(color), 1.0),
+        gear::mix(color, Color32::WHITE, 0.3),
     );
 
     if master {

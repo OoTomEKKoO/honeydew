@@ -26,7 +26,22 @@ pub fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
 }
 
 fn base(cx: &UiCtx) -> Color32 {
-    cx.theme.colors.module_fill.to_color32()
+    let metal = cx.theme.skin.map(|s| s.metal);
+    metal.unwrap_or(cx.theme.colors.module_fill).to_color32()
+}
+
+/// A field in a window, where notes and hits stand: of the metal's own tone ([`shade`]), or under a light metal a tone of
+/// the glass, so that what is lit on it shows.
+pub fn pane(cx: &UiCtx, t: f32) -> Color32 {
+    match cx.theme.skin.filter(|s| s.is_light() && t > -0.25) {
+        Some(skin) => mix(skin.glass.to_color32(), Color32::WHITE, 0.09 + 0.6 * t),
+        None => shade(cx, t),
+    }
+}
+
+/// `ink`, the colour of a grid's line of the strength `t`, as strong as the theme has its grids.
+pub fn grid(cx: &UiCtx, ink: Color32, t: f32) -> Color32 {
+    ink.gamma_multiply((t * cx.theme.grid()).min(1.0))
 }
 
 /// The panel colour, lighter (`t` above 0) or darker (below). On a solid theme ([`Skin`]) the dark tones are those of its
@@ -89,6 +104,9 @@ pub fn tint(cx: &UiCtx, tint: crate::theme::Tint) -> Color32 {
 }
 
 thread_local! {
+    /// The palette everything coloured is in ([`hue`]).
+    static PALETTE: std::cell::Cell<crate::theme::look::Palette> =
+        const { std::cell::Cell::new(crate::theme::look::Palette::Matt) };
     /// How strong the light on edges is and how the metal is finished: the theme's, for what is painted without it.
     static LOOK: std::cell::Cell<(f32, Finish, bool)> =
         const { std::cell::Cell::new((1.0, Finish::Matt, false)) };
@@ -101,6 +119,64 @@ pub fn set_look(theme: &crate::theme::Theme) {
         (s.edge_light, s.finish, smooth)
     });
     LOOK.with(|l| l.set(look));
+    PALETTE.with(|p| p.set(theme.palette()));
+}
+
+/// The matte colour `c` in the palette of the theme painted now.
+pub fn in_palette(c: Color32) -> Color32 {
+    PALETTE.with(|p| p.get()).of(c.into()).to_color32()
+}
+
+/// The palette painted now is the bright one.
+pub fn is_neon() -> bool {
+    PALETTE.with(|p| p.get()) == crate::theme::look::Palette::Neon
+}
+
+/// The app's sixteen colours to pick from in `rect`, two rows of round caps in a trough, `current` with a ring round it.
+/// Returns the one tapped.
+pub fn swatches(
+    ui: &mut Ui,
+    cx: &UiCtx,
+    id: Id,
+    rect: Rect,
+    current: Option<crate::theme::Tint>,
+) -> Option<crate::theme::Tint> {
+    use crate::theme::Tint;
+    let m = cx.m;
+    let painter = ui.painter().clone();
+    glass(&painter, cx, rect, m.u(0.28));
+    let inner = rect.shrink(m.u(0.12));
+    let (w, h) = (inner.width() / 8.0, inner.height() / 2.0);
+    let mut picked = None;
+    for (k, &one) in Tint::ALL.iter().enumerate() {
+        let at = vec2((k % 8) as f32 * w, (k / 8) as f32 * h);
+        let seat = Rect::from_min_size(inner.min + at, vec2(w, h));
+        let response = ui.interact(seat, id.with(("swatch", k)), Sense::click());
+        let r = 0.38
+            * w.min(h)
+            * if response.is_pointer_button_down_on() {
+                0.92
+            } else {
+                1.0
+            };
+        painter.circle_filled(seat.center(), r, tint(cx, one));
+        let shine = Stroke::new(m.t() * 0.5, Color32::from_white_alpha(46));
+        painter.circle_stroke(seat.center(), r - m.t() * 0.25, shine);
+        if current == Some(one) {
+            let ring = Stroke::new(m.t() * 0.9, ink(cx, 1.0));
+            painter.circle_stroke(seat.center(), r + m.u(0.1), ring);
+        }
+        if response.clicked() {
+            crate::haptics::fine(ui.ctx());
+            picked = Some(one);
+        }
+    }
+    picked
+}
+
+/// [`tint`] in the palette of the theme painted now ([`set_look`]), for what has no theme at hand.
+pub fn hue(tint: crate::theme::Tint) -> Color32 {
+    PALETTE.with(|p| p.get()).of(tint.base()).to_color32()
 }
 
 /// `text` in `rect`, at most `pts` points tall, made smaller and at last cut so that it never leaves the rect.

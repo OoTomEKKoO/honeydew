@@ -24,6 +24,8 @@ const FIELD: (f32, f32) = (2.0, 1.25);
 const COLOR: (f32, f32) = (3.5, 0.5);
 const SLIDER: (f32, f32) = (4.0, 1.5);
 const DELETE: (f32, f32) = (5.75, 1.25);
+/// How much taller the app's look is for its sixteen colours.
+const GROW: f32 = 1.2;
 /// The close X's cell at the top-right corner.
 const CLOSE: f32 = 1.5;
 
@@ -44,8 +46,15 @@ pub fn show(ui: &mut egui::Ui, app: &mut AppCtx, section: usize, name: &mut Stri
     let ctx = ui.ctx().clone();
     let (theme, m) = (app.cx.theme, app.cx.m);
     let c = &theme.colors;
+    let grow = match crate::ui::sheet::styled(&app.cx) {
+        true => GROW,
+        false => 0.0,
+    };
     let (text, bg) = (c.text.to_color32(), c.background.to_color32());
-    let rect = Rect::from_center_size(app.regions.area.center(), vec2(m.u(SIZE[0]), m.u(SIZE[1])));
+    let rect = Rect::from_center_size(
+        app.regions.area.center(),
+        vec2(m.u(SIZE[0]), m.u(SIZE[1] + grow)),
+    );
     let row = |(top, h): (f32, f32)| {
         Rect::from_x_y_ranges(
             rect.left() + m.u(PAD)..=rect.right() - m.u(PAD),
@@ -118,14 +127,22 @@ pub fn show(ui: &mut egui::Ui, app: &mut AppCtx, section: usize, name: &mut Stri
             let gap = left.size().x;
             painter.galley(pos2(x, y), left, text);
             painter.galley(pos2(x + gap, y), right, ink);
-            let control = Control {
-                menu: ParamMenu::Off,
-                bipolar: false,
-                ..Control::new(id.with("color"), row(SLIDER), "", ink, hue)
-            };
-            h_slider(ui, &app.cx, &control, &mut hue, |_| String::new());
+            if crate::ui::sheet::styled(&app.cx) {
+                let seat = row((SLIDER.0, SLIDER.1 + GROW));
+                let now = Some(crate::theme::Tint::of_hue(hue));
+                if let Some(t) = crate::ui::widgets::gear::swatches(ui, &app.cx, id, seat, now) {
+                    hue = t.hue();
+                }
+            } else {
+                let control = Control {
+                    menu: ParamMenu::Off,
+                    bipolar: false,
+                    ..Control::new(id.with("color"), row(SLIDER), "", ink, hue)
+                };
+                h_slider(ui, &app.cx, &control, &mut hue, |_| String::new());
+            }
 
-            let delete_at = row(DELETE).shrink2(vec2(m.u(2.0), 0.0));
+            let delete_at = row((DELETE.0 + grow, DELETE.1)).shrink2(vec2(m.u(2.0), 0.0));
             let b = Button {
                 fill_off: bg,
                 corner: m.u(0.15),

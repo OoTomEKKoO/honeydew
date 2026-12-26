@@ -41,6 +41,17 @@ impl ProjectFiles {
         Ok(())
     }
 
+    /// THEMES' `SHARE`: writes `theme` into the themes folder and hands the file to the system's share sheet; where there
+    /// is none, as `Export`.
+    pub fn share_theme(&mut self, theme: &Theme) -> Result<(), String> {
+        if !cfg!(mobile) {
+            return self.export_theme(theme);
+        }
+        let path = self.save_theme(theme)?;
+        self.share(std::slice::from_ref(&path));
+        Ok(())
+    }
+
     /// `Import`: the file picker, for a theme file ([`Self::take_theme_pick`]).
     pub fn pick_theme(&mut self) {
         self.open_pick(Pick::Theme);

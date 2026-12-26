@@ -1587,6 +1587,7 @@ fn bare_frame(
                     mark: None,
                     accent: None,
                     file: None,
+                    sign: None,
                 })
                 .collect()
         });

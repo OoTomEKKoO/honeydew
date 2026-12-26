@@ -1239,7 +1239,7 @@ impl StepSeqView {
                 edit::visible_steps(c, sig).min(edit::MAX_STEPS) as f64
             }),
             d,
-            shades: [0.02, 0.1, -0.3].map(|t| gear::shade(cx, t)),
+            shades: [0.02, 0.1, -0.3].map(|t| gear::pane(cx, t)),
             bg,
             text,
             inks: (0..rows).map(|row| lane_rgba(pads, row, color)).collect(),
@@ -2641,11 +2641,11 @@ fn color_prompt(
     current: Option<Color32>,
     cx: &UiCtx,
 ) -> (bool, Option<Option<[u8; 3]>>) {
-    use crate::ui::drums::LANE_COLORS;
-    const COLUMNS: usize = 5;
+    use crate::ui::drums::{LANE_COLORS, lane_look, lane_shade};
+    const COLUMNS: usize = 8;
     let m = cx.m;
-    let (cell, pad) = (m.u(2.3), m.u(0.4));
-    let rows = LANE_COLORS.len().div_ceil(COLUMNS);
+    let (cell, pad) = (m.u(1.85), m.u(0.4));
+    let rows = LANE_COLORS.div_ceil(COLUMNS);
     let size = vec2(
         COLUMNS as f32 * cell + 2.0 * pad,
         rows as f32 * cell + m.u(1.9) + 2.0 * pad,
@@ -2662,10 +2662,10 @@ fn color_prompt(
             let painter = ui.painter().clone();
             gear::plate(&painter, cx, rect, m.u(0.3));
             let mut picked = None;
-            for (k, &[r, g, b]) in LANE_COLORS.iter().enumerate() {
+            for k in 0..LANE_COLORS {
                 let at = vec2((k % COLUMNS) as f32, (k / COLUMNS) as f32) * cell;
                 let seat = Rect::from_min_size(rect.min + vec2(pad, pad) + at, vec2(cell, cell));
-                let color = Color32::from_rgb(r, g, b);
+                let color = lane_look(lane_shade(k));
                 let (centre, radius) = (seat.center(), 0.36 * cell);
                 painter.circle_filled(centre, radius + m.u(0.12), gear::floor(cx));
                 painter.circle_filled(centre, radius, color);
@@ -2674,7 +2674,7 @@ fn color_prompt(
                     painter.circle_stroke(centre, radius + m.u(0.12), ring);
                 }
                 if ui.interact(seat, id.with(k), Sense::click()).clicked() {
-                    picked = Some(Some([r, g, b]));
+                    picked = Some(Some(lane_shade(k)));
                 }
             }
             let auto = Rect::from_min_max(

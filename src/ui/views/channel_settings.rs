@@ -152,16 +152,26 @@ pub fn show(ui: &mut egui::Ui, app: &mut AppCtx, channel: usize, name: &mut Stri
             }
 
             let ink = channel_color(hue, theme).to_color32();
-            // The slider moves the hue inside the channel's tone; the palettes below pick tone and hue at once.
-            let (tone, mut base) = split_hue(hue);
-            let control = Control {
-                menu: ParamMenu::Off,
-                bipolar: false,
-                ..Control::new(id.with("color"), row(SLIDER), "Channel Color", ink, base)
-            };
-            h_slider(ui, &app.cx, &control, &mut base, |_| String::new());
-            hue = tone.offset() + base;
-            hue = palettes(ui, &app.cx, id, &row, hue);
+            if crate::ui::sheet::styled(&app.cx) {
+                // The app's sixteen, as everywhere.
+                let h = PALETTE_TOP + 3.0 * PALETTE_ROW + 2.0 * PALETTE_GAP - SLIDER.0;
+                let seat = row((SLIDER.0 + 0.3, h - 0.3));
+                let now = Some(crate::theme::Tint::of_hue(hue));
+                if let Some(t) = crate::ui::widgets::gear::swatches(ui, &app.cx, id, seat, now) {
+                    hue = t.hue();
+                }
+            } else {
+                // The slider moves the hue inside the channel's tone; the palettes below pick tone and hue at once.
+                let (tone, mut base) = split_hue(hue);
+                let control = Control {
+                    menu: ParamMenu::Off,
+                    bipolar: false,
+                    ..Control::new(id.with("color"), row(SLIDER), "Channel Color", ink, base)
+                };
+                h_slider(ui, &app.cx, &control, &mut base, |_| String::new());
+                hue = tone.offset() + base;
+                hue = palettes(ui, &app.cx, id, &row, hue);
+            }
             if midi {
                 let colors = &theme.colors;
                 let contrast = colors

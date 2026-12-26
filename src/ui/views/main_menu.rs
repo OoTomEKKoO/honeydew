@@ -400,6 +400,10 @@ pub fn show(
                 nav = Some(theme_message(vec!["Could not save theme".into(), err]));
             }
         }
+        MainMenuAction::ShareTheme(theme) => match app.files.share_theme(&theme) {
+            Ok(()) => settings.user_themes = app.files.user_themes(),
+            Err(err) => nav = Some(theme_message(vec!["Could not save theme".into(), err])),
+        },
         MainMenuAction::ImportTheme => app.files.pick_theme(),
         MainMenuAction::Preview(path) => {
             let done = sample_picker::decode_file(app.files, &path);

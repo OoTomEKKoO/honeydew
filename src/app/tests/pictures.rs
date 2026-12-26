@@ -468,14 +468,16 @@ fn the_sample_browser_is_pulled_up_and_away_by_its_head() {
         settle(rig);
     };
     settle(&mut rig);
-    // The head is at 0.38 of the height; the beat above it is in sight.
-    let half = 0.38 * 1880.0 + 40.0;
-    pull(&mut rig, half, half - 300.0);
+    // It opens one module high right over the transport, which stays in sight as the song over it does.
+    let free = crate::ui::main_screen::deck::free(&rig.ctx).unwrap();
+    let u = rig.screen.x / 20.0;
+    let head = free.bottom() - crate::ui::split::ONE_U * u + 20.0;
+    pull(&mut rig, head, free.top());
     assert_eq!(rig.overlays(), std::slice::from_ref(&open));
-    // Now it stands at the top: pulled down it is half as high again, and pulled down once more it goes.
-    pull(&mut rig, 40.0, 400.0);
+    // Now it stands at the top: pulled down it has its own height again, and pulled down once more it goes.
+    pull(&mut rig, free.top() + 20.0, head);
     assert_eq!(rig.overlays(), [open]);
-    pull(&mut rig, half, half + 300.0);
+    pull(&mut rig, head, free.bottom() - 60.0);
     assert!(rig.overlays().is_empty());
 }
 
@@ -1024,4 +1026,66 @@ fn the_solid_themes_are_written_as_pictures() {
         }
         picture(&mut r, &format!("theme_{name}_rack"));
     }
+}
+
+/// THEMES: a tap on the theme in SETTINGS opens the gallery, a tap on a device puts it in use, EDIT opens the editor,
+/// whose changes apply at once, and what is not saved stays among the user's own.
+#[test]
+fn themes_are_picked_and_made_on_a_page_of_their_own() {
+    let mut r = rig();
+    song(&mut r);
+    r.app.settings.theme = 9;
+    r.app
+        .navigate(Nav::Open(Overlay::MainMenu(views::MenuTab::Settings)));
+    let settle = |r: &mut Rig| {
+        for _ in 0..14 {
+            r.frame(vec![]);
+        }
+    };
+    settle(&mut r);
+    r.click_id(egui::Id::new("settings_tab").with("quick").with(0usize));
+    settle(&mut r);
+    assert_eq!(
+        r.overlays(),
+        [Overlay::MainMenu(views::MenuTab::ThemeCreator)]
+    );
+    picture(&mut r, "themes_gallery");
+    let desk = egui::Id::new("theme_desk");
+    r.click_id(desk.with("gallery").with(22u32));
+    settle(&mut r);
+    assert_eq!(r.app.settings.theme, 22);
+    assert!(r.app.settings.custom_theme.is_empty());
+    r.click_id(desk.with("gallery").with("keys").with(0usize));
+    settle(&mut r);
+    let editor = desk.with("editor");
+    let mut look = r.app.theme.look.clone().unwrap();
+    for (k, name) in ["housing", "controls", "displays", "colours"]
+        .into_iter()
+        .enumerate()
+    {
+        r.click_id(editor.with("tabs").with(k));
+        settle(&mut r);
+        picture(&mut r, &format!("themes_editor_{name}"));
+        let change = [
+            editor.with(0usize).with(("metal", 8usize)),
+            editor.with(1usize).with("knobs").with(2usize),
+            editor.with(2usize).with("glass").with(2usize),
+            editor.with(3usize).with(("palette", 5usize)),
+        ][k];
+        r.click_id(change);
+        settle(&mut r);
+        let now = r.app.theme.look.clone().unwrap();
+        assert_ne!(now, look, "{name}");
+        look = now;
+    }
+    picture(&mut r, "themes_editor_neon");
+    assert_eq!(r.app.theme.name, "My Silver Deck");
+    r.click_id(desk.with("back"));
+    settle(&mut r);
+    picture(&mut r, "themes_gallery_own");
+    assert_eq!(r.app.theme.look.as_ref(), Some(&look));
+    // A key of the transport puts the page away and opens what it is for.
+    r.click_id(desk.with("back"));
+    settle(&mut r);
+    assert_eq!(r.overlays(), [Overlay::MainMenu(views::MenuTab::Settings)]);
 }

@@ -174,6 +174,39 @@ pub(crate) fn tag_of(name: &str) -> Option<Tag> {
     })
 }
 
+/// What else a name says of its sound, as a row's small line has it: its tempo (`120 BPM`) and its key (`F#m`).
+pub(crate) fn facts(name: &str) -> Option<String> {
+    let stem = name.rsplit_once('.').map_or(name, |(s, _)| s);
+    let parts: Vec<&str> = (stem.split(|c: char| !c.is_alphanumeric() && c != '#'))
+        .filter(|p| !p.is_empty())
+        .collect();
+    let number = |s: &str| s.parse::<u32>().ok().filter(|n| (50..=220).contains(n));
+    let lower: Vec<String> = parts.iter().map(|p| p.to_lowercase()).collect();
+    let mut bpm = None;
+    for (i, p) in lower.iter().enumerate() {
+        let next = lower.get(i + 1).is_some_and(|n| n == "bpm");
+        let of = p.strip_suffix("bpm").and_then(number);
+        bpm = bpm.or(of).or(number(p).filter(|_| next));
+    }
+    // A loop's lone number in that range is its tempo.
+    if bpm.is_none() && shape_of(name) == Some(Shape::Loop) {
+        let mut all = lower.iter().filter_map(|p| number(p));
+        bpm = all.next().filter(|_| all.next().is_none());
+    }
+    let key = parts.iter().find(|p| {
+        let mut rest = p.chars();
+        let note = rest.next().is_some_and(|c| matches!(c, 'A'..='G'));
+        let rest = rest.as_str();
+        let bare = rest.trim_start_matches(['#', 'b']);
+        let kind = matches!(bare, "m" | "min" | "maj" | "Min" | "Maj");
+        note && rest.len() - bare.len() <= 1 && (kind || bare.is_empty() && !rest.is_empty())
+    });
+    let words: Vec<String> = (bpm.map(|n| format!("{n} BPM")).into_iter())
+        .chain(key.map(|k| (*k).to_owned()))
+        .collect();
+    (!words.is_empty()).then(|| words.join("  "))
+}
+
 /// A sample played once or a loop, by its name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Shape {
@@ -339,5 +372,16 @@ mod tests {
         );
         assert_eq!(shape_of("Drum_Loop_124.wav"), Some(Shape::Loop));
         assert_eq!(shape_of("SAP3_E_Kick_23.wav"), None);
+    }
+
+    #[test]
+    fn a_name_says_its_tempo_and_its_key() {
+        let of = |name: &str| facts(name).unwrap_or_default();
+        assert_eq!(of("Loop shuffle 132.wav"), "132 BPM");
+        assert_eq!(of("Bass_120bpm_F#m.wav"), "120 BPM  F#m");
+        assert_eq!(of("Pad 90 BPM Cmaj.wav"), "90 BPM  Cmaj");
+        // A number that is no loop's, a year, a lone capital: none of these is a tempo or a key.
+        assert_eq!(of("Kick 120.wav"), "");
+        assert_eq!(of("A Kick 1999.wav"), "");
     }
 }

@@ -3808,7 +3808,7 @@ fn paint_track_rows(
             _ => 0.35,
         };
         let line = Rect::from_x_y_ranges(x..=x + (w - 1.0).max(1.0) * px, grid.y_range());
-        painter.rect_filled(line, 0.0, bg.gamma_multiply(strength));
+        painter.rect_filled(line, 0.0, widgets::gear::grid(cx, bg, strength));
     }
 }
 

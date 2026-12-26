@@ -3127,7 +3127,7 @@ fn paint_grid(
     for key in shown.clone().filter(|&k| rows.light[usize::from(k)]) {
         painter.rect_filled(row(key), 0.0, light);
     }
-    let line = bg.gamma_multiply(0.3);
+    let line = widgets::gear::grid(cx, bg, 0.3);
     for key in shown.clone() {
         let r = row(key);
         painter.rect_filled(r.with_max_y(r.top() + px), 0.0, line);
@@ -3163,7 +3163,14 @@ fn paint_marks(
     let (t0, t1) = (g.tick(area.left()), g.tick(area.right()));
     for (tick, w) in grid_lines(t0, t1, g.beat_w, m.u(1.0), sig, MARK_GAP, size) {
         let x = m.round_px(g.x(tick)) - (w / 2.0).floor() * px;
-        vline_px(painter, x, area.y_range(), w, bg, m);
+        vline_px(
+            painter,
+            x,
+            area.y_range(),
+            w,
+            widgets::gear::grid(cx, bg, 1.0),
+            m,
+        );
     }
 }
 

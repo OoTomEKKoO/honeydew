@@ -241,6 +241,15 @@ impl Theme {
         self.look.as_ref().map_or(PLAY_COLOR, Look::accent)
     }
 
+    /// How strong the lines of a grid are, 1 as ever.
+    pub fn grid(&self) -> f32 {
+        match self.skin.map(|s| s.grid) {
+            Some(look::Grid::Quiet) => 0.5,
+            Some(look::Grid::Clear) => 1.8,
+            _ => 1.0,
+        }
+    }
+
     /// The colour of Play's triangle.
     pub fn play(&self) -> Rgba {
         match self.look.as_ref().map(|l| l.play) {
@@ -774,19 +783,15 @@ mod tests {
         assert!(near(o.playlist_track_background_transparency, 0.7453, 1e-4));
     }
 
-    /// Graphite is the one built-in theme with the look options (arc knobs, shaded keys, roomy menus); a theme file that leaves
+    /// Graphite and the solid themes are the built-in ones with the look options (arc knobs, shaded keys, roomy menus); a theme file that leaves
     /// them out has none, and a file can switch each on.
     #[test]
     fn only_graphite_has_the_look_options_and_a_file_can_set_them() {
         for theme in builtin_themes() {
             let o = &theme.options;
             let on = (o.knob_arc, o.key_shadow, o.roomy_menus);
-            assert_eq!(
-                on,
-                (theme.id == 9, theme.id == 9, theme.id == 9),
-                "{}",
-                theme.name
-            );
+            let has = theme.skin.is_some() || theme.id == CLASSIC_GRAPHITE;
+            assert_eq!(on, (has, has, has), "{}", theme.name);
         }
         let plain =
             Theme::from_json(r#"{"name": "x", "colors": {"background": "101010"}}"#).unwrap();
@@ -800,12 +805,25 @@ mod tests {
     }
 
     #[test]
-    fn builtins_are_numbered_in_order_and_unknown_id_is_classic_gray() {
+    fn builtins_have_an_id_each_and_unknown_id_is_classic_gray() {
         let themes = builtin_themes();
-        assert_eq!(themes.len(), 14);
-        assert!(themes.iter().enumerate().all(|(i, t)| t.id == i as u32));
+        let mut ids: Vec<u32> = themes.iter().map(|t| t.id).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids.len(), themes.len());
+        // What a song's settings kept stands for the same theme as ever.
+        assert!(
+            themes
+                .iter()
+                .take(9)
+                .enumerate()
+                .all(|(i, t)| t.id == i as u32)
+        );
+        assert_eq!(theme_by_id(9).name, "Graphite");
+        assert_eq!(theme_by_id(10).name, "Session Gray");
+        assert_eq!(theme_by_id(999).id, 0);
         assert_eq!(themes[7].name, "High Contrast A");
-        assert_eq!(theme_by_id(14).id, 0);
+        assert_eq!(theme_by_id(CLASSIC_GRAPHITE).name, "Graphite Classic");
         assert_eq!(theme_by_id(u32::MAX).name, "Classic Gray");
         // A theme that sets its own keys and options: Deep Purple.
         let deep = &themes[1];
@@ -1132,15 +1150,14 @@ impl Accent {
 
     /// The role's colour on `colors`' panels.
     pub fn color(self, _colors: &ThemeColors) -> Color32 {
-        let [r, g, b] = match self {
-            Self::Osc => [0xD9, 0xA6, 0x53],
-            Self::Mod => [0xD9, 0x87, 0x58],
-            Self::Filter => [0x58, 0xB8, 0x9C],
-            Self::Level => [0x93, 0xA6, 0xBA],
-            Self::Envelope => [0x6F, 0xA6, 0xD8],
-            Self::Lfo => [0xA4, 0x8F, 0xDB],
-            Self::Fx => [0xCF, 0x7F, 0xA9],
-        };
-        Color32::from_rgb(r, g, b)
+        crate::ui::widgets::gear::hue(match self {
+            Self::Osc => Tint::Ochre,
+            Self::Mod => Tint::Orange,
+            Self::Filter => Tint::Green,
+            Self::Level => Tint::Steel,
+            Self::Envelope => Tint::Sky,
+            Self::Lfo => Tint::Violet,
+            Self::Fx => Tint::Rose,
+        })
     }
 }

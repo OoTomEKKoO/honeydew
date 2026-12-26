@@ -224,6 +224,11 @@ impl<'a> Item<'a> {
         }
     }
 
+    /// What its star is given to: a folder or a sound.
+    fn starred_path(self) -> Option<&'a Path> {
+        self.folder_path().or(self.audio())
+    }
+
     fn name(self) -> &'a str {
         match self {
             Self::MyFiles(_) => MY_FILES,
@@ -960,10 +965,14 @@ impl PresetPicker {
                     true => MY_FILES.to_owned(),
                     false => name,
                 };
-                folder(&name, p)
+                SongEntry {
+                    is_folder: !is_audio(p),
+                    ..folder(&name, p)
+                }
             })
             .collect();
-        let paths = (self.starred.iter().map(|e| &e.path))
+        let folders = self.starred.iter().filter(|e| e.is_folder);
+        let paths = (folders.map(|e| &e.path))
             .cloned()
             .chain(self.own_folder(Drawer::Samples))
             .chain(self.own_folder(Drawer::Recordings));
@@ -1141,15 +1150,6 @@ impl PresetPicker {
         let home = sheet::styled(cx) && self.tags && self.folders.is_empty();
         let back = !self.folders.is_empty() || self.nested || home && self.in_drawer;
         let mut buttons = vec![SideButton::Search];
-        // The start page's own keys: everything of the phone's, what was deleted, a new folder.
-        let start_keys = home && !self.in_drawer && actions;
-        if start_keys {
-            buttons.extend([
-                SideButton::Plain("On the phone", self.my_files.is_some()),
-                SideButton::Plain("Deleted files", self.bin.is_some()),
-                SideButton::Plain("New folder", self.my_files.is_some()),
-            ]);
-        }
         // The user's presets only: a factory folder, the second root and the library folders are read-only.
         let mine = (!self.folders.is_empty() || self.nested)
             && !self.in_factory()
@@ -1157,7 +1157,7 @@ impl PresetPicker {
             && !self.in_library_folder();
         let instruments = self.categories.is_some();
         // The Instruments picker shows them inside `My Files` only.
-        if actions && !start_keys && (mine || !instruments) {
+        if actions && (mine || !instruments) {
             let selecting = mine && self.selection.is_some();
             buttons.extend([
                 SideButton::Toggle("Select", selecting, mine),
@@ -1169,7 +1169,7 @@ impl PresetPicker {
             buttons.push(SideButton::Plain(IMPORT, true));
         }
         // The app's look has room for two more: the order of the files, and a new folder.
-        let look = sheet::styled(cx) && self.tags && actions && !start_keys;
+        let look = sheet::styled(cx) && self.tags && actions;
         let sort = look.then_some(buttons.len());
         if look {
             let label = if self.newest {
@@ -1178,12 +1178,16 @@ impl PresetPicker {
                 "Sort: name"
             };
             buttons.push(SideButton::Plain(label, mine));
-            let enabled = mine && !self.in_trash();
+            // From the start page it goes into the user's own samples.
+            let enabled =
+                mine && !self.in_trash() || home && !self.in_drawer && self.my_files.is_some();
             buttons.push(SideButton::Plain("New folder", enabled));
         }
         let start = home && self.tag_on.is_empty() && self.shape_on.is_empty();
         // Every page of sounds has the player at its foot, the start page none.
-        panel.player = sheet::styled(cx) && self.tags && !(start && panel.query().is_empty());
+        let sounds = self.starred.iter().any(|e| !e.is_folder);
+        let bare = start && panel.query().is_empty() && !(sounds && !self.in_drawer);
+        panel.player = sheet::styled(cx) && self.tags && !bare;
         if start
             && !panel.player
             && let Some(strip) = &mut panel.sample
@@ -1259,11 +1263,7 @@ impl PresetPicker {
                 rows.retain(|item| !matches!(item, Item::Found(f) if f.entry.is_folder));
                 rows = self.arrange(rows);
             }
-            // Matte in the app's look, as every colour of it.
-            let color_of = |tag| match sheet::styled(cx) {
-                true => crate::ui::drums::calm(modules_browser::tag_color(tag)),
-                false => modules_browser::tag_color(tag),
-            };
+            let color_of = modules_browser::tag_color;
             let tagged = |item: Item| match (self.tags, item) {
                 (true, Item::Entry(e)) if !e.is_folder => self.tag_index.tag(&e.path, &e.name),
                 (true, Item::Found(f)) if !f.entry.is_folder => {
@@ -1274,7 +1274,8 @@ impl PresetPicker {
             rows.into_iter()
                 .map(|item| PanelRow {
                     file: item.audio(),
-                    star: self.tags && item.folder_path().is_some_and(|p| self.is_favorite(p)),
+                    sign: None,
+                    star: self.tags && item.starred_path().is_some_and(|p| self.is_favorite(p)),
                     accent: tagged(item).map(color_of),
                     name: item.name(),
                     folder: item.is_folder(),
@@ -1312,15 +1313,6 @@ impl PresetPicker {
             PanelClick::Button(i) if Some(i) == import => Go::Done(PickerAction::Import),
             PanelClick::Button(i) if Some(i) == sort => Go::Sort,
             PanelClick::Button(i) if sort.is_some_and(|s| i == s + 1) => Go::NewFolder,
-            PanelClick::Button(1) if start_keys => Go::Open(folder(
-                MY_FILES,
-                self.my_files.as_deref().unwrap_or(Path::new("")),
-            )),
-            PanelClick::Button(2) if start_keys => Go::Open(folder(
-                RECENTLY_DELETED,
-                self.bin.as_deref().unwrap_or(Path::new("")),
-            )),
-            PanelClick::Button(_) if start_keys => Go::NewFolder,
             PanelClick::Button(SELECT) => Go::Select,
             PanelClick::Button(_) => Go::Options,
             PanelClick::Back if self.folders.is_empty() && !self.in_drawer => {
@@ -1347,7 +1339,7 @@ impl PresetPicker {
             },
             PanelClick::Row(Item::Default) => Go::Pick(None, Vec::new()),
             PanelClick::Row(Item::Entry(e)) if selecting && !place(e) => Go::Toggle(e.path.clone()),
-            PanelClick::Row(Item::Entry(e)) if start && self.starred.contains(e) => {
+            PanelClick::Row(Item::Entry(e)) if start && e.is_folder && self.starred.contains(e) => {
                 Go::Favorite(e.path.clone())
             }
             PanelClick::Row(Item::Entry(e)) if e.is_folder => Go::Open(e.clone()),
@@ -1362,7 +1354,7 @@ impl PresetPicker {
             }
             PanelClick::Crumb(part) => Go::Crumb(part),
             PanelClick::Drag(item) => drag_out(ctx, item),
-            PanelClick::Star(item) => match item.folder_path() {
+            PanelClick::Star(item) => match item.starred_path() {
                 Some(path) => Go::Star(path.to_owned()),
                 None => Go::Nothing,
             },
@@ -2430,7 +2422,7 @@ impl PresetPicker {
 
     /// The sample browser's start page (`prototypes/midi/79_fertig_browser_tempo.png`): three big drawers for what the
     /// app brings and the user's own sounds, and `FAVORITES`, the folders with a star, as the rows of a cabinet.
-    fn start_page(&self) -> Vec<PanelRow<'_, Item<'_>>> {
+    fn start_page<'a>(&'a self) -> Vec<PanelRow<'a, Item<'a>>> {
         let mut rows = Vec::new();
         for (i, place) in Drawer::ALL.into_iter().enumerate() {
             let sub = match self.own_folder(place) {
@@ -2445,23 +2437,54 @@ impl PresetPicker {
                 ..plain_row(item, RowKind::Drawer(item, i as u8))
             });
         }
-        rows.push(head_row("Favorites"));
+        let shelf = |item: Item<'a>, name: Option<&'a str>, sub| PanelRow {
+            sub,
+            name: name.unwrap_or(item.name()),
+            ..plain_row(item, RowKind::Shelf(item))
+        };
+        let folders = || self.starred.iter().filter(|e| e.is_folder);
+        let sounds = || self.starred.iter().filter(|e| !e.is_folder);
+        rows.push(head_row("Favourites"));
         if self.starred.is_empty() {
             rows.push(PanelRow {
-                name: "Hold a folder to keep it here",
+                name: "Hold a folder or tap a star to keep it here",
                 ..plain_row(Item::Default, RowKind::Note)
             });
         }
-        let last = self.starred.len().saturating_sub(1);
-        for (i, e) in self.starred.iter().enumerate() {
-            let item = Item::Entry(e);
-            rows.push(PanelRow {
-                star: true,
-                sub: self.count_of(&e.path),
-                ..plain_row(item, RowKind::Shelf(item, (i == 0, i == last)))
-            });
-        }
+        rows.extend(folders().map(|e| PanelRow {
+            star: true,
+            ..shelf(Item::Entry(e), None, self.count_of(&e.path))
+        }));
+        rows.extend(sounds().map(|e| PanelRow {
+            star: true,
+            ..self.sound_row(e)
+        }));
+        let more = self.my_files.is_some() || self.bin.is_some();
+        rows.extend(more.then(|| head_row("More")));
+        let phone = self.my_files.as_deref().map(|p| Item::MyFiles(Some(p)));
+        rows.extend(phone.map(|item| shelf(item, Some("On the phone"), None)));
+        let bin = self.bin.as_deref().map(Item::Bin);
+        rows.extend(bin.map(|item| shelf(item, Some("Deleted files"), None)));
         rows
+    }
+
+    /// The row of the sound `e` on a page of folders.
+    fn sound_row<'a>(&self, e: &'a SongEntry) -> PanelRow<'a, Item<'a>> {
+        let item = Item::Entry(e);
+        let kind = match self.selected(&e.path) {
+            true => RowKind::Selected(item),
+            false => RowKind::Enabled(item),
+        };
+        let tag = self.tag_index.tag(&e.path, &e.name);
+        let color = tag.map(modules_browser::tag_color);
+        PanelRow {
+            file: item.audio(),
+            star: self.is_favorite(&e.path),
+            accent: color,
+            mark: tag.zip(color).map(|(t, c)| Mark::Pill(t.label(), c)),
+            picked: self.is_picked(item),
+            ..plain_row(item, kind)
+        }
     }
 
     /// The start page's `FACTORY`: the folders the app brings and those of imported content, by kind, then the sounds
@@ -2478,31 +2501,16 @@ impl PresetPicker {
                 continue;
             }
             rows.push(head_row(name));
-            for (i, e) in of.iter().enumerate() {
+            for e in of {
                 let item = Item::Entry(e);
                 rows.push(PanelRow {
                     star: self.is_favorite(&e.path),
                     sub: self.count_of(&e.path),
-                    ..plain_row(item, RowKind::Shelf(item, (i == 0, i + 1 == of.len())))
+                    ..plain_row(item, RowKind::Shelf(item))
                 });
             }
         }
-        for e in all.iter().flatten().filter(|e| !e.is_folder) {
-            let item = Item::Entry(e);
-            let kind = match self.selected(&e.path) {
-                true => RowKind::Selected(item),
-                false => RowKind::Enabled(item),
-            };
-            rows.push(PanelRow {
-                file: item.audio(),
-                accent: self
-                    .tag_index
-                    .tag(&e.path, &e.name)
-                    .map(|tag| crate::ui::drums::calm(modules_browser::tag_color(tag))),
-                picked: self.is_picked(item),
-                ..plain_row(item, kind)
-            });
-        }
+        rows.extend((all.iter().flatten().filter(|e| !e.is_folder)).map(|e| self.sound_row(e)));
         rows
     }
 
@@ -2677,6 +2685,7 @@ fn plain_row<'a>(item: Item<'a>, kind: RowKind<Item<'a>>) -> PanelRow<'a, Item<'
         kind,
         picked: false,
         mark: None,
+        sign: None,
     }
 }
 

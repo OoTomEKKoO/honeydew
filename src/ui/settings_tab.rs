@@ -67,6 +67,7 @@
 //! pages by topic (`pages.rs`).
 
 mod pages;
+pub(crate) use pages::{fader, rail_of};
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -476,6 +477,8 @@ pub struct SettingsTab {
     pub user_themes: Vec<Theme>,
     /// `Theme creator`'s `Edit` was tapped, until [`Self::take_creator`].
     creator: bool,
+    /// The app's look has THEMES in place of the `Theme:` menu: it was tapped, until [`Self::take_gallery`].
+    gallery: bool,
     /// The theme in use is the theme creator's unsaved work: a `Theme:` pick asks first ([`THEME_WARNING`]). The
     /// caller keeps it current.
     pub creator_unsaved: bool,
@@ -563,6 +566,11 @@ impl SettingsTab {
     /// Whether `Theme creator`'s `Edit` was tapped since the last call, once a tap: the main menu shows the creator.
     pub fn take_creator(&mut self) -> bool {
         std::mem::take(&mut self.creator)
+    }
+
+    /// Whether the theme in use was tapped since the last call: the main menu shows THEMES.
+    pub fn take_gallery(&mut self) -> bool {
+        std::mem::take(&mut self.gallery)
     }
 
     /// What a plugin row asked for since the last call, once a tap.

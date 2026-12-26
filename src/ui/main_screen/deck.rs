@@ -51,6 +51,17 @@ pub(crate) fn free_h(screen: Rect, m: &Metrics) -> f32 {
     screen.height() - head_h(m) - m.u(BAR_U + foot_u(m))
 }
 
+fn free_id() -> Id {
+    Id::new("room between head and transport")
+}
+
+/// The room between the head plate and the transport plate as they stand now, where a sheet of the housing goes; `None`
+/// before they were drawn.
+pub(crate) fn free(ctx: &egui::Context) -> Option<Rect> {
+    ctx.data(|d| d.get_temp::<Rect>(free_id()))
+        .filter(|r| ctx.content_rect().contains_rect(*r) && r.is_positive())
+}
+
 /// How much plate stands under the bar while no keys are open, in U: enough that a rounded screen corner cuts no trough.
 pub(crate) fn foot_u(m: &Metrics) -> f32 {
     let radius = crate::corners::side_inset(false, 0.0, 0.0, m) / m.u(1.0);
@@ -396,6 +407,9 @@ impl MainScreen {
         let plate = regions.transport;
         let under = regions.screen.bottom() - plate.top() - m.u(BAR_U);
         let slots = bar_slots(plate, under, m);
+        let top = head_rect(regions.screen, m).bottom();
+        let free = regions.screen.with_min_y(top).with_max_y(plate.top());
+        (ui.ctx()).data_mut(|d| d.insert_temp(free_id(), free));
         // The same metal the housing ends in, a fine joint between them.
         gear::metal(
             ui.painter(),
@@ -422,17 +436,28 @@ impl MainScreen {
         let mut nav = None;
         // From the mix and the material to the song, its clip and the clip's sound (the owner's order).
         let [mixer, browser, song, editor, rack] = slots.views;
+        let samples = crate::ui::modules_browser::deck::open(ui.ctx());
         let mixing = input.view == View::Mixer;
         let editing = !matches!(input.view, View::Mixer | View::Playlist);
         let look = BarButton::icon(IconId::MidiClip).caption("SONG");
-        if button(ui, "song", song, look.lit(!rack_open && !mixing)) {
+        if button(
+            ui,
+            "song",
+            song,
+            look.lit(!rack_open && !mixing && !samples),
+        ) {
             nav = Some(match (rack_open, input.view) {
                 (true, View::Playlist) => Nav::Toggle(Overlay::Rack(input.selected)),
                 _ => Nav::Show(View::Playlist),
             });
         }
         let look = BarButton::glyph(EDITOR_SIGN).caption("EDITOR");
-        if button(ui, "editor", editor, look.lit(editing && !rack_open)) {
+        if button(
+            ui,
+            "editor",
+            editor,
+            look.lit(editing && !rack_open && !samples),
+        ) {
             match (rack_open, editing) {
                 // The rack lies over it: it comes to the front.
                 (true, true) => nav = Some(Nav::Toggle(Overlay::Rack(input.selected))),
@@ -441,15 +466,20 @@ impl MainScreen {
             }
         }
         let look = BarButton::icon(IconId::Mixer).caption("MIXER");
-        if button(ui, "mixer", mixer, look.lit(mixing && !rack_open)) {
+        if button(
+            ui,
+            "mixer",
+            mixer,
+            look.lit(mixing && !rack_open && !samples),
+        ) {
             nav = Some(Nav::Show(View::Mixer));
         }
         let look = BarButton::icon(IconId::RackTab).caption("RACK");
-        if button(ui, "rack", rack, look.lit(rack_open)) {
+        if button(ui, "rack", rack, look.lit(rack_open && !samples)) {
             nav = Some(Nav::Toggle(Overlay::Rack(input.selected)));
         }
         let look = BarButton::icon(IconId::SampleBrowser).caption("SAMPLES");
-        if button(ui, "sample_browser", browser, look) {
+        if button(ui, "sample_browser", browser, look.lit(samples)) {
             nav = Some(Nav::Toggle(Overlay::SampleBrowser));
         }
 

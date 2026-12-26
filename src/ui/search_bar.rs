@@ -518,6 +518,15 @@ impl SearchBar {
         self.always
     }
 
+    /// A bar that was only there to be tapped goes: the browser has a key for it.
+    pub(crate) fn put_away(&mut self) {
+        if self.idle() {
+            self.shown = false;
+            self.idle = false;
+        }
+        self.always = false;
+    }
+
     /// The bar is only there to be tapped: shown by [`Self::show_idle`], never started, nothing typed.
     pub(crate) fn idle(&self) -> bool {
         self.idle && self.query.is_empty()

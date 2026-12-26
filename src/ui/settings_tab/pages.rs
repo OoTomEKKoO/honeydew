@@ -12,15 +12,15 @@ use super::{
 use crate::icons::{IconId, draw_icon};
 use crate::metrics::{Metrics, UI_SCALE_RANGE};
 use crate::settings::{BUFFER_SIZES, Settings};
-use crate::theme::DISABLED_ALPHA;
+use crate::theme::{DISABLED_ALPHA, Tint};
 use crate::ui::widgets::{Control, ParamMenu, gear, h_slider};
 use crate::ui::{UiCtx, anim, focus, sheet};
 
 /// The lights: green is on, red records, and the topics have their own.
 const RED: Color32 = sheet::DANGER;
-const VIOLET: Color32 = Color32::from_rgb(0x90, 0x7a, 0xc4);
-const YELLOW: Color32 = Color32::from_rgb(0xc9, 0xa2, 0x4c);
-const BLUE: Color32 = Color32::from_rgb(0x58, 0x92, 0xc4);
+const VIOLET: Tint = Tint::Violet;
+const YELLOW: Tint = Tint::Ochre;
+const BLUE: Tint = Tint::Sky;
 
 /// Measures in U: the edge at the sides, the widest column, a page's head, a heading, a row, one with a fader or a rail
 /// under its name, the search field, a `QUICK` key, a topic's row and the gap between rows.
@@ -40,7 +40,7 @@ struct Topic {
     name: &'static str,
     word: &'static str,
     icon: IconId,
-    light: Color32,
+    light: Tint,
     /// Its plates: a heading, and the labels of the [`super::ROWS`] on it.
     groups: &'static [(&'static str, &'static [&'static str])],
 }
@@ -50,7 +50,7 @@ const TOPICS: [Topic; 9] = [
         name: "Audio",
         word: "Buffer, sound mode, memory",
         icon: IconId::AudioClip,
-        light: Color32::from_rgb(0x4f, 0xbf, 0x95),
+        light: Tint::Green,
         groups: &[
             (
                 "SOUND",
@@ -68,7 +68,7 @@ const TOPICS: [Topic; 9] = [
         name: "Recording",
         word: "Input, gain, latency, metronome",
         icon: IconId::Record,
-        light: RED,
+        light: Tint::Red,
         groups: &[
             (
                 "INPUT",
@@ -93,7 +93,7 @@ const TOPICS: [Topic; 9] = [
         name: "MIDI",
         word: "Devices, driver, Bluetooth",
         icon: IconId::WirelessMidi,
-        light: Color32::from_rgb(0x4f, 0xbf, 0x95),
+        light: Tint::Green,
         groups: &[(
             "DEVICES",
             &[
@@ -569,7 +569,14 @@ impl SettingsTab {
         );
         let well = Rect::from_center_size(icon.center(), Vec2::splat(m.u(1.3)));
         gear::glass(ui.painter(), cx, well, m.u(0.2));
-        draw_icon(ui.painter(), well, topic.icon, topic.light, 0.62, m);
+        draw_icon(
+            ui.painter(),
+            well,
+            topic.icon,
+            gear::hue(topic.light),
+            0.62,
+            m,
+        );
         let text = row.with_min_x(icon.right() + m.u(0.25));
         let ink = gear::ink(cx, 0.95);
         gear::label(
@@ -625,7 +632,7 @@ impl SettingsTab {
             });
             if tapped {
                 match i {
-                    0 => self.menu = Some((Menu::Choice(Choice::Theme), key.center())),
+                    0 => self.gallery = true,
                     // The scale is a fader: its page.
                     1 => {
                         self.pages.open = TOPICS.iter().position(|t| t.name == "Look");
@@ -753,6 +760,10 @@ impl SettingsTab {
                     _ => choice.label(s),
                 };
                 if pick_field(ui, cx, id, at, &shown) {
+                    if choice == Choice::Theme {
+                        self.gallery = true;
+                        return;
+                    }
                     self.menu = Some((Menu::Choice(choice), at.center()));
                 }
             }
@@ -845,7 +856,15 @@ impl SettingsTab {
             Kind::ScaleLimit => {
                 let limit = m.scale_limited_to().unwrap_or(s.ui_scale);
                 let note = format!("This window allows {limit} % at the most");
-                gear::label(ui.painter(), cx, r, Align2::LEFT_CENTER, &note, 8, YELLOW);
+                gear::label(
+                    ui.painter(),
+                    cx,
+                    r,
+                    Align2::LEFT_CENTER,
+                    &note,
+                    8,
+                    gear::hue(YELLOW),
+                );
             }
             Kind::Restore
             | Kind::RestoreDemos
@@ -996,7 +1015,7 @@ fn topic(ui: &mut Ui, cx: &UiCtx, id: Id, r: Rect, t: &Topic) -> bool {
             Vec2::splat(m.u(1.3)),
         );
         gear::glass(ui.painter(), cx, icon, m.u(0.2));
-        draw_icon(ui.painter(), icon, t.icon, t.light, 0.62, m);
+        draw_icon(ui.painter(), icon, t.icon, gear::hue(t.light), 0.62, m);
         let go = Rect::from_center_size(
             pos2(r.right() - m.u(0.8), r.center().y),
             Vec2::splat(m.u(1.0)),
@@ -1104,7 +1123,7 @@ fn paint_switch(ui: &Ui, cx: &UiCtx, id: Id, at: Rect, on: bool) {
 
 /// A rail of `items` with the one that is `now` raised; returns the one tapped. Its keys are clicks, so that a finger
 /// that scrolls the page over it picks nothing.
-fn rail_of(
+pub(crate) fn rail_of(
     ui: &mut Ui,
     cx: &UiCtx,
     id: Id,
@@ -1142,7 +1161,7 @@ fn rail_of(
 }
 
 /// A fader lying in `r`, without words of its own; a double tap puts it to `reset`.
-fn fader(
+pub(crate) fn fader(
     ui: &mut Ui,
     cx: &UiCtx,
     id: Id,

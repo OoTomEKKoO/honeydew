@@ -312,14 +312,25 @@ pub fn among(raw: f32, places: &[f32], m: &Metrics) -> f32 {
 pub fn pull(
     ui: &mut Ui,
     split: &mut Split,
-    (places, least): (&[f32], f32),
+    places: (&[f32], f32),
     (view, editor_top): (Rect, f32),
     cx: &UiCtx,
 ) -> (bool, bool) {
+    let rim = crate::ui::housing::rim(view.with_min_y(editor_top), cx.m);
+    pull_by(ui, (Id::new("editor_rim"), rim), split, places, view, cx)
+}
+
+/// [`pull`] for whatever stands in the housing over the transport, taken by `rim`, the widget `id`.
+pub fn pull_by(
+    ui: &mut Ui,
+    (id, rim): (Id, Rect),
+    split: &mut Split,
+    (places, least): (&[f32], f32),
+    view: Rect,
+    cx: &UiCtx,
+) -> (bool, bool) {
     let m = cx.m;
-    let id = Id::new("editor_rim");
-    let outer = view.with_min_y(editor_top);
-    let response = ui.interact(crate::ui::housing::rim(outer, m), id, Sense::drag());
+    let response = ui.interact(rim, id, Sense::drag());
     let h = view.height();
     if h <= 0.0 {
         return (false, false);
@@ -327,9 +338,9 @@ pub fn pull(
     if response.drag_started() {
         crate::haptics::play(ui.ctx(), crate::haptics::Kind::DragStart);
         let from = split.f * h;
-        ui.data_mut(|d| d.insert_temp(id, (from, 0.0_f32)));
+        ui.data_mut(|d| d.insert_temp(id, (from, 0.0_f32, from)));
     }
-    let Some((raw, last)) = ui.data(|d| d.get_temp::<(f32, f32)>(id)) else {
+    let Some((raw, last, from)) = ui.data(|d| d.get_temp::<(f32, f32, f32)>(id)) else {
         return (false, false);
     };
     // In points down from the view's top.
@@ -342,7 +353,7 @@ pub fn pull(
         last
     };
     if response.dragged() {
-        ui.data_mut(|d| d.insert_temp(id, (raw, last)));
+        ui.data_mut(|d| d.insert_temp(id, (raw, last, from)));
         let shown = among(raw.clamp(0.0, h - m.u(1.0)), &tops, m);
         let on = |at: f32| tops.iter().any(|t| (t - at).abs() < 0.01);
         // A click as it falls in, a tick as it comes loose.
@@ -351,7 +362,7 @@ pub fn pull(
         *split = Split { f, target: f };
         return (false, true);
     }
-    ui.data_mut(|d| d.remove::<(f32, f32)>(id));
+    ui.data_mut(|d| d.remove::<(f32, f32, f32)>(id));
     let low = (h - least.min(h)).max(0.0);
     let flicked = last.abs() > m.u(FLICK_U);
     let lowest = tops.iter().copied().fold(0.0, f32::max);
@@ -359,10 +370,16 @@ pub fn pull(
         true if last < 0.0 => (tops.iter().copied())
             .filter(|t| *t < raw - 1.0)
             .fold(0.0, f32::max),
-        true if raw >= lowest - 1.0 => return (true, false),
+        // A flick from high up stops at its own height, unless it went well past it; one from there closes it.
+        true if raw >= lowest - 1.0
+            && (from >= lowest - 1.0 || raw > lowest + m.u(MAGNET_U[1])) =>
+        {
+            return (true, false);
+        }
         true => (tops.iter().copied())
             .filter(|t| *t > raw + 1.0)
-            .fold(lowest, f32::min),
+            .fold(f32::INFINITY, f32::min)
+            .min(lowest),
         false if h - raw < CLOSES * least.min(h) => return (true, false),
         false => match tops.iter().find(|&&at| held(raw, at, m)) {
             Some(&at) => at,
