@@ -15,8 +15,8 @@ Reihenfolge: Osc, dann Sampler, dann Sting.
 2. **Sampler:** großes Sampler-Modul, Vorbild Bitwig 6.1, nach unseren Design-Regeln, tiefe Funktionen, gute Steuerung. **Löst den Slicer ab.** Aus dem Slicer übernehmen: z. B. den Sample-Import. Nicht übernehmen: UI; Slice-Marker und Slice-Ende sind dort nur teilweise gut. Vorher genau absprechen. Alte Songs mit Slicer müssen weiter laden.
 3. **Sting als MIDI-Effekt:** Vorbild Sting 2.2 für Ableton, mit Modi usw.
 
-## Als Nächstes (Stand 25.12.)
-Piano Roll, GENERATE und Audio-Editor sind gebaut und warten auf den Handy-Test. Danach, jeweils erst Bilder: Mixer mit EQ/Comp und Kanalzug, Theme-Editor.
+## Als Nächstes (Stand 26.12.)
+Der Gehäuse-Build (Kopfplatte, fester Transport, Editoren und Rack im Metallrahmen) ist gebaut und wartet auf den Handy-Test. Danach, jeweils erst Bilder: Mixer und Browser im selben Gehäuse, Mixer mit EQ/Comp und Kanalzug, klarerer Audio-Workflow, Theme-Editor.
 **Ganz ans Ende verschoben (Besitzer, 26.12.):** GENERATE im Piano Roll. Der Code (`piano_roll/ideas.rs`, `generate_page.rs`) bleibt verwahrt, wird aber aus der Oberfläche genommen, bis die Grundlagen stimmen.
 
 ## Noch offen aus der Abstimmung (24.12., Artefakt `2f6df103`), Kurzfassung der Antworten

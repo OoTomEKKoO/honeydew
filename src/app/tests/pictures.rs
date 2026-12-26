@@ -648,3 +648,23 @@ fn loops_and_the_other_views_are_written_as_pictures() {
     });
     shot("app_mixer", |r| r.app.navigate(Nav::Show(View::Mixer)));
 }
+
+/// A phone turned with the piano roll open: the rows are fitted to the new shape, as if it had opened there.
+#[test]
+fn a_turned_phone_fits_the_open_editor_afresh() {
+    let row = |turned: bool| {
+        let mut r = rig();
+        song(&mut r);
+        let side = vec2(1880.0, 860.0);
+        if !turned {
+            r.screen = side;
+        }
+        r.app.navigate(Nav::Edit(2));
+        (0..30).for_each(|_| r.frame(vec![]));
+        r.screen = side;
+        (0..30).for_each(|_| r.frame(vec![]));
+        let rolls = &r.app.slots.piano_roll.rolls;
+        rolls.values().next().expect("a roll").row_height()
+    };
+    assert!((row(true) - row(false)).abs() < 0.02);
+}
