@@ -45,6 +45,11 @@ Alle zehn Punkte der Liste „FREIGEGEBEN“ (unten bei Build 2) sind gebaut, Bi
   - **Namensschild (82): A, Band in der Mulde.**
   - **Mixer-Geräte (81):** **ohne Blindblenden** (leere Plätze = dunkle Mulde). Die Symbole sind nicht gut: jedes Modul bekommt ein **schöneres, logisches Symbol in Farbe**; Modul aus = Symbol leuchtet nicht mehr (grau).
   - **Themes (83): andere Richtung.** Materialien sind **zu viel**, sollen nicht unrealistisch oder aufgeklebt wirken, sondern **echt und massiv**. Gemeint waren sinnvolle Theme-Richtungen. **Session Gray sieht schon echt gut aus**, insgesamt „schon ganz gut“.
+- **ANTWORTEN zu 81–88, Teil 2:**
+  - **Theme-Editor (84):** Aufbau passt, aber **mehr Möglichkeiten**.
+  - **Browser (85):** sieht sehr gut aus. **Welle immer in der entsprechenden Farbe und wieder links, rechts der Name, daneben der Stern.** Filter im Gehäuse ist gut, aber zu allgemein: es braucht wieder **Kick, Snare usw.** Die **Startseite ist jetzt komisch**, neu zeichnen.
+  - **Bewegung (86):** ja, **überall so** (nur die Liste wird kürzer, beim Schließen sinkt alles als ein Stück hinter die Leiste).
+  - **Farben (87):** passt so, Auswahl wie im Sequencer. **Später** im Theme-Browser dieselbe Palette in anderen Voreinstellungen (Neon, Comic …), aber **immer nur eine Palette für die ganze App, nie gemischt**.
 
 ## GEHÄUSE-BUILD 2 (26.12., „Ja, so bauen“) – Vorgänger, mit der Rückmeldung dazu
 
