@@ -57,6 +57,56 @@ pub fn bar_rect(area: Rect, m: &Metrics) -> Option<Rect> {
     ))
 }
 
+/// The width of a key at an end of the bar's plate, in U.
+const STEP_W: f32 = 1.5;
+
+/// The bar in a plate of its own (the app's housing): the plate with a trough for a key at each end. Returns the bar's
+/// place between them.
+pub fn plate(ui: &Ui, cx: &UiCtx, plate: Rect) -> Rect {
+    use crate::ui::widgets::gear;
+    let m = cx.m;
+    gear::plate(ui.painter(), cx, plate, 0.0);
+    for seat in seats(plate, m) {
+        gear::glass(ui.painter(), cx, seat, m.u(0.24));
+    }
+    let room = plate.shrink2(vec2(0.0, m.u(0.13)));
+    let [left, right] = seats(plate, m);
+    let gap = m.u(0.13);
+    Rect::from_x_y_ranges(left.right() + gap..=right.left() - gap, room.y_range())
+}
+
+fn seats(plate: Rect, m: &Metrics) -> [Rect; 2] {
+    let room = plate.shrink2(vec2(m.u(0.14), m.u(0.13)));
+    let w = m.u(STEP_W);
+    [
+        room.with_max_x(room.left() + w),
+        room.with_min_x(room.right() - w),
+    ]
+}
+
+/// The keys at the ends of the bar's `plate`: −1 for the one that goes back, 1 for the one that goes on.
+pub fn steps(ui: &mut Ui, cx: &UiCtx, plate: Rect) -> Option<i32> {
+    use crate::icons::{IconId, draw_icon};
+    use crate::ui::widgets::gear;
+    let mut out = None;
+    let text = cx.theme.colors.text.to_color32();
+    for (seat, name, icon, tip, by) in [
+        (0, "step_prev", IconId::ChevronLeft, "One view back", -1),
+        (1, "step_next", IconId::ChevronRight, "One view on", 1),
+    ] {
+        let seat = seats(plate, cx.m)[seat];
+        let id = Id::new(("transport", name));
+        let key = crate::ui::focus::interact(ui, seat, id, Sense::click());
+        crate::ui::tooltip::tip(ui, seat, tip, None);
+        gear::key_face(ui, cx, &key, seat, (false, text));
+        draw_icon(ui.painter(), seat, icon, gear::ink(cx, 0.8), 0.8, cx.m);
+        if key.clicked() {
+            out = Some(by);
+        }
+    }
+    out
+}
+
 /// The beats the bar's width stands for: the song's end (`end` beats, at least `bar` of them) and a little room.
 pub fn span_beats(end: f64, bar: f64) -> f64 {
     end.max(bar) * (1.0 + TAIL)

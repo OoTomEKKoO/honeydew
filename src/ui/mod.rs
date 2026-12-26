@@ -12,6 +12,7 @@ pub mod clips;
 pub mod drum_grid;
 pub mod drums;
 pub mod graph_lane;
+pub(crate) mod housing;
 pub mod keyboard;
 pub mod layout;
 pub mod loop_band;

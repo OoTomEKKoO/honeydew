@@ -105,6 +105,8 @@ pub struct Tools {
     pub audition: Option<(f64, f64)>,
     /// How long that has waited for its render, in seconds.
     pub waited: f32,
+    /// The slice that sounds alone: its place in the picture, and since when.
+    pub lit: Option<((f64, f64), f64)>,
     owner: Option<(At, Tool)>,
     onsets: Option<(Weak<SampleData>, Onsets)>,
     finding: Option<Finding>,
@@ -125,6 +127,7 @@ impl Default for Tools {
             waited: 0.0,
             picked: None,
             audition: None,
+            lit: None,
             owner: None,
             onsets: None,
             finding: None,

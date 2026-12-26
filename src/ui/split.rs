@@ -52,7 +52,7 @@ const MAGNET_U: [f32; 2] = [0.35, 0.9];
 const RIBBON_INSET: f32 = step_seq::HEADER_W + CLEAR_U + RIBBON_REACH;
 /// A ribbon drag's playlist floor, in U; the rubber band's give past either floor; a last move longer than this many
 /// U is a flick, which counts ten times.
-const PLAYLIST_MIN_U: f32 = 2.5;
+pub const PLAYLIST_MIN_U: f32 = 2.5;
 const RUBBER: f32 = 0.1;
 const FLICK_U: f32 = 0.25;
 /// The shadow over the playlist's bottom edge: its height in U and its alpha at the edge.
@@ -86,7 +86,35 @@ impl Default for Split {
     }
 }
 
+/// The share of the room between the head and the transport an editor in the housing has, with no keys open: the same for
+/// every editor and for the half open rack, so that nothing jumps from one to the other.
+pub const HOME_SHARE: f32 = 0.705;
+
 impl Split {
+    /// [`Self::layout`] for an editor in the housing: no band and no gap, its frame stands on the playlist.
+    pub fn housed(&self, view: Rect, m: &Metrics) -> (Rect, Rect, Rect) {
+        let top = |f: f32| m.round_px(view.top() + f * view.height());
+        let shown = view.with_min_y(top(self.f));
+        let settled = view.with_min_y(top(self.target));
+        let editor = settled.translate(vec2(0.0, shown.top() - settled.top()));
+        // The playlist goes on behind the frame's round corners.
+        let under = (shown.top() + m.u(0.5)).min(view.bottom());
+        let playlist = match self.f <= 0.0 {
+            true => view.with_max_y(view.top()),
+            false => view.with_max_y(under),
+        };
+        (playlist, editor, shown)
+    }
+
+    /// Heads for an editor in the housing `h` points tall ([`Self::fit`]).
+    pub fn fit_housed(&mut self, h: f32, view: Rect, m: &Metrics) {
+        let rest = view.height() - h;
+        self.target = match rest >= m.u(PLAYLIST_MIN_U) {
+            true => rest / view.height(),
+            false => 0.0,
+        };
+    }
+
     /// One frame of the split while a clip `editor` shows or not, in a view `height_px` device pixels tall. Returns
     /// whether it is still moving. With none it is the default, so the next opening goes to 0 (editors open fully
     /// expanded).
@@ -210,6 +238,75 @@ struct Grab {
     dragging: bool,
     raw: f32,
     last: f32,
+}
+
+/// The housing's rim over the editor at `editor_top` in `view` as the handle that pulls it: the playlist's height follows
+/// the finger, held a little at `home` ([`magnet`]). Let go near the top the editor fills the view, near the bottom it
+/// closes; a flick counts. Returns whether it closes and whether a finger holds it.
+pub fn pull(
+    ui: &mut Ui,
+    split: &mut Split,
+    home: Option<f32>,
+    (view, editor_top): (Rect, f32),
+    cx: &UiCtx,
+) -> (bool, bool) {
+    let m = cx.m;
+    let id = Id::new("editor_rim");
+    let outer = view.with_min_y(editor_top);
+    let response = ui.interact(crate::ui::housing::rim(outer, m), id, Sense::drag());
+    let h = view.height();
+    if h <= 0.0 {
+        return (false, false);
+    }
+    if response.drag_started() {
+        crate::haptics::play(ui.ctx(), crate::haptics::Kind::DragStart);
+        let from = split.f * h;
+        ui.data_mut(|d| d.insert_temp(id, (from, 0.0_f32)));
+    }
+    let Some((raw, last)) = ui.data(|d| d.get_temp::<(f32, f32)>(id)) else {
+        return (false, false);
+    };
+    let (lo, hi) = (m.u(PLAYLIST_MIN_U), h - m.u(MIN_U));
+    let home = home.map(|f| f * h);
+    let dy = response.drag_delta().y;
+    let raw = raw + dy;
+    let last = if response.dragged() && dy != 0.0 {
+        dy
+    } else {
+        last
+    };
+    if response.dragged() {
+        ui.data_mut(|d| d.insert_temp(id, (raw, last)));
+        let mut shown = raw.clamp(0.0, h - m.u(1.0));
+        if let Some(home) = home {
+            let on = magnet(shown, home, m);
+            if on == home && split.f * h != home {
+                crate::haptics::play(ui.ctx(), crate::haptics::Kind::Detent);
+            }
+            shown = on;
+        }
+        let f = shown / h;
+        *split = Split { f, target: f };
+        return (false, true);
+    }
+    ui.data_mut(|d| d.remove::<(f32, f32)>(id));
+    let flick = if last.abs() > m.u(FLICK_U) {
+        9.0 * last
+    } else {
+        0.0
+    };
+    let end = raw + flick;
+    if end > hi.min(h * 0.8) {
+        return (true, false);
+    }
+    split.target = match home.filter(|&at| held(end, at, m)) {
+        Some(home) => home / h,
+        None if end < lo => 0.0,
+        None => end / h,
+    };
+    crate::haptics::play(ui.ctx(), crate::haptics::Kind::DragEnd);
+    ui.ctx().request_repaint();
+    (false, false)
 }
 
 /// The close ribbon of the bottom editors, under the colour band over the editor at `editor_top` in `view` (the editor

@@ -6,9 +6,9 @@ use eframe::egui::{Align2, Color32, Id, Rect, Response, Sense, Ui, pos2, vec2};
 
 use crate::haptics;
 use crate::metrics::Metrics;
-use crate::ui::UiCtx;
 use crate::ui::step_seq::deck::{Deck, PageSize, SIDE_KEYS, Split, full_name};
 use crate::ui::widgets::{self, Control, gear};
+use crate::ui::{UiCtx, housing};
 
 /// A page's knobs and one row of keys, as tall as the drum editor's, and the gap between two rows, in U.
 pub(crate) const KNOBS_H: f32 = 3.4;
@@ -55,6 +55,11 @@ impl Block {
         self.frame.opened();
     }
 
+    /// Folds the page away at once.
+    pub fn fold(&mut self) {
+        self.frame.fold_now();
+    }
+
     /// `editor` split for the block, its page moved on its way; `None` while the editor has none.
     pub fn split(&mut self, ui: &Ui, editor: Rect, m: &Metrics) -> Option<Split> {
         if self.frame.on && !self.frame.side {
@@ -77,12 +82,20 @@ impl Block {
         let whole = split.bar.union(split.page.unwrap_or(split.bar));
         // The whole plate takes the touches that hit nothing on it: none reaches the grid.
         ui.interact(whole, id.with("plate"), Sense::click_and_drag());
-        gear::plate(ui.painter(), cx, whole, m.u(0.3));
-        let bar = split.bar.shrink2(vec2(m.u(0.2), m.u(0.12)));
+        let housed = housing::state(ui.ctx()).on;
+        match housed {
+            true => housing::block_at(ui.painter(), cx, whole),
+            false => gear::plate(ui.painter(), cx, whole, m.u(0.3)),
+        }
+        let mut bar = split.bar.shrink2(vec2(m.u(0.2), m.u(0.12)));
+        if housed && !self.frame.side {
+            bar.max.x = housing::tail(ui, cx, bar, ink) - m.u(0.05);
+        }
         let n = names.len() as f32;
         let keys_w = match self.frame.side {
             true => bar.width() - m.u(SIDE_KEYS),
-            false => (bar.width() * 0.6).min(m.u(TAB_W) * n),
+            false => (bar.width() * if housed { 0.72 } else { 0.6 })
+                .min(m.u(if housed { 3.7 } else { TAB_W }) * n),
         };
         let folded = split.page.is_none();
         let keys: Vec<_> = (names.iter().enumerate())

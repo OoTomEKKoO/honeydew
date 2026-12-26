@@ -99,6 +99,7 @@ use crate::ui::clips::{
 };
 use crate::ui::drum_grid::edit::{MARK_GAP, grid_lines};
 use crate::ui::edit_keys::{self, EditKey};
+use crate::ui::housing;
 use crate::ui::insert;
 use crate::ui::piano_roll::Snap;
 use crate::ui::piano_roll::notes::{auto_grid, box_end, snap_round};
@@ -274,6 +275,8 @@ pub struct AutomationEditor {
     region: RangeSelect,
     /// The playhead knob on the ruler.
     knob: PlayheadKnob,
+    /// The loop's row over the time marks, and the magnet beside them.
+    head: housing::Head,
     row: FloatingRow,
     /// The selection box's pulse ([`clips::paint_pulse`]) and its ↔ bar's press animation.
     pulse: f32,
@@ -629,10 +632,15 @@ impl AutomationEditor {
         }
 
         // The ruler, its range and region menu, and the playhead.
-        let ruler = ui.painter_at(f.time);
-        timeline::ruler(&ruler, f.time, f.time, ax.origin, ax.beat_w, sig, cx);
+        let housed = housing::state(ui.ctx()).on;
+        let rows = housing::rows(f.time.with_min_x(f.snap.left()), f.time.left(), m);
+        let time = if housed { rows.marks } else { f.time };
+        let ruler = ui.painter_at(time);
+        if !housed {
+            timeline::ruler(&ruler, time, time, ax.origin, ax.beat_w, sig, cx);
+        }
         let ruler_at = RangeRuler {
-            strip: f.time,
+            strip: time,
             axis: ax,
             grid: snap,
             sig,
@@ -643,14 +651,40 @@ impl AutomationEditor {
         if report.scrolled[X] || report.zoomed[X] {
             self.region.view_moved();
         }
+        if housed {
+            let auto = auto_grid(ax.beat_w, u, sig);
+            let text = crate::ui::main_screen::grid_name(self.snap.size, auto);
+            let magnet = housing::Magnet {
+                text: &text,
+                on: self.snap.on,
+                fixed: false,
+                ink: color,
+            };
+            let o = (self.head).show(ui, cx, (id(), rows), &ruler_at, (0.0, loop_ticks), magnet);
+            if let Some(range) = o.range {
+                song.play_loop = range.and_then(|r| r.song_loop(origin));
+            }
+            if let Some(at) = o.menu {
+                self.region.open_menu(at);
+            }
+            match o.snap {
+                Some(SnapTouch::Menu) => self.snap_menu = true,
+                Some(SnapTouch::Toggle) => {
+                    self.snap.on = !self.snap.on;
+                    crate::haptics::toggle(ui.ctx(), self.snap.on);
+                }
+                None => {}
+            }
+        }
+        self.region.banded = housed;
         let picked = self
             .region
             .show(ui, id().with("region"), &ruler_at, false, cx);
-        timeline::scroll_thumb(&ruler, f.time, ax, (0.0, loop_ticks), cx);
+        timeline::scroll_thumb(&ruler, time, ax, (0.0, loop_ticks), cx);
         // A ruler press waiting for its long press is the scroller's too, until its range starts.
         if self.region.pending() {
             self.scroller.claim();
-        } else if self.region.dragging() {
+        } else if self.region.dragging() || self.head.busy() {
             self.scroller.yield_touch();
         }
         let mut tap = None;
@@ -691,13 +725,16 @@ impl AutomationEditor {
         // is dragged, the line and the disc follow the finger.
         let line = ui.painter_at(f.grid.with_min_x(f.column.right()));
         let x = (self.knob).line_x(ui, m, &ruler_at, loop_ticks - 1.0, ax.x(drawn));
-        self.snap_button(ui, f.snap, color, cx);
+        if !housed {
+            self.snap_button(ui, f.snap, color, cx);
+        }
         // After the Snap button, which the disc overhangs at beat 0 (the disc on top), and whose touches the knob takes
         // there while it shows, as the playlist's.
         timeline::playhead_line(&line, f.grid, x, cx);
         self.knob.armed = opts.armed;
-        let shown = timeline::knob_shown(opts.playing, self.row.showing());
-        match (self.knob).show(ui, id().with("knob"), f.time, x, shown, cx) {
+        self.knob.handle = housed;
+        let shown = housed || timeline::knob_shown(opts.playing, self.row.showing());
+        match (self.knob).show(ui, id().with("knob"), time, x, shown, cx) {
             Some(KnobGesture::Tap) => out.play = true,
             Some(KnobGesture::Drop(x)) => {
                 let tick = self.knob.drop_tick(ui, &ruler_at, loop_ticks - 1.0, x) as u32;

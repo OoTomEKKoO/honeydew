@@ -27,6 +27,27 @@ pub(crate) fn fit(rect: Rect, screen: Rect, m: &Metrics) -> Rect {
     fit_to(rect, screen, radii, m.u(0.06))
 }
 
+/// How far in from the screen's side a rounded strip (corner radius `round`) lies clear of the curve when it stands
+/// `off` from the edge: `upper` for the two upper corners, else for the two lower ones. 0 where the corners are square.
+pub(crate) fn side_inset(upper: bool, off: f32, round: f32, m: &Metrics) -> f32 {
+    let pair = if upper { [0, 1] } else { [2, 3] };
+    let radius = pair
+        .map(|i| RADII[i].load(Ordering::Relaxed))
+        .into_iter()
+        .max()
+        .unwrap_or(0);
+    inset_at(radius as f32 / m.ppp(), off, round)
+}
+
+/// [`side_inset`] for a corner of `radius` points: the strip's own rounding lies inside the screen's.
+fn inset_at(radius: f32, off: f32, round: f32) -> f32 {
+    let (reach, dy) = (radius - round, radius - off - round);
+    if reach <= 0.0 || dy <= 0.0 {
+        return 0.0;
+    }
+    radius - round - (reach * reach - dy * dy).max(0.0).sqrt()
+}
+
 /// [`fit`] for corner radii in points, `air` clear of the curve.
 fn fit_to(rect: Rect, screen: Rect, radii: [f32; 4], air: f32) -> Rect {
     let mut r = rect;
@@ -65,6 +86,18 @@ fn fit_to(rect: Rect, screen: Rect, radii: [f32; 4], air: f32) -> Rect {
 mod tests {
     use super::*;
     use eframe::egui::vec2;
+
+    /// A strip near the edge starts further in, one that is clear of the curve does not.
+    #[test]
+    fn a_strip_near_a_rounded_edge_starts_clear_of_the_curve() {
+        assert_eq!(inset_at(0.0, 5.0, 10.0), 0.0);
+        assert_eq!(inset_at(80.0, 90.0, 10.0), 0.0);
+        let (near, far) = (inset_at(80.0, 5.0, 10.0), inset_at(80.0, 20.0, 10.0));
+        assert!(near > far && far > 0.0, "{near} {far}");
+        // The strip's own corner touches the screen's from inside.
+        let d = eframe::egui::vec2(80.0 - 10.0 - far, 80.0 - 10.0 - 20.0).length();
+        assert!((d - 70.0).abs() < 0.01, "{d}");
+    }
 
     /// A key in a corner stands clear of the curve, one away from it stays.
     #[test]

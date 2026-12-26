@@ -1,5 +1,5 @@
-//! The playlist's loop band: a row of its own over the time ruler with the song's play loop lying in it as a bar with a
-//! grip at each end.
+//! The playlist's loop band: a row of its own over the time ruler with the song's play loop lying in it as a yellow bar with
+//! a grip at each end (`DESIGN.md`: the loop looks the same in every ruler).
 //!
 //! - A **grip** dragged moves that end (past the other one they change places); the **middle** dragged moves the loop,
 //!   its length kept; a drag in the empty row draws a new loop.
@@ -7,9 +7,7 @@
 //!   of four bars from the bar under the finger.
 //! - Every edge lands on the Snap grid; each step of it is felt. A second finger ends the drag and puts the loop back.
 
-use eframe::egui::{
-    Align2, Color32, Id, PointerButton, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2,
-};
+use eframe::egui::{Align2, Color32, Id, PointerButton, Pos2, Rect, Sense, Stroke, Ui, pos2, vec2};
 
 use crate::haptics::{self, Kind};
 use crate::song::{PPQ, TimeSig};
@@ -21,8 +19,8 @@ use crate::ui::region::TimeRange;
 use crate::ui::widgets::gear;
 
 /// A grip's width as drawn, and how far around an end's line its touch reaches, in U.
-const GRIP_W: f32 = 0.34;
-const GRIP_TOUCH: f32 = 0.7;
+const GRIP_W: f32 = 0.56;
+const GRIP_TOUCH: f32 = 0.8;
 /// The loop a tap makes, in bars.
 const TAP_BARS: u32 = 4;
 
@@ -62,6 +60,8 @@ pub struct BandRow {
     pub ink: Color32,
     /// What a tap in the empty row makes; `None`: [`TAP_BARS`] from the bar under the finger.
     pub tap: Option<TimeRange>,
+    /// The word LOOP stands beside the row already: the empty one does not say it again.
+    pub named: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -152,52 +152,50 @@ impl LoopBand {
         let painter = ui.painter_at(row.rect);
         painter.rect_filled(row.rect, 0.0, gear::shade(cx, -0.5));
         let Some(r) = range else {
-            let room = row.rect.shrink2(vec2(m.u(0.25), 0.0));
-            let quiet = gear::ink(cx, 0.35);
-            gear::label(&painter, cx, room, Align2::LEFT_CENTER, "LOOP", 7, quiet);
+            if !row.named {
+                let room = row.rect.shrink2(vec2(m.u(0.25), 0.0));
+                let quiet = gear::ink(cx, 0.35);
+                gear::label(&painter, cx, room, Align2::LEFT_CENTER, "LOOP", 7, quiet);
+            }
             return;
         };
         let (x0, x1) = (row.axis.x(r.start.into()), row.axis.x(r.end.into()));
+        // A loop that goes on past the view runs to its very edge: the ends lie outside, clipped.
         let bar = Rect::from_x_y_ranges(x0..=x1.max(x0 + m.u(0.2)), row.rect.y_range())
-            .shrink2(vec2(0.0, m.u(0.08)));
-        let round = m.u(0.18);
+            .shrink2(vec2(0.0, m.u(0.05)));
+        let round = m.u(0.1);
         let held = |part| self.press.is_some_and(|p| p.moved && p.part == part);
-        gear::glow(&painter, bar, round, m.u(0.12), row.ink);
-        let strength = if held(Part::Middle) { 0.75 } else { 0.5 };
-        let body = gear::mix(gear::shade(cx, -0.2), row.ink, strength);
-        painter.rect_filled(bar, round, body);
-        let edge = Stroke::new(1.0 / m.ppp(), row.ink);
-        painter.rect_stroke(bar, round, edge, StrokeKind::Inside);
+        let strength = if held(Part::Middle) { 0.42 } else { 0.28 };
+        painter.rect_filled(
+            bar,
+            round,
+            gear::mix(gear::shade(cx, -0.4), row.ink, strength),
+        );
         let w = m.u(GRIP_W).min(bar.width() / 2.0);
         for (part, x) in [(Part::Start, bar.left()), (Part::End, bar.right() - w)] {
             let grip = Rect::from_min_size(pos2(x, bar.top()), vec2(w, bar.height()));
-            let grip = if held(part) {
-                // At the song's start it grows away from the heads only.
-                let grown = grip.expand(m.u(0.05));
-                grown.with_min_x(grown.left().max(row.rect.left().min(grip.left())))
-            } else {
-                grip
-            };
-            painter.rect_filled(grip, round, row.ink);
-            for d in [-0.05, 0.05] {
+            let tone = if held(part) { 0.3 } else { 0.0 };
+            let face = gear::mix(row.ink, Color32::WHITE, tone);
+            painter.rect_filled(grip, round, face);
+            if w < m.u(0.3) {
+                continue;
+            }
+            for d in [-0.07, 0.07] {
                 let at = grip.center().x + m.u(d);
                 let line = [
-                    pos2(at, grip.center().y - m.u(0.13)),
-                    pos2(at, grip.center().y + m.u(0.13)),
+                    pos2(at, grip.center().y - m.u(0.12)),
+                    pos2(at, grip.center().y + m.u(0.12)),
                 ];
                 let dark = Color32::from_black_alpha(150);
-                painter.line_segment(line, Stroke::new(m.u(0.035), dark));
+                painter.line_segment(line, Stroke::new(m.u(0.05), dark));
             }
         }
-        // The name in what the view shows of the loop, in the colour that reads on it.
-        let seen = bar.shrink2(vec2(w + m.u(0.1), 0.0)).intersect(row.rect);
-        if seen.width() > m.u(1.2) {
-            let colors = &cx.theme.colors;
-            let on = crate::theme::Rgba::from(body);
-            let ink = colors.best_contrasting(on, &colors.contrast_candidates());
+        // The word in what the view shows of the loop, at its left end.
+        let seen = bar.shrink2(vec2(w + m.u(0.2), 0.0)).intersect(row.rect);
+        if seen.width() > m.u(1.0) {
+            let seen = seen.with_min_x(seen.left().max(row.rect.left() + m.u(0.25)));
             let text = name(r, row.sig);
-            let ink = ink.to_color32();
-            gear::label(&painter, cx, seen, Align2::CENTER_CENTER, &text, 7, ink);
+            gear::label(&painter, cx, seen, Align2::LEFT_CENTER, &text, 7, row.ink);
         }
     }
 }
@@ -308,6 +306,7 @@ mod tests {
                 range: self.range,
                 ink: Color32::GREEN,
                 tap: None,
+                named: false,
             };
             let (band, mut out) = (&mut self.band, BandOutput::default());
             self.screen.frame(events, &mut |ui, cx| {
@@ -395,6 +394,7 @@ mod tests {
             grid: None,
             sig: SIG,
             tap: None,
+            named: false,
             range: Some(TimeRange { start: 0, end: 128 }),
             ink: Color32::GREEN,
         };

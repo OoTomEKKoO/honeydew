@@ -131,6 +131,7 @@ use crate::ui::edit_keys::{self, EditKey};
 use crate::ui::gesture;
 use crate::ui::graph_lane::{self, GraphLane, Prop};
 pub(crate) use crate::ui::graph_lane::{hit_color, hit_tints};
+use crate::ui::housing;
 use crate::ui::popup::{self, PopupItem, PopupResult};
 use crate::ui::region::{self, RegionOp, TimeRange};
 use crate::ui::scroller::{self, Axis, Scroller, X, Y, Zones};
@@ -518,6 +519,8 @@ pub struct StepSeqView {
     pub play: bool,
     /// The playhead knob on the ruler.
     knob: PlayheadKnob,
+    /// The loop's row over the time marks, and the magnet beside them.
+    head: housing::Head,
     /// The last frame's layout, `None` when it drew nothing.
     last: Option<Layout>,
     overlay: Option<Overlay>,
@@ -1145,12 +1148,15 @@ impl StepSeqView {
         // `SWING`: a button opening the swing popup, which starts from the clip's current positions. It has the
         // ruler row's top-left cell, 3 U × (ruler h − 1 px), to itself (step-sequencer mode: no Snap).
         let strip = l.swing_strip();
+        let housed = housing::state(ui.ctx()).on;
         let button = Rect::from_min_size(strip.min, vec2(l.header_w, strip.height() - 1.0 / l.ppp));
         let font = m.font_id(FontSize::Pt10);
         match split {
             None => {
                 painter.text(button.center(), Align2::CENTER_CENTER, "SWING", font, ink);
             }
+            // In the housing the magnet has the corner ([`housing::Head`]).
+            Some(_) if housed => {}
             // The corner plays and stops; the playhead is the playlist's flag then.
             Some(_) => {
                 let key = button.shrink(m.u(PLAY_INSET));
@@ -1272,7 +1278,11 @@ impl StepSeqView {
         // While the knob is dragged, the line and the disc follow the finger: the beat under it, clamped to [the view's
         // left edge, s + L] and snapped to the step; after its drop they stay there until the output reports it
         // (`PlayheadKnob::line_x`).
-        let ruler = strip.with_min_x(l.grid_left());
+        let head = housing::rows(strip, l.grid_left(), m);
+        let ruler = match housed {
+            true => head.marks,
+            false => strip.with_min_x(l.grid_left()),
+        };
         let axis = TimeAxis {
             origin: l.x0 - (origin as f64 / BEAT) as f32 * bw,
             beat_w: bw,
@@ -1379,7 +1389,26 @@ impl StepSeqView {
 
         // The ruler over the steps in song ticks, its range and region menu, and the playhead knob (module docs).
         let ruler_painter = ui.painter_at(ruler);
-        timeline::ruler(&ruler_painter, ruler, ruler, axis.origin, bw, sig, cx);
+        if housed {
+            let text = format!("1/{}", 4 * d);
+            let magnet = housing::Magnet {
+                text: &text,
+                on: true,
+                fixed: true,
+                ink,
+            };
+            let whole = (origin.max(0) as f64, song_end);
+            let o = (self.head).show(ui, cx, (id(), head), &at, whole, magnet);
+            if let Some(range) = o.range {
+                action = Some(StepAction::PlayLoop(range.map(|r| (r.start, r.end))));
+            }
+            if let Some(at) = o.menu {
+                self.region.open_menu(at);
+            }
+        } else {
+            timeline::ruler(&ruler_painter, ruler, ruler, axis.origin, bw, sig, cx);
+        }
+        self.region.banded = housed;
         if report.scrolled[X] || report.zoomed[X] {
             self.region.view_moved();
         }
@@ -1389,7 +1418,7 @@ impl StepSeqView {
         // A ruler press waiting for its long press is the scroller's too, until its range starts.
         if self.region.pending() {
             self.scroller.claim();
-        } else if self.region.dragging() {
+        } else if self.region.dragging() || self.head.busy() {
             self.scroller.yield_touch();
         }
         if let Some(range) = out.range {

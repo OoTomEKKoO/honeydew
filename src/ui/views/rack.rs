@@ -14,7 +14,7 @@ use crate::sf2::{Preset, Sf2Error};
 use crate::song::ModuleInstance;
 use crate::ui::ctrl_menu::Touch;
 use crate::ui::rack::{
-    Held, RackPanel, Sheet, create_send, half_place, modulation_names, send_targets, settle, slide,
+    Held, RackPanel, Sheet, create_send, modulation_names, send_targets, settle, slide,
 };
 
 /// The rack of the channel it was last drawn for; see [`RackPanel`] for what another channel's rack keeps.
@@ -80,12 +80,11 @@ impl State {
     fn sheet(
         &mut self,
         ui: &egui::Ui,
-        app_area: egui::Rect,
-        m: &crate::metrics::Metrics,
+        (app_area, half): (egui::Rect, f32),
         sheet: Sheet,
         half_open: &mut bool,
     ) -> bool {
-        let (height, half) = (app_area.height().max(1.0), half_place(app_area, m));
+        let height = app_area.height().max(1.0);
         let place = match sheet {
             Sheet::Drag(dy) => {
                 let before = self.open;
@@ -269,7 +268,8 @@ pub fn show(
     let actions = state.panel.show(&mut ui, &app.cx, rect, channel, ch);
     let sheet_closed = actions.sheet.is_some_and(|sheet| {
         let half_open = &mut app.settings.rack_half_open;
-        state.sheet(&ui, app.regions.area, app.cx.m, sheet, half_open)
+        let place = (app.regions.area, app.regions.rack_half(app.cx.m));
+        state.sheet(&ui, place, sheet, half_open)
     });
     if actions.toggle_scroll_snap {
         app.settings.rack_scroll_snap ^= true;

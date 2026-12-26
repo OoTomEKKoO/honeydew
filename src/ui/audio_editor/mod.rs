@@ -75,6 +75,7 @@ use crate::ui::automation::{clipboard, set_clipboard};
 use crate::ui::clips::{FloatingRow, GridView, Selection, TimeAxis, mix};
 use crate::ui::drum_grid::edit::grid_lines;
 use crate::ui::graph_lane::{grow, press_growth};
+use crate::ui::housing;
 use crate::ui::piano_roll::Snap;
 use crate::ui::piano_roll::notes::{auto_grid, snap_round};
 use crate::ui::popup;
@@ -587,6 +588,8 @@ pub struct AudioEditor {
     region: RangeSelect,
     /// The playhead knob on the ruler.
     knob: PlayheadKnob,
+    /// The loop's row over the time marks, and the magnet beside them.
+    head: housing::Head,
     snap_menu: bool,
     peaks: Peaks,
     stretch: Stretch,
@@ -676,7 +679,7 @@ impl AudioEditor {
         let (u, px) = (m.u(1.0), 1.0 / m.ppp());
         let rect = ui.max_rect();
         self.block.place(self.desk.row.is_some(), self.desk.side);
-        self.block.size(7.1, 5.4, 0.46);
+        self.block.size(5.4, 5.4, 0.46);
         let split = self.block.split(ui, rect, m);
         let rect = split.map_or(rect, |s| s.above);
         let gear = split.is_some();
@@ -692,6 +695,7 @@ impl AudioEditor {
         painter.rect_filled(rect, 0.0, c.background.to_color32());
         let mut lane = self.lane.min(LANES.len() - 1);
         if let Some(split) = split {
+            painter.rect_filled(rect, 0.0, widgets::gear::shade(cx, -0.42));
             self.lane = lane;
             deck::scale(&painter, cx, &f, lane);
             let ink = crate::ui::drums::calm(ink);
@@ -867,8 +871,23 @@ impl AudioEditor {
                 }) if self.lane == 0 => p.clone(),
                 _ => points::points(clip, vol),
             };
-            let played = drawn.filter(|_| t.playing).map(|tick| axis.x(tick));
+            let mut played = drawn.filter(|_| t.playing).map(|tick| axis.x(tick));
+            // A slice that was tapped lights up as it sounds.
+            if let Some(((a, b), since)) = self.tools.lit {
+                let beats = (now - since) * tempo / 60.0;
+                let at = a * w.end() + beats;
+                // The light goes out behind its end.
+                let tail = f64::from(deck::LIGHT * u / axis.beat_w);
+                if t.playing || beats < 0.0 || at > b * w.end() + tail {
+                    self.tools.lit = None;
+                } else {
+                    played = Some(axis.x(at * f64::from(PPQ)));
+                    ui.ctx().request_repaint();
+                }
+            }
             let light = c.text.to_color32();
+            let lit = (self.tools.lit)
+                .map(|((a, b), _)| [a, b].map(|p| axis.x(p * w.end() * f64::from(PPQ))));
             deck::bars(
                 &gp,
                 m,
@@ -877,7 +896,7 @@ impl AudioEditor {
                 (s, w, edit.as_ref()),
                 (&level, vol.max()),
                 (ink, light),
-                played,
+                (played, lit),
             );
         } else if let (Some(s), Some(w)) = (source, wave) {
             let tint = mix(c.text, color, 1.0 - WAVE_TEXT).to_color32();
@@ -891,7 +910,7 @@ impl AudioEditor {
             let x = m.floor_px(axis.x(tick)) - (w / 2.0).floor() * px;
             let r = Rect::from_x_y_ranges(x..=x + w * px, f.grid.y_range());
             let line = if gear {
-                Color32::from_white_alpha(14)
+                widgets::gear::shade(cx, if w > 2.0 { -0.95 } else { -0.72 })
             } else {
                 control
             };
@@ -938,7 +957,12 @@ impl AudioEditor {
         }
         if let Some((s, e)) = song.play_loop {
             for edge in [s, e] {
-                marker(axis.x((i64::from(edge) - origin) as f64), ink);
+                let line = if gear {
+                    crate::ui::main_screen::deck::loop_ink().gamma_multiply(0.7)
+                } else {
+                    ink
+                };
+                marker(axis.x((i64::from(edge) - origin) as f64), line);
             }
         }
         if let (Some(tool), Some(plan), Some(s), Some(w)) = (tool, &plan, source, wave) {
@@ -946,7 +970,7 @@ impl AudioEditor {
             (self.tools).paint(&gp, cx, tool, plan, place, (s, w), snap, (ink, tempo));
         }
         if self.lane == 0 && slot.is_some() {
-            paint_fades(&gp, cx, &f, axis, clip, fades, gear);
+            paint_fades(&gp, cx, &f, axis, clip, fades, (gear, ink));
         }
         let shown = match &self.gesture {
             Gesture::Points(Move {
@@ -1010,17 +1034,16 @@ impl AudioEditor {
         );
 
         // The ruler, its range and region menu, and the playhead.
-        let rp = ui.painter_at(f.time);
-        if gear {
-            crate::ui::widgets::gear::plate(&rp, cx, f.time, 0.0);
-            timeline::song_marks(&rp, f.time, axis, sig, cx);
-        } else {
-            timeline::ruler(&rp, f.time, f.time, axis.origin, axis.beat_w, sig, cx);
+        let rows = housing::rows(f.time.with_min_x(f.snap.left()), f.time.left(), m);
+        let time = if gear { rows.marks } else { f.time };
+        let rp = ui.painter_at(time);
+        if !gear {
+            timeline::ruler(&rp, time, time, axis.origin, axis.beat_w, sig, cx);
         }
         let playhead =
             region::playhead_tick(Some(clip), t.tick).map(|p| geom::playhead(p, loop_ticks));
         let ruler = RangeRuler {
-            strip: f.time,
+            strip: time,
             axis,
             grid: snap,
             sig,
@@ -1031,14 +1054,34 @@ impl AudioEditor {
         if report.scrolled[X] || report.zoomed[X] {
             self.region.view_moved();
         }
+        let mut snap_touch = None;
+        if gear {
+            let auto = auto_grid(view.beat_w, u, sig);
+            let text = crate::ui::main_screen::grid_name(self.snap.size, auto);
+            let magnet = housing::Magnet {
+                text: &text,
+                on: self.snap.on,
+                fixed: false,
+                ink,
+            };
+            let o = (self.head).show(ui, cx, (id, rows), &ruler, (0.0, loop_ticks), magnet);
+            if let Some(range) = o.range {
+                out.push(Action::PlayLoop(range.and_then(|r| r.song_loop(origin))));
+            }
+            if let Some(at) = o.menu {
+                self.region.open_menu(at);
+            }
+            snap_touch = o.snap;
+        }
+        self.region.banded = gear;
         let r = self
             .region
             .show_with(ui, id.with("region"), &ruler, &region::audio_items, cx);
-        timeline::scroll_thumb(&rp, f.time, axis, (0.0, loop_ticks), cx);
+        timeline::scroll_thumb(&rp, time, axis, (0.0, loop_ticks), cx);
         // A ruler press waiting for its long press is the scroller's too, until its range starts.
         if self.region.pending() {
             self.scroller.claim();
-        } else if self.region.dragging() {
+        } else if self.region.dragging() || self.head.busy() {
             self.scroller.yield_touch();
         }
         if let Some(range) = r.range {
@@ -1081,8 +1124,7 @@ impl AudioEditor {
             self.commit(at, key, new, sel, Anim::Pop, now, &mut out);
         }
         if gear {
-            let key = (id.with("snap"), f.snap);
-            match crate::ui::piano_roll::snap_face(ui, cx, key, self.snap.on) {
+            match snap_touch {
                 Some(SnapTouch::Menu) => self.snap_menu = true,
                 Some(SnapTouch::Toggle) => {
                     self.snap.on = !self.snap.on;
@@ -1096,8 +1138,9 @@ impl AudioEditor {
         // The playhead knob over them all, the Snap button too, which it overhangs at beat 0 (the playhead line's
         // z-order), and whose touches it takes there while it shows, as the playlist's.
         self.knob.armed = t.armed;
-        let shown = timeline::knob_shown(t.playing, self.row.showing());
-        match (self.knob).show(ui, id.with("knob"), f.time, x, shown, cx) {
+        self.knob.handle = gear;
+        let shown = gear || timeline::knob_shown(t.playing, self.row.showing());
+        match (self.knob).show(ui, id.with("knob"), time, x, shown, cx) {
             Some(KnobGesture::Tap) => out.push(Action::Play),
             Some(KnobGesture::Drop(x)) => {
                 let tick = self.knob.drop_tick(ui, &ruler, loop_ticks - 1.0, x) as u32;
@@ -1405,7 +1448,8 @@ impl AudioEditor {
             && let Some(at) = pos
             && let Some(handles) = fade_handles(f, axis, clip, clip.fades(), m)
             && let Some(i) = (0..2).find(|&i| match self.block.on() {
-                true => (deck::fade_tab(handles[i], i == 1, m).expand(m.u(0.35))).contains(at),
+                // Its point waits at the clip's edge, where a finger comes from the side.
+                true => handles[i].distance(at) <= m.u(1.1),
                 false => handles[i].distance(at) <= m.u(FADE_REACH),
             })
         {
@@ -1777,7 +1821,7 @@ fn paint_fades(
     axis: TimeAxis,
     clip: &Clip,
     fades: (u32, u32),
-    gear: bool,
+    (gear, ink): (bool, Color32),
 ) {
     let (m, colors) = (cx.m, &cx.theme.colors);
     let Some(handles) = fade_handles(f, axis, clip, fades, m) else {
@@ -1795,7 +1839,7 @@ fn paint_fades(
         (axis.x(end.into()), axis.x((end - fades.1.min(end)).into())),
     ];
     for ((edge, inner), handle) in sides.into_iter().zip(handles) {
-        if edge != inner {
+        if edge != inner && !gear {
             // Over the envelope between its points there.
             let y = |x: f32| {
                 let at = |p: &&Point| (axis.x(p.tick.into()) - x).abs() < 0.5;
@@ -1811,8 +1855,7 @@ fn paint_fades(
             p.add(Shape::convex_polygon(corners, shade, Stroke::NONE));
         }
         if gear {
-            let out = handle == handles[1];
-            deck::paint_fade_tab(p, cx, deck::fade_tab(handle, out, m), out);
+            deck::paint_fade(p, cx, handle, inner, ink);
             continue;
         }
         p.circle_filled(handle, m.u(FADE_R), text);

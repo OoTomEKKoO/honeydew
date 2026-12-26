@@ -15,6 +15,9 @@ fn roll(page: usize) -> Rig {
     rig.app.selected_channel = 2;
     rig.app.song_edited(SongEdit::Final, 0);
     rig.app.navigate(Nav::Edit(2));
+    frames(&mut rig, 4);
+    // An editor opens with its block folded.
+    rig.app.slots.piano_roll.block.opened();
     rig.app.slots.piano_roll.block.page = page;
     frames(&mut rig, 25);
     rig
@@ -84,7 +87,7 @@ fn a_knob_of_the_edit_page_shapes_the_notes_in_one_undo_step() {
 
 #[test]
 fn a_new_idea_goes_into_the_clip_and_then_follows_the_knobs() {
-    let mut rig = roll(2);
+    let mut rig = roll(3);
     let (mine, steps) = (notes(&rig), rig.app.history.steps());
     // A knob never touches notes that are not the page's.
     turn(&mut rig, part("ideas knobs", "DENSITY"), 40.0);
@@ -137,6 +140,8 @@ fn audio(lane: usize, name: &str) -> Rig {
     frames(&mut rig, 12);
     rig.app.navigate(Nav::Edit(1));
     rig.app.slots.audio_editor.editor.refit();
+    frames(&mut rig, 4);
+    rig.app.slots.audio_editor.editor.block.opened();
     frames(&mut rig, 30);
     picture(&mut rig, name);
     frames(&mut rig, 3);
@@ -164,7 +169,7 @@ fn the_audio_editors_clip_page_works_on_the_clip() {
     turn(&mut rig, knobs.with("LEVEL"), -40.0);
     assert!(slot(&rig).params[0] < level);
     assert_eq!(rig.app.history.steps(), steps + 1);
-    rig.click_id(desk("clip foot", "REVERSE"));
+    rig.click_id(desk("clip foot", "REV"));
     frames(&mut rig, 2);
     assert!(slot(&rig).file.reverse);
     rig.click_id(desk("clip foot", "LOOP"));
@@ -173,9 +178,23 @@ fn the_audio_editors_clip_page_works_on_the_clip() {
     rig.click_id(desk("clip foot", "LOOP"));
     frames(&mut rig, 2);
     assert_eq!(rig.app.song.play_loop, None);
-    // The lane keys pick the curve, and the tab comes back to it.
-    rig.click_id(desk("lanes", "PAN"));
-    assert_eq!(rig.app.slots.audio_editor.editor.lane, 1);
+    let muted = |rig: &Rig| rig.app.song.channels[1].lanes[0].clips[0].muted;
+    rig.click_id(desk("clip foot", "M"));
+    frames(&mut rig, 2);
+    assert!(muted(&rig));
+    rig.click_id(desk("clip foot", "M"));
+    frames(&mut rig, 2);
+    assert!(!muted(&rig));
+    // The warp's mode is here too, as on the page beside.
+    let mode = |rig: &Rig| slot(rig).file.edit.as_ref().map(|e| e.mode);
+    let was = mode(&rig);
+    rig.click_id(desk("mode", "MODE"));
+    frames(&mut rig, 2);
+    assert_ne!(mode(&rig), was);
+    // `MORE` lists the curves.
+    rig.click_id(desk("clip foot", "MORE"));
+    frames(&mut rig, 12);
+    picture(&mut rig, "app_audio_more");
     assert_eq!(rig.app.slots.audio_editor.asked, None::<RowAction>);
 }
 
@@ -196,7 +215,7 @@ fn the_audio_editors_warp_and_slice_pages_work_on_the_clip() {
     frames(&mut rig, 3);
     picture(&mut rig, "app_audio_slice_picked");
     frames(&mut rig, 3);
-    rig.click_id(desk("slice head", "MUTE"));
+    rig.click_id(desk("slice foot", "M"));
     frames(&mut rig, 3);
     let muted = |rig: &Rig| {
         let edit = slot(rig).file.edit.as_ref();
@@ -213,7 +232,14 @@ fn the_audio_editor_is_written_as_pictures() {
     rig.app.slots.drum_editor.beside = true;
     frames(&mut rig, 30);
     picture(&mut rig, "app_audio_side");
-    let mut rig = roll(1);
+    let mut rig = audio(0, "app_audio_clip2");
+    rig.app.slots.audio_editor.editor.block.fold();
+    rig.click_id(egui::Id::new(("transport", "play")));
+    rig.frame(vec![]);
+    rig.rec.0.borrow_mut().tick = 200;
+    frames(&mut rig, 25);
+    picture(&mut rig, "app_audio_playing");
+    let mut rig = roll(2);
     rig.app.navigate(Nav::Edit(2));
     rig.app.slots.drum_editor.beside = true;
     rig.screen = egui::vec2(1880.0, 860.0);

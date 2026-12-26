@@ -11,7 +11,7 @@ use eframe::egui;
 use crate::metrics::Metrics;
 use crate::settings::Settings;
 use crate::ui::keyboard_settings::{panel_target, strip_height};
-use crate::ui::main_screen::{MainScreen, Regions, TRANSPORT_H, bar_height};
+use crate::ui::main_screen::{MainScreen, Regions, TRANSPORT_H, bar_height, deck};
 use crate::ui::panel_resize::{self, Sizes, collapsed};
 use crate::ui::sample_row::TOOLS_H;
 use crate::ui::views::Overlay;
@@ -32,15 +32,32 @@ pub(super) fn panel_layout(
     ms: &mut MainScreen,
     overlays: &mut Vec<Overlay>,
     m: &Metrics,
+    housed: bool,
 ) -> (Regions, f32) {
+    // In the housing the head plate stands over everything, and the bar has a foot at the screen's bottom, which the keys
+    // take as they open.
+    let head = match housed {
+        true => deck::head_rect(screen, m).height(),
+        false => 0.0,
+    };
+    ms.housed = housed;
+    if housed {
+        let c = collapsed(deck::BAR_U, m);
+        let open = ((ms.panel.unwrap_or(c) - c) / m.u(1.5)).clamp(0.0, 1.0);
+        ms.foot = deck::foot_u(m) * (1.0 - open);
+        ms.panel_hidden = false;
+    }
     // The drawer moves first: the panel's height and the bar's are laid out by the same place of it.
     ms.tick_drawer(ctx);
     // The panel's own heights leave the bar's drawer out: it takes its room from the view above, and the keys stay.
     let drawer = m.u(ms.drawer_u());
-    let (u, screen_h) = (m.u(1.0), screen.height() - drawer);
+    let (u, screen_h) = (m.u(1.0), screen.height() - drawer - head);
     // The rows by the panel's last height: the right group moves in under a high panel top.
     let top = screen_h - ms.panel.unwrap_or(0.0);
-    let bar = bar_height(screen.width(), top, s.hardware_meters, m);
+    let bar = match housed {
+        true => deck::BAR_U,
+        false => bar_height(screen.width(), top, s.hardware_meters, m),
+    };
     let c = collapsed(bar, m);
     if ms.bar_u != 0.0 && ms.bar_u != bar {
         let old = collapsed(ms.bar_u, m);
@@ -86,6 +103,9 @@ pub(super) fn panel_layout(
     let mut regions = Regions::sized(screen, panel_h + drawer, bar + ms.drawer_u(), m);
     if ms.panel_hidden {
         regions = regions.without_panel();
+    }
+    if housed {
+        regions = regions.with_head(head);
     }
     (regions, if strip { strip_u } else { 0.0 })
 }

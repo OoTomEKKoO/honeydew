@@ -568,6 +568,37 @@ pub fn raised(painter: &Painter, cx: &UiCtx, r: Rect, light: Option<Color32>) {
     }
 }
 
+/// The face of a key in its trough `slot`: nothing at rest, a raised key under a finger or while it is `on`, then with its
+/// light at the lower edge, which fades in and out.
+pub fn key_face(
+    ui: &Ui,
+    cx: &UiCtx,
+    response: &Response,
+    slot: Rect,
+    (on, light): (bool, Color32),
+) {
+    let m = cx.m;
+    let id = response.id.with("lit");
+    let lit = ui.ctx().animate_bool_with_time(id, on, 0.12);
+    let down = response.is_pointer_button_down_on();
+    let up = if down { 1.0 } else { lit };
+    if up <= 0.0 {
+        return;
+    }
+    let mut painter = ui.painter().clone();
+    painter.multiply_opacity(up);
+    let face = slot.shrink(m.u(if down { 0.09 } else { 0.05 }));
+    raised(&painter, cx, face, None);
+    if lit > 0.0 {
+        let at = pos2(face.center().x, face.bottom() - m.u(0.12));
+        let w = (face.width() * 0.3).min(m.u(0.8)) * lit;
+        let bar = Rect::from_center_size(at, vec2(w, m.u(0.08)));
+        let light = light.gamma_multiply(lit);
+        glow(ui.painter(), bar, bar.height() / 2.0, m.u(0.12), light);
+        ui.painter().rect_filled(bar, bar.height() / 2.0, light);
+    }
+}
+
 /// `rect` from `left` to `right`, one smooth wash of colour.
 pub fn wash(painter: &Painter, rect: Rect, left: Color32, right: Color32) {
     painter.add(wash_shape(rect, left, right));

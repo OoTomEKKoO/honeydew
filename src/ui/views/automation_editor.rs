@@ -8,8 +8,12 @@ use eframe::egui;
 
 use super::{AppCtx, Nav, held_clip};
 use crate::song::{LaneKind, Song};
+use crate::theme::channel_color;
 use crate::ui::automation::{AutomationEditor, Options};
+use crate::ui::housing;
 use crate::ui::preview::ClipKey;
+use crate::ui::step_seq::deck::full_name;
+use crate::ui::widgets::gear;
 
 /// What the automation editor keeps between frames.
 #[derive(Default)]
@@ -55,7 +59,10 @@ pub fn show(state: &mut State, ui: &mut egui::Ui, app: &mut AppCtx, channel: usi
         init: state.init,
         sample_rate: app.audio.sample_rate().map_or(0.0, |r| r as f32),
     };
-    let rect = app.regions.editor;
+    let rect = match housing::state(ui.ctx()).on {
+        true => tools(state, ui, app, key),
+        false => app.regions.editor,
+    };
     // The value snap is an app setting: the snap menu's pick is saved with the settings.
     state.editor.value_snap = app.settings.automation_value_snap;
     // So is the grid size (#53).
@@ -76,4 +83,43 @@ pub fn show(state: &mut State, ui: &mut egui::Ui, app: &mut AppCtx, channel: usi
         app.seek = out.dropped;
     }
     None
+}
+
+/// The housing's lower part under the curve: how a finger writes it (single points, a drawn stroke, a stroke in steps), the
+/// clip's name and the keys every editor ends in. Returns the curve's place over it.
+fn tools(state: &mut State, ui: &mut egui::Ui, app: &AppCtx, key: ClipKey) -> egui::Rect {
+    let (cx, m) = (&app.cx, app.cx.m);
+    let whole = app.regions.editor;
+    let block = whole.with_min_y(m.round_px(whole.bottom() - m.u(1.7)));
+    let channel = &app.song.channels[key.channel];
+    let ink = channel_color(channel.hue, cx.theme).to_color32();
+    ui.interact(
+        block,
+        egui::Id::new("automation block"),
+        egui::Sense::click_and_drag(),
+    );
+    housing::block_at(ui.painter(), cx, block);
+    let mut bar = block.shrink2(egui::vec2(m.u(0.2), m.u(0.12)));
+    bar.max.x = housing::tail(ui, cx, bar, ink) - m.u(0.05);
+    let rail = bar.with_max_x(bar.left() + (bar.width() * 0.66).min(m.u(11.0)));
+    let (draw, stepped) = (state.editor.draw, state.editor.stepped);
+    let on = |on: bool| on.then_some(ink);
+    let keys = [
+        gear::Key::new("POINTS", on(!draw)),
+        gear::Key::new("DRAW", on(draw && !stepped)),
+        gear::Key::new("STEPS", on(draw && stepped)),
+    ];
+    if let Some(k) = gear::rail(ui, cx, egui::Id::new("automation tools"), rail, &keys).tapped {
+        crate::haptics::fine(ui.ctx());
+        (state.editor.draw, state.editor.stepped) = (k > 0, k == 2);
+    }
+    let room = bar
+        .with_min_x(rail.right() + m.u(0.3))
+        .with_max_x(bar.right() - m.u(0.2));
+    let lane = &channel.lanes[key.lane];
+    let name = (lane.clips.iter().find(|c| c.id == key.id)).map_or(channel.name.as_str(), |c| {
+        crate::ui::clips::clip_name(channel, lane, c)
+    });
+    full_name(ui.painter(), cx, room, name, ink);
+    whole.with_max_y(block.top())
 }

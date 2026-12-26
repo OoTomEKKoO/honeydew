@@ -12,6 +12,10 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 /// Fixed (not themeable) record colour, `#FF0000`.
 pub const RECORD_COLOR: Rgba = Rgba::hex(0xFF0000);
+/// Fixed colour of the loop in every ruler, the owner's yellow (`DESIGN.md`).
+pub const LOOP_COLOR: Rgba = Rgba::hex(0xDCAE4C);
+/// Fixed colour Play's triangle glows in.
+pub const PLAY_COLOR: Rgba = Rgba::hex(0x3FE08A);
 /// Alpha of disabled items and controls: shown in place, dimmed and inert.
 pub const DISABLED_ALPHA: f32 = 0.3;
 /// Fixed fully transparent colour, `#00000000`.

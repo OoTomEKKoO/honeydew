@@ -139,7 +139,6 @@ mod generate_page;
 mod humanize;
 pub(crate) mod ideas;
 mod look;
-pub(crate) use look::snap_face;
 pub(crate) mod notes;
 
 use std::hash::{BuildHasher, RandomState};
@@ -158,9 +157,9 @@ use crate::ui::dialog;
 use crate::ui::drum_grid::edit::{MARK_GAP, grid_lines, mark_spacing};
 use crate::ui::edit_keys::{self, EditKey};
 use crate::ui::graph_lane::{self, GraphLane, Prop};
+use crate::ui::housing;
 use crate::ui::insert;
 use crate::ui::keyboard::{key_name, octave_label};
-use crate::ui::loop_band::{BandRow, LoopBand};
 use crate::ui::popup::{self, PopupItem};
 use crate::ui::region::{self, RegionOp, TimeRange};
 use crate::ui::scroller::{self, Axis, Scroller, X, Y, Zones};
@@ -182,8 +181,6 @@ const KEYS_W: f32 = 1.5;
 const BEAT_U: f32 = 2.0;
 const BEAT_U_RANGE: [f32; 2] = [1.0 / 32.0, 32.0];
 const ROW_U: f32 = 0.5;
-/// The loop's row over the ruler.
-const LOOP_H: f32 = 0.9;
 /// The block's page that writes ideas, for the transport's GENERATE.
 pub(crate) const GENERATE_PAGE: usize = deck::GENERATE;
 /// The height the roll opens at with its block, in U: some eighteen rows and the whole page.
@@ -396,7 +393,7 @@ pub struct PianoRoll {
     /// What the block's knobs do to the notes ([`deck`]).
     shape: Option<deck::Shape>,
     /// The loop's row over the ruler.
-    band: LoopBand,
+    head: housing::Head,
     /// The block's `GENERATE` page.
     generate: generate_page::Page,
     /// `Save as my rules`: an app setting, lent by the view as the value snap is.
@@ -457,6 +454,9 @@ enum Menu {
     Slice(Pos2),
     /// What the block's `SCALE` key offers.
     Scale(Pos2),
+    /// What `LENGTH` and `DOUBLE` offer, from the note menu.
+    Length(Pos2),
+    Double(Pos2),
     /// What `GENERATE`'s `STYLE` and `KEY` keys offer.
     Style(Pos2),
     Key(Pos2),
@@ -551,7 +551,7 @@ impl PianoRoll {
             drawn_ghosts: Vec::new(),
             block: Default::default(),
             shape: None,
-            band: LoopBand::default(),
+            head: housing::Head::default(),
             generate: generate_page::Page::new(),
             my_rules: None,
         }
@@ -693,14 +693,8 @@ impl PianoRoll {
         let split = self.block.split(ui, rect, m);
         let rect = split.map_or(rect, |s| s.above);
         let block = split.is_some();
-        let band = Rect::from_x_y_ranges(
-            rect.x_range(),
-            rect.top()..=rect.top() + if block { m.u(LOOP_H) } else { 0.0 },
-        );
-        let ruler = Rect::from_x_y_ranges(
-            rect.x_range(),
-            band.bottom()..=band.bottom() + timeline::ruler_h(m),
-        );
+        // The ruler; with the block the loop's slim row and the marks' share its room, as in every editor.
+        let ruler = rect.with_max_y(rect.top() + timeline::ruler_h(m));
         // Below the ruler: the grid, and under it the graph lane while it shows, sized by the editor's height below
         // its top window margin (0 here: the whole rect, ruler included).
         let (body, lane) = match block {
@@ -896,7 +890,8 @@ impl PianoRoll {
         if let Some(rect) = marquee {
             clips::paint_marquee(&grid_painter, rect, cx);
         }
-        if let Some(ch) = song.channels.get(self.channel) {
+        // The block's row says what is shown.
+        if !block && let Some(ch) = song.channels.get(self.channel) {
             paint_name(&grid_painter, grid, &ch.name, color.to_color32(), cx);
         }
         let names = (opts.middle_c_is_c4, opts.key_names);
@@ -970,16 +965,11 @@ impl PianoRoll {
         let (corner, bars) = ruler.split_left_right_at_x(grid.left());
         ui.painter()
             .rect_filled(corner, 0.0, cx.theme.colors.background.to_color32());
+        let head = housing::rows(ruler, grid.left(), m);
+        let bars = if block { head.marks } else { bars };
         let bars_painter = ui.painter_at(bars);
         let sig = song.time_sig;
-        if block {
-            let axis = TimeAxis {
-                origin: g.origin.x,
-                beat_w: g.beat_w,
-            };
-            widgets::gear::plate(&bars_painter, cx, bars, 0.0);
-            timeline::song_marks(&bars_painter, bars, axis, sig, cx);
-        } else {
+        if !block {
             timeline::ruler(&bars_painter, bars, bars, g.origin.x, g.beat_w, sig, cx);
         }
         let origin = region::clip_origin(self.clip(song));
@@ -1001,17 +991,24 @@ impl PianoRoll {
         if report.scrolled[X] || report.zoomed[X] {
             self.region.view_moved();
         }
+        let mut snap_touch = None;
         if block {
-            self.loop_row(
-                ui,
-                cx,
-                (id, band.with_min_x(grid.left()), opts.room),
-                &at,
-                song,
-            );
-            let left = band.with_max_x(grid.left());
-            let dark = widgets::gear::shade(cx, -0.5);
-            ui.painter().rect_filled(left, 0.0, dark);
+            let auto = auto_grid(g.beat_w, u, sig);
+            let text = crate::ui::main_screen::grid_name(self.snap.size, auto);
+            let magnet = housing::Magnet {
+                text: &text,
+                on: self.snap.on,
+                fixed: false,
+                ink: look::calm(color),
+            };
+            let out = (self.head).show(ui, cx, (id, head), &at, (0.0, loop_ticks), magnet);
+            if let Some(range) = out.range {
+                song.play_loop = range.and_then(|r| r.song_loop(origin));
+            }
+            if let Some(at) = out.menu {
+                self.region.open_menu(at);
+            }
+            snap_touch = out.snap;
         }
         let at = RangeRuler {
             range: TimeRange::in_clip(song.play_loop, origin),
@@ -1023,7 +1020,7 @@ impl PianoRoll {
         // A ruler press waiting for its long press is the scroller's too, until its range starts.
         if self.region.pending() {
             self.scroller.claim();
-        } else if self.region.dragging() {
+        } else if self.region.dragging() || self.head.busy() {
             self.scroller.yield_touch();
         }
         if let Some(range) = out.range {
@@ -1054,7 +1051,7 @@ impl PianoRoll {
         );
         let snap_center = snap_cell.center();
         if block {
-            match look::snap_face(ui, cx, (id.with("snap"), corner), self.snap.on) {
+            match snap_touch {
                 Some(SnapTouch::Menu) => self.menu = Some(Menu::Snap),
                 Some(SnapTouch::Toggle) => {
                     self.snap.on = !self.snap.on;
@@ -1073,7 +1070,7 @@ impl PianoRoll {
             (self.graph).tab_below(ui, cx, id.with("graph tab"), below, tab_x, ink);
         }
         // The block's `EDIT` page has what the row over the notes has.
-        let edits = split.is_some_and(|s| s.page.is_some()) && self.block.page == deck::EDIT;
+        let edits = split.is_some_and(|s| s.page.is_some()) && self.block.page == deck::NOTE;
         if edits {
             self.row = clips::FloatingRow::default();
         } else if !matches!(self.menu, Some(Menu::Humanize(_) | Menu::Generate(_))) {
@@ -1083,7 +1080,8 @@ impl PianoRoll {
         // The playhead knob over them all: above the Snap button, which it overhangs at beat 0, and takes the touches
         // there while it shows, as the playlist's.
         self.knob.armed = opts.armed;
-        let shown = timeline::knob_shown(opts.playing, self.row.showing());
+        self.knob.handle = block;
+        let shown = block || timeline::knob_shown(opts.playing, self.row.showing());
         match (self.knob).show(ui, id.with("knob"), bars, x, shown, cx) {
             Some(KnobGesture::Tap) => actions.push(PianoRollAction::Play),
             Some(KnobGesture::Drop(x)) => {
@@ -2290,8 +2288,10 @@ impl PianoRoll {
         // On its way shut the page goes down behind the editor's edge.
         let outer = ui.clip_rect();
         ui.set_clip_rect(outer.intersect(page));
-        if self.block.page == deck::EDIT {
+        if self.block.page == deck::NOTE {
             self.edit_page(ui, cx, (id, page), grid, now, ink, song, actions);
+        } else if self.block.page == deck::GROOVE {
+            self.groove_page(ui, cx, (id, page), grid, now, ink, song, actions);
         } else if self.block.page == deck::GENERATE {
             self.generate_page(ui, cx, (id, page), sounds, ink, song, actions);
         }
@@ -2302,52 +2302,9 @@ impl PianoRoll {
     fn block_size(&mut self) {
         let [tall, least, share] = match self.block.page {
             deck::GENERATE => generate_page::SIZE,
-            _ => [8.7, 5.4, 0.46],
+            _ => [5.4, 5.4, 0.46],
         };
         self.block.size(tall, least, share);
-    }
-
-    /// The loop's own row at the editor's top (owner, 25.12.), as the playlist's: the song's play loop in the clip's
-    /// content ticks. A tap on it opens the ruler's region menu, one beside it loops the whole clip.
-    fn loop_row(
-        &mut self,
-        ui: &mut egui::Ui,
-        cx: &UiCtx,
-        (id, rect, room): (Id, Rect, f32),
-        at: &RangeRuler,
-        song: &mut Song,
-    ) {
-        let dark = widgets::gear::shade(cx, -0.5);
-        ui.painter().rect_filled(rect, 0.0, dark);
-        let end = self.clip(song).map_or(0.0, |c| c.loop_len_beats * BEAT);
-        let origin = region::clip_origin(self.clip(song));
-        let right = if room > rect.left() {
-            room
-        } else {
-            rect.right()
-        };
-        let row = BandRow {
-            rect: rect.with_max_x(right.min(rect.right())),
-            axis: at.axis,
-            grid: at.grid,
-            sig: at.sig,
-            range: at.range,
-            ink: at.ink,
-            tap: (end >= 1.0).then_some(TimeRange {
-                start: 0,
-                end: end as u32,
-            }),
-        };
-        let out = self.band.show(ui, id.with("loop"), &row, cx);
-        if out.cleared {
-            song.play_loop = None;
-        }
-        if let Some(range) = out.range {
-            song.play_loop = range.song_loop(origin);
-        }
-        if let Some(at) = out.menu {
-            self.region.open_menu(at);
-        }
     }
 
     /// The snap button in `cell` ([`widgets::snap_button`]): a tap toggles snap, a long press or right click opens the
@@ -2488,10 +2445,18 @@ impl PianoRoll {
                     ctx.request_repaint();
                 }
             }
-            Some(menu @ (Menu::More(at) | Menu::Slice(at) | Menu::Scale(at))) => {
+            Some(
+                menu @ (Menu::More(at)
+                | Menu::Slice(at)
+                | Menu::Scale(at)
+                | Menu::Length(at)
+                | Menu::Double(at)),
+            ) => {
                 let (name, items) = match menu {
                     Menu::Scale(_) => ("scale_menu", scale_items(song)),
                     Menu::Slice(_) => ("slice_menu", slice_items()),
+                    Menu::Length(_) => ("length_menu", length_items()),
+                    Menu::Double(_) => ("double_menu", double_items()),
                     _ => ("note_menu", more_items()),
                 };
                 let result = popup::show(ctx, id.with(name), at, bounds, &items, cx);
@@ -3065,6 +3030,27 @@ fn slice_items() -> Vec<PopupItem<MoreOp>> {
         PopupItem::header(2, 0, "Into"),
     ];
     heads.into_iter().chain(sizes).chain(parts).collect()
+}
+
+/// What the block's `LENGTH` and `DOUBLE` keys offer: the note menu's entries of that kind.
+fn length_items() -> Vec<PopupItem<MoreOp>> {
+    let lengths = [
+        (32, "1/16"),
+        (64, "1/8"),
+        (128, "1/4"),
+        (256, "1/2"),
+        (512, "1/1"),
+    ];
+    (lengths.into_iter().enumerate())
+        .map(|(row, (ticks, label))| PopupItem::new(MoreOp::Length(ticks), 0, row, label))
+        .collect()
+}
+
+fn double_items() -> Vec<PopupItem<MoreOp>> {
+    vec![
+        PopupItem::new(MoreOp::DoubleUp, 0, 0, "Octave up"),
+        PopupItem::new(MoreOp::DoubleDown, 0, 1, "Octave down"),
+    ]
 }
 
 /// What the block's `SCALE` key offers, under the project's scale.

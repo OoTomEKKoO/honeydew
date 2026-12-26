@@ -15,6 +15,7 @@ pub(super) fn rig() -> Rig {
         rig.app.settings.preferred_kbd_size,
         rig.app.settings.recent_kbd_size,
     ) = (9.25, 9.25);
+    rig.app.theme.options.roomy_menus = true;
     rig
 }
 
@@ -506,12 +507,16 @@ fn the_piano_rolls_pages_are_written_as_pictures() {
         r.app.theme.options.roomy_menus = true;
         r.app.selected_channel = 2;
         r.app.navigate(Nav::Edit(2));
+        (0..4).for_each(|_| r.frame(vec![]));
+        r.app.slots.piano_roll.block.opened();
         r.app.slots.piano_roll.block.page = page;
         (0..4).for_each(|_| r.frame(vec![]));
     };
-    shot("app_roll_values", |r| page(r, 1));
+    shot("app_roll_note", |r| page(r, 0));
+    shot("app_roll_groove", |r| page(r, 1));
+    shot("app_roll_values", |r| page(r, 2));
     shot("app_roll_generate", |r| {
-        page(r, 2);
+        page(r, 3);
         r.app
             .slots
             .piano_roll
@@ -521,7 +526,7 @@ fn the_piano_rolls_pages_are_written_as_pictures() {
             .try_idea(130, false);
     });
     shot("app_roll_eight", |r| {
-        page(r, 2);
+        page(r, 3);
         r.app
             .slots
             .piano_roll
@@ -531,13 +536,32 @@ fn the_piano_rolls_pages_are_written_as_pictures() {
             .try_idea(130, true);
     });
     shot("app_roll_rules", |r| {
-        page(r, 2);
+        page(r, 3);
         let roll = r.app.slots.piano_roll.rolls.get_mut(&2).unwrap();
         roll.try_idea(130, false);
         roll.open_rules();
     });
     shot("app_roll_generate_side", |r| {
         r.screen = vec2(1880.0, 860.0);
-        page(r, 2);
+        page(r, 3);
+    });
+}
+
+/// The rack in its housing: half open, over an open editor, full and on a phone on its side.
+#[test]
+fn the_rack_is_written_as_pictures() {
+    let open = |r: &mut Rig, half: bool| {
+        r.app.settings.rack_half_open = half;
+        r.app.selected_channel = 2;
+        for id in [0x0e, honeydew_audio::sting::STING] {
+            let _ = r.app.song.channels[2].rack.add(id);
+        }
+        r.app.navigate(Nav::Toggle(Overlay::Rack(2)));
+    };
+    shot("app_rack_half", |r| open(r, true));
+    shot("app_rack_full", |r| open(r, false));
+    shot("app_rack_side", |r| {
+        r.screen = vec2(1880.0, 860.0);
+        open(r, true);
     });
 }

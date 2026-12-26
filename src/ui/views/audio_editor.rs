@@ -28,6 +28,8 @@ pub struct State {
     pub(crate) request: Option<(At, Action)>,
     /// What the editor's block asked for, as the clip's panel under the transport bar does: the app's to do.
     pub(crate) asked: Option<RowAction>,
+    /// `COPY`: the clip for the playlist's clipboard, the app's to fill.
+    pub(crate) copy: Option<ClipKey>,
     /// The block stands beside the sound: the app sets it.
     pub(crate) side: bool,
     /// The name the `New sample name` dialog's `SAVE` gave, for the app.
@@ -86,13 +88,25 @@ pub fn show(state: &mut State, ui: &mut egui::Ui, app: &mut AppCtx, channel: usi
         key,
     );
     let looped = loop_of(app.song, key);
+    let muted = key.clip(app.song).is_some_and(|c| c.muted);
     let desk = &mut state.editor.desk;
+    desk.muted = muted;
     desk.side = state.side;
     desk.row = styled.then(|| (Row::of(slot, "", page), name));
     desk.looped = looped.is_some() && app.song.play_loop == looped;
     let actions = (state.editor).show(&mut ui, &app.cx, app.song, at, sample.as_ref(), transport);
     app.settings.grid_size = state.editor.snap.size;
     state.asked = state.editor.desk.asked.take();
+    if std::mem::take(&mut state.editor.desk.copy) {
+        state.copy = Some(key);
+    }
+    if let Some(on) = state.editor.desk.set_mute.take() {
+        let clips = &mut app.song.channels[at.0].lanes[at.1].clips;
+        if let Some(clip) = clips.iter_mut().find(|c| c.id == at.2) {
+            clip.muted = on;
+            app.song_edited(true);
+        }
+    }
     if let Some(on) = state.editor.desk.set_loop.take() {
         app.song.play_loop = looped.filter(|_| on);
         app.song_edited(true);

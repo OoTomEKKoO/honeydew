@@ -2,18 +2,17 @@
 //! little roundness whose depth is their velocity, a real piano's ivory and black with every key as high as its row, and
 //! the project's scale shown by the rows alone.
 
-use eframe::egui::{Align2, Color32, Id, Painter, Rect, Stroke, StrokeKind, Ui, pos2, vec2};
+use eframe::egui::{Align2, Color32, Painter, Rect, Stroke, StrokeKind, pos2, vec2};
 
 use super::notes::{Geom, Ghost, TOP_KEY, note};
 use super::{LABEL_GAP, PIANO_BLACK, Rows, SLIDE_ARROW, label_font, paint_slide};
-use crate::icons::{IconId, draw_icon};
 use crate::metrics::Metrics;
 use crate::song::Event;
 use crate::theme::{Rgba, channel_color};
 use crate::ui::UiCtx;
 use crate::ui::graph_lane::{self, Prop};
 use crate::ui::keyboard::{key_name, octave_label};
-use crate::ui::widgets::{SnapTouch, gear, snap_touch};
+use crate::ui::widgets::gear;
 
 /// A note's corners, in U.
 const ROUND: f32 = 0.1;
@@ -199,31 +198,6 @@ pub(super) fn keys(
         Color32::from_black_alpha(110),
         Color32::TRANSPARENT,
     );
-}
-
-/// The Snap key in the ruler's left `cell`: raised while it is on.
-pub(crate) fn snap_face(
-    ui: &mut Ui,
-    cx: &UiCtx,
-    (id, cell): (Id, Rect),
-    on: bool,
-) -> Option<SnapTouch> {
-    let m = cx.m;
-    let painter = ui.painter();
-    gear::plate(painter, cx, cell, 0.0);
-    let seat = cell.shrink(m.u(0.12));
-    gear::glass(painter, cx, seat, m.u(0.2));
-    let icon = match on {
-        true => {
-            gear::raised(painter, cx, seat.shrink(m.u(0.05)), None);
-            IconId::Snap
-        }
-        false => IconId::SnapOff,
-    };
-    let ink = gear::ink(cx, if on { 1.0 } else { 0.4 });
-    let at = seat.translate(vec2(m.u(0.06), 0.0));
-    draw_icon(painter, at, icon, ink, 0.62, m);
-    snap_touch(ui, id, cell, cx)
 }
 
 /// One note's bar on the `VALUES` page, `x` its start and its end: a slim lit column with a metal cap.

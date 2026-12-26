@@ -19,9 +19,9 @@ use eframe::egui::{Align2, Color32, Id, Rangef, Rect, Sense, Ui, pos2, vec2};
 use super::{StepAction, edit};
 use crate::metrics::Metrics;
 use crate::song::{Clip, TimeSig};
-use crate::ui::UiCtx;
 use crate::ui::graph_lane::{self, Prop};
 use crate::ui::widgets::{self, Bar, Button, Control, ItemList, gear, item_list_index};
+use crate::ui::{UiCtx, housing};
 
 /// The tabs' bar and the page under it, in U; the page takes at most [`SHARE`] of a lower editor.
 const BAR_H: f32 = 1.7;
@@ -209,6 +209,12 @@ impl Deck {
         (self.open, self.forced, self.height) = (None, None, None);
     }
 
+    /// Folded away, without a way there.
+    pub(crate) fn fold_now(&mut self) {
+        (self.open, self.forced, self.height) = (Some(false), None, None);
+        self.grown = false;
+    }
+
     /// Folded or unfolded by hand, in an editor `h` points tall.
     pub(crate) fn fold(&mut self, open: bool, h: f32) {
         self.open = Some(open);
@@ -323,8 +329,15 @@ impl Deck {
     ) {
         let m = cx.m;
         let whole = split.bar.union(split.page.unwrap_or(split.bar));
-        gear::plate(ui.painter(), cx, whole, m.u(0.3));
-        let bar = split.bar.shrink2(vec2(m.u(0.2), m.u(0.12)));
+        let housed = housing::state(ui.ctx()).on;
+        match housed {
+            true => housing::block_at(ui.painter(), cx, whole),
+            false => gear::plate(ui.painter(), cx, whole, m.u(0.3)),
+        }
+        let mut bar = split.bar.shrink2(vec2(m.u(0.2), m.u(0.12)));
+        if housed && !self.side {
+            bar.max.x = housing::tail(ui, cx, bar, ink) - m.u(0.05);
+        }
         let share = if groove { 0.72 } else { 0.48 };
         let keys_w = match self.side {
             true => bar.width() - m.u(SIDE_KEYS),

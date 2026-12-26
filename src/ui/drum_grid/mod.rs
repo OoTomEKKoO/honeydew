@@ -104,6 +104,7 @@ use crate::ui::clips::{
 };
 use crate::ui::edit_keys::{self, EditKey};
 use crate::ui::graph_lane::{self, GraphLane, Prop};
+use crate::ui::housing;
 use crate::ui::piano_roll::Snap;
 use crate::ui::piano_roll::notes::{auto_grid, remove_selected, snap_round};
 use crate::ui::popup;
@@ -260,6 +261,8 @@ pub struct DrumGridView {
     region: RangeSelect,
     /// The playhead knob on the ruler.
     knob: PlayheadKnob,
+    /// The loop's row over the time marks, and the magnet beside them.
+    head: housing::Head,
     row: FloatingRow,
     /// The selection box's pulse ([`clips::paint_pulse`]) and its end capsule's press animation.
     pulse: f32,
@@ -430,7 +433,10 @@ impl DrumGridView {
             rect.min,
             vec2(m.u(SNAP_W), timeline::ruler_h(m) - 1.0 / l.ppp),
         );
-        self.snap_button(ui, snap_cell, ink, cx);
+        let housed = housing::state(ui.ctx()).on;
+        if !housed {
+            self.snap_button(ui, snap_cell, ink, cx);
+        }
 
         // The rows scroll under the strip: everything below is clipped to their area, input included.
         let outer = ui.clip_rect();
@@ -535,18 +541,24 @@ impl DrumGridView {
         };
 
         // The ruler over the grid, its range and region menu, and the playhead (the step view's).
-        let ruler = l.swing_strip().with_min_x(l.grid_left());
+        let head = housing::rows(l.swing_strip(), l.grid_left(), cx.m);
+        let ruler = match housed {
+            true => head.marks,
+            false => l.swing_strip().with_min_x(l.grid_left()),
+        };
         let ruler_painter = ui.painter_at(ruler);
         let axis = place.axis;
-        timeline::ruler(
-            &ruler_painter,
-            ruler,
-            ruler,
-            axis.origin,
-            axis.beat_w,
-            sig,
-            cx,
-        );
+        if !housed {
+            timeline::ruler(
+                &ruler_painter,
+                ruler,
+                ruler,
+                axis.origin,
+                axis.beat_w,
+                sig,
+                cx,
+            );
+        }
         let origin = region::clip_origin(clip);
         let playhead = region::playhead_tick(clip, self.playhead);
         let at = RangeRuler {
@@ -561,12 +573,40 @@ impl DrumGridView {
         if report.scrolled[X] || report.zoomed[X] {
             self.region.view_moved();
         }
+        if housed {
+            let auto = auto_grid(axis.beat_w, cx.m.u(1.0), sig);
+            let text = crate::ui::main_screen::grid_name(self.snap.size, auto);
+            let magnet = housing::Magnet {
+                text: &text,
+                on: self.snap.on,
+                fixed: false,
+                ink,
+            };
+            let whole = (0.0, loop_beats * BEAT);
+            let o = (self.head).show(ui, cx, (id(), head), &at, whole, magnet);
+            if let Some(range) = o.range {
+                let play_loop = range.and_then(|r| r.song_loop(origin));
+                action = Some(StepAction::PlayLoop(play_loop));
+            }
+            if let Some(at) = o.menu {
+                self.region.open_menu(at);
+            }
+            match o.snap {
+                Some(SnapTouch::Menu) => self.snap_menu = true,
+                Some(SnapTouch::Toggle) => {
+                    self.snap.on = !self.snap.on;
+                    crate::haptics::toggle(ui.ctx(), self.snap.on);
+                }
+                None => {}
+            }
+        }
+        self.region.banded = housed;
         let out = self.region.show(ui, id().with("region"), &at, false, cx);
         timeline::scroll_thumb(&ruler_painter, ruler, axis, (0.0, loop_beats * BEAT), cx);
         // A ruler press waiting for its long press is the scroller's too, until its range starts.
         if self.region.pending() {
             self.scroller.claim();
-        } else if self.region.dragging() {
+        } else if self.region.dragging() || self.head.busy() {
             self.scroller.yield_touch();
         }
         if let Some(range) = out.range {
@@ -600,7 +640,8 @@ impl DrumGridView {
         let x = (self.knob).line_x(ui, cx.m, &at, end, axis.x(drawn.unwrap_or(0.0)));
         timeline::playhead_line(&line, l.grid(), x, cx);
         self.knob.armed = self.armed;
-        let shown = timeline::knob_shown(self.playing, self.row.showing());
+        self.knob.handle = housed;
+        let shown = housed || timeline::knob_shown(self.playing, self.row.showing());
         match (self.knob).show(ui, id().with("knob"), ruler, x, shown, cx) {
             Some(KnobGesture::Tap) => action = Some(StepAction::Play),
             Some(KnobGesture::Drop(x)) => {

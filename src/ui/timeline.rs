@@ -317,6 +317,55 @@ pub fn song_marks(painter: &Painter, rect: Rect, axis: TimeAxis, sig: TimeSig, c
     }
 }
 
+/// The time marks of the app's housing, the same over the playlist and over every editor: a flat dark row (no light on
+/// it, `DESIGN.md`) with a number at every bar and, with room, at every beat, a tick beside each and a dark joint to the
+/// grid under it.
+pub fn slim_marks(painter: &Painter, rect: Rect, axis: TimeAxis, sig: TimeSig, cx: &UiCtx) {
+    use widgets::gear;
+    let (m, beat_w) = (cx.m, axis.beat_w);
+    painter.rect_filled(rect, 0.0, gear::shade(cx, -0.3));
+    let joint = rect.with_min_y(rect.bottom() - m.t() * 0.7);
+    painter.rect_filled(joint, 0.0, gear::shade(cx, -0.6));
+    if beat_w.is_nan() || beat_w <= 0.0 {
+        return;
+    }
+    let painter = painter.with_clip_rect(painter.clip_rect().intersect(rect));
+    let s = spacings(f64::from(m.u(MARK_U) / beat_w), sig);
+    let n = units_per_beat(s[0], sig.steps_per_beat());
+    let step_w = beat_w / n as f32;
+    let at = |x: f32| f64::from((x - axis.origin) / step_w);
+    let (from, to) = (
+        at(rect.left()).floor() as i64,
+        at(rect.right()).ceil() as i64,
+    );
+    let q = q(m);
+    let bar = i64::from(n) * i64::from(sig.bar_beats());
+    let beats = beat_w >= m.u(BEAT_LABEL_U);
+    let foot = joint.top();
+    for (j, level) in marks(from, to, s, n) {
+        let x = axis.origin + j as f32 * step_w;
+        let (is_bar, is_beat) = (j % bar == 0, j % i64::from(n) == 0);
+        let top = level == Level::Top;
+        let named = top || is_beat && beats;
+        let (h, ink) = match (is_bar && top, named) {
+            (true, _) => (0.62, 0.6),
+            (_, true) => (0.42, 0.42),
+            _ => (0.16, 0.24),
+        };
+        let y = foot - h * rect.height()..=foot;
+        let tick = Rect::from_x_y_ranges(x - q / 2.0..=x + q / 2.0, y);
+        painter.rect_filled(tick, 0.0, gear::ink(cx, ink));
+        if x < rect.left() - m.u(0.02) || !named {
+            continue;
+        }
+        let ink = if is_bar { 0.92 } else { 0.6 };
+        let place = pos2(x + m.u(0.12), rect.center().y - m.u(0.04));
+        let size = m.font_id_pt(if is_bar { 8.0 } else { 7.0 });
+        let text = label(j, n, sig);
+        painter.text(place, Align2::LEFT_CENTER, text, size, gear::ink(cx, ink));
+    }
+}
+
 /// A beat this wide (U) has room for its label beside its bar's.
 const BEAT_LABEL_U: f32 = 1.1;
 

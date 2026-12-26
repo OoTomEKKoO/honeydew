@@ -398,6 +398,10 @@ pub struct Settings {
     /// restarts.
     #[serde(rename = "clipEditorBelow")]
     pub clip_editor_below: bool,
+    /// The panel's kept heights belong to the bar of today's look, which holds one row (our own key). Off in settings
+    /// from before it: they are set anew once ([`Self::take_deck`]).
+    #[serde(rename = "deckLayout")]
+    pub deck_layout: bool,
     /// PROJECT's `Write tags on export` (our own key; #139): an audio render writes the song's title, author and other
     /// tag fields into the file ([`crate::project_files::export::tags`]). On by default.
     #[serde(rename = "writeTagsOnExport")]
@@ -509,6 +513,7 @@ impl Default for Settings {
             picker_keys: true,
             rack_tab_place: 0.5,
             clip_editor_below: false,
+            deck_layout: false,
             write_tags: true,
             input_gain_db: 0.0,
             value_bubble: true,
@@ -519,6 +524,19 @@ impl Default for Settings {
 }
 
 impl Settings {
+    /// The first start with the one-row bar, `bar` U high: the panel shows the bar alone and opens `keys` U of keys,
+    /// and the editors stand on the bar. Later starts keep what the hand set. Whether this was the first.
+    pub(crate) fn take_deck(&mut self, bar: f32, keys: f32) -> bool {
+        if self.deck_layout {
+            return false;
+        }
+        self.deck_layout = true;
+        self.preferred_kbd_size = bar;
+        self.recent_kbd_size = bar + keys;
+        self.clip_editor_below = false;
+        true
+    }
+
     /// The settings stored in `storage`. Anything missing or unreadable is the default, field by field, and so is an
     /// out-of-range value: an unknown theme is Classic Gray, an unknown scale 100 %.
     pub fn load(storage: &dyn eframe::Storage) -> Self {
@@ -992,6 +1010,7 @@ mod tests {
             picker_keys: !d.picker_keys,
             rack_tab_place: 0.25,
             clip_editor_below: !d.clip_editor_below,
+            deck_layout: !d.deck_layout,
             write_tags: !d.write_tags,
             input_gain_db: 6.5,
             value_bubble: !d.value_bubble,

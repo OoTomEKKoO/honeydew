@@ -1,4 +1,4 @@
-//! The audio editor in the studio gear look (owner, `prototypes/midi/2_audio_editor.png`): the lower block with `CLIP`,
+//! The audio editor in the studio gear look (owner, `prototypes/midi/47_audio.png`): the lower block with `CLIP`,
 //! `WARP` and `SLICE` ([`crate::ui::block`], as the drum editor and the piano roll have it), and over it the sound as the
 //! gear's bars, lit where it has just played.
 //!
@@ -16,6 +16,7 @@ use crate::ui::UiCtx;
 use crate::ui::automation::geom::Frame;
 use crate::ui::block::{self, Key, Knob};
 use crate::ui::clips::TimeAxis;
+use crate::ui::popup::{self, PopupItem};
 use crate::ui::sample_row::{Ctl, Page, Row, RowAction, level_text, pan_text, speed_text};
 use crate::ui::step_seq::deck::Split;
 use crate::ui::widgets::gear;
@@ -28,7 +29,7 @@ const TABS: [&str; 3] = ["CLIP", "WARP", "SLICE"];
 const PAGES: usize = 3;
 /// How far apart the bars of the sound stand, and how long the light behind the playhead is, in U.
 const STEP: f32 = 0.19;
-const LIGHT: f32 = 2.6;
+pub(super) const LIGHT: f32 = 4.5;
 
 /// What the view gives the editor's block each frame, and what the block asks of the app.
 #[derive(Debug, Default)]
@@ -40,6 +41,13 @@ pub(crate) struct Desk {
     /// `LOOP`: the clip is the song's play loop, or shall (not) be.
     pub looped: bool,
     pub set_loop: Option<bool>,
+    /// `M`: the clip is mute, or shall (not) be.
+    pub muted: bool,
+    pub set_mute: Option<bool>,
+    /// `COPY`: the clip goes to the playlist's clipboard.
+    pub copy: bool,
+    /// `MORE`'s list is open, over its key.
+    pub more: Option<Pos2>,
 }
 
 impl AudioEditor {
@@ -81,100 +89,124 @@ impl AudioEditor {
         ui.set_clip_rect(outer);
     }
 
-    /// The page: a row of keys, the knobs, a row of keys. A page whose row has not come yet (its tab was tapped in this
-    /// frame) has none.
+    /// The page: the knobs and a row of keys, each kind at the place it has in the drum editor's block. A page whose row
+    /// has not come yet (its tab was tapped in this frame) has none.
     fn page(&mut self, ui: &mut Ui, cx: &UiCtx, (id, rect): (Id, Rect), row: Row, ink: Color32) {
         let m = cx.m;
         let mut room = block::area(rect, m);
         // The rows stand in the middle of a page with room to spare (a phone on its side).
-        let rows = m.u(block::KNOBS_H + 2.0 * (block::KEYS_H + block::GAP));
+        let rows = m.u(block::KNOBS_H + block::KEYS_H + block::GAP);
         let spare = ((room.height() - rows) / 2.0).max(0.0);
         room.max.y -= spare;
         let foot = block::row(&mut room, block::KEYS_H, m);
         let turn = block::row(&mut room, block::KNOBS_H, m);
-        let head = block::row(&mut room, block::KEYS_H, m);
         let keys = |ui: &mut Ui, name: &str, rect: Rect, ctls: &[(Ctl, Key)]| {
             let keys: Vec<Key> = ctls.iter().map(|c| c.1).collect();
-            block::keys(ui, cx, (id.with(name), rect), &keys, ink).map(|(k, _)| ctls[k].0)
+            block::keys(ui, cx, (id.with(name), rect), &keys, ink).map(|(k, at)| (ctls[k].0, at))
         };
-        let of = |ctl: Ctl| {
-            let (name, on, enabled) = row.button(ctl);
+        let of = |ctl: Ctl, name: &'static str| {
+            let (_, on, enabled) = row.button(ctl);
             let key = Key {
                 disabled: !enabled,
                 ..Key::lit(name, on)
             };
             (ctl, key)
         };
-        let tapped = match row.page {
-            Page::Clip => {
-                // The curve that is drawn over the sound.
-                let lane = |k: usize, name| (Ctl::Pick, Key::lit(name, self.lane == k));
-                let lanes = [lane(0, "LEVEL"), lane(1, "PAN"), lane(2, "SPEED")];
-                let cells: Vec<Key> = lanes.iter().map(|l| l.1).collect();
-                if let Some((k, _)) = block::keys(ui, cx, (id.with("lanes"), head), &cells, ink) {
-                    self.lane = k;
-                    self.envelope = k;
-                }
-                let load = (Ctl::Pick, Key::new("LOAD"));
-                let looped = (Ctl::All, Key::lit("LOOP", self.desk.looped));
-                let foot_keys = [load, of(Ctl::Rev), of(Ctl::Normalize), looped];
-                let tapped = keys(ui, "clip foot", foot, &foot_keys);
-                // `LOOP` is the song's, not the clip's.
-                if tapped == Some(Ctl::All) {
-                    self.desk.set_loop = Some(!self.desk.looped);
-                }
-                tapped.filter(|c| *c != Ctl::All)
-            }
-            Page::Warp(w) => {
-                let mode = (Ctl::Mode, Key::of("MODE", w.mode.name()));
-                let head_keys = [mode, of(Ctl::Sync), of(Ctl::FitBars), of(Ctl::ToBeat)];
-                let all = (
-                    Ctl::PinAll,
-                    Key {
-                        disabled: w.hits == 0,
-                        ..Key::new("PIN ALL")
-                    },
+        // What the app has no control for: the key's name says it.
+        let own = |name, on| (Ctl::All, Key::lit(name, on));
+        let more = own("MORE", false);
+        // The warp's mode fills the last two places of the knobs' row.
+        let sixth = turn.width() / 6.0;
+        let field = match row.page {
+            Page::Slice(_) => None,
+            Page::Clip => Some(row.mode),
+            Page::Warp(w) => Some(w.mode),
+        };
+        let turn = match field {
+            Some(mode) => {
+                let at = turn.with_min_x(turn.right() - 2.0 * sixth);
+                let seat = Rect::from_center_size(
+                    at.center(),
+                    vec2(at.width() - m.u(0.3), m.u(2.05).min(at.height())),
                 );
-                keys(ui, "warp head", head, &head_keys).or(keys(
-                    ui,
+                let mode = (Ctl::Mode, Key::of("MODE", mode.name()));
+                if keys(ui, "mode", seat, &[mode]).is_some() {
+                    self.desk.asked = Some(RowAction::Tap(Ctl::Mode));
+                }
+                turn.with_max_x(at.left())
+            }
+            None => turn,
+        };
+        let (name, foot_keys): (_, Vec<(Ctl, Key)>) = match row.page {
+            Page::Clip => (
+                "clip foot",
+                vec![
+                    (Ctl::Pick, Key::new("LOAD")),
+                    own("M", self.desk.muted),
+                    own("LOOP", self.desk.looped),
+                    of(Ctl::Normalize, "NORM"),
+                    of(Ctl::Rev, "REV"),
+                    own("COPY", false),
+                    more,
+                ],
+            ),
+            Page::Warp(w) => {
+                let (ctl, key) = (Ctl::PinAll, Key::new("PIN ALL"));
+                let disabled = w.hits == 0;
+                (
                     "warp foot",
-                    foot,
-                    &[all, of(Ctl::Unpin), of(Ctl::ClearWarp)],
-                ))
+                    vec![
+                        of(Ctl::Sync, "SYNC"),
+                        of(Ctl::FitBars, "FIT"),
+                        (ctl, Key { disabled, ..key }),
+                        of(Ctl::Unpin, "UNPIN"),
+                        of(Ctl::ToBeat, "TO BEAT"),
+                        of(Ctl::ClearWarp, "CLEAR"),
+                        more,
+                    ],
+                )
             }
             Page::Slice(s) => {
                 let cut = match s.grid {
-                    true => (Ctl::CutHits, Key::of("CUT AT", "Grid")),
-                    false => (Ctl::CutGrid, Key::of("CUT AT", "Hits")),
+                    true => (Ctl::CutHits, Key::of("CUT AT", "GRID")),
+                    false => (Ctl::CutGrid, Key::of("CUT AT", "HITS")),
                 };
                 // What works on one slice waits until one is picked.
-                let one = |ctl: Ctl| {
-                    let (ctl, key) = of(ctl);
+                let one = |ctl: Ctl, name| {
+                    let (ctl, key) = of(ctl, name);
                     let disabled = key.disabled || s.picked.is_none();
                     (ctl, Key { disabled, ..key })
                 };
-                let head_keys = [
-                    cut,
-                    one(Ctl::Split),
-                    one(Ctl::Join),
-                    one(Ctl::SliceMute),
-                    of(Ctl::Reset),
-                ];
-                let (_, dice) = of(Ctl::Dice);
-                let shuffle = Key {
-                    name: "SHUFFLE",
-                    ..dice
-                };
-                let foot_keys = [
-                    one(Ctl::SliceRev),
-                    (Ctl::Dice, shuffle),
-                    of(Ctl::ToClips),
-                    of(Ctl::ToPads),
-                ];
-                let head = keys(ui, "slice head", head, &head_keys);
-                head.or(keys(ui, "slice foot", foot, &foot_keys))
+                (
+                    "slice foot",
+                    vec![
+                        cut,
+                        one(Ctl::SliceMute, "M"),
+                        one(Ctl::Split, "SPLIT"),
+                        one(Ctl::Join, "JOIN"),
+                        one(Ctl::SliceRev, "REV"),
+                        of(Ctl::ToPads, "TO PADS"),
+                        more,
+                    ],
+                )
             }
         };
+        let tapped = keys(ui, name, foot, &foot_keys).and_then(|(ctl, at)| {
+            if ctl != Ctl::All {
+                return Some(ctl);
+            }
+            let k = (0..foot_keys.len())
+                .find(|&k| gear::key_rects(foot, &vec![1.0; foot_keys.len()])[k].contains(at));
+            match k.map_or("", |k| foot_keys[k].1.name) {
+                "M" => self.desk.set_mute = Some(!self.desk.muted),
+                // The song's, not the clip's.
+                "LOOP" => self.desk.set_loop = Some(!self.desk.looped),
+                "COPY" => self.desk.copy = true,
+                _ => self.desk.more = Some(at),
+            }
+            None
+        });
+        let tapped = tapped.or_else(|| self.more(ui, cx, id, row));
         if let Some(ctl) = tapped {
             self.desk.asked = Some(match ctl {
                 Ctl::Pick => RowAction::Pick,
@@ -253,6 +285,59 @@ impl AudioEditor {
     }
 }
 
+/// What `MORE` offers.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum MorePick {
+    /// The curve over the sound, one of [`LANES`].
+    Curve(usize),
+    Do(Ctl),
+}
+
+impl AudioEditor {
+    /// `MORE`'s list while it is open: the curve that is drawn over the sound, and on the slices' page what works on all
+    /// of them. The control that was picked.
+    fn more(&mut self, ui: &Ui, cx: &UiCtx, id: Id, row: Row) -> Option<Ctl> {
+        let at = self.desk.more?;
+        let curve = |k: usize, name| PopupItem {
+            current: self.lane == k,
+            ..PopupItem::new(MorePick::Curve(k), 0, k + 1, name)
+        };
+        let mut items = vec![
+            PopupItem::header(0, 0, "Curve"),
+            curve(0, "Level"),
+            curve(1, "Pan"),
+            curve(2, "Speed"),
+        ];
+        if matches!(row.page, Page::Slice(_)) {
+            items.push(PopupItem::header(1, 0, "All slices"));
+            let all = [
+                (Ctl::Dice, "Shuffle"),
+                (Ctl::ToClips, "To clips"),
+                (Ctl::Reset, "Reset"),
+            ];
+            for (k, (ctl, name)) in all.into_iter().enumerate() {
+                items.push(PopupItem {
+                    disabled: !row.button(ctl).2,
+                    ..PopupItem::new(MorePick::Do(ctl), 1, k + 1, name)
+                });
+            }
+        }
+        let bounds = ui.ctx().content_rect();
+        let out = popup::show(ui.ctx(), id.with("more menu"), at, bounds, &items, cx);
+        if out.close {
+            self.desk.more = None;
+            ui.ctx().request_repaint();
+        }
+        match out.selected? {
+            MorePick::Curve(k) => {
+                (self.lane, self.envelope) = (k, k);
+                None
+            }
+            MorePick::Do(ctl) => Some(ctl),
+        }
+    }
+}
+
 /// The scale at the left of the grid: what the curve's heights are, for `lane`.
 pub(super) fn scale(painter: &Painter, cx: &UiCtx, f: &Frame, lane: usize) {
     let m = cx.m;
@@ -306,7 +391,8 @@ fn through(points: &[Point], at: f64, max: f32) -> f32 {
 }
 
 /// The sound as the gear's bars: standing on the content's time, so that they go along as it scrolls; quiet where the
-/// level's `points` (of `max`) take it away, bright behind the playhead at `played` while the song goes.
+/// level's `points` (of `max`) take it away, bright behind the playhead at `played` while the song goes (or behind the
+/// one of a slice that sounds alone, between the ends `lit`).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn bars(
     painter: &Painter,
@@ -316,7 +402,7 @@ pub(super) fn bars(
     (source, wave, edit): (&Waveform, Wave, Option<&ClipEdit>),
     (points, max): (&[Point], u16),
     (ink, light): (Color32, Color32),
-    played: Option<f32>,
+    (played, lit): (Option<f32>, Option<[f32; 2]>),
 ) {
     let step = m.u(STEP);
     let first = ((f.grid.left() - axis.origin) / step).floor().max(0.0);
@@ -346,7 +432,9 @@ pub(super) fn bars(
         if whole - heard > 0.5 {
             bar(whole, ink.gamma_multiply(0.22));
         }
-        let glow = played.map_or(0.0, |p| {
+        // A slice that sounds alone lights nothing beside it.
+        let inside = lit.is_none_or(|[a, b]| (a - 0.5 * step..=b).contains(&x));
+        let glow = played.filter(|_| inside).map_or(0.0, |p| {
             let behind = (p - x) / m.u(LIGHT);
             if (0.0..1.0).contains(&behind) {
                 (1.0 - behind).powi(2)
@@ -354,7 +442,7 @@ pub(super) fn bars(
                 0.0
             }
         });
-        bar(heard, gear::mix(ink, light, 0.85 * glow));
+        bar(heard, gear::mix(ink, light, 0.9 * glow));
     }
 }
 
@@ -392,21 +480,19 @@ pub(super) fn bubble(painter: &Painter, cx: &UiCtx, f: &Frame, at: Pos2, lane: u
     );
 }
 
-/// The tab of a fade handle, over the end of the fade-in (`out`: the start of the fade-out), reaching into the clip.
-pub(super) fn fade_tab(at: Pos2, out: bool, m: &Metrics) -> Rect {
-    let size = vec2(m.u(2.3), m.u(0.72));
-    let from = match out {
-        false => at.x - m.u(0.42),
-        true => at.x + m.u(0.42) - size.x,
-    };
-    Rect::from_min_size(pos2(from, at.y - m.u(0.55)), size)
-}
-
-pub(super) fn paint_fade_tab(painter: &Painter, cx: &UiCtx, r: Rect, out: bool) {
-    gear::raised(painter, cx, r, None);
-    let text = if out { "FADE OUT" } else { "FADE IN" };
-    let ink = gear::ink(cx, 0.95);
-    gear::label(painter, cx, r, Align2::CENTER_CENTER, text, 7, ink);
+/// A fade's point at `at`, on a line down where the fade ends at `x`; without a fade it waits at the clip's edge.
+pub(super) fn paint_fade(painter: &Painter, cx: &UiCtx, at: Pos2, x: f32, ink: Color32) {
+    let m = cx.m;
+    if (at.x - x).abs() < 0.5 {
+        let line = Stroke::new(m.t() * 0.5, gear::ink(cx, 0.25));
+        painter.vline(x, painter.clip_rect().y_range(), line);
+    }
+    painter.circle(
+        at,
+        m.u(0.29),
+        gear::shade(cx, -0.45),
+        Stroke::new(m.u(0.07), ink),
+    );
 }
 
 const _: () = assert!(LANES.len() == PAGES + 2);

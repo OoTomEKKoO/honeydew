@@ -162,6 +162,8 @@ pub struct Row<'a> {
     pub pitch: f32,
     pub reverse: bool,
     pub sync: bool,
+    /// How it is stretched, also where the warp page does not show.
+    pub mode: WarpMode,
 }
 
 impl<'a> Row<'a> {
@@ -180,6 +182,7 @@ impl<'a> Row<'a> {
             pitch: (slot.file.pitch_semitones / 48.0 + 0.5).clamp(0.0, 1.0) as f32,
             reverse: slot.file.reverse,
             sync: slot.file.stretch_mode != 0,
+            mode: (slot.file.edit.as_ref()).map_or_else(WarpMode::default, |e| e.mode),
         }
     }
 

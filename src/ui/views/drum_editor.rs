@@ -252,6 +252,12 @@ impl State {
         views.for_each(|rows| *rows = Default::default());
     }
 
+    /// The block folds away at once.
+    pub(crate) fn fold(&mut self) {
+        self.step.deck.fold_now();
+        self.grid.deck.fold_now();
+    }
+
     /// How tall, in points, the editor of `channel` is with all of its rows over the whole block.
     pub(crate) fn fit_height(
         &self,

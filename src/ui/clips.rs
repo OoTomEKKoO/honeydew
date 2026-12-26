@@ -1740,14 +1740,26 @@ impl Clips {
     }
 
     fn copy_selection(&mut self, song: &Song) {
-        self.clipboard = self
-            .targets()
-            .iter()
+        self.clipboard = Self::copied(song, &self.targets());
+    }
+
+    /// Clip `key` alone goes to the clipboard, as its floating row's `Copy` does.
+    pub(crate) fn copy_one(&mut self, song: &Song, key: ClipKey) {
+        let at = ClipRef {
+            channel: key.channel,
+            lane: key.lane,
+            id: key.id,
+        };
+        self.clipboard = Self::copied(song, &[at]);
+    }
+
+    fn copied(song: &Song, clips: &[ClipRef]) -> Vec<(ClipRef, LaneKind, Clip)> {
+        (clips.iter())
             .filter_map(|&r| {
                 let kind = song.channels.get(r.channel)?.lanes.get(r.lane)?.kind;
                 Some((r, kind, find(song, r)?.clone()))
             })
-            .collect();
+            .collect()
     }
 
     /// Floating button `i`, at `center`, clicked over the selected clip or the group.
@@ -2492,6 +2504,7 @@ fn paint_clip(
         let span = Rect::from_x_y_ranges(x(run.start)..=x(run.end), seen.y_range());
         let painter = body.with_clip_rect(seen.intersect(span));
         let dim = look.dims(run.start);
+        let bars = crate::ui::sheet::styled(cx);
         let ink = |velocity: u8| {
             let t = if dim {
                 0.0
@@ -2505,7 +2518,7 @@ fn paint_clip(
         let ink = sample(&stops, if dim { 0.0 } else { tone }).to_color32();
         automation(&painter, clip, area, axis, ink, m);
         if let Some(wave) = wave {
-            waveform(&painter, clip, wave, area, axis, ink, m);
+            waveform(&painter, clip, wave, area, axis, ink, (m, bars));
         }
     }
 }
@@ -2604,7 +2617,7 @@ fn paint_live(
 /// A clip's name (DESc@28): an automation lane's custom label, else its auto name (`<Param> : <Module>`, `Level`); an
 /// audio lane's clip its sample's name (MAIN@12, the file name); the channel name for any other lane, or when those
 /// are empty.
-fn clip_name<'a>(channel: &'a Channel, lane: &'a Lane, clip: &'a Clip) -> &'a str {
+pub(crate) fn clip_name<'a>(channel: &'a Channel, lane: &'a Lane, clip: &'a Clip) -> &'a str {
     let sample = || clip.file.sample.as_deref().map_or("", |s| s.name.as_str());
     let names = match lane.kind {
         LaneKind::Automation => [lane.file.custom_label.as_str(), lane.label.as_str()],
@@ -2654,7 +2667,7 @@ fn waveform(
     area: Rect,
     axis: TimeAxis,
     ink: Color32,
-    m: &Metrics,
+    (m, bars): (&Metrics, bool),
 ) {
     let (ppq, px) = (f64::from(PPQ), 1.0 / m.ppp());
     let beats_per_px = f64::from(px / axis.beat_w);
@@ -2679,6 +2692,18 @@ fn waveform(
         if b <= a {
             continue;
         }
+        if bars {
+            wave_bars(
+                painter,
+                (source, wave, edit),
+                axis,
+                (at, a, b),
+                area,
+                ink,
+                m,
+            );
+            continue;
+        }
         let x0 = (axis.x(a) / px).floor() * px;
         let width = ((axis.x(b) - x0) / px).ceil() as usize;
         let left = (axis.tick(x0) - at) / ppq;
@@ -2686,6 +2711,49 @@ fn waveform(
         painter.add(wave_mesh(source, (wave, edit), &rows, span, px, ink));
     }
 }
+
+/// The app's look for a clip's sound (owner, 26.12.): the bars of the audio editor, standing on the content's time from
+/// song tick `at`, between `a` and `b`.
+fn wave_bars(
+    painter: &Painter,
+    (source, wave, edit): (&Waveform, Wave, Option<&ClipEdit>),
+    axis: TimeAxis,
+    (at, a, b): (f64, f64, f64),
+    area: Rect,
+    ink: Color32,
+    m: &Metrics,
+) {
+    let step = m.u(BAR_STEP);
+    let origin = axis.x(at);
+    let first = ((axis.x(a) - origin) / step).floor().max(0.0);
+    let count = ((axis.x(b) - origin) / step).ceil() - first;
+    if count < 1.0 {
+        return;
+    }
+    let bpp = f64::from(step / axis.beat_w);
+    let left = f64::from(first) * bpp;
+    let cols: Vec<_> = (source.channels())
+        .map(|(c, summary)| match edit {
+            Some(e) => edit_columns(c, summary, wave, e, left, bpp, count as usize),
+            None => columns(c, summary, wave, left, bpp, count as usize),
+        })
+        .collect();
+    let (cy, half, w) = (area.center().y, 0.5 * area.height(), 0.58 * step);
+    for i in 0..count as usize {
+        let x = origin + (first + i as f32 + 0.5) * step;
+        if x > axis.x(b) {
+            break;
+        }
+        let peak = (cols.iter().filter_map(|c| c.get(i)))
+            .fold(0.0f32, |p, &(low, high)| p.max(high).max(-low));
+        let h = (peak.min(1.0) * half).max(0.5 * w);
+        let bar = Rect::from_center_size(pos2(x, cy), vec2(w, 2.0 * h));
+        painter.rect_filled(bar, 0.5 * w, ink);
+    }
+}
+
+/// How far apart the bars of a clip's sound stand, in U.
+const BAR_STEP: f32 = 0.17;
 
 /// The waveform's columns: `width` device-pixel columns (`px` wide) from `x0`, the first at content beat `left` and
 /// each `beats_per_px` on, of every channel ([`columns`]; with an `edit`, its warped and sliced ones, [`edit_columns`]) about its row of `rows` ([`wave_rows`]), in `ink`. The sample
@@ -3790,6 +3858,14 @@ impl FloatingRow {
         let press = press.filter(|&p| {
             !self.covered && view.grid.contains(p) && ui.ctx().layer_id_at(p) == Some(ui.layer_id())
         });
+        // Only a hand's scroll or zoom hides the row: a view that moves by itself (an editor or the keys opening, the
+        // playhead followed) takes it along, else the buttons of a clip that was just tapped would be gone at once.
+        let hand = ui.input(|i| {
+            i.pointer.any_down() || i.smooth_scroll_delta != Vec2::ZERO || i.zoom_delta() != 1.0
+        });
+        if crate::ui::sheet::styled(cx) && !hand && self.view.is_some() {
+            self.view = Some(view);
+        }
         self.track(view, sel.as_ref().map(|s| s.rect), press, release);
         let (c, m) = (&cx.theme.colors, cx.m);
         let size = vec2(m.u(ROW_SLOT) * labels.len() as f32, m.u(ROW_B));

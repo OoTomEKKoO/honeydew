@@ -80,7 +80,16 @@ fn places(
     (rects, at, max)
 }
 
-/// Draws the strip in `area` and returns what was tapped.
+/// The housing's trough for `n` names in `room`, as wide as they need: the area they lie in.
+pub(super) fn trough(ui: &Ui, cx: &UiCtx, room: Rect, n: usize) -> Rect {
+    let m = cx.m;
+    let wide = m.u(MAX_TAB * n as f32 + PLUS + 0.16);
+    let seat = room.with_max_x(room.right().min(room.left() + wide));
+    gear::glass(ui.painter(), cx, seat, m.u(0.24));
+    seat.shrink2(vec2(m.u(0.06), 0.0))
+}
+
+/// Draws the strip in `area`, in `light`, and returns what was tapped; `plain` in the housing, whose keys have no icon.
 pub(super) fn show(
     ui: &mut Ui,
     cx: &UiCtx,
@@ -88,7 +97,7 @@ pub(super) fn show(
     tabs: &[Tab],
     active: usize,
     slid: &Slid,
-    light: Color32,
+    (light, plain): (Color32, bool),
 ) -> Option<Tap> {
     let m = cx.m;
     let (rects, at, max) = places(area, m, tabs.len(), active, slid.offset_for(active));
@@ -106,7 +115,7 @@ pub(super) fn show(
         } else if response.clicked() {
             tapped = Some(Tap::Go(i));
         }
-        let key = rect.shrink2(vec2(m.u(0.06), m.u(0.14)));
+        let key = rect.shrink2(vec2(m.u(0.04), m.u(if plain { 0.06 } else { 0.14 })));
         if tab.shown || response.is_pointer_button_down_on() {
             gear::raised(&painter, cx, key, tab.shown.then_some(light));
         }
@@ -116,6 +125,12 @@ pub(super) fn show(
             (false, true) => 0.62,
         };
         let color = gear::ink(cx, strength);
+        if plain {
+            let room = key.shrink2(vec2(m.u(0.14), 0.0));
+            let centre = Align2::CENTER_CENTER;
+            gear::label(&painter, cx, room, centre, &tab.name, FONT, color);
+            continue;
+        }
         let icon = Rect::from_center_size(
             pos2(key.left() + m.u(0.62), key.center().y),
             vec2(m.u(0.9), m.u(0.9)),

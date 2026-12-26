@@ -277,7 +277,9 @@ impl HoneydewApp {
             }
             return;
         }
-        let Some(tool) = self.tool(key) else {
+        // `MODE` is on the clip's own page too.
+        let mode = (ctl == Ctl::Mode).then_some(Tool::Warp);
+        let Some(tool) = self.tool(key).or(mode) else {
             return;
         };
         let (end, bar) = (w.wave.end(), f64::from(self.song.time_sig.bar_beats()));
@@ -538,7 +540,14 @@ impl HoneydewApp {
         };
         let slice = Arc::new(part(&render, slot.file.reverse, place));
         self.slots.audio_editor.editor.tools.waited = 0.0;
-        self.slots.audio_editor.editor.tools.audition = None;
+        let tools = &mut self.slots.audio_editor.editor.tools;
+        tools.audition = None;
+        // As it lies in the picture, and from when: its light runs along.
+        let seen = match slot.file.reverse {
+            true => (1.0 - place.1, 1.0 - place.0),
+            false => place,
+        };
+        tools.lit = Some((seen, ctx.input(|i| i.time)));
         self.audio.send(AudioCommand::Preview(Some((slice, 0))));
     }
 }

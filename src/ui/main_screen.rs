@@ -44,6 +44,8 @@ use crate::ui::views::{AppCtx, MenuTab, Nav, Overlay, View};
 use crate::ui::widgets;
 use crate::ui::{UiCtx, chord_editor, chord_keyboard, gesture, keyboard, popup, sheet, wheels};
 
+pub(crate) mod deck;
+
 // Sizes in U unless noted.
 /// The transport bar's height, in U: the bottom panel's button bar, above the keyboard settings strip.
 pub(crate) const TRANSPORT_H: f32 = 1.75;
@@ -442,6 +444,8 @@ pub struct ScreenInput<'a> {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Regions {
     pub screen: Rect,
+    /// The head plate over the content ([`deck`]); no height in the classic layout.
+    pub head: Rect,
     /// The content area, above the transport bar: the view and the rack share it.
     pub area: Rect,
     /// The view shown (the playlist's ruler and tracks, an editor or the mixer): the area left of the rack, at least
@@ -482,6 +486,7 @@ impl Regions {
         let area = band(Rangef::new(bands.ruler.min, bands.tracks.max));
         Self {
             screen,
+            head: screen.with_max_y(screen.top()),
             area,
             editor: area,
             rack: crate::ui::rack::rack_rect(area, 0.0, crate::metrics::is_portrait(screen), m),
@@ -500,6 +505,17 @@ impl Regions {
         Self {
             keyboard: keys_rect(panel, strip),
             strip,
+            ..self
+        }
+    }
+
+    /// The regions under a head plate `h` points tall.
+    pub fn with_head(self, h: f32) -> Self {
+        let top = (self.screen.top() + h).min(self.area.bottom());
+        Self {
+            head: self.screen.with_max_y(top),
+            area: self.area.with_min_y(top),
+            editor: self.editor.with_min_y(top),
             ..self
         }
     }
@@ -525,15 +541,34 @@ impl Regions {
         self.rack.left() < self.area.right() && self.rack.top() < self.area.bottom()
     }
 
+    /// The share of the area the half open rack covers. In the housing it stands as high as every editor, with the keys
+    /// open too, so that nothing jumps from one to the other.
+    pub fn rack_half(&self, m: &Metrics) -> f32 {
+        if self.head.height() <= 0.0 {
+            return crate::ui::rack::half_place(self.area, m);
+        }
+        let home = crate::ui::split::HOME_SHARE * deck::free_h(self.screen, m);
+        let rest = self.area.height() - home;
+        match rest >= m.u(crate::ui::split::PLAYLIST_MIN_U) {
+            true => home / self.area.height().max(1.0),
+            false => 1.0,
+        }
+    }
+
     /// The regions with the rack slid in by `open` (0 closed … 1 open): the view's width is max(rack left − area left,
     /// 1 U), so the rack only overlaps it below 1 U. In a portrait window the view is what is over the rack's sheet, no lower
     /// than over the half open one: on its way up to the full height the sheet covers a view that stays as it is.
     pub fn with_rack(self, open: f32, m: &Metrics) -> Self {
         let portrait = crate::metrics::is_portrait(self.screen);
-        let rack = crate::ui::rack::rack_rect(self.area, open, portrait, m);
+        let half = self.rack_half(m);
+        let rack = crate::ui::rack::rack_rect_over(self.area, open, portrait, half, m);
         if portrait && open < 1.0 {
-            let half = crate::ui::rack::half_place(self.area, m);
             let bottom = self.area.bottom() - open.min(half) * self.area.height();
+            // The view goes on behind the round corners of the housing.
+            let bottom = match self.head.height() > 0.0 {
+                true => (bottom + m.u(0.5)).min(self.area.bottom()),
+                false => bottom,
+            };
             return Self {
                 editor: self.area.with_max_y(bottom),
                 rack,
@@ -569,6 +604,12 @@ pub struct MainScreen {
     pub(crate) bar_u: f32,
     /// The narrow bar's drawer, the row of its other buttons: how far it is open (0…1), and its target.
     pub(crate) drawer: (f32, f32),
+    /// The app's fixed housing ([`deck`]): the head plate over the views and a bar with nothing to fold out; `foot`: what
+    /// stands under that bar now, in U.
+    pub(crate) housed: bool,
+    pub(crate) foot: f32,
+    /// What the Auto grid comes to at the playlist's zoom, in ticks, for the Snap key on the head plate.
+    auto_grid: f64,
     /// A pull on the bar that opened or closed the drawer: how much of its travel is left before it resizes the keys.
     pull: Option<f32>,
     /// The hand resize, tap toggle and scroll zone over the bar and the strip, with the keys' fling.
@@ -881,7 +922,19 @@ impl MainScreen {
         let text = c.text.to_color32();
         let editor = app.regions.editor;
         self.snap.size = app.settings.grid_size;
-        let (ruler_area, track_area) = editor.split_top_bottom_at_y(editor.top() + head_h(m));
+        let rows_u = self.head_rows();
+        let (ruler_area, mut track_area) =
+            editor.split_top_bottom_at_y(editor.top() + rows_h(rows_u, m));
+        // The navigator has a plate of its own under the tracks.
+        let mut map = None;
+        if self.housed && settings.navigator_bar {
+            let full = app.regions.area.intersect(editor);
+            if full.height() > m.u(crate::ui::navigator::MIN_AREA_U + deck::MAP_U) {
+                let y = m.round_px(track_area.bottom() - m.u(deck::MAP_U));
+                map = Some(track_area.with_min_y(y));
+                track_area.max.y = y;
+            }
+        }
         self.fold_far_out(ui);
         self.column.0 = column_step(self.column.0, self.column.1);
         if self.column.0 != self.column.1 {
@@ -927,10 +980,13 @@ impl MainScreen {
         let axis = self.axis(grid.left(), m);
         // The head: the song's parts, the loop band and the time marks, from the grid's left edge on.
         let head = ruler_area.with_min_x(grid.left());
-        let marks = head.with_min_y(head.bottom() - m.u(MARKS_H));
+        let marks = head.with_min_y(head.bottom() - m.u(rows_u[2]));
         ui.painter()
             .rect_filled(ruler_area, 0.0, c.background.to_color32());
-        timeline::song_marks(ui.painter(), marks, axis, app.song.time_sig, &cx);
+        match self.housed {
+            true => timeline::slim_marks(ui.painter(), marks, axis, app.song.time_sig, &cx),
+            false => timeline::song_marks(ui.painter(), marks, axis, app.song.time_sig, &cx),
+        }
         let rows = visible_rows(scroll, track_area.height(), row_h, tracks.len());
         // A hold ends with its press, wherever that was.
         if ui.input(|i| !i.pointer.any_down() && !i.pointer.any_released()) {
@@ -1103,10 +1159,14 @@ impl MainScreen {
         }
         self.touch = out.touch.or(self.touch);
         let auto = grid_ticks(axis, app.song.time_sig, m);
-        let add = self.ruler_corner(ui, &cx, ruler_area, column, auto);
-
-        // While the popup is open its backdrop takes every click, so these are only ever clicks that open it.
-        self.add_channel_open |= add.clicked();
+        self.auto_grid = auto;
+        if self.housed {
+            self.row_names(ui, &cx, ruler_area, column);
+        } else {
+            let add = self.ruler_corner(ui, &cx, ruler_area, column, auto);
+            // While the popup is open its backdrop takes every click, so these are only ever clicks that open it.
+            self.add_channel_open |= add.clicked();
+        }
         // An empty song (the master alone) also has a big `+` in the middle of the playlist.
         if tracks.len() <= 1 {
             let rows_bottom = top_of(content.rows as f32);
@@ -1131,8 +1191,10 @@ impl MainScreen {
 
         // Before the knob, which covers it at beat 0 and takes the touches there while it shows. The grid size is an
         // app setting (#53): its menu's pick is saved with the settings.
-        self.snap_input(ui, ruler_area, &cx);
-        app.settings.grid_size = self.snap.size;
+        if !self.housed {
+            self.snap_input(ui, ruler_area, &cx);
+            app.settings.grid_size = self.snap.size;
+        }
         // The playhead knob rides the live playhead on the time ruler's middle line (`timeline::PlayheadKnob`), fading
         // in while the playhead is on the grid and the drum editor's rule holds ([`timeline::knob_shown`]), out
         // otherwise. A tap plays; a drag shows and seeks to the snapped beat above.
@@ -1162,9 +1224,21 @@ impl MainScreen {
             let beats = f64::from(grid.width() / axis.beat_w);
             self.view_span = (beats, 2.0 * content.end - beats);
         }
-        if settings.navigator_bar
-            && let Some(bar) = crate::ui::navigator::bar_rect(track_area, m)
-        {
+        let ends = map;
+        let bar = match self.housed {
+            true => map.map(|plate| crate::ui::navigator::plate(ui, &cx, plate)),
+            false => {
+                crate::ui::navigator::bar_rect(track_area, m).filter(|_| settings.navigator_bar)
+            }
+        };
+        // `BACK` and `NEXT` at its ends: one view width on, the zoom and the rows kept.
+        if let Some(by) = ends.and_then(|plate| crate::ui::navigator::steps(ui, &cx, plate)) {
+            crate::haptics::strong(ui.ctx());
+            let (beats, max) = self.view_span;
+            self.scroll_x = (self.scroll_x + f64::from(by) * beats).clamp(0.0, max.max(0.0));
+            self.scroller = Scroller::default();
+        }
+        if let Some(bar) = bar {
             let view = crate::ui::navigator::View {
                 beat: self.scroll_x,
                 beats: f64::from(grid.width() / axis.beat_w),
@@ -1326,6 +1400,11 @@ impl MainScreen {
             }
             None => {}
         }
+        self.snap_list(ui, rect, cx);
+    }
+
+    /// The open list of grids over the Snap key `rect`.
+    fn snap_list(&mut self, ui: &egui::Ui, rect: Rect, cx: &UiCtx) {
         if self.snap_menu {
             let items = time_items(self.snap);
             let ctx = ui.ctx();
@@ -1555,6 +1634,14 @@ impl MainScreen {
         actions.header = Some(channel);
     }
 
+    /// The rows over the tracks in U: the song's parts, the loop, the time marks.
+    fn head_rows(&self) -> [f32; 3] {
+        match self.housed {
+            true => [deck::PARTS_U, deck::LOOP_U, deck::MARKS_U],
+            false => [PARTS_H, LOOP_H, MARKS_H],
+        }
+    }
+
     /// The header column's width: 2 U closed, [`mini_mixer::OPEN_W`] open, and between in the animation.
     fn header_w(&self, m: &Metrics) -> f32 {
         m.u(HEADER_W + (mini_mixer::OPEN_W - HEADER_W) * self.column.0)
@@ -1595,9 +1682,14 @@ impl MainScreen {
         let cx = app.cx;
         let m = cx.m;
         // The menu key floats over the head's right end.
-        let head = head.with_max_x((app.regions.screen.right() - m.u(2.2)).min(head.right()));
-        let parts = head.with_max_y(head.top() + m.u(PARTS_H));
-        let band = Rect::from_min_size(parts.left_bottom(), vec2(head.width(), m.u(LOOP_H)));
+        let head = match self.housed {
+            true => head,
+            false => head.with_max_x((app.regions.screen.right() - m.u(2.2)).min(head.right())),
+        };
+        let [parts_u, loop_u, _] = self.head_rows();
+        let parts = head.with_max_y(head.top() + m.u(parts_u));
+        let band = Rect::from_min_size(parts.left_bottom(), vec2(head.width(), m.u(loop_u)));
+        self.parts.named = self.housed;
         let id = Id::new("playlist_parts");
         let bar = PPQ * app.song.time_sig.bar_beats();
         let snap = (grid, bar);
@@ -1625,8 +1717,9 @@ impl MainScreen {
             grid,
             sig: app.song.time_sig,
             range: (app.song.play_loop).map(|(start, end)| TimeRange { start, end }),
-            ink: self.loop_ink(app),
+            ink: deck::loop_ink(),
             tap: None,
+            named: self.housed,
         };
         let out = (self.band).show(ui, Id::new("playlist_loop"), &row, &cx);
         if out.cleared {
@@ -1640,21 +1733,13 @@ impl MainScreen {
         }
     }
 
-    /// The loop's colour: the current channel's.
-    fn loop_ink(&self, app: &AppCtx) -> Color32 {
-        let theme = app.cx.theme;
-        (app.song.channels.get(*app.selected))
-            .map_or(theme.colors.text, |c| channel_color(c.hue, theme))
-            .to_color32()
-    }
-
     /// The loop on the `grid`: a breath of its colour from its start to its end, down over the whole playlist, between two
     /// dotted lines.
     fn paint_loop(&self, ui: &egui::Ui, app: &AppCtx, grid: Rect, axis: TimeAxis) {
         let Some((start, end)) = app.song.play_loop else {
             return;
         };
-        let (m, ink) = (app.cx.m, self.loop_ink(app));
+        let (m, ink) = (app.cx.m, deck::loop_ink());
         let painter = ui.painter_at(grid);
         let x = axis.x(start.into())..=axis.x(end.into());
         let area = Rect::from_x_y_ranges(x.clone(), grid.y_range());
@@ -1687,7 +1772,7 @@ impl MainScreen {
         actions: &mut ScreenActions,
     ) -> RangeRuler {
         let playhead = app.snapshot.map_or(0, |s| s.transport_tick);
-        let ink = self.loop_ink(app);
+        let ink = deck::loop_ink();
         let at = RangeRuler {
             strip,
             axis,
@@ -1798,6 +1883,10 @@ impl MainScreen {
         let rack_open = regions.rack_shows();
         let mut place = tab_place;
 
+        // On the head plate and the bar every one of them has its key; the rack's tab only takes a dragged file.
+        if self.housed && !crate::ui::file_drag::dragging(ui.ctx()) {
+            return place;
+        }
         // The narrow bar has a RACK key; the tab then only takes a dragged file, and stands in for a hidden bar.
         let narrow = regions.transport.height() > m.u(TRANSPORT_H) * 1.1;
         let tab = !narrow || self.panel_hidden || crate::ui::file_drag::dragging(ui.ctx());
@@ -1860,6 +1949,9 @@ impl MainScreen {
         }
 
         let eps = 0.5 / m.ppp();
+        if self.housed {
+            return place;
+        }
         if regions.rack.left() > area.left() + eps || regions.rack.top() > area.top() + eps {
             let key = Rect::from_min_size(
                 pos2(screen.right() - m.u(1.8), screen.top() + m.u(0.06)),
@@ -1935,6 +2027,7 @@ impl MainScreen {
     /// The bar's drawer adds this much to the panel's height, in U: the keys keep theirs, the view above gives it.
     pub(crate) fn drawer_u(&self) -> f32 {
         match self.bar_u > TRANSPORT_H {
+            _ if self.housed => self.foot,
             true => DRAWER_H * self.drawer_open(),
             false => 0.0,
         }
@@ -1943,7 +2036,7 @@ impl MainScreen {
     /// A pull on the narrow bar moves its drawer first: up opens it, down closes it, and only what the finger travels
     /// past that resizes the keys. Returns the rest of `grow`.
     fn pull_drawer(&mut self, ui: &egui::Ui, grow: f32, m: &Metrics) -> f32 {
-        if self.bar_u <= TRANSPORT_H || grow == 0.0 {
+        if self.housed || self.bar_u <= TRANSPORT_H || grow == 0.0 {
             return grow;
         }
         let to = if grow > 0.0 { 1.0 } else { 0.0 };
@@ -2068,7 +2161,8 @@ impl MainScreen {
             knobs,
             scroll_left: regions.transport.left() + wheels_w,
         };
-        if panel_resize::tap(ui, &zone, m) && actions.panel_sizes.is_none() {
+        // On the housing's bar only a pull and `KEYS` move the keys: nothing opens by itself.
+        if !self.housed && panel_resize::tap(ui, &zone, m) && actions.panel_sizes.is_none() {
             let s = input.settings;
             let screen_h = regions.screen.height() - m.u(self.drawer_u());
             let c = self.collapsed(m);
@@ -2104,7 +2198,10 @@ impl MainScreen {
         keyboard::panel_backdrop(ui.painter(), panel, shown.then_some(regions.keyboard), cx);
         self.zone_and_tap(ui, cx.m, input, regions, shown, actions);
         let grabbed = std::mem::take(&mut self.grabbed);
-        self.transport(ui, regions, cx, input, actions);
+        match self.housed {
+            true => self.bar(ui, regions, cx, input, actions),
+            false => self.transport(ui, regions, cx, input, actions),
+        }
         if below {
             // No keys under the editor: the chord keyboard's notes stop and a bent PITCH springs back.
             actions.chord_notes = self.chords.release_all();
@@ -3390,9 +3487,15 @@ const PARTS_H: f32 = 0.72;
 const LOOP_H: f32 = 0.78;
 const MARKS_H: f32 = 1.35;
 
-/// The playlist's head's height in points, cut to whole device pixels.
+/// The height in points of the playlist's head with the rows `rows` (U), cut to whole device pixels.
+fn rows_h(rows: [f32; 3], m: &Metrics) -> f32 {
+    (rows.iter().sum::<f32>() * m.u_px()).trunc() / m.ppp()
+}
+
+/// The classic head's height.
+#[cfg(test)]
 pub(crate) fn head_h(m: &Metrics) -> f32 {
-    ((PARTS_H + LOOP_H + MARKS_H) * m.u_px()).trunc() / m.ppp()
+    rows_h([PARTS_H, LOOP_H, MARKS_H], m)
 }
 
 /// The tick a playing song sounds at, smooth ([`crate::audio_link::AudioLink::playhead_lead`]).
@@ -3459,7 +3562,7 @@ fn corner_rail(corner: Rect, screen: Rect, m: &Metrics) -> Rect {
 }
 
 /// The grid's size on the Snap key: the fixed one, or what Auto comes to at this zoom.
-fn grid_name(size: GridSize, auto: f64) -> String {
+pub(crate) fn grid_name(size: GridSize, auto: f64) -> String {
     if size != GridSize::Auto {
         return size.label();
     }

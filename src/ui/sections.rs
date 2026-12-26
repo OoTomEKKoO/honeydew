@@ -87,6 +87,8 @@ struct Press {
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct PartsRow {
     press: Option<Press>,
+    /// The word PARTS stands beside the row: the empty one does not say it again.
+    pub named: bool,
 }
 
 /// What the row did in a frame.
@@ -224,7 +226,7 @@ impl PartsRow {
         let m = cx.m;
         let painter = ui.painter_at(strip);
         painter.rect_filled(strip, 0.0, gear::shade(cx, -0.5));
-        if sections.is_empty() {
+        if sections.is_empty() && !self.named {
             let room = strip.shrink2(vec2(m.u(0.25), 0.0));
             let quiet = gear::ink(cx, 0.35);
             gear::label(&painter, cx, room, Align2::LEFT_CENTER, "PARTS", 7, quiet);
