@@ -1186,7 +1186,7 @@ impl PresetPicker {
         let start = home && self.tag_on.is_empty() && self.shape_on.is_empty();
         // Every page of sounds has the player at its foot, the start page none.
         let sounds = self.starred.iter().any(|e| !e.is_folder);
-        let bare = start && panel.query().is_empty() && !(sounds && !self.in_drawer);
+        let bare = start && panel.query().is_empty() && (self.in_drawer || !sounds);
         panel.player = sheet::styled(cx) && self.tags && !bare;
         if start
             && !panel.player
