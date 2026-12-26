@@ -813,7 +813,7 @@ mod tests {
     fn a_slice_fades_in_and_out_over_its_own_time() {
         let s = sample(vec![0.5; 48_000]);
         let mut edit = ClipEdit {
-            slices: slices(&[0.5, 1.0]),
+            slices: slices(&[0.0, 0.5, 1.0]),
             ..ClipEdit::default()
         };
         let plain = render(&s, &edit, 48_000);

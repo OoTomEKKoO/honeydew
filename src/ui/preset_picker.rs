@@ -2327,12 +2327,12 @@ impl PresetPicker {
             ..plain(Item::Default, RowKind::Section)
         };
         let color = |i: usize| crate::theme::matte_swatch(i).to_color32();
-        // A folder has one colour wherever it shows: its name's.
-        let own = |name: &str| {
-            color(
-                name.bytes()
-                    .fold(7, |n: usize, b| n * 31 % 997 + usize::from(b)),
-            )
+        // A folder has one colour wherever it shows: its place's among the folders of `My Samples`, so that neighbours
+        // differ, or one from its name.
+        let own = |e: &SongEntry| {
+            let place = self.home.iter().position(|f| f.entry.path == e.path);
+            let name = || e.name.bytes().map(usize::from).sum();
+            color(place.unwrap_or_else(name))
         };
         let mut rows = vec![head("Favorites")];
         for (i, e) in self.starred.iter().enumerate() {
@@ -2341,7 +2341,7 @@ impl PresetPicker {
                 name: item.name(),
                 star: true,
                 sub: self.count_of(&e.path),
-                accent: Some(own(&e.name)),
+                accent: Some(own(e)),
                 ..plain(item, RowKind::Drawer(item, i % 2 == 1))
             });
         }
@@ -2362,7 +2362,7 @@ impl PresetPicker {
                 Item::MyFiles(_) => (Some("Samples, recordings"), sheet::LIGHT),
                 Item::Bin(_) => (Some("Deleted files"), sheet::DANGER),
                 Item::Entry(e) if self.roots.contains(e) => (Some("On the phone"), color(7)),
-                Item::Found(f) => (self.count_of(&f.entry.path), own(&f.entry.name)),
+                Item::Found(f) => (self.count_of(&f.entry.path), own(&f.entry)),
                 _ => (Some("Built in"), color(4)),
             };
             rows.push(PanelRow {
