@@ -140,8 +140,12 @@ fn audio(lane: usize, name: &str) -> Rig {
     frames(&mut rig, 12);
     rig.app.navigate(Nav::Edit(1));
     rig.app.slots.audio_editor.editor.refit();
-    frames(&mut rig, 4);
-    rig.app.slots.audio_editor.editor.block.opened();
+    frames(&mut rig, 40);
+    // It opens folded, as low as the wave needs; a tap on its page's tab opens the page under it.
+    let tabs = rig.ctx.read_response(desk("block", "tabs"));
+    let tabs = tabs.expect("the tabs").rect;
+    let tab = lane.saturating_sub(2) as f32;
+    rig.click(tabs.left_center() + vec2(tabs.width() * (2.0 * tab + 1.0) / 6.0, 0.0));
     frames(&mut rig, 30);
     picture(&mut rig, name);
     frames(&mut rig, 3);
@@ -343,7 +347,7 @@ fn a_held_marker_comes_closer_and_the_view_goes_back() {
     }
     picture(&mut rig, "app_audio_close");
     rig.release(egui::pos2(x + 1.8 * u, y));
-    frames(&mut rig, 5);
+    frames(&mut rig, 1);
     let moved = slot(&rig).file.edit.as_ref().expect("a plan").pins[2].dst;
     assert!(
         moved > dst && moved - dst < 0.05,

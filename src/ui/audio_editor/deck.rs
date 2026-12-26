@@ -304,7 +304,7 @@ impl AudioEditor {
     /// of them. The control that was picked.
     fn more(&mut self, ui: &Ui, cx: &UiCtx, id: Id, row: Row) -> Option<Ctl> {
         let at = self.desk.more?;
-        let shown = Some(self.lane).filter(|_| self.curve);
+        let shown = self.curve.then_some(self.lane);
         let curve = |row: usize, k: Option<usize>, name| PopupItem {
             current: self.lane < PAGES && shown == k,
             ..PopupItem::new(MorePick::Curve(k), 0, row, name)

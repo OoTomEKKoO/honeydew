@@ -1135,10 +1135,10 @@ impl PresetPicker {
         // Out of `self` while it shows, as the rows borrow `self`.
         self.remember();
         let mut panel = std::mem::take(&mut self.panel);
+        self.in_drawer &= sheet::styled(cx) && self.tags;
         let header = self.header();
         // The start page: the places, and the favourites.
         let home = sheet::styled(cx) && self.tags && self.folders.is_empty();
-        self.in_drawer &= sheet::styled(cx) && self.tags;
         let back = !self.folders.is_empty() || self.nested || home && self.in_drawer;
         let mut buttons = vec![SideButton::Search];
         // The start page's own keys: everything of the phone's, what was deleted, a new folder.
@@ -1259,6 +1259,11 @@ impl PresetPicker {
                 rows.retain(|item| !matches!(item, Item::Found(f) if f.entry.is_folder));
                 rows = self.arrange(rows);
             }
+            // Matte in the app's look, as every colour of it.
+            let color_of = |tag| match sheet::styled(cx) {
+                true => crate::ui::drums::calm(modules_browser::tag_color(tag)),
+                false => modules_browser::tag_color(tag),
+            };
             let tagged = |item: Item| match (self.tags, item) {
                 (true, Item::Entry(e)) if !e.is_folder => self.tag_index.tag(&e.path, &e.name),
                 (true, Item::Found(f)) if !f.entry.is_folder => {
@@ -1270,7 +1275,7 @@ impl PresetPicker {
                 .map(|item| PanelRow {
                     file: item.audio(),
                     star: self.tags && item.folder_path().is_some_and(|p| self.is_favorite(p)),
-                    accent: tagged(item).map(modules_browser::tag_color),
+                    accent: tagged(item).map(color_of),
                     name: item.name(),
                     folder: item.is_folder(),
                     sub: match item {
@@ -1287,15 +1292,7 @@ impl PresetPicker {
                     },
                     picked: self.is_picked(item),
                     mark: match tagged(item) {
-                        Some(tag) => {
-                            let color = modules_browser::tag_color(tag);
-                            // Matte in the app's look, as every colour of it.
-                            let color = match crate::ui::sheet::styled(cx) {
-                                true => crate::ui::drums::calm(color),
-                                false => color,
-                            };
-                            Some(Mark::Pill(tag.label(), color))
-                        }
+                        Some(tag) => Some(Mark::Pill(tag.label(), color_of(tag))),
                         None => item.mark(self.exts[0]),
                     },
                 })
@@ -2501,7 +2498,7 @@ impl PresetPicker {
                 accent: self
                     .tag_index
                     .tag(&e.path, &e.name)
-                    .map(modules_browser::tag_color),
+                    .map(|tag| crate::ui::drums::calm(modules_browser::tag_color(tag))),
                 picked: self.is_picked(item),
                 ..plain_row(item, kind)
             });

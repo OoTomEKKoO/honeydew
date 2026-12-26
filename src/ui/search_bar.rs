@@ -101,15 +101,6 @@ pub(crate) struct Found {
 }
 
 impl Found {
-    /// `entry`, found below the folders `trail`, outermost first.
-    pub(crate) fn below(entry: SongEntry, trail: Vec<SongEntry>) -> Self {
-        Self {
-            entry,
-            place: String::new(),
-            trail: Rc::new(trail),
-        }
-    }
-
     /// The folders a tap on a found folder opens, from the open folder's first child down to the folder itself.
     pub(crate) fn folders(&self) -> Vec<SongEntry> {
         let mut folders = (*self.trail).clone();

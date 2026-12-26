@@ -79,7 +79,7 @@ fn solo_clip_shows_while_the_current_track_has_a_current_clip_in_every_view_and_
     rig.preview();
     assert_eq!(rig.app.preview, Some(SYNTH_1));
     rig.frame(vec![]);
-    // Lit: a raised key with a light at its foot.
+    // Lit: a raised key with a breath of light behind its word.
     (0..10).for_each(|_| rig.frame(vec![]));
     let slot = rig
         .ctx
@@ -90,7 +90,7 @@ fn solo_clip_shows_while_the_current_track_has_a_current_clip_in_every_view_and_
         rig.out.shapes.iter().any(|s| {
             matches!(&s.shape,
             Shape::Rect(r) if (r.rect.center().x - slot.center().x).abs() < 1.0
-                && (r.rect.height() - 0.09 * U).abs() < 0.01 && slot.contains_rect(r.rect))
+                && (1..12).contains(&r.fill.a()) && slot.contains_rect(r.rect))
         })
     };
     assert!(lit(&rig));
