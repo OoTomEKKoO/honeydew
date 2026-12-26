@@ -25,6 +25,10 @@ pub struct State {
     open: f32,
     /// A portrait rack's sheet is under a finger: it goes where that goes.
     held: bool,
+    /// Where the finger has it, before a place holds it (points from the bottom).
+    raw: f32,
+    /// In the housing: how high a hand left it, in points; `None` is the height of one module, as it opens.
+    pub(crate) rest: Option<f32>,
     /// The channel the rack last showed: it slides out showing that one.
     last: Option<usize>,
     /// The egui frame the slide last stepped in.
@@ -75,6 +79,9 @@ impl State {
             if place == 0.0 || gone {
                 self.held = false;
             }
+            if place == 0.0 {
+                self.rest = None;
+            }
             if !self.held {
                 self.open = slide(self.open, place, width_px, step);
             }
@@ -90,8 +97,12 @@ impl State {
         (app_area, half): (egui::Rect, f32),
         sheet: Sheet,
         half_open: &mut bool,
+        m: Option<&crate::metrics::Metrics>,
     ) -> bool {
         let height = app_area.height().max(1.0);
+        if let Some(m) = m {
+            return self.housed_sheet(ui, (height, half * height), sheet, m);
+        }
         let place = match sheet {
             Sheet::Drag(dy) => {
                 let before = self.open;
@@ -114,6 +125,62 @@ impl State {
             return true;
         }
         *half_open = place < 1.0;
+        false
+    }
+
+    /// [`Self::sheet`] in the housing, as [`crate::ui::split::pull`]: places at one module's height (`one`), at two and at
+    /// the full `height`; elsewhere it stays where it is let go.
+    fn housed_sheet(
+        &mut self,
+        ui: &egui::Ui,
+        (height, one): (f32, f32),
+        sheet: Sheet,
+        m: &crate::metrics::Metrics,
+    ) -> bool {
+        use crate::ui::split;
+        let two = Some(m.u(split::TWO_U)).filter(|h| h + m.u(split::PLAYLIST_MIN_U) <= height);
+        let places: Vec<f32> = [one].into_iter().chain(two).chain([height]).collect();
+        let on = |at: f32| places.iter().any(|p| (p - at).abs() < 0.01);
+        let now = self.open * height;
+        let next = |up: bool| match up {
+            true => places
+                .iter()
+                .copied()
+                .find(|p| *p > now + 1.0)
+                .unwrap_or(height),
+            false => (places.iter().rev().copied())
+                .find(|p| *p < now - 1.0)
+                .unwrap_or(0.0),
+        };
+        let to = match sheet {
+            Sheet::Drag(dy) => {
+                if !std::mem::replace(&mut self.held, true) {
+                    self.raw = now;
+                }
+                self.raw -= dy;
+                let raw = self.raw.clamp(0.02 * height, height);
+                let shown = split::among(raw, &places, m);
+                split::snapped(ui, on(now), on(shown));
+                self.open = (shown / height).min(1.0);
+                return false;
+            }
+            Sheet::Release(speed) if speed.abs() > 0.7 * height => next(speed < 0.0),
+            Sheet::Release(_) if now < 0.6 * one => 0.0,
+            Sheet::Release(_) => (places.iter().copied())
+                .find(|&p| split::held(now, p, m))
+                .unwrap_or(now.max(one)),
+            Sheet::Double if now > one + 1.0 => one,
+            Sheet::Double => height,
+        };
+        self.held = false;
+        if to != now {
+            split::snapped(ui, false, on(to));
+        }
+        ui.ctx().request_repaint();
+        if to == 0.0 {
+            return true;
+        }
+        self.rest = (to != one).then_some(if to >= height { f32::INFINITY } else { to });
         false
     }
 
@@ -276,7 +343,8 @@ pub fn show(
     let sheet_closed = actions.sheet.is_some_and(|sheet| {
         let half_open = &mut app.settings.rack_half_open;
         let place = (app.regions.area, app.regions.rack_half(app.cx.m));
-        state.sheet(&ui, place, sheet, half_open)
+        let housed = app.regions.head.height() > 0.0;
+        state.sheet(&ui, place, sheet, half_open, housed.then_some(app.cx.m))
     });
     if actions.toggle_scroll_snap {
         app.settings.rack_scroll_snap ^= true;

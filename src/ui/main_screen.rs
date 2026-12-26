@@ -543,13 +543,13 @@ impl Regions {
         self.rack.left() < self.area.right() && self.rack.top() < self.area.bottom()
     }
 
-    /// The share of the area the half open rack covers. In the housing it stands as high as every editor, with the keys
-    /// open too, so that nothing jumps from one to the other.
+    /// The share of the area the half open rack covers. In the housing it stands as high as every editor, one module
+    /// under its head ([`crate::ui::split::ONE_U`]), with the keys open too, so that nothing jumps from one to the other.
     pub fn rack_half(&self, m: &Metrics) -> f32 {
         if self.head.height() <= 0.0 {
             return crate::ui::rack::half_place(self.area, m);
         }
-        let home = crate::ui::split::HOME_SHARE * deck::free_h(self.screen, m);
+        let home = m.u(crate::ui::split::ONE_U);
         let rest = self.area.height() - home;
         match rest >= m.u(crate::ui::split::PLAYLIST_MIN_U) {
             true => home / self.area.height().max(1.0),
@@ -728,6 +728,9 @@ pub struct MainScreen {
     pub(crate) split: crate::ui::split::Split,
     /// A clip editor opens on half the view ([`crate::ui::split::OPEN_SPLIT`]) instead of the whole of it. The app sets it.
     pub(crate) half_open: bool,
+    /// The height of the view the split was last laid out in, and whether a finger holds the rim of what stands in it.
+    pub(crate) view_h: f32,
+    pub(crate) rimmed: bool,
     /// The channel whose drum editor is open, and whether it still has the height that fits its rows: until a hand
     /// gives it another. The next opening fits it again (owner, 25.12.).
     pub(crate) fitted: Option<(View, bool)>,
@@ -2203,7 +2206,10 @@ impl MainScreen {
         self.zone_and_tap(ui, cx.m, input, regions, shown, actions);
         let grabbed = std::mem::take(&mut self.grabbed);
         match self.housed {
-            true => self.bar(ui, regions, cx, input, actions),
+            true => {
+                let theme = cx.theme.bars();
+                self.bar(ui, regions, &UiCtx { theme, m: cx.m }, input, actions);
+            }
             false => self.transport(ui, regions, cx, input, actions),
         }
         if below {

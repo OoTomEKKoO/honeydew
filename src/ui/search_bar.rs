@@ -370,7 +370,7 @@ pub(crate) fn paint_row(painter: &Painter, cx: &UiCtx, rect: Rect, row: &RowLook
         if row.current && row.select.is_none() {
             // A metal front with its name in the light of what it is.
             gear::front(painter, cx, shape, m.u(0.16));
-            let light = row.light.unwrap_or(crate::ui::sheet::LIGHT);
+            let light = row.light.unwrap_or(crate::ui::widgets::gear::light(cx));
             ink = gear::key_ink(cx, Some(light), 1.0);
         } else if row.pressed || row.hovered {
             let alpha = if row.pressed { 0.1 } else { HOVER_ALPHA };

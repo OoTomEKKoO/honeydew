@@ -2819,11 +2819,6 @@ pub(crate) fn rows_height(rows: usize, m: &Metrics) -> f32 {
     timeline::ruler_h(m) + m.u(rows.max(1) as f32 * pitch + 0.1)
 }
 
-/// [`rows_height`] with the row under the last one that adds a sound: what the editor needs to show all it has.
-pub(crate) fn full_height(rows: usize, m: &Metrics) -> f32 {
-    rows_height(rows, m) + m.u(ADD_GAP + ADD_D)
-}
-
 /// So many rows fit into an editor that opens on them ([`rows_height`]); with more, a new view starts at its lowest
 /// used one.
 const FEW_ROWS: usize = 12;

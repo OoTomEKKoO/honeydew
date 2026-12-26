@@ -589,8 +589,11 @@ pub struct Slots {
     pub home: Option<egui::Vec2>,
 }
 
-/// The audio editor's wave as it opens in the housing: this share of the screen's width tall.
-const AUDIO_WAVE: f32 = 0.65;
+/// The least a view in the housing works in, in U: the mixer's strips with a short fader, an editor's grid with its ruler
+/// and tabs, and what a grid keeps over an open block. Pulled lower it goes down in one piece.
+const LEAST_MIXER: f32 = 12.0;
+const LEAST_EDITOR: f32 = 9.0;
+const LEAST_OPEN: f32 = 7.0;
 
 impl Slots {
     /// Play start stopped the preview player: an open picker's sample strip stops too.
@@ -644,8 +647,37 @@ impl Slots {
         }
     }
 
-    /// How high `view` stands in the housing with its block folded, in points: as high as what it shows needs, and no
-    /// higher (owner, 26.12.: four sounds stand lower than eight). `None` for what is no editor in the housing.
+    /// The housing's part of a frame, before anything is laid out: the block of `view`'s editor moves its page, in a view
+    /// `room` tall. Whether it moved.
+    pub(crate) fn tick_block(
+        &mut self,
+        view: View,
+        ctx: &egui::Context,
+        room: egui::Rect,
+        m: &crate::metrics::Metrics,
+    ) -> bool {
+        let goal = (room.height() - m.u(LEAST_OPEN)).max(0.0);
+        match view {
+            View::DrumEditor(_) => self.drum_editor.tick(ctx, goal, room, m),
+            View::PianoRoll(_) => self.piano_roll.block.tick(ctx, goal, room, m),
+            View::AudioEditor(_) => (self.audio_editor.editor.block).tick(ctx, goal, room, m),
+            _ => false,
+        }
+    }
+
+    /// The least height `view` works in ([`crate::ui::split::Split::housed`]), in points.
+    pub(crate) fn least_h(&self, view: View, home: f32, m: &crate::metrics::Metrics) -> f32 {
+        let page = self.page_h(view);
+        match view {
+            View::Mixer => m.u(LEAST_MIXER).min(home),
+            _ if page > 0.0 => page + m.u(LEAST_OPEN).min(home),
+            _ => m.u(LEAST_EDITOR).min(home),
+        }
+    }
+
+    /// How high `view` stands in the housing with its block folded, in points: one module of the rack
+    /// ([`crate::ui::split::ONE_U`]), and the drum editor as high as its sounds need. `None` for what is no editor in the
+    /// housing.
     pub(crate) fn home_h(
         &self,
         view: View,
@@ -655,23 +687,8 @@ impl Slots {
         let room = self.home?;
         let content = match view {
             View::Playlist => return None,
-            View::Mixer => {
-                return Some(crate::ui::mixer::housed::home_h(
-                    room.y / crate::ui::split::HOME_SHARE,
-                    m,
-                ));
-            }
             View::DrumEditor(c) => self.drum_editor.rows_h(song, c, m),
-            // The fades' row over a wave tall enough to cut in.
-            View::AudioEditor(_) => {
-                let wave = (AUDIO_WAVE * room.x).min(m.u(13.0));
-                crate::ui::timeline::ruler_h(m) + m.u(0.95) + wave
-            }
-            View::PianoRoll(_) => {
-                crate::ui::timeline::ruler_h(m)
-                    + m.u(crate::ui::piano_roll::HOUSED_ROWS * crate::ui::piano_roll::HOUSED_ROW_U)
-            }
-            _ => return Some(room.y),
+            _ => return Some(m.u(crate::ui::split::ONE_U).min(room.y)),
         };
         let frame = crate::ui::housing::RIM + crate::ui::step_seq::deck::BAR_H;
         Some((content + m.u(frame)).min(room.y))

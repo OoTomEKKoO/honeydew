@@ -22,6 +22,17 @@ const SIDE: f32 = 0.11;
 pub(crate) const RIM: f32 = 0.24;
 const OUTER: f32 = 0.42;
 const INNER: f32 = 0.26;
+/// The outer corners and how plain the bevel is, as the theme has them.
+fn corner(cx: &UiCtx) -> (f32, f32) {
+    use crate::theme::look::Edges;
+    match cx.theme.skin.map(|s| s.edges) {
+        Some(Edges::Fine) => (0.3, 0.6),
+        Some(Edges::Massive) => (0.46, 1.0),
+        Some(Edges::Round) => (0.85, 0.9),
+        None => (OUTER, 0.6),
+    }
+}
+
 /// How far over and under the rim a finger takes it, in U.
 const REACH: [f32; 2] = [0.45, 0.2];
 /// The two keys at the tab row's right end, in U.
@@ -218,7 +229,7 @@ pub(crate) fn rim(outer: Rect, m: &Metrics) -> Rect {
 /// The housing's body under everything in it: what lies behind it shows beside its round corners.
 pub(crate) fn body(painter: &Painter, cx: &UiCtx, outer: Rect) {
     let m = cx.m;
-    let r = m.u(OUTER).min(outer.height());
+    let r = m.u(corner(cx).0).min(outer.height());
     (painter.ctx()).data_mut(|d| d.insert_temp(Id::new("housing outer"), outer));
     let round = eframe::egui::CornerRadius {
         nw: r.round().min(255.0) as u8,
@@ -256,8 +267,9 @@ pub(crate) fn edges(painter: &Painter, cx: &UiCtx, outer: Rect, window: Rect, he
         painter.rect_stroke(window, r, dark, eframe::egui::StrokeKind::Inside);
     }
     // The light comes from above: it lies on the upper edge, goes a little way round the corners and leaves the sides dark.
-    let o = m.u(OUTER).min(outer.height() / 2.0);
-    let line = m.t() * 0.6;
+    let (round, bevel) = corner(cx);
+    let o = m.u(round).min(outer.height() / 2.0);
+    let line = m.t() * bevel;
     let mut path = outer_edge(outer.shrink(line / 2.0), o);
     path.remove(0);
     path.pop();

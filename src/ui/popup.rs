@@ -419,7 +419,12 @@ fn show_as<T: Copy>(
                 if item.disabled {
                     key.multiply_opacity(DISABLED_ALPHA);
                 }
-                gear::raised(&key, cx, look.band(cell, m), Some(sheet::LIGHT));
+                gear::raised(
+                    &key,
+                    cx,
+                    look.band(cell, m),
+                    Some(crate::ui::widgets::gear::light(cx)),
+                );
             } else if item.current {
                 painter.rect_filled(
                     look.band(cell, m),

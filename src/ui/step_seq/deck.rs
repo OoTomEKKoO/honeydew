@@ -107,6 +107,11 @@ pub struct Deck {
     /// The page's height, the least it works in (both in U) and its share of a lower editor: another editor's block
     /// ([`crate::ui::block`]) has its own.
     pub(crate) size: PageSize,
+    /// In the housing: the most the page may take, in points. The page opens to its full height at once, and the editor
+    /// makes room for it; the host moves it ([`Self::tick`]) before it lays the editor out.
+    pub(crate) goal: Option<f32>,
+    /// The frame [`Self::tick`] last moved the page in.
+    ticked: Option<u64>,
     /// No pads beside the rows: the page has all of the block.
     pub(crate) bare: bool,
 }
@@ -145,6 +150,8 @@ impl Default for Deck {
                 least: KNOBS_H,
                 share: SHARE,
             },
+            goal: None,
+            ticked: None,
             bare: false,
         }
     }
@@ -249,6 +256,10 @@ impl Deck {
         if !self.unfolded(editor, m) {
             return 0.0;
         }
+        if let Some(goal) = self.goal {
+            let page = goal.min(m.u(self.size.tall));
+            return if page >= knobs - 0.01 { page } else { 0.0 };
+        }
         let room = (h * self.size.share)
             .max((h - m.u(BAR_H + ROWS_LEFT)).min(knobs))
             .max(h - m.u(BAR_H) - self.rows_h);
@@ -262,7 +273,14 @@ impl Deck {
     }
 
     /// Moves the page toward the height it wants in `editor`: before anything of the frame is laid out by it.
-    pub(crate) fn tick(&mut self, ctx: &eframe::egui::Context, editor: Rect, m: &Metrics) {
+    /// Once a frame, whoever asks first. Returns whether it moved.
+    pub(crate) fn tick(&mut self, ctx: &eframe::egui::Context, editor: Rect, m: &Metrics) -> bool {
+        let frame = Some(ctx.cumulative_frame_nr());
+        if self.goal.is_some() && self.ticked == frame {
+            return false;
+        }
+        self.ticked = frame;
+        let was = self.height;
         self.grown |= self.open.is_none() && self.unfolded(editor, m);
         let wanted = self.wanted(editor, m);
         let step = crate::ui::anim::step(ctx, 0.74);
@@ -275,6 +293,7 @@ impl Deck {
         if !there {
             ctx.request_repaint();
         }
+        was != self.height
     }
 
     /// The page shown, `None` while the pads have its place.

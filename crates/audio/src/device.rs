@@ -533,6 +533,12 @@ impl MeterBank {
                 let ends =
                     || (read.iter().enumerate()).filter_map(|(s, r)| Some((r.as_ref()?.0, s)));
                 let oldest = ends().min();
+                // After a dropout the output clock can lag behind every frame the ring still keeps: then the oldest one
+                // shows, or the levels would stand still until the clock caught up.
+                let upto = match oldest {
+                    Some((end, _)) if read.iter().all(Option::is_some) => upto.max(end),
+                    _ => upto,
+                };
                 let newest = ends().filter(|&(end, _)| end <= upto).max();
                 let now = newest.map_or(*seen, |(end, _)| end.max(*seen));
                 let fresh = (read.iter().flatten()).filter(|(end, _)| *seen < *end && *end <= upto);
@@ -1856,6 +1862,23 @@ mod tests {
         state.render(&mut output, 2);
         let next = meters.take(u64::MAX, 48_000)[0].value.input_peak;
         assert!((next - fallen(2.0)).abs() < 1e-6, "{next}");
+    }
+
+    /// A clock that lags behind the whole ring (a dropout) does not stop the levels: they go on with what it keeps.
+    #[test]
+    fn the_meters_go_on_when_the_clock_lags_behind_the_ring() {
+        let (output, mut state) = output();
+        state.renderer.note = true;
+        for _ in 0..SLOTS + 8 {
+            state.render(&mut [0.0; 2], 2);
+        }
+        let level = |upto| output.meters.take(upto, 48_000)[0].value.peak_left;
+        assert_eq!(level(2), 0.5);
+        state.renderer.note = false;
+        for _ in 0..SLOTS + 8 {
+            state.render(&mut [0.0; 2], 2);
+        }
+        assert!(level(2) < 0.5, "{}", level(2));
     }
 
     /// An edit's replace does not drop the meters to 0 until the new renderer's first callback; they read

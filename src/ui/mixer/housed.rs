@@ -31,17 +31,12 @@ const PAN: f32 = 2.55;
 const KEYS: f32 = 1.45;
 const VALUE: f32 = 0.8;
 const GAP: f32 = 0.18;
-/// A module's row.
-const MODULE: f32 = 1.1;
-/// How high the mixer stands over the song, in U and as a share of the view.
-const HOME: f32 = 25.0;
-const HOME_SHARE: f32 = 0.63;
-
-/// How high the housing of the mixer opens in a view `h` points tall.
-pub fn home_h(h: f32, m: &Metrics) -> f32 {
-    m.u(HOME).min(HOME_SHARE * h)
-}
-
+/// The longest the controls of a strip get, with the longest fader; the racks come under them, a groove between.
+const CONTROLS: f32 = 21.6;
+const RACK_GAP: f32 = 0.45;
+/// How far apart the modules' devices stand, and the room around them in their trough.
+const DEVICE: f32 = 2.1;
+const SEAT: f32 = 0.1;
 /// The rects of a strip's parts.
 #[derive(Clone, Copy, Debug)]
 struct Parts {
@@ -50,14 +45,24 @@ struct Parts {
     fader: Rect,
     value: Rect,
     keys: Rect,
+    /// The trough of the track's modules; it goes on under the transport while the mixer is not pulled up all the way.
     modules: Rect,
+    /// All of them but the modules.
+    controls: Rect,
 }
 
-/// The parts of the strip `r`, of whose height `modules` is the racks'. What has no room is left out from the pan on: the
-/// fader and the keys stay the longest.
-fn parts(r: Rect, modules: f32, m: &Metrics) -> Parts {
-    let r = r.shrink2(vec2(m.u(0.12), m.u(0.15)));
+/// The parts of the strip `r`. The fader grows with it up to its longest; what is left under the controls then shows the
+/// upper part of the racks, which are `racks` points high in a mixer that fills the view: nothing in them moves on the way.
+/// What has no room is left out from the pan on: the fader and the keys stay the longest.
+fn parts(r: Rect, racks: f32, m: &Metrics) -> Parts {
     let gap = m.u(GAP);
+    let controls = r.with_max_y(r.bottom().min(r.top() + m.u(CONTROLS)));
+    let top = controls.bottom() + m.u(RACK_GAP);
+    let modules = match r.bottom() > top + 1.0 && racks > 0.0 {
+        true => Rect::from_x_y_ranges(r.x_range(), top..=top + racks).shrink2(vec2(m.u(0.06), 0.0)),
+        false => Rect::NOTHING,
+    };
+    let r = controls.shrink2(vec2(m.u(0.12), m.u(0.15)));
     let mut rest = r;
     let mut top = |h: f32| {
         let (part, low) = rest.split_top_bottom_at_y((rest.top() + h).min(rest.bottom()));
@@ -65,7 +70,7 @@ fn parts(r: Rect, modules: f32, m: &Metrics) -> Parts {
         part
     };
     let tape = top(m.u(TAPE));
-    let pan = match r.height() - modules > m.u(TAPE + PAN + VALUE + KEYS + 5.0) {
+    let pan = match r.height() > m.u(TAPE + PAN + VALUE + KEYS + 5.0) {
         true => top(m.u(PAN)),
         false => Rect::NOTHING,
     };
@@ -73,10 +78,6 @@ fn parts(r: Rect, modules: f32, m: &Metrics) -> Parts {
         let (up, part) = rest.split_top_bottom_at_y((rest.bottom() - h).max(rest.top()));
         rest = up.with_max_y((up.bottom() - gap).max(up.top()));
         part
-    };
-    let modules = match modules > 0.0 {
-        true => foot(modules),
-        false => Rect::NOTHING,
     };
     let keys = foot(m.u(KEYS));
     let value = foot(m.u(VALUE));
@@ -87,16 +88,14 @@ fn parts(r: Rect, modules: f32, m: &Metrics) -> Parts {
         value,
         keys,
         modules,
+        controls,
     }
 }
 
-/// How high the racks' part of the strips is in a mixer `h` points tall that stands at `home` in its half height.
-fn modules_h(h: f32, home: f32, m: &Metrics) -> f32 {
-    let more = h - home - m.u(0.6);
-    match more >= m.u(3.0 * MODULE) {
-        true => more,
-        false => 0.0,
-    }
+/// How high the racks' trough is under strips `body` points tall in a mixer that fills the view.
+fn racks_h(body: f32, m: &Metrics) -> f32 {
+    let h = body - m.u(CONTROLS + RACK_GAP + 0.1);
+    if h < m.u(DEVICE + 2.0 * SEAT) { 0.0 } else { h }
 }
 
 /// A fader's value for a level of `db` (`params::channel`'s law, which is the meters' too).
@@ -104,7 +103,7 @@ fn at_db(db: f32) -> f32 {
     ((db + 60.0) / 66.0).powf(1.0 / 0.6)
 }
 
-/// Draws the mixer in the housing's `rect`, `home` the height it has over the song. [`show`] in the app's look.
+/// Draws the mixer in the housing's `rect`, `full` the height it has when it fills the view. [`show`] in the app's look.
 #[allow(clippy::too_many_arguments)]
 pub fn show_housed(
     ui: &mut Ui,
@@ -112,7 +111,7 @@ pub fn show_housed(
     song: &mut Song,
     state: &mut MixerState,
     rect: Rect,
-    home: f32,
+    full: f32,
     meters: Option<&[ModuleMeter]>,
 ) -> Vec<(usize, i32, f32)> {
     let m = cx.m;
@@ -126,7 +125,7 @@ pub fn show_housed(
     let body = rect
         .with_min_y(head.bottom())
         .shrink2(vec2(m.u(SIDE), 0.0))
-        .with_max_y(rect.bottom() - m.u(0.15));
+        .with_max_y(rect.bottom() - m.u(0.05));
     let (order, master): (Vec<usize>, Vec<usize>) = (song.rack_order().into_iter())
         .partition(|&i| song.channels[i].kind != ChannelKind::Master);
     let area = body.with_min_x(body.left() + m.u(MASTER_W + 0.25));
@@ -141,7 +140,8 @@ pub fn show_housed(
         ui.ctx().request_repaint();
         20.0 * peak.log10()
     });
-    let racks = modules_h(rect.height(), home, m);
+    let taken = m.u(HEAD) + m.u(0.15) + m.u(crate::ui::housing::RIM);
+    let racks = racks_h(full - taken, m);
 
     #[cfg(test)]
     state.placed.clear();
@@ -153,7 +153,7 @@ pub fn show_housed(
             state.selected = Some(i);
             state.peak.clipped = false;
         }
-        let look = (parts(strip, racks, m), strip, peak);
+        let look = (parts(strip, racks, m), peak);
         draw_strip(ui, cx, song, state, (base, i), look, meters, &mut changes);
     }
     // The groove between what stands still and what slides.
@@ -181,7 +181,7 @@ pub fn show_housed(
         {
             state.selected = Some(i);
         }
-        let look = (parts, strip, None);
+        let look = (parts, None);
         draw_strip(
             &mut row,
             cx,
@@ -305,7 +305,7 @@ fn draw_strip(
     song: &mut Song,
     state: &mut MixerState,
     (base, i): (Id, usize),
-    (parts, strip, peak): (Parts, Rect, Option<f32>),
+    (parts, peak): (Parts, Option<f32>),
     meters: Option<&[ModuleMeter]>,
     changes: &mut Vec<(usize, i32, f32)>,
 ) {
@@ -319,7 +319,7 @@ fn draw_strip(
     let painter = ui.painter().clone();
     if state.selected == Some(i) {
         // The chosen one is a cap of lighter metal.
-        let face = strip.shrink2(vec2(m.u(0.03), 0.0));
+        let face = parts.controls.shrink2(vec2(m.u(0.03), 0.0));
         let tones = (gear::shade(cx, 0.26), gear::shade(cx, 0.09));
         painter.rect_filled(face.expand(0.5 * m.t()), m.u(0.18), gear::shade(cx, -0.5));
         gear::slab(&painter, face, m.u(0.18), tones.0, tones.1);
@@ -327,15 +327,14 @@ fn draw_strip(
         gear::sheen(&painter, x, face.top(), m.t() * 0.6, 96);
     }
 
-    // The tape with the track's name.
-    let tape = gear::mix(color, gear::shade(cx, -0.3), 0.18);
-    let tones = (
-        gear::mix(tape, Color32::WHITE, 0.05),
-        gear::mix(tape, Color32::BLACK, 0.07),
-    );
-    gear::slab(&painter, parts.tape, m.u(0.06), tones.0, tones.1);
-    let written = gear::mix(tape, Color32::from_rgb(14, 15, 17), 0.9);
-    let room = parts.tape.shrink2(vec2(m.u(0.12), 0.0));
+    // The name on a strip of matt tape that lies in a trough of its own.
+    gear::glass(&painter, cx, parts.tape, m.u(0.12));
+    let tape = parts.tape.shrink(m.u(0.07));
+    let matt = gear::mix(color, Color32::from_rgb(0x8c, 0x8a, 0x86), 0.24);
+    let tones = (gear::tone(matt, 0.04), gear::tone(matt, -0.07));
+    gear::slab(&painter, tape, m.u(0.03), tones.0, tones.1);
+    let written = gear::mix(matt, Color32::from_rgb(14, 15, 17), 0.9);
+    let room = tape.shrink2(vec2(m.u(0.08), 0.0));
     gear::label(&painter, cx, room, mid, &channel.name, 8, written);
 
     let control = |leaf: NodeId, r: Rect, default: f32| Control {
@@ -409,7 +408,7 @@ fn draw_strip(
         });
         let ink = match clipped {
             true => gear::ink(cx, 1.0),
-            false => crate::theme::PLAY_COLOR.to_color32(),
+            false => crate::ui::widgets::gear::light(cx),
         };
         gear::label(
             &painter,
@@ -449,53 +448,93 @@ fn draw_strip(
     }
 
     if parts.modules.is_positive() {
-        let r = parts.modules;
-        gear::glass(&painter, cx, r, m.u(0.14));
-        let rows = (r.height() / m.u(MODULE)).floor().max(1.0) as usize;
-        let h = r.height() / rows as f32;
-        // The last row adds one more, or leads to those that have no row here.
-        let all = &channel.rack.modules;
-        let shown = all.len().min(rows - 1);
-        for k in 0..=shown {
-            let slot =
-                Rect::from_min_size(pos2(r.left(), r.top() + k as f32 * h), vec2(r.width(), h));
-            let row = ui.interact(slot, base.with((i, "module", k)), Sense::click());
-            crate::haptics::pressed(ui.ctx(), &row, crate::haptics::Kind::Key);
-            gear::key_face(ui, cx, &row, slot, (false, color));
-            let ask = match all.get(k).filter(|_| k < shown) {
-                Some(module) => {
-                    let lamp = pos2(slot.left() + m.u(0.32), slot.center().y);
-                    let on = module.params.first().is_none_or(|&v| v >= 0.5);
-                    let ink = if on { color } else { gear::shade(cx, 0.2) };
-                    painter.circle_filled(lamp, m.u(0.09), ink);
-                    let name = match crate::song::plugin::is_plugin(module.type_id) {
-                        true => module.title(),
-                        false => crate::ui::rack::module_name(module.type_id),
-                    };
-                    let room = slot
-                        .with_min_x(lamp.x + m.u(0.22))
-                        .with_max_x(slot.right() - m.u(0.1));
-                    let ink = gear::ink(cx, if on { 0.9 } else { 0.45 });
-                    gear::label(&painter, cx, room, Align2::LEFT_CENTER, name, 6, ink);
-                    Asked::Rack(i, module.instance_id)
-                }
-                None => match all.get(shown) {
-                    Some(next) => {
-                        let text = format!("+{} more", all.len() - shown);
-                        gear::label(&painter, cx, slot, mid, &text, 6, gear::ink(cx, 0.55));
-                        Asked::Rack(i, next.instance_id)
-                    }
-                    None => {
-                        gear::label(&painter, cx, slot, mid, "+", 11, gear::ink(cx, 0.7));
-                        Asked::Add(i)
-                    }
-                },
-            };
-            if row.clicked() {
-                state.asked = Some(ask);
-            }
+        let at = (base, i);
+        if let Some(ask) = devices(ui, cx, &channel.rack.modules, at, parts.modules) {
+            state.asked = Some(ask);
         }
     }
+}
+
+/// A track's `modules` as small devices under each other in their `trough`: a metal front with the module's symbol in a
+/// dark window and its name under it. After the last one a `+`; the places left stay empty. What was tapped.
+fn devices(
+    ui: &mut Ui,
+    cx: &UiCtx,
+    modules: &[crate::song::ModuleInstance],
+    (base, channel): (Id, usize),
+    trough: Rect,
+) -> Option<Asked> {
+    use crate::ui::rack::glyph;
+    let m = cx.m;
+    let mid = Align2::CENTER_CENTER;
+    let painter = ui.painter().clone();
+    gear::glass(&painter, cx, trough, m.u(0.14));
+    let seat = trough.shrink(m.u(SEAT));
+    let places = (seat.height() / m.u(DEVICE)).floor().max(1.0) as usize;
+    // The last place is the `+`'s, or leads to those that have none here.
+    let shown = match modules.len() < places {
+        true => modules.len(),
+        false => places - 1,
+    };
+    let mut asked = None;
+    for k in 0..=shown {
+        let slot = Rect::from_min_size(
+            pos2(seat.left(), seat.top() + k as f32 * m.u(DEVICE)),
+            vec2(seat.width(), m.u(DEVICE - 0.1)),
+        );
+        if slot.top() >= ui.clip_rect().bottom() {
+            break;
+        }
+        let row = ui.interact(slot, base.with((channel, "module", k)), Sense::click());
+        crate::haptics::pressed(ui.ctx(), &row, crate::haptics::Kind::Key);
+        let ask = match modules.get(k).filter(|_| k < shown) {
+            Some(module) => {
+                let on = module.params.first().is_none_or(|&v| v >= 0.5);
+                let down = row.is_pointer_button_down_on();
+                gear::front(&painter, cx, slot, m.u(0.12));
+                let window = slot.shrink(m.u(0.14)).with_max_y(slot.bottom() - m.u(0.62));
+                gear::glass(&painter, cx, window, m.u(0.08));
+                let edge = (window.height() * 0.78).min(window.width() * 0.6);
+                glyph::paint(&painter, cx, (window, edge), glyph::of(module), on);
+                if down {
+                    painter.rect_filled(slot, m.u(0.12), Color32::from_black_alpha(50));
+                }
+                let name = match crate::song::plugin::is_plugin(module.type_id) {
+                    true => module.title(),
+                    false => crate::ui::rack::module_name(module.type_id),
+                };
+                let room = Rect::from_x_y_ranges(
+                    slot.left() + m.u(0.1)..=slot.right() - m.u(0.1),
+                    window.bottom() + m.u(0.04)..=slot.bottom() - m.u(0.06),
+                );
+                let ink = gear::ink(cx, if on { 0.92 } else { 0.5 });
+                gear::label(&painter, cx, room, mid, &name.to_uppercase(), 5, ink);
+                Asked::Rack(channel, module.instance_id)
+            }
+            None => {
+                gear::key_face(ui, cx, &row, slot, (false, gear::light(cx)));
+                let ink = gear::ink(cx, 0.55);
+                match modules.get(shown) {
+                    Some(next) => {
+                        let text = format!("+{}", modules.len() - shown);
+                        gear::label(&painter, cx, slot, mid, &text, 8, ink);
+                        Asked::Rack(channel, next.instance_id)
+                    }
+                    None => {
+                        let (c, arm) = (slot.center(), m.u(0.24));
+                        let stroke = Stroke::new(m.t() * 0.7, ink);
+                        painter.hline(c.x - arm..=c.x + arm, c.y, stroke);
+                        painter.vline(c.x, c.y - arm..=c.y + arm, stroke);
+                        Asked::Add(channel)
+                    }
+                }
+            }
+        };
+        if row.clicked() {
+            asked = Some(ask);
+        }
+    }
+    asked
 }
 
 /// The marks of a fader's scale: their names and places.
@@ -520,18 +559,32 @@ mod tests {
     #[test]
     fn a_strips_parts_stand_under_each_other_at_every_height() {
         let m = metrics();
-        for h in [8.0, 14.0, 23.0, 34.0] {
+        let racks = racks_h(m.u(38.0), &m);
+        let mut last = 0.0;
+        for h in [8.0, 13.7, 23.0, 27.0, 38.0] {
             let r = Rect::from_min_size(pos2(10.0, 20.0), vec2(m.u(2.8), m.u(h)));
-            let racks = modules_h(m.u(h), m.u(23.0), &m);
-            assert_eq!(racks > 0.0, h > 30.0);
             let p = parts(r, racks, &m);
+            assert_eq!(p.modules.is_positive(), h > 22.5, "{h}");
             let all = [p.tape, p.pan, p.fader, p.value, p.keys, p.modules];
             let all: Vec<Rect> = all.into_iter().filter(|r| r.is_positive()).collect();
             for pair in all.windows(2) {
                 assert!(pair[0].bottom() <= pair[1].top() + 0.01, "{h}: {pair:?}");
             }
-            assert!(all.iter().all(|a| r.contains_rect(*a)), "{h}");
+            assert!(
+                all[..5.min(all.len() - 1)]
+                    .iter()
+                    .all(|a| r.contains_rect(*a)),
+                "{h}"
+            );
             assert!(p.fader.height() > m.u(3.0), "{h}: {:?}", p.fader);
+            // The pull never makes the fader shorter, and the racks stand still under it once they show.
+            assert!(p.fader.height() >= last || !p.pan.is_positive());
+            last = p.fader.height();
+            if p.modules.is_positive() {
+                let top = m.u(CONTROLS + RACK_GAP);
+                assert!((p.modules.top() - r.top() - top).abs() < 0.01, "{h}");
+                assert!((p.modules.height() - racks).abs() < 0.01, "{h}");
+            }
         }
     }
 

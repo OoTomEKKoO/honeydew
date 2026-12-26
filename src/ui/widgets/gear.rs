@@ -16,6 +16,7 @@ use eframe::egui::{
 
 use super::text::shrink;
 use super::{Control, Law, Modulation, drag_control, hovered, primary_down_on};
+use crate::theme::look::{Finish, Keys, Meters, Pointer};
 use crate::ui::{Touch, UiCtx, touches};
 
 /// `a` moved the share `t` of the way to `b`, opaque.
@@ -28,25 +29,78 @@ fn base(cx: &UiCtx) -> Color32 {
     cx.theme.colors.module_fill.to_color32()
 }
 
-/// The panel colour, lighter (`t` above 0) or darker (below).
+/// The panel colour, lighter (`t` above 0) or darker (below). On a solid theme ([`Skin`]) the dark tones are those of its
+/// windows, whatever its metal is.
 pub fn shade(cx: &UiCtx, t: f32) -> Color32 {
+    if let Some(skin) = &cx.theme.skin {
+        if t <= -0.25 {
+            let d = -t - 0.36;
+            let glass = skin.glass.to_color32();
+            return match d < 0.0 {
+                true => mix(glass, Color32::WHITE, -0.45 * d),
+                false => mix(glass, Color32::BLACK, (2.0 * d).min(0.75)),
+            };
+        }
+        return tone(base(cx), t * skin.contrast);
+    }
     // On a light theme the text is dark: its windows are only a shade darker than the plate, so that it stays readable.
     let t = if t < -0.1 && !cx.theme.colors.is_dark() {
         t * 0.3
     } else {
         t
     };
+    tone(base(cx), t)
+}
+
+/// `base` lighter (`t` above 0) or darker (below).
+pub fn tone(base: Color32, t: f32) -> Color32 {
     let to = if t > 0.0 {
         Color32::WHITE
     } else {
         Color32::BLACK
     };
-    mix(base(cx), to, t.abs())
+    mix(base, to, t.abs().min(1.0))
 }
 
-/// The text colour at strength `t`.
+fn luma(c: Color32) -> f32 {
+    crate::theme::look::luma(c.into())
+}
+
+/// The text colour at strength `t`: the light of the windows. What is written on a solid theme's light metal turns dark by
+/// itself ([`crate::ui::contrast`]).
 pub fn ink(cx: &UiCtx, t: f32) -> Color32 {
     cx.theme.colors.text.to_color32().gamma_multiply(t)
+}
+
+/// What is engraved in the metal, at strength `t`.
+pub fn engraved(cx: &UiCtx, t: f32) -> Color32 {
+    let ink = cx.theme.skin.map_or(cx.theme.colors.text, |s| s.ink);
+    ink.to_color32().gamma_multiply(t)
+}
+
+/// The light behind the keys that are on and in what is chosen: the theme's accent.
+pub fn light(cx: &UiCtx) -> Color32 {
+    cx.theme.glow().to_color32()
+}
+
+/// One of the app's sixteen colours in the theme's palette.
+pub fn tint(cx: &UiCtx, tint: crate::theme::Tint) -> Color32 {
+    cx.theme.tint(tint).to_color32()
+}
+
+thread_local! {
+    /// How strong the light on edges is and how the metal is finished: the theme's, for what is painted without it.
+    static LOOK: std::cell::Cell<(f32, Finish, bool)> =
+        const { std::cell::Cell::new((1.0, Finish::Matt, false)) };
+}
+
+/// Says once a frame which theme is painted ([`LOOK`]).
+pub fn set_look(theme: &crate::theme::Theme) {
+    let look = theme.skin.map_or((1.0, Finish::Matt, false), |s| {
+        let smooth = s.waves == crate::theme::look::Waves::Smooth;
+        (s.edge_light, s.finish, smooth)
+    });
+    LOOK.with(|l| l.set(look));
 }
 
 /// `text` in `rect`, at most `pts` points tall, made smaller and at last cut so that it never leaves the rect.
@@ -155,13 +209,42 @@ pub fn metal(painter: &Painter, cx: &UiCtx, rect: Rect, (top, bottom): (f32, f32
     mesh.add_triangle(0, 2, 3);
     painter.add(Shape::mesh(mesh));
     grain(painter, rect);
+    // On satin and brushed metal a wide soft light lies across a large plate.
+    let finish = LOOK.with(|l| l.get().1);
+    if finish == Finish::Matt || rect.width() < cx.m.u(14.0) || rect.height() < cx.m.u(1.4) {
+        return;
+    }
+    let q = if finish == Finish::Satin { 15.0 } else { 12.0 };
+    let mut mesh = Mesh::default();
+    let slant = 0.18 * rect.height().min(cx.m.u(12.0));
+    for (k, (at, light)) in [(0.0, -0.5), (0.34, 1.0), (0.62, 0.0), (1.0, -0.6)]
+        .into_iter()
+        .enumerate()
+    {
+        let alpha = (q * f32::abs(light)) as u8;
+        let ink = match light > 0.0 {
+            true => Color32::from_white_alpha(alpha),
+            false => Color32::from_black_alpha(alpha),
+        };
+        let x = rect.left() + at * rect.width();
+        let lean = if at > 0.0 && at < 1.0 { slant } else { 0.0 };
+        mesh.colored_vertex(pos2(x + lean, rect.top()), ink);
+        mesh.colored_vertex(pos2(x - lean, rect.bottom()), ink);
+        if k > 0 {
+            let i = 2 * k as u32;
+            mesh.add_triangle(i - 2, i - 1, i);
+            mesh.add_triangle(i - 1, i, i + 1);
+        }
+    }
+    painter.add(Shape::mesh(mesh));
 }
 
 /// The metal's grain over `rect`: a small tile of fine noise, one texel a device pixel, that holds still on the screen.
 pub fn grain(painter: &Painter, rect: Rect) {
     const TILE: usize = 128;
     let ctx = painter.ctx();
-    let id = Id::new("metal grain");
+    let brushed = LOOK.with(|l| l.get().1) == Finish::Brushed;
+    let id = Id::new(("metal grain", brushed));
     let tile = ctx.data(|d| d.get_temp::<eframe::egui::TextureHandle>(id));
     let tile = tile.unwrap_or_else(|| {
         let mut seed = 0x2545_F491_u32;
@@ -171,10 +254,21 @@ pub fn grain(painter: &Painter, rect: Rect) {
             seed ^= seed << 5;
             (seed >> 24) as u8
         };
+        let mut last = 128_i32;
         let pixels = (0..TILE * TILE)
-            .map(|_| match noise() {
-                n if n < 128 => Color32::from_black_alpha((128 - n) / 11),
-                n => Color32::from_white_alpha((n - 128) / 14),
+            .map(|k| {
+                let n = i32::from(noise());
+                // Brushed, the grain runs along the row in long hairs.
+                last = match brushed {
+                    true if k % TILE == 0 => n,
+                    true => last + (n - last) / 14,
+                    false => n,
+                };
+                let hair = if brushed { 2 } else { 1 };
+                match last {
+                    n if n < 128 => Color32::from_black_alpha((hair * (128 - n) / 13) as u8),
+                    n => Color32::from_white_alpha((hair * (n - 128) / 16) as u8),
+                }
             })
             .collect();
         let image = eframe::egui::ColorImage::new([TILE, TILE], pixels);
@@ -209,10 +303,12 @@ pub fn sheen_at(t: f32) -> f32 {
 /// The light on an edge from `x.min` to `x.max`, `h` tall under `y`, `alpha` at its brightest ([`sheen_at`]).
 pub fn sheen(painter: &Painter, x: Rangef, y: f32, h: f32, alpha: u8) {
     const PARTS: u32 = 12;
+    let strong = LOOK.with(|l| l.get().0);
     let mut mesh = Mesh::default();
     for k in 0..=PARTS {
         let t = k as f32 / PARTS as f32;
-        let light = Color32::from_white_alpha((f32::from(alpha) * sheen_at(t)) as u8);
+        let light =
+            Color32::from_white_alpha((f32::from(alpha) * strong * sheen_at(t)).min(255.0) as u8);
         let at = x.min + x.span() * t;
         mesh.colored_vertex(pos2(at, y), light);
         mesh.colored_vertex(pos2(at, y + h), light);
@@ -277,11 +373,13 @@ pub fn wave_bar(
     (low, high): (f32, f32),
     ink: Color32,
 ) {
-    let (w, least) = (0.64 * step, 0.2 * step);
+    let smooth = LOOK.with(|l| l.get().2);
+    // Smooth, the bars close up to one shape.
+    let (w, least) = (if smooth { 1.04 } else { 0.64 } * step, 0.2 * step);
     let (up, down) = (high.clamp(0.0, 1.0) * half, (-low).clamp(0.0, 1.0) * half);
     let y = cy - up.max(least)..=cy + down.max(least);
     let bar = Rect::from_x_y_ranges(x - 0.5 * w..=x + 0.5 * w, y);
-    painter.rect_filled(bar, 0.25 * w, ink);
+    painter.rect_filled(bar, if smooth { 0.0 } else { 0.25 * w }, ink);
 }
 
 /// A small metal cap to take hold of.
@@ -289,7 +387,15 @@ pub fn cap(painter: &Painter, cx: &UiCtx, rect: Rect) {
     let t = cx.m.t();
     let shadow = rect.translate(vec2(0.0, t * 0.5));
     painter.rect_filled(shadow, t, Color32::from_black_alpha(80));
-    slab(painter, rect, t, shade(cx, 0.72), shade(cx, 0.4));
+    let (up, low) = match cx.theme.skin.map(|s| s.cap.to_color32()) {
+        // In a window even a dark cap stands out.
+        Some(own) => {
+            let own = mix(own, Color32::WHITE, 0.45 * (0.5 - luma(own)).max(0.0) * 2.0);
+            (tone(own, 0.3), tone(own, -0.1))
+        }
+        None => (shade(cx, 0.72), shade(cx, 0.4)),
+    };
+    slab(painter, rect, t, up, low);
 }
 
 /// The groove between two blocks of one plate: engraved, a dark line with a light one under it.
@@ -404,12 +510,13 @@ pub fn knob_face(
     }
     // Enough marks to read the value by, few enough to tell apart on a small knob.
     let marks = if d > cx.m.u(2.4) { 34 } else { 22 };
-    let (inner, outer) = (0.385 * d, 0.475 * d);
+    let scale = cx.theme.skin.map_or(0.6, |s| s.knob_scale);
+    let (inner, outer) = (0.385 * d, (0.385 + 0.15 * scale) * d);
     let thick = (0.017 * d).max(cx.m.t() * 0.45);
     let rest: f32 = if c.bipolar { 0.5 } else { 0.0 };
     let (from, to) = (rest.min(v), rest.max(v));
     let span = c.modulation.as_ref().map(|m| (reach(m, v), m.color));
-    for k in 0..=marks {
+    for k in (0..=marks).filter(|_| scale > 0.04) {
         let at = k as f32 / marks as f32;
         let half = 0.5 / marks as f32;
         let on = to - from > 1e-4 && at >= from - half && at <= to + half;
@@ -419,7 +526,7 @@ pub fn knob_face(
             (Some((_, color)), _) => color,
             (None, true) => c.channel,
             (None, false) => {
-                painter.line_segment(line, Stroke::new(thick, ink(cx, 0.2)));
+                painter.line_segment(line, Stroke::new(thick, engraved(cx, 0.24)));
                 continue;
             }
         };
@@ -443,23 +550,38 @@ pub fn knob_face(
         );
     }
     let (rect, points) = circle(center, cap);
-    shaded(painter, rect, &points, shade(cx, 0.52), shade(cx, -0.42));
-    let hair = Stroke::new(1.0 / cx.m.ppp(), shade(cx, -0.35));
+    let body = cx.theme.skin.map(|s| s.knob.to_color32());
+    // Its rim, its face and the lines on them: of the panel's metal, or of the solid theme's own.
+    let [high, low, edge, up, down] = match body {
+        Some(body) => [0.32, -0.42, -0.5, 0.1, -0.1].map(|t| tone(body, t)),
+        None => [0.52, -0.42, -0.35, 0.15, -0.14].map(|t| shade(cx, t)),
+    };
+    shaded(painter, rect, &points, high, low);
+    let hair = Stroke::new(1.0 / cx.m.ppp(), edge);
     painter.circle_stroke(center, cap, hair);
     let (rect, points) = circle(center, cap - (0.016 * d).max(cx.m.t() * 0.4));
     let lift = if lit { 0.06 } else { 0.0 };
-    shaded(
-        painter,
-        rect,
-        &points,
-        shade(cx, 0.15 + lift),
-        shade(cx, -0.14 + lift),
-    );
+    shaded(painter, rect, &points, tone(up, lift), tone(down, lift));
+    let mark = match body {
+        Some(body) if luma(body) > 0.5 => Color32::from_rgb(0x26, 0x28, 0x2c),
+        Some(_) => Color32::from_rgb(0xec, 0xee, 0xf1),
+        None => ink(cx, 1.0),
+    };
+    let wide = (0.028 * d).max(cx.m.t() * 0.7);
+    match cx.theme.skin.map_or(Pointer::Line, |s| s.pointer) {
+        Pointer::Line => {}
+        Pointer::Dot => {
+            painter.circle_filled(on_dial(center, 0.21 * d, v), 1.5 * wide, mark);
+            return;
+        }
+        Pointer::Notch => {
+            let line = [on_dial(center, 0.25 * d, v), on_dial(center, cap, v)];
+            painter.line_segment(line, Stroke::new(2.0 * wide, mark));
+            return;
+        }
+    }
     let pointer = [on_dial(center, 0.15 * d, v), on_dial(center, 0.265 * d, v)];
-    painter.line_segment(
-        pointer,
-        Stroke::new((0.028 * d).max(cx.m.t() * 0.7), ink(cx, 1.0)),
-    );
+    painter.line_segment(pointer, Stroke::new(wide, mark));
 }
 
 /// The slider: name on the left and value on the right over the track, which has marks above it.
@@ -703,6 +825,23 @@ pub fn raised(painter: &Painter, cx: &UiCtx, r: Rect, light: Option<Color32>) {
         painter.rect_stroke(r, round, edge, StrokeKind::Inside);
         return;
     };
+    match cx.theme.skin.map_or(Keys::Raised, |s| s.keys) {
+        Keys::Raised => {}
+        // Flat glass: the word alone is lit, or a line under it.
+        Keys::LitText => {
+            painter.rect_filled(r, round, light.gamma_multiply(0.07));
+            return;
+        }
+        Keys::LitEdge => {
+            slab(painter, r, round, shade(cx, -0.25), shade(cx, -0.36));
+            let line = Rect::from_min_max(
+                pos2(r.left() + round, r.bottom() - m.u(0.09)),
+                pos2(r.right() - round, r.bottom() - m.u(0.02)),
+            );
+            painter.rect_filled(line, m.u(0.03), light);
+            return;
+        }
+    }
     // The dark gap it stands over, the cap, and the light on its upper edge.
     let gap = r.translate(vec2(0.0, 0.7 * m.t())).expand(0.3 * m.t());
     painter.rect_filled(gap, round, Color32::from_black_alpha(150));
@@ -719,7 +858,18 @@ pub fn raised(painter: &Painter, cx: &UiCtx, r: Rect, light: Option<Color32>) {
 
 /// What is written on a key: `strength` of the plain ink, or the light behind it while it is on.
 pub fn key_ink(cx: &UiCtx, light: Option<Color32>, strength: f32) -> Color32 {
-    light.map_or_else(|| ink(cx, strength), |l| mix(l, Color32::WHITE, 0.38))
+    let Some(light) = light else {
+        return ink(cx, strength);
+    };
+    // On a cap of light metal the word is darker than its light.
+    let solid = cx
+        .theme
+        .skin
+        .filter(|s| s.is_light() && s.keys == Keys::Raised);
+    match solid {
+        Some(_) => mix(light, Color32::BLACK, 0.42),
+        None => mix(light, Color32::WHITE, 0.38),
+    }
 }
 
 /// The face of a key in its trough `slot`: nothing at rest, a raised key under a finger or while it is `on`, then lit from
@@ -830,12 +980,17 @@ pub fn level(
     let cap = Rect::from_center_size(pos2(x(v), track.center().y), size);
     let drop = cap.translate(vec2(0.0, t * 0.6));
     painter.rect_filled(drop, t, Color32::from_black_alpha(90));
-    slab(painter, cap, t, shade(cx, 0.45), shade(cx, -0.2));
+    let (up, low, mark) = match cx.theme.skin.map(|s| s.cap.to_color32()) {
+        Some(own) if luma(own) > 0.5 => (tone(own, 0.18), tone(own, -0.3), Color32::BLACK),
+        Some(own) => (tone(own, 0.18), tone(own, -0.3), Color32::WHITE),
+        None => (shade(cx, 0.45), shade(cx, -0.2), ink(cx, 1.0)),
+    };
+    slab(painter, cap, t, up, low);
     let line = [
         cap.center_top() + vec2(0.0, 1.4 * t),
         cap.center_bottom() - vec2(0.0, 1.4 * t),
     ];
-    painter.line_segment(line, Stroke::new(t * 0.6, ink(cx, 1.0)));
+    painter.line_segment(line, Stroke::new(t * 0.6, mark));
     response
 }
 
@@ -872,13 +1027,13 @@ pub fn mix_fader(
         }
         free = y;
         let unity = name == "0";
-        let line = Stroke::new(t * 0.4, ink(cx, if unity { 0.7 } else { 0.35 }));
+        let line = Stroke::new(t * 0.4, engraved(cx, if unity { 0.8 } else { 0.42 }));
         painter.hline(x - m.u(0.42)..=x - m.u(0.16), y, line);
         let text = Rect::from_x_y_ranges(
             c.rect.left() - m.u(0.06)..=x - m.u(0.58),
             y - m.u(0.3)..=y + m.u(0.3),
         );
-        let ink = ink(cx, if unity { 0.85 } else { 0.5 });
+        let ink = engraved(cx, if unity { 0.92 } else { 0.58 });
         label(painter, cx, text, Align2::RIGHT_CENTER, name, 5, ink);
     }
     let slot = Rect::from_x_y_ranges(
@@ -893,7 +1048,15 @@ pub fn mix_fader(
     let n = (y.span() / step).floor().max(1.0) as usize;
     let step = y.span() / n as f32;
     let w = (bars.width() - t * 0.5) / 2.0;
-    let quiet = shade(cx, -0.42);
+    // Over their dark trough.
+    glass(
+        painter,
+        cx,
+        bars.with_min_y(y.min).with_max_y(y.max).expand(m.u(0.04)),
+        m.u(0.05),
+    );
+    let quiet = shade(cx, -0.25);
+    let kind = cx.theme.skin.map_or(Meters::Track, |s| s.meters);
     for (side, peak) in peaks.into_iter().enumerate() {
         let left = bars.left() + side as f32 * (w + t * 0.5);
         let lit = (peak.min(1.0) * n as f32).round() as usize;
@@ -908,7 +1071,14 @@ pub fn mix_fader(
                 true if (k as f32 + 0.5) / n as f32 > super::UNITY => {
                     crate::theme::RECORD_MATTE.to_color32()
                 }
-                true => c.channel,
+                true => match kind {
+                    Meters::Track => c.channel,
+                    Meters::One => self::light(cx),
+                    Meters::GreenRed if (k as f32 + 0.5) / n as f32 > 0.62 => {
+                        tint(cx, crate::theme::Tint::Ochre)
+                    }
+                    Meters::GreenRed => tint(cx, crate::theme::Tint::Green),
+                },
             };
             painter.rect_filled(light, 0.0, color);
         }
@@ -926,22 +1096,18 @@ pub fn mix_fader(
     painter.rect_filled(cap.expand(t * 0.35), r, shade(cx, -0.6));
     // Its two sides fall away from the ridge in its middle.
     let (up, low) = cap.split_top_bottom_at_fraction(0.5);
-    slab(
-        painter,
-        cap,
-        r,
-        shade(cx, 0.5 + lift),
-        shade(cx, 0.16 + lift),
-    );
-    for (part, tones) in [(up, (0.52, 0.3)), (low, (0.42, 0.2))] {
+    let own = cx.theme.skin.map(|s| s.cap.to_color32());
+    let of = |own_t: f32, t: f32| match own {
+        Some(cap) => tone(cap, own_t + lift),
+        None => shade(cx, t + lift),
+    };
+    slab(painter, cap, r, of(0.18, 0.5), of(-0.3, 0.16));
+    for (part, tones) in [
+        (up, (of(0.1, 0.52), of(-0.12, 0.3))),
+        (low, (of(0.0, 0.42), of(-0.24, 0.2))),
+    ] {
         let part = part.shrink2(vec2(r, r));
-        slab(
-            painter,
-            part,
-            0.0,
-            shade(cx, tones.0 + lift),
-            shade(cx, tones.1 + lift),
-        );
+        slab(painter, part, 0.0, tones.0, tones.1);
     }
     sheen(painter, cap.x_range().shrink(r), cap.top(), t * 0.5, 90);
     for k in [-2.0, -1.0, 1.0, 2.0] {

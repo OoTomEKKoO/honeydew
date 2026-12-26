@@ -8,7 +8,7 @@
 //!   head, `CONTROL` on a hold of `AUTO`, `SOLO` in the editor's tab row, `HIDE` in `KEYS`).
 
 use super::*;
-use crate::theme::{LOOP_COLOR, PLAY_COLOR, RECORD_MATTE, Rgba};
+use crate::theme::{LOOP_COLOR, RECORD_MATTE, Rgba};
 use crate::ui::housing;
 use widgets::gear;
 
@@ -181,7 +181,10 @@ impl MainScreen {
         input: ScreenInput,
         actions: &mut ScreenActions,
     ) {
-        let cx = app.cx;
+        let cx = UiCtx {
+            theme: app.cx.theme.bars(),
+            m: app.cx.m,
+        };
         let (m, head) = (cx.m, app.regions.head);
         if head.height() <= 0.0 {
             return;
@@ -501,7 +504,7 @@ impl MainScreen {
         }
         let look = BarButton::default().lit(self.playing).raised();
         paint_bar_button(ui, cx, &play, slot, BarButton { light, ..look });
-        let ink = PLAY_COLOR.to_color32();
+        let ink = cx.theme.play().to_color32();
         let (at, r) = (slot.center(), m.u(0.36));
         let shape = match self.playing {
             true => {

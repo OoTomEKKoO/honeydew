@@ -258,6 +258,22 @@ impl State {
         self.grid.deck.fold_now();
     }
 
+    /// The housing's part of a frame: the block's page moves toward its height, at most `goal`.
+    pub(crate) fn tick(
+        &mut self,
+        ctx: &egui::Context,
+        goal: f32,
+        editor: egui::Rect,
+        m: &crate::metrics::Metrics,
+    ) -> bool {
+        let mut moved = false;
+        for deck in [&mut self.step.deck, &mut self.grid.deck] {
+            deck.goal = Some(goal);
+            moved |= deck.on && !deck.side && deck.tick(ctx, editor, m);
+        }
+        moved
+    }
+
     /// How tall the block's page stands now, in points.
     pub(crate) fn page_h(&self) -> f32 {
         self.step.deck.page_h().max(self.grid.deck.page_h())
@@ -285,9 +301,10 @@ impl State {
         lane.map_or(pads, |l| step_seq::edit::row_count(l, pads))
     }
 
-    /// How tall `channel`'s rows are with the ruler over them and the row that adds a sound, in points.
+    /// How tall `channel`'s rows are with the ruler over them, in points. The row that adds a sound is not among them: it
+    /// is scrolled to (owner, build 4).
     pub(crate) fn rows_h(&self, song: &Song, channel: usize, m: &crate::metrics::Metrics) -> f32 {
-        step_seq::full_height(self.rows(song, channel), m)
+        step_seq::rows_height(self.rows(song, channel), m)
     }
 
     /// Makes pad `pad` the current row of the editor showing ([`Self::mode`]).

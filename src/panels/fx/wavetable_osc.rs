@@ -21,18 +21,12 @@ use crate::panels::build::*;
 use crate::ui::UiCtx;
 use crate::ui::widgets::gear;
 
-/// The panel's rows in U: the Octave/Semi/Fine bar, the picture, the Phase/Rand bar, the knobs and the warp row.
-const ROWS: [f32; 5] = [
-    1.6,
-    HEIGHT - 2.2 - 1.6 - 3.0 * 3.7 - LEVEL_EXTRA,
-    3.7,
-    3.7,
-    3.7,
-];
-/// The card's height in U: the rows plus the card's header and bottom edge (`ui::rack::content_rect` takes 2 U and 1 px
-/// off a card's UI height; the rows are 13.8 and the margins of the picture and the two bars add 0.2, and 0.2 more
-/// covers the pixel at the smallest scale).
-pub const HEIGHT: f32 = crate::panels::DOUBLE_BLOCK;
+/// The panel's rows in U: the value fields, the picture, and two rows of knobs.
+const ROWS: [f32; 4] = [1.45, HEIGHT - 2.2 - 1.45 - 2.0 * KNOBS, KNOBS, KNOBS];
+const KNOBS: f32 = 2.95;
+/// The card's height in U: one block, as most modules have (owner, build 4), of which the header and the bottom edge take
+/// 2 U and 1 px (`ui::rack::content_rect`).
+pub const HEIGHT: f32 = crate::panels::BLOCK;
 /// The widths of the value fields in U (every label has three letters, so the width follows the value: Octave `+3`,
 /// Semi `+12`, Fine `-100`, Unison one digit); Phase and Rand share what is left of the row.
 const FIELD_OCT: f32 = 2.1;
@@ -66,7 +60,7 @@ const WIDTH_FILL: f32 = 1.0;
 const HEIGHT_FILL: f32 = 1.0;
 const PAD_Y: f32 = 0.05;
 /// The band at the top of the display that holds the table's name: the picture never reaches into it.
-const NAME_BAND: f32 = 0.13;
+const NAME_BAND: f32 = 0.27;
 
 /// A point of the box in camera space, x to the right and y up, before it is scaled to the display: point `x` (0…1
 /// across the cycle) with value `s` of the frame at `depth` (0 front, 1 back).
@@ -1040,15 +1034,6 @@ field_draw!(rand_field, RAND);
 /// The space over a warp dropdown, in U: the height of the label above its knob, so that the dropdown stands level
 /// with the knob.
 const WARP_LABEL: f32 = 0.8;
-/// The big WT Pos knob stands in a cell of this height in U (Level under it keeps its place); it is a little smaller
-/// than the cell allowed, so margins round it (margins add to a part's height: the knob's own height is the cell less
-/// the two margins at the top and bottom).
-const WT_POS_CELL: f32 = 7.4;
-/// The Level knob under the big one gets this much more than the side columns' rows.
-const LEVEL_EXTRA: f32 = 0.4;
-const WT_POS_TOP: f32 = 0.4;
-const WT_POS_SIDE: f32 = 1.0;
-
 /// The font of the knobs' captions: the value fields' style (OCT, SEM …) with capitals, a step smaller.
 const CAPTION_FONT: FontSize = FontSize::Pt10;
 
@@ -1203,10 +1188,9 @@ pub fn picture_rect(
     placed.iter().find(|(l, _)| l.id == 1).map(|(_, r)| *r)
 }
 
-/// The card: the value fields, the picture, and under it the knobs with the WT Pos knob big in the middle (the owner
-/// picked this layout from two previews) and the other knobs round it, and Level under it.
+/// The card: the value fields, the picture, and under it two rows of knobs: what the voices do over the envelope, each warp
+/// with its mode beside it, and Pan over Level at the end.
 pub(in crate::panels) fn panel() -> Panel {
-    let pair = |a: Part, b: Part| hstack([a, b]);
     Panel::new(vstack([
         hstack([
             display(10)
@@ -1254,58 +1238,39 @@ pub(in crate::panels) fn panel() -> Panel {
         .margins(0.0, 0.1, 0.0, 0.1)
         .h(Size::U(ROWS[1])),
         hstack([
-            vstack([
-                pair(
-                    caption(4, "DETUNE").p(w::DETUNE),
-                    caption(3, "SPREAD").p(w::SPREAD),
-                ),
-                hstack([
-                    caption(9, "WARP 1").p(w::WARP1_AMOUNT),
-                    warp_mode(15, w::WARP1_MODE),
-                ]),
-                pair(
-                    caption(21, "ATTACK").p(w::ATTACK),
-                    caption(22, "DECAY").p(w::DECAY),
-                ),
-            ])
-            .h(Size::U(ROWS[2] + ROWS[3] + ROWS[4])),
-            vstack([
-                caption(2, "WT POS")
-                    .p(w::POSITION)
-                    .h(Size::U(WT_POS_CELL - 2.0 * WT_POS_TOP))
-                    .margins(WT_POS_TOP, WT_POS_SIDE, WT_POS_TOP, WT_POS_SIDE),
-                // While an envelope knob is held the Level knob is that stage's Skew knob.
-                hstack([
-                    caption(8, "LEVEL")
-                        .p(w::LEVEL)
-                        .show(Show::Flag(SKEW_STAGE, 0)),
-                    caption(60, "SKEW")
-                        .p(w::ATTACK_SKEW)
-                        .show(Show::Flag(SKEW_STAGE, 1)),
-                    caption(61, "SKEW")
-                        .p(w::DECAY_SKEW)
-                        .show(Show::Flag(SKEW_STAGE, 2)),
-                    caption(62, "SKEW")
-                        .p(w::RELEASE_SKEW)
-                        .show(Show::Flag(SKEW_STAGE, 3)),
-                ])
-                .h(Size::U(2.4)),
-            ])
-            .w(Size::U(5.6)),
-            vstack([
-                pair(caption(5, "BLEND").p(w::BLEND), caption(7, "PAN").p(w::PAN)),
-                hstack([
-                    warp_mode(20, w::WARP2_MODE),
-                    caption(19, "WARP 2").p(w::WARP2_AMOUNT),
-                ]),
-                pair(
-                    caption(23, "SUSTAIN").p(w::SUSTAIN),
-                    caption(24, "RELEASE").p(w::RELEASE),
-                ),
-            ])
-            .h(Size::U(ROWS[2] + ROWS[3] + ROWS[4])),
+            caption(2, "WT POS").p(w::POSITION),
+            caption(4, "DETUNE").p(w::DETUNE),
+            caption(5, "BLEND").p(w::BLEND),
+            caption(3, "SPREAD").p(w::SPREAD),
+            caption(9, "WARP 1").p(w::WARP1_AMOUNT),
+            warp_mode(15, w::WARP1_MODE),
+            caption(7, "PAN").p(w::PAN),
         ])
-        .h(Size::U(ROWS[2] + ROWS[3] + ROWS[4] + LEVEL_EXTRA)),
+        .h(Size::U(ROWS[2])),
+        hstack([
+            caption(21, "ATTACK").p(w::ATTACK),
+            caption(22, "DECAY").p(w::DECAY),
+            caption(23, "SUSTAIN").p(w::SUSTAIN),
+            caption(24, "RELEASE").p(w::RELEASE),
+            caption(19, "WARP 2").p(w::WARP2_AMOUNT),
+            warp_mode(20, w::WARP2_MODE),
+            // While an envelope knob is held the Level knob is that stage's Skew knob.
+            hstack([
+                caption(8, "LEVEL")
+                    .p(w::LEVEL)
+                    .show(Show::Flag(SKEW_STAGE, 0)),
+                caption(60, "SKEW")
+                    .p(w::ATTACK_SKEW)
+                    .show(Show::Flag(SKEW_STAGE, 1)),
+                caption(61, "SKEW")
+                    .p(w::DECAY_SKEW)
+                    .show(Show::Flag(SKEW_STAGE, 2)),
+                caption(62, "SKEW")
+                    .p(w::RELEASE_SKEW)
+                    .show(Show::Flag(SKEW_STAGE, 3)),
+            ]),
+        ])
+        .h(Size::U(ROWS[3])),
     ]))
 }
 

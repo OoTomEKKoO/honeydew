@@ -9,6 +9,7 @@ pub mod add_channel_menu;
 pub(crate) mod block;
 pub mod buttons;
 pub mod clips;
+pub(crate) mod contrast;
 pub mod drum_grid;
 pub mod drums;
 pub mod graph_lane;

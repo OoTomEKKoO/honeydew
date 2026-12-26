@@ -37,6 +37,12 @@ const MIN_U: f32 = 3.0;
 /// while its block opens, in U ([`Split::fit_housed`]).
 const HOUSED_MIN_U: f32 = 9.0;
 const HOUSED_STEP_U: f32 = 3.0;
+/// The height everything opens at in the housing, in U: one module of the standard height with the rack's head over it
+/// (owner, build 4); and the next place it snaps to, two of them or one double module.
+pub const ONE_U: f32 = 15.85;
+pub const TWO_U: f32 = 29.55;
+/// An editor pulled below this share of the least it works in closes as it is let go.
+const CLOSES: f32 = 0.6;
 /// The gap between them, in device px.
 const GAP_PX: f32 = 4.0;
 /// The close ribbon: its size and bottom corners' radius, in U; how far its touch area reaches past it left, right and
@@ -95,11 +101,14 @@ impl Default for Split {
 pub const HOME_SHARE: f32 = 0.705;
 
 impl Split {
-    /// [`Self::layout`] for an editor in the housing: no band and no gap, its frame stands on the playlist.
-    pub fn housed(&self, view: Rect, m: &Metrics) -> (Rect, Rect, Rect) {
+    /// [`Self::layout`] for an editor in the housing: no band and no gap, its frame stands on the playlist. Lower than
+    /// `least` nothing in it is squeezed any more: it goes down behind the transport as one piece.
+    pub fn housed(&self, view: Rect, least: f32, m: &Metrics) -> (Rect, Rect, Rect) {
         let top = |f: f32| m.round_px(view.top() + f * view.height());
         let shown = view.with_min_y(top(self.f));
         let settled = view.with_min_y(top(self.target));
+        let least = m.round_px(least.min(view.height()));
+        let settled = settled.with_max_y(settled.bottom().max(settled.top() + least));
         let editor = settled.translate(vec2(0.0, shown.top() - settled.top()));
         // The playlist goes on behind the frame's round corners.
         let under = (shown.top() + m.u(0.5)).min(view.bottom());
@@ -110,8 +119,21 @@ impl Split {
         (playlist, editor, shown)
     }
 
-    /// Heads for an editor in the housing `h` points tall ([`Self::fit`]).
-    pub fn fit_housed(&mut self, h: f32, view: Rect, m: &Metrics) {
+    /// The view got another height, from `was` points to `now`: the editor keeps its own, and the song over it gives way.
+    pub fn keep(&mut self, was: f32, now: f32) {
+        if was <= 0.0 || now <= 0.0 || was == now {
+            return;
+        }
+        for f in [&mut self.f, &mut self.target] {
+            if *f > 0.0 && *f < 1.0 {
+                *f = ((*f * was + now - was) / now).clamp(0.0, 1.0);
+            }
+        }
+    }
+
+    /// Heads for an editor in the housing `h` points tall ([`Self::fit`]); at once while its block `moves`, which pushes
+    /// it up with it.
+    pub fn fit_housed(&mut self, h: f32, moves: bool, view: Rect, m: &Metrics) {
         // It never fills the view for want of a little room: the playlist keeps its least height, and the editor has the
         // rest while that is enough to work in.
         let least = m.u(PLAYLIST_MIN_U);
@@ -121,8 +143,7 @@ impl Split {
             true => rest / view.height(),
             false => 0.0,
         };
-        // Its block opening under it pushes a standing editor up in one movement with it.
-        if settled && (self.target - was).abs() * view.height() < m.u(HOUSED_STEP_U) {
+        if settled && (moves || (self.target - was).abs() * view.height() < m.u(HOUSED_STEP_U)) {
             self.f = self.target;
         }
     }
@@ -261,13 +282,37 @@ pub(crate) fn snapped(ui: &Ui, was: bool, now: bool) {
     }
 }
 
+/// The places an editor in the housing snaps to in `view` ([`pull`]), as shares: `home`, the height it opens at (its
+/// block's `page` stands under that), then one module's height and two.
+pub fn places(home: f32, page: f32, view: Rect, m: &Metrics) -> Vec<f32> {
+    let h = view.height();
+    let mut out: Vec<f32> = Vec::new();
+    for tall in [home + page, m.u(ONE_U), m.u(TWO_U)] {
+        let rest = h - tall;
+        // One that stands nearly where another does would only stutter.
+        let near = |f: &f32| (f * h - rest).abs() < m.u(MAGNET_U[1] * 1.5);
+        if rest >= m.u(PLAYLIST_MIN_U) && !out.iter().any(near) {
+            out.push(rest / h);
+        }
+    }
+    out
+}
+
+/// Where a pull of `raw` stands between the `places` (points): held by the nearest one ([`magnet`]).
+pub fn among(raw: f32, places: &[f32], m: &Metrics) -> f32 {
+    let near = |a: &&f32, b: &&f32| (*a - raw).abs().total_cmp(&(*b - raw).abs());
+    let nearest = places.iter().min_by(near);
+    nearest.map_or(raw, |&at| magnet(raw, at, m))
+}
+
 /// The housing's rim over the editor at `editor_top` in `view` as the handle that pulls it: the playlist's height follows
-/// the finger, held a little at `home` ([`magnet`]). Let go near the top the editor fills the view, near the bottom it
-/// closes; a flick counts. Returns whether it closes and whether a finger holds it.
+/// the finger, held a little at each of the `places` ([`places`]). A flick goes on to the next one in its direction, and
+/// past the last one to the whole view or away; let go slowly it stays where it is, on a place near it, or closes when it
+/// is well below the `least` it works in. Returns whether it closes and whether a finger holds it.
 pub fn pull(
     ui: &mut Ui,
     split: &mut Split,
-    home: Option<f32>,
+    (places, least): (&[f32], f32),
     (view, editor_top): (Rect, f32),
     cx: &UiCtx,
 ) -> (bool, bool) {
@@ -287,8 +332,8 @@ pub fn pull(
     let Some((raw, last)) = ui.data(|d| d.get_temp::<(f32, f32)>(id)) else {
         return (false, false);
     };
-    let (lo, hi) = (m.u(PLAYLIST_MIN_U), h - m.u(MIN_U));
-    let home = home.map(|f| f * h);
+    // In points down from the view's top.
+    let tops: Vec<f32> = places.iter().map(|f| f * h).collect();
     let dy = response.drag_delta().y;
     let raw = raw + dy;
     let last = if response.dragged() && dy != 0.0 {
@@ -298,34 +343,36 @@ pub fn pull(
     };
     if response.dragged() {
         ui.data_mut(|d| d.insert_temp(id, (raw, last)));
-        let mut shown = raw.clamp(0.0, h - m.u(1.0));
-        if let Some(home) = home {
-            let on = magnet(shown, home, m);
-            // A click as it falls in, a tick as it comes loose.
-            snapped(ui, split.f * h == home, on == home);
-            shown = on;
-        }
+        let shown = among(raw.clamp(0.0, h - m.u(1.0)), &tops, m);
+        let on = |at: f32| tops.iter().any(|t| (t - at).abs() < 0.01);
+        // A click as it falls in, a tick as it comes loose.
+        snapped(ui, on(split.f * h), on(shown));
         let f = shown / h;
         *split = Split { f, target: f };
         return (false, true);
     }
     ui.data_mut(|d| d.remove::<(f32, f32)>(id));
-    let flick = if last.abs() > m.u(FLICK_U) {
-        9.0 * last
-    } else {
-        0.0
+    let low = (h - least.min(h)).max(0.0);
+    let flicked = last.abs() > m.u(FLICK_U);
+    let lowest = tops.iter().copied().fold(0.0, f32::max);
+    let end = match flicked {
+        true if last < 0.0 => (tops.iter().copied())
+            .filter(|t| *t < raw - 1.0)
+            .fold(0.0, f32::max),
+        true if raw >= lowest - 1.0 => return (true, false),
+        true => (tops.iter().copied())
+            .filter(|t| *t > raw + 1.0)
+            .fold(lowest, f32::min),
+        false if h - raw < CLOSES * least.min(h) => return (true, false),
+        false => match tops.iter().find(|&&at| held(raw, at, m)) {
+            Some(&at) => at,
+            None if raw < m.u(PLAYLIST_MIN_U) => 0.0,
+            None => raw.min(low),
+        },
     };
-    let end = raw + flick;
-    if end > hi.min(h * 0.8) {
-        return (true, false);
-    }
-    split.target = match home.filter(|&at| held(end, at, m)) {
-        Some(home) => home / h,
-        None if end < lo => 0.0,
-        None => end / h,
-    };
+    split.target = end / h;
     // It falls into its place with a click of its own, unless it stood there already.
-    let falls = home.is_some_and(|at| split.target == at / h && split.f != split.target);
+    let falls = tops.contains(&end) && (split.f - split.target).abs() * h > 0.5;
     let kind = match falls {
         true => crate::haptics::Kind::Snap,
         false => crate::haptics::Kind::DragEnd,

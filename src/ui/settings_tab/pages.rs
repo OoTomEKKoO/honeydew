@@ -17,7 +17,6 @@ use crate::ui::widgets::{Control, ParamMenu, gear, h_slider};
 use crate::ui::{UiCtx, anim, focus, sheet};
 
 /// The lights: green is on, red records, and the topics have their own.
-const GREEN: Color32 = sheet::LIGHT;
 const RED: Color32 = sheet::DANGER;
 const VIOLET: Color32 = Color32::from_rgb(0x90, 0x7a, 0xc4);
 const YELLOW: Color32 = Color32::from_rgb(0xc9, 0xa2, 0x4c);
@@ -51,7 +50,7 @@ const TOPICS: [Topic; 9] = [
         name: "Audio",
         word: "Buffer, sound mode, memory",
         icon: IconId::AudioClip,
-        light: GREEN,
+        light: Color32::from_rgb(0x4f, 0xbf, 0x95),
         groups: &[
             (
                 "SOUND",
@@ -94,7 +93,7 @@ const TOPICS: [Topic; 9] = [
         name: "MIDI",
         word: "Devices, driver, Bluetooth",
         icon: IconId::WirelessMidi,
-        light: GREEN,
+        light: Color32::from_rgb(0x4f, 0xbf, 0x95),
         groups: &[(
             "DEVICES",
             &[
@@ -606,7 +605,7 @@ impl SettingsTab {
             (
                 metronome.to_owned(),
                 "Metronome",
-                s.rec_metronome.then_some(GREEN),
+                s.rec_metronome.then_some(gear::light(cx)),
             ),
         ];
         for (i, (value, name, light)) in keys.iter().enumerate() {
@@ -783,7 +782,15 @@ impl SettingsTab {
                 title(ui, over, name, word);
                 value(ui, &format!("{} %", (s.metronome_level * 100.0).round()));
                 let reset = Settings::default().metronome_level;
-                fader(ui, cx, id, under, &mut s.metronome_level, reset, GREEN);
+                fader(
+                    ui,
+                    cx,
+                    id,
+                    under,
+                    &mut s.metronome_level,
+                    reset,
+                    gear::light(cx),
+                );
             }
             Kind::InputGain => {
                 title(ui, over, name, word);
@@ -811,7 +818,7 @@ impl SettingsTab {
                 let max = (BUFFER_SIZES.len() - 1) as f32;
                 let stored = f32::from(s.low_latency.min(max as u8)) / max;
                 let mut v = self.buffer_size.unwrap_or(stored);
-                let response = fader(ui, cx, id, under, &mut v, 0.0, GREEN);
+                let response = fader(ui, cx, id, under, &mut v, 0.0, gear::light(cx));
                 // The stream reopens once, as the fader is let go.
                 if response.is_pointer_button_down_on() {
                     self.buffer_size = Some(v);
@@ -826,7 +833,7 @@ impl SettingsTab {
                 let stored = (s.ui_scale as f32 - lo) / (hi - lo);
                 let mut v = self.scaling.unwrap_or(stored);
                 let reset = (crate::metrics::DEFAULT_UI_SCALE as f32 - lo) / (hi - lo);
-                let response = fader(ui, cx, id, under, &mut v, reset, GREEN);
+                let response = fader(ui, cx, id, under, &mut v, reset, gear::light(cx));
                 // Held it shows its value; let go, the scale applies.
                 if response.is_pointer_button_down_on() {
                     self.scaling = Some(v);
@@ -1079,7 +1086,7 @@ fn paint_switch(ui: &Ui, cx: &UiCtx, id: Id, at: Rect, on: bool) {
     let lamp = |x: f32| pos2(x, slot.center().y);
     if on {
         let at = lamp(slot.left() + r);
-        let light = GREEN.gamma_multiply(x);
+        let light = gear::light(cx).gamma_multiply(x);
         let dot = Rect::from_center_size(at, Vec2::splat(m.u(0.24)));
         gear::glow(painter, dot, m.u(0.12), m.u(0.16), light);
         painter.circle_filled(at, m.u(0.12), light);
@@ -1122,9 +1129,9 @@ fn rail_of(
         let on = value == now;
         let face = key.shrink(m.u(0.07));
         if on || response.is_pointer_button_down_on() {
-            gear::raised(ui.painter(), cx, face, on.then_some(GREEN));
+            gear::raised(ui.painter(), cx, face, on.then_some(gear::light(cx)));
         }
-        let ink = gear::key_ink(cx, on.then_some(GREEN), 0.68);
+        let ink = gear::key_ink(cx, on.then_some(gear::light(cx)), 0.68);
         let room = face.shrink2(vec2(m.u(0.08), 0.0));
         gear::label(ui.painter(), cx, room, Align2::CENTER_CENTER, name, 9, ink);
         if response.clicked() {

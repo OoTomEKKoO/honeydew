@@ -985,3 +985,43 @@ fn a_finger_works_the_mixer_and_the_tempos_scale() {
     settle(&mut r);
     assert!(r.app.nav.overlays.is_empty());
 }
+
+/// The heights everything stands at, in the look of a few themes (build 4).
+#[test]
+fn the_solid_themes_are_written_as_pictures() {
+    for (id, name) in [
+        (9, "graphite"),
+        (22, "silver"),
+        (24, "cream"),
+        (28, "forest"),
+        (23, "white"),
+        (26, "espresso"),
+    ] {
+        let mut r = rig();
+        r.app.settings.theme = id;
+        r.app.theme = crate::theme::theme_by_id(id);
+        r.app.theme.options.roomy_menus = true;
+        song(&mut r);
+        r.app.navigate(Nav::Show(View::Mixer));
+        for _ in 0..40 {
+            r.frame(vec![]);
+        }
+        picture(&mut r, &format!("theme_{name}_mixer"));
+        if id == 9 {
+            let h = r.app.main_screen.view_h;
+            let u = r.app.u_px / r.ctx.pixels_per_point();
+            r.app.main_screen.split.target = 1.0 - crate::ui::split::TWO_U * u / h;
+            r.app.main_screen.fitted.as_mut().unwrap().1 = false;
+            for _ in 0..40 {
+                r.frame(vec![]);
+            }
+            picture(&mut r, "app_mixer_two");
+        }
+        r.app.navigate(Nav::Collapse);
+        r.app.navigate(Nav::Toggle(Overlay::Rack(2)));
+        for _ in 0..40 {
+            r.frame(vec![]);
+        }
+        picture(&mut r, &format!("theme_{name}_rack"));
+    }
+}

@@ -2189,6 +2189,7 @@ impl eframe::App for HoneydewApp {
             open_device_with_mode(song, samples, buffer_mode(sound_mode, low_latency))
         });
         crate::ui::leaving::settle(ctx);
+        crate::ui::contrast::pass(ctx, &self.theme);
         // A window or panel opening or closing, or another view: a strong tick (Tag 4).
         crate::haptics::navigation(ctx, (self.nav.view, self.nav.overlays.len()));
         #[cfg(target_os = "android")]
@@ -2290,6 +2291,7 @@ impl HoneydewApp {
             ctx.input_mut(|i| i.events.push(egui::Event::WindowFocused(false)));
         }
         self.now = ctx.input(|i| i.time);
+        crate::ui::widgets::gear::set_look(&self.theme);
         self.back(ctx);
         // A song new to the app keeps its view zooms per U: a file without the zoom-units flag has them per device
         // pixel, converted at this frame's U, so a save writes the current layout. A replaced song is converted as it
@@ -2604,10 +2606,16 @@ impl HoneydewApp {
                 let racked = (self.nav.overlays.iter()).any(|o| matches!(o, Overlay::Rack(_)));
                 let width = regions.area.width() * metrics.ppp();
                 let portrait = crate::metrics::is_portrait(regions.screen);
-                let place = match (racked, portrait && self.settings.rack_half_open) {
+                let area_h = regions.area.height().max(1.0);
+                let place = match (racked, portrait) {
                     (false, _) => 0.0,
-                    (true, true) => regions.rack_half(&metrics),
-                    (true, false) => 1.0,
+                    // In the housing it opens at the height of one module, always, and stands where a hand left it since.
+                    (true, true) if styled => match self.slots.rack.rest {
+                        Some(h) => (h / area_h).min(1.0),
+                        None => regions.rack_half(&metrics),
+                    },
+                    (true, true) if self.settings.rack_half_open => regions.rack_half(&metrics),
+                    (true, _) => 1.0,
                 };
                 let open = self.slots.rack.slide(place, width, ui.ctx());
                 if open != place {
@@ -2713,6 +2721,11 @@ impl HoneydewApp {
                     d.insert_temp(crate::ui::split::fit_content_id(), half_open || wanted);
                 });
                 let split = &mut self.main_screen.split;
+                // The keys coming up under an editor push it up as it is.
+                let was_h = std::mem::replace(&mut self.main_screen.view_h, view_rect.height());
+                if styled && split_open && !side && !self.main_screen.was_side {
+                    split.keep(was_h, view_rect.height());
+                }
                 let step = crate::ui::anim::step(ui.ctx(), crate::ui::anim::PANEL_KEEP);
                 if split.step(split_open, view_rect.height() * metrics.ppp(), step) {
                     ui.ctx().request_repaint();
@@ -2736,9 +2749,23 @@ impl HoneydewApp {
                     (self.slots.piano_roll.rolls.values_mut()).for_each(|roll| roll.refit());
                     self.slots.audio_editor.editor.refit();
                 }
-                if let Some(h) = block_h.filter(|_| split_open && app.settings.half_open_editors) {
+                // The block moves before anything is laid out by it. A finger on the rim has the height for itself.
+                let moves = styled
+                    && split_open
+                    && !side
+                    && (self.slots).tick_block(self.nav.view, ui.ctx(), view_rect, &metrics);
+                let pulled = styled && self.main_screen.rimmed;
+                if let Some(h) =
+                    block_h.filter(|_| split_open && !pulled && app.settings.half_open_editors)
+                {
+                    let h = match moves {
+                        true => (self.slots)
+                            .fit_height(self.nav.view, app.song, &metrics, styled)
+                            .unwrap_or(h),
+                        false => h,
+                    };
                     match styled {
-                        true => split.fit_housed(h, view_rect, &metrics),
+                        true => split.fit_housed(h, moves, view_rect, &metrics),
                         false => split.fit(h, view_rect, &metrics),
                     }
                 }
@@ -2771,8 +2798,19 @@ impl HoneydewApp {
                         navs.extend(self.slots.view(View::Mixer, ui, &mut app));
                     });
                 } else {
+                    // The height it opens at, the places it snaps to and the least it works in.
+                    let home = (self.slots.home_h(self.nav.view, app.song, &metrics))
+                        .filter(|_| styled && !side);
+                    let least = home.map_or(0.0, |home| {
+                        self.slots.least_h(self.nav.view, home, &metrics)
+                    });
+                    let places = home.map_or(Vec::new(), |home| {
+                        let page = self.slots.page_h(self.nav.view);
+                        split::places(home, page, view_rect, &metrics)
+                    });
+                    self.main_screen.rimmed &= home.is_some();
                     let (top, bottom, shown) = match styled {
-                        true => split.housed(view_rect, &metrics),
+                        true => split.housed(view_rect, least, &metrics),
                         false => split.layout(view_rect, &metrics),
                     };
                     let top = if split_open { top } else { view_rect };
@@ -2793,8 +2831,7 @@ impl HoneydewApp {
                     crate::ui::leaving::go(ui, "editor", view_rect, false);
                     if mixing {
                         use crate::ui::housing;
-                        let home = crate::ui::mixer::housed::home_h(view_rect.height(), &metrics);
-                        self.slots.mixer.home = Some(home);
+                        self.slots.mixer.home = Some(view_rect.height());
                         app.regions.editor = housing::inner(bottom, &metrics);
                         let from = crate::ui::leaving::mark(ui);
                         focus::container(ui, keys(focus::MIXER, true), shown, |ui| {
@@ -2809,16 +2846,14 @@ impl HoneydewApp {
                             if !side {
                                 let split = &mut self.main_screen.split;
                                 let was = *split;
-                                let mut fit = was;
-                                fit.fit_housed(home, view_rect, &metrics);
-                                let home = (fit.target > 0.0).then_some(fit.target);
                                 let at = (view_rect, shown.top());
-                                let (close, on) = split::pull(ui, split, home, at, &cx);
+                                let (close, on) = split::pull(ui, split, (&places, least), at, &cx);
                                 held = on;
+                                self.main_screen.rimmed = on;
                                 if *split != was
                                     && let Some(fitted) = self.main_screen.fitted.as_mut()
                                 {
-                                    fitted.1 = home == Some(split.target);
+                                    fitted.1 = places.first() == Some(&split.target);
                                 }
                                 if close {
                                     navs.push(Nav::Collapse);
@@ -2892,27 +2927,21 @@ impl HoneydewApp {
                                     ui.set_clip_rect(clip);
                                     let split = &mut self.main_screen.split;
                                     let was = *split;
-                                    let page = self.slots.page_h(view);
-                                    let home = self.slots.home_h(view, app.song, &metrics);
-                                    let home = home.filter(|_| !side).and_then(|h| {
-                                        let mut fit = was;
-                                        fit.fit_housed(h + page, view_rect, &metrics);
-                                        (fit.target > 0.0).then_some(fit.target)
-                                    });
                                     // On its side the editor has the whole view, and its rim holds still.
                                     let (close, held) = match side {
                                         true => (false, false),
                                         false => {
                                             let at = (view_rect, shown.top());
-                                            split::pull(ui, split, home, at, &cx)
+                                            split::pull(ui, split, (&places, least), at, &cx)
                                         }
                                     };
+                                    self.main_screen.rimmed = held;
                                     let grid = housing::window(ui.ctx(), window);
                                     housing::edges(ui.painter(), &cx, shown, grid, held);
                                     if *split != was
                                         && let Some(fitted) = self.main_screen.fitted.as_mut()
                                     {
-                                        fitted.1 = home == Some(split.target);
+                                        fitted.1 = places.first() == Some(&split.target);
                                     }
                                     let asked = housing::take(ui.ctx());
                                     solo_tapped = asked.solo;
@@ -3929,6 +3958,7 @@ mod tests {
                     *opens += 1;
                     (!*no_device).then(|| Box::new(rec.clone()) as Box<dyn AudioSink>)
                 });
+                crate::ui::contrast::pass(ctx, &app.theme);
             });
         }
 

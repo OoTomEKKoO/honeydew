@@ -245,12 +245,12 @@ impl SidePanel {
             let response = focus::interact(ui, key, id, Sense::click());
             let face = key.shrink(m.u(0.07));
             if on || enabled && response.is_pointer_button_down_on() {
-                gear::raised(&painter, cx, face, on.then_some(sheet::LIGHT));
+                gear::raised(&painter, cx, face, on.then_some(gear::light(cx)));
             }
             let ink = match (enabled, on) {
                 (false, _) => gear::ink(cx, 0.9 * DISABLED_ALPHA),
                 (true, false) => gear::ink(cx, 0.8),
-                (true, true) => gear::key_ink(cx, Some(sheet::LIGHT), 1.0),
+                (true, true) => gear::key_ink(cx, Some(gear::light(cx)), 1.0),
             };
             if matches!(chrome.buttons[i], SideButton::Menu(_)) {
                 draw_icon(&painter, face, IconId::Menu, ink, 0.6, m);

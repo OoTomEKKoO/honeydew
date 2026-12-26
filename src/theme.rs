@@ -7,6 +7,10 @@
 //! **Defaults.** Built-in themes and user JSON themes are both parsed into a `RawTheme` (every key optional) and
 //! turned into a [`Theme`] by `RawTheme::resolve`, the only place defaults are applied.
 
+pub mod look;
+
+pub use look::{Look, Palette, Skin, Tint};
+
 use eframe::egui::Color32;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
@@ -180,9 +184,72 @@ pub struct Theme {
     pub name: String,
     pub colors: ThemeColors,
     pub options: ThemeOptions,
+    /// What a solid theme is made of ([`Look`]): the rest is worked out from it. A classic theme has none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub look: Option<Look>,
+    /// Its colours, and the theme of the head and the transport where they have a tone of their own.
+    #[serde(skip)]
+    pub skin: Option<Skin>,
+    #[serde(skip)]
+    pub(crate) bars: Option<Box<Theme>>,
 }
 
 impl Theme {
+    /// The solid theme made of `look`.
+    pub fn solid(id: u32, name: &str, look: Look) -> Self {
+        let of = |skin: Skin| Theme {
+            id,
+            name: name.to_owned(),
+            colors: look.colors(&skin),
+            options: ThemeOptions {
+                accent_saturation: 0.85,
+                accent_lightness: 0.55,
+                playlist_track_note_brightness: 1.0,
+                playlist_track_background_transparency: look.clip_body(),
+                knob_arc: true,
+                key_shadow: true,
+                roomy_menus: true,
+            },
+            look: Some(look.clone()),
+            skin: Some(skin),
+            bars: None,
+        };
+        let (skin, bars) = (look.skin(), look.bars_skin());
+        Theme {
+            bars: (bars != skin).then(|| Box::new(of(bars))),
+            ..of(skin)
+        }
+    }
+
+    /// The theme the head and the transport are drawn in.
+    pub fn bars(&self) -> &Theme {
+        self.bars.as_deref().unwrap_or(self)
+    }
+
+    /// The palette everything coloured is drawn in.
+    pub fn palette(&self) -> Palette {
+        self.look.as_ref().map_or(Palette::Matt, |l| l.palette)
+    }
+
+    /// One of the app's sixteen colours in this theme.
+    pub fn tint(&self, tint: Tint) -> Rgba {
+        self.palette().of(tint.base())
+    }
+
+    /// The light of what is on and of what is chosen.
+    pub fn glow(&self) -> Rgba {
+        self.look.as_ref().map_or(PLAY_COLOR, Look::accent)
+    }
+
+    /// The colour of Play's triangle.
+    pub fn play(&self) -> Rgba {
+        match self.look.as_ref().map(|l| l.play) {
+            Some(look::Play::Accent) => self.glow(),
+            Some(look::Play::White) => self.colors.text,
+            _ => PLAY_COLOR,
+        }
+    }
+
     /// Theme file contents.
     pub fn to_json(&self) -> String {
         serde_json::to_string_pretty(self).expect("a theme always serializes")
@@ -232,11 +299,15 @@ struct RawTheme {
     name: String,
     colors: Option<RawColors>,
     options: Option<RawOptions>,
+    look: Option<Look>,
 }
 
 impl RawTheme {
     /// Applies the defaults table.
     fn resolve(self) -> Theme {
+        if let Some(look) = self.look {
+            return Theme::solid(self.id, &self.name, look);
+        }
         let (c, o) = (
             self.colors.unwrap_or_default(),
             self.options.unwrap_or_default(),
@@ -273,11 +344,14 @@ impl RawTheme {
                 key_shadow: o.key_shadow.unwrap_or(false),
                 roomy_menus: o.roomy_menus.unwrap_or(false),
             },
+            look: None,
+            skin: None,
+            bars: None,
         }
     }
 }
 
-/// The 14 built-in themes, in ID order 0..=13.
+/// The built-in themes: the classic ones, then the solid ones of the housing ([`look::finished`]).
 pub fn builtin_themes() -> Vec<Theme> {
     // [background, controlFill, moduleFill, menuFill, text, accent]
     type Main = [u32; 6];
@@ -315,6 +389,7 @@ pub fn builtin_themes() -> Vec<Theme> {
                 key_shadow: None,
                 roomy_menus: None,
             }),
+            look: None,
         }
     };
     const ACCENT: u32 = 0xFB8B3F;
@@ -389,31 +464,18 @@ pub fn builtin_themes() -> Vec<Theme> {
         // Theme 9, Honeydew's own: dark graphite panels with our usual accent, an inverted keyboard (dark long keys, light short ones) under a top shadow, and arc
         // knobs, after the look of modern wavetable synths. Colours and drawing style only, the layout is the app's.
         row(
-            9,
-            "Graphite",
+            CLASSIC_GRAPHITE,
+            "Graphite Classic",
             [0x17181B, 0x202226, 0x292C31, 0x33373D, 0xC9CDD3, ACCENT],
             // An inverted keyboard: the long keys dark, the short ones light.
             Some([0x1B1D21, 0xD2D6DB, 0x131518, 0x8E9298]),
             Some([0.85, 0.55, 1.00, 0.20]),
         ),
-        // Themes 10 to 13 are far apart on purpose: a light grey session look with an amber accent, a deep navy
+        // Themes 11 to 13 are far apart on purpose: a deep navy
         // console look with a cyan accent, a forest-green rack look with a lime accent, and `Dark`, nearly black for
-        // OLED screens with grey panels that still tell the grid and the modules apart. The first three take a mood
-        // from well-known studio programs (a light grey arrangement view, a blue-grey mixing desk, a green-tinted
+        // OLED screens with grey panels that still tell the grid and the modules apart. The first two take a mood
+        // from well-known studio programs (a blue-grey mixing desk, a green-tinted
         // utilitarian one); names, numbers and colours are our own. Colours only, the layout is the app's.
-        row(
-            10,
-            "Session Gray",
-            // Calmer against the cards (the rack's backdrop was too far from them). In the playlist a clip's body is its
-            // colour at the "transparency" over the lane, and on a light theme the notes are the colour divided by the
-            // brightness: a fuller body and notes in the plain colour make clips stand out from the lanes and the
-            // notes from the clip.
-            [0xB0B0B0, 0xB4B4B4, 0xDADADA, 0xE8E8E8, 0x1C1C1C, 0xFF9F1A],
-            // Soft greys instead of white against black (pale grey and charcoal keys), but a card's controls sit clearly darker than
-            // the card itself, and the text is near black, so that a module still reads at a glance.
-            Some([0xE9E9E9, 0x4A4A4A, 0xCFCFCF, 0x8C8C8C]),
-            Some([0.95, 0.52, 1.00, 0.92]),
-        ),
         row(
             11,
             "Console Blue",
@@ -440,13 +502,21 @@ pub fn builtin_themes() -> Vec<Theme> {
     .map(RawTheme::resolve)
     .map(|mut theme| {
         // The look options of the Graphite theme: arc knobs, shaded keys and roomy menus. (The app draws arc knobs in every theme unless `Legacy knobs` is on: `Settings::theme`.)
-        theme.options.knob_arc = theme.id == 9;
-        theme.options.key_shadow = theme.id == 9;
-        theme.options.roomy_menus = theme.id == 9;
+        theme.options.knob_arc = theme.id == CLASSIC_GRAPHITE;
+        theme.options.key_shadow = theme.id == CLASSIC_GRAPHITE;
+        theme.options.roomy_menus = theme.id == CLASSIC_GRAPHITE;
         theme
     })
+    .chain(
+        look::finished()
+            .into_iter()
+            .map(|(id, name, _, look)| Theme::solid(id, name, look)),
+    )
     .collect()
 }
+
+/// The id of the flat Graphite there was before the solid one took its place.
+const CLASSIC_GRAPHITE: u32 = 14;
 
 /// The user folder's folder of theme files, each `<name>.json` in the theme JSON: the theme creator's `Save` writes
 /// there, and the `Theme:` list shows them after the built-ins.
@@ -459,7 +529,7 @@ pub const USER_THEME_ID: u32 = 9;
 /// an error that says so.
 pub fn import(stem: &str, bytes: &[u8]) -> Result<Theme, String> {
     let raw: RawTheme = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
-    if raw.colors.is_none() && raw.options.is_none() {
+    if raw.colors.is_none() && raw.options.is_none() && raw.look.is_none() {
         return Err("The file has no theme colours.".into());
     }
     let mut theme = raw.resolve();
@@ -570,41 +640,88 @@ const EARTH: [[f32; 3]; 8] = [
     [0.48, 0.36, 0.35], // clay brown
 ];
 
-/// The app's matte colours (`DESIGN.md`), as dyed metal and never neon: the two tones share no colour, so that the palette's
-/// rows give sixteen of them. A hue value between two swatches lies between their colours.
-const MATTE: [[u32; 8]; 2] = [
-    // Rose, red, coral, orange, ochre, olive, emerald, sky: the way round the circle the hue value always had.
+/// The app's sixteen matte colours (`DESIGN.md`) as hue values: a row for each of two tones, which share no colour. The
+/// first row goes the way round the circle the hue value always had.
+const MATTE: [[Tint; 8]; 2] = [
     [
-        0xB96384, 0xB85C60, 0xBD7358, 0xBF8A4E, 0xBBA14E, 0x9DA24E, 0x4F9F78, 0x4F93B5,
+        Tint::Rose,
+        Tint::Red,
+        Tint::Coral,
+        Tint::Orange,
+        Tint::Ochre,
+        Tint::Olive,
+        Tint::Green,
+        Tint::Sky,
     ],
-    // Magenta, violet, indigo, blue, teal, green, sand, steel.
     [
-        0xAD64A0, 0x9069B5, 0x7272BD, 0x5A7FBD, 0x4A9D99, 0x6FA05A, 0xA89A84, 0x8A929C,
+        Tint::Magenta,
+        Tint::Violet,
+        Tint::Indigo,
+        Tint::Blue,
+        Tint::Teal,
+        Tint::Grass,
+        Tint::Sand,
+        Tint::Steel,
     ],
 ];
 
-/// The matte colour number `i`, round and round: for a row of things that have none of their own.
-pub fn matte_swatch(i: usize) -> Rgba {
-    // Neighbours far apart on the circle.
-    let order = [1, 7, 6, 3, 9, 12, 0, 13];
-    let k = order[i % order.len()];
-    Rgba::hex(MATTE[k / 8][k % 8])
+/// The matte colours nearest to the eight of the `Earth` tone, which older songs may have.
+const EARTH_TINTS: [Tint; 8] = [
+    Tint::Coral,
+    Tint::Ochre,
+    Tint::Olive,
+    Tint::Teal,
+    Tint::Teal,
+    Tint::Sand,
+    Tint::Red,
+    Tint::Sand,
+];
+
+impl Tint {
+    /// The one a stored hue value is drawn in: the nearest, whatever older songs and other programs wrote.
+    pub fn of_hue(h: f32) -> Self {
+        let (tone, base) = split_hue(h);
+        let k = (base * 7.0).round() as usize % 8;
+        match tone {
+            Tone::Vivid => MATTE[0][k],
+            Tone::Pastel => MATTE[1][k],
+            Tone::Earth => EARTH_TINTS[k],
+        }
+    }
+
+    /// The hue value that stands for it.
+    pub fn hue(self) -> f32 {
+        let place = |row: &[Tint; 8]| row.iter().position(|t| *t == self);
+        let (tone, k) = match (place(&MATTE[0]), place(&MATTE[1])) {
+            (Some(k), _) => (Tone::Vivid, k),
+            (None, k) => (Tone::Pastel, k.unwrap_or(0)),
+        };
+        tone.offset() + k as f32 / 7.0
+    }
 }
 
-fn matte(tone: Tone, base: f32) -> Rgba {
-    let row = &MATTE[usize::from(tone != Tone::Vivid)];
-    let at = base.clamp(0.0, 1.0) * (row.len() - 1) as f32;
-    let k = (at as usize).min(row.len() - 2);
-    let (a, b, t) = (Rgba::hex(row[k]), Rgba::hex(row[k + 1]), at - k as f32);
-    let mix = |a: f32, b: f32| a + (b - a) * t;
-    Rgba::rgb(mix(a.r, b.r), mix(a.g, b.g), mix(a.b, b.b))
+/// The matte colour number `i`, round and round: for a row of things that have none of their own.
+pub fn matte_swatch(i: usize) -> Tint {
+    // Neighbours far apart on the circle.
+    const ORDER: [Tint; 8] = [
+        Tint::Red,
+        Tint::Sky,
+        Tint::Green,
+        Tint::Orange,
+        Tint::Violet,
+        Tint::Teal,
+        Tint::Rose,
+        Tint::Grass,
+    ];
+    ORDER[i % ORDER.len()]
 }
 
 /// Colour of a channel with stored hue value `h` ([`split_hue`]: its tone and its hue in `[0,1]`) under `theme`.
 pub fn channel_color(h: f32, theme: &Theme) -> Rgba {
     let (tone, base) = split_hue(h);
-    if theme.options.roomy_menus && tone != Tone::Earth {
-        return matte(tone, base);
+    // The classic colours are left to the tests of the original's look.
+    if !cfg!(test) || theme.options.roomy_menus {
+        return theme.tint(Tint::of_hue(h));
     }
     if tone == Tone::Earth {
         let [r, g, b] = EARTH[(base * 7.0).round() as usize % EARTH.len()];

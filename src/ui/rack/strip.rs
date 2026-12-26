@@ -21,7 +21,7 @@ const FONT: u8 = 9;
 pub(super) struct Tab {
     pub id: i32,
     pub name: String,
-    pub type_id: u16,
+    pub sign: super::glyph::Sign,
     pub enabled: bool,
     /// Its card is on screen.
     pub shown: bool,
@@ -140,7 +140,7 @@ pub(super) fn trough(ui: &Ui, cx: &UiCtx, room: Rect, n: usize) -> Rect {
     seat.shrink2(vec2(m.u(0.06), 0.0))
 }
 
-/// Draws the strip in `area`, in `light`, and returns what was tapped; `plain` in the housing, whose keys have no icon.
+/// Draws the strip in `area`, in `light`, and returns what was tapped; `plain` in the housing, whose keys are smaller.
 pub(super) fn show(
     ui: &mut Ui,
     cx: &UiCtx,
@@ -151,7 +151,7 @@ pub(super) fn show(
     (light, plain): (Color32, bool),
 ) -> Option<Tap> {
     let m = cx.m;
-    let (rects, at, max) = places(area, m, tabs.len(), active, slid.offset_for(active));
+    let (rects, ..) = places(area, m, tabs.len(), active, slid.offset_for(active));
     let mut tapped = None;
     let painter = ui.painter_at(area);
     let id = |k: i32| -> Id { ui.id().with(("rack strip", k)) };
@@ -176,17 +176,12 @@ pub(super) fn show(
             (false, true) => 0.62,
         };
         let color = gear::key_ink(cx, (tab.shown && tab.enabled).then_some(light), strength);
-        if plain {
-            let room = key.shrink2(vec2(m.u(0.14), 0.0));
-            let centre = Align2::CENTER_CENTER;
-            gear::label(&painter, cx, room, centre, &tab.name, FONT, color);
-            continue;
-        }
+        let half = m.u(if plain { 0.42 } else { 0.45 });
         let icon = Rect::from_center_size(
-            pos2(key.left() + m.u(0.62), key.center().y),
-            vec2(m.u(0.9), m.u(0.9)),
+            pos2(key.left() + half + m.u(0.16), key.center().y),
+            vec2(2.0 * half, 2.0 * half),
         );
-        super::glyph::paint(&painter, m, icon, m.u(0.72), tab.type_id, color);
+        super::glyph::paint(&painter, cx, (icon, 1.8 * half), tab.sign, tab.enabled);
         let room = Rect::from_x_y_ranges(
             icon.right() + m.u(0.08)..=key.right() - m.u(0.12),
             key.y_range(),
@@ -212,15 +207,6 @@ pub(super) fn show(
             let stroke = Stroke::new(m.t() * 0.8, gear::ink(cx, 0.75));
             painter.line_segment([c - vec2(arm, 0.0), c + vec2(arm, 0.0)], stroke);
             painter.line_segment([c - vec2(0.0, arm), c + vec2(0.0, arm)], stroke);
-        }
-    }
-    // A name that goes on past an end fades out there, over a short way and never to black (owner, 26.12.).
-    for (more, edge, dir) in [
-        (at > 0.5, area.left(), 1.0),
-        (at < max - 0.5, area.right(), -1.0),
-    ] {
-        if more {
-            gear::fade_soft(&painter, cx, edge, dir * m.u(0.35), area.y_range());
         }
     }
     tapped

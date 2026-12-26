@@ -2186,7 +2186,7 @@ impl SidePanel {
                             if playing {
                                 let at = pos2(end.right() - m.u(0.35), rect.center().y);
                                 let icon = Rect::from_center_size(at, vec2(m.u(1.0), m.u(1.0)));
-                                let green = crate::theme::PLAY_COLOR.to_color32();
+                                let green = crate::ui::widgets::gear::light(cx);
                                 draw_icon(&painter, icon, IconId::Play, green, 0.75, m);
                                 end.max.x -= m.u(1.1);
                             }

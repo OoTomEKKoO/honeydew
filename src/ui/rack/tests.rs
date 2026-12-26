@@ -92,7 +92,7 @@ fn instruments_take_the_card_heights_of_their_table() {
         (33, "Slicer", BLOCK),
         (39, "3x Osc", BLOCK),
         (52, "SoundFont Player", BLOCK),
-        (1011, "Wavetable Osc", DOUBLE_BLOCK),
+        (1011, "Wavetable Osc", BLOCK),
         (1017, "Sting", DOUBLE_BLOCK),
     ];
     for (id, name, height) in table {

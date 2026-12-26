@@ -70,7 +70,7 @@ use crate::ui::scroller::{self, Axis, Scroller, Y, Zones};
 use crate::ui::widgets::{self, Button, Control, ParamMenu};
 use crate::ui::{UiCtx, focus_lost, housing};
 
-mod glyph;
+pub(crate) mod glyph;
 pub(crate) mod lemon_card;
 mod plugin_card;
 mod strip;
@@ -198,8 +198,9 @@ pub fn ui_height(type_id: u16) -> Option<f32> {
         | ott::OTT
         | trance_gate::TRANCE_GATE => BLOCK,
         snake::SNAKE => crate::panels::BLOCK,
-        // A sequencer or a wavetable over a whole block of controls.
-        wavetable_osc::WAVETABLE_OSC | sting::STING => DOUBLE_BLOCK,
+        // A sequencer over a whole block of controls.
+        sting::STING => DOUBLE_BLOCK,
+        wavetable_osc::WAVETABLE_OSC => BLOCK,
         _ => return None,
     })
 }
@@ -2621,7 +2622,7 @@ impl RackPanel {
                     true => module.title().to_owned(),
                     false => module_name(module.type_id).to_owned(),
                 },
-                type_id: module.type_id,
+                sign: glyph::of(module),
                 enabled: module.params.first().is_none_or(|&v| v >= 0.5),
                 shown,
             })
@@ -2642,6 +2643,15 @@ impl RackPanel {
             Some(strip::Tap::Go(i)) => {
                 crate::haptics::fine(ui.ctx());
                 self.nav_to(i, &tops, max_scroll);
+                // Asked for from the mixer it stands there from the start.
+                if tapped.is_none()
+                    && let Some(at) = self.nav_glide.take()
+                {
+                    self.scroll = at;
+                    self.scroller.halt();
+                    (self.snap_free, self.snap_written, self.snap_index) = (at, at, None);
+                    ui.ctx().request_repaint();
+                }
                 self.nav_flash = (tabs.get(i)).map(|tab| (tab.id, ui.input(|i| i.time)));
             }
             Some(strip::Tap::Fold(i)) => {
@@ -3381,8 +3391,13 @@ impl RackPanel {
             ..icon_button(base.with("icon"), icon, module_icon(module.type_id))
         };
         let mut r = widgets::button(ui, cx, &b, true);
-        let color = widgets::gear::ink(cx, if running { 1.0 } else { 0.45 });
-        glyph::paint(ui.painter(), m, icon, m.u(0.9), module.type_id, color);
+        glyph::paint(
+            ui.painter(),
+            cx,
+            (icon, m.u(1.02)),
+            glyph::of(module),
+            running,
+        );
         // The dialog opens on a tap, a long press (mouse or touch) or a secondary click. Issue #68: an
         // instrument's level popup on a tap too, as an effect's.
         let long = gesture::long_press(ui, &mut r, m);

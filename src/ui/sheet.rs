@@ -15,8 +15,6 @@ use crate::ui::popup::{self, NOTE, PopupItem, PopupResult};
 use crate::ui::widgets::gear;
 use crate::ui::{UiCtx, anim, focus};
 
-/// The light of what is on and of a plain key's icon.
-pub(crate) const LIGHT: Color32 = Color32::from_rgb(0x4f, 0xbf, 0x95);
 /// Lanes and what goes in and out of them.
 const LANES: Color32 = Color32::from_rgb(0x58, 0x92, 0xc4);
 /// Deletes.
@@ -471,19 +469,19 @@ fn entry<T>(ui: &Ui, cx: &UiCtx, cell: Rect, item: &PopupItem<T>, down: bool) {
         painter.multiply_opacity(0.35);
     }
     if item.current || down {
-        gear::raised(&painter, cx, cell, item.current.then_some(LIGHT));
+        gear::raised(&painter, cx, cell, item.current.then_some(gear::light(cx)));
     } else {
         gear::glass(&painter, cx, cell, m.u(0.2));
     }
     let ink = match (item.danger, item.current || down) {
         (true, _) => DANGER,
-        (false, true) => gear::key_ink(cx, item.current.then_some(LIGHT), 1.0),
+        (false, true) => gear::key_ink(cx, item.current.then_some(gear::light(cx)), 1.0),
         (false, false) => gear::ink(cx, 0.8),
     };
     let mut text = cell.shrink2(vec2(m.u(0.35), m.u(0.1)));
     if item.dot {
         let at = pos2(text.right() - m.u(0.08), text.center().y);
-        painter.circle_filled(at, m.u(0.1), LIGHT);
+        painter.circle_filled(at, m.u(0.1), gear::light(cx));
         text.max.x -= m.u(0.3);
     }
     gear::label(
@@ -569,7 +567,7 @@ pub(crate) fn actions<T: Copy>(
             let light = match (item.danger, item.col) {
                 (true, _) => DANGER,
                 (_, 1) => LANES,
-                _ => LIGHT,
+                _ => gear::light(cx),
             };
             let face = if down { cell.shrink(m.u(0.04)) } else { cell };
             gear::raised(&painter, cx, face, None);
@@ -652,10 +650,10 @@ pub(crate) fn answers(
         let down = response.is_pointer_button_down_on();
         let face = if down { key.shrink(m.u(0.05)) } else { key };
         let safe = i + 1 == labels.len() && !danger;
-        gear::raised(ui.painter(), cx, face, safe.then_some(LIGHT));
+        gear::raised(ui.painter(), cx, face, safe.then_some(gear::light(cx)));
         let ink = match danger {
             true => DANGER,
-            false => gear::key_ink(cx, safe.then_some(LIGHT), 0.95),
+            false => gear::key_ink(cx, safe.then_some(gear::light(cx)), 0.95),
         };
         let text = face.shrink2(vec2(m.u(0.2), 0.0));
         gear::label(

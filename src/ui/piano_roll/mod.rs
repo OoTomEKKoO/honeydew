@@ -186,7 +186,7 @@ pub(crate) const GENERATE_PAGE: usize = deck::GENERATE;
 /// The height the roll opens at with its block, in U: some eighteen rows and the whole page.
 pub(crate) const BLOCK_FIT: f32 = 22.0;
 /// In the housing the roll opens on so many tones, each a finger high (in U); notes further apart get up to an octave.
-pub(crate) const HOUSED_ROWS: f32 = 9.0;
+pub(crate) const HOUSED_ROWS: f32 = 8.0;
 pub(crate) const HOUSED_ROW_U: f32 = 2.05;
 const ROW_U_RANGE: [f32; 2] = [1.0 / 16.0, 4.0];
 /// The rows an empty clip opens with, and how low they may get for it, in U.
@@ -1268,6 +1268,7 @@ impl PianoRoll {
             self.beat_u = beat_u.clamp(BEAT_U_RANGE[0], BEAT_U_RANGE[1]);
             let rows = if few { HOUSED_ROWS } else { EMPTY_ROWS };
             let row_u = (grid.height() / (rows * u)).max(EMPTY_ROW_U);
+            let row_u = if few { row_u.min(HOUSED_ROW_U) } else { row_u };
             self.row_u = row_u.clamp(ROW_U_RANGE[0], ROW_U_RANGE[1]);
             return self.initial_scroll(song, grid, u);
         }
@@ -1289,6 +1290,8 @@ impl PianoRoll {
             false => span.max(12.0),
         };
         let row_u = grid.height() / (span * u);
+        // A taller editor shows more tones, not taller ones.
+        let row_u = if few { row_u.min(HOUSED_ROW_U) } else { row_u };
         self.row_u = row_u.clamp(ROW_U_RANGE[0], ROW_U_RANGE[1]);
         let row_h = self.row_u * u;
         // The view's middle is the notes' middle.

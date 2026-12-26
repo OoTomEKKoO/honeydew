@@ -380,7 +380,7 @@ impl TempoEditor {
                 let key_id = id.with(["metronome", "TAP"][k]);
                 let key = crate::ui::focus::interact(ui, slot, key_id, Sense::click());
                 crate::haptics::pressed(ui.ctx(), &key, crate::haptics::Kind::Key);
-                let light = crate::theme::PLAY_COLOR.to_color32();
+                let light = crate::ui::widgets::gear::light(cx);
                 gear::key_face(ui, cx, &key, slot, (on, light));
                 let ink = gear::key_ink(cx, on.then_some(light), 0.85);
                 let mid = Align2::CENTER_CENTER;

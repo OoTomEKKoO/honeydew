@@ -57,6 +57,18 @@ impl Block {
         self.frame.opened();
     }
 
+    /// The housing's part of a frame: the page moves toward its height, at most `goal` ([`Deck::goal`]).
+    pub fn tick(
+        &mut self,
+        ctx: &eframe::egui::Context,
+        goal: f32,
+        editor: Rect,
+        m: &Metrics,
+    ) -> bool {
+        self.frame.goal = Some(goal);
+        self.frame.on && !self.frame.side && self.frame.tick(ctx, editor, m)
+    }
+
     /// How tall its page stands now, in points.
     pub fn page_h(&self) -> f32 {
         self.frame.page_h()

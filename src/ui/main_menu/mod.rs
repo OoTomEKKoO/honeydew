@@ -470,7 +470,7 @@ impl MainMenu {
             }
             let current = tab == self.tab || (tab, self.tab) == (Tab::Settings, Tab::ThemeCreator);
             if rail && (current || response.is_pointer_button_down_on()) {
-                let light = current.then_some(crate::ui::sheet::LIGHT);
+                let light = current.then_some(crate::ui::widgets::gear::light(cx));
                 let key = cell.shrink(m.u(0.07));
                 crate::ui::widgets::gear::raised(painter, cx, key, light);
             } else if response.is_pointer_button_down_on() {
@@ -485,9 +485,11 @@ impl MainMenu {
                 tab.label(),
                 font.clone(),
                 match rail && current {
-                    true => {
-                        crate::ui::widgets::gear::key_ink(cx, Some(crate::ui::sheet::LIGHT), 1.0)
-                    }
+                    true => crate::ui::widgets::gear::key_ink(
+                        cx,
+                        Some(crate::ui::widgets::gear::light(cx)),
+                        1.0,
+                    ),
                     false => text,
                 },
                 TAB_TAIL_K,

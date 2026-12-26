@@ -525,7 +525,7 @@ impl SampleStrip {
         let window = Rect::from_min_max(name.min, wave.max).expand2(vec2(m.u(0.35), m.u(0.12)));
         gear::glass(painter, cx, window, m.u(0.24));
         gear::raised(painter, cx, play, None);
-        let green = crate::theme::PLAY_COLOR.to_color32().gamma_multiply(0.35);
+        let green = crate::ui::widgets::gear::light(cx).gamma_multiply(0.35);
         draw_icon(painter, play, IconId::Play, green, 1.0, m);
         let mid = Align2::CENTER_CENTER;
         let quiet = gear::ink(cx, 0.4);
@@ -544,7 +544,7 @@ impl SampleStrip {
         let look = crate::ui::sheet::styled(cx);
         // A sample's own light: its category's.
         let light = crate::ui::sample_tags::tag_of(&self.name).map_or(
-            crate::ui::sheet::LIGHT,
+            crate::ui::widgets::gear::light(cx),
             crate::ui::modules_browser::tag_color,
         );
         if look {
@@ -598,7 +598,7 @@ impl SampleStrip {
         } else {
             IconId::Play
         };
-        let green = crate::theme::PLAY_COLOR.to_color32();
+        let green = crate::ui::widgets::gear::light(cx);
         let sign = if look { green } else { text };
         draw_icon(&painter, play, icon, sign, 1.0, m);
 
