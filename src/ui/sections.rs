@@ -3,7 +3,7 @@
 //! tap on it opens its dialog ([`crate::ui::views::section_settings`]) and a tap beside them makes a new one. The ruler's
 //! region menu ends with `Section…`, which makes the range's section ([`crate::song::Song::section_at`]).
 
-use eframe::egui::{Align2, Id, Pos2, Rangef, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
+use eframe::egui::{Align2, Color32, Id, Pos2, Rangef, Rect, Sense, Stroke, StrokeKind, Ui, vec2};
 
 use crate::haptics::Kind;
 use crate::song::Section;
@@ -44,6 +44,10 @@ pub fn tint(
     sections: &[Section],
     cx: &UiCtx,
 ) {
+    // In the app's look the parts sit in their own row alone.
+    if crate::ui::sheet::styled(cx) {
+        return;
+    }
     let (painter, px) = (ui.painter_at(grid), 1.0 / cx.m.ppp());
     for s in sections {
         let color = channel_color(s.hue, cx.theme).to_color32();
@@ -258,27 +262,23 @@ impl PartsRow {
             if !field.is_positive() {
                 continue;
             }
-            let round = m.u(0.17);
-            let (body, edge) = match up {
-                Some(_) => (0.46, 1.0),
-                None => (0.22, 0.6),
-            };
-            if up.is_some() {
-                gear::glow(&painter, field, round, m.u(0.12), color);
-            }
-            let tone = |t: f32| gear::mix(gear::shade(cx, t), color, body);
-            gear::slab(&painter, field, round, tone(0.12), tone(-0.06));
-            let line = Stroke::new(1.0 / m.ppp(), color.gamma_multiply(edge));
+            // A small metal plate with its colour at its left edge; under a finger it is raised.
+            let round = m.u(0.09);
+            let tone = if up.is_some() { 0.2 } else { 0.0 };
+            gear::slab(
+                &painter,
+                field,
+                round,
+                gear::shade(cx, tone + 0.03),
+                gear::shade(cx, tone - 0.05),
+            );
+            let line = Stroke::new(1.0 / m.ppp(), Color32::from_white_alpha(18));
             painter.rect_stroke(field, round, line, StrokeKind::Inside);
-            // What the view shows of it holds its lamp, its name, and its length where there is room for it.
+            let edge = field.with_max_x((field.left() + m.u(0.12)).min(field.right()));
+            painter.rect_filled(edge, round.min(edge.width() / 2.0), color);
+            // What the view shows of it holds its name, and its length where there is room for it.
             let seen = field.intersect(strip).shrink2(vec2(m.u(0.14), 0.0));
-            let lamp = pos2(seen.left() + m.u(0.09), seen.center().y);
-            let mut room = seen;
-            if seen.width() > m.u(1.0) {
-                painter.circle_filled(lamp, m.u(0.15), color.gamma_multiply(0.28));
-                painter.circle_filled(lamp, m.u(0.085), color);
-                room.min.x += m.u(0.32);
-            }
+            let mut room = seen.with_min_x((seen.left() + m.u(0.14)).min(seen.right()));
             if seen.width() > m.u(3.2) {
                 let at = room.with_min_x(room.right() - m.u(0.9));
                 let quiet = gear::ink(cx, 0.55);

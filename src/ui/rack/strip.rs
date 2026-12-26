@@ -40,15 +40,61 @@ pub(super) enum Tap {
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(super) struct Slid {
     offset: Option<(f32, usize)>,
+    /// Let go, the names glide on to where one of them starts at the strip's edge.
+    glide: Option<f32>,
     /// The running drag goes along the strip, not up or down.
     pub along: bool,
 }
 
 impl Slid {
     /// The hand moved the names by `dx` points on a strip of `n` modules in `area`.
-    pub fn slide(&mut self, area: Rect, m: &Metrics, n: usize, active: usize, dx: f32) {
-        let (_, at, max) = places(area, m, n, active, self.offset_for(active));
-        self.offset = Some(((at - dx).clamp(0.0, max), active));
+    /// Whether another name came to the edge, and whether the strip came to its end.
+    pub fn slide(
+        &mut self,
+        area: Rect,
+        m: &Metrics,
+        n: usize,
+        active: usize,
+        dx: f32,
+    ) -> (bool, bool) {
+        let (rects, at, max) = places(area, m, n, active, self.offset_for(active));
+        let to = (at - dx).clamp(0.0, max);
+        self.offset = Some((to, active));
+        self.glide = None;
+        let wide = rects[0].width();
+        let name = |x: f32| (x / wide).round();
+        let end = |x: f32| x <= 0.0 || x >= max;
+        (name(at) != name(to), !end(at) && end(to))
+    }
+
+    /// The hand let go: the names go on to the nearest place where one starts at the edge, a flick of `speed` points a
+    /// second to one farther on.
+    pub fn let_go(&mut self, area: Rect, m: &Metrics, n: usize, active: usize, speed: f32) {
+        let (rects, at, max) = places(area, m, n, active, self.offset_for(active));
+        let wide = rects[0].width();
+        let aim = at - 0.12 * speed;
+        let to = (aim / wide).round() * wide;
+        // The end is a place of its own: the last names and the `+` show whole there.
+        let to = if (max - aim).abs() < (to - aim).abs() || to > max {
+            max
+        } else {
+            to
+        };
+        self.glide = Some(to.clamp(0.0, max));
+    }
+
+    /// A frame of the glide, the share `k` of the way: whether it goes on, and whether it arrived just now.
+    pub fn glide(&mut self, k: f32) -> (bool, bool) {
+        let (Some(to), Some((at, _))) = (self.glide, self.offset.as_mut()) else {
+            return (false, false);
+        };
+        *at += (to - *at) * k;
+        if (to - *at).abs() > 0.5 {
+            return (true, false);
+        }
+        *at = to;
+        self.glide = None;
+        (false, true)
     }
 
     fn offset_for(&self, active: usize) -> Option<f32> {
@@ -80,11 +126,16 @@ fn places(
     (rects, at, max)
 }
 
-/// The housing's trough for `n` names in `room`, as wide as they need: the area they lie in.
+/// The housing's trough for `n` names in `room`: as wide as they need.
+pub(super) fn seat(m: &Metrics, room: Rect, n: usize) -> Rect {
+    let wide = m.u(MAX_TAB * n as f32 + PLUS + 0.16);
+    room.with_max_x(room.right().min(room.left() + wide))
+}
+
+/// Draws [`seat`]'s trough: the area the names lie in.
 pub(super) fn trough(ui: &Ui, cx: &UiCtx, room: Rect, n: usize) -> Rect {
     let m = cx.m;
-    let wide = m.u(MAX_TAB * n as f32 + PLUS + 0.16);
-    let seat = room.with_max_x(room.right().min(room.left() + wide));
+    let seat = seat(m, room, n);
     gear::glass(ui.painter(), cx, seat, m.u(0.24));
     seat.shrink2(vec2(m.u(0.06), 0.0))
 }
@@ -210,8 +261,18 @@ mod tests {
         assert!((rects[12].right() - area.right()).abs() < 0.01);
         // A hand's slide stays until another module is the active one.
         let mut slid = Slid::default();
-        slid.slide(area, &m, 12, 0, -m.u(4.0));
+        assert_eq!(slid.slide(area, &m, 12, 0, -m.u(4.0)), (true, false));
         assert_eq!(slid.offset_for(0), Some(m.u(4.0)));
         assert_eq!(slid.offset_for(3), None);
+        // Let go, it glides on to where a name starts, and to the end when that is near.
+        slid.let_go(area, &m, 12, 0, 0.0);
+        while slid.glide(0.4).0 {}
+        assert!((slid.offset_for(0).unwrap() - m.u(MIN_TAB)).abs() < 0.01);
+        assert_eq!(slid.slide(area, &m, 12, 0, -m.u(90.0)), (true, true));
+        slid.slide(area, &m, 12, 0, m.u(0.4));
+        slid.let_go(area, &m, 12, 0, 0.0);
+        while slid.glide(0.4).0 {}
+        let (.., max) = places(area, &m, 12, 0, None);
+        assert!((slid.offset_for(0).unwrap() - max).abs() < 0.01);
     }
 }

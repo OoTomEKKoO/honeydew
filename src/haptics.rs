@@ -160,6 +160,23 @@ pub fn step(ctx: &Context, stop: bool) {
     play(ctx, if stop { Kind::Detent } else { Kind::Tick });
 }
 
+/// A tick for every `every` points that a finger moves what `id` scrolls, `pos` being how far it is: the rows going by are
+/// felt as on a geared wheel. Whatever moves on by itself after the finger is silent.
+pub fn notch(ctx: &Context, id: Id, pos: f32, every: f32) {
+    if every <= 0.0 {
+        return;
+    }
+    let id = id.with("haptics notch");
+    let at = (pos / every).round() as i32;
+    let was = ctx.data(|d| d.get_temp::<i32>(id));
+    if was != Some(at) {
+        ctx.data_mut(|d| d.insert_temp(id, at));
+        if was.is_some() && ctx.input(|i| i.pointer.any_down()) {
+            play(ctx, Kind::Tick);
+        }
+    }
+}
+
 /// A switch turned to `on`.
 pub fn toggle(ctx: &Context, on: bool) {
     play(ctx, if on { Kind::On } else { Kind::Off });

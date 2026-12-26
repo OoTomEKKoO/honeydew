@@ -203,6 +203,7 @@ impl HoneydewApp {
                 | Ctl::SlicePitch
                 | Ctl::SliceRepeat
                 | Ctl::SliceDecay
+                | Ctl::SliceFade
         );
         if !ours {
             return false;
@@ -241,6 +242,12 @@ impl HoneydewApp {
                 tools.cut(&mut edit, end);
             }
             Ctl::Sens => touched = edit.tighten > 0.0 || edit.swing > 0.0,
+            // `FADE` without a picked slice is every slice's.
+            Ctl::SliceFade if tools.picked.is_none() => {
+                for s in &mut edit.slices {
+                    sample_row::set_slice(s, ctl, v);
+                }
+            }
             _ => {
                 let picked = tools.picked.and_then(|i| edit.slices.get_mut(i));
                 touched = picked.is_some_and(|s| sample_row::set_slice(s, ctl, v));
@@ -277,9 +284,9 @@ impl HoneydewApp {
             }
             return;
         }
-        // `MODE` is on the clip's own page too.
+        // `MODE` is on every page, and cuts nothing on the slices'.
         let mode = (ctl == Ctl::Mode).then_some(Tool::Warp);
-        let Some(tool) = self.tool(key).or(mode) else {
+        let Some(tool) = mode.or(self.tool(key)) else {
             return;
         };
         let (end, bar) = (w.wave.end(), f64::from(self.song.time_sig.bar_beats()));

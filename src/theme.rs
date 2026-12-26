@@ -14,8 +14,10 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 pub const RECORD_COLOR: Rgba = Rgba::hex(0xFF0000);
 /// Fixed colour of the loop in every ruler, the owner's yellow (`DESIGN.md`).
 pub const LOOP_COLOR: Rgba = Rgba::hex(0xDCAE4C);
-/// Fixed colour Play's triangle glows in.
-pub const PLAY_COLOR: Rgba = Rgba::hex(0x3FE08A);
+/// Fixed colour of Play's triangle.
+pub const PLAY_COLOR: Rgba = Rgba::hex(0x4FBF95);
+/// The record colour on the app's own metal: matte as every other colour there.
+pub const RECORD_MATTE: Rgba = Rgba::hex(0xCF5450);
 /// Alpha of disabled items and controls: shown in place, dimmed and inert.
 pub const DISABLED_ALPHA: f32 = 0.3;
 /// Fixed fully transparent colour, `#00000000`.
@@ -568,9 +570,42 @@ const EARTH: [[f32; 3]; 8] = [
     [0.48, 0.36, 0.35], // clay brown
 ];
 
+/// The app's matte colours (`DESIGN.md`), as dyed metal and never neon: the two tones share no colour, so that the palette's
+/// rows give sixteen of them. A hue value between two swatches lies between their colours.
+const MATTE: [[u32; 8]; 2] = [
+    // Rose, red, coral, orange, ochre, olive, emerald, sky: the way round the circle the hue value always had.
+    [
+        0xB96384, 0xB85C60, 0xBD7358, 0xBF8A4E, 0xBBA14E, 0x9DA24E, 0x4F9F78, 0x4F93B5,
+    ],
+    // Magenta, violet, indigo, blue, teal, green, sand, steel.
+    [
+        0xAD64A0, 0x9069B5, 0x7272BD, 0x5A7FBD, 0x4A9D99, 0x6FA05A, 0xA89A84, 0x8A929C,
+    ],
+];
+
+/// The matte colour number `i`, round and round: for a row of things that have none of their own.
+pub fn matte_swatch(i: usize) -> Rgba {
+    // Neighbours far apart on the circle.
+    let order = [1, 7, 6, 3, 9, 12, 0, 13];
+    let k = order[i % order.len()];
+    Rgba::hex(MATTE[k / 8][k % 8])
+}
+
+fn matte(tone: Tone, base: f32) -> Rgba {
+    let row = &MATTE[usize::from(tone != Tone::Vivid)];
+    let at = base.clamp(0.0, 1.0) * (row.len() - 1) as f32;
+    let k = (at as usize).min(row.len() - 2);
+    let (a, b, t) = (Rgba::hex(row[k]), Rgba::hex(row[k + 1]), at - k as f32);
+    let mix = |a: f32, b: f32| a + (b - a) * t;
+    Rgba::rgb(mix(a.r, b.r), mix(a.g, b.g), mix(a.b, b.b))
+}
+
 /// Colour of a channel with stored hue value `h` ([`split_hue`]: its tone and its hue in `[0,1]`) under `theme`.
 pub fn channel_color(h: f32, theme: &Theme) -> Rgba {
     let (tone, base) = split_hue(h);
+    if theme.options.roomy_menus && tone != Tone::Earth {
+        return matte(tone, base);
+    }
     if tone == Tone::Earth {
         let [r, g, b] = EARTH[(base * 7.0).round() as usize % EARTH.len()];
         return Rgba::rgb(r, g, b);

@@ -168,6 +168,18 @@ fn shorter(place: &str) -> &str {
 }
 
 impl<'a> Item<'a> {
+    /// The folder it is, which can have a star.
+    fn folder_path(self) -> Option<&'a Path> {
+        match self {
+            Item::MyFiles(path) => path,
+            Item::Extra(extra) => extra.path.as_deref(),
+            Item::Entry(e) | Item::Found(Found { entry: e, .. }) => {
+                e.is_folder.then_some(e.path.as_path())
+            }
+            Item::Default | Item::Bin(_) => None,
+        }
+    }
+
     fn name(self) -> &'a str {
         match self {
             Self::MyFiles(_) => MY_FILES,
@@ -224,6 +236,10 @@ enum Go {
     Open(SongEntry),
     /// A found folder: these folders, outermost first, then the search ends.
     Into(Vec<SongEntry>),
+    /// A favourite folder, wherever it lies: the folders down to it.
+    Favorite(PathBuf),
+    /// A folder's star comes or goes.
+    Star(PathBuf),
     /// Select mode: the row's selection toggles.
     Toggle(PathBuf),
     /// A tap on the header's breadcrumb part: back up to that folder.
@@ -330,6 +346,14 @@ pub struct PresetPicker {
     tag_index: TagIndex,
     /// The folders of `My Samples`: the start page's.
     home: Vec<Found>,
+    /// The folders with a star, by path, in the order they got it, and those of them there are: the start page's
+    /// `FAVORITES`.
+    favorites: Vec<PathBuf>,
+    /// How deep the favourite lies that was opened from the start page: the way back leads there at once.
+    jumped: Option<usize>,
+    starred: Vec<SongEntry>,
+    /// How many sounds lie right in a folder of the start page.
+    counts: Vec<(PathBuf, String)>,
     /// The user's files with the newest first, not by name.
     newest: bool,
     /// The same for one-shots and loops; both kinds of filter narrow the list down together.
@@ -435,6 +459,10 @@ impl PresetPicker {
             tag_on: Vec::new(),
             tag_index: TagIndex::default(),
             home: Vec::new(),
+            favorites: Vec::new(),
+            jumped: None,
+            starred: Vec::new(),
+            counts: Vec::new(),
             newest: false,
             shape_on: Vec::new(),
             my_files,
@@ -816,8 +844,110 @@ impl PresetPicker {
         // A tag the user chose follows its file.
         for (from, to) in &moves {
             self.tag_index.moved(from, to.as_deref());
+            // A star stays on its folder, and on those below one that moves.
+            let follow = |path: PathBuf| match (path.strip_prefix(from), to) {
+                (Err(_), _) => Some(path),
+                (Ok(rest), Some(to)) if rest.as_os_str().is_empty() => Some(to.clone()),
+                (Ok(rest), Some(to)) => Some(to.join(rest)),
+                (Ok(_), None) => None,
+            };
+            let favorites = std::mem::take(&mut self.favorites);
+            self.favorites = favorites.into_iter().filter_map(follow).collect();
         }
         moves
+    }
+
+    /// The favourite folders as the settings have them; the start page lists them anew once they are others.
+    pub fn set_favorites(&mut self, paths: &[String]) {
+        let same = paths.len() == self.favorites.len()
+            && paths
+                .iter()
+                .zip(&self.favorites)
+                .all(|(a, b)| Path::new(a) == b);
+        if !same {
+            self.favorites = paths.iter().map(PathBuf::from).collect();
+            self.listing = None;
+        }
+    }
+
+    /// The favourite folders, if they are no longer the settings' `paths`.
+    pub fn favorites_changed(&self, paths: &[String]) -> Option<Vec<String>> {
+        let now: Vec<String> = (self.favorites.iter())
+            .map(|p| p.to_string_lossy().into_owned())
+            .collect();
+        (now != paths).then_some(now)
+    }
+
+    fn is_favorite(&self, path: &Path) -> bool {
+        self.favorites.iter().any(|f| f == path)
+    }
+
+    /// Gives the folder `path` its star, or takes it. Whether it has one now.
+    fn star(&mut self, path: PathBuf) -> bool {
+        let had = self.is_favorite(&path);
+        if had {
+            self.favorites.retain(|f| *f != path);
+        } else {
+            self.favorites.push(path);
+        }
+        // What the start page lists is read again.
+        if self.folders.is_empty() {
+            self.listing = None;
+        }
+        !had
+    }
+
+    /// Reads what the start page shows: the folders of `My Samples`, the favourites there are and how many sounds each
+    /// holds.
+    fn read_start(&mut self, library: &dyn SongLibrary) {
+        self.home = self.home_folders(library);
+        self.starred = (self.favorites.iter())
+            .filter(|p| content::is_factory(p) || library.exists(p))
+            .map(|p| {
+                let name = (p.file_name()).map_or_else(String::new, |n| n.to_string_lossy().into());
+                let name = match Some(p) == self.my_files.as_ref() {
+                    true => MY_FILES.to_owned(),
+                    false => name,
+                };
+                folder(&name, p)
+            })
+            .collect();
+        let paths = (self.starred.iter().map(|e| &e.path))
+            .chain(self.home.iter().map(|f| &f.entry.path))
+            .chain(self.roots.iter().map(|e| &e.path));
+        let mut counts: Vec<(PathBuf, String)> = Vec::new();
+        for path in paths {
+            if counts.iter().any(|(p, _)| p == path) {
+                continue;
+            }
+            let inside = library.list(Some(path)).unwrap_or_default();
+            let sounds = |e: &&SongEntry| {
+                let ext = e
+                    .path
+                    .extension()
+                    .map(|x| x.to_string_lossy().to_lowercase());
+                !e.is_folder && ext.is_some_and(|x| self.exts.contains(&x.as_str()))
+            };
+            let text = match inside.iter().filter(sounds).count() {
+                0 => match inside.iter().filter(|e| e.is_folder).count() {
+                    0 => String::new(),
+                    1 => "1 folder".to_owned(),
+                    n => format!("{n} folders"),
+                },
+                1 => "1 sound".to_owned(),
+                n => format!("{n} sounds"),
+            };
+            counts.push((path.clone(), text));
+        }
+        self.counts = counts;
+    }
+
+    /// How many sounds lie in the folder `path` of the start page, as it says it.
+    fn count_of(&self, path: &Path) -> Option<&str> {
+        let found = self.counts.iter().find(|(p, _)| p == path);
+        found
+            .map(|(_, text)| text.as_str())
+            .filter(|t| !t.is_empty())
     }
 
     /// The sample strip stops, if it plays (take its plays after).
@@ -888,7 +1018,7 @@ impl PresetPicker {
             self.found = OnceCell::new();
             self.trash = library.trash();
             if self.tags && self.folders.is_empty() {
-                self.home = self.home_folders(&*library);
+                self.read_start(&*library);
             }
             self.listing = Some(match self.folders.last() {
                 Some(folder) => self.read_open(library, &folder.path),
@@ -1056,6 +1186,7 @@ impl PresetPicker {
             rows.into_iter()
                 .map(|item| PanelRow {
                     file: item.audio(),
+                    star: self.tags && item.folder_path().is_some_and(|p| self.is_favorite(p)),
                     accent: tagged(item).map(modules_browser::tag_color),
                     name: item.name(),
                     folder: item.is_folder(),
@@ -1112,6 +1243,9 @@ impl PresetPicker {
             PanelClick::Row(Item::Bin(path)) => Go::Open(folder(RECENTLY_DELETED, path)),
             PanelClick::Row(Item::Default) => Go::Pick(None, Vec::new()),
             PanelClick::Row(Item::Entry(e)) if selecting && !place(e) => Go::Toggle(e.path.clone()),
+            PanelClick::Row(Item::Entry(e)) if start && self.starred.contains(e) => {
+                Go::Favorite(e.path.clone())
+            }
             PanelClick::Row(Item::Entry(e)) if e.is_folder => Go::Open(e.clone()),
             PanelClick::Row(Item::Entry(e)) => Go::Pick(Some(e.path.clone()), Vec::new()),
             PanelClick::Row(Item::Found(f)) if selecting => Go::Toggle(f.entry.path.clone()),
@@ -1124,6 +1258,10 @@ impl PresetPicker {
             }
             PanelClick::Crumb(part) => Go::Crumb(part),
             PanelClick::Drag(item) => drag_out(ctx, item),
+            PanelClick::Star(item) => match item.folder_path() {
+                Some(path) => Go::Star(path.to_owned()),
+                None => Go::Nothing,
+            },
         });
         self.panel = panel;
         match go? {
@@ -1138,6 +1276,11 @@ impl PresetPicker {
             Go::Nothing => return None,
             Go::Back => {
                 self.panel.start_slide(ctx, -1.0);
+                if self.jumped.take_if(|deep| *deep >= self.folders.len())
+                    == Some(self.folders.len())
+                {
+                    self.folders.clear();
+                }
                 drop(self.folders.pop());
                 // Back out of a folder a search led into: the search and its scroll come back.
                 match self.search_return.take() {
@@ -1152,6 +1295,25 @@ impl PresetPicker {
                 self.panel.start_slide(ctx, 1.0);
                 self.search_return = None;
                 self.folders.push(folder);
+            }
+            Go::Favorite(path) => {
+                self.panel.start_slide(ctx, 1.0);
+                self.search_return = None;
+                self.open_to(library, &path);
+                // One no row leads to (a folder of the phone's that is no place of the library's any more) opens as it is.
+                if self.folders.last().is_none_or(|f| f.path != path) {
+                    let name = path.file_name().unwrap_or_default().to_string_lossy();
+                    self.folders = vec![folder(&name, &path)];
+                }
+                self.jumped = Some(self.folders.len());
+            }
+            Go::Star(path) => {
+                let kind = match self.star(path) {
+                    true => crate::haptics::Kind::On,
+                    false => crate::haptics::Kind::Off,
+                };
+                crate::haptics::play(ctx, kind);
+                return None;
             }
             Go::Into(folders) => {
                 self.panel.start_slide(ctx, 1.0);
@@ -2144,11 +2306,13 @@ impl PresetPicker {
             .collect()
     }
 
-    /// The sample browser's start page: `PLACES`, the root's rows and the phone's own folders;
-    /// `MY FOLDERS`, those of `My Samples`.
+    /// The sample browser's start page (`prototypes/midi/65_browser_neu.png`): `FAVORITES`, the folders with a star, as
+    /// drawers two to a line, and `ALL FOLDERS`, everything there is as one cabinet of slim ones: the root's rows, the
+    /// phone's own folders and those of `My Samples`.
     fn start_page(&self) -> Vec<PanelRow<'_, Item<'_>>> {
         let plain = |item: Item<'_>, kind| PanelRow {
             file: None,
+            star: false,
             accent: None,
             name: "",
             folder: item.is_folder(),
@@ -2162,37 +2326,53 @@ impl PresetPicker {
             folder: false,
             ..plain(Item::Default, RowKind::Section)
         };
-        let mut rows = Vec::new();
-        rows.push(head("Places"));
+        let color = |i: usize| crate::theme::matte_swatch(i).to_color32();
+        // A folder has one colour wherever it shows: its name's.
+        let own = |name: &str| {
+            color(
+                name.bytes()
+                    .fold(7, |n: usize, b| n * 31 % 997 + usize::from(b)),
+            )
+        };
+        let mut rows = vec![head("Favorites")];
+        for (i, e) in self.starred.iter().enumerate() {
+            let item = Item::Entry(e);
+            rows.push(PanelRow {
+                name: item.name(),
+                star: true,
+                sub: self.count_of(&e.path),
+                accent: Some(own(&e.name)),
+                ..plain(item, RowKind::Drawer(item, i % 2 == 1))
+            });
+        }
+        if self.starred.is_empty() {
+            rows.push(PanelRow {
+                name: "Hold a folder to keep it here",
+                folder: false,
+                ..plain(Item::Default, RowKind::Note)
+            });
+        }
+        rows.push(head("All folders"));
         let phone = self.roots.iter().map(Item::Entry);
-        for (i, item) in self.rows("").into_iter().chain(phone).enumerate() {
-            use eframe::egui::Color32;
-            let (word, color) = match item {
-                Item::MyFiles(_) => ("Samples, recordings", sheet::LIGHT),
-                Item::Bin(_) => ("Deleted files", sheet::DANGER),
-                Item::Entry(e) if self.roots.contains(e) => {
-                    ("On the phone", Color32::from_rgb(0x4a, 0x9a, 0xe8))
-                }
-                _ => ("Built in", Color32::from_rgb(0xe0, 0xb0, 0x3c)),
+        let home = self.home.iter().map(Item::Found);
+        let all: Vec<Item<'_>> = (self.rows("").into_iter().chain(phone).chain(home)).collect();
+        let last = all.len().saturating_sub(1);
+        for (i, item) in all.into_iter().enumerate() {
+            let (word, accent) = match item {
+                Item::MyFiles(_) => (Some("Samples, recordings"), sheet::LIGHT),
+                Item::Bin(_) => (Some("Deleted files"), sheet::DANGER),
+                Item::Entry(e) if self.roots.contains(e) => (Some("On the phone"), color(7)),
+                Item::Found(f) => (self.count_of(&f.entry.path), own(&f.entry.name)),
+                _ => (Some("Built in"), color(4)),
             };
             rows.push(PanelRow {
                 name: item.name(),
-                sub: Some(word),
-                accent: Some(color),
-                ..plain(item, RowKind::Tile(item, i % 2 == 1))
+                star: item.folder_path().is_some_and(|p| self.is_favorite(p)),
+                sub: word,
+                accent: Some(accent),
+                ..plain(item, RowKind::Shelf(item, (i == 0, i == last)))
             });
         }
-        if !self.home.is_empty() {
-            rows.push(head("My folders"));
-        }
-        rows.extend(self.home.iter().map(|found| {
-            let item = Item::Found(found);
-            PanelRow {
-                name: item.name(),
-                mark: Some(Mark::Folder),
-                ..plain(item, RowKind::Enabled(item))
-            }
-        }));
         rows
     }
 

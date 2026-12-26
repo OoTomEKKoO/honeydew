@@ -33,6 +33,10 @@ use crate::ui::{UiCtx, step_seq, widgets};
 
 /// The clip editor's minimum height, in U.
 const MIN_U: f32 = 3.0;
+/// The least an editor in the housing works in with the playlist over it, and the most its height changes in one frame
+/// while its block opens, in U ([`Split::fit_housed`]).
+const HOUSED_MIN_U: f32 = 9.0;
+const HOUSED_STEP_U: f32 = 3.0;
 /// The gap between them, in device px.
 const GAP_PX: f32 = 4.0;
 /// The close ribbon: its size and bottom corners' radius, in U; how far its touch area reaches past it left, right and
@@ -108,11 +112,19 @@ impl Split {
 
     /// Heads for an editor in the housing `h` points tall ([`Self::fit`]).
     pub fn fit_housed(&mut self, h: f32, view: Rect, m: &Metrics) {
-        let rest = view.height() - h;
-        self.target = match rest >= m.u(PLAYLIST_MIN_U) {
+        // It never fills the view for want of a little room: the playlist keeps its least height, and the editor has the
+        // rest while that is enough to work in.
+        let least = m.u(PLAYLIST_MIN_U);
+        let rest = (view.height() - h).max(least);
+        let (was, settled) = (self.target, self.f == self.target);
+        self.target = match view.height() - rest >= m.u(HOUSED_MIN_U) {
             true => rest / view.height(),
             false => 0.0,
         };
+        // Its block opening under it pushes a standing editor up in one movement with it.
+        if settled && (self.target - was).abs() * view.height() < m.u(HOUSED_STEP_U) {
+            self.f = self.target;
+        }
     }
 
     /// One frame of the split while a clip `editor` shows or not, in a view `height_px` device pixels tall. Returns
@@ -304,7 +316,13 @@ pub fn pull(
         None if end < lo => 0.0,
         None => end / h,
     };
-    crate::haptics::play(ui.ctx(), crate::haptics::Kind::DragEnd);
+    // It falls into its place with a click of its own, unless it stood there already.
+    let falls = home.is_some_and(|at| split.target == at / h && split.f != split.target);
+    let kind = match falls {
+        true => crate::haptics::Kind::Detent,
+        false => crate::haptics::Kind::DragEnd,
+    };
+    crate::haptics::play(ui.ctx(), kind);
     ui.ctx().request_repaint();
     (false, false)
 }

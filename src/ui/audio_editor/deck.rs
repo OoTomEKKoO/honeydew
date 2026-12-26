@@ -7,11 +7,12 @@
 
 use eframe::egui::{Align2, Color32, Id, Painter, Pos2, Rect, Stroke, Ui, pos2, vec2};
 
+use super::tools::slice_level;
 use super::{AudioEditor, LANES, Peaks, Wave};
 use crate::metrics::Metrics;
 use crate::sample_cache::Waveform;
 use crate::song::PPQ;
-use crate::song::points::Point;
+use crate::song::points::{Point, shape_value};
 use crate::ui::UiCtx;
 use crate::ui::automation::geom::Frame;
 use crate::ui::block::{self, Key, Knob};
@@ -72,8 +73,16 @@ impl AudioEditor {
             Page::Clip if name.is_empty() => "No sample".to_owned(),
             Page::Clip => name,
         };
-        self.block
-            .tabs(ui, cx, (id.with("block"), split), &TABS, &label, ink);
+        // `MODE` says how the clip is stretched, whatever is done to it: it has one place on every page (the owner's idea).
+        let mode = match row.page {
+            Page::Warp(w) => w.mode,
+            _ => self.mode.unwrap_or(row.mode),
+        };
+        let field = (!self.desk.side).then(|| Key::of("MODE", mode.name()));
+        let at = (id.with("block"), split);
+        if (self.block).tabs_with(ui, cx, at, &TABS, (&label, field), ink) {
+            self.desk.asked = Some(RowAction::Tap(Ctl::Mode));
+        }
         if self.block.page != page {
             self.lane = match self.block.page {
                 0 => self.envelope,
@@ -109,9 +118,10 @@ impl AudioEditor {
         // What the app has no control for: the key's name says it.
         let own = |name, on| (Ctl::All, Key::lit(name, on));
         let more = own("MORE", false);
-        // The warp's mode fills the last two places of the knobs' row.
+        // On a phone on its side the tabs have no room for the mode: it fills the last two places of the knobs' row.
         let sixth = turn.width() / 6.0;
         let field = match row.page {
+            _ if !self.desk.side => None,
             Page::Slice(_) => None,
             Page::Clip => Some(row.mode),
             Page::Warp(w) => Some(w.mode),
@@ -222,6 +232,7 @@ impl AudioEditor {
                 Ctl::SlicePitch,
                 Ctl::SliceRepeat,
                 Ctl::SliceDecay,
+                Ctl::SliceFade,
                 Ctl::CutStep,
             ],
             Page::Slice(_) => &[
@@ -229,6 +240,7 @@ impl AudioEditor {
                 Ctl::SlicePitch,
                 Ctl::SliceRepeat,
                 Ctl::SliceDecay,
+                Ctl::SliceFade,
                 Ctl::Sens,
             ],
         };
@@ -254,7 +266,7 @@ impl AudioEditor {
                 default: row.default_of(ctl),
                 text,
                 steps: row.steps_of(ctl),
-                off: one && !matches!(ctl, Ctl::Sens | Ctl::CutStep),
+                off: one && !matches!(ctl, Ctl::Sens | Ctl::CutStep | Ctl::SliceFade),
             })
             .collect();
         let id = id.with(("knobs", self.lane.max(PAGES - 1)));
@@ -368,13 +380,13 @@ pub(super) fn scale(painter: &Painter, cx: &UiCtx, f: &Frame, lane: usize) {
 }
 
 /// How loud the sound is at content tick `at` by the level's `points`, against what it is without any: 1 at 0 dB.
-fn through(points: &[Point], at: f64, max: f32) -> f32 {
+pub(super) fn through(points: &[Point], at: f64, max: f32) -> f32 {
     let value = |p: &Point| f32::from(p.value) / max;
     let next = points.partition_point(|p| f64::from(p.tick) <= at);
     let v = match (next.checked_sub(1).map(|i| &points[i]), points.get(next)) {
         (Some(a), Some(b)) => {
             let k = (at - f64::from(a.tick)) / f64::from(b.tick - a.tick).max(1.0);
-            value(a) + (value(b) - value(a)) * k as f32
+            shape_value(a.shape, value(a).into(), value(b).into(), k) as f32
         }
         (Some(p), None) | (None, Some(p)) => value(p),
         (None, None) => return 1.0,
@@ -398,6 +410,7 @@ pub(super) fn bars(
     (points, max): (&[Point], u16),
     (ink, light): (Color32, Color32),
     (played, lit): (Option<f32>, Option<[f32; 2]>),
+    tempo: f64,
 ) {
     let step = m.u(STEP);
     let first = ((f.grid.left() - axis.origin) / step).floor().max(0.0);
@@ -410,6 +423,9 @@ pub(super) fn bars(
     let cols = peaks.get(source, (wave, edit), left, bpp, count as usize);
     let (cy, half, w) = (f.value.center().y, 0.5 * f.value.height(), 0.58 * step);
     let end = wave.end();
+    let sliced = edit.filter(|e| !e.slices.is_empty());
+    let places = sliced.map(|e| e.places()).unwrap_or_default();
+    let clip_ms = end * 60_000.0 / tempo.max(1.0);
     for i in 0..count as usize {
         let beat = left + (i as f64 + 0.5) * bpp;
         if beat < 0.0 || beat >= end {
@@ -423,7 +439,10 @@ pub(super) fn bars(
             painter.rect_filled(r, 0.5 * w, color);
         };
         let whole = peak.min(1.0) * half;
-        let heard = whole * through(points, beat * f64::from(PPQ), f32::from(max));
+        let share = beat / end;
+        let dst = if wave.reversed { 1.0 - share } else { share };
+        let faded = sliced.map_or(1.0, |e| slice_level(e, &places, dst, clip_ms));
+        let heard = whole * through(points, beat * f64::from(PPQ), f32::from(max)) * faded;
         if whole - heard > 0.5 {
             bar(whole, ink.gamma_multiply(0.22));
         }
@@ -472,21 +491,6 @@ pub(super) fn bubble(painter: &Painter, cx: &UiCtx, f: &Frame, at: Pos2, lane: u
         &format!("{name} {text}"),
         8,
         ink,
-    );
-}
-
-/// A fade's point at `at`, on a line down where the fade ends at `x`; without a fade it waits at the clip's edge.
-pub(super) fn paint_fade(painter: &Painter, cx: &UiCtx, at: Pos2, x: f32, ink: Color32) {
-    let m = cx.m;
-    if (at.x - x).abs() < 0.5 {
-        let line = Stroke::new(m.t() * 0.5, gear::ink(cx, 0.25));
-        painter.vline(x, painter.clip_rect().y_range(), line);
-    }
-    painter.circle(
-        at,
-        m.u(0.29),
-        gear::shade(cx, -0.45),
-        Stroke::new(m.u(0.07), ink),
     );
 }
 

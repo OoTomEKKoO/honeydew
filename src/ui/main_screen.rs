@@ -356,6 +356,8 @@ pub struct ScreenActions {
     pub nav: Option<Nav>,
     /// `Undo` or `Redo` was clicked.
     pub step: Option<Step>,
+    /// EDITOR was tapped with no editor open: the current track's clip opens in its own.
+    pub editor: bool,
     /// SOLO CLIP was clicked.
     pub preview: bool,
     /// The transport's navigator switch was clicked: the app flips Settings `Navigator bar`.
@@ -3170,6 +3172,18 @@ fn paint_bar_button(
     if let Some(icon) = look.icon {
         let scale = if captioned { 0.86 } else { 1.0 };
         draw_icon(ui.painter(), content, icon, tone(ink), scale, m);
+    }
+    if look.glyph == deck::EDITOR_SIGN {
+        // A screen with its lower part lit: what opens under the song.
+        let (r, t) = (m.u(1.0), m.t().max(1.0 / m.ppp()));
+        let frame = Rect::from_center_size(content.center(), vec2(0.78, 0.62) * r);
+        let edge = egui::Stroke::new(1.5 * t, tone(ink));
+        (ui.painter()).rect_stroke(frame, m.u(0.12), edge, egui::StrokeKind::Middle);
+        let low = Rect::from_min_max(
+            pos2(frame.left() + 0.12 * r, frame.center().y + 0.03 * r),
+            frame.max - vec2(0.12, 0.11) * r,
+        );
+        ui.painter().rect_filled(low, m.u(0.04), tone(ink));
     }
     if look.glyph == "A" {
         // The A is drawn as strokes, not text: clean at any size, whatever the font.

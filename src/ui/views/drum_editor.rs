@@ -258,6 +258,11 @@ impl State {
         self.grid.deck.fold_now();
     }
 
+    /// How tall the block's page stands now, in points.
+    pub(crate) fn page_h(&self) -> f32 {
+        self.step.deck.page_h().max(self.grid.deck.page_h())
+    }
+
     /// How tall, in points, the editor of `channel` is with all of its rows over the whole block.
     pub(crate) fn fit_height(
         &self,

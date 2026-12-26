@@ -78,9 +78,16 @@ pub struct Slice {
     pub repeat: u8,
     /// How much of it rings, 1 all.
     pub decay: f32,
+    /// How long it fades in at its start and out at its end, in milliseconds. [`SLICE_FADE`] is no more than the join of
+    /// two pieces, which a cut always has: nothing clicks, and the attack stays.
+    pub fade: [f32; 2],
     pub reverse: bool,
     pub mute: bool,
 }
+
+/// The fades a slice has as it is cut, and the longest one, in milliseconds.
+pub const SLICE_FADE: f32 = 2.0;
+pub const MAX_SLICE_FADE: f32 = 500.0;
 
 impl Slice {
     pub fn new(start: f64, end: f64) -> Self {
@@ -91,6 +98,7 @@ impl Slice {
             pitch: 0.0,
             repeat: 1,
             decay: 1.0,
+            fade: [SLICE_FADE; 2],
             reverse: false,
             mute: false,
         }
@@ -185,6 +193,10 @@ impl ClipEdit {
             };
             s.repeat = s.repeat.clamp(1, MAX_REPEAT);
             s.decay = unit(s.decay, 1.0).max(0.01);
+            s.fade = s.fade.map(|ms| match ms.is_finite() {
+                true => ms.clamp(SLICE_FADE, MAX_SLICE_FADE),
+                false => SLICE_FADE,
+            });
         }
         let mut order: Vec<(f64, f64)> = self.slices.iter().map(|s| (s.start, s.end)).collect();
         order.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -303,6 +315,7 @@ impl ClipEdit {
                     | u64::from(s.repeat) << 2
                     | u64::from(s.reverse) << 1
                     | u64::from(s.mute),
+                u64::from(s.fade[0].to_bits()) << 32 | u64::from(s.fade[1].to_bits()),
             ]);
         }
         if self.mode == WarpMode::Beats {
@@ -330,6 +343,18 @@ fn ring(t: f32, decay: f32) -> f32 {
         return 1.0;
     }
     (1.0 - t / decay.max(0.01)).max(0.0).powf(1.5)
+}
+
+/// How loud a slice's fades of `fade` leave its place `t` of `len` (all in one unit): both fit into it, the longer one
+/// giving way with the shorter.
+pub fn faded(t: f64, len: f64, fade: [f64; 2]) -> f32 {
+    let both = fade[0] + fade[1];
+    let k = if both > len { len / both } else { 1.0 };
+    let side = |t: f64, fade: f64| match fade > 0.0 {
+        true => (std::f64::consts::FRAC_PI_2 * (t / (fade * k)).clamp(0.0, 1.0)).sin(),
+        false => 1.0,
+    };
+    (side(t, fade[0]) * side(len - t, fade[1])) as f32
 }
 
 /// One playing of a slice: it starts at `at` in the clip and plays the warped source from `from` on, forwards or
@@ -361,6 +386,8 @@ struct Piece {
     hop: usize,
     gain: f32,
     decay: f32,
+    /// Its slice's fades, in frames; 0 where the join alone does.
+    fade: [f64; 2],
     /// Where in its run it starts and how long that is, in frames: a slice rings over its whole run.
     run: (f64, f64),
 }
@@ -501,6 +528,9 @@ impl Render {
                 }
                 let rung = (p.run.0 + t.max(0) as f64) / p.run.1.max(1.0);
                 let mut level = p.gain * ring(rung as f32, p.decay);
+                if p.fade != [0.0; 2] {
+                    level *= faded(p.run.0 + t.max(0) as f64, p.run.1, p.fade);
+                }
                 if t < 0 {
                     // Backwards, what comes before the start is the next hit: silence instead.
                     level *= match p.dir > 0.0 {
@@ -653,6 +683,10 @@ fn pieces(sample: &SampleData, edit: &ClipEdit, frames: usize, semitones: f64) -
                     },
                     gain: if s.mute { 0.0 } else { s.gain },
                     decay: s.decay,
+                    fade: s.fade.map(|ms| match ms > SLICE_FADE {
+                        true => f64::from(ms) / 1000.0 * f64::from(sample.sample_rate),
+                        false => 0.0,
+                    }),
                     run: (w[0] * whole, run.len * whole),
                 });
             }
@@ -773,6 +807,27 @@ mod tests {
         assert_eq!(spans[1].level, (0.0, 0.0));
         assert_eq!(spans[6].src, (0.25, 0.0));
         assert_eq!(spans.last().unwrap().out.1, 1.0);
+    }
+
+    #[test]
+    fn a_slice_fades_in_and_out_over_its_own_time() {
+        let s = sample(vec![0.5; 48_000]);
+        let mut edit = ClipEdit {
+            slices: slices(&[0.5, 1.0]),
+            ..ClipEdit::default()
+        };
+        let plain = render(&s, &edit, 48_000);
+        edit.slices[1].fade = [100.0, 50.0];
+        let out = render(&s, &edit, 48_000);
+        let rate = s.sample_rate as usize;
+        assert_eq!(out[..20_000], plain[..20_000], "the other slice stays");
+        let ms = |ms: usize| 24_000 + ms * rate / 1000;
+        assert!(out[ms(1)].abs() < 0.03, "{}", out[ms(1)]);
+        assert!((out[ms(50)] / 0.5 - 0.707).abs() < 0.03, "{}", out[ms(50)]);
+        assert!((out[ms(200)] - 0.5).abs() < 0.01);
+        assert!(out[47_990].abs() < 0.02);
+        // Two fades longer than the slice share it.
+        assert_eq!(faded(0.5, 1.0, [2.0, 2.0]), faded(0.5, 1.0, [0.5, 0.5]));
     }
 
     #[test]

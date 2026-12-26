@@ -837,7 +837,12 @@ impl Clips {
                 Some(lane.kind != LaneKind::Audio && clip.file.source_len_beats <= 0.0)
             })
             .unwrap_or(false);
-        for (part, rect) in shown_box.map_or(Vec::new(), |b| handle_rects(b, scale, split, m)) {
+        let styled = crate::ui::sheet::styled(&app.cx);
+        let parts = shown_box.map_or(Vec::new(), |b| match styled {
+            true => grips(b, scale, split, m),
+            false => handle_rects(b, scale, split, m),
+        });
+        for (part, rect) in parts {
             // The right handle's drag hides the third, the third's the other two.
             let hidden = match self.held.map(|h| h.0) {
                 Some(Part::End | Part::Loop) => part == Part::Scale,
@@ -846,10 +851,14 @@ impl Clips {
             };
             if !body && !hidden {
                 let anim = self.handle_anim(part, now);
-                paint_handle(&painter, &app.cx, rect, anim, part == Part::Scale);
+                match styled {
+                    true => paint_grip(&painter, &app.cx, (part, rect), anim),
+                    false => paint_handle(&painter, &app.cx, rect, anim, part == Part::Scale),
+                }
                 handles.push(rect);
             }
             let zone = match (part, split) {
+                _ if styled => grip_zone(part, rect, shown_box.unwrap_or(rect), split, m),
                 (Part::Loop | Part::End, true) => {
                     split_zone(part, rect, shown_box.unwrap_or(rect), m)
                 }
@@ -2025,6 +2034,93 @@ fn handle_rects(b: Rect, scale: bool, split: bool, m: &Metrics) -> Vec<(Part, Re
         handles.push((Part::Scale, bar));
     }
     handles
+}
+
+/// The app's own grips on the selection box `b` (owner, `prototypes/midi/64_griffe_neu.png`, C): the light frame itself is a
+/// little thicker where it is pulled, in the middle of its left and right edge, and under an audio clip that can be
+/// stretched near its lower right corner. Repeating is a small key at the right end of the clip's title.
+fn grips(b: Rect, scale: bool, split: bool, m: &Metrics) -> Vec<(Part, Rect)> {
+    let tall = vec2(m.u(GRIP_U[0]), m.u(GRIP_U[1]).min(b.height() * 0.42));
+    let y = b.top() + b.height() * 0.62;
+    let mut grips = vec![(Part::End, Rect::from_center_size(pos2(b.right(), y), tall))];
+    if b.width() > m.u(0.6) {
+        grips.push((Part::Start, Rect::from_center_size(pos2(b.left(), y), tall)));
+    }
+    if split {
+        let size = m.u(LOOP_KEY).min(b.height() * 0.5);
+        // On a clip too short for it, it stands beside its end.
+        let right = match b.width() > m.u(1.5) {
+            true => b.right() - m.u(0.12),
+            false => b.right() + m.u(0.12) + size,
+        };
+        let at = pos2(right - size, b.top() + m.u(0.05));
+        grips.push((Part::Loop, Rect::from_min_size(at, Vec2::splat(size))));
+    }
+    if scale {
+        let x = (b.right() - m.u(1.3)).max(b.center().x);
+        let long = vec2(m.u(GRIP_U[1]).min(b.width() * 0.4), m.u(GRIP_U[0]));
+        grips.push((
+            Part::Scale,
+            Rect::from_center_size(pos2(x, b.bottom()), long),
+        ));
+    }
+    grips
+}
+
+/// A grip's thickness and length, and the repeat key's size, in U.
+const GRIP_U: [f32; 2] = [0.17, 0.62];
+const LOOP_KEY: f32 = 0.62;
+
+/// Where a finger takes a grip of [`grips`]: much more than what shows of it.
+fn grip_zone(part: Part, rect: Rect, b: Rect, split: bool, m: &Metrics) -> Rect {
+    let reach = m.u(0.62);
+    // Inside a short clip each edge leaves the middle to the clip itself.
+    let inner = reach.min(b.width() / 3.0);
+    let key = b.top() + m.u(LOOP_KEY + 0.2);
+    let low = b.bottom().max(key + m.u(0.7));
+    match part {
+        Part::Start => Rect::from_x_y_ranges(b.left() - reach..=b.left() + inner, b.top()..=low),
+        Part::Loop => rect.expand2(vec2(m.u(0.3), m.u(0.18))),
+        Part::Scale => rect.expand2(vec2(m.u(0.35), m.u(0.4))),
+        _ => {
+            let top = if split { key } else { b.top() };
+            Rect::from_x_y_ranges(b.right() - inner..=b.right() + reach, top..=low)
+        }
+    }
+}
+
+/// Draws a grip of [`grips`], `scale`d as it pops in and `growth` device pixels larger while it is held.
+fn paint_grip(
+    painter: &Painter,
+    cx: &UiCtx,
+    (part, rect): (Part, Rect),
+    (scale, growth): (f32, f32),
+) {
+    let m = cx.m;
+    let size = rect.size() * scale + Vec2::splat(growth / m.ppp());
+    let r = Rect::from_center_size(rect.center(), size);
+    let light = cx.theme.colors.text.to_color32();
+    if part != Part::Loop {
+        painter.rect_filled(r, r.width().min(r.height()) / 2.0, light);
+        return;
+    }
+    painter.rect_filled(r, m.u(0.14), Color32::from_black_alpha(120));
+    // An arrow that goes round once.
+    let (c, radius) = (r.center(), 0.26 * r.width());
+    let line = Stroke::new(m.u(0.065), light);
+    let at = |a: f32| c + radius * vec2(a.cos(), a.sin());
+    let (from, to) = (-2.2f32, 2.9f32);
+    let arc = (0..=20).map(|k| at(from + (to - from) * k as f32 / 20.0));
+    painter.add(egui::Shape::line(arc.collect(), line));
+    let tip = at(from);
+    let (back, out) = (vec2(-from.sin(), from.cos()), vec2(from.cos(), from.sin()));
+    let h = 0.17 * r.width();
+    let head = vec![
+        tip - back * h,
+        tip + back * 0.5 * h + out * h,
+        tip + back * 0.5 * h - out * h,
+    ];
+    painter.add(egui::Shape::convex_polygon(head, light, Stroke::NONE));
 }
 
 /// A selection handle's size: (0.42 U + 2 px) × (1.41 U + 2 px).

@@ -422,6 +422,9 @@ pub struct Settings {
     /// user added to the library, by path, in the order added ([`crate::ui::main_menu::library::library_folders`]).
     #[serde(rename = "libraryFolders")]
     pub library_folders: Vec<String>,
+    /// The sample browser's favourite folders (our own key; Honeydew change), by path, in the order they got their star.
+    #[serde(rename = "favoriteFolders", default)]
+    pub favorite_folders: Vec<String>,
 }
 
 /// `Input gain`'s range in dB.
@@ -519,6 +522,7 @@ impl Default for Settings {
             value_bubble: true,
             rack_scroll_snap: false,
             library_folders: Vec::new(),
+            favorite_folders: Vec::new(),
         }
     }
 }
@@ -1016,6 +1020,7 @@ mod tests {
             value_bubble: !d.value_bubble,
             rack_scroll_snap: !d.rack_scroll_snap,
             library_folders: vec!["/storage/emulated/0/Music".into()],
+            favorite_folders: vec!["/storage/emulated/0/Music/Breaks".into()],
         }
     }
 
@@ -1276,6 +1281,7 @@ mod tests {
                 "editorRibbonShift",
                 "enableAnimations",
                 "enableInertia",
+                "favoriteFolders",
                 "ghostnotes",
                 "graphTabShift",
                 "gridSize",

@@ -163,9 +163,15 @@ pub(crate) fn take(ctx: &Context) -> Asked {
         .unwrap_or_default()
 }
 
-/// The housing's one tone, the same from its rim to its foot.
-pub(crate) fn metal(cx: &UiCtx) -> Color32 {
-    gear::shade(cx, 0.02)
+/// The metal's tone at the rim and at the foot, where the transport goes on with it ([`gear::shade`]).
+const HEAD: f32 = 0.11;
+pub(crate) const FOOT: f32 = 0.02;
+
+/// The housing's tone at `y`: one light from its rim to its foot, whatever part of it is drawn.
+fn tone(ctx: &Context, y: f32) -> f32 {
+    let span = ctx.data(|d| d.get_temp::<Rect>(Id::new("housing outer")));
+    let t = span.map_or(1.0, |r| (y - r.top()) / r.height().max(1.0));
+    HEAD + (FOOT - HEAD) * t.clamp(0.0, 1.0)
 }
 
 /// The window in the housing `outer`; it is open at the bottom, where the block or the transport follows.
@@ -197,7 +203,9 @@ pub(crate) fn window(ctx: &Context, inner: Rect) -> Rect {
 
 /// The editor's block (its tabs and page) lies here: the lower part of the housing, its metal the frame's.
 pub(crate) fn block_at(painter: &Painter, cx: &UiCtx, block: Rect) {
-    painter.rect_filled(block, 0.0, metal(cx));
+    let ctx = painter.ctx();
+    let tones = (tone(ctx, block.top()), tone(ctx, block.bottom()));
+    gear::metal(painter, cx, block, tones);
     (painter.ctx()).data_mut(|d| d.insert_temp(Id::new("housing block"), block));
 }
 
@@ -211,6 +219,7 @@ pub(crate) fn rim(outer: Rect, m: &Metrics) -> Rect {
 pub(crate) fn body(painter: &Painter, cx: &UiCtx, outer: Rect) {
     let m = cx.m;
     let r = m.u(OUTER).min(outer.height());
+    (painter.ctx()).data_mut(|d| d.insert_temp(Id::new("housing outer"), outer));
     let round = eframe::egui::CornerRadius {
         nw: r.round().min(255.0) as u8,
         ne: r.round().min(255.0) as u8,
@@ -222,7 +231,10 @@ pub(crate) fn body(painter: &Painter, cx: &UiCtx, outer: Rect) {
         let up = outer.with_min_y(outer.top() - m.u(0.05) * k as f32);
         painter.rect_filled(up, round, Color32::from_black_alpha(26));
     }
-    painter.rect_filled(outer, round, metal(cx));
+    painter.rect_filled(outer, round, gear::shade(cx, HEAD));
+    let low = outer.with_min_y((outer.top() + r).min(outer.bottom()));
+    let tones = (tone(painter.ctx(), low.top()), FOOT);
+    gear::metal(painter, cx, low, tones);
 }
 
 /// The housing's edges over everything in it: the window's round corners, the light along its outer edge and the groove
@@ -237,19 +249,37 @@ pub(crate) fn edges(painter: &Painter, cx: &UiCtx, outer: Rect, window: Rect, he
             (window.left_bottom(), vec2(1.0, -1.0)),
             (window.right_bottom(), vec2(-1.0, -1.0)),
         ] {
-            painter.add(corner_piece(corner, dir * r, metal(cx)));
+            let ink = gear::shade(cx, tone(painter.ctx(), corner.y));
+            painter.add(corner_piece(corner, dir * r, ink));
         }
         let dark = Stroke::new(m.t() * 0.6, gear::shade(cx, -0.55));
         painter.rect_stroke(window, r, dark, eframe::egui::StrokeKind::Inside);
     }
-    // The light runs up the left side, round both corners and down the right one, and fades on the way down.
+    // The light comes from above: it lies on the upper edge, goes a little way round the corners and leaves the sides dark.
     let o = m.u(OUTER).min(outer.height() / 2.0);
-    let line = m.t() * 0.45;
-    let path = outer_edge(outer.shrink(line / 2.0), o);
-    painter.add(Shape::line(
-        path,
-        Stroke::new(line, Color32::from_white_alpha(62)),
-    ));
+    let line = m.t() * 0.6;
+    let mut path = outer_edge(outer.shrink(line / 2.0), o);
+    path.remove(0);
+    path.pop();
+    for pair in path.windows(2) {
+        let (a, b) = (pair[0], pair[1]);
+        // The flat part in short steps, so that its light can change along it.
+        let steps = ((b.x - a.x) / m.u(1.5)).ceil().max(1.0) as usize;
+        for k in 0..steps {
+            let at = |k: usize| a.lerp(b, k as f32 / steps as f32);
+            let (p, q) = (at(k), at(k + 1));
+            let up = 1.0 - (p.y.max(q.y) - outer.top()) / o;
+            let share = (p.x.midpoint(q.x) - outer.left()) / outer.width().max(1.0);
+            let light = 150.0 * gear::sheen_at(share) * up.clamp(0.0, 1.0);
+            let ink = Color32::from_white_alpha(light as u8);
+            painter.line_segment([p, q], Stroke::new(line, ink));
+        }
+    }
+    if window.bottom() < outer.bottom() - 1.0 {
+        // The lower lip of the window catches it too.
+        let x = eframe::egui::Rangef::new(window.left() + r, window.right() - r);
+        gear::sheen(painter, x, window.bottom(), m.t() * 0.45, 60);
+    }
     let rim = inner(outer, m).top();
     let mid = pos2(outer.center().x, (outer.top() + rim) / 2.0);
     let grip = Rect::from_center_size(mid, vec2(m.u(1.4), m.u(0.09)));
@@ -321,9 +351,10 @@ pub(crate) fn tail(ui: &mut Ui, cx: &UiCtx, bar: Rect, ink: Color32) -> f32 {
     crate::ui::tooltip::tip(ui, play, "Play this clip alone", None);
     crate::haptics::pressed(ui.ctx(), &key, crate::haptics::Kind::Key);
     gear::key_face(ui, cx, &key, play, (solo, ink));
-    let icon = if solo { IconId::Stop } else { IconId::Play };
-    let tone = if solo { ink } else { gear::ink(cx, 0.85) };
-    draw_icon(ui.painter(), play, icon, tone, 0.62, m);
+    // An S, as every other solo key has: a triangle here read as a second Play.
+    let tone = gear::ink(cx, if solo { 1.0 } else { 0.72 });
+    let mid = eframe::egui::Align2::CENTER_CENTER;
+    gear::label(ui.painter(), cx, play, mid, "S", 10, tone);
     asked.solo = key.clicked();
     let key = crate::ui::focus::interact(ui, close, Id::new("editor_close"), sense);
     crate::ui::tooltip::tip(ui, close, "Close the editor", None);

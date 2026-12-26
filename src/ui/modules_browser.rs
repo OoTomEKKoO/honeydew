@@ -705,6 +705,7 @@ impl ModulesBrowser {
                 mark: None,
                 accent: None,
                 file: None,
+                star: false,
             };
             if start && open.is_none() {
                 // The start page: the actions, then the categories as tiles, two to a line.
@@ -777,6 +778,8 @@ impl ModulesBrowser {
         })?;
         match click {
             PanelClick::Close => Some(BrowserAction::Close),
+            // No row here is a folder of the user's.
+            PanelClick::Star(_) => None,
             PanelClick::Row(Entry::Section(label)) => {
                 self.open = Some(label);
                 self.panel.slide = Some((ctx.input(|i| i.time), 1.0));
@@ -894,6 +897,13 @@ pub(crate) enum RowKind<T> {
     /// the tile's title, its `sub` the line of examples under it, its `mark` (an `Ext`) the count at the top right,
     /// and `accent` its colour. A click gives this.
     Tile(T, bool),
+    /// A favourite folder as a metal drawer, two to a line as the tiles are: its name and how much is in it (`sub`) in a
+    /// sunk label, a finger pull and a lamp in its colour. A click gives this.
+    Drawer(T, bool),
+    /// A slim drawer in a cabinet of them, of which it is the first and the last. A click gives this.
+    Shelf(T, (bool, bool)),
+    /// A quiet line that says what to do here; inert.
+    Note,
     /// A click gives this.
     Enabled(T),
     /// [`Self::Enabled`], selected in select mode: its checkbox has the inner disc.
@@ -920,6 +930,8 @@ pub(crate) struct PanelRow<'a, T> {
     pub accent: Option<Color32>,
     /// The audio file it is: the app's look shows its outline and length ([`crate::ui::thumbs`]).
     pub file: Option<&'a std::path::Path>,
+    /// A folder with a star.
+    pub star: bool,
 }
 
 /// What the user clicked in the panel this frame.
@@ -941,6 +953,8 @@ pub(crate) enum PanelClick<T> {
     Back,
     /// A long press then a drag on an item row: the caller may drag it out ([`crate::ui::file_drag`]).
     Drag(T),
+    /// A long press on a folder (a sample picker's): its star comes or goes.
+    Star(T),
     /// A tap on a part of the header's breadcrumb: go up to that part (0 is the root).
     Crumb(usize),
 }
@@ -1420,7 +1434,7 @@ impl SidePanel {
                     };
                     let strip = list.with_max_y(list.top() + chip_h + 2.0 * gap);
                     list.min.y = strip.bottom();
-                    let strip_painter = ui.painter_at(strip);
+                    let mut strip_painter = ui.painter_at(strip);
                     let font = match gear {
                         true => m.font_id_pt(9.0),
                         false => m.font_id(FontSize::Pt10),
@@ -1487,6 +1501,29 @@ impl SidePanel {
                         }
                     }
                     let origin = strip.left() - self.chip_pos;
+                    let matte = |c: Color32| if gear { crate::ui::drums::calm(c) } else { c };
+                    if gear {
+                        let trough = Rect::from_min_max(
+                            pos2(strip.left() + side, strip.top() + gap),
+                            pos2(strip.right() - side, strip.bottom() - gap),
+                        );
+                        gear::glass(&strip_painter, cx, trough, m.u(0.24));
+                        // What moves in the trough does not leave it.
+                        strip_painter.set_clip_rect(trough.intersect(strip));
+                        // The room a page has left over goes between its chips.
+                        for p in 0..pages {
+                            let of: Vec<usize> =
+                                (0..places.len()).filter(|&k| places[k].0 == p).collect();
+                            let Some(&end) = of.last() else { continue };
+                            let left = page_w - side - (places[end].1 + widths[end]);
+                            if of.len() > 1 && (p + 1 < pages || pages == 1) {
+                                let more = left.max(0.0) / (of.len() - 1) as f32;
+                                for (n, &k) in of.iter().enumerate() {
+                                    places[k].1 += more * n as f32;
+                                }
+                            }
+                        }
+                    }
                     for (k, (chip, width)) in chrome.chips.iter().zip(&widths).enumerate() {
                         let (page, x) = places[k];
                         let pill = Rect::from_min_size(
@@ -1499,14 +1536,14 @@ impl SidePanel {
                         if gear {
                             // A key with its category's light under the word; lit, it stands out.
                             if chip.on {
-                                gear::raised(&strip_painter, cx, pill, Some(chip.color));
+                                let key = pill.shrink(m.u(0.07));
+                                gear::raised(&strip_painter, cx, key, Some(matte(chip.color)));
                             } else {
-                                gear::glass(&strip_painter, cx, pill, m.u(0.2));
                                 let bar = Rect::from_center_size(
                                     pos2(pill.center().x, pill.bottom() - m.u(0.15)),
-                                    vec2(pill.width() - m.u(0.5), m.u(0.07)),
+                                    vec2(pill.width() - m.u(0.6), m.u(0.07)),
                                 );
-                                let light = chip.color.gamma_multiply(0.75);
+                                let light = matte(chip.color).gamma_multiply(0.85);
                                 strip_painter.rect_filled(bar, bar.height() / 2.0, light);
                             }
                             strip_painter.text(
@@ -1628,18 +1665,23 @@ impl SidePanel {
                 let mut content_h = 0.0_f32;
                 for row in &rows {
                     match row.kind {
-                        RowKind::Tile(_, true) => {
-                            tops.push(tops.last().copied().unwrap_or(0.0));
+                        RowKind::Tile(_, right) | RowKind::Drawer(_, right) => {
+                            let tile_h = match row.kind {
+                                RowKind::Drawer(..) => m.round_px(m.u(look::DRAWER)),
+                                _ => tile_h,
+                            };
                             heights.push(tile_h);
-                        }
-                        RowKind::Tile(_, false) => {
-                            tops.push(content_h);
-                            heights.push(tile_h);
-                            content_h += tile_h;
+                            if right {
+                                tops.push(tops.last().copied().unwrap_or(0.0));
+                            } else {
+                                tops.push(content_h);
+                                content_h += tile_h;
+                            }
                         }
                         _ => {
                             let h = match row.kind {
                                 RowKind::Section if gear => m.round_px(row_h * look::HEADING),
+                                RowKind::Shelf(..) => m.round_px(m.u(look::SHELF)),
                                 _ => row_h,
                             };
                             tops.push(content_h);
@@ -1687,6 +1729,9 @@ impl SidePanel {
                 self.scroll_y =
                     (self.scroll_y - moved).clamp(0.0, (content_h - list.height()).max(0.0));
                 let scroll = m.round_px(self.scroll_y);
+                if gear {
+                    crate::haptics::notch(ctx, id, self.scroll_y, row_h);
+                }
 
                 let painter = ui.painter_at(list);
                 focus::open(ui, rows_id, list);
@@ -1757,6 +1802,44 @@ impl SidePanel {
                                 text,
                                 0,
                             );
+                            continue;
+                        }
+                        RowKind::Note => {
+                            let room = rect.shrink2(vec2(m.u(look::EDGE + 0.1), 0.0));
+                            let left = Align2::LEFT_CENTER;
+                            gear::label(&painter, cx, room, left, row.name, 9, gear::ink(cx, 0.5));
+                            continue;
+                        }
+                        RowKind::Drawer(pick, _) | RowKind::Shelf(pick, _) => {
+                            let face = look::drawer_rect(rect, &row.kind, m);
+                            let mut response = crate::ui::focus::interact(
+                                ui,
+                                face.intersect(list),
+                                id.with(("folder", i)),
+                                Sense::click(),
+                            );
+                            let calm = eframe::egui::Vec2::length;
+                            let press = crate::ui::gesture::press(ui, &mut response, m, calm);
+                            let shown = look::Tile {
+                                name: row.name,
+                                sub: row.sub,
+                                count: None,
+                                folder: row.folder,
+                                color: row.accent.unwrap_or(look::FOLDER),
+                                down: response.is_pointer_button_down_on(),
+                            };
+                            match row.kind {
+                                RowKind::Shelf(_, ends) => {
+                                    look::shelf(&painter, cx, face, &shown, row.star, ends);
+                                }
+                                _ => look::drawer(&painter, cx, face, &shown),
+                            }
+                            if press.long {
+                                click = Some(PanelClick::Star(pick));
+                            } else if response.clicked() && !press.long_released {
+                                crate::haptics::fine(ui.ctx());
+                                click = Some(PanelClick::Row(pick));
+                            }
                             continue;
                         }
                         RowKind::Tile(pick, right) => {
@@ -1861,6 +1944,19 @@ impl SidePanel {
                                 Sense::click(),
                             );
                             let mut sideways = false;
+                            let mut held = false;
+                            if row.folder && self.scrub_enabled && selecting.is_none() {
+                                let press = crate::ui::gesture::press(
+                                    ui,
+                                    &mut response.clone(),
+                                    m,
+                                    eframe::egui::Vec2::length,
+                                );
+                                held = press.long_released;
+                                if press.long {
+                                    click = Some(PanelClick::Star(pick));
+                                }
+                            }
                             if !row.folder && self.scrub_enabled {
                                 let press = crate::ui::gesture::press(
                                     ui,
@@ -1947,7 +2043,7 @@ impl SidePanel {
                                     self.flash = Some((i, row.name.to_owned(), now));
                                 }
                             }
-                            if response.clicked() && !self.hold_picked {
+                            if response.clicked() && !self.hold_picked && !held {
                                 crate::haptics::fine(ui.ctx());
                                 click = Some(PanelClick::Row(pick));
                                 // Row flash on pick: every tap on an item row starts it over, a re-tap of the
@@ -2032,6 +2128,10 @@ impl SidePanel {
                             }
                         } else {
                             look::folder(&painter, m, seat, row.accent.unwrap_or(quiet));
+                            if row.star {
+                                let at = pos2(rect.right() - m.u(1.9), rect.center().y);
+                                look::star(&painter, at, m.u(0.3));
+                            }
                         }
                     }
                 }

@@ -118,12 +118,21 @@ pub fn lane_color(kit: &DrumKit, row: usize) -> Color32 {
     Color32::from(hsva)
 }
 
-/// A lane's colour as the drum grid and the pads show it: a little less colourful and darker, so that many of them stand
-/// side by side quietly, but never pale.
+/// A lane's colour as the drum grid and the pads show it: matte as the app's own colours ([`crate::theme::channel_color`]),
+/// so that many of them stand side by side quietly. A colour that is matte already stays as it is, but for a little light.
 pub fn calm(color: Color32) -> Color32 {
+    /// How far a matte colour's strongest and weakest parts lie apart.
+    const MATTE: f32 = 104.0;
     let [r, g, b, _] = color.to_array().map(f32::from);
+    let far = r.max(g).max(b) - r.min(g).min(b);
+    let keep = (MATTE / far.max(1.0)).min(1.0);
     let grey = 0.3 * r + 0.59 * g + 0.11 * b;
-    let part = |c: f32| ((c + (grey - c) * 0.16) * 0.9).round() as u8;
+    let light = 0.94 * (176.0 / r.max(g).max(b).max(1.0)).clamp(0.86, 1.0);
+    let part = |c: f32| {
+        ((grey + (c - grey) * keep) * light)
+            .round()
+            .clamp(0.0, 255.0) as u8
+    };
     Color32::from_rgb(part(r), part(g), part(b))
 }
 

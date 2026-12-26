@@ -57,6 +57,11 @@ impl Block {
         self.frame.opened();
     }
 
+    /// How tall its page stands now, in points.
+    pub fn page_h(&self) -> f32 {
+        self.frame.page_h()
+    }
+
     /// Folds the page away at once.
     pub fn fold(&mut self) {
         self.frame.fold_now();
@@ -80,6 +85,19 @@ impl Block {
         label: &str,
         ink: Color32,
     ) {
+        self.tabs_with(ui, cx, (id, split), names, (label, None), ink);
+    }
+
+    /// As [`Self::tabs`], with `field`'s key at the label's place, where the row has it: whether it was tapped.
+    pub fn tabs_with(
+        &mut self,
+        ui: &mut Ui,
+        cx: &UiCtx,
+        (id, split): (Id, Split),
+        names: &[&str],
+        (label, field): (&str, Option<Key>),
+        ink: Color32,
+    ) -> bool {
         let m = cx.m;
         let whole = split.bar.union(split.page.unwrap_or(split.bar));
         // The whole plate takes the touches that hit nothing on it: none reaches the grid.
@@ -98,6 +116,8 @@ impl Block {
         let keys_w = match self.frame.side {
             true if housed => bar.width() - m.u(0.1),
             true => bar.width() - m.u(SIDE_KEYS),
+            // A field beside them needs more room than a name.
+            false if field.is_some() => (bar.width() * 0.62).min(m.u(3.4) * n),
             false => (bar.width() * if housed { 0.72 } else { 0.6 })
                 .min(m.u(if housed { 3.7 } else { TAB_W }) * n),
         };
@@ -119,11 +139,21 @@ impl Block {
                 rail.right() + m.u(0.3)..=bar.right() - m.u(0.2),
                 bar.y_range(),
             );
+            if let Some(field) = field {
+                let seat = Rect::from_x_y_ranges(
+                    rail.right() + m.u(0.12)..=bar.right() - m.u(0.07),
+                    bar.y_range(),
+                );
+                ui.data_mut(|d| d.remove::<(String, Color32)>(label_id()));
+                let tapped = self::keys(ui, cx, (id.with("field"), seat), &[field], ink).is_some();
+                return tapped;
+            }
             full_name(ui.painter(), cx, room, label, ink);
             ui.data_mut(|d| d.remove::<(String, Color32)>(label_id()));
         } else {
             ui.data_mut(|d| d.insert_temp(label_id(), (label.to_owned(), ink)));
         }
+        false
     }
 }
 

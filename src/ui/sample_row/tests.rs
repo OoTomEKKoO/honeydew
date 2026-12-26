@@ -291,6 +291,7 @@ fn pages() -> [Page; 5] {
         }),
         Page::Slice(SliceRow {
             picked: Some(Slice::new(0.25, 0.5)),
+            fade: 2.0,
             ..slices
         }),
     ]
@@ -495,6 +496,7 @@ fn a_slice_s_fields_read_what_they_write() {
     let read = |s: Slice, ctl| {
         let page = Page::Slice(SliceRow {
             picked: Some(s),
+            fade: 2.0,
             count: 2,
             ..SliceRow::default()
         });

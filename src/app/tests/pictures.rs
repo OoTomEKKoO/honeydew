@@ -318,6 +318,14 @@ fn the_sample_browser_is_written_as_pictures() {
         song(&mut rig);
         rig.app.theme.options.roomy_menus = true;
         rig.app.files = crate::project_files::ProjectFiles::on_disk(&user);
+        rig.app.settings.favorite_folders = (["Garage Drums", "Vocals", "Bass one shots"].iter())
+            .map(|n| {
+                user.join("My Samples")
+                    .join(n)
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect();
         rig.app.navigate(Nav::Open(Overlay::SamplePicker {
             channel: 1,
             pad: Some(0),
@@ -335,6 +343,64 @@ fn the_sample_browser_is_written_as_pictures() {
         }
         picture(&mut rig, name);
     }
+    std::fs::remove_dir_all(&user).unwrap();
+}
+
+/// A long press on a folder gives it its star, which the settings keep; its drawer opens it, and another long press takes
+/// the star away.
+#[test]
+fn a_folder_held_in_the_sample_browser_becomes_a_favourite() {
+    let user = std::env::temp_dir().join(format!("honeydew-stars-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&user);
+    let breaks = user.join("My Samples").join("Breaks");
+    std::fs::create_dir_all(&breaks).unwrap();
+    std::fs::write(
+        breaks.join("Kick.wav"),
+        crate::sample_cache::tests::wav(&[0; 400]),
+    )
+    .unwrap();
+    let mut rig = rig();
+    song(&mut rig);
+    rig.app.theme.options.roomy_menus = true;
+    rig.app.files = crate::project_files::ProjectFiles::on_disk(&user);
+    rig.app.navigate(Nav::Open(Overlay::SamplePicker {
+        channel: 1,
+        pad: Some(0),
+    }));
+    for _ in 0..12 {
+        rig.frame(vec![]);
+    }
+    let folder = |n: usize| egui::Id::new("preset_picker").with(("folder", n));
+    let there = |rig: &Rig, n: usize| rig.ctx.read_response(folder(n)).map(|r| r.rect);
+    // A heading, the note, a heading; the user's own folder is the last of the cabinet.
+    let last = (0..12).rev().find(|&n| there(&rig, n).is_some()).unwrap();
+    let hold = |rig: &mut Rig, n: usize| {
+        let at = there(rig, n).unwrap().center();
+        rig.press(at);
+        for _ in 0..30 {
+            rig.frame(vec![]);
+        }
+        rig.release(at);
+        rig.frame(vec![]);
+        rig.frame(vec![]);
+    };
+    hold(&mut rig, last);
+    let path = breaks.to_string_lossy().into_owned();
+    assert_eq!(rig.app.settings.favorite_folders, [path]);
+    // Its drawer stands in the note's place now, and leads into it.
+    let drawer = there(&rig, 1).expect("a drawer");
+    rig.click(drawer.center());
+    for _ in 0..20 {
+        rig.frame(vec![]);
+    }
+    assert!(there(&rig, 1).is_none(), "the folder is open");
+    // The way back leads to the start page at once, not through the folders it lies in.
+    rig.click_id(egui::Id::new("preset_picker").with("back"));
+    for _ in 0..20 {
+        rig.frame(vec![]);
+    }
+    hold(&mut rig, 1);
+    assert!(rig.app.settings.favorite_folders.is_empty());
     std::fs::remove_dir_all(&user).unwrap();
 }
 
@@ -667,4 +733,106 @@ fn a_turned_phone_fits_the_open_editor_afresh() {
         rolls.values().next().expect("a roll").row_height()
     };
     assert!((row(true) - row(false)).abs() < 0.02);
+}
+
+/// Whatever stood open before, an editor opens at its one height with the keys away; its block pushes it up, so that the
+/// grid keeps its rows; and EDITOR in the transport opens and closes it.
+#[test]
+fn every_editor_opens_at_the_same_height_and_its_block_pushes_it_up() {
+    let mut r = rig();
+    song(&mut r);
+    let settle = |r: &mut Rig| (0..60).for_each(|_| r.frame(vec![]));
+    let rim = |r: &Rig| {
+        let rim = r.ctx.read_response(egui::Id::new("editor_rim"));
+        rim.expect("the rim").rect.center().y
+    };
+    let editor = egui::Id::new(("transport", "editor"));
+    settle(&mut r);
+    // The keyboard is open.
+    r.click_id(egui::Id::new(("transport", "keyboard_settings")));
+    settle(&mut r);
+    let tall = |r: &Rig| r.app.settings.preferred_kbd_size;
+    assert!(tall(&r) > 5.0, "{}", tall(&r));
+    r.app.selected_channel = 2;
+    r.click_id(editor);
+    settle(&mut r);
+    assert!(matches!(r.app.nav.view, View::PianoRoll(2)));
+    let home = rim(&r);
+    assert!(tall(&r) < 3.0, "the keys are away");
+    // Never the whole screen, and never a slit.
+    assert!((0.2..0.5).contains(&(home / 1880.0)), "{home}");
+    picture(&mut r, "app_editor_home");
+    // The other editors, from the playlist and from one another.
+    r.app.navigate(Nav::Edit(1));
+    settle(&mut r);
+    assert!((rim(&r) - home).abs() < 1.5, "{} {home}", rim(&r));
+    r.click_id(editor);
+    settle(&mut r);
+    assert!(matches!(r.app.nav.view, View::Playlist));
+    r.app.navigate(Nav::Edit(2));
+    settle(&mut r);
+    assert!((rim(&r) - home).abs() < 1.5, "{} {home}", rim(&r));
+    // The block opens under the grid and takes it nothing.
+    let grid = |r: &Rig| {
+        let grid = r
+            .ctx
+            .read_response(egui::Id::new("piano_roll").with("grid"));
+        grid.expect("the grid").rect.height()
+    };
+    let was = grid(&r);
+    let tabs = egui::Id::new("piano_roll").with("block").with("tabs");
+    let rail = r.ctx.read_response(tabs).expect("the tabs").rect;
+    r.click(rail.left_center() + vec2(rail.width() / 6.0, 0.0));
+    settle(&mut r);
+    let (up, now) = (home - rim(&r), grid(&r));
+    picture(&mut r, "app_editor_block");
+    assert!(up > 2.0 * r.app.u_px, "{up}");
+    assert!((now - was).abs() < 2.0, "{was} {now}");
+}
+
+/// The picked clip's grips are the frame itself, thicker where it is pulled; repeating is a small key in its title.
+#[test]
+fn the_clips_grips_lengthen_and_repeat_it() {
+    let mut r = rig();
+    song(&mut r);
+    let settle = |r: &mut Rig| (0..12).for_each(|_| r.frame(vec![]));
+    settle(&mut r);
+    let id = egui::Id::new(("clip", 2usize, 0usize, 1));
+    let rect = |r: &Rig| r.ctx.read_response(id).expect("the clip").rect;
+    let at = rect(&r).center();
+    r.click(at);
+    settle(&mut r);
+    (0..60).for_each(|_| r.frame(vec![]));
+    picture(&mut r, "app_clip_grips");
+    let long = |r: &Rig| {
+        let c = &r.app.song.channels[2].lanes[0].clips[0];
+        (c.visible_ticks(), c.loop_len_beats)
+    };
+    let (was, _) = long(&r);
+    let clip = rect(&r);
+    let pull = |r: &mut Rig, from: egui::Pos2, by: f32| {
+        r.press(from);
+        for k in 1..=10 {
+            r.drag_to(from + vec2(by * k as f32 / 10.0, 0.0));
+        }
+        r.release(from + vec2(by, 0.0));
+        (0..30).for_each(|_| r.frame(vec![]));
+    };
+    let end = egui::pos2(clip.right(), clip.top() + 0.62 * clip.height());
+    pull(&mut r, end, clip.width());
+    assert!(
+        (long(&r).0 - 2.0 * was).abs() < 0.01,
+        "{:?} {was}",
+        long(&r)
+    );
+    // The key repeats what it is now.
+    let clip = rect(&r);
+    let u = r.app.u_px / r.ctx.pixels_per_point();
+    let key = clip.right_top() + vec2(-0.45 * u, 0.36 * u);
+    let (was, _) = long(&r);
+    pull(&mut r, key, clip.width());
+    let (now, looped) = long(&r);
+    assert!(now > 1.5 * was, "{now} {was}");
+    assert!(looped * 128.0 <= was + 0.01, "{looped} {was}");
+    picture(&mut r, "app_clip_repeated");
 }

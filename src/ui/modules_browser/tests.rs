@@ -1578,6 +1578,7 @@ fn bare_frame(
         panel.show(ctx, &cx, &chrome, |_| {
             (rows.iter())
                 .map(|&(name, folder)| PanelRow {
+                    star: false,
                     name,
                     folder,
                     sub: None,

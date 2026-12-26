@@ -2555,7 +2555,7 @@ impl HoneydewApp {
                             _ => self.slots.drum_editor.opened(),
                         }
                         // In the housing it opens at its one height with the block folded: the notes first.
-                        if styled && was.is_none() {
+                        if styled {
                             self.slots.fold_blocks();
                         }
                     }
@@ -2570,6 +2570,17 @@ impl HoneydewApp {
                         fitted.1 = self.main_screen.held;
                     }
                 }
+                // What is played gives an editor its room as it opens, so that it always stands at the same height; `KEYS`
+                // brings it back under the editor.
+                let opening = styled && !side && was.is_none() && blocked.is_some();
+                let keys_c = crate::ui::panel_resize::collapsed(
+                    crate::ui::main_screen::deck::BAR_U,
+                    &metrics,
+                );
+                let grabbed = match opening && self.main_screen.panel.is_some_and(|h| h > keys_c) {
+                    true => Some(crate::ui::panel_resize::Sizes::settled(keys_c, keys_c)),
+                    false => grabbed,
+                };
                 let fitted = self.main_screen.fitted.filter(|f| f.1 && !side);
                 let block_h =
                     fitted.and_then(|f| self.slots.fit_height(f.0, &self.song, &metrics, styled));
@@ -2804,9 +2815,10 @@ impl HoneydewApp {
                                     ui.set_clip_rect(clip);
                                     let split = &mut self.main_screen.split;
                                     let was = *split;
+                                    let page = self.slots.page_h(view);
                                     let home = self.slots.home_h.filter(|_| !side).and_then(|h| {
                                         let mut fit = was;
-                                        fit.fit_housed(h, view_rect, &metrics);
+                                        fit.fit_housed(h + page, view_rect, &metrics);
                                         (fit.target > 0.0).then_some(fit.target)
                                     });
                                     // On its side the editor has the whole view, and its rim holds still.
@@ -3294,6 +3306,21 @@ impl HoneydewApp {
         let show = self.settings.show_hidden_tracks;
         let current = (self.main_screen.clips).clip_for(&self.song, self.selected_channel, show);
         self.preview(ctx, actions.preview, current.map(ClipKey::from), tick);
+        // EDITOR: the current track's clip, or its first one.
+        if std::mem::take(&mut actions.editor) {
+            let channel = self.selected_channel;
+            let first = || {
+                let lanes = &self.song.channels.get(channel)?.lanes;
+                (lanes.iter().enumerate()).find_map(|(lane, l)| {
+                    let id = l.clips.first()?.id;
+                    Some(ClipKey { channel, lane, id })
+                })
+            };
+            match current.map(ClipKey::from).or_else(first) {
+                Some(key) => self.navigate(Nav::EditClip(key)),
+                None => crate::haptics::play(ctx, crate::haptics::Kind::Reject),
+            }
+        }
         self.live_lane();
         // Channel params moved go into the undo history once no pointer is down and a burst of linked MIDI CC moves has
         // ended: once per gesture, not per frame, and before the channel may go.

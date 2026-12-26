@@ -6,7 +6,7 @@ mod channel;
 pub mod chords;
 pub mod clip_ops;
 mod drum_kit;
-mod fades;
+pub mod fades;
 mod file;
 mod lane;
 pub mod plugin;

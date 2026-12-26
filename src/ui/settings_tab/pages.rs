@@ -19,9 +19,9 @@ use crate::ui::{UiCtx, anim, focus, sheet};
 /// The lights: green is on, red records, and the topics have their own.
 const GREEN: Color32 = sheet::LIGHT;
 const RED: Color32 = sheet::DANGER;
-const VIOLET: Color32 = Color32::from_rgb(0x9a, 0x7c, 0xe8);
-const YELLOW: Color32 = Color32::from_rgb(0xe0, 0xb0, 0x3c);
-const BLUE: Color32 = Color32::from_rgb(0x4a, 0x9a, 0xe8);
+const VIOLET: Color32 = Color32::from_rgb(0x90, 0x7a, 0xc4);
+const YELLOW: Color32 = Color32::from_rgb(0xc9, 0xa2, 0x4c);
+const BLUE: Color32 = Color32::from_rgb(0x58, 0x92, 0xc4);
 
 /// Measures in U: the edge at the sides, the widest column, a page's head, a heading, a row, one with a fader or a rail
 /// under its name, the search field, a `QUICK` key, a topic's row and the gap between rows.
@@ -233,6 +233,10 @@ const TOPICS: [Topic; 9] = [
     },
 ];
 
+/// The start page's cabinets: what stands together, by the topics' places.
+const CABINETS: [(&str, std::ops::Range<usize>); 3] =
+    [("SOUND", 0..3), ("APP", 3..6), ("FILES", 6..TOPICS.len())];
+
 /// Rows of the start page's end, on no topic's page.
 const FOOT: [&str; 1] = ["Sound credits"];
 
@@ -300,7 +304,8 @@ enum Part {
     Search,
     Heading(String),
     Quick,
-    Topic(usize),
+    /// A cabinet with these topics.
+    Topics(std::ops::Range<usize>),
     /// A plate of rows, each an index into the parent's list, with its height.
     Plate(Vec<(usize, &'static Row, f32)>),
     Foot,
@@ -401,7 +406,9 @@ impl SettingsTab {
         let mut parts = vec![Part::Search];
         if query.is_empty() {
             parts.extend([Part::Heading("QUICK".to_owned()), Part::Quick]);
-            parts.extend((0..TOPICS.len()).map(Part::Topic));
+            for (name, topics) in CABINETS {
+                parts.extend([Part::Heading(name.to_owned()), Part::Topics(topics)]);
+            }
             parts.push(Part::Foot);
         } else {
             for (i, topic) in TOPICS.iter().enumerate() {
@@ -441,7 +448,7 @@ impl SettingsTab {
             page.x_range(),
             page.top() - m.u(0.25)..=page.bottom() + m.u(1.0),
         );
-        (ui.painter()).rect_filled(floor, 0.0, gear::shade(cx, -0.12));
+        gear::metal(ui.painter(), cx, floor, (0.03, -0.1));
         let width = (page.width() - 2.0 * m.u(EDGE)).min(m.u(WIDEST));
         let column = Rect::from_center_size(page.center(), vec2(width, page.height()));
         let mut page = page;
@@ -460,7 +467,7 @@ impl SettingsTab {
             Part::Search => m.u(FIELD + 0.1),
             Part::Heading(_) => m.u(TITLE),
             Part::Quick => m.u(QUICK + 0.45),
-            Part::Topic(_) => m.u(TOPIC + GAP),
+            Part::Topics(t) => m.u(TOPIC * t.len() as f32 + 0.3),
             Part::Plate(rows) => m.u(rows.iter().map(|r| r.2).sum::<f32>() + 0.3),
             Part::Foot => m.u(2.6),
         };
@@ -501,26 +508,33 @@ impl SettingsTab {
                     gear::label(ui.painter(), cx, line, Align2::LEFT_CENTER, name, 8, ink);
                 }
                 Part::Quick => self.quick(ui, cx, r.with_max_y(r.top() + m.u(QUICK)), s),
-                Part::Topic(i) => {
-                    if topic(ui, cx, id.with(("topic", i)), r, &TOPICS[*i]) {
-                        self.pages.open = Some(*i);
-                        self.pages.start = self.offset;
-                        self.offset = 0.0;
-                        self.kinetic = Default::default();
-                        ui.ctx().request_repaint();
+                Part::Topics(topics) => {
+                    let front = r.with_max_y(r.bottom() - m.u(0.3));
+                    gear::front(ui.painter(), cx, front, m.u(0.2));
+                    for (n, i) in topics.clone().enumerate() {
+                        let top = front.top() + m.u(TOPIC) * n as f32;
+                        let row = Rect::from_x_y_ranges(front.x_range(), top..=top + m.u(TOPIC));
+                        if n > 0 {
+                            gear::joint(ui.painter(), cx, row.x_range(), row.top());
+                        }
+                        if topic(ui, cx, id.with(("topic", i)), row, &TOPICS[i]) {
+                            self.pages.open = Some(i);
+                            self.pages.start = self.offset;
+                            self.offset = 0.0;
+                            self.kinetic = Default::default();
+                            ui.ctx().request_repaint();
+                        }
                     }
                 }
                 Part::Plate(rows) => {
                     let plate = r.with_max_y(r.bottom() - m.u(0.3));
-                    gear::plate(ui.painter(), cx, plate, m.u(0.3));
+                    gear::front(ui.painter(), cx, plate, m.u(0.2));
                     let mut y = plate.top();
                     for (n, &(index, row, h)) in rows.iter().enumerate() {
                         let line = Rect::from_x_y_ranges(plate.x_range(), y..=y + m.u(h));
                         y = line.bottom();
                         if n > 0 {
-                            let x = line.left() + m.u(0.4)..=line.right() - m.u(0.4);
-                            let rule = eframe::egui::Stroke::new(m.t() * 0.4, gear::ink(cx, 0.1));
-                            ui.painter().hline(x, line.top(), rule);
+                            gear::joint(ui.painter(), cx, line.x_range(), line.top());
                         }
                         if ui.is_rect_visible(line) {
                             self.line(ui, cx, index, row, line.shrink2(vec2(m.u(0.45), 0.0)), s);
@@ -554,7 +568,9 @@ impl SettingsTab {
             pos2(key.right() + m.u(0.35), row.top()),
             Vec2::splat(row.height()),
         );
-        draw_icon(ui.painter(), icon, topic.icon, topic.light, 0.6, m);
+        let well = Rect::from_center_size(icon.center(), Vec2::splat(m.u(1.3)));
+        gear::glass(ui.painter(), cx, well, m.u(0.2));
+        draw_icon(ui.painter(), well, topic.icon, topic.light, 0.62, m);
         let text = row.with_min_x(icon.right() + m.u(0.25));
         let ink = gear::ink(cx, 0.95);
         gear::label(
@@ -572,7 +588,10 @@ impl SettingsTab {
     /// The four settings changed most: a key with the value over its name.
     fn quick(&mut self, ui: &mut Ui, cx: &UiCtx, r: Rect, s: &mut Settings) {
         let m = cx.m;
-        let gap = m.u(GAP);
+        // Four dark displays in one front; the one that is on has its light.
+        gear::front(ui.painter(), cx, r, m.u(0.2));
+        let gap = m.u(0.16);
+        let r = r.shrink(m.u(0.24));
         let w = (r.width() - 3.0 * gap) / 4.0;
         let id = Id::new("settings_tab").with("quick");
         let theme = match s.custom_theme.is_empty() {
@@ -595,12 +614,15 @@ impl SettingsTab {
                 pos2(r.left() + i as f32 * (w + gap), r.top()),
                 vec2(w, r.height()),
             );
-            let tapped = raised_key(ui, cx, id.with(i), key, name, *light, |ui, face| {
-                let room = face.shrink2(vec2(m.u(0.12), m.u(0.28)));
-                let (up, low) = room.split_top_bottom_at_fraction(0.55);
+            let tapped = flat_key(ui, cx, id.with(i), key, name, |ui, down| {
+                gear::glass(ui.painter(), cx, key, m.u(0.18));
+                let room = key.shrink2(vec2(m.u(0.12), m.u(0.2)));
+                let (up, low) = room.split_top_bottom_at_fraction(0.42);
                 let center = Align2::CENTER_CENTER;
-                gear::label(ui.painter(), cx, up, center, value, 11, gear::ink(cx, 0.95));
-                gear::label(ui.painter(), cx, low, center, name, 7, gear::ink(cx, 0.55));
+                let name = name.to_uppercase();
+                gear::label(ui.painter(), cx, up, center, &name, 7, gear::ink(cx, 0.55));
+                let ink = light.unwrap_or(gear::ink(cx, if down { 1.0 } else { 0.95 }));
+                gear::label(ui.painter(), cx, low, center, value, 11, ink);
             });
             if tapped {
                 match i {
@@ -925,25 +947,49 @@ fn raised_key(
     response.clicked()
 }
 
+/// What is tapped where it lies, in the plate or in a window of it: `face` draws it, told whether a finger is on it.
+/// Whether it was tapped.
+fn flat_key(
+    ui: &mut Ui,
+    cx: &UiCtx,
+    id: Id,
+    r: Rect,
+    name: &str,
+    face: impl FnOnce(&Ui, bool),
+) -> bool {
+    let response = focus::interact(ui, r, id, Sense::click());
+    response.widget_info(|| {
+        eframe::egui::WidgetInfo::labeled(eframe::egui::WidgetType::Button, true, name)
+    });
+    crate::haptics::pressed(ui.ctx(), &response, crate::haptics::Kind::Detent);
+    let down = response.is_pointer_button_down_on();
+    face(ui, down);
+    if down {
+        (ui.painter()).rect_filled(r, cx.m.u(0.18), gear::ink(cx, 0.06));
+    }
+    response.clicked()
+}
+
 /// A key with a word on it, red for what cannot be taken back.
 fn text_key(ui: &mut Ui, cx: &UiCtx, id: Id, r: Rect, text: &str, danger: bool) -> bool {
     raised_key(ui, cx, id, r, text, None, |ui, r| {
         let ink = if danger { RED } else { gear::ink(cx, 0.95) };
         let room = r.shrink2(vec2(cx.m.u(0.15), 0.0));
-        gear::label(ui.painter(), cx, room, Align2::CENTER_CENTER, text, 9, ink);
+        let text = text.to_uppercase();
+        gear::label(ui.painter(), cx, room, Align2::CENTER_CENTER, &text, 9, ink);
     })
 }
 
 /// A topic's row on the start page; whether it was tapped.
 fn topic(ui: &mut Ui, cx: &UiCtx, id: Id, r: Rect, t: &Topic) -> bool {
     let m = cx.m;
-    let r = r.with_max_y(r.bottom() - m.u(GAP));
-    raised_key(ui, cx, id, r, t.name, None, |ui, r| {
+    flat_key(ui, cx, id, r, t.name, |ui, _| {
         let icon = Rect::from_center_size(
             pos2(r.left() + m.u(1.05), r.center().y),
             Vec2::splat(m.u(1.3)),
         );
-        draw_icon(ui.painter(), icon, t.icon, t.light, 0.7, m);
+        gear::glass(ui.painter(), cx, icon, m.u(0.2));
+        draw_icon(ui.painter(), icon, t.icon, t.light, 0.62, m);
         let go = Rect::from_center_size(
             pos2(r.right() - m.u(0.8), r.center().y),
             Vec2::splat(m.u(1.0)),
@@ -1106,6 +1152,15 @@ fn fader(
         menu: ParamMenu::Unbound,
         ..Control::new(id, r, "", color, reset)
     };
+    // Its scale: eleven marks under the slot, the ends and the middle longer.
+    let ends = r.shrink2(vec2(cx.m.u(0.26), 0.0));
+    for k in 0..=10 {
+        let x = eframe::egui::lerp(ends.left()..=ends.right(), k as f32 / 10.0);
+        let long = if k % 5 == 0 { 0.2 } else { 0.12 };
+        let y = r.center().y + cx.m.u(0.36);
+        let line = eframe::egui::Stroke::new(cx.m.t() * 0.5, gear::ink(cx, 0.28));
+        ui.painter().vline(x, y..=y + cx.m.u(long), line);
+    }
     h_slider(ui, cx, &c, value, |_| String::new())
 }
 

@@ -168,6 +168,18 @@ pub(crate) fn full_name(
     name: &str,
     ink: Color32,
 ) {
+    name_in(painter, cx, room, name, ink, eframe::egui::Align::RIGHT);
+}
+
+/// [`full_name`] at the `side` of `room`.
+pub(crate) fn name_in(
+    painter: &eframe::egui::Painter,
+    cx: &UiCtx,
+    room: Rect,
+    name: &str,
+    ink: Color32,
+    side: eframe::egui::Align,
+) {
     if !room.is_positive() {
         return;
     }
@@ -179,7 +191,7 @@ pub(crate) fn full_name(
             ink,
             room.width(),
         );
-        job.halign = eframe::egui::Align::RIGHT;
+        job.halign = side;
         painter.layout_job(job)
     };
     let fits =
@@ -189,7 +201,10 @@ pub(crate) fn full_name(
         .map(laid)
         .find(fits)
         .unwrap_or_else(|| laid(5.0));
-    let at = eframe::egui::pos2(room.right(), room.center().y - galley.size().y / 2.0);
+    let at = eframe::egui::pos2(
+        side.align_size_within_range(0.0, room.x_range()).min,
+        room.center().y - galley.size().y / 2.0,
+    );
     painter.with_clip_rect(room).galley(at, galley, ink);
 }
 
@@ -221,6 +236,11 @@ impl Deck {
         if open {
             self.forced = Some(h);
         }
+    }
+
+    /// How tall the page stands now, on its way or there, in points.
+    pub(crate) fn page_h(&self) -> f32 {
+        self.height.unwrap_or(0.0)
     }
 
     /// The height the page wants in `editor`, in points: 0 while it is folded, by hand or for want of room.

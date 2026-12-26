@@ -135,6 +135,119 @@ pub fn plate(painter: &Painter, cx: &UiCtx, rect: Rect, radius: f32) {
     painter.rect_filled(edge, 0.0, Color32::from_white_alpha(38));
 }
 
+/// The app's metal (`DESIGN.md`): one matte alloy for the head, the editors' housing and the transport. `rect` from the tone
+/// `top` down to `bottom` ([`shade`]), with its grain.
+pub fn metal(painter: &Painter, cx: &UiCtx, rect: Rect, (top, bottom): (f32, f32)) {
+    if !rect.is_positive() {
+        return;
+    }
+    let (a, b) = (shade(cx, top), shade(cx, bottom));
+    let mut mesh = Mesh::default();
+    for (p, c) in [
+        (rect.left_top(), a),
+        (rect.right_top(), a),
+        (rect.right_bottom(), b),
+        (rect.left_bottom(), b),
+    ] {
+        mesh.colored_vertex(p, c);
+    }
+    mesh.add_triangle(0, 1, 2);
+    mesh.add_triangle(0, 2, 3);
+    painter.add(Shape::mesh(mesh));
+    grain(painter, rect);
+}
+
+/// The metal's grain over `rect`: a small tile of fine noise, one texel a device pixel, that holds still on the screen.
+pub fn grain(painter: &Painter, rect: Rect) {
+    const TILE: usize = 128;
+    let ctx = painter.ctx();
+    let id = Id::new("metal grain");
+    let tile = ctx.data(|d| d.get_temp::<eframe::egui::TextureHandle>(id));
+    let tile = tile.unwrap_or_else(|| {
+        let mut seed = 0x2545_F491_u32;
+        let mut noise = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            (seed >> 24) as u8
+        };
+        let pixels = (0..TILE * TILE)
+            .map(|_| match noise() {
+                n if n < 128 => Color32::from_black_alpha((128 - n) / 11),
+                n => Color32::from_white_alpha((n - 128) / 14),
+            })
+            .collect();
+        let image = eframe::egui::ColorImage::new([TILE, TILE], pixels);
+        let look = eframe::egui::TextureOptions {
+            wrap_mode: eframe::egui::TextureWrapMode::Repeat,
+            ..eframe::egui::TextureOptions::NEAREST
+        };
+        let tile = ctx.load_texture("metal grain", image, look);
+        ctx.data_mut(|d| d.insert_temp(id, tile.clone()));
+        tile
+    });
+    let scale = ctx.pixels_per_point() / TILE as f32;
+    let uv = Rect::from_min_max(
+        (rect.min.to_vec2() * scale).to_pos2(),
+        (rect.max.to_vec2() * scale).to_pos2(),
+    );
+    painter.image(tile.id(), rect, uv, Color32::WHITE);
+}
+
+/// How strong the light from above lies on an edge at the share `t` of its length: brightest left of its middle, fading to
+/// the sides, as on a real plate.
+pub fn sheen_at(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    let d = if t < 0.34 {
+        (0.34 - t) / 0.34
+    } else {
+        (t - 0.34) / 0.66
+    };
+    0.16 + 0.84 * (1.0 - d * d * (3.0 - 2.0 * d))
+}
+
+/// The light on an edge from `x.min` to `x.max`, `h` tall under `y`, `alpha` at its brightest ([`sheen_at`]).
+pub fn sheen(painter: &Painter, x: Rangef, y: f32, h: f32, alpha: u8) {
+    const PARTS: u32 = 12;
+    let mut mesh = Mesh::default();
+    for k in 0..=PARTS {
+        let t = k as f32 / PARTS as f32;
+        let light = Color32::from_white_alpha((f32::from(alpha) * sheen_at(t)) as u8);
+        let at = x.min + x.span() * t;
+        mesh.colored_vertex(pos2(at, y), light);
+        mesh.colored_vertex(pos2(at, y + h), light);
+        if k > 0 {
+            let i = 2 * k;
+            mesh.add_triangle(i - 2, i - 1, i);
+            mesh.add_triangle(i - 1, i, i + 1);
+        }
+    }
+    painter.add(Shape::mesh(mesh));
+}
+
+/// The joint of two plates at `y`: the dark gap between them, and the light the lower one's edge catches.
+pub fn joint(painter: &Painter, cx: &UiCtx, x: Rangef, y: f32) {
+    let t = cx.m.t() * 0.6;
+    painter.rect_filled(Rect::from_x_y_ranges(x, y..=y + t), 0.0, shade(cx, -0.72));
+    sheen(painter, x, y + t, t * 0.7, 92);
+}
+
+/// The front of a cabinet that stands on the metal (`DESIGN.md`): a plate of the same alloy with its own light edge above and
+/// the shadow it throws below. What belongs together stands in one, its rows parted by [`joint`]s.
+pub fn front(painter: &Painter, cx: &UiCtx, rect: Rect, radius: f32) {
+    if !rect.is_positive() {
+        return;
+    }
+    let t = cx.m.t();
+    let round = |e: f32| rect.expand(e).translate(vec2(0.0, 0.8 * t));
+    painter.rect_filled(round(0.5 * t), radius, Color32::from_black_alpha(70));
+    painter.rect_filled(rect.expand(0.5 * t), radius, shade(cx, -0.6));
+    slab(painter, rect, radius, shade(cx, 0.12), shade(cx, 0.04));
+    grain(painter, rect.shrink(radius * 0.3));
+    let x = Rangef::new(rect.left() + radius, rect.right() - radius);
+    sheen(painter, x, rect.top(), t * 0.6, 84);
+}
+
 /// A sunk dark window: what is shown (notes, curves, values) stands in one.
 pub fn glass(painter: &Painter, cx: &UiCtx, rect: Rect, radius: f32) {
     slab(painter, rect, radius, shade(cx, -0.5), shade(cx, -0.36));

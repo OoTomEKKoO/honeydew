@@ -159,6 +159,33 @@ impl Onsets {
     }
 }
 
+/// The sensitivity [`Onsets::clear`] looks for hits at, before it weighs them.
+const EVERY: f64 = 0.33;
+
+impl Onsets {
+    /// The start frames of the hits that stand out, at most `max`: a hit counts by how much louder the sound gets there,
+    /// against the strongest one of the sample. `amount` says how many: 0 only the strongest, 1 every onset there is.
+    pub fn clear(&self, sample: &SampleData, amount: f32, max: usize) -> Vec<usize> {
+        let starts = self.starts(sample, EVERY, max);
+        let window = (sample.sample_rate as usize / 40).max(1);
+        let len = sample.frames();
+        let loud = |from: usize, to: usize| {
+            let part = &sample.left[from.min(len)..to.min(len)];
+            let sum: f64 = part.iter().map(|&v| f64::from(v) * f64::from(v)).sum();
+            (sum / part.len().max(1) as f64).sqrt()
+        };
+        let rise: Vec<f64> = (starts.iter())
+            .map(|&s| (loud(s, s + window) - loud(s.saturating_sub(window), s)).max(0.0))
+            .collect();
+        let most = rise.iter().copied().fold(0.0, f64::max);
+        let floor = most * f64::from(1.0 - amount.clamp(0.0, 1.0)).powi(2);
+        (starts.into_iter().zip(rise))
+            .filter(|&(_, r)| amount >= 1.0 || r >= floor - 1e-9)
+            .map(|(s, _)| s)
+            .collect()
+    }
+}
+
 /// One high-pass from zero state: u = v + a(x − p); p += u; v = b·u; y = x − p.
 fn high_pass(x: &mut [f64]) {
     let (mut p, mut v) = (0.0, 0.0);

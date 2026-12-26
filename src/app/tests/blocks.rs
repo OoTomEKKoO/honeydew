@@ -188,7 +188,7 @@ fn the_audio_editors_clip_page_works_on_the_clip() {
     // The warp's mode is here too, as on the page beside.
     let mode = |rig: &Rig| slot(rig).file.edit.as_ref().map(|e| e.mode);
     let was = mode(&rig);
-    rig.click_id(desk("mode", "MODE"));
+    rig.click_id(desk("block", "field").with("MODE"));
     frames(&mut rig, 2);
     assert_ne!(mode(&rig), was);
     // `MORE` lists the curves.
@@ -245,4 +245,138 @@ fn the_audio_editor_is_written_as_pictures() {
     rig.screen = egui::vec2(1880.0, 860.0);
     frames(&mut rig, 25);
     picture(&mut rig, "app_roll_values_side");
+}
+
+/// The middle of the row over the sound, and the grid's left and right edge there.
+fn row_of(rig: &Rig) -> (f32, [f32; 2]) {
+    let grid = egui::Id::new("audio_editor").with("grid");
+    let r = rig.ctx.read_response(grid).expect("the grid").rect;
+    (
+        r.top() + 0.4 * rig.app.u_px / rig.ctx.pixels_per_point(),
+        [r.left(), r.right()],
+    )
+}
+
+#[test]
+fn the_fade_row_pulls_a_fade_and_its_curve_in_one_step() {
+    let mut rig = audio(0, "app_audio_fade0");
+    let clip = |rig: &Rig| rig.app.song.channels[1].lanes[0].clips[0].clone();
+    let steps = rig.app.history.steps();
+    assert_eq!(clip(&rig).fades(), (0, 0));
+    let (y, [left, right]) = row_of(&rig);
+    let u = rig.app.u_px / rig.ctx.pixels_per_point();
+    // To the right makes it longer, in the soft curve it starts with.
+    let from = egui::pos2(left + 0.3 * u, y);
+    rig.press(from);
+    for k in 1..=8 {
+        rig.drag_to(from + egui::vec2(0.5 * u * k as f32, 0.0));
+    }
+    picture(&mut rig, "app_audio_fade_pull");
+    rig.release(from + egui::vec2(4.0 * u, 0.0));
+    frames(&mut rig, 3);
+    let (fade, _) = clip(&rig).fades();
+    assert!(fade > 20, "{fade}");
+    assert_eq!(clip(&rig).fade_curves()[0], crate::song::fades::SOFT);
+    assert_eq!(rig.app.history.steps(), steps + 1);
+    // Up it is there sooner, as long as it was.
+    let grip = egui::pos2(left + 4.0 * u, y);
+    rig.press(grip);
+    for k in 1..=8 {
+        rig.drag_to(grip - egui::vec2(0.0, 0.5 * u * k as f32));
+    }
+    rig.release(grip - egui::vec2(0.0, 4.0 * u));
+    frames(&mut rig, 3);
+    assert_eq!(clip(&rig).fades().0, fade);
+    assert_eq!(clip(&rig).fade_curves()[0], 0);
+    assert_eq!(rig.app.history.steps(), steps + 2);
+    // The other end has its own.
+    let from = egui::pos2(right - 0.3 * u, y);
+    rig.press(from);
+    for k in 1..=8 {
+        rig.drag_to(from - egui::vec2(0.6 * u * k as f32, 0.0));
+    }
+    rig.release(from - egui::vec2(4.8 * u, 0.0));
+    frames(&mut rig, 3);
+    assert_eq!(clip(&rig).fades().0, fade);
+    assert!(clip(&rig).fades().1 > 20);
+    frames(&mut rig, 240);
+    picture(&mut rig, "app_audio_fades");
+    // What is saved comes back.
+    let saved = crate::flm::write(&rig.app.song).expect("writes");
+    let song = crate::flm::read(&saved).expect("reads");
+    let read = &song.channels[1].lanes[0].clips[0];
+    assert_eq!(read.fades(), clip(&rig).fades());
+    assert_eq!(read.fade_curves(), clip(&rig).fade_curves());
+}
+
+#[test]
+fn a_held_marker_comes_closer_and_the_view_goes_back() {
+    let mut rig = audio(3, "app_audio_hits");
+    rig.click_id(desk("warp foot", "PIN ALL"));
+    frames(&mut rig, 3);
+    let at = |rig: &Rig| rig.app.slots.audio_editor.editor.view_of();
+    let home = at(&rig);
+    let (y, [left, right]) = row_of(&rig);
+    let edit = slot(&rig).file.edit.clone().expect("a plan");
+    let dst = edit.pins[2].dst;
+    let beats = 4.0;
+    let x = left + (dst * beats - home.left) as f32 * home.beat_w;
+    assert!(x < right);
+    let steps = rig.app.history.steps();
+    rig.press(egui::pos2(x, y));
+    frames(&mut rig, 70);
+    let close = at(&rig);
+    assert!(
+        close.beat_w > 2.0 * home.beat_w,
+        "{} {}",
+        close.beat_w,
+        home.beat_w
+    );
+    let now = left + (dst * beats - close.left) as f32 * close.beat_w;
+    assert!(
+        (now - x).abs() < 1.0,
+        "it stays under the finger: {now} {x}"
+    );
+    let u = rig.app.u_px / rig.ctx.pixels_per_point();
+    for k in 1..=6 {
+        rig.drag_to(egui::pos2(x + 0.3 * u * k as f32, y));
+    }
+    picture(&mut rig, "app_audio_close");
+    rig.release(egui::pos2(x + 1.8 * u, y));
+    frames(&mut rig, 5);
+    let moved = slot(&rig).file.edit.as_ref().expect("a plan").pins[2].dst;
+    assert!(
+        moved > dst && moved - dst < 0.05,
+        "a fine way: {}",
+        moved - dst
+    );
+    assert_eq!(rig.app.history.steps(), steps + 1);
+    assert_eq!(at(&rig), close, "it waits");
+    frames(&mut rig, 120);
+    assert_eq!(at(&rig), home);
+}
+
+#[test]
+fn the_slices_fade_knob_is_for_all_of_them_or_the_picked_one() {
+    let mut rig = audio(4, "app_audio_slices");
+    let knobs = egui::Id::new("audio_editor").with(("knobs", 4usize));
+    turn(&mut rig, knobs.with("FADE"), 60.0);
+    let fades = |rig: &Rig| -> Vec<f32> {
+        let edit = slot(rig).file.edit.as_ref().expect("cut");
+        edit.slices.iter().map(|s| s.fade[0]).collect()
+    };
+    let all = fades(&rig);
+    assert!(
+        all.len() > 2 && all.iter().all(|&ms| ms > 2.0 && ms == all[0]),
+        "{all:?}"
+    );
+    rig.app.slots.audio_editor.editor.tools.picked = Some(1);
+    frames(&mut rig, 3);
+    turn(&mut rig, knobs.with("FADE"), 40.0);
+    let one = fades(&rig);
+    assert!(
+        one[1] > all[1] && one[0] == all[0] && one[2] == all[2],
+        "{one:?}"
+    );
+    picture(&mut rig, "app_audio_slice_fades");
 }

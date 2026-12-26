@@ -1,5 +1,16 @@
 ## Honeydew 0.5.5 with fork changes (not in the upstream release)
 
+- One metal everywhere: head, editors, rack, transport, browser and settings are cut from the same matt alloy, parted by a fine joint. Track colours, record and lights are matte; there is no neon left.
+- Every editor opens at the same height, whatever was open before; the keyboard makes room and KEYS brings it back. The block at the bottom pushes the editor up when it opens, so the grid keeps its size. Pulled windows fall into their best height with a click.
+- Transport: MIXER, SAMPLES, SONG, EDITOR, RACK. EDITOR opens and closes the current clip's editor. The tempo stands beside the song's name in the head; a tap opens its menu.
+- Fades: a FADE row under the ruler with a metal grip at each end of the clip. Pull sideways for the length, up or down for the curve (fast, soft, slow); tap the value to type it in milliseconds.
+- Slices: only clear hits are cut, HITS sets how many. Each slice has its own small fades in the FADE row, and a FADE knob for one slice or all.
+- Warp: the markers are pegs in a HITS row. Hold any peg or fade grip still and the view comes closer for fine work; let go and it goes back.
+- MODE stands in the audio editor's tab row on every page.
+- Sound browser: hold a folder to give it a star. FAVORITES shows your folders as drawers; ALL FOLDERS holds everything else in one cabinet.
+- Settings: grouped in three cabinets (SOUND, APP, FILES), with the quick values as displays.
+- Playlist: a clip's grips are part of its frame, and a small key in its title repeats it. Song parts no longer tint the grid.
+- Rack: the track's name stands in the middle of the head; the module names slide with fine ticks and settle at the next name.
 - One housing for everything. A head plate at the top (magnet and grid, + TRACK, the song's name, AUTO, MAP, KEYS, menu), under it slim rows for the song's parts, the loop and the ruler, and one transport bar that stays at the bottom: SONG, MIXER, RACK, SAMPLES, then REWIND, PLAY, REC, then BPM, UNDO, REDO. The second row that popped out is gone. Only the keyboard and the pads lie under the bar and push it up (tap KEYS); every editor stands on top of it.
 - Every editor and the rack stand in the same thin metal frame and open at the same height. Pull the frame's upper edge; near its own height it holds. The block at the bottom opens folded, so the notes have the room, and its row has a key that plays the clip alone and one that closes the editor.
 - The loop is yellow everywhere, has grooved grips, and runs to the screen's edge when it goes on.

@@ -401,9 +401,13 @@ fn pick(
             }
             picker.set_loading(state.loading.is_some());
             let cx = &app.cx;
+            picker.set_favorites(&app.settings.favorite_folders);
             let action = files.with_sample_files(|library| picker.show_mut(ctx, cx, library));
-            // What the file actions moved or deleted: the user's tags follow their files.
+            // What the file actions moved or deleted: the user's tags and favourites follow their files.
             drop(picker.take_moves());
+            if let Some(favorites) = picker.favorites_changed(&app.settings.favorite_folders) {
+                app.settings.favorite_folders = favorites;
+            }
             action
         }
     };

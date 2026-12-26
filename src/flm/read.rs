@@ -1186,7 +1186,7 @@ impl Reader {
                     clip.events = decode_events(&payload, kind, file_param, &mut self.budget)
                         .ok_or_else(|| FlmError::new(&child.path, FlmErrorKind::TooLarge))?;
                 }
-                b"HDSh" if kind == LaneKind::Automation => {
+                b"HDSh" if matches!(kind, LaneKind::Automation | LaneKind::Audio) => {
                     self.charge(2 * child.payload.len(), &child.path)?;
                     clip.file.shapes = shapes(child.payload);
                 }
@@ -1273,6 +1273,13 @@ fn clip_edit(chunk: &Chunk<'_>) -> Option<ClipEdit> {
         let flags = r.u8().ok()?;
         (s.reverse, s.mute) = (flags & 1 != 0, flags & 2 != 0);
         edit.slices.push(s);
+    }
+    // The slices' own fades, where the file has them.
+    for s in &mut edit.slices {
+        let (Ok(fade_in), Ok(fade_out)) = (r.f32(), r.f32()) else {
+            break;
+        };
+        s.fade = [fade_in, fade_out];
     }
     edit.mend();
     Some(edit)

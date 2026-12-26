@@ -136,13 +136,15 @@ fn envelope(clip: &Clip, env_param: i16) -> Result<Clip, EngineError> {
             _ => None,
         })
         .collect();
-    automation_clip(
-        &Clip {
-            events,
-            ..clip.clone()
-        },
-        false,
-    )
+    let mut clip = Clip {
+        events,
+        ..clip.clone()
+    };
+    // Only the Level's segments are curves.
+    if env_param != ENVELOPES[0] {
+        clip.file.shapes.clear();
+    }
+    automation_clip(&clip, false)
 }
 
 /// The actions one loop pass of an audio clip adds, at most: its envelope steps, and a repetition's fade and start.

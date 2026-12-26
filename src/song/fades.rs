@@ -7,11 +7,42 @@
 //! points alone: the first point in the window at the window's start with value 0 followed by a higher one, the last
 //! at its end with value 0 preceded by a higher one. Everything between stays what the user drew.
 
-use super::points::{Point, PointKey, points, set_points};
+use super::points::{Point, PointKey, Shape, ShapeKind, points, set_points};
 use super::{Clip, PPQ};
 
 /// The envelope the fades live in: the clip's Level.
 const LEVEL: PointKey = PointKey::Envelope(0);
+
+/// A fade's curve in percent: 0 is there at once, [`SOFT`] as loud in its middle as it sounds even, 100 slow.
+pub const SOFT: u8 = 34;
+/// A ramp that is a straight line, as every fade was before it had a curve.
+const LINE: u8 = 100;
+
+/// A curve's name.
+pub fn curve_name(curve: u8) -> &'static str {
+    match curve {
+        0..=16 => "FAST",
+        17..=66 => "SOFT",
+        _ => "SLOW",
+    }
+}
+
+/// The shapes of a fade-in and a fade-out of `curve`: a fade-out is worth in its middle what the fade-in is.
+fn shape_in(curve: u8) -> Shape {
+    Shape {
+        kind: ShapeKind::Linear,
+        tension: curve.min(100).div_ceil(2),
+    }
+}
+
+fn shape_out(curve: u8) -> Shape {
+    let middle = 0.5f64.powf(8f64.powf(f64::from(curve.min(100)) / 100.0 - 1.0));
+    let k = (1.0 - middle).log(0.5);
+    Shape {
+        kind: ShapeKind::Linear,
+        tension: (50.0 * (k.log(8.0) + 1.0)).round() as u8,
+    }
+}
 
 impl Clip {
     /// Its window on its content, in content ticks: (start, end), the end clamped to the loop.
@@ -42,6 +73,50 @@ impl Clip {
         (fade_in, fade_out)
     }
 
+    /// The curves of the fades ([`SOFT`]); that is also what a fade not there yet gets.
+    pub fn fade_curves(&self) -> [u8; 2] {
+        let (Some((ws, we)), (fade_in, fade_out)) = (self.window(), self.fades()) else {
+            return [SOFT; 2];
+        };
+        let shape = |tick| super::points::shape_at(self, tick);
+        [
+            match fade_in {
+                0 => SOFT,
+                _ => (shape(ws).tension * 2).min(LINE),
+            },
+            match fade_out {
+                0 => SOFT,
+                _ => {
+                    let t = shape(we - fade_out).tension;
+                    let far = |&c: &u8| shape_out(c).tension.abs_diff(t);
+                    (0..=LINE).rev().min_by_key(far).unwrap_or(LINE)
+                }
+            },
+        ]
+    }
+
+    /// Makes the fades `fade_in` and `fade_out` ticks long as [`Self::set_fades`], with these curves.
+    pub fn set_curved_fades(
+        &mut self,
+        plateau: u16,
+        (fade_in, fade_out): (u32, u32),
+        curves: [u8; 2],
+    ) {
+        self.set_fades(plateau, fade_in, fade_out);
+        let (Some((ws, we)), (fade_in, fade_out)) = (self.window(), self.fades()) else {
+            return;
+        };
+        let mut pts = points(self, LEVEL);
+        for p in &mut pts {
+            if fade_in > 0 && p.tick == ws {
+                p.shape = shape_in(curves[0]);
+            } else if fade_out > 0 && p.tick == we - fade_out {
+                p.shape = shape_out(curves[1]);
+            }
+        }
+        set_points(self, LEVEL, pts);
+    }
+
     /// Makes the fades `fade_in` and `fade_out` ticks long (clamped so that together they fit the window), keeping
     /// any other Level points; `plateau` is the Level value (u16) held between them when no other point says.
     pub fn set_fades(&mut self, plateau: u16, fade_in: u32, fade_out: u32) {
@@ -64,6 +139,10 @@ impl Clip {
         let span = we - ws;
         let fade_in = fade_in.min(span);
         let fade_out = fade_out.min(span - fade_in);
+        // What stays is no ramp's start any more.
+        if let Some(p) = inner.last_mut().filter(|p| p.tick + old_out == we) {
+            p.shape = Shape::default();
+        }
         // Between the ramps the first and last inner point's values hold, else the plateau.
         let (first, last) = match (inner.first(), inner.last()) {
             (Some(a), Some(b)) => (a.value, b.value),

@@ -80,7 +80,13 @@ impl Canvas {
         let (x, y) = (uv.x * w - 0.5, uv.y * h - 0.5);
         let (x0, y0) = (x.floor(), y.floor());
         let (fx, fy) = (x - x0, y - y0);
+        // A tile repeats (the metal's grain); the font atlas is never read past its edge.
+        let tiled = tex.size == [128, 128];
         let at = |xi: f32, yi: f32| {
+            let (xi, yi) = match tiled {
+                true => (xi.rem_euclid(w), yi.rem_euclid(h)),
+                false => (xi, yi),
+            };
             let xi = (xi.max(0.0) as usize).min(tex.size[0] - 1);
             let yi = (yi.max(0.0) as usize).min(tex.size[1] - 1);
             tex.pixels[yi * tex.size[0] + xi].to_array().map(f32::from)

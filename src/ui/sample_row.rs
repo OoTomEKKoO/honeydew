@@ -24,7 +24,7 @@ use super::widgets::{self, Button, Control, ParamMenu};
 use crate::metrics::{FontSize, Metrics};
 use crate::params::{DRUM_SLOT_PARAMS, Fmt};
 use crate::song::{Clip, LaneKind, SamplerSlot, Song};
-use honeydew_audio::clip_edit::{Slice, WarpMode};
+use honeydew_audio::clip_edit::{MAX_SLICE_FADE, SLICE_FADE, Slice, WarpMode};
 use honeydew_audio::sample_edit::speed_semitones;
 
 /// The widest the controls get, U: on a wide screen they stay under the thumbs.
@@ -99,6 +99,7 @@ pub enum Ctl {
     SlicePitch,
     SliceRepeat,
     SliceDecay,
+    SliceFade,
 }
 
 /// What the panel works on (module docs).
@@ -142,6 +143,8 @@ pub struct SliceRow {
     pub edited: bool,
     /// The picked slice.
     pub picked: Option<Slice>,
+    /// The fade `FADE` shows, in ms: the picked slice's, else the longest there is.
+    pub fade: f32,
 }
 
 /// The id of the panel's control `ctl`.
@@ -215,6 +218,7 @@ impl<'a> Row<'a> {
                 crate::params::menu_value(i, REPEATS.len())
             }
             Ctl::SliceDecay => s.decay,
+            Ctl::SliceFade => fade_knob(slices.fade),
             _ => 0.0,
         }
     }
@@ -339,6 +343,17 @@ fn unshare(range: [f32; 2], v: f32) -> f32 {
     range[0] + (range[1] - range[0]) * v
 }
 
+/// A slice's fade in ms at its knob's `v`, finer where it is short, and back.
+fn fade_ms(v: f32) -> f32 {
+    SLICE_FADE + (MAX_SLICE_FADE - SLICE_FADE) * v.clamp(0.0, 1.0).powi(3)
+}
+
+fn fade_knob(ms: f32) -> f32 {
+    ((ms - SLICE_FADE) / (MAX_SLICE_FADE - SLICE_FADE))
+        .max(0.0)
+        .cbrt()
+}
+
 fn decibels(gain: f32) -> f32 {
     20.0 * gain.max(1e-4).log10()
 }
@@ -363,6 +378,7 @@ pub fn set_slice(s: &mut Slice, ctl: Ctl, v: f32) -> bool {
         Ctl::SlicePitch => s.pitch = unshare([-24.0, 24.0], v).round(),
         Ctl::SliceRepeat => s.repeat = REPEATS[crate::params::menu_index(v, REPEATS.len())],
         Ctl::SliceDecay => s.decay = v.max(0.05),
+        Ctl::SliceFade => s.fade = [fade_ms(v); 2],
         _ => return false,
     }
     true
@@ -491,6 +507,7 @@ fn name(row: Row, ctl: Ctl) -> &'static str {
         Ctl::SliceGain => "GAIN",
         Ctl::SliceRepeat => "REPEAT",
         Ctl::SliceDecay => "DECAY",
+        Ctl::SliceFade => "FADE",
         _ => "",
     }
 }
@@ -521,6 +538,7 @@ fn text(row: Row, ctl: Ctl, v: f32) -> String {
             format!("{db:+.1} dB")
         }
         Ctl::SliceRepeat => format!("x{}", REPEATS[crate::params::menu_index(v, REPEATS.len())]),
+        Ctl::SliceFade => format!("{:.0} ms", fade_ms(v)),
         _ => percent(v),
     }
 }
@@ -665,6 +683,7 @@ fn standing(ctl: Ctl, v: f32) -> (f32, Option<usize>) {
         Ctl::SliceRepeat => (0.0, Some(REPEATS.len())),
         Ctl::SliceGain => (share(GAIN, 0.0), None),
         Ctl::SliceDecay => (1.0, None),
+        Ctl::SliceFade => (0.0, None),
         Ctl::Sens => (DEFAULT_SENS, None),
         // As the field shows it: a tempo has no default but its own.
         Ctl::Bpm => (v, None),
@@ -672,8 +691,9 @@ fn standing(ctl: Ctl, v: f32) -> (f32, Option<usize>) {
     }
 }
 
-/// The Sensitivity a clip starts at.
-pub const DEFAULT_SENS: f32 = 0.25;
+/// The Sensitivity a clip starts at: the hits at least a quarter as strong as the strongest
+/// ([`honeydew_audio::slicer::Onsets::clear`]).
+pub const DEFAULT_SENS: f32 = 0.5;
 
 /// Black or white, whichever reads on `ink`.
 pub(crate) fn on_ink(ink: Color32) -> Color32 {

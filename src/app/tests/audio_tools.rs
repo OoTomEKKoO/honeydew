@@ -87,6 +87,10 @@ pub(super) fn rig_on(screen: egui::Vec2, lane: usize) -> Rig {
     for _ in 0..12 {
         rig.frame(vec![]);
     }
+    // The keys the app's look closed as the editor opened: the panel is in their place. Changed settings bring the theme
+    // anew, so it takes a frame first.
+    rig.app.settings.preferred_kbd_size = rig.app.settings.recent_kbd_size;
+    rig.frame(vec![]);
     // The clip's panel under the transport bar; what the app's look has in its place is `tests/blocks.rs`'s.
     rig.app.theme.options.roomy_menus = false;
     for _ in 0..12 {

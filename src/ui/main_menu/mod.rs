@@ -397,6 +397,12 @@ impl MainMenu {
         let header = Rect::from_x_y_ranges(l.panel.x_range(), l.header.y_range());
         ui.painter()
             .rect_filled(header, 0.0, c.module_fill.to_color32());
+        if crate::ui::sheet::styled(cx) {
+            // One piece of the app's metal, from the head to where the tab's own page begins.
+            let head = header.with_max_y(l.tabs.bottom().max(header.bottom()));
+            crate::ui::widgets::gear::metal(ui.painter(), cx, l.panel, (0.03, -0.1));
+            crate::ui::widgets::gear::metal(ui.painter(), cx, head, (0.11, 0.05));
+        }
 
         // Header: `Help` in a 2 U cell at the left, the close X in one at the right, and between them, centred as a
         // group, the logo, our name and the version. The header itself is no button.
@@ -779,6 +785,7 @@ pub(crate) fn scroll(
         y.pos = (y.pos - f64::from(wheel)).clamp(y.range[0], y.max());
     }
     *offset = axes[Y].pos as f32;
+    crate::haptics::notch(ui.ctx(), id, *offset, 2.0 * u);
     let ppp = ui.ctx().pixels_per_point();
     (*offset * ppp).round() / ppp
 }

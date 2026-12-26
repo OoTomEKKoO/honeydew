@@ -5,24 +5,26 @@
 //! - **Hits.** The onsets of the clip's sample, found on a worker once per sample ([`Tools::follow`]), at the page's
 //!   Sensitivity: the places to pin and to cut.
 //! - **`SLICE`.** The clip shows cut at its hits (or at the grid) as soon as the page opens; the song takes the slices
-//!   with the first thing done to one. A tap on a slice picks and plays it; its flag drags its start, onto a hit or a
+//!   with the first thing done to one. The picked one has a grip for each of its fades in the row ([`super::rows`]). A tap on a slice picks and plays it; its flag drags its start, onto a hit or a
 //!   line where one is near; held, the slice lifts off and drops between two others.
 //! - **`WARP`.** The band over the waveform holds the markers. A dot is a hit: a tap pins it, a drag pins it and moves
 //!   it at once. A tap on an empty place of the band sets a marker there. A marker near a line of the grid is drawn to
-//!   it; while one moves, a loupe beside the finger shows it eight times as wide, and how early or late it is.
+//!   it; while one moves, a small display says how early or late it is, and held still it is brought closer
+//!   ([`super::fine`]).
 //! - Everywhere else one finger scrolls, as on the envelope lanes.
 //! - Positions are shares of the clip (`dst` where it sounds, `src` in its source); a reversed clip shows them mirrored.
 
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::sync::{Arc, Weak};
 
-use honeydew_audio::clip_edit::{ClipEdit, MAX_ITEMS, Slice, WarpMode};
+use honeydew_audio::clip_edit::{
+    ClipEdit, MAX_ITEMS, MAX_SLICE_FADE, SLICE_FADE, Slice, WarpMode, faded,
+};
 use honeydew_audio::sample::SampleData;
 use honeydew_audio::sample_edit::peaks;
 use honeydew_audio::slicer::Onsets;
 
 use super::*;
-use crate::metrics::FontSize;
 use crate::song::clip_ops::{self, Steps};
 use crate::ui::sample_row::{CUT_STEPS, DEFAULT_SENS, Page, SliceRow, WarpRow, on_ink};
 use crate::ui::widgets;
@@ -35,9 +37,6 @@ const FLAG: egui::Vec2 = egui::vec2(1.0, 1.4);
 /// How near (U) a touch finds a marker or a flag, and a dragged one a line or a hit.
 const NEAR: f32 = 0.75;
 const MAGNET: f32 = 0.35;
-/// The loupe: its size, U, and how much wider it shows the waveform.
-const LENS: egui::Vec2 = egui::vec2(9.0, 7.0);
-const LENS_ZOOM: f32 = 8.0;
 
 /// The two pages.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -58,6 +57,8 @@ enum Grab {
     /// The start of this slice.
     Cut(usize),
     Slice(usize),
+    /// The fade at the slice's start, or its end.
+    Fade(usize, bool),
     Nothing,
 }
 
@@ -69,25 +70,28 @@ enum Touch {
         at: Pos2,
         since: f64,
         grab: Grab,
+        /// It was held until the view came closer: its release is no tap.
+        held: bool,
     },
     /// The scroller has it.
     Pan,
     /// Marker `index` of the preview moves; the finger went down `from` it.
-    Pin {
-        index: usize,
-        from: f32,
-    },
+    Pin { index: usize, from: f32 },
     /// The start of slice `index` of `plan` moves.
     Cut {
         index: usize,
         from: f32,
         plan: ClipEdit,
     },
-    /// Slice `index` is in the air at `at`.
-    Lift {
+    /// A fade of slice `index` moves; it was `from` ms long with the finger at `x`.
+    Fade {
         index: usize,
-        at: Pos2,
+        out: bool,
+        x: f32,
+        from: f32,
     },
+    /// Slice `index` is in the air at `at`.
+    Lift { index: usize, at: Pos2 },
 }
 
 type Finding = (Weak<SampleData>, Receiver<Onsets>);
@@ -146,6 +150,10 @@ pub(super) struct Scale {
     /// The clip's length in beats.
     end: f64,
     rev: bool,
+    /// The height of the row over the sound ([`rows`]); 0 in the classic editor.
+    row: f32,
+    /// How long a beat is, in ms.
+    beat_ms: f64,
 }
 
 impl Scale {
@@ -154,6 +162,35 @@ impl Scale {
             axis,
             end: wave.end(),
             rev: wave.reversed,
+            row: 0.0,
+            beat_ms: 500.0,
+        }
+    }
+
+    /// In the app's look: with the `row` over the sound, at `tempo`.
+    pub(super) fn with(self, row: f32, tempo: f64) -> Self {
+        Self {
+            row,
+            beat_ms: 60_000.0 / tempo.max(1.0),
+            ..self
+        }
+    }
+
+    /// The points on the screen `ms` take.
+    fn px(self, ms: f32) -> f32 {
+        (f64::from(ms) / self.beat_ms) as f32 * self.axis.beat_w
+    }
+
+    /// The x of the fade grips of `slice` in its `place`: its fade-in's and its fade-out's.
+    fn grips(self, place: (f64, f64), slice: &Slice, m: &Metrics) -> [f32; 2] {
+        let (x0, x1) = self.span(place);
+        let inset = m.u(0.5 * rows::GRIP + 0.06).min((x1 - x0) / 4.0);
+        let both = slice.fade[0] + slice.fade[1];
+        let k = (((place.1 - place.0) * self.end * self.beat_ms) as f32 / both).min(1.0);
+        let [a, b] = slice.fade.map(|ms| self.px(ms * k).max(inset));
+        match self.rev {
+            false => [x0 + a, x1 - b],
+            true => [x1 - a, x0 + b],
         }
     }
 
@@ -301,7 +338,7 @@ impl Tools {
         {
             self.hits_at = Some(self.sens.to_bits());
             let frames = sample.frames().max(1) as f64;
-            let starts = onsets.starts(sample, f64::from(self.sens.max(0.01)), MAX_ITEMS - 1);
+            let starts = onsets.clear(sample, self.sens, MAX_ITEMS - 1);
             self.hits = starts.into_iter().map(|f| f as f64 / frames).collect();
         }
     }
@@ -388,6 +425,11 @@ impl Tools {
                     .as_ref()
                     .is_some_and(|e| !e.slices.is_empty()),
                 picked: self.picked.and_then(|i| plan.slices.get(i)).copied(),
+                fade: match self.picked.and_then(|i| plan.slices.get(i)) {
+                    Some(s) => s.fade[0].max(s.fade[1]),
+                    None => (plan.slices.iter())
+                        .fold(SLICE_FADE, |ms, s| ms.max(s.fade[0]).max(s.fade[1])),
+                },
             }),
         }
     }
@@ -407,7 +449,11 @@ impl Tools {
         };
         match tool {
             Tool::Warp => {
-                if p.y > f.grid.top() + m.u(BAND + BAND_REACH) {
+                let band = match s.row > 0.0 {
+                    true => s.row + m.u(rows::UNDER),
+                    false => m.u(BAND + BAND_REACH),
+                };
+                if p.y > f.grid.top() + band {
                     return Grab::Nothing;
                 }
                 let pin = nearest(&mut plan.pins.iter().map(|q| s.x(q.dst)).enumerate());
@@ -428,7 +474,17 @@ impl Tools {
             }
             Tool::Slice => {
                 let places = plan.places();
-                if p.y <= f.grid.top() + m.u(FLAG.y + BAND_REACH) {
+                // The picked slice's fades, in the row.
+                if p.y <= f.grid.top() + s.row + m.u(rows::UNDER)
+                    && s.row > 0.0
+                    && let Some(i) = self.picked
+                    && let (Some(&place), Some(slice)) = (places.get(i), plan.slices.get(i))
+                    && let Some((k, _)) =
+                        nearest(&mut s.grips(place, slice, m).into_iter().enumerate())
+                {
+                    return Grab::Fade(i, k == 1);
+                }
+                if p.y <= f.grid.top() + s.row + m.u(FLAG.y + BAND_REACH) {
                     // The flag stands right of the slice's left edge, which is its start (its end on a reversed clip).
                     let flag = places.iter().enumerate().rev().find(|(_, place)| {
                         let x = s.span(**place).0;
@@ -482,6 +538,8 @@ impl Tools {
         plan: &ClipEdit,
         (s, f): (Scale, &Frame),
         snap: Option<f64>,
+        // The view is on its way closer: the handle waits for it.
+        waits: bool,
         m: &Metrics,
     ) -> Option<ClipEdit> {
         let now = ui.input(|i| i.time);
@@ -508,9 +566,13 @@ impl Tools {
                 at,
                 since: now,
                 grab,
+                held: false,
             };
             // A marker and a cut are the finger's at once; anything else scrolls until it is held.
-            if !matches!(grab, Grab::Pin(_) | Grab::Hit(_) | Grab::Cut(_)) {
+            if !matches!(
+                grab,
+                Grab::Pin(_) | Grab::Hit(_) | Grab::Cut(_) | Grab::Fade(..)
+            ) {
                 scroller.claim();
             }
         }
@@ -520,7 +582,13 @@ impl Tools {
         let u = m.u(1.0);
         if down {
             let p = pos?;
-            if let Touch::Press { at, since, grab } = self.touch {
+            if waits && let Touch::Press { at, held, .. } = &mut self.touch {
+                (*at, *held) = (p, true);
+            }
+            if let Touch::Press {
+                at, since, grab, ..
+            } = self.touch
+            {
                 let moved = gesture::left_calm(at, Some(p), u);
                 let long = gesture::is_long(now - since);
                 match grab {
@@ -546,6 +614,17 @@ impl Tools {
                         let from = at.x - s.span(plan.places()[index]).0;
                         self.touch = Touch::Cut { index, from, plan };
                     }
+                    Grab::Fade(index, out) if moved => {
+                        let from = plan.slices[index].fade[usize::from(out)];
+                        self.touch = Touch::Fade {
+                            index,
+                            out,
+                            x: p.x,
+                            from,
+                        };
+                    }
+                    // In the app's look a held cut comes closer instead.
+                    Grab::Cut(_) if s.row > 0.0 => {}
                     Grab::Cut(index) | Grab::Slice(index) if long && plan.slices.len() > 1 => {
                         scroller.yield_touch();
                         crate::haptics::step(ui.ctx(), true);
@@ -574,6 +653,25 @@ impl Tools {
                     let x = p.x - *from;
                     self.preview = Some(moved_cut(plan, *index, x, s, snap, m));
                 }
+                Touch::Fade {
+                    index,
+                    out,
+                    x,
+                    from,
+                } => {
+                    // Longer is into the slice: to the right from its left end.
+                    let way = if *out != s.rev { *x - p.x } else { p.x - *x };
+                    let ms = *from + (f64::from(way / s.axis.beat_w) * s.beat_ms) as f32;
+                    let mut edit = plan.clone();
+                    let long =
+                        plan.places().get(*index).map_or(0.0, |p| p.1 - p.0) * s.end * s.beat_ms;
+                    if let Some(slice) = edit.slices.get_mut(*index) {
+                        let side = usize::from(*out);
+                        let room = (long as f32 - slice.fade[1 - side]).min(MAX_SLICE_FADE);
+                        slice.fade[side] = ms.min(room).max(SLICE_FADE);
+                    }
+                    self.preview = Some(edit);
+                }
                 Touch::Lift { at, .. } => *at = p,
                 _ => {}
             }
@@ -582,7 +680,17 @@ impl Tools {
         let touch = std::mem::take(&mut self.touch);
         let preview = self.preview.take();
         match touch {
+            // Held until the view came closer, and let go where it was.
+            Touch::Press {
+                grab, held: true, ..
+            } => {
+                if let Grab::Pin(i) | Grab::Cut(i) = grab {
+                    self.picked = Some(i);
+                }
+                None
+            }
             Touch::Press { grab, .. } => match grab {
+                Grab::Fade(..) => None,
                 Grab::Slice(i) | Grab::Cut(i) => {
                     self.picked = Some(i);
                     self.audition = plan.places().get(i).copied();
@@ -603,6 +711,10 @@ impl Tools {
                 }
             },
             Touch::Pin { .. } | Touch::Cut { .. } => preview.filter(|e| e != plan),
+            Touch::Fade { index, .. } => {
+                self.audition = plan.places().get(index).copied();
+                preview.filter(|e| e != plan)
+            }
             Touch::Lift { index, at } => {
                 let before = Self::slot_at(plan, s, at.x);
                 let mut edit = plan.clone();
@@ -611,6 +723,62 @@ impl Tools {
                 (edit.slices != plan.slices).then_some(edit)
             }
             Touch::Pan | Touch::Idle => None,
+        }
+    }
+
+    /// What the finger does with a handle ([`super::fine`]): `plan` in `s`.
+    pub(super) fn finger(&self, plan: &ClipEdit, s: Scale, m: &Metrics) -> super::fine::Finger {
+        let still = match self.touch {
+            Touch::Press { grab, .. } => match grab {
+                Grab::Pin(i) => plan.pins.get(i).map(|p| s.x(p.dst)),
+                Grab::Hit(src) => Some(s.x(plan.warped(src))),
+                Grab::Cut(i) => plan.places().get(i).map(|&p| s.span(p).0),
+                Grab::Fade(i, out) => (plan.places().get(i).zip(plan.slices.get(i)))
+                    .map(|(&p, slice)| s.grips(p, slice, m)[usize::from(out)]),
+                _ => None,
+            },
+            _ => None,
+        };
+        super::fine::Finger {
+            down: !matches!(self.touch, Touch::Idle),
+            still,
+        }
+    }
+
+    /// What the handle in the finger is worth, and its x.
+    pub(super) fn says(
+        &self,
+        plan: &ClipEdit,
+        s: Scale,
+        snap: Option<f64>,
+        m: &Metrics,
+    ) -> Option<(f32, String)> {
+        match self.touch {
+            Touch::Pin { index, .. } => {
+                let dst = plan.pins.get(index)?.dst;
+                let step = snap.map_or(0.25, |g| g / f64::from(PPQ));
+                let late = (dst - s.line(dst, step)) * s.end * s.beat_ms;
+                let late = if s.rev { -late } else { late };
+                let text = match late.round() {
+                    0.0 => "ON THE LINE".to_owned(),
+                    ms if ms > 0.0 => format!("{ms:.0} ms LATE"),
+                    ms => format!("{:.0} ms EARLY", -ms),
+                };
+                Some((s.x(dst), text))
+            }
+            Touch::Cut { index, .. } => {
+                let place = *plan.places().get(index)?;
+                let ms = (place.1 - place.0) * s.end * s.beat_ms;
+                Some((s.span(place).0, format!("SLICE {ms:.0} ms")))
+            }
+            Touch::Fade { index, out, .. } => {
+                let (place, slice) = (*plan.places().get(index)?, plan.slices.get(index)?);
+                let side = usize::from(out);
+                let name = if out { "FADE OUT" } else { "FADE IN" };
+                let x = s.grips(place, slice, m)[side];
+                Some((x, format!("{name} {:.0} ms", slice.fade[side])))
+            }
+            _ => None,
         }
     }
 
@@ -625,18 +793,23 @@ impl Tools {
         (s, f): (Scale, &Frame),
         (source, wave): (&Waveform, Wave),
         snap: Option<f64>,
-        (ink, tempo): (Color32, f64),
+        ink: Color32,
     ) {
         match tool {
             Tool::Slice => self.paint_slices(painter, cx, plan, (s, f), (source, wave), ink),
             Tool::Warp => {
-                self.paint_pins(painter, cx, plan, (s, f), ink);
+                // The line the moving marker is nearest to.
                 if let Touch::Pin { index, .. } = self.touch
                     && let Some(pin) = plan.pins.get(index)
                 {
-                    let at = (s, f, pin.dst, snap);
-                    paint_lens(painter, cx, plan, at, (source, wave), ink, tempo);
+                    let step = snap.map_or(0.25, |g| g / f64::from(PPQ));
+                    let x = s.x(s.line(pin.dst, step));
+                    let line = [pos2(x, f.grid.top() + s.row), pos2(x, f.grid.bottom())];
+                    let stroke = Stroke::new(cx.m.u(0.06).max(1.0), widgets::gear::ink(cx, 0.75));
+                    let dash = cx.m.u(0.22);
+                    painter.extend(Shape::dashed_line(&line, stroke, dash, dash));
                 }
+                self.paint_pins(painter, cx, plan, (s, f), ink);
             }
         }
     }
@@ -651,7 +824,8 @@ impl Tools {
         ink: Color32,
     ) {
         let (m, colors) = (cx.m, &cx.theme.colors);
-        let (u, g) = (m.u(1.0), f.grid);
+        let (u, whole) = (m.u(1.0), f.grid);
+        let g = whole.with_min_y(whole.top() + s.row);
         let (text, back) = (colors.text.to_color32(), colors.background.to_color32());
         let lifted = match self.touch {
             Touch::Lift { index, at } => Some((index, at)),
@@ -693,6 +867,9 @@ impl Tools {
                 painter.rect_filled(r, 0.0, ink.gamma_multiply(0.28));
             } else if number % 2 == 1 {
                 painter.rect_filled(r, 0.0, text.gamma_multiply(0.05));
+            }
+            if gear {
+                self.paint_slice_fades(painter, cx, (s, whole), (*place, slice), picked, ink);
             }
             // A repeat's restarts.
             for k in 1..slice.repeat {
@@ -806,11 +983,9 @@ impl Tools {
         let band = g.with_max_y(g.top() + BAND * u);
         let gear = crate::ui::sheet::styled(cx);
         if gear {
-            let well = band.shrink2(egui::vec2(0.1 * u, 0.15 * u));
-            widgets::gear::glass(painter, cx, well, 0.2 * u);
-        } else {
-            painter.rect_filled(band, 0.0, Color32::from_black_alpha(110));
+            return self.paint_pegs(painter, cx, plan, (s, g), ink);
         }
+        painter.rect_filled(band, 0.0, Color32::from_black_alpha(110));
         let y = band.center().y;
         let seen = |x: f32| x > g.left() - u && x < g.right() + u;
         let dim = text.gamma_multiply(0.6);
@@ -851,31 +1026,137 @@ impl Tools {
                 (_, true) => (text, 0.42, 0.07),
                 _ => (text.gamma_multiply(0.75), 0.28, 0.04),
             };
-            if gear {
-                // A flag standing on its line; `TIGHTEN`'s are smaller and quiet.
-                let k = if pin.hand || picked { 1.0 } else { 0.7 };
-                let line = text.gamma_multiply(if picked { 1.0 } else { 0.6 * k });
-                painter.vline(x, y..=g.bottom(), Stroke::new(m.u(0.045).max(1.0), line));
-                let (half, top, low) = (0.4 * k * u, y - 0.55 * k * u, y + 0.2 * k * u);
-                let points = vec![
-                    pos2(x - half, top),
-                    pos2(x + half, top),
-                    pos2(x + half, low),
-                    pos2(x, low + 0.45 * k * u),
-                    pos2(x - half, low),
-                ];
-                let fill = match pin.hand || picked {
-                    true => ink,
-                    false => widgets::gear::shade(cx, 0.2),
-                };
-                let rim = Stroke::new(m.u(if picked { 0.09 } else { 0.045 }), line);
-                painter.add(Shape::convex_polygon(points, fill, rim));
-                continue;
-            }
             painter.vline(x, y..=g.bottom(), Stroke::new(m.u(w).max(1.0), color));
             painter.circle_filled(pos2(x, y), r * u, color);
         }
     }
+}
+
+impl Tools {
+    /// The fades of a slice in the row: a small ramp at each of its ends, and the grips of the picked one.
+    fn paint_slice_fades(
+        &self,
+        painter: &Painter,
+        cx: &UiCtx,
+        (s, grid): (Scale, Rect),
+        (place, slice): ((f64, f64), &Slice),
+        picked: bool,
+        ink: Color32,
+    ) {
+        let m = cx.m;
+        let row = grid.with_max_y(grid.top() + s.row);
+        let (x0, x1) = s.span(place);
+        let long = f64::from(x1 - x0);
+        // Even the shortest one is seen.
+        let least = f64::from(m.u(0.3)).min(long / 3.0);
+        let fade = slice.fade.map(|ms| f64::from(s.px(ms)).max(least));
+        let tone = ink.gamma_multiply(if picked { 0.85 } else { 0.45 });
+        let k = (long / (fade[0] + fade[1])).min(1.0);
+        let level = |t: f32| faded(f64::from(t), 1e9, [1.0, 0.0]);
+        for (side, ms) in fade.into_iter().enumerate() {
+            let w = (ms * k) as f32;
+            let ends = match (side == 1) != s.rev {
+                false => (x0, x0 + w),
+                true => (x1, x1 - w),
+            };
+            rows::ramp(painter, row, ends, level, tone);
+        }
+        let line = Stroke::new(m.t() * 0.6, widgets::gear::ink(cx, 0.35));
+        painter.vline(x0, row.y_range(), line);
+        if picked {
+            let held = match self.touch {
+                Touch::Fade { out, .. }
+                | Touch::Press {
+                    grab: Grab::Fade(_, out),
+                    ..
+                } => Some(out),
+                _ => None,
+            };
+            for (side, x) in s.grips(place, slice, m).into_iter().enumerate() {
+                let lit = (held == Some(side == 1)).then_some(ink);
+                rows::grip(painter, cx, row, x, lit);
+            }
+        }
+    }
+
+    /// The warp's row: a bead for each hit, a metal peg for each marker, the chosen one lit, and its line through the
+    /// sound.
+    fn paint_pegs(
+        &self,
+        painter: &Painter,
+        cx: &UiCtx,
+        plan: &ClipEdit,
+        (s, g): (Scale, Rect),
+        ink: Color32,
+    ) {
+        let m = cx.m;
+        let u = m.u(1.0);
+        let row = g.with_max_y(g.top() + s.row);
+        let seen = |x: f32| x > g.left() - u && x < g.right() + u;
+        for &hit in &plan.hits {
+            let x = s.x(plan.warped(hit));
+            if seen(x) {
+                rows::bead(painter, cx, row, x);
+            }
+        }
+        let ends = [(1.0, 1.0)];
+        let mut last = (0.0, 0.0);
+        for (src, dst) in plan.pins.iter().map(|p| (p.src, p.dst)).chain(ends) {
+            let (x0, x1) = s.span((last.1, dst));
+            let percent = (dst - last.1) / (src - last.0) * 100.0;
+            let (a, b) = (x0.max(g.left()), x1.min(g.right()));
+            // How much each part is stretched, where there is room to say so.
+            if !plan.pins.is_empty() && b - a > 2.4 * u && (percent - 100.0).abs() >= 0.5 {
+                let room =
+                    Rect::from_x_y_ranges(a..=b, g.bottom() - 0.8 * u..=g.bottom() - 0.15 * u);
+                let (mid, tone) = (egui::Align2::CENTER_CENTER, widgets::gear::ink(cx, 0.6));
+                widgets::gear::label(painter, cx, room, mid, &format!("{percent:.0} %"), 7, tone);
+            }
+            last = (src, dst);
+        }
+        for (i, pin) in plan.pins.iter().enumerate() {
+            let x = s.x(pin.dst);
+            if !seen(x) {
+                continue;
+            }
+            let picked = self.picked == Some(i);
+            let line = match picked {
+                true => ink,
+                false => widgets::gear::ink(cx, if pin.hand { 0.5 } else { 0.25 }),
+            };
+            painter.vline(
+                x,
+                row.bottom()..=g.bottom(),
+                Stroke::new(m.u(0.05).max(1.0), line),
+            );
+            match pin.hand || picked {
+                true => rows::grip(painter, cx, row, x, picked.then_some(ink)),
+                // `TIGHTEN`'s own are smaller.
+                false => {
+                    let small = Rect::from_center_size(row.center(), row.size() * 0.72);
+                    rows::grip(painter, cx, small, x, None);
+                }
+            }
+        }
+    }
+}
+
+/// How loud the fades of the slices of `plan` leave the clip at its share `dst`; `clip_ms`: how long the clip is.
+pub(super) fn slice_level(plan: &ClipEdit, places: &[(f64, f64)], dst: f64, clip_ms: f64) -> f32 {
+    let Some(i) = places.iter().position(|p| (p.0..p.1).contains(&dst)) else {
+        return 1.0;
+    };
+    let (Some(slice), place) = (plan.slices.get(i), places[i]) else {
+        return 1.0;
+    };
+    if slice.fade == [SLICE_FADE; 2] {
+        return 1.0;
+    }
+    let run = (place.1 - place.0) / f64::from(slice.repeat.max(1));
+    let fade = slice
+        .fade
+        .map(|ms| if ms > SLICE_FADE { f64::from(ms) } else { 0.0 });
+    faded((dst - place.0) % run * clip_ms, run * clip_ms, fade)
 }
 
 /// What is done to a slice, as it is written on it.
@@ -950,79 +1231,4 @@ fn paint_part(
         }
     }
     painter.add(mesh);
-}
-
-/// The loupe beside the finger: the waveform about the marker at `dst`, the grid's line it is nearest to, and how early
-/// or late the marker is.
-fn paint_lens(
-    painter: &Painter,
-    cx: &UiCtx,
-    plan: &ClipEdit,
-    (s, f, dst, snap): (Scale, &Frame, f64, Option<f64>),
-    source: (&Waveform, Wave),
-    ink: Color32,
-    tempo: f64,
-) {
-    let (m, colors) = (cx.m, &cx.theme.colors);
-    let (u, g, text) = (m.u(1.0), f.grid, colors.text.to_color32());
-    let x = s.x(dst);
-    let size = (LENS * u).min(egui::vec2(g.width() * 0.6, g.height() - (BAND + 1.0) * u));
-    if size.y < 3.0 * u {
-        return;
-    }
-    // On the side with more room.
-    let left = if x - g.left() > g.right() - x {
-        (x - u - size.x).max(g.left() + 0.2 * u)
-    } else {
-        (x + u).min(g.right() - 0.2 * u - size.x)
-    };
-    let lens = Rect::from_min_size(pos2(left, g.top() + (BAND + 0.7) * u), size);
-    let corner = 0.4 * u;
-    let shade = Color32::from_black_alpha(130);
-    painter.rect_filled(lens.translate(egui::vec2(0.15, 0.25) * u), corner, shade);
-    painter.rect_filled(lens, corner, colors.menu_fill.to_color32());
-    let inner = lens.shrink2(egui::vec2(0.15 * u, 1.2 * u));
-    painter.rect_filled(inner, 0.0, colors.background.to_color32());
-    let beat = |dst: f64| if s.rev { 1.0 - dst } else { dst } * s.end;
-    let width = f64::from(inner.width() / (s.axis.beat_w * LENS_ZOOM));
-    let from = beat(dst) - width / 2.0;
-    let wave_ink = mix(colors.text, colors.background, 0.35).to_color32();
-    paint_part(painter, plan, source, (from, width), inner, wave_ink, m);
-    let step = snap.map_or(0.25, |g| g / f64::from(PPQ));
-    let line = beat(s.line(dst, step));
-    let at = |b: f64| inner.left() + inner.width() * ((b - from) / width) as f32;
-    if (from..=from + width).contains(&line) {
-        let x = at(line);
-        let stroke = Stroke::new(m.u(0.07).max(1.0), text);
-        let line = [pos2(x, inner.top()), pos2(x, inner.bottom())];
-        painter.extend(Shape::dashed_line(&line, stroke, 0.25 * u, 0.2 * u));
-    }
-    let mark = Stroke::new(m.u(0.1).max(1.0), ink);
-    painter.vline(at(beat(dst)), inner.y_range(), mark);
-    let ms = (beat(dst) - line) * 60_000.0 / tempo;
-    let says = match ms.round() {
-        0.0 => "ON THE LINE".to_owned(),
-        ms if ms > 0.0 => format!("{ms:.0} ms LATE"),
-        ms => format!("{:.0} ms EARLY", -ms),
-    };
-    painter.text(
-        pos2(lens.center().x, lens.bottom() - 0.6 * u),
-        egui::Align2::CENTER_CENTER,
-        says,
-        m.font_id(FontSize::Pt10),
-        text,
-    );
-    let line_beat = (line + 1e-6).max(0.0);
-    let named = format!(
-        "BEAT {:.0}.{:.0}",
-        line_beat.floor() + 1.0,
-        (line_beat.fract() * 4.0).floor() + 1.0
-    );
-    painter.text(
-        pos2(lens.center().x, lens.top() + 0.6 * u),
-        egui::Align2::CENTER_CENTER,
-        named,
-        m.font_id(FontSize::Pt8),
-        text.gamma_multiply(0.7),
-    );
 }

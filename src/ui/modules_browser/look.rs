@@ -23,6 +23,9 @@ pub(super) const PATH: f32 = 1.35;
 const FOOT: f32 = 1.9;
 const RAIL: f32 = 1.45;
 pub(super) const PICTURE: f32 = 2.6;
+/// A favourite's drawer with the gap under it, and a slim drawer of the cabinet.
+pub(super) const DRAWER: f32 = 2.65;
+pub(super) const SHELF: f32 = 1.55;
 /// A heading between rows, in rows.
 pub(super) const HEADING: f32 = 0.62;
 /// The share of the window's height a browser opens at that leaves what is over it in sight.
@@ -31,7 +34,7 @@ const HALF: f32 = 0.62;
 const PULL: f32 = 1.5;
 
 /// A colour of a folder that has none of its own.
-pub(super) const FOLDER: Color32 = Color32::from_rgb(0xe0, 0xb0, 0x3c);
+pub(super) const FOLDER: Color32 = Color32::from_rgb(0xc9, 0xa2, 0x4c);
 
 /// A browser that leaves the beat over it in sight: how high it stands (0 half, 1 full), where it goes, and how far its
 /// head is pulled just now.
@@ -127,8 +130,17 @@ impl SidePanel {
         let mut close = false;
         if half && self.half.tall < 1.0 {
             sheet::face(&painter, cx, at.panel);
+            // The metal under the round corners, and the light on the plate's upper edge.
+            let round = m.u(0.55);
+            let body = at
+                .panel
+                .with_min_y(at.panel.top() + round)
+                .shrink2(vec2(m.t(), 0.0));
+            gear::metal(&painter, cx, body, (0.03, -0.06));
+            let x = eframe::egui::Rangef::new(at.panel.left() + round, at.panel.right() - round);
+            gear::sheen(&painter, x, at.panel.top(), m.t() * 0.7, 96);
         } else {
-            painter.rect_filled(at.panel, 0.0, gear::shade(cx, 0.03));
+            gear::metal(&painter, cx, at.panel, (0.05, -0.06));
         }
         if half {
             let grab = ui.interact(at.header, id.with("grab"), Sense::click_and_drag());
@@ -181,9 +193,10 @@ impl SidePanel {
             Some((title, name, color)) => (title.as_str(), Some((name.as_str(), *color))),
             None => (own, None),
         };
-        gear::label(&painter, cx, row, left, title, 13, gear::ink(cx, 0.95));
+        let title = title.to_uppercase();
+        gear::label(&painter, cx, row, left, &title, 12, gear::ink(cx, 0.95));
         if let Some((name, color)) = word {
-            let x = row.left() + gear::width(&painter, cx, title, 13.0) + m.u(0.45);
+            let x = row.left() + gear::width(&painter, cx, &title, 12.0) + m.u(0.45);
             gear::label(&painter, cx, row.with_min_x(x), left, name, 10, color);
         }
         close
@@ -298,6 +311,152 @@ pub(super) fn wave(painter: &Painter, r: Rect, path: &Path, color: Color32) -> O
         painter.rect_filled(bar, step * 0.25, color);
     }
     thumb.map(|t| t.seconds)
+}
+
+/// Where a drawer's front lies in its row's `rect`.
+pub(super) fn drawer_rect<T>(rect: Rect, kind: &super::RowKind<T>, m: &Metrics) -> Rect {
+    let (edge, gap) = (m.u(EDGE), m.u(0.2));
+    let super::RowKind::Drawer(_, right) = kind else {
+        return rect.shrink2(vec2(edge, 0.0));
+    };
+    let w = (rect.width() - 2.0 * edge - gap) / 2.0;
+    let x = rect.left() + edge + if *right { w + gap } else { 0.0 };
+    Rect::from_min_size(pos2(x, rect.top()), vec2(w, rect.height() - gap))
+}
+
+/// A star of the radius `r` round `at`: a favourite's.
+pub(super) fn star(painter: &Painter, at: eframe::egui::Pos2, r: f32) {
+    let mut mesh = eframe::egui::Mesh::default();
+    mesh.colored_vertex(at, FOLDER);
+    for k in 0..10 {
+        let a = k as f32 * std::f32::consts::PI / 5.0 - std::f32::consts::FRAC_PI_2;
+        let r = if k % 2 == 0 { r } else { 0.45 * r };
+        mesh.colored_vertex(at + r * vec2(a.cos(), a.sin()), FOLDER);
+    }
+    for k in 0..10 {
+        mesh.add_triangle(0, 1 + k, 1 + (k + 1) % 10);
+    }
+    painter.add(mesh);
+}
+
+/// The slot a finger pulls a drawer by, with the light on its lower lip.
+fn pull(painter: &Painter, cx: &UiCtx, at: Rect) {
+    let round = at.height() / 2.0;
+    gear::glass(painter, cx, at, round);
+    let lip = Rect::from_min_size(
+        pos2(at.left() + round, at.bottom()),
+        vec2(at.width() - 2.0 * round, cx.m.t() * 0.6),
+    );
+    painter.rect_filled(lip, 0.0, Color32::from_white_alpha(46));
+}
+
+/// A favourite's drawer: the sunk label with the folder, its name, how much is in it and the star; under it the pull and
+/// the lamp in the folder's colour.
+pub(super) fn drawer(painter: &Painter, cx: &UiCtx, r: Rect, tile: &Tile) {
+    let m = cx.m;
+    gear::front(painter, cx, r, m.u(0.18));
+    let foot = m.u(0.62);
+    let label = Rect::from_min_max(
+        r.min + vec2(m.u(0.24), m.u(0.24)),
+        pos2(r.right() - m.u(0.24), r.bottom() - foot),
+    );
+    gear::glass(painter, cx, label, m.u(0.14));
+    if tile.down {
+        painter.rect_filled(r, m.u(0.18), gear::ink(cx, 0.06));
+    }
+    let seat = Rect::from_center_size(
+        pos2(label.left() + m.u(0.62), label.center().y),
+        Vec2::splat(m.u(0.9)),
+    );
+    folder(painter, m, seat, tile.color);
+    let at = pos2(label.right() - m.u(0.5), label.center().y);
+    star(painter, at, m.u(0.28));
+    let room = Rect::from_min_max(
+        pos2(seat.right() + m.u(0.15), label.top() + m.u(0.14)),
+        pos2(at.x - m.u(0.4), label.bottom() - m.u(0.14)),
+    );
+    let left = Align2::LEFT_CENTER;
+    let ink = gear::ink(cx, 0.95);
+    if let Some(sub) = tile.sub {
+        let (up, low) = room.split_top_bottom_at_fraction(0.56);
+        gear::label(painter, cx, up, left, tile.name, 10, ink);
+        gear::label(painter, cx, low, left, sub, 7, gear::ink(cx, 0.5));
+    } else {
+        gear::label(painter, cx, room, left, tile.name, 10, ink);
+    }
+    let y = r.bottom() - foot / 2.0;
+    let slot = Rect::from_center_size(pos2(r.center().x, y), vec2(m.u(1.7), m.u(0.24)));
+    pull(painter, cx, slot);
+    let lamp = Rect::from_center_size(pos2(r.right() - m.u(0.6), y), vec2(m.u(0.42), m.u(0.09)));
+    painter.rect_filled(lamp, lamp.height() / 2.0, tile.color);
+}
+
+/// A slim drawer of the cabinet, its first and last (`ends`) with the cabinet's round corners.
+pub(super) fn shelf(
+    painter: &Painter,
+    cx: &UiCtx,
+    r: Rect,
+    tile: &Tile,
+    starred: bool,
+    (first, last): (bool, bool),
+) {
+    let m = cx.m;
+    // Each is cut from the cabinet's whole front: the corners that are not its own lie outside the clip.
+    let cut = painter.with_clip_rect(painter.clip_rect().intersect(Rect::from_min_max(
+        pos2(
+            r.left() - m.u(0.2),
+            r.top() - if first { m.u(0.2) } else { 0.0 },
+        ),
+        pos2(
+            r.right() + m.u(0.2),
+            r.bottom() + if last { m.u(0.2) } else { 0.0 },
+        ),
+    )));
+    let round = m.u(0.2);
+    let whole = Rect::from_min_max(
+        pos2(r.left(), r.top() - if first { 0.0 } else { 2.0 * round }),
+        pos2(r.right(), r.bottom() + if last { 0.0 } else { 2.0 * round }),
+    );
+    gear::front(&cut, cx, whole, round);
+    if !first {
+        gear::joint(painter, cx, r.x_range(), r.top());
+    }
+    if tile.down {
+        painter.rect_filled(r, 0.0, gear::ink(cx, 0.06));
+    }
+    let seat = Rect::from_center_size(
+        pos2(r.left() + m.u(0.8), r.center().y),
+        Vec2::splat(m.u(1.05)),
+    );
+    gear::glass(painter, cx, seat, m.u(0.16));
+    folder(painter, m, seat, tile.color);
+    let lamp = Rect::from_center_size(
+        pos2(r.right() - m.u(0.45), r.center().y),
+        vec2(m.u(0.1), m.u(0.46)),
+    );
+    painter.rect_filled(lamp, lamp.width() / 2.0, tile.color);
+    let slot = Rect::from_center_size(
+        pos2(lamp.left() - m.u(1.1), r.center().y),
+        vec2(m.u(1.5), m.u(0.24)),
+    );
+    pull(painter, cx, slot);
+    let mut end = slot.left() - m.u(0.3);
+    if starred {
+        star(painter, pos2(end - m.u(0.28), r.center().y), m.u(0.26));
+        end -= m.u(0.75);
+    }
+    let room = Rect::from_x_y_ranges(seat.right() + m.u(0.35)..=end, r.y_range());
+    let ink = gear::ink(cx, 0.95);
+    let name = gear::width(painter, cx, tile.name, 10.0).min(room.width());
+    gear::label(painter, cx, room, Align2::LEFT_CENTER, tile.name, 10, ink);
+    if let Some(sub) = tile.sub {
+        let rest = room.with_min_x(room.left() + name + m.u(0.4));
+        // A word that has no room for itself stays away rather than run together with the name.
+        if rest.width() > gear::width(painter, cx, sub, 7.0) {
+            let ink = gear::ink(cx, 0.45);
+            gear::label(painter, cx, rest, Align2::RIGHT_CENTER, sub, 7, ink);
+        }
+    }
 }
 
 /// What a tile shows.

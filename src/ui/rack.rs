@@ -2610,7 +2610,7 @@ impl RackPanel {
         if housed {
             housing::edges(ui.painter(), cx, rect, window, false);
         }
-        actions.close = self.chrome(ui, cx, rack, &channel.name, tops.is_empty(), ink, contrast);
+        actions.close = self.chrome(ui, cx, rack, &channel.name, tops.len(), ink, contrast);
         let tabs: Vec<strip::Tab> = (channel.rack.modules.iter().zip(shown))
             .map(|(module, shown)| strip::Tab {
                 id: module.instance_id,
@@ -3843,14 +3843,28 @@ impl RackPanel {
             }
         };
         let handle = ui.interact(bar, ui.id().with("rack sheet"), Sense::click_and_drag());
+        match self.strip.glide(crate::ui::anim::step(ui.ctx(), 0.7)) {
+            (true, _) => ui.ctx().request_repaint(),
+            (_, true) => crate::haptics::step(ui.ctx(), true),
+            _ => {}
+        }
         if handle.drag_started() {
             let way = handle.total_drag_delta().unwrap_or_default();
             self.strip.along = way.x.abs() > way.y.abs();
         }
         if self.strip.along && (handle.dragged() || handle.drag_stopped()) {
             let area = chrome.name / m.ppp();
-            self.strip
-                .slide(area, m, modules, active, handle.drag_delta().x);
+            let ctx = ui.ctx();
+            let dx = handle.drag_delta().x;
+            let (name, end) = self.strip.slide(area, m, modules, active, dx);
+            if name || end {
+                crate::haptics::step(ctx, end);
+            }
+            if handle.drag_stopped() {
+                let speed = ui.input(|i| i.pointer.velocity().x);
+                self.strip.let_go(area, m, modules, active, speed);
+                ctx.request_repaint();
+            }
             return None;
         }
         if !self.sheet {
@@ -3878,7 +3892,7 @@ impl RackPanel {
         ui: &mut Ui,
         cx: &UiCtx,
         c: &Chrome,
-        name: &str,
+        (name, modules): (&str, usize),
         ink: Color32,
     ) -> bool {
         use widgets::gear;
@@ -3887,10 +3901,11 @@ impl RackPanel {
         let seat = menu.union(close).expand(m.u(0.04));
         gear::glass(ui.painter(), cx, seat, m.u(0.24));
         let room = Rect::from_x_y_ranges(
-            c.name.right() / ppp + m.u(0.1)..=seat.left() - m.u(0.12),
+            strip::seat(m, c.name / ppp, modules).right() + m.u(0.12)..=seat.left() - m.u(0.12),
             seat.y_range(),
         );
-        crate::ui::step_seq::deck::full_name(ui.painter(), cx, room, name, ink);
+        let middle = eframe::egui::Align::Center;
+        crate::ui::step_seq::deck::name_in(ui.painter(), cx, room, name, ink, middle);
         let key = |rect: Rect, id: &str, icon: IconId, tip: &'static str| {
             let id = ui.id().with(id);
             let response = crate::ui::focus::interact(ui, rect, id, Sense::click());
@@ -3916,14 +3931,14 @@ impl RackPanel {
         cx: &UiCtx,
         rack: Rect,
         name: &str,
-        empty: bool,
+        modules: usize,
         ink: Color32,
         contrast: Color32,
     ) -> bool {
         let m = cx.m;
         let (ppp, u) = (m.ppp(), m.u_px());
         if self.housed {
-            return self.housed_head(ui, cx, &Chrome::housed(rack, m), name, ink);
+            return self.housed_head(ui, cx, &Chrome::housed(rack, m), (name, modules), ink);
         }
         let c = Chrome::new(rack, u);
         let px = |r: Rect| r / ppp;
@@ -3932,7 +3947,7 @@ impl RackPanel {
         // none.
         let bed = Rect::from_x_y_ranges(rack.x_range(), c.bar.top()..=c.header_bottom);
         strip::bed(&painter, cx, px(bed), ink);
-        if empty {
+        if modules == 0 {
             let color = widgets::gear::ink(cx, 0.8);
             let name_at = px(c.name);
             widgets::gear::label(

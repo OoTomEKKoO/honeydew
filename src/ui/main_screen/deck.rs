@@ -1,14 +1,15 @@
 //! The app's fixed housing (`DESIGN.md`): the head plate over every view and the transport plate under it.
 //!
-//! - The **head plate**: Snap with the grid's size and `+ TRACK` in the left trough, the song's name on the plate, `AUTO`,
-//!   `MAP`, `KEYS` and the menu in the right one. It stands at the same place in every view.
-//! - The **transport plate**: the views, the transport and the tempo with the history, each group in its trough. It stays at
+//! - The **head plate**: Snap with the grid's size and `+ TRACK` in the left trough, the tempo and the song's name in the
+//!   middle one, `AUTO`, `MAP`, `KEYS` and the menu in the right one. It stands at the same place in every view.
+//! - The **transport plate**: the views, the transport and the history, each group in its trough. It stays at
 //!   the bottom of the screen; only what is played (the keys, the pads) opens under it and pushes it up. Nothing folds out of
 //!   it: what the old second row held has a place of its own (`BACK` / `NEXT` at the navigator's ends and in the rack's
 //!   head, `CONTROL` on a hold of `AUTO`, `SOLO` in the editor's tab row, `HIDE` in `KEYS`).
 
 use super::*;
-use crate::theme::{LOOP_COLOR, PLAY_COLOR, Rgba};
+use crate::theme::{LOOP_COLOR, PLAY_COLOR, RECORD_MATTE, Rgba};
+use crate::ui::housing;
 use widgets::gear;
 
 /// The head plate's height, in U, and the transport plate's: the bar and the foot under it at the screen's bottom.
@@ -21,6 +22,8 @@ pub(crate) const KEYS_U: f32 = 6.8;
 pub(crate) const PARTS_U: f32 = 0.58;
 pub(crate) const LOOP_U: f32 = 0.7;
 pub(crate) const MARKS_U: f32 = 0.88;
+/// The bar button's glyph that is drawn as the EDITOR key's sign.
+pub(super) const EDITOR_SIGN: &str = "editor";
 /// A trough's distance from the plate's edges and from the next one, and its corners, in U.
 const MARGIN: f32 = 0.13;
 const SIDE: f32 = 0.14;
@@ -61,6 +64,8 @@ struct HeadSlots {
     right: Rect,
     snap: Rect,
     add: Rect,
+    middle: Rect,
+    bpm: Rect,
     name: Rect,
     auto: Rect,
     map: Rect,
@@ -81,15 +86,23 @@ fn head_slots(head: Rect, m: &Metrics) -> HeadSlots {
     let right = row.with_min_x(row.right() - 8.6 * unit);
     let [snap, add] = seat_slots(left, [1.0, 1.2], m);
     let [auto, map, keys, menu] = seat_slots(right, [1.0, 1.0, 1.0, 0.95], m);
-    let name = Rect::from_x_y_ranges(
+    let middle = Rect::from_x_y_ranges(
         left.right() + gap..=(right.left() - gap).max(left.right() + gap),
         row.y_range(),
     );
+    // The tempo keeps its width; the name has the rest.
+    let split = middle.left() + (1.95 * unit).min(middle.width() * 0.5);
+    let bpm = middle.with_max_x(split);
+    let name = middle
+        .with_min_x(split)
+        .shrink2(vec2(m.u(0.12).min(middle.width() * 0.05), 0.0));
     HeadSlots {
         left,
         right,
         snap,
         add,
+        middle,
+        bpm,
         name,
         auto,
         map,
@@ -102,47 +115,43 @@ fn head_slots(head: Rect, m: &Metrics) -> HeadSlots {
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct BarSlots {
     seats: [Rect; 3],
-    views: [Rect; 4],
+    views: [Rect; 5],
     rewind: Rect,
     play: Rect,
     rec: Rect,
-    bpm: Rect,
     undo: Rect,
     redo: Rect,
 }
 
-/// The slots in the bar at the top of `plate`; `foot`: what stands under it is the foot, at the screen's bottom.
-fn bar_slots(plate: Rect, foot: f32, m: &Metrics) -> BarSlots {
+/// The slots in the bar at the top of `plate`; `under`: how much lies between it and the screen's bottom, whose round
+/// corners it keeps clear of. The keys push it out of their reach step by step, so that its width never jumps.
+fn bar_slots(plate: Rect, under: f32, m: &Metrics) -> BarSlots {
     let round = m.u(ROUND);
     let row = plate
         .with_max_y(plate.top() + m.u(BAR_U))
         .shrink2(vec2(0.0, m.u(MARGIN)));
-    let side = match foot > 0.0 {
-        true => crate::corners::side_inset(false, m.u(MARGIN) + foot, round, m),
-        false => 0.0,
-    };
+    let side = crate::corners::side_inset(false, m.u(MARGIN) + under.max(0.0), round, m);
     let row = row.shrink2(vec2(m.u(SIDE).max(side), 0.0));
     // On a wide screen the groups keep a phone's size and spread out: the views left, the transport in the middle.
     let gap = m.u(GAP);
-    let unit = ((row.width() - 2.0 * gap) / 11.1).min(m.u(2.6));
-    let views = row.with_max_x(row.left() + 4.0 * unit);
-    let tail = row.with_min_x(row.right() - 2.9 * unit);
+    let unit = ((row.width() - 2.0 * gap) / 11.0).min(m.u(2.6));
+    let views = row.with_max_x(row.left() + 4.95 * unit);
+    let tail = row.with_min_x(row.right() - 1.95 * unit);
     let room = Rect::from_x_y_ranges(views.right() + gap..=tail.left() - gap, row.y_range());
-    let w = (4.2 * unit).min(room.width());
+    let w = (4.1 * unit).min(room.width());
     let middle = row
         .center()
         .x
         .clamp(room.left() + w / 2.0, room.right() - w / 2.0);
     let run = Rect::from_center_size(pos2(middle, row.center().y), vec2(w, row.height()));
     let [rewind, play, rec] = seat_slots(run, [1.0, 2.15, 1.0], m);
-    let [bpm, undo, redo] = seat_slots(tail, [1.05, 1.0, 1.0], m);
+    let [undo, redo] = seat_slots(tail, [1.0; 2], m);
     BarSlots {
         seats: [views, run, tail],
-        views: seat_slots(views, [1.0; 4], m),
+        views: seat_slots(views, [1.0; 5], m),
         rewind,
         play,
         rec,
-        bpm,
         undo,
         redo,
     }
@@ -180,8 +189,10 @@ impl MainScreen {
         let slots = head_slots(head, m);
         // The plate takes the touches between its keys, so that none reaches what lies under it.
         ui.interact(head, Id::new("head_plate"), Sense::click_and_drag());
-        gear::plate(ui.painter(), &cx, head, 0.0);
-        for seat in [slots.left, slots.right] {
+        gear::metal(ui.painter(), &cx, head, (0.09, 0.0));
+        gear::sheen(ui.painter(), head.x_range(), head.top(), m.t() * 0.5, 70);
+        gear::joint(ui.painter(), &cx, head.x_range(), head.bottom() - m.t());
+        for seat in [slots.left, slots.middle, slots.right] {
             gear::glass(ui.painter(), &cx, seat, m.u(ROUND));
         }
         let light = (input.tracks.iter().find(|t| t.channel == input.selected))
@@ -200,6 +211,35 @@ impl MainScreen {
             self.add_channel_open = true;
         }
 
+        let bpm = focus::interact(ui, slots.bpm, Id::new(("transport", "BPM")), Sense::click());
+        crate::haptics::pressed(ui.ctx(), &bpm, crate::haptics::Kind::Key);
+        crate::ui::tooltip::tip(ui, slots.bpm, "Tempo", Some("showTempo"));
+        gear::key_face(ui, &cx, &bpm, slots.bpm, (false, light));
+        if bpm.clicked() {
+            actions.nav = Some(Nav::Toggle(Overlay::TempoEditor));
+        }
+        let seam = slots.bpm.bottom() - m.u(0.42);
+        let (tempo, unit) = slots.bpm.split_top_bottom_at_y(seam);
+        let text = transport_bpm_text(input.bpm);
+        let at = Align2::CENTER_CENTER;
+        let tempo = tempo.with_min_y(tempo.top() + m.u(0.1));
+        gear::label(
+            ui.painter(),
+            &cx,
+            tempo,
+            at,
+            &text,
+            10,
+            gear::ink(&cx, 0.95),
+        );
+        let unit = unit.with_max_y(unit.bottom() - m.u(0.1));
+        gear::label(ui.painter(), &cx, unit, at, "BPM", 5, gear::ink(&cx, 0.5));
+        let line = Rangef::new(
+            slots.middle.top() + m.u(0.25),
+            slots.middle.bottom() - m.u(0.25),
+        );
+        let edge = egui::Stroke::new(m.t() * 0.4, Color32::from_white_alpha(24));
+        ui.painter().vline(slots.bpm.right(), line, edge);
         self.plate_name(ui, &cx, slots.name, app, input, actions);
 
         // A tap flips the automation view; a hold opens the menu of the control touched last.
@@ -351,9 +391,16 @@ impl MainScreen {
     ) {
         let m = cx.m;
         let plate = regions.transport;
-        let foot = plate.height() - m.u(BAR_U);
-        let slots = bar_slots(plate, foot, m);
-        gear::plate(ui.painter(), cx, plate, 0.0);
+        let under = regions.screen.bottom() - plate.top() - m.u(BAR_U);
+        let slots = bar_slots(plate, under, m);
+        // The same metal the housing ends in, a fine joint between them.
+        gear::metal(
+            ui.painter(),
+            cx,
+            plate,
+            (housing::FOOT, housing::FOOT - 0.07),
+        );
+        gear::joint(ui.painter(), cx, plate.x_range(), plate.top());
         for seat in slots.seats {
             gear::glass(ui.painter(), cx, seat, m.u(ROUND));
         }
@@ -370,14 +417,25 @@ impl MainScreen {
             response.clicked()
         };
         let mut nav = None;
-        let [song, mixer, rack, browser] = slots.views;
+        // From the mix and the material to the song, its clip and the clip's sound (the owner's order).
+        let [mixer, browser, song, editor, rack] = slots.views;
         let mixing = input.view == View::Mixer;
+        let editing = !matches!(input.view, View::Mixer | View::Playlist);
         let look = BarButton::icon(IconId::MidiClip).caption("SONG");
         if button(ui, "song", song, look.lit(!rack_open && !mixing)) {
             nav = Some(match (rack_open, input.view) {
                 (true, View::Playlist) => Nav::Toggle(Overlay::Rack(input.selected)),
                 _ => Nav::Show(View::Playlist),
             });
+        }
+        let look = BarButton::glyph(EDITOR_SIGN).caption("EDITOR");
+        if button(ui, "editor", editor, look.lit(editing && !rack_open)) {
+            match (rack_open, editing) {
+                // The rack lies over it: it comes to the front.
+                (true, true) => nav = Some(Nav::Toggle(Overlay::Rack(input.selected))),
+                (false, true) => nav = Some(Nav::Collapse),
+                (_, false) => actions.editor = true,
+            }
         }
         let look = BarButton::icon(IconId::Mixer).caption("MIXER");
         if button(ui, "mixer", mixer, look.lit(mixing && !rack_open)) {
@@ -400,22 +458,6 @@ impl MainScreen {
         self.play_key(ui, cx, slots.play, light);
         self.rec_key(ui, cx, slots.rec);
 
-        let look = BarButton::default().caption("BPM");
-        if button(ui, "BPM", slots.bpm, look) {
-            nav = Some(Nav::Toggle(Overlay::TempoEditor));
-        }
-        let tempo = content_rect(slots.bpm, true, m);
-        let text = transport_bpm_text(input.bpm);
-        let ink = gear::ink(cx, 0.95);
-        gear::label(
-            ui.painter(),
-            cx,
-            tempo,
-            Align2::CENTER_CENTER,
-            &text,
-            12,
-            ink,
-        );
         let (can_undo, can_redo) = input.history;
         for (slot, name, icon, can, step) in [
             (slots.undo, "Undo", IconId::Undo, can_undo, Step::Undo),
@@ -436,7 +478,7 @@ impl MainScreen {
             (slots.rewind, "Rewind", Some("rewind")),
             (slots.play, play, Some("play")),
             (slots.rec, "Record", Some("armRecord")),
-            (slots.bpm, "Tempo", Some("showTempo")),
+            (editor, "Clip editor", None),
             (slots.undo, "Undo", Some("undo")),
             (slots.redo, "Redo", Some("redo")),
         ] {
@@ -444,7 +486,7 @@ impl MainScreen {
         }
     }
 
-    /// Play: always a raised key, its triangle (its square while playing) lit green.
+    /// Play: always a raised key, its triangle (its square while playing) green.
     fn play_key(&mut self, ui: &mut egui::Ui, cx: &UiCtx, slot: Rect, light: Color32) {
         let m = cx.m;
         let play = bar_response(ui, Id::new(("transport", "play")), slot, false);
@@ -461,9 +503,9 @@ impl MainScreen {
         paint_bar_button(ui, cx, &play, slot, BarButton { light, ..look });
         let ink = PLAY_COLOR.to_color32();
         let (at, r) = (slot.center(), m.u(0.36));
-        let shape = |grow: f32| match self.playing {
+        let shape = match self.playing {
             true => {
-                let h = r * 0.82 + grow;
+                let h = r * 0.82;
                 vec![
                     at + vec2(-h, -h),
                     at + vec2(h, -h),
@@ -473,19 +515,13 @@ impl MainScreen {
             }
             // Its weight lies on the key's middle, a third of the way in from the upright side.
             false => vec![
-                at + vec2(-0.72 * r - 0.6 * grow, -r - 1.2 * grow),
-                at + vec2(1.05 * r + 1.4 * grow, 0.0),
-                at + vec2(-0.72 * r - 0.6 * grow, r + 1.2 * grow),
+                at + vec2(-0.72 * r, -r),
+                at + vec2(1.05 * r, 0.0),
+                at + vec2(-0.72 * r, r),
             ],
         };
-        for k in 1..=6 {
-            let grow = m.u(0.05) * k as f32;
-            let light = ink.gamma_multiply(0.075);
-            let halo = egui::Stroke::new(grow, light);
-            (ui.painter()).add(egui::Shape::convex_polygon(shape(0.4 * grow), light, halo));
-        }
         let edge = egui::Stroke::new(m.t(), ink);
-        (ui.painter()).add(egui::Shape::convex_polygon(shape(0.0), ink, edge));
+        (ui.painter()).add(egui::Shape::convex_polygon(shape, ink, edge));
     }
 
     /// REC: a tap arms, a hold opens the list of its modes.
@@ -508,8 +544,8 @@ impl MainScreen {
             self.rec_menu(ui, cx, slot);
         }
         let look = BarButton::icon(IconId::Record).caption("REC");
-        let look = look.ink(Some(RECORD_COLOR)).lit(self.armed);
-        let light = RECORD_COLOR.to_color32();
+        let look = look.ink(Some(RECORD_MATTE)).lit(self.armed);
+        let light = RECORD_MATTE.to_color32();
         paint_bar_button(ui, cx, &rec, slot, BarButton { light, ..look });
         let armed = self.armed;
         rec.widget_info(|| {
@@ -521,7 +557,7 @@ impl MainScreen {
     pub(super) fn row_names(&self, ui: &egui::Ui, cx: &UiCtx, head: Rect, column: Rect) {
         let m = cx.m;
         let corner = head.with_max_x(column.right());
-        gear::plate(ui.painter(), cx, corner, 0.0);
+        gear::metal(ui.painter(), cx, corner, (0.0, -0.04));
         let right = corner.right() - m.u(0.3);
         let mut top = corner.top();
         for (name, h, ink) in [

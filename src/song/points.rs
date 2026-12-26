@@ -11,7 +11,8 @@
 //! value/65535). Ticks are content ticks, [`PPQ`] per beat; a snap unit is in ticks (`None`: Snap off).
 //!
 //! An automation point also carries the [`Shape`] of the segment that starts at it (Honeydew's own, kept in the clip's
-//! `HDSh`, [`super::ClipFileState::shapes`]); envelope points keep the straight line. The ops carry each point's shape
+//! `HDSh`, [`super::ClipFileState::shapes`]), and so does an audio clip's Level, whose fades are curves
+//! ([`super::Clip::fade_curves`]); Pan and Speed keep the straight line. The ops carry each point's shape
 //! with it; a break takes its value on the shaped curve and the segment's shape on both sides.
 
 use super::{Clip, Event, PPQ};
@@ -56,6 +57,11 @@ impl PointKey {
             ) if env_param == k => Some((pos, value, control)),
             _ => None,
         }
+    }
+
+    /// Its segments have shapes: an automation clip's, and an audio clip's Level (a clip is only one of them).
+    fn shaped(self) -> bool {
+        matches!(self, Self::Automation | Self::Envelope(0))
     }
 
     fn event(self, pos: u32, value: u16, control: bool) -> Event {
@@ -114,9 +120,9 @@ pub fn points(clip: &Clip, key: PointKey) -> Vec<Point> {
         .map(|(tick, value, _)| Point {
             tick,
             value: raw(value),
-            shape: match key {
-                PointKey::Automation => shape_at(clip, tick),
-                PointKey::Envelope(_) => Shape::default(),
+            shape: match key.shaped() {
+                true => shape_at(clip, tick),
+                false => Shape::default(),
             },
         })
         .collect()
@@ -126,22 +132,18 @@ pub fn points(clip: &Clip, key: PointKey) -> Vec<Point> {
 /// `honeydew_audio::automation::AutomationClip`, with their shapes on automation; every other event stays.
 pub fn set_points(clip: &mut Clip, key: PointKey, pts: Vec<Point>) {
     use honeydew_audio::automation::{AutomationClip, AutomationPoint};
-    let automation = key == PointKey::Automation;
+    let shaped = key.shaped();
     let pts = pts
         .iter()
         .map(|p| AutomationPoint {
             tick: p.tick.into(),
             value: p.value,
-            shape: if automation {
-                p.shape
-            } else {
-                Shape::default()
-            },
+            shape: if shaped { p.shape } else { Shape::default() },
         })
         .collect();
     // Key 1, a one-tick loop: only the rebuild is used, which sorts the points (stable) and adds the steps.
     let built = AutomationClip::new(0, 1, 1, 0, 1, pts).expect("a positive key and a loop");
-    if automation {
+    if shaped {
         // By tick, the last point's at each: the one whose segment has a length.
         let shapes = &mut clip.file.shapes;
         shapes.clear();

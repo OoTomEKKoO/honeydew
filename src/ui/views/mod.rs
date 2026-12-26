@@ -630,6 +630,16 @@ impl Slots {
         self.drum_editor.fold();
     }
 
+    /// How tall the page of `view`'s block stands now, in points.
+    pub(crate) fn page_h(&self, view: View) -> f32 {
+        match view {
+            View::DrumEditor(_) => self.drum_editor.page_h(),
+            View::PianoRoll(_) => self.piano_roll.block.page_h(),
+            View::AudioEditor(_) => self.audio_editor.editor.block.page_h(),
+            _ => 0.0,
+        }
+    }
+
     /// How high editor `view` wants to stand with its block, in points: its rows and the whole block (`styled`: the app's
     /// look, where the piano roll has one). `None`: it takes any height.
     pub(crate) fn fit_height(
@@ -639,8 +649,11 @@ impl Slots {
         m: &crate::metrics::Metrics,
         styled: bool,
     ) -> Option<f32> {
-        if self.home_h.is_some() && !matches!(view, View::Playlist | View::Mixer) {
-            return self.home_h;
+        if let Some(home) = self.home_h
+            && !matches!(view, View::Playlist | View::Mixer)
+        {
+            // The one height of every editor with its block folded; the block's page opens under it and pushes it up.
+            return Some(home + self.page_h(view));
         }
         match view {
             View::DrumEditor(c) => Some(self.drum_editor.fit_height(song, c, m)),

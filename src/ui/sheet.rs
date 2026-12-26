@@ -16,11 +16,11 @@ use crate::ui::widgets::gear;
 use crate::ui::{UiCtx, anim, focus};
 
 /// The light of what is on and of a plain key's icon.
-pub(crate) const LIGHT: Color32 = Color32::from_rgb(0x3f, 0xc8, 0x8a);
+pub(crate) const LIGHT: Color32 = Color32::from_rgb(0x4f, 0xbf, 0x95);
 /// Lanes and what goes in and out of them.
-const LANES: Color32 = Color32::from_rgb(0x4a, 0x9a, 0xe8);
+const LANES: Color32 = Color32::from_rgb(0x58, 0x92, 0xc4);
 /// Deletes.
-pub(crate) const DANGER: Color32 = Color32::from_rgb(0xe8, 0x6a, 0x60);
+pub(crate) const DANGER: Color32 = Color32::from_rgb(0xd4, 0x62, 0x5a);
 
 /// Measures in U: the edge at the sides and the bottom, the head with its grip, the gap between keys, a heading, an
 /// action's key, a list's row, an answer's key, a line of a question, and the widest sheet.

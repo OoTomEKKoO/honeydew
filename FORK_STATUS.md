@@ -5,7 +5,16 @@ Arbeitsregeln und die Architektur; diese Datei den Stand. Nach jedem Schritt hie
 `FORK_ARCHIV.md` (nur bei Bedarf lesen). Stand: 19.12. (Tag 15), Rücksprung `ae807c6`.
 
 
-## GEHÄUSE-BUILD (26.12., vom Besitzer mit „dann komplett alles so durch bauen“ freigegeben) – ZUERST LESEN
+## GEHÄUSE-BUILD 2 (26.12., „Ja, so bauen“) – ZUERST LESEN
+
+Alles aus A und B (Liste im nächsten Abschnitt) ist gebaut. APK: Actions-Lauf zum letzten Code-Commit; Rückmeldung des Besitzers offen. Bilder der echten App: `target/preview/app_*.png`, `browser_*`, `menu_settings*`.
+- **Metall:** `gear::metal/grain/sheen/joint/front` in `src/ui/widgets/gear.rs`; Farben `theme::MATTE`, `matte_swatch`, `RECORD_MATTE`.
+- **Editor-Höhe:** `Split::fit_housed`, `Slots::fit_height` + `page_h`; Öffnen schließt die Klaviatur und klappt den Block zu (`src/app.rs`, `opening`, `fold_blocks`). Ursache des Vollbild-Fehlers: die offene Klaviatur ließ zu wenig Platz.
+- **Audio-Editor:** Zeilen FADE und HITS `audio_editor/rows.rs`, Halten-Zoom `fine.rs`; Fade-Kurven `song/fades.rs` (als Form der Hüllkurvenpunkte, Chunk `HDSh` jetzt auch für Audio), Slice-Fades in `clip_edit.rs` (Anhang an `HDWp`), Treffer `slicer::Onsets::clear`.
+- **Browser:** Sterne `Settings::favorite_folders`, Startseite `PresetPicker::start_page`, Schubladen `modules_browser/look.rs`. Zurück aus einem Lieblingsordner führt direkt zur Startseite.
+- **Settings:** Schränke `settings_tab/pages.rs` (`CABINETS`). **Clip-Griffe:** `clips.rs` (`grips`). **Rack-Namen:** `rack/strip.rs` (`let_go`, `glide`). **Ticks:** `haptics::notch`.
+
+## GEHÄUSE-BUILD (26.12., vom Besitzer mit „dann komplett alles so durch bauen“ freigegeben) – Vorgänger, mit der Rückmeldung dazu
 
 **Stand 26.12. nachts:** Code fertig und gepusht (`bb307bf`), lokal alles grün (4911 Tests, Audio- und Integrationstests, Clippy, wasm). **APK hier gebaut und dem Besitzer im Chat geschickt**, weil GitHub weiter „Actions has been disabled for this repository“ meldet, obwohl Actions in den Einstellungen an war. Ursache war der bekannte Fork-Schalter (Abschnitt „Fallstrick“ unten: grüner Knopf auf der Actions-Seite, **nicht** in den Einstellungen); der Besitzer hat ihn am 26.12. gedrückt, Actions-Lauf 51923236863. Die CI (`ci.yml`) lief für diesen Stand noch nicht, sie startet mit dem nächsten Code-Push. Rückmeldung des Besitzers offen.
 - **APK ohne GitHub bauen:** Umgebung „honeydew“ (erlaubt `dl.google.com`). Command-line-Tools nach `/opt/android-sdk/cmdline-tools/latest`, dann `sdkmanager 'platform-tools' 'platforms;android-36' 'build-tools;36.0.0' 'ndk;28.0.13004108'`, `cargo install cargo-ndk --version 4.1.2 --locked`, Rust 1.91.0 mit den Targets `aarch64-linux-android` und `armv7-linux-androideabi`, dann `RUSTUP_TOOLCHAIN=1.91.0 ANDROID_HOME=/opt/android-sdk tools/android-dist.sh --base`. Ergebnis: `target/honeydew-android-*-arm-base-debug.apk` (57 MB, gleiche Signatur wie die Actions-Builds). Mit SendUserFile schicken.
