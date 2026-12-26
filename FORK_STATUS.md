@@ -17,6 +17,18 @@ Bilder 88–93 in `prototypes/midi`, alles gebaut. APK: Actions-Lauf 52020436318
 - **Bilder der App:** `target/preview/themes_*.png`, `theme_*_mixer/rack.png`, `browser_*`, `modules_*`.
 - **Danach (erst Bilder):** EQ/Comp im Mixer, klarerer Audio-Ablauf; Universal-Osc, Ultimate Sampler (ersetzt Slicer), Sting als MIDI-Effekt; weitere Paletten (Comic); Vibration insgesamt neu bewerten; GENERATE zuletzt.
 
+### Rückmeldung zu Build 4 (Freitext; noch NICHT gebaut: erst PNG und Plan abstimmen)
+- **Track-Header:** Lautstärke-Balken wie im Mixer mit realistischen Lampen; ausgeklappt mit Fadergriff. **Erst PNG.**
+- **Rack-Scroll:** immer auf das nächste Modul einrasten (nie abgeschnittene Module), mit eigener Haptik bzw. dem Einrast-Klick, da größerer Weg.
+- **Playhead bei Aufnahme:** Rot ist noch die alte Palette.
+- **MIDI-Editor:** Öffnungshöhe perfekt, aber die Notenhöhe soll dabei genau **eine Oktave** zeigen (jetzt weniger).
+- **Loop-Taste am Clip** ragt immer noch leicht aus dem Clip-Kopf.
+- **Mixer ganz offen:** nur zwei Modulkarten, darunter „+3“: schlecht. Den Platz ganz füllen, dann scrollbar wie im Rack-Kopf. Optik gut.
+- **Mixer-Kopf:** braucht eine Fuge zum Rest. Gewählte Spur bekommt plötzlich runde Ecken und Fugen, die es sonst nicht gibt; Fugen zwischen allen Kanälen könnten Sinn machen.
+- **Mixer zuschieben:** Pan-Knob verschwindet ruckartig, Fader springen auf die kleinere Größe. Muss fließend sein. „Der Rest ist echt sehr gelungen.“
+- **Play-Taste im Browser:** optische Reaktion umkehren (außer dem grünen Symbol).
+- **Session Gray** mit der Palette: „sieht wirklich unglaublich gut aus“.
+
 ## GEHÄUSE-BUILD 3 (26.12.) – Vorgänger, mit der Rückmeldung dazu
 
 Alle zehn Punkte der Liste „FREIGEGEBEN“ (unten bei Build 2) sind gebaut, Bilder 69–80 in `prototypes/midi`. APK: Actions-Lauf 51993990517 (`f006081`); Rückmeldung des Besitzers offen.
