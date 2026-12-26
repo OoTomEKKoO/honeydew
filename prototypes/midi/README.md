@@ -26,3 +26,6 @@ Nur Bilder, nichts davon ist in der App. `python3 draw.py`, dann `node shoot.js`
 - `34_regel` bis `39_playlist`, `41_doppeltipp` (`draw13.py`): Transport fest unten, Editoren im dünnen Metallrahmen darauf, Spielflächen darunter, mit Erklärungen. `40_vorher_nachher` nutzt einen Screenshot des Besitzers und liegt deshalb nicht im Repository.
 - `42_loop_und_metall` bis `47_audio`, `43_deine_liste` (`draw14.py`): Loop immer gelb mit Griffen, Rahmen und Block ein Stück Metall, Audio ohne Fade-Knobs, Prüfliste aller Punkte.
 - `48_rack_nah` bis `51_rack_zu` (`draw15.py`): das Rack im selben Metallgehäuse, echte Karten aus `target/preview` (auf Spurgrün umgefärbt), Transport fest darunter.
+
+## Runde nach Build 2 (26.12., `draw22.py` bis `draw24.py`)
+- `69_tasten.png`: eingeschaltete Tasten in vier Arten. `70_hoehen.png`: wo die Editoren einrasten. `71_wellen.png`: Wellenformen mit mehr Charakter. `72_parts.png`: Parts immer in ihrer Farbe.
