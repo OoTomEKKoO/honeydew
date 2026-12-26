@@ -19,6 +19,10 @@ Arbeitsregeln und die Architektur; diese Datei den Stand. Nach jedem Schritt hie
 - **Material:** Zwischen Transport und Editor sieht man einen Unterschied, als wäre es nicht dasselbe Metall; die Lichtkante wirkt nicht echt. Es soll überall wie echte Hardware aussehen.
 - **Piano Roll:** passt. Die kleine Solo-Taste sieht wie Play aus: lieber ein **S**.
 - **Drums:** passt. Die **gedämpften matten Farben** der Drums sollen überall gelten (Timeline-Clips, alles mit Spurfarbe), Neon raus, trotzdem genug Farben zur Auswahl.
+- **Rack:** sieht echt gut aus. Spurname **mittig zwischen den beiden Mulden** im Kopf. Beim Durchscrollen der Modulnamen **haptische Ticks und leicht magnetisches Einrasten**; allgemein: Ticks beim Scrollen und ein befriedigendes Einrasten mit dezentem Klick, wenn Fenster ihre optimale Höhe erreichen.
+- **Audio, SLICE/WARP:** Erkennung viel zu empfindlich (sofort sehr viele Slices). WARP ist nicht eindeutig zu bedienen und muss **einfacher** werden, mit Hardware-Gefühl. Die **Lupe** ist nützlich, sieht aber komisch aus und schwebt plötzlich frei: anders lösen.
+- **Audio, Licht/Raster:** passt.
+- **Fades:** funktionieren, sind aber zu kompliziert. Jeder Clip soll einfache, saubere, fein einstellbare Fades haben, die nicht wie Fremdkörper wirken; gerade bei Slices übersichtlich (Klicks vermeiden). **Überarbeiten.**
 
 Maßstab: `DESIGN.md` und die Bilder `prototypes/midi/` 42–51. APK-Lauf: siehe `STAENDE.md` bzw. Actions; Rückmeldung des Besitzers offen.
 - **Neu im Code:** Kopfplatte und Transport `src/ui/main_screen/deck.rs`; Gehäuse (Rahmen, Rand, Fenster, Reiter-Ende, gemeinsame Loop-Zeile `Head`) `src/ui/housing.rs`; Rack `Chrome::housed`, `housed_head` in `src/ui/rack.rs`; Höhe aller Editoren `split::HOME_SHARE`, Rack halb `Regions::rack_half`; Ziehen am Rand `split::pull`.
