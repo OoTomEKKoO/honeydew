@@ -22,3 +22,4 @@ Nur Bilder, nichts davon ist in der App. `python3 draw.py`, dann `node shoot.js`
 - `16_gleiche_plaetze.png`, `17_piano_roll.png`, `18_audio.png` (`draw9.py`): ein Muster für Drums, Piano Roll und Audio, ohne GENERATE. Ein Handy pro Bild.
 - `19_groove` bis `22_slice`, `23_playlist`, `24_quer_roll`, `25_quer_audio` (`draw10.py`): die übrigen Reiter im freigegebenen Muster, die Playlist mit Leiste D, Querformat.
 - `26_lineal`, `27_playlist`, `28_piano_roll`, `29_groove` (`draw11.py`): Kopf ohne Geräte-Look, drei Lineale, dasselbe Lineal im Piano Roll, GROOVE nur mit heutigen Funktionen.
+- `30_playlist`, `31_drums`, `32_piano_roll`, `33_audio` (`draw12.py`): alles aus den Bauteilen des Drum-Editors, Regeln in `DESIGN.md`. Kopfplatte, Parts, Loop, Lineal; Transportplatte mit drei Mulden.
