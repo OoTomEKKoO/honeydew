@@ -16,7 +16,7 @@ Reihenfolge: Osc, dann Sampler, dann Sting.
 3. **Sting als MIDI-Effekt:** Vorbild Sting 2.2 für Ableton, mit Modi usw.
 
 ## Als Nächstes (Stand 26.12.)
-Der dritte Gehäuse-Build (Mixer im Gehäuse, Tempo-Platte, Browser mit Schubladen, neue Tasten, Wellen, Parts, Höhen nach Inhalt, weiches Schließen) wartet auf den Handy-Test. Danach, jeweils erst Bilder: EQ/Comp im Mixer, klarerer Audio-Workflow, Theme-Editor; dann Universal-Osc, Ultimate Sampler (ersetzt Slicer), Sting als MIDI-Effekt; Vibration insgesamt neu bewerten.
+Der vierte Gehäuse-Build (eine Öffnungshöhe, zwölf massive Themes mit Theme-Editor, eine Palette, Modul-Symbole, neuer Browser, Mixer mit kleinen Geräten) wartet auf den Handy-Test. Danach, jeweils erst Bilder: EQ/Comp im Mixer, klarerer Audio-Workflow; dann Universal-Osc, Ultimate Sampler (ersetzt Slicer), Sting als MIDI-Effekt; Vibration insgesamt neu bewerten.
 **Ganz ans Ende verschoben (Besitzer, 26.12.):** GENERATE im Piano Roll. Der Code (`piano_roll/ideas.rs`, `generate_page.rs`) bleibt verwahrt, wird aber aus der Oberfläche genommen, bis die Grundlagen stimmen.
 
 ## Noch offen aus der Abstimmung (24.12., Artefakt `2f6df103`), Kurzfassung der Antworten

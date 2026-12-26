@@ -1,7 +1,7 @@
 # Gestaltungsregeln (Maßstab: der Drum-Editor)
 
 Vor jedem neuen Bild und jeder UI-Änderung lesen. Der Besitzer nennt den Drum-Editor „so gut gelungen“; alles andere sieht aus wie er.
-(Stand 26.12., dritte Runde: Bilder `prototypes/midi/` 69–80, vom Besitzer freigegeben und gebaut. „**Gehäuse-Theme**“ nennt der Besitzer dieses Design; sagt er das zu einem Bildschirm, wirkt der wie ein Fremdkörper und muss angepasst werden.)
+(Stand 26.12., vierte Runde: Bilder `prototypes/midi/` 88–93, vom Besitzer freigegeben und gebaut. „**Gehäuse-Theme**“ nennt der Besitzer dieses Design; sagt er das zu einem Bildschirm, wirkt der wie ein Fremdkörper und muss angepasst werden.)
 
 ## Bauteile
 1. **Platte:** graues, mattes Metall, von Rand zu Rand, leicht gerundete Ecken. Jede Leiste ist eine Platte. Nichts schwebt frei darüber. **Überall dasselbe Metall** mit feiner Körnung und Licht von oben; zwei Platten trennt nur eine dünne dunkle Fuge mit heller Unterkante (`gear::metal`, `gear::joint`).
@@ -9,7 +9,7 @@ Vor jedem neuen Bild und jeder UI-Änderung lesen. Der Besitzer nennt den Drum-E
 3. **Taste:** in Ruhe nur Schrift oder Symbol in der Mulde. **Nur was an oder gewählt ist, ist erhaben: eine hellere Metallkappe, deren Schrift oder Symbol von hinten in der Spur- oder Zustandsfarbe leuchtet** (`gear::raised`, `gear::key_ink`). **Kein Strich, kein Streifen, kein Schein drumherum.** Einzige Ausnahme: PLAY ist immer erhaben, sein Dreieck ist grün, ohne Schein. So schreit nicht alles gleich laut.
 4. **Anzeige:** dunkles Feld für alles, was man sieht statt drückt (Lineal, Loop, Parts, Wellenform, Raster). Ohne Lichtverlauf, durch eine dunkle Fuge vom Raster getrennt. **Wellenformen** sind feine Balken in **einer** Farbe und **einer** Helligkeit, mit echtem Ausschlag nach oben und unten (`gear::wave_bar`). Unterschiede zeigt nur die Form.
 5. **Knob:** Metallrand, Striche außen leuchten, Name oben, Wert unten.
-6. **Farbe** nur für Werte, Licht und Spurfarbe. **Matte Farben überall** (16 Spurfarben `theme::MATTE`, auch REC und die Lichter). Kein Pastell, kein Neon, kein tiefes Schwarz, keine harten Kanten.
+6. **Farbe** nur für Werte, Licht und Spurfarbe. **Eine Palette mit 16 Farben für die ganze App** (`theme::Tint`): Spuren, Clips, Parts, Mixer, Module, jede Farbauswahl. Drums haben zusätzlich helle und dunkle Töne davon. Nie feste Farben in den Code schreiben: `gear::tint(cx, …)` oder `gear::hue(…)`, Auswahl immer mit `gear::swatches`. Das Theme bestimmt, in welcher Palette alles steht (MATT, WARM, COOL, SOFT, DEEP, NEON), **nie zwei gemischt**. Normal ist MATT: kein Pastell, kein Neon, kein tiefes Schwarz, keine harten Kanten.
 7. **Schrift:** Großbuchstaben für Tasten, nie überlappend. Name der Sache rechts auf der Platte in Spurfarbe.
 8. **Feste Plätze** (Muskelgedächtnis): gleiche Aufgabe, gleiche Stelle in jedem Editor. Keine zweite Leiste, die von selbst aufklappt. Keine Funktion verlieren.
 
@@ -20,12 +20,15 @@ Vor jedem neuen Bild und jeder UI-Änderung lesen. Der Besitzer nennt den Drum-E
 12. **Schrank und Schublade:** Listen aus Ordnern oder Einstellungen stehen als Front in der Platte (`gear::front`), Zeilen durch Fugen getrennt, Symbole in einer kleinen Mulde. Die Startseite des Browsers hat drei Schubladen nebeneinander (FACTORY, MY SAMPLES, RECORDINGS), darunter die Favoriten als Zeilen. Dunkel ist eine Liste nur hinter der Wellenform, nicht als Ganzes. **Der Player steht fest am unteren Rand** als eigene Platte mit runder Kante und dezentem Schatten; die Liste ruht immer auf ganzen Zeilen.
 13. **Griffe** sind Teil des Rahmens: am Clip zwei kaum sichtbare Verdickungen, Wiederholen als kleine Taste im Titel. In den Zeilen FADE und HITS sitzen Metallgriffe. Die Fingerfläche ist immer viel größer als das Bild.
 14. **Genau arbeiten:** Griff 0,6 s still halten zoomt weich heran, kurz (0,3 s) nach dem Loslassen geht es zurück. Keine Lupe, kein schwebendes Fenster.
-15. **Höhe:** Jeder Editor öffnet **nur so hoch, wie sein Inhalt braucht** (Drums: so viele Reihen wie Samples), die Klaviatur macht dafür Platz. Ein aufgeklappter Block schiebt den Editor nach oben, das Raster behält seine Größe. Am Zielpunkt rastet es leicht magnetisch mit Klick ein; beim Scrollen gibt es feine Ticks.
+15. **Eine Höhe:** Alles öffnet genau **ein Modul hoch** (`split::ONE_U`, 15,85 U): Rack, Editoren, Mixer, Browser. Nur der Drum-Editor öffnet so hoch wie seine Spuren. Die Klaviatur macht dafür Platz, ein aufgeklappter Block schiebt den Editor nach oben. Zwei Module (`TWO_U`, 29,55 U) und ganz sind nur leichte Einrastpunkte beim Höherziehen (`split::places`, `pull_by`), nie die Höhe beim Öffnen. **Beim Kleinerziehen wird nur Liste oder Raster kürzer**, Player und Leisten bleiben unten stehen, nichts schiebt sich übereinander.
 16. **Parts** sind mattes Beschriftungsband mit dunkler Schrift; der Name bleibt am linken Rand stehen, solange der Part im Bild ist.
-17. **Schließen:** Jedes Fenster gleitet weich ganz aus dem Bild (`src/ui/leaving.rs`), nichts verschwindet auf den letzten Millimetern.
+17. **Schließen:** Jedes Fenster sinkt **als ein Stück** hinter die Transportleiste (`Split::housed`, `src/ui/leaving.rs`), nichts verschwindet auf den letzten Millimetern.
 18. **Lichteffekte sparsam:** Nur was es an echter Hardware gibt. Lieber keiner als ein unechter.
 19. **Mixer** steht im selben Gehäuse wie die Editoren: halb offen über dem Song, ganz hochgezogen zeigt er zusätzlich die Rack-Module. MASTER steht links fest.
 20. **Kleine Menüs** (Tempo) sind Platten, die hinter der Transportleiste hochkommen; der Song wird dabei nicht abgedunkelt.
+21. **Symbole:** Jedes Modul hat ein eigenes Symbol in der Farbe seiner Art (`rack/glyph.rs`): Rack, Mixer, Modul-Auswahl. Modul aus = Symbol grau.
+22. **Themes:** Massive Themes bestehen aus einem `theme::look::Look` (Metall, Glas, Licht, Kappen, Kanten, Palette). Alles wird über `gear` gezeichnet, dann passt es in jedem Theme. Auf Metall schreiben mit `gear::engraved`, im Glas mit `gear::ink`. Auf hellem Metall dreht `src/ui/contrast.rs` Schrift und Zeichen selbst ins Dunkle. Neue Bildschirme immer in einem dunklen **und** einem hellen Theme ansehen (Graphite, Silver Deck).
+23. **Kein Schatten an Scrollkanten:** Was scrollt, fährt sauber unter eine Gehäusekante.
 
 ## Aufbau von oben nach unten
 Kopfplatte → Parts (schmal) → Loop (schmal) → Lineal (schmal) → Raster → Editor (wenn offen) → Transportplatte → Klaviatur oder Pads (wenn offen).

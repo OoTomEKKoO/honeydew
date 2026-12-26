@@ -1,5 +1,13 @@
 ## Honeydew 0.5.5 with fork changes (not in the upstream release)
 
+- Themes: twelve new ones cut from solid metal, dark, bright, vintage and in muted colours, shown as small devices on a page of their own (SETTINGS > Theme). A tap puts one in use. The older themes are under CLASSIC THEMES.
+- Theme editor: metal, finish, edges, knobs, fader caps, keys, keyboard, level meters, display glass and light, grid, clips, waves, palette and accent, with the real mixer as the picture on top. SURPRISE ME draws one by lot. Text and marks always stay readable.
+- One palette of sixteen matt colours for the whole app, in every colour picker. A theme can show it warm, cool, soft, deep or neon.
+- Everything opens exactly one module high. Pulled up, it settles lightly at two modules and at the full height. Pulled down, only the list or the grid gets shorter, and everything sinks behind the transport as one piece.
+- Every module has a symbol of its own in the colour of its kind, in the rack, the mixer and the module list; it goes grey when the module is off.
+- Mixer: modules stand in the strips as small devices, the faders grow with the height, and the level meters no longer get stuck.
+- Sound browser: opens over the song at the same height as everything else, with KICK, SNARE, CLAP and the other filters, a wave in its colour at the left of each sound, a star at the right, and the player at the foot.
+- Two taps on a knob, a fader or a fade grip reset it, and you feel it.
 - Mixer in the housing: it stands half open over the song or is pulled up all the way, where each strip also lists its rack modules (tap one to open it, + adds one). The master stays at the left, the tracks slide beside it. Name tapes, metal faders on a dB scale and stereo level lights; tap the master to clear a red peak.
 - Tempo: a plate from behind the transport with a running scale. Pull it for any tempo, tap for ±1 and ±10, METRONOME and TAP below. The song stays in sight.
 - Sound browser: three drawers, FACTORY, MY SAMPLES and RECORDINGS, with your favourites under them. The player always stands at the foot, and the list rests on whole rows.

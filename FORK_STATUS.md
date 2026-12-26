@@ -5,7 +5,19 @@ Arbeitsregeln und die Architektur; diese Datei den Stand. Nach jedem Schritt hie
 `FORK_ARCHIV.md` (nur bei Bedarf lesen). Stand: 19.12. (Tag 15), Rücksprung `ae807c6`.
 
 
-## GEHÄUSE-BUILD 3 (26.12., „Ja, so bauen“) – ZUERST LESEN
+## GEHÄUSE-BUILD 4 (26.12., „so bauen in einer APK“) – ZUERST LESEN
+
+Bilder 88–93 in `prototypes/midi`, alles gebaut. APK: siehe unten „APK“; Rückmeldung des Besitzers offen.
+- **Eine Höhe:** `split::ONE_U`/`TWO_U`, `places`, `pull_by`, `Split::housed`. Drum-Editor nach Inhalt.
+- **Themes:** `src/theme/look.rs` (`Look`, `Skin`, `Palette`, `Tint`, `finished()`), IDs 9, 10, 20–31; die alte Graphite ist jetzt „Graphite Classic“. Neue Installationen starten mit Graphite (9). Lesbarkeit auf hellem Metall: `src/ui/contrast.rs`.
+- **Theme-Seite:** `src/ui/main_menu/theme_desk.rs` (Galerie und Editor, Vorschau = echter Mixer). Die Transportleiste bleibt darunter bedienbar und räumt die Seite weg. Klassische Themes: EDIT öffnet den alten Theme creator. Ungespeichertes steht als „(not saved)“ in MY THEMES, bis die App schließt. Löschen eigener Themes gibt es noch nicht.
+- **Browser:** `src/ui/modules_browser/deck.rs`. **Mixer:** `mixer/housed.rs`. **Symbole:** `rack/glyph.rs` (Rack, Mixer, Modul-Auswahl).
+- **Farben:** jede Auswahl über `gear::swatches`; alte Songs bekommen die nächste matte Farbe (`Tint::of_hue`, `drums::lane_look`).
+- **Kleinigkeiten:** Loop-Kerbe sitzt im Clip-Kopf, Doppeltipp setzt Knobs und Fades mit spürbarem Klick zurück, Fade-Griffe ticken an Rasterlinien.
+- **Bilder der App:** `target/preview/themes_*.png`, `theme_*_mixer/rack.png`, `browser_*`, `modules_*`.
+- **Danach (erst Bilder):** EQ/Comp im Mixer, klarerer Audio-Ablauf; Universal-Osc, Ultimate Sampler (ersetzt Slicer), Sting als MIDI-Effekt; weitere Paletten (Comic); Vibration insgesamt neu bewerten; GENERATE zuletzt.
+
+## GEHÄUSE-BUILD 3 (26.12.) – Vorgänger, mit der Rückmeldung dazu
 
 Alle zehn Punkte der Liste „FREIGEGEBEN“ (unten bei Build 2) sind gebaut, Bilder 69–80 in `prototypes/midi`. APK: Actions-Lauf 51993990517 (`f006081`); Rückmeldung des Besitzers offen.
 - **Tasten:** `gear::raised`, `gear::key_ink`. **Wellen:** `gear::wave_bar`, `WAVE_STEP`. **Parts:** `sections.rs`. **Schließen:** `leaving.rs`.

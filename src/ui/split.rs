@@ -728,6 +728,49 @@ mod tests {
 
     /// The close key stands at the edge where nothing is over it, and left of the menu key at the view's top.
     #[test]
+    fn what_stands_in_the_housing_opens_one_module_high_and_snaps_at_two() {
+        let m = metrics(1.0);
+        let u = m.u(1.0);
+        let view = Rect::from_min_size(pos2(0.0, 0.0), vec2(20.0 * u, 38.0 * u));
+        let tall = |f: &f32| (1.0 - f) * view.height() / u;
+        let all = places(ONE_U * u, 0.0, view, &m);
+        assert_eq!(all.len(), 2, "{all:?}");
+        assert!((tall(&all[0]) - ONE_U).abs() < 0.01);
+        assert!((tall(&all[1]) - TWO_U).abs() < 0.01);
+        // A drum editor of its own height has that too; one that nearly is a module's stands for it.
+        assert_eq!(places(10.0 * u, 0.0, view, &m).len(), 3);
+        assert_eq!(places((ONE_U - 1.0) * u, 0.0, view, &m).len(), 2);
+        // Between two places nothing holds it, near one it stands on it.
+        let points = all.iter().map(|f| f * view.height()).collect::<Vec<_>>();
+        assert_eq!(among(points[0] - 0.2 * u, &points, &m), points[0]);
+        let free = (points[0] + points[1]) / 2.0;
+        assert_eq!(among(free, &points, &m), free);
+        // Where there is no room for two, only one is left.
+        let low = view.with_max_y(28.0 * u);
+        assert_eq!(places(ONE_U * u, 0.0, low, &m).len(), 1);
+    }
+
+    #[test]
+    fn a_housed_editor_goes_down_as_one_piece_and_keeps_its_height_as_the_view_changes() {
+        let m = metrics(1.0);
+        let u = m.u(1.0);
+        let view = Rect::from_min_size(pos2(0.0, 0.0), vec2(20.0 * u, 40.0 * u));
+        let mut split = Split {
+            f: 0.6,
+            target: 0.6,
+        };
+        split.keep(view.height(), 30.0 * u);
+        assert!((split.f * 30.0 - 14.0).abs() < 0.01, "{split:?}");
+        // Pulled lower than it works in, it is as tall as before and leaves the view at the foot.
+        let least = 9.0 * u;
+        let tall = |f: f32| Split { f, target: f }.housed(view, least, &m).1;
+        assert_eq!(tall(0.5).bottom(), view.bottom());
+        let (a, b) = (tall(0.85), tall(0.95));
+        assert!((a.height() - least).abs() < 1.0 && (b.height() - a.height()).abs() < 1.0);
+        assert!(b.bottom() > a.bottom() && a.bottom() > view.bottom());
+    }
+
+    #[test]
     fn the_ribbon_goes_out_to_the_edge_below_the_menu_key() {
         let m = metrics(1.0);
         let x = |top: f32| ribbon_x(VIEW, top, 1170.0, &m);
