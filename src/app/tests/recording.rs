@@ -1107,7 +1107,7 @@ fn a_drum_take_reuses_the_first_notes_lane_with_no_clip_at_its_start() {
 fn glow(rig: &Rig, pad: usize, row: usize) -> bool {
     use crate::ui::drums;
     let kit = rig.app.song.channels[1].drum_kit.as_ref().unwrap();
-    let ink = drums::calm(drums::lane_color(kit, row));
+    let ink = drums::lane_color(kit, row);
     let at = pad_centre(pad);
     (rig.out.shapes.iter()).any(|s| {
         matches!(&s.shape, egui::Shape::Rect(r)

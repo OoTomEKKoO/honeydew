@@ -119,6 +119,7 @@ pub fn set_look(theme: &crate::theme::Theme) {
         (s.edge_light, s.finish, smooth, s.glow)
     });
     LOOK.with(|l| l.set(look));
+    crate::ui::contrast::begin(theme);
     PALETTE.with(|p| p.set(theme.palette()));
 }
 

@@ -10,6 +10,28 @@ use crate::theme::{Theme, look::luma};
 /// The least two tones lie apart, in luma, to be read one on the other.
 const APART: f32 = 0.27;
 
+thread_local! {
+    /// Whether the theme painted now has light metal anywhere ([`on_light`]).
+    static LIGHT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// The skin of the light metal in `theme`: its own or its bars'.
+fn light_skin(theme: &Theme) -> Option<crate::theme::look::Skin> {
+    let light = |t: &Theme| t.skin.filter(|s| s.is_light());
+    light(theme).or_else(|| light(theme.bars()))
+}
+
+/// Says once a frame which theme is painted.
+pub(crate) fn begin(theme: &Theme) {
+    LIGHT.with(|l| l.set(light_skin(theme).is_some()));
+}
+
+/// Whether what is drawn now may stand on light metal: a sign of several parts is then added as one [`Shape::Vec`], which
+/// turns dark as a whole.
+pub(crate) fn on_light() -> bool {
+    LIGHT.with(|l| l.get())
+}
+
 /// Something drawn that hides what is under it: seen in `rect`, of the tones `ends` at its
 /// top and its bottom.
 struct Ground {
@@ -63,10 +85,16 @@ fn readable(color: Color32, under: Color32, ink: Color32) -> Option<Color32> {
     let [r, g, b, a] = color.to_srgba_unmultiplied();
     let full = Color32::from_rgb(r, g, b);
     let (on, of) = (luma(under.into()), luma(full.into()));
-    if on < 0.42 || on - of > APART {
+    let coloured = r.max(g).max(b) - r.min(g).min(b) >= 60;
+    // On a really light tone a colour needs more than a grey to be read as well.
+    let apart = match coloured && on > 0.7 {
+        true => 1.45 * APART,
+        false => APART,
+    };
+    if on < 0.42 || on - of > apart {
         return None;
     }
-    let plain = r.max(g).max(b) - r.min(g).min(b) < 60 && of > 0.6;
+    let plain = !coloured && of > 0.6;
     let to = match plain {
         true => ink,
         false => crate::ui::widgets::gear::mix(full, Color32::BLACK, 0.45),
@@ -109,6 +137,20 @@ fn sign(shape: &Shape) -> Option<(Pos2, Color32)> {
             _ if p.closed && p.fill.a() >= 90 => Some((p.visual_bounding_rect().center(), p.fill)),
             _ => None,
         },
+        // An icon ([`on_light`]): the place of all of it, the colour of its first part.
+        Shape::Vec(parts) => {
+            let color = parts.iter().find_map(|p| match p {
+                Shape::Rect(r) if r.fill.a() >= 90 => Some(r.fill),
+                Shape::Rect(r) if r.stroke.width > 0.0 => Some(r.stroke.color),
+                Shape::Circle(c) if c.fill.a() >= 90 => Some(c.fill),
+                Shape::Circle(c) if c.stroke.width > 0.0 => Some(c.stroke.color),
+                p => sign(p).map(|(_, c)| c),
+            })?;
+            let rect = parts
+                .iter()
+                .fold(Rect::NOTHING, |r, p| r.union(p.visual_bounding_rect()));
+            Some((rect.center(), color))
+        }
         _ => None,
     }
 }
@@ -123,14 +165,26 @@ fn paint(shape: &mut Shape, color: Color32) {
             }
             p.stroke.color = eframe::egui::epaint::ColorMode::Solid(color);
         }
+        Shape::Rect(r) => {
+            if r.fill.a() >= 90 {
+                r.fill = color;
+            }
+            r.stroke.color = color;
+        }
+        Shape::Circle(c) => {
+            if c.fill.a() >= 90 {
+                c.fill = color;
+            }
+            c.stroke.color = color;
+        }
+        Shape::Vec(parts) => parts.iter_mut().for_each(|p| paint(p, color)),
         _ => {}
     }
 }
 
 /// Goes over everything drawn in this frame.
 pub(crate) fn pass(ctx: &Context, theme: &Theme) {
-    let light = |t: &Theme| t.skin.filter(|s| s.is_light());
-    let Some(skin) = light(theme).or_else(|| light(theme.bars())) else {
+    let Some(skin) = light_skin(theme) else {
         return;
     };
     let ink = skin.ink.to_color32();

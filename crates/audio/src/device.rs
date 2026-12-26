@@ -1868,13 +1868,12 @@ mod tests {
     #[test]
     fn the_meters_go_on_when_the_clock_lags_behind_the_ring() {
         let (output, mut state) = output();
-        state.renderer.note = true;
         for _ in 0..SLOTS + 8 {
             state.render(&mut [0.0; 2], 2);
         }
         let level = |upto| output.meters.take(upto, 48_000)[0].value.peak_left;
         assert_eq!(level(2), 0.5);
-        state.renderer.note = false;
+        state.renderer.gain = 0.0;
         for _ in 0..SLOTS + 8 {
             state.render(&mut [0.0; 2], 2);
         }

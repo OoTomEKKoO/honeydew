@@ -754,6 +754,11 @@ pub(crate) fn paint_in(
     sign: Sign,
     color: Color32,
 ) {
+    // On light metal a dot or a block turns dark as the lines do: [`crate::ui::contrast`] takes a `Vec` for a sign.
+    let light = crate::ui::contrast::on_light();
+    let part = |s: Shape| {
+        painter.add(if light { Shape::Vec(vec![s]) } else { s });
+    };
     let all = {
         let mut made = MARKS
             .lock()
@@ -786,17 +791,17 @@ pub(crate) fn paint_in(
                         (a.dot(b) < 0.8).then_some(p[1])
                     });
                     for p in ends.into_iter().chain(corners) {
-                        painter.circle_filled(p, w / 2.0, ink);
+                        part(Shape::circle_filled(p, w / 2.0, ink));
                     }
                 }
                 painter.add(Shape::line(points, Stroke::new(w, ink)));
             }
             Mark::Dot(p, r, a) => {
-                painter.circle_filled(at(*p), r * k, ink(*a));
+                part(Shape::circle_filled(at(*p), r * k, ink(*a)));
             }
             Mark::Block(r, round, a) => {
                 let r = Rect::from_min_max(at(r.min), at(r.max));
-                painter.rect_filled(r, round * k, ink(*a));
+                part(Shape::rect_filled(r, round * k, ink(*a)));
             }
         }
     }

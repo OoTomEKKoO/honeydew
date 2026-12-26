@@ -3959,7 +3959,7 @@ fn the_drum_strips_meters_show_each_slots_peak_from_the_engine() {
     use honeydew_audio::device::{ModuleKey, ModuleMeter};
     // The mixer is out (`drum_rig`): the rows' meters are horizontal bars along the bottom of each row's page.
     let mut rig = drum_rig();
-    let ink = crate::ui::drums::calm(crate::ui::drums::lane_color(rig.kit(), 1));
+    let ink = crate::ui::drums::lane_color(rig.kit(), 1);
     let bars = |rig: &Rig| {
         let rows = rig.rect_of(steps("grid")).y_range();
         let left = 3.0 * U;

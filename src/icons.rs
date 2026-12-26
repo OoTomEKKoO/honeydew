@@ -175,7 +175,13 @@ pub fn draw_icon(
     } else {
         icon_square(rect, size_factor, m)
     };
-    painter.extend(painted_shapes(painter.ctx(), id, square, color));
+    let shapes = painted_shapes(painter.ctx(), id, square, color);
+    if crate::ui::contrast::on_light() {
+        // In one piece, so that all of its parts turn dark or none.
+        painter.add(Shape::Vec(shapes));
+    } else {
+        painter.extend(shapes);
+    }
 }
 
 /// What icon `id` paints on `square` in `ctx`, tinted `color`: for [`IconId::AppLogo`] our logo glyph's image
