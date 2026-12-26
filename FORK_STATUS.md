@@ -26,6 +26,12 @@ Alle zehn Punkte der Liste „FREIGEGEBEN“ (unten bei Build 2) sind gebaut, Bi
 - **Schließen (Panel 1):** Player des Browsers und Lineal des Audio-Editors werden auf den letzten Zentimetern unrealistisch übereinandergeschoben, das zerstört die physikalische Illusion.
 - **Drum-Editor:** Öffnungshöhe gut, Block aufklappen schiebt hoch: top. **Zieht man dann die Transportleiste hoch, schiebt sich der Sample-Block über die Spuren, statt dass alles gemeinsam hochgeht.** Beim Aufklappen des Blocks öffnet es minimal zu niedrig und korrigiert sich nach einer Sekunde. **Die optimale Höhe zeigt nur die aktiven Spuren, ohne die Zeile „+ SOUND“** (die sieht man erst beim Scrollen).
 - **Mixer:** Die Modulzeilen **ploppen ab einer gewissen Höhe plötzlich auf**: unrealistisch, muss fließend sein.
+- **Tempo-Menü:** passt.
+- **Browser-Startseite (Panel 2):** Schubladen etwas kleiner.
+- **Browser, Zeilen:** Play-Taste im Player wirkt im Ruhezustand minimal unphysikalisch. Das kurze **Aufleuchten der Zeile beim Auswählen hat eine andere Form als der Rahmen** der gewählten Zeile: muss dieselbe sein. **Kerben der Zeilen unsymmetrisch** bei Auswahl: die obere sieht man, die untere wird vom Rahmen genau halb verdeckt.
+- **Browser, Aufbau:** Schatten des Players geht bis ganz an den Rand, obwohl die Ecken rund sind (unecht). **Unter den Filtern scrollen Samples einfach durch:** oben dieselbe saubere Gehäusekante wie unten. **Tasten unten (SELECT, SORT, NEW FOLDER, Menü) nach oben in den Kopf integrieren**, dann ist der Player ganz unten.
+- **Haptik:** Doppeltipp-Reset bei **allen Knobs** überall spürbar; **Doppeltipp auf einen Fade setzt ihn zurück**; Haptik auch für die Fade-Griffe. Ob die Fades jetzt an der richtigen Stelle sitzen, blieb unbeantwortet.
+- CI zu `a5b23ba`: alles grün.
 
 ## GEHÄUSE-BUILD 2 (26.12., „Ja, so bauen“) – Vorgänger, mit der Rückmeldung dazu
 
