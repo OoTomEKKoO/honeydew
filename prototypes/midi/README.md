@@ -10,3 +10,8 @@ Nur Bilder, nichts davon ist in der App. `python3 draw.py`, dann `node shoot.js`
 6. `6_tasten.png` (`draw4.py`): Tasten weiß/schwarz, jede genau so hoch wie ihre Zeile. A = Klavierform, B = volle Zeile.
 7. `7_block.png` (`draw5.py`): der Block genau im Look des Drum-Editors, EDIT mit und ohne Loop-Zeile.
 8. `8_generate.png`: GENERATE mit Kurve, acht Ideen auf einmal, Regeln als Blatt.
+
+## Runde nach dem Handy-Test (26.12., `draw6.py`)
+- `9_schlank.png`: Lineal und Loop in einem Streifen, Doppeltipp öffnet ohne Block, EDIT ohne Diagramm, GENERATE enger.
+- `10_transport.png`: drei Vorschläge für die Transportleiste (A Punkte-Menü, B wischen, C passt sich an).
+- `11_audio.png`: Audio-Editor mit Raster, Fades als Kurvenpunkten und Licht; Balken-Wellenform in der Timeline.
