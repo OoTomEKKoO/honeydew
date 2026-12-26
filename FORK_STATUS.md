@@ -38,6 +38,7 @@ Alles aus A und B (Liste im nächsten Abschnitt) ist gebaut. APK: Actions-Lauf 5
 - **PLAN nächster Build:** alle Verbesserungen oben + **Mixer im Gehäuse** + **Tempo-Menü** + **Browser komplett**. Alles zuerst als Bilder, bauen erst nach „so bauen“.
 - **Antworten zu den Bildern 69–72:** Tasten **A Hinterleuchtet**. Höhen (Bild 70) **passen**. Wellen: **noch feiner, ohne Helligkeit nach Klang**, dunkler Hintergrund gut; feinere Stufen im Vergleich zeigen (Bild 73). Parts: **B Beschriftungsband**.
 - **Antworten zu den Bildern 73–76:** Wellen **Stufe 2 „Feiner“** (Browser und Audio-Editor). **Mixer passt so.** Browser: FACTORY-Seite ok; **Ordnerseite: dunkel nur hinter der Wellenform**, nicht die ganze Liste; **Startseite noch nicht optimal**. Tempo-Menü: Rad sieht komisch aus, insgesamt zu viele Lichteffekte, die nicht echt wirken. Neue Entwürfe: 77 (Browser), 78 (Tempo).
+- **Antworten zu 77/78:** Startseite **A (drei Schubladen nebeneinander, darunter Favoriten als Zeilen)**. Ordnerseite passt, aber **Balken ohne jeden Helligkeitsunterschied** (auch keine dunklen Spitzen, gilt für alle Wellen). **Vorschau-Player und Play-Taste stehen immer fest am unteren Rand**, als eigene Platte mit sauberer runder Gehäusekante; die Liste scrollt darunter durch, ohne halb abgeschnittene Samples. Tempo **A Skala**. Vor dem Bauen noch ein Bild mit den gewählten Arten (79, 80).
 
 ## GEHÄUSE-BUILD (26.12., vom Besitzer mit „dann komplett alles so durch bauen“ freigegeben) – Vorgänger, mit der Rückmeldung dazu
 

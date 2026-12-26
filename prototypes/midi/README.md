@@ -31,3 +31,4 @@ Nur Bilder, nichts davon ist in der App. `python3 draw.py`, dann `node shoot.js`
 - `69_tasten.png`: eingeschaltete Tasten in vier Arten. `70_hoehen.png`: wo die Editoren einrasten. `71_wellen.png`: Wellenformen mit mehr Charakter. `72_parts.png`: Parts immer in ihrer Farbe.
 - `73_wellen_fein.png`, `74_browser.png` (`draw25.py`): drei Feinheiten der Balken, Browser mit drei Schubladen. `75_mixer.png`, `76_tempo.png` (`draw26.py`): Mixer halb und ganz offen, Tempo-Menü als Platte von unten.
 - `77_browser_neu.png`, `78_tempo_neu.png` (`draw27.py`): Startseite in drei Arten und Ordnerseite auf blankem Metall; Tempo-Menü ohne Lichteffekte in drei Arten.
+- `79_fertig_browser_tempo.png`, `80_fertig_editoren.png` (`draw28.py`): die gewählten Arten fertig gezeichnet, letzte Bilder vor dem Bauen.
