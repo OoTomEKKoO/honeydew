@@ -19,3 +19,4 @@ Nur Bilder, nichts davon ist in der App. `python3 draw.py`, dann `node shoot.js`
 - `13_hochschieben.png`: ein geöffneter Block schiebt alles nach oben, das Raster bleibt gleich hoch.
 - `14_generate.png` (`draw8.py`): GENERATE neu gedacht: Kurve im Raster, Klangfeld, Ideen-Karten, Regeln als Satz.
 - `15_edit.png`: EDIT mit großen Wertefeldern oder vier großen Reglern; VALUES direkt im Raster.
+- `16_gleiche_plaetze.png`, `17_piano_roll.png`, `18_audio.png` (`draw9.py`): ein Muster für Drums, Piano Roll und Audio, ohne GENERATE. Ein Handy pro Bild.
