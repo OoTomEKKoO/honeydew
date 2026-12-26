@@ -4489,7 +4489,7 @@ fn a_fitted_roll_shows_the_whole_clip_and_the_notes_keys() {
         32.0,
         Rect::from_min_size(pos2(0.0, 0.0), eframe::egui::vec2(640.0, 192.0)),
     );
-    let scroll = roll.fit_view(&song, grid, u);
+    let scroll = roll.fit_view(&song, grid, u, false);
     // 8 beats across 640 points: 80 a beat, 2.5 U; 12 keys (an octave, the least) down 192 points: 16 a row, 0.5 U.
     assert!(
         (roll.beat_u * u - 640.0 / 8.0).abs() < 1e-3,
@@ -4513,7 +4513,7 @@ fn a_fitted_roll_shows_the_whole_clip_and_the_notes_keys() {
     empty.add_channel(ChannelKind::Instrument);
     empty.channels[1].lanes[0].add_clip(0, 4.0);
     let mut roll = PianoRoll::for_channel(&empty, 1);
-    let scroll = roll.fit_view(&empty, grid, u);
+    let scroll = roll.fit_view(&empty, grid, u, false);
     assert_eq!((roll.beat_u * u, roll.row_u), (640.0 / 4.0, 0.5));
     let y = (f32::from(TOP_KEY) - 60.0 + 0.5) * roll.row_u * u - scroll.y;
     assert!((y - grid.center().y).abs() < 2.0 * roll.row_u * u, "{y}");

@@ -185,6 +185,9 @@ const ROW_U: f32 = 0.5;
 pub(crate) const GENERATE_PAGE: usize = deck::GENERATE;
 /// The height the roll opens at with its block, in U: some eighteen rows and the whole page.
 pub(crate) const BLOCK_FIT: f32 = 22.0;
+/// In the housing the roll opens on so many tones, each a finger high (in U); notes further apart get up to an octave.
+pub(crate) const HOUSED_ROWS: f32 = 9.0;
+pub(crate) const HOUSED_ROW_U: f32 = 2.05;
 const ROW_U_RANGE: [f32; 2] = [1.0 / 16.0, 4.0];
 /// The rows an empty clip opens with, and how low they may get for it, in U.
 const EMPTY_ROWS: f32 = 18.0;
@@ -741,8 +744,9 @@ impl PianoRoll {
             let fit = ui
                 .data(|d| d.get_temp::<bool>(crate::ui::split::fit_content_id()))
                 .unwrap_or(false);
+            let few = housing::state(ui.ctx()).on && !opts.side;
             self.scroll = Some(if fit {
-                self.fit_view(song, grid, u)
+                self.fit_view(song, grid, u, few)
             } else {
                 self.initial_scroll(song, grid, u)
             });
@@ -1245,8 +1249,9 @@ impl PianoRoll {
     /// across the width and the notes' keys, with a row of room each way (at least an octave), down the height, within the
     /// zoom ranges; scrolled to the clip's start and its highest note. An empty clip shows one bar and [`EMPTY_ROWS`] keys,
     /// centred at middle C.
-    /// Returns the scroll; sets the zoom ([`Self::beat_u`], [`Self::row_u`]).
-    fn fit_view(&mut self, song: &Song, grid: Rect, u: f32) -> Vec2 {
+    /// Returns the scroll; sets the zoom ([`Self::beat_u`], [`Self::row_u`]). `few`: in the housing, no more tones than a
+    /// finger hits ([`HOUSED_ROWS`]).
+    fn fit_view(&mut self, song: &Song, grid: Rect, u: f32, few: bool) -> Vec2 {
         let clip = self.clip(song);
         let notes: Vec<(f64, f64, u8)> = clip
             .map_or(&[][..], |c| &c.events)
@@ -1261,7 +1266,8 @@ impl PianoRoll {
             // Room to write in: one bar across, and no more rows than a finger hits.
             let beat_u = grid.width() / (bpb as f32 * u);
             self.beat_u = beat_u.clamp(BEAT_U_RANGE[0], BEAT_U_RANGE[1]);
-            let row_u = (grid.height() / (EMPTY_ROWS * u)).max(EMPTY_ROW_U);
+            let rows = if few { HOUSED_ROWS } else { EMPTY_ROWS };
+            let row_u = (grid.height() / (rows * u)).max(EMPTY_ROW_U);
             self.row_u = row_u.clamp(ROW_U_RANGE[0], ROW_U_RANGE[1]);
             return self.initial_scroll(song, grid, u);
         }
@@ -1277,7 +1283,11 @@ impl PianoRoll {
         // Height: the notes' keys (one row of room above and below, at least an octave) down the grid.
         let low = notes.iter().map(|n| n.2).min().unwrap_or(60);
         let high = notes.iter().map(|n| n.2).max().unwrap_or(60);
-        let span = (f32::from(high - low) + 3.0).max(12.0);
+        let span = f32::from(high - low) + 3.0;
+        let span = match few {
+            true => span.clamp(HOUSED_ROWS, 12.0),
+            false => span.max(12.0),
+        };
         let row_u = grid.height() / (span * u);
         self.row_u = row_u.clamp(ROW_U_RANGE[0], ROW_U_RANGE[1]);
         let row_h = self.row_u * u;

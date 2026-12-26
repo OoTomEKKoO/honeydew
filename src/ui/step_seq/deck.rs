@@ -24,7 +24,7 @@ use crate::ui::widgets::{self, Bar, Button, Control, ItemList, gear, item_list_i
 use crate::ui::{UiCtx, housing};
 
 /// The tabs' bar and the page under it, in U; the page takes at most [`SHARE`] of a lower editor.
-const BAR_H: f32 = 1.7;
+pub(crate) const BAR_H: f32 = 1.7;
 const PAGE_H: f32 = 8.7;
 const SHARE: f32 = 0.46;
 /// What the page takes without the picture: a row of knobs over a row of keys. It is never lower.

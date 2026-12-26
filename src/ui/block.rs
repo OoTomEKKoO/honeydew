@@ -373,8 +373,8 @@ pub(crate) fn key(
     let painter = ui.painter();
     gear::glass(painter, cx, rect, m.u(0.22));
     let down = response.is_pointer_button_down_on();
+    let light = key.on.then_some(ink);
     if key.on || down {
-        let light = key.on.then_some(ink);
         gear::raised(painter, cx, rect.shrink(m.u(0.06)), light);
     }
     let strength = match (key.disabled, key.on || down) {
@@ -382,16 +382,18 @@ pub(crate) fn key(
         (_, true) => 1.0,
         _ => 0.66,
     };
+    let light = light.filter(|_| !key.disabled);
     let room = rect.shrink2(vec2(m.u(0.1), 0.0));
     let centre = Align2::CENTER_CENTER;
     match key.value {
         None => {
-            let color = gear::ink(cx, strength);
+            let color = gear::key_ink(cx, light, strength);
             gear::label(painter, cx, room, centre, key.name, 9, color);
         }
         Some(value) => {
             let mid = room.top() + room.height() * 0.42;
-            let (quiet, strong) = (gear::ink(cx, 0.5), gear::ink(cx, strength.max(0.9)));
+            let strong = gear::key_ink(cx, light, strength.max(0.9));
+            let quiet = gear::ink(cx, 0.5);
             let top = Rect::from_min_max(room.min + vec2(0.0, m.u(0.12)), pos2(room.right(), mid));
             gear::label(painter, cx, top, centre, key.name, 7, quiet);
             let low = room.with_min_y(mid).with_max_y(room.bottom() - m.u(0.14));

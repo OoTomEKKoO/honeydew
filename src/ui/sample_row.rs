@@ -684,11 +684,24 @@ fn standing(ctl: Ctl, v: f32) -> (f32, Option<usize>) {
         Ctl::SliceGain => (share(GAIN, 0.0), None),
         Ctl::SliceDecay => (1.0, None),
         Ctl::SliceFade => (0.0, None),
-        Ctl::Sens => (DEFAULT_SENS, None),
+        // One slice at its left end, one more for each step.
+        Ctl::Sens => (0.0, Some(MOST_SLICES)),
         // As the field shows it: a tempo has no default but its own.
         Ctl::Bpm => (v, None),
         _ => (0.0, None),
     }
+}
+
+/// The most slices `HITS` cuts a clip into (owner, 26.12.).
+pub const MOST_SLICES: usize = 32;
+
+/// Where `HITS` stands for `count` slices, and how many it asks for at `v`.
+pub fn hits_knob(count: usize) -> f32 {
+    crate::params::menu_value(count.clamp(1, MOST_SLICES) - 1, MOST_SLICES)
+}
+
+pub fn hits_asked(v: f32) -> usize {
+    crate::params::menu_index(v, MOST_SLICES) + 1
 }
 
 /// The Sensitivity a clip starts at: the hits at least a quarter as strong as the strongest

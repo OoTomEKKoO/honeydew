@@ -187,6 +187,8 @@ pub fn button(ui: &mut Ui, cx: &UiCtx, b: &Button, on: bool) -> Response {
         fill
     };
     let halo = b.halo.map(|(color, pad)| (shade(color), pad / m.ppp()));
+    // The light behind what is written on it while it is on.
+    let mut behind = None;
     if b.gear {
         let light = if b.fill_on == cx.theme.colors.text.to_color32() || b.fill_on.a() == 0 {
             b.text_on
@@ -200,6 +202,7 @@ pub fn button(ui: &mut Ui, cx: &UiCtx, b: &Button, on: bool) -> Response {
             ),
             false => b.rect,
         };
+        behind = on.then_some(light).filter(|_| !b.disabled);
         super::gear::paint_button(painter, cx, face, b.round, on.then_some(light), down);
     } else if b.round {
         let r = disc_radius(b.rect, b.shape);
@@ -217,8 +220,9 @@ pub fn button(ui: &mut Ui, cx: &UiCtx, b: &Button, on: bool) -> Response {
 
     let (icon_area, text_area) = content_rects(b.rect, b.icon.is_some(), !b.text.is_empty());
     let ink = if b.gear {
-        super::gear::ink(
+        super::gear::key_ink(
             cx,
+            behind,
             if b.disabled {
                 0.3
             } else if on || down {

@@ -49,6 +49,8 @@ pub enum Kind {
     Play = 13,
     /// Stop: a click that falls away.
     Stop = 14,
+    /// A window falls into its place while a finger pulls it: a firm click with a body, unlike the ticks around it.
+    Snap = 15,
 }
 
 impl Kind {

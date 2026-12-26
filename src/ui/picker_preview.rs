@@ -518,6 +518,20 @@ impl SampleStrip {
         [strip, play, wave, name, progress]
     }
 
+    /// The strip in the app's look before anything was picked: its empty window and its key.
+    pub fn blank(painter: &Painter, cx: &UiCtx, panel: Rect) {
+        let m = cx.m;
+        let [_, play, wave, name, _] = Self::layout(panel, cx);
+        let window = Rect::from_min_max(name.min, wave.max).expand2(vec2(m.u(0.35), m.u(0.12)));
+        gear::glass(painter, cx, window, m.u(0.24));
+        gear::raised(painter, cx, play, None);
+        let green = crate::theme::PLAY_COLOR.to_color32().gamma_multiply(0.35);
+        draw_icon(painter, play, IconId::Play, green, 1.0, m);
+        let mid = Align2::CENTER_CENTER;
+        let quiet = gear::ink(cx, 0.4);
+        gear::label(painter, cx, window, mid, "Tap a sound to hear it", 9, quiet);
+    }
+
     /// Draws the strip at the bottom of `panel` and takes its touches. `id`: the panel's.
     pub fn show(&mut self, ui: &mut Ui, cx: &UiCtx, panel: Rect, id: Id) {
         let (c, m) = (&cx.theme.colors, cx.m);
@@ -534,7 +548,7 @@ impl SampleStrip {
             crate::ui::modules_browser::tag_color,
         );
         if look {
-            painter.rect_filled(strip, 0.0, gear::shade(cx, 0.1));
+            // Its plate is the panel's ([`SidePanel`](crate::ui::modules_browser::SidePanel)).
             let window = Rect::from_min_max(name.min, wave_rect.max);
             let window = window.expand2(vec2(m.u(0.35), m.u(0.12)));
             gear::glass(&painter, cx, window, m.u(0.24));
@@ -584,7 +598,9 @@ impl SampleStrip {
         } else {
             IconId::Play
         };
-        draw_icon(&painter, play, icon, text, 1.0, m);
+        let green = crate::theme::PLAY_COLOR.to_color32();
+        let sign = if look { green } else { text };
+        draw_icon(&painter, play, icon, sign, 1.0, m);
 
         let wave_id = id.with("sample wave");
         ui.interact(wave_rect, wave_id, Sense::click_and_drag());
@@ -683,7 +699,7 @@ impl SampleStrip {
 }
 
 /// The strip's height in the app's look, in U.
-pub const GEAR_STRIP_H: f32 = 2.7;
+pub const GEAR_STRIP_H: f32 = 3.0;
 
 /// `seconds` as m:ss.
 pub fn clock(seconds: f64) -> String {

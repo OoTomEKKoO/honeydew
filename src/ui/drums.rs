@@ -853,8 +853,7 @@ struct Grab {
     aside: f32,
 }
 
-/// The light that runs through the sample while it plays: no line over the picture, the sound itself glows where it is
-/// and cools down behind (owner, 25.12.).
+/// Where the sample plays: no line over the picture, the bar of the sound there is the light one (owner, 25. and 26.12.).
 #[derive(Clone, Copy)]
 pub(crate) struct Played {
     /// Where the sound is.
@@ -863,10 +862,8 @@ pub(crate) struct Played {
     strength: f32,
 }
 
-/// How far the light trails behind the sound, and how soft its front is, in U; how long, in seconds, it takes to fade
-/// once the sound is over.
-const PLAYED_TAIL: f32 = 1.9;
-const PLAYED_FRONT: f32 = 0.12;
+/// How far the light reaches to either side, in U; how long, in seconds, it takes to fade once the sound is over.
+const PLAYED_REACH: f32 = 0.13;
 const PLAYED_FADE: f64 = 0.3;
 
 impl Played {
@@ -897,13 +894,7 @@ impl Played {
 
     /// How brightly the sample glows at `x`, 0 … 1.
     pub(crate) fn light(self, x: f32, m: &Metrics) -> f32 {
-        let behind = self.x - x;
-        let light = match behind < 0.0 {
-            true => 1.0 + behind / m.u(PLAYED_FRONT),
-            false => (-behind / m.u(PLAYED_TAIL)).exp(),
-        };
-        // Under a hint it is none, so that the tail ends softly and costs nothing.
-        self.strength * ((light - 0.03) / 0.97).max(0.0)
+        self.strength * (1.0 - (self.x - x).abs() / m.u(PLAYED_REACH)).max(0.0)
     }
 }
 

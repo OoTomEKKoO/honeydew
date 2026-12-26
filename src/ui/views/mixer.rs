@@ -18,7 +18,11 @@ pub fn show(state: &mut State, ui: &mut egui::Ui, app: &mut AppCtx) -> Option<Na
     state.covered = app.covered;
     // A failed stream's meters are stale: as without a stream, none.
     let meters = (app.snapshot.filter(|s| !s.stream_failed)).map(|s| &s.module_meters[..]);
-    let changes = mixer::show(ui, &app.cx, app.song, state, app.regions.editor, meters);
+    let rect = app.regions.editor;
+    let changes = match state.home {
+        Some(home) => mixer::housed::show_housed(ui, &app.cx, app.song, state, rect, home, meters),
+        None => mixer::show(ui, &app.cx, app.song, state, rect, meters),
+    };
     if !changes.is_empty() {
         app.channel_param_edited();
     }

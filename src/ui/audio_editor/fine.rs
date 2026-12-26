@@ -9,7 +9,7 @@ use super::View;
 use crate::haptics;
 
 pub(super) const HOLD_S: f64 = 0.6;
-pub(super) const BACK_S: f64 = 1.0;
+pub(super) const BACK_S: f64 = 0.4;
 /// How long the zoom itself takes, and how much of the sound it ends at, in seconds.
 pub(super) const ZOOM_S: f64 = 0.3;
 const SHOWN_S: f64 = 0.22;
@@ -188,8 +188,8 @@ mod tests {
         run(&mut fine, &mut view, hold, 0.6);
         assert!(view.beat_w > 5.0 * home.beat_w);
         let close = view;
-        // Taken again within the second it stays close, then it goes back to the very view.
-        run(&mut fine, &mut view, Finger::default(), 0.8);
+        // Taken again at once it stays close, then it goes back to the very view.
+        run(&mut fine, &mut view, Finger::default(), 0.3);
         let moved = Finger {
             down: true,
             still: None,

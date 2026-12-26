@@ -26,7 +26,9 @@ use honeydew_audio::slicer::Onsets;
 
 use super::*;
 use crate::song::clip_ops::{self, Steps};
-use crate::ui::sample_row::{CUT_STEPS, DEFAULT_SENS, Page, SliceRow, WarpRow, on_ink};
+use crate::ui::sample_row::{
+    CUT_STEPS, DEFAULT_SENS, MOST_SLICES, Page, SliceRow, WarpRow, hits_knob, on_ink,
+};
 use crate::ui::widgets;
 
 /// The marker band's height, and how far under it a touch still counts for it, U.
@@ -101,8 +103,9 @@ pub struct Tools {
     /// Cut at the grid, every [`CUT_STEPS`] `step`, not at the hits.
     pub grid: bool,
     pub step: usize,
-    /// The Sensitivity of the hits.
-    pub sens: f32,
+    /// So many hits are looked for, the strongest ones; `None` until somebody asked: those that stand out
+    /// ([`DEFAULT_SENS`]).
+    pub wanted: Option<usize>,
     /// The picked slice or marker.
     pub picked: Option<usize>,
     /// A slice to play as soon as its render is there: its place in the clip.
@@ -114,10 +117,12 @@ pub struct Tools {
     owner: Option<(At, Tool)>,
     onsets: Option<(Weak<SampleData>, Onsets)>,
     finding: Option<Finding>,
-    /// The hits at `sens` (its bits), as shares of the source.
+    /// The hits for `wanted`, as shares of the source.
     hits: Vec<f64>,
-    hits_at: Option<u32>,
+    hits_at: Option<Option<usize>>,
     touch: Touch,
+    /// Only the row over the sound works: the fades of the slices on the clip's own page.
+    pub(super) row_only: bool,
     /// The plan as a drag would leave it.
     preview: Option<ClipEdit>,
 }
@@ -127,7 +132,7 @@ impl Default for Tools {
         Self {
             grid: false,
             step: 3,
-            sens: DEFAULT_SENS,
+            wanted: None,
             waited: 0.0,
             picked: None,
             audition: None,
@@ -138,6 +143,7 @@ impl Default for Tools {
             hits: Vec::new(),
             hits_at: None,
             touch: Touch::Idle,
+            row_only: false,
             preview: None,
         }
     }
@@ -260,7 +266,8 @@ pub fn edit_columns(
         };
         for (i, p) in part.iter_mut().enumerate() {
             let t = ((at(a + i) - o0) / (o1 - o0)) as f32;
-            let level = span.level.0 + (span.level.1 - span.level.0) * t;
+            // As it rings: a decay shows as the curve it is.
+            let level = span.level_at(t);
             *p = (p.0 * level, p.1 * level);
         }
         cols[a..b].copy_from_slice(&part);
@@ -315,6 +322,8 @@ impl Tools {
         if !self.onsets.as_ref().is_some_and(|(w, _)| is(w)) {
             self.hits_at = None;
             self.hits.clear();
+            // Another sound has its own hits.
+            self.wanted = None;
             if !self.finding.as_ref().is_some_and(|(w, _)| is(w)) {
                 let of = sample.clone();
                 let job = move || Onsets::of(&of);
@@ -334,11 +343,18 @@ impl Tools {
             }
         }
         if let Some((_, onsets)) = self.onsets.as_ref().filter(|(w, _)| is(w))
-            && self.hits_at != Some(self.sens.to_bits())
+            && self.hits_at != Some(self.wanted)
         {
-            self.hits_at = Some(self.sens.to_bits());
+            self.hits_at = Some(self.wanted);
             let frames = sample.frames().max(1) as f64;
-            let starts = onsets.clear(sample, self.sens, MAX_ITEMS - 1);
+            let most = MOST_SLICES - 1;
+            let mut starts = match self.wanted {
+                Some(n) => onsets.strongest(sample, n.min(most)),
+                None => onsets.clear(sample, DEFAULT_SENS, usize::MAX),
+            };
+            if starts.len() > MOST_SLICES {
+                starts = onsets.strongest(sample, most);
+            }
             self.hits = starts.into_iter().map(|f| f as f64 / frames).collect();
         }
     }
@@ -411,13 +427,13 @@ impl Tools {
                 bpm: (stretch_of(slot) * tempo) as f32,
                 tighten: plan.tighten,
                 swing: plan.swing,
-                sens: self.sens,
+                sens: hits_knob(self.hits.len() + 1),
                 hits: self.hits.len(),
             }),
             Tool::Slice => Page::Slice(SliceRow {
                 grid: self.grid,
                 step: self.step,
-                sens: self.sens,
+                sens: hits_knob(plan.slices.len()),
                 count: plan.slices.len(),
                 edited: slot
                     .file
@@ -431,6 +447,29 @@ impl Tools {
                         .fold(SLICE_FADE, |ms, s| ms.max(s.fade[0]).max(s.fade[1])),
                 },
             }),
+        }
+    }
+
+    /// A finger is on something of the page's.
+    pub(super) fn touching(&self) -> bool {
+        !matches!(self.touch, Touch::Idle)
+    }
+
+    /// The fades of `plan`'s slices in the row alone, for the clip's own page.
+    pub(super) fn paint_row(
+        &self,
+        painter: &Painter,
+        cx: &UiCtx,
+        plan: &ClipEdit,
+        (s, f): (Scale, &Frame),
+        ink: Color32,
+    ) {
+        for (i, (place, slice)) in plan.places().iter().zip(&plan.slices).enumerate() {
+            let (x0, x1) = s.span(*place);
+            if x1 >= f.grid.left() && x0 <= f.grid.right() {
+                let picked = self.picked == Some(i);
+                self.paint_slice_fades(painter, cx, (s, f.grid), (*place, slice), picked, ink);
+            }
         }
     }
 
@@ -484,7 +523,7 @@ impl Tools {
                 {
                     return Grab::Fade(i, k == 1);
                 }
-                if p.y <= f.grid.top() + s.row + m.u(FLAG.y + BAND_REACH) {
+                if !self.row_only && p.y <= f.grid.top() + s.row + m.u(FLAG.y + BAND_REACH) {
                     // The flag stands right of the slice's left edge, which is its start (its end on a reversed clip).
                     let flag = places.iter().enumerate().rev().find(|(_, place)| {
                         let x = s.span(**place).0;
@@ -625,6 +664,7 @@ impl Tools {
                     }
                     // In the app's look a held cut comes closer instead.
                     Grab::Cut(_) if s.row > 0.0 => {}
+                    Grab::Slice(_) if self.row_only && !moved => {}
                     Grab::Cut(index) | Grab::Slice(index) if long && plan.slices.len() > 1 => {
                         scroller.yield_touch();
                         crate::haptics::step(ui.ctx(), true);

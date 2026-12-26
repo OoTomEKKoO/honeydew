@@ -712,7 +712,6 @@ fn loops_and_the_other_views_are_written_as_pictures() {
         looped(r);
         r.app.navigate(Nav::Edit(1));
     });
-    shot("app_mixer", |r| r.app.navigate(Nav::Show(View::Mixer)));
 }
 
 /// A phone turned with the piano roll open: the rows are fitted to the new shape, as if it had opened there.
@@ -738,7 +737,7 @@ fn a_turned_phone_fits_the_open_editor_afresh() {
 /// Whatever stood open before, an editor opens at its one height with the keys away; its block pushes it up, so that the
 /// grid keeps its rows; and EDITOR in the transport opens and closes it.
 #[test]
-fn every_editor_opens_at_the_same_height_and_its_block_pushes_it_up() {
+fn every_editor_opens_as_high_as_it_needs_and_its_block_pushes_it_up() {
     let mut r = rig();
     song(&mut r);
     let settle = |r: &mut Rig| (0..60).for_each(|_| r.frame(vec![]));
@@ -760,10 +759,24 @@ fn every_editor_opens_at_the_same_height_and_its_block_pushes_it_up() {
     let home = rim(&r);
     assert!(tall(&r) < 3.0, "the keys are away");
     // Never the whole screen, and never a slit.
-    assert!((0.2..0.5).contains(&(home / 1880.0)), "{home}");
+    assert!((0.2..0.6).contains(&(home / 1880.0)), "{home}");
     picture(&mut r, "app_editor_home");
-    // The other editors, from the playlist and from one another.
-    r.app.navigate(Nav::Edit(1));
+    // The drums stand as high as their rows: fewer sounds stand lower, and nothing is left empty under them.
+    let drums = |r: &mut Rig, n: usize| {
+        r.app.navigate(Nav::Show(View::Playlist));
+        settle(r);
+        let kit = r.app.song.channels[1].drum_kit.as_mut().expect("a kit");
+        kit.slots.truncate(n);
+        r.app.navigate(Nav::Edit(1));
+        settle(r);
+        rim(r)
+    };
+    let all = drums(&mut r, 16);
+    picture(&mut r, "app_drums_all");
+    let four = drums(&mut r, 4);
+    picture(&mut r, "app_drums_four");
+    assert!(four > all + 4.0 * r.app.u_px, "{all} {four}");
+    r.app.navigate(Nav::Edit(2));
     settle(&mut r);
     assert!((rim(&r) - home).abs() < 1.5, "{} {home}", rim(&r));
     r.click_id(editor);
@@ -835,4 +848,37 @@ fn the_clips_grips_lengthen_and_repeat_it() {
     assert!(now > 1.5 * was, "{now} {was}");
     assert!(looped * 128.0 <= was + 0.01, "{looped} {was}");
     picture(&mut r, "app_clip_repeated");
+}
+
+/// The mixer in the housing over the song and pulled up, and the tempo's plate.
+#[test]
+fn the_mixer_and_the_tempo_are_written_as_pictures() {
+    let mut r = rig();
+    song(&mut r);
+    r.app.navigate(Nav::Show(View::Mixer));
+    for _ in 0..4 {
+        r.frame(vec![]);
+    }
+    picture(&mut r, "app_mixer");
+    // Pulled up all the way it shows what is in the racks.
+    let split = &mut r.app.main_screen.split;
+    assert!(split.target > 0.3, "it leaves the song in sight");
+    split.target = 0.0;
+    r.app.main_screen.fitted.as_mut().unwrap().1 = false;
+    for _ in 0..4 {
+        r.frame(vec![]);
+    }
+    picture(&mut r, "app_mixer_full");
+    // A module's row leads to its card in the rack.
+    let id = r.app.song.channels[2].rack.modules[0].instance_id;
+    r.app.slots.mixer.asked = Some(crate::ui::mixer::housed::Asked::Rack(2, id));
+    r.frame(vec![]);
+    assert_eq!(r.app.nav.overlays, [Overlay::Rack(2)]);
+    r.app.navigate(Nav::Close);
+    r.app.navigate(Nav::Collapse);
+    r.app.navigate(Nav::Open(Overlay::TempoEditor));
+    for _ in 0..4 {
+        r.frame(vec![]);
+    }
+    picture(&mut r, "app_tempo");
 }

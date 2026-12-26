@@ -88,8 +88,33 @@ pub(crate) fn show(
     body_h: f32,
     body: impl FnOnce(&mut Ui, Rect) -> bool,
 ) -> bool {
+    stand(ctx, id, cx, (head, None), body_h, body)
+}
+
+/// [`show`] as a plate of the housing's metal: it comes up from behind the transport (`bottom`), and the song over it
+/// stays as bright as it is.
+pub(crate) fn plate(
+    ctx: &Context,
+    id: Id,
+    cx: &UiCtx,
+    (head, bottom): (Head, f32),
+    body_h: f32,
+    body: impl FnOnce(&mut Ui, Rect) -> bool,
+) -> bool {
+    stand(ctx, id, cx, (head, Some(bottom)), body_h, body)
+}
+
+fn stand(
+    ctx: &Context,
+    id: Id,
+    cx: &UiCtx,
+    (head, bottom): (Head, Option<f32>),
+    body_h: f32,
+    body: impl FnOnce(&mut Ui, Rect) -> bool,
+) -> bool {
     let m = cx.m;
-    let screen = ctx.content_rect();
+    let mut screen = ctx.content_rect();
+    screen.max.y = bottom.unwrap_or(screen.max.y);
     let backdrop = popup::backdrop(ctx, id);
     let mut close = crate::ui::close_pressed(ctx)
         || backdrop.clicked()
@@ -116,8 +141,15 @@ pub(crate) fn show(
         vec2(width, height),
     );
     let ink = cx.theme.colors.background.to_color32();
-    ctx.layer_painter(LayerId::new(Order::Foreground, id))
-        .rect_filled(screen, 0.0, anim::dim(ink, anim::DIM_ALPHA * rise));
+    let dim = anim::dim(ink, anim::DIM_ALPHA * rise);
+    let dim = if bottom.is_some() {
+        Color32::TRANSPARENT
+    } else {
+        dim
+    };
+    let layer = LayerId::new(Order::Foreground, id);
+    ctx.layer_painter(layer).rect_filled(screen, 0.0, dim);
+    crate::ui::leaving::shown(ctx, layer, rect, dim, 1);
     Area::new(id)
         .order(Order::Foreground)
         .fixed_pos(rect.min)
@@ -127,8 +159,14 @@ pub(crate) fn show(
             // The sheet swallows what misses its keys.
             ui.allocate_exact_size(rect.size(), Sense::hover());
             ui.interact(rect, id.with("sheet"), Sense::click());
+            if bottom.is_some() {
+                ui.set_clip_rect(ui.clip_rect().intersect(screen));
+            }
             let painter = ui.painter().clone();
-            face(&painter, cx, rect);
+            match bottom {
+                Some(_) => metal_face(&painter, cx, rect),
+                None => face(&painter, cx, rect),
+            }
             let top = rect.with_max_y(rect.top() + m.u(head_h));
             let grab = ui.interact(top, id.with("head"), Sense::click_and_drag());
             if grab.dragged() {
@@ -162,6 +200,21 @@ pub(crate) fn show(
         ctx.request_repaint();
     }
     close
+}
+
+/// The plate of the housing's metal, round at its top, with the light on its edge and its shadow on what is behind.
+fn metal_face(painter: &egui::Painter, cx: &UiCtx, rect: Rect) {
+    let m = cx.m;
+    let round = m.u(0.5);
+    for k in 1..=4 {
+        let up = rect.with_min_y(rect.top() - m.u(0.05) * k as f32);
+        painter.rect_filled(up, round, Color32::from_black_alpha(26));
+    }
+    face(painter, cx, rect);
+    let low = rect.with_min_y(rect.top() + round);
+    gear::metal(painter, cx, low.shrink2(vec2(m.t(), 0.0)), (0.03, -0.06));
+    let x = egui::Rangef::new(rect.left() + round, rect.right() - round);
+    gear::sheen(painter, x, rect.top(), m.t() * 0.7, 96);
 }
 
 /// The sheet's plate, round at its top.
@@ -424,7 +477,7 @@ fn entry<T>(ui: &Ui, cx: &UiCtx, cell: Rect, item: &PopupItem<T>, down: bool) {
     }
     let ink = match (item.danger, item.current || down) {
         (true, _) => DANGER,
-        (false, true) => gear::ink(cx, 1.0),
+        (false, true) => gear::key_ink(cx, item.current.then_some(LIGHT), 1.0),
         (false, false) => gear::ink(cx, 0.8),
     };
     let mut text = cell.shrink2(vec2(m.u(0.35), m.u(0.1)));
@@ -600,7 +653,10 @@ pub(crate) fn answers(
         let face = if down { key.shrink(m.u(0.05)) } else { key };
         let safe = i + 1 == labels.len() && !danger;
         gear::raised(ui.painter(), cx, face, safe.then_some(LIGHT));
-        let ink = if danger { DANGER } else { gear::ink(cx, 0.95) };
+        let ink = match danger {
+            true => DANGER,
+            false => gear::key_ink(cx, safe.then_some(LIGHT), 0.95),
+        };
         let text = face.shrink2(vec2(m.u(0.2), 0.0));
         gear::label(
             ui.painter(),

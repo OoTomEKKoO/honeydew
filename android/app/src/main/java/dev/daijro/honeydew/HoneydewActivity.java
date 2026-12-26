@@ -920,6 +920,7 @@ public final class HoneydewActivity extends NativeActivity {
                     && addPrimitive(c, 7, 0.7f, 40) && addPrimitive(c, 1, 0.9f, 40); break;
             case 13: ok = addPrimitive(c, 4, 0.4f, 0) && addPrimitive(c, 1, 1.0f, 20); break;
             case 14: ok = addPrimitive(c, 1, 0.9f, 0) && addPrimitive(c, 6, 0.4f, 20); break;
+            case 15: ok = addPrimitive(c, 1, 0.95f, 0) && addPrimitive(c, 2, 0.45f, 25); break;
             default: ok = false;
         }
         if (!ok) return false;

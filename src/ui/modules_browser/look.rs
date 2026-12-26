@@ -22,10 +22,11 @@ pub(super) const EDGE: f32 = 0.45;
 pub(super) const PATH: f32 = 1.35;
 const FOOT: f32 = 1.9;
 const RAIL: f32 = 1.45;
-pub(super) const PICTURE: f32 = 2.6;
-/// A favourite's drawer with the gap under it, and a slim drawer of the cabinet.
-pub(super) const DRAWER: f32 = 2.65;
-pub(super) const SHELF: f32 = 1.55;
+pub(super) const PICTURE: f32 = 5.5;
+/// A big drawer with the gap under it, a row of the cabinet and one of a sound.
+pub(super) const DRAWER: f32 = 4.6;
+pub(super) const SHELF: f32 = 2.1;
+pub(super) const SOUND: f32 = 2.0;
 /// A heading between rows, in rows.
 pub(super) const HEADING: f32 = 0.62;
 /// The share of the window's height a browser opens at that leaves what is over it in sight.
@@ -33,8 +34,8 @@ const HALF: f32 = 0.62;
 /// How far (U) its head is pulled to change its height, or to close it.
 const PULL: f32 = 1.5;
 
-/// A colour of a folder that has none of its own.
-pub(super) const FOLDER: Color32 = Color32::from_rgb(0xc9, 0xa2, 0x4c);
+/// A favourite's star, and what has no colour of its own.
+pub(super) const STAR: Color32 = Color32::from_rgb(0xc9, 0xa2, 0x4c);
 
 /// A browser that leaves the beat over it in sight: how high it stands (0 half, 1 full), where it goes, and how far its
 /// head is pulled just now.
@@ -249,7 +250,7 @@ impl SidePanel {
             let ink = match (enabled, on) {
                 (false, _) => gear::ink(cx, 0.9 * DISABLED_ALPHA),
                 (true, false) => gear::ink(cx, 0.8),
-                (true, true) => gear::ink(cx, 1.0),
+                (true, true) => gear::key_ink(cx, Some(sheet::LIGHT), 1.0),
             };
             if matches!(chrome.buttons[i], SideButton::Menu(_)) {
                 draw_icon(&painter, face, IconId::Menu, ink, 0.6, m);
@@ -301,14 +302,10 @@ pub(super) fn wave(painter: &Painter, r: Rect, path: &Path, color: Color32) -> O
     let thumb = thumbs::get(painter.ctx(), path);
     let step = r.width() / thumbs::COLUMNS as f32;
     for i in 0..thumbs::COLUMNS {
-        let peak = thumb
-            .as_ref()
-            .map_or(0.0, |t| f32::from(t.peaks[i]) / 255.0);
-        let bar = Rect::from_center_size(
-            pos2(r.left() + (i as f32 + 0.5) * step, r.center().y),
-            vec2(step * 0.55, (r.height() * peak).max(step * 0.6)),
-        );
-        painter.rect_filled(bar, step * 0.25, color);
+        let peaks = (thumb.as_ref()).map_or([0.0; 2], |t| t.peaks[i].map(|p| f32::from(p) / 255.0));
+        let x = r.left() + (i as f32 + 0.5) * step;
+        let place = (r.center().y, 0.5 * r.height());
+        gear::wave_bar(painter, (x, step), place, (-peaks[1], peaks[0]), color);
     }
     thumb.map(|t| t.seconds)
 }
@@ -316,22 +313,22 @@ pub(super) fn wave(painter: &Painter, r: Rect, path: &Path, color: Color32) -> O
 /// Where a drawer's front lies in its row's `rect`.
 pub(super) fn drawer_rect<T>(rect: Rect, kind: &super::RowKind<T>, m: &Metrics) -> Rect {
     let (edge, gap) = (m.u(EDGE), m.u(0.2));
-    let super::RowKind::Drawer(_, right) = kind else {
+    let super::RowKind::Drawer(_, place) = kind else {
         return rect.shrink2(vec2(edge, 0.0));
     };
-    let w = (rect.width() - 2.0 * edge - gap) / 2.0;
-    let x = rect.left() + edge + if *right { w + gap } else { 0.0 };
+    let w = (rect.width() - 2.0 * edge - 2.0 * gap) / 3.0;
+    let x = rect.left() + edge + f32::from(*place) * (w + gap);
     Rect::from_min_size(pos2(x, rect.top()), vec2(w, rect.height() - gap))
 }
 
 /// A star of the radius `r` round `at`: a favourite's.
 pub(super) fn star(painter: &Painter, at: eframe::egui::Pos2, r: f32) {
     let mut mesh = eframe::egui::Mesh::default();
-    mesh.colored_vertex(at, FOLDER);
+    mesh.colored_vertex(at, STAR);
     for k in 0..10 {
         let a = k as f32 * std::f32::consts::PI / 5.0 - std::f32::consts::FRAC_PI_2;
         let r = if k % 2 == 0 { r } else { 0.45 * r };
-        mesh.colored_vertex(at + r * vec2(a.cos(), a.sin()), FOLDER);
+        mesh.colored_vertex(at + r * vec2(a.cos(), a.sin()), STAR);
     }
     for k in 0..10 {
         mesh.add_triangle(0, 1 + k, 1 + (k + 1) % 10);
@@ -350,48 +347,72 @@ fn pull(painter: &Painter, cx: &UiCtx, at: Rect) {
     painter.rect_filled(lip, 0.0, Color32::from_white_alpha(46));
 }
 
-/// A favourite's drawer: the sunk label with the folder, its name, how much is in it and the star; under it the pull and
-/// the lamp in the folder's colour.
-pub(super) fn drawer(painter: &Painter, cx: &UiCtx, r: Rect, tile: &Tile) {
+/// The plate of the player with the keys under it, before the list: round upper corners and the light on their edge.
+pub(super) fn plate(painter: &Painter, cx: &UiCtx, r: Rect) {
     let m = cx.m;
-    gear::front(painter, cx, r, m.u(0.18));
-    let foot = m.u(0.62);
-    let label = Rect::from_min_max(
-        r.min + vec2(m.u(0.24), m.u(0.24)),
-        pos2(r.right() - m.u(0.24), r.bottom() - foot),
+    let round = m.u(0.4);
+    // Its edge, then its face, the lower corners outside the panel.
+    let cut = painter.with_clip_rect(painter.clip_rect().intersect(r));
+    let whole = r.with_max_y(r.bottom() + 2.0 * round);
+    cut.rect_filled(whole, round, gear::shade(cx, -0.6));
+    let face = Rect::from_min_max(r.min + vec2(0.0, 0.8 * m.t()), whole.max);
+    gear::slab(
+        &cut,
+        face,
+        round,
+        gear::shade(cx, 0.1),
+        gear::shade(cx, -0.04),
     );
-    gear::glass(painter, cx, label, m.u(0.14));
-    if tile.down {
-        painter.rect_filled(r, m.u(0.18), gear::ink(cx, 0.06));
-    }
-    let seat = Rect::from_center_size(
-        pos2(label.left() + m.u(0.62), label.center().y),
-        Vec2::splat(m.u(0.9)),
-    );
-    folder(painter, m, seat, tile.color);
-    let at = pos2(label.right() - m.u(0.5), label.center().y);
-    star(painter, at, m.u(0.28));
-    let room = Rect::from_min_max(
-        pos2(seat.right() + m.u(0.15), label.top() + m.u(0.14)),
-        pos2(at.x - m.u(0.4), label.bottom() - m.u(0.14)),
-    );
-    let left = Align2::LEFT_CENTER;
-    let ink = gear::ink(cx, 0.95);
-    if let Some(sub) = tile.sub {
-        let (up, low) = room.split_top_bottom_at_fraction(0.56);
-        gear::label(painter, cx, up, left, tile.name, 10, ink);
-        gear::label(painter, cx, low, left, sub, 7, gear::ink(cx, 0.5));
-    } else {
-        gear::label(painter, cx, room, left, tile.name, 10, ink);
-    }
-    let y = r.bottom() - foot / 2.0;
-    let slot = Rect::from_center_size(pos2(r.center().x, y), vec2(m.u(1.7), m.u(0.24)));
-    pull(painter, cx, slot);
-    let lamp = Rect::from_center_size(pos2(r.right() - m.u(0.6), y), vec2(m.u(0.42), m.u(0.09)));
-    painter.rect_filled(lamp, lamp.height() / 2.0, tile.color);
+    let x = eframe::egui::Rangef::new(face.left() + round, face.right() - round);
+    gear::sheen(&cut, x, face.top(), m.t() * 0.6, 84);
 }
 
-/// A slim drawer of the cabinet, its first and last (`ends`) with the cabinet's round corners.
+/// The soft shadow the player's `plate` throws on the list that goes under it: short and faint, as a plate this close has.
+pub(super) fn shadow(painter: &Painter, cx: &UiCtx, plate: Rect) {
+    let (y, reach) = (plate.top(), cx.m.u(0.28));
+    let mut mesh = eframe::egui::Mesh::default();
+    for (y, alpha) in [(y - reach, 0), (y, 58)] {
+        mesh.colored_vertex(pos2(plate.left(), y), Color32::from_black_alpha(alpha));
+        mesh.colored_vertex(pos2(plate.right(), y), Color32::from_black_alpha(alpha));
+    }
+    mesh.add_triangle(0, 1, 2);
+    mesh.add_triangle(1, 3, 2);
+    painter.add(mesh);
+}
+
+/// A big drawer: its name, how much is in it, and the slot a finger pulls it by.
+pub(super) fn drawer(painter: &Painter, cx: &UiCtx, r: Rect, tile: &Tile) {
+    let m = cx.m;
+    let face = if tile.down { r.shrink(m.u(0.05)) } else { r };
+    gear::front(painter, cx, face, m.u(0.18));
+    if tile.down {
+        painter.rect_filled(face, m.u(0.18), gear::ink(cx, 0.06));
+    }
+    let line = |y: f32, h: f32| {
+        let at = pos2(r.center().x, r.top() + y * r.height());
+        Rect::from_center_size(at, vec2(r.width() - m.u(0.5), m.u(h)))
+    };
+    let mid = Align2::CENTER_CENTER;
+    let ink = gear::ink(cx, 0.95);
+    gear::label(painter, cx, line(0.34, 0.9), mid, tile.name, 11, ink);
+    if let Some(sub) = tile.sub {
+        gear::label(
+            painter,
+            cx,
+            line(0.51, 0.6),
+            mid,
+            sub,
+            7,
+            gear::ink(cx, 0.55),
+        );
+    }
+    let at = pos2(r.center().x, r.top() + 0.8 * r.height());
+    let slot = Rect::from_center_size(at, vec2((0.43 * r.width()).min(m.u(3.0)), m.u(0.32)));
+    pull(painter, cx, slot);
+}
+
+/// A row of the cabinet, its first and last (`ends`) with the cabinet's round corners: a name, how much is behind it, a
+/// favourite's star, and the chevron.
 pub(super) fn shelf(
     painter: &Painter,
     cx: &UiCtx,
@@ -424,36 +445,24 @@ pub(super) fn shelf(
     if tile.down {
         painter.rect_filled(r, 0.0, gear::ink(cx, 0.06));
     }
-    let seat = Rect::from_center_size(
-        pos2(r.left() + m.u(0.8), r.center().y),
-        Vec2::splat(m.u(1.05)),
-    );
-    gear::glass(painter, cx, seat, m.u(0.16));
-    folder(painter, m, seat, tile.color);
-    let lamp = Rect::from_center_size(
-        pos2(r.right() - m.u(0.45), r.center().y),
-        vec2(m.u(0.1), m.u(0.46)),
-    );
-    painter.rect_filled(lamp, lamp.width() / 2.0, tile.color);
-    let slot = Rect::from_center_size(
-        pos2(lamp.left() - m.u(1.1), r.center().y),
-        vec2(m.u(1.5), m.u(0.24)),
-    );
-    pull(painter, cx, slot);
-    let mut end = slot.left() - m.u(0.3);
+    let y = r.center().y;
+    let seat = Rect::from_center_size(pos2(r.right() - m.u(0.65), y), Vec2::splat(m.u(0.9)));
+    let quiet = gear::ink(cx, 0.6);
+    draw_icon(painter, seat, IconId::ChevronRight, quiet, 0.65, m);
+    // The star keeps its place, so that the numbers stand under each other.
+    let at = pos2(r.right() - m.u(2.75), y);
     if starred {
-        star(painter, pos2(end - m.u(0.28), r.center().y), m.u(0.26));
-        end -= m.u(0.75);
+        star(painter, at, m.u(0.3));
     }
-    let room = Rect::from_x_y_ranges(seat.right() + m.u(0.35)..=end, r.y_range());
+    let room = Rect::from_x_y_ranges(r.left() + m.u(0.5)..=at.x - m.u(0.6), r.y_range());
+    let name = gear::width(painter, cx, tile.name, 11.0).min(room.width());
     let ink = gear::ink(cx, 0.95);
-    let name = gear::width(painter, cx, tile.name, 10.0).min(room.width());
-    gear::label(painter, cx, room, Align2::LEFT_CENTER, tile.name, 10, ink);
+    gear::label(painter, cx, room, Align2::LEFT_CENTER, tile.name, 11, ink);
     if let Some(sub) = tile.sub {
         let rest = room.with_min_x(room.left() + name + m.u(0.4));
         // A word that has no room for itself stays away rather than run together with the name.
         if rest.width() > gear::width(painter, cx, sub, 7.0) {
-            let ink = gear::ink(cx, 0.45);
+            let ink = gear::ink(cx, 0.55);
             gear::label(painter, cx, rest, Align2::RIGHT_CENTER, sub, 7, ink);
         }
     }

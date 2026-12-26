@@ -584,9 +584,13 @@ pub struct Slots {
     pub lemon_editor: lemon_editor::State,
     /// `Import MIDI Tracks`' picker.
     pub midi_picker: midi_picker::State,
-    /// The one height every editor opens at in the app's housing, in points ([`crate::ui::split::HOME_SHARE`]).
-    pub home_h: Option<f32>,
+    /// The room an editor has at most as it opens in the app's housing, in points, and the screen's width
+    /// ([`Self::home_h`]).
+    pub home: Option<egui::Vec2>,
 }
+
+/// The audio editor's wave as it opens in the housing: this share of the screen's width tall.
+const AUDIO_WAVE: f32 = 0.65;
 
 impl Slots {
     /// Play start stopped the preview player: an open picker's sample strip stops too.
@@ -640,6 +644,39 @@ impl Slots {
         }
     }
 
+    /// How high `view` stands in the housing with its block folded, in points: as high as what it shows needs, and no
+    /// higher (owner, 26.12.: four sounds stand lower than eight). `None` for what is no editor in the housing.
+    pub(crate) fn home_h(
+        &self,
+        view: View,
+        song: &Song,
+        m: &crate::metrics::Metrics,
+    ) -> Option<f32> {
+        let room = self.home?;
+        let content = match view {
+            View::Playlist => return None,
+            View::Mixer => {
+                return Some(crate::ui::mixer::housed::home_h(
+                    room.y / crate::ui::split::HOME_SHARE,
+                    m,
+                ));
+            }
+            View::DrumEditor(c) => self.drum_editor.rows_h(song, c, m),
+            // The fades' row over a wave tall enough to cut in.
+            View::AudioEditor(_) => {
+                let wave = (AUDIO_WAVE * room.x).min(m.u(13.0));
+                crate::ui::timeline::ruler_h(m) + m.u(0.95) + wave
+            }
+            View::PianoRoll(_) => {
+                crate::ui::timeline::ruler_h(m)
+                    + m.u(crate::ui::piano_roll::HOUSED_ROWS * crate::ui::piano_roll::HOUSED_ROW_U)
+            }
+            _ => return Some(room.y),
+        };
+        let frame = crate::ui::housing::RIM + crate::ui::step_seq::deck::BAR_H;
+        Some((content + m.u(frame)).min(room.y))
+    }
+
     /// How high editor `view` wants to stand with its block, in points: its rows and the whole block (`styled`: the app's
     /// look, where the piano roll has one). `None`: it takes any height.
     pub(crate) fn fit_height(
@@ -649,10 +686,8 @@ impl Slots {
         m: &crate::metrics::Metrics,
         styled: bool,
     ) -> Option<f32> {
-        if let Some(home) = self.home_h
-            && !matches!(view, View::Playlist | View::Mixer)
-        {
-            // The one height of every editor with its block folded; the block's page opens under it and pushes it up.
+        if let Some(home) = self.home_h(view, song, m) {
+            // The block's page opens under what it stands on and pushes it up.
             return Some(home + self.page_h(view));
         }
         match view {

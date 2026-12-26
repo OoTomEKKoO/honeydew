@@ -1,5 +1,14 @@
 ## Honeydew 0.5.5 with fork changes (not in the upstream release)
 
+- Mixer in the housing: it stands half open over the song or is pulled up all the way, where each strip also lists its rack modules (tap one to open it, + adds one). The master stays at the left, the tracks slide beside it. Name tapes, metal faders on a dB scale and stereo level lights; tap the master to clear a red peak.
+- Tempo: a plate from behind the transport with a running scale. Pull it for any tempo, tap for ±1 and ±10, METRONOME and TAP below. The song stays in sight.
+- Sound browser: three drawers, FACTORY, MY SAMPLES and RECORDINGS, with your favourites under them. The player always stands at the foot, and the list rests on whole rows.
+- Keys that are on are lit from behind: a lighter cap of metal with its word or sign in colour, and no stripe.
+- Waveforms are finer and true to the sound: one colour, one brightness, really up and down.
+- Song parts look like labelling tape, and a part's name stays in sight as long as the part does.
+- Editors open only as high as they need: the drum editor by its sounds, the audio editor lower. Near that height the pull is held and clicks.
+- Windows slide out all the way when they close.
+- Audio editor: no more points and curves over the wave on CLIP (they are under MORE > Curve), fades reach to the sound's real end, a cut sound has its slices' fades on CLIP too, HITS goes from 1 to 32, DECAY shows in the wave, and the view goes back sooner after a hold.
 - One metal everywhere: head, editors, rack, transport, browser and settings are cut from the same matt alloy, parted by a fine joint. Track colours, record and lights are matte; there is no neon left.
 - Every editor opens at the same height, whatever was open before; the keyboard makes room and KEYS brings it back. The block at the bottom pushes the editor up when it opens, so the grid keeps its size. Pulled windows fall into their best height with a click.
 - Transport: MIXER, SAMPLES, SONG, EDITOR, RACK. EDITOR opens and closes the current clip's editor. The tempo stands beside the song's name in the head; a tap opens its menu.

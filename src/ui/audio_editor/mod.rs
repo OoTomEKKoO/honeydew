@@ -635,6 +635,8 @@ pub struct AudioEditor {
     pub(crate) block: crate::ui::block::Block,
     pub(crate) desk: deck::Desk,
     envelope: usize,
+    /// That curve and its points lie over the sound in the app's look, where the fades have their row (`MORE`, `Curve`).
+    pub(super) curve: bool,
 }
 
 impl AudioEditor {
@@ -759,9 +761,11 @@ impl AudioEditor {
         let tool = Tools::of(self.lane);
         let key = PointKey::Envelope(tool.map_or(self.lane, |_| 0) as i16);
         let max = key.max();
-        let mut pts = match tool {
-            Some(_) => Vec::new(),
-            None => points::points(clip, key),
+        // In the app's look the sound is alone in its window, until a curve is asked for.
+        let plain = gear && tool.is_none() && !self.curve;
+        let mut pts = match tool.is_some() || plain {
+            true => Vec::new(),
+            false => points::points(clip, key),
         };
         if (self.seen.as_ref()).is_none_or(|s| s.0 != at || s.1 != self.lane || s.2 != pts) {
             if self.seen.as_ref().is_some_and(|s| s.0 != at) {
@@ -885,9 +889,16 @@ impl AudioEditor {
         // The grid's touches: a page's, a fade handle's, or the envelope's.
         let mut plan = None;
         self.mode = None;
+        // A clip that is cut shows the fades of its slices in the row, on its own page too.
+        let cut = gear
+            && tool.is_none()
+            && (slot.and_then(|s| s.file.edit.as_ref())).is_some_and(|e| e.slices.len() > 1);
+        self.tools.row_only = cut;
+        let mut sliced = None;
         if gear && let (Some(source), Some(slot), Some(wave)) = (source, slot, wave) {
             if tool.is_none() {
-                self.tools.follow(at, Tool::Warp, &source.data, ui.ctx());
+                let page = if cut { Tool::Slice } else { Tool::Warp };
+                self.tools.follow(at, page, &source.data, ui.ctx());
             }
             self.mode = Some(self.tools.plan(slot, Tool::Warp, wave.end()).mode);
         }
@@ -912,7 +923,9 @@ impl AudioEditor {
             let ramps = clip.fades();
             let ramps = 2 * (usize::from(ramps.0 > 0) + usize::from(ramps.1 > 0));
             self.bare = gear && self.lane == 0 && ramps > 0 && pts.len() <= ramps;
-            let taken = (gear || self.lane == 0)
+            let slices = cut && self.tools.touching();
+            let mut taken = !slices
+                && (gear || self.lane == 0)
                 && self.fade_input(
                     ui,
                     &grid,
@@ -931,14 +944,43 @@ impl AudioEditor {
                 }),
             };
             if !taken
+                && cut
+                && let (Some(slot), Some(wave)) = (slot, wave)
+            {
+                let mut edit = self.tools.plan(slot, Tool::Slice, wave.end());
+                let place = (Scale::new(axis, wave).with(row_h, tempo), &f);
+                let in_row = ui.input(|i| {
+                    let low = f.grid.top() + row_h + m.u(rows::UNDER);
+                    i.pointer.primary_pressed()
+                        && i.pointer.interact_pos().is_some_and(|p| p.y <= low)
+                });
+                if slices || in_row {
+                    let waits = self.fine.moving();
+                    let scroller = &mut self.scroller;
+                    let tool = Tool::Slice;
+                    if let Some(new) =
+                        (self.tools).input(ui, &grid, scroller, tool, &edit, place, snap, waits, m)
+                    {
+                        edit = new.clone();
+                        out.push(Action::Plan(new));
+                    }
+                    taken = true;
+                }
+                let shown = self.tools.shown(&edit);
+                if self.tools.touching() {
+                    self.finger = self.tools.finger(&shown, place.0, m);
+                }
+                sliced = Some(shown);
+            }
+            if !taken
+                && !plain
                 && let Some((new, sel, anim)) =
                     self.grid_input(ui, &grid, &f, axis, &pts, max, snap, m, now)
             {
                 pts = self.commit(at, key, new, sel, anim, now, &mut out);
             }
         }
-        let edit = plan
-            .clone()
+        let edit = (plan.clone().or_else(|| sliced.clone()))
             .or_else(|| slot.and_then(|s| s.file.edit.as_deref().cloned()));
 
         // The fades as they are being pulled.
@@ -964,23 +1006,18 @@ impl AudioEditor {
                 }) if self.lane == 0 => p.clone(),
                 _ => points::points(pulled.as_ref().unwrap_or(clip), vol),
             };
-            let mut played = drawn.filter(|_| t.playing).map(|tick| axis.x(tick));
-            // A slice that was tapped lights up as it sounds.
+            // Where a slice that was tapped sounds.
+            let mut played = None;
             if let Some(((a, b), since)) = self.tools.lit {
                 let beats = (now - since) * tempo / 60.0;
                 let at = a * w.end() + beats;
-                // The light goes out behind its end.
-                let tail = f64::from(deck::LIGHT * u / axis.beat_w);
-                if t.playing || beats < 0.0 || at > b * w.end() + tail {
+                if t.playing || beats < 0.0 || at > b * w.end() {
                     self.tools.lit = None;
                 } else {
                     played = Some(axis.x(at * f64::from(PPQ)));
                     ui.ctx().request_repaint();
                 }
             }
-            let light = c.text.to_color32();
-            let lit = (self.tools.lit)
-                .map(|((a, b), _)| [a, b].map(|p| axis.x(p * w.end() * f64::from(PPQ))));
             deck::bars(
                 &gp,
                 m,
@@ -988,10 +1025,13 @@ impl AudioEditor {
                 (&f, axis),
                 (s, w, edit.as_ref()),
                 (&level, vol.max()),
-                (ink, light),
-                (played, lit),
+                ink,
                 tempo,
             );
+            if let Some(x) = played {
+                let line = Stroke::new(m.t() * 0.7, c.text.to_color32().gamma_multiply(0.8));
+                gp.vline(x, f.value.y_range(), line);
+            }
         } else if let (Some(s), Some(w)) = (source, wave) {
             let tint = mix(c.text, color, 1.0 - WAVE_TEXT).to_color32();
             let fill = tint.gamma_multiply(WAVE_ALPHA);
@@ -1012,7 +1052,7 @@ impl AudioEditor {
         }
         let line_w = LINE_PX * px;
         let menu = c.menu_fill.to_color32();
-        for other in (0..ENVELOPES).filter(|&k| k != self.lane && tool.is_none()) {
+        for other in (0..ENVELOPES).filter(|&k| k != self.lane && tool.is_none() && !gear) {
             let key = PointKey::Envelope(other as i16);
             curve(
                 &gp,
@@ -1030,10 +1070,16 @@ impl AudioEditor {
             gp.rect_filled(r, 0.0, control);
         }
         let loop_ticks = loop_beats * f64::from(PPQ);
-        let past = axis.x(loop_ticks).max(f.grid.left());
+        // In the app's look it ends where the clip does: what lies past that is not heard.
+        let end = match clip.window().filter(|_| gear) {
+            Some((_, end)) => f64::from(end),
+            None => loop_ticks,
+        };
+        let past = axis.x(end).max(f.grid.left());
         if past < f.grid.right() {
             let r = Rect::from_x_y_ranges(past..=f.grid.right(), f.value.y_range());
-            let alpha = (PAST_LOOP_ALPHA * 255.0).round() as u8;
+            let dark = if gear { 0.5 } else { PAST_LOOP_ALPHA };
+            let alpha = (dark * 255.0).round() as u8;
             gp.rect_filled(r, 0.0, Color32::from_black_alpha(alpha));
         }
         let marker = |x: f32, fill: Color32| {
@@ -1074,6 +1120,11 @@ impl AudioEditor {
             display = self.tools.says(plan, place.0, snap, m).filter(|_| gear);
         }
         if gear && tool.is_none() && slot.is_some() {
+            if let (Some(plan), Some(w)) = (&sliced, wave) {
+                let place = (Scale::new(axis, w).with(row_h, tempo), &f);
+                self.tools.paint_row(&gp, cx, plan, place, ink);
+                display = self.tools.says(plan, place.0, snap, m);
+            }
             let shown = pulled.as_ref().unwrap_or(clip);
             self.paint_fade_row(&gp, cx, (&f, row_h), axis, shown, fades, ink);
         } else if self.lane == 0 && slot.is_some() {

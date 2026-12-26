@@ -55,6 +55,13 @@ pub struct State {
 }
 
 impl State {
+    /// Brings the module with instance id `module` into sight in the rack that is open next.
+    pub(crate) fn go(&mut self, module: i32) {
+        self.panel.nav_go = Some(module);
+    }
+}
+
+impl State {
     /// One frame of the slide: to its `place` while a rack is shown, else (`place` 0) out, in an area `width_px` wide, a step per frame of
     /// `ctx` ([`anim::PANEL_KEEP`](crate::ui::anim::PANEL_KEEP)), however many passes the frame runs. Returns how far in the
     /// rack is now, 0 closed … 1 open.

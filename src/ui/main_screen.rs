@@ -3143,30 +3143,20 @@ fn paint_bar_button(
     if up > 0.0 {
         let mut painter = ui.painter().clone();
         painter.multiply_opacity(up);
-        gear::raised(&painter, cx, key, None);
-    }
-    if lit > 0.0 {
-        let w = (key.width() * 0.3).min(m.u(0.8));
-        let at = pos2(key.center().x, key.bottom() - m.u(0.14));
-        let bar = Rect::from_center_size(at, vec2(w * lit, m.u(0.09)));
-        gear::glow(
-            ui.painter(),
-            bar,
-            bar.height() / 2.0,
-            m.u(0.14),
-            look.light.gamma_multiply(lit),
-        );
-        let color = look.light.gamma_multiply(lit);
-        ui.painter().rect_filled(bar, bar.height() / 2.0, color);
+        // Play stands out all the time, with nothing lit in it.
+        let light = (lit > 0.0 && !look.raised).then_some(look.light);
+        gear::raised(&painter, cx, key, light);
     }
     let alpha = if look.disabled { DISABLED_ALPHA } else { 1.0 };
     let tone = |color: Color32| match hover {
         true => brighter(color, HOVER_GAIN).gamma_multiply(alpha),
         false => color.gamma_multiply(alpha),
     };
-    let ink = look
-        .ink
-        .map_or(gear::ink(cx, 0.95), crate::theme::Rgba::to_color32);
+    // On, what stands on the key is lit from behind.
+    let shining = gear::key_ink(cx, Some(look.light), 1.0);
+    let ink = (look.ink)
+        .map_or(gear::ink(cx, 0.95), crate::theme::Rgba::to_color32)
+        .lerp_to_gamma(shining, lit);
     let captioned = !look.caption.is_empty();
     let content = content_rect(slot, captioned, m);
     if let Some(icon) = look.icon {
@@ -3207,7 +3197,7 @@ fn paint_bar_button(
             slot.x_range().shrink(m.u(0.04)),
             mid + m.u(0.42)..=mid + m.u(0.86),
         );
-        let ink = tone(gear::ink(cx, 0.6 + 0.35 * lit));
+        let ink = tone(gear::ink(cx, 0.6).lerp_to_gamma(shining, lit));
         gear::label(
             ui.painter(),
             cx,

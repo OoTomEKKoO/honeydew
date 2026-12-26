@@ -17,6 +17,8 @@
 //! The level in dB (#133, a Honeydew addition): under a tall fader's cap, where its lowest value leaves room
 //! ([`widgets::below_cap`]); and in the name slot while the fader is held, at every height.
 //!
+//! In the app's look the mixer stands in the housing ([`housed`]), with all of this.
+//!
 //! The master's live peak in dB (#143, a Honeydew addition): in its name slot while it is over −60 dB, held a second and then
 //! falling at the meters' release ([`Peak`]). The slot turns the record red once the peak goes over 0 dBFS, until a
 //! tap on the master strip off its controls.
@@ -38,6 +40,8 @@ use crate::ui::main_screen::kind_icon;
 use crate::ui::mini_mixer;
 use crate::ui::scroller::{self, Axis, Scroller, X, Zones};
 use crate::ui::widgets::{self, Button, Control, ParamMenu, Pill};
+
+pub mod housed;
 
 /// Strip width in U, which is also the scroll unit (the wheel's step).
 pub const STRIP_W: f32 = 4.0;
@@ -76,6 +80,10 @@ pub struct MixerState {
     scroller: Scroller,
     /// The master's peak readout.
     peak: Peak,
+    /// What the mixer in the housing asks of the app, which takes it.
+    pub asked: Option<housed::Asked>,
+    /// The height the mixer has over the song while it stands in the housing. The host sets it.
+    pub home: Option<f32>,
 }
 
 /// The master's held peak (#143): its level (linear), when it was taken (s), and whether a peak went over 0 dBFS since
@@ -154,9 +162,15 @@ fn place_strip(rect_px: Rect, u_px: f32, master: bool) -> Vec<(NodeId, Rect)> {
 }
 
 /// Scrolls the row by the touches over `rect` that no strip control takes ([`scroller`]: the toggles take only taps,
-/// so their drags scroll too), and steps it by the wheel; the row is `content` points long. Returns where a strip tap
-/// went down.
-fn scroll_row(ui: &Ui, state: &mut MixerState, rect: Rect, content: f32, u: f32) -> Option<Pos2> {
+/// so their drags scroll too), and steps it by the wheel; the row is `content` points long, a strip `unit`. Returns where a
+/// strip tap went down.
+fn scroll_row(
+    ui: &Ui,
+    state: &mut MixerState,
+    rect: Rect,
+    (content, unit): (f32, f32),
+    u: f32,
+) -> Option<Pos2> {
     let mut axes = [
         Axis {
             pos: f64::from(state.scroll),
@@ -183,7 +197,6 @@ fn scroll_row(ui: &Ui, state: &mut MixerState, rect: Rect, content: f32, u: f32)
     // if stale travel is ever noticed.
     let wheel = ui.input(|i| i.raw_scroll_delta);
     if wheel != Vec2::ZERO && !state.covered && ui.rect_contains_pointer(rect) {
-        let unit = STRIP_W * u;
         state.wheel += wheel.x + wheel.y;
         let steps = (state.wheel / (unit / 2.0)).trunc();
         state.wheel -= steps * unit / 2.0;
@@ -211,7 +224,7 @@ pub fn show(
     // Before the strips' controls: the row gets the touches that start between them, and the drags of the toggles.
     let base = ui.id().with("mixer");
     let content = song.channels.len() as f32 * unit;
-    let tap = scroll_row(ui, state, rect, content, m.u(1.0));
+    let tap = scroll_row(ui, state, rect, (content, unit), m.u(1.0));
     let soloed = any_soloed(song);
     let mut unsolo = false;
     let [left, right] = mini_mixer::meter_peaks(meters, 0);

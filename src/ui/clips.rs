@@ -2819,7 +2819,7 @@ fn wave_bars(
     ink: Color32,
     m: &Metrics,
 ) {
-    let step = m.u(BAR_STEP);
+    let step = m.u(gear::WAVE_STEP);
     let origin = axis.x(at);
     let first = ((axis.x(a) - origin) / step).floor().max(0.0);
     let count = ((axis.x(b) - origin) / step).ceil() - first;
@@ -2834,22 +2834,19 @@ fn wave_bars(
             None => columns(c, summary, wave, left, bpp, count as usize),
         })
         .collect();
-    let (cy, half, w) = (area.center().y, 0.5 * area.height(), 0.58 * step);
+    let place = (area.center().y, 0.5 * area.height());
     for i in 0..count as usize {
         let x = origin + (first + i as f32 + 0.5) * step;
         if x > axis.x(b) {
             break;
         }
         let peak = (cols.iter().filter_map(|c| c.get(i)))
-            .fold(0.0f32, |p, &(low, high)| p.max(high).max(-low));
-        let h = (peak.min(1.0) * half).max(0.5 * w);
-        let bar = Rect::from_center_size(pos2(x, cy), vec2(w, 2.0 * h));
-        painter.rect_filled(bar, 0.5 * w, ink);
+            .fold((0.0f32, 0.0f32), |(a, b), &(low, high)| {
+                (a.min(low), b.max(high))
+            });
+        gear::wave_bar(painter, (x, step), place, peak, ink);
     }
 }
-
-/// How far apart the bars of a clip's sound stand, in U.
-const BAR_STEP: f32 = 0.17;
 
 /// The waveform's columns: `width` device-pixel columns (`px` wide) from `x0`, the first at content beat `left` and
 /// each `beats_per_px` on, of every channel ([`columns`]; with an `edit`, its warped and sliced ones, [`edit_columns`]) about its row of `rows` ([`wave_rows`]), in `ink`. The sample

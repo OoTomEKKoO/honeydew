@@ -30,6 +30,7 @@ pub fn show(state: &mut State, ui: &mut egui::Ui, app: &mut AppCtx) -> Option<Na
         state.dragging = None;
     }
     let metronome = app.audio.metronome_flag();
+    state.editor.bottom = Some(app.regions.transport.top());
     match state.editor.show(
         ui,
         &app.cx,

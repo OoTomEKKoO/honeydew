@@ -371,17 +371,16 @@ pub(crate) fn paint_row(painter: &Painter, cx: &UiCtx, rect: Rect, row: &RowLook
     let (shape, radius) = row_shape(rect, m);
     if row.gear {
         let line = rect.with_min_y(rect.bottom() - m.t() * 0.4);
-        let line = line.shrink2(vec2(m.u(ROW_PAD), 0.0));
-        painter.rect_filled(line, 0.0, gear::ink(cx, 0.08));
+        // The seam between two rows starts where the names do.
+        let line = line
+            .with_min_x(line.left() + m.u(ROW_PAD + row.lead))
+            .with_max_x(line.right() - m.u(ROW_PAD));
+        gear::groove(painter, cx, line.x_range(), line.bottom() - m.t() * 0.5);
         if row.current && row.select.is_none() {
-            gear::raised(painter, cx, shape, None);
-            let bar = Rect::from_min_size(
-                shape.min + vec2(m.u(0.12), m.u(0.25)),
-                vec2(m.u(0.1), shape.height() - m.u(0.5)),
-            );
+            // A metal front with its name in the light of what it is.
+            gear::front(painter, cx, shape, m.u(0.16));
             let light = row.light.unwrap_or(crate::ui::sheet::LIGHT);
-            gear::glow(painter, bar, m.u(0.05), m.u(0.14), light);
-            painter.rect_filled(bar, m.u(0.05), light);
+            ink = gear::key_ink(cx, Some(light), 1.0);
         } else if row.pressed || row.hovered {
             let alpha = if row.pressed { 0.1 } else { HOVER_ALPHA };
             painter.rect_filled(shape, m.u(0.18), gear::ink(cx, alpha));

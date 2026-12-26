@@ -685,13 +685,9 @@ pub fn wave_seconds(wave: &Waveform) -> f64 {
     wave.data.frames() as f64 / rate
 }
 
-/// A bar of [`gear_wave`] and the room to the next, in U.
-const BAR_STEP: f32 = 0.17;
-
 /// The sample of the drum editor's `SAMPLE` page in `rect`, all of it over `span` (which may reach out of `rect`): bars
-/// about the middle as the browser's rows have them, quiet as the sample lies in the file and lit as high as `look`
-/// lets it through (at a share of `rect`'s width, 0 … 1): what is lit is heard. `look`'s second value is the light of
-/// the place being played, 0 … 1: the bars themselves glow there.
+/// about the middle as the browser's rows have them, in one tone, as high as `look` lets the sample through (at a share of
+/// `rect`'s width, 0 … 1). `look`'s second value marks the place being played, 0 … 1: the bar there is the light one.
 pub fn gear_wave(
     painter: &Painter,
     rect: Rect,
@@ -701,6 +697,7 @@ pub fn gear_wave(
     look: &dyn Fn(f32) -> [f32; 2],
     m: &Metrics,
 ) {
+    use crate::ui::widgets::gear;
     let frames = wave.data.frames();
     let fit = Wave {
         frames,
@@ -708,44 +705,27 @@ pub fn gear_wave(
         reversed,
     };
     // The bars go along with the sample, not with the window: one that is moved does not flicker.
-    let bars = (span.span() / m.u(BAR_STEP)).round().max(1.0);
+    let bars = (span.span() / m.u(gear::WAVE_STEP)).round().max(1.0);
     let step = span.span() / bars;
     let from = ((rect.left() - span.min) / step).floor().clamp(0.0, bars) as usize;
     let to = ((rect.right() - span.min) / step).ceil().clamp(0.0, bars) as usize;
     let count = to.saturating_sub(from);
     let per_bar = frames as f64 / f64::from(bars);
-    let mut peaks = vec![0.0f32; count];
+    let mut peaks = vec![(0.0f32, 0.0f32); count];
     for (samples, summary) in wave.channels() {
         let cols = columns(samples, summary, fit, from as f64 * per_bar, per_bar, count);
         for (peak, (low, high)) in peaks.iter_mut().zip(cols) {
-            *peak = peak.max(f32::max(high, -low));
+            *peak = (peak.0.min(low), peak.1.max(high));
         }
     }
     let painter = painter.with_clip_rect(painter.clip_rect().intersect(rect.expand(m.u(0.1))));
     let (cy, half) = (rect.center().y, 0.5 * rect.height());
-    let w = 0.58 * step;
-    let bar = |x: f32, h: f32, more: f32, color: Color32| {
-        let size = vec2(w + 2.0 * more, 2.0 * (h + more));
-        let at = Rect::from_center_size(pos2(x, cy), size);
-        painter.rect_filled(at, 0.5 * size.x, color);
-    };
     for (i, peak) in peaks.into_iter().enumerate() {
         let x = span.min + ((from + i) as f32 + 0.5) * step;
         let share = ((x - rect.left()) / rect.width()).clamp(0.0, 1.0);
         let [through, light] = look(share).map(|v| v.clamp(0.0, 1.0));
-        // Silence is a row of dots.
-        let whole = (peak.min(1.0) * half).max(0.5 * w);
-        let heard = (whole * through).max(0.5 * w);
-        bar(x, whole, 0.0, ink.gamma_multiply(0.2 + 0.25 * light));
-        if light > 0.0 {
-            // The light spills a little past the bar.
-            bar(x, heard, 0.9 * w * light, ink.gamma_multiply(0.16 * light));
-            bar(x, heard, 0.4 * w * light, ink.gamma_multiply(0.3 * light));
-        }
-        if through > 0.0 {
-            let hot = crate::ui::widgets::gear::mix(ink, Color32::WHITE, 0.85 * light * light);
-            bar(x, heard, 0.0, hot.gamma_multiply(0.82 + 0.18 * light));
-        }
+        let ink = gear::mix(ink, Color32::WHITE, 0.75 * light);
+        gear::wave_bar(&painter, (x, step), (cy, half * through), peak, ink);
     }
 }
 

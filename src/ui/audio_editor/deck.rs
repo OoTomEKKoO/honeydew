@@ -28,9 +28,8 @@ pub(crate) const BLOCK_FIT: f32 = 20.0;
 const TABS: [&str; 3] = ["CLIP", "WARP", "SLICE"];
 /// The first of [`LANES`] that is a page.
 const PAGES: usize = 3;
-/// How far apart the bars of the sound stand, and how long the light behind the playhead is, in U.
-const STEP: f32 = 0.19;
-pub(super) const LIGHT: f32 = 4.5;
+/// How far apart the bars of the sound stand, in U: some 170 of them across a phone.
+const STEP: f32 = 0.116;
 
 /// What the view gives the editor's block each frame, and what the block asks of the app.
 #[derive(Debug, Default)]
@@ -295,8 +294,8 @@ impl AudioEditor {
 /// What `MORE` offers.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum MorePick {
-    /// The curve over the sound, one of [`LANES`].
-    Curve(usize),
+    /// The curve over the sound, one of [`LANES`]; `None`: only the sound (owner, 26.12.).
+    Curve(Option<usize>),
     Do(Ctl),
 }
 
@@ -305,15 +304,17 @@ impl AudioEditor {
     /// of them. The control that was picked.
     fn more(&mut self, ui: &Ui, cx: &UiCtx, id: Id, row: Row) -> Option<Ctl> {
         let at = self.desk.more?;
-        let curve = |k: usize, name| PopupItem {
-            current: self.lane == k,
-            ..PopupItem::new(MorePick::Curve(k), 0, k + 1, name)
+        let shown = Some(self.lane).filter(|_| self.curve);
+        let curve = |row: usize, k: Option<usize>, name| PopupItem {
+            current: self.lane < PAGES && shown == k,
+            ..PopupItem::new(MorePick::Curve(k), 0, row, name)
         };
         let mut items = vec![
             PopupItem::header(0, 0, "Curve"),
-            curve(0, "Level"),
-            curve(1, "Pan"),
-            curve(2, "Speed"),
+            curve(1, None, "None"),
+            curve(2, Some(0), "Level"),
+            curve(3, Some(1), "Pan"),
+            curve(4, Some(2), "Speed"),
         ];
         if matches!(row.page, Page::Slice(_)) {
             items.push(PopupItem::header(1, 0, "All slices"));
@@ -337,7 +338,8 @@ impl AudioEditor {
         }
         match out.selected? {
             MorePick::Curve(k) => {
-                (self.lane, self.envelope) = (k, k);
+                self.curve = k.is_some();
+                (self.lane, self.envelope) = (k.unwrap_or(0), k.unwrap_or(0));
                 None
             }
             MorePick::Do(ctl) => Some(ctl),
@@ -397,9 +399,9 @@ pub(super) fn through(points: &[Point], at: f64, max: f32) -> f32 {
     }
 }
 
-/// The sound as the gear's bars: standing on the content's time, so that they go along as it scrolls; quiet where the
-/// level's `points` (of `max`) take it away, bright behind the playhead at `played` while the song goes (or behind the
-/// one of a slice that sounds alone, between the ends `lit`).
+/// The sound as the gear's bars, as fine as the eye tells them apart: standing on the content's time, so that they go
+/// along as it scrolls, each from the lowest to the highest the sound goes there, all in one tone. They are as high as the
+/// clip is heard: the level's `points` (of `max`), the slices' fades and decays take from them.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn bars(
     painter: &Painter,
@@ -408,8 +410,7 @@ pub(super) fn bars(
     (f, axis): (&Frame, TimeAxis),
     (source, wave, edit): (&Waveform, Wave, Option<&ClipEdit>),
     (points, max): (&[Point], u16),
-    (ink, light): (Color32, Color32),
-    (played, lit): (Option<f32>, Option<[f32; 2]>),
+    ink: Color32,
     tempo: f64,
 ) {
     let step = m.u(STEP);
@@ -421,7 +422,7 @@ pub(super) fn bars(
     let bpp = f64::from(step / axis.beat_w);
     let left = f64::from(first) * bpp;
     let cols = peaks.get(source, (wave, edit), left, bpp, count as usize);
-    let (cy, half, w) = (f.value.center().y, 0.5 * f.value.height(), 0.58 * step);
+    let (cy, half) = (f.value.center().y, 0.5 * f.value.height());
     let end = wave.end();
     let sliced = edit.filter(|e| !e.slices.is_empty());
     let places = sliced.map(|e| e.places()).unwrap_or_default();
@@ -431,32 +432,16 @@ pub(super) fn bars(
         if beat < 0.0 || beat >= end {
             continue;
         }
-        let peak = (cols.iter().filter_map(|c| c.get(i)))
-            .fold(0.0f32, |p, &(low, high)| p.max(high).max(-low));
+        let (low, high) = (cols.iter().filter_map(|c| c.get(i)))
+            .fold((0.0f32, 0.0f32), |(a, b), &(low, high)| {
+                (a.min(low), b.max(high))
+            });
         let x = axis.origin + (first + i as f32 + 0.5) * step;
-        let bar = |h: f32, color: Color32| {
-            let r = Rect::from_center_size(pos2(x, cy), vec2(w, 2.0 * h.max(0.5 * w)));
-            painter.rect_filled(r, 0.5 * w, color);
-        };
-        let whole = peak.min(1.0) * half;
         let share = beat / end;
         let dst = if wave.reversed { 1.0 - share } else { share };
         let faded = sliced.map_or(1.0, |e| slice_level(e, &places, dst, clip_ms));
-        let heard = whole * through(points, beat * f64::from(PPQ), f32::from(max)) * faded;
-        if whole - heard > 0.5 {
-            bar(whole, ink.gamma_multiply(0.22));
-        }
-        // A slice that sounds alone lights nothing beside it.
-        let inside = lit.is_none_or(|[a, b]| (a - 0.5 * step..=b).contains(&x));
-        let glow = played.filter(|_| inside).map_or(0.0, |p| {
-            let behind = (p - x) / m.u(LIGHT);
-            if (0.0..1.0).contains(&behind) {
-                (1.0 - behind).powi(2)
-            } else {
-                0.0
-            }
-        });
-        bar(heard, gear::mix(ink, light, 0.9 * glow));
+        let heard = through(points, beat * f64::from(PPQ), f32::from(max)) * faded * half;
+        gear::wave_bar(painter, (x, step), (cy, heard), (low, high), ink);
     }
 }
 

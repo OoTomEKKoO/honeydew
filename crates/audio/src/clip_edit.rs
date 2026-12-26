@@ -142,8 +142,18 @@ pub struct Span {
     pub src: (f64, f64),
     /// The level at its start and end (gain, decay and mute).
     pub level: (f32, f32),
+    /// How loud it rings on between them: its gain, the shares of its slice's time it runs over, and the decay.
+    ringing: (f32, (f32, f32), f32),
     /// The slice it is of (its place in the list); 0 without slices.
     pub slice: usize,
+}
+
+impl Span {
+    /// The level at the share `k` of the way.
+    pub fn level_at(&self, k: f32) -> f32 {
+        let (gain, (a, b), decay) = self.ringing;
+        gain * ring(a + (b - a) * k, decay)
+    }
 }
 
 impl ClipEdit {
@@ -278,6 +288,11 @@ impl ClipEdit {
                         out: (run.at + w[0], run.at + w[1]),
                         src: (src(w[0]), src(w[1])),
                         level: (level(w[0]), level(w[1])),
+                        ringing: (
+                            if s.mute { 0.0 } else { s.gain },
+                            ((w[0] / run.len) as f32, (w[1] / run.len) as f32),
+                            s.decay,
+                        ),
                         slice: index,
                     });
                 }

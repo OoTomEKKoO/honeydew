@@ -6,18 +6,19 @@ use std::path::Path;
 use std::sync::Arc;
 
 /// How many columns an outline has.
-pub(crate) const COLUMNS: usize = 32;
+pub(crate) const COLUMNS: usize = 64;
 
 /// What is this much quieter than the loudest frame at a file's end is silence: the outline stops before it, so that a short
 /// hit with a long tail is no line.
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 const SILENCE: f32 = 0.02;
 
-/// A file's outline, each column's peak from 0 to 255 of the loudest (quiet ones lifted, as the ear has them), and its
-/// length in seconds.
+/// A file's outline: how far the sound goes up and down in each column, from 0 to 255 of the loudest (quiet ones lifted a
+/// little, as the ear has them), and its length in seconds. Up and down are each their own, so that one sound is told
+/// from the next (owner, 26.12.).
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Thumb {
-    pub peaks: [u8; COLUMNS],
+    pub peaks: [[u8; 2]; COLUMNS],
     pub seconds: f32,
 }
 
@@ -32,19 +33,21 @@ impl Thumb {
         let top = (sides().flat_map(|s| s.iter())).fold(0.0_f32, |p, v| p.max(v.abs()));
         let heard = |s: &[f32]| s.iter().rposition(|v| v.abs() > top * SILENCE);
         let frames = sides().filter_map(|s| heard(s)).max().map_or(0, |i| i + 1);
-        let mut peaks = [0.0_f32; COLUMNS];
+        let mut peaks = [[0.0_f32; 2]; COLUMNS];
         for (i, peak) in peaks.iter_mut().enumerate() {
             let at = |k: usize| k * frames / COLUMNS;
             for side in sides() {
                 // A file shorter than the outline has its frames in several columns.
                 let to = at(i + 1).max(at(i) + 1).min(side.len());
                 let part = side.get(at(i)..to).unwrap_or_default();
-                *peak = part.iter().fold(*peak, |p, v| p.max(v.abs()));
+                *peak = part
+                    .iter()
+                    .fold(*peak, |[up, down], v| [up.max(*v), down.max(-v)]);
             }
         }
-        let loudest = peaks.iter().copied().fold(1e-6, f32::max);
+        let loudest = peaks.iter().flatten().copied().fold(1e-6, f32::max);
         Self {
-            peaks: peaks.map(|p| ((p / loudest).powf(0.7) * 255.0).round() as u8),
+            peaks: peaks.map(|p| p.map(|p| ((p / loudest).powf(0.85) * 255.0).round() as u8)),
             seconds: data.left.len() as f32 / data.sample_rate.max(1) as f32,
         }
     }
@@ -173,7 +176,11 @@ mod tests {
             meta: Default::default(),
         };
         let thumb = Thumb::of(&data);
-        assert_eq!((thumb.peaks[0], thumb.peaks[COLUMNS - 1]), (255, 157));
+        // All of it over the middle: nothing below.
+        assert_eq!(
+            (thumb.peaks[0], thumb.peaks[COLUMNS - 1]),
+            ([255, 0], [141, 0])
+        );
         assert_eq!(thumb.seconds, 2.0);
         assert_eq!(length(thumb.seconds), "2.00 s");
         assert_eq!(length(75.0), "1:15");
@@ -188,7 +195,7 @@ mod tests {
         let files = factory.list(Some(&loops)).unwrap();
         let file = files.iter().find(|e| !e.is_folder).unwrap();
         let thumb = worker::read(&file.path).expect("an outline");
-        assert!(thumb.peaks.iter().filter(|p| **p > 40).count() > 4);
+        assert!(thumb.peaks.iter().filter(|p| p[0] > 40).count() > 4);
         assert!(thumb.seconds > 0.0);
     }
 
@@ -200,6 +207,6 @@ mod tests {
             right: None,
             meta: Default::default(),
         };
-        assert!(Thumb::of(&data).peaks.contains(&255));
+        assert!(Thumb::of(&data).peaks.contains(&[255, 0]));
     }
 }

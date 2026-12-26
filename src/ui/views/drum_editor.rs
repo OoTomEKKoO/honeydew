@@ -270,15 +270,24 @@ impl State {
         channel: usize,
         m: &crate::metrics::Metrics,
     ) -> f32 {
+        let mut deck = step_seq::deck::Deck::default();
+        deck.rows_h = step_seq::rows_height(self.rows(song, channel), m);
+        deck.fit_height(m)
+    }
+
+    /// The rows the editor of `channel` has.
+    fn rows(&self, song: &Song, channel: usize) -> usize {
         let ch = song.channels.get(channel);
         let pads = ch
             .and_then(|c| c.drum_kit.as_ref())
             .map_or(0, |k| k.slots.len());
         let lane = ch.and_then(|c| c.lanes.get(self.step.lane));
-        let rows = lane.map_or(pads, |l| step_seq::edit::row_count(l, pads));
-        let mut deck = step_seq::deck::Deck::default();
-        deck.rows_h = step_seq::rows_height(rows, m);
-        deck.fit_height(m)
+        lane.map_or(pads, |l| step_seq::edit::row_count(l, pads))
+    }
+
+    /// How tall `channel`'s rows are with the ruler over them and the row that adds a sound, in points.
+    pub(crate) fn rows_h(&self, song: &Song, channel: usize, m: &crate::metrics::Metrics) -> f32 {
+        step_seq::full_height(self.rows(song, channel), m)
     }
 
     /// Makes pad `pad` the current row of the editor showing ([`Self::mode`]).

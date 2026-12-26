@@ -1799,6 +1799,8 @@ pub struct RackPanel {
     housed: bool,
     /// The steppers' moves since the last frame: set by the view.
     pub nav_step: i32,
+    /// The module with this instance id is to be brought into sight, as a tap on its name does (the mixer's rows).
+    pub nav_go: Option<i32>,
     /// Where a tap on a pill or a stepper sends the content (points), and the module it is for with the offset it rests
     /// at: that module is the active one while the content rests there, which the last cards of a rack (their tops lie
     /// past the end of the scroll) could not be otherwise.
@@ -2291,6 +2293,7 @@ impl RackPanel {
                 input_peaks: self.input_peaks,
                 middle_c_is_c4: self.middle_c_is_c4,
                 nav_step: self.nav_step,
+                nav_go: self.nav_go,
                 tab_y: self.tab_y,
                 ..Self::default()
             };
@@ -2633,7 +2636,9 @@ impl RackPanel {
         } else {
             strip::show(ui, cx, room, &tabs, active, &self.strip, (ink, housed))
         };
-        match tapped {
+        let go = self.nav_go.take();
+        let go = go.and_then(|id| tabs.iter().position(|tab| tab.id == id));
+        match tapped.or(go.map(strip::Tap::Go)) {
             Some(strip::Tap::Go(i)) => {
                 crate::haptics::fine(ui.ctx());
                 self.nav_to(i, &tops, max_scroll);

@@ -897,9 +897,9 @@ pub(crate) enum RowKind<T> {
     /// the tile's title, its `sub` the line of examples under it, its `mark` (an `Ext`) the count at the top right,
     /// and `accent` its colour. A click gives this.
     Tile(T, bool),
-    /// A favourite folder as a metal drawer, two to a line as the tiles are: its name and how much is in it (`sub`) in a
-    /// sunk label, a finger pull and a lamp in its colour. A click gives this.
-    Drawer(T, bool),
+    /// A big metal drawer, three to a line (this one's place in it): its name, how much is in it (`sub`) and a finger
+    /// pull. A click gives this.
+    Drawer(T, u8),
     /// A slim drawer in a cabinet of them, of which it is the first and the last. A click gives this.
     Shelf(T, (bool, bool)),
     /// A quiet line that says what to do here; inert.
@@ -984,6 +984,11 @@ pub(crate) struct SidePanel {
     pub audition: Audition,
     /// The sample strip at the bottom (sample pickers), once a sample is picked.
     pub sample: Option<SampleStrip>,
+    /// The strip's place at the bottom is always taken, before the first pick too (the sample browser's folders), and
+    /// the list comes to rest on whole rows over it.
+    pub player: bool,
+    /// Where the list goes to rest after a finger let it go.
+    glide: Option<f32>,
     /// The keys at the bottom (an instrument's presets, #98).
     pub keys: Option<KeyStrip>,
     /// Row flash on pick: the item row last tapped, by index and name (a list read again may move another row to that
@@ -1029,6 +1034,10 @@ const HOLD_PICK_S: f64 = 0.12;
 /// The selection dots' swell: its length (seconds) and each row's delay behind the one above (share of the length).
 const CHECK_SECS: f64 = 0.22;
 const CHECK_STAGGER: f32 = 0.03;
+
+/// How far a flung list rolls on, in seconds of its speed, and how much of the way is left after a 60th of one.
+const FLING_S: f32 = 0.22;
+const GLIDE_KEEP: f32 = 0.86;
 
 /// How near the list's top or bottom edge (in U) the finger scrolls the list along while it scrubs, and how fast (U per
 /// second) at the very edge.
@@ -1194,6 +1203,11 @@ impl SidePanel {
         // The dim, straight into the backdrop's layer: egui shows it even in the frame it first lays the area out.
         ctx.layer_painter(LayerId::new(Order::Middle, id.with("backdrop")))
             .rect_filled(screen, 0.0, anim::dim(ink, dim * p));
+        if gear {
+            let layer = LayerId::new(Order::Foreground, id);
+            let at = at.panel.translate(slide);
+            crate::ui::leaving::shown(ctx, layer, at, anim::dim(ink, dim * p), 0);
+        }
 
         // The popup's backdrop (popup.rs): below the panel, above the screens.
         let backdrop = crate::ui::backdrop(ctx, id);
@@ -1339,6 +1353,14 @@ impl SidePanel {
                 let d = m.u(BUTTON_D);
                 // The `Search` button is not drawn where the line is always in sight; the buttons below it move up.
                 let mut slot = 0;
+                // The player and the keys under it are one plate before the list.
+                let plate = (self.sample.is_some() || self.player).then(|| {
+                    let top = at.list.bottom() - m.u(strip_h(gear));
+                    at.panel.with_min_y(top)
+                });
+                if let (true, Some(plate)) = (gear, plate) {
+                    look::plate(&painter, cx, plate);
+                }
                 if gear && let Some(i) = self.foot(ui, cx, &at, chrome) {
                     click = Some(PanelClick::Button(i));
                 }
@@ -1404,6 +1426,10 @@ impl SidePanel {
                     let over = at.panel.with_max_y(at.list.bottom());
                     list.max.y -= m.u(strip_h(gear));
                     strip.show(ui, cx, over, id);
+                } else if self.player && gear {
+                    list.max.y -= m.u(strip_h(gear));
+                    let over = at.panel.with_max_y(at.list.bottom());
+                    SampleStrip::blank(&painter, cx, over);
                 }
                 // As do the keys.
                 if let Some(keys) = &mut self.keys {
@@ -1534,7 +1560,7 @@ impl SidePanel {
                             continue;
                         }
                         if gear {
-                            // A key with its category's light under the word; lit, it stands out.
+                            // A word over its category's colour; on, a key lit in it.
                             if chip.on {
                                 let key = pill.shrink(m.u(0.07));
                                 gear::raised(&strip_painter, cx, key, Some(matte(chip.color)));
@@ -1551,7 +1577,7 @@ impl SidePanel {
                                 Align2::CENTER_CENTER,
                                 chip.label,
                                 font.clone(),
-                                gear::ink(cx, if chip.on { 1.0 } else { 0.8 }),
+                                gear::key_ink(cx, chip.on.then_some(matte(chip.color)), 0.8),
                             );
                         } else {
                             let radius = search_bar::corner(m);
@@ -1663,13 +1689,34 @@ impl SidePanel {
                 let mut tops = Vec::with_capacity(rows.len());
                 let mut heights = Vec::with_capacity(rows.len());
                 let mut content_h = 0.0_f32;
+                // Over the player as many rows as fit whole, each a little higher or lower for it.
+                let even = gear
+                    && self.player
+                    && !rows.iter().any(|r| {
+                        let plain = matches!(r.kind, RowKind::Enabled(_) | RowKind::Selected(_));
+                        !plain && !matches!(r.kind, RowKind::Disabled)
+                    });
+                let row_h = match even {
+                    true => {
+                        let n = (list.height() / m.u(look::SOUND)).round().max(1.0);
+                        list.height() / n
+                    }
+                    false if gear && self.player => m.round_px(m.u(look::SOUND)),
+                    false => row_h,
+                };
                 for row in &rows {
                     match row.kind {
-                        RowKind::Tile(_, right) | RowKind::Drawer(_, right) => {
-                            let tile_h = match row.kind {
-                                RowKind::Drawer(..) => m.round_px(m.u(look::DRAWER)),
-                                _ => tile_h,
-                            };
+                        RowKind::Drawer(_, place) => {
+                            let h = m.round_px(m.u(look::DRAWER));
+                            heights.push(h);
+                            if place > 0 {
+                                tops.push(tops.last().copied().unwrap_or(0.0));
+                            } else {
+                                tops.push(content_h);
+                                content_h += h;
+                            }
+                        }
+                        RowKind::Tile(_, right) => {
                             heights.push(tile_h);
                             if right {
                                 tops.push(tops.last().copied().unwrap_or(0.0));
@@ -1726,8 +1773,32 @@ impl SidePanel {
                 } else if drag.contains_pointer() {
                     moved += ui.input(|i| i.smooth_scroll_delta.y);
                 }
-                self.scroll_y =
-                    (self.scroll_y - moved).clamp(0.0, (content_h - list.height()).max(0.0));
+                let most = (content_h - list.height()).max(0.0);
+                if even {
+                    // A flung list rolls on, and it always comes to rest on whole rows.
+                    let held = drag.is_pointer_button_down_on() || drag.dragged() || self.scrub;
+                    if drag.drag_stopped() && !self.scrub {
+                        let speed = ui.input(|i| i.pointer.velocity().y);
+                        let to = self.scroll_y - speed * FLING_S;
+                        self.glide = Some((to / row_h).round() * row_h);
+                    } else if held || moved != 0.0 {
+                        self.glide = None;
+                    } else if self.glide.is_none() && !ui.input(|i| i.pointer.any_down()) {
+                        let to = (self.scroll_y / row_h).round() * row_h;
+                        self.glide = ((to - self.scroll_y).abs() > 0.01).then_some(to);
+                    }
+                    if let Some(to) = self.glide {
+                        let to = to.clamp(0.0, most);
+                        let left = to - self.scroll_y;
+                        if left.abs() < 0.3 || !anim::enabled(ctx) {
+                            (self.scroll_y, self.glide) = (to, None);
+                        } else {
+                            self.scroll_y += anim::step(ctx, GLIDE_KEEP) * left;
+                            ctx.request_repaint();
+                        }
+                    }
+                }
+                self.scroll_y = (self.scroll_y - moved).clamp(0.0, most);
                 let scroll = m.round_px(self.scroll_y);
                 if gear {
                     crate::haptics::notch(ctx, id, self.scroll_y, row_h);
@@ -1825,7 +1896,7 @@ impl SidePanel {
                                 sub: row.sub,
                                 count: None,
                                 folder: row.folder,
-                                color: row.accent.unwrap_or(look::FOLDER),
+                                color: row.accent.unwrap_or(look::STAR),
                                 down: response.is_pointer_button_down_on(),
                             };
                             match row.kind {
@@ -1876,7 +1947,7 @@ impl SidePanel {
                                     sub: row.sub,
                                     count,
                                     folder: row.folder,
-                                    color: row.accent.unwrap_or(look::FOLDER),
+                                    color: row.accent.unwrap_or(look::STAR),
                                     down: response.is_pointer_button_down_on(),
                                 };
                                 look::tile(&painter, cx, tile, &shown);
@@ -2082,42 +2153,41 @@ impl SidePanel {
                     let playing = look.current && row.file.is_some();
                     if pictured {
                         look.lead = match row.folder {
-                            true => 1.1,
-                            false => look::PICTURE + 0.3,
+                            true => 0.0,
+                            false => look::PICTURE + 0.5,
                         };
                         if row.file.is_some() {
-                            look.trail = if playing { 3.1 } else { 2.0 };
+                            look.trail = if playing { 3.3 } else { 2.2 };
                             // Its length says more than its type.
                             look.mark = look.mark.filter(|k| !matches!(k, Mark::Ext(_)));
                         }
+                    }
+                    if row.star {
+                        look.trail = 0.9;
                     }
                     search_bar::paint_row(&painter, cx, text_rect, &look);
                     if pictured {
                         let shift = look.select.map_or(0.0, |(t, _)| m.u(0.75) * t);
                         let x = rect.left() + m.u(search_bar::ROW_PAD_U) + shift;
-                        let seat = Rect::from_min_size(
-                            pos2(x, rect.top() + m.u(0.32)),
-                            vec2(m.u(look.lead - 0.3), rect.height() - m.u(0.64)),
-                        );
-                        let quiet = gear::ink(cx, 0.4);
                         if let Some(file) = row.file {
-                            let color = match (row.accent, look.current) {
-                                (Some(c), true) => c,
-                                (Some(c), false) => c.gamma_multiply(0.7),
-                                (None, true) => sheet::LIGHT,
-                                (None, false) => quiet,
-                            };
+                            // Only behind the sound it is dark; it has its own colour whether it is chosen or not.
+                            let seat = Rect::from_min_size(
+                                pos2(x - m.u(0.05), rect.top() + m.u(0.28)),
+                                vec2(m.u(look::PICTURE), rect.height() - m.u(0.56)),
+                            );
+                            gear::glass(&painter, cx, seat, m.u(0.12));
+                            let seat = seat.shrink2(vec2(m.u(0.16), m.u(0.1)));
+                            let color = row.accent.unwrap_or(gear::ink(cx, 0.55));
                             let seconds = look::wave(&painter, seat, file, color);
                             let mut end = Rect::from_x_y_ranges(
                                 rect.right() - m.u(look.trail + 0.4)..=rect.right() - m.u(0.6),
                                 rect.y_range(),
                             );
                             if playing {
-                                let at = pos2(end.right() - m.u(0.4), rect.center().y);
-                                let ring = eframe::egui::Stroke::new(m.t() * 0.6, text);
-                                painter.circle_stroke(at, m.u(0.45), ring);
-                                let icon = Rect::from_center_size(at, vec2(m.u(0.8), m.u(0.8)));
-                                draw_icon(&painter, icon, IconId::Play, text, 0.55, m);
+                                let at = pos2(end.right() - m.u(0.35), rect.center().y);
+                                let icon = Rect::from_center_size(at, vec2(m.u(1.0), m.u(1.0)));
+                                let green = crate::theme::PLAY_COLOR.to_color32();
+                                draw_icon(&painter, icon, IconId::Play, green, 0.75, m);
                                 end.max.x -= m.u(1.1);
                             }
                             if let Some(seconds) = seconds {
@@ -2126,16 +2196,16 @@ impl SidePanel {
                                 let right = Align2::RIGHT_CENTER;
                                 gear::label(&painter, cx, end, right, &length, 8, ink);
                             }
-                        } else {
-                            look::folder(&painter, m, seat, row.accent.unwrap_or(quiet));
-                            if row.star {
-                                let at = pos2(rect.right() - m.u(1.9), rect.center().y);
-                                look::star(&painter, at, m.u(0.3));
-                            }
+                        } else if row.star {
+                            let at = pos2(rect.right() - m.u(2.0), rect.center().y);
+                            look::star(&painter, at, m.u(0.3));
                         }
                     }
                 }
                 focus::close(ctx, rows_id);
+                if let (true, Some(plate)) = (gear, plate) {
+                    look::shadow(&painter, cx, plate);
+                }
                 // The loading pulse over the picked row, the audition strip's or not (a Slicer's or a sample picker's
                 // pick decoding on the worker pulses too).
                 let shown = picked.filter(|(rect, ..)| rect.intersect(list).is_positive());

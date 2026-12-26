@@ -50,7 +50,7 @@ const RIBBON_EDGE: f32 = 1.8;
 /// the edge, over the first figure's way.
 const RIBBON_CLEAR: [f32; 2] = [1.5, 3.0];
 /// How near its own height an editor that is pulled is held, and lets go again, in U ([`magnet`]).
-const MAGNET_U: [f32; 2] = [0.35, 0.9];
+const MAGNET_U: [f32; 2] = [0.6, 1.5];
 /// How far in from the editor area's left edge a sideways drag keeps the ribbon, in U: its touch area 0.25 U clear of
 /// the ruler row's top-left cell, the editors' Snap (1.5 U) or the step sequencer's SWING (3 U; #114).
 const RIBBON_INSET: f32 = step_seq::HEADER_W + CLEAR_U + RIBBON_REACH;
@@ -90,8 +90,8 @@ impl Default for Split {
     }
 }
 
-/// The share of the room between the head and the transport an editor in the housing has, with no keys open: the same for
-/// every editor and for the half open rack, so that nothing jumps from one to the other.
+/// The share of the room between the head and the transport the half open rack has, with no keys open, and the most an
+/// editor in the housing takes as it opens (its block folded).
 pub const HOME_SHARE: f32 = 0.705;
 
 impl Split {
@@ -252,6 +252,15 @@ struct Grab {
     last: f32,
 }
 
+/// What a pull feels as the edge falls into its place (`now` and not `was`) and as it comes loose again.
+pub(crate) fn snapped(ui: &Ui, was: bool, now: bool) {
+    match (was, now) {
+        (false, true) => crate::haptics::play(ui.ctx(), crate::haptics::Kind::Snap),
+        (true, false) => crate::haptics::play(ui.ctx(), crate::haptics::Kind::Detent),
+        _ => {}
+    }
+}
+
 /// The housing's rim over the editor at `editor_top` in `view` as the handle that pulls it: the playlist's height follows
 /// the finger, held a little at `home` ([`magnet`]). Let go near the top the editor fills the view, near the bottom it
 /// closes; a flick counts. Returns whether it closes and whether a finger holds it.
@@ -292,9 +301,8 @@ pub fn pull(
         let mut shown = raw.clamp(0.0, h - m.u(1.0));
         if let Some(home) = home {
             let on = magnet(shown, home, m);
-            if on == home && split.f * h != home {
-                crate::haptics::play(ui.ctx(), crate::haptics::Kind::Detent);
-            }
+            // A click as it falls in, a tick as it comes loose.
+            snapped(ui, split.f * h == home, on == home);
             shown = on;
         }
         let f = shown / h;
@@ -319,7 +327,7 @@ pub fn pull(
     // It falls into its place with a click of its own, unless it stood there already.
     let falls = home.is_some_and(|at| split.target == at / h && split.f != split.target);
     let kind = match falls {
-        true => crate::haptics::Kind::Detent,
+        true => crate::haptics::Kind::Snap,
         false => crate::haptics::Kind::DragEnd,
     };
     crate::haptics::play(ui.ctx(), kind);
@@ -405,9 +413,7 @@ pub fn ribbon(
                     let mut shown = rubber(grab.raw, lo, hi);
                     if let Some(home) = fit.map(|f| f * h) {
                         let (was, on) = (split.f * h == home, magnet(shown, home, m));
-                        if on == home && !was {
-                            crate::haptics::play(ui.ctx(), crate::haptics::Kind::Detent);
-                        }
+                        snapped(ui, was, on == home);
                         shown = on;
                     }
                     *split = Split {
@@ -633,7 +639,7 @@ mod tests {
         assert!((split.f * 349.0 - 230.0).abs() < 1e-3, "{split:?}");
         // The height that fits (a playlist of 150 points) holds a pull that comes near it, and only that.
         let home = Some(150.0 / 349.0);
-        for (to, want) in [(24, None), (26, home), (30, home), (34, home), (40, None)] {
+        for (to, want) in [(20, None), (27, home), (30, home), (33, home), (40, None)] {
             let (closed, split) = run_to(home, at(0.0), &slow(to));
             assert!(!closed);
             let want = want.unwrap_or(5.0 * to as f32 / 349.0);
@@ -647,10 +653,10 @@ mod tests {
         let m = metrics(1.0);
         let at = |raw: f32| magnet(raw, 200.0, &m);
         assert_eq!((at(200.0), at(208.0), at(192.0)), (200.0, 200.0, 200.0));
-        assert_eq!((at(230.0), at(160.0)), (230.0, 160.0));
-        let mut last = at(150.0);
-        for i in 1..1000 {
-            let now = at(150.0 + 0.1 * i as f32);
+        assert_eq!((at(260.0), at(140.0)), (260.0, 140.0));
+        let mut last = at(140.0);
+        for i in 1..1200 {
+            let now = at(140.0 + 0.1 * i as f32);
             assert!((0.0..0.25).contains(&(now - last)), "{i}: {last} {now}");
             last = now;
         }

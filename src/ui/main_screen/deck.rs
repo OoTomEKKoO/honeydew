@@ -157,7 +157,7 @@ fn bar_slots(plate: Rect, under: f32, m: &Metrics) -> BarSlots {
     }
 }
 
-/// A key of text in a trough: at rest the text alone, on or pressed a raised key, on with its light.
+/// A key of text in a trough: at rest the text alone, on or pressed a raised key, on lit from behind.
 fn text_key(
     ui: &egui::Ui,
     cx: &UiCtx,
@@ -168,7 +168,7 @@ fn text_key(
 ) {
     gear::key_face(ui, cx, response, slot, (on, light));
     let room = slot.shrink2(vec2(cx.m.u(0.08), 0.0));
-    let ink = gear::ink(cx, if on { 1.0 } else { 0.72 });
+    let ink = gear::key_ink(cx, on.then_some(light), 0.72);
     gear::label(ui.painter(), cx, room, Align2::CENTER_CENTER, text, 8, ink);
 }
 
@@ -584,8 +584,7 @@ pub(crate) fn magnet_key(
         gear::raised(painter, cx, slot.shrink(m.u(0.05)), Some(light));
     }
     let icon = if on { IconId::Snap } else { IconId::SnapOff };
-    let strength = if on { 1.0 } else { 0.45 };
-    let ink = gear::ink(cx, strength);
+    let ink = gear::key_ink(cx, on.then_some(light), 0.45);
     // Beside each other where the key is wide, over each other in a square one.
     let (sign, room, align) = match slot.width() > 1.35 * slot.height() {
         true => {
@@ -596,7 +595,6 @@ pub(crate) fn magnet_key(
             (pos2(x, slot.center().y), room, Align2::LEFT_CENTER)
         }
         false => {
-            // The light's strip has the key's bottom.
             let mid = slot.center().y;
             let room = Rect::from_center_size(
                 pos2(slot.center().x, mid + m.u(0.2)),

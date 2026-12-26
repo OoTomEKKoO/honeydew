@@ -354,12 +354,15 @@ impl MainMenu {
             Tab::ThemeCreator => 0.0,
             _ => anim::DIM_ALPHA * (1.0 - ease(n)),
         };
-        (ui.painter()).rect_filled(screen, 0.0, anim::dim(c.background.to_color32(), dim));
+        let dim = anim::dim(c.background.to_color32(), dim);
+        ui.painter().rect_filled(screen, 0.0, dim);
+        let from = crate::ui::leaving::mark(ui);
         let slide = |x: f32| TSTransform::from_translation(vec2(x, 0.0));
-        ui.with_visual_transform(slide(dx), |ui| {
+        let action = ui.with_visual_transform(slide(dx), |ui| {
             self.panel(ui, cx, &l, id, page_dx, library, project, settings)
-        })
-        .inner
+        });
+        crate::ui::leaving::drawn(ui, "menu", from, l.panel, dim);
+        action.inner
     }
 
     /// The panel laid out at rest in `l`, its page drawn `page_dx` right of its rest (the tab change's slide).
@@ -481,7 +484,12 @@ impl MainMenu {
                 center,
                 tab.label(),
                 font.clone(),
-                text,
+                match rail && current {
+                    true => {
+                        crate::ui::widgets::gear::key_ink(cx, Some(crate::ui::sheet::LIGHT), 1.0)
+                    }
+                    false => text,
+                },
                 TAB_TAIL_K,
             );
             if current && !rail {

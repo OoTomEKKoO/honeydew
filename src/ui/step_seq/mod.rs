@@ -803,7 +803,7 @@ fn play_key(
         gear::raised(ui.painter(), cx, face, playing.then_some(ink));
     }
     let icon = if playing { IconId::Stop } else { IconId::Play };
-    let text = gear::ink(cx, 0.95);
+    let text = gear::key_ink(cx, playing.then_some(ink), 0.95);
     icons::draw_icon(ui.painter(), rect, icon, text, 0.7, cx.m);
     // While REC is armed the key says what it starts.
     if armed {
@@ -2817,6 +2817,11 @@ pub(crate) fn zones(l: &Layout) -> Zones {
 pub(crate) fn rows_height(rows: usize, m: &Metrics) -> f32 {
     let pitch = RowView::default().pitch;
     timeline::ruler_h(m) + m.u(rows.max(1) as f32 * pitch + 0.1)
+}
+
+/// [`rows_height`] with the row under the last one that adds a sound: what the editor needs to show all it has.
+pub(crate) fn full_height(rows: usize, m: &Metrics) -> f32 {
+    rows_height(rows, m) + m.u(ADD_GAP + ADD_D)
 }
 
 /// So many rows fit into an editor that opens on them ([`rows_height`]); with more, a new view starts at its lowest

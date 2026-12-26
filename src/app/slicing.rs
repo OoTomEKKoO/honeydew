@@ -222,7 +222,7 @@ impl HoneydewApp {
         let editor = &mut self.slots.audio_editor.editor;
         let (snap, tools) = (editor.snap, &mut editor.tools);
         if ctl == Ctl::Sens {
-            tools.sens = v;
+            tools.wanted = Some(sample_row::hits_asked(v) - 1);
             let at = (key.channel, key.lane, key.id);
             tools.follow(at, tool, &w.source, ctx);
         }

@@ -166,6 +166,37 @@ impl Onsets {
     /// The start frames of the hits that stand out, at most `max`: a hit counts by how much louder the sound gets there,
     /// against the strongest one of the sample. `amount` says how many: 0 only the strongest, 1 every onset there is.
     pub fn clear(&self, sample: &SampleData, amount: f32, max: usize) -> Vec<usize> {
+        let rises = self.rises(sample, max);
+        let most = rises.iter().map(|r| r.1).fold(0.0, f64::max);
+        let floor = most * f64::from(1.0 - amount.clamp(0.0, 1.0)).powi(2);
+        (rises.into_iter())
+            .filter(|&(_, r)| amount >= 1.0 || r >= floor - 1e-9)
+            .map(|(s, _)| s)
+            .collect()
+    }
+
+    /// The start frames of the `count` hits that stand out most, in time order; one at the very start is always there and
+    /// does not count.
+    pub fn strongest(&self, sample: &SampleData, count: usize) -> Vec<usize> {
+        let mut rises = self.rises(sample, usize::MAX);
+        rises.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
+        // What starts within the shortest slice there is, starts with the sample.
+        let first = |s: usize| s < sample.sample_rate as usize / 200;
+        let mut left = count;
+        let mut starts: Vec<usize> = (rises.into_iter())
+            .filter(|&(s, _)| {
+                let takes = !first(s) && left > 0;
+                left -= usize::from(takes);
+                first(s) || takes
+            })
+            .map(|(s, _)| s)
+            .collect();
+        starts.sort_unstable();
+        starts
+    }
+
+    /// Every onset, at most `max`, and how much louder the sound gets there.
+    fn rises(&self, sample: &SampleData, max: usize) -> Vec<(usize, f64)> {
         let starts = self.starts(sample, EVERY, max);
         let window = (sample.sample_rate as usize / 40).max(1);
         let len = sample.frames();
@@ -174,15 +205,8 @@ impl Onsets {
             let sum: f64 = part.iter().map(|&v| f64::from(v) * f64::from(v)).sum();
             (sum / part.len().max(1) as f64).sqrt()
         };
-        let rise: Vec<f64> = (starts.iter())
-            .map(|&s| (loud(s, s + window) - loud(s.saturating_sub(window), s)).max(0.0))
-            .collect();
-        let most = rise.iter().copied().fold(0.0, f64::max);
-        let floor = most * f64::from(1.0 - amount.clamp(0.0, 1.0)).powi(2);
-        (starts.into_iter().zip(rise))
-            .filter(|&(_, r)| amount >= 1.0 || r >= floor - 1e-9)
-            .map(|(s, _)| s)
-            .collect()
+        let rise = |s: usize| (loud(s, s + window) - loud(s.saturating_sub(window), s)).max(0.0);
+        starts.into_iter().map(|s| (s, rise(s))).collect()
     }
 }
 

@@ -1124,7 +1124,7 @@ fn rail_of(
         if on || response.is_pointer_button_down_on() {
             gear::raised(ui.painter(), cx, face, on.then_some(GREEN));
         }
-        let ink = gear::ink(cx, if on { 1.0 } else { 0.68 });
+        let ink = gear::key_ink(cx, on.then_some(GREEN), 0.68);
         let room = face.shrink2(vec2(m.u(0.08), 0.0));
         gear::label(ui.painter(), cx, room, Align2::CENTER_CENTER, name, 9, ink);
         if response.clicked() {

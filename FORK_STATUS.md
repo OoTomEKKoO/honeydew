@@ -5,7 +5,17 @@ Arbeitsregeln und die Architektur; diese Datei den Stand. Nach jedem Schritt hie
 `FORK_ARCHIV.md` (nur bei Bedarf lesen). Stand: 19.12. (Tag 15), Rücksprung `ae807c6`.
 
 
-## GEHÄUSE-BUILD 2 (26.12., „Ja, so bauen“) – ZUERST LESEN
+## GEHÄUSE-BUILD 3 (26.12., „Ja, so bauen“) – ZUERST LESEN
+
+Alle zehn Punkte der Liste „FREIGEGEBEN“ (unten bei Build 2) sind gebaut, Bilder 69–80 in `prototypes/midi`. APK und Lauf: siehe `STAENDE.md`; Rückmeldung des Besitzers offen.
+- **Tasten:** `gear::raised`, `gear::key_ink`. **Wellen:** `gear::wave_bar`, `WAVE_STEP`. **Parts:** `sections.rs`. **Schließen:** `leaving.rs`.
+- **Höhen:** `Slots::home_h` (`views/mod.rs`), Magnet `split.rs` (`MAGNET_U`), Klick `haptics::Kind::Snap`.
+- **Mixer:** `mixer/housed.rs` (die alte Ansicht bleibt nur für die Tests), Fader `gear::mix_fader`, Einbau `src/app.rs` (`mixing`). MASTER behält seine Spurfarbe (im Bild 80 war er grau).
+- **Tempo:** `TempoEditor::plate` in `tempo.rs`, Platte `sheet::plate`.
+- **Browser:** `preset_picker.rs` (`Drawer`, `start_page`, `factory_page`), `modules_browser/look.rs`.
+- **Danach (erst Bilder):** EQ/Comp im Mixer, klarerer Audio-Ablauf, Theme-Editor; Universal-Osc, Ultimate Sampler (ersetzt Slicer), Sting als MIDI-Effekt; Vibration insgesamt neu bewerten; GENERATE zuletzt.
+
+## GEHÄUSE-BUILD 2 (26.12., „Ja, so bauen“) – Vorgänger, mit der Rückmeldung dazu
 
 Alles aus A und B (Liste im nächsten Abschnitt) ist gebaut. APK: Actions-Lauf 51953841722 (`bc4b6b1`); Rückmeldung des Besitzers offen. Bilder der echten App: `target/preview/app_*.png`, `browser_*`, `menu_settings*`.
 - **Metall:** `gear::metal/grain/sheen/joint/front` in `src/ui/widgets/gear.rs`; Farben `theme::MATTE`, `matte_swatch`, `RECORD_MATTE`.

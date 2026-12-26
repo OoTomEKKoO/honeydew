@@ -3,7 +3,7 @@
 //! tap on it opens its dialog ([`crate::ui::views::section_settings`]) and a tap beside them makes a new one. The ruler's
 //! region menu ends with `Section…`, which makes the range's section ([`crate::song::Song::section_at`]).
 
-use eframe::egui::{Align2, Color32, Id, Pos2, Rangef, Rect, Sense, Stroke, StrokeKind, Ui, vec2};
+use eframe::egui::{Align2, Color32, Id, Pos2, Rangef, Rect, Sense, Ui, vec2};
 
 use crate::haptics::Kind;
 use crate::song::Section;
@@ -112,8 +112,8 @@ impl PartsRow {
         self.press.is_some()
     }
 
-    /// The row of the song's parts over the loop band: each section a raised field in its colour over its range, with its
-    /// lamp, its name and its length in bars of `bar` ticks. A tap on one or beside them is reported. A drag moves the
+    /// The row of the song's parts over the loop band: each section a strip of tape in its colour over its whole range, with
+    /// its name and its length in bars of `bar` ticks. A tap on one or beside them is reported. A drag moves the
     /// part alone (the clips under it stay where they are) to the place free for it nearest the finger, on the Snap
     /// `grid`; at one of its ends it changes its length up to its neighbour.
     #[allow(clippy::too_many_arguments)]
@@ -262,33 +262,35 @@ impl PartsRow {
             if !field.is_positive() {
                 continue;
             }
-            // A small metal plate with its colour at its left edge; under a finger it is raised.
-            let round = m.u(0.09);
-            let tone = if up.is_some() { 0.2 } else { 0.0 };
+            // A strip of matt tape in the part's colour, written on in dark; under a finger it is lifted off the plate.
+            let round = m.u(0.05);
+            let tape = gear::mix(color, gear::shade(cx, -0.3), 0.18);
+            if up.is_some() {
+                let shadow = field.translate(vec2(0.0, m.u(0.06)));
+                painter.rect_filled(shadow, round, Color32::from_black_alpha(110));
+            }
+            let tone = if up.is_some() { 0.1 } else { 0.0 };
+            let (lit, low) = (Color32::WHITE, Color32::BLACK);
             gear::slab(
                 &painter,
                 field,
                 round,
-                gear::shade(cx, tone + 0.03),
-                gear::shade(cx, tone - 0.05),
+                gear::mix(tape, lit, tone + 0.05),
+                gear::mix(tape, low, 0.07 - 0.5 * tone),
             );
-            let line = Stroke::new(1.0 / m.ppp(), Color32::from_white_alpha(18));
-            painter.rect_stroke(field, round, line, StrokeKind::Inside);
-            let edge = field.with_max_x((field.left() + m.u(0.12)).min(field.right()));
-            painter.rect_filled(edge, round.min(edge.width() / 2.0), color);
-            // What the view shows of it holds its name, and its length where there is room for it.
-            let seen = field.intersect(strip).shrink2(vec2(m.u(0.14), 0.0));
-            let mut room = seen.with_min_x((seen.left() + m.u(0.14)).min(seen.right()));
+            // The name stays in view as long as the part does, its length where there is room for it.
+            let seen = field.intersect(strip).shrink2(vec2(m.u(0.16), 0.0));
+            let mut room = seen;
+            let written = gear::mix(tape, Color32::from_rgb(14, 15, 17), 0.9);
             if seen.width() > m.u(3.2) {
                 let at = room.with_min_x(room.right() - m.u(0.9));
-                let quiet = gear::ink(cx, 0.55);
+                let quiet = gear::mix(tape, written, 0.75);
                 let bars = bars_text(end - start, bar);
                 gear::label(&painter, cx, at, Align2::RIGHT_CENTER, &bars, 7, quiet);
                 room.max.x = at.left();
             }
             let name = s.name.to_uppercase();
-            let ink = gear::ink(cx, 0.95);
-            gear::label(&painter, cx, room, Align2::LEFT_CENTER, &name, 8, ink);
+            gear::label(&painter, cx, room, Align2::LEFT_CENTER, &name, 8, written);
         }
     }
 }

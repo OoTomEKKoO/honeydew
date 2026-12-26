@@ -11,6 +11,9 @@
 //! - the close X at the screen's top-right corner: a 1.4 U `text` disc in a 2 px `moduleFill` outline, its X in
 //!   `moduleFill`, centred in a 2 U box.
 //!
+//! In the app's look it is a plate that comes up from behind the transport ([`TempoEditor::plate`]): a dark display with
+//! the tempo over a scale that runs under a fixed mark as a finger pulls it, the steps, the metronome and `TAP`.
+//!
 //! The buttons sit on slots 22.5° apart, 5.125 U from C, and fire on release. A touch-down within 4.5 U of C turns the
 //! dial ([`dial_bpm`]), before any button takes it. The steps round ([`step_bpm`]); `TAP` is [`TapTempo`]. A tap outside
 //! the disc that no button takes closes the dialog, as do the X, Escape and a focus loss; one on the disc does nothing.
@@ -181,7 +184,17 @@ pub struct TempoEditor {
     ring: f32,
     /// The frame it was last shown in: a gap means it was opened again, which arms `TAP`.
     shown: Option<u64>,
+    /// Where the plate of the app's look stands: the transport's upper edge.
+    pub bottom: Option<f32>,
 }
+
+/// The plate's display, its trough of steps, its two keys and the room between them, in U.
+const DISPLAY: f32 = 4.9;
+const STEPS_H: f32 = 1.9;
+const KEYS_H: f32 = 2.0;
+const ROOM: f32 = 0.35;
+/// How far one BPM is on the scale, in U.
+const BPM_W: f32 = 0.326;
 
 impl TempoEditor {
     /// Paints the dialog centred on `screen` for the tempo `bpm`, the time signature `time_sig` and the metronome flag
@@ -201,9 +214,15 @@ impl TempoEditor {
         let id = Id::new("tempo_editor");
         let frame = ui.ctx().cumulative_frame_nr();
         if self.shown.is_none_or(|f| frame > f + 1) {
-            *self = Self::default();
+            *self = Self {
+                bottom: self.bottom,
+                ..Self::default()
+            };
         }
         self.shown = Some(frame);
+        if let Some(bottom) = self.bottom.filter(|_| crate::ui::sheet::styled(cx)) {
+            return self.plate(ui.ctx(), cx, bottom, (bpm, time_sig, metronome));
+        }
         let center = screen.center();
         let disc = |(offset, d): (Vec2, f32)| {
             Rect::from_center_size(center + m.u(1.0) * offset, Vec2::splat(m.u(d)))
@@ -308,6 +327,133 @@ impl TempoEditor {
             .map(|(bpm, done)| TempoAction::Set { bpm, done })
     }
 
+    /// The dialog in the app's look (owner's pick, `prototypes/midi/79_fertig_browser_tempo.png`), with all that the dial
+    /// has: the scale takes its turn, whose undo step is the same.
+    fn plate(
+        &mut self,
+        ctx: &eframe::egui::Context,
+        cx: &UiCtx,
+        bottom: f32,
+        (bpm, time_sig, metronome): (f64, TimeSig, bool),
+    ) -> Option<TempoAction> {
+        use crate::ui::widgets::gear;
+        let m = cx.m;
+        let id = Id::new("tempo_editor");
+        crate::ui::modal_shown(ctx);
+        let head = crate::ui::sheet::Head {
+            title: "TEMPO",
+            ..Default::default()
+        };
+        let body = m.u(DISPLAY + STEPS_H + KEYS_H + 2.0 * ROOM);
+        let mut set = None;
+        let (mut stopped, mut toggled) = (false, false);
+        let closed = crate::ui::sheet::plate(ctx, id, cx, (head, bottom), body, |ui, room| {
+            let strip = |top: f32, h: f32| {
+                let y = room.top() + m.u(top);
+                Rect::from_x_y_ranges(room.x_range(), y..=y + m.u(h))
+            };
+            let display = strip(0.0, DISPLAY);
+            stopped = self.pull(ui, id.with("scale"), display, bpm, &mut set, m);
+            paint_display(ui, cx, display, set.map_or(bpm, |(v, _)| v), time_sig);
+
+            let steps = strip(DISPLAY + ROOM, STEPS_H);
+            gear::glass(ui.painter(), cx, steps, m.u(0.24));
+            let order = [2, 0, 1, 3].map(|k| STEPS[k]);
+            for ((label, step, ..), slot) in
+                order.into_iter().zip(gear::key_rects(steps, &[1.0; 4]))
+            {
+                let key = crate::ui::focus::interact(ui, slot, id.with(label), Sense::click());
+                crate::haptics::pressed(ui.ctx(), &key, crate::haptics::Kind::Detent);
+                let light = gear::ink(cx, 1.0);
+                gear::key_face(ui, cx, &key, slot, (false, light));
+                let mid = Align2::CENTER_CENTER;
+                gear::label(ui.painter(), cx, slot, mid, label, 12, gear::ink(cx, 0.85));
+                if key.clicked() {
+                    set = Some((step_bpm(bpm, step), true));
+                }
+            }
+
+            let keys = strip(DISPLAY + STEPS_H + 2.0 * ROOM, KEYS_H);
+            gear::glass(ui.painter(), cx, keys, m.u(0.24));
+            for (k, slot) in gear::key_rects(keys, &[1.0; 2]).into_iter().enumerate() {
+                let (name, on) = [("METRONOME", metronome), ("TAP", false)][k];
+                let key_id = id.with(["metronome", "TAP"][k]);
+                let key = crate::ui::focus::interact(ui, slot, key_id, Sense::click());
+                crate::haptics::pressed(ui.ctx(), &key, crate::haptics::Kind::Key);
+                let light = crate::theme::PLAY_COLOR.to_color32();
+                gear::key_face(ui, cx, &key, slot, (on, light));
+                let ink = gear::key_ink(cx, on.then_some(light), 0.85);
+                let mid = Align2::CENTER_CENTER;
+                gear::label(ui.painter(), cx, slot, mid, name, 10, ink);
+                if key.clicked() && k == 0 {
+                    toggled = true;
+                } else if key.clicked()
+                    && let Some(v) = self.tap.tap(ui.input(|i| i.time))
+                {
+                    set = Some((v, true));
+                }
+            }
+            false
+        });
+        if closed || ctx.input(focus_lost) {
+            return Some(TempoAction::Close);
+        }
+        if toggled {
+            return Some(TempoAction::Metronome);
+        }
+        set.filter(|&(v, _)| v != bpm || stopped)
+            .map(|(bpm, done)| TempoAction::Set { bpm, done })
+    }
+
+    /// A pull of the scale in `display`: it goes along with the finger, a tenth of a BPM at a time. Its end is one undo
+    /// step, as [`Self::dial`]'s is. Whether it ended, changed, in this frame.
+    fn pull(
+        &mut self,
+        ui: &Ui,
+        id: Id,
+        display: Rect,
+        bpm: f64,
+        set: &mut Option<(f64, bool)>,
+        m: &Metrics,
+    ) -> bool {
+        let finger = ui.interact(display, id, Sense::drag());
+        if finger.drag_started() {
+            crate::haptics::play(ui.ctx(), crate::haptics::Kind::DragStart);
+            self.dial = Some(Turn {
+                angle: bpm,
+                bpm,
+                changed: false,
+            });
+        }
+        // An undo under the finger ends it.
+        if self.dial.is_some_and(|turn| turn.bpm != bpm) {
+            self.dial = None;
+        }
+        let Some(turn) = &mut self.dial else {
+            return false;
+        };
+        let (lo, hi) = TEMPO_RANGE;
+        turn.angle -= f64::from(finger.drag_delta().x / m.u(BPM_W));
+        turn.angle = turn.angle.clamp(lo, hi);
+        let v = tenths(turn.angle);
+        if v != bpm {
+            if v.floor() != bpm.floor() {
+                crate::haptics::fine(ui.ctx());
+            }
+            (turn.bpm, turn.changed) = (v, true);
+            *set = Some((v, false));
+        }
+        if finger.dragged() && !finger.drag_stopped() {
+            return false;
+        }
+        let changed = turn.changed;
+        self.dial = None;
+        if changed {
+            *set = Some((v, true));
+        }
+        changed
+    }
+
     /// The ring, the texts inside it and the dot, thicker and bigger while the dial turns.
     fn paint_dial(&mut self, ui: &Ui, center: Pos2, bpm: f64, time_sig: TimeSig, cx: &UiCtx) {
         let (m, text) = (cx.m, cx.theme.colors.text.to_color32());
@@ -398,6 +544,59 @@ impl TempoEditor {
         }
         (true, changed)
     }
+}
+
+/// The plate's display: the tempo, its unit and the time signature over the scale, which runs under the yellow mark.
+fn paint_display(ui: &Ui, cx: &UiCtx, r: Rect, bpm: f64, time_sig: TimeSig) {
+    use crate::ui::widgets::gear;
+    let m = cx.m;
+    let painter = ui.painter_at(r);
+    gear::glass(&painter, cx, r, m.u(0.24));
+    let small = |x: f32, align: Align2, text: &str| {
+        let at = Rect::from_center_size(pos2(x, r.top() + m.u(0.75)), vec2(m.u(3.0), m.u(0.7)));
+        gear::label(&painter, cx, at, align, text, 7, gear::ink(cx, 0.55));
+    };
+    small(r.left() + m.u(2.1), Align2::LEFT_CENTER, "BPM");
+    let time = format!("{} / {}", time_sig.subdivision, time_sig.beats_per_bar);
+    small(r.right() - m.u(2.1), Align2::RIGHT_CENTER, &time);
+    let c = r.center().x;
+    let big = Rect::from_center_size(pos2(c, r.top() + m.u(1.6)), vec2(m.u(9.0), m.u(2.0)));
+    let mid = Align2::CENTER_CENTER;
+    gear::label(
+        &painter,
+        cx,
+        big,
+        mid,
+        &bpm_text(bpm),
+        28,
+        gear::ink(cx, 0.97),
+    );
+    // Its strokes grow fainter to the sides, where the scale goes on.
+    let top = r.top() + m.u(3.0);
+    let reach = r.width() / 2.0 - m.u(0.3);
+    let half = f64::from(reach / m.u(BPM_W));
+    let (lo, hi) = TEMPO_RANGE;
+    let first = (bpm - half).ceil().max(lo) as i64;
+    let last = (bpm + half).floor().min(hi) as i64;
+    for k in first..=last {
+        let x = c + ((k as f64 - bpm) * f64::from(m.u(BPM_W))) as f32;
+        let near = 1.0 - ((x - c).abs() / reach).powi(4);
+        let (h, ink) = match (k % 10, k % 5) {
+            (0, _) => (0.55, 0.75),
+            (_, 0) => (0.4, 0.45),
+            _ => (0.25, 0.3),
+        };
+        let foot = top + m.u(0.6);
+        let stroke = Stroke::new(m.t() * 0.5, gear::ink(cx, ink * near));
+        painter.vline(x, foot - m.u(h)..=foot, stroke);
+        if k % 10 == 0 {
+            let at = Rect::from_center_size(pos2(x, foot + m.u(0.6)), vec2(m.u(2.0), m.u(0.7)));
+            let ink = gear::ink(cx, 0.7 * near);
+            gear::label(&painter, cx, at, mid, &k.to_string(), 7, ink);
+        }
+    }
+    let mark = Rect::from_center_size(pos2(c, top + m.u(0.28)), vec2(m.t() * 0.9, m.u(1.0)));
+    painter.rect_filled(mark, m.t() * 0.4, crate::theme::LOOP_COLOR.to_color32());
 }
 
 #[cfg(test)]

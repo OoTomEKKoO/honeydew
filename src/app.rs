@@ -2188,6 +2188,7 @@ impl eframe::App for HoneydewApp {
         self.frame(ctx, |song, samples| {
             open_device_with_mode(song, samples, buffer_mode(sound_mode, low_latency))
         });
+        crate::ui::leaving::settle(ctx);
         // A window or panel opening or closing, or another view: a strong tick (Tag 4).
         crate::haptics::navigation(ctx, (self.nav.view, self.nav.overlays.len()));
         #[cfg(target_os = "android")]
@@ -2521,8 +2522,9 @@ impl HoneydewApp {
                 let audio = matches!(self.nav.view, View::AudioEditor(_));
                 let tools = audio && !styled;
                 let bare = false;
-                self.slots.home_h = styled.then(|| {
-                    crate::ui::main_screen::deck::free_h(screen, &metrics) * split::HOME_SHARE
+                self.slots.home = styled.then(|| {
+                    let free = crate::ui::main_screen::deck::free_h(screen, &metrics);
+                    egui::vec2(screen.width(), free * split::HOME_SHARE)
                 });
                 // On a phone on its side the drum editor has the pads in its own block and takes the whole view.
                 let strip_open =
@@ -2531,8 +2533,9 @@ impl HoneydewApp {
                 let blocked = match view {
                     View::DrumEditor(_) => true,
                     View::PianoRoll(_) | View::AudioEditor(_) => styled,
-                    View::AutomationEditor(_) => styled,
-                    _ => false,
+                    // The mixer stands in the same housing.
+                    View::AutomationEditor(_) | View::Mixer => styled,
+                    View::Playlist => false,
                 };
                 let side = blocked
                     && self.slots.drum_editor.beside
@@ -2552,6 +2555,7 @@ impl HoneydewApp {
                         match view {
                             View::PianoRoll(_) => self.slots.piano_roll.block.opened(),
                             View::AudioEditor(_) => self.slots.audio_editor.editor.block.opened(),
+                            View::Mixer => {}
                             _ => self.slots.drum_editor.opened(),
                         }
                         // In the housing it opens at its one height with the block folded: the notes first.
@@ -2611,7 +2615,11 @@ impl HoneydewApp {
                 }
                 regions = regions.with_rack(open, &metrics);
                 // The rack slides over an open editor of its height, which stays as it is under it.
-                let editing = !matches!(self.nav.view, View::Playlist | View::Mixer);
+                let editing = match self.nav.view {
+                    View::Playlist => false,
+                    View::Mixer => styled,
+                    _ => true,
+                };
                 if styled && portrait && editing {
                     regions.editor = regions.area;
                 }
@@ -2694,7 +2702,9 @@ impl HoneydewApp {
                 // The editor follows the current clip: while it is wanted below, only when it can be drawn there.
                 let editor = if wanted { below } else { editor_view };
                 // The split under the playlist is open only for an editor that is not wanted below.
-                let split_open = editor_view && !wanted;
+                // The app's look has the mixer there too.
+                let mixing = styled && self.nav.view == View::Mixer;
+                let split_open = editor_view && !wanted || mixing;
                 let view_rect = app.regions.editor;
                 let half_open = self.main_screen.half_open && app.settings.half_open_editors;
                 // The editors fit their content into the half they open on, or into the keys' area when the editor sits there
@@ -2708,7 +2718,7 @@ impl HoneydewApp {
                     ui.ctx().request_repaint();
                 }
                 // Closed, the split waits for the next opening: on half the view (the editor fits its content there).
-                if !editor_view && half_open {
+                if !editor_view && !mixing && half_open {
                     split.target = crate::ui::split::OPEN_SPLIT;
                     // A closed editor opens fitted afresh.
                     (self.slots.piano_roll.rolls.values_mut()).for_each(|roll| roll.refit());
@@ -2755,7 +2765,8 @@ impl HoneydewApp {
                     crate::ui::edit_keys::set_focus(&ctx, free && held);
                     egui::Id::new(id)
                 };
-                if self.nav.view == View::Mixer {
+                self.slots.mixer.home = None;
+                if self.nav.view == View::Mixer && !mixing {
                     focus::container(ui, keys(focus::MIXER, true), view_rect, |ui| {
                         navs.extend(self.slots.view(View::Mixer, ui, &mut app));
                     });
@@ -2769,9 +2780,74 @@ impl HoneydewApp {
                     // The editors may fill the window. A playlist under its ruler's height is 0 (`ui::split`) and not
                     // drawn: nothing of it takes touches or the focus over the editor.
                     if top.height() > 0.0 {
-                        focus::container(ui, keys(focus::PLAYLIST, !editor), top, |ui| {
-                            self.main_screen.playlist(ui, &mut app, input, &mut actions);
+                        focus::container(
+                            ui,
+                            keys(focus::PLAYLIST, !editor && !mixing),
+                            top,
+                            |ui| {
+                                self.main_screen.playlist(ui, &mut app, input, &mut actions);
+                            },
+                        );
+                    }
+                    // One that closed goes down over it.
+                    crate::ui::leaving::go(ui, "editor", view_rect, false);
+                    if mixing {
+                        use crate::ui::housing;
+                        let home = crate::ui::mixer::housed::home_h(view_rect.height(), &metrics);
+                        self.slots.mixer.home = Some(home);
+                        app.regions.editor = housing::inner(bottom, &metrics);
+                        let from = crate::ui::leaving::mark(ui);
+                        focus::container(ui, keys(focus::MIXER, true), shown, |ui| {
+                            let clip = ui.clip_rect();
+                            ui.set_clip_rect(clip.intersect(shown.expand(metrics.u(0.3))));
+                            housing::body(ui.painter(), &cx, shown);
+                            ui.set_clip_rect(clip.intersect(shown));
+                            navs.extend(self.slots.view(View::Mixer, ui, &mut app));
+                            ui.set_clip_rect(clip);
+                            // It stands over the song or fills the view, as a hand pulls its rim.
+                            let mut held = false;
+                            if !side {
+                                let split = &mut self.main_screen.split;
+                                let was = *split;
+                                let mut fit = was;
+                                fit.fit_housed(home, view_rect, &metrics);
+                                let home = (fit.target > 0.0).then_some(fit.target);
+                                let at = (view_rect, shown.top());
+                                let (close, on) = split::pull(ui, split, home, at, &cx);
+                                held = on;
+                                if *split != was
+                                    && let Some(fitted) = self.main_screen.fitted.as_mut()
+                                {
+                                    fitted.1 = home == Some(split.target);
+                                }
+                                if close {
+                                    navs.push(Nav::Collapse);
+                                }
+                            }
+                            let none = egui::Rect::from_min_max(shown.min, shown.min);
+                            housing::edges(ui.painter(), &cx, shown, none, held);
                         });
+                        if !side {
+                            let clear = egui::Color32::TRANSPARENT;
+                            crate::ui::leaving::drawn(ui, "editor", from, shown, clear);
+                        }
+                        use crate::ui::mixer::housed::Asked;
+                        let rack = |c: usize| Nav::Open(Overlay::Rack(c));
+                        match self.slots.mixer.asked.take() {
+                            Some(Asked::Close) => navs.push(Nav::Collapse),
+                            Some(Asked::Rack(c, module)) => {
+                                *app.selected = c;
+                                self.slots.rack.go(module);
+                                navs.push(rack(c));
+                            }
+                            Some(Asked::Add(channel)) => {
+                                *app.selected = channel;
+                                let at = crate::ui::modules_browser::InsertAt::End;
+                                navs.push(rack(channel));
+                                navs.push(Nav::Open(Overlay::ModulesBrowser { channel, at }));
+                            }
+                            None => {}
+                        }
                     }
                     // The bottom editor shows the current track's current clip, and follows it: a tap, `Edit`, a double
                     // tap or `Select clip` re-targets it, after the playlist's frame. It collapses whenever the current
@@ -2803,6 +2879,7 @@ impl HoneydewApp {
                             let area = if below { app.regions.keyboard } else { shown };
                             app.regions.editor = if below { area } else { bottom };
                             self.main_screen.editor_below = below;
+                            let from = crate::ui::leaving::mark(ui);
                             focus::container(ui, keys(focus::EDITOR, true), area, |ui| {
                                 let clip = ui.clip_rect();
                                 if styled {
@@ -2816,7 +2893,8 @@ impl HoneydewApp {
                                     let split = &mut self.main_screen.split;
                                     let was = *split;
                                     let page = self.slots.page_h(view);
-                                    let home = self.slots.home_h.filter(|_| !side).and_then(|h| {
+                                    let home = self.slots.home_h(view, app.song, &metrics);
+                                    let home = home.filter(|_| !side).and_then(|h| {
                                         let mut fit = was;
                                         fit.fit_housed(h + page, view_rect, &metrics);
                                         (fit.target > 0.0).then_some(fit.target)
@@ -2914,6 +2992,10 @@ impl HoneydewApp {
                                     }
                                 }
                             });
+                            if styled && !side {
+                                let clear = egui::Color32::TRANSPARENT;
+                                crate::ui::leaving::drawn(ui, "editor", from, shown, clear);
+                            }
                         }
                     }
                 }
@@ -2982,6 +3064,8 @@ impl HoneydewApp {
                 };
                 let overlay_navs =
                     (self.slots).overlays(&mut self.nav.overlays, ui, &mut app, escape, corner);
+                let whole = ui.max_rect();
+                crate::ui::leaving::go(ui, "menu", whole, true);
                 app.settings.rack_tab_place = tab_place.get();
                 #[cfg(test)]
                 match self.test_edit.take() {
@@ -3212,6 +3296,11 @@ impl HoneydewApp {
         for nav in navs {
             self.navigate(nav);
         }
+        // A window that closes slides out, from what it drew in this frame.
+        let gone = matches!(self.nav.view, View::Playlist);
+        crate::ui::leaving::closes(ctx, "editor", gone);
+        let menu = (self.nav.overlays.iter()).any(|o| matches!(o, Overlay::MainMenu(_)));
+        crate::ui::leaving::closes(ctx, "menu", !menu);
         // The frame's edit takes in what ending a drag the view took away made.
         let edit = edit.max(self.left_view());
         // The sample row: its picker, or an edit of its clip's slot, ongoing while a slider drags.

@@ -175,7 +175,7 @@ pub(super) fn show(
             (true, true) => 1.0,
             (false, true) => 0.62,
         };
-        let color = gear::ink(cx, strength);
+        let color = gear::key_ink(cx, (tab.shown && tab.enabled).then_some(light), strength);
         if plain {
             let room = key.shrink2(vec2(m.u(0.14), 0.0));
             let centre = Align2::CENTER_CENTER;
@@ -214,13 +214,13 @@ pub(super) fn show(
             painter.line_segment([c - vec2(0.0, arm), c + vec2(0.0, arm)], stroke);
         }
     }
-    // A name that goes on past an end fades out there.
+    // A name that goes on past an end fades out there, over a short way and never to black (owner, 26.12.).
     for (more, edge, dir) in [
         (at > 0.5, area.left(), 1.0),
         (at < max - 0.5, area.right(), -1.0),
     ] {
         if more {
-            gear::fade(&painter, cx, edge, dir * m.u(0.7), area.y_range());
+            gear::fade_soft(&painter, cx, edge, dir * m.u(0.35), area.y_range());
         }
     }
     tapped

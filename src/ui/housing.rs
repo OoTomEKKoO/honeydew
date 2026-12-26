@@ -19,7 +19,7 @@ use crate::ui::widgets::{SnapTouch, gear, snap_touch};
 
 /// The frame's sides and its rim over the window, the outer and the inner corners, in U.
 const SIDE: f32 = 0.11;
-const RIM: f32 = 0.24;
+pub(crate) const RIM: f32 = 0.24;
 const OUTER: f32 = 0.42;
 const INNER: f32 = 0.26;
 /// How far over and under the rim a finger takes it, in U.
@@ -352,7 +352,7 @@ pub(crate) fn tail(ui: &mut Ui, cx: &UiCtx, bar: Rect, ink: Color32) -> f32 {
     crate::haptics::pressed(ui.ctx(), &key, crate::haptics::Kind::Key);
     gear::key_face(ui, cx, &key, play, (solo, ink));
     // An S, as every other solo key has: a triangle here read as a second Play.
-    let tone = gear::ink(cx, if solo { 1.0 } else { 0.72 });
+    let tone = gear::key_ink(cx, solo.then_some(ink), 0.72);
     let mid = eframe::egui::Align2::CENTER_CENTER;
     gear::label(ui.painter(), cx, play, mid, "S", 10, tone);
     asked.solo = key.clicked();
