@@ -7,7 +7,7 @@ Arbeitsregeln und die Architektur; diese Datei den Stand. Nach jedem Schritt hie
 
 ## GEHÄUSE-BUILD 3 (26.12., „Ja, so bauen“) – ZUERST LESEN
 
-Alle zehn Punkte der Liste „FREIGEGEBEN“ (unten bei Build 2) sind gebaut, Bilder 69–80 in `prototypes/midi`. APK und Lauf: siehe `STAENDE.md`; Rückmeldung des Besitzers offen.
+Alle zehn Punkte der Liste „FREIGEGEBEN“ (unten bei Build 2) sind gebaut, Bilder 69–80 in `prototypes/midi`. APK: Actions-Lauf 51993990517 (`f006081`); Rückmeldung des Besitzers offen.
 - **Tasten:** `gear::raised`, `gear::key_ink`. **Wellen:** `gear::wave_bar`, `WAVE_STEP`. **Parts:** `sections.rs`. **Schließen:** `leaving.rs`.
 - **Höhen:** `Slots::home_h` (`views/mod.rs`), Magnet `split.rs` (`MAGNET_U`), Klick `haptics::Kind::Snap`.
 - **Mixer:** `mixer/housed.rs` (die alte Ansicht bleibt nur für die Tests), Fader `gear::mix_fader`, Einbau `src/app.rs` (`mixing`). MASTER behält seine Spurfarbe (im Bild 80 war er grau).
