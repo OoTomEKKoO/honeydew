@@ -4604,7 +4604,7 @@ mod tests {
             let light = |shapes: &[egui::epaint::ClippedShape], slot: Rect| {
                 shapes.iter().any(|s| {
                     matches!(&s.shape, egui::Shape::Rect(r)
-                        if slot.contains_rect(r.rect) && r.rect.height() < 4.0 && r.fill.r() > 200 && r.fill.g() < 60)
+                        if slot.contains_rect(r.rect) && (1..12).contains(&r.fill.a()) && r.fill.r() > r.fill.g())
                 })
             };
             let ink = |shapes: &[egui::epaint::ClippedShape]| {
@@ -4621,7 +4621,7 @@ mod tests {
                 (caption, disc)
             };
             let idle = rig.frame(vec![], paint);
-            // Its disc is always red; armed, the key is raised with a red light at its foot.
+            // Its disc is always red; armed, the key is raised with a breath of red behind its sign.
             let red = crate::theme::RECORD_COLOR.to_color32();
             assert_eq!(ink(&idle).1, Some(red));
             assert!(!armed.get() && !light(&idle, rec));

@@ -372,10 +372,14 @@ fn a_folder_held_in_the_sample_browser_becomes_a_favourite() {
     }
     let folder = |n: usize| egui::Id::new("preset_picker").with(("folder", n));
     let there = |rig: &Rig, n: usize| rig.ctx.read_response(folder(n)).map(|r| r.rect);
-    // A heading, the note, a heading; the user's own folder is the last of the cabinet.
-    let last = (0..12).rev().find(|&n| there(&rig, n).is_some()).unwrap();
-    let hold = |rig: &mut Rig, n: usize| {
-        let at = there(rig, n).unwrap().center();
+    // The user's own folder lies in the second drawer, MY SAMPLES.
+    let drawer = there(&rig, 1).expect("the drawer");
+    rig.click(drawer.center());
+    for _ in 0..20 {
+        rig.frame(vec![]);
+    }
+    let hold = |rig: &mut Rig, id: egui::Id| {
+        let at = rig.ctx.read_response(id).expect("a row").rect.center();
         rig.press(at);
         for _ in 0..30 {
             rig.frame(vec![]);
@@ -384,22 +388,30 @@ fn a_folder_held_in_the_sample_browser_becomes_a_favourite() {
         rig.frame(vec![]);
         rig.frame(vec![]);
     };
-    hold(&mut rig, last);
+    let row = |n: usize| egui::Id::new("preset_picker").with(("row", n));
+    let last = (0..12)
+        .rev()
+        .find(|&n| rig.ctx.read_response(row(n)).is_some());
+    hold(&mut rig, row(last.expect("its row")));
     let path = breaks.to_string_lossy().into_owned();
     assert_eq!(rig.app.settings.favorite_folders, [path]);
-    // Its drawer stands in the note's place now, and leads into it.
-    let drawer = there(&rig, 1).expect("a drawer");
+    rig.click_id(egui::Id::new("preset_picker").with("back"));
+    for _ in 0..20 {
+        rig.frame(vec![]);
+    }
+    // Under the three drawers and the heading its row stands in the note's place now, and leads into it.
+    let drawer = there(&rig, 4).expect("a row");
     rig.click(drawer.center());
     for _ in 0..20 {
         rig.frame(vec![]);
     }
-    assert!(there(&rig, 1).is_none(), "the folder is open");
+    assert!(there(&rig, 4).is_none(), "the folder is open");
     // The way back leads to the start page at once, not through the folders it lies in.
     rig.click_id(egui::Id::new("preset_picker").with("back"));
     for _ in 0..20 {
         rig.frame(vec![]);
     }
-    hold(&mut rig, 1);
+    hold(&mut rig, folder(4));
     assert!(rig.app.settings.favorite_folders.is_empty());
     std::fs::remove_dir_all(&user).unwrap();
 }

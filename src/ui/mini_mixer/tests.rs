@@ -434,7 +434,12 @@ fn a_tap_on_m_mutes_and_lights_the_key() {
             .unwrap()
             .1
     };
-    let light = Accent::Osc.color(&colors());
+    // The light behind the word (`gear::key_ink`).
+    let light = gear::mix(
+        Accent::Osc.color(&colors()),
+        eframe::egui::Color32::WHITE,
+        0.38,
+    );
     assert_ne!(tone(&rig), light);
     // The whole area up to its edge takes the tap, not only the key drawn in it.
     rig.tap(mute.min + vec2(1.0, 1.0));
@@ -455,7 +460,11 @@ fn a_tap_on_s_toggles_solo_and_leaves_the_others_on() {
     let solo = part(RowKind::Primary, 1, SOLO);
     rig.tap(solo.center());
     assert_eq!(rig.song.channels[1].params.0[3], 1.0);
-    let lit = Accent::Filter.color(&colors());
+    let lit = gear::mix(
+        Accent::Filter.color(&colors()),
+        eframe::egui::Color32::WHITE,
+        0.38,
+    );
     let key = (rig.texts().into_iter())
         .find(|t| t.0 == "S" && solo.contains(t.3.center()))
         .unwrap();
