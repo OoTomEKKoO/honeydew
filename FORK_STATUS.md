@@ -31,6 +31,7 @@ Arbeitsregeln und die Architektur; diese Datei den Stand. Nach jedem Schritt hie
   - **B (erst Bilder):** Material/Lichtkante Transport–Editor, matte Farben überall, Parts, Clip-Griffe, Browser-Ordner als Metall, Fades, WARP mit eingebauter Lupe, **Settings im Metallplatten-Look**.
   - **Danach zeichnen:** Mixer und Browser im Gehäuse.
   - **Bilder zu B gezeichnet, warten auf Rückmeldung:** `prototypes/midi/` 52–63 (`draw16.py` Metall, Farben, Clip-Griffe; `draw17.py` Browser und Settings; `draw18.py` Fades und WARP).
+  - **Antworten zu den Bildern:** Metall **A, feine Fuge**. Farben (und das meiste andere) „alles sehr sehr nice“. **Clip-Griffe aus Bild 54 abgelehnt** („sehen komisch aus“), neu in drei Varianten: Bild 64. Browser: **PLACES weg, dafür FAVORITES = Lieblingsordner** (nicht Samples), Bild 65. Auf einem Bild sei „ganz unten noch das alte Warp-Menü“ zu sehen, das darf nicht zurückkommen (klären, welche Tasten gemeint sind). Kopfplatte/Parts/EDITOR: nicht beantwortet, Annahme: wie gezeichnet.
 
 Maßstab: `DESIGN.md` und die Bilder `prototypes/midi/` 42–51. APK-Lauf: siehe `STAENDE.md` bzw. Actions; Rückmeldung des Besitzers offen.
 - **Neu im Code:** Kopfplatte und Transport `src/ui/main_screen/deck.rs`; Gehäuse (Rahmen, Rand, Fenster, Reiter-Ende, gemeinsame Loop-Zeile `Head`) `src/ui/housing.rs`; Rack `Chrome::housed`, `housed_head` in `src/ui/rack.rs`; Höhe aller Editoren `split::HOME_SHARE`, Rack halb `Regions::rack_half`; Ziehen am Rand `split::pull`.
