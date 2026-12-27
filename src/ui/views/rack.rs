@@ -12,6 +12,7 @@ use crate::flm::sf2d::Sf2d;
 use crate::panels::inst::soundfont_player;
 use crate::sf2::{Preset, Sf2Error};
 use crate::song::ModuleInstance;
+use crate::ui::UiCtx;
 use crate::ui::ctrl_menu::Touch;
 use crate::ui::rack::{
     Held, RackPanel, Sheet, create_send, modulation_names, send_targets, settle, slide,
@@ -302,8 +303,18 @@ pub fn show(
     // In the housing it comes from below on a phone on its side too.
     if state.panel.sheet || app.regions.head.height() > 0.0 {
         // The sheet slides out under the area's bottom edge, not over the transport bar.
-        ui.set_clip_rect(ui.clip_rect().intersect(app.regions.area));
+        ui.set_clip_rect(ui.clip_rect().intersect(app.regions.rack_area()));
     }
+    // On its side the phone has it in the size in which one whole module fits.
+    state.panel.on_side = !state.panel.sheet && app.regions.head.height() > 0.0;
+    let fitted = match state.panel.on_side {
+        true => crate::ui::rack::side_metrics(app.regions.rack_area(), app.cx.m),
+        false => *app.cx.m,
+    };
+    let cx = UiCtx {
+        theme: app.cx.theme,
+        m: &fitted,
+    };
     state.panel.covered = app.covered;
     state.panel.middle_c_is_c4 = app.middle_c_is_c4;
     let place = app.settings.rack_tab_place;
@@ -340,10 +351,13 @@ pub fn show(
     crate::panels::set_text_env(ui.ctx(), app.song.tempo_bpm, rate);
     state.panel.scroll_snap = app.settings.rack_scroll_snap;
     state.panel.nav_step = std::mem::take(&mut state.nav_step);
-    let actions = state.panel.show(&mut ui, &app.cx, rect, channel, ch);
+    let actions = state.panel.show(&mut ui, &cx, rect, channel, ch);
     let sheet_closed = actions.sheet.is_some_and(|sheet| {
         let half_open = &mut app.settings.rack_half_open;
-        let place = (app.regions.area, app.regions.rack_half(app.cx.m));
+        let place = match state.panel.on_side {
+            true => (app.regions.rack_area(), 1.0),
+            false => (app.regions.area, app.regions.rack_half(app.cx.m)),
+        };
         let housed = app.regions.head.height() > 0.0;
         state.sheet(&ui, place, sheet, half_open, housed.then_some(app.cx.m))
     });

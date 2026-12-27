@@ -1,7 +1,8 @@
 //! The rack's strip: the modules' names side by side over the cards, the ones on screen as raised keys with a light in the
 //! channel's colour. A tap goes to that module, a double tap folds or unfolds it, and `+` at the end adds one. In a
 //! portrait window the strip is the sheet's handle as well: pulled up or down it moves the sheet, along it slides the
-//! names when there are more of them than fit.
+//! names when there are more of them than fit. On a phone on its side it stands beside the cards, higher than wide, with the
+//! modules' signs alone.
 
 use eframe::egui::{Align2, Color32, Id, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 
@@ -13,6 +14,8 @@ use crate::ui::widgets::gear;
 const MIN_TAB: f32 = 3.3;
 const MAX_TAB: f32 = 5.0;
 const PLUS: f32 = 1.5;
+/// The height of a sign on a standing strip, in its widths.
+const STAND: f32 = 0.92;
 /// A name's font, in points.
 const FONT: u8 = 9;
 
@@ -61,7 +64,7 @@ impl Slid {
         let to = (at - dx).clamp(0.0, max);
         self.offset = Some((to, active));
         self.glide = None;
-        let wide = rects[0].width();
+        let wide = long(area, rects[0]);
         let name = |x: f32| (x / wide).round();
         let end = |x: f32| x <= 0.0 || x >= max;
         (name(at) != name(to), !end(at) && end(to))
@@ -71,7 +74,7 @@ impl Slid {
     /// second to one farther on.
     pub fn let_go(&mut self, area: Rect, m: &Metrics, n: usize, active: usize, speed: f32) {
         let (rects, at, max) = places(area, m, n, active, self.offset_for(active));
-        let wide = rects[0].width();
+        let wide = long(area, rects[0]);
         let aim = at - 0.12 * speed;
         let to = (aim / wide).round() * wide;
         // The end is a place of its own: the last names and the `+` show whole there.
@@ -102,6 +105,21 @@ impl Slid {
     }
 }
 
+/// Whether the strip in `area` stands ([`places`]).
+fn stands(area: Rect) -> bool {
+    area.height() > area.width()
+}
+
+/// How long the key `r` is along the strip in `area`.
+fn long(area: Rect, r: Rect) -> f32 {
+    if stands(area) { r.height() } else { r.width() }
+}
+
+/// `r` with its two axes changed for each other.
+fn turned(r: Rect) -> Rect {
+    Rect::from_min_max(pos2(r.top(), r.left()), pos2(r.bottom(), r.right()))
+}
+
 /// The rects of `n` names and the `+` after them in `area`, how far they are slid and how far they can be (points).
 /// Without a hand's `offset` the `active` one is kept in the middle.
 fn places(
@@ -111,8 +129,17 @@ fn places(
     active: usize,
     offset: Option<f32>,
 ) -> (Vec<Rect>, f32, f32) {
-    let plus = m.u(PLUS);
-    let width = ((area.width() - plus) / n.max(1) as f32).clamp(m.u(MIN_TAB), m.u(MAX_TAB));
+    // A standing strip is a lying one of square keys, turned.
+    let down = stands(area);
+    let area = if down { turned(area) } else { area };
+    let plus = if down {
+        STAND * area.height()
+    } else {
+        m.u(PLUS)
+    };
+    let least = if down { plus } else { m.u(MIN_TAB) };
+    let most = if down { plus } else { m.u(MAX_TAB) };
+    let width = ((area.width() - plus) / n.max(1) as f32).clamp(least, most);
     let max = (n as f32 * width + plus - area.width()).max(0.0);
     let middle = (active as f32 + 0.5) * width - area.width() / 2.0;
     let at = offset.unwrap_or(middle).clamp(0.0, max);
@@ -120,7 +147,8 @@ fn places(
         .map(|i| {
             let left = area.left() + i as f32 * width - at;
             let w = if i == n { plus } else { width };
-            Rect::from_min_size(pos2(left, area.top()), vec2(w, area.height()))
+            let r = Rect::from_min_size(pos2(left, area.top()), vec2(w, area.height()));
+            if down { turned(r) } else { r }
         })
         .collect();
     (rects, at, max)
@@ -128,6 +156,10 @@ fn places(
 
 /// The housing's trough for `n` names in `room`: as wide as they need.
 pub(super) fn seat(m: &Metrics, room: Rect, n: usize) -> Rect {
+    if stands(room) {
+        let high = STAND * room.width() * (n as f32 + 1.0) + m.u(0.12);
+        return room.with_max_y(room.bottom().min(room.top() + high));
+    }
     let wide = m.u(MAX_TAB * n as f32 + PLUS + 0.16);
     room.with_max_x(room.right().min(room.left() + wide))
 }
@@ -137,7 +169,10 @@ pub(super) fn trough(ui: &Ui, cx: &UiCtx, room: Rect, n: usize) -> Rect {
     let m = cx.m;
     let seat = seat(m, room, n);
     gear::glass(ui.painter(), cx, seat, m.u(0.24));
-    seat.shrink2(vec2(m.u(0.06), 0.0))
+    match stands(room) {
+        true => seat.shrink2(vec2(0.0, m.u(0.06))),
+        false => seat.shrink2(vec2(m.u(0.06), 0.0)),
+    }
 }
 
 /// Draws the strip in `area`, in `light`, and returns what was tapped; `plain` in the housing, whose keys are smaller.
@@ -176,6 +211,12 @@ pub(super) fn show(
             (false, true) => 0.62,
         };
         let color = gear::key_ink(cx, (tab.shown && tab.enabled).then_some(light), strength);
+        if stands(area) {
+            let half = 0.36 * key.width();
+            let icon = Rect::from_center_size(key.center(), vec2(2.0 * half, 2.0 * half));
+            super::glyph::paint(&painter, cx, (icon, 1.8 * half), tab.sign, tab.enabled);
+            continue;
+        }
         let half = m.u(if plain { 0.42 } else { 0.45 });
         let icon = Rect::from_center_size(
             pos2(key.left() + half + m.u(0.16), key.center().y),

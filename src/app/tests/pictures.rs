@@ -1481,19 +1481,83 @@ fn on_its_side_every_card_comes_from_below_and_goes_back() {
     assert_eq!(coming.editor, closed.area, "the song goes on under it");
     settle(&mut r);
     let open = rack(&r);
-    assert_eq!(open.rack, open.area.with_min_x(open.rack.left()));
+    // Up to the top of the screen, over the head plate.
+    assert_eq!(open.rack, open.rack_area().with_min_x(open.rack.left()));
     assert_eq!(open.editor.right(), open.rack.left());
 }
 
-/// A phone on its side in its real size, and one tall enough for a whole module: what the drafts of its layout are made of.
-#[test]
-fn a_phone_on_its_side_with_the_rack_is_written_as_pictures() {
-    for (height, name) in [(624.0, "side_phone"), (1100.0, "side_tall")] {
-        let mut r = rig();
-        r.screen = egui::vec2(1353.0, height);
-        song(&mut r);
-        r.app.navigate(Nav::Open(Overlay::Rack(2)));
-        (0..60).for_each(|_| r.frame(vec![]));
-        picture(&mut r, name);
+/// A phone on its side in its real size (27 U wide, 12 U high), with the song.
+fn phone_on_its_side() -> Rig {
+    let mut r = rig();
+    r.screen = egui::vec2(1353.0, 624.0);
+    song(&mut r);
+    crate::ui::anim::enable(&r.ctx);
+    (0..20).for_each(|_| r.frame(vec![]));
+    r
+}
+
+/// Its cards, each open and on its way out.
+fn side_pictures(cards: Vec<(Nav, &str)>) {
+    let mut r = phone_on_its_side();
+    for (nav, name) in cards {
+        r.app.navigate(nav.clone());
+        (0..24).for_each(|_| r.frame(vec![]));
+        picture(&mut r, &format!("quer_{name}"));
+        r.app.nav.overlays.clear();
+        r.app.navigate(Nav::Show(View::Playlist));
+        (0..24).for_each(|_| r.frame(vec![]));
     }
+    picture(&mut r, "quer_song");
+}
+
+#[test]
+fn a_phone_on_its_side_mixer_and_samples_are_pictures() {
+    let samples = Nav::Toggle(Overlay::SampleBrowser);
+    side_pictures(vec![
+        (Nav::Show(View::Mixer), "mixer"),
+        (samples, "samples"),
+    ]);
+}
+
+#[test]
+fn a_phone_on_its_side_editors_are_pictures() {
+    side_pictures(vec![(Nav::Edit(2), "noten"), (Nav::Edit(1), "drums")]);
+}
+
+#[test]
+fn a_phone_on_its_side_keys_and_map_are_a_picture() {
+    let mut r = phone_on_its_side();
+    r.app.settings.navigator_bar = true;
+    let keys = egui::Id::new(("transport", "keyboard_settings"));
+    r.click_id(keys);
+    (0..30).for_each(|_| r.frame(vec![]));
+    picture(&mut r, "quer_keys");
+}
+
+#[test]
+fn a_phone_on_its_side_rack_is_a_picture() {
+    let mut r = phone_on_its_side();
+    r.app.navigate(Nav::Open(Overlay::Rack(2)));
+    r.frame(vec![]);
+    picture(&mut r, "quer_rack_kommt");
+    (0..24).for_each(|_| r.frame(vec![]));
+    picture(&mut r, "quer_rack");
+    // It goes to the very top, over the head plate, and one whole module fits (owner).
+    let m = crate::metrics::Metrics::new(&r.ctx, r.app.settings.ui_scale);
+    let screen = r.ctx.content_rect();
+    let regions = crate::ui::main_screen::Regions::sized(screen, m.u(2.44), 2.14, &m);
+    let regions = regions.with_head(m.u(1.54)).with_rack(1.0, &m);
+    assert_eq!(regions.rack.top(), screen.top());
+    assert_eq!(regions.rack.bottom(), regions.area.bottom());
+    assert_eq!(regions.editor.right(), regions.rack.left());
+    let one = crate::ui::rack::side_metrics(regions.rack_area(), &m);
+    let card = one.u(crate::panels::BLOCK);
+    assert!(card < regions.rack.height() && card > 0.9 * regions.rack.height());
+    // With effects after it: their signs stand in the column, a tap goes to one.
+    let rack = &mut r.app.song.channels[2].rack;
+    for kind in [3, 32, honeydew_audio::sting::STING] {
+        crate::ui::rack::insert(rack, kind, crate::ui::modules_browser::InsertAt::End);
+    }
+    (0..24).for_each(|_| r.frame(vec![]));
+    picture(&mut r, "quer_rack_effekte");
 }

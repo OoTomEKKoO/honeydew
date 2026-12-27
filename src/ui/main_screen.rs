@@ -563,6 +563,15 @@ impl Regions {
         self.rack.left() < self.area.right() && self.rack.top() < self.area.bottom()
     }
 
+    /// Where the rack may be: the area over the transport; in the housing on a phone on its side up to the top of the screen,
+    /// over the head plate, as a whole module needs that height (owner).
+    pub fn rack_area(&self) -> Rect {
+        match self.head.height() > 0.0 && !crate::metrics::is_portrait(self.screen) {
+            true => self.area.with_min_y(self.screen.top()),
+            false => self.area,
+        }
+    }
+
     /// The share of the area the half open rack covers. In the housing it stands as high as every editor, one module
     /// under its head ([`crate::ui::split::ONE_U`]), with the keys open too, so that nothing jumps from one to the other.
     pub fn rack_half(&self, m: &Metrics) -> f32 {
@@ -587,8 +596,12 @@ impl Regions {
         // In the housing it comes from below on a phone on its side too, in its place at the right (owner: everything comes
         // and goes one way). The view gives way once it stands: until then it goes on under it.
         if !portrait && self.head.height() > 0.0 {
-            let place = crate::ui::rack::rack_rect_over(self.area, 1.0, portrait, half, m);
-            let down = m.round_px((1.0 - open) * self.area.height());
+            let place = crate::ui::rack::side_rect(self.rack_area(), m);
+            // Closed it is all under the edge, to the last pixel.
+            let down = match open <= 0.0 {
+                true => self.area.bottom() - place.top(),
+                false => m.round_px((1.0 - open) * place.height()),
+            };
             let right = match open >= 1.0 {
                 true => place.left().max(self.area.left() + m.u(1.0)),
                 false => self.area.right(),

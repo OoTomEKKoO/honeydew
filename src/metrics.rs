@@ -141,6 +141,17 @@ impl Metrics {
         self.limited
     }
 
+    /// These metrics with `U` `k` times as large, still a whole number of pixels: what is drawn with them is the same thing
+    /// in another size.
+    pub fn scaled(&self, k: f32) -> Self {
+        let u_px = (self.u_px * k).floor().max(1.0);
+        Self {
+            u: u_px / self.ppp,
+            u_px,
+            ..*self
+        }
+    }
+
     /// `n` UI units, in points (`u(1.0)` is `U` itself).
     pub fn u(&self, n: f32) -> f32 {
         n * self.u

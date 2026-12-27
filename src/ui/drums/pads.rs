@@ -181,7 +181,7 @@ fn plate(painter: &Painter, cx: &UiCtx, r: Rect, ink: Color32, lit: f32, chosen:
     pad_name(painter, cx, room, name, gear::ink(cx, strong));
 }
 
-/// A pad as a cap of the housing's metal, with a small lamp under a window in its lane's colour. Struck, it is pressed in
+/// A pad as a cap of the housing's metal, its name in its lane's colour. Struck, it is pressed in
 /// and its light comes up from below; the `chosen` one stands out, its name lit from behind as on every key that is on.
 fn metal_plate(
     painter: &Painter,
@@ -238,30 +238,14 @@ fn metal_plate(
         mesh.add_triangle(0, 2, 3);
         painter.add(eframe::egui::Shape::mesh(mesh));
     }
-    let high = (r.height() * 0.05).clamp(m.u(0.08), m.u(0.13));
-    let lamp = Rect::from_center_size(
-        pos2(
-            r.center().x,
-            r.bottom() - (r.height() * 0.14).clamp(m.u(0.22), m.u(0.5)),
-        ),
-        vec2((r.width() * 0.4).min(m.u(1.2)), high),
-    );
-    painter.rect_filled(lamp.expand(m.t() * 0.7), high, gear::shade(cx, -0.7));
-    if lit > 0.02 {
-        gear::glow(painter, lamp, high / 2.0, m.u(0.16) * lit, ink);
-    }
-    let glass = gear::mix(gear::shade(cx, -0.7), ink, 0.62 + 0.38 * lit);
-    painter.rect_filled(
-        lamp,
-        high / 2.0,
-        gear::mix(glass, Color32::WHITE, 0.25 * lit),
-    );
-    let word = match chosen && !down {
+    // Its lane's colour is in the name, lit from behind as on every key, brighter while it is struck (owner: no lamp).
+    let color = match chosen || lit > 0.0 {
         true => gear::key_ink(cx, Some(ink), 1.0),
-        false => gear::engraved(cx, 0.9),
+        false => gear::mix(gear::ink(cx, 0.85), ink, 0.62),
     };
-    let room = (r.shrink2(vec2(m.u(0.12), m.u(0.1)))).with_max_y(lamp.top() - m.u(0.08));
-    pad_name(painter, cx, room, name, word);
+    let color = gear::mix(color, Color32::WHITE, 0.35 * lit);
+    let room = r.shrink2(vec2(m.u(0.12), m.u(0.1)));
+    pad_name(painter, cx, room, name, color);
 }
 
 /// The pads of `kit` in `rect` (points), `chosen` the row the editor works on. Every finger ([`fingers`]) plays the pad

@@ -392,6 +392,29 @@ fn flow_in(
 /// The rack's width, in U, capped at the area's.
 const RACK_W: f32 = 20.0;
 
+/// The column at the left of a housed rack on a phone on its side, in U of the screen's scale: the modules' signs and the rack's
+/// two keys, which an upright phone has in the rack's head.
+const COLUMN_W: f32 = 1.75;
+/// What one whole module needs in such a rack, in U: the rim, a gap and the card.
+const SIDE_ONE_U: f32 = crate::ui::split::ONE_U - HEADER_HOUSED - 0.5;
+
+/// The scale of a housed rack in the `area` over the plate of a phone on its side: one whole module fits (owner). Never
+/// larger than everything else, and no smaller than a finger can use.
+pub fn side_metrics(area: Rect, m: &Metrics) -> Metrics {
+    let k = area.height() / m.u(SIDE_ONE_U);
+    match k < 1.0 {
+        true => m.scaled(k.max(0.62)),
+        false => *m,
+    }
+}
+
+/// The place of a housed rack at the right of the `area` on a phone on its side: the cards at their scale, the column of
+/// their signs left of them.
+pub fn side_rect(area: Rect, m: &Metrics) -> Rect {
+    let w = (side_metrics(area, m).u(RACK_W) + m.u(COLUMN_W)).min(area.width());
+    area.with_min_x(m.round_px(area.right() - w))
+}
+
 /// The rack over the content `area` (the screen above the keyboard panel), slid in by `open` (0 closed … 1 open). In a
 /// `portrait` window ([`is_portrait`](crate::metrics::is_portrait)) it is a sheet as wide as the area that comes up from its
 /// bottom edge: `open` is the share of the height it covers, and it rests at [`half_place`] too, with the song in view
@@ -508,6 +531,30 @@ impl Chrome {
             menu: keys[0],
             close: Some(keys[1]),
             name: bar.with_max_x(seat.left() - HOUSED_NAME * u),
+        }
+    }
+
+    /// [`Self::housed`] on a phone on its side: `cards` is what the rack leaves right of its `column`, which has the signs
+    /// and the two keys, and no head stands over the cards.
+    fn standing(cards: Rect, column: Rect, m: &Metrics) -> Self {
+        let (ppp, u) = (m.ppp(), m.u_px());
+        let inner = housing::inner(cards / ppp, m) * ppp;
+        let bar = (column.with_min_y(inner.top()))
+            .with_max_y(column.bottom() - 0.16 * u)
+            .shrink2(vec2(0.0, 0.1 * u));
+        let bar =
+            Rect::from_x_y_ranges(bar.left() + 0.2 * u..=bar.right() - 0.02 * u, bar.y_range());
+        let key = bar.width();
+        let close = bar.with_min_y(bar.bottom() - key);
+        let menu = close.translate(vec2(0.0, -key));
+        Self {
+            full: true,
+            margin: inner.left() - cards.left() + 0.07 * u,
+            bar,
+            header_bottom: inner.top(),
+            menu,
+            close: Some(close),
+            name: bar.with_max_y(menu.top() - 0.14 * u),
         }
     }
 
@@ -1796,6 +1843,10 @@ pub struct RackPanel {
     pub sheet: bool,
     /// It stands in the app's housing.
     housed: bool,
+    /// The rack is on a phone on its side; the host sets it.
+    pub on_side: bool,
+    /// The housed rack stands on a phone on its side: the column left of its cards, in device px.
+    beside: Option<Rect>,
     /// The steppers' moves since the last frame: set by the view.
     pub nav_step: i32,
     /// The module with this instance id is to be brought into sight, as a tap on its name does (the mixer's rows).
@@ -2238,7 +2289,15 @@ impl RackPanel {
         // What the cards lie on.
         let contrast = widgets::gear::floor(cx);
         let px = rect * ppp;
-        let rack = Rect::from_min_max(px.min.round(), px.max.round());
+        let whole = Rect::from_min_max(px.min.round(), px.max.round());
+        self.housed = housing::state(ui.ctx()).on;
+        let housed = self.housed;
+        // On a phone on its side the cards have what the column leaves them.
+        let column_w = whole.width() - RACK_W * u;
+        self.beside = (housed && self.on_side)
+            .then(|| whole.with_max_x(whole.left() + column_w.max(1.2 * u).round()));
+        let beside = self.beside;
+        let rack = beside.map_or(whole, |c| whole.with_min_x(c.right()));
         let rect = rack / ppp;
         let mut actions = RackActions::default();
         // Which control the press that is down began on (a card that slides under a scrolling finger is not it).
@@ -2246,16 +2305,15 @@ impl RackPanel {
         self.channel_id = channel.id;
         // The links of the channel's `CCLK`: its bound controls' `Unlink from MIDI CC`.
         panels::set_cc_links(ui.ctx(), links::links(&channel.file.cc_links));
-        self.housed = housing::state(ui.ctx()).on;
-        let housed = self.housed;
-        let chrome_of = move |rack: Rect| match housed {
-            true => Chrome::housed(rack, m),
-            false => Chrome::new(rack, u),
+        let chrome_of = move |rack: Rect| match (housed, beside) {
+            (true, Some(column)) => Chrome::standing(rack, column, m),
+            (true, None) => Chrome::housed(rack, m),
+            (false, _) => Chrome::new(rack, u),
         };
         // What the housing leaves open for the cards.
         let window = (housing::inner(rect, m)).with_min_y(chrome_of(rack).header_bottom / ppp);
         if housed {
-            housing::body(ui.painter(), cx, rect);
+            housing::body(ui.painter(), cx, whole / ppp);
             ui.painter().rect_filled(window, 0.0, contrast);
         } else {
             ui.painter().rect_filled(rect, 0.0, contrast);
@@ -2290,6 +2348,9 @@ impl RackPanel {
                 nav_step: self.nav_step,
                 nav_go: self.nav_go,
                 tab_y: self.tab_y,
+                housed,
+                on_side: self.on_side,
+                beside,
                 ..Self::default()
             };
         }
@@ -2595,7 +2656,7 @@ impl RackPanel {
             })
             .collect();
         if housed {
-            housing::edges(ui.painter(), cx, rect, window, false);
+            housing::edges(ui.painter(), cx, whole / ppp, window, false);
         }
         actions.close = self.chrome(ui, cx, rack, &channel.name, tops.len(), ink, contrast);
         let tabs: Vec<strip::Tab> = (channel.rack.modules.iter().zip(shown))
@@ -3837,15 +3898,19 @@ impl RackPanel {
         if self.covered {
             return None;
         }
-        let (chrome, bar) = match self.housed {
-            true => {
+        let (chrome, bar) = match (self.housed, self.beside) {
+            (true, Some(column)) => {
+                let c = Chrome::standing(rack, column, m);
+                (c, c.name / m.ppp())
+            }
+            (true, None) => {
                 let c = Chrome::housed(rack, m);
                 // The rim is taken as well, and a little of what is over it.
                 let top = rack.top() - 0.3 * m.u_px();
                 let bar = rack.with_min_y(top).with_max_y(c.header_bottom);
                 (c, bar / m.ppp())
             }
-            false => {
+            (false, _) => {
                 let c = Chrome::new(rack, m.u_px());
                 let bar = c.bar / m.ppp();
                 (c, bar)
@@ -3859,26 +3924,35 @@ impl RackPanel {
         }
         if handle.drag_started() {
             let way = handle.total_drag_delta().unwrap_or_default();
-            self.strip.along = way.x.abs() > way.y.abs();
+            self.strip.along = way.x.abs() > way.y.abs() || self.beside.is_some();
         }
         if self.strip.along && (handle.dragged() || handle.drag_stopped()) {
             let area = chrome.name / m.ppp();
             let ctx = ui.ctx();
-            let dx = handle.drag_delta().x;
+            let down = self.beside.is_some();
+            let along = |v: Vec2| if down { v.y } else { v.x };
+            let dx = along(handle.drag_delta());
             let (name, end) = self.strip.slide(area, m, modules, active, dx);
             if name || end {
                 crate::haptics::step(ctx, end);
             }
             if handle.drag_stopped() {
-                let speed = ui.input(|i| i.pointer.velocity().x);
+                let speed = along(ui.input(|i| i.pointer.velocity()));
                 self.strip.let_go(area, m, modules, active, speed);
                 ctx.request_repaint();
             }
             return None;
         }
-        if !self.sheet {
-            return None;
-        }
+        // Beside its column it is taken by its rim alone, and pulled down it goes.
+        let handle = match self.beside {
+            Some(column) => {
+                let whole = rack.union(column) / m.ppp();
+                let rim = whole.with_max_y(whole.top() + m.u(0.7));
+                ui.interact(rim, ui.id().with("rack rim"), Sense::click_and_drag())
+            }
+            None if !self.sheet => return None,
+            None => handle,
+        };
         if handle.drag_stopped() {
             let speed = ui.input(|i| i.pointer.velocity().y);
             return Some(Sheet::Release(speed));
@@ -3909,12 +3983,14 @@ impl RackPanel {
         let (menu, close) = (c.menu / ppp, c.close.unwrap_or(c.menu) / ppp);
         let seat = menu.union(close).expand(m.u(0.04));
         gear::glass(ui.painter(), cx, seat, m.u(0.24));
-        let room = Rect::from_x_y_ranges(
-            strip::seat(m, c.name / ppp, modules).right() + m.u(0.12)..=seat.left() - m.u(0.12),
-            seat.y_range(),
-        );
-        let middle = eframe::egui::Align::Center;
-        crate::ui::step_seq::deck::name_in(ui.painter(), cx, room, name, ink, middle);
+        if self.beside.is_none() {
+            let room = Rect::from_x_y_ranges(
+                strip::seat(m, c.name / ppp, modules).right() + m.u(0.12)..=seat.left() - m.u(0.12),
+                seat.y_range(),
+            );
+            let middle = eframe::egui::Align::Center;
+            crate::ui::step_seq::deck::name_in(ui.painter(), cx, room, name, ink, middle);
+        }
         let key = |rect: Rect, id: &str, icon: IconId, tip: &'static str| {
             let id = ui.id().with(id);
             let response = crate::ui::focus::interact(ui, rect, id, Sense::click());
@@ -3947,7 +4023,11 @@ impl RackPanel {
         let m = cx.m;
         let (ppp, u) = (m.ppp(), m.u_px());
         if self.housed {
-            return self.housed_head(ui, cx, &Chrome::housed(rack, m), (name, modules), ink);
+            let c = match self.beside {
+                Some(column) => Chrome::standing(rack, column, m),
+                None => Chrome::housed(rack, m),
+            };
+            return self.housed_head(ui, cx, &c, (name, modules), ink);
         }
         let c = Chrome::new(rack, u);
         let px = |r: Rect| r / ppp;
