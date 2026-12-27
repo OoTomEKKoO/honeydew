@@ -11,6 +11,8 @@
 //! - Touch-down on a clip makes it the selection, its handles and row hidden until the touch ends. The current clip
 //!   drags at once; another must be held 300 ms first, and a move before then cancels the touch and hides the
 //!   selection (the playlist does not scroll then).
+//! - In the app's look (owner) a tap on a clip only selects it; one on the selected clip brings its keys, and one while they
+//!   show deselects it. Otherwise:
 //! - A tap on a clip makes it the current clip, its track the current track and its channel the keyboard's; it
 //!   deselects a clip that was current and selected already, else selects it. A tap on the current clip released
 //!   < 0.3 s after the previous clip tap selects nothing: it opens the clip's editor, as `Edit` does (a double tap).
@@ -1020,6 +1022,10 @@ impl Clips {
         let clicked = self
             .row
             .show(ui, "clip_button", sel, view, &labels, &app.cx);
+        // A clip just moved is selected too: a tap on it brings the keys.
+        if self.quiet {
+            self.row.last = target.map(|(_, rect, _)| rect);
+        }
         let button = clicked.and_then(|(i, center)| self.act(app, i, center, snap));
         self.follow_drag(ui, app, axis, drag_unit, rows);
         // A handle let go wobbles from the growth it had.
@@ -1247,7 +1253,10 @@ impl Clips {
         self.make_current(app.song, app.selected, r);
         // Current and selected with handles already: the tap deselects. Else it is selected with them (also out of a
         // quiet selection).
-        self.selected = (!(touch.current && touch.shown && touch.prior == Some(r))).then_some(r);
+        // In the app's look its keys come with the second tap, and only a tap while they show deselects.
+        let again = touch.current && touch.shown && touch.prior == Some(r);
+        let keys = !self.row.second_tap || self.row.had();
+        self.selected = (!(again && keys)).then_some(r);
         self.quiet = false;
         None
     }
@@ -4022,6 +4031,10 @@ pub(crate) struct FloatingRow {
     /// Only a tap on what was selected already shows the row; the one that selects does no more than that. A box's release
     /// ([`Self::boxed`]) still shows it.
     pub(crate) second_tap: bool,
+    /// The selection's bounds in the last frame: a press that selects does so before the row sees it.
+    last: Option<Rect>,
+    /// It showed as the finger that is down came.
+    had: bool,
     /// When the row last showed from hidden (input time): its pop-in.
     shown_at: f64,
 }
@@ -4054,6 +4067,14 @@ impl FloatingRow {
         self.drawn
     }
 
+    /// The row showed as the touch that is on, or just ended, came down.
+    fn had(&self) -> bool {
+        match self.press {
+            Some(_) => self.had,
+            None => self.drawn.is_some(),
+        }
+    }
+
     /// The row showed in its last frame.
     pub(crate) fn showing(&self) -> bool {
         self.drawn.is_some()
@@ -4074,8 +4095,17 @@ impl FloatingRow {
             // A scroll or zoom also ends the gesture's claim on the row: its release shows nothing.
             (self.anchor, self.press) = (None, None);
         }
+        if (press.is_some() || release.is_some()) && self.second_tap {
+            eprintln!(
+                "DBG {press:?} {release:?} last {:?} sel {sel:?} press {:?} view {:?}",
+                self.last,
+                self.press,
+                self.view == Some(view)
+            );
+        }
         if press.is_some_and(|p| !self.drawn.is_some_and(|row| row.contains(p))) {
-            self.press = Some(sel);
+            self.had = self.drawn.is_some();
+            self.press = Some(if self.second_tap { self.last } else { sel });
             // Touch-down hides the row; the release may bring it back.
             self.anchor = None;
         }
@@ -4089,6 +4119,7 @@ impl FloatingRow {
         {
             self.anchor = Some(p);
         }
+        self.last = sel;
     }
 
     /// The row of light bubbles ([`bubble_button`]), one per label, over `sel` in `view` (placed by
@@ -5226,6 +5257,42 @@ mod tests {
     /// A tap (press and release in one frame) at `p` with the selection `sel`.
     fn tap(row: &mut FloatingRow, view: GridView, sel: Option<Rect>, p: Pos2) {
         row.track(view, sel, Some(p), Some(p));
+    }
+
+    /// Owner: the first tap on a clip selects it and does no more; its keys come with a tap on what is selected already.
+    #[test]
+    fn with_second_tap_the_tap_that_selects_does_not_show_the_row() {
+        let mut row = FloatingRow {
+            second_tap: true,
+            ..FloatingRow::default()
+        };
+        let at = pos2(420.0, 210.0);
+        // The press finds nothing selected, its release the new selection.
+        row.track(GRID, None, None, None);
+        row.track(GRID, Some(SEL), Some(at), None);
+        row.track(GRID, Some(SEL), None, Some(at));
+        assert_eq!(row.anchor, None, "the first tap");
+        tap(&mut row, GRID, Some(SEL), at);
+        assert_eq!(row.anchor, Some(at), "the second");
+        // Another clip: again only selected.
+        let other = SEL.translate(vec2(180.0, 0.0));
+        row.track(GRID, Some(other), Some(pos2(600.0, 210.0)), None);
+        row.track(GRID, Some(other), None, Some(pos2(600.0, 210.0)));
+        assert_eq!(row.anchor, None);
+    }
+
+    /// Zoomed far out the repeat key goes, instead of standing beside its clip; it never leaves the clip.
+    #[test]
+    fn the_repeat_key_is_inside_its_clip_or_gone() {
+        let m = Metrics::from_pixels_per_point(1.0, DEFAULT_UI_SCALE);
+        for (width, shown) in [(0.3, false), (1.0, false), (1.3, true), (6.0, true)] {
+            let clip = Rect::from_min_size(pos2(100.0, 50.0), vec2(m.u(width), m.u(2.0)));
+            let key = grips(clip, false, true, &m)
+                .into_iter()
+                .find(|g| g.0 == Part::Loop);
+            assert_eq!(key.is_some(), shown, "{width}");
+            assert!(key.is_none_or(|k| clip.contains_rect(k.1)), "{width}");
+        }
     }
 
     #[test]

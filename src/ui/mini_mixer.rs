@@ -67,8 +67,8 @@ const PAN_W: f32 = 1.3;
 const END: f32 = 0.08;
 /// A sub-track's name and slider start here.
 const SUB_X: f32 = 0.6;
-/// The current sub-track's triangle: its height's half and its depth.
-const CURRENT_TRIANGLE: f32 = 0.4;
+/// An automation lane's window, closed and open: its width and height.
+const SIGN: [[f32; 2]; 2] = [[1.36, 0.82], [0.98, 0.66]];
 /// How big the icon is, closed and open.
 const ICON_SCALE: [f32; 2] = [0.72, 0.58];
 
@@ -222,7 +222,24 @@ pub fn show(
             };
         let bar = Rect::from_x_y_ranges(bar_x..=bar_x + m.u(BAR_W), rect.y_range());
         if kind == RowKind::Sub {
-            painter.rect_filled(rect, 0.0, gear::shade(cx, -0.16));
+            // Sunk under its channel's plate, whose edge throws a shadow on it, and tied to it by the colour bar.
+            let (top, bottom) = if is_current {
+                (-0.06, 0.0)
+            } else {
+                (-0.2, -0.12)
+            };
+            let (top, bottom) = (gear::shade(cx, top), gear::shade(cx, bottom));
+            gear::slab(&painter, rect, 0.0, top, bottom);
+            let shadow = rect.with_max_y(rect.top() + m.u(0.09));
+            painter.rect_filled(shadow, 0.0, Color32::from_black_alpha(60));
+            if is_current {
+                let light = Rect::from_x_y_ranges(
+                    bar.right()..=(bar.right() + m.u(1.3)).min(rect.right()),
+                    rect.y_range(),
+                );
+                let clear = Color32::TRANSPARENT;
+                gear::wash(&painter, light, ink.gamma_multiply(0.3), clear);
+            }
             painter.rect_filled(bar, 0.0, ink.gamma_multiply(0.45));
         } else {
             let (top, bottom) = if is_current {
@@ -271,11 +288,6 @@ pub fn show(
                 painter.rect_filled(cap, 0.0, group_ink);
             }
         }
-        if kind == RowKind::Sub && is_current {
-            let (x, y, d) = (rect.left(), rect.center().y, m.u(CURRENT_TRIANGLE));
-            let points = vec![pos2(x, y - d), pos2(x + d, y), pos2(x, y + d)];
-            painter.add(Shape::convex_polygon(points, ink, Stroke::NONE));
-        }
         // The open head's place, whatever the column shows of it yet.
         let head = Rect::from_min_size(rect.min, vec2(m.u(OPEN_W), rect.height()));
         let (upper, _) = lines(head, m);
@@ -284,7 +296,47 @@ pub fn show(
         let muted = kind == RowKind::Primary && toggle_on(ch.params.0[MUTE as usize]);
         let dim = if muted { 0.45 } else { 1.0 };
         let peaks = meter_peaks(col.meters, row.channel);
-        if kind != RowKind::Sub {
+        if kind == RowKind::Sub {
+            let lane = &ch.lanes[row.lane];
+            let closed = rect
+                .with_min_x(bar.right())
+                .with_max_x(rect.left() + m.u(CELL_W));
+            let thin = row.collapsed;
+            // Closed, the name of what it moves stands under its sign.
+            let foot = if thin { 0.0 } else { m.u(0.5) };
+            let closed_at = closed.center() - vec2(0.0, foot / 2.0);
+            let open_at = pos2(rect.left() + m.u(ICON_X), upper.center().y);
+            let at = match thin {
+                true => closed_at,
+                false => closed_at.lerp(open_at, col.open),
+            };
+            let shown = if thin { 1.0 - col.open } else { 1.0 };
+            let mut painter = painter.clone();
+            painter.multiply_opacity(shown);
+            if lane.kind == LaneKind::Automation {
+                let size = |i: usize| vec2(m.u(SIGN[i][0]), m.u(SIGN[i][1]));
+                let size = size(0) + (size(1) - size(0)) * col.open;
+                let high = size.y.min(closed.height() - m.u(0.12)).max(0.0);
+                let window = Rect::from_center_size(at, vec2(size.x, high));
+                lane_sign(&painter, cx, window, ink, is_current);
+            } else {
+                let edge = icon_edge(1.0, m);
+                let room = Rect::from_center_size(at, vec2(edge, edge));
+                let fit = ((closed.height() - foot) / edge).min(ICON_SCALE[1]);
+                draw_icon(&painter, room, row.icon, ink.gamma_multiply(0.8), fit, m);
+            }
+            if !thin && col.open < 1.0 && closed.height() > m.u(1.35) {
+                painter.multiply_opacity(1.0 - col.open);
+                let label = lane.label.split(" : ").next().unwrap_or_default();
+                let y = closed.center().y + m.u(0.52);
+                let room = Rect::from_x_y_ranges(
+                    closed.x_range().shrink(m.u(0.1)),
+                    y - m.u(0.25)..=y + m.u(0.25),
+                );
+                let tone = gear::ink(cx, if is_current { 0.95 } else { 0.7 });
+                gear::label(&painter, cx, room, Align2::CENTER_CENTER, label, 7, tone);
+            }
+        } else {
             // The icon, on its way from the middle of the closed cell to the head of the name's line.
             let closed = rect
                 .with_min_x(bar.right())
@@ -358,7 +410,7 @@ pub fn show(
                 let room = head.with_min_x(x).with_max_x(head.right() - m.u(0.2));
                 gear::label(&painter, cx, room, Align2::LEFT_CENTER, name, 8, tone);
             } else if kind == RowKind::Sub {
-                let x = rect.left() + m.u(SUB_X);
+                let x = rect.left() + m.u(NAME_X + 0.06);
                 let room = Rect::from_x_y_ranges(x..=head.right() - m.u(0.2), upper.y_range());
                 // An automation lane's name is `<Param> : <Module>`: the param first, its module dim after it (or, with
                 // no slider under them, below it), as far as the room goes.
@@ -598,6 +650,44 @@ fn strip(
         if let Some(touch) = Touch::new(target, widgets::signal(ui, id)) {
             out.touch = Some((channel, touch));
         }
+    }
+}
+
+/// The sign of an automation lane (owner: seen at a glance): a small dark window with a lit curve between two studs, as the
+/// lane's clips show theirs.
+fn lane_sign(painter: &egui::Painter, cx: &UiCtx, r: Rect, ink: Color32, on: bool) {
+    let m = cx.m;
+    if r.height() < m.u(0.3) {
+        return;
+    }
+    painter.rect_filled(r.expand(m.t() * 0.6), m.u(0.16), gear::shade(cx, 0.2));
+    gear::glass(painter, cx, r, m.u(0.14));
+    let light = if on {
+        gear::mix(ink, Color32::WHITE, 0.35)
+    } else {
+        ink
+    };
+    let room = r.shrink2(vec2(r.width() * 0.15, r.height() * 0.26));
+    let at = |x: f32| {
+        let v = (1.0 - (x * std::f32::consts::PI).cos()) / 2.0;
+        pos2(
+            egui::lerp(room.x_range(), x),
+            egui::lerp(room.bottom()..=room.top(), v),
+        )
+    };
+    for i in 0..9 {
+        let p = at((i as f32 + 0.5) / 9.0);
+        let bar = Rect::from_x_y_ranges(
+            p.x - m.u(0.02)..=p.x + m.u(0.02),
+            p.y..=r.bottom() - m.u(0.08),
+        );
+        painter.rect_filled(bar, 0.0, ink.gamma_multiply(0.42));
+    }
+    let line: Vec<_> = (0..=16).map(|i| at(i as f32 / 16.0)).collect();
+    painter.add(Shape::line(line, Stroke::new(m.u(0.09), light)));
+    for x in [0.0, 1.0] {
+        painter.circle_filled(at(x), m.u(0.13), gear::shade(cx, -0.6));
+        painter.circle_filled(at(x), m.u(0.1), light);
     }
 }
 

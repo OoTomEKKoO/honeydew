@@ -259,6 +259,19 @@ impl Rig {
             .collect()
     }
 
+    /// The curves drawn: their first point and colour.
+    fn curves(&self) -> Vec<(Pos2, Color32)> {
+        (self.shapes.iter())
+            .filter_map(|s| match &s.shape {
+                Shape::Path(p) if p.points.len() == 17 => match p.stroke.color {
+                    eframe::egui::epaint::ColorMode::Solid(c) => Some((p.points[0], c)),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect()
+    }
+
     fn ink(&self, channel: usize) -> Color32 {
         let theme = theme_by_id(0);
         channel_color(self.song.channels[channel].hue, &theme).to_color32()
@@ -363,8 +376,16 @@ fn the_current_icon_grows_by_its_press_alone() {
 #[test]
 fn controls_and_labels_show_only_in_an_open_head() {
     let rig = Rig::new(false);
-    assert!(rig.texts().is_empty());
-    assert!(rig.circles().is_empty(), "no knob: {:?}", rig.circles());
+    // Closed, only the sub-tracks say what they are of, under their signs.
+    let named = |t: &String| {
+        rig.song.channels[1].lanes[1..]
+            .iter()
+            .any(|l| l.label.starts_with(t.split('.').next().unwrap()))
+    };
+    let texts: Vec<String> = rig.texts().into_iter().map(|t| t.0).collect();
+    assert!(!texts.is_empty() && texts.iter().all(named), "{texts:?}");
+    let knobs = rig.circles().into_iter().filter(|c| c.1 > 0.2 * U);
+    assert_eq!(knobs.count(), 0, "no knob: {:?}", rig.circles());
     let rig = Rig::new(true);
     let texts: Vec<String> = rig.texts().into_iter().map(|t| t.0).collect();
     // The synth's and the drums' keys; the master has its own.
@@ -634,24 +655,28 @@ fn hidden_sub_tracks_show_a_down_triangle_in_the_cell() {
     );
 }
 
+/// An automation lane is seen at a glance: a curve in its channel's colour stands in its head, closed and open, and no other
+/// head has one; the current one's is brighter.
 #[test]
-fn the_current_sub_track_has_a_triangle_pointing_right_in_its_colour() {
-    let mut rig = Rig::new(false);
-    rig.current = (1, 2);
-    rig.frame(vec![]);
-    // Row 3 is lane 2 of the synth.
-    let cy = row(3, 2.0 * U).center().y;
-    assert_eq!(
-        rig.triangles(),
-        [(
-            vec![
-                pos2(0.0, cy - 0.4 * U),
-                pos2(0.4 * U, cy),
-                pos2(0.0, cy + 0.4 * U)
-            ],
-            rig.ink(1)
-        )]
-    );
+fn an_automation_lanes_head_shows_a_curve() {
+    for open in [false, true] {
+        let mut rig = Rig::new(open);
+        let curves = |rig: &Rig| rig.curves();
+        let rest = curves(&rig);
+        let lanes = (rig
+            .song
+            .channels
+            .iter()
+            .flat_map(|c| c.lanes.iter().skip(1)))
+        .filter(|l| l.kind == LaneKind::Automation);
+        assert_eq!(rest.len(), lanes.count(), "{rest:?}");
+        assert!(rest.iter().all(|c| c.1 == rig.ink(1)), "{rest:?}");
+        rig.current = (1, 2);
+        rig.frame(vec![]);
+        let now = curves(&rig);
+        let lit = now.iter().filter(|c| c.1 != rig.ink(1)).count();
+        assert_eq!((now.len(), lit), (rest.len(), 1));
+    }
 }
 
 #[test]

@@ -1312,6 +1312,10 @@ fn automation_clips_and_a_clips_keys_beside_open_heads() {
     }
     settle(&mut r);
     picture(&mut r, "next_automation");
+    r.app.main_screen.column = (1.0, 1.0);
+    settle(&mut r);
+    picture(&mut r, "next_automation_heads");
+    r.app.main_screen.column = (0.0, 0.0);
     let lane = r.app.song.channels[2].lanes.len() - 1;
     let id = r.app.song.channels[2].lanes[lane].clips[0].id;
     r.app.settings.navigator_bar = true;
@@ -1338,6 +1342,11 @@ fn a_clips_keys_show_beside_open_heads() {
         let id = egui::Id::new(("clip", 2usize, 0usize, 1));
         let clip = r.ctx.read_response(id).expect("the clip").rect;
         let at = pos2(clip.left() + 40.0, clip.center().y);
+        // The first tap only selects it (owner); the second brings its keys.
+        r.click(at);
+        settle(&mut r);
+        let none = r.ctx.read_response(egui::Id::new(("clip_button", 0usize)));
+        assert!(none.is_none(), "the first tap");
         r.click(at);
         settle(&mut r);
         let key = |r: &Rig, i: usize| {
@@ -1345,6 +1354,18 @@ fn a_clips_keys_show_beside_open_heads() {
             key.expect("the clip's keys show").rect
         };
         let (first, last) = (key(&r, 0), key(&r, 5));
+        // A tap while they show deselects the clip; two more bring them back.
+        r.click(at);
+        settle(&mut r);
+        assert!(
+            r.ctx
+                .read_response(egui::Id::new(("clip_button", 0usize)))
+                .is_none()
+        );
+        for _ in 0..2 {
+            r.click(at);
+            settle(&mut r);
+        }
         assert!(
             first.left() >= 0.0 && last.right() <= width,
             "{first:?} {last:?}"
@@ -1357,8 +1378,35 @@ fn a_clips_keys_show_beside_open_heads() {
         if let Some(name) = picture_of {
             r.click(at);
             settle(&mut r);
+            r.click(at);
+            settle(&mut r);
             picture(&mut r, name);
         }
+    }
+}
+
+/// The map stands on the transport, whatever is open over it, and takes its room from what stands above (owner).
+#[test]
+fn the_map_stands_on_the_transport_under_every_editor_and_the_rack() {
+    let mut r = rig();
+    song(&mut r);
+    let settle = |r: &mut Rig| (0..40).for_each(|_| r.frame(vec![]));
+    let map = |r: &Rig| r.ctx.read_response(egui::Id::new("navigator_bar"));
+    settle(&mut r);
+    assert!(map(&r).is_none(), "off");
+    r.app.settings.navigator_bar = true;
+    settle(&mut r);
+    let at = map(&r).expect("the map").rect;
+    for nav in [
+        Nav::Edit(2),
+        Nav::Collapse,
+        Nav::Show(View::Mixer),
+        Nav::Collapse,
+        Nav::Open(Overlay::Rack(2)),
+    ] {
+        r.app.navigate(nav.clone());
+        settle(&mut r);
+        assert_eq!(map(&r).expect("the map").rect, at, "{nav:?}");
     }
 }
 

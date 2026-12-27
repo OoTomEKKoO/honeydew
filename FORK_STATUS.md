@@ -87,6 +87,7 @@ auf die kleinste Stufe springt unten bei Editor und Mixer. (d) Mixer: Hochschnip
 (v) Wunsch Build 6: Die Navigationsleiste (Schalter MAP) sitzt immer fest direkt über der Transportleiste; alles andere schiebt sich darüber und dockt sauber an.
 (w) Wunsch Build 6: Bei starkem Herauszoomen das Loop-Symbol am Clip ausblenden, statt dass es neben den Clip springt.
 (x) Wunsch Build 6: Spurkopf von Automations-Spuren schöner und auf einen Blick erkennbar.
+Stand (27.12.): (i) bis (n) und (p) bis (x) sind im Code fertig und getestet, Bilder an den Besitzer geschickt. Clip-Tippen jetzt: 1. Tipp wählt aus, 2. Tipp öffnet das Menü, 3. Tipp wählt ab, schneller Doppeltipp öffnet den Editor. Offen: (o) Querformat (Frage gestellt), Abspielposition, Sting-Höhe, Notenfeld, Instrument-Auswahl.
 Stand: (a) bis (d) sind im Code behoben und getestet (`Split::housed` legt zwischen den Stufen nach der aktuellen Höhe aus, `MixerState::home` ist
 die Höhe ohne Tasten, der Rahmen unten im Mixer läuft hinter den Transport), noch nicht in einer APK.
 
