@@ -1302,11 +1302,19 @@ fn automation_clips_and_a_clips_keys_beside_open_heads() {
         (3, steps, "Volume"),
     ] {
         let mut lane = Lane::new(LaneKind::Automation);
+        // One of a module's param, one of the track's own.
+        let module = (r.app.song.channels[c].rack.modules)
+            .first()
+            .map_or(0, |i| i.instance_id);
         lane.label = label.into();
         lane.target = Some(AutomationTarget {
-            instance_id: 0,
+            instance_id: if c == 2 { module } else { 0 },
             param: 0,
         });
+        if c == 2 {
+            let label = r.app.song.channels[c].automation_label(lane.target.expect("a target"));
+            lane.label = label.expect("a module's param");
+        }
         lane.add_clip(0, 8.0).events = events;
         r.app.song.channels[c].lanes.push(lane);
     }

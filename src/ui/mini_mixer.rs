@@ -68,7 +68,7 @@ const END: f32 = 0.08;
 /// A sub-track's name and slider start here.
 const SUB_X: f32 = 0.6;
 /// An automation lane's window, closed and open: its width and height.
-const SIGN: [[f32; 2]; 2] = [[1.36, 0.82], [0.98, 0.66]];
+const SIGN: [[f32; 2]; 2] = [[1.36, 0.82], [1.26, 0.76]];
 /// How big the icon is, closed and open.
 const ICON_SCALE: [f32; 2] = [0.72, 0.58];
 
@@ -305,7 +305,13 @@ pub fn show(
             // Closed, the name of what it moves stands under its sign.
             let foot = if thin { 0.0 } else { m.u(0.5) };
             let closed_at = closed.center() - vec2(0.0, foot / 2.0);
-            let open_at = pos2(rect.left() + m.u(ICON_X), upper.center().y);
+            let open_at = match lane.kind {
+                LaneKind::Automation => {
+                    let x = rect.left() + m.u(KEYS_X + 0.06 + SIGN[1][0] / 2.0);
+                    pos2(x, sign_line(lane, head, m).center().y)
+                }
+                _ => pos2(rect.left() + m.u(ICON_X), upper.center().y),
+            };
             let at = match thin {
                 true => closed_at,
                 false => closed_at.lerp(open_at, col.open),
@@ -410,11 +416,20 @@ pub fn show(
                 let room = head.with_min_x(x).with_max_x(head.right() - m.u(0.2));
                 gear::label(&painter, cx, room, Align2::LEFT_CENTER, name, 8, tone);
             } else if kind == RowKind::Sub {
-                let x = rect.left() + m.u(NAME_X + 0.06);
-                let room = Rect::from_x_y_ranges(x..=head.right() - m.u(0.2), upper.y_range());
-                // An automation lane's name is `<Param> : <Module>`: the param first, its module dim after it (or, with
-                // no slider under them, below it), as far as the room goes.
-                match name.split_once(" : ") {
+                let lane = &ch.lanes[row.lane];
+                let auto = lane.kind == LaneKind::Automation;
+                let (x, y) = match auto {
+                    true => (
+                        KEYS_X + SIGN[1][0] + 0.2,
+                        sign_line(lane, head, m).y_range(),
+                    ),
+                    false => (NAME_X + 0.06, upper.y_range()),
+                };
+                let room = Rect::from_x_y_ranges(rect.left() + m.u(x)..=head.right() - m.u(0.2), y);
+                // An automation lane's name is `<Param> : <Module>`: the param first, its module dim below it. One that
+                // moves the track itself (its volume, its pan) names the track there (owner).
+                let of_track = || auto.then(|| (name, display_name(&ch.name, ch.kind)));
+                match name.split_once(" : ").or_else(of_track) {
                     Some((param, module)) => {
                         let (first, second) = room.split_top_bottom_at_fraction(0.52);
                         gear::label(&painter, cx, first, Align2::LEFT_CENTER, param, 8, tone);
@@ -688,6 +703,21 @@ fn lane_sign(painter: &egui::Painter, cx: &UiCtx, r: Rect, ink: Color32, on: boo
     for x in [0.0, 1.0] {
         painter.circle_filled(at(x), m.u(0.13), gear::shade(cx, -0.6));
         painter.circle_filled(at(x), m.u(0.1), light);
+    }
+}
+
+/// Where an open automation lane's sign and its two lines of text stand: over its slider, or without one in the middle of the
+/// head, not at its top (owner).
+fn sign_line(lane: &crate::song::Lane, head: Rect, m: &Metrics) -> Rect {
+    let slides = lane.target.is_some_and(|t| t.instance_id != 0);
+    let (upper, _) = lines(head, m);
+    let h = m.u(1.0).min(head.height());
+    match slides {
+        true => {
+            let at = upper.center() + vec2(0.0, m.u(0.06));
+            Rect::from_center_size(at, vec2(upper.width(), h.min(m.u(0.94))))
+        }
+        false => Rect::from_center_size(head.center(), vec2(head.width(), h)),
     }
 }
 
