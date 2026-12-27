@@ -430,13 +430,13 @@ fn draw(ui: &Ui, cx: &UiCtx, layout: &Layout, view: &View, module: &ModuleInstan
         let gap = (rh * 0.05).min(0.35 * m.t());
         let plate = row.shrink2(vec2(0.0, gap));
         let tone = match (root, black) {
-            (true, _) => 0.2,
-            (_, true) => -0.14,
-            _ => 0.04,
+            (true, _) => -0.1,
+            (_, true) => -0.32,
+            _ => -0.23,
         };
         inside.rect_filled(plate, 0.0, gear::pane(cx, tone));
         let edge = plate.with_max_y(plate.top() + 0.3 * m.t());
-        inside.rect_filled(edge, 0.0, text(0.08));
+        inside.rect_filled(edge, 0.0, text(0.05));
         // Named where there is room for a name: every row, or only the roots, over the thin rows above them.
         let room = if root && rh < m.u(0.45) {
             Rect::from_x_y_ranges(cap.x_range(), cap.bottom() - m.u(0.5)..=cap.bottom())
@@ -462,7 +462,7 @@ fn draw(ui: &Ui, cx: &UiCtx, layout: &Layout, view: &View, module: &ModuleInstan
     for beat in (1..s::STEPS / 4).step_by(2) {
         let x = grid.left() + beat as f32 * 4.0 * w;
         let band = Rect::from_x_y_ranges(x..=x + 4.0 * w, grid.y_range());
-        painter.rect_filled(band, 0.0, Color32::from_white_alpha(10));
+        painter.rect_filled(band, 0.0, Color32::from_white_alpha(5));
     }
     for i in 0..=s::STEPS {
         let x = grid.left() + i as f32 * w;
@@ -481,8 +481,9 @@ fn draw(ui: &Ui, cx: &UiCtx, layout: &Layout, view: &View, module: &ModuleInstan
     }
 
     let high = m.u(0.3).max(rh * 0.76);
-    let dark = gear::mix(ink, Color32::BLACK, 0.4);
-    let light = ink;
+    // Bright on the dark field; the accented ones brighter still.
+    let dark = gear::mix(ink, Color32::BLACK, 0.12);
+    let light = gear::mix(ink, Color32::WHITE, 0.32);
     let colour = |i: usize| if pattern[i].accent { light } else { dark };
     let y = |i: usize| layout.y(f32::from(pattern[i].degree));
     // The slides lie under the notes, so that they grow out of one and melt into the next.
@@ -516,7 +517,7 @@ fn draw(ui: &Ui, cx: &UiCtx, layout: &Layout, view: &View, module: &ModuleInstan
         let sounds = playing.is_some_and(|(step, _)| (from..=to).contains(&step));
         let touched = held.is_some_and(|(step, _)| step == from);
         let face = if sounds || touched {
-            gear::mix(ink, Color32::WHITE, 0.3)
+            gear::mix(ink, Color32::WHITE, 0.6)
         } else {
             colour(from)
         };
@@ -562,7 +563,7 @@ fn draw(ui: &Ui, cx: &UiCtx, layout: &Layout, view: &View, module: &ModuleInstan
             let on = marked(pattern, ties, strip, i);
             // A flat key as the drum editor's steps, deeper where the step rests.
             let lift = if i / 4 % 2 == 1 { 0.08 } else { 0.0 };
-            let quiet = if pattern[i].rest { -0.22 } else { 0.04 + lift };
+            let quiet = if pattern[i].rest { -0.32 } else { -0.16 + lift };
             painter.rect_filled(cell, m.u(0.06), gear::pane(cx, quiet));
             let lit = cell.x_range().shrink(m.u(0.06));
             let edge = Rect::from_x_y_ranges(lit, cell.top()..=cell.top() + 0.3 * m.t());

@@ -1807,8 +1807,16 @@ impl SidePanel {
                 // The module lists' coloured rows are a little smaller; the sample lists keep the full row font (owner, 12.12.).
                 let compact = chrome.chips.is_empty() && rows.iter().any(|r| r.accent.is_some());
                 // Where each row starts and how tall it is: tiles are taller, and two of them share a line.
+                let draft = deck::TILE_DRAFT.get();
+                let cols = if decked && draft == 3 { 3 } else { 2 };
+                let nth = |i: usize| {
+                    (rows[..i].iter())
+                        .filter(|r| matches!(r.kind, RowKind::Tile(..)))
+                        .count()
+                };
+                let places: Vec<usize> = (0..rows.len()).map(nth).collect();
                 let tile_h = match decked {
-                    true => m.round_px(m.u(deck::TILE)),
+                    true => m.round_px(m.u(if cols == 3 { 2.95 } else { deck::TILE })),
                     false => m.round_px(row_h * TILE_H),
                 };
                 let mut tops = Vec::with_capacity(rows.len());
@@ -1832,7 +1840,7 @@ impl SidePanel {
                     list = list.shrink(m.u(0.05));
                 }
                 let row_h = if decked { m.u(deck::SOUND) } else { row_h };
-                for row in &rows {
+                for (i, row) in rows.iter().enumerate() {
                     match row.kind {
                         RowKind::Drawer(_, place) => {
                             let h = m.round_px(m.u(deck::DRAWER));
@@ -1854,9 +1862,9 @@ impl SidePanel {
                                 content_h += h;
                             }
                         }
-                        RowKind::Tile(_, right) => {
+                        RowKind::Tile(..) => {
                             heights.push(tile_h);
-                            if right {
+                            if places[i] % cols > 0 {
                                 tops.push(tops.last().copied().unwrap_or(0.0));
                             } else {
                                 tops.push(content_h);
@@ -1992,7 +2000,8 @@ impl SidePanel {
                         let whole = match row.kind {
                             RowKind::Drawer(_, 0) => at(i).with_max_y(at(i).bottom() - m.u(0.3)),
                             RowKind::Drawer(..) | RowKind::Section => continue,
-                            RowKind::Tile(..) | RowKind::Key(..) => continue,
+                            RowKind::Key(..) => continue,
+                            RowKind::Tile(..) if draft == 0 => continue,
                             _ => at(i),
                         };
                         let follows = i > 0
@@ -2156,6 +2165,40 @@ impl SidePanel {
                                 vec2(w, rect.height() - gap),
                             );
                             let color = row.accent.unwrap_or(text);
+                            if decked && draft > 0 {
+                                let w = rect.width() / cols as f32;
+                                let x = rect.left() + (places[i] % cols) as f32 * w;
+                                let tile = Rect::from_min_size(
+                                    pos2(x, rect.top()),
+                                    vec2(w, rect.height()),
+                                );
+                                let response = crate::ui::focus::interact(
+                                    ui,
+                                    tile.intersect(list),
+                                    id.with(("tile", i)),
+                                    Sense::click(),
+                                );
+                                let count = match row.mark {
+                                    Some(Mark::Ext(count)) => Some(count),
+                                    _ => None,
+                                };
+                                let shown = look::Tile {
+                                    sign: row.sign,
+                                    name: row.name,
+                                    sub: row.sub,
+                                    count,
+                                    folder: row.folder,
+                                    color: row.accent.unwrap_or(look::STAR),
+                                    down: response.is_pointer_button_down_on(),
+                                };
+                                let at = (places[i] % cols, places[i] / cols);
+                                deck::tile(&painter, cx, tile, &shown, draft, at);
+                                if response.clicked() {
+                                    crate::haptics::fine(ui.ctx());
+                                    click = Some(PanelClick::Row(pick));
+                                }
+                                continue;
+                            }
                             if gear {
                                 let gap = m.u(0.2);
                                 let edge = if decked { 0.0 } else { m.u(look::EDGE) };

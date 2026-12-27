@@ -3812,7 +3812,7 @@ fn group_previews(
                 let r = crate::ui::clips::clip_rect(clip, rect, axis);
                 let bar = Rect::from_x_y_ranges(r.x_range(), top + gap..=bottom - gap);
                 if small {
-                    crate::ui::clips::paint_small(&painter, &app.cx, (l, clip), *hue, bar, axis);
+                    crate::ui::clips::paint_small(&painter, &app.cx, clip, *hue, bar);
                     continue;
                 }
                 painter.rect_filled(bar, h * 0.25, ink.gamma_multiply(0.85));

@@ -2672,15 +2672,8 @@ fn paint_clip(
 }
 
 /// A clip of a folded group's member in `b`, a small one of [`paint_clip`]'s: its body, a slim head in its colour with the
-/// light on its edge, and where there is room its notes.
-pub(crate) fn paint_small(
-    painter: &Painter,
-    cx: &UiCtx,
-    (lane, clip): (&Lane, &Clip),
-    hue: f32,
-    b: Rect,
-    axis: TimeAxis,
-) {
+/// light on its edge, and no notes (owner: quieter).
+pub(crate) fn paint_small(painter: &Painter, cx: &UiCtx, clip: &Clip, hue: f32, b: Rect) {
     let (theme, m) = (cx.theme, cx.m);
     let px = 1.0 / m.ppp();
     let color = channel_color(hue, theme);
@@ -2710,15 +2703,6 @@ pub(crate) fn paint_small(
     painter.rect_filled(head, corners, ink);
     let shine = head.with_max_y(head.top() + 1.5 * px);
     painter.rect_filled(shine, corners, Color32::from_white_alpha(46));
-    let area = b.with_min_y(head.bottom()).shrink2(vec2(0.0, 1.5 * px));
-    if area.height() < m.u(0.16) {
-        return;
-    }
-    let (_, stops) = tint(theme, color);
-    let steps = lane.kind == LaneKind::Drums && lane.grid == DrumGrid::Steps;
-    let ink = |velocity: u8| sample(&stops, f32::from(velocity) / 255.0).to_color32();
-    let inside = painter.with_clip_rect(painter.clip_rect().intersect(b));
-    notes(&inside, clip, steps, area, axis, ink, m);
 }
 
 /// The current clip's frame F around its clip box `b`: grown 1.5t on every side, its corners r + 1.5t, and its α a

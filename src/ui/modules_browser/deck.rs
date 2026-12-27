@@ -649,6 +649,81 @@ pub(super) fn sound(painter: &Painter, cx: &UiCtx, rect: Rect, row: &Sound) {
     }
 }
 
+thread_local! {
+    /// Which draft of the tiles is shown, while the owner chooses.
+    pub(crate) static TILE_DRAFT: std::cell::Cell<u8> = const { std::cell::Cell::new(2) };
+}
+
+/// A category on the start page of the modules.
+pub(super) fn tile(
+    painter: &Painter,
+    cx: &UiCtx,
+    r: Rect,
+    tile: &super::look::Tile,
+    draft: u8,
+    (col, line): (usize, usize),
+) {
+    let m = cx.m;
+    let left = Align2::LEFT_CENTER;
+    let hair = Stroke::new(m.t() * 0.4, gear::ink(cx, 0.12));
+    let metal = draft == 2;
+    let face = r.shrink(m.u(0.07));
+    if metal {
+        gear::front(painter, cx, face, m.u(0.14));
+        if tile.down {
+            painter.rect_filled(face, m.u(0.14), gear::ink(cx, 0.07));
+        }
+    } else {
+        if col > 0 {
+            painter.vline(r.left(), r.y_range().shrink(m.u(0.35)), hair);
+        }
+        if line > 0 {
+            painter.hline(r.x_range().shrink(m.u(0.35)), r.top(), hair);
+        }
+        if tile.down {
+            gear::raised(painter, cx, face, None);
+        }
+    }
+    let ink = |t: f32| match metal {
+        true => gear::engraved(cx, t),
+        false => gear::ink(cx, t),
+    };
+    if draft == 3 {
+        let side = m.u(1.5);
+        let seat = Rect::from_center_size(
+            pos2(r.center().x, r.top() + 0.4 * r.height()),
+            Vec2::splat(side),
+        );
+        if let Some(sign) = tile.sign {
+            glyph::paint_in(painter, cx, (seat, side), sign, tile.color);
+        }
+        let room = Rect::from_min_max(pos2(r.left() + m.u(0.1), seat.bottom()), r.max)
+            .with_max_y(r.bottom() - m.u(0.2));
+        let word = tile.name.to_uppercase();
+        gear::label(painter, cx, room, Align2::CENTER_CENTER, &word, 8, ink(0.9));
+        return;
+    }
+    let side = m.u(1.3);
+    let at = pos2(r.left() + m.u(0.45) + side / 2.0, r.center().y);
+    let seat = Rect::from_center_size(at, Vec2::splat(side));
+    if metal {
+        gear::glass(painter, cx, seat.expand(m.u(0.06)), m.u(0.16));
+    }
+    if let Some(sign) = tile.sign {
+        let size = if metal { m.u(1.05) } else { side };
+        glyph::paint_in(painter, cx, (seat, size), sign, tile.color);
+    }
+    let mut room = Rect::from_min_max(
+        pos2(seat.right() + m.u(0.4), r.top()),
+        pos2(r.right() - m.u(0.45), r.bottom()),
+    );
+    if let Some(count) = tile.count {
+        gear::label(painter, cx, room, Align2::RIGHT_CENTER, count, 7, ink(0.5));
+        room.max.x -= m.u(0.9);
+    }
+    gear::label(painter, cx, room, left, tile.name, 10, ink(0.95));
+}
+
 /// One of the `of` keys side by side in the trough of `row`, the `place`th: a way into another list.
 pub(super) fn key_rect(row: Rect, (place, of): (u8, u8), m: &Metrics) -> Rect {
     let trough = key_trough(row, m);
