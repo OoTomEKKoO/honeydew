@@ -825,16 +825,14 @@ pub(super) fn slider(
     let x = |f: f32| track.left() + f * track.width();
     let (from, to) = (rest.min(v), rest.max(v));
     let mark = |f: f32, color: Color32| {
-        painter.line_segment(
-            [pos2(x(f), line - 3.2 * t), pos2(x(f), line - 2.0 * t)],
-            Stroke::new(t * 0.5, color),
-        );
+        let ends = [pos2(x(f), line - 3.2 * t), pos2(x(f), line - 2.0 * t)];
+        lit_line(painter, cx, ends, Stroke::new(t * 0.5, color));
     };
     let span = c.modulation.as_ref().map(|m| (reach(m, v), m.color));
     for k in (0..=10).filter(|_| !c.own_scale) {
         let f = k as f32 / 10.0;
         let on = !idle && f >= from - 1e-3 && f <= to + 1e-3;
-        mark(f, if on { c.channel } else { ink(cx, 0.22) });
+        mark(f, if on { c.channel } else { shade(cx, -0.6) });
     }
     painter.rect_filled(track, t, shade(cx, -0.6));
     if !idle {
@@ -851,21 +849,9 @@ pub(super) fn slider(
         }
     }
     let held = primary_down_on(ui, &response) || hovered(ui, &response);
-    let size = vec2(m.u(0.42), m.u(if held { 0.72 } else { 0.64 }));
+    let size = vec2(m.u(0.5), m.u(0.74));
     let cap = Rect::from_center_size(pos2(x(v), line), size);
-    painter.rect_filled(
-        cap.translate(vec2(0.0, t * 0.6)),
-        t,
-        Color32::from_black_alpha(90),
-    );
-    slab(painter, cap, t, shade(cx, 0.45), shade(cx, -0.2));
-    painter.line_segment(
-        [
-            cap.center_top() + vec2(0.0, 1.4 * t),
-            cap.center_bottom() - vec2(0.0, 1.4 * t),
-        ],
-        Stroke::new(t * 0.6, ink(cx, 1.0)),
-    );
+    cap_face(painter, cx, cap, c.channel, held);
     response
 }
 
@@ -891,14 +877,14 @@ pub(super) fn paint_fader(
         let color = if on {
             c.channel.gamma_multiply(live)
         } else {
-            ink(cx, 0.2)
+            shade(cx, -0.6)
         };
         for side in [-1.0, 1.0] {
             let line = [
                 pos2(x + side * 2.2 * t, y(f)),
                 pos2(x + side * 3.6 * t, y(f)),
             ];
-            painter.line_segment(line, Stroke::new(t * 0.5, color));
+            lit_line(painter, cx, line, Stroke::new(t * 0.5, color));
         }
     }
     let groove = Rect::from_x_y_ranges(x - t..=x + t, track.y_range());
@@ -922,21 +908,9 @@ pub(super) fn paint_fader(
         }
     }
     let held = primary_down_on(ui, response) || hovered(ui, response);
-    let size = vec2(m.u(if held { 0.8 } else { 0.72 }), m.u(0.4));
+    let size = vec2(m.u(0.82), m.u(0.5));
     let cap = Rect::from_center_size(pos2(x, y(v)), size);
-    painter.rect_filled(
-        cap.translate(vec2(0.0, t * 0.8)),
-        t,
-        Color32::from_black_alpha(90),
-    );
-    slab(painter, cap, t, shade(cx, 0.45), shade(cx, -0.2));
-    painter.line_segment(
-        [
-            cap.left_center() + vec2(1.4 * t, 0.0),
-            cap.right_center() - vec2(1.4 * t, 0.0),
-        ],
-        Stroke::new(t * 0.6, ink(cx, live)),
-    );
+    cap_face(painter, cx, cap, c.channel.gamma_multiply(live), held);
 }
 
 /// A key on its own: raised and lit from behind while it is on, else flat in its dark seat.
@@ -1353,7 +1327,9 @@ fn cap_face(painter: &Painter, cx: &UiCtx, cap: Rect, line: Color32, held: bool)
             painter.vline(x, y, Stroke::new(t * 0.35, Color32::from_black_alpha(95)));
         }
         let y = cap.y_range().shrink(cap.height() * 0.08);
-        painter.vline(cap.center().x, y, Stroke::new(t * 0.8, line));
+        let x = cap.center().x;
+        let ends = [pos2(x, y.min), pos2(x, y.max)];
+        lit_line(painter, cx, ends, Stroke::new(t * 0.8, line));
         return;
     }
     // Its two sides fall away from the ridge in its middle.
@@ -1366,13 +1342,31 @@ fn cap_face(painter: &Painter, cx: &UiCtx, cap: Rect, line: Color32, held: bool)
         slab(painter, part, 0.0, tones.0, tones.1);
     }
     sheen(painter, cap.x_range().shrink(r), cap.top(), t * 0.5, 90);
-    for k in [-2.0, -1.0, 1.0, 2.0] {
-        let y = cap.center().y + k * m.u(0.21);
+    // A small cap has room for one ridge at each side of its light.
+    let small = cap.height() < m.u(0.9);
+    let (step, ridges) = match small {
+        true => (0.26 * cap.height(), &[-1.0, 1.0][..]),
+        false => (m.u(0.21), &[-2.0, -1.0, 1.0, 2.0][..]),
+    };
+    for k in ridges {
+        let y = cap.center().y + k * step;
         let x = cap.x_range().shrink(m.u(0.17));
         painter.hline(x, y, Stroke::new(t * 0.35, Color32::from_black_alpha(95)));
     }
     let x = cap.x_range().shrink(m.u(0.08));
-    painter.hline(x, cap.center().y, Stroke::new(t * 0.9, line));
+    let y = cap.center().y;
+    let ends = [pos2(x.min, y), pos2(x.max, y)];
+    lit_line(painter, cx, ends, Stroke::new(t * 0.9, line));
+}
+
+/// A line of light in the metal. On light metal it shines out of a slot as dark as a fader's track, or it would turn dark
+/// itself ([`crate::ui::contrast`]).
+fn lit_line(painter: &Painter, cx: &UiCtx, ends: [Pos2; 2], light: Stroke) {
+    if crate::ui::contrast::on_light() {
+        let slot = Rect::from_two_pos(ends[0], ends[1]).expand(light.width / 2.0 + cx.m.t() * 0.3);
+        painter.rect_filled(slot, 0.0, shade(cx, -0.75));
+    }
+    painter.line_segment(ends, light);
 }
 
 /// A mixer fader's cap in U, wide and high.

@@ -2,10 +2,10 @@
 //! selected row, and nothing that opens or slides about.
 //!
 //! - `SAMPLE`: the row's sound, drawn by the host ([`crate::ui::drums::show_sample`]) in [`Deck::sample`].
-//! - `GROOVE`: the pattern's tools, each at its own fixed place: `EUCLID`, `RANDOM`, the row's own length and offset, the
-//!   shift keys and the dice. The fields that set a pattern write it live while a finger holds them, as one undo step.
+//! - `GROOVE`: the pattern's tools, one a row: its name, what it is set to and the keys that do it: `EUCLID`, `RANDOM`,
+//!   the row's own length and offset with the shift keys, and the swing. The fields that set a pattern write it live while a finger holds them, as one undo step.
 //! - `VALUES`: the row's velocities, pans, pitches, repeats or chances as bars exactly under the grid's columns
-//!   ([`super::StepSeqView::graph_lane`]).
+//!   ([`super::StepSeqView::graph_lane`]), over the dice that moves them by chance.
 //!
 //! A tap on the tab that is shown folds the block down to its tabs, and up again; a low window starts with it folded.
 //! While the editor is pulled lower the block gives way in stages, and its knobs keep their size: first the picture over
@@ -17,10 +17,11 @@
 use eframe::egui::{Align2, Color32, Id, Rangef, Rect, Sense, Ui, pos2, vec2};
 
 use super::{StepAction, edit};
+use crate::icons::{IconId, draw_icon};
 use crate::metrics::Metrics;
 use crate::song::{Clip, TimeSig};
 use crate::ui::graph_lane::{self, Prop};
-use crate::ui::widgets::{self, Bar, Button, Control, ItemList, gear, item_list_index};
+use crate::ui::widgets::{self, Bar, Control, ItemList, gear, item_list_index};
 use crate::ui::{UiCtx, housing};
 
 /// The tabs' bar and the page under it, in U; the page takes at most [`SHARE`] of a lower editor.
@@ -39,6 +40,12 @@ const SIDE_PADS: f32 = 2.6;
 pub(crate) const SIDE_KEYS: f32 = 6.2;
 /// An editor lower than this starts with the page folded, in U.
 const LOW: f32 = 19.0;
+/// The groove page's names and where its keys start, as shares of its width; a trough of keys, and the dice's row under
+/// the values, in U.
+const NAMES_W: f32 = 0.135;
+const KEYS_X: f32 = 0.63;
+const TOOL_H: f32 = 1.55;
+pub(super) const DICE_H: f32 = 1.75;
 /// The longest a pad's own length goes.
 pub(crate) const MAX_LEN: usize = 64;
 
@@ -455,98 +462,87 @@ impl Deck {
         let has_clip = clip.is_some();
         let span = clip.map_or((16, 0), |c| edit::lane_span(c, pad, sig));
         let (len, offset) = self.pending.unwrap_or(span);
-        let area = page.shrink2(vec2(m.u(0.25), m.u(0.2)));
-        let (w, h) = (area.width() / 4.0, area.height() / 4.0);
-        // A cell from column `c`, `n` columns wide, in row `r`.
-        let cell = |c: f32, n: f32, r: f32| {
-            Rect::from_min_size(
-                pos2(area.left() + c * w, area.top() + r * h),
-                vec2(n * w, h),
-            )
+        let area = page.shrink2(vec2(m.u(0.3), m.u(0.15)));
+        let h = area.height() / 4.0;
+        // A tool a row: its name in the metal, what it is set to, and at the right the keys that do it.
+        let row = |r: usize| {
+            let top = area.top() + r as f32 * h;
+            Rect::from_x_y_ranges(area.x_range(), top..=top + h)
         };
+        let at = |f: f32| area.left() + f * area.width();
+        let (names, middle, right) = (at(NAMES_W), at((NAMES_W + KEYS_X) / 2.0), at(KEYS_X));
+        let cells = |r: usize| {
+            let row = row(r);
+            [
+                row.with_min_x(names).with_max_x(middle),
+                row.with_min_x(middle).with_max_x(right - m.u(0.1)),
+            ]
+        };
+        for (r, name) in ["EUCLID", "RANDOM", "LANE", "FEEL"].into_iter().enumerate() {
+            let row = row(r);
+            if r > 0 {
+                gear::joint(ui.painter(), cx, row.x_range(), row.top());
+            }
+            let ink = gear::engraved(cx, 0.8);
+            let room = row.with_max_x(names).with_min_x(row.left() + m.u(0.1));
+            gear::label(ui.painter(), cx, room, Align2::LEFT_CENTER, name, 9, ink);
+        }
         let mut action = None;
         let fields = [
-            (Field::Hit, "EUCLID HIT", cell(0.0, 1.0, 0.0)),
-            (Field::Rot, "EUCLID ROT", cell(1.0, 1.0, 0.0)),
-            (Field::Density, "RND DENSITY", cell(0.0, 1.0, 1.0)),
-            (Field::Vary, "RND VARY", cell(1.0, 1.0, 1.0)),
-            (Field::Len, "LANE LEN", cell(0.0, 1.0, 2.0)),
-            (Field::Offset, "LANE OFS", cell(1.0, 1.0, 2.0)),
-            (Field::Amount, "DICE AMOUNT", cell(0.0, 2.0, 3.0)),
+            (Field::Hit, "HITS", 0, 0),
+            (Field::Rot, "ROTATE", 0, 1),
+            (Field::Density, "DENSITY", 1, 0),
+            (Field::Vary, "VARY", 1, 1),
+            (Field::Len, "LENGTH", 2, 0),
+            (Field::Offset, "OFFSET", 2, 1),
         ];
-        for (field, name, rect) in fields {
-            let done = self.field(
-                ui,
-                cx,
-                (field, name, rect),
-                (len, offset),
-                has_clip,
-                pad,
-                ink,
-            );
+        for (field, name, r, c) in fields {
+            let at = (field, name, cells(r)[c]);
+            let done = self.field(ui, cx, at, (len, offset), has_clip, pad, ink);
             action = done.or(action);
         }
-        let dice = match prop {
-            Prop::Velocity => "DICE VEL",
-            Prop::Pan => "DICE PAN",
-            Prop::Pitch => "DICE PITCH",
-            Prop::Repeat => "DICE REPEAT",
-            Prop::Chance => "DICE CHANCE",
-        };
-        let keys = [
-            ("SET", "SET", cell(2.0, 1.0, 0.0)),
-            ("ROLL", "ROLL", cell(2.0, 1.0, 1.0)),
-            ("MUT", "MUTATE", cell(3.0, 1.0, 1.0)),
-            ("<", "<", cell(2.0, 0.5, 2.0)),
-            (">", ">", cell(2.5, 0.5, 2.0)),
-            ("CLR", "CLEAR", cell(3.0, 1.0, 2.0)),
-            ("PROP", dice, cell(2.0, 2.0, 3.0)),
+        let keys: [&[(&str, &str)]; 3] = [
+            &[("SET", "SET")],
+            &[("ROLL", "ROLL"), ("MUT", "MUTATE")],
+            &[("<", "<"), (">", ">"), ("CLR", "CLEAR")],
         ];
-        for (key, text, rect) in keys {
-            let id = Id::new(("drum deck key", key));
-            let high = m.u(1.55).min(rect.height());
-            let rect = Rect::from_center_size(rect.center(), vec2(rect.width() - m.u(0.12), high));
-            let b = Button {
-                gear: true,
-                disabled: !has_clip,
-                font: crate::metrics::FontSize::Pt8,
-                ..Button::new(id, rect, text, false, &cx.theme.colors)
-            };
-            if widgets::button(ui, cx, &b, false).clicked() {
+        for (r, keys) in keys.into_iter().enumerate() {
+            if let Some(key) = tool_keys(ui, cx, row(r).with_min_x(right), keys, has_clip) {
                 action = Some(self.key(key, pad, len, prop));
             }
         }
         // The lane's swing: a window with its value; a tap opens its slider.
-        let at = cell(3.0, 1.0, 0.0);
-        let high = m.u(1.55).min(at.height());
-        let seat = Rect::from_center_size(at.center(), vec2(at.width() - m.u(0.12), high));
+        let high = m.u(TOOL_H).min(h - m.u(0.1));
+        let seat = row(3).with_min_x(names + m.u(0.3));
+        let seat = Rect::from_center_size(seat.center(), vec2(seat.width(), high));
         gear::glass(ui.painter(), cx, seat, m.u(0.2));
-        let (top, bottom) = seat.split_top_bottom_at_fraction(0.46);
+        let words = seat.shrink2(vec2(m.u(0.35), 0.0));
         let value = format!("{:.0} %", swing * 100.0);
-        let center = Align2::CENTER_CENTER;
+        let painter = ui.painter();
         let (quiet, strong) = (gear::ink(cx, 0.6), gear::ink(cx, 1.0));
-        let up = vec2(0.0, m.u(0.08));
-        gear::label(
-            ui.painter(),
-            cx,
-            top.translate(up),
-            center,
-            "SWING",
-            7,
-            quiet,
-        );
-        gear::label(
-            ui.painter(),
-            cx,
-            bottom.translate(-up),
-            center,
-            &value,
-            10,
-            strong,
-        );
+        gear::label(painter, cx, words, Align2::LEFT_CENTER, "SWING", 8, quiet);
+        gear::label(painter, cx, words, Align2::RIGHT_CENTER, &value, 10, strong);
         let tap = ui.interact(seat, Id::new("drum deck swing"), Sense::click());
         self.swing = tap.clicked();
         action
+    }
+
+    /// The dice in `row` under the values: how far it moves them, and the key that throws it over the hits of row `pad`
+    /// in `prop`, the value shown.
+    pub(super) fn dice(
+        &mut self,
+        ui: &mut Ui,
+        cx: &UiCtx,
+        row: Rect,
+        (has_clip, pad, prop): (bool, u8, Prop),
+        ink: Color32,
+    ) -> Option<StepAction> {
+        let row = row.with_max_x(row.right() - cx.m.u(0.3));
+        let key = row.with_min_x(row.right() - (0.36 * row.width()).min(cx.m.u(5.0)));
+        let slider = row.with_max_x(key.left() - cx.m.u(0.1));
+        let amount = (Field::Amount, "AMOUNT", slider);
+        self.field(ui, cx, amount, (1, 0), has_clip, pad, ink);
+        tool_keys(ui, cx, key, &[("PROP", "DICE")], has_clip).map(|k| self.key(k, pad, 1, prop))
     }
 
     /// The edit a key's tap makes on row `pad` of `len` steps.
@@ -694,6 +690,58 @@ impl Deck {
             _ => None,
         }
     }
+}
+
+/// Caps of metal side by side in one trough at `room`, each a (key, word): the key of the one tapped. Dim and dead unless
+/// `live`.
+fn tool_keys(
+    ui: &mut Ui,
+    cx: &UiCtx,
+    room: Rect,
+    keys: &[(&'static str, &str)],
+    live: bool,
+) -> Option<&'static str> {
+    let m = cx.m;
+    let high = m.u(TOOL_H).min(room.height() - m.u(0.1));
+    let trough = Rect::from_center_size(room.center(), vec2(room.width(), high));
+    gear::glass(ui.painter(), cx, trough, m.u(0.22));
+    let (seat, gap) = (trough.shrink(m.u(0.08)), m.u(0.06));
+    let n = keys.len() as f32;
+    let w = (seat.width() - gap * (n - 1.0)) / n;
+    let mut tapped = None;
+    for (k, &(key, word)) in keys.iter().enumerate() {
+        let at = pos2(seat.left() + k as f32 * (w + gap), seat.top());
+        let cap = Rect::from_min_size(at, vec2(w, seat.height()));
+        let sense = if live { Sense::click() } else { Sense::hover() };
+        let response = crate::ui::focus::interact(ui, cap, Id::new(("drum deck key", key)), sense);
+        response.widget_info(|| {
+            eframe::egui::WidgetInfo::labeled(eframe::egui::WidgetType::Button, live, word)
+        });
+        crate::haptics::pressed(ui.ctx(), &response, crate::haptics::Kind::Key);
+        let down = response.is_pointer_button_down_on();
+        let mut painter = ui.painter().clone();
+        gear::seated(&painter, cx, cap, down);
+        if !live {
+            painter.multiply_opacity(0.35);
+        }
+        let ink = match key {
+            "CLR" => crate::ui::sheet::DANGER,
+            _ => gear::engraved(cx, 0.92),
+        };
+        let icon = match key {
+            "<" => Some(IconId::ChevronLeft),
+            ">" => Some(IconId::ChevronRight),
+            _ => None,
+        };
+        match icon {
+            Some(icon) => draw_icon(&painter, cap, icon, ink, 0.8, m),
+            None => gear::label(&painter, cx, cap, Align2::CENTER_CENTER, word, 9, ink),
+        }
+        if response.clicked() {
+            tapped = Some(key);
+        }
+    }
+    tapped
 }
 
 /// The values page's list at the left of `strip` (the first `n` of the drum editor's properties, `item` the shown one, under

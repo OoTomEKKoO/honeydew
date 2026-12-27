@@ -61,6 +61,8 @@ auf die kleinste Stufe springt unten bei Editor und Mixer. (d) Mixer: Hochschnip
 (e) Track Settings (auch Section und Tempo): Tasten rutschten beim Zuziehen über die Transportleiste; behoben und getestet (`sheet::stand` meldet
 `leaving::shown` nur den Teil über dem Transport), noch nicht in einer APK.
 (f) Wunsch Build 6: GROOVE-Seite im Drum-Editor überarbeiten (Tasten echter, logische Aufteilung), DICE auf der Seite VALUES verfügbar machen. Erst PNG.
+   Entwurf 1 gezeigt (27.12., Bilder `drums_groove*`, `drums_values*`): je Werkzeug eine Zeile (EUCLID, RANDOM, LANE, FEEL), Tasten in Mulden, DICE mit AMOUNT
+   von GROOVE nach VALUES gezogen; dabei Punkt 4 (kleine Slider: dunkle/leuchtende Striche, Mixer-Köpfe, app-weit) mit umgesetzt. Wartet auf Rückmeldung.
 Stand: (a) bis (d) sind im Code behoben und getestet (`Split::housed` legt zwischen den Stufen nach der aktuellen Höhe aus, `MixerState::home` ist
 die Höhe ohne Tasten, der Rahmen unten im Mixer läuft hinter den Transport), noch nicht in einer APK.
 

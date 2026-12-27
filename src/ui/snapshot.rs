@@ -26,6 +26,8 @@ const MARGIN: f32 = 24.0;
 const UI_SCALE_PERCENT: u32 = 160;
 /// The theme of the owner's phone (the arc knobs, "Graphite").
 const THEME_ID: u32 = 9;
+/// A theme of light metal.
+const SESSION_GRAY: u32 = 10;
 const BACKGROUND: Color32 = Color32::from_rgb(18, 19, 24);
 const CARD: Color32 = Color32::from_rgb(38, 41, 50);
 const HEADER: Color32 = Color32::from_rgb(236, 90, 40);
@@ -2799,6 +2801,35 @@ fn the_polyrhythm_clip_is_written_as_pictures() {
 /// (7 steps).
 #[test]
 fn the_step_sequencers_pages_are_written_as_pictures() {
+    use crate::ui::step_seq::deck::Page;
+    step_sequencer(&[
+        ("drums_sample", Page::Sample),
+        ("drums_plain", Page::Sample),
+        ("drums_curve", Page::Sample),
+    ]);
+}
+
+/// Its tools and its values, on dark metal.
+#[test]
+fn the_step_sequencers_tools_are_written_as_pictures() {
+    use crate::ui::step_seq::deck::Page;
+    step_sequencer(&[
+        ("drums_groove", Page::Groove),
+        ("drums_values", Page::Values),
+    ]);
+}
+
+/// The same on light metal.
+#[test]
+fn the_step_sequencers_tools_on_light_metal_are_written_as_pictures() {
+    use crate::ui::step_seq::deck::Page;
+    step_sequencer(&[
+        ("drums_groove_light", Page::Groove),
+        ("drums_values_light", Page::Values),
+    ]);
+}
+
+fn step_sequencer(pages: &[(&str, crate::ui::step_seq::deck::Page)]) {
     use crate::song::{ChannelKind, Event, LaneKind, Song};
     let mut song = Song::default();
     song.add_channel(ChannelKind::Drums);
@@ -2828,18 +2859,11 @@ fn the_step_sequencers_pages_are_written_as_pictures() {
     }
     crate::ui::step_seq::edit::set_cycle(clip, 1, 7, 0, crate::song::TimeSig::default());
     let id = clip.id;
-    use crate::ui::step_seq::deck::Page;
     let m = Metrics::from_pixels_per_point(1.0, UI_SCALE_PERCENT);
     let u = m.u_px();
     let (w, h) = ((17.2 * u) as usize, (24.5 * u) as usize);
     let area = Rect::from_min_size(pos2(0.0, 0.0), vec2(w as f32, h as f32));
-    for (name, page) in [
-        ("drums_sample", Page::Sample),
-        ("drums_groove", Page::Groove),
-        ("drums_values", Page::Values),
-        ("drums_plain", Page::Sample),
-        ("drums_curve", Page::Sample),
-    ] {
+    for &(name, page) in pages {
         let mut view = crate::ui::step_seq::StepSeqView::default();
         (view.lane, view.clip, view.selected) = (lane, Some(id), 2);
         (view.deck.on, view.deck.page) = (true, page);
@@ -2892,7 +2916,10 @@ fn the_step_sequencers_pages_are_written_as_pictures() {
         let mut rig = Offscreen::with_app_font();
         rig.ctx.set_pixels_per_point(1.0);
         rig.scale_percent = UI_SCALE_PERCENT;
-        rig.theme_id = THEME_ID;
+        rig.theme_id = match name.ends_with("_light") {
+            true => SESSION_GRAY,
+            false => THEME_ID,
+        };
         rig.screen = area;
         let mut canvas = Canvas::new(w, h);
         for frame in 0..if name == "drums_curve" { 14 } else { 4 } {
@@ -2909,7 +2936,9 @@ fn the_step_sequencers_pages_are_written_as_pictures() {
             };
             let out = rig.full_frame(events, &mut |ui, cx| {
                 let mut child = ui.new_child(egui::UiBuilder::new().max_rect(area));
+                crate::ui::contrast::begin(cx.theme);
                 let _ = view.show(&mut child, cx, &song, 1, &kit);
+                crate::ui::contrast::pass(ui.ctx(), cx.theme);
                 let Some(page) = view.deck.sample else {
                     return;
                 };

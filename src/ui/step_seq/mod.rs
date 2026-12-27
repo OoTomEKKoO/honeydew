@@ -1477,7 +1477,16 @@ impl StepSeqView {
         let graph = match graph_rect {
             Some(strip) => {
                 let color = lane_rgba(pads, self.selected, color);
-                self.graph_lane(ui, cx, strip, &l, clip, (color, sig, loop_beats))
+                let done = self.graph_lane(ui, cx, strip, &l, clip, (color, sig, loop_beats));
+                if self.deck.on {
+                    let foot = strip.bottom()..=strip.bottom() + m.u(deck::DICE_H);
+                    let dice = Rect::from_x_y_ranges(strip.x_range(), foot);
+                    let pad = u8::try_from(self.selected).unwrap_or(0);
+                    let prop = graph_lane::DRUM_PROPS[self.graph.item];
+                    let ink = color.to_color32();
+                    tool = (self.deck).dice(ui, cx, dice, (clip.is_some(), pad, prop), ink);
+                }
+                done
             }
             None => {
                 (self.graph_drag.take()).and_then(|(_, sent)| sent.then_some(StepAction::GraphEnd))
@@ -1645,7 +1654,12 @@ impl StepSeqView {
     /// or without the block the graph lane.
     pub(crate) fn split(&self, rect: Rect, m: &Metrics) -> (Rect, Option<Rect>) {
         match self.deck.split(rect, m) {
-            Some(split) => (split.above, self.deck.values(Some(split), m)),
+            Some(split) => {
+                // The dice has its row under the values.
+                let strip = (self.deck.values(Some(split), m))
+                    .map(|r| r.with_max_y(r.bottom() - m.u(deck::DICE_H)));
+                (split.above, strip)
+            }
             None => lane_split(rect, m, &self.graph),
         }
     }

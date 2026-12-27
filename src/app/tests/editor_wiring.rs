@@ -2811,7 +2811,10 @@ fn the_drum_editors_tabs_show_a_page_at_the_bottom_and_fold_it_down() {
     rig.slide_split();
     unfold(&mut rig, Page::Values);
     let values = rig.rect_of(steps("graph"));
-    assert!((PANEL_TOP - 1.5 * U..=PANEL_TOP).contains(&values.bottom()));
+    // The dice stands under the values.
+    let dice = rig.rect_of(egui::Id::new(("drum deck key", "PROP")));
+    assert!(dice.top() >= values.bottom());
+    assert!((PANEL_TOP - 1.5 * U..=PANEL_TOP).contains(&dice.bottom()));
     // The shown page's own tab folds it down, and up again; it slides.
     for shown in [false, true] {
         rig.click(rig.text_center("VALUES"));
