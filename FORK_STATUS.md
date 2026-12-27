@@ -31,6 +31,19 @@ Arbeitsregeln und die Architektur; diese Datei den Stand. Nach jedem Schritt hie
 
 **Umfrage mit Bildern:** Artifact „Feedback zu Build 7“ (Slug `dc5a46c2-b93b-45f6-82e5-a7f4924012d2`, 41 Karten). Antworten lesen: `db_list`, Sammlung `answers` (Dokument-ID = Kartennummer, `pick` yes = Passt, other = Ändern, no = Kaputt, later = Nicht getestet; `extra` Stichworte, `note` Notiz; `_free` = Gesamttext). Danach hier eintragen, Plan abstimmen, erst nach „so bauen“ bauen. CI von Build 7: grün.
 
+**Antworten der Umfrage (27.12., alle 41 beantwortet; 30 Passt, 9 Ändern, 2 Kaputt). Alles nicht Genannte: „Passt“, auch Mixer/Pegel (MASTER-Fader-Hänger damit erledigt), Haptik, Tempo, Knobs, Schriften, Menüs, Querformat.**
+- **KAPUTT, 22 Drum-Editor auf SAMPLE:** öffnet nicht direkt mit der Hüllkurve, funktioniert also noch nicht.
+- **KAPUTT, 23 GROOVE:** Swing macht gar nichts. Bei Lane Length ist noch die alte Optik mit feinem weißem Strich: ans Gehäuse-Thema anpassen. Die schwach angedeuteten Loop-Steps sind schlecht zu sehen: neue, schönere Idee.
+- 13 Sample-Typ: vielleicht „Wavetable“ als Typ mit eigener Farbe.
+- 16 Playhead: der Kopf sieht nicht gut aus („einfach kacke“).
+- 17 Gruppen: Zugehörigkeit nicht eindeutig, alter Farbbalken ist zu viel; gehäusetechnisch sauber, Pfeil eindeutiger, vielleicht in einer Mulde; Tracks eindeutig als zur Gruppe gehörig erkennbar. Mini-Vorschau zugeklappt ist gut.
+- 20 Automation-Editor: Punkte passen nicht zum Theme, mehr von unserer Designsprache. 21 Timeline: ebenfalls weniger Comic.
+- 26 Slices leuchten passt; Griffe ändern, weil Slices sich nicht von Hand verschieben lassen (Punkt 4).
+- 30 Sting: Envelope-Darstellung im Sound-Panel immer noch nicht schön.
+- 31 Wavetable Osc: Table jetzt sehr flach und tief nach hinten, man erkennt nicht mehr alles; generell überdenken, wenn das Modul erweitert/umgebaut wird.
+- 33 Sends: SENDS und Add Module schweben im Rack „im Nichts“, sind aber Metall; optimieren.
+- 38 Drum-Editor quer passt, aber: Sample heruntergepitcht wird länger und läuft hinten aus dem Fenster; mit Reverse wird es dann nicht mehr komplett gezeigt.
+
 ## GEHÄUSE-BUILD 4 (26.12., „so bauen in einer APK“) – ZUERST LESEN
 
 Bilder 88–93 in `prototypes/midi`, alles gebaut. APK: Actions-Lauf 52020436318 (`0f0b056`); Rückmeldung des Besitzers offen.
