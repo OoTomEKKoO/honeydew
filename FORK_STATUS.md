@@ -48,7 +48,7 @@ Zweiter Zusatzwunsch, umgesetzt: Öffnet ein Editor über dem Clip, schiebt er d
 Dritter Zusatzwunsch, umgesetzt: Löschtasten überall mit roter Schrift.
 Vierter Zusatzwunsch, umgesetzt: Auswahlrahmen am Clip bündig und aus Metall (`gear::rim`), Griffe aus demselben Metall.
 
-**Nachtrag des Besitzers (27.12., in denselben Build, die Zwischen-APK testet er nicht):** Playhead aus Metall; Sting in halber Höhe
+**Gesammelt für Build 6 (27.12.; Build 5 wird jetzt doch getestet; erst PNGs, es kommen noch Wünsche dazu, nicht bauen vor „so bauen“):** Playhead aus Metall; Sting in halber Höhe
 genau so hoch wie alle anderen Module, die unterste Knob-Reihe des Sequencers ganz sichtbar; Notenfeld der Piano Roll im Gehäuse-Design wie
 der Drum-Editor; kleine Slider der ganzen App: Striche dunkel (hell wie dunkel), bis zum Stand in Akzentfarbe leuchtend, Köpfe wie im Mixer
 mit Leuchtstrich in der Mitte.
