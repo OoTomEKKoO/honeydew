@@ -563,15 +563,6 @@ impl Regions {
         self.rack.left() < self.area.right() && self.rack.top() < self.area.bottom()
     }
 
-    /// Where the rack may be: the area over the transport; in the housing on a phone on its side up to the top of the screen,
-    /// over the head plate, as a whole module needs that height (owner).
-    pub fn rack_area(&self) -> Rect {
-        match self.head.height() > 0.0 && !crate::metrics::is_portrait(self.screen) {
-            true => self.area.with_min_y(self.screen.top()),
-            false => self.area,
-        }
-    }
-
     /// The share of the area the half open rack covers. In the housing it stands as high as every editor, one module
     /// under its head ([`crate::ui::split::ONE_U`]), with the keys open too, so that nothing jumps from one to the other.
     pub fn rack_half(&self, m: &Metrics) -> f32 {
@@ -596,7 +587,7 @@ impl Regions {
         // In the housing it comes from below on a phone on its side too, in its place at the right (owner: everything comes
         // and goes one way). The view gives way once it stands: until then it goes on under it.
         if !portrait && self.head.height() > 0.0 {
-            let place = crate::ui::rack::side_rect(self.rack_area(), m);
+            let place = crate::ui::rack::side_rect(self.area, m);
             // Closed it is all under the edge, to the last pixel.
             let down = match open <= 0.0 {
                 true => self.area.bottom() - place.top(),
@@ -1054,7 +1045,9 @@ impl MainScreen {
             (app.song.time_sig, row_h, current, self.snap.size),
             &cx,
         );
-        self.paint_loop(ui, app, grid, axis);
+        // The loop goes down to the last row there is, not on through the empty room under it (owner).
+        let last = (top_of(content.rows as f32).min(grid.bottom())).max(grid.top());
+        self.paint_loop(ui, app, grid.with_max_y(last), axis);
         crate::ui::sections::tint(ui, grid, &shown, row_h, axis, &app.song.sections, &cx);
         // Headers sense clicks only, so a drag starting on one still scrolls once it leaves the calm zone. A header keeps
         // its track row's id wherever it shows, so a hold follows its track; the held one is sensed off screen too.
@@ -1835,7 +1828,7 @@ impl MainScreen {
         }
     }
 
-    /// The loop on the `grid`: a breath of its colour from its start to its end, down over the whole playlist, between two
+    /// The loop on the `grid`: a breath of its colour from its start to its end, down over the playlist's rows, between two
     /// dotted lines.
     fn paint_loop(&self, ui: &egui::Ui, app: &AppCtx, grid: Rect, axis: TimeAxis) {
         let Some((start, end)) = app.song.play_loop else {

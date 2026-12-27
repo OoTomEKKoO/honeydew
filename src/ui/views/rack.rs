@@ -303,12 +303,12 @@ pub fn show(
     // In the housing it comes from below on a phone on its side too.
     if state.panel.sheet || app.regions.head.height() > 0.0 {
         // The sheet slides out under the area's bottom edge, not over the transport bar.
-        ui.set_clip_rect(ui.clip_rect().intersect(app.regions.rack_area()));
+        ui.set_clip_rect(ui.clip_rect().intersect(app.regions.area));
     }
     // On its side the phone has it in the size in which one whole module fits.
     state.panel.on_side = !state.panel.sheet && app.regions.head.height() > 0.0;
     let fitted = match state.panel.on_side {
-        true => crate::ui::rack::side_metrics(app.regions.rack_area(), app.cx.m),
+        true => crate::ui::rack::side_metrics(app.regions.area, app.cx.m),
         false => *app.cx.m,
     };
     let cx = UiCtx {
@@ -355,7 +355,7 @@ pub fn show(
     let sheet_closed = actions.sheet.is_some_and(|sheet| {
         let half_open = &mut app.settings.rack_half_open;
         let place = match state.panel.on_side {
-            true => (app.regions.rack_area(), 1.0),
+            true => (app.regions.area, 1.0),
             false => (app.regions.area, app.regions.rack_half(app.cx.m)),
         };
         let housed = app.regions.head.height() > 0.0;

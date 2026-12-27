@@ -1482,15 +1482,17 @@ fn on_its_side_every_card_comes_from_below_and_goes_back() {
     settle(&mut r);
     let open = rack(&r);
     // Up to the top of the screen, over the head plate.
-    assert_eq!(open.rack, open.rack_area().with_min_x(open.rack.left()));
+    assert_eq!(open.rack, open.area.with_min_x(open.rack.left()));
     assert_eq!(open.editor.right(), open.rack.left());
 }
 
-/// A phone on its side in its real size (27 U wide, 12 U high), with the song.
+/// The owner's phone on its side in its real size (about 32 U wide, 14.7 U high: upright it is 14.7 U wide), with the song.
+/// [`rig`]'s scale is held down by an upright screen's width and not by this one's, so `U` is 51 px here.
 fn phone_on_its_side() -> Rig {
     let mut r = rig();
-    r.screen = egui::vec2(1353.0, 624.0);
+    r.screen = egui::vec2(1622.0, 750.0);
     song(&mut r);
+    r.app.song.play_loop = Some((0, 512));
     crate::ui::anim::enable(&r.ctx);
     (0..20).for_each(|_| r.frame(vec![]));
     r
@@ -1542,15 +1544,15 @@ fn a_phone_on_its_side_rack_is_a_picture() {
     picture(&mut r, "quer_rack_kommt");
     (0..24).for_each(|_| r.frame(vec![]));
     picture(&mut r, "quer_rack");
-    // It goes to the very top, over the head plate, and one whole module fits (owner).
+    // It stands between the head plate and the transport, and one whole module fits (owner).
     let m = crate::metrics::Metrics::new(&r.ctx, r.app.settings.ui_scale);
     let screen = r.ctx.content_rect();
     let regions = crate::ui::main_screen::Regions::sized(screen, m.u(2.44), 2.14, &m);
     let regions = regions.with_head(m.u(1.54)).with_rack(1.0, &m);
-    assert_eq!(regions.rack.top(), screen.top());
+    assert_eq!(regions.rack.top(), regions.head.bottom());
     assert_eq!(regions.rack.bottom(), regions.area.bottom());
     assert_eq!(regions.editor.right(), regions.rack.left());
-    let one = crate::ui::rack::side_metrics(regions.rack_area(), &m);
+    let one = crate::ui::rack::side_metrics(regions.area, &m);
     let card = one.u(crate::panels::BLOCK);
     assert!(card < regions.rack.height() && card > 0.9 * regions.rack.height());
     // With effects after it: their signs stand in the column, a tap goes to one.
@@ -1560,4 +1562,26 @@ fn a_phone_on_its_side_rack_is_a_picture() {
     }
     (0..24).for_each(|_| r.frame(vec![]));
     picture(&mut r, "quer_rack_effekte");
+}
+
+/// The loop's dotted lines end with the last track's row (owner).
+#[test]
+fn the_loops_lines_end_with_the_last_row() {
+    let mut r = rig();
+    song(&mut r);
+    r.app.song.play_loop = Some((0, 512));
+    (0..5).for_each(|_| r.frame(vec![]));
+    let m = crate::metrics::Metrics::new(&r.ctx, r.app.settings.ui_scale);
+    let ink = crate::ui::main_screen::deck::loop_ink().gamma_multiply(0.55);
+    let low = (r.out.shapes.iter())
+        .filter_map(|s| match &s.shape {
+            egui::Shape::LineSegment { points, stroke } if stroke.color == ink => {
+                Some(points[1].y.min(s.clip_rect.bottom()))
+            }
+            _ => None,
+        })
+        .fold(0.0, f32::max);
+    // The head plate, the rows of parts, loop and marks, then the master and three tracks of 2 U.
+    let end = m.u(1.54 + 0.58 + 0.7 + 0.88 + 4.0 * 2.0);
+    assert!((low - end).abs() < m.u(0.3), "{low} {end}");
 }
