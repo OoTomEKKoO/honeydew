@@ -30,6 +30,11 @@ Bilder 88–93 in `prototypes/midi`, alles gebaut. APK: Actions-Lauf 52020436318
 - **Session Gray** mit der Palette: „sieht wirklich unglaublich gut aus“.
 
 **Panels zu Build 4:**
+
+**Build 5, Stand (27.12.):** 15 der 16 Punkte sind lokal umgesetzt, Bilder an den Besitzer geschickt, Freigabe steht aus.
+Offen: Das kurze Hängen der anderen Pegel beim MASTER-Fader; die Ursache ist im Code nicht gefunden (Audio-Weg und
+Pegel-Ausgabe sind für alle Fader gleich).
+
 - Öffnungshöhe, Einrasten, Schließen, Drum-Editor: **passt** (nur Mixer siehe oben). Mixer-Griff gut; **Pegel der anderen Spuren hängen noch kurz, wenn man den MASTER-Fader bewegt**.
 - Modul öffnen aus dem Mixer passt. **Das alte Leuchten um das Modul im Fokus beim Rack-Scrollen kann weg.** Rack-Kopf passt.
 - **Namensschilder:** Mulde leicht dicker. **Symbole:** gut, Einzelnes kommt später.

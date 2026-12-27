@@ -589,9 +589,10 @@ pub struct Slots {
     pub home: Option<egui::Vec2>,
 }
 
-/// The least a view in the housing works in, in U: the mixer's strips with a short fader, an editor's grid with its ruler
+/// The least a view in the housing works in, in U: the mixer's strips as they open (nothing in them
+/// jumps or goes on the way down), an editor's grid with its ruler
 /// and tabs, and what a grid keeps over an open block. Pulled lower it goes down in one piece.
-const LEAST_MIXER: f32 = 12.0;
+const LEAST_MIXER: f32 = crate::ui::split::ONE_U;
 const LEAST_EDITOR: f32 = 9.0;
 const LEAST_OPEN: f32 = 7.0;
 

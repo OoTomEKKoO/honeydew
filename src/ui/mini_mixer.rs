@@ -4,7 +4,7 @@
 //!   and the PAN knob; on the lower one M, S and the level, whose slot has the running level in it. The master has
 //!   `Unsolo All` where the others have M and S. A sub-track has its name over its automation slider (only on a lane of a
 //!   module param, instance ≠ 0, with that param's reset value).
-//! - **Closed** ([`CELL_W`]): the colour bar, the icon and the running level as two thin bars at the foot.
+//! - **Closed** ([`CELL_W`]): the colour bar, the icon and the running level in two rows of small lights at the foot.
 //! - Between the two the icon glides from its closed place to its open one while the rest fades in ([`Column::open`]).
 //! - **A collapsed track's thin row** (#83), open: M, S (#100) and the name.
 //! - The current track's head is lighter and lit by its colour bar; its icon grows with the header's press. The current
@@ -290,7 +290,7 @@ pub fn show(
                 .with_min_x(bar.right())
                 .with_max_x(rect.left() + m.u(CELL_W));
             let thin = row.collapsed;
-            let foot = if thin { 0.0 } else { m.u(0.3) };
+            let foot = if thin { 0.0 } else { m.u(0.44) };
             let closed_at = closed.center() - vec2(0.0, foot / 2.0);
             let open_at = pos2(rect.left() + m.u(ICON_X), upper.center().y);
             let at = if thin {
@@ -332,21 +332,10 @@ pub fn show(
             if col.open < 1.0 && !thin {
                 let mut painter = painter.clone();
                 painter.multiply_opacity(1.0 - col.open);
-                let (slot, bars) = foot_meters(closed, peaks, m);
-                painter.rect_filled(slot, slot.height() / 2.0, gear::shade(cx, -0.6));
-                for bar in bars {
-                    painter.rect_filled(bar, bar.height() / 2.0, ink);
-                }
+                gear::lamps(&painter, cx, foot_meters(closed, m), peaks.map(meter), ink);
             }
-            let dot = match col.open > 0.5 && !thin {
-                true => placed
-                    .iter()
-                    .find(|p| p.0 == LEVEL)
-                    .map(|p| gear::level_track(p.1, m).right_center() - vec2(0.0, m.u(0.36))),
-                false => Some(closed.right_bottom() - vec2(m.u(0.3), m.u(0.55))),
-            };
-            if let Some(dot) = dot {
-                clip_dot(&ui, dot, peaks, row.channel, m);
+            if col.open <= 0.5 || thin {
+                clip_light(&ui, foot_meters(closed, m), peaks, row.channel, m);
             }
         }
         if col.open <= 0.0 {
@@ -394,6 +383,10 @@ pub fn show(
                 sub_slider(ui, cx, song, row, &placed, ink, &mut out);
             } else {
                 strip(ui, cx, song, row, &placed, (ink, peaks), &mut out);
+                if let Some(r) = part(LEVEL).filter(|_| col.open > 0.5 && !row.collapsed) {
+                    let trough = gear::level_parts(r, true, m).0;
+                    clip_light(ui, trough, peaks, row.channel, m);
+                }
             }
             if let Some(r) = part(UNSOLO) {
                 let id = control_id(row.channel, UNSOLO);
@@ -438,33 +431,21 @@ pub(crate) fn meter_peaks(meters: Option<&[ModuleMeter]>, channel: usize) -> [f3
     found.map_or([0.0; 2], |mm| [mm.value.peak_left, mm.value.peak_right])
 }
 
-/// The running level at the closed `cell`'s foot: its slot, and in it a bar for each side with a level, the left one over
-/// the right one.
-fn foot_meters(cell: Rect, peaks: [f32; 2], m: &Metrics) -> (Rect, Vec<Rect>) {
-    let h = m.u(0.18);
-    let slot = Rect::from_x_y_ranges(
-        cell.left() + m.u(0.22)..=cell.right() - m.u(0.22),
-        cell.bottom() - m.u(0.16) - h..=cell.bottom() - m.u(0.16),
-    );
-    let bars = (peaks.into_iter().enumerate())
-        .filter(|&(_, p)| meter(p) > 0.0)
-        .map(|(i, p)| {
-            let top = slot.top() + h / 2.0 * i as f32;
-            Rect::from_min_size(
-                pos2(slot.left(), top),
-                vec2(slot.width() * meter(p), h / 2.0),
-            )
-        })
-        .collect();
-    (slot, bars)
+/// The trough of the running level at the closed `cell`'s foot ([`gear::lamps`]).
+fn foot_meters(cell: Rect, m: &Metrics) -> Rect {
+    let bottom = cell.bottom() - m.u(0.16);
+    Rect::from_x_y_ranges(
+        cell.left() + m.u(0.2)..=cell.right() - m.u(0.2),
+        bottom - m.u(0.32)..=bottom,
+    )
 }
 
-/// How long (s) the clip dot stays red after a peak reached full scale.
+/// How long (s) the clip light stays red after a peak reached full scale.
 const CLIP_HOLD_S: f64 = 2.0;
 
-/// The clip dot at `center`: red for [`CLIP_HOLD_S`] after either peak reached full scale, else not drawn (the level
+/// The clip light, the last of the lights in the `trough` of a level: red for [`CLIP_HOLD_S`] after either peak reached full scale, else not drawn (the level
 /// alone shows no clipping).
-fn clip_dot(ui: &Ui, center: egui::Pos2, peaks: [f32; 2], channel: usize, m: &Metrics) {
+fn clip_light(ui: &Ui, trough: Rect, peaks: [f32; 2], channel: usize, m: &Metrics) {
     let now = ui.input(|i| i.time);
     let id = Id::new("meter_clip").with(channel);
     if peaks.iter().any(|&p| p >= 0.999) {
@@ -474,8 +455,9 @@ fn clip_dot(ui: &Ui, center: egui::Pos2, peaks: [f32; 2], channel: usize, m: &Me
     if clipped_at.is_some_and(|c| now - c < CLIP_HOLD_S) {
         ui.ctx()
             .request_repaint_after(std::time::Duration::from_millis(250));
-        ui.painter()
-            .circle_filled(center, 1.8 * m.t(), Color32::from_rgb(212, 82, 74));
+        let red = crate::theme::RECORD_MATTE.to_color32();
+        let light = trough.with_min_x(trough.right() - m.u(0.13));
+        ui.painter().rect_filled(light, 0.0, red);
     }
 }
 
@@ -602,7 +584,7 @@ fn strip(
             _ => {
                 let level = |v| CHANNEL_PARAMS[0].display_text(v);
                 let c = control(widgets::UNITY);
-                let peaks = peaks.map(meter);
+                let peaks = Some(peaks.map(meter));
                 gear::level(ui, cx, &c, &mut params[0], level, peaks).changed()
             }
         };
@@ -654,7 +636,7 @@ fn sub_slider(
         ..Control::new(id, r, "", ink, spec.reset)
     };
     let text = |v| spec.display_text(v);
-    if gear::level(ui, cx, &control, value, text, [0.0; 2]).changed() {
+    if gear::level(ui, cx, &control, value, text, None).changed() {
         out.changes.push((row.channel, target, *value));
         if let Some(module) = ch.rack.get_mut(target.instance_id) {
             crate::panels::couple_param(module, target.param);

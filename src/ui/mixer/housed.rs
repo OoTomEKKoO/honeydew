@@ -26,7 +26,7 @@ const SIDE: f32 = 0.25;
 const MASTER_W: f32 = 2.95;
 const STRIP: f32 = 2.75;
 /// A strip from its top: the tape, the pan with its value; and from its foot: M and S, the level in figures.
-const TAPE: f32 = 0.75;
+const TAPE: f32 = 0.82;
 const PAN: f32 = 2.55;
 const KEYS: f32 = 1.45;
 const VALUE: f32 = 0.8;
@@ -128,7 +128,9 @@ pub fn show_housed(
         .with_max_y(rect.bottom() - m.u(0.05));
     let (order, master): (Vec<usize>, Vec<usize>) = (song.rack_order().into_iter())
         .partition(|&i| song.channels[i].kind != ChannelKind::Master);
-    let area = body.with_min_x(body.left() + m.u(MASTER_W + 0.25));
+    let area = body
+        .with_min_x(body.left() + m.u(MASTER_W))
+        .with_max_x(rect.right());
     // As many whole strips as fit fill the width.
     let fit = (area.width() / m.u(STRIP)).floor().max(1.0);
     let unit = (area.width() / fit).min(m.u(1.35 * STRIP));
@@ -147,7 +149,7 @@ pub fn show_housed(
     state.placed.clear();
     let mut changes = Vec::new();
     for &i in &master {
-        let strip = body.with_max_x(body.left() + m.u(MASTER_W));
+        let strip = body.with_min_x(rect.left()).with_max_x(area.left());
         let whole = ui.interact(strip, base.with("master strip"), Sense::click());
         if whole.clicked() {
             state.selected = Some(i);
@@ -156,13 +158,13 @@ pub fn show_housed(
         let look = (parts(strip, racks, m), peak);
         draw_strip(ui, cx, song, state, (base, i), look, meters, &mut changes);
     }
-    // The groove between what stands still and what slides.
-    let x = area.left() - m.u(0.12);
-    let line = |ink| Stroke::new(m.t() * 0.6, ink);
-    let y = Rangef::new(body.top() + m.u(0.1), body.bottom() - m.u(0.1));
-    (ui.painter()).vline(x, y, line(gear::shade(cx, -0.65)));
-    let lit = x + m.t() * 0.6;
-    (ui.painter()).vline(lit, y, line(Color32::from_white_alpha(24)));
+    // The joints between the strips; the one beside the master stands still.
+    let y = Rangef::new(head.bottom(), rect.bottom());
+    let seam = |painter: &eframe::egui::Painter, x: f32| {
+        let line = |ink| Stroke::new(m.t() * 0.6, ink);
+        painter.vline(x, y, line(gear::shade(cx, -0.65)));
+        painter.vline(x + m.t() * 0.6, y, line(Color32::from_white_alpha(24)));
+    };
 
     let mut row = ui.new_child(UiBuilder::new().max_rect(area));
     row.set_clip_rect(area.intersect(ui.clip_rect()));
@@ -192,7 +194,9 @@ pub fn show_housed(
             meters,
             &mut changes,
         );
+        seam(row.painter(), strip.right() - m.t() * 0.6);
     }
+    seam(ui.painter(), area.left() - m.t() * 0.6);
     let solo_taps: Vec<usize> = (changes.iter()).filter(|c| c.1 == 3).map(|c| c.0).collect();
     for x in solo_taps {
         changes.extend(smart_solo(song, x).into_iter().map(|(c, v)| (c, 3, v)));
@@ -262,6 +266,7 @@ fn paint_head(
     let ink = gear::ink(cx, if soloed { 0.95 } else { 0.35 });
     let mid = Align2::CENTER_CENTER;
     gear::label(ui.painter(), cx, unsolo, mid, "UNSOLO ALL", 8, ink);
+    gear::joint(ui.painter(), cx, head.x_range(), head.bottom() - m.t());
     let gone = soloed && key.clicked();
     if gone {
         crate::haptics::strong(ui.ctx());
@@ -309,18 +314,14 @@ fn draw_strip(
     let mid = Align2::CENTER_CENTER;
     let painter = ui.painter().clone();
     if state.selected == Some(i) {
-        // The chosen one is a cap of lighter metal.
-        let face = parts.controls.shrink2(vec2(m.u(0.03), 0.0));
+        // The chosen one is of lighter metal, from joint to joint.
         let tones = (gear::shade(cx, 0.26), gear::shade(cx, 0.09));
-        painter.rect_filled(face.expand(0.5 * m.t()), m.u(0.18), gear::shade(cx, -0.5));
-        gear::slab(&painter, face, m.u(0.18), tones.0, tones.1);
-        let x = Rangef::new(face.left() + m.u(0.2), face.right() - m.u(0.2));
-        gear::sheen(&painter, x, face.top(), m.t() * 0.6, 96);
+        gear::slab(&painter, parts.controls, 0.0, tones.0, tones.1);
     }
 
     // The name on a strip of matt tape that lies in a trough of its own.
     gear::glass(&painter, cx, parts.tape, m.u(0.12));
-    let tape = parts.tape.shrink(m.u(0.07));
+    let tape = parts.tape.shrink(m.u(0.11));
     let matt = gear::mix(color, Color32::from_rgb(0x8c, 0x8a, 0x86), 0.24);
     let tones = (gear::tone(matt, 0.04), gear::tone(matt, -0.07));
     gear::slab(&painter, tape, m.u(0.03), tones.0, tones.1);
@@ -447,7 +448,7 @@ fn draw_strip(
 }
 
 /// A track's `modules` as small devices under each other in their `trough`: a metal front with the module's symbol in a
-/// dark window and its name under it. After the last one a `+`; the places left stay empty. What was tapped.
+/// dark window and its name under it, and after the last one a `+`. What was tapped.
 fn devices(
     ui: &mut Ui,
     cx: &UiCtx,
@@ -461,24 +462,30 @@ fn devices(
     let painter = ui.painter().clone();
     gear::glass(&painter, cx, trough, m.u(0.14));
     let seat = trough.shrink(m.u(SEAT));
-    let places = (seat.height() / m.u(DEVICE)).floor().max(1.0) as usize;
-    // The last place is the `+`'s, or leads to those that have none here.
-    let shown = match modules.len() < places {
-        true => modules.len(),
-        false => places - 1,
-    };
+    // Whole devices fill the trough; what has no room slides in from below, as the names in the rack's head do.
+    let places = (seat.height() / m.u(DEVICE)).floor().max(1.0);
+    let pitch = seat.height() / places;
+    let id = base.with((channel, "modules"));
+    let at = slide(ui, id, trough, pitch, modules.len() + 1, places as usize);
+    let clip = ui.clip_rect();
+    // None of the next device shows below the last whole one.
+    let window = trough
+        .shrink(m.u(0.03))
+        .with_max_y(seat.bottom() - m.u(0.08));
+    ui.set_clip_rect(clip.intersect(window));
+    let painter = ui.painter().clone();
     let mut asked = None;
-    for k in 0..=shown {
+    for k in 0..=modules.len() {
         let slot = Rect::from_min_size(
-            pos2(seat.left(), seat.top() + k as f32 * m.u(DEVICE)),
-            vec2(seat.width(), m.u(DEVICE - 0.1)),
+            pos2(seat.left(), seat.top() + (k as f32 - at) * pitch),
+            vec2(seat.width(), pitch - m.u(0.1)),
         );
-        if slot.top() >= ui.clip_rect().bottom() {
-            break;
+        if slot.top() >= ui.clip_rect().bottom() || slot.bottom() <= ui.clip_rect().top() {
+            continue;
         }
         let row = ui.interact(slot, base.with((channel, "module", k)), Sense::click());
         crate::haptics::pressed(ui.ctx(), &row, crate::haptics::Kind::Key);
-        let ask = match modules.get(k).filter(|_| k < shown) {
+        let ask = match modules.get(k) {
             Some(module) => {
                 let on = module.params.first().is_none_or(|&v| v >= 0.5);
                 let down = row.is_pointer_button_down_on();
@@ -504,28 +511,84 @@ fn devices(
             }
             None => {
                 gear::key_face(ui, cx, &row, slot, (false, gear::light(cx)));
-                let ink = gear::ink(cx, 0.55);
-                match modules.get(shown) {
-                    Some(next) => {
-                        let text = format!("+{}", modules.len() - shown);
-                        gear::label(&painter, cx, slot, mid, &text, 8, ink);
-                        Asked::Rack(channel, next.instance_id)
-                    }
-                    None => {
-                        let (c, arm) = (slot.center(), m.u(0.24));
-                        let stroke = Stroke::new(m.t() * 0.7, ink);
-                        painter.hline(c.x - arm..=c.x + arm, c.y, stroke);
-                        painter.vline(c.x, c.y - arm..=c.y + arm, stroke);
-                        Asked::Add(channel)
-                    }
-                }
+                let (c, arm) = (slot.center(), m.u(0.24));
+                let stroke = Stroke::new(m.t() * 0.7, gear::ink(cx, 0.55));
+                painter.hline(c.x - arm..=c.x + arm, c.y, stroke);
+                painter.vline(c.x, c.y - arm..=c.y + arm, stroke);
+                Asked::Add(channel)
             }
         };
         if row.clicked() {
             asked = Some(ask);
         }
     }
+    ui.set_clip_rect(clip);
     asked
+}
+
+/// How far a trough of devices is pulled, between frames: its place in devices, the finger's grip on it (where it came
+/// down, the place then, and whether it pulls), and how fast it goes.
+#[derive(Clone, Copy, Debug, Default)]
+struct Pulled {
+    at: f32,
+    grip: Option<(Pos2, f32, bool)>,
+    speed: f32,
+}
+
+/// The place of the `trough` with `count` devices, `pitch` points apart, `places` of which show at once: a finger pulls it
+/// up and down, with a fine tick for each device, and let go it comes to rest on a whole one.
+fn slide(ui: &Ui, id: Id, trough: Rect, pitch: f32, count: usize, places: usize) -> f32 {
+    let last = count.saturating_sub(places) as f32;
+    let mut p: Pulled = ui.ctx().data(|d| d.get_temp(id)).unwrap_or_default();
+    let (pressed, down, pos, dt) = ui.input(|i| {
+        let q = &i.pointer;
+        let dt = i.stable_dt.clamp(0.001, 0.05);
+        (q.primary_pressed(), q.primary_down(), q.interact_pos(), dt)
+    });
+    let was = p.at;
+    let on_top = |at: Pos2| {
+        trough.intersect(ui.clip_rect()).contains(at)
+            && (ui.ctx().layer_id_at(at)).is_none_or(|l| l == ui.layer_id())
+    };
+    if let Some(at) = pos.filter(|&at| pressed && last > 0.0 && on_top(at)) {
+        p.grip = Some((at, p.at, false));
+    }
+    match (p.grip, pos) {
+        (Some((from, start, pulls)), Some(at)) if down => {
+            let way = at - from;
+            // A pull sideways is the mixer's.
+            if !pulls && way.x.abs() > 0.5 * pitch && way.x.abs() > way.y.abs() {
+                p.grip = None;
+            } else if pulls || way.y.abs() > 0.14 * pitch {
+                p.at = (start - way.y / pitch).clamp(-0.25, last + 0.25);
+                p.speed = 0.6 * p.speed + 0.4 * (p.at - was) / dt;
+                p.grip = Some((from, start, true));
+            }
+        }
+        _ => {
+            if p.grip.take().is_some() {
+                // A flick goes on for as far as it was fast.
+                p.speed = (p.speed * 0.16).clamp(-3.0, 3.0);
+            }
+            let to = (p.at + p.speed).round().clamp(0.0, last);
+            p.speed = to - p.at;
+            let step = p.speed * (1.0 - (-dt / 0.07).exp());
+            p.at = if (to - p.at).abs() < 0.01 {
+                to
+            } else {
+                p.at + step
+            };
+            p.speed = to - p.at;
+        }
+    }
+    if p.at.round() != was.round() {
+        crate::haptics::play(ui.ctx(), crate::haptics::Kind::Detent);
+    }
+    if p.at != was || p.grip.is_some() {
+        ui.ctx().request_repaint();
+    }
+    ui.ctx().data_mut(|d| d.insert_temp(id, p));
+    p.at
 }
 
 /// The marks of a fader's scale: their names and places.

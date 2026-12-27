@@ -24,8 +24,6 @@ const FIELD: (f32, f32) = (2.0, 1.25);
 const COLOR: (f32, f32) = (3.5, 0.5);
 const SLIDER: (f32, f32) = (4.0, 1.5);
 const DELETE: (f32, f32) = (5.75, 1.25);
-/// How much taller the app's look is for its sixteen colours.
-const GROW: f32 = 1.2;
 /// The close X's cell at the top-right corner.
 const CLOSE: f32 = 1.5;
 
@@ -43,18 +41,14 @@ pub fn show(ui: &mut egui::Ui, app: &mut AppCtx, section: usize, name: &mut Stri
     let Some(s) = app.song.sections.get(section) else {
         return Some(Nav::Close);
     };
+    if crate::ui::sheet::styled(&app.cx) {
+        return plate(ui.ctx(), app, section, name);
+    }
     let ctx = ui.ctx().clone();
     let (theme, m) = (app.cx.theme, app.cx.m);
     let c = &theme.colors;
-    let grow = match crate::ui::sheet::styled(&app.cx) {
-        true => GROW,
-        false => 0.0,
-    };
     let (text, bg) = (c.text.to_color32(), c.background.to_color32());
-    let rect = Rect::from_center_size(
-        app.regions.area.center(),
-        vec2(m.u(SIZE[0]), m.u(SIZE[1] + grow)),
-    );
+    let rect = Rect::from_center_size(app.regions.area.center(), vec2(m.u(SIZE[0]), m.u(SIZE[1])));
     let row = |(top, h): (f32, f32)| {
         Rect::from_x_y_ranges(
             rect.left() + m.u(PAD)..=rect.right() - m.u(PAD),
@@ -127,22 +121,14 @@ pub fn show(ui: &mut egui::Ui, app: &mut AppCtx, section: usize, name: &mut Stri
             let gap = left.size().x;
             painter.galley(pos2(x, y), left, text);
             painter.galley(pos2(x + gap, y), right, ink);
-            if crate::ui::sheet::styled(&app.cx) {
-                let seat = row((SLIDER.0, SLIDER.1 + GROW));
-                let now = Some(crate::theme::Tint::of_hue(hue));
-                if let Some(t) = crate::ui::widgets::gear::swatches(ui, &app.cx, id, seat, now) {
-                    hue = t.hue();
-                }
-            } else {
-                let control = Control {
-                    menu: ParamMenu::Off,
-                    bipolar: false,
-                    ..Control::new(id.with("color"), row(SLIDER), "", ink, hue)
-                };
-                h_slider(ui, &app.cx, &control, &mut hue, |_| String::new());
-            }
+            let control = Control {
+                menu: ParamMenu::Off,
+                bipolar: false,
+                ..Control::new(id.with("color"), row(SLIDER), "", ink, hue)
+            };
+            h_slider(ui, &app.cx, &control, &mut hue, |_| String::new());
 
-            let delete_at = row((DELETE.0 + grow, DELETE.1)).shrink2(vec2(m.u(2.0), 0.0));
+            let delete_at = row(DELETE).shrink2(vec2(m.u(2.0), 0.0));
             let b = Button {
                 fill_off: bg,
                 corner: m.u(0.15),
@@ -176,4 +162,74 @@ pub fn show(ui: &mut egui::Ui, app: &mut AppCtx, section: usize, name: &mut Stri
         ctx.memory_mut(|mem| mem.surrender_focus(id.with("name")));
     }
     close.then_some(Nav::Close)
+}
+
+/// [`show`] in the app's look, as the track's ([`super::channel_settings`]): a plate from behind the transport.
+fn plate(ctx: &egui::Context, app: &mut AppCtx, section: usize, name: &mut String) -> Option<Nav> {
+    use crate::ui::{sheet, widgets::gear};
+    /// The name's window, the colours, the key that deletes, and the room between them, in U.
+    const PARTS: [f32; 3] = [1.4, 2.9, 1.4];
+    const ROOM: f32 = 0.35;
+    let cx = &app.cx;
+    let m = cx.m;
+    let id = Id::new("section_settings");
+    crate::ui::modal_shown(ctx);
+    let s = &mut app.song.sections[section];
+    let head = sheet::Head {
+        title: "PART",
+        color: Some(channel_color(s.hue, cx.theme).to_color32()),
+        ..Default::default()
+    };
+    let body = m.u(PARTS.iter().sum::<f32>() + 2.0 * ROOM);
+    let bottom = app.regions.transport.top();
+    let escape = crate::ui::close_pressed(ctx);
+    let (mut edited, mut delete) = (false, false);
+    let shut = sheet::plate(ctx, id, cx, (head, bottom), body, |ui, room| {
+        let mut top = room.top();
+        let [field, colors, last] = PARTS.map(|h| {
+            let r = Rect::from_x_y_ranges(room.x_range(), top..=top + m.u(h));
+            top = r.bottom() + m.u(ROOM);
+            r
+        });
+        let done = super::channel_settings::name_field(ui, cx, id, field, "Part name", name);
+        let now = Some(crate::theme::Tint::of_hue(s.hue));
+        if let Some(t) = gear::swatches(ui, cx, id, colors, now) {
+            s.hue = t.hue();
+            edited = true;
+        }
+        let red = sheet::DANGER;
+        gear::glass(ui.painter(), cx, last, m.u(0.24));
+        let key = crate::ui::focus::interact(ui, last, id.with("delete"), Sense::click());
+        crate::haptics::pressed(ui.ctx(), &key, crate::haptics::Kind::Key);
+        gear::key_face(ui, cx, &key, last, (false, red));
+        gear::label(
+            ui.painter(),
+            cx,
+            last,
+            Align2::CENTER_CENTER,
+            "DELETE",
+            10,
+            red,
+        );
+        delete = key.clicked();
+        done || delete
+    });
+    // Asked twice, the back key says yes only once.
+    let closed = shut || escape;
+    let renamed = name.trim();
+    if closed && !escape && !renamed.is_empty() && renamed != s.name {
+        s.name = renamed.to_owned();
+        edited = true;
+    }
+    if delete {
+        app.song.sections.remove(section);
+        edited = true;
+    }
+    if edited {
+        app.param_edited();
+    }
+    if closed {
+        ctx.memory_mut(|mem| mem.surrender_focus(id.with("name")));
+    }
+    closed.then_some(Nav::Close)
 }

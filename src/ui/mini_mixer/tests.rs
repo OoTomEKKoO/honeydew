@@ -498,7 +498,7 @@ fn the_level_follows_a_sideways_drag_and_pan_a_vertical_one_and_a_double_tap_res
     // Level: one and a half slots of travel for the whole range, one param edit stream of level changes only.
     rig.song.channels[1].params.0[0] = 0.5;
     rig.frame(vec![]);
-    let slot = gear::level_track(level, &m(1.0)).width();
+    let slot = gear::level_parts(level, true, &m(1.0)).1.width();
     let from = level.center();
     rig.drag(from, from + vec2(0.3 * slot, 0.0));
     let v = rig.song.channels[1].params.0[0];
@@ -578,7 +578,7 @@ fn peak(channel: usize, left: f32, right: f32) -> ModuleMeter {
 fn the_running_level_is_at_the_closed_cells_foot_and_in_the_open_heads_fader() {
     let level_bars = |rig: &Rig, at: Rect, ink: Color32| -> Vec<Rect> {
         (rig.rects().into_iter())
-            .filter(|&(b, f)| f == ink && b.width() > b.height() && at.contains_rect(b))
+            .filter(|&(b, f)| f == ink && b.height() < 0.2 * U && at.contains_rect(b))
             .map(|p| p.0)
             .collect()
     };
@@ -586,19 +586,30 @@ fn the_running_level_is_at_the_closed_cells_foot_and_in_the_open_heads_fader() {
     rig.meters = vec![peak(1, 1.0, 0.1), peak(2, 1.0, 0.0)];
     rig.frame(vec![]);
     let cell = row(1, CELL_W * U);
-    let foot = level_bars(&rig, cell, rig.ink(1));
-    // The left side over the right one, each as long as its level.
-    assert_eq!(foot.len(), 2, "{foot:?}");
-    assert!(foot.iter().all(|b| b.top() > cell.center().y + 0.5 * U));
-    assert!((foot[1].width() / foot[0].width() - meter(0.1) / meter(1.0)).abs() < 1e-3);
-    // The silent side is not drawn.
-    assert_eq!(level_bars(&rig, row(4, CELL_W * U), rig.ink(2)).len(), 1);
+    // Under the icon, which has bars of the same colour.
+    let under = |r: Rect| r.with_min_y(r.center().y + 0.5 * U);
+    let foot = level_bars(&rig, under(cell), rig.ink(1));
+    // Two rows of small lights, the left side's over the right one's, each as many as its level is high.
+    let rows = |lights: &[Rect]| {
+        let top = lights.iter().map(|r| r.top()).fold(f32::MAX, f32::min);
+        let upper = lights.iter().filter(|r| r.top() < top + 0.5).count();
+        (upper, lights.len() - upper)
+    };
+    let lit = |peak: f32, n: f32| (meter(peak) * n).round() as usize;
+    let (left, right) = rows(&foot);
+    let n = ((CELL_W - BAR_W - 0.4) / 0.17).floor();
+    // The last one is the clip light's, red at full scale.
+    assert!(left > right && right == lit(0.1, n), "{left} {right} {n}");
+    // The silent side stays dark.
+    let one = rows(&level_bars(&rig, under(row(4, CELL_W * U)), rig.ink(2)));
+    assert_eq!(one, (left, 0));
     rig.expanded = true;
     rig.frame(vec![]);
     let level = part(RowKind::Primary, 1, LEVEL);
-    assert_eq!(level_bars(&rig, level, rig.ink(1)).len(), 2);
+    let (left, right) = rows(&level_bars(&rig, level, rig.ink(1)));
+    assert!(left > right && right > 0, "{left} {right}");
     // None at the foot any more.
-    assert_eq!(level_bars(&rig, cell, rig.ink(1)).len(), 0);
+    assert_eq!(level_bars(&rig, under(cell), rig.ink(1)).len(), 0);
 }
 
 #[test]
@@ -650,13 +661,17 @@ fn a_module_param_track_shows_a_slider_bound_to_the_param() {
     let target = module(&rig.song);
     let (pan, module) = (part(RowKind::Sub, 2, SLIDER), part(RowKind::Sub, 3, SLIDER));
     let slot = |rig: &Rig, at: Rect| {
-        let want = gear::level_track(at, &m(1.0));
-        rig.rects().into_iter().any(|r| r.0 == want)
+        // The slot of the fader, past the cap's half at both ends.
+        let want = gear::level_parts(at, false, &m(1.0))
+            .1
+            .expand2(vec2(0.1 * U, 0.0));
+        (rig.rects().into_iter())
+            .any(|r| (r.0.min - want.min).length() < 0.01 && (r.0.max - want.max).length() < 0.01)
     };
     assert!(!slot(&rig, pan) && slot(&rig, module));
     // It shows the live value and sets it.
     let v0 = rig.song.channels[1].param(target).unwrap();
-    let travel = 1.5 * gear::level_track(module, &m(1.0)).width();
+    let travel = 1.5 * gear::level_parts(module, false, &m(1.0)).1.width();
     let from = module.center();
     rig.drag(from, from + vec2(0.1 * travel, 0.0));
     let v = rig.song.channels[1].param(target).unwrap();
@@ -704,7 +719,7 @@ fn a_tremolo_max_tracks_slider_below_min_lowers_min_in_the_song() {
     lane.target = Some(max);
     rig.frame(vec![]);
     let slider = part(RowKind::Sub, 3, SLIDER);
-    let travel = 1.5 * gear::level_track(slider, &m(1.0)).width();
+    let travel = 1.5 * gear::level_parts(slider, false, &m(1.0)).1.width();
     let from = slider.center();
     rig.drag(from, from - vec2(0.5 * travel, 0.0));
     let params = &rig.song.channels[1].rack.get(id).unwrap().params;

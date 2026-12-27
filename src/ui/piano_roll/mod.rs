@@ -185,8 +185,8 @@ const ROW_U: f32 = 0.5;
 pub(crate) const GENERATE_PAGE: usize = deck::GENERATE;
 /// The height the roll opens at with its block, in U: some eighteen rows and the whole page.
 pub(crate) const BLOCK_FIT: f32 = 22.0;
-/// In the housing the roll opens on so many tones, each a finger high (in U); notes further apart get up to an octave.
-pub(crate) const HOUSED_ROWS: f32 = 8.0;
+/// In the housing the roll opens on exactly one octave (owner, build 4).
+pub(crate) const HOUSED_ROWS: f32 = 12.0;
 pub(crate) const HOUSED_ROW_U: f32 = 2.05;
 const ROW_U_RANGE: [f32; 2] = [1.0 / 16.0, 4.0];
 /// The rows an empty clip opens with, and how low they may get for it, in U.
@@ -1285,10 +1285,7 @@ impl PianoRoll {
         let low = notes.iter().map(|n| n.2).min().unwrap_or(60);
         let high = notes.iter().map(|n| n.2).max().unwrap_or(60);
         let span = f32::from(high - low) + 3.0;
-        let span = match few {
-            true => span.clamp(HOUSED_ROWS, 12.0),
-            false => span.max(12.0),
-        };
+        let span = if few { HOUSED_ROWS } else { span.max(12.0) };
         let row_u = grid.height() / (span * u);
         // A taller editor shows more tones, not taller ones.
         let row_u = if few { row_u.min(HOUSED_ROW_U) } else { row_u };
@@ -1297,6 +1294,8 @@ impl PianoRoll {
         // The view's middle is the notes' middle.
         let middle = f32::from(high) / 2.0 + f32::from(low) / 2.0;
         let y = (f32::from(TOP_KEY) - middle + 0.5) * row_h - grid.height() / 2.0;
+        // An octave is whole tones, none cut at its edges.
+        let y = if few { (y / row_h).round() * row_h } else { y };
         vec2(0.0, y.max(0.0))
     }
 

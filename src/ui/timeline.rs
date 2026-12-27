@@ -31,7 +31,7 @@ use eframe::egui::{
 use crate::icons::{IconId, draw_icon};
 use crate::metrics::{FontSize, Metrics};
 use crate::song::{PPQ, TimeSig};
-use crate::theme::RECORD_COLOR;
+use crate::theme::{RECORD_COLOR, RECORD_MATTE};
 use crate::ui::buttons::filled_circle_button;
 use crate::ui::clips::TimeAxis;
 use crate::ui::piano_roll::notes::snap_round;
@@ -1040,7 +1040,7 @@ impl PlayheadKnob {
             ]
         };
         let color = match self.armed {
-            true => RECORD_COLOR.to_color32(),
+            true => RECORD_MATTE.to_color32(),
             false => widgets::gear::ink(cx, 1.0),
         };
         let color = if hovered && !held {

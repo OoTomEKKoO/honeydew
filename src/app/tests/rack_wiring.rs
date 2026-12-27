@@ -1190,6 +1190,8 @@ fn escape_closes_the_keyboard_settings_over_a_rack_then_the_racks_menu() {
 #[test]
 fn the_wheel_scrolls_no_rack_under_the_main_menu() {
     let mut rig = Rig::with_synth();
+    // Freely, so that a short wheel is seen as it is.
+    rig.app.settings.rack_scroll_snap = false;
     for _ in 0..3 {
         add_module(&mut rig.app.song.channels[1].rack, 6, InsertAt::End);
     }

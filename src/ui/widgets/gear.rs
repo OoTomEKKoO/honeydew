@@ -948,6 +948,27 @@ pub fn raised(painter: &Painter, cx: &UiCtx, r: Rect, light: Option<Color32>) {
     }
 }
 
+/// A key that latches: a lit cap that stands out, and sinks into its seat while it is `down`.
+pub fn push_key(painter: &Painter, cx: &UiCtx, r: Rect, down: bool, light: Color32) {
+    let (m, round) = (cx.m, cx.m.u(0.18));
+    if !down {
+        raised(painter, cx, r, Some(light));
+        return;
+    }
+    painter.rect_filled(r, round, shade(cx, -0.6));
+    let face = r.shrink(m.t() * 0.9);
+    slab(painter, face, round, shade(cx, -0.2), shade(cx, -0.04));
+    // The shadow of the edge it went under.
+    for k in 0..3 {
+        let edge = face.with_max_y(face.top() + m.u(0.05) * (k + 1) as f32);
+        painter.rect_filled(
+            edge,
+            round.min(edge.height()),
+            Color32::from_black_alpha(38),
+        );
+    }
+}
+
 /// What is written on a key: `strength` of the plain ink, or the light behind it while it is on.
 pub fn key_ink(cx: &UiCtx, light: Option<Color32>, strength: f32) -> Color32 {
     let Some(light) = light else {
@@ -1036,53 +1057,36 @@ pub fn switch_key(
     response
 }
 
-/// A track's level: a small fader lying in a dark slot of `c.rect`, with the running level in it (`peaks`, each 0…1 of
-/// the slot). A drag anywhere on it moves the value, finer than the finger ([`LEVEL_TRAVEL`]).
+/// A track's level: the mixer's fader lying on its side in `c.rect`, a metal cap in a slot, and over it the running level
+/// of both sides in small lights (`peaks`, each 0…1 of the slot; `None`: a value without one). A drag anywhere on it moves
+/// the value, finer than the finger ([`LEVEL_TRAVEL`]).
 pub fn level(
     ui: &mut Ui,
     cx: &UiCtx,
     c: &Control,
     value: &mut f32,
     display: impl Fn(f32) -> String,
-    peaks: [f32; 2],
+    peaks: Option<[f32; 2]>,
 ) -> Response {
     let (m, t) = (cx.m, cx.m.t());
-    let track = level_track(c.rect, m);
+    let (lights, slot, cap_h) = level_parts(c.rect, peaks.is_some(), m);
     let law = Law::Track {
-        len: track.width() * LEVEL_TRAVEL,
+        len: slot.width() * LEVEL_TRAVEL,
         horizontal: true,
     };
     let (response, v) = drag_control(ui, cx, c, value, law, &display);
     let painter = ui.painter();
-    let x = |f: f32| track.left() + f * track.width();
-    painter.rect_filled(track, track.height() / 2.0, shade(cx, -0.6));
-    let inner = track.shrink(t * 0.35);
-    let set = inner.with_max_x(x(v));
-    painter.rect_filled(set, inner.height() / 2.0, c.channel.gamma_multiply(0.38));
-    for (i, p) in peaks.into_iter().enumerate().filter(|p| p.1 > 0.0) {
-        let half = inner.height() / 2.0;
-        let bar = Rect::from_min_size(
-            pos2(inner.left(), inner.top() + half * i as f32),
-            vec2(inner.width() * p.min(1.0), half),
-        );
-        painter.rect_filled(bar, half / 2.0, c.channel);
+    if let Some(peaks) = peaks {
+        lamps(painter, cx, lights, peaks, c.channel);
     }
+    let groove = slot.expand2(vec2(m.u(0.1), 0.0));
+    let round = groove.height() / 2.0;
+    painter.rect_filled(groove.expand(t * 0.3), round, shade(cx, 0.12));
+    painter.rect_filled(groove, round, shade(cx, -0.75));
     let held = primary_down_on(ui, &response) || hovered(ui, &response);
-    let size = vec2(m.u(0.3), m.u(if held { 0.72 } else { 0.64 }));
-    let cap = Rect::from_center_size(pos2(x(v), track.center().y), size);
-    let drop = cap.translate(vec2(0.0, t * 0.6));
-    painter.rect_filled(drop, t, Color32::from_black_alpha(90));
-    let (up, low, mark) = match cx.theme.skin.map(|s| s.cap.to_color32()) {
-        Some(own) if luma(own) > 0.5 => (tone(own, 0.18), tone(own, -0.3), Color32::BLACK),
-        Some(own) => (tone(own, 0.18), tone(own, -0.3), Color32::WHITE),
-        None => (shade(cx, 0.45), shade(cx, -0.2), ink(cx, 1.0)),
-    };
-    slab(painter, cap, t, up, low);
-    let line = [
-        cap.center_top() + vec2(0.0, 1.4 * t),
-        cap.center_bottom() - vec2(0.0, 1.4 * t),
-    ];
-    painter.line_segment(line, Stroke::new(t * 0.6, mark));
+    let x = slot.left() + v * slot.width();
+    let cap = Rect::from_center_size(pos2(x, slot.center().y), vec2(m.u(0.46), cap_h));
+    cap_face(painter, cx, cap, c.channel, held);
     response
 }
 
@@ -1135,65 +1139,106 @@ pub fn mix_fader(
     painter.rect_filled(slot.expand(t * 0.3), m.u(0.1), shade(cx, 0.12));
     painter.rect_filled(slot, m.u(0.07), shade(cx, -0.75));
 
-    // The level: as many lights as stand clear of each other.
-    let step = m.u(0.17);
-    let n = (y.span() / step).floor().max(1.0) as usize;
-    let step = y.span() / n as f32;
-    let w = (bars.width() - t * 0.5) / 2.0;
-    // Over their dark trough.
-    glass(
+    // The level.
+    lamps(
         painter,
         cx,
-        bars.with_min_y(y.min).with_max_y(y.max).expand(m.u(0.04)),
-        m.u(0.05),
+        bars.with_min_y(y.min).with_max_y(y.max),
+        peaks,
+        c.channel,
     );
+
+    let held = primary_down_on(ui, &response) || hovered(ui, &response);
+    let size = vec2(m.u(MIX_CAP[0]), m.u(MIX_CAP[1]));
+    let cap = Rect::from_center_size(pos2(x, at(v)), size);
+    cap_face(painter, cx, cap, c.channel, held);
+    response
+}
+/// A running level in the trough `rect`: small lights, as many as stand clear of each other, in a row for each side
+/// (`peaks`, each 0…1 of the trough), upwards in a tall one and to the right in a long one. Those over 0 dB are red.
+pub fn lamps(painter: &Painter, cx: &UiCtx, rect: Rect, peaks: [f32; 2], track: Color32) {
+    let (m, t) = (cx.m, cx.m.t());
+    if !rect.is_positive() {
+        return;
+    }
+    let long = rect.width() > rect.height();
+    let (len, wide) = match long {
+        true => (rect.width(), rect.height()),
+        false => (rect.height(), rect.width()),
+    };
+    let n = (len / m.u(0.17)).floor().max(1.0) as usize;
+    let step = len / n as f32;
+    let w = (wide - t * 0.5) / 2.0;
+    glass(painter, cx, rect.expand(m.u(0.04)), m.u(0.05));
     let quiet = shade(cx, -0.25);
     let kind = cx.theme.skin.map_or(Meters::Track, |s| s.meters);
     for (side, peak) in peaks.into_iter().enumerate() {
-        let left = bars.left() + side as f32 * (w + t * 0.5);
+        let across = side as f32 * (w + t * 0.5);
         let lit = (peak.min(1.0) * n as f32).round() as usize;
         for k in 0..n {
-            let light = Rect::from_min_size(
-                pos2(left, y.max - (k + 1) as f32 * step + step * 0.14),
-                vec2(w, step * 0.72),
-            );
+            let from = k as f32 * step + step * 0.14;
+            let light = match long {
+                true => Rect::from_min_size(
+                    pos2(rect.left() + from, rect.top() + across),
+                    vec2(step * 0.72, w),
+                ),
+                false => Rect::from_min_size(
+                    pos2(rect.left() + across, rect.bottom() - from - step * 0.72),
+                    vec2(w, step * 0.72),
+                ),
+            };
+            let at = (k as f32 + 0.5) / n as f32;
             let color = match k < lit {
                 false => quiet,
                 // Over 0 dB.
-                true if (k as f32 + 0.5) / n as f32 > super::UNITY => {
-                    crate::theme::RECORD_MATTE.to_color32()
-                }
+                true if at > super::UNITY => crate::theme::RECORD_MATTE.to_color32(),
                 true => match kind {
-                    Meters::Track => c.channel,
+                    Meters::Track => track,
                     Meters::One => self::light(cx),
-                    Meters::GreenRed if (k as f32 + 0.5) / n as f32 > 0.62 => {
-                        tint(cx, crate::theme::Tint::Ochre)
-                    }
+                    Meters::GreenRed if at > 0.62 => tint(cx, crate::theme::Tint::Ochre),
                     Meters::GreenRed => tint(cx, crate::theme::Tint::Green),
                 },
             };
             painter.rect_filled(light, 0.0, color);
         }
     }
+}
 
-    let held = primary_down_on(ui, &response) || hovered(ui, &response);
-    let size = vec2(m.u(MIX_CAP[0]), m.u(MIX_CAP[1]));
-    let cap = Rect::from_center_size(pos2(x, at(v)), size);
-    let r = m.u(0.1);
+/// The metal cap of a fader in `cap`, `held` or not: a ridge with a line in the track's colour across its middle, and
+/// grooves on both sides that fall away from it. A cap that is taller than wide belongs to a fader that lies on its side.
+fn cap_face(painter: &Painter, cx: &UiCtx, cap: Rect, line: Color32, held: bool) {
+    let (m, t) = (cx.m, cx.m.t());
+    let lying = cap.height() > cap.width();
+    let r = m.u(if lying { 0.06 } else { 0.1 });
     for k in 1..=3 {
         let drop = cap.translate(vec2(0.0, k as f32 * t * 0.6));
         painter.rect_filled(drop, r, Color32::from_black_alpha(48));
     }
     let lift = if held { 0.1 } else { 0.0 };
     painter.rect_filled(cap.expand(t * 0.35), r, shade(cx, -0.6));
-    // Its two sides fall away from the ridge in its middle.
-    let (up, low) = cap.split_top_bottom_at_fraction(0.5);
     let own = cx.theme.skin.map(|s| s.cap.to_color32());
     let of = |own_t: f32, t: f32| match own {
         Some(cap) => tone(cap, own_t + lift),
         None => shade(cx, t + lift),
     };
     slab(painter, cap, r, of(0.18, 0.5), of(-0.3, 0.16));
+    if lying {
+        let face = cap.shrink(t * 0.8);
+        let (left, right) = face.split_left_right_at_fraction(0.5);
+        wash(painter, left, of(0.02, 0.3), of(0.16, 0.54));
+        wash(painter, right, of(0.0, 0.42), of(-0.2, 0.18));
+        sheen(painter, cap.x_range().shrink(r), cap.top(), t * 0.5, 90);
+        let y = cap.y_range().shrink(cap.height() * 0.16);
+        for side in [-1.0, 1.0] {
+            let x = cap.center().x + side * 0.28 * cap.width();
+            painter.vline(x, y, Stroke::new(t * 0.35, Color32::from_black_alpha(95)));
+        }
+        let y = cap.y_range().shrink(cap.height() * 0.08);
+        painter.vline(cap.center().x, y, Stroke::new(t * 0.8, line));
+        return;
+    }
+    // Its two sides fall away from the ridge in its middle.
+    let (up, low) = cap.split_top_bottom_at_fraction(0.5);
     for (part, tones) in [
         (up, (of(0.1, 0.52), of(-0.12, 0.3))),
         (low, (of(0.0, 0.42), of(-0.24, 0.2))),
@@ -1208,8 +1253,7 @@ pub fn mix_fader(
         painter.hline(x, y, Stroke::new(t * 0.35, Color32::from_black_alpha(95)));
     }
     let x = cap.x_range().shrink(m.u(0.08));
-    painter.hline(x, cap.center().y, Stroke::new(t * 0.9, c.channel));
-    response
+    painter.hline(x, cap.center().y, Stroke::new(t * 0.9, line));
 }
 
 /// A mixer fader's cap in U, wide and high.
@@ -1218,10 +1262,17 @@ const MIX_CAP: [f32; 2] = [1.05, 1.3];
 /// How far the finger goes for a level's whole range, in its slot's lengths.
 const LEVEL_TRAVEL: f32 = 1.5;
 
-/// The slot of [`level`] in `rect`: the cap's half free at both ends.
-pub fn level_track(rect: Rect, m: &crate::metrics::Metrics) -> Rect {
-    let size = vec2((rect.width() - m.u(0.36)).max(0.0), m.u(0.24));
-    Rect::from_center_size(rect.center(), size)
+/// Where [`level`] has its lights and its slot in `rect`, and how tall its cap is; without `lights` the slot is in the
+/// middle.
+pub fn level_parts(rect: Rect, lights: bool, m: &crate::metrics::Metrics) -> (Rect, Rect, f32) {
+    let k = (rect.height() / m.u(1.35)).min(1.0);
+    let x = rect.x_range().shrink(m.u(0.28));
+    let h = if lights { 1.24 } else { 0.74 } * k;
+    let top = rect.center().y - m.u(h) / 2.0;
+    let lamps = Rect::from_x_y_ranges(x, top..=top + m.u(0.34 * k));
+    let at = top + m.u(h - 0.37 * k);
+    let slot = Rect::from_x_y_ranges(x, at - m.u(0.06)..=at + m.u(0.06));
+    (lamps, slot, m.u(0.74 * k))
 }
 
 /// The face of a button: raised, sunk while it is pressed, and lit from behind while it is on ([`raised`]).

@@ -44,7 +44,7 @@ const WAVE: [f32; 2] = [0.4, 6.0];
 const NAME: f32 = 6.7;
 const STAR_AT: f32 = 1.1;
 /// A tap this near a row's right end is its star's, in U.
-pub(super) const STAR_W: f32 = 2.1;
+pub(super) const STAR_W: f32 = 2.9;
 const WORD: f32 = 2.3;
 
 /// A browser that stands on the transport plate.
@@ -513,7 +513,7 @@ pub(super) struct Sound<'a> {
 
 /// A star at `at`: filled for a favourite, else its outline.
 fn star_mark(painter: &Painter, cx: &UiCtx, at: eframe::egui::Pos2, on: bool) {
-    let r = cx.m.u(0.33);
+    let r = cx.m.u(0.42);
     if on {
         star(painter, at, r);
         return;
@@ -646,7 +646,9 @@ pub(super) fn shelf(painter: &Painter, cx: &UiCtx, rect: Rect, row: &Sound, star
 
 /// Where the drawer `place` of the three stands in its row's `rect`.
 pub(super) fn drawer_rect(rect: Rect, place: u8, m: &Metrics) -> Rect {
+    // As much of the trough shows under them as beside them; their own shadow lies in it.
     let inner = rect.with_max_y(rect.bottom() - m.u(0.3)).shrink(m.u(0.13));
+    let inner = inner.with_max_y(inner.bottom() + m.u(0.05));
     let gap = m.u(0.08);
     let w = (inner.width() - 2.0 * gap) / 3.0;
     let x = inner.left() + f32::from(place) * (w + gap);

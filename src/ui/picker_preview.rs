@@ -525,7 +525,7 @@ impl SampleStrip {
         let [_, play, wave, name, _] = Self::layout(panel, cx);
         let window = Rect::from_min_max(name.min, wave.max).expand2(vec2(m.u(0.35), m.u(0.12)));
         gear::glass(painter, cx, window, m.u(0.24));
-        gear::raised(painter, cx, play, None);
+        gear::push_key(painter, cx, play, false, gear::light(cx));
         let green = crate::ui::widgets::gear::light(cx).gamma_multiply(0.35);
         draw_icon(painter, play, IconId::Play, green, 1.0, m);
         let mid = Align2::CENTER_CENTER;
@@ -553,7 +553,13 @@ impl SampleStrip {
             let window = Rect::from_min_max(name.min, wave_rect.max);
             let window = window.expand2(vec2(m.u(0.35), m.u(0.12)));
             gear::glass(&painter, cx, window, m.u(0.24));
-            gear::raised(&painter, cx, play, self.playing.is_some().then_some(light));
+            // It stands out lit from behind, and goes in as it plays.
+            let down = self.playing.is_some()
+                || ui
+                    .ctx()
+                    .read_response(id.with("sample play"))
+                    .is_some_and(|r| r.is_pointer_button_down_on());
+            gear::push_key(&painter, cx, play, down, light);
         } else {
             painter.rect_filled(strip, 0.0, c.menu_fill.to_color32());
         }

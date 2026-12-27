@@ -415,8 +415,9 @@ pub struct Settings {
     #[serde(rename = "showValueWhileDragging")]
     pub value_bubble: bool,
     /// The rack menu's `Scroll: Snap / Free` (our own key; Honeydew change): with Snap, a scroll in the rack ends with
-    /// the next card flush under the header. Off (free scrolling) by default.
-    #[serde(rename = "rackScrollSnap", default)]
+    /// a card flush under the header, never with one cut. On by default (owner, build 4; a new key, so that a stored `Free`
+    /// of before does not stay).
+    #[serde(rename = "rackScrollSteps")]
     pub rack_scroll_snap: bool,
     /// SETTINGS `Library folders` (our own key; Honeydew change, #144, #155, #165; Android only): the folders the
     /// user added to the library, by path, in the order added ([`crate::ui::main_menu::library::library_folders`]).
@@ -521,7 +522,7 @@ impl Default for Settings {
             write_tags: true,
             input_gain_db: 0.0,
             value_bubble: true,
-            rack_scroll_snap: false,
+            rack_scroll_snap: true,
             library_folders: Vec::new(),
             favorite_folders: Vec::new(),
         }
@@ -1326,7 +1327,7 @@ mod tests {
                 "preferredKbdSizeCells",
                 "projectVersionSizeLimit",
                 "rackHalfOpen",
-                "rackScrollSnap",
+                "rackScrollSteps",
                 "rackScrollbar",
                 "rackTabPlace",
                 "rackTabShift",

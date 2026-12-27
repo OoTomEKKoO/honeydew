@@ -125,6 +125,8 @@ pub struct Tools {
     pub(super) row_only: bool,
     /// The plan as a drag would leave it.
     preview: Option<ClipEdit>,
+    /// The last tap on a fade's grip: its slice, which end, and when.
+    fade_tap: Option<(usize, bool, f64)>,
 }
 
 impl Default for Tools {
@@ -134,6 +136,7 @@ impl Default for Tools {
             step: 3,
             wanted: None,
             waited: 0.0,
+            fade_tap: None,
             picked: None,
             audition: None,
             lit: None,
@@ -730,7 +733,24 @@ impl Tools {
                 None
             }
             Touch::Press { grab, .. } => match grab {
-                Grab::Fade(..) => None,
+                // Two taps on a grip give its fade back the length every cut has.
+                Grab::Fade(i, end) => {
+                    let twice = (self.fade_tap.take()).is_some_and(|(k, e, at)| {
+                        (k, e) == (i, end) && now - at < crate::ui::widgets::DOUBLE_TAP_S
+                    });
+                    self.fade_tap = (!twice).then_some((i, end, now));
+                    let mut edit = plan.clone();
+                    let fade = edit.slices.get_mut(i).filter(|_| twice);
+                    fade.and_then(|s| {
+                        let fade = &mut s.fade[usize::from(end)];
+                        let was = std::mem::replace(fade, SLICE_FADE);
+                        (was != SLICE_FADE).then_some(())
+                    })
+                    .map(|()| {
+                        crate::haptics::play(ui.ctx(), crate::haptics::Kind::Confirm);
+                        edit
+                    })
+                }
                 Grab::Slice(i) | Grab::Cut(i) => {
                     self.picked = Some(i);
                     self.audition = plan.places().get(i).copied();

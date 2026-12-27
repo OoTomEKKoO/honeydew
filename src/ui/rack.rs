@@ -94,8 +94,6 @@ const CARD_GAP: f32 = crate::panels::BLOCK_GAP;
 const CARD_HEADER: f32 = 1.5;
 /// A card's corners.
 const CARD_CORNER: f32 = 0.4;
-/// How long a card swells and glows after a tap on its pill in the rack navigator, in seconds.
-const NAV_FLASH_S: f64 = 1.1;
 /// The side rack's collapse tab: its size, its inset from the rack's left edge and its outline ring in device px, just
 /// outside the pill.
 const COLLAPSE: Vec2 = vec2(1.0, 1.6);
@@ -1809,9 +1807,6 @@ pub struct RackPanel {
     nav_active: Option<(usize, f32)>,
     /// Where a hand left the names on the strip over the cards.
     strip: strip::Slid,
-    /// The module a pill tap sent the rack to (its instance id) and when: its card swells and glows for a moment, so that
-    /// one sees which module it is.
-    nav_flash: Option<(i32, f64)>,
     /// Each card's panel state (its settings and tab page), by channel index, instance id and module type, so a
     /// reused id of another type starts afresh.
     panels: HashMap<(usize, i32, u16), Card>,
@@ -2172,9 +2167,8 @@ impl RackPanel {
             _ => index = snap_index(points, free, index, trigger),
         }
         if index != before && self.scroller.touching() {
-            crate::haptics::fine(ui.ctx());
-        }
-        if index != before && self.scroller.touching() {
+            // A card is a long way: the click of a place, not the fine tick of a list.
+            crate::haptics::play(ui.ctx(), crate::haptics::Kind::Snap);
             // Count the finger's distance from the new card's top, not from where the finger happens to be.
             self.snap_free = snap_rebased(points, before, index, trigger);
         }
@@ -2490,25 +2484,6 @@ impl RackPanel {
                 ink,
                 if input { 1 } else { 2 },
             );
-            if let Some((flash, since)) = self.nav_flash
-                && flash == id
-            {
-                let t = ((ui.input(|i| i.time) - since) / NAV_FLASH_S) as f32;
-                if t >= 1.0 {
-                    self.nav_flash = None;
-                } else {
-                    // A swell and fade: the outline grows a little and glows, then goes.
-                    let env = (t * std::f32::consts::PI).sin().powi(2);
-                    let glow = ink.gamma_multiply(0.85 * env);
-                    ui.painter().rect_stroke(
-                        card.expand(0.12 * m.u(1.0) * env),
-                        m.u(CARD_CORNER),
-                        Stroke::new(0.16 * m.u(1.0), glow),
-                        StrokeKind::Outside,
-                    );
-                    ui.ctx().request_repaint();
-                }
-            }
             // The name label's gestures: a double tap is the menu's `Minimize` / `Maximize`, a long press holds the
             // card, and its release lets go.
             let header = edits.header;
@@ -2652,7 +2627,6 @@ impl RackPanel {
                     (self.snap_free, self.snap_written, self.snap_index) = (at, at, None);
                     ui.ctx().request_repaint();
                 }
-                self.nav_flash = (tabs.get(i)).map(|tab| (tab.id, ui.input(|i| i.time)));
             }
             Some(strip::Tap::Fold(i)) => {
                 if let Some(module) = channel.rack.modules.get_mut(i) {

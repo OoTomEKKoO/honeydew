@@ -2047,13 +2047,14 @@ fn grips(b: Rect, scale: bool, split: bool, m: &Metrics) -> Vec<(Part, Rect)> {
         grips.push((Part::Start, Rect::from_center_size(pos2(b.left(), y), tall)));
     }
     if split {
+        // All of it inside the clip's title, whose upper edge the light frame lies on.
         let size = m.u(LOOP_KEY).min(b.height() * 0.5);
         // On a clip too short for it, it stands beside its end.
         let right = match b.width() > m.u(1.5) {
             true => b.right() - m.u(0.12),
             false => b.right() + m.u(0.12) + size,
         };
-        let at = pos2(right - size, b.top() + m.u(0.05));
+        let at = pos2(right - size, b.top() + (m.u(NAME_H) - size) / 2.0);
         grips.push((Part::Loop, Rect::from_min_size(at, Vec2::splat(size))));
     }
     if scale {
@@ -2069,7 +2070,7 @@ fn grips(b: Rect, scale: bool, split: bool, m: &Metrics) -> Vec<(Part, Rect)> {
 
 /// A grip's thickness and length, and the repeat key's size, in U.
 const GRIP_U: [f32; 2] = [0.17, 0.62];
-const LOOP_KEY: f32 = 0.62;
+const LOOP_KEY: f32 = 0.5;
 
 /// Where a finger takes a grip of [`grips`]: much more than what shows of it.
 fn grip_zone(part: Part, rect: Rect, b: Rect, split: bool, m: &Metrics) -> Rect {
@@ -2080,7 +2081,7 @@ fn grip_zone(part: Part, rect: Rect, b: Rect, split: bool, m: &Metrics) -> Rect 
     let low = b.bottom().max(key + m.u(0.7));
     match part {
         Part::Start => Rect::from_x_y_ranges(b.left() - reach..=b.left() + inner, b.top()..=low),
-        Part::Loop => rect.expand2(vec2(m.u(0.3), m.u(0.18))),
+        Part::Loop => rect.expand2(vec2(m.u(0.36), m.u(0.24))),
         Part::Scale => rect.expand2(vec2(m.u(0.35), m.u(0.4))),
         _ => {
             let top = if split { key } else { b.top() };
@@ -2104,7 +2105,7 @@ fn paint_grip(
         painter.rect_filled(r, r.width().min(r.height()) / 2.0, light);
         return;
     }
-    painter.rect_filled(r, m.u(0.14), Color32::from_black_alpha(120));
+    painter.rect_filled(r, m.u(0.11), Color32::from_black_alpha(120));
     // An arrow that goes round once.
     let (c, radius) = (r.center(), 0.26 * r.width());
     let line = Stroke::new(m.u(0.065), light);

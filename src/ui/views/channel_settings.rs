@@ -55,6 +55,9 @@ pub fn show(ui: &mut egui::Ui, app: &mut AppCtx, channel: usize, name: &mut Stri
     let Some(ch) = app.song.channels.get(channel) else {
         return Some(Nav::Close);
     };
+    if crate::ui::sheet::styled(&app.cx) {
+        return plate(ui.ctx(), app, channel, name);
+    }
     let ctx = ui.ctx().clone();
     let (theme, m) = (app.cx.theme, app.cx.m);
     let c = &theme.colors;
@@ -152,26 +155,16 @@ pub fn show(ui: &mut egui::Ui, app: &mut AppCtx, channel: usize, name: &mut Stri
             }
 
             let ink = channel_color(hue, theme).to_color32();
-            if crate::ui::sheet::styled(&app.cx) {
-                // The app's sixteen, as everywhere.
-                let h = PALETTE_TOP + 3.0 * PALETTE_ROW + 2.0 * PALETTE_GAP - SLIDER.0;
-                let seat = row((SLIDER.0 + 0.3, h - 0.3));
-                let now = Some(crate::theme::Tint::of_hue(hue));
-                if let Some(t) = crate::ui::widgets::gear::swatches(ui, &app.cx, id, seat, now) {
-                    hue = t.hue();
-                }
-            } else {
-                // The slider moves the hue inside the channel's tone; the palettes below pick tone and hue at once.
-                let (tone, mut base) = split_hue(hue);
-                let control = Control {
-                    menu: ParamMenu::Off,
-                    bipolar: false,
-                    ..Control::new(id.with("color"), row(SLIDER), "Channel Color", ink, base)
-                };
-                h_slider(ui, &app.cx, &control, &mut base, |_| String::new());
-                hue = tone.offset() + base;
-                hue = palettes(ui, &app.cx, id, &row, hue);
-            }
+            // The slider moves the hue inside the channel's tone; the palettes below pick tone and hue at once.
+            let (tone, mut base) = split_hue(hue);
+            let control = Control {
+                menu: ParamMenu::Off,
+                bipolar: false,
+                ..Control::new(id.with("color"), row(SLIDER), "Channel Color", ink, base)
+            };
+            h_slider(ui, &app.cx, &control, &mut base, |_| String::new());
+            hue = tone.offset() + base;
+            hue = palettes(ui, &app.cx, id, &row, hue);
             if midi {
                 let colors = &theme.colors;
                 let contrast = colors
@@ -207,6 +200,150 @@ pub fn show(ui: &mut egui::Ui, app: &mut AppCtx, channel: usize, name: &mut Stri
         ctx.memory_mut(|mem| mem.surrender_focus(id.with("name")));
     }
     close.then_some(Nav::Close)
+}
+
+/// The parts of the plate from its top, in U, and the room between them.
+const PLATE_FIELD: f32 = 1.4;
+const PLATE_COLORS: f32 = 2.9;
+const PLATE_MIDI: f32 = 1.4;
+const PLATE_ROOM: f32 = 0.35;
+
+/// [`show`] in the app's look: a plate of the housing's metal that comes up from behind the transport, with the name in a
+/// window, the app's sixteen colours and, for a track that plays notes, its MIDI input.
+fn plate(ctx: &egui::Context, app: &mut AppCtx, channel: usize, name: &mut String) -> Option<Nav> {
+    use crate::ui::{sheet, widgets::gear};
+    let m = app.cx.m;
+    let cx = &app.cx;
+    let id = Id::new("channel_settings");
+    crate::ui::modal_shown(ctx);
+    let devices: Vec<String> = (menu(app.midi_devices).into_iter())
+        .filter_map(|c| match c {
+            MidiChoice::Named(name) => Some(name),
+            _ => None,
+        })
+        .collect();
+    let ch = &mut app.song.channels[channel];
+    let ink = channel_color(ch.hue, cx.theme).to_color32();
+    let midi = ch.kind.plays_notes();
+    let mut body = PLATE_FIELD + PLATE_ROOM + PLATE_COLORS;
+    if midi {
+        body += PLATE_ROOM + PLATE_MIDI;
+    }
+    if midi && MIDI_DEVICES {
+        body += PLATE_ROOM + PLATE_MIDI;
+    }
+    let head = sheet::Head {
+        title: "TRACK",
+        color: Some(ink),
+        ..Default::default()
+    };
+    let bottom = app.regions.transport.top();
+    let escape = crate::ui::close_pressed(ctx);
+    let (mut edited, mut rescan) = (false, false);
+    let shut = sheet::plate(ctx, id, cx, (head, bottom), m.u(body), |ui, room| {
+        let mut top = room.top();
+        let mut strip = |h: f32| {
+            let r = Rect::from_x_y_ranges(room.x_range(), top..=top + m.u(h));
+            top = r.bottom() + m.u(PLATE_ROOM);
+            r
+        };
+        let done = name_field(ui, cx, id, strip(PLATE_FIELD), "Track name", name);
+        let now = Some(crate::theme::Tint::of_hue(ch.hue));
+        if let Some(t) = gear::swatches(ui, cx, id, strip(PLATE_COLORS), now) {
+            ch.hue = t.hue();
+            edited = true;
+        }
+        if midi {
+            let device = MIDI_DEVICES.then(|| strip(PLATE_MIDI));
+            let row = strip(PLATE_MIDI);
+            let keys = row.with_max_x(row.left() + 0.5 * row.width() - m.u(0.12));
+            let menu = row.with_min_x(keys.right() + m.u(0.24));
+            gear::glass(ui.painter(), cx, keys, m.u(0.24));
+            let file = &mut ch.file;
+            let red = crate::theme::RECORD_MATTE.to_color32();
+            let toggles = [
+                ("MONITOR", "monitor", &mut file.input_monitoring, ink),
+                ("ARM", "arm", &mut file.record_armed, red),
+            ];
+            let slots = gear::key_rects(keys, &[1.0, 0.8]);
+            for ((label, leaf, on, light), slot) in toggles.into_iter().zip(slots) {
+                let key = crate::ui::focus::interact(ui, slot, id.with(leaf), Sense::click());
+                crate::haptics::pressed(ui.ctx(), &key, crate::haptics::Kind::Key);
+                if key.clicked() {
+                    *on ^= true;
+                    edited = true;
+                }
+                gear::key_face(ui, cx, &key, slot, (*on, light));
+                let tone = gear::key_ink(cx, on.then_some(light), 0.8);
+                gear::label(
+                    ui.painter(),
+                    cx,
+                    slot.shrink2(vec2(m.u(0.12), 0.0)),
+                    Align2::CENTER_CENTER,
+                    label,
+                    9,
+                    tone,
+                );
+            }
+            let (menus, opened) = midi_menus(ui, cx, id, ink, (device, menu), &devices, file);
+            edited |= menus;
+            rescan = opened;
+        }
+        done
+    });
+    // Asked twice, the back key says yes only once.
+    let closed = shut || escape;
+    let renamed = name.trim();
+    if closed && !escape && !renamed.is_empty() && renamed != ch.name {
+        ch.name = renamed.to_owned();
+        edited = true;
+    }
+    app.midi_rescan |= rescan;
+    if edited {
+        app.param_edited();
+    }
+    if closed {
+        ctx.memory_mut(|mem| mem.surrender_focus(id.with("name")));
+    }
+    closed.then_some(Nav::Close)
+}
+
+/// A name to type in a window of glass, `hint` while it is empty. Whether Enter ended it.
+pub(super) fn name_field(
+    ui: &mut Ui,
+    cx: &UiCtx,
+    id: Id,
+    rect: Rect,
+    hint: &str,
+    name: &mut String,
+) -> bool {
+    use crate::ui::widgets::gear;
+    let m = cx.m;
+    gear::glass(ui.painter(), cx, rect, m.u(0.24));
+    let text = gear::ink(cx, 0.95);
+    let visuals = ui.visuals_mut();
+    visuals.text_cursor.stroke.color = text;
+    visuals.selection.bg_fill = gear::light(cx).gamma_multiply(0.4);
+    visuals.selection.stroke.color = text;
+    let edit = TextEdit::singleline(&mut *name)
+        .id(id.with("name"))
+        .hint_text(egui::RichText::new(hint).color(gear::ink(cx, 0.4)))
+        .frame(false)
+        .margin(Margin::symmetric(m.u(0.4) as i8, 0))
+        .font(m.font_id(FontSize::Pt10))
+        .text_color(text)
+        .desired_width(f32::INFINITY)
+        .min_size(rect.size())
+        .vertical_align(Align::Center);
+    let mut response = ui.put(rect, edit);
+    crate::android_text::edit(&mut response, name, usize::MAX);
+    if response.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+        return true;
+    }
+    if crate::android_text::REFOCUS && ui.memory(|mem| mem.focused().is_none()) {
+        response.request_focus();
+    }
+    false
 }
 
 /// The three palettes (Vivid, Pastel, Earth) as rows of swatches in the left column (`row`): a tap on a swatch gives the
@@ -305,6 +442,21 @@ fn midi_rows(
     } else {
         (None, field)
     };
+    let (menus, opened) = midi_menus(ui, cx, id, ink, (device, channel), devices, file);
+    (changed | menus, opened)
+}
+
+/// The menus of [`midi_rows`]: the device's, where there are any, and the MIDI channel's.
+fn midi_menus(
+    ui: &mut Ui,
+    cx: &UiCtx,
+    id: Id,
+    ink: Color32,
+    (device, channel): (Option<Rect>, Rect),
+    devices: &[String],
+    file: &mut ChannelFileState,
+) -> (bool, bool) {
+    let mut changed = false;
     let input = &mut file.midi_input;
     let mut opened = false;
     if let Some(rect) = device {
@@ -321,6 +473,7 @@ fn midi_rows(
         let mut value = menu_value(at.map_or(0, |i| i + 1), items.len());
         let c = Control {
             menu: ParamMenu::Off,
+            gear: crate::ui::sheet::styled(cx),
             ..Control::new(id.with("device"), rect, "Device", ink, 0.0)
         };
         let response = menu_button(ui, cx, &c, &items, &mut value);
@@ -336,6 +489,7 @@ fn midi_rows(
     let c = Control {
         menu: ParamMenu::Off,
         column_len: Some(6),
+        gear: crate::ui::sheet::styled(cx),
         ..Control::new(id.with("midi channel"), channel, "MIDI Channel", ink, 0.0)
     };
     if menu_button(ui, cx, &c, &MIDI_CHANNELS, &mut value).changed() {

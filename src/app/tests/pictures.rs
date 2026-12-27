@@ -1089,3 +1089,65 @@ fn themes_are_picked_and_made_on_a_page_of_their_own() {
     settle(&mut r);
     assert_eq!(r.overlays(), [Overlay::MainMenu(views::MenuTab::Settings)]);
 }
+
+/// The track heads' lights and fader, the mixer with full racks, and the plates of a track and a part, in the theme the
+/// owner uses.
+#[test]
+fn heads_full_racks_and_plates_are_written_as_pictures() {
+    use honeydew_audio::device::{ModuleKey, ModuleMeter};
+    let mut r = rig();
+    r.app.settings.theme = 10;
+    r.app.theme = crate::theme::theme_by_id(10);
+    r.app.theme.options.roomy_menus = true;
+    song(&mut r);
+    let level = |channel, l: f32, rr: f32| ModuleMeter {
+        key: ModuleKey {
+            channel,
+            instance_id: 0,
+        },
+        value: honeydew_audio::MeterSnapshot {
+            peak_left: l,
+            peak_right: rr,
+            ..Default::default()
+        },
+        analysis: Vec::new(),
+    };
+    r.rec.0.borrow_mut().meters = vec![
+        level(0, 0.9, 0.7),
+        level(1, 0.5, 0.3),
+        level(2, 0.25, 0.32),
+        level(3, 1.3, 0.8),
+    ];
+    let settle = |r: &mut Rig| (0..40).for_each(|_| r.frame(vec![]));
+    // The audio starts with the first touch.
+    r.click(pos2(600.0, 1500.0));
+    settle(&mut r);
+    picture(&mut r, "next_heads");
+    r.app.main_screen.column = (1.0, 1.0);
+    settle(&mut r);
+    picture(&mut r, "next_heads_open");
+    r.app.main_screen.column = (0.0, 0.0);
+
+    // More modules than the trough has places.
+    let module = r.app.song.channels[2].rack.modules[0].clone();
+    for k in 0..7 {
+        let mut more = module.clone();
+        more.instance_id = 100 + k;
+        r.app.song.channels[2].rack.modules.push(more);
+    }
+    r.app.navigate(Nav::Show(View::Mixer));
+    settle(&mut r);
+    picture(&mut r, "next_mixer");
+    r.app.main_screen.split.target = 0.0;
+    r.app.main_screen.fitted.as_mut().unwrap().1 = false;
+    settle(&mut r);
+    picture(&mut r, "next_mixer_full");
+    r.app.navigate(Nav::Collapse);
+    settle(&mut r);
+
+    let name = r.app.song.channels[2].name.clone();
+    r.app
+        .navigate(Nav::Open(Overlay::ChannelSettings { channel: 2, name }));
+    settle(&mut r);
+    picture(&mut r, "next_track");
+}
