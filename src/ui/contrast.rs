@@ -221,7 +221,7 @@ mod tests {
     fn a_wire_is_no_sign() {
         use eframe::egui::{Stroke, pos2};
         let way = vec![pos2(0.0, 0.0), pos2(9.0, 5.0)];
-        let plain = Shape::line(way.clone(), Stroke::new(2.0, Color32::WHITE));
+        let plain = Shape::line(way.clone(), Stroke::new(2.0_f32, Color32::WHITE));
         assert!(sign(&plain).is_some());
         assert!(sign(&crate::ui::widgets::gear::wire(way, 2.0, Color32::WHITE)).is_none());
     }

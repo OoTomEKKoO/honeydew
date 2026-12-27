@@ -157,10 +157,14 @@ fn the_drum_editor_is_written_as_pictures() {
 #[test]
 fn the_drum_envelope_on_light_metal_is_a_picture() {
     shot("app_drums_light", |r| {
-        r.app.settings.theme = 9;
-        r.app.theme = crate::theme::theme_by_id(9);
+        let silver = (crate::theme::builtin_themes().into_iter()).find(|t| t.name == "Silver Deck");
+        let silver = silver.expect("the theme");
+        r.app.settings.theme = silver.id;
+        r.app.theme = silver;
+        r.app.theme.options.roomy_menus = true;
         drums(r);
         r.app.slots.drum_editor.step.deck.open = Some(true);
+        r.app.main_screen.half_open = false;
     });
 }
 
