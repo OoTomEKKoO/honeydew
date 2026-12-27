@@ -399,8 +399,32 @@ pub(super) fn through(points: &[Point], at: f64, max: f32) -> f32 {
     }
 }
 
+/// How far the light trails behind the sound, in U.
+pub(super) const LIGHT: f32 = 4.5;
+
+/// The light that runs through the sound as it plays.
+#[derive(Clone, Copy)]
+pub(super) struct Played {
+    pub x: f32,
+    /// The ends of a slice that sounds alone: it lights nothing beside it.
+    pub within: Option<[f32; 2]>,
+}
+
+impl Played {
+    /// How brightly the bar at `x`, `step` wide, shines, 0 … 1.
+    fn at(self, x: f32, step: f32, m: &Metrics) -> f32 {
+        let inside = (self.within).is_none_or(|[a, b]| (a - 0.5 * step..=b).contains(&x));
+        let behind = (self.x - x) / m.u(LIGHT);
+        if inside && (0.0..1.0).contains(&behind) {
+            (1.0 - behind).powi(2)
+        } else {
+            0.0
+        }
+    }
+}
+
 /// The sound as the gear's bars, as fine as the eye tells them apart: standing on the content's time, so that they go
-/// along as it scrolls, each from the lowest to the highest the sound goes there, all in one tone. They are as high as the
+/// along as it scrolls, each from the lowest to the highest the sound goes there, all in one tone, bright where it `played` just now. They are as high as the
 /// clip is heard: the level's `points` (of `max`), the slices' fades and decays take from them.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn bars(
@@ -411,6 +435,7 @@ pub(super) fn bars(
     (source, wave, edit): (&Waveform, Wave, Option<&ClipEdit>),
     (points, max): (&[Point], u16),
     ink: Color32,
+    played: Option<Played>,
     tempo: f64,
 ) {
     let step = m.u(STEP);
@@ -441,7 +466,9 @@ pub(super) fn bars(
         let dst = if wave.reversed { 1.0 - share } else { share };
         let faded = sliced.map_or(1.0, |e| slice_level(e, &places, dst, clip_ms));
         let heard = through(points, beat * f64::from(PPQ), f32::from(max)) * faded * half;
-        gear::wave_bar(painter, (x, step), (cy, heard), (low, high), ink);
+        let glow = played.map_or(0.0, |p| p.at(x, step, m));
+        let tone = gear::mix(ink, Color32::WHITE, 0.9 * glow);
+        gear::wave_bar(painter, (x, step), (cy, heard), (low, high), tone);
     }
 }
 

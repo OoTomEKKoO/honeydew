@@ -4,6 +4,11 @@
 - Fonts: four to choose from under SETTINGS > Theme > FONT: Standard, Studio, Digital and Tech.
 - Themes: your own ones can be deleted (DELETE under the gallery, which asks first).
 - PROJECT and SONGS laid out anew: the open song with its keys on top, search always in sight, folders and songs apart, and a ⋯ menu at every song. Times are your phone's own. The tab UPDATES is gone.
+- Drum editor: every row has a swing of its own on the GROOVE page, and the editor opens on SAMPLE. The envelope's line stays white, without flicker.
+- Wavetable Osc: one standard table, Basic Shapes, which sweeps from sine over triangle, saw and square to a narrow pulse. A tap on the display opens the sample browser for your own wavetables, the arrows go through the files of their folder, BASIC goes back. Songs with one of the older tables still play it.
+- Audio editor: slices stand out more clearly and light up as they sound. A clip fits the window whenever its editor opens.
+- Every field that opens a list looks the same: a trough with a narrow metal frame and the sign of a list in the track's colour.
+- Meters fall faster, long lists tick row by row as they run out, a selected clip has a frame of metal, and a sound dragged over the song shows its place with a metal pointer.
 - Playlist: the first tap on a clip selects it, the second opens its menu. Far out the loop sign hides. A folded group shows small clips with their heads. Automation clips show their curve as audio clips show their sound. The playhead is a rod of metal.
 - What you drag from the sound browser into the song takes the colour of its type.
 - Automation editor: opens with the whole clip in view, has a scale in the housing, and shows the track's notes behind the curve (NOTES).

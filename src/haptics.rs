@@ -95,6 +95,11 @@ pub fn due(last: Option<f64>, now: f64, gap: f64) -> bool {
 
 /// Plays `kind` unless off, too soon after the last of its kind, or outweighed in this frame.
 pub fn play(ctx: &Context, kind: Kind) {
+    play_spaced(ctx, kind, kind.gap());
+}
+
+/// [`play`] with its own least time since the last of its kind.
+fn play_spaced(ctx: &Context, kind: Kind, gap: f64) {
     let level = ctx.data(|d| d.get_temp::<u8>(level_id())).unwrap_or(0);
     if level == 0 {
         return;
@@ -117,7 +122,7 @@ pub fn play(ctx: &Context, kind: Kind) {
     if same_frame(if kind.light() { any } else { heavy }) {
         return;
     }
-    if due(ctx.data(|d| d.get_temp::<f64>(id)), now, kind.gap()) {
+    if due(ctx.data(|d| d.get_temp::<f64>(id)), now, gap) {
         ctx.data_mut(|d| {
             d.insert_temp(id, now);
             d.insert_temp(any, now);
@@ -162,21 +167,53 @@ pub fn step(ctx: &Context, stop: bool) {
     play(ctx, if stop { Kind::Detent } else { Kind::Tick });
 }
 
-/// A tick for every `every` points that a finger moves what `id` scrolls, `pos` being how far it is: the rows going by are
-/// felt as on a geared wheel. Whatever moves on by itself after the finger is silent.
+/// What [`notch`] knows of a list: the row it is at, how far it is and when a finger, or the way it went on by itself
+/// after one, last moved it.
+#[derive(Clone, Copy)]
+struct Wheel {
+    at: i32,
+    pos: f32,
+    alive: f64,
+}
+
+/// A list that stands still for so long (s) after a finger has come to rest; and more rows than these in one frame are
+/// a jump, not a scroll.
+const REST_S: f64 = 0.2;
+const JUMP: i32 = 24;
+/// The least time between two rows (s): a flick is felt as rows, not as every other one.
+const ROW_GAP: f64 = 0.03;
+
+/// A tick for every `every` points that what `id` scrolls moves, `pos` being how far it is: the rows going by are felt as
+/// on a geared wheel, under the finger and as the list runs on after a flick, until it rests (owner, 27.12.). A list that
+/// moves without a finger having moved it is silent. Call it every frame.
 pub fn notch(ctx: &Context, id: Id, pos: f32, every: f32) {
     if every <= 0.0 {
         return;
     }
     let id = id.with("haptics notch");
     let at = (pos / every).round() as i32;
-    let was = ctx.data(|d| d.get_temp::<i32>(id));
-    if was != Some(at) {
-        ctx.data_mut(|d| d.insert_temp(id, at));
-        if was.is_some() && ctx.input(|i| i.pointer.any_down()) {
-            play(ctx, Kind::Tick);
-        }
+    let (now, down) = ctx.input(|i| (i.time, i.pointer.any_down()));
+    let was = ctx.data(|d| d.get_temp::<Wheel>(id));
+    let (row, ticks) = rolled(was, (at, pos), now, down);
+    ctx.data_mut(|d| d.insert_temp(id, row));
+    if ticks {
+        play_spaced(ctx, Kind::Tick, ROW_GAP);
     }
+}
+
+/// [`notch`]'s step: the list now, and whether a row went by that is felt.
+fn rolled(was: Option<Wheel>, (at, pos): (i32, f32), now: f64, down: bool) -> (Wheel, bool) {
+    let Some(was) = was else {
+        let alive = if down { now } else { f64::NEG_INFINITY };
+        return (Wheel { at, pos, alive }, false);
+    };
+    let rows = (at - was.at).abs();
+    let live = down || (now - was.alive <= REST_S && rows <= JUMP);
+    let alive = match down || (live && pos != was.pos) {
+        true => now,
+        false => was.alive,
+    };
+    (Wheel { at, pos, alive }, live && rows > 0)
 }
 
 /// A switch turned to `on`.
@@ -241,6 +278,30 @@ fn vibrate(kind: Kind, level: u8) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The rows are felt under the finger and on after a flick, not once the list rests or when it jumps by itself.
+    #[test]
+    fn a_flicked_list_ticks_row_by_row_until_it_rests() {
+        let row = |pos: f32| ((pos / 10.0).round() as i32, pos);
+        let (mut wheel, felt) = rolled(None, row(0.0), 0.0, false);
+        assert!(!felt);
+        // Moved by nobody: silent.
+        (wheel, _) = rolled(Some(wheel), row(30.0), 1.0, false);
+        assert!(!rolled(Some(wheel), row(40.0), 1.01, false).1);
+        // A finger, then the way it runs on, slower and slower.
+        (wheel, _) = rolled(Some(wheel), row(30.0), 2.0, true);
+        let (mut pos, mut speed, mut now, mut ticks) = (30.0, 9.0, 2.0, 0);
+        while speed > 0.05 {
+            (pos, speed, now) = (pos + speed, speed * 0.95, now + 1.0 / 60.0);
+            let (next, felt) = rolled(Some(wheel), row(pos), now, false);
+            (wheel, ticks) = (next, ticks + i32::from(felt));
+        }
+        assert_eq!(ticks, row(pos).0 - 3, "every row");
+        // It rests; what moves it then is no finger. A jump to the top right after a touch is none either.
+        assert!(!rolled(Some(wheel), row(0.0), now + 1.0, false).1);
+        let far = rolled(Some(wheel), row(9000.0), now + 0.01, false);
+        assert!(!far.1);
+    }
 
     #[test]
     fn ticks_are_spaced() {

@@ -157,15 +157,66 @@ fn the_drum_editor_is_written_as_pictures() {
 #[test]
 fn the_drum_envelope_on_light_metal_is_a_picture() {
     shot("app_drums_light", |r| {
-        let silver = (crate::theme::builtin_themes().into_iter()).find(|t| t.name == "Silver Deck");
-        let silver = silver.expect("the theme");
-        r.app.settings.theme = silver.id;
-        r.app.theme = silver;
-        r.app.theme.options.roomy_menus = true;
+        silver(r);
         drums(r);
         r.app.slots.drum_editor.step.deck.open = Some(true);
         r.app.main_screen.half_open = false;
     });
+}
+
+/// The groove page: every row has its own swing beside its other tools.
+#[test]
+fn the_groove_page_is_a_picture() {
+    shot("app_drums_groove", |r| {
+        drums(r);
+        r.app.slots.drum_editor.step.deck.page = crate::ui::step_seq::deck::Page::Groove;
+        r.app.slots.drum_editor.step.deck.open = Some(true);
+        r.app.main_screen.half_open = false;
+    });
+}
+
+/// A sound carried over the song: a metal pointer on a lit slot shows where its new track goes in, or on an audio track
+/// where its clip starts.
+#[test]
+fn a_sound_carried_over_the_song_is_a_picture() {
+    for (name, y, light) in [("app_drop", 440.0, false), ("app_drop_light", 440.0, true)] {
+        let mut r = rig();
+        song(&mut r);
+        if light {
+            silver(&mut r);
+        }
+        for _ in 0..25 {
+            r.frame(vec![]);
+        }
+        // Taken up under the tracks, as from the browser, then over them.
+        let (from, at) = (egui::pos2(420.0, 1100.0), egui::pos2(420.0, y));
+        super::audio_tools::picture_of(&mut r, name, |ctx, n| match n {
+            1 => vec![
+                egui::Event::PointerMoved(from),
+                egui::Event::PointerButton {
+                    pos: from,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: Default::default(),
+                },
+            ],
+            2 | 3 => {
+                let file = std::path::Path::new("Vinyl Snare.wav");
+                crate::ui::file_drag::start(ctx, file, "Vinyl Snare");
+                vec![egui::Event::PointerMoved(at)]
+            }
+            _ => Vec::new(),
+        });
+    }
+}
+
+fn silver(r: &mut Rig) {
+    let mut themes = crate::theme::builtin_themes().into_iter();
+    let theme = themes.rfind(|t| t.name == "Silver Deck");
+    let theme = theme.expect("the theme");
+    r.app.settings.theme = theme.id;
+    r.app.theme = theme;
+    r.app.theme.options.roomy_menus = true;
 }
 
 /// The drum editor in the keyboard's place (`clip_editor_below`): upright as high as its rows need, on its side beside
@@ -771,9 +822,32 @@ fn the_rack_is_written_as_pictures() {
     };
     shot("app_rack_half", |r| open(r, true));
     shot("app_rack_full", |r| open(r, false));
+    // On light metal the frame of the wavetable's window is light too.
+    shot("app_rack_light", |r| {
+        silver(r);
+        open(r, false);
+    });
     shot("app_rack_side", |r| {
         r.screen = vec2(1880.0, 860.0);
         open(r, true);
+    });
+}
+
+/// The fields that open a list, on the modules that have the most of them, and on light metal.
+#[test]
+fn the_list_fields_are_written_as_pictures() {
+    let show = |r: &mut Rig, id: u16| {
+        r.app.settings.rack_half_open = false;
+        r.app.selected_channel = 2;
+        let _ = r.app.song.channels[2].rack.add(id);
+        let rack = &mut r.app.song.channels[2].rack;
+        rack.modules.retain(|m| m.type_id == id);
+        r.app.navigate(Nav::Toggle(Overlay::Rack(2)));
+    };
+    shot("app_fields_mseg", |r| show(r, honeydew_audio::mseg::MSEG));
+    shot("app_fields_light", |r| {
+        silver(r);
+        show(r, honeydew_audio::mseg::MSEG);
     });
 }
 
@@ -913,6 +987,26 @@ fn every_editor_opens_as_high_as_it_needs_and_its_block_pushes_it_up() {
     let four = drums(&mut r, 4);
     picture(&mut r, "app_drums_four");
     assert!(four > all + 4.0 * r.app.u_px, "{all} {four}");
+    // A new kit with two sounds, one or none stands lower still, never over the whole view; and its block goes up from
+    // there.
+    for clip in &mut r.app.song.channels[1].lanes[0].clips {
+        clip.events.clear();
+    }
+    let mut above = four;
+    for n in [2, 1, 0] {
+        let now = drums(&mut r, n);
+        match n {
+            0 => assert!((now - above).abs() < 1.5, "one row's room to add the first"),
+            _ => assert!(now > above + r.app.u_px, "{n}: {above} {now}"),
+        }
+        if n == 1 {
+            picture(&mut r, "app_drums_one");
+        }
+        above = now;
+        r.app.slots.drum_editor.step.deck.fold(true, 0.0);
+        settle(&mut r);
+        assert!(rim(&r) < now - 4.0 * r.app.u_px, "{n}: {now} {}", rim(&r));
+    }
     r.app.navigate(Nav::Edit(2));
     settle(&mut r);
     assert!((rim(&r) - home).abs() < 1.5, "{} {home}", rim(&r));

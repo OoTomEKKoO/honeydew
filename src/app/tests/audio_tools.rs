@@ -114,15 +114,25 @@ pub(super) fn rig_on(screen: egui::Vec2, lane: usize) -> Rig {
 
 /// Writes the app's frame as `target/preview/<name>.png`.
 pub(super) fn picture(rig: &mut Rig, name: &str) {
+    picture_of(rig, name, |_, _| Vec::new());
+}
+
+/// [`picture`] with a finger: `events` of its `n`th frame, after the context and before the frame.
+pub(super) fn picture_of(
+    rig: &mut Rig,
+    name: &str,
+    events: impl Fn(&egui::Context, usize) -> Vec<egui::Event>,
+) {
     let size = rig.screen;
     let mut canvas = Canvas::new(size.x as usize, size.y as usize);
     // A new context's font textures come whole with its first frames, so the picture keeps every frame's.
     rig.ctx = egui::Context::default();
     crate::fonts::install(&rig.ctx);
     crate::fonts::apply(&rig.ctx, rig.app.settings.font);
-    for last in [false, false, false, true] {
+    for (n, last) in [false, false, false, true].into_iter().enumerate() {
         rig.time += 0.1;
         let input = egui::RawInput {
+            events: events(&rig.ctx, n),
             screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, size)),
             time: Some(rig.time),
             ..Default::default()

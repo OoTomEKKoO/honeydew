@@ -909,19 +909,25 @@ impl Tools {
                 continue;
             }
             if gear {
-                // Plates beside each other: the picked one lit, with a light rim.
-                let air = (0.04 * u).min(r.width() * 0.2);
+                // Plates in the sound's own tone, parted by a dark joint as clips in the song are: the picked one lit, with
+                // a light rim.
+                let air = (0.06 * u).min(r.width() * 0.2);
                 let plate = r.shrink2(egui::vec2(air, 0.12 * u));
                 let round = (0.2 * u).min(plate.width() * 0.3);
+                let strength = if slice.mute { 0.4 } else { 1.0 };
                 let (fill, rim) = match picked {
-                    true => (ink.gamma_multiply(0.24), text),
+                    true => (ink.gamma_multiply(0.38), text),
                     false => (
-                        text.gamma_multiply(if number % 2 == 1 { 0.04 } else { 0.08 }),
-                        text.gamma_multiply(0.1),
+                        ink.gamma_multiply(0.17 * strength),
+                        ink.gamma_multiply(0.5 * strength),
                     ),
                 };
+                // The wave lies under it already: only the joints beside the plate are dark.
+                let joint = widgets::gear::shade(cx, -0.75);
+                painter.rect_filled(r.with_max_x(plate.left()), 0.0, joint);
+                painter.rect_filled(r.with_min_x(plate.right()), 0.0, joint);
                 painter.rect_filled(plate, round, fill);
-                let rim = Stroke::new(m.u(if picked { 0.06 } else { 0.03 }).max(1.0), rim);
+                let rim = Stroke::new(m.u(if picked { 0.06 } else { 0.04 }).max(1.0), rim);
                 painter.rect_stroke(plate, round, rim, egui::StrokeKind::Inside);
             } else if picked {
                 painter.rect_filled(r, 0.0, ink.gamma_multiply(0.28));

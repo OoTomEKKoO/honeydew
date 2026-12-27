@@ -152,6 +152,38 @@ fn audio(lane: usize, name: &str) -> Rig {
     rig
 }
 
+/// Whatever zoom a clip was left at, it shows whole when its editor is opened again, also by way of the mixer.
+#[test]
+fn a_clip_shows_whole_whenever_its_editor_comes_back() {
+    use crate::ui::automation::geom::View as Zoom;
+    use crate::ui::views::View;
+    let mut rig = audio(0, "app_audio_back");
+    let whole = rig.app.slots.audio_editor.editor.view_of();
+    for way in [View::Mixer, View::Playlist] {
+        for half in [true, false] {
+            let close = Zoom {
+                left: 1.0,
+                beat_w: 3.0 * whole.beat_w,
+                ..whole
+            };
+            (rig.app.slots.audio_editor.editor).set_view((1, 0, 1), close);
+            frames(&mut rig, 3);
+            assert_eq!(rig.app.slots.audio_editor.editor.view_of(), close);
+            rig.app.main_screen.half_open = half;
+            rig.app.navigate(Nav::Show(way));
+            frames(&mut rig, 5);
+            rig.app.navigate(Nav::Edit(1));
+            frames(&mut rig, 40);
+            let now = rig.app.slots.audio_editor.editor.view_of();
+            assert_eq!(now.left, 0.0, "{way:?} {half}");
+            assert!(
+                (now.beat_w / whole.beat_w - 1.0).abs() < 0.03,
+                "{way:?} {half}: {now:?}"
+            );
+        }
+    }
+}
+
 fn desk(row: &str, name: &str) -> egui::Id {
     egui::Id::new("audio_editor").with(row).with(name)
 }
@@ -217,8 +249,6 @@ fn the_audio_editors_warp_and_slice_pages_work_on_the_clip() {
     let mut rig = audio(4, "app_audio_slice");
     rig.app.slots.audio_editor.editor.tools.picked = Some(5);
     frames(&mut rig, 3);
-    picture(&mut rig, "app_audio_slice_picked");
-    frames(&mut rig, 3);
     rig.click_id(desk("slice foot", "M"));
     frames(&mut rig, 3);
     let muted = |rig: &Rig| {
@@ -226,6 +256,12 @@ fn the_audio_editors_warp_and_slice_pages_work_on_the_clip() {
         edit.is_some_and(|e| e.slices.get(5).is_some_and(|s| s.mute))
     };
     assert!(muted(&rig));
+    // What sounds alone lights up, and no line runs through it.
+    let places = slot(&rig).file.edit.as_ref().expect("cut").places();
+    rig.app.slots.audio_editor.editor.tools.lit =
+        Some(((places[2].0, places[6].1), rig.time + 0.1));
+    picture(&mut rig, "app_audio_slice_lit");
+    picture(&mut rig, "app_audio_slice_picked");
 }
 
 /// Playing, the sound behind the playhead lights up; and on a phone on its side the block stands beside it.

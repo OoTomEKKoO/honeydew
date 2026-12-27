@@ -139,9 +139,10 @@ impl Split {
         // It never fills the view for want of a little room: the playlist keeps its least height, and the editor has the
         // rest while that is enough to work in.
         let least = m.u(PLAYLIST_MIN_U);
+        // One that needs no more than a few rows (a new kit's) stays that low.
         let rest = (view.height() - h).max(least);
         let (was, settled) = (self.target, self.f == self.target);
-        self.target = match view.height() - rest >= m.u(HOUSED_MIN_U) {
+        self.target = match view.height() - least >= m.u(HOUSED_MIN_U) {
             true => rest / view.height(),
             false => 0.0,
         };

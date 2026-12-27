@@ -513,6 +513,19 @@ fn paint_cap(
     painter.rect_filled(slot, 0.3 * t, light);
 }
 
+/// The playhead's cap as a pointer at `foot`, what is dropped goes in there ([`crate::ui::file_drag`]).
+pub(crate) fn pointer_cap(painter: &Painter, cx: &UiCtx, foot: Pos2, light: Color32) {
+    let u = cx.m.u(1.0);
+    let place = (
+        foot.x,
+        0.36 * u,
+        foot.y - 1.05 * u,
+        foot.y - 0.36 * u,
+        foot.y,
+    );
+    paint_cap(painter, cx, place, (light, true), 1.0);
+}
+
 /// The playhead in the housing: a round rod of polished steel over what it runs along, its shadow at both sides.
 fn rod(x: Rangef, ys: Rangef, alpha: f32, cx: &UiCtx) -> Vec<Shape> {
     use widgets::gear;

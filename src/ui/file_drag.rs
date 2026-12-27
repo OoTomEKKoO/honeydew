@@ -106,6 +106,8 @@ struct State {
     dragged: Option<(PathBuf, String)>,
     /// The drop target the playlist found, with the frame it found it in and its shapes.
     target: Option<(u64, Place, Vec<Shape>)>,
+    /// Where the housing's metal pointer stands on that target: its point.
+    pointer: Option<Pos2>,
     /// The curtain's p.
     p: f32,
     /// The files [`send`] hands over.
@@ -271,6 +273,8 @@ pub fn playlist(
     let t = ui.input(|i| i.time);
     let k = 1.0 - PULSE_DEPTH + PULSE_DEPTH * (std::f64::consts::TAU * PULSE_HZ * t).sin() as f32;
     let line = Stroke::new(2.0 * m.t(), accent.gamma_multiply(k));
+    let styled = crate::ui::sheet::styled(cx);
+    let mut pointer = None;
     let shapes = match place {
         Place::Track {
             channel,
@@ -285,6 +289,7 @@ pub fn playlist(
             }
             let x = axis.x(f64::from(tick)).clamp(row.left(), row.right());
             let [edge, peak] = HIGHLIGHT_ALPHA.map(|a| accent.gamma_multiply(a * k));
+            pointer = styled.then_some(pos2(x, row.top()));
             vec![
                 highlight(row, pos.x.clamp(row.left(), row.right()), edge, peak),
                 Shape::line_segment([pos2(x, row.top()), pos2(x, row.bottom())], line),
@@ -300,6 +305,18 @@ pub fn playlist(
             let x = axis
                 .x(f64::from(tick))
                 .clamp(area.left(), area.right().max(area.left()));
+            if styled {
+                pointer = Some(pos2(x, y));
+                s.target = Some((
+                    ctx.cumulative_frame_nr(),
+                    place,
+                    slot(area, pos2(x, y), accent.gamma_multiply(k), cx),
+                ));
+                s.pointer = pointer;
+                keep(ctx, s);
+                ctx.request_repaint();
+                return;
+            }
             let size = m.u(0.5);
             let arrow = vec![
                 pos2(x - size, y - size * 1.6),
@@ -313,9 +330,23 @@ pub fn playlist(
         }
     };
     s.target = Some((ctx.cumulative_frame_nr(), place, shapes));
+    s.pointer = pointer;
     keep(ctx, s);
     // The pulse runs.
     ctx.request_repaint();
+}
+
+/// The housing's place for a new track: a dark slot between two tracks over the width of `area`, a line of `light` in
+/// it that is strongest at `at`, where the sound will start.
+fn slot(area: Rect, at: Pos2, light: Color32, cx: &UiCtx) -> Vec<Shape> {
+    let t = cx.m.t();
+    let band = |h: f32| Rect::from_x_y_ranges(area.x_range(), at.y - h..=at.y + h);
+    let dark = widgets::gear::shade(cx, -0.75);
+    vec![
+        Shape::rect_filled(band(2.6 * t), 0.0, Color32::from_black_alpha(70)),
+        Shape::rect_filled(band(1.8 * t), 0.0, dark),
+        highlight(band(0.7 * t), at.x, light.gamma_multiply(0.45), light),
+    ]
 }
 
 /// The edge zone of the drum rows that scrolls them while a file is dragged over it (U), and the fastest scroll in it (U/s).
@@ -765,9 +796,18 @@ pub fn end_frame(ctx: &Context, cx: &UiCtx) -> Option<Dropped> {
     if let Some((_, _, shapes)) = &place {
         painter.extend(shapes.iter().cloned());
     }
+    // In the housing the place is shown by a cap of the playhead's metal.
+    let foot = s.pointer.take().filter(|_| place.is_some());
+    if let Some(foot) = foot {
+        let light = c.accent.to_color32();
+        crate::ui::timeline::pointer_cap(&painter, cx, foot, light);
+    }
     if let (Some((_, name)), Some(at)) = (&s.dragged, pointer) {
         let font = m.font_id(FontSize::Pt10);
-        let ink = c.text.to_color32();
+        let ink = match crate::ui::sheet::styled(cx) && crate::ui::contrast::on_light() {
+            true => widgets::gear::shade(cx, -0.7),
+            false => c.text.to_color32(),
+        };
         let galley = painter.layout_no_wrap(name.clone(), font, ink);
         let size = vec2(galley.size().x + 2.0 * m.u(LABEL_PAD), m.u(LABEL_H));
         // Beside the finger, on the side with room, at its height: the drop mark above stays in sight.
@@ -777,14 +817,19 @@ pub fn end_frame(ctx: &Context, cx: &UiCtx) -> Option<Dropped> {
             false => -(m.u(LABEL_GAP) + size.x / 2.0),
         };
         let rect = Rect::from_center_size(at + vec2(dx, 0.0), size);
-        let fill = c.menu_fill.to_color32();
-        painter.rect(
-            rect,
-            m.u(0.15),
-            fill,
-            Stroke::new(m.t(), ink),
-            StrokeKind::Inside,
-        );
+        if crate::ui::sheet::styled(cx) {
+            // A small plate of the housing's metal under its shadow.
+            let round = m.u(0.16);
+            for (d, alpha) in [(1.6, 30), (0.8, 60)] {
+                let shadow = Color32::from_black_alpha(alpha);
+                painter.rect_filled(rect.expand(d * m.t()), round + d * m.t(), shadow);
+            }
+            widgets::gear::front(&painter, cx, rect, round);
+        } else {
+            let fill = c.menu_fill.to_color32();
+            let edge = Stroke::new(m.t(), ink);
+            painter.rect(rect, m.u(0.15), fill, edge, StrokeKind::Inside);
+        }
         painter.galley(rect.center() - galley.size() / 2.0, galley, ink);
     }
     let place = place.map(|t| t.1);

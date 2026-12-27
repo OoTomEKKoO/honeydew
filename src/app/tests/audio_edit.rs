@@ -683,11 +683,11 @@ fn the_audio_editors_saved_view_follows_its_channel_and_goes_with_its_clip() {
     rig.app.insert_channel(1, ChannelKind::Instrument, 0);
     rig.app.nav.overlays.clear();
     assert_eq!((left(&rig, 1), left(&rig, 2)), (None, Some(2.0)));
-    // Shown there, it is that view.
+    // Opened there, it is fitted afresh, as whatever the editor opens on is.
     rig.app.navigate(Nav::EditClip(key(2, 1)));
     rig.slide_split();
     assert_eq!(rig.app.nav.view, View::AudioEditor(2));
-    assert_eq!((left(&rig, 1), left(&rig, 2)), (None, Some(2.0)));
+    assert_eq!((left(&rig, 1), left(&rig, 2)), (None, Some(0.0)));
     // Its clip gone, the view goes once the editor shows another clip.
     rig.app.song.channels[2].lanes[0]
         .clips

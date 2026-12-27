@@ -357,8 +357,9 @@ impl Visual {
 
 /// The level meters' release (#41), in dB a second, whatever the sample rate, the buffer size and the UI's frame rate.
 /// Honeydew change (#135): three times the earlier 20.9 dB/s at 48 kHz (19.2 at 44.1 kHz), so a meter shows the level
-/// sooner. 40 dB/s in 0.5.4, 60 since 0.5.5.
-pub const RELEASE_DB_PER_S: f32 = 60.0;
+/// sooner. 40 dB/s in 0.5.4, 60 in 0.5.5. Now a hit is gone from the lamps as it is gone from the ear (owner, 27.12.: they
+/// fell too slowly for the sound): the whole scale in under half a second.
+pub const RELEASE_DB_PER_S: f32 = 140.0;
 
 /// A released level under −96 dB, the floor of the deepest meter scale (the Compressor's), is silence: a meter comes
 /// to rest.
@@ -1824,9 +1825,9 @@ mod tests {
         let read = meters.take(u64::MAX, 48_000);
         assert_eq!(read.len(), 1);
         assert_eq!(read[0].key.instance_id, 2);
-        // The spike, a frame older than the read, has fallen a frame's release: 60 dB/s at 48 kHz.
+        // The spike, a frame older than the read, has fallen a frame's release at 48 kHz.
         let held = read[0].value;
-        let fallen = |frames: f32| 0.9 * 10f32.powf(-3.0 * frames / 48_000.0);
+        let fallen = |frames: f32| 0.9 * 10f32.powf(-RELEASE_DB_PER_S / 20.0 * frames / 48_000.0);
         let near = |a: f32, b: f32| (a - b).abs() < 1e-6;
         assert!(near(held.peak_left, fallen(1.0)) && near(held.peak_right, fallen(1.0)));
         assert!((held.gain_reduction_db - 10.8).abs() < 1e-5, "{held:?}");
@@ -1855,7 +1856,7 @@ mod tests {
                 .is_ok()
         );
         state.render(&mut output, 2);
-        let fallen = |frames: f32| 0.8 * 10f32.powf(-3.0 * frames / 48_000.0);
+        let fallen = |frames: f32| 0.8 * 10f32.powf(-RELEASE_DB_PER_S / 20.0 * frames / 48_000.0);
         let first = meters.take(u64::MAX, 48_000)[0].value.input_peak;
         assert!((first - fallen(1.0)).abs() < 1e-6, "{first}");
         assert_eq!(meters.take(u64::MAX, 48_000)[0].value.input_peak, first);
@@ -1903,7 +1904,7 @@ mod tests {
         state.render(&mut [0.0; 2], 2);
         let next = output.snapshot().module_meters[0].value.peak_left;
         assert!(
-            (next - 0.5 * 10f32.powf(-3.0 / 48_000.0)).abs() < 1e-6,
+            (next - 0.5 * 10f32.powf(-RELEASE_DB_PER_S / 20.0 / 48_000.0)).abs() < 1e-6,
             "{next}"
         );
     }
@@ -1952,9 +1953,9 @@ mod tests {
     }
 
     /// The level meters fall at one release whatever the sample rate, the buffer size and the UI's frame rate (#41):
-    /// 60 dB/s from each peak's sub-block on (Honeydew change, #135: the earlier ×0.95 per 1024 frames was about 20).
-    /// A full-scale burst over the first 2048 frames reads −30.1 dB at frame 26112, half a second after it ends at
-    /// 48 kHz, and −32.7 dB at 44.1 kHz, 0.55 s after.
+    /// [`RELEASE_DB_PER_S`] from each peak's sub-block on (Honeydew change, #135: the earlier ×0.95 per 1024 frames was
+    /// about 20). A full-scale burst over the first 2048 frames is read at frame 26112, half a second after it ends at
+    /// 48 kHz and 0.55 s after at 44.1 kHz.
     #[test]
     fn a_peak_falls_at_the_meter_release_whatever_the_rate_buffer_and_frame_rate() {
         let (burst, at) = (2048, 26_112);
@@ -1964,7 +1965,7 @@ mod tests {
             .chain([(44_100, 256, 60), (44_100, 2048, 24)])
         {
             let ns = |frames: u64| (frames as f64 / f64::from(rate) * 1e9) as i64;
-            let expected = -60.0 * (at - burst) as f32 / rate as f32;
+            let expected = -RELEASE_DB_PER_S * (at - burst) as f32 / rate as f32;
             let (mut output, mut device) = AudioOutput::offline(renderer(), rate);
             device.state.renderer.gain = 1.0;
             let mut buffer = vec![0.0; 2 * block as usize];

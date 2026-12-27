@@ -596,6 +596,8 @@ pub struct AudioEditor {
     pub(crate) views: HashMap<At, View>,
     /// The clip whose view still fits itself to the editor ([`View::fitted`]).
     fitting: Option<At>,
+    /// The pass it was last drawn in, and its clip: whatever it opens on is fitted afresh.
+    drawn: Option<(u64, At)>,
     /// One flag per point of the current lane, and the clip, lane and points they belong to: anything else is an
     /// outside change (another clip, an undo), which drops the selection and any gesture.
     sel: Vec<bool>,
@@ -792,6 +794,13 @@ impl AudioEditor {
         let loop_beats = clip.loop_len_beats;
         // A clip that opens shows whole: its loop, and its sample where that runs on past it. It keeps to that while the
         // editor grows to its size and the sample loads, until the first touch or zoom, when the view is the user's.
+        // So does one that comes back, from the mixer, another editor or another clip: a zoom belongs to the visit it was
+        // made in.
+        let pass = ui.ctx().cumulative_pass_nr();
+        let was = self.drawn.replace((pass, at));
+        if was.is_some_and(|(last, clip)| clip != at || last + 2 < pass) {
+            self.views.remove(&at);
+        }
         if !self.views.contains_key(&at) {
             self.fitting = Some(at);
         }
@@ -799,7 +808,9 @@ impl AudioEditor {
             let on = i.pointer.latest_pos().is_some_and(|p| rect.contains(p));
             i.pointer.any_down() && on
         });
-        if touched || self.fitting != Some(at) {
+        // A finger that is down before the sound is there does not end the fit.
+        let waiting = clip.file.sample.is_some() && sample.is_none();
+        if (touched && !waiting) || self.fitting != Some(at) {
             self.fitting = None;
         }
         let view = match self.views.get(&at) {
@@ -841,6 +852,13 @@ impl AudioEditor {
             finger.down |= touched;
             view = self.fine.step(ui.ctx(), view, finger, at).0;
         }
+        eprintln!(
+            "DBG grid {:?} clip {:?} loop {loop_beats} beat {} fit {:?}",
+            f.grid.x_range(),
+            ui.clip_rect().x_range(),
+            view.beat_w,
+            self.fitting
+        );
         let axis = view.axis(f.grid.left());
         let snap = self.snap.active(auto_grid(view.beat_w, u, sig), sig);
 
@@ -1008,15 +1026,23 @@ impl AudioEditor {
                 }) if self.lane == 0 => p.clone(),
                 _ => points::points(pulled.as_ref().unwrap_or(clip), vol),
             };
-            // Where a slice that was tapped sounds.
-            let mut played = None;
+            let mut played = drawn.filter(|_| t.playing).map(|tick| deck::Played {
+                x: axis.x(tick),
+                within: None,
+            });
+            // A slice that was tapped lights up as it sounds, with no line running through it.
             if let Some(((a, b), since)) = self.tools.lit {
                 let beats = (now - since) * tempo / 60.0;
                 let at = a * w.end() + beats;
-                if t.playing || beats < 0.0 || at > b * w.end() {
+                // The light goes out behind its end.
+                let tail = f64::from(deck::LIGHT * u / axis.beat_w);
+                if t.playing || beats < 0.0 || at > b * w.end() + tail {
                     self.tools.lit = None;
                 } else {
-                    played = Some(axis.x(at * f64::from(PPQ)));
+                    played = Some(deck::Played {
+                        x: axis.x(at * f64::from(PPQ)),
+                        within: Some([a, b].map(|p| axis.x(p * w.end() * f64::from(PPQ)))),
+                    });
                     ui.ctx().request_repaint();
                 }
             }
@@ -1028,12 +1054,9 @@ impl AudioEditor {
                 (s, w, edit.as_ref()),
                 (&level, vol.max()),
                 ink,
+                played,
                 tempo,
             );
-            if let Some(x) = played {
-                let line = Stroke::new(m.t() * 0.7, c.text.to_color32().gamma_multiply(0.8));
-                gp.vline(x, f.value.y_range(), line);
-            }
         } else if let (Some(s), Some(w)) = (source, wave) {
             let tint = mix(c.text, color, 1.0 - WAVE_TEXT).to_color32();
             let fill = tint.gamma_multiply(WAVE_ALPHA);

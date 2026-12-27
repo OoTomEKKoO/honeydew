@@ -522,8 +522,9 @@ fn foot_meters(cell: Rect, m: &Metrics) -> Rect {
     )
 }
 
-/// How long (s) the clip light stays red after a peak reached full scale.
-const CLIP_HOLD_S: f64 = 2.0;
+/// How long (s) the clip light stays red after a peak reached full scale: long enough to see, gone as soon as the level is
+/// down (owner, 27.12.).
+const CLIP_HOLD_S: f64 = 0.35;
 
 /// The clip light, the last of the lights in the `trough` of a level: red for [`CLIP_HOLD_S`] after either peak reached full scale, else not drawn (the level
 /// alone shows no clipping).
@@ -536,7 +537,7 @@ fn clip_light(ui: &Ui, trough: Rect, peaks: [f32; 2], channel: usize, m: &Metric
     let clipped_at: Option<f64> = ui.ctx().data(|d| d.get_temp(id));
     if clipped_at.is_some_and(|c| now - c < CLIP_HOLD_S) {
         ui.ctx()
-            .request_repaint_after(std::time::Duration::from_millis(250));
+            .request_repaint_after(std::time::Duration::from_millis(60));
         let red = crate::theme::RECORD_MATTE.to_color32();
         let light = trough.with_min_x(trough.right() - m.u(0.13));
         ui.painter().rect_filled(light, 0.0, red);
