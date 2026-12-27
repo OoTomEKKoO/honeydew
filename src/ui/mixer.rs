@@ -51,9 +51,9 @@ const DB_ROOM: f32 = 0.375;
 const PEAK_HOLD: f64 = 1.0;
 
 /// The leaves of a strip. The four controls' ids are their channel param indices.
-const FADER: NodeId = 0;
+pub(crate) const FADER: NodeId = 0;
 const KNOB: NodeId = 1;
-const MUTE: NodeId = 2;
+pub(crate) const MUTE: NodeId = 2;
 const SOLO: NodeId = 3;
 /// The bottom cell: the channel icon, filled with the channel colour when the strip is selected.
 const CELL: NodeId = 4;

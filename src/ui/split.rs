@@ -103,13 +103,15 @@ pub const HOME_SHARE: f32 = 0.705;
 impl Split {
     /// [`Self::layout`] for an editor in the housing: no band and no gap, its frame stands on the playlist. Lower than
     /// `least` nothing in it is squeezed any more: it goes down behind the transport as one piece.
-    pub fn housed(&self, view: Rect, least: f32, m: &Metrics) -> (Rect, Rect, Rect) {
+    pub fn housed(&self, view: Rect, (least, home): (f32, f32), m: &Metrics) -> (Rect, Rect, Rect) {
         let top = |f: f32| m.round_px(view.top() + f * view.height());
         let shown = view.with_min_y(top(self.f));
-        let settled = view.with_min_y(top(self.target));
+        // Up to `home`, the height it opens at, it comes in whole; between its places it is as high as it stands now, as
+        // under a hand: laid out for the place it heads for, its foot would jump there at once.
+        let settled = view.bottom() - top(self.target);
         let least = m.round_px(least.min(view.height()));
-        let settled = settled.with_max_y(settled.bottom().max(settled.top() + least));
-        let editor = settled.translate(vec2(0.0, shown.top() - settled.top()));
+        let tall = shown.height().max(settled.min(m.round_px(home))).max(least);
+        let editor = shown.with_max_y(shown.top() + tall);
         // The playlist goes on behind the frame's round corners.
         let under = (shown.top() + m.u(0.5)).min(view.bottom());
         let playlist = match self.f <= 0.0 {
@@ -763,7 +765,7 @@ mod tests {
         assert!((split.f * 30.0 - 14.0).abs() < 0.01, "{split:?}");
         // Pulled lower than it works in, it is as tall as before and leaves the view at the foot.
         let least = 9.0 * u;
-        let tall = |f: f32| Split { f, target: f }.housed(view, least, &m).1;
+        let tall = |f: f32| Split { f, target: f }.housed(view, (least, least), &m).1;
         assert_eq!(tall(0.5).bottom(), view.bottom());
         let (a, b) = (tall(0.85), tall(0.95));
         assert!((a.height() - least).abs() < 1.0 && (b.height() - a.height()).abs() < 1.0);

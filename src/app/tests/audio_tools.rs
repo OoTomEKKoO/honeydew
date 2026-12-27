@@ -152,7 +152,7 @@ fn pictures_of_the_pages() {
 
 /// [`picture`] with a finger still down at the place it last was: the same context, whose font textures are asked for
 /// again by another size limit.
-fn picture_held(rig: &mut Rig, name: &str) {
+pub(super) fn picture_held(rig: &mut Rig, name: &str) {
     let size = rig.screen;
     let mut canvas = Canvas::new(size.x as usize, size.y as usize);
     for last in [false, true] {

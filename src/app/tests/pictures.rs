@@ -1163,3 +1163,74 @@ fn heads_full_racks_and_plates_are_written_as_pictures() {
     settle(&mut r);
     picture(&mut r, "next_clip_menu");
 }
+
+/// The keys coming up over a mixer that fills the view cover its modules, which stay where they are; and between its
+/// places the mixer goes smoothly, its foot at the transport all the time.
+#[test]
+fn the_mixer_stays_behind_the_keys_and_moves_in_one_piece() {
+    use crate::ui::mixer::housed::TROUGH;
+    let mut r = rig();
+    song(&mut r);
+    r.app.theme.options.roomy_menus = true;
+    r.app.settings.half_open_editors = true;
+    let settle = |r: &mut Rig| (0..40).for_each(|_| r.frame(vec![]));
+    for c in [1, 2, 2, 2, 2, 2, 2, 3] {
+        let mut more = r.app.song.channels[2].rack.modules[0].clone();
+        let modules = &mut r.app.song.channels[c].rack.modules;
+        more.instance_id = 100 + modules.len() as i32;
+        modules.push(more);
+    }
+    r.app.navigate(Nav::Show(View::Mixer));
+    settle(&mut r);
+    let at = |r: &Rig, leaf| {
+        let placed = &r.app.slots.mixer.placed;
+        placed.iter().find(|p| p.0 == (2, leaf)).unwrap().1
+    };
+    let mute = crate::ui::mixer::MUTE;
+    let half = at(&r, mute).bottom();
+    let edge = |r: &Rig| r.app.main_screen.split.f * r.app.main_screen.view_h;
+    r.app.main_screen.fitted.as_mut().unwrap().1 = false;
+    // Up and down again: the controls' foot never goes under the place it had, nor does it jump.
+    let mut last = half;
+    let up = r.app.main_screen.split.target;
+    for target in [0.0, up] {
+        r.app.main_screen.split.target = target;
+        for k in 0..40 {
+            let was = edge(&r);
+            r.frame(vec![]);
+            let (now, way) = (at(&r, mute).bottom(), (edge(&r) - was).abs());
+            assert!(now <= half + 1.0, "{target} {k}: {now} under {half}");
+            assert!((now - last).abs() < way + 1.5, "{target} {k}: {last} {now}");
+            last = now;
+        }
+    }
+    assert!((last - half).abs() < 1.0);
+    r.app.main_screen.split.target = 0.0;
+    settle(&mut r);
+    let (trough, fader) = (at(&r, TROUGH), at(&r, crate::ui::mixer::FADER));
+    assert!(trough.is_positive());
+    // A finger pulls the transport up over it.
+    settle(&mut r);
+    let from = pos2(384.0, 1790.0);
+    r.press(from);
+    let low = r.app.main_screen.panel.unwrap();
+    for (k, h) in [150.0, 400.0, 650.0, 800.0].into_iter().enumerate() {
+        for part in 1..=10 {
+            let before = [0.0, 150.0, 400.0, 650.0][k];
+            r.drag_to(from - vec2(0.0, before + (h - before) * part as f32 / 10.0));
+        }
+        let now = r.app.main_screen.panel.unwrap();
+        assert!(now > low + 0.5 * h, "{h}: {low} {now}");
+        let now = at(&r, TROUGH);
+        if now.is_positive() {
+            let same = |a: egui::Rect, b: egui::Rect| {
+                a.min.distance(b.min) < 0.1 && a.max.distance(b.max) < 0.1
+            };
+            assert!(same(now, trough), "{h}: {now} {trough}");
+            assert!(same(at(&r, crate::ui::mixer::FADER), fader), "{h}");
+        }
+        if k == 1 {
+            super::audio_tools::picture_held(&mut r, "next_mixer_keys");
+        }
+    }
+}

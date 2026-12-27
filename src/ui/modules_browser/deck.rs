@@ -95,7 +95,10 @@ impl SidePanel {
             if (deck.split).step(true, h * m.ppp(), step) {
                 ctx.request_repaint();
             }
-            panel = deck.split.housed(room, m.u(LEAST), m).1;
+            panel = deck
+                .split
+                .housed(room, (m.u(LEAST), m.u(split::ONE_U)), m)
+                .1;
         } else {
             panel.set_width(m.round_px(m.u(super::WIDTH)).min(room.width()));
         }

@@ -58,6 +58,8 @@ Fehler aus dem ersten Test von Build 5 (für Build 6): (a) Mixer ganz offen, Tra
 skaliert und ploppen; der Block soll sich einfach darüber schieben, als lägen sie physisch dahinter. (b) Untere Kante der Modul-Mulden: beim
 MASTER schwarz, bei den anderen hell, beim Scrollen wechselt es; muss überall gleich sauber abschließen. (c) Schnelles Zuschnippen von ganz offen
 auf die kleinste Stufe springt unten bei Editor und Mixer. (d) Mixer: Hochschnippen etwas unflüssig.
+Stand: (a) bis (d) sind im Code behoben und getestet (`Split::housed` legt zwischen den Stufen nach der aktuellen Höhe aus, `MixerState::home` ist
+die Höhe ohne Tasten, der Rahmen unten im Mixer läuft hinter den Transport), noch nicht in einer APK.
 
 - Öffnungshöhe, Einrasten, Schließen, Drum-Editor: **passt** (nur Mixer siehe oben). Mixer-Griff gut; **Pegel der anderen Spuren hängen noch kurz, wenn man den MASTER-Fader bewegt**.
 - Modul öffnen aus dem Mixer passt. **Das alte Leuchten um das Modul im Fokus beim Rack-Scrollen kann weg.** Rack-Kopf passt.

@@ -2813,7 +2813,11 @@ impl HoneydewApp {
                     });
                     self.main_screen.rimmed &= home.is_some();
                     let (top, bottom, shown) = match styled {
-                        true => split.housed(view_rect, least, &metrics),
+                        true => {
+                            let page = self.slots.page_h(self.nav.view);
+                            let home = home.map_or(f32::INFINITY, |home| home + page);
+                            split.housed(view_rect, (least, home), &metrics)
+                        }
                         false => split.layout(view_rect, &metrics),
                     };
                     let top = if split_open { top } else { view_rect };
@@ -2834,7 +2838,10 @@ impl HoneydewApp {
                     crate::ui::leaving::go(ui, "editor", view_rect, false);
                     if mixing {
                         use crate::ui::housing;
-                        self.slots.mixer.home = Some(view_rect.height());
+                        // Its height with the keys down: what they cover as they come up stays as it is behind them.
+                        let free =
+                            crate::ui::main_screen::deck::free_h(app.regions.screen, &metrics);
+                        self.slots.mixer.home = Some(view_rect.height().max(free));
                         app.regions.editor = housing::inner(bottom, &metrics);
                         let from = crate::ui::leaving::mark(ui);
                         focus::container(ui, keys(focus::MIXER, true), shown, |ui| {

@@ -37,6 +37,10 @@ const RACK_GAP: f32 = 0.45;
 /// How far apart the modules' devices stand, and the room around them in their trough.
 const DEVICE: f32 = 2.1;
 const SEAT: f32 = 0.1;
+/// The tests' name for a strip's trough of modules.
+#[cfg(test)]
+pub(crate) const TROUGH: NodeId = 99;
+
 /// The rects of a strip's parts.
 #[derive(Clone, Copy, Debug)]
 struct Parts {
@@ -126,6 +130,12 @@ pub fn show_housed(
         .with_min_y(head.bottom())
         .shrink2(vec2(m.u(SIDE), 0.0))
         .with_max_y(rect.bottom() - m.u(0.11));
+    // The strips go on behind the transport; their field's lower edge is seen where the controls end, and from there on up
+    // only once the whole mixer shows.
+    let whole = (rect.top() + full - m.u(crate::ui::housing::RIM + 0.11)).max(body.bottom());
+    let longer = (body.height() - m.u(CONTROLS)).max(0.0);
+    let foot = whole.min(body.bottom() + 3.0 * longer);
+    let clip = ui.clip_rect();
     let (order, master): (Vec<usize>, Vec<usize>) = (song.rack_order().into_iter())
         .partition(|&i| song.channels[i].kind != ChannelKind::Master);
     let area = body
@@ -148,6 +158,7 @@ pub fn show_housed(
     #[cfg(test)]
     state.placed.clear();
     let mut changes = Vec::new();
+    ui.set_clip_rect(clip.with_max_y(clip.bottom().min(foot)));
     for &i in &master {
         let strip = body.with_min_x(rect.left()).with_max_x(area.left());
         let whole = ui.interact(strip, base.with("master strip"), Sense::click());
@@ -158,8 +169,9 @@ pub fn show_housed(
         let look = (parts(strip, racks, m), peak);
         draw_strip(ui, cx, song, state, (base, i), look, meters, &mut changes);
     }
+    ui.set_clip_rect(clip);
     // The joints between the strips; the one beside the master stands still.
-    let y = body.y_range().shrink(m.t());
+    let y = body.with_max_y(foot).y_range().shrink(m.t());
     let seam = |painter: &eframe::egui::Painter, x: f32| {
         let line = |ink| Stroke::new(m.t() * 0.6, ink);
         painter.vline(x, y, line(gear::shade(cx, -0.65)));
@@ -167,7 +179,7 @@ pub fn show_housed(
     };
 
     let mut row = ui.new_child(UiBuilder::new().max_rect(area));
-    row.set_clip_rect(area.intersect(ui.clip_rect()));
+    row.set_clip_rect(area.with_max_y(foot).intersect(clip));
     for (p, &i) in order.iter().enumerate() {
         let left = area.left() + p as f32 * unit - state.scroll;
         if left >= area.right() || left + unit <= area.left() {
@@ -200,7 +212,9 @@ pub fn show_housed(
     crate::ui::housing::field(
         ui.painter(),
         cx,
-        body.with_min_x(rect.left()).with_max_x(rect.right()),
+        body.with_min_x(rect.left())
+            .with_max_x(rect.right())
+            .with_max_y(foot),
     );
     let solo_taps: Vec<usize> = (changes.iter()).filter(|c| c.1 == 3).map(|c| c.0).collect();
     for x in solo_taps {
@@ -344,6 +358,7 @@ fn draw_strip(
         ((i, FADER), parts.fader_touch(m)),
         ((i, KNOB), parts.pan),
         ((i, MUTE), parts.keys.with_max_x(parts.keys.center().x)),
+        ((i, TROUGH), parts.modules),
     ]);
     let mut changed = Vec::new();
     if parts.pan.is_positive() {
