@@ -1205,6 +1205,14 @@ fn the_mixer_stays_behind_the_keys_and_moves_in_one_piece() {
         }
     }
     assert!((last - half).abs() < 1.0);
+    // Two modules high.
+    let screen = &mut r.app.main_screen;
+    let m = crate::metrics::Metrics::new(&r.ctx, r.app.settings.ui_scale);
+    let full = r.app.slots.mixer.home.expect("its height");
+    let two = crate::ui::mixer::housed::two_devices(full, &m).expect("room for two");
+    screen.split.target = 1.0 - two / screen.view_h;
+    settle(&mut r);
+    picture(&mut r, "next_mixer_two");
     r.app.main_screen.split.target = 0.0;
     settle(&mut r);
     let (trough, fader) = (at(&r, TROUGH), at(&r, crate::ui::mixer::FADER));
@@ -1233,4 +1241,39 @@ fn the_mixer_stays_behind_the_keys_and_moves_in_one_piece() {
             super::audio_tools::picture_held(&mut r, "next_mixer_keys");
         }
     }
+}
+
+/// The keys or the pads under the transport with one struck, on the metal of theme `theme`.
+fn struck(name: &str, theme: u32, (channel, piano): (usize, bool), at: egui::Vec2) {
+    let mut r = rig();
+    song(&mut r);
+    r.app.settings.theme = theme;
+    r.app.theme = crate::theme::theme_by_id(theme);
+    r.app.theme.options.roomy_menus = true;
+    r.app.settings.piano_keys = piano;
+    r.app.selected_channel = channel;
+    let settle = |r: &mut Rig| (0..40).for_each(|_| r.frame(vec![]));
+    settle(&mut r);
+    r.click_id(egui::Id::new(("transport", "keyboard_settings")));
+    settle(&mut r);
+    // The keys' area.
+    let key = egui::Id::new(("transport", "editor"));
+    let bar = r.ctx.read_response(key).expect("the bar").rect.bottom();
+    let area = egui::Rect::from_min_max(pos2(0.0, bar + 20.0), r.screen.to_pos2());
+    r.press(area.lerp_inside(at));
+    settle(&mut r);
+    super::audio_tools::picture_held(&mut r, name);
+}
+
+#[test]
+fn the_keys_are_part_of_the_housing() {
+    struck("next_keys_dark", 9, (2, false), vec2(0.45, 0.85));
+    struck("next_keys_light", 10, (2, false), vec2(0.45, 0.85));
+    struck("next_piano_dark", 9, (2, true), vec2(0.4, 0.3));
+}
+
+#[test]
+fn the_pads_are_part_of_the_housing() {
+    struck("next_pads_dark", 9, (1, false), vec2(0.4, 0.3));
+    struck("next_pads_light", 10, (1, false), vec2(0.4, 0.3));
 }

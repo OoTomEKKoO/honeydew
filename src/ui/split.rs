@@ -287,9 +287,14 @@ pub(crate) fn snapped(ui: &Ui, was: bool, now: bool) {
 /// The places an editor in the housing snaps to in `view` ([`pull`]), as shares: `home`, the height it opens at (its
 /// block's `page` stands under that), then one module's height and two.
 pub fn places(home: f32, page: f32, view: Rect, m: &Metrics) -> Vec<f32> {
+    places_by([home + page, m.u(ONE_U), m.u(TWO_U)], view, m)
+}
+
+/// [`places`] for these heights, in points.
+pub fn places_by(heights: [f32; 3], view: Rect, m: &Metrics) -> Vec<f32> {
     let h = view.height();
     let mut out: Vec<f32> = Vec::new();
-    for tall in [home + page, m.u(ONE_U), m.u(TWO_U)] {
+    for tall in heights {
         let rest = h - tall;
         // One that stands nearly where another does would only stutter.
         let near = |f: &f32| (f * h - rest).abs() < m.u(MAGNET_U[1] * 1.5);

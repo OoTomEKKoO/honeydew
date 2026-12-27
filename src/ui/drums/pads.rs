@@ -150,6 +150,9 @@ fn pad_name(painter: &Painter, cx: &UiCtx, room: Rect, name: &str, color: Color3
 /// One pad's plate: raised, tinted by `lit` (0 … 1), its edge in the lane's colour while it is the `chosen` one.
 fn plate(painter: &Painter, cx: &UiCtx, r: Rect, ink: Color32, lit: f32, chosen: bool, name: &str) {
     let m = cx.m;
+    if crate::ui::sheet::styled(cx) {
+        return metal_plate(painter, cx, r, ink, lit, chosen, name);
+    }
     let round = m.u(0.2).min(r.height() * 0.2);
     let tint = |t: f32| gear::mix(gear::shade(cx, t), ink, 0.5 * lit);
     gear::slab(painter, r, round, tint(0.11), tint(-0.03));
@@ -176,6 +179,89 @@ fn plate(painter: &Painter, cx: &UiCtx, r: Rect, ink: Color32, lit: f32, chosen:
         .shrink2(vec2(m.u(0.1), m.u(0.1)))
         .with_max_y(bar.top() - m.u(0.05));
     pad_name(painter, cx, room, name, gear::ink(cx, strong));
+}
+
+/// A pad as a cap of the housing's metal, with a small lamp under a window in its lane's colour. Struck, it is pressed in
+/// and its light comes up from below; the `chosen` one stands out, its name lit from behind as on every key that is on.
+fn metal_plate(
+    painter: &Painter,
+    cx: &UiCtx,
+    r: Rect,
+    ink: Color32,
+    lit: f32,
+    chosen: bool,
+    name: &str,
+) {
+    let m = cx.m;
+    let round = m.u(0.16).min(r.height() * 0.2);
+    let down = lit >= 1.0;
+    match (down, chosen) {
+        (true, _) => gear::seated(painter, cx, r, true),
+        (false, true) => gear::raised(painter, cx, r, Some(ink)),
+        (false, false) => gear::front(painter, cx, r, round),
+    }
+    if !down {
+        // The slope of its edges: light from above at the left, shade at the right and at its foot.
+        let y = r.y_range().shrink(round);
+        let edge = m.t() * 0.5;
+        painter.vline(
+            r.left() + edge,
+            y,
+            Stroke::new(edge, Color32::from_white_alpha(26)),
+        );
+        painter.vline(
+            r.right() - edge,
+            y,
+            Stroke::new(edge, Color32::from_black_alpha(60)),
+        );
+        let x = r.x_range().shrink(round);
+        painter.hline(
+            x,
+            r.bottom() - edge,
+            Stroke::new(edge, Color32::from_black_alpha(80)),
+        );
+    }
+    // The light under the metal while it sounds.
+    if lit > 0.02 {
+        let low = r.shrink(m.u(0.03)).with_min_y(r.center().y);
+        let (none, full) = (Color32::TRANSPARENT, ink.gamma_multiply(0.34 * lit));
+        let mut mesh = eframe::egui::Mesh::default();
+        for (p, c) in [
+            (low.left_top(), none),
+            (low.right_top(), none),
+            (low.right_bottom(), full),
+            (low.left_bottom(), full),
+        ] {
+            mesh.colored_vertex(p, c);
+        }
+        mesh.add_triangle(0, 1, 2);
+        mesh.add_triangle(0, 2, 3);
+        painter.add(eframe::egui::Shape::mesh(mesh));
+    }
+    let high = (r.height() * 0.05).clamp(m.u(0.08), m.u(0.13));
+    let lamp = Rect::from_center_size(
+        pos2(
+            r.center().x,
+            r.bottom() - (r.height() * 0.14).clamp(m.u(0.22), m.u(0.5)),
+        ),
+        vec2((r.width() * 0.4).min(m.u(1.2)), high),
+    );
+    painter.rect_filled(lamp.expand(m.t() * 0.7), high, gear::shade(cx, -0.7));
+    if lit > 0.02 {
+        gear::glow(painter, lamp, high / 2.0, m.u(0.16) * lit, ink);
+    }
+    let glass = gear::mix(gear::shade(cx, -0.7), ink, 0.62 + 0.38 * lit);
+    painter.rect_filled(
+        lamp,
+        high / 2.0,
+        gear::mix(glass, Color32::WHITE, 0.25 * lit),
+    );
+    let word = match chosen && !down {
+        true => gear::key_ink(cx, Some(ink), 1.0),
+        false => gear::engraved(cx, 0.9),
+    };
+    let room = (r.shrink2(vec2(m.u(0.12), m.u(0.1)))).with_max_y(lamp.top() - m.u(0.08));
+    pad_name(painter, cx, room, name, word);
 }
 
 /// The pads of `kit` in `rect` (points), `chosen` the row the editor works on. Every finger ([`fingers`]) plays the pad
@@ -297,9 +383,25 @@ pub fn show_pads(
 
     let painter = ui.painter_at(rect);
     let slide = vec2(-state.pad_slide * rect.width(), 0.0);
+    let styled = crate::ui::sheet::styled(cx);
+    if styled {
+        // They lie in one trough in the metal.
+        let mut trough = rect.shrink(m.u(MARGIN - 0.12));
+        if paged {
+            trough.max.y -= m.u(DOTS);
+        }
+        gear::glass(&painter, cx, trough, m.u(0.24));
+    }
     for seat in &grid.empty {
         let seat = seat.translate(slide);
         if seat.intersects(rect) {
+            if styled {
+                // A blank plate closes a place without a sound.
+                let mut blank = painter.clone();
+                blank.multiply_opacity(0.4);
+                gear::front(&blank, cx, seat, m.u(0.16).min(seat.height() * 0.2));
+                continue;
+            }
             let color = gear::shade(cx, -0.34);
             painter.rect_filled(seat, m.u(0.2).min(seat.height() * 0.2), color);
         }

@@ -2809,7 +2809,13 @@ impl HoneydewApp {
                     });
                     let places = home.map_or(Vec::new(), |home| {
                         let page = self.slots.page_h(self.nav.view);
-                        split::places(home, page, view_rect, &metrics)
+                        // The mixer's second place shows two whole modules.
+                        let two = (self.slots.mixer.home)
+                            .filter(|_| self.nav.view == View::Mixer)
+                            .and_then(|full| crate::ui::mixer::housed::two_devices(full, &metrics))
+                            .unwrap_or(metrics.u(split::TWO_U));
+                        let heights = [home + page, metrics.u(split::ONE_U), two];
+                        split::places_by(heights, view_rect, &metrics)
                     });
                     self.main_screen.rimmed &= home.is_some();
                     let (top, bottom, shown) = match styled {

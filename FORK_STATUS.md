@@ -63,6 +63,11 @@ auf die kleinste Stufe springt unten bei Editor und Mixer. (d) Mixer: Hochschnip
 (f) Wunsch Build 6: GROOVE-Seite im Drum-Editor überarbeiten (Tasten echter, logische Aufteilung), DICE auf der Seite VALUES verfügbar machen. Erst PNG.
    Entwurf 1 gezeigt (27.12., Bilder `drums_groove*`, `drums_values*`): je Werkzeug eine Zeile (EUCLID, RANDOM, LANE, FEEL), Tasten in Mulden, DICE mit AMOUNT
    von GROOVE nach VALUES gezogen; dabei Punkt 4 (kleine Slider: dunkle/leuchtende Striche, Mixer-Köpfe, app-weit) mit umgesetzt. Wartet auf Rückmeldung.
+(g) Wunsch Build 6: Drum-Pads aus Metall im Gehäuse-Theme (hochkant und quer). Erst PNG.
+(g2) Wunsch Build 6: Klaviatur unten auffrischen, Tasten realistisch, Teil des Gehäuses. Erst PNG.
+(h) Mixer in der mittleren Stufe (hochgeschnippt, nicht ganz voll): Name der zweiten Modulkarte war minimal abgeschnitten; es müssen genau zwei ganze Karten zu sehen sein.
+   Entwurf 1 zu (g), (g2) gezeigt (27.12., Bilder `next_keys_*`, `next_piano_dark`, `next_pads_*`; Code `keyboard::paint_housed`, `pads::metal_plate`), wartet auf
+   Rückmeldung. (h) behoben: `housed::two_devices` bestimmt die mittlere Stufe des Mixers.
 Stand: (a) bis (d) sind im Code behoben und getestet (`Split::housed` legt zwischen den Stufen nach der aktuellen Höhe aus, `MixerState::home` ist
 die Höhe ohne Tasten, der Rahmen unten im Mixer läuft hinter den Transport), noch nicht in einer APK.
 

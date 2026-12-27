@@ -3,7 +3,8 @@
 use std::ops::RangeInclusive;
 
 use eframe::egui::{
-    self, Align2, Color32, CornerRadius, Id, Mesh, Pos2, Rangef, Rect, Sense, Shape, pos2, vec2,
+    self, Align2, Color32, CornerRadius, Id, Mesh, Pos2, Rangef, Rect, Sense, Shape, Stroke, pos2,
+    vec2,
 };
 
 use crate::metrics::Metrics;
@@ -497,6 +498,17 @@ fn paint(
                 .range
                 .is_none_or(|(low, high)| (low..=high).contains(&midi))
     };
+    if crate::ui::sheet::styled(cx) {
+        return paint_housed(
+            painter,
+            rows,
+            cx,
+            channel,
+            settings,
+            input,
+            (&p, &is_root, &in_range),
+        );
+    }
     if settings.piano_keys {
         return paint_piano(
             painter,
@@ -601,6 +613,9 @@ fn paint(
         }
     }
 }
+
+/// The metal round the keys' trough in the housing, in U.
+const BED_RIM: f32 = 0.16;
 
 /// What [`paint_piano`] asks of a MIDI key: how far it is pressed, whether it is a root and whether it is in range.
 type Asks<'a> = (
@@ -738,6 +753,192 @@ fn paint_piano(
             mark(midi, body, r.label, text_ink, channel);
         }
         shade::from_above(painter, row.rect, 0.45 * u / ppp);
+    }
+}
+
+/// The keys in the housing: they lie in a trough of its metal, each a body with a front of its own that goes down as it is
+/// played. Their colours are a piano's ([`Settings::piano_keys`]) or the theme's; roots, range and labels as in [`paint`].
+fn paint_housed(
+    painter: &egui::Painter,
+    rows: &[Row],
+    cx: &UiCtx,
+    channel: Color32,
+    settings: &Settings,
+    input: KeyInput,
+    (press, is_root, in_range): Asks,
+) {
+    let (colors, m) = (&cx.theme.colors, cx.m);
+    let (ppp, u, px) = (m.ppp(), m.u_px(), 1.0 / m.ppp());
+    let bed = gear::shade(cx, -0.6);
+    let (long, short) = match settings.piano_keys {
+        true => (
+            Color32::from_rgb(214, 214, 212),
+            Color32::from_rgb(36, 37, 41),
+        ),
+        false => (colors.white_key.to_color32(), colors.black_key.to_color32()),
+    };
+    let foot = |r: f32| {
+        let r = m.u(r).round().clamp(1.0, 14.0) as u8;
+        CornerRadius {
+            nw: 0,
+            ne: 0,
+            sw: r,
+            se: r,
+        }
+    };
+    let black = |a: u8| Color32::from_black_alpha(a);
+    let white = |a: u8| Color32::from_white_alpha(a);
+    let lit = |c: Color32, midi: u8, k: f32| gear::mix(c, channel, k * press(midi));
+    for row in rows {
+        painter.rect_filled(row.rect, 0.0, bed);
+        if row.rect.height() < m.u(0.5) {
+            continue;
+        }
+        let rect = row.rect * ppp;
+        let x =
+            |k: &KeyboardKey| Rangef::new(rect.left() + k.x.min * ppp, rect.left() + k.x.max * ppp);
+        let y = rect.y_range();
+        let rim = m.u(BED_RIM).min(0.06 * row.rect.height());
+        let field = row
+            .rect
+            .shrink2(vec2(rim, 0.0))
+            .with_max_y(row.rect.bottom() - rim);
+        // The keys come from under the panel's top edge: only their feet are round.
+        let keys = painter.with_clip_rect(painter.clip_rect().intersect(field));
+        // A root's lamp in the metal, and a key's label over it.
+        let mark = |midi: u8, face: Rect, text_ink: Color32| {
+            let mut label = face.shrink2(vec2(m.u(0.05), 0.0));
+            label.max.y -= m.u(0.12);
+            if is_root(midi) {
+                let w = (face.width() * 0.42).min(m.u(0.6));
+                let c = pos2(face.center().x, face.bottom() - m.u(0.22));
+                let bar = Rect::from_center_size(c, vec2(w, m.u(0.1)));
+                keys.rect_filled(bar.expand(m.t() * 0.5), m.u(0.08), gear::shade(cx, -0.7));
+                keys.rect_filled(bar, m.u(0.05), channel);
+                label.max.y -= m.u(0.2);
+            }
+            let c_key = midi.is_multiple_of(12) && input.lock.is_some();
+            let dark = is_black(midi) && !input.all_white;
+            let named = settings.key_names && in_range(midi) && !(dark && input.lock.is_none());
+            if is_root(midi) || named || c_key {
+                let text = key_name(midi, is_root(midi) || c_key, settings.middle_c_is_c4);
+                widgets::shrink(&keys, m, label, Align2::CENTER_BOTTOM, &text, 11, text_ink);
+            }
+        };
+        let word = |fill: Color32, on: bool| {
+            let to = match crate::theme::look::luma(fill.into()) > 0.5 {
+                true => Color32::BLACK,
+                false => Color32::WHITE,
+            };
+            gear::mix(fill, to, if on { 0.72 } else { 0.4 })
+        };
+        for key in row.keys.iter().filter(|k| !k.black) {
+            let (midi, r) = (key.midi, white_px(x(key), y, u));
+            let down = press(midi).clamp(0.0, 1.0);
+            let whole = apart((r.body / ppp).union(r.upper / ppp), m.u(0.07).max(2.0 * px))
+                .with_max_y(field.bottom() - m.u(0.05));
+            let on = in_range(midi) || input.all_white;
+            let base = if on { long } else { gear::mix(long, bed, 0.5) };
+            // Its front, seen from above: shorter while the key is down.
+            let front = m.u(0.3 - 0.2 * down).min(0.2 * whole.height());
+            let face = whole.with_max_y(whole.bottom() - front);
+            keys.rect_filled(whole, foot(0.1), gear::tone(lit(base, midi, 0.5), -0.42));
+            let tall = face.with_min_y(face.top() - m.u(0.3));
+            let top = lit(gear::tone(base, -0.16), midi, 0.4);
+            gear::slab(
+                &keys,
+                tall,
+                m.u(0.06),
+                top,
+                lit(gear::tone(base, 0.04), midi, 0.72),
+            );
+            // The light along its front edge and its left side, the shade at its right.
+            let edge = m.t() * 0.45;
+            let side = face.y_range();
+            keys.vline(face.left() + 0.5 * edge, side, Stroke::new(edge, white(34)));
+            keys.vline(
+                face.right() - 0.5 * edge,
+                side,
+                Stroke::new(edge, black(58)),
+            );
+            gear::sheen(&keys, face.x_range(), face.bottom() - edge, edge * 1.4, 120);
+            // Down, it lies in its neighbours' shadow.
+            if down > 0.02 {
+                let a = (70.0 * down) as u8;
+                for (from, to) in [(face.left(), 1.0), (face.right(), -1.0)] {
+                    let (a, b) = (from, from + to * m.u(0.22));
+                    let part = Rect::from_x_y_ranges(a.min(b)..=a.max(b), side);
+                    match to > 0.0 {
+                        true => gear::wash(&keys, part, black((70.0 * down) as u8), black(0)),
+                        false => gear::wash(&keys, part, black(0), black((70.0 * down) as u8)),
+                    }
+                }
+                gradient(
+                    &keys,
+                    face.with_max_y(face.top() + m.u(1.2)),
+                    black(a),
+                    black(0),
+                );
+            }
+            mark(midi, face, word(base, on));
+        }
+        for key in row.keys.iter().filter(|k| k.black) {
+            let midi = key.midi;
+            let down = press(midi).clamp(0.0, 1.0);
+            let r = black_px(x(key), y, u, down);
+            let whole = apart(r.body / ppp, 1.5 * px);
+            let on = in_range(midi);
+            let base = if on {
+                short
+            } else {
+                gear::mix(short, bed, 0.55)
+            };
+            // What it throws on the long keys beside it: less, the lower it is.
+            for k in 1..=9 {
+                let far = k as f32 * m.u(0.026) * (1.0 - 0.6 * down);
+                let shade = Rect::from_min_max(whole.min, whole.max + vec2(far, far * 1.3));
+                keys.rect_filled(shade, foot(0.1 + 0.02 * k as f32), black(20));
+            }
+            // A body with slopes at its sides and its front, and the narrower face on it.
+            let body = whole.with_min_y(whole.top() - m.u(0.3));
+            let slope = gear::tone(lit(base, midi, 0.5), -0.4);
+            gear::slab(&keys, body, m.u(0.1), gear::tone(slope, -0.2), slope);
+            let front = m.u(0.34 - 0.22 * down).min(0.25 * whole.height());
+            let side = m.u(0.09).min(0.12 * whole.width());
+            let face = body
+                .shrink2(vec2(side, 0.0))
+                .with_max_y(body.bottom() - front);
+            let top = lit(gear::tone(base, -0.2), midi, 0.4);
+            gear::slab(
+                &keys,
+                face,
+                m.u(0.09),
+                top,
+                lit(gear::tone(base, 0.06), midi, 0.72),
+            );
+            let edge = m.t() * 0.45;
+            let y = Rangef::new(face.top(), face.bottom() - m.u(0.09));
+            keys.vline(face.left() + 0.5 * edge, y, Stroke::new(edge, white(44)));
+            let x = face.x_range().shrink(m.u(0.06));
+            gear::sheen(&keys, x, face.bottom() - edge, edge * 1.6, 130);
+            mark(midi, face, word(base, on));
+        }
+        shade::from_above(&keys, field, m.u(0.4));
+        // The metal round the trough, over the keys' ends.
+        let r = row.rect;
+        for strip in [
+            r.with_max_x(field.left()),
+            r.with_min_x(field.right()),
+            r.with_min_y(field.bottom()),
+        ] {
+            painter.rect_filled(strip, 0.0, gear::shade(cx, 0.03));
+        }
+        let round = m.u(0.16);
+        let line = Stroke::new(m.t() * 0.8, gear::shade(cx, -0.65));
+        // Its upper corners lie under the plate above.
+        let seen = field.with_min_y(field.top() - round * 2.0);
+        keys.rect_stroke(seen, 0.0, line, egui::StrokeKind::Inside);
+        gear::sheen(painter, field.x_range(), field.bottom(), m.t() * 0.45, 80);
     }
 }
 
@@ -920,6 +1121,9 @@ pub fn key_name(midi: u8, root: bool, middle_c_is_c4: bool) -> String {
 /// 1 px `background` line across the panel's top edge (inside it).
 pub fn panel_backdrop(painter: &egui::Painter, panel: Rect, wheels: Option<Rect>, cx: &UiCtx) {
     let (colors, m) = (&cx.theme.colors, cx.m);
+    if crate::ui::sheet::styled(cx) {
+        return gear::metal(painter, cx, panel, (0.03, -0.03));
+    }
     painter.rect_filled(panel, 0.0, colors.control_fill.to_color32());
     if let Some(keys) = wheels {
         let column = keys.with_max_x(keys.left() + m.u(4.0));

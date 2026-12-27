@@ -102,6 +102,27 @@ fn racks_h(body: f32, m: &Metrics) -> f32 {
     if h < m.u(DEVICE + 2.0 * SEAT) { 0.0 } else { h }
 }
 
+/// How far apart the devices stand in a trough `h` high, and how many: whole ones fill it.
+fn pitch(h: f32, m: &Metrics) -> (f32, usize) {
+    let seat = h - 2.0 * m.u(SEAT);
+    let places = (seat / m.u(DEVICE)).floor().max(1.0);
+    (seat / places, places as usize)
+}
+
+/// How high the editor's window with the mixer stands to show two whole devices under the controls and nothing of a third,
+/// if it is `full` high when it fills the view.
+pub(crate) fn two_devices(full: f32, m: &Metrics) -> Option<f32> {
+    let racks = racks_h(full - taken(m), m);
+    let (pitch, places) = pitch(racks, m);
+    (racks > 0.0 && places > 2)
+        .then(|| taken(m) + m.u(CONTROLS + RACK_GAP + SEAT) + 2.0 * pitch - m.u(0.18))
+}
+
+/// What the head and the frame take of the window's height, in points.
+fn taken(m: &Metrics) -> f32 {
+    m.u(HEAD + 0.15 + crate::ui::housing::RIM)
+}
+
 /// A fader's value for a level of `db` (`params::channel`'s law, which is the meters' too).
 fn at_db(db: f32) -> f32 {
     ((db + 60.0) / 66.0).powf(1.0 / 0.6)
@@ -152,8 +173,7 @@ pub fn show_housed(
         ui.ctx().request_repaint();
         20.0 * peak.log10()
     });
-    let taken = m.u(HEAD) + m.u(0.15) + m.u(crate::ui::housing::RIM);
-    let racks = racks_h(full - taken, m);
+    let racks = racks_h(full - taken(m), m);
 
     #[cfg(test)]
     state.placed.clear();
@@ -482,10 +502,9 @@ fn devices(
     gear::glass(&painter, cx, trough, m.u(0.14));
     let seat = trough.shrink(m.u(SEAT));
     // Whole devices fill the trough; what has no room slides in from below, as the names in the rack's head do.
-    let places = (seat.height() / m.u(DEVICE)).floor().max(1.0);
-    let pitch = seat.height() / places;
+    let (pitch, places) = pitch(trough.height(), m);
     let id = base.with((channel, "modules"));
-    let at = slide(ui, id, trough, pitch, modules.len() + 1, places as usize);
+    let at = slide(ui, id, trough, pitch, modules.len() + 1, places);
     let clip = ui.clip_rect();
     // None of the next device shows below the last whole one.
     let window = trough
