@@ -27,14 +27,15 @@ const MAP: [u32; 2] = [61, 62];
 const SOUND_PICTURE: &str = "sting sound picture";
 const FX_PICTURE: &str = "sting fx picture";
 
-/// The upper block without the card's header, the gap and the lower block, in U: each fits a phone lying on its side.
-const MAIN_H: f32 = 12.3;
-const GAP_H: f32 = 0.35;
+/// The upper block without the card's header, the gap and the lower block, in U: with the header the upper one is just as
+/// high as every other module ([`BLOCK`](crate::panels::BLOCK)), its lowest knobs whole with a little metal under them (owner).
+const MAIN_H: f32 = crate::panels::BLOCK - 1.5 - 0.25;
+const GAP_H: f32 = 0.25 + crate::panels::BLOCK_GAP;
 const LOWER_H: f32 = crate::panels::DOUBLE_BLOCK - 2.0 - MAIN_H - GAP_H;
 /// The card's height in U: the blocks, its header (1.5) and the foot (0.5) of [`crate::ui::rack::content_rect`].
 pub const HEIGHT: f32 = MAIN_H + GAP_H + LOWER_H + 2.0;
 /// Where the lower block starts, in U under the card's top: the rack's scroll rests there too.
-pub const LOWER_TOP: f32 = 1.5 + MAIN_H + GAP_H * 0.5;
+pub const LOWER_TOP: f32 = crate::panels::BLOCK + crate::panels::BLOCK_GAP * 0.5;
 
 /// The rows, in U.
 const KEYS_H: f32 = 1.45;
@@ -332,7 +333,7 @@ pub(in crate::panels) fn panel() -> Panel {
     ]))
     .underlay(|ui, cx, _, _, _, content, _| {
         // Both blocks are of one cast: only a groove tells the lower one from the main one.
-        let y = content.top() + cx.m.u(MAIN_H + GAP_H * 0.5);
+        let y = content.top() + cx.m.u(LOWER_TOP - 1.5);
         gear::groove(ui.painter(), cx, content.x_range(), y);
     })
 }

@@ -436,7 +436,7 @@ impl MainScreen {
         let mut nav = None;
         // From the mix and the material to the song, its clip and the clip's sound (the owner's order).
         let [mixer, browser, song, editor, rack] = slots.views;
-        let samples = crate::ui::modules_browser::deck::open(ui.ctx());
+        let samples = crate::ui::modules_browser::deck::sounds(ui.ctx());
         let mixing = input.view == View::Mixer;
         let editing = !matches!(input.view, View::Mixer | View::Playlist);
         let look = BarButton::icon(IconId::MidiClip).caption("SONG");

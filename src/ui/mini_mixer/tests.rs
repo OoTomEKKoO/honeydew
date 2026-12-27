@@ -70,7 +70,10 @@ fn an_open_heads_controls_have_their_own_places_and_touch_without_a_gap() {
 #[test]
 fn the_fold_arrow_is_in_the_closed_cells_corner_and_beside_the_open_name() {
     let closed = fold_rect(row(1, CELL_W * U), false, &m(1.0));
-    assert_eq!(closed.max, row(1, CELL_W * U).max);
+    let cell = row(1, CELL_W * U);
+    assert_eq!(closed.right_top(), cell.right_top());
+    // Clear of the level at the cell's foot.
+    assert!(closed.bottom() <= foot_meters(cell, &m(1.0)).top());
     let head = row(1, OPEN_W * U);
     let open = fold_rect(head, true, &m(1.0));
     for (_, r) in parts(RowKind::Primary, head, false, &m(1.0)) {

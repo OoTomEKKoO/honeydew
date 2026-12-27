@@ -3804,12 +3804,17 @@ fn group_previews(
         let body = rect.shrink2(vec2(0.0, rect.height() * 0.14));
         let h = body.height() / stripes.len() as f32;
         for (k, (l, hue)) in stripes.iter().enumerate() {
+            let small = crate::ui::sheet::styled(&app.cx);
             let ink = channel_color(*hue, app.cx.theme).to_color32();
             let (top, bottom) = (body.top() + h * k as f32, body.top() + h * (k + 1) as f32);
             let gap = (h * 0.18).min(2.0);
             for clip in &l.clips {
                 let r = crate::ui::clips::clip_rect(clip, rect, axis);
                 let bar = Rect::from_x_y_ranges(r.x_range(), top + gap..=bottom - gap);
+                if small {
+                    crate::ui::clips::paint_small(&painter, &app.cx, (l, clip), *hue, bar, axis);
+                    continue;
+                }
                 painter.rect_filled(bar, h * 0.25, ink.gamma_multiply(0.85));
             }
         }

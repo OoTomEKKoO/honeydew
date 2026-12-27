@@ -127,7 +127,7 @@ fn lines(row: Rect, m: &Metrics) -> (Rect, Rect) {
     both.split_top_bottom_at_fraction(UPPER)
 }
 
-/// Where a group header's fold arrow is and takes its taps, in its head `row`: the closed cell's lower right corner,
+/// Where a group header's fold arrow is and takes its taps, in its head `row`: the closed cell's upper right corner, clear of the level at its foot,
 /// `open` the end of the name's line.
 pub fn fold_rect(row: Rect, open: bool, m: &Metrics) -> Rect {
     let d = m.u(FOLD_U);
@@ -137,7 +137,10 @@ pub fn fold_rect(row: Rect, open: bool, m: &Metrics) -> Rect {
         return Rect::from_x_y_ranges(right - m.u(0.75)..=right, upper.y_range());
     }
     let right = row.right().min(row.left() + m.u(CELL_W));
-    Rect::from_min_max(pos2(right - d, row.bottom() - d), pos2(right, row.bottom()))
+    Rect::from_min_max(
+        pos2(right - d, row.top()),
+        pos2(right, row.bottom().min(row.top() + d)),
+    )
 }
 
 /// The fold arrow's tap area in the closed cell, square.
@@ -376,7 +379,19 @@ pub fn show(
                 false => closed,
             };
             if let GroupRole::Header { folded, .. } = row.group {
-                let at = fold_rect(rect, col.open > 0.5 && !thin, m);
+                let open = col.open > 0.5 && !thin;
+                let area = fold_rect(rect, open, m);
+                // In the closed cell right in its corner, beside the sign.
+                let at = match open {
+                    true => area,
+                    false => Rect::from_center_size(
+                        pos2(
+                            area.right() - m.u(0.26),
+                            area.top() + m.u(0.32).min(area.height() / 2.0),
+                        ),
+                        egui::Vec2::ZERO,
+                    ),
+                };
                 painter.add(fold_arrow(at, folded, ink, m));
             }
             if col.multitrack && row.armed {

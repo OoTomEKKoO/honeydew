@@ -2671,6 +2671,56 @@ fn paint_clip(
     }
 }
 
+/// A clip of a folded group's member in `b`, a small one of [`paint_clip`]'s: its body, a slim head in its colour with the
+/// light on its edge, and where there is room its notes.
+pub(crate) fn paint_small(
+    painter: &Painter,
+    cx: &UiCtx,
+    (lane, clip): (&Lane, &Clip),
+    hue: f32,
+    b: Rect,
+    axis: TimeAxis,
+) {
+    let (theme, m) = (cx.theme, cx.m);
+    let px = 1.0 / m.ppp();
+    let color = channel_color(hue, theme);
+    let ground = theme.colors.background.to_color32();
+    let ink = if clip.muted {
+        color.to_color32().lerp_to_gamma(ground, 0.62)
+    } else {
+        color.to_color32()
+    };
+    let r = m.u(CORNER).min(0.25 * b.height());
+    painter.rect_filled(b.expand(px), r + px, ground.gamma_multiply(FRAME_ALPHA));
+    painter.rect_filled(b, r, ink.lerp_to_gamma(ground, 0.62));
+    // Of a clip too low for both only its head is left.
+    let high = match b.height() < m.u(0.34) {
+        true => b.height(),
+        false => (0.24 * b.height()).min(m.u(HEAD_H)),
+    };
+    let head = b.with_max_y(b.top() + high);
+    let corner = r.round() as u8;
+    let low = if high < b.height() { 0 } else { corner };
+    let corners = CornerRadius {
+        nw: corner,
+        ne: corner,
+        sw: low,
+        se: low,
+    };
+    painter.rect_filled(head, corners, ink);
+    let shine = head.with_max_y(head.top() + 1.5 * px);
+    painter.rect_filled(shine, corners, Color32::from_white_alpha(46));
+    let area = b.with_min_y(head.bottom()).shrink2(vec2(0.0, 1.5 * px));
+    if area.height() < m.u(0.16) {
+        return;
+    }
+    let (_, stops) = tint(theme, color);
+    let steps = lane.kind == LaneKind::Drums && lane.grid == DrumGrid::Steps;
+    let ink = |velocity: u8| sample(&stops, f32::from(velocity) / 255.0).to_color32();
+    let inside = painter.with_clip_rect(painter.clip_rect().intersect(b));
+    notes(&inside, clip, steps, area, axis, ink, m);
+}
+
 /// The current clip's frame F around its clip box `b`: grown 1.5t on every side, its corners r + 1.5t, and its α a
 /// (a = playlistTrackBackgroundTransparency, × 0.25 when `dimmed`, clamped to 0–1).
 fn current_frame(cx: &UiCtx, b: Rect, dimmed: bool) -> (Rect, f32, f32) {

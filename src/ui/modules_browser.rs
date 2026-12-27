@@ -697,6 +697,7 @@ impl ModulesBrowser {
     pub fn fold_all(&mut self) {
         self.open = None;
         self.panel.search.show_idle();
+        self.panel.stand("Search all modules");
     }
 
     /// Shows the panel over everything else; call it every frame while it is open. `takes`: what the channel takes, so
@@ -722,11 +723,16 @@ impl ModulesBrowser {
         let crumb = self
             .open
             .map(|label| crumb_text(["Modules", section_name(label)]));
+        let stands = self.panel.stands(cx);
         let chrome = Chrome {
             id,
             title: crumb.as_deref().unwrap_or("Modules"),
             back: self.open.is_some(),
-            buttons: &[SideButton::Plain("Sort", true), SideButton::SearchLine],
+            // In the housing the search has a key in the head.
+            buttons: match stands {
+                true => &[SideButton::Plain("Sort", true), SideButton::Search],
+                false => &[SideButton::Plain("Sort", true), SideButton::SearchLine],
+            },
             popup: self.sort_menu.is_some(),
             chips: &[],
         };
@@ -760,6 +766,15 @@ impl ModulesBrowser {
                             if let Some(group) = groups.last_mut() {
                                 group.1.push(e.name());
                             }
+                        }
+                    }
+                }
+                if stands {
+                    // The ways to other lists are keys side by side.
+                    let of = list.len() as u8;
+                    for (place, row) in list.iter_mut().enumerate() {
+                        if let RowKind::Enabled(entry) = row.kind {
+                            row.kind = RowKind::Key(entry, place as u8, of);
                         }
                     }
                 }
@@ -829,7 +844,8 @@ impl ModulesBrowser {
                 self.panel.scroll_y = 0.0;
                 None
             }
-            PanelClick::Back => {
+            // The back key held leads to the start page too.
+            PanelClick::Back | PanelClick::Crumb(0) => {
                 self.open = None;
                 self.panel.slide = Some((ctx.input(|i| i.time), -1.0));
                 self.panel.refreshed();
@@ -944,6 +960,8 @@ pub(crate) enum RowKind<T> {
     Drawer(T, u8),
     /// A slim drawer in a cabinet of them, of which it is the first and the last. A click gives this.
     Shelf(T),
+    /// A key among others in one trough: its place and how many there are. A click gives this.
+    Key(T, u8, u8),
     /// A quiet line that says what to do here; inert.
     Note,
     /// A click gives this.
@@ -1789,7 +1807,10 @@ impl SidePanel {
                 // The module lists' coloured rows are a little smaller; the sample lists keep the full row font (owner, 12.12.).
                 let compact = chrome.chips.is_empty() && rows.iter().any(|r| r.accent.is_some());
                 // Where each row starts and how tall it is: tiles are taller, and two of them share a line.
-                let tile_h = m.round_px(row_h * TILE_H);
+                let tile_h = match decked {
+                    true => m.round_px(m.u(deck::TILE)),
+                    false => m.round_px(row_h * TILE_H),
+                };
                 let mut tops = Vec::with_capacity(rows.len());
                 let mut heights = Vec::with_capacity(rows.len());
                 let mut content_h = 0.0_f32;
@@ -1803,7 +1824,8 @@ impl SidePanel {
                 // The housing's rows are one height: a lower browser shows fewer of them.
                 let paged = rows.iter().any(|r| {
                     let shelf = matches!(r.kind, RowKind::Drawer(..) | RowKind::Shelf(..));
-                    shelf || matches!(r.kind, RowKind::Section | RowKind::Note)
+                    let tile = matches!(r.kind, RowKind::Tile(..) | RowKind::Key(..));
+                    shelf || tile || matches!(r.kind, RowKind::Section | RowKind::Note)
                 });
                 if decked && !paged {
                     gear::glass(&painter, cx, list, m.u(0.24));
@@ -1814,6 +1836,16 @@ impl SidePanel {
                     match row.kind {
                         RowKind::Drawer(_, place) => {
                             let h = m.round_px(m.u(deck::DRAWER));
+                            heights.push(h);
+                            if place > 0 {
+                                tops.push(tops.last().copied().unwrap_or(0.0));
+                            } else {
+                                tops.push(content_h);
+                                content_h += h;
+                            }
+                        }
+                        RowKind::Key(_, place, _) => {
+                            let h = m.round_px(m.u(deck::KEYS_ROW));
                             heights.push(h);
                             if place > 0 {
                                 tops.push(tops.last().copied().unwrap_or(0.0));
@@ -1960,6 +1992,7 @@ impl SidePanel {
                         let whole = match row.kind {
                             RowKind::Drawer(_, 0) => at(i).with_max_y(at(i).bottom() - m.u(0.3)),
                             RowKind::Drawer(..) | RowKind::Section => continue,
+                            RowKind::Tile(..) | RowKind::Key(..) => continue,
                             _ => at(i),
                         };
                         let follows = i > 0
@@ -2071,6 +2104,7 @@ impl SidePanel {
                                 down: response.is_pointer_button_down_on(),
                                 enabled: true,
                                 select: None,
+                                sign: None,
                             };
                             let cut = seat_of(i).map_or(painter.clone(), |seat| {
                                 painter.with_clip_rect(painter.clip_rect().intersect(seat))
@@ -2096,6 +2130,22 @@ impl SidePanel {
                             }
                             continue;
                         }
+                        RowKind::Key(pick, place, of) => {
+                            let key = deck::key_rect(rect, (place, of), m);
+                            let response = crate::ui::focus::interact(
+                                ui,
+                                key.intersect(list),
+                                id.with(("key", i)),
+                                Sense::click(),
+                            );
+                            let down = response.is_pointer_button_down_on();
+                            deck::key(&painter, cx, rect, (place, of), row.name, down);
+                            if response.clicked() {
+                                crate::haptics::fine(ui.ctx());
+                                click = Some(PanelClick::Row(pick));
+                            }
+                            continue;
+                        }
                         RowKind::Tile(pick, right) => {
                             // A category tile: tinted in the category's colour, its title, the examples, the count.
                             let gap = m.u(TILE_GAP);
@@ -2108,7 +2158,7 @@ impl SidePanel {
                             let color = row.accent.unwrap_or(text);
                             if gear {
                                 let gap = m.u(0.2);
-                                let edge = m.u(look::EDGE);
+                                let edge = if decked { 0.0 } else { m.u(look::EDGE) };
                                 let w = (rect.width() - 2.0 * edge - gap) / 2.0;
                                 let x = rect.left() + edge + if right { w + gap } else { 0.0 };
                                 let tile = Rect::from_min_size(
@@ -2351,12 +2401,13 @@ impl SidePanel {
                             down: look.pressed || look.hovered,
                             enabled: !matches!(row.kind, RowKind::Disabled),
                             select: look.select,
+                            sign: row.sign,
                         };
                         let cut = seat_of(i).map_or(painter.clone(), |seat| {
                             painter.with_clip_rect(painter.clip_rect().intersect(seat))
                         });
                         match row.folder {
-                            true => deck::shelf(&cut, cx, text_rect, &shown, true),
+                            true => deck::shelf(&cut, cx, text_rect, &shown, self.scrub_enabled),
                             false => deck::sound(&cut, cx, text_rect, &shown),
                         }
                         continue;

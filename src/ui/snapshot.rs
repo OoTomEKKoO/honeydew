@@ -4223,9 +4223,12 @@ fn render_modules_browser(name: &str, open: Option<&'static str>, query: &str) {
 
 #[test]
 fn the_modules_browser_is_written_as_pictures() {
-    render_modules_browser("modules_start", None, "");
-    render_modules_browser("modules_category", Some("DYNAMICS"), "");
-    render_modules_browser("modules_search", None, "re");
+    // Side by side: each is a picture of its own.
+    std::thread::scope(|s| {
+        s.spawn(|| render_modules_browser("modules_start", None, ""));
+        s.spawn(|| render_modules_browser("modules_category", Some("DYNAMICS"), ""));
+        s.spawn(|| render_modules_browser("modules_search", None, "re"));
+    });
 }
 
 /// A sample folder for the previews: the names of the owner's own library (the sample browser's screenshot).

@@ -1144,6 +1144,10 @@ impl PresetPicker {
         // Out of `self` while it shows, as the rows borrow `self`.
         self.remember();
         let mut panel = std::mem::take(&mut self.panel);
+        // Every list of this kind stands in the housing, as the sample browser does.
+        if !self.tags {
+            panel.stand("Search");
+        }
         self.in_drawer &= sheet::styled(cx) && self.tags;
         let header = self.header();
         // The start page: the places, and the favourites.

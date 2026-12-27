@@ -822,7 +822,10 @@ fn paint_housed(
             let named = settings.key_names && in_range(midi) && !(dark && input.lock.is_none());
             if is_root(midi) || named || c_key {
                 let text = key_name(midi, is_root(midi) || c_key, settings.middle_c_is_c4);
-                widgets::shrink(&keys, m, label, Align2::CENTER_BOTTOM, &text, 11, text_ink);
+                // Low keys have little room under the sharps for a name.
+                let size = if row.rect.height() < m.u(3.0) { 7 } else { 11 };
+                let align = Align2::CENTER_BOTTOM;
+                widgets::shrink(&keys, m, label, align, &text, size, text_ink);
             }
         };
         let word = |fill: Color32, on: bool| {

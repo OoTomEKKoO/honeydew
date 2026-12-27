@@ -3344,7 +3344,7 @@ impl HoneydewApp {
         }
         // Top down, so that closing one leaves the indices below it valid.
         // The transport's key that closed the browser over it does not open what was open already.
-        let closed = crate::ui::modules_browser::deck::open(ctx)
+        let closed = crate::ui::modules_browser::deck::sounds(ctx)
             && (overlay_navs.iter()).any(|(_, nav)| matches!(nav, Nav::Close));
         for (index, nav) in overlay_navs.into_iter().rev() {
             self.nav.apply_from(index, nav, &self.song);

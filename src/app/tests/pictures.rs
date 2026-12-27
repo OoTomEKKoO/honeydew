@@ -1595,3 +1595,69 @@ fn the_note_field_and_the_playhead_are_a_picture() {
     (0..24).for_each(|_| r.frame(vec![]));
     picture(&mut r, "b6_notenfeld");
 }
+
+/// Sting in the rack at the height of one module: its upper block is whole.
+#[test]
+fn a_sting_at_the_height_of_a_module_is_a_picture() {
+    let mut r = rig();
+    song(&mut r);
+    let rack = &mut r.app.song.channels[2].rack;
+    let at = crate::ui::modules_browser::InsertAt::Above(rack.modules[0].instance_id);
+    crate::ui::rack::insert(rack, honeydew_audio::sting::STING, at);
+    r.app.navigate(Nav::Open(Overlay::Rack(2)));
+    (0..30).for_each(|_| r.frame(vec![]));
+    picture(&mut r, "b6_sting");
+}
+
+/// The picker of modules, its start page and a category.
+/// The rack of the third track with the modules over it.
+fn modules_over_the_rack(r: &mut Rig) {
+    r.app.navigate(Nav::Open(Overlay::Rack(2)));
+    (0..8).for_each(|_| r.frame(vec![]));
+    let at = crate::ui::modules_browser::InsertAt::End;
+    r.app
+        .navigate(Nav::Open(Overlay::ModulesBrowser { channel: 2, at }));
+    (0..12).for_each(|_| r.frame(vec![]));
+}
+
+#[test]
+fn the_modules_picker_is_a_picture() {
+    let mut r = rig();
+    song(&mut r);
+    modules_over_the_rack(&mut r);
+    picture(&mut r, "b6_auswahl");
+}
+
+#[test]
+fn the_presets_in_the_modules_place_are_a_picture() {
+    let mut r = rig();
+    song(&mut r);
+    modules_over_the_rack(&mut r);
+    r.app.nav.overlays.pop();
+    let target =
+        crate::ui::rack::PresetTarget::Module(r.app.song.channels[2].rack.modules[0].instance_id);
+    r.app
+        .navigate(Nav::Open(Overlay::PresetPicker { channel: 2, target }));
+    (0..12).for_each(|_| r.frame(vec![]));
+    picture(&mut r, "b6_presets");
+}
+
+#[test]
+fn a_phone_on_its_side_modules_picker_is_a_picture() {
+    let mut r = phone_on_its_side();
+    modules_over_the_rack(&mut r);
+    picture(&mut r, "quer_auswahl");
+}
+
+/// A folded group: its members' clips small on its lane, its arrow clear of the level at the cell's foot.
+#[test]
+fn a_folded_group_is_a_picture() {
+    let mut r = rig();
+    song(&mut r);
+    let g = r.app.song.create_group(&[1, 2, 3]).expect("a group");
+    (0..10).for_each(|_| r.frame(vec![]));
+    picture(&mut r, "b6_gruppe_offen");
+    r.app.song.groups[g].folded = true;
+    (0..20).for_each(|_| r.frame(vec![]));
+    picture(&mut r, "b6_gruppe_zu");
+}

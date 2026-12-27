@@ -604,6 +604,24 @@ pub fn glow(painter: &Painter, rect: Rect, radius: f32, reach: f32, color: Color
     }
 }
 
+/// A note or a hit on a field of the housing: a plate of its colour, its upper edge lit, its shadow on the metal under it.
+pub fn hit(painter: &Painter, cx: &UiCtx, r: Rect, round: f32, fill: Color32) {
+    let t = cx.m.t();
+    let shadow = r.translate(vec2(0.0, 0.35 * t));
+    painter.rect_filled(shadow, round, Color32::from_black_alpha(90));
+    let bg = cx.theme.colors.background.to_color32();
+    slab(
+        painter,
+        r,
+        round,
+        mix(fill, Color32::WHITE, 0.05),
+        mix(fill, bg, 0.24),
+    );
+    let w = (r.width() - 2.0 * round).max(0.0);
+    let edge = Rect::from_min_size(r.min + vec2(round, 0.0), vec2(w, 0.35 * t));
+    painter.rect_filled(edge, 0.0, Color32::from_white_alpha(70));
+}
+
 /// A lit block (a note, an accent): its light, the body and a bright upper edge.
 pub fn lit_block(painter: &Painter, rect: Rect, radius: f32, reach: f32, color: Color32) {
     glow(painter, rect, radius, reach, color);

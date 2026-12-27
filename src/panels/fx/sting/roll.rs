@@ -426,17 +426,17 @@ fn draw(ui: &Ui, cx: &UiCtx, layout: &Layout, view: &View, module: &ModuleInstan
         .shrink2(vec2(0.0, (rh * 0.06).min(m.u(0.04))));
         let root = degree % notes == 0;
         inside.rect_filled(cap, m.u(0.05), text(if black { 0.1 } else { 0.4 }));
-        if root {
-            inside.rect_filled(row, 0.0, text(0.07));
-        }
-        let edge = [
-            pos2(grid.left(), row.bottom()),
-            pos2(grid.right(), row.bottom()),
-        ];
-        inside.line_segment(
-            edge,
-            Stroke::new(m.t() * 0.25, text(if root { 0.2 } else { 0.06 })),
-        );
+        // A row of flat metal in the dark bed, as the drum editor's: the root's the lightest, a black key's the deepest.
+        let gap = (rh * 0.05).min(0.35 * m.t());
+        let plate = row.shrink2(vec2(0.0, gap));
+        let tone = match (root, black) {
+            (true, _) => 0.2,
+            (_, true) => -0.14,
+            _ => 0.04,
+        };
+        inside.rect_filled(plate, 0.0, gear::pane(cx, tone));
+        let edge = plate.with_max_y(plate.top() + 0.3 * m.t());
+        inside.rect_filled(edge, 0.0, text(0.08));
         // Named where there is room for a name: every row, or only the roots, over the thin rows above them.
         let room = if root && rh < m.u(0.45) {
             Rect::from_x_y_ranges(cap.x_range(), cap.bottom() - m.u(0.5)..=cap.bottom())
@@ -458,16 +458,16 @@ fn draw(ui: &Ui, cx: &UiCtx, layout: &Layout, view: &View, module: &ModuleInstan
             );
         }
     }
+    // Every other beat is a shade lighter, and dark gaps part the steps, a wider one the beats.
+    for beat in (1..s::STEPS / 4).step_by(2) {
+        let x = grid.left() + beat as f32 * 4.0 * w;
+        let band = Rect::from_x_y_ranges(x..=x + 4.0 * w, grid.y_range());
+        painter.rect_filled(band, 0.0, Color32::from_white_alpha(10));
+    }
     for i in 0..=s::STEPS {
         let x = grid.left() + i as f32 * w;
-        let beat = i % 4 == 0;
-        painter.line_segment(
-            [pos2(x, grid.top()), pos2(x, layout.strips[2].bottom())],
-            Stroke::new(
-                m.t() * if beat { 0.5 } else { 0.25 },
-                text(if beat { 0.24 } else { 0.09 }),
-            ),
-        );
+        let wide = m.t() * if i % 4 == 0 { 0.9 } else { 0.45 };
+        painter.vline(x, grid.y_range(), Stroke::new(wide, gear::floor(cx)));
     }
     let playing = playing_step(ui, module);
     if let Some((step, fill)) = playing {
@@ -520,12 +520,12 @@ fn draw(ui: &Ui, cx: &UiCtx, layout: &Layout, view: &View, module: &ModuleInstan
         } else {
             colour(from)
         };
-        let glow = m.u(if pattern[from].accent || sounds {
-            0.24
-        } else {
-            0.1
-        });
-        gear::lit_block(&inside, bar, (high * 0.3).min(m.u(0.14)), glow, face);
+        let glow = m.u(0.2);
+        let round = (high * 0.25).min(m.u(0.12));
+        if sounds || touched {
+            gear::glow(&inside, bar, round, glow, face);
+        }
+        gear::hit(&inside, cx, bar, round, face);
         if to > from {
             // A long note shows the steps it lasts, and a grip at its end.
             for step in from + 1..=to {
@@ -558,10 +558,15 @@ fn draw(ui: &Ui, cx: &UiCtx, layout: &Layout, view: &View, module: &ModuleInstan
         );
         for i in 0..length {
             let x = rect.left() + i as f32 * w;
-            let cell = Rect::from_x_y_ranges(x..=x + w, rect.y_range()).shrink(m.u(0.09));
+            let cell = Rect::from_x_y_ranges(x..=x + w, rect.y_range()).shrink(m.u(0.05));
             let on = marked(pattern, ties, strip, i);
-            let quiet = if pattern[i].rest { 0.03 } else { 0.1 };
-            painter.rect_filled(cell, m.u(0.1), text(quiet));
+            // A flat key as the drum editor's steps, deeper where the step rests.
+            let lift = if i / 4 % 2 == 1 { 0.08 } else { 0.0 };
+            let quiet = if pattern[i].rest { -0.22 } else { 0.04 + lift };
+            painter.rect_filled(cell, m.u(0.06), gear::pane(cx, quiet));
+            let lit = cell.x_range().shrink(m.u(0.06));
+            let edge = Rect::from_x_y_ranges(lit, cell.top()..=cell.top() + 0.3 * m.t());
+            painter.rect_filled(edge, 0.0, text(0.09));
             if on {
                 mark(&painter, cx, strip, cell, w, ink);
             }
@@ -611,14 +616,26 @@ fn draw(ui: &Ui, cx: &UiCtx, layout: &Layout, view: &View, module: &ModuleInstan
 fn mark(painter: &Painter, cx: &UiCtx, strip: usize, cell: Rect, step_w: f32, ink: Color32) {
     let m = cx.m;
     match strip {
-        0 => gear::lit_block(painter, cell, m.u(0.1), m.u(0.1), ink),
+        0 => gear::hit(painter, cx, cell, m.u(0.06), ink),
         1 => {
-            painter.rect_filled(cell, m.u(0.1), ink.gamma_multiply(0.3));
+            gear::hit(
+                painter,
+                cx,
+                cell,
+                m.u(0.06),
+                gear::mix(gear::floor(cx), ink, 0.4),
+            );
             let line = cell.shrink2(vec2(cell.width() * 0.16, cell.height() * 0.26));
             ribbon(painter, line.left_bottom(), line.right_top(), m.u(0.2), ink);
         }
         _ => {
-            painter.rect_filled(cell, m.u(0.1), ink.gamma_multiply(0.3));
+            gear::hit(
+                painter,
+                cx,
+                cell,
+                m.u(0.06),
+                gear::mix(gear::floor(cx), ink, 0.4),
+            );
             let y = cell.center().y;
             let from = cell.center().x;
             let bridge = Rect::from_x_y_ranges(from..=from + step_w, y - m.u(0.06)..=y + m.u(0.06));

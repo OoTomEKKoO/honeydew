@@ -101,7 +101,7 @@ pub(super) fn notes(
         let round = round(r);
         let sunk = crate::ui::sheet::styled(cx);
         if sunk {
-            plate(painter, cx, r, round, fill);
+            gear::hit(painter, cx, r, round, fill);
         } else {
             painter.rect_filled(r, round, fill);
         }
@@ -145,23 +145,6 @@ pub(super) fn notes(
             }
         }
     }
-}
-
-/// A note on the field of the housing: a plate of its colour as the drum editor's hits, its upper edge lit, its shadow on
-/// the metal under it.
-fn plate(painter: &Painter, cx: &UiCtx, r: Rect, round: f32, fill: Color32) {
-    let t = cx.m.t();
-    let shadow = r.translate(vec2(0.0, 0.35 * t));
-    painter.rect_filled(shadow, round, Color32::from_black_alpha(90));
-    let bg = cx.theme.colors.background.to_color32();
-    let (top, foot) = (
-        gear::mix(fill, Color32::WHITE, 0.05),
-        gear::mix(fill, bg, 0.24),
-    );
-    gear::slab(painter, r, round, top, foot);
-    let w = (r.width() - 2.0 * round).max(0.0);
-    let edge = Rect::from_min_size(r.min + vec2(round, 0.0), vec2(w, 0.35 * t));
-    painter.rect_filled(edge, 0.0, Color32::from_white_alpha(70));
 }
 
 /// The piano at the left of the grid: a row of ivory or black per key, whole, each as high as its lane; the C's say

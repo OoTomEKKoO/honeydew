@@ -12,7 +12,7 @@ use eframe::egui::{
 };
 
 use super::look::{star, wave};
-use super::{Chip, Chrome, Layout, SideButton, SidePanel};
+use super::{Chip, Chrome, Layout, SideButton, SidePanel, glyph};
 use crate::icons::{IconId, draw_icon};
 use crate::metrics::Metrics;
 use crate::theme::DISABLED_ALPHA;
@@ -37,6 +37,9 @@ pub(super) const SOUND: f32 = 1.81;
 pub(super) const DRAWER: f32 = 3.9;
 pub(super) const HEADING: f32 = 0.95;
 pub(super) const SHELF: f32 = 1.74;
+/// The start page of the modules: a line of tiles, and the keys over them.
+pub(super) const TILE: f32 = 1.95;
+pub(super) const KEYS_ROW: f32 = 1.5;
 /// The least the browser works in: lower, it goes down as one piece.
 const LEAST: f32 = 10.0;
 /// Where a row's picture, its name and its star stand, in U from the row's left and right end.
@@ -51,6 +54,8 @@ const WORD: f32 = 2.3;
 #[derive(Default)]
 pub(super) struct Deck {
     pub on: bool,
+    /// It is the sample browser, whose key in the transport is lit.
+    sounds: bool,
     split: Split,
     /// It took its place, in a room so many points high.
     room: Option<f32>,
@@ -62,8 +67,19 @@ pub(super) struct Deck {
 impl SidePanel {
     /// The browser stands in the housing, over the transport.
     pub(crate) fn open_half(&mut self) {
+        self.stand("Search all sounds");
+        self.deck.sounds = true;
+    }
+
+    /// So does the browser of anything else: its search line says `hint`.
+    pub(crate) fn stand(&mut self, hint: &'static str) {
         self.deck.on = true;
-        self.search.hint = Some("Search all sounds");
+        self.search.hint = Some(hint);
+    }
+
+    /// Whether it stands there, in the app's look.
+    pub(super) fn stands(&self, cx: &UiCtx) -> bool {
+        self.deck.on && crate::ui::sheet::styled(cx)
     }
 
     /// Whether the panel leaves part of the window in sight over it.
@@ -75,7 +91,8 @@ impl SidePanel {
     pub(super) fn deck_layout(&mut self, ctx: &Context, screen: Rect, m: &Metrics) -> Layout {
         let room = free(ctx).unwrap_or(screen);
         let pass = ctx.cumulative_pass_nr();
-        ctx.data_mut(|d| d.insert_temp(open_id(), pass));
+        let sounds = self.deck.sounds;
+        ctx.data_mut(|d| d.insert_temp(open_id(), (pass, sounds)));
         let mut panel = room;
         if self.is_half(screen) {
             let h = room.height();
@@ -384,11 +401,16 @@ fn open_id() -> Id {
     Id::new("sample browser in the housing")
 }
 
-/// A sample browser stands on the transport plate, as of this pass or the last.
+/// A browser stands on the transport plate, as of this pass or the last.
 pub(crate) fn open(ctx: &Context) -> bool {
     let pass = ctx.cumulative_pass_nr();
-    ctx.data(|d| d.get_temp::<u64>(open_id()))
-        .is_some_and(|p| pass.saturating_sub(p) <= 1)
+    ctx.data(|d| d.get_temp::<(u64, bool)>(open_id()))
+        .is_some_and(|(p, _)| pass.saturating_sub(p) <= 1)
+}
+
+/// The one that stands there ([`open`]) is the sample browser.
+pub(crate) fn sounds(ctx: &Context) -> bool {
+    open(ctx) && ctx.data(|d| d.get_temp::<(u64, bool)>(open_id()).is_some_and(|(_, s)| s))
 }
 
 /// The heights the browser snaps to in `room`, the first the one it opens at.
@@ -423,7 +445,7 @@ fn key_sign(label: &str) -> Option<Sign> {
         "Search" => Sign::Search,
         "Select" => Sign::Select,
         "Sort: new" => Sign::Sort(true),
-        "Sort: name" => Sign::Sort(false),
+        "Sort: name" | "Sort" => Sign::Sort(false),
         "New folder" => Sign::Folder,
         "options" => Sign::Menu,
         _ => return None,
@@ -512,6 +534,8 @@ pub(super) struct Sound<'a> {
     pub enabled: bool,
     /// Select mode: how far its dot has grown, and whether it is chosen.
     pub select: Option<(f32, bool)>,
+    /// The symbol of what it is, where it has no wave.
+    pub sign: Option<glyph::Sign>,
 }
 
 /// A star at `at`: filled for a favourite, else its outline.
@@ -545,7 +569,9 @@ pub(super) fn sound(painter: &Painter, cx: &UiCtx, rect: Rect, row: &Sound) {
     painter.hline(rect.x_range().shrink(m.u(0.25)), rect.bottom(), line);
     if chosen {
         gear::front(painter, cx, face, round);
-        gear::glass(painter, cx, window, m.u(0.14));
+        if row.file.is_some() {
+            gear::glass(painter, cx, window, m.u(0.14));
+        }
     } else if row.down {
         painter.rect_filled(face, round, gear::ink(cx, 0.07));
     }
@@ -577,13 +603,29 @@ pub(super) fn sound(painter: &Painter, cx: &UiCtx, rect: Rect, row: &Sound) {
         true => gear::engraved(cx, t),
         false => gear::ink(cx, t),
     };
-    let mut end = rect.right() - m.u(WORD);
+    let mut end = rect.right() - m.u(if row.file.is_some() { WORD } else { 0.5 });
     if let Some(word) = row.word {
         let room = Rect::from_x_y_ranges(end - m.u(2.4)..=end, rect.y_range());
         gear::label(painter, cx, room, Align2::RIGHT_CENTER, word, 7, row.color);
         end -= gear::width(painter, cx, word, 7.0).min(m.u(2.4)) + m.u(0.3);
     }
-    let room = Rect::from_x_y_ranges(rect.left() + m.u(NAME)..=end, rect.y_range());
+    // Without a wave the name stands at the left, after the symbol of what it is.
+    let mut from = rect.left() + m.u(NAME);
+    if row.file.is_none() {
+        from = rect.left() + m.u(0.6) + slide;
+        if let Some(sign) = row.sign {
+            let side = m.u(1.4);
+            let at = pos2(from + side / 2.0 - m.u(0.1), rect.center().y);
+            let seat = Rect::from_center_size(at, Vec2::splat(side));
+            if chosen {
+                gear::glass(painter, cx, seat, m.u(0.2));
+            }
+            let color = row.color.gamma_multiply(faded);
+            glyph::paint_in(painter, cx, (seat, m.u(1.15)), sign, color);
+            from = seat.right() + m.u(0.35);
+        }
+    }
+    let room = Rect::from_x_y_ranges(from..=end, rect.y_range());
     let ink = light(0.95 * faded);
     let cut = |room: Rect, text: &str, pts: f32, ink| {
         super::truncated(painter, room, left, text, m.font_id_pt(pts), ink, 0);
@@ -601,10 +643,47 @@ pub(super) fn sound(painter: &Painter, cx: &UiCtx, rect: Rect, row: &Sound) {
         let under = room.with_min_y(mid + m.u(0.12)).with_max_y(mid + m.u(0.62));
         cut(under, &small, 7.0, light(0.5));
     }
-    if row.enabled {
+    if row.enabled && row.file.is_some() {
         let at = pos2(rect.right() - m.u(STAR_AT), rect.center().y);
         star_mark(painter, cx, at, row.star);
     }
+}
+
+/// One of the `of` keys side by side in the trough of `row`, the `place`th: a way into another list.
+pub(super) fn key_rect(row: Rect, (place, of): (u8, u8), m: &Metrics) -> Rect {
+    let trough = key_trough(row, m);
+    let w = trough.width() / f32::from(of.max(1));
+    Rect::from_min_size(
+        pos2(trough.left() + f32::from(place) * w, trough.top()),
+        vec2(w, trough.height()),
+    )
+}
+
+fn key_trough(row: Rect, m: &Metrics) -> Rect {
+    row.with_max_y(row.bottom() - m.u(GAP))
+}
+
+/// Draws that key, the first one the trough of them all.
+pub(super) fn key(painter: &Painter, cx: &UiCtx, row: Rect, at: (u8, u8), name: &str, down: bool) {
+    let m = cx.m;
+    if at.0 == 0 {
+        gear::glass(painter, cx, key_trough(row, m), m.u(0.24));
+    }
+    let cell = key_rect(row, at, m);
+    if at.0 > 0 {
+        let y = cell.y_range().shrink(m.u(0.35));
+        painter.vline(
+            cell.left(),
+            y,
+            Stroke::new(m.t() * 0.4, gear::ink(cx, 0.12)),
+        );
+    }
+    if down {
+        gear::raised(painter, cx, cell.shrink(m.u(0.07)), None);
+    }
+    let word = name.to_uppercase();
+    let mid = Align2::CENTER_CENTER;
+    gear::label(painter, cx, cell, mid, &word, 9, gear::ink(cx, 0.9));
 }
 
 /// A folder or a favourite: a metal shelf with how much is in it, its star and the way in.
