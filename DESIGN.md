@@ -37,6 +37,12 @@ Vor jedem neuen Bild und jeder UI-Änderung lesen. Der Besitzer nennt den Drum-E
 - **Schriften:** vier zur Wahl (`src/fonts.rs`), modern und technisch, keine Serifen. Neue Schriften müssen so breit laufen wie die erste, sonst passen Beschriftungen nicht (Test in `fonts.rs`).
 - **Farbe eines Sample-Typs:** überall dieselbe (`modules_browser::tag_color`): Liste, Player, Blatt „Sample type“, neue Spur.
 
+- **Reihen über einer Timeline (Build 8):** PARTS und LOOP sind Rinnen in einer durchgehenden Metallplatte (`gear::milled_row`), ihre Namen darauf gedruckt, kein eigenes Feld, das wie eine Taste aussieht. Der Playhead endet oben in einem schmalen Metallgriff (`timeline::paint_grip`).
+- **Automation:** Punkte nur im Editor, als flache Metallscheiben (`gear::grip`), gewählt in Spurfarbe; Linien fein, darunter feine Balken. Die Skala links ist dunkel, ihre Striche stehen auf einer Metallkante.
+- **Gruppen:** Das Metall des Gruppenkopfs läuft als Rahmen neben und unter den Spuren der Gruppe weiter, mit einer feinen Linie in Gruppenfarbe. Kein zweiter Farbbalken.
+- **Wiederholtes** (Spurlänge, Loop im Drum-Raster) liegt versenkt und dunkler, das Ende markiert ein Metallpfosten.
+- **Plattenkanten**, unter die etwas fährt oder auf die etwas folgt: `gear::shelf`.
+
 ## Aufbau von oben nach unten
 Kopfplatte → Parts (schmal) → Loop (schmal) → Lineal (schmal) → Raster → Editor (wenn offen) → Transportplatte → Klaviatur oder Pads (wenn offen).
 Editor: Loop → Lineal → Raster → Block (Reiterzeile, Knobs, eine Tastenreihe).

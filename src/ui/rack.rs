@@ -106,8 +106,8 @@ const SHADOW: f32 = 0.75;
 const SHADOW_ALPHA: f32 = 0.28;
 /// `Add Module`, the SENDS header, a send row and `Add Send`.
 const ROW: f32 = 1.75;
-/// Above the SENDS header.
-const SENDS_GAP: f32 = 0.2;
+/// Above the SENDS header, on the same plate.
+const SENDS_GAP: f32 = 0.1875;
 /// How much lower `Add Module` sits when there are no cards and no input row.
 const EMPTY_DROP: f32 = 1.0;
 /// The audio-input row above the cards, and its record button.

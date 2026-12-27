@@ -375,6 +375,12 @@ pub fn show(state: &mut State, ui: &mut egui::Ui, app: &mut AppCtx, channel: usi
         app.settings.grid_size = state.grid.snap.size;
         shown
     };
+    // The deck that is not shown must not hold the block's room open (`page_h`).
+    if steps {
+        state.grid.deck.fold_like(&state.step.deck);
+    } else {
+        state.step.deck.fold_like(&state.grid.deck);
+    }
     // A row made current in the view sounds its pad, and so does every tap on a header; not a row a removal left past the
     // kit.
     let now = ui.input(|i| i.time);

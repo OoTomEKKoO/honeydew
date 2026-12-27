@@ -1,5 +1,13 @@
 ## Honeydew 0.5.5 with fork changes (not in the upstream release)
 
+- Playlist: PARTS and LOOP run in troughs milled into one plate of metal, the track heads are metal too, and the playhead ends in a slim grip that hides less of the ruler (red while recording is armed).
+- Track groups: the group's metal goes on as a frame beside and under its tracks, with a fine line in its colour, and the fold arrow sits in a trough of its own.
+- Drum editor: it opens with the sample and its envelope in sight. A row with a length of its own ends at a post of metal, and what repeats lies sunk and darker. A row's SWING works at once, and a sample pitched down shows whole.
+- Audio editor, SLICE: the cuts have a row of their own (CUT) over the fades and are easy to take. A repeated slice keeps its attack, also backwards, and the part that repeats can be slid (at the slice's foot or with PART). DECAY has no jump any more, zooming stays in place, and a clip opens over the full width.
+- Automation: no points in the playlist, small discs of metal in the editor, finer lines, and a dark scale whose marks stand on an edge.
+- The small menus at a clip and at notes have a frame of metal. Add Module and the sends stand on one plate at the foot of the rack. Sting's pictures show their curves with bars, and the chosen one has a metal frame.
+- Theme editor: no crash with the lights of small knobs, and the pages go under a clean edge below the tabs.
+- Samples: Wavetable is a type of its own with its own colour.
 - Theme editor: the shape of the knobs, the lights round them, the caps of the sliders and their tracks are each one of three to choose, and the rim of windows and keys is soft or double. The picture on top shows everything that can be changed; on a phone on its side it stands beside the pages.
 - Windows, troughs and level lights are let into the metal, keys that are on sit in their troughs, and every corner is smooth.
 - Sound browser: **Sample type** in the ⋯ menu is a sheet of keys with a lamp in each type's colour. It works for the sound you just heard, for selected ones, for whole folders, in a search and for the built-in sounds. The sound takes the type's word and colour at once, in the list, in the player and as a new track, and keeps them when it is moved.

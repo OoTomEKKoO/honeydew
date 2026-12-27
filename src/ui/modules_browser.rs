@@ -279,6 +279,7 @@ pub(crate) fn tag_tint(tag: crate::ui::sample_tags::Tag) -> crate::theme::Tint {
         Tag::Guitar => T::Orange,
         Tag::Strings => T::Indigo,
         Tag::Brass => T::Ochre,
+        Tag::Wavetable => T::Steel,
         Tag::Synth => T::Green,
         Tag::Riser => T::Teal,
         Tag::Noise => T::Sand,

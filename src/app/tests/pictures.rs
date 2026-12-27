@@ -1006,8 +1006,7 @@ fn every_editor_opens_as_high_as_it_needs_and_its_block_pushes_it_up() {
     let four = drums(&mut r, 4);
     picture(&mut r, "app_drums_four");
     assert!(four > all + 4.0 * r.app.u_px, "{all} {four}");
-    // A new kit with two sounds, one or none stands lower still, never over the whole view; and its block goes up from
-    // there.
+    // A new kit with two sounds, one or none stands lower still, never over the whole view.
     for clip in &mut r.app.song.channels[1].lanes[0].clips {
         clip.events.clear();
     }
@@ -1022,9 +1021,10 @@ fn every_editor_opens_as_high_as_it_needs_and_its_block_pushes_it_up() {
             picture(&mut r, "app_drums_one");
         }
         above = now;
-        r.app.slots.drum_editor.step.deck.fold(true, 0.0);
+        // Its block opened with it, on the sample; folded away, the editor sinks.
+        r.app.slots.drum_editor.step.deck.fold(false, 0.0);
         settle(&mut r);
-        assert!(rim(&r) < now - 4.0 * r.app.u_px, "{n}: {now} {}", rim(&r));
+        assert!(rim(&r) > now + 4.0 * r.app.u_px, "{n}: {now} {}", rim(&r));
     }
     r.app.navigate(Nav::Edit(2));
     settle(&mut r);
@@ -1594,7 +1594,7 @@ fn automation_clips_and_a_clips_keys_beside_open_heads() {
     }));
     settle(&mut r);
     picture(&mut r, "next_automation_editor");
-    // The points as caps and as discs, one of them chosen.
+    // Single points.
     let lane = r.app.song.channels[3].lanes.len() - 1;
     let id = r.app.song.channels[3].lanes[lane].clips[0].id;
     r.app.navigate(Nav::EditClip(crate::ui::preview::ClipKey {
@@ -1603,10 +1603,7 @@ fn automation_clips_and_a_clips_keys_beside_open_heads() {
         id,
     }));
     settle(&mut r);
-    for n in 0..2 {
-        crate::ui::widgets::gear::VARIANT.set([0, 0, n]);
-        picture(&mut r, &format!("look_points_{n}"));
-    }
+    picture(&mut r, "look_points");
 }
 
 /// On a phone, whose width is 14 or 15 U, a clip's keys show beside open track heads too, where the grid is narrower than
@@ -2147,10 +2144,10 @@ fn the_theme_editor_on_its_side_has_its_picture_beside_the_pages() {
     assert!(pages.expect("the pages").rect.left() > 900.0);
 }
 
-/// The looks the owner chooses between for the rows over the playlist and for the playhead's grip.
+/// The rows over the playlist with parts, a loop and the playhead's grip, plain, armed and on light metal.
 #[test]
-fn looks_to_choose_over_the_playlist_are_pictures() {
-    for (n, light) in [(0u8, false), (1, false), (2, false), (0, true)] {
+fn the_rows_over_the_playlist_are_pictures() {
+    for (n, armed, light) in [(0, false, false), (1, true, false), (2, false, true)] {
         let mut rig = rig();
         song(&mut rig);
         if light {
@@ -2164,15 +2161,13 @@ fn looks_to_choose_over_the_playlist_are_pictures() {
             rig.app.song.sections[at].name = name.to_owned();
         }
         rig.app.settings.count_in = false;
-        let looks = [n.min(1), [1u8, 2, 0][n as usize], 0];
-        crate::ui::widgets::gear::VARIANT.set(looks);
+        rig.app.main_screen.armed = armed;
         rig.click_id(egui::Id::new(("transport", "play")));
         rig.rec.0.borrow_mut().tick = 330;
         for _ in 0..25 {
             rig.frame(vec![]);
         }
-        let light = if light { "_light" } else { "" };
-        picture(&mut rig, &format!("look_head_{n}{light}"));
+        picture(&mut rig, &format!("look_head_{n}"));
     }
 }
 

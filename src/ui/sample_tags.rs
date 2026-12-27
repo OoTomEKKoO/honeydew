@@ -25,6 +25,7 @@ pub(crate) enum Tag {
     Guitar,
     Strings,
     Brass,
+    Wavetable,
     Synth,
     Riser,
     Noise,
@@ -34,7 +35,7 @@ pub(crate) enum Tag {
 
 impl Tag {
     /// Every tag, in the order a name is tried and the chips are listed.
-    pub(crate) const ALL: [Tag; 22] = [
+    pub(crate) const ALL: [Tag; 23] = [
         Tag::Kick,
         Tag::Snare,
         Tag::Clap,
@@ -52,6 +53,7 @@ impl Tag {
         Tag::Guitar,
         Tag::Strings,
         Tag::Brass,
+        Tag::Wavetable,
         Tag::Synth,
         Tag::Riser,
         Tag::Noise,
@@ -79,6 +81,7 @@ impl Tag {
             Tag::Guitar => "Guitar",
             Tag::Strings => "Strings",
             Tag::Brass => "Brass",
+            Tag::Wavetable => "Wavetable",
             Tag::Synth => "Synth",
             Tag::Riser => "Riser",
             Tag::Noise => "Noise",
@@ -122,7 +125,8 @@ impl Tag {
             Tag::Guitar => &["guitar", "gtr"],
             Tag::Strings => &["strings", "violin", "cello", "orchestra"],
             Tag::Brass => &["brass", "trumpet", "sax", "trombone"],
-            Tag::Synth => &["synth", "chord", "stab", "arp", "wavetable"],
+            Tag::Wavetable => &["wavetable", "wavetables"],
+            Tag::Synth => &["synth", "chord", "stab", "arp"],
             Tag::Riser => &["riser", "sweep", "uplifter", "downlifter"],
             Tag::Noise => &["noise"],
             Tag::Ambient => &["ambient", "atmos", "drone"],
@@ -336,6 +340,7 @@ mod tests {
             ("LK_6AMS_one-shot_HiHat_02_5205505.wav", Some(Tag::Hat)),
             ("EDMGP_UP_E_Bass_Multi_06_4135783.wav", Some(Tag::Bass)),
             ("EO_90sDT_124_G_Synth_Chord_Stab_01.wav", Some(Tag::Synth)),
+            ("Glass_Wavetable_Synth.wav", Some(Tag::Wavetable)),
             ("PSA1_Laser_2_5202810.wav", Some(Tag::Fx)),
             ("LA_ALT_FD_140_Bm_FX_Psy_Oracle.wav", Some(Tag::Fx)),
             ("BERLÍN FELICITÀ [QmA3dSZk3ow].mp3", None),

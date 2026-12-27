@@ -591,12 +591,6 @@ pub fn glass(painter: &Painter, cx: &UiCtx, rect: Rect, radius: f32) {
     }
 }
 
-thread_local! {
-    /// Which of the looks still to be chosen between a picture shows (0 in the app): the rows over the playlist, the
-    /// playhead's grip, the points of a curve.
-    pub static VARIANT: std::cell::Cell<[u8; 3]> = const { std::cell::Cell::new([0; 3]) };
-}
-
 /// The tone of the plate the rows over a timeline are milled into.
 pub const HEAD_TONE: f32 = 0.02;
 
@@ -604,14 +598,6 @@ pub const HEAD_TONE: f32 = 0.02;
 /// song goes on, a narrow ridge of the plate between it and the next one. Returns the trough.
 pub fn milled_row(painter: &Painter, cx: &UiCtx, strip: Rect) -> Rect {
     let m = cx.m;
-    if VARIANT.get()[0] == 1 {
-        painter.rect_filled(strip, 0.0, shade(cx, -0.5));
-        let y = strip.bottom() - m.u(0.07);
-        let ridge = strip.with_min_y(y);
-        slab(painter, ridge, 0.0, shade(cx, 0.12), shade(cx, -0.12));
-        sheen(painter, strip.x_range(), y, 0.5 * m.t(), 60);
-        return strip.with_max_y(y);
-    }
     metal(painter, cx, strip, (HEAD_TONE, HEAD_TONE));
     let trough = Rect::from_min_max(
         strip.min + vec2(m.u(0.03), m.u(0.05)),
@@ -1728,8 +1714,8 @@ pub fn pod(painter: &Painter, cx: &UiCtx, rect: Rect) {
     frame(painter, cx, hole, (round, w), tones);
 }
 
-/// A small grip of metal on a curve at `at`, half as wide as `r`: a plain cap with soft corners; `on` it has the colour
-/// of its curve.
+/// A small grip of metal on a curve at `at`: a flat disc of radius `r`, as a knob's top; `on` it has the colour of its
+/// curve.
 pub fn grip(painter: &Painter, cx: &UiCtx, at: Pos2, r: f32, on: Option<Color32>) {
     let t = cx.m.t();
     let (up, low) = match on {
@@ -1739,27 +1725,12 @@ pub fn grip(painter: &Painter, cx: &UiCtx, at: Pos2, r: f32, on: Option<Color32>
         ),
         None => cap_tones(cx),
     };
-    match VARIANT.get()[2] {
-        // A flat disc, as a knob's top.
-        1 => {
-            let place = Rect::from_center_size(at, eframe::egui::Vec2::splat(2.0 * r));
-            painter.rect_filled(
-                place.expand(0.5 * t),
-                r + 0.5 * t,
-                Color32::from_black_alpha(130),
-            );
-            slab(painter, place, r, up, low);
-            let top = place.shrink(0.3 * r);
-            slab(painter, top, 0.7 * r, mix(up, low, 0.6), mix(up, low, 0.2));
-        }
-        _ => {
-            let place = Rect::from_center_size(at, vec2(1.7 * r, 2.1 * r));
-            let round = 0.45 * r;
-            let edge = place.expand(0.5 * t).translate(vec2(0.0, 0.3 * t));
-            painter.rect_filled(edge, round + 0.5 * t, Color32::from_black_alpha(130));
-            slab(painter, place, round, up, low);
-        }
-    }
+    let place = around(at, r);
+    let edge = Color32::from_black_alpha(130);
+    painter.rect_filled(place.expand(0.5 * t), r + 0.5 * t, edge);
+    slab(painter, place, r, up, low);
+    let top = place.shrink(0.3 * r);
+    slab(painter, top, 0.7 * r, mix(up, low, 0.6), mix(up, low, 0.2));
 }
 
 /// A key that latches: a lit cap that stands out, and sinks into its seat while it is `down`.

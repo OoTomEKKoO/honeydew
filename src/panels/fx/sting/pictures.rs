@@ -171,7 +171,7 @@ fn lfo(params: &[f32], bank: usize, color: Color32) -> Picture {
 }
 
 /// The share of the envelope's picture before the note starts.
-const RUN_UP: f32 = 0.05;
+const RUN_UP: f32 = 0.08;
 
 /// The envelope `fine` (evenly spaced in time) as its picture shows it: a short flat run-up, so that the rise stands clear
 /// of the window's edge, and then a time line that is wide at the start and closes up towards the end, so that an attack

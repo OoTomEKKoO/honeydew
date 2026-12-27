@@ -255,6 +255,12 @@ impl Deck {
         }
     }
 
+    /// Folded or unfolded as `other` is: the editor's two ways to show a lane have one block.
+    pub(crate) fn fold_like(&mut self, other: &Self) {
+        (self.open, self.forced) = (other.open, other.forced);
+        (self.height, self.grown) = (other.height, other.grown);
+    }
+
     /// How tall the page stands now, on its way or there, in points.
     pub(crate) fn page_h(&self) -> f32 {
         self.height.unwrap_or(0.0)

@@ -1844,8 +1844,8 @@ impl PresetPicker {
         } else {
             4
         };
-        // `Auto` is as wide as two.
-        let rows = (Tag::ALL.len() + 2).div_ceil(columns);
+        // With `Auto` they fill whole rows.
+        let rows = (Tag::ALL.len() + 1).div_ceil(columns);
         let head = sheet::Head {
             title: "Sample type",
             word: &word,
@@ -1861,13 +1861,9 @@ impl PresetPicker {
                 (room.height() / rows as f32).min(m.u(TYPE_KEY)),
             );
             let tags = std::iter::once(None).chain(Tag::ALL.into_iter().map(Some));
-            for (n, tag) in tags.enumerate() {
-                let (slot, wide) = match n {
-                    0 => (0, 2.0),
-                    n => (n + 1, 1.0),
-                };
+            for (slot, tag) in tags.enumerate() {
                 let at = vec2((slot % columns) as f32, (slot / columns) as f32) * cell;
-                let key = Rect::from_min_size(room.min + at, vec2(wide * cell.x, cell.y));
+                let key = Rect::from_min_size(room.min + at, cell);
                 let label = tag.map_or("Auto", Tag::label);
                 let on = tag.is_some() && tag == now;
                 let touch = crate::ui::focus::interact(ui, key, sheet.with(label), Sense::click());

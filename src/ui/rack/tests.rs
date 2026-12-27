@@ -124,19 +124,19 @@ fn cards_stack_a_card_gap_apart_from_half_a_gap_under_the_header() {
         f.cards,
         [col(96.0, 272.0), col(283.0, 331.0), col(342.0, 566.0)]
     );
-    // Add Module (1.75 U) follows the last card like another card; SENDS 0.75 U lower, then the send row, 1 px,
+    // Add Module (1.75 U) follows the last card like another card; SENDS 6 px lower on the same plate, then the send row, 1 px,
     // and Add Send.
     assert_eq!(f.add_module, col(577.0, 633.0));
     assert_eq!(
         sends(&f),
         Some((
-            col(657.0, 713.0),
-            vec![col(713.0, 769.0)],
-            col(770.0, 826.0),
+            col(639.0, 695.0),
+            vec![col(695.0, 751.0)],
+            col(752.0, 808.0),
             None
         ))
     );
-    assert_eq!(f.bottom, 826.0);
+    assert_eq!(f.bottom, 808.0);
 
     // Scrolling moves everything up by the offset.
     let scrolled = flow(rack, 30.0, U, false, &[5.5, 1.5, 7.0], true);

@@ -441,7 +441,33 @@ fn line_shapes(x: f32, ys: Rangef, alpha: f32, cx: &UiCtx) -> Vec<Shape> {
     vec![band(left - 1.0, w + 2.0, shadow), band(left, w, text)]
 }
 
-/// The playhead's grip in the housing: a cap of the faders' metal on its rod, from `top` to its point at `foot`, half as
+/// The playhead's grip in the housing: its rod grows into a slim round handle of metal from `top` to `foot` that hides
+/// little of the ruler (owner, 27.12.); its flat face has the `light` of an armed recording. `w`: half the room it has.
+fn paint_grip(
+    painter: &Painter,
+    cx: &UiCtx,
+    (x, w, top, foot): (f32, f32, f32, f32),
+    (light, held): (Option<Color32>, bool),
+    a: f32,
+) {
+    use widgets::gear;
+    let (m, t) = (cx.m, cx.m.t());
+    let lift = if held { 0.12 } else { 0.0 };
+    let shade = |k: f32| gear::shade(cx, k + lift).gamma_multiply(a);
+    let r = Rect::from_x_y_ranges(x - 0.42 * w..=x + 0.42 * w, top..=foot + m.u(0.04));
+    let round = 0.5 * r.width();
+    let dark = Color32::from_black_alpha((80.0 * a) as u8);
+    painter.rect_filled(r.expand(0.8 * t), round + 0.8 * t, dark);
+    gear::slab(painter, r, round, shade(0.62), shade(0.2));
+    let face = r.shrink(0.3 * r.width());
+    let (up, low) = match light {
+        Some(ink) => (ink.gamma_multiply(a), ink.gamma_multiply(a)),
+        None => (shade(0.3), shade(0.5)),
+    };
+    gear::slab(painter, face, 0.5 * face.width(), up, low);
+}
+
+/// The pointer that shows where something carried over the song goes in: a cap of the faders' metal on its rod, from `top` to its point at `foot`, half as
 /// wide as `w` says from its shoulders up, with a slot of `light` in its middle, brighter while it is `held`.
 fn paint_cap(
     painter: &Painter,
@@ -454,47 +480,6 @@ fn paint_cap(
     let (m, none) = (cx.m, egui::Stroke::NONE);
     let t = m.t();
     let lift = if held { 0.12 } else { 0.0 };
-    let shade = |k: f32| gear::shade(cx, k + lift).gamma_multiply(a);
-    let dark = |k: f32| Color32::from_black_alpha((k * a) as u8);
-    match gear::VARIANT.get()[1] {
-        // The runner of a slide rule: a clear window in a thin metal frame, the line going through it.
-        1 => {
-            let r = Rect::from_x_y_ranges(x - 1.15 * w..=x + 1.15 * w, top..=foot);
-            let round = m.u(0.12);
-            painter.rect_filled(r.expand(0.7 * t), round + 0.7 * t, dark(70.0));
-            let glass = Color32::from_white_alpha((26.0 * a) as u8);
-            painter.rect_filled(r, round, glass);
-            let line = egui::Stroke::new(1.5 * t, shade(0.42));
-            painter.rect_stroke(r, round, line, egui::StrokeKind::Inside);
-            for (from, to, k) in [
-                (top, top + 0.17 * (foot - top), 0.55),
-                (foot - 0.12 * (foot - top), foot, 0.3),
-            ] {
-                let bar = Rect::from_x_y_ranges(r.x_range(), from..=to);
-                gear::slab(
-                    painter,
-                    bar,
-                    round.min(0.5 * bar.height()),
-                    shade(k),
-                    shade(k - 0.2),
-                );
-            }
-            let rod = Rect::from_x_y_ranges(x - 0.5 * t..=x + 0.5 * t, top..=foot);
-            painter.rect_filled(rod, 0.0, light.gamma_multiply(a));
-            return;
-        }
-        // The rod itself grows into a slim, round grip.
-        2 => {
-            let r = Rect::from_x_y_ranges(x - 0.42 * w..=x + 0.42 * w, top..=foot + m.u(0.04));
-            let round = 0.5 * r.width();
-            painter.rect_filled(r.expand(0.8 * t), round + 0.8 * t, dark(80.0));
-            gear::slab(painter, r, round, shade(0.62), shade(0.2));
-            let face = r.shrink(0.3 * r.width());
-            gear::slab(painter, face, 0.5 * face.width(), shade(0.3), shade(0.5));
-            return;
-        }
-        _ => {}
-    }
     let cut = m.u(0.07);
     let points = |d: f32| {
         vec![
@@ -1215,12 +1200,9 @@ impl PlayheadKnob {
         let painter = ui.painter();
         let none = egui::Stroke::NONE;
         if crate::ui::sheet::styled(cx) {
-            let light = match self.armed {
-                true => RECORD_MATTE.to_color32(),
-                false => Color32::WHITE,
-            };
-            let at = (x, w, m.round_px(top), m.round_px(shoulder), bottom);
-            paint_cap(painter, cx, at, (light, held || hovered), a);
+            let light = self.armed.then(|| RECORD_MATTE.to_color32());
+            let at = (x, w, m.round_px(top), bottom);
+            paint_grip(painter, cx, at, (light, held || hovered), a);
             return;
         }
         let shadow = Color32::from_black_alpha((90.0 * a) as u8);
