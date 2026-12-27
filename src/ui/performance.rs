@@ -25,7 +25,7 @@ use eframe::egui::{
 use crate::metrics::FontSize;
 use crate::theme::{RECORD_COLOR, Rgba, hsl_to_rgb};
 use crate::ui::UiCtx;
-use crate::ui::widgets::{Button, button, text_label as label};
+use crate::ui::widgets::{Button, button, gear, text_label as label};
 
 /// The smoothed load `u` falls toward a lower raw load with this time constant, in seconds (it jumps up at once).
 pub const DECAY_S: f32 = 3.0;
@@ -336,8 +336,15 @@ pub fn show(ui: &mut Ui, cx: &UiCtx, rect: Rect, p: &Performance) -> bool {
         Align2::LEFT_CENTER,
         text,
     );
-    let clear = Button::new(Id::new("performance_clear"), clear, "Clear", false, c);
-    let cleared = button(ui, cx, &clear, true).clicked();
+    let id = Id::new("performance_clear");
+    let cleared = if crate::ui::sheet::styled(cx) {
+        // Clear of the load bar under it.
+        let key = clear.translate(vec2(0.0, -m.u(0.14)));
+        crate::ui::settings_tab::text_key(ui, cx, id, key, "Clear", false)
+    } else {
+        let clear = Button::new(id, clear, "Clear", false, c);
+        button(ui, cx, &clear, true).clicked()
+    };
     bar(ui, cx, parts.bar, p);
     graph(ui, cx, parts.graph, p);
     label(
@@ -368,7 +375,12 @@ fn graph(ui: &Ui, cx: &UiCtx, rect: Rect, p: &Performance) {
     let (m, c) = (cx.m, &cx.theme.colors);
     let text = c.text.to_color32();
     let painter = ui.painter();
-    painter.rect_filled(rect, 0.0, c.background.to_color32());
+    match crate::ui::sheet::styled(cx) {
+        true => gear::glass(painter, cx, rect, m.u(0.2)),
+        false => {
+            painter.rect_filled(rect, 0.0, c.background.to_color32());
+        }
+    }
     let plot = Rect::from_min_max(
         pos2(rect.left() + m.u(GRAPH_LEFT), rect.top() + m.u(GRAPH_GAP)),
         pos2(
@@ -404,8 +416,10 @@ fn graph(ui: &Ui, cx: &UiCtx, rect: Rect, p: &Performance) {
     let line = Rect::from_x_y_ranges(x..=x + one, plot.y_range());
     painter.rect_filled(line, 0.0, text);
     if !p.played {
-        let dim = c.control_fill.to_color32().gamma_multiply(IDLE_ALPHA);
-        painter.rect_filled(rect, 0.0, dim);
+        if !crate::ui::sheet::styled(cx) {
+            let dim = c.control_fill.to_color32().gamma_multiply(IDLE_ALPHA);
+            painter.rect_filled(rect, 0.0, dim);
+        }
         label(
             ui,
             cx,

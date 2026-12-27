@@ -106,7 +106,7 @@ use crate::ui::popup::{self, PopupItem};
 use crate::ui::scroller::{self, Scroller};
 use crate::ui::search_bar::{self, Found, ROW_H, RowLook, SearchBar, Walk, matching};
 use crate::ui::song_options::{SongOptionsAction, SongOptionsDialog};
-use crate::ui::widgets::{Button, button, text_label, truncated, truncated_bold};
+use crate::ui::widgets::{Button, button, gear, text_label, truncated, truncated_bold};
 use crate::ui::{anim, focus, gesture};
 
 // Sizes in U.
@@ -528,6 +528,18 @@ impl SongsTab {
             ("Select", None, self.selection.is_some(), true),
             ("", Some(IconId::Menu), false, true),
         ];
+        // In the app's look the keys at both sides stand in a trough each.
+        let styled = crate::ui::sheet::styled(cx);
+        let trough = |ui: &Ui, x: f32, d: f32, step: f32, n: f32| {
+            let half = (m.u(d) / 2.0) + m.u(0.1);
+            let top = area.top() + m.u((step - d) / 2.0) - m.u(0.1);
+            let bottom = area.top() + m.u(step * n - (step - d) / 2.0) + m.u(0.1);
+            let slot = Rect::from_x_y_ranges(x - half..=x + half, top..=bottom);
+            gear::glass(ui.painter(), cx, slot, m.u(0.2));
+        };
+        if styled {
+            trough(ui, x, SIDE_D, SIDE_STEP, toggles.len() as f32);
+        }
         for (i, (name, icon, on, enabled)) in toggles.into_iter().enumerate() {
             let style = if on {
                 CircleStyle::Light
@@ -540,6 +552,7 @@ impl SongsTab {
                 font: FontSize::Pt6,
                 style,
                 enabled,
+                on,
                 ..Circle::new(id.with(("side", i)), at, m.u(SIDE_D), name)
             };
             // `leaveFolder` (`Go back`) is Back's step.
@@ -573,6 +586,9 @@ impl SongsTab {
 
         // Right column. `Save` is a swipe button: a tap asks for the name, a swipe quick-saves ([`Swipe`]).
         let x = area.right() - m.u(BIG_COL_W) / 2.0;
+        if styled {
+            trough(ui, x, BIG_D, BIG_STEP, 3.0);
+        }
         for (i, (name, act)) in [
             ("New", None),
             ("Save", Some(MainMenuAction::SaveNew)),

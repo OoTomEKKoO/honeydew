@@ -81,6 +81,12 @@ auf die kleinste Stufe springt unten bei Editor und Mixer. (d) Mixer: Hochschnip
 (p) Wunsch Build 6: Menüseiten PROJECT und SONGS (Einstellungen) haben noch kein Gehäuse-Theme.
 (q) Wunsch Build 6: Tab UPDATES im Menü entfällt, die App sucht auch nicht mehr nach Updates von daijro.
 (r) Fehler: Knopf HITS im Slice-Bereich des Audio-Editors hat kein haptisches Feedback.
+(s) Wunsch Build 6: Der Automations-Editor öffnet immer passend gezoomt: der ganze Clip ist im Bild.
+(t) Wunsch Build 6: Skala links im Automations-Editor ans Gehäuse-Theme anpassen.
+(u) Wunsch Build 6: Erster Tipp auf einen Clip wählt ihn nur aus; das Clip-Menü kommt erst beim Tipp auf den bereits gewählten Clip.
+(v) Wunsch Build 6: Die Navigationsleiste (Schalter MAP) sitzt immer fest direkt über der Transportleiste; alles andere schiebt sich darüber und dockt sauber an.
+(w) Wunsch Build 6: Bei starkem Herauszoomen das Loop-Symbol am Clip ausblenden, statt dass es neben den Clip springt.
+(x) Wunsch Build 6: Spurkopf von Automations-Spuren schöner und auf einen Blick erkennbar.
 Stand: (a) bis (d) sind im Code behoben und getestet (`Split::housed` legt zwischen den Stufen nach der aktuellen Höhe aus, `MixerState::home` ist
 die Höhe ohne Tasten, der Rahmen unten im Mixer läuft hinter den Transport), noch nicht in einer APK.
 

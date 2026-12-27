@@ -28,7 +28,8 @@ use crate::ui::buttons::{
 use crate::ui::popup::{PopupItem, PopupResult};
 use crate::ui::scroller::{Axis, Scroller, Y, Zones};
 use crate::ui::settings_tab::SettingsTab;
-use crate::ui::widgets::{Button, button, text_label, truncated};
+use crate::ui::sheet;
+use crate::ui::widgets::{Button, button, gear, text_label, truncated};
 use crate::ui::{UiCtx, anim};
 
 mod file_ops;
@@ -638,6 +639,8 @@ struct Circle<'a> {
     style: CircleStyle,
     /// Disabled: no input, drawn at [`DISABLED_ALPHA`] (only the ink, on a light disc).
     enabled: bool,
+    /// It is on: in the app's look its cap is lit.
+    on: bool,
     /// The touch area, a square this many points across (a [`CircleStyle::Rimmed`] button's box), instead of the
     /// disc's own.
     hit: Option<f32>,
@@ -655,6 +658,7 @@ impl<'a> Circle<'a> {
             font: FontSize::Pt8,
             style: CircleStyle::Light,
             enabled: true,
+            on: false,
             hit: None,
         }
     }
@@ -662,6 +666,9 @@ impl<'a> Circle<'a> {
 
 /// Draws `c` and returns whether it was clicked (on the disc).
 fn circle_button(ui: &mut Ui, cx: &UiCtx, c: &Circle) -> bool {
+    if sheet::styled(cx) {
+        return cap_button(ui, cx, c);
+    }
     let m = cx.m;
     let colors = &cx.theme.colors;
     let text = colors.text.to_color32();
@@ -717,6 +724,53 @@ fn circle_button(ui: &mut Ui, cx: &UiCtx, c: &Circle) -> bool {
     c.enabled && response.clicked()
 }
 
+/// [`circle_button`] in the app's look: a square metal cap with its word or sign, which stands in a trough. One that is
+/// off is a blank plate, its word engraved.
+fn cap_button(ui: &mut Ui, cx: &UiCtx, c: &Circle) -> bool {
+    let m = cx.m;
+    let side = |d: f32| Rect::from_center_size(c.center, vec2(d, d));
+    let response = crate::ui::focus::interact(
+        ui,
+        side(c.hit.unwrap_or(c.diameter)),
+        c.id,
+        Sense::click_and_drag(),
+    );
+    response.widget_info(|| {
+        eframe::egui::WidgetInfo::labeled(eframe::egui::WidgetType::Button, c.enabled, c.label)
+    });
+    if c.enabled {
+        crate::haptics::pressed(ui.ctx(), &response, crate::haptics::Kind::Detent);
+    }
+    let down = c.enabled && response.is_pointer_button_down_on();
+    let light = c.on.then_some(gear::light(cx));
+    let face = side(c.diameter);
+    match light {
+        Some(_) => gear::raised(ui.painter(), cx, face, light),
+        None => gear::seated(ui.painter(), cx, face, down),
+    }
+    let ink = match c.enabled {
+        true => gear::key_ink(cx, light, 0.92),
+        false => gear::ink(cx, 0.3),
+    };
+    match c.icon {
+        Some(icon) => draw_icon(ui.painter(), face, icon, ink, 0.6, m),
+        None => {
+            let pts = if c.diameter < m.u(1.7) { 7 } else { 9 };
+            let room = face.shrink2(vec2(m.u(0.06), 0.0));
+            gear::label(
+                ui.painter(),
+                cx,
+                room,
+                Align2::CENTER_CENTER,
+                c.label,
+                pts,
+                ink,
+            );
+        }
+    }
+    c.enabled && response.clicked()
+}
+
 /// A light rectangular button: a `text` rect with a `menuFill` `FontSize::Pt10` label, dimmed and inert when
 /// disabled. Returns whether it was clicked.
 pub(crate) fn light_button(
@@ -727,6 +781,15 @@ pub(crate) fn light_button(
     label: &str,
     enabled: bool,
 ) -> bool {
+    if sheet::styled(cx) {
+        if enabled {
+            return crate::ui::settings_tab::text_key(ui, cx, id, rect, label, false);
+        }
+        let ink = gear::ink(cx, 0.3);
+        let word = label.to_uppercase();
+        gear::label(ui.painter(), cx, rect, Align2::CENTER_CENTER, &word, 9, ink);
+        return false;
+    }
     let colors = &cx.theme.colors;
     let mut b = Button::new(id, rect, label, false, colors);
     if !enabled {
@@ -759,8 +822,12 @@ pub(crate) fn text_field(
     let m = cx.m;
     let colors = &cx.theme.colors;
     let text = colors.text.to_color32();
-    ui.painter()
-        .rect_filled(rect, 0.0, colors.background.to_color32());
+    match sheet::styled(cx) {
+        true => gear::glass(ui.painter(), cx, rect, m.u(0.2)),
+        false => {
+            (ui.painter()).rect_filled(rect, 0.0, colors.background.to_color32());
+        }
+    }
     let edit = edit
         .frame(false)
         .font(m.font_id(FontSize::Pt10))

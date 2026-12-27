@@ -1016,6 +1016,7 @@ impl Clips {
             });
         let labels = OPS.map(|(_, label)| label);
         self.row.covered = app.covered;
+        self.row.second_tap = crate::ui::sheet::styled(&app.cx);
         let clicked = self
             .row
             .show(ui, "clip_button", sel, view, &labels, &app.cx);
@@ -2050,14 +2051,11 @@ fn grips(b: Rect, scale: bool, split: bool, m: &Metrics) -> Vec<(Part, Rect)> {
             Rect::from_center_size(pos2(b.left() - mid, y), tall),
         ));
     }
-    if split {
+    // A clip zoomed out too short for it has none (owner): it never stands beside the clip.
+    if split && b.width() > m.u(LOOP_ROOM) {
         // All of it inside the clip's title, whose upper edge the light frame lies on.
         let size = m.u(LOOP_KEY).min(b.height() * 0.5);
-        // On a clip too short for it, it stands beside its end.
-        let right = match b.width() > m.u(1.5) {
-            true => b.right() - m.u(0.12),
-            false => b.right() + m.u(0.12) + size,
-        };
+        let right = b.right() - m.u(0.12);
         let at = pos2(right - size, b.top() + (m.u(NAME_H) - size) / 2.0);
         grips.push((Part::Loop, Rect::from_min_size(at, Vec2::splat(size))));
     }
@@ -2078,6 +2076,8 @@ const RIM: f32 = 0.13;
 /// A grip's thickness and length, and the repeat key's size, in U.
 const GRIP_U: [f32; 2] = [0.27, 0.66];
 const LOOP_KEY: f32 = 0.5;
+/// The least width of a clip that shows the repeat key, in U.
+const LOOP_ROOM: f32 = 1.2;
 
 /// Where a finger takes a grip of [`grips`]: much more than what shows of it.
 fn grip_zone(part: Part, rect: Rect, b: Rect, split: bool, m: &Metrics) -> Rect {
@@ -2091,7 +2091,10 @@ fn grip_zone(part: Part, rect: Rect, b: Rect, split: bool, m: &Metrics) -> Rect 
         Part::Loop => rect.expand2(vec2(m.u(0.36), m.u(0.24))),
         Part::Scale => rect.expand2(vec2(m.u(0.35), m.u(0.4))),
         _ => {
-            let top = if split { key } else { b.top() };
+            let top = match split && b.width() > m.u(LOOP_ROOM) {
+                true => key,
+                false => b.top(),
+            };
             Rect::from_x_y_ranges(b.right() - inner..=b.right() + reach, top..=low)
         }
     }
@@ -4016,6 +4019,9 @@ pub(crate) struct FloatingRow {
     /// The pointer is over an overlay drawn in the editor's layer (the rack): a press there is not the editor's. The
     /// host sets it each frame.
     pub(crate) covered: bool,
+    /// Only a tap on what was selected already shows the row; the one that selects does no more than that. A box's release
+    /// ([`Self::boxed`]) still shows it.
+    pub(crate) second_tap: bool,
     /// When the row last showed from hidden (input time): its pop-in.
     shown_at: f64,
 }
@@ -4076,7 +4082,10 @@ impl FloatingRow {
         if let Some(p) = release
             && let Some(before) = self.press.take()
             && let Some(sel) = sel
-            && (sel.contains(p) || before != Some(sel))
+            && match self.second_tap {
+                true => sel.contains(p) && before == Some(sel),
+                false => sel.contains(p) || before != Some(sel),
+            }
         {
             self.anchor = Some(p);
         }

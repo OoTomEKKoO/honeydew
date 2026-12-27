@@ -68,6 +68,7 @@
 
 mod pages;
 pub(crate) use pages::{fader, rail_of};
+pub(crate) use pages::{switch, text_key};
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};

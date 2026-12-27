@@ -459,6 +459,8 @@ pub struct Regions {
     /// The rack at its slide ([`crate::ui::rack::rack_rect`]): just past the area's right edge while closed.
     pub rack: Rect,
     pub transport: Rect,
+    /// The navigator's plate in the housing, on the transport: everything else stands on it. No height while it is off.
+    pub map: Rect,
     /// The keys' area (the pads', the sample row's): the keyboard band, less the settings strip while that is open
     /// ([`Self::with_strip`]).
     pub keyboard: Rect,
@@ -496,6 +498,7 @@ impl Regions {
             editor: area,
             rack: crate::ui::rack::rack_rect(area, 0.0, crate::metrics::is_portrait(screen), m),
             transport,
+            map: transport.with_max_y(transport.top()),
             keyboard,
             strip: strip_rect(transport, 0.0, m),
             ctrl: ctrl_rect(transport, m),
@@ -521,6 +524,20 @@ impl Regions {
             head: self.screen.with_max_y(top),
             area: self.area.with_min_y(top),
             editor: self.editor.with_min_y(top),
+            ..self
+        }
+    }
+
+    /// The regions with the navigator's plate on the transport, where the room over it stays high enough for the view.
+    pub fn with_map(self, m: &Metrics) -> Self {
+        let y = m.round_px(self.area.bottom() - m.u(deck::MAP_U));
+        if y - self.area.top() < m.u(crate::ui::navigator::MIN_AREA_U) {
+            return self;
+        }
+        Self {
+            map: self.area.with_min_y(y),
+            area: self.area.with_max_y(y),
+            editor: self.editor.with_max_y(y),
             ..self
         }
     }
@@ -653,6 +670,8 @@ pub struct MainScreen {
     /// How many beats the playlist's grid shows and how far its view can go right (beats), as the last frame drew it: the
     /// transport's steppers jump by the first, up to the second.
     view_span: (f64, f64),
+    /// The track rows' area in the last frame, which the navigator's rectangle stands for.
+    track_area: Option<Rect>,
     /// Horizontal zoom: a beat is [`BEAT_W`] times two to this power.
     pub(crate) zoom: f32,
     /// Vertical zoom: a track row's height in U ([`ROW_RANGE`]). `None` until the first frame of a song, which takes
@@ -936,18 +955,9 @@ impl MainScreen {
         let editor = app.regions.editor;
         self.snap.size = app.settings.grid_size;
         let rows_u = self.head_rows();
-        let (ruler_area, mut track_area) =
+        let (ruler_area, track_area) =
             editor.split_top_bottom_at_y(editor.top() + rows_h(rows_u, m));
-        // The navigator has a plate of its own under the tracks.
-        let mut map = None;
-        if self.housed && settings.navigator_bar {
-            let full = app.regions.area.intersect(editor);
-            if full.height() > m.u(crate::ui::navigator::MIN_AREA_U + deck::MAP_U) {
-                let y = m.round_px(track_area.bottom() - m.u(deck::MAP_U));
-                map = Some(track_area.with_min_y(y));
-                track_area.max.y = y;
-            }
-        }
+        self.track_area = Some(track_area);
         self.fold_far_out(ui);
         self.column.0 = column_step(self.column.0, self.column.1);
         if self.column.0 != self.column.1 {
@@ -956,16 +966,7 @@ impl MainScreen {
         // The header column, then a t gap: the time ruler and the grid start after it.
         let column = track_area.with_max_x(track_area.left() + self.header_w(m));
         let grid = track_area.with_min_x(column.right() + m.t());
-        // A song with no clips counts one bar, so that it neither opens at the closest zoom nor stops scrolling.
-        // Any clip's end is its own.
-        let end = song_end_beats(app.song);
-        let content = Content {
-            rows: tracks.iter().map(TrackRow::rows).sum::<f32>().into(),
-            end: Some(end)
-                .filter(|&e| e > 0.0)
-                .unwrap_or(f64::from(app.song.time_sig.bar_beats())),
-            d: app.song.time_sig.subdivision,
-        };
+        let content = Self::content(app.song, tracks);
         if self.row_u.is_none() {
             let unit = zoom_unit(&app.song.file, m);
             let view = &mut app.song.file.playlist_view;
@@ -1118,7 +1119,8 @@ impl MainScreen {
         // clips the knob moves between bar 1 and bar 2 rather than locking to 0. Ruling: a song ending inside the
         // first bar keeps that bar too. Rendering and export keep the song's own end.
         let tick = audio.map(|s| s.transport_tick);
-        let end = end.max(f64::from(app.song.time_sig.bar_beats())) * f64::from(PPQ);
+        let end = song_end_beats(app.song).max(f64::from(app.song.time_sig.bar_beats()));
+        let end = end * f64::from(PPQ);
         let ruler_at = RangeRuler {
             playhead: tick.map(|t| t as f64),
             ..ruler_at
@@ -1237,67 +1239,14 @@ impl MainScreen {
         let auto = grid_ticks(axis, app.song.time_sig, m);
         self.clips
             .keys(ui, app, self.snap.grid(auto, app.song.time_sig));
-        // The navigator bar (Tag 4) over the playlist's bottom edge: the whole project small, the view a rectangle in it; a
-        // press centres the view there.
+        // The navigator bar (Tag 4) over the playlist's bottom edge; in the housing it stands on the transport
+        // ([`Self::map`]).
+        self.view_span = self.span(app.song, m);
+        if !self.housed
+            && settings.navigator_bar
+            && let Some(bar) = crate::ui::navigator::bar_rect(track_area, m)
         {
-            let beats = f64::from(grid.width() / axis.beat_w);
-            self.view_span = (beats, 2.0 * content.end - beats);
-        }
-        let ends = map;
-        let bar = match self.housed {
-            true => map.map(|plate| crate::ui::navigator::plate(ui, &cx, plate)),
-            false => {
-                crate::ui::navigator::bar_rect(track_area, m).filter(|_| settings.navigator_bar)
-            }
-        };
-        // `BACK` and `NEXT` at its ends: one view width on, the zoom and the rows kept.
-        if let Some(by) = ends.and_then(|plate| crate::ui::navigator::steps(ui, &cx, plate)) {
-            crate::haptics::strong(ui.ctx());
-            let (beats, max) = self.view_span;
-            self.scroll_x = (self.scroll_x + f64::from(by) * beats).clamp(0.0, max.max(0.0));
-            self.scroller = Scroller::default();
-        }
-        if let Some(bar) = bar {
-            let view = crate::ui::navigator::View {
-                beat: self.scroll_x,
-                beats: f64::from(grid.width() / axis.beat_w),
-                row: f64::from(self.scroll_y / row_h),
-                rows: f64::from(track_area.height() / row_h),
-            };
-            let at = (&*app.song, tracks, tick);
-            let out = crate::ui::navigator::show(ui, &cx, bar, at, (view, content.end));
-            // A second finger's move while one holds the bar zooms the time around the view's middle.
-            let pinch = crate::ui::navigator::zoom_delta(ui);
-            // The view must not jump when the fingers change: once a second finger has touched during a hold, the hold's
-            // spot is ignored until every finger is up (the pointer then moves to the other finger and would re-centre).
-            let two = ui.input(|i| i.multi_touch().is_some_and(|t| t.num_touches >= 2));
-            let locked_id = Id::new("navigator_locked");
-            let locked = ui.data_mut(|d| {
-                let was = d.get_temp::<bool>(locked_id).unwrap_or(false);
-                let now = out.held && (was || two);
-                d.insert_temp(locked_id, now);
-                now || two
-            });
-            if out.held && (pinch - 1.0).abs() > 1e-4 {
-                let mut axes = self.axes(track_area, content, m);
-                let was = axes;
-                let middle = axes[X].pos + f64::from(grid.width()) * axes[X].zoom / 2.0;
-                axes[X].zoom = axes[X].clamp_zoom(axes[X].zoom / f64::from(pinch));
-                axes[X].pos = middle - f64::from(grid.width()) * axes[X].zoom / 2.0;
-                axes[X] = axes[X].clamped();
-                self.take(axes, was, m);
-                self.scroller = Scroller::default();
-            }
-            if let Some((beat, row)) = out
-                .target
-                .filter(|_| !locked && (pinch - 1.0).abs() <= 1e-4)
-            {
-                self.scroller = Scroller::default();
-                let max_x = (2.0 * content.end - view.beats).max(0.0);
-                self.scroll_x = (beat - view.beats / 2.0).clamp(0.0, max_x);
-                let max_y = (content.rows as f32 * row_h - track_area.height()).max(0.0);
-                self.scroll_y = ((row - view.rows / 2.0) as f32 * row_h).clamp(0.0, max_y);
-            }
+            self.navigate(ui, app, tracks, tick, bar);
         }
         // A file dragged over the playlist: where it would land.
         let rows: Vec<_> = (placed.iter())
@@ -1321,7 +1270,35 @@ impl MainScreen {
         {
             self.make_current(app, channel, lane, actions);
         }
-        // A view that moved goes into the song, saved with it (HEAD@296; no edit, nor an unsaved change).
+        self.keep_view(app, before);
+    }
+
+    /// What the playlist scrolls over in `song`: one with no clips counts one bar, so that it neither opens at the closest
+    /// zoom nor stops scrolling. Any clip's end is its own.
+    fn content(song: &Song, tracks: &[TrackRow]) -> Content {
+        Content {
+            rows: tracks.iter().map(TrackRow::rows).sum::<f32>().into(),
+            end: Some(song_end_beats(song))
+                .filter(|&e| e > 0.0)
+                .unwrap_or(f64::from(song.time_sig.bar_beats())),
+            d: song.time_sig.subdivision,
+        }
+    }
+
+    /// The beats in view, and how far the time scrolls.
+    fn span(&self, song: &Song, m: &Metrics) -> (f64, f64) {
+        let beats = f64::from(self.grid_w(m) / self.axis(0.0, m).beat_w);
+        (beats, 2.0 * Self::content(song, &[]).end - beats)
+    }
+
+    /// The width of the grid as the playlist was last laid out.
+    fn grid_w(&self, m: &Metrics) -> f32 {
+        (self.track_area.map_or(0.0, |a| a.width()) - self.header_w(m) - m.t()).max(1.0)
+    }
+
+    /// A view that moved from `before` goes into the song, saved with it (HEAD@296; no edit, nor an unsaved change).
+    fn keep_view(&self, app: &mut AppCtx, before: (f64, f32, f32, Option<f32>)) {
+        let m = app.cx.m;
         if before != self.view() {
             let (beat_w, row_h) = (self.axis(0.0, m).beat_w, self.row_h(m));
             let unit = zoom_unit(&app.song.file, m);
@@ -1331,6 +1308,84 @@ impl MainScreen {
                 f64::from(unit / beat_w),
                 f64::from(unit / row_h),
             ];
+        }
+    }
+
+    /// The navigator in the housing (Tag 4): a plate of its own on the transport, whatever stands over it. `BACK` and `NEXT`
+    /// at its ends go one view width on, the zoom and the rows kept.
+    pub fn map(&mut self, ui: &mut egui::Ui, app: &mut AppCtx, input: ScreenInput) {
+        let plate = app.regions.map;
+        if plate.height() <= 0.0 {
+            return;
+        }
+        let before = self.view();
+        let bar = crate::ui::navigator::plate(ui, &app.cx, plate);
+        if let Some(by) = crate::ui::navigator::steps(ui, &app.cx, plate) {
+            crate::haptics::strong(ui.ctx());
+            let (beats, max) = self.span(app.song, app.cx.m);
+            self.scroll_x = (self.scroll_x + f64::from(by) * beats).clamp(0.0, max.max(0.0));
+            self.scroller = Scroller::default();
+        }
+        let tick = input.audio.map(|s| s.transport_tick);
+        self.navigate(ui, app, input.tracks, tick, bar);
+        self.keep_view(app, before);
+    }
+
+    /// The navigator `bar`: the whole project small, the view a rectangle in it, which a drag moves.
+    fn navigate(
+        &mut self,
+        ui: &mut egui::Ui,
+        app: &mut AppCtx,
+        tracks: &[TrackRow],
+        tick: Option<u64>,
+        bar: Rect,
+    ) {
+        let m = app.cx.m;
+        let Some(track_area) = self.track_area else {
+            return;
+        };
+        let content = Self::content(app.song, tracks);
+        let grid_w = self.grid_w(m);
+        let (axis, row_h) = (self.axis(0.0, m), self.row_h(m));
+        let view = crate::ui::navigator::View {
+            beat: self.scroll_x,
+            beats: f64::from(grid_w / axis.beat_w),
+            row: f64::from(self.scroll_y / row_h),
+            rows: f64::from(track_area.height() / row_h),
+        };
+        let at = (&*app.song, tracks, tick);
+        let out = crate::ui::navigator::show(ui, &app.cx, bar, at, (view, content.end));
+        // A second finger's move while one holds the bar zooms the time around the view's middle.
+        let pinch = crate::ui::navigator::zoom_delta(ui);
+        // The view must not jump when the fingers change: once a second finger has touched during a hold, the hold's
+        // spot is ignored until every finger is up (the pointer then moves to the other finger and would re-centre).
+        let two = ui.input(|i| i.multi_touch().is_some_and(|t| t.num_touches >= 2));
+        let locked_id = Id::new("navigator_locked");
+        let locked = ui.data_mut(|d| {
+            let was = d.get_temp::<bool>(locked_id).unwrap_or(false);
+            let now = out.held && (was || two);
+            d.insert_temp(locked_id, now);
+            now || two
+        });
+        if out.held && (pinch - 1.0).abs() > 1e-4 {
+            let mut axes = self.axes(track_area, content, m);
+            let was = axes;
+            let middle = axes[X].pos + f64::from(grid_w) * axes[X].zoom / 2.0;
+            axes[X].zoom = axes[X].clamp_zoom(axes[X].zoom / f64::from(pinch));
+            axes[X].pos = middle - f64::from(grid_w) * axes[X].zoom / 2.0;
+            axes[X] = axes[X].clamped();
+            self.take(axes, was, m);
+            self.scroller = Scroller::default();
+        }
+        if let Some((beat, row)) = out
+            .target
+            .filter(|_| !locked && (pinch - 1.0).abs() <= 1e-4)
+        {
+            self.scroller = Scroller::default();
+            let max_x = (2.0 * content.end - view.beats).max(0.0);
+            self.scroll_x = (beat - view.beats / 2.0).clamp(0.0, max_x);
+            let max_y = (content.rows as f32 * row_h - track_area.height()).max(0.0);
+            self.scroll_y = ((row - view.rows / 2.0) as f32 * row_h).clamp(0.0, max_y);
         }
     }
 

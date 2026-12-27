@@ -106,6 +106,9 @@ pub(super) fn panel_layout(
     }
     if housed {
         regions = regions.with_head(head);
+        if s.navigator_bar {
+            regions = regions.with_map(m);
+        }
     }
     (regions, if strip { strip_u } else { 0.0 })
 }

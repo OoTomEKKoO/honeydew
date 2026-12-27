@@ -2525,7 +2525,11 @@ impl HoneydewApp {
                 let tools = audio && !styled;
                 let bare = false;
                 self.slots.home = styled.then(|| {
-                    let free = crate::ui::main_screen::deck::free_h(screen, &metrics);
+                    let map = match self.settings.navigator_bar {
+                        true => metrics.u(crate::ui::main_screen::deck::MAP_U),
+                        false => 0.0,
+                    };
+                    let free = crate::ui::main_screen::deck::free_h(screen, &metrics) - map;
                     egui::vec2(screen.width(), free * split::HOME_SHARE)
                 });
                 // On a phone on its side the drum editor has the pads in its own block and takes the whole view.
@@ -2739,6 +2743,7 @@ impl HoneydewApp {
                     // A closed editor opens fitted afresh.
                     (self.slots.piano_roll.rolls.values_mut()).for_each(|roll| roll.refit());
                     self.slots.audio_editor.editor.refit();
+                    self.slots.automation_editor.editor.refit();
                 }
                 // The editor below the playlist that its panel hides (dragged down to its bar) opens fitted afresh when the panel
                 // comes back, as a closed one does: its zoom and scroll belong to a view that is gone.
@@ -2746,11 +2751,13 @@ impl HoneydewApp {
                 if wanted && (!visible || self.main_screen.panel_moving) {
                     (self.slots.piano_roll.rolls.values_mut()).for_each(|roll| roll.refit());
                     self.slots.audio_editor.editor.refit();
+                    self.slots.automation_editor.editor.refit();
                 }
                 // The phone was turned with an editor open: its view belongs to the other shape, and is fitted afresh.
                 if std::mem::replace(&mut self.main_screen.was_side, side) != side && styled {
                     (self.slots.piano_roll.rolls.values_mut()).for_each(|roll| roll.refit());
                     self.slots.audio_editor.editor.refit();
+                    self.slots.automation_editor.editor.refit();
                 }
                 // The block moves before anything is laid out by it. A finger on the rim has the height for itself.
                 let moves = styled
@@ -2846,7 +2853,8 @@ impl HoneydewApp {
                         use crate::ui::housing;
                         // Its height with the keys down: what they cover as they come up stays as it is behind them.
                         let free =
-                            crate::ui::main_screen::deck::free_h(app.regions.screen, &metrics);
+                            crate::ui::main_screen::deck::free_h(app.regions.screen, &metrics)
+                                - app.regions.map.height();
                         self.slots.mixer.home = Some(view_rect.height().max(free));
                         app.regions.editor = housing::inner(bottom, &metrics);
                         let from = crate::ui::leaving::mark(ui);
@@ -3044,6 +3052,8 @@ impl HoneydewApp {
                         }
                     }
                 }
+                // The navigator on the transport, under everything that stands over it.
+                self.main_screen.map(ui, &mut app, input);
                 // Escape belongs to the topmost popup or overlay: a popup the view shows over the overlays has taken
                 // it (`popup::show`); otherwise it is held back from the overlays below the topmost one.
                 let handed = matches!(self.back_escape, Some((_, true)));

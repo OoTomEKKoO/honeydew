@@ -1312,6 +1312,16 @@ fn automation_clips_and_a_clips_keys_beside_open_heads() {
     }
     settle(&mut r);
     picture(&mut r, "next_automation");
+    let lane = r.app.song.channels[2].lanes.len() - 1;
+    let id = r.app.song.channels[2].lanes[lane].clips[0].id;
+    r.app.settings.navigator_bar = true;
+    r.app.navigate(Nav::EditClip(crate::ui::preview::ClipKey {
+        channel: 2,
+        lane,
+        id,
+    }));
+    settle(&mut r);
+    picture(&mut r, "next_automation_editor");
 }
 
 /// On a phone, whose width is 14 or 15 U, a clip's keys show beside open track heads too, where the grid is narrower than
@@ -1349,5 +1359,20 @@ fn a_clips_keys_show_beside_open_heads() {
             settle(&mut r);
             picture(&mut r, name);
         }
+    }
+}
+
+/// The menu's PROJECT and SONGS pages in the housing's look.
+#[test]
+fn the_menus_project_and_songs_are_written_as_pictures() {
+    for (tab, name) in [
+        (views::MenuTab::Project, "next_menu_project"),
+        (views::MenuTab::Songs, "next_menu_songs"),
+    ] {
+        let mut r = rig();
+        song(&mut r);
+        r.app.navigate(Nav::Open(Overlay::MainMenu(tab)));
+        (0..40).for_each(|_| r.frame(vec![]));
+        picture(&mut r, name);
     }
 }

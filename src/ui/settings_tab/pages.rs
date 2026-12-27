@@ -1017,7 +1017,7 @@ fn flat_key(
 }
 
 /// A key with a word on it, red for what cannot be taken back.
-fn text_key(ui: &mut Ui, cx: &UiCtx, id: Id, r: Rect, text: &str, danger: bool) -> bool {
+pub(crate) fn text_key(ui: &mut Ui, cx: &UiCtx, id: Id, r: Rect, text: &str, danger: bool) -> bool {
     raised_key(ui, cx, id, r, text, None, |ui, r| {
         let ink = if danger { RED } else { gear::ink(cx, 0.95) };
         let room = r.shrink2(vec2(cx.m.u(0.15), 0.0));
@@ -1078,7 +1078,7 @@ fn pick_field(ui: &mut Ui, cx: &UiCtx, id: Id, r: Rect, value: &str) -> bool {
 }
 
 /// A sliding switch drawn in `at`, which a tap anywhere in `touch` flips. Whether it was flipped.
-fn switch(
+pub(crate) fn switch(
     ui: &mut Ui,
     cx: &UiCtx,
     id: Id,

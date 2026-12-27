@@ -109,7 +109,7 @@ use crate::ui::region::{self, RegionOp, TimeRange};
 use crate::ui::scroller::{self, Scroller, X, Y, Zones};
 use crate::ui::step_seq::pop_in;
 use crate::ui::timeline::{self, KnobGesture, PlayheadKnob, RangeRuler, RangeSelect, vline_px};
-use crate::ui::widgets::{self, SnapTouch};
+use crate::ui::widgets::{self, SnapTouch, gear};
 use crate::ui::{UiCtx, dialog, gesture, pinch_press, primary_down_live};
 use geom::{Frame, HIT_R, View};
 use value::{Land, Pick, Target, ValueGrid, ValueSnap};
@@ -360,6 +360,11 @@ impl AutomationEditor {
         self.paste = None;
     }
 
+    /// The next frame fits the view to the clip again.
+    pub(crate) fn refit(&mut self) {
+        self.views.clear();
+    }
+
     /// Follows every clip's view and the selection's clip to `track(channel, lane)` after channels or tracks moved;
     /// what was on a gone track goes.
     pub(crate) fn rekey(&mut self, track: &dyn Fn(usize, usize) -> Option<(usize, usize)>) {
@@ -415,20 +420,21 @@ impl AutomationEditor {
             .retain(|&(channel, lane, id), _| ClipKey { channel, lane, id }.clip(song).is_some());
         let mut f = Frame::new(rect, m);
         let vkey = (key.channel, key.lane, key.id);
-        // A clip with no saved view opens fitted to its points when the editor opens on half the view (`ui::split`): from
-        // its first point to its last across the grid, a little room at both ends; else from the first point at 4 U a beat.
+        // A clip with no saved view opens fitted when the editor opens on half the view (`ui::split`): the whole clip
+        // across the grid (owner), and what lies past its end, a little room at the right; else from the first point at 4 U a beat.
         let fit = ui
             .data(|d| d.get_temp::<bool>(crate::ui::split::fit_content_id()))
             .unwrap_or(false);
         let mut view = (self.views.get(&vkey).copied()).unwrap_or_else(|| {
             let mut initial = View::initial(pts.first().map(|p| p.tick), u);
-            if let (true, Some(first), Some(last)) = (fit, pts.first(), pts.last()) {
-                let ppq = f64::from(PPQ);
-                let beats = ((f64::from(last.tick) - f64::from(first.tick)) / ppq).max(2.0);
-                let room = 0.05 * beats;
+            if fit {
+                let last = pts
+                    .last()
+                    .map_or(0.0, |p| f64::from(p.tick) / f64::from(PPQ));
+                let beats = loop_beats.max(last).max(1.0);
                 let [lo, hi] = geom::zoom_limits(u, song.time_sig);
-                let width = f64::from(f.grid.width().max(1.0)) / (beats + 2.0 * room);
-                initial.left = (f64::from(first.tick) / ppq - room).max(0.0);
+                let width = f64::from(f.grid.width().max(1.0)) / (1.02 * beats);
+                initial.left = 0.0;
                 initial.beat_w = (width as f32).clamp(lo, hi);
             }
             initial
@@ -1257,7 +1263,20 @@ impl AutomationEditor {
         }
 
         // The value axis: `background`, ticks and labels in the channel colour.
-        painter.rect_filled(f.axis, 0.0, bg);
+        // In the app's look a metal plate with the scale engraved: the marks at its right edge, each value beside its own.
+        let styled = crate::ui::sheet::styled(cx);
+        match styled {
+            true => gear::front(&painter, cx, f.column, 0.0),
+            false => {
+                painter.rect_filled(f.axis, 0.0, bg);
+            }
+        }
+        let notch = |y: f32, w: f32, strong: bool| {
+            let x = Rangef::new(f.column.right() - m.u(w), f.column.right() - m.u(0.06));
+            let ink = gear::ink(cx, if strong { 0.85 } else { 0.4 });
+            hline(&painter, x, y + 1.5 * px, 1.0, gear::shade(cx, -0.6), m);
+            hline(&painter, x, y, if strong { 2.0 } else { 1.0 }, ink, m);
+        };
         // In the target's units ([`Target::axis_text`]): the value at each tick's fraction of the range, fitted from
         // FontSize 1 down to 6 pt, then truncated keeping 5 tail characters. A discrete target with no more steps than
         // ticks has a tick at each step instead (zoomed, those in view); no label repeats one above it.
@@ -1269,10 +1288,30 @@ impl AutomationEditor {
             _ if f.rows[1] < geom::ROWS => f.ruler_marks(m),
             _ => ticks.iter().map(|t| (t.frac, true)).collect(),
         };
+        if styled && f.rows[1] >= geom::ROWS && target.steps().is_none() {
+            (0..=20)
+                .filter(|i| i % 5 != 0)
+                .for_each(|i| notch(f.frac_y(i as f32 / 20.0), 0.2, false));
+        }
         let mut shown: Vec<String> = Vec::new();
         for (v, labelled) in marks {
             let t = f.axis_tick(v, target.axis_text(v), m);
             if !f.axis.y_range().expand(px).contains(t.y) {
+                continue;
+            }
+            if styled {
+                notch(t.y, if labelled { 0.32 } else { 0.2 }, labelled);
+                if labelled && !shown.contains(&t.label) {
+                    let y =
+                        t.y.clamp(f.column.top() + m.u(0.3), f.column.bottom() - m.u(0.3));
+                    let room = Rect::from_x_y_ranges(
+                        f.column.left() + m.u(0.06)..=f.column.right() - m.u(0.4),
+                        y - m.u(0.3)..=y + m.u(0.3),
+                    );
+                    let ink = gear::ink(cx, 0.88);
+                    gear::label(&painter, cx, room, Align2::RIGHT_CENTER, &t.label, 8, ink);
+                    shown.push(t.label);
+                }
                 continue;
             }
             if !labelled {
