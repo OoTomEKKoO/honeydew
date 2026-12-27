@@ -3119,18 +3119,6 @@ fn paint_grid(
         return;
     }
     let area = Rect::from_x_y_ranges(xs, keys).intersect(grid);
-    if crate::ui::sheet::styled(cx) {
-        paint_field(
-            painter,
-            area.with_min_x(grid.left()),
-            g,
-            rows,
-            color,
-            sig,
-            cx,
-        );
-        return;
-    }
     painter.rect_filled(area, 0.0, c.control_fill.to_color32());
     let shown = (g.key(grid.bottom()).unwrap_or(0)..=g.key(grid.top()).unwrap_or(TOP_KEY)).rev();
     let row = |key: u8| Rect::from_x_y_ranges(xs, g.y(key)..=g.y(key) + g.row_h);
@@ -3156,62 +3144,6 @@ fn paint_grid(
             0.0,
             bg,
         );
-    }
-}
-
-/// The grid in the housing: like the drum editor's field, flat keys of its metal in a dark bed, a row for a note and a
-/// column for a mark. Every other beat is a shade lighter, the rows of the black keys lie deeper, and the root's row has a
-/// wider gap under it.
-fn paint_field(
-    painter: &egui::Painter,
-    area: Rect,
-    g: &Geom,
-    rows: &Rows,
-    color: Rgba,
-    (sig, size): (TimeSig, GridSize),
-    cx: &UiCtx,
-) {
-    use widgets::gear;
-    let m = cx.m;
-    let px = 1.0 / m.ppp();
-    let floor = gear::floor(cx);
-    painter.rect_filled(area, 0.0, floor);
-    let shown = g.key(area.bottom()).unwrap_or(0)..=g.key(area.top()).unwrap_or(TOP_KEY);
-    let gap = (0.35 * m.t()).min(0.06 * g.row_h).max(px / 2.0);
-    let light = gear::ink(cx, 1.0).gamma_multiply(0.09);
-    let lit = color.to_color32().gamma_multiply(LIT_ALPHA);
-    for key in shown {
-        let at = usize::from(key);
-        let row = Rect::from_x_y_ranges(area.x_range(), g.y(key)..=g.y(key) + g.row_h);
-        let foot = if key % 12 == rows.root { 2.0 * px } else { 0.0 };
-        let plate =
-            Rect::from_x_y_ranges(row.x_range(), row.top() + gap..=row.bottom() - gap - foot);
-        let tone = if rows.light[at] { 0.08 } else { -0.14 };
-        painter.rect_filled(plate, 0.0, gear::pane(cx, tone));
-        painter.rect_filled(
-            plate.with_max_y(plate.top() + (0.3 * m.t()).max(px)),
-            0.0,
-            light,
-        );
-        if rows.lit[at] {
-            painter.rect_filled(plate, 0.0, lit);
-        }
-    }
-    let beat = f64::from(PPQ);
-    if g.beat_w >= m.u(0.5) {
-        let first = (g.tick(area.left()) / beat).floor().max(0.0) as u32;
-        let last = (g.tick(area.right()) / beat).ceil().max(0.0) as u32;
-        for b in (first..last).filter(|b| b % 2 == 1) {
-            let x = g.x(f64::from(b) * beat)..=g.x(f64::from(b + 1) * beat);
-            let band = Rect::from_x_y_ranges(x, area.y_range()).intersect(area);
-            painter.rect_filled(band, 0.0, Color32::from_white_alpha(9));
-        }
-    }
-    let (t0, t1) = (g.tick(area.left()), g.tick(area.right()));
-    for (tick, w) in grid_lines(t0, t1, g.beat_w, m.u(1.0), sig, MARK_GAP, size) {
-        let w = w.max(2.0);
-        let x = m.round_px(g.x(tick)) - (w / 2.0).floor() * px;
-        vline_px(painter, x, area.y_range(), w, floor, m);
     }
 }
 

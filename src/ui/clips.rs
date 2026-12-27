@@ -2671,38 +2671,24 @@ fn paint_clip(
     }
 }
 
-/// A clip of a folded group's member in `b`, a small one of [`paint_clip`]'s: its body, a slim head in its colour with the
-/// light on its edge, and no notes (owner: quieter).
+/// A clip of a folded group's member in `b`: a plain bar in its track's colour, no head and no notes (owner: clean).
 pub(crate) fn paint_small(painter: &Painter, cx: &UiCtx, clip: &Clip, hue: f32, b: Rect) {
-    let (theme, m) = (cx.theme, cx.m);
+    let color = channel_color(hue, cx.theme).to_color32();
+    let ground = cx.theme.colors.background.to_color32();
+    let ink = match clip.muted {
+        true => color.lerp_to_gamma(ground, 0.62),
+        false => color.lerp_to_gamma(ground, 0.12),
+    };
+    // On whole pixels, with a gap to the next one: a clean bar of one colour.
+    let m = cx.m;
     let px = 1.0 / m.ppp();
-    let color = channel_color(hue, theme);
-    let ground = theme.colors.background.to_color32();
-    let ink = if clip.muted {
-        color.to_color32().lerp_to_gamma(ground, 0.62)
-    } else {
-        color.to_color32()
-    };
-    let r = m.u(CORNER).min(0.25 * b.height());
-    painter.rect_filled(b.expand(px), r + px, ground.gamma_multiply(FRAME_ALPHA));
-    painter.rect_filled(b, r, ink.lerp_to_gamma(ground, 0.62));
-    // Of a clip too low for both only its head is left.
-    let high = match b.height() < m.u(0.34) {
-        true => b.height(),
-        false => (0.24 * b.height()).min(m.u(HEAD_H)),
-    };
-    let head = b.with_max_y(b.top() + high);
-    let corner = r.round() as u8;
-    let low = if high < b.height() { 0 } else { corner };
-    let corners = CornerRadius {
-        nw: corner,
-        ne: corner,
-        sw: low,
-        se: low,
-    };
-    painter.rect_filled(head, corners, ink);
-    let shine = head.with_max_y(head.top() + 1.5 * px);
-    painter.rect_filled(shine, corners, Color32::from_white_alpha(46));
+    let b = Rect::from_min_max(
+        pos2(m.round_px(b.left()) + px, m.round_px(b.top())),
+        pos2(m.round_px(b.right()) - px, m.round_px(b.bottom())),
+    );
+    if b.is_positive() {
+        painter.rect_filled(b, m.u(CORNER).min(0.3 * b.height()), ink);
+    }
 }
 
 /// The current clip's frame F around its clip box `b`: grown 1.5t on every side, its corners r + 1.5t, and its α a

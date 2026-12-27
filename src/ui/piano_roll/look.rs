@@ -99,15 +99,10 @@ pub(super) fn notes(
             fill = gear::mix(fill, light, 0.5);
         }
         let round = round(r);
-        let sunk = crate::ui::sheet::styled(cx);
-        if sunk {
-            gear::hit(painter, cx, r, round, fill);
-        } else {
-            painter.rect_filled(r, round, fill);
-        }
+        painter.rect_filled(r, round, fill);
         // Matt: a breath of light on the upper edge, one of shade under it.
         let (x0, x1) = (r.left() + round, r.right() - round);
-        if !sunk && x1 > x0 && r.height() > m.u(0.2) {
+        if x1 > x0 && r.height() > m.u(0.2) {
             let line = |y: f32, h: f32, c: Color32| {
                 painter.rect_filled(Rect::from_x_y_ranges(x0..=x1, y..=y + h), 0.0, c);
             };
@@ -189,13 +184,6 @@ pub(super) fn keys(
             Color32::from_black_alpha(110)
         };
         painter.rect_filled(r.with_min_y(r.bottom() - px), 0.0, line);
-        if crate::ui::sheet::styled(cx) {
-            // Its upper edge catches the light, a gap parts it from the next, as the field's rows.
-            let edge = r.with_max_y(r.top() + (0.3 * m.t()).max(px));
-            painter.rect_filled(edge, 0.0, Color32::from_white_alpha(26));
-            let gap = r.with_min_y(r.bottom() - (0.5 * m.t()).max(px));
-            painter.rect_filled(gap, 0.0, gear::floor(cx));
-        }
         if rows.lit[usize::from(key)] {
             painter.rect_filled(r, 0.0, light.gamma_multiply(0.38));
             let edge = r.with_min_x(r.right() - m.u(0.12));

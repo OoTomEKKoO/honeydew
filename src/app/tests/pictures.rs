@@ -1621,21 +1621,6 @@ fn modules_over_the_rack(r: &mut Rig) {
 }
 
 #[test]
-fn the_tiles_of_the_modules_picker_are_drafts() {
-    std::thread::scope(|s| {
-        for draft in 1..=3_u8 {
-            s.spawn(move || {
-                let mut r = rig();
-                song(&mut r);
-                modules_over_the_rack(&mut r);
-                crate::ui::modules_browser::deck::TILE_DRAFT.set(draft);
-                picture(&mut r, &format!("b6_kacheln_{draft}"));
-            });
-        }
-    });
-}
-
-#[test]
 fn the_modules_picker_is_a_picture() {
     let mut r = rig();
     song(&mut r);
@@ -1675,4 +1660,13 @@ fn a_folded_group_is_a_picture() {
     r.app.song.groups[g].folded = true;
     (0..20).for_each(|_| r.frame(vec![]));
     picture(&mut r, "b6_gruppe_zu");
+}
+
+/// The sheet of `+ TRACK`.
+#[test]
+fn the_new_track_sheet_is_a_picture() {
+    let mut r = rig();
+    song(&mut r);
+    r.app.main_screen.add_channel_open = true;
+    picture(&mut r, "b6_new_track");
 }
