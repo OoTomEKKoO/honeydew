@@ -390,6 +390,8 @@ pub fn show(state: &mut State, ui: &mut egui::Ui, app: &mut AppCtx) -> Option<Na
                         fill.gamma_multiply(DISABLED_ALPHA),
                     );
                     b.disabled = true;
+                } else if crate::ui::sheet::deletes(label) {
+                    b.text_on = crate::ui::sheet::DANGER;
                 }
                 if button(ui, &app.cx, &b, true).clicked() {
                     clicked = Some(i);

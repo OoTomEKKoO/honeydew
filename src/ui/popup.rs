@@ -167,6 +167,12 @@ impl<T> PopupItem<T> {
         }
     }
 
+    /// Its label is red: it takes something away, as marked or by its own word. Every key that deletes is red in the
+    /// whole app (owner, 27.12.).
+    pub fn red(&self) -> bool {
+        !self.is_header() && (self.danger || sheet::deletes(&self.label))
+    }
+
     pub fn is_header(&self) -> bool {
         self.id.is_none()
     }
@@ -400,7 +406,7 @@ fn show_as<T: Copy>(
                 ink.gamma_multiply(NOTE_ALPHA)
             } else if item.section || gear_look && item.is_header() {
                 dim(ink.gamma_multiply(SECTION_INK))
-            } else if item.danger {
+            } else if item.red() {
                 dim(DANGER_INK)
             } else {
                 dim(ink)

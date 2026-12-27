@@ -2036,15 +2036,19 @@ fn handle_rects(b: Rect, scale: bool, split: bool, m: &Metrics) -> Vec<(Part, Re
     handles
 }
 
-/// The app's own grips on the selection box `b` (owner, `prototypes/midi/64_griffe_neu.png`, C): the light frame itself is a
+/// The app's own grips on the selection box `b` (owner, `prototypes/midi/64_griffe_neu.png`, C): the metal rim itself is a
 /// little thicker where it is pulled, in the middle of its left and right edge, and under an audio clip that can be
 /// stretched near its lower right corner. Repeating is a small key at the right end of the clip's title.
 fn grips(b: Rect, scale: bool, split: bool, m: &Metrics) -> Vec<(Part, Rect)> {
     let tall = vec2(m.u(GRIP_U[0]), m.u(GRIP_U[1]).min(b.height() * 0.42));
-    let y = b.top() + b.height() * 0.62;
-    let mut grips = vec![(Part::End, Rect::from_center_size(pos2(b.right(), y), tall))];
+    let (y, mid) = (b.top() + b.height() * 0.62, m.u(RIM / 2.0));
+    let end = pos2(b.right() + mid, y);
+    let mut grips = vec![(Part::End, Rect::from_center_size(end, tall))];
     if b.width() > m.u(0.6) {
-        grips.push((Part::Start, Rect::from_center_size(pos2(b.left(), y), tall)));
+        grips.push((
+            Part::Start,
+            Rect::from_center_size(pos2(b.left() - mid, y), tall),
+        ));
     }
     if split {
         // All of it inside the clip's title, whose upper edge the light frame lies on.
@@ -2062,14 +2066,17 @@ fn grips(b: Rect, scale: bool, split: bool, m: &Metrics) -> Vec<(Part, Rect)> {
         let long = vec2(m.u(GRIP_U[1]).min(b.width() * 0.4), m.u(GRIP_U[0]));
         grips.push((
             Part::Scale,
-            Rect::from_center_size(pos2(x, b.bottom()), long),
+            Rect::from_center_size(pos2(x, b.bottom() + mid), long),
         ));
     }
     grips
 }
 
+/// The width of the metal rim round the current clip, in U.
+const RIM: f32 = 0.13;
+
 /// A grip's thickness and length, and the repeat key's size, in U.
-const GRIP_U: [f32; 2] = [0.17, 0.62];
+const GRIP_U: [f32; 2] = [0.27, 0.66];
 const LOOP_KEY: f32 = 0.5;
 
 /// Where a finger takes a grip of [`grips`]: much more than what shows of it.
@@ -2102,7 +2109,7 @@ fn paint_grip(
     let r = Rect::from_center_size(rect.center(), size);
     let light = cx.theme.colors.text.to_color32();
     if part != Part::Loop {
-        painter.rect_filled(r, r.width().min(r.height()) / 2.0, light);
+        gear::cap(painter, cx, r);
         return;
     }
     painter.rect_filled(r, m.u(0.11), Color32::from_black_alpha(120));
@@ -2493,7 +2500,7 @@ fn paint_clip(
     let a = theme.options.playlist_track_background_transparency;
     let alpha = |c: Rgba, a: f32| Rgba { a, ..c }.to_color32();
     let r = m.u(CORNER);
-    if look.current {
+    if look.current && !crate::ui::sheet::styled(cx) {
         let (lit, lit_r, lit_a) = current_frame(cx, b, look.dimmed);
         let lit = beside_heads(painter, lit, b, cx);
         painter.rect_filled(lit, lit_r, bg.to_color32());
@@ -2554,7 +2561,12 @@ fn paint_clip(
     body.rect_filled(head, corners, strip);
     let shine = Rect::from_min_max(head.min, pos2(head.right(), head.top() + 1.5 * px));
     body.rect_filled(shine, corners, Color32::from_white_alpha(46));
-    let left = (b.left() + NAME_IN_PX * px).max(painter.clip_rect().left() + 2.0 * px);
+    // At the song's start the current clip's rim lies on its left edge.
+    let rim = match look.current && crate::ui::sheet::styled(cx) {
+        true => m.u(RIM),
+        false => 0.0,
+    };
+    let left = (b.left() + NAME_IN_PX * px).max(painter.clip_rect().left() + 2.0 * px + rim);
     let name = Rect::from_x_y_ranges(left..=b.right() - NAME_END_PX * px, head.y_range());
     if name.width() > 0.0 {
         let colors = &theme.colors;
@@ -2663,6 +2675,16 @@ fn beside_heads(painter: &Painter, f: Rect, b: Rect, cx: &UiCtx) -> Rect {
 /// The current clip's outline, drawn after every row and clip so it lies over its neighbours: F's rounded edge
 /// ([`current_frame`]) in `text` at α 1 − a² while a² < 0.9, else a, a band t + 1 px wide centred on the edge.
 fn paint_outline(painter: &Painter, cx: &UiCtx, b: Rect, dimmed: bool) {
+    if crate::ui::sheet::styled(cx) {
+        // A rim of metal right at the clip's edge (owner, 27.12.); at the song's start its left side stays in view.
+        let (left, w) = (painter.clip_rect().left(), cx.m.u(RIM));
+        let clip = match b.left() >= left - 1.5 / cx.m.ppp() {
+            true => b.with_min_x(b.left().max(left + w)),
+            false => b,
+        };
+        gear::rim(painter, cx, clip, cx.m.u(CORNER), w);
+        return;
+    }
     let (f, r, a) = current_frame(cx, b, dimmed);
     let f = beside_heads(painter, f, b, cx);
     let edge = if a * a < 0.9 { 1.0 - a * a } else { a };

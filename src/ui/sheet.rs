@@ -502,7 +502,7 @@ fn entry<T>(ui: &Ui, cx: &UiCtx, cell: Rect, item: &PopupItem<T>, down: bool) {
     if item.disabled {
         painter.multiply_opacity(0.35);
     }
-    let ink = match item.danger && !item.disabled {
+    let ink = match item.red() && !item.disabled {
         true => DANGER,
         false => gear::key_ink(cx, lit, 0.95),
     };
@@ -670,7 +670,7 @@ pub(crate) fn actions<T: Copy>(
                     painter.multiply_opacity(0.35);
                 }
                 // The second group is of the lanes.
-                let danger = item.danger && !item.disabled;
+                let danger = item.red() && !item.disabled;
                 let light = match (danger, item.col) {
                     _ if item.disabled => gear::ink(cx, 1.0),
                     (true, _) => DANGER,
@@ -783,6 +783,12 @@ pub(crate) fn answers(
     tapped
 }
 
+/// A key's label that says it deletes or removes.
+pub(crate) fn deletes(label: &str) -> bool {
+    let label = label.trim_start().to_lowercase();
+    label.starts_with("delete") || label.starts_with("remove")
+}
+
 /// An answer's label that takes something away.
 pub(crate) fn takes_away(label: &str) -> bool {
     let label = label.to_lowercase();
@@ -826,7 +832,7 @@ pub(crate) fn question<T: Copy>(
         let labels: Vec<_> = (choices.iter().enumerate())
             .map(|(i, c)| {
                 let danger =
-                    c.danger || (red || takes_away(&c.label)) && i == 0 && choices.len() > 1;
+                    c.red() || (red || takes_away(&c.label)) && i == 0 && choices.len() > 1;
                 (c.label.as_ref(), danger)
             })
             .collect();
@@ -877,6 +883,10 @@ mod tests {
 
     #[test]
     fn the_answer_that_takes_something_away_is_known_by_its_word() {
+        assert!(
+            deletes("DELETE") && deletes("Remove from the library") && !deletes("Recently Deleted")
+        );
+        assert!(PopupItem::new(1, 0, 0, "Delete").red() && !PopupItem::new(1, 0, 0, "Copy").red());
         assert!(takes_away("Delete the track?") && takes_away("Discard"));
         assert!(!takes_away("Keep") && !takes_away("Save"));
     }

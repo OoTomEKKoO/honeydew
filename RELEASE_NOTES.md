@@ -1,6 +1,8 @@
 ## Honeydew 0.5.5 with fork changes (not in the upstream release)
 
 - Menus: every menu from below is a plate of metal with a grip slot, its keys caps in a dark trough. So are the small menus at a clip and at notes. The track's settings have the sixteen colours as tiles.
+- Every key that deletes something has red letters.
+- The chosen clip has a rim of metal right at its edge, with a grip of the same metal.
 - Track heads: the level runs in small lights as in the mixer, and the open head has a real fader.
 - An editor that opens over its clip pushes the clip up with it, so that it stands in full right above the editor. The song still scrolls freely.
 - Mixer: the strips lie in the housing's frame with joints between them, the module troughs are filled and scroll by whole devices, and nothing jumps any more when the mixer is pushed closed.

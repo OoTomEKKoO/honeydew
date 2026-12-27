@@ -389,7 +389,7 @@ pub(crate) fn key(
     if key.on || down {
         gear::raised(painter, cx, rect.shrink(m.u(0.06)), light);
     }
-    let strength = match (key.disabled, key.on || down) {
+    let strength: f32 = match (key.disabled, key.on || down) {
         (true, _) => 0.25,
         (_, true) => 1.0,
         _ => 0.66,
@@ -399,7 +399,10 @@ pub(crate) fn key(
     let centre = Align2::CENTER_CENTER;
     match key.value {
         None => {
-            let color = gear::key_ink(cx, light, strength);
+            let color = match crate::ui::sheet::deletes(key.name) {
+                true => crate::ui::sheet::DANGER.gamma_multiply(strength.max(0.4)),
+                false => gear::key_ink(cx, light, strength),
+            };
             gear::label(painter, cx, room, centre, key.name, 9, color);
         }
         Some(value) => {

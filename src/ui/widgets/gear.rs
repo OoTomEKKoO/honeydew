@@ -478,15 +478,69 @@ pub fn cap(painter: &Painter, cx: &UiCtx, rect: Rect) {
     let t = cx.m.t();
     let shadow = rect.translate(vec2(0.0, t * 0.5));
     painter.rect_filled(shadow, t, Color32::from_black_alpha(80));
-    let (up, low) = match cx.theme.skin.map(|s| s.cap.to_color32()) {
+    let (up, low) = cap_tones(cx);
+    slab(painter, rect, t, up, low);
+}
+
+/// The metal of a small cap: its upper and its lower edge.
+fn cap_tones(cx: &UiCtx) -> (Color32, Color32) {
+    match cx.theme.skin.map(|s| s.cap.to_color32()) {
         // In a window even a dark cap stands out.
         Some(own) => {
             let own = mix(own, Color32::WHITE, 0.45 * (0.5 - luma(own)).max(0.0) * 2.0);
             (tone(own, 0.3), tone(own, -0.1))
         }
         None => (shade(cx, 0.72), shade(cx, 0.4)),
-    };
-    slab(painter, rect, t, up, low);
+    }
+}
+
+/// A rim of the caps' metal, `w` wide, laid right round `rect` with corners `round`: bevelled to both sides, the light
+/// from above and the left.
+pub fn rim(painter: &Painter, cx: &UiCtx, rect: Rect, round: f32, w: f32) {
+    const STEPS: usize = 8;
+    let px = 1.0 / cx.m.ppp();
+    let (up, low) = cap_tones(cx);
+    let (up, low) = (tone(up, 0.45), tone(low, -0.25));
+    // The dark line it stands on, and the metal itself with smooth edges; the bevel lies on it.
+    let edge = Stroke::new(w + 2.0 * px, Color32::from_black_alpha(150));
+    painter.rect_stroke(rect, round, edge, StrokeKind::Outside);
+    painter.rect_stroke(
+        rect,
+        round,
+        Stroke::new(w, mix(up, low, 0.5)),
+        StrokeKind::Outside,
+    );
+    let core = rect.shrink(round);
+    let corners = [
+        (core.right_bottom(), 0.0),
+        (core.left_bottom(), 0.25),
+        (core.left_top(), 0.5),
+        (core.right_top(), 0.75),
+    ];
+    let mut across = Vec::with_capacity(4 * (STEPS + 1));
+    for (centre, turn) in corners {
+        for k in 0..=STEPS {
+            let (y, x) =
+                (std::f32::consts::TAU * (turn + 0.25 * k as f32 / STEPS as f32)).sin_cos();
+            let lit = -0.8 * y - 0.35 * x;
+            let tones = [-lit, 0.7, lit].map(|l| mix(low, up, 0.5 + 0.5 * l));
+            let reach = [round + 0.25 * px, round + 0.45 * w, round + w - 0.25 * px];
+            across.push([0, 1, 2].map(|i| (centre + reach[i] * vec2(x, y), tones[i])));
+        }
+    }
+    // Piece by piece: one shape round it all would count as the ground of what stands inside (`ui::contrast`).
+    let pieces = (0..across.len()).map(|i| {
+        let mut mesh = Mesh::default();
+        for (at, tone) in [across[i], across[(i + 1) % across.len()]].concat() {
+            mesh.colored_vertex(at, tone);
+        }
+        for k in [0, 1] {
+            mesh.add_triangle(k, k + 1, k + 3);
+            mesh.add_triangle(k + 3, k + 1, k + 4);
+        }
+        Shape::mesh(mesh)
+    });
+    painter.extend(pieces);
 }
 
 /// The groove between two blocks of one plate: engraved, a dark line with a light one under it.

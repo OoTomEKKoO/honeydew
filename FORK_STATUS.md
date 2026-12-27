@@ -45,6 +45,8 @@ erst als PNG. **Erst Bilder ändern, noch nicht bauen.**
 kommen? (nach dem Test fragen). Zusatzwunsch, umgesetzt: alle Menüs von unten mit feinem Metallrahmen, dunklem Griffschlitz und
 Hardware-Tasten in einer Mulde.
 Zweiter Zusatzwunsch, umgesetzt: Öffnet ein Editor über dem Clip, schiebt er dessen Spur mit hoch, bis der Clip ganz über ihm steht (`MainScreen::lift`); danach frei scrollbar.
+Dritter Zusatzwunsch, umgesetzt: Löschtasten überall mit roter Schrift.
+Vierter Zusatzwunsch, umgesetzt: Auswahlrahmen am Clip bündig und aus Metall (`gear::rim`), Griffe aus demselben Metall.
 
 - Öffnungshöhe, Einrasten, Schließen, Drum-Editor: **passt** (nur Mixer siehe oben). Mixer-Griff gut; **Pegel der anderen Spuren hängen noch kurz, wenn man den MASTER-Fader bewegt**.
 - Modul öffnen aus dem Mixer passt. **Das alte Leuchten um das Modul im Fokus beim Rack-Scrollen kann weg.** Rack-Kopf passt.
