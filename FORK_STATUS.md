@@ -10,6 +10,25 @@ Arbeitsregeln und die Architektur; diese Datei den Stand. Nach jedem Schritt hie
 **APK:** `a7285fe`, Lauf 52150131945 (fertig, noch nicht vom Besitzer getestet). Enthält alle gesammelten Wünsche seit Build 6 (`ffb225d`): eingelassene Kanten (weich/doppelt), Tasten in der Mulde, Knobs/Lichter/Slider zur Auswahl, neue Vorschau im Theme-Editor, Listenfelder, Hüllkurve, Slices, Swing je Drum-Zeile, Basic Shapes u. a.
 **Danach: ein großes Feedback in Panels zu Build 5 (Reste), 6 und 7 zusammen, jede Änderung eine Frage.** Schon beantwortet: Themes löschen „funktioniert gut“.
 
+### Rückmeldung zu Build 7 (27.12., Freitext; noch NICHT gebaut: erst Umfrage mit Bildern, dann Plan)
+
+**Form der Abfrage (Besitzer): keine Fragen-Panels mehr für das große Feedback, sondern ein Artefakt mit PNGs als Umfrage.**
+1. **Slicer-Zoom:** Reinzoomen geht nicht auf die Stelle, die man verschieben will; sie wandert aus dem Bild. (Slicer sonst besser.)
+2. **Decay 100 % → 96 %** ist ein riesiger harter Sprung.
+3. **Reverse + Repeat:** es wird immer der Anfang wiederholt; bei Reverse steht der Transient am Ende und fällt heraus. Elegant lösen: Reverse und Repeat müssen zusammen passen; bei Repeat den wiederholten Teil **durchschieben** können (wählen, was wiederholt wird).
+4. **Fade-Griffe oben verdecken die Slice-Marker**, Slices lassen sich fast nicht mehr von Hand verschieben.
+5. **Audio-Editor öffnet immer noch mit dem Sample auf halber Breite**, soll volle Breite nutzen.
+6. **Rand links/rechts am Editor-Panel zu dünn**, minimal breiter; ebenso die **obere Kante der Transportleiste** wieder in schöner Höhe.
+7. **Untere Kante der Transportleiste** (zu den Keyboard-Tasten) hat noch nicht das runde/doppelte Kantendesign.
+8. **Theme-Editor:** gescrollter Inhalt läuft unter die Reiter (HOUSING, COLOURS …); deren Unterseite hat noch keine Kante.
+9. **Automation-Editor:** Punkte sehen comichaft aus; viele Linien: unsicher; Punkte auch in der Timeline gefallen nicht, sonst ist die Timeline-Darstellung okay.
+10. **Kontextmenü-Rahmen** (Clip, Noten, Automationspunkte) hat noch den „Schlauchboot“-Rahmen: schöner Metallrahmen.
+11. **Automation-Lineal links** hat Gehäusefarbe, liegt aber innen: lieber dunkel wie der Hintergrund, trotzdem abgegrenzt, Striche nicht frei schwebend.
+12. **Loop-Leiste und Lineal oben in der Timeline** veraltet: eher wie Mulden; Section und Loop leicht voneinander getrennt (schmale Kante, dunkel oder Gehäusefarbe, offen). Ideen gewünscht.
+13. **Feld mit „Loop“/„Section“ links** zu flach: sauberes Schild, aber nicht wie eine Taste (nicht schwarze Mulde).
+14. **Track-Header:** Materialdesign mit Metallkanten fehlt noch.
+15. **Absturz im Theme-Editor** bei bestimmten Knob-/Slider-Kombinationen, danach bei jedem Auswählen des Themes.
+
 ## GEHÄUSE-BUILD 4 (26.12., „so bauen in einer APK“) – ZUERST LESEN
 
 Bilder 88–93 in `prototypes/midi`, alles gebaut. APK: Actions-Lauf 52020436318 (`0f0b056`); Rückmeldung des Besitzers offen.
