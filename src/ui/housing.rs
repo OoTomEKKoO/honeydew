@@ -243,9 +243,8 @@ pub(crate) fn body(painter: &Painter, cx: &UiCtx, outer: Rect) {
         painter.rect_filled(up, round, Color32::from_black_alpha(26));
     }
     painter.rect_filled(outer, round, gear::shade(cx, HEAD));
-    let low = outer.with_min_y((outer.top() + r).min(outer.bottom()));
-    let tones = (tone(painter.ctx(), low.top()), FOOT);
-    gear::metal(painter, cx, low, tones);
+    let tones = (tone(painter.ctx(), outer.top()), FOOT);
+    gear::metal_round(painter, cx, outer, r, tones);
 }
 
 /// The housing's edges over everything in it: the window's round corners, the light along its outer edge and the groove

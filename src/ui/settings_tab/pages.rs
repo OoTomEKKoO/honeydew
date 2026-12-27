@@ -955,7 +955,7 @@ impl SettingsTab {
 }
 
 /// A row's name, with its word under it where it has one.
-fn words(ui: &Ui, cx: &UiCtx, room: Rect, name: &str, word: &str) {
+pub(crate) fn words(ui: &Ui, cx: &UiCtx, room: Rect, name: &str, word: &str) {
     let left = Align2::LEFT_CENTER;
     if word.is_empty() {
         gear::label(ui.painter(), cx, room, left, name, 10, gear::ink(cx, 0.95));
@@ -968,7 +968,7 @@ fn words(ui: &Ui, cx: &UiCtx, room: Rect, name: &str, word: &str) {
 }
 
 /// A raised key with `face` on it; whether it was tapped.
-fn raised_key(
+pub(crate) fn raised_key(
     ui: &mut Ui,
     cx: &UiCtx,
     id: Id,
@@ -995,7 +995,7 @@ fn raised_key(
 
 /// What is tapped where it lies, in the plate or in a window of it: `face` draws it, told whether a finger is on it.
 /// Whether it was tapped.
-fn flat_key(
+pub(crate) fn flat_key(
     ui: &mut Ui,
     cx: &UiCtx,
     id: Id,
@@ -1054,7 +1054,7 @@ fn topic(ui: &mut Ui, cx: &UiCtx, id: Id, r: Rect, t: &Topic) -> bool {
 }
 
 /// A field that opens a list: sunk, its value and a chevron. Whether it was tapped.
-fn pick_field(ui: &mut Ui, cx: &UiCtx, id: Id, r: Rect, value: &str) -> bool {
+pub(crate) fn pick_field(ui: &mut Ui, cx: &UiCtx, id: Id, r: Rect, value: &str) -> bool {
     let m = cx.m;
     let response = focus::interact(ui, r, id, Sense::click());
     response.widget_info(|| {

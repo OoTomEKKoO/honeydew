@@ -83,6 +83,8 @@
 //! With imported content in the content folder the root also lists its demo songs as the read-only folder
 //! [`super::library::DEMO_SONGS`] (the library refuses any change in it).
 
+mod desk;
+
 use std::cmp::Ordering;
 use std::path::{Path, PathBuf};
 
@@ -106,7 +108,7 @@ use crate::ui::popup::{self, PopupItem};
 use crate::ui::scroller::{self, Scroller};
 use crate::ui::search_bar::{self, Found, ROW_H, RowLook, SearchBar, Walk, matching};
 use crate::ui::song_options::{SongOptionsAction, SongOptionsDialog};
-use crate::ui::widgets::{Button, button, gear, text_label, truncated, truncated_bold};
+use crate::ui::widgets::{Button, button, text_label, truncated, truncated_bold};
 use crate::ui::{anim, focus, gesture};
 
 // Sizes in U.
@@ -222,6 +224,16 @@ impl Prompt {
             rename,
             text,
             focus: true,
+        }
+    }
+
+    /// The cursor at the end of the name as the field opens, not where the last name field left it.
+    fn caret(&self, ctx: &Context, field: Id) {
+        if self.focus {
+            let mut state = TextEditState::load(ctx, field).unwrap_or_default();
+            let end = CCursor::new(self.text.chars().count());
+            state.cursor.set_char_range(Some(CCursorRange::one(end)));
+            state.store(ctx, field);
         }
     }
 
@@ -350,6 +362,20 @@ impl SongsPreview {
 /// Where SONGS was left: its folders, the top above `My Songs`, the scroll and the current song.
 type Place = (Vec<SongEntry>, Option<PathBuf>, f32, Option<PathBuf>);
 
+/// What a frame of the list gathered, for [`SongsTab::settle`].
+struct Tail {
+    /// What `Select all` selects.
+    all: Vec<PathBuf>,
+    /// The tapped row, the folders above it for a found one, and whether it is one.
+    clicked: Option<(SongEntry, Vec<SongEntry>, bool)>,
+    /// The row held or right clicked, and where its menu opens.
+    context: Option<(PathBuf, Option<Pos2>)>,
+    /// Select mode's key that was tapped.
+    bar_pick: Option<Opt>,
+    /// The name field ended: with `Enter`, or dropped.
+    commit: Option<bool>,
+}
+
 /// The SONGS tab's state.
 #[derive(Default)]
 pub(super) struct SongsTab {
@@ -368,6 +394,12 @@ pub(super) struct SongsTab {
     drawn: Option<u64>,
     /// The selected rows' paths while in select mode.
     pub(super) selection: Option<Vec<PathBuf>>,
+    /// The row picked only for its own menu (its key in the app's look): no select mode, and none once the menu closes.
+    single: bool,
+    /// The way the page last went, for its slide: into a folder (1) or out of it (-1).
+    way: f32,
+    /// What the app's look shows of the song that is open: its name, and its length and tempo.
+    pub(super) song: (String, String),
     /// How far the list is scrolled up, in points, and its touch and fling ([`scroll`]).
     scroll: f32,
     kinetic: Scroller,
@@ -510,6 +542,11 @@ impl SongsTab {
             .first()
             .is_some_and(|f| trash.as_ref() == Some(&f.path));
 
+        if crate::ui::sheet::styled(cx) {
+            let seen = desk::Seen { places, in_trash };
+            return self.show_desk(ui, cx, area, library, &seen);
+        }
+
         // The browser: everything left of the big circles' column.
         let browser = area.with_max_x(area.right() - m.u(BIG_COL_W));
         focus::open(ui, browser_id, browser);
@@ -528,18 +565,6 @@ impl SongsTab {
             ("Select", None, self.selection.is_some(), true),
             ("", Some(IconId::Menu), false, true),
         ];
-        // In the app's look the keys at both sides stand in a trough each.
-        let styled = crate::ui::sheet::styled(cx);
-        let trough = |ui: &Ui, x: f32, d: f32, step: f32, n: f32| {
-            let half = (m.u(d) / 2.0) + m.u(0.1);
-            let top = area.top() + m.u((step - d) / 2.0) - m.u(0.1);
-            let bottom = area.top() + m.u(step * n - (step - d) / 2.0) + m.u(0.1);
-            let slot = Rect::from_x_y_ranges(x - half..=x + half, top..=bottom);
-            gear::glass(ui.painter(), cx, slot, m.u(0.2));
-        };
-        if styled {
-            trough(ui, x, SIDE_D, SIDE_STEP, toggles.len() as f32);
-        }
         for (i, (name, icon, on, enabled)) in toggles.into_iter().enumerate() {
             let style = if on {
                 CircleStyle::Light
@@ -565,12 +590,7 @@ impl SongsTab {
                 continue;
             }
             match i {
-                0 => {
-                    if self.folders.pop().is_none() {
-                        self.up = library.user_folder();
-                    }
-                    self.open_folder_changed();
-                }
+                0 => self.go_back(library),
                 1 => {
                     match self.search.shown() {
                         true => self.search.end(),
@@ -586,9 +606,6 @@ impl SongsTab {
 
         // Right column. `Save` is a swipe button: a tap asks for the name, a swipe quick-saves ([`Swipe`]).
         let x = area.right() - m.u(BIG_COL_W) / 2.0;
-        if styled {
-            trough(ui, x, BIG_D, BIG_STEP, 3.0);
-        }
         for (i, (name, act)) in [
             ("New", None),
             ("Save", Some(MainMenuAction::SaveNew)),
@@ -613,14 +630,7 @@ impl SongsTab {
                         self.popup = Some((Popup::Import, at))
                     }
                     Some(act) => action = Some(act),
-                    None => {
-                        let factory = self.factory.unwrap_or_else(content::factory);
-                        self.templates = all_templates(factory, library);
-                        match self.templates.is_empty() {
-                            true => self.new_song = Some(SongOptionsDialog::default()),
-                            false => self.popup = Some((Popup::New, at)),
-                        }
-                    }
+                    None => self.ask_new(at, library),
                 }
             }
         }
@@ -678,13 +688,7 @@ impl SongsTab {
             }
             let title = prompt.title();
             let field_id = id.with("prompt");
-            if prompt.focus {
-                // The cursor at the end of the name, not where the last name field left it.
-                let mut state = TextEditState::load(ui.ctx(), field_id).unwrap_or_default();
-                let end = CCursor::new(prompt.text.chars().count());
-                state.cursor.set_char_range(Some(CCursorRange::one(end)));
-                state.store(ui.ctx(), field_id);
-            }
+            prompt.caret(ui.ctx(), field_id);
             text_label(
                 ui,
                 cx,
@@ -819,7 +823,7 @@ impl SongsTab {
                     .map(|t| (t, selected)),
                 bold: entry.is_folder,
                 mark: None,
-                gear: crate::ui::sheet::styled(cx),
+                gear: false,
                 lead: 0.0,
                 trail: 0.0,
                 light: None,
@@ -876,15 +880,66 @@ impl SongsTab {
             .filter(|(e, _)| !is_place(&e.path))
             .map(|(e, _)| e.path.clone())
             .collect();
+        let tail = Tail {
+            all,
+            clicked,
+            context,
+            bar_pick,
+            commit,
+        };
+        let seen = desk::Seen { places, in_trash };
+        self.settle(ui, cx, area, library, &seen, tail, action)
+    }
+
+    /// The step back out of the open folder; above `My Songs` the user folder.
+    fn go_back(&mut self, library: &dyn SongLibrary) {
+        if self.folders.pop().is_none() {
+            self.up = library.user_folder();
+        }
+        self.open_folder_changed();
+        self.way = -1.0;
+    }
+
+    /// `New` was tapped at `at`: its menu, or without a template the empty song's options at once.
+    fn ask_new(&mut self, at: Pos2, library: &dyn SongLibrary) {
+        let factory = self.factory.unwrap_or_else(content::factory);
+        self.templates = all_templates(factory, library);
+        match self.templates.is_empty() {
+            true => self.new_song = Some(SongOptionsDialog::default()),
+            false => self.popup = Some((Popup::New, at)),
+        }
+    }
+
+    /// Does what the frame's taps ask for (`tail`), then shows the open menu and the Song options dialog over everything.
+    #[allow(clippy::too_many_arguments)]
+    fn settle(
+        &mut self,
+        ui: &mut Ui,
+        cx: &UiCtx,
+        area: Rect,
+        library: &mut dyn SongLibrary,
+        seen: &desk::Seen,
+        tail: Tail,
+        mut action: Option<MainMenuAction>,
+    ) -> Option<MainMenuAction> {
+        let id = Id::new("main_menu_songs");
+        let is_place = |path: &Path| seen.places.iter().any(|p| p == path);
+        let in_trash = seen.in_trash;
+        let Tail {
+            all,
+            clicked,
+            context,
+            bar_pick,
+            commit,
+        } = tail;
         // Honeydew change (#123, #130): a tap previews an audio file and a second one stops it, selecting nothing;
         // in select mode one that selects it previews it and one that unselects it stops.
         let tapped = (clicked.as_ref())
             .filter(|(e, ..)| !e.is_folder && is_audio(&e.path))
             .map(|(e, ..)| e.path.clone());
         if let Some((entry, folders, found)) = clicked {
-            if let Some(selection) = &mut self.selection
-                && !is_place(&entry.path)
-            {
+            if self.selection.is_some() && !is_place(&entry.path) {
+                let selection = self.selection.get_or_insert_default();
                 if let Some(at) = selection.iter().position(|p| *p == entry.path) {
                     selection.remove(at);
                 } else {
@@ -900,6 +955,7 @@ impl SongsTab {
                     self.folders.remove(0);
                 }
                 self.open_folder_changed();
+                self.way = 1.0;
                 // A found folder ends the search.
                 if found {
                     self.search.end();
@@ -980,10 +1036,23 @@ impl SongsTab {
                     result.close
                 }
                 Popup::Options => {
-                    let items = options_menu(self.menu_state(library, in_trash));
+                    let mut items = options_menu(self.menu_state(library, in_trash));
+                    if self.single {
+                        // One row's own menu: what is the folder's stands in the folder's.
+                        use Opt::{CreateFolder, Paste, SelectAll};
+                        let own = |i: &PopupItem<Opt>| {
+                            !matches!(i.id, Some(SelectAll | CreateFolder | Paste))
+                        };
+                        items.retain(own);
+                        (items.iter_mut().enumerate()).for_each(|(row, item)| item.row = row);
+                    }
                     let result = popup::show(&ctx, id.with("options"), at, area, &items, cx);
                     if let Some(opt) = result.selected {
                         action = self.apply(opt, library, all).or(action);
+                    }
+                    // The menu of one row's own key leaves no row picked.
+                    if result.close && std::mem::take(&mut self.single) {
+                        self.selection = None;
                     }
                     result.close
                 }

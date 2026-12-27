@@ -203,8 +203,13 @@ pub(crate) fn metal_face(painter: &egui::Painter, cx: &UiCtx, rect: Rect) {
         painter.rect_filled(up, round, Color32::from_black_alpha(26));
     }
     face(painter, cx, rect);
-    let low = rect.with_min_y(rect.top() + round);
-    gear::metal(painter, cx, low.shrink2(vec2(m.t(), 0.0)), (0.03, -0.06));
+    gear::metal_round(
+        painter,
+        cx,
+        rect.shrink2(vec2(m.t(), 0.0)),
+        round,
+        (0.03, -0.06),
+    );
     let x = egui::Rangef::new(rect.left() + round, rect.right() - round);
     gear::sheen(painter, x, rect.top(), m.t() * 0.7, 96);
 }

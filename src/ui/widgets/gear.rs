@@ -273,10 +273,16 @@ pub fn plate(painter: &Painter, cx: &UiCtx, rect: Rect, radius: f32) {
 
 /// The app's metal (`DESIGN.md`): one matte alloy for the head, the editors' housing and the transport. `rect` from the tone
 /// `top` down to `bottom` ([`shade`]), with its grain.
-pub fn metal(painter: &Painter, cx: &UiCtx, rect: Rect, (top, bottom): (f32, f32)) {
+pub fn metal(painter: &Painter, cx: &UiCtx, rect: Rect, tones: (f32, f32)) {
     if !rect.is_positive() {
         return;
     }
+    alloy(painter, cx, rect, tones);
+    satin(painter, cx, rect, rect);
+}
+
+/// The metal without the light that lies across it.
+fn alloy(painter: &Painter, cx: &UiCtx, rect: Rect, (top, bottom): (f32, f32)) {
     let (a, b) = (shade(cx, top), shade(cx, bottom));
     let mut mesh = Mesh::default();
     for (p, c) in [
@@ -291,14 +297,17 @@ pub fn metal(painter: &Painter, cx: &UiCtx, rect: Rect, (top, bottom): (f32, f32
     mesh.add_triangle(0, 2, 3);
     painter.add(Shape::mesh(mesh));
     grain(painter, rect);
-    // On satin and brushed metal a wide soft light lies across a large plate.
+}
+
+/// On satin and brushed metal a wide soft light lies across a large `plate`; what of it lies on its part `on`.
+fn satin(painter: &Painter, cx: &UiCtx, plate: Rect, on: Rect) {
     let finish = LOOK.with(|l| l.get().1);
-    if finish == Finish::Matt || rect.width() < cx.m.u(14.0) || rect.height() < cx.m.u(1.4) {
+    if finish == Finish::Matt || plate.width() < cx.m.u(14.0) || plate.height() < cx.m.u(1.4) {
         return;
     }
     let q = if finish == Finish::Satin { 15.0 } else { 12.0 };
     let mut mesh = Mesh::default();
-    let slant = 0.18 * rect.height().min(cx.m.u(12.0));
+    let slant = 0.18 * plate.height().min(cx.m.u(12.0));
     for (k, (at, light)) in [(0.0, -0.5), (0.34, 1.0), (0.62, 0.0), (1.0, -0.6)]
         .into_iter()
         .enumerate()
@@ -308,10 +317,13 @@ pub fn metal(painter: &Painter, cx: &UiCtx, rect: Rect, (top, bottom): (f32, f32
             true => Color32::from_white_alpha(alpha),
             false => Color32::from_black_alpha(alpha),
         };
-        let x = rect.left() + at * rect.width();
+        let x = plate.left() + at * plate.width();
         let lean = if at > 0.0 && at < 1.0 { slant } else { 0.0 };
-        mesh.colored_vertex(pos2(x + lean, rect.top()), ink);
-        mesh.colored_vertex(pos2(x - lean, rect.bottom()), ink);
+        for y in [on.top(), on.bottom()] {
+            let down = (y - plate.top()) / plate.height();
+            let x = x + lean * (1.0 - 2.0 * down);
+            mesh.colored_vertex(pos2(x.clamp(on.left(), on.right()), y), ink);
+        }
         if k > 0 {
             let i = 2 * k as u32;
             mesh.add_triangle(i - 2, i - 1, i);
@@ -377,6 +389,44 @@ pub fn grain(painter: &Painter, rect: Rect) {
         (rect.max.to_vec2() * scale).to_pos2(),
     );
     painter.image(tile.id(), rect, uv, Color32::WHITE);
+}
+
+/// [`metal`] with round upper corners: the alloy, its grain and its light run up to the very edge, row by row inside the
+/// corners' curve (`round`), so that a sheet's upper rim is the same material as the rest of it.
+pub fn metal_round(
+    painter: &Painter,
+    cx: &UiCtx,
+    rect: Rect,
+    round: f32,
+    (top, bottom): (f32, f32),
+) {
+    let round = round.min(rect.height()).min(rect.width() / 2.0);
+    let step = 2.0 / cx.m.ppp();
+    if round <= step {
+        return metal(painter, cx, rect, (top, bottom));
+    }
+    let at = |y: f32| top + (bottom - top) * (y - rect.top()) / rect.height();
+    let rows = (round / step).ceil() as usize;
+    let low = rect.top() + round;
+    let tones = (at(low), bottom);
+    // Every row is a cut through the plate that lies below, its light and its grain in the same places.
+    for i in 0..rows {
+        let y0 = rect.top() + round * i as f32 / rows as f32;
+        let y1 = rect.top() + round * (i + 1) as f32 / rows as f32;
+        let up = low - y0;
+        // The upper end of the row, a hair inside: the smooth edge under it is the plate's own.
+        let inset = round - (round * round - up * up).max(0.0).sqrt() + 0.5 * step;
+        let row = Rect::from_x_y_ranges(rect.left() + inset..=rect.right() - inset, y0..=y1);
+        if row.is_positive() {
+            alloy(painter, cx, row, (at(y0), at(y1)));
+            satin(painter, cx, rect, row);
+        }
+    }
+    let low = rect.with_min_y(low);
+    if low.is_positive() {
+        alloy(painter, cx, low, tones);
+        satin(painter, cx, rect, low);
+    }
 }
 
 /// How strong the light from above lies on an edge at the share `t` of its length: brightest left of its middle, fading to

@@ -236,6 +236,26 @@ pub fn shell_layout(screen: Rect, m: &Metrics) -> ShellLayout {
     }
 }
 
+/// The menu in the app's look on a screen lying on its side: over the whole width, its tabs in the header's row, so that
+/// the pages have the height ([`shell_layout`] upright).
+fn shell_wide(screen: Rect, m: &Metrics) -> ShellLayout {
+    let inner = screen.shrink(m.u(PAD));
+    let header = inner
+        .with_min_y(screen.top())
+        .with_max_y(screen.top() + m.u(HEADER_H));
+    let right = screen.right() - m.u(HEADER_CELL);
+    let tabs = Rect::from_x_y_ranges(
+        right - (0.5 * screen.width()).min(m.u(20.0))..=right,
+        header.top() + m.u(0.15)..=header.bottom() - m.u(0.15),
+    );
+    ShellLayout {
+        panel: screen,
+        header,
+        tabs,
+        content: inner.with_min_y(header.bottom() + m.u(GAP)),
+    }
+}
+
 /// The main menu's state: the active tab and each tab's own state.
 #[derive(Default)]
 pub struct MainMenu {
@@ -327,7 +347,12 @@ impl MainMenu {
         let c = &cx.theme.colors;
         let screen = ui.max_rect();
         let id = Id::new("main_menu");
-        let l = shell_layout(screen, m);
+        // Lying on its side a phone has everything come from below (owner).
+        let wide = sheet::styled(cx) && !crate::metrics::is_portrait(screen);
+        let l = match wide {
+            true => shell_wide(screen, m),
+            false => shell_layout(screen, m),
+        };
         // The opening slide: the panel is drawn shifted right by trunc(u⁴·W) device px while the screen dims to
         // α 0.6·(1 − u⁴); a tab change slides the page in again. Only the drawing moves: the touch areas are at rest
         // from the first frame, and the handlers never check the animation.
@@ -376,8 +401,11 @@ impl MainMenu {
         let dim = anim::dim(c.background.to_color32(), dim);
         ui.painter().rect_filled(screen, 0.0, dim);
         let from = crate::ui::leaving::mark(ui);
-        let slide = |x: f32| TSTransform::from_translation(vec2(x, 0.0));
-        let action = ui.with_visual_transform(slide(dx), |ui| {
+        let slide = match wide {
+            true => vec2(0.0, dx * screen.height() / screen.width()),
+            false => vec2(dx, 0.0),
+        };
+        let action = ui.with_visual_transform(TSTransform::from_translation(slide), |ui| {
             self.panel(ui, cx, &l, id, page_dx, library, project, settings)
         });
         crate::ui::leaving::drawn(ui, "menu", from, l.panel, dim);
@@ -451,7 +479,12 @@ impl MainMenu {
         self.title(
             ui,
             cx,
-            header.with_min_x(help.right()).with_max_x(close.left()),
+            header
+                .with_min_x(help.right())
+                .with_max_x(match l.tabs.top() < header.bottom() {
+                    true => l.tabs.left(),
+                    false => close.left(),
+                }),
         );
         if let Some(at) = self.help_menu {
             let picked = help_menu(ui.ctx(), cx, id.with("help_menu"), at);
@@ -530,6 +563,7 @@ impl MainMenu {
                     // Its sort is the stored `SongBrowserOrdering`, and a pick from its menu is stored there.
                     let (_, settings) = settings;
                     self.songs.set_sort(settings.song_ordering());
+                    self.songs.song = project.at_a_glance();
                     let action = self.songs.show(ui, cx, l.content, library);
                     settings.song_browser_ordering = self.songs.sort.id();
                     action

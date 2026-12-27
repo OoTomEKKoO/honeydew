@@ -1732,12 +1732,33 @@ pub(crate) fn now_secs() -> i64 {
     (date.get_time() / 1000.0 - date.get_timezone_offset() * 60.0) as i64
 }
 
-/// Now, in seconds since 1970 as `META` counts them: UTC on the desktop (std has no time zones).
+/// Now, in seconds since 1970 as `META` counts them: local time where the system tells it ([`utc_offset`]).
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn now_secs() -> i64 {
-    std::time::SystemTime::now()
+    let utc = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs() as i64)
+        .map_or(0, |d| d.as_secs() as i64);
+    utc + utc_offset()
+}
+
+/// How many seconds the clock on the wall is ahead of UTC now.
+#[cfg(target_os = "android")]
+pub(crate) fn utc_offset() -> i64 {
+    // SAFETY: `localtime_r` writes the broken-down time into `tm`, which outlives the call, and keeps neither pointer.
+    unsafe {
+        let now = libc::time(std::ptr::null_mut());
+        let mut tm: libc::tm = std::mem::zeroed();
+        match libc::localtime_r(&now, &mut tm).is_null() {
+            true => 0,
+            false => i64::from(tm.tm_gmtoff),
+        }
+    }
+}
+
+/// How many seconds the clock on the wall is ahead of UTC: std has no time zones, and the web's file times are an order.
+#[cfg(not(target_os = "android"))]
+pub(crate) fn utc_offset() -> i64 {
+    0
 }
 
 /// Now, as `META` `created` has it: dashes in the time.

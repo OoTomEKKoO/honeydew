@@ -1418,19 +1418,111 @@ fn the_map_stands_on_the_transport_under_every_editor_and_the_rack() {
     }
 }
 
-/// The menu's PROJECT and SONGS pages in the housing's look.
+/// A phone's songs, for the pictures of SONGS.
+struct Songs;
+
+impl crate::ui::main_menu::SongLibrary for Songs {
+    fn list(
+        &self,
+        folder: Option<&std::path::Path>,
+    ) -> std::io::Result<Vec<crate::ui::main_menu::SongEntry>> {
+        let day = 86_400;
+        let now = crate::project_files::now_secs() as u64 / day * day + 15 * 3600;
+        let entry = |name: &str, ago: Option<u64>| crate::ui::main_menu::SongEntry {
+            name: name.into(),
+            path: folder.unwrap_or(std::path::Path::new("")).join(name),
+            is_folder: ago.is_none(),
+            recency: now - ago.unwrap_or(0) * day,
+        };
+        Ok(match folder {
+            Some(_) => vec![
+                entry("Night Drive.flm", Some(2)),
+                entry("Slow Rain.flm", Some(40)),
+            ],
+            None => vec![
+                entry("Demo Songs", None),
+                entry("Album 2026", None),
+                entry("Basement Dub.flm", Some(0)),
+                entry("Cold Coffee.flm", Some(1)),
+                entry("Lantern.flm", Some(6)),
+                entry("Lantern stems.zip", Some(6)),
+                entry("Old Tape.wav", Some(75)),
+                entry("Paper Moon.flm", Some(120)),
+                entry("Sketch 14.flm", Some(200)),
+            ],
+        })
+    }
+
+    fn read(&self, _: &std::path::Path) -> std::io::Result<Vec<u8>> {
+        Err(std::io::ErrorKind::NotFound.into())
+    }
+
+    fn store(&mut self, _: &str, _: &[u8]) -> std::io::Result<()> {
+        Ok(())
+    }
+
+    fn places(&self) -> Vec<PathBuf> {
+        vec!["Demo Songs".into()]
+    }
+
+    fn user_folder(&self) -> Option<PathBuf> {
+        Some("Honeydew".into())
+    }
+}
+
+/// The menu's PROJECT and SONGS pages in the housing's look, on a phone upright and on its side: what stands in them, a
+/// folder, a selection and a song's own menu.
 #[test]
 fn the_menus_project_and_songs_are_written_as_pictures() {
-    for (tab, name) in [
-        (views::MenuTab::Project, "next_menu_project"),
-        (views::MenuTab::Songs, "next_menu_songs"),
-    ] {
-        let mut r = rig();
+    menu_pictures(false);
+}
+
+#[test]
+fn a_phone_on_its_side_menus_project_and_songs_are_pictures() {
+    menu_pictures(true);
+}
+
+fn menu_pictures(side: bool) {
+    let settle = |r: &mut Rig| (0..40).for_each(|_| r.frame(vec![]));
+    let open = |tab| {
+        let mut r = if side { phone_on_its_side() } else { rig() };
         song(&mut r);
+        r.app.song.title = "Basement Dub".into();
+        r.app.files.library = Box::new(Songs);
         r.app.navigate(Nav::Open(Overlay::MainMenu(tab)));
-        (0..40).for_each(|_| r.frame(vec![]));
-        picture(&mut r, name);
+        settle(&mut r);
+        r
+    };
+    let name = |n: &str| format!("next_menu_{n}{}", if side { "_side" } else { "" });
+    picture(&mut open(views::MenuTab::Project), &name("project"));
+    let mut r = open(views::MenuTab::Songs);
+    picture(&mut r, &name("songs"));
+    let row = |n: &str| egui::Id::new("main_menu_songs").with(("row", PathBuf::from(n)));
+    let more = |n: &str| egui::Id::new("main_menu_songs").with(("more", PathBuf::from(n)));
+    r.click_id(more("Album 2026"));
+    settle(&mut r);
+    let menu = egui::Id::new("main_menu_songs").with("options");
+    let item = r.ctx.read_response(menu.with((0_usize, 0_usize)));
+    assert!(item.is_some(), "the row's own menu");
+    picture(&mut r, &name("songs_menu"));
+    if side {
+        return;
     }
+    let mut r = open(views::MenuTab::Songs);
+    r.click_id(row("Album 2026"));
+    settle(&mut r);
+    assert!(
+        r.ctx
+            .read_response(row("Album 2026/Night Drive.flm"))
+            .is_some()
+    );
+    picture(&mut r, &name("songs_folder"));
+    let mut r = open(views::MenuTab::Songs);
+    r.click_id(egui::Id::new("main_menu_songs").with(("side", 3_usize)));
+    r.click_id(row("Cold Coffee.flm"));
+    r.click_id(row("Lantern.flm"));
+    settle(&mut r);
+    picture(&mut r, &name("songs_select"));
 }
 
 /// On a phone on its side everything comes from below and goes back down (owner): the mixer, an editor, the browser and the

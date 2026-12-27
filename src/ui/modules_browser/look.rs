@@ -183,7 +183,7 @@ impl SidePanel {
 }
 
 /// What stands before a row's name, centred in the square `r`: a folder in `color`.
-pub(super) fn folder(painter: &Painter, m: &Metrics, r: Rect, color: Color32) {
+pub(crate) fn folder(painter: &Painter, m: &Metrics, r: Rect, color: Color32) {
     let body = Rect::from_center_size(
         r.center() + vec2(0.0, m.u(0.05)),
         vec2(m.u(0.62), m.u(0.42)),

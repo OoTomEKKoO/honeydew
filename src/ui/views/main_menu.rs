@@ -248,6 +248,7 @@ pub fn show(
     let info = &mut state.info;
     let song = &*app.song;
     let meta = &song.file.meta;
+    info.name.clone_from(&song.title);
     info.title.clone_from(&meta.display_title);
     info.author.clone_from(&meta.author);
     info.link.clone_from(&meta.info_url);

@@ -340,6 +340,7 @@ pub fn show(ui: &mut Ui, cx: &UiCtx, rect: Rect, p: &Performance) -> bool {
     let cleared = if crate::ui::sheet::styled(cx) {
         // Clear of the load bar under it.
         let key = clear.translate(vec2(0.0, -m.u(0.14)));
+        let key = key.with_min_y(key.bottom() - m.u(0.95));
         crate::ui::settings_tab::text_key(ui, cx, id, key, "Clear", false)
     } else {
         let clear = Button::new(id, clear, "Clear", false, c);

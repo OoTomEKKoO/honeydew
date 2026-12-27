@@ -24,7 +24,10 @@
 //!   Comment) lock as the link does.
 //! - `Open` shows whenever the link is non-empty, locked or not.
 
-use eframe::egui::{Align2, Id, Pos2, Rangef, Rect, TextEdit, Ui, pos2, vec2};
+mod desk;
+pub(super) use desk::{clock, day, share};
+
+use eframe::egui::{Align2, Id, Pos2, Rect, TextEdit, Ui, pos2, vec2};
 
 use super::{
     Circle, CircleStyle, MainMenuAction, PAD, circle_button, light_button, scroll, text_field,
@@ -34,7 +37,7 @@ use crate::ui::UiCtx;
 use crate::ui::performance::{self, Performance};
 use crate::ui::popup::{self, PopupItem};
 use crate::ui::scroller::Scroller;
-use crate::ui::widgets::{gear, text_label as label};
+use crate::ui::widgets::text_label as label;
 
 // Sizes in U.
 const BUTTON_H: f32 = 1.25;
@@ -62,8 +65,6 @@ const PERFORMANCE_HEADER_H: f32 = 1.3;
 const BLOCK_H: f32 = 5.0;
 const BUTTON_D: f32 = 1.4;
 const SCROLL_MARGIN: f32 = 1.5;
-/// How far the column stands in from the edges of its plates, in the app's look.
-const PLATE_PAD: f32 = 0.5;
 /// The dividers' alpha (`text`).
 const DIVIDER_ALPHA: f32 = 0.18;
 
@@ -76,6 +77,8 @@ const LINK_LIMIT: usize = 2047;
 /// What the PROJECT tab shows. The app fills it in; the tab edits `title`, `author` and `link` in place.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ProjectInfo {
+    /// The song's name, its file's: what the app's look shows at the top of SONGS and PROJECT.
+    pub name: String,
     /// `Project Length:`, in seconds.
     pub length_secs: f64,
     /// `Time spent on project:`, in seconds: META@256, negative once hidden (`Hide`).
@@ -109,6 +112,7 @@ pub struct ProjectInfo {
 impl Default for ProjectInfo {
     fn default() -> Self {
         Self {
+            name: String::new(),
             length_secs: 0.0,
             time_spent_secs: 0.0,
             started_on: None,
@@ -287,8 +291,6 @@ pub(super) struct ProjectTab {
     kinetic: Scroller,
     /// The page's height in the last frame, for the scroll range.
     content_h: f32,
-    /// Where the plates of the app's look stand on the page, from its top: as the last frame laid them out.
-    plates: Vec<Rangef>,
     /// The Performance block is to be scrolled into view ([`Self::show_performance`]).
     scroll_to_performance: bool,
     /// PR #87: the `Samplerate:` dropdown is open, centred here.
@@ -335,6 +337,9 @@ impl ProjectTab {
         let c = &cx.theme.colors;
         let text = c.text.to_color32();
         let id = Id::new("main_menu_project");
+        if crate::ui::sheet::styled(cx) {
+            return self.show_desk(ui, cx, area, info);
+        }
         let mut action = None;
         let offset = scroll(
             ui,
@@ -350,44 +355,13 @@ impl ProjectTab {
 
         // The page is the panel: the content, 0.5 U in from it.
         let page_w = area.width() + m.u(2.0 * PAD);
-        // In the app's look what belongs together stands on one plate, and the column is inset in it.
-        let styled = crate::ui::sheet::styled(cx);
         let inset = match page_w < m.u(WIDE_PAGE) {
-            _ if styled => PAD + PLATE_PAD,
             true => NARROW_INSET,
             false => COLUMN_INSET,
         };
         let column = area.shrink2(vec2(m.u(inset - PAD), 0.0));
         let top = area.top() - offset;
         let mut y = top;
-        let mut plates: Vec<Rangef> = Vec::new();
-        for plate in self.plates.iter().filter(|_| styled) {
-            let rows = Rangef::new(top + plate.min, top + plate.max);
-            gear::front(
-                ui.painter(),
-                cx,
-                Rect::from_x_y_ranges(area.x_range(), rows),
-                m.u(0.2),
-            );
-        }
-        // A plate opens and closes at the column's height now.
-        macro_rules! plate {
-            (open) => {
-                if styled {
-                    plates.push(Rangef::new(y - top, y - top));
-                    y += m.u(PLATE_PAD * 0.7);
-                }
-            };
-            (close) => {
-                if styled {
-                    y += m.u(PLATE_PAD * 0.7);
-                    if let Some(plate) = plates.last_mut() {
-                        plate.max = y - top;
-                    }
-                    y += m.u(0.3);
-                }
-            };
-        }
         macro_rules! band {
             ($h:expr) => {{
                 let r = Rect::from_x_y_ranges(column.x_range(), y..=y + m.u($h));
@@ -395,8 +369,6 @@ impl ProjectTab {
                 r
             }};
         }
-        plate!(open);
-
         // Save, Save New, Quick Render.
         let row = band!(BUTTON_H);
         let w = (row.width() - 2.0 * m.u(GAP)) / 3.0;
@@ -414,12 +386,7 @@ impl ProjectTab {
                 action = act;
             }
         }
-        if styled {
-            plate!(close);
-            plate!(open);
-        } else {
-            band!(GAP);
-        }
+        band!(GAP);
 
         // Project info.
         let header = band!(HEADER_H);
@@ -506,17 +473,6 @@ impl ProjectTab {
                         if locked || !visible {
                             continue;
                         }
-                        if styled {
-                            let w = m.u(2.4);
-                            let right = row.right() - i as f32 * (w + m.u(GAP));
-                            let size = vec2(w, m.u(TEMPO_H));
-                            let key = pos2(right - w / 2.0, row.center().y);
-                            let key = Rect::from_center_size(key, size);
-                            if light_button(ui, cx, id.with(button), key, button, true) {
-                                action = Some(act);
-                            }
-                            continue;
-                        }
                         let at = pos2(
                             row.right() - d / 2.0 - i as f32 * (d + m.u(GAP)),
                             row.center().y,
@@ -568,12 +524,7 @@ impl ProjectTab {
                 _ => {}
             }
         }
-        if styled {
-            plate!(close);
-            plate!(open);
-        } else {
-            divider(ui, cx, band!(GAP));
-        }
+        divider(ui, cx, band!(GAP));
 
         // Metadata.
         let header = band!(HEADER_H);
@@ -639,24 +590,7 @@ impl ProjectTab {
         }
         let tags = band!(TOGGLE_H);
         let name = "Write tags on export";
-        if styled {
-            // Its word at the left and the switch at the right, as in SETTINGS.
-            label(
-                ui,
-                cx,
-                tags,
-                name,
-                FontSize::Pt10,
-                Align2::LEFT_CENTER,
-                text,
-            );
-            let at = tags.with_min_x(tags.right() - m.u(2.0));
-            let id = id.with(name);
-            let on = Some(info.write_tags);
-            info.write_tags ^= crate::ui::settings_tab::switch(ui, cx, id, tags, at, name, on);
-        } else {
-            crate::ui::save_dialog::toggle(ui, cx, id, tags, name, &mut info.write_tags);
-        }
+        crate::ui::save_dialog::toggle(ui, cx, id, tags, name, &mut info.write_tags);
         band!(GAP);
         if !locked {
             let lock = band!(BUTTON_H);
@@ -672,12 +606,7 @@ impl ProjectTab {
             action = Some(MainMenuAction::ViewVersions);
         }
         // The gap above `Performance:`, which holds its divider.
-        if styled {
-            plate!(close);
-            plate!(open);
-        } else {
-            divider(ui, cx, band!(GAP));
-        }
+        divider(ui, cx, band!(GAP));
 
         // Performance: the header row, then the block.
         let header = band!(PERFORMANCE_HEADER_H);
@@ -696,11 +625,6 @@ impl ProjectTab {
             action = Some(MainMenuAction::ClearPerformance);
         }
 
-        plate!(close);
-        if self.plates != plates {
-            self.plates = plates;
-            ui.ctx().request_repaint();
-        }
         self.content_h = y - top;
         if std::mem::take(&mut self.scroll_to_performance) {
             let span = (block.top() - top, block.bottom() - top);
@@ -710,7 +634,19 @@ impl ProjectTab {
             ui.ctx().request_repaint();
         }
         ui.set_clip_rect(outer_clip);
-        // PR #87: the `Samplerate:` dropdown over the page: the output's own rate (0), or one of the project rates.
+        self.rate_menu(ui, cx, area, info).or(action)
+    }
+
+    /// PR #87: the `Samplerate:` dropdown over the page: the output's own rate (0), or one of the project rates.
+    fn rate_menu(
+        &mut self,
+        ui: &Ui,
+        cx: &UiCtx,
+        area: Rect,
+        info: &ProjectInfo,
+    ) -> Option<MainMenuAction> {
+        let id = Id::new("main_menu_project");
+        let mut action = None;
         if let Some(at) = self.rate_popup {
             let rates = std::iter::once(0).chain(crate::song::SAMPLE_RATES);
             let items: Vec<PopupItem<u32>> = rates

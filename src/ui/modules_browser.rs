@@ -28,7 +28,7 @@
 //! The panel itself, `SidePanel`, is shared with the preset picker ([`crate::ui::preset_picker`]).
 
 pub(crate) mod deck;
-mod look;
+pub(crate) mod look;
 
 use eframe::egui::text::{CCursor, CCursorRange};
 use eframe::egui::text_edit::TextEditState;

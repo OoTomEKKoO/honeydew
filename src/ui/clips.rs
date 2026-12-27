@@ -2671,13 +2671,14 @@ fn paint_clip(
     }
 }
 
-/// A clip of a folded group's member in `b`: a plain bar in its track's colour, no head and no notes (owner: clean).
+/// A clip of a folded group's member in `b`: a real clip in small, the strip of its
+/// head in the track's colour and its body quieter under it, and no name and no notes (owner: clean).
 pub(crate) fn paint_small(painter: &Painter, cx: &UiCtx, clip: &Clip, hue: f32, b: Rect) {
     let color = channel_color(hue, cx.theme).to_color32();
     let ground = cx.theme.colors.background.to_color32();
-    let ink = match clip.muted {
-        true => color.lerp_to_gamma(ground, 0.62),
-        false => color.lerp_to_gamma(ground, 0.12),
+    let (strip, body) = match clip.muted {
+        true => (0.62, 0.78),
+        false => (0.0, 0.42),
     };
     // On whole pixels, with a gap to the next one: a clean bar of one colour.
     let m = cx.m;
@@ -2686,9 +2687,21 @@ pub(crate) fn paint_small(painter: &Painter, cx: &UiCtx, clip: &Clip, hue: f32, 
         pos2(m.round_px(b.left()) + px, m.round_px(b.top())),
         pos2(m.round_px(b.right()) - px, m.round_px(b.bottom())),
     );
-    if b.is_positive() {
-        painter.rect_filled(b, m.u(CORNER).min(0.3 * b.height()), ink);
+    if !b.is_positive() {
+        return;
     }
+    let head = m.round_px(0.36 * b.height()).max(px);
+    // The corners fit in the head, so that its lower edge is one straight line across the clip.
+    let round = m.u(CORNER).min(head).min(0.5 * b.width());
+    painter.rect_filled(b, round, color.lerp_to_gamma(ground, body));
+    let corners = CornerRadius {
+        nw: round as u8,
+        ne: round as u8,
+        sw: 0,
+        se: 0,
+    };
+    let top = b.with_max_y(b.top() + head);
+    painter.rect_filled(top, corners, color.lerp_to_gamma(ground, strip));
 }
 
 /// The current clip's frame F around its clip box `b`: grown 1.5t on every side, its corners r + 1.5t, and its α a
