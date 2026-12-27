@@ -2021,3 +2021,29 @@ fn the_new_track_sheet_is_a_picture() {
     r.app.main_screen.add_channel_open = true;
     picture(&mut r, "b6_new_track");
 }
+
+/// The rim of windows and keys (the theme editor's `RIM OF WINDOWS AND KEYS`): the double one on a card and its bars, dark
+/// and light. The soft one is in every other picture.
+#[test]
+fn the_double_rim_is_written_as_pictures() {
+    use crate::theme::look::Rim;
+    use crate::theme::{Theme, USER_THEME_ID};
+    for name in ["Graphite", "Silver Deck"] {
+        let file = format!("app_rim_double_{}", name.to_lowercase().replace(' ', "_"));
+        shot(&file, |r| {
+            let of = |t: &Theme| t.look.is_some() && t.name == name;
+            let themes = crate::theme::builtin_themes();
+            let made = themes.into_iter().find(of).and_then(|t| t.look);
+            let mut look = made.expect("the theme");
+            assert_eq!(look.rim, Rim::Soft);
+            look.rim = Rim::Double;
+            // It is kept with the theme.
+            r.app.settings.custom_theme = Theme::solid(USER_THEME_ID, "Mine", look).to_json();
+            r.app.theme = r.app.settings.theme();
+            assert_eq!(r.app.theme.skin.map(|s| s.rim), Some(Rim::Double));
+            r.app.settings.rack_half_open = false;
+            r.app.selected_channel = 2;
+            r.app.navigate(Nav::Toggle(Overlay::Rack(2)));
+        });
+    }
+}

@@ -11,12 +11,12 @@
 
 use eframe::egui::{
     Align2, Color32, Id, Mesh, Painter, Pos2, Rangef, Rect, Response, Sense, Shape, Stroke,
-    StrokeKind, Ui, pos2, vec2,
+    StrokeKind, Ui, Vec2, pos2, vec2,
 };
 
 use super::text::shrink;
 use super::{Control, Law, Modulation, drag_control, hovered, primary_down_on};
-use crate::theme::look::{Finish, Keys, Meters, Pointer};
+use crate::theme::look::{Finish, Keys, Meters, Pointer, Rim};
 use crate::ui::{Touch, UiCtx, touches};
 
 /// `a` moved the share `t` of the way to `b`, opaque.
@@ -485,36 +485,239 @@ pub fn front(painter: &Painter, cx: &UiCtx, rect: Rect, radius: f32) {
     sheen(painter, x, rect.top(), t * 0.6, 84);
 }
 
-/// A sunk dark window: what is shown (notes, curves, values) stands in one.
+/// A dark window or trough let into the plate: what is shown (notes, curves, values) and the keys of a row stand in one.
+/// The plate falls away to it all round ([`sunk`]).
 pub fn glass(painter: &Painter, cx: &UiCtx, rect: Rect, radius: f32) {
-    slab(painter, rect, radius, shade(cx, -0.5), shade(cx, -0.36));
-    painter.line_segment(
-        [
-            rect.left_bottom() + vec2(radius, 0.0),
-            rect.right_bottom() - vec2(radius, 0.0),
-        ],
-        Stroke::new(cx.m.t() * 0.4, Color32::from_white_alpha(22)),
-    );
+    let fill = (shade(cx, -0.5), shade(cx, -0.36));
+    // A strip of lamps or a slot is too narrow for a way down.
+    if rect.width().min(rect.height()) < cx.m.u(0.6) {
+        slab(painter, rect, radius, fill.0, fill.1);
+        let x = Rangef::new(rect.left() + radius, rect.right() - radius);
+        let lip = Stroke::new(cx.m.t() * 0.4, Color32::from_white_alpha(22));
+        painter.hline(x, rect.bottom(), lip);
+        return;
+    }
+    let w = sunk_width(cx, rect.height());
+    match rim_of(cx) {
+        Rim::Soft => {
+            slab(painter, rect, radius, fill.0, fill.1);
+            sunk(painter, cx, rect, radius, 0.8 * w);
+        }
+        // Half of its steps lies inside a small one, so that the ledges of neighbours never meet (owner, 27.12.) and the
+        // keys of a row stand clear of them.
+        Rim::Double => {
+            let into = if small(cx, rect) { 0.5 * w } else { 0.35 * w };
+            let hole = rect.shrink(into);
+            if !hole.is_positive() {
+                slab(painter, rect, radius, fill.0, fill.1);
+                return;
+            }
+            let round = (radius - 0.6 * into).max(0.0);
+            slab(painter, rect, radius, shade(cx, 0.08), shade(cx, 0.05));
+            slab(painter, hole, round, fill.0, fill.1);
+            sunk(painter, cx, hole, round, w);
+        }
+    }
 }
 
-/// The trough of a field that opens a list, on `rect`: a dark hole in a narrow frame of the plate's metal, with the frame's
-/// shadow under its upper edge and a breath of light on its lower lip (owner, 27.12.: round, with a depth one sees).
+/// The trough of a field that opens a list, on `rect`: the darkest hole of all, sunk like every window ([`sunk`]; owner,
+/// 27.12.: round, with a depth one sees).
 pub fn trough(painter: &Painter, cx: &UiCtx, rect: Rect) {
-    let m = cx.m;
-    let round = m.u(0.24).min(0.25 * rect.height());
-    let hole = rect.shrink(m.u(0.07));
+    let hole = sunk_hole(cx, rect);
     if !hole.is_positive() {
         return;
     }
-    slab(painter, hole, round, shade(cx, -0.78), shade(cx, -0.5));
-    for k in 1..=7 {
-        let deep = hole.with_max_y((hole.top() + m.u(0.075) * k as f32).min(hole.bottom()));
-        let round = round.min(0.5 * deep.height());
-        painter.rect_filled(deep, round, Color32::from_black_alpha(26));
+    let round = cx.m.u(0.24).min(0.25 * rect.height());
+    slab(painter, hole, round, shade(cx, -0.7), shade(cx, -0.5));
+    sunk(painter, cx, hole, round, sunk_width(cx, rect.height()));
+}
+
+/// How the theme painted now sinks its windows and raises its keys.
+fn rim_of(cx: &UiCtx) -> Rim {
+    cx.theme.skin.map_or(Rim::Soft, |s| s.rim)
+}
+
+/// A field or a row of keys, where a window is a picture.
+fn small(cx: &UiCtx, rect: Rect) -> bool {
+    rect.height() < cx.m.u(2.4)
+}
+
+/// How wide the way down into a window `h` high is: less for a small one, which else would be all rim.
+fn sunk_width(cx: &UiCtx, h: f32) -> f32 {
+    let size = (0.2 + 0.18 * h / cx.m.u(1.0)).clamp(0.3, 1.0);
+    cx.m.u(match rim_of(cx) {
+        Rim::Soft => 0.3 * size,
+        Rim::Double => 0.05 + 0.11 * size,
+    })
+}
+
+/// The window itself where it has `rect` with its rim.
+pub fn sunk_hole(cx: &UiCtx, rect: Rect) -> Rect {
+    let w = sunk_width(cx, rect.height());
+    match rim_of(cx) {
+        // What is left of it is hardly more than a breath on the plate.
+        Rim::Soft => rect.shrink(0.6 * w),
+        Rim::Double => rect.shrink(w),
     }
-    bezel(painter, cx, hole, round, m.u(0.07));
-    let x = Rangef::new(hole.left() + round, hole.right() - round);
-    sheen(painter, x, hole.bottom() - 0.4 * m.t(), m.t() * 0.5, 46);
+}
+
+/// The rim of the window `hole` with corners `round`, for one that paints its own ground: [`sunk`] as wide as `rect` has it.
+pub fn sunk_rim(painter: &Painter, cx: &UiCtx, rect: Rect, round: f32) {
+    sunk(
+        painter,
+        cx,
+        sunk_hole(cx, rect),
+        round,
+        sunk_width(cx, rect.height()),
+    );
+}
+
+/// The plate falls away to `hole`, over a width of `w` round it: dark where the slope looks down, a breath of light on the
+/// lower lip, which looks up, and the shadow of the upper edge in the window. Soft it is pressed, double it has a ledge
+/// halfway (owner, 27.12.: let in, not put on).
+fn sunk(painter: &Painter, cx: &UiCtx, hole: Rect, round: f32, w: f32) {
+    if !hole.is_positive() || w <= 0.0 {
+        return;
+    }
+    let shine = LOOK.with(|l| l.get().0).min(1.5);
+    let slope = |way: Vec2, deep: f32| {
+        let up = 0.5 + 0.5 * way.y;
+        if up < 0.5 {
+            return Color32::from_black_alpha(
+                (235.0 * deep * (0.62 + 0.38 * (1.0 - 2.0 * up))) as u8,
+            );
+        }
+        let t = (2.0 * up - 1.0).powf(1.3);
+        let light = (62.0 * deep * t * shine) as u8;
+        let dark = (235.0 * deep * 0.62 * (1.0 - t)) as u8;
+        Color32::from_rgba_premultiplied(light, light, light, light.saturating_add(dark))
+    };
+    let stops: &[(f32, f32)] = match rim_of(cx) {
+        Rim::Soft => &[
+            (0.0, 0.0),
+            (0.25, 0.08),
+            (0.5, 0.3),
+            (0.75, 0.62),
+            (1.0, 1.0),
+        ],
+        Rim::Double => &LEDGE,
+    };
+    let outer = (hole.expand(w), round + w);
+    banded(painter, cx, outer, (hole, round), stops, slope);
+    // The shadow the upper edge throws into the window, and a narrow one at its sides.
+    let depth = (1.15 * w).min(0.4 * hole.height());
+    let side = (0.4 * depth).min(0.4 * hole.width());
+    let inner = Rect::from_min_max(
+        hole.min + vec2(side, depth),
+        hole.max - vec2(side, 0.05 * depth),
+    );
+    let shadow = |way: Vec2, deep: f32| {
+        let t = if way.y < 0.0 {
+            0.38 - 0.27 * way.y
+        } else {
+            0.38 * (1.0 - way.y)
+        };
+        Color32::from_black_alpha((255.0 * t * deep) as u8)
+    };
+    let fades = [(0.0, 1.0), (0.3, 0.6), (0.65, 0.22), (1.0, 0.0)];
+    let bend = (round - side).max(0.0);
+    banded(painter, cx, (hole, round), (inner, bend), &fades, shadow);
+}
+
+/// The two steps of a double rim, from outside to inside: how steep it is at each part of its way.
+const LEDGE: [(f32, f32); 7] = [
+    (0.0, 0.0),
+    (0.1, 0.8),
+    (0.26, 0.8),
+    (0.36, 0.1),
+    (0.66, 0.1),
+    (0.76, 0.95),
+    (1.0, 1.0),
+];
+
+/// The same edge turned outwards, on the cap `r` of a key that is on: light on its upper shoulder, shade at its foot, and
+/// with a double rim a step below its face.
+fn risen(painter: &Painter, cx: &UiCtx, r: Rect, round: f32) {
+    let shine = LOOK.with(|l| l.get().0).min(1.5);
+    let slope = |way: Vec2, deep: f32| {
+        if way.y < 0.0 {
+            Color32::from_white_alpha((70.0 * deep * -way.y * shine) as u8)
+        } else {
+            Color32::from_black_alpha((120.0 * deep * (0.25 + 0.75 * way.y)) as u8)
+        }
+    };
+    let (w, stops): (f32, &[(f32, f32)]) = match rim_of(cx) {
+        Rim::Soft => (0.16, &[(0.0, 1.0), (0.3, 0.55), (0.65, 0.18), (1.0, 0.0)]),
+        Rim::Double => (
+            0.13,
+            &[
+                (0.0, 0.9),
+                (0.14, 0.9),
+                (0.26, 0.12),
+                (0.6, 0.12),
+                (0.7, 1.0),
+                (0.86, 1.0),
+                (1.0, 0.0),
+            ],
+        ),
+    };
+    let w = cx.m.u(w).min(0.3 * r.height()).min(0.3 * r.width());
+    let inner = (r.shrink(w), (round - 0.6 * w).max(0.0));
+    banded(painter, cx, (r, round), inner, stops, slope);
+}
+
+/// The ring between two rounded rects, coloured by `color` of the way it faces and of the second part of the `stops` on
+/// its way in. In pieces: one shape round it all would count as the ground of what stands inside (`ui::contrast`).
+fn banded(
+    painter: &Painter,
+    cx: &UiCtx,
+    outer: (Rect, f32),
+    inner: (Rect, f32),
+    stops: &[(f32, f32)],
+    color: impl Fn(Vec2, f32) -> Color32,
+) {
+    // Fine enough that a corner is round on every screen.
+    let steps = ((outer.1 * cx.m.ppp()) / 2.5).ceil().clamp(4.0, 12.0) as usize;
+    let at = |(r, round): (Rect, f32), i: usize, way: Vec2| {
+        let core = r.shrink(round.min(0.5 * r.width()).min(0.5 * r.height()));
+        let round = core.left() - r.left();
+        let corner = [
+            core.right_bottom(),
+            core.left_bottom(),
+            core.left_top(),
+            core.right_top(),
+        ][i];
+        corner + round * way
+    };
+    let across = |i: usize, k: usize| {
+        let turn = 0.25 * (i as f32 + k as f32 / steps as f32);
+        let (y, x) = (std::f32::consts::TAU * turn).sin_cos();
+        let way = vec2(x, y);
+        let (a, b) = (at(outer, i, way), at(inner, i, way));
+        let paint = &color;
+        (stops.iter()).map(move |&(t, deep)| (a + (b - a) * t, paint(way, deep)))
+    };
+    let n = stops.len() as u32;
+    let piece = |lines: &mut dyn Iterator<Item = (usize, usize)>| {
+        let mut mesh = Mesh::default();
+        for (j, (i, k)) in lines.enumerate() {
+            for (p, c) in across(i, k) {
+                mesh.colored_vertex(p, c);
+            }
+            if j > 0 {
+                let base = (j as u32 - 1) * n;
+                for k in base..base + n - 1 {
+                    mesh.add_triangle(k, k + 1, k + n);
+                    mesh.add_triangle(k + n, k + 1, k + n + 1);
+                }
+            }
+        }
+        Shape::mesh(mesh)
+    };
+    for i in 0..4 {
+        painter.add(piece(&mut (0..=steps).map(|k| (i, k))));
+        painter.add(piece(&mut [(i, steps), ((i + 1) % 4, 0)].into_iter()));
+    }
 }
 
 /// The sign of a field that opens a list, three short lines about `at`.
@@ -590,14 +793,7 @@ pub fn rim(painter: &Painter, cx: &UiCtx, rect: Rect, round: f32, w: f32) {
     frame(painter, cx, rect, (round, w), (up, low, 0.6));
 }
 
-/// The frame of a window in the plate it is let into: of the plate's own metal, so that only the light on its upper edge
-/// and the shadow at its foot raise it (owner, 27.12.).
-pub fn bezel(painter: &Painter, cx: &UiCtx, rect: Rect, round: f32, w: f32) {
-    let tones = (shade(cx, 0.2), shade(cx, 0.02), 0.22);
-    frame(painter, cx, rect, (round, w), tones);
-}
-
-/// The frame of [`rim`] and [`bezel`]: from `up` to `low`, its upper edge lighter by `shine`.
+/// The frame of [`rim`]: from `up` to `low`, its upper edge lighter by `shine`.
 fn frame(
     painter: &Painter,
     cx: &UiCtx,
@@ -1087,6 +1283,7 @@ pub fn raised(painter: &Painter, cx: &UiCtx, r: Rect, light: Option<Color32>) {
     let Some(light) = light else {
         // The same cap as every other: its own metal, the dark gap around it and the light on its upper edge only.
         front(painter, cx, r, round);
+        risen(painter, cx, r, round);
         return;
     };
     match cx.theme.skin.map_or(Keys::Raised, |s| s.keys) {
@@ -1112,6 +1309,7 @@ pub fn raised(painter: &Painter, cx: &UiCtx, r: Rect, light: Option<Color32>) {
     slab(painter, r, round, shade(cx, 0.36), shade(cx, 0.15));
     let x = Rangef::new(r.left() + round, r.right() - round);
     sheen(painter, x, r.top(), m.t() * 0.6, 100);
+    risen(painter, cx, r, round);
     // What shines through the metal around the word: hardly more than a breath.
     let core = Rect::from_center_size(r.center(), vec2(r.width() * 0.3, r.height() * 0.12));
     for k in 0..5 {

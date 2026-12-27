@@ -26,7 +26,7 @@ use crate::settings::Settings;
 use crate::song::{ChannelKind, Song};
 use crate::theme::look::{
     Bars, Cap, Clips, Edges, Finish, GLASSES, Grid, Keys, LIGHTS, Look, METALS, Meters, Palette,
-    Piano, Play, Pointer, Waves, blend,
+    Piano, Play, Pointer, Rim, Waves, blend,
 };
 use crate::theme::{Rgba, Theme, Tint, USER_THEME_ID, builtin_themes};
 use crate::ui::mixer::{MixerState, housed};
@@ -788,6 +788,9 @@ fn housing_page(ui: &mut Ui, cx: &UiCtx, id: Id, page: &mut Page, look: &mut Loo
     page.heading(ui, cx, "EDGES");
     let all = [Edges::Fine, Edges::Massive, Edges::Round].map(|e| (e, e.label()));
     choose(ui, cx, id.with("edges"), page, &all, &mut look.edges);
+    page.heading(ui, cx, "RIM OF WINDOWS AND KEYS");
+    let all = labelled(Rim::ALL, Rim::label);
+    choose(ui, cx, id.with("rim"), page, &all, &mut look.rim);
     page.gap(0.35);
     for (name, reads, value) in [
         ("BRIGHTNESS", Reads::Off, &mut look.brightness),

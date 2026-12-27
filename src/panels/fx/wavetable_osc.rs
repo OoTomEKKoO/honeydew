@@ -193,9 +193,9 @@ fn stack(
         Some(w::table(item))
     };
     let painter = ui.painter();
-    let rect = screen(cx, rect);
+    let (whole, rect) = (rect, screen(cx, rect));
     backdrop(painter, rect, cx.m.u(ROUND));
-    crate::ui::widgets::gear::bezel(painter, cx, rect, cx.m.u(ROUND), cx.m.u(FRAME));
+    crate::ui::widgets::gear::sunk_rim(painter, cx, whole, cx.m.u(ROUND));
     // The table's name in the band at the top: a tap on the display opens the sample browser for another.
     let band = rect.height() * NAME_BAND;
     let ink = cx.theme.colors.text.to_color32();
@@ -977,11 +977,10 @@ pub(in crate::panels) fn field(
 
 /// The corners of the display and the width of the metal frame it stands in, in U.
 const ROUND: f32 = 0.22;
-const FRAME: f32 = 0.13;
 
 /// The display inside its metal frame, which stands in `rect`.
 fn screen(cx: &UiCtx, rect: Rect) -> Rect {
-    rect.shrink(cx.m.u(FRAME) + cx.m.t())
+    crate::ui::widgets::gear::sunk_hole(cx, rect)
 }
 
 /// The picture's background after Serum's: dark at the top, turning into a milky green towards the bottom.

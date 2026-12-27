@@ -56,4 +56,11 @@ Editor: Loop → Lineal → Raster → Block (Reiterzeile, Knobs, eine Tastenrei
 
 ## Felder, die eine Liste öffnen (Besitzer, 27.12.)
 
-Überall gleich: `gear::trough` (dunkle Mulde mit schmalem, rundem Rahmen im Ton des Gehäuses, Schatten unter der Oberkante, Licht auf der Unterlippe) und rechts `gear::list_sign` (drei Striche in Spurfarbe) statt eines Pfeils. Felder, die beim Tippen nur weiterschalten, bleiben Tasten ohne Zeichen. Fenster in Modulen (Wavetable) sitzen in `gear::bezel`: Rahmen immer im Ton des Moduls, nie hell auf dunkel.
+Überall gleich: `gear::trough` (dunkle Mulde, nach innen eingelassen, siehe unten) und rechts `gear::list_sign` (drei Striche in Spurfarbe) statt eines Pfeils. Felder, die beim Tippen nur weiterschalten, bleiben Tasten ohne Zeichen.
+
+## Kanten: Fenster und Mulden nach innen, gewählte Tasten nach außen (Besitzer, 27.12.)
+
+- Jedes Fenster und jede Mulde ist **in die Platte eingelassen, nie aufgesetzt**: das Metall fällt zur Mulde hin ab, oben im Schatten, unten ein Hauch Licht, im Ton des Moduls oder Themes. Alles läuft über `gear::glass` und `gear::trough`; ein Fenster mit eigenem Hintergrund nimmt `gear::sunk_hole` und `gear::sunk_rim`.
+- Die Stärke ist fest (Tiefe 3) und bei kleinen Mulden etwas geringer. Sehr schmale Streifen (Pegellampen) haben keine Kante.
+- Die gewählte Taste (`gear::raised`) hat dieselbe Kante nach außen.
+- Im Theme-Editor wählbar (`RIM OF WINDOWS AND KEYS`): `SOFT` weich eingedrückt oder `DOUBLE` mit einer Stufe. In engen Reihen dürfen sich die Stufen nie berühren.

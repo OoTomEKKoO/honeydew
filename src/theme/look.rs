@@ -116,6 +116,10 @@ choices! {
     Edges { Massive = "MASSIVE", Fine = "FINE", Round = "ROUND" }
 }
 choices! {
+    /// How windows and troughs go down into the plate, and how a key that is on stands out of it (owner, 27.12.).
+    Rim { Soft = "SOFT", Double = "DOUBLE" }
+}
+choices! {
     /// What knobs and fader caps are made of.
     Cap { Dark = "Dark", Metal = "Metal", Ivory = "Ivory", Black = "Black", Housing = "Housing" }
 }
@@ -198,6 +202,7 @@ pub struct Look {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bars_tone: Option<Rgba>,
     pub edges: Edges,
+    pub rim: Rim,
     /// 0…1, neutral in the middle.
     pub brightness: f32,
     pub warmth: f32,
@@ -236,6 +241,7 @@ impl Default for Look {
             bars: Bars::Same,
             bars_tone: None,
             edges: Edges::Massive,
+            rim: Rim::Soft,
             brightness: 0.5,
             warmth: 0.5,
             contrast: 0.5,
@@ -278,6 +284,7 @@ pub struct Skin {
     pub contrast: f32,
     pub finish: Finish,
     pub edges: Edges,
+    pub rim: Rim,
     pub edge_light: f32,
     pub pointer: Pointer,
     pub keys: Keys,
@@ -352,6 +359,7 @@ impl Look {
             contrast: 0.6 + 0.8 * self.contrast.clamp(0.0, 1.0),
             finish: self.finish,
             edges: self.edges,
+            rim: self.rim,
             edge_light: 2.0 * self.edge_light.clamp(0.0, 1.0),
             pointer: self.pointer,
             keys: self.keys,
