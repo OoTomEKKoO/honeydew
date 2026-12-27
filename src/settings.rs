@@ -349,11 +349,7 @@ pub struct Settings {
     /// own, by its name in the menu; "" is `Default`, the system's. A device that is gone sets it back to "".
     #[serde(rename = "audioInput")]
     pub audio_input: String,
-    /// UPDATES `Check for updates automatically` (our own key; #66): a start asks GitHub for the latest release (`update`).
-    /// On by default.
-    #[serde(rename = "checkForUpdates")]
-    pub check_updates: bool,
-    /// UPDATES `Download sounds over mobile data` (our own key; #66, Android): the sound library's download goes on
+    /// `Download sounds over mobile data` (our own key; #66, Android): the sound library's download goes on
     /// over a metered network. Off by default: it waits for Wi-Fi.
     #[serde(rename = "soundsOverMobileData")]
     pub sounds_mobile_data: bool,
@@ -508,7 +504,6 @@ impl Default for Settings {
             grid_size: GridSize::Auto,
             version_size_limit: 256,
             audio_input: String::new(),
-            check_updates: true,
             sounds_mobile_data: false,
             performance_overlay: false,
             performance_overlay_at: None,
@@ -1006,7 +1001,6 @@ mod tests {
             grid_size: GridSize::Note(16, true),
             version_size_limit: 4096,
             audio_input: "USB".into(),
-            check_updates: !d.check_updates,
             sounds_mobile_data: !d.sounds_mobile_data,
             performance_overlay: !d.performance_overlay,
             performance_overlay_at: Some([0.25, 0.5]),
@@ -1283,7 +1277,6 @@ mod tests {
                 "audioInput",
                 "automationValueSnap",
                 "bgAudio",
-                "checkForUpdates",
                 "classicTextDialog",
                 "clipEditorBelow",
                 "continuousScroll",

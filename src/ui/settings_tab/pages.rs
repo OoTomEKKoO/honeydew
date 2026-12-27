@@ -179,7 +179,11 @@ const TOPICS: [Topic; 9] = [
             ),
             (
                 "CONTENT",
-                &["Original content folder", "Install sound library…"],
+                &[
+                    "Original content folder",
+                    "Install sound library…",
+                    "Download sounds over mobile data",
+                ],
             ),
         ],
     },
@@ -282,6 +286,9 @@ fn names(label: &'static str) -> (&'static str, &'static str) {
         "Show performance overlay" => ("Performance overlay", ""),
         "Share logs" => ("Share logs", "Not available yet"),
         "Install sound library…" => ("Sound library", ""),
+        "Download sounds over mobile data" => {
+            ("Download over mobile data", "Off: it waits for Wi-Fi")
+        }
         _ => (label.trim_end_matches(':'), ""),
     }
 }
@@ -865,6 +872,19 @@ impl SettingsTab {
                     8,
                     gear::hue(YELLOW),
                 );
+            }
+            // Android fetches it itself: how far it is, and the key that starts it while there is something to fetch.
+            #[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+            Kind::InstallSounds if cfg!(target_os = "android") => {
+                let (state, key) = crate::update::sounds_line();
+                let at = right(4.0);
+                title(ui, if key.is_some() { before(at) } else { r }, name, &state);
+                if key.is_some_and(|key| text_key(ui, cx, id, at, key, false)) {
+                    crate::update::download_sounds();
+                }
+                if crate::update::status().sounds.running() {
+                    (ui.ctx()).request_repaint_after(std::time::Duration::from_millis(250));
+                }
             }
             Kind::Restore
             | Kind::RestoreDemos

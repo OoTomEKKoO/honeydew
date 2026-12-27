@@ -50,7 +50,7 @@ const TEMPO_H: f32 = 0.8;
 /// Metadata: the label line over each field, and the field.
 const FIELD_LABEL_H: f32 = 0.75;
 const FIELD_H: f32 = 1.0;
-/// `Write tags on export`'s row, as UPDATES' toggles.
+/// `Write tags on export`'s row, as SETTINGS' toggles.
 const TOGGLE_H: f32 = 1.5;
 /// How far the column is in from the page's sides (on a page under [`WIDE_PAGE`], [`NARROW_INSET`]). Performance: the
 /// header row, the block under it, the `Hide` and `Reset` discs (diameter 2 × 0.7 U), and the margin the block is

@@ -2,7 +2,7 @@
 //! screen if that is narrower:
 //! - a header with `Help` at the left, the close X at the right, and centred between them the logo glyph, [`APP_NAME`]
 //!   and our version;
-//! - the tab row `SONGS PROJECT SETTINGS UPDATES` across the panel in equal cells, the active tab underlined in `text`
+//! - the tab row `SONGS PROJECT SETTINGS` across the panel in equal cells, the active tab underlined in `text`
 //!   (no UPDATES on the web, which is always current; #66);
 //! - the active tab below.
 //!
@@ -37,9 +37,6 @@ mod project;
 mod songs;
 mod theme_creator;
 mod theme_desk;
-// Not on the web, always current, nor on iOS, which a sideloading app updates.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-mod updates;
 
 pub(crate) use file_ops::rename_shadowed_folders;
 #[cfg(not(target_arch = "wasm32"))]
@@ -91,16 +88,11 @@ pub enum Tab {
     Project,
     /// The settings page ([`SettingsTab`]).
     Settings,
-    /// In-app updates (`updates.rs`); not on the web.
-    Updates,
     /// SETTINGS' theme creator ([`theme_creator`]): no cell of the tab row, which keeps SETTINGS underlined.
     ThemeCreator,
 }
 
 impl Tab {
-    #[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-    pub const ALL: [Tab; 4] = [Tab::Songs, Tab::Project, Tab::Settings, Tab::Updates];
-    #[cfg(any(target_arch = "wasm32", target_os = "ios"))]
     pub const ALL: [Tab; 3] = [Tab::Songs, Tab::Project, Tab::Settings];
 
     pub fn label(self) -> &'static str {
@@ -108,7 +100,6 @@ impl Tab {
             Tab::Songs => "SONGS",
             Tab::Project => "PROJECT",
             Tab::Settings => "SETTINGS",
-            Tab::Updates => "UPDATES",
             Tab::ThemeCreator => "THEME CREATOR",
         }
     }
@@ -250,8 +241,6 @@ pub struct MainMenu {
     pub tab: Tab,
     songs: songs::SongsTab,
     project: project::ProjectTab,
-    #[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-    updates: updates::UpdatesTab,
     /// The Help menu, open at this point (the `Help` button's centre).
     help_menu: Option<Pos2>,
     creator: theme_creator::ThemeCreator,
@@ -578,10 +567,6 @@ impl MainMenu {
                     let (tab, settings) = settings;
                     (self.creator).show(ui, cx, l.content, settings, &tab.user_themes)
                 }
-                #[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-                Tab::Updates => self.updates.show(ui, cx, l.content, settings.1),
-                #[cfg(any(target_arch = "wasm32", target_os = "ios"))]
-                Tab::Updates => None,
             })
             .inner;
         action = tab_action.or(action);

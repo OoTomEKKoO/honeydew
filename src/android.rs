@@ -685,27 +685,6 @@ pub fn usable_space() -> Option<u64> {
     u64::try_from(free).ok()
 }
 
-/// Where an update's APK downloads to (`update`): `update` in the app's files, which `HoneydewUpdate` serves to the
-/// system's installer.
-pub fn update_dir() -> Option<PathBuf> {
-    Some(data_dir()?.join("update"))
-}
-
-/// Hands the APK at `path`, in [`update_dir`], to the system's installer (`HoneydewActivity.installApk`): `false` when
-/// the app may not install apps yet, and the setting that allows it opened instead.
-pub fn install_apk(path: &std::path::Path) -> Result<bool, String> {
-    let name = path.file_name().map(|n| n.to_string_lossy().into_owned());
-    let name = name.ok_or("no APK")?;
-    let mut opened = false;
-    with_activity(|env, activity| {
-        let name = env.auto_local(env.new_string(&name)?);
-        let args = [jni::objects::JValue::Object(name.as_ref())];
-        opened = (env.call_method(activity, "installApk", "(Ljava/lang/String;)Z", &args)?).z()?;
-        Ok(())
-    })?;
-    Ok(opened)
-}
-
 /// Android gives each install an absolute, private data directory; no storage permission is needed.
 pub fn data_dir() -> Option<PathBuf> {
     ACTIVITY

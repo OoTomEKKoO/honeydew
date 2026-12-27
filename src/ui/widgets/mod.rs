@@ -506,7 +506,18 @@ fn drag_control(
     // `!=` and not a comparison with the clean value: a NaN the user acted on is replaced.
     if edited && v != *value {
         // A fine tick for each step the shown value takes (a percent, a semitone), not for every move (Tag 4).
-        if dragged && text(v) != text(*value) {
+        // A control with steps ticks at each of them, also where its words follow a frame later (the slicer's `HITS`).
+        let place = c.id.with("felt step");
+        let stepped = c.steps.is_some() && {
+            let was = ui.data(|d| d.get_temp::<f32>(place)).unwrap_or(*value);
+            ui.data_mut(|d| d.insert_temp(place, v));
+            was != v
+        };
+        let ticks = match c.steps {
+            Some(_) => stepped,
+            None => text(v) != text(*value),
+        };
+        if dragged && ticks {
             // A crisper tick at a stop: the ends, the centre and the default.
             let stop =
                 v <= 0.0 || v >= 1.0 || (v - 0.5).abs() < 0.004 || (v - c.default).abs() < 0.004;

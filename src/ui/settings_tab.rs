@@ -274,7 +274,7 @@ const fn row(label: &'static str, kind: Kind) -> Row {
 }
 
 /// Every row of the SETTINGS tab, in order.
-const ROWS: [Row; 62] = {
+const ROWS: [Row; if cfg!(target_os = "android") { 63 } else { 62 }] = {
     use Kind::*;
     [
         row("MIDI:", Header),
@@ -385,6 +385,12 @@ const ROWS: [Row; 62] = {
         // The bundled sounds' sources.
         row("Sound credits", Credits),
         row("Install sound library…", InstallSounds),
+        // Android fetches the library itself, over Wi-Fi unless this is on.
+        #[cfg(target_os = "android")]
+        row(
+            "Download sounds over mobile data",
+            Toggle(|s| &mut s.sounds_mobile_data),
+        ),
         // The user folder and the content folder ([`CONTENT_ROWS`]).
         row("User folder:", Header),
         row("User folder", UserFolder),
@@ -600,18 +606,18 @@ impl SettingsTab {
                         r.kind,
                         Kind::Dropdown(Choice::SampleMemory) | Kind::AudioInput | Kind::InputGain
                     ))
+                    && (!matches!(r.kind, Kind::InstallSounds)
+                        || cfg!(any(desktop, target_os = "android")))
                     && (cfg!(desktop)
-                        || (!matches!(
-                            r.kind,
-                            Kind::Dropdown(Choice::SoundMode) | Kind::InstallSounds
-                        ) && !matches!(
-                            r.label,
-                            "MCP:"
-                                | "Enable MCP control"
-                                | "Port"
-                                | "Authentication token"
-                                | "Status"
-                        )))
+                        || (!matches!(r.kind, Kind::Dropdown(Choice::SoundMode))
+                            && !matches!(
+                                r.label,
+                                "MCP:"
+                                    | "Enable MCP control"
+                                    | "Port"
+                                    | "Authentication token"
+                                    | "Status"
+                            )))
             })
             .collect();
         let plugins = if self.plugins { &PLUGIN_ROWS[..] } else { &[] };
