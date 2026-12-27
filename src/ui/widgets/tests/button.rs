@@ -495,3 +495,47 @@ fn a_rect_buttons_icon_has_the_icons_md_edge_centred_in_its_area_and_scales() {
     );
     assert!((half.center() - area_centre).length() <= 1.5, "{half:?}");
 }
+
+/// Every knob, its lights, every slider cap and track of the theme editor is drawn at any size: a ring round a small knob
+/// closed the app (owner, 27.12.).
+#[test]
+fn every_control_of_the_theme_editor_is_drawn_at_any_size() {
+    use crate::theme::look::{CapShape, KnobLights, KnobShape, Look, Track};
+    use crate::theme::{Theme, USER_THEME_ID};
+    use crate::ui::widgets::gear;
+    let ctx = Context::default();
+    for ppp in [1.0, 2.0, 2.75] {
+        let m = Metrics::from_pixels_per_point(ppp, DEFAULT_UI_SCALE);
+        for k in 0..81 {
+            let look = Look {
+                knob_shape: KnobShape::ALL[k % 3],
+                knob_lights: KnobLights::ALL[k / 3 % 3],
+                cap_shape: CapShape::ALL[k / 9 % 3],
+                track: Track::ALL[k / 27],
+                knob_scale: [0.0, 0.05, 0.6, 1.0][k % 4],
+                ..Look::default()
+            };
+            let theme = Theme::solid(USER_THEME_ID, "", look);
+            let cx = UiCtx {
+                theme: &theme,
+                m: &m,
+            };
+            let _ = ctx.run(RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let c = Control::new(egui::Id::NULL, SCREEN, "", Color32::RED, 0.0);
+                    for d in [0.0, 0.01, 1.0, 4.0, 9.0, 16.0, 30.0, 90.0, 400.0] {
+                        for v in [0.0, 0.5, 1.0] {
+                            let p = ui.painter();
+                            gear::knob_face(p, &cx, pos2(200.0, 200.0), d, v, &c, true);
+                            for size in [vec2(d, 12.0), vec2(12.0, d), vec2(d, d)] {
+                                let r = Rect::from_min_size(pos2(50.0, 50.0), size);
+                                gear::track_face(p, &cx, r, v, Color32::RED);
+                                gear::cap_face(p, &cx, r, Color32::RED, false);
+                            }
+                        }
+                    }
+                });
+            });
+        }
+    }
+}

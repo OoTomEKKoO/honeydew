@@ -1141,7 +1141,8 @@ fn knob_lights(painter: &Painter, cx: &UiCtx, center: Pos2, d: f32, v: f32, c: &
         KnobLights::Ring => 0.05,
         _ => 0.066,
     };
-    let w = (share * d * (scale / 0.6)).clamp(1.5 * t, 0.09 * d);
+    // Not `clamp`: round a small knob the least width is over the most, which it panics on.
+    let w = (share * d * (scale / 0.6)).max(1.5 * t).min(0.09 * d);
     let r = 0.432 * d;
     // The groove, round at both ends.
     let groove = |by: f32, ink: Color32| {
