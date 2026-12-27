@@ -891,14 +891,29 @@ pub(crate) fn row_headers(
             );
             painter.rect_filled(line, 0.35 * m.t(), color.gamma_multiply(0.75));
         }
-        let room = header.with_min_x(header.left() + m.u(0.16));
+        // The running level in small lamps, as on every track: at the header's edge, or under the page of the mixer that is out.
+        let full = fold.c == 1.0;
+        let level = levels.get(row).map_or([0.0; 2], |p| p.map(meter_level));
+        let lamps = crate::ui::sheet::styled(cx);
+        let mut room = header.with_min_x(header.left() + m.u(0.16));
+        if lamps {
+            let seat = match full {
+                true => page
+                    .with_min_y(page.bottom() - 0.1 * page.height())
+                    .shrink2(vec2(m.u(0.12), m.t() * 0.4)),
+                false => Rect::from_center_size(
+                    pos2(header.right() - m.u(0.27), header.center().y),
+                    vec2(m.u(0.2), 0.72 * header.height()),
+                ),
+            };
+            gear::lamps(painter, cx, seat, level, ink);
+            room.max.x -= m.u(0.42);
+        }
         header_names(&clip, m, room, name, "", color);
         // The level meters: vertical at the header's edge, horizontal under the page once the mixer is out (in the
         // room the strip controls' 75 % high layer leaves at the bottom of the row).
-        let full = fold.c == 1.0;
-        let level = levels.get(row).map_or([0.0; 2], |p| p.map(meter_level));
         for bar in meter_bars(header, page, full, level, m.t()) {
-            if bar.is_positive() {
+            if bar.is_positive() && !lamps {
                 painter.rect_filled(bar, 0.0, ink);
             }
         }

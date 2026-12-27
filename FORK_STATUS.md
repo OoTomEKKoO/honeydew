@@ -68,6 +68,10 @@ auf die kleinste Stufe springt unten bei Editor und Mixer. (d) Mixer: Hochschnip
 (h) Mixer in der mittleren Stufe (hochgeschnippt, nicht ganz voll): Name der zweiten Modulkarte war minimal abgeschnitten; es müssen genau zwei ganze Karten zu sehen sein.
    Entwurf 1 zu (g), (g2) gezeigt (27.12., Bilder `next_keys_*`, `next_piano_dark`, `next_pads_*`; Code `keyboard::paint_housed`, `pads::metal_plate`), wartet auf
    Rückmeldung. (h) behoben: `housed::two_devices` bestimmt die mittlere Stufe des Mixers.
+(i) Wunsch Build 6: Tipp auf den Kopf einer Drum-Spur spielt das Sample bei jedem Tipp; die kleinen Pegel im Kopf auffrischen (Lampen) oder weglassen.
+   Eigene Identität (Name, Symbol, GPL sauber) steht für später in `ROADMAP.md`, Abschnitt 8.
+(j) Wunsch Build 6: Sends-Menü im Rack ist teils alt, teils neu: ans Gehäuse-Theme anpassen.
+(k) Wunsch Build 6: Blatt „New Track“ (+ TRACK) ans Gehäuse-Theme anpassen (gehört zu Punkt 5, Instrumentenauswahl von unten).
 Stand: (a) bis (d) sind im Code behoben und getestet (`Split::housed` legt zwischen den Stufen nach der aktuellen Höhe aus, `MixerState::home` ist
 die Höhe ohne Tasten, der Rahmen unten im Mixer läuft hinter den Transport), noch nicht in einer APK.
 

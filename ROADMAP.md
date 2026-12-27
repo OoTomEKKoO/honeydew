@@ -149,6 +149,11 @@ Der vierte Gehäuse-Build (eine Öffnungshöhe, zwölf massive Themes mit Theme-
 
 ## 8. Projekt und Veröffentlichung
 - Upstream-Änderungen von `daijro/honeydew` gezielt übernehmen (cherry-pick; Repo mit `add_repo` anhängen).
+- **Eigene Identität (Besitzer, 27.12.; dran, wenn die Modernisierung komplett durch ist):** sauber vom ursprünglichen Projekt (`daijro/honeydew`) abgrenzen, alles korrekt
+  nach GPL-3.0. Eigener Name, eigenes Symbol, eigene Texte und Farben, eigene Android-App-ID (dann eine neue App neben der alten: vorher Songs und Einstellungen
+  mitnehmen!), eigener Update-Weg statt des Upstream-Links. Bleiben muss: Lizenz GPL-3.0-or-later, alle Copyright-Hinweise und `THIRD_PARTY_NOTICES.md`, Sound-Credits,
+  gut sichtbar „basiert auf Honeydew von daijro“, Hinweis auf eigene Änderungen und Link zum vollständigen Quellcode. Vorher: Namen auf Verwechslung prüfen, keine
+  FL-Studio-Bezüge in der Werbung, Vorschläge für Namen und Symbole als Bilder.
 - Vor einer Veröffentlichung: GPL-Pflichten, Name/Branding prüfen (siehe `CLAUDE.md`), FL-Mobile-Kompatibilität der Songs prüfen.
 - Später: **Desktop-/DeX-Modus** (L, E1): Tastenkürzel, Hover, Mausrad, Rechtsklick-Menüs, dichtere Skalierung.
 

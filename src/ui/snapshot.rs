@@ -2867,6 +2867,14 @@ fn step_sequencer(pages: &[(&str, crate::ui::step_seq::deck::Page)]) {
         let mut view = crate::ui::step_seq::StepSeqView::default();
         (view.lane, view.clip, view.selected) = (lane, Some(id), 2);
         (view.deck.on, view.deck.page) = (true, page);
+        view.levels = vec![
+            [0.7, 0.6],
+            [0.3, 0.25],
+            [1.1, 0.9],
+            [0.0; 2],
+            [0.0; 2],
+            [0.1; 2],
+        ];
         // A kit as people have it: samples of their own with long names, two of one kind, one from a named folder.
         let mut kit = crate::song::DrumKit::default();
         for (folder, sample) in [
@@ -2935,6 +2943,12 @@ fn step_sequencer(pages: &[(&str, crate::ui::step_seq::deck::Page)]) {
                 _ => Vec::new(),
             };
             let out = rig.full_frame(events, &mut |ui, cx| {
+                let mut theme = cx.theme.clone();
+                theme.options.roomy_menus = true;
+                let cx = &crate::ui::UiCtx {
+                    theme: &theme,
+                    m: cx.m,
+                };
                 let mut child = ui.new_child(egui::UiBuilder::new().max_rect(area));
                 crate::ui::contrast::begin(cx.theme);
                 let _ = view.show(&mut child, cx, &song, 1, &kit);

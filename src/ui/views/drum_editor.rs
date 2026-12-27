@@ -381,10 +381,14 @@ pub fn show(state: &mut State, ui: &mut egui::Ui, app: &mut AppCtx, channel: usi
         app.settings.grid_size = state.grid.snap.size;
         shown
     };
-    // A row made current in the view (a header's touch) sounds its pad; not a row a removal left past the kit.
+    // A row made current in the view sounds its pad, and so does every tap on a header; not a row a removal left past the
+    // kit.
     let now = ui.input(|i| i.time);
     let current = row(state);
-    if current != was && was < kit.slots.len() {
+    let view = eframe::egui::Id::new(if steps { "step_seq" } else { "drum_grid" });
+    let header = (ui.ctx()).read_response(view.with(("row", current)));
+    let tapped = header.is_some_and(|h| h.clicked());
+    if (current != was && was < kit.slots.len()) || (tapped && current < kit.slots.len()) {
         audition(
             &mut state.pads,
             app.audio,
