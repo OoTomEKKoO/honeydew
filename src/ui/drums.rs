@@ -881,8 +881,9 @@ pub(crate) struct Played {
     strength: f32,
 }
 
-/// How far the light reaches to either side, in U; how long, in seconds, it takes to fade once the sound is over.
-const PLAYED_REACH: f32 = 0.13;
+/// How far the light reaches ahead of the sound and how far it trails behind it, in U; how long, in seconds, it takes to
+/// fade once the sound is over.
+const PLAYED_REACH: [f32; 2] = [0.2, 0.75];
 const PLAYED_FADE: f64 = 0.3;
 
 impl Played {
@@ -913,7 +914,11 @@ impl Played {
 
     /// How brightly the sample glows at `x`, 0 … 1.
     pub(crate) fn light(self, x: f32, m: &Metrics) -> f32 {
-        self.strength * (1.0 - (self.x - x).abs() / m.u(PLAYED_REACH)).max(0.0)
+        let behind = self.x - x;
+        let reach = m.u(PLAYED_REACH[usize::from(behind > 0.0)]);
+        let near = (1.0 - behind.abs() / reach).max(0.0);
+        // Full where the sound is, and soft where it was.
+        self.strength * near * near.sqrt()
     }
 }
 
@@ -1115,17 +1120,17 @@ fn envelope(
         }
     }
     painter.add(fill);
-    painter.add(Shape::line(line, Stroke::new(m.t() * 0.8, white)));
+    painter.add(widgets::gear::wire(line, m.t() * 0.8, white));
     // A release of no time stands beside its place: a dotted line leads to it.
     if points[4].x > curve.release + 0.5 && curve.times[2] * curve.per_second < 1.0 {
         let from = pos2(curve.release, points[4].y);
-        let dots = Stroke::new(m.t() * 0.6, widgets::gear::ink(cx, 0.45));
-        painter.extend(Shape::dashed_line(
-            &[from, points[4]],
-            dots,
-            m.u(0.1),
-            m.u(0.1),
-        ));
+        let (way, dash) = (points[4].x - from.x, m.u(0.1));
+        let dot = |i: usize| {
+            let x = from.x + 2.0 * i as f32 * dash;
+            let ends = vec![pos2(x, from.y), pos2((x + dash).min(points[4].x), from.y)];
+            widgets::gear::wire(ends, m.t() * 0.6, widgets::gear::ink(cx, 0.45))
+        };
+        painter.extend((0..(0.5 * way / dash).ceil() as usize).map(dot));
     }
     let recent = recent_point(ui, id);
     let lit = |k: usize| recent.filter(|r| r.0 == k).map_or(0.0, |r| r.1);

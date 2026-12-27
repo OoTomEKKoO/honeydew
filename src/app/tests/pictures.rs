@@ -153,6 +153,17 @@ fn the_drum_editor_is_written_as_pictures() {
     });
 }
 
+/// The envelope in the sample window on a theme of light metal: its line stays white over any sound.
+#[test]
+fn the_drum_envelope_on_light_metal_is_a_picture() {
+    shot("app_drums_light", |r| {
+        r.app.settings.theme = 9;
+        r.app.theme = crate::theme::theme_by_id(9);
+        drums(r);
+        r.app.slots.drum_editor.step.deck.open = Some(true);
+    });
+}
+
 /// The drum editor in the keyboard's place (`clip_editor_below`): upright as high as its rows need, on its side beside
 /// its block all the same.
 #[test]

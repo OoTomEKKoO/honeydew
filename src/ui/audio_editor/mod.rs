@@ -2259,14 +2259,18 @@ fn curve(
     color: impl Fn(usize) -> Color32,
 ) {
     let at = |p: &Point| pos2(axis.x(p.tick.into()), f.point_y(p.value, max));
+    // Over the sound's bars it keeps its colour on a light theme too.
+    let line = |ends: [Pos2; 2], color: Color32| match crate::ui::contrast::on_light() {
+        true => painter.add(widgets::gear::wire(ends.to_vec(), width, color)),
+        false => painter.line_segment(ends, Stroke::new(width, color)),
+    };
     for (i, w) in pts.windows(2).enumerate() {
-        painter.line_segment([at(&w[0]), at(&w[1])], Stroke::new(width, color(i)));
+        line([at(&w[0]), at(&w[1])], color(i));
     }
     if let Some(last) = pts.last() {
         let a = at(last);
         if a.x < f.grid.right() {
-            let stroke = Stroke::new(width, color(pts.len() - 1));
-            painter.line_segment([a, pos2(f.grid.right(), a.y)], stroke);
+            line([a, pos2(f.grid.right(), a.y)], color(pts.len() - 1));
         }
     }
 }

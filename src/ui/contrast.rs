@@ -216,6 +216,16 @@ pub(crate) fn pass(ctx: &Context, theme: &Theme) {
 mod tests {
     use super::*;
 
+    /// A curve over a sound's bars stays as it is, whatever light runs through them.
+    #[test]
+    fn a_wire_is_no_sign() {
+        use eframe::egui::{Stroke, pos2};
+        let way = vec![pos2(0.0, 0.0), pos2(9.0, 5.0)];
+        let plain = Shape::line(way.clone(), Stroke::new(2.0, Color32::WHITE));
+        assert!(sign(&plain).is_some());
+        assert!(sign(&crate::ui::widgets::gear::wire(way, 2.0, Color32::WHITE)).is_none());
+    }
+
     #[test]
     fn light_signs_turn_dark_on_light_metal_only() {
         let ink = Color32::from_rgb(0x24, 0x26, 0x2a);

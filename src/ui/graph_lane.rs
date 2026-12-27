@@ -724,7 +724,7 @@ pub fn gear_wave(
         let x = span.min + ((from + i) as f32 + 0.5) * step;
         let share = ((x - rect.left()) / rect.width()).clamp(0.0, 1.0);
         let [through, light] = look(share).map(|v| v.clamp(0.0, 1.0));
-        let ink = gear::mix(ink, Color32::WHITE, 0.75 * light);
+        let ink = gear::mix(ink, Color32::WHITE, 0.92 * light);
         gear::wave_bar(&painter, (x, step), (cy, half * through), peak, ink);
     }
 }

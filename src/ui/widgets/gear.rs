@@ -523,6 +523,14 @@ pub fn wave_bar(
     painter.rect_filled(bar, if smooth { 0.0 } else { 0.25 * w }, ink);
 }
 
+/// A line in a window over something bright (a curve over a sound): it keeps its `color` on every theme. A plain stroke
+/// would turn dark on a light theme wherever [`crate::ui::contrast`] finds a bright bar under its middle, and flicker as
+/// the light of the playing sound runs through there.
+pub fn wire(points: Vec<Pos2>, width: f32, color: Color32) -> Shape {
+    let stroke = eframe::egui::epaint::PathStroke::new_uv(width, move |_, _| color);
+    Shape::line(points, stroke)
+}
+
 /// A small metal cap to take hold of.
 pub fn cap(painter: &Painter, cx: &UiCtx, rect: Rect) {
     let t = cx.m.t();
