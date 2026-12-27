@@ -385,7 +385,7 @@ fn flow_in(
         cards,
         add_module,
         sends,
-        bottom: y,
+        bottom: y + c.foot,
     }
 }
 
@@ -395,8 +395,10 @@ const RACK_W: f32 = 20.0;
 /// The column at the left of a housed rack on a phone on its side, in U of the screen's scale: the modules' signs and the rack's
 /// two keys, which an upright phone has in the rack's head.
 const COLUMN_W: f32 = 1.75;
-/// What one whole module needs in such a rack, in U: the rim, a gap and the card.
-const SIDE_ONE_U: f32 = crate::ui::split::ONE_U - HEADER_HOUSED - 0.5;
+/// What one whole module needs in such a rack, in U: the rim, a gap, the card and the sill.
+const SIDE_ONE_U: f32 = crate::ui::split::ONE_U - HEADER_HOUSED - 0.5 + SILL;
+/// The metal under its cards and its column, in U.
+const SILL: f32 = 0.2;
 
 /// The scale of a housed rack in the `area` over the plate of a phone on its side: one whole module fits (owner). Never
 /// larger than everything else, and no smaller than a finger can use.
@@ -494,6 +496,8 @@ pub fn card_gap(u: f32) -> f32 {
 /// The rack's frame, in device px: the header and its buttons.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Chrome {
+    /// The housing's sill under the cards, in px: a rack on its side has one, as its column does.
+    foot: f32,
     /// The rack covers the whole width: it is narrower than 20 U, or wider in a portrait window ([`rack_rect`]).
     pub full: bool,
     /// The header's and the card column's inset from each side: clamp(1.5 U − (20 U − R)/2, 0.5 U, 1.5 U).
@@ -524,6 +528,7 @@ impl Chrome {
         let seat = bar.with_min_x(bar.right() - housing::TAIL_W * u);
         let keys = widgets::gear::key_rects(seat.shrink(0.04 * u), &[1.0, 1.0]);
         Self {
+            foot: 0.0,
             full: true,
             margin: inner.left() - rack.left() + 0.07 * u,
             bar,
@@ -539,15 +544,15 @@ impl Chrome {
     fn standing(cards: Rect, column: Rect, m: &Metrics) -> Self {
         let (ppp, u) = (m.ppp(), m.u_px());
         let inner = housing::inner(cards / ppp, m) * ppp;
-        let bar = (column.with_min_y(inner.top()))
-            .with_max_y(column.bottom() - 0.16 * u)
-            .shrink2(vec2(0.0, 0.1 * u));
-        let bar =
-            Rect::from_x_y_ranges(bar.left() + 0.2 * u..=bar.right() - 0.02 * u, bar.y_range());
+        // Its troughs end where the cards' window does, above and below: one frame.
+        let foot = (SILL * u).round();
+        let x = (column.left() + 0.2 * u).round()..=(column.right() - 0.02 * u).round();
+        let bar = Rect::from_x_y_ranges(x, inner.top()..=column.bottom() - foot);
         let key = bar.width();
         let close = bar.with_min_y(bar.bottom() - key);
         let menu = close.translate(vec2(0.0, -key));
         Self {
+            foot,
             full: true,
             margin: inner.left() - cards.left() + 0.07 * u,
             bar,
@@ -580,6 +585,7 @@ impl Chrome {
             false => bar.with_min_x(menu.right()),
         };
         Self {
+            foot: 0.0,
             full,
             margin,
             bar,
@@ -2311,7 +2317,11 @@ impl RackPanel {
             (false, _) => Chrome::new(rack, u),
         };
         // What the housing leaves open for the cards.
-        let window = (housing::inner(rect, m)).with_min_y(chrome_of(rack).header_bottom / ppp);
+        let frame = chrome_of(rack);
+        let window = Rect::from_x_y_ranges(
+            housing::inner(rect, m).x_range(),
+            frame.header_bottom / ppp..=(rack.bottom() - frame.foot) / ppp,
+        );
         if housed {
             housing::body(ui.painter(), cx, whole / ppp);
             ui.painter().rect_filled(window, 0.0, contrast);
@@ -2656,6 +2666,11 @@ impl RackPanel {
             })
             .collect();
         if housed {
+            if window.bottom() < whole.bottom() / ppp {
+                // The sill lies over the cards that go on under it.
+                let sill = (whole / ppp).with_min_y(window.bottom());
+                housing::body(&ui.painter().with_clip_rect(sill), cx, whole / ppp);
+            }
             housing::edges(ui.painter(), cx, whole / ppp, window, false);
         }
         actions.close = self.chrome(ui, cx, rack, &channel.name, tops.len(), ink, contrast);
@@ -3981,7 +3996,10 @@ impl RackPanel {
         use widgets::gear;
         let (m, ppp) = (cx.m, cx.m.ppp());
         let (menu, close) = (c.menu / ppp, c.close.unwrap_or(c.menu) / ppp);
-        let seat = menu.union(close).expand(m.u(0.04));
+        let seat = match self.beside {
+            Some(_) => menu.union(close),
+            None => menu.union(close).expand(m.u(0.04)),
+        };
         gear::glass(ui.painter(), cx, seat, m.u(0.24));
         if self.beside.is_none() {
             let room = Rect::from_x_y_ranges(

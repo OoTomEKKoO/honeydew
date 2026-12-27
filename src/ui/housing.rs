@@ -273,20 +273,23 @@ pub(crate) fn edges(painter: &Painter, cx: &UiCtx, outer: Rect, window: Rect, he
     let mut path = outer_edge(outer.shrink(line / 2.0), o);
     path.remove(0);
     path.pop();
+    // One line from end to end, its flat part in short steps so that its light can change along it: single pieces would
+    // lie over each other at their ends and show as bright notches (owner).
+    let mut points = Vec::new();
     for pair in path.windows(2) {
         let (a, b) = (pair[0], pair[1]);
-        // The flat part in short steps, so that its light can change along it.
-        let steps = ((b.x - a.x) / m.u(1.5)).ceil().max(1.0) as usize;
-        for k in 0..steps {
-            let at = |k: usize| a.lerp(b, k as f32 / steps as f32);
-            let (p, q) = (at(k), at(k + 1));
-            let up = 1.0 - (p.y.max(q.y) - outer.top()) / o;
-            let share = (p.x.midpoint(q.x) - outer.left()) / outer.width().max(1.0);
-            let light = 150.0 * gear::sheen_at(share) * up.clamp(0.0, 1.0);
-            let ink = Color32::from_white_alpha(light as u8);
-            painter.line_segment([p, q], Stroke::new(line, ink));
-        }
+        let steps = ((b.x - a.x) / m.u(0.4)).ceil().max(1.0) as usize;
+        points.extend((0..steps).map(|k| a.lerp(b, k as f32 / steps as f32)));
     }
+    points.extend(path.last());
+    let light = move |_: Rect, p: Pos2| {
+        let up = 1.0 - (p.y - outer.top()) / o.max(1.0);
+        let share = (p.x - outer.left()) / outer.width().max(1.0);
+        let light = 150.0 * gear::sheen_at(share) * up.clamp(0.0, 1.0);
+        Color32::from_white_alpha(light as u8)
+    };
+    let stroke = eframe::egui::epaint::PathStroke::new_uv(line, light);
+    painter.add(eframe::egui::epaint::PathShape::line(points, stroke));
     if window.bottom() < outer.bottom() - 1.0 {
         // The lower lip of the window catches it too.
         let x = eframe::egui::Rangef::new(window.left() + r, window.right() - r);

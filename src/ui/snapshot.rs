@@ -161,7 +161,8 @@ impl Canvas {
         );
         for y in (min.y.floor() as usize)..(max.y.ceil() as usize).min(self.h) {
             for x in (min.x.floor() as usize)..(max.x.ceil() as usize).min(self.w) {
-                let c = pos2(x as f32 + 0.5, y as f32 + 0.5);
+                // A hair off the middle, so that a pixel on the seam of two triangles is in one of them, as on a GPU.
+                let c = pos2(x as f32 + 0.5013, y as f32 + 0.5007);
                 if c.x < clip.min.x || c.x >= clip.max.x || c.y < clip.min.y || c.y >= clip.max.y {
                     continue;
                 }
@@ -169,7 +170,7 @@ impl Canvas {
                     ((b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)) / area
                 };
                 let w = [edge(p[1], p[2]), edge(p[2], p[0]), edge(p[0], p[1])];
-                if w.iter().any(|w| *w < -1e-4) {
+                if w.iter().any(|w| *w < 0.0) {
                     continue;
                 }
                 let uv = pos2(

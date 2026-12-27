@@ -1486,11 +1486,11 @@ fn on_its_side_every_card_comes_from_below_and_goes_back() {
     assert_eq!(open.editor.right(), open.rack.left());
 }
 
-/// The owner's phone on its side in its real size (about 32 U wide, 14.7 U high: upright it is 14.7 U wide), with the song.
+/// The owner's phone on its side in its real size (about 37 U wide, 17 U high: five rows of steps, as the owner sees them), with the song.
 /// [`rig`]'s scale is held down by an upright screen's width and not by this one's, so `U` is 51 px here.
 fn phone_on_its_side() -> Rig {
     let mut r = rig();
-    r.screen = egui::vec2(1622.0, 750.0);
+    r.screen = egui::vec2(1870.0, 864.0);
     song(&mut r);
     r.app.song.play_loop = Some((0, 512));
     crate::ui::anim::enable(&r.ctx);
