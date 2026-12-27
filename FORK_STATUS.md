@@ -54,6 +54,10 @@ der Drum-Editor; kleine Slider der ganzen App: Striche dunkel (hell wie dunkel),
 mit Leuchtstrich in der Mitte.
 Dazu: Die Instrumentenauswahl ist noch Vollbild und im älteren Design. Sie soll als Blatt von unten kommen (Metallrahmen, Griffschlitz, Tasten in
 Mulden wie die anderen Menüs); die leuchtenden Kategorie-Symbole sind gut und bleiben. Offen: Clip-Menü auch von unten?
+Fehler aus dem ersten Test von Build 5 (für Build 6): (a) Mixer ganz offen, Transport-Block hochgeschoben: die Modul-Karten springen, werden
+skaliert und ploppen; der Block soll sich einfach darüber schieben, als lägen sie physisch dahinter. (b) Untere Kante der Modul-Mulden: beim
+MASTER schwarz, bei den anderen hell, beim Scrollen wechselt es; muss überall gleich sauber abschließen. (c) Schnelles Zuschnippen von ganz offen
+auf die kleinste Stufe springt unten bei Editor und Mixer. (d) Mixer: Hochschnippen etwas unflüssig.
 
 - Öffnungshöhe, Einrasten, Schließen, Drum-Editor: **passt** (nur Mixer siehe oben). Mixer-Griff gut; **Pegel der anderen Spuren hängen noch kurz, wenn man den MASTER-Fader bewegt**.
 - Modul öffnen aus dem Mixer passt. **Das alte Leuchten um das Modul im Fokus beim Rack-Scrollen kann weg.** Rack-Kopf passt.
