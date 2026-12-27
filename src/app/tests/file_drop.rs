@@ -86,6 +86,11 @@ fn dropped_audio_files_become_clips_on_the_audio_track_or_new_channels_one_undo_
     let ctx = rig.ctx.clone();
     rig.app.step(&ctx, Step::Undo, 0);
     assert_eq!(rig.app.song.channels.len(), 2);
+    // A sound with a colour of its own in the browser gives it to its new track.
+    drop_at(&mut rig, PLAY, &["Kick 01.wav"]);
+    let red = crate::theme::Tint::Red.hue();
+    assert_eq!(rig.app.song.channels[2].hue, red);
+    rig.app.step(&ctx, Step::Undo, 0);
     rig.app.step(&ctx, Step::Undo, 0);
     assert!(rig.app.song.channels[1].lanes[0].clips.is_empty());
 }

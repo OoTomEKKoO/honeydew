@@ -72,6 +72,15 @@ auf die kleinste Stufe springt unten bei Editor und Mixer. (d) Mixer: Hochschnip
    Eigene Identität (Name, Symbol, GPL sauber) steht für später in `ROADMAP.md`, Abschnitt 8.
 (j) Wunsch Build 6: Sends-Menü im Rack ist teils alt, teils neu: ans Gehäuse-Theme anpassen.
 (k) Wunsch Build 6: Blatt „New Track“ (+ TRACK) ans Gehäuse-Theme anpassen (gehört zu Punkt 5, Instrumentenauswahl von unten).
+(l) Wunsch Build 6: Automationsclips in der Playlist wirken dünn und unrealistisch; Kurve soll zum Gehäuse-Theme passen (Vorbild: Audioclips).
+(m) Wunsch Build 6: Was aus dem Browser in die Timeline gezogen wird (z. B. Audio), bekommt zuerst die Farbe, die sein Typ im Browser hat, statt einer zufälligen.
+(n) Fehler Build 5: Bei aufgeklapptem Spurkopf öffnet sich das Clip-Menü am Clip nicht (Vermutung: passt nicht ganz ins Bild). Muss immer aufgehen.
+(j2) „Add Module“ im Rack wie die Tasten der Sends (Metalltaste im Trog).
+(o) Wunsch Build 6: **Querformat:** Mixer, Browser, Editor und Rack brauchen ein einheitliches Verhalten: gleiche Richtung hinein und hinaus. Heute kommt der Browser von links und
+   verschwindet nach unten; Schließ-Animationen fehlen teilweise. Hochformat ist perfekt und bleibt.
+(p) Wunsch Build 6: Menüseiten PROJECT und SONGS (Einstellungen) haben noch kein Gehäuse-Theme.
+(q) Wunsch Build 6: Tab UPDATES im Menü entfällt, die App sucht auch nicht mehr nach Updates von daijro.
+(r) Fehler: Knopf HITS im Slice-Bereich des Audio-Editors hat kein haptisches Feedback.
 Stand: (a) bis (d) sind im Code behoben und getestet (`Split::housed` legt zwischen den Stufen nach der aktuellen Höhe aus, `MixerState::home` ist
 die Höhe ohne Tasten, der Rahmen unten im Mixer läuft hinter den Transport), noch nicht in einer APK.
 

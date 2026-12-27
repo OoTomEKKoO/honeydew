@@ -6401,7 +6401,7 @@ fn the_rack_is_written_as_pictures() {
     use crate::ui::rack::RackPanel;
     // Name, modules, folded ones, height in U, scroll in U, page and picture of the Sting.
     type Case = (&'static str, &'static [u16], &'static [usize], f32, f32);
-    let cases: [Case; 4] = [
+    let cases: [Case; 5] = [
         ("rack_full", &[1017, 1013, 16, 12], &[], 28.0, 0.0),
         ("rack_effects", &[1017, 1013, 16, 12, 8, 6], &[], 28.0, 27.4),
         (
@@ -6412,12 +6412,24 @@ fn the_rack_is_written_as_pictures() {
             0.0,
         ),
         ("rack_half", &[1013, 16], &[], 14.5, 0.0),
+        ("rack_sends", &[1013], &[0], 16.0, 0.0),
     ];
     for (name, types, folded, height, scroll) in cases {
         let m = Metrics::from_pixels_per_point(1.0, UI_SCALE_PERCENT);
         let u = m.u_px();
         let mut channel = Channel::new("Lead".into(), ChannelKind::Instrument, 0.055);
         channel.file.sends.push(Default::default());
+        if name == "rack_sends" {
+            channel.file.sends.push(crate::song::SendState {
+                target_channel_id: 3,
+                level: 0.4,
+                ..Default::default()
+            });
+            channel.file.midi_sends.push(crate::song::MidiSend {
+                target_channel_id: 5,
+                enabled: true,
+            });
+        }
         for &t in types {
             channel.rack.add(t);
         }

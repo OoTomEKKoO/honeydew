@@ -2458,13 +2458,17 @@ fn paint_overlay(
         b.x_range(),
         b.top() + m.u(NAME_H)..=b.bottom() - CONTENT_END_T * m.t(),
     );
-    let ink = Color32::from_white_alpha(70);
+    let housed = crate::ui::sheet::styled(cx);
+    let ink = Color32::from_white_alpha(if housed { 190 } else { 70 });
     for lane in &channel.lanes {
         if lane.kind != LaneKind::Automation || lane.target != Some(target) {
             continue;
         }
         for clip in &lane.clips {
-            automation(&inside, clip, area, axis, ink, m);
+            match housed {
+                true => curve(&inside, cx, clip, area, axis, ink),
+                false => automation(&inside, clip, area, axis, ink, m),
+            }
         }
     }
 }
@@ -2645,7 +2649,10 @@ fn paint_clip(
         notes(&painter, clip, steps, area, axis, ink, m);
         let tone = if automation_lane { 1.0 } else { CURVE_TINT };
         let ink = sample(&stops, if dim { 0.0 } else { tone }).to_color32();
-        automation(&painter, clip, area, axis, ink, m);
+        match bars {
+            true => curve(&painter, cx, clip, area, axis, ink),
+            false => automation(&painter, clip, area, axis, ink, m),
+        }
         if let Some(wave) = wave {
             waveform(&painter, clip, wave, area, axis, ink, (m, bars));
         }
@@ -3122,6 +3129,111 @@ fn automation(
             }
             fill(x0, pts.get(j + 1).map_or(x0 + px, |p| x(at + p.0)), v);
         }
+    }
+}
+
+/// The app's look for an automation clip (owner, 27.12.), next to the sound of an audio clip: the same bars, standing on
+/// the content's time, up to the value they have there, and along their tops the curve itself, a lit line in a dark
+/// groove with a small stud at each point that stands clear of its neighbours. A value holds up to the next point, as it
+/// is played; points close together (a drawn curve's steps) join to one line.
+fn curve(painter: &Painter, cx: &UiCtx, clip: &Clip, area: Rect, axis: TimeAxis, ink: Color32) {
+    let m = cx.m;
+    let pts: Vec<(f64, f32)> = (clip.events.iter())
+        .filter_map(|e| match *e {
+            Event::Automation { pos, value, .. } => Some((f64::from(pos), value.clamp(0.0, 1.0))),
+            _ => None,
+        })
+        .collect();
+    let (Some(lp), Some(&(_, last))) = (clip.loop_ticks(), pts.last()) else {
+        return;
+    };
+    let step = m.u(gear::WAVE_STEP);
+    let ticks = |x: f32| f64::from(x / axis.beat_w) * f64::from(PPQ);
+    if lp < ticks(1.0 / m.ppp()) * (pts.len() as f64 / MAX_PLAYS_A_PIXEL).max(1.0) {
+        return;
+    }
+    let start = f64::from(clip.start_tick);
+    let base = start - (clip.offset_beats * f64::from(PPQ)).rem_euclid(lp);
+    let seen = painter.clip_rect();
+    let from = axis.tick(seen.left()).max(start);
+    let to = axis.tick(seen.right()).min(end_tick(clip));
+    if from >= to {
+        return;
+    }
+    let t = m.t();
+    let area = area.with_max_y(area.bottom() + (CONTENT_END_T - 2.0) * t);
+    let y = |v: f32| area.bottom() - 2.0 * t - v * (area.height() - 5.0 * t);
+    // The value at content tick `at`, and how the points around it join.
+    let near = ticks(m.u(0.3));
+    let value = |at: f64| match pts.partition_point(|p| p.0 <= at) {
+        0 => last,
+        i => match pts.get(i) {
+            Some(&(b, w)) if b - pts[i - 1].0 <= near => {
+                let (a, v) = pts[i - 1];
+                v + (w - v) * ((at - a) / (b - a).max(1e-9)) as f32
+            }
+            _ => pts[i - 1].1,
+        },
+    };
+    let (lo, hi) = (seen.left() - 2.0 * step, seen.right() + 2.0 * step);
+    let passes =
+        ((from - base) / lp).floor().max(0.0) as u64..((to - base) / lp).ceil().max(0.0) as u64;
+    let mut line: Vec<Pos2> = Vec::new();
+    let mut studs: Vec<Pos2> = Vec::new();
+    for k in passes {
+        let at = base + k as f64 * lp;
+        let origin = axis.x(at);
+        let end = axis.x((at + lp).min(end_tick(clip)));
+        // The bars.
+        let mut i = ((lo.max(axis.x(start)) - origin) / step).floor().max(0.0);
+        loop {
+            let x = origin + (i + 0.5) * step;
+            i += 1.0;
+            if x > end.min(hi) {
+                break;
+            }
+            let v = value(ticks(x - origin));
+            let foot = area.bottom() - 0.5 * t;
+            let bar = Rect::from_x_y_ranges(x - 0.32 * step..=x + 0.32 * step, y(v)..=foot);
+            painter.rect_filled(bar, 0.16 * step, ink.gamma_multiply(0.34));
+        }
+        // The line: the value at the pass's start, then each point, with a corner where a value was held.
+        line.push(pos2(origin, y(value(0.0))));
+        let first = pts.partition_point(|p| at + p.0 < from).saturating_sub(1);
+        let mut old = None;
+        for (j, &(pos, v)) in pts.iter().enumerate().skip(first) {
+            let x = axis.x(at + pos);
+            if x > end + 0.5 || x > hi + axis.beat_w {
+                break;
+            }
+            let gap = j.checked_sub(1).map(|j| pos - pts[j].0);
+            // Nothing is held before a point on the pass's start.
+            let gap = gap.or((pos == 0.0).then_some(0.0));
+            if gap.is_none_or(|g| g > near) {
+                let held = j.checked_sub(1).map_or(last, |j| pts[j].1);
+                line.push(pos2(x, y(held)));
+            }
+            line.push(pos2(x, y(v)));
+            let clear = pts.get(j + 1).is_none_or(|n| n.0 - pos > near) && pos < lp;
+            if clear && old.is_none_or(|o: f32| x - o > m.u(0.4)) {
+                studs.push(pos2(x, y(v)));
+                old = Some(x);
+            }
+        }
+        line.push(pos2(end, y(value(ticks(end - origin).min(lp)))));
+    }
+    line.dedup_by(|a, b| a.distance(*b) < 0.25);
+    let groove = Stroke::new(3.6 * t, Color32::from_black_alpha(120));
+    painter.add(egui::Shape::line(line.clone(), groove));
+    painter.add(egui::Shape::line(line, Stroke::new(1.7 * t, ink)));
+    for at in studs {
+        painter.circle_filled(at, 2.7 * t, Color32::from_black_alpha(150));
+        painter.circle_filled(at, 2.0 * t, ink);
+        painter.circle_filled(
+            at - Vec2::splat(0.5 * t),
+            0.7 * t,
+            Color32::from_white_alpha(120),
+        );
     }
 }
 
@@ -4003,8 +4115,8 @@ impl FloatingRow {
             self.view = Some(view);
         }
         self.track(view, sel.as_ref().map(|s| s.rect), press, release);
-        let (c, m) = (&cx.theme.colors, cx.m);
-        let size = vec2(m.u(ROW_SLOT) * labels.len() as f32, m.u(ROW_B));
+        let m = cx.m;
+        let mut size = vec2(m.u(ROW_SLOT) * labels.len() as f32, m.u(ROW_B));
         let px = 1.0 / m.ppp();
         // The metal frame round the keys keeps off the grid's edge too.
         let frame = if crate::ui::sheet::styled(cx) {
@@ -4013,11 +4125,48 @@ impl FloatingRow {
             0.0
         };
         let margin = m.u(ROW_M + frame);
-        let room = view.grid.shrink2(vec2(m.u(1.4 * frame), 0.0));
+        let mut room = view.grid.shrink2(vec2(m.u(1.4 * frame), 0.0));
+        // Beside open track heads the grid can be too narrow for the row: then it lies over the heads too, in a layer of
+        // its own above them.
+        let over = crate::ui::sheet::styled(cx) && room.width() < size.x + 2.0 * margin;
+        if over {
+            let screen = ui.ctx().content_rect().shrink2(vec2(m.u(1.4 * frame), 0.0));
+            room = room.with_min_x(screen.left()).with_max_x(screen.right());
+            // A window narrower still gets narrower keys.
+            size.x = size.x.min(room.width() - 2.0 * margin - px);
+        }
         let was = self.drawn.is_some();
         self.drawn = (self.anchor.zip(sel))
+            .filter(|_| !(over && self.covered))
             .and_then(|(finger, sel)| place_row(&sel, finger, room, size, margin, px));
         let row = self.drawn?;
+        if over {
+            return egui::Area::new(Id::new((id, "over heads")))
+                .order(egui::Order::Middle)
+                .fixed_pos(row.min)
+                .constrain(false)
+                .fade_in(false)
+                .show(ui.ctx(), |ui| {
+                    ui.allocate_exact_size(row.size(), Sense::hover());
+                    self.paint(ui, id, row, was, labels, cx)
+                })
+                .inner;
+        }
+        self.paint(ui, id, row, was, labels, cx)
+    }
+
+    /// The row's card and keys in `row`; it showed in the last frame (`was`). As [`Self::show`].
+    fn paint(
+        &mut self,
+        ui: &mut egui::Ui,
+        id: &'static str,
+        row: Rect,
+        was: bool,
+        labels: &[&str],
+        cx: &UiCtx,
+    ) -> Option<(usize, Pos2)> {
+        let (c, m) = (&cx.theme.colors, cx.m);
+        let px = 1.0 / m.ppp();
         // The pop-in: shown from hidden, every circle's radius is scaled by 1.0515·sin(1.885·(1 − a)), a ← 0.6·a per
         // frame (per 60 Hz frame of input time, as the editors' pops), 0 below 0.01. Input never waits for it.
         let now = ui.input(|i| i.time);
@@ -4043,10 +4192,11 @@ impl FloatingRow {
                 .rect_filled(card, m.u(ROW_CORNER) * scale, fill);
         }
         let mut clicked = None;
+        let wide = row.width() / labels.len() as f32;
         for (i, &label) in labels.iter().enumerate() {
             let slot = Rect::from_min_size(
-                row.min + vec2(m.u(ROW_SLOT) * i as f32, 0.0),
-                vec2(m.u(ROW_SLOT), row.height()),
+                row.min + vec2(wide * i as f32, 0.0),
+                vec2(wide, row.height()),
             );
             let center = slot.center();
             let response = ui.interact(slot, Id::new((id, i)), Sense::click_and_drag());

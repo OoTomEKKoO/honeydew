@@ -1277,3 +1277,77 @@ fn the_pads_are_part_of_the_housing() {
     struck("next_pads_dark", 9, (1, false), vec2(0.4, 0.3));
     struck("next_pads_light", 10, (1, false), vec2(0.4, 0.3));
 }
+
+/// Automation in the playlist, drawn, stepped and over notes; and a clip's keys beside open track heads, where the grid is
+/// narrower than their row: they lie over the heads and work.
+#[test]
+fn automation_clips_and_a_clips_keys_beside_open_heads() {
+    use crate::song::{AutomationTarget, Lane, LaneKind};
+    let mut r = rig();
+    song(&mut r);
+    let settle = |r: &mut Rig| (0..40).for_each(|_| r.frame(vec![]));
+    let point = |pos, value| Event::Automation {
+        pos,
+        value,
+        control: true,
+    };
+    let sweep = (0..=64).map(|i| {
+        let x = i as f32 / 64.0;
+        point(i * 16, 0.5 - 0.45 * (x * 9.0).cos() * (1.0 - 0.5 * x))
+    });
+    let steps = [(0, 0.2), (128, 0.8), (256, 0.45), (512, 1.0), (768, 0.1)];
+    let steps = steps.map(|(pos, v)| point(pos, v)).to_vec();
+    for (c, events, label) in [
+        (2, sweep.collect::<Vec<_>>(), "Cutoff"),
+        (3, steps, "Volume"),
+    ] {
+        let mut lane = Lane::new(LaneKind::Automation);
+        lane.label = label.into();
+        lane.target = Some(AutomationTarget {
+            instance_id: 0,
+            param: 0,
+        });
+        lane.add_clip(0, 8.0).events = events;
+        r.app.song.channels[c].lanes.push(lane);
+    }
+    settle(&mut r);
+    picture(&mut r, "next_automation");
+}
+
+/// On a phone, whose width is 14 or 15 U, a clip's keys show beside open track heads too, where the grid is narrower than
+/// their row: they lie over the heads, and work.
+#[test]
+fn a_clips_keys_show_beside_open_heads() {
+    for (width, picture_of) in [(392.0, Some("next_clip_heads")), (330.0, None)] {
+        let mut r = rig();
+        r.screen = egui::vec2(width, 850.0);
+        song(&mut r);
+        let settle = |r: &mut Rig| (0..40).for_each(|_| r.frame(vec![]));
+        r.app.main_screen.column = (1.0, 1.0);
+        settle(&mut r);
+        let id = egui::Id::new(("clip", 2usize, 0usize, 1));
+        let clip = r.ctx.read_response(id).expect("the clip").rect;
+        let at = pos2(clip.left() + 40.0, clip.center().y);
+        r.click(at);
+        settle(&mut r);
+        let key = |r: &Rig, i: usize| {
+            let key = r.ctx.read_response(egui::Id::new(("clip_button", i)));
+            key.expect("the clip's keys show").rect
+        };
+        let (first, last) = (key(&r, 0), key(&r, 5));
+        assert!(
+            first.left() >= 0.0 && last.right() <= width,
+            "{first:?} {last:?}"
+        );
+        assert!(first.left() < clip.left(), "over the heads");
+        r.click(key(&r, 1).center());
+        settle(&mut r);
+        let clips = r.app.song.channels[2].lanes[0].clips.len();
+        assert_eq!(clips, 2, "Duplicate");
+        if let Some(name) = picture_of {
+            r.click(at);
+            settle(&mut r);
+            picture(&mut r, name);
+        }
+    }
+}

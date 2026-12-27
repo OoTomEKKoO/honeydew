@@ -3,9 +3,7 @@
 //! `SAMPLES` and `AUDIO`, and a line that opens the list of the instrument plugins. On a wide window the groups stand in
 //! two halves.
 
-use eframe::egui::{
-    self, Align2, Area, Color32, CornerRadius, Id, LayerId, Order, Rect, Sense, pos2, vec2,
-};
+use eframe::egui::{self, Align2, Area, Color32, Id, LayerId, Order, Rect, Sense, pos2, vec2};
 
 use crate::icons::{IconId, draw_icon};
 use crate::plugins::{self, PluginKind};
@@ -13,6 +11,8 @@ use crate::song::plugin::intern;
 use crate::song::{ChannelKind, SynthKind};
 use crate::theme::Tint;
 use crate::ui::popup::{self, PopupItem, PopupResult};
+use crate::ui::rack::glyph;
+use crate::ui::sheet;
 use crate::ui::widgets::gear;
 use crate::ui::{UiCtx, anim};
 
@@ -239,8 +239,9 @@ pub fn show(ctx: &egui::Context, id: Id, cx: &UiCtx) -> PopupResult<AddChannelPi
     );
     let ink = cx.theme.colors.background.to_color32();
     let dim = anim::dim(ink, anim::DIM_ALPHA * rise);
-    ctx.layer_painter(LayerId::new(Order::Foreground, id))
-        .rect_filled(screen, 0.0, dim);
+    let layer = LayerId::new(Order::Foreground, id);
+    ctx.layer_painter(layer).rect_filled(screen, 0.0, dim);
+    crate::ui::leaving::shown(ctx, layer, rect, dim, 1);
     Area::new(id)
         .order(Order::Foreground)
         .fixed_pos(rect.min)
@@ -251,17 +252,7 @@ pub fn show(ctx: &egui::Context, id: Id, cx: &UiCtx) -> PopupResult<AddChannelPi
             ui.allocate_exact_size(rect.size(), Sense::hover());
             ui.interact(rect, id.with("sheet"), Sense::click());
             let painter = ui.painter().clone();
-            let round = m.u(0.55) as u8;
-            let radius = CornerRadius {
-                nw: round,
-                ne: round,
-                sw: 0,
-                se: 0,
-            };
-            painter.rect_filled(rect, radius, gear::shade(cx, 0.03));
-            let line = egui::Stroke::new(m.t() * 0.5, gear::ink(cx, 0.16));
-            painter.rect_stroke(rect, radius, line, egui::StrokeKind::Inside);
-
+            sheet::metal_face(&painter, cx, rect);
             // The head: the grip and the name; a pull down on it closes the sheet.
             let head = rect.with_max_y(rect.top() + u(TITLE_H));
             let grab = ui.interact(head, id.with("head"), Sense::click_and_drag());
@@ -273,25 +264,13 @@ pub fn show(ctx: &egui::Context, id: Id, cx: &UiCtx) -> PopupResult<AddChannelPi
                 result.close |= pull > m.u(PULL);
                 ui.data_mut(|d| d.remove::<f32>(pulled));
             }
-            let grip = Rect::from_center_size(
-                pos2(rect.center().x, rect.top() + u(0.28)),
-                vec2(m.u(1.3), m.u(0.1)),
-            );
-            painter.rect_filled(grip, grip.height() / 2.0, gear::ink(cx, 0.4));
+            sheet::grip(&painter, cx, rect);
             let edge = u(EDGE);
-            let title = head
-                .with_min_y(head.top() + u(0.5))
-                .shrink2(vec2(edge, 0.0));
-            let name = gear::ink(cx, 0.95);
-            gear::label(
-                &painter,
-                cx,
-                title,
-                Align2::LEFT_CENTER,
-                "NEW TRACK",
-                11,
-                name,
-            );
+            let named = sheet::Head {
+                title: "NEW TRACK",
+                ..Default::default()
+            };
+            result.close |= sheet::title(ui, cx, id, head, named);
 
             let body = rect.with_min_y(head.bottom()).shrink2(vec2(edge, 0.0));
             let (one, two) = match halves {
@@ -303,7 +282,7 @@ pub fn show(ctx: &egui::Context, id: Id, cx: &UiCtx) -> PopupResult<AddChannelPi
                 let mut y = room.top();
                 for group in groups {
                     let head = Rect::from_x_y_ranges(room.x_range(), y..=y + u(HEAD_H));
-                    let quiet = gear::ink(cx, 0.55);
+                    let quiet = gear::engraved(cx, 0.6);
                     gear::label(
                         &painter,
                         cx,
@@ -314,14 +293,29 @@ pub fn show(ctx: &egui::Context, id: Id, cx: &UiCtx) -> PopupResult<AddChannelPi
                         quiet,
                     );
                     y = head.bottom();
-                    let w = (room.width() - gap * (COLUMNS - 1) as f32) / COLUMNS as f32;
+                    // The keys of a group lie in one trough; blank plates close the places left over.
+                    let rows = group.keys.len().div_ceil(COLUMNS);
+                    let trough = Rect::from_x_y_ranges(
+                        room.x_range(),
+                        y..=y + rows as f32 * u(KEY_H + GAP) - gap * 0.4,
+                    );
+                    gear::glass(&painter, cx, trough, m.u(0.22));
+                    let seat = trough.shrink(m.u(0.09));
+                    let gap = m.u(0.07);
+                    let w = (seat.width() - gap * (COLUMNS - 1) as f32) / COLUMNS as f32;
+                    let h = (seat.height() - gap * (rows - 1) as f32) / rows as f32;
+                    let place = |i: usize| {
+                        let (c, r) = ((i % COLUMNS) as f32, (i / COLUMNS) as f32);
+                        let at = seat.min + vec2(c * (w + gap), r * (h + gap));
+                        Rect::from_min_size(at, vec2(w, h))
+                    };
+                    for i in group.keys.len()..rows * COLUMNS {
+                        let mut blank = painter.clone();
+                        blank.multiply_opacity(0.45);
+                        gear::seated(&blank, cx, place(i), false);
+                    }
                     for (i, key) in group.keys.iter().enumerate() {
-                        let at = vec2(
-                            (i % COLUMNS) as f32 * (w + gap),
-                            (i / COLUMNS) as f32 * u(KEY_H + GAP),
-                        );
-                        let key_rect =
-                            Rect::from_min_size(pos2(room.left(), y) + at, vec2(w, u(KEY_H)));
+                        let key_rect = place(i);
                         if add_key(
                             ui,
                             cx,
@@ -334,7 +328,7 @@ pub fn show(ctx: &egui::Context, id: Id, cx: &UiCtx) -> PopupResult<AddChannelPi
                             result.close = true;
                         }
                     }
-                    y += group.keys.len().div_ceil(COLUMNS) as f32 * u(KEY_H + GAP);
+                    y += rows as f32 * u(KEY_H + GAP);
                 }
                 y
             };
@@ -353,9 +347,11 @@ pub fn show(ctx: &egui::Context, id: Id, cx: &UiCtx) -> PopupResult<AddChannelPi
             let seat = Rect::from_x_y_ranges(room.x_range(), y + gap..=y + gap + u(PLUGINS_H));
             let line =
                 crate::ui::focus::interact(ui, seat, id.with("plugins line"), Sense::click());
-            gear::glass(&painter, cx, seat, m.u(0.2));
+            gear::glass(&painter, cx, seat, m.u(0.22));
+            let cap = seat.shrink(m.u(0.09));
+            gear::seated(&painter, cx, cap, line.is_pointer_button_down_on());
             let text = seat.shrink2(vec2(m.u(0.4), 0.0));
-            let strong = gear::ink(cx, 0.85);
+            let strong = gear::engraved(cx, 0.92);
             gear::label(
                 &painter,
                 cx,
@@ -366,7 +362,7 @@ pub fn show(ctx: &egui::Context, id: Id, cx: &UiCtx) -> PopupResult<AddChannelPi
                 strong,
             );
             let count = format!("{} installed  ›", plugin_items().len() - 1);
-            let quiet = gear::ink(cx, 0.6);
+            let quiet = gear::engraved(cx, 0.6);
             gear::label(&painter, cx, text, Align2::RIGHT_CENTER, &count, 8, quiet);
             if line.clicked() {
                 crate::haptics::fine(ui.ctx());
@@ -387,7 +383,7 @@ fn add_key(
     cx: &UiCtx,
     id: Id,
     rect: Rect,
-    &(_, name, word, icon): &Key,
+    &(kind, name, word, icon): &Key,
     light: Color32,
 ) -> bool {
     let m = cx.m;
@@ -396,16 +392,28 @@ fn add_key(
     crate::haptics::pressed(ui.ctx(), &key, crate::haptics::Kind::Confirm);
     let painter = ui.painter();
     let down = key.is_pointer_button_down_on();
-    let face = if down { rect.shrink(m.u(0.04)) } else { rect };
-    gear::raised(painter, cx, face, None);
-    if down {
-        painter.rect_filled(face, m.u(0.18), light.gamma_multiply(0.18));
+    gear::seated(painter, cx, rect, down);
+    let face = rect;
+    // Its symbol shines in a small window of its own.
+    let side = (0.74 * face.height()).min(0.27 * face.width());
+    let window = Rect::from_center_size(
+        pos2(
+            face.left() + 0.13 * face.height() + side / 2.0,
+            face.center().y,
+        ),
+        vec2(side, side),
+    );
+    gear::glass(painter, cx, window, m.u(0.12));
+    match kind {
+        ChannelKind::Synth(kind) => {
+            let sign = glyph::sign(kind.type_id(), None);
+            glyph::paint_in(painter, cx, (window, 0.74 * side), sign, light);
+        }
+        _ => draw_icon(painter, window, icon, light, 0.72, m),
     }
-    let seat = face.with_max_x(face.left() + (0.27 * face.width()).min(m.u(1.5)));
-    let glyph = Rect::from_center_size(seat.center(), vec2(1.0, 1.0) * m.u(1.2).min(seat.width()));
-    draw_icon(painter, glyph, icon, light, 0.8, m);
+    let seat = window.expand2(vec2(m.u(0.16), 0.0));
     let text = face.with_min_x(seat.right()).shrink2(vec2(m.u(0.06), 0.0));
-    let (strong, quiet) = (gear::ink(cx, 0.95), gear::ink(cx, 0.55));
+    let (strong, quiet) = (gear::engraved(cx, 0.95), gear::engraved(cx, 0.6));
     let left = Align2::LEFT_CENTER;
     if word.is_empty() {
         gear::label(painter, cx, text, left, name, 9, strong);

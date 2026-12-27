@@ -2524,7 +2524,15 @@ impl RackPanel {
             self.input(ui, cx, &row, channel, &mut actions);
         }
         let add = f.add_module / ppp;
-        add_row(ui, cx, add, "Add Module", ink);
+        let id = ui.id().with("add module");
+        add_key(
+            ui,
+            cx,
+            add.expand2(vec2(cx.m.u(0.25), 0.0)),
+            id,
+            "Add Module",
+            ink,
+        );
         if ui
             .interact(add, ui.id().with("add module"), Sense::click())
             .clicked()
@@ -2808,7 +2816,14 @@ impl RackPanel {
         actions: &mut RackActions,
     ) {
         let m = cx.m;
-        let (ppp, text) = (m.ppp(), cx.theme.colors.text.to_color32());
+        let ppp = m.ppp();
+        // Everything the section holds stands on one plate in the rack's window, its rows parted by joints.
+        let feet = [Some(f.add), f.midi_add, f.disconnected];
+        let foot = (feet.into_iter().flatten()).fold(f.header.bottom(), |y, r| y.max(r.bottom()));
+        let plate = f.header.with_max_y(foot) / ppp;
+        let plate = plate.expand2(vec2(0.0, m.u(0.08)));
+        widgets::gear::front(ui.painter(), cx, plate, m.u(CARD_CORNER));
+        let text = widgets::gear::engraved(cx, 0.9);
         let header = f.header / ppp;
         let (icon, label) = header.split_left_right_at_x(header.left() + header.width() / 10.0);
         draw_icon(ui.painter(), icon, IconId::Routing, text, 1.0, m);
@@ -2917,12 +2932,12 @@ impl RackPanel {
         }
         self.midi_sends(ui, cx, f, channel, ink, actions);
         let add = f.add / ppp;
-        add_row(ui, cx, add, "Add Send", ink);
+        add_key(ui, cx, add, base.with("add"), "Add Send", ink);
         if ui.interact(add, base.with("add"), Sense::click()).clicked() {
             self.send_menu = Some((None, add.center()));
         }
         if let Some(add) = f.midi_add.map(|r| r / ppp) {
-            add_row(ui, cx, add, "Add MIDI Send", ink);
+            add_key(ui, cx, add, base.with("add midi"), "Add MIDI Send", ink);
             if ui
                 .interact(add, base.with("add midi"), Sense::click())
                 .clicked()
@@ -4649,36 +4664,33 @@ fn input_row(ui: &mut Ui, cx: &UiCtx, r: &InputRow) -> InputClicks {
     }
 }
 
-/// Draws an `Add Module` / `Add Send` row, whose whole rect is the button: a sunk key with a plus in the channel's colour
-/// `ink` and the text (10 pt).
-fn add_row(ui: &Ui, cx: &UiCtx, row: Rect, text: &str, ink: Color32) {
+/// A key of the rack that adds something, in `row` (`Add Module`, `Add Send`): a metal cap in a trough, with a plus in `ink` and `text` engraved.
+fn add_key(ui: &Ui, cx: &UiCtx, row: Rect, id: Id, text: &str, ink: Color32) {
     let m = cx.m;
     let painter = ui.painter();
-    let quiet = widgets::gear::ink(cx, 0.72);
-    let galley = painter.layout_no_wrap(text.to_owned(), m.font_id(FontSize::Pt10), quiet);
-    let key = row.shrink2(vec2(0.0, m.u(0.08)));
-    widgets::gear::glass(painter, cx, key, m.u(CARD_CORNER));
-    let arm = m.u(0.28);
-    let left = row.center().x - (2.0 * arm + m.u(0.5) + galley.size().x) / 2.0;
+    let trough = row.shrink2(vec2(m.u(0.25), m.u(0.14)));
+    widgets::gear::glass(painter, cx, trough, m.u(0.22));
+    let down = (ui.ctx().read_response(id)).is_some_and(|r| r.is_pointer_button_down_on());
+    widgets::gear::seated(painter, cx, trough.shrink(m.u(0.09)), down);
+    let word = widgets::gear::engraved(cx, 0.9);
+    let galley = painter.layout_no_wrap(text.to_owned(), m.font_id(FontSize::Pt10), word);
+    let arm = m.u(0.22);
+    let left = row.center().x - (2.0 * arm + m.u(0.4) + galley.size().x) / 2.0;
     let c = pos2(left + arm, row.center().y);
     let stroke = Stroke::new(m.t(), ink);
     painter.line_segment([c - vec2(arm, 0.0), c + vec2(arm, 0.0)], stroke);
     painter.line_segment([c - vec2(0.0, arm), c + vec2(0.0, arm)], stroke);
-    let text_at = pos2(c.x + arm + m.u(0.5), c.y - galley.size().y / 2.0);
-    painter.galley(text_at, galley, quiet);
+    let at = pos2(c.x + arm + m.u(0.4), c.y - galley.size().y / 2.0);
+    painter.galley(at, galley, word);
 }
 
-/// A send row in `row`: its plate, and the rects of its pill toggle (1.5 U), swap icon (2 U),
+/// A send row in `row`: the joint over it, and the rects of its pill toggle (1.5 U), swap icon (2 U),
 /// target name and level slider (flex 1 each) and remove icon (2 U).
 fn send_row(ui: &Ui, cx: &UiCtx, row: Rect) -> [Rect; 5] {
     let m = cx.m;
     let ppp = m.ppp();
-    widgets::gear::plate(
-        ui.painter(),
-        cx,
-        row.shrink2(vec2(0.0, m.u(0.06))),
-        m.u(CARD_CORNER),
-    );
+    // The joint that parts it from what stands above.
+    widgets::gear::joint(ui.painter(), cx, row.x_range().shrink(m.u(0.3)), row.top());
     let items = Node::hstack([
         Node::leaf(0).w(Size::U(1.5)),
         Node::leaf(1).w(Size::U(2.0)),
@@ -4686,12 +4698,17 @@ fn send_row(ui: &Ui, cx: &UiCtx, row: Rect) -> [Rect; 5] {
         Node::leaf(3),
         Node::leaf(4).w(Size::U(2.0)),
     ]);
-    let rects = layout::layout(&items, row * ppp, m.u_px());
+    let inner = row.shrink2(vec2(m.u(0.2), 0.0));
+    let rects = layout::layout(&items, inner * ppp, m.u_px());
     std::array::from_fn(|i| layout::rect_of(&rects, i as u32).expect("shown") / ppp)
 }
 
-/// A send row's icon button: `icon` in the channel colour `ink`, no disc. Whether it was clicked.
+/// A send row's icon button: a small metal key with `icon` in `ink`. Whether it was clicked.
 fn icon_button(ui: &mut Ui, cx: &UiCtx, id: Id, rect: Rect, icon: IconId, ink: Color32) -> bool {
+    let trough = rect.shrink2(vec2(cx.m.u(0.25), cx.m.u(0.26)));
+    widgets::gear::glass(ui.painter(), cx, trough, cx.m.u(0.18));
+    let down = (ui.ctx().read_response(id)).is_some_and(|r| r.is_pointer_button_down_on());
+    widgets::gear::seated(ui.painter(), cx, trough.shrink(cx.m.u(0.07)), down);
     draw_icon(ui.painter(), rect, icon, ink, SEND_ICON, cx.m);
     ui.interact(rect, id, Sense::click()).clicked()
 }

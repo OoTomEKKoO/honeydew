@@ -173,15 +173,7 @@ fn stand(
                 close |= pull > m.u(PULL);
                 ui.data_mut(|d| d.remove::<f32>(pulled));
             }
-            let grip = Rect::from_center_size(
-                pos2(rect.center().x, rect.top() + m.u(0.26)),
-                vec2(m.u(1.3), m.u(0.1)),
-            );
-            // A groove in the metal, as on the housing's rim.
-            painter.rect_filled(grip, grip.height() / 2.0, gear::shade(cx, -0.55));
-            let lit = grip.x_range().shrink(m.u(0.05));
-            let shine = Stroke::new(m.t() * 0.35, Color32::from_white_alpha(40));
-            painter.hline(lit, grip.bottom() + m.t() * 0.5, shine);
+            grip(&painter, cx, rect);
             if !head.title.is_empty() {
                 close |= title(ui, cx, id, top, head);
             }
@@ -203,7 +195,7 @@ fn stand(
 }
 
 /// The plate of the housing's metal, round at its top, with the light on its edge and its shadow on what is behind.
-fn metal_face(painter: &egui::Painter, cx: &UiCtx, rect: Rect) {
+pub(crate) fn metal_face(painter: &egui::Painter, cx: &UiCtx, rect: Rect) {
     let m = cx.m;
     let round = m.u(0.5);
     for k in 1..=4 {
@@ -215,6 +207,20 @@ fn metal_face(painter: &egui::Painter, cx: &UiCtx, rect: Rect) {
     gear::metal(painter, cx, low.shrink2(vec2(m.t(), 0.0)), (0.03, -0.06));
     let x = egui::Rangef::new(rect.left() + round, rect.right() - round);
     gear::sheen(painter, x, rect.top(), m.t() * 0.7, 96);
+}
+
+/// The dark slot in the middle of a sheet's upper rim, by which it is pulled shut: a groove in the metal, as on the
+/// housing's rim.
+pub(crate) fn grip(painter: &egui::Painter, cx: &UiCtx, sheet: Rect) {
+    let m = cx.m;
+    let grip = Rect::from_center_size(
+        pos2(sheet.center().x, sheet.top() + m.u(0.26)),
+        vec2(m.u(1.3), m.u(0.1)),
+    );
+    painter.rect_filled(grip, grip.height() / 2.0, gear::shade(cx, -0.55));
+    let lit = grip.x_range().shrink(m.u(0.05));
+    let shine = Stroke::new(m.t() * 0.35, Color32::from_white_alpha(40));
+    painter.hline(lit, grip.bottom() + m.t() * 0.5, shine);
 }
 
 /// The sheet's plate, round at its top.
@@ -233,7 +239,7 @@ pub(crate) fn face(painter: &egui::Painter, cx: &UiCtx, rect: Rect) {
 }
 
 /// The head's title, its word under it and the key that closes the sheet; whether that was tapped.
-fn title(ui: &mut Ui, cx: &UiCtx, id: Id, top: Rect, head: Head) -> bool {
+pub(crate) fn title(ui: &mut Ui, cx: &UiCtx, id: Id, top: Rect, head: Head) -> bool {
     let m = cx.m;
     let painter = ui.painter().clone();
     let mut text = top

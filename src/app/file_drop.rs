@@ -31,6 +31,8 @@ use crate::song::{Channel, ChannelKind, Clip, Event, Lane, LaneKind, PPQ, SynthK
 use crate::ui::UiCtx;
 use crate::ui::clips::{ClipRef, end_tick};
 use crate::ui::file_drag::{self, Dropped, Place};
+use crate::ui::modules_browser::tag_tint;
+use crate::ui::sample_tags::TagIndex;
 use crate::ui::views::sample_picker::{
     Decoded, drop_clip, drop_decode, drop_decode_pad, drop_decode_slicer, drop_decode_table,
     drop_slicer, drop_table, load_sample,
@@ -341,6 +343,8 @@ impl HoneydewApp {
             ),
         };
         let beats = (song.tempo_bpm, song.time_sig.bar_beats());
+        // A new track takes the colour its sound has in the browser, if it has one there (owner, 27.12.).
+        let tags = at.map(|_| TagIndex::load(self.files.user_dir()));
         let (mut made, mut failed, mut full) = (false, Vec::new(), false);
         for (path, decoded) in picks {
             if decoded.wave.is_none() {
@@ -356,6 +360,10 @@ impl HoneydewApp {
                         break;
                     };
                     (at, self.selected_channel) = (Some(index + 1), index);
+                    let name = path.file_name().unwrap_or_default().to_string_lossy();
+                    if let Some(tag) = tags.as_ref().and_then(|t| t.tag(&path, &name)) {
+                        song.channels[index].hue = tag_tint(tag).hue();
+                    }
                     &mut song.channels[index].lanes[0]
                 }
                 (None, None) => unreachable!("a track or a channel index"),
