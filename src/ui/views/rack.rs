@@ -22,7 +22,7 @@ use crate::ui::rack::{
 pub struct State {
     panel: RackPanel,
     /// How far the rack has slid in: 0 closed … 1 open.
-    open: f32,
+    pub(crate) open: f32,
     /// A portrait rack's sheet is under a finger: it goes where that goes.
     held: bool,
     /// Where the finger has it, before a place holds it (points from the bottom).
@@ -299,7 +299,8 @@ pub fn show(
     // temp data egui keys by them (drags, menu positions) is not shared with another channel's same instance id.
     let mut ui = ui.new_child(UiBuilder::new().id(("rack", channel)).max_rect(rect));
     state.panel.sheet = crate::metrics::is_portrait(app.regions.screen);
-    if state.panel.sheet {
+    // In the housing it comes from below on a phone on its side too.
+    if state.panel.sheet || app.regions.head.height() > 0.0 {
         // The sheet slides out under the area's bottom edge, not over the transport bar.
         ui.set_clip_rect(ui.clip_rect().intersect(app.regions.area));
     }

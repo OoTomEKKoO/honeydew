@@ -57,6 +57,7 @@ pub fn show(state: &mut State, ui: &mut egui::Ui, app: &mut AppCtx, channel: usi
         covered: app.covered,
         continuous: app.settings.continuous_scroll,
         init: state.init,
+        ghosts: app.settings.automation_ghosts && housing::state(ui.ctx()).on,
         sample_rate: app.audio.sample_rate().map_or(0.0, |r| r as f32),
     };
     let rect = match housing::state(ui.ctx()).on {
@@ -87,8 +88,8 @@ pub fn show(state: &mut State, ui: &mut egui::Ui, app: &mut AppCtx, channel: usi
 
 /// The housing's lower part under the curve: how a finger writes it (single points, a drawn stroke, a stroke in steps), the
 /// clip's name and the keys every editor ends in. Returns the curve's place over it.
-fn tools(state: &mut State, ui: &mut egui::Ui, app: &AppCtx, key: ClipKey) -> egui::Rect {
-    let (cx, m) = (&app.cx, app.cx.m);
+fn tools(state: &mut State, ui: &mut egui::Ui, app: &mut AppCtx, key: ClipKey) -> egui::Rect {
+    let (cx, m) = (&app.cx.clone(), app.cx.m);
     let whole = app.regions.editor;
     let block = whole.with_min_y(m.round_px(whole.bottom() - m.u(1.7)));
     let channel = &app.song.channels[key.channel];
@@ -101,7 +102,11 @@ fn tools(state: &mut State, ui: &mut egui::Ui, app: &AppCtx, key: ClipKey) -> eg
     housing::block_at(ui.painter(), cx, block);
     let mut bar = block.shrink2(egui::vec2(m.u(0.2), m.u(0.12)));
     bar.max.x = housing::tail(ui, cx, bar, ink) - m.u(0.05);
-    let rail = bar.with_max_x(bar.left() + (bar.width() * 0.66).min(m.u(11.0)));
+    let rail = bar.with_max_x(bar.left() + (bar.width() * 0.56).min(m.u(9.6)));
+    // The channel's own notes behind the curve.
+    let ghosts = bar
+        .with_min_x(rail.right() + m.u(0.14))
+        .with_max_x(rail.right() + m.u(0.14) + (bar.width() * 0.2).min(m.u(3.0)));
     let (draw, stepped) = (state.editor.draw, state.editor.stepped);
     let on = |on: bool| on.then_some(ink);
     let keys = [
@@ -113,8 +118,16 @@ fn tools(state: &mut State, ui: &mut egui::Ui, app: &AppCtx, key: ClipKey) -> eg
         crate::haptics::fine(ui.ctx());
         (state.editor.draw, state.editor.stepped) = (k > 0, k == 2);
     }
+    let shown = app.settings.automation_ghosts;
+    let key_of = [gear::Key::new("NOTES", on(shown))];
+    let id = egui::Id::new("automation ghosts");
+    if gear::rail(ui, cx, id, ghosts, &key_of).tapped.is_some() {
+        crate::haptics::fine(ui.ctx());
+        app.settings.automation_ghosts = !shown;
+    }
+    let channel = &app.song.channels[key.channel];
     let room = bar
-        .with_min_x(rail.right() + m.u(0.3))
+        .with_min_x(ghosts.right() + m.u(0.2))
         .with_max_x(bar.right() - m.u(0.2));
     let lane = &channel.lanes[key.lane];
     let name = (lane.clips.iter().find(|c| c.id == key.id)).map_or(channel.name.as_str(), |c| {

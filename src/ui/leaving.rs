@@ -156,6 +156,12 @@ pub(crate) fn drawn(ui: &Ui, window: &str, from: ShapeIdx, rect: Rect, dim: Colo
     });
 }
 
+/// `window` is on its way out.
+#[cfg(test)]
+pub(crate) fn going(ctx: &Context, window: &str) -> bool {
+    ctx.data(|d| d.get_temp::<Leaving>(ids(window).1)).is_some()
+}
+
 /// The frame that drew `window` ends, and it `closes`.
 pub(crate) fn closes(ctx: &Context, window: &str, closes: bool) {
     type Drawn = (LayerId, ShapeIdx, ShapeIdx, Rect, Color32);

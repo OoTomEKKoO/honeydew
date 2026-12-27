@@ -304,6 +304,9 @@ pub struct Settings {
     /// own key), "" before any: it shows again only for a newer one (`app/sounds.rs`).
     #[serde(rename = "soundsNoticeSeen")]
     pub sounds_notice_seen: String,
+    /// The automation editor shows the notes of the clip's own channel behind the curve (our own key; its `NOTES` key).
+    #[serde(rename = "automationGhosts")]
+    pub automation_ghosts: bool,
     /// The automation editor's value snap (our own key): on, and its grid; on with `Rows` by default.
     #[serde(rename = "automationValueSnap")]
     pub automation_value_snap: ValueSnap,
@@ -491,6 +494,7 @@ impl Default for Settings {
             import_notice_accepted: false,
             plugin_folders: Vec::new(),
             sounds_notice_seen: String::new(),
+            automation_ghosts: true,
             automation_value_snap: ValueSnap::default(),
             midi_note_effects: true,
             my_rules: None,
@@ -979,6 +983,7 @@ mod tests {
             import_notice_accepted: !d.import_notice_accepted,
             plugin_folders: vec!["/plugins".into()],
             sounds_notice_seen: "0.1.4".into(),
+            automation_ghosts: !d.automation_ghosts,
             automation_value_snap: ValueSnap {
                 on: false,
                 grid: crate::ui::automation::value::ValueGrid::Percent(10),
@@ -1275,6 +1280,7 @@ mod tests {
                 "SongBrowserOrdering",
                 "SoundFontPatchOrdering",
                 "audioInput",
+                "automationGhosts",
                 "automationValueSnap",
                 "bgAudio",
                 "classicTextDialog",

@@ -584,6 +584,21 @@ impl Regions {
         let portrait = crate::metrics::is_portrait(self.screen);
         let half = self.rack_half(m);
         let rack = crate::ui::rack::rack_rect_over(self.area, open, portrait, half, m);
+        // In the housing it comes from below on a phone on its side too, in its place at the right (owner: everything comes
+        // and goes one way). The view gives way once it stands: until then it goes on under it.
+        if !portrait && self.head.height() > 0.0 {
+            let place = crate::ui::rack::rack_rect_over(self.area, 1.0, portrait, half, m);
+            let down = m.round_px((1.0 - open) * self.area.height());
+            let right = match open >= 1.0 {
+                true => place.left().max(self.area.left() + m.u(1.0)),
+                false => self.area.right(),
+            };
+            return Self {
+                editor: self.area.with_max_x(right),
+                rack: place.translate(Vec2::new(0.0, down)),
+                ..self
+            };
+        }
         if portrait && open < 1.0 {
             let bottom = self.area.bottom() - open.min(half) * self.area.height();
             // The view goes on behind the round corners of the housing.

@@ -1424,3 +1424,68 @@ fn the_menus_project_and_songs_are_written_as_pictures() {
         picture(&mut r, name);
     }
 }
+
+/// On a phone on its side everything comes from below and goes back down (owner): the mixer, an editor, the browser and the
+/// rack, each a little further each frame.
+#[test]
+fn on_its_side_every_card_comes_from_below_and_goes_back() {
+    let mut r = rig();
+    r.screen = egui::vec2(1880.0, 860.0);
+    song(&mut r);
+    crate::ui::anim::enable(&r.ctx);
+    let settle = |r: &mut Rig| (0..24).for_each(|_| r.frame(vec![]));
+    settle(&mut r);
+    let going = |r: &Rig| crate::ui::leaving::going(&r.ctx, "editor");
+    for open in [Nav::Show(View::Mixer), Nav::Edit(2)] {
+        r.app.navigate(open.clone());
+        let mut last = 1.0;
+        for _ in 0..4 {
+            r.frame(vec![]);
+            let at = r.app.main_screen.split.whole().f;
+            assert!(at > 0.0 && at <= last, "{open:?}: {at} after {last}");
+            last = at;
+        }
+        assert!(last < 0.9, "{open:?}: {last}");
+        settle(&mut r);
+        assert_eq!(r.app.main_screen.split.whole().f, 0.0, "{open:?}");
+        assert!(!going(&r));
+        // The transport's SONG key, as a finger closes it.
+        r.click(pos2(334.0, 780.0));
+        assert!(going(&r), "{open:?} goes down: {:?}", r.app.nav.view);
+        settle(&mut r);
+        assert!(!going(&r), "{open:?} is gone");
+    }
+    // The rack in its place at the right, all the way.
+    let rack = |r: &Rig| {
+        let area = r.ctx.content_rect();
+        let m = crate::metrics::Metrics::new(&r.ctx, r.app.settings.ui_scale);
+        let regions = crate::ui::main_screen::Regions::new(area, &m).with_head(m.u(1.0));
+        regions.with_rack(r.app.slots.rack.open, &m)
+    };
+    let closed = rack(&r);
+    assert_eq!(closed.rack.top(), closed.area.bottom());
+    assert_eq!(closed.editor, closed.area);
+    r.app.navigate(Nav::Open(Overlay::Rack(2)));
+    (0..3).for_each(|_| r.frame(vec![]));
+    let coming = rack(&r);
+    assert_eq!(coming.rack.x_range(), closed.rack.x_range());
+    assert!(coming.rack.top() < closed.rack.top() && coming.rack.top() > coming.area.top());
+    assert_eq!(coming.editor, closed.area, "the song goes on under it");
+    settle(&mut r);
+    let open = rack(&r);
+    assert_eq!(open.rack, open.area.with_min_x(open.rack.left()));
+    assert_eq!(open.editor.right(), open.rack.left());
+}
+
+/// A phone on its side in its real size, and one tall enough for a whole module: what the drafts of its layout are made of.
+#[test]
+fn a_phone_on_its_side_with_the_rack_is_written_as_pictures() {
+    for (height, name) in [(624.0, "side_phone"), (1100.0, "side_tall")] {
+        let mut r = rig();
+        r.screen = egui::vec2(1353.0, height);
+        song(&mut r);
+        r.app.navigate(Nav::Open(Overlay::Rack(2)));
+        (0..60).for_each(|_| r.frame(vec![]));
+        picture(&mut r, name);
+    }
+}

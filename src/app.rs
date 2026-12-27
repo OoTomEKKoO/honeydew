@@ -2886,10 +2886,8 @@ impl HoneydewApp {
                             let none = egui::Rect::from_min_max(shown.min, shown.min);
                             housing::edges(ui.painter(), &cx, shown, none, held);
                         });
-                        if !side {
-                            let clear = egui::Color32::TRANSPARENT;
-                            crate::ui::leaving::drawn(ui, "editor", from, shown, clear);
-                        }
+                        let clear = egui::Color32::TRANSPARENT;
+                        crate::ui::leaving::drawn(ui, "editor", from, shown, clear);
                         use crate::ui::mixer::housed::Asked;
                         let rack = |c: usize| Nav::Open(Overlay::Rack(c));
                         match self.slots.mixer.asked.take() {
@@ -3045,7 +3043,7 @@ impl HoneydewApp {
                                     }
                                 }
                             });
-                            if styled && !side {
+                            if styled {
                                 let clear = egui::Color32::TRANSPARENT;
                                 crate::ui::leaving::drawn(ui, "editor", from, shown, clear);
                             }

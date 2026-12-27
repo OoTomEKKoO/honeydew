@@ -1591,3 +1591,33 @@ fn the_editor_starts_in_points_mode_and_shows_no_mode_chips() {
         assert!(rig.text_at(label).is_none(), "{label}");
     }
 }
+
+/// The channel's own notes lie behind the curve while its key is on: at their time, the higher one higher (owner, 27.12.).
+#[test]
+fn the_channels_notes_lie_behind_the_curve() {
+    use crate::song::Event;
+    let mut rig = Rig::new(&[p(0, 0)]);
+    let note = |pos: u32, key: u8| Event::Note {
+        pos,
+        len_beats: 1.0,
+        key,
+        velocity: 200,
+        pan: 128,
+        slide: false,
+    };
+    let lane = &rig.song.channels[0].lanes[rig.key.lane];
+    let mut notes = lane.clone();
+    notes.kind = LaneKind::Notes;
+    notes.clips[0].id += 1000;
+    notes.clips[0].events = vec![note(0, 60), note(128, 72)];
+    rig.song.channels[0].lanes.push(notes);
+    rig.frame(vec![]);
+    assert!(rig.ed.ghosts.is_empty(), "off");
+    rig.opts.ghosts = true;
+    rig.frame(vec![]);
+    let g = &rig.ed.ghosts;
+    assert_eq!(g.len(), 2);
+    assert_eq!((g[0].left(), g[1].left()), (GRID_X, GRID_X + 128.0));
+    assert_eq!(g[0].width(), 127.0);
+    assert!(g[1].bottom() < g[0].top());
+}

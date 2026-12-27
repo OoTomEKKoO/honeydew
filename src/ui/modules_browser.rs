@@ -1248,8 +1248,8 @@ impl SidePanel {
             true => self.deck_shown(at.panel),
             false => at.panel,
         };
-        // From the left; a browser that is a sheet, from below.
-        let half = gear && self.is_half(screen);
+        // From the left; in the housing from below, as everything there comes, on a phone on its side too (owner).
+        let half = gear && (self.is_half(screen) || !crate::metrics::is_portrait(screen));
         let slide = match half {
             true => vec2(0.0, m.round_px((1.0 - p) * at.panel.height())),
             false => vec2(m.round_px((p - 1.0) * at.panel.width()), 0.0),

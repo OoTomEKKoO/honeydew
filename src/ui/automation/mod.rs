@@ -200,6 +200,8 @@ pub struct Options {
     /// The target's init value, while the song holds another for the frame (its automated value at the playhead,
     /// `app/automation.rs`); `None`: the song's.
     pub init: Option<f32>,
+    /// The notes the clip's own channel plays meanwhile lie faint behind the curve.
+    pub ghosts: bool,
     /// The audio's sample rate (0 without audio), which some value texts read.
     pub sample_rate: f32,
 }
@@ -290,6 +292,8 @@ pub struct AutomationEditor {
     /// The grid cursor (content tick, value row): where the last touched point was touched, where the keymap's
     /// `paste` and `open` act ([`Self::keys`]); `None` before any: tick 0 on the middle row.
     cursor: Option<(f64, f64)>,
+    /// The channel's notes behind the curve, as the last frame drew them ([`ghosts`]).
+    ghosts: Vec<Rect>,
     /// The view's scroll and zoom controller.
     scroller: Scroller,
     /// The value snap (an app setting the host keeps, [`value`]).
@@ -338,6 +342,115 @@ fn sel_box(pts: &[Point], sel: &[bool], at: impl Fn(&Point) -> Pos2) -> Option<R
     Some(chosen.fold(Rect::from_min_max(first, first), |r, p| {
         r.union(Rect::from_min_max(p, p))
     }))
+}
+
+/// How strong the notes behind the curve show.
+const GHOST: f32 = 0.2;
+
+/// The notes (and drum hits) channel `channel` plays while the clip runs from song tick `origin` for one pass of `loop_ticks`
+/// (owner, 27.12.), as bars in the value area: the lowest at its foot, the highest at its top.
+fn ghosts(
+    song: &Song,
+    channel: usize,
+    (origin, loop_ticks): (f64, f64),
+    f: &Frame,
+    ax: TimeAxis,
+) -> Vec<Rect> {
+    let from = (origin + ax.tick(f.grid.left()).max(0.0)).max(0.0) as u64;
+    let to = (origin + ax.tick(f.grid.right()).min(loop_ticks)).max(0.0) as u64;
+    // A note may start before the view and reach into it.
+    let whole = origin.max(0.0) as u64;
+    let pixel = f64::from(PPQ) / f64::from(ax.beat_w);
+    let lanes = song.channels[channel].lanes.iter();
+    let clips = (lanes.filter(|l| matches!(l.kind, LaneKind::Notes | LaneKind::Drums)))
+        .flat_map(|l| &l.clips)
+        .filter(|c| !c.muted);
+    let notes: Vec<(f64, f64, u8)> = clips
+        .flat_map(|c| {
+            let end = c.start_tick as f64 + c.visible_ticks();
+            (c.plays_to_draw(whole, to.max(whole), pixel)).filter_map(move |(at, e)| {
+                let (len, key) = match *e {
+                    crate::song::Event::Note { len_beats, key, .. } => (len_beats, key),
+                    crate::song::Event::Drum { len_beats, pad, .. } => (len_beats.max(0.125), pad),
+                    _ => return None,
+                };
+                let at = at as f64;
+                Some((at, (at + len * f64::from(PPQ)).min(end), key))
+            })
+        })
+        .collect();
+    let keys = || notes.iter().map(|n| n.2);
+    let (Some(low), Some(high)) = (keys().min(), keys().max()) else {
+        return Vec::new();
+    };
+    // At least an octave of room, so that a few notes are bars and no blocks.
+    let rows = f32::from(high - low + 1).max(12.0);
+    let foot = (rows - f32::from(high - low + 1)) / 2.0;
+    let area = f.value;
+    let row = area.height() / rows;
+    (notes.iter())
+        .filter(|n| n.1 > from as f64)
+        .map(|&(at, end, key)| {
+            let y = area.bottom() - (f32::from(key - low) + foot) * row;
+            let x = ax.x(at - origin)..=ax.x(end - origin) - 1.0;
+            Rect::from_x_y_ranges(x, y - 0.86 * row..=y - 0.14 * row)
+        })
+        .collect()
+}
+
+/// What the curve lies in, in the app's look (owner, 27.12.: as in the clips of the playlist): bars up to its height, and the
+/// dark groove its line runs in.
+fn curve_bed(
+    painter: &Painter,
+    cx: &UiCtx,
+    (grid, value): (Rect, Rect),
+    pts: &[Point],
+    at: impl Fn(&Point) -> Pos2,
+    color: Color32,
+) {
+    let m = cx.m;
+    let (Some(first), Some(last)) = (pts.first(), pts.last()) else {
+        return;
+    };
+    let mut line = vec![at(first)];
+    for w in pts.windows(2) {
+        match w[0].shape == points::Shape::default() {
+            true => line.push(at(&w[1])),
+            false => line.extend(shape::curve(w[0].shape, at(&w[0]), at(&w[1]))),
+        }
+    }
+    line.push(pos2(grid.right().max(at(last).x), at(last).y));
+    let step = m.u(gear::WAVE_STEP);
+    let origin = line[0].x;
+    let mut i = ((grid.left() - origin) / step).floor().max(0.0);
+    let mut k = 0;
+    loop {
+        let x = origin + (i + 0.5) * step;
+        i += 1.0;
+        if x > grid.right() {
+            break;
+        }
+        while k + 2 < line.len() && line[k + 1].x < x {
+            k += 1;
+        }
+        let (a, b) = (line[k], line[k + 1]);
+        let part = ((x - a.x) / (b.x - a.x).max(1e-3)).clamp(0.0, 1.0);
+        let y = a.y + (b.y - a.y) * part;
+        let bar = Rect::from_x_y_ranges(x - 0.32 * step..=x + 0.32 * step, y..=value.bottom());
+        painter.rect_filled(bar, 0.16 * step, color.gamma_multiply(0.26));
+    }
+    let groove = Stroke::new(3.6 * m.t(), Color32::from_black_alpha(120));
+    painter.add(egui::Shape::line(line, groove));
+}
+
+/// A point of the curve in the app's look: a stud with the light on its upper left, in a dark ring.
+fn stud(painter: &Painter, cx: &UiCtx, at: Pos2, r: f32, ink: Color32) {
+    painter.circle_filled(at, r + 0.8 * cx.m.t(), Color32::from_black_alpha(150));
+    painter.circle_filled(at, r, gear::mix(ink, Color32::BLACK, 0.22));
+    let shine = at - eframe::egui::Vec2::splat(0.16 * r);
+    painter.circle_filled(shine, 0.74 * r, ink);
+    let spark = at - eframe::egui::Vec2::splat(0.34 * r);
+    painter.circle_filled(spark, 0.3 * r, gear::mix(ink, Color32::WHITE, 0.5));
 }
 
 impl AutomationEditor {
@@ -539,6 +652,10 @@ impl AutomationEditor {
             false => ch.param(t),
         };
         let init = (opts.init).or_else(|| (ch.lanes[key.lane].target).and_then(own));
+        self.ghosts = match opts.ghosts {
+            true => ghosts(song, key.channel, (origin as f64, loop_ticks), &f, ax),
+            false => Vec::new(),
+        };
         self.paint(
             ui,
             cx,
@@ -1178,6 +1295,10 @@ impl AutomationEditor {
         for (tick, w) in grid_lines(t0, t1, ax.beat_w, m.u(1.0), sig, MARK_GAP, self.snap.size) {
             vline(ax.x(tick), w, bg);
         }
+        // The channel's own notes, between the grid and the curve.
+        for r in &self.ghosts {
+            gp.rect_filled(*r, m.u(0.06), text.gamma_multiply(GHOST));
+        }
         // 5.
         let end = ax.x(loop_ticks).max(grid.left());
         if end < grid.right() {
@@ -1202,7 +1323,12 @@ impl AutomationEditor {
         }
         // 7.
         let at = |q: &Point| pos2(ax.x(q.tick.into()), f.point_y(q.value, KEY.max()));
-        let stroke = |on: bool| Stroke::new(LINE_PX * px, if on { text } else { color });
+        let styled = crate::ui::sheet::styled(cx);
+        if styled {
+            curve_bed(&gp, cx, (grid, value), pts, at, color);
+        }
+        let line_w = if styled { 1.7 * m.t() } else { LINE_PX * px };
+        let stroke = |on: bool| Stroke::new(line_w, if on { text } else { color });
         for (i, w) in pts.windows(2).enumerate() {
             let (a, z, s) = (at(&w[0]), at(&w[1]), w[0].shape);
             if z.x >= grid.left() && a.x <= grid.right() {
@@ -1225,7 +1351,13 @@ impl AutomationEditor {
         for (q, &s) in pts.iter().zip(sel) {
             let p = at(q);
             if (grid.left() - r..=grid.right() + r).contains(&p.x) {
-                gp.circle_filled(p, r * self.scale(q, s, now), if s { text } else { color });
+                let (r, ink) = (r * self.scale(q, s, now), if s { text } else { color });
+                match styled {
+                    true => stud(&gp, cx, p, r, ink),
+                    false => {
+                        gp.circle_filled(p, r, ink);
+                    }
+                }
             }
         }
         if let Gesture::Drag(d) = &self.gesture {
@@ -1264,7 +1396,6 @@ impl AutomationEditor {
 
         // The value axis: `background`, ticks and labels in the channel colour.
         // In the app's look a metal plate with the scale engraved: the marks at its right edge, each value beside its own.
-        let styled = crate::ui::sheet::styled(cx);
         match styled {
             true => gear::front(&painter, cx, f.column, 0.0),
             false => {
