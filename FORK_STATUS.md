@@ -27,7 +27,9 @@ Arbeitsregeln und die Architektur; diese Datei den Stand. Nach jedem Schritt hie
 12. **Loop-Leiste und Lineal oben in der Timeline** veraltet: eher wie Mulden; Section und Loop leicht voneinander getrennt (schmale Kante, dunkel oder Gehäusefarbe, offen). Ideen gewünscht.
 13. **Feld mit „Loop“/„Section“ links** zu flach: sauberes Schild, aber nicht wie eine Taste (nicht schwarze Mulde).
 14. **Track-Header:** Materialdesign mit Metallkanten fehlt noch.
-15. **Absturz im Theme-Editor** bei bestimmten Knob-/Slider-Kombinationen, danach bei jedem Auswählen des Themes.
+15. **Absturz im Theme-Editor** bei bestimmten Knob-/Slider-Kombinationen, danach bei jedem Auswählen des Themes. **Gefunden und behoben (`ce8a996`, noch in keiner APK):** die Breite des Lichtrings um kleine Knobs (LIGHT RING/SEGMENTS) brachte `clamp` zum Abbruch; Test `every_control_of_the_theme_editor_is_drawn_at_any_size`. Bis dahin FINE LINES nutzen. Voller Prüflauf (clippy, wasm, alle Tests) für diesen Stand steht noch aus.
+
+**Umfrage mit Bildern:** Artifact „Feedback zu Build 7“ (Slug `dc5a46c2-b93b-45f6-82e5-a7f4924012d2`, 41 Karten). Antworten lesen: `db_list`, Sammlung `answers` (Dokument-ID = Kartennummer, `pick` yes = Passt, other = Ändern, no = Kaputt, later = Nicht getestet; `extra` Stichworte, `note` Notiz; `_free` = Gesamttext). Danach hier eintragen, Plan abstimmen, erst nach „so bauen“ bauen. CI von Build 7: grün.
 
 ## GEHÄUSE-BUILD 4 (26.12., „so bauen in einer APK“) – ZUERST LESEN
 
