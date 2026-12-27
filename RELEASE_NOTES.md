@@ -1,5 +1,7 @@
 ## Honeydew 0.5.5 with fork changes (not in the upstream release)
 
+- Theme editor: the shape of the knobs, the lights round them, the caps of the sliders and their tracks are each one of three to choose, and the rim of windows and keys is soft or double. The picture on top shows everything that can be changed; on a phone on its side it stands beside the pages.
+- Windows, troughs and level lights are let into the metal, keys that are on sit in their troughs, and every corner is smooth.
 - Sound browser: **Sample type** in the ⋯ menu is a sheet of keys with a lamp in each type's colour. It works for the sound you just heard, for selected ones, for whole folders, in a search and for the built-in sounds. The sound takes the type's word and colour at once, in the list, in the player and as a new track, and keeps them when it is moved.
 - Fonts: four to choose from under SETTINGS > Theme > FONT: Standard, Studio, Digital and Tech.
 - Themes: your own ones can be deleted (DELETE under the gallery, which asks first).
@@ -27,7 +29,7 @@
 - The rack always comes to rest on a whole module. The piano roll opens with exactly one octave.
 - Slices: two taps on a fade grip reset it.
 - Themes: twelve new ones cut from solid metal, dark, bright, vintage and in muted colours, shown as small devices on a page of their own (SETTINGS > Theme). A tap puts one in use. The older themes are under CLASSIC THEMES.
-- Theme editor: metal, finish, edges, knobs, fader caps, keys, keyboard, level meters, display glass and light, grid, clips, waves, palette and accent, with the real mixer as the picture on top. SURPRISE ME draws one by lot. Text and marks always stay readable.
+- Theme editor: metal, finish, edges, knobs, fader caps, keys, keyboard, level meters, display glass and light, grid, clips, waves, palette and accent. SURPRISE ME draws one by lot. Text and marks always stay readable.
 - One palette of sixteen matt colours for the whole app, in every colour picker. A theme can show it warm, cool, soft, deep or neon.
 - Everything opens exactly one module high. Pulled up, it settles lightly at two modules and at the full height. Pulled down, only the list or the grid gets shorter, and everything sinks behind the transport as one piece.
 - Every module has a symbol of its own in the colour of its kind, in the rack, the mixer and the module list; it goes grey when the module is off.

@@ -5,6 +5,11 @@ Arbeitsregeln und die Architektur; diese Datei den Stand. Nach jedem Schritt hie
 `FORK_ARCHIV.md` (nur bei Bedarf lesen). Stand: 19.12. (Tag 15), Rücksprung `ae807c6`.
 
 
+## GEHÄUSE-BUILD 7 (27.12., Besitzer: „Gesamtes Feedback mit dem neuen build nochmal als großes Feedback, erst bauen“)
+
+Enthält alle gesammelten Wünsche seit Build 6 (`ffb225d`): eingelassene Kanten (weich/doppelt), Tasten in der Mulde, Knobs/Lichter/Slider zur Auswahl, neue Vorschau im Theme-Editor, Listenfelder, Hüllkurve, Slices, Swing je Drum-Zeile, Basic Shapes u. a.
+**Danach: ein großes Feedback in Panels zu Build 5 (Reste), 6 und 7 zusammen, jede Änderung eine Frage.** Schon beantwortet: Themes löschen „funktioniert gut“.
+
 ## GEHÄUSE-BUILD 4 (26.12., „so bauen in einer APK“) – ZUERST LESEN
 
 Bilder 88–93 in `prototypes/midi`, alles gebaut. APK: Actions-Lauf 52020436318 (`0f0b056`); Rückmeldung des Besitzers offen.
