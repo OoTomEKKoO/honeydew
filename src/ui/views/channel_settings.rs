@@ -206,6 +206,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut AppCtx, channel: usize, name: &mut Stri
 const PLATE_FIELD: f32 = 1.4;
 const PLATE_COLORS: f32 = 2.9;
 const PLATE_MIDI: f32 = 1.4;
+const PLATE_NAME: f32 = 0.5;
 const PLATE_ROOM: f32 = 0.35;
 
 /// [`show`] in the app's look: a plate of the housing's metal that comes up from behind the transport, with the name in a
@@ -227,7 +228,7 @@ fn plate(ctx: &egui::Context, app: &mut AppCtx, channel: usize, name: &mut Strin
     let midi = ch.kind.plays_notes();
     let mut body = PLATE_FIELD + PLATE_ROOM + PLATE_COLORS;
     if midi {
-        body += PLATE_ROOM + PLATE_MIDI;
+        body += 2.0 * PLATE_ROOM + PLATE_NAME + PLATE_MIDI;
     }
     if midi && MIDI_DEVICES {
         body += PLATE_ROOM + PLATE_MIDI;
@@ -254,9 +255,20 @@ fn plate(ctx: &egui::Context, app: &mut AppCtx, channel: usize, name: &mut Strin
             edited = true;
         }
         if midi {
+            let name = strip(PLATE_NAME);
+            let quiet = gear::engraved(cx, 0.55);
+            gear::label(
+                ui.painter(),
+                cx,
+                name,
+                Align2::LEFT_CENTER,
+                "MIDI INPUT",
+                8,
+                quiet,
+            );
             let device = MIDI_DEVICES.then(|| strip(PLATE_MIDI));
             let row = strip(PLATE_MIDI);
-            let keys = row.with_max_x(row.left() + 0.5 * row.width() - m.u(0.12));
+            let keys = row.with_max_x(row.left() + 0.56 * row.width() - m.u(0.12));
             let menu = row.with_min_x(keys.right() + m.u(0.24));
             gear::glass(ui.painter(), cx, keys, m.u(0.24));
             let file = &mut ch.file;
@@ -265,25 +277,26 @@ fn plate(ctx: &egui::Context, app: &mut AppCtx, channel: usize, name: &mut Strin
                 ("MONITOR", "monitor", &mut file.input_monitoring, ink),
                 ("ARM", "arm", &mut file.record_armed, red),
             ];
-            let slots = gear::key_rects(keys, &[1.0, 0.8]);
-            for ((label, leaf, on, light), slot) in toggles.into_iter().zip(slots) {
+            let seat = keys.shrink(m.u(0.1));
+            let half = (seat.width() - m.u(0.08)) / 2.0;
+            for (k, (label, leaf, on, light)) in toggles.into_iter().enumerate() {
+                let at = seat.min + vec2(k as f32 * (half + m.u(0.08)), 0.0);
+                let slot = Rect::from_min_size(at, vec2(half, seat.height()));
                 let key = crate::ui::focus::interact(ui, slot, id.with(leaf), Sense::click());
                 crate::haptics::pressed(ui.ctx(), &key, crate::haptics::Kind::Key);
                 if key.clicked() {
                     *on ^= true;
                     edited = true;
                 }
-                gear::key_face(ui, cx, &key, slot, (*on, light));
-                let tone = gear::key_ink(cx, on.then_some(light), 0.8);
-                gear::label(
-                    ui.painter(),
-                    cx,
-                    slot.shrink2(vec2(m.u(0.12), 0.0)),
-                    Align2::CENTER_CENTER,
-                    label,
-                    9,
-                    tone,
-                );
+                let painter = ui.painter();
+                gear::seated(painter, cx, slot, *on || key.is_pointer_button_down_on());
+                let lamp = egui::pos2(slot.left() + m.u(0.45), slot.center().y);
+                gear::lamp(painter, cx, lamp, *on, light);
+                let room = slot
+                    .with_min_x(lamp.x + m.u(0.3))
+                    .with_max_x(slot.right() - m.u(0.15));
+                let ink = gear::engraved(cx, 0.9);
+                gear::label(painter, cx, room, Align2::LEFT_CENTER, label, 9, ink);
             }
             let (menus, opened) = midi_menus(ui, cx, id, ink, (device, menu), &devices, file);
             edited |= menus;
@@ -474,6 +487,7 @@ fn midi_menus(
         let c = Control {
             menu: ParamMenu::Off,
             gear: crate::ui::sheet::styled(cx),
+            boxed: crate::ui::sheet::styled(cx),
             ..Control::new(id.with("device"), rect, "Device", ink, 0.0)
         };
         let response = menu_button(ui, cx, &c, &items, &mut value);
@@ -490,7 +504,18 @@ fn midi_menus(
         menu: ParamMenu::Off,
         column_len: Some(6),
         gear: crate::ui::sheet::styled(cx),
-        ..Control::new(id.with("midi channel"), channel, "MIDI Channel", ink, 0.0)
+        boxed: crate::ui::sheet::styled(cx),
+        ..Control::new(
+            id.with("midi channel"),
+            channel,
+            if crate::ui::sheet::styled(cx) {
+                "Channel"
+            } else {
+                "MIDI Channel"
+            },
+            ink,
+            0.0,
+        )
     };
     if menu_button(ui, cx, &c, &MIDI_CHANNELS, &mut value).changed() {
         let i = menu_index(value, n);

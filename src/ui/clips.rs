@@ -3984,9 +3984,17 @@ impl FloatingRow {
         let (c, m) = (&cx.theme.colors, cx.m);
         let size = vec2(m.u(ROW_SLOT) * labels.len() as f32, m.u(ROW_B));
         let px = 1.0 / m.ppp();
+        // The metal frame round the keys keeps off the grid's edge too.
+        let frame = if crate::ui::sheet::styled(cx) {
+            0.2
+        } else {
+            0.0
+        };
+        let margin = m.u(ROW_M + frame);
+        let room = view.grid.shrink2(vec2(m.u(1.4 * frame), 0.0));
         let was = self.drawn.is_some();
         self.drawn = (self.anchor.zip(sel))
-            .and_then(|(finger, sel)| place_row(&sel, finger, view.grid, size, m.u(ROW_M), px));
+            .and_then(|(finger, sel)| place_row(&sel, finger, room, size, margin, px));
         let row = self.drawn?;
         // The pop-in: shown from hidden, every circle's radius is scaled by 1.0515·sin(1.885·(1 − a)), a ← 0.6·a per
         // frame (per 60 Hz frame of input time, as the editors' pops), 0 below 0.01. Input never waits for it.
@@ -4004,8 +4012,14 @@ impl FloatingRow {
         // One rounded card (the look of the insert menu, Tag 4) over the row, popping in about its centre; each slot is a
         // band in it. The touch takes the whole slot while it pops in.
         let card = Rect::from_center_size(row.center(), row.size() * scale);
-        ui.painter()
-            .rect_filled(card, m.u(ROW_CORNER) * scale, c.menu_fill.to_color32());
+        let geared = crate::ui::sheet::styled(cx);
+        if geared {
+            gear::pod(ui.painter(), cx, card);
+        } else {
+            let fill = c.menu_fill.to_color32();
+            ui.painter()
+                .rect_filled(card, m.u(ROW_CORNER) * scale, fill);
+        }
         let mut clicked = None;
         for (i, &label) in labels.iter().enumerate() {
             let slot = Rect::from_min_size(
@@ -4014,6 +4028,25 @@ impl FloatingRow {
             );
             let center = slot.center();
             let response = ui.interact(slot, Id::new((id, i)), Sense::click_and_drag());
+            if geared {
+                crate::haptics::pressed(ui.ctx(), &response, crate::haptics::Kind::Key);
+                let down = response.is_pointer_button_down_on();
+                let cap = Rect::from_center_size(
+                    card.center() + (center - row.center()) * scale,
+                    slot.shrink(m.u(0.035)).size() * scale,
+                );
+                gear::seated(ui.painter(), cx, cap, down);
+                let ink = match crate::ui::sheet::takes_away(label) {
+                    true => crate::ui::sheet::DANGER,
+                    false => gear::engraved(cx, 0.95),
+                };
+                let room = cap.shrink2(vec2(m.u(0.1), 0.0));
+                gear::label(ui.painter(), cx, room, Align2::CENTER_CENTER, label, 9, ink);
+                if response.clicked() {
+                    clicked = Some((i, center));
+                }
+                continue;
+            }
             let lit =
                 response.is_pointer_button_down_on() || crate::ui::widgets::hovered(ui, &response);
             if lit {

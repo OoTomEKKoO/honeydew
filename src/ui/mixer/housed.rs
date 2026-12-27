@@ -3,7 +3,7 @@
 //! fader on a scale in dB with the running level beside it, its level in figures, and M and S. Pulled up all the way the
 //! strips show what is in the tracks' racks too. The controls, their ids and their rules are those of the classic view.
 
-use eframe::egui::{Color32, Rangef, Sense, Stroke};
+use eframe::egui::{Color32, Sense, Stroke};
 
 use super::*;
 use crate::icons::IconId;
@@ -125,7 +125,7 @@ pub fn show_housed(
     let body = rect
         .with_min_y(head.bottom())
         .shrink2(vec2(m.u(SIDE), 0.0))
-        .with_max_y(rect.bottom() - m.u(0.05));
+        .with_max_y(rect.bottom() - m.u(0.11));
     let (order, master): (Vec<usize>, Vec<usize>) = (song.rack_order().into_iter())
         .partition(|&i| song.channels[i].kind != ChannelKind::Master);
     let area = body
@@ -159,7 +159,7 @@ pub fn show_housed(
         draw_strip(ui, cx, song, state, (base, i), look, meters, &mut changes);
     }
     // The joints between the strips; the one beside the master stands still.
-    let y = Rangef::new(head.bottom(), rect.bottom());
+    let y = body.y_range().shrink(m.t());
     let seam = |painter: &eframe::egui::Painter, x: f32| {
         let line = |ink| Stroke::new(m.t() * 0.6, ink);
         painter.vline(x, y, line(gear::shade(cx, -0.65)));
@@ -197,6 +197,11 @@ pub fn show_housed(
         seam(row.painter(), strip.right() - m.t() * 0.6);
     }
     seam(ui.painter(), area.left() - m.t() * 0.6);
+    crate::ui::housing::field(
+        ui.painter(),
+        cx,
+        body.with_min_x(rect.left()).with_max_x(rect.right()),
+    );
     let solo_taps: Vec<usize> = (changes.iter()).filter(|c| c.1 == 3).map(|c| c.0).collect();
     for x in solo_taps {
         changes.extend(smart_solo(song, x).into_iter().map(|(c, v)| (c, 3, v)));
@@ -266,7 +271,6 @@ fn paint_head(
     let ink = gear::ink(cx, if soloed { 0.95 } else { 0.35 });
     let mid = Align2::CENTER_CENTER;
     gear::label(ui.painter(), cx, unsolo, mid, "UNSOLO ALL", 8, ink);
-    gear::joint(ui.painter(), cx, head.x_range(), head.bottom() - m.t());
     let gone = soloed && key.clicked();
     if gone {
         crate::haptics::strong(ui.ctx());

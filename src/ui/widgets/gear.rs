@@ -133,7 +133,7 @@ pub fn is_neon() -> bool {
     PALETTE.with(|p| p.get()) == crate::theme::look::Palette::Neon
 }
 
-/// The app's sixteen colours to pick from in `rect`, two rows of round caps in a trough, `current` with a ring round it.
+/// The app's sixteen colours to pick from in `rect`, two rows of tiles in a trough, `current` framed.
 /// Returns the one tapped.
 pub fn swatches(
     ui: &mut Ui,
@@ -153,19 +153,24 @@ pub fn swatches(
         let at = vec2((k % 8) as f32 * w, (k / 8) as f32 * h);
         let seat = Rect::from_min_size(inner.min + at, vec2(w, h));
         let response = ui.interact(seat, id.with(("swatch", k)), Sense::click());
-        let r = 0.38
-            * w.min(h)
-            * if response.is_pointer_button_down_on() {
-                0.92
-            } else {
-                1.0
-            };
-        painter.circle_filled(seat.center(), r, tint(cx, one));
-        let shine = Stroke::new(m.t() * 0.5, Color32::from_white_alpha(46));
-        painter.circle_stroke(seat.center(), r - m.t() * 0.25, shine);
+        // A tile of coloured enamel in its place, the chosen one framed and with a light in it.
+        let down = response.is_pointer_button_down_on();
+        let tile = seat.shrink(m.u(if down { 0.1 } else { 0.06 }));
+        let (round, color) = (m.u(0.12), tint(cx, one));
+        slab(&painter, tile, round, tone(color, 0.08), tone(color, -0.1));
+        sheen(
+            &painter,
+            tile.x_range().shrink(round),
+            tile.top(),
+            m.t() * 0.5,
+            80,
+        );
         if current == Some(one) {
-            let ring = Stroke::new(m.t() * 0.9, ink(cx, 1.0));
-            painter.circle_stroke(seat.center(), r + m.u(0.1), ring);
+            let ring = Stroke::new(m.t(), Color32::from_gray(244));
+            let inside = eframe::egui::StrokeKind::Inside;
+            painter.rect_stroke(tile, round, ring, inside);
+            painter.circle_filled(tile.center(), m.u(0.17), Color32::from_black_alpha(90));
+            painter.circle_filled(tile.center(), m.u(0.12), Color32::from_gray(244));
         }
         if response.clicked() {
             crate::haptics::fine(ui.ctx());
@@ -946,6 +951,66 @@ pub fn raised(painter: &Painter, cx: &UiCtx, r: Rect, light: Option<Color32>) {
             light.gamma_multiply(0.022 * LOOK.with(|l| l.get().3)),
         );
     }
+}
+
+/// A cap of the housing's metal in its place `slot` of a trough (the sound browser's drawers, a menu's keys): it stands out,
+/// and `down` it is sunk under the trough's edge.
+pub fn seated(painter: &Painter, cx: &UiCtx, slot: Rect, down: bool) {
+    let (m, round) = (cx.m, cx.m.u(0.14));
+    if !down {
+        front(painter, cx, slot, round);
+        return;
+    }
+    let face = slot.shrink(m.u(0.03));
+    slab(painter, face, round, shade(cx, -0.16), shade(cx, -0.02));
+    for k in 1..=3 {
+        let edge = face.with_max_y(face.top() + m.u(0.05) * k as f32);
+        painter.rect_filled(
+            edge,
+            round.min(edge.height()),
+            Color32::from_black_alpha(34),
+        );
+    }
+}
+
+/// A small lamp at `at`, `on` or dark, let into the metal.
+pub fn lamp(painter: &Painter, cx: &UiCtx, at: Pos2, on: bool, color: Color32) {
+    let m = cx.m;
+    painter.circle_filled(at, m.u(0.15), shade(cx, -0.62));
+    let ink = if on {
+        color
+    } else {
+        mix(shade(cx, -0.5), color, 0.22)
+    };
+    painter.circle_filled(at, m.u(0.105), ink);
+    if on {
+        let shine = at - vec2(m.u(0.03), m.u(0.035));
+        painter.circle_filled(shine, m.u(0.03), Color32::from_white_alpha(120));
+    }
+}
+
+/// A small plate of the housing's metal that stands over the song with keys side by side in its trough: the menus at a
+/// clip or a note. Its frame lies round `rect`, which the keys share evenly.
+pub fn pod(painter: &Painter, cx: &UiCtx, rect: Rect) {
+    let m = cx.m;
+    let outer = rect.expand(m.u(0.2));
+    let round = m.u(0.34);
+    for k in 1..=5 {
+        let e = m.u(0.05) * k as f32;
+        let drop = outer.expand(e).translate(vec2(0.0, 0.8 * e));
+        painter.rect_filled(drop, round + e, Color32::from_black_alpha(24));
+    }
+    painter.rect_filled(outer.expand(0.4 * m.t()), round, shade(cx, -0.6));
+    slab(painter, outer, round, shade(cx, 0.16), shade(cx, 0.0));
+    grain(painter, outer.shrink(round * 0.3));
+    sheen(
+        painter,
+        outer.x_range().shrink(round),
+        outer.top(),
+        m.t() * 0.6,
+        120,
+    );
+    glass(painter, cx, rect.expand(m.u(0.07)), m.u(0.2));
 }
 
 /// A key that latches: a lit cap that stands out, and sinks into its seat while it is `down`.

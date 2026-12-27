@@ -312,6 +312,34 @@ pub(crate) fn edges(painter: &Painter, cx: &UiCtx, outer: Rect, window: Rect, he
     );
 }
 
+/// The `field` a view in the housing works in, sunk a little into its metal: the frame goes round it and over it into the
+/// head, one piece, as round the editors' windows. Drawn over what stands in it.
+pub(crate) fn field(painter: &Painter, cx: &UiCtx, field: Rect) {
+    let m = cx.m;
+    let r = m.u(INNER);
+    if field.height() <= 2.0 * r {
+        return;
+    }
+    // What the frame's upper edge throws on it.
+    for k in 1..=3 {
+        let shade = field.with_max_y(field.top() + m.u(0.045) * k as f32);
+        painter.rect_filled(shade, 0.0, Color32::from_black_alpha(22));
+    }
+    for (corner, dir) in [
+        (field.left_top(), vec2(1.0, 1.0)),
+        (field.right_top(), vec2(-1.0, 1.0)),
+        (field.left_bottom(), vec2(1.0, -1.0)),
+        (field.right_bottom(), vec2(-1.0, -1.0)),
+    ] {
+        let ink = gear::shade(cx, tone(painter.ctx(), corner.y));
+        painter.add(corner_piece(corner, dir * r, ink));
+    }
+    let dark = Stroke::new(m.t() * 0.8, gear::shade(cx, -0.6));
+    painter.rect_stroke(field, r, dark, eframe::egui::StrokeKind::Inside);
+    let x = eframe::egui::Rangef::new(field.left() + r, field.right() - r);
+    gear::sheen(painter, x, field.bottom(), m.t() * 0.45, 70);
+}
+
 /// The outer edge of `rect` from its left foot over the top to its right foot, its corners of radius `r`.
 fn outer_edge(rect: Rect, r: f32) -> Vec<Pos2> {
     const ARC: usize = 8;

@@ -176,6 +176,8 @@ pub struct Control<'a> {
     /// Knobs and horizontal sliders: drawn as studio gear ([`gear`]), the look of the cards that ask for it
     /// ([`crate::panels::Panel::gear`]).
     pub gear: bool,
+    /// A menu button: its name stands in its window, before the value.
+    pub boxed: bool,
     /// A slider whose panel draws the scale and the value itself ([`gear::slider`]).
     pub own_scale: bool,
     /// Its name, face and value stay together in the middle of a rect taller than they need ([`GATHERED_H`]).
@@ -236,6 +238,7 @@ impl<'a> Control<'a> {
             groups: &[],
             modulate: false,
             gear: false,
+            boxed: false,
             own_scale: false,
             gathered: false,
             mirrored: false,

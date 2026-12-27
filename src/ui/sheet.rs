@@ -161,10 +161,7 @@ fn stand(
                 ui.set_clip_rect(ui.clip_rect().intersect(screen));
             }
             let painter = ui.painter().clone();
-            match bottom {
-                Some(_) => metal_face(&painter, cx, rect),
-                None => face(&painter, cx, rect),
-            }
+            metal_face(&painter, cx, rect);
             let top = rect.with_max_y(rect.top() + m.u(head_h));
             let grab = ui.interact(top, id.with("head"), Sense::click_and_drag());
             if grab.dragged() {
@@ -179,7 +176,11 @@ fn stand(
                 pos2(rect.center().x, rect.top() + m.u(0.26)),
                 vec2(m.u(1.3), m.u(0.1)),
             );
-            painter.rect_filled(grip, grip.height() / 2.0, gear::ink(cx, 0.4));
+            // A groove in the metal, as on the housing's rim.
+            painter.rect_filled(grip, grip.height() / 2.0, gear::shade(cx, -0.55));
+            let lit = grip.x_range().shrink(m.u(0.05));
+            let shine = Stroke::new(m.t() * 0.35, Color32::from_white_alpha(40));
+            painter.hline(lit, grip.bottom() + m.t() * 0.5, shine);
             if !head.title.is_empty() {
                 close |= title(ui, cx, id, top, head);
             }
@@ -243,7 +244,8 @@ fn title(ui: &mut Ui, cx: &UiCtx, id: Id, top: Rect, head: Head) -> bool {
     let response = focus::interact(ui, key.expand(m.u(0.2)), id.with("close"), Sense::click());
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Close"));
     crate::haptics::pressed(ui.ctx(), &response, crate::haptics::Kind::Detent);
-    gear::raised(&painter, cx, key, None);
+    gear::glass(&painter, cx, key, m.u(0.2));
+    gear::key_face(ui, cx, &response, key, (false, gear::ink(cx, 1.0)));
     let ink = gear::ink(cx, 0.9);
     draw_icon(&painter, key, IconId::ChevronDown, ink, 0.75, m);
     text.max.x = key.left() - m.u(0.3);
@@ -288,9 +290,9 @@ fn flow<T>(
     width: f32,
     columns: usize,
     cell_h: f32,
+    gap: f32,
     m: &Metrics,
 ) -> (Vec<Rect>, f32) {
-    let gap = m.u(GAP);
     let w = (width - gap * (columns - 1) as f32) / columns as f32;
     let (mut y, mut col) = (0.0, 0);
     let mut cells = Vec::new();
@@ -327,6 +329,7 @@ fn rows<T: Copy>(
     room: Rect,
     items: &[&PopupItem<T>],
     (cells, height): (Vec<Rect>, f32),
+    sunk: Option<&(Vec<Rect>, Vec<Rect>)>,
     paint: impl Fn(&Ui, Rect, &PopupItem<T>, bool),
 ) -> PopupResult<T> {
     let m = cx.m;
@@ -335,6 +338,8 @@ fn rows<T: Copy>(
         close: false,
     };
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(room));
+    // The troughs reach a little past the keys.
+    let clip = room.expand2(vec2(m.u(SEAT), 0.0));
     let mut area = ScrollArea::vertical()
         .id_salt(id.with("rows"))
         .max_height(room.height())
@@ -348,6 +353,16 @@ fn rows<T: Copy>(
     }
     area.show(&mut child, |ui| {
         let (all, _) = ui.allocate_exact_size(vec2(room.width(), height), Sense::hover());
+        if let Some((troughs, free)) = sunk {
+            ui.set_clip_rect(ui.clip_rect().union(clip).intersect(clip));
+            for r in troughs {
+                gear::glass(ui.painter(), cx, r.translate(all.min.to_vec2()), m.u(0.24));
+            }
+            // A place without a key is closed by a blank plate.
+            for r in free {
+                gear::seated(ui.painter(), cx, r.translate(all.min.to_vec2()), false);
+            }
+        }
         for (item, cell) in items.iter().zip(&cells) {
             let cell = cell.translate(all.min.to_vec2());
             if !ui.is_rect_visible(cell) {
@@ -429,7 +444,7 @@ pub(crate) fn list<T: Copy>(
     });
     let columns = ((width + m.u(GAP)) / (widest + m.u(0.9 + GAP))).floor();
     let columns = (columns as usize).clamp(1, 4).min(picks.max(1));
-    let laid = flow(&order, width, columns, m.u(ROW), m);
+    let laid = flow(&order, width, columns, m.u(ROW), m.u(GAP), m);
     let field_h = if picks >= SEARCHED { m.u(1.75) } else { 0.0 };
     // While it is searched the sheet keeps its height.
     let height_id = id.with("height");
@@ -452,9 +467,18 @@ pub(crate) fn list<T: Copy>(
                 ui.ctx().request_repaint();
             }
         }
-        let done = rows(ui, cx, id, room, &order, laid, |ui, cell, item, down| {
-            entry(ui, cx, cell, item, down);
-        });
+        let done = rows(
+            ui,
+            cx,
+            id,
+            room,
+            &order,
+            laid,
+            None,
+            |ui, cell, item, down| {
+                entry(ui, cx, cell, item, down);
+            },
+        );
         result.selected = done.selected;
         done.close
     });
@@ -537,13 +561,57 @@ pub(crate) fn search_field(
     changed | (*query != before)
 }
 
-/// A track's menu: `head` over groups of keys, each with its icon over its name.
+/// The caps of a group of keys stand this far apart, and from the edge of their trough, in U.
+const SEAM: f32 = 0.08;
+const SEAT: f32 = 0.13;
+
+/// The troughs of the groups in `cells` (a heading's cell is none), and the places in them without a key.
+fn troughs<T>(
+    items: &[&PopupItem<T>],
+    cells: &[Rect],
+    (width, columns): (f32, usize),
+    m: &Metrics,
+) -> (Vec<Rect>, Vec<Rect>) {
+    let (mut out, mut free) = (Vec::<Rect>::new(), Vec::new());
+    let mut open = false;
+    for (i, (item, cell)) in items.iter().zip(cells).enumerate() {
+        if item.is_header() {
+            open = false;
+            continue;
+        }
+        let own = Rect::from_x_y_ranges(0.0..=width, cell.y_range());
+        match out.last_mut().filter(|_| open) {
+            Some(last) => *last = last.union(own),
+            None => out.push(own),
+        }
+        open = true;
+        // The rest of a row that ends early.
+        let next = items.get(i + 1).zip(cells.get(i + 1));
+        if next.is_none_or(|(n, c)| n.is_header() || c.top() > cell.top() + 1.0) {
+            let step = cell.width() + m.u(SEAM);
+            let mut at = cell.translate(vec2(step, 0.0));
+            for _ in 1..columns {
+                if at.right() > width + 1.0 {
+                    break;
+                }
+                free.push(at);
+                at = at.translate(vec2(step, 0.0));
+            }
+        }
+    }
+    let seat = m.u(SEAT);
+    (out.into_iter().map(|r| r.expand(seat)).collect(), free)
+}
+
+/// A track's menu: `head` over groups of keys, each with its icon over its name: a plate of the housing's metal from behind
+/// the transport (`bottom`), the keys caps of the same metal in a trough for each group.
 pub(crate) fn actions<T: Copy>(
     ctx: &Context,
     id: Id,
     items: &[PopupItem<T>],
     head: Head,
     icon: impl Fn(T) -> IconId,
+    bottom: f32,
     cx: &UiCtx,
 ) -> PopupResult<T> {
     let m = cx.m;
@@ -551,50 +619,60 @@ pub(crate) fn actions<T: Copy>(
     let screen = ctx.content_rect();
     let width = screen.width().min(m.u(WIDEST)) - 2.0 * m.u(EDGE);
     let columns = if width > m.u(20.0) { 6 } else { 4 };
-    let laid = flow(&order, width, columns, m.u(KEY), m);
-    let height = laid.1;
+    let laid = flow(&order, width, columns, m.u(KEY), m.u(SEAM), m);
+    let sunk = troughs(&order, &laid.0, (width, columns), m);
+    let height = laid.1 + m.u(SEAT);
     let mut result = PopupResult {
         selected: None,
         close: false,
     };
-    result.close = show(ctx, id, cx, head, height, |ui, room| {
-        let done = rows(ui, cx, id, room, &order, laid, |ui, cell, item, down| {
-            let mut painter = ui.painter().clone();
-            if item.disabled {
-                painter.multiply_opacity(0.35);
-            }
-            // The second group is of the lanes.
-            let light = match (item.danger, item.col) {
-                (true, _) => DANGER,
-                (_, 1) => gear::hue(LANES),
-                _ => gear::light(cx),
-            };
-            let face = if down { cell.shrink(m.u(0.04)) } else { cell };
-            gear::raised(&painter, cx, face, None);
-            if down {
-                painter.rect_filled(face, m.u(0.18), light.gamma_multiply(0.18));
-            }
-            let (up, low) = face.split_top_bottom_at_fraction(0.52);
-            if let Some(id) = item.id {
-                let seat = Rect::from_center_size(
-                    up.center() + vec2(0.0, m.u(0.1)),
-                    egui::Vec2::splat(m.u(1.0)),
+    result.close = plate(ctx, id, cx, (head, bottom), height, |ui, room| {
+        let room = room.with_max_y(room.bottom() + m.u(0.2));
+        let done = rows(
+            ui,
+            cx,
+            id,
+            room,
+            &order,
+            laid,
+            Some(&sunk),
+            |ui, cell, item, down| {
+                let mut painter = ui.painter().clone();
+                if item.disabled {
+                    painter.multiply_opacity(0.35);
+                }
+                // The second group is of the lanes.
+                let danger = item.danger && !item.disabled;
+                let light = match (danger, item.col) {
+                    _ if item.disabled => gear::ink(cx, 1.0),
+                    (true, _) => DANGER,
+                    (_, 1) => gear::hue(LANES),
+                    _ => gear::light(cx),
+                };
+                let face = if down { cell.shrink(m.u(0.03)) } else { cell };
+                gear::seated(ui.painter(), cx, cell, down);
+                let (up, low) = face.split_top_bottom_at_fraction(0.52);
+                if let Some(id) = item.id {
+                    let seat = Rect::from_center_size(
+                        up.center() + vec2(0.0, m.u(0.1)),
+                        egui::Vec2::splat(m.u(1.0)),
+                    );
+                    draw_icon(&painter, seat, icon(id), light, 0.8, m);
+                }
+                let ink = if danger {
+                    DANGER
+                } else {
+                    gear::engraved(cx, 0.95)
+                };
+                two_lines(
+                    &painter,
+                    cx,
+                    low.shrink2(vec2(m.u(0.1), m.u(0.06))),
+                    &item.label,
+                    ink,
                 );
-                draw_icon(&painter, seat, icon(id), light, 0.8, m);
-            }
-            let ink = if item.danger {
-                DANGER
-            } else {
-                gear::ink(cx, 0.95)
-            };
-            two_lines(
-                &painter,
-                cx,
-                low.shrink2(vec2(m.u(0.1), m.u(0.06))),
-                &item.label,
-                ink,
-            );
-        });
+            },
+        );
         result.selected = done.selected;
         done.close
     });

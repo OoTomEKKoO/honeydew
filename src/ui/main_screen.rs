@@ -1193,7 +1193,12 @@ impl MainScreen {
         }
         let screen = ui.max_rect();
         actions.add = self.add_channel_popup(ui.ctx(), &cx);
-        actions.track = self.track_menu(ui.ctx(), app.song, screen, &cx);
+        actions.track = self.track_menu(
+            ui.ctx(),
+            app.song,
+            (screen, app.regions.transport.top()),
+            &cx,
+        );
         actions.insert = self.insert_popup(ui.ctx(), &cx);
 
         // Before the knob, which covers it at beat 0 and takes the touches there while it shows. The grid size is an
@@ -2572,7 +2577,7 @@ impl MainScreen {
         &mut self,
         ctx: &egui::Context,
         song: &Song,
-        screen: Rect,
+        (screen, bottom): (Rect, f32),
         cx: &UiCtx,
     ) -> Option<(usize, usize, TrackOp)> {
         let (channel, lane, at) = self.track_menu?;
@@ -2591,7 +2596,7 @@ impl MainScreen {
                     color: Some(channel_color(ch.hue, cx.theme).to_color32()),
                 };
                 let keys = crate::ui::track_menu::sheet_items(items.clone());
-                sheet::actions(ctx, id, &keys, head, TrackOp::icon, cx)
+                sheet::actions(ctx, id, &keys, head, TrackOp::icon, bottom, cx)
             }
             _ => popup::show(ctx, id, at, screen, &items, cx),
         };

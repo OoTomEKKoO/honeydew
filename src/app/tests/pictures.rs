@@ -1150,4 +1150,16 @@ fn heads_full_racks_and_plates_are_written_as_pictures() {
         .navigate(Nav::Open(Overlay::ChannelSettings { channel: 2, name }));
     settle(&mut r);
     picture(&mut r, "next_track");
+    r.app.navigate(Nav::Close);
+    settle(&mut r);
+    r.app.main_screen.track_menu = Some((2, 0, pos2(200.0, 400.0)));
+    settle(&mut r);
+    picture(&mut r, "next_track_menu");
+    r.app.main_screen.track_menu = None;
+    settle(&mut r);
+    let id = egui::Id::new(("clip", 2usize, 0usize, 1));
+    let at = r.ctx.read_response(id).expect("the clip").rect.center();
+    r.click(at);
+    settle(&mut r);
+    picture(&mut r, "next_clip_menu");
 }

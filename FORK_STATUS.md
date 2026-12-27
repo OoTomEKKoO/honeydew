@@ -35,6 +35,12 @@ Bilder 88–93 in `prototypes/midi`, alles gebaut. APK: Actions-Lauf 52020436318
 Offen: Das kurze Hängen der anderen Pegel beim MASTER-Fader; die Ursache ist im Code nicht gefunden (Audio-Weg und
 Pegel-Ausgabe sind für alle Fader gleich).
 
+**Antworten zu den Bildern (Build 5):** Spurkopf „Passt so“. Mixer: „Fuge unter dem header sieht nicht echt aus weil die nicht bis
+zum Rand geht wie metall es soll doch die Illusion haben das der Mixer den selben keinen Rahmen ganz oben Besitzt wie der drum
+editor … Der geht dann in in header über“. Track-Einstellungen: Farben als Kacheln, MIDI anders. Dazu: Das Menü beim Halten
+eines Tracks (Karte von unten) und das Clip-Menü (Copy usw.) sollen realistisch werden, mit Metallrahmen und unseren Tasten,
+erst als PNG. **Erst Bilder ändern, noch nicht bauen.**
+
 - Öffnungshöhe, Einrasten, Schließen, Drum-Editor: **passt** (nur Mixer siehe oben). Mixer-Griff gut; **Pegel der anderen Spuren hängen noch kurz, wenn man den MASTER-Fader bewegt**.
 - Modul öffnen aus dem Mixer passt. **Das alte Leuchten um das Modul im Fokus beim Rack-Scrollen kann weg.** Rack-Kopf passt.
 - **Namensschilder:** Mulde leicht dicker. **Symbole:** gut, Einzelnes kommt später.

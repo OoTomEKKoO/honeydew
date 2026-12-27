@@ -18,6 +18,7 @@ use eframe::egui::{
 use crate::metrics::Metrics;
 use crate::theme::Rgba;
 use crate::ui::UiCtx;
+use crate::ui::widgets::gear;
 
 /// A button's size, in U.
 const BUTTON: [f32; 2] = [1.75, 1.5];
@@ -84,18 +85,42 @@ pub(crate) fn show(
     // One rounded card with a thin rim, as the app's menus are (Tag 4: `roomyMenus` look); the buttons are bands in it.
     let text = c.text.to_color32();
     let radius = m.u(CORNER);
-    ui.painter().rect(
-        rect,
-        radius,
-        c.menu_fill.to_color32(),
-        Stroke::new(m.t(), text.gamma_multiply(RIM_CARD)),
-        StrokeKind::Inside,
-    );
+    let geared = crate::ui::sheet::styled(cx);
+    if geared {
+        gear::pod(ui.painter(), cx, rect);
+    } else {
+        ui.painter().rect(
+            rect,
+            radius,
+            c.menu_fill.to_color32(),
+            Stroke::new(m.t(), text.gamma_multiply(RIM_CARD)),
+            StrokeKind::Inside,
+        );
+    }
     for (i, &(label, live)) in items.iter().enumerate() {
         let b = Rect::from_min_size(rect.min + vec2(w * i as f32, 0.0), vec2(w, rect.height()));
         // Drags too, so the grid under it takes no press of its own.
         let response = ui.interact(b, id.with(i), Sense::click_and_drag());
         let painter = ui.painter();
+        if geared {
+            let cap = b.shrink(m.u(0.035));
+            if live {
+                crate::haptics::pressed(ui.ctx(), &response, crate::haptics::Kind::Key);
+            }
+            gear::seated(
+                painter,
+                cx,
+                cap,
+                live && response.is_pointer_button_down_on(),
+            );
+            let ink = gear::engraved(cx, if live { 0.95 } else { 0.35 });
+            let room = cap.shrink2(vec2(m.u(0.1), 0.0));
+            gear::label(painter, cx, room, Align2::CENTER_CENTER, label, 9, ink);
+            if live && response.clicked() {
+                tap = Some(Tap::Button(i));
+            }
+            continue;
+        }
         // The touched or hovered live button is a rounded band inside the card.
         if live
             && (response.is_pointer_button_down_on() || crate::ui::widgets::hovered(ui, &response))

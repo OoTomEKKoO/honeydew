@@ -1154,7 +1154,7 @@ pub(crate) mod testing {
     /// `recordColor`.
     pub(crate) fn play_box_armed(shapes: &[ClippedShape]) -> bool {
         if let Some((_, color)) = handles(shapes).next() {
-            return color == RECORD_COLOR.to_color32();
+            return color == crate::theme::RECORD_MATTE.to_color32();
         }
         let Some(rect) = play_boxes(shapes).next().map(|r| r.rect) else {
             return false;

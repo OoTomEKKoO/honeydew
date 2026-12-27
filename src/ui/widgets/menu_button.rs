@@ -31,7 +31,7 @@ pub fn menu_button(
     through_index(value, items.len(), |index| {
         let (m, colors, n) = (cx.m, &cx.theme.colors, items.len());
         let font = m.font_id(FONT);
-        let caption = (!c.label.is_empty()).then(|| {
+        let caption = (!c.label.is_empty() && !c.boxed).then(|| {
             let text = format!("{}:   ", c.label);
             ui.painter()
                 .layout_no_wrap(text, font.clone(), colors.text.to_color32())
@@ -73,7 +73,21 @@ pub fn menu_button(
         } else {
             painter.rect_filled(boxed, 0.0, colors.control_fill.to_color32());
         }
-        painter.text(boxed.center(), Align2::CENTER_CENTER, text, font, c.channel);
+        if c.boxed {
+            // A display: what it is of, small, over the way down to the choice, and the value between them.
+            let way = boxed.with_min_x(boxed.right() - m.u(1.1));
+            let quiet = super::gear::ink(cx, 0.5);
+            let icon = crate::icons::IconId::ChevronDown;
+            crate::icons::draw_icon(painter, way, icon, quiet, 0.45, m);
+            let left = boxed.with_min_x(boxed.left() + m.u(0.35));
+            let name = c.label.to_uppercase();
+            super::gear::label(painter, cx, left, Align2::LEFT_CENTER, &name, 7, quiet);
+            let start = left.left() + super::gear::width(painter, cx, &name, 7.0) + m.u(0.3);
+            let room = Rect::from_x_y_ranges(start..=way.left(), boxed.y_range());
+            super::gear::label(painter, cx, room, Align2::RIGHT_CENTER, text, 10, c.channel);
+        } else {
+            painter.text(boxed.center(), Align2::CENTER_CENTER, text, font, c.channel);
+        }
         response
     })
 }
