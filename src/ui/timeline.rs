@@ -434,8 +434,118 @@ fn line_shapes(x: f32, ys: Rangef, alpha: f32, cx: &UiCtx) -> Vec<Shape> {
         .background
         .to_color32()
         .gamma_multiply(SHADOW_ALPHA * alpha);
+    if crate::ui::sheet::styled(cx) {
+        return rod(Rangef::new(left / ppp, (left + w) / ppp), ys, alpha, cx);
+    }
     let text = c.text.to_color32().gamma_multiply(alpha);
     vec![band(left - 1.0, w + 2.0, shadow), band(left, w, text)]
+}
+
+/// The playhead's grip in the housing: a cap of the faders' metal on its rod, from `top` to its point at `foot`, half as
+/// wide as `w` says from its shoulders up, with a slot of `light` in its middle, brighter while it is `held`.
+fn paint_cap(
+    painter: &Painter,
+    cx: &UiCtx,
+    (x, w, top, shoulder, foot): (f32, f32, f32, f32, f32),
+    (light, held): (Color32, bool),
+    a: f32,
+) {
+    use widgets::gear;
+    let (m, none) = (cx.m, egui::Stroke::NONE);
+    let t = m.t();
+    let cut = m.u(0.07);
+    let points = |d: f32| {
+        vec![
+            pos2(x - w - d, top + cut - d),
+            pos2(x - w + cut - d, top - d),
+            pos2(x + w - cut + d, top - d),
+            pos2(x + w + d, top + cut - d),
+            pos2(x + w + d, shoulder + 0.4 * d),
+            pos2(x, foot + 1.4 * d),
+            pos2(x - w - d, shoulder + 0.4 * d),
+        ]
+    };
+    for (d, alpha) in [(0.9, 40.0), (0.5, 70.0)] {
+        let shadow = Color32::from_black_alpha((alpha * a) as u8);
+        let shape = Shape::convex_polygon(points(d * t), shadow, none);
+        painter.add(shape);
+    }
+    let edge = gear::shade(cx, -0.7).gamma_multiply(a);
+    painter.add(Shape::convex_polygon(points(0.25 * t), edge, none));
+    // Lit from above: every corner has the tone of its height.
+    let lift = if held { 0.12 } else { 0.0 };
+    let tone = |y: f32| {
+        let k = ((y - top) / (foot - top).max(1.0)).clamp(0.0, 1.0);
+        gear::shade(cx, 0.5 + lift - 0.52 * k).gamma_multiply(a)
+    };
+    let mut mesh = egui::Mesh::default();
+    mesh.colored_vertex(
+        pos2(x, (top + shoulder) / 2.0),
+        tone((top + shoulder) / 2.0),
+    );
+    let corners = points(0.0);
+    let n = corners.len() as u32;
+    for p in corners {
+        mesh.colored_vertex(p, tone(p.y));
+    }
+    for i in 0..n {
+        mesh.add_triangle(0, 1 + i, 1 + (i + 1) % n);
+    }
+    painter.add(Shape::mesh(mesh));
+    let sides = Rangef::new(x - w + cut, x + w - cut);
+    painter.hline(
+        sides,
+        top + 0.2 * t,
+        egui::Stroke::new(0.4 * t, Color32::from_white_alpha((120.0 * a) as u8)),
+    );
+    // Ridges to hold it by, and the light between them.
+    let y = Rangef::new(top + m.u(0.16), shoulder - m.u(0.02));
+    for d in [-0.19, 0.19] {
+        let at = x + m.u(d);
+        let dark = Color32::from_black_alpha((120.0 * a) as u8);
+        painter.vline(at, y, egui::Stroke::new(0.35 * t, dark));
+        let lit = Color32::from_white_alpha((46.0 * a) as u8);
+        painter.vline(at + 0.35 * t, y, egui::Stroke::new(0.25 * t, lit));
+    }
+    let slot = Rect::from_x_y_ranges(x - 0.45 * t..=x + 0.45 * t, y);
+    painter.rect_filled(slot.expand(0.25 * t), 0.4 * t, edge);
+    let light = light.gamma_multiply(a * if held { 1.0 } else { 0.88 });
+    painter.rect_filled(slot, 0.3 * t, light);
+}
+
+/// The playhead in the housing: a round rod of polished steel over what it runs along, its shadow at both sides.
+fn rod(x: Rangef, ys: Rangef, alpha: f32, cx: &UiCtx) -> Vec<Shape> {
+    use widgets::gear;
+    let px = 1.0 / cx.m.ppp();
+    let shade = |w: f32, a: f32| {
+        Shape::rect_filled(
+            Rect::from_x_y_ranges(x.expand(w), ys),
+            0.0,
+            Color32::BLACK.gamma_multiply(a * alpha),
+        )
+    };
+    let dull = gear::tone(gear::shade(cx, 0.3), 0.1);
+    let shine = gear::mix(dull, Color32::WHITE, 0.82);
+    let mut mesh = egui::Mesh::default();
+    for (i, (at, color)) in [
+        (0.0, gear::mix(dull, Color32::WHITE, 0.25)),
+        (0.36, shine),
+        (0.6, gear::mix(dull, Color32::WHITE, 0.6)),
+        (1.0, gear::mix(dull, Color32::BLACK, 0.35)),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let color = color.gamma_multiply(alpha);
+        mesh.colored_vertex(pos2(x.min + at * x.span(), ys.min), color);
+        mesh.colored_vertex(pos2(x.min + at * x.span(), ys.max), color);
+        if i > 0 {
+            let k = 2 * i as u32;
+            mesh.add_triangle(k - 2, k - 1, k);
+            mesh.add_triangle(k - 1, k, k + 1);
+        }
+    }
+    vec![shade(2.0 * px, 0.22), shade(px, 0.4), Shape::mesh(mesh)]
 }
 
 /// The play box's fade target in every editor: shown only while the transport is stopped and no floating row (`menu`)
@@ -1050,6 +1160,15 @@ impl PlayheadKnob {
         };
         let painter = ui.painter();
         let none = egui::Stroke::NONE;
+        if crate::ui::sheet::styled(cx) {
+            let light = match self.armed {
+                true => RECORD_MATTE.to_color32(),
+                false => Color32::WHITE,
+            };
+            let at = (x, w, m.round_px(top), m.round_px(shoulder), bottom);
+            paint_cap(painter, cx, at, (light, held || hovered), a);
+            return;
+        }
         let shadow = Color32::from_black_alpha((90.0 * a) as u8);
         painter.add(Shape::convex_polygon(points(1.5 / m.ppp()), shadow, none));
         painter.add(Shape::convex_polygon(

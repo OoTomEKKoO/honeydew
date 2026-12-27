@@ -1585,3 +1585,13 @@ fn the_loops_lines_end_with_the_last_row() {
     let end = m.u(1.54 + 0.58 + 0.7 + 0.88 + 4.0 * 2.0);
     assert!((low - end).abs() < m.u(0.3), "{low} {end}");
 }
+
+/// The playhead of metal and the piano roll's field, upright as well.
+#[test]
+fn the_note_field_and_the_playhead_are_a_picture() {
+    let mut r = rig();
+    song(&mut r);
+    r.app.navigate(Nav::Edit(2));
+    (0..24).for_each(|_| r.frame(vec![]));
+    picture(&mut r, "b6_notenfeld");
+}

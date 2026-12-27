@@ -99,10 +99,15 @@ pub(super) fn notes(
             fill = gear::mix(fill, light, 0.5);
         }
         let round = round(r);
-        painter.rect_filled(r, round, fill);
+        let sunk = crate::ui::sheet::styled(cx);
+        if sunk {
+            plate(painter, cx, r, round, fill);
+        } else {
+            painter.rect_filled(r, round, fill);
+        }
         // Matt: a breath of light on the upper edge, one of shade under it.
         let (x0, x1) = (r.left() + round, r.right() - round);
-        if x1 > x0 && r.height() > m.u(0.2) {
+        if !sunk && x1 > x0 && r.height() > m.u(0.2) {
             let line = |y: f32, h: f32, c: Color32| {
                 painter.rect_filled(Rect::from_x_y_ranges(x0..=x1, y..=y + h), 0.0, c);
             };
@@ -140,6 +145,23 @@ pub(super) fn notes(
             }
         }
     }
+}
+
+/// A note on the field of the housing: a plate of its colour as the drum editor's hits, its upper edge lit, its shadow on
+/// the metal under it.
+fn plate(painter: &Painter, cx: &UiCtx, r: Rect, round: f32, fill: Color32) {
+    let t = cx.m.t();
+    let shadow = r.translate(vec2(0.0, 0.35 * t));
+    painter.rect_filled(shadow, round, Color32::from_black_alpha(90));
+    let bg = cx.theme.colors.background.to_color32();
+    let (top, foot) = (
+        gear::mix(fill, Color32::WHITE, 0.05),
+        gear::mix(fill, bg, 0.24),
+    );
+    gear::slab(painter, r, round, top, foot);
+    let w = (r.width() - 2.0 * round).max(0.0);
+    let edge = Rect::from_min_size(r.min + vec2(round, 0.0), vec2(w, 0.35 * t));
+    painter.rect_filled(edge, 0.0, Color32::from_white_alpha(70));
 }
 
 /// The piano at the left of the grid: a row of ivory or black per key, whole, each as high as its lane; the C's say
@@ -184,6 +206,13 @@ pub(super) fn keys(
             Color32::from_black_alpha(110)
         };
         painter.rect_filled(r.with_min_y(r.bottom() - px), 0.0, line);
+        if crate::ui::sheet::styled(cx) {
+            // Its upper edge catches the light, a gap parts it from the next, as the field's rows.
+            let edge = r.with_max_y(r.top() + (0.3 * m.t()).max(px));
+            painter.rect_filled(edge, 0.0, Color32::from_white_alpha(26));
+            let gap = r.with_min_y(r.bottom() - (0.5 * m.t()).max(px));
+            painter.rect_filled(gap, 0.0, gear::floor(cx));
+        }
         if rows.lit[usize::from(key)] {
             painter.rect_filled(r, 0.0, light.gamma_multiply(0.38));
             let edge = r.with_min_x(r.right() - m.u(0.12));
@@ -195,10 +224,10 @@ pub(super) fn keys(
             _ => continue,
         };
         if let Some(font) = &font {
-            let ink = if black(key) {
-                gear::ink(cx, 0.6)
-            } else {
-                PIANO_BLACK
+            // By the key's own tone: a theme may have its naturals dark.
+            let ink = match crate::theme::look::luma(right.into()) < 0.45 {
+                true => gear::ink(cx, 0.6),
+                false => PIANO_BLACK,
             };
             let font = eframe::egui::FontId::new(font.size * 0.85, font.family.clone());
             let at = pos2(r.right() - m.u(LABEL_GAP + 0.14), r.center().y);
