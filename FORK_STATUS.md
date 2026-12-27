@@ -44,6 +44,12 @@ Arbeitsregeln und die Architektur; diese Datei den Stand. Nach jedem Schritt hie
 - 33 Sends: SENDS und Add Module schweben im Rack „im Nichts“, sind aber Metall; optimieren.
 - 38 Drum-Editor quer passt, aber: Sample heruntergepitcht wird länger und läuft hinten aus dem Fenster; mit Reverse wird es dann nicht mehr komplett gezeigt.
 
+**Ursachen (im Code nachgesehen, noch nichts geändert):**
+- SAMPLE: `Deck::opened` setzt zwar die Seite, lässt aber `open = None`; unter `LOW` (19 U) bleibt der Block dann zugeklappt, und auf dem Handy hoch ist der Editor niedriger. Das Bild `app_drums_open` setzt `open = Some(true)` von Hand und hat das verdeckt; `app_drums.png` zeigt den echten Start. Test muss über den echten Weg öffnen.
+- Swing: `edit::set_pad_swing` verschiebt nur Treffer auf ungeraden Steps (2, 4, 6 …). Zeilen ohne solche Treffer (Kick auf 1/5/9/13, Offbeat-Hat auf 3/7/11/15) ändern sich nicht. Idee: hat die Zeile keine, schwingen die Achtel (3, 7, 11, 15); sagen, wenn nichts schwingen kann.
+
+**Vorschlag Build 8 (abzustimmen):** (1) Fehler: Punkte 1–5, Absturz (fertig), 22, 23 Swing, 38 Pitch/Reverse-Fenster. (2) Optik, erst als PNG: Punkte 6–14, Playhead-Kopf, Gruppen mit Pfeil, Lane Length und Loop-Steps, Automation-Punkte, Sting-Envelope, SENDS/Add Module, Typ „Wavetable“.
+
 ## GEHÄUSE-BUILD 4 (26.12., „so bauen in einer APK“) – ZUERST LESEN
 
 Bilder 88–93 in `prototypes/midi`, alles gebaut. APK: Actions-Lauf 52020436318 (`0f0b056`); Rückmeldung des Besitzers offen.
