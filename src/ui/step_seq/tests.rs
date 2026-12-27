@@ -3367,7 +3367,7 @@ fn key_in(cell: Rect) -> Rect {
     cell.shrink((0.35 * t).min(cell.width() * 0.05))
 }
 
-/// The middle colour of a hit's plate in `color`, which its edge is drawn in.
+/// The middle colour of a hit's plate in `color`, which the middle of it has.
 fn plated(color: Color32) -> Color32 {
     let (top, foot) = hit_plate(color, in_gear(gear::floor), false);
     gear::mix(top, foot, 0.5)
@@ -3388,9 +3388,10 @@ impl Rig {
     fn hit_fill(&self, row: usize, step: usize) -> Option<Color32> {
         let l = self.layout();
         let hit = active_rect(l.cell(row, step), l.pitch, l.ppp);
-        self.shapes.iter().find_map(|s| match &s.shape {
-            egui::Shape::Rect(r) if r.rect == hit => Some(r.stroke.color),
-            _ => None,
+        self.shapes.iter().find_map(|s| {
+            let (r, color) = gear::slab_in(&s.shape, l.ppp)?;
+            let near = (r.min - hit.min).length() + (r.max - hit.max).length() < 0.01;
+            near.then_some(color)
         })
     }
 
@@ -3398,10 +3399,8 @@ impl Rig {
     fn plates(&self, color: Color32) -> Vec<Rect> {
         let edge = plated(color);
         (self.shapes.iter())
-            .filter_map(|s| match &s.shape {
-                egui::Shape::Rect(r) if r.stroke.color == edge => Some(r.rect),
-                _ => None,
-            })
+            .filter_map(|s| gear::slab_in(&s.shape, self.layout().ppp))
+            .filter_map(|(r, color)| (color == edge).then_some(r))
             .collect()
     }
 
@@ -4960,12 +4959,9 @@ fn a_swung_tap_pops_in_on_the_cell_its_hit_shows_on() {
         rig.view.pops
     );
     // Still popping: the hit on cell 4 is blended toward `text`.
-    let l = rig.layout();
-    let fill = rig.fill_at(active_rect(l.cell(0, 4), l.pitch, 1.0));
-    assert!(
-        fill.is_some_and(|c| c != tinted(&rig, Prop::Velocity, 255, false)),
-        "{fill:?}"
-    );
+    let fill = rig.hit_fill(0, 4);
+    let still = plated(lit(&rig, Prop::Velocity, 255));
+    assert!(fill.is_some_and(|c| c != still), "{fill:?}");
 }
 
 #[test]

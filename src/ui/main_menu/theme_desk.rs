@@ -6,7 +6,7 @@
 //! themes. EDIT opens the editor on the one in use, COPY saves it once more under a name of its own, SHARE hands its
 //! file on, and IMPORT reads one.
 //!
-//! The editor has the real mixer in the theme being made on top, and under it four pages: HOUSING, CONTROLS, DISPLAYS
+//! The editor has a picture of everything it can change on top ([`super::theme_picture`]), and under it four pages: HOUSING, CONTROLS, DISPLAYS
 //! and COLOURS. Everything in it goes together, and text and marks find their own strength on the metal
 //! ([`crate::ui::contrast`]). Every change applies to the app at once. A theme left without SAVE stays among the user's
 //! own until the app closes.
@@ -14,26 +14,21 @@
 //! A classic theme has colour roles in place of a metal: EDIT opens the theme creator on it ([`super::theme_creator`]).
 
 use eframe::egui::{
-    Align2, Color32, Id, Painter, Rangef, Rect, Sense, Stroke, StrokeKind, TextEdit, Ui, UiBuilder,
-    pos2, vec2,
+    Align2, Color32, Id, Painter, Rangef, Rect, Sense, Stroke, StrokeKind, TextEdit, Ui, pos2, vec2,
 };
-use honeydew_audio::MeterSnapshot;
-use honeydew_audio::device::{ModuleKey, ModuleMeter};
 
 use super::{MainMenuAction, scroll};
 use crate::metrics::FontSize;
 use crate::settings::Settings;
-use crate::song::{ChannelKind, Song};
 use crate::theme::look::{
-    Bars, Cap, Clips, Edges, Finish, GLASSES, Grid, Keys, LIGHTS, Look, METALS, Meters, Palette,
-    Piano, Play, Pointer, Rim, Waves, blend,
+    Bars, Cap, CapShape, Clips, Edges, Finish, GLASSES, Grid, Keys, KnobLights, KnobShape, LIGHTS,
+    Look, METALS, Meters, Palette, Piano, Play, Pointer, Rim, Track, Waves, blend,
 };
 use crate::theme::{Rgba, Theme, Tint, USER_THEME_ID, builtin_themes};
-use crate::ui::mixer::{MixerState, housed};
 use crate::ui::scroller::Scroller;
 use crate::ui::settings_tab::{fader, key_row, rail_of, text_key};
 use crate::ui::widgets::{Control, gear};
-use crate::ui::{UiCtx, focus, housing};
+use crate::ui::{UiCtx, focus};
 
 // Sizes in U.
 const HEAD: f32 = 2.2;
@@ -80,8 +75,6 @@ pub struct Desk {
     content_h: f32,
     /// How often SURPRISE ME was tapped.
     dice: u64,
-    /// The editor's picture: a small song and its mixer.
-    song: Option<Box<(Song, MixerState)>>,
 }
 
 impl Desk {
@@ -400,9 +393,22 @@ impl Desk {
             picture.min + vec2(0.0, m.u(0.3)),
             vec2(picture.width(), m.u(free.clamp(PICTURE[0], PICTURE[1]))),
         );
-        self.picture(ui, cx, picture);
+        // On a phone on its side it stands beside the pages: over them it would leave them no room.
+        let beside = below.width() > 1.3 * below.height();
+        let (picture, below) = match beside {
+            true => {
+                let (left, right) = below.split_left_right_at_fraction(0.5);
+                (left.shrink(m.u(0.3)), right)
+            }
+            false => (picture, below),
+        };
+        let top = match beside {
+            true => below.top() + m.u(0.3),
+            false => picture.bottom() + m.u(0.45),
+        };
+        super::theme_picture::show(ui, cx, picture);
         let tabs = Rect::from_min_size(
-            pos2(below.left() + m.u(SIDE), picture.bottom() + m.u(0.45)),
+            pos2(below.left() + m.u(SIDE), top),
             vec2(below.width() - m.u(2.0 * SIDE), m.u(RAIL)),
         );
         let items: Vec<(usize, &str)> = PAGES.into_iter().enumerate().collect();
@@ -466,94 +472,6 @@ impl Desk {
         })
         .inner
     }
-
-    /// The real mixer over a song, in the theme being made. It takes no touch.
-    fn picture(&mut self, ui: &mut Ui, cx: &UiCtx, rect: Rect) {
-        let m = cx.m;
-        let (song, state) = &mut **self.song.get_or_insert_with(|| {
-            Box::new((small_song(), {
-                let mut state = MixerState::default();
-                (state.selected, state.covered) = (Some(3), true);
-                state
-            }))
-        });
-        gear::glass(ui.painter(), cx, rect, m.u(0.28));
-        let inner = rect.shrink(m.u(0.09));
-        let mut ui = ui.new_child(UiBuilder::new().max_rect(inner).id_salt("theme picture"));
-        ui.set_clip_rect(inner.intersect(ui.clip_rect()));
-        ui.disable();
-        ui.set_opacity(1.0);
-        // The song behind it, with its lines and the playhead.
-        let colors = &cx.theme.colors;
-        let painter = ui.painter().clone();
-        painter.rect_filled(inner, m.u(0.2), colors.background.to_color32());
-        for k in 1..14 {
-            let x = inner.left() + inner.width() * k as f32 / 14.0;
-            let strong = if k % 4 == 2 { 0.16 } else { 0.07 };
-            let line = Stroke::new(m.t() * 0.6, gear::grid(cx, gear::ink(cx, 1.0), strong));
-            painter.vline(x, inner.y_range(), line);
-        }
-        let x = inner.left() + inner.width() * 2.0 / 14.0;
-        painter.vline(x, inner.y_range(), Stroke::new(m.t(), gear::ink(cx, 1.0)));
-        // The mixer goes on under the picture's edge.
-        let outer = inner.with_min_y(inner.top() + m.u(0.75));
-        let outer = outer.with_max_y(outer.top() + m.u(15.85));
-        housing::body(&painter, cx, outer);
-        let meters: Vec<ModuleMeter> = LEVELS
-            .iter()
-            .enumerate()
-            .map(|(channel, &level)| ModuleMeter {
-                key: ModuleKey {
-                    channel,
-                    instance_id: 0,
-                },
-                value: MeterSnapshot {
-                    peak_left: level,
-                    peak_right: 0.88 * level,
-                    ..MeterSnapshot::default()
-                },
-                analysis: Vec::new(),
-            })
-            .collect();
-        let body = outer.with_min_y(outer.top() + m.u(housing::RIM));
-        housed::show_housed(
-            &mut ui,
-            cx,
-            song,
-            state,
-            body,
-            outer.height(),
-            Some(&meters),
-        );
-        let window = outer.with_min_y(outer.bottom());
-        housing::edges(&painter, cx, outer, window, false);
-    }
-}
-
-/// How loud each strip of the picture is, its fader and its pan.
-const LEVELS: [f32; 7] = [0.42, 0.62, 0.35, 0.3, 0.12, 0.3, 0.09];
-
-/// The song in the editor's picture.
-fn small_song() -> Song {
-    let mut song = Song::default();
-    let parts = [
-        ("Drums", Tint::Red, 0.86, 0.5),
-        ("Bass", Tint::Orange, 0.8, 0.5),
-        ("Wavetable", Tint::Green, 0.76, 0.38),
-        ("Pad", Tint::Sky, 0.7, 0.62),
-        ("Break 120", Tint::Violet, 0.76, 0.5),
-        ("SuperSaw", Tint::Ochre, 0.67, 0.5),
-    ];
-    while song.channels.len() <= parts.len() {
-        song.add_channel(ChannelKind::Instrument);
-    }
-    song.channels.truncate(parts.len() + 1);
-    song.channels[0].hue = Tint::Steel.hue();
-    for (channel, (name, tint, level, pan)) in song.channels.iter_mut().skip(1).zip(parts) {
-        (channel.name, channel.hue) = (name.into(), tint.hue());
-        (channel.params.0[0], channel.params.0[1]) = (level, pan);
-    }
-    song
 }
 
 /// Where the next row of a scrolling page goes.
@@ -826,8 +744,9 @@ fn controls_page(ui: &mut Ui, cx: &UiCtx, id: Id, page: &mut Page, look: &mut Lo
     let m = cx.m;
     let caps: Vec<&str> = Cap::ALL.iter().map(|c| c.label()).collect();
     // Each sample is the real thing, in a theme that differs in this alone.
+    let base = look.clone();
     let with = |change: &dyn Fn(&mut Look)| {
-        let mut one = look.clone();
+        let mut one = base.clone();
         change(&mut one);
         Theme::solid(USER_THEME_ID, "", one)
     };
@@ -839,8 +758,45 @@ fn controls_page(ui: &mut Ui, cx: &UiCtx, id: Id, page: &mut Page, look: &mut Lo
         .collect();
     let boards: Vec<Theme> = (PIANOS.iter()).map(|&p| with(&|l| l.piano = p)).collect();
     let light = gear::light(cx);
+    // A sample on the housing's own metal, where the app has it.
+    let plate = |painter: &Painter, r: Rect| {
+        let tones = (gear::shade(cx, 0.05), gear::shade(cx, -0.05));
+        gear::slab(painter, r, m.u(0.12), tones.0, tones.1);
+    };
 
-    page.heading(ui, cx, "KNOBS");
+    page.heading(ui, cx, "KNOB SHAPE");
+    let own: Vec<Theme> = (KnobShape::ALL.iter())
+        .map(|&s| with(&|l| (l.knob_shape, l.knob_scale) = (s, 0.0)))
+        .collect();
+    let names: Vec<&str> = KnobShape::ALL.iter().map(|s| s.label()).collect();
+    let now = KnobShape::ALL.iter().position(|s| *s == look.knob_shape);
+    let shape = id.with("knob shape");
+    if let Some(k) = samples(ui, cx, shape, page, &names, now, |painter, r, k| {
+        plate(painter, r);
+        let c = Control::new(Id::NULL, r, "", light, 0.0);
+        let cx = UiCtx { theme: &own[k], m };
+        gear::knob_face(painter, &cx, r.center(), 1.32 * r.height(), 0.68, &c, false);
+    }) {
+        look.knob_shape = KnobShape::ALL[k];
+    }
+    page.heading(ui, cx, "LIGHTS ROUND KNOBS");
+    let own: Vec<Theme> = (KnobLights::ALL.iter())
+        .map(|&s| with(&|l| (l.knob_lights, l.knob_scale) = (s, l.knob_scale.max(0.3))))
+        .collect();
+    let names: Vec<&str> = KnobLights::ALL.iter().map(|s| s.label()).collect();
+    let now = KnobLights::ALL.iter().position(|s| *s == look.knob_lights);
+    let lights = id.with("knob lights");
+    if let Some(k) = samples(ui, cx, lights, page, &names, now, |painter, r, k| {
+        plate(painter, r);
+        let c = Control::new(Id::NULL, r, "", light, 0.0);
+        let cx = UiCtx { theme: &own[k], m };
+        gear::knob_face(painter, &cx, r.center(), 0.95 * r.height(), 0.68, &c, false);
+    }) {
+        look.knob_lights = KnobLights::ALL[k];
+    }
+    let scale = ("STRENGTH", Reads::Marks, 0.6);
+    slider(ui, cx, id.with("scale"), page, scale, &mut look.knob_scale);
+    page.heading(ui, cx, "KNOB MATERIAL");
     let place = |cap: Cap, own: Option<Rgba>| match own {
         Some(_) => None,
         None => Cap::ALL.iter().position(|c| *c == cap),
@@ -868,7 +824,36 @@ fn controls_page(ui: &mut Ui, cx: &UiCtx, id: Id, page: &mut Page, look: &mut Lo
     page.heading(ui, cx, "POINTER");
     let all = labelled(Pointer::ALL, Pointer::label);
     choose(ui, cx, id.with("pointer"), page, &all, &mut look.pointer);
-    page.heading(ui, cx, "FADER CAPS");
+    page.heading(ui, cx, "SLIDER CAP");
+    let own: Vec<Theme> = (CapShape::ALL.iter())
+        .map(|&s| with(&|l| l.cap_shape = s))
+        .collect();
+    let names: Vec<&str> = CapShape::ALL.iter().map(|s| s.label()).collect();
+    let now = CapShape::ALL.iter().position(|s| *s == look.cap_shape);
+    let shape = id.with("cap shape");
+    if let Some(k) = samples(ui, cx, shape, page, &names, now, |painter, r, k| {
+        plate(painter, r);
+        let cx = UiCtx { theme: &own[k], m };
+        let cap = Rect::from_center_size(r.center(), vec2(0.68, 0.84) * r.height());
+        gear::cap_face(painter, &cx, cap, light, false);
+    }) {
+        look.cap_shape = CapShape::ALL[k];
+    }
+    page.heading(ui, cx, "SLIDER TRACK");
+    let own: Vec<Theme> = (Track::ALL.iter())
+        .map(|&s| with(&|l| l.track = s))
+        .collect();
+    let names: Vec<&str> = Track::ALL.iter().map(|s| s.label()).collect();
+    let now = Track::ALL.iter().position(|s| *s == look.track);
+    let track = id.with("track");
+    if let Some(k) = samples(ui, cx, track, page, &names, now, |painter, r, k| {
+        plate(painter, r);
+        let cx = UiCtx { theme: &own[k], m };
+        gear::track_face(painter, &cx, r.shrink2(vec2(m.u(0.5), 0.0)), 0.6, light);
+    }) {
+        look.track = Track::ALL[k];
+    }
+    page.heading(ui, cx, "CAP MATERIAL");
     let now = place(look.caps, look.caps_tone);
     let picked = samples(
         ui,
@@ -878,24 +863,12 @@ fn controls_page(ui: &mut Ui, cx: &UiCtx, id: Id, page: &mut Page, look: &mut Lo
         &caps,
         now,
         |painter, r, k| {
-            let cap = Rect::from_center_size(r.center(), vec2(0.78, 0.9) * r.height());
-            let own = faders[k].skin.map_or(Color32::GRAY, |s| s.cap.to_color32());
-            let edge = gear::tone(own, 0.24);
-            painter.rect_filled(cap.expand(0.35 * m.t()), m.u(0.1), edge);
-            gear::slab(
-                painter,
-                cap,
-                m.u(0.1),
-                gear::tone(own, 0.22),
-                gear::tone(own, -0.08),
-            );
-            for n in [-2.0, -1.0, 1.0, 2.0] {
-                let y = cap.center().y + 0.18 * n * cap.height();
-                let groove = Stroke::new(0.6 * m.t(), gear::tone(own, -0.4));
-                painter.hline(cap.x_range().shrink(m.u(0.14)), y, groove);
-            }
-            let line = Stroke::new(m.t(), light);
-            painter.hline(cap.x_range().shrink(m.u(0.12)), cap.center().y, line);
+            let cx = UiCtx {
+                theme: &faders[k],
+                m,
+            };
+            let cap = Rect::from_center_size(r.center(), vec2(0.68, 0.84) * r.height());
+            gear::cap_face(painter, &cx, cap, light, false);
         },
     );
     if let Some(k) = picked {
@@ -915,31 +888,9 @@ fn controls_page(ui: &mut Ui, cx: &UiCtx, id: Id, page: &mut Page, look: &mut Lo
         &names,
         now,
         |painter, r, k| {
-            let c = &boards[k].colors;
-            let r = Rect::from_center_size(
-                r.center(),
-                vec2(r.width().min(m.u(3.1)), 0.84 * r.height()),
-            );
-            let w = r.width() / 7.0;
-            for n in 0..7 {
-                let key = Rect::from_min_size(
-                    pos2(r.left() + n as f32 * w, r.top()),
-                    vec2(w, r.height()),
-                );
-                painter.rect_filled(
-                    key.shrink2(vec2(0.3 * m.t(), 0.0)),
-                    m.u(0.05),
-                    c.white_key.to_color32(),
-                );
-            }
-            for n in [1, 2, 4, 5, 6] {
-                let x = r.left() + n as f32 * w;
-                let key = Rect::from_x_y_ranges(
-                    x - 0.3 * w..=x + 0.3 * w,
-                    r.top()..=r.top() + 0.6 * r.height(),
-                );
-                painter.rect_filled(key, 0.0, c.black_key.to_color32());
-            }
+            let size = vec2(r.width().min(m.u(3.1)), 0.84 * r.height());
+            let r = Rect::from_center_size(r.center(), size);
+            super::theme_picture::keys(painter, cx, r, 7, &boards[k]);
         },
     );
     if let Some(k) = picked {
@@ -948,9 +899,6 @@ fn controls_page(ui: &mut Ui, cx: &UiCtx, id: Id, page: &mut Page, look: &mut Lo
     page.heading(ui, cx, "LEVEL METERS");
     let all = labelled(Meters::ALL, Meters::label);
     choose(ui, cx, id.with("meters"), page, &all, &mut look.meters);
-    page.gap(0.35);
-    let scale = ("KNOB SCALE", Reads::Marks, 0.6);
-    slider(ui, cx, id.with("scale"), page, scale, &mut look.knob_scale);
 }
 
 const PIANOS: [Piano; 4] = [Piano::Piano, Piano::Dark, Piano::Ivory, Piano::Reversed];

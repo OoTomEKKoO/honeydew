@@ -921,14 +921,12 @@ fn show_draws_a_fractional_rect_from_a_whole_device_pixel_at_a_fractional_ppp() 
     let drawn = output
         .shapes
         .iter()
-        .find_map(|c| match &c.shape {
-            // The rim of its glass window.
-            egui::Shape::Rect(r) if r.stroke.width > 0.0 => Some(r.rect),
-            _ => None,
-        })
+        .find_map(|c| crate::ui::widgets::gear::slab_in(&c.shape, ppp))
+        // Its glass window.
+        .map(|(r, _)| r)
         .expect("the display is drawn");
     assert!(
-        (drawn.min * ppp - pos2(31.0, 46.0)).length() < 1e-3,
+        (drawn.min * ppp - pos2(31.0, 46.0)).length() < 1e-2,
         "{drawn:?}"
     );
 }

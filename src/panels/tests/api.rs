@@ -1321,8 +1321,15 @@ fn a_display_with_a_draw_draws_itself_once_per_pass_instead_of_the_placeholder()
     };
     assert_eq!(fills(2), [egui::Color32::GREEN]);
     assert_eq!(fills(3), [egui::Color32::GREEN]);
-    // Without a draw, the placeholder: an empty glass window, whose rim is a rect without a fill.
-    assert_eq!(fills(4), [egui::Color32::TRANSPARENT]);
+    // Without a draw, the placeholder: an empty glass window.
+    assert!(fills(4).is_empty());
+    let rect = rig.rect_of(4);
+    let glass = rig.shapes.iter().any(|c| {
+        let ppp = rig.ppp;
+        crate::ui::widgets::gear::slab_in(&c.shape, ppp)
+            .is_some_and(|(r, _)| (r.min - rect.min).length() + (r.max - rect.max).length() < 0.01)
+    });
+    assert!(glass);
     // Tree order: the ring after its knob.
     let at = |f: &dyn Fn(&egui::Shape) -> bool| rig.shapes.iter().rposition(|c| f(&c.shape));
     let knob = rig.rect_of(1);

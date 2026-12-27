@@ -38,6 +38,7 @@ mod project;
 mod songs;
 mod theme_creator;
 mod theme_desk;
+mod theme_picture;
 
 pub(crate) use file_ops::rename_shadowed_folders;
 #[cfg(not(target_arch = "wasm32"))]

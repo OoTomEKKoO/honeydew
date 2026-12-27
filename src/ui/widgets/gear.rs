@@ -16,7 +16,9 @@ use eframe::egui::{
 
 use super::text::shrink;
 use super::{Control, Law, Modulation, drag_control, hovered, primary_down_on};
-use crate::theme::look::{Finish, Keys, Meters, Pointer, Rim};
+use crate::theme::look::{
+    CapShape, Finish, Keys, KnobLights, KnobShape, Meters, Pointer, Rim, Track,
+};
 use crate::ui::{Touch, UiCtx, touches};
 
 /// `a` moved the share `t` of the way to `b`, opaque.
@@ -283,6 +285,19 @@ pub fn slab(painter: &Painter, rect: Rect, radius: f32, top: Color32, bottom: Co
     painter.add(Shape::mesh(soft));
 }
 
+/// The rect of the [`slab`] whose body `shape` is, and the colour in its middle.
+#[cfg(test)]
+pub fn slab_in(shape: &Shape, ppp: f32) -> Option<(Rect, Color32)> {
+    let Shape::Mesh(mesh) = shape else {
+        return None;
+    };
+    let whole = mesh.vertices.iter().all(|v| v.color.a() == 255);
+    let middle = mesh.vertices.first()?;
+    let rect = mesh.calc_bounds().expand(0.5 / ppp);
+    let near = (rect.center() - middle.pos).length() < 0.01;
+    (whole && near).then_some((rect, middle.color))
+}
+
 /// A plate of the card: lit from above, with a bright upper edge.
 pub fn plate(painter: &Painter, cx: &UiCtx, rect: Rect, radius: f32) {
     slab(painter, rect, radius, shade(cx, 0.07), shade(cx, -0.08));
@@ -511,12 +526,11 @@ pub fn front(painter: &Painter, cx: &UiCtx, rect: Rect, radius: f32) {
 /// The plate falls away to it all round ([`sunk`]).
 pub fn glass(painter: &Painter, cx: &UiCtx, rect: Rect, radius: f32) {
     let fill = (shade(cx, -0.5), shade(cx, -0.36));
-    // A strip of lamps or a slot is too narrow for a way down.
+    // A strip of lamps or a slot is too narrow for a ledge: it is let in softly under either rim.
     if rect.width().min(rect.height()) < cx.m.u(0.6) {
         slab(painter, rect, radius, fill.0, fill.1);
-        let x = Rangef::new(rect.left() + radius, rect.right() - radius);
-        let lip = Stroke::new(cx.m.t() * 0.4, Color32::from_white_alpha(22));
-        painter.hline(x, rect.bottom(), lip);
+        let (w, depth) = (cx.m.u(0.08), cx.m.u(0.09));
+        sunk_to(painter, cx, (rect, radius), (w, depth), Rim::Soft);
         return;
     }
     let w = sunk_width(cx, rect.height());
@@ -598,17 +612,23 @@ pub fn sunk_rim(painter: &Painter, cx: &UiCtx, rect: Rect, round: f32) {
 /// lower lip, which looks up, and the shadow of the upper edge in the window. Soft it is pressed, double it has a ledge
 /// halfway (owner, 27.12.: let in, not put on).
 fn sunk(painter: &Painter, cx: &UiCtx, hole: Rect, round: f32, w: f32) {
-    sunk_to(painter, cx, (hole, round), w, 1.15 * w);
+    sunk_to(painter, cx, (hole, round), (w, 1.15 * w), rim_of(cx));
 }
 
 /// The well in the housing's frame that a view and its cards stand in, over everything in it: [`sunk`] as wide as the
 /// frame's sides leave room for, with the shadow of a deep one.
 pub fn well(painter: &Painter, cx: &UiCtx, hole: Rect, round: f32, w: f32) {
-    sunk_to(painter, cx, (hole, round), w, cx.m.u(0.24));
+    sunk_to(painter, cx, (hole, round), (w, cx.m.u(0.24)), rim_of(cx));
 }
 
-/// [`sunk`] with a shadow `depth` long.
-fn sunk_to(painter: &Painter, cx: &UiCtx, (hole, round): (Rect, f32), w: f32, depth: f32) {
+/// [`sunk`] over a width of `w` with a shadow `depth` long.
+fn sunk_to(
+    painter: &Painter,
+    cx: &UiCtx,
+    (hole, round): (Rect, f32),
+    (w, depth): (f32, f32),
+    rim: Rim,
+) {
     if !hole.is_positive() || w <= 0.0 {
         return;
     }
@@ -625,7 +645,7 @@ fn sunk_to(painter: &Painter, cx: &UiCtx, (hole, round): (Rect, f32), w: f32, de
         let dark = (235.0 * deep * 0.62 * (1.0 - t)) as u8;
         Color32::from_rgba_premultiplied(light, light, light, light.saturating_add(dark))
     };
-    let stops: &[(f32, f32)] = match rim_of(cx) {
+    let stops: &[(f32, f32)] = match rim {
         Rim::Soft => &[
             (0.0, 0.0),
             (0.25, 0.08),
@@ -1032,7 +1052,143 @@ fn circle(center: Pos2, radius: f32) -> (Rect, Vec<Pos2>) {
     (rect, points)
 }
 
-/// The knob of diameter `d` at `center`, standing at `v`: the marks, the cap with its metal rim and the pointer.
+/// A round disc, lit from `top` down to `bottom`, with a soft edge.
+fn disc(painter: &Painter, c: Pos2, r: f32, top: Color32, bottom: Color32) {
+    slab(painter, around(c, r), r, top, bottom);
+}
+
+fn around(c: Pos2, r: f32) -> Rect {
+    Rect::from_center_size(c, vec2(2.0 * r, 2.0 * r))
+}
+
+/// A milled edge on something that stands up, `w` wide at the edge of `r`: light on its upper side, shade on its lower.
+fn milled(painter: &Painter, cx: &UiCtx, (r, round): (Rect, f32), w: f32) {
+    let slope = |way: Vec2, deep: f32| match way.y < 0.0 {
+        true => Color32::from_white_alpha((88.0 * deep * -way.y) as u8),
+        false => Color32::from_black_alpha((120.0 * deep * (0.15 + 0.85 * way.y)) as u8),
+    };
+    let inner = (r.shrink(w), (round - w).max(0.0));
+    let stops = [(0.0, 1.0), (0.8, 0.8), (1.0, 0.0)];
+    banded(painter, cx, (r, round), inner, &stops, slope);
+}
+
+/// The arc round a knob between two of its values.
+fn arc(c: Pos2, r: f32, from: f32, to: f32) -> Vec<Pos2> {
+    let n = ((to - from).abs() * 72.0).ceil().max(2.0) as usize;
+    let at = |k: usize| from + (to - from) * k as f32 / n as f32;
+    (0..=n).map(|k| on_dial(c, r, at(k))).collect()
+}
+
+/// The upper edge of what is cut into the metal, seen under it as a fine light.
+fn lip(cx: &UiCtx) -> Color32 {
+    let light = cx.theme.skin.is_some_and(|s| s.is_light());
+    Color32::from_white_alpha(if light { 120 } else { 34 })
+}
+
+/// How plain the marks of a scale are that are not lit.
+const MARK: f32 = 0.32;
+
+/// The lights round a knob, up to its value; those a modulation takes it to are in its colour. All within the marks' old
+/// room, 0.385…0.5 of `d`, whichever is chosen.
+fn knob_lights(painter: &Painter, cx: &UiCtx, center: Pos2, d: f32, v: f32, c: &Control) {
+    let scale = cx.theme.skin.map_or(0.6, |s| s.knob_scale);
+    if scale <= 0.04 {
+        return;
+    }
+    // Stronger than ever before they get wider rather than longer, to stay in the knob's own room.
+    let long = 0.15 * scale.min(0.6) + 0.06 * (scale - 0.6).max(0.0);
+    let t = cx.m.t();
+    let rest: f32 = if c.bipolar { 0.5 } else { 0.0 };
+    let (from, to) = (rest.min(v), rest.max(v));
+    let idle = to - from < 1e-4;
+    let span = c.modulation.as_ref().map(|m| (reach(m, v), m.color));
+    let kind = cx.theme.skin.map_or(KnobLights::Lines, |s| s.knob_lights);
+    // Which light is on at the value `at`, `half` of its own width to both sides.
+    let lit = |at: f32, half: f32| {
+        let on = !idle && at >= from - half && at <= to + half;
+        match span {
+            Some(((a, b), color)) if at >= a - half && at <= b + half && !(on && at <= v) => {
+                Some(color)
+            }
+            _ => on.then_some(c.channel),
+        }
+    };
+    if kind == KnobLights::Lines {
+        // Enough marks to read the value by, few enough to tell apart on a small knob.
+        let marks = if d > cx.m.u(2.4) { 34 } else { 22 };
+        let (inner, outer) = (0.385 * d, (0.385 + long) * d);
+        let thick = (0.0205 * d).max(t * 0.54) * (0.7 + 0.5 * scale);
+        for k in 0..=marks {
+            let at = k as f32 / marks as f32;
+            let line = [on_dial(center, inner, at), on_dial(center, outer, at)];
+            let Some(color) = lit(at, 0.5 / marks as f32) else {
+                painter.line_segment(line, Stroke::new(0.85 * thick, engraved(cx, MARK)));
+                continue;
+            };
+            if crate::ui::contrast::on_light() {
+                // On light metal it shines out of a fine slot.
+                let slot = Stroke::new(thick * 1.3 + 0.4 * t, shade(cx, -0.75));
+                painter.line_segment(line, slot);
+            } else {
+                painter.add(wire(line.to_vec(), thick * 3.0, color.gamma_multiply(0.18)));
+            }
+            painter.add(wire(line.to_vec(), thick * 1.3, color));
+        }
+        return;
+    }
+    let dark = shade(cx, -0.75);
+    let share = match kind {
+        KnobLights::Ring => 0.05,
+        _ => 0.066,
+    };
+    let w = (share * d * (scale / 0.6)).clamp(1.5 * t, 0.09 * d);
+    let r = 0.432 * d;
+    // The groove, round at both ends.
+    let groove = |by: f32, ink: Color32| {
+        let c = center + vec2(0.0, by);
+        painter.add(wire(arc(c, r, 0.0, 1.0), w, ink));
+    };
+    groove(0.4 * t, lip(cx));
+    groove(0.0, dark);
+    for at in [0.0, 1.0] {
+        painter.circle_filled(on_dial(center, r, at), 0.5 * w, dark);
+    }
+    if kind == KnobLights::Ring {
+        let light = |(from, to): (f32, f32), color: Color32| {
+            if to - from < 1e-3 {
+                return;
+            }
+            let way = arc(center, r, from, to);
+            painter.add(wire(way.clone(), 1.25 * w, color.gamma_multiply(0.16)));
+            for end in [way[0], way[way.len() - 1]] {
+                painter.circle_filled(end, 0.24 * w, color);
+            }
+            painter.add(wire(way, 0.48 * w, color));
+        };
+        if let Some((moved, color)) = span {
+            light(moved, color);
+        }
+        light((from, to), c.channel);
+        return;
+    }
+    let n = if d > cx.m.u(2.4) { 30 } else { 22 };
+    let quiet = mix(dark, engraved(cx, 1.0).to_opaque(), 0.1);
+    let quiet = if cx.theme.skin.is_some_and(|s| s.is_light()) {
+        mix(dark, Color32::WHITE, 0.12)
+    } else {
+        quiet
+    };
+    for k in 0..n {
+        let (a, b) = (k as f32 / n as f32, (k + 1) as f32 / n as f32);
+        let gap = 0.17 / n as f32;
+        let way = arc(center, r, a + gap, b - gap);
+        // One is on as soon as the value has reached into it.
+        let color = lit(0.5 * (a + b), 0.49 / n as f32);
+        painter.add(wire(way, 0.56 * w, color.unwrap_or(quiet)));
+    }
+}
+
+/// The knob of diameter `d` at `center`, standing at `v`: the lights round it, the turned cap and its pointer.
 pub fn knob_face(
     painter: &Painter,
     cx: &UiCtx,
@@ -1045,80 +1201,196 @@ pub fn knob_face(
     if d <= 0.0 {
         return;
     }
-    // Enough marks to read the value by, few enough to tell apart on a small knob.
-    let marks = if d > cx.m.u(2.4) { 34 } else { 22 };
-    let scale = cx.theme.skin.map_or(0.6, |s| s.knob_scale);
-    let (inner, outer) = (0.385 * d, (0.385 + 0.15 * scale) * d);
-    let thick = (0.017 * d).max(cx.m.t() * 0.45);
-    let rest: f32 = if c.bipolar { 0.5 } else { 0.0 };
-    let (from, to) = (rest.min(v), rest.max(v));
-    let span = c.modulation.as_ref().map(|m| (reach(m, v), m.color));
-    for k in (0..=marks).filter(|_| scale > 0.04) {
-        let at = k as f32 / marks as f32;
-        let half = 0.5 / marks as f32;
-        let on = to - from > 1e-4 && at >= from - half && at <= to + half;
-        let moved = span.filter(|((a, b), _)| at >= a - half && at <= b + half && !(on && at <= v));
-        let line = [on_dial(center, inner, at), on_dial(center, outer, at)];
-        let color = match (moved, on) {
-            (Some((_, color)), _) => color,
-            (None, true) => c.channel,
-            (None, false) => {
-                painter.line_segment(line, Stroke::new(thick, engraved(cx, 0.24)));
-                continue;
-            }
-        };
-        painter.line_segment(line, Stroke::new(thick * 3.0, color.gamma_multiply(0.16)));
-        painter.line_segment(line, Stroke::new(thick * 1.15, color));
-    }
+    let t = cx.m.t();
+    knob_lights(painter, cx, center, d, v, c);
     if let Some(now) = c.modulation.as_ref().and_then(|m| m.now) {
-        painter.circle_filled(
-            on_dial(center, 0.43 * d, now.clamp(0.0, 1.0)),
-            thick * 1.9,
-            Color32::WHITE,
-        );
+        let at = on_dial(center, 0.43 * d, now.clamp(0.0, 1.0));
+        let r = 1.9 * (0.017 * d).max(t * 0.45);
+        painter.circle_filled(at, r, Color32::WHITE);
     }
-    let cap = 0.32 * d;
-    for k in 1..=4 {
-        let drop = vec2(0.0, 0.012 * d * k as f32);
-        painter.circle_filled(
-            center + drop,
-            cap + 0.008 * d * k as f32,
-            Color32::from_black_alpha(28),
-        );
-    }
-    let (rect, points) = circle(center, cap);
     let body = cx.theme.skin.map(|s| s.knob.to_color32());
-    // Its rim, its face and the lines on them: of the panel's metal, or of the solid theme's own.
-    let [high, low, edge, up, down] = match body {
-        Some(body) => [0.32, -0.42, -0.5, 0.1, -0.1].map(|t| tone(body, t)),
-        None => [0.52, -0.42, -0.35, 0.15, -0.14].map(|t| shade(cx, t)),
-    };
-    shaded(painter, rect, &points, high, low);
-    let hair = Stroke::new(1.0 / cx.m.ppp(), edge);
-    painter.circle_stroke(center, cap, hair);
-    let (rect, points) = circle(center, cap - (0.016 * d).max(cx.m.t() * 0.4));
     let lift = if lit { 0.06 } else { 0.0 };
-    shaded(painter, rect, &points, tone(up, lift), tone(down, lift));
+    // Of the theme's own material, or of the panel's metal.
+    let of = |k: f32| match body {
+        Some(body) => tone(body, k + lift),
+        None => shade(cx, k + lift),
+    };
+    // The shadow it throws on the plate, longer below.
+    let shadow = |r: f32, long: f32| {
+        for k in 1..=6 {
+            let f = k as f32 / 6.0;
+            let at = center + vec2(0.0, 0.055 * long * d * f);
+            let ink = Color32::from_black_alpha(22);
+            painter.circle_filled(at, (r + 0.014 * long * f) * d, ink);
+        }
+    };
+    // The radius of its flat top, which has the pointer.
+    let face = match cx.theme.skin.map_or(KnobShape::Smooth, |s| s.knob_shape) {
+        KnobShape::Smooth => {
+            shadow(0.32, 1.0);
+            disc(painter, center, 0.32 * d, of(0.14), of(-0.3));
+            milled(painter, cx, (around(center, 0.32 * d), 0.32 * d), 0.026 * d);
+            0.285
+        }
+        KnobShape::Seated => {
+            let hole = 0.35 * d;
+            disc(painter, center, hole, shade(cx, -0.74), shade(cx, -0.55));
+            let well = (around(center, hole), hole);
+            sunk_to(painter, cx, well, (0.022 * d, 0.09 * d), Rim::Soft);
+            shadow(0.285, 0.6);
+            disc(painter, center, 0.302 * d, of(0.14), of(-0.22));
+            let cap = (around(center, 0.302 * d), 0.302 * d);
+            milled(painter, cx, cap, 0.034 * d);
+            0.26
+        }
+        KnobShape::Knurled => {
+            shadow(0.325, 1.0);
+            disc(painter, center, 0.328 * d, of(-0.28), of(-0.46));
+            // As many grooves as stay apart on this screen.
+            let round = std::f32::consts::TAU * 0.328 * d * cx.m.ppp();
+            let n = (round / 5.0).clamp(20.0, 60.0) as usize;
+            let wide = 0.42 * std::f32::consts::TAU * 0.3 * d / n as f32;
+            for k in 0..n {
+                let turn = k as f32 / n as f32 * std::f32::consts::TAU;
+                let way = vec2(turn.cos(), turn.sin());
+                let ink = mix(of(-0.24), of(0.3), 0.5 - 0.5 * way.y);
+                let rib = [center + 0.27 * d * way, center + 0.32 * d * way];
+                painter.add(wire(rib.to_vec(), wide, ink));
+            }
+            disc(painter, center, 0.276 * d, of(-0.5), of(-0.5));
+            disc(painter, center, 0.266 * d, of(0.14), of(-0.16));
+            let cap = (around(center, 0.266 * d), 0.266 * d);
+            milled(painter, cx, cap, 0.022 * d);
+            0.238
+        }
+    };
+    disc(painter, center, face * d, of(0.1), of(-0.08));
     let mark = match body {
         Some(body) if luma(body) > 0.5 => Color32::from_rgb(0x26, 0x28, 0x2c),
         Some(_) => Color32::from_rgb(0xec, 0xee, 0xf1),
         None => ink(cx, 1.0),
     };
-    let wide = (0.028 * d).max(cx.m.t() * 0.7);
+    let wide = (0.03 * d).max(t * 0.7);
+    let line = |a: f32, b: f32, w: f32| {
+        let at = |r: f32| on_dial(center, r * face * d, v);
+        painter.line_segment([at(a), at(b)], Stroke::new(w, mark));
+    };
     match cx.theme.skin.map_or(Pointer::Line, |s| s.pointer) {
-        Pointer::Line => {}
+        Pointer::Line => line(0.5, 0.93, wide),
         Pointer::Dot => {
-            painter.circle_filled(on_dial(center, 0.21 * d, v), 1.5 * wide, mark);
-            return;
+            let at = on_dial(center, 0.72 * face * d, v);
+            painter.circle_filled(at, 1.45 * wide, mark);
         }
-        Pointer::Notch => {
-            let line = [on_dial(center, 0.25 * d, v), on_dial(center, cap, v)];
-            painter.line_segment(line, Stroke::new(2.0 * wide, mark));
-            return;
+        Pointer::Notch => line(0.74, 1.0, 1.9 * wide),
+    }
+}
+
+/// A slider's `track` with the lights of its value between `from` and `to` (0…1 of it), as the theme has them ([`Track`]):
+/// fine marks on the `sides` of a slot, a wide slot with a bar of light, or a slot of small lamps. All of it lies within
+/// 3.6 T of the track's middle on a marked side, else within 1.7 T.
+fn travel(
+    painter: &Painter,
+    cx: &UiCtx,
+    track: Rect,
+    (from, to): (f32, f32),
+    light: Color32,
+    sides: &[f32],
+) {
+    let t = cx.m.t();
+    let lying = track.width() > track.height();
+    let (len, mid) = match lying {
+        true => (track.width(), track.center().y),
+        false => (track.height(), track.center().x),
+    };
+    let at = |f: f32| match lying {
+        true => track.left() + f * len,
+        false => track.bottom() - f * len,
+    };
+    // The piece from `a` to `b` of it, `half` as wide to both sides.
+    let piece = |a: f32, b: f32, half: f32| match lying {
+        true => Rect::from_x_y_ranges(at(a)..=at(b), mid - half..=mid + half),
+        false => Rect::from_x_y_ranges(mid - half..=mid + half, at(b)..=at(a)),
+    };
+    let idle = to - from < 1e-3;
+    let dark = shade(cx, -0.72);
+    let slot = |half: f32| {
+        let r = piece(0.0, 1.0, half);
+        slab(
+            painter,
+            r.translate(vec2(0.0, 0.4 * t)),
+            half,
+            lip(cx),
+            lip(cx),
+        );
+        slab(painter, r, half, shade(cx, -0.8), dark);
+    };
+    let bar = |half: f32, wide: f32| {
+        if !idle {
+            let lit = piece(from, to, half);
+            glow(painter, lit, half, wide, light);
+            painter.rect_filled(lit, half, light);
+        }
+    };
+    match cx.theme.skin.map_or(Track::Lines, |s| s.track) {
+        Track::Lines => {
+            for k in 0..=10 {
+                let f = k as f32 / 10.0;
+                let on = !idle && f >= from - 1e-3 && f <= to + 1e-3;
+                for side in sides {
+                    let (a, b) = (mid + side * 2.1 * t, mid + side * 3.5 * t);
+                    let ends = match lying {
+                        true => [pos2(at(f), a), pos2(at(f), b)],
+                        false => [pos2(a, at(f)), pos2(b, at(f))],
+                    };
+                    match on {
+                        true => lit_line(painter, cx, ends, Stroke::new(0.55 * t, light)),
+                        false => {
+                            let quiet = Stroke::new(0.5 * t, engraved(cx, MARK));
+                            painter.line_segment(ends, quiet);
+                        }
+                    }
+                }
+            }
+            slot(t);
+            bar(0.62 * t, 1.4 * t);
+        }
+        Track::Bar => {
+            slot(1.6 * t);
+            bar(0.8 * t, 0.8 * t);
+        }
+        Track::Segments => {
+            slot(1.6 * t);
+            let n = (len / cx.m.u(0.26)).floor().max(4.0);
+            for k in 0..n as usize {
+                let (a, b) = (k as f32 / n, (k as f32 + 1.0) / n);
+                let on = !idle && 0.5 * (a + b) > from && 0.5 * (a + b) < to;
+                let ink = if on {
+                    light
+                } else {
+                    mix(dark, Color32::WHITE, 0.12)
+                };
+                let gap = 0.16 / n;
+                // The first and the last keep off the slot's round ends.
+                let (a, b) = (a.max(0.6 * t / len) + gap, b.min(1.0 - 0.6 * t / len) - gap);
+                painter.rect_filled(piece(a, b, 0.9 * t), 0.0, ink);
+            }
         }
     }
-    let pointer = [on_dial(center, 0.15 * d, v), on_dial(center, 0.265 * d, v)];
-    painter.line_segment(pointer, Stroke::new(wide, mark));
+}
+
+/// A slider's look lying in the middle of `rect`, standing at `v`, for a sample of it.
+pub fn track_face(painter: &Painter, cx: &UiCtx, rect: Rect, v: f32, light: Color32) {
+    let (t, y) = (cx.m.t(), rect.center().y + 0.12 * rect.height());
+    let track = Rect::from_x_y_ranges(rect.x_range(), y - t..=y + t);
+    travel(painter, cx, track, (0.0, v), light, &[-1.0]);
+    let at = pos2(track.left() + v * track.width(), y);
+    let cap = Rect::from_center_size(at, vec2(cx.m.u(0.5), cx.m.u(0.74)));
+    cap_face(painter, cx, cap, light, false);
+}
+
+/// Whether the theme's sliders have marks beside their slots.
+pub fn marked(cx: &UiCtx) -> bool {
+    cx.theme.skin.is_none_or(|s| s.track == Track::Lines)
 }
 
 /// The slider: name on the left and value on the right over the track, which has marks above it.
@@ -1214,24 +1486,11 @@ pub(super) fn slider(
     }
     let x = |f: f32| track.left() + f * track.width();
     let (from, to) = (rest.min(v), rest.max(v));
-    let mark = |f: f32, color: Color32| {
-        let ends = [pos2(x(f), line - 3.2 * t), pos2(x(f), line - 2.0 * t)];
-        lit_line(painter, cx, ends, Stroke::new(t * 0.5, color));
-    };
     let span = c.modulation.as_ref().map(|m| (reach(m, v), m.color));
-    for k in (0..=10).filter(|_| !c.own_scale) {
-        let f = k as f32 / 10.0;
-        let on = !idle && f >= from - 1e-3 && f <= to + 1e-3;
-        mark(f, if on { c.channel } else { shade(cx, -0.6) });
-    }
-    painter.rect_filled(track, t, shade(cx, -0.6));
-    if !idle {
-        let lit = Rect::from_x_y_ranges(x(from)..=x(to), line - t * 0.7..=line + t * 0.7);
-        glow(painter, lit, t * 0.7, t * 1.6, c.channel);
-        painter.rect_filled(lit, t * 0.7, c.channel);
-    }
+    let sides: &[f32] = if c.own_scale { &[] } else { &[-1.0] };
+    travel(painter, cx, track, (from, to), c.channel, sides);
     if let Some(((a, b), color)) = span {
-        let y = line + 2.4 * t;
+        let y = line + 2.6 * t;
         let bar = Rect::from_x_y_ranges(x(a)..=x(b), y - t * 0.45..=y + t * 0.45);
         painter.rect_filled(bar, t * 0.45, color);
         if let Some(now) = c.modulation.as_ref().and_then(|m| m.now) {
@@ -1260,31 +1519,8 @@ pub(super) fn paint_fader(
     let x = track.center().x;
     let live = if c.disabled { 0.3 } else { 1.0 };
     let (from, to) = (rest.min(v), rest.max(v));
-    let idle = to - from < 1e-3;
-    for k in 0..=10 {
-        let f = k as f32 / 10.0;
-        let on = !idle && f >= from - 1e-3 && f <= to + 1e-3;
-        let color = if on {
-            c.channel.gamma_multiply(live)
-        } else {
-            shade(cx, -0.6)
-        };
-        for side in [-1.0, 1.0] {
-            let line = [
-                pos2(x + side * 2.2 * t, y(f)),
-                pos2(x + side * 3.6 * t, y(f)),
-            ];
-            lit_line(painter, cx, line, Stroke::new(t * 0.5, color));
-        }
-    }
-    let groove = Rect::from_x_y_ranges(x - t..=x + t, track.y_range());
-    painter.rect_filled(groove, t, shade(cx, -0.6));
-    if !idle {
-        let lit = Rect::from_x_y_ranges(x - 0.7 * t..=x + 0.7 * t, y(to)..=y(from));
-        let color = c.channel.gamma_multiply(live);
-        glow(painter, lit, t * 0.7, t * 1.6, color);
-        painter.rect_filled(lit, t * 0.7, color);
-    }
+    let color = c.channel.gamma_multiply(live);
+    travel(painter, cx, track, (from, to), color, &[-1.0, 1.0]);
     if let Some(mo) = &c.modulation {
         let (a, b) = reach(mo, v);
         let bar = Rect::from_x_y_ranges(x + 4.4 * t..=x + 5.3 * t, y(b)..=y(a));
@@ -1690,76 +1926,105 @@ pub fn lamps(painter: &Painter, cx: &UiCtx, rect: Rect, peaks: [f32; 2], track: 
     }
 }
 
-/// The metal cap of a fader in `cap`, `held` or not: a ridge with a line in the track's colour across its middle, and
-/// grooves on both sides that fall away from it. A cap that is taller than wide belongs to a fader that lies on its side.
-fn cap_face(painter: &Painter, cx: &UiCtx, cap: Rect, line: Color32, held: bool) {
+/// The cap of a fader in `cap`, `held` or not, milled as the theme has it ([`CapShape`]) with a line in the track's colour
+/// across its middle. A cap much taller than wide belongs to a fader that lies on its side.
+pub fn cap_face(painter: &Painter, cx: &UiCtx, cap: Rect, line: Color32, held: bool) {
     let (m, t) = (cx.m, cx.m.t());
-    let lying = cap.height() > cap.width();
-    let r = m.u(if lying { 0.06 } else { 0.1 });
-    for k in 1..=3 {
-        let drop = cap.translate(vec2(0.0, k as f32 * t * 0.6));
-        painter.rect_filled(drop, r, Color32::from_black_alpha(48));
-    }
-    let lift = if held { 0.1 } else { 0.0 };
-    painter.rect_filled(cap.expand(t * 0.35), r, shade(cx, -0.6));
+    let lying = cap.height() > 1.4 * cap.width();
+    let r = m.u(if lying { 0.06 } else { 0.09 });
     let own = cx.theme.skin.map(|s| s.cap.to_color32());
-    let of = |own_t: f32, t: f32| match own {
-        Some(cap) => tone(cap, own_t + lift),
-        None => shade(cx, t + lift),
+    let lift = if held { 0.08 } else { 0.0 };
+    let of = |k: f32| match own {
+        Some(own) => tone(own, k + lift),
+        None => shade(cx, 0.34 + k + lift),
     };
-    slab(painter, cap, r, of(0.18, 0.5), of(-0.3, 0.16));
-    if lying {
-        let face = cap.shrink(t * 0.8);
-        let (left, right) = face.split_left_right_at_fraction(0.5);
-        wash(painter, left, of(0.02, 0.3), of(0.16, 0.54));
-        wash(painter, right, of(0.0, 0.42), of(-0.2, 0.18));
-        sheen(painter, cap.x_range().shrink(r), cap.top(), t * 0.5, 90);
-        let y = cap.y_range().shrink(cap.height() * 0.16);
-        for side in [-1.0, 1.0] {
-            let x = cap.center().x + side * 0.28 * cap.width();
-            painter.vline(x, y, Stroke::new(t * 0.35, Color32::from_black_alpha(95)));
+    // It stands over its slot: a soft shadow, longer below.
+    for k in 1..=5 {
+        let f = k as f32 / 5.0;
+        let low = cap.expand(m.u(0.03) * f).translate(vec2(0.0, m.u(0.1) * f));
+        painter.rect_filled(low, r + m.u(0.03) * f, Color32::from_black_alpha(26));
+    }
+    slab(
+        painter,
+        cap.expand(0.3 * t),
+        r + 0.3 * t,
+        of(-0.7),
+        of(-0.75),
+    );
+    slab(painter, cap, r, of(0.1), of(-0.08));
+    let along = if lying { cap.width() } else { cap.height() };
+    let rim = m.u(0.05).min(0.12 * along);
+    let body = cap.shrink(rim);
+    // Its middle parts from `a` to `b` of the way it is moved, washed from one tone to another.
+    let part = |a: f32, b: f32, from: Color32, to: Color32| {
+        let (a, b) = (a * along, b * along);
+        if lying {
+            let x = cap.left() + a..=cap.left() + b;
+            let rect = Rect::from_x_y_ranges(x, body.y_range());
+            wash(painter, rect, from, to);
+        } else {
+            let y = cap.top() + a..=cap.top() + b;
+            let rect = Rect::from_x_y_ranges(body.x_range(), y);
+            slab(painter, rect, 0.0, from, to);
         }
-        let y = cap.y_range().shrink(cap.height() * 0.08);
-        let x = cap.center().x;
-        let ends = [pos2(x, y.min), pos2(x, y.max)];
-        lit_line(painter, cx, ends, Stroke::new(t * 0.8, line));
-        return;
-    }
-    // Its two sides fall away from the ridge in its middle.
-    let (up, low) = cap.split_top_bottom_at_fraction(0.5);
-    for (part, tones) in [
-        (up, (of(0.1, 0.52), of(-0.12, 0.3))),
-        (low, (of(0.0, 0.42), of(-0.24, 0.2))),
-    ] {
-        let part = part.shrink2(vec2(r, r));
-        slab(painter, part, 0.0, tones.0, tones.1);
-    }
-    sheen(painter, cap.x_range().shrink(r), cap.top(), t * 0.5, 90);
-    // A small cap has room for one ridge at each side of its light.
-    let small = cap.height() < m.u(0.9);
-    let (step, ridges) = match small {
-        true => (0.26 * cap.height(), &[-1.0, 1.0][..]),
-        false => (m.u(0.21), &[-2.0, -1.0, 1.0, 2.0][..]),
     };
-    for k in ridges {
-        let y = cap.center().y + k * step;
-        let x = cap.x_range().shrink(m.u(0.17));
-        painter.hline(x, y, Stroke::new(t * 0.35, Color32::from_black_alpha(95)));
+    let across = |f: f32, inset: f32| match lying {
+        true => {
+            let (x, y) = (cap.left() + f * along, cap.y_range().shrink(inset));
+            [pos2(x, y.min), pos2(x, y.max)]
+        }
+        false => {
+            let (y, x) = (cap.top() + f * along, cap.x_range().shrink(inset));
+            [pos2(x.min, y), pos2(x.max, y)]
+        }
+    };
+    match cx.theme.skin.map_or(CapShape::Scooped, |s| s.cap_shape) {
+        // Hollowed towards its middle for the fingertip.
+        CapShape::Scooped => {
+            part(0.12, 0.5, of(-0.26), of(-0.02));
+            part(0.5, 0.88, of(0.0), of(0.24));
+        }
+        // Grooves on both sides of its light.
+        CapShape::Ribbed => {
+            let ribs: &[f32] = match along * m.ppp() < 26.0 {
+                true => &[0.27, 0.73],
+                false => &[0.17, 0.32, 0.68, 0.83],
+            };
+            let w = (0.055 * along).max(1.0 / m.ppp());
+            for f in ribs {
+                let by = if lying { vec2(w, 0.0) } else { vec2(0.0, w) };
+                let groove = across(*f, m.u(0.1));
+                painter.add(wire(groove.to_vec(), w, of(-0.5)));
+                let edge = groove.map(|p| p + by);
+                painter.add(wire(edge.to_vec(), 0.6 * w, of(0.3)));
+            }
+        }
+        // A flat middle, and both ends falling away from it.
+        CapShape::Bevelled => {
+            part(0.12, 0.3, of(0.12), of(0.28));
+            part(0.3, 0.7, of(0.08), of(0.02));
+            part(0.7, 0.88, of(-0.16), of(-0.34));
+        }
     }
-    let x = cap.x_range().shrink(m.u(0.08));
-    let y = cap.center().y;
-    let ends = [pos2(x.min, y), pos2(x.max, y)];
-    lit_line(painter, cx, ends, Stroke::new(t * 0.9, line));
+    milled(painter, cx, (cap, r), rim);
+    let w = 0.8 * t;
+    let inset = m.u(0.11);
+    painter.add(wire(
+        across(0.5, inset - 0.25 * t).to_vec(),
+        w + 0.6 * t,
+        of(-0.72),
+    ));
+    painter.add(wire(across(0.5, inset).to_vec(), w, line));
 }
 
 /// A line of light in the metal. On light metal it shines out of a slot as dark as a fader's track, or it would turn dark
 /// itself ([`crate::ui::contrast`]).
 fn lit_line(painter: &Painter, cx: &UiCtx, ends: [Pos2; 2], light: Stroke) {
     if crate::ui::contrast::on_light() {
-        let slot = Rect::from_two_pos(ends[0], ends[1]).expand(light.width / 2.0 + cx.m.t() * 0.3);
-        painter.rect_filled(slot, 0.0, shade(cx, -0.75));
+        let slot = light.width + 0.5 * cx.m.t();
+        painter.line_segment(ends, Stroke::new(slot, shade(cx, -0.75)));
     }
-    painter.line_segment(ends, light);
+    painter.add(wire(ends.to_vec(), light.width, light.color));
 }
 
 /// A mixer fader's cap in U, wide and high.

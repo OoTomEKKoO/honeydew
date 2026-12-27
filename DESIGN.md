@@ -64,5 +64,8 @@ Editor: Loop → Lineal → Raster → Block (Reiterzeile, Knobs, eine Tastenrei
 - Die Stärke ist fest (Tiefe 3) und bei kleinen Mulden etwas geringer. Sehr schmale Streifen (Pegellampen) haben keine Kante.
 - Die Fenster des Gehäuses (Rack, Editoren, Mixer, Browser) haben dieselbe Innenkante (`gear::well`).
 - Die gewählte Taste (`gear::raised`) **sitzt leicht vertieft in ihrer Mulde**: ringsum eine dunkle Fuge, oben der Schatten der Muldenkante, nie weit herausstehend. Bei `SOFT` gerundet, bei `DOUBLE` mit einer einzelnen gefrästen Schräge, nie doppelt.
+- Auch Pegellampen und schmale Schlitze sind weich eingelassen.
+- **Knobs und Slider** (Theme-Editor, je drei Varianten, einzeln wählbar): Knob `SMOOTH/SEATED/KNURLED`, Lichter um den Knob `FINE LINES/LIGHT RING/SEGMENTS`, Slider-Kopf `SCOOPED/RIBBED/BEVELLED`, Slider-Bahn `FINE LINES/LIGHT BAR/SEGMENTS`. Voreinstellung: glatt, feine Striche, Griffmulde. Alle Varianten bleiben im selben Platz (Lichter höchstens 0,5 des Durchmessers), damit nie etwas überlappt. Licht auf hellem Metall leuchtet immer aus einem dunklen Schlitz. Keine Leuchtpunkte, kein Kopf mit Lichtfenster, keine dicken Striche.
+- **Die Vorschau im Theme-Editor zeigt alles, was man dort ändern kann** (`theme_picture.rs`): Neues im Editor dort ergänzen.
 - **Rundungen sind immer glatt**, nie kantig oder stufig: Flächen nur über `gear::slab` zeichnen, das über den letzten Pixel weich ausläuft.
 - Im Theme-Editor wählbar (`RIM OF WINDOWS AND KEYS`): `SOFT` weich eingedrückt oder `DOUBLE` mit einer Stufe. In engen Reihen dürfen sich die Stufen nie berühren.

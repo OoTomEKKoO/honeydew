@@ -2048,3 +2048,69 @@ fn the_double_rim_is_written_as_pictures() {
         });
     }
 }
+
+/// The n-th knob, lights, slider cap and slider track of the theme editor on a card and in the mixer.
+fn control_shapes(name: &str) {
+    use crate::theme::look::{CapShape, KnobLights, KnobShape, Track};
+    use crate::theme::{Theme, USER_THEME_ID};
+    for n in 0..3 {
+        let set = |r: &mut Rig| {
+            let of = |t: &Theme| t.look.is_some() && t.name == name;
+            let themes = crate::theme::builtin_themes();
+            let mut look = (themes.into_iter().find(of))
+                .and_then(|t| t.look)
+                .expect("the theme");
+            (look.knob_shape, look.knob_lights) = (KnobShape::ALL[n], KnobLights::ALL[n]);
+            (look.cap_shape, look.track) = (CapShape::ALL[n], Track::ALL[n]);
+            r.app.settings.custom_theme = Theme::solid(USER_THEME_ID, "Mine", look).to_json();
+            r.app.theme = r.app.settings.theme();
+            assert_eq!(
+                r.app.theme.skin.map(|s| s.knob_shape),
+                Some(KnobShape::ALL[n])
+            );
+            r.app.selected_channel = 2;
+        };
+        let file = name.to_lowercase().replace(' ', "_");
+        shot(&format!("app_controls_{n}_rack_{file}"), |r| {
+            set(r);
+            r.app.settings.rack_half_open = false;
+            r.app.navigate(Nav::Toggle(Overlay::Rack(2)));
+        });
+        shot(&format!("app_controls_{n}_mixer_{file}"), |r| {
+            set(r);
+            r.app.navigate(Nav::Show(View::Mixer));
+        });
+    }
+}
+
+#[test]
+fn the_control_shapes_on_dark_metal_are_written_as_pictures() {
+    control_shapes("Graphite");
+}
+
+#[test]
+fn the_control_shapes_on_light_metal_are_written_as_pictures() {
+    control_shapes("Silver Deck");
+}
+
+/// The editor's picture has every knob, cap and track on it, and on a phone on its side it stands beside the pages.
+#[test]
+fn the_theme_editor_on_its_side_has_its_picture_beside_the_pages() {
+    let mut r = phone_on_its_side();
+    r.app
+        .navigate(Nav::Open(Overlay::MainMenu(views::MenuTab::Settings)));
+    let settle = |r: &mut Rig| (0..24).for_each(|_| r.frame(vec![]));
+    settle(&mut r);
+    r.click_id(egui::Id::new("settings_tab").with("quick").with(0usize));
+    settle(&mut r);
+    let desk = egui::Id::new("theme_desk");
+    r.click_id(desk.with("gallery").with("keys").with(0usize));
+    settle(&mut r);
+    r.click_id(desk.with("editor").with("tabs").with(1usize));
+    settle(&mut r);
+    picture(&mut r, "quer_theme_editor");
+    let pages = r
+        .ctx
+        .read_response(desk.with("editor").with("tabs").with(0usize));
+    assert!(pages.expect("the pages").rect.left() > 900.0);
+}

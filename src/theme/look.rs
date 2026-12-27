@@ -128,6 +128,22 @@ choices! {
     Pointer { Line = "LINE", Dot = "DOT", Notch = "NOTCH" }
 }
 choices! {
+    /// How a knob is turned (owner, 27.12.).
+    KnobShape { Smooth = "SMOOTH", Seated = "SEATED", Knurled = "KNURLED" }
+}
+choices! {
+    /// The lights round a knob that show its value.
+    KnobLights { Lines = "FINE LINES", Ring = "LIGHT RING", Segments = "SEGMENTS" }
+}
+choices! {
+    /// How a slider's cap is milled.
+    CapShape { Scooped = "SCOOPED", Ribbed = "RIBBED", Bevelled = "BEVELLED" }
+}
+choices! {
+    /// A slider's track and the lights that show its value.
+    Track { Lines = "FINE LINES", Bar = "LIGHT BAR", Segments = "SEGMENTS" }
+}
+choices! {
     /// How a key shows that it is on.
     Keys { Raised = "RAISED", LitText = "LIT TEXT", LitEdge = "LIT EDGE" }
 }
@@ -212,9 +228,13 @@ pub struct Look {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub knobs_tone: Option<Rgba>,
     pub pointer: Pointer,
+    pub knob_shape: KnobShape,
+    pub knob_lights: KnobLights,
     pub caps: Cap,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub caps_tone: Option<Rgba>,
+    pub cap_shape: CapShape,
+    pub track: Track,
     pub keys: Keys,
     pub piano: Piano,
     pub meters: Meters,
@@ -249,8 +269,12 @@ impl Default for Look {
             knobs: Cap::Dark,
             knobs_tone: None,
             pointer: Pointer::Line,
+            knob_shape: KnobShape::Smooth,
+            knob_lights: KnobLights::Lines,
             caps: Cap::Housing,
             caps_tone: None,
+            cap_shape: CapShape::Scooped,
+            track: Track::Lines,
             keys: Keys::Raised,
             piano: Piano::Reversed,
             meters: Meters::Track,
@@ -287,6 +311,10 @@ pub struct Skin {
     pub rim: Rim,
     pub edge_light: f32,
     pub pointer: Pointer,
+    pub knob_shape: KnobShape,
+    pub knob_lights: KnobLights,
+    pub cap_shape: CapShape,
+    pub track: Track,
     pub keys: Keys,
     pub meters: Meters,
     pub knob_scale: f32,
@@ -362,6 +390,10 @@ impl Look {
             rim: self.rim,
             edge_light: 2.0 * self.edge_light.clamp(0.0, 1.0),
             pointer: self.pointer,
+            knob_shape: self.knob_shape,
+            knob_lights: self.knob_lights,
+            cap_shape: self.cap_shape,
+            track: self.track,
             keys: self.keys,
             meters: self.meters,
             knob_scale: self.knob_scale.clamp(0.0, 1.0),
@@ -445,6 +477,10 @@ impl Look {
             knobs,
             caps,
             pointer: pick(Pointer::ALL, one(0.0, 1.0)),
+            knob_shape: pick(KnobShape::ALL, one(0.0, 1.0)),
+            knob_lights: pick(KnobLights::ALL, one(0.0, 1.0)),
+            cap_shape: pick(CapShape::ALL, one(0.0, 1.0)),
+            track: pick(Track::ALL, one(0.0, 1.0)),
             piano: pick(Piano::ALL, one(0.0, 1.0)),
             glass: Rgba::hex(pick(&GLASSES, one(0.0, 1.0)).1),
             light: Rgba::hex(pick(&LIGHTS[..2], one(0.0, 1.0)).1),

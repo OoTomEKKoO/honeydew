@@ -630,18 +630,19 @@ fn slide(ui: &Ui, id: Id, trough: Rect, pitch: f32, count: usize, places: usize)
 }
 
 /// The marks of a fader's scale: their names and places.
-static DBS: std::sync::LazyLock<Vec<(&'static str, f32)>> = std::sync::LazyLock::new(|| {
-    [
-        ("+6", 6.0),
-        ("0", 0.0),
-        ("-6", -6.0),
-        ("-12", -12.0),
-        ("-24", -24.0),
-        ("-48", -48.0),
-    ]
-    .map(|(name, db)| (name, at_db(db)))
-    .to_vec()
-});
+pub(crate) static DBS: std::sync::LazyLock<Vec<(&'static str, f32)>> =
+    std::sync::LazyLock::new(|| {
+        [
+            ("+6", 6.0),
+            ("0", 0.0),
+            ("-6", -6.0),
+            ("-12", -12.0),
+            ("-24", -24.0),
+            ("-48", -48.0),
+        ]
+        .map(|(name, db)| (name, at_db(db)))
+        .to_vec()
+    });
 
 #[cfg(test)]
 mod tests {

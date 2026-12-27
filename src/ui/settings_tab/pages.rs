@@ -1214,7 +1214,7 @@ pub(crate) fn fader(
     };
     // Its scale: eleven marks under the slot, the ends and the middle longer.
     let ends = r.shrink2(vec2(cx.m.u(0.26), 0.0));
-    for k in 0..=10 {
+    for k in (0..=10).filter(|_| gear::marked(cx)) {
         let x = eframe::egui::lerp(ends.left()..=ends.right(), k as f32 / 10.0);
         let long = if k % 5 == 0 { 0.2 } else { 0.12 };
         let y = r.center().y + cx.m.u(0.36);
