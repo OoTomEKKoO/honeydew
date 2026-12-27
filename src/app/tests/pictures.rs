@@ -2043,6 +2043,7 @@ fn the_double_rim_is_written_as_pictures() {
             assert_eq!(r.app.theme.skin.map(|s| s.rim), Some(Rim::Double));
             r.app.settings.rack_half_open = false;
             r.app.selected_channel = 2;
+            let _ = r.app.song.channels[2].rack.add(honeydew_audio::mseg::MSEG);
             r.app.navigate(Nav::Toggle(Overlay::Rack(2)));
         });
     }

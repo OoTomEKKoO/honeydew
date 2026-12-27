@@ -262,8 +262,7 @@ pub(crate) fn edges(painter: &Painter, cx: &UiCtx, outer: Rect, window: Rect, he
             let ink = gear::shade(cx, tone(painter.ctx(), corner.y));
             painter.add(corner_piece(corner, dir * r, ink));
         }
-        let dark = Stroke::new(m.t() * 0.6, gear::shade(cx, -0.55));
-        painter.rect_stroke(window, r, dark, eframe::egui::StrokeKind::Inside);
+        gear::well(painter, cx, window, r, m.u(0.8 * SIDE));
     }
     // The light comes from above: it lies on the upper edge, goes a little way round the corners and leaves the sides dark.
     let (round, bevel) = corner(cx);
@@ -322,11 +321,6 @@ pub(crate) fn field(painter: &Painter, cx: &UiCtx, field: Rect) {
     if field.height() <= 2.0 * r {
         return;
     }
-    // What the frame's upper edge throws on it.
-    for k in 1..=3 {
-        let shade = field.with_max_y(field.top() + m.u(0.045) * k as f32);
-        painter.rect_filled(shade, 0.0, Color32::from_black_alpha(22));
-    }
     for (corner, dir) in [
         (field.left_top(), vec2(1.0, 1.0)),
         (field.right_top(), vec2(-1.0, 1.0)),
@@ -336,8 +330,7 @@ pub(crate) fn field(painter: &Painter, cx: &UiCtx, field: Rect) {
         let ink = gear::shade(cx, tone(painter.ctx(), corner.y));
         painter.add(corner_piece(corner, dir * r, ink));
     }
-    let dark = Stroke::new(m.t() * 0.8, gear::shade(cx, -0.6));
-    painter.rect_stroke(field, r, dark, eframe::egui::StrokeKind::Inside);
+    gear::well(painter, cx, field, r, m.u(0.8 * SIDE));
     let x = eframe::egui::Rangef::new(field.left() + r, field.right() - r);
     gear::sheen(painter, x, field.bottom(), m.t() * 0.45, 70);
 }
@@ -374,6 +367,17 @@ fn corner_piece(at: Pos2, to: eframe::egui::Vec2, color: Color32) -> Shape {
     }
     for k in 1..=ARC as u32 {
         mesh.add_triangle(0, k, k + 1);
+    }
+    // Its round edge fades out, so that it shows no steps.
+    let first = mesh.vertices.len() as u32;
+    for k in 0..=ARC {
+        let a = std::f32::consts::FRAC_PI_2 * k as f32 / ARC as f32;
+        let way = vec2(to.x * a.cos(), to.y * a.sin());
+        mesh.colored_vertex(centre - way + 0.5 * way.normalized(), Color32::TRANSPARENT);
+    }
+    for k in 0..ARC as u32 {
+        mesh.add_triangle(1 + k, 2 + k, first + k);
+        mesh.add_triangle(first + k, 2 + k, first + k + 1);
     }
     Shape::mesh(mesh)
 }

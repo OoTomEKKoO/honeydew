@@ -62,5 +62,7 @@ Editor: Loop → Lineal → Raster → Block (Reiterzeile, Knobs, eine Tastenrei
 
 - Jedes Fenster und jede Mulde ist **in die Platte eingelassen, nie aufgesetzt**: das Metall fällt zur Mulde hin ab, oben im Schatten, unten ein Hauch Licht, im Ton des Moduls oder Themes. Alles läuft über `gear::glass` und `gear::trough`; ein Fenster mit eigenem Hintergrund nimmt `gear::sunk_hole` und `gear::sunk_rim`.
 - Die Stärke ist fest (Tiefe 3) und bei kleinen Mulden etwas geringer. Sehr schmale Streifen (Pegellampen) haben keine Kante.
-- Die gewählte Taste (`gear::raised`) hat dieselbe Kante nach außen.
+- Die Fenster des Gehäuses (Rack, Editoren, Mixer, Browser) haben dieselbe Innenkante (`gear::well`).
+- Die gewählte Taste (`gear::raised`) **sitzt leicht vertieft in ihrer Mulde**: ringsum eine dunkle Fuge, oben der Schatten der Muldenkante, nie weit herausstehend. Bei `SOFT` gerundet, bei `DOUBLE` mit einer einzelnen gefrästen Schräge, nie doppelt.
+- **Rundungen sind immer glatt**, nie kantig oder stufig: Flächen nur über `gear::slab` zeichnen, das über den letzten Pixel weich ausläuft.
 - Im Theme-Editor wählbar (`RIM OF WINDOWS AND KEYS`): `SOFT` weich eingedrückt oder `DOUBLE` mit einer Stufe. In engen Reihen dürfen sich die Stufen nie berühren.

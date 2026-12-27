@@ -387,22 +387,23 @@ fn the_display_placeholder_is_an_empty_glass_window() {
             egui::CentralPanel::default().show(ctx, |ui| display_area(ui, &cx, rect));
         },
     );
-    let ours: Vec<_> = output
-        .shapes
-        .iter()
-        .filter_map(|c| match &c.shape {
-            egui::Shape::Rect(r) if rect.contains_rect(r.rect) => Some(r.clone()),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(ours.len(), 1);
-    let r = &ours[0];
-    assert_eq!(r.rect, rect);
-    // The window's rim, over its shaded ground: one device pixel is half a point at 2 pixels per point, drawn inside
-    // the rect.
-    assert_eq!(r.fill, Color32::TRANSPARENT);
-    assert_eq!(r.stroke.width, 0.5);
-    assert_eq!(r.stroke_kind, egui::StrokeKind::Inside);
+    // Its ground fills the rect but for the half pixel over which its edge fades out, dark from top to bottom.
+    let ground = output.shapes.iter().find_map(|c| match &c.shape {
+        egui::Shape::Mesh(mesh) if mesh.vertices.iter().all(|v| v.color.a() == 255) => {
+            (mesh.calc_bounds() == rect.shrink(0.25)).then(|| mesh.clone())
+        }
+        _ => None,
+    });
+    let ground = ground.expect("the window's ground");
+    let dark = |c: egui::Color32| c.r().max(c.g()).max(c.b()) < 0x40;
+    assert!(ground.vertices.iter().all(|v| dark(v.color)));
+    // Empty: nothing is written or drawn in it.
+    let stands = output.shapes.iter().any(|c| match &c.shape {
+        egui::Shape::Text(_) | egui::Shape::Path(_) | egui::Shape::Circle(_) => true,
+        egui::Shape::Rect(r) => rect.contains_rect(r.rect),
+        _ => false,
+    });
+    assert!(!stands);
 }
 
 /// The Tuner's Input button: round, shape 0.7, halo 4 px, icon 22 (here the `AudioRecord` glyph), in a 1.75 U ×

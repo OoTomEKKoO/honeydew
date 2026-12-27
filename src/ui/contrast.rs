@@ -75,7 +75,10 @@ fn grounds(shape: &Shape, clip: Rect, out: &mut Vec<Ground>) {
             }
         }
         Shape::Path(p) if p.closed => add(p.visual_bounding_rect(), [p.fill; 2]),
-        Shape::Vec(all) => all.iter().for_each(|s| grounds(s, clip, out)),
+        // The dots of a sign are no ground for its lines.
+        Shape::Vec(all) => (all.iter())
+            .filter(|s| !matches!(s, Shape::Circle(_)))
+            .for_each(|s| grounds(s, clip, out)),
         _ => {}
     }
 }
@@ -224,6 +227,19 @@ mod tests {
         let plain = Shape::line(way.clone(), Stroke::new(2.0_f32, Color32::WHITE));
         assert!(sign(&plain).is_some());
         assert!(sign(&crate::ui::widgets::gear::wire(way, 2.0, Color32::WHITE)).is_none());
+    }
+
+    /// The round corner of a sign's line does not count as what the line stands on (the MSEG's sign was near black in its
+    /// dark tab).
+    #[test]
+    fn a_signs_own_dots_are_no_ground() {
+        let mut under = Vec::new();
+        let all = Rect::EVERYTHING;
+        let dot = Shape::circle_filled(Pos2::ZERO, 3.0, Color32::WHITE);
+        grounds(&Shape::Vec(vec![dot.clone()]), all, &mut under);
+        assert!(under.is_empty());
+        grounds(&dot, all, &mut under);
+        assert_eq!(under.len(), 1);
     }
 
     #[test]

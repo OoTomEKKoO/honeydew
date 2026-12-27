@@ -208,9 +208,8 @@ pub fn width(painter: &Painter, cx: &UiCtx, text: &str, pts: f32) -> f32 {
         .x
 }
 
-/// The outline of a rounded rect, clockwise from the top left corner's lower end.
-fn outline(rect: Rect, radius: f32) -> Vec<Pos2> {
-    const ARC: usize = 6;
+/// The outline of a rounded rect, clockwise from the top left corner's lower end, each corner in `arc` steps.
+fn outline(rect: Rect, radius: f32, arc: usize) -> Vec<Pos2> {
     let r = radius.min(rect.width() / 2.0).min(rect.height() / 2.0);
     let inner = rect.shrink(r);
     let corners = [
@@ -219,14 +218,19 @@ fn outline(rect: Rect, radius: f32) -> Vec<Pos2> {
         (inner.right_bottom(), 0.0),
         (inner.left_bottom(), 1.0),
     ];
-    let mut points = Vec::with_capacity(4 * (ARC + 1));
+    let mut points = Vec::with_capacity(4 * (arc + 1));
     for (centre, quarter) in corners {
-        for k in 0..=ARC {
-            let a = (quarter + k as f32 / ARC as f32) * std::f32::consts::FRAC_PI_2;
+        for k in 0..=arc {
+            let a = (quarter + k as f32 / arc as f32) * std::f32::consts::FRAC_PI_2;
             points.push(centre + r * vec2(a.cos(), a.sin()));
         }
     }
     points
+}
+
+/// How many steps make a corner of `radius` round on this screen.
+fn arc_steps(radius: f32, ppp: f32) -> usize {
+    (radius * ppp / 2.0).ceil().clamp(4.0, 14.0) as usize
 }
 
 /// A convex shape filled from `top` to `bottom` (colours) over `rect`'s height.
@@ -252,13 +256,31 @@ pub fn slab(painter: &Painter, rect: Rect, radius: f32, top: Color32, bottom: Co
     if rect.width() <= 0.0 || rect.height() <= 0.0 {
         return;
     }
-    shaded(painter, rect, &outline(rect, radius), top, bottom);
-    // The mesh has no soft edge of its own: a hairline in the middle colour gives it one.
-    let edge = Stroke::new(
-        1.0 / painter.ctx().pixels_per_point(),
-        mix(top, bottom, 0.5),
-    );
-    painter.rect_stroke(rect, radius, edge, StrokeKind::Inside);
+    // A mesh has no soft edge of its own: over the last pixel it fades out all round, its corners too (owner, 27.12.: no
+    // steps anywhere).
+    let ppp = painter.ctx().pixels_per_point();
+    let half = (0.5 / ppp)
+        .min(0.25 * rect.width())
+        .min(0.25 * rect.height());
+    let radius = radius.min(rect.width() / 2.0).min(rect.height() / 2.0);
+    let arc = arc_steps(radius, ppp);
+    let core = outline(rect.shrink(half), (radius - half).max(0.0), arc);
+    shaded(painter, rect, &core, top, bottom);
+    let mut soft = Mesh::default();
+    for (p, q) in core
+        .iter()
+        .zip(outline(rect.expand(half), radius + half, arc))
+    {
+        let t = ((p.y - rect.top()) / rect.height()).clamp(0.0, 1.0);
+        soft.colored_vertex(q, Color32::TRANSPARENT);
+        soft.colored_vertex(*p, mix(top, bottom, t));
+    }
+    let n = soft.vertices.len() as u32;
+    for i in (0..n).step_by(2) {
+        soft.add_triangle(i, i + 1, (i + 2) % n);
+        soft.add_triangle((i + 2) % n, i + 1, (i + 3) % n);
+    }
+    painter.add(Shape::mesh(soft));
 }
 
 /// A plate of the card: lit from above, with a bright upper edge.
@@ -576,6 +598,17 @@ pub fn sunk_rim(painter: &Painter, cx: &UiCtx, rect: Rect, round: f32) {
 /// lower lip, which looks up, and the shadow of the upper edge in the window. Soft it is pressed, double it has a ledge
 /// halfway (owner, 27.12.: let in, not put on).
 fn sunk(painter: &Painter, cx: &UiCtx, hole: Rect, round: f32, w: f32) {
+    sunk_to(painter, cx, (hole, round), w, 1.15 * w);
+}
+
+/// The well in the housing's frame that a view and its cards stand in, over everything in it: [`sunk`] as wide as the
+/// frame's sides leave room for, with the shadow of a deep one.
+pub fn well(painter: &Painter, cx: &UiCtx, hole: Rect, round: f32, w: f32) {
+    sunk_to(painter, cx, (hole, round), w, cx.m.u(0.24));
+}
+
+/// [`sunk`] with a shadow `depth` long.
+fn sunk_to(painter: &Painter, cx: &UiCtx, (hole, round): (Rect, f32), w: f32, depth: f32) {
     if !hole.is_positive() || w <= 0.0 {
         return;
     }
@@ -605,7 +638,7 @@ fn sunk(painter: &Painter, cx: &UiCtx, hole: Rect, round: f32, w: f32) {
     let outer = (hole.expand(w), round + w);
     banded(painter, cx, outer, (hole, round), stops, slope);
     // The shadow the upper edge throws into the window, and a narrow one at its sides.
-    let depth = (1.15 * w).min(0.4 * hole.height());
+    let depth = depth.min(0.4 * hole.height());
     let side = (0.4 * depth).min(0.4 * hole.width());
     let inner = Rect::from_min_max(
         hole.min + vec2(side, depth),
@@ -635,35 +668,34 @@ const LEDGE: [(f32, f32); 7] = [
     (1.0, 1.0),
 ];
 
-/// The same edge turned outwards, on the cap `r` of a key that is on: light on its upper shoulder, shade at its foot, and
-/// with a double rim a step below its face.
+/// The edge turned outwards, on the cap `r` of a key that is on: light on its upper shoulder, shade at its foot; soft it is
+/// rounded, with a double rim a chamfer.
 fn risen(painter: &Painter, cx: &UiCtx, r: Rect, round: f32) {
     let shine = LOOK.with(|l| l.get().0).min(1.5);
     let slope = |way: Vec2, deep: f32| {
         if way.y < 0.0 {
-            Color32::from_white_alpha((70.0 * deep * -way.y * shine) as u8)
+            Color32::from_white_alpha((46.0 * deep * -way.y * shine) as u8)
         } else {
-            Color32::from_black_alpha((120.0 * deep * (0.25 + 0.75 * way.y)) as u8)
+            Color32::from_black_alpha((84.0 * deep * (0.25 + 0.75 * way.y)) as u8)
         }
     };
     let (w, stops): (f32, &[(f32, f32)]) = match rim_of(cx) {
         Rim::Soft => (0.16, &[(0.0, 1.0), (0.3, 0.55), (0.65, 0.18), (1.0, 0.0)]),
-        Rim::Double => (
-            0.13,
-            &[
-                (0.0, 0.9),
-                (0.14, 0.9),
-                (0.26, 0.12),
-                (0.6, 0.12),
-                (0.7, 1.0),
-                (0.86, 1.0),
-                (1.0, 0.0),
-            ],
-        ),
+        // Beside sharp steps a cap with one milled chamfer: a ledge on it too looked odd (owner, 27.12.).
+        Rim::Double => (0.1, &[(0.0, 1.0), (0.82, 0.8), (1.0, 0.0)]),
     };
     let w = cx.m.u(w).min(0.3 * r.height()).min(0.3 * r.width());
     let inner = (r.shrink(w), (round - 0.6 * w).max(0.0));
     banded(painter, cx, (r, round), inner, stops, slope);
+    // It sits in its trough, a little below the plate: the trough's upper edge throws its shadow on it too.
+    let (side, depth) = (cx.m.u(0.06), cx.m.u(0.3).min(0.4 * r.height()));
+    let low = Rect::from_min_max(r.min + vec2(side, depth), r.max - vec2(side, 0.0));
+    let shadow = |way: Vec2, deep: f32| {
+        Color32::from_black_alpha((95.0 * deep * (0.35 - 0.65 * way.y).max(0.0)) as u8)
+    };
+    let fades = [(0.0, 1.0), (0.35, 0.5), (0.7, 0.15), (1.0, 0.0)];
+    let bend = (round - side).max(0.0);
+    banded(painter, cx, (r, round), (low, bend), &fades, shadow);
 }
 
 /// The ring between two rounded rects, coloured by `color` of the way it faces and of the second part of the `stops` on
@@ -676,8 +708,11 @@ fn banded(
     stops: &[(f32, f32)],
     color: impl Fn(Vec2, f32) -> Color32,
 ) {
-    // Fine enough that a corner is round on every screen.
-    let steps = ((outer.1 * cx.m.ppp()) / 2.5).ceil().clamp(4.0, 12.0) as usize;
+    let steps = arc_steps(outer.1, cx.m.ppp());
+    // Where it begins or ends at once, it does so over a pixel.
+    let half = 0.5 / cx.m.ppp();
+    let begins = stops.first().is_some_and(|s| s.1 > 0.0);
+    let ends = stops.last().is_some_and(|s| s.1 > 0.0);
     let at = |(r, round): (Rect, f32), i: usize, way: Vec2| {
         let core = r.shrink(round.min(0.5 * r.width()).min(0.5 * r.height()));
         let round = core.left() - r.left();
@@ -694,10 +729,25 @@ fn banded(
         let (y, x) = (std::f32::consts::TAU * turn).sin_cos();
         let way = vec2(x, y);
         let (a, b) = (at(outer, i, way), at(inner, i, way));
-        let paint = &color;
-        (stops.iter()).map(move |&(t, deep)| (a + (b - a) * t, paint(way, deep)))
+        let last = stops.len() - 1;
+        let mut line = Vec::with_capacity(stops.len() + 2);
+        if begins {
+            line.push((a + half * way, Color32::TRANSPARENT));
+        }
+        for (k, &(t, deep)) in stops.iter().enumerate() {
+            let soft = match k {
+                0 if begins => -half,
+                _ if k == last && ends => half,
+                _ => 0.0,
+            };
+            line.push((a + (b - a) * t + soft * way, color(way, deep)));
+        }
+        if ends {
+            line.push((b - half * way, Color32::TRANSPARENT));
+        }
+        line
     };
-    let n = stops.len() as u32;
+    let n = stops.len() as u32 + u32::from(begins) + u32::from(ends);
     let piece = |lines: &mut dyn Iterator<Item = (usize, usize)>| {
         let mut mesh = Mesh::default();
         for (j, (i, k)) in lines.enumerate() {
@@ -1279,7 +1329,8 @@ pub fn paint_key(
 /// shines ([`key_ink`]), and there is no lamp or stripe besides (owner, 26.12.).
 pub fn raised(painter: &Painter, cx: &UiCtx, r: Rect, light: Option<Color32>) {
     let m = cx.m;
-    let round = m.u(0.18);
+    // A dark gap all round it, even in a trough with a ledge.
+    let (r, round) = (r.shrink(m.u(0.025)), m.u(0.17));
     let Some(light) = light else {
         // The same cap as every other: its own metal, the dark gap around it and the light on its upper edge only.
         front(painter, cx, r, round);
@@ -1304,11 +1355,12 @@ pub fn raised(painter: &Painter, cx: &UiCtx, r: Rect, light: Option<Color32>) {
         }
     }
     // The dark gap it stands over, the cap, and the light on its upper edge.
-    let gap = r.translate(vec2(0.0, 0.7 * m.t())).expand(0.3 * m.t());
-    painter.rect_filled(gap, round, Color32::from_black_alpha(150));
-    slab(painter, r, round, shade(cx, 0.36), shade(cx, 0.15));
-    let x = Rangef::new(r.left() + round, r.right() - round);
-    sheen(painter, x, r.top(), m.t() * 0.6, 100);
+    painter.rect_filled(
+        r.expand(0.5 * m.t()),
+        round + 0.5 * m.t(),
+        Color32::from_black_alpha(150),
+    );
+    slab(painter, r, round, shade(cx, 0.33), shade(cx, 0.17));
     risen(painter, cx, r, round);
     // What shines through the metal around the word: hardly more than a breath.
     let core = Rect::from_center_size(r.center(), vec2(r.width() * 0.3, r.height() * 0.12));
