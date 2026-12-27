@@ -146,7 +146,9 @@ fn stand(
     };
     let layer = LayerId::new(Order::Foreground, id);
     ctx.layer_painter(layer).rect_filled(screen, 0.0, dim);
-    crate::ui::leaving::shown(ctx, layer, rect, dim, 1);
+    // However far a hand pulled it, it goes away behind what it stands on.
+    let seen = rect.with_max_y(rect.bottom().min(screen.bottom()));
+    crate::ui::leaving::shown(ctx, layer, seen, dim, 1);
     Area::new(id)
         .order(Order::Foreground)
         .fixed_pos(rect.min)
@@ -889,6 +891,76 @@ mod tests {
         assert!(PopupItem::new(1, 0, 0, "Delete").red() && !PopupItem::new(1, 0, 0, "Copy").red());
         assert!(takes_away("Delete the track?") && takes_away("Discard"));
         assert!(!takes_away("Keep") && !takes_away("Save"));
+    }
+
+    /// A plate over the transport that a finger pulls shut goes away behind the transport, however far it was pulled.
+    #[test]
+    fn a_plate_pulled_shut_never_covers_the_transport() {
+        let ctx = Context::default();
+        crate::fonts::install(&ctx);
+        crate::ui::anim::enable(&ctx);
+        let m = Metrics::from_pixels_per_point(1.0, crate::metrics::DEFAULT_UI_SCALE);
+        let theme = theme_by_id(9);
+        let cx = UiCtx {
+            m: &m,
+            theme: &theme,
+        };
+        let (id, bottom, body) = (Id::new("plate"), 1780.0, 400.0);
+        let (mut open, mut time, mut gone) = (true, 0.0, 0);
+        let mut frame = |events: Vec<Event>| {
+            time += 1.0 / 60.0;
+            let input = RawInput {
+                screen_rect: Some(SCREEN),
+                time: Some(time),
+                events,
+                ..Default::default()
+            };
+            let out = ctx.run(input, |ctx| {
+                if open {
+                    let head = Head {
+                        title: "TRACK",
+                        ..Default::default()
+                    };
+                    open = !plate(ctx, id, &cx, (head, bottom), body, |ui, room| {
+                        let key = room.with_min_y(room.bottom() - 80.0);
+                        ui.painter().rect_filled(key, 0.0, Color32::RED);
+                        false
+                    });
+                } else {
+                    gone += 1;
+                }
+                crate::ui::leaving::settle(ctx);
+            });
+            for s in out.shapes {
+                let seen = s.clip_rect.intersect(s.shape.visual_bounding_rect());
+                assert!(
+                    !seen.is_positive() || seen.bottom() <= bottom + 0.5,
+                    "{seen}"
+                );
+            }
+            open
+        };
+        for _ in 0..40 {
+            assert!(frame(vec![]));
+        }
+        let from = pos2(300.0, bottom - body - m.u(EDGE + HEAD) + m.u(0.3));
+        let button = |pos: Pos2, pressed| Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        frame(vec![Event::PointerMoved(from), button(from, true)]);
+        let mut at = from;
+        for _ in 0..10 {
+            at.y += 20.0;
+            assert!(frame(vec![Event::PointerMoved(at)]));
+        }
+        assert!(!frame(vec![button(at, false)]), "pulled so far, it closes");
+        for _ in 0..30 {
+            frame(vec![]);
+        }
+        assert!(gone >= 30);
     }
 
     /// Shows `items` as a pop-up of the app's look for some frames, clicking at `at` in the end. Returns the pick.
