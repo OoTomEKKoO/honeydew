@@ -55,12 +55,35 @@ pub const ATTACK_SKEW: usize = 22;
 pub const DECAY_SKEW: usize = 23;
 pub const RELEASE_SKEW: usize = 24;
 
-/// The defaults, normalized: level 70 %, centre, table 0, position 0, no transpose, phase 0, random 0 % (the same phase on every note), one voice,
+/// The defaults, normalized: level 70 %, centre, `Basic Shapes`, position 0, no transpose, phase 0, random 0 % (the same phase on every note), one voice,
 /// detune 25 %, blend 75 %, spread 50 %, both warps off, an envelope of 4 ms attack, 0.9 s decay (to a sustain of
 /// 100 %, so it does nothing) and 60 ms release: the fixed envelope the module had before it got knobs.
 pub const DEFAULTS: [f32; PARAMS] = [
-    1.0, 0.7, 0.5, 0.0, 0.0, 0.5, 0.5, 0.5, 0.0, 0.0, 0.0, 0.25, 0.75, 0.5, 0.0, 0.0, 0.0, 0.0,
-    0.163, 0.8, 1.0, 0.48, 0.5, 0.5, 0.5,
+    1.0,
+    0.7,
+    0.5,
+    table_value(BASIC_TABLE),
+    0.0,
+    0.5,
+    0.5,
+    0.5,
+    0.0,
+    0.0,
+    0.0,
+    0.25,
+    0.75,
+    0.5,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.163,
+    0.8,
+    1.0,
+    0.48,
+    0.5,
+    0.5,
+    0.5,
 ];
 
 /// The exponent of a stage's curve for a skew knob `s` (0…1): 0.5 is 1 (a straight stage), 0 is 1/4, 1 is 4.
@@ -133,26 +156,60 @@ const DETUNE_SEMITONES: f32 = 1.0;
 /// fast glides to its new position instead of switching the wave in one sample, which clicks and zippers.
 const POSITION_SMOOTHING: f32 = 0.005;
 
-/// How many built-in tables there are. The Table menu has one more item after them, `Custom`: the table of the file the
-/// module took (the GM Synth's way: the app registers the table and hands it over with [`WavetableOsc::set_custom_table`]).
-pub const TABLES: usize = wavetable_factory::NAMES.len();
-/// The Table menu's item count: the built-in tables and `Custom`.
-pub const TABLE_ITEMS: usize = TABLES + 1;
+/// The older built-in tables. They are no longer offered, and songs that use one still play it.
+const OLD_TABLES: usize = wavetable_factory::NAMES.len();
+/// The Table param's items: the old tables at every other place, where songs hold them (they had this menu alone), then
+/// [`BASIC_TABLE`] and [`CUSTOM_TABLE`].
+pub const TABLE_ITEMS: usize = 2 * OLD_TABLES + 1;
+/// The item `Basic Shapes`, the one standard table.
+pub const BASIC_TABLE: usize = TABLE_ITEMS - 2;
+/// The item `Custom`: the table of the file the module took (the GM Synth's way: the app registers the table and hands it
+/// over with [`WavetableOsc::set_custom_table`]).
+pub const CUSTOM_TABLE: usize = TABLE_ITEMS - 1;
 
-static BUILT: [OnceLock<Arc<FrameTable>>; TABLES] = [const { OnceLock::new() }; TABLES];
+/// The built tables: the old ones, then `Basic Shapes`.
+static BUILT: [OnceLock<Arc<FrameTable>>; OLD_TABLES + 1] =
+    [const { OnceLock::new() }; OLD_TABLES + 1];
 
-/// App thread: built-in table `index` (clamped), building it on first use.
-pub fn table(index: usize) -> Arc<FrameTable> {
-    let index = index.min(TABLES - 1);
-    Arc::clone(BUILT[index].get_or_init(|| {
-        let cycles = wavetable_factory::cycles(index).expect("a built-in table");
+/// The Table param's value of `item`.
+pub const fn table_value(item: usize) -> f32 {
+    item as f32 / (TABLE_ITEMS - 1) as f32
+}
+
+/// The item the Table param's `value` names.
+pub fn table_item(value: f32) -> usize {
+    item(value, TABLE_ITEMS)
+}
+
+/// Where the built-in table of `item` stands in [`BUILT`] (`Custom` has none and reads as `Basic Shapes`).
+const fn place(item: usize) -> usize {
+    if item >= BASIC_TABLE {
+        OLD_TABLES
+    } else {
+        item / 2
+    }
+}
+
+/// The name of the built-in table of `item`.
+pub const fn table_name(item: usize) -> &'static str {
+    match place(item) {
+        OLD_TABLES => wavetable_factory::BASIC,
+        old => wavetable_factory::NAMES[old],
+    }
+}
+
+/// App thread: the built-in table of `item`, building it on first use.
+pub fn table(item: usize) -> Arc<FrameTable> {
+    let at = place(item);
+    Arc::clone(BUILT[at].get_or_init(|| {
+        let cycles = wavetable_factory::cycles(at).unwrap_or_else(wavetable_factory::basic_shapes);
         Arc::new(FrameTable::from_cycles(&cycles).expect("a built-in table builds"))
     }))
 }
 
-/// Any thread: table `index` if it is built; never builds, allocates or blocks.
-fn built(index: usize) -> Option<Arc<FrameTable>> {
-    BUILT.get(index)?.get().cloned()
+/// Any thread: the table of `item` if it is built; never builds, allocates or blocks.
+fn built(item: usize) -> Option<Arc<FrameTable>> {
+    BUILT.get(place(item))?.get().cloned()
 }
 
 /// The menu item of a normalized `value` among `count` items.
@@ -327,13 +384,13 @@ const FM_CYCLES: f32 = 1.6;
 impl WavetableOsc {
     /// App thread: builds every built-in table that is not built yet (see the module docs).
     pub fn new(sample_rate: f32) -> Self {
-        for i in 0..TABLES {
-            let _ = table(i);
+        for item in (0..=BASIC_TABLE).step_by(2).chain([BASIC_TABLE]) {
+            let _ = table(item);
         }
         Self {
             sample_rate: sample_rate.max(1.0),
             params: DEFAULTS,
-            table: Some(table(0)),
+            table: Some(table(BASIC_TABLE)),
             custom: None,
             voices: [Voice::IDLE; MAX_VOICES],
             counter: 0,
@@ -405,8 +462,8 @@ impl WavetableOsc {
 
     /// The table the Table param names: a built-in one (an `Arc` clone of a built table: no allocation) or the custom one.
     fn pick_table(&mut self) {
-        let wanted = item(self.params[TABLE], TABLE_ITEMS);
-        self.table = if wanted == TABLES {
+        let wanted = table_item(self.params[TABLE]);
+        self.table = if wanted == CUSTOM_TABLE {
             self.custom.clone()
         } else {
             // A table that is not built keeps the one read now.

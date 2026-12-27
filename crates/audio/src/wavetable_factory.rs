@@ -63,6 +63,45 @@ fn hash(n: u64) -> f64 {
     (x >> 11) as f64 / (1_u64 << 53) as f64
 }
 
+/// The name of [`basic_shapes`].
+pub const BASIC: &str = "Basic Shapes";
+/// Frames between one standard wave of [`basic_shapes`] and the next.
+const BASIC_STEP: usize = 8;
+
+/// The Wavetable Osc's one standard table: sine, triangle, saw, square and a narrow pulse, each exactly on a quarter of the
+/// way and blended into the next.
+pub fn basic_shapes() -> Vec<Vec<f32>> {
+    // A pulse that rises at 0 and falls at `w`: the square is the one of half the cycle.
+    let pulse = |w: f64| {
+        let turn = move |h: usize| PI * h as f64 * w;
+        additive(
+            move |h| turn(h).sin() / h as f64,
+            move |h| PI / 2.0 - turn(h),
+        )
+    };
+    let sine = additive(|h| if h == 1 { 1.0 } else { 0.0 }, |_| 0.0);
+    let triangle = additive(
+        |h| match h % 4 {
+            1 => 1.0 / (h * h) as f64,
+            3 => -1.0 / (h * h) as f64,
+            _ => 0.0,
+        },
+        |_| 0.0,
+    );
+    let saw = additive(|h| 0.6 / h as f64, |_| 0.0);
+    let waves = [sine, triangle, saw, pulse(0.5)];
+    (0..=4 * BASIC_STEP)
+        .map(|i| {
+            let (k, f) = (i / BASIC_STEP, (i % BASIC_STEP) as f32 / BASIC_STEP as f32);
+            match (waves.get(k), waves.get(k + 1)) {
+                (Some(a), Some(b)) => a.iter().zip(b).map(|(a, b)| a + (b - a) * f).collect(),
+                // The square narrows.
+                _ => pulse(0.5 - 0.38 * (i - 3 * BASIC_STEP) as f64 / BASIC_STEP as f64),
+            }
+        })
+        .collect()
+}
+
 /// The frames of built-in table `index`, or `None` past [`NAMES`].
 pub fn cycles(index: usize) -> Option<Vec<Vec<f32>>> {
     let frame: Box<dyn Fn(usize) -> Vec<f32>> = match index {
@@ -203,12 +242,16 @@ mod tests {
 
     #[test]
     fn every_built_in_table_builds_into_loud_distinct_frames() {
-        for (index, name) in NAMES.iter().enumerate() {
+        let factory = NAMES.iter().enumerate().map(|(index, name)| {
             let cycles = cycles(index).unwrap_or_else(|| panic!("{name} has no recipe"));
             assert_eq!(cycles.len(), FRAMES, "{name}");
+            (*name, cycles)
+        });
+        for (name, cycles) in factory.chain([(BASIC, basic_shapes())]) {
+            let frames = cycles.len();
             assert!(cycles.iter().flatten().all(|v| v.is_finite()), "{name}");
             let table = FrameTable::from_cycles(&cycles).expect(name);
-            let (first, last) = (table.outline(0, 256), table.outline(FRAMES - 1, 256));
+            let (first, last) = (table.outline(0, 256), table.outline(frames - 1, 256));
             let rms = |v: &[f32]| (v.iter().map(|x| x * x).sum::<f32>() / v.len() as f32).sqrt();
             assert!(
                 (rms(&first) - crate::wavetable::FRAME_RMS).abs() < 0.02,
@@ -231,7 +274,7 @@ mod tests {
             );
             // Neighbouring frames are close: a morph, not a jump. Measured as the RMS of their difference, since an edge
             // that moves (a pulse) differs by its whole height at a few points however small the step is.
-            let step = (0..FRAMES - 1)
+            let step = (0..frames - 1)
                 .map(|i| {
                     let (a, b) = (table.outline(i, 256), table.outline(i + 1, 256));
                     let diff: Vec<f32> = a.iter().zip(&b).map(|(a, b)| a - b).collect();

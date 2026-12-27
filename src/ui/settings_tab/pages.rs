@@ -1074,7 +1074,7 @@ fn topic(ui: &mut Ui, cx: &UiCtx, id: Id, r: Rect, t: &Topic) -> bool {
     })
 }
 
-/// A field that opens a list: sunk, its value and a chevron. Whether it was tapped.
+/// A field that opens a list: sunk, its value and the sign of a list. Whether it was tapped.
 pub(crate) fn pick_field(ui: &mut Ui, cx: &UiCtx, id: Id, r: Rect, value: &str) -> bool {
     let m = cx.m;
     let response = focus::interact(ui, r, id, Sense::click());
@@ -1082,16 +1082,9 @@ pub(crate) fn pick_field(ui: &mut Ui, cx: &UiCtx, id: Id, r: Rect, value: &str) 
         eframe::egui::WidgetInfo::labeled(eframe::egui::WidgetType::Button, true, value)
     });
     crate::haptics::pressed(ui.ctx(), &response, crate::haptics::Kind::Detent);
-    gear::glass(ui.painter(), cx, r, m.u(0.24));
+    gear::trough(ui.painter(), cx, r);
     let end = r.with_min_x(r.right() - m.u(1.1));
-    draw_icon(
-        ui.painter(),
-        end,
-        IconId::ChevronDown,
-        gear::ink(cx, 0.6),
-        0.55,
-        m,
-    );
+    gear::list_sign(ui.painter(), cx, end.center(), gear::ink(cx, 0.7));
     let room = r.with_max_x(end.left()).with_min_x(r.left() + m.u(0.4));
     let ink = gear::ink(cx, 0.95);
     gear::label(ui.painter(), cx, room, Align2::LEFT_CENTER, value, 9, ink);

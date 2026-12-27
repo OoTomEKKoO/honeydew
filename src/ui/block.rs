@@ -299,6 +299,8 @@ pub(crate) struct Key<'a> {
     pub value: Option<&'a str>,
     pub on: bool,
     pub disabled: bool,
+    /// It opens a list: a trough with the list's sign, no key.
+    pub list: bool,
     /// Its width, in keys.
     pub weight: f32,
 }
@@ -310,6 +312,7 @@ impl<'a> Key<'a> {
             value: None,
             on: false,
             disabled: false,
+            list: false,
             weight: 1.0,
         }
     }
@@ -383,7 +386,10 @@ pub(crate) fn key(
     };
     let response = ui.interact(rect, id, sense);
     let painter = ui.painter();
-    gear::glass(painter, cx, rect, m.u(0.22));
+    match key.list {
+        true => gear::trough(painter, cx, rect),
+        false => gear::glass(painter, cx, rect, m.u(0.22)),
+    }
     let down = response.is_pointer_button_down_on();
     let light = key.on.then_some(ink);
     if key.on || down {
@@ -395,7 +401,13 @@ pub(crate) fn key(
         _ => 0.66,
     };
     let light = light.filter(|_| !key.disabled);
-    let room = rect.shrink2(vec2(m.u(0.1), 0.0));
+    let mut room = rect.shrink2(vec2(m.u(0.1), 0.0));
+    if key.list {
+        let way = m.u(0.8);
+        let at = pos2(rect.right() - 0.55 * way, rect.center().y);
+        gear::list_sign(painter, cx, at, ink.gamma_multiply(0.85));
+        room.max.x = rect.right() - way;
+    }
     let centre = Align2::CENTER_CENTER;
     match key.value {
         None => {

@@ -424,10 +424,12 @@ impl PianoRoll {
             },
             Key {
                 weight: 1.5,
+                list: true,
                 ..Key::of("STYLE", style)
             },
             Key {
                 weight: 1.5,
+                list: true,
                 ..Key::of("KEY", &key)
             },
             Key {

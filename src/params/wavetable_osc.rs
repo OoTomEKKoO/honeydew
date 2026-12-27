@@ -2,17 +2,17 @@
 //!
 //! The order is the audio crate's (`honeydew_audio::wavetable_osc`): the engine sets param `i` on its param `i`.
 
-use honeydew_audio::wavetable_factory::NAMES;
 use honeydew_audio::wavetable_osc as w;
 
 use super::{Display, ModuleSpec, ParamSpec as P};
 
-/// The Table menu: the built-in tables, then `Custom` (the file the module took).
+/// The Table param's items, as `honeydew_audio::wavetable_osc` lays them out. The card opens the sample browser instead of
+/// a menu of them.
 const TABLE_NAMES: [&str; w::TABLE_ITEMS] = {
     let mut names = ["Custom"; w::TABLE_ITEMS];
     let mut i = 0;
-    while i < NAMES.len() {
-        names[i] = NAMES[i];
+    while i < w::CUSTOM_TABLE {
+        names[i] = w::table_name(i);
         i += 1;
     }
     names
@@ -43,7 +43,7 @@ const PARAM_SPECS: [P; w::PARAMS] = {
         Display::linear(0.0, 100.0, 0, " %"),
     );
     p[w::PAN] = P::cont("Pan", 0.5, Display::linear(-100.0, 100.0, 0, " %")).with_reset(0.5);
-    p[w::TABLE] = P::menu("Table", 0.0, &TABLE_NAMES);
+    p[w::TABLE] = P::menu("Table", w::DEFAULTS[w::TABLE], &TABLE_NAMES);
     p[w::POSITION] = P::cont("WT Pos", 0.0, Display::linear(0.0, 100.0, 0, " %"));
     p[w::OCT] = P::menu("Octave", 0.5, OCTAVES);
     p[w::SEMI] = tune("Semi", 12.0, "");

@@ -3,7 +3,7 @@
 //! even inset leaves it centred on the box). The caption takes its own width from the rect's left, the box the rest.
 //! A tap on the box opens the spinner's popup; the caption takes no input.
 
-use eframe::egui::{Align2, Rect, Response, Sense, Ui};
+use eframe::egui::{Align2, Rect, Response, Sense, Ui, pos2};
 
 use super::spinner::{combo_info, item_popup, open_popup};
 use super::{Control, through_index};
@@ -69,7 +69,7 @@ pub fn menu_button(
             painter.galley(pos, galley, colors.text.to_color32());
         }
         if c.gear {
-            super::gear::glass(painter, cx, boxed, m.u(0.2));
+            super::gear::trough(painter, cx, boxed);
         } else {
             painter.rect_filled(boxed, 0.0, colors.control_fill.to_color32());
         }
@@ -77,8 +77,7 @@ pub fn menu_button(
             // A display: what it is of, small, over the way down to the choice, and the value between them.
             let way = boxed.with_min_x(boxed.right() - m.u(1.1));
             let quiet = super::gear::ink(cx, 0.5);
-            let icon = crate::icons::IconId::ChevronDown;
-            crate::icons::draw_icon(painter, way, icon, quiet, 0.45, m);
+            super::gear::list_sign(painter, cx, way.center(), c.channel.gamma_multiply(0.85));
             let left = boxed.with_min_x(boxed.left() + m.u(0.35));
             let name = c.label.to_uppercase();
             super::gear::label(painter, cx, left, Align2::LEFT_CENTER, &name, 7, quiet);
@@ -87,6 +86,12 @@ pub fn menu_button(
             super::gear::label(painter, cx, room, Align2::RIGHT_CENTER, text, 10, c.channel);
         } else {
             painter.text(boxed.center(), Align2::CENTER_CENTER, text, font, c.channel);
+            let wide = super::gear::width(painter, cx, text, FONT.points());
+            // The sign only where the word leaves it the room.
+            if c.gear && boxed.width() > wide + m.u(2.0) {
+                let at = pos2(boxed.right() - m.u(0.55), boxed.center().y);
+                super::gear::list_sign(painter, cx, at, c.channel.gamma_multiply(0.85));
+            }
         }
         response
     })

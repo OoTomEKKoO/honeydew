@@ -497,6 +497,36 @@ pub fn glass(painter: &Painter, cx: &UiCtx, rect: Rect, radius: f32) {
     );
 }
 
+/// The trough of a field that opens a list, on `rect`: a dark hole in a narrow frame of the plate's metal, with the frame's
+/// shadow under its upper edge and a breath of light on its lower lip (owner, 27.12.: round, with a depth one sees).
+pub fn trough(painter: &Painter, cx: &UiCtx, rect: Rect) {
+    let m = cx.m;
+    let round = m.u(0.24).min(0.25 * rect.height());
+    let hole = rect.shrink(m.u(0.07));
+    if !hole.is_positive() {
+        return;
+    }
+    slab(painter, hole, round, shade(cx, -0.78), shade(cx, -0.5));
+    for k in 1..=7 {
+        let deep = hole.with_max_y((hole.top() + m.u(0.075) * k as f32).min(hole.bottom()));
+        let round = round.min(0.5 * deep.height());
+        painter.rect_filled(deep, round, Color32::from_black_alpha(26));
+    }
+    bezel(painter, cx, hole, round, m.u(0.07));
+    let x = Rangef::new(hole.left() + round, hole.right() - round);
+    sheen(painter, x, hole.bottom() - 0.4 * m.t(), m.t() * 0.5, 46);
+}
+
+/// The sign of a field that opens a list, three short lines about `at`.
+pub fn list_sign(painter: &Painter, cx: &UiCtx, at: Pos2, color: Color32) {
+    let m = cx.m;
+    for k in -1..=1 {
+        let mid = at + vec2(0.0, m.u(0.19) * k as f32);
+        let line = Rect::from_center_size(mid, vec2(m.u(0.46), m.u(0.07)));
+        painter.rect_filled(line, m.u(0.03), color);
+    }
+}
+
 /// What the plates lie on: the darkest tone of the look, well short of black.
 pub fn floor(cx: &UiCtx) -> Color32 {
     shade(cx, -0.42)
@@ -552,38 +582,74 @@ fn cap_tones(cx: &UiCtx) -> (Color32, Color32) {
     }
 }
 
-/// A rim of the caps' metal, `w` wide, laid right round `rect` with corners `round`: bevelled to both sides, the light
-/// from above and the left.
+/// A frame of the housing's metal, `w` wide, laid right round `rect` with corners `round`, as the editors have it: a flat
+/// face that darkens to its foot, a fine edge of light where it breaks and a dark joint to what it holds. Its outer
+/// corners are nearly as tight as its inner ones, so that it is a frame and no ring (owner, 27.12.).
 pub fn rim(painter: &Painter, cx: &UiCtx, rect: Rect, round: f32, w: f32) {
-    const STEPS: usize = 8;
-    let px = 1.0 / cx.m.ppp();
     let (up, low) = cap_tones(cx);
-    let (up, low) = (tone(up, 0.45), tone(low, -0.25));
-    // The dark line it stands on, and the metal itself with smooth edges; the bevel lies on it.
-    let edge = Stroke::new(w + 2.0 * px, Color32::from_black_alpha(150));
-    painter.rect_stroke(rect, round, edge, StrokeKind::Outside);
-    painter.rect_stroke(
-        rect,
-        round,
-        Stroke::new(w, mix(up, low, 0.5)),
-        StrokeKind::Outside,
-    );
-    let core = rect.shrink(round);
-    let corners = [
-        (core.right_bottom(), 0.0),
-        (core.left_bottom(), 0.25),
-        (core.left_top(), 0.5),
-        (core.right_top(), 0.75),
-    ];
+    frame(painter, cx, rect, (round, w), (up, low, 0.6));
+}
+
+/// The frame of a window in the plate it is let into: of the plate's own metal, so that only the light on its upper edge
+/// and the shadow at its foot raise it (owner, 27.12.).
+pub fn bezel(painter: &Painter, cx: &UiCtx, rect: Rect, round: f32, w: f32) {
+    let tones = (shade(cx, 0.2), shade(cx, 0.02), 0.22);
+    frame(painter, cx, rect, (round, w), tones);
+}
+
+/// The frame of [`rim`] and [`bezel`]: from `up` to `low`, its upper edge lighter by `shine`.
+fn frame(
+    painter: &Painter,
+    cx: &UiCtx,
+    rect: Rect,
+    (round, w): (f32, f32),
+    (up, low, shine): (Color32, Color32, f32),
+) {
+    const STEPS: usize = 6;
+    let px = 1.0 / cx.m.ppp();
+    let outer = rect.expand(w);
+    let bend = round + 0.25 * w;
+    for (d, alpha) in [(1.6, 40), (0.8, 90)] {
+        let shadow = Stroke::new(d * cx.m.t(), Color32::from_black_alpha(alpha));
+        painter.rect_stroke(outer, bend, shadow, StrokeKind::Outside);
+    }
+    let corner = |r: Rect, round: f32, i: usize| {
+        let core = r.shrink(round);
+        let at = [
+            core.right_bottom(),
+            core.left_bottom(),
+            core.left_top(),
+            core.right_top(),
+        ][i];
+        move |k: usize| {
+            let turn = 0.25 * (i as f32 + k as f32 / STEPS as f32);
+            let (y, x) = (std::f32::consts::TAU * turn).sin_cos();
+            (at + round * vec2(x, y), vec2(x, y))
+        }
+    };
+    let face = |p: Pos2| {
+        let k = ((p.y - outer.top()) / outer.height()).clamp(0.0, 1.0);
+        mix(up, low, k)
+    };
+    // The face, and over it the edges: light where the frame breaks to the outside at the top, dark at its foot.
     let mut across = Vec::with_capacity(4 * (STEPS + 1));
-    for (centre, turn) in corners {
+    for i in 0..4 {
+        let (inside, outside) = (corner(rect, round, i), corner(outer, bend, i));
         for k in 0..=STEPS {
-            let (y, x) =
-                (std::f32::consts::TAU * (turn + 0.25 * k as f32 / STEPS as f32)).sin_cos();
-            let lit = -0.8 * y - 0.35 * x;
-            let tones = [-lit, 0.7, lit].map(|l| mix(low, up, 0.5 + 0.5 * l));
-            let reach = [round + 0.25 * px, round + 0.45 * w, round + w - 0.25 * px];
-            across.push([0, 1, 2].map(|i| (centre + reach[i] * vec2(x, y), tones[i])));
+            let ((a, _), (b, way)) = (inside(k), outside(k));
+            let lit = 0.5 - 0.5 * way.y;
+            let edge = mix(
+                tone(face(b), -0.35),
+                mix(face(b), Color32::WHITE, shine),
+                lit,
+            );
+            let fine = (0.35 * cx.m.t()).max(px).min(0.3 * w);
+            across.push([
+                (a, face(a)),
+                (b - fine * way, face(b)),
+                (b - 0.8 * fine * way, edge),
+                (b, edge),
+            ]);
         }
     }
     // Piece by piece: one shape round it all would count as the ground of what stands inside (`ui::contrast`).
@@ -592,13 +658,15 @@ pub fn rim(painter: &Painter, cx: &UiCtx, rect: Rect, round: f32, w: f32) {
         for (at, tone) in [across[i], across[(i + 1) % across.len()]].concat() {
             mesh.colored_vertex(at, tone);
         }
-        for k in [0, 1] {
-            mesh.add_triangle(k, k + 1, k + 3);
-            mesh.add_triangle(k + 3, k + 1, k + 4);
+        for k in 0..3 {
+            mesh.add_triangle(k, k + 1, k + 4);
+            mesh.add_triangle(k + 4, k + 1, k + 5);
         }
         Shape::mesh(mesh)
     });
     painter.extend(pieces);
+    let joint = Stroke::new(px.max(0.3 * cx.m.t()), Color32::from_black_alpha(170));
+    painter.rect_stroke(rect, round, joint, StrokeKind::Middle);
 }
 
 /// The groove between two blocks of one plate: engraved, a dark line with a light one under it.
@@ -1528,9 +1596,13 @@ pub(super) fn paint_picker(painter: &Painter, cx: &UiCtx, body: Rect, item: &str
     let m = cx.m;
     let height = body.height().min(m.u(2.5));
     let seat = Rect::from_center_size(body.center(), vec2(body.width() - m.u(0.12), height));
-    glass(painter, cx, seat, m.u(0.24));
-    let room = Rect::from_center_size(seat.center(), vec2(seat.width() - m.u(0.3), m.u(0.9)));
+    trough(painter, cx, seat);
+    let way = m.u(0.9).min(0.3 * seat.width());
+    let x = Rangef::new(seat.left() + m.u(0.2), seat.right() - way);
+    let room = Rect::from_x_y_ranges(x, Rangef::point(seat.center().y).expand(m.u(0.45)));
     label(painter, cx, room, Align2::CENTER_CENTER, item, 11, color);
+    let sign = pos2(seat.right() - 0.55 * way, seat.center().y);
+    list_sign(painter, cx, sign, color.gamma_multiply(0.85));
     if height < m.u(1.9) {
         return;
     }

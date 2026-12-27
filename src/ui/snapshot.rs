@@ -321,9 +321,8 @@ fn render_card_w(
 #[test]
 fn the_wavetable_osc_card_is_written_as_a_picture() {
     use honeydew_audio::wavetable_osc as w;
-    // "Vowels" at 40 percent: the table with the most change from frame to frame, to judge the picture on.
+    // As it is added: "Basic Shapes", at 40 percent.
     let mut module = ModuleInstance::new(w::WAVETABLE_OSC, 1);
-    module.params[w::TABLE] = 3.0 / (w::TABLE_ITEMS - 1) as f32;
     module.params[w::POSITION] = 0.4;
     let canvas = render_card(
         "wavetable_osc",
@@ -390,7 +389,7 @@ fn the_wavetable_osc_unison_shows_while_its_knob_is_held() {
 fn the_wavetable_osc_picture_is_warped_with_the_warp_slots() {
     use honeydew_audio::wavetable_osc as w;
     let mut module = ModuleInstance::new(w::WAVETABLE_OSC, 1);
-    module.params[w::TABLE] = 3.0 / (w::TABLE_ITEMS - 1) as f32;
+    module.params[w::TABLE] = w::table_value(6);
     module.params[w::POSITION] = 0.4;
     module.params[w::WARP1_MODE] = 1.0 / 4.0;
     module.params[w::WARP1_AMOUNT] = 0.5;

@@ -950,6 +950,9 @@ pub fn show_module(
         if let Some(module) = module {
             let osc = usize::from(module.file.table_target.min(1));
             module.file.tables[osc] = Some(table);
+            if module.type_id == honeydew_audio::wavetable_osc::WAVETABLE_OSC {
+                module.params[honeydew_audio::wavetable_osc::TABLE] = 1.0;
+            }
             app.song_edited(true);
         }
         return Some(Nav::Close);

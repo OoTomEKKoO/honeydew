@@ -1225,7 +1225,7 @@ pub fn show(
                 widgets::pill_toggle(ui, cx, &c, pill, value!(), text).changed()
             }
             // A list, spinner or menu button edits its menu param's normalised value, or its setting's item index.
-            Widget::Spinner if leaf.picker => {
+            Widget::Spinner if leaf.picker && leaf.draw.is_none() => {
                 let first = items.first().copied().unwrap_or_default();
                 let item = state.texts.get(&leaf.id).map_or(first, String::as_str);
                 widgets::spinner_button(ui, cx, &c, item).clicked()
@@ -1237,14 +1237,24 @@ pub fn show(
                     draw(ui, cx, id, rect, module, state, ink);
                     ui.set_clip_rect(clip);
                 }
-                // A bound menu param edits its normalised value (the Wavetable Osc's table), else a setting's item index.
-                match kind.filter(|_| bound) {
-                    Some(kind) => index_param(value!(), kind, |i| {
-                        widgets::tap_picker(ui, cx, &c, items, i)
-                    })
-                    .changed(),
-                    None => index_setting(value!(), |i| widgets::tap_picker(ui, cx, &c, items, i))
+                // The picture that asks for a file (the Wavetable Osc's) opens no menu.
+                if leaf.picker {
+                    if widgets::tap_area(ui, &c).clicked() {
+                        edits.table_pick = Some(0);
+                    }
+                    false
+                } else {
+                    // A bound menu param edits its normalised value (the Wavetable Osc's table), else a setting's item index.
+                    match kind.filter(|_| bound) {
+                        Some(kind) => index_param(value!(), kind, |i| {
+                            widgets::tap_picker(ui, cx, &c, items, i)
+                        })
                         .changed(),
+                        None => {
+                            index_setting(value!(), |i| widgets::tap_picker(ui, cx, &c, items, i))
+                                .changed()
+                        }
+                    }
                 }
             }
             Widget::Spinner => match kind.filter(|_| bound) {
@@ -1410,14 +1420,6 @@ pub fn show(
             && matches!(leaf.id, 21100 | 21200)
         {
             edits.table_pick = Some(usize::from(leaf.id == 21200));
-        }
-        // The same in the Wavetable Osc's Table menu: its one custom table is slot 0.
-        if module.type_id == honeydew_audio::wavetable_osc::WAVETABLE_OSC
-            && let Some(item) = widgets::picked_item(ui, id)
-            && item == honeydew_audio::wavetable_osc::TABLES
-            && leaf.id == 1
-        {
-            edits.table_pick = Some(0);
         }
         if let Some(p) = leaf.param.filter(|_| bound) {
             let signal = widgets::signal(ui, id);

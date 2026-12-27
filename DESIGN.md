@@ -53,3 +53,7 @@ Editor: Loop → Lineal → Raster → Block (Reiterzeile, Knobs, eine Tastenrei
 | Rack-Kopf (Teil des Rahmens, oben) | Modulnamen und + in einer Mulde, Spurname mittig zwischen den Mulden, Menü, Schließen; Module darunter im Fenster mit schmaler Fuge |
 | Block, Reiter | 1 Klang, 2 Timing, 3 Einzelheiten |
 | Block, Knobs | Lautstärke, Pan, Pitch, Länge/Tempo, Shift, Hold/Human (Audio: Fades in der Zeile FADE unter dem Lineal, Marker in der Zeile HITS) |
+
+## Felder, die eine Liste öffnen (Besitzer, 27.12.)
+
+Überall gleich: `gear::trough` (dunkle Mulde mit schmalem, rundem Rahmen im Ton des Gehäuses, Schatten unter der Oberkante, Licht auf der Unterlippe) und rechts `gear::list_sign` (drei Striche in Spurfarbe) statt eines Pfeils. Felder, die beim Tippen nur weiterschalten, bleiben Tasten ohne Zeichen. Fenster in Modulen (Wavetable) sitzen in `gear::bezel`: Rahmen immer im Ton des Moduls, nie hell auf dunkel.

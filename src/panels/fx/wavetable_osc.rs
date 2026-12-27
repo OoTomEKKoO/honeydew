@@ -178,10 +178,10 @@ fn stack(
     // What the picture shows is what sounds: a param an MSEG modulates is read at its live value.
     let live = live_params(ui, module, state);
     let param = |i: usize| live.get(i).copied().unwrap_or(0.0);
-    let table_index = (param(w::TABLE) * (w::TABLE_ITEMS - 1) as f32).round() as usize;
+    let item = w::table_item(param(w::TABLE));
     let pos = param(w::POSITION);
     // `Custom` is the table of the file the module took (the GM Synth's way), a built-in table otherwise.
-    let custom = table_index == w::TABLES;
+    let custom = item == w::CUSTOM_TABLE;
     let file = module.file.tables[0].as_ref();
     let table = if custom {
         file.and_then(|data| {
@@ -190,23 +190,17 @@ fn stack(
             })
         })
     } else {
-        Some(w::table(table_index))
+        Some(w::table(item))
     };
     let painter = ui.painter();
-    backdrop(painter, rect);
-    // The table's name and a chevron in the band at the top: the whole display is the table menu.
+    let rect = screen(cx, rect);
+    backdrop(painter, rect, cx.m.u(ROUND));
+    crate::ui::widgets::gear::bezel(painter, cx, rect, cx.m.u(ROUND), cx.m.u(FRAME));
+    // The table's name in the band at the top: a tap on the display opens the sample browser for another.
     let band = rect.height() * NAME_BAND;
     let ink = cx.theme.colors.text.to_color32();
     let font = cx.m.font_id(FontSize::Pt10);
-    let name = if custom {
-        file.map_or("Custom: tap to load a file", |data| data.name.as_str())
-    } else {
-        honeydew_audio::wavetable_factory::NAMES
-            .get(table_index)
-            .copied()
-            .unwrap_or_default()
-    };
-    let pad = cx.m.t() * 5.0;
+    let name = table_name(module, item);
     // The name stands in the middle, between the arrows (which [`arrows`] draws and takes taps on) and cut short with
     // a dot to fit.
     let room = rect.width() - 2.0 * arrows_width(cx);
@@ -231,19 +225,6 @@ fn stack(
         font,
         ink,
     );
-    let w_chev = cx.m.t() * 2.0;
-    let at = pos2(
-        rect.right() - pad - w_chev,
-        rect.top() + band * 0.5 + cx.m.t(),
-    );
-    painter.add(Shape::line(
-        vec![
-            at + vec2(-w_chev, -w_chev * 0.5),
-            at + vec2(0.0, w_chev * 0.5),
-            at + vec2(w_chev, -w_chev * 0.5),
-        ],
-        Stroke::new(cx.m.t(), ink.gamma_multiply(0.7)),
-    ));
     // The picture stands in what is left under the band.
     let rect = Rect::from_min_max(pos2(rect.left(), rect.top() + band), rect.max);
     // `Custom` without a file (or one that does not build) has nothing to draw.
@@ -994,24 +975,19 @@ pub(in crate::panels) fn field(
     }
 }
 
-/// The picture's background after Serum's: dark at the top, turning into a milky green towards the bottom, as Serum's (a vertical gradient from dark at the top to the milky green at the bottom, one mesh).
-pub(in crate::panels) fn backdrop(painter: &egui::Painter, rect: Rect) {
-    const STOPS: [(f32, Color32); 2] = [
-        (0.0, Color32::from_rgb(20, 28, 30)),
-        (1.0, Color32::from_rgb(54, 82, 68)),
-    ];
-    let mut mesh = Mesh::default();
-    for (at, color) in STOPS {
-        let y = rect.top() + rect.height() * at;
-        mesh.colored_vertex(pos2(rect.left(), y), color);
-        mesh.colored_vertex(pos2(rect.right(), y), color);
-    }
-    for row in 0..1u32 {
-        let i = row * 2;
-        mesh.add_triangle(i, i + 1, i + 2);
-        mesh.add_triangle(i + 1, i + 3, i + 2);
-    }
-    painter.add(Shape::mesh(mesh));
+/// The corners of the display and the width of the metal frame it stands in, in U.
+const ROUND: f32 = 0.22;
+const FRAME: f32 = 0.13;
+
+/// The display inside its metal frame, which stands in `rect`.
+fn screen(cx: &UiCtx, rect: Rect) -> Rect {
+    rect.shrink(cx.m.u(FRAME) + cx.m.t())
+}
+
+/// The picture's background after Serum's: dark at the top, turning into a milky green towards the bottom.
+fn backdrop(painter: &egui::Painter, rect: Rect, round: f32) {
+    let (top, bottom) = (Color32::from_rgb(20, 28, 30), Color32::from_rgb(54, 82, 68));
+    crate::ui::widgets::gear::slab(painter, rect, round, top, bottom);
 }
 
 /// A [`Draw`] function for each field (a draw is a plain function: it cannot carry its field).
@@ -1060,18 +1036,14 @@ fn warp_mode(id: u32, mode: usize) -> Part {
         .margins(WARP_LABEL, 0.0, 0.1, 0.0)
 }
 
-/// The name the picture shows for the module's table: the built-in table's, or the custom file's.
-fn table_name(module: &ModuleInstance) -> &str {
-    let index = (module.params[w::TABLE] * (w::TABLE_ITEMS - 1) as f32).round() as usize;
-    if index == w::TABLES {
+/// The name the picture shows for the module's table: the file's it took, or the built-in one of `item`.
+fn table_name(module: &ModuleInstance, item: usize) -> &str {
+    if item == w::CUSTOM_TABLE {
         module.file.tables[0]
             .as_ref()
-            .map_or("Custom: tap to load a file", |data| data.name.as_str())
+            .map_or("Tap to load a file", |data| data.name.as_str())
     } else {
-        honeydew_audio::wavetable_factory::NAMES
-            .get(index)
-            .copied()
-            .unwrap_or_default()
+        w::table_name(item)
     }
 }
 
@@ -1080,14 +1052,13 @@ fn flat_id(instance: i32) -> Id {
     Id::new(("wavetable flat view", instance))
 }
 
-/// The width the arrows and the dropdown chevron take at each side of the picture's name band.
+/// The width the arrows and the corner words take at each side of the picture's name band.
 fn arrows_width(cx: &UiCtx) -> f32 {
     cx.m.u(1.9)
 }
 
-/// The two arrows of the picture's top band (over [`stack`], which draws the name): the previous and the next table.
-/// On a built-in table they step through the list (and on to `Custom` and round); on `Custom` they take the previous or
-/// next sound file of the folder the table's file is in ([`PanelState::table_step`]).
+/// What stands over the picture's top band ([`stack`] draws the name): the 2D/3D toggle and, with a table from a file, the
+/// arrows to the previous and next sound file of its folder ([`PanelState::table_step`]) and the way back to `Basic Shapes`.
 fn arrows(
     ui: &mut Ui,
     cx: &UiCtx,
@@ -1097,14 +1068,16 @@ fn arrows(
     state: &mut PanelState,
     _: Color32,
 ) -> Vec<usize> {
+    let rect = screen(cx, rect);
+    let item = w::table_item(module.params[w::TABLE]);
     let size = cx.m.u(1.3);
     let ink = cx.theme.colors.text.to_color32();
-    // Each arrow stands halfway between the name and the edge (the right one: and the dropdown chevron's room).
+    // Each arrow stands halfway between the name and the corner's word.
     let band = rect.height() * NAME_BAND;
     let name = ui
         .painter()
         .layout_no_wrap(
-            table_name(module).to_owned(),
+            table_name(module, item).to_owned(),
             cx.m.font_id(FontSize::Pt10),
             ink,
         )
@@ -1112,14 +1085,13 @@ fn arrows(
         .x
         .min(rect.width() - 2.0 * arrows_width(cx));
     let (name_left, name_right) = (rect.center().x - name * 0.5, rect.center().x + name * 0.5);
-    let left_x = (rect.left() + name_left) * 0.5;
-    let right_x = (rect.right() - arrows_width(cx) + name_right) * 0.5;
+    let left_x = (rect.left() + arrows_width(cx) * 0.5 + name_left) * 0.5;
+    let right_x = (rect.right() - arrows_width(cx) * 0.5 + name_right) * 0.5;
     let left = Rect::from_center_size(pos2(left_x, rect.top() + band * 0.5), vec2(size, size));
     let right = Rect::from_center_size(pos2(right_x, rect.top() + band * 0.5), vec2(size, size));
-    let index = (module.params[w::TABLE] * (w::TABLE_ITEMS - 1) as f32).round() as usize;
     let mut edited = Vec::new();
-    // The 2D/3D toggle in the very corner, no box: grey text naming the view a tap switches to. It lies over the table
-    // menu (the whole picture is one), so its taps are the toggle's and never open the list.
+    // The 2D/3D toggle in the very corner, no box: grey text naming the view a tap switches to. It lies over the picture,
+    // which opens the sample browser, so its taps are the toggle's alone.
     let flat_key = flat_id(module.instance_id);
     let flat = ui.data(|d| d.get_temp::<bool>(flat_key)).unwrap_or(false);
     let corner = Rect::from_min_size(rect.min, vec2(size * 1.8, size * 1.3));
@@ -1128,18 +1100,40 @@ fn arrows(
         ui.data_mut(|d| d.insert_temp(flat_key, !flat));
         crate::haptics::fine(ui.ctx());
     }
-    let grey = Color32::from_gray(if toggle.is_pointer_button_down_on() {
-        220
-    } else {
-        140
-    });
+    let word = |held: bool| Color32::from_gray(if held { 220 } else { 140 });
+    let inset = vec2(cx.m.t() * 3.0, cx.m.t() * 2.0);
+    let font = cx.m.font_id(FontSize::Pt10);
     ui.painter().text(
-        rect.min + vec2(cx.m.t() * 3.0, cx.m.t() * 2.0),
+        rect.min + inset,
         Align2::LEFT_TOP,
         if flat { "3D" } else { "2D" },
-        cx.m.font_id(FontSize::Pt10),
-        grey,
+        font.clone(),
+        word(toggle.is_pointer_button_down_on()),
     );
+    // The other corner: the way back to the standard table, and on that one what a tap on the display does.
+    let at = pos2(rect.right() - inset.x, rect.top() + inset.y);
+    if item == w::BASIC_TABLE {
+        (ui.painter()).text(at, Align2::RIGHT_TOP, "LOAD", font, word(false));
+        return edited;
+    }
+    let corner = Rect::from_min_max(
+        pos2(rect.right() - arrows_width(cx), rect.top()),
+        pos2(rect.right(), rect.top() + size * 1.3),
+    );
+    let back = ui.interact(corner, id.with("basic"), Sense::click());
+    let ink_of = word(back.is_pointer_button_down_on());
+    ui.painter()
+        .text(at, Align2::RIGHT_TOP, "BASIC", font, ink_of);
+    if back.clicked() {
+        module.params[w::TABLE] = w::table_value(w::BASIC_TABLE);
+        module.file.tables[0] = None;
+        crate::haptics::fine(ui.ctx());
+        edited.push(w::TABLE);
+        return edited;
+    }
+    if item != w::CUSTOM_TABLE || module.file.tables[0].is_none() {
+        return edited;
+    }
     for (area, step, name) in [(left, -1, "previous"), (right, 1, "next")] {
         let response = ui.interact(area, id.with(name), Sense::click());
         let mid = pos2(
@@ -1162,21 +1156,7 @@ fn arrows(
             continue;
         }
         crate::haptics::fine(ui.ctx());
-        if index == w::TABLES {
-            state.table_step = Some(step);
-        } else {
-            // Round the list; `Custom` without a file is passed over.
-            let has_file = module.file.tables[0].is_some();
-            let mut next = index;
-            for _ in 0..w::TABLE_ITEMS {
-                next = (next as i32 + step).rem_euclid(w::TABLE_ITEMS as i32) as usize;
-                if next != w::TABLES || has_file {
-                    break;
-                }
-            }
-            module.params[w::TABLE] = next as f32 / (w::TABLE_ITEMS - 1) as f32;
-            edited.push(w::TABLE);
-        }
+        state.table_step = Some(step);
     }
     edited
 }
@@ -1233,9 +1213,10 @@ pub(in crate::panels) fn panel() -> Panel {
             spinner(1, "Table")
                 .p(w::TABLE)
                 .draw(stack)
+                .picker()
                 .w(Size::Percent(100.0))
                 .h(Size::Percent(100.0)),
-            // Over the picture, so that a tap on an arrow is not a tap on the table menu.
+            // Over the picture, so that a tap on an arrow does not open the browser.
             display(30)
                 .draw(arrows)
                 .w(Size::Percent(100.0))
@@ -1289,7 +1270,7 @@ mod tests {
     /// The 2D/3D text in the display's top left corner switches the picture on a tap, and the tap is not a tap on the
     /// table menu that the whole display is (the toggle lies over it): no list opens, the table stays.
     #[test]
-    fn a_tap_on_the_corner_toggles_2d_and_does_not_open_the_table_menu() {
+    fn a_tap_on_the_corner_toggles_2d_and_does_not_open_the_browser() {
         use crate::panels::tests::{Rig, card};
         let (_, content) = card(HEIGHT);
         let mut rig = Rig::new(w::WAVETABLE_OSC, panel(), content);
@@ -1307,7 +1288,7 @@ mod tests {
         rig.click(corner);
         rig.frame(vec![]);
         assert!(!flat(&rig), "the second tap is back in 3D");
-        // A tap in the middle still belongs to the table menu: the flat view does not change.
+        // A tap in the middle asks for a file: the flat view does not change.
         rig.click(display.center());
         rig.frame(vec![]);
         assert!(!flat(&rig));

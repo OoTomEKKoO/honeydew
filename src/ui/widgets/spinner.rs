@@ -249,7 +249,8 @@ fn paint_compact(ui: &Ui, cx: &UiCtx, c: &Control, item: &str) {
             .size()
             .x
     };
-    let (t, chevron_room) = (m.t(), m.t() * 11.0);
+    let t = m.t();
+    let chevron_room = if c.gear { m.u(0.95) } else { t * 11.0 };
     let face_width = (c.rect.width() - t * 4.0).max(0.0);
     let one_line = !c.stacked
         && (c.label.is_empty()
@@ -267,7 +268,7 @@ fn paint_compact(ui: &Ui, cx: &UiCtx, c: &Control, item: &str) {
         (colors.control_fill.to_color32()).lerp_to_gamma(colors.text.to_color32(), COMPACT_LIFT)
     };
     if c.gear && !c.bare {
-        super::gear::glass(painter, cx, face, m.u(0.22));
+        super::gear::trough(painter, cx, face);
     } else if !c.bare {
         painter.rect_filled(face, t * 3.0, fill);
     }
@@ -332,6 +333,12 @@ fn paint_compact(ui: &Ui, cx: &UiCtx, c: &Control, item: &str) {
             );
         }
     }
+    if c.gear {
+        let at = pos2(face.right() - 0.5 * chevron_room, face.center().y);
+        let live = if c.disabled { 0.35 } else { 0.85 };
+        super::gear::list_sign(painter, cx, at, c.channel.gamma_multiply(live));
+        return;
+    }
     let at = pos2(face.right() - t * 5.0, face.center().y + t);
     let w = t * 2.0;
     painter.add(Shape::line(
@@ -382,6 +389,18 @@ pub fn tap_picker(
     }
     let item = items.get(*index).copied().unwrap_or_default();
     response.widget_info(|| combo_info(c, item));
+    response
+}
+
+/// A rect that draws nothing and takes a tap as the button `c`: a picture that opens something.
+pub fn tap_area(ui: &mut Ui, c: &Control) -> Response {
+    let sense = if c.disabled {
+        Sense::hover()
+    } else {
+        Sense::click()
+    };
+    let response = focus::interact(ui, c.rect, c.id, sense);
+    response.widget_info(|| combo_info(c, ""));
     response
 }
 
