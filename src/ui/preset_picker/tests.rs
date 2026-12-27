@@ -1303,11 +1303,12 @@ impl Rig {
         let mut shown: Vec<_> = (self.texts().into_iter())
             .filter(|(t, ..)| labels.contains(&t.as_str()))
             .map(|(t, rect, color)| {
-                (
-                    rect.top(),
-                    t,
-                    color == crate::ui::popup::label_ink(&theme_by_id(0).colors),
-                )
+                // One that deletes is red.
+                let ink = match crate::ui::sheet::deletes(&t) {
+                    true => crate::ui::sheet::DANGER,
+                    false => crate::ui::popup::label_ink(&theme_by_id(0).colors),
+                };
+                (rect.top(), t, color == ink)
             })
             .collect();
         shown.sort_by(|a, b| a.0.total_cmp(&b.0));
