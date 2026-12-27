@@ -2560,6 +2560,23 @@ fn pad_cycles_round_trip_through_flm_and_a_song_without_any_writes_the_same_byte
 }
 
 #[test]
+fn a_pads_own_swing_round_trips_through_flm_and_a_song_without_any_writes_the_same_bytes() {
+    let mut song = Song::default();
+    let li = song.channels[0].add_lane(LaneKind::Drums);
+    song.channels[0].lanes[li].add_clip(0, 4.0);
+    let plain = crate::flm::write(&song).unwrap();
+    song.channels[0].lanes[li].clips[0].file.pad_swings = vec![(1, 0.5), (4, 0.0)];
+    let bytes = crate::flm::write(&song).unwrap();
+    let read = crate::flm::read(&bytes).unwrap();
+    let clip = &read.channels[0].lanes[li].clips[0];
+    assert_eq!(clip.file.pad_swings, [(1, 0.5), (4, 0.0)]);
+    // A pad without its own has the lane's.
+    assert_eq!([0, 1, 4].map(|p| clip.pad_swing(p, 0.3)), [0.3, 0.5, 0.0]);
+    song.channels[0].lanes[li].clips[0].file.pad_swings.clear();
+    assert_eq!(crate::flm::write(&song).unwrap(), plain);
+}
+
+#[test]
 fn a_drum_hits_chance_round_trips_through_flm_and_a_file_without_one_reads_always() {
     let mut song = Song::default();
     let li = song.channels[0].add_lane(LaneKind::Drums);

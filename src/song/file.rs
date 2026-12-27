@@ -549,6 +549,10 @@ pub struct ClipFileState {
     /// `HDLn` (Honeydew's own): on a drums clip, the pads whose step lane has a length of its own (polymeter). Sorted by
     /// pad, one per pad; a pad without an entry runs at the clip's loop. See [`PadCycle`].
     pub pad_cycles: Vec<PadCycle>,
+    /// `HDSw` (Honeydew's own): on a drums clip, the swing (0…1) of each pad that has one of its own, sorted by pad, one
+    /// per pad; a pad without an entry has the lane's ([`super::Clip::pad_swing`]). As the lane's it is in the hits'
+    /// positions already.
+    pub pad_swings: Vec<(u8, f32)>,
 }
 
 /// One drum pad's own cycle (the step sequencer's `LEN` and `OFS`): the pad's pattern is its first `len_ticks` of the
@@ -576,6 +580,7 @@ impl Default for ClipFileState {
             shapes: Vec::new(),
             loop_free: false,
             pad_cycles: Vec::new(),
+            pad_swings: Vec::new(),
         }
     }
 }

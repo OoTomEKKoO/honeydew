@@ -265,6 +265,12 @@ pub enum StepAction {
         pad: u8,
         step: usize,
     },
+    /// The groove page's `SWING`: row `pad` alone swings by `share` (0…1) of the most it takes ([`edit::most_swing`]).
+    PadSwing {
+        pad: u8,
+        share: f32,
+        final_edit: bool,
+    },
     /// The swing popup's slider was released (or reset) at a new `amount` in [0, 1]: the edited clip's hits move
     /// to `apply_drum_swing` of `from` (their positions when the popup opened, one per event), and the lane stores
     /// `amount`. Playback plays the moved hits; nothing applies swing again. `final_edit`: the edit is complete, so
@@ -542,6 +548,9 @@ pub struct StepSeqView {
     /// [`Self::apply`] keeps until its release.
     drag: Option<StepDrag>,
     hits_from: Option<Vec<Event>>,
+    /// While a row's `SWING` is held: the clip's hits and the row's swing before it, which every step of the drag starts
+    /// from.
+    swing_from: Option<(Vec<Event>, f64)>,
     /// The selection box's pulse ([`paint_pulse`]).
     pulse: f32,
     /// A right-button swipe under way.
@@ -1192,7 +1201,7 @@ impl StepSeqView {
         let swing = lane_swing(lane) as f32;
         // With the lower block, `SWING` is on its groove page.
         let tapped = match split {
-            Some(_) => std::mem::take(&mut self.deck.swing),
+            Some(_) => false,
             None => ui
                 .interact(button, id().with("swing button"), Sense::click())
                 .clicked(),
@@ -1236,7 +1245,8 @@ impl StepSeqView {
         self.selection.retain(|&c| is_hit(c));
         let before = self.selection.clone();
         let events = clip.map_or(&[][..], |c| &c.events);
-        let mut action = self.grid_input(ui, &grid, &l, is_hit, (events, sig, lane_swing(lane)));
+        let swing_of = |pad: u8| clip.map_or(0.0, |c| c.pad_swing(pad, lane_swing(lane)));
+        let mut action = self.grid_input(ui, &grid, &l, is_hit, (events, sig, &swing_of));
         if self.selection != before {
             self.remember_lone(clip.map_or(&[], |c| &c.events), sig);
         }
@@ -1486,7 +1496,8 @@ impl StepSeqView {
                     .copied()
                     .unwrap_or(Prop::Velocity);
                 let at = (clip, sig, pad, prop);
-                tool = self.deck.groove(ui, cx, page, at, swing, ink);
+                let share = swing_of(pad) / edit::most_swing(sig).max(1e-3);
+                tool = (self.deck).groove(ui, cx, page, at, share.min(1.0) as f32, ink);
             }
         }
         let graph = match graph_rect {
@@ -1856,7 +1867,7 @@ impl StepSeqView {
         grid: &Response,
         l: &Layout,
         is_hit: impl Fn((u8, usize)) -> bool,
-        (events, sig, amount): (&[Event], TimeSig, f64),
+        (events, sig, amount): (&[Event], TimeSig, &dyn Fn(u8) -> f64),
     ) -> Option<StepAction> {
         let (held, pressed, pos, now) = ui.input(|i| {
             let p = &i.pointer;
@@ -2172,7 +2183,7 @@ impl StepSeqView {
             }
             return;
         }
-        let swing = (sig, lane_swing(lane));
+        let swing = lane_swing(lane);
         let Some(clip) = lane.clips.iter_mut().find(|c| Some(c.id) == self.clip) else {
             return;
         };
@@ -2183,17 +2194,32 @@ impl StepSeqView {
         let action = folded.as_ref().unwrap_or(action);
         match action {
             &StepAction::Toggle { pad, step } => {
-                let swing = (sig, swing.1);
+                let swing = (sig, clip.pad_swing(pad, swing));
                 let Remembered { velocity, pan, .. } = self.remembered;
                 // The pop goes on the new hit's own cell: Swing may put it on the next step.
                 if let Some(cell) = edit::toggle(clip, pad, step, velocity, pan, swing) {
                     self.pops.push((cell, None));
                 }
             }
+            &StepAction::PadSwing {
+                pad,
+                share,
+                final_edit,
+            } => {
+                let amount = f64::from(share) * edit::most_swing(sig);
+                let now = clip.pad_swing(pad, swing);
+                let (events, was) =
+                    (self.swing_from).get_or_insert_with(|| (clip.events.clone(), now));
+                clip.events.clone_from(events);
+                edit::set_pad_swing(clip, pad, *was, amount, sig);
+                if final_edit {
+                    self.swing_from = None;
+                }
+            }
             &StepAction::Fill { pad, every } => edit::fill(clip, pad, every, sig),
             &StepAction::Clear { pad } => edit::clear(clip, pad),
             &StepAction::Rotate { pad, right } => {
-                let swing = (sig, swing.1);
+                let swing = (sig, clip.pad_swing(pad, swing));
                 edit::rotate(clip, pad, right, swing)
             }
             &StepAction::SetCycle { pad, len, offset } => {
@@ -2206,7 +2232,7 @@ impl StepSeqView {
                 ..
             } => {
                 let Remembered { velocity, pan, .. } = self.remembered;
-                let swing = (sig, swing.1);
+                let swing = (sig, clip.pad_swing(pad, swing));
                 edit::euclid(clip, pad, (hits, rotation), (velocity, pan), swing);
             }
             &StepAction::Roll {
@@ -2217,7 +2243,7 @@ impl StepSeqView {
                 ..
             } => {
                 let Remembered { velocity, pan, .. } = self.remembered;
-                let swing = (sig, swing.1);
+                let swing = (sig, clip.pad_swing(pad, swing));
                 edit::roll(
                     clip,
                     pad,
@@ -2242,7 +2268,7 @@ impl StepSeqView {
             }
             &StepAction::Mutate { pad, amount, seed } => {
                 let Remembered { velocity, pan, .. } = self.remembered;
-                let swing = (sig, swing.1);
+                let swing = (sig, clip.pad_swing(pad, swing));
                 edit::mutate(clip, pad, amount, seed, (velocity, pan), swing);
             }
             StepAction::CopySteps { cells } => {
@@ -2335,6 +2361,7 @@ impl StepSeqView {
         // A step drag under way ends too, its edits as they are.
         let moved = self.drag.take().is_some_and(|d| d.reported);
         self.hits_from = None;
+        self.swing_from = None;
         self.graph_drag.take().is_some_and(|(_, sent)| sent) || erased || moved
     }
 }

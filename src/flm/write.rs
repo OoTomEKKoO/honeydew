@@ -650,6 +650,18 @@ fn write_clip(
             Ok(())
         })?;
     }
+    // Honeydew's swing of single pads: an `HDSw`, which an older reader skips (the hits hold it already). 8-byte records of
+    // u8 pad, 3 reserved zero bytes, f32 amount.
+    if kind == LaneKind::Drums && !clip.file.pad_swings.is_empty() {
+        writer.chunk(*b"HDSw", |writer| {
+            for &(pad, amount) in &clip.file.pad_swings {
+                writer.u8(pad)?;
+                writer.raw(&[0, 0, 0])?;
+                writer.f32(amount)?;
+            }
+            Ok(())
+        })?;
+    }
     // Honeydew's loop state: an `HDLp`, which an older reader skips (and then fits the loop in bars again). A flags byte (bit 0:
     // the loop was set by hand) and a count byte, always 0 (it once counted pad lengths).
     if matches!(kind, LaneKind::Notes | LaneKind::Drums) && clip.file.loop_free {

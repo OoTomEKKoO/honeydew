@@ -230,7 +230,6 @@ pub(super) fn played(
     let lanes = song.channels[channel].lanes.iter();
     for lane in lanes.filter(|lane| lane.kind == LaneKind::Drums) {
         let notes_lane = lane.grid == DrumGrid::Notes;
-        let swing = if notes_lane { 0.0 } else { lane.swing };
         for clip in playing_clips(lane) {
             let clip_end = (f64::from(clip.start_tick) + clip.visible_ticks()) / ppq;
             // A step lane's pads with their first hit in the clip, which covers them to its end.
@@ -265,6 +264,10 @@ pub(super) fn played(
                 let off = held.then(|| (pos + len_beats).min(clip_end));
                 // @18 is signed: r ≥ 1 extra hits across the (swung) sixteenth, ignoring the beat offset.
                 let r = f64::from((repeat as i8).max(0));
+                let swing = match notes_lane {
+                    true => 0.0,
+                    false => clip.pad_swing(pad as u8, lane.swing),
+                };
                 let even = ((4.0 * pos) as u64).is_multiple_of(2);
                 let sixteenth = 0.25 + if even { swing / 8.0 } else { -swing / 8.0 };
                 let repeats = (1..=r as u32).map(|k| pos + sixteenth * f64::from(k) / (r + 1.0));

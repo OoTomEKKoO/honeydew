@@ -289,6 +289,17 @@ impl Clip {
             .copied()
     }
 
+    /// Drum pad `pad`'s swing: its own, else `lane`'s ([`Lane::swing`]); within 0…1, 0 for a NaN.
+    pub fn pad_swing(&self, pad: u8, lane: f64) -> f64 {
+        let own = self.file.pad_swings.iter().find(|s| s.0 == pad);
+        let amount = own.map_or(lane, |s| f64::from(s.1));
+        if amount.is_nan() {
+            0.0
+        } else {
+            amount.clamp(0.0, 1.0)
+        }
+    }
+
     /// [`Self::events_in_song_range`] for a drums clip: the same plays, except that a pad with a cycle of its own
     /// ([`PadCycle`]) plays free-running — its first `len` ticks of hits over and over from the clip's start, across the
     /// loop passes — and its hits at or after `len` are silent. Without cycles it is exactly `events_in_song_range`.

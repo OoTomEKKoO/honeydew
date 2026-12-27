@@ -693,15 +693,6 @@ pub fn show_sample(
     actions
 }
 
-/// How a time reads in the sample window's corner.
-fn time_text(seconds: f64) -> String {
-    match seconds.abs() {
-        s if s < 0.01 => format!("{:.1} ms", 1000.0 * seconds),
-        s if s < 1.0 => format!("{:.0} ms", 1000.0 * seconds),
-        _ => format!("{seconds:.2} s"),
-    }
-}
-
 /// What the sample window shows beside the slot: how long its sample is at its own pitch and length (`window`, the whole
 /// width), how long the stretched one the pad plays is (`played`, before its pitch), and how many seconds ago the newest
 /// hit that still sounds was (0: none).
@@ -943,17 +934,6 @@ fn touch_point(ui: &Ui, id: Id, k: usize) {
     ui.data_mut(|d| d.insert_temp(id.with("recent"), (k, now)));
 }
 
-/// What the window's corner says of point `k`.
-fn point_text(k: usize, slot: &SamplerSlot, times: [f32; 3]) -> String {
-    let value = match k {
-        0 => time_text(engine::sample_start_seconds(slot.params[10])),
-        3 => format!("{:.0} %", 100.0 * slot.params[8]),
-        4 => time_text(times[2].into()),
-        k => time_text(times[k - 1].into()),
-    };
-    format!("{} {value}", POINTS[k].0)
-}
-
 /// The sample in its window `area` with the envelope over it: `draw` draws the sample over the span it is given, lit as the
 /// envelope lets it through. The finger takes the point nearest to it, wherever in the window it lands, and moves it by
 /// its own way; the decay's and the sustain's points share the level, and the sustain's moves the Hold sideways.
@@ -1156,18 +1136,6 @@ fn envelope(
             widgets::gear::mix(ink, cx.theme.colors.text.to_color32(), on),
         );
         painter.circle(point, r, inside, Stroke::new(m.t() * 0.8, rim));
-    }
-    if let Some((k, on)) = recent {
-        let mut text = point_text(k, slot, curve.times);
-        if k == 3 && slot.params[5] > 0.0 {
-            text = format!("HOLD {:.0} %   {text}", 100.0 * slot.params[5]);
-        }
-        let place = Rect::from_min_max(
-            pos2(area.center().x, reach.top() + m.u(0.1)),
-            pos2(area.right() + m.u(0.2), reach.top() + m.u(0.75)),
-        );
-        let color = ink.gamma_multiply(on);
-        widgets::gear::label(&painter, cx, place, Align2::RIGHT_CENTER, &text, 8, color);
     }
     actions
 }

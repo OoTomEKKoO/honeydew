@@ -5211,3 +5211,54 @@ fn the_dice_moves_one_property_of_the_rows_hits_and_adds_none() {
     edit::randomize_prop(&mut d, 2, &[], (Prop::Chance, 1.0), 5, SIG);
     assert!(d.events.iter().all(|e| value(e, Prop::Chance) <= 100));
 }
+
+/// A row swings by itself: its late steps move and keep what they were off the grid, the other rows stay, and what is
+/// tapped into it later swings with it. A cloned or deleted row takes its swing along.
+#[test]
+fn a_row_has_a_swing_of_its_own() {
+    use crate::song::{Clip, TimeSig};
+    let sig = TimeSig::default();
+    let mut lane = crate::song::Lane::new(LaneKind::Drums);
+    let mut clip = lane.add_clip(0, 4.0).clone();
+    lane.clips.clear();
+    for (pad, step) in [(0, 0), (0, 1), (0, 3), (1, 1)] {
+        edit::toggle(&mut clip, pad, step, 100, 128, (sig, 0.0));
+    }
+    let ticks = |clip: &Clip, row: u8| {
+        let mine = clip.events.iter().filter(|e| edit::pad_of(e) == Some(row));
+        mine.map(Event::pos).collect::<Vec<_>>()
+    };
+    // Step 3 was played two ticks late.
+    let late = clip.events.iter_mut().find(|e| e.pos() == 96).unwrap();
+    if let Event::Drum { pos, .. } = late {
+        *pos += 2;
+    }
+    let was = ticks(&clip, 0);
+    assert_eq!(was, [0, 32, 98]);
+    edit::set_pad_swing(&mut clip, 0, 0.0, 0.5, sig);
+    assert_eq!(ticks(&clip, 0), [0, 40, 106]);
+    assert_eq!(ticks(&clip, 1), [32], "the other row stays");
+    let own = clip.pad_swing(0, 0.0);
+    edit::toggle(&mut clip, 0, 5, 100, 128, (sig, own));
+    assert_eq!(ticks(&clip, 0), [0, 40, 106, 168]);
+    edit::toggle(&mut clip, 0, 5, 100, 128, (sig, own));
+    // The most of it leaves every hit on its own step, and back at none the row is as it was.
+    let most = edit::most_swing(sig);
+    let steps = |clip: &Clip| {
+        let cells = clip.events.iter().filter_map(|e| edit::cell_of(e, sig));
+        cells.filter(|c| c.0 == 0).map(|c| c.1).collect::<Vec<_>>()
+    };
+    edit::set_pad_swing(&mut clip, 0, own, 1.0, sig);
+    assert_eq!(steps(&clip), [0, 1, 3]);
+    assert!((clip.pad_swing(0, 0.0) - most).abs() < 1e-6);
+    lane.clips.push(clip);
+    let mut lanes = [lane];
+    edit::clone_row(&mut lanes, 0);
+    let rows = |lanes: &[crate::song::Lane; 1]| {
+        let s = &lanes[0].clips[0].file.pad_swings;
+        s.iter().map(|s| s.0).collect::<Vec<_>>()
+    };
+    assert_eq!(rows(&lanes), [0, 1]);
+    edit::delete_row(&mut lanes, 0);
+    assert_eq!(rows(&lanes), [0]);
+}

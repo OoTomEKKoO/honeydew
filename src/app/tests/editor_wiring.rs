@@ -363,34 +363,32 @@ fn the_drum_editor_toggles_and_swings_steps_through_the_funnel() {
     rig.click(rig.step(0, 1));
     rig.frame(vec![]);
     rig.take();
-    // Half the swing slider's travel swings the offbeat hit once, on the release.
+    // The row's own swing on the groove page moves its hits as it is pulled; the other rows and the lane keep theirs. It
+    // is one undo step.
     unfold(&mut rig, Page::Groove);
-    rig.click_id(egui::Id::new("drum deck swing"));
-    rig.frame(vec![]);
-    let slider = rig
-        .ctx
-        .memory(|m| m.area_rect(steps("swing")))
-        .expect("the swing popup is open")
-        .center();
-    rig.press(slider);
-    // The thumb follows the pointer along the 144-point track.
+    rig.app.slots.drum_editor.step.selected = 0;
+    (0..2).for_each(|_| rig.frame(vec![]));
+    rig.take();
+    let undo = rig.app.history.steps();
+    let field = rig.rect_of(egui::Id::new(("drum deck field", "SWING")));
+    rig.press(field.center());
+    let mut late = Vec::new();
     for dx in [18.0, 36.0, 54.0, 72.0] {
-        rig.drag_to(slider + vec2(dx, 0.0));
+        rig.drag_to(field.center() + vec2(dx, 0.0));
+        late.push(rig.hits()[0].1);
     }
-    assert_eq!(
-        rig.take(),
-        Vec::<String>::new(),
-        "nothing before the release"
-    );
-    rig.release(slider + vec2(72.0, 0.0));
+    assert!(late.is_sorted() && late[3] > 32 && late[3] < 48, "{late:?}");
+    rig.release(field.center() + vec2(72.0, 0.0));
     rig.frame(vec![]);
-    assert_eq!(rig.app.song.channels[1].lanes[0].swing, 0.5);
-    assert_eq!(rig.hits(), [(0, 40)]);
-    assert_eq!(rig.take(), ["ReplaceSong adopting"]);
+    assert_eq!(rig.app.history.steps(), undo + 1);
+    let lane = &rig.app.song.channels[1].lanes[0];
+    assert_eq!(lane.swing, 0.0);
+    let own = &lane.clips[0].file.pad_swings;
+    assert!(own.len() == 1 && own[0].1 > 0.0, "{own:?}");
 }
 
 #[test]
-fn the_row_menu_swing_cut_and_region_popups_close_with_the_editor() {
+fn the_row_menu_cut_and_region_popups_close_with_the_editor() {
     let mut rig = drum_rig();
     let shown = |rig: &Rig, id: egui::Id| rig.ctx.read_response(id).is_some();
     let away_and_back = |rig: &mut Rig| {
@@ -409,14 +407,7 @@ fn the_row_menu_swing_cut_and_region_popups_close_with_the_editor() {
     away_and_back(&mut rig);
     assert!(!shown(&rig, menu), "the row menu came back");
 
-    let slider = steps("swing").with("slider");
     unfold(&mut rig, Page::Groove);
-    rig.click_id(egui::Id::new("drum deck swing"));
-    rig.frame(vec![]);
-    assert!(shown(&rig, slider), "the swing popup opened");
-    away_and_back(&mut rig);
-    assert!(!shown(&rig, slider), "the swing popup came back");
-
     rig.app.slots.drum_editor.drums.page = drums::StripPage::Options;
     rig.frame(vec![]);
     let cut = strip(0, Ctl::Cut).with("menu").with((0_usize, 0_usize));
@@ -4005,12 +3996,13 @@ fn the_drum_strips_meters_show_each_slots_peak_from_the_engine() {
 }
 
 #[test]
-fn the_step_views_swing_popup_marks_its_frames_and_holds_undo_under_it() {
-    // The step view's own backdrop (`step_seq::backdrop`), under the swing popup.
+fn the_step_views_row_menu_marks_its_frames_and_holds_undo_under_it() {
+    // The step view's own backdrop (`step_seq::backdrop`), under the row menu.
     let mut rig = drum_rig();
     let kit = rig.kit().clone();
-    unfold(&mut rig, Page::Groove);
-    rig.click_id(egui::Id::new("drum deck swing"));
+    rig.frame(vec![]);
+    let header = rig.rect_of(egui::Id::new("step_seq").with(("row", 0)));
+    rig.secondary_click(header.center());
     rig.frame(vec![]);
     assert!(crate::ui::modal_was_open(&rig.ctx), "the popup is open");
     rig.frame(key_tap(egui::Key::Z, egui::Modifiers::COMMAND));

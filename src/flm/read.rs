@@ -1197,6 +1197,10 @@ impl Reader {
                     self.charge(2 * child.payload.len(), &child.path)?;
                     clip.file.pad_cycles = pad_cycles(child.payload);
                 }
+                b"HDSw" if kind == LaneKind::Drums => {
+                    self.charge(2 * child.payload.len(), &child.path)?;
+                    clip.file.pad_swings = pad_swings(child.payload);
+                }
                 b"CLSm" => {
                     let (_, mut sample) = self.slot(&child)?;
                     *next_slot = (*next_slot + 1).min(MAX_ID);
@@ -1289,6 +1293,20 @@ fn clip_edit(chunk: &Chunk<'_>) -> Option<ClipEdit> {
 /// lengths, written by builds 9 and 10 of the fork, which were taken out again) are ignored. A short payload is no flag.
 fn loop_free(payload: &[u8]) -> bool {
     payload.first().is_some_and(|flags| flags & 1 != 0)
+}
+
+/// An `HDSw` (`flm::write`): 8-byte records of u8 pad, 3 reserved bytes, f32 amount. An amount that is no number is no
+/// entry, others are held to 0…1; sorted by pad with one entry per pad (the last record wins).
+fn pad_swings(payload: &[u8]) -> Vec<(u8, f32)> {
+    let mut swings: Vec<(u8, f32)> = (payload.as_chunks::<8>().0.iter())
+        .map(|r| (r[0], f32::from_le_bytes([r[4], r[5], r[6], r[7]])))
+        .filter(|s| !s.1.is_nan())
+        .map(|(pad, amount)| (pad, amount.clamp(0.0, 1.0)))
+        .collect();
+    swings.reverse();
+    swings.sort_by_key(|s| s.0);
+    swings.dedup_by_key(|s| s.0);
+    swings
 }
 
 /// An `HDLn` (`flm::write`): 12-byte records of u8 pad, 3 reserved bytes, u32 length in ticks, u32 offset in ticks. A

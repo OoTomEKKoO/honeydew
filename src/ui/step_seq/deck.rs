@@ -74,6 +74,7 @@ enum Field {
     Len,
     Offset,
     Amount,
+    Swing,
 }
 
 /// The block's state in one editor. Nothing of it is saved with the song but what its fields write.
@@ -109,8 +110,8 @@ pub struct Deck {
     preview_seed: u64,
     /// The page's rect in this frame, while `SAMPLE` shows: the host draws it.
     pub sample: Option<Rect>,
-    /// `SWING` was tapped in this frame.
-    pub(super) swing: bool,
+    /// What a held `SWING` was last put at, in %.
+    swing: u8,
     /// The page's height, the least it works in (both in U) and its share of a lower editor: another editor's block
     /// ([`crate::ui::block`]) has its own.
     pub(crate) size: PageSize,
@@ -151,7 +152,7 @@ impl Default for Deck {
             seed: 0x9E37_79B9_7F4A_7C15,
             preview_seed: 1,
             sample: None,
-            swing: false,
+            swing: 0,
             size: PageSize {
                 tall: PAGE_H,
                 least: KNOBS_H,
@@ -233,8 +234,9 @@ impl Deck {
         self.rows_h + m.u(BAR_H + self.size.tall)
     }
 
-    /// The editor opens: the block stands unfolded again, however it was left.
+    /// The editor opens: the block stands unfolded again on its first page, however it was left.
     pub(crate) fn opened(&mut self) {
+        (self.page, self.pads) = (Page::Sample, false);
         (self.open, self.forced, self.height) = (None, None, None);
     }
 
@@ -447,7 +449,7 @@ impl Deck {
     }
 
     /// The groove page in `page`, and the edit a tap, a drag or a release made. `pad` is the selected row, `clip` the clip
-    /// it is in, `prop` the property the values page shows (what the dice moves), `swing` the lane's swing.
+    /// it is in, `prop` the property the values page shows (what the dice moves), `swing` the row's own swing (0…1).
     pub(super) fn groove(
         &mut self,
         ui: &mut Ui,
@@ -457,7 +459,6 @@ impl Deck {
         swing: f32,
         ink: Color32,
     ) -> Option<StepAction> {
-        self.swing = false;
         let m = cx.m;
         let has_clip = clip.is_some();
         let span = clip.map_or((16, 0), |c| edit::lane_span(c, pad, sig));
@@ -478,7 +479,10 @@ impl Deck {
                 row.with_min_x(middle).with_max_x(right - m.u(0.1)),
             ]
         };
-        for (r, name) in ["EUCLID", "RANDOM", "LANE", "FEEL"].into_iter().enumerate() {
+        for (r, name) in ["EUCLID", "RANDOM", "LANE", "GROOVE"]
+            .into_iter()
+            .enumerate()
+        {
             let row = row(r);
             if r > 0 {
                 gear::joint(ui.painter(), cx, row.x_range(), row.top());
@@ -511,19 +515,14 @@ impl Deck {
                 action = Some(self.key(key, pad, len, prop));
             }
         }
-        // The lane's swing: a window with its value; a tap opens its slider.
-        let high = m.u(TOOL_H).min(h - m.u(0.1));
-        let seat = row(3).with_min_x(names + m.u(0.3));
-        let seat = Rect::from_center_size(seat.center(), vec2(seat.width(), high));
-        gear::glass(ui.painter(), cx, seat, m.u(0.2));
-        let words = seat.shrink2(vec2(m.u(0.35), 0.0));
-        let value = format!("{:.0} %", swing * 100.0);
-        let painter = ui.painter();
-        let (quiet, strong) = (gear::ink(cx, 0.6), gear::ink(cx, 1.0));
-        gear::label(painter, cx, words, Align2::LEFT_CENTER, "SWING", 8, quiet);
-        gear::label(painter, cx, words, Align2::RIGHT_CENTER, &value, 10, strong);
-        let tap = ui.interact(seat, Id::new("drum deck swing"), Sense::click());
-        self.swing = tap.clicked();
+        // The row's own swing, heard while it is pulled, over the width of the tools above.
+        if self.held.is_none_or(|h| h.0 != Field::Swing) {
+            self.swing = (100.0 * swing).round() as u8;
+        }
+        let seat = row(3).with_min_x(names).with_max_x(area.right());
+        let at = (Field::Swing, "SWING", seat);
+        let done = self.field(ui, cx, at, (len, offset), has_clip, pad, ink);
+        action = done.or(action);
         action
     }
 
@@ -611,11 +610,15 @@ impl Deck {
             Field::Len => (1, MAX_LEN, len, 16),
             Field::Offset => (0, last, offset.min(last), 0),
             Field::Amount => (0, 100, usize::from(self.amount), 40),
+            Field::Swing => (0, 100, usize::from(self.swing), 0),
         };
         let room = (high - low) as f32;
         let at = |v: usize| (v.saturating_sub(low)) as f32 / room;
         let value_of = |v: f32| low + (v * room).round() as usize;
-        let percent = matches!(field, Field::Density | Field::Vary | Field::Amount);
+        let percent = matches!(
+            field,
+            Field::Density | Field::Vary | Field::Amount | Field::Swing
+        );
         let text = |v: f32| match percent {
             true => format!("{} %", value_of(v)),
             false => value_of(v).to_string(),
@@ -623,7 +626,7 @@ impl Deck {
         let id = Id::new(("drum deck field", name));
         let c = Control {
             gear: true,
-            disabled: !has_clip && matches!(field, Field::Len | Field::Offset),
+            disabled: !has_clip && matches!(field, Field::Len | Field::Offset | Field::Swing),
             label_color: Some(gear::ink(cx, 0.62)),
             ..Control::new(id, rect, name, ink, at(reset))
         };
@@ -654,6 +657,7 @@ impl Deck {
                     Field::Len => self.pending = Some((next, offset.min(next - 1))),
                     Field::Offset => self.pending = Some((len, next.min(len - 1))),
                     Field::Amount => self.amount = next as u8,
+                    Field::Swing => self.swing = next as u8,
                 }
                 action = self.live(field, pad, len, false).filter(|_| has_clip);
                 if action.is_some() {
@@ -687,6 +691,11 @@ impl Deck {
                 final_edit,
             }),
             Field::Density => Some(self.roll(pad, final_edit)),
+            Field::Swing => Some(StepAction::PadSwing {
+                pad,
+                share: f32::from(self.swing) / 100.0,
+                final_edit,
+            }),
             _ => None,
         }
     }

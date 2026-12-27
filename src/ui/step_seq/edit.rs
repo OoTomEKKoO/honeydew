@@ -96,6 +96,36 @@ fn swung(tick: u32, sig: TimeSig, amount: f64) -> u32 {
     }
 }
 
+/// The strongest swing a row takes on this grid: its late steps stay a tick short of the next step's half, so that each
+/// hit is still on its own step.
+pub fn most_swing(sig: TimeSig) -> f64 {
+    let step = 1.0 / f64::from(sig.steps_per_beat());
+    ((0.5 * step - 1.0 / f64::from(PPQ)) / 0.125).clamp(0.0, 1.0)
+}
+
+/// Row `pad` swings by `amount` (at most [`most_swing`]) instead of `was`: its hits on the odd steps move by the
+/// difference, so that what they were off the grid by hand stays. Its later hits have it too ([`Clip::pad_swing`]).
+pub fn set_pad_swing(clip: &mut Clip, pad: u8, was: f64, amount: f64, sig: TimeSig) {
+    let amount = amount.clamp(0.0, most_swing(sig));
+    let late = |amount: f64| (0.125 * amount * f64::from(PPQ)).round() as i64;
+    let by = late(amount) - late(was.min(most_swing(sig)));
+    for e in &mut clip.events {
+        if let Some((p, step)) = cell_of(e, sig)
+            && p == pad
+            && step % 2 == 1
+        {
+            let to = i64::from(e.pos()) + by;
+            // Never out of its step.
+            let (first, last) = step_span(step, sig);
+            *e = with_pos(*e, to.clamp(first, last) as u32);
+        }
+    }
+    clip.events.sort_by_key(Event::pos);
+    clip.file.pad_swings.retain(|s| s.0 != pad);
+    clip.file.pad_swings.push((pad, amount as f32));
+    clip.file.pad_swings.sort_by_key(|s| s.0);
+}
+
 /// Removes every hit of `pad` inside `step`, or, when there is none, adds one a step long with `velocity` and `pan`
 /// (the remembered values), at the step's start moved by the lane's Swing: `swing` is (the song's `TDIV`, amount),
 /// applied as the Swing dialog does ([`swing`]; odd subdivisions only). Returns the cell of the hit it added, if it
@@ -256,7 +286,7 @@ fn land(events: &mut Vec<Event>, hits: Vec<Event>, sig: TimeSig) -> Vec<(u8, usi
 }
 
 /// A drag of the hits in `cells` by (`rows`, `steps`) in step mode: each goes to the start of its new step with the
-/// lane's Swing re-applied (`swing` is the song's `TDIV` and the amount), one step long, and replaces what its new
+/// row's Swing re-applied (`swing` is the song's `TDIV` and each pad's amount), one step long, and replaces what its new
 /// cell held. The group keeps its shape: the shift stops at step 0 and at the rows `0..row_count`. Returns the moved
 /// hits' cells, sorted.
 pub fn move_steps(
@@ -264,7 +294,7 @@ pub fn move_steps(
     cells: &[(u8, usize)],
     (rows, steps): (i64, i64),
     row_count: usize,
-    (sig, amount): (TimeSig, f64),
+    (sig, amount): (TimeSig, &dyn Fn(u8) -> f64),
 ) -> Vec<(u8, usize)> {
     let pads = cells.iter().map(|c| i64::from(c.0));
     let (Some(top), Some(bottom)) = (pads.clone().min(), pads.max()) else {
@@ -286,11 +316,12 @@ pub fn move_steps(
         .filter_map(|e| {
             let (pad, step) = cell_of(&e, sig)?;
             let to = (step as i64 + steps) as usize;
-            let mut e = with_pad(e, (i64::from(pad) + rows) as u8);
+            let row = (i64::from(pad) + rows) as u8;
+            let mut e = with_pad(e, row);
             if let Event::Drum { len_beats, .. } = &mut e {
                 *len_beats = len;
             }
-            Some(with_pos(e, swung(sig.step_start(to), sig, amount)))
+            Some(with_pos(e, swung(sig.step_start(to), sig, amount(row))))
         })
         .collect();
     land(events, moved, sig)
@@ -317,6 +348,14 @@ fn drum_events(lanes: &mut [Lane]) -> impl Iterator<Item = &mut Vec<Event>> {
         .flat_map(|l| l.clips.iter_mut().map(|c| &mut c.events))
 }
 
+/// What the drum clips keep of their single rows ([`drum_events`]).
+fn drum_files(lanes: &mut [Lane]) -> impl Iterator<Item = &mut crate::song::ClipFileState> {
+    lanes
+        .iter_mut()
+        .filter(|l| l.kind == LaneKind::Drums)
+        .flat_map(|l| l.clips.iter_mut().map(|c| &mut c.file))
+}
+
 /// `Clone`: in every drum clip of the channel, a copy of `pad`'s hits becomes row `pad + 1` and the later rows
 /// move down one. The menu disables `Clone` once the rows fill the 22 pads; past pad 255 (pads are `u8`) nothing
 /// moves.
@@ -324,6 +363,19 @@ pub fn clone_row(lanes: &mut [Lane], pad: u8) {
     let Some(below) = pad.checked_add(1) else {
         return;
     };
+    for file in drum_files(lanes) {
+        // The copy has the row's own length and swing.
+        let cycle = file.pad_cycles.iter().find(|c| c.pad == pad).copied();
+        let swing = file.pad_swings.iter().find(|s| s.0 == pad).copied();
+        let down = |p: &mut u8| *p = if *p > pad { p.saturating_add(1) } else { *p };
+        file.pad_cycles.iter_mut().for_each(|c| down(&mut c.pad));
+        file.pad_swings.iter_mut().for_each(|s| down(&mut s.0));
+        let cycle = cycle.map(|c| PadCycle { pad: below, ..c });
+        file.pad_cycles.extend(cycle);
+        file.pad_swings.extend(swing.map(|s| (below, s.1)));
+        file.pad_cycles.sort_by_key(|c| c.pad);
+        file.pad_swings.sort_by_key(|s| s.0);
+    }
     for events in drum_events(lanes) {
         let copies: Vec<Event> = events
             .iter()
@@ -345,6 +397,13 @@ pub fn clone_row(lanes: &mut [Lane], pad: u8) {
 
 /// `Delete`: removes `pad`'s hits from every drum clip of the channel; the later rows move up one.
 pub fn delete_row(lanes: &mut [Lane], pad: u8) {
+    for file in drum_files(lanes) {
+        file.pad_cycles.retain(|c| c.pad != pad);
+        file.pad_swings.retain(|s| s.0 != pad);
+        let up = |p: &mut u8| *p -= u8::from(*p > pad);
+        file.pad_cycles.iter_mut().for_each(|c| up(&mut c.pad));
+        file.pad_swings.iter_mut().for_each(|s| up(&mut s.0));
+    }
     for events in drum_events(lanes) {
         events.retain(|e| pad_of(e) != Some(pad));
         for e in events.iter_mut() {
@@ -375,6 +434,7 @@ pub fn swing(clip: &mut Clip, from: &[u32], sig: TimeSig, amount: f64) {
         }
     }
     clip.events.sort_by_key(Event::pos);
+    clip.file.pad_swings.clear();
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
