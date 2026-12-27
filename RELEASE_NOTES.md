@@ -2,6 +2,7 @@
 
 - Menus: every menu from below is a plate of metal with a grip slot, its keys caps in a dark trough. So are the small menus at a clip and at notes. The track's settings have the sixteen colours as tiles.
 - Track heads: the level runs in small lights as in the mixer, and the open head has a real fader.
+- An editor that opens over its clip pushes the clip up with it, so that it stands in full right above the editor. The song still scrolls freely.
 - Mixer: the strips lie in the housing's frame with joints between them, the module troughs are filled and scroll by whole devices, and nothing jumps any more when the mixer is pushed closed.
 - The rack always comes to rest on a whole module. The piano roll opens with exactly one octave.
 - Slices: two taps on a fade grip reset it.

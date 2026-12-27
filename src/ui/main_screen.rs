@@ -46,6 +46,9 @@ use crate::ui::{UiCtx, chord_editor, chord_keyboard, gesture, keyboard, popup, s
 
 pub(crate) mod deck;
 
+/// The gap between the row an opening editor pushes up and its edge, in U.
+const LIFT_GAP: f32 = 0.15;
+
 // Sizes in U unless noted.
 /// The transport bar's height, in U: the bottom panel's button bar, above the keyboard settings strip.
 pub(crate) const TRANSPORT_H: f32 = 1.75;
@@ -734,6 +737,9 @@ pub struct MainScreen {
     /// The channel whose drum editor is open, and whether it still has the height that fits its rows: until a hand
     /// gives it another. The next opening fits it again (owner, 25.12.).
     pub(crate) fitted: Option<(View, bool)>,
+    /// An editor is opening under the song and pushes the current track up with its edge: the track area's height the
+    /// frame before, 0 at first ([`Self::lift`]). Over once it stands, or with the next touch.
+    pub(crate) lifting: Option<f32>,
     /// The panel's height a hand resize asks for, in points: the panel itself is held a little at the one that fits
     /// ([`crate::ui::split::magnet`]).
     pulled: Option<f32>,
@@ -968,6 +974,7 @@ impl MainScreen {
 
         // Scrolling first: the rows, the clips and the `+` are placed from the new offsets. The view follows the
         // playhead while the song plays with Settings `Continuous scrolling during playback` on.
+        self.lift(ui, app, tracks, track_area, m);
         let before = self.view();
         let playing = self.playing && settings.continuous_scroll;
         let lead = app.audio.playhead_lead();
@@ -2493,6 +2500,53 @@ impl MainScreen {
         }
         if y != wy {
             self.scroll_y = (y.pos / y.zoom) as f32;
+        }
+    }
+
+    /// An opening editor takes the row of the clip it shows along as its edge comes up, so that the clip stands right
+    /// over it in full. The row is only pushed: one that is in sight anyway stays where it is, and once the editor
+    /// stands, or a finger comes down, the song scrolls as ever.
+    fn lift(&mut self, ui: &egui::Ui, app: &AppCtx, tracks: &[TrackRow], area: Rect, m: &Metrics) {
+        let Some(was) = self.lifting else {
+            return;
+        };
+        if ui.input(|i| i.pointer.any_pressed()) || area.height() <= 0.0 {
+            self.lifting = None;
+            return;
+        }
+        let (channel, lane) = self.clips.current_track(app);
+        let row = (self.placed(tracks).into_iter())
+            .find(|&(i, _)| (tracks[i].channel, tracks[i].lane) == (channel, lane));
+        let Some((i, at)) = row else {
+            self.lifting = None;
+            return;
+        };
+        let row_h = self.row_h(m);
+        eprintln!(
+            "DBG area {} was {was} f {:?} row {at} h {row_h} ch {channel} y {}",
+            area.height(),
+            self.split,
+            self.scroll_y
+        );
+        let (top, h) = (at * row_h, tracks[i].rows() * row_h);
+        // The song goes on a little behind the editor's round corners (`Split::housed`).
+        let room = area.height() - m.u(0.5 + LIFT_GAP);
+        // A row higher than what is left shows its top.
+        let least = (top + h - room).min(top);
+        let away = self.scroll_y.clamp(least, top.max(least)) - self.scroll_y;
+        // As far as the edge came up at once, and a row that was out of sight glides in.
+        let pushed = (was - area.height()).max(0.0);
+        let step =
+            pushed.max(away.abs() * crate::ui::anim::step(ui.ctx(), crate::ui::anim::PANEL_KEEP));
+        if away.abs() <= step.max(1.0 / m.ppp()) {
+            self.scroll_y += away;
+        } else {
+            self.scroll_y += step * away.signum();
+        }
+        let stands = self.split.f == self.split.target && was == area.height();
+        self.lifting = (!stands || away != 0.0).then_some(area.height());
+        if self.lifting.is_some() {
+            ui.ctx().request_repaint();
         }
     }
 

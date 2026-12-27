@@ -2553,6 +2553,9 @@ impl HoneydewApp {
                 let was = self.main_screen.fitted;
                 if blocked != was.map(|f| f.0) {
                     self.main_screen.fitted = blocked.map(|v| (v, self.main_screen.half_open));
+                    // The clip it shows goes up with it (`MainScreen::lift`).
+                    let clips = blocked.filter(|v| styled && !side && *v != View::Mixer);
+                    self.main_screen.lifting = clips.map(|_| 0.0);
                     if self.main_screen.half_open {
                         match view {
                             View::PianoRoll(_) => self.slots.piano_roll.block.opened(),

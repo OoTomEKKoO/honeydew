@@ -44,6 +44,7 @@ erst als PNG. **Erst Bilder ändern, noch nicht bauen.**
 **Zweite Bilderrunde:** alles „Passt so“, **„Ja, so bauen“**. Offene Überlegung des Besitzers: Soll das Clip-Menü auch von unten
 kommen? (nach dem Test fragen). Zusatzwunsch, umgesetzt: alle Menüs von unten mit feinem Metallrahmen, dunklem Griffschlitz und
 Hardware-Tasten in einer Mulde.
+Zweiter Zusatzwunsch, umgesetzt: Öffnet ein Editor über dem Clip, schiebt er dessen Spur mit hoch, bis der Clip ganz über ihm steht (`MainScreen::lift`); danach frei scrollbar.
 
 - Öffnungshöhe, Einrasten, Schließen, Drum-Editor: **passt** (nur Mixer siehe oben). Mixer-Griff gut; **Pegel der anderen Spuren hängen noch kurz, wenn man den MASTER-Fader bewegt**.
 - Modul öffnen aus dem Mixer passt. **Das alte Leuchten um das Modul im Fokus beim Rack-Scrollen kann weg.** Rack-Kopf passt.

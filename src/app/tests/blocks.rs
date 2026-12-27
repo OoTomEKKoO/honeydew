@@ -384,3 +384,55 @@ fn the_slices_fade_knob_is_for_all_of_them_or_the_picked_one() {
     );
     picture(&mut rig, "app_audio_slice_fades");
 }
+
+/// An editor that opens over its clip pushes the clip's track up to its edge; one whose clip is in sight anyway leaves
+/// the song where it is, and the song still scrolls under a finger.
+#[test]
+fn an_opening_editor_pushes_its_clip_up() {
+    let open = |channel: usize| {
+        let mut rig = pictures::rig();
+        pictures::song(&mut rig);
+        for _ in 0..11 {
+            let kind = crate::song::ChannelKind::Synth(crate::song::SynthKind::SuperSaw);
+            rig.app.add_bare_channel(kind, 0);
+            let song = &mut rig.app.song;
+            let notes = song.channels[2].lanes[0].clips[0].events.clone();
+            let new = song.channels.last_mut().unwrap();
+            new.lanes[0].add_clip(0, 4.0).events = notes;
+        }
+        rig.app.theme.options.roomy_menus = true;
+        rig.app.settings.half_open_editors = true;
+        rig.app.main_screen.half_open = true;
+        rig.app.selected_channel = channel;
+        rig.app.song_edited(SongEdit::Final, 0);
+        frames(&mut rig, 4);
+        rig.app.main_screen.scroll_y = 0.0;
+        frames(&mut rig, 4);
+        rig.app.navigate(Nav::Edit(channel));
+        let mut seen = vec![rig.app.main_screen.scroll_y];
+        for _ in 0..60 {
+            frames(&mut rig, 1);
+            seen.push(rig.app.main_screen.scroll_y);
+        }
+        (rig, seen)
+    };
+    let (rig, seen) = open(1);
+    assert!(seen.iter().all(|&y| y == 0.0), "{seen:?}");
+    assert!(rig.app.main_screen.lifting.is_none());
+
+    let (mut rig, seen) = open(13);
+    let end = *seen.last().unwrap();
+    assert!(end > 0.0, "{seen:?}");
+    assert!(seen.windows(2).all(|w| w[1] >= w[0]), "one way: {seen:?}");
+    assert!(
+        seen.iter().any(|&y| y > 0.0 && y < end),
+        "it glides: {seen:?}"
+    );
+    assert!(rig.app.main_screen.lifting.is_none(), "it lets go");
+    // It is not held: the song goes where a finger takes it.
+    rig.app.main_screen.scroll_y = 0.0;
+    frames(&mut rig, 10);
+    assert_eq!(rig.app.main_screen.scroll_y, 0.0);
+    let (mut rig, _) = open(13);
+    picture(&mut rig, "next_lift");
+}
