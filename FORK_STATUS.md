@@ -52,6 +52,8 @@ Vierter Zusatzwunsch, umgesetzt: Auswahlrahmen am Clip bündig und aus Metall (`
 genau so hoch wie alle anderen Module, die unterste Knob-Reihe des Sequencers ganz sichtbar; Notenfeld der Piano Roll im Gehäuse-Design wie
 der Drum-Editor; kleine Slider der ganzen App: Striche dunkel (hell wie dunkel), bis zum Stand in Akzentfarbe leuchtend, Köpfe wie im Mixer
 mit Leuchtstrich in der Mitte.
+Dazu: Die Instrumentenauswahl ist noch Vollbild und im älteren Design. Sie soll als Blatt von unten kommen (Metallrahmen, Griffschlitz, Tasten in
+Mulden wie die anderen Menüs); die leuchtenden Kategorie-Symbole sind gut und bleiben. Offen: Clip-Menü auch von unten?
 
 - Öffnungshöhe, Einrasten, Schließen, Drum-Editor: **passt** (nur Mixer siehe oben). Mixer-Griff gut; **Pegel der anderen Spuren hängen noch kurz, wenn man den MASTER-Fader bewegt**.
 - Modul öffnen aus dem Mixer passt. **Das alte Leuchten um das Modul im Fokus beim Rack-Scrollen kann weg.** Rack-Kopf passt.
