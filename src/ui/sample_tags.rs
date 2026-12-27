@@ -244,6 +244,7 @@ pub(crate) fn shape_of(name: &str) -> Option<Shape> {
 #[derive(Default)]
 pub(crate) struct TagIndex {
     manual: std::collections::HashMap<std::path::PathBuf, Tag>,
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     file: Option<std::path::PathBuf>,
 }
 
@@ -275,21 +276,35 @@ impl TagIndex {
         self.manual.get(path).copied().or_else(|| tag_of(name))
     }
 
-    /// The user's choice for `path`; `None` goes back to the name's guess. Saved at once.
-    pub(crate) fn set(&mut self, path: &std::path::Path, tag: Option<Tag>) {
-        match tag {
-            Some(tag) => drop(self.manual.insert(path.to_owned(), tag)),
-            None => drop(self.manual.remove(path)),
+    /// The user's choice for `paths`; `None` goes back to the names' guess. Saved at once.
+    pub(crate) fn set_all(&mut self, paths: &[std::path::PathBuf], tag: Option<Tag>) {
+        for path in paths {
+            match tag {
+                Some(tag) => drop(self.manual.insert(path.clone(), tag)),
+                None => drop(self.manual.remove(path)),
+            }
         }
         self.save();
     }
 
-    /// A file moved or renamed (`to`), or deleted (`None`): its choice goes along.
+    /// A file or a folder moved or was renamed (`to`), or deleted (`None`): the choices for it and what is in it go along.
     pub(crate) fn moved(&mut self, from: &std::path::Path, to: Option<&std::path::Path>) {
-        if let Some(tag) = self.manual.remove(from) {
-            if let Some(to) = to {
-                self.manual.insert(to.to_owned(), tag);
+        let gone: Vec<_> = (self.manual.keys())
+            .filter(|path| path.starts_with(from))
+            .cloned()
+            .collect();
+        for path in &gone {
+            let tag = self.manual.remove(path);
+            let rest = path.strip_prefix(from).unwrap_or(path);
+            if let Some((tag, to)) = tag.zip(to) {
+                let to = match rest.as_os_str().is_empty() {
+                    true => to.to_owned(),
+                    false => to.join(rest),
+                };
+                self.manual.insert(to, tag);
             }
+        }
+        if !gone.is_empty() {
             self.save();
         }
     }
@@ -344,15 +359,21 @@ mod tests {
         let (a, b) = (dir.join("Kick_1.wav"), dir.join("sub").join("Kick_1.wav"));
         let mut index = TagIndex::load(Some(&dir));
         assert_eq!(index.tag(&a, "Kick_1.wav"), Some(Tag::Kick));
-        index.set(&a, Some(Tag::Perc));
+        index.set_all(std::slice::from_ref(&a), Some(Tag::Perc));
         assert_eq!(index.tag(&a, "Kick_1.wav"), Some(Tag::Perc));
         // It was written: a new index reads it back.
         assert_eq!(TagIndex::load(Some(&dir)).tag(&a, "x"), Some(Tag::Perc));
         index.moved(&a, Some(&b));
         assert_eq!(index.tag(&b, "Kick_1.wav"), Some(Tag::Perc));
         assert_eq!(index.tag(&a, "Kick_1.wav"), Some(Tag::Kick));
-        index.set(&b, None);
+        index.set_all(std::slice::from_ref(&b), None);
         assert_eq!(index.tag(&b, "Kick_1.wav"), Some(Tag::Kick));
+        // A folder takes the choices for its samples along.
+        let (old, new) = (dir.join("Pack"), dir.join("Moved"));
+        index.set_all(&[old.join("x.wav"), old.join("y.wav")], Some(Tag::Pad));
+        index.moved(&old, Some(&new));
+        assert_eq!(index.tag(&old.join("x.wav"), "x.wav"), None);
+        assert_eq!(index.tag(&new.join("y.wav"), "y.wav"), Some(Tag::Pad));
         std::fs::remove_dir_all(&dir).ok();
     }
 

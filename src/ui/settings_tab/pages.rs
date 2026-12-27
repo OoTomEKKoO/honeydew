@@ -34,6 +34,8 @@ const FIELD: f32 = 1.5;
 const QUICK: f32 = 1.85;
 const TOPIC: f32 = 2.0;
 const GAP: f32 = 0.22;
+/// How far a key's cap stands in from the edge of its trough.
+const SEAT: f32 = 0.09;
 
 /// One of the start page's rows and the page behind it.
 struct Topic {
@@ -967,6 +969,24 @@ pub(crate) fn words(ui: &Ui, cx: &UiCtx, room: Rect, name: &str, word: &str) {
     gear::label(ui.painter(), cx, low, left, word, 7, gear::ink(cx, 0.55));
 }
 
+/// The one trough of keys that lie side by side without a gap ([`raised_key`]).
+pub(crate) fn trough(ui: &Ui, cx: &UiCtx, r: Rect) {
+    gear::glass(ui.painter(), cx, r, cx.m.u(0.2));
+}
+
+/// Keys that do something, side by side in one trough: the one that was tapped.
+pub(crate) fn key_row(ui: &mut Ui, cx: &UiCtx, id: Id, r: Rect, names: &[&str]) -> Option<usize> {
+    trough(ui, cx, r);
+    let keys = gear::key_rects(r, &vec![1.0; names.len()]);
+    let mut tapped = None;
+    for (i, (key, name)) in keys.into_iter().zip(names).enumerate() {
+        if text_key(ui, cx, id.with(i), key, name, false) {
+            tapped = Some(i);
+        }
+    }
+    tapped
+}
+
 /// A raised key with `face` on it; whether it was tapped.
 pub(crate) fn raised_key(
     ui: &mut Ui,
@@ -983,11 +1003,12 @@ pub(crate) fn raised_key(
     });
     crate::haptics::pressed(ui.ctx(), &response, crate::haptics::Kind::Detent);
     let down = response.is_pointer_button_down_on();
-    let r = if down { r.shrink(cx.m.u(0.04)) } else { r };
-    gear::raised(ui.painter(), cx, r, light);
-    if down {
-        ui.painter()
-            .rect_filled(r, cx.m.u(0.18), gear::ink(cx, 0.06));
+    // A cap of metal in a trough of its own; pressed it sinks under the trough's edge.
+    gear::glass(ui.painter(), cx, r, cx.m.u(0.2));
+    let r = r.shrink(cx.m.u(SEAT));
+    match light {
+        Some(_) if !down => gear::raised(ui.painter(), cx, r, light),
+        _ => gear::seated(ui.painter(), cx, r, down),
     }
     face(ui, r);
     response.clicked()

@@ -107,6 +107,15 @@ pub struct State {
 }
 
 impl State {
+    /// The words of the open picker's ≡ menu.
+    #[cfg(test)]
+    pub(crate) fn menu(&self) -> Vec<String> {
+        self.picker
+            .as_ref()
+            .map(PresetPicker::menu)
+            .unwrap_or_default()
+    }
+
     /// The open picker, for a picture: at `file`, whose waveform is on the strip.
     #[cfg(test)]
     pub(crate) fn visit(&mut self, files: &ProjectFiles, file: &Path) {

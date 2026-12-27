@@ -15,7 +15,7 @@ use super::{
     LINK_LIMIT, MainMenuAction, ProjectInfo, ProjectTab, SCROLL_MARGIN, TEXT_LIMIT, civil,
     duration, link_url, rate_text, scroll, scroll_to, tempo_step, text_field,
 };
-use crate::ui::settings_tab::{pick_field, switch, text_key, words};
+use crate::ui::settings_tab::{pick_field, switch, text_key, trough, words};
 use crate::ui::widgets::gear;
 use crate::ui::{UiCtx, performance};
 
@@ -251,6 +251,7 @@ fn card_of(ui: &mut Ui, cx: &UiCtx, r: Rect, info: &ProjectInfo) -> Option<MainM
     }
 
     let keys = inner.with_min_y(inner.bottom() - m.u(KEY));
+    trough(ui, cx, keys);
     let mut action = None;
     for (i, (name, key, act)) in [
         ("Save", id.with("Save"), MainMenuAction::Save),
@@ -269,7 +270,7 @@ fn card_of(ui: &mut Ui, cx: &UiCtx, r: Rect, info: &ProjectInfo) -> Option<MainM
     .into_iter()
     .enumerate()
     {
-        if text_key(ui, cx, key, share(keys, i, 4, m.u(GAP)), name, false) {
+        if text_key(ui, cx, key, share(keys, i, 4, 0.0), name, false) {
             action = Some(act);
         }
     }
@@ -420,7 +421,7 @@ fn work_time(ui: &mut Ui, cx: &UiCtx, line: Rect, info: &ProjectInfo) -> Option<
         if !shown || info.metadata_locked {
             continue;
         }
-        let key = share(keys, i, 2, gap);
+        let key = share(keys, i, 2, 0.0);
         left = key.left() - gap;
         if text_key(ui, cx, id.with(name), key, name, i == 0) {
             action = Some(act);

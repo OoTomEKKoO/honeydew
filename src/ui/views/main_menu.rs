@@ -68,6 +68,9 @@ const SONGS_TAG: &str = "main_menu_songs";
 /// The theme creator's messages.
 const THEME_TAG: &str = "main_menu_theme";
 
+/// THEMES `DELETE`'s question.
+const UNTHEME_TAG: &str = "main_menu_delete_theme";
+
 /// What the main menu keeps between frames. The app resets it with the song.
 #[derive(Default)]
 pub struct State {
@@ -82,6 +85,8 @@ pub struct State {
     asked: Option<&'static str>,
     /// SONGS' previewed file decoding on the worker (#106).
     decoding: Option<(PathBuf, Decoding)>,
+    /// The theme `DELETE` asked about.
+    untheme: Option<crate::theme::Theme>,
 }
 
 impl State {
@@ -223,6 +228,21 @@ pub fn show(
             (HIDE_TAG, true) => app.song.file.meta.editing_seconds = -1.0,
             (RESET_TAG, true) => app.song.file.meta.editing_seconds = 0.0,
             (PURGE_TAG, yes) => answered = state.menu.delete_answered(yes, &mut *app.files.library),
+            (UNTHEME_TAG, true) => {
+                if let Some(theme) = state.untheme.take() {
+                    match app.files.delete_theme(&theme) {
+                        Ok(()) => {
+                            app.files.flash(format!("Deleted {}", theme.name));
+                            state.menu.theme_deleted(&theme, app.settings);
+                        }
+                        Err(err) => {
+                            let lines = vec!["Could not delete theme".into(), err];
+                            nav = Some(theme_message(lines));
+                        }
+                    }
+                    settings.user_themes = app.files.user_themes();
+                }
+            }
             _ => {}
         }
     }
@@ -405,6 +425,12 @@ pub fn show(
             Ok(()) => settings.user_themes = app.files.user_themes(),
             Err(err) => nav = Some(theme_message(vec!["Could not save theme".into(), err])),
         },
+        MainMenuAction::DeleteTheme(theme) => {
+            state.asked = Some(UNTHEME_TAG);
+            let question = format!("Delete the theme \"{}\"?", theme.name);
+            state.untheme = Some(theme);
+            nav = Some(message(UNTHEME_TAG, vec![question], "Delete", "Cancel"));
+        }
         MainMenuAction::ImportTheme => app.files.pick_theme(),
         MainMenuAction::Preview(path) => {
             let done = sample_picker::decode_file(app.files, &path);

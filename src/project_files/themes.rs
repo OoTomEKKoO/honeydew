@@ -31,6 +31,22 @@ impl ProjectFiles {
         Ok(path)
     }
 
+    /// THEMES' `DELETE`: takes the user's theme of `theme`'s name away, whatever its file is called. One never saved has
+    /// none.
+    pub fn delete_theme(&mut self, theme: &Theme) -> Result<(), String> {
+        let dir = self.themes_dir().ok_or("There is no user folder.")?;
+        for path in self.user_files(&dir, "json") {
+            let named = (self.read_user_file(&path).ok())
+                .and_then(|bytes| import(&stem(&path), &bytes).ok())
+                .is_some_and(|t| t.name == theme.name);
+            if named {
+                self.remove_user_file(&path)
+                    .map_err(|e| format!("{}: {e}", path.display()))?;
+            }
+        }
+        Ok(())
+    }
+
     /// `Export`: `theme` as `<its name>.json` where the user puts it (the provider's save, [`Self::theme_exported`]
     /// flashes where). Fails at once on a name that is no file name.
     pub fn export_theme(&mut self, theme: &Theme) -> Result<(), String> {
@@ -125,6 +141,14 @@ mod tests {
         let other = Path::new(THEMES_FOLDER).join("notes.json");
         files.write_user_file(&other, b"{}".to_vec()).unwrap();
         assert_eq!(files.user_themes().len(), 1);
+        // `DELETE` takes that one away and nothing else.
+        let other = Theme {
+            name: "Dusk".into(),
+            ..theme.clone()
+        };
+        files.save_theme(&other).unwrap();
+        files.delete_theme(&other).unwrap();
+        assert_eq!(files.user_themes(), std::slice::from_ref(&theme));
         let slash = Theme {
             name: "a/b".into(),
             ..theme.clone()

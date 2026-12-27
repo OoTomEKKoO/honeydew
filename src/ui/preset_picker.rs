@@ -71,7 +71,7 @@ use std::iter::Peekable;
 use std::path::{Path, PathBuf};
 use std::str::Chars;
 
-use eframe::egui::{self, Align2, Color32, Context, Id, Order, Pos2, Rect, Sense, pos2, vec2};
+use eframe::egui::{self, Align2, Context, Id, Pos2, Rect, Sense, pos2, vec2};
 
 use crate::content;
 use crate::project_files::content::{FOLD_CASE, inside};
@@ -89,6 +89,8 @@ use crate::ui::picker_preview::{KeyStrip, Play, SampleStrip, Sound};
 use crate::ui::popup::{self, PopupItem, PopupResult};
 use crate::ui::sample_tags::{Shape, Tag, TagIndex, shape_of};
 use crate::ui::search_bar::{Found, Mark, Query, Walk, matching};
+use crate::ui::settings_tab::text_key;
+use crate::ui::widgets::gear;
 use crate::ui::{UiCtx, sheet, views};
 
 /// The root row that opens the user's folder for the scope.
@@ -104,6 +106,9 @@ pub const DRUMSET_TITLE: &str = "Drumsets";
 pub const CHORD_SETS_TITLE: &str = "Chord Sets";
 
 /// The left buttons: `Search`, then, with the file actions, `Select` and ≡, then `Import` if offered.
+/// A key of `Sample type...` and a folder's row in `Move to...`, in U.
+const TYPE_KEY: f32 = 1.75;
+const MOVE_ROW: f32 = 1.6;
 const SELECT: usize = 1;
 const OPTIONS: usize = 2;
 /// The button that copies a file in from outside ([`PresetPicker::with_import`]).
@@ -375,7 +380,7 @@ enum Popup {
     Message(String),
     /// `Delete permanently`'s question, with `Yes` / `No`.
     Confirm(String),
-    /// `Category...`: the tags as coloured chips to pick from (the sample picker's).
+    /// `Sample type...`: the tags as coloured chips to pick from (the sample picker's).
     Category,
     /// `Move to...`: the user's folders to move the selection into, by name and path.
     MoveTo(PathBuf),
@@ -1129,7 +1134,7 @@ impl PresetPicker {
         }
         // Before the panel, which would take Escape.
         match &self.popup {
-            Some(Popup::Category) => self.category_popup(ctx, cx, id),
+            Some(Popup::Category) => self.category_popup(ctx, cx, id, library),
             Some(Popup::MoveTo(_)) => self.move_popup(ctx, cx, id, library),
             Some(Popup::Scan) => self.scan_step(ctx, cx, id, library),
             Some(Popup::Dups(_)) => self.dups_popup(ctx, cx, id, library),
@@ -1143,7 +1148,16 @@ impl PresetPicker {
         }
         // Out of `self` while it shows, as the rows borrow `self`.
         self.remember();
+        let light = self.heard().map(|path| {
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            self.tag_index
+                .tag(path, &name)
+                .map(modules_browser::tag_color)
+        });
         let mut panel = std::mem::take(&mut self.panel);
+        if let Some(strip) = &mut panel.sample {
+            strip.light = light;
+        }
         // Every list of this kind stands in the housing, as the sample browser does.
         if !self.tags {
             panel.stand("Search");
@@ -1165,7 +1179,8 @@ impl PresetPicker {
             let selecting = mine && self.selection.is_some();
             buttons.extend([
                 SideButton::Toggle("Select", selecting, mine),
-                SideButton::Menu(mine),
+                // Anywhere a sound was heard it can be given its type.
+                SideButton::Menu(mine || light.is_some()),
             ]);
         }
         let import = self.import.then_some(buttons.len());
@@ -1673,128 +1688,84 @@ impl PresetPicker {
             Close,
         }
         let mut step = None;
+        let m = cx.m;
         let screen = ctx.content_rect();
-        let (c, m) = (&cx.theme.colors, cx.m);
-        let text = c.text.to_color32();
-        egui::Area::new(id.with("move to"))
-            .order(Order::Tooltip)
-            .fixed_pos(screen.min)
-            .constrain(false)
-            .show(ctx, |ui| {
-                ui.allocate_exact_size(screen.size(), Sense::hover());
-                let painter = ui.painter().clone();
-                painter.rect_filled(screen, 0.0, c.menu_fill.to_color32());
-                // The header: the open folder's path (its end in view), the close X.
-                let header = screen.with_max_y(screen.top() + m.u(2.0));
-                let cell = Rect::from_center_size(
-                    pos2(screen.right() - m.u(1.5), header.center().y),
-                    vec2(m.u(1.5), m.u(1.5)),
-                );
-                let surface = (c.menu_fill.to_color32(), 0.5);
-                if crate::ui::buttons::close_x(ui, cx, id.with("move close"), cell, surface, 0.9)
-                    .clicked()
-                {
-                    crate::haptics::strong(ui.ctx());
-                    step = Some(Step2::Close);
-                }
-                let title = Rect::from_x_y_ranges(
-                    screen.left() + m.u(0.8)..=cell.left() - m.u(0.5),
-                    header.y_range(),
-                );
-                let font = m.font_id(crate::metrics::FontSize::Pt18);
-                let galley = painter.layout_no_wrap(title_text.clone(), font, text);
-                let x = (title.right() - galley.size().x).max(title.left());
-                painter.with_clip_rect(title).galley(
-                    pos2(x, title.center().y - galley.size().y / 2.0),
-                    galley,
-                    text,
-                );
-                let px = 1.0 / m.ppp();
-                painter.rect_filled(header.with_min_y(header.bottom() - px), 0.0, text);
-                // The bottom button: the folder is the target.
-                let bar_h = m.u(2.6);
-                let bar = screen.with_min_y(screen.bottom() - bar_h - m.u(0.6));
-                let button = bar.shrink2(vec2(m.u(0.8), m.u(0.3)));
-                let response = ui.interact(button, id.with("move here"), Sense::click());
-                let fill = match (can_move, response.is_pointer_button_down_on()) {
-                    (false, _) => text.gamma_multiply(0.12),
-                    (true, true) => text.gamma_multiply(0.8),
-                    (true, false) => text,
-                };
-                painter.rect_filled(button, crate::ui::search_bar::corner(m), fill);
-                let ink = match can_move {
-                    true => c.menu_fill.to_color32(),
-                    false => text.gamma_multiply(0.4),
-                };
-                painter.text(
-                    button.center(),
-                    Align2::CENTER_CENTER,
-                    "Move here",
-                    m.font_id(crate::metrics::FontSize::Pt18),
-                    ink,
-                );
-                if can_move && response.clicked() {
-                    crate::haptics::strong(ui.ctx());
+        let mut rows: Vec<(&str, PathBuf, bool)> = Vec::new();
+        if at != top
+            && let Some(parent) = at.parent()
+        {
+            rows.push(("Up", parent.to_path_buf(), false));
+        }
+        rows.extend(subs.iter().map(|e| (e.name.as_str(), e.path.clone(), true)));
+        let head = sheet::Head {
+            title: "Move to",
+            word: &title_text,
+            color: None,
+        };
+        let sheet_id = id.with("move to");
+        // As high for every folder, so that the key stays under the finger.
+        let body = (0.6 * screen.height()).min(m.u(18.0));
+        let closed = sheet::show(ctx, sheet_id, cx, head, body, |ui, room| {
+            let (list, foot) = room.split_top_bottom_at_y(room.bottom() - m.u(1.75));
+            let list = list.with_max_y(list.bottom() - m.u(0.3));
+            if can_move {
+                if text_key(ui, cx, id.with("move here"), foot, "Move here", false) {
                     step = Some(Step2::Move);
                 }
-                // The folders: a row each, big, with an arrow into it; `Up` first.
-                let list = Rect::from_x_y_ranges(screen.x_range(), header.bottom()..=bar.top());
-                let row_h = m.u(1.9);
-                let mut rows: Vec<(String, Option<PathBuf>, bool)> = Vec::new();
-                if at != top {
-                    rows.push(("Up".to_owned(), at.parent().map(Path::to_path_buf), false));
-                }
-                for e in &subs {
-                    rows.push((e.name.clone(), Some(e.path.clone()), true));
-                }
-                let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(list));
-                inner.set_clip_rect(list);
-                egui::ScrollArea::vertical()
-                    .id_salt(id.with(("move list", &at)))
-                    .auto_shrink([false, false])
-                    .show(&mut inner, |ui| {
-                        for (name, target, deeper) in &rows {
-                            let (rect, response) =
-                                ui.allocate_exact_size(vec2(list.width(), row_h), Sense::click());
-                            if response.is_pointer_button_down_on() {
-                                ui.painter().rect_filled(
-                                    rect.shrink2(vec2(m.u(0.3), m.u(0.1))),
-                                    crate::ui::search_bar::corner(m),
-                                    text.gamma_multiply(0.15),
-                                );
-                            }
-                            let ink = match deeper {
-                                true => text,
-                                false => text.gamma_multiply(0.7),
-                            };
-                            // The name stops before the arrow.
-                            let name_area = rect.with_max_x(rect.right() - m.u(2.2));
-                            ui.painter().with_clip_rect(name_area).text(
-                                pos2(rect.left() + m.u(0.8), rect.center().y),
-                                Align2::LEFT_CENTER,
-                                name,
-                                m.font_id(crate::metrics::FontSize::Pt18),
-                                ink,
+            } else {
+                let quiet = gear::engraved(cx, 0.6);
+                let words = "They are in this folder. Pick another one.";
+                gear::label(
+                    ui.painter(),
+                    cx,
+                    foot,
+                    Align2::CENTER_CENTER,
+                    words,
+                    9,
+                    quiet,
+                );
+            }
+            gear::glass(ui.painter(), cx, list, m.u(0.24));
+            let list = list.shrink(m.u(0.08));
+            let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(list));
+            inner.set_clip_rect(list);
+            egui::ScrollArea::vertical()
+                .id_salt(id.with(("move list", &at)))
+                .auto_shrink([false, false])
+                .show(&mut inner, |ui| {
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    for (name, target, deeper) in &rows {
+                        let size = vec2(list.width(), m.u(MOVE_ROW));
+                        let (rect, touch) = ui.allocate_exact_size(size, Sense::click());
+                        let down = touch.is_pointer_button_down_on();
+                        gear::seated(ui.painter(), cx, rect.shrink(m.u(0.05)), down);
+                        let words = rect.shrink2(vec2(m.u(0.5), 0.0));
+                        let ink = gear::engraved(cx, if *deeper { 0.95 } else { 0.7 });
+                        let to = words.with_max_x(words.right() - m.u(1.2));
+                        gear::label(ui.painter(), cx, to, Align2::LEFT_CENTER, name, 11, ink);
+                        if *deeper {
+                            let icon = Rect::from_center_size(
+                                pos2(words.right() - m.u(0.4), words.center().y),
+                                egui::Vec2::splat(m.u(0.9)),
                             );
-                            if *deeper {
-                                ui.painter().text(
-                                    pos2(rect.right() - m.u(0.8), rect.center().y),
-                                    Align2::RIGHT_CENTER,
-                                    ">",
-                                    m.font_id(crate::metrics::FontSize::Pt18),
-                                    ink,
-                                );
-                            }
-                            if response.clicked()
-                                && let Some(target) = target
-                            {
-                                crate::haptics::fine(ui.ctx());
-                                step = Some(Step2::Go(target.clone()));
-                            }
+                            crate::icons::draw_icon(
+                                ui.painter(),
+                                icon,
+                                crate::icons::IconId::ChevronRight,
+                                ink,
+                                0.7,
+                                m,
+                            );
                         }
-                    });
-            });
-        if crate::ui::close_pressed(ctx) && step.is_none() {
+                        if touch.clicked() {
+                            crate::haptics::fine(ui.ctx());
+                            step = Some(Step2::Go(target.clone()));
+                        }
+                    }
+                });
+            false
+        });
+        if closed && step.is_none() {
             step = Some(Step2::Close);
         }
         match step {
@@ -1818,119 +1789,136 @@ impl PresetPicker {
         }
     }
 
-    /// `Category...`: every tag as a chip in its colour, `Auto` to go back to what the name says; the choice is
-    /// kept for the selected samples ([`TagIndex`]).
-    fn category_popup(&mut self, ctx: &Context, cx: &UiCtx, id: Id) {
-        let screen = ctx.content_rect();
+    /// The words of the ≡ menu as it would open now.
+    #[cfg(test)]
+    pub(crate) fn menu(&self) -> Vec<String> {
+        let items = options_menu(self.menu_state());
+        items.into_iter().map(|i| i.label.into_owned()).collect()
+    }
+
+    /// What `Sample type...` is for: the selected rows, or with none the sound heard last.
+    fn to_tag(&self) -> Vec<PathBuf> {
+        match &self.selection {
+            Some(selection) if !selection.is_empty() => selection.clone(),
+            _ => self.heard().map(Path::to_owned).into_iter().collect(),
+        }
+    }
+
+    /// The sound in the player, by its file.
+    fn heard(&self) -> Option<&Path> {
+        let there = self.tags && self.panel.sample.is_some();
+        self.picked
+            .as_ref()
+            .and_then(Option::as_deref)
+            .filter(|_| there)
+    }
+
+    /// `Sample type...`: a sheet from below with a key for every tag, each with a lamp in its colour, and `Auto` to go
+    /// back to what the name says; the choice is kept for the selected samples, for those in a selected folder, or for
+    /// the one heard last ([`TagIndex`]).
+    fn category_popup(&mut self, ctx: &Context, cx: &UiCtx, id: Id, library: &mut dyn SongLibrary) {
         let m = cx.m;
+        let targets = self.to_tag();
+        let name = |path: &Path| {
+            let name = path.file_stem().unwrap_or_default();
+            name.to_string_lossy().into_owned()
+        };
+        let word = match &targets[..] {
+            [] => {
+                self.popup = None;
+                return;
+            }
+            [one] => name(one),
+            many => format!("{} selected", many.len()),
+        };
+        // The key that is lit: the type all of them have.
+        let of = |path: &PathBuf| {
+            let file = path.file_name().unwrap_or_default().to_string_lossy();
+            self.tag_index.tag(path, &file)
+        };
+        let first = of(&targets[0]);
+        let now = first.filter(|_| targets.iter().all(|t| of(t) == first));
+        let screen = ctx.content_rect();
+        let columns = if screen.width() > screen.height() {
+            8
+        } else {
+            4
+        };
+        // `Auto` is as wide as two.
+        let rows = (Tag::ALL.len() + 2).div_ceil(columns);
+        let head = sheet::Head {
+            title: "Sample type",
+            word: &word,
+            color: now.map(modules_browser::tag_color),
+        };
         let mut chosen: Option<Option<Tag>> = None;
-        let mut close = crate::ui::close_pressed(ctx);
-        egui::Area::new(id.with("category backdrop"))
-            .order(Order::Tooltip)
-            .fixed_pos(screen.min)
-            .show(ctx, |ui| {
-                let backdrop = ui.allocate_rect(screen, Sense::click());
-                ui.painter()
-                    .rect_filled(screen, 0.0, Color32::from_black_alpha(150));
-                close |= backdrop.clicked();
-            });
-        let width = (screen.width() - m.u(2.0)).min(m.u(21.0));
-        egui::Area::new(id.with("category sheet"))
-            .order(Order::Tooltip)
-            .fixed_pos(pos2(
-                screen.center().x - width / 2.0,
-                screen.top() + m.u(3.0),
-            ))
-            .show(ctx, |ui| {
-                let font = m.font_id(crate::metrics::FontSize::Pt12);
-                let gap = m.u(0.35);
-                let chip_h = m.u(1.5);
-                // Lay the chips out in lines first, to know the sheet's height.
-                let mut chips: Vec<(Option<Tag>, &'static str, Color32, f32)> = Vec::new();
-                let auto = cx.theme.colors.control_fill.to_color32();
-                let measure = |label: &str| {
-                    ui.painter()
-                        .layout_no_wrap(label.to_owned(), font.clone(), Color32::WHITE)
-                        .size()
-                        .x
-                        + m.u(1.2)
+        let sheet = id.with("sample type");
+        let body = m.u(TYPE_KEY) * rows as f32;
+        let mut close = sheet::show(ctx, sheet, cx, head, body, |ui, room| {
+            gear::glass(ui.painter(), cx, room, m.u(0.24));
+            let cell = vec2(
+                room.width() / columns as f32,
+                (room.height() / rows as f32).min(m.u(TYPE_KEY)),
+            );
+            let tags = std::iter::once(None).chain(Tag::ALL.into_iter().map(Some));
+            for (n, tag) in tags.enumerate() {
+                let (slot, wide) = match n {
+                    0 => (0, 2.0),
+                    n => (n + 1, 1.0),
                 };
-                chips.push((None, "Auto", auto, measure("Auto")));
-                for tag in Tag::ALL {
-                    let color = crate::ui::modules_browser::tag_color(tag);
-                    chips.push((Some(tag), tag.label(), color, measure(tag.label())));
+                let at = vec2((slot % columns) as f32, (slot / columns) as f32) * cell;
+                let key = Rect::from_min_size(room.min + at, vec2(wide * cell.x, cell.y));
+                let label = tag.map_or("Auto", Tag::label);
+                let on = tag.is_some() && tag == now;
+                let touch = crate::ui::focus::interact(ui, key, sheet.with(label), Sense::click());
+                touch.widget_info(|| {
+                    egui::WidgetInfo::selected(egui::WidgetType::Button, true, on, label)
+                });
+                crate::haptics::pressed(ui.ctx(), &touch, crate::haptics::Kind::Detent);
+                let down = touch.is_pointer_button_down_on();
+                let cap = key.shrink(m.u(0.08));
+                let color = tag.map(modules_browser::tag_color);
+                match color {
+                    Some(light) if on => gear::raised(ui.painter(), cx, cap, Some(light)),
+                    _ => gear::seated(ui.painter(), cx, cap, down),
                 }
-                let pad = m.u(0.8);
-                let (mut x, mut y) = (pad, m.u(2.2));
-                let mut placed = Vec::new();
-                for (tag, label, color, w) in chips {
-                    if x + w > width - pad && x > pad {
-                        x = pad;
-                        y += chip_h + gap;
+                let (up, low) = cap.split_top_bottom_at_fraction(0.44);
+                let words = match color {
+                    Some(color) => {
+                        let lamp = vec2(m.u(0.75), m.u(0.17));
+                        let lamp = Rect::from_center_size(up.center() + vec2(0.0, m.u(0.08)), lamp);
+                        ui.painter().rect_filled(lamp, m.u(0.06), color);
+                        low
                     }
-                    placed.push((
-                        tag,
-                        label,
-                        color,
-                        Rect::from_min_size(pos2(x, y), vec2(w, chip_h)),
-                    ));
-                    x += w + gap;
+                    None => cap,
+                };
+                let ink = gear::key_ink(cx, color.filter(|_| on), 0.95);
+                let words = words.shrink2(vec2(m.u(0.08), 0.0));
+                let text = match tag {
+                    None => "Auto, by its name",
+                    Some(_) => label,
+                };
+                gear::label(ui.painter(), cx, words, Align2::CENTER_CENTER, text, 9, ink);
+                if touch.clicked() {
+                    chosen = Some(tag);
                 }
-                let height = y + chip_h + pad;
-                let (sheet, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
-                let text = cx.theme.colors.text.to_color32();
-                ui.painter().rect_filled(
-                    sheet,
-                    crate::ui::search_bar::corner(m) * 1.5,
-                    cx.theme.colors.menu_fill.to_color32(),
-                );
-                ui.painter().text(
-                    sheet.min + vec2(pad, m.u(1.1)),
-                    Align2::LEFT_CENTER,
-                    "Category",
-                    m.font_id(crate::metrics::FontSize::Pt12),
-                    text,
-                );
-                for (tag, label, color, rect) in placed {
-                    let rect = rect.translate(sheet.min.to_vec2());
-                    let response = ui.allocate_rect(rect, Sense::click());
-                    let shade = if response.is_pointer_button_down_on() {
-                        0.7
-                    } else {
-                        1.0
-                    };
-                    ui.painter().rect_filled(
-                        rect,
-                        crate::ui::search_bar::corner(m),
-                        color.gamma_multiply(shade),
-                    );
-                    let ink = match tag {
-                        Some(_) => crate::ui::search_bar::ink_on(color),
-                        None => text,
-                    };
-                    ui.painter().text(
-                        rect.center(),
-                        Align2::CENTER_CENTER,
-                        label,
-                        font.clone(),
-                        ink,
-                    );
-                    if response.clicked() {
-                        crate::haptics::fine(ctx);
-                        chosen = Some(tag);
-                    }
-                }
-            });
+            }
+            false
+        });
         if let Some(tag) = chosen {
-            for path in self.selection.iter().flatten() {
-                if !self.folders.is_empty() {
-                    self.tag_index.set(path, tag);
+            let mut sounds = Vec::new();
+            for path in targets {
+                if self.is_sound(&path) {
+                    sounds.push(path);
+                } else {
+                    let below = self.sounds_below(library, path);
+                    sounds.extend(below.into_iter().map(|e| e.path));
                 }
             }
-            if let Some(selection) = &mut self.selection {
-                selection.clear();
-            }
-            self.listing = None;
+            self.tag_index.set_all(&sounds, tag);
+            // The rows show it at once, with no ticks over them.
+            self.selection = None;
+            self.panel.refreshed();
             close = true;
         }
         if close {
@@ -1938,12 +1926,23 @@ impl PresetPicker {
         }
     }
 
+    /// Whether `path` is a file this picker lists, by its name.
+    fn is_sound(&self, path: &Path) -> bool {
+        (path.extension().and_then(|e| e.to_str()))
+            .is_some_and(|e| self.exts.iter().any(|x| x.eq_ignore_ascii_case(e)))
+    }
+
     /// Every sample file the user keeps, shallowest and shortest names first (the copy that stays among twins).
     fn sample_files(&self, library: &dyn SongLibrary) -> Vec<SongEntry> {
+        match self.my_files.clone() {
+            Some(top) => self.sounds_below(library, top),
+            None => Vec::new(),
+        }
+    }
+
+    /// The files in `top` and below it.
+    fn sounds_below(&self, library: &dyn SongLibrary, top: PathBuf) -> Vec<SongEntry> {
         const MAX_FOLDERS: usize = 2000;
-        let Some(top) = self.my_files.clone() else {
-            return Vec::new();
-        };
         let (mut files, mut stack, mut seen) = (Vec::new(), vec![top], 0);
         while let Some(dir) = stack.pop() {
             seen += 1;
@@ -2144,7 +2143,9 @@ impl PresetPicker {
             export: !cfg!(mobile)
                 && (cfg!(not(target_arch = "wasm32")) || picked.iter().all(|e| !e.is_folder)),
             reveal: FILE_MANAGER,
-            category: self.tags,
+            category: self.tags && !self.to_tag().is_empty(),
+            // In what the app brings, and on the start page, a sound can be given its type and nothing else.
+            type_only: self.tags && !self.in_own_folder(),
             duplicates: self.tags
                 && !self.folders.is_empty()
                 && !self.in_factory()
@@ -2157,6 +2158,14 @@ impl PresetPicker {
                 && !self.in_library_folder(),
             ..MenuState::default()
         }
+    }
+
+    /// The open folder is one of the user's, which the file actions change.
+    fn in_own_folder(&self) -> bool {
+        !self.folders.is_empty()
+            && !self.in_factory()
+            && !self.in_extra()
+            && !self.in_library_folder()
     }
 
     /// The open folder is a factory folder, or one inside it, or a category: read-only.

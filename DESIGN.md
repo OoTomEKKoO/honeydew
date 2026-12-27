@@ -33,6 +33,10 @@ Vor jedem neuen Bild und jeder UI-Änderung lesen. Der Besitzer nennt den Drum-E
 22. **Themes:** Massive Themes bestehen aus einem `theme::look::Look` (Metall, Glas, Licht, Kappen, Kanten, Palette). Alles wird über `gear` gezeichnet, dann passt es in jedem Theme. Auf Metall schreiben mit `gear::engraved`, im Glas mit `gear::ink`. Auf hellem Metall dreht `src/ui/contrast.rs` Schrift und Zeichen selbst ins Dunkle. Neue Bildschirme immer in einem dunklen **und** einem hellen Theme ansehen (Graphite, Silver Deck).
 23. **Kein Schatten an Scrollkanten:** Was scrollt, fährt sauber unter eine Gehäusekante.
 
+- **Tasten, die etwas auslösen** (SAVE, DELETE, EDIT …): immer eine Metallkappe in einer dunklen Mulde (`settings_tab::text_key`), mehrere nebeneinander teilen sich eine Mulde (`key_row`). Nie nur ein Umriss, nie nur ein Wort im Glas; flache Wörter im Glas gibt es nur bei Umschaltern, von denen eine Kappe leuchtet.
+- **Schriften:** vier zur Wahl (`src/fonts.rs`), modern und technisch, keine Serifen. Neue Schriften müssen so breit laufen wie die erste, sonst passen Beschriftungen nicht (Test in `fonts.rs`).
+- **Farbe eines Sample-Typs:** überall dieselbe (`modules_browser::tag_color`): Liste, Player, Blatt „Sample type“, neue Spur.
+
 ## Aufbau von oben nach unten
 Kopfplatte → Parts (schmal) → Loop (schmal) → Lineal (schmal) → Raster → Editor (wenn offen) → Transportplatte → Klaviatur oder Pads (wenn offen).
 Editor: Loop → Lineal → Raster → Block (Reiterzeile, Knobs, eine Tastenreihe).

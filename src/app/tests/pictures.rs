@@ -346,6 +346,114 @@ fn the_sample_browser_is_written_as_pictures() {
     std::fs::remove_dir_all(&user).unwrap();
 }
 
+/// `Sample type...` in the sample browser: the sound heard last, picked ones and those of a filtered list take the type
+/// chosen on the sheet, their rows and the player show it, and a new browser still knows it.
+#[test]
+fn a_sample_takes_the_type_chosen_for_it() {
+    use crate::ui::sample_tags::{Tag, TagIndex};
+    let user = std::env::temp_dir().join(format!("honeydew-types-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&user);
+    let folder = user.join("My Samples").join("Found sounds");
+    std::fs::create_dir_all(&folder).unwrap();
+    let names = ["Door", "Glass 2", "Kick soft", "Radio", "Steps", "Train"];
+    for (n, name) in names.iter().enumerate() {
+        let samples: Vec<i16> = (0..9000 + 4000 * n)
+            .map(|i| {
+                let t = i as f32 / 44_100.0;
+                let env = (-(5.0 + n as f32) * ((t * 9.0) % 1.0)).exp();
+                ((t * 700.0 * (1 + n) as f32).sin() * env * 30_000.0) as i16
+            })
+            .collect();
+        let wav = crate::sample_cache::tests::wav(&samples);
+        std::fs::write(folder.join(format!("{name}.wav")), wav).unwrap();
+    }
+    let path = |name: &str| folder.join(format!("{name}.wav"));
+    let mut rig = rig();
+    song(&mut rig);
+    rig.app.theme.options.roomy_menus = true;
+    rig.app.files = crate::project_files::ProjectFiles::on_disk(&user);
+    rig.app.navigate(Nav::Open(Overlay::SamplePicker {
+        channel: 1,
+        pad: Some(0),
+    }));
+    let settle = |r: &mut Rig| {
+        for _ in 0..40 {
+            r.frame(vec![]);
+            std::thread::sleep(std::time::Duration::from_millis(4));
+        }
+    };
+    settle(&mut rig);
+    {
+        let app = &mut rig.app;
+        app.slots.sample_picker.visit(&app.files, &path("Door"));
+    }
+    settle(&mut rig);
+    let ids = egui::Id::new("preset_picker");
+    let known = |name: &str| {
+        let file = format!("{name}.wav");
+        TagIndex::load(Some(&user)).tag(&path(name), &file)
+    };
+    // Through the browser's menu, whose first entry it is where nothing else can be done.
+    let choose = |rig: &mut Rig, label: &str, shot: Option<&str>| {
+        rig.click_id(ids.with("options"));
+        settle(rig);
+        let menu = ids.with("options menu");
+        let texts = rig.app.slots.sample_picker.menu();
+        let row = (texts.iter().position(|t| t == "Sample type..."))
+            .unwrap_or_else(|| panic!("no way to {label}: {texts:?}"));
+        rig.click_id(menu.with((0_usize, row)));
+        settle(rig);
+        if let Some(shot) = shot {
+            picture(rig, shot);
+        }
+        rig.click_id(ids.with("sample type").with(label));
+        settle(rig);
+    };
+    picture(&mut rig, "sample_type_before");
+    assert_eq!(known("Door"), None);
+    choose(&mut rig, "Snare", Some("sample_type_sheet"));
+    assert_eq!(known("Door"), Some(Tag::Snare));
+    picture(&mut rig, "sample_type_after");
+    choose(&mut rig, "Auto", None);
+    assert_eq!(known("Door"), None);
+
+    // Two picked ones at once; the ticks go with it.
+    rig.click_id(ids.with("select"));
+    settle(&mut rig);
+    for n in [1_usize, 3] {
+        rig.click_id(ids.with(("row", n)));
+        settle(&mut rig);
+    }
+    choose(&mut rig, "Vocal", None);
+    assert_eq!(
+        ["Door", "Glass 2", "Kick soft", "Radio"].map(known),
+        [None, Some(Tag::Vocal), Some(Tag::Kick), Some(Tag::Vocal)]
+    );
+
+    // From the start page, in the list a lit filter shows: the sound heard there.
+    for _ in 0..4 {
+        if rig.ctx.read_response(ids.with("back")).is_some() {
+            rig.click_id(ids.with("back"));
+            settle(&mut rig);
+        }
+    }
+    let chip = Tag::ALL.iter().position(|t| *t == Tag::Kick).unwrap();
+    rig.click_id(ids.with(("chip", chip)));
+    settle(&mut rig);
+    rig.click_id(ids.with(("row", 0_usize)));
+    settle(&mut rig);
+    rig.screen = vec2(1880.0, 860.0);
+    settle(&mut rig);
+    eprintln!(
+        "B {:?} {:?}",
+        rig.app.slots.sample_picker.menu(),
+        rig.overlays()
+    );
+    choose(&mut rig, "Tom", Some("sample_type_sheet_side"));
+    assert_eq!(known("Kick soft"), Some(Tag::Tom));
+    std::fs::remove_dir_all(&user).unwrap();
+}
+
 /// A long press on a folder gives it its star, which the settings keep; its drawer opens it, and another long press takes
 /// the star away.
 #[test]
@@ -1084,6 +1192,30 @@ fn themes_are_picked_and_made_on_a_page_of_their_own() {
     settle(&mut r);
     picture(&mut r, "themes_gallery_own");
     assert_eq!(r.app.theme.look.as_ref(), Some(&look));
+
+    // DELETE asks first; then the theme is gone, and the finished one it was made from is in use again.
+    let gallery = desk.with("gallery");
+    for (row, there) in [(2_usize, true), (1, false)] {
+        r.click_id(gallery.with("delete"));
+        settle(&mut r);
+        assert!(matches!(r.overlays().last(), Some(Overlay::Message { .. })));
+        if there {
+            picture(&mut r, "themes_delete");
+        }
+        r.click_id(egui::Id::new("message").with((0_usize, row)));
+        settle(&mut r);
+        assert_eq!(!r.app.settings.custom_theme.is_empty(), there);
+    }
+    assert_eq!(r.app.theme.name, "Silver Deck");
+    assert!(r.ctx.read_response(gallery.with("delete")).is_none());
+
+    // Another font writes the whole app at once.
+    for n in 0..crate::fonts::NAMES.len() {
+        r.click_id(gallery.with(("font", n)));
+        settle(&mut r);
+        assert_eq!(usize::from(r.app.settings.font), n);
+        picture(&mut r, &format!("themes_font_{n}"));
+    }
     // A key of the transport puts the page away and opens what it is for.
     r.click_id(desk.with("back"));
     settle(&mut r);
@@ -1475,6 +1607,24 @@ impl crate::ui::main_menu::SongLibrary for Songs {
 #[test]
 fn the_menus_project_and_songs_are_written_as_pictures() {
     menu_pictures(false);
+}
+
+/// The song, a rack and the mixer in each of the fonts.
+#[test]
+fn every_font_on_the_song_and_the_mixer_is_a_picture() {
+    let mut r = rig();
+    r.app.settings.theme = 9;
+    song(&mut r);
+    for n in 0..crate::fonts::NAMES.len() {
+        r.app.settings.font = n as u8;
+        picture(&mut r, &format!("font_{n}_song"));
+    }
+    r.app.navigate(Nav::Show(views::View::Mixer));
+    (0..14).for_each(|_| r.frame(vec![]));
+    for n in 0..crate::fonts::NAMES.len() {
+        r.app.settings.font = n as u8;
+        picture(&mut r, &format!("font_{n}_mixer"));
+    }
 }
 
 #[test]

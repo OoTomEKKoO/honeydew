@@ -168,6 +168,8 @@ pub enum MainMenuAction {
     ExportTheme(crate::theme::Theme),
     /// THEMES' `SHARE`: this theme's file to the system's share sheet.
     ShareTheme(crate::theme::Theme),
+    /// THEMES' `DELETE`: asks, then takes this one of the user's own away for good.
+    DeleteTheme(crate::theme::Theme),
     /// The theme creator's `Import`: the file picker, then [`MainMenu::theme_imported`].
     ImportTheme,
     /// PROJECT `View project versions` (#69): the versions window.
@@ -282,6 +284,12 @@ impl MainMenu {
     /// Shows PROJECT and scrolls its Performance block into view as it draws (the CPU / RAM labels' tap).
     pub fn show_performance(&mut self) {
         self.project.show_performance();
+    }
+
+    /// THEMES' `DELETE` took `theme` away: the last built-in one is in use again.
+    pub fn theme_deleted(&mut self, theme: &crate::theme::Theme, settings: &mut Settings) {
+        settings.custom_theme.clear();
+        self.desk.forget(theme);
     }
 
     /// The theme `Import` read: the theme creator loads it, as the theme in use.

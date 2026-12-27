@@ -1,5 +1,18 @@
 ## Honeydew 0.5.5 with fork changes (not in the upstream release)
 
+- Sound browser: **Sample type** in the ⋯ menu is a sheet of keys with a lamp in each type's colour. It works for the sound you just heard, for selected ones, for whole folders, in a search and for the built-in sounds. The sound takes the type's word and colour at once, in the list, in the player and as a new track, and keeps them when it is moved.
+- Fonts: four to choose from under SETTINGS > Theme > FONT: Standard, Studio, Digital and Tech.
+- Themes: your own ones can be deleted (DELETE under the gallery, which asks first).
+- PROJECT and SONGS laid out anew: the open song with its keys on top, search always in sight, folders and songs apart, and a ⋯ menu at every song. Times are your phone's own. The tab UPDATES is gone.
+- Playlist: the first tap on a clip selects it, the second opens its menu. Far out the loop sign hides. A folded group shows small clips with their heads. Automation clips show their curve as audio clips show their sound. The playhead is a rod of metal.
+- What you drag from the sound browser into the song takes the colour of its type.
+- Automation editor: opens with the whole clip in view, has a scale in the housing, and shows the track's notes behind the curve (NOTES).
+- Drum editor: the GROOVE page has a row for each tool, DICE is on VALUES, pads are plates of metal, and a tap on a lane's head plays its sound.
+- The keyboard is part of the housing. Small sliders have caps like the mixer's faders and light up to their value.
+- Sends, New Track and the choice of modules are sheets of the same metal; the module list has large signs. Sting is exactly one module high.
+- The MAP bar always stands right over the transport.
+- On a phone on its side the mixer, the browser, the editors and the rack all come from below and go back down, and a whole module fits.
+- Fixed: jumping module cards while the mixer is closed, keys that slid over the transport, the clip menu that did not open beside an open track head, no haptics on HITS.
 - Menus: every menu from below is a plate of metal with a grip slot, its keys caps in a dark trough. So are the small menus at a clip and at notes. The track's settings have the sixteen colours as tiles.
 - Every key that deletes something has red letters.
 - The chosen clip has a rim of metal right at its edge, with a grip of the same metal.

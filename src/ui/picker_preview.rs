@@ -414,6 +414,8 @@ pub struct SampleStrip {
     /// A touch on the waveform: stopped until its release.
     touching: Option<u64>,
     plays: Vec<Play>,
+    /// The colour of the type the browser has for the sample (`Some(None)`: it has none). Without it, its name's guess.
+    pub light: Option<Option<Color32>>,
 }
 
 impl SampleStrip {
@@ -426,6 +428,7 @@ impl SampleStrip {
             playing: None,
             touching: None,
             plays: Vec::new(),
+            light: None,
         };
         if wave.is_some() {
             strip.wave = wave;
@@ -544,10 +547,11 @@ impl SampleStrip {
         ui.interact(strip, id.with("sample strip"), Sense::click_and_drag());
         let look = crate::ui::sheet::styled(cx);
         // A sample's own light: its category's.
-        let light = crate::ui::sample_tags::tag_of(&self.name).map_or(
-            crate::ui::widgets::gear::light(cx),
-            crate::ui::modules_browser::tag_color,
-        );
+        let by_name = || {
+            crate::ui::sample_tags::tag_of(&self.name).map(crate::ui::modules_browser::tag_color)
+        };
+        let light = (self.light.unwrap_or_else(by_name))
+            .unwrap_or_else(|| crate::ui::widgets::gear::light(cx));
         if look {
             // Its plate is the panel's ([`SidePanel`](crate::ui::modules_browser::SidePanel)).
             let window = Rect::from_min_max(name.min, wave_rect.max);

@@ -181,6 +181,9 @@ pub struct Settings {
     /// `Theme:`, or the theme creator's work. "" for none: [`Self::theme`] is the built-in one then.
     #[serde(rename = "customTheme", skip_serializing_if = "String::is_empty")]
     pub custom_theme: String,
+    /// What the app is written in, one of [`crate::fonts::NAMES`] (our own key).
+    #[serde(rename = "appFont")]
+    pub font: u8,
     /// `Scaling:`, the UI scale in percent, kept in [`UI_SCALE_RANGE`]. A missing one is the older `uiscale` index's
     /// factor ([`UI_SCALE_FACTORS`]), once.
     #[serde(rename = "uiscalefactor")]
@@ -460,6 +463,7 @@ impl Default for Settings {
             // The app's own look. The tests measure the classic one.
             theme: if cfg!(test) { 0 } else { 9 },
             custom_theme: String::new(),
+            font: 0,
             ui_scale: DEFAULT_UI_SCALE,
             animations: true,
             inertia: true,
@@ -585,6 +589,9 @@ impl Settings {
         }
         if Theme::from_json(&s.custom_theme).is_err() {
             s.custom_theme.clear();
+        }
+        if usize::from(s.font) >= crate::fonts::NAMES.len() {
+            s.font = d.font;
         }
         s.ui_scale = s
             .ui_scale
@@ -949,6 +956,7 @@ mod tests {
             metronome_level: 0.25,
             theme: 6,
             custom_theme: crate::theme::theme_by_id(4).to_json(),
+            font: 2,
             ui_scale: 145,
             animations: false,
             inertia: false,
@@ -1279,6 +1287,7 @@ mod tests {
                 "ModuleBrowserOrdering",
                 "SongBrowserOrdering",
                 "SoundFontPatchOrdering",
+                "appFont",
                 "audioInput",
                 "automationGhosts",
                 "automationValueSnap",

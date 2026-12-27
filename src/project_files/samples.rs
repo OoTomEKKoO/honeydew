@@ -296,6 +296,20 @@ impl ProjectFiles {
         }
     }
 
+    /// Takes the user file `path` away for good: this session's copy on the web. Never one of the original content.
+    pub(super) fn remove_user_file(&mut self, path: &Path) -> io::Result<()> {
+        if self.in_content(path) {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        if self.copies {
+            return self.user_copies.remove(path);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        return std::fs::remove_file(path);
+        #[cfg(target_arch = "wasm32")]
+        Err(io::ErrorKind::Unsupported.into())
+    }
+
     /// Writes `bytes` as the user file `path` (the audio editor's edited sample): this session's copy on
     /// the web; on the desktop the file, whole or not at all, its folder made where it is missing. Never into the
     /// original content's folder.

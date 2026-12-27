@@ -119,6 +119,7 @@ pub(super) fn picture(rig: &mut Rig, name: &str) {
     // A new context's font textures come whole with its first frames, so the picture keeps every frame's.
     rig.ctx = egui::Context::default();
     crate::fonts::install(&rig.ctx);
+    crate::fonts::apply(&rig.ctx, rig.app.settings.font);
     for last in [false, false, false, true] {
         rig.time += 0.1;
         let input = egui::RawInput {

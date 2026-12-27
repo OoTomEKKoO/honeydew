@@ -28,7 +28,7 @@ use crate::ui::main_menu::file_ops::Opt;
 use crate::ui::main_menu::{project, scroll, text_field};
 use crate::ui::picker_preview::STRIP_H;
 use crate::ui::search_bar::{Found, matching};
-use crate::ui::settings_tab::{flat_key, pick_field, raised_key, text_key, words};
+use crate::ui::settings_tab::{flat_key, pick_field, raised_key, text_key, trough, words};
 use crate::ui::widgets::gear;
 use crate::ui::{UiCtx, anim, focus, gesture, scroller, sheet};
 
@@ -234,6 +234,7 @@ impl SongsTab {
         gear::label(p, cx, low, Align2::RIGHT_CENTER, facts, 8, quiet);
 
         let keys = inner.with_min_y(inner.bottom() - m.u(KEY));
+        trough(ui, cx, keys);
         let mut action = None;
         // Each key keeps the id of the plain look's button for the same thing.
         for (i, (name, key)) in [
@@ -245,7 +246,7 @@ impl SongsTab {
         .into_iter()
         .enumerate()
         {
-            let cap = project::share(keys, i, 4, m.u(GAP));
+            let cap = project::share(keys, i, 4, 0.0);
             if !text_key(ui, cx, key, cap, name, false) {
                 continue;
             }
@@ -377,7 +378,7 @@ impl SongsTab {
             .collect();
         // The keys side by side, a new line where one does not fit; each line reaches from edge to edge.
         let inner = foot.x_range().shrink(m.u(0.25));
-        let (gap, step) = (m.u(0.18), m.u(BAR_KEY + 0.18));
+        let (gap, step) = (0.0, m.u(BAR_KEY));
         let mut lines: Vec<Vec<f32>> = vec![Vec::new()];
         let mut x = inner.min;
         for item in &items {
@@ -401,7 +402,7 @@ impl SongsTab {
             }
         }
         let head = m.u(0.95);
-        let h = head + (row + 1) as f32 * step + m.u(0.1);
+        let h = head + (row + 1) as f32 * step + m.u(0.25);
         let plate = foot.with_min_y(foot.bottom() - h);
         foot.max.y -= up * (h + m.u(GAP));
         let down = vec2(0.0, (1.0 - up) * (h + m.u(1.0)));
@@ -416,6 +417,11 @@ impl SongsTab {
             };
             let ink = gear::ink(cx, 0.75);
             gear::label(ui.painter(), cx, title, Align2::LEFT_CENTER, &text, 8, ink);
+            let keys = Rect::from_x_y_ranges(
+                inner,
+                plate.top() + head..=plate.top() + head + (row + 1) as f32 * step,
+            );
+            trough(ui, cx, keys);
             let mut pick = None;
             for (item, (x, row, w)) in items.iter().zip(places) {
                 let at = pos2(x, plate.top() + head + row as f32 * step);

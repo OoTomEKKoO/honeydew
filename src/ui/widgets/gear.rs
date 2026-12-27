@@ -1009,9 +1009,8 @@ pub fn raised(painter: &Painter, cx: &UiCtx, r: Rect, light: Option<Color32>) {
     let m = cx.m;
     let round = m.u(0.18);
     let Some(light) = light else {
-        slab(painter, r, round, shade(cx, 0.17), shade(cx, 0.02));
-        let edge = Stroke::new(m.t() * 0.3, Color32::from_white_alpha(34));
-        painter.rect_stroke(r, round, edge, StrokeKind::Inside);
+        // The same cap as every other: its own metal, the dark gap around it and the light on its upper edge only.
+        front(painter, cx, r, round);
         return;
     };
     match cx.theme.skin.map_or(Keys::Raised, |s| s.keys) {

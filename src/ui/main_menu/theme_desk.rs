@@ -31,7 +31,7 @@ use crate::theme::look::{
 use crate::theme::{Rgba, Theme, Tint, USER_THEME_ID, builtin_themes};
 use crate::ui::mixer::{MixerState, housed};
 use crate::ui::scroller::Scroller;
-use crate::ui::settings_tab::{fader, rail_of};
+use crate::ui::settings_tab::{fader, key_row, rail_of, text_key};
 use crate::ui::widgets::{Control, gear};
 use crate::ui::{UiCtx, focus, housing};
 
@@ -102,6 +102,11 @@ impl Desk {
         };
         (self.page, self.offset) = (Some(0), 0.0);
         true
+    }
+
+    /// `theme` was deleted: an unsaved edit of it goes too.
+    pub fn forget(&mut self, theme: &Theme) {
+        self.kept = self.kept.take().filter(|k| k.name != theme.name);
     }
 
     /// Puts the theme being made in use.
@@ -189,7 +194,7 @@ impl Desk {
             title,
         );
         let key = room.with_min_x(room.right() - m.u(4.0));
-        if rail_of(ui, bars, id.with("import"), key, &[(0, "IMPORT")], 1).is_some() {
+        if key_row(ui, bars, id.with("import"), key, &["IMPORT"]).is_some() {
             asked = Some(Asked::Do(Box::new(MainMenuAction::ImportTheme)));
         }
         if self.builtins.is_empty() {
@@ -248,6 +253,26 @@ impl Desk {
             }
         }
 
+        page.heading(ui, cx, "FONT");
+        let row = page.row(1.9);
+        gear::glass(ui.painter(), cx, row, m.u(0.24));
+        for (n, cell) in gear::key_rects(row, &[1.0; crate::fonts::NAMES.len()])
+            .into_iter()
+            .enumerate()
+        {
+            if font_key(
+                ui,
+                cx,
+                id.with(("font", n)),
+                cell,
+                n,
+                usize::from(s.font) == n,
+            ) {
+                s.font = n as u8;
+            }
+        }
+        page.gap(0.3);
+
         page.heading(ui, cx, "CLASSIC THEMES");
         let classic: Vec<&Theme> = self.builtins.iter().filter(|t| t.look.is_none()).collect();
         let row = page.row(1.9);
@@ -287,8 +312,18 @@ impl Desk {
         gear::joint(ui.painter(), cx, foot.x_range(), foot.top());
         let rail = foot.shrink2(vec2(m.u(SIDE), 0.0));
         let rail = Rect::from_center_size(rail.center(), vec2(rail.width(), m.u(RAIL)));
-        let keys = [(0, "EDIT"), (1, "COPY"), (2, "SHARE")];
-        match rail_of(ui, cx, id.with("keys"), rail, &keys, 9) {
+        let keys = ["EDIT", "COPY", "SHARE"];
+        // Only one of the user's own can go.
+        let gone = Rect::from_min_max(pos2(rail.right() - m.u(4.4), rail.top()), rail.max);
+        let rail = match custom {
+            true => rail.with_max_x(gone.left() - m.u(0.3)),
+            false => rail,
+        };
+        if custom && text_key(ui, cx, id.with("delete"), gone, "Delete", true) {
+            let theme = cx.theme.clone();
+            asked = Some(Asked::Do(Box::new(MainMenuAction::DeleteTheme(theme))));
+        }
+        match key_row(ui, cx, id.with("keys"), rail, &keys) {
             Some(0) if self.edit(cx.theme, s) => {}
             Some(0) => asked = Some(Asked::Classic),
             Some(1) => {
@@ -332,14 +367,7 @@ impl Desk {
         let before = self.look.clone();
         let mut asked = None;
         let keys = room.with_min_x(room.right() - m.u(8.0));
-        let tapped = rail_of(
-            ui,
-            bars,
-            id.with("head"),
-            keys,
-            &[(0, "SURPRISE ME"), (1, "SAVE")],
-            1,
-        );
+        let tapped = key_row(ui, bars, id.with("head"), keys, &["SURPRISE ME", "SAVE"]);
         let field = room.with_max_x(keys.left() - m.u(0.3));
         let renamed = self.name_field(ui, bars, id.with("name"), field);
         match tapped {
@@ -1124,6 +1152,35 @@ fn device(
     }
     let ink = gear::engraved(cx, if on { 1.0 } else { 0.7 });
     gear::label(painter, cx, word, Align2::CENTER_CENTER, name, 9, ink);
+    touch.clicked()
+}
+
+/// A font's key: its name and some figures, written in it. Whether it was tapped.
+fn font_key(ui: &mut Ui, cx: &UiCtx, id: Id, cell: Rect, n: usize, on: bool) -> bool {
+    let m = cx.m;
+    let touch = focus::interact(ui, cell, id, Sense::click());
+    let name = crate::fonts::NAMES[n];
+    touch.widget_info(|| {
+        let kind = eframe::egui::WidgetType::RadioButton;
+        eframe::egui::WidgetInfo::selected(kind, true, on, name)
+    });
+    crate::haptics::pressed(ui.ctx(), &touch, crate::haptics::Kind::Detent);
+    let light = on.then_some(gear::light(cx));
+    let face = cell.shrink(m.u(0.07));
+    if on || touch.is_pointer_button_down_on() {
+        gear::raised(ui.painter(), cx, face, light);
+    }
+    let family = crate::fonts::family(ui.ctx(), n);
+    let (up, low) = face
+        .shrink2(vec2(0.0, m.u(0.22)))
+        .split_top_bottom_at_fraction(0.56);
+    let write = |at: Rect, text: &str, pts: f32, ink: Color32| {
+        let font = eframe::egui::FontId::new(m.font_id_pt(pts).size, family.clone());
+        ui.painter()
+            .text(at.center(), Align2::CENTER_CENTER, text, font, ink);
+    };
+    write(up, name, 11.0, gear::key_ink(cx, light, 0.9));
+    write(low, "120.0 BPM", 8.0, gear::key_ink(cx, light, 0.55));
     touch.clicked()
 }
 

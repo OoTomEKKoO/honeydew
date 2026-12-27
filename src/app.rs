@@ -2185,6 +2185,7 @@ impl eframe::App for HoneydewApp {
         crate::android_text::begin_frame(ctx);
         let sound_mode = self.settings.sound_mode;
         let low_latency = self.settings.low_latency;
+        fonts::apply(ctx, self.settings.font);
         self.frame(ctx, |song, samples| {
             open_device_with_mode(song, samples, buffer_mode(sound_mode, low_latency))
         });

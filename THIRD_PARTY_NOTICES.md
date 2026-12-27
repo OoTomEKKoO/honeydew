@@ -415,6 +415,17 @@ OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR
 PERFORMANCE OF THIS SOFTWARE.
 ```
 
+## The app's fonts to choose from
+
+All under the SIL Open Font License 1.1, unchanged:
+
+- **Barlow** (Semi Condensed SemiBold): Copyright 2017 The Barlow Project Authors (<https://github.com/jpt/barlow>)
+  (`assets/fonts/OFL-Barlow.txt`).
+- **Chakra Petch** (SemiBold): Copyright 2018 The Chakra Petch Project Authors
+  (<https://github.com/m4rc1e/Chakra-Petch.git>) (`assets/fonts/OFL-ChakraPetch.txt`).
+- **Rajdhani** (Bold): Copyright (c) 2014, Indian Type Foundry (info@indiantypefoundry.com)
+  (`assets/fonts/OFL-Rajdhani.txt`).
+
 ## The built-in plugins' fonts and icons
 
 Lemon Studio's plugin editors draw with these (`vendor/lemon-studio/os-ui`):

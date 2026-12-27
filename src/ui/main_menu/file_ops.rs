@@ -76,8 +76,10 @@ pub(crate) struct MenuState {
     pub locked_picked: bool,
     /// `Send` (SONGS on a phone): whether the selection is files only, which it needs; `None` leaves it out.
     pub send: Option<bool>,
-    /// The sample picker: `Category...` is offered (every tag is the user's to choose).
+    /// The sample picker: `Sample type...` is offered (every tag is the user's to choose).
     pub category: bool,
+    /// The sample picker: [`Self::category`] is all there is, as nothing else can be done here.
+    pub type_only: bool,
     /// The sample picker: `Move to...` is offered, inside `My Files`.
     pub move_to: bool,
     /// The sample picker: `Find duplicates` is offered.
@@ -108,7 +110,7 @@ pub(crate) fn options_menu(s: MenuState) -> Vec<PopupItem<Opt>> {
             !s.in_trash,
             !s.locked_folder,
         ),
-        (Category, "Category...".into(), s.category && any, true),
+        (Category, "Sample type...".into(), s.category, true),
         (
             MoveTo,
             "Move to...".into(),
@@ -161,7 +163,7 @@ pub(crate) fn options_menu(s: MenuState) -> Vec<PopupItem<Opt>> {
     ];
     items
         .into_iter()
-        .filter(|&(_, _, present, _)| present)
+        .filter(|&(opt, _, present, _)| present && (!s.type_only || opt == Category))
         .enumerate()
         .map(|(row, (opt, label, _, enabled))| PopupItem {
             disabled: !enabled,

@@ -1,5 +1,5 @@
-//! The app font (Open Sans SemiCondensed SemiBold). The file is committed and embedded at build time; if it is
-//! removed, egui's built-in fonts are used. See `assets/fonts/README.md`.
+//! The app's fonts: Open Sans SemiCondensed SemiBold, and three more to choose from ([`NAMES`]). They are committed and embedded at build
+//! time; if the first is removed, egui's built-in fonts are used. See `assets/fonts/README.md`.
 //!
 //! Line height H = ascent − descent at the pixel size, which equals the pixel size exactly (scale = px/(2189 + 600)),
 //! and the baseline is T + 0.7849·px. epaint scales a font so that its em (2048 units) is the `FontId` size, which
@@ -8,45 +8,148 @@
 
 use eframe::egui;
 
-/// Makes the app font the first `Proportional` font, and draws every `Proportional` font at the app font's em.
+/// What the user can have the app written in, by the number the setting keeps. All are of about the same width, so that
+/// every label fits as it does in the first.
+pub const NAMES: [&str; 4] = ["Standard", "Studio", "Digital", "Tech"];
+
+/// A font's file and its measures in font units: the em, ascent, descent and the height of its capitals.
 #[cfg(has_app_font)]
+struct Face {
+    file: &'static [u8],
+    em: f32,
+    ascent: f32,
+    descent: f32,
+    cap: f32,
+    /// How high its capitals are written beside the first font's: a wide one smaller, so that labels fit.
+    size: f32,
+}
+
+#[cfg(has_app_font)]
+const FACES: [Face; 4] = [
+    Face {
+        file: include_bytes!("../assets/fonts/OpenSans_SemiCondensed-SemiBold.ttf"),
+        em: 2048.0,
+        ascent: 2189.0,
+        descent: 600.0,
+        cap: 1462.0,
+        size: 1.0,
+    },
+    Face {
+        file: include_bytes!("../assets/fonts/BarlowSemiCondensed-SemiBold.ttf"),
+        em: 1000.0,
+        ascent: 1000.0,
+        descent: 200.0,
+        cap: 700.0,
+        size: 1.0,
+    },
+    Face {
+        file: include_bytes!("../assets/fonts/ChakraPetch-SemiBold.ttf"),
+        em: 1000.0,
+        ascent: 992.0,
+        descent: 308.0,
+        cap: 700.0,
+        size: 0.88,
+    },
+    Face {
+        file: include_bytes!("../assets/fonts/Rajdhani-Bold.ttf"),
+        em: 1000.0,
+        ascent: 930.0,
+        descent: 346.0,
+        cap: 643.0,
+        size: 0.96,
+    },
+];
+
+#[cfg(has_app_font)]
+impl Face {
+    /// The capitals as tall as the first font's times `size`, and their middle as far from the line's middle.
+    fn tweak(&self) -> egui::FontTweak {
+        let first = &FACES[0];
+        let line = first.ascent + first.descent;
+        let scale = self.size * first.cap / line * self.em / self.cap;
+        // Where the capitals' middle lies under the line's middle, in lines: as the first has it, and as this one would.
+        let middle = |f: &Face, k: f32| k / f.em * (0.5 * (f.ascent - f.descent - f.cap));
+        let off = middle(first, first.em / line) - middle(self, scale);
+        egui::FontTweak {
+            scale,
+            y_offset_factor: off / scale,
+            ..Default::default()
+        }
+    }
+}
+
+/// The family that writes in the `n`th of [`NAMES`], whatever the app is written in: the picker's own words.
+pub fn family(ctx: &egui::Context, n: usize) -> egui::FontFamily {
+    let family = egui::FontFamily::Name(NAMES[n.min(NAMES.len() - 1)].into());
+    let there = ctx.fonts(|f| f.families().contains(&family));
+    match there {
+        true => family,
+        false => egui::FontFamily::Proportional,
+    }
+}
+
+/// Has the app written in the `n`th of [`NAMES`] from the next frame on; nothing where it is already.
+pub fn apply(ctx: &egui::Context, n: u8) {
+    let key = egui::Id::new("app font");
+    if ctx.data(|d| d.get_temp::<u8>(key)).unwrap_or(0) != n {
+        install_as(ctx, n);
+        ctx.data_mut(|d| d.insert_temp(key, n));
+        ctx.request_repaint();
+    }
+}
+
+/// Makes the app font the first `Proportional` font, and draws every `Proportional` font at the app font's em.
 pub fn install(ctx: &egui::Context) {
+    install_as(ctx, 0);
+}
+
+#[cfg(has_app_font)]
+fn install_as(ctx: &egui::Context, first: u8) {
     use std::sync::Arc;
 
-    const NAME: &str = "OpenSans_SemiCondensed-SemiBold";
     /// The em is 2048 units, ascent − descent (hhea 2189, −600) is 2789.
     const SCALE: f32 = 2048.0 / 2789.0;
 
     let mut fonts = egui::FontDefinitions::default();
     // egui's fallbacks (Ubuntu-Light for √ and arrows, the emoji fonts) at the same em, keeping their own tweaks.
-    for name in &fonts.families[&egui::FontFamily::Proportional] {
+    let fallbacks = fonts.families[&egui::FontFamily::Proportional].clone();
+    for name in &fallbacks {
         if let Some(data) = fonts.font_data.get_mut(name) {
             Arc::make_mut(data).tweak.scale *= SCALE;
         }
     }
-    fonts.font_data.insert(
-        NAME.to_owned(),
-        Arc::new(
-            egui::FontData::from_static(include_bytes!(
-                "../assets/fonts/OpenSans_SemiCondensed-SemiBold.ttf"
-            ))
-            .tweak(egui::FontTweak {
+    for (n, face) in FACES.iter().enumerate() {
+        let tweak = match n {
+            0 => egui::FontTweak {
                 scale: SCALE,
                 ..Default::default()
-            }),
-        ),
-    );
-    fonts
-        .families
-        .entry(egui::FontFamily::Proportional)
-        .or_default()
-        .insert(0, NAME.to_owned());
+            },
+            _ => face.tweak(),
+        };
+        let data = egui::FontData::from_static(face.file).tweak(tweak);
+        fonts.font_data.insert(NAMES[n].to_owned(), Arc::new(data));
+    }
+    // What a font does not have, the first one has; then egui's.
+    let chain = |n: usize| -> Vec<String> {
+        let mut names = vec![NAMES[n].to_owned()];
+        if n != 0 {
+            names.push(NAMES[0].to_owned());
+        }
+        names.extend(fallbacks.iter().cloned());
+        names
+    };
+    for (n, name) in NAMES.into_iter().enumerate() {
+        let family = egui::FontFamily::Name(name.into());
+        fonts.families.insert(family, chain(n));
+    }
+    let first = usize::from(first).min(NAMES.len() - 1);
+    (fonts.families).insert(egui::FontFamily::Proportional, chain(first));
     ctx.set_fonts(fonts);
 }
 
 /// No app font available: keep egui's defaults.
 #[cfg(not(has_app_font))]
-pub fn install(_ctx: &egui::Context) {}
+fn install_as(_ctx: &egui::Context, _first: u8) {}
 
 #[cfg(all(test, has_app_font))]
 mod tests {
@@ -70,6 +173,53 @@ mod tests {
         let mut r = None;
         let out = ctx.run(raw, |ctx| r = Some(f(ctx)));
         (ctx, out, r.unwrap())
+    }
+
+    #[test]
+    fn every_font_is_written_as_wide_and_as_high_as_the_first() {
+        let ctx = Context::default();
+        super::install(&ctx);
+        let texts = ["SAVE AS", "Wavetable Osc", "120.0 BPM", "-12.4 dB"];
+        let sizes: Vec<_> = (0..super::NAMES.len() as u8)
+            .map(|n| {
+                super::apply(&ctx, n);
+                let _ = ctx.run(egui::RawInput::default(), |_| {});
+                let _ = ctx.run(egui::RawInput::default(), |_| {});
+                let font = FontId::proportional(50.0);
+                ctx.fonts_mut(|f| {
+                    texts.map(|t| {
+                        let g = f.layout_no_wrap(t.into(), font.clone(), Color32::WHITE);
+                        let glyph = g.rows[0].glyphs[0];
+                        // Its first capital: how high it is, and where its middle lies under the line's.
+                        let ink = glyph.uv_rect;
+                        let top = glyph.pos.y + ink.offset.y;
+                        (
+                            g.size().x,
+                            ink.size.y,
+                            top + 0.5 * ink.size.y - 0.5 * g.size().y,
+                        )
+                    })
+                })
+            })
+            .collect();
+        for (n, font) in sizes.iter().enumerate() {
+            for (i, (now, first)) in font.iter().zip(&sizes[0]).enumerate() {
+                let (name, high) = (super::NAMES[n], super::FACES[n].size);
+                assert!(
+                    now.0 < 1.08 * first.0,
+                    "{name}: {} is {} wide",
+                    texts[i],
+                    now.0
+                );
+                if i != 3 {
+                    assert!(
+                        (now.1 - high * first.1).abs() <= 2.0,
+                        "{name}: {now:?} {first:?}"
+                    );
+                    assert!((now.2 - first.2).abs() <= 1.5, "{name}: {now:?} {first:?}");
+                }
+            }
+        }
     }
 
     #[test]
