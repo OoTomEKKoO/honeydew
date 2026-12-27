@@ -35,7 +35,7 @@ const QUICK: f32 = 1.85;
 const TOPIC: f32 = 2.0;
 const GAP: f32 = 0.22;
 /// How far a key's cap stands in from the edge of its trough.
-const SEAT: f32 = 0.09;
+const SEAT: f32 = 0.04;
 
 /// One of the start page's rows and the page behind it.
 struct Topic {
@@ -971,7 +971,7 @@ pub(crate) fn words(ui: &Ui, cx: &UiCtx, room: Rect, name: &str, word: &str) {
 
 /// The one trough of keys that lie side by side without a gap ([`raised_key`]).
 pub(crate) fn trough(ui: &Ui, cx: &UiCtx, r: Rect) {
-    gear::glass(ui.painter(), cx, r, cx.m.u(0.2));
+    gear::glass(ui.painter(), cx, r, cx.m.u(0.18));
 }
 
 /// Keys that do something, side by side in one trough: the one that was tapped.
@@ -1004,7 +1004,7 @@ pub(crate) fn raised_key(
     crate::haptics::pressed(ui.ctx(), &response, crate::haptics::Kind::Detent);
     let down = response.is_pointer_button_down_on();
     // A cap of metal in a trough of its own; pressed it sinks under the trough's edge.
-    gear::glass(ui.painter(), cx, r, cx.m.u(0.2));
+    gear::glass(ui.painter(), cx, r, cx.m.u(0.18));
     let r = r.shrink(cx.m.u(SEAT));
     match light {
         Some(_) if !down => gear::raised(ui.painter(), cx, r, light),

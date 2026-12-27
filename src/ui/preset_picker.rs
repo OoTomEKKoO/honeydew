@@ -1876,7 +1876,7 @@ impl PresetPicker {
                 });
                 crate::haptics::pressed(ui.ctx(), &touch, crate::haptics::Kind::Detent);
                 let down = touch.is_pointer_button_down_on();
-                let cap = key.shrink(m.u(0.08));
+                let cap = key.shrink(m.u(0.04));
                 let color = tag.map(modules_browser::tag_color);
                 match color {
                     Some(light) if on => gear::raised(ui.painter(), cx, cap, Some(light)),
