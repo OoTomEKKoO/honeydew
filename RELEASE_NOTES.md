@@ -1,5 +1,10 @@
 ## Honeydew 0.5.5 with fork changes (not in the upstream release)
 
+- Menus: every menu from below is a plate of metal with a grip slot, its keys caps in a dark trough. So are the small menus at a clip and at notes. The track's settings have the sixteen colours as tiles.
+- Track heads: the level runs in small lights as in the mixer, and the open head has a real fader.
+- Mixer: the strips lie in the housing's frame with joints between them, the module troughs are filled and scroll by whole devices, and nothing jumps any more when the mixer is pushed closed.
+- The rack always comes to rest on a whole module. The piano roll opens with exactly one octave.
+- Slices: two taps on a fade grip reset it.
 - Themes: twelve new ones cut from solid metal, dark, bright, vintage and in muted colours, shown as small devices on a page of their own (SETTINGS > Theme). A tap puts one in use. The older themes are under CLASSIC THEMES.
 - Theme editor: metal, finish, edges, knobs, fader caps, keys, keyboard, level meters, display glass and light, grid, clips, waves, palette and accent, with the real mixer as the picture on top. SURPRISE ME draws one by lot. Text and marks always stay readable.
 - One palette of sixteen matt colours for the whole app, in every colour picker. A theme can show it warm, cool, soft, deep or neon.

@@ -15,6 +15,7 @@ Die APK eines alten Standes lässt sich auch ohne Zurücksetzen neu bauen: GitHu
 
 | Commit | Datum | Was funktioniert | Build |
 |---|---|---|---|
+| `0f0b056` | 27.12. | **Gehäuse-Build 4:** eine Öffnungshöhe, zwölf Themes mit Theme-Editor, eine Palette, Modul-Symbole, neuer Browser; vom Besitzer getestet („echt sehr gelungen“) | Lauf 52020436318 |
 | `f006081` | 26.12. | **Gehäuse-Build 3:** ein Metall überall, Tasten von hinten beleuchtet, feine Wellen, Mixer im Gehäuse, Tempo-Platte, neuer Sample-Browser. Vom Besitzer: „flüssig und stabil“ | Actions-Lauf 51993990517 |
 | `bc4b6b1` | 26.12. | **Gehäuse-Build 2**: ein Metall überall, matte Farben, Fades/WARP/SLICE neu, Lieblingsordner, Settings-Schränke; vom Besitzer getestet („flüssig und stabil“) | Lauf 51953841722 |
 | `bb307bf` | 26.12. | **Gehäuse-Build**: Kopfplatte, fester Transport, Editoren und Rack im Metallrahmen; vom Besitzer getestet (Rahmen und Rack gelobt; bekannte Schwächen: Editoren öffnen im Vollbild, Transport zittert beim Hochziehen) | Lauf 51923236863 |

@@ -24,7 +24,6 @@ pub(crate) const DANGER: Color32 = Color32::from_rgb(0xd4, 0x62, 0x5a);
 /// action's key, a list's row, an answer's key, a line of a question, and the widest sheet.
 pub(crate) const EDGE: f32 = 0.45;
 const HEAD: f32 = 1.75;
-const GAP: f32 = 0.18;
 const TITLE: f32 = 0.85;
 const KEY: f32 = 1.95;
 const ROW: f32 = 1.4;
@@ -320,6 +319,9 @@ fn flow<T>(
     (cells, y)
 }
 
+/// The troughs the keys of a sheet lie in, and the places in them without a key ([`troughs`]).
+type Sunk = (Vec<Rect>, Vec<Rect>);
+
 /// The rows of `items` at `cells` in `room`, which scrolls them where they are taller: `paint` draws each one that is no
 /// heading. Returns the item picked.
 fn rows<T: Copy>(
@@ -328,8 +330,7 @@ fn rows<T: Copy>(
     id: Id,
     room: Rect,
     items: &[&PopupItem<T>],
-    (cells, height): (Vec<Rect>, f32),
-    sunk: Option<&(Vec<Rect>, Vec<Rect>)>,
+    ((cells, height), sunk): ((Vec<Rect>, f32), Option<&Sunk>),
     paint: impl Fn(&Ui, Rect, &PopupItem<T>, bool),
 ) -> PopupResult<T> {
     let m = cx.m;
@@ -442,9 +443,14 @@ pub(crate) fn list<T: Copy>(
             w.max(laid.size().x)
         })
     });
-    let columns = ((width + m.u(GAP)) / (widest + m.u(0.9 + GAP))).floor();
+    let columns = ((width + m.u(SEAM)) / (widest + m.u(0.9 + SEAM))).floor();
     let columns = (columns as usize).clamp(1, 4).min(picks.max(1));
-    let laid = flow(&order, width, columns, m.u(ROW), m.u(GAP), m);
+    let laid = seated(
+        &order,
+        flow(&order, width, columns, m.u(ROW), m.u(SEAM), m),
+        m,
+    );
+    let sunk = troughs(&order, &laid.0, (width, columns), m);
     let field_h = if picks >= SEARCHED { m.u(1.75) } else { 0.0 };
     // While it is searched the sheet keeps its height.
     let height_id = id.with("height");
@@ -473,8 +479,7 @@ pub(crate) fn list<T: Copy>(
             id,
             room,
             &order,
-            laid,
-            None,
+            (laid, Some(&sunk)),
             |ui, cell, item, down| {
                 entry(ui, cx, cell, item, down);
             },
@@ -485,24 +490,28 @@ pub(crate) fn list<T: Copy>(
     result
 }
 
-/// One item of a list: sunk, and a raised key with a light while it is the one the menu stands for.
+/// One item of a list: a cap of metal in the list's trough, lit and with a lamp while it is the one the menu stands for.
 fn entry<T>(ui: &Ui, cx: &UiCtx, cell: Rect, item: &PopupItem<T>, down: bool) {
     let m = cx.m;
     let mut painter = ui.painter().clone();
+    let lit = (item.current && !down).then_some(gear::light(cx));
+    match lit {
+        Some(_) => gear::raised(&painter, cx, cell, lit),
+        None => gear::seated(&painter, cx, cell, down),
+    }
     if item.disabled {
         painter.multiply_opacity(0.35);
     }
-    if item.current || down {
-        gear::raised(&painter, cx, cell, item.current.then_some(gear::light(cx)));
-    } else {
-        gear::glass(&painter, cx, cell, m.u(0.2));
-    }
-    let ink = match (item.danger, item.current || down) {
-        (true, _) => DANGER,
-        (false, true) => gear::key_ink(cx, item.current.then_some(gear::light(cx)), 1.0),
-        (false, false) => gear::ink(cx, 0.8),
+    let ink = match item.danger && !item.disabled {
+        true => DANGER,
+        false => gear::key_ink(cx, lit, 0.95),
     };
     let mut text = cell.shrink2(vec2(m.u(0.35), m.u(0.1)));
+    if item.current {
+        let at = pos2(cell.left() + m.u(0.36), cell.center().y);
+        gear::lamp(&painter, cx, at, true, gear::light(cx));
+        text = text.shrink2(vec2(m.u(0.25), 0.0));
+    }
     if item.dot {
         let at = pos2(text.right() - m.u(0.08), text.center().y);
         painter.circle_filled(at, m.u(0.1), gear::light(cx));
@@ -565,13 +574,29 @@ pub(crate) fn search_field(
 const SEAM: f32 = 0.08;
 const SEAT: f32 = 0.13;
 
+/// `laid` with room for the edge of the last trough under it, and of the first one over it where no heading stands there.
+fn seated<T>(
+    items: &[&PopupItem<T>],
+    (mut cells, height): (Vec<Rect>, f32),
+    m: &Metrics,
+) -> (Vec<Rect>, f32) {
+    let over = match items.first() {
+        Some(first) if !first.is_header() => m.u(SEAT),
+        _ => 0.0,
+    };
+    for cell in &mut cells {
+        *cell = cell.translate(vec2(0.0, over));
+    }
+    (cells, over + height + m.u(SEAT))
+}
+
 /// The troughs of the groups in `cells` (a heading's cell is none), and the places in them without a key.
 fn troughs<T>(
     items: &[&PopupItem<T>],
     cells: &[Rect],
     (width, columns): (f32, usize),
     m: &Metrics,
-) -> (Vec<Rect>, Vec<Rect>) {
+) -> Sunk {
     let (mut out, mut free) = (Vec::<Rect>::new(), Vec::new());
     let mut open = false;
     for (i, (item, cell)) in items.iter().zip(cells).enumerate() {
@@ -619,9 +644,13 @@ pub(crate) fn actions<T: Copy>(
     let screen = ctx.content_rect();
     let width = screen.width().min(m.u(WIDEST)) - 2.0 * m.u(EDGE);
     let columns = if width > m.u(20.0) { 6 } else { 4 };
-    let laid = flow(&order, width, columns, m.u(KEY), m.u(SEAM), m);
+    let laid = seated(
+        &order,
+        flow(&order, width, columns, m.u(KEY), m.u(SEAM), m),
+        m,
+    );
     let sunk = troughs(&order, &laid.0, (width, columns), m);
-    let height = laid.1 + m.u(SEAT);
+    let height = laid.1;
     let mut result = PopupResult {
         selected: None,
         close: false,
@@ -634,8 +663,7 @@ pub(crate) fn actions<T: Copy>(
             id,
             room,
             &order,
-            laid,
-            Some(&sunk),
+            (laid, Some(&sunk)),
             |ui, cell, item, down| {
                 let mut painter = ui.painter().clone();
                 if item.disabled {
@@ -709,7 +737,9 @@ pub(crate) fn answers(
     ids: impl Fn(usize) -> Id,
 ) -> Option<usize> {
     let m = cx.m;
-    let gap = m.u(0.3);
+    gear::glass(ui.painter(), cx, room, m.u(0.24));
+    let room = room.shrink(m.u(SEAT));
+    let gap = m.u(SEAM);
     let n = labels.len().max(1) as f32;
     let w = (room.width() - gap * (n - 1.0)) / n;
     let mut tapped = None;
@@ -726,14 +756,17 @@ pub(crate) fn answers(
         };
         crate::haptics::pressed(ui.ctx(), &response, kind);
         let down = response.is_pointer_button_down_on();
-        let face = if down { key.shrink(m.u(0.05)) } else { key };
         let safe = i + 1 == labels.len() && !danger;
-        gear::raised(ui.painter(), cx, face, safe.then_some(gear::light(cx)));
+        if safe && !down {
+            gear::raised(ui.painter(), cx, key, Some(gear::light(cx)));
+        } else {
+            gear::seated(ui.painter(), cx, key, down);
+        }
         let ink = match danger {
             true => DANGER,
             false => gear::key_ink(cx, safe.then_some(gear::light(cx)), 0.95),
         };
-        let text = face.shrink2(vec2(m.u(0.2), 0.0));
+        let text = key.shrink2(vec2(m.u(0.2), 0.0));
         gear::label(
             ui.painter(),
             cx,

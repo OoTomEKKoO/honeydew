@@ -41,6 +41,10 @@ editor … Der geht dann in in header über“. Track-Einstellungen: Farben als 
 eines Tracks (Karte von unten) und das Clip-Menü (Copy usw.) sollen realistisch werden, mit Metallrahmen und unseren Tasten,
 erst als PNG. **Erst Bilder ändern, noch nicht bauen.**
 
+**Zweite Bilderrunde:** alles „Passt so“, **„Ja, so bauen“**. Offene Überlegung des Besitzers: Soll das Clip-Menü auch von unten
+kommen? (nach dem Test fragen). Zusatzwunsch, umgesetzt: alle Menüs von unten mit feinem Metallrahmen, dunklem Griffschlitz und
+Hardware-Tasten in einer Mulde.
+
 - Öffnungshöhe, Einrasten, Schließen, Drum-Editor: **passt** (nur Mixer siehe oben). Mixer-Griff gut; **Pegel der anderen Spuren hängen noch kurz, wenn man den MASTER-Fader bewegt**.
 - Modul öffnen aus dem Mixer passt. **Das alte Leuchten um das Modul im Fokus beim Rack-Scrollen kann weg.** Rack-Kopf passt.
 - **Namensschilder:** Mulde leicht dicker. **Symbole:** gut, Einzelnes kommt später.
