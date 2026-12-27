@@ -416,7 +416,7 @@ impl Desk {
             (self.page, self.offset) = (Some(page), 0.0);
         }
 
-        let list = below.with_min_y(tabs.bottom() + m.u(0.2));
+        let list = below.with_min_y(tabs.bottom() + m.u(0.32));
         let offset = scroll(
             ui,
             id.with("scroll"),
@@ -439,6 +439,8 @@ impl Desk {
         page.gap(0.4);
         self.content_h = page.height();
         ui.set_clip_rect(outer);
+        // The pages go under the edge of the plate the tabs stand in.
+        gear::shelf(ui.painter(), cx, below.x_range(), list.top());
         if self.look != before || renamed {
             let theme = self.apply(s);
             // An edit of a saved one is not saved either.

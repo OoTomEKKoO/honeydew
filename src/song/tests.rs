@@ -2695,6 +2695,13 @@ fn warp_markers_and_slices_survive_a_save_and_a_reload() {
     assert_eq!(bytes.windows(4).filter(|w| *w == b"HDWp").count(), 1);
     let read = crate::flm::read(&bytes).unwrap();
     assert_eq!(stored_edit(&read), Some(&edit));
+    // The part of a slice that repeats, slid along, too.
+    let slot = song.channels[1].lanes[0].clips[0].file.sample.as_mut();
+    let kept = slot.unwrap().file.edit.as_mut().unwrap();
+    kept.slices[1].part = 0.4;
+    let slid = (**kept).clone();
+    let bytes = crate::flm::write(&song).unwrap();
+    assert_eq!(stored_edit(&crate::flm::read(&bytes).unwrap()), Some(&slid));
     // Saved again it is the same (the reader fills in the default slot's `LINk` once).
     let again = crate::flm::write(&read).unwrap();
     let twice = crate::flm::read(&again).unwrap();

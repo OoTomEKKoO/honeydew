@@ -19,8 +19,8 @@ const FOOT_U: f32 = 0.3;
 /// The keys' height as they first open.
 pub(crate) const KEYS_U: f32 = 6.8;
 /// The rows over the playlist in U: the song's parts, the loop and the time marks. An editor has the last two.
-pub(crate) const PARTS_U: f32 = 0.58;
-pub(crate) const LOOP_U: f32 = 0.7;
+pub(crate) const PARTS_U: f32 = 0.66;
+pub(crate) const LOOP_U: f32 = 0.74;
 pub(crate) const MARKS_U: f32 = 0.88;
 /// The bar button's glyph that is drawn as the EDITOR key's sign.
 pub(super) const EDITOR_SIGN: &str = "editor";
@@ -417,6 +417,10 @@ impl MainScreen {
             plate,
             (housing::FOOT, housing::FOOT - 0.07),
         );
+        // Its upper edge: the joint to what stands on it, and a lip high enough to be seen as the plate's thickness.
+        let lip = plate.with_max_y(plate.top() + m.u(0.1));
+        let (up, low) = (gear::shade(cx, 0.3), gear::shade(cx, housing::FOOT));
+        gear::slab(ui.painter(), lip, 0.0, up, low);
         gear::joint(ui.painter(), cx, plate.x_range(), plate.top());
         for seat in slots.seats {
             gear::glass(ui.painter(), cx, seat, m.u(ROUND));
@@ -590,7 +594,10 @@ impl MainScreen {
     pub(super) fn row_names(&self, ui: &egui::Ui, cx: &UiCtx, head: Rect, column: Rect) {
         let m = cx.m;
         let corner = head.with_max_x(column.right());
-        gear::metal(ui.painter(), cx, corner, (0.0, -0.04));
+        // One plate with the rows beside it: their names are printed on it, nothing to press.
+        let plate = corner.with_max_x(corner.right() + m.t());
+        let tones = (gear::HEAD_TONE, gear::HEAD_TONE);
+        gear::metal(ui.painter(), cx, plate, tones);
         let right = corner.right() - m.u(0.3);
         let mut top = corner.top();
         for (name, h, ink) in [

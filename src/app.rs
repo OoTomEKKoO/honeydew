@@ -2568,7 +2568,8 @@ impl HoneydewApp {
                             View::Mixer => {}
                             _ => self.slots.drum_editor.opened(),
                         }
-                        // In the housing it opens at its one height with the block folded: the notes first.
+                        // In the housing it opens at its one height with the block folded: the notes first. Only the
+                        // drum editor shows the sample and its envelope at once (owner, 27.12.).
                         if styled {
                             self.slots.fold_blocks();
                         }

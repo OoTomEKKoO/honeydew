@@ -506,6 +506,41 @@ pub fn joint(painter: &Painter, cx: &UiCtx, x: Rangef, y: f32) {
     sheen(painter, x, y + t, t * 0.7, 92);
 }
 
+/// The edge of a plate at `y` over what goes under it: a lip that catches the light and turns down, twice in steps where
+/// the theme has double rims, and the dark under it. It takes [`shelf_h`] above `y`.
+pub fn shelf(painter: &Painter, cx: &UiCtx, x: Rangef, y: f32) {
+    let h = shelf_h(cx);
+    let row = |from: f32, to: f32| Rect::from_x_y_ranges(x, y - h * from..=y - h * to);
+    slab(
+        painter,
+        row(1.0, 0.0),
+        0.0,
+        shade(cx, 0.02),
+        shade(cx, -0.34),
+    );
+    sheen(painter, x, y - h, 0.5 * cx.m.t(), 84);
+    if rim_of(cx) == Rim::Double {
+        slab(
+            painter,
+            row(0.5, 0.0),
+            0.0,
+            shade(cx, 0.06),
+            shade(cx, -0.4),
+        );
+        sheen(painter, x, y - 0.5 * h, 0.4 * cx.m.t(), 60);
+    }
+    for k in 0..4 {
+        let fall = cx.m.u(0.03) * (k + 1) as f32;
+        let under = Rect::from_x_y_ranges(x, y..=y + fall);
+        painter.rect_filled(under, 0.0, Color32::from_black_alpha(58));
+    }
+}
+
+/// How high the lip of [`shelf`] is.
+pub fn shelf_h(cx: &UiCtx) -> f32 {
+    cx.m.u(0.16)
+}
+
 /// The front of a cabinet that stands on the metal (`DESIGN.md`): a plate of the same alloy with its own light edge above and
 /// the shadow it throws below. What belongs together stands in one, its rows parted by [`joint`]s.
 pub fn front(painter: &Painter, cx: &UiCtx, rect: Rect, radius: f32) {
@@ -554,6 +589,36 @@ pub fn glass(painter: &Painter, cx: &UiCtx, rect: Rect, radius: f32) {
             sunk(painter, cx, hole, round, w);
         }
     }
+}
+
+thread_local! {
+    /// Which of the looks still to be chosen between a picture shows (0 in the app): the rows over the playlist, the
+    /// playhead's grip, the points of a curve.
+    pub static VARIANT: std::cell::Cell<[u8; 3]> = const { std::cell::Cell::new([0; 3]) };
+}
+
+/// The tone of the plate the rows over a timeline are milled into.
+pub const HEAD_TONE: f32 = 0.02;
+
+/// One row over a timeline (the parts, the loop) on `strip`: a trough milled into the plate, open to the right where the
+/// song goes on, a narrow ridge of the plate between it and the next one. Returns the trough.
+pub fn milled_row(painter: &Painter, cx: &UiCtx, strip: Rect) -> Rect {
+    let m = cx.m;
+    if VARIANT.get()[0] == 1 {
+        painter.rect_filled(strip, 0.0, shade(cx, -0.5));
+        let y = strip.bottom() - m.u(0.07);
+        let ridge = strip.with_min_y(y);
+        slab(painter, ridge, 0.0, shade(cx, 0.12), shade(cx, -0.12));
+        sheen(painter, strip.x_range(), y, 0.5 * m.t(), 60);
+        return strip.with_max_y(y);
+    }
+    metal(painter, cx, strip, (HEAD_TONE, HEAD_TONE));
+    let trough = Rect::from_min_max(
+        strip.min + vec2(m.u(0.03), m.u(0.05)),
+        strip.max + vec2(m.u(1.0), -m.u(0.05)),
+    );
+    glass(painter, cx, trough, m.u(0.14));
+    trough.with_max_x(strip.right())
 }
 
 /// The trough of a field that opens a list, on `rect`: the darkest hole of all, sunk like every window ([`sunk`]; owner,
@@ -1651,24 +1716,50 @@ pub fn lamp(painter: &Painter, cx: &UiCtx, at: Pos2, on: bool, color: Color32) {
 /// clip or a note. Its frame lies round `rect`, which the keys share evenly.
 pub fn pod(painter: &Painter, cx: &UiCtx, rect: Rect) {
     let m = cx.m;
-    let outer = rect.expand(m.u(0.2));
-    let round = m.u(0.34);
-    for k in 1..=5 {
+    let hole = rect.expand(m.u(0.05));
+    let (round, w) = (m.u(0.12), m.u(0.13));
+    for k in 1..=4 {
         let e = m.u(0.05) * k as f32;
-        let drop = outer.expand(e).translate(vec2(0.0, 0.8 * e));
+        let drop = hole.expand(w + e).translate(vec2(0.0, 0.8 * e));
         painter.rect_filled(drop, round + e, Color32::from_black_alpha(24));
     }
-    painter.rect_filled(outer.expand(0.4 * m.t()), round, shade(cx, -0.6));
-    slab(painter, outer, round, shade(cx, 0.16), shade(cx, 0.0));
-    grain(painter, outer.shrink(round * 0.3));
-    sheen(
-        painter,
-        outer.x_range().shrink(round),
-        outer.top(),
-        m.t() * 0.6,
-        120,
-    );
-    glass(painter, cx, rect.expand(m.u(0.07)), m.u(0.2));
+    slab(painter, hole, round, shade(cx, -0.5), shade(cx, -0.36));
+    let tones = (shade(cx, 0.34), shade(cx, 0.06), 0.45);
+    frame(painter, cx, hole, (round, w), tones);
+}
+
+/// A small grip of metal on a curve at `at`, half as wide as `r`: a plain cap with soft corners; `on` it has the colour
+/// of its curve.
+pub fn grip(painter: &Painter, cx: &UiCtx, at: Pos2, r: f32, on: Option<Color32>) {
+    let t = cx.m.t();
+    let (up, low) = match on {
+        Some(ink) => (
+            mix(ink, Color32::WHITE, 0.3),
+            mix(ink, Color32::BLACK, 0.12),
+        ),
+        None => cap_tones(cx),
+    };
+    match VARIANT.get()[2] {
+        // A flat disc, as a knob's top.
+        1 => {
+            let place = Rect::from_center_size(at, eframe::egui::Vec2::splat(2.0 * r));
+            painter.rect_filled(
+                place.expand(0.5 * t),
+                r + 0.5 * t,
+                Color32::from_black_alpha(130),
+            );
+            slab(painter, place, r, up, low);
+            let top = place.shrink(0.3 * r);
+            slab(painter, top, 0.7 * r, mix(up, low, 0.6), mix(up, low, 0.2));
+        }
+        _ => {
+            let place = Rect::from_center_size(at, vec2(1.7 * r, 2.1 * r));
+            let round = 0.45 * r;
+            let edge = place.expand(0.5 * t).translate(vec2(0.0, 0.3 * t));
+            painter.rect_filled(edge, round + 0.5 * t, Color32::from_black_alpha(130));
+            slab(painter, place, round, up, low);
+        }
+    }
 }
 
 /// A key that latches: a lit cap that stands out, and sinks into its seat while it is `down`.

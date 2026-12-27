@@ -1233,10 +1233,11 @@ fn a_ruler_tap_seeks_anywhere_with_a_loop_length_of_0() {
     assert_eq!(rig.take(), [Action::SetPlayhead(768)]);
 }
 
-/// The width a clip of `loop_beats` beats takes when the editor opens, in points, and that of its sample's last column.
+/// The sound takes the whole width when the editor opens, whether the clip's loop is longer or shorter (owner, 27.12.:
+/// a longer loop left half of the window empty).
 #[test]
 fn a_clip_opens_whole_and_a_zoom_ends_the_fit() {
-    for (loop_beats, seconds, want) in [(4.0, 1, 4.0), (1.0, 3, 6.0), (16.0, 1, 16.0)] {
+    for (loop_beats, seconds, want) in [(4.0, 1, 2.0), (1.0, 3, 6.0), (16.0, 1, 2.0)] {
         let mut s = song();
         s.channels[1].lanes[0].clips[0].loop_len_beats = loop_beats;
         // 120 BPM: two beats a second.

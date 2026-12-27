@@ -153,6 +153,25 @@ fn the_drum_editor_is_written_as_pictures() {
     });
 }
 
+/// However the drum editor is opened, it stands there with the sample and its envelope unfolded (owner, 27.12.).
+#[test]
+fn the_drum_editor_opens_on_the_sample() {
+    use crate::ui::step_seq::deck::Page;
+    let mut r = rig();
+    song(&mut r);
+    drums(&mut r);
+    (0..40).for_each(|_| r.frame(vec![]));
+    let deck = &r.app.slots.drum_editor.step.deck;
+    assert!(deck.page == Page::Sample && deck.page_h() > 0.0);
+    // Folded and closed: the next time it is open again.
+    r.app.slots.drum_editor.step.deck.fold(false, 0.0);
+    r.app.navigate(Nav::Show(View::Playlist));
+    (0..40).for_each(|_| r.frame(vec![]));
+    drums(&mut r);
+    (0..40).for_each(|_| r.frame(vec![]));
+    assert!(r.app.slots.drum_editor.step.deck.page_h() > 0.0);
+}
+
 /// The envelope in the sample window on a theme of light metal: its line stays white over any sound.
 #[test]
 fn the_drum_envelope_on_light_metal_is_a_picture() {
@@ -1575,6 +1594,19 @@ fn automation_clips_and_a_clips_keys_beside_open_heads() {
     }));
     settle(&mut r);
     picture(&mut r, "next_automation_editor");
+    // The points as caps and as discs, one of them chosen.
+    let lane = r.app.song.channels[3].lanes.len() - 1;
+    let id = r.app.song.channels[3].lanes[lane].clips[0].id;
+    r.app.navigate(Nav::EditClip(crate::ui::preview::ClipKey {
+        channel: 3,
+        lane,
+        id,
+    }));
+    settle(&mut r);
+    for n in 0..2 {
+        crate::ui::widgets::gear::VARIANT.set([0, 0, n]);
+        picture(&mut r, &format!("look_points_{n}"));
+    }
 }
 
 /// On a phone, whose width is 14 or 15 U, a clip's keys show beside open track heads too, where the grid is narrower than
@@ -2113,4 +2145,70 @@ fn the_theme_editor_on_its_side_has_its_picture_beside_the_pages() {
         .ctx
         .read_response(desk.with("editor").with("tabs").with(0usize));
     assert!(pages.expect("the pages").rect.left() > 900.0);
+}
+
+/// The looks the owner chooses between for the rows over the playlist and for the playhead's grip.
+#[test]
+fn looks_to_choose_over_the_playlist_are_pictures() {
+    for (n, light) in [(0u8, false), (1, false), (2, false), (0, true)] {
+        let mut rig = rig();
+        song(&mut rig);
+        if light {
+            rig.app.settings.theme = 22;
+            rig.app.theme = rig.app.settings.theme();
+        }
+        rig.app.main_screen.column = (1.0, 1.0);
+        rig.app.song.play_loop = Some((512, 1536));
+        for (start, end, name) in [(0, 1024, "INTRO"), (1024, 3072, "VERSE")] {
+            let at = rig.app.song.section_at(start, end);
+            rig.app.song.sections[at].name = name.to_owned();
+        }
+        rig.app.settings.count_in = false;
+        let looks = [n.min(1), [1u8, 2, 0][n as usize], 0];
+        crate::ui::widgets::gear::VARIANT.set(looks);
+        rig.click_id(egui::Id::new(("transport", "play")));
+        rig.rec.0.borrow_mut().tick = 330;
+        for _ in 0..25 {
+            rig.frame(vec![]);
+        }
+        let light = if light { "_light" } else { "" };
+        picture(&mut rig, &format!("look_head_{n}{light}"));
+    }
+}
+
+/// The transport plate over the keys, and a member's rows in a group beside open heads, on dark and light metal.
+#[test]
+fn plates_over_keys_and_groups_are_pictures() {
+    for (theme, name) in [(9, "graphite"), (22, "silver")] {
+        shot(&format!("look_group_{name}"), |r| {
+            r.app.settings.theme = theme;
+            r.app.theme = r.app.settings.theme();
+            r.app.main_screen.column = (1.0, 1.0);
+            r.app.song.create_group(&[1, 2]).expect("a group");
+            r.app.selected_channel = if theme == 9 { 3 } else { 1 };
+            r.frame(vec![]);
+            r.click_id(egui::Id::new(("transport", "keyboard_settings")));
+        });
+    }
+}
+
+/// Rows shorter than their pattern: a post at their end, what they play again sunk into the plate.
+#[test]
+fn rows_with_their_own_length_are_a_picture() {
+    shot("look_lane_length", |r| {
+        drums(r);
+        let clip = &mut r.app.song.channels[1].lanes[0].clips[0];
+        let sig = crate::song::TimeSig::default();
+        let mut pads: Vec<u8> = (clip.events.iter())
+            .filter_map(|e| match e {
+                Event::Drum { pad, .. } => Some(*pad),
+                _ => None,
+            })
+            .collect();
+        pads.sort_unstable();
+        pads.dedup();
+        for (pad, len) in pads.into_iter().zip([12, 5, 8]) {
+            crate::ui::step_seq::edit::set_cycle(clip, pad, len, 0, sig);
+        }
+    });
 }

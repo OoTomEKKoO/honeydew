@@ -11,7 +11,8 @@
 //!   on every hit and plays its attack untouched, stretching only what rings after it. [`WarpMode::Repitch`] plays
 //!   faster or slower as a tape does.
 //! - **Slices** play in their list's order, each as long as it is between its warped ends, so the whole keeps its length.
-//!   A slice repeated n times plays its first n-th n times.
+//!   A slice repeated n times plays an n-th of it n times: the one at [`Slice::part`], from its start unless it is slid
+//!   along. Backwards too, so that the attack stays in, at the end of each.
 //! - Pieces join over a short crossfade that ends where the new one starts, so an attack is never faded.
 
 use std::sync::Arc;
@@ -76,6 +77,8 @@ pub struct Slice {
     pub pitch: f32,
     /// How often its start plays in its time, 1 once.
     pub repeat: u8,
+    /// Where the part that repeats lies, 0 at the slice's start … 1 at its end, whichever way it plays.
+    pub part: f32,
     /// How much of it rings, 1 all.
     pub decay: f32,
     /// How long it fades in at its start and out at its end, in milliseconds. [`SLICE_FADE`] is no more than the join of
@@ -97,6 +100,7 @@ impl Slice {
             gain: 1.0,
             pitch: 0.0,
             repeat: 1,
+            part: 0.0,
             decay: 1.0,
             fade: [SLICE_FADE; 2],
             reverse: false,
@@ -203,6 +207,7 @@ impl ClipEdit {
             };
             s.repeat = s.repeat.clamp(1, MAX_REPEAT);
             s.decay = unit(s.decay, 1.0).max(0.01);
+            s.part = unit(s.part, 0.0);
             s.fade = s.fade.map(|ms| match ms.is_finite() {
                 true => ms.clamp(SLICE_FADE, MAX_SLICE_FADE),
                 false => SLICE_FADE,
@@ -305,9 +310,12 @@ impl ClipEdit {
     fn runs(&self, s: &Slice, place: (f64, f64)) -> impl Iterator<Item = Run> + use<> {
         let n = s.repeat.max(1);
         let len = (place.1 - place.0) / f64::from(n);
+        // The room the repeated part can be slid in.
+        let slid = (place.1 - place.0 - len) * f64::from(s.part);
         let (from, dir) = match s.reverse {
+            true if n > 1 => (self.warped(s.start) + slid + len, -1.0),
             true => (self.warped(s.end), -1.0),
-            false => (self.warped(s.start), 1.0),
+            false => (self.warped(s.start) + slid, 1.0),
         };
         (0..n).map(move |k| Run {
             at: place.0 + len * f64::from(k),
@@ -331,6 +339,11 @@ impl ClipEdit {
                     | u64::from(s.reverse) << 1
                     | u64::from(s.mute),
                 u64::from(s.fade[0].to_bits()) << 32 | u64::from(s.fade[1].to_bits()),
+                if s.repeat > 1 {
+                    s.part.to_bits().into()
+                } else {
+                    0
+                },
             ]);
         }
         if self.mode == WarpMode::Beats {
@@ -352,12 +365,18 @@ fn through(knots: impl Iterator<Item = (f64, f64)>, x: f64) -> f64 {
     last.1
 }
 
-/// How loud a slice still is at the share `t` of its time with the `decay` share ringing.
+/// How loud a slice still is at the share `t` of its time with the `decay` share ringing. Up to a half it falls from the
+/// start on; over that it first stands at its full level, the longer the nearer to all of it: the last steps of the knob
+/// only take the very end away.
 fn ring(t: f32, decay: f32) -> f32 {
     if decay >= 1.0 {
         return 1.0;
     }
-    (1.0 - t / decay.max(0.01)).max(0.0).powf(1.5)
+    let end = decay.max(0.01);
+    let stands = end * (2.0 * end - 1.0).max(0.0);
+    (1.0 - (t - stands).max(0.0) / (end - stands))
+        .max(0.0)
+        .powf(1.5)
 }
 
 /// How loud a slice's fades of `fade` leave its place `t` of `len` (all in one unit): both fit into it, the longer one
@@ -822,6 +841,43 @@ mod tests {
         assert_eq!(spans[1].level, (0.0, 0.0));
         assert_eq!(spans[6].src, (0.25, 0.0));
         assert_eq!(spans.last().unwrap().out.1, 1.0);
+    }
+
+    #[test]
+    fn the_last_steps_of_the_decay_only_take_the_end_away() {
+        for t in 0..=100 {
+            let t = t as f32 / 100.0;
+            // Never louder with less of it, and no jump between two steps of the knob.
+            for step in 1..100 {
+                let (a, b) = (step as f32 / 100.0, (step + 1) as f32 / 100.0);
+                assert!(ring(t, a) <= ring(t, b) + 1e-6, "{t} {a}");
+            }
+        }
+        assert_eq!(ring(0.8, 0.96), 1.0);
+        assert!(ring(0.5, 0.75) > 0.5 && ring(0.76, 0.75) == 0.0);
+        assert_eq!(ring(0.25, 0.5), 0.5f32.powf(1.5));
+    }
+
+    #[test]
+    fn a_repeat_keeps_the_attack_backwards_and_its_part_can_be_slid() {
+        let runs = |reverse: bool, part: f32| {
+            let mut s = Slice::new(0.0, 0.5);
+            (s.repeat, s.reverse, s.part) = (4, reverse, part);
+            let edit = ClipEdit {
+                slices: vec![s, Slice::new(0.5, 1.0)],
+                ..ClipEdit::default()
+            };
+            let spans = edit.spans();
+            assert_eq!(spans.len(), 5);
+            assert!(spans[..4].iter().all(|r| r.src == spans[0].src));
+            spans[0].src
+        };
+        assert_eq!(runs(false, 0.0), (0.0, 0.125));
+        // The slice's start, where it is struck, sounds last in each.
+        assert_eq!(runs(true, 0.0), (0.125, 0.0));
+        assert_eq!(runs(false, 1.0), (0.375, 0.5));
+        assert_eq!(runs(true, 1.0), (0.5, 0.375));
+        assert_eq!(runs(true, 0.5), (0.3125, 0.1875));
     }
 
     #[test]

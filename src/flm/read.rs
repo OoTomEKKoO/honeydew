@@ -1285,6 +1285,13 @@ fn clip_edit(chunk: &Chunk<'_>) -> Option<ClipEdit> {
         };
         s.fade = [fade_in, fade_out];
     }
+    // Which part of each repeats.
+    for s in &mut edit.slices {
+        let Ok(part) = r.f32() else {
+            break;
+        };
+        s.part = part;
+    }
     edit.mend();
     Some(edit)
 }

@@ -266,6 +266,8 @@ pub(super) fn played(
                 let r = f64::from((repeat as i8).max(0));
                 let swing = match notes_lane {
                     true => 0.0,
+                    // A row that swings its eighths has even sixteenths.
+                    false if clip.swing_grain(pad as u8, 4) > 1 => 0.0,
                     false => clip.pad_swing(pad as u8, lane.swing),
                 };
                 let even = ((4.0 * pos) as u64).is_multiple_of(2);

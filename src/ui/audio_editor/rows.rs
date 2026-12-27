@@ -18,15 +18,16 @@ pub(super) const REACH: f32 = 0.95;
 /// How far under the row a touch still counts for it.
 pub(super) const UNDER: f32 = 0.35;
 
-/// The row of `f`, over its grid's top.
-pub(super) fn rect(f: &Frame, m: &Metrics) -> Rect {
-    f.grid.with_max_y(f.grid.top() + m.u(ROW))
+/// The row of `f` that starts `under` points below its grid's top (the fades', where the cuts have one over it).
+pub(super) fn rect(f: &Frame, under: f32, m: &Metrics) -> Rect {
+    let top = f.grid.top() + under;
+    Rect::from_x_y_ranges(f.grid.x_range(), top..=top + m.u(ROW))
 }
 
 /// The row's trough and its `name` at the left. Lines of the grid end under it.
-pub(super) fn paint(painter: &Painter, cx: &UiCtx, f: &Frame, name: &str) {
+pub(super) fn paint(painter: &Painter, cx: &UiCtx, f: &Frame, under: f32, name: &str) {
     let m = cx.m;
-    let row = rect(f, m);
+    let row = rect(f, under, m);
     let whole = row.with_min_x(f.column.left());
     painter.rect_filled(whole, 0.0, gear::shade(cx, -0.55));
     let line = Stroke::new(m.t() * 0.5, gear::shade(cx, -0.95));
@@ -95,12 +96,12 @@ pub(super) fn ramp(
 }
 
 /// Where the display of a handle at `x` stands: under the row, inside the grid.
-pub(super) fn display_rect(f: &Frame, x: f32, text: &str, m: &Metrics) -> Rect {
+pub(super) fn display_rect(f: &Frame, under: f32, x: f32, text: &str, m: &Metrics) -> Rect {
     let size = vec2(m.u(0.23 * text.chars().count() as f32 + 0.7), m.u(1.0));
     let g = f.grid;
     let half = size.x / 2.0 + m.u(0.1);
     let x = x.clamp(g.left() + half, (g.right() - half).max(g.left() + half));
-    let y = g.top() + m.u(ROW + 0.35) + size.y / 2.0;
+    let y = g.top() + under + m.u(ROW + 0.35) + size.y / 2.0;
     Rect::from_center_size(Pos2::new(x, y), size)
 }
 

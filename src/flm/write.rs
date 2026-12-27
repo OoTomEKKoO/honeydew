@@ -802,7 +802,8 @@ pub(super) fn encode_events(events: &[Event], kind: LaneKind, param: i32) -> Opt
 /// An `HDWp`: u8 version 1, u8 mode, f32 tighten, f32 swing; then the hits, the markers and the slices, each a u32 count
 /// and its records: f64 | f64 src, f64 dst, u8 by hand | f64 start, f64 end, f32 gain, f32 semitones, f32 decay, u8
 /// repeats, u8 flags (1 reversed, 2 muted). Where a slice has fades of its own, f32 in and f32 out (ms) of every slice
-/// follow; an older reader stops before them.
+/// follow, and where the part that repeats was slid in one, an f32 of every slice after those; an older reader stops
+/// before them.
 fn write_clip_edit(writer: &mut ChunkWriter, edit: &ClipEdit) -> Result<(), FlmError> {
     writer.u8(1)?;
     writer.u8(edit.mode.byte())?;
@@ -829,10 +830,16 @@ fn write_clip_edit(writer: &mut ChunkWriter, edit: &ClipEdit) -> Result<(), FlmE
         writer.u8(u8::from(s.reverse) | u8::from(s.mute) << 1)?;
     }
     let plain = honeydew_audio::clip_edit::SLICE_FADE;
-    if edit.slices.iter().any(|s| s.fade != [plain; 2]) {
+    let slid = edit.slices.iter().any(|s| s.part != 0.0);
+    if slid || edit.slices.iter().any(|s| s.fade != [plain; 2]) {
         for s in &edit.slices {
             writer.f32(s.fade[0])?;
             writer.f32(s.fade[1])?;
+        }
+    }
+    if slid {
+        for s in &edit.slices {
+            writer.f32(s.part)?;
         }
     }
     Ok(())

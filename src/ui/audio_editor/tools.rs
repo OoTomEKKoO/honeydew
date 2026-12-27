@@ -40,6 +40,11 @@ const FLAG: egui::Vec2 = egui::vec2(1.0, 1.4);
 const NEAR: f32 = 0.75;
 const MAGNET: f32 = 0.35;
 
+/// How high the bar is that slides the part of a slice that repeats, U.
+const PART_H: f32 = 0.5;
+/// A slice narrower than this has none: the finger would cover it, and the page has a knob for it.
+const PART_LEAST: f32 = 1.5;
+
 /// The two pages.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tool {
@@ -61,6 +66,8 @@ enum Grab {
     Slice(usize),
     /// The fade at the slice's start, or its end.
     Fade(usize, bool),
+    /// The part of the slice that repeats.
+    Part(usize),
     Nothing,
 }
 
@@ -92,6 +99,8 @@ enum Touch {
         x: f32,
         from: f32,
     },
+    /// The part of slice `index` that repeats is slid; it was `from` with the finger at `x`.
+    Part { index: usize, x: f32, from: f32 },
     /// Slice `index` is in the air at `at`.
     Lift { index: usize, at: Pos2 },
 }
@@ -163,6 +172,8 @@ pub(super) struct Scale {
     row: f32,
     /// How long a beat is, in ms.
     beat_ms: f64,
+    /// How high the row of the cuts' grips is, over the fades'.
+    cuts: f32,
 }
 
 impl Scale {
@@ -171,9 +182,20 @@ impl Scale {
             axis,
             end: wave.end(),
             rev: wave.reversed,
+            cuts: 0.0,
             row: 0.0,
             beat_ms: 500.0,
         }
+    }
+
+    /// With a row of the cuts' grips over the one of the fades, `cuts` high.
+    pub(super) fn with_cuts(self, cuts: f32) -> Self {
+        Self { cuts, ..self }
+    }
+
+    /// Where the sound starts, under the rows.
+    fn top(self) -> f32 {
+        self.cuts + self.row
     }
 
     /// In the app's look: with the `row` over the sound, at `tempo`.
@@ -193,7 +215,16 @@ impl Scale {
     /// The x of the fade grips of `slice` in its `place`: its fade-in's and its fade-out's.
     fn grips(self, place: (f64, f64), slice: &Slice, m: &Metrics) -> [f32; 2] {
         let (x0, x1) = self.span(place);
-        let inset = m.u(0.5 * rows::GRIP + 0.06).min((x1 - x0) / 4.0);
+        self.fade_ends(
+            place,
+            slice,
+            m.u(0.5 * rows::GRIP + 0.06).min((x1 - x0) / 4.0),
+        )
+    }
+
+    /// Where the two fades end, each at least `inset` inside.
+    fn fade_ends(self, place: (f64, f64), slice: &Slice, inset: f32) -> [f32; 2] {
+        let (x0, x1) = self.span(place);
         let both = slice.fade[0] + slice.fade[1];
         let k = (((place.1 - place.0) * self.end * self.beat_ms) as f32 / both).min(1.0);
         let [a, b] = slice.fade.map(|ms| self.px(ms * k).max(inset));
@@ -516,8 +547,27 @@ impl Tools {
             }
             Tool::Slice => {
                 let places = plan.places();
+                // The cuts have a row of their own, over the fades.
+                if s.cuts > 0.0 && p.y <= f.grid.top() + s.cuts {
+                    let cuts = places.iter().map(|&place| s.span(place).0);
+                    if let Some((i, _)) = nearest(&mut cuts.enumerate()) {
+                        return Grab::Cut(i);
+                    }
+                }
+                // The bar under the picked slice slides the part of it that repeats.
+                if s.cuts > 0.0
+                    && let Some(i) = self.picked
+                    && let (Some(&place), Some(slice)) = (places.get(i), plan.slices.get(i))
+                    && slice.repeat > 1
+                    && s.span(place).1 - s.span(place).0 >= m.u(PART_LEAST)
+                    && p.y >= f.grid.bottom() - m.u(PART_H + 0.45)
+                    && (s.span(place).0 - near / 2.0..=s.span(place).1 + near / 2.0).contains(&p.x)
+                {
+                    return Grab::Part(i);
+                }
                 // The picked slice's fades, in the row.
-                if p.y <= f.grid.top() + s.row + m.u(rows::UNDER)
+                if p.y <= f.grid.top() + s.top() + m.u(rows::UNDER)
+                    && p.y > f.grid.top() + s.cuts
                     && s.row > 0.0
                     && let Some(i) = self.picked
                     && let (Some(&place), Some(slice)) = (places.get(i), plan.slices.get(i))
@@ -526,7 +576,10 @@ impl Tools {
                 {
                     return Grab::Fade(i, k == 1);
                 }
-                if !self.row_only && p.y <= f.grid.top() + s.row + m.u(FLAG.y + BAND_REACH) {
+                if !self.row_only
+                    && s.cuts == 0.0
+                    && p.y <= f.grid.top() + s.row + m.u(FLAG.y + BAND_REACH)
+                {
                     // The flag stands right of the slice's left edge, which is its start (its end on a reversed clip).
                     let flag = places.iter().enumerate().rev().find(|(_, place)| {
                         let x = s.span(**place).0;
@@ -613,7 +666,7 @@ impl Tools {
             // A marker and a cut are the finger's at once; anything else scrolls until it is held.
             if !matches!(
                 grab,
-                Grab::Pin(_) | Grab::Hit(_) | Grab::Cut(_) | Grab::Fade(..)
+                Grab::Pin(_) | Grab::Hit(_) | Grab::Cut(_) | Grab::Fade(..) | Grab::Part(_)
             ) {
                 scroller.claim();
             }
@@ -665,6 +718,15 @@ impl Tools {
                             from,
                         };
                     }
+                    Grab::Part(index) if moved => {
+                        let from = plan.slices[index].part;
+                        self.touch = Touch::Part {
+                            index,
+                            x: p.x,
+                            from,
+                        };
+                    }
+                    Grab::Part(_) => {}
                     // In the app's look a held cut comes closer instead.
                     Grab::Cut(_) if s.row > 0.0 => {}
                     Grab::Slice(_) if self.row_only && !moved => {}
@@ -715,6 +777,19 @@ impl Tools {
                     }
                     self.preview = Some(edit);
                 }
+                Touch::Part { index, x, from } => {
+                    let mut edit = plan.clone();
+                    if let (Some(&place), Some(slice)) =
+                        (plan.places().get(*index), edit.slices.get_mut(*index))
+                    {
+                        // The whole way is what the part leaves free of the slice.
+                        let (x0, x1) = s.span(place);
+                        let room = (x1 - x0) * (1.0 - 1.0 / f32::from(slice.repeat.max(1)));
+                        let way = if s.rev { *x - p.x } else { p.x - *x };
+                        slice.part = (*from + way / room.max(1.0)).clamp(0.0, 1.0);
+                    }
+                    self.preview = Some(edit);
+                }
                 Touch::Lift { at, .. } => *at = p,
                 _ => {}
             }
@@ -751,7 +826,7 @@ impl Tools {
                         edit
                     })
                 }
-                Grab::Slice(i) | Grab::Cut(i) => {
+                Grab::Slice(i) | Grab::Cut(i) | Grab::Part(i) => {
                     self.picked = Some(i);
                     self.audition = plan.places().get(i).copied();
                     None
@@ -771,7 +846,7 @@ impl Tools {
                 }
             },
             Touch::Pin { .. } | Touch::Cut { .. } => preview.filter(|e| e != plan),
-            Touch::Fade { index, .. } => {
+            Touch::Fade { index, .. } | Touch::Part { index, .. } => {
                 self.audition = plan.places().get(index).copied();
                 preview.filter(|e| e != plan)
             }
@@ -787,14 +862,16 @@ impl Tools {
     }
 
     /// What the finger does with a handle ([`super::fine`]): `plan` in `s`.
-    pub(super) fn finger(&self, plan: &ClipEdit, s: Scale, m: &Metrics) -> super::fine::Finger {
+    pub(super) fn finger(&self, plan: &ClipEdit, s: Scale) -> super::fine::Finger {
         let still = match self.touch {
             Touch::Press { grab, .. } => match grab {
                 Grab::Pin(i) => plan.pins.get(i).map(|p| s.x(p.dst)),
                 Grab::Hit(src) => Some(s.x(plan.warped(src))),
                 Grab::Cut(i) => plan.places().get(i).map(|&p| s.span(p).0),
+                // Where the fade ends, not where its grip has to stand beside the cut: that stays put, or the slice would
+                // run out of the picture as it comes closer.
                 Grab::Fade(i, out) => (plan.places().get(i).zip(plan.slices.get(i)))
-                    .map(|(&p, slice)| s.grips(p, slice, m)[usize::from(out)]),
+                    .map(|(&p, slice)| s.fade_ends(p, slice, 0.0)[usize::from(out)]),
                 _ => None,
             },
             _ => None,
@@ -837,6 +914,13 @@ impl Tools {
                 let name = if out { "FADE OUT" } else { "FADE IN" };
                 let x = s.grips(place, slice, m)[side];
                 Some((x, format!("{name} {:.0} ms", slice.fade[side])))
+            }
+            Touch::Part { index, .. } => {
+                let (place, slice) = (*plan.places().get(index)?, plan.slices.get(index)?);
+                let room = (place.1 - place.0) * (1.0 - 1.0 / f64::from(slice.repeat.max(1)));
+                let ms = room * f64::from(slice.part) * s.end * s.beat_ms;
+                let (x0, x1) = s.span(place);
+                Some(((x0 + x1) / 2.0, format!("REPEATS FROM {ms:.0} ms")))
             }
             _ => None,
         }
@@ -885,7 +969,7 @@ impl Tools {
     ) {
         let (m, colors) = (cx.m, &cx.theme.colors);
         let (u, whole) = (m.u(1.0), f.grid);
-        let g = whole.with_min_y(whole.top() + s.row);
+        let g = whole.with_min_y(whole.top() + s.top());
         let (text, back) = (colors.text.to_color32(), colors.background.to_color32());
         let lifted = match self.touch {
             Touch::Lift { index, at } => Some((index, at)),
@@ -989,6 +1073,12 @@ impl Tools {
                 let center = egui::Align2::CENTER_CENTER;
                 painter.text(flag.center(), center, number, font, on);
             }
+            let wide = x1 - x0 >= m.u(PART_LEAST);
+            let sliding = gear && picked && slice.repeat > 1 && s.cuts > 0.0 && wide;
+            if sliding {
+                paint_part_bar(painter, cx, (x0, x1), g.bottom(), (slice, s.rev), ink);
+            }
+            let foot = if sliding { PART_H + 0.5 } else { 0.4 };
             let notes = notes(slice);
             if !notes.is_empty() && x1 - x0 > 0.8 * u {
                 let font = m.font_id(FontSize::Pt8);
@@ -996,12 +1086,26 @@ impl Tools {
                 if galley.size().x < x1 - x0 {
                     let at = pos2(
                         (x0 + x1 - galley.size().x) / 2.0,
-                        g.bottom() - 0.4 * u - galley.size().y,
+                        g.bottom() - foot * u - galley.size().y,
                     );
                     let tag = Rect::from_min_size(at, galley.size()).expand(0.15 * u);
                     painter.rect_filled(tag, 0.15 * u, back.gamma_multiply(0.75));
                     painter.galley(at, galley, text);
                 }
+            }
+        }
+        if s.cuts > 0.0 {
+            // The grips the cuts are moved by, those of the picked slice lit.
+            let row = whole.with_max_y(whole.top() + s.cuts);
+            let edges = self.picked.and_then(|i| places.get(i)).map(|&p| s.span(p));
+            for (i, place) in places.iter().enumerate() {
+                let x = s.span(*place).0;
+                let first = if s.rev { place.1 >= 1.0 } else { i == 0 };
+                if first || x < g.left() - u || x > g.right() + u {
+                    continue;
+                }
+                let own = edges.is_some_and(|(a, b)| (x - a).abs() < 0.5 || (x - b).abs() < 0.5);
+                rows::grip(painter, cx, row, x, own.then_some(ink));
             }
         }
         let Some((index, at)) = lifted else {
@@ -1110,7 +1214,7 @@ impl Tools {
         ink: Color32,
     ) {
         let m = cx.m;
-        let row = grid.with_max_y(grid.top() + s.row);
+        let row = Rect::from_x_y_ranges(grid.x_range(), grid.top() + s.cuts..=grid.top() + s.top());
         let (x0, x1) = s.span(place);
         let long = f64::from(x1 - x0);
         // Even the shortest one is seen.
@@ -1205,6 +1309,34 @@ impl Tools {
             }
         }
     }
+}
+
+/// The bar at the foot of a picked slice that repeats: a trough as long as the slice, and in it a cap of metal over the
+/// part that plays, to be slid along (owner, 27.12.: the attack fell out of a reversed one).
+fn paint_part_bar(
+    painter: &Painter,
+    cx: &UiCtx,
+    (x0, x1): (f32, f32),
+    bottom: f32,
+    (slice, rev): (&Slice, bool),
+    ink: Color32,
+) {
+    let m = cx.m;
+    let low = bottom - m.u(0.26);
+    let trough = Rect::from_x_y_ranges(x0 + m.u(0.16)..=x1 - m.u(0.16), low - m.u(PART_H)..=low);
+    widgets::gear::well(painter, cx, trough, m.u(0.14), m.u(0.05));
+    let inner = trough.shrink(m.u(0.06));
+    let w = (inner.width() / f32::from(slice.repeat.max(1))).max(m.u(0.4));
+    let part = if rev { 1.0 - slice.part } else { slice.part };
+    let left = inner.left() + (inner.width() - w).max(0.0) * part;
+    let cap = Rect::from_x_y_ranges(left..=left + w, inner.y_range()).intersect(inner);
+    widgets::gear::slab(
+        painter,
+        cap,
+        m.u(0.09),
+        widgets::gear::mix(ink, Color32::WHITE, 0.3),
+        ink,
+    );
 }
 
 /// How loud the fades of the slices of `plan` leave the clip at its share `dst`; `clip_ms`: how long the clip is.

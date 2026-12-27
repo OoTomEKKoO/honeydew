@@ -100,6 +100,7 @@ pub enum Ctl {
     SliceRepeat,
     SliceDecay,
     SliceFade,
+    SlicePart,
 }
 
 /// What the panel works on (module docs).
@@ -219,6 +220,7 @@ impl<'a> Row<'a> {
             }
             Ctl::SliceDecay => s.decay,
             Ctl::SliceFade => fade_knob(slices.fade),
+            Ctl::SlicePart => s.part,
             _ => 0.0,
         }
     }
@@ -379,6 +381,7 @@ pub fn set_slice(s: &mut Slice, ctl: Ctl, v: f32) -> bool {
         Ctl::SliceRepeat => s.repeat = REPEATS[crate::params::menu_index(v, REPEATS.len())],
         Ctl::SliceDecay => s.decay = v.max(0.05),
         Ctl::SliceFade => s.fade = [fade_ms(v); 2],
+        Ctl::SlicePart => s.part = v.clamp(0.0, 1.0),
         _ => return false,
     }
     true
@@ -508,6 +511,7 @@ fn name(row: Row, ctl: Ctl) -> &'static str {
         Ctl::SliceRepeat => "REPEAT",
         Ctl::SliceDecay => "DECAY",
         Ctl::SliceFade => "FADE",
+        Ctl::SlicePart => "PART",
         _ => "",
     }
 }
@@ -683,7 +687,7 @@ fn standing(ctl: Ctl, v: f32) -> (f32, Option<usize>) {
         Ctl::SliceRepeat => (0.0, Some(REPEATS.len())),
         Ctl::SliceGain => (share(GAIN, 0.0), None),
         Ctl::SliceDecay => (1.0, None),
-        Ctl::SliceFade => (0.0, None),
+        Ctl::SliceFade | Ctl::SlicePart => (0.0, None),
         // One slice at its left end, one more for each step.
         Ctl::Sens => (0.0, Some(MOST_SLICES)),
         // As the field shows it: a tempo has no default but its own.

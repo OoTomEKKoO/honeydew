@@ -472,3 +472,77 @@ fn an_opening_editor_pushes_its_clip_up() {
     let (mut rig, _) = open(13);
     picture(&mut rig, "next_lift");
 }
+
+/// Every cut has a grip of its own over the fades (owner, 27.12.: the fades' grips lay on the cuts), a held fade comes
+/// closer without its slice running away, and the part of a slice that repeats is slid along its foot.
+#[test]
+fn a_cut_is_moved_a_fade_held_and_a_repeats_part_slid_with_a_finger() {
+    let mut rig = audio(4, "app_audio_cuts");
+    let u = rig.app.u_px / rig.ctx.pixels_per_point();
+    let (y, [left, _]) = row_of(&rig);
+    let view = |rig: &Rig| rig.app.slots.audio_editor.editor.view_of();
+    let home = view(&rig);
+    let x = |v: crate::ui::automation::geom::View, share: f64| {
+        left + (share * 4.0 - v.left) as f32 * v.beat_w
+    };
+    let edit = |rig: &Rig| slot(rig).file.edit.clone().expect("a plan");
+    // The slice is picked, so that its fades' grips show, and its cut still moves under the finger.
+    rig.app.slots.audio_editor.editor.tools.picked = Some(2);
+    frames(&mut rig, 2);
+    let from = egui::pos2(x(home, 0.25), y);
+    rig.press(from);
+    for k in 1..=4 {
+        rig.drag_to(from + vec2(0.35 * u * k as f32, 0.0));
+    }
+    rig.release(from + vec2(1.4 * u, 0.0));
+    frames(&mut rig, 3);
+    let plan = edit(&rig);
+    let cut = plan.places()[2].0;
+    let way = (cut - 0.25) * 4.0 * f64::from(home.beat_w);
+    assert!(
+        (way - 1.4 * f64::from(u)).abs() < 0.5 * f64::from(u),
+        "{way}"
+    );
+    // The start's fade, held: the slice's start is still where it was, but for the fade itself.
+    let fades = y + 0.95 * u;
+    let grip = egui::pos2(x(home, cut) + 0.35 * u, fades);
+    rig.press(grip);
+    frames(&mut rig, 70);
+    let close = view(&rig);
+    assert!(close.beat_w > 2.0 * home.beat_w);
+    let off = x(close, cut) - x(home, cut);
+    assert!(off.abs() < 0.5 * u, "the slice ran off by {off}");
+    rig.release(grip);
+    frames(&mut rig, 150);
+    // Four times, backwards: the foot's bar slides the part.
+    let mut plan = edit(&rig);
+    (plan.slices[5].repeat, plan.slices[5].reverse) = (4, true);
+    let clip = &mut rig.app.song.channels[1].lanes[0].clips[0];
+    clip.file.sample.as_mut().unwrap().file.edit = Some(plan.clone());
+    rig.app.slots.audio_editor.editor.tools.picked = Some(5);
+    frames(&mut rig, 4);
+    picture(&mut rig, "app_audio_repeat");
+    let grid = rig
+        .ctx
+        .read_response(egui::Id::new("audio_editor").with("grid"));
+    let low = grid.expect("drawn").rect.bottom() - 0.5 * u;
+    let place = plan.places()[5];
+    let from = egui::pos2(x(home, place.0) + 0.4 * u, low);
+    let steps = rig.app.history.steps();
+    rig.press(from);
+    let long = x(home, place.1) - x(home, place.0);
+    for k in 1..=16 {
+        rig.drag_to(from + vec2(0.75 * long * k as f32 / 16.0, 0.0));
+    }
+    picture(&mut rig, "app_audio_repeat_slid");
+    rig.release(from + vec2(0.75 * long, 0.0));
+    frames(&mut rig, 3);
+    let part = edit(&rig).slices[5].part;
+    // All of the way but what it takes to tell a slide from a tap.
+    assert!(part > 0.5 && part < 1.0, "{part}");
+    assert_eq!(rig.app.history.steps(), steps + 1);
+    // The knob does the same, where the number of slices was.
+    let knobs = egui::Id::new("audio_editor").with(("knobs", 4usize));
+    turn(&mut rig, knobs.with("PART"), 60.0);
+    assert!(edit(&rig).slices[5].part > part + 0.05);
+}

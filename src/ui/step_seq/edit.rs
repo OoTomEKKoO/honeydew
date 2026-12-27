@@ -103,27 +103,67 @@ pub fn most_swing(sig: TimeSig) -> f64 {
     ((0.5 * step - 1.0 / f64::from(PPQ)) / 0.125).clamp(0.0, 1.0)
 }
 
-/// Row `pad` swings by `amount` (at most [`most_swing`]) instead of `was`: its hits on the odd steps move by the
-/// difference, so that what they were off the grid by hand stays. Its later hits have it too ([`Clip::pad_swing`]).
-pub fn set_pad_swing(clip: &mut Clip, pad: u8, was: f64, amount: f64, sig: TimeSig) {
-    let amount = amount.clamp(0.0, most_swing(sig));
-    let late = |amount: f64| (0.125 * amount * f64::from(PPQ)).round() as i64;
-    let by = late(amount) - late(was.min(most_swing(sig)));
+/// How late a swing of `amount` plays a hit, in ticks.
+fn late(amount: f64) -> i64 {
+    (0.125 * amount * f64::from(PPQ)).round() as i64
+}
+
+/// Moves the hits of row `pad` in place: `to` gets a hit's step and how many ticks it is off it, and says the new ones.
+fn shift(clip: &mut Clip, pad: u8, sig: TimeSig, to: impl Fn(usize, i64) -> i64) {
     for e in &mut clip.events {
         if let Some((p, step)) = cell_of(e, sig)
             && p == pad
-            && step % 2 == 1
         {
-            let to = i64::from(e.pos()) + by;
+            let start = i64::from(sig.step_start(step));
+            let off = i64::from(e.pos()) - start;
             // Never out of its step.
             let (first, last) = step_span(step, sig);
-            *e = with_pos(*e, to.clamp(first, last) as u32);
+            *e = with_pos(*e, (start + to(step, off)).clamp(first, last) as u32);
         }
     }
     clip.events.sort_by_key(Event::pos);
+}
+
+/// Row `pad` swings by `amount` (at most [`most_swing`]) instead of `was`: every other one of its hits
+/// ([`Clip::swing_grain`]) moves by the difference, so that what it was off the grid by hand stays. Its later hits have
+/// it too ([`Clip::pad_swing`]).
+pub fn set_pad_swing(clip: &mut Clip, pad: u8, was: f64, amount: f64, sig: TimeSig) {
+    let amount = amount.clamp(0.0, most_swing(sig));
+    let grain = clip.swing_grain(pad, sig.steps_per_beat());
+    let had = late(was.min(most_swing(sig)));
+    shift(clip, pad, sig, |step, off| {
+        if step % (2 * grain) != grain {
+            return off;
+        }
+        // Songs from before the wider grids have a swing on such rows that never moved them.
+        let has = grain == 1 || (off - had).abs() < off.abs();
+        off - if has { had } else { 0 } + late(amount)
+    });
     clip.file.pad_swings.retain(|s| s.0 != pad);
     clip.file.pad_swings.push((pad, amount as f32));
     clip.file.pad_swings.sort_by_key(|s| s.0);
+}
+
+/// After an edit of row `pad`, whose swing moved every other hit on a grid of `was` steps before: if it plays another
+/// grid now, the swing goes over to that one.
+pub fn settle_swing(clip: &mut Clip, pad: u8, was: usize, sig: TimeSig) {
+    let grain = clip.swing_grain(pad, sig.steps_per_beat());
+    let own = clip.file.pad_swings.iter().find(|s| s.0 == pad);
+    let Some(late) = own.map(|s| late(f64::from(s.1))).filter(|&l| l > 0) else {
+        return;
+    };
+    // An edit puts a hit on an off step late by itself, whatever the row's grid is.
+    if grain == was && grain == 1 {
+        return;
+    }
+    shift(clip, pad, sig, |step, off| {
+        let has = (off - late).abs() < off.abs();
+        match step % (2 * grain) == grain {
+            true if !has => off + late,
+            false if has => off - late,
+            _ => off,
+        }
+    });
 }
 
 /// Removes every hit of `pad` inside `step`, or, when there is none, adds one a step long with `velocity` and `pan`

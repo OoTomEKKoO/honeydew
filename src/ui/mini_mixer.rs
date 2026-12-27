@@ -51,8 +51,9 @@ pub const OPEN_W: f32 = 5.2;
 /// The track's colour bar at the head's left edge, and a group member's bracket before it.
 const BAR_W: f32 = 0.16;
 /// A track group's members' bracket bar width and its closing cap's width.
-const BRACKET_W: f32 = 0.12;
-const BRACKET_CAP: f32 = 0.6;
+const BRACKET_W: f32 = 0.32;
+/// The frame's foot under the last member.
+const BRACKET_FOOT: f32 = 0.16;
 /// The two lines of an open head are at most this tall together: on a taller row they stay together at its middle.
 const LINES_H: f32 = 2.7;
 /// The upper line's share of them.
@@ -220,7 +221,7 @@ pub fn show(
         };
         let bar_x = rect.left()
             + match row.group {
-                GroupRole::Member { .. } => m.u(BRACKET_W + 0.04),
+                GroupRole::Member { .. } => m.u(BRACKET_W),
                 _ => 0.0,
             };
         let bar = Rect::from_x_y_ranges(bar_x..=bar_x + m.u(BAR_W), rect.y_range());
@@ -271,28 +272,56 @@ pub fn show(
             }
             painter.rect_filled(bar, 0.0, ink);
         }
-        // A track group (Tag 15): a member's row under its bracket.
+        if kind != RowKind::Sub {
+            // A plate of the housing's metal: its grain, the light on its upper edge, the joint to the next one.
+            gear::grain(&painter, rect);
+            let x = egui::Rangef::new(bar.right(), rect.right());
+            gear::sheen(
+                &painter,
+                x,
+                rect.top(),
+                0.6 * m.t(),
+                if is_current { 110 } else { 70 },
+            );
+            let foot = rect.with_min_y(rect.bottom() - 0.7 * m.t());
+            painter.rect_filled(foot, 0.0, gear::shade(cx, -0.62));
+        }
+        // A track group (Tag 15): its header's plate goes on beside its members and under the last one, one frame they sit
+        // in; a fine line of the group's colour is let into it (owner, 27.12.: no second colour bar).
         if let GroupRole::Member { last } = row.group {
             let group_ink = channel_color(row.group_hue, cx.theme).to_color32();
-            let bracket = Rect::from_x_y_ranges(
+            let tail = last
+                && (rows.iter().filter(|r| r.0.channel == row.channel))
+                    .map(|r| r.0.lane)
+                    .max()
+                    == Some(row.lane);
+            let metal = gear::shade(cx, 0.03);
+            let edge = gear::shade(cx, -0.6);
+            let side = Rect::from_x_y_ranges(
                 rect.left()..=rect.left() + m.u(BRACKET_W),
-                rect.top()..=rect.bottom() + 1.0 / m.ppp(),
+                rect.top() - 1.0 / m.ppp()..=rect.bottom() + 1.0 / m.ppp(),
             );
-            painter.rect_filled(bracket, 0.0, group_ink);
-            let tail = (rows.iter().filter(|r| r.0.channel == row.channel))
-                .map(|r| r.0.lane)
-                .max()
-                == Some(row.lane);
-            if last && tail {
-                let cap = Rect::from_x_y_ranges(
-                    rect.left()..=rect.left() + m.u(BRACKET_CAP),
-                    rect.bottom() - m.u(BRACKET_W / 2.0)..=rect.bottom(),
-                );
-                painter.rect_filled(cap, 0.0, group_ink);
+            let foot = rect.with_min_y(rect.bottom() - m.u(BRACKET_FOOT));
+            painter.rect_filled(side, 0.0, metal);
+            if tail {
+                painter.rect_filled(foot, 0.0, metal);
+                let lip = foot.with_min_x(side.right());
+                painter.rect_filled(lip.with_max_y(lip.top() + 0.5 * m.t()), 0.0, edge);
             }
+            let inner = side.with_min_x(side.right() - 0.5 * m.t());
+            let end = if tail { foot.top() } else { side.bottom() };
+            painter.rect_filled(inner.with_max_y(end), 0.0, edge);
+            let slot = Rect::from_center_size(side.center(), vec2(m.u(0.08), side.height()));
+            let slot = if tail { slot.with_max_y(end) } else { slot };
+            painter.rect_filled(slot, 0.0, gear::mix(edge, group_ink, 0.8));
         }
+        // All a member's row holds stands in its own plate, beside the frame.
+        let rect = match row.group {
+            GroupRole::Member { .. } => rect.with_min_x(rect.left() + m.u(BRACKET_W)),
+            _ => rect,
+        };
         // The open head's place, whatever the column shows of it yet.
-        let head = Rect::from_min_size(rect.min, vec2(m.u(OPEN_W), rect.height()));
+        let head = rect.with_max_x(col.left + m.u(OPEN_W));
         let (upper, _) = lines(head, m);
         let placed = parts(kind, head, row.collapsed, m);
         let ch = &song.channels[row.channel];
@@ -303,7 +332,7 @@ pub fn show(
             let lane = &ch.lanes[row.lane];
             let closed = rect
                 .with_min_x(bar.right())
-                .with_max_x(rect.left() + m.u(CELL_W));
+                .with_max_x(col.left + m.u(CELL_W));
             let thin = row.collapsed;
             // Closed, the name of what it moves stands under its sign.
             let foot = if thin { 0.0 } else { m.u(0.5) };
@@ -349,7 +378,7 @@ pub fn show(
             // The icon, on its way from the middle of the closed cell to the head of the name's line.
             let closed = rect
                 .with_min_x(bar.right())
-                .with_max_x(rect.left() + m.u(CELL_W));
+                .with_max_x(col.left + m.u(CELL_W));
             let thin = row.collapsed;
             let foot = if thin { 0.0 } else { m.u(0.44) };
             let closed_at = closed.center() - vec2(0.0, foot / 2.0);
@@ -392,7 +421,9 @@ pub fn show(
                         egui::Vec2::ZERO,
                     ),
                 };
-                painter.add(fold_arrow(at, folded, ink, m));
+                let seat = Rect::from_center_size(at.center(), vec2(m.u(0.72), m.u(0.72)));
+                gear::glass(&painter, cx, seat, m.u(0.16));
+                painter.add(fold_arrow(at, folded, gear::ink(cx, 0.92), m));
             }
             if col.multitrack && row.armed {
                 let (center, radius) = armed_dot(cell, m);
@@ -684,7 +715,7 @@ fn strip(
     }
 }
 
-/// The sign of an automation lane (owner: seen at a glance): a small dark window with a lit curve between two studs, as the
+/// The sign of an automation lane (owner: seen at a glance): a small dark window with a lit curve, as the
 /// lane's clips show theirs.
 fn lane_sign(painter: &egui::Painter, cx: &UiCtx, r: Rect, ink: Color32, on: bool) {
     let m = cx.m;
@@ -715,11 +746,7 @@ fn lane_sign(painter: &egui::Painter, cx: &UiCtx, r: Rect, ink: Color32, on: boo
         painter.rect_filled(bar, 0.0, ink.gamma_multiply(0.42));
     }
     let line: Vec<_> = (0..=16).map(|i| at(i as f32 / 16.0)).collect();
-    painter.add(Shape::line(line, Stroke::new(m.u(0.09), light)));
-    for x in [0.0, 1.0] {
-        painter.circle_filled(at(x), m.u(0.13), gear::shade(cx, -0.6));
-        painter.circle_filled(at(x), m.u(0.1), light);
-    }
+    painter.add(Shape::line(line, Stroke::new(m.u(0.06), light)));
 }
 
 /// Where an open automation lane's sign and its two lines of text stand: over its slider, or without one in the middle of the

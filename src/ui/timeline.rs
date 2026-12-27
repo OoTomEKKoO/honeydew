@@ -453,6 +453,48 @@ fn paint_cap(
     use widgets::gear;
     let (m, none) = (cx.m, egui::Stroke::NONE);
     let t = m.t();
+    let lift = if held { 0.12 } else { 0.0 };
+    let shade = |k: f32| gear::shade(cx, k + lift).gamma_multiply(a);
+    let dark = |k: f32| Color32::from_black_alpha((k * a) as u8);
+    match gear::VARIANT.get()[1] {
+        // The runner of a slide rule: a clear window in a thin metal frame, the line going through it.
+        1 => {
+            let r = Rect::from_x_y_ranges(x - 1.15 * w..=x + 1.15 * w, top..=foot);
+            let round = m.u(0.12);
+            painter.rect_filled(r.expand(0.7 * t), round + 0.7 * t, dark(70.0));
+            let glass = Color32::from_white_alpha((26.0 * a) as u8);
+            painter.rect_filled(r, round, glass);
+            let line = egui::Stroke::new(1.5 * t, shade(0.42));
+            painter.rect_stroke(r, round, line, egui::StrokeKind::Inside);
+            for (from, to, k) in [
+                (top, top + 0.17 * (foot - top), 0.55),
+                (foot - 0.12 * (foot - top), foot, 0.3),
+            ] {
+                let bar = Rect::from_x_y_ranges(r.x_range(), from..=to);
+                gear::slab(
+                    painter,
+                    bar,
+                    round.min(0.5 * bar.height()),
+                    shade(k),
+                    shade(k - 0.2),
+                );
+            }
+            let rod = Rect::from_x_y_ranges(x - 0.5 * t..=x + 0.5 * t, top..=foot);
+            painter.rect_filled(rod, 0.0, light.gamma_multiply(a));
+            return;
+        }
+        // The rod itself grows into a slim, round grip.
+        2 => {
+            let r = Rect::from_x_y_ranges(x - 0.42 * w..=x + 0.42 * w, top..=foot + m.u(0.04));
+            let round = 0.5 * r.width();
+            painter.rect_filled(r.expand(0.8 * t), round + 0.8 * t, dark(80.0));
+            gear::slab(painter, r, round, shade(0.62), shade(0.2));
+            let face = r.shrink(0.3 * r.width());
+            gear::slab(painter, face, 0.5 * face.width(), shade(0.3), shade(0.5));
+            return;
+        }
+        _ => {}
+    }
     let cut = m.u(0.07);
     let points = |d: f32| {
         vec![
@@ -473,7 +515,6 @@ fn paint_cap(
     let edge = gear::shade(cx, -0.7).gamma_multiply(a);
     painter.add(Shape::convex_polygon(points(0.25 * t), edge, none));
     // Lit from above: every corner has the tone of its height.
-    let lift = if held { 0.12 } else { 0.0 };
     let tone = |y: f32| {
         let k = ((y - top) / (foot - top).max(1.0)).clamp(0.0, 1.0);
         gear::shade(cx, 0.5 + lift - 0.52 * k).gamma_multiply(a)

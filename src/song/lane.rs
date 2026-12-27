@@ -289,6 +289,22 @@ impl Clip {
             .copied()
     }
 
+    /// How many steps (of `per_beat` a beat) apart the hits stand that pad `pad`'s swing moves every other one of: 1 where
+    /// the row has a hit on an off step, else the finest grid it does play off the beat of. So a kick or a hat that only
+    /// plays eighths swings its eighths. 1 for a row with nothing that could swing.
+    pub fn swing_grain(&self, pad: u8, per_beat: u32) -> usize {
+        let step = |e: &Event| (f64::from(e.pos()) * f64::from(per_beat) / f64::from(PPQ)).round();
+        let mine = |e: &&Event| matches!(**e, Event::Drum { pad: p, .. } if p == pad);
+        let steps: Vec<usize> = (self.events.iter().filter(mine))
+            .map(|e| step(e) as usize)
+            .collect();
+        let grains = std::iter::successors(Some(1), |g| Some(g * 2));
+        grains
+            .take_while(|&g| g == 1 || (per_beat as usize).is_multiple_of(2 * g))
+            .find(|&g| steps.iter().any(|s| s % (2 * g) == g))
+            .unwrap_or(1)
+    }
+
     /// Drum pad `pad`'s swing: its own, else `lane`'s ([`Lane::swing`]); within 0…1, 0 for a NaN.
     pub fn pad_swing(&self, pad: u8, lane: f64) -> f64 {
         let own = self.file.pad_swings.iter().find(|s| s.0 == pad);

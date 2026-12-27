@@ -204,6 +204,7 @@ impl HoneydewApp {
                 | Ctl::SliceRepeat
                 | Ctl::SliceDecay
                 | Ctl::SliceFade
+                | Ctl::SlicePart
         );
         if !ours {
             return false;

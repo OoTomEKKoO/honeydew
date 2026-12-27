@@ -439,18 +439,8 @@ fn curve_bed(
         let bar = Rect::from_x_y_ranges(x - 0.32 * step..=x + 0.32 * step, y..=value.bottom());
         painter.rect_filled(bar, 0.16 * step, color.gamma_multiply(0.26));
     }
-    let groove = Stroke::new(3.6 * m.t(), Color32::from_black_alpha(120));
+    let groove = Stroke::new(2.6 * m.t(), Color32::from_black_alpha(95));
     painter.add(egui::Shape::line(line, groove));
-}
-
-/// A point of the curve in the app's look: a stud with the light on its upper left, in a dark ring.
-fn stud(painter: &Painter, cx: &UiCtx, at: Pos2, r: f32, ink: Color32) {
-    painter.circle_filled(at, r + 0.8 * cx.m.t(), Color32::from_black_alpha(150));
-    painter.circle_filled(at, r, gear::mix(ink, Color32::BLACK, 0.22));
-    let shine = at - eframe::egui::Vec2::splat(0.16 * r);
-    painter.circle_filled(shine, 0.74 * r, ink);
-    let spark = at - eframe::egui::Vec2::splat(0.34 * r);
-    painter.circle_filled(spark, 0.3 * r, gear::mix(ink, Color32::WHITE, 0.5));
 }
 
 impl AutomationEditor {
@@ -1327,7 +1317,7 @@ impl AutomationEditor {
         if styled {
             curve_bed(&gp, cx, (grid, value), pts, at, color);
         }
-        let line_w = if styled { 1.7 * m.t() } else { LINE_PX * px };
+        let line_w = if styled { 1.2 * m.t() } else { LINE_PX * px };
         let stroke = |on: bool| Stroke::new(line_w, if on { text } else { color });
         for (i, w) in pts.windows(2).enumerate() {
             let (a, z, s) = (at(&w[0]), at(&w[1]), w[0].shape);
@@ -1348,12 +1338,21 @@ impl AutomationEditor {
         self.anims.retain(|a| pop_in(ANIM_RATE, now - a.2) > 0.0);
         let mut moving = !self.anims.is_empty();
         let r = m.u(POINT_R);
-        for (q, &s) in pts.iter().zip(sel) {
+        for (i, (q, &s)) in pts.iter().zip(sel).enumerate() {
             let p = at(q);
+            // Close together they are smaller, so that a drawn curve stays a curve.
+            let near = |j: Option<usize>| {
+                (j.and_then(|j| pts.get(j))).map_or(f32::MAX, |n| at(n).distance(p))
+            };
+            let room = near(i.checked_sub(1)).min(near(Some(i + 1)));
+            let r = match styled && !s {
+                true => r * (room / (2.6 * r)).clamp(0.45, 1.0),
+                false => r,
+            };
             if (grid.left() - r..=grid.right() + r).contains(&p.x) {
                 let (r, ink) = (r * self.scale(q, s, now), if s { text } else { color });
                 match styled {
-                    true => stud(&gp, cx, p, r, ink),
+                    true => gear::grip(&gp, cx, p, r, s.then_some(color)),
                     false => {
                         gp.circle_filled(p, r, ink);
                     }
@@ -1395,9 +1394,19 @@ impl AutomationEditor {
         }
 
         // The value axis: `background`, ticks and labels in the channel colour.
-        // In the app's look a metal plate with the scale engraved: the marks at its right edge, each value beside its own.
+        // In the app's look a dark strip, a little lighter than the grid and parted from it by an edge of the housing the
+        // marks stand on (owner, 27.12.).
         match styled {
-            true => gear::front(&painter, cx, f.column, 0.0),
+            true => {
+                painter.rect_filled(f.column, 0.0, gear::shade(cx, -0.34));
+                let edge = f.column.with_min_x(f.column.right() - m.u(0.07));
+                painter.rect_filled(
+                    edge.translate(vec2(m.t() * 0.5, 0.0)),
+                    0.0,
+                    gear::shade(cx, -0.7),
+                );
+                painter.rect_filled(edge, 0.0, gear::shade(cx, 0.16));
+            }
             false => {
                 painter.rect_filled(f.axis, 0.0, bg);
             }
@@ -1405,8 +1414,7 @@ impl AutomationEditor {
         let notch = |y: f32, w: f32, strong: bool| {
             let x = Rangef::new(f.column.right() - m.u(w), f.column.right() - m.u(0.06));
             let ink = gear::ink(cx, if strong { 0.85 } else { 0.4 });
-            hline(&painter, x, y + 1.5 * px, 1.0, gear::shade(cx, -0.6), m);
-            hline(&painter, x, y, if strong { 2.0 } else { 1.0 }, ink, m);
+            hline(&painter, x, y, if strong { 1.5 } else { 1.0 }, ink, m);
         };
         // In the target's units ([`Target::axis_text`]): the value at each tick's fraction of the range, fitted from
         // FontSize 1 down to 6 pt, then truncated keeping 5 tail characters. A discrete target with no more steps than

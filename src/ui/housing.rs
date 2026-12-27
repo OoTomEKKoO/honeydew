@@ -18,7 +18,7 @@ use crate::ui::timeline::RangeRuler;
 use crate::ui::widgets::{SnapTouch, gear, snap_touch};
 
 /// The frame's sides and its rim over the window, the outer and the inner corners, in U.
-const SIDE: f32 = 0.11;
+const SIDE: f32 = 0.15;
 pub(crate) const RIM: f32 = 0.24;
 const OUTER: f32 = 0.42;
 const INNER: f32 = 0.26;

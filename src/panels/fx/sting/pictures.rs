@@ -4,6 +4,8 @@
 
 use honeydew_audio::transistor_bass as voice;
 
+use eframe::egui::{Painter, Pos2, lerp};
+
 use super::*;
 
 /// How many points a curve has.
@@ -73,18 +75,49 @@ fn row(
             gear::ink(cx, 0.35)
         };
         for values in &picture.curves {
-            gear::curve(painter, cx, body, values, picture.floor, color, !on);
+            drawing(painter, cx, body, values, picture.floor, color, on);
         }
         if on {
-            let edge = Stroke::new(m.t() * 0.6, picture.color.gamma_multiply(0.8));
-            painter.rect_stroke(r, m.u(0.24), edge, StrokeKind::Inside);
-            let light = Rect::from_center_size(
-                pos2(r.center().x, r.bottom() - m.u(0.05)),
-                vec2(m.u(1.0), m.u(0.1)),
-            );
-            painter.rect_filled(light, m.u(0.05), picture.color);
+            // The housing's metal round the chosen one, as round the chosen clip.
+            let w = m.u(0.07);
+            gear::rim(painter, cx, r.shrink(w), m.u(0.16), w);
         }
     }
+}
+
+/// `values` over `area` in the app's one way to show a curve: fine bars from its `floor`, and along their ends the curve, a
+/// fine lit line; paler on a picture that is not the chosen one.
+fn drawing(
+    painter: &Painter,
+    cx: &UiCtx,
+    area: Rect,
+    values: &[f32],
+    floor: f32,
+    color: Color32,
+    on: bool,
+) {
+    let m = cx.m;
+    let y = |v: f32| lerp(area.bottom()..=area.top(), v.clamp(0.0, 1.0));
+    let last = values.len().saturating_sub(1).max(1) as f32;
+    let at = |i: usize| pos2(area.left() + area.width() * i as f32 / last, y(values[i]));
+    let line: Vec<Pos2> = (0..values.len()).map(at).collect();
+    let step = m.u(gear::WAVE_STEP);
+    let n = (area.width() / step).floor().max(1.0) as usize;
+    let step = area.width() / n as f32;
+    let strength = if on { 1.0 } else { 0.6 };
+    for k in 0..n {
+        let x = (k as f32 + 0.5) / n as f32;
+        let v = values[(x * last).round() as usize];
+        let (a, b) = (y(v), y(floor));
+        let mid = area.left() + (k as f32 + 0.5) * step;
+        let bar = Rect::from_x_y_ranges(mid - 0.3 * step..=mid + 0.3 * step, a.min(b)..=a.max(b));
+        painter.rect_filled(bar, 0.0, color.gamma_multiply(0.3 * strength));
+    }
+    painter.add(gear::wire(
+        line,
+        1.2 * m.t(),
+        color.gamma_multiply(strength),
+    ));
 }
 
 /// The filter's gain at `x` (0 … 1 is 20 Hz … 20 kHz) as a height, for the filter type, the cutoff and the resonance.
@@ -138,7 +171,7 @@ fn lfo(params: &[f32], bank: usize, color: Color32) -> Picture {
 }
 
 /// The share of the envelope's picture before the note starts.
-const RUN_UP: f32 = 0.08;
+const RUN_UP: f32 = 0.05;
 
 /// The envelope `fine` (evenly spaced in time) as its picture shows it: a short flat run-up, so that the rise stands clear
 /// of the window's edge, and then a time line that is wide at the start and closes up towards the end, so that an attack

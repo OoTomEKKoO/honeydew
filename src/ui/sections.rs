@@ -229,7 +229,14 @@ impl PartsRow {
     ) {
         let m = cx.m;
         let painter = ui.painter_at(strip);
-        painter.rect_filled(strip, 0.0, gear::shade(cx, -0.5));
+        let trough = match crate::ui::sheet::styled(cx) {
+            true => gear::milled_row(&painter, cx, strip),
+            false => {
+                painter.rect_filled(strip, 0.0, gear::shade(cx, -0.5));
+                strip
+            }
+        };
+        let painter = painter.with_clip_rect(painter.clip_rect().intersect(trough));
         if sections.is_empty() && !self.named {
             let room = strip.shrink2(vec2(m.u(0.25), 0.0));
             let quiet = gear::ink(cx, 0.35);
@@ -258,7 +265,7 @@ impl PartsRow {
             }
             let color = channel_color(s.hue, cx.theme).to_color32();
             let field =
-                Rect::from_x_y_ranges(x, strip.y_range()).shrink2(vec2(m.u(0.035), m.u(0.07)));
+                Rect::from_x_y_ranges(x, trough.y_range()).shrink2(vec2(m.u(0.035), m.u(0.04)));
             if !field.is_positive() {
                 continue;
             }

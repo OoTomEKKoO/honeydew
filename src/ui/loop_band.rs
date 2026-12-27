@@ -150,7 +150,14 @@ impl LoopBand {
     fn paint(&self, ui: &Ui, row: &BandRow, range: Option<TimeRange>, cx: &UiCtx) {
         let m = cx.m;
         let painter = ui.painter_at(row.rect);
-        painter.rect_filled(row.rect, 0.0, gear::shade(cx, -0.5));
+        let trough = match crate::ui::sheet::styled(cx) {
+            true => gear::milled_row(&painter, cx, row.rect),
+            false => {
+                painter.rect_filled(row.rect, 0.0, gear::shade(cx, -0.5));
+                row.rect
+            }
+        };
+        let painter = painter.with_clip_rect(painter.clip_rect().intersect(trough));
         let Some(r) = range else {
             if !row.named {
                 let room = row.rect.shrink2(vec2(m.u(0.25), 0.0));
@@ -161,7 +168,7 @@ impl LoopBand {
         };
         let (x0, x1) = (row.axis.x(r.start.into()), row.axis.x(r.end.into()));
         // A loop that goes on past the view runs to its very edge: the ends lie outside, clipped.
-        let bar = Rect::from_x_y_ranges(x0..=x1.max(x0 + m.u(0.2)), row.rect.y_range())
+        let bar = Rect::from_x_y_ranges(x0..=x1.max(x0 + m.u(0.2)), trough.y_range())
             .shrink2(vec2(0.0, m.u(0.05)));
         let round = m.u(0.1);
         let held = |part| self.press.is_some_and(|p| p.moved && p.part == part);
@@ -176,7 +183,11 @@ impl LoopBand {
             let grip = Rect::from_min_size(pos2(x, bar.top()), vec2(w, bar.height()));
             let tone = if held(part) { 0.3 } else { 0.0 };
             let face = gear::mix(row.ink, Color32::WHITE, tone);
-            painter.rect_filled(grip, round, face);
+            let (up, down) = (
+                gear::mix(face, Color32::WHITE, 0.12),
+                gear::mix(face, Color32::BLACK, 0.16),
+            );
+            gear::slab(&painter, grip, round, up, down);
             if w < m.u(0.3) {
                 continue;
             }

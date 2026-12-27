@@ -5258,3 +5258,38 @@ fn a_row_has_a_swing_of_its_own() {
     edit::delete_row(&mut lanes, 0);
     assert_eq!(rows(&lanes), [0]);
 }
+
+/// A row that only plays eighths swings them, and goes over to its sixteenths and back as they come and go (owner, 27.12.:
+/// the swing did nothing on such a row).
+#[test]
+fn a_rows_swing_moves_the_grid_the_row_plays() {
+    use crate::song::{Clip, TimeSig};
+    let sig = TimeSig::default();
+    let mut lane = crate::song::Lane::new(LaneKind::Drums);
+    let mut clip = lane.add_clip(0, 4.0).clone();
+    let ticks = |clip: &Clip| clip.events.iter().map(Event::pos).collect::<Vec<_>>();
+    let toggle = |clip: &mut Clip, step: usize| {
+        let was = clip.swing_grain(0, 4);
+        edit::toggle(clip, 0, step, 100, 128, (sig, clip.pad_swing(0, 0.0)));
+        edit::settle_swing(clip, 0, was, sig);
+    };
+    for step in [0, 2, 4, 6] {
+        toggle(&mut clip, step);
+    }
+    assert_eq!(ticks(&clip), [0, 64, 128, 192]);
+    edit::set_pad_swing(&mut clip, 0, 0.0, 0.5, sig);
+    assert_eq!(ticks(&clip), [0, 72, 128, 200]);
+    // A new eighth is late too, a sixteenth takes the swing over, and without it the eighths have it again.
+    toggle(&mut clip, 10);
+    assert_eq!(ticks(&clip), [0, 72, 128, 200, 328]);
+    toggle(&mut clip, 3);
+    assert_eq!(ticks(&clip), [0, 64, 104, 128, 192, 320]);
+    toggle(&mut clip, 3);
+    assert_eq!(ticks(&clip), [0, 72, 128, 200, 328]);
+    edit::set_pad_swing(&mut clip, 0, 0.5, 0.0, sig);
+    assert_eq!(ticks(&clip), [0, 64, 128, 192, 320]);
+    // Only on the beat nothing swings.
+    clip.events.retain(|e| e.pos() % 128 == 0);
+    edit::set_pad_swing(&mut clip, 0, 0.0, 1.0, sig);
+    assert_eq!(ticks(&clip), [0, 128]);
+}

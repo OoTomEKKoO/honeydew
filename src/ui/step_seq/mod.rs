@@ -698,6 +698,8 @@ struct RowLook<'a> {
     d: usize,
     /// The keys of the even and the odd beats, and those past the loop.
     shades: [Color32; 3],
+    /// The metal of the post at a row's own end, its top and its foot.
+    post: [Color32; 2],
     bg: Color32,
     text: Color32,
     /// Each row's colour ([`lane_rgba`]).
@@ -1265,6 +1267,7 @@ impl StepSeqView {
             }),
             d,
             shades: [0.02, 0.1, -0.3].map(|t| gear::pane(cx, t)),
+            post: [0.7, 0.3].map(|t| gear::shade(cx, t)),
             bg,
             text,
             inks: (0..rows).map(|row| lane_rgba(pads, row, color)).collect(),
@@ -1597,6 +1600,19 @@ impl StepSeqView {
             } else {
                 look.shades[2]
             };
+            let own = (look.cycles.iter())
+                .find(|c| usize::from(c.0) == row)
+                .map(|c| c.1)
+                .filter(|&len| {
+                    step >= len && (step as f64) < look.visible_steps.max(look.loop_steps)
+                });
+            // Where the row (or the whole pattern) plays again what stands before: its keys are sunk into the plate.
+            let beyond = step as f64 >= look.loop_steps && (step as f64) < look.visible_steps;
+            let echo = own.is_some() || beyond;
+            let shade = match own {
+                Some(_) => gear::mix(shade, look.bg, 0.62),
+                None => shade,
+            };
             // A flat key of the grid: a little apart from its neighbours, its upper edge lit.
             let round = (cell.width().min(cell.height()) * 0.12).min(2.0 * look.t);
             let key = cell.shrink((0.35 * look.t).min(cell.width() * 0.05));
@@ -1611,20 +1627,26 @@ impl StepSeqView {
                 key.min + vec2(round, 0.0),
                 vec2(key.width() - 2.0 * round, look.t * 0.3),
             );
-            painter.rect_filled(edge, 0.0, look.text.gamma_multiply(0.09));
-            let own = (look.cycles.iter())
-                .find(|c| usize::from(c.0) == row)
-                .map(|c| c.1)
-                .filter(|&len| {
-                    step >= len && (step as f64) < look.visible_steps.max(look.loop_steps)
-                });
-            // A repeat of the loop (the clip is longer than its pattern) is paler too.
-            let beyond = step as f64 >= look.loop_steps && (step as f64) < look.visible_steps;
-            if own.is_some_and(|len| step % len == 0) {
-                // Where the pad's cycle starts over: a line that reads on the pale cells.
-                let line =
-                    Rect::from_x_y_ranges(cell.left()..=cell.left() + 3.0 / l.ppp, cell.y_range());
-                painter.rect_filled(line, 0.0, Color32::from_gray(230));
+            match echo {
+                true => {
+                    let under = Rect::from_min_size(key.min, vec2(key.width(), 0.9 * look.t));
+                    painter.rect_filled(under, round, Color32::from_black_alpha(90));
+                }
+                false => {
+                    painter.rect_filled(edge, 0.0, look.text.gamma_multiply(0.09));
+                }
+            }
+            if let Some(len) = own.filter(|len| step % len == 0) {
+                // A post of the housing's metal stands where the row ends; a short one wherever it starts over again.
+                let (w, h) = match step == len {
+                    true => (2.4 * look.t, 0.94),
+                    false => (1.4 * look.t, 0.4),
+                };
+                let at = pos2(cell.left() - 0.5 / l.ppp, cell.center().y);
+                let post = Rect::from_center_size(at, vec2(w, h * cell.height()));
+                let seat = post.expand(0.5 * look.t);
+                painter.rect_filled(seat, 0.5 * seat.width(), Color32::from_black_alpha(150));
+                gear::slab(painter, post, 0.5 * w, look.post[0], look.post[1]);
             }
             let at = (row as u8, step);
             let Some(&&e) = look.hits.get(&at) else {
@@ -1644,14 +1666,16 @@ impl StepSeqView {
                 }
                 false => lit_hit(look.bg, color.to_color32(), look.prop, value),
             };
-            // A repeat of the pad's cycle is the same hit, paler.
-            let fill = if own.is_some() || beyond {
-                fill.lerp_to_gamma(shade, 0.55)
-            } else {
-                fill
-            };
             let lit = fill.lerp_to_gamma(look.text, a);
             let sounds = lead && !beyond;
+            if echo && !sounds {
+                // The same hit again: a window in the sunk key, its colour glowing behind it.
+                let hole = hit.shrink(0.5 * look.t);
+                painter.rect_filled(hole, round, gear::mix(look.bg, lit, 0.36));
+                let line = eframe::egui::Stroke::new(0.7 * look.t, gear::mix(look.bg, lit, 0.8));
+                painter.rect_stroke(hole, round, line, eframe::egui::StrokeKind::Inside);
+                continue;
+            }
             if sounds {
                 gear::glow(painter, hit, round, 3.0 * look.t, lit);
             }
@@ -2188,6 +2212,10 @@ impl StepSeqView {
             return;
         };
         let bar = sig.bar_beats();
+        let per_beat = sig.steps_per_beat();
+        let grains: Vec<(u8, usize)> = (clip.file.pad_swings.iter())
+            .map(|s| (s.0, clip.swing_grain(s.0, per_beat)))
+            .collect();
         // The grid shows a pad's cycle repeated and rotated: a tap, a swipe or a graph paint on a column is an edit of the
         // pattern step the column stands for ([`edit::unfold`]), so every repeat follows it.
         let folded = fold_cells(clip, sig, action);
@@ -2347,6 +2375,9 @@ impl StepSeqView {
                 | StepAction::EraseSteps { .. }
                 | StepAction::PasteSteps { .. }
         ) {
+            for (pad, was) in grains {
+                edit::settle_swing(clip, pad, was, sig);
+            }
             clip.fit_loop(bar);
         }
     }

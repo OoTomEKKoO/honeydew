@@ -3178,8 +3178,8 @@ fn automation(
 }
 
 /// The app's look for an automation clip (owner, 27.12.), next to the sound of an audio clip: the same bars, standing on
-/// the content's time, up to the value they have there, and along their tops the curve itself, a lit line in a dark
-/// groove with a small stud at each point that stands clear of its neighbours. A value holds up to the next point, as it
+/// the content's time, up to the value they have there, and along their tops the curve itself, a fine lit line in a dark
+/// groove; its points show in the editor alone. A value holds up to the next point, as it
 /// is played; points close together (a drawn curve's steps) join to one line.
 fn curve(painter: &Painter, cx: &UiCtx, clip: &Clip, area: Rect, axis: TimeAxis, ink: Color32) {
     let m = cx.m;
@@ -3224,7 +3224,6 @@ fn curve(painter: &Painter, cx: &UiCtx, clip: &Clip, area: Rect, axis: TimeAxis,
     let passes =
         ((from - base) / lp).floor().max(0.0) as u64..((to - base) / lp).ceil().max(0.0) as u64;
     let mut line: Vec<Pos2> = Vec::new();
-    let mut studs: Vec<Pos2> = Vec::new();
     for k in passes {
         let at = base + k as f64 * lp;
         let origin = axis.x(at);
@@ -3245,7 +3244,6 @@ fn curve(painter: &Painter, cx: &UiCtx, clip: &Clip, area: Rect, axis: TimeAxis,
         // The line: the value at the pass's start, then each point, with a corner where a value was held.
         line.push(pos2(origin, y(value(0.0))));
         let first = pts.partition_point(|p| at + p.0 < from).saturating_sub(1);
-        let mut old = None;
         for (j, &(pos, v)) in pts.iter().enumerate().skip(first) {
             let x = axis.x(at + pos);
             if x > end + 0.5 || x > hi + axis.beat_w {
@@ -3259,27 +3257,13 @@ fn curve(painter: &Painter, cx: &UiCtx, clip: &Clip, area: Rect, axis: TimeAxis,
                 line.push(pos2(x, y(held)));
             }
             line.push(pos2(x, y(v)));
-            let clear = pts.get(j + 1).is_none_or(|n| n.0 - pos > near) && pos < lp;
-            if clear && old.is_none_or(|o: f32| x - o > m.u(0.4)) {
-                studs.push(pos2(x, y(v)));
-                old = Some(x);
-            }
         }
         line.push(pos2(end, y(value(ticks(end - origin).min(lp)))));
     }
     line.dedup_by(|a, b| a.distance(*b) < 0.25);
-    let groove = Stroke::new(3.6 * t, Color32::from_black_alpha(120));
+    let groove = Stroke::new(2.4 * t, Color32::from_black_alpha(90));
     painter.add(egui::Shape::line(line.clone(), groove));
-    painter.add(egui::Shape::line(line, Stroke::new(1.7 * t, ink)));
-    for at in studs {
-        painter.circle_filled(at, 2.7 * t, Color32::from_black_alpha(150));
-        painter.circle_filled(at, 2.0 * t, ink);
-        painter.circle_filled(
-            at - Vec2::splat(0.5 * t),
-            0.7 * t,
-            Color32::from_white_alpha(120),
-        );
-    }
+    painter.add(egui::Shape::line(line, Stroke::new(1.1 * t, ink)));
 }
 
 /// The light bubbles' label font (the floating buttons', `Undo` and `Redo`): the largest of 8, 7 and 6 pt at which
@@ -4127,14 +4111,6 @@ impl FloatingRow {
         } else if self.view.replace(view).is_some_and(|v| v != view) {
             // A scroll or zoom also ends the gesture's claim on the row: its release shows nothing.
             (self.anchor, self.press) = (None, None);
-        }
-        if (press.is_some() || release.is_some()) && self.second_tap {
-            eprintln!(
-                "DBG {press:?} {release:?} last {:?} sel {sel:?} press {:?} view {:?}",
-                self.last,
-                self.press,
-                self.view == Some(view)
-            );
         }
         if press.is_some_and(|p| !self.drawn.is_some_and(|row| row.contains(p))) {
             self.had = self.drawn.is_some();

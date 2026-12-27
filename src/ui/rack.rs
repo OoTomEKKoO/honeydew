@@ -107,7 +107,7 @@ const SHADOW_ALPHA: f32 = 0.28;
 /// `Add Module`, the SENDS header, a send row and `Add Send`.
 const ROW: f32 = 1.75;
 /// Above the SENDS header.
-const SENDS_GAP: f32 = 0.75;
+const SENDS_GAP: f32 = 0.2;
 /// How much lower `Add Module` sits when there are no cards and no input row.
 const EMPTY_DROP: f32 = 1.0;
 /// The audio-input row above the cards, and its record button.
@@ -2595,11 +2595,19 @@ impl RackPanel {
             self.input(ui, cx, &row, channel, &mut actions);
         }
         let add = f.add_module / ppp;
+        // What the rack ends in: one plate of the housing from here to the window's foot, from side to side. The keys and
+        // the sends are let into it, nothing of them floats (owner, 27.12.).
+        let hole = ui.clip_rect();
+        let foot = Rect::from_x_y_ranges(
+            hole.x_range(),
+            add.top() - m.u(0.06)..=hole.bottom().max(add.bottom()) + m.u(1.0),
+        );
+        widgets::gear::front(ui.painter(), cx, foot, m.u(0.16));
         let id = ui.id().with("add module");
         add_key(
             ui,
             cx,
-            add.expand2(vec2(cx.m.u(0.25), 0.0)),
+            add.expand2(vec2(cx.m.u(0.1), 0.0)),
             id,
             "Add Module",
             ink,
@@ -2893,12 +2901,11 @@ impl RackPanel {
     ) {
         let m = cx.m;
         let ppp = m.ppp();
-        // Everything the section holds stands on one plate in the rack's window, its rows parted by joints.
-        let feet = [Some(f.add), f.midi_add, f.disconnected];
-        let foot = (feet.into_iter().flatten()).fold(f.header.bottom(), |y, r| y.max(r.bottom()));
-        let plate = f.header.with_max_y(foot) / ppp;
-        let plate = plate.expand2(vec2(0.0, m.u(0.08)));
-        widgets::gear::front(ui.painter(), cx, plate, m.u(CARD_CORNER));
+        // It stands on the plate the rack ends in, parted from the key above by a joint.
+        let top = f.header.top() / ppp;
+        let x = f.header.x_range();
+        let x = eframe::egui::Rangef::new(x.min / ppp, x.max / ppp);
+        widgets::gear::joint(ui.painter(), cx, x.shrink(m.u(0.3)), top);
         let text = widgets::gear::engraved(cx, 0.9);
         let header = f.header / ppp;
         let (icon, label) = header.split_left_right_at_x(header.left() + header.width() / 10.0);

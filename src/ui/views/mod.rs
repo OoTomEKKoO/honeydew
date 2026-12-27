@@ -631,11 +631,10 @@ impl Slots {
         }
     }
 
-    /// Folds every editor's block down to its tabs, at once: an editor opens on its grid.
+    /// Folds the blocks of the piano roll and the audio editor down to their tabs, at once: they open on their grid.
     pub(crate) fn fold_blocks(&mut self) {
         self.piano_roll.block.fold();
         self.audio_editor.editor.block.fold();
-        self.drum_editor.fold();
     }
 
     /// How tall the page of `view`'s block stands now, in points.

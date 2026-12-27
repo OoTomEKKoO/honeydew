@@ -2377,6 +2377,13 @@ impl MainScreen {
                 }
             }
         }
+        if self.housed && (regions.keyboard.top() - regions.transport.bottom()).abs() < 2.0 {
+            // The transport plate ends over the keys in a turned-down edge (owner, 27.12.).
+            let theme = cx.theme.bars();
+            let (x, y) = (regions.keyboard.x_range(), regions.transport.bottom());
+            let bars = UiCtx { theme, m: cx.m };
+            widgets::gear::shelf(ui.painter(), &bars, x, y);
+        }
         if shown {
             let rects = wheel_rects(regions.keyboard, cx.m);
             let enabled = input.keyboard.enabled;
@@ -2598,12 +2605,6 @@ impl MainScreen {
             return;
         };
         let row_h = self.row_h(m);
-        eprintln!(
-            "DBG area {} was {was} f {:?} row {at} h {row_h} ch {channel} y {}",
-            area.height(),
-            self.split,
-            self.scroll_y
-        );
         let (top, h) = (at * row_h, tracks[i].rows() * row_h);
         // The song goes on a little behind the editor's round corners (`Split::housed`).
         let room = area.height() - m.u(0.5 + LIFT_GAP);

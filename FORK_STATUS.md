@@ -50,6 +50,11 @@ Arbeitsregeln und die Architektur; diese Datei den Stand. Nach jedem Schritt hie
 
 **Plan Build 8 (27.12. abgestimmt: alles in EINER APK, Optik zuerst als PNG, gebaut wird erst nach „so bauen“; Swing „automatisch passend“; keine Extra-Features, die kommen in Build 9):** (1) Fehler: Punkte 1–5, Absturz (fertig), 22, 23 Swing, 38 Pitch/Reverse-Fenster. (2) Optik, erst als PNG: Punkte 6–14, Playhead-Kopf, Gruppen mit Pfeil, Lane Length und Loop-Steps, Automation-Punkte, Sting-Envelope, SENDS/Add Module, Typ „Wavetable“.
 
+**Stand Build 8 (27.12., Code fertig als Entwurf, Bilder beim Besitzer, noch NICHT gebaut):**
+- Fehler behoben: Absturz im Theme-Editor; Decay 100→96 % ohne Sprung; Reverse + Repeat behält den Anschlag, der wiederholte Teil ist verschiebbar (Balken am Fuß des Slice und Knob PART); eigene Zeile CUT über FADE für die Schnittmarken; Zoom läuft nicht mehr weg; Audio-Editor öffnet auf ganzer Breite; Drum-Editor öffnet auf SAMPLE mit Hüllkurve (Ursache: `fold_blocks` klappte ihn mit zu); Swing je Spur wirkt; tief gestimmte Samples passen ganz ins Fenster.
+- Optik: Rinnen für PARTS und LOOP in einer Metallplatte (`gear::milled_row`), Namen darauf gedruckt; Spurköpfe aus Metall; Gruppen als Rahmen mit feiner Farblinie, Pfeil in Mulde; Automation ohne Punkte in der Timeline, im Editor kleine Metallgriffe (`gear::grip`), Skala dunkel; Kontextmenüs mit Metallrahmen (`gear::pod`); Spurlänge: Metallpfosten, Wiederholungen versenkt; Sting-Bilder mit Balken und Metallrahmen; Add Module + SENDS auf einer Fußplatte; Kante unter den Theme-Reitern und über den Tasten (`gear::shelf`).
+- Noch zu wählen (`gear::VARIANT`, danach entfernen): Kopf der Timeline 0/1, Playhead-Kopf 0/1/2, Automationsgriff 0/1.
+
 ## GEHÄUSE-BUILD 4 (26.12., „so bauen in einer APK“) – ZUERST LESEN
 
 Bilder 88–93 in `prototypes/midi`, alles gebaut. APK: Actions-Lauf 52020436318 (`0f0b056`); Rückmeldung des Besitzers offen.

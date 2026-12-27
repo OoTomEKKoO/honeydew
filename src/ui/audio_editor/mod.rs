@@ -730,7 +730,12 @@ impl AudioEditor {
         let mut f = Frame::new(rect, m);
         // The row of the page's handles, over the sound.
         let row_h = if gear { m.u(rows::ROW) } else { 0.0 };
-        f.value.min.y = (f.value.min.y + row_h).min(f.value.max.y - 1.0);
+        // The slices' cuts have a row of their own over the fades: no grip lies on another.
+        let cuts_h = match gear && Tools::of(self.lane) == Some(Tool::Slice) {
+            true => row_h,
+            false => 0.0,
+        };
+        f.value.min.y = (f.value.min.y + cuts_h + row_h).min(f.value.max.y - 1.0);
         f.axis.min.y = f.value.min.y;
         let sig = song.time_sig;
         let now = ui.input(|i| i.time);
@@ -831,7 +836,9 @@ impl AudioEditor {
                         false => 0.0,
                     }
                 });
-                View::fitted(loop_beats.max(length), f.grid.width(), u, sig)
+                // The sound over the whole width, not the empty rest of a loop that is longer (owner, 27.12.).
+                let all = if length > 0.0 { length } else { loop_beats };
+                View::fitted(all, f.grid.width(), u, sig)
             }
         };
         let mut axes = [geom::axis(view, u, sig, loop_beats, f.grid), Axis::OFF];
@@ -852,13 +859,6 @@ impl AudioEditor {
             finger.down |= touched;
             view = self.fine.step(ui.ctx(), view, finger, at).0;
         }
-        eprintln!(
-            "DBG grid {:?} clip {:?} loop {loop_beats} beat {} fit {:?}",
-            f.grid.x_range(),
-            ui.clip_rect().x_range(),
-            view.beat_w,
-            self.fitting
-        );
         let axis = view.axis(f.grid.left());
         let snap = self.snap.active(auto_grid(view.beat_w, u, sig), sig);
 
@@ -926,7 +926,8 @@ impl AudioEditor {
             if let (Some(source), Some(slot), Some(wave)) = (source, slot, wave) {
                 self.tools.follow(at, tool, &source.data, ui.ctx());
                 let mut edit = self.tools.plan(slot, tool, wave.end());
-                let place = (Scale::new(axis, wave).with(row_h, tempo), &f);
+                let scale = Scale::new(axis, wave).with(row_h, tempo);
+                let place = (scale.with_cuts(cuts_h), &f);
                 let scroller = &mut self.scroller;
                 let waits = self.fine.moving();
                 if let Some(new) =
@@ -936,7 +937,7 @@ impl AudioEditor {
                     out.push(Action::Plan(new));
                 }
                 let shown = self.tools.shown(&edit);
-                self.finger = self.tools.finger(&shown, place.0, m);
+                self.finger = self.tools.finger(&shown, place.0);
                 plan = Some(shown);
             }
         } else {
@@ -959,8 +960,12 @@ impl AudioEditor {
             self.finger = fine::Finger {
                 down: self.fade.is_some(),
                 still: self.fade.filter(|d| !d.armed).and_then(|d| {
-                    let at = fade_handles((&f, row_h), axis, clip, d.now, m)?;
-                    Some(at[usize::from(d.out)].x)
+                    // Where the fade ends: its grip may stand a little inside.
+                    let (start, end) = clip.window()?;
+                    Some(axis.x(match d.out {
+                        false => f64::from(start + d.now.0),
+                        true => f64::from(end.saturating_sub(d.now.1)),
+                    }))
                 }),
             };
             if !taken
@@ -988,7 +993,7 @@ impl AudioEditor {
                 }
                 let shown = self.tools.shown(&edit);
                 if self.tools.touching() {
-                    self.finger = self.tools.finger(&shown, place.0, m);
+                    self.finger = self.tools.finger(&shown, place.0);
                 }
                 sliced = Some(shown);
             }
@@ -1136,11 +1141,16 @@ impl AudioEditor {
             } else {
                 "FADE"
             };
-            rows::paint(&ui.painter_at(f.grid.union(f.column)), cx, &f, name);
+            let painter = ui.painter_at(f.grid.union(f.column));
+            if cuts_h > 0.0 {
+                rows::paint(&painter, cx, &f, 0.0, "CUT");
+            }
+            rows::paint(&painter, cx, &f, cuts_h, name);
         }
         let mut display = None;
         if let (Some(tool), Some(plan), Some(s), Some(w)) = (tool, &plan, source, wave) {
-            let place = (Scale::new(axis, w).with(row_h, tempo), &f);
+            let scale = Scale::new(axis, w).with(row_h, tempo);
+            let place = (scale.with_cuts(cuts_h), &f);
             (self.tools).paint(&gp, cx, tool, plan, place, (s, w), snap, ink);
             display = self.tools.says(plan, place.0, snap, m).filter(|_| gear);
         }
@@ -1166,7 +1176,7 @@ impl AudioEditor {
             self.paint_points(&gp, cx, &f, axis, &shown, max, ink, now);
         }
         if let Some((x, text)) = display {
-            rows::display(&gp, cx, rows::display_rect(&f, x, &text, m), &text);
+            rows::display(&gp, cx, rows::display_rect(&f, cuts_h, x, &text, m), &text);
         }
         let boxing = if let Gesture::Marquee { from, to } = self.gesture {
             let r = Rect::from_two_pos(from, to);
@@ -2092,7 +2102,7 @@ impl AudioEditor {
         ) else {
             return;
         };
-        let row = rows::rect(f, m);
+        let row = rows::rect(f, 0.0, m);
         let key = PointKey::Envelope(0);
         let level = points::points(clip, key);
         let at = |tick: f64| deck::through(&level, tick, f32::from(key.max()));
@@ -2122,7 +2132,7 @@ impl AudioEditor {
         let painter = ui.painter_at(f.grid);
         if let Some(d) = self.fade.filter(|d| d.armed) {
             let said = fade_said(clip, axis, tempo, (d.now, d.curves), d.out);
-            let r = rows::display_rect(f, said.x, &said.text, m);
+            let r = rows::display_rect(f, 0.0, said.x, &said.text, m);
             return rows::display(&painter, cx, r, &said.text);
         }
         let now = ui.input(|i| i.time);
@@ -2133,7 +2143,7 @@ impl AudioEditor {
             self.said = None;
             return;
         }
-        let r = rows::display_rect(f, said.x, &said.text, m);
+        let r = rows::display_rect(f, 0.0, said.x, &said.text, m);
         let Some(typed) = &mut said.typed else {
             rows::display(&painter, cx, r, &said.text);
             let tap = ui.interact(r.expand(m.u(0.25)), id.with("said"), Sense::click());

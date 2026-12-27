@@ -252,12 +252,6 @@ impl State {
         views.for_each(|rows| *rows = Default::default());
     }
 
-    /// The block folds away at once.
-    pub(crate) fn fold(&mut self) {
-        self.step.deck.fold_now();
-        self.grid.deck.fold_now();
-    }
-
     /// The housing's part of a frame: the block's page moves toward its height, at most `goal`.
     pub(crate) fn tick(
         &mut self,
@@ -510,9 +504,13 @@ pub fn show(state: &mut State, ui: &mut egui::Ui, app: &mut AppCtx, channel: usi
             (Some(wave), Some(slot)) if wave.data.frames() > 0 => {
                 let window = graph_lane::wave_seconds(wave);
                 let stretch = crate::ui::audio_editor::stretch_of(slot);
+                let played = window * stretch;
+                // All of the sound shows: one that is pitched down or stretched takes longer than its file, and its end
+                // (its attack, played backwards) has to be in the picture (owner, 27.12.).
+                let speed = honeydew_audio::sample_edit::speed_ratio(slot.params[2]);
                 drums::WaveTime {
-                    window,
-                    played: window * stretch,
+                    window: window.max(played / speed),
+                    played,
                     age,
                 }
             }

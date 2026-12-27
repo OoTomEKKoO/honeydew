@@ -226,6 +226,15 @@ impl AudioEditor {
         let ctls: &[Ctl] = match row.page {
             Page::Clip => &[Ctl::Level, Ctl::Pan, Ctl::Speed, Ctl::Pitch],
             Page::Warp(_) => &[Ctl::Tighten, Ctl::Swing, Ctl::Sens, Ctl::Bpm],
+            // A slice that repeats: which part of it does. How many slices there are is no matter while one is worked on.
+            Page::Slice(s) if s.picked.is_some_and(|s| s.repeat > 1) => &[
+                Ctl::SliceGain,
+                Ctl::SlicePitch,
+                Ctl::SliceRepeat,
+                Ctl::SliceDecay,
+                Ctl::SliceFade,
+                Ctl::SlicePart,
+            ],
             Page::Slice(s) if s.grid => &[
                 Ctl::SliceGain,
                 Ctl::SlicePitch,

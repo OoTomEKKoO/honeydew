@@ -237,7 +237,8 @@ impl Deck {
     /// The editor opens: the block stands unfolded again on its first page, however it was left.
     pub(crate) fn opened(&mut self) {
         (self.page, self.pads) = (Page::Sample, false);
-        (self.open, self.forced, self.height) = (None, None, None);
+        // Unfolded, however low the editor stands: with its rows' least and the knobs it always fits (owner, 27.12.).
+        (self.open, self.forced, self.height) = (Some(true), Some(0.0), None);
     }
 
     /// Folded away, without a way there.
