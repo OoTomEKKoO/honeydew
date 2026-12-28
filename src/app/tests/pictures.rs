@@ -2376,3 +2376,21 @@ fn the_theme_editor_and_light_metal_are_written_as_pictures() {
         });
     }
 }
+
+/// The sign of EDITOR is as dark on light metal as the others.
+#[test]
+fn the_editors_sign_is_dark_on_light_metal() {
+    let mut r = rig();
+    r.app.settings.theme = 23;
+    r.app.theme = r.app.settings.theme();
+    (0..4).for_each(|_| r.frame(vec![]));
+    let sign = (r.out.shapes.iter()).find_map(|c| match &c.shape {
+        egui::Shape::Vec(parts) => match parts[..] {
+            [egui::Shape::Rect(ref a), egui::Shape::Rect(ref b)] => Some((a.stroke.color, b.fill)),
+            _ => None,
+        },
+        _ => None,
+    });
+    let (edge, low) = sign.expect("the sign");
+    assert!(edge.r() < 90 && low.r() < 90, "{edge:?} {low:?}");
+}

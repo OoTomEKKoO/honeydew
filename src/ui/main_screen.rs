@@ -3367,7 +3367,12 @@ fn paint_bar_button(
     } else {
         gear::rest(ui.painter(), cx, key);
     }
-    let alpha = if look.disabled { DISABLED_ALPHA } else { 1.0 };
+    // Dark on light metal is fainter than light on dark at the same strength.
+    let alpha = match (look.disabled, crate::ui::contrast::on_light()) {
+        (true, true) => 0.55,
+        (true, false) => DISABLED_ALPHA,
+        _ => 1.0,
+    };
     let tone = |color: Color32| match hover {
         true => brighter(color, HOVER_GAIN).gamma_multiply(alpha),
         false => color.gamma_multiply(alpha),
@@ -3388,12 +3393,16 @@ fn paint_bar_button(
         let (r, t) = (m.u(1.0), m.t().max(1.0 / m.ppp()));
         let frame = Rect::from_center_size(content.center(), vec2(0.78, 0.62) * r);
         let edge = egui::Stroke::new(1.5 * t, tone(ink));
-        (ui.painter()).rect_stroke(frame, m.u(0.12), edge, egui::StrokeKind::Middle);
         let low = Rect::from_min_max(
             pos2(frame.left() + 0.12 * r, frame.center().y + 0.03 * r),
             frame.max - vec2(0.12, 0.11) * r,
         );
-        ui.painter().rect_filled(low, m.u(0.04), tone(ink));
+        // One shape, so that it turns dark as one on light metal ([`crate::ui::contrast`]).
+        let (round, middle) = (m.u(0.12), egui::StrokeKind::Middle);
+        ui.painter().add(egui::Shape::Vec(vec![
+            egui::epaint::RectShape::stroke(frame, round, edge, middle).into(),
+            egui::epaint::RectShape::filled(low, m.u(0.04), tone(ink)).into(),
+        ]));
     }
     if look.glyph == "A" {
         // The A is drawn as strokes, not text: clean at any size, whatever the font.
