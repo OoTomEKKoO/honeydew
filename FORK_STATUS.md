@@ -83,6 +83,14 @@ Arbeitsregeln und die Architektur; diese Datei den Stand. Nach jedem Schritt hie
   - **Auftrag (28.12.):** „Ich kann leider noch nicht testen baust du den sampler einfach komplett fertig und ich teste dann anschließend alles zusammen?“ → Stufe 2 (CYCLES, SPECTRAL, ZONES) gleich mitbauen, danach eine APK zum Testen.
   - **Stufe 2 fertig (28.12.):** `crates/audio/src/sampler/cycles.rs` (schneidet einzelne Schwingungen passend zur Tonhöhe, liest sie wie eine Wavetable), `spectral.rs` (eigener Phasen-Vocoder; höchstens 8 Stimmen, pro Rechenschritt darf nur eine Stimme einen Frame rechnen, damit Akkorde nicht knacken), Zonen `Zone` in `mod.rs`, Speicherung `src/audio_engine/zones.rs` (`HDZ0` = eigener Sound, `HDZn` = weitere mit Pfad), Karte `src/panels/fx/sampler/zones.rs`. Welcher Sound geladen wird, sagt `table_target` (0 = eigener). Neue Params nur hinten (62–71). Abweichungen vom Entwurf: PHASE MOD heißt **WARP** (wirkt je nach PURE/SYNC/FOLD), TO SCALE heißt **TO NOTE** (zieht zur gespielten Taste), **RESAMPLE weggelassen** (CAPTURE kann das schon), LAY OUT verteilt die Sounds (SPLIT, BY HIT, IN TURN, LAYERS). Mit SLICE an spielt nur der erste Sound. Messung mit 8 Stimmen: SPECTRAL rund 8 %, BEST rund 18 % eines Kerns (Cloud), Test `how_long_each_way_takes` (`--ignored`).
   - **APK Sampler:** Lauf `52388145555` (Commit `946a2ca`). Die Umfrage `e8932f19-…` enthält jetzt Build 10 **und** den Sampler (Karten `s1` bis `s14`); Antworten in der Datenbank unter `answers`, noch keine da.
+  - **RÜCKMELDUNG VORAB (nach APK `52388145555`, „Das schonmal vorab. Merken“): nur gemerkt, noch nicht bauen; weitere Rückmeldung folgt.**
+    1. **Panels, Reihenfolge (wichtig für den Workflow):** Ist ein Rack ganz hoch offen, lässt sich kein Editor (MIDI oder Audio) davor öffnen. Regel: Panels öffnen sich immer in der Reihenfolge, in der man sie antippt, das zuletzt angetippte liegt vorn; noch einmal antippen schließt es.
+    2. **Modulator löschen:** die übrigen rücken sanft, aber zügig nach, ohne Sprung.
+    3. **FM, Anzeige:** klingt „ganz gut“, aber die Wellenform ist unklar und wird im Visualizer nicht sauber dargestellt.
+    4. **FM, FEHLER:** wirkt beim Live-Spielen auf der Tastatur, aber **nicht bei einer Notensequenz** (Clip).
+    5. **RANDOM, Farbe:** unpraktisch, Modulation kaum zu sehen, weil die App viel Grau benutzt; andere Farbe.
+    6. **Modulationspunkt am Knob** am besten auch in der Farbe des Modulators.
+    7. **Browser:** Animation beim Öffnen eines Ordners ruckelt etwas, schöner machen.
   - **Noch offen für den Rest von Build 11:** Effekte je Slice im Audio-Editor/FLIP, MOTION LENGTH; fragen, ob der alte Slicer aus dem Menü soll.
 - **Ablage** für 4 Sounds: „super“, bleibt.
 - **CAPTURE neu denken (28.12.):** Platte bei REC braucht Verfeinerung; Idee: **nur Audio**. Für Automation und MIDI **eigene** Ideen, die Jammen und Groovebox-Gefühl auf die nächste Stufe heben; nicht vermischen.
