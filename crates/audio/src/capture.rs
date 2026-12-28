@@ -286,6 +286,8 @@ impl CaptureBank {
             }
             last = Some((index, tick));
         }
+        // A loop whose end is a bar passes that bar and wraps at the same place: one line, not two.
+        lines.dedup_by(|b, a| b.abs_diff(*a) < 4 * MARK as u64);
         lines
     }
 
