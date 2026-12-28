@@ -2250,3 +2250,13 @@ fn the_draft_of_capture_over_the_drums() {
 fn the_draft_of_the_automation_modes() {
     capture(5, 9);
 }
+
+#[test]
+fn the_draft_of_capture_with_knobs() {
+    capture(6, 9);
+}
+
+#[test]
+fn the_draft_of_capture_out_of_rec() {
+    capture(7, 9);
+}

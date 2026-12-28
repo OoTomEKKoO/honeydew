@@ -48,14 +48,18 @@ pub(crate) fn show(ctx: &egui::Context, cx: &UiCtx) {
     let over = egui::LayerId::new(egui::Order::Tooltip, id);
     let painter = ctx.layer_painter(over);
     match which {
-        1 | 2 => {
+        1 | 2 | 6 => {
             let head = sheet::Head {
                 title: "CAPTURE",
-                word: "hold a sound and pull it anywhere",
+                word: match which {
+                    2 => "pull notes into a track",
+                    6 => "pull a curve, or set a knob back",
+                    _ => "pull a sound anywhere",
+                },
                 color: None,
             };
             sheet::plate(ctx, id, cx, (head, free.bottom()), m.u(8.15), |ui, room| {
-                body(ui, cx, room, which == 2);
+                body(ui, cx, room, which);
                 false
             });
         }
@@ -91,6 +95,22 @@ pub(crate) fn show(ctx: &egui::Context, cx: &UiCtx) {
                 "Wavetable Osc",
                 gear::tint(cx, Tint::Green),
             );
+            finger(&painter, cx, at);
+        }
+        7 => {
+            // REC pulled up: the last bars hang at the finger, no plate at all.
+            let rec = ctx.read_response(Id::new(("transport", "REC")));
+            let from = rec.map_or(free.center_bottom(), |r| r.rect.center());
+            let at = pos2(from.x - m.u(1.2), free.bottom() - m.u(5.6));
+            for k in 1..9 {
+                let p = from.lerp(at, k as f32 / 9.0);
+                let ink = Color32::from_white_alpha(20 + 12 * k);
+                painter.circle_filled(p, m.u(0.05 + 0.02 * k as f32), ink);
+            }
+            let corner = at - vec2(m.u(3.4), m.u(2.7));
+            let r = Rect::from_min_size(corner, vec2(m.u(6.4), m.u(1.9)));
+            let ink = gear::tint(cx, Tint::Steel);
+            clip(&painter, cx, r, "Song, last 4 bars", ink);
             finger(&painter, cx, at);
         }
         5 => {
@@ -160,7 +180,9 @@ fn wave(painter: &Painter, cx: &UiCtx, r: Rect, bars: f32, ink: Color32, tone: f
     }
 }
 
-fn body(ui: &mut Ui, cx: &UiCtx, room: Rect, notes: bool) {
+fn body(ui: &mut Ui, cx: &UiCtx, room: Rect, which: u8) {
+    let (notes, knobs) = (which == 2, which == 6);
+
     let m = cx.m;
     let painter = ui.painter().clone();
     let painter = &painter;
@@ -244,14 +266,24 @@ fn body(ui: &mut Ui, cx: &UiCtx, room: Rect, notes: bool) {
     let place = strip(3.3, 0.22);
     gear::glass(painter, cx, place, m.u(0.24));
     let inner = place.shrink(m.u(0.1));
-    let tiles = [
-        (if notes { "ALL NOTES" } else { "SONG" }, steel, 1.0),
-        ("Drums", gear::tint(cx, Tint::Coral), 1.7),
-        ("Wavetable Osc", gear::tint(cx, Tint::Green), 0.6),
-        ("SuperSaw", gear::tint(cx, Tint::Ochre), 0.35),
-    ];
+    let hues = [Tint::Coral, Tint::Green, Tint::Ochre];
+    let [coral, green, ochre] = hues.map(|t| gear::tint(cx, t));
+    let tiles = match knobs {
+        true => [
+            ("All knobs", steel, 1.0),
+            ("Cutoff", green, 1.7),
+            ("Reso", ochre, 0.6),
+            ("Drive", coral, 0.35),
+        ],
+        false => [
+            (if notes { "All notes" } else { "Song" }, steel, 1.0),
+            ("Drums", coral, 1.7),
+            ("Wavetable Osc", green, 0.6),
+            ("SuperSaw", ochre, 0.35),
+        ],
+    };
     let w = inner.width() / tiles.len() as f32;
-    for (k, (name, ink, tone)) in tiles.into_iter().enumerate() {
+    for (k, (name, ink, tone)) in tiles.iter().copied().enumerate() {
         let slot =
             Rect::from_min_size(inner.min + vec2(w * k as f32, 0.0), vec2(w, inner.height()))
                 .shrink(m.u(0.04));
@@ -268,16 +300,23 @@ fn body(ui: &mut Ui, cx: &UiCtx, room: Rect, notes: bool) {
                 let r = Rect::from_x_y_ranges(left..=left + long * pic.width(), y..=y + m.u(0.12));
                 painter.rect_filled(r, m.u(0.02), ink);
             }
-            if k == 2 {
-                let line = (0..=40).map(|n| {
-                    let f = n as f32 / 40.0;
-                    let v = 0.2 + 0.6 * f * f * (3.0 - 2.0 * f);
+        } else if knobs {
+            let lines: &[usize] = if k == 0 { &[1, 2, 3] } else { &[k] };
+            for &n in lines {
+                let points = (0..=60).map(|q| {
+                    let f = q as f32 / 60.0;
+                    let v = match n {
+                        1 => 0.2 + 0.65 * ((f - 0.3) * 2.4).clamp(0.0, 1.0),
+                        2 => 0.45 + 0.3 * (f * 9.0).sin() * f,
+                        _ => 0.8 - 0.55 * ((f - 0.55) * 6.0).clamp(0.0, 1.0),
+                    };
                     pos2(
                         pic.left() + f * pic.width(),
                         pic.bottom() - v * pic.height(),
                     )
                 });
-                painter.add(gear::wire(line.collect(), 1.3 * m.t(), gear::ink(cx, 0.8)));
+                let ink = tiles[n].1;
+                painter.add(gear::wire(points.collect(), 1.4 * m.t(), ink));
             }
         } else {
             wave(painter, cx, pic, 4.0, ink, tone);
@@ -286,7 +325,7 @@ fn body(ui: &mut Ui, cx: &UiCtx, room: Rect, notes: bool) {
         let low = slot
             .with_min_y(slot.bottom() - m.u(0.8))
             .shrink2(vec2(m.u(0.18), 0.0));
-        let word = low.with_max_x(low.right() - m.u(0.42));
+        let word = low.with_max_x(low.right() - m.u(if knobs { 1.5 } else { 0.42 }));
         gear::label(
             painter,
             cx,
@@ -296,6 +335,16 @@ fn body(ui: &mut Ui, cx: &UiCtx, room: Rect, notes: bool) {
             8,
             gear::engraved(cx, 0.95),
         );
+        if knobs {
+            let corner = slot.max - vec2(m.u(0.1), m.u(0.1));
+            let key = Rect::from_min_max(corner - vec2(m.u(1.55), m.u(0.68)), corner);
+            gear::glass(painter, cx, key, m.u(0.12));
+            gear::raised(painter, cx, key.shrink(m.u(0.03)), None);
+            let text = ["SET", "85 %", "61 %", "25 %"][k];
+            let ink = gear::engraved(cx, 0.95);
+            gear::label(painter, cx, key, Align2::CENTER_CENTER, text, 7, ink);
+            continue;
+        }
         for n in 0..3 {
             let c = pos2(
                 low.right() - m.u(0.16),
@@ -328,10 +377,9 @@ fn body(ui: &mut Ui, cx: &UiCtx, room: Rect, notes: bool) {
         .with_min_x(hear.right() + m.u(0.18))
         .with_max_x(keep.left() - m.u(0.18));
     let light = gear::light(cx);
-    let keys = [
-        gear::Key::new("SOUND", (!notes).then_some(light)),
-        gear::Key::new("NOTES + KNOBS", notes.then_some(light)),
-    ];
+    let on = [!notes && !knobs, knobs, notes];
+    let words = ["SOUND", "KNOBS", "NOTES"];
+    let keys = [0, 1, 2].map(|k| gear::Key::new(words[k], on[k].then_some(light)));
     gear::rail(ui, cx, Id::new("capture kind"), kind, &keys);
     gear::glass(painter, cx, keep, m.u(0.22));
     gear::raised(painter, cx, keep.shrink(m.u(0.07)), None);
