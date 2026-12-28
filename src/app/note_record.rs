@@ -460,7 +460,7 @@ impl HoneydewApp {
     /// empty clip the take replaced collapses, as the current clip went ([`crate::ui::views::Slots::follow`]). A
     /// Honeydew addition (issue #26): a piano roll open on the take's channel opens the take's clip instead, as `Edit`
     /// would (its clip and track become current), so the roll shows the take while it records and after.
-    pub(super) fn record_notes(&mut self, jumped: bool, tick: u64) {
+    pub(super) fn record_notes(&mut self, ctx: &eframe::egui::Context, jumped: bool, tick: u64) {
         let open = preview::current(self.nav.view, &self.slots, &self.song);
         let channel = self.selected_channel;
         let current = open
@@ -478,6 +478,7 @@ impl HoneydewApp {
             tick,
             monitors: self.monitor_channels(),
         };
+        self.rounds(ctx, &now);
         // An automation take that ended this frame closes in the same step ([`Self::auto_record`]).
         let automation = std::mem::take(&mut self.auto_record.ended);
         if self.note_record.end(&mut self.song, &now) | automation {

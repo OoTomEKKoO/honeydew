@@ -675,3 +675,140 @@ fn the_head_field_jumps_and_loops() {
     frames(&mut rig, 4);
     assert!(rig.ctx.read_response(backdrop).is_none());
 }
+
+/// CAPTURE: REC held opens the plate with what was heard, the song and the tracks that sounded, `INTO SONG` lays one down
+/// where it was played as a track of its own, and the tray keeps one for later.
+#[test]
+fn capture_brings_back_what_was_heard() {
+    use crate::audio_engine::SongAudioEngine;
+    use honeydew_audio::device::AudioRenderer;
+    let mut rig = roll(1);
+    let bank = std::sync::Arc::new(crate::ui::capture::CaptureBank::default());
+    let song = rig.app.song.clone();
+    let samples = crate::sample_cache::SampleCache::default();
+    let made =
+        SongAudioEngine::with_input_and_capture(&song, 48_000.0, &samples, None, Some(&bank));
+    let mut engine = made.expect("an engine");
+    engine.play();
+    let mut out = vec![0.0; 2 * 480];
+    for _ in 0..600 {
+        engine.render(&mut out, 2);
+    }
+    rig.app.captured.bank = Some(bank.clone());
+    let rec = rig.ctx.read_response(egui::Id::new(("transport", "REC")));
+    let rec = rec.expect("REC").rect.center();
+    rig.frame(vec![egui::Event::PointerMoved(rec), press(rec, true)]);
+    frames(&mut rig, 45);
+    rig.frame(vec![press(rec, false)]);
+    frames(&mut rig, 20);
+    assert!(!rig.app.main_screen.armed, "a hold arms nothing");
+    assert!(rig.app.captured.plate.open);
+    let id = egui::Id::new("capture");
+    let track = song.channels[2].id;
+    rig.click_id(id.with(("source", track)));
+    frames(&mut rig, 3);
+    rig.click_id(id.with(("tray", 0_usize)));
+    frames(&mut rig, 3);
+    assert!(rig.app.captured.plate.tray[0].is_some());
+    picture(&mut rig, "capture");
+    let n = rig.app.song.channels.len();
+    rig.click_id(id.with("into song"));
+    for _ in 0..200 {
+        frames(&mut rig, 1);
+        if rig.app.song.channels.len() > n {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(!rig.app.captured.plate.open);
+    assert_eq!(rig.app.song.channels.len(), n + 1);
+    let new = &rig.app.song.channels[3];
+    assert_eq!(new.lanes[0].clips[0].start_tick % 512, 0);
+    frames(&mut rig, 10);
+    picture(&mut rig, "capture_into_song");
+}
+
+/// AUTO held: how a moved control is recorded, and the menu of the last control.
+#[test]
+fn auto_held_opens_the_ways_to_record() {
+    let mut rig = roll(1);
+    rig.app.main_screen.auto_plate = true;
+    frames(&mut rig, 20);
+    let id = egui::Id::new("auto_plate");
+    picture(&mut rig, "auto_plate");
+    rig.click_id(id.with("Latch"));
+    frames(&mut rig, 3);
+    assert_eq!(
+        rig.app.main_screen.rec_mode,
+        crate::ui::main_screen::RecMode::Latch
+    );
+    rig.click_id(id.with("control"));
+    frames(&mut rig, 3);
+    assert!(rig.app.nav.overlays.contains(&Overlay::CtrlMenu));
+}
+
+/// ROUNDS: keys played over the running clip without REC are kept pass by pass; a tapped one plays with the clip and
+/// leaves the song alone until `ON TOP` or `KEEP`.
+#[test]
+fn rounds_are_heard_before_they_are_kept() {
+    let mut rig = roll(1);
+    let notes = |rig: &Rig| rig.app.song.channels[2].lanes[0].clips[0].events.clone();
+    let was = notes(&rig);
+    let now = |tick: u64, playing: bool| crate::app::note_record::Now {
+        channel: 2,
+        lane: Some(0),
+        channels: vec![2],
+        armed: false,
+        playing,
+        counting_in: false,
+        jumped: false,
+        tick,
+        monitors: Vec::new(),
+    };
+    let ctx = rig.ctx.clone();
+    let mut play = |rig: &mut Rig, tick: u64, keys: &[(u8, bool)]| {
+        rig.app.note_record.keys = (keys.iter())
+            .map(|&(k, on)| (2, k, on.then_some(0.8)))
+            .collect();
+        rig.app.rounds(&ctx, &now(tick, true));
+        rig.app.note_record.keys.clear();
+    };
+    for (pass, key) in [(0, 60), (1, 63), (2, 67)] {
+        for q in 0..4_u64 {
+            let at = 512 * pass + 128 * q;
+            play(&mut rig, at, &[(key + q as u8, true)]);
+            play(&mut rig, at + 64, &[(key + q as u8, false)]);
+        }
+    }
+    play(&mut rig, 3 * 512, &[]);
+    assert_eq!(notes(&rig), was, "nothing is written by playing");
+    let tabs = rig
+        .ctx
+        .read_response(egui::Id::new("piano_roll").with("block").with("tabs"));
+    let tabs = tabs.expect("the tabs").rect;
+    rig.click(tabs.left_center() + egui::vec2(0.875 * tabs.width(), 0.0));
+    frames(&mut rig, 5);
+    let id = egui::Id::new("rounds");
+    rig.click_id(id.with(("well", 1_usize)));
+    frames(&mut rig, 5);
+    let heard = rig.app.with_round(&rig.app.song).expect("a round is heard");
+    assert_eq!(
+        heard.channels[2].lanes[0].clips[0].events.len(),
+        was.len() + 4
+    );
+    assert_eq!(notes(&rig), was, "hearing writes nothing");
+    picture(&mut rig, "rounds");
+    crate::ui::rounds::page_ask(&rig.ctx, crate::ui::rounds::Ask::Keep);
+    frames(&mut rig, 3);
+    let kept = notes(&rig);
+    assert_eq!(kept.len(), 4);
+    assert!(matches!(
+        kept[1],
+        crate::song::Event::Note {
+            pos: 128,
+            key: 64,
+            ..
+        }
+    ));
+    assert!(rig.app.with_round(&rig.app.song).is_none());
+}

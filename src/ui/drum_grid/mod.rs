@@ -528,6 +528,7 @@ impl DrumGridView {
             };
             let ink = step_seq::lane_ink(pads, self.current, ink);
             self.deck.tabs(ui, cx, split, false, name, ink);
+            self.deck.rounds(ui, cx, split, ink);
         }
         let graph = match graph_rect {
             Some(strip) => {

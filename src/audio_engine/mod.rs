@@ -31,6 +31,7 @@ use crate::settings::Settings;
 use crate::song::{PPQ, Song, TEMPO_PARAM, automated_tempo, tempo_value};
 use honeydew_audio::analysis;
 use honeydew_audio::automation::AutomationTarget;
+use honeydew_audio::capture::{CaptureBank, MIX};
 use honeydew_audio::device::{AudioRenderer, ModuleKey, PingReport};
 use honeydew_audio::instrument::{Instrument, InstrumentModule};
 use honeydew_audio::metronome::{self, Metronome};
@@ -235,6 +236,8 @@ pub struct SongAudioEngine {
     /// Frames output since the build.
     rendered: u64,
     monitor: Option<Monitor>,
+    /// Where what sounds is kept for CAPTURE, and each channel's place there ([`Self::capture_to`]).
+    capture: Option<(Arc<CaptureBank>, Vec<Option<usize>>)>,
     /// Built for a song edit: it takes over the engine it replaces ([`Self::adopting`]).
     adopt: bool,
     /// The edit's position re-sync runs as it takes over ([`Self::adopting_edit`]).
@@ -265,6 +268,32 @@ impl SongAudioEngine {
 
     /// [`Self::with_samples`], monitoring `input` on `song`'s Audio Record channels that have monitoring on. A ring
     /// at another rate is not monitored.
+    pub fn with_input_and_capture(
+        song: &Song,
+        sample_rate: f32,
+        samples: &SampleCache,
+        input: Option<&LiveInput>,
+        bank: Option<&Arc<CaptureBank>>,
+    ) -> Result<Self, EngineError> {
+        let mut engine = Self::with_input(song, sample_rate, samples, input)?;
+        if let Some(bank) = bank {
+            engine.capture_to(bank, song);
+        }
+        Ok(engine)
+    }
+
+    /// Keeps what sounds in `bank`: the mix, and every channel of `song` behind its strip.
+    fn capture_to(&mut self, bank: &Arc<CaptureBank>, song: &Song) {
+        bank.at_rate(self.sample_rate as u32);
+        let mut ids = song.channels.iter().map(|c| c.id);
+        // The first channel is the master: the mix.
+        ids.next();
+        let seats = std::iter::once(bank.seat(MIX))
+            .chain(ids.map(|id| bank.seat(id)))
+            .collect();
+        self.capture = Some((bank.clone(), seats));
+    }
+
     pub fn with_input(
         song: &Song,
         sample_rate: f32,
@@ -552,6 +581,7 @@ impl SongAudioEngine {
             ping: None,
             rendered: 0,
             monitor: input.and_then(|input| Monitor::new(song, input, sample_rate)),
+            capture: None,
             adopt: false,
             resync: false,
             silence: Vec::new(),
@@ -885,6 +915,20 @@ impl SongAudioEngine {
                 .iter()
                 .fold(0.0_f32, |peak, sample| peak.max(sample.abs()));
             meter.gain_reduction_db = 0.0;
+        }
+        if let Some((bank, seats)) = &self.capture {
+            let step =
+                f64::from(self.tempo_bpm) * f64::from(PPQ) / (60.0 * f64::from(self.sample_rate));
+            let at = (context.start_beat * f64::from(PPQ), step, context.playing);
+            let peak = (self.channel_meters.first()).map_or(0.0, |m| m.peak_left.max(m.peak_right));
+            if let Some(from) = bank.begin(frames, at, peak) {
+                for (seat, buffer) in seats.iter().zip(&self.buffers) {
+                    if let Some(seat) = *seat {
+                        bank.write(seat, from, &buffer.left, &buffer.right);
+                    }
+                }
+                bank.end(frames);
+            }
         }
         // The click and the sample preview go out past the master and its meter.
         let master = &mut self.buffers[0];

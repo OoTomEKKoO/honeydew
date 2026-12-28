@@ -8,6 +8,7 @@ use crate::theme::Theme;
 pub mod add_channel_menu;
 pub(crate) mod block;
 pub mod buttons;
+pub(crate) mod capture;
 #[cfg(test)]
 pub(crate) mod capture_draft;
 pub mod clips;
@@ -33,6 +34,7 @@ pub mod preset_picker;
 pub mod preview;
 pub mod rack;
 pub mod region;
+pub(crate) mod rounds;
 #[cfg(test)]
 pub(crate) mod sampler_draft;
 pub mod save_dialog;

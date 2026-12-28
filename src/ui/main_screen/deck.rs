@@ -256,14 +256,17 @@ impl MainScreen {
         ui.painter().vline(slots.bpm.right(), line, edge);
         self.plate_name(ui, &cx, slots.name, app, input, actions);
 
-        // A tap flips the automation view; a hold opens the menu of the control touched last.
+        // A tap flips the automation view; a hold opens how it is recorded, and the menu of the control touched last.
         let auto = Id::new(("transport", "automation_view"));
         match self.hold_key(ui, &cx, auto, slots.auto, "AUTO", (self.a_view, light)) {
-            Some(true) => actions.nav = Some(Nav::Toggle(Overlay::CtrlMenu)),
+            Some(true) => self.auto_plate = true,
             Some(false) => actions.toggle_automation_view = true,
             None => {}
         }
-        crate::ui::tooltip::tip(ui, slots.auto, "Automation (hold: last control)", None);
+        if self.auto_plate && self.auto_plate(ui.ctx(), &cx) {
+            actions.nav = Some(Nav::Toggle(Overlay::CtrlMenu));
+        }
+        crate::ui::tooltip::tip(ui, slots.auto, "Automation (hold: how it records)", None);
         let map = Id::new(("transport", "navigator"));
         let map = focus::interact(ui, slots.map, map, Sense::click());
         crate::haptics::pressed(ui.ctx(), &map, crate::haptics::Kind::Key);
@@ -328,6 +331,70 @@ impl MainScreen {
             return Some(false);
         }
         None
+    }
+
+    /// The plate AUTO held opens: how a moved control is recorded, and `CONTROL`, the menu of the control touched last.
+    /// Whether that was asked for.
+    fn auto_plate(&mut self, ctx: &egui::Context, cx: &UiCtx) -> bool {
+        let m = cx.m;
+        let head = crate::ui::sheet::Head {
+            title: "Automation",
+            ..Default::default()
+        };
+        let id = Id::new("auto_plate");
+        let (mut picked, mut control) = (None, false);
+        let now = self.rec_mode;
+        let close = crate::ui::sheet::show(ctx, id, cx, head, m.u(5.0), |ui, room| {
+            let (up, low) = room.split_top_bottom_at_y(room.top() + m.u(3.0));
+            let up = up.with_max_y(up.bottom() - m.u(0.15));
+            gear::glass(ui.painter(), cx, up, m.u(0.24));
+            for (k, slot) in gear::key_rects(up, &[1.0; 3]).into_iter().enumerate() {
+                let mode = RecMode::ALL[k];
+                let touch = focus::interact(ui, slot, id.with(mode.name()), Sense::click());
+                crate::haptics::pressed(ui.ctx(), &touch, crate::haptics::Kind::Detent);
+                let lit = (mode == now).then_some(gear::light(cx));
+                let cap = slot.shrink(m.u(0.05));
+                gear::key_cap(
+                    ui.painter(),
+                    cx,
+                    cap,
+                    lit,
+                    touch.is_pointer_button_down_on(),
+                );
+                let room = cap.shrink2(vec2(m.u(0.15), m.u(0.45)));
+                let (name, hint) = room.split_top_bottom_at_fraction(0.55);
+                let mid = Align2::CENTER_CENTER;
+                let ink = gear::key_ink(cx, lit, 0.95);
+                gear::label(ui.painter(), cx, name, mid, mode.name(), 11, ink);
+                let ink = gear::ink(cx, 0.6);
+                gear::label(ui.painter(), cx, hint, mid, mode.short(), 7, ink);
+                if touch.clicked() {
+                    picked = Some(mode);
+                }
+            }
+            let low = low.with_min_y(low.top() + m.u(0.15));
+            gear::glass(ui.painter(), cx, low, m.u(0.24));
+            let touch = focus::interact(ui, low, id.with("control"), Sense::click());
+            crate::haptics::pressed(ui.ctx(), &touch, crate::haptics::Kind::Detent);
+            let cap = low.shrink(m.u(0.12));
+            gear::key_cap(
+                ui.painter(),
+                cx,
+                cap,
+                None,
+                touch.is_pointer_button_down_on(),
+            );
+            let mid = Align2::CENTER_CENTER;
+            let ink = gear::key_ink(cx, None, 0.95);
+            gear::label(ui.painter(), cx, cap, mid, "LAST CONTROL", 10, ink);
+            control = touch.clicked();
+            control
+        });
+        if let Some(mode) = picked {
+            self.rec_mode = mode;
+        }
+        self.auto_plate = !close;
+        control
     }
 
     /// Snap: a tap switches it, a hold picks the grid.
@@ -561,7 +628,7 @@ impl MainScreen {
         (ui.painter()).add(egui::Shape::convex_polygon(shape, ink, edge));
     }
 
-    /// REC: a tap arms, a hold opens the list of its modes.
+    /// REC: a tap arms, a hold opens CAPTURE ([`crate::ui::capture`]).
     fn rec_key(&mut self, ui: &mut egui::Ui, cx: &UiCtx, slot: Rect) {
         let rec = bar_response(ui, Id::new(("transport", "REC")), slot, false);
         crate::haptics::pressed(ui.ctx(), &rec, crate::haptics::Kind::Confirm);
@@ -569,16 +636,13 @@ impl MainScreen {
             let since = ui.input(|i| i.time - i.pointer.press_start_time().unwrap_or(i.time));
             if since > 0.5 {
                 self.rec_held = true;
-                (self.rec_menu, self.rec_close_at) = (true, None);
+                self.capture_asked = true;
                 crate::haptics::play(ui.ctx(), crate::haptics::Kind::LongPress);
             }
         }
         if rec.clicked() && !std::mem::take(&mut self.rec_held) {
             crate::haptics::strong(ui.ctx());
             self.armed = !self.armed;
-        }
-        if self.rec_menu {
-            self.rec_menu(ui, cx, slot);
         }
         let look = BarButton::icon(IconId::Record).caption("REC");
         let look = look.ink(Some(RECORD_MATTE)).lit(self.armed);

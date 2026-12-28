@@ -27,8 +27,10 @@ pub(super) const NOTE: usize = 0;
 pub(super) const GROOVE: usize = 1;
 pub(super) const VALUES: usize = 2;
 /// Behind the tabs: only [`PianoRoll::open_generate`](super::generate_page) goes there.
-pub(super) const GENERATE: usize = 3;
-pub(super) const TABS: [&str; 3] = ["NOTE", "GROOVE", "VALUES"];
+pub(super) const GENERATE: usize = 4;
+/// What was played over the clip ([`crate::ui::rounds`]).
+pub(super) const ROUNDS: usize = 3;
+pub(super) const TABS: [&str; 4] = ["NOTE", "GROOVE", "VALUES", "ROUNDS"];
 /// `GROOVE`'s keys, in their two rows.
 const GROOVES: [&str; 8] = [
     "QUANT",

@@ -56,12 +56,15 @@ pub enum Page {
     Sample,
     Groove,
     Values,
+    /// What was played over the clip ([`crate::ui::rounds`]).
+    Rounds,
 }
 
-const PAGES: [(Page, &str); 3] = [
+const PAGES: [(Page, &str); 4] = [
     (Page::Sample, "SAMPLE"),
     (Page::Groove, "GROOVE"),
     (Page::Values, "VALUES"),
+    (Page::Rounds, "ROUNDS"),
 ];
 
 /// The groove page's fields.
@@ -394,7 +397,7 @@ impl Deck {
         if housed {
             bar.max.x = housing::tail(ui, cx, bar, ink) - m.u(0.05);
         }
-        let share = if groove { 0.72 } else { 0.48 };
+        let share = if groove { 0.74 } else { 0.6 };
         let keys_w = match self.side {
             true if housed => bar.width() - m.u(0.1),
             true => bar.width() - m.u(SIDE_KEYS),
@@ -435,6 +438,13 @@ impl Deck {
         );
         full_name(ui.painter(), cx, room, name, ink);
         self.sample = split.page.filter(|_| self.page == Page::Sample);
+    }
+
+    /// The `ROUNDS` page, while it shows.
+    pub(crate) fn rounds(&self, ui: &mut Ui, cx: &UiCtx, split: Split, ink: Color32) {
+        if let Some(page) = split.page.filter(|_| self.shown() == Some(Page::Rounds)) {
+            crate::ui::rounds::page(ui, cx, page, ink);
+        }
     }
 
     /// A tap on the current row's header (`fold` opened, and `was` not open before): with the block, its `SAMPLE` page

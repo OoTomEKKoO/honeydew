@@ -765,6 +765,10 @@ pub struct MainScreen {
     pub(crate) a_view: bool,
     /// REC's mode list is open.
     rec_menu: bool,
+    /// REC was held: the app opens CAPTURE.
+    pub(crate) capture_asked: bool,
+    /// The plate AUTO held opens is there ([`deck`]).
+    pub(crate) auto_plate: bool,
     /// The time (UI seconds) the list closes at after a pick: it stays a moment, the pick lit, so it is seen.
     rec_close_at: Option<f64>,
     /// REC's hold already opened the list in this press.
@@ -819,6 +823,15 @@ impl RecMode {
             Self::Touch => "writes only while you touch it",
             Self::Latch => "keeps the last value after you let go",
             Self::Write => "overwrites all that the playhead passes",
+        }
+    }
+
+    /// [`Self::hint`] under a key.
+    fn short(self) -> &'static str {
+        match self {
+            Self::Touch => "while touched",
+            Self::Latch => "keeps the last",
+            Self::Write => "over everything",
         }
     }
 }

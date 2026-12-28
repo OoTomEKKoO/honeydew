@@ -860,6 +860,10 @@ impl PianoRoll {
                 cx,
             );
         }
+        // A round played over the clip, pale over its notes.
+        for r in (crate::ui::rounds::pale(ui.ctx()).iter()).filter_map(|e| g.note_rect(e)) {
+            crate::ui::rounds::pale_note(&grid_painter, cx, r, look::calm(color));
+        }
         // The playhead line's slot: over the notes, under their handles, the marquee and the floating row.
         let line_slot = grid_painter.add(egui::Shape::Noop);
         self.paint_selection(&grid_painter, &g, events, cx);
@@ -2310,6 +2314,8 @@ impl PianoRoll {
             self.edit_page(ui, cx, (id, page), grid, now, ink, song, actions);
         } else if self.block.page == deck::GROOVE {
             self.groove_page(ui, cx, (id, page), grid, now, ink, song, actions);
+        } else if self.block.page == deck::ROUNDS {
+            crate::ui::rounds::page(ui, cx, page, ink);
         } else if self.block.page == deck::GENERATE {
             self.generate_page(ui, cx, (id, page), sounds, ink, song, actions);
         }

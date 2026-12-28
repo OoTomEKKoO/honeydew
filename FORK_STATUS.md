@@ -105,9 +105,9 @@ Arbeitsregeln und die Architektur; diese Datei den Stand. Nach jedem Schritt hie
     - [x] 1 Tasten-Stile + Theme-Editor, Entwurfs-Varianten löschen
     - [x] 2 Kopffeld: Position springt, LOOP schaltet; Kontextmenü schließt beim Ansichtswechsel
     - [x] 3 FLIP mit Takes und Sperre
-    - [ ] 4 AUTO halten: TOUCH/LATCH/WRITE + CONTROL; REC-Menü entfällt
-    - [ ] 5 ROUNDS im Noten- und Drum-Editor
-    - [ ] 6 CAPTURE (30 s Ring, Spuren einzeln) + Ablage
+    - [x] 4 AUTO halten: TOUCH/LATCH/WRITE + CONTROL; REC-Menü entfällt
+    - [x] 5 ROUNDS im Noten- und Drum-Editor
+    - [x] 6 CAPTURE (30 s Ring, Spuren einzeln) + Ablage
     - [ ] 7 Alles ziehbar, neue Ziele, Editor geht nach dem Ablegen auf
     - [ ] 8 MOD-Leiste (Quellen, 8 Ziele, TRACK/SONG), Knob halten zeigt Quellen
     - [ ] 9 MOTION

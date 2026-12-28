@@ -2,8 +2,9 @@
 //! queue handed back, starting and reopening the stream, and whether the stream has failed.
 
 use std::collections::VecDeque;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
+use honeydew_audio::capture::CaptureBank;
 use honeydew_audio::device::{
     AudioCommand, AudioOutput, AudioRenderer, BufferMode, OutputSnapshot,
 };
@@ -95,10 +96,17 @@ impl AudioSink for AudioOutput<SongAudioEngine> {
     ) -> Result<(), String> {
         // At the project's rate (PR #87), where the device takes it; 0 follows the device.
         AudioOutput::reopen_with_mode_at(self, mode, song.sample_rate, |rate| {
-            SongAudioEngine::with_input(song, rate as f32, samples, input)
+            SongAudioEngine::with_input_and_capture(song, rate as f32, samples, input, bank())
         })
         .map_err(|err| format!("{err:?}"))
     }
+}
+
+/// Where the output keeps what it played last, for CAPTURE: one for the app's life, as there is one output. The web has
+/// none: its memory is small.
+pub fn bank() -> Option<&'static Arc<CaptureBank>> {
+    static BANK: OnceLock<Arc<CaptureBank>> = OnceLock::new();
+    (!cfg!(any(target_arch = "wasm32", test))).then(|| BANK.get_or_init(Default::default))
 }
 
 /// Opens the default output device playing `song` with `samples`. On failure (no device, permission denied) it
@@ -129,7 +137,7 @@ pub fn open_device_with_mode(
     mode: BufferMode,
 ) -> Option<Box<dyn AudioSink>> {
     match AudioOutput::start_with_mode_at(mode, song.sample_rate, |rate| {
-        SongAudioEngine::with_samples(song, rate as f32, samples)
+        SongAudioEngine::with_input_and_capture(song, rate as f32, samples, None, bank())
     }) {
         Ok(output) => Some(Box::new(output)),
         Err(err) => {
@@ -846,8 +854,13 @@ impl AudioLink {
             },
             _ => edits::edit(last, song, moved),
         });
-        let built =
-            SongAudioEngine::with_input(song, rate as f32, &self.samples, self.input.as_ref());
+        let built = SongAudioEngine::with_input_and_capture(
+            song,
+            rate as f32,
+            &self.samples,
+            self.input.as_ref(),
+            bank(),
+        );
         if built.is_ok() {
             self.built_input.clone_from(&self.input);
         }

@@ -41,6 +41,7 @@ mod audio_edit;
 pub(crate) mod auto_record;
 pub(crate) mod automation;
 mod bounce;
+mod capture;
 #[cfg(all(not(target_arch = "wasm32"), not(mobile)))]
 mod control;
 mod demo_restore;
@@ -51,6 +52,7 @@ mod midi;
 pub(crate) mod note_record;
 mod panel;
 mod plugins;
+mod rounds;
 pub(crate) mod slicing;
 mod tracks;
 mod typed;
@@ -272,6 +274,8 @@ pub struct HoneydewApp {
     export: Option<crate::project_files::export::Job>,
     /// A bounce to audio rendering behind the busy screen (`app/bounce.rs`).
     bounce: Option<bounce::Bounce>,
+    captured: capture::Captured,
+    rounds: rounds::Rounds,
     /// `Restore demo songs` behind its loading screen (`app/demo_restore.rs`).
     demo_restore: Option<demo_restore::DemoRestore>,
     /// `Burn Notes to Track` behind its loading screen: the channel's id, and whether the screen has had its frame
@@ -377,6 +381,8 @@ impl Default for HoneydewApp {
             audio_edit: None,
             export: None,
             bounce: None,
+            captured: capture::Captured::default(),
+            rounds: rounds::Rounds::default(),
             demo_restore: None,
             burn: None,
             midi: Default::default(),
@@ -857,6 +863,7 @@ impl HoneydewApp {
                 self.main_screen.armed = false;
                 self.auto_record.stop();
                 self.note_record.forget();
+                self.rounds = Default::default();
                 // A recording's files stay, closed as they are (they load); their clips were the old song's.
                 self.recorder = None;
                 self.audio.send(AudioCommand::Stop);
@@ -967,6 +974,11 @@ impl HoneydewApp {
         }
         // A take's clip stays out of playback while it records.
         let song = solo.or_else(|| self.note_record.without_take(&self.song));
+        // A round being heard plays with its clip.
+        let song = match song {
+            Some(base) => self.with_round(&base).or(Some(base)),
+            None => self.with_round(&self.song),
+        };
         // A control held under a finger plays alone: its automation lane is left out of the engine.
         let song = match song {
             Some(base) => self.without_overridden(&base).or(Some(base)),
@@ -3316,7 +3328,7 @@ impl HoneydewApp {
         crate::ios::recording(self.recorder.as_ref().map(Recorder::tap));
         self.calibrate(ctx, snapshot.as_ref().and_then(|s| s.ping), tick);
         // After every live key of the frame, and the channel the header picked.
-        self.record_notes(jumped, tick);
+        self.record_notes(ctx, jumped, tick);
         self.send_disarm();
         if let Some(pick) = actions.add {
             match pick {
@@ -3563,6 +3575,7 @@ impl HoneydewApp {
         self.updates();
         self.burn_notes(ctx, tick);
         self.bundle_wait(ctx, tick);
+        self.capture(ctx, &metrics);
         self.file_drop(ctx, &metrics, tick);
         self.quit(ctx);
         self.flash(ctx, &metrics);

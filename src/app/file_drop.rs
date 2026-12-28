@@ -345,6 +345,7 @@ impl HoneydewApp {
         let beats = (song.tempo_bpm, song.time_sig.bar_beats());
         // A new track takes the colour its sound has in the browser, if it has one there (owner, 27.12.).
         let tags = at.map(|_| TagIndex::load(self.files.user_dir()));
+        let mut new = None;
         let (mut made, mut failed, mut full) = (false, Vec::new(), false);
         for (path, decoded) in picks {
             if decoded.wave.is_none() {
@@ -359,7 +360,7 @@ impl HoneydewApp {
                         full = true;
                         break;
                     };
-                    (at, self.selected_channel) = (Some(index + 1), index);
+                    (at, new) = (Some(index + 1), Some(index));
                     let name = path.file_name().unwrap_or_default().to_string_lossy();
                     if let Some(tag) = tags.as_ref().and_then(|t| t.tag(&path, &name)) {
                         song.channels[index].hue = tag_tint(tag).hue();
@@ -380,6 +381,8 @@ impl HoneydewApp {
         if made {
             self.song_edited(SongEdit::Final, tick);
         }
+        // After the edit, which re-keys the selection as it was: the new channel is the current one.
+        self.selected_channel = new.unwrap_or(self.selected_channel);
         if full {
             self.navigate(Nav::Open(preset_picker::channel_limit_message()));
         } else if !failed.is_empty() {

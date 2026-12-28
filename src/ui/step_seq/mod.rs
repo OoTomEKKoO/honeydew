@@ -1293,6 +1293,15 @@ impl StepSeqView {
             self.paint_row(&cells, &l, self.selected, grow, &look);
             ui.ctx().request_repaint();
         }
+        // A round played over the clip, pale over the hits.
+        for e in crate::ui::rounds::pale(ui.ctx()) {
+            if let Event::Drum { pos, pad, .. } = e {
+                let step = (f64::from(pos) / BEAT * d as f64).round() as usize;
+                let ink = lane_ink(pads, usize::from(pad), ink);
+                let cell = l.cell(usize::from(pad), step);
+                crate::ui::rounds::pale_note(&cells, cx, cell, ink);
+            }
+        }
         // The selected steps' box pulses over them (a box's live catch and a drag's hits too), as in the other editors.
         let frame = (self.selection.iter())
             .map(|&(pad, step)| l.cell(usize::from(pad), step))
@@ -1491,6 +1500,7 @@ impl StepSeqView {
             };
             let ink = lane_ink(pads, self.selected, ink);
             self.deck.tabs(ui, cx, split, true, name, ink);
+            self.deck.rounds(ui, cx, split, ink);
             if let (Some(page), deck::Page::Groove) = (split.page, self.deck.page) {
                 let pad = u8::try_from(self.selected).unwrap_or(0);
                 let prop = (graph_lane::DRUM_PROPS.get(self.graph.item))
