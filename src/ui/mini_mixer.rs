@@ -560,6 +560,38 @@ fn tag(painter: &egui::Painter, cx: &UiCtx, bar: Rect, ink: Color32) {
     painter.rect_filled(r, m.u(0.045), ink);
 }
 
+/// The shadow something higher throws over `r`: from its top `down`, else from its left. One mesh, so that it has no steps.
+fn shadow(painter: &egui::Painter, r: Rect, down: bool) {
+    const PARTS: u32 = 8;
+    let mut mesh = egui::Mesh::default();
+    for k in 0..=PARTS {
+        let t = k as f32 / PARTS as f32;
+        let ink = Color32::from_black_alpha((165.0 * (1.0 - t) * (1.0 - t)) as u8);
+        let (x, y) = (r.left() + t * r.width(), r.top() + t * r.height());
+        let ends = match down {
+            true => [pos2(r.left(), y), pos2(r.right(), y)],
+            false => [pos2(x, r.top()), pos2(x, r.bottom())],
+        };
+        for end in ends {
+            mesh.colored_vertex(end, ink);
+        }
+        if k > 0 {
+            let a = 2 * k - 2;
+            mesh.add_triangle(a, a + 1, a + 2);
+            mesh.add_triangle(a + 1, a + 2, a + 3);
+        }
+    }
+    painter.add(mesh);
+}
+
+/// The second of two drafts of a group's depth.
+fn group_look() -> bool {
+    #[cfg(test)]
+    return tests::DEEP.get();
+    #[cfg(not(test))]
+    false
+}
+
 /// What stands left of a group member's plate in its row `rect`, told whether it is the first and the last.
 fn group_side(painter: &egui::Painter, cx: &UiCtx, rect: Rect, (first, tail): (bool, bool)) {
     let (m, t) = (cx.m, cx.m.t());
@@ -572,12 +604,20 @@ fn group_side(painter: &egui::Painter, cx: &UiCtx, rect: Rect, (first, tail): (b
     painter.rect_filled(side, 0.0, gear::shade(cx, -0.62));
     let wall = side.with_min_x(side.right() - 0.7 * t);
     painter.rect_filled(wall, 0.0, gear::shade(cx, 0.24));
+    // The group's metal stands over the whole length of its members: their left edge lies in its shadow, and the first one's
+    // upper edge in the bus's.
+    let reach = m.u(if group_look() { 0.6 } else { 0.34 });
+    let left = rect.with_min_x(side.right());
+    shadow(painter, left.with_max_x(side.right() + reach), false);
     if first {
-        for k in 1..=5 {
-            let h = m.u(0.07) * k as f32;
-            let under = rect.with_max_y(rect.top() + h);
-            painter.rect_filled(under, 0.0, Color32::from_black_alpha(34));
-        }
+        shadow(painter, rect.with_max_y(rect.top() + m.u(0.42)), true);
+    }
+    if group_look() {
+        painter.rect_filled(
+            rect.with_min_x(side.right()),
+            0.0,
+            Color32::from_black_alpha(62),
+        );
     }
     if tail {
         let lip = side.with_min_y(side.bottom() - t);
@@ -823,4 +863,4 @@ fn sub_slider(
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

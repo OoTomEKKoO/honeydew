@@ -1192,9 +1192,8 @@ fn knob_lights(painter: &Painter, cx: &UiCtx, center: Pos2, d: f32, v: f32, c: &
     let lit = |at: f32, half: f32| {
         let on = !idle && at >= from - half && at <= to + half;
         match span {
-            Some(((a, b), color)) if at >= a - half && at <= b + half && !(on && at <= v) => {
-                Some(color)
-            }
+            // The whole way of it, under the value too: else what goes both ways looks as if it went up only.
+            Some(((a, b), color)) if b > a && at >= a - half && at <= b + half => Some(color),
             _ => on.then_some(c.channel),
         }
     };

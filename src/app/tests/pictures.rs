@@ -2224,3 +2224,110 @@ fn the_field_over_the_heads_is_a_picture() {
         }
     }
 }
+
+/// Pictures of the drafts for build 10.
+fn draft10(n: u8, theme: u8) {
+    use crate::ui::draft10::DRAFT;
+    let mut r = rig();
+    song(&mut r);
+    r.app.settings.theme = theme.into();
+    r.app.theme = r.app.settings.theme();
+    r.app.settings.preferred_kbd_size = 0.0;
+    r.app.navigate(Nav::Open(Overlay::Rack(2)));
+    (0..20).for_each(|_| r.frame(vec![]));
+    DRAFT.set(n);
+    (0..4).for_each(|_| r.frame(vec![]));
+    picture(&mut r, &format!("d10_{n}_{theme}"));
+    DRAFT.set(0);
+}
+
+fn draft10_group(deep: bool, theme: u8) {
+    crate::ui::mini_mixer::tests::DEEP.set(deep);
+    shot(&format!("d10_group_{}_{theme}", u8::from(deep)), |r| {
+        r.app.settings.theme = theme.into();
+        r.app.theme = r.app.settings.theme();
+        r.app.main_screen.column = (1.0, 1.0);
+        r.app.song.create_group(&[1, 2, 3]).expect("a group");
+    });
+    crate::ui::mini_mixer::tests::DEEP.set(false);
+}
+
+#[test]
+fn draft10_1_9() {
+    draft10(1, 9);
+}
+
+#[test]
+fn draft10_10_9() {
+    draft10(10, 9);
+}
+
+#[test]
+fn draft10_11_9() {
+    draft10(11, 9);
+}
+
+#[test]
+fn draft10_12_9() {
+    draft10(12, 9);
+}
+
+#[test]
+fn draft10_13_9() {
+    draft10(13, 9);
+}
+
+#[test]
+fn draft10_14_9() {
+    draft10(14, 9);
+}
+
+#[test]
+fn draft10_15_9() {
+    draft10(15, 9);
+}
+
+#[test]
+fn draft10_20_9() {
+    draft10(20, 9);
+}
+
+#[test]
+fn draft10_21_9() {
+    draft10(21, 9);
+}
+
+#[test]
+fn draft10_22_9() {
+    draft10(22, 9);
+}
+
+#[test]
+fn draft10_23_9() {
+    draft10(23, 9);
+}
+
+#[test]
+fn draft10_21_22() {
+    draft10(21, 22);
+}
+
+#[test]
+fn draft10_group_false_9() {
+    draft10_group(false, 9);
+}
+
+#[test]
+fn draft10_group_false_22() {
+    draft10_group(false, 22);
+}
+
+#[test]
+fn draft10_group_true_9() {
+    draft10_group(true, 9);
+}
+
+#[test]
+fn draft10_group_true_22() {
+    draft10_group(true, 22);
+}

@@ -11,6 +11,8 @@ pub mod buttons;
 pub(crate) mod capture;
 pub mod clips;
 pub(crate) mod contrast;
+#[cfg(test)]
+pub(crate) mod draft10;
 pub mod drum_grid;
 pub mod drums;
 pub mod graph_lane;
