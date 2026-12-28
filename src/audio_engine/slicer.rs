@@ -10,15 +10,21 @@ use crate::panels::cstm::{slicer_auto, slicer_sensitivity};
 use crate::sample_cache::{Reader, SampleCache, SampleKey};
 use crate::song::{Channel, Event, LaneKind, ModuleInstance, PPQ, Song};
 use honeydew_audio::sample::SampleData;
+use honeydew_audio::sampler::{self, SAMPLER, Sampler};
 use honeydew_audio::slicer::{self, SENSITIVITY_BEFORE_CSTM, SliceSettings, Slicer};
 
 use super::slicer_data::SliceData;
 
 const TYPE_ID: u16 = 33;
 
-/// The first chunk `id` of `module`'s `CSTM`, when it is a Slicer.
+/// The modules that play a sound of their own in slices, kept alike in their `CSTM`: the Slicer and the Sampler.
+pub(crate) fn plays_slices(type_id: u16) -> bool {
+    type_id == TYPE_ID || type_id == SAMPLER
+}
+
+/// The first chunk `id` of `module`'s `CSTM`, when it plays slices.
 fn chunk(module: &ModuleInstance, id: [u8; 4]) -> Option<Cursor<'_>> {
-    if module.type_id != TYPE_ID {
+    if !plays_slices(module.type_id) {
         return None;
     }
     let blob = module.file.custom_data.as_deref()?;
@@ -39,7 +45,7 @@ pub(crate) fn loop_path(module: &ModuleInstance) -> Option<ContentPath> {
 /// any `CSTM` is read (0.33).
 pub(crate) fn sensitivity(module: &ModuleInstance) -> f32 {
     let blob = module.file.custom_data.as_deref();
-    let blob = blob.filter(|_| module.type_id == TYPE_ID);
+    let blob = blob.filter(|_| plays_slices(module.type_id));
     blob.map_or(SENSITIVITY_BEFORE_CSTM, slicer_sensitivity)
 }
 
@@ -157,6 +163,12 @@ pub fn slice_key(
     instance_id: i32,
     slice: usize,
 ) -> Option<u8> {
+    if let Some(module) =
+        (channel.rack.modules.iter()).find(|m| m.instance_id == instance_id && m.type_id == SAMPLER)
+    {
+        let root = (module.params[sampler::ROOT] * 127.0).round() as usize;
+        return u8::try_from(root + slice).ok().filter(|&key| key < 128);
+    }
     let loaded = slicers(channel, samples).find(|s| s.instance_id == instance_id)?;
     (slice < loaded.slices.len()).then(|| loaded.first.saturating_add(slice as u8))
 }
@@ -166,13 +178,25 @@ pub fn slice_key(
 /// registry values. The Sensitivity and AUTO flag (`SENS`) stay, as a pick has always kept them, and so do Enable and
 /// the module's common params. Called where a loop is picked or dropped.
 pub(crate) fn defaults_for_new_loop(module: &mut ModuleInstance) {
-    if module.type_id != TYPE_ID {
+    if !plays_slices(module.type_id) {
         return;
     }
     if let Some(blob) = module.file.custom_data.as_deref() {
         module.file.custom_data = Some(SliceData::default().write_into(blob));
     }
-    let fresh = ModuleInstance::new(TYPE_ID, 0);
+    let fresh = ModuleInstance::new(module.type_id, 0);
+    if module.type_id == SAMPLER {
+        // Its sound stays as it is set: only the part that plays is the old one's.
+        for i in [
+            sampler::START,
+            sampler::END,
+            sampler::LOOP_START,
+            sampler::BEATS,
+        ] {
+            module.params[i] = fresh.params[i];
+        }
+        return;
+    }
     for (own, default) in module.params.iter_mut().zip(&fresh.params).skip(1) {
         *own = *default;
     }
@@ -181,7 +205,7 @@ pub(crate) fn defaults_for_new_loop(module: &mut ModuleInstance) {
 /// `module`'s own slicer data (`HDSl`); none for another module or a Slicer without it.
 pub(crate) fn module_data(module: &ModuleInstance) -> SliceData {
     match (
-        module.type_id == TYPE_ID,
+        plays_slices(module.type_id),
         module.file.custom_data.as_deref(),
     ) {
         (true, Some(blob)) => SliceData::read(blob),
@@ -263,6 +287,21 @@ pub(super) fn instrument(
         Slicer::new(sample_rate, loaded.sample, loaded.slices, loaded.first)
             .with_settings(loaded.settings),
     )
+}
+
+/// The Sampler `module`, playing its sound from `samples`.
+pub(super) fn sampler(
+    module: &ModuleInstance,
+    sample_rate: f32,
+    samples: &SampleCache,
+    origin: &mut impl Hasher,
+) -> Sampler {
+    let sample = loop_path(module).and_then(|path| samples.get(&SampleKey::of_path(&path)));
+    let of = sample.as_ref().map(Arc::as_ptr);
+    (&module.file.custom_data, of).hash(origin);
+    let slices = (sample.as_ref()).map_or_else(|| Arc::from([]), |s| module_slices(module, s));
+    let data = module_data(module);
+    Sampler::new(sample_rate, sample.as_ref(), &slices).with_slices(&data.settings, &data.fx)
 }
 
 /// AUTO's clip for the Slicer `instance_id` on channel `channel`: the clip's loop length in beats and one note per
@@ -562,6 +601,7 @@ mod tests {
                 mode: SliceMode::Loop,
                 ..Default::default()
             }],
+            fx: Vec::new(),
         };
         module.file.custom_data = Some(data.write_into(&blob));
         let (starts, settings) = detected(&song);
@@ -579,6 +619,7 @@ mod tests {
             manual: true,
             markers: grid,
             settings: vec![],
+            fx: Vec::new(),
         };
         module.file.custom_data = Some(data.write_into(&blob));
         assert_eq!(detected(&song).0, [0, 22_050, 44_100, 66_150]);
@@ -589,6 +630,7 @@ mod tests {
             manual: false,
             markers: vec![1, 2],
             settings: vec![],
+            fx: Vec::new(),
         };
         module.file.custom_data = Some(data.write_into(&blob));
         assert_eq!(detected(&song).0.len(), 20);

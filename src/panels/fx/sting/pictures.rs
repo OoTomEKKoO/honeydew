@@ -9,25 +9,25 @@ use eframe::egui::{Painter, Pos2, lerp};
 use super::*;
 
 /// How many points a curve has.
-const POINTS: usize = 72;
+pub(in crate::panels::fx) const POINTS: usize = 72;
 
 /// One picture: its name, colour, curves (0 … 1, bottom to top), where their floor is, and whether it does anything.
-struct Picture {
-    name: &'static str,
-    color: Color32,
-    curves: Vec<Vec<f32>>,
-    floor: f32,
-    live: bool,
+pub(in crate::panels::fx) struct Picture {
+    pub name: &'static str,
+    pub color: Color32,
+    pub curves: Vec<Vec<f32>>,
+    pub floor: f32,
+    pub live: bool,
 }
 
-fn curve(f: impl Fn(f32) -> f32) -> Vec<f32> {
+pub(in crate::panels::fx) fn curve(f: impl Fn(f32) -> f32) -> Vec<f32> {
     (0..POINTS)
         .map(|i| f(i as f32 / (POINTS - 1) as f32))
         .collect()
 }
 
 /// Draws `pictures` side by side; a tap chooses one ([`PanelState::flags`] under `key`).
-fn row(
+pub(in crate::panels::fx) fn row(
     ui: &mut Ui,
     cx: &UiCtx,
     id: Id,
@@ -87,7 +87,7 @@ fn row(
 
 /// `values` over `area` in the app's one way to show a curve: fine bars from its `floor`, and along their ends the curve, a
 /// fine lit line; paler on a picture that is not the chosen one.
-fn drawing(
+pub(in crate::panels::fx) fn drawing(
     painter: &Painter,
     cx: &UiCtx,
     area: Rect,

@@ -94,6 +94,8 @@ fn instruments_take_the_card_heights_of_their_table() {
         (52, "SoundFont Player", BLOCK),
         (1011, "Wavetable Osc", BLOCK),
         (1017, "Sting", DOUBLE_BLOCK),
+        // Two blocks and a half: a phone held upright.
+        (1018, "Sampler", crate::panels::fx_sampler_height()),
     ];
     for (id, name, height) in table {
         assert_eq!(ui_height(id), Some(height), "{name}");

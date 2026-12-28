@@ -25,7 +25,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::io;
 use std::path::{Path, PathBuf};
 
-use super::picks::{DW_SAMPLER, SLICER, SOUNDFONT_PLAYER, THREE_OSC};
+use super::picks::{DW_SAMPLER, SAMPLER, SLICER, SOUNDFONT_PLAYER, THREE_OSC};
 use super::samples::import_folder;
 use super::{
     DRUMSETS_FOLDER, INSTRUMENTS_FOLDER, MAX_FILE_BYTES, MIDI_FOLDER, PRESETS_FOLDER, ProjectFiles,
@@ -271,7 +271,7 @@ pub(crate) fn relink(song: &mut Song, map: &dyn Fn(&ContentPath) -> Option<Conte
             // The DW Sampler's blob starts with its magic; the others' are chunks.
             let (magic, ids): (&[u8], &[[u8; 4]]) = match module.type_id {
                 DW_SAMPLER => (b"10WD", &[*b"PATh", *b"PATH", *b"ZONE"]),
-                SLICER | THREE_OSC => (b"", &[*b"PATH"]),
+                SLICER | THREE_OSC | SAMPLER => (b"", &[*b"PATH"]),
                 SOUNDFONT_PLAYER => (b"", &[*b"SF2D"]),
                 _ => continue,
             };

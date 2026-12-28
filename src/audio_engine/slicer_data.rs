@@ -9,9 +9,12 @@
 //!   and not the file's), marker count `u16` then that many start frames `u32`, settings count `u16` then per slice 37 bytes
 //!   ([`RECORD`]; version 1 had 29: no pitch and pan): gain `f32`, flags `u8` (bit 0 reverse, bits 1-2 the [`SliceMode`]), fade in `f32`, fade out `f32`, trim
 //!   start `u32`, trim end `u32`, attack `f32` and decay `f32` (NaN: the module's knob).
+//!   Version 3 adds the effects of the slices the Sampler plays ([`SliceFx`]): their count `u16`, then per slice 13 bytes:
+//!   filter `f32`, roll `u8`, bend `f32`, chance `f32`. It is written only when a slice has any.
 //! - A reader takes what it understands: a short or damaged chunk reads as no data (the detector's slices), never an error.
 
 use crate::flm::chunk::ChunkIter;
+use honeydew_audio::sampler::{MAX_BEND, MAX_ROLL, SliceFx};
 use honeydew_audio::slicer::{
     MAX_SLICE_GAIN, MAX_SLICE_PITCH, MAX_SLICES, SliceMode, SliceSettings,
 };
@@ -20,6 +23,9 @@ use honeydew_audio::slicer::{
 pub const ID: [u8; 4] = *b"HDSl";
 /// The current version.
 const VERSION: u8 = 2;
+/// The version with effects, and one slice's in bytes.
+const VERSION_FX: u8 = 3;
+const FX_RECORD: usize = 13;
 /// One slice's settings in bytes, by version: version 1 stops after the decay, version 2 adds pitch and pan.
 const RECORD_V1: usize = 29;
 const RECORD: usize = 37;
@@ -33,9 +39,24 @@ pub struct SliceData {
     pub markers: Vec<u32>,
     /// Settings by slice index; slices past its end have the default.
     pub settings: Vec<SliceSettings>,
+    /// The Sampler's effects by slice index, as the settings.
+    pub fx: Vec<SliceFx>,
 }
 
 impl SliceData {
+    /// Slice `k`'s effects (none past the end).
+    pub fn fx_of(&self, k: usize) -> SliceFx {
+        self.fx.get(k).copied().unwrap_or_default()
+    }
+
+    /// Slice `k`'s effects for editing, as [`Self::settings_mut`].
+    pub fn fx_mut(&mut self, k: usize) -> Option<&mut SliceFx> {
+        if k < MAX_SLICES && self.fx.len() <= k {
+            self.fx.resize(k + 1, SliceFx::default());
+        }
+        self.fx.get_mut(k)
+    }
+
     /// Slice `k`'s settings (the default past the end).
     pub fn settings_of(&self, k: usize) -> SliceSettings {
         self.settings.get(k).copied().unwrap_or_default()
@@ -57,11 +78,15 @@ impl SliceData {
         !self.manual
             && self.markers.is_empty()
             && self.settings.iter().all(|s| *s == SliceSettings::default())
+            && self.fx.iter().all(|f| *f == SliceFx::default())
     }
 
     /// The chunk payload.
     pub fn to_bytes(&self) -> Vec<u8> {
-        let mut out = vec![VERSION, u8::from(self.manual)];
+        let fx = (self.fx.iter()).rposition(|f| *f != SliceFx::default());
+        let fx = &self.fx[..fx.map_or(0, |i| i + 1).min(MAX_SLICES)];
+        let version = if fx.is_empty() { VERSION } else { VERSION_FX };
+        let mut out = vec![version, u8::from(self.manual)];
         let markers = &self.markers[..self.markers.len().min(MAX_SLICES)];
         out.extend((markers.len() as u16).to_le_bytes());
         out.extend(markers.iter().flat_map(|m| m.to_le_bytes()));
@@ -84,6 +109,15 @@ impl SliceData {
             out.extend(s.pitch.to_le_bytes());
             out.extend(s.pan.to_le_bytes());
         }
+        if !fx.is_empty() {
+            out.extend((fx.len() as u16).to_le_bytes());
+            for f in fx {
+                out.extend(f.filter.to_le_bytes());
+                out.push(f.roll);
+                out.extend(f.bend.to_le_bytes());
+                out.extend(f.chance.to_le_bytes());
+            }
+        }
         out
     }
 
@@ -95,7 +129,7 @@ impl SliceData {
     fn try_from_bytes(payload: &[u8]) -> Option<Self> {
         let ([version, flags], rest) = payload.split_first_chunk::<2>()?;
         let (version, flags) = (*version, *flags);
-        if !matches!(version, 1 | 2) {
+        if !matches!(version, 1..=3) {
             return None;
         }
         let size = if version == 1 { RECORD_V1 } else { RECORD };
@@ -108,12 +142,21 @@ impl SliceData {
             .collect();
         let (count, rest) = rest.split_first_chunk::<2>()?;
         let count = usize::from(u16::from_le_bytes(*count)).min(MAX_SLICES);
-        let records = rest.get(..count * size)?;
+        let (records, rest) = rest.split_at_checked(count * size)?;
         let settings = records.chunks_exact(size).map(record).collect();
+        let fx = match rest.split_first_chunk::<2>() {
+            Some((count, rest)) if version == VERSION_FX => {
+                let count = usize::from(u16::from_le_bytes(*count)).min(MAX_SLICES);
+                let records = rest.chunks_exact(FX_RECORD).take(count);
+                records.map(fx_record).collect()
+            }
+            _ => Vec::new(),
+        };
         Some(Self {
             manual: flags & 1 != 0,
             markers,
             settings,
+            fx,
         })
     }
 
@@ -174,6 +217,7 @@ impl SliceData {
         self.markers = starts.iter().map(|&s| s as u32).collect();
         self.manual = true;
         self.settings.truncate(self.markers.len());
+        self.fx.truncate(self.markers.len());
     }
 
     /// The index of the slice `frame` is in, for slice starts `starts` (ascending); `None` without slices.
@@ -204,6 +248,10 @@ impl SliceData {
             self.settings.insert(at, copy);
         } else if self.settings.len() >= at {
             self.settings.insert(at, SliceSettings::default());
+        }
+        if self.fx.len() >= at {
+            let copy = at.checked_sub(1).map(|k| self.fx[k]).unwrap_or_default();
+            self.fx.insert(at, copy);
         }
         Some(at)
     }
@@ -239,6 +287,9 @@ impl SliceData {
         if gone < self.settings.len() {
             self.settings.remove(gone);
         }
+        if gone < self.fx.len() {
+            self.fx.remove(gone);
+        }
         true
     }
 }
@@ -249,6 +300,24 @@ fn mode_bits(mode: SliceMode) -> u8 {
         SliceMode::OneShot => 1,
         SliceMode::Gate => 2,
         SliceMode::Loop => 3,
+    }
+}
+
+/// One slice's effects, clamped as the engine takes them.
+fn fx_record(b: &[u8]) -> SliceFx {
+    let f = |at: usize, least: f32, most: f32, none: f32| {
+        let v = f32::from_le_bytes([b[at], b[at + 1], b[at + 2], b[at + 3]]);
+        if v.is_finite() {
+            v.clamp(least, most)
+        } else {
+            none
+        }
+    };
+    SliceFx {
+        filter: f(0, -1.0, 1.0, 0.0),
+        roll: b[4].clamp(1, MAX_ROLL),
+        bend: f(5, -MAX_BEND, MAX_BEND, 0.0),
+        chance: f(9, 0.0, 1.0, 1.0),
     }
 }
 
@@ -320,7 +389,28 @@ mod tests {
                     pan: 0.25,
                 },
             ],
+            fx: Vec::new(),
         }
+    }
+
+    /// The effects come back, move with their slices, and a chunk without any stays of the version before.
+    #[test]
+    fn the_effects_of_the_slices_are_kept() {
+        let mut data = sample_data();
+        assert_eq!(data.to_bytes()[0], VERSION);
+        let fx = SliceFx {
+            filter: -0.5,
+            roll: 4,
+            bend: 7.0,
+            chance: 0.25,
+        };
+        *data.fx_mut(1).unwrap() = fx;
+        assert_eq!(data.to_bytes()[0], VERSION_FX);
+        assert_eq!(SliceData::from_bytes(&data.to_bytes()), data);
+        assert_eq!(data.add_marker(2_000, 20_000), Some(1));
+        assert_eq!((data.fx_of(1), data.fx_of(2)), (SliceFx::default(), fx));
+        assert!(data.remove_marker(1));
+        assert_eq!(data.fx_of(1), fx);
     }
 
     #[test]
@@ -380,6 +470,7 @@ mod tests {
             manual: false,
             markers: vec![5],
             settings: vec![],
+            fx: Vec::new(),
         };
         let replaced = other.write_into(&between);
         assert_eq!(SliceData::read(&replaced), other);
@@ -411,6 +502,7 @@ mod tests {
             manual: true,
             markers: vec![0, 1000, 2000],
             settings: vec![SliceSettings::default(), loud, rev],
+            fx: Vec::new(),
         };
         // A split inside slice 1 gives the new slice a copy of its settings and shifts the later ones.
         assert_eq!(d.add_marker(1500, 4000), Some(2));
@@ -433,6 +525,7 @@ mod tests {
             manual: true,
             markers: vec![0],
             settings: vec![],
+            fx: Vec::new(),
         };
         assert!(!one.remove_marker(0));
     }

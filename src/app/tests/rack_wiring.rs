@@ -3424,6 +3424,7 @@ fn the_web_module_pickers_that_list_audio_import_into_the_modules_user_folder() 
     for (kind, import) in [
         (SynthKind::DwSampler, true),
         (SynthKind::Slicer, true),
+        (SynthKind::Sampler, true),
         (SynthKind::ThreeXOsc, true),
         (SynthKind::MiniSynth, false),
     ] {

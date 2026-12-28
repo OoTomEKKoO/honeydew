@@ -201,7 +201,7 @@ const DW: u16 = 1;
 
 /// The module types some of whose picks load on a worker: DW Sampler, Slicer, 3x Osc, SoundFont Player.
 /// [`worker_loads`] says which of their files do.
-const ON_WORKER: [u16; 4] = [DW, 33, 39, 52];
+const ON_WORKER: [u16; 5] = [DW, 33, 39, 52, SAMPLER];
 
 /// `path` is a file the worker has a loader for, for a module of type `type_id` ([`ON_WORKER`]): any file for the DW
 /// Sampler (its program loader, then a preset); a `.sf2` or `.sfz` for the SoundFont Player; a loop or a shape for the
@@ -219,7 +219,7 @@ fn worker_loads(type_id: u16, path: &Path) -> bool {
 /// `path` is an audio file the Slicer's or 3x Osc's loader names in its `CSTM`: a loop, a shape. Its sample decodes on
 /// the worker ([`sample_picker::decode_pick`]).
 fn names_sample(type_id: u16, path: &Path) -> bool {
-    matches!(type_id, SLICER | THREE_OSC) && is_audio(path)
+    matches!(type_id, SLICER | THREE_OSC | SAMPLER) && is_audio(path)
 }
 
 /// A pick of `path` for module `id` of type `type_id`, loading on a worker. Its channel is kept by id: the app re-keys
@@ -431,6 +431,7 @@ fn in_modules(target: PresetTarget) -> Option<InsertAt> {
 
 /// The Slicer's module type id: its picks show the sample strip instead of the audition strip.
 const SLICER: u16 = 33;
+const SAMPLER: u16 = honeydew_audio::sampler::SAMPLER;
 /// 3x Osc's module type id, whose picker lists its Custom shapes.
 const THREE_OSC: u16 = 39;
 

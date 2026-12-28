@@ -1375,7 +1375,7 @@ pub(super) fn slicer_pick(
     files: &ProjectFiles,
 ) -> Option<PickFor> {
     let mut module = Some(module)
-        .filter(|m| m.type_id == slicer::TYPE_ID)?
+        .filter(|m| crate::audio_engine::slicer::plays_slices(m.type_id))?
         .clone();
     load_pick(&mut module, path, &[], module_path(files, path)).ok()?;
     Some(PickFor::Slicer(sensitivity(&module)))

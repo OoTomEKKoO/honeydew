@@ -44,8 +44,10 @@ use eframe::egui::{
 use honeydew_audio::MeterSnapshot;
 use honeydew_audio::device::{AudioCommand, ModuleKey, ModuleMeter};
 use honeydew_audio::instrument::KEY_LEARN;
+use honeydew_audio::sampler::SAMPLER;
 
 use crate::audio_engine::settings;
+use crate::audio_engine::slicer::plays_slices;
 use crate::audio_engine::slicer_data::SliceData;
 use crate::icons::{IconId, draw_icon};
 use crate::metrics::{FontSize, Metrics};
@@ -198,6 +200,8 @@ pub fn ui_height(type_id: u16) -> Option<f32> {
         snake::SNAKE => crate::panels::BLOCK,
         // A sequencer over a whole block of controls.
         sting::STING => DOUBLE_BLOCK,
+        // A sound, how it is played, and what is done to it: a whole phone.
+        SAMPLER => crate::panels::fx_sampler_height(),
         wavetable_osc::WAVETABLE_OSC => BLOCK,
         _ => return None,
     })
@@ -1715,6 +1719,25 @@ fn slice_changes(
         .collect()
 }
 
+/// [`slice_changes`] for the effects of a Sampler's slice.
+fn fx_changes(
+    k: usize,
+    old: &honeydew_audio::sampler::SliceFx,
+    new: &honeydew_audio::sampler::SliceFx,
+) -> Vec<(u32, f32)> {
+    use honeydew_audio::sampler::FxField as F;
+    let pairs = [
+        (F::Filter, old.filter, new.filter),
+        (F::Roll, f32::from(old.roll), f32::from(new.roll)),
+        (F::Bend, old.bend, new.bend),
+        (F::Chance, old.chance, new.chance),
+    ];
+    (pairs.into_iter())
+        .filter(|(_, a, b)| a != b)
+        .map(|(field, _, b)| (field.key(k), b))
+        .collect()
+}
+
 /// A card held to reorder it.
 #[derive(Clone, Copy, Debug)]
 struct Drag {
@@ -2535,9 +2558,11 @@ impl RackPanel {
                 let from = start;
                 self.snap_free = moved;
                 let second: Vec<Option<f32>> = (channel.rack.modules.iter())
-                    .map(|m| {
-                        (m.type_id == honeydew_audio::sting::STING && !m.minimized)
-                            .then(crate::panels::fx_sting_lower_top)
+                    .map(|m| match m.type_id {
+                        _ if m.minimized => None,
+                        honeydew_audio::sting::STING => Some(crate::panels::fx_sting_lower_top()),
+                        SAMPLER => Some(crate::panels::fx_sampler_lower_top()),
+                        _ => None,
                     })
                     .collect();
                 let points = Self::snap_points(
@@ -3863,7 +3888,7 @@ impl RackPanel {
         }
         // A Slicer's waveform and slice controls write the module's `HDSl` chunk themselves (the settings do not own
         // it): a blob that changed behind the card's copy is a stored edit, and the engine reads it at its next build.
-        if module.type_id == slicer::TYPE_ID && card.cstm != module.file.custom_data {
+        if plays_slices(module.type_id) && card.cstm != module.file.custom_data {
             // What changed goes to the running engine live, so that a slice that sounds goes on: a marker that moved, and
             // each field of a slice's settings. Only a change of the slices themselves (their number, or the markers
             // taking over from the detector) builds a new engine, when the pointer is up.
@@ -3886,8 +3911,21 @@ impl RackPanel {
                 edits
                     .sent
                     .extend(slice_changes(k, &old.settings_of(k), &now.settings_of(k)));
+                if module.type_id == SAMPLER {
+                    edits
+                        .sent
+                        .extend(fx_changes(k, &old.fx_of(k), &now.fx_of(k)));
+                }
             }
-            let structural = now.markers.len() != old.markers.len() || now.manual != old.manual;
+            // A Sampler's window keeps the Sensitivity in the blob itself, too.
+            let sense = |blob: &Option<Vec<u8>>| {
+                (blob.as_deref()).map_or(0, |b| cstm::slicer_sensitivity(b).to_bits())
+            };
+            let structural = now.markers.len() != old.markers.len()
+                || now.manual != old.manual
+                || module.type_id == SAMPLER
+                    && !now.manual
+                    && sense(&card.cstm) != sense(&module.file.custom_data);
             card.cstm.clone_from(&module.file.custom_data);
             edits.stored = true;
             edits.slices = structural;
@@ -3945,6 +3983,18 @@ impl RackPanel {
                 cx,
                 (self.channel, module.instance_id),
                 (content, content),
+            );
+        }
+        if module.type_id == SAMPLER {
+            edits.sample |= state.flags.remove(crate::panels::SAMPLER_LOAD).is_some();
+            edits.audition = slicer::take_audition(state);
+            let u = cx.m.u(1.0);
+            let window = crate::panels::sampler_window(module, state, content, u);
+            crate::ui::file_drag::slicer_card(
+                ui,
+                cx,
+                (self.channel, module.instance_id),
+                (content, window.unwrap_or(content)),
             );
         }
         if module.type_id == slicer::TYPE_ID {

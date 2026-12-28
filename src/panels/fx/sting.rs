@@ -18,7 +18,7 @@ use crate::theme::Accent;
 use crate::ui::widgets::gear::{self, Key};
 use crate::ui::{Touch, UiCtx, touches};
 
-mod pictures;
+pub(super) mod pictures;
 mod roll;
 
 /// MAP: the next tap on a target knob gives it to the page's LFO (screen only; one switch for SOUND, one for FX).
@@ -935,20 +935,23 @@ fn draw_die(ui: &Ui, r: Rect, ink: Color32) {
 }
 
 /// One scrub switch: its param, caption, how many items it has, their names and how wide it is (a share of the row).
-struct Spec<'a> {
-    param: usize,
-    caption: &'a str,
-    count: usize,
-    name: Box<dyn Fn(usize) -> String + 'a>,
-    span: f32,
+pub(super) struct Spec<'a> {
+    pub param: usize,
+    pub caption: &'a str,
+    pub count: usize,
+    pub name: Box<dyn Fn(usize) -> String + 'a>,
+    pub span: f32,
     /// The param the long-press menu (automation) belongs to, when it is not `param`.
-    menu: Option<usize>,
+    pub menu: Option<usize>,
     /// A drag down steps on (the seed: owner, day 14).
-    down: bool,
+    pub down: bool,
 }
 
+/// [`Spec::menu`] of a switch that turns no param of the module.
+pub(super) const NO_MENU: usize = usize::MAX;
+
 /// A switch over a list of names.
-fn names<'a>(param: usize, caption: &'a str, items: &'a [&'a str]) -> Spec<'a> {
+pub(super) fn names<'a>(param: usize, caption: &'a str, items: &'a [&'a str]) -> Spec<'a> {
     Spec {
         param,
         caption,
@@ -988,7 +991,7 @@ fn numbers<'a>(
 
 /// The scrub switches of a row: drag up and down to go through the items, a tap goes on. `boxed`: each in a dark window of
 /// its own; else they share the one drawn under them.
-fn scrub_row(
+pub(super) fn scrub_row(
     ui: &mut Ui,
     cx: &UiCtx,
     id: Id,
@@ -997,7 +1000,7 @@ fn scrub_row(
     boxed: bool,
     specs: &[Spec],
 ) -> Vec<usize> {
-    if module.params.len() < s::PARAMS {
+    if specs.iter().any(|sp| sp.param >= module.params.len()) {
         return Vec::new();
     }
     let m = cx.m;
@@ -1012,7 +1015,11 @@ fn scrub_row(
         x += w + gap;
         ui.interact(r, id.with(k), Sense::click_and_drag());
         // A knob's menu on a long press: Reset, MIDI link, Add automation track (the panel adds it).
-        crate::ui::widgets::add_field(ui, id, id.with(k), r, spec.menu.unwrap_or(spec.param));
+        // A switch over no param has none.
+        let menu = spec.menu.unwrap_or(spec.param);
+        if menu != NO_MENU {
+            crate::ui::widgets::add_field(ui, id, id.with(k), r, menu);
+        }
         let count = spec.count;
         let current =
             ((count - 1) as f32 * module.params[spec.param].clamp(0.0, 1.0)).round() as usize;

@@ -703,6 +703,17 @@ pub(crate) fn slicer_sensitivity(blob: &[u8]) -> f32 {
         })
 }
 
+/// `blob` with the Sensitivity `v` in its `SENS`, everything else as it was.
+pub(crate) fn with_sensitivity(blob: &[u8], v: f32) -> Option<Vec<u8>> {
+    let found = find(blob, *b"SENS");
+    let mut payload = effective(found.clone().map(|r| &blob[r]), &SENS_NEW);
+    payload[..4].copy_from_slice(&v.clamp(0.0, 1.0).to_le_bytes());
+    match found {
+        Some(r) => with_chunk(&blob[..r.start - 8], *b"SENS", &payload, &blob[r.end..]),
+        None => with_chunk(&[], *b"SENS", &payload, blob),
+    }
+}
+
 /// The Slicer's `SENS` `AUTO` flag (1 in a new module and in a blob without it). [`cstm_from_settings`] keeps it:
 /// it is not a panel setting, since the panel's `AUTO` button is momentary: a press rewrites the current clip once and
 /// leaves the flag as it is ([`crate::audio_engine::slicer::write_auto_clip`]).

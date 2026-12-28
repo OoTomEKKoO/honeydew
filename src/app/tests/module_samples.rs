@@ -772,7 +772,7 @@ fn a_loop_picks_slices_are_detected_on_the_worker() {
 fn import_in_the_module_sample_picker_keeps_an_audio_file_in_my_samples() {
     use crate::project_files::ProjectFiles;
     use crate::project_files::mem::MemFiles;
-    for kind in [SynthKind::Slicer, SynthKind::ThreeXOsc] {
+    for kind in [SynthKind::Slicer, SynthKind::Sampler, SynthKind::ThreeXOsc] {
         let mut rig = Rig::with_synth();
         let bytes = wav(&[0, 9000, 0, -9000]);
         rig.app.files =
@@ -798,7 +798,7 @@ fn import_in_the_module_sample_picker_keeps_an_audio_file_in_my_samples() {
         rig.frame(vec![]);
         assert!(rig.color_of("Mine").is_some(), "{kind:?} lists it");
         picker_row(&mut rig, 0);
-        if kind == SynthKind::Slicer {
+        if kind != SynthKind::ThreeXOsc {
             close_picker(&mut rig);
         }
         assert!(!rig.overlays().contains(&picker), "{kind:?}");
@@ -1392,4 +1392,105 @@ fn a_new_loop_resets_the_slicers_slice_data_and_params_but_keeps_the_sensitivity
         0.5,
         "the Sensitivity stays"
     );
+}
+
+// ---- the Sampler ----
+
+/// A part of the Sampler's window.
+fn in_window(part: &str) -> Id {
+    Id::new(("rack", CHANNEL))
+        .with(("module panel", SLICER))
+        .with(2)
+        .with(part)
+}
+
+/// [`with_slicer`] with a Sampler instead, and a loop dropped on its window.
+fn with_loaded_sampler() -> Rig {
+    use crate::ui::views::preset_picker::join_workers;
+    let mut rig = Rig::with_synth();
+    rig.screen = vec2(1170.0, 2300.0);
+    rig.app.files.factory = crate::content::factory();
+    rig.app
+        .add_bare_channel(ChannelKind::Synth(SynthKind::Sampler), 0);
+    rig.open_rack(CHANNEL);
+    rig.slide_rack();
+    rig.frame(vec![]);
+    let window = rig.ctx.read_response(in_window("load"));
+    let on_card = window.expect("LOAD A SOUND").rect.center();
+    let file = Path::new(crate::content::ROOT).join("Loops/Dust Break 84.wav");
+    crate::ui::file_drag::start(&rig.ctx, &file, "Dust Break 84");
+    rig.frame(vec![egui::Event::PointerMoved(on_card)]);
+    join_workers();
+    (0..3).for_each(|_| rig.frame(vec![]));
+    rig.take();
+    rig
+}
+
+fn press(at: egui::Pos2, pressed: bool) -> egui::Event {
+    egui::Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    }
+}
+
+/// `LOAD A SOUND` opens the picker, and a sound that is dropped on the window plays: the rebuilt engine sounds on a key.
+#[test]
+fn the_sampler_loads_a_sound_from_its_window() {
+    let mut rig = with_loaded_sampler();
+    assert_eq!(
+        loop_of(&rig),
+        Some(app_path("Built-in/Loops/Dust Break 84.wav"))
+    );
+    assert!(sounds(&rig, &rig.app.song, 60));
+    rig.click_id(in_window("load again"));
+    assert_eq!(rig.overlays(), [Overlay::Rack(CHANNEL), loop_picker()]);
+}
+
+/// The START flag follows the finger, live, and stays before END.
+#[test]
+fn a_flag_of_the_sampler_follows_the_finger() {
+    use honeydew_audio::sampler as s;
+    let mut rig = with_loaded_sampler();
+    let field = rig.ctx.read_response(in_window("sound")).unwrap().rect;
+    let at = |x: f32| pos2(field.left() + x * field.width(), field.center().y);
+    rig.frame(vec![
+        egui::Event::PointerMoved(at(0.005)),
+        press(at(0.005), true),
+    ]);
+    for x in [0.1, 0.2, 0.25] {
+        rig.frame(vec![egui::Event::PointerMoved(at(x))]);
+    }
+    let start = slicer(&rig).params[s::START];
+    assert!((start - 0.25).abs() < 0.01, "{start}");
+    rig.frame(vec![egui::Event::PointerMoved(at(1.0))]);
+    rig.frame(vec![press(at(1.0), false)]);
+    let p = &slicer(&rig).params;
+    assert!(p[s::START] < p[s::END] && p[s::END] == 1.0);
+    assert!(sounds(&rig, &rig.app.song, 60));
+}
+
+/// Cut into slices, a tap on the sound chooses the slice there and plays its key; its knobs then turn that slice alone.
+#[test]
+fn a_tap_on_a_slice_of_the_sampler_plays_it() {
+    use honeydew_audio::sampler as s;
+    let mut rig = with_loaded_sampler();
+    let module = rig.app.song.channels[CHANNEL].rack.get_mut(SLICER).unwrap();
+    module.params[s::SLICE] = 1.0;
+    let mut data = crate::audio_engine::slicer::module_data(module);
+    data.set_grid(100_000, 4);
+    let blob = data.write_into(module.file.custom_data.as_deref().unwrap());
+    module.file.custom_data = Some(blob);
+    rig.app.song_edited(SongEdit::Final, 0);
+    (0..3).for_each(|_| rig.frame(vec![]));
+    rig.take();
+    let field = rig.ctx.read_response(in_window("sound")).unwrap().rect;
+    // Inside the first slice: before the first of the markers behind it, and away from the edge.
+    rig.click(pos2(field.left() + 0.06 * field.width(), field.center().y));
+    rig.frame(vec![]);
+    let sent = rig.take();
+    let notes: Vec<_> = sent.iter().filter(|c| c.contains("NoteOn")).collect();
+    assert_eq!(notes.len(), 1, "{sent:?}");
+    assert!(notes[0].contains("60"), "{sent:?}");
 }

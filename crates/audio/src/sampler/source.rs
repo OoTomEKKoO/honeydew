@@ -17,7 +17,7 @@ const OCTAVES: usize = 7;
 /// under three quarters of the band is lost.
 const FASTEST: f64 = 1.5;
 /// Longer sounds are not looked through for hits and tempo.
-const LOOKED_AT_SECONDS: usize = 120;
+const LOOKED_AT_SECONDS: usize = 40;
 
 /// The zeroth Bessel function, for the Kaiser window.
 fn bessel(x: f64) -> f64 {
@@ -93,20 +93,24 @@ pub struct Source {
 }
 
 impl Source {
-    /// App thread: `sample` made ready, or the one that already is.
+    /// App thread or a worker: `sample` made ready, or the one that already is. It is kept as long as the sound is, so
+    /// that what a worker made is there when the engine is built, and the audio thread never is the last to let go.
     pub fn of(sample: &Arc<SampleData>) -> Arc<Self> {
-        type Made = Vec<(Weak<SampleData>, Weak<Source>)>;
+        type Made = Vec<(Weak<SampleData>, Arc<Source>)>;
         static MADE: Mutex<Made> = Mutex::new(Vec::new());
         let mut made = MADE.lock().unwrap_or_else(|e| e.into_inner());
-        made.retain(|(of, is)| of.strong_count() > 0 && is.strong_count() > 0);
+        made.retain(|(of, _)| of.strong_count() > 0);
         let there = (made.iter())
             .find(|(of, _)| std::ptr::eq(of.as_ptr(), Arc::as_ptr(sample)))
-            .and_then(|(_, is)| is.upgrade());
+            .map(|(_, is)| is.clone());
         if let Some(there) = there {
             return there;
         }
+        // Others need not wait while it is made.
+        drop(made);
         let new = Arc::new(Self::new(sample));
-        made.push((Arc::downgrade(sample), Arc::downgrade(&new)));
+        let mut made = MADE.lock().unwrap_or_else(|e| e.into_inner());
+        made.push((Arc::downgrade(sample), new.clone()));
         new
     }
 

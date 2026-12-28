@@ -831,6 +831,90 @@ fn slicer_render_and_commands_do_not_allocate() {
     assert!(energy > 0.0, "the counted render was silent");
 }
 
+/// A Sampler in every way to play, whole and in slices, with every knob turned at some time, more keys than it has
+/// voices, seek and Play/Stop.
+#[test]
+fn sampler_render_and_commands_do_not_allocate() {
+    use honeydew_audio::sampler as s;
+    let mut song = Song {
+        tempo_bpm: 120.0,
+        ..Song::default()
+    };
+    song.add_channel(ChannelKind::Synth(SynthKind::Sampler));
+    let channel = &mut song.channels[1];
+    let path = b"@L@\0loop.wav";
+    let mut cstm = b"SENS\x05\0\0\0".to_vec();
+    cstm.extend(0.25f32.to_le_bytes());
+    cstm.push(1);
+    cstm.extend(b"PATH");
+    cstm.extend((4 + path.len() as u32).to_le_bytes());
+    cstm.extend((path.len() as u32).to_le_bytes());
+    cstm.extend(path);
+    channel.rack.modules[0].file.custom_data = Some(cstm);
+    let id = channel.rack.modules[0].instance_id;
+    let samples: Vec<i16> = (0..44_100)
+        .map(|i| match i % 4410 {
+            t if t < 1200 => ((t as f32 * 0.37).sin() * 20_000.0) as i16,
+            _ => 0,
+        })
+        .collect();
+    let bytes = wav(&samples);
+    let mut cache = honeydew::sample_cache::SampleCache::default();
+    cache.load(&song, &|_| Some(bytes.clone()));
+    let mut engine = SongAudioEngine::with_samples(&song, RATE, &cache).unwrap();
+    let mut output = vec![0.0_f32; 4096 * 2];
+    engine.play();
+    for frames in BLOCKS {
+        engine.render(&mut output[..frames * 2], 2);
+    }
+
+    for way in s::READY {
+        for sliced in [0.0, 1.0] {
+            let mut energy = 0.0_f32;
+            let events = events_during(|| {
+                // As a new one again, whatever the last pass turned.
+                for (param, v) in s::DEFAULTS.into_iter().enumerate() {
+                    engine.set_param(1, id, param as i32, v);
+                }
+                engine.set_param(1, id, s::MODE as i32, s::place(way, s::MODES.len()));
+                engine.set_param(1, id, s::SLICE as i32, sliced);
+                let mut rendered = 0;
+                let mut i = 0_usize;
+                while rendered < 4 * RATE as usize {
+                    let frames = BLOCKS[i % BLOCKS.len()];
+                    engine.render(&mut output[..frames * 2], 2);
+                    energy += output[..frames * 2].iter().map(|s| s * s).sum::<f32>();
+                    rendered += frames;
+                    match i % 12 {
+                        0..=4 => engine.note_on(1, 46 + (i * 5 % 30) as u8, 0.8),
+                        5 | 6 => engine.note_off(1, 46 + ((i - 5) * 5 % 30) as u8),
+                        7..=9 => {
+                            // Not the switch, the way to play, the slices or the key they begin at: they stay what
+                            // this pass is about.
+                            let param = i % s::PARAMS;
+                            if ![s::ENABLE, s::MODE, s::SLICE, s::ROOT].contains(&param) {
+                                engine.set_param(1, id, param as i32, (i % 11) as f32 / 10.0);
+                            }
+                        }
+                        10 => engine.seek(((i * 37) % 1024) as u64),
+                        _ if i % 24 == 11 => engine.stop(),
+                        _ => engine.play(),
+                    }
+                    i += 1;
+                }
+            });
+            assert_eq!(
+                events, 0,
+                "allocator calls on the audio thread: {way}, {sliced}"
+            );
+            assert!(
+                energy > 0.0,
+                "the counted render was silent: {way}, {sliced}"
+            );
+        }
+    }
+}
+
 #[test]
 fn module_settings_do_not_allocate() {
     // Pitcher note enables (#5–#16) and the Multiband's soloed band (key 38) between renders.

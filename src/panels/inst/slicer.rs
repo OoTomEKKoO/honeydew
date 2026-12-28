@@ -57,8 +57,8 @@ const WAVE: u32 = 2000;
 /// The selected slice, as its index. Screen only.
 pub const SEL: u32 = 4000;
 /// The waveform's view: the first visible frame as a fraction of the loop, and the visible fraction. Screen only.
-const VIEW_START: u32 = 4010;
-const VIEW_SPAN: u32 = 4011;
+pub(in crate::panels) const VIEW_START: u32 = 4010;
+pub(in crate::panels) const VIEW_SPAN: u32 = 4011;
 /// `GRID`: the parts of the grid split (an item index, see [`GRID_PARTS`]); `SPLIT` applies it.
 const GRID: u32 = 4030;
 const SPLIT: u32 = 4031;
@@ -79,7 +79,7 @@ const FOCUS: u32 = 4053;
 /// `NORM`: the selected slice's gain is set so that its loudest point reaches full level (at most +6 dB).
 const NORM: u32 = 4052;
 /// A tap on a slice asks for it to play once: the slice index + 1, taken by the rack ([`take_audition`]). Screen only.
-const AUDITION: u32 = 4051;
+pub(in crate::panels) const AUDITION: u32 = 4051;
 /// The selected slice's controls: Gain, Attack (its fade in, an S curve), Decay (its fade out, an S curve), Start trim,
 /// End trim, Mode, Reverse, Pan, Pitch (semitones) and Fine (cents).
 const GAIN: u32 = 4100;
@@ -177,15 +177,15 @@ fn pressed(state: &PanelState, edited: &[u32], n: u32) -> bool {
 }
 
 /// Where the rack posts a loop for the waveforms that draw it.
-fn loop_id(path: &ContentPath) -> Id {
+pub(in crate::panels) fn loop_id(path: &ContentPath) -> Id {
     Id::new(("slicer loop", path))
 }
 
 /// A posted loop: its frames, kept weakly so a loop the cache drops is freed, and its summary ([`Waveform`]).
 #[derive(Clone)]
-struct Posted {
-    data: Weak<SampleData>,
-    summary: Arc<[Vec<(f32, f32)>]>,
+pub(in crate::panels) struct Posted {
+    pub data: Weak<SampleData>,
+    pub summary: Arc<[Vec<(f32, f32)>]>,
 }
 
 /// Hands the waveform of the Slicer `module` (another module is skipped) the loop its `PATH` names, as `samples` holds
@@ -218,6 +218,18 @@ pub fn post_loop(ctx: &Context, module: &ModuleInstance, samples: &SampleCache) 
         },
     };
     ctx.data_mut(|d| d.insert_temp(id, posted));
+}
+
+/// Hands the waveform of `module` the loop `sample`, for the pictures of a card ([`crate::ui::snapshot`]).
+#[cfg(test)]
+pub(crate) fn post_sound(ctx: &Context, module: &ModuleInstance, sample: &Arc<SampleData>) {
+    let w = Waveform::new(sample.clone());
+    let posted = Posted {
+        data: Arc::downgrade(&w.data),
+        summary: w.summary,
+    };
+    let path = loop_path(module).expect("the module names a loop");
+    ctx.data_mut(|d| d.insert_temp(loop_id(&path), posted));
 }
 
 /// The waveform display (see the module docs), with the rebuilt Slicer's editing:
@@ -828,7 +840,7 @@ fn note_parts(frames: usize, rate: u32, bpm: f64, beats: f64) -> usize {
 
 /// The slices to show for `module`: the current ones, and while the detector is still finding them (a Sensitivity knob
 /// dragging) the last ones shown, with a repaint asked for until they are in.
-fn shown_slices(
+pub(in crate::panels) fn shown_slices(
     ui: &Ui,
     id: Id,
     module: &ModuleInstance,
@@ -852,7 +864,7 @@ fn shown_slices(
 /// A slice's played edges after its trims and its fades, in frames: `(lo, hi, fade_in, fade_out)`, the same arithmetic the
 /// engine plays ([`honeydew_audio::slicer::SliceSettings`]: trims as fractions of the slice, together at most 0.95, fades
 /// as fractions of half the trimmed slice).
-fn slice_edges(
+pub(in crate::panels) fn slice_edges(
     start: u32,
     end: u32,
     set: &honeydew_audio::slicer::SliceSettings,
@@ -880,7 +892,7 @@ fn slice_edges(
 
 /// The gain that brings the loudest point of `sample`'s frames `lo..hi` (every channel) to full level: 1 over the peak, at
 /// most [`MAX_SLICE_GAIN`]. `None` for a silent (or empty) range, which has nothing to scale.
-fn normalize_gain(sample: &SampleData, lo: usize, hi: usize) -> Option<f32> {
+pub(in crate::panels) fn normalize_gain(sample: &SampleData, lo: usize, hi: usize) -> Option<f32> {
     let hi = hi.min(sample.frames());
     let peak = (std::iter::once(&sample.left).chain(&sample.right))
         .filter_map(|c| c.get(lo..hi))
@@ -890,7 +902,7 @@ fn normalize_gain(sample: &SampleData, lo: usize, hi: usize) -> Option<f32> {
 }
 
 /// The sample `x` at fractional frame `at`, interpolated linearly.
-fn lerp_sample(x: &[f32], at: f64) -> f32 {
+pub(in crate::panels) fn lerp_sample(x: &[f32], at: f64) -> f32 {
     let i = (at as usize).min(x.len().saturating_sub(1));
     let (a, b) = (x[i], x.get(i + 1).copied().unwrap_or(x[i]));
     a + (b - a) * (at - i as f64) as f32
@@ -900,19 +912,19 @@ fn lerp_sample(x: &[f32], at: f64) -> f32 {
 const MIN_FRAMES: f64 = 64.0;
 
 /// The smallest visible share of a loop of `frames` ([`MIN_FRAMES`] of them).
-fn min_view(frames: usize) -> f64 {
+pub(in crate::panels) fn min_view(frames: usize) -> f64 {
     (MIN_FRAMES / frames.max(1) as f64).clamp(1e-7, 1.0)
 }
 
 /// The waveform's view from `state`: the first visible share of the loop and the visible share (all of it when unset).
-fn view(state: &PanelState, frames: usize) -> (f64, f64) {
+pub(in crate::panels) fn view(state: &PanelState, frames: usize) -> (f64, f64) {
     let get = |key, default| state.settings.get(&key).map_or(default, |&v| f64::from(v));
     let span = get(VIEW_SPAN, 1.0).clamp(min_view(frames), 1.0);
     (get(VIEW_START, 0.0).clamp(0.0, 1.0 - span), span)
 }
 
 /// Writes `data` into `module`'s `CSTM` (the blob a loaded loop always has).
-fn store(module: &mut ModuleInstance, data: &SliceData) {
+pub(in crate::panels) fn store(module: &mut ModuleInstance, data: &SliceData) {
     let blob = module.file.custom_data.as_deref().unwrap_or_default();
     module.file.custom_data = Some(data.write_into(blob));
 }
@@ -951,7 +963,7 @@ fn controls_of(data: &SliceData, k: usize, start_knob: f32) -> [(u32, f32); 10] 
     ]
 }
 
-fn mode_index(mode: SliceMode) -> usize {
+pub(in crate::panels) fn mode_index(mode: SliceMode) -> usize {
     match mode {
         SliceMode::Global => 0,
         SliceMode::OneShot => 1,
@@ -991,12 +1003,12 @@ fn apply(slice: &mut honeydew_audio::slicer::SliceSettings, key: u32, v: f32) {
 const LOADED: Show = Show::Flag(flag::SAMPLE_LOADED, 1);
 
 /// A per-slice knob's value text: the share of its range, `0%` … `100%`.
-fn percent_text(v: f32) -> String {
+pub(in crate::panels) fn percent_text(v: f32) -> String {
     format!("{}%", (v.clamp(0.0, 1.0) * 100.0).round() as i32)
 }
 
 /// The Pan knob's text: `C`, or the side and the percent.
-fn pan_text(v: f32) -> String {
+pub(in crate::panels) fn pan_text(v: f32) -> String {
     let pan = ((v.clamp(0.0, 1.0) * 2.0 - 1.0) * 100.0).round() as i32;
     match pan {
         0 => "C".to_owned(),
@@ -1006,13 +1018,13 @@ fn pan_text(v: f32) -> String {
 }
 
 /// The Pitch knob's text: whole semitones.
-fn pitch_text(v: f32) -> String {
+pub(in crate::panels) fn pitch_text(v: f32) -> String {
     let semitones = (v.clamp(0.0, 1.0) * 2.0 * MAX_SLICE_PITCH - MAX_SLICE_PITCH).round() as i32;
     format!("{semitones:+} st")
 }
 
 /// The Fine knob's text: cents.
-fn fine_text(v: f32) -> String {
+pub(in crate::panels) fn fine_text(v: f32) -> String {
     format!(
         "{:+} ct",
         ((v.clamp(0.0, 1.0) - 0.5) * 100.0).round() as i32
@@ -1020,7 +1032,7 @@ fn fine_text(v: f32) -> String {
 }
 
 /// The Gain knob's text: the slice's gain in dB (the knob's middle is unity).
-fn gain_text(v: f32) -> String {
+pub(in crate::panels) fn gain_text(v: f32) -> String {
     let gain = v.clamp(0.0, 1.0) * MAX_SLICE_GAIN;
     if gain < 0.001 {
         "-inf dB".to_owned()
@@ -1654,6 +1666,7 @@ mod tests {
                 manual: false,
                 markers: vec![],
                 settings: vec![settings],
+                fx: Vec::new(),
             };
             store(&mut module, &data);
             let ctx = Context::default();

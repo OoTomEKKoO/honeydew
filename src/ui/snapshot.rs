@@ -235,6 +235,8 @@ std::thread_local! {
     /// The names the rack gives the card, and the audio's analysis of each of its frames.
     static PREVIEW_TEXTS: std::cell::RefCell<Vec<(u32, &'static str)>> = const { std::cell::RefCell::new(Vec::new()) };
     static PREVIEW_FEED: std::cell::RefCell<Vec<Vec<f32>>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// The sound a card that plays one gets.
+    static PREVIEW_SOUND: std::cell::RefCell<Option<std::sync::Arc<honeydew_audio::sample::SampleData>>> = const { std::cell::RefCell::new(None) };
     static PREVIEW_STATE: std::cell::RefCell<(usize, Vec<(u32, f32)>)> = const { std::cell::RefCell::new((0, Vec::new())) };
 }
 
@@ -301,6 +303,11 @@ fn render_card_w(
             if let Some(slab) = feed.get(frame) {
                 panels::post_feed(ui, module.instance_id, Some((Default::default(), slab)));
             }
+            PREVIEW_SOUND.with(|p| {
+                if let Some(sound) = &*p.borrow() {
+                    panels::inst::slicer::post_sound(ui.ctx(), module, sound);
+                }
+            });
             let _ = panels::show(ui, cx, panel, module, &mut state, content, HEADER);
         });
         canvas.textures(&out);
@@ -6561,4 +6568,190 @@ fn the_browsers_player_is_written_as_a_picture_while_it_plays() {
         sums.max().unwrap_or(0u32)
     };
     assert!(light(340, 385) > light(510, 555) + 60);
+}
+
+/// A made-up break of eight hits, two bars at 120.
+fn a_break() -> std::sync::Arc<honeydew_audio::sample::SampleData> {
+    let rate = 44_100;
+    let frames = 4 * rate;
+    let hit = frames / 16;
+    // Kick, hat, snare, hat …: how loud, how low, how long.
+    let kinds = [0, 2, 1, 2, 0, 0, 1, 2, 2, 0, 1, 2, 0, 2, 1, 1];
+    let mut seed = 7_u32;
+    let mut held = 0.0_f32;
+    let left: Vec<f32> = (0..frames)
+        .map(|i| {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let noise = seed as f32 / u32::MAX as f32 * 2.0 - 1.0;
+            held += (noise - held) * 0.3;
+            let (kind, t) = (kinds[i / hit], (i % hit) as f32 / rate as f32);
+            let tone = |hz: f32| (std::f32::consts::TAU * hz * t).sin();
+            match kind {
+                0 => 0.95 * (-t * 9.0).exp() * tone(52.0 + 60.0 * (-t * 40.0).exp()),
+                1 => (-t * 14.0).exp() * (0.4 * tone(190.0) + 0.75 * held),
+                _ => 0.35 * (-t * 32.0).exp() * noise,
+            }
+        })
+        .collect();
+    std::sync::Arc::new(honeydew_audio::sample::SampleData {
+        sample_rate: rate as u32,
+        left: left.into(),
+        right: None,
+        meta: Default::default(),
+    })
+}
+
+/// A Sampler that has a sound.
+fn loaded_sampler() -> ModuleInstance {
+    let mut module = ModuleInstance::new(honeydew_audio::sampler::SAMPLER, 5);
+    let path = b"@L@\0Dusty Break.wav";
+    let mut cstm = b"PATH".to_vec();
+    cstm.extend((4 + path.len() as u32).to_le_bytes());
+    cstm.extend((path.len() as u32).to_le_bytes());
+    cstm.extend(path);
+    module.file.custom_data = Some(cstm);
+    module
+}
+
+/// The Sampler `module` as `name`, with its small picture `picture` chosen, the param `held` in the hand and `grains`
+/// of them sounding.
+fn sampler_card(
+    name: &str,
+    module: &mut ModuleInstance,
+    picture: usize,
+    held: Option<usize>,
+    grains: usize,
+) {
+    use honeydew_audio::sampler as s;
+    PREVIEW_SOUND.with(|p| *p.borrow_mut() = Some(a_break()));
+    // One voice, and in the grains some of them.
+    let mut slab = vec![0.0; 1 + 2 * s::VOICES + 1 + 4 * s::LIVE_GRAINS];
+    slab[..3].copy_from_slice(&[1.0, 0.31, 0.9]);
+    let at = 1 + 2 * s::VOICES;
+    slab[at] = grains as f32;
+    for k in 0..grains {
+        let f = |by: f32| ((k as f32 + 1.0) * by).sin();
+        slab[at + 1 + 4 * k..][..4].copy_from_slice(&[
+            0.31 + 0.1 * f(12.9),
+            0.012,
+            9.0 * f(7.3),
+            0.5 + 0.4 * f(3.1),
+        ]);
+    }
+    PREVIEW_FEED.with(|p| *p.borrow_mut() = vec![slab; 3]);
+    PREVIEW_FLAGS.with(|p| *p.borrow_mut() = vec![("sampler picture", picture)]);
+    let height = panels::fx_sampler_height();
+    render_card(name, module, "Sampler", height, held, None);
+    PREVIEW_FLAGS.with(|p| p.borrow_mut().clear());
+    PREVIEW_FEED.with(|p| p.borrow_mut().clear());
+    PREVIEW_SOUND.with(|p| *p.borrow_mut() = None);
+}
+
+/// [`sampler_card`] with some of its params set.
+fn set_sampler_card(name: &str, sets: &[(usize, f32)], picture: usize, held: Option<usize>) {
+    let mut module = loaded_sampler();
+    for &(param, v) in sets {
+        module.params[param] = v;
+    }
+    sampler_card(name, &mut module, picture, held, 0);
+}
+
+/// A sound that is worked on: a loop, a filter with an envelope, a shaper.
+fn worked_on() -> Vec<(usize, f32)> {
+    use honeydew_audio::sampler as s;
+    let looped = [(s::LOOP, 0.5), (s::LOOP_START, 0.5), (s::END, 0.875)];
+    let filter = [
+        (s::FILTER, 0.1),
+        (s::CUTOFF, 0.55),
+        (s::RESO, 0.5),
+        (s::F_ENV, 0.62),
+    ];
+    let level = [
+        (s::ATTACK, 0.3),
+        (s::DECAY, 0.6),
+        (s::SUSTAIN, 0.5),
+        (s::RELEASE, 0.6),
+    ];
+    let shaper = [(s::SHAPER, 1.0), (s::S_DRIVE, 0.4), (s::S_BIAS, 0.6)];
+    let mut all = vec![(s::DRIVE, 0.4)];
+    all.extend(looped.iter().chain(&filter).chain(&level).chain(&shaper));
+    all
+}
+
+#[test]
+fn the_sampler_is_written_empty_and_with_a_sound() {
+    use honeydew_audio::sampler as s;
+    let height = panels::fx_sampler_height();
+    let mut empty = ModuleInstance::new(s::SAMPLER, 5);
+    render_card("sampler_empty", &mut empty, "Sampler", height, None, None);
+    set_sampler_card("sampler_repitch", &worked_on(), 2, None);
+}
+
+#[test]
+fn the_sampler_is_written_with_its_filter_turned() {
+    let held = Some(honeydew_audio::sampler::CUTOFF);
+    set_sampler_card("sampler_cutoff", &worked_on(), 2, held);
+}
+
+#[test]
+fn the_sampler_is_written_with_its_envelope_turned() {
+    let held = Some(honeydew_audio::sampler::DECAY);
+    set_sampler_card("sampler_decay", &worked_on(), 3, held);
+}
+
+#[test]
+fn the_sampler_is_written_with_its_shaper_turned() {
+    let held = Some(honeydew_audio::sampler::S_DRIVE);
+    set_sampler_card("sampler_shaper", &worked_on(), 1, held);
+}
+
+#[test]
+fn the_sampler_is_written_with_its_speed_turned() {
+    use honeydew_audio::sampler as s;
+    set_sampler_card("sampler_speed", &[(s::SPEED, 0.62)], 0, Some(s::SPEED));
+}
+
+#[test]
+fn the_sampler_is_written_with_its_pitch_envelope_turned() {
+    use honeydew_audio::sampler as s;
+    let held = Some(s::PITCH_ENV);
+    set_sampler_card("sampler_pitch", &[(s::PITCH_ENV, 0.8)], 0, held);
+}
+
+/// The grains, sounding and with their length in the hand.
+#[test]
+fn the_sampler_is_written_with_its_grains_turned() {
+    use honeydew_audio::sampler as s;
+    let mode = (s::MODE, s::place(s::GRAINS, s::MODES.len()));
+    let sets = [mode, (s::G_PITCH, 0.6), (s::DENSITY, 0.5)];
+    set_sampler_card("sampler_size", &sets, 0, Some(s::G_SIZE));
+}
+
+#[test]
+fn the_sampler_is_written_in_grains() {
+    use honeydew_audio::sampler as s;
+    let mut module = loaded_sampler();
+    module.params[s::MODE] = s::place(s::GRAINS, s::MODES.len());
+    sampler_card("sampler_grains", &mut module, 0, None, 18);
+}
+
+/// Cut in eight, some with effects.
+#[test]
+fn the_sampler_is_written_in_slices() {
+    use honeydew_audio::sampler as s;
+    let mut module = loaded_sampler();
+    module.params[s::SLICE] = 1.0;
+    let mut data = crate::audio_engine::slicer_data::SliceData::default();
+    data.set_grid(a_break().frames(), 8);
+    let set = data.settings_mut(2).unwrap();
+    (set.fade_in, set.fade_out, set.gain) = (0.15, 0.6, 1.2);
+    data.settings_mut(1).unwrap().reverse = true;
+    data.settings_mut(5).unwrap().pitch = -12.0;
+    data.fx_mut(3).unwrap().roll = 3;
+    data.fx_mut(7).unwrap().chance = 0.5;
+    let blob = data.write_into(module.file.custom_data.as_deref().unwrap());
+    module.file.custom_data = Some(blob);
+    PREVIEW_STATE.with(|p| *p.borrow_mut() = (1, vec![(panels::inst::slicer::SEL, 2.0)]));
+    sampler_card("sampler_slices", &mut module, 0, None, 0);
+    PREVIEW_STATE.with(|p| *p.borrow_mut() = (0, Vec::new()));
 }

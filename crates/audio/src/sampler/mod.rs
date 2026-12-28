@@ -10,6 +10,7 @@
 //! - **Slices.** With SLICE on, the keys from ROOT upwards play the slices, each with the settings of a slice of the Slicer
 //!   ([`SliceSettings`]) and its own effects ([`SliceFx`]).
 
+pub mod picture;
 mod source;
 mod voice;
 
@@ -270,7 +271,7 @@ pub const VOICES: usize = 16;
 /// How many voices and grains [`Instrument::analysis`] tells of.
 pub const LIVE_GRAINS: usize = 48;
 /// A block is worked in pieces this long; what moves the filter and the pitch is looked at once in each.
-pub(self) const PIECE: usize = 32;
+const PIECE: usize = 32;
 const HELD: usize = 16;
 
 /// What sounds now, read from [`Instrument::analysis`].
@@ -668,6 +669,11 @@ impl Instrument for Sampler {
         }
         self.tell(source.frames as f64);
     }
+}
+
+/// How many beats `sample` lasts at its own tempo, as TO BEAT takes it with the length on AUTO.
+pub fn own_beats(sample: &Arc<SampleData>) -> Option<f64> {
+    Source::of(sample).beats
 }
 
 impl Sampler {

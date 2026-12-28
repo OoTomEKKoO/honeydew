@@ -25,6 +25,7 @@ mod modulator;
 mod mseg;
 mod ott;
 mod random;
+mod sampler;
 mod snake;
 #[cfg(test)]
 mod spec_rows;
@@ -60,6 +61,7 @@ pub use mseg::MODULE as MSEG;
 /// The OTT, Honeydew's own multiband compressor (`honeydew_audio::ott`).
 pub use ott::MODULE as OTT;
 pub use random::MODULE as RANDOM;
+pub use sampler::MODULE as SAMPLER;
 /// Snake, Honeydew's own note effect (`honeydew_audio::snake`).
 pub use snake::MODULE as SNAKE;
 /// Sting, Honeydew's acid instrument (`honeydew_audio::sting`).
@@ -352,6 +354,7 @@ pub fn module_spec(id: u16) -> Option<&'static ModuleSpec> {
             &TRANCE_GATE,
             &SNAKE,
             &WAVETABLE_OSC,
+            &SAMPLER,
             &FM_MOD,
             &STING,
             &DUAL_FILTER,

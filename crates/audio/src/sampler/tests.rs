@@ -74,13 +74,8 @@ fn a_new_sampler_changes_nothing() {
     let mut s = made(&of, &[], &[]);
     s.note_on(60, 1.0, 0.5);
     let out = run(&mut s, 40_000);
-    for n in 100..40_000 {
-        assert!(
-            (out[n] - of.left[n]).abs() < 1e-4,
-            "{n}: {} {}",
-            out[n],
-            of.left[n]
-        );
+    for (n, (got, own)) in out.iter().zip(&*of.left).enumerate().skip(100) {
+        assert!((got - own).abs() < 1e-4, "{n}: {got} {own}");
     }
 }
 
@@ -337,7 +332,9 @@ fn nothing_runs_away() {
                 }
                 s.set_parameter(CUTOFF, 0.5);
                 s.set_parameter(LOOP, 0.5);
-                [24, 60, 96].map(|k| s.note_on(k, 1.0, 0.5));
+                [24, 60, 96]
+                    .into_iter()
+                    .for_each(|k| s.note_on(k, 1.0, 0.5));
                 let out = run(&mut s, 2_400);
                 let top = peak(&out);
                 assert!(

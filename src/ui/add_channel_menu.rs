@@ -86,6 +86,12 @@ const GROUPS: [Group; 4] = [
         light: Tint::Ochre,
         keys: &[
             (
+                synth(SynthKind::Sampler),
+                "Sampler",
+                "Play, stretch, slice",
+                IconId::AudioClip,
+            ),
+            (
                 synth(SynthKind::DwSampler),
                 "DW Sampler",
                 "",

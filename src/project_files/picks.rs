@@ -37,6 +37,7 @@ pub const WAVESHAPES_FOLDER: &str = "GMSynthWaveshapes";
 /// The modules whose loader takes a file it names in its `CSTM`.
 pub(crate) const DW_SAMPLER: u16 = 1;
 pub(crate) const SLICER: u16 = 33;
+pub(crate) const SAMPLER: u16 = honeydew_audio::sampler::SAMPLER;
 pub(crate) const THREE_OSC: u16 = 39;
 /// The SoundFont Player, whose loader names the file in its `SF2D`.
 pub(crate) const SOUNDFONT_PLAYER: u16 = 52;
@@ -47,7 +48,7 @@ fn named_file(name: &Path, type_id: u16) -> bool {
     let audio = is_audio(name);
     match type_id {
         DW_SAMPLER => audio || is(name, DWP_EXT) || is(name, super::SFZ_EXT),
-        SLICER | THREE_OSC => audio,
+        SLICER | THREE_OSC | SAMPLER => audio,
         SOUNDFONT_PLAYER => is_soundfont(name),
         _ => false,
     }
@@ -215,7 +216,7 @@ fn path_cstm(
     };
     let default = match type_id {
         DW_SAMPLER => Some((*b"MIDI", vec![2, 0])),
-        SLICER => Some((*b"SENS", [&0.25f32.to_le_bytes()[..], &[1]].concat())),
+        SLICER | SAMPLER => Some((*b"SENS", [&0.25f32.to_le_bytes()[..], &[1]].concat())),
         _ => None,
     };
     let previous = previous.unwrap_or_default();

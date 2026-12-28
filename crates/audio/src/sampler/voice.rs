@@ -108,6 +108,15 @@ impl Grain {
     }
 }
 
+/// What the shape `kind` ([`SHAPERS`]) makes of `x`.
+pub(super) fn bent(kind: usize, x: f64) -> f64 {
+    match kind {
+        1 => x.tanh(),
+        2 => x.clamp(-1.0, 1.0),
+        _ => (x * std::f64::consts::FRAC_PI_2).sin(),
+    }
+}
+
 /// A clipping shape integrated between two frames, so that it folds little back.
 #[derive(Clone, Copy, Default)]
 struct Shape {
@@ -118,11 +127,7 @@ impl Shape {
     /// `kind` as in [`SHAPERS`].
     fn run(&mut self, kind: usize, x: f64) -> f64 {
         use std::f64::consts::{FRAC_PI_2, LN_2};
-        let f = |x: f64| match kind {
-            1 => x.tanh(),
-            2 => x.clamp(-1.0, 1.0),
-            _ => (x * FRAC_PI_2).sin(),
-        };
+        let f = |x: f64| bent(kind, x);
         let area = |x: f64| match kind {
             1 => x.abs() + (-2.0 * x.abs()).exp().ln_1p() - LN_2,
             2 if x.abs() <= 1.0 => 0.5 * x * x,

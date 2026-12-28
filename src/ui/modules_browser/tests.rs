@@ -13,6 +13,7 @@ const SPEC: &[(&str, &[&str])] = &[
             "DW Sampler",
             "GMSynth",
             "MiniSynth",
+            "Sampler",
             "Slicer",
             "SoundFont Player",
             "SuperSaw",
@@ -204,7 +205,7 @@ fn every_current_effect_is_listed_once_and_legacy_ids_never() {
 }
 
 /// The SYNTH rows' module ids by display name.
-const SYNTH_IDS: [(&str, u16); 9] = [
+const SYNTH_IDS: [(&str, u16); 10] = [
     ("3x Osc", 39),
     ("DW Sampler", 1),
     ("GMSynth", 2),
@@ -213,6 +214,7 @@ const SYNTH_IDS: [(&str, u16); 9] = [
     ("SoundFont Player", 52),
     ("SuperSaw", 23),
     ("Sting", 1017),
+    ("Sampler", 1018),
     ("Transistor Bass", 19),
 ];
 
@@ -221,7 +223,8 @@ fn where_no_instrument_goes_the_list_leaves_out_instrument_the_synths_and_the_no
     // Each row picks its module; the actions are their own.
     for (name, id) in SYNTH_IDS {
         let entry = rows(name).into_iter().find_map(|r| match r {
-            Row::Item(e @ Entry::Synth(_)) => Some(e),
+            // A search for "Sampler" finds the DW Sampler, too.
+            Row::Item(e @ Entry::Synth(_)) if e.name() == name => Some(e),
             _ => None,
         });
         let entry = entry.unwrap_or_else(|| panic!("{name} not listed"));
@@ -987,6 +990,7 @@ fn top_level_lists_the_actions_then_the_instruments_then_the_effects_each_by_typ
             "3x Osc",
             "SoundFont Player",
             "Sting",
+            "Sampler",
             // The built-in plugins, which have no type id of their own: by name.
             "Citrus",
             "Lemon Drum Sampler",

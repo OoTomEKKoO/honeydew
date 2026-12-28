@@ -67,6 +67,12 @@ fn instrument(
         honeydew_audio::wavetable_osc::WAVETABLE_OSC => {
             Some(Box::new(wavetable_osc(module, sample_rate, origin)))
         }
+        honeydew_audio::sampler::SAMPLER => Some(Box::new(super::slicer::sampler(
+            module,
+            sample_rate,
+            samples,
+            origin,
+        ))),
         // An FM Mod with no osc on both sides of it (the chain ones are made by [`fm_chains`]) does nothing.
         honeydew_audio::fm_mod::FM_MOD => Some(Box::new(FmMod::new(None))),
         33 => Some(Box::new(super::slicer::instrument(

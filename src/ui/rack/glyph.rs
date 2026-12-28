@@ -86,6 +86,7 @@ pub(crate) fn sign(type_id: u16, uid: Option<&str>) -> Sign {
     match type_id {
         0 => Sign::Synth,
         1 => Sign::Sampler,
+        honeydew_audio::sampler::SAMPLER => Sign::Sampler,
         2 | 52 => Sign::Keys,
         3 => Sign::Eq,
         4 => Sign::Multi,
