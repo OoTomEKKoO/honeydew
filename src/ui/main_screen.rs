@@ -1198,7 +1198,17 @@ impl MainScreen {
         let auto = grid_ticks(axis, app.song.time_sig, m);
         self.auto_grid = auto;
         if self.housed {
-            self.row_names(ui, &cx, ruler_area, column);
+            let tick = app.snapshot.map_or(0, |s| s.transport_tick);
+            let (beat, bar) = (
+                tick / u64::from(PPQ),
+                u64::from(app.song.time_sig.bar_beats()),
+            );
+            let step = tick % u64::from(PPQ) * 4 / u64::from(PPQ);
+            let at = format!("{}.{}.{}", beat / bar + 1, beat % bar + 1, step + 1);
+            let secs = tick as f64 / f64::from(PPQ) * 60.0 / f64::from(app.song.tempo_bpm);
+            let time = format!("{}:{:04.1}", (secs / 60.0) as u64, secs % 60.0);
+            let looped = app.song.play_loop.is_some();
+            self.row_names(ui, &cx, (ruler_area, column), (&at, &time), looped);
         } else {
             let add = self.ruler_corner(ui, &cx, ruler_area, column, auto);
             // While the popup is open its backdrop takes every click, so these are only ever clicks that open it.

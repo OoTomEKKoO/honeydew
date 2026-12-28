@@ -908,10 +908,7 @@ impl RangeSelect {
         };
         let painter = ui.painter_at(at.strip);
         if self.banded {
-            // The loop is yellow everywhere, whatever the track's colour.
-            let ink = crate::ui::main_screen::deck::loop_ink();
-            let color = ink.gamma_multiply(if moving.is_some() { 0.3 } else { 0.14 });
-            painter.rect_filled(rect, 0.0, color);
+            // Its own row shows the loop: the marks stay plain (owner, 28.12.).
             return;
         }
         painter.rect_filled(rect, 0.0, fill.to_color32());

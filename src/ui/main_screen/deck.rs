@@ -590,23 +590,81 @@ impl MainScreen {
         });
     }
 
-    /// The playlist's left end beside its rows of parts, loop and time marks: their names on the plate of the track heads.
-    pub(super) fn row_names(&self, ui: &egui::Ui, cx: &UiCtx, head: Rect, column: Rect) {
+    /// The playlist's left end beside its rows of parts, loop and time marks, in the metal of the track heads: where the
+    /// song stands (`place`: its bar and its time) in a window, and the keys of the parts and of the loop (`looped`).
+    pub(super) fn row_names(
+        &self,
+        ui: &egui::Ui,
+        cx: &UiCtx,
+        (head, column): (Rect, Rect),
+        place: (&str, &str),
+        looped: bool,
+    ) {
         let m = cx.m;
+        let painter = ui.painter();
         let corner = head.with_max_x(column.right());
-        // One plate with the rows beside it: their names are printed on it, nothing to press.
-        let plate = corner.with_max_x(corner.right() + m.t());
-        let tones = (gear::HEAD_TONE, gear::HEAD_TONE);
-        gear::metal(ui.painter(), cx, plate, tones);
-        let right = corner.right() - m.u(0.3);
-        let mut top = corner.top();
-        for (name, h, ink) in [
-            ("PARTS", PARTS_U, gear::ink(cx, 0.6)),
-            ("LOOP", LOOP_U, LOOP_COLOR.to_color32()),
-        ] {
-            let row = Rect::from_x_y_ranges(corner.left()..=right, top..=top + m.u(h));
-            gear::label(ui.painter(), cx, row, Align2::RIGHT_CENTER, name, 6, ink);
-            top = row.bottom();
+        gear::metal(painter, cx, corner, (0.07, -0.02));
+        housing::post(painter, cx, corner.right(), corner.y_range());
+        gear::joint(painter, cx, corner.x_range(), corner.bottom() - 1.3 * m.t());
+        let inner = corner.with_max_x(corner.right() - m.u(0.1));
+        let inner = inner.shrink2(vec2(m.u(0.1), m.u(0.09)));
+        let ink = loop_ink();
+        let key = |r: Rect, name: &str, on: bool, pts: u8| {
+            gear::glass(painter, cx, r, m.u(0.2));
+            let cap = r.shrink(m.u(0.06));
+            gear::raised(painter, cx, cap, on.then_some(ink));
+            let tone = if on { ink } else { gear::engraved(cx, 0.95) };
+            let word = cap.shrink2(vec2(m.u(0.06), 0.0));
+            gear::label(painter, cx, word, Align2::CENTER_CENTER, name, pts, tone);
+        };
+        let (bar, time) = place;
+        let gap = m.u(0.06);
+        if inner.width() > m.u(3.4) {
+            let x = inner.right() - m.u(1.75);
+            let window = inner.with_max_x(x - gap);
+            gear::glass(painter, cx, window, m.u(0.22));
+            let room = window.shrink2(vec2(m.u(0.24), m.u(0.2)));
+            let (up, low) = room.split_top_bottom_at_fraction(0.58);
+            gear::label(
+                painter,
+                cx,
+                up,
+                Align2::LEFT_CENTER,
+                bar,
+                14,
+                gear::ink(cx, 1.0),
+            );
+            gear::label(
+                painter,
+                cx,
+                low,
+                Align2::LEFT_CENTER,
+                time,
+                8,
+                gear::ink(cx, 0.55),
+            );
+            let keys = inner.with_min_x(x);
+            let (up, low) = keys.split_top_bottom_at_fraction(0.5);
+            key(up.with_max_y(up.bottom() - gap / 2.0), "PARTS", false, 7);
+            key(low.with_min_y(low.top() + gap / 2.0), "LOOP", looped, 7);
+        } else {
+            let (up, low) = inner.split_top_bottom_at_fraction(0.42);
+            let window = up.with_max_y(up.bottom() - gap / 2.0);
+            gear::glass(painter, cx, window, m.u(0.18));
+            let room = window.shrink2(vec2(m.u(0.12), 0.0));
+            gear::label(
+                painter,
+                cx,
+                room,
+                Align2::CENTER_CENTER,
+                bar,
+                9,
+                gear::ink(cx, 1.0),
+            );
+            let low = low.with_min_y(low.top() + gap / 2.0);
+            let (a, b) = low.split_top_bottom_at_fraction(0.5);
+            key(a.with_max_y(a.bottom() - gap / 3.0), "PARTS", false, 6);
+            key(b.with_min_y(b.top() + gap / 3.0), "LOOP", looped, 6);
         }
     }
 }

@@ -1019,21 +1019,55 @@ fn fade_of(painter: &Painter, color: Color32, edge: f32, reach: f32, y: Rangef) 
 
 /// A lamp that says on or off.
 pub(super) fn paint_lamp(painter: &Painter, cx: &UiCtx, at: Pos2, light: Option<Color32>) {
-    let t = cx.m.t();
-    painter.circle_filled(at, 3.0 * t, shade(cx, -0.55));
-    if let Some(light) = light {
-        for k in 1..=5 {
-            painter.circle_filled(at, t * (2.1 + 0.6 * k as f32), light.gamma_multiply(0.09));
-        }
-        painter.circle_filled(at, 2.1 * t, light);
-        painter.circle_filled(
-            at - vec2(0.0, 0.6 * t),
-            0.9 * t,
-            Color32::from_white_alpha(80),
+    lens(painter, cx, at, 2.7 * cx.m.t(), light);
+}
+
+/// A real lamp, `r` its glass: a metal ring let into the plate and a domed lens in it. Lit, the lens itself is bright and
+/// nothing around it (owner, 28.12.: a glow round a switch looks fake); dark, it keeps a breath of its glass.
+pub fn lens(painter: &Painter, cx: &UiCtx, at: Pos2, r: f32, light: Option<Color32>) {
+    let round = |d: f32| Rect::from_center_size(at, Vec2::splat(2.0 * d));
+    let (hole, ring) = (r * 1.62, r * 1.44);
+    slab(painter, round(hole), hole, shade(cx, -0.75), shade(cx, 0.1));
+    slab(
+        painter,
+        round(ring),
+        ring,
+        shade(cx, 0.42),
+        shade(cx, -0.12),
+    );
+    painter.circle_filled(at, r * 1.14, shade(cx, -0.85));
+    let glass = light.unwrap_or(shade(cx, 0.02));
+    let (up, low) = match light {
+        Some(_) => (
+            mix(glass, Color32::BLACK, 0.34),
+            mix(glass, Color32::WHITE, 0.16),
+        ),
+        None => (
+            mix(glass, Color32::BLACK, 0.55),
+            mix(glass, Color32::BLACK, 0.2),
+        ),
+    };
+    // Its dome: darker at the upper rim, the light gathered low in it, one small reflection on top.
+    slab(painter, round(r), r, up, low);
+    if light.is_some() {
+        let core = Rect::from_center_size(at + vec2(0.0, 0.16 * r), Vec2::splat(1.1 * r));
+        slab(
+            painter,
+            core,
+            0.55 * r,
+            glass,
+            mix(glass, Color32::WHITE, 0.42),
         );
-    } else {
-        painter.circle_filled(at, 2.1 * t, shade(cx, 0.12));
     }
+    let shine = Rect::from_center_size(at - vec2(0.0, 0.52 * r), vec2(0.92 * r, 0.42 * r));
+    let white = Color32::from_white_alpha(if light.is_some() { 105 } else { 46 });
+    slab(
+        painter,
+        shine,
+        0.21 * r,
+        white,
+        Color32::from_white_alpha(12),
+    );
 }
 
 /// A soft light under something lit.
@@ -1685,17 +1719,7 @@ pub fn seated(painter: &Painter, cx: &UiCtx, slot: Rect, down: bool) {
 /// A small lamp at `at`, `on` or dark, let into the metal.
 pub fn lamp(painter: &Painter, cx: &UiCtx, at: Pos2, on: bool, color: Color32) {
     let m = cx.m;
-    painter.circle_filled(at, m.u(0.15), shade(cx, -0.62));
-    let ink = if on {
-        color
-    } else {
-        mix(shade(cx, -0.5), color, 0.22)
-    };
-    painter.circle_filled(at, m.u(0.105), ink);
-    if on {
-        let shine = at - vec2(m.u(0.03), m.u(0.035));
-        painter.circle_filled(shine, m.u(0.03), Color32::from_white_alpha(120));
-    }
+    lens(painter, cx, at, m.u(0.11), on.then_some(color));
 }
 
 /// A small plate of the housing's metal that stands over the song with keys side by side in its trough: the menus at a

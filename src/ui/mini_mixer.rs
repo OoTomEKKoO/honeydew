@@ -49,11 +49,9 @@ pub const CELL_W: f32 = 2.0;
 /// The open column's width.
 pub const OPEN_W: f32 = 5.2;
 /// The track's colour bar at the head's left edge, and a group member's bracket before it.
-const BAR_W: f32 = 0.16;
+const BAR_W: f32 = 0.2;
 /// A track group's members' bracket bar width and its closing cap's width.
 const BRACKET_W: f32 = 0.32;
-/// The frame's foot under the last member.
-const BRACKET_FOOT: f32 = 0.16;
 /// The two lines of an open head are at most this tall together: on a taller row they stay together at its middle.
 const LINES_H: f32 = 2.7;
 /// The upper line's share of them.
@@ -135,7 +133,9 @@ pub fn fold_rect(row: Rect, open: bool, m: &Metrics) -> Rect {
     if open && row.width() > m.u(CELL_W) + d {
         let (upper, _) = lines(row, m);
         let right = row.right() - m.u(END + PAN_W);
-        return Rect::from_x_y_ranges(right - m.u(0.75)..=right, upper.y_range());
+        // Clear of the pan, and a little lower than the line, on the knob's own middle.
+        let y = upper.translate(vec2(0.0, m.u(0.05))).y_range();
+        return Rect::from_x_y_ranges(right - m.u(0.98)..=right - m.u(0.2), y);
     }
     let right = row.right().min(row.left() + m.u(CELL_W));
     Rect::from_min_max(
@@ -236,15 +236,6 @@ pub fn show(
             gear::slab(&painter, rect, 0.0, top, bottom);
             let shadow = rect.with_max_y(rect.top() + m.u(0.09));
             painter.rect_filled(shadow, 0.0, Color32::from_black_alpha(60));
-            if is_current {
-                let light = Rect::from_x_y_ranges(
-                    bar.right()..=(bar.right() + m.u(1.3)).min(rect.right()),
-                    rect.y_range(),
-                );
-                let clear = Color32::TRANSPARENT;
-                gear::wash(&painter, light, ink.gamma_multiply(0.3), clear);
-            }
-            painter.rect_filled(bar, 0.0, ink.gamma_multiply(0.45));
         } else {
             let (top, bottom) = if is_current {
                 (0.18, 0.08)
@@ -258,24 +249,11 @@ pub fn show(
                 gear::shade(cx, top),
                 gear::shade(cx, bottom),
             );
-            if is_current {
-                let light = Rect::from_x_y_ranges(
-                    bar.right()..=(bar.right() + m.u(1.3)).min(rect.right()),
-                    rect.y_range(),
-                );
-                gear::wash(
-                    &painter,
-                    light,
-                    ink.gamma_multiply(0.4),
-                    Color32::TRANSPARENT,
-                );
-            }
-            painter.rect_filled(bar, 0.0, ink);
         }
         if kind != RowKind::Sub {
             // A plate of the housing's metal: its grain, the light on its upper edge, the joint to the next one.
             gear::grain(&painter, rect);
-            let x = egui::Rangef::new(bar.right(), rect.right());
+            let x = egui::Rangef::new(bar_x, rect.right());
             gear::sheen(
                 &painter,
                 x,
@@ -286,34 +264,30 @@ pub fn show(
             let foot = rect.with_min_y(rect.bottom() - 0.7 * m.t());
             painter.rect_filled(foot, 0.0, gear::shade(cx, -0.62));
         }
-        // A track group (Tag 15): its header's plate goes on beside its members and under the last one, one frame they sit
-        // in; a fine line of the group's colour is let into it (owner, 27.12.: no second colour bar).
+        // The track's label, a small coloured tag that hangs on the plate; a lane's is quieter.
+        let own = if kind == RowKind::Sub { 0.55 } else { 1.0 };
+        tag(
+            &painter,
+            cx,
+            bar,
+            gear::mix(gear::shade(cx, -0.1), ink, own),
+        );
+        // A track group (Tag 15): what its members' rows stand in beside its bus.
+        let group_ink = channel_color(row.group_hue, cx.theme).to_color32();
         if let GroupRole::Member { last } = row.group {
-            let group_ink = channel_color(row.group_hue, cx.theme).to_color32();
             let tail = last
                 && (rows.iter().filter(|r| r.0.channel == row.channel))
                     .map(|r| r.0.lane)
                     .max()
                     == Some(row.lane);
-            let metal = gear::shade(cx, 0.03);
-            let edge = gear::shade(cx, -0.6);
-            let side = Rect::from_x_y_ranges(
-                rect.left()..=rect.left() + m.u(BRACKET_W),
-                rect.top() - 1.0 / m.ppp()..=rect.bottom() + 1.0 / m.ppp(),
-            );
-            let foot = rect.with_min_y(rect.bottom() - m.u(BRACKET_FOOT));
-            painter.rect_filled(side, 0.0, metal);
-            if tail {
-                painter.rect_filled(foot, 0.0, metal);
-                let lip = foot.with_min_x(side.right());
-                painter.rect_filled(lip.with_max_y(lip.top() + 0.5 * m.t()), 0.0, edge);
-            }
-            let inner = side.with_min_x(side.right() - 0.5 * m.t());
-            let end = if tail { foot.top() } else { side.bottom() };
-            painter.rect_filled(inner.with_max_y(end), 0.0, edge);
-            let slot = Rect::from_center_size(side.center(), vec2(m.u(0.08), side.height()));
-            let slot = if tail { slot.with_max_y(end) } else { slot };
-            painter.rect_filled(slot, 0.0, gear::mix(edge, group_ink, 0.8));
+            let first = kind != RowKind::Sub
+                && rows.iter().any(|r| {
+                    matches!(r.0.group, GroupRole::Header { .. }) && {
+                        let end = r.1 + row_h * r.0.rows();
+                        (end - rect.top()).abs() < 2.0
+                    }
+                });
+            group_side(&painter, cx, rect, (group_ink, first, tail), kind);
         }
         // All a member's row holds stands in its own plate, beside the frame.
         let rect = match row.group {
@@ -415,13 +389,14 @@ pub fn show(
                     true => area,
                     false => Rect::from_center_size(
                         pos2(
-                            area.right() - m.u(0.26),
-                            area.top() + m.u(0.32).min(area.height() / 2.0),
+                            area.right() - m.u(0.37),
+                            area.top() + m.u(0.38).min(area.height() / 2.0),
                         ),
                         egui::Vec2::ZERO,
                     ),
                 };
-                let seat = Rect::from_center_size(at.center(), vec2(m.u(0.72), m.u(0.72)));
+                let edge = m.u(if open { 0.72 } else { 0.6 });
+                let seat = Rect::from_center_size(at.center(), vec2(edge, edge));
                 gear::glass(&painter, cx, seat, m.u(0.16));
                 painter.add(fold_arrow(at, folded, gear::ink(cx, 0.92), m));
             }
@@ -572,6 +547,162 @@ fn clip_light(ui: &Ui, trough: Rect, peaks: [f32; 2], channel: usize, m: &Metric
         let red = crate::theme::RECORD_MATTE.to_color32();
         let light = trough.with_min_x(trough.right() - m.u(0.13));
         ui.painter().rect_filled(light, 0.0, red);
+    }
+}
+
+/// A track's label in its slot `bar` at the plate's left edge: a small tag of its colour, shorter than the plate, that lies
+/// on the metal (owner, 28.12.).
+fn tag(painter: &egui::Painter, cx: &UiCtx, bar: Rect, ink: Color32) {
+    let (m, t) = (cx.m, cx.m.t());
+    let cut = m.u(0.26).min(0.2 * bar.height());
+    let r = bar.shrink2(vec2(0.0, cut)).translate(vec2(m.u(0.05), 0.0));
+    let round = m.u(0.07);
+    let shadow = r.translate(vec2(0.5 * t, 0.9 * t)).expand(0.4 * t);
+    painter.rect_filled(shadow, round, Color32::from_black_alpha(110));
+    let (up, low) = (
+        gear::mix(ink, Color32::WHITE, 0.14),
+        gear::mix(ink, Color32::BLACK, 0.28),
+    );
+    gear::slab(painter, r, round, up, low);
+    let edge = Rect::from_min_size(
+        r.min + vec2(round * 0.6, 0.0),
+        vec2(r.width() - round * 1.2, 0.7 * t),
+    );
+    painter.rect_filled(edge, 0.0, Color32::from_white_alpha(110));
+    let side = Rect::from_min_max(
+        pos2(r.right() - 0.6 * t, r.top() + round),
+        pos2(r.right(), r.bottom() - round),
+    );
+    painter.rect_filled(side, 0.0, Color32::from_black_alpha(70));
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The idea of a group's side that is drawn, for the pictures the owner chooses from.
+    pub(crate) static GROUPS: std::cell::Cell<u8> = const { std::cell::Cell::new(1) };
+}
+
+fn idea() -> u8 {
+    #[cfg(test)]
+    return GROUPS.get();
+    #[cfg(not(test))]
+    1
+}
+
+/// What stands left of a group member's plate in its row `rect`: its group's colour, whether it is the first and the last.
+fn group_side(
+    painter: &egui::Painter,
+    cx: &UiCtx,
+    rect: Rect,
+    (ink, first, tail): (Color32, bool, bool),
+    kind: RowKind,
+) {
+    let (m, t) = (cx.m, cx.m.t());
+    let px = 1.0 / m.ppp();
+    let side = Rect::from_x_y_ranges(
+        rect.left()..=rect.left() + m.u(BRACKET_W),
+        rect.top() - px..=rect.bottom() + px,
+    );
+    match idea() {
+        // A step: the members stand deeper than their bus, whose plate throws its shadow on them.
+        1 => {
+            painter.rect_filled(side, 0.0, gear::shade(cx, -0.62));
+            let wall = side.with_min_x(side.right() - 0.7 * t);
+            painter.rect_filled(wall, 0.0, gear::shade(cx, 0.24));
+            if first {
+                for k in 1..=5 {
+                    let h = m.u(0.07) * k as f32;
+                    let under = rect.with_max_y(rect.top() + h);
+                    painter.rect_filled(under, 0.0, Color32::from_black_alpha(34));
+                }
+            }
+            if tail {
+                let lip = side.with_min_y(side.bottom() - t);
+                painter.rect_filled(lip, 0.0, gear::shade(cx, 0.2));
+            }
+        }
+        // A cable: from the bus down, with a plug into each member.
+        2 => {
+            painter.rect_filled(side, 0.0, gear::shade(cx, -0.5));
+            let x = side.left() + 0.42 * side.width();
+            let y = rect.center().y;
+            let w = m.u(0.085);
+            let end = if tail { y } else { side.bottom() };
+            let down = Rect::from_x_y_ranges(x - w / 2.0..=x + w / 2.0, side.top()..=end + w / 2.0);
+            let dark = gear::mix(ink, Color32::BLACK, 0.4);
+            painter.rect_filled(
+                down.translate(vec2(0.6 * t, 0.0)),
+                0.0,
+                Color32::from_black_alpha(120),
+            );
+            gear::wash(painter, down, ink, dark);
+            if kind != RowKind::Sub {
+                let to = Rect::from_x_y_ranges(x..=side.right(), y - w / 2.0..=y + w / 2.0);
+                gear::slab(painter, to, 0.0, ink, dark);
+                let plug =
+                    Rect::from_center_size(pos2(side.right(), y), vec2(m.u(0.12), m.u(0.36)));
+                gear::slab(
+                    painter,
+                    plug,
+                    m.u(0.04),
+                    gear::shade(cx, 0.5),
+                    gear::shade(cx, 0.05),
+                );
+            }
+        }
+        // A rack rail: a strip of bare metal with a screw at each member.
+        3 => {
+            gear::wash(painter, side, gear::shade(cx, 0.36), gear::shade(cx, 0.08));
+            let edge = side.with_min_x(side.right() - 0.7 * t);
+            painter.rect_filled(edge, 0.0, gear::shade(cx, -0.7));
+            if kind != RowKind::Sub {
+                let at = pos2(side.center().x, rect.center().y);
+                let r = m.u(0.105);
+                let head = Rect::from_center_size(at, vec2(2.0 * r, 2.0 * r));
+                painter.circle_filled(at, r + 0.8 * t, gear::shade(cx, -0.5));
+                gear::slab(
+                    painter,
+                    head,
+                    r,
+                    gear::shade(cx, 0.62),
+                    gear::shade(cx, 0.12),
+                );
+                let d = 0.6 * r;
+                let slit = Stroke::new(0.8 * t, gear::shade(cx, -0.7));
+                painter.line_segment([at - vec2(d, d), at + vec2(d, d)], slit);
+            }
+            let foot = side.with_min_y(side.bottom() - 0.8 * t);
+            painter.rect_filled(foot, 0.0, gear::shade(cx, if tail { -0.7 } else { -0.2 }));
+        }
+        // One long label of the bus over all its members.
+        _ => {
+            painter.rect_filled(side, 0.0, gear::shade(cx, -0.45));
+            let cut = m.u(0.2);
+            let top = if first {
+                side.top() + 0.4 * cut
+            } else {
+                side.top() - cut
+            };
+            let low = if tail {
+                side.bottom() - cut
+            } else {
+                side.bottom() + cut
+            };
+            let x = side.center().x;
+            let r = Rect::from_x_y_ranges(x - m.u(0.075)..=x + m.u(0.075), top..=low);
+            let over = painter.with_clip_rect(painter.clip_rect().intersect(side));
+            let (a, b) = (
+                gear::mix(ink, Color32::WHITE, 0.1),
+                gear::mix(ink, Color32::BLACK, 0.3),
+            );
+            over.rect_filled(
+                r.translate(vec2(0.6 * t, 0.5 * t)),
+                m.u(0.07),
+                Color32::from_black_alpha(130),
+            );
+            over.rect_filled(r, m.u(0.07), b);
+            over.rect_filled(r.with_max_x(r.right() - 0.8 * t), m.u(0.07), a);
+        }
     }
 }
 

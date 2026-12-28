@@ -1220,10 +1220,11 @@ impl Tools {
         // Even the shortest one is seen.
         let least = f64::from(m.u(0.3)).min(long / 3.0);
         let fade = slice.fade.map(|ms| f64::from(s.px(ms)).max(least));
-        let tone = ink.gamma_multiply(if picked { 0.85 } else { 0.45 });
+        let tone = ink.gamma_multiply(0.85);
         let k = (long / (fade[0] + fade[1])).min(1.0);
         let level = |t: f32| faded(f64::from(t), 1e9, [1.0, 0.0]);
-        for (side, ms) in fade.into_iter().enumerate() {
+        // Only the picked one's: ramps at every slice made the row restless (owner, 28.12.).
+        for (side, ms) in fade.into_iter().enumerate().filter(|_| picked) {
             let w = (ms * k) as f32;
             let ends = match (side == 1) != s.rev {
                 false => (x0, x0 + w),

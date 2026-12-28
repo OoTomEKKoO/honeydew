@@ -1140,9 +1140,7 @@ fn paint_switch(ui: &Ui, cx: &UiCtx, id: Id, at: Rect, on: bool) {
     if on {
         let at = lamp(slot.left() + r);
         let light = gear::light(cx).gamma_multiply(x);
-        let dot = Rect::from_center_size(at, Vec2::splat(m.u(0.24)));
-        gear::glow(painter, dot, m.u(0.12), m.u(0.16), light);
-        painter.circle_filled(at, m.u(0.12), light);
+        gear::lens(painter, cx, at, m.u(0.12), Some(light));
     } else {
         painter.circle_filled(lamp(slot.right() - r), m.u(0.1), gear::shade(cx, 0.12));
     }

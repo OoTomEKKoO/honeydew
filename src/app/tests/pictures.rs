@@ -2384,3 +2384,22 @@ fn the_draft_of_the_notes_just_played() {
 fn the_draft_of_the_ways_to_the_sources() {
     (21..=23).for_each(|n| capture(n, 9));
 }
+
+/// Four ways for a group's members to stand beside their bus, with open and with closed heads.
+#[test]
+fn ideas_for_groups_are_pictures() {
+    for n in 1..=4 {
+        for (open, name) in [(1.0, "open"), (0.0, "closed")] {
+            crate::ui::mini_mixer::GROUPS.set(n);
+            shot(&format!("look_groups_{n}_{name}"), |r| {
+                r.app.settings.theme = 9;
+                r.app.theme = r.app.settings.theme();
+                r.app.main_screen.column = (open, open);
+                r.app.song.create_group(&[1, 2]).expect("a group");
+                r.app.song.play_loop = Some((512, 1536));
+                r.app.selected_channel = 3;
+            });
+        }
+    }
+    crate::ui::mini_mixer::GROUPS.set(1);
+}

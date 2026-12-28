@@ -1399,13 +1399,7 @@ impl AutomationEditor {
         match styled {
             true => {
                 painter.rect_filled(f.column, 0.0, gear::shade(cx, -0.34));
-                let edge = f.column.with_min_x(f.column.right() - m.u(0.07));
-                painter.rect_filled(
-                    edge.translate(vec2(m.t() * 0.5, 0.0)),
-                    0.0,
-                    gear::shade(cx, -0.7),
-                );
-                painter.rect_filled(edge, 0.0, gear::shade(cx, 0.16));
+                housing::post(&painter, cx, f.column.right(), f.column.y_range());
             }
             false => {
                 painter.rect_filled(f.axis, 0.0, bg);

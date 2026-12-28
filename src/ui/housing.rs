@@ -132,16 +132,37 @@ impl Head {
         out.menu = band.menu;
         // The magnet sits in a trough of the housing.
         let cell = rows.corner;
-        let seat = cell.shrink2(vec2(m.u(0.09), m.u(0.08)));
+        let seat = cell
+            .shrink2(vec2(m.u(0.09), m.u(0.08)))
+            .with_max_x(cell.right() - m.u(0.16));
         gear::glass(ui.painter(), cx, seat, m.u(0.2));
         if !magnet.fixed {
             out.snap = snap_touch(ui, id.with("snap"), cell, cx);
         }
         let face = (magnet.text, magnet.on, magnet.ink);
+        post(ui.painter(), cx, cell.right(), cell.y_range());
         let lit = seat.shrink(m.u(0.03));
         crate::ui::main_screen::deck::magnet_key(ui, cx, lit, face);
         out
     }
+}
+
+/// A fine strip of the housing's metal along `y`, its right edge at `x`: it parts a scale from the field beside it and goes
+/// on past the magnet up to the rim (owner, 28.12.).
+pub(crate) fn post(painter: &Painter, cx: &UiCtx, x: f32, y: eframe::egui::Rangef) {
+    let (m, t) = (cx.m, cx.m.t());
+    let strip = Rect::from_x_y_ranges(x - m.u(0.1)..=x, y);
+    painter.rect_filled(
+        strip.expand2(vec2(0.4 * t, 0.0)),
+        0.0,
+        gear::shade(cx, -0.72),
+    );
+    gear::wash(
+        painter,
+        strip,
+        gear::shade(cx, 0.34),
+        gear::shade(cx, -0.04),
+    );
 }
 
 /// What the app says about this frame's housing.
