@@ -61,6 +61,15 @@ Arbeitsregeln und die Architektur; diese Datei den Stand. Nach jedem Schritt hie
 - Farbstreifen am Spurkopf: etwas **weniger hoch** und **3D**, wie ein Label, das dort darüber hängt.
 - Starker **Glow bei der ausgewählten Spur weg**.
 
+**Umfrage zu Build 8 (28.12., 22 Karten; CI grün):** Passt: Playhead, Track-Köpfe, Automation in der Timeline, Metallscheiben, Drum-Editor auf SAMPLE, Swing, Spurlänge, tiefe Samples, wiederholter Teil/PART, DECAY, Zoom, Add Module/SENDS, Sting, Kante über Tasten, Theme-Editor, Sample-Typ Wavetable, Tempo der App. Offen für Build 9:
+1. **PARTS/LOOP-Kopf:** Beschriftung am Anfang der Reihe wirkt noch unecht. Gelber Rand/Fläche auf dem Lineal weg, die **gestrichelte Linie bleibt**; genauso **in allen Editoren**.
+4. **Gruppen: „nicht gelungen, sieht komisch aus“** → mehrere neue Ideen als PNG. Pfeil ist gut, sitzt einen Tick zu hoch; soll sauber im Gehäuse sitzen; offen klebt er am PAN-Knob → mehr Abstand.
+5. **Fehler:** offenes Kontextmenü bleibt auch in SETTINGS und überall im Vordergrund sichtbar → beim Wechsel der Ansicht schließen.
+7. Automation-Skala: Innenseite mit feiner Metallkante sauber mit dem Gehäuse verbinden, auch oben beim Snap-Magnet.
+12. **Slicer:** Fade-Griffe bei allen Slices wirken unruhig → nur beim gewählten Slice zeigen; die Reihe FADE bleibt.
+16. **Glow um Schalter (Lampen an/aus) wirkt überall in der App unecht** → neu, app-weit.
+22. Feature für Build 9: **Klarerer Ablauf für Audio und Aufnahme**.
+
 ## GEHÄUSE-BUILD 4 (26.12., „so bauen in einer APK“) – ZUERST LESEN
 
 Bilder 88–93 in `prototypes/midi`, alles gebaut. APK: Actions-Lauf 52020436318 (`0f0b056`); Rückmeldung des Besitzers offen.
