@@ -7,13 +7,17 @@ use std::f32::consts::TAU;
 use eframe::egui::{self, Align2, Color32, Id, Painter, Pos2, Rect, Stroke, Ui, pos2, vec2};
 
 use crate::theme::{Accent, Tint};
-use crate::ui::UiCtx;
 use crate::ui::widgets::gear::{self, Key};
 use crate::ui::widgets::{Control, Modulation, h_slider, knob};
+use crate::ui::{UiCtx, mod_draft};
 
 thread_local! {
     /// 0: nothing. 1 … 5: the ways to play (repitch, cycles, texture, spectral, grains). 6: slices. 7: zones.
+    /// 11 … 18: with the row of sources ([`mod_draft`]): closed, a source open, held, a motion, a knob's sources, the kinds;
+    /// then the window while the cutoff and the grains' size are turned.
     pub(crate) static DRAFT: Cell<u8> = const { Cell::new(0) };
+    /// The picture's part over the card.
+    static OVER: Cell<u8> = const { Cell::new(0) };
 }
 
 const MODES: [&str; 5] = ["REPITCH", "CYCLES", "TEXTURE", "SPECTRAL", "GRAINS"];
@@ -135,12 +139,35 @@ pub(crate) fn show(ctx: &egui::Context, cx: &UiCtx) {
     let area = egui::Area::new(Id::new("sampler draft")).order(egui::Order::Foreground);
     area.fixed_pos(free.min).show(ctx, |ui| {
         ui.set_clip_rect(ctx.content_rect());
-        card(ui, cx, free, which);
+        let (base, over) = match which {
+            11 | 18 => (5, which),
+            12..=17 => (1, which),
+            _ => (which, 0),
+        };
+        OVER.set(over);
+        card(ui, cx, free, base);
+        match over {
+            0 => {}
+            12 => mod_draft::source(ui, cx, free, 0),
+            14 => mod_draft::source(ui, cx, free, 3),
+            15 => mod_draft::moved_by(ui, cx, free),
+            16 => mod_draft::kinds(ui, cx, free),
+            _ => {}
+        }
+        if over > 0 {
+            let open = [(12, 0), (14, 3)].iter().find(|o| o.0 == over).map(|o| o.1);
+            mod_draft::row(ui, cx, free, open, (over == 13).then_some(0));
+        }
     });
 }
 
 fn card(ui: &mut Ui, cx: &UiCtx, free: Rect, which: u8) {
     let m = cx.m;
+    let over = OVER.get();
+    let free = match over {
+        0 => free,
+        _ => free.with_max_y(free.bottom() - m.u(mod_draft::ROW)),
+    };
 
     let light = gear::tint(cx, Tint::Coral);
     let mode = match which {
@@ -214,7 +241,7 @@ fn card(ui: &mut Ui, cx: &UiCtx, free: Rect, which: u8) {
         .collect();
     gear::rail(ui, cx, Id::new("smp mode"), strip(1.5, 0.12), &keys);
 
-    let window = strip(10.6, 0.14);
+    let window = strip(if matches!(over, 12 | 14) { 7.2 } else { 10.6 }, 0.14);
     gear::glass(painter, cx, window, m.u(0.24));
     sample(painter, cx, window, which, mode, light);
 
@@ -395,6 +422,9 @@ fn sample(painter: &Painter, cx: &UiCtx, window: Rect, which: u8, mode: usize, l
         }
     }
     if which != 6 && mode != 1 {
+        if matches!(OVER.get(), 17 | 18) {
+            return turned(painter, cx, window, OVER.get(), light);
+        }
         flag(painter, cx, x(0.0), field, "START", white);
         flag(painter, cx, x(from), field, "LOOP", yellow);
         flag(painter, cx, x(to), field, "END", yellow);
@@ -414,6 +444,148 @@ fn sample(painter: &Painter, cx: &UiCtx, window: Rect, which: u8, mode: usize, l
         .with_max_x(map.right() - 0.3 * map.width());
     painter.rect_filled(seen, m.u(0.1), Color32::from_white_alpha(14));
     gear::rim(painter, cx, seen, m.u(0.12), m.u(0.05));
+}
+
+/// What the knob in the hand does, large in the window while it is turned: the cutoff over the sound's own spectrum, the
+/// size of a grain as its shape.
+fn turned(painter: &Painter, cx: &UiCtx, window: Rect, over: u8, light: Color32) {
+    let m = cx.m;
+    let r = window.shrink(m.u(0.14));
+    painter.rect_filled(r, m.u(0.2), gear::floor(cx));
+    let green = Accent::Filter.color(&cx.theme.colors);
+    let field = r
+        .shrink2(vec2(m.u(0.3), 0.0))
+        .with_min_y(r.top() + m.u(1.9))
+        .with_max_y(r.bottom() - m.u(0.9));
+    let head = r
+        .with_max_y(r.top() + m.u(1.5))
+        .shrink2(vec2(m.u(0.3), 0.0));
+    let (name, value, ink) = match over {
+        17 => ("CUTOFF", "1.9 kHz", green),
+        _ => ("SIZE", "70 ms", light),
+    };
+    text(
+        painter,
+        cx,
+        head,
+        Align2::LEFT_CENTER,
+        name,
+        9,
+        gear::ink(cx, 0.7),
+    );
+    text(
+        painter,
+        cx,
+        head,
+        Align2::RIGHT_CENTER,
+        value,
+        14,
+        gear::ink(cx, 1.0),
+    );
+    let y = |v: f32| field.bottom() - v.clamp(0.0, 1.0) * field.height();
+    let step = m.u(gear::WAVE_STEP);
+    let n = (field.width() / step) as usize;
+    if over == 17 {
+        let gain = |x: f32, at: f32| {
+            let w = 1000f32.powf(x - at);
+            let q: f32 = 2.6;
+            let g = 1.0 / ((1.0 - w * w).powi(2) + (w / q).powi(2)).sqrt() / (1.0 + w * w);
+            (20.0 * g.max(1e-4).log10() + 40.0) / 56.0
+        };
+        for k in 0..n {
+            let x = (k as f32 + 0.5) / n as f32;
+            let loud = (0.8 - 0.42 * x)
+                * (0.62 + 0.38 * (x * 911.7).sin().abs())
+                * (0.8 + 0.2 * (x * 23.0).sin());
+            let open = loud.min(gain(x, 0.66));
+            let c = field.left() + x * field.width();
+            let bar = |v: f32| {
+                Rect::from_x_y_ranges(c - 0.3 * step..=c + 0.3 * step, y(v)..=field.bottom())
+            };
+            painter.rect_filled(bar(loud), 0.0, light.gamma_multiply(0.22));
+            painter.rect_filled(bar(open), 0.0, light.gamma_multiply(0.9));
+        }
+        let line = |at: f32| {
+            (0..=160)
+                .map(|q| q as f32 / 160.0)
+                .map(|x| pos2(field.left() + x * field.width(), y(gain(x, at))))
+                .collect()
+        };
+        // How far the LFO takes it, there and back.
+        let violet = Accent::Lfo.color(&cx.theme.colors);
+        for at in [0.52, 0.8] {
+            painter.add(gear::wire(
+                line(at),
+                0.9 * m.t(),
+                violet.gamma_multiply(0.7),
+            ));
+        }
+        painter.add(gear::wire(line(0.66), 2.0 * m.t(), ink));
+        for (x, word) in [(0.0, "20"), (0.233, "100"), (0.566, "1 k"), (0.9, "10 k")] {
+            let at = Rect::from_min_size(
+                pos2(field.left() + x * field.width(), field.bottom() + m.u(0.1)),
+                vec2(m.u(2.0), m.u(0.7)),
+            );
+            text(
+                painter,
+                cx,
+                at,
+                Align2::LEFT_CENTER,
+                word,
+                7,
+                gear::ink(cx, 0.5),
+            );
+        }
+        return;
+    }
+    // Grains as long as they are now, each fading in and out, over the wave they are cut from.
+    for (k, from) in [0.02, 0.2, 0.38, 0.56, 0.74].into_iter().enumerate() {
+        let w = 0.24;
+        let bell = |f: f32| (0.5 - 0.5 * (TAU * f).cos()).powf(0.7);
+        for q in 0..n {
+            let x = (q as f32 + 0.5) / n as f32;
+            let f = (x - from) / w;
+            if (0.0..1.0).contains(&f) {
+                let v = 0.46 * bell(f) * (0.45 + 0.55 * (x * 611.0).sin().abs());
+                let c = field.left() + x * field.width();
+                let bar =
+                    Rect::from_x_y_ranges(c - 0.3 * step..=c + 0.3 * step, y(0.5 + v)..=y(0.5 - v));
+                painter.rect_filled(
+                    bar,
+                    0.0,
+                    light.gamma_multiply(if k == 2 { 0.95 } else { 0.35 }),
+                );
+            }
+        }
+        for side in [1.0, -1.0] {
+            let line = (0..=60).map(|q| q as f32 / 60.0).map(|f| {
+                pos2(
+                    field.left() + (from + w * f) * field.width(),
+                    y(0.5 + side * 0.47 * bell(f)),
+                )
+            });
+            let ink = if k == 2 {
+                gear::ink(cx, 0.9)
+            } else {
+                light.gamma_multiply(0.5)
+            };
+            painter.add(gear::wire(
+                line.collect(),
+                if k == 2 { 1.6 } else { 0.8 } * m.t(),
+                ink,
+            ));
+        }
+    }
+    let low = Rect::from_x_y_ranges(field.x_range(), field.bottom()..=r.bottom());
+    text(
+        painter,
+        cx,
+        low,
+        Align2::CENTER_CENTER,
+        "48 A SECOND, 3 AT ONCE",
+        7,
+        gear::ink(cx, 0.5),
+    );
 }
 
 /// The pitch it hears in the sample, over the wave.
@@ -609,12 +781,13 @@ fn lower(ui: &mut Ui, cx: &UiCtx, room: Rect, which: u8, light: Color32) {
         &keys,
     );
     let violet = Accent::Lfo.color(colors);
-    let map = [Key::new("RESAMPLE", None), Key::new("MAP", None)];
+    let mut map = vec![Key::new("RESAMPLE", None), Key::new("MAP", None)];
+    map.truncate(if OVER.get() > 0 { 1 } else { 2 });
     gear::rail(
         ui,
         cx,
         Id::new("smp map"),
-        row.with_min_x(row.right() - m.u(6.6)),
+        row.with_min_x(row.right() - m.u(if OVER.get() > 0 { 4.2 } else { 6.6 })),
         &map,
     );
     let painter = ui.painter().clone();
@@ -692,6 +865,13 @@ fn lower(ui: &mut Ui, cx: &UiCtx, room: Rect, which: u8, light: Color32) {
         .zip(knobs)
         .enumerate()
     {
+        let over = OVER.get();
+        // While a source is held, every knob shows how far it moves it.
+        let depth = match over {
+            13 => [0.3, 0.0, 0.0, 0.0, 0.0][k],
+            _ if k == moved => 0.3,
+            _ => 0.0,
+        };
         dial(
             ui,
             cx,
@@ -699,8 +879,11 @@ fn lower(ui: &mut Ui, cx: &UiCtx, room: Rect, which: u8, light: Color32) {
             r,
             what,
             ink,
-            (k == moved).then_some(0.3),
+            (depth != 0.0).then_some(depth),
         );
+        if over == 13 && k == 0 {
+            mod_draft::turning(&painter, cx, r, "LFO  +44");
+        }
     }
     let row = strip(1.8, 0.0);
     let (kind, sliders) = match which {
@@ -822,10 +1005,11 @@ fn pictures(painter: &Painter, cx: &UiCtx, row: Rect, chosen: usize, light: Colo
             Box::new(|x| 0.5 + 0.4 * (TAU * 2.0 * x).sin()),
         ),
     ];
-    for (k, (r, (word, ink, floor, form))) in gear::key_rects(row, &[1.0; 5])
-        .into_iter()
-        .zip(all)
-        .enumerate()
+    for (k, (r, (word, ink, floor, form))) in
+        gear::key_rects(row, &vec![1.0; if OVER.get() > 0 { 4 } else { 5 }])
+            .into_iter()
+            .zip(all)
+            .enumerate()
     {
         let r = r.shrink2(vec2(m.u(0.06), 0.0));
         let on = k == chosen;

@@ -23,6 +23,8 @@ pub mod loop_band;
 pub mod main_menu;
 pub mod main_screen;
 pub mod mixer;
+#[cfg(test)]
+mod mod_draft;
 pub mod modules_browser;
 pub mod navigator;
 pub mod piano_roll;

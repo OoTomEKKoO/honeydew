@@ -78,6 +78,10 @@ Arbeitsregeln und die Architektur; diese Datei den Stand. Nach jedem Schritt hie
   - **Ziehen und Ablegen (28.12., Panel):** gewählt **Alles ziehbar** (Clips, Slices, Drum-Sounds) und **Ablage** (bis vier Sounds über der Transportleiste). **Nicht**: Zielleiste, kürzeres Warten, Mithören beim Ziehen. CAPTURE ist für ihn „noch nicht perfekt“.
 - **Ultimate Sampler (neu, 28.12.):** Bild gewünscht, „genau in unserem Stil, aber mit extrem deepen Fähigkeiten“, Vorbild ist der Sampler von Bitwig 6.1 (nur Funktionen als Vorbild, keine Grafik übernehmen).
   - **Entwurf 1 gezeichnet** (`src/ui/sampler_draft.rs`, Tests `the_draft_of_the_sampler_*`, noch ohne Funktion): fünf Spielarten REPITCH, CYCLES, TEXTURE, SPECTRAL, GRAINS mit je fünf eigenen Knobs und drei Charakteren; Seiten SOUND, SLICES, ZONES; RESAMPLE und MAP. Rückmeldung steht aus.
+  - **Rückmeldung Sampler Entwurf 1 (28.12.):** „schon ziemlich gut für den ersten Entwurf“; Bau **nach Build 9**. Klang und Einstellungen „extrem sauber und hochwertig“; das **Fenster soll wie beim Wavetable Osc zeigen, was gerade eingestellt wird** (Vorbild: DETUNE dort).
+- **Ablage** für 4 Sounds: „super“, bleibt.
+- **CAPTURE neu denken (28.12.):** Platte bei REC braucht Verfeinerung; Idee: **nur Audio**. Für Automation und MIDI **eigene** Ideen, die Jammen und Groovebox-Gefühl auf die nächste Stufe heben; nicht vermischen.
+- **Modulation komplett neu (28.12.):** Modulatoren sind heute meist Module; vielleicht besser **global, eigener Bereich zum Aufklappen, auf mehrere Ziele überall mappbar**. Einfacher Ablauf, tiefe Möglichkeiten, schöne Optik, ein wiederverwendbares System (Muscle Memory), ohne jedes Modul vollzustellen, Hardware-Gefühl behalten. Er will **Vorschläge als PNG mit Erklärungen** und den Ablauf im Ganzen durchdacht. Wavetable Osc braucht noch Arbeit, der **Continua-Synth** steht auch noch aus.
 - **Kopffeld links:** Position und Zeit (Tippen springt) **und** PARTS/LOOP als echte Tasten.
 - Danach Bilder zu: gelber Rand weg, 3–4 Gruppen-Ideen, Label am Track-Kopf, echte Lampen statt Glow (app-weit), Automation-Skala, Fades nur am gewählten Slice. Menü-Fehler direkt beheben.
 

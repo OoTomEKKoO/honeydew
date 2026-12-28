@@ -2220,6 +2220,10 @@ fn capture(n: u8, theme: u32) {
     if n == 4 {
         drums(&mut r);
     }
+    if n == 20 {
+        (0..20).for_each(|_| r.frame(vec![]));
+        r.app.navigate(Nav::Edit(2));
+    }
     DRAFT.set(n);
     (0..20).for_each(|_| r.frame(vec![]));
     picture(&mut r, &format!("draft_capture_{n}_{theme}"));
@@ -2314,4 +2318,54 @@ fn the_draft_of_the_sampler_with_slices() {
 #[test]
 fn the_draft_of_the_sampler_with_zones() {
     sampler(7);
+}
+
+#[test]
+fn the_draft_of_the_row_of_sources() {
+    sampler(11);
+}
+
+#[test]
+fn the_draft_of_the_source_folded_out() {
+    sampler(12);
+}
+
+#[test]
+fn the_draft_of_the_source_held() {
+    sampler(13);
+}
+
+#[test]
+fn the_draft_of_the_motion() {
+    sampler(14);
+}
+
+#[test]
+fn the_draft_of_the_sources_of_a_knob() {
+    sampler(15);
+}
+
+#[test]
+fn the_draft_of_the_kinds_of_source() {
+    sampler(16);
+}
+
+#[test]
+fn the_draft_of_the_window_at_the_cutoff() {
+    sampler(17);
+}
+
+#[test]
+fn the_draft_of_the_window_at_the_grains() {
+    sampler(18);
+}
+
+#[test]
+fn the_draft_of_the_plate_for_sound() {
+    capture(10, 9);
+}
+
+#[test]
+fn the_draft_of_the_notes_just_played() {
+    capture(20, 9);
 }
