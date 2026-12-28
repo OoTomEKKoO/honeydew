@@ -112,6 +112,7 @@ Arbeitsregeln und die Architektur; diese Datei den Stand. Nach jedem Schritt hie
     - [x] 8 MOD-Leiste (`src/song/mods.rs`, `src/audio_engine/mod_sources.rs`, `src/ui/mod_bar.rs`), Knob halten → „What moves it…“
     - [x] 9 MOTION
     - [x] 10 Entwurfs-Module löschen, DESIGN/RELEASE_NOTES, volle Prüfungen, APK, Umfrage
+- **BUILD 9 IST FERTIG:** Commit `f613b11`, APK Lauf 52294854684. Umfrage-Artefakt `6d99762a-335d-4d13-8653-ad3ba56d15da` (Sammlung `answers`, Karten 1–21 Neuerungen, 22–25 Planfragen), Antworten offen.
 - **ERSTE RÜCKMELDUNG ZU BUILD 9 (28.12., S26 Ultra, helles Theme, drei Screenshots). Gesammelt, noch nicht „so bauen“.** Gesamturteil: „sieht schon ziemlich gut aus, muss nur minimal besser werden, dass die Illusion perfekt ist“.
   1. **UNDO/REDO** bleiben in hellen Themes weiß (Pfeil und Schrift, wenn nichts rückgängig zu machen ist): müssen dunkel/gedämpft lesbar sein. Auf dem Screenshot ist auch das EDITOR-Symbol weiß statt dunkel.
   2. **Geräte-Ecken:** Am S26 Ultra schneiden die runden Bildschirmecken die unteren äußeren Pads, die Magnet-Mulde und das Menü oben leicht ab; unter den Pads ist eine weiße Kante. Wunsch: Eckenradius des Geräts beachten, sodass das Gehäuse Teil des Geräts wirkt. **Nichts kleiner, nichts komisch abgeschnitten; gibt es keine elegante Lösung, bleibt es so.** (Technik: Android `WindowInsets.getRoundedCorner`; nur die Ecken der äußeren Mulden/Pads und des Gehäuses mitrunden.)
