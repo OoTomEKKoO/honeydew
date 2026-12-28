@@ -492,6 +492,23 @@ impl MainScreen {
             crate::haptics::strong(ui.ctx());
             actions.rewind = true;
         }
+        #[cfg(test)]
+        let slots = match crate::ui::capture_draft::DRAFT.get() {
+            0 => slots,
+            which => {
+                // The key of the draft takes the play key's right part.
+                let (play, key) = slots
+                    .play
+                    .split_left_right_at_x(slots.play.right() - slots.rec.width());
+                let slots = BarSlots { play, ..slots };
+                let look = BarButton::glyph(" ").caption("CAPTURE").lit(which > 1);
+                button(ui, "capture", key, look);
+                let ink = gear::key_ink(cx, (which > 1).then_some(light), 0.9);
+                let at = pos2(key.center().x, key.top() + 0.4 * key.height());
+                crate::ui::capture_draft::sign(ui.painter(), cx, at, ink);
+                slots
+            }
+        };
         self.play_key(ui, cx, slots.play, light);
         self.rec_key(ui, cx, slots.rec);
 

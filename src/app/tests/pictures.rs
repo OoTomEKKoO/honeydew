@@ -2207,3 +2207,38 @@ fn rows_with_their_own_length_are_a_picture() {
         }
     });
 }
+
+/// A picture of the draft of CAPTURE (owner, 28.12.).
+fn capture(n: u8, theme: u32) {
+    use crate::ui::capture_draft::DRAFT;
+    let mut r = rig();
+    song(&mut r);
+    r.app.settings.theme = theme;
+    r.app.theme = r.app.settings.theme();
+    r.app.selected_channel = 2;
+    r.app.settings.preferred_kbd_size = 0.0;
+    DRAFT.set(n);
+    (0..12).for_each(|_| r.frame(vec![]));
+    picture(&mut r, &format!("draft_capture_{n}_{theme}"));
+    DRAFT.set(0);
+}
+
+#[test]
+fn the_draft_of_capture_has_a_key() {
+    capture(1, 9);
+}
+
+#[test]
+fn the_draft_of_capture_shows_the_song() {
+    capture(2, 9);
+}
+
+#[test]
+fn the_draft_of_capture_shows_a_track() {
+    capture(3, 9);
+}
+
+#[test]
+fn the_draft_of_capture_on_light_metal() {
+    capture(2, 22);
+}

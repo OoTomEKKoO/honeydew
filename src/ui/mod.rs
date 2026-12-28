@@ -8,6 +8,8 @@ use crate::theme::Theme;
 pub mod add_channel_menu;
 pub(crate) mod block;
 pub mod buttons;
+#[cfg(test)]
+pub(crate) mod capture_draft;
 pub mod clips;
 pub(crate) mod contrast;
 pub mod drum_grid;
