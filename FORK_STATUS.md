@@ -112,7 +112,7 @@ Arbeitsregeln und die Architektur; diese Datei den Stand. Nach jedem Schritt hie
     - [x] 8 MOD-Leiste (`src/song/mods.rs`, `src/audio_engine/mod_sources.rs`, `src/ui/mod_bar.rs`), Knob halten → „What moves it…“
     - [x] 9 MOTION
     - [x] 10 Entwurfs-Module löschen, DESIGN/RELEASE_NOTES, volle Prüfungen, APK, Umfrage
-- **BUILD 9 IST FERTIG:** Commit `f613b11`, APK Lauf 52294854684. Umfrage-Artefakt `6d99762a-335d-4d13-8653-ad3ba56d15da` (Sammlung `answers`, Karten 1–21 Neuerungen, 22–25 Planfragen), Antworten offen.
+- **BUILD 9 IST FERTIG:** Commit `f613b11`, APK Lauf 52294854684. Umfrage-Artefakt `6d99762a-335d-4d13-8653-ad3ba56d15da` (Sammlung `answers`), **beantwortet**, siehe „Antworten der Umfrage“.
 - **ERSTE RÜCKMELDUNG ZU BUILD 9 (28.12., S26 Ultra, helles Theme, drei Screenshots). Gesammelt, noch nicht „so bauen“.** Gesamturteil: „sieht schon ziemlich gut aus, muss nur minimal besser werden, dass die Illusion perfekt ist“.
   1. **UNDO/REDO** bleiben in hellen Themes weiß (Pfeil und Schrift, wenn nichts rückgängig zu machen ist): müssen dunkel/gedämpft lesbar sein. Auf dem Screenshot ist auch das EDITOR-Symbol weiß statt dunkel.
   2. **Geräte-Ecken:** Am S26 Ultra schneiden die runden Bildschirmecken die unteren äußeren Pads, die Magnet-Mulde und das Menü oben leicht ab; unter den Pads ist eine weiße Kante. Wunsch: Eckenradius des Geräts beachten, sodass das Gehäuse Teil des Geräts wirkt. **Nichts kleiner, nichts komisch abgeschnitten; gibt es keine elegante Lösung, bleibt es so.** (Technik: Android `WindowInsets.getRoundedCorner`; nur die Ecken der äußeren Mulden/Pads und des Gehäuses mitrunden.)
@@ -129,6 +129,20 @@ Arbeitsregeln und die Architektur; diese Datei den Stand. Nach jedem Schritt hie
   13. **Kopffeld, neue LOOP-Taste:** Die Metallkante steht zum Lineal hin ein kleines Stück über, wie ein kleiner Stiel.
   14. **Theme-Editor:** Slider-Bahn „Segments“ wirkt, als stünde sie nach außen: plastischer, eingelassen. „Light bar“ ist auch noch nicht perfekt.
   15. **Clip-Optionsmenü überlappt immer noch** mit Rack usw., wenn es offen ist und man dann das Rack öffnet. Es soll auf der **Ebene der Timeline** liegen, also unter allen Editoren und Panels verschwinden, und darf im Hintergrund offen bleiben (statt sich zu schließen).
+- **ANTWORTEN DER UMFRAGE ZU BUILD 9 (28.12.), gesammelt für Build 10, noch nicht „so bauen“.** **Passt ohne Notiz:** Tasten an/aus, Tasten im Theme-Editor, Kopffeld, AUTO halten, CUT/FADE-Rinnen, Slice ziehen, Quelle an Knob geben, Knob-Menü.
+  - **Gruppen (ändern):** Wo der Schatten aufhört, wirkt der Track, als wäre er nicht mehr in der Gruppe. Er ist unsicher, ob ein Schatten über viele Tracks gut aussieht: Lösung zeichnen.
+  - **FLIP (passt):** mehr Effekte. **Gesperrtes Slice:** Schloss-Symbol statt LOCK; Symbole passend zum Design.
+  - **CAPTURE (ändern):** (a) Haptik beim Halten von REC **und** AUTO kommt verzögert, passt nicht zur Animation. (b) Puffer läuft auch **ohne Transport**: startet, sobald ein Track Ton macht, pausiert nach ein paar Sekunden Stille, überschreibt nur das Älteste (wie Tonband). Nach Kanal getrennt bleibt. (c) Wellenform muss den echten Inhalt zeigen, mit weißem Lichtschweif beim Vorhören (dann kein extra Player). (d) Anderer Teil gewählt = laufendes Vorhören stoppt. (e) Platte öffnet beim Halten manchmal nicht, nur wenn neues Audio da ist. (f) Zeitauswahl oben und Takt-Tasten unten verwirren: einfacher.
+  - **Ablage (passt):** Das X sieht nicht nach Gehäuse aus.
+  - **ROUNDS (passt):** Unterschied KEEP / ON TOP unklar.
+  - **Drum-Sounds ziehen (passt, „nice to have“):** Drum-Editor scrollt beim Ziehen wild mit, Haptik feuert dauernd, am Rand erscheint das alte Rack-Symbol.
+  - **MOD-Leiste (passt, Grundlage gut):** eingebaute Mods der Noten-Effekte (Snake) auch im Knob-Menü zeigen; „What moves it“ → **„Modulators“**; Ringe: unipolar/bipolar sauber darstellen (bei halbem Knob leuchten schon Striche, wirkt unipolar, Punkt springt bipolar); „+“ und MOD/TRACK-Taste in eigene feine Metallmulden; Zettel **blockiert nicht** die übrige App und schließt nicht beim Tippen in die Timeline (wie Editoren); Anzeige folgt den Knobs eindeutig (FOLLOW: nur ein Punkt am Rand, unverständlich); SMOOTH muss die **Kurve** verändern, Punkt läuft immer auf der Kurve; Aufklappen weicher; mehr Shapes und SKEW-Optionen.
+  - **Quellenarten:** Klang noch nicht getestet. FM fehlt. **Ausgeklappt (ändern):** gute MSEG, SKEW für ENVELOPE, Retrigger und Sample & Hold für RANDOM, Anzeigen aktualisieren sich sichtbar.
+  - **MOTION (nicht getestet):** unten zeigen, was aufgenommen wird; die volle Länge aufnehmen, nicht nach kurzer Zeit abbrechen.
+  - **INTO SONG (Fehler):** Timeline zeigt die Automation richtig, der **Automation-Editor ist leer**.
+  - **Tempo (passt):** ruckelt beim Scrollen („Stellen habe ich schon genannt“).
+  - **Entscheidungen:** Handy-Ecken = nur äußere Ecke von Pad und Mulde mitrunden, **in den Einstellungen schaltbar**. Tastatur = eine Oktave nur beim ersten Mal, danach letzte Breite. Gehaltenes Modul = hebt sich an, nur Schatten, keine Umrandung; Tick bei jedem Platzwechsel, fester Klick beim Ablegen.
+  - **Neue Module gewünscht:** Wavetable Osc neu mit lesbarer Table, FM über MOD, Ultimate Sampler Stufe 1, Effekte je Slice.
 - **Kopffeld links:** Position und Zeit (Tippen springt) **und** PARTS/LOOP als echte Tasten.
 - Danach Bilder zu: gelber Rand weg, 3–4 Gruppen-Ideen, Label am Track-Kopf, echte Lampen statt Glow (app-weit), Automation-Skala, Fades nur am gewählten Slice. Menü-Fehler direkt beheben.
 
