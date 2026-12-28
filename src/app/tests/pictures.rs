@@ -2385,13 +2385,13 @@ fn the_draft_of_the_ways_to_the_sources() {
     (21..=23).for_each(|n| capture(n, 9));
 }
 
-/// Four ways for a group's members to stand beside their bus, with open and with closed heads.
+/// Three quiet ways to show a track's colour at its head, with open and with closed heads.
 #[test]
-fn ideas_for_groups_are_pictures() {
-    for n in 1..=4 {
+fn ideas_for_a_tracks_colour_are_pictures() {
+    for n in 1..=3 {
         for (open, name) in [(1.0, "open"), (0.0, "closed")] {
-            crate::ui::mini_mixer::GROUPS.set(n);
-            shot(&format!("look_groups_{n}_{name}"), |r| {
+            crate::ui::mini_mixer::TAGS.set(n);
+            shot(&format!("look_tags_{n}_{name}"), |r| {
                 r.app.settings.theme = 9;
                 r.app.theme = r.app.settings.theme();
                 r.app.main_screen.column = (open, open);
@@ -2401,5 +2401,5 @@ fn ideas_for_groups_are_pictures() {
             });
         }
     }
-    crate::ui::mini_mixer::GROUPS.set(1);
+    crate::ui::mini_mixer::TAGS.set(1);
 }

@@ -550,36 +550,40 @@ fn clip_light(ui: &Ui, trough: Rect, peaks: [f32; 2], channel: usize, m: &Metric
     }
 }
 
-/// A track's label in its slot `bar` at the plate's left edge: a small tag of its colour, shorter than the plate, that lies
-/// on the metal (owner, 28.12.).
+/// A track's colour in its slot `bar` at the plate's left edge: one quiet, flat mark, no body of its own (owner, 28.12.).
 fn tag(painter: &egui::Painter, cx: &UiCtx, bar: Rect, ink: Color32) {
-    let (m, t) = (cx.m, cx.m.t());
-    let cut = m.u(0.26).min(0.2 * bar.height());
-    let r = bar.shrink2(vec2(0.0, cut)).translate(vec2(m.u(0.05), 0.0));
-    let round = m.u(0.07);
-    let shadow = r.translate(vec2(0.5 * t, 0.9 * t)).expand(0.4 * t);
-    painter.rect_filled(shadow, round, Color32::from_black_alpha(110));
-    let (up, low) = (
-        gear::mix(ink, Color32::WHITE, 0.14),
-        gear::mix(ink, Color32::BLACK, 0.28),
-    );
-    gear::slab(painter, r, round, up, low);
-    let edge = Rect::from_min_size(
-        r.min + vec2(round * 0.6, 0.0),
-        vec2(r.width() - round * 1.2, 0.7 * t),
-    );
-    painter.rect_filled(edge, 0.0, Color32::from_white_alpha(110));
-    let side = Rect::from_min_max(
-        pos2(r.right() - 0.6 * t, r.top() + round),
-        pos2(r.right(), r.bottom() - round),
-    );
-    painter.rect_filled(side, 0.0, Color32::from_black_alpha(70));
+    let m = cx.m;
+    let mark = |w: f32, from: f32, to: f32, x: f32| {
+        let y = bar.top() + from * bar.height()..=bar.top() + to * bar.height();
+        Rect::from_x_y_ranges(bar.left() + m.u(x)..=bar.left() + m.u(x + w), y)
+    };
+    match look_of_tags() {
+        // A fine line at the very edge, as tall as the plate.
+        1 => painter.rect_filled(mark(0.09, 0.0, 1.0, 0.0), 0.0, ink),
+        // A short line let into the metal.
+        2 => {
+            let r = mark(0.09, 0.3, 0.7, 0.07);
+            painter.rect_filled(r.expand(0.5 * m.t()), m.u(0.05), gear::shade(cx, -0.6));
+            painter.rect_filled(r, m.u(0.045), ink)
+        }
+        // None: the sign's own colour says it.
+        _ => return,
+    };
 }
 
 #[cfg(test)]
 thread_local! {
     /// The idea of a group's side that is drawn, for the pictures the owner chooses from.
     pub(crate) static GROUPS: std::cell::Cell<u8> = const { std::cell::Cell::new(1) };
+    /// As [`GROUPS`], for a track's colour.
+    pub(crate) static TAGS: std::cell::Cell<u8> = const { std::cell::Cell::new(1) };
+}
+
+fn look_of_tags() -> u8 {
+    #[cfg(test)]
+    return TAGS.get();
+    #[cfg(not(test))]
+    1
 }
 
 fn idea() -> u8 {
@@ -780,8 +784,10 @@ fn unsolo_key(ui: &mut Ui, cx: &UiCtx, id: Id, r: Rect, enabled: bool) -> bool {
 
 /// The key drawn in the touch area `r` of M, S or `Unsolo All`.
 fn key_face(r: Rect, m: &Metrics) -> Rect {
-    let h = (r.height() - m.u(0.1)).min(m.u(0.9));
-    Rect::from_center_size(r.center(), vec2(r.width() - m.u(0.08), h))
+    // The plate goes on under it: its lower edge shows whole (owner, 28.12.).
+    let h = (r.height() - m.u(0.16)).min(m.u(0.9));
+    let at = pos2(r.center().x, r.center().y - m.u(0.05));
+    Rect::from_center_size(at, vec2(r.width() - m.u(0.08), h))
 }
 
 /// Mute, `Solo`, pan and level of a primary or master head, bound to its channel's strip params.

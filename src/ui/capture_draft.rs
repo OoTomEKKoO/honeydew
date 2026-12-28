@@ -462,23 +462,35 @@ fn mod_key(painter: &Painter, cx: &UiCtx, free: Rect, which: u8) {
         return finger(painter, cx, pos2(343.0 * px, base + 1820.0 * px));
     }
     let on = which == 22;
-    let seat = Rect::from_min_max(
-        pos2(590.0 * px, base + 1108.0 * px),
-        pos2(700.0 * px, base + 1172.0 * px),
-    );
-    gear::metal(
-        painter,
-        cx,
-        seat.expand2(vec2(m.u(0.05), m.u(0.1))),
-        (0.02, 0.0),
-    );
+    // One trough with the menu and the arrow, as the tabs beside it have one.
+    let box_of = |x0: f32, x1: f32| {
+        Rect::from_min_max(
+            pos2(x0 * px, base + 1108.0 * px),
+            pos2(x1 * px, base + 1172.0 * px),
+        )
+    };
+    let plate = box_of(588.0, 852.0).expand2(vec2(0.0, m.u(0.1)));
+    gear::metal(painter, cx, plate, (0.02, 0.0));
+    let seat = box_of(590.0, 848.0);
     gear::glass(painter, cx, seat, m.u(0.24));
-    let key = seat.shrink(m.u(0.08));
+    let keys = gear::key_rects(seat, &[1.15, 1.0, 1.0]);
+    let key = keys[0].shrink(m.u(0.08));
     if on {
         gear::raised(painter, cx, key, Some(light));
     }
     let ink = gear::key_ink(cx, on.then_some(light), 0.9);
     gear::label(painter, cx, key, Align2::CENTER_CENTER, "MOD", 9, ink);
+    let sign = gear::ink(cx, 0.9);
+    let pen = Stroke::new(1.5 * m.t(), sign);
+    let (c, w) = (keys[1].center(), m.u(0.18));
+    for d in [-0.14, 0.0, 0.14] {
+        let y = c.y + m.u(d);
+        painter.line_segment([pos2(c.x - w, y), pos2(c.x + w, y)], pen);
+    }
+    let c = keys[2].center();
+    let tip = pos2(c.x, c.y + m.u(0.08));
+    painter.line_segment([tip - vec2(m.u(0.16), m.u(0.16)), tip], pen);
+    painter.line_segment([tip + vec2(m.u(0.16), -m.u(0.16)), tip], pen);
     finger(painter, cx, key.center() + vec2(m.u(0.9), m.u(0.9)));
 }
 
