@@ -3574,6 +3574,8 @@ impl HoneydewApp {
         crate::ui::tooltip::show(ctx, &cx);
         #[cfg(test)]
         crate::ui::capture_draft::show(ctx, &cx);
+        #[cfg(test)]
+        crate::ui::sampler_draft::show(ctx, &cx);
         if let Some(started) = started {
             let work = started.elapsed().as_secs_f64();
             let (p, at) = (

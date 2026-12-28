@@ -31,6 +31,8 @@ pub mod preset_picker;
 pub mod preview;
 pub mod rack;
 pub mod region;
+#[cfg(test)]
+pub(crate) mod sampler_draft;
 pub mod save_dialog;
 pub mod settings_tab;
 pub mod song_options;

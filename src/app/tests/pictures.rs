@@ -2270,3 +2270,48 @@ fn the_draft_of_the_places_to_drop() {
 fn the_draft_of_the_tray() {
     capture(9, 9);
 }
+
+fn sampler(n: u8) {
+    use crate::ui::sampler_draft::DRAFT;
+    let mut r = rig();
+    song(&mut r);
+    r.app.settings.theme = 9;
+    r.app.theme = r.app.settings.theme();
+    r.app.settings.preferred_kbd_size = 0.0;
+    r.app.navigate(Nav::Open(Overlay::Rack(2)));
+    (0..20).for_each(|_| r.frame(vec![]));
+    DRAFT.set(n);
+    (0..4).for_each(|_| r.frame(vec![]));
+    picture(&mut r, &format!("draft_sampler_{n}"));
+    DRAFT.set(0);
+}
+
+#[test]
+fn the_draft_of_the_sampler_repitching() {
+    sampler(1);
+}
+
+#[test]
+fn the_draft_of_the_sampler_with_cycles() {
+    sampler(2);
+}
+
+#[test]
+fn the_draft_of_the_sampler_with_partials() {
+    sampler(4);
+}
+
+#[test]
+fn the_draft_of_the_sampler_with_grains() {
+    sampler(5);
+}
+
+#[test]
+fn the_draft_of_the_sampler_with_slices() {
+    sampler(6);
+}
+
+#[test]
+fn the_draft_of_the_sampler_with_zones() {
+    sampler(7);
+}
