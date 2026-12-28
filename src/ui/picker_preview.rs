@@ -416,6 +416,8 @@ pub struct SampleStrip {
     plays: Vec<Play>,
     /// The colour of the type the browser has for the sample (`Some(None)`: it has none). Without it, its name's guess.
     pub light: Option<Option<Color32>>,
+    /// It is a wavetable: its waves, and `wave` is the sweep through them ([`crate::ui::ridges::sweep`]).
+    pub(crate) table: Option<Arc<crate::ui::ridges::Ridges>>,
 }
 
 impl SampleStrip {
@@ -429,6 +431,7 @@ impl SampleStrip {
             touching: None,
             plays: Vec::new(),
             light: None,
+            table: None,
         };
         if wave.is_some() {
             strip.wave = wave;
@@ -649,15 +652,22 @@ impl SampleStrip {
                 [1.0, played.map_or(0.0, |p| p.light(x, m))]
             };
             let ink = light.gamma_multiply(WAVE_ALPHA);
-            crate::ui::graph_lane::gear_wave(
-                &painter,
-                wave_rect,
-                span,
-                (&wave, false),
-                ink,
-                &shine,
-                m,
-            );
+            if let Some(table) = &self.table {
+                // The lit wave drives through the table with the sound.
+                let share = (self.position(now)).map_or(0.0, |at| at / whole.max(1) as f64);
+                let at = crate::ui::ridges::place(share as f32);
+                crate::ui::ridges::paint(&painter, cx, wave_rect, table, light, at);
+            } else {
+                crate::ui::graph_lane::gear_wave(
+                    &painter,
+                    wave_rect,
+                    span,
+                    (&wave, false),
+                    ink,
+                    &shine,
+                    m,
+                );
+            }
         } else {
             self.classic_wave(&painter, cx, (wave_rect, &wave, whole), now);
         }

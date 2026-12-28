@@ -302,7 +302,9 @@ fn a_factory_file_is_stored_as_an_app_shorthand_below_built_in() {
 /// What every lane's entries must hold: plain, unique `/`-separated paths below a top folder of ours.
 #[test]
 fn every_factory_entry_has_a_plain_unique_path_in_a_top_folder() {
-    let tops = [PRESETS, DRUMSETS, LOOPS, SHAPES, CHORD_SETS, TEMPLATES];
+    let tops = [
+        PRESETS, DRUMSETS, LOOPS, SHAPES, SAMPLES, CHORD_SETS, TEMPLATES,
+    ];
     let entries = &factory().entries;
     for (i, entry) in entries.iter().enumerate() {
         let rel = &entry.rel;

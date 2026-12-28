@@ -122,10 +122,6 @@ fn module(song: &Song) -> AutomationTarget {
     }
 }
 
-thread_local! {
-    pub(crate) static DEEP: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-
 struct Rig {
     screen: Offscreen,
     song: Song,

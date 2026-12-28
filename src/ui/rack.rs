@@ -3886,8 +3886,13 @@ impl RackPanel {
             module.file.table_target = osc as u8;
             edits.sample = true;
         }
-        // The Wavetable Osc's arrows on a custom table: the next or previous file of the table's folder; when none is
-        // known (the song was loaded, not picked), the file picker opens.
+        // The Wavetable Osc's die: a table of its own making.
+        if std::mem::take(&mut state.table_random) {
+            let now = ui.input(|i| i.time).to_bits();
+            let seed = now.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ module.instance_id as u64;
+            edits.table_changed |= crate::ui::views::sample_picker::random_table(module, seed);
+        }
+        // The Wavetable Osc's arrows: the next or previous table of the folder.
         if let Some(step) = state.table_step.take() {
             if crate::ui::views::sample_picker::step_table(self.channel, module, step) {
                 edits.table_changed = true;

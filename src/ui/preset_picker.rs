@@ -340,6 +340,7 @@ impl PresetPicker {
     fn remember(&self) {
         #[cfg(not(test))]
         if self.tags
+            && !self.visiting
             && let Ok(mut memory) = MEMORY.lock()
         {
             *memory = Some(Memory {
@@ -399,6 +400,8 @@ pub struct PresetPicker {
     tags: bool,
     /// The tags whose chips are lit: only samples with one of them are listed (folders always).
     tag_on: Vec<Tag>,
+    /// It opened for one type of sound ([`Self::for_tag`]).
+    visiting: bool,
     /// The user's own tags of samples, over what their names say ([`Self::with_tags`]).
     tag_index: TagIndex,
     /// How many folders the start page's `FACTORY` has, and how much is in each.
@@ -517,6 +520,7 @@ impl PresetPicker {
             title: title.into(),
             tags: false,
             tag_on: Vec::new(),
+            visiting: false,
             tag_index: TagIndex::default(),
             factory_count: String::new(),
             factory_counts: Vec::new(),
@@ -696,6 +700,9 @@ impl PresetPicker {
     /// Issue #131: it keeps where it is left (its folders and scroll) under `id` in `ctx`'s memory,
     /// which lasts while the app runs, and opens there while still at its root (not opened at a file). Whether it did.
     pub fn keep_place(&mut self, ctx: &Context, library: &dyn SongLibrary, id: Id) -> bool {
+        if self.visiting {
+            return false;
+        }
         self.place = Some(id);
         let place = ctx.data(|d| d.get_temp::<Place>(id));
         let Some((folders, scroll_y)) = place.filter(|_| self.folders.is_empty()) else {
@@ -865,6 +872,33 @@ impl PresetPicker {
         plays.extend(strip.take_plays());
         self.panel.sample = Some(strip);
         self.held_plays = plays;
+    }
+
+    /// Whether the file `path` is a wavetable, by its type.
+    pub(crate) fn is_table(&self, path: &Path) -> bool {
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        self.tags && self.tag_index.tag(path, &name) == Some(Tag::Wavetable)
+    }
+
+    /// The sample strip's pick is a wavetable: it plays `wave`, the sweep through `table`.
+    pub(crate) fn sweep_sample(
+        &mut self,
+        table: std::sync::Arc<crate::ui::ridges::Ridges>,
+        wave: crate::sample_cache::Waveform,
+    ) {
+        if let Some(strip) = &mut self.panel.sample {
+            strip.table = Some(table);
+            strip.grow(Some(wave), None);
+        }
+    }
+
+    /// Opens with the chip of `tag` lit, all that has it in the list, for a module that takes nothing else. Where it is
+    /// left does not matter to the next sample browser.
+    pub(crate) fn for_tag(mut self, tag: Tag) -> Self {
+        self.tag_on = vec![tag];
+        self.visiting = true;
+        self.panel.chip_first = Tag::ALL.iter().position(|t| *t == tag);
+        self
     }
 
     /// The sample strip's sample decoded further ([`SampleStrip::grow`]).

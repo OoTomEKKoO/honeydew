@@ -33,6 +33,7 @@ pub mod preset_picker;
 pub mod preview;
 pub mod rack;
 pub mod region;
+pub(crate) mod ridges;
 pub(crate) mod rounds;
 pub mod save_dialog;
 pub mod settings_tab;

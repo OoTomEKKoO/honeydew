@@ -279,7 +279,7 @@ pub(crate) fn tag_tint(tag: crate::ui::sample_tags::Tag) -> crate::theme::Tint {
         Tag::Guitar => T::Orange,
         Tag::Strings => T::Indigo,
         Tag::Brass => T::Ochre,
-        Tag::Wavetable => T::Steel,
+        Tag::Wavetable => T::Teal,
         Tag::Synth => T::Green,
         Tag::Riser => T::Teal,
         Tag::Noise => T::Sand,
@@ -1045,6 +1045,8 @@ pub(crate) struct SidePanel {
     chip_page: usize,
     /// Where the housing's filters come to rest.
     chip_to: Option<f32>,
+    /// The chip to stand in view when it opens.
+    pub(crate) chip_first: Option<usize>,
     /// The audition strip over the picked row (instrument presets).
     pub audition: Audition,
     /// The sample strip at the bottom (sample pickers), once a sample is picked.
@@ -1984,8 +1986,14 @@ impl SidePanel {
                     };
                     let mut order: Vec<usize> = (0..rows.len()).filter(near).collect();
                     order.sort_by_key(far);
-                    for file in order.into_iter().filter_map(|i| rows[i].file) {
-                        crate::ui::thumbs::get(ctx, file);
+                    for row in order.into_iter().map(|i| &rows[i]) {
+                        let word = match row.mark {
+                            Some(Mark::Pill(word, _)) => Some(word),
+                            _ => None,
+                        };
+                        if let Some(file) = row.file {
+                            crate::ui::thumbs::get(ctx, file, deck::is_table(word));
+                        }
                     }
                 }
                 // The start page's troughs: the drawers', and one for each run of shelves.
@@ -2491,7 +2499,7 @@ impl SidePanel {
                             gear::glass(&painter, cx, seat, m.u(0.12));
                             let seat = seat.shrink2(vec2(m.u(0.16), m.u(0.1)));
                             let color = row.accent.unwrap_or(gear::ink(cx, 0.55));
-                            let seconds = look::wave(&painter, seat, file, color);
+                            let seconds = look::wave(&painter, cx, seat, (file, false), color);
                             let mut end = Rect::from_x_y_ranges(
                                 rect.right() - m.u(look.trail + 0.4)..=rect.right() - m.u(0.6),
                                 rect.y_range(),
@@ -2503,8 +2511,7 @@ impl SidePanel {
                                 draw_icon(&painter, icon, IconId::Play, green, 0.75, m);
                                 end.max.x -= m.u(1.1);
                             }
-                            if let Some(seconds) = seconds {
-                                let length = crate::ui::thumbs::length(seconds);
+                            if let Some(length) = seconds {
                                 let ink = gear::ink(cx, 0.5);
                                 let right = Align2::RIGHT_CENTER;
                                 gear::label(&painter, cx, end, right, &length, 8, ink);

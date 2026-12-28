@@ -126,15 +126,7 @@ pub fn fx_fm_mod_height() -> f32 {
     fx::fm_mod::HEIGHT
 }
 
-/// The card height of a Wavetable Osc, in U ([`crate::ui::rack`]).
-#[cfg(test)]
-pub(crate) fn set_osc_look(look: u8) {
-    fx::wavetable_osc::tests::LOOK.set(look);
-}
-
 pub(crate) use fx::wavetable_osc::arrow;
-#[cfg(test)]
-pub(crate) use fx::wavetable_osc::{die, small};
 
 pub fn fx_wavetable_osc_height() -> f32 {
     fx::wavetable_osc::HEIGHT
@@ -839,6 +831,8 @@ pub struct PanelState {
     /// The Wavetable Osc's arrows on a custom table were tapped: -1 (previous) or 1 (next) file of the folder of the
     /// table's file. The rack takes it ([`crate::ui::rack`]).
     pub table_step: Option<i32>,
+    /// The Wavetable Osc's die was tapped: the rack makes it a table.
+    pub table_random: bool,
 }
 
 impl PanelState {

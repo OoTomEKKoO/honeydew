@@ -9,7 +9,7 @@ use honeydew_audio::sample::SampleData;
 use honeydew_audio::wav_writer::float32_wav;
 use honeydew_audio::{builtin_loops, builtin_shapes};
 
-use super::{Entry, LOOPS, SHAPES};
+use super::{Entry, LOOPS, SHAPES, WAVETABLES};
 
 pub(super) fn entries() -> Vec<Entry> {
     type Render = fn(&str) -> Option<SampleData>;
@@ -17,7 +17,14 @@ pub(super) fn entries() -> Vec<Entry> {
         .map(|l| (LOOPS, l.name, builtin_loops::loop_sample as Render));
     let shapes = (builtin_shapes::SHAPES.iter())
         .map(|&name| (SHAPES, name, builtin_shapes::shape as Render));
-    (loops.chain(shapes))
+    let tables = honeydew_audio::wavetable_factory::names().map(|name| {
+        (
+            WAVETABLES,
+            name,
+            honeydew_audio::wavetable_factory::sample as Render,
+        )
+    });
+    (loops.chain(shapes).chain(tables))
         .map(|(dir, name, render)| {
             Entry::new(format!("{dir}/{name}.wav"), move || wav(render(name)))
         })

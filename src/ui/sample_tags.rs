@@ -275,9 +275,16 @@ impl TagIndex {
         Self { manual, file }
     }
 
-    /// The tag of the sample at `path` named `name`: the user's choice, else the name's guess.
+    /// The tag of the sample at `path` named `name`: the user's choice, else a folder of wavetables has nothing else in
+    /// it, else the name's guess.
     pub(crate) fn tag(&self, path: &std::path::Path, name: &str) -> Option<Tag> {
-        self.manual.get(path).copied().or_else(|| tag_of(name))
+        let folder = || {
+            let folder = path.parent()?.file_name()?.to_str()?.to_lowercase();
+            matches!(folder.as_str(), "wavetable" | "wavetables").then_some(Tag::Wavetable)
+        };
+        (self.manual.get(path).copied())
+            .or_else(folder)
+            .or_else(|| tag_of(name))
     }
 
     /// The user's choice for `paths`; `None` goes back to the names' guess. Saved at once.

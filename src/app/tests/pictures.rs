@@ -2247,15 +2247,14 @@ fn draft10(n: u8, theme: u8) {
     DRAFT.set(0);
 }
 
-fn draft10_group(deep: bool, theme: u8) {
-    crate::ui::mini_mixer::tests::DEEP.set(deep);
-    shot(&format!("d10_group_{}_{theme}", u8::from(deep)), |r| {
+/// A group in the song: the whole of it lies deeper.
+fn group(name: &str, theme: u8) {
+    shot(name, |r| {
         r.app.settings.theme = theme.into();
         r.app.theme = r.app.settings.theme();
         r.app.main_screen.column = (1.0, 1.0);
         r.app.song.create_group(&[1, 2, 3]).expect("a group");
     });
-    crate::ui::mini_mixer::tests::DEEP.set(false);
 }
 
 #[test]
@@ -2294,54 +2293,16 @@ fn draft10_15_9() {
 }
 
 #[test]
-fn draft10_20_9() {
-    draft10(20, 9);
-}
-
-#[test]
-fn draft10_21_9() {
-    draft10(21, 9);
-}
-
-#[test]
-fn draft10_22_9() {
-    draft10(22, 9);
-}
-
-#[test]
-fn draft10_23_9() {
-    draft10(23, 9);
-}
-
-#[test]
-fn draft10_21_22() {
-    draft10(21, 22);
-}
-
-#[test]
-fn draft10_group_false_9() {
-    draft10_group(false, 9);
-}
-
-#[test]
-fn draft10_group_false_22() {
-    draft10_group(false, 22);
-}
-
-#[test]
-fn draft10_group_true_9() {
-    draft10_group(true, 9);
-}
-
-#[test]
-fn draft10_group_true_22() {
-    draft10_group(true, 22);
+fn a_group_is_written_as_a_picture() {
+    group("group", 9);
+    group("group_light", 22);
 }
 
 /// The Wavetable Osc's card in the app, with a finger at `at` (parts of the screen).
 fn osc_card(name: &str, theme: u8, taps: &[[f32; 2]], hold: Option<[f32; 2]>) {
     use honeydew_audio::wavetable_osc as w;
     let mut r = rig();
+    r.app.files.factory = crate::content::factory();
     song(&mut r);
     r.app.settings.theme = theme.into();
     r.app.theme = r.app.settings.theme();
@@ -2378,7 +2339,11 @@ fn osc_card(name: &str, theme: u8, taps: &[[f32; 2]], hold: Option<[f32; 2]>) {
         r.press(tap);
         r.frame(vec![]);
         r.release(tap);
-        (0..6).for_each(|_| r.frame(vec![]));
+        // The waves of the rows and of the pick are read beside the app.
+        (0..40).for_each(|_| {
+            r.frame(vec![]);
+            std::thread::sleep(std::time::Duration::from_millis(15));
+        });
     }
     match hold {
         Some(at) => {
@@ -2391,48 +2356,7 @@ fn osc_card(name: &str, theme: u8, taps: &[[f32; 2]], hold: Option<[f32; 2]>) {
     }
 }
 
-/// The drafts of the card's picture and preset.
-fn osc_look(look: u8, table: usize, hold: Option<[f32; 2]>, name: &str) {
-    crate::panels::set_osc_look(look);
-    TABLE.set(table);
-    osc_card(name, 9, &[], hold);
-    crate::panels::set_osc_look(0);
-}
-
 thread_local!(static TABLE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) });
-
-#[test]
-fn osc_card_look_1() {
-    osc_look(1, 11, None, "osc_look_1");
-}
-
-#[test]
-fn osc_card_look_2() {
-    osc_look(2, 12, None, "osc_look_2");
-}
-
-#[test]
-fn osc_card_look_3() {
-    osc_look(3, 13, None, "osc_look_3");
-}
-
-#[test]
-fn osc_card_look_4() {
-    osc_look(4, 14, None, "osc_look_4");
-}
-
-#[test]
-fn osc_card_look_held() {
-    osc_look(1, 0, Some([0.218, 0.826]), "osc_look_held");
-}
-
-#[test]
-fn osc_card_look_voices() {
-    crate::panels::set_osc_look(2);
-    TABLE.set(21);
-    osc_card("osc_look_voices", 9, &[[0.95, 0.682]], None);
-    crate::panels::set_osc_look(0);
-}
 
 #[test]
 fn osc_card_plain() {
@@ -2441,12 +2365,14 @@ fn osc_card_plain() {
 
 #[test]
 fn osc_card_light() {
+    TABLE.set(12);
     osc_card("osc_light", 22, &[], None);
 }
 
 #[test]
-fn osc_card_playing() {
-    osc_card("osc_playing", 9, &[[0.955, 0.682]], None);
+fn osc_card_voices() {
+    TABLE.set(21);
+    osc_card("osc_voices", 9, &[[0.95, 0.682]], None);
 }
 
 #[test]
@@ -2459,68 +2385,10 @@ fn osc_card_attack() {
     osc_card("osc_attack", 9, &[], Some([0.08, 0.893]));
 }
 
+/// The browser an osc's picture opens: the wavetables, and one of them heard.
 #[test]
-fn osc_card_look_browser_30() {
-    draft10(30, 9);
-}
-
-#[test]
-fn osc_card_look_browser_31() {
-    draft10(31, 9);
-}
-
-#[test]
-fn osc_card_look_browser_32() {
-    draft10(32, 9);
-}
-
-#[test]
-fn osc_card_look_browser_33() {
-    draft10(33, 9);
-}
-
-#[test]
-fn osc_card_look_browser_light() {
-    draft10(31, 22);
-}
-
-/// The preset's window in the head of other modules.
-#[test]
-fn osc_card_look_heads() {
-    shot("osc_look_heads", |r| {
-        r.app.settings.preferred_kbd_size = 0.0;
-        r.app.navigate(Nav::Open(Overlay::Rack(3)));
-    });
-}
-
-#[test]
-fn osc_card_look_light() {
-    crate::panels::set_osc_look(2);
-    TABLE.set(12);
-    osc_card("osc_look_light", 22, &[], None);
-    crate::panels::set_osc_look(0);
-}
-
-#[test]
-fn osc_card_look_browser_34() {
-    draft10(34, 9);
-}
-
-#[test]
-fn osc_card_look_browser_35() {
-    draft10(35, 9);
-}
-
-#[test]
-fn osc_card_look_browser_36() {
-    draft10(36, 9);
-}
-
-/// The other way to draw a table small: its bars run from the middle, as a sound's.
-#[test]
-fn osc_card_look_browser_both() {
-    crate::panels::set_osc_look(3);
-    draft10(31, 11);
-    draft10(35, 11);
-    crate::panels::set_osc_look(0);
+fn osc_card_browser() {
+    for (theme, name) in [(9, "osc_browser"), (22, "osc_browser_light")] {
+        osc_card(name, theme, &[[0.5, 0.71], [0.5, 0.75]], None);
+    }
 }

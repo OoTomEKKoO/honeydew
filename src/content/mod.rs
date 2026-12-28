@@ -47,6 +47,8 @@ pub const LOOPS: &str = "Loops";
 pub const SHAPES: &str = "Shapes";
 /// Bundled one-shots, by category ([`bundle`]).
 pub const SAMPLES: &str = "Samples";
+/// Our factory wavetables, among the samples.
+pub const WAVETABLES: &str = "Samples/Wavetables";
 pub const CHORD_SETS: &str = "Chord Sets";
 pub const TEMPLATES: &str = "Templates";
 /// Our bundled grand: what a new DW Sampler loads where the content has no `Close Grand`, and what one whose files are

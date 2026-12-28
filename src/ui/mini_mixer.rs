@@ -584,14 +584,6 @@ fn shadow(painter: &egui::Painter, r: Rect, down: bool) {
     painter.add(mesh);
 }
 
-/// The second of two drafts of a group's depth.
-fn group_look() -> bool {
-    #[cfg(test)]
-    return tests::DEEP.get();
-    #[cfg(not(test))]
-    false
-}
-
 /// What stands left of a group member's plate in its row `rect`, told whether it is the first and the last.
 fn group_side(painter: &egui::Painter, cx: &UiCtx, rect: Rect, (first, tail): (bool, bool)) {
     let (m, t) = (cx.m, cx.m.t());
@@ -606,19 +598,15 @@ fn group_side(painter: &egui::Painter, cx: &UiCtx, rect: Rect, (first, tail): (b
     painter.rect_filled(wall, 0.0, gear::shade(cx, 0.24));
     // The group's metal stands over the whole length of its members: their left edge lies in its shadow, and the first one's
     // upper edge in the bus's.
-    let reach = m.u(if group_look() { 0.6 } else { 0.34 });
+    let reach = m.u(0.6);
     let left = rect.with_min_x(side.right());
     shadow(painter, left.with_max_x(side.right() + reach), false);
     if first {
         shadow(painter, rect.with_max_y(rect.top() + m.u(0.42)), true);
     }
-    if group_look() {
-        painter.rect_filled(
-            rect.with_min_x(side.right()),
-            0.0,
-            Color32::from_black_alpha(62),
-        );
-    }
+    // All of the group is a step darker, so that none of its members looks as if it stood outside.
+    let low = Color32::from_black_alpha(62);
+    painter.rect_filled(rect.with_min_x(side.right()), 0.0, low);
     if tail {
         let lip = side.with_min_y(side.bottom() - t);
         painter.rect_filled(lip, 0.0, gear::shade(cx, 0.2));

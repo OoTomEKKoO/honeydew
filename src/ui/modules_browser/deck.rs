@@ -327,6 +327,11 @@ impl SidePanel {
             let to = ((self.chip_pos - speed * 0.18) / w).round() * w;
             self.chip_to = Some(to.clamp(0.0, most));
         }
+        if let Some(first) = self.chip_first.take() {
+            // In the middle, so that its neighbours tell that it is one of many.
+            let to = (first as f32 - (SHOWN / 2) as f32) * w;
+            (self.chip_pos, self.chip_to) = (to.clamp(0.0, most), None);
+        }
         if let Some(to) = self.chip_to {
             let left = to - self.chip_pos;
             if left.abs() < 0.3 || !anim::enabled(&ctx) {
@@ -554,6 +559,11 @@ fn star_mark(painter: &Painter, cx: &UiCtx, at: eframe::egui::Pos2, on: bool) {
     painter.add(Shape::closed_line((0..10).map(point).collect(), line));
 }
 
+/// A sound whose type is `word` is a wavetable.
+pub(super) fn is_table(word: Option<&str>) -> bool {
+    word == Some(crate::ui::sample_tags::Tag::Wavetable.label())
+}
+
 /// One sound: its wave in its colour, its name over what is known of it, the word for what it is, and its star. The chosen
 /// one is a raised cap with its wave in a window of its own.
 pub(super) fn sound(painter: &Painter, cx: &UiCtx, rect: Rect, row: &Sound) {
@@ -587,9 +597,14 @@ pub(super) fn sound(painter: &Painter, cx: &UiCtx, rect: Rect, row: &Sound) {
     let mut facts = Vec::new();
     if let Some(file) = row.file {
         let inner = window.shrink2(vec2(m.u(0.2), m.u(0.14)));
-        if let Some(seconds) = wave(painter, inner, file, row.color.gamma_multiply(faded)) {
-            facts.push(crate::ui::thumbs::length(seconds));
-        }
+        let file = (file, is_table(row.word));
+        facts.extend(wave(
+            painter,
+            cx,
+            inner,
+            file,
+            row.color.gamma_multiply(faded),
+        ));
         facts.extend(crate::ui::sample_tags::facts(row.name));
     }
     let mut small = facts.join("  ");

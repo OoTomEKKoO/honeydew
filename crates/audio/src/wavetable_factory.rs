@@ -102,6 +102,27 @@ pub fn basic_shapes() -> Vec<Vec<f32>> {
         .collect()
 }
 
+/// Every factory table's name: [`BASIC`], then [`NAMES`].
+pub fn names() -> impl Iterator<Item = &'static str> {
+    std::iter::once(BASIC).chain(NAMES)
+}
+
+/// The factory table `name` as a sound: its frames one after the other, as a wavetable file has them.
+pub fn sample(name: &str) -> Option<crate::sample::SampleData> {
+    let cycles = match name {
+        BASIC => basic_shapes(),
+        name => cycles(NAMES.iter().position(|n| *n == name)?)?,
+    };
+    let top = (cycles.iter().flatten()).fold(1e-6_f32, |t, v| t.max(v.abs()));
+    let left: Vec<f32> = cycles.iter().flatten().map(|v| v / top * 0.9).collect();
+    Some(crate::sample::SampleData {
+        sample_rate: crate::builtin_drums::RATE,
+        left: left.into(),
+        right: None,
+        ..Default::default()
+    })
+}
+
 /// The frames of built-in table `index`, or `None` past [`NAMES`].
 pub fn cycles(index: usize) -> Option<Vec<Vec<f32>>> {
     let frame: Box<dyn Fn(usize) -> Vec<f32>> = match index {

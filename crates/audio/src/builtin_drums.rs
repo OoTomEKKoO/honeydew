@@ -110,6 +110,11 @@ pub fn builtin(folder: &str) -> Option<SampleData> {
     let mut samples = match rel.split_once(['/', '\\']) {
         None => default_pad(rel)?,
         Some(("Loops", name)) => return crate::builtin_loops::loop_sample(name),
+        // A factory wavetable as the sound file it would be: its frames one after the other.
+        Some(("Samples", path)) => {
+            let name = path.strip_prefix("Wavetables")?.strip_prefix(['/', '\\'])?;
+            return crate::wavetable_factory::sample(name);
+        }
         Some(("Shapes", name)) => return crate::builtin_shapes::shape(name),
         Some((kit, pad)) => kit_pad(kit, pad)?,
     };

@@ -20,6 +20,8 @@ const SILENCE: f32 = 0.02;
 pub(crate) struct Thumb {
     pub peaks: [[u8; 2]; COLUMNS],
     pub seconds: f32,
+    /// Its waves, asked for as a wavetable.
+    pub table: Option<crate::ui::ridges::Ridges>,
 }
 
 impl Thumb {
@@ -49,6 +51,7 @@ impl Thumb {
         Self {
             peaks: peaks.map(|p| p.map(|p| ((p / loudest).powf(0.85) * 255.0).round() as u8)),
             seconds: data.left.len() as f32 / data.sample_rate.max(1) as f32,
+            table: None,
         }
     }
 }
@@ -62,21 +65,24 @@ pub(crate) fn length(seconds: f32) -> String {
     }
 }
 
-/// The outline of the file at `path`, once it is known: the first call asks for it.
+/// The outline of the file at `path`, once it is known: the first call asks for it. A wavetable (`table`) has its waves
+/// with it.
 #[cfg(target_arch = "wasm32")]
-pub(crate) fn get(_: &eframe::egui::Context, _: &Path) -> Option<Arc<Thumb>> {
+pub(crate) fn get(_: &eframe::egui::Context, _: &Path, _: bool) -> Option<Arc<Thumb>> {
     None
 }
 
-/// The outline of the file at `path`, once it is known: the first call asks for it.
+/// The outline of the file at `path`, once it is known: the first call asks for it. A wavetable (`table`) has its waves
+/// with it.
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn get(ctx: &eframe::egui::Context, path: &Path) -> Option<Arc<Thumb>> {
+pub(crate) fn get(ctx: &eframe::egui::Context, path: &Path, table: bool) -> Option<Arc<Thumb>> {
     let mut state = worker::STATE.lock().ok()?;
-    if let Some(known) = state.known.get(path) {
+    if let Some(known) = state.known.get(&(path.to_owned(), table)) {
         return known.clone();
     }
-    state.wanted.retain(|p| p != path);
-    state.wanted.push(path.to_owned());
+    let wanted = (path.to_owned(), table);
+    state.wanted.retain(|p| *p != wanted);
+    state.wanted.push(wanted);
     if !std::mem::replace(&mut state.running, true) {
         let ctx = ctx.clone();
         let spawned = std::thread::Builder::new()
@@ -104,15 +110,25 @@ mod worker {
     #[derive(Default)]
     pub(super) struct State {
         /// `None`: the file has none (it does not decode, or is too large).
-        pub known: HashMap<PathBuf, Option<Arc<Thumb>>>,
+        pub known: HashMap<(PathBuf, bool), Option<Arc<Thumb>>>,
         /// The one asked for last is read first.
-        pub wanted: Vec<PathBuf>,
+        pub wanted: Vec<(PathBuf, bool)>,
         pub running: bool,
     }
 
     pub(super) static STATE: LazyLock<Mutex<State>> = LazyLock::new(Mutex::default);
 
-    pub(super) fn read(path: &Path) -> Option<Arc<Thumb>> {
+    pub(super) fn read(path: &Path, table: bool) -> Option<Arc<Thumb>> {
+        let data = decoded(path)?;
+        let mut thumb = Thumb::of(&data);
+        if table {
+            thumb.table = crate::ui::ridges::cycles(&data)
+                .map(|cycles| crate::ui::ridges::Ridges::of(&cycles));
+        }
+        Some(Arc::new(thumb))
+    }
+
+    fn decoded(path: &Path) -> Option<Arc<honeydew_audio::sample::SampleData>> {
         // One of ours is no file: it lies in the app's own pack, or is made by code.
         if let Some(ours) = crate::content::content_path(path) {
             let factory = crate::content::factory();
@@ -121,13 +137,13 @@ mod worker {
             samples.load_sample(key.clone(), false, &|p| {
                 crate::sample_cache::bundled(factory, p)
             });
-            return samples.get(&key).map(|data| Arc::new(Thumb::of(&data)));
+            return samples.get(&key);
         }
         if std::fs::metadata(path).ok()?.len() > LARGEST {
             return None;
         }
         let data = honeydew_audio::sample::decode(&std::fs::read(path).ok()?).ok()?;
-        Some(Arc::new(Thumb::of(&data)))
+        Some(Arc::new(data))
     }
 
     /// Reads what is wanted until nothing is.
@@ -143,15 +159,15 @@ mod worker {
                 state.running = next.is_some();
                 next
             };
-            let Some(path) = next else {
+            let Some((path, table)) = next else {
                 return;
             };
-            let thumb = read(&path);
+            let thumb = read(&path, table);
             if let Ok(mut state) = STATE.lock() {
                 if state.known.len() >= KEPT {
                     state.known.clear();
                 }
-                state.known.insert(path, thumb);
+                state.known.insert((path, table), thumb);
             }
             ctx.request_repaint();
             // The song's own threads come first.
@@ -194,7 +210,7 @@ mod tests {
         let loops = std::path::Path::new(crate::content::ROOT).join("Loops");
         let files = factory.list(Some(&loops)).unwrap();
         let file = files.iter().find(|e| !e.is_folder).unwrap();
-        let thumb = worker::read(&file.path).expect("an outline");
+        let thumb = worker::read(&file.path, false).expect("an outline");
         assert!(thumb.peaks.iter().filter(|p| p[0] > 40).count() > 4);
         assert!(thumb.seconds > 0.0);
     }

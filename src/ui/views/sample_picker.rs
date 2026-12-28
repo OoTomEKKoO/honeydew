@@ -70,7 +70,9 @@ use crate::ui::drums::PAD_COUNT;
 use crate::ui::picker_preview::{Play, SampleStrip};
 use crate::ui::preset_picker::{PickerAction, PresetPicker};
 use crate::ui::preview::ClipKey;
+use crate::ui::ridges::{self, Ridges};
 use crate::ui::sample_row;
+use crate::ui::sample_tags::Tag;
 
 /// The picker's root title (the side panel's titles name what they list, as `Drumsets` and `Instruments` do).
 pub const TITLE: &str = "Samples";
@@ -185,6 +187,18 @@ pub(crate) struct Decoded {
     pub wave: Option<Waveform>,
     /// Why the file does not read or decode; `None` when it does, or is ours.
     pub error: Option<String>,
+    /// Heard as a wavetable: its waves, and the sweep through them for the strip.
+    pub sweep: Option<(Arc<Ridges>, Waveform)>,
+}
+
+/// What the sample strip shows and plays of a wavetable `sample`.
+fn sweep_of(sample: &SampleData) -> Option<(Arc<Ridges>, Waveform)> {
+    let cycles = ridges::cycles(sample)?;
+    let heard = ridges::sweep(&cycles)?;
+    Some((
+        Arc::new(Ridges::of(&cycles)),
+        Waveform::new(Arc::new(heard)),
+    ))
 }
 
 #[cfg(test)]
@@ -239,21 +253,28 @@ impl Stream {
 }
 
 /// Decodes `key` from what `read` reads on the worker ([`decode_pick`]); with `strip` its parts stream to the strip as
-/// they decode, but on the web, whose decode runs at once.
+/// they decode, but on the web, whose decode runs at once. A `table` is no sound to stream: it comes whole, with its sweep.
 fn decoding(
     key: SampleKey,
     read: impl FnOnce() -> Result<Vec<u8>, String> + Send + 'static,
     shape: bool,
     into: Option<PickFor>,
-    strip: bool,
+    (strip, table): (bool, bool),
 ) -> Decoding {
     let (tx, parts) = mpsc::channel();
     let alive = Arc::new(());
-    let stream = (strip && cfg!(not(target_arch = "wasm32"))).then(|| Stream {
+    let stream = (strip && !table && cfg!(not(target_arch = "wasm32"))).then(|| Stream {
         parts: tx,
         alive: Arc::downgrade(&alive),
     });
-    let done = spawn(move || decode_pick(key, read(), shape, into, stream.as_ref()));
+    let done = spawn(move || {
+        let mut decoded = decode_pick(key, read(), shape, into, stream.as_ref());
+        if table {
+            let wave = decoded.wave.as_ref();
+            decoded.sweep = wave.and_then(|wave| sweep_of(&wave.data));
+        }
+        decoded
+    });
     Decoding {
         parts,
         done,
@@ -301,6 +322,7 @@ pub(super) fn decode_pick(
                 samples,
                 wave: None,
                 error: None,
+                sweep: None,
             };
         }
         streamed = Some(whole.as_ref().err().map(|err| format!("{err:?}")));
@@ -334,6 +356,7 @@ pub(super) fn decode_pick(
         samples,
         wave,
         error,
+        sweep: None,
     }
 }
 
@@ -440,7 +463,10 @@ fn pick(
             let (key, read) = (sample_key(files, &path), pick_bytes(files, &path));
             let into = into(app.song, &path, files);
             // It replaces a pick still decoding, which stops.
-            let done = decoding(key, read, shape, into, strip);
+            let table = strip
+                && (kind.is_some_and(takes_table)
+                    || state.picker.as_ref().is_some_and(|p| p.is_table(&path)));
+            let done = decoding(key, read, shape, into, (strip, table));
             if let (true, Some(picker)) = (strip, &mut state.picker) {
                 show_strip(picker, &path, None);
             }
@@ -472,6 +498,7 @@ fn pick(
                 samples: SampleCache::default(),
                 wave: None,
                 error: Some(WORKER_LOST.into()),
+                sweep: None,
             };
             let (path, _) = state.loading.take().expect("loading");
             Some((path, done.unwrap_or_else(lost)))
@@ -479,7 +506,10 @@ fn pick(
     };
     if let Some(picker) = &mut state.picker {
         if let (true, Some((_, decoded))) = (strip, &arrived) {
-            picker.grow_sample(decoded.wave.clone(), None);
+            match &decoded.sweep {
+                Some((table, wave)) => picker.sweep_sample(table.clone(), wave.clone()),
+                None => picker.grow_sample(decoded.wave.clone(), None),
+            }
         }
         preview(picker, app.audio);
     }
@@ -535,7 +565,7 @@ pub(super) fn send_plays(plays: Vec<Play>, data: Option<Arc<SampleData>>, audio:
 /// Decodes the audio file `path` on the worker for a sample strip alone (SONGS' preview, #106), as a pick decodes.
 pub(super) fn decode_file(files: &ProjectFiles, path: &Path) -> Decoding {
     let (key, read) = (sample_key(files, path), pick_bytes(files, path));
-    decoding(key, read, false, None, true)
+    decoding(key, read, false, None, (true, false))
 }
 
 /// The picker closes: its sample stops, and it is dropped, with a pick still decoding.
@@ -896,21 +926,14 @@ pub fn show_module(
         return Some(Nav::Close);
     };
     let make = |files: &ProjectFiles| module_picker(files, type_id);
-    // A 3x Osc's closes on a pick, so no sample strip: hidden, it waits for the pick to land, and so does a GM Synth's (its
-    // oscillator's wavetable file). Any other previews its picks in the strip and loads the last one on its close.
+    // A 3x Osc's closes on a pick, so no sample strip: hidden, it waits for the pick to land. Any other previews its picks
+    // in the strip (a wavetable as a sweep) and loads the last one on its close.
     let shape = type_id == three_osc::TYPE_ID;
-    let wavetable = type_id == GM_SYNTH || type_id == honeydew_audio::wavetable_osc::WAVETABLE_OSC;
+    let wavetable = takes_table(type_id);
     let into = |song: &Song, path: &Path, files: &ProjectFiles| {
         slicer_pick(song.find_module(channel, module)?, path, files)
     };
-    let (path, decoded) = match pick(
-        state,
-        ui,
-        app,
-        make,
-        (!(shape || wavetable), shape, Some(type_id)),
-        into,
-    ) {
+    let (path, decoded) = match pick(state, ui, app, make, (!shape, shape, Some(type_id)), into) {
         Shown::Open => return None,
         Shown::Picked(path, decoded) if !state.closing => {
             state.last = Some((path, decoded));
@@ -948,10 +971,11 @@ pub fn show_module(
         };
         remember_table(channel, id, &path);
         if let Some(module) = module {
-            let osc = usize::from(module.file.table_target.min(1));
-            module.file.tables[osc] = Some(table);
             if module.type_id == honeydew_audio::wavetable_osc::WAVETABLE_OSC {
-                module.params[honeydew_audio::wavetable_osc::TABLE] = 1.0;
+                give_table(module, &path, table);
+            } else {
+                let osc = usize::from(module.file.table_target.min(1));
+                module.file.tables[osc] = Some(table);
             }
             app.song_edited(true);
         }
@@ -981,6 +1005,11 @@ const TOO_SHORT: &str = "The file is too short for a wavetable.";
 /// The GM Synth's module type.
 const GM_SYNTH: u16 = 2;
 
+/// What module type `type_id` picks is a wavetable.
+fn takes_table(type_id: u16) -> bool {
+    type_id == GM_SYNTH || type_id == honeydew_audio::wavetable_osc::WAVETABLE_OSC
+}
+
 /// The wavetable a picked file's `sample` makes: its channels mixed to mono and cut into frames
 /// ([`honeydew_audio::wavetable::cycles_from_samples`]: 2048 a frame when the length says so, else one cycle), 16 bits a
 /// point, named by the file's name without its extension. `None` for a file too short.
@@ -988,21 +1017,9 @@ pub(crate) fn table_from_sample(
     sample: &SampleData,
     path: &Path,
 ) -> Option<crate::song::TableData> {
-    let mono: Vec<f32> = match &sample.right {
-        Some(right) => sample
-            .left
-            .iter()
-            .zip(right.iter())
-            .map(|(l, r)| 0.5 * (l + r))
-            .collect(),
-        None => sample.left.to_vec(),
-    };
-    let mut cycles = honeydew_audio::wavetable::cycles_from_samples(&mono, None)?;
     // A cut of a sample does not end where it began: played over and over, the jump at the turn of every cycle clicks
     // at the pitch. A ramp that takes the jump out closes each frame (Serum's "crossfade the ends", the cheap way).
-    for cycle in &mut cycles {
-        close_cycle(cycle);
-    }
+    let cycles = ridges::cycles(sample)?;
     let name = path.file_stem()?.to_string_lossy();
     crate::song::TableData::new(
         &name,
@@ -1170,9 +1187,40 @@ pub(crate) fn drop_table(
     else {
         return false;
     };
-    module.file.tables[0] = Some(table);
-    module.params[w::TABLE] = 1.0;
+    give_table(module, path, table);
     remember_table(channel, id, path);
+    true
+}
+
+/// Gives the Wavetable Osc `module` the `table` of the file `path`: one of ours by its name, which costs the song nothing,
+/// any other with all its waves.
+fn give_table(module: &mut ModuleInstance, path: &Path, table: crate::song::TableData) {
+    use honeydew_audio::wavetable_osc as w;
+    let ours = (0..w::CUSTOM_TABLE)
+        .find(|&item| factory_table(item) == path)
+        .filter(|_| crate::content::is_factory(path));
+    module.params[w::TABLE] = w::table_value(ours.unwrap_or(w::CUSTOM_TABLE));
+    module.file.tables[0] = ours.is_none().then_some(table);
+}
+
+/// The sound file our table `item` is in the browser.
+fn factory_table(item: usize) -> PathBuf {
+    let name = honeydew_audio::wavetable_osc::table_name(item);
+    Path::new(ROOT)
+        .join(crate::content::WAVETABLES)
+        .join(format!("{name}.wav"))
+}
+
+/// Gives the Wavetable Osc `module` a table nobody has heard yet, made of `seed`.
+pub(crate) fn random_table(module: &mut ModuleInstance, seed: u64) -> bool {
+    use honeydew_audio::wavetable_osc as w;
+    let (name, cycles) = honeydew_audio::wavetable_factory::random_table(seed);
+    let data = honeydew_audio::wavetable::quantize(&cycles);
+    let Some(table) = crate::song::TableData::new(&name, cycles[0].len(), data) else {
+        return false;
+    };
+    module.file.tables[0] = Some(table);
+    module.params[w::TABLE] = w::table_value(w::CUSTOM_TABLE);
     true
 }
 
@@ -1191,7 +1239,15 @@ fn remember_table(channel: usize, id: i32, path: &Path) {
 /// The sound file after (`step` 1) or before (`step` -1) `current` in its folder, by name, wrapping round; `None` for a
 /// folder that cannot be read or holds no other sound file.
 fn neighbour_file(current: &Path, step: i32) -> Option<PathBuf> {
-    let mut files: Vec<PathBuf> = std::fs::read_dir(current.parent()?)
+    let folder = current.parent()?;
+    if crate::content::is_factory(current) {
+        use crate::ui::main_menu::SongLibrary as _;
+        let files = crate::content::factory().list(Some(folder)).ok()?;
+        let at = files.iter().position(|e| e.path == current)?;
+        let next = (at as i32 + step).rem_euclid(files.len() as i32) as usize;
+        return Some(files[next].path.clone());
+    }
+    let mut files: Vec<PathBuf> = std::fs::read_dir(folder)
         .ok()?
         .filter_map(|entry| Some(entry.ok()?.path()))
         .filter(|path| {
@@ -1209,24 +1265,38 @@ fn neighbour_file(current: &Path, step: i32) -> Option<PathBuf> {
 }
 
 /// Gives the Wavetable Osc `module` on `channel` the sound file next to (`step` 1) or before (-1) the one it took its
-/// table from, in the same folder, and sets its Table to `Custom`. `false`, and nothing changed, when the osc does not
-/// know its file (it was loaded with the song), the folder holds no other sound file, or the file makes no table.
+/// table from, in the same folder. From one of our own tables, or one whose file is not known (it came with the song, or
+/// from the die), it goes on in ours. `false`, and nothing changed, when no other file makes a table.
 pub(crate) fn step_table(channel: usize, module: &mut ModuleInstance, step: i32) -> bool {
     use honeydew_audio::wavetable_osc as w;
-    let current = TABLE_FILES
+    let known = TABLE_FILES
         .lock()
         .ok()
         .and_then(|files| files.get(&(channel, module.instance_id)).cloned());
+    // The file remembered is that of the table only while the table has its name.
+    let item = w::table_item(module.params[w::TABLE]);
+    let current = match &module.file.tables[0] {
+        Some(table) if item == w::CUSTOM_TABLE => {
+            known.filter(|path| path.file_stem().is_some_and(|s| *s == *table.name))
+        }
+        _ if item == w::CUSTOM_TABLE => None,
+        _ => Some(factory_table(item)),
+    };
+    let current = current.or_else(|| Some(factory_table(w::BASIC_TABLE)));
     // Files that do not make a table (too short, unreadable) are skipped: up to the whole folder is tried.
     let mut from = current;
     for _ in 0..64 {
         let Some(path) = from.as_deref().and_then(|p| neighbour_file(p, step)) else {
             return false;
         };
-        let key = SampleKey::of_path(&ContentPath::Plain(path.to_string_lossy().into_owned()));
+        let plain = || ContentPath::Plain(path.to_string_lossy().into_owned());
+        let key = SampleKey::of_path(&content_path(&path).unwrap_or_else(plain));
         let decoded = decode_pick(
             key,
-            std::fs::read(&path).map_err(|e| e.to_string()),
+            match crate::content::is_factory(&path) {
+                true => Ok(Vec::new()),
+                false => std::fs::read(&path).map_err(|e| e.to_string()),
+            },
             false,
             None,
             None,
@@ -1236,8 +1306,7 @@ pub(crate) fn step_table(channel: usize, module: &mut ModuleInstance, step: i32)
             .as_ref()
             .and_then(|wave| table_from_sample(&wave.data, &path));
         if let Some(table) = table {
-            module.file.tables[0] = Some(table);
-            module.params[w::TABLE] = 1.0;
+            give_table(module, &path, table);
             remember_table(channel, module.instance_id, &path);
             return true;
         }
@@ -1340,7 +1409,7 @@ pub fn module_picker(files: &ProjectFiles, type_id: u16) -> PresetPicker {
             .chain(files.content_folder(DRUM_SAMPLES))
             .collect(),
     };
-    PresetPicker::new(
+    let picker = PresetPicker::new(
         TITLE,
         files.user_dir().map(Path::to_owned),
         SAMPLE_EXTS[0],
@@ -1349,8 +1418,11 @@ pub fn module_picker(files: &ProjectFiles, type_id: u16) -> PresetPicker {
     .of_exts(&SAMPLE_EXTS)
     .with_tags()
     .with_factory(factory)
-    .with_import(files.imports_audio())
-    .recalled()
+    .with_import(files.imports_audio());
+    match takes_table(type_id) {
+        true => picker.for_tag(Tag::Wavetable),
+        false => picker.recalled(),
+    }
 }
 
 /// The shorthand a module's `PATH` takes for the picked file `path`: our own `<built-in>/<rel>` is `@R@Built-in/<rel>`
@@ -1578,9 +1650,12 @@ mod tests {
             picker(files).names_in(&*files.sample_library(), path)
         };
         let files = ProjectFiles::on_disk(&tmp.0);
-        assert_eq!(names(&files, &[]), [MY_FILES]);
+        assert_eq!(names(&files, &[]), [MY_FILES, "Wavetables"]);
         fake_tree(&tmp.0.join(CONTENT_FOLDER));
-        assert_eq!(names(&files, &[]), [MY_FILES, "Kick", "Snare"]);
+        assert_eq!(
+            names(&files, &[]),
+            [MY_FILES, "Wavetables", "Kick", "Snare"]
+        );
         assert_eq!(names(&files, &["Kick"]), ["Gen Kick"]);
         assert_eq!(names(&files, &[MY_FILES]), ["My Recordings", "My Samples"]);
         let mut picked = picker(&files);
@@ -1616,7 +1691,7 @@ mod tests {
         );
         // Another module lists no shapes of ours.
         let other = module_picker(&files, 0).names_in(&*files.sample_library(), &[]);
-        assert_eq!(other, [MY_FILES]);
+        assert_eq!(other, [MY_FILES, "Wavetables"]);
         // A user file takes its user path; a file outside the folders none.
         let user = PathBuf::from("/home/me/studio");
         let disk = ProjectFiles::on_disk(&user);
@@ -1931,6 +2006,7 @@ mod table_tests {
             samples: SampleCache::default(),
             wave: Some(Waveform::new(Arc::new(sample(data, None)))),
             error: None,
+            sweep: None,
         };
         let mut song = Song::default();
         song.add_channel(crate::song::ChannelKind::Rack);

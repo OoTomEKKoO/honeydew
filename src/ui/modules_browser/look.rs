@@ -192,9 +192,20 @@ pub(crate) fn folder(painter: &Painter, m: &Metrics, r: Rect, color: Color32) {
     painter.rect_filled(body, m.u(0.06), color);
 }
 
-/// The outline of the file at `path` in `r`, or a quiet line until it is known. Returns its length.
-pub(super) fn wave(painter: &Painter, r: Rect, path: &Path, color: Color32) -> Option<f32> {
-    let thumb = thumbs::get(painter.ctx(), path);
+/// The outline of the file at `path` in `r`, or a quiet line until it is known; a wavetable's (`table`) waves one behind
+/// the other. Returns how long it is.
+pub(super) fn wave(
+    painter: &Painter,
+    cx: &UiCtx,
+    r: Rect,
+    (path, table): (&Path, bool),
+    color: Color32,
+) -> Option<String> {
+    let thumb = thumbs::get(painter.ctx(), path, table);
+    if let Some(ridges) = thumb.as_ref().and_then(|t| t.table.as_ref()) {
+        crate::ui::ridges::paint(painter, cx, r, ridges, color, 0.0);
+        return Some(format!("{} waves", ridges.frames));
+    }
     let step = r.width() / thumbs::COLUMNS as f32;
     for i in 0..thumbs::COLUMNS {
         let peaks = (thumb.as_ref()).map_or([0.0; 2], |t| t.peaks[i].map(|p| f32::from(p) / 255.0));
@@ -202,7 +213,7 @@ pub(super) fn wave(painter: &Painter, r: Rect, path: &Path, color: Color32) -> O
         let place = (r.center().y, 0.5 * r.height());
         gear::wave_bar(painter, (x, step), place, (-peaks[1], peaks[0]), color);
     }
-    thumb.map(|t| t.seconds)
+    thumb.map(|t| thumbs::length(t.seconds))
 }
 
 /// A star of the radius `r` round `at`: a favourite's.
