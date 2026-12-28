@@ -2515,3 +2515,12 @@ fn osc_card_look_browser_35() {
 fn osc_card_look_browser_36() {
     draft10(36, 9);
 }
+
+/// The other way to draw a table small: its bars run from the middle, as a sound's.
+#[test]
+fn osc_card_look_browser_both() {
+    crate::panels::set_osc_look(3);
+    draft10(31, 11);
+    draft10(35, 11);
+    crate::panels::set_osc_look(0);
+}

@@ -91,50 +91,71 @@ pub(crate) fn small(
     at: f32,
 ) {
     const DEEP: usize = 5;
+    let both = look() == 3;
     let glass = gear::shade(cx, -0.44);
     let swing = rect.height() * 0.34;
-    let pitch = cx.m.u(0.105);
-    for k in (0..DEEP).rev() {
-        let d = k as f32 / (DEEP - 1) as f32;
+    // As fine as the bars of a sound, and whole on the screen's pixels.
+    let px = 1.0 / painter.ctx().pixels_per_point();
+    let wide = (cx.m.u(0.032) / px).round().max(1.0) * px;
+    let pitch = wide + (cx.m.u(0.032) / px).round().max(1.0) * px;
+    // The waves from the back to the front, and among them the lit one, where the sweep is.
+    let mut depths: Vec<(f32, bool)> = (0..DEEP)
+        .map(|k| (k as f32 / (DEEP - 1) as f32, false))
+        .filter(|(d, _)| (d - at).abs() > 0.04)
+        .collect();
+    depths.push((at, true));
+    depths.sort_by(|a, b| b.0.total_cmp(&a.0));
+    for (d, near) in depths {
+        // The sweep has gone by it: only its outline is left, so that the lit one is seen through it.
+        let passed = d < at;
         let s = 1.0 / (1.0 + 0.55 * d * 1.6);
         let half = rect.width() * 0.5 * s;
         let mid = egui::lerp((rect.bottom() - swing * 1.1)..=(rect.top() + swing * s), d);
-        let shape = wave(table, at + (1.0 - at) * d, &[]);
-        let count = (2.0 * half / pitch) as usize;
-        let ink = if k == 0 {
-            wave_light(color)
-        } else {
-            gear::mix(glass, color, 0.6 - 0.45 * d)
+        let shape = wave(table, d, &[]);
+        let left = rect.center().x - half;
+        let tip = |x: f32| {
+            let t = ((x - left) / (2.0 * half)).clamp(0.0, 1.0) * (POINTS - 1) as f32;
+            let (a, b) = (t as usize, (t as usize + 1).min(POINTS - 1));
+            let v = egui::lerp(shape[a]..=shape[b], t.fract());
+            mid - v.clamp(-RANGE, RANGE) / RANGE * swing * s
         };
-        let step = 2.0 * half / count.max(2) as f32;
-        let mut before: Option<f32> = None;
-        for i in 0..count.max(2) {
-            let t = (i as f32 + 0.5) / count.max(2) as f32;
-            let v = shape[(t * (POINTS - 1) as f32) as usize].clamp(-RANGE, RANGE) / RANGE;
-            let x = rect.center().x - half + 2.0 * half * t;
-            let (tip, foot) = (mid - v * swing * s, mid + swing * s);
-            // The bar hides what is behind it, then stands in its colour, fading to its foot.
-            let cell = Rect::from_min_max(pos2(x - step * 0.5, tip), pos2(x + step * 0.5, foot));
-            painter.rect_filled(cell, 0.0, glass);
-            let bar = cell.shrink2(egui::vec2(step * 0.26, 0.0));
-            let body = if k == 0 { 0.95 } else { 0.42 * s };
-            let low = gear::mix(glass, color, if k == 0 { 0.25 } else { 0.0 });
-            gear::slab(painter, bar, 0.0, gear::mix(glass, color, body), low);
-            // The wave itself runs over the bars, without a gap.
-            let near = (rect.height() * 0.035).min(cx.m.t() * 1.4);
-            let line = if k == 0 { near } else { cx.m.t() * 0.6 };
-            let from = before.unwrap_or(tip);
-            let cap = Rect::from_min_max(
-                pos2(cell.left(), from.min(tip)),
-                pos2(cell.right(), from.max(tip) + line),
-            );
-            let cap = if k == 0 {
-                cap
+        let foot = mid + swing * s;
+        let first = ((left + wide) / pitch).ceil() as i32;
+        let last = ((left + 2.0 * half - wide) / pitch).floor() as i32;
+        let up = gear::mix(glass, color, if near { 1.0 } else { 0.62 - 0.32 * d });
+        for i in (first..=last).filter(|_| !passed) {
+            let x = i as f32 * pitch;
+            let top = tip(x);
+            let span = if both {
+                egui::Rangef::new(top.min(mid), top.max(mid)).expand(px * 0.5)
             } else {
-                cell.with_max_y(tip + line)
+                egui::Rangef::new(top, foot)
             };
-            painter.rect_filled(cap, 0.0, ink);
-            before = Some(tip);
+            // What is behind the wave does not show through between its bars.
+            let cell = egui::Rangef::new(x - pitch * 0.5, x + pitch * 0.5);
+            if !both || near {
+                painter.rect_filled(Rect::from_x_y_ranges(cell, span), 0.0, glass);
+            }
+            let bar = egui::Rangef::new(x - wide * 0.5, x + wide * 0.5);
+            let bar = Rect::from_x_y_ranges(bar, span);
+            if both {
+                painter.rect_filled(bar, wide * 0.5, up);
+            } else {
+                gear::slab(painter, bar, 0.0, up, gear::mix(glass, color, 0.12));
+            }
+        }
+        if near || passed {
+            // Its outline, thin and quiet.
+            let ink = match near {
+                true => gear::mix(color, wave_light(color), 0.55).gamma_multiply(0.75),
+                false => color.gamma_multiply(0.35),
+            };
+            let count = (2.0 * half / px) as usize;
+            let line = (0..=count)
+                .map(|i| left + 2.0 * half * i as f32 / count.max(1) as f32)
+                .map(|x| pos2(x, tip(x)))
+                .collect();
+            painter.add(gear::wire(line, cx.m.t() * 0.45, ink));
         }
     }
 }

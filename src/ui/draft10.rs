@@ -1267,14 +1267,7 @@ fn browser(ui: &mut Ui, cx: &UiCtx, free: Rect, presets: bool, folder: bool, swe
             }
             let (name, shape) = table(3 + k + if presets { 10 } else { 0 });
             let light = gear::hue(tint);
-            crate::panels::small(
-                &p,
-                cx,
-                window.shrink(m.u(0.08)),
-                &shape,
-                light,
-                sweep.unwrap_or(0.0),
-            );
+            crate::panels::small(&p, cx, window.shrink(m.u(0.08)), &shape, light, 0.0);
             let words = r.with_min_x(window.right() + m.u(0.4));
             let (name, about) = match presets {
                 true => (sounds[k].0.to_owned(), sounds[k].1.to_owned()),
@@ -1438,7 +1431,7 @@ fn browser(ui: &mut Ui, cx: &UiCtx, free: Rect, presets: bool, folder: bool, swe
             window.shrink(m.u(0.08)),
             &table(shape).1,
             light,
-            sweep.unwrap_or(0.0),
+            0.0,
         );
         let words = r.with_min_x(window.right() + m.u(0.4));
         text(&p, cx, words, left, name, 10, gear::engraved(cx, 0.95));
