@@ -27,13 +27,19 @@ pub(crate) struct Block {
     frame: Deck,
     /// The page shown, by its place in the tabs.
     pub page: usize,
+    /// Its bar has a field on some of the pages: the tabs keep the room for it on every one, so that none moves.
+    pub fields: bool,
 }
 
 impl Default for Block {
     fn default() -> Self {
         let mut frame = Deck::default();
         frame.bare = true;
-        Self { frame, page: 0 }
+        Self {
+            frame,
+            page: 0,
+            fields: false,
+        }
     }
 }
 
@@ -129,7 +135,7 @@ impl Block {
             true if housed => bar.width() - m.u(0.1),
             true => bar.width() - m.u(SIDE_KEYS),
             // A field beside them needs more room than a name.
-            false if field.is_some() => (bar.width() * 0.62).min(m.u(3.4) * n),
+            false if field.is_some() || self.fields => (bar.width() * 0.62).min(m.u(3.4) * n),
             false => (bar.width() * if housed { 0.72 } else { 0.6 })
                 .min(m.u(if housed { 3.7 } else { TAB_W }) * n),
         };

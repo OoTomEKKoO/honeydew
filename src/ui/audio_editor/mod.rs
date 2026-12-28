@@ -536,9 +536,43 @@ struct Peaks {
     cols: Vec<Vec<(f32, f32)>>,
     /// Recomputations (tests).
     misses: usize,
+    /// How fine the gear's bars are (one is 2^this beats), and how far each two of them have come out of the one they were,
+    /// 0 … 1; whether they go back into it.
+    level: Option<(i32, f32, bool)>,
 }
 
 impl Peaks {
+    /// How fine the bars are and how far they are parted, `beat_w` points to a beat and about `step` points a bar.
+    fn level(&mut self, ctx: &egui::Context, beat_w: f32, step: f32) -> (i32, f32) {
+        /// They part and join over so many frames, from so wide a bar on.
+        const WAY: f32 = 9.0;
+        const WIDEST: f32 = 1.45;
+        const LEAST: f32 = 0.7;
+        let best = (step / beat_w).log2().round() as i32;
+        let wide = |level: i32| 2f32.powi(level) * beat_w / step;
+        let (mut level, mut parted, mut joins) = self.level.unwrap_or((best, 1.0, false));
+        if (level - best).abs() > 1 || !crate::ui::anim::enabled(ctx) {
+            (level, parted, joins) = (best, 1.0, false);
+        }
+        if wide(level) > WIDEST && parted >= 1.0 {
+            (level, parted, joins) = (level - 1, 0.0, false);
+        } else if wide(level) < LEAST {
+            joins = true;
+        } else if joins && wide(level) > LEAST * 1.1 {
+            joins = false;
+        }
+        let by = 60.0 * crate::ui::anim::frame_dt(ctx) / WAY;
+        parted = (parted + if joins { -by } else { by }).clamp(0.0, 1.0);
+        if joins && parted <= 0.0 {
+            (level, parted, joins) = (level + 1, 1.0, false);
+        }
+        if joins || parted < 1.0 {
+            ctx.request_repaint();
+        }
+        self.level = Some((level, parted, joins));
+        (level, parted * parted * (3.0 - 2.0 * parted))
+    }
+
     /// The columns of `sample` for `wave`, `width` of them from beat `left`, `bpp` beats a column: cached while the
     /// sample's frames (its generation) and the view stay.
     fn get(
@@ -644,6 +678,8 @@ pub struct AudioEditor {
     envelope: usize,
     /// That curve and its points lie over the sound in the app's look, where the fades have their row (`MORE`, `Curve`).
     pub(super) curve: bool,
+    /// How far the row of the cuts is open, 0 … 1.
+    cuts: f32,
 }
 
 impl AudioEditor {
@@ -734,10 +770,19 @@ impl AudioEditor {
         // The row of the page's handles, over the sound.
         let row_h = if gear { m.u(rows::ROW) } else { 0.0 };
         // The slices' cuts have a row of their own over the fades: no grip lies on another.
-        let cuts_h = match gear && Tools::of(self.lane) == Some(Tool::Slice) {
-            true => row_h,
-            false => 0.0,
-        };
+        // It opens over the fades' row, which slides down with the sound, and closes so.
+        let on = gear && Tools::of(self.lane) == Some(Tool::Slice);
+        let to = f32::from(u8::from(on));
+        self.cuts += crate::ui::anim::step(ui.ctx(), 0.72) * (to - self.cuts);
+        if (to - self.cuts).abs() < 0.01
+            || !crate::ui::anim::enabled(ui.ctx())
+            || self.drawn.is_none()
+        {
+            self.cuts = to;
+        } else {
+            ui.ctx().request_repaint();
+        }
+        let cuts_h = m.floor_px(row_h * self.cuts);
         f.value.min.y = (f.value.min.y + cuts_h + row_h).min(f.value.max.y - 1.0);
         f.axis.min.y = f.value.min.y;
         let sig = song.time_sig;
@@ -1152,7 +1197,9 @@ impl AudioEditor {
             };
             let painter = ui.painter_at(f.grid.union(f.column));
             if cuts_h > 0.0 {
-                rows::paint(&painter, cx, &f, 0.0, "CUT");
+                let open = f.grid.union(f.column);
+                let open = open.with_max_y(f.grid.top() + cuts_h);
+                rows::paint(&ui.painter_at(open), cx, &f, cuts_h - row_h, "CUT");
             }
             rows::paint(&painter, cx, &f, cuts_h, name);
         }
@@ -1165,12 +1212,13 @@ impl AudioEditor {
         }
         if gear && tool.is_none() && slot.is_some() {
             if let (Some(plan), Some(w)) = (&sliced, wave) {
-                let place = (Scale::new(axis, w).with(row_h, tempo), &f);
+                let scale = Scale::new(axis, w).with(row_h, tempo);
+                let place = (scale.with_cuts(cuts_h), &f);
                 self.tools.paint_row(&gp, cx, plan, place, ink);
                 display = self.tools.says(plan, place.0, snap, m);
             }
             let shown = pulled.as_ref().unwrap_or(clip);
-            self.paint_fade_row(&gp, cx, (&f, row_h), axis, shown, fades, ink);
+            self.paint_fade_row(&gp, cx, (&f, cuts_h, row_h), axis, shown, fades, ink);
         } else if self.lane == 0 && slot.is_some() {
             paint_fades(&gp, cx, &f, axis, clip, fades);
         }
@@ -2098,7 +2146,7 @@ impl AudioEditor {
         &self,
         p: &Painter,
         cx: &UiCtx,
-        (f, row_h): (&Frame, f32),
+        (f, under, row_h): (&Frame, f32, f32),
         axis: TimeAxis,
         clip: &Clip,
         fades: (u32, u32),
@@ -2111,7 +2159,7 @@ impl AudioEditor {
         ) else {
             return;
         };
-        let row = rows::rect(f, 0.0, m);
+        let row = rows::rect(f, under, m);
         let key = PointKey::Envelope(0);
         let level = points::points(clip, key);
         let at = |tick: f64| deck::through(&level, tick, f32::from(key.max()));

@@ -5,7 +5,7 @@
 //! The block shows what the audio clip's panel under the transport bar has ([`crate::ui::sample_row`]), which it takes
 //! the place of: it draws from the same [`Row`] and asks the app for the same [`RowAction`]s.
 
-use eframe::egui::{Align2, Color32, Id, Painter, Pos2, Rect, Stroke, Ui, pos2, vec2};
+use eframe::egui::{self, Align2, Color32, Id, Painter, Pos2, Rect, Stroke, Ui, pos2, vec2};
 
 use super::tools::slice_level;
 use super::{AudioEditor, FLIP, LANES, Peaks, Wave};
@@ -57,7 +57,7 @@ impl AudioEditor {
             return;
         };
         let page = self.lane.saturating_sub(PAGES - 1);
-        self.block.page = page;
+        (self.block.page, self.block.fields) = (page, true);
         let label = match row.page {
             Page::Warp(w) => match w.pins {
                 0 => format!("{} hits", w.hits),
@@ -360,6 +360,15 @@ impl AudioEditor {
 pub(super) fn scale(painter: &Painter, cx: &UiCtx, f: &Frame, lane: usize) {
     let m = cx.m;
     painter.rect_filled(f.column, 0.0, gear::shade(cx, -0.5));
+    // The window beside it is parted from it by a wall of the plate, as the rows over it are, whose shadow falls into the
+    // window (owner, 28.12.).
+    let (right, t) = (f.column.right(), m.t());
+    let wall = f.column.with_min_x(right - 1.6 * t);
+    gear::metal(painter, cx, wall, (gear::HEAD_TONE, gear::HEAD_TONE));
+    let light = wall.with_max_x(wall.left() + 0.4 * t);
+    painter.rect_filled(light, 0.0, gear::shade(cx, 0.26));
+    let dark = wall.with_min_x(right - 0.4 * t);
+    painter.rect_filled(dark, 0.0, gear::shade(cx, -0.8));
     let level = |db: f32| ((db + 60.0) / 66.0).powf(1.0 / 0.6);
     let marks: Vec<(f32, String)> = match lane {
         0 => ([6.0, 0.0, -6.0, -12.0, -24.0].iter())
@@ -373,9 +382,13 @@ pub(super) fn scale(painter: &Painter, cx: &UiCtx, f: &Frame, lane: usize) {
     for (at, text) in marks {
         let y = v.bottom() - at * v.height();
         let line = Stroke::new(m.t() * 0.5, gear::ink(cx, 0.25));
-        painter.hline(f.column.right() - m.u(0.22)..=f.column.right(), y, line);
+        painter.hline(
+            f.column.right() - m.u(0.22) - 1.6 * m.t()..=f.column.right() - 1.6 * m.t(),
+            y,
+            line,
+        );
         let room = Rect::from_center_size(
-            pos2(f.column.center().x - m.u(0.1), y),
+            pos2(f.column.center().x - m.u(0.14), y),
             vec2(m.u(1.1), m.u(0.5)),
         );
         gear::label(
@@ -447,15 +460,25 @@ pub(super) fn bars(
     played: Option<Played>,
     tempo: f64,
 ) {
-    let step = m.u(STEP);
-    let first = ((f.grid.left() - axis.origin) / step).floor().max(0.0);
-    let count = ((f.grid.right() - axis.origin) / step).ceil() - first;
+    // Each bar stands for a part of the sound that does not change as the view zooms: they only move apart. Where they have
+    // moved too far, each parts into its two halves.
+    let (level, parted) = peaks.level(painter.ctx(), axis.beat_w, m.u(STEP));
+    let bpp = 2f64.powi(level);
+    let step = (bpp * f64::from(axis.beat_w)) as f32;
+    // Whole pairs.
+    let first = (((f.grid.left() - axis.origin) / (2.0 * step)).floor() * 2.0).max(0.0);
+    let count = (((f.grid.right() - axis.origin) / (2.0 * step)).ceil() * 2.0) - first;
     if count <= 0.0 {
         return;
     }
-    let bpp = f64::from(step / axis.beat_w);
     let left = f64::from(first) * bpp;
     let cols = peaks.get(source, (wave, edit), left, bpp, count as usize);
+    let of = |i: usize| {
+        (cols.iter().filter_map(|c| c.get(i))).fold((0.0f32, 0.0f32), |(a, b), &(low, high)| {
+            (a.min(low), b.max(high))
+        })
+    };
+    let wide = egui::lerp(2.0 * step..=step, parted);
     let (cy, half) = (f.value.center().y, 0.5 * f.value.height());
     let end = wave.end();
     let sliced = edit.filter(|e| !e.slices.is_empty());
@@ -466,18 +489,23 @@ pub(super) fn bars(
         if beat < 0.0 || beat >= end {
             continue;
         }
-        let (low, high) = (cols.iter().filter_map(|c| c.get(i)))
-            .fold((0.0f32, 0.0f32), |(a, b), &(low, high)| {
-                (a.min(low), b.max(high))
-            });
-        let x = axis.origin + (first + i as f32 + 0.5) * step;
+        let (mut low, mut high) = of(i);
+        let mut x = axis.origin + (first + i as f32 + 0.5) * step;
+        if parted < 1.0 {
+            // Both halves come out of the middle of the bar they were.
+            let other = of(i ^ 1);
+            low = egui::lerp(low.min(other.0)..=low, parted);
+            high = egui::lerp(high.max(other.1)..=high, parted);
+            let to_middle = if i % 2 == 0 { 0.5 } else { -0.5 };
+            x += to_middle * step * (1.0 - parted);
+        }
         let share = beat / end;
         let dst = if wave.reversed { 1.0 - share } else { share };
         let faded = sliced.map_or(1.0, |e| slice_level(e, &places, dst, clip_ms));
         let heard = through(points, beat * f64::from(PPQ), f32::from(max)) * faded * half;
-        let glow = played.map_or(0.0, |p| p.at(x, step, m));
+        let glow = played.map_or(0.0, |p| p.at(x, wide, m));
         let tone = gear::mix(ink, Color32::WHITE, 0.9 * glow);
-        gear::wave_bar(painter, (x, step), (cy, heard), (low, high), tone);
+        gear::wave_bar(painter, (x, wide), (cy, heard), (low, high), tone);
     }
 }
 

@@ -25,6 +25,7 @@ use honeydew_audio::sample_edit::peaks;
 use honeydew_audio::slicer::Onsets;
 
 use super::*;
+use crate::icons::{IconId, draw_icon};
 use crate::song::clip_ops::{self, Steps};
 use crate::ui::sample_row::{
     CUT_STEPS, DEFAULT_SENS, MOST_SLICES, Page, SliceRow, WarpRow, hits_knob, on_ink,
@@ -1101,12 +1102,27 @@ impl Tools {
             let foot = if sliding { PART_H + 0.5 } else { 0.4 };
             let mut notes = notes(slice);
             if self.flipping && self.flips.is_locked(slice) {
-                notes = "LOCK".to_owned();
+                notes.clear();
+                let side = (0.95 * u).min(x1 - x0 - 0.2 * u);
+                if side > 0.4 * u {
+                    let at = pos2((x0 + x1) / 2.0, g.bottom() - (foot + 0.3) * u - side / 2.0);
+                    let seat = Rect::from_center_size(at, egui::Vec2::splat(side));
+                    painter.rect_filled(seat, 0.2 * side, back.gamma_multiply(0.75));
+                    let icon = seat.shrink(0.12 * side);
+                    draw_icon(painter, icon, IconId::Locked, text, 1.0, m);
+                }
             }
-            if !notes.is_empty() && x1 - x0 > 0.8 * u {
-                let font = m.font_id(FontSize::Pt8);
-                let galley = painter.layout_no_wrap(notes, font, text);
-                if galley.size().x < x1 - x0 {
+            if !notes.is_empty() {
+                // The plate with its rim stays inside the slice: side by side, else one under the other, else smaller.
+                let room = x1 - x0 - 0.45 * u;
+                let stacked = notes.replace(' ', "\n");
+                let fits = [(8.0, &notes), (8.0, &stacked), (6.0, &stacked)]
+                    .into_iter()
+                    .map(|(pt, words)| {
+                        painter.layout_no_wrap(words.clone(), m.font_id_pt(pt), text)
+                    })
+                    .find(|galley| galley.size().x < room);
+                if let Some(galley) = fits {
                     let at = pos2(
                         (x0 + x1 - galley.size().x) / 2.0,
                         g.bottom() - foot * u - galley.size().y,
