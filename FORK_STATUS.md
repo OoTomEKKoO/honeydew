@@ -100,6 +100,18 @@ Arbeitsregeln und die Architektur; diese Datei den Stand. Nach jedem Schritt hie
 - **Vierte Runde (28.12.):** Kopffeld **passt** (weiche Fuge `housing::seam`), CUT/FADE und schmale Griffe **passen**.
   - **An-Zustand der Tasten:** Aus sieht „geil“ aus, An „einfach nicht schön“, überall in der App. Gezeichnet (`gear::ON`, `on_look`, `gear::rest`; Tests `keys_that_are_on_are_pictures_*`): 1 getauscht, 2 Licht unter dem Wort (Empfehlung), 3 dunkle Kappe, 4 farbige Kappe, 5 dunkle Kappe mit Licht. Wahl offen; danach die anderen löschen.
   - **FLIP (neuer Wunsch):** Shuffle liegt versteckt unter MORE, ist für ihn aber „fundamental“, um einen Loop zu flippen: direkt slicen, mehrere Effekte, vielseitiger, schneller erreichbar. Entwurf `capture_draft` 24 (`the_draft_of_flip_is_a_picture`): vierter Reiter FLIP, schneidet beim Öffnen selbst; Knobs ORDER, REVERSE, REPEAT, PITCH, GATE, DROP; Taste FLIP würfelt neu, vier Takes zum Vergleichen, KEEP übernimmt. Alles nutzt vorhandene Slice-Felder. **Heute** setzt `clip_ops::dice` alle Slices zurück (Handarbeit geht verloren): beim Bauen vermeiden. Rückmeldung offen.
+- **„SO BAUEN“ für Build 9 (28.12.).** An-Zustand: neuer Standard = **getauscht** (aus = Metall, an = dunkle Mulde mit farbiger Schrift). Im **Theme-Editor wählbar**: getauscht, wie heute, dunkle Kappe, farbige Kappe, Licht unter dem Wort. „Dunkle Kappe mit Licht“ fällt weg. FLIP **ja, in Build 9**, dazu **Slices festhalten** (lange halten sperrt); Stile, Weiterwürfeln, nur ein Bereich: nicht gewählt.
+  - **CHECKLISTE BUILD 9** (abhaken, jeder Schritt ein Commit mit `[skip ci]`, der letzte ohne):
+    - [ ] 1 Tasten-Stile + Theme-Editor, Entwurfs-Varianten löschen
+    - [ ] 2 Kopffeld: Position springt, LOOP schaltet; Kontextmenü schließt beim Ansichtswechsel
+    - [ ] 3 FLIP mit Takes und Sperre
+    - [ ] 4 AUTO halten: TOUCH/LATCH/WRITE + CONTROL; REC-Menü entfällt
+    - [ ] 5 ROUNDS im Noten- und Drum-Editor
+    - [ ] 6 CAPTURE (30 s Ring, Spuren einzeln) + Ablage
+    - [ ] 7 Alles ziehbar, neue Ziele, Editor geht nach dem Ablegen auf
+    - [ ] 8 MOD-Leiste (Quellen, 8 Ziele, TRACK/SONG), Knob halten zeigt Quellen
+    - [ ] 9 MOTION
+    - [ ] 10 Entwurfs-Module löschen, DESIGN/RELEASE_NOTES, volle Prüfungen, APK, Umfrage
 - **Kopffeld links:** Position und Zeit (Tippen springt) **und** PARTS/LOOP als echte Tasten.
 - Danach Bilder zu: gelber Rand weg, 3–4 Gruppen-Ideen, Label am Track-Kopf, echte Lampen statt Glow (app-weit), Automation-Skala, Fades nur am gewählten Slice. Menü-Fehler direkt beheben.
 
