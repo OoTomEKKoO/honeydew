@@ -100,7 +100,7 @@ pub(crate) fn show(ctx: &egui::Context, cx: &UiCtx) {
         10 => {
             let head = sheet::Head {
                 title: "CAPTURE",
-                word: "the sound of just now",
+                word: "the last 30 seconds",
                 color: None,
             };
             sheet::plate(ctx, id, cx, (head, free.bottom()), m.u(11.6), |ui, room| {
@@ -109,6 +109,7 @@ pub(crate) fn show(ctx: &egui::Context, cx: &UiCtx) {
             });
         }
         20 => played(&painter, cx, free),
+        21..=23 => mod_key(&painter, cx, free, which),
         8 => goals(&painter, cx, free),
         9 => shelf(&painter, cx, free),
         7 => {
@@ -252,7 +253,7 @@ fn sounds(ui: &mut Ui, cx: &UiCtx, room: Rect) {
             .with_max_y(r.top() + m.u(0.7))
             .shrink2(vec2(m.u(0.24), 0.0));
         let ink = gear::ink(cx, if on { 1.0 } else { 0.5 });
-        let (what, when) = [("2 BARS", "1:10"), ("3 BARS", "0:35"), ("4 BARS", "NOW")][k];
+        let (what, when) = [("2 BARS", "0:24"), ("3 BARS", "0:15"), ("4 BARS", "NOW")][k];
         gear::label(painter, cx, word, Align2::LEFT_CENTER, what, 7, ink);
         gear::label(painter, cx, word, Align2::RIGHT_CENTER, when, 7, ink);
         let body = r
@@ -332,13 +333,6 @@ fn sounds(ui: &mut Ui, cx: &UiCtx, room: Rect) {
         9,
         gear::engraved(cx, 0.95),
     );
-    let time = Rect::from_min_size(
-        pos2(room.right() - m.u(7.3), room.top() - m.u(1.42)),
-        vec2(m.u(5.9), m.u(1.06)),
-    );
-    let keys =
-        ["30 S", "1 MIN", "2 MIN"].map(|w| gear::Key::new(w, (w == "2 MIN").then_some(light)));
-    gear::rail(ui, cx, Id::new("capture time"), time, &keys);
     gear::groove(painter, cx, room.x_range(), row.bottom() + m.u(0.15));
     let row = strip(2.0, 0.0);
     tray(painter, cx, row);
@@ -367,7 +361,7 @@ fn played(painter: &Painter, cx: &UiCtx, free: Rect) {
         let r = Rect::from_min_size(
             pos2(
                 (75.0 + 195.0 * at) * px,
-                base + (1572.0 - 44.2 * row as f32) * px,
+                base + (1339.0 - 44.2 * row as f32) * px,
             ),
             vec2((195.0 * long - 4.0) * px, 40.0 * px),
         );
@@ -375,59 +369,117 @@ fn played(painter: &Painter, cx: &UiCtx, free: Rect) {
         let ring = Stroke::new(1.1 * m.t(), gear::mix(light, Color32::WHITE, 0.4));
         painter.rect_stroke(r, m.u(0.08), ring, egui::StrokeKind::Inside);
     }
-    let y = |v: f32| base + v * px;
-    let plate = Rect::from_x_y_ranges(free.x_range(), y(1596.0)..=y(1702.0));
-    gear::metal(painter, cx, plate, (0.08, 0.02));
-    gear::joint(painter, cx, plate.x_range(), plate.top());
-    let place = plate.shrink2(vec2(m.u(0.3), m.u(0.2)));
-    let (left, right) = place.split_left_right_at_x(place.right() - m.u(7.4));
-    gear::glass(painter, cx, left, m.u(0.24));
-    for (k, r) in gear::key_rects(left.shrink(m.u(0.08)), &[1.0; 4])
-        .into_iter()
-        .enumerate()
-    {
-        let slot = r.shrink(m.u(0.04));
+    let at = |x: f32, y: f32, to_x: f32, to_y: f32| {
+        Rect::from_min_max(
+            pos2(x * px, base + y * px),
+            pos2(to_x * px, base + to_y * px),
+        )
+    };
+    // The block's own tabs with one more, and the page under them.
+    let tabs = at(14.0, 1475.0, 606.0, 1537.0);
+    gear::metal(painter, cx, at(4.0, 1470.0, 690.0, 1545.0), (0.0, 0.0));
+    gear::glass(painter, cx, tabs, m.u(0.24));
+    let names = ["NOTE", "GROOVE", "VALUES", "ROUNDS"];
+    for (k, r) in gear::key_rects(tabs, &[1.0; 4]).into_iter().enumerate() {
         let on = k == 3;
         if on {
-            gear::raised(painter, cx, slot, Some(light));
-        } else {
-            gear::seated(painter, cx, slot, false);
+            gear::raised(painter, cx, r.shrink(m.u(0.1)), Some(light));
         }
-        let word = slot.with_max_y(slot.top() + m.u(0.66));
-        let ink = gear::key_ink(cx, on.then_some(light), 0.8);
-        let name = ["ROUND 1", "ROUND 2", "ROUND 3", "NOW"][k];
-        gear::label(painter, cx, word, Align2::CENTER_CENTER, name, 7, ink);
-        let pic = slot
+        let ink = gear::key_ink(cx, on.then_some(light), 0.6);
+        gear::label(painter, cx, r, Align2::CENTER_CENTER, names[k], 9, ink);
+    }
+    gear::metal(painter, cx, at(8.0, 1545.0, 852.0, 1772.0), (0.0, -0.06));
+    let wells = at(18.0, 1552.0, 842.0, 1696.0);
+    for (k, r) in gear::key_rects(wells, &[1.0; 4]).into_iter().enumerate() {
+        let on = k == 3;
+        let well = r.shrink(m.u(0.08));
+        gear::glass(painter, cx, well, m.u(0.24));
+        let word = well
+            .with_max_y(well.top() + m.u(0.75))
+            .shrink2(vec2(m.u(0.24), 0.0));
+        let ink = gear::ink(cx, if on { 1.0 } else { 0.55 });
+        let name = ["ROUND 1", "ROUND 2", "ROUND 3", "ROUND 4"][k];
+        gear::label(painter, cx, word, Align2::LEFT_CENTER, name, 7, ink);
+        if on {
+            gear::label(painter, cx, word, Align2::RIGHT_CENTER, "HEARD", 7, light);
+        }
+        let pic = well
             .with_min_y(word.bottom())
-            .shrink2(vec2(m.u(0.2), m.u(0.1)));
-        for (n, (at, long, row)) in notes.into_iter().enumerate() {
-            let row = (row + k * 3 + n * k) % 9;
-            let y = pic.bottom() - (row as f32 + 0.5) / 9.0 * pic.height();
-            let x = pic.left() + at / 4.0 * pic.width();
+            .shrink2(vec2(m.u(0.24), m.u(0.2)));
+        for q in 1..4 {
+            let x = pic.left() + pic.width() * q as f32 / 4.0;
+            let line = Rect::from_x_y_ranges(x..=x + 0.4 * m.t(), pic.y_range());
+            painter.rect_filled(line, 0.0, Color32::from_white_alpha(14));
+        }
+        for (n, (from, long, row)) in notes.into_iter().enumerate() {
+            let row = if on {
+                row
+            } else {
+                (row + k * 3 + n * (k + 1)) % 9
+            };
+            let y = pic.bottom() - (row as f32 + 1.0) / 9.0 * pic.height();
+            let x = pic.left() + from / 4.0 * pic.width();
             let r =
-                Rect::from_min_size(pos2(x, y), vec2(long / 4.0 * pic.width() * 0.9, m.u(0.07)));
-            painter.rect_filled(r, 0.0, ink);
+                Rect::from_min_size(pos2(x, y), vec2(long / 4.0 * pic.width() * 0.92, m.u(0.17)));
+            painter.rect_filled(
+                r,
+                m.u(0.04),
+                light.gamma_multiply(if on { 1.0 } else { 0.5 }),
+            );
+        }
+        if on {
+            let x = pic.left() + 0.42 * pic.width();
+            let line = Rect::from_x_y_ranges(x..=x + 0.8 * m.t(), pic.y_range());
+            painter.rect_filled(line, 0.0, Color32::from_white_alpha(190));
+            gear::rim(painter, cx, well.shrink(m.u(0.03)), m.u(0.22), m.u(0.07));
         }
     }
-    let right = right.with_min_x(right.left() + m.u(0.2));
-    gear::glass(painter, cx, right, m.u(0.24));
-    for (k, r) in gear::key_rects(right.shrink(m.u(0.07)), &[1.0; 2])
-        .into_iter()
-        .enumerate()
-    {
-        let slot = r.shrink(m.u(0.03));
-        gear::raised(painter, cx, slot, None);
-        let word = ["KEEP", "ON TOP"][k];
+    let keys = at(18.0, 1701.0, 842.0, 1766.0);
+    let words = ["LET GO", "ON TOP", "KEEP"];
+    for (k, r) in gear::key_rects(keys, &[1.0; 3]).into_iter().enumerate() {
+        let slot = r.shrink2(vec2(m.u(0.08), 0.0));
+        gear::glass(painter, cx, slot, m.u(0.24));
+        gear::raised(painter, cx, slot.shrink(m.u(0.07)), None);
         gear::label(
             painter,
             cx,
             slot,
             Align2::CENTER_CENTER,
-            word,
+            words[k],
             9,
             gear::engraved(cx, 0.95),
         );
     }
+}
+
+/// The rack's own head with a key for the row of sources (`on`: it stands under the rack), or the finger that holds RACK.
+fn mod_key(painter: &Painter, cx: &UiCtx, free: Rect, which: u8) {
+    let m = cx.m;
+    let px = free.width() / 860.0;
+    let base = free.bottom() - 1775.0 * px;
+    let light = gear::light(cx);
+    if which == 23 {
+        return finger(painter, cx, pos2(343.0 * px, base + 1820.0 * px));
+    }
+    let on = which == 22;
+    let seat = Rect::from_min_max(
+        pos2(590.0 * px, base + 1108.0 * px),
+        pos2(700.0 * px, base + 1172.0 * px),
+    );
+    gear::metal(
+        painter,
+        cx,
+        seat.expand2(vec2(m.u(0.05), m.u(0.1))),
+        (0.02, 0.0),
+    );
+    gear::glass(painter, cx, seat, m.u(0.24));
+    let key = seat.shrink(m.u(0.08));
+    if on {
+        gear::raised(painter, cx, key, Some(light));
+    }
+    let ink = gear::key_ink(cx, on.then_some(light), 0.9);
+    gear::label(painter, cx, key, Align2::CENTER_CENTER, "MOD", 9, ink);
+    finger(painter, cx, key.center() + vec2(m.u(0.9), m.u(0.9)));
 }
 
 /// Sounds laid down for later: a narrow tray over the transport, there as long as something lies in it.

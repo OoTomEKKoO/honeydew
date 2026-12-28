@@ -2223,6 +2223,16 @@ fn capture(n: u8, theme: u32) {
     if n == 20 {
         (0..20).for_each(|_| r.frame(vec![]));
         r.app.navigate(Nav::Edit(2));
+        (0..4).for_each(|_| r.frame(vec![]));
+        r.app.slots.piano_roll.block.opened();
+        r.app.slots.piano_roll.block.page = 1;
+    }
+    if n > 20 {
+        r.app.settings.rack_half_open = false;
+        for id in [0x0e, honeydew_audio::sting::STING] {
+            let _ = r.app.song.channels[2].rack.add(id);
+        }
+        r.app.navigate(Nav::Toggle(Overlay::Rack(2)));
     }
     DRAFT.set(n);
     (0..20).for_each(|_| r.frame(vec![]));
@@ -2368,4 +2378,9 @@ fn the_draft_of_the_plate_for_sound() {
 #[test]
 fn the_draft_of_the_notes_just_played() {
     capture(20, 9);
+}
+
+#[test]
+fn the_draft_of_the_ways_to_the_sources() {
+    (21..=23).for_each(|n| capture(n, 9));
 }

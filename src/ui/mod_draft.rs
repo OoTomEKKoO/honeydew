@@ -68,7 +68,7 @@ pub(super) fn color(cx: &UiCtx, kind: usize) -> Color32 {
         4 => Accent::Envelope.color(colors),
         5 => gear::mix(gear::tint(cx, Tint::Coral), Color32::WHITE, 0.1),
         6 => gear::tint(cx, Tint::Steel),
-        _ => gear::ink(cx, 0.8),
+        _ => gear::tint(cx, Tint::Olive),
     }
 }
 
@@ -262,43 +262,32 @@ fn target(
 ) {
     let m = cx.m;
     let painter = ui.painter().clone();
-    let line = r
-        .with_max_y(r.top() + m.u(0.6))
-        .shrink2(vec2(m.u(0.3), 0.0));
-    let _ = line;
-    let (left, right) = r.split_left_right_at_x(r.left() + m.u(8.2));
-    let left = left.with_min_x(left.left() + m.u(0.3));
-    let (up, low) = left
-        .shrink2(vec2(0.0, 0.1 * r.height()))
-        .split_top_bottom_at_fraction(0.44);
-    text(
-        &painter,
-        cx,
-        up,
-        Align2::LEFT_CENTER,
-        place,
-        7,
-        gear::ink(cx, 0.55),
+    // Its name in a small window of its own, and the red key that takes it off the source.
+    let (left, right) = r.split_left_right_at_x(r.left() + m.u(6.6));
+    let window = left.shrink2(vec2(0.0, m.u(0.06)));
+    gear::glass(&painter, cx, window, m.u(0.2));
+    let lamp = Rect::from_min_max(
+        window.min + vec2(m.u(0.2), m.u(0.32)),
+        pos2(window.left() + m.u(0.3), window.bottom() - m.u(0.32)),
     );
-    text(
-        &painter,
-        cx,
-        low,
-        Align2::LEFT_CENTER,
-        name,
-        10,
-        gear::engraved(cx, 0.95),
-    );
-    let shut = right.with_min_x(right.right() - m.u(1.2));
-    text(
-        &painter,
-        cx,
-        shut,
-        Align2::CENTER_CENTER,
-        "x",
-        11,
-        Color32::from_rgb(214, 92, 84),
-    );
+    painter.rect_filled(lamp, m.u(0.05), ink);
+    let (up, low) = window
+        .with_min_x(lamp.right() + m.u(0.26))
+        .shrink2(vec2(0.0, 0.12 * r.height()))
+        .split_top_bottom_at_fraction(0.42);
+    let align = Align2::LEFT_CENTER;
+    text(&painter, cx, up, align, place, 7, gear::ink(cx, 0.55));
+    text(&painter, cx, low, align, name, 9, gear::ink(cx, 1.0));
+    let shut = right.with_min_x(right.right() - m.u(1.5));
+    let seat = Rect::from_center_size(shut.center(), vec2(m.u(1.24), m.u(1.24)));
+    gear::glass(&painter, cx, seat, m.u(0.22));
+    gear::seated(&painter, cx, seat.shrink(m.u(0.06)), false);
+    let d = m.u(0.17);
+    let red = Stroke::new(1.5 * m.t(), Color32::from_rgb(214, 92, 84));
+    let c = seat.center();
+    painter.line_segment([c - vec2(d, d), c + vec2(d, d)], red);
+    painter.line_segment([c + vec2(-d, d), c + vec2(d, -d)], red);
+    let right = right.with_min_x(right.left() + m.u(0.1));
     let c = Control {
         gear: true,
         bipolar: true,
@@ -540,16 +529,12 @@ pub(super) fn moved_by(ui: &mut Ui, cx: &UiCtx, free: Rect) {
     let painter = ui.painter().clone();
     let room = drawer(&painter, cx, free, 7.7);
     let head = room.with_max_y(room.top() + m.u(1.3));
-    let word = head.with_min_x(head.left() + m.u(0.2));
-    text(
-        &painter,
-        cx,
-        word,
-        Align2::LEFT_CENTER,
-        "CUTOFF   1.9 k",
-        12,
-        gear::engraved(cx, 0.95),
-    );
+    let window = head.with_max_x(head.left() + m.u(6.6));
+    gear::glass(&painter, cx, window, m.u(0.2));
+    let room_in = window.shrink2(vec2(m.u(0.36), 0.0));
+    let (a, b) = (Align2::LEFT_CENTER, Align2::RIGHT_CENTER);
+    text(&painter, cx, room_in, a, "CUTOFF", 9, gear::ink(cx, 0.7));
+    text(&painter, cx, room_in, b, "1.9 k", 11, gear::ink(cx, 1.0));
     let keys = [
         Key::new("RESET", None),
         Key::new("AUTOMATE", None),

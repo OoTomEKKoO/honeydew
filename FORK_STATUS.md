@@ -91,7 +91,8 @@ Arbeitsregeln und die Architektur; diese Datei den Stand. Nach jedem Schritt hie
   - 7 ROUNDS: **keine dauerhafte Leiste**, sondern **Reiter im erweiterten Panel unten**; Runden als **Mulden mit farbigen Noten** (Visualiser), keine Tasten; immer **nicht-destruktiv**: tippen = hören, erst KEEP schreibt.
   - 8 CAPTURE: **fest 30 Sekunden**, keine Auswahl; öffnet mit **REC 0,5 s halten**; Touch/Latch/Write wandern auf **langes Halten von AUTO** oben.
   - 12 Reihenfolge: MOD-Leiste **und** ROUNDS schon in Build 9, Wavetable Osc früher, Sampler vor Continua. **FM Mod** als Modul vielleicht weg, dafür sauberer FM-Bereich in MOD (Wellenform wählbar, wenig schlechte Klangstufen); Frage, welchen Knob man dann mappt.
-- **AUFTEILUNG (Besitzer, 28.12.): zwei Builds.** Erst Oberfläche und Globales, danach die neuen Module. Plan im Chat zusammengefasst, Bestätigung offen.
+- **AUFTEILUNG (Besitzer, 28.12.): zwei Builds.** Erst Oberfläche und Globales, danach die neuen Module. **Bestätigt (28.12.): „Ja, weiter zeichnen“.** FM Mod als Modul fällt für neue Songs weg, FM nur noch in MOD (Ziel PHASE des Wavetable Osc, saubere Verhältnisse, runde Wellen), alte Songs laufen weiter. Ein-/Ausblenden der MOD-Leiste: **beide Wege als PNG zeigen** (Taste MOD im Rack; RACK halten). Maximum 8 Ziele je Quelle, 8 Quellen je Spur; Rack rückt um die Leiste nach oben.
+  - **Build 9:** MOD-Leiste, MOTION, ROUNDS, CAPTURE + Ablage, Ziehen/Ablegen, Aussehen-Punkte, Menü-Fehler. **Build 10:** Wavetable Osc, FM in MOD, Sampler in Etappen, EACH NOTE. Danach Continua, EQ/Comp, Sting als MIDI-Effekt, Paletten, Identität, GENERATE.
 - **Kopffeld links:** Position und Zeit (Tippen springt) **und** PARTS/LOOP als echte Tasten.
 - Danach Bilder zu: gelber Rand weg, 3–4 Gruppen-Ideen, Label am Track-Kopf, echte Lampen statt Glow (app-weit), Automation-Skala, Fades nur am gewählten Slice. Menü-Fehler direkt beheben.
 
