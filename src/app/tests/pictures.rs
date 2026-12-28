@@ -2208,7 +2208,7 @@ fn rows_with_their_own_length_are_a_picture() {
     });
 }
 
-/// A picture of the draft of CAPTURE (owner, 28.12.).
+/// A picture of a draft of CAPTURE (owner, 28.12.).
 fn capture(n: u8, theme: u32) {
     use crate::ui::capture_draft::DRAFT;
     let mut r = rig();
@@ -2217,28 +2217,36 @@ fn capture(n: u8, theme: u32) {
     r.app.theme = r.app.settings.theme();
     r.app.selected_channel = 2;
     r.app.settings.preferred_kbd_size = 0.0;
+    if n == 4 {
+        drums(&mut r);
+    }
     DRAFT.set(n);
-    (0..12).for_each(|_| r.frame(vec![]));
+    (0..20).for_each(|_| r.frame(vec![]));
     picture(&mut r, &format!("draft_capture_{n}_{theme}"));
     DRAFT.set(0);
 }
 
 #[test]
-fn the_draft_of_capture_has_a_key() {
+fn the_draft_of_capture_with_sounds() {
     capture(1, 9);
 }
 
 #[test]
-fn the_draft_of_capture_shows_the_song() {
+fn the_draft_of_capture_with_notes() {
     capture(2, 9);
 }
 
 #[test]
-fn the_draft_of_capture_shows_a_track() {
+fn the_draft_of_capture_over_the_song() {
     capture(3, 9);
 }
 
 #[test]
-fn the_draft_of_capture_on_light_metal() {
-    capture(2, 22);
+fn the_draft_of_capture_over_the_drums() {
+    capture(4, 9);
+}
+
+#[test]
+fn the_draft_of_the_automation_modes() {
+    capture(5, 9);
 }

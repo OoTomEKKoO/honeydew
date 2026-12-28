@@ -72,6 +72,7 @@ Arbeitsregeln und die Architektur; diese Datei den Stand. Nach jedem Schritt hie
 
 **Abgestimmt (28.12., Panel): erst alles als PNG, anfangen mit dem Audio-Ablauf, gebaut wird erst nach „so bauen“.**
 - **Audio-Ablauf = Resampling im Nachhinein:** egal wo man herumspielt, „happy accidents“ behalten, zurückholen und direkt weiterverarbeiten: Audio-Resampling, MIDI-Capture, Automation usw., **ohne vorher REC zu drücken**. Es geht nicht um Mikro-Aufnahme.
+  - **Rückmeldung zum 1. CAPTURE-Entwurf (28.12.):** „**Einfacher**“. Optik „schon ganz cool als erste Idee“, aber **der Workflow entscheidet**: schnelles Resampling per **Drag-and-drop aus dem Panel, überall in der App ablegbar**. **Keine eigene Taste** in der Transportleiste (zu voll): CAPTURE ins **Long-Press-Menü von REC**, das insgesamt modernisiert wird; Touch/Latch usw. ziehen kontextabhängig woanders hin (selten gebraucht). **Einstellung 30 s / 1 min / 2 min.** Läuft kein Audio, wird der Speicher **nicht überschrieben**. AS PLAYED landet dort, **wo gespielt wurde**. Extra: **mehrere Spuren getrennt** zurückholen; weitere Ideen, die es simpel und trotzdem detailliert machen.
 - **Kopffeld links:** Position und Zeit (Tippen springt) **und** PARTS/LOOP als echte Tasten.
 - Danach Bilder zu: gelber Rand weg, 3–4 Gruppen-Ideen, Label am Track-Kopf, echte Lampen statt Glow (app-weit), Automation-Skala, Fades nur am gewählten Slice. Menü-Fehler direkt beheben.
 
