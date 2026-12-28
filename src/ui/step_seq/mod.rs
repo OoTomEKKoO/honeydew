@@ -863,6 +863,10 @@ pub(crate) fn row_headers(
         let ink = lane_ink(pads, row, ink);
         let mut response = ui.interact(header, id.with(("row", row)), Sense::click());
         let long = gesture::long_press(ui, &mut response, m);
+        // Held and pulled away it is dragged as a sound; the menu the hold opened goes ([`file_drag::Pull`]).
+        if crate::ui::file_drag::row_dragged(ui, &response, m) {
+            crate::ui::file_drag::pull(ui.ctx(), crate::ui::file_drag::Pull::Pad(row));
+        }
         // The strip row right of the header, under the mixer's page: `moduleFill`, on which an off strip disc is unseen.
         let page = Rect::from_x_y_ranges(l.header_right()..=l.column_right(), header.y_range());
         if page.is_positive() {
@@ -1359,6 +1363,9 @@ impl StepSeqView {
             row_headers(ui, &painter, cx, id(), &l, pads, &self.levels, ink, heads)
         {
             self.overlay = Some(Overlay::Menu { row, at });
+        }
+        if crate::ui::file_drag::dragging(ui.ctx()) {
+            self.overlay = None;
         }
         self.deck.header_tap(was, &mut self.fold);
 

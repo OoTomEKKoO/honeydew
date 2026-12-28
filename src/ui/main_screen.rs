@@ -461,6 +461,8 @@ pub struct Regions {
     pub transport: Rect,
     /// The navigator's plate in the housing, on the transport: everything else stands on it. No height while it is off.
     pub map: Rect,
+    /// The MOD bar's plate under the rack ([`crate::ui::mod_bar`]). No height while it is off.
+    pub mods: Rect,
     /// The keys' area (the pads', the sample row's): the keyboard band, less the settings strip while that is open
     /// ([`Self::with_strip`]).
     pub keyboard: Rect,
@@ -499,6 +501,7 @@ impl Regions {
             rack: crate::ui::rack::rack_rect(area, 0.0, crate::metrics::is_portrait(screen), m),
             transport,
             map: transport.with_max_y(transport.top()),
+            mods: transport.with_max_y(transport.top()),
             keyboard,
             strip: strip_rect(transport, 0.0, m),
             ctrl: ctrl_rect(transport, m),
@@ -536,6 +539,20 @@ impl Regions {
         }
         Self {
             map: self.area.with_min_y(y),
+            area: self.area.with_max_y(y),
+            editor: self.editor.with_max_y(y),
+            ..self
+        }
+    }
+
+    /// The regions with the MOD bar under the rack, where the room over it is enough for the rack.
+    pub fn with_mods(self, m: &Metrics) -> Self {
+        let y = m.round_px(self.area.bottom() - m.u(crate::ui::mod_bar::ROW));
+        if y - self.area.top() < m.u(6.0) {
+            return self;
+        }
+        Self {
+            mods: self.area.with_min_y(y),
             area: self.area.with_max_y(y),
             editor: self.editor.with_max_y(y),
             ..self

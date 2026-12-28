@@ -234,6 +234,7 @@ impl SongAudioEngine {
         }
         if on {
             self.note_hits[channel] = self.note_hits[channel].wrapping_add(1);
+            self.struck(channel, key, velocity);
         }
         if !notes_lane || level == 0 {
             match on {

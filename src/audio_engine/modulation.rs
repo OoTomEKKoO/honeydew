@@ -67,21 +67,21 @@ pub(super) fn wired(song: &Song) -> Vec<Wire> {
 }
 
 #[derive(Clone, Copy)]
-struct Target {
+pub(super) struct Target {
     /// The param, as `initial` keys it: channel, instance id, index.
     param: (usize, i32, i32),
     /// Its place in `initial` (and `applied`).
     at: usize,
     /// Its Modulators' offsets, summed.
-    sum: f32,
+    pub(super) sum: f32,
     /// The same as its dot shows them (an idle MSEG's dot waits at its start).
-    shown_sum: f32,
+    pub(super) shown_sum: f32,
     /// A controller's smoothed output, its value in place of the base.
     driven: Option<f32>,
     /// The value last set here; NaN once the base was set since.
     sent: f32,
     /// A Modulator that runs now moves it (while the transport is stopped, only an MSEG on notes or transients does).
-    live: bool,
+    pub(super) live: bool,
 }
 
 /// The engine's modulated params and their Modulators.
@@ -90,7 +90,7 @@ pub(super) struct Modulations {
     /// Each Modulator: its channel, its instance id, its target's index in `targets`, for a controller its
     /// smoothed output (NaN until it has one) and, for an MSEG, its page.
     sources: Vec<(usize, i32, usize, f32, u8)>,
-    targets: Vec<Target>,
+    pub(super) targets: Vec<Target>,
     /// By target, its value as the last segment set it; NaN while not modulated (the engine's
     /// `AudioRenderer::modulated`).
     pub(super) shown: Vec<Modulated>,
@@ -98,6 +98,10 @@ pub(super) struct Modulations {
     on: bool,
     /// By source, the notes struck at its channel as the last segment saw them: an MSEG is told whether a new one went down.
     keys: Vec<u32>,
+    /// The MOD bar's sources ([`super::mod_sources`]).
+    pub(super) plans: Vec<super::mod_sources::Source>,
+    /// By channel, its last note; empty without such a source.
+    pub(super) struck: Vec<super::mod_sources::Struck>,
 }
 
 impl Modulations {
@@ -111,37 +115,79 @@ impl Modulations {
         for wire in wires.iter().filter(|w| runs(w.source.0, w.source.1)) {
             let (instance_id, param) = (wire.target.instance_id, wire.target.param);
             let param = (wire.channel, instance_id, strip_param(instance_id, param));
-            let Some(at) = position(initial, param) else {
+            let Some(t) = this.target(initial, param) else {
                 continue;
-            };
-            let t = match this.targets.iter().position(|t| t.at == at) {
-                Some(t) => t,
-                None => {
-                    this.targets.push(Target {
-                        param,
-                        at,
-                        sum: 0.0,
-                        shown_sum: 0.0,
-                        driven: None,
-                        sent: f32::NAN,
-                        live: false,
-                    });
-                    this.shown.push(Modulated {
-                        key: ModuleKey {
-                            channel: param.0,
-                            instance_id: param.1,
-                        },
-                        index: param.2,
-                        value: f32::NAN,
-                    });
-                    this.targets.len() - 1
-                }
             };
             this.sources
                 .push((wire.source.0, wire.source.1, t, f32::NAN, wire.slot));
             this.keys.push(0);
         }
         this
+    }
+
+    /// The place in `targets` of `param`, one more if it is new; `None` when the song has none such.
+    fn target(
+        &mut self,
+        initial: &[(usize, i32, i32, f32)],
+        param: (usize, i32, i32),
+    ) -> Option<usize> {
+        let at = position(initial, param)?;
+        if let Some(t) = self.targets.iter().position(|t| t.at == at) {
+            return Some(t);
+        }
+        self.targets.push(Target {
+            param,
+            at,
+            sum: 0.0,
+            shown_sum: 0.0,
+            driven: None,
+            sent: f32::NAN,
+            live: false,
+        });
+        self.shown.push(Modulated {
+            key: ModuleKey {
+                channel: param.0,
+                instance_id: param.1,
+            },
+            index: param.2,
+            value: f32::NAN,
+        });
+        Some(self.targets.len() - 1)
+    }
+
+    /// With the MOD bar's sources of `song`; what they put out is reported after the targets, two values each: the signal
+    /// (index 0) and where in its cycle it is (index 1).
+    pub(super) fn with_mods(mut self, song: &Song, initial: &[(usize, i32, i32, f32)]) -> Self {
+        let place = |id: i32| song.channels.iter().position(|c| c.id == id);
+        for (c, ch) in song.channels.iter().enumerate() {
+            for plan in &ch.file.mods {
+                let hears = plan.hears.and_then(place).unwrap_or(c);
+                let mut source = super::mod_sources::Source::new(c, ch.id, plan.clone(), hears);
+                for t in &plan.targets {
+                    let (id, param) = (t.target.instance_id, t.target.param);
+                    let to = place(t.channel)
+                        .and_then(|c| self.target(initial, (c, id, strip_param(id, param))));
+                    source.targets.push(to.unwrap_or(usize::MAX));
+                }
+                self.plans.push(source);
+            }
+        }
+        if !self.plans.is_empty() {
+            self.struck = vec![Default::default(); song.channels.len()];
+        }
+        for s in &self.plans {
+            for index in [0, 1] {
+                self.shown.push(Modulated {
+                    key: ModuleKey {
+                        channel: s.channel,
+                        instance_id: crate::song::mods::instance(s.plan.id),
+                    },
+                    index,
+                    value: f32::NAN,
+                });
+            }
+        }
+        self
     }
 
     /// The base at `initial` index `at` was just set: its target, if it is one, takes its offset again from it.
@@ -164,7 +210,8 @@ impl SongAudioEngine {
     pub(super) fn modulate(&mut self, on: bool, frames: usize) {
         // An MSEG on notes or transients runs without the transport, and so do its targets.
         let free = (self.modulation.sources.iter())
-            .any(|&(c, id, ..)| self.audio.effect(c, id).is_some_and(AudioEffect::mseg_free));
+            .any(|&(c, id, ..)| self.audio.effect(c, id).is_some_and(AudioEffect::mseg_free))
+            || frames > 0 && self.modulation.plans.iter().any(|s| s.free());
         if !on && !free && !self.modulation.on {
             return;
         }
@@ -239,6 +286,7 @@ impl SongAudioEngine {
                 None => *held = f32::NAN,
             }
         }
+        self.run_mods(on, frames);
         for k in 0..self.modulation.targets.len() {
             let t = self.modulation.targets[k];
             let value = (t.driven.unwrap_or(self.applied[t.at]) + t.sum).clamp(0.0, 1.0);

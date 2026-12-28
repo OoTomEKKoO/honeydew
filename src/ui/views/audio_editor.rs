@@ -96,6 +96,7 @@ pub fn show(state: &mut State, ui: &mut egui::Ui, app: &mut AppCtx, channel: usi
     desk.looped = looped.is_some() && app.song.play_loop == looped;
     let actions = (state.editor).show(&mut ui, &app.cx, app.song, at, sample.as_ref(), transport);
     app.settings.grid_size = state.editor.snap.size;
+    crate::ui::file_drag::clip_card(&ui, &app.cx, key, app.regions.editor);
     state.asked = state.editor.desk.asked.take();
     if std::mem::take(&mut state.editor.desk.copy) {
         state.copy = Some(key);

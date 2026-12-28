@@ -472,6 +472,9 @@ impl DrumGridView {
         {
             self.overlay = Some(Overlay::Menu { row, at });
         }
+        if crate::ui::file_drag::dragging(ui.ctx()) {
+            self.overlay = None;
+        }
         self.deck.header_tap(was, &mut self.fold);
         // The marquee: a square growing while a touch is held on empty grid, then the box.
         let marquee = match self.gesture {

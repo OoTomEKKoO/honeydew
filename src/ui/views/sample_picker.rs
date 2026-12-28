@@ -1117,11 +1117,15 @@ pub(crate) fn drop_decode_slicer(
     files: &ProjectFiles,
 ) -> Option<Receiver<Vec<(PathBuf, Decoded)>>> {
     let module = song.channels.get(channel)?.rack.get(id)?;
-    let into = slicer_pick(module, path, files)?;
+    // The other instruments take the file as it is.
+    let into = slicer_pick(module, path, files);
+    if into.is_none() {
+        load_pick(&mut module.clone(), path, &[], module_path(files, path)).ok()?;
+    }
     let (key, read) = (sample_key(files, path), pick_bytes(files, path));
     let path = path.to_owned();
     Some(spawn(move || {
-        let decoded = decode_pick(key, read(), false, Some(into), None);
+        let decoded = decode_pick(key, read(), false, into, None);
         vec![(path, decoded)]
     }))
 }

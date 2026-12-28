@@ -57,6 +57,8 @@ pub struct State {
     pub(crate) step: Option<(i32, i32, i32)>,
     /// The transport's steppers since the last frame (◀ −1, ▶ +1): the rack moves its active module that many.
     pub(crate) nav_step: i32,
+    /// The MOD bar under it.
+    pub(crate) mods: crate::ui::mod_bar::ModBar,
 }
 
 impl State {
@@ -351,7 +353,27 @@ pub fn show(
     crate::panels::set_text_env(ui.ctx(), app.song.tempo_bpm, rate);
     state.panel.scroll_snap = app.settings.rack_scroll_snap;
     state.panel.nav_step = std::mem::take(&mut state.nav_step);
-    let actions = state.panel.show(&mut ui, &cx, rect, channel, ch);
+    let housed = app.regions.head.height() > 0.0;
+    state.panel.mod_bar = housed.then_some(app.settings.mod_bar);
+    if housed {
+        let frame = ui.ctx().cumulative_frame_nr();
+        ui.data_mut(|d| d.insert_temp(crate::ui::widgets::in_rack(), frame));
+    }
+    // A source is given to the knobs: what turns now is not the knob's value ([`crate::ui::mod_bar`]).
+    let given = state.mods.armed();
+    let before = given.then(|| ch.rack.clone());
+    let mut actions = state.panel.show(&mut ui, &cx, rect, channel, ch);
+    if actions.toggle_mods {
+        app.settings.mod_bar ^= true;
+    }
+    if let Some(before) = before {
+        let given = (state.mods).turned(app.song, channel, &before, &mut actions.params);
+        state.mods.give(ui.ctx(), app, given);
+        actions.touch = actions.touch.filter(|t| t.pick.is_some());
+    }
+    let Some(ch) = app.song.channels.get_mut(channel) else {
+        return Some(Nav::Close);
+    };
     let sheet_closed = actions.sheet.is_some_and(|sheet| {
         let half_open = &mut app.settings.rack_half_open;
         let place = match state.panel.on_side {

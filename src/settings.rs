@@ -234,6 +234,9 @@ pub struct Settings {
     /// last dragged to.
     #[serde(rename = "rackHalfOpen")]
     pub rack_half_open: bool,
+    /// The MOD bar stands under the rack (our own key).
+    #[serde(rename = "modBar")]
+    pub mod_bar: bool,
     /// `Show hidden tracks` (our own key): the playlist shows the tracks `Hide track` hid, dimmed. Off by default.
     #[serde(rename = "showHiddenTracks")]
     pub show_hidden_tracks: bool,
@@ -477,6 +480,7 @@ impl Default for Settings {
             rack_scrollbar: true,
             navigator_bar: true,
             rack_half_open: false,
+            mod_bar: false,
             haptic_feedback: true,
             haptic_level: 2,
             show_hidden_tracks: false,
@@ -970,6 +974,7 @@ mod tests {
             rack_scrollbar: !d.rack_scrollbar,
             navigator_bar: !d.navigator_bar,
             rack_half_open: !d.rack_half_open,
+            mod_bar: !d.mod_bar,
             haptic_feedback: !d.haptic_feedback,
             haptic_level: 4,
             show_hidden_tracks: !d.show_hidden_tracks,

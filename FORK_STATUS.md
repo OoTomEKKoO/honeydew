@@ -108,9 +108,9 @@ Arbeitsregeln und die Architektur; diese Datei den Stand. Nach jedem Schritt hie
     - [x] 4 AUTO halten: TOUCH/LATCH/WRITE + CONTROL; REC-Menü entfällt
     - [x] 5 ROUNDS im Noten- und Drum-Editor
     - [x] 6 CAPTURE (30 s Ring, Spuren einzeln) + Ablage
-    - [ ] 7 Alles ziehbar, neue Ziele, Editor geht nach dem Ablegen auf
-    - [ ] 8 MOD-Leiste (Quellen, 8 Ziele, TRACK/SONG), Knob halten zeigt Quellen
-    - [ ] 9 MOTION
+    - [x] 7 Alles ziehbar, neue Ziele, Editor geht nach dem Ablegen auf
+    - [x] 8 MOD-Leiste (`src/song/mods.rs`, `src/audio_engine/mod_sources.rs`, `src/ui/mod_bar.rs`), Knob halten → „What moves it…“
+    - [x] 9 MOTION
     - [ ] 10 Entwurfs-Module löschen, DESIGN/RELEASE_NOTES, volle Prüfungen, APK, Umfrage
 - **Kopffeld links:** Position und Zeit (Tippen springt) **und** PARTS/LOOP als echte Tasten.
 - Danach Bilder zu: gelber Rand weg, 3–4 Gruppen-Ideen, Label am Track-Kopf, echte Lampen statt Glow (app-weit), Automation-Skala, Fades nur am gewählten Slice. Menü-Fehler direkt beheben.

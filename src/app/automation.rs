@@ -62,7 +62,7 @@ pub(super) fn recent_control(
 /// Adds a lane for `target` to `ch` (`Add automation track`), named `label` ([`Song::automation_label`]): kind 1,
 /// no duplicate check, with one empty clip at `start` (ticks) looping every `beats`. Returns its lane index and clip
 /// id.
-fn add_lane(
+pub(super) fn add_lane(
     ch: &mut Channel,
     (target, label): (AutomationTarget, String),
     start: u32,
@@ -112,17 +112,22 @@ fn driven_by_mseg(song: &crate::song::Song, channel_id: i32, target: AutomationT
             .and_then(|c| c.rack.get(target.instance_id))
             .is_some_and(|m| crate::panels::shows_ring(m.type_id, target.param.max(0) as usize))
     };
-    song.channels.iter().any(|ch| {
-        ch.file.modulations.iter().any(|m| {
-            m.channel == channel_id
-                && m.target == target
-                && ch.rack.modules.iter().any(|x| {
-                    x.instance_id == m.modulator
-                        && (honeydew_audio::mseg::is_mseg_like(x.type_id)
-                            || x.type_id == honeydew_audio::snake::SNAKE && rests())
-                })
+    // A source of the MOD bar shows on every knob it moves: the knob stands still, its ring goes.
+    let by_mod = (song.channels.iter())
+        .flat_map(|c| &c.file.mods)
+        .any(|s| s.on && s.depth_on(channel_id, target).is_some());
+    by_mod
+        || song.channels.iter().any(|ch| {
+            ch.file.modulations.iter().any(|m| {
+                m.channel == channel_id
+                    && m.target == target
+                    && ch.rack.modules.iter().any(|x| {
+                        x.instance_id == m.modulator
+                            && (honeydew_audio::mseg::is_mseg_like(x.type_id)
+                                || x.type_id == honeydew_audio::snake::SNAKE && rests())
+                    })
+            })
         })
-    })
 }
 
 /// The end of the song ticks whose plays of `clip` have happened by song tick `tick`: none plays past its visible
@@ -488,6 +493,11 @@ impl HoneydewApp {
             Some(CtrlAction::LinkModWheel) => self.link_cc(Some(1), tick),
             Some(CtrlAction::UnlinkMidiCc) => self.link_cc(None, tick),
             Some(CtrlAction::FineTune) => self.fine_tune(),
+            Some(CtrlAction::Moved) => {
+                if let Some((channel, target)) = self.recent {
+                    self.slots.rack.mods.ask_knob(channel, target);
+                }
+            }
             Some(CtrlAction::AddPitchTrack) | None => {}
         }
         // The CC picker's pick: a lane of the CC's channel param.

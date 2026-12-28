@@ -29,6 +29,8 @@ pub enum CtrlAction {
     AddPitchTrack,
     LinkRecentControl,
     FineTune,
+    /// `What moves it`: the sources of the MOD bar on this control. Only in a parameter menu.
+    Moved,
 }
 
 /// Its first four rows are also the parameter menu's rows 1…4, its last the parameter menu's `Fine tune control`.
@@ -106,6 +108,7 @@ fn allowed(action: CtrlAction, recent: Option<&RecentControl>, main: Option<Lane
             linkable && r.on_current_channel && r.track_automates_other
         }
         CtrlAction::FineTune => r.fine_tune,
+        CtrlAction::Moved => false,
     }
 }
 

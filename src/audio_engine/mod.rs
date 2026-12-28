@@ -7,6 +7,8 @@ mod input;
 mod live;
 mod merge;
 mod midi_sends;
+mod mod_sources;
+pub(crate) use mod_sources::time as mod_time;
 mod modulation;
 #[cfg(multi_core)]
 mod parallel;
@@ -505,7 +507,8 @@ impl SongAudioEngine {
                 || (song.channels.get(channel))
                     .and_then(|c| c.rack.get(id))
                     .is_some_and(|m| m.type_id == honeydew_audio::snake::SNAKE)
-        });
+        })
+        .with_mods(song, &initial);
         let checkpoints = Checkpoints::new(&actions, &instruments, &held, &held_pads);
         let mut engine = Self {
             audio: bridge.audio,
@@ -785,6 +788,7 @@ impl SongAudioEngine {
                     ..
                 } => {
                     self.note_hits[event.channel] = self.note_hits[event.channel].wrapping_add(1);
+                    self.struck(event.channel, key, velocity);
                     // A notes lane's notes reach the pads centred.
                     if let Some(kit) = self.kit(event.channel) {
                         kit.note_on(key, velocity, 0.5);
@@ -797,6 +801,7 @@ impl SongAudioEngine {
                     pan,
                 } => {
                     self.note_hits[event.channel] = self.note_hits[event.channel].wrapping_add(1);
+                    self.struck(event.channel, key, velocity);
                     let module = self.instrument(event.channel, instance_id);
                     if let Some(module) = module.filter(|module| module.hears(key)) {
                         module.instrument.note_on(key, velocity, pan);
@@ -812,6 +817,7 @@ impl SongAudioEngine {
                     pitch,
                     ..
                 } => {
+                    self.struck(event.channel, 60, velocity);
                     if let Some(kit) = self.kit(event.channel) {
                         kit.hit(pad, velocity, pan, pitch);
                     }
@@ -1122,6 +1128,9 @@ impl AudioRenderer for SongAudioEngine {
         if !value.is_finite() || !(0.0..=1.0).contains(&value) {
             return;
         }
+        if instance_id >= crate::song::mods::INSTANCE {
+            return self.set_mod(channel, instance_id, index, value);
+        }
         let index = strip_param(instance_id, index);
         self.apply_param(channel, instance_id, index, value);
         if let Some(at) = position(&self.initial, (channel, instance_id, index)) {
@@ -1216,6 +1225,7 @@ impl AudioRenderer for SongAudioEngine {
         self.take_input(old);
         if self.adopt {
             // What it takes over holds its bases: a Modulator it drops moves nothing any more.
+            self.adopt_mods(old);
             old.modulate(false, 0);
             self.merge(old);
         }

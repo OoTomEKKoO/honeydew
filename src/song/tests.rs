@@ -2337,6 +2337,39 @@ fn midi_sends_are_saved_apart_and_go_with_their_target() {
 }
 
 #[test]
+fn the_mod_bars_sources_are_saved_apart_and_forget_a_deleted_track() {
+    use mods::{ModKind, ModSource, ModTarget};
+    let mut song = Song::default();
+    for _ in 0..2 {
+        song.add_channel(ChannelKind::Synth(SynthKind::MiniSynth));
+    }
+    let plain = crate::flm::write(&song).unwrap();
+    assert!(!plain.windows(4).any(|w| w == b"HDMo"));
+    let b = song.channels[2].id;
+    for kind in ModKind::ALL {
+        let mut source = ModSource::new(kind, &song.channels[1].file.mods);
+        source.hears = (kind == ModKind::Follow).then_some(b);
+        source.targets.push(ModTarget {
+            channel: b,
+            target: AutomationTarget {
+                instance_id: 0,
+                param: 1,
+            },
+            depth: -0.25,
+        });
+        song.channels[1].file.mods.push(source);
+    }
+    let read = crate::flm::read(&crate::flm::write(&song).unwrap()).unwrap();
+    assert_eq!(read.channels[1].file, song.channels[1].file);
+    song.delete_channel(2);
+    let mods = &song.channels[1].file.mods;
+    assert!(
+        mods.iter()
+            .all(|s| s.targets.is_empty() && s.hears.is_none())
+    );
+}
+
+#[test]
 fn sections_are_saved_apart_and_a_song_with_none_writes_as_before() {
     // An `HDSe` per section (#80), which FL Studio Mobile skips as an unknown chunk.
     let mut song = Song::default();

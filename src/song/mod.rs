@@ -9,6 +9,7 @@ mod drum_kit;
 pub mod fades;
 mod file;
 mod lane;
+pub mod mods;
 pub mod plugin;
 pub mod points;
 mod rack;
@@ -409,6 +410,10 @@ impl Song {
             });
             c.file.midi_sends.retain(|s| s.target_channel_id != gone.id);
             c.file.modulations.retain(|m| m.channel != gone.id);
+            for source in &mut c.file.mods {
+                source.targets.retain(|t| t.channel != gone.id);
+                source.hears = source.hears.filter(|&id| id != gone.id);
+            }
             let sends = &mut c.file.sends;
             let to_master = sends.iter().any(|s| s.target_channel_id == 0);
             if to_master {

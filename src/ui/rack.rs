@@ -81,9 +81,9 @@ mod tests;
 /// The header at the top, its 2 px border included: in a full-screen rack, and in a side one.
 const HEADER_FULL: f32 = 1.75;
 const HEADER_SIDE: f32 = 1.3;
-/// The head in the housing, under its rim, and the room of the channel's name between the modules' and the keys.
+/// The head in the housing, under its rim, and the trough of its three keys.
 const HEADER_HOUSED: f32 = 1.72;
-const HOUSED_NAME: f32 = 2.9;
+const HOUSED_KEYS: f32 = 4.7;
 /// The margin on each side of the header and the card column: 1.5 U beside a 20 U rack, less as the rack narrows,
 /// down to 0.5 U.
 const MARGIN_MAX: f32 = 1.5;
@@ -511,6 +511,8 @@ pub struct Chrome {
     pub menu: Rect,
     /// Full screen: the close X at the bar's right end, the same square.
     pub close: Option<Rect>,
+    /// In the housing: the key of the MOD bar, in one trough with the other two.
+    pub mods: Option<Rect>,
     /// The channel name's room: between the buttons with equal insets (full screen), else right of the ≡.
     pub name: Rect,
 }
@@ -525,17 +527,18 @@ impl Chrome {
         let bar = inner
             .with_max_y(header_bottom)
             .shrink2(vec2(0.12 * u, 0.13 * u));
-        let seat = bar.with_min_x(bar.right() - housing::TAIL_W * u);
-        let keys = widgets::gear::key_rects(seat.shrink(0.04 * u), &[1.0, 1.0]);
+        let seat = bar.with_min_x(bar.right() - HOUSED_KEYS * u);
+        let keys = widgets::gear::key_rects(seat.shrink(0.04 * u), &[1.25, 1.0, 1.0]);
         Self {
             foot: 0.0,
             full: true,
             margin: inner.left() - rack.left() + 0.07 * u,
             bar,
             header_bottom,
-            menu: keys[0],
-            close: Some(keys[1]),
-            name: bar.with_max_x(seat.left() - HOUSED_NAME * u),
+            mods: Some(keys[0]),
+            menu: keys[1],
+            close: Some(keys[2]),
+            name: bar.with_max_x(seat.left() - 0.12 * u),
         }
     }
 
@@ -551,6 +554,7 @@ impl Chrome {
         let key = bar.width();
         let close = bar.with_min_y(bar.bottom() - key);
         let menu = close.translate(vec2(0.0, -key));
+        let mods = menu.translate(vec2(0.0, -key));
         Self {
             foot,
             full: true,
@@ -559,7 +563,8 @@ impl Chrome {
             header_bottom: inner.top(),
             menu,
             close: Some(close),
-            name: bar.with_max_y(menu.top() - 0.14 * u),
+            mods: Some(mods),
+            name: bar.with_max_y(mods.top() - 0.14 * u),
         }
     }
 
@@ -592,6 +597,7 @@ impl Chrome {
             header_bottom,
             menu,
             close,
+            mods: None,
             name,
         }
     }
@@ -1205,12 +1211,24 @@ pub struct Ring {
 
 /// The [`Ring::color`] of a Snake's targets: its MOD page's colour, not one of the MSEG's.
 const SNAKE_RING: usize = usize::MAX;
+/// The [`Ring::color`] of the MOD bar's kinds, from here on.
+const MOD_RINGS: usize = 1 << 16;
 
 /// The rings of every MSEG and Snake of the song whose target is a module param on the channel with id `channel_id`: the MSEG's
 /// Amount, in the direction of its curve (a negative Amount rings downwards). Channel params have no card to ring.
 pub fn rings(song: &Song, channel_id: i32) -> Vec<Ring> {
     use honeydew_audio::{mseg::AMOUNT, snake};
-    let mut rings = Vec::new();
+    // The sources of the MOD bar first: a knob they share with an MSEG shows the MSEG's.
+    let mut rings: Vec<Ring> = (crate::ui::mod_bar::rings(song, channel_id).into_iter())
+        .filter(|(t, ..)| t.instance_id != 0 && t.param >= 0)
+        .map(|(t, amount, kind, bipolar)| Ring {
+            instance_id: t.instance_id,
+            param: t.param as usize,
+            amount,
+            color: MOD_RINGS + kind as usize,
+            bipolar,
+        })
+        .collect();
     for ch in &song.channels {
         let msegs: Vec<_> = ch
             .rack
@@ -1274,8 +1292,9 @@ pub fn rings(song: &Song, channel_id: i32) -> Vec<Ring> {
 fn rings_on_card(
     rings: &[Ring],
     instance_id: i32,
-    colors: &crate::theme::ThemeColors,
+    cx: &UiCtx,
 ) -> std::collections::HashMap<usize, crate::ui::widgets::Modulation> {
+    let colors = &cx.theme.colors;
     (rings.iter())
         .filter(|r| r.instance_id == instance_id)
         .map(|r| {
@@ -1283,6 +1302,10 @@ fn rings_on_card(
                 amount: r.amount,
                 color: match r.color {
                     SNAKE_RING => crate::theme::Accent::Lfo.color(colors),
+                    color if color >= MOD_RINGS => {
+                        let kind = crate::song::mods::ModKind::ALL[(color - MOD_RINGS) % 8];
+                        crate::ui::mod_bar::color(cx, kind)
+                    }
                     color => crate::panels::mseg_color(color, colors),
                 },
                 now: None,
@@ -1588,6 +1611,8 @@ pub struct RackActions {
     pub builder: Option<i32>,
     /// Issue #68: a Lemon card's full screen button: show the editor of the module with this instance id full screen.
     pub lemon_full: Option<i32>,
+    /// The head's MOD key: the MOD bar comes or goes.
+    pub toggle_mods: bool,
 }
 
 /// A card's panel state, and its module's `CSTM` blob as the state last matched it: a card is seeded from the blob
@@ -1849,6 +1874,10 @@ pub struct RackPanel {
     pub sheet: bool,
     /// It stands in the app's housing.
     housed: bool,
+    /// The MOD bar's key was tapped in this pass.
+    mods_tapped: bool,
+    /// The MOD bar stands under it; `None`: there is no key for it. The host sets it.
+    pub mod_bar: Option<bool>,
     /// The rack is on a phone on its side; the host sets it.
     pub on_side: bool,
     /// The housed rack stands on a phone on its side: the column left of its cards, in device px.
@@ -2359,6 +2388,7 @@ impl RackPanel {
                 nav_go: self.nav_go,
                 tab_y: self.tab_y,
                 housed,
+                mod_bar: self.mod_bar,
                 on_side: self.on_side,
                 beside,
                 ..Self::default()
@@ -2681,7 +2711,9 @@ impl RackPanel {
             }
             housing::edges(ui.painter(), cx, whole / ppp, window, false);
         }
+        self.mods_tapped = false;
         actions.close = self.chrome(ui, cx, rack, &channel.name, tops.len(), ink, contrast);
+        actions.toggle_mods = self.mods_tapped;
         let tabs: Vec<strip::Tab> = (channel.rack.modules.iter().zip(shown))
             .map(|(module, shown)| strip::Tab {
                 id: module.instance_id,
@@ -3677,7 +3709,7 @@ impl RackPanel {
             slicer::wire(module, state);
         }
         // The rings on this card's knobs.
-        state.rings = rings_on_card(&self.rings, id, &cx.theme.colors);
+        state.rings = rings_on_card(&self.rings, id, cx);
         let before = (state.settings.clone(), state.tab);
         // The module's meter for the panel's draws, silence when the audio has none for it; none without
         // a running stream, so the draws rest and stop polling.
@@ -3880,6 +3912,15 @@ impl RackPanel {
                 (content, window),
             );
         }
+        // The other instruments that play a file (DW Sampler, 3x Osc) take a dragged one too.
+        if matches!(module.type_id, 1 | 39) {
+            crate::ui::file_drag::slicer_card(
+                ui,
+                cx,
+                (self.channel, module.instance_id),
+                (content, content),
+            );
+        }
         if module.type_id == slicer::TYPE_ID {
             let (id, u) = (base.with("loop"), cx.m.u(1.0));
             let asked = slicer::asks_for_loop(ui, id, module, state, content, u, &shown.settings);
@@ -3990,31 +4031,29 @@ impl RackPanel {
         handle.double_clicked().then_some(Sheet::Double)
     }
 
-    /// The head in the housing beside the modules' names: the channel's name on the metal and the trough with the rack's
-    /// menu and `⌄`, which closes it, where an editor has its own two keys.
-    fn housed_head(
-        &mut self,
-        ui: &mut Ui,
-        cx: &UiCtx,
-        c: &Chrome,
-        (name, modules): (&str, usize),
-        ink: Color32,
-    ) -> bool {
+    /// The head in the housing beside the modules' names: the trough with the key of the MOD bar, the rack's menu and `⌄`,
+    /// which closes it, where an editor has its own two keys.
+    fn housed_head(&mut self, ui: &mut Ui, cx: &UiCtx, c: &Chrome, ink: Color32) -> bool {
         use widgets::gear;
         let (m, ppp) = (cx.m, cx.m.ppp());
         let (menu, close) = (c.menu / ppp, c.close.unwrap_or(c.menu) / ppp);
+        let mods = c.mods.map_or(menu, |r| r / ppp);
         let seat = match self.beside {
-            Some(_) => menu.union(close),
-            None => menu.union(close).expand(m.u(0.04)),
+            Some(_) => mods.union(close),
+            None => mods.union(close).expand(m.u(0.04)),
         };
         gear::glass(ui.painter(), cx, seat, m.u(0.24));
-        if self.beside.is_none() {
-            let room = Rect::from_x_y_ranges(
-                strip::seat(m, c.name / ppp, modules).right() + m.u(0.12)..=seat.left() - m.u(0.12),
-                seat.y_range(),
-            );
-            let middle = eframe::egui::Align::Center;
-            crate::ui::step_seq::deck::name_in(ui.painter(), cx, room, name, ink, middle);
+        if let Some(on) = self.mod_bar {
+            let id = ui.id().with("rack mod bar");
+            let response = crate::ui::focus::interact(ui, mods, id, Sense::click());
+            crate::ui::tooltip::tip(ui, mods, "What moves knobs by itself", None);
+            crate::haptics::pressed(ui.ctx(), &response, crate::haptics::Kind::Key);
+            let light = gear::light(cx);
+            gear::key_face(ui, cx, &response, mods, (on, light));
+            let word = gear::key_ink(cx, on.then_some(light), 0.9);
+            let at = Align2::CENTER_CENTER;
+            gear::label(ui.painter(), cx, mods, at, "MOD", 9, word);
+            self.mods_tapped = response.clicked();
         }
         let key = |rect: Rect, id: &str, icon: IconId, tip: &'static str| {
             let id = ui.id().with(id);
@@ -4052,7 +4091,7 @@ impl RackPanel {
                 Some(column) => Chrome::standing(rack, column, m),
                 None => Chrome::housed(rack, m),
             };
-            return self.housed_head(ui, cx, &c, (name, modules), ink);
+            return self.housed_head(ui, cx, &c, ink);
         }
         let c = Chrome::new(rack, u);
         let px = |r: Rect| r / ppp;

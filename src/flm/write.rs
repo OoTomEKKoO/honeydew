@@ -523,6 +523,35 @@ fn write_channel(writer: &mut ChunkWriter, channel: &Channel, row: usize) -> Res
             Ok(())
         })?;
     }
+    // Honeydew's own MOD bar, only when it has a source: `u32` a version, then each source (`flm::read`).
+    if !channel.file.mods.is_empty() {
+        writer.chunk(*b"HDMo", |writer| {
+            writer.u32(1)?;
+            for s in &channel.file.mods {
+                writer.i32(s.id)?;
+                writer.u32(s.kind as u32)?;
+                writer.u32(s.on.into())?;
+                for v in s.params {
+                    writer.f32(v)?;
+                }
+                writer.u32(u32::from_le_bytes(s.picks))?;
+                writer.i32(s.hears.unwrap_or(i32::MIN))?;
+                writer.f32(s.beats)?;
+                writer.u32(s.steps.len() as u32)?;
+                for v in &s.steps {
+                    writer.f32(*v)?;
+                }
+                writer.u32(s.targets.len() as u32)?;
+                for t in &s.targets {
+                    writer.i32(t.channel)?;
+                    writer.i32(t.target.instance_id)?;
+                    writer.i32(t.target.param)?;
+                    writer.f32(t.depth)?;
+                }
+            }
+            Ok(())
+        })?;
+    }
     write_raw(writer, &channel.file.channel_unknown_chunks)
 }
 

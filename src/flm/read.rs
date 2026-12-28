@@ -25,6 +25,7 @@ use super::chunk::{
 };
 use crate::params;
 use crate::song::Section;
+use crate::song::mods::{MAX_SOURCES, MAX_STEPS, MAX_TARGETS, ModKind, ModSource, ModTarget};
 use crate::song::plugin::{self, PluginParam, PluginRef};
 use crate::song::points::{Shape, ShapeKind};
 use crate::song::{
@@ -1032,6 +1033,19 @@ impl Reader {
                         }
                     }
                 }
+                // Honeydew's own MOD bar (`flm::write`), as far as it reads.
+                b"HDMo" => {
+                    let mut reader = child.reader();
+                    if reader.u32_or(0) == 1 {
+                        while channel.file.mods.len() < MAX_SOURCES
+                            && let Some(source) = mod_source(&mut reader)
+                        {
+                            let size = size_of::<ModSource>() + 4 * source.steps.len();
+                            self.charge(size, &child.path)?;
+                            channel.file.mods.push(source);
+                        }
+                    }
+                }
                 _ => self.unknown(&child, &mut channel.file.channel_unknown_chunks)?,
             }
         }
@@ -1234,6 +1248,38 @@ fn table_chunk(payload: &[u8]) -> Option<(usize, crate::song::TableData)> {
         data,
     )?;
     (osc < 2).then_some((usize::from(osc), table))
+}
+
+/// One source of an `HDMo`; `None` for one that is cut short or holds what no source has.
+fn mod_source(r: &mut Cursor<'_>) -> Option<ModSource> {
+    fn unit(r: &mut Cursor<'_>) -> Option<f32> {
+        r.f32().ok().filter(|v| (0.0..=1.0).contains(v))
+    }
+    let id = r.i32().ok().filter(|id| (1..1 << 24).contains(id))?;
+    let kind = *ModKind::ALL.get(r.u32().ok()? as usize)?;
+    let mut source = ModSource::new(kind, &[]);
+    (source.id, source.on) = (id, r.u32().ok()? != 0);
+    for v in &mut source.params {
+        *v = unit(r)?;
+    }
+    source.picks = r.u32().ok()?.to_le_bytes();
+    source.hears = r.i32().ok().map(Some)?.filter(|&id| id != i32::MIN);
+    source.beats = r.f32().ok().filter(|v| (0.25..=1024.0).contains(v))?;
+    source.steps.clear();
+    for _ in 0..r.u32().ok().filter(|&n| n as usize <= MAX_STEPS)? {
+        source.steps.push(unit(r)?);
+    }
+    for _ in 0..r.u32().ok().filter(|&n| n as usize <= MAX_TARGETS)? {
+        source.targets.push(ModTarget {
+            channel: r.i32().ok()?,
+            target: AutomationTarget {
+                instance_id: r.i32().ok()?,
+                param: r.i32().ok()?,
+            },
+            depth: r.f32().ok().filter(|v| (-1.0..=1.0).contains(v))?,
+        });
+    }
+    Some(source)
 }
 
 /// An `HDCv`: the bends of a drum envelope's three stages; `None` for one that is cut short or no bend at all.

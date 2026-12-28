@@ -766,7 +766,7 @@ fn rounds_are_heard_before_they_are_kept() {
         monitors: Vec::new(),
     };
     let ctx = rig.ctx.clone();
-    let mut play = |rig: &mut Rig, tick: u64, keys: &[(u8, bool)]| {
+    let play = |rig: &mut Rig, tick: u64, keys: &[(u8, bool)]| {
         rig.app.note_record.keys = (keys.iter())
             .map(|&(k, on)| (2, k, on.then_some(0.8)))
             .collect();
@@ -811,4 +811,43 @@ fn rounds_are_heard_before_they_are_kept() {
         }
     ));
     assert!(rig.app.with_round(&rig.app.song).is_none());
+}
+
+/// A slice pulled out of the audio editor is a sound of its own: dropped on the playlist it makes a track, whose editor
+/// opens.
+#[test]
+fn a_slice_pulled_out_lands_in_the_song_with_its_editor_open() {
+    let mut rig = audio(2, "app_audio_pull");
+    let n = rig.app.song.channels.len();
+    let ctx = rig.ctx.clone();
+    let free = pos2(400.0, 760.0);
+    let start = pos2(400.0, 1500.0);
+    rig.frame(vec![egui::Event::PointerMoved(start), press(start, true)]);
+    crate::ui::file_drag::pull(&ctx, crate::ui::file_drag::Pull::Slice((0.0, 0.25)));
+    frames(&mut rig, 3);
+    assert!(
+        crate::ui::file_drag::dragging(&ctx),
+        "the slice is under the finger"
+    );
+    for k in 0..8 {
+        let at = start + (free - start) * (k as f32 / 7.0);
+        rig.frame(vec![egui::Event::PointerMoved(at)]);
+    }
+    super::audio_tools::picture_held(&mut rig, "slice_in_the_air");
+    rig.frame(vec![press(free, false)]);
+    for _ in 0..200 {
+        frames(&mut rig, 1);
+        if rig.app.song.channels.len() > n {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert_eq!(rig.app.song.channels.len(), n + 1);
+    frames(&mut rig, 10);
+    let at = rig.app.selected_channel;
+    let clip = &rig.app.song.channels[at].lanes[0].clips[0];
+    let sample = clip.file.sample.as_deref().expect("a sound");
+    assert!(sample.name.contains("slice"), "{}", sample.name);
+    assert_eq!(rig.app.nav.view, View::AudioEditor(at));
+    picture(&mut rig, "slice_landed");
 }

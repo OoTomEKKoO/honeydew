@@ -32,10 +32,11 @@ use crate::ui::UiCtx;
 use crate::ui::clips::{ClipRef, end_tick};
 use crate::ui::file_drag::{self, Dropped, Place};
 use crate::ui::modules_browser::tag_tint;
+use crate::ui::preview::ClipKey;
 use crate::ui::sample_tags::TagIndex;
 use crate::ui::views::sample_picker::{
-    Decoded, drop_clip, drop_decode, drop_decode_pad, drop_decode_slicer, drop_decode_table,
-    drop_slicer, drop_table, load_sample,
+    Decoded, Replace, drop_clip, drop_decode, drop_decode_pad, drop_decode_slicer,
+    drop_decode_table, drop_slicer, drop_table, load_sample,
 };
 use crate::ui::views::{Nav, Overlay, preset_picker};
 
@@ -54,6 +55,8 @@ pub(super) struct Importing {
     frame: u64,
     /// The loading screen is up.
     shown: bool,
+    /// The editor of what it becomes opens: a sound dragged inside the app (owner, 28.12.).
+    edit: bool,
 }
 
 impl HoneydewApp {
@@ -77,6 +80,7 @@ impl HoneydewApp {
         if let Some(dropped) = file_drag::end_frame(ctx, &cx)
             && self.importing.is_none()
         {
+            let edit = matches!(dropped, Dropped::Library(..));
             let (paths, place) = match dropped {
                 // ponytail: the copies are made on the UI thread, before the loading screen can show; move them to the
                 // worker if dropping very large files stalls the window.
@@ -129,6 +133,7 @@ impl HoneydewApp {
                     tick,
                     frame: ctx.cumulative_frame_nr(),
                     shown: false,
+                    edit,
                 });
             }
             ctx.request_repaint();
@@ -150,13 +155,21 @@ impl HoneydewApp {
             done => done.unwrap_or_default(),
         };
         let Importing {
-            place, tick, shown, ..
+            place,
+            tick,
+            shown,
+            edit,
+            ..
         } = self.importing.take().expect("importing");
         if shown {
             let screen = |o: &Overlay| matches!(o, Overlay::Busy { title } if title == IMPORTING);
             self.nav.overlays.retain(|o| !screen(o));
         }
-        self.place_clips(picks, place, tick);
+        let edit = edit && crate::ui::sheet::styled(&cx);
+        let made = self.place_clips(picks, place, tick);
+        if let Some(key) = made.filter(|_| edit) {
+            self.navigate(Nav::EditClip(key));
+        }
         ctx.request_repaint();
     }
 
@@ -178,6 +191,7 @@ impl HoneydewApp {
             tick,
             frame: ctx.cumulative_frame_nr(),
             shown: false,
+            edit: false,
         });
         ctx.request_repaint();
     }
@@ -277,7 +291,25 @@ impl HoneydewApp {
 
     /// Makes the clips of a drop's decoded files `picks`, in drop order, at `place` (see the module docs): one final
     /// edit. A track no longer an audio track (an undo since the drop) drops as off the playlist does.
-    fn place_clips(&mut self, picks: Vec<(PathBuf, Decoded)>, place: Option<Place>, tick: u64) {
+    /// Returns the last clip made.
+    fn place_clips(
+        &mut self,
+        picks: Vec<(PathBuf, Decoded)>,
+        place: Option<Place>,
+        tick: u64,
+    ) -> Option<ClipKey> {
+        // The open audio editor's clip: the app asks before it replaces, as `Replace sample...` does.
+        if let Some(Place::Clip(key)) = place {
+            let (path, decoded) = picks.into_iter().next()?;
+            match &decoded.wave {
+                Some(wave) => {
+                    let tempo = wave.data.meta.tempo;
+                    self.slots.sample_picker.replace = Some(Replace { key, path, tempo });
+                }
+                None => self.drop_failed(&path, &decoded.error.unwrap_or_default()),
+            }
+            return None;
+        }
         // A pad's sample (a drop on a drum editor's row): the pad's slot, no undo step.
         if let Some(Place::Pad { channel, pad }) = place {
             if let Some((path, decoded)) = picks.into_iter().next() {
@@ -288,7 +320,7 @@ impl HoneydewApp {
                     self.drop_failed(&path, &error);
                 }
             }
-            return;
+            return None;
         }
         // A Slicer's loop (a drop on its card): its `PATH`, one final edit, as the picker's pick is.
         if let Some(Place::Slicer {
@@ -306,7 +338,7 @@ impl HoneydewApp {
                     self.drop_failed(&path, &error);
                 }
             }
-            return;
+            return None;
         }
         // A Wavetable Osc's table (a drop on its picture): one final edit.
         if let Some(Place::Wavetable {
@@ -322,7 +354,7 @@ impl HoneydewApp {
                     self.drop_failed(&path, &error);
                 }
             }
-            return;
+            return None;
         }
         let song = &mut self.song;
         let audio = |c: usize, l: usize| {
@@ -345,7 +377,7 @@ impl HoneydewApp {
         let beats = (song.tempo_bpm, song.time_sig.bar_beats());
         // A new track takes the colour its sound has in the browser, if it has one there (owner, 27.12.).
         let tags = at.map(|_| TagIndex::load(self.files.user_dir()));
-        let mut new = None;
+        let (mut new, mut id) = (None, None);
         let (mut made, mut failed, mut full) = (false, Vec::new(), false);
         for (path, decoded) in picks {
             if decoded.wave.is_none() {
@@ -372,6 +404,7 @@ impl HoneydewApp {
             let samples = &mut self.audio.samples;
             if let Some(end) = drop_clip(lane, start, &path, decoded, &self.files, samples, beats) {
                 made = true;
+                id = lane.clips.iter().map(|c| c.id).max();
                 // On a track the next file follows; each new channel's clip starts at the drop.
                 if track.is_some() {
                     start = end;
@@ -394,5 +427,11 @@ impl HoneydewApp {
                 extra: None,
             }));
         }
+        let (channel, lane) = track.or(new.map(|c| (c, 0)))?;
+        Some(ClipKey {
+            channel,
+            lane,
+            id: id?,
+        })
     }
 }

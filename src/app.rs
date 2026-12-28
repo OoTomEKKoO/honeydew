@@ -49,6 +49,7 @@ mod export;
 mod input;
 mod keys;
 mod midi;
+mod mods;
 pub(crate) mod note_record;
 mod panel;
 mod plugins;
@@ -2633,6 +2634,9 @@ impl HoneydewApp {
                 );
                 // The rack slides in and out a step per frame; the view is laid out left of it.
                 let racked = (self.nav.overlays.iter()).any(|o| matches!(o, Overlay::Rack(_)));
+                if racked && styled && self.settings.mod_bar {
+                    regions = regions.with_mods(&metrics);
+                }
                 let width = regions.area.width() * metrics.ppp();
                 let portrait = crate::metrics::is_portrait(regions.screen);
                 let area_h = regions.area.height().max(1.0);
@@ -3074,6 +3078,14 @@ impl HoneydewApp {
                 }
                 // The navigator on the transport, under everything that stands over it.
                 self.main_screen.map(ui, &mut app, input);
+                let racked = (self.nav.overlays.iter()).find_map(|o| match o {
+                    Overlay::Rack(c) => Some(*c),
+                    _ => None,
+                });
+                match racked {
+                    Some(c) => self.slots.rack.mods.show(ui, &mut app, c),
+                    None => self.slots.rack.mods.closed(),
+                }
                 // Escape belongs to the topmost popup or overlay: a popup the view shows over the overlays has taken
                 // it (`popup::show`); otherwise it is held back from the overlays below the topmost one.
                 let handed = matches!(self.back_escape, Some((_, true)));
@@ -3441,6 +3453,7 @@ impl HoneydewApp {
             _ => {}
         }
         self.audition_slice(ctx, row_clip);
+        self.pull_out(ctx, row_clip);
         self.answered(tick);
         // After the navigation: a replaced song resets it.
         match edit {
@@ -3576,6 +3589,7 @@ impl HoneydewApp {
         self.burn_notes(ctx, tick);
         self.bundle_wait(ctx, tick);
         self.capture(ctx, &metrics);
+        self.mods_asked(tick);
         self.file_drop(ctx, &metrics, tick);
         self.quit(ctx);
         self.flash(ctx, &metrics);
@@ -3730,6 +3744,7 @@ mod tests {
     mod keymap_actions;
     mod live_edits;
     mod midi;
+    mod mod_bar;
     mod module_samples;
     mod nav_gaps;
     mod new_channel;

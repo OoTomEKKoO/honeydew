@@ -805,6 +805,14 @@ impl Tools {
                 Touch::Lift { at, .. } => *at = p,
                 _ => {}
             }
+            // Carried up out of the editor the slice is a sound of its own ([`crate::ui::file_drag`]).
+            if let Touch::Lift { index, at } = self.touch
+                && at.y < ui.max_rect().top()
+                && let Some(&place) = plan.places().get(index)
+            {
+                crate::ui::file_drag::pull(ui.ctx(), crate::ui::file_drag::Pull::Slice(place));
+                self.touch = Touch::Idle;
+            }
             return None;
         }
         let touch = std::mem::take(&mut self.touch);

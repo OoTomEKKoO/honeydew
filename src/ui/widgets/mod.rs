@@ -695,6 +695,11 @@ fn context_menu(
     let at = popup_anchor(ui, menu_id)?;
     // Built only while the menu is open, not every frame of every control.
     let mut items = menu_items(reset, menu, fine_tune, modulate);
+    // The MOD bar is the rack's.
+    if links && ui.data(|d| d.get_temp::<u64>(in_rack())) == Some(ui.ctx().cumulative_frame_nr()) {
+        let (id, row) = (MenuAction::Pick(CtrlAction::Moved), items.len());
+        items.push(PopupItem::new(id, 0, row, "What moves it…"));
+    }
     // The control's help sentence on top of the menu, a few short header rows (a popup does not wrap).
     let help = ui
         .data(|d| d.get_temp::<&'static str>(bubble::help_id()))
@@ -749,6 +754,11 @@ pub fn take_fields(ui: &Ui, display: Id) -> Vec<(Id, Rect, usize)> {
         d.remove_temp::<Vec<(Id, Rect, usize)>>(display.with("fields"))
             .unwrap_or_default()
     })
+}
+
+/// Where the rack in the app's look leaves the frame it is drawn in, for its controls' menus.
+pub(crate) fn in_rack() -> Id {
+    Id::new("controls of the rack")
 }
 
 /// Adds to control `id`'s [`Signal`] for [`signal`].

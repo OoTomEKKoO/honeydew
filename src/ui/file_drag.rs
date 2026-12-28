@@ -87,6 +87,29 @@ pub enum Place {
     Slicer { channel: usize, instance_id: i32 },
     /// The custom table of the Wavetable Osc with instance id `instance_id` on channel `channel`.
     Wavetable { channel: usize, instance_id: i32 },
+    /// The sample of an audio clip whose editor is open.
+    Clip(crate::ui::preview::ClipKey),
+}
+
+/// A sound pulled out of an open editor: the app makes a file of it and the drag goes on with that ([`pull`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Pull {
+    /// The slice of the audio editor's clip that lies there, in shares of its render.
+    Slice((f64, f64)),
+    /// The sample of a pad of the drum editor's kit.
+    Pad(usize),
+}
+
+/// Asks the app for the drag of `what`.
+pub fn pull(ctx: &Context, what: Pull) {
+    ctx.data_mut(|d| d.insert_temp(id().with("pull"), Some(what)));
+    ctx.request_repaint();
+}
+
+/// The app's: what an editor asked to pull out.
+pub fn take_pull(ctx: &Context) -> Option<Pull> {
+    let pull: Option<Option<Pull>> = ctx.data_mut(|d| d.remove_temp(id().with("pull")));
+    pull.flatten()
 }
 
 /// What was dropped this frame ([`end_frame`]).
@@ -266,14 +289,20 @@ pub fn playlist(
     let Some(pos) = pos.filter(|p| area.contains(*p)) else {
         return;
     };
-    let Some((place, y)) = self::place(song, (rows, row_h), pos, grid.left(), axis, unit) else {
+    let styled = crate::ui::sheet::styled(cx);
+    // In the app's look all of the empty song under the last track takes a sound, as a track of its own.
+    let last = rows.iter().map(|r| r.2 + r.3).reduce(f32::max);
+    let at = match last {
+        Some(last) if styled => pos2(pos.x, pos.y.min(last + 0.25 * row_h)),
+        _ => pos,
+    };
+    let Some((place, y)) = self::place(song, (rows, row_h), at, grid.left(), axis, unit) else {
         return;
     };
     let (m, accent) = (cx.m, cx.theme.colors.accent.to_color32());
     let t = ui.input(|i| i.time);
     let k = 1.0 - PULSE_DEPTH + PULSE_DEPTH * (std::f64::consts::TAU * PULSE_HZ * t).sin() as f32;
     let line = Stroke::new(2.0 * m.t(), accent.gamma_multiply(k));
-    let styled = crate::ui::sheet::styled(cx);
     let mut pointer = None;
     let shapes = match place {
         Place::Track {
@@ -297,7 +326,9 @@ pub fn playlist(
         }
         // A pad's row is the drum editor's ([`drum_rows`]), a Slicer's card the rack's ([`slicer_card`]): never found
         // over the playlist.
-        Place::Pad { .. } | Place::Slicer { .. } | Place::Wavetable { .. } => return,
+        Place::Pad { .. } | Place::Slicer { .. } | Place::Wavetable { .. } | Place::Clip(_) => {
+            return;
+        }
         Place::Insert { tick, .. } => {
             let y = y.clamp(area.top(), area.bottom().max(area.top()));
             // The line between the tracks, and a small arrow on it where the sample starts, pointing down at the
@@ -618,6 +649,15 @@ pub fn wavetable_card(
         },
         (rect, window),
     );
+}
+
+/// The open audio editor's drop target: a sound dragged over it from elsewhere takes the place of the clip's sample, once
+/// the app has asked. One pulled out of this very editor finds no target in it: let go there, it stays.
+pub fn clip_card(ui: &Ui, cx: &UiCtx, key: crate::ui::preview::ClipKey, rect: Rect) {
+    let own = ui.input(|i| i.pointer.press_origin());
+    if !own.is_some_and(|p| rect.contains(p)) {
+        drop_card(ui, cx, Place::Clip(key), (rect, rect));
+    }
 }
 
 /// What [`slicer_card`] and [`wavetable_card`] share: `place` is the target while the drag is over `rect`.

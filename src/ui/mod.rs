@@ -25,6 +25,7 @@ pub mod main_menu;
 pub mod main_screen;
 pub mod mixer;
 #[cfg(test)]
+pub(crate) mod mod_bar;
 mod mod_draft;
 pub mod modules_browser;
 pub mod navigator;

@@ -61,7 +61,7 @@ pub(super) fn instance_id(rig: &Rig, channel: usize, index: usize) -> i32 {
 }
 
 /// The id scope of `channel`'s rack widgets.
-fn rack_id(channel: usize) -> Id {
+pub(super) fn rack_id(channel: usize) -> Id {
     Id::new(("rack", channel))
 }
 

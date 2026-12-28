@@ -20,6 +20,7 @@ use crate::ui::audio_editor::{
 };
 use crate::ui::clips;
 use crate::ui::drums::PAD_COUNT;
+use crate::ui::file_drag::{self, Pull};
 use crate::ui::preview::ClipKey;
 use crate::ui::sample_row::{self, CUT_STEPS, Ctl, Page, clip_mut};
 use crate::ui::views::{Nav, SongEdit, View, sample_picker};
@@ -535,6 +536,48 @@ impl HoneydewApp {
             lane: 0,
             id,
         }));
+    }
+
+    /// What an open editor asks to be pulled out goes on as a dragged file ([`file_drag::start`]): a slice of `key`'s clip,
+    /// written as a sound of its own, or a pad's sample.
+    pub(super) fn pull_out(&mut self, ctx: &eframe::egui::Context, key: Option<ClipKey>) {
+        let (path, name) = match file_drag::take_pull(ctx) {
+            Some(Pull::Pad(pad)) => {
+                let kit = (self.song.channels.get(self.selected_channel))
+                    .and_then(|c| c.drum_kit.as_ref());
+                let slot = kit.and_then(|k| k.slots.get(pad));
+                let path = slot.and_then(|s| s.file.path.as_ref());
+                let file = path.and_then(|p| file_drag::clip_file(&self.files, p));
+                (file, slot.map(|s| s.name.clone()).unwrap_or_default())
+            }
+            Some(Pull::Slice(place)) => {
+                let slot = key.and_then(|k| k.clip(&self.song)?.file.sample.as_deref().cloned());
+                let Some(slot) = slot else { return };
+                let Some(render) = self.audio.samples.slot(&slot) else {
+                    return;
+                };
+                let cut = part(&render, slot.file.reverse, place);
+                let sides: Vec<Vec<f32>> = (std::iter::once(&cut.left).chain(&cut.right))
+                    .map(|c| c.to_vec())
+                    .collect();
+                let name = format!("{} slice", slot.name);
+                let bytes = float32_wav(cut.sample_rate, &sides);
+                let title = self.song.title.clone();
+                let file = self.files.keep_bounce(&title, &name, bytes);
+                if file.is_some() {
+                    self.files.take_flash();
+                }
+                (file, name)
+            }
+            None => return,
+        };
+        match path {
+            Some(path) => {
+                crate::haptics::strong(ctx);
+                file_drag::start(ctx, &path, &name);
+            }
+            None => crate::haptics::play(ctx, crate::haptics::Kind::Reject),
+        }
     }
 
     /// Plays the slice that was picked or changed, once its render is there; not over a playing song.
