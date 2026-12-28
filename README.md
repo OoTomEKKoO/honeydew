@@ -80,6 +80,15 @@ On the desktop and Android, SONGS → Import → Import folder copies a whole fo
 
 ---
 
+## Fork additions: MOD bar
+
+The key MOD in the rack's head opens a bar of sources that move knobs by themselves: LFO, MSEG, STEPS, MOTION, ENVELOPE, FOLLOW, RANDOM, TOUCH and FM, for a track or for the whole song.
+
+- Hold a source and turn a knob: that is how far it goes. Tap it for its signal, its knobs and all it moves.
+- **MSEG:** a tap sets a point, a pull moves it, the ring between two points bends the way, two taps take a point away, and a pull across the empty glass draws.
+- **FM** bends an instrument of the track by a tone of its own, voice for voice.
+- **INTO SONG** writes the signal as automation.
+
 ## Fork additions: MSEG modulator
 
 This fork adds the **MSEG** rack module (Modulators menu): a curve of up to 16 points that moves one parameter of a module on the same channel.

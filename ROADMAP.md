@@ -9,6 +9,12 @@ Aufwand: **S** klein, **M** mittel, **L** groß.
 ## Erledigt am 12.12. (Übersicht)
 Arc-Knobs in allen Themes plus „Legacy knobs“, vier neue Themes (Session Gray, Console Blue, Rack Green, Dark), Settings-Kategorien eingeklappt, Haptik in Timeline und Sample-Browser, Doppeltipp auf Navigator-Pille, Automation-Paket (Abschnitt 4).
 
+## Nächste Schritte (Stand 28.12., nach Build 10)
+1. **Build 11:** Ultimate Sampler Stufe 1, Effekte je Slice (mit mehr FLIP-Effekten).
+2. Preset-Menü im Stil des Sound-Browsers, für alle Module.
+3. EQ/Comp im Mixer, Sting als MIDI-Effekt, Continua-Synth, weitere Paletten, eigener Name und eigenes Symbol, GENERATE ganz zuletzt.
+Erledigt aus der Liste darunter: Wavetable Osc neu (Teil von „Universal-Osc“), FM über MOD.
+
 ## NACH DER MODERNISIERUNG (Besitzer, 25.12.) – nur gemerkt, erst planen und Bilder, dann bauen
 Reihenfolge: Osc, dann Sampler, dann Sting.
 1. **Universal-Osc:** der Wavetable Osc wird komplett auf die neue Architektur umgebaut (Höhe, Look). Ein Modul mit umschaltbaren Modi (Wavetable, Granular, später mehr). Erst ein gemeinsames Design festlegen; jeder Modus fügt sich in dieselben Plätze ein, damit das Modul vorhersehbar bleibt. Ersetzt den Einzelplan „Granular Osc“ in Abschnitt A.
