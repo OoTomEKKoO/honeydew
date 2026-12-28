@@ -2260,3 +2260,13 @@ fn the_draft_of_capture_with_knobs() {
 fn the_draft_of_capture_out_of_rec() {
     capture(7, 9);
 }
+
+#[test]
+fn the_draft_of_the_places_to_drop() {
+    capture(8, 9);
+}
+
+#[test]
+fn the_draft_of_the_tray() {
+    capture(9, 9);
+}

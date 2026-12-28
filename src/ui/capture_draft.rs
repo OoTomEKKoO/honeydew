@@ -97,6 +97,8 @@ pub(crate) fn show(ctx: &egui::Context, cx: &UiCtx) {
             );
             finger(&painter, cx, at);
         }
+        8 => goals(&painter, cx, free),
+        9 => shelf(&painter, cx, free),
         7 => {
             // REC pulled up: the last bars hang at the finger, no plate at all.
             let rec = ctx.read_response(Id::new(("transport", "REC")));
@@ -126,6 +128,131 @@ pub(crate) fn show(ctx: &egui::Context, cx: &UiCtx) {
         }
         _ => {}
     }
+}
+
+/// While something is pulled, the transport's place holds where it can go: no waiting over a key.
+fn goals(painter: &Painter, cx: &UiCtx, free: Rect) {
+    let m = cx.m;
+    let bar = Rect::from_min_size(free.left_bottom(), vec2(free.width(), m.u(2.1)));
+    let plate = bar.with_min_y(bar.top() - m.u(1.0));
+    gear::metal(painter, cx, plate, (0.1, 0.02));
+    gear::joint(painter, cx, plate.x_range(), plate.top());
+    let place = plate.shrink(m.u(0.16));
+    gear::glass(painter, cx, place, m.u(0.24));
+    let inner = place.shrink(m.u(0.08));
+    let goals = ["NEW TRACK", "SLICER", "DRUMS", "SAMPLER", "EDITOR"];
+    let w = inner.width() / goals.len() as f32;
+    let green = gear::tint(cx, Tint::Green);
+    for (k, name) in goals.into_iter().enumerate() {
+        let min = inner.min + vec2(w * k as f32, 0.0);
+        let slot = Rect::from_min_size(min, vec2(w, inner.height())).shrink(m.u(0.04));
+        let on = k == 1;
+        if on {
+            gear::raised(painter, cx, slot, Some(green));
+        } else {
+            gear::seated(painter, cx, slot, false);
+        }
+        let ink = match on {
+            true => gear::key_ink(cx, Some(green), 1.0),
+            false => gear::engraved(cx, 0.9),
+        };
+        let c = pos2(slot.center().x, slot.top() + 0.4 * slot.height());
+        sign(painter, cx, c, k, ink);
+        let low = slot.with_min_y(slot.bottom() - m.u(0.85));
+        gear::label(painter, cx, low, Align2::CENTER_CENTER, name, 8, ink);
+    }
+    let at = pos2(inner.left() + 1.5 * w, plate.top() + m.u(1.2));
+    let r = Rect::from_min_size(at - vec2(m.u(2.2), m.u(3.0)), vec2(m.u(4.6), m.u(1.7)));
+    clip(painter, cx, r, "Wavetable Osc", green);
+    finger(painter, cx, at);
+}
+
+/// The sign of a place something pulled goes to.
+fn sign(painter: &Painter, cx: &UiCtx, c: Pos2, k: usize, ink: Color32) {
+    let m = cx.m;
+    let bar = |x: f32, y: f32, w: f32, h: f32| {
+        let r = Rect::from_center_size(c + vec2(m.u(x), m.u(y)), vec2(m.u(w), m.u(h)));
+        painter.rect_filled(r, m.u(0.04), ink);
+    };
+    let wave = [0.2, 0.5, 0.34, 0.8, 0.44, 0.62, 0.24];
+    match k {
+        0 => {
+            bar(-0.12, -0.3, 1.0, 0.16);
+            bar(-0.32, 0.0, 0.6, 0.16);
+            bar(0.3, 0.2, 0.5, 0.09);
+            bar(0.3, 0.2, 0.09, 0.5);
+        }
+        1 => {
+            for (n, h) in wave.into_iter().enumerate() {
+                bar(-0.51 + 0.17 * n as f32, 0.0, 0.08, h);
+            }
+            bar(-0.085, 0.0, 0.04, 1.0);
+            bar(0.255, 0.0, 0.04, 1.0);
+        }
+        2 => {
+            for n in 0..6 {
+                let at = (-0.36 + 0.36 * (n % 3) as f32, -0.18 + 0.36 * (n / 3) as f32);
+                bar(at.0, at.1, 0.28, 0.28);
+            }
+        }
+        3 => {
+            for n in 0..4 {
+                bar(-0.39 + 0.26 * n as f32, 0.0, 0.2, 0.8);
+            }
+        }
+        _ => {
+            bar(0.0, -0.3, 1.1, 0.12);
+            bar(-0.3, 0.0, 0.4, 0.16);
+            bar(0.2, 0.26, 0.5, 0.16);
+        }
+    }
+}
+
+/// Sounds laid down for later: a narrow tray over the transport, there as long as something lies in it.
+fn shelf(painter: &Painter, cx: &UiCtx, free: Rect) {
+    let m = cx.m;
+    let plate = free.with_min_y(free.bottom() - m.u(2.0));
+    gear::metal(painter, cx, plate, (0.1, 0.02));
+    gear::joint(painter, cx, plate.x_range(), plate.top());
+    let place = plate.shrink(m.u(0.16));
+    gear::glass(painter, cx, place, m.u(0.24));
+    let inner = place.shrink(m.u(0.08));
+    let lie = [
+        ("Song", Tint::Steel, 1.0),
+        ("Drums", Tint::Coral, 1.7),
+        ("Wavetable Osc", Tint::Green, 0.6),
+    ];
+    let w = inner.width() / 4.0;
+    for (k, (name, tint, tone)) in lie.into_iter().enumerate() {
+        let min = inner.min + vec2(w * k as f32, 0.0);
+        let slot = Rect::from_min_size(min, vec2(w, inner.height())).shrink(m.u(0.04));
+        gear::seated(painter, cx, slot, false);
+        let ink = gear::tint(cx, tint);
+        let pic = slot.shrink(m.u(0.12)).with_max_y(slot.bottom() - m.u(0.6));
+        gear::glass(painter, cx, pic, m.u(0.1));
+        wave(painter, cx, pic.shrink(m.u(0.1)), 4.0, ink, tone);
+        let low = slot.with_min_y(pic.bottom()).shrink2(vec2(m.u(0.16), 0.0));
+        gear::label(
+            painter,
+            cx,
+            low,
+            Align2::LEFT_CENTER,
+            name,
+            7,
+            gear::engraved(cx, 0.95),
+        );
+    }
+    let rest = inner.with_min_x(inner.left() + 3.0 * w);
+    let ink = gear::ink(cx, 0.4);
+    gear::label(
+        painter,
+        cx,
+        rest,
+        Align2::CENTER_CENTER,
+        "drop here",
+        7,
+        ink,
+    );
 }
 
 /// What is pulled: a clip of its sound in a frame of metal.
