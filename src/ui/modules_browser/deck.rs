@@ -453,19 +453,22 @@ fn key_sign(label: &str) -> Option<Sign> {
 fn sign(painter: &Painter, m: &Metrics, c: eframe::egui::Pos2, sign: Sign, ink: Color32) {
     let line = Stroke::new(m.u(0.068), ink);
     let at = |x: f32, y: f32| c + 0.88 * vec2(m.u(x), m.u(y));
-    let path = |points: &[(f32, f32)]| {
+    // One shape, so that on light metal all of it turns dark ([`crate::ui::contrast`]).
+    let mut parts: Vec<Shape> = Vec::new();
+    let mut path = |points: &[(f32, f32)]| {
         let points = points.iter().map(|&(x, y)| at(x, y)).collect();
-        painter.add(Shape::line(points, line));
+        parts.push(Shape::line(points, line));
     };
     match sign {
         Sign::Search => {
-            painter.circle_stroke(at(-0.05, -0.05), m.u(0.21), line);
             path(&[(0.13, 0.13), (0.33, 0.33)]);
+            parts.push(Shape::circle_stroke(at(-0.05, -0.05), m.u(0.21), line));
         }
         Sign::Select => {
             let r = Rect::from_center_size(c, Vec2::splat(m.u(0.52)));
-            painter.rect_stroke(r, m.u(0.12), line, StrokeKind::Middle);
             path(&[(-0.14, 0.0), (-0.03, 0.12), (0.16, -0.12)]);
+            let frame = Shape::rect_stroke(r, m.u(0.12), line, StrokeKind::Middle);
+            parts.push(frame);
         }
         Sign::Sort(newest) => {
             // The arrow of the order that is on is the longer one.
@@ -491,12 +494,13 @@ fn sign(painter: &Painter, m: &Metrics, c: eframe::egui::Pos2, sign: Sign, ink: 
         }
         Sign::Menu => {
             for x in [-0.25, 0.0, 0.25] {
-                painter.circle_filled(at(x, 0.0), m.u(0.065), ink);
+                parts.push(Shape::circle_filled(at(x, 0.0), m.u(0.065), ink));
             }
         }
         Sign::Down => path(&[(-0.24, -0.11), (0.0, 0.13), (0.24, -0.11)]),
         Sign::Back => path(&[(0.11, -0.26), (-0.15, 0.0), (0.11, 0.26)]),
     }
+    painter.add(Shape::Vec(parts));
 }
 
 /// The window the rows stand in: over the player's room, or down to the browser's foot. Cuts `list` to it.

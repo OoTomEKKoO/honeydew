@@ -127,10 +127,6 @@ pub fn fx_fm_mod_height() -> f32 {
 }
 
 /// The card height of a Wavetable Osc, in U ([`crate::ui::rack`]).
-pub(crate) fn osc_look() -> u8 {
-    fx::wavetable_osc::look()
-}
-
 #[cfg(test)]
 pub(crate) fn set_osc_look(look: u8) {
     fx::wavetable_osc::tests::LOOK.set(look);

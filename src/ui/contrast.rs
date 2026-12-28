@@ -10,6 +10,9 @@ use crate::theme::{Theme, look::luma};
 /// The least two tones lie apart, in luma, to be read one on the other.
 const APART: f32 = 0.27;
 
+/// From this alpha on a part of an icon is of it.
+const FAINT: u8 = 24;
+
 thread_local! {
     /// Whether the theme painted now has light metal anywhere ([`on_light`]).
     static LIGHT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -140,13 +143,19 @@ fn sign(shape: &Shape) -> Option<(Pos2, Color32)> {
             _ if p.closed && p.fill.a() >= 90 => Some((p.visual_bounding_rect().center(), p.fill)),
             _ => None,
         },
-        // An icon ([`on_light`]): the place of all of it, the colour of its first part.
+        // An icon ([`on_light`]): the place of all of it, the colour of its first part. Also a faint one (a key that
+        // is off): a sign is never a mere light.
         Shape::Vec(parts) => {
             let color = parts.iter().find_map(|p| match p {
-                Shape::Rect(r) if r.fill.a() >= 90 => Some(r.fill),
+                Shape::Rect(r) if r.fill.a() >= FAINT => Some(r.fill),
                 Shape::Rect(r) if r.stroke.width > 0.0 => Some(r.stroke.color),
-                Shape::Circle(c) if c.fill.a() >= 90 => Some(c.fill),
+                Shape::Circle(c) if c.fill.a() >= FAINT => Some(c.fill),
                 Shape::Circle(c) if c.stroke.width > 0.0 => Some(c.stroke.color),
+                Shape::Path(p) if p.closed && p.fill.a() >= FAINT => Some(p.fill),
+                Shape::Path(p) if p.stroke.width > 0.0 => match p.stroke.color {
+                    eframe::egui::epaint::ColorMode::Solid(c) if c.a() >= FAINT => Some(c),
+                    _ => None,
+                },
                 p => sign(p).map(|(_, c)| c),
             })?;
             let rect = parts
@@ -163,19 +172,19 @@ fn paint(shape: &mut Shape, color: Color32) {
         Shape::Text(t) => t.override_text_color = Some(color),
         Shape::LineSegment { stroke, .. } => stroke.color = color,
         Shape::Path(p) => {
-            if p.fill.a() >= 90 {
+            if p.fill.a() >= FAINT {
                 p.fill = color;
             }
             p.stroke.color = eframe::egui::epaint::ColorMode::Solid(color);
         }
         Shape::Rect(r) => {
-            if r.fill.a() >= 90 {
+            if r.fill.a() >= FAINT {
                 r.fill = color;
             }
             r.stroke.color = color;
         }
         Shape::Circle(c) => {
-            if c.fill.a() >= 90 {
+            if c.fill.a() >= FAINT {
                 c.fill = color;
             }
             c.stroke.color = color;
@@ -240,6 +249,18 @@ mod tests {
         assert!(under.is_empty());
         grounds(&dot, all, &mut under);
         assert_eq!(under.len(), 1);
+    }
+
+    /// UNDO with nothing to undo, a menu with nothing in it: their faint signs turn dark as well.
+    #[test]
+    fn a_faint_icon_is_a_sign() {
+        let faint = Color32::WHITE.gamma_multiply(0.3);
+        let line = eframe::egui::Stroke::new(2.0_f32, faint);
+        let way = vec![Pos2::ZERO, Pos2::new(9.0, 5.0)];
+        let dot = Shape::circle_filled(Pos2::ZERO, 3.0, faint);
+        for part in [Shape::line(way, line), dot] {
+            assert!(sign(&Shape::Vec(vec![part])).is_some());
+        }
     }
 
     #[test]

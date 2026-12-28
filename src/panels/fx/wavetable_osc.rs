@@ -80,37 +80,62 @@ pub(crate) fn die(painter: &egui::Painter, cx: &UiCtx, mid: Pos2, ink: Color32, 
     painter.circle_filled(mid, m.u(0.07), eye);
 }
 
-/// The table's ridges in a small window (the browser's tiles).
+/// The table in a small window, as the sounds of the browser are drawn: in bars. Its first wave stands in front, the
+/// later ones go back behind it as in the osc's own picture. A sweep that is heard is `at` (0 to 1) of its way.
 pub(crate) fn small(
     painter: &egui::Painter,
     cx: &UiCtx,
     rect: Rect,
     table: &honeydew_audio::wavetable::FrameTable,
     color: Color32,
+    at: f32,
 ) {
-    const ROWS: usize = 6;
+    const DEEP: usize = 5;
     let glass = gear::shade(cx, -0.44);
-    let swing = rect.height() * 0.22;
-    for k in (0..ROWS).rev() {
-        let d = k as f32 / (ROWS - 1) as f32;
-        let inset = rect.width() * (0.02 + 0.12 * d);
-        let lay = Lay {
-            left: rect.left() + inset,
-            right: rect.right() - inset,
-            mid: rect.bottom() - swing * 1.2 - d * (rect.height() - 2.4 * swing),
-            swing: swing * (1.0 - 0.35 * d),
-        };
+    let swing = rect.height() * 0.34;
+    let pitch = cx.m.u(0.105);
+    for k in (0..DEEP).rev() {
+        let d = k as f32 / (DEEP - 1) as f32;
+        let s = 1.0 / (1.0 + 0.55 * d * 1.6);
+        let half = rect.width() * 0.5 * s;
+        let mid = egui::lerp((rect.bottom() - swing * 1.1)..=(rect.top() + swing * s), d);
+        let shape = wave(table, at + (1.0 - at) * d, &[]);
+        let count = (2.0 * half / pitch) as usize;
         let ink = if k == 0 {
             wave_light(color)
         } else {
-            gear::mix(glass, color, 0.75 - 0.5 * d)
+            gear::mix(glass, color, 0.6 - 0.45 * d)
         };
-        let body = [
-            gear::mix(glass, color, if k == 0 { 0.4 } else { 0.12 }),
-            glass,
-        ];
-        let line = Stroke::new(cx.m.t() * if k == 0 { 1.2 } else { 0.7 }, ink);
-        ridge(painter, &lay, &wave(table, d, &[]), body, line);
+        let step = 2.0 * half / count.max(2) as f32;
+        let mut before: Option<f32> = None;
+        for i in 0..count.max(2) {
+            let t = (i as f32 + 0.5) / count.max(2) as f32;
+            let v = shape[(t * (POINTS - 1) as f32) as usize].clamp(-RANGE, RANGE) / RANGE;
+            let x = rect.center().x - half + 2.0 * half * t;
+            let (tip, foot) = (mid - v * swing * s, mid + swing * s);
+            // The bar hides what is behind it, then stands in its colour, fading to its foot.
+            let cell = Rect::from_min_max(pos2(x - step * 0.5, tip), pos2(x + step * 0.5, foot));
+            painter.rect_filled(cell, 0.0, glass);
+            let bar = cell.shrink2(egui::vec2(step * 0.26, 0.0));
+            let body = if k == 0 { 0.95 } else { 0.42 * s };
+            let low = gear::mix(glass, color, if k == 0 { 0.25 } else { 0.0 });
+            gear::slab(painter, bar, 0.0, gear::mix(glass, color, body), low);
+            // The wave itself runs over the bars, without a gap.
+            let near = (rect.height() * 0.035).min(cx.m.t() * 1.4);
+            let line = if k == 0 { near } else { cx.m.t() * 0.6 };
+            let from = before.unwrap_or(tip);
+            let cap = Rect::from_min_max(
+                pos2(cell.left(), from.min(tip)),
+                pos2(cell.right(), from.max(tip) + line),
+            );
+            let cap = if k == 0 {
+                cap
+            } else {
+                cell.with_max_y(tip + line)
+            };
+            painter.rect_filled(cap, 0.0, ink);
+            before = Some(tip);
+        }
     }
 }
 
@@ -464,11 +489,7 @@ fn stack(
     // The metal keys that step through the tables stand at the window's sides in the second draft.
     let all = rect;
     let side = cx.m.u(1.35);
-    let rect = match look() {
-        0 => rect,
-        2 => rect.shrink2(vec2(side, 0.0)),
-        _ => rect.with_max_x(rect.right() - side),
-    };
+    let rect = rect.shrink2(vec2(side, 0.0));
     let (whole, rect) = (rect, screen(cx, rect));
     backdrop(painter, cx, rect, cx.m.u(ROUND), color);
     crate::ui::widgets::gear::sunk_rim(painter, cx, whole, cx.m.u(ROUND));
@@ -535,7 +556,7 @@ fn stack(
             }
         }
     }
-    if look() > 0 {
+    {
         let gap = cx.m.u(0.06);
         let keys = |x: f32| {
             let column =
@@ -547,20 +568,13 @@ fn stack(
                 column.with_min_y(column.top() + half + gap * 0.5),
             ]
         };
-        let [throw, list] = keys(all.right() - side + 2.0 * gap);
+        let [throw, back] = keys(all.left());
+        let [_, on] = keys(all.right() - side + 2.0 * gap);
         gear::seated(painter, cx, throw, false);
         die(painter, cx, throw.center(), gear::engraved(cx, 0.9), color);
-        gear::seated(painter, cx, list, false);
-        for k in 0..3 {
-            let y = list.center().y + (k as f32 - 1.0) * cx.m.u(0.19);
-            let at = Rect::from_center_size(pos2(list.center().x, y), vec2(cx.m.u(0.55), cx.m.t()));
-            painter.rect_filled(at, 0.0, gear::engraved(cx, 0.9));
-        }
-        if look() == 2 {
-            for (key, way) in keys(all.left()).into_iter().zip([-1.0, 1.0]) {
-                gear::seated(painter, cx, key, false);
-                arrow(painter, cx, key.center(), way, gear::engraved(cx, 0.9));
-            }
+        for (key, way) in [(back, -1.0), (on, 1.0)] {
+            gear::seated(painter, cx, key, false);
+            arrow(painter, cx, key.center(), way, gear::engraved(cx, 0.9));
         }
     }
     // The picture stands in what is left under the band.
@@ -1398,6 +1412,12 @@ fn swap_fields(
     state: &mut PanelState,
     _: Color32,
 ) -> Vec<usize> {
+    // The key right of the picture, over the one that steps on.
+    let (side, gap) = (cx.m.u(1.35), cx.m.u(0.06));
+    let rect = Rect::from_min_max(
+        pos2(rect.right() - side + 2.0 * gap, rect.top() + gap),
+        pos2(rect.right(), rect.center().y - gap * 0.5),
+    );
     let key = fields_id(module.instance_id);
     let mut set = ui.data(|d| d.get_temp::<usize>(key)).unwrap_or(0);
     let response = ui.interact(rect, id, Sense::click());
@@ -1407,11 +1427,11 @@ fn swap_fields(
         crate::haptics::fine(ui.ctx());
     }
     state.flags.insert(FIELDS, set);
-    let slot = rect.shrink(cx.m.t() * 0.5);
+    let slot = rect;
     gear::seated(ui.painter(), cx, slot, response.is_pointer_button_down_on());
     let word = ["VOICE", "TUNE"][set];
     let ink = gear::engraved(cx, 0.9);
-    gear::label(ui.painter(), cx, slot, Align2::CENTER_CENTER, word, 9, ink);
+    gear::label(ui.painter(), cx, slot, Align2::CENTER_CENTER, word, 8, ink);
     Vec::new()
 }
 
@@ -1598,6 +1618,10 @@ pub(in crate::panels) fn panel() -> Panel {
                 .picker()
                 .w(Size::Percent(100.0))
                 .h(Size::Percent(100.0)),
+            display(75)
+                .draw(swap_fields)
+                .w(Size::Percent(100.0))
+                .h(Size::Percent(100.0)),
             // Over the picture, so that a tap on an arrow does not open the browser.
             display(30)
                 .draw(arrows)
@@ -1618,10 +1642,6 @@ pub(in crate::panels) fn panel() -> Panel {
             slot(72, stack_field, w::STACK, Some(3.3), 1),
             slot(73, sub_field, w::SUB, None, 1),
             slot(74, drift_field, w::DRIFT, None, 1),
-            display(75)
-                .draw(swap_fields)
-                .w(Size::U(2.0))
-                .margins(0.05, 0.08, 0.05, 0.08),
         ])
         .h(Size::U(ROWS[0])),
         hstack([

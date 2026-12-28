@@ -392,6 +392,8 @@ fn the_sample_browser_is_written_as_pictures() {
         paths.push(path);
     }
     for (name, wide, at) in [
+        ("browser_light_start", false, None),
+        ("browser_light", false, Some(9)),
         ("browser_start", false, None),
         ("browser_folder", false, Some(9)),
         ("browser_wide", true, Some(1)),
@@ -401,6 +403,10 @@ fn the_sample_browser_is_written_as_pictures() {
             rig.screen = vec2(1880.0, 860.0);
         }
         song(&mut rig);
+        if name.contains("light") {
+            rig.app.settings.theme = 22;
+            rig.app.theme = rig.app.settings.theme();
+        }
         rig.app.theme.options.roomy_menus = true;
         rig.app.files = crate::project_files::ProjectFiles::on_disk(&user);
         rig.app.settings.favorite_folders = (["Garage Drums", "Vocals", "Bass one shots"].iter())
@@ -2422,9 +2428,9 @@ fn osc_card_look_held() {
 
 #[test]
 fn osc_card_look_voices() {
-    crate::panels::set_osc_look(4);
+    crate::panels::set_osc_look(2);
     TABLE.set(21);
-    osc_card("osc_look_voices", 9, &[[0.94, 0.7686]], None);
+    osc_card("osc_look_voices", 9, &[[0.95, 0.682]], None);
     crate::panels::set_osc_look(0);
 }
 
@@ -2454,11 +2460,58 @@ fn osc_card_attack() {
 }
 
 #[test]
-fn osc_card_look_tables() {
+fn osc_card_look_browser_30() {
     draft10(30, 9);
 }
 
 #[test]
-fn osc_card_look_presets() {
+fn osc_card_look_browser_31() {
     draft10(31, 9);
+}
+
+#[test]
+fn osc_card_look_browser_32() {
+    draft10(32, 9);
+}
+
+#[test]
+fn osc_card_look_browser_33() {
+    draft10(33, 9);
+}
+
+#[test]
+fn osc_card_look_browser_light() {
+    draft10(31, 22);
+}
+
+/// The preset's window in the head of other modules.
+#[test]
+fn osc_card_look_heads() {
+    shot("osc_look_heads", |r| {
+        r.app.settings.preferred_kbd_size = 0.0;
+        r.app.navigate(Nav::Open(Overlay::Rack(3)));
+    });
+}
+
+#[test]
+fn osc_card_look_light() {
+    crate::panels::set_osc_look(2);
+    TABLE.set(12);
+    osc_card("osc_look_light", 22, &[], None);
+    crate::panels::set_osc_look(0);
+}
+
+#[test]
+fn osc_card_look_browser_34() {
+    draft10(34, 9);
+}
+
+#[test]
+fn osc_card_look_browser_35() {
+    draft10(35, 9);
+}
+
+#[test]
+fn osc_card_look_browser_36() {
+    draft10(36, 9);
 }

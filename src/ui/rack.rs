@@ -3555,21 +3555,11 @@ impl RackPanel {
             11,
             color,
         );
-        let look = panels::osc_look();
-        if look > 0 {
-            preset_draft(ui, cx, look, [previous, preset_rect, next], &preset, ink);
-        }
+        preset_window(ui, cx, [previous, preset_rect, next], ink);
         // Honeydew change (#149, 0.5.5): a plugin module's too, over its plugin's presets.
         preset_button(ui, cx, preset_rect, &preset, widgets::gear::ink(cx, 0.85));
         // Issue #98 (Honeydew addition): ◀ and ▶ either side of the name step through its folder's presets.
         for (rect, label, by) in [(previous, "Previous preset", -1), (next, "Next preset", 1)] {
-            if look == 0 {
-                let tip = step_triangle(rect, m.u(1.0), by > 0).to_vec();
-                ui.painter().add(Shape::line(
-                    vec![tip[0], tip[2], tip[1]],
-                    Stroke::new(m.t() * 0.8, widgets::gear::ink(cx, 0.6)),
-                ));
-            }
             if ui
                 .interact(rect, base.with(label), Sense::click())
                 .clicked()
@@ -4605,9 +4595,8 @@ fn step_triangle(cell: Rect, u: f32, next: bool) -> [Pos2; 3] {
     }
 }
 
-/// The drafts of the preset's window (build 10): 1 a display between two keys in one trough, 2 a display with a rocker, 3
-/// one long key, 4 a display with the arrows in it.
-fn preset_draft(ui: &Ui, cx: &UiCtx, look: u8, at: [Rect; 3], _name: &str, ink: Color32) {
+/// The preset's window: a display with the arrows that step through them in it, in the channel's `ink`.
+fn preset_window(ui: &Ui, cx: &UiCtx, at: [Rect; 3], ink: Color32) {
     use widgets::gear;
     let (m, p) = (cx.m, ui.painter());
     let [left, name, right] = at;
@@ -4616,51 +4605,9 @@ fn preset_draft(ui: &Ui, cx: &UiCtx, look: u8, at: [Rect; 3], _name: &str, ink: 
         left.left()..=right.right(),
         mid - m.u(0.58)..=mid + m.u(0.58),
     );
-    let engraved = gear::engraved(cx, 0.9);
-    match look {
-        1 => {
-            gear::trough(p, cx, row);
-            let row = row.shrink(m.u(0.07));
-            for (key, way) in [
-                (row.with_max_x(name.left()), -1.0),
-                (row.with_min_x(name.right()), 1.0),
-            ] {
-                gear::seated(p, cx, key, false);
-                panels::arrow(p, cx, key.center(), way, engraved);
-            }
-        }
-        2 => {
-            gear::glass(p, cx, row.with_max_x(name.right() + m.u(0.05)), m.u(0.14));
-            let rocker = row.with_min_x(name.right() + m.u(0.12));
-            gear::seated(p, cx, rocker, false);
-            for (y, up) in [(-0.24, -1.0), (0.24, 1.0)] {
-                let (mid, reach) = (rocker.center() + eframe::egui::vec2(0.0, m.u(y)), m.u(0.17));
-                let line = vec![
-                    mid + eframe::egui::vec2(-reach, -up * reach * 0.5),
-                    mid + eframe::egui::vec2(0.0, up * reach * 0.5),
-                    mid + eframe::egui::vec2(reach, -up * reach * 0.5),
-                ];
-                p.add(Shape::line(line, Stroke::new(m.t() * 1.2, engraved)));
-            }
-        }
-        3 => {
-            gear::seated(p, cx, row, false);
-            for x in [name.left(), name.right()] {
-                p.vline(
-                    x,
-                    row.y_range(),
-                    Stroke::new(m.t() * 0.6, Color32::from_black_alpha(110)),
-                );
-            }
-            panels::arrow(p, cx, row.with_max_x(name.left()).center(), -1.0, engraved);
-            panels::arrow(p, cx, row.with_min_x(name.right()).center(), 1.0, engraved);
-        }
-        _ => {
-            gear::glass(p, cx, row, m.u(0.14));
-            panels::arrow(p, cx, row.with_max_x(name.left()).center(), -1.0, ink);
-            panels::arrow(p, cx, row.with_min_x(name.right()).center(), 1.0, ink);
-        }
-    }
+    gear::glass(p, cx, row, m.u(0.14));
+    panels::arrow(p, cx, row.with_max_x(name.left()).center(), -1.0, ink);
+    panels::arrow(p, cx, row.with_min_x(name.right()).center(), 1.0, ink);
 }
 
 fn text_width(ui: &Ui, text: &str, font: FontId) -> f32 {
