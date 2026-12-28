@@ -8,7 +8,7 @@
 use eframe::egui::{Align2, Color32, Id, Painter, Pos2, Rect, Stroke, Ui, pos2, vec2};
 
 use super::tools::slice_level;
-use super::{AudioEditor, LANES, Peaks, Wave};
+use super::{AudioEditor, FLIP, LANES, Peaks, Wave};
 use crate::metrics::Metrics;
 use crate::sample_cache::Waveform;
 use crate::song::PPQ;
@@ -25,7 +25,7 @@ use honeydew_audio::clip_edit::ClipEdit;
 
 /// The height the editor opens at with its block, in U: the ruler, a good stretch of sound and the whole page.
 pub(crate) const BLOCK_FIT: f32 = 20.0;
-const TABS: [&str; 3] = ["CLIP", "WARP", "SLICE"];
+const TABS: [&str; 4] = ["CLIP", "WARP", "SLICE", "FLIP"];
 /// The first of [`LANES`] that is a page.
 const PAGES: usize = 3;
 /// How far apart the bars of the sound stand, in U: some 170 of them across a phone.
@@ -64,6 +64,7 @@ impl AudioEditor {
                 1 => "1 marker".to_owned(),
                 n => format!("{n} markers"),
             },
+            Page::Slice(s) if self.lane == FLIP => self.flip_says(s.count),
             Page::Slice(s) => match (self.tools.picked, s.count) {
                 (Some(i), n) if s.picked.is_some() => format!("Slice {} of {n}", i + 1),
                 (_, 1) => "1 slice".to_owned(),
@@ -77,7 +78,7 @@ impl AudioEditor {
             Page::Warp(w) => w.mode,
             _ => self.mode.unwrap_or(row.mode),
         };
-        let field = (!self.desk.side).then(|| Key::of("MODE", mode.name()));
+        let field = (!self.desk.side && self.lane != FLIP).then(|| Key::of("MODE", mode.name()));
         let at = (id.with("block"), split);
         if (self.block).tabs_with(ui, cx, at, &TABS, (&label, field), ink) {
             self.desk.asked = Some(RowAction::Tap(Ctl::Mode));
@@ -93,7 +94,10 @@ impl AudioEditor {
         };
         let outer = ui.clip_rect();
         ui.set_clip_rect(outer.intersect(rect));
-        self.page(ui, cx, (id, rect), row, ink);
+        match row.page {
+            Page::Slice(s) if self.lane == FLIP => self.flip_page(ui, cx, (id, rect), s, ink),
+            _ => self.page(ui, cx, (id, rect), row, ink),
+        }
         ui.set_clip_rect(outer);
     }
 
@@ -327,11 +331,7 @@ impl AudioEditor {
         ];
         if matches!(row.page, Page::Slice(_)) {
             items.push(PopupItem::header(1, 0, "All slices"));
-            let all = [
-                (Ctl::Dice, "Shuffle"),
-                (Ctl::ToClips, "To clips"),
-                (Ctl::Reset, "Reset"),
-            ];
+            let all = [(Ctl::ToClips, "To clips"), (Ctl::Reset, "Reset")];
             for (k, (ctl, name)) in all.into_iter().enumerate() {
                 items.push(PopupItem {
                     disabled: !row.button(ctl).2,
@@ -515,4 +515,4 @@ pub(super) fn bubble(painter: &Painter, cx: &UiCtx, f: &Frame, at: Pos2, lane: u
     );
 }
 
-const _: () = assert!(LANES.len() == PAGES + 2);
+const _: () = assert!(LANES.len() == PAGES + 3);

@@ -351,6 +351,18 @@ impl HoneydewApp {
                 let seconds = end * 60.0 / self.song.tempo_bpm;
                 tools.audition = (seconds <= DICE_PLAY_S).then_some((0.0, 1.0));
             }
+            Ctl::Flip | Ctl::FlipAgain | Ctl::Take(_) => {
+                match ctl {
+                    Ctl::Flip => tools.flips.roll(&mut edit, seed),
+                    Ctl::Take(k) if tools.flips.pick(&mut edit, k.into()) => {}
+                    Ctl::FlipAgain if tools.flips.again(&mut edit) => {}
+                    _ => return,
+                }
+                tools.picked = None;
+                let seconds = end * 60.0 / self.song.tempo_bpm;
+                tools.audition = (seconds <= DICE_PLAY_S).then_some((0.0, 1.0));
+            }
+            Ctl::Keep => return tools.flips.keep(),
             Ctl::Reset => {
                 edit.slices.clear();
                 tools.picked = None;

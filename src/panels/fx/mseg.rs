@@ -506,10 +506,8 @@ fn editor(
         } else {
             text.gamma_multiply(0.35)
         };
-        if k == page {
-            let key = cell.shrink2(vec2(0.1 * u, 0.04 * u));
-            gear::raised(ui.painter(), cx, key, Some(tint));
-        }
+        let key = cell.shrink2(vec2(0.1 * u, 0.04 * u));
+        gear::key_cap(ui.painter(), cx, key, (k == page).then_some(tint), false);
         ui.painter().text(
             cell.center(),
             eframe::egui::Align2::CENTER_CENTER,

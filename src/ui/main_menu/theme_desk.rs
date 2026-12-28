@@ -561,11 +561,8 @@ fn samples(
 ) -> Option<usize> {
     let m = cx.m;
     let mut picked = None;
-    for (k, cell) in (page
-        .cells(names.len(), SAMPLE + NAME, names.len())
-        .into_iter())
-    .enumerate()
-    {
+    let across = if names.len() > 5 { 3 } else { names.len() };
+    for (k, cell) in (page.cells(across, SAMPLE + NAME, names.len()).into_iter()).enumerate() {
         let (window, name) = cell.split_top_bottom_at_y(cell.top() + m.u(SAMPLE));
         let touch = focus::interact(ui, cell, id.with(k), Sense::click());
         crate::haptics::pressed(ui.ctx(), &touch, crate::haptics::Kind::Detent);
@@ -877,8 +874,30 @@ fn controls_page(ui: &mut Ui, cx: &UiCtx, id: Id, page: &mut Page, look: &mut Lo
         (look.caps, look.caps_tone) = (Cap::ALL[k], None);
     }
     page.heading(ui, cx, "KEYS THAT ARE ON");
-    let all = labelled(Keys::ALL, Keys::label);
-    choose(ui, cx, id.with("keys"), page, &all, &mut look.keys);
+    let own: Vec<Theme> = (Keys::ALL.iter()).map(|&s| with(&|l| l.keys = s)).collect();
+    let names: Vec<&str> = Keys::ALL.iter().map(|s| s.label()).collect();
+    let now = Keys::ALL.iter().position(|s| *s == look.keys);
+    // One key off and one on, side by side.
+    if let Some(k) = samples(
+        ui,
+        cx,
+        id.with("keys"),
+        page,
+        &names,
+        now,
+        |painter, r, k| {
+            let cx = UiCtx { theme: &own[k], m };
+            for (n, key) in gear::key_rects(r, &[1.0; 2]).into_iter().enumerate() {
+                let lit = (n == 1).then_some(light);
+                gear::key_cap(painter, &cx, key.shrink(m.u(0.06)), lit, false);
+                let ink = gear::key_ink(&cx, lit, 0.7);
+                let mid = Align2::CENTER_CENTER;
+                gear::label(painter, &cx, key, mid, ["OFF", "ON"][n], 8, ink);
+            }
+        },
+    ) {
+        look.keys = Keys::ALL[k];
+    }
     page.heading(ui, cx, "KEYBOARD");
     let names = PIANOS.map(Piano::label);
     let now = PIANOS.iter().position(|p| *p == look.piano);
@@ -979,10 +998,8 @@ fn colours_page(ui: &mut Ui, cx: &UiCtx, id: Id, page: &mut Page, look: &mut Loo
         crate::haptics::pressed(ui.ctx(), &touch, crate::haptics::Kind::Detent);
         let on = look.palette == palette;
         gear::glass(ui.painter(), cx, row, m.u(0.22));
-        if on || touch.is_pointer_button_down_on() {
-            let face = row.shrink(m.u(0.07));
-            gear::raised(ui.painter(), cx, face, on.then_some(gear::light(cx)));
-        }
+        let (face, down) = (row.shrink(m.u(0.07)), touch.is_pointer_button_down_on());
+        gear::key_cap(ui.painter(), cx, face, on.then_some(gear::light(cx)), down);
         let word = row.with_min_x(row.left() + m.u(0.5));
         let ink = gear::key_ink(cx, on.then_some(gear::light(cx)), 0.75);
         gear::label(
@@ -1092,9 +1109,8 @@ fn device(
     gear::glass(painter, &own, low, m.u(0.14));
     let tints = [None, Some(Tint::Red), Some(Tint::Ochre), Some(Tint::Sky)];
     for (k, key) in gear::key_rects(low, &[1.0; 4]).into_iter().enumerate() {
-        if k == 0 {
-            gear::raised(painter, &own, key.shrink(m.u(0.06)), Some(light));
-        }
+        let cap = key.shrink(m.u(0.06));
+        gear::key_cap(painter, &own, cap, (k == 0).then_some(light), false);
         let color = tints[k].map_or(light, |t| gear::tint(&own, t));
         let mark = Rect::from_center_size(key.center(), vec2(m.u(0.42), m.u(0.14)));
         painter.rect_filled(mark, m.u(0.05), color);
@@ -1120,9 +1136,8 @@ fn font_key(ui: &mut Ui, cx: &UiCtx, id: Id, cell: Rect, n: usize, on: bool) -> 
     crate::haptics::pressed(ui.ctx(), &touch, crate::haptics::Kind::Detent);
     let light = on.then_some(gear::light(cx));
     let face = cell.shrink(m.u(0.07));
-    if on || touch.is_pointer_button_down_on() {
-        gear::raised(ui.painter(), cx, face, light);
-    }
+    let down = touch.is_pointer_button_down_on();
+    gear::key_cap(ui.painter(), cx, face, light, down);
     let family = crate::fonts::family(ui.ctx(), n);
     let (up, low) = face
         .shrink2(vec2(0.0, m.u(0.22)))
@@ -1200,9 +1215,8 @@ fn classic_row(ui: &mut Ui, cx: &UiCtx, id: Id, row: Rect, theme: &Theme, on: bo
     let touch = focus::interact(ui, row, id, Sense::click());
     gear::glass(ui.painter(), cx, row, m.u(0.2));
     let light = on.then_some(gear::light(cx));
-    if on || touch.is_pointer_button_down_on() {
-        gear::raised(ui.painter(), cx, row.shrink(m.u(0.07)), light);
-    }
+    let down = touch.is_pointer_button_down_on();
+    gear::key_cap(ui.painter(), cx, row.shrink(m.u(0.07)), light, down);
     let c = &theme.colors;
     for (k, color) in [c.background, c.module_fill, c.accent]
         .into_iter()

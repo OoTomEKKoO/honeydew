@@ -90,6 +90,7 @@ use honeydew_audio::clip_edit::{ClipEdit, WarpMode};
 
 pub(crate) mod deck;
 mod fine;
+mod flip;
 mod rows;
 pub mod tools;
 
@@ -100,7 +101,9 @@ pub const SLICE_FADE_TICKS: u32 = 2;
 
 /// The lane list, top to bottom: lane i of the first [`ENVELOPES`] edits the clip's envelope key ±(i + 1), the last two are
 /// the pages of [`tools`].
-pub const LANES: [&str; 5] = ["VOL", "PAN", "SPEED", "WARP", "SLICE"];
+pub const LANES: [&str; 6] = ["VOL", "PAN", "SPEED", "WARP", "SLICE", "FLIP"];
+/// The last of them: `FLIP` ([`flip`]), on the slices too, which only the app's look has.
+pub(crate) const FLIP: usize = 5;
 const ENVELOPES: usize = 3;
 /// Beat marks are never closer than this, in U.
 pub const MARK_GAP: f32 = 2.4;
@@ -746,7 +749,8 @@ impl AudioEditor {
         // 1: the background (the ruler's rect too), and the lane list on `menuFill`.
         let painter = ui.painter_at(rect);
         painter.rect_filled(rect, 0.0, c.background.to_color32());
-        let mut lane = self.lane.min(LANES.len() - 1);
+        let most = if split.is_some() { FLIP } else { FLIP - 1 };
+        let mut lane = self.lane.min(most);
         if let Some(split) = split {
             painter.rect_filled(rect, 0.0, widgets::gear::shade(cx, -0.42));
             self.lane = lane;
@@ -755,7 +759,7 @@ impl AudioEditor {
             self.deck(ui, cx, id, split, ink);
         } else {
             painter.rect_filled(f.column, 0.0, c.menu_fill.to_color32());
-            let list = ItemList::new(id.with("lanes"), f.column, &LANES, Bar::Right, ink);
+            let list = ItemList::new(id.with("lanes"), f.column, &LANES[..FLIP], Bar::Right, ink);
             item_list_index(ui, cx, &list, &mut lane);
             self.lane = lane;
         }
@@ -926,6 +930,11 @@ impl AudioEditor {
             if let (Some(source), Some(slot), Some(wave)) = (source, slot, wave) {
                 self.tools.follow(at, tool, &source.data, ui.ctx());
                 let mut edit = self.tools.plan(slot, tool, wave.end());
+                self.tools.flipping = self.lane == FLIP;
+                if tool == Tool::Slice {
+                    let cut = (slot.file.edit.as_ref()).is_some_and(|e| !e.slices.is_empty());
+                    self.tools.flips.follow(at, &edit, cut, &source.data);
+                }
                 let scale = Scale::new(axis, wave).with(row_h, tempo);
                 let place = (scale.with_cuts(cuts_h), &f);
                 let scroller = &mut self.scroller;

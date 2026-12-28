@@ -140,9 +140,8 @@ impl SidePanel {
             let id = chrome.id.with(label.to_lowercase());
             let response = focus::interact(ui, key, id, Sense::click());
             let face = key.shrink(m.u(0.07));
-            if on || enabled && response.is_pointer_button_down_on() {
-                gear::raised(&painter, cx, face, on.then_some(gear::light(cx)));
-            }
+            let down = enabled && response.is_pointer_button_down_on();
+            gear::key_cap(&painter, cx, face, on.then_some(gear::light(cx)), down);
             let ink = match (enabled, on) {
                 (false, _) => gear::ink(cx, 0.9 * DISABLED_ALPHA),
                 (true, false) => gear::ink(cx, 0.8),

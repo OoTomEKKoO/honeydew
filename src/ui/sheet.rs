@@ -101,6 +101,11 @@ pub(crate) fn plate(
     stand(ctx, id, cx, (head, Some(bottom)), body_h, body)
 }
 
+/// Where the app writes how often the user went to another view.
+pub(crate) fn moves_id() -> Id {
+    Id::new("moves between views")
+}
+
 fn stand(
     ctx: &Context,
     id: Id,
@@ -112,8 +117,18 @@ fn stand(
     let m = cx.m;
     let mut screen = ctx.content_rect();
     screen.max.y = bottom.unwrap_or(screen.max.y);
+    // It belongs to the view it was opened in, and goes with it.
+    let (opened, now) = (
+        id.with("moves"),
+        ctx.data(|d| d.get_temp::<u64>(moves_id())),
+    );
+    if popup::just_opened(ctx, id) {
+        ctx.data_mut(|d| d.insert_temp(opened, now));
+    }
+    let left = ctx.data(|d| d.get_temp::<Option<u64>>(opened)) != Some(now);
     let backdrop = popup::backdrop(ctx, id);
-    let mut close = crate::ui::close_pressed(ctx)
+    let mut close = left
+        || crate::ui::close_pressed(ctx)
         || backdrop.clicked()
         || backdrop.secondary_clicked()
         || backdrop.middle_clicked();

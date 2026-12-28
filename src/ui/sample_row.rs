@@ -95,6 +95,11 @@ pub enum Ctl {
     SliceMute,
     Split,
     Join,
+    // FLIP ([`crate::ui::audio_editor`]): a new take, the one there as its knobs stand now, take `k`, and `KEEP`.
+    Flip,
+    FlipAgain,
+    Take(u8),
+    Keep,
     SliceGain,
     SlicePitch,
     SliceRepeat,

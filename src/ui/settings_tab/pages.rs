@@ -1179,9 +1179,8 @@ pub(crate) fn rail_of(
         crate::haptics::pressed(ui.ctx(), &response, crate::haptics::Kind::Detent);
         let on = value == now;
         let face = key.shrink(m.u(0.07));
-        if on || response.is_pointer_button_down_on() {
-            gear::raised(ui.painter(), cx, face, on.then_some(gear::light(cx)));
-        }
+        let down = response.is_pointer_button_down_on();
+        gear::key_cap(ui.painter(), cx, face, on.then_some(gear::light(cx)), down);
         let ink = gear::key_ink(cx, on.then_some(gear::light(cx)), 0.68);
         let room = face.shrink2(vec2(m.u(0.08), 0.0));
         gear::label(ui.painter(), cx, room, Align2::CENTER_CENTER, name, 9, ink);

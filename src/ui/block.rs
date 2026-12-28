@@ -392,10 +392,8 @@ pub(crate) fn key(
     }
     let down = response.is_pointer_button_down_on();
     let light = key.on.then_some(ink);
-    if key.on || down {
-        gear::raised(painter, cx, rect.shrink(m.u(0.06)), light);
-    } else if !key.list {
-        gear::rest(painter, cx, rect.shrink(m.u(0.06)));
+    if key.on || down || !key.list {
+        gear::key_cap(painter, cx, rect.shrink(m.u(0.06)), light, down);
     }
     let strength: f32 = match (key.disabled, key.on || down) {
         (true, _) => 0.25,

@@ -145,7 +145,7 @@ fn audio(lane: usize, name: &str) -> Rig {
     let tabs = rig.ctx.read_response(desk("block", "tabs"));
     let tabs = tabs.expect("the tabs").rect;
     let tab = lane.saturating_sub(2) as f32;
-    rig.click(tabs.left_center() + vec2(tabs.width() * (2.0 * tab + 1.0) / 6.0, 0.0));
+    rig.click(tabs.left_center() + vec2(tabs.width() * (2.0 * tab + 1.0) / 8.0, 0.0));
     frames(&mut rig, 30);
     picture(&mut rig, name);
     frames(&mut rig, 3);
@@ -186,6 +186,15 @@ fn a_clip_shows_whole_whenever_its_editor_comes_back() {
 
 fn desk(row: &str, name: &str) -> egui::Id {
     egui::Id::new("audio_editor").with(row).with(name)
+}
+
+fn press(pos: egui::Pos2, pressed: bool) -> egui::Event {
+    egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    }
 }
 
 fn slot(rig: &Rig) -> &crate::song::SamplerSlot {
@@ -547,73 +556,122 @@ fn a_cut_is_moved_a_fade_held_and_a_repeats_part_slid_with_a_finger() {
     assert!(edit(&rig).slices[5].part > part + 0.05);
 }
 
-/// The looks a key that is on could have ([`crate::ui::widgets::gear::ON`]), in the rack, the notes, a sound and the drums.
-fn looks_of_keys(n: u8) {
-    crate::ui::widgets::gear::ON.set(n);
+/// A song's screen with keys on and off, the notes' block, the rack and the drums, in one look of the keys.
+fn looks_of_keys(keys: crate::theme::look::Keys, theme: u32) {
     let mut rig = roll(1);
+    let all = crate::theme::look::finished();
+    let mut look = all.into_iter().find(|t| t.0 == theme).unwrap().3;
+    look.keys = keys;
+    rig.app.theme = crate::theme::Theme::solid(9, "Graphite", look);
     rig.app.song.channels[1].params.0[2] = 1.0;
     rig.app.song.channels[3].params.0[3] = 1.0;
     rig.app.song.play_loop = Some((0, 1024));
     rig.app.main_screen.column = (1.0, 1.0);
     frames(&mut rig, 6);
-    picture(&mut rig, &format!("look_keys_{n}_roll"));
-    rig.app.navigate(Nav::Toggle(Overlay::Rack(2)));
-    frames(&mut rig, 30);
-    picture(&mut rig, &format!("look_keys_{n}_rack"));
+    let name = format!("look_keys_{keys:?}_{theme}").to_lowercase();
+    picture(&mut rig, &format!("{name}_roll"));
     rig.app.navigate(Nav::Edit(1));
     frames(&mut rig, 30);
-    picture(&mut rig, &format!("look_keys_{n}_drums"));
+    picture(&mut rig, &format!("{name}_drums"));
 }
 
 #[test]
-fn keys_that_are_on_are_pictures_0() {
-    looks_of_keys(0);
+fn inverted_keys_are_pictures() {
+    use crate::theme::look::Keys;
+    looks_of_keys(Keys::Inverted, 9);
+    looks_of_keys(Keys::Inverted, 22);
 }
 
 #[test]
-fn keys_that_are_on_are_pictures_1() {
-    looks_of_keys(1);
+fn the_other_looks_of_keys_are_pictures() {
+    use crate::theme::look::Keys;
+    looks_of_keys(Keys::Raised, 9);
+    looks_of_keys(Keys::LitEdge, 9);
 }
 
+/// `FLIP`: every tap a new take of the loop, the takes stay to compare, the one that plays tapped brings back what was
+/// there, `KEEP` goes on from it, and a held slice stays as it is.
 #[test]
-fn keys_that_are_on_are_pictures_2() {
-    looks_of_keys(2);
-}
-
-#[test]
-fn keys_that_are_on_are_pictures_3() {
-    looks_of_keys(3);
-}
-
-#[test]
-fn keys_that_are_on_are_pictures_4() {
-    looks_of_keys(4);
-}
-
-#[test]
-fn keys_that_are_on_are_pictures_5() {
-    looks_of_keys(5);
-}
-
-/// The draft of the page that flips a loop.
-#[test]
-fn the_draft_of_flip_is_a_picture() {
-    let mut rig = audio(4, "app_audio_flip_before");
-    // The cuts are the song's once one of them was touched.
-    rig.app.slots.audio_editor.editor.tools.picked = Some(5);
-    frames(&mut rig, 3);
-    rig.click_id(desk("slice foot", "M"));
-    frames(&mut rig, 3);
-    rig.app.slots.audio_editor.editor.tools.picked = None;
-    let file = &mut rig.app.song.channels[1].lanes[0].clips[0].file;
-    let edit = file
-        .sample
-        .as_deref_mut()
-        .and_then(|s| s.file.edit.as_mut());
-    crate::song::clip_ops::dice(edit.expect("cut"), 5);
-    rig.app.song_edited(SongEdit::Final, 1);
-    crate::ui::capture_draft::DRAFT.set(24);
+fn flip_makes_takes_of_a_loop() {
+    let mut rig = audio(5, "app_audio_flip_first");
+    let key = |name: &'static str| {
+        egui::Id::new("audio_editor")
+            .with("flip")
+            .with(name)
+            .with(name)
+    };
+    let take = |k: usize| egui::Id::new("audio_editor").with("flip").with(("take", k));
+    let slices = |rig: &Rig| {
+        let edit = slot(rig).file.edit.as_deref();
+        edit.map_or(Vec::new(), |e| e.slices.clone())
+    };
+    assert!(slices(&rig).is_empty());
+    rig.click_id(key("FLIP"));
     frames(&mut rig, 6);
-    picture(&mut rig, "draft_flip");
-    crate::ui::capture_draft::DRAFT.set(0);
+    let first = slices(&rig);
+    assert!(first.len() > 4);
+    let grid = rig
+        .ctx
+        .read_response(egui::Id::new("audio_editor").with("grid"));
+    let grid = grid.expect("the sound").rect;
+    let at = pos2(grid.left() + 0.2 * grid.width(), grid.center().y);
+    rig.frame(vec![egui::Event::PointerMoved(at), press(at, true)]);
+    frames(&mut rig, 40);
+    rig.frame(vec![press(at, false)]);
+    frames(&mut rig, 6);
+    assert_eq!(
+        slices(&rig),
+        first,
+        "a held slice is locked and nothing else"
+    );
+    for _ in 0..3 {
+        rig.click_id(key("FLIP"));
+        frames(&mut rig, 6);
+    }
+    let last = slices(&rig);
+    assert_ne!(last, first);
+    picture(&mut rig, "app_audio_flip");
+    // Back to the first take, then to the loop as it was.
+    rig.click_id(take(0));
+    frames(&mut rig, 6);
+    assert_eq!(slices(&rig), first);
+    rig.click_id(take(0));
+    frames(&mut rig, 6);
+    assert!(slices(&rig).is_empty());
+    rig.click_id(take(3));
+    frames(&mut rig, 6);
+    assert_eq!(slices(&rig), last);
+    rig.click_id(key("KEEP"));
+    frames(&mut rig, 6);
+    assert_eq!(slices(&rig), last);
+    assert!(
+        rig.ctx.read_response(take(0)).is_none(),
+        "the wells are free"
+    );
+}
+
+/// The field over the heads: LOOP takes the loop away and brings it back, the position opens a list of places, and a menu
+/// goes with the view it was opened in.
+#[test]
+fn the_head_field_jumps_and_loops() {
+    let mut rig = roll(1);
+    let id = |name: &'static str| egui::Id::new(("head field", name));
+    rig.app.song.play_loop = Some((512, 1024));
+    rig.app.navigate(Nav::Show(View::Playlist));
+    frames(&mut rig, 4);
+    rig.click_id(id("Loop"));
+    frames(&mut rig, 2);
+    assert_eq!(rig.app.song.play_loop, None);
+    rig.click_id(id("Loop"));
+    frames(&mut rig, 2);
+    assert_eq!(rig.app.song.play_loop, Some((512, 1024)));
+
+    rig.click_id(id("Position"));
+    frames(&mut rig, 20);
+    let backdrop = egui::Id::new("places").with("backdrop");
+    picture(&mut rig, "places");
+    assert!(rig.ctx.read_response(backdrop).is_some());
+    rig.app.navigate(Nav::Edit(1));
+    frames(&mut rig, 4);
+    assert!(rig.ctx.read_response(backdrop).is_none());
 }

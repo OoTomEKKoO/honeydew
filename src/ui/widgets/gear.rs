@@ -1639,35 +1639,33 @@ pub fn paint_key(
     let inset = vec2(m.u(0.08), (rect.height() - m.u(1.7)).max(m.u(0.1)) / 2.0);
     let seat = rect.shrink2(inset);
     glass(painter, cx, seat, m.u(0.22));
-    if on {
-        raised(painter, cx, seat.shrink(m.u(0.06)), Some(light));
-    } else {
-        rest(painter, cx, seat.shrink(m.u(0.06)));
-    }
+    let cap = seat.shrink(m.u(0.06));
+    key_cap(painter, cx, cap, on.then_some(light), false);
     let color = key_ink(cx, on.then_some(light), 0.62);
     let room = seat.shrink2(vec2(m.u(0.1), 0.0));
     label(painter, cx, room, Align2::CENTER_CENTER, text, pts, color);
 }
 
-#[cfg(test)]
-thread_local! {
-    /// The look of a key that is on, for the pictures the owner chooses from: 0 as it is, 1 off and on change places, 2 a
-    /// light under the word, 3 a cap of the housing's own metal, 4 a cap in the light's colour, 5 the light on
-    /// that metal cap.
-    pub(crate) static ON: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
+/// How a key shows that it is on in the theme of now; the classic themes keep the bright cap.
+fn keys(cx: &UiCtx) -> Keys {
+    cx.theme.skin.map_or(Keys::Raised, |s| s.keys)
 }
 
-fn on_look() -> u8 {
-    #[cfg(test)]
-    return ON.get();
-    #[cfg(not(test))]
-    0
-}
-
-/// A key at rest in its trough: flat, or standing out where that is what off looks like.
-pub(crate) fn rest(painter: &Painter, cx: &UiCtx, r: Rect) {
-    if on_look() == 1 {
+/// A key at rest in its trough: flat, or a cap of metal where on is pressed in ([`Keys::Inverted`]).
+pub fn rest(painter: &Painter, cx: &UiCtx, r: Rect) {
+    if keys(cx) == Keys::Inverted {
         raised(painter, cx, r, None);
+    }
+}
+
+/// A key in its trough: `on` in its light, under a finger (`down`), or at [`rest`].
+pub fn key_cap(painter: &Painter, cx: &UiCtx, r: Rect, on: Option<Color32>, down: bool) {
+    match (on, down) {
+        (Some(_), _) => raised(painter, cx, r, on),
+        // What stands out already is pushed in, what lies flat comes up to the finger.
+        (None, true) if keys(cx) == Keys::Inverted => seated(painter, cx, r, true),
+        (None, true) => raised(painter, cx, r, None),
+        (None, false) => rest(painter, cx, r),
     }
 }
 
@@ -1683,27 +1681,19 @@ pub fn raised(painter: &Painter, cx: &UiCtx, r: Rect, light: Option<Color32>) {
         risen(painter, cx, r, round);
         return;
     };
-    match on_look() {
-        // Pressed in: the dark of the trough, and the word in its light.
-        1 => return,
-        look @ (2 | 5) => {
-            if look == 5 {
-                front(painter, cx, r, round);
-                risen(painter, cx, r, round);
-            }
-            let w = (0.42 * r.width()).min(m.u(1.1));
-            let at = pos2(r.center().x, r.bottom() - m.u(0.13));
-            let line = Rect::from_center_size(at, vec2(w, m.u(0.075)));
-            painter.rect_filled(line.expand(0.5 * m.t()), m.u(0.05), shade(cx, -0.9));
-            painter.rect_filled(line, m.u(0.04), light);
+    match keys(cx) {
+        Keys::Raised => {}
+        // Pressed in: the dark of a trough.
+        Keys::Inverted => {
+            slab(painter, r, round, shade(cx, -0.5), shade(cx, -0.36));
             return;
         }
-        3 => {
+        Keys::Dark => {
             front(painter, cx, r, round);
             risen(painter, cx, r, round);
             return;
         }
-        4 => {
+        Keys::Color => {
             let dark = Color32::from_black_alpha(150);
             painter.rect_filled(r.expand(0.5 * m.t()), round + 0.5 * m.t(), dark);
             let (up, low) = (
@@ -1714,22 +1704,17 @@ pub fn raised(painter: &Painter, cx: &UiCtx, r: Rect, light: Option<Color32>) {
             risen(painter, cx, r, round);
             return;
         }
-        _ => {}
-    }
-    match cx.theme.skin.map_or(Keys::Raised, |s| s.keys) {
-        Keys::Raised => {}
         // Flat glass: the word alone is lit, or a line under it.
         Keys::LitText => {
             painter.rect_filled(r, round, light.gamma_multiply(0.07));
             return;
         }
         Keys::LitEdge => {
-            slab(painter, r, round, shade(cx, -0.25), shade(cx, -0.36));
-            let line = Rect::from_min_max(
-                pos2(r.left() + round, r.bottom() - m.u(0.09)),
-                pos2(r.right() - round, r.bottom() - m.u(0.02)),
-            );
-            painter.rect_filled(line, m.u(0.03), light);
+            let w = (0.42 * r.width()).min(m.u(1.1));
+            let at = pos2(r.center().x, r.bottom() - m.u(0.13));
+            let line = Rect::from_center_size(at, vec2(w, m.u(0.075)));
+            painter.rect_filled(line.expand(0.5 * m.t()), m.u(0.05), shade(cx, -0.9));
+            painter.rect_filled(line, m.u(0.04), light);
             return;
         }
     }
@@ -1840,8 +1825,8 @@ pub fn key_ink(cx: &UiCtx, light: Option<Color32>, strength: f32) -> Color32 {
     let Some(light) = light else {
         return ink(cx, strength);
     };
-    if on_look() == 4 {
-        return shade(cx, -0.7);
+    if keys(cx) == Keys::Color {
+        return Color32::from_gray(18);
     }
     // On a cap of light metal the word is darker than its light.
     let solid = cx
@@ -1867,9 +1852,12 @@ pub fn key_face(
     let id = response.id.with("lit");
     let lit = ui.ctx().animate_bool_with_time(id, on, 0.12);
     let down = response.is_pointer_button_down_on();
+    if keys(cx) == Keys::Inverted {
+        let face = slot.shrink(m.u(0.05));
+        return key_cap(ui.painter(), cx, face, on.then_some(light), down);
+    }
     let up = if down { 1.0 } else { lit };
     if up <= 0.0 {
-        rest(ui.painter(), cx, slot.shrink(m.u(0.05)));
         return;
     }
     let mut painter = ui.painter().clone();
@@ -1919,11 +1907,7 @@ pub fn switch_key(
     glass(painter, cx, face, m.u(0.18));
     let key = face.shrink(m.u(0.05));
     let light = on.then_some(light);
-    if on || primary_down_on(ui, &response) {
-        raised(painter, cx, key, light);
-    } else {
-        rest(painter, cx, key);
-    }
+    key_cap(painter, cx, key, light, primary_down_on(ui, &response));
     let color = key_ink(cx, light, 0.62);
     label(painter, cx, key, Align2::CENTER_CENTER, text, 8, color);
     response
@@ -2300,10 +2284,9 @@ pub(super) fn paint_list(
             (cell.width() * 0.04).min(m.u(0.11)),
             (cell.height() * 0.08).min(m.u(0.11)),
         ));
-        if on || pressed == Some(i) {
-            raised(painter, cx, r, on.then_some(light));
-        } else if !headers.contains(&i) {
-            rest(painter, cx, r);
+        if !headers.contains(&i) {
+            let lit = on.then_some(light);
+            key_cap(painter, cx, r, lit, pressed == Some(i));
         }
         let room = r.shrink2(vec2(m.u(0.08), 0.0));
         let strength = if headers.contains(&i) { 1.0 } else { 0.6 };
@@ -2396,11 +2379,7 @@ pub fn rail(ui: &mut Ui, cx: &UiCtx, id: Id, rect: Rect, keys: &[Key]) -> RailTo
     for (k, (key, r)) in keys.iter().zip(&rects).enumerate() {
         let r = r.shrink(m.u(0.07));
         let pressed = down == Some(k);
-        if key.on.is_some() || pressed {
-            raised(painter, cx, r, key.on);
-        } else {
-            rest(painter, cx, r);
-        }
+        key_cap(painter, cx, r, key.on, pressed);
         if let Some(face) = key.face {
             face(ui, r, key_ink(cx, key.on, 0.95));
         } else {

@@ -809,10 +809,8 @@ fn play_key(
     let key = ui.interact(rect, id, Sense::click());
     crate::haptics::pressed(ui.ctx(), &key, crate::haptics::Kind::Play);
     gear::glass(ui.painter(), cx, rect, cx.m.u(0.2));
-    if playing || key.is_pointer_button_down_on() {
-        let face = rect.shrink(cx.m.u(0.05));
-        gear::raised(ui.painter(), cx, face, playing.then_some(ink));
-    }
+    let (face, down) = (rect.shrink(cx.m.u(0.05)), key.is_pointer_button_down_on());
+    gear::key_cap(ui.painter(), cx, face, playing.then_some(ink), down);
     let icon = if playing { IconId::Stop } else { IconId::Play };
     let text = gear::key_ink(cx, playing.then_some(ink), 0.95);
     icons::draw_icon(ui.painter(), rect, icon, text, 0.7, cx.m);

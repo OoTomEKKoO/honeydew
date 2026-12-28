@@ -197,9 +197,8 @@ impl SidePanel {
             let Some(&i) = keys.get(n) else {
                 let response = focus::interact(ui, cell, id.with("close"), Sense::click());
                 let face = cell.shrink(m.u(0.07));
-                if response.is_pointer_button_down_on() {
-                    gear::raised(&painter, cx, face, None);
-                }
+                let down = response.is_pointer_button_down_on();
+                gear::key_cap(&painter, cx, face, None, down);
                 sign(&painter, m, face.center(), Sign::Down, gear::ink(cx, 0.9));
                 if response.clicked() {
                     crate::haptics::strong(ui.ctx());
@@ -215,9 +214,8 @@ impl SidePanel {
             };
             let response = focus::interact(ui, cell, id.with(label.to_lowercase()), Sense::click());
             let face = cell.shrink(m.u(0.07));
-            if on || enabled && response.is_pointer_button_down_on() {
-                gear::raised(&painter, cx, face, on.then_some(gear::light(cx)));
-            }
+            let down = enabled && response.is_pointer_button_down_on();
+            gear::key_cap(&painter, cx, face, on.then_some(gear::light(cx)), down);
             let ink = match (enabled, on) {
                 (false, _) => gear::ink(cx, 0.9 * DISABLED_ALPHA),
                 (true, false) => gear::ink(cx, 0.9),
@@ -239,9 +237,8 @@ impl SidePanel {
             let mut response = focus::interact(ui, key, id.with("back"), Sense::click());
             let press = crate::ui::gesture::press(ui, &mut response, m, Vec2::length);
             gear::glass(&painter, cx, key, m.u(0.24));
-            if response.is_pointer_button_down_on() {
-                gear::raised(&painter, cx, key.shrink(m.u(0.07)), None);
-            }
+            let down = response.is_pointer_button_down_on();
+            gear::key_cap(&painter, cx, key.shrink(m.u(0.07)), None, down);
             sign(&painter, m, key.center(), Sign::Back, gear::ink(cx, 0.95));
             if press.long {
                 crate::haptics::strong(ui.ctx());
@@ -349,11 +346,10 @@ impl SidePanel {
             let seat = cell.intersect(trough);
             let response = focus::interact(ui, seat, id.with(("chip", k)), Sense::click());
             let face = cell.shrink(m.u(0.07));
-            if chip.on || response.is_pointer_button_down_on() {
-                gear::raised(&painter, cx, face, chip.on.then_some(chip.color));
-            }
+            let down = response.is_pointer_button_down_on();
+            gear::key_cap(&painter, cx, face, chip.on.then_some(chip.color), down);
             let ink = match chip.on {
-                true => gear::mix(chip.color, Color32::WHITE, 0.25),
+                true => gear::key_ink(cx, Some(chip.color), 1.0),
                 false => gear::ink(cx, 0.85),
             };
             let room = face.with_max_y(face.bottom() - m.u(0.3));

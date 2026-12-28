@@ -530,10 +530,11 @@ impl MainMenu {
                 painter.rect_filled(cell, 0.0, text.gamma_multiply(TAB_HOVER_ALPHA));
             }
             let current = tab == self.tab || (tab, self.tab) == (Tab::Settings, Tab::ThemeCreator);
-            if rail && (current || response.is_pointer_button_down_on()) {
+            if rail {
                 let light = current.then_some(crate::ui::widgets::gear::light(cx));
                 let key = cell.shrink(m.u(0.07));
-                crate::ui::widgets::gear::raised(painter, cx, key, light);
+                let down = response.is_pointer_button_down_on();
+                crate::ui::widgets::gear::key_cap(painter, cx, key, light, down);
             } else if response.is_pointer_button_down_on() {
                 pressed_box(painter, cell, cx);
             }

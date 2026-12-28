@@ -137,6 +137,60 @@ pub fn dice(edit: &mut ClipEdit, seed: u64) {
     edit.slices = slices;
 }
 
+/// How likely a slice is moved, played backwards, repeated, tuned, cut short and left out in a [`flip`], 0 … 1 each.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Flip(pub [f32; 6]);
+
+impl Default for Flip {
+    fn default() -> Self {
+        Self([0.7, 0.15, 0.2, 0.0, 0.1, 0.05])
+    }
+}
+
+/// A take of `edit`'s slices: the first one stays (the downbeat), and so do the `locked` ones; the others swap only with
+/// ones about as long, so that the beat stays, and have things done to them as `by` says. Every slice draws the same
+/// numbers whatever `by` says: turning one of its knobs up only adds to the take.
+pub fn flip(edit: &ClipEdit, by: &Flip, locked: impl Fn(&Slice) -> bool, seed: u64) -> Vec<Slice> {
+    let mut state = seed ^ 0x9e37_79b9_7f4a_7c15;
+    let mut unit = || {
+        // splitmix64
+        state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = state;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        ((z ^ (z >> 31)) >> 40) as f32 / (1u32 << 24) as f32
+    };
+    let mut slices = edit.slices.clone();
+    let free: Vec<usize> = (1..slices.len()).filter(|&i| !locked(&slices[i])).collect();
+    let [order, reverse, repeat, pitch, gate, drop] = by.0;
+    let long = |s: &Slice| edit.warped(s.end) - edit.warped(s.start);
+    let pick = |r: f32, n: usize| ((r * n as f32) as usize).min(n.saturating_sub(1));
+    for &i in &free {
+        let (r, mate) = (unit(), free[pick(unit(), free.len())]);
+        let (a, b) = (long(&slices[i]), long(&slices[mate]));
+        if r < order && a.min(b) > 0.75 * a.max(b) {
+            slices.swap(i, mate);
+        }
+    }
+    for &i in &free {
+        let r: [f32; 8] = std::array::from_fn(|_| unit());
+        let s = &mut slices[i];
+        s.reverse ^= r[0] < reverse;
+        if r[1] < repeat && s.repeat == 1 {
+            s.repeat = [2, 2, 3, 4, 4, 8][pick(r[2], 6)];
+        }
+        if r[3] < pitch {
+            let by = [-12.0, -7.0, -5.0, 5.0, 7.0, 12.0][pick(r[4], 6)];
+            s.pitch = (s.pitch + by).clamp(-24.0, 24.0);
+        }
+        if r[5] < gate {
+            s.decay = s.decay.min([0.25, 0.4, 0.6][pick(r[6], 3)]);
+        }
+        s.mute |= r[7] < drop;
+    }
+    slices
+}
+
 /// How far a marker may go: its place in the source and the markers beside it, each part at most [`MAX_BEND`] times
 /// slower or faster.
 fn room(before: (f64, f64), src: f64, after: (f64, f64)) -> (f64, f64) {
@@ -413,5 +467,25 @@ mod tests {
         assert!((edit.warped(0.49) - 0.55).abs() < 1e-9);
         assert_eq!(edit.pins.iter().filter(|p| p.hand).count(), 1);
         whole(&edit);
+    }
+
+    /// A flip leaves the downbeat and what is locked, is the same for the same seed, and with its knobs down does nothing.
+    #[test]
+    fn a_flip_keeps_the_downbeat_and_what_is_locked() {
+        let mut edit = ClipEdit::default();
+        cut_at(&mut edit, &[0.125, 0.25, 0.375, 0.5, 0.625, 0.75, 0.875]);
+        edit.slices[3].pitch = 5.0;
+        let still = flip(&edit, &Flip([0.0; 6]), |_| false, 7);
+        assert_eq!(still, edit.slices);
+        let all = Flip([1.0; 6]);
+        for seed in 0..20 {
+            let take = flip(&edit, &all, |s| s.start == 0.375, seed);
+            assert_eq!((take[0], take[3]), (edit.slices[0], edit.slices[3]));
+            assert_ne!(take, edit.slices);
+            assert_eq!(take, flip(&edit, &all, |s| s.start == 0.375, seed));
+            let mut starts: Vec<f64> = take.iter().map(|s| s.start).collect();
+            starts.sort_by(f64::total_cmp);
+            assert!(starts.windows(2).all(|w| w[0] < w[1]), "every slice once");
+        }
     }
 }

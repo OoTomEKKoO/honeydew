@@ -202,11 +202,8 @@ pub(super) fn show(
             tapped = Some(Tap::Go(i));
         }
         let key = rect.shrink2(vec2(m.u(0.04), m.u(if plain { 0.06 } else { 0.14 })));
-        if tab.shown || response.is_pointer_button_down_on() {
-            gear::raised(&painter, cx, key, tab.shown.then_some(light));
-        } else {
-            gear::rest(&painter, cx, key);
-        }
+        let down = response.is_pointer_button_down_on();
+        gear::key_cap(&painter, cx, key, tab.shown.then_some(light), down);
         let strength = match (tab.shown, tab.enabled) {
             (_, false) => 0.3,
             (true, true) => 1.0,
@@ -246,6 +243,14 @@ pub(super) fn show(
             if response.clicked() {
                 tapped = Some(Tap::Add);
             }
+            let key = rect.shrink2(vec2(m.u(0.04), m.u(if plain { 0.06 } else { 0.14 })));
+            gear::key_cap(
+                &painter,
+                cx,
+                key,
+                None,
+                response.is_pointer_button_down_on(),
+            );
             let (c, arm) = (rect.center(), m.u(0.26));
             let stroke = Stroke::new(m.t() * 0.8, gear::ink(cx, 0.75));
             painter.line_segment([c - vec2(arm, 0.0), c + vec2(arm, 0.0)], stroke);

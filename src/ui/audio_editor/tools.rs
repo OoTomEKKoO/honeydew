@@ -132,6 +132,10 @@ pub struct Tools {
     touch: Touch,
     /// Only the row over the sound works: the fades of the slices on the clip's own page.
     pub(super) row_only: bool,
+    /// The page is `FLIP`: a held slice is locked, not lifted.
+    pub(super) flipping: bool,
+    /// Its takes.
+    pub(crate) flips: super::flip::Flips,
     /// The plan as a drag would leave it.
     preview: Option<ClipEdit>,
     /// The last tap on a fade's grip: its slice, which end, and when.
@@ -142,6 +146,8 @@ impl Default for Tools {
     fn default() -> Self {
         Self {
             grid: false,
+            flipping: false,
+            flips: Default::default(),
             step: 3,
             wanted: None,
             waited: 0.0,
@@ -338,7 +344,7 @@ impl Tools {
     pub fn of(lane: usize) -> Option<Tool> {
         match lane {
             3 => Some(Tool::Warp),
-            4 => Some(Tool::Slice),
+            4 | super::FLIP => Some(Tool::Slice),
             _ => None,
         }
     }
@@ -730,6 +736,12 @@ impl Tools {
                     // In the app's look a held cut comes closer instead.
                     Grab::Cut(_) if s.row > 0.0 => {}
                     Grab::Slice(_) if self.row_only && !moved => {}
+                    Grab::Slice(index) if long && self.flipping => {
+                        scroller.yield_touch();
+                        crate::haptics::play(ui.ctx(), crate::haptics::Kind::Confirm);
+                        self.flips.lock(&plan.slices[index]);
+                        self.touch = Touch::Idle;
+                    }
                     Grab::Cut(index) | Grab::Slice(index) if long && plan.slices.len() > 1 => {
                         scroller.yield_touch();
                         crate::haptics::step(ui.ctx(), true);
@@ -827,7 +839,7 @@ impl Tools {
                     })
                 }
                 Grab::Slice(i) | Grab::Cut(i) | Grab::Part(i) => {
-                    self.picked = Some(i);
+                    self.picked = (!self.flipping).then_some(i);
                     self.audition = plan.places().get(i).copied();
                     None
                 }
@@ -1079,7 +1091,10 @@ impl Tools {
                 paint_part_bar(painter, cx, (x0, x1), g.bottom(), (slice, s.rev), ink);
             }
             let foot = if sliding { PART_H + 0.5 } else { 0.4 };
-            let notes = notes(slice);
+            let mut notes = notes(slice);
+            if self.flipping && self.flips.is_locked(slice) {
+                notes = "LOCK".to_owned();
+            }
             if !notes.is_empty() && x1 - x0 > 0.8 * u {
                 let font = m.font_id(FontSize::Pt8);
                 let galley = painter.layout_no_wrap(notes, font, text);

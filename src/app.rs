@@ -213,6 +213,8 @@ pub struct HoneydewApp {
     flash: Option<(String, f64)>,
     /// The view the last frame started with: a roll that goes ends its new note's sound ([`Self::left_view`]).
     shown: View,
+    /// Counts the times the user went to another view or editor, for the open menus to go ([`crate::ui::sheet`]).
+    moves: u64,
     /// Preview (the editors' transport toggle): the clip the engine plays alone while it is on.
     preview: Option<ClipKey>,
     /// The loop the engine has ([`Self::engine_loop`]), as built or last sent.
@@ -337,6 +339,7 @@ impl Default for HoneydewApp {
             files: ProjectFiles::default(),
             history: History::new(&Song::default()),
             shown: View::Playlist,
+            moves: 0,
             param_gesture: false,
             row_drag: false,
             params_moved: false,
@@ -714,6 +717,10 @@ impl HoneydewApp {
             (self.main_screen.clips).make_current(&mut self.song, keys, key.into());
             self.slots.open(key, &self.song);
         }
+        self.moves += u64::from(matches!(
+            nav,
+            Nav::Show(_) | Nav::EditClip(_) | Nav::Toggle(_)
+        ));
         self.nav.apply(nav, &self.song);
     }
 
@@ -2293,6 +2300,7 @@ impl HoneydewApp {
         }
         self.now = ctx.input(|i| i.time);
         crate::ui::widgets::gear::set_look(&self.theme);
+        ctx.data_mut(|d| d.insert_temp(crate::ui::sheet::moves_id(), self.moves));
         self.back(ctx);
         // A song new to the app keeps its view zooms per U: a file without the zoom-units flag has them per device
         // pixel, converted at this frame's U, so a save writes the current layout. A replaced song is converted as it

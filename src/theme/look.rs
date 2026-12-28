@@ -144,8 +144,10 @@ choices! {
     Track { Lines = "FINE LINES", Bar = "LIGHT BAR", Segments = "SEGMENTS" }
 }
 choices! {
-    /// How a key shows that it is on.
-    Keys { Raised = "RAISED", LitText = "LIT TEXT", LitEdge = "LIT EDGE" }
+    /// How a key shows that it is on. `Inverted`, what the owner chose for every theme (28.12.): off it is a cap of metal, on
+    /// it is pressed into the dark and its word has its light. In the others it lies flat in the dark while it is off.
+    Keys { Inverted = "INVERTED", Raised = "BRIGHT CAP", Dark = "DARK CAP", Color = "COLOR CAP", LitEdge = "LIGHT LINE",
+        LitText = "LIT TEXT" }
 }
 choices! {
     /// The keyboard's keys.
@@ -275,7 +277,7 @@ impl Default for Look {
             caps_tone: None,
             cap_shape: CapShape::Scooped,
             track: Track::Lines,
-            keys: Keys::Raised,
+            keys: Keys::Inverted,
             piano: Piano::Reversed,
             meters: Meters::Track,
             knob_scale: 0.6,

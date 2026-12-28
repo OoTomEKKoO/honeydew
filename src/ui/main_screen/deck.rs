@@ -599,7 +599,7 @@ impl MainScreen {
         (head, column): (Rect, Rect),
         place: (&str, &str),
         looped: bool,
-    ) {
+    ) -> Option<HeadTap> {
         let m = cx.m;
         let painter = ui.painter();
         let corner = head.with_max_x(column.right());
@@ -621,11 +621,7 @@ impl MainScreen {
         let key = |r: Rect, name: &str, on: bool, pts: u8| {
             gear::glass(painter, cx, r, m.u(0.2));
             let cap = r.shrink(m.u(0.06));
-            if on {
-                gear::raised(painter, cx, cap, Some(ink));
-            } else {
-                gear::rest(painter, cx, cap);
-            }
+            gear::key_cap(painter, cx, cap, on.then_some(ink), false);
             let word = cap.shrink2(vec2(m.u(0.06), 0.0));
             let tone = if on {
                 gear::key_ink(cx, Some(ink), 1.0)
@@ -635,7 +631,14 @@ impl MainScreen {
             gear::label(painter, cx, word, Align2::CENTER_CENTER, name, pts, tone);
         };
         let window = |r: Rect| gear::glass(painter, cx, r, m.u(0.2));
+        let touch = |r: Rect, name: &'static str| {
+            let touch = focus::interact(ui, r, Id::new(("head field", name)), Sense::click());
+            touch.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, name));
+            crate::haptics::pressed(ui.ctx(), &touch, crate::haptics::Kind::Key);
+            touch.clicked()
+        };
         let (bar, time) = place;
+        let (at, looper);
         let (left, mid) = (Align2::LEFT_CENTER, Align2::CENTER_CENTER);
         if inner.width() > m.u(3.4) {
             // PARTS is only the name of the row beside it; under it the loop's key, as tall as its row and the marks.
@@ -643,27 +646,102 @@ impl MainScreen {
             let row = corner.with_min_x(x).with_max_y(corner.top() + m.u(PARTS_U));
             let word = row.with_max_x(inner.right());
             gear::label(painter, cx, word, mid, "PARTS", 7, gear::engraved(cx, 0.6));
-            key(
-                inner.with_min_x(x).with_min_y(row.bottom() + m.u(0.06)),
-                "LOOP",
-                looped,
-                8,
-            );
+            looper = inner.with_min_x(x).with_min_y(row.bottom() + m.u(0.06));
+            key(looper, "LOOP", looped, 8);
             let r = inner.with_max_x(inner.left() + m.u(2.5));
             window(r);
             let room = r.shrink2(vec2(m.u(0.24), m.u(0.2)));
             let (up, low) = room.split_top_bottom_at_fraction(0.6);
             gear::label(painter, cx, up, left, bar, 12, gear::ink(cx, 1.0));
             gear::label(painter, cx, low, left, time, 7, gear::ink(cx, 0.55));
+            at = r;
         } else {
             let (up, low) = inner.split_top_bottom_at_fraction(0.46);
             let r = up.with_max_y(up.bottom() - m.u(0.04));
             window(r);
             let room = r.shrink2(vec2(m.u(0.12), 0.0));
             gear::label(painter, cx, room, mid, bar, 9, gear::ink(cx, 1.0));
-            key(low.with_min_y(low.top() + m.u(0.04)), "LOOP", looped, 7);
+            looper = low.with_min_y(low.top() + m.u(0.04));
+            key(looper, "LOOP", looped, 7);
+            at = r;
+        }
+        match (touch(at, "Position"), touch(looper, "Loop")) {
+            (true, _) => Some(HeadTap::Place),
+            (_, true) => Some(HeadTap::Loop),
+            _ => None,
         }
     }
+
+    /// What a tap on the field over the heads does: LOOP takes the loop away and brings the last one back (without one the
+    /// first four bars from the playhead's), the position opens a list of places to go to.
+    pub(super) fn head_field(&mut self, ui: &egui::Ui, app: &mut AppCtx, tap: Option<HeadTap>) {
+        let bar = app.song.time_sig.bar_beats() * PPQ;
+        let now = app.snapshot.map_or(0, |s| s.transport_tick);
+        self.last_loop = app.song.play_loop.or(self.last_loop);
+        match tap {
+            Some(HeadTap::Place) => self.places = true,
+            Some(HeadTap::Loop) if app.song.play_loop.is_some() => app.song.play_loop = None,
+            Some(HeadTap::Loop) => {
+                let from = u32::try_from(now).unwrap_or(0) / bar * bar;
+                app.song.play_loop = self.last_loop.or(Some((from, from + 4 * bar)));
+            }
+            None => {}
+        }
+        if !self.places {
+            return;
+        }
+        let places = places(app.song, bar);
+        let items: Vec<PopupItem<u32>> = std::iter::once(PopupItem::header(0, 0, "Go to:"))
+            .chain(places.into_iter().enumerate().map(|(k, (tick, name))| {
+                let mut item = PopupItem::new(tick, 0, k + 1, name);
+                item.current = u64::from(tick) == now;
+                item
+            }))
+            .collect();
+        let ctx = ui.ctx();
+        let id = Id::new("places");
+        let at = ctx.content_rect();
+        let out = crate::ui::popup::show(ctx, id, at.center(), at, &items, &app.cx);
+        if let Some(tick) = out.selected {
+            app.set_playhead(tick.into());
+        }
+        if out.close {
+            self.places = false;
+            ctx.request_repaint();
+        }
+    }
+}
+
+/// What was tapped in the field over the heads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum HeadTap {
+    /// The position: a list of places to go to.
+    Place,
+    /// LOOP.
+    Loop,
+}
+
+/// The places of `song` the playhead goes to: its start, its loop, its parts, every so many bars, and its end.
+fn places(song: &Song, bar: u32) -> Vec<(u32, String)> {
+    let end = (song_end_beats(song) * f64::from(PPQ)).ceil() as u32;
+    let mut all = vec![(0, "Start".to_owned())];
+    all.extend(song.play_loop.map(|(s, _)| (s, "Loop".to_owned())));
+    all.extend(song.sections.iter().map(|s| (s.start, s.name.clone())));
+    let bars = end.div_ceil(bar);
+    // At most two dozen bars, a round number of them apart.
+    let step = [1, 2, 4, 8, 16, 32]
+        .into_iter()
+        .find(|s| bars / s <= 24)
+        .unwrap_or(64);
+    all.extend(
+        (step..bars)
+            .step_by(step as usize)
+            .map(|b| (b * bar, format!("Bar {}", b + 1))),
+    );
+    if end > 0 {
+        all.push((end, "End".to_owned()));
+    }
+    all
 }
 
 /// The key of a magnet with the grid's size beside it (`on`: snapping), wherever a grid has one.
@@ -675,9 +753,8 @@ pub(crate) fn magnet_key(
 ) {
     let m = cx.m;
     let painter = ui.painter();
-    if on {
-        gear::raised(painter, cx, slot.shrink(m.u(0.05)), Some(light));
-    }
+    let cap = slot.shrink(m.u(0.05));
+    gear::key_cap(painter, cx, cap, on.then_some(light), false);
     let icon = if on { IconId::Snap } else { IconId::SnapOff };
     let ink = gear::key_ink(cx, on.then_some(light), 0.45);
     // Beside each other where the key is wide, over each other in a square one.

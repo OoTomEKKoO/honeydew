@@ -747,6 +747,10 @@ pub struct MainScreen {
     pub(crate) snap: Snap,
     /// The snap-mode list is open.
     snap_menu: bool,
+    /// The list of places to go to is open (a tap on the position).
+    places: bool,
+    /// The loop there was last, for LOOP to bring back.
+    last_loop: Option<(u32, u32)>,
     /// A mini-mixer control's touch (its channel and param), for the app's recent control; the app takes it.
     pub touch: Option<(usize, Touch)>,
     /// Each channel's active automation target (by channel id): what its header scrubber shows and the clips' overlay draws.
@@ -1208,7 +1212,8 @@ impl MainScreen {
             let secs = tick as f64 / f64::from(PPQ) * 60.0 / f64::from(app.song.tempo_bpm);
             let time = format!("{}:{:04.1}", (secs / 60.0) as u64, secs % 60.0);
             let looped = app.song.play_loop.is_some();
-            self.row_names(ui, &cx, (ruler_area, column), (&at, &time), looped);
+            let tap = self.row_names(ui, &cx, (ruler_area, column), (&at, &time), looped);
+            self.head_field(ui, app, tap);
         } else {
             let add = self.ruler_corner(ui, &cx, ruler_area, column, auto);
             // While the popup is open its backdrop takes every click, so these are only ever clicks that open it.
@@ -2526,7 +2531,8 @@ impl MainScreen {
         let popup = self.add_channel_open
             || self.track_menu.is_some()
             || self.insert.is_some()
-            || self.snap_menu;
+            || self.snap_menu
+            || self.places;
         let opts = scroller::Options {
             covered: popup || !wheel,
             follow: follow.is_some(),
