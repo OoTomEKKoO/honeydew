@@ -271,7 +271,8 @@ pub(crate) fn relink(song: &mut Song, map: &dyn Fn(&ContentPath) -> Option<Conte
             // The DW Sampler's blob starts with its magic; the others' are chunks.
             let (magic, ids): (&[u8], &[[u8; 4]]) = match module.type_id {
                 DW_SAMPLER => (b"10WD", &[*b"PATh", *b"PATH", *b"ZONE"]),
-                SLICER | THREE_OSC | SAMPLER => (b"", &[*b"PATH"]),
+                SLICER | THREE_OSC => (b"", &[*b"PATH"]),
+                SAMPLER => (b"", &[*b"PATH", crate::audio_engine::zones::MORE]),
                 SOUNDFONT_PLAYER => (b"", &[*b"SF2D"]),
                 _ => continue,
             };
@@ -1295,6 +1296,11 @@ mod tests {
         let slicer = |path: &[u8]| [sens.clone(), chunk(b"PATH", &vstr(path))].concat();
         let sf2 = |path: &[u8]| chunk(b"SF2D", &[vstr(path), 3i32.to_le_bytes().to_vec()].concat());
         let shape = |path: &[u8]| chunk(b"PATH", &vstr(path));
+        // A Sampler's own sound, one beside it with where it plays, and one to keep.
+        let sampler = |own: &[u8], more: &[u8]| {
+            let zone = |path: &[u8]| chunk(b"HDZn", &[vstr(path), vec![7; 28]].concat());
+            [slicer(own), zone(more), zone(b"@L@\0b.wav")].concat()
+        };
         // A module that holds no sample keeps a `PATH` it might have.
         let other = slicer(b"@L@\0a.wav");
         let blobs = [
@@ -1306,6 +1312,7 @@ mod tests {
             (THREE_OSC, shape(b"@L@\0shape.wav")),
             (SOUNDFONT_PLAYER, sf2(b"@L@\0Piano.sf2")),
             (2, other.clone()),
+            (SAMPLER, sampler(b"@L@\0kick.wav", b"@L@\0high.wav")),
         ];
         for (type_id, blob) in blobs {
             let id = channel.rack.add(type_id);
@@ -1316,7 +1323,7 @@ mod tests {
         assert_eq!(pads(&song), [Some(user("X/a.wav")), Some(user("b.wav"))]);
         let clip = channel.lanes[0].clips[0].file.sample.as_deref().unwrap();
         assert_eq!(clip.file.path, Some(user("X/clip.wav")));
-        let blobs: Vec<_> = (channel.rack.modules.iter().rev().take(5).rev())
+        let blobs: Vec<_> = (channel.rack.modules.iter().rev().take(6).rev())
             .map(|m| m.file.custom_data.clone().unwrap())
             .collect();
         assert_eq!(
@@ -1327,6 +1334,7 @@ mod tests {
                 shape(b"@L@\0X/shape.wav"),
                 sf2(b"@L@\0X/Piano.sf2"),
                 other,
+                sampler(b"@L@\0X/kick.wav", b"@L@\0X/high.wav"),
             ]
         );
         // `ZONE` path must leave a NUL in its 1024 bytes: one that would fill them stays.

@@ -6613,6 +6613,21 @@ fn loaded_sampler() -> ModuleInstance {
     module
 }
 
+/// A tone whose colour changes over two seconds.
+fn a_tone() -> std::sync::Arc<honeydew_audio::sample::SampleData> {
+    let wave = |n: usize| {
+        let t = n as f32 / 44_100.0;
+        let part = |h: f32| (std::f32::consts::TAU * 110.0 * h * t).sin();
+        let open = (1.5 * t).sin().abs();
+        0.35 * (part(1.0) + open * part(2.0) + (1.0 - open) * 0.7 * part(3.0) + 0.4 * t * part(5.0))
+    };
+    std::sync::Arc::new(honeydew_audio::sample::SampleData {
+        sample_rate: 44_100,
+        left: (0..88_200).map(wave).collect(),
+        ..Default::default()
+    })
+}
+
 /// The Sampler `module` as `name`, with its small picture `picture` chosen, the param `held` in the hand and `grains`
 /// of them sounding.
 fn sampler_card(
@@ -6623,7 +6638,9 @@ fn sampler_card(
     grains: usize,
 ) {
     use honeydew_audio::sampler as s;
-    PREVIEW_SOUND.with(|p| *p.borrow_mut() = Some(a_break()));
+    let turns = s::item(module.params[s::MODE], s::MODES.len()) == s::CYCLES;
+    let sound = if turns { a_tone() } else { a_break() };
+    PREVIEW_SOUND.with(|p| *p.borrow_mut() = Some(sound));
     // One voice, and in the grains some of them.
     let mut slab = vec![0.0; 1 + 2 * s::VOICES + 1 + 4 * s::LIVE_GRAINS];
     slab[..3].copy_from_slice(&[1.0, 0.31, 0.9]);
@@ -6753,5 +6770,67 @@ fn the_sampler_is_written_in_slices() {
     module.file.custom_data = Some(blob);
     PREVIEW_STATE.with(|p| *p.borrow_mut() = (1, vec![(panels::inst::slicer::SEL, 2.0)]));
     sampler_card("sampler_slices", &mut module, 0, None, 0);
+    PREVIEW_STATE.with(|p| *p.borrow_mut() = (0, Vec::new()));
+}
+
+/// The turns of CYCLES over the sound, and what its knobs make of them.
+#[test]
+fn the_sampler_is_written_in_cycles() {
+    use honeydew_audio::sampler as s;
+    let mode = (s::MODE, s::place(s::CYCLES, s::MODES.len()));
+    let sets = [mode, (s::C_POSITION, 0.2)];
+    set_sampler_card("sampler_cycles", &sets, 0, None);
+}
+
+#[test]
+fn the_sampler_is_written_with_its_warp_turned() {
+    use honeydew_audio::sampler as s;
+    let mode = (s::MODE, s::place(s::CYCLES, s::MODES.len()));
+    let sets = [mode, (s::C_WARP, 0.6), (s::C_POSITION, 0.2)];
+    set_sampler_card("sampler_warp", &sets, 0, Some(s::C_WARP));
+}
+
+#[test]
+fn the_sampler_is_written_in_partials() {
+    use honeydew_audio::sampler as s;
+    let mode = (s::MODE, s::place(s::SPECTRAL, s::MODES.len()));
+    set_sampler_card("sampler_spectral", &[mode], 0, None);
+}
+
+#[test]
+fn the_sampler_is_written_with_its_bend_turned() {
+    use honeydew_audio::sampler as s;
+    let mode = (s::MODE, s::place(s::SPECTRAL, s::MODES.len()));
+    let sets = [mode, (s::X_BEND, 0.7), (s::X_NOTE, 0.4)];
+    set_sampler_card("sampler_bend", &sets, 0, Some(s::X_BEND));
+}
+
+/// Four sounds over the keys, one of them struck hard only.
+#[test]
+fn the_sampler_is_written_in_zones() {
+    use crate::audio_engine::zones::{store, zones};
+    let mut module = loaded_sampler();
+    let mut set = zones(&module);
+    for (k, name) in ["Upright Mid", "Upright High", "Upright Hard"]
+        .into_iter()
+        .enumerate()
+    {
+        let path = crate::flm::chunk::ContentPath::Plain(format!("/{name}.wav"));
+        set.put(k + 1, path);
+    }
+    let places = [
+        ([0, 47], [0, 127]),
+        ([48, 71], [0, 95]),
+        ([72, 127], [0, 127]),
+        ([48, 71], [96, 127]),
+    ];
+    for (k, (keys, hits)) in places.into_iter().enumerate() {
+        let z = set.get_mut(k).unwrap();
+        (z.keys, z.hits, z.root) = (keys, hits, 60);
+    }
+    set.get_mut(2).unwrap().fade = 5;
+    store(&mut module, &set);
+    PREVIEW_STATE.with(|p| *p.borrow_mut() = (2, vec![(500, 1.0)]));
+    sampler_card("sampler_zones", &mut module, 0, None, 0);
     PREVIEW_STATE.with(|p| *p.borrow_mut() = (0, Vec::new()));
 }

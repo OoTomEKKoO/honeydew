@@ -166,7 +166,11 @@ pub fn slice_key(
     if let Some(module) =
         (channel.rack.modules.iter()).find(|m| m.instance_id == instance_id && m.type_id == SAMPLER)
     {
-        let root = (module.params[sampler::ROOT] * 127.0).round() as usize;
+        // Without slices it is asked for a key itself.
+        let root = match module.params[sampler::SLICE] >= 0.5 {
+            true => (module.params[sampler::ROOT] * 127.0).round() as usize,
+            false => 0,
+        };
         return u8::try_from(root + slice).ok().filter(|&key| key < 128);
     }
     let loaded = slicers(channel, samples).find(|s| s.instance_id == instance_id)?;
@@ -178,7 +182,8 @@ pub fn slice_key(
 /// registry values. The Sensitivity and AUTO flag (`SENS`) stay, as a pick has always kept them, and so do Enable and
 /// the module's common params. Called where a loop is picked or dropped.
 pub(crate) fn defaults_for_new_loop(module: &mut ModuleInstance) {
-    if !plays_slices(module.type_id) {
+    // A sound beside a Sampler's own changes nothing of that.
+    if !plays_slices(module.type_id) || module.type_id == SAMPLER && module.file.table_target > 0 {
         return;
     }
     if let Some(blob) = module.file.custom_data.as_deref() {
@@ -297,11 +302,33 @@ pub(super) fn sampler(
     origin: &mut impl Hasher,
 ) -> Sampler {
     let sample = loop_path(module).and_then(|path| samples.get(&SampleKey::of_path(&path)));
+    let zones = super::zones::zones(module);
+    // A sound that is not there leaves its place empty: the others keep their numbers.
+    let more: Vec<_> = (zones.more.iter())
+        .map(|(path, zone)| {
+            let sample = samples.get(&SampleKey::of_path(path));
+            (*zone, sample.unwrap_or_default())
+        })
+        .collect();
     let of = sample.as_ref().map(Arc::as_ptr);
-    (&module.file.custom_data, of).hash(origin);
+    let turns =
+        sampler::item(module.params[sampler::MODE], sampler::MODES.len()) == sampler::CYCLES;
+    (&module.file.custom_data, of, turns).hash(origin);
+    for (_, other) in &more {
+        (other.frames() > 0)
+            .then_some(Arc::as_ptr(other))
+            .hash(origin);
+    }
     let slices = (sample.as_ref()).map_or_else(|| Arc::from([]), |s| module_slices(module, s));
     let data = module_data(module);
-    Sampler::new(sample_rate, sample.as_ref(), &slices).with_slices(&data.settings, &data.fx)
+    let sampler = Sampler::new(sample_rate, sample.as_ref(), &slices)
+        .with_slices(&data.settings, &data.fx)
+        .with_zones(zones.own, &more);
+    if turns {
+        sampler.with_cycles()
+    } else {
+        sampler
+    }
 }
 
 /// AUTO's clip for the Slicer `instance_id` on channel `channel`: the clip's loop length in beats and one note per

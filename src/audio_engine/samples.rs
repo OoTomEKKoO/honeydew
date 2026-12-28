@@ -186,10 +186,10 @@ pub(crate) fn dw_path(raw: &[u8]) -> Option<ContentPath> {
     (!text.is_empty()).then_some(path)
 }
 
-/// Each Slicer's loop: its `CSTM` `PATH`, our own `@R@Built-in/Loops/…` ones from code.
+/// Each Slicer's loop and each Sampler's sounds: its `CSTM` `PATH` and those of its zones, our own `@R@Built-in/Loops/…` ones from code.
 fn slicer_loops(channel: &Channel, refs: &mut Refs) {
     (channel.rack.modules.iter())
-        .filter_map(super::slicer::loop_path)
+        .flat_map(super::zones::sounds)
         .for_each(|path| refs.add(SampleKey::of_path(&path)));
 }
 

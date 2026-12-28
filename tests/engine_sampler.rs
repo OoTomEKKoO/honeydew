@@ -79,7 +79,7 @@ fn mode(k: usize) -> (usize, f32) {
 
 #[test]
 fn a_held_key_sounds_in_every_way_to_play() {
-    for k in s::READY {
+    for k in 0..s::MODES.len() {
         let out = play(&song(true, &[mode(k)]), 60);
         assert!(energy(&out) > 1.0, "{}: {}", s::MODES[k], energy(&out));
     }
@@ -121,4 +121,33 @@ fn cut_into_slices_each_key_has_its_own() {
     assert!((second - 880.0).abs() < 25.0, "{second}");
     // Past the last slice there is nothing.
     assert_eq!(energy(&play(&song, root + 2)), 0.0);
+}
+
+/// A sound beside the first, as it lies in a song's file.
+fn zone(keys: [u8; 2], root: u8) -> Vec<u8> {
+    let path = b"@L@\0tone.wav";
+    let mut body = (path.len() as u32).to_le_bytes().to_vec();
+    body.extend(path);
+    body.extend([1, keys[0], keys[1], 0, 0, 127, root, 0]);
+    // TUNE, GAIN, PAN, FILTER, START.
+    for v in [0.0_f32, 1.0, 0.0, 0.0, 0.0] {
+        body.extend(v.to_le_bytes());
+    }
+    let mut chunk = b"HDZn".to_vec();
+    chunk.extend((body.len() as u32).to_le_bytes());
+    chunk.extend(body);
+    chunk
+}
+
+/// A second sound on its own keys plays there at its own root, together with the first, which is on all of them.
+#[test]
+fn a_second_sound_plays_on_its_keys() {
+    let mut song = song(true, &[]);
+    let alone = energy(&play(&song, 84));
+    let module = &mut song.channels[1].rack.modules[0];
+    let blob = module.file.custom_data.as_mut().unwrap();
+    blob.extend(zone([80, 90], 84));
+    assert!(energy(&play(&song, 84)) > 1.5 * alone);
+    let own = play(&song, 60);
+    assert!((pitch(&own[2_000..10_000]) - 440.0).abs() < 15.0);
 }

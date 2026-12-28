@@ -24,7 +24,7 @@ fn beats() -> Arc<SampleData> {
 }
 
 fn made(of: &Arc<SampleData>, starts: &[usize], set: &[(usize, f32)]) -> Sampler {
-    let mut s = Sampler::new(RATE, Some(of), starts);
+    let mut s = Sampler::new(RATE, Some(of), starts).with_cycles();
     set.iter().for_each(|&(i, v)| s.set_parameter(i, v));
     s
 }
@@ -146,7 +146,7 @@ fn grains_sound_and_stay_in_bounds() {
                 "{character} {size} {}",
                 peak(&out)
             );
-            let live = Playing::read(s.analysis());
+            let live = Playing::read(s.analysis(), 0);
             assert_eq!(live.heads.len(), 8);
             // In beats short ones leave gaps.
             assert!(!live.grains.is_empty() || (character, size) == (0.5, 0.0));
@@ -158,7 +158,7 @@ fn grains_sound_and_stay_in_bounds() {
 /// A frozen sound stands, in every way to play.
 #[test]
 fn frozen_it_holds_as_long_as_the_key() {
-    for mode in READY {
+    for mode in 0..MODES.len() {
         let mut s = made(
             &sine(440.0),
             &[],
@@ -318,7 +318,7 @@ fn legato_glides_and_mono_begins_again() {
 #[test]
 fn nothing_runs_away() {
     let of = beats();
-    for mode in READY {
+    for mode in 0..MODES.len() {
         for character in [0.0, 0.5, 1.0] {
             for kind in 0..FILTERS.len() {
                 let mut s = made(&of, &[], &[(MODE, place(mode, 5)), (CHARACTER, character)]);
@@ -380,4 +380,249 @@ fn a_key_too_many_takes_the_oldest_without_a_click() {
         assert!(step(&out) < 0.1, "{k} {}", step(&out));
     }
     assert_eq!(s.voices.iter().filter(|v| v.sounds()).count(), VOICES);
+}
+
+fn mode(k: usize) -> (usize, f32) {
+    (MODE, place(k, MODES.len()))
+}
+
+/// SPECTRAL at the sound's own speed and pitch gives it back as it is, in each of its sizes.
+#[test]
+fn the_partials_together_are_the_sound() {
+    for kind in 0..3 {
+        for of in [beats(), sine(440.0)] {
+            let mut s = made(&of, &[], &[mode(SPECTRAL), (CHARACTER, place(kind, 3))]);
+            s.note_on(60, 1.0, 0.5);
+            let out = run(&mut s, 80_000);
+            let off: Vec<f32> = (out.iter().zip(&*of.left).skip(200))
+                .map(|(a, b)| a - b)
+                .collect();
+            assert!(peak(&off) < 0.01, "{kind}: {}", peak(&off));
+        }
+    }
+}
+
+/// Half as fast, or an octave up, it is as loud and as even as before, and only what was asked for has changed.
+#[test]
+fn the_partials_go_their_own_way() {
+    let of = sine(440.0);
+    for (key, speed, want) in [(60, 0.25, 440.0), (72, 0.5, 880.0), (53, 0.5, 293.66)] {
+        for kind in 0..3 {
+            let set = [
+                mode(SPECTRAL),
+                (CHARACTER, place(kind, 3)),
+                (X_SPEED, speed),
+            ];
+            let mut s = made(&of, &[], &set);
+            s.note_on(key, 1.0, 0.5);
+            let out = run(&mut s, 80_000);
+            let middle = &out[8_000..76_000];
+            let got: Vec<f32> = middle.chunks(8_000).map(hz).collect();
+            assert!(
+                (hz(middle) - want).abs() < 0.01 * want,
+                "{key} {speed} {kind}: {got:?}"
+            );
+            let loud = rms(middle) / rms(&of.left);
+            assert!((0.8..1.2).contains(&loud), "{key} {speed} {kind}: {loud}");
+            let least = middle.chunks(480).map(rms).fold(f32::MAX, f32::min);
+            assert!(least > 0.8 * rms(middle), "{key} {speed} {kind}: {least}");
+        }
+    }
+}
+
+/// A tone beside the note is pulled to it by TO NOTE.
+#[test]
+fn to_note_pulls_a_tone_into_tune() {
+    // 253 Hz, a good half tone under the key's 261.63.
+    let of = sine(253.0);
+    let heard = |to: f32| {
+        let mut s = made(&of, &[], &[mode(SPECTRAL), (X_NOTE, to)]);
+        s.note_on(60, 1.0, 0.5);
+        hz(&run(&mut s, 80_000)[8_000..76_000])
+    };
+    assert!((heard(0.0) - 253.0).abs() < 1.0, "{}", heard(0.0));
+    assert!((heard(1.0) - 261.63).abs() < 1.0, "{}", heard(1.0));
+}
+
+/// The colour of a voice stays when its pitch moves: a hill at 1 kHz is there an octave up, too.
+#[test]
+fn the_colour_stays_where_it_is() {
+    let of = sound(96_000, |t| {
+        let part = |h: f32| {
+            let f = 130.81 * h;
+            let hill = (-((f - 1_000.0) / 350.0).powi(2)).exp();
+            hill * (std::f32::consts::TAU * f * t).sin()
+        };
+        0.2 * (1..24).map(|h| part(h as f32)).sum::<f32>()
+    });
+    let middle = |formant: f32| {
+        let mut s = made(&of, &[], &[mode(SPECTRAL), (X_FORMANT, formant)]);
+        s.note_on(72, 1.0, 0.5);
+        let out = run(&mut s, 60_000);
+        // Where its weight is, by a transform.
+        let (mut re, mut im) = (vec![0.0_f64; 16_384], vec![0.0_f64; 16_384]);
+        for (k, v) in re.iter_mut().enumerate() {
+            let turn = std::f64::consts::TAU * k as f64 / 16_384.0;
+            *v = f64::from(out[20_000 + k]) * (0.5 - 0.5 * turn.cos());
+        }
+        crate::slicer::fft(&mut re, &mut im);
+        let power = |k: usize| re[k] * re[k] + im[k] * im[k];
+        let sum: f64 = (1..8_192).map(power).sum();
+        let at: f64 = (1..8_192).map(|k| k as f64 * power(k)).sum();
+        at / sum * 48_000.0 / 16_384.0
+    };
+    assert!((800.0..1_300.0).contains(&middle(0.5)), "{}", middle(0.5));
+    assert!(middle(1.0) > 1.5 * middle(0.5), "{}", middle(1.0));
+}
+
+/// Turns are in tune on every key, whatever the pitch of the sound was, last as long as the key, and do not click.
+#[test]
+fn turns_are_in_tune_and_have_no_end() {
+    for of in [sine(317.0), sine(97.0)] {
+        for (key, want) in [(60, 261.63), (72, 523.25), (45, 110.0)] {
+            let mut s = made(&of, &[], &[mode(CYCLES), (C_WIDTH, 0.0)]);
+            s.note_on(key, 1.0, 0.5);
+            // Longer than the sound.
+            let out = run(&mut s, 160_000);
+            let late = &out[120_000..];
+            assert!((hz(late) - want).abs() < 0.5, "{key}: {}", hz(late));
+            assert!(rms(late) > 0.15 && peak(late) < 1.0, "{}", rms(late));
+            let most = std::f32::consts::TAU * want / RATE * peak(&out);
+            assert!(step(&out[400..]) < 1.3 * most, "{key}: {}", step(&out));
+        }
+    }
+}
+
+/// Every character with everything open stays clean and in bounds.
+#[test]
+fn the_new_ways_stay_in_bounds() {
+    let of = beats();
+    for way in [CYCLES, SPECTRAL] {
+        for kind in 0..3 {
+            for v in [0.0, 0.5, 1.0] {
+                let set = [
+                    mode(way),
+                    (CHARACTER, place(kind, 3)),
+                    (C_POSITION, v),
+                    (C_SPEED, v),
+                    (C_WIDTH, v),
+                    (C_WARP, v),
+                    (C_EVEN, v),
+                    (X_SPEED, v),
+                    (X_FORMANT, v),
+                    (X_BEND, v),
+                    (X_BLUR, v),
+                    (X_NOTE, v),
+                    (LOOP, 0.5 + 0.5 * v),
+                    (LOOP_START, 0.3),
+                ];
+                let mut s = made(&of, &[], &set);
+                for key in [36, 60, 88] {
+                    s.note_on(key, 1.0, 0.5);
+                }
+                let out = run(&mut s, 48_000);
+                assert!(out.iter().all(|x| x.is_finite()));
+                assert!(peak(&out) < 6.0, "{way} {kind} {v}: {}", peak(&out));
+                s.all_notes_off();
+                let rest = run(&mut s, 48_000);
+                assert!(peak(&rest[40_000..]) < 1e-3, "{way} {kind} {v}");
+            }
+        }
+    }
+}
+
+/// Two sounds side by side: each plays its own keys, both where they fade over, and by how hard a key is struck.
+#[test]
+fn zones_share_the_keys() {
+    let (low, high) = (sine(200.0), sine(1_000.0));
+    let own = Zone {
+        keys: [0, 59],
+        ..Default::default()
+    };
+    let more = Zone {
+        keys: [60, 127],
+        root: 72,
+        ..Default::default()
+    };
+    let heard = |key: u8, own: Zone, more: Zone, hit: f32| {
+        let mut s = Sampler::new(RATE, Some(&low), &[]).with_zones(own, &[(more, high.clone())]);
+        s.set_parameter(ROOT, 48.0 / 127.0);
+        s.note_on(key, hit, 0.5);
+        run(&mut s, 24_000)[2_000..].to_vec()
+    };
+    assert!((hz(&heard(48, own, more, 1.0)) - 200.0).abs() < 1.0);
+    assert!((hz(&heard(72, own, more, 1.0)) - 1_000.0).abs() < 2.0);
+    assert!((hz(&heard(84, own, more, 1.0)) - 2_000.0).abs() < 4.0);
+    // Struck softly the second one does not answer.
+    let hard = Zone {
+        hits: [100, 127],
+        ..more
+    };
+    assert_eq!(peak(&heard(72, own, hard, 0.5)), 0.0);
+    assert!(peak(&heard(72, own, hard, 1.0)) > 0.1);
+    let fades = Zone { fade: 6, ..own };
+    let alone = rms(&heard(62, own, more, 1.0));
+    assert!(rms(&heard(62, fades, more, 1.0)) > 1.2 * alone);
+}
+
+#[test]
+fn zones_take_turns() {
+    let (a, b) = (sine(200.0), sine(1_000.0));
+    let turn = |turn: u8| Zone {
+        turn,
+        ..Default::default()
+    };
+    let mut s = Sampler::new(RATE, Some(&a), &[]).with_zones(turn(1), &[(turn(2), b)]);
+    let mut heard = || {
+        s.note_on(60, 1.0, 0.5);
+        let out = hz(&run(&mut s, 12_000)[2_000..]);
+        s.note_off(60);
+        run(&mut s, 48_000);
+        out
+    };
+    let all = [heard(), heard(), heard()];
+    assert!(
+        all[0] < 300.0 && all[1] > 900.0 && all[2] < 300.0,
+        "{all:?}"
+    );
+}
+
+/// How much of the time each way to play takes with a full chord: `cargo test --release -- --ignored how_long`.
+#[test]
+#[ignore = "a measurement"]
+fn how_long_each_way_takes() {
+    let of = beats();
+    {
+        for (way, name) in MODES.iter().enumerate() {
+            for kind in 0..3 {
+                let set = [mode(way), (CHARACTER, place(kind, 3)), (LOOP, 0.5)];
+                let mut s = made(&of, &[], &set);
+                (0..8).for_each(|k| s.note_on(50 + 3 * k, 1.0, 0.5));
+                let now = std::time::Instant::now();
+                run(&mut s, 96_000);
+                let share = now.elapsed().as_secs_f32() / 2.0;
+                // And the longest time 4 ms take when all of them begin.
+                let mut s = made(&of, &[], &set);
+                (0..8).for_each(|k| s.note_on(50 + 3 * k, 1.0, 0.5));
+                let mut most = 0.0_f32;
+                for _ in 0..20 {
+                    let now = std::time::Instant::now();
+                    run(&mut s, 192);
+                    most = most.max(now.elapsed().as_secs_f32() / 0.004);
+                }
+                println!(
+                    "{} {kind}: {:.2} %, at most {:.1} %",
+                    name,
+                    100.0 * share,
+                    100.0 * most
+                );
+            }
+        }
+    }
+    for _ in 0..2 {
+        let of = beats();
+        let now = std::time::Instant::now();
+        turns(&of, 2);
+        println!("turns {:?}", now.elapsed());
+    }
 }

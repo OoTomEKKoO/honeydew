@@ -100,6 +100,21 @@ const PARAM_SPECS: [P; s::PARAMS] = {
     p[s::RELEASE] = time("Release", s::RELEASE);
     p[s::VELOCITY] = percent("Velocity", s::VELOCITY);
     p[s::PUNCH] = percent("Punch", s::PUNCH);
+    p[s::C_POSITION] = P::cont("Position", 0.0, Display::linear(0.0, 100.0, 0, " %"));
+    p[s::C_SPEED] = P::cont(
+        "Cycle Speed",
+        s::DEFAULTS[s::C_SPEED],
+        Display::linear(0.0, 200.0, 0, " %"),
+    );
+    p[s::C_WIDTH] = percent("Cycle Width", s::C_WIDTH);
+    p[s::C_WARP] = percent("Warp", s::C_WARP);
+    p[s::C_EVEN] = sides("Odd / Even", 100.0, "");
+    p[s::X_SPEED] =
+        P::cont("Spectral Speed", 0.5, Display::linear(0.0, 200.0, 0, " %")).with_reset(0.5);
+    p[s::X_FORMANT] = sides("Formant", 12.0, "");
+    p[s::X_BEND] = sides("Bend", 100.0, "");
+    p[s::X_BLUR] = percent("Blur", s::X_BLUR);
+    p[s::X_NOTE] = percent("To Note", s::X_NOTE);
     p
 };
 

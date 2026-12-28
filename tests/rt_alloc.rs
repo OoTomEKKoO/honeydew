@@ -850,8 +850,21 @@ fn sampler_render_and_commands_do_not_allocate() {
     cstm.extend((4 + path.len() as u32).to_le_bytes());
     cstm.extend((path.len() as u32).to_le_bytes());
     cstm.extend(path);
-    channel.rack.modules[0].file.custom_data = Some(cstm);
-    let id = channel.rack.modules[0].instance_id;
+    // A second sound on the upper keys, taking turns with none.
+    let mut zone = (path.len() as u32).to_le_bytes().to_vec();
+    zone.extend(path);
+    zone.extend([1, 60, 127, 5, 0, 127, 64, 0]);
+    for v in [0.5_f32, 0.8, 0.2, -0.3, 0.1] {
+        zone.extend(v.to_le_bytes());
+    }
+    cstm.extend(b"HDZn");
+    cstm.extend((zone.len() as u32).to_le_bytes());
+    cstm.extend(zone);
+    let module = &mut channel.rack.modules[0];
+    module.file.custom_data = Some(cstm);
+    // The build cuts the turns CYCLES plays.
+    module.params[s::MODE] = s::place(s::CYCLES, s::MODES.len());
+    let id = module.instance_id;
     let samples: Vec<i16> = (0..44_100)
         .map(|i| match i % 4410 {
             t if t < 1200 => ((t as f32 * 0.37).sin() * 20_000.0) as i16,
@@ -868,7 +881,7 @@ fn sampler_render_and_commands_do_not_allocate() {
         engine.render(&mut output[..frames * 2], 2);
     }
 
-    for way in s::READY {
+    for way in 0..s::MODES.len() {
         for sliced in [0.0, 1.0] {
             let mut energy = 0.0_f32;
             let events = events_during(|| {

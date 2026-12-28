@@ -602,7 +602,7 @@ fn every_module_song() -> (Song, SampleCache) {
                 blob.extend(zone);
                 Some(blob)
             }
-            SynthKind::Slicer => {
+            SynthKind::Slicer | SynthKind::Sampler => {
                 let path = [&b"@L@\0"[..], LOOP.as_bytes()].concat();
                 let mut blob = b"PATH".to_vec();
                 blob.extend((4 + path.len() as u32).to_le_bytes());

@@ -188,14 +188,17 @@ pub(in crate::panels) struct Posted {
     pub summary: Arc<[Vec<(f32, f32)>]>,
 }
 
-/// Hands the waveform of the Slicer `module` (another module is skipped) the loop its `PATH` names, as `samples` holds
-/// it: the rack calls it each frame before drawing the card. The summary is made when the loop is new.
+/// Hands the waveforms of the Slicer or Sampler `module` (another module is skipped) the sounds it names, as `samples` holds
+/// them: the rack calls it each frame before drawing the card. A summary is made when its sound is new.
 pub fn post_loop(ctx: &Context, module: &ModuleInstance, samples: &SampleCache) {
-    let Some(path) = loop_path(module) else {
-        return;
-    };
-    let sample = samples.get(&SampleKey::of_path(&path));
-    let id = loop_id(&path);
+    for path in crate::audio_engine::zones::sounds(module) {
+        post_path(ctx, &path, samples);
+    }
+}
+
+fn post_path(ctx: &Context, path: &ContentPath, samples: &SampleCache) {
+    let sample = samples.get(&SampleKey::of_path(path));
+    let id = loop_id(path);
     let posted = ctx.data(|d| d.get_temp::<Posted>(id));
     if sample.is_none() && posted.is_some() {
         return;
@@ -220,7 +223,7 @@ pub fn post_loop(ctx: &Context, module: &ModuleInstance, samples: &SampleCache) 
     ctx.data_mut(|d| d.insert_temp(id, posted));
 }
 
-/// Hands the waveform of `module` the loop `sample`, for the pictures of a card ([`crate::ui::snapshot`]).
+/// Hands the waveforms of `module` the one sound `sample`, for the pictures of a card ([`crate::ui::snapshot`]).
 #[cfg(test)]
 pub(crate) fn post_sound(ctx: &Context, module: &ModuleInstance, sample: &Arc<SampleData>) {
     let w = Waveform::new(sample.clone());
@@ -228,8 +231,9 @@ pub(crate) fn post_sound(ctx: &Context, module: &ModuleInstance, sample: &Arc<Sa
         data: Arc::downgrade(&w.data),
         summary: w.summary,
     };
-    let path = loop_path(module).expect("the module names a loop");
-    ctx.data_mut(|d| d.insert_temp(loop_id(&path), posted));
+    for path in crate::audio_engine::zones::sounds(module) {
+        ctx.data_mut(|d| d.insert_temp(loop_id(&path), posted.clone()));
+    }
 }
 
 /// The waveform display (see the module docs), with the rebuilt Slicer's editing:

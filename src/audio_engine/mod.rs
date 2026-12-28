@@ -21,6 +21,7 @@ pub(crate) mod settings;
 pub(crate) mod slicer;
 pub(crate) mod slicer_data;
 mod slides;
+pub(crate) mod zones;
 
 pub use input::{LiveInput, MONITOR_MAX_LAG_FRAMES, RecordTap, TakeStart};
 pub(crate) use midi_sends::{Received, midi_reach, midi_received};

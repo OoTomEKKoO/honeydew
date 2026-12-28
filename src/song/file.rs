@@ -482,7 +482,8 @@ pub struct ModuleFileState {
     pub plugin: Option<Box<super::plugin::PluginRef>>,
     /// A GM Synth's wavetables from files, one for each oscillator (`HDWt`), shown when its menu item is `Custom`.
     pub tables: [Option<TableData>; 2],
-    /// Which oscillator the sample picker open for this module fills (0 `A`, 1 `B`): UI state, not in the file.
+    /// Which oscillator the sample picker open for this module fills (0 `A`, 1 `B`), or which of a Sampler's sounds (0 its
+    /// own): UI state, not in the file.
     pub table_target: u8,
 }
 

@@ -10,8 +10,10 @@
 //! - **Slices.** With SLICE on, the keys from ROOT upwards play the slices, each with the settings of a slice of the Slicer
 //!   ([`SliceSettings`]) and its own effects ([`SliceFx`]).
 
+mod cycles;
 pub mod picture;
 mod source;
+mod spectral;
 mod voice;
 
 use std::sync::Arc;
@@ -95,20 +97,34 @@ pub const SUSTAIN: usize = 58;
 pub const RELEASE: usize = 59;
 pub const VELOCITY: usize = 60;
 pub const PUNCH: usize = 61;
-pub const PARAMS: usize = 62;
+/// CYCLES' own.
+pub const C_POSITION: usize = 62;
+pub const C_SPEED: usize = 63;
+pub const C_WIDTH: usize = 64;
+pub const C_WARP: usize = 65;
+pub const C_EVEN: usize = 66;
+/// SPECTRAL's own.
+pub const X_SPEED: usize = 67;
+pub const X_FORMANT: usize = 68;
+pub const X_BEND: usize = 69;
+pub const X_BLUR: usize = 70;
+pub const X_NOTE: usize = 71;
+pub const PARAMS: usize = 72;
 
 /// The ways to play. A song keeps one as its place here.
 pub const MODES: [&str; 5] = ["REPITCH", "CYCLES", "TEXTURE", "SPECTRAL", "GRAINS"];
 pub const REPITCH: usize = 0;
+pub const CYCLES: usize = 1;
 pub const TEXTURE: usize = 2;
+pub const SPECTRAL: usize = 3;
 pub const GRAINS: usize = 4;
-/// The ones there are.
-pub const READY: [usize; 3] = [REPITCH, TEXTURE, GRAINS];
 
 /// The characters of the way to play `mode`.
 pub const fn characters(mode: usize) -> [&'static str; 3] {
     match mode {
+        CYCLES => ["PURE", "SYNC", "FOLD"],
         TEXTURE => ["SMOOTH", "ROUGH", "BEATS"],
+        SPECTRAL => ["ECO", "FINE", "BEST"],
         GRAINS => ["CLOUD", "BEATS", "NOTES"],
         _ => ["CLEAN", "TAPE", "12 BIT"],
     }
@@ -166,6 +182,12 @@ pub const DEFAULTS: [f32; PARAMS] = {
     p[SUSTAIN] = 1.0;
     p[RELEASE] = 0.3;
     p[VELOCITY] = 1.0;
+    p[C_SPEED] = 0.25;
+    p[C_WIDTH] = 0.3;
+    p[C_EVEN] = 0.5;
+    p[X_SPEED] = 0.5;
+    p[X_FORMANT] = 0.5;
+    p[X_BEND] = 0.5;
     p
 };
 
@@ -177,6 +199,32 @@ pub fn tape_speed(v: f32) -> f32 {
 /// The speed of TEXTURE: nothing to double, its middle as it is.
 pub fn texture_speed(v: f32) -> f32 {
     2.0 * v
+}
+
+/// The colour of SPECTRAL in semitones: an octave to either side.
+pub fn formant_semitones(v: f32) -> f32 {
+    24.0 * v - 12.0
+}
+
+/// How many turns SYNC makes of one: 1 to 8.
+pub fn sync_turns(v: f32) -> f32 {
+    (3.0 * v).exp2()
+}
+
+/// Where SPECTRAL puts a partial at `hz` over a note of `note` Hz: farther apart or closer by `bend` (−1 … 1), then pulled
+/// to the nearest one of the note's own by `to_note`.
+pub fn moved_partial(hz: f32, note: f32, bend: f32, to_note: f32) -> f32 {
+    let bent = match hz > note {
+        true => note * (hz / note).powf(1.0 + 0.4 * bend),
+        false => hz,
+    };
+    let own = (bent / note).round().max(1.0) * note;
+    bent + (own - bent) * to_note
+}
+
+/// The phase PURE reads at for `phase` (0 … 1): bent by a sine of its own.
+pub fn bent_phase(phase: f32, amount: f32) -> f32 {
+    phase + 0.3 * amount * (std::f32::consts::TAU * phase).sin()
 }
 
 /// A grain's length in seconds: 10 ms to half a second.
@@ -266,6 +314,95 @@ impl FxField {
     }
 }
 
+/// The keys and the velocities one of several sounds answers to, and what is set for it alone. The first zone is the
+/// module's own sound.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Zone {
+    /// The lowest and highest key, both among them, and how many keys beyond them it fades over.
+    pub keys: [u8; 2],
+    pub fade: u8,
+    /// The softest and hardest velocity, 0 … 127, both among them.
+    pub hits: [u8; 2],
+    /// The key it plays at its own pitch.
+    pub root: u8,
+    /// Its turn among the zones that take turns, from 1; 0 always plays.
+    pub turn: u8,
+    pub tune: f32,
+    pub gain: f32,
+    /// −1 … 1.
+    pub pan: f32,
+    /// As [`SliceFx::filter`].
+    pub filter: f32,
+    /// Where it begins, as a share of it.
+    pub start: f32,
+}
+
+impl Default for Zone {
+    fn default() -> Self {
+        Self {
+            keys: [0, 127],
+            fade: 0,
+            hits: [0, 127],
+            root: 60,
+            turn: 0,
+            tune: 0.0,
+            gain: 1.0,
+            pan: 0.0,
+            filter: 0.0,
+            start: 0.0,
+        }
+    }
+}
+
+impl Zone {
+    /// How loud it is on `key` struck with `hit`; 0 where it is none of its.
+    pub fn weight(&self, key: u8, hit: u8) -> f32 {
+        if hit < self.hits[0] || hit > self.hits[1] {
+            return 0.0;
+        }
+        let off = i32::from(self.keys[0]) - i32::from(key);
+        let off = off.max(i32::from(key) - i32::from(self.keys[1]));
+        if off <= 0 {
+            return 1.0;
+        }
+        let left = 1.0 - off as f32 / (f32::from(self.fade) + 1.0);
+        // Two that fade into each other are together as loud as one.
+        left.max(0.0).sqrt()
+    }
+}
+
+/// How many zones a sampler has at most.
+pub const MAX_ZONES: usize = 64;
+/// The live keys of what is set for a zone: `LIVE_ZONE + zone * ZONE_FIELDS + field`.
+pub const LIVE_ZONE: u32 = 1_200_000;
+pub const ZONE_FIELDS: u32 = 16;
+
+/// The fields of a zone that go out live, by their place in its keys.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ZoneField {
+    Low,
+    High,
+    Fade,
+    Soft,
+    Hard,
+    Root,
+    Turn,
+    Tune,
+    Gain,
+    Pan,
+    Filter,
+    Start,
+}
+
+impl ZoneField {
+    pub fn key(self, zone: usize) -> u32 {
+        LIVE_ZONE + zone as u32 * ZONE_FIELDS + self as u32
+    }
+}
+
+/// The most voices SPECTRAL plays at once.
+const SPECTRAL_VOICES: usize = 8;
+
 /// How many voices there are, and grains in all.
 pub const VOICES: usize = 16;
 /// How many voices and grains [`Instrument::analysis`] tells of.
@@ -284,20 +421,31 @@ pub struct Playing {
 }
 
 impl Playing {
-    pub fn read(live: &[f32]) -> Self {
+    /// What sounds of zone `zone`.
+    pub fn read(live: &[f32], zone: usize) -> Self {
         let mut out = Self::default();
         let Some((heads, grains)) = live.split_at_checked(1 + 2 * VOICES) else {
             return out;
         };
         let many = |n: f32, most: usize| (n.max(0.0) as usize).min(most);
         out.heads.extend(
-            (heads[1..].chunks_exact(2).take(many(heads[0], VOICES))).map(|h| (h[0], h[1])),
+            (heads[1..].chunks_exact(2).take(many(heads[0], VOICES)))
+                .filter(|h| h[0] as usize == zone)
+                .map(|h| (h[0].fract(), h[1])),
         );
         if let Some((&n, all)) = grains.split_first() {
             let all = all.chunks_exact(4).take(many(n, LIVE_GRAINS));
-            out.grains.extend(all.map(|g| [g[0], g[1], g[2], g[3]]));
+            let all = all.filter(|g| g[0] as usize == zone);
+            out.grains
+                .extend(all.map(|g| [g[0].fract(), g[1], g[2], g[3]]));
         }
         out
+    }
+
+    /// How loud zone `zone` sounds.
+    pub fn loud(live: &[f32], zone: usize) -> f32 {
+        let heads = Self::read(live, zone).heads;
+        heads.iter().fold(0.0, |a, (_, level)| a.max(*level))
     }
 }
 
@@ -307,6 +455,11 @@ pub struct Sampler {
     /// The params as they are heard: the ones that glide are on their way to `params`.
     now: [f32; PARAMS],
     source: Option<Arc<Source>>,
+    /// The module's own sound first ([`Self::source`]), then the others.
+    zones: Vec<(Zone, Option<Arc<Source>>)>,
+    /// How many notes there were, for the zones that take turns.
+    turns: usize,
+    scratch: spectral::Scratch,
     starts: Vec<usize>,
     slices: Vec<SliceSettings>,
     fx: Vec<SliceFx>,
@@ -356,10 +509,15 @@ impl Sampler {
             params: DEFAULTS,
             now: DEFAULTS,
             source: sample.filter(|s| s.frames() > 0).map(Source::of),
+            zones: vec![(Zone::default(), None)],
+            turns: 0,
+            scratch: spectral::Scratch::new(),
             starts: own,
             slices: vec![SliceSettings::default(); MAX_SLICES],
             fx: vec![SliceFx::default(); MAX_SLICES],
-            voices: (0..VOICES).map(|_| Voice::new(rate)).collect(),
+            voices: (0..VOICES)
+                .map(|k| Voice::new(rate, k < SPECTRAL_VOICES))
+                .collect(),
             age: 0,
             held: [0; HELD],
             held_count: 0,
@@ -381,6 +539,31 @@ impl Sampler {
             *own = *given;
         }
         self
+    }
+
+    /// App thread: with where its own sound plays, and more sounds beside it.
+    pub fn with_zones(mut self, own: Zone, more: &[(Zone, Arc<SampleData>)]) -> Self {
+        self.zones[0].0 = own;
+        for (zone, sample) in more.iter().take(MAX_ZONES - 1) {
+            let source = (sample.frames() > 0).then(|| Source::of(sample));
+            self.zones.push((*zone, source));
+        }
+        self
+    }
+
+    /// App thread: cuts the turns CYCLES plays, if they are not there yet.
+    pub fn with_cycles(self) -> Self {
+        let own = self.source.iter();
+        let more = self.zones.iter().filter_map(|(_, s)| s.as_ref());
+        own.chain(more).for_each(|s| s.make_cycles());
+        self
+    }
+
+    fn source_of(&self, zone: usize) -> Option<&Arc<Source>> {
+        match zone {
+            0 => self.source.as_ref(),
+            k => self.zones.get(k)?.1.as_ref(),
+        }
     }
 
     fn choice(&self, index: usize, n: usize) -> usize {
@@ -422,8 +605,8 @@ impl Sampler {
         })
     }
 
-    /// The part of the sound a note on `key` plays, and the slice it is; `None` for a key without one.
-    fn part(&self, key: u8, frames: usize) -> Option<(f64, f64, Option<usize>)> {
+    /// The part of a zone's sound a note on `key` plays, and the slice it is; `None` for a key without one.
+    fn part(&self, key: u8, frames: usize, zone: &Zone) -> Option<(f64, f64, Option<usize>)> {
         if self.on(SLICE) {
             let k = usize::from(key).checked_sub(self.root() as usize)?;
             let (_, _, lo, hi) = crate::slicer::bounds(&self.starts, &self.slices, frames, k)?;
@@ -433,10 +616,33 @@ impl Sampler {
             self.now[START].min(self.now[END]),
             self.now[START].max(self.now[END]),
         );
+        let a = a + zone.start * (b - a);
         let (lo, hi) = (f64::from(a) * frames as f64, f64::from(b) * frames as f64);
         // Never shorter than what one can hear a pitch in.
         let hi = hi.max(lo + 32.0).min(frames as f64);
         Some((lo.min(hi - 1.0).max(0.0), hi, None))
+    }
+}
+
+impl Sampler {
+    /// Gives a note the voice that is missed least.
+    fn begin(&mut self, start: voice::Start) {
+        let most = match self.choice(MODE, MODES.len()) {
+            SPECTRAL => SPECTRAL_VOICES,
+            _ => VOICES,
+        };
+        let slot = (0..most)
+            .min_by_key(|&i| {
+                let v = &self.voices[i];
+                (v.sounds(), v.is_held(), v.age)
+            })
+            .unwrap_or(0);
+        let stolen = self.voices[slot].last;
+        if self.voices[slot].sounds() {
+            self.tail[0] += stolen[0];
+            self.tail[1] += stolen[1];
+        }
+        self.voices[slot].start(self.age, start);
     }
 }
 
@@ -457,6 +663,28 @@ impl Instrument for Sampler {
 
     fn set_setting(&mut self, key: u32, value: f32) {
         if !value.is_finite() {
+            return;
+        }
+        if let Some(rel) = key.checked_sub(LIVE_ZONE) {
+            let Some((zone, _)) = self.zones.get_mut((rel / ZONE_FIELDS) as usize) else {
+                return;
+            };
+            let key = value.clamp(0.0, 127.0) as u8;
+            match rel % ZONE_FIELDS {
+                0 => zone.keys[0] = key,
+                1 => zone.keys[1] = key,
+                2 => zone.fade = key,
+                3 => zone.hits[0] = key,
+                4 => zone.hits[1] = key,
+                5 => zone.root = key,
+                6 => zone.turn = key,
+                7 => zone.tune = value.clamp(-48.0, 48.0),
+                8 => zone.gain = value.clamp(0.0, 4.0),
+                9 => zone.pan = value.clamp(-1.0, 1.0),
+                10 => zone.filter = value.clamp(-1.0, 1.0),
+                11 => zone.start = value.clamp(0.0, 1.0),
+                _ => {}
+            }
             return;
         }
         if let Some(rel) = key.checked_sub(LIVE_SLICE) {
@@ -521,67 +749,87 @@ impl Instrument for Sampler {
         self.held[self.held_count] = key;
         self.held_count += 1;
         let before = self.last_key.replace(key);
-        let Some(source) = self.source.clone() else {
-            return;
-        };
-        let Some((lo, hi, slice)) = self.part(key, source.frames) else {
-            return;
-        };
         let play = self.choice(PLAY, PLAYS.len());
-        if play == 2 && slice.is_none() {
-            let sounding = (self.voices.iter_mut())
-                .filter(|v| v.is_held())
-                .max_by_key(|v| v.age);
-            if let Some(v) = sounding {
-                let glide = glide_seconds(self.now[GLIDE]);
-                v.go_to(key, glide * self.rate);
+        let sliced = self.on(SLICE);
+        if play == 2 && !sliced && self.voices.iter().any(Voice::is_held) {
+            let glide = glide_seconds(self.now[GLIDE]) * self.rate;
+            for v in self.voices.iter_mut().filter(|v| v.is_held()) {
+                v.go_to(key, glide);
                 v.age = self.age;
-                return;
             }
-        }
-        let set = slice.map_or_else(SliceSettings::default, |k| self.slices[k]);
-        let fx = slice.map_or_else(SliceFx::default, |k| self.fx[k]);
-        if fx.chance < 1.0 && self.random() >= fx.chance {
             return;
         }
-        if play > 0 {
-            self.voices.iter_mut().for_each(Voice::cut);
-        }
-        let slot = (0..VOICES)
-            .min_by_key(|&i| {
-                let v = &self.voices[i];
-                (v.sounds(), v.is_held(), v.age)
-            })
+        self.turns = self.turns.wrapping_add(1);
+        let last = (self.zones.iter())
+            .map(|(z, _)| usize::from(z.turn))
+            .max()
             .unwrap_or(0);
-        let stolen = self.voices[slot].last;
-        if self.voices[slot].sounds() {
-            self.tail[0] += stolen[0];
-            self.tail[1] += stolen[1];
+        let turn = (self.turns - 1) % last.max(1) + 1;
+        let hit = (velocity.clamp(0.0, 1.0) * 127.0).round() as u8;
+        // Only the first sound is cut into slices.
+        let zones = if sliced { 1 } else { self.zones.len() };
+        let mut cut = play == 0;
+        for k in 0..zones {
+            let zone = match sliced {
+                true => Zone::default(),
+                false => self.zones[k].0,
+            };
+            let weight = zone.weight(key, hit);
+            if weight <= 0.0 || (zone.turn > 0 && usize::from(zone.turn) != turn) {
+                continue;
+            }
+            let Some(frames) = self.source_of(k).map(|s| s.frames) else {
+                continue;
+            };
+            let Some((lo, hi, slice)) = self.part(key, frames, &zone) else {
+                continue;
+            };
+            let set = slice.map_or_else(
+                || SliceSettings {
+                    gain: zone.gain * weight,
+                    pan: zone.pan,
+                    pitch: zone.tune,
+                    ..Default::default()
+                },
+                |k| self.slices[k],
+            );
+            let fx = slice.map_or_else(
+                || SliceFx {
+                    filter: zone.filter,
+                    ..Default::default()
+                },
+                |k| self.fx[k],
+            );
+            if fx.chance < 1.0 && self.random() >= fx.chance {
+                continue;
+            }
+            if !std::mem::replace(&mut cut, true) {
+                self.voices.iter_mut().for_each(Voice::cut);
+            }
+            let from = before.filter(|_| play > 0 && self.params[GLIDE] > 0.0 && slice.is_none());
+            let start = voice::Start {
+                key,
+                from: from.unwrap_or(key),
+                glide: glide_seconds(self.now[GLIDE]) * self.rate,
+                velocity: velocity.clamp(0.0, 1.0),
+                pan: (pan + 0.5 * set.pan).clamp(0.0, 1.0),
+                lo,
+                hi,
+                reverse: self.on(REVERSE) != set.reverse,
+                // A slice says itself how it ends, or leaves it to the module.
+                rings: match set.mode {
+                    SliceMode::Global => self.choice(ON_RELEASE, 2) == 1,
+                    mode => mode == SliceMode::OneShot,
+                },
+                again: set.mode == SliceMode::Loop,
+                slice,
+                zone: k,
+                set,
+                fx,
+                seed: self.random(),
+            };
+            self.begin(start);
         }
-        let seed = self.random();
-        let one_shot = self.choice(ON_RELEASE, 2) == 1;
-        let from = before.filter(|_| play > 0 && self.params[GLIDE] > 0.0 && slice.is_none());
-        let start = voice::Start {
-            key,
-            from: from.unwrap_or(key),
-            glide: glide_seconds(self.now[GLIDE]) * self.rate,
-            velocity: velocity.clamp(0.0, 1.0),
-            pan: (pan + 0.5 * set.pan).clamp(0.0, 1.0),
-            lo,
-            hi,
-            reverse: self.on(REVERSE) != set.reverse,
-            // A slice says itself how it ends, or leaves it to the module.
-            rings: match set.mode {
-                SliceMode::Global => one_shot,
-                mode => mode == SliceMode::OneShot,
-            },
-            again: set.mode == SliceMode::Loop,
-            slice,
-            set,
-            fx,
-            seed,
-        };
-        self.voices[slot].start(self.age, start);
     }
 
     fn note_off(&mut self, key: u8) {
@@ -619,9 +867,9 @@ impl Instrument for Sampler {
         if context.tempo_bpm > 0.0 {
             self.tempo = context.tempo_bpm;
         }
-        let Some(source) = self.source.clone() else {
+        if !(0..self.zones.len()).any(|k| self.source_of(k).is_some()) {
             return;
-        };
+        }
         let frames = left.len().min(right.len());
         let mut at = 0;
         while at < frames {
@@ -637,26 +885,48 @@ impl Instrument for Sampler {
                 }
             }
             if self.voices.iter().any(Voice::sounds) {
-                let shared = Shared {
-                    p: &self.now,
-                    source: &source,
-                    rate: self.rate,
-                    tempo: self.tempo,
-                    beat_speed: self.beat_speed(&source),
-                    root: self.root(),
-                    bend: self.bend,
-                    sounding: self.voices.iter().map(Voice::grains).sum(),
-                    whole: (!self.on(SLICE))
-                        .then(|| self.part(0, source.frames))
-                        .flatten()
-                        .map(|(lo, hi, _)| (lo, hi)),
-                    env: [ATTACK, HOLD, DECAY, RELEASE, F_ATTACK, F_DECAY, PITCH_DECAY]
-                        .map(|i| envelope_seconds(self.now[i]) * self.rate),
-                };
+                let env = [ATTACK, HOLD, DECAY, RELEASE, F_ATTACK, F_DECAY, PITCH_DECAY]
+                    .map(|i| envelope_seconds(self.now[i]) * self.rate);
+                let sliced = self.on(SLICE);
+                let mut sounding: usize = self.voices.iter().map(Voice::grains).sum();
                 let (l, r) = (&mut left[at..at + n], &mut right[at..at + n]);
-                for v in self.voices.iter_mut().filter(|v| v.sounds()) {
-                    v.render(&shared, &mut self.rng, l, r);
+                // The voices are taken out while they play: they read what the rest of it says.
+                let mut voices = std::mem::take(&mut self.voices);
+                let turn = (voices.iter().enumerate())
+                    .filter_map(|(k, v)| Some((k, v.wants()?)))
+                    .max_by_key(|(_, wants)| *wants)
+                    .map(|(k, _)| k);
+                for (k, v) in voices.iter_mut().enumerate().filter(|(_, v)| v.sounds()) {
+                    self.scratch.turn = turn == Some(k);
+                    let Some(source) = self.source_of(v.zone).cloned() else {
+                        v.stop();
+                        continue;
+                    };
+                    let zone = self.zones[v.zone].0;
+                    let shared = Shared {
+                        p: &self.now,
+                        source: &source,
+                        rate: self.rate,
+                        tempo: self.tempo,
+                        beat_speed: self.beat_speed(&source),
+                        root: if v.zone == 0 {
+                            self.root()
+                        } else {
+                            f32::from(zone.root)
+                        },
+                        bend: self.bend,
+                        sounding,
+                        whole: (!sliced)
+                            .then(|| self.part(0, source.frames, &zone))
+                            .flatten()
+                            .map(|(lo, hi, _)| (lo, hi)),
+                        env,
+                    };
+                    let before = v.grains();
+                    v.render(&shared, &mut self.scratch, &mut self.rng, l, r);
+                    sounding = sounding + v.grains() - before;
                 }
+                self.voices = voices;
             }
             for (l, r) in left[at..at + n].iter_mut().zip(&mut right[at..at + n]) {
                 *l += self.tail[0];
@@ -667,8 +937,27 @@ impl Instrument for Sampler {
             }
             at += n;
         }
-        self.tell(source.frames as f64);
+        self.tell();
     }
+}
+
+/// The turns CYCLES cuts out of `sample`, each as `points` values, for the pictures; none for one too short.
+pub fn turns(sample: &Arc<SampleData>, points: usize) -> Vec<Vec<f32>> {
+    let source = Source::of(sample);
+    source.make_cycles();
+    let table = source.cycles();
+    table.map_or_else(Vec::new, |t| {
+        // The mean of what lies between two points: a fine edge is no lone spike.
+        let mean = |x: &[f32]| x.iter().sum::<f32>() / x.len() as f32;
+        (0..t.frames())
+            .map(|k| t.outline(k, 8 * points).chunks(8).map(mean).collect())
+            .collect()
+    })
+}
+
+/// Whether [`turns`] would be quick, and what CYCLES plays there.
+pub fn has_turns(sample: &Arc<SampleData>) -> bool {
+    Source::of(sample).cycles().is_some()
 }
 
 /// How many beats `sample` lasts at its own tempo, as TO BEAT takes it with the length on AUTO.
@@ -678,18 +967,24 @@ pub fn own_beats(sample: &Arc<SampleData>) -> Option<f64> {
 
 impl Sampler {
     /// Writes down what sounds, for the card ([`Playing::read`]).
-    fn tell(&mut self, frames: f64) {
+    fn tell(&mut self) {
+        let zones = &self.zones;
+        let own = self.source.as_ref().map_or(1, |s| s.frames);
         let (heads, grains) = self.live.split_at_mut(1 + 2 * VOICES);
         let (mut h, mut g) = (0, 0);
         for v in self.voices.iter().filter(|v| v.sounds()) {
-            heads[1 + 2 * h] = (v.place() / frames) as f32;
+            let more = zones.get(v.zone).and_then(|(_, s)| s.as_ref());
+            let frames = more.map_or(own, |s| s.frames) as f64;
+            // The whole part says which of the sounds it is.
+            let of = |at: f32| v.zone as f32 + at.clamp(0.0, 0.999);
+            heads[1 + 2 * h] = of((v.place() / frames) as f32);
             heads[2 + 2 * h] = v.level();
             h += 1;
             v.each_grain(|[at, long, pitch, level]| {
                 if g < LIVE_GRAINS {
                     let to = 1 + 4 * g;
                     grains[to..to + 4].copy_from_slice(&[
-                        at / frames as f32,
+                        of(at / frames as f32),
                         long / frames as f32,
                         pitch,
                         level,

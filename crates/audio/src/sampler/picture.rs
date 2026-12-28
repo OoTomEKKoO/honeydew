@@ -106,6 +106,63 @@ pub fn spectrum(sample: &SampleData, bands: usize) -> Vec<f32> {
         .collect()
 }
 
+/// The rows of [`partials`].
+pub const ROWS: usize = 24;
+
+/// How loud the sound is (0 … 1 over 60 dB) at `columns` places over it, in [`ROWS`] bands from 60 Hz to 14 kHz each.
+pub fn partials(sample: &SampleData, columns: usize) -> Vec<f32> {
+    const SIZE: usize = 2048;
+    let x = &sample.left;
+    let bin = sample.sample_rate as f32 / SIZE as f32;
+    let hz = |k: usize| 60.0 * (14_000.0_f32 / 60.0).powf(k as f32 / ROWS as f32);
+    let mut out = Vec::with_capacity(columns * ROWS);
+    for column in 0..columns {
+        let mid = (column as f64 + 0.5) / columns as f64 * x.len() as f64;
+        let from = mid as isize - SIZE as isize / 2;
+        let (mut re, mut im) = (vec![0.0; SIZE], vec![0.0; SIZE]);
+        for (i, v) in re.iter_mut().enumerate() {
+            let at = usize::try_from(from + i as isize).ok();
+            let at = at.and_then(|at| x.get(at)).copied().unwrap_or(0.0);
+            let turn = std::f64::consts::TAU * i as f64 / SIZE as f64;
+            *v = f64::from(at) * (0.5 - 0.5 * turn.cos());
+        }
+        crate::slicer::fft(&mut re, &mut im);
+        for row in 0..ROWS {
+            let (lo, hi) = (hz(row) / bin, hz(row + 1) / bin);
+            let (lo, hi) = (lo as usize, (hi.ceil() as usize).max(lo as usize + 1));
+            let loud = (lo..hi.min(SIZE / 2)).map(|k| re[k] * re[k] + im[k] * im[k]);
+            // As in [`spectrum`]: even to the ear.
+            out.push((loud.fold(0.0, f64::max) * f64::from(hz(row)).sqrt()) as f32);
+        }
+    }
+    let top = out.iter().copied().fold(1e-12, f32::max);
+    for v in &mut out {
+        *v = (1.0 + (*v / top).max(1e-9).log10() / 6.0).clamp(0.0, 1.0);
+    }
+    out
+}
+
+/// What CYCLES makes of the turn `read` at `x` (a whole turn is 1), as the knobs stand.
+pub fn turn(p: &[f32], read: &dyn Fn(f32) -> f32, x: f32) -> f32 {
+    let odd = (2.0 - 2.0 * p[C_EVEN]).min(1.0);
+    let even = (2.0 * p[C_EVEN]).min(1.0);
+    let own = |x: f32| {
+        let (a, b) = (read(x), read(x + 0.5));
+        0.5 * (odd * (a - b) + even * (a + b))
+    };
+    let (x, warp) = (x.rem_euclid(1.0), p[C_WARP]);
+    match item(p[CHARACTER], 3) {
+        0 => own(bent_phase(x, warp)),
+        1 => own(x * sync_turns(warp)),
+        _ if warp > 1e-3 => {
+            let v = f64::from(own(x) * 0.5 * (1.0 + 5.0 * warp));
+            let y = 1.2 * bent(3, v) as f32;
+            own(x) + (y - own(x)) * (8.0 * warp).min(1.0)
+        }
+        _ => own(x),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

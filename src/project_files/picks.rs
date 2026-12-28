@@ -148,6 +148,13 @@ pub fn load_pick(
     let t = module.type_id;
     if named_file(path, t) {
         let path = shorthand.ok_or("The file is outside the user and content folders.")?;
+        if t == SAMPLER && module.file.table_target > 0 {
+            // A sound beside its own.
+            let mut zones = crate::audio_engine::zones::zones(module);
+            zones.put(usize::from(module.file.table_target), path);
+            crate::audio_engine::zones::store(module, &zones);
+            return Ok(());
+        }
         let blob = module.file.custom_data.as_deref();
         module.file.custom_data = Some(path_cstm(t, blob, &path).map_err(|e| e.to_string())?);
         return Ok(());

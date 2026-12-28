@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use crate::sample::SampleData;
 use crate::slicer::{Onsets, tempo};
+use crate::wavetable::FrameTable;
 
 /// Taps of the reading kernel, and how finely it is tabled between two frames.
 pub(super) const TAPS: usize = 16;
@@ -90,6 +91,8 @@ pub struct Source {
     pub hits: Vec<usize>,
     /// How long it is in beats, when that can be told.
     pub beats: Option<f64>,
+    /// The turns CYCLES plays, cut when they are first asked for; none for a sound too short.
+    cycles: OnceLock<Option<FrameTable>>,
 }
 
 impl Source {
@@ -116,6 +119,7 @@ impl Source {
 
     fn new(sample: &SampleData) -> Self {
         let _ = kernel();
+        super::spectral::ready();
         let mut levels = vec![[
             sample.left.clone(),
             sample.right.clone().unwrap_or_else(|| sample.left.clone()),
@@ -153,7 +157,18 @@ impl Source {
             frames,
             hits,
             beats,
+            cycles: OnceLock::new(),
         }
+    }
+
+    /// App thread: cuts the turns, if they are not there yet.
+    pub(super) fn make_cycles(&self) {
+        self.cycles.get_or_init(|| super::cycles::cut(self));
+    }
+
+    /// The turns, if they are there.
+    pub(super) fn cycles(&self) -> Option<&FrameTable> {
+        self.cycles.get()?.as_ref()
     }
 
     /// The level to read when the sound runs `speed` frames of its own a frame.

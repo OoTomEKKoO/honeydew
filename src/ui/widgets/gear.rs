@@ -2417,7 +2417,11 @@ pub fn rail(ui: &mut Ui, cx: &UiCtx, id: Id, rect: Rect, keys: &[Key]) -> RailTo
         if let Some(face) = key.face {
             face(ui, r, key_ink(cx, key.on, 0.95));
         } else {
-            let color = key_ink(cx, key.on, if pressed { 1.0 } else { 0.68 });
+            // What deletes is written in red, here as everywhere.
+            let color = match crate::ui::sheet::deletes(key.text) {
+                true => crate::ui::sheet::DANGER,
+                false => key_ink(cx, key.on, if pressed { 1.0 } else { 0.68 }),
+            };
             let room = r.shrink2(vec2(m.u(0.08), 0.0));
             label(painter, cx, room, Align2::CENTER_CENTER, key.text, 9, color);
         }

@@ -10,7 +10,7 @@ Aufwand: **S** klein, **M** mittel, **L** groß.
 Arc-Knobs in allen Themes plus „Legacy knobs“, vier neue Themes (Session Gray, Console Blue, Rack Green, Dark), Settings-Kategorien eingeklappt, Haptik in Timeline und Sample-Browser, Doppeltipp auf Navigator-Pille, Automation-Paket (Abschnitt 4).
 
 ## Nächste Schritte (Stand 28.12., nach Build 10)
-1. **Build 11:** Ultimate Sampler Stufe 1, Effekte je Slice (mit mehr FLIP-Effekten).
+1. **Build 11:** Sampler **komplett fertig** (28.12.: REPITCH, CYCLES, TEXTURE, SPECTRAL, GRAINS, SLICES mit Effekten, ZONES), wartet auf den Handy-Test. **Noch offen:** Effekte je Slice im Audio-Editor (mit mehr FLIP-Effekten).
    - **MOTION, LENGTH als Auswahl** (vorgeschlagen 28.12., Besitzer: „passt erstmal so“): AUTO, 1/2 Beats, 1/2/4/8 Takte, auch nach der Aufnahme; AUTO rundet zum nächsten passenden Maß statt immer auf.
 2. Preset-Menü im Stil des Sound-Browsers, für alle Module.
 3. EQ/Comp im Mixer, Sting als MIDI-Effekt, Continua-Synth, weitere Paletten, eigener Name und eigenes Symbol, GENERATE ganz zuletzt.

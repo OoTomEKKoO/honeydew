@@ -49,6 +49,7 @@ use honeydew_audio::sampler::SAMPLER;
 use crate::audio_engine::settings;
 use crate::audio_engine::slicer::plays_slices;
 use crate::audio_engine::slicer_data::SliceData;
+use crate::audio_engine::zones::Zones as KeyZones;
 use crate::icons::{IconId, draw_icon};
 use crate::metrics::{FontSize, Metrics};
 use crate::midi::links;
@@ -1735,6 +1736,35 @@ fn fx_changes(
     (pairs.into_iter())
         .filter(|(_, a, b)| a != b)
         .map(|(field, _, b)| (field.key(k), b))
+        .collect()
+}
+
+/// [`slice_changes`] for a Sampler's zone. The root of the first is a param.
+fn zone_changes(
+    k: usize,
+    old: &honeydew_audio::sampler::Zone,
+    new: &honeydew_audio::sampler::Zone,
+) -> Vec<(u32, f32)> {
+    use honeydew_audio::sampler::ZoneField as F;
+    let of = |z: &honeydew_audio::sampler::Zone| {
+        [
+            (F::Low, f32::from(z.keys[0])),
+            (F::High, f32::from(z.keys[1])),
+            (F::Fade, f32::from(z.fade)),
+            (F::Soft, f32::from(z.hits[0])),
+            (F::Hard, f32::from(z.hits[1])),
+            (F::Root, f32::from(z.root)),
+            (F::Turn, f32::from(z.turn)),
+            (F::Tune, z.tune),
+            (F::Gain, z.gain),
+            (F::Pan, z.pan),
+            (F::Filter, z.filter),
+            (F::Start, z.start),
+        ]
+    };
+    (of(old).into_iter().zip(of(new)))
+        .filter(|((_, a), (_, b))| a != b)
+        .map(|(_, (field, b))| (field.key(k), b))
         .collect()
 }
 
@@ -3917,12 +3947,26 @@ impl RackPanel {
                         .extend(fx_changes(k, &old.fx_of(k), &now.fx_of(k)));
                 }
             }
+            let zones = |blob: &Option<Vec<u8>>| {
+                let blob = blob.as_deref().filter(|_| module.type_id == SAMPLER);
+                blob.map(KeyZones::read).unwrap_or_default()
+            };
+            let (zones_were, zones_are) = (zones(&card.cstm), zones(&module.file.custom_data));
+            for k in 0..zones_are.count() {
+                if let (Some(old), Some(new)) = (zones_were.get(k), zones_are.get(k)) {
+                    edits.sent.extend(zone_changes(k, old, new));
+                }
+            }
+            let sounds = |zones: &KeyZones| -> Vec<_> {
+                zones.more.iter().map(|(path, _)| path.clone()).collect()
+            };
             // A Sampler's window keeps the Sensitivity in the blob itself, too.
             let sense = |blob: &Option<Vec<u8>>| {
                 (blob.as_deref()).map_or(0, |b| cstm::slicer_sensitivity(b).to_bits())
             };
             let structural = now.markers.len() != old.markers.len()
                 || now.manual != old.manual
+                || sounds(&zones_were) != sounds(&zones_are)
                 || module.type_id == SAMPLER
                     && !now.manual
                     && sense(&card.cstm) != sense(&module.file.custom_data);

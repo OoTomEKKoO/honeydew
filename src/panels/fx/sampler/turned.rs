@@ -194,6 +194,11 @@ enum Shown {
     Speed,
     Wobble,
     Drops,
+    Turns,
+    Turn,
+    Colour,
+    Partials,
+    Blur,
 }
 
 fn picture(held: usize) -> Option<(Shown, Accent)> {
@@ -211,7 +216,12 @@ fn picture(held: usize) -> Option<(Shown, Accent)> {
         // The way to play has the sound's own colour, which stands for `Fx` here.
         s::DRIVE => (Shown::Wave, Fx),
         s::AGE | s::TONE => (Shown::Old, Fx),
-        s::SPEED | s::T_SPEED => (Shown::Speed, Fx),
+        s::SPEED | s::T_SPEED | s::X_SPEED => (Shown::Speed, Fx),
+        s::C_POSITION | s::C_SPEED | s::C_WIDTH => (Shown::Turns, Fx),
+        s::C_WARP | s::C_EVEN => (Shown::Turn, Fx),
+        s::X_FORMANT => (Shown::Colour, Fx),
+        s::X_BEND | s::X_NOTE => (Shown::Partials, Fx),
+        s::X_BLUR => (Shown::Blur, Fx),
         s::WOBBLE => (Shown::Wobble, Fx),
         s::T_SIZE..=s::T_WIDTH | s::DENSITY..=s::G_REVERSE => (Shown::Drops, Fx),
         _ => return None,
@@ -421,7 +431,7 @@ fn draw(desk: &Desk, shown: Shown, held: usize) {
         Shown::Speed => {
             let speed = match held {
                 s::SPEED => s::tape_speed(p[s::SPEED]),
-                _ => s::texture_speed(p[s::T_SPEED]),
+                held => s::texture_speed(p[held]),
             };
             // Above as it is, dim; and under it as long as it lasts now.
             let (n, _) = desk.step();
@@ -457,6 +467,189 @@ fn draw(desk: &Desk, shown: Shown, held: usize) {
             desk.scale(&[(0.0, "0"), (0.5, "1 s"), (1.0, "2 s")]);
         }
         Shown::Drops => drops(desk, held, white),
+        Shown::Turns => {
+            let at = passed(p, 0.0);
+            let near = |t: f32, a: f32| 1.0 - (t - a).abs() * 40.0;
+            let light = |t: f32| match held {
+                // As far as it goes in a second of a sound of two.
+                s::C_SPEED => {
+                    let on = (t - at).rem_euclid(1.0) <= p[s::C_SPEED].max(0.02);
+                    if on { 0.45 } else { 0.0 }
+                }
+                s::C_WIDTH => {
+                    let off = 0.04 * p[s::C_WIDTH];
+                    let sides = near(t, at - off).max(near(t, at + off));
+                    near(t, at).max(0.7 * sides)
+                }
+                _ => near(t, at),
+            };
+            turns(
+                desk.painter,
+                desk.cx,
+                desk.field,
+                &desk.known.turns,
+                desk.tone(desk.ink, 1.0),
+                light,
+            );
+        }
+        Shown::Turn => {
+            let all = &desk.known.turns;
+            let own = all.get((passed(p, 0.0) * all.len() as f32) as usize);
+            let read = |x: f32| match own {
+                Some(own) => {
+                    own[((x.rem_euclid(1.0) * own.len() as f32) as usize).min(own.len() - 1)]
+                }
+                None => (TAU * x).sin(),
+            };
+            let y = |v: f32| 0.5 + 0.3 * v;
+            let out = |x: f32| s::picture::turn(p, &read, x);
+            desk.rule(0.5, 0.15);
+            desk.combs(|x| (0.5, y(out(2.0 * x))), |_| soft(0.35));
+            let grey = desk.tone(gear::ink(desk.cx, 0.4), 1.0);
+            desk.line(|x| y(read(2.0 * x)), grey, 1.0);
+            desk.line(|x| y(out(2.0 * x)), bright, 2.0);
+        }
+        Shown::Colour => {
+            let by = s::formant_semitones(p[s::X_FORMANT]) / 12.0;
+            // Ten octaves lie between 20 Hz and 20 kHz.
+            let off = by / 1000.0_f32.log2();
+            let loud = |x: f32| match (0.0..1.0).contains(&x) {
+                true => desk.known.spectrum[((x * BANDS as f32) as usize).min(BANDS - 1)],
+                false => 0.0,
+            };
+            desk.combs(|x| (0.0, 0.8 * loud(x)), |_| desk.tone(desk.ink, 0.22));
+            desk.combs(|x| (0.0, 0.8 * loud(x - off)), |_| soft(0.8));
+            desk.scale(&[(0.0, "20"), (0.233, "100"), (0.566, "1 k"), (0.9, "10 k")]);
+        }
+        Shown::Partials => {
+            // The partials of a tone a little off the note: where they were, and where they are now.
+            let bend = 2.0 * p[s::X_BEND] - 1.0;
+            let note = 130.8;
+            let x = |hz: f32| (hz / 60.0).log2() / (8_000.0_f32 / 60.0).log2();
+            let stick = |hz: f32, h: f32, w: f32, c: Color32| {
+                let (a, b) = (desk.at(x(hz), 0.0), desk.at(x(hz), h));
+                let w = w * desk.cx.m.t();
+                let r = Rect::from_x_y_ranges(a.x - w..=a.x + w, b.y..=a.y);
+                desk.painter.rect_filled(r, 0.0, c);
+            };
+            let grey = desk.tone(gear::ink(desk.cx, 0.35), 1.0);
+            for k in 1..=30 {
+                let own = note * k as f32 * [1.04, 0.97, 1.02][k % 3];
+                let h = 0.92 / (k as f32).powf(0.45);
+                stick(own, h, 0.5, grey);
+                stick(
+                    s::moved_partial(own, note, bend, p[s::X_NOTE]),
+                    h,
+                    1.6,
+                    bright,
+                );
+            }
+        }
+        Shown::Blur => {
+            let blur = p[s::X_BLUR];
+            // Four hits, and how long each stays.
+            let long = (4.0 * blur * blur).max(0.02);
+            let level = |x: f32| {
+                let t = 2.0 * x;
+                let into = t.rem_euclid(0.5);
+                let own = (-18.0 * into).exp();
+                let before = (0..=(t / 0.5) as i32).map(|k| (-(t - 0.5 * k as f32) / long).exp());
+                (own, own.max(before.fold(0.0, f32::max)))
+            };
+            desk.combs(|x| (0.0, 0.94 * level(x).1), |_| soft(0.4));
+            desk.combs(|x| (0.0, 0.94 * level(x).0), |_| desk.tone(desk.ink, 0.9));
+            desk.line(|x| 0.94 * level(x).1, bright, 2.0);
+            desk.scale(&[(0.0, "0"), (0.5, "1 s"), (1.0, "2 s")]);
+        }
+    }
+}
+
+/// Where CYCLES stands in the sound for a head at `at`, in what plays of it.
+pub(super) fn passed(p: &[f32], at: f32) -> f32 {
+    let (a, b) = (p[s::START].min(p[s::END]), p[s::START].max(p[s::END]));
+    let long = (b - a).max(1e-3);
+    a + ((at - a).max(0.0) / long + p[s::C_POSITION]).rem_euclid(1.0) * long
+}
+
+/// The turns cut out of the sound, one behind the other, the first in front; `light` says how brightly the one at a place
+/// (0 … 1) stands out.
+pub(super) fn turns(
+    painter: &Painter,
+    cx: &UiCtx,
+    r: Rect,
+    all: &[Vec<f32>],
+    ink: Color32,
+    light: impl Fn(f32) -> f32,
+) {
+    let m = cx.m;
+    if all.is_empty() {
+        return;
+    }
+    // As many as can be told apart, the lit ones always among them.
+    let n = all.len().min(24);
+    let (wide, high) = (0.2 * r.width(), 0.5 * r.height());
+    let faded = f32::from(ink.a()) / 255.0;
+    for k in (0..n).rev() {
+        let p = k as f32 / (n - 1).max(1) as f32;
+        let half = 0.5 / n as f32;
+        // The brightest of those this line stands for.
+        let (which, lit) = (0..all.len())
+            .map(|q| (q, q as f32 / all.len().max(2).saturating_sub(1) as f32))
+            .filter(|(_, t)| (t - p).abs() <= half + 0.5 / all.len() as f32)
+            .map(|(q, t)| (q, light(t).clamp(0.0, 1.0)))
+            .max_by(|a, b| a.1.total_cmp(&b.1))
+            .unwrap_or((k, 0.0));
+        let turn = &all[which];
+        let area = Rect::from_min_size(
+            pos2(r.left() + wide * p, r.top() + high * (1.0 - p)),
+            vec2(r.width() - wide, r.height() - high),
+        );
+        let line: Vec<Pos2> = (0..=turn.len())
+            .map(|q| {
+                let v = (turn[q % turn.len()] / 1.9).clamp(-1.0, 1.0);
+                let x = area.left() + q as f32 / turn.len() as f32 * area.width();
+                pos2(x, area.center().y - 0.5 * area.height() * v)
+            })
+            .collect();
+        let far = ink.gamma_multiply(0.72 - 0.5 * p);
+        let white = gear::mix(ink, Color32::WHITE, 0.55).gamma_multiply(faded);
+        let tone = gear::mix(far, white, lit);
+        painter.add(gear::wire(line, (0.8 + 1.2 * lit) * m.t(), tone));
+    }
+}
+
+/// The partials of the sound over its time, the low ones at the bottom: the louder, the brighter and the thicker.
+pub(super) fn partials(
+    painter: &Painter,
+    cx: &UiCtx,
+    r: Rect,
+    all: &[f32],
+    (start, span): (f64, f64),
+    ink: Color32,
+) {
+    let rows = s::picture::ROWS;
+    if all.len() < super::window::COLUMNS * rows {
+        return;
+    }
+    let cells = (r.width() / cx.m.u(gear::WAVE_STEP) / 1.5) as usize;
+    let (w, h) = (r.width() / cells.max(1) as f32, r.height() / rows as f32);
+    for q in 0..cells {
+        let at = start + (q as f64 + 0.5) / cells as f64 * span;
+        let column =
+            ((at * super::window::COLUMNS as f64) as usize).min(super::window::COLUMNS - 1);
+        for row in 0..rows {
+            let a = all[column * rows + row];
+            if a < 0.03 {
+                continue;
+            }
+            let c = pos2(
+                r.left() + (q as f32 + 0.5) * w,
+                r.bottom() - (row as f32 + 0.5) * h,
+            );
+            let bar = Rect::from_center_size(c, vec2(w + 0.2, h * (0.12 + 0.76 * a)));
+            let tone = gear::mix(ink, Color32::WHITE, 0.5 * a * a).gamma_multiply(0.12 + 0.88 * a);
+            painter.rect_filled(bar, 0.0, tone);
+        }
     }
 }
 

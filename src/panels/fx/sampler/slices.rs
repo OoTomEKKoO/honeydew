@@ -45,7 +45,7 @@ fn rolls(v: f32) -> u8 {
     1 + (v.clamp(0.0, 1.0) * f32::from(MAX_ROLL - 1)).round() as u8
 }
 
-fn filter_text(v: f32) -> String {
+pub(super) fn filter_text(v: f32) -> String {
     match (200.0 * v - 100.0).round() as i32 {
         0 => "OPEN".to_owned(),
         n if n < 0 => format!("LP {}", -n),
@@ -306,7 +306,7 @@ pub(super) fn tools(
             });
         }
     }
-    let wide = cx.m.u(if paged { 9.4 } else { 6.6 }).min(row.width());
+    let wide = cx.m.u(if paged { 7.4 } else { 6.0 }).min(row.width());
     let place = row.with_min_x(row.right() - wide);
     let id = id.with(paged);
     let Some(key) = gear::rail(ui, cx, id, place, &keys).tapped else {
@@ -400,7 +400,7 @@ fn pads(
     }
     // The pads light up with the slices that sound.
     let live = crate::panels::live_analysis_fast(ui, module.instance_id);
-    let heads = live.map_or_else(Vec::new, |l| s::Playing::read(&l).heads);
+    let heads = live.map_or_else(Vec::new, |l| s::Playing::read(&l, 0).heads);
     let sounding = |k: usize| {
         let end = slices.get(k + 1).map_or(sample.frames(), |&e| e);
         let inside = |at: f32| (slices[k]..end).contains(&((at * sample.frames() as f32) as usize));

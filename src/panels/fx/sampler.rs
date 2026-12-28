@@ -1,7 +1,8 @@
 //! The Sampler panel (type 1018): one sound, large in a window ([`window`]) that shows what the hand turns, and under it how
 //! it is played. The upper part is always there: the ways to play, the window, its keys and fields, and the five knobs of
 //! the way that is chosen, with its three characters. The lower one holds SOUND (pitch, shaper, filter and envelope, as on
-//! the Sting: small pictures that are the choice) or SLICES (a pad for each slice, and what is set for it alone).
+//! the Sting: small pictures that are the choice), SLICES (a pad for each slice, and what is set for it alone) or ZONES (a
+//! map of the keys and how hard they are struck, with more sounds beside the first).
 //!
 //! What is set for a slice is no param: it lies in the module's `CSTM` with the markers
 //! ([`crate::audio_engine::slicer_data`]), as the Slicer's, and [`slices::follow`] carries it to the knobs and back.
@@ -22,6 +23,7 @@ use crate::ui::{Touch, UiCtx, touches};
 pub(in crate::panels) mod slices;
 mod turned;
 mod window;
+mod zones;
 
 /// The rows of the card, in U.
 const KEYS_H: f32 = 1.45;
@@ -81,6 +83,20 @@ fn own(mode: usize) -> [(&'static str, usize); 5] {
             ("AGE", s::AGE),
             ("TONE", s::TONE),
         ],
+        s::CYCLES => [
+            ("POSITION", s::C_POSITION),
+            ("SPEED", s::C_SPEED),
+            ("WIDTH", s::C_WIDTH),
+            ("WARP", s::C_WARP),
+            ("ODD / EVEN", s::C_EVEN),
+        ],
+        s::SPECTRAL => [
+            ("SPEED", s::X_SPEED),
+            ("FORMANT", s::X_FORMANT),
+            ("BEND", s::X_BEND),
+            ("BLUR", s::X_BLUR),
+            ("TO NOTE", s::X_NOTE),
+        ],
         s::TEXTURE => [
             ("SPEED", s::T_SPEED),
             ("SIZE", s::T_SIZE),
@@ -117,7 +133,7 @@ pub(in crate::panels) fn panel() -> Panel {
             .h(Size::U(LINE_H))
             .margins(0.0, 0.05, 0.1, 0.05),
         hstack([
-            layer(s::READY.map(|mode| {
+            layer([0, 1, 2, 3, 4].map(|mode| {
                 knobs(100 + 10 * mode as u32, own(mode)).show(Show::Item(s::MODE, mode))
             }))
             .w(Size::Flex(1.0)),
@@ -213,7 +229,12 @@ pub(in crate::panels) fn panel() -> Panel {
         spacer(41).h(Size::U(GAP_H)),
         vstack([
             display(6).draw(pages).h(Size::U(KEYS_H)),
-            layer([sound.show(Show::Tab(0)), slices::page().show(Show::Tab(1))]).h(Size::Flex(1.0)),
+            layer([
+                sound.show(Show::Tab(0)),
+                slices::page().show(Show::Tab(1)),
+                zones::page().show(Show::Tab(2)),
+            ])
+            .h(Size::Flex(1.0)),
         ])
         .h(Size::U(LOWER_H)),
     ]))
@@ -272,10 +293,10 @@ fn modes(
         return Vec::new();
     }
     let mode = s::item(module.params[s::MODE], s::MODES.len());
-    let keys = s::READY.map(|k| Key::new(s::MODES[k], (k == mode).then_some(ink)));
+    let keys = [0, 1, 2, 3, 4].map(|k| Key::new(s::MODES[k], (k == mode).then_some(ink)));
     match gear::rail(ui, cx, id, rect, &keys).tapped {
-        Some(k) if s::READY[k] != mode => {
-            module.params[s::MODE] = s::place(s::READY[k], s::MODES.len());
+        Some(k) if k != mode => {
+            module.params[s::MODE] = s::place(k, s::MODES.len());
             crate::haptics::fine(ui.ctx());
             vec![s::MODE]
         }
@@ -377,13 +398,17 @@ fn fields(
         name: Box::new(|k| k.to_string()),
         ..names(s::LOOP_FADE, "LOOP FADE", &[""])
     };
-    let specs = [
+    let mut specs = vec![
         key_names(s::ROOT, "ROOT", state),
         names(s::BEATS, "LENGTH", &s::BEAT_LENGTHS),
         names(s::LOOP, "LOOP", &s::LOOPS),
         fade,
         names(s::ON_RELEASE, "RELEASE", &s::RELEASES),
     ];
+    // Another sound than the first has its root among its own numbers.
+    if zones::seen(module, state) > 0 {
+        specs.remove(0);
+    }
     scrub_row(ui, cx, id, rect, module, false, &specs)
 }
 
@@ -441,7 +466,7 @@ fn characters(
     changed
 }
 
-/// The lower part's own row: SOUND and SLICES, and beside them what is done to the chosen slice.
+/// The lower part's own row: SOUND, SLICES and ZONES, and beside them what is done to the chosen slice or zone.
 fn pages(
     ui: &mut Ui,
     cx: &UiCtx,
@@ -456,23 +481,34 @@ fn pages(
     }
     let m = cx.m;
     let row = rect.shrink2(vec2(m.u(0.05), 0.0));
-    let page = state.tab.min(1);
-    let words = ["SOUND", "SLICES"];
-    let rail = [0, 1].map(|k| Key::new(words[k], (k == page).then_some(ink)));
-    let left = row.with_max_x(row.left() + m.u(6.4));
+    let page = state.tab.min(2);
+    let words = ["SOUND", "SLICES", "ZONES"];
+    let rail = [0, 1, 2].map(|k| Key::new(words[k], (k == page).then_some(ink)));
+    let left = row.with_max_x(row.left() + m.u(8.4));
     let mut changed = Vec::new();
     if let Some(k) = gear::rail(ui, cx, id.with("pages"), left, &rail).tapped {
         state.tab = k;
-        // Slices are set where they sound.
-        if k == 1 && !on(&module.params, s::SLICE) {
-            module.params[s::SLICE] = 1.0;
+        // Slices are set where they sound, and zones where they do: cut, only the first sound plays.
+        let sliced = on(&module.params, s::SLICE);
+        if k == 1 && !sliced || k == 2 && sliced {
+            module.params[s::SLICE] = if k == 1 { 1.0 } else { 0.0 };
             changed.push(s::SLICE);
         }
         crate::haptics::fine(ui.ctx());
     }
-    if page == 1 {
-        let right = row.with_min_x(left.right() + m.u(0.3));
-        slices::tools(ui, cx, id.with("tools"), right, module, state, ink);
+    let right = row.with_min_x(left.right() + m.u(0.3));
+    match page {
+        1 => slices::tools(ui, cx, id.with("tools"), right, module, state, ink),
+        2 => changed.extend(zones::tools(
+            ui,
+            cx,
+            id.with("zones"),
+            right,
+            module,
+            state,
+            ink,
+        )),
+        _ => {}
     }
     changed
 }

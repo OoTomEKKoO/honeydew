@@ -1,6 +1,7 @@
 //! The Sampler's window: the sound, large, with what plays in it now. START, LOOP and END are flags to take hold of; cut
 //! into slices, each slice shows its key, and the chosen one the grips of its fades. A pinch goes closer, a drag moves
-//! along, and the strip under it shows the whole sound and the part that is seen. While a knob is turned, the window shows
+//! along, and the strip under it shows the whole sound and the part that is seen. In CYCLES the turns cut out of the sound
+//! stand over it, in SPECTRAL its partials. While a knob is turned, the window shows
 //! what that knob does instead ([`turned`]).
 
 use std::ops::Range;
@@ -11,7 +12,7 @@ use honeydew_audio::sample::SampleData;
 use honeydew_audio::sample_edit::peaks;
 
 use super::*;
-use crate::audio_engine::slicer::{loop_path, module_data};
+use crate::audio_engine::slicer::module_data;
 use crate::audio_engine::slicer_data::SliceData;
 use crate::flm::chunk::ContentPath;
 use crate::panels::inst::slicer as old;
@@ -41,24 +42,71 @@ pub(super) struct Known {
     of: usize,
     pub spectrum: Arc<[f32]>,
     pub beats: Option<f64>,
+    /// The turns CYCLES plays; none until they are cut.
+    pub turns: Arc<[Vec<f32>]>,
+    /// The partials over the sound: [`COLUMNS`] by [`s::picture::ROWS`]; none but in SPECTRAL.
+    pub partials: Arc<[f32]>,
 }
+
+/// The places in the sound its partials are shown at.
+pub(super) const COLUMNS: usize = 160;
+/// The points of a turn in the pictures.
+const POINTS: usize = 112;
 
 /// How many bars the spectrum has.
 pub(super) const BANDS: usize = 160;
 
-fn known(ui: &Ui, id: Id, sample: &Arc<SampleData>) -> Known {
+fn known(ui: &Ui, id: Id, sample: &Arc<SampleData>, mode: usize) -> Known {
     let of = Arc::as_ptr(sample) as usize;
     let id = id.with("known");
-    if let Some(known) = ui.data(|d| d.get_temp::<Known>(id)).filter(|k| k.of == of) {
+    let kept = ui.data(|d| d.get_temp::<Known>(id)).filter(|k| k.of == of);
+    let turns = |k: &Known| mode == s::CYCLES && k.turns.is_empty() && s::has_turns(sample);
+    let partials = |k: &Known| mode == s::SPECTRAL && k.partials.is_empty();
+    if let Some(known) = kept.clone().filter(|k| !turns(k) && !partials(k)) {
         return known;
     }
-    let new = Known {
+    let mut new = kept.unwrap_or_else(|| Known {
         of,
         spectrum: s::picture::spectrum(sample, BANDS).into(),
         beats: s::own_beats(sample),
-    };
+        turns: Arc::new([]),
+        partials: Arc::new([]),
+    });
+    if turns(&new) {
+        new.turns = s::turns(sample, POINTS).into();
+    }
+    if partials(&new) {
+        new.partials = s::picture::partials(sample, COLUMNS).into();
+    }
     ui.data_mut(|d| d.insert_temp(id, new.clone()));
     new
+}
+
+/// Has the turns of every sound of `module` cut, away from the hand; the voices play them once they are there.
+fn cut_turns(ui: &Ui, id: Id, module: &ModuleInstance) {
+    for path in crate::audio_engine::zones::sounds(module) {
+        let posted = ui.data(|d| d.get_temp::<old::Posted>(old::loop_id(&path)));
+        let Some(sample) = posted.and_then(|p| p.data.upgrade()) else {
+            continue;
+        };
+        let asked = id.with(("turns", Arc::as_ptr(&sample) as usize));
+        if ui.data(|d| d.get_temp::<bool>(asked)).is_some() {
+            continue;
+        }
+        ui.data_mut(|d| d.insert_temp(asked, true));
+        if s::has_turns(&sample) {
+            continue;
+        }
+        let ctx = ui.ctx().clone();
+        let cut = move || {
+            s::turns(&sample, 2);
+            ctx.request_repaint();
+        };
+        #[cfg(any(test, target_arch = "wasm32"))]
+        cut();
+        #[cfg(not(any(test, target_arch = "wasm32")))]
+        std::thread::spawn(cut);
+    }
 }
 
 /// The lowest and highest the sound goes in each of `n` bars from `from` (a share of it) over `span`.
@@ -140,7 +188,7 @@ fn told(beats: Option<f64>, seconds: f64) -> String {
 }
 
 /// The name of the file `path` without its folder and ending.
-fn file_name(path: &ContentPath) -> String {
+pub(super) fn file_name(path: &ContentPath) -> String {
     let (ContentPath::Shorthand { relative: text, .. } | ContentPath::Plain(text)) = path;
     let name = text.rsplit(['/', '\\']).next().unwrap_or(text);
     name.rsplit_once('.').map_or(name, |(n, _)| n).to_owned()
@@ -161,7 +209,9 @@ pub(super) fn show(
     let m = cx.m;
     gear::glass(ui.painter(), cx, rect, m.u(0.24));
     let inner = rect.shrink(m.u(0.2));
-    let Some(path) = loop_path(module) else {
+    zones::follow(ui, id, module, state);
+    let zone = zones::seen(module, state);
+    let Some(path) = crate::audio_engine::zones::sound(module, zone) else {
         empty(ui, cx, id, inner, state, ink);
         return Vec::new();
     };
@@ -185,8 +235,17 @@ pub(super) fn show(
             return Vec::new();
         }
     };
-    let known = known(ui, id, &sample);
-    let slices = old::shown_slices(ui, id, module, &sample);
+    let mode = s::item(module.params[s::MODE], s::MODES.len());
+    if mode == s::CYCLES {
+        cut_turns(ui, id, module);
+    }
+    let known = known(ui, id, &sample, mode);
+    // Only the first sound has slices.
+    let cuts = |ui: &Ui, module: &ModuleInstance| match zone {
+        0 => old::shown_slices(ui, id, module, &sample),
+        _ => Arc::from([]),
+    };
+    let slices = cuts(ui, module);
     // A new sound is seen whole, from its first slice.
     let last = id.with("last sound");
     let was = ui.data_mut(|d| {
@@ -212,12 +271,20 @@ pub(super) fn show(
         .with_min_y(inner.top() + m.u(HEAD_H))
         .with_max_y(inner.bottom() - m.u(MAP_H + 0.15));
     let map = inner.with_min_y(inner.bottom() - m.u(MAP_H));
+    // What these two play stands over the sound.
+    let (over, field) = match matches!(mode, s::CYCLES | s::SPECTRAL) {
+        true => {
+            let (over, low) = field.split_top_bottom_at_fraction(0.56);
+            (Some(over), low.with_min_y(low.top() + m.u(0.12)))
+        }
+        false => (None, field),
+    };
 
     let changed = touch(ui, cx, id, (field, map), &sample, &slices, module, state);
-    let slices = old::shown_slices(ui, id, module, &sample);
+    let slices = cuts(ui, module);
     let view = old::view(state, sample.frames());
     let live = crate::panels::live_analysis_fast(ui, module.instance_id);
-    let playing = live.map_or_else(s::Playing::default, |l| s::Playing::read(&l));
+    let playing = live.map_or_else(s::Playing::default, |l| s::Playing::read(&l, zone));
     let scene = Scene {
         sample: &sample,
         summary: &summary,
@@ -228,6 +295,24 @@ pub(super) fn show(
         playing: &playing,
     };
     sound(ui, cx, field, module, state, &scene);
+    if let Some(over) = over {
+        let painter = &ui.painter().with_clip_rect(over);
+        match mode {
+            s::CYCLES => {
+                let heads: Vec<f32> = (playing.heads.iter())
+                    .map(|(at, _)| turned::passed(&module.params, *at))
+                    .collect();
+                let at = match heads.is_empty() {
+                    true => vec![turned::passed(&module.params, 0.0)],
+                    false => heads,
+                };
+                turned::turns(painter, cx, over, &known.turns, ink, |t| {
+                    (at.iter().map(|a| 1.0 - (a - t).abs() * 40.0)).fold(0.0_f32, f32::max)
+                });
+            }
+            _ => turned::partials(painter, cx, over, &known.partials, view, ink),
+        }
+    }
     strip(ui.painter(), cx, map, &scene, ink);
     turned::run(ui, cx, rect, module, state, ink, &known, &|n| {
         bars(&sample, &summary, view, n)
@@ -354,7 +439,7 @@ fn touch(
     let (mut to, mut wide) = (start, span);
     let place = |x: f32| start + f64::from((x - field.left()) / field.width()) * span;
     let x_of = |share: f64| field.left() + ((share - start) / span) as f32 * field.width();
-    let sliced = on(&module.params, s::SLICE);
+    let sliced = on(&module.params, s::SLICE) && !slices.is_empty();
     let chosen = slices::chosen(state, slices.len());
     let slice_end = |k: usize| slices.get(k + 1).map_or(frames, |&e| e);
     let mut changed = Vec::new();
@@ -371,7 +456,7 @@ fn touch(
         && let Some(p) = ui.input(|i| i.pointer.press_origin())
     {
         let share = |frame: usize| frame as f64 / frames as f64;
-        let hold = if sliced && !slices.is_empty() {
+        let hold = if sliced {
             let set = module_data(module).settings_of(chosen);
             let (from, to) = (slices[chosen] as u32, slice_end(chosen) as u32);
             let (lo, hi, a, b) = old::slice_edges(from, to, &set);

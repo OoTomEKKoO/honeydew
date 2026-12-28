@@ -1,9 +1,11 @@
 //! One note of the sampler: its way through the sound, its grains, and the shaper, filter and envelope behind them.
 
 use super::source::Source;
+use super::spectral::{Part, Scratch, Stretch, Work};
 use super::*;
 use crate::filter_models::{self, Run, Setup};
 use crate::slicer::s_curve;
+use crate::wavetable::FrameTable;
 
 /// The grains a voice has, and the most of all voices together.
 const GRAINS_EACH: usize = 24;
@@ -65,6 +67,7 @@ pub(super) struct Start {
     /// Its slice begins again until then.
     pub again: bool,
     pub slice: Option<usize>,
+    pub zone: usize,
     pub set: SliceSettings,
     pub fx: SliceFx,
     pub seed: f32,
@@ -96,7 +99,7 @@ struct Grain {
     pitch: f32,
 }
 
-fn smooth(t: f32) -> f32 {
+pub(super) fn smooth(t: f32) -> f32 {
     let t = t.clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
 }
@@ -160,6 +163,8 @@ struct Side {
 pub(super) struct Voice {
     pub key: u8,
     pub age: u64,
+    /// Which of the sounds it plays.
+    pub zone: usize,
     /// The last frame it gave.
     pub last: [f32; 2],
     stage: Stage,
@@ -180,6 +185,8 @@ pub(super) struct Voice {
     turn: u32,
     /// The head went over the end; only its grains still sound.
     over: bool,
+    /// It has begun again from its end.
+    wrapped: bool,
     looping: bool,
     rings: bool,
     again: bool,
@@ -198,15 +205,20 @@ pub(super) struct Voice {
     filter: [Run; 2],
     slice_filter: [Run; 2],
     gains: Option<[f32; 2]>,
+    /// Where CYCLES is in its turn: in the middle and to either side.
+    phases: [f64; 3],
+    /// Only some voices can play SPECTRAL.
+    stretch: Option<Box<Stretch>>,
 }
 
 impl Voice {
     /// App thread.
-    pub fn new(rate: f32) -> Self {
+    pub fn new(rate: f32, spectral: bool) -> Self {
         let line = (rate / 20.0) as usize + 8;
         Self {
             key: 0,
             age: 0,
+            zone: 0,
             last: [0.0; 2],
             stage: Stage::Idle,
             env: 0.0,
@@ -223,6 +235,7 @@ impl Voice {
             gone: 0.0,
             turn: 0,
             over: false,
+            wrapped: false,
             looping: false,
             rings: false,
             again: false,
@@ -240,12 +253,19 @@ impl Voice {
             filter: [Run::new(line), Run::new(line)],
             slice_filter: [Run::new(8), Run::new(8)],
             gains: None,
+            phases: [0.0; 3],
+            stretch: spectral.then(|| Box::new(Stretch::new())),
         }
     }
 
     pub fn start(&mut self, age: u64, s: Start) {
         self.key = s.key;
         self.age = age;
+        (self.zone, self.wrapped) = (s.zone, false);
+        self.phases = [0.0, 0.33 * f64::from(s.seed), 0.71 * f64::from(s.seed)];
+        if let Some(stretch) = &mut self.stretch {
+            stretch.start();
+        }
         self.last = [0.0; 2];
         self.stage = Stage::Attack;
         (self.env, self.time, self.stage_time) = (0.0, 0.0, 0.0);
@@ -327,7 +347,20 @@ impl Voice {
     }
 
     /// Adds the voice to `left` and `right`, at most [`PIECE`] frames.
-    pub fn render(&mut self, s: &Shared, rng: &mut u32, left: &mut [f32], right: &mut [f32]) {
+    /// How urgently it needs a turn at the partials ([`Stretch::wants`]).
+    pub fn wants(&self) -> Option<isize> {
+        let stretch = self.stretch.as_ref()?;
+        self.sounds().then(|| stretch.wants()).flatten()
+    }
+
+    pub fn render(
+        &mut self,
+        s: &Shared,
+        scratch: &mut Scratch,
+        rng: &mut u32,
+        left: &mut [f32],
+        right: &mut [f32],
+    ) {
         let n = left.len();
         if let (None, Some((lo, hi))) = (self.slice, s.whole) {
             (self.lo, self.hi) = (lo, hi);
@@ -338,13 +371,33 @@ impl Voice {
         let kind = item(p[LOOP], LOOPS.len());
         self.looping = match self.slice {
             Some(_) => self.again,
-            None => kind > 0 || frozen,
+            // Turns have no end of their own.
+            None => kind > 0 || frozen || mode == CYCLES,
         };
         let base = s.source.rate / f64::from(s.rate);
-        let pitch = f64::from(ratio(self.pitch(s, rng, n)));
+        let semitones = self.pitch(s, rng, n);
+        let pitch = f64::from(ratio(semitones));
+        let hz = 440.0 * ratio(s.root - 69.0 + semitones);
         let (mut l, mut r) = ([0.0_f32; PIECE], [0.0_f32; PIECE]);
-        let in_grains = mode == TEXTURE || mode == GRAINS || frozen;
-        if in_grains {
+        let turns = (mode == CYCLES).then(|| s.source.cycles()).flatten();
+        let spectral = mode == SPECTRAL && self.stretch.is_some();
+        let in_grains =
+            !spectral && turns.is_none() && (matches!(mode, TEXTURE | GRAINS | SPECTRAL) || frozen);
+        if let Some(turns) = turns {
+            let speed = if frozen { 0.0 } else { 2.0 * p[C_SPEED] };
+            let head = base * f64::from(speed * s.beat_speed);
+            self.turns(s, turns, hz, head, &mut l[..n], &mut r[..n]);
+        } else if spectral {
+            let speed = if frozen {
+                0.0
+            } else {
+                texture_speed(p[X_SPEED])
+            };
+            let head = base * f64::from(speed * s.beat_speed);
+            let (step, pitch) = (base * pitch, pitch as f32);
+            let (l, r) = (&mut l[..n], &mut r[..n]);
+            self.partials(s, scratch, rng, (step, head, pitch, hz), l, r);
+        } else if in_grains {
             let speed = match mode {
                 _ if frozen => 0.0,
                 TEXTURE => texture_speed(p[T_SPEED]),
@@ -461,8 +514,10 @@ impl Voice {
         }
         if self.slice.is_some() {
             let through = (self.gone / (self.hi - self.lo).max(1.0)).clamp(0.0, 1.0) as f32;
-            own += self.set.pitch + self.fx.bend * through;
+            own += self.fx.bend * through;
         }
+        // Of its slice, or of its zone.
+        own += self.set.pitch;
         key + tune + env + own + s.bend
     }
 
@@ -506,6 +561,7 @@ impl Voice {
             return;
         };
         (self.gone, self.turn) = (0.0, 0);
+        self.wrapped = true;
         let long = (self.hi - from).max(1.0);
         if turns {
             let past = match self.way > 0.0 {
@@ -636,6 +692,152 @@ impl Voice {
                 }
                 *x = y;
             }
+        }
+    }
+
+    /// CYCLES: the turns of the sound at the note's pitch, the head going through them.
+    fn turns(
+        &mut self,
+        s: &Shared,
+        turns: &FrameTable,
+        hz: f32,
+        head: f64,
+        left: &mut [f32],
+        right: &mut [f32],
+    ) {
+        let p = s.p;
+        let repeats = self.repeats(s);
+        let kind = item(p[CHARACTER], 3);
+        let (warp, wide) = (p[C_WARP], p[C_WIDTH]);
+        // What a bend or a sync adds above, the table is to leave room for.
+        let above = match kind {
+            0 => 1.0 + 1.9 * warp,
+            1 => sync_turns(warp),
+            _ => 1.0,
+        };
+        let level = FrameTable::level_for(hz * above, s.rate);
+        let frames = s.source.frames as f64;
+        let long = self.hi - self.lo;
+        // POSITION goes over the part that plays and around at its end.
+        let place = |off: f64| {
+            let at = self.pos - self.lo + (f64::from(p[C_POSITION]) + off) * long;
+            ((self.lo + at.rem_euclid(long.max(1.0))) / frames) as f32
+        };
+        let apart = 0.04 * f64::from(wide);
+        let pairs = [0.0, -apart, apart].map(|off| turns.pair(level, place(off)));
+        let cents = 14.0 * wide;
+        let steps =
+            [0.0, -cents, cents].map(|c| f64::from(hz * (c / 1200.0).exp2()) / f64::from(s.rate));
+        let odd = (2.0 - 2.0 * p[C_EVEN]).min(1.0);
+        let even = (2.0 * p[C_EVEN]).min(1.0);
+        let ratio = above;
+        let one = |pair: &crate::wavetable::FramePair, phase: f64| {
+            let read = |x: f32| {
+                let at = |x: f32| pair.read((x.rem_euclid(1.0) * 4_294_967_296.0) as u32);
+                let a = at(x);
+                if odd == 1.0 && even == 1.0 {
+                    return a;
+                }
+                let b = at(x + 0.5);
+                0.5 * (odd * (a - b) + even * (a + b))
+            };
+            let x = phase as f32;
+            match kind {
+                0 => read(bent_phase(x, warp)),
+                1 if warp > 1e-3 => {
+                    // Its last part runs over into its beginning: begun again without a step.
+                    let over = smooth((x - 0.8) / 0.2);
+                    let a = read(x * ratio) * (1.0 - over);
+                    match over > 0.0 {
+                        true => a + read((x - 1.0) * ratio) * over,
+                        false => a,
+                    }
+                }
+                _ => read(x),
+            }
+        };
+        let (middle, sides) = (0.5 * (1.0 - 0.35 * wide), 0.42 * wide);
+        let dip = match self.slice {
+            Some(_) => self.dip(head.max(1e-6), repeats.is_some()),
+            None => 1.0,
+        };
+        for (l, r) in left.iter_mut().zip(right.iter_mut()) {
+            let m = one(&pairs[0], self.phases[0]) * middle;
+            (*l, *r) = (m, m);
+            if wide > 1e-3 {
+                *l += one(&pairs[1], self.phases[1]) * sides;
+                *r += one(&pairs[2], self.phases[2]) * sides;
+            }
+            if kind == 2 && warp > 1e-3 {
+                let k = f64::from(1.0 + 5.0 * warp);
+                let mix = (8.0 * warp).min(1.0);
+                for (x, side) in [&mut *l, &mut *r].into_iter().zip(&mut self.sides) {
+                    let y = 0.6 * side.drive.run(3, f64::from(*x) * k) as f32;
+                    *x += (y - *x) * mix;
+                }
+            }
+            (*l, *r) = (*l * dip, *r * dip);
+            for (phase, step) in self.phases.iter_mut().zip(steps) {
+                *phase = (*phase + step).fract();
+            }
+        }
+        if head > 0.0 && !self.over {
+            self.advance(head * left.len() as f64, repeats);
+            // The last turn stays as long as the key: only a slice ends.
+            if self.over && self.slice.is_none() {
+                self.over = false;
+                self.pos = match self.way > 0.0 {
+                    true => self.hi - 1.0,
+                    false => self.lo,
+                };
+            }
+        }
+    }
+
+    /// SPECTRAL: the sound by its partials ([`super::spectral`]).
+    fn partials(
+        &mut self,
+        s: &Shared,
+        scratch: &mut Scratch,
+        rng: &mut u32,
+        (step, head, pitch, hz): (f64, f64, f32, f32),
+        left: &mut [f32],
+        right: &mut [f32],
+    ) {
+        let p = s.p;
+        let repeats = self.repeats(s);
+        let work = Work {
+            source: s.source,
+            kind: item(p[CHARACTER], 3),
+            step,
+            head,
+            way: self.way,
+            pitch,
+            hz,
+            rate: s.rate,
+            formant: ratio(formant_semitones(p[X_FORMANT])),
+            bend: 2.0 * p[X_BEND] - 1.0,
+            blur: p[X_BLUR],
+            to_note: p[X_NOTE],
+        };
+        let part = Part {
+            lo: self.lo,
+            hi: self.hi,
+            repeats,
+            wrapped: self.wrapped,
+        };
+        let dip = self.dip(head.max(1e-6), repeats.is_some() || head == 0.0);
+        let Some(stretch) = &mut self.stretch else {
+            return;
+        };
+        if !stretch.run(&work, part, self.pos, scratch, rng, left, right) {
+            return;
+        }
+        for x in left.iter_mut().chain(right.iter_mut()) {
+            *x *= dip;
+        }
+        if head > 0.0 && !self.over {
+            self.advance(head * left.len() as f64, repeats);
         }
     }
 
@@ -890,7 +1092,7 @@ impl Voice {
 
     fn filter(&mut self, s: &Shared, left: &mut [f32], right: &mut [f32]) {
         let p = s.p;
-        if self.fx.filter.abs() > 0.01 && self.slice.is_some() {
+        if self.fx.filter.abs() > 0.01 {
             let t = self.fx.filter.abs();
             // From the top down to 60 Hz, or from the bottom up to 8 kHz.
             let (hz, variant) = match self.fx.filter < 0.0 {
