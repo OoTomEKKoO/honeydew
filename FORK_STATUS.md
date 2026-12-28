@@ -55,6 +55,12 @@ Arbeitsregeln und die Architektur; diese Datei den Stand. Nach jedem Schritt hie
 - Optik: Rinnen für PARTS und LOOP in einer Metallplatte (`gear::milled_row`), Namen darauf gedruckt; Spurköpfe aus Metall; Gruppen als Rahmen mit feiner Farblinie, Pfeil in Mulde; Automation ohne Punkte in der Timeline, im Editor kleine Metallgriffe (`gear::grip`), Skala dunkel; Kontextmenüs mit Metallrahmen (`gear::pod`); Spurlänge: Metallpfosten, Wiederholungen versenkt; Sting-Bilder mit Balken und Metallrahmen; Add Module + SENDS auf einer Fußplatte; Kante unter den Theme-Reitern und über den Tasten (`gear::shelf`).
 - **Auswahl des Besitzers (Bilder):** Kopf der Timeline = Metallplatte, Playhead = schmaler Griff (rot bei scharfer Aufnahme), Automation = Metallscheiben, alles andere „Passt alles“. Dazu Sample-Typ „Wavetable“ mit eigener Farbe (Steel). Umfrage: Artefakt „Feedback zu Build 8“.
 
+**Rückmeldung zu Build 8, vorab im Chat (28.12.; noch NICHT umsetzen, erst Umfrage auswerten, dann Plan mit PNGs):**
+- Gelbe Tönung des Loop-Bereichs über dem Lineal **weg** („sieht kacke aus“). Das dunkle Lineal selbst: **sehr gut, behalten**.
+- Kopffeld links neben PARTS/LOOP (über den Spurköpfen): wirkt leer, braucht **später eine sinnvolle Verwendung** (Ideen vorschlagen). Material passt nicht zum übrigen Gehäuse, Übergang nicht sauber/hochwertig.
+- Farbstreifen am Spurkopf: etwas **weniger hoch** und **3D**, wie ein Label, das dort darüber hängt.
+- Starker **Glow bei der ausgewählten Spur weg**.
+
 ## GEHÄUSE-BUILD 4 (26.12., „so bauen in einer APK“) – ZUERST LESEN
 
 Bilder 88–93 in `prototypes/midi`, alles gebaut. APK: Actions-Lauf 52020436318 (`0f0b056`); Rückmeldung des Besitzers offen.
