@@ -15,6 +15,10 @@ Die APK eines alten Standes lässt sich auch ohne Zurücksetzen neu bauen: GitHu
 
 | Commit | Datum | Was funktioniert | Build |
 |---|---|---|---|
+| `54b81f0` | 27.12. | **Gehäuse-Build 8:** gefräste Reihen, Gruppen-Rahmen, CUT-Reihe, Swing je Zeile; vom Besitzer getestet, danach Build 9 beauftragt | Lauf 52188795796 |
+| `a7285fe` | 27.12. | **Gehäuse-Build 7:** eingelassene Kanten, Tasten in der Mulde, Theme-Editor mit Formen, neue Schriften, PROJECT und SONGS neu; vom Besitzer getestet | Lauf 52150131945 |
+| `ffb225d` | 27.12. | **Gehäuse-Build 6:** Playhead und Pads aus Metall, Menüs im Gehäuse, Klaviatur im Gehäuse | Lauf 52114740310 |
+| `8965ab8` | 27.12. | **Gehäuse-Build 5:** Menüs von unten als Metallplatten, Metallrahmen am Clip; vom Besitzer getestet | Lauf 52075541143 |
 | `0f0b056` | 27.12. | **Gehäuse-Build 4:** eine Öffnungshöhe, zwölf Themes mit Theme-Editor, eine Palette, Modul-Symbole, neuer Browser; vom Besitzer getestet („echt sehr gelungen“) | Lauf 52020436318 |
 | `f006081` | 26.12. | **Gehäuse-Build 3:** ein Metall überall, Tasten von hinten beleuchtet, feine Wellen, Mixer im Gehäuse, Tempo-Platte, neuer Sample-Browser. Vom Besitzer: „flüssig und stabil“ | Actions-Lauf 51993990517 |
 | `bc4b6b1` | 26.12. | **Gehäuse-Build 2**: ein Metall überall, matte Farben, Fades/WARP/SLICE neu, Lieblingsordner, Settings-Schränke; vom Besitzer getestet („flüssig und stabil“) | Lauf 51953841722 |

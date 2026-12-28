@@ -1,5 +1,14 @@
 ## Honeydew 0.5.5 with fork changes (not in the upstream release)
 
+- **MOD bar** under the rack (key MOD in its head): sources that move knobs by themselves. LFO, CURVE (drawn), STEPS, MOTION, ENVELOPE, FOLLOW, RANDOM and TOUCH, eight a track and eight for the song, each on up to eight knobs of any track. Hold a source and turn a knob: that is how far it goes. Tap a source for its signal, its knobs and all it moves. A knob's menu has `What moves it…`. INTO SONG writes it as automation.
+- **MOTION**: give it to a knob and turn it; the move goes on in time with the song.
+- **FLIP** in the audio editor: rolls new orders of a loop, with four takes to compare, a knob for each kind of change and slices that are held as they are.
+- **CAPTURE** (hold REC): the last 30 seconds you heard, the mix or single tracks, into the song, onto a pad or into a tray of four.
+- **ROUNDS** in the piano roll and the drum editor: what you played while the loop went round, to keep afterwards.
+- Hold AUTO: TOUCH, LATCH or WRITE, and the control touched last.
+- Drag slices out of the audio editor and sounds off the drum pads into the song; the DW Sampler, the 3x Osc and the open audio editor take sounds dropped on them too. What lands in the song opens in its editor.
+- Keys that are on are sunk and dark with their word in colour. The theme editor has the other looks to choose from.
+- The field over the track heads: a tap on the position jumps, LOOP is a key. Menus close when you go to another view.
 - Playlist: PARTS and LOOP run in troughs milled into one plate of metal, the track heads are metal too, and the playhead ends in a slim grip that hides less of the ruler (red while recording is armed).
 - Track groups: the group's metal goes on as a frame beside and under its tracks, with a fine line in its colour, and the fold arrow sits in a trough of its own.
 - Drum editor: it opens with the sample and its envelope in sight. A row with a length of its own ends at a post of metal, and what repeats lies sunk and darker. A row's SWING works at once, and a sample pitched down shows whole.

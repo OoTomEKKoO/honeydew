@@ -1326,6 +1326,7 @@ mod tests {
                 "mcpPort",
                 "middlec4",
                 "midiApplyNoteEffects",
+                "modBar",
                 "mtmlevel",
                 "multiCore",
                 "multitrackrec",

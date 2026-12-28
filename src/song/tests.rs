@@ -2349,6 +2349,11 @@ fn the_mod_bars_sources_are_saved_apart_and_forget_a_deleted_track() {
     for kind in ModKind::ALL {
         let mut source = ModSource::new(kind, &song.channels[1].file.mods);
         source.hears = (kind == ModKind::Follow).then_some(b);
+        if kind == ModKind::Motion {
+            // The longest one, with its end.
+            source.beats = 32.0;
+            source.steps = vec![0.25; 32 * mods::PER_BEAT + 1];
+        }
         source.targets.push(ModTarget {
             channel: b,
             target: AutomationTarget {

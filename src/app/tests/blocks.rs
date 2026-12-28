@@ -87,7 +87,7 @@ fn a_knob_of_the_edit_page_shapes_the_notes_in_one_undo_step() {
 
 #[test]
 fn a_new_idea_goes_into_the_clip_and_then_follows_the_knobs() {
-    let mut rig = roll(3);
+    let mut rig = roll(crate::ui::piano_roll::GENERATE_PAGE);
     let (mine, steps) = (notes(&rig), rig.app.history.steps());
     // A knob never touches notes that are not the page's.
     turn(&mut rig, part("ideas knobs", "DENSITY"), 40.0);

@@ -1239,7 +1239,7 @@ impl MainScreen {
             );
             let step = tick % u64::from(PPQ) * 4 / u64::from(PPQ);
             let at = format!("{}.{}.{}", beat / bar + 1, beat % bar + 1, step + 1);
-            let secs = tick as f64 / f64::from(PPQ) * 60.0 / f64::from(app.song.tempo_bpm);
+            let secs = tick as f64 / f64::from(PPQ) * 60.0 / app.song.tempo_bpm;
             let time = format!("{}:{:04.1}", (secs / 60.0) as u64, secs % 60.0);
             let looped = app.song.play_loop.is_some();
             let tap = self.row_names(ui, &cx, (ruler_area, column), (&at, &time), looped);
@@ -8452,9 +8452,11 @@ mod tests {
         let shadow = (shapes.iter()).position(|&(r, fill)| {
             fill == c.background.to_color32().gamma_multiply(0.3) && on_x(r)
         });
-        // A track head's colour bar.
+        // A track head's colour line.
         let header = (shapes.iter()).position(|&(r, _)| {
-            r.left() == 0.0 && r.top() == TOP && (r.width() - 0.16 * 32.0).abs() < 0.01
+            (r.width() - 0.09 * 32.0).abs() < 0.01
+                && (r.left() - 0.07 * 32.0).abs() < 0.01
+                && r.top() < TOP + 32.0
         });
         let (line, shadow, header) = (
             line.expect("the line"),

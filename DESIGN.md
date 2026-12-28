@@ -43,6 +43,11 @@ Vor jedem neuen Bild und jeder UI-Änderung lesen. Der Besitzer nennt den Drum-E
 - **Wiederholtes** (Spurlänge, Loop im Drum-Raster) liegt versenkt und dunkler, das Ende markiert ein Metallpfosten.
 - **Plattenkanten**, unter die etwas fährt oder auf die etwas folgt: `gear::shelf`.
 
+## Tasten an und aus, MOD-Leiste (Besitzer, 28.12., gilt vor Regel 3)
+
+- **Aus = Metallkappe, an = dunkle Mulde mit farbiger Schrift** (`Keys::Inverted`, Standard). Die anderen Arten stehen im Theme-Editor. Immer über `gear::key_cap` + `gear::key_ink` zeichnen, nie selbst.
+- **MOD-Leiste** (`ui/mod_bar.rs`): eine Platte zwischen Rack und Transport. Jede Quelle ist eine Taste mit kleinem Fenster. Zettel stehen auf der Leiste. Jede Quellenart hat ihre feste Farbe (`mod_bar::color`), auch am Ring des Knobs.
+
 ## Aufbau von oben nach unten
 Kopfplatte → Parts (schmal) → Loop (schmal) → Lineal (schmal) → Raster → Editor (wenn offen) → Transportplatte → Klaviatur oder Pads (wenn offen).
 Editor: Loop → Lineal → Raster → Block (Reiterzeile, Knobs, eine Tastenreihe).

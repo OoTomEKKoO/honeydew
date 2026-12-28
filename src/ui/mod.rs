@@ -9,8 +9,6 @@ pub mod add_channel_menu;
 pub(crate) mod block;
 pub mod buttons;
 pub(crate) mod capture;
-#[cfg(test)]
-pub(crate) mod capture_draft;
 pub mod clips;
 pub(crate) mod contrast;
 pub mod drum_grid;
@@ -24,9 +22,7 @@ pub mod loop_band;
 pub mod main_menu;
 pub mod main_screen;
 pub mod mixer;
-#[cfg(test)]
 pub(crate) mod mod_bar;
-mod mod_draft;
 pub mod modules_browser;
 pub mod navigator;
 pub mod piano_roll;
@@ -36,8 +32,6 @@ pub mod preview;
 pub mod rack;
 pub mod region;
 pub(crate) mod rounds;
-#[cfg(test)]
-pub(crate) mod sampler_draft;
 pub mod save_dialog;
 pub mod settings_tab;
 pub mod song_options;

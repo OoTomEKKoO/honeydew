@@ -133,8 +133,8 @@ pub fn fold_rect(row: Rect, open: bool, m: &Metrics) -> Rect {
     if open && row.width() > m.u(CELL_W) + d {
         let (upper, _) = lines(row, m);
         let right = row.right() - m.u(END + PAN_W);
-        // Clear of the pan, and a little lower than the line, on the knob's own middle.
-        let y = upper.translate(vec2(0.0, m.u(0.05))).y_range();
+        // Clear of the pan and of the level under it, its middle a little lower than the line's, on the knob's own.
+        let y = upper.with_min_y(upper.top() + m.u(0.1)).y_range();
         return Rect::from_x_y_ranges(right - m.u(0.98)..=right - m.u(0.2), y);
     }
     let right = row.right().min(row.left() + m.u(CELL_W));

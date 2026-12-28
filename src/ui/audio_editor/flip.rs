@@ -34,7 +34,7 @@ struct Take {
 }
 
 /// The takes of one clip.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct Flips {
     pub(crate) amounts: clip_ops::Flip,
     owner: Option<At>,
@@ -48,22 +48,6 @@ pub struct Flips {
     /// Where the locked slices start in the source.
     locks: Vec<f64>,
     peaks: (usize, Vec<f32>),
-}
-
-impl Default for Flips {
-    fn default() -> Self {
-        Self {
-            amounts: clip_ops::Flip::default(),
-            owner: None,
-            base: Vec::new(),
-            cut: false,
-            takes: Default::default(),
-            now: None,
-            next: 0,
-            locks: Vec::new(),
-            peaks: (0, Vec::new()),
-        }
-    }
 }
 
 impl Flips {

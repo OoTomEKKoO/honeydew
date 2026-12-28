@@ -9,8 +9,8 @@ use super::AutomationTarget;
 pub const MAX_TARGETS: usize = 8;
 /// Sources a channel has at most.
 pub const MAX_SOURCES: usize = 8;
-/// Values of a drawn curve or a motion at most.
-pub const MAX_STEPS: usize = 512;
+/// Values of a drawn curve or a motion at most: more than the longest motion has, 32 beats at [`PER_BEAT`] and its end.
+pub const MAX_STEPS: usize = 1024;
 /// The pretended modules' instance ids: over any a rack gives.
 pub const INSTANCE: i32 = 1 << 24;
 

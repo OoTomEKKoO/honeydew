@@ -290,10 +290,20 @@ fn row(i: usize, w: f32) -> Rect {
     r(0.0, i as f32 * ROW_H, w, (i + 1) as f32 * ROW_H - 1.0)
 }
 
-/// The colour bars of the last frame: the filled rects [`BAR_W`] wide, from their row's top.
+/// The colour lines of the last frame, short ones let into the metal: the filled rects 0.09 U wide at their place, as
+/// high as the row they are in the middle of.
 fn bars(rig: &Rig) -> Vec<(Rect, Color32)> {
     (rig.rects().into_iter())
-        .filter(|(r, _)| (r.width() - BAR_W * U).abs() < 1e-3 && r.left() == 0.0)
+        .filter(|(r, _)| (r.width() - 0.09 * U).abs() < 1e-3 && (r.left() - 0.07 * U).abs() < 1e-3)
+        .filter_map(|(r, ink)| {
+            let whole = (0..5).map(|i| row(i, 1.0));
+            let of = whole.min_by(|a, b| {
+                let far = |w: &Rect| (w.center().y - r.center().y).abs();
+                far(a).total_cmp(&far(b))
+            })?;
+            assert!((r.height() - 0.4 * of.height()).abs() < 0.01);
+            Some((r.with_min_y(of.top()).with_max_y(of.bottom()), ink))
+        })
         .collect()
 }
 
@@ -305,9 +315,12 @@ fn every_head_starts_with_its_tracks_colour_bar_and_a_sub_tracks_is_dim() {
         let mut bars = bars(&rig);
         bars.sort_by(|a, b| a.0.top().total_cmp(&b.0.top()));
         let ink = |c| rig.ink(c);
-        let dim = ink(1).gamma_multiply(0.45);
-        let want = [ink(0), ink(1), dim, dim, ink(2)];
-        assert_eq!(bars.iter().map(|b| b.1).collect::<Vec<_>>(), want);
+        let drawn: Vec<_> = bars.iter().map(|b| b.1).collect();
+        assert_eq!(drawn.len(), 5);
+        assert_eq!([drawn[0], drawn[1], drawn[4]], [ink(0), ink(1), ink(2)]);
+        // The sub-tracks' own: the track's colour sunk into the metal.
+        assert_eq!(drawn[2], drawn[3]);
+        assert!(drawn[2].r() < ink(1).r() && drawn[2] != ink(1));
         for (i, (bar, _)) in bars.iter().enumerate() {
             assert_eq!(bar.y_range(), row(i, 1.0).y_range());
         }
