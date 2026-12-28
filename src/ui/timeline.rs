@@ -467,6 +467,12 @@ fn paint_grip(
     gear::slab(painter, face, 0.5 * face.width(), up, low);
 }
 
+/// A handle of a row in the housing at `x` in `row`: the playhead's own slim grip, `lit` in a colour while it is chosen.
+pub(crate) fn slim_grip(painter: &Painter, cx: &UiCtx, row: Rect, x: f32, lit: Option<Color32>) {
+    let (top, foot) = (row.top() + cx.m.u(0.12), row.bottom() - cx.m.u(0.16));
+    paint_grip(painter, cx, (x, cx.m.u(0.28), top, foot), (lit, false), 1.0);
+}
+
 /// The pointer that shows where something carried over the song goes in: a cap of the faders' metal on its rod, from `top` to its point at `foot`, half as
 /// wide as `w` says from its shoulders up, with a slot of `light` in its middle, brighter while it is `held`.
 fn paint_cap(

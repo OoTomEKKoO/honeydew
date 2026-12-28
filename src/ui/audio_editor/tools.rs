@@ -1233,7 +1233,7 @@ impl Tools {
             rows::ramp(painter, row, ends, level, tone);
         }
         let line = Stroke::new(m.t() * 0.6, widgets::gear::ink(cx, 0.35));
-        painter.vline(x0, row.y_range(), line);
+        painter.vline(x0, row.shrink(0.08 * row.height()).y_range(), line);
         if picked {
             let held = match self.touch {
                 Touch::Fade { out, .. }

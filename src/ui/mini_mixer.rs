@@ -553,37 +553,18 @@ fn clip_light(ui: &Ui, trough: Rect, peaks: [f32; 2], channel: usize, m: &Metric
 /// A track's colour in its slot `bar` at the plate's left edge: one quiet, flat mark, no body of its own (owner, 28.12.).
 fn tag(painter: &egui::Painter, cx: &UiCtx, bar: Rect, ink: Color32) {
     let m = cx.m;
-    let mark = |w: f32, from: f32, to: f32, x: f32| {
-        let y = bar.top() + from * bar.height()..=bar.top() + to * bar.height();
-        Rect::from_x_y_ranges(bar.left() + m.u(x)..=bar.left() + m.u(x + w), y)
-    };
-    match look_of_tags() {
-        // A fine line at the very edge, as tall as the plate.
-        1 => painter.rect_filled(mark(0.09, 0.0, 1.0, 0.0), 0.0, ink),
-        // A short line let into the metal.
-        2 => {
-            let r = mark(0.09, 0.3, 0.7, 0.07);
-            painter.rect_filled(r.expand(0.5 * m.t()), m.u(0.05), gear::shade(cx, -0.6));
-            painter.rect_filled(r, m.u(0.045), ink)
-        }
-        // None: the sign's own colour says it.
-        _ => return,
-    };
+    // A short line let into the metal.
+    let y = bar.top() + 0.3 * bar.height()..=bar.top() + 0.7 * bar.height();
+    let r = Rect::from_x_y_ranges(bar.left() + m.u(0.07)..=bar.left() + m.u(0.16), y);
+    let slot = r.expand(0.5 * m.t());
+    painter.rect_filled(slot, m.u(0.05), gear::shade(cx, -0.6));
+    painter.rect_filled(r, m.u(0.045), ink);
 }
 
 #[cfg(test)]
 thread_local! {
     /// The idea of a group's side that is drawn, for the pictures the owner chooses from.
     pub(crate) static GROUPS: std::cell::Cell<u8> = const { std::cell::Cell::new(1) };
-    /// As [`GROUPS`], for a track's colour.
-    pub(crate) static TAGS: std::cell::Cell<u8> = const { std::cell::Cell::new(1) };
-}
-
-fn look_of_tags() -> u8 {
-    #[cfg(test)]
-    return TAGS.get();
-    #[cfg(not(test))]
-    1
 }
 
 fn idea() -> u8 {

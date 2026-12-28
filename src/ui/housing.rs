@@ -403,6 +403,18 @@ fn corner_piece(at: Pos2, to: eframe::egui::Vec2, color: Color32) -> Shape {
     Shape::mesh(mesh)
 }
 
+/// Where the housing's metal over `hole` ends and what lies in it begins: round upper corners and the ledge of a well, as the
+/// editors' window has them (owner, 28.12.: no edge laid on).
+pub(crate) fn mouth(painter: &Painter, cx: &UiCtx, hole: Rect, ink: Color32) {
+    let m = cx.m;
+    let over = hole.with_max_y((hole.top() + m.u(0.9)).min(hole.bottom()));
+    let painter = &painter.with_clip_rect(painter.clip_rect().intersect(over));
+    let r = m.u(INNER);
+    painter.add(corner_piece(hole.left_top(), vec2(r, r), ink));
+    painter.add(corner_piece(hole.right_top(), vec2(-r, r), ink));
+    gear::well(painter, cx, hole, r, m.u(0.8 * SIDE));
+}
+
 /// The trough at the right end of a tab row, `bar` its row: play this clip alone, and close. Returns the trough's left edge,
 /// where the name's room ends.
 pub(crate) fn tail(ui: &mut Ui, cx: &UiCtx, bar: Rect, ink: Color32) -> f32 {

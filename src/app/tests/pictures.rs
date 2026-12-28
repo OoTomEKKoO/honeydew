@@ -2385,21 +2385,19 @@ fn the_draft_of_the_ways_to_the_sources() {
     (21..=23).for_each(|n| capture(n, 9));
 }
 
-/// Three quiet ways to show a track's colour at its head, with open and with closed heads.
+/// The heads' field, a track's colour and a group, with open and closed heads, the loop on and off.
 #[test]
-fn ideas_for_a_tracks_colour_are_pictures() {
-    for n in 1..=3 {
+fn the_field_over_the_heads_is_a_picture() {
+    for (looped, l) in [(true, "on"), (false, "off")] {
         for (open, name) in [(1.0, "open"), (0.0, "closed")] {
-            crate::ui::mini_mixer::TAGS.set(n);
-            shot(&format!("look_tags_{n}_{name}"), |r| {
+            shot(&format!("look_field_{l}_{name}"), |r| {
                 r.app.settings.theme = 9;
                 r.app.theme = r.app.settings.theme();
                 r.app.main_screen.column = (open, open);
                 r.app.song.create_group(&[1, 2]).expect("a group");
-                r.app.song.play_loop = Some((512, 1536));
+                r.app.song.play_loop = looped.then_some((512, 1536));
                 r.app.selected_channel = 3;
             });
         }
     }
-    crate::ui::mini_mixer::TAGS.set(1);
 }

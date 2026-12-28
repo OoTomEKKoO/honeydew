@@ -2,9 +2,7 @@
 //! `FADE` with the clip's fades or the slices', `HITS` with the warp's pegs. Its handles are small metal grips as the
 //! loop's; a fade is the ramp it is, and the sound's bars under it shrink with it.
 
-use eframe::egui::{
-    Align2, Color32, Mesh, Painter, Pos2, Rect, Shape, Stroke, StrokeKind, pos2, vec2,
-};
+use eframe::egui::{Align2, Color32, Mesh, Painter, Pos2, Rect, Shape, pos2, vec2};
 
 use crate::metrics::Metrics;
 use crate::ui::UiCtx;
@@ -13,7 +11,7 @@ use crate::ui::widgets::gear;
 
 /// The row's height, a grip's width, and how far from a grip's middle a touch takes it, in U.
 pub(super) const ROW: f32 = 0.95;
-pub(super) const GRIP: f32 = 0.52;
+pub(super) const GRIP: f32 = 0.26;
 pub(super) const REACH: f32 = 0.95;
 /// How far under the row a touch still counts for it.
 pub(super) const UNDER: f32 = 0.35;
@@ -28,35 +26,16 @@ pub(super) fn rect(f: &Frame, under: f32, m: &Metrics) -> Rect {
 pub(super) fn paint(painter: &Painter, cx: &UiCtx, f: &Frame, under: f32, name: &str) {
     let m = cx.m;
     let row = rect(f, under, m);
-    let whole = row.with_min_x(f.column.left());
-    painter.rect_filled(whole, 0.0, gear::shade(cx, -0.55));
-    let line = Stroke::new(m.t() * 0.5, gear::shade(cx, -0.95));
-    painter.hline(whole.x_range(), whole.bottom(), line);
-    painter.hline(whole.x_range(), whole.top(), line);
+    // A trough milled into the metal that runs on from the name under the handles, as the loop's (owner, 28.12.).
+    gear::milled_row(painter, cx, row.with_min_x(f.column.left()));
     let room = row.with_min_x(f.column.left()).with_max_x(f.column.right());
     let ink = gear::ink(cx, 0.55);
     gear::label(painter, cx, room, Align2::CENTER_CENTER, name, 6, ink);
 }
 
-/// A grip of metal with two grooves, its middle at `x` in `row`; `lit` in a colour while it is chosen or held.
+/// A grip as slim as the playhead's, its middle at `x` in `row`; `lit` in a colour while it is chosen or held.
 pub(super) fn grip(painter: &Painter, cx: &UiCtx, row: Rect, x: f32, lit: Option<Color32>) {
-    let m = cx.m;
-    let r = Rect::from_center_size(
-        pos2(x, row.center().y),
-        vec2(m.u(GRIP), row.height() - m.u(0.16)),
-    );
-    let (top, low) = match lit {
-        Some(ink) => (gear::mix(ink, Color32::WHITE, 0.3), ink),
-        None => (gear::shade(cx, 0.62), gear::shade(cx, 0.34)),
-    };
-    gear::slab(painter, r, m.u(0.09), top, low);
-    let rim = Stroke::new(1.0 / m.ppp(), Color32::from_black_alpha(130));
-    painter.rect_stroke(r, m.u(0.09), rim, StrokeKind::Outside);
-    for d in [-0.09, 0.09] {
-        let y = r.shrink(m.u(0.17)).y_range();
-        let groove = Stroke::new(m.u(0.05), Color32::from_black_alpha(140));
-        painter.vline(r.center().x + m.u(d), y, groove);
-    }
+    crate::ui::timeline::slim_grip(painter, cx, row, x, lit);
 }
 
 /// A hit nothing holds yet: a small bead in the row.
@@ -78,6 +57,8 @@ pub(super) fn ramp(
     if (x1 - x0).abs() < 0.5 {
         return;
     }
+    // Inside its trough.
+    let row = row.shrink2(vec2(0.0, 0.08 * row.height()));
     let mut mesh = Mesh::default();
     let h = row.height() - 2.0;
     for k in 0..=STEPS {

@@ -603,26 +603,30 @@ impl MainScreen {
         let m = cx.m;
         let painter = ui.painter();
         let corner = head.with_max_x(column.right());
-        gear::metal(painter, cx, corner, (0.07, -0.02));
-        housing::post(painter, cx, corner.right(), corner.y_range());
-        // The plate ends in an edge of its own over the first head.
-        let x = egui::Rangef::new(corner.left(), corner.right() - m.u(0.1));
-        gear::shelf(painter, cx, x, corner.bottom());
+        // One plate with the rows beside it and the head over it; the heads lie in a well of it.
+        let tones = (gear::HEAD_TONE, gear::HEAD_TONE);
+        gear::metal(
+            painter,
+            cx,
+            corner.with_max_x(corner.right() + m.t()),
+            tones,
+        );
+        let hole = Rect::from_x_y_ranges(column.x_range(), corner.bottom()..=column.bottom());
+        housing::mouth(painter, cx, hole, gear::shade(cx, gear::HEAD_TONE));
         let inner = Rect::from_min_max(
-            corner.min + vec2(m.u(0.1), m.u(0.1)),
-            pos2(
-                corner.right() - m.u(0.2),
-                corner.bottom() - gear::shelf_h(cx) - m.u(0.1),
-            ),
+            corner.min + vec2(m.u(0.12), m.u(0.08)),
+            corner.max - vec2(m.u(0.12), m.u(0.2)),
         );
         let ink = loop_ink();
+        // A dark trough with a yellow word; the loop on, its key stands in it, as everywhere.
         let key = |r: Rect, name: &str, on: bool, pts: u8| {
             gear::glass(painter, cx, r, m.u(0.2));
             let cap = r.shrink(m.u(0.06));
-            gear::raised(painter, cx, cap, on.then_some(ink));
-            let tone = if on { ink } else { gear::engraved(cx, 0.95) };
+            if on {
+                gear::raised(painter, cx, cap, Some(ink));
+            }
             let word = cap.shrink2(vec2(m.u(0.06), 0.0));
-            gear::label(painter, cx, word, Align2::CENTER_CENTER, name, pts, tone);
+            gear::label(painter, cx, word, Align2::CENTER_CENTER, name, pts, ink);
         };
         let window = |r: Rect| gear::glass(painter, cx, r, m.u(0.2));
         let (bar, time) = place;
