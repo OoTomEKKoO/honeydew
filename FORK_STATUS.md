@@ -70,6 +70,11 @@ Arbeitsregeln und die Architektur; diese Datei den Stand. Nach jedem Schritt hie
 16. **Glow um Schalter (Lampen an/aus) wirkt überall in der App unecht** → neu, app-weit.
 22. Feature für Build 9: **Klarerer Ablauf für Audio und Aufnahme**.
 
+**Abgestimmt (28.12., Panel): erst alles als PNG, anfangen mit dem Audio-Ablauf, gebaut wird erst nach „so bauen“.**
+- **Audio-Ablauf = Resampling im Nachhinein:** egal wo man herumspielt, „happy accidents“ behalten, zurückholen und direkt weiterverarbeiten: Audio-Resampling, MIDI-Capture, Automation usw., **ohne vorher REC zu drücken**. Es geht nicht um Mikro-Aufnahme.
+- **Kopffeld links:** Position und Zeit (Tippen springt) **und** PARTS/LOOP als echte Tasten.
+- Danach Bilder zu: gelber Rand weg, 3–4 Gruppen-Ideen, Label am Track-Kopf, echte Lampen statt Glow (app-weit), Automation-Skala, Fades nur am gewählten Slice. Menü-Fehler direkt beheben.
+
 ## GEHÄUSE-BUILD 4 (26.12., „so bauen in einer APK“) – ZUERST LESEN
 
 Bilder 88–93 in `prototypes/midi`, alles gebaut. APK: Actions-Lauf 52020436318 (`0f0b056`); Rückmeldung des Besitzers offen.
