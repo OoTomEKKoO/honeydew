@@ -603,7 +603,7 @@ impl MainScreen {
         let m = cx.m;
         let painter = ui.painter();
         let corner = head.with_max_x(column.right());
-        // One plate with the rows beside it and the head over it; the heads lie in a well of it.
+        // One plate with the rows beside it and the head over it, level with the heads under it.
         let tones = (gear::HEAD_TONE, gear::HEAD_TONE);
         gear::metal(
             painter,
@@ -611,8 +611,7 @@ impl MainScreen {
             corner.with_max_x(corner.right() + m.t()),
             tones,
         );
-        let hole = Rect::from_x_y_ranges(column.x_range(), corner.bottom()..=column.bottom());
-        housing::mouth(painter, cx, hole, gear::shade(cx, gear::HEAD_TONE));
+        housing::seam(painter, cx, corner.x_range(), corner.bottom());
         let inner = Rect::from_min_max(
             corner.min + vec2(m.u(0.12), m.u(0.08)),
             corner.max - vec2(m.u(0.12), m.u(0.2)),

@@ -403,16 +403,31 @@ fn corner_piece(at: Pos2, to: eframe::egui::Vec2, color: Color32) -> Shape {
     Shape::mesh(mesh)
 }
 
-/// Where the housing's metal over `hole` ends and what lies in it begins: round upper corners and the ledge of a well, as the
-/// editors' window has them (owner, 28.12.: no edge laid on).
-pub(crate) fn mouth(painter: &Painter, cx: &UiCtx, hole: Rect, ink: Color32) {
-    let m = cx.m;
-    let over = hole.with_max_y((hole.top() + m.u(0.9)).min(hole.bottom()));
-    let painter = &painter.with_clip_rect(painter.clip_rect().intersect(over));
-    let r = m.u(INNER);
-    painter.add(corner_piece(hole.left_top(), vec2(r, r), ink));
-    painter.add(corner_piece(hole.right_top(), vec2(-r, r), ink));
-    gear::well(painter, cx, hole, r, m.u(0.8 * SIDE));
+/// The groove between two plates that lie side by side at `y`, over `x`: a fine soft line, the corners of both round, neither
+/// over the other (owner, 28.12.: no sharp edge, no shadow of one on the other).
+pub(crate) fn seam(painter: &Painter, cx: &UiCtx, x: eframe::egui::Rangef, y: f32) {
+    let (t, r) = (cx.m.t(), cx.m.u(0.17));
+    let dark = gear::shade(cx, -0.62);
+    let half = 0.45 * t;
+    painter.rect_filled(Rect::from_x_y_ranges(x, y - half..=y + half), 0.0, dark);
+    for (at, to) in [
+        (pos2(x.min, y - half), vec2(r, -r)),
+        (pos2(x.max, y - half), vec2(-r, -r)),
+        (pos2(x.min, y + half), vec2(r, r)),
+        (pos2(x.max, y + half), vec2(-r, r)),
+    ] {
+        painter.add(corner_piece(at, to, dark));
+    }
+    // The upper plate rounds off into it, the lower one comes out of it into the light.
+    let flat = eframe::egui::Rangef::new(x.min + 0.7 * r, x.max - 0.7 * r);
+    for (k, alpha) in [(1.0, 34), (2.0, 20), (3.0, 9)] {
+        let row = Rect::from_x_y_ranges(
+            flat,
+            y - half - k * 0.6 * t..=y - half - (k - 1.0) * 0.6 * t,
+        );
+        painter.rect_filled(row, 0.0, Color32::from_black_alpha(alpha));
+    }
+    gear::sheen(painter, flat, y + half, 0.6 * t, 80);
 }
 
 /// The trough at the right end of a tab row, `bar` its row: play this clip alone, and close. Returns the trough's left edge,
