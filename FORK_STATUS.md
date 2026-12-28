@@ -112,6 +112,21 @@ Arbeitsregeln und die Architektur; diese Datei den Stand. Nach jedem Schritt hie
     - [x] 8 MOD-Leiste (`src/song/mods.rs`, `src/audio_engine/mod_sources.rs`, `src/ui/mod_bar.rs`), Knob halten → „What moves it…“
     - [x] 9 MOTION
     - [x] 10 Entwurfs-Module löschen, DESIGN/RELEASE_NOTES, volle Prüfungen, APK, Umfrage
+- **ERSTE RÜCKMELDUNG ZU BUILD 9 (28.12., S26 Ultra, helles Theme, drei Screenshots). Gesammelt, noch nicht „so bauen“.** Gesamturteil: „sieht schon ziemlich gut aus, muss nur minimal besser werden, dass die Illusion perfekt ist“.
+  1. **UNDO/REDO** bleiben in hellen Themes weiß (Pfeil und Schrift, wenn nichts rückgängig zu machen ist): müssen dunkel/gedämpft lesbar sein. Auf dem Screenshot ist auch das EDITOR-Symbol weiß statt dunkel.
+  2. **Geräte-Ecken:** Am S26 Ultra schneiden die runden Bildschirmecken die unteren äußeren Pads, die Magnet-Mulde und das Menü oben leicht ab; unter den Pads ist eine weiße Kante. Wunsch: Eckenradius des Geräts beachten, sodass das Gehäuse Teil des Geräts wirkt. **Nichts kleiner, nichts komisch abgeschnitten; gibt es keine elegante Lösung, bleibt es so.** (Technik: Android `WindowInsets.getRoundedCorner`; nur die Ecken der äußeren Mulden/Pads und des Gehäuses mitrunden.)
+  3. **Drum-Pads/Tastatur schließen:** Die Animation springt nach, die Pads skalieren mit. Sollen starr wie Hardware hinausgleiten.
+  4. **Obere Kante der Transportleiste** ist noch sehr scharf: realistischer gerundet, minimal dicker.
+  5. **Gruppen:** Der Schatten liegt nur auf dem ersten Kopf, der zweite wirkt dadurch wieder normal hoch, obwohl eingerückt. Schatten hat sichtbare Stufen: weich machen.
+  6. **Module halten (umsortieren):** sinnvolle Haptik fehlt; Umrandung um das gehaltene Modul wirkt unrealistisch (überlappt aber nicht mehr: so lassen).
+  7. **Audio-Editor, Wechsel auf SLICE:** Die Rinnen für CUT/FADE springen oben; Übergang realistischer.
+  8. **Lineal links** (Audio-Editor): wie die Rinnen darüber mit Metallkante sauber abtrennen.
+  9. **Wellenform beim langsamen Zoomen:** Balken wackeln hin und her, wirkt unscharf. Ruhig bleiben und sauber in die feinere Stufe übergehen, ohne Springen (Springen ist heute schon weg: so lassen).
+  10. **FLIP:** Die Reiterzeile wird breiter und FLIP rutscht nach rechts. Fester Platz.
+  11. **Tastatur unten:** Startbreite = genau eine Oktave (Screenshot 2, C5 bis C6). Nur die Breite, nicht die Höhe.
+  12. **Enge Slices:** Schilder (REV usw.) ragen aus dem Slice heraus (Screenshot 3).
+  13. **Kopffeld, neue LOOP-Taste:** Die Metallkante steht zum Lineal hin ein kleines Stück über, wie ein kleiner Stiel.
+  14. **Theme-Editor:** Slider-Bahn „Segments“ wirkt, als stünde sie nach außen: plastischer, eingelassen. „Light bar“ ist auch noch nicht perfekt.
 - **Kopffeld links:** Position und Zeit (Tippen springt) **und** PARTS/LOOP als echte Tasten.
 - Danach Bilder zu: gelber Rand weg, 3–4 Gruppen-Ideen, Label am Track-Kopf, echte Lampen statt Glow (app-weit), Automation-Skala, Fades nur am gewählten Slice. Menü-Fehler direkt beheben.
 
