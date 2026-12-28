@@ -3298,6 +3298,8 @@ fn paint_bar_button(
         // Play stands out all the time, with nothing lit in it.
         let light = (lit > 0.0 && !look.raised).then_some(look.light);
         gear::raised(&painter, cx, key, light);
+    } else {
+        gear::rest(ui.painter(), cx, key);
     }
     let alpha = if look.disabled { DISABLED_ALPHA } else { 1.0 };
     let tone = |color: Color32| match hover {

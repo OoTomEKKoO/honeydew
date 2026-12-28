@@ -394,6 +394,8 @@ pub(crate) fn key(
     let light = key.on.then_some(ink);
     if key.on || down {
         gear::raised(painter, cx, rect.shrink(m.u(0.06)), light);
+    } else if !key.list {
+        gear::rest(painter, cx, rect.shrink(m.u(0.06)));
     }
     let strength: f32 = match (key.disabled, key.on || down) {
         (true, _) => 0.25,

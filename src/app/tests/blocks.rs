@@ -546,3 +546,74 @@ fn a_cut_is_moved_a_fade_held_and_a_repeats_part_slid_with_a_finger() {
     turn(&mut rig, knobs.with("PART"), 60.0);
     assert!(edit(&rig).slices[5].part > part + 0.05);
 }
+
+/// The looks a key that is on could have ([`crate::ui::widgets::gear::ON`]), in the rack, the notes, a sound and the drums.
+fn looks_of_keys(n: u8) {
+    crate::ui::widgets::gear::ON.set(n);
+    let mut rig = roll(1);
+    rig.app.song.channels[1].params.0[2] = 1.0;
+    rig.app.song.channels[3].params.0[3] = 1.0;
+    rig.app.song.play_loop = Some((0, 1024));
+    rig.app.main_screen.column = (1.0, 1.0);
+    frames(&mut rig, 6);
+    picture(&mut rig, &format!("look_keys_{n}_roll"));
+    rig.app.navigate(Nav::Toggle(Overlay::Rack(2)));
+    frames(&mut rig, 30);
+    picture(&mut rig, &format!("look_keys_{n}_rack"));
+    rig.app.navigate(Nav::Edit(1));
+    frames(&mut rig, 30);
+    picture(&mut rig, &format!("look_keys_{n}_drums"));
+}
+
+#[test]
+fn keys_that_are_on_are_pictures_0() {
+    looks_of_keys(0);
+}
+
+#[test]
+fn keys_that_are_on_are_pictures_1() {
+    looks_of_keys(1);
+}
+
+#[test]
+fn keys_that_are_on_are_pictures_2() {
+    looks_of_keys(2);
+}
+
+#[test]
+fn keys_that_are_on_are_pictures_3() {
+    looks_of_keys(3);
+}
+
+#[test]
+fn keys_that_are_on_are_pictures_4() {
+    looks_of_keys(4);
+}
+
+#[test]
+fn keys_that_are_on_are_pictures_5() {
+    looks_of_keys(5);
+}
+
+/// The draft of the page that flips a loop.
+#[test]
+fn the_draft_of_flip_is_a_picture() {
+    let mut rig = audio(4, "app_audio_flip_before");
+    // The cuts are the song's once one of them was touched.
+    rig.app.slots.audio_editor.editor.tools.picked = Some(5);
+    frames(&mut rig, 3);
+    rig.click_id(desk("slice foot", "M"));
+    frames(&mut rig, 3);
+    rig.app.slots.audio_editor.editor.tools.picked = None;
+    let file = &mut rig.app.song.channels[1].lanes[0].clips[0].file;
+    let edit = file
+        .sample
+        .as_deref_mut()
+        .and_then(|s| s.file.edit.as_mut());
+    crate::song::clip_ops::dice(edit.expect("cut"), 5);
+    rig.app.song_edited(SongEdit::Final, 1);
+    crate::ui::capture_draft::DRAFT.set(24);
+    frames(&mut rig, 6);
+    picture(&mut rig, "draft_flip");
+    crate::ui::capture_draft::DRAFT.set(0);
+}

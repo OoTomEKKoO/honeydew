@@ -623,9 +623,16 @@ impl MainScreen {
             let cap = r.shrink(m.u(0.06));
             if on {
                 gear::raised(painter, cx, cap, Some(ink));
+            } else {
+                gear::rest(painter, cx, cap);
             }
             let word = cap.shrink2(vec2(m.u(0.06), 0.0));
-            gear::label(painter, cx, word, Align2::CENTER_CENTER, name, pts, ink);
+            let tone = if on {
+                gear::key_ink(cx, Some(ink), 1.0)
+            } else {
+                ink
+            };
+            gear::label(painter, cx, word, Align2::CENTER_CENTER, name, pts, tone);
         };
         let window = |r: Rect| gear::glass(painter, cx, r, m.u(0.2));
         let (bar, time) = place;

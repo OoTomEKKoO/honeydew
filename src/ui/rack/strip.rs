@@ -204,6 +204,8 @@ pub(super) fn show(
         let key = rect.shrink2(vec2(m.u(0.04), m.u(if plain { 0.06 } else { 0.14 })));
         if tab.shown || response.is_pointer_button_down_on() {
             gear::raised(&painter, cx, key, tab.shown.then_some(light));
+        } else {
+            gear::rest(&painter, cx, key);
         }
         let strength = match (tab.shown, tab.enabled) {
             (_, false) => 0.3,

@@ -110,6 +110,7 @@ pub(crate) fn show(ctx: &egui::Context, cx: &UiCtx) {
         }
         20 => played(&painter, cx, free),
         21..=23 => mod_key(&painter, cx, free, which),
+        24 => flip(ctx, &painter, cx, free),
         8 => goals(&painter, cx, free),
         9 => shelf(&painter, cx, free),
         7 => {
@@ -492,6 +493,140 @@ fn mod_key(painter: &Painter, cx: &UiCtx, free: Rect, which: u8) {
     painter.line_segment([tip - vec2(m.u(0.16), m.u(0.16)), tip], pen);
     painter.line_segment([tip + vec2(m.u(0.16), -m.u(0.16)), tip], pen);
     finger(painter, cx, key.center() + vec2(m.u(0.9), m.u(0.9)));
+}
+
+/// FLIP, a page of its own beside SLICE: how much of what is done to the slices, a key that rolls a new take, the last
+/// takes to hear and one key that keeps the heard one.
+fn flip(ctx: &egui::Context, painter: &Painter, cx: &UiCtx, free: Rect) {
+    let m = cx.m;
+    let px = free.width() / 860.0;
+    let base = free.bottom() - 1775.0 * px;
+    let at = |x: f32, y: f32, to_x: f32, to_y: f32| {
+        Rect::from_min_max(
+            pos2(x * px, base + y * px),
+            pos2(to_x * px, base + to_y * px),
+        )
+    };
+    let ink = gear::tint(cx, Tint::Coral);
+    gear::metal(painter, cx, at(4.0, 1471.0, 690.0, 1545.0), (0.0, 0.0));
+    let tabs = at(14.0, 1475.0, 606.0, 1537.0);
+    gear::glass(painter, cx, tabs, m.u(0.24));
+    let names = ["CLIP", "WARP", "SLICE", "FLIP"];
+    for (k, r) in gear::key_rects(tabs, &[1.0; 4]).into_iter().enumerate() {
+        let on = k == 3;
+        if on {
+            gear::raised(painter, cx, r.shrink(m.u(0.1)), Some(ink));
+        }
+        let tone = gear::key_ink(cx, on.then_some(ink), 0.6);
+        gear::label(painter, cx, r, Align2::CENTER_CENTER, names[k], 9, tone);
+    }
+    gear::metal(painter, cx, at(8.0, 1545.0, 852.0, 1772.0), (0.0, -0.06));
+    let layer = egui::UiBuilder::new()
+        .layer_id(painter.layer_id())
+        .max_rect(free);
+    let mut ui = Ui::new(ctx.clone(), Id::new("flip draft"), layer);
+    let knobs = [
+        ("ORDER", 0.7),
+        ("REVERSE", 0.3),
+        ("REPEAT", 0.4),
+        ("PITCH", 0.15),
+        ("GATE", 0.25),
+        ("DROP", 0.1),
+    ];
+    let row = at(18.0, 1550.0, 842.0, 1694.0);
+    let cells = gear::key_rects(row, &[1.0; 6]);
+    for ((name, v), r) in knobs.into_iter().zip(cells) {
+        let c = crate::ui::widgets::Control {
+            gear: true,
+            value_text: true,
+            label_color: Some(gear::engraved(cx, 0.8)),
+            ..crate::ui::widgets::Control::new(Id::new(("flip", name)), r, name, ink, 0.0)
+        };
+        let mut v = v;
+        crate::ui::widgets::knob(&mut ui, cx, &c, &mut v, |v| format!("{:.0} %", v * 100.0));
+    }
+    let foot = at(18.0, 1700.0, 842.0, 1767.0);
+    let cells = gear::key_rects(foot, &[1.45, 1.0, 1.0, 1.0, 1.0, 1.2]);
+    // The takes: where each slice of the loop went, which way it runs and how often.
+    let takes: [[(u8, bool, u8); 8]; 4] = [
+        [
+            (0, false, 1),
+            (1, false, 1),
+            (4, false, 1),
+            (3, true, 1),
+            (2, false, 2),
+            (5, false, 1),
+            (6, false, 1),
+            (7, false, 1),
+        ],
+        [
+            (0, false, 1),
+            (3, false, 1),
+            (2, false, 1),
+            (1, false, 1),
+            (4, true, 1),
+            (7, false, 1),
+            (6, false, 3),
+            (5, false, 1),
+        ],
+        [
+            (0, false, 1),
+            (1, true, 1),
+            (6, false, 1),
+            (3, false, 1),
+            (4, false, 1),
+            (5, false, 2),
+            (2, false, 1),
+            (7, true, 1),
+        ],
+        [
+            (0, false, 1),
+            (5, false, 1),
+            (2, false, 2),
+            (3, false, 1),
+            (1, true, 1),
+            (4, false, 1),
+            (6, false, 1),
+            (7, false, 4),
+        ],
+    ];
+    let high = [1.0, 0.45, 0.8, 0.4, 0.95, 0.5, 0.85, 0.6];
+    for (k, take) in takes.into_iter().enumerate() {
+        let well = cells[k + 1].shrink2(vec2(m.u(0.05), 0.0));
+        let on = k == 3;
+        gear::glass(painter, cx, well, m.u(0.2));
+        let pic = well.shrink2(vec2(m.u(0.18), m.u(0.2)));
+        let wide = pic.width() / 8.0;
+        for (n, (which, back, times)) in take.into_iter().enumerate() {
+            let tone = ink.gamma_multiply(if on { 1.0 } else { 0.45 });
+            let part = wide * 0.86 / f32::from(times);
+            for r in 0..times {
+                let bars = if times > 1 { 2 } else { 4 };
+                for b in 0..bars {
+                    let t = (b as f32 + 0.5) / bars as f32;
+                    let fall = if back { t } else { 1.0 - t };
+                    let h = pic.height() * high[which as usize] * (0.18 + 0.82 * fall);
+                    let x = pic.left() + n as f32 * wide + part * (f32::from(r) + t);
+                    let bar = Rect::from_center_size(
+                        pos2(x, pic.center().y),
+                        vec2(0.62 * part / bars as f32, h),
+                    );
+                    painter.rect_filled(bar, 0.0, tone);
+                }
+            }
+        }
+        if on {
+            gear::rim(painter, cx, well.shrink(m.u(0.03)), m.u(0.18), m.u(0.06));
+        }
+    }
+    for (k, word) in [(0, "FLIP"), (5, "KEEP")] {
+        let slot = cells[k].shrink2(vec2(m.u(0.04), 0.0));
+        gear::glass(painter, cx, slot, m.u(0.24));
+        gear::raised(painter, cx, slot.shrink(m.u(0.07)), None);
+        let pts = if k == 0 { 12 } else { 9 };
+        let tone = gear::engraved(cx, 0.95);
+        gear::label(painter, cx, slot, Align2::CENTER_CENTER, word, pts, tone);
+    }
 }
 
 /// Sounds laid down for later: a narrow tray over the transport, there as long as something lies in it.
