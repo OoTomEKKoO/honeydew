@@ -296,3 +296,233 @@ mod tests {
         }
     }
 }
+
+/// One place on a random table's way: what its spectrum is made of. Every number is drawn from a range in which it sounds
+/// like an instrument, so no table is picked from a list and none is noise.
+#[derive(Clone, Copy)]
+struct Colour {
+    /// How fast the partials fall (1 is a saw), how much of the even ones there is, and where the top ends softly.
+    tilt: f64,
+    even: f64,
+    top: f64,
+    /// Hollows at every `1 / comb`-th partial and how deep they are, as a pulse has them.
+    comb: f64,
+    hollow: f64,
+    /// Two resonances: the partial, the width in octaves and the gain.
+    peaks: [(f64, f64, f64); 2],
+    /// How much only every `Way::ring`-th partial is heard (bells, organs).
+    ring: f64,
+}
+
+/// The sources of [`random_table`]'s numbers.
+struct Draw(u64);
+impl Draw {
+    fn next(&mut self) -> f64 {
+        self.0 = self.0.wrapping_add(1);
+        hash(self.0)
+    }
+
+    fn between(&mut self, from: f64, to: f64) -> f64 {
+        from + (to - from) * self.next()
+    }
+
+    fn colour(&mut self) -> Colour {
+        let peak = |d: &mut Self| {
+            let gain = d.between(-1.5, 7.0).max(0.0);
+            (d.between(1.0, 5.2).exp2(), d.between(0.15, 0.7), gain)
+        };
+        Colour {
+            tilt: self.between(0.65, 1.7),
+            even: self.between(-0.4, 1.4).clamp(0.0, 1.0),
+            top: self.between(3.0, 7.6).exp2(),
+            comb: self.between(0.06, 0.5),
+            hollow: self.between(-0.6, 1.0).max(0.0),
+            peaks: [peak(self), peak(self)],
+            ring: self.between(-1.0, 0.9).max(0.0),
+        }
+    }
+}
+
+impl Colour {
+    fn mix(&self, to: &Self, t: f64) -> Self {
+        let m = |a: f64, b: f64| a + (b - a) * t;
+        let log = |a: f64, b: f64| m(a.ln(), b.ln()).exp();
+        let peak = |k: usize| {
+            let (a, b) = (self.peaks[k], to.peaks[k]);
+            (log(a.0, b.0), m(a.1, b.1), m(a.2, b.2))
+        };
+        Self {
+            tilt: m(self.tilt, to.tilt),
+            even: m(self.even, to.even),
+            top: log(self.top, to.top),
+            comb: m(self.comb, to.comb),
+            hollow: m(self.hollow, to.hollow),
+            peaks: [peak(0), peak(1)],
+            ring: m(self.ring, to.ring),
+        }
+    }
+
+    /// The level of partial `h`.
+    fn level(&self, h: usize, ring: usize) -> f64 {
+        let n = h as f64;
+        let mut level = n.powf(-self.tilt) * (-(n / self.top).powi(2)).exp();
+        if h.is_multiple_of(2) {
+            level *= self.even;
+        }
+        if h > 1 && h % ring != 1 % ring {
+            level *= 1.0 - self.ring;
+        }
+        level *= 1.0 - self.hollow * (1.0 - (PI * n * self.comb).sin().abs());
+        let lift: f64 = (self.peaks.iter())
+            .map(|&(at, wide, gain)| gain * (-((n / at).log2() / wide).powi(2)).exp())
+            .sum();
+        level * (1.0 + lift)
+    }
+}
+
+/// The frames of a random table: enough for a smooth way, small enough to be kept in a song.
+pub const RANDOM_FRAMES: usize = 17;
+
+/// A table no one has heard before, by `seed`, and a name for it. Three or four colours are drawn and the table goes from
+/// one to the next; the partials keep their phases on the way, so it never cancels itself out. The key's own partial is
+/// always there, so a chord stays a chord. A draw that hardly moves, or is too thin or too shrill, is drawn again.
+pub fn random_table(seed: u64) -> (String, Vec<Vec<f32>>) {
+    let mut draw = Draw(seed.wrapping_mul(0x5851_F42D_4C95_7F2D));
+    let mut best = (f64::MIN, Vec::new());
+    for _ in 0..6 {
+        let levels = random_levels(&mut draw);
+        let score = quality(&levels.0);
+        if score > best.0 {
+            best = (score, frames_of(&levels.0, &levels.1));
+        }
+        if score >= 1.0 {
+            break;
+        }
+    }
+    const FIRST: [&str; 16] = [
+        "Ka", "Lu", "Mo", "Ne", "Ori", "Va", "Zu", "Te", "Sil", "Bra", "Fe", "Ny", "Ru", "Ha",
+        "Ilo", "Do",
+    ];
+    const LAST: [&str; 16] = [
+        "ra", "mon", "lis", "vek", "tan", "ro", "nix", "du", "sha", "len", "bor", "mi", "gan",
+        "tor", "wen", "ka",
+    ];
+    let pick = |x: f64| ((x * 16.0) as usize).min(15);
+    let number = (draw.next() * 90.0) as u32 + 10;
+    let name = format!(
+        "{}{} {number}",
+        FIRST[pick(draw.next())],
+        LAST[pick(draw.next())]
+    );
+    (name, best.1)
+}
+
+/// The levels of every frame's partials, and the phases they all share.
+fn random_levels(draw: &mut Draw) -> (Vec<Vec<f64>>, Vec<f64>) {
+    let stops = 3 + usize::from(draw.next() > 0.5);
+    let colours: Vec<Colour> = (0..stops).map(|_| draw.colour()).collect();
+    let ring = 2 + (draw.next() * 5.0) as usize;
+    // All together (an edge, as a saw), slowly apart (a chirp), or a little loose.
+    let (kind, bend) = (draw.next(), draw.between(0.002, 0.02));
+    let phases = (1..=PARTIALS)
+        .map(|h| match kind {
+            k if k < 0.45 => 0.0,
+            k if k < 0.75 => bend * (h * h) as f64,
+            _ => draw.next() * PI * 0.8,
+        })
+        .collect();
+    let frames = (0..RANDOM_FRAMES)
+        .map(|i| {
+            let at = i as f64 / (RANDOM_FRAMES - 1) as f64 * (stops - 1) as f64;
+            let k = (at as usize).min(stops - 2);
+            let colour = colours[k].mix(&colours[k + 1], at - k as f64);
+            let mut levels: Vec<f64> = (1..=PARTIALS).map(|h| colour.level(h, ring)).collect();
+            let top = levels.iter().copied().fold(0.0, f64::max);
+            levels[0] = levels[0].max(0.3 * top);
+            let power = levels.iter().map(|v| v * v).sum::<f64>().sqrt();
+            levels.iter_mut().for_each(|v| *v /= power);
+            levels
+        })
+        .collect();
+    (frames, phases)
+}
+
+/// 1 and more for a table that moves enough and is neither dull nor shrill.
+fn quality(frames: &[Vec<f64>]) -> f64 {
+    let apart = |a: &[f64], b: &[f64]| {
+        let d = a.iter().zip(b).map(|(a, b)| (a - b) * (a - b)).sum::<f64>();
+        d.sqrt()
+    };
+    let way: f64 = frames.windows(2).map(|w| apart(&w[0], &w[1])).sum();
+    let centre = |f: &Vec<f64>| -> f64 {
+        let loud: f64 = f.iter().map(|v| v * v).sum();
+        (f.iter().enumerate())
+            .map(|(i, v)| (i + 1) as f64 * v * v)
+            .sum::<f64>()
+            / loud
+    };
+    let (low, high) = frames
+        .iter()
+        .map(centre)
+        .fold((f64::MAX, 0.0_f64), |(l, h), c| (l.min(c), h.max(c)));
+    let fits = |ok: bool| if ok { 1.0 } else { 0.5 };
+    (way / 0.6).min(1.0) * fits(high > 1.8) * fits(high < 28.0) * fits(low < 12.0)
+}
+
+fn frames_of(levels: &[Vec<f64>], phases: &[f64]) -> Vec<Vec<f32>> {
+    let mut cycles = vec![vec![0.0_f64; POINTS]; levels.len()];
+    for (k, phase) in phases.iter().enumerate() {
+        // The partial once, turned on from point to point; then in every frame as loud as it is there.
+        let (turn, mut at) = (TAU * (k + 1) as f64 / POINTS as f64, *phase);
+        for n in 0..POINTS {
+            let v = at.sin();
+            for (cycle, levels) in cycles.iter_mut().zip(levels) {
+                cycle[n] += v * levels[k];
+            }
+            at += turn;
+        }
+    }
+    let top = cycles.iter().flatten().fold(0.0_f64, |t, v| t.max(v.abs()));
+    let scale = 0.98 / top.max(1e-9);
+    (cycles.into_iter())
+        .map(|c| c.into_iter().map(|v| (v * scale) as f32).collect())
+        .collect()
+}
+
+#[cfg(test)]
+mod random_tests {
+    use super::*;
+
+    #[test]
+    fn random_tables_are_clean_move_and_differ() {
+        let mut seen: Vec<Vec<f32>> = Vec::new();
+        for seed in 0..24 {
+            let (name, frames) = random_table(seed);
+            assert!(!name.is_empty());
+            assert_eq!(frames.len(), RANDOM_FRAMES);
+            for f in &frames {
+                assert_eq!(f.len(), POINTS);
+                let mean = f.iter().sum::<f32>() / f.len() as f32;
+                let rms = (f.iter().map(|v| v * v).sum::<f32>() / f.len() as f32).sqrt();
+                let peak = f.iter().fold(0.0_f32, |t, v| t.max(v.abs()));
+                assert!(mean.abs() < 1e-3 && peak <= 1.0, "{seed}: {mean} {peak}");
+                // Neither silent nor a needle.
+                assert!(rms > 0.05 && peak / rms < 9.0, "{seed}: {rms} {peak}");
+            }
+            let moved: f32 = (frames[0].iter().zip(&frames[RANDOM_FRAMES / 2]))
+                .map(|(a, b)| (a - b).abs())
+                .sum();
+            assert!(moved / POINTS as f32 > 0.01, "{seed}: {moved}");
+            for other in &seen {
+                let d: f32 = frames[0]
+                    .iter()
+                    .zip(other)
+                    .map(|(a, b)| (a - b).abs())
+                    .sum();
+                assert!(d / POINTS as f32 > 0.01, "{seed} is like another");
+            }
+            seen.push(frames[0].clone());
+            assert_eq!(random_table(seed).0, name);
+        }
+    }
+}

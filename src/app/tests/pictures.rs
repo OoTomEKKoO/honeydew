@@ -2358,6 +2358,12 @@ fn osc_card(name: &str, theme: u8, taps: &[[f32; 2]], hold: Option<[f32; 2]>) {
     ] {
         osc.params[param] = value;
     }
+    if TABLE.get() > 0 {
+        let (name, cycles) = honeydew_audio::wavetable_factory::random_table(TABLE.get() as u64);
+        let data = honeydew_audio::wavetable::quantize(&cycles);
+        osc.params[w::TABLE] = w::table_value(w::CUSTOM_TABLE);
+        osc.file.tables[0] = crate::song::TableData::new(&name, cycles[0].len(), data);
+    }
     r.app.navigate(Nav::Open(Overlay::Rack(2)));
     (0..20).for_each(|_| r.frame(vec![]));
     let at = |[x, y]: [f32; 2]| pos2(x * r.screen.x, y * r.screen.y);
@@ -2377,6 +2383,49 @@ fn osc_card(name: &str, theme: u8, taps: &[[f32; 2]], hold: Option<[f32; 2]>) {
         // A new context would forget which fields are shown.
         None => super::audio_tools::picture_held(&mut r, name),
     }
+}
+
+/// The drafts of the card's picture and preset.
+fn osc_look(look: u8, table: usize, hold: Option<[f32; 2]>, name: &str) {
+    crate::panels::set_osc_look(look);
+    TABLE.set(table);
+    osc_card(name, 9, &[], hold);
+    crate::panels::set_osc_look(0);
+}
+
+thread_local!(static TABLE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) });
+
+#[test]
+fn osc_card_look_1() {
+    osc_look(1, 11, None, "osc_look_1");
+}
+
+#[test]
+fn osc_card_look_2() {
+    osc_look(2, 12, None, "osc_look_2");
+}
+
+#[test]
+fn osc_card_look_3() {
+    osc_look(3, 13, None, "osc_look_3");
+}
+
+#[test]
+fn osc_card_look_4() {
+    osc_look(4, 14, None, "osc_look_4");
+}
+
+#[test]
+fn osc_card_look_held() {
+    osc_look(1, 0, Some([0.218, 0.826]), "osc_look_held");
+}
+
+#[test]
+fn osc_card_look_voices() {
+    crate::panels::set_osc_look(4);
+    TABLE.set(21);
+    osc_card("osc_look_voices", 9, &[[0.94, 0.7686]], None);
+    crate::panels::set_osc_look(0);
 }
 
 #[test]
@@ -2402,4 +2451,14 @@ fn osc_card_detune() {
 #[test]
 fn osc_card_attack() {
     osc_card("osc_attack", 9, &[], Some([0.08, 0.893]));
+}
+
+#[test]
+fn osc_card_look_tables() {
+    draft10(30, 9);
+}
+
+#[test]
+fn osc_card_look_presets() {
+    draft10(31, 9);
 }

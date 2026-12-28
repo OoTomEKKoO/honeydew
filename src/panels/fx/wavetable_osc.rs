@@ -68,6 +68,61 @@ fn wave_light(color: Color32) -> Color32 {
     gear::mix(color, Color32::WHITE, 0.62)
 }
 
+/// A die at `mid`: its edge and four of its eyes in `ink`, the middle one in `eye`.
+pub(crate) fn die(painter: &egui::Painter, cx: &UiCtx, mid: Pos2, ink: Color32, eye: Color32) {
+    let (m, half) = (cx.m, cx.m.u(0.32));
+    let edge = Rect::from_center_size(mid, vec2(2.0 * half, 2.0 * half));
+    let line = Stroke::new(m.t() * 1.1, ink);
+    painter.rect_stroke(edge, m.u(0.1), line, egui::StrokeKind::Middle);
+    for (x, y) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
+        painter.circle_filled(mid + vec2(x, y) * half * 0.5, m.u(0.055), ink);
+    }
+    painter.circle_filled(mid, m.u(0.07), eye);
+}
+
+/// The table's ridges in a small window (the browser's tiles).
+pub(crate) fn small(
+    painter: &egui::Painter,
+    cx: &UiCtx,
+    rect: Rect,
+    table: &honeydew_audio::wavetable::FrameTable,
+    color: Color32,
+) {
+    const ROWS: usize = 6;
+    let glass = gear::shade(cx, -0.44);
+    let swing = rect.height() * 0.22;
+    for k in (0..ROWS).rev() {
+        let d = k as f32 / (ROWS - 1) as f32;
+        let inset = rect.width() * (0.02 + 0.12 * d);
+        let lay = Lay {
+            left: rect.left() + inset,
+            right: rect.right() - inset,
+            mid: rect.bottom() - swing * 1.2 - d * (rect.height() - 2.4 * swing),
+            swing: swing * (1.0 - 0.35 * d),
+        };
+        let ink = if k == 0 {
+            wave_light(color)
+        } else {
+            gear::mix(glass, color, 0.75 - 0.5 * d)
+        };
+        let body = [
+            gear::mix(glass, color, if k == 0 { 0.4 } else { 0.12 }),
+            glass,
+        ];
+        let line = Stroke::new(cx.m.t() * if k == 0 { 1.2 } else { 0.7 }, ink);
+        ridge(painter, &lay, &wave(table, d, &[]), body, line);
+    }
+}
+
+/// A chevron at `mid` pointing left (-1) or right (1).
+pub(crate) fn arrow(painter: &egui::Painter, cx: &UiCtx, mid: Pos2, way: f32, ink: Color32) {
+    let reach = cx.m.u(0.2);
+    let tip = mid + vec2(way * reach * 0.5, 0.0);
+    let back = tip - vec2(way * reach, 0.0);
+    let line = vec![back - vec2(0.0, reach), tip, back + vec2(0.0, reach)];
+    painter.add(Shape::line(line, Stroke::new(cx.m.t() * 1.3, ink)));
+}
+
 /// What an overlay in `display` is about, where the table's name stood: the band is free of the curve.
 fn title(painter: &egui::Painter, cx: &UiCtx, display: Rect, text: String, ink: Color32) {
     let at = pos2(
@@ -185,6 +240,199 @@ fn wave(table: &honeydew_audio::wavetable::FrameTable, pos: f32, params: &[f32])
     a.iter().zip(&b).map(|(a, b)| a + (b - a) * mix).collect()
 }
 
+/// The drafts of the picture and of the preset's window (build 10): 0 is the one in the app.
+pub(crate) fn look() -> u8 {
+    #[cfg(test)]
+    return tests::LOOK.get();
+    #[cfg(not(test))]
+    0
+}
+
+/// A frame's place in a drafted picture: its line across, the height of its middle and how far the wave swings.
+struct Lay {
+    left: f32,
+    right: f32,
+    mid: f32,
+    swing: f32,
+}
+
+/// A wave at `lay`, over a body in `fill` that hides what is behind it.
+fn ridge(painter: &egui::Painter, lay: &Lay, wave: &[f32], fill: [Color32; 2], line: Stroke) {
+    let step = (lay.right - lay.left) / (wave.len() - 1) as f32;
+    let points: Vec<Pos2> = (wave.iter().enumerate())
+        .map(|(i, s)| {
+            let y = lay.mid - s.clamp(-RANGE, RANGE) / RANGE * lay.swing;
+            pos2(lay.left + i as f32 * step, y)
+        })
+        .collect();
+    let floor = lay.mid + lay.swing * 1.15;
+    let mut mesh = Mesh::default();
+    for (i, p) in points.iter().enumerate() {
+        mesh.colored_vertex(*p, fill[0]);
+        mesh.colored_vertex(pos2(p.x, floor), fill[1]);
+        if i > 0 {
+            let k = 2 * i as u32 - 2;
+            mesh.add_triangle(k, k + 1, k + 2);
+            mesh.add_triangle(k + 1, k + 3, k + 2);
+        }
+    }
+    painter.add(Shape::mesh(mesh));
+    painter.add(Shape::line(points, line));
+}
+
+/// The drafted pictures of the table in `rect`: 1 ridges seen from the front, 2 a drive into the table with the wave
+/// that sounds in front, 3 the table as a relief from above, 4 ridges beside the one wave.
+fn drafted(
+    painter: &egui::Painter,
+    cx: &UiCtx,
+    rect: Rect,
+    table: &honeydew_audio::wavetable::FrameTable,
+    (pos, live): (f32, &[f32]),
+    color: Color32,
+) {
+    let glass = gear::shade(cx, -0.44);
+    let bright = wave_light(color);
+    let now = wave(table, pos, live);
+    let last = (table.frames() - 1) as f32;
+    let t = cx.m.t();
+    let ridges = |rect: Rect| {
+        const ROWS: usize = 13;
+        let swing = rect.height() * 0.2;
+        let lay = |d: f32| {
+            let inset = rect.width() * (0.015 + 0.13 * d);
+            Lay {
+                left: rect.left() + inset,
+                right: rect.right() - inset,
+                mid: rect.bottom() - swing * 1.15 - d * (rect.height() - 2.25 * swing),
+                swing: swing * (1.0 - 0.35 * d),
+            }
+        };
+        for front in [false, true] {
+            for k in (0..ROWS).rev() {
+                let d = k as f32 / (ROWS - 1) as f32;
+                if (d < pos) != front || (d - pos).abs() < 0.03 {
+                    continue;
+                }
+                let near = 1.0 - (d - pos).abs();
+                let ink = gear::mix(glass, color, 0.22 + 0.5 * near * near);
+                let shape = wave(table, d, live);
+                // Those before the wave that sounds are lines only: they must not hide it.
+                let body = if front {
+                    [Color32::TRANSPARENT; 2]
+                } else {
+                    [gear::mix(glass, color, 0.13), glass]
+                };
+                let line = Stroke::new(t * if front { 0.5 } else { 0.8 }, ink);
+                ridge(painter, &lay(d), &shape, body, line);
+            }
+            if !front {
+                let body = [color.gamma_multiply(0.62), color.gamma_multiply(0.06)];
+                ridge(painter, &lay(pos), &now, body, Stroke::new(t * 1.7, bright));
+            }
+        }
+    };
+    match look() {
+        1 => ridges(rect),
+        2 => {
+            const DEEP: usize = 9;
+            let swing = rect.height() * 0.33;
+            for k in (0..DEEP).rev() {
+                let ahead = k as f32 * 0.11;
+                if pos + ahead > 1.0 + 1e-3 {
+                    continue;
+                }
+                let s = 1.0 / (1.0 + 0.24 * k as f32);
+                let half = rect.width() * 0.49 * s;
+                let lay = Lay {
+                    left: rect.center().x - half,
+                    right: rect.center().x + half,
+                    mid: rect.top()
+                        + rect.height() * 0.07
+                        + (rect.height() * 0.93 - swing * 1.15) * (1.4 * s - 0.4).max(0.0)
+                        + swing * 0.3 * (1.0 - s),
+                    swing: swing * s,
+                };
+                let shape = if k == 0 {
+                    now.clone()
+                } else {
+                    wave(table, pos + ahead, live)
+                };
+                let (body, line) = if k == 0 {
+                    let body = gear::mix(glass, color, 0.5);
+                    (
+                        [body, gear::mix(glass, color, 0.08)],
+                        Stroke::new(t * 1.9, bright),
+                    )
+                } else {
+                    let ink = gear::mix(glass, color, 0.75 * s);
+                    (
+                        [gear::mix(glass, color, 0.2 * s), glass],
+                        Stroke::new(t * 0.9, ink),
+                    )
+                };
+                ridge(painter, &lay, &shape, body, line);
+            }
+        }
+        3 => {
+            const DOWN: usize = 24;
+            let area = rect.shrink2(vec2(rect.width() * 0.015, rect.height() * 0.05));
+            let mut mesh = Mesh::default();
+            for k in 0..=DOWN {
+                let d = k as f32 / DOWN as f32;
+                let y = egui::lerp(area.bottom()..=area.top(), d);
+                for (i, s) in wave(table, d, live).iter().enumerate() {
+                    let x = egui::lerp(area.x_range(), i as f32 / (POINTS - 1) as f32);
+                    let v = ((s / RANGE + 1.0) * 0.5).clamp(0.0, 1.0);
+                    mesh.colored_vertex(pos2(x, y), gear::mix(glass, color, 0.04 + 0.7 * v * v));
+                    if k > 0 && i > 0 {
+                        let (a, w) = ((k * POINTS + i) as u32, POINTS as u32);
+                        mesh.add_triangle(a, a - 1, a - w);
+                        mesh.add_triangle(a - 1, a - w, a - w - 1);
+                    }
+                }
+            }
+            painter.add(Shape::mesh(mesh));
+            let y = egui::lerp(area.bottom()..=area.top(), pos * last / last.max(1.0));
+            let line = Stroke::new(t * 0.7, bright.gamma_multiply(0.6));
+            painter.line_segment([pos2(area.left(), y), pos2(area.right(), y)], line);
+            let lay = Lay {
+                left: area.left(),
+                right: area.right(),
+                mid: area.center().y,
+                swing: area.height() * 0.46,
+            };
+            let none = [Color32::TRANSPARENT; 2];
+            ridge(
+                painter,
+                &lay,
+                &now,
+                none,
+                Stroke::new(t * 3.4, glass.gamma_multiply(0.7)),
+            );
+            ridge(painter, &lay, &now, none, Stroke::new(t * 1.7, bright));
+        }
+        _ => {
+            let cut = rect.left() + rect.width() * 0.56;
+            ridges(rect.with_max_x(cut - cx.m.u(0.1)));
+            // The bar of housing between the two windows, up through the name's band.
+            let whole = rect.with_min_y(rect.top() - rect.height() * NAME_BAND / (1.0 - NAME_BAND));
+            let bar = Rect::from_x_y_ranges(cut..=cut + cx.m.u(0.16), whole.y_range());
+            gear::metal(painter, cx, bar, (0.1, 0.0));
+            let one = Rect::from_min_max(pos2(bar.right() + cx.m.u(0.15), rect.top()), rect.max);
+            let lay = Lay {
+                left: one.left(),
+                right: one.right() - cx.m.u(0.15),
+                mid: one.center().y - one.height() * 0.04,
+                swing: one.height() * 0.43,
+            };
+            let zero = Stroke::new(t * 0.5, gear::ink(cx, 0.22));
+            painter.line_segment([pos2(lay.left, lay.mid), pos2(lay.right, lay.mid)], zero);
+            let body = [color.gamma_multiply(0.45), color.gamma_multiply(0.05)];
+            ridge(painter, &lay, &now, body, Stroke::new(t * 1.8, bright));
+        }
+    }
+}
+
 /// The picture: the well, the box, every frame's line and the bright current wave.
 fn stack(
     ui: &mut Ui,
@@ -213,6 +461,14 @@ fn stack(
         Some(w::table(item))
     };
     let painter = ui.painter();
+    // The metal keys that step through the tables stand at the window's sides in the second draft.
+    let all = rect;
+    let side = cx.m.u(1.35);
+    let rect = match look() {
+        0 => rect,
+        2 => rect.shrink2(vec2(side, 0.0)),
+        _ => rect.with_max_x(rect.right() - side),
+    };
     let (whole, rect) = (rect, screen(cx, rect));
     backdrop(painter, cx, rect, cx.m.u(ROUND), color);
     crate::ui::widgets::gear::sunk_rim(painter, cx, whole, cx.m.u(ROUND));
@@ -238,13 +494,75 @@ fn stack(
         }
         shown = format!("{}…", chars.iter().collect::<String>());
     }
-    painter.text(
-        pos2(rect.center().x, rect.top() + band * 0.5),
-        Align2::CENTER_CENTER,
-        shown,
-        font,
-        ink,
-    );
+    match look() {
+        0 => {
+            painter.text(
+                pos2(rect.center().x, rect.top() + band * 0.5),
+                Align2::CENTER_CENTER,
+                shown,
+                font,
+                ink,
+            );
+        }
+        kind => {
+            let row = rect.with_max_y(rect.top() + band);
+            let row = row.shrink2(vec2(cx.m.u(0.25), 0.0));
+            let (left, right) = (Align2::LEFT_CENTER, Align2::RIGHT_CENTER);
+            gear::label(painter, cx, row, left, &shown, 10, gear::ink(cx, 1.0));
+            if kind != 4 {
+                let words = ["", "2D", "2D", "2D"][usize::from(kind)];
+                gear::label(painter, cx, row, right, words, 9, gear::ink(cx, 0.6));
+            } else {
+                let one = format!("WT POS {:.0} %", pos * 100.0);
+                gear::label(painter, cx, row, right, &one, 9, gear::ink(cx, 0.6));
+            }
+            if kind != 2 {
+                // The steps right behind the name.
+                let wide = painter
+                    .layout_no_wrap(shown, cx.m.font_id(FontSize::Pt10), ink)
+                    .size()
+                    .x;
+                for (k, way) in [(0.0, -1.0), (1.0, 1.0)] {
+                    let x = row.left() + wide + cx.m.u(0.7 + 0.85 * k);
+                    arrow(
+                        painter,
+                        cx,
+                        pos2(x, row.center().y),
+                        way,
+                        gear::ink(cx, 0.85),
+                    );
+                }
+            }
+        }
+    }
+    if look() > 0 {
+        let gap = cx.m.u(0.06);
+        let keys = |x: f32| {
+            let column =
+                Rect::from_min_size(pos2(x, all.top()), vec2(side - 2.0 * gap, all.height()));
+            let column = column.shrink2(vec2(0.0, gap));
+            let half = column.height() * 0.5;
+            [
+                column.with_max_y(column.top() + half - gap * 0.5),
+                column.with_min_y(column.top() + half + gap * 0.5),
+            ]
+        };
+        let [throw, list] = keys(all.right() - side + 2.0 * gap);
+        gear::seated(painter, cx, throw, false);
+        die(painter, cx, throw.center(), gear::engraved(cx, 0.9), color);
+        gear::seated(painter, cx, list, false);
+        for k in 0..3 {
+            let y = list.center().y + (k as f32 - 1.0) * cx.m.u(0.19);
+            let at = Rect::from_center_size(pos2(list.center().x, y), vec2(cx.m.u(0.55), cx.m.t()));
+            painter.rect_filled(at, 0.0, gear::engraved(cx, 0.9));
+        }
+        if look() == 2 {
+            for (key, way) in keys(all.left()).into_iter().zip([-1.0, 1.0]) {
+                gear::seated(painter, cx, key, false);
+                arrow(painter, cx, key.center(), way, gear::engraved(cx, 0.9));
+            }
+        }
+    }
     // The picture stands in what is left under the band.
     let display = rect;
     let rect = Rect::from_min_max(pos2(rect.left(), rect.top() + band), rect.max);
@@ -259,7 +577,9 @@ fn stack(
         .data(|d| d.get_temp::<bool>(flat_id(module.instance_id)))
         .unwrap_or(false);
     let painter = ui.painter();
-    if flat {
+    if look() > 0 {
+        drafted(painter, cx, rect, &table, (pos, &live), color);
+    } else if flat {
         let bright = wave_light(color);
         let samples = wave(&table, pos, &live);
         let (mid, half) = (rect.center().y, rect.height() * 0.5 / RANGE * 0.92);
@@ -685,9 +1005,23 @@ fn unison_picture(
         let height = (base - top) * weight;
         painter.line_segment(
             [pos2(px, base), pos2(px, base - height)],
-            Stroke::new(3.0_f32, lit.gamma_multiply(0.35 + 0.65 * weight)),
+            Stroke::new(cx.m.u(0.05), lit),
         );
-        painter.circle_filled(pos2(px, base - height), 3.0, lit);
+        // The voice as a bar that fades towards its foot.
+        let bar = Rect::from_min_max(
+            pos2(px - cx.m.u(0.16), base - height),
+            pos2(px + cx.m.u(0.16), base),
+        );
+        let ends = [color, color].map(|c| c.gamma_multiply(strength));
+        gear::slab(
+            painter,
+            bar,
+            0.0,
+            ends[0].gamma_multiply(0.8),
+            ends[1].gamma_multiply(0.1),
+        );
+        let top = bar.with_max_y(bar.top() + cx.m.u(0.07));
+        painter.rect_filled(top, 0.0, wave_light(color).gamma_multiply(strength));
         // Where Spread puts the voice in the stereo field.
         let pan = (x * spread).clamp(-1.0, 1.0);
         painter.circle_filled(
@@ -1054,7 +1388,7 @@ fn fields_id(instance: i32) -> Id {
     Id::new(("wavetable fields", instance))
 }
 
-/// The key at the row's end that brings the other set of fields: a cap with an arrow to the side they come from.
+/// The key at the row's end that brings the other set of fields: a cap with the name of the set it brings.
 fn swap_fields(
     ui: &mut Ui,
     cx: &UiCtx,
@@ -1075,14 +1409,9 @@ fn swap_fields(
     state.flags.insert(FIELDS, set);
     let slot = rect.shrink(cx.m.t() * 0.5);
     gear::seated(ui.painter(), cx, slot, response.is_pointer_button_down_on());
-    let (mid, reach) = (slot.center(), cx.m.u(0.2));
-    let way = if set == 0 { 1.0 } else { -1.0 };
-    let tip = mid + vec2(way * reach * 0.5, 0.0);
-    let back = tip - vec2(way * reach, 0.0);
-    ui.painter().add(Shape::line(
-        vec![back - vec2(0.0, reach), tip, back + vec2(0.0, reach)],
-        Stroke::new(cx.m.t() * 1.3, gear::engraved(cx, 0.9)),
-    ));
+    let word = ["VOICE", "TUNE"][set];
+    let ink = gear::engraved(cx, 0.9);
+    gear::label(ui.painter(), cx, slot, Align2::CENTER_CENTER, word, 9, ink);
     Vec::new()
 }
 
@@ -1149,6 +1478,9 @@ fn arrows(
     state: &mut PanelState,
     _: Color32,
 ) -> Vec<usize> {
+    if look() > 0 {
+        return Vec::new();
+    }
     let rect = screen(cx, rect);
     let item = w::table_item(module.params[w::TABLE]);
     let size = cx.m.u(1.3);
@@ -1259,24 +1591,6 @@ pub fn picture_rect(
 /// with its mode beside it, and Pan over Level at the end.
 pub(in crate::panels) fn panel() -> Panel {
     Panel::new(vstack([
-        hstack([
-            slot(10, octave_field, w::OCT, Some(FIELD_OCT), 0),
-            slot(11, semi_field, w::SEMI, Some(FIELD_SEMI), 0),
-            slot(12, fine_field, w::FINE, Some(FIELD_FINE), 0),
-            slot(16, unison_field, w::UNISON, Some(FIELD_UNISON), 0),
-            slot(13, phase_field, w::PHASE, None, 0),
-            slot(14, rand_field, w::RAND, None, 0),
-            slot(70, play_field, w::PLAY, Some(3.5), 1),
-            slot(71, glide_field, w::GLIDE, None, 1),
-            slot(72, stack_field, w::STACK, Some(3.3), 1),
-            slot(73, sub_field, w::SUB, None, 1),
-            slot(74, drift_field, w::DRIFT, None, 1),
-            display(75)
-                .draw(swap_fields)
-                .w(Size::U(1.1))
-                .margins(0.05, 0.08, 0.05, 0.08),
-        ])
-        .h(Size::U(ROWS[0])),
         layer([
             spinner(1, "Table")
                 .p(w::TABLE)
@@ -1292,6 +1606,24 @@ pub(in crate::panels) fn panel() -> Panel {
         ])
         .margins(0.0, 0.1, 0.0, 0.1)
         .h(Size::U(ROWS[1])),
+        hstack([
+            slot(10, octave_field, w::OCT, Some(FIELD_OCT), 0),
+            slot(11, semi_field, w::SEMI, Some(FIELD_SEMI), 0),
+            slot(12, fine_field, w::FINE, Some(FIELD_FINE), 0),
+            slot(16, unison_field, w::UNISON, Some(FIELD_UNISON), 0),
+            slot(13, phase_field, w::PHASE, None, 0),
+            slot(14, rand_field, w::RAND, None, 0),
+            slot(70, play_field, w::PLAY, Some(3.5), 1),
+            slot(71, glide_field, w::GLIDE, None, 1),
+            slot(72, stack_field, w::STACK, Some(3.3), 1),
+            slot(73, sub_field, w::SUB, None, 1),
+            slot(74, drift_field, w::DRIFT, None, 1),
+            display(75)
+                .draw(swap_fields)
+                .w(Size::U(2.0))
+                .margins(0.05, 0.08, 0.05, 0.08),
+        ])
+        .h(Size::U(ROWS[0])),
         hstack([
             caption(2, "WT POS").p(w::POSITION),
             caption(4, "DETUNE").p(w::DETUNE),
@@ -1330,8 +1662,13 @@ pub(in crate::panels) fn panel() -> Panel {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    thread_local! {
+        /// Which draft of the picture and the preset's window is drawn ([`look`]).
+        pub(crate) static LOOK: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
+    }
     use crate::panels::{PanelState, place};
     use eframe::egui::vec2;
 

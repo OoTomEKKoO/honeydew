@@ -50,6 +50,7 @@ pub(crate) fn show(ctx: &egui::Context, cx: &UiCtx) {
                 bar(ui, cx, row, which);
                 source(ui, cx, free.with_max_y(row.top()), which);
             }
+            30 | 31 => browser(ui, cx, free, which == 31),
             _ => osc(ui, cx, free, which),
         }
     });
@@ -1093,4 +1094,186 @@ fn osc(ui: &mut Ui, cx: &UiCtx, free: Rect, which: u8) {
         ],
     };
     block::keys(ui, cx, (Id::new("osc foot"), foot), &keys, light);
+}
+
+/// The browser of the tables (or of a module's presets): it stays open while the song plays, a tap is heard at once.
+fn browser(ui: &mut Ui, cx: &UiCtx, free: Rect, presets: bool) {
+    use honeydew_audio::{wavetable::FrameTable, wavetable_factory as f, wavetable_osc as w};
+    let m = cx.m;
+    let ink = gear::hue(Tint::Green);
+    let room = plate(
+        ui,
+        cx,
+        free,
+        18.3,
+        ("WAVETABLE OSC", "Track Wavetable Osc"),
+        ink,
+    );
+    let p = ui.painter().clone();
+    // The two shelves, in the head's right half.
+    let head = Rect::from_min_max(
+        pos2(room.center().x - m.u(0.9), room.top() - m.u(1.42)),
+        pos2(room.right(), room.top() - m.u(0.05)),
+    );
+    let key = |r: Rect, word: &str, on: bool, pt: u8| {
+        if !on {
+            gear::seated(&p, cx, r, false);
+        }
+        let ink = if on { ink } else { gear::engraved(cx, 0.85) };
+        text(&p, cx, r, MID, word, pt, ink);
+    };
+    let split = |r: Rect, n: usize| -> Vec<Rect> {
+        let w = r.width() / n as f32;
+        (0..n)
+            .map(|k| {
+                let r = r
+                    .with_min_x(r.left() + k as f32 * w)
+                    .with_max_x(r.left() + (k + 1) as f32 * w);
+                r.shrink2(vec2(m.u(0.03), 0.0))
+            })
+            .collect()
+    };
+    gear::trough(&p, cx, head);
+    for (k, r) in split(head.shrink(m.u(0.08)), 2).into_iter().enumerate() {
+        key(r, ["WAVETABLES", "PRESETS"][k], (k == 1) == presets, 9);
+    }
+    let mut rows = Rows(room, room.top() + m.u(0.08));
+    // The groups.
+    let groups = rows.next(cx, 1.3, 0.12);
+    gear::trough(&p, cx, groups);
+    let words = match presets {
+        false => ["ALL", "FAVES", "BASIC", "SWEEP", "VOCAL", "MINE"],
+        true => ["ALL", "FAVES", "BASS", "LEAD", "PAD", "MINE"],
+    };
+    for (k, r) in split(groups.shrink(m.u(0.08)), 6).into_iter().enumerate() {
+        key(r, words[k], k == 0, 8);
+    }
+    let grid = rows.next(cx, if presets { 11.5 } else { 11.5 }, 0.12);
+    gear::trough(&p, cx, grid);
+    let inner = grid.shrink(m.u(0.1));
+    let star = |r: Rect, on: bool| {
+        let at = pos2(r.right() - m.u(0.32), r.center().y);
+        let points = (0..10).map(|k| {
+            let a = k as f32 * std::f32::consts::PI / 5.0 - std::f32::consts::FRAC_PI_2;
+            at + vec2(a.cos(), a.sin()) * m.u(if k % 2 == 0 { 0.17 } else { 0.08 })
+        });
+        let line = if on {
+            gear::hue(Tint::Ochre)
+        } else {
+            gear::engraved(cx, 0.35)
+        };
+        let points = points.collect();
+        p.add(egui::Shape::closed_line(
+            points,
+            egui::Stroke::new(m.t() * 0.8, line),
+        ));
+    };
+    if presets {
+        let names = [
+            "Default",
+            "Slow Glass",
+            "Night Bus",
+            "Copper Bass",
+            "Rubber Sub",
+            "Wide Saw",
+            "Thin Reed",
+            "Paper Lead",
+            "Cold Choir",
+            "Dust Pad",
+            "Bent Bell",
+            "Soft Pluck",
+            "Iron Stab",
+            "Low Fog",
+            "Glide Mono",
+            "Fifth Stack",
+        ];
+        let kind = [
+            "INIT", "PAD", "BASS", "BASS", "BASS", "LEAD", "LEAD", "LEAD", "PAD", "PAD", "KEYS",
+            "KEYS", "STAB", "PAD", "LEAD", "STAB",
+        ];
+        let h = inner.height() / 8.0;
+        for (k, name) in names.iter().enumerate() {
+            let col = split(inner, 2)[k % 2];
+            let r = Rect::from_x_y_ranges(
+                col.x_range(),
+                inner.top() + (k / 2) as f32 * h..=inner.top() + (k / 2 + 1) as f32 * h,
+            );
+            let r = r.shrink2(vec2(0.0, m.u(0.03)));
+            let on = k == 3;
+            if !on {
+                gear::seated(&p, cx, r, false);
+            }
+            let words = r.shrink2(vec2(m.u(0.25), 0.0));
+            let ink = if on { ink } else { gear::engraved(cx, 0.9) };
+            text(&p, cx, words, Align2::LEFT_CENTER, name, 10, ink);
+            let kind_at = words.with_max_x(words.right() - m.u(0.55));
+            text(
+                &p,
+                cx,
+                kind_at,
+                Align2::RIGHT_CENTER,
+                kind[k],
+                7,
+                gear::engraved(cx, 0.5),
+            );
+            star(r, k == 3 || k == 8);
+        }
+    } else {
+        for k in 0..12 {
+            let col = split(inner, 3)[k % 3];
+            let h = inner.height() / 4.0;
+            let r = Rect::from_x_y_ranges(
+                col.x_range(),
+                inner.top() + (k / 3) as f32 * h..=inner.top() + (k / 3 + 1) as f32 * h,
+            );
+            let r = r.shrink2(vec2(0.0, m.u(0.03)));
+            let on = k == 4;
+            let (name, table) = match k {
+                0 => (
+                    w::table_name(w::BASIC_TABLE).to_owned(),
+                    w::table(w::BASIC_TABLE),
+                ),
+                9.. => {
+                    let (name, cycles) = f::random_table(k as u64);
+                    let table = FrameTable::from_cycles(&cycles).expect("a table");
+                    (name, std::sync::Arc::new(table))
+                }
+                _ => (w::table_name(2 * k).to_owned(), w::table(2 * k)),
+            };
+            if !on {
+                gear::seated(&p, cx, r, false);
+            }
+            let window = r.shrink(m.u(0.14)).with_max_y(r.bottom() - m.u(0.78));
+            if !on {
+                gear::glass(&p, cx, window, m.u(0.12));
+            }
+            crate::panels::small(&p, cx, window.shrink(m.u(0.12)), &table, ink);
+            let foot = r.with_min_y(window.bottom()).shrink2(vec2(m.u(0.2), 0.0));
+            let word = if on { ink } else { gear::engraved(cx, 0.9) };
+            text(&p, cx, foot, Align2::LEFT_CENTER, &name, 8, word);
+            star(r.with_min_y(window.bottom()), on || k == 9);
+        }
+    }
+    let foot = rows.next(cx, 1.5, 0.0);
+    gear::trough(&p, cx, foot);
+    let keys = split(foot.shrink(m.u(0.08)), 4);
+    let words = match presets {
+        false => ["     NEW", "SAVE", "FILE", ""],
+        true => ["     NEW", "SAVE", "FILE", ""],
+    };
+    for (k, r) in keys.iter().take(3).enumerate() {
+        key(*r, words[k], false, 9);
+    }
+    let throw = keys[0];
+    crate::panels::die(
+        &p,
+        cx,
+        pos2(throw.left() + m.u(0.75), throw.center().y),
+        gear::engraved(cx, 0.9),
+        ink,
+    );
+    for (r, way) in split(keys[3], 2).into_iter().zip([-1.0, 1.0]) {
+        gear::seated(&p, cx, r, false);
+        crate::panels::arrow(&p, cx, r.center(), way, gear::engraved(cx, 0.9));
+    }
 }
