@@ -770,7 +770,7 @@ impl Slicer {
 
 /// Slice `k`'s frames: its start, its end (the next start, or the loop's end), and the played range `lo..hi` inside
 /// them after the trims ([`SliceSettings`]), which is never empty. `None` past the last slice.
-fn bounds(
+pub(crate) fn bounds(
     starts: &[usize],
     settings: &[SliceSettings],
     frames: usize,

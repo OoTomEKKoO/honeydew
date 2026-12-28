@@ -1,0 +1,386 @@
+use super::*;
+use crate::sample::SampleData;
+
+const RATE: f32 = 48_000.0;
+
+fn sound(frames: usize, f: impl Fn(f32) -> f32) -> Arc<SampleData> {
+    Arc::new(SampleData {
+        sample_rate: 48_000,
+        left: (0..frames).map(|n| f(n as f32 / RATE)).collect(),
+        ..Default::default()
+    })
+}
+
+fn sine(hz: f32) -> Arc<SampleData> {
+    sound(96_000, |t| 0.5 * (std::f32::consts::TAU * hz * t).sin())
+}
+
+/// Four hits a second, each a falling burst.
+fn beats() -> Arc<SampleData> {
+    sound(96_000, |t| {
+        let into = (t * 4.0).fract() / 4.0;
+        0.8 * (-into * 40.0).exp() * (std::f32::consts::TAU * 700.0 * into).sin()
+    })
+}
+
+fn made(of: &Arc<SampleData>, starts: &[usize], set: &[(usize, f32)]) -> Sampler {
+    let mut s = Sampler::new(RATE, Some(of), starts);
+    set.iter().for_each(|&(i, v)| s.set_parameter(i, v));
+    s
+}
+
+fn run(s: &mut Sampler, frames: usize) -> Vec<f32> {
+    let context = ProcessContext {
+        sample_rate: RATE,
+        tempo_bpm: 120.0,
+        start_beat: 0.0,
+        playing: true,
+    };
+    let mut out = Vec::new();
+    while out.len() < frames {
+        let n = 480.min(frames - out.len());
+        let (mut l, mut r) = (vec![0.0; n], vec![0.0; n]);
+        s.process(&mut l, &mut r, context);
+        out.extend(l);
+    }
+    out
+}
+
+fn peak(x: &[f32]) -> f32 {
+    x.iter().fold(0.0, |p, v| p.max(v.abs()))
+}
+
+fn rms(x: &[f32]) -> f32 {
+    (x.iter().map(|v| v * v).sum::<f32>() / x.len() as f32).sqrt()
+}
+
+/// The pitch by its upward crossings.
+fn hz(x: &[f32]) -> f32 {
+    let ups: Vec<usize> = (1..x.len())
+        .filter(|&n| x[n - 1] <= 0.0 && x[n] > 0.0)
+        .collect();
+    let (a, b) = (ups[0], ups[ups.len() - 1]);
+    (ups.len() - 1) as f32 * RATE / (b - a) as f32
+}
+
+fn step(x: &[f32]) -> f32 {
+    x.windows(2).fold(0.0, |m, w| m.max((w[1] - w[0]).abs()))
+}
+
+/// On its root a new sampler gives the sound back as it is, once its shortest attack is over.
+#[test]
+fn a_new_sampler_changes_nothing() {
+    let of = beats();
+    let mut s = made(&of, &[], &[]);
+    s.note_on(60, 1.0, 0.5);
+    let out = run(&mut s, 40_000);
+    for n in 100..40_000 {
+        assert!(
+            (out[n] - of.left[n]).abs() < 1e-4,
+            "{n}: {} {}",
+            out[n],
+            of.left[n]
+        );
+    }
+}
+
+#[test]
+fn keys_speed_and_tuning_move_the_pitch() {
+    let of = sine(440.0);
+    let heard = |key: u8, set: &[(usize, f32)]| {
+        let mut s = made(&of, &[], set);
+        s.note_on(key, 1.0, 0.5);
+        hz(&run(&mut s, 24_000)[2_000..])
+    };
+    assert!((heard(72, &[]) - 880.0).abs() < 1.0);
+    assert!((heard(72, &[(KEY, 0.0)]) - 440.0).abs() < 0.5);
+    assert!((heard(60, &[(SPEED, 0.25)]) - 220.0).abs() < 0.5);
+    assert!((heard(60, &[(SEMI, 31.0 / 48.0)]) - 659.26).abs() < 1.0);
+}
+
+/// TEXTURE at half speed lasts twice as long at the same pitch, and is as loud as before.
+#[test]
+fn a_texture_keeps_the_pitch_and_not_the_time() {
+    let of = sine(440.0);
+    let set = [(MODE, place(TEXTURE, 5)), (T_SPEED, 0.25), (T_WIDTH, 0.0)];
+    let mut s = made(&of, &[], &set);
+    s.note_on(60, 1.0, 0.5);
+    let out = run(&mut s, 180_000);
+    let middle = &out[24_000..170_000];
+    assert!((hz(middle) - 440.0).abs() < 3.0, "{}", hz(middle));
+    let loud = rms(middle) / rms(&of.left);
+    assert!((0.8..1.15).contains(&loud), "{loud}");
+    // No holes: every hundredth of a second is about as loud as any other.
+    let least = middle.chunks(480).map(rms).fold(f32::MAX, f32::min);
+    assert!(least > 0.6 * rms(middle), "{least} {}", rms(middle));
+}
+
+#[test]
+fn a_texture_in_beats_keeps_its_hits() {
+    let of = beats();
+    let set = [(MODE, place(TEXTURE, 5)), (CHARACTER, 1.0), (T_SPEED, 0.25)];
+    let mut s = made(&of, &[], &set);
+    assert!(!s.source.as_ref().unwrap().hits.is_empty());
+    s.note_on(60, 1.0, 0.5);
+    let out = run(&mut s, 120_000);
+    // At half speed they come every half second.
+    for k in 1..4 {
+        let at = k * 24_000;
+        let hit = peak(&out[at - 300..at + 1_500]);
+        assert!(hit > 0.4, "{k}: {hit}");
+    }
+}
+
+#[test]
+fn grains_sound_and_stay_in_bounds() {
+    for (character, of) in [(0.0, sine(300.0)), (0.5, beats()), (1.0, sine(300.0))] {
+        for size in [0.0, 1.0] {
+            let set = [
+                (MODE, 1.0),
+                (CHARACTER, character),
+                (G_SIZE, size),
+                (DENSITY, 1.0),
+                (G_REVERSE, 0.5),
+                (G_PITCH, 0.5),
+            ];
+            let mut s = made(&of, &[], &set);
+            (60..68).for_each(|k| s.note_on(k, 1.0, 0.5));
+            let out = run(&mut s, 48_000);
+            assert!(
+                rms(&out) > 0.01 && peak(&out) < 8.0,
+                "{character} {size} {}",
+                peak(&out)
+            );
+            let live = Playing::read(s.analysis());
+            assert_eq!(live.heads.len(), 8);
+            // In beats short ones leave gaps.
+            assert!(!live.grains.is_empty() || (character, size) == (0.5, 0.0));
+            assert!(live.grains.len() <= LIVE_GRAINS);
+        }
+    }
+}
+
+/// A frozen sound stands, in every way to play.
+#[test]
+fn frozen_it_holds_as_long_as_the_key() {
+    for mode in READY {
+        let mut s = made(
+            &sine(440.0),
+            &[],
+            &[(MODE, place(mode, 5)), (START, 0.3), (FREEZE, 1.0)],
+        );
+        s.note_on(60, 1.0, 0.5);
+        run(&mut s, 192_000);
+        assert!(rms(&run(&mut s, 9_600)) > 0.1, "{mode}");
+        s.note_off(60);
+        run(&mut s, 96_000);
+        assert_eq!(peak(&run(&mut s, 960)), 0.0, "{mode}");
+    }
+}
+
+#[test]
+fn a_loop_goes_on_without_a_click() {
+    let of = sine(440.0);
+    for (kind, reverse) in [(0.5, 0.0), (1.0, 0.0), (1.0, 1.0)] {
+        let set = [
+            (LOOP, kind),
+            (LOOP_START, 0.31),
+            (END, 0.52),
+            (REVERSE, reverse),
+        ];
+        let mut s = made(&of, &[], &set);
+        s.note_on(60, 1.0, 0.5);
+        let out = run(&mut s, 192_000);
+        assert!(rms(&out[180_000..]) > 0.2, "{kind} {reverse}");
+        // A sine of a half moves by 0.029 a frame at most; turning around it may bend, not jump.
+        assert!(step(&out) < 0.06, "{kind} {reverse}: {}", step(&out));
+    }
+}
+
+#[test]
+fn it_ends_with_its_key_or_rings_on() {
+    for (rings, wants) in [(0.0, false), (1.0, true)] {
+        let mut s = made(&sine(440.0), &[], &[(ON_RELEASE, rings)]);
+        s.note_on(60, 1.0, 0.5);
+        run(&mut s, 4_800);
+        s.note_off(60);
+        run(&mut s, 24_000);
+        assert_eq!(peak(&run(&mut s, 480)) > 0.1, wants);
+        // Past the end of the sound nothing is left either way.
+        run(&mut s, 96_000);
+        assert!(!s.voices.iter().any(Voice::sounds));
+    }
+}
+
+#[test]
+fn to_beat_it_lasts_as_many_beats_as_it_says() {
+    // Two seconds that are to be two beats, at 120: one second.
+    let mut s = made(&sine(440.0), &[], &[(TO_BEAT, 1.0), (BEATS, place(2, 9))]);
+    s.note_on(60, 1.0, 0.5);
+    let out = run(&mut s, 60_000);
+    assert!((hz(&out[1_000..40_000]) - 880.0).abs() < 1.0);
+    assert!(peak(&out[48_200..]) < 1e-6);
+}
+
+#[test]
+fn the_keys_play_the_slices() {
+    let starts = [0, 24_000, 48_000, 72_000];
+    // Each quarter its own pitch.
+    let of = sound(96_000, |t| {
+        0.5 * (std::f32::consts::TAU * 220.0 * (1.0 + (t * 2.0).floor()) * t).sin()
+    });
+    let mut s = made(&of, &starts, &[(SLICE, 1.0)]);
+    for (key, want) in [(60, 220.0), (62, 660.0)] {
+        s.note_on(key, 1.0, 0.5);
+        let out = run(&mut s, 30_000);
+        assert!((hz(&out[500..22_000]) - want).abs() < 2.0, "{key}");
+        assert!(peak(&out[24_100..]) < 1e-6);
+    }
+    s.note_on(64, 1.0, 0.5);
+    assert_eq!(peak(&run(&mut s, 480)), 0.0, "there is no fifth slice");
+}
+
+#[test]
+fn a_slice_has_effects_of_its_own() {
+    let starts = [0, 48_000];
+    let heard = |of: &Arc<SampleData>, fx: SliceFx| {
+        let mut s = made(of, &starts, &[(SLICE, 1.0)]).with_slices(&[], &[fx]);
+        s.note_on(60, 1.0, 0.5);
+        run(&mut s, 60_000)
+    };
+    let plain = SliceFx::default();
+    let high = sine(6_000.0);
+    let dark = heard(
+        &high,
+        SliceFx {
+            filter: -0.6,
+            ..plain
+        },
+    );
+    assert!(rms(&dark[2_000..40_000]) < 0.05 * rms(&high.left));
+    let low = sine(60.0);
+    let thin = heard(
+        &low,
+        SliceFx {
+            filter: 0.6,
+            ..plain
+        },
+    );
+    assert!(rms(&thin[2_000..40_000]) < 0.1 * rms(&low.left));
+    assert_eq!(
+        peak(&heard(
+            &low,
+            SliceFx {
+                chance: 0.0,
+                ..plain
+            }
+        )),
+        0.0
+    );
+    let bent = heard(
+        &sine(440.0),
+        SliceFx {
+            bend: 12.0,
+            ..plain
+        },
+    );
+    assert!(hz(&bent[1_000..4_000]) < 480.0 && hz(&bent[20_000..24_000]) > 600.0);
+    // A hit at its beginning alone, rolled four times.
+    let one = sound(96_000, |t| if t < 0.02 { (t * 3_000.0).sin() } else { 0.0 });
+    let rolled = heard(&one, SliceFx { roll: 4, ..plain });
+    for k in 0..4 {
+        assert!(peak(&rolled[k * 12_000..k * 12_000 + 1_000]) > 0.5, "{k}");
+        assert!(
+            peak(&rolled[k * 12_000 + 2_000..(k + 1) * 12_000 - 10]) < 1e-3,
+            "{k}"
+        );
+    }
+    assert!(peak(&rolled[48_100..]) < 1e-6);
+}
+
+#[test]
+fn legato_glides_and_mono_begins_again() {
+    let of = sine(440.0);
+    let mut s = made(&of, &[], &[(PLAY, 1.0), (GLIDE, 0.0)]);
+    s.note_on(60, 1.0, 0.5);
+    run(&mut s, 9_600);
+    s.note_on(72, 1.0, 0.5);
+    let out = run(&mut s, 9_600);
+    assert!((hz(&out) - 880.0).abs() < 4.0);
+    assert_eq!(s.voices.iter().filter(|v| v.sounds()).count(), 1);
+    s.note_off(72);
+    let out = run(&mut s, 9_600);
+    assert!((hz(&out) - 440.0).abs() < 4.0, "back to the key still held");
+    let mut s = made(&of, &[], &[(PLAY, 0.5)]);
+    s.note_on(60, 1.0, 0.5);
+    run(&mut s, 9_600);
+    s.note_on(67, 1.0, 0.5);
+    run(&mut s, 4_800);
+    assert_eq!(s.voices.iter().filter(|v| v.sounds()).count(), 1);
+}
+
+/// Every knob at both ends, in every way to play: nothing runs away, and the shapes and filters all sound.
+#[test]
+fn nothing_runs_away() {
+    let of = beats();
+    for mode in READY {
+        for character in [0.0, 0.5, 1.0] {
+            for kind in 0..FILTERS.len() {
+                let mut s = made(&of, &[], &[(MODE, place(mode, 5)), (CHARACTER, character)]);
+                for i in SPEED..=G_REVERSE {
+                    s.set_parameter(i, if (i + kind) % 2 == 0 { 1.0 } else { 0.0 });
+                }
+                s.set_parameter(SHAPER, place(kind % 4, 4));
+                s.set_parameter(FILTER, place(kind, FILTERS.len()));
+                for i in [S_DRIVE, RESO, F_DRIVE, F_ENV, PUNCH, DRIFT, S_CRUSH] {
+                    s.set_parameter(i, 1.0);
+                }
+                s.set_parameter(CUTOFF, 0.5);
+                s.set_parameter(LOOP, 0.5);
+                [24, 60, 96].map(|k| s.note_on(k, 1.0, 0.5));
+                let out = run(&mut s, 2_400);
+                let top = peak(&out);
+                assert!(
+                    top.is_finite() && top < 30.0,
+                    "{mode} {character} {kind}: {top}"
+                );
+                assert!(top > 1e-4, "{mode} {character} {kind}");
+            }
+        }
+    }
+}
+
+/// Clipped hard, a high tone's folded parts stay far under it.
+#[test]
+fn the_shaper_folds_little_back() {
+    let mut s = made(
+        &sine(5_000.0),
+        &[],
+        &[(SHAPER, place(1, 4)), (S_DRIVE, 0.5)],
+    );
+    s.note_on(60, 1.0, 0.5);
+    let out = run(&mut s, 48_000);
+    let at = |hz: f32| {
+        let (mut a, mut b) = (0.0_f64, 0.0_f64);
+        for (n, x) in out[4_800..43_200].iter().enumerate() {
+            let w = f64::from(std::f32::consts::TAU * hz) * n as f64 / f64::from(RATE);
+            a += f64::from(*x) * w.cos();
+            b += f64::from(*x) * w.sin();
+        }
+        a.hypot(b)
+    };
+    // The seventh harmonic, 35 kHz, would come back at 13 kHz.
+    let db = 20.0 * (at(13_000.0) / at(5_000.0)).log10();
+    assert!(db < -30.0, "{db}");
+}
+
+#[test]
+fn a_key_too_many_takes_the_oldest_without_a_click() {
+    let mut s = made(&sine(100.0), &[], &[(LOOP, 0.5)]);
+    for k in 0..20 {
+        s.note_on(50 + k, 0.2, 0.5);
+        let out = run(&mut s, 1_000);
+        assert!(step(&out) < 0.1, "{k} {}", step(&out));
+    }
+    assert_eq!(s.voices.iter().filter(|v| v.sounds()).count(), VOICES);
+}
