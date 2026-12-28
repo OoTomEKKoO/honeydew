@@ -143,6 +143,7 @@ Arbeitsregeln und die Architektur; diese Datei den Stand. Nach jedem Schritt hie
   - **Tempo (passt):** ruckelt beim Scrollen („Stellen habe ich schon genannt“).
   - **Entscheidungen:** Handy-Ecken = nur äußere Ecke von Pad und Mulde mitrunden, **in den Einstellungen schaltbar**. Tastatur = eine Oktave nur beim ersten Mal, danach letzte Breite. Gehaltenes Modul = hebt sich an, nur Schatten, keine Umrandung; Tick bei jedem Platzwechsel, fester Klick beim Ablegen.
   - **Neue Module gewünscht:** Wavetable Osc neu mit lesbarer Table, FM über MOD, Ultimate Sampler Stufe 1, Effekte je Slice.
+- **PLAN (28.12. abgestimmt): zwei Builds, erst Bilder, gebaut wird nach „so bauen“.** **Build 10:** alle Verbesserungen (15 Punkte + Umfrage), Wavetable Osc neu, FM über MOD. **Build 11:** Ultimate Sampler Stufe 1, Effekte je Slice. CAPTURE = Auswahl direkt auf dem Band (zwei Griffe, rasten am Takt ein, Tippen spielt mit Lichtschweif, Takt-Tasten fallen weg). ROUNDS-Tasten heißen **REPLACE** und **ADD**. Als PNG zeigen: Gruppen-Schatten, CAPTURE-Band, MOD (Anzeigen, Mulden, Ringe, MSEG), Wavetable Osc.
 - **Kopffeld links:** Position und Zeit (Tippen springt) **und** PARTS/LOOP als echte Tasten.
 - Danach Bilder zu: gelber Rand weg, 3–4 Gruppen-Ideen, Label am Track-Kopf, echte Lampen statt Glow (app-weit), Automation-Skala, Fades nur am gewählten Slice. Menü-Fehler direkt beheben.
 
