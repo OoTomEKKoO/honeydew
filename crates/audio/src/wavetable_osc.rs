@@ -27,7 +27,7 @@ pub const WAVETABLE_OSC: u16 = 1011;
 
 /// Params: Enable, Level, Pan, Table, Position, Oct, Semi, Fine, Phase, Rand, Unison, Detune, Blend, Spread, then
 /// warp 1 mode and amount and warp 2 mode and amount, then the envelope of the level: Attack, Decay, Sustain, Release.
-pub const PARAMS: usize = 25;
+pub const PARAMS: usize = 30;
 pub const ENABLE: usize = 0;
 pub const LEVEL: usize = 1;
 pub const PAN: usize = 2;
@@ -54,6 +54,42 @@ pub const RELEASE: usize = 21;
 pub const ATTACK_SKEW: usize = 22;
 pub const DECAY_SKEW: usize = 23;
 pub const RELEASE_SKEW: usize = 24;
+/// How keys share the voices ([`PLAY_MODES`]), the time from one pitch to the next, the intervals of the unison voices
+/// ([`STACKS`]), a sine an octave below, and how far the pitch of a voice wanders by itself.
+pub const PLAY: usize = 25;
+pub const GLIDE: usize = 26;
+pub const STACK: usize = 27;
+pub const SUB: usize = 28;
+pub const DRIFT: usize = 29;
+
+/// Poly: every key a voice. Mono: one voice, each key starts the envelope again. Legato: one voice, a key played while
+/// another is held only moves the pitch.
+pub const PLAY_MODES: [&str; 3] = ["POLY", "MONO", "LEGATO"];
+/// What the unison voices play: all the key, or every other one an octave up or down, or fifths and octaves.
+pub const STACKS: [&str; 4] = ["OFF", "OCT +", "OCT -", "FIFTH"];
+
+/// The seconds a Glide of `v` takes from key to key (none at 0): 5 ms to 2 s.
+pub fn glide_seconds(v: f32) -> f32 {
+    if v <= 0.0 {
+        0.0
+    } else {
+        0.005 * 400.0_f32.powf(v.min(1.0))
+    }
+}
+
+/// The semitones unison voice `u` of `unison` stands off the key with stack `stack`: counted from the middle outwards, so
+/// that the loudest voice always plays the key itself.
+pub fn stack_semitones(stack: usize, unison: usize, u: usize) -> f32 {
+    let off = (2 * u).abs_diff(unison.saturating_sub(1));
+    let upper = usize::from(2 * u + 1 > unison);
+    let rank = (off + upper).saturating_sub(1);
+    match stack {
+        1 if rank % 2 == 1 => 12.0,
+        2 if rank % 2 == 1 => -12.0,
+        3 => [0.0, 7.0, 12.0][rank % 3],
+        _ => 0.0,
+    }
+}
 
 /// The defaults, normalized: level 70 %, centre, `Basic Shapes`, position 0, no transpose, phase 0, random 0 % (the same phase on every note), one voice,
 /// detune 25 %, blend 75 %, spread 50 %, both warps off, an envelope of 4 ms attack, 0.9 s decay (to a sustain of
@@ -84,6 +120,11 @@ pub const DEFAULTS: [f32; PARAMS] = [
     0.5,
     0.5,
     0.5,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
 ];
 
 /// The exponent of a stage's curve for a skew knob `s` (0…1): 0.5 is 1 (a straight stage), 0 is 1/4, 1 is 4.
@@ -135,15 +176,26 @@ pub fn envelope_seconds(v: f32) -> f32 {
 }
 
 /// The warp modes, in menu order.
-pub const WARP_MODES: [&str; 9] = [
+///
+/// A song keeps a mode as its place in this list from 0 to 1. The list once had nine modes; the eight later ones stand
+/// between them, so every old song still names the mode it named.
+pub const WARP_MODES: [&str; 17] = [
     "Off",
+    "Mirror",
     "Sync",
+    "Formant",
     "Bend +",
+    "Bend 2x",
     "Bend -",
+    "Steps",
     "PWM",
+    "PWM Wide",
     "Pinch",
+    "PM 3x",
     "Stretch",
+    "PM 5x",
     "Phase Mod",
+    "PM 8x",
     "Twist",
 ];
 /// The most unison voices.
@@ -248,12 +300,12 @@ pub fn unison_weight(unison: usize, u: usize, blend: f32) -> f32 {
 pub fn warp(mode: usize, p: f32, amount: f32) -> f32 {
     let q = match mode {
         // Hard sync: a slave that runs 1…8 times as fast.
-        1 => p * (1.0 + amount * 7.0),
+        2 => p * (1.0 + amount * 7.0),
         // Bend: the cycle is squeezed towards its start (+) or its end (-).
-        2 => p.powf(1.0 + amount * 3.0),
-        3 => 1.0 - (1.0 - p).powf(1.0 + amount * 3.0),
+        4 => p.powf(1.0 + amount * 3.0),
+        6 => 1.0 - (1.0 - p).powf(1.0 + amount * 3.0),
         // Pulse width: the first part of the cycle plays the first half of the table, narrowed.
-        4 => {
+        8 => {
             let duty = (0.5 - 0.45 * amount).max(0.05);
             if p < duty {
                 0.5 * p / duty
@@ -263,9 +315,9 @@ pub fn warp(mode: usize, p: f32, amount: f32) -> f32 {
         }
         // Pinch: the cycle is squeezed towards both its start and its end (the middle is stretched); Stretch is the
         // opposite. Both start at 0 and end at 1, so the wave stays closed (no click at the turn of the cycle).
-        5 | 6 => {
+        10 | 12 => {
             let k = 1.0 + amount * 3.0;
-            let k = if mode == 5 { k } else { 1.0 / k };
+            let k = if mode == 10 { k } else { 1.0 / k };
             if p < 0.5 {
                 0.5 * (2.0 * p).powf(k)
             } else {
@@ -274,8 +326,46 @@ pub fn warp(mode: usize, p: f32, amount: f32) -> f32 {
         }
         // Phase Mod (one turn of a sine on the phase) and Twist (two turns): the table is read back and forth a
         // little, as FM does. The sine is 0 at both ends of the cycle, so the wave stays closed.
-        7 => p + amount * 0.12 * (std::f32::consts::TAU * p).sin(),
-        8 => p + amount * 0.07 * (2.0 * std::f32::consts::TAU * p).sin(),
+        14 => p + amount * 0.12 * (std::f32::consts::TAU * p).sin(),
+        16 => p + amount * 0.07 * (2.0 * std::f32::consts::TAU * p).sin(),
+        // The same with three, five and eight turns: brighter, bell-like.
+        11 => p + amount * 0.08 * (3.0 * std::f32::consts::TAU * p).sin(),
+        13 => p + amount * 0.06 * (5.0 * std::f32::consts::TAU * p).sin(),
+        15 => p + amount * 0.04 * (8.0 * std::f32::consts::TAU * p).sin(),
+        // Mirror: the cycle is read to its end and back again, the way back growing to half of the time.
+        1 => {
+            let turn = 1.0 - 0.5 * amount;
+            if p < turn {
+                (p / turn).min(0.999_999)
+            } else {
+                ((1.0 - p) / (1.0 - turn)).min(0.999_999)
+            }
+        }
+        // Formant: the whole cycle in an ever shorter part of the time, then rest: a vowel that keeps its pitch.
+        3 => (p / (1.0 - 0.85 * amount)).min(0.999_999),
+        // Bend 2x: Bend + in either half of the cycle.
+        5 => {
+            let k = 1.0 + amount * 3.0;
+            if p < 0.5 {
+                0.5 * (2.0 * p).powf(k)
+            } else {
+                0.5 + 0.5 * (2.0 * p - 1.0).powf(k)
+            }
+        }
+        // Steps: the cycle in ever fewer steps, from 256 down to 4, as an old digital synth reads it.
+        7 if amount > 0.0 => {
+            let steps = 2.0_f32.powf(8.0 - 6.0 * amount);
+            (p * steps).floor() / steps
+        }
+        // The pulse width the other way: the first half of the table takes ever more of the time.
+        9 => {
+            let duty = 0.5 + 0.45 * amount;
+            if p < duty {
+                0.5 * p / duty
+            } else {
+                0.5 + 0.5 * (p - duty) / (1.0 - duty)
+            }
+        }
         _ => p,
     };
     q - q.floor()
@@ -309,6 +399,12 @@ struct Voice {
     /// The wavetable position this voice reads now, gliding to the param's.
     position: f32,
     phase: [u32; MAX_UNISON],
+    /// The pitch it has now in keys, on its way to `key`, and how far it goes per sample.
+    note: f32,
+    glide: f32,
+    /// The sub's phase, and the pitch's own wandering in semitones: where it is and where it goes.
+    sub: u32,
+    drift: [f32; 2],
     /// The envelope of the FM Mod's amount (as `env` is the level's), the smoothed amount (negative: not set yet) and
     /// the oversampling factor the filter states below belong to.
     fm_env: f32,
@@ -335,6 +431,10 @@ impl Voice {
         age: 0,
         position: 0.0,
         phase: [0; MAX_UNISON],
+        note: 0.0,
+        glide: 0.0,
+        sub: 0,
+        drift: [0.0; 2],
         fm_env: 0.0,
         fm_attacking: false,
         fm_amt: -1.0,
@@ -354,6 +454,11 @@ pub struct WavetableOsc {
     custom: Option<Arc<FrameTable>>,
     voices: [Voice; MAX_VOICES],
     counter: u64,
+    /// The keys held, in the order they were played (for Mono and Legato), and the last key played (Glide starts there).
+    held: [u8; HELD],
+    held_count: usize,
+    last_key: Option<u8>,
+    last_sub: f32,
     rng: u32,
     bend: f32,
     /// The unison gains and warp amounts of the last block: each block ramps from them to its own, so a knob turned
@@ -378,6 +483,12 @@ struct FmIn<'a> {
     settings: crate::fm_mod::FmSettings,
 }
 
+/// The keys Mono and Legato remember to fall back to.
+const HELD: usize = 16;
+/// How far a full Drift lets a voice's pitch wander, in semitones either way, and how long it takes it (seconds).
+const DRIFT_SEMITONES: f32 = 0.18;
+const DRIFT_SECONDS: f32 = 0.35;
+
 /// The phase offset in cycles a full Amount gives at the modulator's peak (about 10 radians).
 const FM_CYCLES: f32 = 1.6;
 
@@ -394,6 +505,10 @@ impl WavetableOsc {
             custom: None,
             voices: [Voice::IDLE; MAX_VOICES],
             counter: 0,
+            held: [0; HELD],
+            held_count: 0,
+            last_key: None,
+            last_sub: 0.0,
             rng: 0x9e37_79b9,
             bend: 0.0,
             last_gain_l: [0.0; MAX_UNISON],
@@ -475,12 +590,37 @@ impl WavetableOsc {
         item(self.params[UNISON], MAX_UNISON) + 1
     }
 
+    /// Whether one voice plays every key, and whether it keeps its envelope between held ones.
+    fn play(&self) -> (bool, bool) {
+        let mode = item(self.params[PLAY], PLAY_MODES.len());
+        (mode > 0, mode == 2)
+    }
+
+    /// Sends voice `slot` to `key`, over the Glide time or at once.
+    fn go_to(&mut self, slot: usize, key: u8) {
+        let samples = glide_seconds(self.params[GLIDE]) * self.sample_rate;
+        let voice = &mut self.voices[slot];
+        voice.key = key;
+        let target = f32::from(key);
+        if samples < 1.0 {
+            voice.note = target;
+        }
+        voice.glide = (target - voice.note) / samples.max(1.0);
+    }
+
+    fn forget(&mut self, key: u8) {
+        if let Some(at) = self.held[..self.held_count].iter().position(|&k| k == key) {
+            self.held.copy_within(at + 1..self.held_count, at);
+            self.held_count -= 1;
+        }
+    }
+
     /// The base pitch of `key` in Hz with the tuning params and the bend.
-    fn frequency(&self, key: u8) -> f32 {
+    fn frequency(&self, key: f32) -> f32 {
         let oct = item(self.params[OCT], 9) as f32 - 4.0;
         let semi = (self.params[SEMI] * 24.0 - 12.0).round();
         let fine = self.params[FINE] * 2.0 - 1.0;
-        let note = f32::from(key) + oct * 12.0 + semi + fine + self.bend;
+        let note = key + oct * 12.0 + semi + fine + self.bend;
         440.0 * ((note - 69.0) / 12.0).exp2()
     }
 }
@@ -499,6 +639,39 @@ impl Instrument for WavetableOsc {
 
     fn note_on(&mut self, key: u8, velocity: f32, _pan: f32) {
         self.counter += 1;
+        self.forget(key);
+        if self.held_count == HELD {
+            self.held.copy_within(1.., 0);
+            self.held_count -= 1;
+        }
+        self.held[self.held_count] = key;
+        self.held_count += 1;
+        let before = self.last_key.replace(key);
+        let (mono, legato) = self.play();
+        if mono {
+            // The newest voice that is held takes the key; any other (Poly was on) is let go.
+            let own = (0..MAX_VOICES)
+                .filter(|&i| self.voices[i].active && self.voices[i].gate)
+                .max_by_key(|&i| self.voices[i].age);
+            for (i, v) in self.voices.iter_mut().enumerate() {
+                if Some(i) != own && v.active && v.gate {
+                    v.gate = false;
+                    v.released_from = v.env;
+                }
+            }
+            if let Some(slot) = own {
+                self.go_to(slot, key);
+                let voice = &mut self.voices[slot];
+                voice.age = self.counter;
+                if !legato {
+                    // From where the level is now: no click.
+                    voice.velocity = velocity.clamp(0.0, 1.0);
+                    voice.attacking = true;
+                    voice.fm_attacking = true;
+                }
+                return;
+            }
+        }
         let slot = self
             .voices
             .iter()
@@ -518,8 +691,18 @@ impl Instrument for WavetableOsc {
             let at = (start + turn).fract();
             *p = (f64::from(at) * 4_294_967_296.0) as u32;
         }
+        let drift = if self.params[DRIFT] > 0.0 {
+            (self.random() as f64 / f64::from(u32::MAX)) as f32 * 2.0 - 1.0
+        } else {
+            0.0
+        };
+        let from = before.filter(|_| self.params[GLIDE] > 0.0).unwrap_or(key);
         self.voices[slot] = Voice {
             key,
+            note: f32::from(from),
+            glide: 0.0,
+            sub: 0,
+            drift: [drift; 2],
             velocity: velocity.clamp(0.0, 1.0),
             gate: true,
             released_from: 0.0,
@@ -539,9 +722,22 @@ impl Instrument for WavetableOsc {
             hb_dn2: [HalfBand::new(); 2],
             hb_dn1: [HalfBand::new(); 2],
         };
+        self.go_to(slot, key);
     }
 
     fn note_off(&mut self, key: u8) {
+        self.forget(key);
+        // One voice for all keys: it goes back to the last one still held.
+        if self.play().0
+            && self.held_count > 0
+            && let Some(slot) =
+                (self.voices.iter()).position(|v| v.active && v.gate && v.key == key)
+        {
+            let back = self.held[self.held_count - 1];
+            self.last_key = Some(back);
+            self.go_to(slot, back);
+            return;
+        }
         for v in &mut self.voices {
             if v.active && v.gate && v.key == key {
                 v.gate = false;
@@ -551,6 +747,7 @@ impl Instrument for WavetableOsc {
     }
 
     fn all_notes_off(&mut self) {
+        self.held_count = 0;
         for v in &mut self.voices {
             if v.gate {
                 v.released_from = v.env;
@@ -561,6 +758,8 @@ impl Instrument for WavetableOsc {
 
     fn reset(&mut self) {
         self.voices = [Voice::IDLE; MAX_VOICES];
+        self.held_count = 0;
+        self.last_key = None;
     }
 
     fn process(&mut self, left: &mut [f32], right: &mut [f32], context: ProcessContext) {
@@ -633,6 +832,10 @@ impl WavetableOsc {
         let detune = self.params[DETUNE] * DETUNE_SEMITONES;
         let blend = self.params[BLEND];
         let spread = self.params[SPREAD];
+        let stack = item(self.params[STACK], STACKS.len());
+        // The sub: as loud as the osc at full, from the middle. It is not part of what an osc below hears as FM.
+        let sub = self.params[SUB] * self.params[LEVEL] * std::f32::consts::FRAC_1_SQRT_2;
+        let drift = self.params[DRIFT];
         let pos = self.params[POSITION];
         let level = self.params[LEVEL];
         let pan = self.params[PAN];
@@ -653,7 +856,7 @@ impl WavetableOsc {
         let mut weights = [1.0_f32; MAX_UNISON];
         for u in 0..unison {
             let x = unison_place(unison, u);
-            ratio[u] = (x * detune / 12.0).exp2();
+            ratio[u] = ((x * detune + stack_semitones(stack, unison, u)) / 12.0).exp2();
             weights[u] = unison_weight(unison, u, blend);
             sum_sq += weights[u] * weights[u];
         }
@@ -687,7 +890,7 @@ impl WavetableOsc {
         let Some(table) = self.table.clone() else {
             return;
         };
-        let top_ratio = ratio[unison - 1].max(ratio[0]);
+        let top_ratio = ratio[..unison].iter().fold(0.0_f32, |top, r| top.max(*r));
         // The FM Mod's envelope of the amount: the same shapes as the level's, with its own times.
         let fm_rates = fm.map(|f| {
             let s = &f.settings;
@@ -715,7 +918,10 @@ impl WavetableOsc {
         } else {
             (gain_l, gain_r, [amt1, amt2])
         };
+        let from_sub = if self.primed { self.last_sub } else { sub };
         let ramp = 1.0 / frames.max(1) as f32;
+        // How much of the way to its next place a wandering pitch goes in this block.
+        let wander = (frames as f32 / (DRIFT_SECONDS * self.sample_rate)).min(1.0);
         // One-pole glide of the FM amount: about 5 ms.
         let amount_glide = 1.0 - (-1.0 / (0.005 * self.sample_rate)).exp();
 
@@ -723,9 +929,28 @@ impl WavetableOsc {
             if !self.voices[v].active {
                 continue;
             }
-            let freq = self.frequency(self.voices[v].key);
-            let table_level = FrameTable::level_for(freq * top_ratio, self.sample_rate);
-            let base_inc = f64::from(freq / self.sample_rate) * 4_294_967_296.0;
+            // The pitch at the start and the end of the block: it moves on a straight line between them.
+            let pitch = |v: &Voice| v.note + v.drift[0] * drift * DRIFT_SEMITONES;
+            let start = self.frequency(pitch(&self.voices[v]));
+            if drift > 0.0 && (self.voices[v].drift[1] - self.voices[v].drift[0]).abs() < 0.05 {
+                let next = (self.random() as f64 / f64::from(u32::MAX)) as f32 * 2.0 - 1.0;
+                self.voices[v].drift[1] = next;
+            }
+            let voice = &mut self.voices[v];
+            voice.drift[0] += (voice.drift[1] - voice.drift[0]) * wander;
+            let target = f32::from(voice.key);
+            let moved = voice.note + voice.glide * frames as f32;
+            // Past the key, or there (or no way to go): it stands on it.
+            voice.note = if voice.glide == 0.0 || (target - moved) * voice.glide <= 0.0 {
+                voice.glide = 0.0;
+                target
+            } else {
+                moved
+            };
+            let end = self.frequency(pitch(&self.voices[v]));
+            let table_level = FrameTable::level_for(start.max(end) * top_ratio, self.sample_rate);
+            let turn = |freq: f32| f64::from(freq / self.sample_rate) * 4_294_967_296.0;
+            let (from_inc, to_inc) = (turn(start), turn(end));
             let voice = &mut self.voices[v];
             // The modulator voice that plays this voice's key (a different key's, or none: all of them mixed).
             let slot = fm.and_then(|f| f.keys.iter().position(|&k| k == i16::from(voice.key)));
@@ -756,6 +981,7 @@ impl WavetableOsc {
             }
             for i in 0..frames {
                 let t = (i + 1) as f32 * ramp;
+                let base_inc = from_inc + (to_inc - from_inc) * f64::from(t);
                 let amount1 = from_amt[0] + (amt1 - from_amt[0]) * t;
                 let amount2 = from_amt[1] + (amt2 - from_amt[1]) * t;
                 voice.position += position_step * (pos - voice.position);
@@ -873,6 +1099,13 @@ impl WavetableOsc {
                         }
                     }
                 }
+                if sub > 0.0 || from_sub > 0.0 {
+                    voice.sub = voice.sub.wrapping_add((base_inc * 0.5) as u32);
+                    let s = (voice.sub as f32 * to_unit * std::f32::consts::TAU).sin()
+                        * (from_sub + (sub - from_sub) * t);
+                    l += s;
+                    r += s;
+                }
                 let out_gain = modulator.as_ref().map_or(1.0, |(_, gain)| *gain);
                 if let Some((out, _)) = modulator.as_mut() {
                     out[v * frames + i] = mono * amp;
@@ -888,6 +1121,7 @@ impl WavetableOsc {
         self.last_gain_l = gain_l;
         self.last_gain_r = gain_r;
         self.last_amount = [amt1, amt2];
+        self.last_sub = sub;
         self.primed = true;
     }
 }
@@ -922,5 +1156,131 @@ mod skew_tests {
         assert!((shaped_level(0.6, false, true, 0.0, 0.6, skews) - 0.6).abs() < 1e-6);
         assert!((shaped_level(0.6, false, false, 0.6, 0.6, skews) - 0.6).abs() < 1e-6);
         assert_eq!(shaped_level(0.0, false, false, 0.6, 0.6, skews), 0.0);
+    }
+}
+
+#[cfg(test)]
+mod voice_tests {
+    use super::*;
+
+    const RATE: f32 = 48_000.0;
+
+    fn osc(set: &[(usize, f32)]) -> WavetableOsc {
+        let mut osc = WavetableOsc::new(RATE);
+        set.iter().for_each(|&(i, v)| osc.set_parameter(i, v));
+        osc
+    }
+
+    fn play(osc: &mut WavetableOsc, frames: usize) -> Vec<f32> {
+        let context = ProcessContext {
+            sample_rate: RATE,
+            tempo_bpm: 120.0,
+            start_beat: 0.0,
+            playing: false,
+        };
+        let mut out = Vec::new();
+        while out.len() < frames {
+            let (mut l, mut r) = ([0.0; 256], [0.0; 256]);
+            osc.process(&mut l, &mut r, context);
+            assert!(l.iter().chain(&r).all(|s| s.is_finite() && s.abs() < 8.0));
+            out.extend(l);
+        }
+        out
+    }
+
+    /// The pitch in Hz by the upward zero crossings of a sine.
+    fn hz(wave: &[f32]) -> f32 {
+        let ups = wave.windows(2).filter(|w| w[0] <= 0.0 && w[1] > 0.0);
+        ups.count() as f32 * RATE / wave.len() as f32
+    }
+
+    fn sounding(osc: &WavetableOsc) -> usize {
+        osc.voices.iter().filter(|v| v.active && v.gate).count()
+    }
+
+    #[test]
+    fn mono_plays_one_voice_and_goes_back_to_the_held_key() {
+        for mode in [0.5, 1.0] {
+            let mut o = osc(&[(PLAY, mode)]);
+            o.note_on(57, 1.0, 0.0);
+            play(&mut o, 4096);
+            o.note_on(69, 1.0, 0.0);
+            assert_eq!(sounding(&o), 1);
+            let high = play(&mut o, 24_000);
+            assert!((hz(&high) - 440.0).abs() < 5.0, "{}", hz(&high));
+            o.note_off(69);
+            let back = play(&mut o, 24_000);
+            assert!((hz(&back) - 220.0).abs() < 5.0, "{}", hz(&back));
+            o.note_off(57);
+            assert_eq!(sounding(&o), 0);
+        }
+    }
+
+    #[test]
+    fn a_glide_is_on_its_way_and_arrives() {
+        let mut o = osc(&[(PLAY, 1.0), (GLIDE, 0.8)]);
+        o.note_on(57, 1.0, 0.0);
+        play(&mut o, 2048);
+        o.note_on(69, 1.0, 0.0);
+        play(&mut o, 9600);
+        let note = o.voices[0].note;
+        assert!(note > 57.5 && note < 68.5, "{note}");
+        play(&mut o, 48_000);
+        assert_eq!(o.voices[0].note, 69.0);
+    }
+
+    #[test]
+    fn the_middle_voice_of_a_stack_keeps_the_key() {
+        for unison in 1..=MAX_UNISON {
+            for stack in 0..STACKS.len() {
+                let all: Vec<f32> = (0..unison)
+                    .map(|u| stack_semitones(stack, unison, u))
+                    .collect();
+                assert_eq!(all[(unison - 1) / 2], 0.0, "{stack} {all:?}");
+                assert!(stack == 0 || unison == 1 || all.iter().any(|s| *s != 0.0));
+            }
+        }
+    }
+
+    #[test]
+    fn the_sub_sounds_an_octave_below() {
+        let mut o = osc(&[(SUB, 1.0)]);
+        o.note_on(69, 1.0, 0.0);
+        play(&mut o, 2048);
+        let both = play(&mut o, 24_000);
+        let power = |f: f32| {
+            let (mut a, mut b) = (0.0, 0.0);
+            for (i, s) in both.iter().enumerate() {
+                let p = std::f32::consts::TAU * f * i as f32 / RATE;
+                (a, b) = (a + s * p.sin(), b + s * p.cos());
+            }
+            a.hypot(b)
+        };
+        assert!(power(220.0) > 0.5 * power(440.0));
+    }
+
+    #[test]
+    fn old_songs_name_the_warp_they_named_and_every_warp_starts_as_none() {
+        let old = [
+            "Off",
+            "Sync",
+            "Bend +",
+            "Bend -",
+            "PWM",
+            "Pinch",
+            "Stretch",
+            "Phase Mod",
+            "Twist",
+        ];
+        for (k, name) in old.iter().enumerate() {
+            assert_eq!(WARP_MODES[item(k as f32 / 8.0, WARP_MODES.len())], *name);
+        }
+        for mode in 0..WARP_MODES.len() {
+            for k in 0..100 {
+                let p = k as f32 / 100.0;
+                assert!((warp(mode, p, 0.0) - p).abs() < 1e-4, "{mode} {p}");
+                assert!((0.0..1.0).contains(&warp(mode, p, 1.0)), "{mode} {p}");
+            }
+        }
     }
 }

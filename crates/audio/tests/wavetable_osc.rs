@@ -325,10 +325,10 @@ fn unison_two_sounds_and_even_counts_have_no_silent_middle() {
     assert!(unison_weight(4, 3, 0.0) < 1e-6);
 }
 
-/// Every warp mode that starts at 0 ends at a whole number: the wave stays closed, no click at the turn of the cycle.
+/// Every warp mode but Sync (a hard one) that starts at 0 ends at a whole number: the wave stays closed, no click at the turn of the cycle.
 #[test]
 fn the_new_warp_modes_keep_the_wave_closed() {
-    for mode in 5..WARP_MODES.len() {
+    for mode in (0..WARP_MODES.len()).filter(|&m| WARP_MODES[m] != "Sync") {
         for amount in [0.0, 0.3, 1.0] {
             let start = warp(mode, 0.0, amount);
             // Exactly the end of the cycle: it must wrap to the start (0), not land on another point of the table.

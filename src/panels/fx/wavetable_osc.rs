@@ -29,10 +29,10 @@ const KNOBS: f32 = 2.95;
 pub const HEIGHT: f32 = crate::panels::BLOCK;
 /// The widths of the value fields in U (every label has three letters, so the width follows the value: Octave `+3`,
 /// Semi `+12`, Fine `-100`, Unison one digit); Phase and Rand share what is left of the row.
-const FIELD_OCT: f32 = 2.1;
-const FIELD_SEMI: f32 = 2.6;
-const FIELD_FINE: f32 = 3.0;
-const FIELD_UNISON: f32 = 2.0;
+const FIELD_OCT: f32 = 1.9;
+const FIELD_SEMI: f32 = 2.35;
+const FIELD_FINE: f32 = 2.6;
+const FIELD_UNISON: f32 = 1.75;
 /// Points drawn per frame (the table's own length is 2048; this is plenty for a picture a few hundred pixels wide).
 const POINTS: usize = 128;
 /// A value from this far from zero on counts as an extreme of the wave and is drawn lighter.
@@ -62,14 +62,34 @@ const PAD_Y: f32 = 0.05;
 /// The band at the top of the display that holds the table's name: the picture never reaches into it.
 const NAME_BAND: f32 = 0.27;
 
-/// A point of the box in camera space, x to the right and y up, before it is scaled to the display: point `x` (0…1
-/// across the cycle) with value `s` of the frame at `depth` (0 front, 1 back).
-/// The light the wave is drawn in.
-fn wave_light() -> Color32 {
-    let yellow = crate::ui::widgets::gear::hue(crate::theme::Tint::Ochre);
-    crate::ui::widgets::gear::mix(yellow, Color32::WHITE, 0.16)
+/// The light of the wave that sounds and of what an overlay shows, in the channel's `color`: almost white, as a line on
+/// a hot tube, so that it stands out of the table whatever the channel's colour is.
+fn wave_light(color: Color32) -> Color32 {
+    gear::mix(color, Color32::WHITE, 0.62)
 }
 
+/// What an overlay in `display` is about, where the table's name stood: the band is free of the curve.
+fn title(painter: &egui::Painter, cx: &UiCtx, display: Rect, text: String, ink: Color32) {
+    let at = pos2(
+        display.center().x,
+        display.top() + display.height() * NAME_BAND * 0.5,
+    );
+    painter.text(
+        at,
+        Align2::CENTER_CENTER,
+        text,
+        cx.m.font_id(FontSize::Pt12),
+        ink,
+    );
+}
+
+/// The dark plate an overlay lies on: the display's own glass, closed.
+fn veil(cx: &UiCtx, strength: f32) -> Color32 {
+    gear::shade(cx, -0.5).gamma_multiply(strength)
+}
+
+/// A point of the box in camera space, x to the right and y up, before it is scaled to the display: point `x` (0…1
+/// across the cycle) with value `s` of the frame at `depth` (0 front, 1 back).
 fn camera(depth: f32, x: f32, s: f32) -> (f32, f32) {
     let (yaw, pitch) = (YAW_DEG.to_radians(), PITCH_DEG.to_radians());
     let persp = 1.0 - (1.0 - BACK_SCALE) * depth;
@@ -173,7 +193,7 @@ fn stack(
     rect: Rect,
     module: &mut ModuleInstance,
     state: &mut PanelState,
-    _: Color32,
+    color: Color32,
 ) -> Vec<usize> {
     // What the picture shows is what sounds: a param an MSEG modulates is read at its live value.
     let live = live_params(ui, module, state);
@@ -194,7 +214,7 @@ fn stack(
     };
     let painter = ui.painter();
     let (whole, rect) = (rect, screen(cx, rect));
-    backdrop(painter, rect, cx.m.u(ROUND));
+    backdrop(painter, cx, rect, cx.m.u(ROUND), color);
     crate::ui::widgets::gear::sunk_rim(painter, cx, whole, cx.m.u(ROUND));
     // The table's name in the band at the top: a tap on the display opens the sample browser for another.
     let band = rect.height() * NAME_BAND;
@@ -226,6 +246,7 @@ fn stack(
         ink,
     );
     // The picture stands in what is left under the band.
+    let display = rect;
     let rect = Rect::from_min_max(pos2(rect.left(), rect.top() + band), rect.max);
     // `Custom` without a file (or one that does not build) has nothing to draw.
     let Some(table) = table else {
@@ -239,7 +260,7 @@ fn stack(
         .unwrap_or(false);
     let painter = ui.painter();
     if flat {
-        let bright = wave_light();
+        let bright = wave_light(color);
         let samples = wave(&table, pos, &live);
         let (mid, half) = (rect.center().y, rect.height() * 0.5 / RANGE * 0.92);
         let line: Vec<Pos2> = samples
@@ -252,16 +273,16 @@ fn stack(
             .collect();
         painter.line_segment(
             [pos2(rect.left(), mid), pos2(rect.right(), mid)],
-            Stroke::new(1.0_f32, Color32::from_gray(90)),
+            Stroke::new(1.0_f32, gear::ink(cx, 0.22)),
         );
         painter.add(Shape::line(
             line.clone(),
-            Stroke::new(4.0_f32, Color32::from_rgba_unmultiplied(255, 230, 20, 45)),
+            Stroke::new(4.0_f32, color.gamma_multiply(0.3)),
         ));
         painter.add(Shape::line(line, Stroke::new(1.6_f32, bright)));
     } else {
         // The box the frames stand in: the floor and the top, each a closed quad, and the four posts between them.
-        let frame = Stroke::new(1.0_f32, Color32::from_gray(90));
+        let frame = Stroke::new(1.0_f32, gear::ink(cx, 0.22));
         let corner = |depth: f32, x: f32, s: f32| project(rect, depth, x, s);
         let ring = |s: f32| {
             vec![
@@ -288,7 +309,7 @@ fn stack(
         let middle_y = |depth: f32, x: f32| project(rect, depth, x, 0.0).y;
         // A light petrol, one flat tint from the line to the middle line (no gradient, as Serum's): the frames behind show
         // through, and the layers read as one body.
-        let fill = Color32::from_rgba_unmultiplied(72, 152, 126, 60);
+        let fill = color.gamma_multiply(0.2);
         // Serum draws fewer, stronger waves: every other frame, and the last, so the layers read as a landscape.
         for f in (0..frames).rev().filter(|f| f % 2 == 0 || *f == frames - 1) {
             let depth = f as f32 / (frames - 1) as f32;
@@ -313,15 +334,11 @@ fn stack(
             let alpha = (150.0 - 60.0 * depth) as u8;
             painter.add(Shape::line(
                 line,
-                Stroke::new(
-                    1.3_f32,
-                    Color32::from_rgba_unmultiplied(110, 180, 128, alpha),
-                ),
+                Stroke::new(1.3_f32, color.gamma_multiply(f32::from(alpha) / 255.0)),
             ));
-            let light =
-                Color32::from_rgba_unmultiplied(160, 232, 135, (160.0 - 70.0 * depth) as u8);
+            let light = gear::mix(color, Color32::WHITE, 0.3).gamma_multiply(0.63 - 0.27 * depth);
             // A soft glow only on the upper peaks (not in the troughs), like light breaking on the ridges of the waves.
-            let glow = Color32::from_rgba_unmultiplied(160, 232, 125, (30.0 - 14.0 * depth) as u8);
+            let glow = color.gamma_multiply(0.12 - 0.05 * depth);
             let mut peak: Vec<Pos2> = Vec::new();
             for (i, &s) in samples.iter().enumerate() {
                 if s >= EXTREME {
@@ -356,7 +373,7 @@ fn stack(
         }
 
         // The current wave: bright, with a faint yellow area under it down to the floor, as Serum's.
-        let bright = wave_light();
+        let bright = wave_light(color);
         let samples = wave(&table, pos, &live);
         let line: Vec<Pos2> = samples
             .iter()
@@ -364,7 +381,7 @@ fn stack(
             .map(|(i, &s)| project(rect, pos, i as f32 / (POINTS - 1) as f32, s))
             .collect();
         let mut mesh = Mesh::default();
-        let tint = Color32::from_rgba_unmultiplied(235, 215, 20, 62);
+        let tint = wave_light(color).gamma_multiply(0.2);
         for (i, p) in line.iter().enumerate() {
             mesh.colored_vertex(*p, tint);
             mesh.colored_vertex(
@@ -381,7 +398,7 @@ fn stack(
         // A soft glow behind the line, then the line: the current wave is the one bright thing in the picture.
         painter.add(Shape::line(
             line.clone(),
-            Stroke::new(4.0_f32, Color32::from_rgba_unmultiplied(255, 230, 20, 45)),
+            Stroke::new(4.0_f32, color.gamma_multiply(0.3)),
         ));
         painter.add(Shape::line(line, Stroke::new(1.6_f32, bright)));
     }
@@ -412,13 +429,28 @@ fn stack(
             if (w::ATTACK..=w::RELEASE).contains(&held)
                 || (w::ATTACK_SKEW..=w::RELEASE_SKEW).contains(&held)
             {
-                envelope_picture(ui, cx, rect, &live, held, strength);
+                envelope_picture(ui, cx, (display, rect, color), &live, held, strength);
                 stage = stage_of(held);
             } else if UNISON_PARAMS.contains(&held) {
-                unison_picture(ui, cx, rect, (&live, &module.params), held, strength);
+                unison_picture(
+                    ui,
+                    cx,
+                    (display, rect, color),
+                    (&live, &module.params),
+                    held,
+                    strength,
+                );
             } else if held == w::PHASE || held == w::RAND {
                 let samples = wave(&table, pos, &live);
-                phase_picture(ui, cx, rect, &live, &samples, held, strength);
+                phase_picture(
+                    ui,
+                    cx,
+                    (display, rect, color),
+                    &live,
+                    &samples,
+                    held,
+                    strength,
+                );
             }
         }
     }
@@ -450,7 +482,7 @@ fn stage_of(param: usize) -> usize {
 fn envelope_picture(
     ui: &mut Ui,
     cx: &UiCtx,
-    rect: Rect,
+    (display, rect, color): (Rect, Rect, Color32),
     params: &[f32],
     touched: usize,
     strength: f32,
@@ -469,15 +501,11 @@ fn envelope_picture(
     let plate = rect.shrink2(vec2(rect.width() * 0.04, rect.height() * 0.06));
     let x_at = |t: f32| plate.left() + plate.width() * t / total;
     // The stage letters stand under the baseline, inside the picture.
-    let base = plate.bottom() - plate.height() * 0.14;
-    let y_at = |level: f32| base - plate.height() * 0.7 * level;
+    let base = rect.bottom() - cx.m.u(0.62);
+    let y_at = |level: f32| base - (base - plate.top()) * level;
     let fade = |c: Color32| c.gamma_multiply(strength);
     let painter = ui.painter();
-    painter.rect_filled(
-        rect,
-        0.0,
-        fade(Color32::from_rgba_unmultiplied(12, 16, 18, 235)),
-    );
+    painter.rect_filled(display, cx.m.u(ROUND), veil(cx, strength));
 
     // The curve: the attack up, the decay as the glide it is, the held sustain, the release down.
     let mut points = vec![pos2(x_at(0.0), y_at(0.0))];
@@ -504,7 +532,7 @@ fn envelope_picture(
         points.push(pos2(x_at(h_end + widths[3] * t), y_at(level)));
     }
     let mut area = Mesh::default();
-    let tint = fade(Color32::from_rgba_unmultiplied(255, 230, 20, 46));
+    let tint = fade(color.gamma_multiply(0.3));
     for p in &points {
         area.colored_vertex(*p, tint);
         area.colored_vertex(pos2(p.x, y_at(0.0)), tint);
@@ -517,12 +545,12 @@ fn envelope_picture(
     painter.add(Shape::mesh(area));
     painter.add(Shape::line(
         points,
-        Stroke::new(2.6_f32, fade(wave_light())),
+        Stroke::new(2.6_f32, fade(wave_light(color))),
     ));
 
     // The stage lines and the name of each stage; the one being turned is lit.
     let dim = fade(cx.theme.colors.text.to_color32().gamma_multiply(0.45));
-    let lit = fade(wave_light());
+    let lit = fade(wave_light(color));
     let stages = [
         ("A", w::ATTACK, 0.0, a_end),
         ("D", w::DECAY, a_end, d_end),
@@ -539,7 +567,7 @@ fn envelope_picture(
             Stroke::new(1.0_f32, dim),
         );
         painter.text(
-            pos2(x_at((from + to) / 2.0), y_at(0.0) + 6.0),
+            pos2(x_at((from + to) / 2.0), base + cx.m.t()),
             Align2::CENTER_TOP,
             name,
             cx.m.font_id(FontSize::Pt10),
@@ -564,13 +592,7 @@ fn envelope_picture(
             format!("{ms:.0} ms")
         }
     };
-    painter.text(
-        pos2(plate.left(), rect.top() + 4.0),
-        Align2::LEFT_TOP,
-        format!("{name}  {value}"),
-        cx.m.font_id(FontSize::Pt12),
-        lit,
-    );
+    title(painter, cx, display, format!("{name}  {value}"), lit);
 }
 
 /// The params whose held knob shows the unison voices: the voice count, Detune, Blend and Spread.
@@ -583,7 +605,7 @@ const UNISON_PARAMS: [usize; 4] = [w::UNISON, w::DETUNE, w::BLEND, w::SPREAD];
 fn unison_picture(
     ui: &mut Ui,
     cx: &UiCtx,
-    rect: Rect,
+    (display, rect, color): (Rect, Rect, Color32),
     (params, knobs): (&[f32], &[f32]),
     held: usize,
     strength: f32,
@@ -595,8 +617,8 @@ fn unison_picture(
     let plate = rect.shrink2(vec2(rect.width() * 0.06, rect.height() * 0.1));
     let strip_h = plate.height() * 0.14;
     let base = plate.bottom() - strip_h * 1.6;
-    let top = plate.top() + plate.height() * 0.2;
-    let lit = Color32::from_rgb(160, 232, 120).gamma_multiply(strength);
+    let top = plate.top();
+    let lit = gear::mix(color, Color32::WHITE, 0.2).gamma_multiply(strength);
     let dim = cx
         .theme
         .colors
@@ -604,11 +626,7 @@ fn unison_picture(
         .to_color32()
         .gamma_multiply(0.45 * strength);
     let painter = ui.painter();
-    painter.rect_filled(
-        rect,
-        0.0,
-        Color32::from_rgba_unmultiplied(12, 16, 18, 235).gamma_multiply(strength),
-    );
+    painter.rect_filled(display, cx.m.u(ROUND), veil(cx, strength));
     painter.line_segment(
         [pos2(plate.left(), base), pos2(plate.right(), base)],
         Stroke::new(1.0_f32, dim.gamma_multiply(0.6)),
@@ -684,13 +702,7 @@ fn unison_picture(
         w::BLEND => format!("Blend  {:.0} %", blend * 100.0),
         _ => format!("Spread  {:.0} %", spread * 100.0),
     };
-    painter.text(
-        pos2(plate.left(), rect.top() + 4.0),
-        Align2::LEFT_TOP,
-        text,
-        cx.m.font_id(FontSize::Pt12),
-        lit,
-    );
+    title(painter, cx, display, text, lit);
 }
 
 /// Where a new note starts in the wave, drawn over the picture in `rect` while the Phase or the Rand field is held: the
@@ -699,7 +711,7 @@ fn unison_picture(
 fn phase_picture(
     ui: &mut Ui,
     cx: &UiCtx,
-    rect: Rect,
+    (display, rect, color): (Rect, Rect, Color32),
     params: &[f32],
     samples: &[f32],
     held: usize,
@@ -708,7 +720,7 @@ fn phase_picture(
     let at = |i: usize| params.get(i).copied().unwrap_or(0.0).clamp(0.0, 1.0);
     let (phase, rand) = (at(w::PHASE), at(w::RAND));
     let plate = rect.shrink2(vec2(rect.width() * 0.06, rect.height() * 0.1));
-    let lit = Color32::from_rgb(160, 232, 120).gamma_multiply(strength);
+    let lit = gear::mix(color, Color32::WHITE, 0.2).gamma_multiply(strength);
     let dim = cx
         .theme
         .colors
@@ -716,15 +728,8 @@ fn phase_picture(
         .to_color32()
         .gamma_multiply(0.45 * strength);
     let painter = ui.painter();
-    painter.rect_filled(
-        rect,
-        0.0,
-        Color32::from_rgba_unmultiplied(12, 16, 18, 235).gamma_multiply(strength),
-    );
-    let (top, bottom) = (
-        plate.top() + plate.height() * 0.2,
-        plate.bottom() - plate.height() * 0.05,
-    );
+    painter.rect_filled(display, cx.m.u(ROUND), veil(cx, strength));
+    let (top, bottom) = (plate.top(), plate.bottom() - plate.height() * 0.05);
     let (mid, half) = ((top + bottom) * 0.5, (bottom - top) * 0.5);
     let x_of = |phase: f32| plate.left() + plate.width() * phase;
     // The band of the random start: from the phase on, wrapping at the end of the cycle.
@@ -755,10 +760,7 @@ fn phase_picture(
             .collect();
         painter.add(Shape::line(
             line,
-            Stroke::new(
-                cx.m.t() * 1.2,
-                Color32::from_rgb(220, 230, 215).gamma_multiply(strength),
-            ),
+            Stroke::new(cx.m.t() * 1.2, wave_light(color).gamma_multiply(strength)),
         ));
     }
     painter.line_segment(
@@ -771,13 +773,7 @@ fn phase_picture(
     } else {
         format!("Rand  {:.0} %", rand * 100.0)
     };
-    painter.text(
-        pos2(plate.left(), rect.top() + 4.0),
-        Align2::LEFT_TOP,
-        text,
-        cx.m.font_id(FontSize::Pt12),
-        lit,
-    );
+    title(painter, cx, display, text, lit);
 }
 
 /// One of Serum's value fields: its label, the param, the value's range and step, how far a drag moves it and how it
@@ -857,6 +853,40 @@ const RAND: Field = Field {
     show: |v| format!("{}", v.round() as i32),
     defaults: &w::DEFAULTS,
 };
+/// The second set of the value fields ([`FIELDS`]): how the keys are played and what fattens the sound.
+const PLAY: Field = Field {
+    label: "PLAY",
+    param: w::PLAY,
+    min: 0.0,
+    max: (w::PLAY_MODES.len() - 1) as f32,
+    drag_u: 0.5,
+    show: |v| w::PLAY_MODES[v as usize].to_owned(),
+    defaults: &w::DEFAULTS,
+};
+const GLIDE: Field = percent("GLIDE", w::GLIDE);
+const STACK: Field = Field {
+    label: "STACK",
+    param: w::STACK,
+    min: 0.0,
+    max: (w::STACKS.len() - 1) as f32,
+    drag_u: 0.5,
+    show: |v| w::STACKS[v as usize].to_owned(),
+    defaults: &w::DEFAULTS,
+};
+const SUB: Field = percent("SUB", w::SUB);
+const DRIFT: Field = percent("DRIFT", w::DRIFT);
+
+const fn percent(label: &'static str, param: usize) -> Field {
+    Field {
+        label,
+        param,
+        min: 0.0,
+        max: 100.0,
+        drag_u: 0.08,
+        show: |v| format!("{v:.0}"),
+        defaults: &w::DEFAULTS,
+    }
+}
 
 /// How far (points, down is positive) a finger that is not the pointer's moved over the field `id` this frame, and
 /// whether one is down on it. The pointer follows the first finger only, so a field would not turn while that one holds
@@ -983,10 +1013,10 @@ fn screen(cx: &UiCtx, rect: Rect) -> Rect {
     crate::ui::widgets::gear::sunk_hole(cx, rect)
 }
 
-/// The picture's background after Serum's: dark at the top, turning into a milky green towards the bottom.
-fn backdrop(painter: &egui::Painter, rect: Rect, round: f32) {
-    let (top, bottom) = (Color32::from_rgb(20, 28, 30), Color32::from_rgb(54, 82, 68));
-    crate::ui::widgets::gear::slab(painter, rect, round, top, bottom);
+/// The picture's background: the glass every display has, with a breath of the channel's `color` rising from below.
+fn backdrop(painter: &egui::Painter, cx: &UiCtx, rect: Rect, round: f32, color: Color32) {
+    let (top, bottom) = (gear::shade(cx, -0.5), gear::shade(cx, -0.36));
+    gear::slab(painter, rect, round, top, gear::mix(bottom, color, 0.09));
 }
 
 /// A [`Draw`] function for each field (a draw is a plain function: it cannot carry its field).
@@ -1011,6 +1041,58 @@ field_draw!(fine_field, FINE);
 field_draw!(unison_field, UNISON);
 field_draw!(phase_field, PHASE);
 field_draw!(rand_field, RAND);
+field_draw!(play_field, PLAY);
+field_draw!(glide_field, GLIDE);
+field_draw!(stack_field, STACK);
+field_draw!(sub_field, SUB);
+field_draw!(drift_field, DRIFT);
+
+/// Which set of value fields the row shows: 0 the tuning, 1 the playing.
+const FIELDS: &str = "wavetable fields";
+
+fn fields_id(instance: i32) -> Id {
+    Id::new(("wavetable fields", instance))
+}
+
+/// The key at the row's end that brings the other set of fields: a cap with an arrow to the side they come from.
+fn swap_fields(
+    ui: &mut Ui,
+    cx: &UiCtx,
+    id: Id,
+    rect: Rect,
+    module: &mut ModuleInstance,
+    state: &mut PanelState,
+    _: Color32,
+) -> Vec<usize> {
+    let key = fields_id(module.instance_id);
+    let mut set = ui.data(|d| d.get_temp::<usize>(key)).unwrap_or(0);
+    let response = ui.interact(rect, id, Sense::click());
+    if response.clicked() {
+        set = 1 - set;
+        ui.data_mut(|d| d.insert_temp(key, set));
+        crate::haptics::fine(ui.ctx());
+    }
+    state.flags.insert(FIELDS, set);
+    let slot = rect.shrink(cx.m.t() * 0.5);
+    gear::seated(ui.painter(), cx, slot, response.is_pointer_button_down_on());
+    let (mid, reach) = (slot.center(), cx.m.u(0.2));
+    let way = if set == 0 { 1.0 } else { -1.0 };
+    let tip = mid + vec2(way * reach * 0.5, 0.0);
+    let back = tip - vec2(way * reach, 0.0);
+    ui.painter().add(Shape::line(
+        vec![back - vec2(0.0, reach), tip, back + vec2(0.0, reach)],
+        Stroke::new(cx.m.t() * 1.3, gear::engraved(cx, 0.9)),
+    ));
+    Vec::new()
+}
+
+/// A value field in its place in the row, shown with set `set` of them.
+fn slot(id: u32, draw: Draw, param: usize, wide: Option<f32>, set: usize) -> Part {
+    let part = display(id).draw(draw).p(param);
+    wide.map_or(part.clone(), |u| part.w(Size::U(u)))
+        .margins(0.05, 0.08, 0.05, 0.08)
+        .show(Show::Flag(FIELDS, set))
+}
 
 /// The space over a warp dropdown, in U: the height of the label above its knob, so that the dropdown stands level
 /// with the knob.
@@ -1178,33 +1260,20 @@ pub fn picture_rect(
 pub(in crate::panels) fn panel() -> Panel {
     Panel::new(vstack([
         hstack([
-            display(10)
-                .draw(octave_field)
-                .p(w::OCT)
-                .w(Size::U(FIELD_OCT))
-                .margins(0.05, 0.08, 0.05, 0.08),
-            display(11)
-                .draw(semi_field)
-                .p(w::SEMI)
-                .w(Size::U(FIELD_SEMI))
-                .margins(0.05, 0.08, 0.05, 0.08),
-            display(12)
-                .draw(fine_field)
-                .p(w::FINE)
-                .w(Size::U(FIELD_FINE))
-                .margins(0.05, 0.08, 0.05, 0.08),
-            display(16)
-                .draw(unison_field)
-                .p(w::UNISON)
-                .w(Size::U(FIELD_UNISON))
-                .margins(0.05, 0.08, 0.05, 0.08),
-            display(13)
-                .draw(phase_field)
-                .p(w::PHASE)
-                .margins(0.05, 0.08, 0.05, 0.08),
-            display(14)
-                .draw(rand_field)
-                .p(w::RAND)
+            slot(10, octave_field, w::OCT, Some(FIELD_OCT), 0),
+            slot(11, semi_field, w::SEMI, Some(FIELD_SEMI), 0),
+            slot(12, fine_field, w::FINE, Some(FIELD_FINE), 0),
+            slot(16, unison_field, w::UNISON, Some(FIELD_UNISON), 0),
+            slot(13, phase_field, w::PHASE, None, 0),
+            slot(14, rand_field, w::RAND, None, 0),
+            slot(70, play_field, w::PLAY, Some(3.5), 1),
+            slot(71, glide_field, w::GLIDE, None, 1),
+            slot(72, stack_field, w::STACK, Some(3.3), 1),
+            slot(73, sub_field, w::SUB, None, 1),
+            slot(74, drift_field, w::DRIFT, None, 1),
+            display(75)
+                .draw(swap_fields)
+                .w(Size::U(1.1))
                 .margins(0.05, 0.08, 0.05, 0.08),
         ])
         .h(Size::U(ROWS[0])),

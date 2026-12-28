@@ -2331,3 +2331,75 @@ fn draft10_group_true_9() {
 fn draft10_group_true_22() {
     draft10_group(true, 22);
 }
+
+/// The Wavetable Osc's card in the app, with a finger at `at` (parts of the screen).
+fn osc_card(name: &str, theme: u8, taps: &[[f32; 2]], hold: Option<[f32; 2]>) {
+    use honeydew_audio::wavetable_osc as w;
+    let mut r = rig();
+    song(&mut r);
+    r.app.settings.theme = theme.into();
+    r.app.theme = r.app.settings.theme();
+    r.app.settings.preferred_kbd_size = 0.0;
+    let osc = &mut r.app.song.channels[2].rack.modules[0];
+    osc.params[w::UNISON] = 4.0 / 7.0;
+    for (param, value) in [
+        (w::POSITION, 0.4),
+        (w::SPREAD, 0.8),
+        (w::DETUNE, 0.5),
+        (w::ATTACK, 0.45),
+        (w::DECAY, 0.6),
+        (w::SUSTAIN, 0.6),
+        (w::RELEASE, 0.6),
+        (w::PLAY, 1.0),
+        (w::GLIDE, 0.35),
+        (w::STACK, 1.0),
+        (w::SUB, 0.4),
+        (w::DRIFT, 0.2),
+    ] {
+        osc.params[param] = value;
+    }
+    r.app.navigate(Nav::Open(Overlay::Rack(2)));
+    (0..20).for_each(|_| r.frame(vec![]));
+    let at = |[x, y]: [f32; 2]| pos2(x * r.screen.x, y * r.screen.y);
+    let (taps, hold): (Vec<_>, _) = (taps.iter().copied().map(at).collect(), hold.map(at));
+    for tap in taps {
+        r.press(tap);
+        r.frame(vec![]);
+        r.release(tap);
+        (0..6).for_each(|_| r.frame(vec![]));
+    }
+    match hold {
+        Some(at) => {
+            r.press(at);
+            (0..2).for_each(|_| r.frame(vec![]));
+            super::audio_tools::picture_held(&mut r, name);
+        }
+        // A new context would forget which fields are shown.
+        None => super::audio_tools::picture_held(&mut r, name),
+    }
+}
+
+#[test]
+fn osc_card_plain() {
+    osc_card("osc_plain", 9, &[], None);
+}
+
+#[test]
+fn osc_card_light() {
+    osc_card("osc_light", 22, &[], None);
+}
+
+#[test]
+fn osc_card_playing() {
+    osc_card("osc_playing", 9, &[[0.955, 0.682]], None);
+}
+
+#[test]
+fn osc_card_detune() {
+    osc_card("osc_detune", 9, &[], Some([0.218, 0.826]));
+}
+
+#[test]
+fn osc_card_attack() {
+    osc_card("osc_attack", 9, &[], Some([0.08, 0.893]));
+}

@@ -83,6 +83,11 @@ const PARAM_SPECS: [P; w::PARAMS] = {
     p[w::ATTACK_SKEW] = skew_spec("Attack Skew", w::ATTACK_SKEW);
     p[w::DECAY_SKEW] = skew_spec("Decay Skew", w::DECAY_SKEW);
     p[w::RELEASE_SKEW] = skew_spec("Release Skew", w::RELEASE_SKEW);
+    p[w::PLAY] = P::menu("Play", 0.0, &w::PLAY_MODES);
+    p[w::GLIDE] = P::cont("Glide", 0.0, Display::linear(0.0, 100.0, 0, " %"));
+    p[w::STACK] = P::menu("Stack", 0.0, &w::STACKS);
+    p[w::SUB] = P::cont("Sub", 0.0, Display::linear(0.0, 100.0, 0, " %"));
+    p[w::DRIFT] = P::cont("Drift", 0.0, Display::linear(0.0, 100.0, 0, " %"));
     p
 };
 
