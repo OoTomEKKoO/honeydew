@@ -8,9 +8,11 @@ use super::AutomationTarget;
 
 pub const MAX_TARGETS: usize = 8;
 /// Sources a channel has at most.
-pub const MAX_SOURCES: usize = 8;
-/// Values of a drawn curve or a motion at most: more than the longest motion has, 32 beats at [`PER_BEAT`] and its end.
-pub const MAX_STEPS: usize = 1024;
+pub const MAX_SOURCES: usize = 16;
+/// Values of a drawn curve or a motion at most: as many as the longest motion has, 256 beats at [`PER_BEAT`] and its end.
+pub const MAX_STEPS: usize = 4097;
+/// Points of an MSEG at most.
+pub const MAX_NODES: usize = 64;
 /// The pretended modules' instance ids: over any a rack gives.
 pub const INSTANCE: i32 = 1 << 24;
 
@@ -39,10 +41,12 @@ pub enum ModKind {
     Random = 6,
     /// A knob of its own, or how hard and how high the last note was.
     Touch = 7,
+    /// A tone that bends an osc of its track ([`honeydew_audio::fm_tone`]); it moves no knob.
+    Fm = 8,
 }
 
 impl ModKind {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::Lfo,
         Self::Curve,
         Self::Steps,
@@ -51,18 +55,20 @@ impl ModKind {
         Self::Follow,
         Self::Random,
         Self::Touch,
+        Self::Fm,
     ];
 
     pub fn name(self) -> &'static str {
         match self {
             Self::Lfo => "LFO",
-            Self::Curve => "CURVE",
+            Self::Curve => "MSEG",
             Self::Steps => "STEPS",
             Self::Motion => "MOTION",
             Self::Envelope => "ENVELOPE",
             Self::Follow => "FOLLOW",
             Self::Random => "RANDOM",
             Self::Touch => "TOUCH",
+            Self::Fm => "FM",
         }
     }
 }
@@ -82,10 +88,40 @@ pub const SMOOTH: usize = 4;
 pub const FADE: usize = 5;
 /// How much of every target's depth.
 pub const DEPTH: usize = 6;
-pub const PARAMS: usize = 8;
+/// How the envelope bends; where RANDOM's throws fall most; what is too soft for FOLLOW ([`opens_at`]).
+pub const BEND: usize = 7;
+/// How often RANDOM throws anew.
+pub const CHANCE: usize = 8;
+pub const PARAMS: usize = 12;
+
+// FM's, on the same places.
+pub const FM_RATIO: usize = RATE;
+pub const FM_FINE: usize = SKEW;
+pub const FM_FEEDBACK: usize = SUSTAIN;
+pub const FM_ATTACK: usize = RELEASE;
+pub const FM_VELOCITY: usize = SMOOTH;
+pub const FM_DECAY: usize = FADE;
+pub const FM_AMOUNT: usize = DEPTH;
+pub const FM_KEY: usize = BEND;
+
+/// The param of FM's module in the engine ([`honeydew_audio::fm_tone`]) that its knob `index` sets.
+pub fn fm_param(index: usize) -> Option<usize> {
+    use honeydew_audio::fm_tone as f;
+    Some(match index {
+        FM_RATIO => f::RATIO,
+        FM_FINE => f::FINE,
+        FM_FEEDBACK => f::FEEDBACK,
+        FM_ATTACK => f::ATTACK,
+        FM_VELOCITY => f::VELOCITY,
+        FM_DECAY => f::DECAY,
+        FM_AMOUNT => f::AMOUNT,
+        FM_KEY => f::KEY_TRACK,
+        _ => return None,
+    })
+}
 
 // The choices' places in `picks`.
-/// The LFO's form ([`SHAPES`]).
+/// The LFO's form ([`SHAPES`]), and FM's wave.
 pub const SHAPE: usize = 0;
 /// Both ways from the knob, up only, or down only.
 pub const SWINGS: usize = 1;
@@ -93,8 +129,25 @@ pub const SWINGS: usize = 1;
 pub const STARTS: usize = 2;
 /// What TOUCH takes: its own knob, how hard the last note was, how high.
 pub const FROM: usize = 3;
+/// How an MSEG goes round ([`PLAYING`]); RANDOM's way ([`THROWS`]); FM's multiplier.
+pub const PLAYS: usize = 4;
+/// What an MSEG's points snap to ([`SNAPS`]); FM's anti-alias.
+pub const SNAP: usize = 5;
 
-pub const SHAPES: [&str; 5] = ["SINE", "TRIANGLE", "FALLING", "RISING", "SQUARE"];
+pub const SHAPES: [&str; 12] = [
+    "SINE", "TRIANGLE", "FALLING", "RISING", "SQUARE", "PULSE", "BUMP", "DROP", "RAMP", "STAIRS",
+    "DOUBLE", "WOBBLE",
+];
+pub const PLAYING: [&str; 3] = ["LOOP", "HOLD LOOP", "ONCE"];
+pub const THROWS: [&str; 3] = ["STEPS", "GLIDE", "A NOTE EACH"];
+/// Cells of an MSEG's cycle; 0: free.
+pub const SNAPS: [(&str, usize); 5] = [
+    ("FREE", 0),
+    ("1/4", 4),
+    ("1/8", 8),
+    ("1/16", 16),
+    ("1/32", 32),
+];
 pub const WAYS: [&str; 3] = ["BOTH WAYS", "UP", "DOWN"];
 pub const START: [&str; 2] = ["SONG", "ON NOTE"];
 pub const TOUCHES: [&str; 3] = ["KNOB", "HARD", "HIGH"];
@@ -150,13 +203,20 @@ pub struct ModSource {
     pub kind: ModKind,
     pub on: bool,
     pub params: [f32; PARAMS],
-    pub picks: [u8; 4],
+    pub picks: [u8; 8],
     /// The channel FOLLOW hears, by its id; `None`: its own.
     pub hears: Option<i32>,
     /// A curve's or a motion's length in beats.
     pub beats: f32,
     /// The curve, the steps or the motion, 0 … 1; a motion's middle is where the knob stood.
     pub steps: Vec<f32>,
+    /// An MSEG's points, by where they are: place and height, 0 … 1, and how the way to the next bends (½: straight).
+    /// None: its curve is `steps`, as it was drawn once.
+    pub nodes: Vec<[f32; 3]>,
+    /// The part of an MSEG that goes round while a key is held.
+    pub hold: [f32; 2],
+    /// The module FM bends, by its instance id; `None`: the first there is.
+    pub into: Option<i32>,
     pub targets: Vec<ModTarget>,
 }
 
@@ -167,16 +227,17 @@ impl ModSource {
         params[DEPTH] = 1.0;
         params[SKEW] = 0.5;
         params[RATE] = knob_at(6, RATES.len());
-        let mut picks = [0; 4];
+        params[BEND] = 0.5;
+        params[CHANCE] = 1.0;
+        let mut picks = [0; 8];
+        let mut nodes = Vec::new();
         let mut steps = Vec::new();
         match kind {
             ModKind::Lfo => {}
             ModKind::Curve => {
                 params[RATE] = knob_at(3, RATES.len());
                 // Up and down again.
-                steps = (0..=32_u16)
-                    .map(|k| 1.0 - (f32::from(k) / 16.0 - 1.0).abs())
-                    .collect();
+                nodes = vec![[0.0, 0.0, 0.5], [0.5, 1.0, 0.5], [1.0, 0.0, 0.5]];
             }
             ModKind::Steps => {
                 params[RATE] = knob_at(10, RATES.len());
@@ -190,6 +251,7 @@ impl ModSource {
             }
             ModKind::Follow => {
                 (params[RATE], params[SKEW], params[RELEASE]) = (0.5, 0.1, 0.3);
+                params[BEND] = 0.0;
                 picks[SWINGS] = 1;
             }
             ModKind::Random => params[RATE] = knob_at(8, RATES.len()),
@@ -197,6 +259,12 @@ impl ModSource {
                 params[RATE] = 0.0;
                 params[SMOOTH] = 0.1;
                 picks[SWINGS] = 1;
+            }
+            ModKind::Fm => {
+                params = [0.0; PARAMS];
+                (params[FM_RATIO], params[FM_FINE]) = (2.0 / 15.0, 0.5);
+                (params[FM_AMOUNT], params[FM_DECAY]) = (0.3, 1.0);
+                picks[SNAP] = 1;
             }
         }
         Self {
@@ -208,6 +276,9 @@ impl ModSource {
             hears: None,
             beats: 4.0,
             steps,
+            nodes,
+            hold: [0.25, 0.75],
+            into: None,
             targets: Vec::new(),
         }
     }
@@ -224,6 +295,7 @@ impl ModSource {
         let phase = phase.rem_euclid(1.0);
         match self.kind {
             ModKind::Lfo => lfo(self.picks[SHAPE], skewed(phase, self.params[SKEW])),
+            ModKind::Curve if !self.nodes.is_empty() => nodes(&self.nodes, phase),
             ModKind::Curve | ModKind::Motion => curve(&self.steps, phase),
             ModKind::Steps => {
                 let n = self.steps.len();
@@ -231,25 +303,19 @@ impl ModSource {
                     .copied()
                     .unwrap_or(0.0)
             }
-            ModKind::Random => {
-                let at = phase * 8.0;
-                dice(at as i64, self.id)
-            }
+            ModKind::Random => self.throw(f64::from(phase) * 8.0),
             ModKind::Envelope => {
-                let (a, d) = (
-                    0.02 + 0.2 * self.params[RATE],
-                    0.05 + 0.4 * self.params[SKEW],
-                );
+                let ((a, held), d) = (self.stages(), 0.05 + 0.4 * self.params[SKEW]);
                 let (s, r) = (self.params[SUSTAIN], 0.02 + 0.25 * self.params[RELEASE]);
-                let held = 0.72;
                 let top = |x: f32| match x {
                     x if x < a => x / a,
                     x => s + (1.0 - s) * (-(x - a) * 4.0 / d).exp(),
                 };
-                match phase < held {
+                let v = match phase < held {
                     true => top(phase),
                     false => top(held) * (-(phase - held) * 4.0 / r).exp(),
-                }
+                };
+                bent(v, self.params[BEND])
             }
             ModKind::Follow => {
                 let beat = (phase * 4.0).fract();
@@ -260,7 +326,73 @@ impl ModSource {
                 1 => [0.5, 0.9, 0.35, 0.7][(phase * 4.0) as usize % 4],
                 _ => [0.2, 0.4, 0.6, 0.8][(phase * 4.0) as usize % 4],
             },
+            ModKind::Fm => 0.5 + 0.5 * self.tone(2.0 * phase),
         }
+    }
+
+    /// Where the envelope's picture stops rising, and where the key goes up in it.
+    pub fn stages(&self) -> (f32, f32) {
+        (0.02 + 0.2 * self.params[RATE], 0.72)
+    }
+
+    /// How many cycles its picture shows.
+    pub fn shown_cycles(&self) -> f64 {
+        if self.kind == ModKind::Lfo { 2.0 } else { 1.0 }
+    }
+
+    /// RANDOM's signal `at` throws in.
+    pub fn throw(&self, at: f64) -> f32 {
+        let n = at.floor();
+        let one = |n: i64| {
+            let chance = self.params[CHANCE];
+            // One that is not thrown anew stays the one before.
+            let kept = (0..32).find(|k| dice(n - k, self.id ^ 0x5a5a) < chance + 1e-6);
+            let v = dice(n - kept.unwrap_or(32), self.id);
+            bent(v, self.params[BEND])
+        };
+        match self.picks[PLAYS] {
+            1 => {
+                let t = (at - n) as f32;
+                let (a, b) = (one(n as i64), one(n as i64 + 1));
+                a + (b - a) * t * t * (3.0 - 2.0 * t)
+            }
+            _ => one(n as i64),
+        }
+    }
+
+    /// FM's wave at `x` cycles, −1 … 1.
+    pub fn tone(&self, x: f32) -> f32 {
+        honeydew_audio::fm_tone::wave(usize::from(self.picks[SHAPE]), x)
+    }
+
+    /// The picture of its signal over `cycles` cycles from cycle `from` on, in `n` steps, as it goes out: SMOOTH rounds
+    /// it, a cycle taking `secs` seconds.
+    pub fn trace(&self, (from, cycles): (f64, f64), secs: f32, n: usize) -> Vec<f32> {
+        let at = |x: f64| match self.kind {
+            ModKind::Random => self.throw(8.0 * x),
+            _ => self.at(x.rem_euclid(1.0) as f32),
+        };
+        let place = |k: i64| from + cycles * k as f64 / n as f64;
+        let tau = tau(self.params[SMOOTH]);
+        if matches!(self.kind, ModKind::Envelope | ModKind::Fm) || self.params[SMOOTH] < 1e-3 {
+            let last = (cycles / n as f64) * 1e-3;
+            return (0..=n as i64)
+                .map(|k| at(place(k) - if k == n as i64 { last } else { 0.0 }))
+                .collect();
+        }
+        let way = 1.0 - (-(secs * cycles as f32 / n as f32) / tau).exp();
+        // It comes in from the cycles before.
+        let before = ((5.0 * tau / secs.max(1e-3)) as f64 / cycles * n as f64).min(6.0 * n as f64);
+        let first = -(before as i64);
+        let mut v = at(place(first));
+        let mut out = Vec::with_capacity(n + 1);
+        for k in first..=n as i64 {
+            v += (at(place(k)) - v) * way;
+            if k >= 0 {
+                out.push(v);
+            }
+        }
+        out
     }
 
     /// `v` (0 … 1) as it moves its targets: both ways round the knob, up or down.
@@ -280,6 +412,37 @@ impl ModSource {
             _ => rate,
         }
     }
+}
+
+/// How long the smoothing takes for 63 % of its way at `v` of the knob, in seconds: a little always, so that no edge clicks.
+pub fn tau(v: f32) -> f32 {
+    0.002 + 0.6 * v * v
+}
+
+/// `v` bent by a knob at `by`: ½ leaves it, less keeps it down, more lifts it.
+pub fn bent(v: f32, by: f32) -> f32 {
+    v.clamp(0.0, 1.0).powf((4.0 * (0.5 - by)).exp2())
+}
+
+/// What FOLLOW opens at, with the knob at `v`: a loudness, 0 for everything.
+pub fn opens_at(v: f32) -> f32 {
+    match v < 0.01 {
+        true => 0.0,
+        false => 10.0_f32.powf((60.0 * v - 60.0) / 20.0),
+    }
+}
+
+/// The curve through `all` ([`ModSource::nodes`]) at `x`.
+pub fn nodes(all: &[[f32; 3]], x: f32) -> f32 {
+    let k = all.partition_point(|n| n[0] <= x);
+    let (Some(a), b) = (all.get(k.saturating_sub(1)), all.get(k)) else {
+        return 0.5;
+    };
+    let Some(b) = b.filter(|_| k > 0) else {
+        return a[1];
+    };
+    let t = (x - a[0]) / (b[0] - a[0]).max(1e-6);
+    a[1] + (b[1] - a[1]) * t.powf((6.0 * (0.5 - a[2])).exp2())
 }
 
 /// See [`ModSource::swing`].
@@ -309,7 +472,22 @@ pub fn lfo(shape: u8, x: f32) -> f32 {
         }
         2 => 1.0 - x,
         3 => x,
-        _ => f32::from(x < 0.5),
+        4 => f32::from(x < 0.5),
+        5 => f32::from(x < 0.25),
+        // Half a sine; one that falls off quickly; one that comes late.
+        6 => (std::f32::consts::PI * x).sin(),
+        7 => (1.0 - x).powi(3),
+        8 => x * x * x,
+        9 => (x * 4.0).floor() / 3.0,
+        // A small swing after the large one.
+        10 => match x < 0.5 {
+            true => (std::f32::consts::TAU * x).sin(),
+            false => 0.55 * (std::f32::consts::TAU * (x - 0.5)).sin(),
+        },
+        _ => {
+            0.5 + 0.34 * (std::f32::consts::TAU * x).sin()
+                + 0.16 * (3.0 * std::f32::consts::TAU * x).sin()
+        }
     }
 }
 

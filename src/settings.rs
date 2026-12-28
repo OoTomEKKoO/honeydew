@@ -419,6 +419,13 @@ pub struct Settings {
     /// bubble by the finger or pointer (`ui::widgets::set_value_bubble`). On by default.
     #[serde(rename = "showValueWhileDragging")]
     pub value_bubble: bool,
+    /// `Round corners like the screen` (our own key): what lies in a rounded corner of the phone's screen is rounded with it
+    /// ([`crate::corners::round`]). On by default; off it stands in as far as needed.
+    #[serde(rename = "roundLikeScreen")]
+    pub round_corners: bool,
+    /// How wide a white key of the piano was last, in U (our own key); 0 before the first zoom: one octave fills the width.
+    #[serde(rename = "keyWidthCells")]
+    pub key_width: f32,
     /// The rack menu's `Scroll: Snap / Free` (our own key; Honeydew change): with Snap, a scroll in the rack ends with
     /// a card flush under the header, never with one cut. On by default (owner, build 4; a new key, so that a stored `Free`
     /// of before does not stay).
@@ -529,6 +536,8 @@ impl Default for Settings {
             write_tags: true,
             input_gain_db: 0.0,
             value_bubble: true,
+            round_corners: true,
+            key_width: 0.0,
             rack_scroll_snap: true,
             library_folders: Vec::new(),
             favorite_folders: Vec::new(),
@@ -618,6 +627,9 @@ impl Settings {
             if !(h.is_finite() && *h >= 0.0) {
                 *h = default;
             }
+        }
+        if !(0.0..=8.0).contains(&s.key_width) {
+            s.key_width = d.key_width;
         }
         // A hand-moved control's place must be a number of U; a corrupt one opens at its default.
         for (shift, default) in [
@@ -1032,6 +1044,8 @@ mod tests {
             write_tags: !d.write_tags,
             input_gain_db: 6.5,
             value_bubble: !d.value_bubble,
+            round_corners: !d.round_corners,
+            key_width: 3.5,
             rack_scroll_snap: !d.rack_scroll_snap,
             library_folders: vec!["/storage/emulated/0/Music".into()],
             favorite_folders: vec!["/storage/emulated/0/Music/Breaks".into()],
@@ -1314,6 +1328,7 @@ mod tests {
                 "hapticLevel",
                 "importNoticeAccepted",
                 "interruptedWhenLoadingSong",
+                "keyWidthCells",
                 "keyboardKind",
                 "lastAudioFileFormat",
                 "lastScreen",
@@ -1350,6 +1365,7 @@ mod tests {
                 "recMetronome",
                 "reccount",
                 "recentKbdSizeCells",
+                "roundLikeScreen",
                 "sampleMemoryLimit",
                 "screenOrientation",
                 "showHardwareMeters",

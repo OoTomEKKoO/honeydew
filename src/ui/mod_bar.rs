@@ -9,11 +9,13 @@ use eframe::egui::{
     Align2, Color32, Id, Painter, Pos2, Rect, Response, Sense, Stroke, Ui, pos2, vec2,
 };
 use honeydew_audio::device::AudioCommand;
+use honeydew_audio::fm_mod::MULTIPLIER_ITEMS;
+use honeydew_audio::{fm_tone, mseg, snake};
 
 use crate::song::mods::{
-    self, DEPTH, FADE, FROM, MAX_SOURCES, MAX_TARGETS, ModKind, ModSource, ModTarget, PER_BEAT,
-    RATE, RATES, RELEASE, SHAPE, SHAPES, SKEW, SMOOTH, SPEEDS, START, STARTS, SUSTAIN, SWINGS,
-    TOUCHES, WAYS, chosen,
+    self, BEND, CHANCE, DEPTH, FADE, FROM, MAX_SOURCES, MAX_STEPS, MAX_TARGETS, ModKind, ModSource,
+    ModTarget, PER_BEAT, PLAYING, PLAYS, RATE, RATES, RELEASE, SHAPE, SHAPES, SKEW, SMOOTH, SNAP,
+    SNAPS, SPEEDS, START, STARTS, SUSTAIN, SWINGS, THROWS, TOUCHES, WAYS, chosen,
 };
 use crate::song::{AutomationTarget, Channel, PPQ, Rack, Song};
 use crate::theme::{Accent, Tint, channel_color};
@@ -21,7 +23,7 @@ use crate::ui::popup::{self, PopupItem};
 use crate::ui::rack::ParamChange;
 use crate::ui::views::AppCtx;
 use crate::ui::widgets::{Control, ParamMenu, gear, h_slider};
-use crate::ui::{UiCtx, block, sheet};
+use crate::ui::{UiCtx, block, mod_window, sheet};
 
 /// The bar's height in U.
 pub(crate) const ROW: f32 = 2.3;
@@ -29,6 +31,9 @@ pub(crate) const ROW: f32 = 2.3;
 const SLOT_W: f32 = 2.7;
 /// A target's row on a plate.
 const TARGET_H: f32 = 1.65;
+
+/// FM's oversampling ([`honeydew_audio::fm_mod::ALIAS_ITEMS`]), as the keys write it.
+const ALIAS: [&str; 3] = ["OFF", "2x", "4x"];
 
 /// A source: its channel's id and its own.
 type Key = (i32, i32);
@@ -58,8 +63,10 @@ struct Taking {
     channel: i32,
     target: AutomationTarget,
     base: f32,
-    /// Beats and where the knob was.
+    /// Beats and where the knob was; they go on where the song comes round.
     points: Vec<(f64, f32)>,
+    /// How many beats the song has gone back meanwhile.
+    round: f64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -78,6 +85,8 @@ enum List {
     Pick(usize),
     Count,
     Hears,
+    /// The instrument FM bends.
+    Into,
 }
 
 /// What the app does for a source.
@@ -99,17 +108,23 @@ pub(crate) struct ModBar {
     list: Option<(List, Pos2)>,
     /// A knob of a source or a depth moved, and the hand is still on it.
     dirty: bool,
+    /// The engine must be built anew once it is off.
+    shaped: bool,
+    /// What it holds in an MSEG's window.
+    grab: Option<mod_window::Grab>,
     along: f32,
     pub(crate) asked: Option<Asked>,
 }
 
 /// What a frame did to a source.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
-enum Did {
+pub(super) enum Did {
     #[default]
     Nothing,
     /// The playing engine takes it as it is.
     Live,
+    /// It has another shape: the engine is built with it as the hand lets go.
+    Shaped,
     /// The engine is built with it.
     Built,
     Deleted,
@@ -126,45 +141,25 @@ pub(crate) fn color(cx: &UiCtx, kind: ModKind) -> Color32 {
         ModKind::Follow => gear::mix(gear::tint(cx, Tint::Coral), Color32::WHITE, 0.1),
         ModKind::Random => gear::tint(cx, Tint::Steel),
         ModKind::Touch => gear::tint(cx, Tint::Olive),
+        ModKind::Fm => gear::tint(cx, Tint::Rose),
     }
 }
 
-/// How many cycles a picture shows.
-fn cycles(kind: ModKind) -> f32 {
-    if kind == ModKind::Lfo { 2.0 } else { 1.0 }
-}
-
-/// The signal of `source` over `r`: fine bars with a lit line on them, as every curve of the app.
-fn draw(painter: &Painter, cx: &UiCtx, r: Rect, source: &ModSource, ink: Color32, width: f32) {
-    let m = cx.m;
-    let floor = match source.picks[SWINGS] {
-        0 => 0.5,
-        _ => 0.0,
-    };
-    let form = |x: f32| source.at((x * cycles(source.kind)).min(cycles(source.kind) - 1e-4));
-    let y = |v: f32| r.bottom() - v.clamp(0.0, 1.0) * r.height();
-    let step = m.u(gear::WAVE_STEP);
-    let n = ((r.width() / step) as usize).max(1);
-    for q in 0..n {
-        let x = (q as f32 + 0.5) / n as f32;
-        let (a, b) = (y(form(x)), y(floor));
-        let c = r.left() + x * r.width();
-        let bar = Rect::from_x_y_ranges(c - 0.3 * step..=c + 0.3 * step, a.min(b)..=a.max(b));
-        painter.rect_filled(bar, 0.0, ink.gamma_multiply(0.3));
-    }
-    let points = (r.width() / (0.5 * m.t()).max(0.5)).clamp(48.0, 400.0) as usize;
-    let line = (0..=points).map(|q| q as f32 / points as f32);
-    let line = line.map(|x| pos2(r.left() + x * r.width(), y(form(x))));
-    painter.add(gear::wire(line.collect(), width * m.t(), ink));
-}
-
-fn text(painter: &Painter, cx: &UiCtx, r: Rect, align: Align2, word: &str, pt: u8, ink: Color32) {
+pub(super) fn text(
+    painter: &Painter,
+    cx: &UiCtx,
+    r: Rect,
+    align: Align2,
+    word: &str,
+    pt: u8,
+    ink: Color32,
+) {
     gear::label(painter, cx, r, align, word, pt, ink);
 }
 
-const MID: Align2 = Align2::CENTER_CENTER;
-const LEFT: Align2 = Align2::LEFT_CENTER;
-const RIGHT: Align2 = Align2::RIGHT_CENTER;
+pub(super) const MID: Align2 = Align2::CENTER_CENTER;
+pub(super) const LEFT: Align2 = Align2::LEFT_CENTER;
+pub(super) const RIGHT: Align2 = Align2::RIGHT_CENTER;
 
 fn find(song: &Song, (channel, id): Key) -> Option<(usize, usize)> {
     let c = song.channels.iter().position(|c| c.id == channel)?;
@@ -207,17 +202,20 @@ fn seconds(secs: f32) -> String {
     }
 }
 
-/// The move `points` round the knob's place `base` as a motion: so long that it fills whole beats, with its first beat
-/// where it was in the song.
-fn motion(points: &[(f64, f32)], base: f32) -> (f32, Vec<f32>) {
+/// The move `points` round the knob's place `base` as a motion: as long as it was, up to the next whole bar of
+/// `bar` beats (one or two beats where it was that short), with its first beat where it was in the song.
+fn motion(points: &[(f64, f32)], base: f32, bar: f64) -> (f32, Vec<f32>) {
     let (Some(&(from, _)), Some(&(to, _))) = (points.first(), points.last()) else {
         return (4.0, vec![0.5]);
     };
     let long = to - from;
-    let beats = [1.0, 2.0, 4.0, 8.0, 16.0, 32.0];
-    let beats = (beats.into_iter())
-        .find(|b| long <= b + 0.2)
-        .unwrap_or(32.0_f64);
+    // The hand is never off right on the beat.
+    let most = ((MAX_STEPS - 1) / PER_BEAT) as f64;
+    let beats = match long {
+        l if l <= 1.2 => 1.0,
+        l if l <= 2.2 && bar > 2.0 => 2.0,
+        l => (bar * ((l - 0.2) / bar).ceil().max(1.0)).min((most / bar).floor() * bar),
+    };
     let n = beats as usize * PER_BEAT;
     let at = |t: f64| {
         let k = points.partition_point(|p| p.0 <= t);
@@ -243,6 +241,16 @@ impl ModBar {
     /// A knob's menu asks what moves it.
     pub(crate) fn ask_knob(&mut self, channel: i32, target: AutomationTarget) {
         self.plate = Some(Plate::Knob(channel, target));
+    }
+
+    #[cfg(test)]
+    pub(crate) fn open(&mut self, key: (i32, i32)) {
+        self.plate = Some(Plate::Source(key));
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_open(&self, key: (i32, i32)) -> bool {
+        self.plate == Some(Plate::Source(key))
     }
 
     /// The bar goes: so does what it holds.
@@ -293,6 +301,7 @@ impl ModBar {
                     target,
                     base,
                     points: Vec::new(),
+                    round: 0.0,
                 });
                 if (taking.channel, taking.target) == (ch.id, target) {
                     taking.points.push((f64::NAN, c.value));
@@ -384,16 +393,26 @@ impl ModBar {
             Some(s) => s.transport_tick as f64 / f64::from(PPQ),
             None => ctx.input(|i| i.time) * app.song.tempo_bpm / 60.0,
         };
+        let mut now = now + taking.round;
+        // The song came round while the knob turned: the move goes on.
+        let last = (taking.points.iter().rev()).find(|p| !p.0.is_nan());
+        if let Some(&(last, _)) = last
+            && now + 0.05 < last
+        {
+            taking.round += (last - now).round().max(0.0);
+            now = (now + (last - now).round()).max(last);
+        }
         for p in &mut taking.points {
             if p.0.is_nan() {
                 p.0 = now;
             }
         }
-        if let Some(&(last, v)) = taking.points.last() {
-            // The song came round while the knob turned: what is before counts no more.
-            if now + 0.05 < last {
-                taking.points = vec![(now, v)];
-            }
+        // It holds still: that is part of the move too.
+        if down
+            && let Some(&(last, v)) = taking.points.last()
+            && now > last + 0.1
+        {
+            taking.points.push((now, v));
         }
         let source = taking.source;
         if down {
@@ -416,7 +435,8 @@ impl ModBar {
                 p.0 -= first;
             }
         }
-        let (beats, steps) = motion(&taking.points, taking.base);
+        let bar = f64::from(app.song.time_sig.bar_beats());
+        let (beats, steps) = motion(&taking.points, taking.base, bar);
         let channel = (app.song.channels.iter()).position(|c| c.id == taking.channel);
         let Some(channel) = channel else { return };
         if let Some(v) = app.song.channels[channel].param_mut(taking.target) {
@@ -494,20 +514,34 @@ impl ModBar {
         let painter = ui.painter().with_clip_rect(plate);
         gear::metal(&painter, &cx, plate, (0.08, 0.02));
         gear::joint(&painter, &cx, plate.x_range(), plate.top());
-        let place = plate.shrink2(vec2(m.u(0.16), m.u(0.16)));
-        gear::glass(&painter, &cx, place, m.u(0.24));
-        let inner = place.shrink(m.u(0.08));
-        let (left, rest) = inner.split_left_right_at_x(inner.left() + m.u(1.9));
-        let (row, right) = rest.split_left_right_at_x(rest.right() - m.u(1.6));
+        // Three troughs: whose sources they are, the sources, and a new one.
+        let place = plate.shrink(m.u(0.16));
+        let gap = m.u(0.12);
+        let left = place.with_max_x(place.left() + m.u(1.95));
+        let right = place.with_min_x(place.right() - m.u(1.65));
+        let row = Rect::from_x_y_ranges(left.right() + gap..=right.left() - gap, place.y_range());
+        for t in [left, row, right] {
+            gear::glass(&painter, &cx, t, m.u(0.24));
+        }
+        let row = row.shrink(m.u(0.08));
 
         // Whose sources: the track's or the song's.
         let light = gear::light(&cx);
         let which = ui.interact(left, bar.with("whose"), Sense::click());
         crate::haptics::pressed(ui.ctx(), &which, crate::haptics::Kind::Key);
         crate::ui::tooltip::tip(ui, left, "Sources of the track or the song", None);
-        gear::key_face(ui, &cx, &which, left.shrink(m.u(0.04)), (self.song, light));
+        let cap = left.shrink(m.u(0.1));
+        gear::seated(
+            &painter,
+            &cx,
+            cap,
+            self.song || which.is_pointer_button_down_on(),
+        );
         let (up, low) = left.split_top_bottom_at_fraction(0.5);
-        let ink = |t| gear::key_ink(&cx, self.song.then_some(light), t);
+        let ink = |t| match self.song {
+            true => light.gamma_multiply(t),
+            false => gear::engraved(&cx, t),
+        };
         text(
             &painter,
             &cx,
@@ -535,14 +569,21 @@ impl ModBar {
         let add = ui.interact(right, bar.with("add"), Sense::click());
         crate::haptics::pressed(ui.ctx(), &add, crate::haptics::Kind::Key);
         crate::ui::tooltip::tip(ui, right, "New source", None);
-        gear::key_face(ui, &cx, &add, right.shrink(m.u(0.04)), (false, light));
-        let more = gear::ink(&cx, if all.len() < MAX_SOURCES { 0.85 } else { 0.3 });
+        let cap = right.shrink(m.u(0.1));
+        gear::seated(&painter, &cx, cap, add.is_pointer_button_down_on());
+        let more = gear::engraved(&cx, if all.len() < MAX_SOURCES { 0.9 } else { 0.35 });
         text(&painter, &cx, right, MID, "+", 14, more);
         if add.clicked() {
             match all.len() < MAX_SOURCES {
                 true => self.plate = Some(Plate::Kinds),
                 false => crate::haptics::play(ui.ctx(), crate::haptics::Kind::Reject),
             }
+        }
+        if let Some(t) = self.taking.as_ref().filter(|t| !t.points.is_empty()) {
+            let bar = f64::from(app.song.time_sig.bar_beats());
+            mod_window::recording(&painter, &cx, row, (&t.points, t.base), bar);
+            ui.ctx().request_repaint();
+            return self.settle(ui, app);
         }
         if all.is_empty() {
             let words = "MOVES KNOBS BY ITSELF:  +";
@@ -559,7 +600,10 @@ impl ModBar {
     fn settle(&mut self, ui: &Ui, app: &mut AppCtx) {
         if self.dirty && !ui.input(|i| i.pointer.any_down() || i.any_touches()) {
             self.dirty = false;
-            app.param_edited();
+            match std::mem::take(&mut self.shaped) {
+                true => app.song_edited(true),
+                false => app.param_edited(),
+            }
         }
     }
 
@@ -580,15 +624,6 @@ impl ModBar {
         let max = (w * all.len() as f32 - row.width()).max(0.0);
         self.along = self.along.clamp(0.0, max);
         let painter = ui.painter().with_clip_rect(row.intersect(ui.clip_rect()));
-        let shown = |id: i32, index: i32| {
-            let key = |k: &honeydew_audio::device::ModuleKey| {
-                (k.channel, k.instance_id) == (owner, mods::instance(id))
-            };
-            (app.snapshot.iter().flat_map(|s| &s.modulated))
-                .find(|m| key(&m.key) && m.index == index)
-                .map(|m| m.value)
-                .filter(|v| v.is_finite())
-        };
         for (k, source) in all.iter().enumerate() {
             let x = row.left() + k as f32 * w - self.along;
             let whole = Rect::from_x_y_ranges(x..=x + w, row.y_range());
@@ -622,44 +657,48 @@ impl ModBar {
             if r.clicked() {
                 match armed.is_some() {
                     true => self.armed = None,
-                    false => self.plate = Some(Plate::Source(key)),
+                    // Tapped again, its plate goes.
+                    false => {
+                        let open = self.plate == Some(Plate::Source(key));
+                        self.plate = (!open).then_some(Plate::Source(key));
+                        (self.list, self.grab) = (None, None);
+                    }
                 }
             }
             let slot = whole.shrink(m.u(0.04));
             let ink = color(&cx, source.kind);
             let on = armed.is_some() || self.plate == Some(Plate::Source(key));
             let down = r.is_pointer_button_down_on();
-            gear::key_cap(&painter, &cx, slot, on.then_some(ink), down);
+            gear::seated(&painter, &cx, slot, on || down);
             let word = slot
                 .with_max_y(slot.top() + m.u(0.66))
                 .shrink2(vec2(m.u(0.16), 0.0));
             let t = if source.on { 0.9 } else { 0.4 };
-            let write = gear::key_ink(&cx, on.then_some(ink), t);
+            let write = match on {
+                true => ink,
+                false => gear::engraved(&cx, t),
+            };
             match armed.is_some() {
                 true => text(&painter, &cx, word, MID, "TURN A KNOB", 7, write),
                 false => {
                     text(&painter, &cx, word, LEFT, source.kind.name(), 7, write);
                     let n = source.targets.len().to_string();
-                    let write = gear::key_ink(&cx, on.then_some(ink), 0.55);
-                    text(&painter, &cx, word, RIGHT, &n, 7, write);
+                    if source.kind != ModKind::Fm {
+                        text(&painter, &cx, word, RIGHT, &n, 7, write.gamma_multiply(0.7));
+                    }
                 }
             }
             let pic = slot.with_min_y(word.bottom()).shrink(m.u(0.1));
             gear::glass(&painter, &cx, pic, m.u(0.1));
             let pic = pic.shrink2(vec2(m.u(0.1), m.u(0.12)));
-            let ink = if source.on {
-                ink
-            } else {
-                ink.gamma_multiply(0.35)
-            };
-            draw(&painter, &cx, pic, source, ink, 1.0);
-            if let Some(v) = shown(source.id, 0) {
-                let x = shown(source.id, 1).map_or(1.0, |p| p / cycles(source.kind));
-                let at = pos2(
-                    pic.left() + x * pic.width(),
-                    pic.bottom() - v * pic.height(),
-                );
-                painter.circle_filled(at, m.u(0.1), gear::mix(ink, Color32::WHITE, 0.6));
+            let now = shown(app, owner, source.id);
+            let heard = heard(source.id, owner);
+            if source.kind == ModKind::Follow {
+                mod_window::hears(ui.ctx(), heard, now);
+            }
+            let bpm = app.song.tempo_bpm;
+            mod_window::small(&painter, &cx, pic, (source, bpm), ink, (now, heard));
+            if now.is_some() {
                 ui.ctx().request_repaint();
             }
         }
@@ -684,8 +723,9 @@ impl ModBar {
             None => return,
             Some(Plate::Kinds) => {
                 let mut picked = None;
+                let mut kept = false;
                 let head = head("NEW SOURCE", "what moves a knob", None);
-                let h = m.u(8.2);
+                let h = m.u(11.6);
                 let close = sheet::plate(
                     &ctx,
                     Id::new("mod kinds"),
@@ -693,7 +733,7 @@ impl ModBar {
                     (head, bottom),
                     h,
                     |ui, room| {
-                        picked = kinds(ui, &cx, room);
+                        picked = kinds(ui, &cx, room, id != 0);
                         picked.is_some()
                     },
                 );
@@ -703,16 +743,16 @@ impl ModBar {
                     let key = (id, source.id);
                     all.push(source);
                     app.song_edited(true);
-                    // At once in the hand: the next knob turned takes it.
-                    self.armed = Some(Armed {
-                        source: key,
-                        held: false,
-                        given: false,
-                    });
+                    // At once in the hand: the next knob turned takes it. FM goes to an osc, not to a knob.
+                    match kind {
+                        ModKind::Fm => self.plate = Some(Plate::Source(key)),
+                        _ => self.arm(key),
+                    }
+                    kept = kind == ModKind::Fm;
                     self.along = f32::INFINITY;
                     crate::haptics::play(&ctx, crate::haptics::Kind::Confirm);
                 }
-                close
+                close && !kept
             }
             Some(Plate::Source(key)) => {
                 let Some((c, k)) = find(app.song, key) else {
@@ -730,11 +770,15 @@ impl ModBar {
                 let head = head(was.kind.name(), &name, Some(hue));
                 let mut now = was.clone();
                 let mut did = Did::Nothing;
-                let rows = was.targets.len().clamp(1, 4) as f32;
+                // FM has a second row of knobs there.
+                let rows = match was.kind {
+                    ModKind::Fm => 2.0,
+                    _ => was.targets.len().clamp(1, 4) as f32,
+                };
                 let h =
                     m.u(4.4 + 0.14 + 1.6 + 0.1 + 3.5 + 0.2 + rows * (TARGET_H + 0.08) + 0.12 + 1.6);
                 let id = Id::new(("mod source", key));
-                let close = sheet::plate(&ctx, id, &cx, (head, bottom), h, |ui, room| {
+                let close = sheet::beside(&ctx, id, &cx, (head, bottom), h, |ui, room| {
                     did = self.source(ui, app, (c, key), &mut now, room);
                     did == Did::Deleted || self.armed.is_some_and(|a| a.source == key)
                 });
@@ -744,7 +788,7 @@ impl ModBar {
             Some(Plate::Knob(channel, target)) => self.knob(&ctx, app, (channel, target), bottom),
         };
         if close {
-            (self.plate, self.list) = (None, None);
+            (self.plate, self.list, self.grab) = (None, None, None);
         }
     }
 
@@ -768,6 +812,12 @@ impl ModBar {
                 app.song.channels[c].file.mods[k] = now;
                 app.song_edited(true);
             }
+            Did::Shaped => {
+                app.song.channels[c].file.mods[k] = now;
+                app.song_edited(false);
+                (self.dirty, self.shaped) = (true, true);
+                ctx.request_repaint();
+            }
             Did::Live => {
                 let id = now.id;
                 let each = |at: i32, a: &[f32], b: &[f32]| -> Vec<(i32, f32)> {
@@ -782,6 +832,15 @@ impl ModBar {
                 let mut out = each(0, &was.params, &now.params);
                 out.extend(each(32, &deep(was), &deep(&now)));
                 out.extend(each(64, &was.steps, &now.steps));
+                // The engine has the points only as long as there are as many.
+                if !self.shaped {
+                    let nodes = |s: &ModSource| s.nodes.concat();
+                    out.extend(each(
+                        crate::audio_engine::MOD_NODES,
+                        &nodes(was),
+                        &nodes(&now),
+                    ));
+                }
                 for (index, v) in out {
                     self.send(app, c, id, index, v);
                 }
@@ -828,21 +887,47 @@ impl ModBar {
         let pick = |at: usize, words: &[&'static str]| {
             words[usize::from(s.picks[at]).min(words.len() - 1)]
         };
+        let into = crate::audio_engine::fm_carrier(&app.song.channels[c], s);
+        let into = into.and_then(|id| app.song.channels[c].rack.get(id));
+        let into = into.map_or("NOTHING", |m| crate::ui::rack::module_name(m.type_id));
+        let into = into.to_uppercase();
         let ways = list("SWINGS", pick(SWINGS, &WAYS));
         let starts = list("STARTS", pick(STARTS, &START));
         let on = block::Key {
             weight: 0.7,
             ..block::Key::lit("ON", s.on)
         };
-        use List::{Count, Hears, Pick};
+        use List::{Count, Hears, Into, Pick};
         let (keys, lists): (Vec<block::Key>, Vec<List>) = match s.kind {
             ModKind::Lfo => (
                 vec![list("SHAPE", pick(SHAPE, &SHAPES)), ways, starts],
                 vec![Pick(SHAPE), Pick(SWINGS), Pick(STARTS)],
             ),
-            ModKind::Curve | ModKind::Random => {
-                (vec![ways, starts], vec![Pick(SWINGS), Pick(STARTS)])
-            }
+            ModKind::Curve => (
+                vec![
+                    block::Key {
+                        disabled: s.picks[STARTS] == 0,
+                        ..list("PLAYS", pick(PLAYS, &PLAYING))
+                    },
+                    list("SNAP", pick(SNAP, &SNAPS.map(|s| s.0))),
+                    ways,
+                    starts,
+                ],
+                vec![Pick(PLAYS), Pick(SNAP), Pick(SWINGS), Pick(STARTS)],
+            ),
+            ModKind::Random => (
+                vec![list("MODE", pick(PLAYS, &THROWS)), ways, starts],
+                vec![Pick(PLAYS), Pick(SWINGS), Pick(STARTS)],
+            ),
+            ModKind::Fm => (
+                vec![
+                    list("WAVE", pick(SHAPE, &fm_tone::WAVES)),
+                    list("INTO", &into),
+                    list("MULTIPLIER", pick(PLAYS, &MULTIPLIER_ITEMS)),
+                    list("ANTI-ALIAS", pick(SNAP, &ALIAS)),
+                ],
+                vec![Pick(SHAPE), Into, Pick(PLAYS), Pick(SNAP)],
+            ),
             ModKind::Steps => (
                 vec![list("STEPS", &count), ways, starts],
                 vec![Count, Pick(SWINGS), Pick(STARTS)],
@@ -878,19 +963,29 @@ impl ModBar {
                 None => self.arm(key),
             }
         }
-        did = did.max(self.lists(ui, app, s));
+        did = did.max(self.lists(ui, app, c, s));
 
-        did = did.max(knobs(ui, cx, (id, strip(3.5, 0.1)), s, ink));
+        did = did.max(knobs(ui, cx, (id, strip(3.5, 0.1)), s, (ink, false)));
         gear::groove(ui.painter(), cx, room.x_range(), top);
         top += m.u(0.1);
         let foot = room.with_min_y(room.bottom() - m.u(1.6));
         let rows = Rect::from_x_y_ranges(room.x_range(), top..=foot.top() - m.u(0.12));
+        if s.kind == ModKind::Fm {
+            did = did.max(knobs(ui, cx, (id.with("more"), rows), s, (ink, true)));
+            let (_, last) = foot.split_left_right_at_fraction(2.0 / 3.0);
+            let keys = [block::Key::new("DELETE")];
+            if block::keys(ui, cx, (id.with("foot"), last), &keys, ink).is_some() {
+                did = Did::Deleted;
+            }
+            return did;
+        }
         did = did.max(targets(ui, app, (id, rows), s, ink));
 
         let song = matches!(
             s.kind,
             ModKind::Lfo | ModKind::Curve | ModKind::Steps | ModKind::Motion | ModKind::Random
         ) && s.picks[STARTS] == 0
+            && (s.kind != ModKind::Random || s.picks[PLAYS] != 2)
             && !s.targets.is_empty();
         let keys = [
             block::Key {
@@ -923,7 +1018,7 @@ impl ModBar {
         });
     }
 
-    /// The signal, large. A curve is drawn into it and steps are pulled up and down.
+    /// The signal, large. An MSEG is drawn in it and steps are pulled up and down.
     fn window(
         &mut self,
         ui: &mut Ui,
@@ -934,31 +1029,23 @@ impl ModBar {
         ink: Color32,
     ) -> Did {
         let cx = &app.cx;
-        let m = cx.m;
-        let painter = ui.painter().clone();
-        gear::glass(&painter, cx, window, m.u(0.24));
-        let field = window.shrink2(vec2(m.u(0.3), m.u(0.4)));
+        gear::glass(ui.painter(), cx, window, cx.m.u(0.24));
         let mut did = Did::Nothing;
-        if matches!(s.kind, ModKind::Curve | ModKind::Steps) {
+        if s.kind == ModKind::Steps {
+            let field = mod_window::field(cx, window);
             let r = ui.interact(window, id.with("draw"), Sense::click_and_drag());
-            let at = r
-                .interact_pointer_pos()
-                .filter(|_| r.is_pointer_button_down_on());
+            let hand = (r.interact_pointer_pos()).filter(|_| r.is_pointer_button_down_on());
             let memory = id.with("drawn");
-            match at {
+            match hand {
                 Some(p) => {
-                    let unit = |p: Pos2| {
-                        (
-                            ((p.x - field.left()) / field.width()).clamp(0.0, 1.0),
-                            ((field.bottom() - p.y) / field.height()).clamp(0.0, 1.0),
-                        )
-                    };
-                    let to = unit(p);
+                    let to = (
+                        ((p.x - field.left()) / field.width()).clamp(0.0, 1.0),
+                        ((field.bottom() - p.y) / field.height()).clamp(0.0, 1.0),
+                    );
                     let from = ui.data(|d| d.get_temp::<(f32, f32)>(memory)).unwrap_or(to);
                     ui.data_mut(|d| d.insert_temp(memory, to));
-                    if from == to && !ui.input(|i| i.pointer.any_pressed()) {
-                        // Held still.
-                    } else if stroke(s, from, to) {
+                    let still = from == to && !ui.input(|i| i.pointer.any_pressed());
+                    if !still && stroke(s, from, to) {
                         did = Did::Live;
                         crate::haptics::fine(ui.ctx());
                     }
@@ -968,46 +1055,17 @@ impl ModBar {
                 }),
             }
         }
-        let parts = match s.kind {
-            ModKind::Steps => s.steps.len().max(1),
-            _ => 8,
-        };
-        for q in 1..parts {
-            let x = field.left() + field.width() * q as f32 / parts as f32;
-            let r = Rect::from_x_y_ranges(x..=x + 0.5 * m.t(), field.y_range());
-            let strong = if q % 4 == 0 { 0.16 } else { 0.06 };
-            painter.rect_filled(r, 0.0, gear::grid(cx, Color32::WHITE, strong));
-        }
-        if s.kind == ModKind::Motion && s.steps.is_empty() {
-            let words = "HOLD MOTION AND TURN A KNOB";
-            text(&painter, cx, field, MID, words, 9, gear::ink(cx, 0.6));
-            return did;
-        }
-        draw(&painter, cx, field, s, ink, 1.8);
-        let key = (c, mods::instance(s.id));
-        let shown = |index: i32| {
-            (app.snapshot.iter().flat_map(|s| &s.modulated))
-                .find(|m| (m.key.channel, m.key.instance_id) == key && m.index == index)
-                .map(|m| m.value)
-                .filter(|v| v.is_finite())
-        };
-        if let Some(v) = shown(0) {
-            let x = shown(1).map_or(1.0, |p| p / cycles(s.kind));
-            let at = pos2(
-                field.left() + x * field.width(),
-                field.bottom() - v * field.height(),
-            );
-            let now =
-                Rect::from_x_y_ranges(at.x - 0.5 * m.t()..=at.x + 0.5 * m.t(), field.y_range());
-            painter.rect_filled(now, 0.0, Color32::from_white_alpha(120));
-            gear::grip(&painter, cx, at, m.u(0.24), Some(ink));
-            ui.ctx().request_repaint();
+        let now = shown(app, c, s.id);
+        let bpm = app.song.tempo_bpm;
+        mod_window::large(ui, cx, window, (s, bpm), ink, (now, heard(s.id, c)));
+        if s.kind == ModKind::Curve {
+            did = mod_window::mseg(ui, cx, (id, window), s, ink, &mut self.grab);
         }
         did
     }
 
     /// The list a key opened, and what is picked from it.
-    fn lists(&mut self, ui: &Ui, app: &AppCtx, s: &mut ModSource) -> Did {
+    fn lists(&mut self, ui: &Ui, app: &AppCtx, c: usize, s: &mut ModSource) -> Did {
         let Some((list, at)) = self.list else {
             return Did::Nothing;
         };
@@ -1019,13 +1077,22 @@ impl ModBar {
                 ..PopupItem::new(id, 0, row, word)
             });
         };
+        let carriers = crate::audio_engine::fm_carriers(&app.song.channels[c]);
+        let into = crate::audio_engine::fm_carrier(&app.song.channels[c], s);
         const COUNTS: [usize; 7] = [2, 4, 6, 8, 12, 16, 32];
         match list {
             List::Pick(k) => {
-                let words: &[&str] = match k {
-                    SHAPE => &SHAPES,
-                    SWINGS => &WAYS,
-                    STARTS => &START,
+                let snaps = SNAPS.map(|s| s.0);
+                let words: &[&str] = match (k, s.kind) {
+                    (SHAPE, ModKind::Fm) => &fm_tone::WAVES,
+                    (PLAYS, ModKind::Fm) => &MULTIPLIER_ITEMS,
+                    (SNAP, ModKind::Fm) => &ALIAS,
+                    (SHAPE, _) => &SHAPES,
+                    (SWINGS, _) => &WAYS,
+                    (STARTS, _) => &START,
+                    (PLAYS, ModKind::Random) => &THROWS,
+                    (PLAYS, _) => &PLAYING,
+                    (SNAP, _) => &snaps,
                     _ => &TOUCHES,
                 };
                 for (q, w) in words.iter().enumerate() {
@@ -1035,6 +1102,13 @@ impl ModBar {
             List::Count => {
                 for n in COUNTS {
                     add(n, n.to_string(), s.steps.len() == n);
+                }
+            }
+            List::Into => {
+                for id in &carriers {
+                    let module = app.song.channels[c].rack.get(*id);
+                    let name = module.map_or("", |m| crate::ui::rack::module_name(m.type_id));
+                    add(*id as usize, name.to_owned(), into == Some(*id));
                 }
             }
             List::Hears => {
@@ -1060,6 +1134,7 @@ impl ModBar {
                 let old = s.steps.clone();
                 s.steps = (0..picked).map(|k| old[k % old.len().max(1)]).collect();
             }
+            List::Into => s.into = i32::try_from(picked).ok(),
             List::Hears => s.hears = app.song.channels.get(picked).map(|c| c.id),
         }
         Did::Built
@@ -1103,23 +1178,40 @@ impl ModBar {
             word: &place,
             color: None,
         };
-        let rows = on.len().clamp(1, 5) as f32;
+        let built = built_in(app.song, channel, target);
+        let (built_on, built_off): (Vec<_>, Vec<_>) = built.into_iter().partition(|b| b.on);
+        let count = (on.len() + built_on.len()).min(ROWS);
+        let mut other: Option<(&BuiltIn, Did, f32)> = None;
+        let rows = count.max(1) as f32;
         let h = m.u(rows * (TARGET_H + 0.08) + 0.2 + 1.6 + 0.1);
         let mut deep: Option<(usize, usize, ModSource, Did)> = None;
         let id = Id::new("mod knob");
-        let close = sheet::plate(ctx, id, &cx, (head, bottom), h, |ui, room| {
+        let close = sheet::beside(ctx, id, &cx, (head, bottom), h, |ui, room| {
             let foot = room
                 .with_min_y(room.bottom() - m.u(1.7))
                 .with_max_y(room.bottom() - m.u(0.1));
-            if on.is_empty() {
+            if count == 0 {
                 let r = room.with_max_y(foot.top() - m.u(0.12));
                 gear::glass(ui.painter(), &cx, r, m.u(0.2));
-                let words = "NOTHING MOVES IT YET";
+                let words = "NO MODULATOR ON IT YET";
                 text(ui.painter(), &cx, r, MID, words, 8, gear::ink(&cx, 0.5));
             }
-            for (row, (c, k, owner, s)) in on.iter().take(5).enumerate() {
+            let place = |row: usize| {
                 let y = room.top() + m.u(row as f32 * (TARGET_H + 0.08));
-                let r = Rect::from_x_y_ranges(room.x_range(), y..=y + m.u(TARGET_H));
+                Rect::from_x_y_ranges(room.x_range(), y..=y + m.u(TARGET_H))
+            };
+            for (row, b) in (on.len()..count).zip(&built_on) {
+                let mut d = b.depth;
+                let words = ("IN THE RACK", b.name.as_str());
+                let id = id.with(("built in", b.module, b.slot));
+                let ink = Accent::Lfo.color(&cx.theme.colors);
+                let did = target_row(ui, &cx, (id, place(row)), words, &mut d, ink);
+                if did != Did::Nothing {
+                    other = Some((b, did, d));
+                }
+            }
+            for (row, (c, k, owner, s)) in on.iter().take(ROWS).enumerate() {
+                let r = place(row);
                 let whose = if *owner == 0 { "SONG" } else { "TRACK" };
                 let mut d = s.depth_on(channel, target).unwrap_or(0.0);
                 let ink = color(&cx, s.kind);
@@ -1144,15 +1236,20 @@ impl ModBar {
                 }
             }
             let free: Vec<_> = (off.iter())
-                .filter(|(.., s)| s.targets.len() < MAX_TARGETS && s.kind != ModKind::Motion)
+                .filter(|(.., s)| {
+                    s.targets.len() < MAX_TARGETS
+                        && !matches!(s.kind, ModKind::Motion | ModKind::Fm)
+                })
                 .take(5)
                 .collect();
+            let more = &built_off[..built_off.len().min(6 - free.len())];
             let words: Vec<String> = (free.iter())
                 .map(|(.., s)| format!("+ {}", s.kind.name()))
+                .chain(more.iter().map(|b| format!("+ {}", b.name)))
                 .collect();
             let keys: Vec<_> = words.iter().map(|w| block::Key::new(w)).collect();
             if keys.is_empty() {
-                let words = "NEW SOURCES COME FROM THE MOD BAR";
+                let words = "NEW ONES COME FROM THE MOD BAR";
                 text(
                     ui.painter(),
                     &cx,
@@ -1165,10 +1262,14 @@ impl ModBar {
             } else if let Some((k, _)) =
                 block::keys(ui, &cx, (id.with("add"), foot), &keys, gear::light(&cx))
             {
-                let (c, k, _, s) = free[k];
-                let mut now = s.clone();
-                now.targets.push(ModTarget { depth: 0.5, ..at });
-                deep = Some((*c, *k, now, Did::Built));
+                match free.get(k) {
+                    Some((c, k, _, s)) => {
+                        let mut now = s.clone();
+                        now.targets.push(ModTarget { depth: 0.5, ..at });
+                        deep = Some((*c, *k, now, Did::Built));
+                    }
+                    None => other = Some((&more[k - free.len()], Did::Built, 0.0)),
+                }
             }
             false
         });
@@ -1176,8 +1277,116 @@ impl ModBar {
             let was = app.song.channels[c].file.mods[k].clone();
             self.keep(ctx, app, (c, k), &was, now, did);
         }
+        if let Some((b, did, depth)) = other {
+            let ch = &mut app.song.channels[b.channel];
+            if did == Did::Live {
+                let v = 0.5 + 0.5 * depth;
+                if let Some(m) = ch.rack.get_mut(b.module) {
+                    m.params[b.amount] = v;
+                }
+                let target = AutomationTarget {
+                    instance_id: b.module,
+                    param: b.amount as i32,
+                };
+                self.send_param(app, b.channel, target, v);
+                app.song_edited(false);
+                self.dirty = true;
+            } else {
+                let to = (did == Did::Built).then_some((channel, target));
+                crate::ui::rack::retarget(&mut ch.file.modulations, b.module, b.slot, to);
+                if let Some(m) = ch.rack.get_mut(b.module).filter(|_| to.is_some()) {
+                    crate::ui::rack::waken_custom(m, b.slot);
+                    if m.type_id == mseg::MSEG {
+                        // Its page may be off.
+                        m.params[mseg::page_base(usize::from(b.slot))] = 1.0;
+                    }
+                }
+                app.song_edited(true);
+            }
+        }
         close
     }
+}
+
+/// Rows on a knob's plate at most.
+const ROWS: usize = 6;
+
+/// An output of a Snake or an MSEG in a rack: what moved knobs before the MOD bar, and still does.
+#[derive(Debug)]
+struct BuiltIn {
+    channel: usize,
+    module: i32,
+    slot: u8,
+    /// Its Amount among the module's params.
+    amount: usize,
+    depth: f32,
+    name: String,
+    /// It moves the knob.
+    on: bool,
+}
+
+/// The outputs of the modules that move `target` of the track `channel`, and the free ones of that track.
+fn built_in(song: &Song, channel: i32, target: AutomationTarget) -> Vec<BuiltIn> {
+    let mut out = Vec::new();
+    for (c, ch) in song.channels.iter().enumerate() {
+        for m in &ch.rack.modules {
+            let snake = m.type_id == snake::SNAKE;
+            let slots = match snake {
+                true => snake::TARGETS,
+                false if m.type_id == mseg::MSEG => mseg::PAGES,
+                false => continue,
+            };
+            for slot in 0..slots {
+                let to = (ch.file.modulations.iter())
+                    .find(|x| (x.modulator, usize::from(x.slot)) == (m.instance_id, slot));
+                let on = to.is_some_and(|x| (x.channel, x.target) == (channel, target));
+                // A module does not move itself.
+                let free = to.is_none() && ch.id == channel && target.instance_id != m.instance_id;
+                if !on && !free {
+                    continue;
+                }
+                let amount = match snake {
+                    true => snake::AMOUNTS[slot],
+                    false => mseg::page_base(slot) + mseg::AMOUNT,
+                };
+                let Some(&v) = m.params.get(amount) else {
+                    continue;
+                };
+                let name = crate::ui::rack::module_name(m.type_id).to_uppercase();
+                out.push(BuiltIn {
+                    channel: c,
+                    module: m.instance_id,
+                    slot: slot as u8,
+                    amount,
+                    depth: 2.0 * v - 1.0,
+                    name: format!("{name} {}", slot + 1),
+                    on,
+                });
+            }
+        }
+    }
+    out
+}
+
+/// What source `id` of the track at `c` puts out now.
+fn shown(app: &AppCtx, c: usize, id: i32) -> Option<mod_window::Now> {
+    let key = (c, mods::instance(id));
+    let of = |index: i32| {
+        (app.snapshot.iter().flat_map(|s| &s.modulated))
+            .find(|m| (m.key.channel, m.key.instance_id) == key && m.index == index)
+            .map(|m| m.value)
+            .filter(|v| v.is_finite())
+    };
+    let signal = of(0)?;
+    Some(mod_window::Now {
+        signal,
+        place: of(1),
+    })
+}
+
+/// Where what FOLLOW hears is kept.
+fn heard(id: i32, c: usize) -> Id {
+    Id::new(("mod heard", c, id))
 }
 
 fn source_given(armed: &mut Option<Armed>) {
@@ -1186,7 +1395,7 @@ fn source_given(armed: &mut Option<Armed>) {
     }
 }
 
-/// A hand's way from `from` to `to` (0 … 1 both ways) in a curve or a row of steps; whether that changed it.
+/// A hand's way from `from` to `to` (0 … 1 both ways) in a row of steps; whether that changed it.
 fn stroke(s: &mut ModSource, from: (f32, f32), to: (f32, f32)) -> bool {
     let before = s.steps.clone();
     let n = s.steps.len();
@@ -1202,28 +1411,26 @@ fn stroke(s: &mut ModSource, from: (f32, f32), to: (f32, f32)) -> bool {
         true => a.1 + (b.1 - a.1) * ((x - a.0) / (b.0 - a.0)).clamp(0.0, 1.0),
         false => to.1,
     };
-    if s.kind == ModKind::Steps {
-        let at = |x: f32| ((x * n as f32) as usize).min(n - 1);
-        for k in at(a.0)..=at(b.0) {
-            let v = match k == at(to.0) {
-                true => to.1,
-                false => height((k as f32 + 0.5) / n as f32),
-            };
-            // Whole twentieths: two steps are easily made alike.
-            s.steps[k] = (v * 20.0).round() / 20.0;
-        }
-    } else {
-        let last = (n - 1) as f32;
-        let (first, end) = ((a.0 * last).round() as usize, (b.0 * last).round() as usize);
-        for k in first..=end.min(n - 1) {
-            s.steps[k] = height(k as f32 / last);
-        }
+    let at = |x: f32| ((x * n as f32) as usize).min(n - 1);
+    for k in at(a.0)..=at(b.0) {
+        let v = match k == at(to.0) {
+            true => to.1,
+            false => height((k as f32 + 0.5) / n as f32),
+        };
+        // Whole twentieths: two steps are easily made alike.
+        s.steps[k] = (v * 20.0).round() / 20.0;
     }
     s.steps != before
 }
 
-/// The knobs of a source.
-fn knobs(ui: &mut Ui, cx: &UiCtx, (id, row): (Id, Rect), s: &mut ModSource, ink: Color32) -> Did {
+/// The knobs of a source; `more`: those of FM's second row.
+fn knobs(
+    ui: &mut Ui,
+    cx: &UiCtx,
+    (id, row): (Id, Rect),
+    s: &mut ModSource,
+    (ink, more): (Color32, bool),
+) -> Did {
     use crate::audio_engine::mod_time as time;
     let rate = |v: f32| chosen(&RATES, v).0.to_owned();
     let speed = |v: f32| chosen(&SPEEDS, v).0.to_owned();
@@ -1238,6 +1445,17 @@ fn knobs(ui: &mut Ui, cx: &UiCtx, (id, row): (Id, Rect), s: &mut ModSource, ink:
     let up = |v: f32| seconds(time(v, 0.001, 0.3));
     let down = |v: f32| seconds(time(v, 0.02, 2.0));
     let gain = |v: f32| format!("{:+.0} dB", 36.0 * v - 12.0);
+    let opens = |v: f32| match v < 0.01 {
+        true => "ALWAYS".to_owned(),
+        false => format!("{:.0} dB", 60.0 * v - 60.0),
+    };
+    let ratio = |v: f32| chosen(&fm_tone::RATIOS, v).0.to_owned();
+    let cents = |v: f32| format!("{} ct", percent(fm_tone::cents(v) / 100.0));
+    let quick = |v: f32| seconds(5000.0_f32.powf(v) / 1000.0);
+    let ends = |v: f32| match v >= 0.995 {
+        true => "HOLDS".to_owned(),
+        false => seconds(5000.0_f32.powf(v) / 1000.0),
+    };
     let new = ModSource::new(s.kind, &[]);
     type Text<'a> = &'a dyn Fn(f32) -> String;
     let rated: (&str, usize, Text, Option<usize>) = ("RATE", RATE, &rate, Some(RATES.len()));
@@ -1251,20 +1469,46 @@ fn knobs(ui: &mut Ui, cx: &UiCtx, (id, row): (Id, Rect), s: &mut ModSource, ink:
             smooth,
             ("FADE IN", FADE, &fade, None),
         ],
-        ModKind::Curve => vec![("LENGTH", RATE, &rate, Some(RATES.len())), depth, smooth],
-        ModKind::Steps | ModKind::Random => vec![rated, depth, smooth],
+        ModKind::Curve => vec![
+            ("LENGTH", RATE, &rate, Some(RATES.len())),
+            depth,
+            smooth,
+            ("FADE IN", FADE, &fade, None),
+        ],
+        ModKind::Steps => vec![rated, depth, smooth, ("FADE IN", FADE, &fade, None)],
+        ModKind::Random => vec![
+            rated,
+            depth,
+            ("SKEW", BEND, &skew, None),
+            smooth,
+            ("CHANCE", CHANCE, &hundred, None),
+        ],
+        ModKind::Fm if more => vec![
+            ("VELOCITY", mods::FM_VELOCITY, &hundred, None),
+            ("KEY TRACK", mods::FM_KEY, &hundred, None),
+            ("ATTACK", mods::FM_ATTACK, &quick, None),
+            ("DECAY", mods::FM_DECAY, &ends, None),
+        ],
+        ModKind::Fm => vec![
+            ("AMOUNT", mods::FM_AMOUNT, &hundred, None),
+            ("RATIO", mods::FM_RATIO, &ratio, Some(fm_tone::RATIOS.len())),
+            ("FINE", mods::FM_FINE, &cents, None),
+            ("FEEDBACK", mods::FM_FEEDBACK, &hundred, None),
+        ],
         ModKind::Motion => vec![("SPEED", RATE, &speed, Some(SPEEDS.len())), depth, smooth],
         ModKind::Envelope => vec![
             ("ATTACK", RATE, &attack, None),
             ("DECAY", SKEW, &decay, None),
             ("SUSTAIN", SUSTAIN, &hundred, None),
             ("RELEASE", RELEASE, &decay, None),
+            ("SKEW", BEND, &skew, None),
             depth,
         ],
         ModKind::Follow => vec![
             ("GAIN", RATE, &gain, None),
-            ("ATTACK", SKEW, &up, None),
-            ("RELEASE", RELEASE, &down, None),
+            ("OPENS AT", BEND, &opens, None),
+            ("RISE", SKEW, &up, None),
+            ("FALL", RELEASE, &down, None),
             depth,
         ],
         ModKind::Touch => vec![("VALUE", RATE, &hundred, None), depth, smooth],
@@ -1408,8 +1652,8 @@ fn target_row(
 }
 
 /// The kinds of source to choose from; the one tapped.
-fn kinds(ui: &mut Ui, cx: &UiCtx, room: Rect) -> Option<ModKind> {
-    const WHAT: [&str; 8] = [
+fn kinds(ui: &mut Ui, cx: &UiCtx, room: Rect, track: bool) -> Option<ModKind> {
+    const WHAT: [&str; 9] = [
         "swings",
         "you draw it",
         "a value a step",
@@ -1418,16 +1662,17 @@ fn kinds(ui: &mut Ui, cx: &UiCtx, room: Rect) -> Option<ModKind> {
         "hears a track",
         "never the same",
         "keys and a knob",
+        "bends an osc",
     ];
     let m = cx.m;
     let painter = ui.painter().clone();
     let place = room.with_max_y(room.bottom() - m.u(0.15));
     gear::glass(&painter, cx, place, m.u(0.24));
     let inner = place.shrink(m.u(0.08));
-    let size = vec2(inner.width() / 4.0, inner.height() / 2.0);
+    let size = vec2(inner.width() / 3.0, inner.height() / 3.0);
     let mut picked = None;
     for (k, kind) in ModKind::ALL.into_iter().enumerate() {
-        let min = inner.min + vec2(size.x * (k % 4) as f32, size.y * (k / 4) as f32);
+        let min = inner.min + vec2(size.x * (k % 3) as f32, size.y * (k / 3) as f32);
         let slot = Rect::from_min_size(min, size).shrink(m.u(0.05));
         let r = ui.interact(slot, Id::new(("mod kind", k)), Sense::click());
         crate::haptics::pressed(ui.ctx(), &r, crate::haptics::Kind::Key);
@@ -1447,14 +1692,12 @@ fn kinds(ui: &mut Ui, cx: &UiCtx, room: Rect) -> Option<ModKind> {
         if kind == ModKind::Touch {
             like.picks[FROM] = 1;
         }
-        draw(
-            &painter,
-            cx,
-            pic.shrink(m.u(0.2)),
-            &like,
-            color(cx, kind),
-            1.2,
-        );
+        // The song has no osc of its own.
+        let can = track || kind != ModKind::Fm;
+        like.on = can;
+        let pic = pic.shrink(m.u(0.2));
+        let rest = (None, Id::NULL);
+        mod_window::small(&painter, cx, pic, (&like, 120.0), color(cx, kind), rest);
         let low = slot
             .with_min_y(slot.bottom() - low_h)
             .shrink2(vec2(0.0, m.u(0.1)));
@@ -1466,10 +1709,11 @@ fn kinds(ui: &mut Ui, cx: &UiCtx, room: Rect) -> Option<ModKind> {
             MID,
             kind.name(),
             9,
-            gear::engraved(cx, 0.95),
+            gear::engraved(cx, if can { 0.95 } else { 0.4 }),
         );
-        text(&painter, cx, b, MID, WHAT[k], 7, gear::ink(cx, 0.6));
-        if r.clicked() {
+        let what = if can { WHAT[k] } else { "on a track" };
+        text(&painter, cx, b, MID, what, 7, gear::engraved(cx, 0.6));
+        if r.clicked() && can {
             picked = Some(kind);
         }
     }
@@ -1477,36 +1721,35 @@ fn kinds(ui: &mut Ui, cx: &UiCtx, room: Rect) -> Option<ModKind> {
 }
 
 /// The automation of `source` for a target whose knob stands at `base`, from song beat `from` on: beats from there and
-/// values, and how many beats.
+/// values, and how many beats; at `bpm`, for what SMOOTH rounds.
 pub(crate) fn written(
     source: &ModSource,
     depth: f32,
     base: f32,
-    from: f64,
+    (from, bpm): (f64, f64),
 ) -> (f64, Vec<(f64, f32)>) {
     let cycle = source.cycle();
     // Whole bars, one cycle at least.
     let beats = (cycle / 4.0 - 1e-6).ceil().max(1.0) * 4.0;
     let n = (beats * PER_BEAT as f64) as usize;
-    let at = |k: usize| {
-        let t = from + k as f64 / PER_BEAT as f64;
-        let v = match source.kind {
-            ModKind::Random => {
-                let rate = chosen(&RATES, source.params[RATE]).1;
-                mods::dice((t / rate + 1e-9).floor() as i64, source.id)
-            }
-            _ => source.at((t / cycle + 1e-9).rem_euclid(1.0) as f32),
-        };
-        (base + depth * source.params[DEPTH] * source.swing(v)).clamp(0.0, 1.0)
-    };
-    let all: Vec<f32> = (0..=n).map(at).collect();
-    let mut out: Vec<(f64, f32)> = Vec::new();
-    for k in 0..n {
-        // A point on a straight way says nothing.
-        let straight = k > 0 && (all[k + 1] - 2.0 * all[k] + all[k - 1]).abs() < 2e-3;
-        if !straight {
-            out.push((k as f64 / PER_BEAT as f64, all[k]));
+    let secs = (cycle * 60.0 / bpm) as f32;
+    let all = source.trace((from / cycle + 1e-9, beats / cycle), secs, n);
+    let all: Vec<f32> = (all.into_iter())
+        .map(|v| (base + depth * source.params[DEPTH] * source.swing(v)).clamp(0.0, 1.0))
+        .collect();
+    // A point on a straight way says nothing.
+    let mut out = vec![(0.0, all[0])];
+    let mut from = 0;
+    for k in 2..=n {
+        let way = (all[k] - all[from]) / (k - from) as f32;
+        let off = |j: usize| (all[from] + way * (j - from) as f32 - all[j]).abs() > 4e-3;
+        if (from + 1..k).any(off) {
+            from = k - 1;
+            out.push((from as f64 / PER_BEAT as f64, all[from]));
         }
+    }
+    if n - from > 1 {
+        out.push(((n - 1) as f64 / PER_BEAT as f64, all[n - 1]));
     }
     (beats, out)
 }
@@ -1537,7 +1780,7 @@ mod tests {
         let points: Vec<_> = (0..=29)
             .map(|k| (5.0 + 0.1 * f64::from(k), 0.3 + 0.5 * k as f32 / 29.0))
             .collect();
-        let (beats, steps) = motion(&points, 0.3);
+        let (beats, steps) = motion(&points, 0.3, 4.0);
         assert_eq!((beats, steps.len()), (4.0, 65));
         assert!((steps[16] - 0.5).abs() < 0.01, "where it began");
         assert!((steps[62] - 0.75).abs() < 0.02, "where it ended");
@@ -1548,19 +1791,16 @@ mod tests {
     }
 
     #[test]
-    fn a_hand_draws_steps_and_curves() {
+    fn a_hand_draws_steps() {
         let mut s = ModSource::new(ModKind::Steps, &[]);
         assert!(stroke(&mut s, (0.0, 0.5), (0.99, 0.5)));
         assert!(s.steps.iter().all(|&v| v == 0.5));
-        let mut s = ModSource::new(ModKind::Curve, &[]);
-        assert!(stroke(&mut s, (1.0, 1.0), (0.0, 0.0)));
-        assert!((s.at(0.5) - 0.5).abs() < 0.02 && s.at(0.99) > 0.95);
     }
 
     #[test]
     fn an_lfo_is_written_as_automation() {
         let s = ModSource::new(ModKind::Lfo, &[]);
-        let (beats, points) = written(&s, 0.25, 0.5, 8.0);
+        let (beats, points) = written(&s, 0.25, 0.5, (8.0, 120.0));
         assert_eq!(beats, 4.0);
         assert!(points.iter().all(|p| (0.24..=0.76).contains(&p.1)));
         assert!(points.iter().any(|p| p.1 > 0.74) && points.iter().any(|p| p.1 < 0.26));

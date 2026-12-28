@@ -4,14 +4,18 @@
 
 use super::SongAudioEngine;
 use crate::song::mods::{
-    self, DEPTH, FADE, FROM, ModKind, ModSource, PARAMS, RATE, RATES, RELEASE, SKEW, SMOOTH,
-    STARTS, SUSTAIN, chosen, dice,
+    self, BEND, DEPTH, FADE, FROM, ModKind, ModSource, PARAMS, PLAYS, RATE, RATES, RELEASE, SKEW,
+    SMOOTH, STARTS, SUSTAIN, chosen,
 };
 
 /// Index of the first target's depth among a source's params ([`Source::set`]), as (depth + 1) / 2.
 pub(crate) const DEPTHS: i32 = 32;
 /// Index of the first step's.
 pub(crate) const STEPS: i32 = 64;
+
+/// Index of the first value of an MSEG's points, three each: past every step's.
+pub(crate) const NODES: i32 = 1 << 13;
+const _: () = assert!(STEPS as usize + mods::MAX_STEPS <= NODES as usize);
 
 /// What a channel's last note was.
 #[derive(Clone, Copy, Default)]
@@ -27,6 +31,8 @@ struct State {
     /// Beats and seconds since the last note; NaN before the first.
     beats: f64,
     secs: f32,
+    /// Cycles of an MSEG since the last note: the held part of it goes round.
+    turns: f64,
     /// The envelope is still on its way up.
     rising: bool,
     level: f32,
@@ -72,6 +78,7 @@ impl Source {
             state: State {
                 beats: f64::NAN,
                 secs: f32::NAN,
+                turns: 0.0,
                 rising: false,
                 level: 0.0,
                 note: (0.0, 0.5),
@@ -87,7 +94,8 @@ impl Source {
             && (matches!(
                 self.plan.kind,
                 ModKind::Envelope | ModKind::Follow | ModKind::Touch
-            ) || self.plan.picks[STARTS] == 1)
+            ) || self.plan.picks[STARTS] == 1
+                || self.plan.kind == ModKind::Random && self.plan.picks[PLAYS] == 2)
     }
 
     /// One of its knobs, live.
@@ -98,6 +106,10 @@ impl Source {
         let (depths, steps) = (DEPTHS as usize, STEPS as usize);
         if at < PARAMS {
             self.plan.params[at] = value;
+        } else if let Some(k) = at.checked_sub(NODES as usize) {
+            if let Some(node) = self.plan.nodes.get_mut(k / 3) {
+                node[k % 3] = value;
+            }
         } else if let Some(v) = at
             .checked_sub(steps)
             .and_then(|k| self.plan.steps.get_mut(k))
@@ -120,17 +132,26 @@ impl Source {
     ) -> Option<f32> {
         let s = &mut self.state;
         if std::mem::replace(&mut self.seen, struck.count) != struck.count {
-            (s.beats, s.secs, s.rising) = (0.0, 0.0, true);
+            (s.beats, s.secs, s.rising, s.turns) = (0.0, 0.0, true, 0.0);
             s.note = (struck.velocity, f32::from(struck.key) / 127.0);
         } else {
             s.beats += beats;
             s.secs += secs;
+            s.turns += beats / self.plan.cycle();
         }
         let plan = &self.plan;
+        if plan.kind == ModKind::Fm {
+            // The tone is its module's; nothing goes to a knob.
+            return None;
+        }
         let p = &plan.params;
         let on_note = plan.picks[STARTS] == 1;
         let clock = match plan.kind {
             ModKind::Envelope | ModKind::Follow | ModKind::Touch => Some(0.0),
+            // A throw for every note.
+            ModKind::Random if plan.picks[PLAYS] == 2 => {
+                Some((f64::from(struck.count) + 0.5) * chosen(&RATES, p[RATE]).1)
+            }
             _ if on_note => Some(s.beats).filter(|b| b.is_finite()),
             _ => song,
         };
@@ -138,10 +159,18 @@ impl Source {
             s.out = f32::NAN;
             return None;
         };
-        let turns = clock / plan.cycle();
-        self.phase = turns.rem_euclid(1.0) as f32;
+        let mut turns = clock / plan.cycle();
+        if plan.kind == ModKind::Curve && on_note && plan.picks[PLAYS] > 0 {
+            let [a, b] = plan.hold.map(f64::from);
+            if plan.picks[PLAYS] == 1 && down && s.turns >= b && b - a > 1e-3 {
+                s.turns = a + (s.turns - b) % (b - a);
+            }
+            // It ends where the curve does.
+            turns = s.turns.min(1.0 - 1e-6);
+        }
+        self.phase = turns as f32;
         let now = match plan.kind {
-            ModKind::Random => dice((clock / chosen(&RATES, p[RATE]).1).floor() as i64, plan.id),
+            ModKind::Random => plan.throw(8.0 * turns),
             ModKind::Envelope => {
                 let (sustain, release) = (p[SUSTAIN], time(p[RELEASE], 0.005, 5.0) / 3.0);
                 if s.rising {
@@ -155,17 +184,29 @@ impl Source {
                 } else {
                     s.level -= s.level * way(secs, release);
                 }
-                self.phase = f32::NAN;
-                s.level
+                // On its way up, held, or let go: the picture finds the place by the level.
+                self.phase = match (s.rising, down, s.level > 1e-3) {
+                    (true, ..) => 0.0,
+                    (_, true, _) => 1.0,
+                    (_, _, true) => 2.0,
+                    _ => f32::NAN,
+                };
+                mods::bent(s.level, p[BEND])
             }
             ModKind::Follow => {
                 let heard = (peak * 10.0_f32.powf((36.0 * p[RATE] - 12.0) / 20.0)).min(1.0);
+                // What it hears is shown beside what it makes of it.
+                self.phase = heard;
+                let heard = if heard < mods::opens_at(p[BEND]) {
+                    0.0
+                } else {
+                    heard
+                };
                 let tau = match heard > s.level {
                     true => time(p[SKEW], 0.001, 0.3),
                     false => time(p[RELEASE], 0.02, 2.0),
                 };
                 s.level += (heard - s.level) * way(secs, tau);
-                self.phase = f32::NAN;
                 s.level
             }
             ModKind::Touch => {
@@ -178,8 +219,7 @@ impl Source {
             }
             _ => plan.at(self.phase),
         };
-        // A little always, so that no edge clicks.
-        let tau = 0.002 + 0.6 * p[SMOOTH] * p[SMOOTH];
+        let tau = mods::tau(p[SMOOTH]);
         s.out = match s.out.is_nan() {
             true => now,
             false => s.out + (now - s.out) * way(secs, tau),

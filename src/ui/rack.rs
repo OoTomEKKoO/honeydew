@@ -39,7 +39,7 @@ use std::collections::HashMap;
 
 use eframe::egui::{
     Align2, Area, Color32, Event, FontId, Id, Mesh, Order, Painter, Pos2, Rangef, Rect, Sense,
-    Shape, Stroke, StrokeKind, Ui, Vec2, pos2, vec2,
+    Shape, Stroke, Ui, Vec2, pos2, vec2,
 };
 use honeydew_audio::MeterSnapshot;
 use honeydew_audio::device::{AudioCommand, ModuleKey, ModuleMeter};
@@ -639,6 +639,23 @@ pub fn rack_tab(screen: Rect, area: Rect, floor: f32, u: f32, place: f32) -> Rec
     Rect::from_min_size(pos2(screen.right() - 2.1 * u + nudge, top), size)
 }
 
+/// What a held card throws on the ones under it, `t` seconds after it was taken up: it is lifted out of the rack, by its
+/// shadow alone (owner, 28.12.: no outline).
+fn lifted(ui: &Ui, cx: &UiCtx, card: Rect, t: f32) {
+    const RINGS: usize = 7;
+    let up = 1.0 - (1.0 - (t / 0.14).min(1.0)).powi(2);
+    if up < 1.0 {
+        ui.ctx().request_repaint();
+    }
+    for k in 1..=RINGS {
+        let e = cx.m.u(0.09) * up * k as f32;
+        let low = card.expand(e).translate(vec2(0.0, 1.1 * e));
+        let round = cx.m.u(CARD_CORNER) + e;
+        ui.painter()
+            .rect_filled(low, round, Color32::from_black_alpha(34));
+    }
+}
+
 /// Where a held card whose on-screen top is `top` goes with the finger at height `finger_y` (`u` per U and `gap`, the
 /// 5 px between cards, in the same unit). Held, every card is 1.5 U tall. Nowhere while the finger is in its band
 /// [top − gap, top + 1.5 U + gap], at any x; else a slot up (the card menu's `Move up`) while the finger is at most
@@ -1072,7 +1089,7 @@ fn card_menu(minimized: bool, type_id: u16, full: bool, keyed: bool) -> Vec<Popu
 /// A new Snake's Custom page would move its new target `slot` by nothing: that one's Amount is 0 % and every step is at rest. What is
 /// still at rest is woken, so that a mapping is heard at once: the Amount to +50 %, the steps to a wave to work on, one
 /// rise and fall over the grid.
-fn waken_custom(module: &mut ModuleInstance, slot: u8) {
+pub(crate) fn waken_custom(module: &mut ModuleInstance, slot: u8) {
     use honeydew_audio::snake as s;
     if module.type_id != s::SNAKE {
         return;
@@ -2576,6 +2593,14 @@ impl RackPanel {
             if held != Some(id) && !ui.clip_rect().intersects(card) {
                 continue;
             }
+            if held == Some(id) {
+                lifted(
+                    ui,
+                    cx,
+                    card,
+                    crate::ui::anim::elapsed(ui.ctx(), ui.id().with("lifted")),
+                );
+            }
             let edits = self.card(
                 ui,
                 cx,
@@ -2603,8 +2628,11 @@ impl RackPanel {
                     stepped: None,
                 });
                 confirmed = Some(id);
+                crate::haptics::play(ui.ctx(), crate::haptics::Kind::LongPress);
             } else if !header.held && self.drag.is_some_and(|d| d.id == id) {
                 self.drag = None;
+                // Set down on its place.
+                crate::haptics::play(ui.ctx(), crate::haptics::Kind::Confirm);
             }
             if held == Some(id) {
                 held_rect = Some(card);
@@ -2650,12 +2678,6 @@ impl RackPanel {
         }
         if let Some(sends) = &f.sends {
             self.sends(ui, cx, sends, index, channel, ink, &mut actions);
-        }
-        // The held card's 5 px outline in the channel colour, outside its rounded rect, over its neighbours.
-        if let (Some(r), Some(_)) = (held_rect, self.drag) {
-            let stroke = Stroke::new(card_gap(u) / ppp, ink);
-            ui.painter()
-                .rect_stroke(r, m.u(CARD_CORNER), stroke, StrokeKind::Outside);
         }
         ui.set_clip_rect(outer);
         // The swap slides decay once a drawn frame, by 0.7 each 1/60 s.
@@ -2820,6 +2842,7 @@ impl RackPanel {
         });
         if !down || cancel {
             self.drag = None;
+            crate::haptics::play(ui.ctx(), crate::haptics::Kind::Confirm);
             return;
         }
         // The frame that confirms the hold has no held rect yet.
@@ -2845,6 +2868,8 @@ impl RackPanel {
         };
         if self.act(rack, drag.id, action) == Outcome::ChainChanged {
             actions.replace_song = true;
+            // It slips past its neighbour.
+            crate::haptics::play(ui.ctx(), crate::haptics::Kind::Detent);
         }
         // Held, every card is 1.5 U: the new layout is this pass's, slot for slot.
         let Some(i) = rack.index_of(drag.id) else {
@@ -4581,25 +4606,6 @@ fn preset_width(text: f32, u: f32) -> f32 {
     (text / u + 0.4).min(4.5)
 }
 
-/// The ▶ (`next`) or ◀ in its cell beside the preset button, pointing away from it: 0.175 U wide
-/// and 0.35 U tall, from 0.175 U past the button's edge, which is L for the ▶ cell and R for the ◀ cell; cy is the
-/// cell's centre line. Both clockwise on screen. `cell` and `u` in the same unit.
-fn step_triangle(cell: Rect, u: f32, next: bool) -> [Pos2; 3] {
-    let (x, d) = if next {
-        (cell.left(), 1.0)
-    } else {
-        (cell.right(), -1.0)
-    };
-    let (base, cy) = (x + d * 0.175 * u, cell.center().y);
-    let (top, bottom) = (pos2(base, cy - 0.175 * u), pos2(base, cy + 0.175 * u));
-    let tip = pos2(x + d * 0.35 * u, cy);
-    if next {
-        [top, bottom, tip]
-    } else {
-        [bottom, top, tip]
-    }
-}
-
 /// The preset's window: a display with the arrows that step through them in it, in the channel's `ink`.
 fn preset_window(ui: &Ui, cx: &UiCtx, at: [Rect; 3], ink: Color32) {
     use widgets::gear;
@@ -4622,8 +4628,8 @@ fn text_width(ui: &Ui, text: &str, font: FontId) -> f32 {
         .x
 }
 
-/// The preset button: the name left-aligned 0.2 U in, 10 pt, truncated with an end ellipsis, ending 0.2 U in (its ▶ is
-/// the ▶ cell's, [`step_triangle`]).
+/// The preset button: the name left-aligned 0.2 U in, 10 pt, truncated with an end ellipsis, ending 0.2 U in (its arrows
+/// are the window's, [`preset_window`]).
 fn preset_button(ui: &Ui, cx: &UiCtx, rect: Rect, name: &str, color: Color32) {
     let m = cx.m;
     let text = Rect::from_x_y_ranges(

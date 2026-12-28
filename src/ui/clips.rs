@@ -4054,6 +4054,10 @@ pub(crate) struct FloatingRow {
     had: bool,
     /// When the row last showed from hidden (input time): its pop-in.
     shown_at: f64,
+    /// It lies over the track heads and waits for them: its id, whether it showed before, its labels.
+    late: Option<(&'static str, bool, Vec<String>)>,
+    /// What was tapped on it there.
+    tapped: Option<(usize, Pos2)>,
 }
 
 impl FloatingRow {
@@ -4186,22 +4190,27 @@ impl FloatingRow {
         }
         let was = self.drawn.is_some();
         self.drawn = (self.anchor.zip(sel))
-            .filter(|_| !(over && self.covered))
             .and_then(|(finger, sel)| place_row(&sel, finger, room, size, margin, px));
         let row = self.drawn?;
         if over {
-            return egui::Area::new(Id::new((id, "over heads")))
-                .order(egui::Order::Middle)
-                .fixed_pos(row.min)
-                .constrain(false)
-                .fade_in(false)
-                .show(ui.ctx(), |ui| {
-                    ui.allocate_exact_size(row.size(), Sense::hover());
-                    self.paint(ui, id, row, was, labels, cx)
-                })
-                .inner;
+            // The heads are drawn after the clips: it waits for them ([`Self::over_heads`]), on the song's own level, under
+            // every editor and panel (owner, 28.12.).
+            self.late = Some((id, was, labels.iter().map(|&l| l.to_owned()).collect()));
+            return self.tapped.take();
         }
         self.paint(ui, id, row, was, labels, cx)
+    }
+
+    /// Draws the row that waits to lie over the track heads. What is tapped on it the next [`Self::show`] tells.
+    pub(crate) fn over_heads(&mut self, ui: &mut egui::Ui, cx: &UiCtx) {
+        let Some(((id, was, labels), row)) = self.late.take().zip(self.drawn) else {
+            return;
+        };
+        let labels: Vec<&str> = labels.iter().map(String::as_str).collect();
+        self.tapped = self.paint(ui, id, row, was, &labels, cx);
+        if self.tapped.is_some() {
+            ui.ctx().request_repaint();
+        }
     }
 
     /// The row's card and keys in `row`; it showed in the last frame (`was`). As [`Self::show`].

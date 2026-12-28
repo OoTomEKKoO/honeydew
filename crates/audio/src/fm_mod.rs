@@ -115,6 +115,8 @@ pub(crate) const MIXED_KEY: i16 = 1000;
 pub enum Modulator {
     Wave(Box<WavetableOsc>),
     Other(Box<OtherModulator>),
+    /// The MOD bar's own ([`crate::fm_tone`]), voice for voice too.
+    Tone(Box<crate::fm_tone::FmTone>),
 }
 
 /// A modulator that is not a Wavetable Osc: the instrument, whether its Enable is on, and the block it renders to.
@@ -147,6 +149,7 @@ impl Modulator {
         let mut keys = [-1_i16; crate::wavetable_osc::MAX_VOICES];
         match self {
             Self::Wave(osc) => return osc.render_modulator(left, right, buf, gain),
+            Self::Tone(tone) => return tone.render(left.len().min(right.len()), buf),
             Self::Other(o) => {
                 let n = left.len().min(right.len()).min(FM_CHUNK).min(buf.len());
                 if !o.enabled || n == 0 {
@@ -176,6 +179,7 @@ impl Modulator {
     /// The modulator as a plain instrument: its voices mixed into `left` and `right`, as a rack would hear it.
     fn render_plain(&mut self, left: &mut [f32], right: &mut [f32], context: ProcessContext) {
         match self {
+            Self::Tone(_) => {}
             Self::Wave(osc) => {
                 if osc.is_enabled() {
                     osc.process(left, right, context);
@@ -192,6 +196,7 @@ impl Modulator {
     fn set_parameter(&mut self, index: usize, value: f32) {
         match self {
             Self::Wave(osc) => osc.set_parameter(index, value),
+            Self::Tone(tone) => tone.set_parameter(index, value),
             Self::Other(o) => {
                 // Enable (param 0) gates the render here: the Mod's module never runs the modulator itself.
                 if index == 0 {
@@ -202,8 +207,9 @@ impl Modulator {
         }
     }
 
-    fn instrument(&mut self) -> &mut dyn Instrument {
+    pub(crate) fn instrument(&mut self) -> &mut dyn Instrument {
         match self {
+            Self::Tone(tone) => &mut **tone,
             Self::Wave(osc) => &mut **osc,
             Self::Other(o) => &mut *o.instrument,
         }
@@ -287,7 +293,7 @@ impl FmLink {
         true
     }
 
-    fn set(&self, index: usize, value: f32) {
+    pub(crate) fn set(&self, index: usize, value: f32) {
         if let Some(slot) = self.settings.get(index) {
             slot.store(value.to_bits(), Ordering::Relaxed);
         }

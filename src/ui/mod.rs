@@ -11,8 +11,6 @@ pub mod buttons;
 pub(crate) mod capture;
 pub mod clips;
 pub(crate) mod contrast;
-#[cfg(test)]
-pub(crate) mod draft10;
 pub mod drum_grid;
 pub mod drums;
 pub mod graph_lane;
@@ -25,6 +23,7 @@ pub mod main_menu;
 pub mod main_screen;
 pub mod mixer;
 pub(crate) mod mod_bar;
+mod mod_window;
 pub mod modules_browser;
 pub mod navigator;
 pub mod piano_roll;

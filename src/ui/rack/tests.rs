@@ -1499,23 +1499,6 @@ fn the_header_row_follows_section_3_3() {
     assert_eq!(preset_width(150.0, 100.0), 1.9);
     assert_eq!(preset_width(400.0, 100.0), 4.4);
     assert_eq!(preset_width(900.0, 100.0), 4.5);
-    // The ▶ (0.175 U wide, 0.35 U tall), 0.175 U past the button's edge: ▶ in its cell, ◀ mirrored.
-    assert_eq!(
-        step_triangle(next, 100.0, true),
-        [
-            pos2(1617.5, 137.5),
-            pos2(1617.5, 172.5),
-            pos2(1635.0, 155.0)
-        ]
-    );
-    assert_eq!(
-        step_triangle(previous, 100.0, false),
-        [
-            pos2(1382.5, 172.5),
-            pos2(1382.5, 137.5),
-            pos2(1365.0, 155.0)
-        ]
-    );
 }
 
 #[test]
@@ -1651,20 +1634,6 @@ impl Rig {
             .unwrap()
     }
 
-    /// Whether a filled triangle with these corners (within 0.01) was painted.
-    fn triangle_drawn(&self, corners: [Pos2; 3]) -> bool {
-        self.shapes.iter().any(|c| match &c.shape {
-            egui::Shape::Path(p) => {
-                p.points.len() == 3
-                    // Whichever corner it starts with.
-                    && corners
-                        .iter()
-                        .all(|c| p.points.iter().any(|p| (*p - *c).length() < 0.01))
-            }
-            _ => false,
-        })
-    }
-
     /// Presses `pos` with a finger and holds it still for a second.
     fn long_touch(&mut self, pos: Pos2) {
         use egui::{TouchDeviceId, TouchId, TouchPhase};
@@ -1705,7 +1674,7 @@ fn a_new_synth_channel_shows_its_instrument_card() {
     assert_eq!(rig.font_size("DW Sampler"), m.font_id_pt(11.0).size);
     let cell = rig.cells(0, 0.0)[2];
     assert!((name.left() - cell.left()).abs() <= 1.0, "{name:?}");
-    // The preset button left of the ▶ cell (#98): `Default` 10 pt, inside it; the ▶ 0.175 U past it.
+    // The preset button left of the ▶ cell (#98): `Default` 10 pt, inside it; its arrow in the cell right of it.
     let preset = rig.text("Default");
     assert_eq!(rig.font_size("Default"), m.font_id(FontSize::Pt10).size);
     // The module's name goes first: the button has what it leaves.
@@ -1713,7 +1682,12 @@ fn a_new_synth_channel_shows_its_instrument_card() {
     let width = (preset_width(preset.width(), U) + 0.35).min(left.max(2.4));
     let cells = header_row(card, U, width, true, false, true);
     assert!(cells[3].expand(1.0).contains_rect(preset), "{preset:?}");
-    assert!(rig.triangle_drawn(step_triangle(cells[7], U, true)));
+    let next = cells[7].expand(1.0);
+    let arrow = |c: &egui::epaint::ClippedShape| {
+        let r = c.shape.visual_bounding_rect();
+        !matches!(c.shape, egui::Shape::Text(_)) && next.contains_rect(r) && r.height() > 4.0
+    };
+    assert!(rig.shapes.iter().any(arrow));
     // The body is the DW Sampler panel in the module area, its own tab strip on top; the card draws no strip and no
     // placeholder.
     let area = content_rect(card, BLOCK, U);
@@ -4025,29 +3999,29 @@ fn a_release_moves_the_offset_back_by_the_held_cards_shift_when_it_lands_out_of_
 }
 
 #[test]
-fn the_held_card_has_a_card_gap_wide_channel_coloured_outline_outside_it_until_release() {
+fn the_held_card_throws_a_shadow_and_has_no_outline() {
     let mut rig = Rig::new(&[6, 11, 15]);
-    let ink = channel_color(rig.channel.hue, &theme_by_id(0)).to_color32();
-    let outlines = |rig: &Rig| -> Vec<Rect> {
+    // What lies round the card in half-clear black.
+    let shadow = |rig: &Rig| -> usize {
+        let card = rig.shown()[1];
         (rig.shapes.iter())
-            .filter_map(|c| match &c.shape {
-                egui::Shape::Rect(r)
-                    if r.stroke == Stroke::new(11.0_f32, ink)
-                        && r.stroke_kind == StrokeKind::Outside =>
-                {
-                    Some(r.rect)
+            .filter(|c| match &c.shape {
+                egui::Shape::Rect(r) => {
+                    r.fill == Color32::from_black_alpha(34)
+                        && r.rect.width() > card.width()
+                        && r.rect.y_range().contains(card.center().y)
                 }
-                _ => None,
+                _ => false,
             })
-            .collect()
+            .count()
     };
-    assert_eq!(outlines(&rig), []);
+    assert_eq!(shadow(&rig), 0);
     let at = rig.grab(1);
-    rig.frame(vec![]);
-    assert_eq!(outlines(&rig), [rig.shown()[1]]);
+    (0..20).for_each(|_| rig.frame(vec![]));
+    assert_eq!(shadow(&rig), 7);
     rig.button(at, false);
     rig.frame(vec![]);
-    assert_eq!(outlines(&rig), []);
+    assert_eq!(shadow(&rig), 0);
 }
 
 #[test]

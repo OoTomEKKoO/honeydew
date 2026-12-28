@@ -698,7 +698,7 @@ fn context_menu(
     // The MOD bar is the rack's.
     if links && ui.data(|d| d.get_temp::<u64>(in_rack())) == Some(ui.ctx().cumulative_frame_nr()) {
         let (id, row) = (MenuAction::Pick(CtrlAction::Moved), items.len());
-        items.push(PopupItem::new(id, 0, row, "What moves it…"));
+        items.push(PopupItem::new(id, 0, row, "Modulators…"));
     }
     // The control's help sentence on top of the menu, a few short header rows (a popup does not wrap).
     let help = ui

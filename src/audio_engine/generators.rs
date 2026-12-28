@@ -11,12 +11,14 @@ use crate::flm::sf2d::Sf2d;
 use crate::panels::cstm::settings_from_cstm;
 use crate::params::{Role, module_spec};
 use crate::sample_cache::SampleCache;
+use crate::song::mods::{ModKind, ModSource};
 use crate::song::plugin::PLUGIN_INSTRUMENT;
 use crate::song::{Channel, ModuleInstance, TimeSig};
 use honeydew_audio::dw_sampler::{DwSampler, DwZone};
 use honeydew_audio::dwp::Cstm;
 use honeydew_audio::fm_carrier::FmCarrier;
 use honeydew_audio::fm_mod::{FmLink, FmMod, FmPre, Modulator, SharedOsc};
+use honeydew_audio::fm_tone;
 use honeydew_audio::gmsynth::{self, GmSynth};
 use honeydew_audio::instrument::{Instrument, InstrumentModule};
 use honeydew_audio::minisynth::MiniSynth;
@@ -199,7 +201,82 @@ fn fm_chains(
         chains.origin.extend(ids.map(|id| (id, origin)));
         chains.links.insert(ids[1], (link, ids[0]));
     }
+    // The MOD bar's FM: one tone for an instrument no FM Mod has ([`fm_tone`]).
+    for source in &channel.file.mods {
+        let at = fm_carrier(channel, source)
+            .filter(|_| source.kind == ModKind::Fm && source.on)
+            .and_then(|id| modules.iter().position(|m| m.instance_id == id))
+            .filter(|&at| !used[at]);
+        let Some(at) = at else { continue };
+        let link = fm_tone::FmToneModule::link(sample_rate, max_block);
+        let mut hash = DefaultHasher::new();
+        modules[at].type_id.hash(&mut hash);
+        let carrier: Option<Box<dyn Instrument>> = match modules[at].type_id {
+            WAVETABLE_OSC => Some(Box::new(
+                wavetable_osc(modules[at], sample_rate, &mut hash).with_fm(link.clone()),
+            )),
+            _ => instrument(
+                channel,
+                modules[at],
+                sample_rate,
+                samples,
+                time_sig,
+                &mut hash,
+            )
+            .map(|inner| {
+                Box::new(FmCarrier::new(inner, link.clone(), sample_rate, max_block))
+                    as Box<dyn Instrument>
+            }),
+        };
+        let Some(carrier) = carrier else { continue };
+        used[at] = true;
+        let id = crate::song::mods::instance(source.id);
+        (id, modules[at].instance_id).hash(&mut hash);
+        let origin = hash.finish();
+        chains.built.insert(modules[at].instance_id, carrier);
+        chains.origin.insert(modules[at].instance_id, origin);
+        chains.tones.push((id, origin, link));
+    }
     chains
+}
+
+/// The module the FM source `source` of `channel` bends, by its instance id: the one it names, else the first instrument that
+/// can be bent.
+pub(crate) fn fm_carrier(channel: &Channel, source: &ModSource) -> Option<i32> {
+    let all = fm_carriers(channel);
+    (all.iter().copied())
+        .find(|&id| Some(id) == source.into)
+        .or_else(|| all.first().copied())
+}
+
+/// The instruments of `channel` that an FM source can bend.
+pub(crate) fn fm_carriers(channel: &Channel) -> Vec<i32> {
+    (channel.rack.modules.iter())
+        .filter(|m| {
+            module_spec(m.type_id).is_some_and(|s| s.role == Role::Instrument)
+                && m.type_id != honeydew_audio::fm_mod::FM_MOD
+                && m.type_id != PLUGIN_INSTRUMENT
+                && !crate::song::plugin::is_plugin(m.type_id)
+        })
+        .map(|m| m.instance_id)
+        .collect()
+}
+
+/// The params of an FM source's module ([`fm_tone`]).
+pub(super) fn fm_values(s: &ModSource) -> [f32; fm_tone::PARAMS] {
+    use crate::song::mods::{PLAYS, SHAPE, SNAP, fm_param};
+    let mut all = [0.0; fm_tone::PARAMS];
+    all[0] = f32::from(u8::from(s.on));
+    for (k, &v) in s.params.iter().enumerate() {
+        if let Some(at) = fm_param(k) {
+            all[at] = v;
+        }
+    }
+    let pick = |k: usize, n: usize| (f32::from(s.picks[k]) / (n - 1) as f32).min(1.0);
+    all[fm_tone::WAVE] = pick(SHAPE, fm_tone::WAVES.len());
+    all[fm_tone::MULTIPLIER] = pick(PLAYS, honeydew_audio::fm_mod::MULTIPLIER_ITEMS.len());
+    all[fm_tone::ALIAS] = pick(SNAP, honeydew_audio::fm_mod::ALIAS_ITEMS.len());
+    all
 }
 
 /// What [`fm_chains`] built: the chains' modules by instance id, the hash each chain adds to its modules' origins, and
@@ -209,6 +286,8 @@ struct FmChains {
     built: HashMap<i32, Box<dyn Instrument>>,
     origin: HashMap<i32, u64>,
     links: HashMap<i32, (Arc<FmLink>, i32)>,
+    /// The MOD bar's FM: the pretended module's instance id, its origin and its link.
+    tones: Vec<(i32, u64, Arc<FmLink>)>,
 }
 
 /// The DW Sampler with its `CSTM`'s zones ([`sampler_zones`]).
@@ -298,6 +377,7 @@ pub(super) fn build(
         built: mut chained,
         origin: chain_origin,
         links,
+        tones,
     } = fm_chains(
         channel,
         &instruments,
@@ -306,39 +386,44 @@ pub(super) fn build(
         samples,
         time_sig,
     );
-    instruments
-        .into_iter()
-        .filter_map(|module| {
-            let mut origin = DefaultHasher::new();
-            module.type_id.hash(&mut origin);
-            chain_origin.get(&module.instance_id).hash(&mut origin);
-            let built = match chained.remove(&module.instance_id) {
-                Some(instrument) => Some(instrument),
-                None => instrument(channel, module, sample_rate, samples, time_sig, &mut origin),
-            };
-            let Some(mut instrument) = built else {
-                // A plugin that is not running is reported by the host.
-                if !crate::song::plugin::is_plugin(module.type_id) {
-                    log_silent(module.type_id);
-                }
-                return None;
-            };
-            instrument.set_tempo_bpm(tempo_bpm);
-            let mut wrapped = InstrumentModule::new(instrument, max_block);
-            wrapped.origin = origin.finish();
-            // `ADD1`: the reader keeps low ≤ high and low ≥ 0; a negative high hears nothing.
-            let (low, high) = (module.file.key_low, module.file.key_high);
-            wrapped.keys = (low.max(0) as u8, high.max(0) as u8);
-            // An FM Mod runs the effects between its modulator and itself on the modulator's signal; the engine
-            // sets which they are once the rack's effects are counted.
-            wrapped.fm_pre = links.get(&module.instance_id).map(|(link, source)| FmPre {
-                link: link.clone(),
-                source: *source,
-                effects: 0..0,
-            });
-            Some((module.instance_id, wrapped))
-        })
-        .collect()
+    // The tones hear the notes before what they bend plays them.
+    let tones = tones.into_iter().map(|(id, origin, link)| {
+        let tone = Box::new(fm_tone::FmToneModule(link));
+        let mut wrapped = InstrumentModule::new(tone, max_block);
+        wrapped.origin = origin;
+        (id, wrapped)
+    });
+    let own = instruments.into_iter().filter_map(|module| {
+        let mut origin = DefaultHasher::new();
+        module.type_id.hash(&mut origin);
+        chain_origin.get(&module.instance_id).hash(&mut origin);
+        let built = match chained.remove(&module.instance_id) {
+            Some(instrument) => Some(instrument),
+            None => instrument(channel, module, sample_rate, samples, time_sig, &mut origin),
+        };
+        let Some(mut instrument) = built else {
+            // A plugin that is not running is reported by the host.
+            if !crate::song::plugin::is_plugin(module.type_id) {
+                log_silent(module.type_id);
+            }
+            return None;
+        };
+        instrument.set_tempo_bpm(tempo_bpm);
+        let mut wrapped = InstrumentModule::new(instrument, max_block);
+        wrapped.origin = origin.finish();
+        // `ADD1`: the reader keeps low ≤ high and low ≥ 0; a negative high hears nothing.
+        let (low, high) = (module.file.key_low, module.file.key_high);
+        wrapped.keys = (low.max(0) as u8, high.max(0) as u8);
+        // An FM Mod runs the effects between its modulator and itself on the modulator's signal; the engine
+        // sets which they are once the rack's effects are counted.
+        wrapped.fm_pre = links.get(&module.instance_id).map(|(link, source)| FmPre {
+            link: link.clone(),
+            source: *source,
+            effects: 0..0,
+        });
+        Some((module.instance_id, wrapped))
+    });
+    tones.chain(own).collect()
 }
 
 /// Logs a silent instrument type the first time this process meets it. Instrument type ids are below 64.

@@ -1,7 +1,7 @@
 //! ROUNDS (owner, 28.12.): what was played over the running clip, pass by pass, kept without recording it. The page in the
 //! lower block of the note and the drum editor shows the last passes in four wells. A tap on one lets it be heard with the
-//! clip and shows its notes pale in the grid; nothing is written until `KEEP` (it takes the place of the clip's notes) or
-//! `ON TOP` (it goes with them); `LET GO` drops it. The app plays and writes (`app/rounds.rs`); the two talk through the
+//! clip and shows its notes pale in the grid; nothing is written until `REPLACE` (it takes the place of the clip's notes) or
+//! `ADD` (it goes with them); `LET GO` drops it. The app plays and writes (`app/rounds.rs`); the two talk through the
 //! [`Context`]'s data, as the page is deep inside three editors.
 
 use std::sync::Arc;
@@ -187,7 +187,7 @@ pub(crate) fn page(ui: &mut Ui, cx: &UiCtx, page: Rect, ink: Color32) {
         }
     }
     let none = !shelf.rounds.iter().any(|r| !r.now);
-    let row = ["LET GO", "ON TOP", "KEEP"].map(|name| Key {
+    let row = ["LET GO", "ADD", "REPLACE"].map(|name| Key {
         disabled: none,
         ..Key::new(name)
     });

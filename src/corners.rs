@@ -1,4 +1,5 @@
-//! The phone's rounded screen corners: how far a key in a corner stands in, so that the glass never cuts it.
+//! The phone's rounded screen corners: what lies in one is rounded with it ([`round`]), as if the housing were the phone's
+//! own (owner, 28.12.), or, with that off in the settings, stands in so that the glass never cuts it ([`fit`]).
 //!
 //! The Activity tells the radii ([`set`]) with every change of the window; everywhere else they are 0 and nothing moves.
 
@@ -19,8 +20,58 @@ pub(crate) fn set(radii: [u32; 4]) {
     }
 }
 
+thread_local! {
+    /// The window and its corners' radii in points (top left, on clockwise) while what lies in them is rounded with them.
+    static ROUNDED: std::cell::Cell<Option<(Rect, [f32; 4])>> = const { std::cell::Cell::new(None) };
+}
+
+#[cfg_attr(test, allow(dead_code))]
+/// Starts a frame on the window `screen`: whether the setting to round with the screen is `on`.
+pub(crate) fn begin(screen: Rect, ppp: f32, on: bool) {
+    let radii = (RADII.each_ref()).map(|r| r.load(Ordering::Relaxed) as f32 / ppp);
+    ROUNDED.set((on && radii.iter().any(|r| *r > 0.0)).then_some((screen, radii)));
+}
+
+/// [`begin`] with corners of `radius` points, for a test's picture.
+#[cfg(test)]
+pub(crate) fn round_all(screen: Rect, radius: f32) {
+    ROUNDED.set(Some((screen, [radius; 4])));
+}
+
+/// The radii of the corners of `rect` (top left, on clockwise), drawn with `radius`: one that lies in a corner of the
+/// screen runs along with it, as far inside it as the rect stands from the edges.
+pub(crate) fn round(rect: Rect, radius: f32) -> [f32; 4] {
+    let Some((screen, radii)) = ROUNDED.get() else {
+        return [radius; 4];
+    };
+    let ends = |r: Rect| {
+        [
+            r.left_top(),
+            r.right_top(),
+            r.right_bottom(),
+            r.left_bottom(),
+        ]
+    };
+    let (own, outer) = (ends(rect), ends(screen));
+    std::array::from_fn(|i| {
+        let d = (own[i] - outer[i]).abs();
+        // Half of a small key at most, so that it keeps its shape.
+        let most = 0.5 * rect.width().min(rect.height());
+        (radii[i] - d.x.max(d.y)).min(most).max(radius)
+    })
+}
+
+/// [`round`] as egui takes it.
+pub(crate) fn soft(rect: Rect, radius: f32) -> eframe::egui::CornerRadius {
+    let [nw, ne, se, sw] = round(rect, radius).map(|r| r.round().clamp(0.0, 255.0) as u8);
+    eframe::egui::CornerRadius { nw, ne, sw, se }
+}
+
 /// `rect` on the window `screen`, moved in from every rounded corner that would cut it.
 pub(crate) fn fit(rect: Rect, screen: Rect, m: &Metrics) -> Rect {
+    if ROUNDED.get().is_some() {
+        return rect;
+    }
     let radii = RADII
         .each_ref()
         .map(|r| r.load(Ordering::Relaxed) as f32 / m.ppp());
@@ -36,7 +87,9 @@ pub(crate) fn side_inset(upper: bool, off: f32, round: f32, m: &Metrics) -> f32 
         .into_iter()
         .max()
         .unwrap_or(0);
-    inset_at(radius as f32 / m.ppp(), off, round)
+    // Rounded with the screen it needs only a little air.
+    let share = if ROUNDED.get().is_some() { 0.4 } else { 1.0 };
+    share * inset_at(radius as f32 / m.ppp(), off, round)
 }
 
 /// [`side_inset`] for a corner of `radius` points: the strip's own rounding lies inside the screen's.
@@ -86,6 +139,18 @@ fn fit_to(rect: Rect, screen: Rect, radii: [f32; 4], air: f32) -> Rect {
 mod tests {
     use super::*;
     use eframe::egui::vec2;
+
+    /// Only the corner that lies in the screen's is rounded with it, inside its curve.
+    #[test]
+    fn a_plate_in_the_screens_corner_is_rounded_with_it() {
+        let screen = Rect::from_min_size(Pos2::ZERO, vec2(400.0, 800.0));
+        let pad = Rect::from_min_max(pos2(300.0, 700.0), pos2(394.0, 792.0));
+        assert_eq!(round(pad, 5.0), [5.0; 4]);
+        round_all(screen, 40.0);
+        assert_eq!(round(pad, 5.0), [5.0, 5.0, 32.0, 5.0]);
+        assert_eq!(round(pad.translate(vec2(-100.0, 0.0)), 5.0), [5.0; 4]);
+        ROUNDED.set(None);
+    }
 
     /// A strip near the edge starts further in, one that is clear of the curve does not.
     #[test]

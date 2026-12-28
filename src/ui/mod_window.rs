@@ -1,0 +1,616 @@
+//! The windows of the MOD bar's sources ([`super::mod_bar`]): each shows the signal as it goes out, with what its knobs do to
+//! it, and where in it the song or the key is. An MSEG is drawn in its own.
+
+use std::f32::consts::TAU;
+use std::sync::Arc;
+
+use eframe::egui::{
+    Color32, Context, Id, Painter, Pos2, Rect, Sense, Shape, Stroke, Ui, pos2, vec2,
+};
+
+use super::mod_bar::{Did, LEFT, MID, text};
+use crate::song::mods::{
+    self, BEND, FM_AMOUNT, FM_FEEDBACK, FM_RATIO, MAX_NODES, ModKind, ModSource, PLAYS, SMOOTH,
+    SNAP, SNAPS, SWINGS,
+};
+use crate::theme::Tint;
+use crate::ui::UiCtx;
+use crate::ui::widgets::gear;
+
+/// How many seconds FOLLOW shows.
+const HEARD_S: f64 = 4.0;
+
+/// What a source puts out now: its signal, and where in its cycles.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Now {
+    pub signal: f32,
+    pub place: Option<f32>,
+}
+
+/// What FOLLOW heard and made of it, by the time.
+type Heard = Vec<(f64, [f32; 2])>;
+
+/// What a finger holds in an MSEG's window.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Grab {
+    Node(usize),
+    Bend(usize),
+    Hold(usize),
+    /// Pressed beside them all, at this place: it draws once it moves, else it sets a point.
+    Free([f32; 2]),
+    /// It draws: the last place.
+    Draws([f32; 2]),
+}
+
+/// A place in a window by the share of it that a point is at.
+fn at(r: Rect, x: f32, v: f32) -> Pos2 {
+    pos2(
+        r.left() + x * r.width(),
+        r.bottom() - v.clamp(0.0, 1.0) * r.height(),
+    )
+}
+
+/// The line through `all`, from the left edge to the right one.
+fn line(painter: &Painter, cx: &UiCtx, r: Rect, all: &[f32], ink: Color32, width: f32) {
+    let last = (all.len().max(2) - 1) as f32;
+    let points = all.iter().enumerate();
+    let points = points.map(|(k, &v)| at(r, k as f32 / last, v)).collect();
+    painter.add(gear::wire(points, width * cx.m.t(), ink));
+}
+
+/// Fine bars from the line `all` to its rest `floor`.
+fn bars(painter: &Painter, cx: &UiCtx, r: Rect, all: &[f32], floor: f32, ink: Color32) {
+    let step = cx.m.u(gear::WAVE_STEP);
+    let n = ((r.width() / step) as usize).max(1);
+    for q in 0..n {
+        let x = (q as f32 + 0.5) / n as f32;
+        let v = all[((x * all.len() as f32) as usize).min(all.len() - 1)];
+        let (a, b) = (at(r, x, v), at(r, x, floor));
+        let ys = a.y.min(b.y)..=a.y.max(b.y);
+        let bar = Rect::from_x_y_ranges(a.x - 0.3 * step..=a.x + 0.3 * step, ys);
+        painter.rect_filled(bar, 0.0, ink);
+    }
+}
+
+fn fine(cx: &UiCtx, r: Rect) -> usize {
+    (r.width() / (0.5 * cx.m.t()).max(0.5)).clamp(48.0, 400.0) as usize
+}
+
+/// The cycle a picture begins with, and the place `now` is at in it. Only what never repeats goes on page by page.
+fn page(s: &ModSource, now: Option<Now>) -> (f64, Option<f32>) {
+    let cycles = s.shown_cycles();
+    let Some(place) = now.and_then(|n| n.place).map(f64::from) else {
+        return (0.0, None);
+    };
+    let first = (place / cycles).floor() * cycles;
+    let x = ((place - first) / cycles) as f32;
+    (
+        if s.kind == ModKind::Random {
+            first
+        } else {
+            0.0
+        },
+        Some(x),
+    )
+}
+
+/// The signal of `s` over `r`, at `bpm`, as bars and a line; where it is `now` is a light on the line.
+pub(super) fn small(
+    painter: &Painter,
+    cx: &UiCtx,
+    r: Rect,
+    (s, bpm): (&ModSource, f64),
+    ink: Color32,
+    (now, id): (Option<Now>, Id),
+) {
+    let ink = if s.on { ink } else { ink.gamma_multiply(0.35) };
+    if s.kind == ModKind::Follow
+        && let Some(heard) = history(painter.ctx(), id)
+    {
+        let made: Vec<f32> = past(painter.ctx(), &heard, 60).map(|v| v[1]).collect();
+        bars(painter, cx, r, &made, 0.0, ink.gamma_multiply(0.3));
+        return line(painter, cx, r, &made, ink, 1.0);
+    }
+    let (from, x) = page(s, now);
+    let secs = (s.cycle() * 60.0 / bpm.max(1.0)) as f32;
+    let all = s.trace((from, s.shown_cycles()), secs, fine(cx, r).min(160));
+    bars(painter, cx, r, &all, floor(s), ink.gamma_multiply(0.3));
+    line(painter, cx, r, &all, ink, 1.0);
+    if let Some(p) = now.and_then(|n| place(s, &all, n, x)) {
+        let light = gear::mix(ink, Color32::WHITE, 0.6);
+        painter.circle_filled(at(r, p.x, p.y), cx.m.u(0.1), light);
+    }
+}
+
+fn floor(s: &ModSource) -> f32 {
+    if s.picks[SWINGS] == 0 { 0.5 } else { 0.0 }
+}
+
+/// Where on the line `all` the source is: always on it.
+fn place(s: &ModSource, all: &[f32], now: Now, x: Option<f32>) -> Option<Pos2> {
+    let last = all.len() - 1;
+    let on = |k: usize| pos2(k as f32 / last as f32, all[k]);
+    match s.kind {
+        ModKind::Fm | ModKind::Follow => None,
+        ModKind::Envelope => {
+            // The stage it is in, and there the height it has.
+            let (top, up) = s.stages();
+            let (a, b) = match now.place? {
+                0.0 => (0.0, top),
+                1.0 => (top, up),
+                _ => (up, 1.0),
+            };
+            let of = |x: f32| ((x * last as f32) as usize).min(last);
+            (of(a)..=of(b))
+                .min_by(|&p, &q| {
+                    f32::total_cmp(&(all[p] - now.signal).abs(), &(all[q] - now.signal).abs())
+                })
+                .map(on)
+        }
+        ModKind::Touch => Some(pos2(1.0, now.signal)),
+        _ => x.map(|x| on(((x * last as f32).round() as usize).min(last))),
+    }
+}
+
+fn history(ctx: &Context, id: Id) -> Option<Arc<Heard>> {
+    ctx.data(|d| d.get_temp::<Arc<Heard>>(id))
+        .filter(|h| h.len() > 1)
+}
+
+/// What FOLLOW hears now goes into its window ([`HEARD_S`]).
+pub(super) fn hears(ctx: &Context, id: Id, now: Option<Now>) {
+    let time = ctx.input(|i| i.time);
+    let Some(now) = now else { return };
+    let new = [now.place.unwrap_or(0.0), now.signal];
+    ctx.data_mut(|d| {
+        let all = d.get_temp_mut_or_default::<Arc<Heard>>(id);
+        let all = Arc::make_mut(all);
+        if all.last().is_none_or(|l| l.0 < time) {
+            all.push((time, new));
+        }
+        let old = all.partition_point(|h| h.0 < time - HEARD_S - 0.5);
+        // Not one by one: the rest moves up each time.
+        if old > 64 {
+            all.drain(..old);
+        }
+    });
+}
+
+/// `n` steps over the last [`HEARD_S`] seconds, now at the end.
+fn past<'a>(ctx: &Context, all: &'a Heard, n: usize) -> impl Iterator<Item = [f32; 2]> + 'a {
+    let time = ctx.input(|i| i.time);
+    (0..=n).map(move |k| {
+        let t = time - HEARD_S * (1.0 - k as f64 / n as f64);
+        let to = all.partition_point(|h| h.0 <= t);
+        // The loudest of what falls into the step: a hit is never missed.
+        let from = all.partition_point(|h| h.0 <= t - HEARD_S / n as f64);
+        (all[from.min(to.saturating_sub(1))..to].iter())
+            .map(|h| h.1)
+            .reduce(|a, b| [a[0].max(b[0]), a[1].max(b[1])])
+            .unwrap_or_default()
+    })
+}
+
+/// The light grid of a window: `n` parts, every fourth stronger.
+fn grid(painter: &Painter, cx: &UiCtx, r: Rect, n: usize) {
+    for q in 1..n {
+        let x = r.left() + r.width() * q as f32 / n as f32;
+        let line = Rect::from_x_y_ranges(x..=x + 0.5 * cx.m.t(), r.y_range());
+        let strong = if q % 4 == 0 { 0.16 } else { 0.06 };
+        painter.rect_filled(line, 0.0, gear::grid(cx, Color32::WHITE, strong));
+    }
+}
+
+/// The playhead: a line down the window and a grip on the curve.
+fn head(painter: &Painter, cx: &UiCtx, r: Rect, p: Pos2, ink: Color32) {
+    let (c, t) = (at(r, p.x, p.y), 0.5 * cx.m.t());
+    let line = Rect::from_x_y_ranges(c.x - t..=c.x + t, r.y_range());
+    painter.rect_filled(line, 0.0, Color32::from_white_alpha(110));
+    gear::grip(painter, cx, c, cx.m.u(0.24), Some(ink));
+}
+
+/// The signal of `s`, large, in `window`; `now`: what it puts out.
+pub(super) fn large(
+    ui: &Ui,
+    cx: &UiCtx,
+    window: Rect,
+    (s, bpm): (&ModSource, f64),
+    ink: Color32,
+    (now, heard): (Option<Now>, Id),
+) {
+    let m = cx.m;
+    let painter = ui
+        .painter()
+        .with_clip_rect(window.intersect(ui.clip_rect()));
+    let field = field(cx, window);
+    let ghost = gear::ink(cx, 0.28);
+    match s.kind {
+        ModKind::Fm => {
+            grid(&painter, cx, field, 8);
+            // The osc as a plain wave, and what the tone makes of it.
+            let n = fine(cx, field);
+            let ratio = honeydew_audio::fm_tone::RATIOS;
+            let ratio = ratio[(s.params[FM_RATIO] * 15.0).round() as usize % ratio.len()].1;
+            let deep = 1.6 * s.params[FM_AMOUNT] * f32::from(1_u8 << s.picks[PLAYS].min(3));
+            let mut last = 0.0;
+            let mut bent = Vec::with_capacity(n + 1);
+            for k in 0..=n {
+                let x = 2.0 * k as f32 / n as f32;
+                last = s.tone(ratio * x + 0.5 * s.params[FM_FEEDBACK] * last);
+                bent.push(0.5 + 0.42 * (TAU * (x + deep * last)).sin());
+            }
+            let plain: Vec<f32> = (0..=n)
+                .map(|k| 0.5 + 0.42 * (2.0 * TAU * k as f32 / n as f32).sin())
+                .collect();
+            line(&painter, cx, field, &plain, ghost, 0.8);
+            bars(&painter, cx, field, &bent, 0.5, ink.gamma_multiply(0.22));
+            line(&painter, cx, field, &bent, ink, 1.6);
+        }
+        ModKind::Follow => {
+            grid(&painter, cx, field, 8);
+            match history(ui.ctx(), heard) {
+                Some(all) => {
+                    let all: Vec<_> = past(ui.ctx(), &all, 160).collect();
+                    let (heard, made): (Vec<f32>, Vec<f32>) =
+                        all.iter().map(|v| (v[0], v[1])).unzip();
+                    // What it hears stands in the light of the glass, what it makes of it runs over it.
+                    bars(&painter, cx, field, &heard, 0.0, gear::ink(cx, 0.24));
+                    line(&painter, cx, field, &made, ink, 1.8);
+                    head(&painter, cx, field, pos2(1.0, made[made.len() - 1]), ink);
+                    ui.ctx().request_repaint();
+                }
+                None => {
+                    let words = "IT SHOWS WHAT IT HEARS WHILE YOU PLAY";
+                    text(&painter, cx, field, MID, words, 8, gear::ink(cx, 0.5));
+                }
+            }
+            let y = at(field, 0.0, mods::opens_at(s.params[BEND])).y;
+            if s.params[BEND] >= 0.01 {
+                let way = [pos2(field.left(), y), pos2(field.right(), y)];
+                let stroke = Stroke::new(0.7 * m.t(), gear::ink(cx, 0.6));
+                painter.extend(Shape::dashed_line(&way, stroke, m.u(0.14), m.u(0.12)));
+                // Over the line, or under it where there is no room.
+                let up = y - field.top() > m.u(0.6);
+                let by = if up { -m.u(0.52) } else { m.u(0.06) };
+                let word =
+                    Rect::from_min_size(pos2(field.left(), y + by), vec2(m.u(3.0), m.u(0.46)));
+                text(&painter, cx, word, LEFT, "OPENS AT", 6, gear::ink(cx, 0.85));
+            }
+        }
+        ModKind::Motion if s.steps.is_empty() => {
+            grid(&painter, cx, field, 8);
+            let words = "HOLD MOTION AND TURN A KNOB";
+            text(&painter, cx, field, MID, words, 9, gear::ink(cx, 0.6));
+        }
+        _ => {
+            let parts = match s.kind {
+                ModKind::Steps => s.steps.len().max(1),
+                ModKind::Curve => snap(s).max(8),
+                ModKind::Motion => (s.beats as usize).clamp(4, 64),
+                _ => 8,
+            };
+            grid(&painter, cx, field, parts);
+            let (from, x) = page(s, now);
+            let secs = (s.cycle() * 60.0 / bpm.max(1.0)) as f32;
+            let (span, n) = ((from, s.shown_cycles()), fine(cx, field));
+            let all = s.trace(span, secs, n);
+            if s.params[SMOOTH] > 0.02 && s.kind != ModKind::Envelope && s.kind != ModKind::Touch {
+                // What SMOOTH rounds.
+                let mut raw = s.clone();
+                raw.params[SMOOTH] = 0.0;
+                line(&painter, cx, field, &raw.trace(span, secs, n), ghost, 0.8);
+            }
+            bars(
+                &painter,
+                cx,
+                field,
+                &all,
+                floor(s),
+                ink.gamma_multiply(0.26),
+            );
+            line(&painter, cx, field, &all, ink, 1.8);
+            if let Some(p) = now.and_then(|n| place(s, &all, n, x)) {
+                head(&painter, cx, field, p, ink);
+                ui.ctx().request_repaint();
+            }
+        }
+    }
+}
+
+/// The part of a window a signal is drawn in.
+pub(super) fn field(cx: &UiCtx, window: Rect) -> Rect {
+    window.shrink2(vec2(cx.m.u(0.34), cx.m.u(0.42)))
+}
+
+fn snap(s: &ModSource) -> usize {
+    SNAPS[usize::from(s.picks[SNAP]).min(SNAPS.len() - 1)].1
+}
+
+/// The middle of the way from point `k` of an MSEG to the next, by which it is bent.
+fn bend_at(s: &ModSource, k: usize) -> [f32; 2] {
+    let x = 0.5 * (s.nodes[k][0] + s.nodes[k + 1][0]);
+    [x, mods::nodes(&s.nodes, x)]
+}
+
+/// The points of an MSEG over its picture, and the hand on them: a point is pulled, the way between two is bent by the ring
+/// on its middle, a tap sets a point, two take one away, and a pull across the glass draws.
+pub(super) fn mseg(
+    ui: &Ui,
+    cx: &UiCtx,
+    (id, window): (Id, Rect),
+    s: &mut ModSource,
+    ink: Color32,
+    grab: &mut Option<Grab>,
+) -> Did {
+    let m = cx.m;
+    let field = field(cx, window);
+    let r = ui.interact(window, id.with("draw"), Sense::click_and_drag());
+    let to = |p: Pos2| {
+        [
+            ((p.x - field.left()) / field.width()).clamp(0.0, 1.0),
+            ((field.bottom() - p.y) / field.height()).clamp(0.0, 1.0),
+        ]
+    };
+    let was = s.clone();
+    let hand = (r.interact_pointer_pos()).filter(|_| r.is_pointer_button_down_on());
+    let cells = snap(s);
+    let rounded = |x: f32| match cells {
+        0 => x,
+        n => (x * n as f32).round() / n as f32,
+    };
+    let holds = s.picks[PLAYS] == 1 && s.picks[mods::STARTS] == 1;
+    match hand {
+        Some(p) => {
+            let q = to(p);
+            if s.nodes.is_empty() {
+                // One that was drawn once becomes points at the first touch.
+                let n = s.steps.len().clamp(2, 33) - 1;
+                s.nodes = (0..=n)
+                    .map(|k| k as f32 / n as f32)
+                    .map(|x| [x, mods::curve(&s.steps, x.min(0.9999)), 0.5])
+                    .collect();
+            }
+            let near = |x: f32, v: f32| at(field, x, v).distance(p);
+            let held = grab.get_or_insert_with(|| {
+                let reach = m.u(0.75);
+                let nodes = s.nodes.iter().enumerate();
+                let node = nodes
+                    .map(|(k, n)| (near(n[0], n[1]), Grab::Node(k)))
+                    .min_by(|a, b| a.0.total_cmp(&b.0))
+                    .filter(|n| n.0 < reach);
+                let bend = (0..s.nodes.len() - 1)
+                    // Two close by one another have no room for it.
+                    .filter(|&k| (s.nodes[k + 1][0] - s.nodes[k][0]) * field.width() > m.u(1.2))
+                    .map(|k| (k, bend_at(s, k)))
+                    .map(|(k, b)| (near(b[0], b[1]), Grab::Bend(k)))
+                    .min_by(|a, b| a.0.total_cmp(&b.0))
+                    .filter(|n| n.0 < reach);
+                let strip = holds && p.y < field.top() - m.u(0.05);
+                let hold = usize::from((s.hold[1] - q[0]).abs() < (s.hold[0] - q[0]).abs());
+                match (strip, node, bend) {
+                    (true, ..) => Grab::Hold(hold),
+                    (_, Some(n), Some(b)) => {
+                        if n.0 <= b.0 {
+                            n.1
+                        } else {
+                            b.1
+                        }
+                    }
+                    (_, Some(n), _) => n.1,
+                    (_, _, Some(b)) => b.1,
+                    _ => Grab::Free(q),
+                }
+            });
+            let moved = ui.input(|i| i.pointer.delta() != eframe::egui::Vec2::ZERO);
+            match *held {
+                Grab::Node(k) if moved => {
+                    let last = s.nodes.len() - 1;
+                    if k > 0 && k < last {
+                        let (a, b) = (s.nodes[k - 1][0] + 1e-3, s.nodes[k + 1][0] - 1e-3);
+                        s.nodes[k][0] = rounded(q[0]).clamp(a, b.max(a));
+                    }
+                    s.nodes[k][1] = q[1];
+                }
+                Grab::Bend(k) if moved => {
+                    let by = -ui.input(|i| i.pointer.delta().y) / field.height();
+                    // Up is up, whichever way it goes.
+                    let up = if s.nodes[k + 1][1] >= s.nodes[k][1] {
+                        1.0
+                    } else {
+                        -1.0
+                    };
+                    s.nodes[k][2] = (s.nodes[k][2] + up * by).clamp(0.0, 1.0);
+                }
+                Grab::Hold(k) if moved => {
+                    let x = rounded(q[0]);
+                    s.hold[k] = match k {
+                        0 => x.min(s.hold[1] - 0.02).max(0.0),
+                        _ => x.max(s.hold[0] + 0.02).min(1.0),
+                    };
+                }
+                Grab::Free(from) if near(from[0], from[1]) > m.u(0.4) => {
+                    *held = Grab::Draws(from);
+                }
+                Grab::Draws(from) if moved && (q[0] - from[0]).abs() >= 1.0 / 32.0 => {
+                    drawn(s, from, q);
+                    *held = Grab::Draws(q);
+                }
+                _ => {}
+            }
+            if *s != was {
+                crate::haptics::fine(ui.ctx());
+            }
+        }
+        None => {
+            let done = grab.take();
+            let on = |p: Pos2| {
+                (s.nodes.iter()).position(|n| at(field, n[0], n[1]).distance(p) < m.u(0.75))
+            };
+            // A point that was just set is not the first tap of two.
+            let fresh = id.with("fresh");
+            let now = ui.input(|i| i.time);
+            if let Some(Grab::Free(q)) = done {
+                if s.nodes.len() < MAX_NODES {
+                    let x = rounded(q[0]).clamp(1e-3, 1.0 - 1e-3);
+                    let k = s.nodes.partition_point(|n| n[0] < x);
+                    if s.nodes[k.min(s.nodes.len() - 1)][0] - x > 1e-3 {
+                        s.nodes.insert(k, [x, q[1], 0.5]);
+                        ui.data_mut(|d| d.insert_temp(fresh, now));
+                        crate::haptics::play(ui.ctx(), crate::haptics::Kind::On);
+                    }
+                }
+            } else if r.double_clicked()
+                && ui
+                    .data(|d| d.get_temp::<f64>(fresh))
+                    .is_none_or(|t| now - t > 0.6)
+                && let Some(k) = r.interact_pointer_pos().and_then(on)
+                && k > 0
+                && k < s.nodes.len() - 1
+            {
+                s.nodes.remove(k);
+                crate::haptics::play(ui.ctx(), crate::haptics::Kind::Off);
+            }
+        }
+    }
+    let painter = ui.painter();
+    if holds {
+        // The part that goes round while a key is held.
+        let y = window.top() + m.u(0.06)..=window.top() + m.u(0.3);
+        let x = |v: f32| field.left() + v * field.width();
+        let strip = Rect::from_x_y_ranges(x(s.hold[0])..=x(s.hold[1]), y);
+        painter.rect_filled(
+            strip,
+            m.u(0.08),
+            gear::hue(Tint::Ochre).gamma_multiply(0.45),
+        );
+        for v in s.hold {
+            let c = pos2(x(v), strip.center().y);
+            gear::cap(
+                painter,
+                cx,
+                Rect::from_center_size(c, vec2(m.u(0.28), m.u(0.42))),
+            );
+            let line = Rect::from_x_y_ranges(c.x..=c.x + 0.5 * m.t(), field.y_range());
+            painter.rect_filled(line, 0.0, gear::hue(Tint::Ochre).gamma_multiply(0.4));
+        }
+    }
+    for k in 0..s.nodes.len().saturating_sub(1) {
+        if (s.nodes[k + 1][0] - s.nodes[k][0]) * field.width() > m.u(1.2) {
+            let b = bend_at(s, k);
+            let c = at(field, b[0], b[1]);
+            painter.circle_filled(c, m.u(0.11), gear::shade(cx, -0.5));
+            painter.circle_stroke(c, m.u(0.11), Stroke::new(m.t(), ink));
+        }
+    }
+    for (k, n) in s.nodes.iter().enumerate() {
+        let size = if *grab == Some(Grab::Node(k)) {
+            0.3
+        } else {
+            0.22
+        };
+        gear::grip(painter, cx, at(field, n[0], n[1]), m.u(size), Some(ink));
+    }
+    match (
+        *s != was,
+        s.nodes.len() == was.nodes.len() && s.hold == was.hold,
+    ) {
+        (false, _) => Did::Nothing,
+        (_, true) => Did::Live,
+        // The engine learns of new points as the hand lets go.
+        _ => Did::Shaped,
+    }
+}
+
+/// A hand draws an MSEG from `from` to `to`: what was there gives way.
+fn drawn(s: &mut ModSource, from: [f32; 2], to: [f32; 2]) {
+    let (a, b) = if from[0] < to[0] {
+        (from, to)
+    } else {
+        (to, from)
+    };
+    let last = s.nodes.len() - 1;
+    let mut k = 0;
+    s.nodes.retain(|n| {
+        k += 1;
+        k == 1 || k == last + 1 || n[0] < a[0] || n[0] > b[0]
+    });
+    for q in [a, b] {
+        let x = (q[0] * 32.0).round() / 32.0;
+        let k = s.nodes.partition_point(|n| n[0] < x - 1e-3);
+        let full = s.nodes.len() >= MAX_NODES;
+        match s.nodes.get_mut(k).filter(|n| (n[0] - x).abs() <= 1e-3) {
+            Some(n) => (n[1], n[2]) = (q[1], 0.5),
+            None if !full && k > 0 => s.nodes.insert(k, [x, q[1], 0.5]),
+            None => {}
+        }
+    }
+}
+
+/// A move a motion takes, as it is made: over the whole row of the bar.
+pub(super) fn recording(
+    painter: &Painter,
+    cx: &UiCtx,
+    r: Rect,
+    (points, base): (&[(f64, f32)], f32),
+    bar: f64,
+) {
+    let m = cx.m;
+    gear::glass(painter, cx, r, m.u(0.12));
+    let field = r.shrink2(vec2(m.u(0.3), m.u(0.24)));
+    let red = super::sheet::DANGER;
+    let long = match (points.first(), points.last()) {
+        (Some(a), Some(b)) => b.0 - a.0,
+        _ => 0.0,
+    };
+    let word = field.with_max_y(field.top() + m.u(0.5));
+    let words = format!("RECORDING  {:.1} BARS", long / bar);
+    text(painter, cx, word, LEFT, &words, 7, red);
+    // Two bars at once, then as much as there is.
+    let wide = (2.0 * bar).max(long);
+    let Some(&(from, _)) = points.first() else {
+        return;
+    };
+    grid(
+        painter,
+        cx,
+        field,
+        ((wide / bar).ceil() as usize * 4).min(64),
+    );
+    let y = |v: f32| 0.5 + 0.5 * (v - base);
+    let step = (points.len() / 400).max(1);
+    let way: Vec<Pos2> = (points.iter().step_by(step).chain(points.last()))
+        .map(|p| at(field, ((p.0 - from) / wide) as f32, y(p.1)))
+        .collect();
+    let end = way[way.len() - 1];
+    painter.add(gear::wire(way, 1.6 * m.t(), gear::tint(cx, Tint::Ochre)));
+    gear::grip(painter, cx, end, m.u(0.22), Some(red));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_hand_draws_an_mseg_and_keeps_its_ends() {
+        let mut s = ModSource::new(ModKind::Curve, &[]);
+        for k in 0..32 {
+            let x = |k: i32| k as f32 / 32.0;
+            drawn(&mut s, [x(k), x(k)], [x(k + 1), x(k + 1)]);
+        }
+        assert!(s.nodes.len() <= 33);
+        assert!(s.nodes.is_sorted_by(|a, b| a[0] < b[0]), "{:?}", s.nodes);
+        assert_eq!((s.nodes[0][0], s.nodes[s.nodes.len() - 1][0]), (0.0, 1.0));
+        assert!((s.at(0.5) - 0.5).abs() < 0.02 && s.at(0.99) > 0.95);
+    }
+
+    #[test]
+    fn the_picture_is_as_smooth_as_the_signal() {
+        let mut s = ModSource::new(ModKind::Lfo, &[]);
+        s.picks[mods::SHAPE] = 4;
+        assert_eq!(s.trace((0.0, 2.0), 2.0, 200)[1..50], [1.0; 49]);
+        s.params[SMOOTH] = 0.5;
+        // 0.15 s against a half of a second: soon after the edge it has not come far, at the end it is nearly there.
+        let all = s.trace((0.0, 2.0), 2.0, 200);
+        assert!(all[2] < 0.4 && all[48] > 0.95 && all[53] > 0.5, "{all:?}");
+    }
+}

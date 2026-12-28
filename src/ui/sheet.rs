@@ -32,7 +32,7 @@ pub(crate) const WIDEST: f32 = 24.0;
 /// The most of the window a sheet takes; past that its rows scroll.
 const TALLEST: f32 = 0.86;
 /// How long it takes to slide in, in seconds, and how far a pull on its head closes it, in U.
-const RISE_S: f32 = 0.16;
+const RISE_S: f32 = 0.26;
 const PULL: f32 = 1.5;
 /// A list this long can be searched.
 const SEARCHED: usize = 25;
@@ -85,7 +85,7 @@ pub(crate) fn show(
     body_h: f32,
     body: impl FnOnce(&mut Ui, Rect) -> bool,
 ) -> bool {
-    stand(ctx, id, cx, (head, None), body_h, body)
+    stand(ctx, id, cx, (head, None, true), body_h, body)
 }
 
 /// [`show`] as a plate of the housing's metal: it comes up from behind the transport (`bottom`), and the song over it
@@ -98,7 +98,20 @@ pub(crate) fn plate(
     body_h: f32,
     body: impl FnOnce(&mut Ui, Rect) -> bool,
 ) -> bool {
-    stand(ctx, id, cx, (head, Some(bottom)), body_h, body)
+    stand(ctx, id, cx, (head, Some(bottom), true), body_h, body)
+}
+
+/// [`plate`] that the rest of the app goes on around (owner, 28.12.): a tap beside it is for what it hits, and the plate
+/// stays until its X, a pull or the back key closes it.
+pub(crate) fn beside(
+    ctx: &Context,
+    id: Id,
+    cx: &UiCtx,
+    (head, bottom): (Head, f32),
+    body_h: f32,
+    body: impl FnOnce(&mut Ui, Rect) -> bool,
+) -> bool {
+    stand(ctx, id, cx, (head, Some(bottom), false), body_h, body)
 }
 
 /// Where the app writes how often the user went to another view.
@@ -110,7 +123,7 @@ fn stand(
     ctx: &Context,
     id: Id,
     cx: &UiCtx,
-    (head, bottom): (Head, Option<f32>),
+    (head, bottom, alone): (Head, Option<f32>, bool),
     body_h: f32,
     body: impl FnOnce(&mut Ui, Rect) -> bool,
 ) -> bool {
@@ -126,12 +139,11 @@ fn stand(
         ctx.data_mut(|d| d.insert_temp(opened, now));
     }
     let left = ctx.data(|d| d.get_temp::<Option<u64>>(opened)) != Some(now);
-    let backdrop = popup::backdrop(ctx, id);
-    let mut close = left
-        || crate::ui::close_pressed(ctx)
-        || backdrop.clicked()
-        || backdrop.secondary_clicked()
-        || backdrop.middle_clicked();
+    let backdrop = alone.then(|| popup::backdrop(ctx, id));
+    let beside = backdrop
+        .as_ref()
+        .is_some_and(|b| b.clicked() || b.secondary_clicked() || b.middle_clicked());
+    let mut close = left || crate::ui::close_pressed(ctx) || beside;
     let head_h = match head.title {
         "" => 0.7,
         _ => HEAD,
@@ -142,7 +154,8 @@ fn stand(
     if rise < 1.0 {
         ctx.request_repaint();
     }
-    let rise = 1.0 - (1.0 - rise).powi(3);
+    // Quick at first, then it comes to rest softly.
+    let rise = 1.0 - (1.0 - rise).powi(4);
     let pulled = id.with("pull");
     let pull = ctx.data(|d| d.get_temp::<f32>(pulled)).unwrap_or(0.0);
     let rect = Rect::from_min_size(
@@ -198,7 +211,7 @@ fn stand(
             );
             close |= body(ui, room);
         });
-    popup::raise(ctx, id, backdrop.layer_id);
+    popup::raise(ctx, id, backdrop.map_or(layer, |b| b.layer_id));
     if close {
         ctx.data_mut(|d| {
             d.remove::<f32>(pulled);

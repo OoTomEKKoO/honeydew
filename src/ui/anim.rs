@@ -36,7 +36,8 @@ pub fn elapsed(ctx: &Context, id: Id) -> f32 {
         return DONE;
     }
     let now = ctx.cumulative_frame_nr();
-    let dt = frame_dt(ctx);
+    // What opens is often built in the frame before, which takes longer: that is no part of its way.
+    let dt = frame_dt(ctx).min(SPEED / 40.0);
     let key = id.with("opening");
     let t = match ctx.data(|d| d.get_temp::<(f32, u64)>(key)) {
         Some((t, last)) if last == now => t,

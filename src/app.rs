@@ -2474,6 +2474,12 @@ impl HoneydewApp {
         let metrics = Metrics::new(ctx, self.settings.ui_scale);
         crate::ui::anim::set_mode(ctx, self.settings.animations, self.settings.inertia);
         crate::ui::widgets::set_value_bubble(ctx, self.settings.value_bubble);
+        #[cfg(not(test))]
+        crate::corners::begin(
+            ctx.content_rect(),
+            ctx.pixels_per_point(),
+            self.settings.round_corners,
+        );
         // As the frame starts; the settings tab edits `self.settings` meanwhile.
         let shown = self.settings.clone();
         // The roll's rows tint for the live notes and the engine's keys alike: each channel's, for the roll to take its
@@ -3568,6 +3574,9 @@ impl HoneydewApp {
             }
             None => {}
         }
+        if let Some(width) = actions.key_width {
+            self.settings.key_width = width;
+        }
         if let Some(sizes) = actions.panel_sizes {
             self.set_panel_sizes(sizes, &metrics);
         }
@@ -3607,8 +3616,6 @@ impl HoneydewApp {
             m: &metrics,
         };
         crate::ui::tooltip::show(ctx, &cx);
-        #[cfg(test)]
-        crate::ui::draft10::show(ctx, &cx);
         if let Some(started) = started {
             let work = started.elapsed().as_secs_f64();
             let (p, at) = (

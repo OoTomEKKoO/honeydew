@@ -15,6 +15,7 @@ Die APK eines alten Standes lässt sich auch ohne Zurücksetzen neu bauen: GitHu
 
 | Commit | Datum | Was funktioniert | Build |
 |---|---|---|---|
+| `f613b11` | 28.12. | **Gehäuse-Build 9:** Tasten versenkt, MOD-Leiste, FLIP, CAPTURE, ROUNDS, AUTO-Modi, Slices ziehen; vom Besitzer getestet, danach Build 10 beauftragt | Lauf 52294854684 |
 | `54b81f0` | 27.12. | **Gehäuse-Build 8:** gefräste Reihen, Gruppen-Rahmen, CUT-Reihe, Swing je Zeile; vom Besitzer getestet, danach Build 9 beauftragt | Lauf 52188795796 |
 | `a7285fe` | 27.12. | **Gehäuse-Build 7:** eingelassene Kanten, Tasten in der Mulde, Theme-Editor mit Formen, neue Schriften, PROJECT und SONGS neu; vom Besitzer getestet | Lauf 52150131945 |
 | `ffb225d` | 27.12. | **Gehäuse-Build 6:** Playhead und Pads aus Metall, Menüs im Gehäuse, Klaviatur im Gehäuse | Lauf 52114740310 |

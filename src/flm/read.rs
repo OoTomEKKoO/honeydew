@@ -25,7 +25,9 @@ use super::chunk::{
 };
 use crate::params;
 use crate::song::Section;
-use crate::song::mods::{MAX_SOURCES, MAX_STEPS, MAX_TARGETS, ModKind, ModSource, ModTarget};
+use crate::song::mods::{
+    MAX_NODES, MAX_SOURCES, MAX_STEPS, MAX_TARGETS, ModKind, ModSource, ModTarget,
+};
 use crate::song::plugin::{self, PluginParam, PluginRef};
 use crate::song::points::{Shape, ShapeKind};
 use crate::song::{
@@ -1036,11 +1038,14 @@ impl Reader {
                 // Honeydew's own MOD bar (`flm::write`), as far as it reads.
                 b"HDMo" => {
                     let mut reader = child.reader();
-                    if reader.u32_or(0) == 1 {
+                    let version = reader.u32_or(0);
+                    if (1..=2).contains(&version) {
                         while channel.file.mods.len() < MAX_SOURCES
-                            && let Some(source) = mod_source(&mut reader)
+                            && let Some(source) = mod_source(&mut reader, version)
                         {
-                            let size = size_of::<ModSource>() + 4 * source.steps.len();
+                            let size = size_of::<ModSource>()
+                                + 4 * source.steps.len()
+                                + 12 * source.nodes.len();
                             self.charge(size, &child.path)?;
                             channel.file.mods.push(source);
                         }
@@ -1251,7 +1256,7 @@ fn table_chunk(payload: &[u8]) -> Option<(usize, crate::song::TableData)> {
 }
 
 /// One source of an `HDMo`; `None` for one that is cut short or holds what no source has.
-fn mod_source(r: &mut Cursor<'_>) -> Option<ModSource> {
+fn mod_source(r: &mut Cursor<'_>, version: u32) -> Option<ModSource> {
     fn unit(r: &mut Cursor<'_>) -> Option<f32> {
         r.f32().ok().filter(|v| (0.0..=1.0).contains(v))
     }
@@ -1259,15 +1264,33 @@ fn mod_source(r: &mut Cursor<'_>) -> Option<ModSource> {
     let kind = *ModKind::ALL.get(r.u32().ok()? as usize)?;
     let mut source = ModSource::new(kind, &[]);
     (source.id, source.on) = (id, r.u32().ok()? != 0);
-    for v in &mut source.params {
-        *v = unit(r)?;
+    // Version 1 had eight knobs, and used seven of them.
+    let knobs = if version == 1 { 8 } else { source.params.len() };
+    for k in 0..knobs {
+        let v = unit(r)?;
+        if version > 1 || k < 7 {
+            source.params[k] = v;
+        }
     }
-    source.picks = r.u32().ok()?.to_le_bytes();
+    source.picks[..4].copy_from_slice(&r.u32().ok()?.to_le_bytes());
+    if version > 1 {
+        source.picks[4..].copy_from_slice(&r.u32().ok()?.to_le_bytes());
+    }
     source.hears = r.i32().ok().map(Some)?.filter(|&id| id != i32::MIN);
     source.beats = r.f32().ok().filter(|v| (0.25..=1024.0).contains(v))?;
     source.steps.clear();
     for _ in 0..r.u32().ok().filter(|&n| n as usize <= MAX_STEPS)? {
         source.steps.push(unit(r)?);
+    }
+    // A curve of version 1 is its steps.
+    source.nodes.clear();
+    if version > 1 {
+        source.hold = [unit(r)?, unit(r)?];
+        source.into = r.i32().ok().map(Some)?.filter(|&id| id != i32::MIN);
+        for _ in 0..r.u32().ok().filter(|&n| n as usize <= MAX_NODES)? {
+            source.nodes.push([unit(r)?, unit(r)?, unit(r)?]);
+        }
+        source.nodes.sort_by(|a, b| a[0].total_cmp(&b[0]));
     }
     for _ in 0..r.u32().ok().filter(|&n| n as usize <= MAX_TARGETS)? {
         source.targets.push(ModTarget {
@@ -1815,5 +1838,38 @@ mod table_tests {
         cut.truncate(6);
         assert!(table_chunk(&cut).is_none(), "cut inside the name");
         assert!(table_chunk(&[]).is_none() && table_chunk(&[0, 1]).is_none());
+    }
+}
+
+#[cfg(test)]
+mod mod_tests {
+    use super::*;
+
+    /// A MOD bar of before Build 10: eight knobs, four picks and a curve that was drawn.
+    #[test]
+    fn a_source_of_version_1_keeps_what_it_did() {
+        let mut bytes: Vec<u8> = Vec::new();
+        let mut word = |b: [u8; 4]| bytes.extend(b);
+        word(3_i32.to_le_bytes());
+        word((ModKind::Curve as u32).to_le_bytes());
+        word(1_u32.to_le_bytes());
+        for v in [0.2, 0.5, 0.0, 0.0, 0.1, 0.0, 1.0, 0.0_f32] {
+            word(v.to_le_bytes());
+        }
+        word([0, 1, 1, 0]);
+        word(i32::MIN.to_le_bytes());
+        word(4.0_f32.to_le_bytes());
+        word(3_u32.to_le_bytes());
+        for v in [0.0, 1.0, 0.5_f32] {
+            word(v.to_le_bytes());
+        }
+        word(0_u32.to_le_bytes());
+        let mut r = Cursor::new(&bytes, "test");
+        let s = mod_source(&mut r, 1).unwrap();
+        let new = ModSource::new(ModKind::Curve, &[]);
+        assert_eq!((s.id, s.steps.len(), s.nodes.len()), (3, 3, 0));
+        assert_eq!(s.params[7..], new.params[7..], "what it did not have");
+        assert_eq!(s.picks[..5], [0, 1, 1, 0, 0]);
+        assert_eq!(s.at(0.5), 1.0);
     }
 }

@@ -1,0 +1,364 @@
+//! The tone of the MOD bar's FM source (owner, 28.12.): a modulator without a module of its own. It plays one plain wave a
+//! key at a ratio of the key's pitch and stands in an [`FmLink`] in place of the osc above an FM Mod, so that the carrier is
+//! bent voice by voice. It is never heard itself.
+//!
+//! Real time: its voices are part of it, nothing is allocated.
+
+use std::f32::consts::TAU;
+use std::sync::Arc;
+
+use crate::ProcessContext;
+use crate::fm_mod::{self, FmLink, Modulator};
+use crate::instrument::Instrument;
+use crate::wavetable_osc::MAX_VOICES;
+
+pub const WAVES: [&str; 8] = [
+    "SINE", "TRIANGLE", "SAW", "SQUARE", "PULSE", "ORGAN", "FORMANT", "NOISE",
+];
+
+/// Its pitch against the key's.
+pub const RATIOS: [(&str, f32); 16] = [
+    ("1 : 4", 0.25),
+    ("1 : 2", 0.5),
+    ("1 : 1", 1.0),
+    ("3 : 2", 1.5),
+    ("2 : 1", 2.0),
+    ("3 : 1", 3.0),
+    ("7 : 2", 3.5),
+    ("4 : 1", 4.0),
+    ("5 : 1", 5.0),
+    ("6 : 1", 6.0),
+    ("7 : 1", 7.0),
+    ("8 : 1", 8.0),
+    ("9 : 1", 9.0),
+    ("11 : 1", 11.0),
+    ("13 : 1", 13.0),
+    ("16 : 1", 16.0),
+];
+
+/// The params of [`FmToneModule`]; 0 is Enable, as every module's.
+pub const AMOUNT: usize = 1;
+pub const WAVE: usize = 2;
+pub const RATIO: usize = 3;
+pub const FINE: usize = 4;
+pub const FEEDBACK: usize = 5;
+pub const VELOCITY: usize = 6;
+pub const KEY_TRACK: usize = 7;
+pub const ATTACK: usize = 8;
+pub const DECAY: usize = 9;
+pub const MULTIPLIER: usize = 10;
+pub const ALIAS: usize = 11;
+pub const PARAMS: usize = 12;
+
+/// How long a voice goes on after its key, in seconds: past the carrier's own fade of the amount.
+const LAST_S: f32 = 0.2;
+
+/// The entry of a list `n` long that a param at `v` names.
+fn entry(v: f32, n: usize) -> usize {
+    ((v.clamp(0.0, 1.0) * (n - 1) as f32).round() as usize).min(n - 1)
+}
+
+/// FINE in cents: half a tone to both sides.
+pub fn cents(v: f32) -> f32 {
+    100.0 * (v - 0.5)
+}
+
+/// `wave` at `x` cycles, −1 … 1. The noise is steps, so many a cycle.
+pub fn wave(wave: usize, x: f32) -> f32 {
+    let x = x.rem_euclid(1.0);
+    match wave {
+        0 => (TAU * x).sin(),
+        1 => 1.0 - 4.0 * ((x + 0.25).fract() - 0.5).abs(),
+        2 => 1.0 - 2.0 * x,
+        3 => (1.0 - 2.0 * x).signum(),
+        4 => (0.25 - x).signum(),
+        5 => ((TAU * x).sin() + 0.6 * (2.0 * TAU * x).sin() + 0.4 * (4.0 * TAU * x).sin()) / 1.6,
+        // A quick sine that dies away within the cycle.
+        6 => (6.0 * TAU * x).sin() * (1.0 - x) * (1.0 - x),
+        _ => {
+            let k = (x * 16.0) as u32;
+            let h = (k.wrapping_mul(0x9E37_79B9) ^ 0x5bd1_e995).wrapping_mul(0x85eb_ca6b);
+            (h >> 16) as f32 / 32_767.5 - 1.0
+        }
+    }
+}
+
+/// How far the corner of a saw or a square at `x` cycles, `dx` a sample, is off its band-limited one.
+fn corner(x: f32, dx: f32) -> f32 {
+    if x < dx {
+        let t = x / dx;
+        t + t - t * t - 1.0
+    } else if x > 1.0 - dx {
+        let t = (x - 1.0) / dx;
+        t * t + t + t + 1.0
+    } else {
+        0.0
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Voice {
+    key: i16,
+    down: bool,
+    /// Samples since the key went up.
+    after: u32,
+    phase: f32,
+    last: [f32; 2],
+    age: u32,
+}
+
+const IDLE: Voice = Voice {
+    key: -1,
+    down: false,
+    after: 0,
+    phase: 0.0,
+    last: [0.0; 2],
+    age: 0,
+};
+
+/// See the module.
+pub struct FmTone {
+    sample_rate: f32,
+    voices: [Voice; MAX_VOICES],
+    wave: usize,
+    ratio: f32,
+    fine: f32,
+    feedback: f32,
+    /// Pitch Bend, in semitones.
+    bend: f32,
+    count: u32,
+    noise: u32,
+}
+
+impl FmTone {
+    pub fn new(sample_rate: f32) -> Self {
+        Self {
+            sample_rate,
+            voices: [IDLE; MAX_VOICES],
+            wave: 0,
+            ratio: 1.0,
+            fine: 0.5,
+            feedback: 0.0,
+            bend: 0.0,
+            count: 0,
+            noise: 0x1234_5678,
+        }
+    }
+
+    /// Every voice's next `frames` samples into its part of `buf`, and the keys the voices play, −1 for one at rest.
+    pub(crate) fn render(&mut self, frames: usize, buf: &mut [f32]) -> [i16; MAX_VOICES] {
+        let mut keys = [-1; MAX_VOICES];
+        let last = (LAST_S * self.sample_rate) as u32;
+        let tune = self.bend + cents(self.fine) / 100.0;
+        for (slot, voice) in self.voices.iter_mut().enumerate() {
+            let Some(out) = buf.get_mut(slot * frames..(slot + 1) * frames) else {
+                break;
+            };
+            if voice.key < 0 {
+                continue;
+            }
+            if !voice.down {
+                voice.after = voice.after.saturating_add(frames as u32);
+                if voice.after > last {
+                    *voice = IDLE;
+                    continue;
+                }
+            }
+            keys[slot] = voice.key;
+            let hz = 440.0 * ((f32::from(voice.key) - 69.0 + tune) / 12.0).exp2() * self.ratio;
+            let dx = (hz / self.sample_rate).min(0.45);
+            for v in out {
+                let back = 0.25 * self.feedback * (voice.last[0] + voice.last[1]);
+                let x = (voice.phase + back).rem_euclid(1.0);
+                let y = match self.wave {
+                    2 => 1.0 - 2.0 * x + corner(x, dx),
+                    3 | 4 => {
+                        let half = if self.wave == 3 { 0.5 } else { 0.25 };
+                        let low = (x + 1.0 - half).fract();
+                        wave(self.wave, x) + corner(x, dx) - corner(low, dx)
+                    }
+                    7 => {
+                        // White, held for a sixteenth of a cycle.
+                        let step = 16.0 * dx;
+                        if (x * 16.0).fract() < step.min(1.0) {
+                            self.noise ^= self.noise << 13;
+                            self.noise ^= self.noise >> 17;
+                            self.noise ^= self.noise << 5;
+                            (self.noise >> 16) as f32 / 32_767.5 - 1.0
+                        } else {
+                            voice.last[0]
+                        }
+                    }
+                    w => wave(w, x),
+                };
+                voice.last = [y, voice.last[0]];
+                *v = y;
+                voice.phase = (voice.phase + dx).fract();
+            }
+        }
+        keys
+    }
+}
+
+impl Instrument for FmTone {
+    fn set_parameter(&mut self, index: usize, value: f32) {
+        match index {
+            WAVE => self.wave = entry(value, WAVES.len()),
+            RATIO => self.ratio = RATIOS[entry(value, RATIOS.len())].1,
+            FINE => self.fine = value,
+            FEEDBACK => self.feedback = value,
+            _ => {}
+        }
+    }
+
+    fn note_on(&mut self, key: u8, _velocity: f32, _pan: f32) {
+        self.count = self.count.wrapping_add(1);
+        let key = i16::from(key);
+        let count = self.count;
+        // Its own voice again, a free one, or the oldest, one whose key is up first.
+        let slot = (self.voices.iter().position(|v| v.key == key))
+            .or_else(|| self.voices.iter().position(|v| v.key < 0))
+            .or_else(|| {
+                (0..MAX_VOICES).min_by_key(|&k| {
+                    let v = &self.voices[k];
+                    (v.down, u32::MAX - count.wrapping_sub(v.age))
+                })
+            })
+            .unwrap_or(0);
+        self.voices[slot] = Voice {
+            key,
+            down: true,
+            age: count,
+            ..IDLE
+        };
+    }
+
+    fn note_off(&mut self, key: u8) {
+        for v in self.voices.iter_mut().filter(|v| v.key == i16::from(key)) {
+            v.down = false;
+        }
+    }
+
+    fn all_notes_off(&mut self) {
+        for v in &mut self.voices {
+            v.down = false;
+        }
+    }
+
+    fn reset(&mut self) {
+        self.voices = [IDLE; MAX_VOICES];
+    }
+
+    /// It is never heard.
+    fn process(&mut self, _: &mut [f32], _: &mut [f32], _: ProcessContext) {}
+
+    fn set_controller(&mut self, index: usize, value: f32) {
+        if index == 4 {
+            self.bend = 4.0 * value - 2.0;
+        }
+    }
+}
+
+/// The source in its channel's rack: it hands the channel's notes and its knobs on into the link, and sounds nothing.
+pub struct FmToneModule(pub Arc<FmLink>);
+
+impl FmToneModule {
+    /// App thread: the link of a new tone, for the carrier too.
+    pub fn link(sample_rate: f32, max_block: usize) -> Arc<FmLink> {
+        let tone = Modulator::Tone(Box::new(FmTone::new(sample_rate)));
+        FmLink::new(tone, max_block)
+    }
+
+    fn with(&self, f: impl FnOnce(&mut dyn Instrument)) {
+        if let Ok(mut modulator) = self.0.modulator.lock() {
+            f(modulator.instrument());
+        }
+    }
+}
+
+impl Instrument for FmToneModule {
+    fn set_parameter(&mut self, index: usize, value: f32) {
+        let own = match index {
+            0 => fm_mod::ENABLE,
+            AMOUNT => fm_mod::AMOUNT,
+            VELOCITY => fm_mod::VELOCITY,
+            KEY_TRACK => fm_mod::KEY_TRACK,
+            ATTACK => fm_mod::ATTACK,
+            DECAY => fm_mod::DECAY,
+            MULTIPLIER => fm_mod::MULTIPLIER,
+            ALIAS => fm_mod::ALIAS,
+            _ => return self.with(|tone| tone.set_parameter(index, value)),
+        };
+        self.0.set(own, value);
+    }
+
+    fn note_on(&mut self, key: u8, velocity: f32, pan: f32) {
+        self.with(|tone| tone.note_on(key, velocity, pan));
+    }
+
+    fn note_off(&mut self, key: u8) {
+        self.with(|tone| tone.note_off(key));
+    }
+
+    fn all_notes_off(&mut self) {
+        self.with(|tone| tone.all_notes_off());
+    }
+
+    fn reset(&mut self) {
+        self.with(|tone| tone.reset());
+    }
+
+    fn process(&mut self, _: &mut [f32], _: &mut [f32], _: ProcessContext) {}
+
+    fn set_controller(&mut self, index: usize, value: f32) {
+        self.with(|tone| tone.set_controller(index, value));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_wave_stays_in_its_room_and_a_voice_ends_after_its_key() {
+        let mut tone = FmTone::new(48_000.0);
+        let mut buf = vec![0.0; MAX_VOICES * 64];
+        for (w, name) in WAVES.iter().enumerate() {
+            tone.reset();
+            tone.set_parameter(WAVE, w as f32 / 7.0);
+            tone.set_parameter(FEEDBACK, 0.5);
+            tone.note_on(60, 1.0, 0.5);
+            let mut top = 0.0_f32;
+            for _ in 0..40 {
+                let keys = tone.render(64, &mut buf);
+                assert_eq!((keys[0], keys[1]), (60, -1));
+                top = buf[..64].iter().fold(top, |t, v| t.max(v.abs()));
+            }
+            assert!((0.5..1.3).contains(&top), "{name}: {top}");
+        }
+        tone.note_off(60);
+        (0..200).for_each(|_| {
+            tone.render(64, &mut buf);
+        });
+        assert_eq!(tone.render(64, &mut buf), [-1; MAX_VOICES]);
+    }
+
+    #[test]
+    fn the_ratio_is_its_pitch() {
+        let mut tone = FmTone::new(48_000.0);
+        // 2 : 1 of A3 is A4.
+        tone.set_parameter(RATIO, 4.0 / 15.0);
+        tone.note_on(57, 1.0, 0.5);
+        let mut buf = vec![0.0; MAX_VOICES * 480];
+        let mut ups = 0;
+        let mut last = 0.0;
+        for _ in 0..100 {
+            tone.render(480, &mut buf);
+            for &v in &buf[..480] {
+                ups += usize::from(last <= 0.0 && v > 0.0);
+                last = v;
+            }
+        }
+        assert!((439..=441).contains(&ups), "{ups}");
+    }
+}

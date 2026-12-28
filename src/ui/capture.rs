@@ -1,24 +1,25 @@
-//! CAPTURE (owner, 28.12.): the plate a held REC opens over the transport. It shows what was heard last
-//! ([`honeydew_audio::capture`]), parted by its pauses, and of the chosen stretch the last bars: the whole song and every
-//! track that sounded in it. A tap on one chooses it, and it is pulled out to wherever a sound can go; `INTO SONG` lays it
-//! down where it was played. The tray under them keeps up to four sounds for later. The app does what is asked
-//! (`app/capture.rs`).
+//! CAPTURE (owner, 28.12.): the plate a held REC opens over the transport. A tape shows what was heard last
+//! ([`honeydew_audio::capture`]), and under it the song and every track that sounded in the part taken. The part lies
+//! between two grips that snap to the bars; a tap in it plays it, a tap beside it takes it there. A source is pulled out to
+//! wherever a sound can go; `INTO SONG` lays it down where it was played. The tray under them keeps up to four sounds for
+//! later. The app does what is asked (`app/capture.rs`).
 
 use std::path::PathBuf;
 
-use eframe::egui::{Align2, Color32, Context, Id, Painter, Rect, Sense, Stroke, Ui, vec2};
+use eframe::egui::{Align2, Color32, Context, Id, Painter, Rect, Sense, Ui, pos2, vec2};
+use honeydew_audio::capture::Part;
 pub use honeydew_audio::capture::{CaptureBank, MIX};
-use honeydew_audio::capture::{Part, Stretch};
 
 use crate::song::{PPQ, Song};
 use crate::theme::{Tint, channel_color};
+use crate::ui::block::{self, Key};
 use crate::ui::widgets::gear;
 use crate::ui::{UiCtx, focus, sheet};
 
-/// How many bars are taken: the last ones, or everything since the pause.
-const BARS: [Option<u32>; 5] = [Some(1), Some(2), Some(4), Some(8), None];
-/// The stretches shown: the last ones.
-const SHOWN: usize = 3;
+/// How many bars are taken at first: the last ones.
+const BARS: u32 = 4;
+/// Bars of the tape's picture.
+const TAPE: usize = 200;
 pub(crate) const TRAY: usize = 4;
 /// Sources side by side, and how many rows of them there are at most.
 const ACROSS: usize = 4;
@@ -42,6 +43,8 @@ pub(crate) enum Pick {
 pub(crate) enum Asked {
     Close,
     Hear,
+    /// What is heard stops: another sound was chosen.
+    Hush,
     IntoSong,
     /// It is pulled out.
     Pull(Pick),
@@ -71,28 +74,43 @@ struct Source {
 /// What the plate shows, worked out once for a choice.
 #[derive(Clone, Debug)]
 struct Seen {
-    stretches: Vec<(Stretch, Vec<f32>)>,
+    /// From where to where the tape goes, in frames.
+    ends: (u64, u64),
+    /// Where a part can begin and end, and where something new began.
+    cuts: Vec<u64>,
+    begins: Vec<u64>,
+    /// The picture of the chosen source, and its colour.
+    wave: Vec<(f32, f32)>,
+    color: Color32,
     part: Option<Part>,
     sources: Vec<Source>,
+}
+
+/// What of the part a finger holds: its first grip, its last, or all of it with the cut the finger began at.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Grip {
+    From,
+    To,
+    All(usize),
 }
 
 #[derive(Default)]
 pub(crate) struct Capture {
     pub open: bool,
-    /// The stretch chosen, counted from the last one.
-    stretch: usize,
-    bars: usize,
+    /// The part taken, in frames; `None`: the last bars.
+    taken: Option<(u64, u64)>,
+    grip: Option<Grip>,
     pub pick: Option<Pick>,
     seen: Option<Seen>,
     pub tray: [Option<Kept>; TRAY],
-    /// The sound is heard until then, in seconds.
-    pub heard_until: f64,
+    /// The sound is heard from then until then, in seconds.
+    pub heard: (f64, f64),
 }
 
 impl Capture {
     /// It opens with the last four bars of the song.
     pub fn opened(&mut self) {
-        (self.open, self.stretch, self.bars) = (true, 0, 2);
+        (self.open, self.taken, self.grip) = (true, None, None);
         (self.pick, self.seen) = (Some(Pick::Source(MIX)), None);
     }
 
@@ -130,14 +148,29 @@ impl Capture {
         if self.seen.is_some() {
             return;
         }
-        let mut all = bank.stretches();
-        let first = all.len().saturating_sub(SHOWN);
-        all.drain(..first);
-        self.stretch = self.stretch.min(all.len().saturating_sub(1));
+        let all = bank.stretches();
         let bar = u64::from(song.time_sig.bar_beats() * PPQ);
         let step = song.tempo_bpm * f64::from(PPQ) / (60.0 * f64::from(bank.rate().max(1)));
-        let now = all.len().checked_sub(1 + self.stretch).map(|k| all[k]);
-        let part = now.map(|s| bank.part(s, BARS[self.bars], (bar, step)));
+        let part = match self.taken {
+            None => all.last().map(|&s| bank.part(s, Some(BARS), (bar, step))),
+            // It has the tick of the stretch it begins in.
+            Some((from, to)) => (all.iter())
+                .rev()
+                .find(|s| s.from <= from)
+                .map(|&s| bank.cut(s, from, to)),
+        };
+        self.taken = part.map(|p| (p.from, p.to));
+        let ends = match (all.first(), all.last()) {
+            (Some(a), Some(b)) => (a.from, b.to),
+            _ => (0, 0),
+        };
+        let mut cuts: Vec<u64> = (all.iter())
+            .flat_map(|&s| bank.cuts(s, (bar, step)))
+            .chain(part.iter().flat_map(|p| [p.from, p.to]))
+            .collect();
+        cuts.sort_unstable();
+        // One that only a bend in the tempo sets off from another.
+        cuts.dedup_by(|b, a| *b - *a < 256);
         let mut sources = Vec::new();
         if let Some(part) = part {
             let steel = gear::tint(cx, Tint::Steel);
@@ -162,15 +195,23 @@ impl Capture {
         {
             self.pick = Some(Pick::Source(MIX));
         }
-        let whole = |s: Stretch| Part {
-            from: s.from,
-            to: s.to,
+        let of = match self.pick {
+            Some(Pick::Source(id)) => id,
+            _ => MIX,
+        };
+        let tape = Part {
+            from: ends.0,
+            to: ends.1,
             tick: None,
         };
+        let color = (sources.iter().find(|s| s.id == of))
+            .map_or_else(|| gear::tint(cx, Tint::Steel), |s| s.color);
         self.seen = Some(Seen {
-            stretches: (all.into_iter())
-                .map(|s| (s, bank.peaks(MIX, whole(s), 3 * PEAKS)))
-                .collect(),
+            ends,
+            cuts,
+            begins: all.iter().skip(1).map(|s| s.from).collect(),
+            wave: bank.wave(of, tape, TAPE),
+            color,
             part,
             sources,
         });
@@ -189,15 +230,19 @@ impl Capture {
         let rows = seen.sources.len().div_ceil(ACROSS).max(1) as f32;
         let head = sheet::Head {
             title: "CAPTURE",
-            word: "the last 30 seconds",
+            word: "what you heard last",
             color: None,
         };
         let h =
-            cx.m.u(3.4 + 0.16 + rows * 2.75 + 0.16 + 1.5 + 0.3 + 2.0 + 0.1);
+            cx.m.u(4.9 + 0.16 + rows * 2.75 + 0.16 + 1.6 + 0.3 + 2.4 + 0.1);
         let mut asked = None;
         let id = Id::new("capture");
         let close = sheet::plate(ctx, id, cx, (head, bottom), h, |ui, room| {
-            asked = self.body(ui, cx, room, (bank.rate(), &seen), rows);
+            let bars = seen.part.map(|p| {
+                let bar = f64::from(song.time_sig.bar_beats()) * 60.0 / song.tempo_bpm;
+                (p.to - p.from) as f64 / f64::from(bank.rate().max(1)) / bar
+            });
+            asked = self.body(ui, cx, room, (bank.rate(), &seen), (rows, bars));
             false
         });
         asked.or(close.then_some(Asked::Close))
@@ -209,7 +254,7 @@ impl Capture {
         cx: &UiCtx,
         room: Rect,
         (rate, seen): (u32, &Seen),
-        rows: f32,
+        (rows, bars): (f32, Option<f64>),
     ) -> Option<Asked> {
         let (m, id) = (cx.m, Id::new("capture"));
         let painter = ui.painter().clone();
@@ -222,60 +267,25 @@ impl Capture {
         };
         let mut asked = None;
         let mid = Align2::CENTER_CENTER;
-        // The stretches, the last at the right; what is taken of the chosen one is lit.
-        let window = strip(3.4, 0.16);
-        gear::glass(painter, cx, window, m.u(0.24));
-        let field = window.shrink2(vec2(m.u(0.16), m.u(0.14)));
-        if seen.stretches.is_empty() {
-            let ink = gear::ink(cx, 0.5);
-            gear::label(painter, cx, field, mid, "nothing was played yet", 9, ink);
+        let was = (self.pick, self.taken);
+        // How far the sound that is heard has come.
+        let (now, (since, until)) = (ui.input(|i| i.time), self.heard);
+        let sounds = until > now;
+        let at = sounds.then(|| ((now - since) / (until - since).max(1e-3)) as f32);
+        if sounds {
+            ui.ctx().request_repaint();
         }
-        let gap = m.u(0.14);
-        let n = seen.stretches.len();
-        // A short one keeps the room its words need.
-        let least = m.u(3.0);
-        let long = |s: &Stretch| (s.to - s.from) as f32;
-        let sum: f32 = seen.stretches.iter().map(|s| long(&s.0)).sum();
-        let free = field.width() - n as f32 * least - n.saturating_sub(1) as f32 * gap;
-        let mut x = field.left();
-        for (k, (s, peaks)) in seen.stretches.iter().enumerate() {
-            let w = least + free * long(s) / sum.max(1.0);
-            let r = Rect::from_x_y_ranges(x..=x + w, field.y_range());
-            x = r.right() + gap;
-            let back = n - 1 - k;
-            let on = back == self.stretch;
-            let fill = Color32::from_white_alpha(if on { 18 } else { 7 });
-            painter.rect_filled(r, m.u(0.12), fill);
-            let word = r
-                .with_max_y(r.top() + m.u(0.7))
-                .shrink2(vec2(m.u(0.24), 0.0));
-            let ink = gear::ink(cx, if on { 1.0 } else { 0.5 });
-            let secs = (long(s) / rate.max(1) as f32).round() as u32;
-            let what = format!("{secs} s");
-            gear::label(painter, cx, word, Align2::LEFT_CENTER, &what, 7, ink);
-            let when = match back {
-                0 => "LAST".to_owned(),
-                n => format!("-{n}"),
-            };
-            gear::label(painter, cx, word, Align2::RIGHT_CENTER, &when, 7, ink);
-            let body = r
-                .with_min_y(word.bottom())
-                .shrink2(vec2(m.u(0.12), m.u(0.12)));
-            let steel = gear::tint(cx, Tint::Steel);
-            let taken = seen.part.filter(|_| on);
-            wave(painter, cx, body, peaks, |share| {
-                let at = s.from as f32 + share * long(s);
-                let lit = taken.is_some_and(|p| (p.from as f32..p.to as f32).contains(&at));
-                steel.gamma_multiply(if lit { 1.0 } else { 0.35 })
-            });
-            if on {
-                gear::rim(painter, cx, r, m.u(0.14), m.u(0.07));
+        let window = strip(4.9, 0.16);
+        gear::glass(painter, cx, window, m.u(0.24));
+        if let Some(part) = seen.part {
+            let sweep = at.filter(|_| matches!(self.pick, Some(Pick::Source(_))));
+            let field = window.shrink2(vec2(m.u(0.3), m.u(0.14)));
+            if self.tape(ui, cx, field, (rate, seen, part), (bars, sweep)) {
+                asked = Some(Asked::Hear);
             }
-            let touch = focus::interact(ui, r, id.with(("stretch", back)), Sense::click());
-            if touch.clicked() {
-                crate::haptics::fine(ui.ctx());
-                (self.stretch, self.seen) = (back, None);
-            }
+        } else {
+            let ink = gear::ink(cx, 0.5);
+            gear::label(painter, cx, window, mid, "nothing was played yet", 9, ink);
         }
         // What sounded in it.
         let all = strip(rows * 2.75, 0.16);
@@ -293,77 +303,50 @@ impl Capture {
                 id.with(("source", s.id)),
                 slot,
                 of,
-                self.pick == Some(pick),
+                (self.pick == Some(pick), at),
             ) {
                 Some(Touch::Tap) => self.pick = Some(pick),
                 Some(Touch::Pull) => asked = Some(Asked::Pull(pick)),
                 None => {}
             }
         }
-        // Listen; how much; into the song.
-        let row = strip(1.5, 0.3);
+        // Listen; into the song; keep it.
+        let row = strip(1.6, 0.3);
         let light = gear::light(cx);
-        let hear = row.with_max_x(row.left() + m.u(2.3));
-        gear::glass(painter, cx, hear, m.u(0.22));
-        let touch = focus::interact(ui, hear, id.with("hear"), Sense::click());
-        crate::haptics::pressed(ui.ctx(), &touch, crate::haptics::Kind::Play);
-        let sounds = self.heard_until > ui.input(|i| i.time);
-        gear::key_face(ui, cx, &touch, hear, (sounds, light));
-        let (c, r) = (hear.center(), m.u(0.27));
-        let play = cx.theme.play().to_color32();
-        let points = match sounds {
-            true => vec![
-                c + vec2(-r, -r),
-                c + vec2(r, -r),
-                c + vec2(r, r),
-                c + vec2(-r, r),
-            ],
-            false => vec![
-                c + vec2(-0.7 * r, -r),
-                c + vec2(1.05 * r, 0.0),
-                c + vec2(-0.7 * r, r),
-            ],
-        };
-        let edge = Stroke::new(m.t(), play);
-        painter.add(eframe::egui::Shape::convex_polygon(points, play, edge));
-        if touch.clicked() {
-            asked = Some(Asked::Hear);
-        }
-        let keep = row.with_min_x(row.right() - m.u(4.3));
-        let bars = row
-            .with_min_x(hear.right() + m.u(0.18))
-            .with_max_x(keep.left() - m.u(0.18));
-        let names = ["1", "2", "4", "8", "ALL"];
-        let keys: Vec<gear::Key> = (names.iter().enumerate())
-            .map(|(k, w)| gear::Key::new(w, (k == self.bars).then_some(light)))
-            .collect();
-        if let Some(k) = gear::rail(ui, cx, id.with("bars"), bars, &keys).tapped {
-            crate::haptics::fine(ui.ctx());
-            (self.bars, self.seen) = (k, None);
-        }
-        gear::glass(painter, cx, keep, m.u(0.22));
-        let touch = focus::interact(ui, keep, id.with("into song"), Sense::click());
-        crate::haptics::pressed(ui.ctx(), &touch, crate::haptics::Kind::Confirm);
-        gear::key_face(ui, cx, &touch, keep, (false, light));
-        let ink = gear::key_ink(cx, None, 0.95);
-        gear::label(painter, cx, keep, mid, "INTO SONG", 9, ink);
-        if touch.clicked() && self.pick.is_some() {
-            asked = Some(Asked::IntoSong);
+        let free = self.tray.iter().position(Option::is_none);
+        let keys = [
+            Key::lit(if sounds { "STOP" } else { "PLAY" }, sounds),
+            Key {
+                weight: 2.0,
+                disabled: self.pick.is_none(),
+                ..Key::new("INTO SONG")
+            },
+            Key {
+                weight: 1.3,
+                disabled: free.is_none() || !matches!(self.pick, Some(Pick::Source(_))),
+                ..Key::new("+ TRAY")
+            },
+        ];
+        match block::keys(ui, cx, (id.with("keys"), row), &keys, light) {
+            Some((0, _)) => asked = Some(Asked::Hear),
+            Some((1, _)) => asked = Some(Asked::IntoSong),
+            Some((2, _)) => asked = free.map(Asked::Keep),
+            _ => {}
         }
         // The tray.
         gear::groove(painter, cx, room.x_range(), row.bottom() + m.u(0.15));
-        let tray = strip(2.0, 0.0);
+        let tray = strip(2.4, 0.0);
         gear::glass(painter, cx, tray, m.u(0.24));
         let inner = tray.shrink(m.u(0.08));
         let w = inner.width() / TRAY as f32;
         for k in 0..TRAY {
             let min = inner.min + vec2(w * k as f32, 0.0);
             let slot = Rect::from_min_size(min, vec2(w, inner.height())).shrink(m.u(0.05));
-            let at = id.with(("tray", k));
+            let at_id = id.with(("tray", k));
             let Some(kept) = &self.tray[k] else {
-                let touch = focus::interact(ui, slot, at, Sense::click());
-                let ink = gear::ink(cx, 0.42);
-                gear::label(painter, cx, slot, mid, "+ KEEP", 7, ink);
+                let touch = focus::interact(ui, slot, at_id, Sense::click());
+                let ink = gear::ink(cx, 0.35);
+                gear::label(painter, cx, slot, mid, "EMPTY", 7, ink);
                 if touch.clicked() && matches!(self.pick, Some(Pick::Source(_))) {
                     crate::haptics::strong(ui.ctx());
                     asked = Some(Asked::Keep(k));
@@ -372,18 +355,23 @@ impl Capture {
             };
             let pick = Pick::Tray(k);
             let of = (&*kept.name, kept.color, &kept.peaks[..]);
-            let touched = cap(ui, cx, at, slot, of, self.pick == Some(pick));
-            // Its way out: a small cross in its corner.
-            let cross = Rect::from_center_size(
-                slot.right_bottom() - vec2(m.u(0.42), m.u(0.33)),
-                vec2(m.u(0.8), m.u(0.66)),
+            let touched = cap(ui, cx, at_id, slot, of, (self.pick == Some(pick), at));
+            // Its way out: a key of its own let into the cap.
+            let cross = Rect::from_min_max(
+                slot.right_bottom() - vec2(m.u(0.98), m.u(0.72)),
+                slot.right_bottom() - vec2(m.u(0.1), m.u(0.1)),
             );
-            let gone = focus::interact(ui, cross, at.with("away"), Sense::click());
-            let arm = m.u(0.13);
-            let stroke = Stroke::new(m.t(), sheet::DANGER);
-            let c = cross.center();
-            painter.line_segment([c - vec2(arm, arm), c + vec2(arm, arm)], stroke);
-            painter.line_segment([c - vec2(arm, -arm), c + vec2(arm, -arm)], stroke);
+            let gone = focus::interact(
+                ui,
+                cross.expand(m.u(0.1)),
+                at_id.with("away"),
+                Sense::click(),
+            );
+            crate::haptics::pressed(ui.ctx(), &gone, crate::haptics::Kind::Key);
+            gear::trough(painter, cx, cross);
+            let key = cross.shrink(m.u(0.05));
+            gear::seated(painter, cx, key, gone.is_pointer_button_down_on());
+            gear::label(painter, cx, key, mid, "\u{d7}", 9, sheet::DANGER);
             if gone.clicked() {
                 crate::haptics::strong(ui.ctx());
                 self.tray[k] = None;
@@ -398,7 +386,185 @@ impl Capture {
                 None => {}
             }
         }
+        if was != (self.pick, self.taken) {
+            self.seen = None;
+            // What is heard is no longer what is chosen.
+            if sounds && asked.is_none() {
+                asked = Some(Asked::Hush);
+            }
+        }
         asked
+    }
+
+    /// The tape in `field`: its seconds, the bars and the wave, the part taken between its grips, and the light that goes
+    /// over it (`sweep`) while it is heard. Whether the part was tapped, to be heard.
+    fn tape(
+        &mut self,
+        ui: &mut Ui,
+        cx: &UiCtx,
+        field: Rect,
+        (rate, seen, part): (u32, &Seen, Part),
+        (bars, sweep): (Option<f64>, Option<f32>),
+    ) -> bool {
+        let (m, id) = (cx.m, Id::new("capture").with("tape"));
+        let painter = ui.painter().clone();
+        let painter = &painter;
+        let ruler = field.with_max_y(field.top() + m.u(0.62));
+        let tape = field.with_min_y(ruler.bottom() + m.u(0.1));
+        let (first, long) = (seen.ends.0, (seen.ends.1 - seen.ends.0).max(1) as f32);
+        let x_of = |f: u64| tape.left() + f.saturating_sub(first) as f32 / long * tape.width();
+        let line = |f: u64, w: f32, alpha: f32| {
+            let x = x_of(f);
+            let r = Rect::from_x_y_ranges(x - 0.5 * w..=x + 0.5 * w, tape.y_range());
+            painter.rect_filled(r, 0.0, gear::grid(cx, Color32::WHITE, alpha));
+        };
+        for &cut in &seen.cuts {
+            line(cut, 0.5 * m.t(), 0.1);
+        }
+        for &cut in &seen.begins {
+            line(cut, 1.4 * m.t(), 0.3);
+        }
+        let (a, b) = (x_of(part.from), x_of(part.to));
+        let picked = Rect::from_x_y_ranges(a..=b, tape.y_range());
+        painter.rect_filled(picked, m.u(0.1), seen.color.gamma_multiply(0.14));
+        let step = tape.width() / seen.wave.len().max(1) as f32;
+        let top = (seen.wave.iter()).fold(0.05_f32, |t, w| t.max(w.1).max(-w.0));
+        for (k, w) in seen.wave.iter().enumerate() {
+            let x = tape.left() + (k as f32 + 0.5) * step;
+            let within = (a..b).contains(&x);
+            let base = seen.color.gamma_multiply(if within { 1.0 } else { 0.32 });
+            let share = (x - a) / (b - a).max(1.0);
+            let ink = lit(base, share, sweep.filter(|_| within));
+            let y = (tape.center().y, 0.46 * tape.height());
+            gear::wave_bar(painter, (x, step), y, (w.0 / top, w.1 / top), ink);
+        }
+        gear::rim(painter, cx, picked, m.u(0.12), m.u(0.07));
+        let ends = [a, b];
+        for (x, grip) in ends.into_iter().zip([Grip::From, Grip::To]) {
+            let size = vec2(m.u(0.28), m.u(1.15));
+            let r = Rect::from_center_size(pos2(x, tape.center().y), size);
+            let held = self.grip == Some(grip);
+            gear::cap(painter, cx, if held { r.expand(m.u(0.04)) } else { r });
+        }
+        // The seconds, where the word of the part leaves them room.
+        let mid = 0.5 * (a + b);
+        let word = match bars {
+            Some(n) if (n - n.round()).abs() < 0.03 && n >= 0.9 => {
+                format!("{n:.0} BAR{}", if n < 1.5 { "" } else { "S" })
+            }
+            _ => format!(
+                "{:.1} s",
+                (part.to - part.from) as f64 / f64::from(rate.max(1))
+            ),
+        };
+        let half = m.u(0.95);
+        let mid = mid.clamp(ruler.left() + half, ruler.right() - half);
+        let at = Rect::from_x_y_ranges(mid - half..=mid + half, ruler.y_range());
+        gear::label(
+            painter,
+            cx,
+            at,
+            Align2::CENTER_CENTER,
+            &word,
+            8,
+            gear::ink(cx, 0.95),
+        );
+        let ink = gear::ink(cx, 0.5);
+        let secs = long / rate.max(1) as f32;
+        let every = [2.0, 5.0, 10.0_f32].into_iter().find(|e| secs / e < 5.0);
+        let every = every.unwrap_or(10.0);
+        for k in 0..=(secs / every) as u32 {
+            let back = k as f32 * every;
+            let x = tape.right() - back / secs * tape.width();
+            let (align, r) = match k {
+                0 => (Align2::RIGHT_CENTER, ruler.with_min_x(x - m.u(1.2))),
+                _ => (
+                    Align2::CENTER_CENTER,
+                    Rect::from_x_y_ranges(x - m.u(0.7)..=x + m.u(0.7), ruler.y_range()),
+                ),
+            };
+            if r.left() < ruler.left() - 1.0 || r.intersects(at) {
+                continue;
+            }
+            let word = if k == 0 {
+                "NOW".to_owned()
+            } else {
+                format!("-{back:.0} s")
+            };
+            gear::label(painter, cx, r, align, &word, 7, ink);
+        }
+        // The finger: the grip nearest to it, or the whole part.
+        let touch = focus::interact(ui, field.expand(m.u(0.12)), id, Sense::click_and_drag());
+        let (pos, origin) = ui.input(|i| (i.pointer.interact_pos(), i.pointer.press_origin()));
+        let frame = |x: f32| {
+            let share = ((x - tape.left()) / tape.width()).clamp(0.0, 1.0);
+            first + (share * long) as u64
+        };
+        let nearest = |f: u64| (0..seen.cuts.len()).min_by_key(|&k| seen.cuts[k].abs_diff(f));
+        let place = |f: u64| seen.cuts.iter().position(|&c| c.abs_diff(f) < 256);
+        let (Some(from), Some(to)) = (place(part.from), place(part.to)) else {
+            return false;
+        };
+        if touch.drag_started()
+            && let Some(at) = origin
+        {
+            let near = |x: f32| (at.x - x).abs();
+            let reach = m.u(0.9).min((b - a) / 3.0).max(m.u(0.4));
+            self.grip = match (near(a), near(b)) {
+                (p, q) if p.min(q) > reach => match (a..b).contains(&at.x) {
+                    true => nearest(frame(at.x)).map(Grip::All),
+                    false if at.x < a => Some(Grip::From),
+                    false => Some(Grip::To),
+                },
+                (p, q) if p < q => Some(Grip::From),
+                _ => Some(Grip::To),
+            };
+        }
+        let last = seen.cuts.len() - 1;
+        let mut new = (from, to);
+        if let (Some(grip), Some(at), true) = (self.grip, pos, touch.dragged()) {
+            let k = nearest(frame(at.x)).unwrap_or(0);
+            match grip {
+                Grip::From => new.0 = k.min(to - 1),
+                Grip::To => new.1 = k.max(from + 1),
+                Grip::All(began) => {
+                    let by = (k as i64 - began as i64).clamp(-(from as i64), (last - to) as i64);
+                    new = ((from as i64 + by) as usize, (to as i64 + by) as usize);
+                    self.grip = Some(Grip::All((began as i64 + by) as usize));
+                }
+            }
+        }
+        if !touch.dragged() {
+            self.grip = None;
+        }
+        let mut hear = false;
+        if touch.clicked()
+            && let Some(at) = pos
+        {
+            match (a..=b).contains(&at.x) {
+                true => hear = true,
+                // As long as it was, where the finger came down.
+                false => {
+                    let n = to - from;
+                    let k = (seen.cuts.iter()).rposition(|&c| c <= frame(at.x));
+                    let k = k.unwrap_or(0).min(last - n);
+                    new = (k, k + n);
+                }
+            }
+        }
+        if new != (from, to) {
+            crate::haptics::play(ui.ctx(), crate::haptics::Kind::Detent);
+            self.taken = Some((seen.cuts[new.0], seen.cuts[new.1]));
+        }
+        hear
+    }
+}
+
+/// `base` at `share` of its way with the light of a sound that has come to `at`: white where it is, fading behind it.
+fn lit(base: Color32, share: f32, at: Option<f32>) -> Color32 {
+    match at.map(|at| at - share) {
+        Some(back) if (0.0..0.16).contains(&back) => gear::mix(Color32::WHITE, base, back / 0.16),
+        _ => base,
     }
 }
 
@@ -414,7 +580,7 @@ fn cap(
     id: Id,
     slot: Rect,
     (name, color, peaks): (&str, Color32, &[f32]),
-    on: bool,
+    (on, at): (bool, Option<f32>),
 ) -> Option<Touch> {
     let m = cx.m;
     let touch = focus::interact(ui, slot, id, Sense::click_and_drag());
@@ -428,7 +594,9 @@ fn cap(
     } else {
         color.gamma_multiply(0.55)
     };
-    wave(painter, cx, pic.shrink(m.u(0.1)), peaks, |_| tone);
+    wave(painter, cx, pic.shrink(m.u(0.1)), peaks, |x| {
+        lit(tone, x, at.filter(|_| on))
+    });
     let low = slot
         .with_min_y(slot.bottom() - m.u(0.64))
         .shrink2(vec2(m.u(0.16), 0.0));

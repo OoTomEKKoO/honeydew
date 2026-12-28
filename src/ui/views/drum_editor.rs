@@ -840,7 +840,10 @@ pub fn after_chrome(state: &mut State, ui: &mut egui::Ui, app: &mut AppCtx, edit
     let shown = app.regions.keyboard.height() != 0.0 && !editor_below;
     let area = match at {
         Some(at) => Some(at),
-        None => shown.then(|| pads_rect(app.regions.keyboard, app.cx.m)),
+        None => shown.then(|| {
+            let keys = crate::ui::main_screen::keys_body(ui.ctx(), app.regions.keyboard);
+            pads_rect(keys, app.cx.m)
+        }),
     };
     let channel = pads_channel(app.song, *app.selected);
     match channel.zip(area) {

@@ -322,8 +322,9 @@ impl MainScreen {
         let mut response = focus::interact(ui, slot, id, Sense::click_and_drag());
         let press = gesture::press(ui, &mut response, cx.m, Vec2::length);
         text_key(ui, cx, &response, slot, text, on);
+        crate::haptics::pressed(ui.ctx(), &response, crate::haptics::Kind::Key);
         if press.long || response.secondary_clicked() {
-            crate::haptics::play(ui.ctx(), crate::haptics::Kind::LongPress);
+            crate::haptics::play(ui.ctx(), crate::haptics::Kind::Expand);
             return Some(true);
         }
         if press.tap {
@@ -549,6 +550,18 @@ impl MainScreen {
         if button(ui, "rack", rack, look.lit(rack_open && !samples)) {
             nav = Some(Nav::Toggle(Overlay::Rack(input.selected)));
         }
+        // A sound carried onto RACK: its ring fills for a second, then the rack opens for the drop.
+        if crate::ui::file_drag::dragging(ui.ctx()) && !rack_open {
+            use crate::ui::file_drag::{DWELL_S, dwell, dwell_ring};
+            let over = ui.input(|i| i.pointer.interact_pos().is_some_and(|p| rack.contains(p)));
+            let progress = dwell(ui.ctx(), Id::new("rack key dwell"), over, DWELL_S);
+            let radius = rack.width().min(rack.height()) * 0.5;
+            dwell_ring(ui, cx, rack.center(), radius, progress);
+            if progress >= 1.0 {
+                crate::haptics::strong(ui.ctx());
+                nav = Some(Nav::Toggle(Overlay::Rack(input.selected)));
+            }
+        }
         let look = BarButton::icon(IconId::SampleBrowser).caption("SAMPLES");
         if button(ui, "sample_browser", browser, look.lit(samples)) {
             nav = Some(Nav::Toggle(Overlay::SampleBrowser));
@@ -630,17 +643,15 @@ impl MainScreen {
 
     /// REC: a tap arms, a hold opens CAPTURE ([`crate::ui::capture`]).
     fn rec_key(&mut self, ui: &mut egui::Ui, cx: &UiCtx, slot: Rect) {
-        let rec = bar_response(ui, Id::new(("transport", "REC")), slot, false);
+        let mut rec = bar_response(ui, Id::new(("transport", "REC")), slot, false);
         crate::haptics::pressed(ui.ctx(), &rec, crate::haptics::Kind::Confirm);
-        if rec.is_pointer_button_down_on() && !self.rec_held {
-            let since = ui.input(|i| i.time - i.pointer.press_start_time().unwrap_or(i.time));
-            if since > 0.5 {
-                self.rec_held = true;
-                self.capture_asked = true;
-                crate::haptics::play(ui.ctx(), crate::haptics::Kind::LongPress);
-            }
+        let press = gesture::press(ui, &mut rec, cx.m, Vec2::length);
+        if press.long {
+            self.capture_asked = true;
+            // A click at once: a long press' own effect builds up and is felt after the plate is there.
+            crate::haptics::play(ui.ctx(), crate::haptics::Kind::Expand);
         }
-        if rec.clicked() && !std::mem::take(&mut self.rec_held) {
+        if press.tap {
             crate::haptics::strong(ui.ctx());
             self.armed = !self.armed;
         }
@@ -669,12 +680,13 @@ impl MainScreen {
         let corner = head.with_max_x(column.right());
         // One plate with the rows beside it and the head over it, level with the heads under it.
         let tones = (gear::HEAD_TONE, gear::HEAD_TONE);
-        gear::metal(
-            painter,
-            cx,
-            corner.with_max_x(corner.right() + m.t()),
-            tones,
-        );
+        gear::metal(painter, cx, corner, tones);
+        // It runs on into the rows; beside the marks it ends, else a sliver of it stood out into them (owner, 28.12.).
+        let rows = corner.with_max_y(corner.top() + m.u(PARTS_U + LOOP_U));
+        let joint = rows
+            .with_min_x(corner.right())
+            .with_max_x(corner.right() + m.t());
+        gear::metal(painter, cx, joint, tones);
         housing::seam(painter, cx, corner.x_range(), corner.bottom());
         let inner = Rect::from_min_max(
             corner.min + vec2(m.u(0.12), m.u(0.08)),

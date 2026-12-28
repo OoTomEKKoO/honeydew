@@ -8,7 +8,8 @@ mod live;
 mod merge;
 mod midi_sends;
 mod mod_sources;
-pub(crate) use mod_sources::time as mod_time;
+pub(crate) use generators::{fm_carrier, fm_carriers};
+pub(crate) use mod_sources::{NODES as MOD_NODES, time as mod_time};
 mod modulation;
 #[cfg(multi_core)]
 mod parallel;
@@ -406,6 +407,15 @@ impl SongAudioEngine {
                 samples,
                 song.time_sig,
             );
+            for source in &channel.file.mods {
+                let id = crate::song::mods::instance(source.id);
+                if modules.iter().any(|(m, _)| *m == id) {
+                    initial.extend(
+                        (generators::fm_values(source).into_iter().enumerate())
+                            .map(|(k, v)| (channel_index, id, k as i32, v)),
+                    );
+                }
+            }
             // Each instrument runs after the effects above it.
             let mut effects = 0;
             for module in &channel.rack.modules {
@@ -1129,7 +1139,18 @@ impl AudioRenderer for SongAudioEngine {
             return;
         }
         if instance_id >= crate::song::mods::INSTANCE {
-            return self.set_mod(channel, instance_id, index, value);
+            self.set_mod(channel, instance_id, index, value);
+            // FM's knobs are its module's too.
+            let own = usize::try_from(index)
+                .ok()
+                .and_then(crate::song::mods::fm_param);
+            if let Some(own) = own {
+                self.apply_param(channel, instance_id, own as i32, value);
+                if let Some(at) = position(&self.initial, (channel, instance_id, own as i32)) {
+                    self.initial[at].3 = value;
+                }
+            }
+            return;
         }
         let index = strip_param(instance_id, index);
         self.apply_param(channel, instance_id, index, value);

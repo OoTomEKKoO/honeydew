@@ -406,9 +406,9 @@ fn corner_piece(at: Pos2, to: eframe::egui::Vec2, color: Color32) -> Shape {
 /// The groove between two plates that lie side by side at `y`, over `x`: a fine soft line, the corners of both round, neither
 /// over the other (owner, 28.12.: no sharp edge, no shadow of one on the other).
 pub(crate) fn seam(painter: &Painter, cx: &UiCtx, x: eframe::egui::Rangef, y: f32) {
-    let (t, r) = (cx.m.t(), cx.m.u(0.17));
+    let (t, r) = (cx.m.t(), cx.m.u(0.24));
     let dark = gear::shade(cx, -0.62);
-    let half = 0.45 * t;
+    let half = 0.55 * t;
     painter.rect_filled(Rect::from_x_y_ranges(x, y - half..=y + half), 0.0, dark);
     for (at, to) in [
         (pos2(x.min, y - half), vec2(r, -r)),
@@ -420,14 +420,28 @@ pub(crate) fn seam(painter: &Painter, cx: &UiCtx, x: eframe::egui::Rangef, y: f3
     }
     // The upper plate rounds off into it, the lower one comes out of it into the light.
     let flat = eframe::egui::Rangef::new(x.min + 0.7 * r, x.max - 0.7 * r);
-    for (k, alpha) in [(1.0, 34), (2.0, 20), (3.0, 9)] {
-        let row = Rect::from_x_y_ranges(
-            flat,
-            y - half - k * 0.6 * t..=y - half - (k - 1.0) * 0.6 * t,
-        );
-        painter.rect_filled(row, 0.0, Color32::from_black_alpha(alpha));
-    }
-    gear::sheen(painter, flat, y + half, 0.6 * t, 80);
+    let soft = |from: f32, to: f32, ink: Color32| {
+        // Even over its middle, gone at both ends, where the corners round off.
+        let mut mesh = Mesh::default();
+        let ends = r.min(0.25 * flat.span());
+        for (x, share) in [
+            (flat.min, 0.0),
+            (flat.min + ends, 1.0),
+            (flat.max - ends, 1.0),
+            (flat.max, 0.0),
+        ] {
+            mesh.colored_vertex(pos2(x, from), ink.gamma_multiply(share));
+            mesh.colored_vertex(pos2(x, to), Color32::TRANSPARENT);
+        }
+        for k in [0, 2, 4] {
+            mesh.add_triangle(k, k + 1, k + 2);
+            mesh.add_triangle(k + 1, k + 3, k + 2);
+        }
+        painter.add(Shape::mesh(mesh));
+    };
+    soft(y - half, y - half - 2.8 * t, Color32::from_black_alpha(92));
+    soft(y + half, y + half + 2.4 * t, Color32::from_white_alpha(46));
+    gear::sheen(painter, flat, y + half, 0.6 * t, 70);
 }
 
 /// The trough at the right end of a tab row, `bar` its row: play this clip alone, and close. Returns the trough's left edge,

@@ -384,6 +384,8 @@ pub struct ScreenActions {
     pub sample_row: Option<sample_row::RowAction>,
     /// The keyboard panel's new sizes, in points: a hand resize let go, or the tap toggle ([`panel_resize`]).
     pub panel_sizes: Option<Sizes>,
+    /// The width of a white key the piano was just zoomed to, in U, for the settings.
+    pub key_width: Option<f32>,
     /// The pitch and mod wheels' moves and press, for the current channel ([`wheels::wheels`]).
     pub wheels: wheels::Wheels,
     /// The chord keyboard's note-ons and note-offs, in order, for the current channel's live input.
@@ -680,6 +682,8 @@ pub struct MainScreen {
     pub(crate) keys_view: keyboard::KeyView,
     /// Initial centering waits until the piano has a visible viewport.
     keys_initialized: bool,
+    /// The keyboard panel's height when open while it slides open or shut.
+    rigid: Option<f32>,
     /// Each channel's last piano view, by channel id, and the channel whose view `keys_view` is ([`Self::keys_for`]).
     keys_views: std::collections::HashMap<i32, keyboard::KeyView>,
     keys_owner: Option<i32>,
@@ -1249,6 +1253,7 @@ impl MainScreen {
             // While the popup is open its backdrop takes every click, so these are only ever clicks that open it.
             self.add_channel_open |= add.clicked();
         }
+        self.clips.row.over_heads(ui, &cx);
         // An empty song (the master alone) also has a big `+` in the middle of the playlist.
         if tracks.len() <= 1 {
             let rows_bottom = top_of(content.rows as f32);
@@ -2023,8 +2028,8 @@ impl MainScreen {
         let rack_open = regions.rack_shows();
         let mut place = tab_place;
 
-        // On the head plate and the bar every one of them has its key; the rack's tab only takes a dragged file.
-        if self.housed && !crate::ui::file_drag::dragging(ui.ctx()) {
+        // On the head plate and the bar every one of them has its key; the bar's RACK key also takes a dragged file.
+        if self.housed {
             return place;
         }
         // The narrow bar has a RACK key; the tab then only takes a dragged file, and stands in for a hidden bar.
@@ -2089,9 +2094,6 @@ impl MainScreen {
         }
 
         let eps = 0.5 / m.ppp();
-        if self.housed {
-            return place;
-        }
         if regions.rack.left() > area.left() + eps || regions.rack.top() > area.top() + eps {
             let key = Rect::from_min_size(
                 pos2(screen.right() - m.u(1.8), screen.top() + m.u(0.06)),
@@ -2143,11 +2145,26 @@ impl MainScreen {
     pub fn panel_h(&mut self, ctx: &egui::Context, target: f32, m: &Metrics) -> f32 {
         // A hand resize holds the height the finger gave it.
         if let Some(h) = self.panel.filter(|_| self.grab.resizing()) {
+            self.rigid = None;
+            ctx.data_mut(|d| d.remove::<f32>(Id::new("keys under the edge")));
             return h;
         }
         let k = crate::ui::anim::step(ctx, crate::ui::anim::PANEL_KEEP);
+        let was = self.panel;
         let h = self.panel.map_or(target, |h| panel_tick(h, target, k, m));
         self.panel_moving = h != target;
+        // Opening from the bar alone or closing to it, the keys keep the height they have when open: they slide as one piece
+        // of hardware, nothing on them gets smaller (owner, 28.12.).
+        let shut = self.collapsed(m) + m.u(1.0);
+        self.rigid = match (was, self.rigid) {
+            _ if h == target => None,
+            (_, Some(full)) => Some(full.max(target)),
+            (Some(was), None) if target <= shut => Some(was),
+            (Some(was), None) if was <= shut => Some(target),
+            _ => None,
+        };
+        let hidden = self.rigid.map_or(0.0, |full| (full - h).max(0.0));
+        ctx.data_mut(|d| d.insert_temp(Id::new("keys under the edge"), hidden));
         if h != target {
             ctx.request_repaint();
         }
@@ -2334,8 +2351,9 @@ impl MainScreen {
                 regions.keyboard.max
             },
         );
-        let shown = !below && wheels_shown(input, regions.keyboard, cx.m);
-        keyboard::panel_backdrop(ui.painter(), panel, shown.then_some(regions.keyboard), cx);
+        let keys = keys_body(ui.ctx(), regions.keyboard);
+        let shown = !below && wheels_shown(input, keys, cx.m);
+        keyboard::panel_backdrop(ui.painter(), panel, shown.then_some(keys), cx);
         self.zone_and_tap(ui, cx.m, input, regions, shown, actions);
         let grabbed = std::mem::take(&mut self.grabbed);
         match self.housed {
@@ -2360,8 +2378,7 @@ impl MainScreen {
         });
         match chords {
             Some(chords) => {
-                let rect =
-                    chord_keyboard::chord_rect(regions.keyboard, input.settings.show_wheels, cx.m);
+                let rect = chord_keyboard::chord_rect(keys, input.settings.show_wheels, cx.m);
                 if chords.editor {
                     // The strips shrink to the bottom; the editor edits the target strip's chord from the keys' top
                     // down, under the strips, which are drawn over it and take the touches there first. It shows the
@@ -2388,14 +2405,24 @@ impl MainScreen {
             _ if input.pads => {}
             _ if chords.is_some() => {}
             Some(row) => {
-                actions.sample_row = sample_row::show(ui, cx, regions.keyboard, ink, row);
+                actions.sample_row = sample_row::show(ui, cx, keys, ink, row);
             }
             None => {
-                let rect = piano_rect(regions.keyboard, shown, cx.m);
+                let rect = piano_rect(keys, shown, cx.m);
                 if !self.keys_initialized && rect.is_positive() {
-                    let middle_c = keyboard::slots(0..=59, None) + 0.5;
-                    self.keys_view.left =
-                        middle_c - rect.width() / (2.0 * cx.m.u(self.keys_view.white_w));
+                    if self.housed {
+                        // As wide as they were last; the very first time one octave fills the width (owner, 28.12.).
+                        self.keys_view.white_w = match input.settings.key_width {
+                            w if w > 0.0 => w,
+                            _ => (rect.width() / cx.m.u(7.0)).clamp(1.0, 8.0),
+                        };
+                    }
+                    let shown = rect.width() / cx.m.u(self.keys_view.white_w);
+                    let middle_c = keyboard::slots(0..=59, None);
+                    self.keys_view.left = match self.housed && shown < 9.0 {
+                        true => middle_c,
+                        false => middle_c + 0.5 - shown / 2.0,
+                    };
                     self.keys_initialized = true;
                 }
                 // The second row shows over a keys area taller than 3.25 U.
@@ -2404,13 +2431,16 @@ impl MainScreen {
                     two_rows: keyboard::second_row(
                         input.piano,
                         input.settings.show_two_rows,
-                        regions.keyboard,
+                        keys,
                         cx.m,
                     ),
                     view: self.keys_view,
                 };
                 // The scroll zone's moves, kept in range for the layout shown.
                 self.keys_view = piano.moved(grabbed.scroll, grabbed.zoom, cx.m);
+                if grabbed.zoom.is_some() {
+                    actions.key_width = Some(self.keys_view.white_w);
+                }
                 let piano = keyboard::Piano {
                     view: self.keys_view,
                     ..piano
@@ -2430,7 +2460,7 @@ impl MainScreen {
             widgets::gear::shelf(ui.painter(), &bars, x, y);
         }
         if shown {
-            let rects = wheel_rects(regions.keyboard, cx.m);
+            let rects = wheel_rects(keys, cx.m);
             let enabled = input.keyboard.enabled;
             actions.wheels = wheels::wheels(ui, cx, rects, ink, input.wheels, enabled);
             if let Some(&(_, v)) = (actions.wheels.moves.iter()).rfind(|m| m.0 == wheels::PITCH) {
@@ -3733,6 +3763,12 @@ pub(crate) fn playhead_trail(grid: Rect, x: f32, strength: f32, cx: &UiCtx) -> e
         }
     }
     egui::Shape::mesh(mesh)
+}
+
+/// The keys' own rect where the panel shows `keyboard` of them: while they slide in or out they reach below the screen.
+pub(crate) fn keys_body(ctx: &egui::Context, keyboard: Rect) -> Rect {
+    let hidden = ctx.data(|d| d.get_temp::<f32>(Id::new("keys under the edge")));
+    keyboard.with_max_y(keyboard.bottom() + hidden.unwrap_or(0.0))
 }
 
 /// How far the playhead's light reaches back, in U.

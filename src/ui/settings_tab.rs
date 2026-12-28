@@ -277,7 +277,7 @@ const fn row(label: &'static str, kind: Kind) -> Row {
 }
 
 /// Every row of the SETTINGS tab, in order.
-const ROWS: [Row; if cfg!(target_os = "android") { 63 } else { 62 }] = {
+const ROWS: [Row; if cfg!(target_os = "android") { 64 } else { 63 }] = {
     use Kind::*;
     [
         row("MIDI:", Header),
@@ -326,6 +326,10 @@ const ROWS: [Row; if cfg!(target_os = "android") { 63 } else { 62 }] = {
         row("Animation:", Dropdown(Choice::Animation)),
         // Honeydew change (#171).
         row("Show value while dragging", Toggle(|s| &mut s.value_bubble)),
+        row(
+            "Round corners like the screen",
+            Toggle(|s| &mut s.round_corners),
+        ),
         // Fork change (Tag 4): under User interface, as the owner asked.
         row(
             "Open editors on half the screen",
@@ -1636,6 +1640,7 @@ mod tests {
                 "Scale is currently limited to",
                 "Animation:",
                 "Show value while dragging",
+                "Round corners like the screen",
                 "Open editors on half the screen",
                 "Navigator bar",
                 "Haptic feedback:",
@@ -1699,7 +1704,7 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert_eq!(toggles.len(), if cfg!(target_os = "ios") { 21 } else { 20 });
+        assert_eq!(toggles.len(), if cfg!(target_os = "ios") { 22 } else { 21 });
         for (label, field) in &toggles {
             let mut s = Settings::default();
             *field(&mut s) = !*field(&mut s);
@@ -2260,7 +2265,7 @@ mod tests {
             let (u, t) = (m.u(1.0), m.t());
             let column_right = rig.width - 2.0 * u;
             let fills = fills(&rig);
-            assert_eq!(toggles().count(), 25);
+            assert_eq!(toggles().count(), 26);
             for r in toggles() {
                 let at = format!("ppp {ppp} scale {scale}: `{}`", r.label);
                 let control = rig.rect_of(row_id(index(r.label)));

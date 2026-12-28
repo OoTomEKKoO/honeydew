@@ -707,12 +707,41 @@ fn capture_brings_back_what_was_heard() {
     let track = song.channels[2].id;
     rig.click_id(id.with(("source", track)));
     frames(&mut rig, 3);
-    rig.click_id(id.with(("tray", 0_usize)));
+    rig.click_id(id.with("keys").with("+ TRAY"));
     frames(&mut rig, 3);
     assert!(rig.app.captured.plate.tray[0].is_some());
     picture(&mut rig, "capture");
     let n = rig.app.song.channels.len();
-    rig.click_id(id.with("into song"));
+    // A tap beside the part takes it there, a tap in it plays it, and another choice stops it.
+    let tape = rig.ctx.read_response(id.with("tape")).unwrap().rect;
+    let before = rig.app.captured.plate.part().unwrap();
+    rig.click(tape.right_center() - vec2(20.0, 0.0));
+    frames(&mut rig, 3);
+    let after = rig.app.captured.plate.part().unwrap();
+    assert!(after.from > before.from, "{before:?} {after:?}");
+    rig.click(tape.right_center() - vec2(60.0, 0.0));
+    assert!(rig.app.captured.plate.heard.1 > 0.0);
+    frames(&mut rig, 40);
+    picture(&mut rig, "capture_heard");
+    // The first grip to the tape's beginning.
+    let x = tape.left() + 30.0 + after.from as f32 / 288_000.0 * (tape.width() - 60.0);
+    let grip = pos2(x, tape.center().y);
+    rig.frame(vec![egui::Event::PointerMoved(grip), press(grip, true)]);
+    for k in 1..=10 {
+        let to = pos2(x + (tape.left() - x) * k as f32 / 10.0, grip.y);
+        rig.frame(vec![egui::Event::PointerMoved(to)]);
+    }
+    rig.frame(vec![press(tape.left_center(), false)]);
+    frames(&mut rig, 3);
+    let longer = rig.app.captured.plate.part().unwrap();
+    assert!(
+        longer.from < after.from && longer.to == after.to,
+        "{after:?} {longer:?}"
+    );
+    let now = rig.ctx.input(|i| i.time);
+    assert!(rig.app.captured.plate.heard.1 <= now);
+    picture(&mut rig, "capture_longer");
+    rig.click_id(id.with("keys").with("INTO SONG"));
     for _ in 0..200 {
         frames(&mut rig, 1);
         if rig.app.song.channels.len() > n {

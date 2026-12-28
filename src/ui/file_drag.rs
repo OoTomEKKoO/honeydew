@@ -382,7 +382,7 @@ fn slot(area: Rect, at: Pos2, light: Color32, cx: &UiCtx) -> Vec<Shape> {
 
 /// The edge zone of the drum rows that scrolls them while a file is dragged over it (U), and the fastest scroll in it (U/s).
 const EDGE_ZONE: f32 = 1.5;
-const EDGE_SPEED: f32 = 14.0;
+const EDGE_SPEED: f32 = 6.0;
 
 /// How far the rows should scroll this frame (U, positive down) for a drag at `y` over the rows `body`: nothing in the middle,
 /// up to [`EDGE_SPEED`] U/s at the very edge of the top or bottom zone of `zone` points.
@@ -393,7 +393,8 @@ pub fn edge_scroll(y: f32, body: Rect, zone: f32, dt: f32, u: f32) -> f32 {
         ((y - (body.bottom() - zone)) / zone).clamp(0.0, 1.0),
     );
     let _ = u;
-    (down - up) * EDGE_SPEED * dt
+    // Slow at first, so that a finger on the rim row can still drop there.
+    (down * down - up * up) * EDGE_SPEED * dt
 }
 
 /// The drum editor's frame (Tag 4): while a drag is over the rows of drum channel `channel` (`body`, the rows' area; row `i`

@@ -138,6 +138,7 @@ const TOPICS: [Topic; 9] = [
                 &[
                     "Haptic feedback:",
                     "Show value while dragging",
+                    "Round corners like the screen",
                     "Classic text input dialog",
                 ],
             ),

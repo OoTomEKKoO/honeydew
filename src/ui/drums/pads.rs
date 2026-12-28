@@ -202,6 +202,7 @@ fn metal_plate(
     }
     if !down {
         // The slope of its edges: light from above at the left, shade at the right and at its foot.
+        let round = (crate::corners::round(r, round).into_iter()).fold(round, f32::max);
         let y = r.y_range().shrink(round);
         let edge = m.t() * 0.5;
         painter.vline(
@@ -373,6 +374,9 @@ pub fn show_pads(
         let mut trough = rect.shrink(m.u(MARGIN - 0.12));
         if paged {
             trough.max.y -= m.u(DOTS);
+        } else if rect.bottom() > ui.ctx().content_rect().bottom() - m.u(0.3) {
+            // At the foot of the screen it runs on into the phone's own black rim: no light line is left under the pads.
+            trough.max.y = rect.bottom() + m.u(0.6);
         }
         gear::glass(&painter, cx, trough, m.u(0.24));
     }

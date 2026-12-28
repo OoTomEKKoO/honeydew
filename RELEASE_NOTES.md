@@ -1,7 +1,13 @@
 ## Honeydew 0.5.5 with fork changes (not in the upstream release)
 
-- **MOD bar** under the rack (key MOD in its head): sources that move knobs by themselves. LFO, CURVE (drawn), STEPS, MOTION, ENVELOPE, FOLLOW, RANDOM and TOUCH, eight a track and eight for the song, each on up to eight knobs of any track. Hold a source and turn a knob: that is how far it goes. Tap a source for its signal, its knobs and all it moves. A knob's menu has `What moves it…`. INTO SONG writes it as automation.
-- **MOTION**: give it to a knob and turn it; the move goes on in time with the song.
+- **MOD bar** under the rack (key MOD in its head): sources that move knobs by themselves. LFO (twelve shapes), MSEG (points you set, pull and bend, a part that loops while a key is held, or draw it by hand), STEPS, MOTION, ENVELOPE, FOLLOW, RANDOM (steps, a glide, or a new value for each note, with SKEW and CHANCE), TOUCH and FM. Each on up to eight knobs of any track. Hold a source and turn a knob: that is how far it goes. Tap a source for its signal, its knobs and all it moves; the rest of the app goes on beside that plate. INTO SONG writes it as automation you can go on editing.
+- **FM** in the MOD bar bends an instrument of the track by a tone of its own: eight waves, sixteen ratios, FINE, FEEDBACK, a multiplier and anti-alias, VELOCITY, KEY TRACK, ATTACK and DECAY. Songs with the FM Mod module play as before.
+- What a source shows is what it does: SMOOTH rounds the curve itself, the dot stays on it, FOLLOW shows what it hears and where it opens. A knob's menu has `Modulators…`, with the outputs of a Snake or an MSEG in the rack too.
+- **Wavetable Osc** anew: its windows show the table, UNISON and WARP as they sound, and wavetables stand in the sound browser as all other sounds do.
+- **Presets** stand in a window in the head of every module, with arrows to step through them.
+- **CAPTURE** has a tape: choose the bars on it, hear them, and put them into the song or the tray.
+- Pads and keyboard slide as one piece, the housing follows the round corners of the screen (SETTINGS), a module in the hand throws a shadow, and the keyboard keeps the width you gave it.
+- **MOTION**: give it to a knob and turn it; the bar shows the move while it is recorded, as long as you turn, and it goes on in time with the song.
 - **FLIP** in the audio editor: rolls new orders of a loop, with four takes to compare, a knob for each kind of change and slices that are held as they are.
 - **CAPTURE** (hold REC): the last 30 seconds you heard, the mix or single tracks, into the song, onto a pad or into a tray of four.
 - **ROUNDS** in the piano roll and the drum editor: what you played while the loop went round, to keep afterwards.

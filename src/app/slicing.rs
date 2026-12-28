@@ -541,7 +541,9 @@ impl HoneydewApp {
     /// What an open editor asks to be pulled out goes on as a dragged file ([`file_drag::start`]): a slice of `key`'s clip,
     /// written as a sound of its own, or a pad's sample.
     pub(super) fn pull_out(&mut self, ctx: &eframe::egui::Context, key: Option<ClipKey>) {
-        let (path, name) = match file_drag::take_pull(ctx) {
+        // The editor asks on while the sound is held: one drag, one tick.
+        let pull = file_drag::take_pull(ctx).filter(|_| !file_drag::dragging(ctx));
+        let (path, name) = match pull {
             Some(Pull::Pad(pad)) => {
                 let kit = (self.song.channels.get(self.selected_channel))
                     .and_then(|c| c.drum_kit.as_ref());

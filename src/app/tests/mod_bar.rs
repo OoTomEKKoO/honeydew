@@ -143,6 +143,22 @@ fn a_source_is_made_given_to_a_knob_and_written_into_the_song() {
     assert_eq!(lane.target, Some(t[0].target));
     assert!(lane.clips[0].events.len() > 8);
     assert!(!mods(&r)[0].on);
+    let written =
+        crate::song::points::points(&lane.clips[0], crate::song::points::PointKey::Automation);
+    assert!(written.len() > 4, "the editor has its points: {written:?}");
+    // Its clip opens with the curve in it.
+    let lane = ch.lanes.iter().position(|l| l.target == Some(t[0].target));
+    let lane = lane.unwrap();
+    let key = crate::ui::preview::ClipKey {
+        channel: 1,
+        lane,
+        id: ch.lanes[lane].clips[0].id,
+    };
+    frames(&mut r, 3);
+    picture(&mut r, "mod_written");
+    r.app.navigate(Nav::EditClip(key));
+    frames(&mut r, 40);
+    picture(&mut r, "mod_written_open");
 }
 
 #[test]
@@ -204,4 +220,90 @@ fn a_knob_says_what_moves_it() {
     picture(&mut r, "mod_knob");
     tap_id(&mut r, Id::new("mod knob").with("add").with("+ RANDOM"));
     assert_eq!(mods(&r)[2].targets.len(), 1);
+}
+
+/// The plates of all kinds, and that the song goes on being played with beside them.
+#[test]
+fn the_plates_show_what_each_source_does_and_leave_the_rest_alone() {
+    let (mut r, _) = open();
+    let id = r.app.song.channels[1].id;
+    for kind in ModKind::ALL {
+        let all = &mut r.app.song.channels[1].file.mods;
+        let mut new = ModSource::new(kind, all);
+        match kind {
+            ModKind::Lfo => {
+                new.picks[crate::song::mods::SHAPE] = 4;
+                new.params[crate::song::mods::SMOOTH] = 0.45;
+            }
+            ModKind::Curve => (new.picks[4], new.picks[2]) = (1, 1),
+            ModKind::Follow => new.params[crate::song::mods::BEND] = 0.7,
+            ModKind::Motion => {
+                new.steps = (0..=64)
+                    .map(|k| 0.5 + 0.3 * (k as f32 * 0.4).sin())
+                    .collect()
+            }
+            _ => {}
+        }
+        all.push(new);
+    }
+    frames(&mut r, 3);
+    for (k, kind) in ModKind::ALL.into_iter().enumerate() {
+        r.app.slots.rack.mods.open((id, k as i32 + 1));
+        frames(&mut r, 30);
+        picture(&mut r, &format!("mod_plate_{}", kind.name().to_lowercase()));
+    }
+    // A tap on the bar's own key beside the plate acts, and the plate stays.
+    let song = Id::new("mod bar").with("whose");
+    tap_id(&mut r, song);
+    tap_id(&mut r, song);
+    assert!(r.app.slots.rack.mods.is_open((id, 9)));
+    // An MSEG takes a point where it is tapped, and lets go of one tapped twice.
+    r.app.slots.rack.mods.open((id, 2));
+    frames(&mut r, 30);
+    let draw = Id::new(("mod", (id, 2))).with("draw");
+    let window = r.ctx.read_response(draw).unwrap().rect;
+    let at = window.lerp_inside(vec2(0.12, 0.3));
+    tap(&mut r, at);
+    assert_eq!(mods(&r)[1].nodes.len(), 4);
+    frames(&mut r, 60);
+    for pressed in [true, false, true, false] {
+        r.frame(vec![egui::Event::PointerMoved(at), press(at, pressed)]);
+    }
+    frames(&mut r, 3);
+    assert_eq!(mods(&r)[1].nodes.len(), 3);
+}
+
+/// FM from the MOD bar bends the osc of its track: other partials, live and by the file.
+#[test]
+fn fm_bends_the_instrument_and_survives_a_file() {
+    let mut song = Song::default();
+    song.add_channel(ChannelKind::Synth(SynthKind::MiniSynth));
+    let play = |song: &Song| {
+        use honeydew_audio::device::AudioRenderer;
+        let mut engine = crate::audio_engine::SongAudioEngine::new(song, 48_000.0).unwrap();
+        engine.note_on(1, 57, 1.0);
+        let mut out = vec![0.0; 9_600];
+        engine.render(&mut out, 2);
+        out
+    };
+    let plain = play(&song);
+    let mut fm = ModSource::new(ModKind::Fm, &[]);
+    fm.params[crate::song::mods::FM_AMOUNT] = 0.6;
+    song.channels[1].file.mods.push(fm.clone());
+    let bent = play(&song);
+    song.channels[1].file.mods[0].params[crate::song::mods::FM_AMOUNT] = 0.0;
+    let straight = play(&song);
+    song.channels[1].file.mods[0] = fm;
+    let off = |a: &[f32], b: &[f32]| a.iter().zip(b).map(|(a, b)| (a - b).abs()).sum::<f32>();
+    assert!(off(&straight, &bent) > 20.0, "{}", off(&straight, &bent));
+    assert!(bent.iter().all(|v| v.is_finite()));
+    song.channels[1].file.mods[0].on = false;
+    assert_eq!(plain, play(&song), "off, the osc is as without it");
+    song.channels[1].file.mods[0].on = true;
+    let mut curve = ModSource::new(ModKind::Curve, &song.channels[1].file.mods);
+    (curve.hold, curve.picks[4]) = ([0.1, 0.4], 1);
+    song.channels[1].file.mods.push(curve);
+    let bytes = crate::flm::write(&song).unwrap();
+    let back = crate::flm::read(&bytes).unwrap();
+    assert_eq!(back.channels[1].file.mods, song.channels[1].file.mods);
 }

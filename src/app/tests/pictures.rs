@@ -1544,6 +1544,15 @@ fn the_pads_are_part_of_the_housing() {
     struck("next_pads_light", 10, (1, false), vec2(0.4, 0.3));
 }
 
+/// The housing on a phone with rounded corners: what lies in them is rounded with them.
+#[test]
+fn the_housing_follows_the_screens_corners() {
+    let size = rig().screen;
+    crate::corners::round_all(egui::Rect::from_min_size(egui::Pos2::ZERO, size), 56.0);
+    struck("corner_pads", 22, (1, false), vec2(0.4, 0.3));
+    struck("corner_pads_dark", 9, (1, false), vec2(0.4, 0.3));
+}
+
 /// Automation in the playlist, drawn, stepped and over notes; and a clip's keys beside open track heads, where the grid is
 /// narrower than their row: they lie over the heads and work.
 #[test]
@@ -2231,22 +2240,6 @@ fn the_field_over_the_heads_is_a_picture() {
     }
 }
 
-/// Pictures of the drafts for build 10.
-fn draft10(n: u8, theme: u8) {
-    use crate::ui::draft10::DRAFT;
-    let mut r = rig();
-    song(&mut r);
-    r.app.settings.theme = theme.into();
-    r.app.theme = r.app.settings.theme();
-    r.app.settings.preferred_kbd_size = 0.0;
-    r.app.navigate(Nav::Open(Overlay::Rack(2)));
-    (0..20).for_each(|_| r.frame(vec![]));
-    DRAFT.set(n);
-    (0..4).for_each(|_| r.frame(vec![]));
-    picture(&mut r, &format!("d10_{n}_{theme}"));
-    DRAFT.set(0);
-}
-
 /// A group in the song: the whole of it lies deeper.
 fn group(name: &str, theme: u8) {
     shot(name, |r| {
@@ -2255,41 +2248,6 @@ fn group(name: &str, theme: u8) {
         r.app.main_screen.column = (1.0, 1.0);
         r.app.song.create_group(&[1, 2, 3]).expect("a group");
     });
-}
-
-#[test]
-fn draft10_1_9() {
-    draft10(1, 9);
-}
-
-#[test]
-fn draft10_10_9() {
-    draft10(10, 9);
-}
-
-#[test]
-fn draft10_11_9() {
-    draft10(11, 9);
-}
-
-#[test]
-fn draft10_12_9() {
-    draft10(12, 9);
-}
-
-#[test]
-fn draft10_13_9() {
-    draft10(13, 9);
-}
-
-#[test]
-fn draft10_14_9() {
-    draft10(14, 9);
-}
-
-#[test]
-fn draft10_15_9() {
-    draft10(15, 9);
 }
 
 #[test]
@@ -2390,5 +2348,31 @@ fn osc_card_attack() {
 fn osc_card_browser() {
     for (theme, name) in [(9, "osc_browser"), (22, "osc_browser_light")] {
         osc_card(name, theme, &[[0.5, 0.71], [0.5, 0.75]], None);
+    }
+}
+
+/// The theme editor upright, on the pages with sliders; and what is dim or off on light metal.
+#[test]
+fn the_theme_editor_and_light_metal_are_written_as_pictures() {
+    for page in 0..3_usize {
+        let mut r = rig();
+        r.app
+            .navigate(Nav::Open(Overlay::MainMenu(views::MenuTab::Settings)));
+        let settle = |r: &mut Rig| (0..24).for_each(|_| r.frame(vec![]));
+        settle(&mut r);
+        r.click_id(egui::Id::new("settings_tab").with("quick").with(0usize));
+        settle(&mut r);
+        let desk = egui::Id::new("theme_desk");
+        r.click_id(desk.with("gallery").with("keys").with(0usize));
+        settle(&mut r);
+        r.click_id(desk.with("editor").with("tabs").with(page));
+        settle(&mut r);
+        picture(&mut r, &format!("theme_editor_{page}"));
+    }
+    for theme in [20, 21, 23] {
+        shot(&format!("app_light_{theme}"), |r| {
+            r.app.settings.theme = theme;
+            r.app.theme = r.app.settings.theme();
+        });
     }
 }

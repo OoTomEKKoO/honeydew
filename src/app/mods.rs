@@ -2,7 +2,8 @@
 
 use super::*;
 use crate::app::tracks::LaneShift;
-use crate::song::{Event, PPQ};
+use crate::song::PPQ;
+use crate::song::points::{self, PointKey};
 use crate::ui::mod_bar::{Asked, written};
 
 impl HoneydewApp {
@@ -22,6 +23,7 @@ impl HoneydewApp {
         };
         let bar = u64::from(self.song.time_sig.bar_beats() * PPQ).max(1);
         let start = tick / bar * bar;
+        let bpm = self.song.tempo_bpm.max(1.0);
         let mut shifts = Vec::new();
         for t in &source.targets {
             let place = self.song.channels.iter().position(|c| c.id == t.channel);
@@ -32,19 +34,21 @@ impl HoneydewApp {
                 continue;
             };
             let from = start as f64 / f64::from(PPQ);
-            let (beats, points) = written(&source, t.depth, base, from);
+            let (beats, points) = written(&source, t.depth, base, (from, bpm));
             let at = u32::try_from(start).unwrap_or(u32::MAX);
             let (lane, clip) = automation::add_lane(ch, (t.target, label), at, beats);
             shifts.push(LaneShift::new(c, lane, true));
             let clips = &mut self.song.channels[c].lanes[lane].clips;
             if let Some(clip) = clips.iter_mut().find(|k| k.id == clip) {
-                clip.events = (points.into_iter())
-                    .map(|(beat, value)| Event::Automation {
-                        pos: (beat * f64::from(PPQ)).round() as u32,
-                        value,
-                        control: false,
+                // Control points, which the editor shows and moves, and the steps between them.
+                let points = (points.into_iter())
+                    .map(|(beat, value)| points::Point {
+                        tick: (beat * f64::from(PPQ)).round() as u32,
+                        value: points::raw(value).min(PointKey::Automation.max()),
+                        ..Default::default()
                     })
                     .collect();
+                points::set_points(clip, PointKey::Automation, points);
             }
         }
         if shifts.is_empty() {

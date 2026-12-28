@@ -65,6 +65,12 @@ impl HoneydewApp {
                 self.hear_captured(ctx, &bank);
                 return;
             }
+            Asked::Hush => {
+                plate.heard = (0.0, 0.0);
+                self.audio.send(AudioCommand::Preview(None));
+                ctx.request_repaint();
+                return;
+            }
             Asked::Keep(k) => {
                 if let Some(Pick::Source(id)) = plate.pick
                     && let Some(path) = self.captured_file(&bank, Pick::Source(id))
@@ -135,8 +141,8 @@ impl HoneydewApp {
     fn hear_captured(&mut self, ctx: &egui::Context, bank: &CaptureBank) {
         let now = ctx.input(|i| i.time);
         let plate = &mut self.captured.plate;
-        if plate.heard_until > now {
-            plate.heard_until = 0.0;
+        if plate.heard.1 > now {
+            plate.heard = (0.0, 0.0);
             self.audio.send(AudioCommand::Preview(None));
             return;
         }
@@ -163,7 +169,7 @@ impl HoneydewApp {
             self.audio.send(AudioCommand::Stop);
         }
         let secs = data.frames() as f64 / f64::from(data.sample_rate.max(1));
-        plate.heard_until = now + secs;
+        plate.heard = (now, now + secs);
         ctx.request_repaint_after_secs(secs as f32 + 0.05);
         self.audio
             .send(AudioCommand::Preview(Some((Arc::new(data), 0))));

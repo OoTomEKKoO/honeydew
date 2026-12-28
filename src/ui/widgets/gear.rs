@@ -213,15 +213,15 @@ pub fn width(painter: &Painter, cx: &UiCtx, text: &str, pts: f32) -> f32 {
 /// The outline of a rounded rect, clockwise from the top left corner's lower end, each corner in `arc` steps.
 fn outline(rect: Rect, radius: f32, arc: usize) -> Vec<Pos2> {
     let r = radius.min(rect.width() / 2.0).min(rect.height() / 2.0);
-    let inner = rect.shrink(r);
+    let r = crate::corners::round(rect, r);
     let corners = [
-        (inner.left_top(), 2.0),
-        (inner.right_top(), 3.0),
-        (inner.right_bottom(), 0.0),
-        (inner.left_bottom(), 1.0),
+        (rect.left_top() + vec2(r[0], r[0]), r[0], 2.0),
+        (rect.right_top() + vec2(-r[1], r[1]), r[1], 3.0),
+        (rect.right_bottom() - vec2(r[2], r[2]), r[2], 0.0),
+        (rect.left_bottom() + vec2(r[3], -r[3]), r[3], 1.0),
     ];
     let mut points = Vec::with_capacity(4 * (arc + 1));
-    for (centre, quarter) in corners {
+    for (centre, r, quarter) in corners {
         for k in 0..=arc {
             let a = (quarter + k as f32 / arc as f32) * std::f32::consts::FRAC_PI_2;
             points.push(centre + r * vec2(a.cos(), a.sin()));
@@ -549,11 +549,15 @@ pub fn front(painter: &Painter, cx: &UiCtx, rect: Rect, radius: f32) {
     }
     let t = cx.m.t();
     let round = |e: f32| rect.expand(e).translate(vec2(0.0, 0.8 * t));
-    painter.rect_filled(round(0.5 * t), radius, Color32::from_black_alpha(70));
-    painter.rect_filled(rect.expand(0.5 * t), radius, shade(cx, -0.6));
+    let soft = |r: Rect| crate::corners::soft(r, radius);
+    let (low, edge) = (round(0.5 * t), rect.expand(0.5 * t));
+    painter.rect_filled(low, soft(low), Color32::from_black_alpha(70));
+    painter.rect_filled(edge, soft(edge), shade(cx, -0.6));
     slab(painter, rect, radius, shade(cx, 0.12), shade(cx, 0.04));
-    grain(painter, rect.shrink(radius * 0.3));
-    let x = Rangef::new(rect.left() + radius, rect.right() - radius);
+    let most = crate::corners::round(rect, radius).into_iter();
+    grain(painter, rect.shrink(most.fold(radius, f32::max) * 0.3));
+    let [nw, ne, ..] = crate::corners::round(rect, radius);
+    let x = Rangef::new(rect.left() + nw, rect.right() - ne);
     sheen(painter, x, rect.top(), t * 0.6, 84);
 }
 
@@ -785,8 +789,10 @@ fn banded(
     let begins = stops.first().is_some_and(|s| s.1 > 0.0);
     let ends = stops.last().is_some_and(|s| s.1 > 0.0);
     let at = |(r, round): (Rect, f32), i: usize, way: Vec2| {
-        let core = r.shrink(round.min(0.5 * r.width()).min(0.5 * r.height()));
-        let round = core.left() - r.left();
+        let round = round.min(0.5 * r.width()).min(0.5 * r.height());
+        // Its corners as they come here: bottom right, bottom left, top left, top right.
+        let round = crate::corners::round(r, round)[[2, 3, 0, 1][i]];
+        let core = r.shrink(round);
         let corner = [
             core.right_bottom(),
             core.left_bottom(),
@@ -1416,6 +1422,26 @@ fn travel(
             painter.rect_filled(lit, half, light);
         }
     };
+    // What lies in the slot lies deep: its near wall throws a shadow on it (owner, 28.12.).
+    let shaded = |half: f32| {
+        let r = piece(0.0, 1.0, half);
+        let mut mesh = Mesh::default();
+        let (dark, none) = (Color32::from_black_alpha(150), Color32::TRANSPARENT);
+        let r = match lying {
+            true => r
+                .shrink2(vec2(half * 0.6, 0.0))
+                .with_max_y(r.center().y + 0.2 * half),
+            false => r.shrink2(vec2(0.0, half * 0.6)).with_max_x(r.center().x),
+        };
+        let far = if lying { [dark, none] } else { [none, dark] };
+        mesh.colored_vertex(r.left_top(), dark);
+        mesh.colored_vertex(r.right_top(), far[0]);
+        mesh.colored_vertex(r.left_bottom(), far[1]);
+        mesh.colored_vertex(r.right_bottom(), none);
+        mesh.add_triangle(0, 1, 2);
+        mesh.add_triangle(1, 3, 2);
+        painter.add(Shape::mesh(mesh));
+    };
     match cx.theme.skin.map_or(Track::Lines, |s| s.track) {
         Track::Lines => {
             for k in 0..=10 {
@@ -1440,11 +1466,12 @@ fn travel(
             bar(0.62 * t, 1.4 * t);
         }
         Track::Bar => {
-            slot(1.6 * t);
-            bar(0.8 * t, 0.8 * t);
+            slot(1.7 * t);
+            bar(0.95 * t, 0.5 * t);
+            shaded(1.7 * t);
         }
         Track::Segments => {
-            slot(1.6 * t);
+            slot(1.7 * t);
             let n = (len / cx.m.u(0.26)).floor().max(4.0);
             for k in 0..n as usize {
                 let (a, b) = (k as f32 / n, (k as f32 + 1.0) / n);
@@ -1452,13 +1479,21 @@ fn travel(
                 let ink = if on {
                     light
                 } else {
-                    mix(dark, Color32::WHITE, 0.12)
+                    mix(dark, Color32::WHITE, 0.07)
                 };
                 let gap = 0.16 / n;
                 // The first and the last keep off the slot's round ends.
                 let (a, b) = (a.max(0.6 * t / len) + gap, b.min(1.0 - 0.6 * t / len) - gap);
-                painter.rect_filled(piece(a, b, 0.9 * t), 0.0, ink);
+                let lamp = piece(a, b, 1.1 * t);
+                slab(
+                    painter,
+                    lamp,
+                    0.3 * t,
+                    mix(ink, Color32::BLACK, 0.12),
+                    mix(ink, Color32::WHITE, 0.08),
+                );
             }
+            shaded(1.7 * t);
         }
     }
 }

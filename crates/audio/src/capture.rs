@@ -16,8 +16,8 @@ pub const SOURCES: usize = 33;
 /// The mix's id beside the channels'.
 pub const MIX: i32 = i32::MIN;
 const FREE: i32 = i32::MIN + 1;
-/// Under this it is silence (-80 dB).
-const SILENCE: f32 = 1e-4;
+/// Under this it is silence (-66 dB): a hiss or the end of an echo does not push out what was played.
+const SILENCE: f32 = 5e-4;
 /// What a stored sample is scaled by: 6 dB of room over full scale.
 const SCALE: f32 = 32_767.0 / 2.0;
 
@@ -230,7 +230,50 @@ impl CaptureBank {
                 tick: None,
             };
         }
-        // Where the bars begin, a loop's wrap among them.
+        let lines = self.bar_lines(s, (bar, step));
+        // The last bar line, or the end where not one whole bar came before it.
+        let to = (lines.last().copied())
+            .filter(|&l| l - s.from >= long.min((bar as f64 / step) as u64))
+            .unwrap_or(s.to);
+        let from = back(to);
+        Part {
+            from,
+            to,
+            tick: self.tick(from),
+        }
+    }
+
+    /// The app's: from `from` to `to`, frames within `s`, with the song tick it begins at where the song played.
+    pub fn cut(&self, s: Stretch, from: u64, to: u64) -> Part {
+        let tick = self.tick(from).filter(|_| s.rolled);
+        Part { from, to, tick }
+    }
+
+    /// The app's: where a part of `s` can begin and end, in order: at its ends and at every bar between them. A bar is
+    /// `bar` ticks long, `step` ticks a frame; with the song standing they count back from the end.
+    pub fn cuts(&self, s: Stretch, (bar, step): (u64, f64)) -> Vec<u64> {
+        let long = ((bar as f64 / step.max(1e-9)) as u64).max(MARK as u64);
+        let inner = match s.rolled {
+            true => self.bar_lines(s, (bar, step)),
+            false => (1..=(s.to - s.from) / long)
+                .rev()
+                .map(|k| s.to - k * long)
+                .collect(),
+        };
+        let mut all = vec![s.from];
+        // A sliver before the first bar is no part of its own.
+        let least = long / 16;
+        all.extend(
+            inner
+                .into_iter()
+                .filter(|l| *l > s.from + least && *l + least < s.to),
+        );
+        all.push(s.to);
+        all
+    }
+
+    /// Where the bars of `s` begin, a loop's wrap among them.
+    fn bar_lines(&self, s: Stretch, (bar, step): (u64, f64)) -> Vec<u64> {
         let mut lines: Vec<u64> = Vec::new();
         let mut last = None;
         for (at, mark) in self.marks().filter(|m| (s.from..s.to).contains(&m.0)) {
@@ -243,16 +286,7 @@ impl CaptureBank {
             }
             last = Some((index, tick));
         }
-        // The last bar line, or the end where not one whole bar came before it.
-        let to = (lines.last().copied())
-            .filter(|&l| l - s.from >= long.min((bar as f64 / step) as u64))
-            .unwrap_or(s.to);
-        let from = back(to);
-        Part {
-            from,
-            to,
-            tick: self.tick(from),
-        }
+        lines
     }
 
     /// The song tick at `frame`, to the nearest one.
@@ -287,6 +321,32 @@ impl CaptureBank {
             right.push(f32::from(v as u16 as i16) / SCALE);
         }
         [left, right]
+    }
+
+    /// The app's: the wave of channel `id` over `part` in `n` steps, the lowest and the highest of each, its two sides as
+    /// one.
+    pub fn wave(&self, id: i32, part: Part, n: usize) -> Vec<(f32, f32)> {
+        let ring = (self.ids.iter())
+            .position(|i| i.load(Relaxed) == id)
+            .and_then(|k| self.rings[k].get());
+        let Some(ring) = ring else {
+            return vec![(0.0, 0.0); n];
+        };
+        let long = part.to - part.from;
+        (0..n as u64)
+            .map(|k| {
+                let (a, b) = (k * long / n as u64, (k + 1) * long / n as u64);
+                let every = ((b - a) / 256).max(1) as usize;
+                (a..b)
+                    .step_by(every)
+                    .fold((0.0_f32, 0.0_f32), |(low, high), at| {
+                        let v = ring[(part.from + at) as usize % FRAMES].load(Relaxed);
+                        let sum = i32::from((v >> 16) as u16 as i16) + i32::from(v as u16 as i16);
+                        let v = sum as f32 / (2.0 * SCALE);
+                        (low.min(v), high.max(v))
+                    })
+            })
+            .collect()
     }
 
     /// The app's: how loud channel `id` was over `part`, in `n` steps, looked at here and there.
@@ -374,6 +434,28 @@ mod tests {
             assert!((part.to - part.from).abs_diff(long) < 8, "{part:?}");
             assert!(part.tick.unwrap().abs_diff(tick) < 2 || part.tick.unwrap().abs_diff(1024) < 2);
         }
+    }
+
+    /// A part can begin and end at every bar, and at the ends of what was played.
+    #[test]
+    fn the_cuts_are_the_bars() {
+        let bank = bank();
+        play(&bank, 456_000, 256.0, true, 0.5);
+        let s = *bank.stretches().last().unwrap();
+        let cuts = bank.cuts(s, (BAR, STEP));
+        let want = [0, 48_000, 144_000, 240_000, 336_000, 432_000, 456_000];
+        assert_eq!(cuts.len(), want.len(), "{cuts:?}");
+        for (cut, want) in cuts.iter().zip(want) {
+            assert!(cut.abs_diff(want) <= 64, "{cuts:?}");
+        }
+        let part = bank.cut(s, cuts[1], cuts[2]);
+        assert!(part.tick.unwrap().abs_diff(512) < 2, "{part:?}");
+        // With the song standing they count back from the end.
+        let still = Stretch { rolled: false, ..s };
+        let cuts = bank.cuts(still, (BAR, STEP));
+        assert_eq!(cuts[cuts.len() - 2], s.to - 96_000);
+        assert_eq!(bank.cut(still, cuts[0], s.to).tick, None);
+        assert!(bank.wave(MIX, part, 8).iter().all(|w| w.1 > 0.49));
     }
 
     #[test]
