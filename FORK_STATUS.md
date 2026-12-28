@@ -128,6 +128,7 @@ Arbeitsregeln und die Architektur; diese Datei den Stand. Nach jedem Schritt hie
   12. **Enge Slices:** Schilder (REV usw.) ragen aus dem Slice heraus (Screenshot 3).
   13. **Kopffeld, neue LOOP-Taste:** Die Metallkante steht zum Lineal hin ein kleines Stück über, wie ein kleiner Stiel.
   14. **Theme-Editor:** Slider-Bahn „Segments“ wirkt, als stünde sie nach außen: plastischer, eingelassen. „Light bar“ ist auch noch nicht perfekt.
+  15. **Clip-Optionsmenü überlappt immer noch** mit Rack usw., wenn es offen ist und man dann das Rack öffnet. Es soll auf der **Ebene der Timeline** liegen, also unter allen Editoren und Panels verschwinden, und darf im Hintergrund offen bleiben (statt sich zu schließen).
 - **Kopffeld links:** Position und Zeit (Tippen springt) **und** PARTS/LOOP als echte Tasten.
 - Danach Bilder zu: gelber Rand weg, 3–4 Gruppen-Ideen, Label am Track-Kopf, echte Lampen statt Glow (app-weit), Automation-Skala, Fades nur am gewählten Slice. Menü-Fehler direkt beheben.
 
