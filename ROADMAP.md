@@ -4,14 +4,13 @@ Was als Nächstes dran ist und was geparkt ist. Der laufende Auftrag steht in `F
 
 ## 1. Reihenfolge
 
-1. **Aufräum-Build**: gebaut am 29.12., Rückmeldung steht aus (`FORK_STATUS.md`, Abschnitt 2).
+1. **Akku und Nachbesserungen zum Aufräum-Build, neues Distortion-Modul**: Rückmeldung vom 29.12. liegt vor (`FORK_STATUS.md`, Abschnitt 2).
 2. **Fork aufräumen** (`FORK_STATUS.md`, Abschnitt 3).
 3. Danach, Reihenfolge noch mit dem Besitzer festlegen:
    - **Slices:** Effekte je Slice im Audio-Editor, mehr FLIP-Effekte.
    - **FM auf weitere Ziele.**
    - **MOTION, LENGTH als Auswahl:** AUTO, 1/2 Beats, 1/2/4/8 Takte, auch nach der Aufnahme.
    - **Preset-Menü im Stil des Sound-Browsers**, für alle Module.
-   - **Slicer aus dem Menü**, sobald der Sampler sich bewährt hat (alte Songs laden weiter).
 4. **EQ und Comp im Mixer:** unten ein Kanalzug mit EQ, Analyser nur aktiv, wenn sichtbar, Sends mit +. Man muss sehen, wo ein versteckter Wert den Klang ändert.
 5. **Sting als MIDI-Effekt.**
 6. **FLUX / Continua** (Synth, siehe unten).

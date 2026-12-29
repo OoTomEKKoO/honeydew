@@ -5,67 +5,52 @@ Kurz halten: nur, was jetzt gilt. Ist ein Auftrag erledigt und vom Besitzer best
 ## 1. Stand
 
 - **Zweig:** `claude/exciting-johnson-fcsrtx` (nicht `main`, siehe `CLAUDE.md`).
-- **Aufräum-Build (29.12.):** fertig und geprüft, Commit `cc704a4`, APK im Actions-Lauf 52539823745, Umfrage https://claude.ai/artifact/CmE2hd41Pe5XXhs8f7hbpz (Antworten in `answers`). **Wartet auf den Test des Besitzers** und die Umfrage.
+- **Aufräum-Build (29.12.):** fertig und geprüft, Commit `cc704a4`, APK im Actions-Lauf 52539823745, Umfrage https://claude.ai/artifact/CmE2hd41Pe5XXhs8f7hbpz (Antworten in `answers`). Vom Besitzer getestet, Rückmeldung in Abschnitt 2.
 - **Letzte APK, getestet:** Sampler-Build, Commit `32fc07b`, Actions-Lauf 52433017027.
 - **Geprüft:** alle Unit-, Integrations- und Audio-Tests, fmt, clippy und wasm auf dem Cloud-Rechner. Klang, Wärme, Akku und Bediengefühl kann nur der Besitzer prüfen.
 
-## 2. Aufräum-Build: gebaut, Rückmeldung steht aus
+## 2. Rückmeldung zum Aufräum-Build (Umfrage vom 29.12., alle 35 Karten)
 
-Alle 22 Punkte unten, dazu 23 neuer Filter („Filter One“, Typ 1019), 24 CAPTURE mit 2 Minuten, Akku und Haptik in den Einstellungen. Ursachen, Messwerte und die Entscheidungen dazu stehen im Archiv
-unter „Aufräum-Build“. **Nächster Schritt:** Antworten der Umfrage lesen, sichern, Nachbesserungen abstimmen.
+**Nächster Schritt:** Akku-Ursache suchen und messen, dann Plan und PNG-Entwürfe zeigen, dann auf „so bauen“ warten. Worte des Besitzers in „“.
 
-**Von Claude selbst entschieden (dem Besitzer gemeldet):**
-- Mixer und Editor liegen nie nebeneinander sichtbar: der Editor wartet unter dem Mixer, seine Taste leuchtet. SONG schließt alles.
-- Der alte Dual Filter steht nur noch in alten Songs, nicht mehr im Browser.
-- FM rechnet neu mit 4x Anti-Alias, alte Songs mit 2x bekommen auch 4x. Bei MONO, GLIDE und Arpeggiator teilen sich die Tasten einen Modulator.
-- Sampler: das alte PUNCH unter VOLUME heißt HIT. SLICE öffnet mit den deutlichen Treffern. SPRAY ist am Anfang feiner. SCAN steht in der Mitte.
-- ODD/EVEN: bis zur Mitte gehen die geraden Obertöne weg, danach die ungeraden (eine Oktave höher).
+**Passt:** Panels liegen übereinander (Grundsatz), Berührungen, Animationen, mehrere Finger, Playhead-Ende, Haptik (bis auf eine Stelle), SCAN, CYCLES-Fenster, SLICE HITS, Griffe, LFO, MSEG-Loop, FM-Fenster, FM RATIO, Knob-Reihenfolge und WARP im Wavetable Osc, Filter One
+(„klingt sehr sehr gut bis jetzt“, wird noch getestet), Play-Taste, Pads-Rahmen, CAPTURE. **Testet er noch:** GRAINS, GRAINS FORM, SPECTRAL FORM, PUNCH, VOLUME.
 
-**Offen, bewusst nicht gemacht:** Das allererste Öffnen des Racks kann noch kurz haken (Cloud-Testbuild 182 ms, danach 13 ms). Vorher am Handy mit der FPS-Anzeige messen lassen.
+### A. Akku und Wärme (zuerst, „müssen wir unbedingt in den Griff kriegen“)
+1. Verbrauch immer noch hoch, wird warm, „deutlich erhöht seit heute“ (29.12.). Verdacht des Besitzers: ausgewählter, blinkender Clip läuft dauerhaft mit 120 FPS; der Sampler; läuft alle Grafik sauber über die GPU?
+2. Wenn die Ursache nicht sicher zu finden ist: Performance-Anzeige in den Einstellungen umbauen, sodass sie je Spur und Modul den Verbrauch zeigt.
 
-**Neue Rückmeldung (29.12., nach dem Go, erst im nächsten Build):** Fades im Audio-Editor: SLOW und FAST wirken beim Fade-out vertauscht. „Slow hat den steilsten Abfall und fast den schwächsten, vermutlich
-weil es gleich benannt ist wie beim Fade-in.“ Stelle: `src/song/fades.rs`.
+### B. Fehler
+3. Modulator-Fenster: der Sound-Browser öffnet sich dahinter; das Fenster schwebt dann in der Luft, weil der Browser die MOD-Zeile nicht kennt. Editor öffnen legt sich darüber, beim Schließen „ploppt“ der Modulator wieder auf. Gut ist, dass der Modulator das Instrument nach oben schiebt.
+   Gesucht: eine Lösung, die „die Immersion nicht zerstört“. (Karte a2: „Modulator schließt sich“.)
+4. Sound-Browser: tiefe Kicks schnell hintereinander knacken, der vorige Sound wird hart abgeschnitten.
+5. FM: bei langem RELEASE hört FM vorher auf, der unmodulierte Synth kommt durch.
+6. WARP-Namen ragen aus der Mulde (z. B. ODD/EVEN): kürzen oder umbenennen.
+7. Kopfleiste oben rechts: beim Menü-Zeichen eine winzige Kante, bei Themes mit Doppelkante/Stufe.
+8. Zurück-Taste im Theme-Editor ohne Haptik.
+9. Fades im Audio-Editor: SLOW und FAST beim Fade-out vertauscht (`src/song/fades.rs`; Vorschlag: nur die Namen tauschen).
 
-**Fragen an den Besitzer:** Was kommt danach (`ROADMAP.md`)? Alter Slicer aus dem Menü?
+### C. Sampler
+10. SPECTRAL bekommt einen SCAN-Knob; alle SCAN-Knobs stehen am Anfang auf Stillstand (0 %).
+11. Einfach ins Sample zoomen, „wie bei einer Bildgalerie“: Doppeltipp zoomt auf einen guten Bereich, zweiter Doppeltipp wieder heraus (vor allem GRAINS).
+12. SLICE: der erste Slice hat keine Nadel, sein Anfang soll verschiebbar sein. REPEAT kommt sehr schnell: soll in derselben Zeit des Slices den Sound gleichmäßig verteilt doppelt spielen (prüfen). Linien der Lautstärke-Hüllkurve ragen aus den Slice-Rändern.
+13. PUNCH: „zu schwach“, schien keinen Effekt zu haben (vielleicht falsches Sample). VOLUME: „Name unklar“, „Effekt fraglich“.
 
-### Die 22 Punkte (Kürzel in Klammern = Karte der Umfrage)
+### D. Wavetable
+14. WARP-Modus BOOST: verstärkt die Extrempunkte, Tiefen tiefer, Höhen höher, Charakter bleibt. „Aber nur, wenn du sagst, das könnte interessant klingen.“
 
-#### A. Bedienung der ganzen App (wichtigster Block)
+### E. Filter One
+15. Zoom zoomt viel zu stark, vor allem in der Höhe; soll helfen, nicht verwirren.
+16. Fenster: in einer zusätzlichen Vertiefung (3D), Platz ausnutzen; Lineal auf einer realistischen Leiste. Von den Lampen nicht ganz überzeugt, man erkennt nicht gut, was passiert: neue Ideen als PNG.
+17. Kleine Vorschau in der Auswahlmulde: Idee sehr gut, hört aber in der Mitte eckig auf; realistischer.
 
-1. **Panels stapeln (r1 „Kaputt“, m3; dritte Meldung, bisherige Lösung reicht nicht):** Der Noten-Editor schließt immer noch das Rack bzw. öffnet nicht darüber, auch nicht mit offenem MOD. Verlangt: alles stapelt sich; Editor öffnet **vor** dem offenen Rack; sichtbare Teile des hinteren Panels bleiben bedienbar; nichts schließt sich ungefragt (auch ein offener Modulator nicht, wenn man den Browser öffnet). Tippt man die Taste eines Panels, das **hinten** offen ist, schließt es sich **im Hintergrund** und rückt nicht nach vorn; die Taste unten zeigt „an“, solange es offen ist.
-2. **Berührungen gehen durch:** Rack ganz hoch, trotzdem reagiert manchmal die Section-Leiste (PARTS) dahinter.
-3. **Alle Animationen ruckeln** beim Öffnen von Panels und Hinzufügen von Modulatoren (m4, r1).
-4. **S26 Ultra wird warm**, CPU-Anzeige meldet 1 %. Klären, was sie misst; unnötiges Neuzeichnen finden. Hängt vermutlich mit 3 zusammen (nicht geprüft).
-5. **Mehrere Finger überall:** Während eine Taste auf der Klaviatur gehalten wird: Knobs geben teils kein Haptik-Feedback (s10), Zoom im Sampler-Fenster geht nicht (s11), Würfel im Osc nicht bedienbar (w3). Soll überall funktionieren.
-6. **Playhead** endet in der Timeline am unteren Ende der letzten Spur, nicht unendlich tief (m2).
+### F. Module allgemein
+18. Tipp auf den Modulnamen öffnet noch das alte Menü (Gain, Wet, Panning). Das soll in das Listenmenü oben rechts, übersichtlich; Vorschläge für weitere Einstellungen als PNG. Der Name ist danach ohne Wirkung (gut zum Scrollen).
+19. Songtitel und Ähnliches direkt im Interface tippen, ohne Pop-up.
+20. Alter Slicer: aus dem Menü nehmen (alte Songs laden weiter).
 
-#### B. Sampler
-
-7. **Knackt/rauscht:** FORM von CYCLES, SPECTRAL (bei Akkorden, „viel“), SPECTRAL FORM, GRAINS FORM (s6, s7, s8, s10).
-8. **GRAINS klingt „meistens nicht gut, egal was man einstellt“** (s9): komplett nachbessern. Bekannte gute Granular-Synths und -Effekte ansehen; einfach, eindeutig, viel Klangvielfalt, nicht nur für Pads. FORM besser füllen als mit Echo und Ähnlichem. Kornformen ändern bisher zu wenig.
-9. **CYCLES** (s5): Fenster wie im Wavetable Osc (hintere Wellen werden sonst verdeckt); Charakter des Samples besser einfangen; POSITION begrenzt manchmal den Bereich, ohne dass man versteht, warum.
-10. **SPECTRAL FORM** (s8): Knobs unklar, Effekte zu schwach; bei vollem ROBOT wirken die anderen kaum. Jeder Knob braucht deutliche Wirkung.
-11. **SCAN/POSITION immer ganz links**, wo sinnvoll (GRAINS, CYCLES). SPEED bei GRAINS und CYCLES ist kompliziert gelöst, geht einfacher (s15).
-12. **AMP** (s13): Name unklar, Kurve „richtig schlecht“, TOUCH unklar. Hüllkurve wie im Drum-Editor und im Wavetable Osc übernehmen, optisch sauber einpassen.
-13. **SLICE** (s11, s12): Änderungen an einem Slice wirken erst beim nächsten Anschlag, sollen **bei gehaltener Note sofort** wirken. CUT AT HITS: Empfindlichkeit einstellbar, zu kleine Hits werden mitgenommen, Anzahl springt von 10 auf 16; CUT AT und Anzahl gleichzeitig sichtbar. START/END neben Endmarker und DECAY ist unübersichtlich: vereinfachen.
-14. **GATE auf FORM (SAMPLE)** ist nicht sinnvoll: ersetzen (s4).
-15. **Schiene der Griffe** (s3) so plastisch und vertieft wie im Audio-Editor. **Leeres Fenster** (s2): keine Metalltaste mitten im Fenster.
-
-#### C. Modulatoren und FM
-
-16. **LFO:** DEPTH ändert das Bild nicht (m3). **MSEG:** Der Besitzer findet den Loop gar nicht (m4): Loop sichtbar und auffindbar machen.
-17. **FM** (m6, ausführlich): rechtes Bild springt, verwirrt, sieht aus wie ein Scope, ist aber keins: ruhig und ehrlich machen, Aufteilung klarer. **Klang unsauber, knackst**, etwas „blutet durch“, vor allem bei Wellen außer SINE; SAW klingt nicht wie eine saubere SAW (Phasen-Zufall? Anti-Alias auch mit Oszillator und Filter dahinter?). RATIO in **beide** Richtungen gleich weit (heute 16:1, aber nur 1:4). Etwas mehr „gritty“, trotzdem sauber, nicht alles glätten.
-
-#### D. Wavetable Osc
-
-18. **Reihenfolge** (w1): WT POS ganz rechts unten, LEVEL darüber, PAN links neben LEVEL, der Rest in logischer Reihenfolge. Lange Namen der WARP-Modi ragen aus dem Listenfeld.
-19. **WARP-Modi** (w2): STEPS gefällt. Doppelte und ähnliche raus (PM mehrfach, PM ×5 nur stärker), dafür verschiedenere Effekte mit großem Bereich.
-20. **Würfel** (w3): besser. **Frage:** fertige Liste oder wird bei jedem Tipp neu erzeugt? (Antwort geben.)
-
-#### E. Aussehen
-
-21. **Play-Taste im Browser** ans Gehäuse-Theme anpassen, Zustände wie andere Tasten (r3).
-22. **Klaviatur/Pads** (r7): untere Ecken super; oben zu wenig Rand, kein schöner Gehäuserahmen. Unter den Drum-Pads ist der Rahmen grau/schwarz mit leichten Stufen, soll zum aktuellen Theme passen.
+### G. Neu: das Distortion-Modul
+21. „Ein ultimatives Distortion-Plugin“, zusammengefasst aus dem jetzigen Distortion und dem Waveshaper: krasse Verzerrung mit viel Tiefe, aber auch feine Sättigung und eigene kreative Ideen, passend zur App. Ideen als PNG gewünscht.
 
 ## 3. Danach: Fork aufräumen
 
