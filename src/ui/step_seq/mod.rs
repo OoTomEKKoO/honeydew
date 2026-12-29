@@ -552,7 +552,7 @@ pub struct StepSeqView {
     /// from.
     swing_from: Option<(Vec<Event>, f64)>,
     /// The selection box's pulse ([`paint_pulse`]).
-    pulse: f32,
+    pulse: Option<f64>,
     /// A right-button swipe under way.
     erase: Option<gesture::Erase>,
     /// The clip the selection and the box belong to: another clip drops them. The host re-keys it with

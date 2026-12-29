@@ -65,8 +65,25 @@ pub fn follows(ctx: &Context, id: Id, value: f32) {
     }
 }
 
+/// Seconds since the last touch, key or other input.
+pub fn untouched(ctx: &Context) -> f64 {
+    let id = Id::new("last input");
+    let (now, any) = ctx.input(|i| (i.time, !i.events.is_empty() || i.pointer.any_down()));
+    ctx.data_mut(|d| {
+        let last = d.get_temp_mut_or(id, now);
+        if any {
+            *last = now;
+        }
+        now - *last
+    })
+}
+
 /// Something seen goes on by itself at the playing song's rate.
 pub fn moves(ctx: &Context) {
+    if ctx.viewport_id() != eframe::egui::ViewportId::ROOT {
+        // A window of its own (desktop only) is not the app's to draw in time.
+        return ctx.request_repaint();
+    }
     ctx.data_mut(|d| d.insert_temp(Id::new("moves with the sound"), true));
 }
 

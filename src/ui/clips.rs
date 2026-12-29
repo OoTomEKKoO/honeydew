@@ -181,8 +181,14 @@ const ARROW_MIX: f32 = 0.7;
 const HOVER: f32 = 1.05;
 /// Clip boxes have rounded corners of this radius.
 pub(crate) const CORNER: f32 = 0.15;
-/// The selection fill: `text` at α 0.15 + 0.05·cos(2π·p), p advancing this much a drawn frame (an 80-frame cycle).
-const PULSE: [f32; 3] = [0.15, 0.05, 0.0125];
+/// The selection fill: `text` at α 0.15 + 0.05·cos(2π·t / 1.33 s).
+const PULSE: [f32; 2] = [0.15, 0.05];
+const PULSE_S: f64 = 80.0 / 60.0;
+/// The pulse asks for this many frames a second: its light changes too slowly to need more (owner, 29.12.: a picked clip
+/// alone kept the screen at its full rate).
+const PULSE_FPS: f64 = 10.0;
+/// Without a touch for so long it comes to rest at the end of a cycle, at its brightest.
+const PULSE_REST_S: f64 = 12.0;
 /// The handles' pop-in: a ← 0.6·a per frame.
 const HANDLE_RATE: f32 = 0.6;
 /// The floating row's card height and slot width (U): big enough for a thumb (feedback on package 8: the buttons were too small).
@@ -352,7 +358,7 @@ pub struct Clips {
     /// The floating buttons over the selected clip.
     pub(crate) row: FloatingRow,
     /// The selection fill's phase p, a drawn frame's step on per frame the selection shows.
-    pulse: f32,
+    pulse: Option<f64>,
     /// Since when the selection's handles show (their pop-in), the handle held since when, and the one let go when with
     /// the growth it had (its wobble): input times.
     shown: Option<f64>,
@@ -2185,24 +2191,32 @@ fn split_zone(part: Part, rect: Rect, b: Rect, m: &Metrics) -> Rect {
     )
 }
 
-/// Fills the selection box `b` (corners `corner`) with `text` at α 0.15 + 0.05·cos(2π·p) and advances p (`pulse`)
-/// 0.0125 a drawn frame, wrapping at 1 (an 80-frame cycle); without a box p restarts at 0.
+/// Fills the selection box `b` (corners `corner`) with `text`, its light breathing ([`PULSE`]) since `pulse`, when the box
+/// came; without a box it starts anew.
 pub(crate) fn paint_pulse(
     painter: &Painter,
     cx: &UiCtx,
     b: Option<Rect>,
     corner: f32,
-    pulse: &mut f32,
+    pulse: &mut Option<f64>,
 ) {
     let Some(b) = b else {
-        *pulse = 0.0;
+        *pulse = None;
         return;
     };
-    let a = PULSE[0] + PULSE[1] * (std::f32::consts::TAU * *pulse).cos();
+    let ctx = painter.ctx();
+    let now = ctx.input(|i| i.time);
+    let age = now - *pulse.get_or_insert(now);
+    // Whole cycles from the touch on, so that it stops where it starts.
+    let still = crate::ui::anim::untouched(ctx).min(age);
+    let left = ((age - still + PULSE_REST_S) / PULSE_S).ceil() * PULSE_S - age;
+    let phase = if left > 0.0 { age / PULSE_S } else { 0.0 };
+    let a = PULSE[0] + PULSE[1] * (std::f64::consts::TAU * phase).cos() as f32;
     let text = cx.theme.colors.text;
     painter.rect_filled(b, corner, Rgba { a, ..text }.to_color32());
-    *pulse = (*pulse + PULSE[2]).fract();
-    painter.ctx().request_repaint();
+    if left > 0.0 {
+        ctx.request_repaint_after_secs((1.0 / PULSE_FPS).min(left) as f32);
+    }
 }
 
 /// The clip editors' selection handles on the box `b` (piano roll, drum note grid, automation), each with its touch

@@ -265,7 +265,7 @@ pub struct DrumGridView {
     head: housing::Head,
     row: FloatingRow,
     /// The selection box's pulse ([`clips::paint_pulse`]) and its end capsule's press animation.
-    pulse: f32,
+    pulse: Option<f64>,
     handle_press: clips::HandlePress,
     snap_menu: bool,
     /// Hits a tap added, popping in, and the input time each first showed.

@@ -367,7 +367,7 @@ pub struct PianoRoll {
     /// The floating buttons over the selection.
     pub(crate) row: clips::FloatingRow,
     /// The selection box's pulse ([`clips::paint_pulse`]) and its handles' press animation.
-    pulse: f32,
+    pulse: Option<f64>,
     press: clips::HandlePress,
     /// What a new note takes.
     pub(crate) remembered: Remembered,
@@ -539,7 +539,7 @@ impl PianoRoll {
             value_snap: [ValueSnap::OFF; 2],
             graph_tab_shift: 0.0,
             row: clips::FloatingRow::default(),
-            pulse: 0.0,
+            pulse: None,
             press: clips::HandlePress::default(),
             remembered: Remembered::default(),
             gate: None,

@@ -123,7 +123,17 @@ pub(super) fn picture_of(
     name: &str,
     events: impl Fn(&egui::Context, usize) -> Vec<egui::Event>,
 ) {
+    let path = canvas_of(rig, events).save(name);
+    println!("wrote {}", path.display());
+}
+
+/// The rig's screen, drawn.
+pub(super) fn canvas_of(
+    rig: &mut Rig,
+    events: impl Fn(&egui::Context, usize) -> Vec<egui::Event>,
+) -> Canvas {
     let size = rig.screen;
+    let culls = rig.culls;
     let mut canvas = Canvas::new(size.x as usize, size.y as usize);
     // A new context's font textures come whole with its first frames, so the picture keeps every frame's.
     rig.ctx = egui::Context::default();
@@ -144,13 +154,16 @@ pub(super) fn picture_of(
                 |_, _| Some(Box::new(rec.clone()) as Box<dyn AudioSink>),
             );
             crate::ui::contrast::pass(ctx, &app.theme);
+            if culls {
+                crate::ui::covered::cull(ctx);
+            }
         });
         canvas.textures(&out);
         if last {
             canvas.paint(&rig.ctx, out);
         }
     }
-    println!("preview written: {}", canvas.save(name).display());
+    canvas
 }
 
 #[test]

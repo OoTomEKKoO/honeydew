@@ -281,7 +281,7 @@ pub struct AutomationEditor {
     head: housing::Head,
     row: FloatingRow,
     /// The selection box's pulse ([`clips::paint_pulse`]) and its ↔ bar's press animation.
-    pulse: f32,
+    pulse: Option<f64>,
     handle_press: HandlePress,
     snap_menu: bool,
     /// The `Paste` button shows, for a long press here.

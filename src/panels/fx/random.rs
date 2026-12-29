@@ -70,7 +70,7 @@ fn trace(
     let live = live_analysis(ui, module.instance_id).and_then(|s| analysis::mseg(&s, 0));
     if let Some((value, _)) = live.filter(|_| running) {
         samples.push((now, value));
-        ui.ctx().request_repaint();
+        crate::ui::anim::moves(ui.ctx());
     }
     samples.retain(|&(at, _)| now - at <= span);
     ui.data_mut(|d| d.insert_temp(key, samples.clone()));

@@ -65,7 +65,7 @@ pub(super) fn run(ui: &mut Ui, cx: &UiCtx, state: &mut PanelState, scene: &Scene
         return 0;
     }
     if strength < 1.0 || since.is_some() {
-        ui.ctx().request_repaint();
+        crate::ui::anim::moves(ui.ctx());
     }
     draw(ui, cx, scene, held, strength);
     stage_of(held)

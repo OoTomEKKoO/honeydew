@@ -43,6 +43,7 @@ fn survey(rig: &mut Rig, name: &str, playing: bool) {
     }
     if std::env::var("CALM_AREAS").is_ok() && !playing {
         // Each shape's own share of the screen, the largest first.
+        let mut kinds = std::collections::BTreeMap::<String, (usize, usize)>::new();
         let mut parts = std::collections::BTreeMap::<String, (f64, usize, usize)>::new();
         for s in rig.out.shapes.clone() {
             let kind = format!("{:?}", s.shape);
@@ -64,12 +65,20 @@ fn survey(rig: &mut Rig, name: &str, playing: bool) {
                         r.top(),
                         m.vertices[0].color
                     );
+                    let n = m.vertices.len();
+                    let e = kinds.entry(format!("{kind} of {n}")).or_default();
+                    (e.0, e.1) = (e.0 + n, e.1 + 1);
                     let e = parts.entry(k).or_default();
                     e.0 += a / f64::from(rig.screen.x * rig.screen.y);
                     e.1 += m.vertices.len();
                     e.2 += 1;
                 }
             }
+        }
+        let mut kinds: Vec<_> = kinds.into_iter().collect();
+        kinds.sort_by_key(|k| std::cmp::Reverse(k.1.0));
+        for (k, (v, n)) in kinds.iter().take(25) {
+            println!("  K {v:6} in {n:4} | {k}");
         }
         let mut parts: Vec<_> = parts.into_iter().collect();
         parts.sort_by(|a, b| b.1.0.total_cmp(&a.1.0));
@@ -189,4 +198,58 @@ fn calm_parts() {
     all.push(new);
     rig.app.slots.rack.mods.open((id, 1));
     survey(&mut rig, "mod", false);
+}
+
+/// Leaving out what a plate covers changes nothing one sees: the same screens with and without it, pixel by pixel.
+#[test]
+fn what_is_left_out_was_not_seen() {
+    use crate::song::mods::{ModKind, ModSource};
+    let mut rig = rack_with(SynthKind::WavetableOsc);
+    // The meters in the head read the machine, which is another number each time.
+    rig.app.settings.hardware_meters = false;
+    let drawn = |rig: &Rig| {
+        let seen = |s: &&egui::epaint::ClippedShape| !matches!(s.shape, egui::Shape::Noop);
+        rig.out.shapes.iter().filter(seen).count()
+    };
+    let same = |rig: &mut Rig, name: &str| {
+        for _ in 0..25 {
+            rig.frame(vec![]);
+        }
+        let time = rig.time;
+        rig.culls = false;
+        rig.frame(vec![]);
+        let whole = drawn(rig);
+        let all = audio_tools::canvas_of(rig, |_, _| Vec::new());
+        rig.culls = true;
+        rig.time = time;
+        rig.frame(vec![]);
+        let fewer = drawn(rig);
+        let left = audio_tools::canvas_of(rig, |_, _| Vec::new());
+        let differ = (all.px.iter().zip(&left.px))
+            .filter(|(a, b)| a.abs_diff(**b) > 2)
+            .count();
+        println!("CULL {name:10} {whole} -> {fewer} shapes, {differ} values differ");
+        if differ > 0 {
+            all.save(&format!("cull_{name}_all"));
+            left.save(&format!("cull_{name}_left"));
+        }
+        assert!(fewer < whole, "{name}: nothing was left out");
+        assert!(differ < 40, "{name}: {differ} values differ");
+    };
+    same(&mut rig, "rack");
+    let at = rig.app.selected_channel;
+    let id = rig.app.song.channels[at].id;
+    let all = &mut rig.app.song.channels[at].file.mods;
+    let new = ModSource::new(ModKind::Lfo, all);
+    all.push(new);
+    rig.app.slots.rack.mods.open((id, 1));
+    same(&mut rig, "modulator");
+    let mut rig = open();
+    rig.app.settings.hardware_meters = false;
+    for name in ["mixer", "sample_browser", "editor"] {
+        rig.app.selected_channel = 2;
+        key(&mut rig, name);
+        same(&mut rig, name);
+        key(&mut rig, name);
+    }
 }

@@ -2276,6 +2276,7 @@ impl eframe::App for HoneydewApp {
         });
         crate::ui::leaving::settle(ctx);
         crate::ui::contrast::pass(ctx, &self.theme);
+        crate::ui::covered::cull(ctx);
         // A window or panel opening or closing, or another view: a strong tick (Tag 4).
         crate::haptics::navigation(ctx, (self.nav.view, self.nav.overlays.len()));
         #[cfg(target_os = "android")]
@@ -3812,11 +3813,11 @@ impl HoneydewApp {
             s.sounding.iter().any(|&keys| keys != 0) || self.now - self.sent_at.1 < 1.0
         };
         let moved = crate::ui::anim::take_moved(ctx);
+        let phone = cfg!(any(target_os = "android", target_os = "ios"));
         match snapshot.filter(|s| !s.stream_failed) {
-            Some(s) if playing || moved || lit(&s) => {
-                let phone = cfg!(any(target_os = "android", target_os = "ios"));
-                repaint_playing(ctx, begun, phone)
-            }
+            Some(s) if playing || moved || lit(&s) => repaint_playing(ctx, begun, phone),
+            // What moves by itself goes on without the audio too.
+            None if moved => repaint_playing(ctx, begun, phone),
             Some(s) if stirs(&s) => ctx.request_repaint_after(std::time::Duration::from_millis(50)),
             _ => {}
         }
@@ -3983,6 +3984,8 @@ mod tests {
         /// How often the app tried to open the audio output.
         opens: usize,
         /// Opening the output fails.
+        /// What lies under a plate is left out, as on the phone ([`crate::ui::covered`]).
+        culls: bool,
         no_device: bool,
         /// What the last frame put out: its shapes and repaint request.
         out: egui::FullOutput,
@@ -4096,6 +4099,7 @@ mod tests {
                 time: 0.0,
                 opens: 0,
                 no_device: false,
+                culls: false,
                 out: egui::FullOutput::default(),
                 close_request: false,
                 screen: vec2(1170.0, 540.0),
@@ -4185,6 +4189,7 @@ mod tests {
                 opens,
                 no_device,
                 out,
+                culls,
                 ..
             } = self;
             // As eframe calls it, before the frame.
@@ -4195,6 +4200,9 @@ mod tests {
                     (!*no_device).then(|| Box::new(rec.clone()) as Box<dyn AudioSink>)
                 });
                 crate::ui::contrast::pass(ctx, &app.theme);
+                if *culls {
+                    crate::ui::covered::cull(ctx);
+                }
             });
         }
 

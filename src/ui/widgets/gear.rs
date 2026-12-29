@@ -1319,6 +1319,43 @@ fn knob_lights(painter: &Painter, cx: &UiCtx, center: Pos2, d: f32, v: f32, c: &
     }
 }
 
+/// The soft shadow of a cap of radius `r` (a share of the knob's `d`) on the plate, `long` times as long as it is below:
+/// what six faint discs over each other would show, each a little lower and larger than the last. Only the bands between
+/// their edges are drawn, in one piece: a rack is full of knobs, and the discs were most of its corners (owner, 29.12.:
+/// the battery).
+fn knob_shadow(painter: &Painter, center: Pos2, d: f32, r: f32, long: f32) {
+    const DISCS: f32 = 6.0;
+    const ROUND: u32 = 40;
+    let px = 1.0 / painter.ctx().pixels_per_point();
+    let mut mesh = Mesh::default();
+    // From just under the cap's edge out past the last disc's.
+    let rings = [-1.0, 0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 6.5];
+    for (i, k) in (0u32..).zip(rings) {
+        let f = f32::max(k, 0.0) / DISCS;
+        let at = center + vec2(0.0, 0.055 * long * d * f);
+        let less = if k < 0.0 { 1.5 * px } else { 0.0 };
+        let out = (r + 0.014 * long * f) * d - less;
+        // Between two edges as many discs lie over each other as are still to come.
+        let over = if k > DISCS {
+            0.0
+        } else {
+            DISCS + 0.5 - k.max(0.0)
+        };
+        let alpha = 255.0 * (1.0 - (1.0 - 22.0 / 255.0_f32).powf(over));
+        let ink = Color32::from_black_alpha(alpha.round() as u8);
+        for n in 0..ROUND {
+            let a = n as f32 / ROUND as f32 * std::f32::consts::TAU;
+            mesh.colored_vertex(at + out * vec2(a.cos(), a.sin()), ink);
+            if i > 0 {
+                let (here, next) = (i * ROUND + n, i * ROUND + (n + 1) % ROUND);
+                mesh.add_triangle(here - ROUND, here, next - ROUND);
+                mesh.add_triangle(next - ROUND, here, next);
+            }
+        }
+    }
+    painter.add(Shape::mesh(mesh));
+}
+
 /// The knob of diameter `d` at `center`, standing at `v`: the lights round it, the turned cap and its pointer.
 pub fn knob_face(
     painter: &Painter,
@@ -1350,14 +1387,7 @@ pub fn knob_face(
         None => shade(cx, k + lift),
     };
     // The shadow it throws on the plate, longer below.
-    let shadow = |r: f32, long: f32| {
-        for k in 1..=6 {
-            let f = k as f32 / 6.0;
-            let at = center + vec2(0.0, 0.055 * long * d * f);
-            let ink = Color32::from_black_alpha(22);
-            painter.circle_filled(at, (r + 0.014 * long * f) * d, ink);
-        }
-    };
+    let shadow = |r: f32, long: f32| knob_shadow(painter, center, d, r, long);
     // The radius of its flat top, which has the pointer.
     let face = match cx.theme.skin.map_or(KnobShape::Smooth, |s| s.knob_shape) {
         KnobShape::Smooth => {

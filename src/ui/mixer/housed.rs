@@ -170,7 +170,7 @@ pub fn show_housed(
     let [left, right] = mini_mixer::meter_peaks(meters, 0);
     let peak = state.peak.update(left.max(right), ui.input(|i| i.time));
     let peak = (mini_mixer::meter(peak) > 0.0).then(|| {
-        ui.ctx().request_repaint();
+        crate::ui::anim::moves(ui.ctx());
         20.0 * peak.log10()
     });
     let racks = racks_h(full - taken(m), m);

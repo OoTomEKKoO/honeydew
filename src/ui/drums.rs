@@ -883,7 +883,7 @@ impl Played {
         let (id, now) = (id.with("played"), ui.input(|i| i.time));
         if age > 0.0 {
             ui.data_mut(|d| d.insert_temp(id, (age, now)));
-            ui.ctx().request_repaint();
+            crate::ui::anim::moves(ui.ctx());
             return Some(Self {
                 x: at(age),
                 strength: 1.0,
@@ -895,7 +895,7 @@ impl Played {
             ui.data_mut(|d| d.remove::<(f32, f64)>(id));
             return None;
         }
-        ui.ctx().request_repaint();
+        crate::ui::anim::moves(ui.ctx());
         let left = 1.0 - (since / PLAYED_FADE) as f32;
         Some(Self {
             x: at(last + since as f32),

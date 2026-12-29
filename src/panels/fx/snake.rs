@@ -311,7 +311,7 @@ fn field(
     let sounds = slab.as_ref().and_then(|slab| analysis::snake(slab));
     let step = slab.as_ref().and_then(|slab| analysis::snake_step(slab));
     if step.is_some() {
-        ui.ctx().request_repaint();
+        crate::ui::anim::moves(ui.ctx());
     }
     // The cells past Steps are not walked: only their places stay.
     let active = s::active_cells(&module.params);

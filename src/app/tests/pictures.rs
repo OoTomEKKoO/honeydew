@@ -16,6 +16,7 @@ pub(super) fn rig() -> Rig {
         rig.app.settings.recent_kbd_size,
     ) = (9.25, 9.25);
     rig.app.theme.options.roomy_menus = true;
+    rig.culls = true;
     rig
 }
 

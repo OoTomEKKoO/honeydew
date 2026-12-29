@@ -313,7 +313,7 @@ impl Capture {
         let sounds = until > now;
         let at = sounds.then(|| ((now - since) / (until - since).max(1e-3)) as f32);
         if sounds {
-            ui.ctx().request_repaint();
+            crate::ui::anim::moves(ui.ctx());
         }
         let window = strip(4.9, 0.16);
         gear::glass(painter, cx, window, m.u(0.24));
