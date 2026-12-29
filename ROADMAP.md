@@ -9,9 +9,12 @@ Aufwand: **S** klein, **M** mittel, **L** groß.
 ## Erledigt am 12.12. (Übersicht)
 Arc-Knobs in allen Themes plus „Legacy knobs“, vier neue Themes (Session Gray, Console Blue, Rack Green, Dark), Settings-Kategorien eingeklappt, Haptik in Timeline und Sample-Browser, Doppeltipp auf Navigator-Pille, Automation-Paket (Abschnitt 4).
 
-## Nächste Schritte (Stand 28.12., nach Build 10)
-1. **Build 11:** Sampler **komplett fertig** (28.12.: REPITCH, CYCLES, TEXTURE, SPECTRAL, GRAINS, SLICES mit Effekten, ZONES), wartet auf den Handy-Test. **Noch offen:** Effekte je Slice im Audio-Editor (mit mehr FLIP-Effekten).
-   - **MOTION, LENGTH als Auswahl** (vorgeschlagen 28.12., Besitzer: „passt erstmal so“): AUTO, 1/2 Beats, 1/2/4/8 Takte, auch nach der Aufnahme; AUTO rundet zum nächsten passenden Maß statt immer auf.
+## Nächste Schritte (Stand 29.12., nach dem Korrektur-Build)
+1. **Korrektur-Build** (neuer Sampler mit FORM, Modulatoren, Wavetable Osc, Panels in Tipp-Reihenfolge): fertig, wartet auf den Handy-Test. **Danach offen:**
+   - Effekte je Slice im Audio-Editor, mehr FLIP-Effekte. ZONES im Sampler nur, falls gewünscht (alte Songs damit spielen weiter).
+   - Slicer aus dem Menü, sobald der Sampler „wirklich gut geworden ist“.
+   - FM auf weitere Ziele.
+   - **MOTION, LENGTH als Auswahl**: AUTO, 1/2 Beats, 1/2/4/8 Takte, auch nach der Aufnahme.
 2. Preset-Menü im Stil des Sound-Browsers, für alle Module.
 3. EQ/Comp im Mixer, Sting als MIDI-Effekt, Continua-Synth, weitere Paletten, eigener Name und eigenes Symbol, GENERATE ganz zuletzt.
 Erledigt aus der Liste darunter: Wavetable Osc neu (Teil von „Universal-Osc“), FM über MOD.

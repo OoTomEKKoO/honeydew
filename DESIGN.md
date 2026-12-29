@@ -67,7 +67,13 @@ Editor: Loop → Lineal → Raster → Block (Reiterzeile, Knobs, eine Tastenrei
 
 ## Felder, die eine Liste öffnen (Besitzer, 27.12.)
 
-Überall gleich: `gear::trough` (dunkle Mulde, nach innen eingelassen, siehe unten) und rechts `gear::list_sign` (drei Striche in Spurfarbe) statt eines Pfeils. Felder, die beim Tippen nur weiterschalten, bleiben Tasten ohne Zeichen.
+Überall gleich: `gear::trough` (dunkle Mulde, nach innen eingelassen, siehe unten) und rechts `gear::list_sign` (drei Striche in Spurfarbe) statt eines Pfeils. Felder, die beim Tippen nur weiterschalten, bleiben Tasten ohne Zeichen. In Modulen zeichnet das `widgets/pick.rs` (`pick::pick`): kleiner Name oben, Wahl darunter, Zeichen rechts.
+
+## Bilder im Modul (Besitzer, 29.12.)
+
+- Ein Modul ist **genau ein Block hoch** (`panels::BLOCK`), auch die Modulatorfenster. Mehr Inhalt = Reiter, nie mehr Höhe.
+- Die Wirkung eines Knobs zeigt sich **im Klang oder direkt an der Wellenform**. Kein Vorschaufenster, kein erfundenes Bild. Ausnahme, wo es wirklich nützt (Envelope): dann **exakt maßstäblich**.
+- Samples als Balken, Körner als leuchtende Balken in der Welle, Wavetables als Linien-Landschaft (Balken dort verworfen).
 
 ## Kanten: Fenster und Mulden nach innen, gewählte Tasten nach außen (Besitzer, 27.12.)
 

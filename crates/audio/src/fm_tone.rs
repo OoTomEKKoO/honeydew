@@ -502,7 +502,7 @@ mod tests {
             tone.render(960, &mut buf);
             buf[..960].to_vec()
         };
-        for wave in 0..7 {
+        for (wave, name) in WAVES.iter().enumerate().take(7) {
             let mut last = heard(wave, 0.0);
             let straight = last.clone();
             let far = |a: &[f32], b: &[f32]| {
@@ -511,10 +511,10 @@ mod tests {
             for k in 1..=40 {
                 let now = heard(wave, k as f32 / 40.0);
                 let step = far(&now, &last);
-                assert!(step < 0.2, "{}: {step} at step {k}", WAVES[wave]);
+                assert!(step < 0.2, "{name}: {step} at step {k}");
                 last = now;
             }
-            assert!(far(&last, &straight) > 0.12, "{}", WAVES[wave]);
+            assert!(far(&last, &straight) > 0.12, "{name}");
         }
     }
 

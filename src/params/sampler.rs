@@ -32,7 +32,7 @@ const fn choice(name: &'static str, which: usize, of: &'static [&'static str]) -
     P::menu(name, s::DEFAULTS[which], of)
 }
 
-const PARAM_SPECS: [P; s::PARAMS] = {
+static PARAM_SPECS: [P; s::PARAMS] = {
     let mut p = [P::ENABLE; s::PARAMS];
     p[s::LEVEL] = percent("Level", s::LEVEL);
     p[s::PAN] = sides("Pan", 100.0, "");
