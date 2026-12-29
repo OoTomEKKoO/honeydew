@@ -5713,28 +5713,27 @@ mod tests {
     }
 
     #[test]
-    fn the_selection_box_pulses_text_at_0_15_plus_0_05_cos_2_pi_p_with_p_stepping_0_0125_a_frame() {
+    fn the_selection_box_pulses_text_at_0_15_plus_0_05_cos_ten_times_a_second_and_comes_to_rest() {
         // A long press selects the MiniSynth's clip without making it current: its box (x 219.6 … 373.2, row 2's
-        // TOP + 128 … TOP + 192) and no outline at all. The box shows from the press: the long press drew it 4 frames (p = 0 … 0.0375), so
-        // over the next 81 frames the alpha runs the 80-frame cosine from p = 0.05, the clips asking for every frame.
+        // TOP + 128 … TOP + 192) and no outline at all. The rig's frames are a tenth of a second apart, as the box asks.
         let mut rig = Rig::new(song_with_a_clip());
         rig.long_press(CLIP);
         let sbox = Rect::from_min_max(pos2(219.6, TOP + 128.0), pos2(373.2, TOP + 192.0));
         let asks =
             |rig: &Rig| (rig.ctx.repaint_causes().iter()).any(|c| c.file.ends_with("clips.rs"));
-        let alphas: Vec<u8> = (0..81)
-            .map(|_| {
-                let f = rig.frame(vec![]);
-                assert_eq!(strokes(&f), []);
-                assert!(asks(&rig));
-                let fills = selection_fills(&f);
-                assert_eq!(fills.len(), 1);
-                assert_eq!(fills[0].0, sbox);
-                fills[0].1
-            })
-            .collect();
-        let alpha = |p: f32| {
-            let a = 0.15 + 0.05 * (std::f32::consts::TAU * p).cos();
+        let mut light = || {
+            let f = rig.frame(vec![]);
+            assert_eq!(strokes(&f), []);
+            assert!(asks(&rig));
+            let fills = selection_fills(&f);
+            assert_eq!(fills.len(), 1);
+            assert_eq!(fills[0].0, sbox);
+            fills[0].1
+        };
+        let alphas: Vec<u8> = (0..80).map(|_| light()).collect();
+        let alpha = |t: f64| {
+            let turn = std::f64::consts::TAU * t / (80.0 / 60.0);
+            let a = 0.15 + 0.05 * turn.cos() as f32;
             Rgba {
                 a,
                 ..theme_colors().text
@@ -5742,17 +5741,21 @@ mod tests {
             .to_color32()
             .to_srgba_unmultiplied()[3]
         };
-        // The phase that fits best, and it fits to a step of alpha everywhere.
-        let off = |j: usize| -> Vec<u8> {
+        // The box came with the press, some frames ago; from there it fits to a step of alpha everywhere.
+        let fits = |came: usize| {
             (alphas.iter().enumerate())
-                .map(|(k, &a)| a.abs_diff(alpha((j + k) as f32 * 0.0125)))
-                .collect()
+                .all(|(k, &a)| a.abs_diff(alpha((came + k) as f64 * 0.1)) <= 1)
         };
-        let phase = (0..80).min_by_key(|&j| off(j).iter().map(|&d| u32::from(d)).sum::<u32>());
-        assert_eq!(phase, Some(4), "{alphas:?}");
-        assert!(off(4).iter().all(|&d| d <= 1), "{alphas:?}");
+        assert!((0..12).any(fits), "{alphas:?}");
         assert_eq!(alphas.iter().min().unwrap().abs_diff(26), 0, "0.10");
         assert!(alphas.iter().max().unwrap().abs_diff(51) <= 1, "0.20");
+        // Nobody touches anything for twelve seconds: it stays at its brightest, and no more frames are asked for.
+        for _ in 0..60 {
+            let f = rig.frame(vec![]);
+            assert_eq!(selection_fills(&f).len(), 1);
+        }
+        assert!(!asks(&rig));
+        assert!(selection_fills(&rig.frame(vec![]))[0].1.abs_diff(51) <= 1);
         // Deselected: no box, and nothing asks for frames.
         rig.click(pos2(600.0, CLIP.y));
         let f = rig.frame(vec![]);

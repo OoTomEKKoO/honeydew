@@ -86,6 +86,10 @@ pub fn moves(ctx: &Context) {
         // A window of its own (desktop only) is not the app's to draw in time.
         return ctx.request_repaint();
     }
+    if !ctx.data(|d| d.get_temp(Id::new(TAKEN)).unwrap_or(false)) {
+        // Nobody draws in time here (yet): never stand still for that.
+        ctx.request_repaint();
+    }
     let file = std::panic::Location::caller().file();
     ctx.data_mut(|d| {
         let files: &mut Vec<&'static str> =
@@ -96,10 +100,16 @@ pub fn moves(ctx: &Context) {
     });
 }
 
+/// Kept once somebody asks what moves ([`take_moved`]).
+const TAKEN: &str = "what moves is taken";
+
 /// What of this frame moves with the sound, by its source file: the app draws the next in time.
 pub fn take_moved(ctx: &Context) -> Vec<&'static str> {
     let id = Id::new("moves with the sound");
-    ctx.data_mut(|d| std::mem::take(d.get_temp_mut_or_default(id)))
+    ctx.data_mut(|d| {
+        d.insert_temp(Id::new(TAKEN), true);
+        std::mem::take(d.get_temp_mut_or_default(id))
+    })
 }
 
 /// The share of the way an ease that keeps `keep` of it each 1/60 s moves this frame, 1 − keep^(60·Δt); all of it with

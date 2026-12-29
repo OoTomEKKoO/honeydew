@@ -1318,6 +1318,7 @@ mod tests {
                 "SoundFontPatchOrdering",
                 "appFont",
                 "audioInput",
+                "audioSleep",
                 "automationGhosts",
                 "automationValueSnap",
                 "bgAudio",

@@ -233,6 +233,24 @@ impl Rig {
             .collect()
     }
 
+    /// The round discs of the last frame, a knob's face among them: middle and radius.
+    fn discs(&self) -> Vec<(Pos2, f32)> {
+        (self.shapes.iter())
+            .filter_map(|s| match &s.shape {
+                Shape::Mesh(mesh) if mesh.vertices.len() > 16 => {
+                    let b = mesh.calc_bounds();
+                    // As far from its middle everywhere: a square plate's corners are farther.
+                    let far = (mesh.vertices.iter())
+                        .map(|v| (v.pos - b.center()).length())
+                        .fold(0.0, f32::max);
+                    let round = far < 0.52 * b.width().min(b.height());
+                    round.then_some((b.center(), 0.5 * b.width()))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
     /// The texts of the last frame: text, colour, font size, galley rect.
     fn texts(&self) -> Vec<(String, Color32, f32, Rect)> {
         (self.shapes.iter())
@@ -400,8 +418,8 @@ fn controls_and_labels_show_only_in_an_open_head() {
     };
     let texts: Vec<String> = rig.texts().into_iter().map(|t| t.0).collect();
     assert!(!texts.is_empty() && texts.iter().all(named), "{texts:?}");
-    let knobs = rig.circles().into_iter().filter(|c| c.1 > 0.2 * U);
-    assert_eq!(knobs.count(), 0, "no knob: {:?}", rig.circles());
+    let knobs = rig.discs().into_iter().filter(|c| c.1 > 0.2 * U);
+    assert_eq!(knobs.count(), 0, "no knob: {:?}", rig.discs());
     let rig = Rig::new(true);
     let texts: Vec<String> = rig.texts().into_iter().map(|t| t.0).collect();
     // The synth's and the drums' keys; the master has its own.
@@ -586,7 +604,7 @@ fn the_pan_knob_and_the_level_are_drawn_inside_their_own_places() {
     rig.song.channels[1].params.0[1] = 1.0;
     rig.frame(vec![]);
     let pan = part(RowKind::Primary, 1, PAN);
-    let radius = (rig.circles().into_iter())
+    let radius = (rig.discs().into_iter())
         .filter(|c| pan.contains(c.0))
         .map(|c| c.1)
         .fold(0.0_f32, f32::max);
