@@ -71,6 +71,10 @@ Kurz halten: nur, was jetzt gilt. Ist ein Auftrag erledigt und vom Besitzer best
     **Entwurf 2 gezeigt (29.12.), Antwort steht aus:** Der Waveshaper ist kein eigener Teil, sondern der Kern: jede Art ist eine Kurve. **LAND**: A vorn und B hinten spannen eine Landschaft auf, der Klang läuft darüber (quer = Lautstärke, Höhe = was herauskommt);
     in die Tiefe bewegt ihn TOUCH, NOTE, PITCH oder ITSELF, TIMES schickt ihn mehrmals darüber. **CURVE**: Kurve selbst zeichnen oder aus einem Stück eines eigenen Sounds schneiden (FROM SOUND), DICE. **RANGE** wie Entwurf 1, Griffe laufen auf der Leiste.
     Fenster: Mulde in der Mulde, Lineal in eine Metallleiste geschnitten, Vorschau im Listenfeld in eigenem kleinen Fenster. Dieselbe Bauart ist für Filter One gedacht (15–17).
+    **Antwort des Besitzers zu Entwurf 2 (29.12. abends):** Landschaft, Linien und Kurven aus Samples **verworfen** („ziemlicher Müll“, „nicht logisch verständlich“, „kein so cooles Konzept“). Auch Freizeichnen nicht: „Wenn wir genug Charaktere und Formen haben und die durch Skew anpassen können, reicht das.“
+    **Gewollt:** das **Balken-Fenster aus RANGE für das ganze Modul** (Farbe = Klang, helle Spitzen = das Verzerrte); A und B mischen ist gut; „nicht zu kompliziert“, schnell und einfach; „ein vernünftiges, klanglich sauberes, vielseitiges Waveshaper-Modul“. Kleine Vorschau der Kurven noch besser.
+    **Fenster-Bauart:** Mulde in der Mulde ist gut. Die Leiste unten **nicht aus Metall**, sondern Teil der Mulde: schwarz, leicht erhöht und gerundet, darauf Beschriftung und Akzente. **Filter One** im heutigen Stand, aber mit diesen Balken statt der Lampen (Bild gewünscht).
+    **Idee für Filter One:** aus einem Sample eine Filterkurve oder einen „Filtertable“ berechnen, „bringt da mehr“.
 
 ## 3. Danach: Fork aufräumen
 
