@@ -1400,8 +1400,8 @@ mod voice_tests {
         for (k, name) in old.iter().enumerate() {
             assert_eq!(WARP_MODES[item(k as f32 / 8.0, WARP_MODES.len())], *name);
         }
-        // The list of seventeen, by the numbers it had.
-        for (k, name) in [(1, "Mirror"), (3, "Formant"), (7, "Steps"), (15, "PM 8x")] {
+        // The list of seventeen, by the numbers it had. FORMANT is called VOWEL now, the same warp.
+        for (k, name) in [(1, "Mirror"), (3, "Vowel"), (7, "Steps"), (15, "PM 8x")] {
             assert_eq!(WARP_MODES[item(k as f32 / 16.0, WARP_MODES.len())], name);
         }
         let mut offered: Vec<&str> = WARPS_OFFERED.map(|k| WARP_MODES[k]).to_vec();
