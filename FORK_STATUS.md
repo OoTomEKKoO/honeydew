@@ -133,6 +133,11 @@ Am Code nachgesehen, noch nichts geändert. „Vermutung“ heißt: nicht bewies
   DRIVE dazugibt, Linie = Filter, Griff = CUTOFF und RESO; bei ENVELOPE die zweite Linie = wohin die Hüllkurve fährt. Felder TYPE (LOW PASS, BAND PASS, HIGH PASS, NOTCH, BELL, TILT, COMB, PHASER, VOWEL, RESONATOR) und CHARACTER (CLEAN, WARM,
   LADDER, ACID, SCREAM). Seite FILTER: CUTOFF, RESO, vierter Knob je Typ (MORPH, GAIN, DAMP, VOWEL …), DRIVE (sitzt im Filter, überabgetastet, pegelgleich), STEREO, LEVEL; Seite ENVELOPE: AMOUNT, ATTACK, DECAY, SUSTAIN, RELEASE, KEY. Untere
   Tasten je Typ (12/24/48 dB, A E I O U, PLUS/MINUS). WET bleibt im Kopf. FAT entfällt. Test: Bild gegen gemessenen Klang für jeden Typ und Charakter.
+- **Antwort zum Filter (29.12.):** „Der Aufbau des Filters ist gut. Aber der Visualizer geht gar nicht“, das Graue im Hintergrund „ist wirklich nicht schön“: mehrere ganz neue Versionen ohne Bezug zum alten Bild, passend zum Theme, nur als PNG des Fensters.
+  Fünf Versionen gezeigt (`prototypes/aufraeum/visualizer.py`): 1 BALKEN (empfohlen: Balken wie unsere Wellenformen, dunkel = Filterform, hell = Klang, gold = DRIVE), 2 LAMPEN, 3 LANDSCHAFT, 4 ZEITBILD, 5 NADELN. Wahl steht aus.
+- **24 CAPTURE:** Besitzer fragt, ob der Puffer viel CPU kostet und ob 2 Minuten gehen, weiter als Tape, **nur wenn die Kosten minimal sind**.
+  Gemessen (Cloud-Rechner, Song und 8 Spuren): 30 s und 2 min kosten gleich viel, rund 0,2 % eines Kerns. Nur der Speicher wächst: je klingende Spur 23 statt 6 MB. Vorschlag: 2 min für Song und die ersten 8 klingenden Spuren
+  (Grenze rund 200 MB), weitere Spuren 30 s; das Tape öffnet mit den letzten 30 s, zwei Finger zoomen auf 2 min.
 - **Antworten vom 29.12. zu den Vorschlägen** (Bilder gezeigt, **„so bauen“ steht noch aus**):
   - **8 GRAINS:** „1 geht in die richtige Richtung. Möglichst simpel und starke klangänderung bevorzugen“. Vorschlag 1 war: PLAY = POSITION, SCAN (Mitte steht, links rückwärts, rechts vorwärts), SIZE, DENSITY, SPRAY, PITCH RND; FORM = EDGE
     (weich bis hart), TIMING (gleichmäßig bis zufällig), COLOR (jedes Korn anders hell), REVERSE, BURST, STEREO; ECHO und SIZE RND weg (alte Songs klingen weiter). Jeder Knob muss für sich deutlich hörbar sein.
