@@ -110,6 +110,12 @@ Am Code nachgesehen, noch nichts geändert. „Vermutung“ heißt: nicht bewies
 
 ### Entschieden
 
+- **Antworten vom 29.12. zu den Vorschlägen** (Bilder gezeigt, **„so bauen“ steht noch aus**):
+  - **8 GRAINS:** „1 geht in die richtige Richtung. Möglichst simpel und starke klangänderung bevorzugen“. Vorschlag 1 war: PLAY = POSITION, SCAN (Mitte steht, links rückwärts, rechts vorwärts), SIZE, DENSITY, SPRAY, PITCH RND; FORM = EDGE
+    (weich bis hart), TIMING (gleichmäßig bis zufällig), COLOR (jedes Korn anders hell), REVERSE, BURST, STEREO; ECHO und SIZE RND weg (alte Songs klingen weiter). Jeder Knob muss für sich deutlich hörbar sein.
+  - **10 SPECTRAL FORM:** stärker und klarer: ROBOT wirkt zuerst, die anderen danach; GATE → THIN, SCATTER → SCRAMBLE, MIRROR → FLIP.
+  - **19 WARP:** 12 Modi: OFF, MIRROR, SYNC, FORMANT, BEND, PWM, STEPS, PM, neu STUTTER, SHUFFLE, FOLD, ODD/EVEN. Alte Nummern klingen weiter.
+  - **4 Akku:** Bilder pro Sekunde neben der CPU-Anzeige.
 - EDITOR auf einer Spur ohne Clip: **so lassen** (vibriert nur kurz).
 - Alter Slicer bleibt im Menü, bis der Sampler sich beim Testen bewährt hat.
 - Nicht beantwortet, also offen: die Karte „Danach“ (was nach diesem Build kommt). Vorschlag steht in `ROADMAP.md`.
