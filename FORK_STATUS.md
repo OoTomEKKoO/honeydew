@@ -27,6 +27,10 @@ Ohne Rückfragen durchziehen, **alles in eine APK**, offene Fragen ans Ende. Num
 **Selbst entschieden (dem Besitzer gesagt):** Name „Distortion One“, 8-faches Oversampling, Lautstärkeausgleich; „VOL ENV“ statt VOLUME; POSITION-Knob in SPECTRAL (LEVEL liegt auf VOL ENV); REPEAT-Stufen 1 bis 16; Doppeltipp auf der Seite SLICE schneidet weiter.
 **Tippen (nur am Handy prüfbar):** `src/android_text.rs` und `editTextLive` in `HoneydewActivity.java`; die App rutscht hoch (`lift`), wenn die Tastatur das Feld verdecken würde. Rückweg: Einstellung „Classic text dialog“.
 
+## 1c. Gemerkt für später (nicht bauen, erst abstimmen)
+
+- **Zwei Modulatoren auf demselben Knob** (Besitzer, 29.12.): Der AMOUNT von jedem soll am Knob zu sehen sein. Beispiel: einer 50 %, der andere 100 % → die ersten 50 % in der Farbe des ersten, die übrigen 50 % in der Farbe des zweiten. Oder: die Farbe schaltet auf den Modulator um, den man unten zuletzt berührt hat.
+
 ## 2. Rückmeldung zum Aufräum-Build (Umfrage vom 29.12., alle 35 Karten)
 
 **Nächster Schritt:** Antworten zum Akku-Build; PNG-Entwürfe für Distortion, Filterfenster und Modulmenü, dann C bis G bauen. Worte des Besitzers in „“.
