@@ -79,6 +79,7 @@ Kurz halten: nur, was jetzt gilt. Ist ein Auftrag erledigt und vom Besitzer best
     DRIVE, SHAPE, SKEW, A - B, MIX, LEVEL; unten A + B, A INTO B, LOW A HIGH B, MID A SIDE B. 12 Arten: Tube, Tape, Diode, Transistor, Clip, Fuzz, Fold, Octave, Bits, Rate, Tear, Sine.
     **Antwort des Besitzers zu Entwurf 3 (29.12. abends):** Das Lineal „liegt lose drin“; es soll **Teil des Displays** sein, als **Rinne wie die Loop-Rinnen**. Filter One: **Nadel wieder von oben wie bisher**, zeigt unten auf die Rinne. Balken im Filter sind gut, aber die **Filterform** ist schlecht zu erkennen:
     dezent andeuten, ohne dass es „kacke wirkt“. **Vorschau im Auswahlfeld breiter**, möglichst viel gefüllt, ohne den Namen zu überlappen. (Zu Distortion selbst, zum Filter aus einem Sample: noch keine Antwort.)
+    **Entwurf 4 gezeigt (29.12. abends), Antwort steht aus:** Fenster und Lineal-Rinne sind in dieselbe schwarze Platte gefräst; Nadel von oben mit Spitze in der Rinne; Vorschau reicht vom längsten Namen bis zum Listenzeichen. Filterform: A leise getönte Fläche hinter den Balken (Empfehlung), B kleine Striche über jedem Balken.
 
 ## 3. Danach: Fork aufräumen
 
