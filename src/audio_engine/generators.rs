@@ -234,7 +234,11 @@ fn fm_chains(
                     as Box<dyn Instrument>
             }),
         };
-        let Some(carrier) = carrier else { continue };
+        let Some(inner) = carrier else { continue };
+        let carrier = Box::new(fm_tone::Toned {
+            inner,
+            link: link.clone(),
+        });
         used[at] = true;
         let id = crate::song::mods::instance(source.id);
         (id, modules[at].instance_id).hash(&mut hash);
@@ -392,7 +396,7 @@ pub(super) fn build(
         samples,
         time_sig,
     );
-    // The tones hear the notes before what they bend plays them.
+    // The tones take their knobs here; their notes come from what they bend ([`fm_tone::Toned`]).
     let tones = tones.into_iter().map(|(id, origin, link)| {
         let tone = Box::new(fm_tone::FmToneModule(link));
         let mut wrapped = InstrumentModule::new(tone, max_block);

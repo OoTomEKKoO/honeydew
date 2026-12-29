@@ -83,6 +83,32 @@ pub fn wave(wave: usize, x: f32) -> f32 {
     }
 }
 
+/// The most of its own height FEEDBACK lets a tone push its phase by, in cycles: just short of 1/2π, where a sine has leaned
+/// over into a saw. Past it the phase would run backwards, and the tone break into noise from one step of the knob to the
+/// next (owner, 29.12.).
+const MOST_BACK: f32 = 0.95 / TAU;
+
+/// Where in its wave a tone with FEEDBACK at `v` is at `x` cycles, and how fast it goes there against its pitch. The sine
+/// in the tone leans on itself, whatever wave it plays, so that the knob does the same to each and has no jump. `near`: about
+/// where it was last, or `x`. A square's edges stand where a sine is zero: its sine is a quarter ahead, which moves them.
+pub fn fed(wave: usize, x: f32, v: f32, near: f32) -> (f32, f32) {
+    let by = MOST_BACK * v.clamp(0.0, 1.0);
+    if by <= 0.0 {
+        return (x, 1.0);
+    }
+    let ahead = if wave == 3 { 0.25 } else { 0.0 };
+    let (mut at, mut slope) = (near, 1.0);
+    // Newton: `at − by · sin(at) = x` has one answer.
+    for _ in 0..4 {
+        let (sin, cos) = (TAU * (at + ahead)).sin_cos();
+        slope = 1.0 - TAU * by * cos;
+        at -= ((at - by * sin - x) / slope).clamp(-0.08, 0.08);
+        // The answer is never further from `x` than the push.
+        at = at.clamp(x - by, x + by);
+    }
+    (at, 1.0 / slope)
+}
+
 /// How far the corner of a saw or a square at `x` cycles, `dx` a sample, is off its band-limited one.
 fn corner(x: f32, dx: f32) -> f32 {
     if x < dx {
@@ -103,7 +129,9 @@ struct Voice {
     /// Samples since the key went up.
     after: u32,
     phase: f32,
-    last: [f32; 2],
+    last: f32,
+    /// How far its feedback pushes it now, in cycles.
+    lean: f32,
     age: u32,
 }
 
@@ -112,7 +140,8 @@ const IDLE: Voice = Voice {
     down: false,
     after: 0,
     phase: 0.0,
-    last: [0.0; 2],
+    last: 0.0,
+    lean: 0.0,
     age: 0,
 };
 
@@ -126,6 +155,8 @@ pub struct FmTone {
     feedback: f32,
     /// Pitch Bend, in semitones.
     bend: f32,
+    /// Where a slide has the notes, in semitones.
+    slide: f32,
     count: u32,
     noise: u32,
 }
@@ -140,6 +171,7 @@ impl FmTone {
             fine: 0.5,
             feedback: 0.0,
             bend: 0.0,
+            slide: 0.0,
             count: 0,
             noise: 0x1234_5678,
         }
@@ -149,7 +181,7 @@ impl FmTone {
     pub(crate) fn render(&mut self, frames: usize, buf: &mut [f32]) -> [i16; MAX_VOICES] {
         let mut keys = [-1; MAX_VOICES];
         let last = (LAST_S * self.sample_rate) as u32;
-        let tune = self.bend + cents(self.fine) / 100.0;
+        let tune = self.bend + self.slide + cents(self.fine) / 100.0;
         for (slot, voice) in self.voices.iter_mut().enumerate() {
             let Some(out) = buf.get_mut(slot * frames..(slot + 1) * frames) else {
                 break;
@@ -166,10 +198,18 @@ impl FmTone {
             }
             keys[slot] = voice.key;
             let hz = 440.0 * ((f32::from(voice.key) - 69.0 + tune) / 12.0).exp2() * self.ratio;
-            let dx = (hz / self.sample_rate).min(0.45);
+            let step = (hz / self.sample_rate).min(0.45);
             for v in out {
-                let back = 0.25 * self.feedback * (voice.last[0] + voice.last[1]);
-                let x = (voice.phase + back).rem_euclid(1.0);
+                let dx = step;
+                let (at, fast) = fed(
+                    self.wave,
+                    voice.phase,
+                    self.feedback,
+                    voice.phase + voice.lean,
+                );
+                voice.lean = at - voice.phase;
+                let x = at.rem_euclid(1.0);
+                let dx = (dx * fast).min(0.45);
                 let y = match self.wave {
                     2 => 1.0 - 2.0 * x + corner(x, dx),
                     3 | 4 => {
@@ -179,21 +219,21 @@ impl FmTone {
                     }
                     7 => {
                         // White, held for a sixteenth of a cycle.
-                        let step = 16.0 * dx;
-                        if (x * 16.0).fract() < step.min(1.0) {
+                        let held = 16.0 * dx;
+                        if (x * 16.0).fract() < held.min(1.0) {
                             self.noise ^= self.noise << 13;
                             self.noise ^= self.noise >> 17;
                             self.noise ^= self.noise << 5;
                             (self.noise >> 16) as f32 / 32_767.5 - 1.0
                         } else {
-                            voice.last[0]
+                            voice.last
                         }
                     }
                     w => wave(w, x),
                 };
-                voice.last = [y, voice.last[0]];
+                voice.last = y;
                 *v = y;
-                voice.phase = (voice.phase + dx).fract();
+                voice.phase = (voice.phase + step).fract();
             }
         }
         keys
@@ -249,6 +289,10 @@ impl Instrument for FmTone {
         self.voices = [IDLE; MAX_VOICES];
     }
 
+    fn set_slide(&mut self, pitch: f32, _: f32, _: f32) {
+        self.slide = pitch;
+    }
+
     /// It is never heard.
     fn process(&mut self, _: &mut [f32], _: &mut [f32], _: ProcessContext) {}
 
@@ -292,21 +336,14 @@ impl Instrument for FmToneModule {
         self.0.set(own, value);
     }
 
-    fn note_on(&mut self, key: u8, velocity: f32, pan: f32) {
-        self.with(|tone| tone.note_on(key, velocity, pan));
-    }
+    // Its keys come from what it bends ([`Toned`]): only that one hears a clip's notes, and behind the same note effects.
+    fn note_on(&mut self, _: u8, _: f32, _: f32) {}
 
-    fn note_off(&mut self, key: u8) {
-        self.with(|tone| tone.note_off(key));
-    }
+    fn note_off(&mut self, _: u8) {}
 
-    fn all_notes_off(&mut self) {
-        self.with(|tone| tone.all_notes_off());
-    }
+    fn all_notes_off(&mut self) {}
 
-    fn reset(&mut self) {
-        self.with(|tone| tone.reset());
-    }
+    fn reset(&mut self) {}
 
     fn process(&mut self, _: &mut [f32], _: &mut [f32], _: ProcessContext) {}
 
@@ -315,9 +352,112 @@ impl Instrument for FmToneModule {
     }
 }
 
+/// An instrument that an FM source bends: it hands every key it plays on to the tone first, so that the two always sound
+/// the same notes, played live, from a clip or out of a note effect.
+pub struct Toned {
+    pub inner: Box<dyn Instrument>,
+    pub link: Arc<FmLink>,
+}
+
+impl Toned {
+    fn tone(&self, f: impl FnOnce(&mut dyn Instrument)) {
+        if let Ok(mut modulator) = self.link.modulator.lock() {
+            f(modulator.instrument());
+        }
+    }
+}
+
+impl Instrument for Toned {
+    fn set_parameter(&mut self, index: usize, value: f32) {
+        self.inner.set_parameter(index, value);
+    }
+
+    fn note_on(&mut self, key: u8, velocity: f32, pan: f32) {
+        self.tone(|tone| tone.note_on(key, velocity, pan));
+        self.inner.note_on(key, velocity, pan);
+    }
+
+    fn note_off(&mut self, key: u8) {
+        self.tone(|tone| tone.note_off(key));
+        self.inner.note_off(key);
+    }
+
+    fn all_notes_off(&mut self) {
+        self.tone(|tone| tone.all_notes_off());
+        self.inner.all_notes_off();
+    }
+
+    fn reset(&mut self) {
+        self.tone(|tone| tone.reset());
+        self.inner.reset();
+    }
+
+    fn process(&mut self, left: &mut [f32], right: &mut [f32], context: ProcessContext) {
+        self.inner.process(left, right, context);
+    }
+
+    fn set_tempo_bpm(&mut self, bpm: f32) {
+        self.inner.set_tempo_bpm(bpm);
+    }
+
+    fn set_controller(&mut self, index: usize, value: f32) {
+        self.inner.set_controller(index, value);
+    }
+
+    fn takes_pedal(&self) -> bool {
+        self.inner.takes_pedal()
+    }
+
+    fn set_setting(&mut self, key: u32, value: f32) {
+        self.inner.set_setting(key, value);
+    }
+
+    fn set_slide(&mut self, pitch: f32, pan: f32, velocity: f32) {
+        self.tone(|tone| tone.set_slide(pitch, pan, velocity));
+        self.inner.set_slide(pitch, pan, velocity);
+    }
+
+    fn freezes_when_disabled(&self) -> bool {
+        self.inner.freezes_when_disabled()
+    }
+
+    fn analysis(&self) -> &[f32] {
+        self.inner.analysis()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// FEEDBACK leans the wave further with each step of its knob and never breaks it up.
+    #[test]
+    fn feedback_changes_the_tone_step_by_step() {
+        let mut tone = FmTone::new(48_000.0);
+        let mut buf = vec![0.0; MAX_VOICES * 960];
+        let mut heard = |wave: usize, v: f32| {
+            tone.reset();
+            tone.set_parameter(WAVE, wave as f32 / 7.0);
+            tone.set_parameter(FEEDBACK, v);
+            tone.note_on(57, 1.0, 0.5);
+            tone.render(960, &mut buf);
+            buf[..960].to_vec()
+        };
+        for wave in 0..7 {
+            let mut last = heard(wave, 0.0);
+            let straight = last.clone();
+            let far = |a: &[f32], b: &[f32]| {
+                (a.iter().zip(b).map(|(a, b)| (a - b).powi(2)).sum::<f32>() / 960.0).sqrt()
+            };
+            for k in 1..=40 {
+                let now = heard(wave, k as f32 / 40.0);
+                let step = far(&now, &last);
+                assert!(step < 0.2, "{}: {step} at step {k}", WAVES[wave]);
+                last = now;
+            }
+            assert!(far(&last, &straight) > 0.12, "{}", WAVES[wave]);
+        }
+    }
 
     #[test]
     fn every_wave_stays_in_its_room_and_a_voice_ends_after_its_key() {

@@ -145,3 +145,56 @@ fn a_chain_edit_rebuilds_all_three_modules() {
     // Both play without panics through the engine.
     assert!(energy(&play(&a, 60)) > 0.0 && energy(&play(&b, 60)) > 0.0);
 }
+
+/// The MOD bar's FM bends a clip's notes as it does the keys played live (owner, 29.12.), on any instrument and behind a
+/// note effect.
+#[test]
+fn the_mod_bars_fm_bends_the_notes_of_a_clip() {
+    use honeydew::song::mods::{FM_AMOUNT, ModKind, ModSource};
+    use honeydew::song::{Event, PPQ};
+    for (instrument, effect) in [
+        (WAVETABLE_OSC, None),
+        (WAVETABLE_OSC, Some(48)),
+        (honeydew_audio::sampler::SAMPLER, None),
+        (39, None),
+    ] {
+        let heard = |amount: f32| {
+            let mut song = Song {
+                tempo_bpm: 120.0,
+                ..Song::default()
+            };
+            song.add_channel(ChannelKind::Rack);
+            let channel = &mut song.channels[1];
+            if let Some(effect) = effect {
+                channel.rack.add(effect);
+            }
+            channel.rack.add(instrument);
+            let mut fm = ModSource::new(ModKind::Fm, &[]);
+            fm.params[FM_AMOUNT] = amount;
+            channel.file.mods.push(fm);
+            channel.lanes[0].add_clip(0, 4.0).events.push(Event::Note {
+                pos: PPQ / 4,
+                len_beats: 1.0,
+                key: 60,
+                velocity: Event::DEFAULT_VELOCITY,
+                pan: Event::DEFAULT_PAN,
+                slide: false,
+            });
+            let mut engine = SongAudioEngine::new(&song, 48_000.0).unwrap();
+            engine.play();
+            let mut output = vec![0.0; 24_000 * 2];
+            engine.render(&mut output, 2);
+            output
+        };
+        let (straight, bent) = (heard(0.0), heard(0.7));
+        if instrument == honeydew_audio::sampler::SAMPLER {
+            continue; // It has no sound here; it only must not fail.
+        }
+        assert!(energy(&straight) > 0.1, "{instrument} is silent");
+        let diff: f32 = straight.iter().zip(&bent).map(|(a, b)| (a - b).abs()).sum();
+        assert!(
+            diff > 50.0,
+            "{instrument} {effect:?}: FM changed nothing: {diff}"
+        );
+    }
+}

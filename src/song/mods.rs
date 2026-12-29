@@ -360,9 +360,15 @@ impl ModSource {
         }
     }
 
-    /// FM's wave at `x` cycles, −1 … 1.
+    /// FM's wave at `x` cycles, −1 … 1, leaning on itself as FEEDBACK has it.
     pub fn tone(&self, x: f32) -> f32 {
-        honeydew_audio::fm_tone::wave(usize::from(self.picks[SHAPE]), x)
+        use honeydew_audio::fm_tone::{fed, wave};
+        let (shape, mut at) = (usize::from(self.picks[SHAPE]), x);
+        // From far off it takes a few rounds more than from where it was last.
+        for _ in 0..4 {
+            at = fed(shape, x, self.params[FM_FEEDBACK], at).0;
+        }
+        wave(shape, at)
     }
 
     /// The picture of its signal over `cycles` cycles from cycle `from` on, in `n` steps, as it goes out: SMOOTH rounds

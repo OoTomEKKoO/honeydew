@@ -2,8 +2,8 @@
 //!
 //! A file from outside the app is kept in the user's `My Samples` first, as `Import` keeps one, and the clip refers to
 //! the copy (`PTH1`); a browser's file is in the library already, and so are the files SONGS' `Send to playlist` sends
-//! (#106), which make clips as files dropped off the playlist do. The files then decode on the worker, behind the
-//! loading screen [`IMPORTING`] when that takes longer than a frame, and each becomes an audio clip:
+//! (#106), which make clips as files dropped off the playlist do. The files then decode on the worker while the app goes
+//! on as it was, with no loading screen (owner, 29.12.), and each becomes an audio clip once it is there:
 //! - dropped on an audio track: there, at the snapped beat, the files one after another;
 //! - dropped between channels: a new Audio channel for each file, inserted there in order, its clip at the snapped beat
 //!   (beat 0 off the grid);
@@ -40,8 +40,6 @@ use crate::ui::views::sample_picker::{
 };
 use crate::ui::views::{Nav, Overlay, preset_picker};
 
-/// The loading screen's title.
-pub(super) const IMPORTING: &str = "Importing...";
 /// The failure message's tag.
 const FAILED_TAG: &str = "file_drop";
 
@@ -51,10 +49,8 @@ pub(super) struct Importing {
     place: Option<Place>,
     /// The playhead at the drop: where clips off the playlist go.
     tick: u64,
-    /// The frame it started in.
-    frame: u64,
-    /// The loading screen is up.
-    shown: bool,
+    /// The song's channels at the drop, by their ids: the song may be edited until the files are there.
+    channels: Vec<i32>,
     /// The editor of what it becomes opens: a sound dragged inside the app (owner, 28.12.).
     edit: bool,
 }
@@ -131,25 +127,18 @@ impl HoneydewApp {
                     done: pad.unwrap_or_else(|| drop_decode(&self.song, paths, &self.files)),
                     place,
                     tick,
-                    frame: ctx.cumulative_frame_nr(),
-                    shown: false,
+                    channels: self.song.channels.iter().map(|c| c.id).collect(),
                     edit,
                 });
             }
             ctx.request_repaint();
         }
-        let Some(importing) = &mut self.importing else {
+        let Some(importing) = &self.importing else {
             return;
         };
         let picks = match importing.done.try_recv() {
             Err(TryRecvError::Empty) => {
-                // Longer than a frame: the loading screen.
-                if importing.frame < ctx.cumulative_frame_nr() && !importing.shown {
-                    importing.shown = true;
-                    let title = IMPORTING.into();
-                    self.navigate(Nav::Open(Overlay::Busy { title }));
-                }
-                ctx.request_repaint();
+                ctx.request_repaint_after(std::time::Duration::from_millis(16));
                 return;
             }
             done => done.unwrap_or_default(),
@@ -157,20 +146,36 @@ impl HoneydewApp {
         let Importing {
             place,
             tick,
-            shown,
+            channels,
             edit,
             ..
         } = self.importing.take().expect("importing");
-        if shown {
-            let screen = |o: &Overlay| matches!(o, Overlay::Busy { title } if title == IMPORTING);
-            self.nav.overlays.retain(|o| !screen(o));
-        }
+        let Ok(place) = self.still_there(place, &channels) else {
+            return;
+        };
         let edit = edit && crate::ui::sheet::styled(&cx);
         let made = self.place_clips(picks, place, tick);
         if let Some(key) = made.filter(|_| edit) {
             self.navigate(Nav::EditClip(key));
         }
         ctx.request_repaint();
+    }
+
+    /// `place` in the song as it is now, `channels` the ids of its channels at the drop; `Err`: its channel is gone.
+    fn still_there(&self, place: Option<Place>, channels: &[i32]) -> Result<Option<Place>, ()> {
+        let Some(mut place) = place else {
+            return Ok(None);
+        };
+        if let Place::Track { channel, .. }
+        | Place::Pad { channel, .. }
+        | Place::Slicer { channel, .. }
+        | Place::Wavetable { channel, .. } = &mut place
+        {
+            let id = channels.get(*channel).ok_or(())?;
+            let now = self.song.channels.iter().position(|c| c.id == *id);
+            *channel = now.ok_or(())?;
+        }
+        Ok(Some(place))
     }
 
     /// Decodes the files `paths` (already kept in the user's folders) and places them as `place` says, as a drop does;
@@ -189,8 +194,7 @@ impl HoneydewApp {
             done: drop_decode(&self.song, paths, &self.files),
             place,
             tick,
-            frame: ctx.cumulative_frame_nr(),
-            shown: false,
+            channels: self.song.channels.iter().map(|c| c.id).collect(),
             edit: false,
         });
         ctx.request_repaint();
