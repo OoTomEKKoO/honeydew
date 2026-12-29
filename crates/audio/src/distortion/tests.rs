@@ -150,7 +150,7 @@ fn nothing_runs_away() {
 /// With MIX at 0 the sound goes through as it is, whatever is set, and what lies outside the edges stays clean.
 #[test]
 fn what_is_not_bent_stays_as_it_was() {
-    for route in 0..ROUTES.len() {
+    for (route, name) in ROUTES.iter().enumerate() {
         let mut p = params(FUZZ);
         (p[ROUTE], p[DRIVE], p[MIX], p[BLEND]) = (menu(route, 4), 1.0, 0.0, 0.5);
         (p[LOW], p[HIGH]) = (0.3, 0.7);
@@ -158,7 +158,7 @@ fn what_is_not_bent_stays_as_it_was() {
         for hz in [50.0, 160.0, 632.0, 2500.0, 9000.0, 16_000.0] {
             let y = play(&mut state, hz, 0.5, 9_600);
             let by = loudness(&y) + 9.03;
-            assert!(by.abs() < 0.3, "{} at {hz} Hz: {by} dB", ROUTES[route]);
+            assert!(by.abs() < 0.3, "{name} at {hz} Hz: {by} dB");
         }
         // With little gain: at much of it even the breath a filter lets by is a loud one.
         (p[MIX], p[BLEND], p[DRIVE]) = (1.0, 0.0, 0.25);
@@ -172,11 +172,7 @@ fn what_is_not_bent_stays_as_it_was() {
         let y = play(&mut state, 40.0, 0.5, 24_000);
         let bent = line(&y, 120.0) - line(&y, 40.0);
         if route != MID_SIDE {
-            assert!(
-                third < bent - 12.0,
-                "{}: {third}, open {bent}",
-                ROUTES[route]
-            );
+            assert!(third < bent - 12.0, "{name}: {third}, open {bent}");
         }
     }
 }
@@ -224,7 +220,7 @@ fn the_pictures_show_what_each_kind_does() {
 #[test]
 #[ignore = "a measurement"]
 fn cost() {
-    for kind in 0..TYPES.len() {
+    for (kind, name) in TYPES.iter().enumerate() {
         let mut p = params(kind);
         p[BLEND] = 0.5;
         let mut state = DistortionState::new(&p, SR);
@@ -239,8 +235,7 @@ fn cost() {
             .sum();
         let took = from.elapsed().as_secs_f32();
         println!(
-            "{:<12} {:.2} % of a core ({sum})",
-            TYPES[kind],
+            "{name:<12} {:.2} % of a core ({sum})",
             100.0 * took * SR / n as f32
         );
     }

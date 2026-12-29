@@ -1471,6 +1471,43 @@ fn a_flag_of_the_sampler_follows_the_finger() {
     assert!(sounds(&rig, &rig.app.song, 60));
 }
 
+/// A double tap on the sound comes close to where it was, the next one shows all of it again, and neither moves POSITION.
+#[test]
+fn a_double_tap_on_the_sampler_comes_close_and_goes_back() {
+    use honeydew_audio::sampler as s;
+    let mut rig = with_loaded_sampler();
+    let module = rig.app.song.channels[CHANNEL].rack.get_mut(SLICER).unwrap();
+    module.params[s::MODE] = s::place(s::GRAINS, s::MODES.len());
+    module.params[s::G_POSITION] = 0.3;
+    rig.app.song_edited(SongEdit::Final, 0);
+    // Long enough that the next tap is one of its own, and the way there is done.
+    let rest = |rig: &mut Rig| (0..60).for_each(|_| rig.frame(vec![]));
+    rest(&mut rig);
+    let field = rig.ctx.read_response(in_window("sound")).unwrap().rect;
+    let at = |x: f32| pos2(field.left() + x * field.width(), field.center().y);
+    let place = |rig: &Rig| slicer(rig).params[s::G_POSITION];
+    let twice = |rig: &mut Rig, x: f32| {
+        for _ in 0..2 {
+            rig.frame(vec![egui::Event::PointerMoved(at(x)), press(at(x), true)]);
+            rig.frame(vec![press(at(x), false)]);
+        }
+        rest(rig);
+    };
+    let tapped = |rig: &mut Rig, x: f32| {
+        rig.click(at(x));
+        rest(rig);
+        place(rig)
+    };
+    twice(&mut rig, 0.7);
+    assert!((place(&rig) - 0.3).abs() < 1e-6, "{}", place(&rig));
+    let (left, middle) = (tapped(&mut rig, 0.1), tapped(&mut rig, 0.5));
+    assert!((middle - 0.7).abs() < 0.02, "{middle}");
+    assert!(left > 0.45 && left < middle, "{left}");
+    twice(&mut rig, 0.5);
+    let out = tapped(&mut rig, 0.1);
+    assert!((out - 0.1).abs() < 0.02, "{out}");
+}
+
 /// Cut into slices, a tap on the sound chooses the slice there and plays its key; its knobs then turn that slice alone.
 #[test]
 fn a_tap_on_a_slice_of_the_sampler_plays_it() {

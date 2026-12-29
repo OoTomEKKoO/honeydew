@@ -814,7 +814,8 @@ fn touch(
     let going_id = id.with("going");
     let mut going: Option<Going> = ui.data(|d| d.get_temp(going_id));
     let before_id = id.with("position before");
-    let zooms = !whole && !(look == Look::Cuts && page == SLICE);
+    let cuts = look == Look::Cuts && page == SLICE;
+    let zooms = !whole && !cuts;
     let double = on_sound.double_clicked();
     if zooms
         && double
@@ -842,7 +843,7 @@ fn touch(
     {
         let frame = (place(p.x).clamp(0.0, 1.0) * frames as f64) as u32;
         let starts: Vec<u32> = slices.iter().map(|&k| k as u32).collect();
-        if double && page == SLICE {
+        if double && cuts {
             // A double tap cuts there.
             let mut data = module_data(module);
             data.take_over(slices);

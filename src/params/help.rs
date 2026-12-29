@@ -48,9 +48,10 @@ fn own(type_id: u16, name: &str) -> Option<&'static str> {
             "Wie weit jeder Ton das Filter öffnet, nach links schließt er es."
         }
         (FILTER, "Key Track") => "Hohe Töne öffnen das Filter weiter als tiefe.",
-        (SAMPLER, "Grain Scan" | "Cycle Scan") => {
+        (SAMPLER, "Grain Scan" | "Cycle Scan" | "Spectral Scan") => {
             "Wie schnell der Klang durchlaufen wird: Mitte steht, links rückwärts, rechts vorwärts."
         }
+        (SAMPLER, "Spectral Position") => "Die Stelle im Klang, an der der Ton beginnt.",
         (SAMPLER, "Grain Edge") => "Wie hart jedes Korn beginnt und endet.",
         (SAMPLER, "Grain Timing") => "Körner gleichmäßig wie ein Uhrwerk oder zufällig verteilt.",
         (SAMPLER, "Grain Color") => "Jedes Korn klingt verschieden hell.",
