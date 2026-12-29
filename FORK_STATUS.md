@@ -110,6 +110,14 @@ Am Code nachgesehen, noch nichts geändert. „Vermutung“ heißt: nicht bewies
 
 ### Entschieden
 
+- **Rückmeldung zu den Entwürfen (29.12., zweite Runde):**
+  - **17 FM-Fenster:** Entwurf mit „+“ und „=“ gefällt nicht. **Nur die Welle des Modulators** zeigen, sauber, vollständig, eindeutig (z. B. SAW), so wie sie wirklich moduliert; Veränderungen sofort erkennbar. Nichts vom Endklang.
+    FM im Bild des Wavetable Osc: vielleicht irgendwann später, jetzt nicht.
+  - **17 FM-Klang:** SAW „buzzy, aber nicht schön gritty, als wenn das nicht sauber durchgereicht wird“. Hintergrundklang, „als würde ein Modulator durchsickern“: Ursache prüfen und ihm sagen.
+  - **16 MSEG:** Griffe des Loops als schmale Nadeln wie überall, keine breiten Balken; gern gelb wie der Loop in der Timeline.
+  - **22 Pads/Klaviatur:** Die neue Kante unter der Transportleiste **nicht**: oben bleibt es wie bisher. Gemeint war der **äußerste Rahmen der App ganz oben (Kopfleiste)**: seine oberen Ecken sollen so sauber gerundet sein wie unten.
+    Dazu nur der graue Rahmen unter den Pads.
+  - **Neu: Einstellungen:** Haptik für die Zurück-Taste „und so weiter“ (alle Tasten dort).
 - **Antworten vom 29.12. zu den Vorschlägen** (Bilder gezeigt, **„so bauen“ steht noch aus**):
   - **8 GRAINS:** „1 geht in die richtige Richtung. Möglichst simpel und starke klangänderung bevorzugen“. Vorschlag 1 war: PLAY = POSITION, SCAN (Mitte steht, links rückwärts, rechts vorwärts), SIZE, DENSITY, SPRAY, PITCH RND; FORM = EDGE
     (weich bis hart), TIMING (gleichmäßig bis zufällig), COLOR (jedes Korn anders hell), REVERSE, BURST, STEREO; ECHO und SIZE RND weg (alte Songs klingen weiter). Jeder Knob muss für sich deutlich hörbar sein.
