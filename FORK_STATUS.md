@@ -5,6 +5,7 @@ Kurz halten: nur, was jetzt gilt. Ist ein Auftrag erledigt und vom Besitzer best
 ## 1. Stand
 
 - **Zweig:** `claude/exciting-johnson-fcsrtx` (nicht `main`, siehe `CLAUDE.md`).
+- **Akku-Build (29.12.):** Commit `0fef64f`, Actions-Lauf 52599197260, Umfrage https://claude.ai/artifact/XNjPCkZKj6JkXE79hqtZko (Slug `f5fae5f7-0353-49db-b133-66f75c274664`, Antworten in `answers`). Wartet auf den Test des Besitzers.
 - **Aufräum-Build (29.12.):** fertig und geprüft, Commit `cc704a4`, APK im Actions-Lauf 52539823745, Umfrage https://claude.ai/artifact/CmE2hd41Pe5XXhs8f7hbpz (Antworten in `answers`). Vom Besitzer getestet, Rückmeldung in Abschnitt 2.
 - **Letzte APK, getestet:** Sampler-Build, Commit `32fc07b`, Actions-Lauf 52433017027.
 - **Geprüft:** alle Unit-, Integrations- und Audio-Tests, fmt, clippy und wasm auf dem Cloud-Rechner. Klang, Wärme, Akku und Bediengefühl kann nur der Besitzer prüfen.
