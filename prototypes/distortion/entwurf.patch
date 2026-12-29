@@ -1,9 +1,9 @@
 diff --git a/src/panels/fx/dist_draft.rs b/src/panels/fx/dist_draft.rs
 new file mode 100644
-index 0000000..6cc10a4
+index 0000000..41a2f98
 --- /dev/null
 +++ b/src/panels/fx/dist_draft.rs
-@@ -0,0 +1,322 @@
+@@ -0,0 +1,500 @@
 +//! Drafts of the distortion module, pictures only.
 +use std::sync::Arc;
 +
@@ -88,29 +88,56 @@ index 0000000..6cc10a4
 +        .collect()
 +}
 +
-+fn picture(kind: usize) -> Arc<[f32]> {
-+    let d = match kind { 8 => 0.75, 9 => 0.3, 11 => 0.72, 6 => 0.42, 10 => 0.35, _ => 0.4 };
-+    run(&sine(160, 1.5), kind, d, 0.6).iter().map(|v| 0.5 + 0.48 * v).collect()
++
++/// A piece of a sound, taken as a curve: no function has one like it.
++fn piece(x: f32, which: usize) -> f32 {
++    // Silence stays silence: the curve is moved until it goes through the middle.
++    (cut(x, which) - cut(0.0, which)).clamp(-1.0, 1.0)
 +}
 +
-+/// (type, drive, shape) of either stage in the picture that is asked for.
-+fn stages(st: &PanelState) -> [(usize, f32, f32); 2] {
-+    let of = |n| flag(st, n) as f32 / 100.0;
-+    [
-+        (flag(st, "a"), of("a drive"), of("a shape")),
-+        (flag(st, "b"), of("b drive"), of("b shape")),
-+    ]
++fn cut(x: f32, which: usize) -> f32 {
++    let t = 0.5 + 0.5 * x;
++    match which {
++        0 => 0.55 * x + 0.34 * (6.1 * x + 0.5).sin() + 0.13 * (15.0 * x).sin() * (0.4 + t),
++        _ => 0.36 * x + 0.5 * (4.6 * x).sin() + 0.13 * (9.5 * x + 0.6).sin(),
++    }
 +}
 +
-+fn out(x: &[f32], st: &PanelState) -> Vec<f32> {
-+    let [a, b] = stages(st);
-+    let one = if a.1 > 0.0 { run(x, a.0, a.1, a.2) } else { x.to_vec() };
-+    if b.1 > 0.0 { run(&one, b.0, b.1, b.2) } else { one }
++/// The curve of type `kind` ([`TYPES`], and from 20 on a piece of a sound) at `x`, −1 … 1.
++fn curve(kind: usize, x: f32) -> f32 {
++    match kind {
++        20.. => piece(x, kind - 20),
++        0 => {
++            let b = 0.35;
++            ((2.6 * x + b).tanh() - b.tanh()) / (1.0 + if x > 0.0 { -0.3 } else { 0.25 })
++        }
++        1 => 1.7 * x / (1.0 + (1.7 * x).abs().powf(2.6)).powf(1.0 / 2.6),
++        4 => (2.1 * x).clamp(-0.92, 0.92),
++        5 => (9.0 * x + 0.9).tanh() * 0.92,
++        6 => 0.95 * (std::f32::consts::PI * 2.35 * x).sin(),
++        7 => 1.8 * (2.0 * x).tanh().abs() - 0.9,
++        8 => (5.0 * x).round() / 5.0,
++        10 => 0.92 * (4.0 * x + 2.2 * (9.0 * x).sin()).sin(),
++        _ => run(&[x], kind, 0.3, 0.5)[0],
++    }
++}
++
++/// How the land is between its front and its back: it goes over, and what lies between is neither.
++fn land(a: usize, b: usize, x: f32, z: f32) -> f32 {
++    let t = z * z * (3.0 - 2.0 * z);
++    // Each reads the other a little, so that folds travel instead of fading.
++    let (p, q) = (curve(a, x), curve(b, x));
++    let bent = curve(b, (x + 0.35 * t * (p - x)).clamp(-1.0, 1.0));
++    (p + (bent + 0.15 * (q - bent) - p) * t).clamp(-1.0, 1.0)
++}
++
++fn value(st: &PanelState, n: &'static str) -> f32 {
++    flag(st, n) as f32 / 100.0
 +}
 +
 +pub(in crate::panels) fn panel() -> Panel {
-+    let row = |base: u32, of: [(&'static str, usize); 6]| {
-+        hstack((0u32..).zip(of).map(move |(k, (label, p))| {
++    let row = |base: u32, page: usize, of: [(&'static str, usize); 6]| {
++        let knobs = (0u32..).zip(of).map(|(k, (label, p))| {
 +            let part = knob(base + k, label)
 +                .label_ink(Ink::TextMuted)
 +                .font(FontSize::Pt8)
@@ -119,27 +146,24 @@ index 0000000..6cc10a4
 +                .margins(0.05, 0.05, 0.0, 0.05)
 +                .p(p);
 +            match label {
-+                "DRIVE A" | "DRIVE B" => part.value_fn(|v| format!("{:.1} dB", 48.0 * v)),
++                "DRIVE" => part.value_fn(|v| format!("{:.1} dB", 48.0 * v)),
 +                "LOW" | "HIGH" => part.value_fn(|v| {
 +                    let hz = 20.0 * 1000.0_f32.powf(v);
 +                    if hz < 1000.0 { format!("{hz:.0} Hz") } else { format!("{:.1} kHz", hz / 1000.0) }
 +                }),
 +                "SLOPE" => part.value_fn(|v| format!("{:.0} dB", 12.0 + 24.0 * v)),
 +                "LEVEL" => part.value_fn(|v| format!("{:+.1} dB", 48.0 * v - 24.0)),
-+                "ATTACK" => part.value_fn(|v| format!("{:.0} ms", 0.5 + 100.0 * v * v)),
-+                "RELEASE" => part.value_fn(|v| format!("{:.0} ms", 10.0 + 1000.0 * v * v)),
-+                "TOUCH" => part.value_fn(|v| format!("{:+.0} %", 200.0 * v - 100.0)),
-+                "TONE" | "STEREO" => part.value_fn(|v| format!("{:+.0}", 200.0 * v - 100.0)),
-+                "GATE" => part.value_fn(|v| if v == 0.0 { "Off".to_owned() } else { format!("{:.0} dB", 60.0 * v - 60.0) }),
++                "TIMES" => part.value_fn(|v| format!("{:.0} x", 1.0 + 7.0 * v)),
++                "MOVE" | "BIAS" | "TONE" | "STEREO" => part.value_fn(|v| format!("{:+.0}", 200.0 * v - 100.0)),
 +                _ => part.value_fn(|v| format!("{:.0} %", 100.0 * v)),
 +            }
-+        }))
++        });
++        layer([hstack(knobs)]).show(Show::Flag("knobs", page))
 +    };
 +    let pages = [
-+        layer([row(100, [("DRIVE A", 0), ("BIAS", 1), ("DRIVE B", 2), ("FOLDS", 3), ("TONE", 4), ("MIX", 5)])]).show(Show::Flag("knobs", 0)),
-+        layer([row(130, [("DRIVE A", 0), ("BIAS", 1), ("DRIVE B", 2), ("SOFTNESS", 3), ("TONE", 4), ("MIX", 5)])]).show(Show::Flag("knobs", 3)),
-+        layer([row(110, [("LOW", 6), ("HIGH", 7), ("SLOPE", 8), ("AIR", 9), ("STEREO", 10), ("LEVEL", 11)])]).show(Show::Flag("knobs", 1)),
-+        layer([row(120, [("TOUCH", 6), ("ATTACK", 7), ("RELEASE", 8), ("SAG", 9), ("CHAOS", 10), ("GATE", 11)])]).show(Show::Flag("knobs", 2)),
++        row(100, 0, [("DRIVE", 0), ("BIAS", 1), ("A - B", 2), ("MOVE", 3), ("TIMES", 4), ("MIX", 5)]),
++        row(110, 1, [("LOW", 0), ("HIGH", 1), ("SLOPE", 2), ("TONE", 3), ("STEREO", 4), ("LEVEL", 5)]),
++        row(120, 2, [("PLACE", 0), ("LENGTH", 1), ("SMOOTH", 2), ("MIRROR", 3), ("DRIVE", 4), ("BIAS", 5)]),
 +    ];
 +    let show = |id, draw: Draw, h: Size| display(id).draw(draw).h(h).margins(0.0, 0.0, GAP, 0.0);
 +    Panel::new(vstack([vstack([
@@ -151,28 +175,60 @@ index 0000000..6cc10a4
 +    .margins(0.08, 0.12, -0.32, 0.12)]))
 +}
 +
++fn name(kind: usize) -> &'static str {
++    match kind {
++        20 => "DUSTY BREAK",
++        21 => "OWN CURVE",
++        k => TYPES[k],
++    }
++}
++
++/// The field that opens the list: the name in the trough, its curve in a small window of its own, whole to its edges.
++fn field(ui: &Ui, cx: &UiCtx, r: Rect, cap: &str, kind: usize, ink: Color32) {
++    let m = cx.m;
++    pick::paint(ui.painter(), cx, r, (cap, name(kind)), Some(ink), false);
++    let right = r.right() - m.u(1.02);
++    let hole = Rect::from_x_y_ranges(right - m.u(1.45)..=right, r.top() + m.u(0.24)..=r.bottom() - m.u(0.24));
++    screen(ui, cx, hole, m.u(0.12));
++    let at = hole.shrink2(vec2(m.u(0.1), m.u(0.14)));
++    let points: Vec<Pos2> = (0..=90)
++        .map(|i| {
++            let x = i as f32 / 45.0 - 1.0;
++            pos2(at.center().x + 0.5 * x * at.width(), at.center().y - 0.5 * curve(kind, x) * at.height())
++        })
++        .collect();
++    line(ui, points, m.u(0.06), ink);
++}
++
++/// A window let into the window: its own ground, darker still, with the light on its lower edge.
++fn screen(ui: &Ui, cx: &UiCtx, r: Rect, round: f32) {
++    let m = cx.m;
++    gear::slab(ui.painter(), r, round, gear::shade(cx, -0.78), gear::shade(cx, -0.56));
++    gear::well(ui.painter(), cx, r, round, m.u(0.07));
++}
++
 +fn upper(ui: &mut Ui, cx: &UiCtx, id: Id, rect: Rect, _: &mut ModuleInstance, st: &mut PanelState, ink: Color32) -> Vec<usize> {
 +    let gap = cx.m.u(GAP);
-+    let w = 0.315 * rect.width();
-+    for (k, cap) in ["A", "B"].into_iter().enumerate() {
++    let w = 0.33 * rect.width();
++    for (k, cap) in ["A  FRONT", "B  BACK"].into_iter().enumerate() {
 +        let x = rect.left() + w * k as f32;
 +        let r = Rect::from_x_y_ranges(x..=x + w - gap, rect.y_range());
-+        let kind = stages(st)[k].0;
-+        let now = picture(kind);
-+        let pictures = pick::Pictures { now: &now, of: &picture };
-+        pick::pick_pictured(ui, cx, (id.with(k), r), cap, &TYPES, kind, ink, Some(pictures));
++        field(ui, cx, r, cap, flag(st, ["a", "b"][k]), ink);
 +    }
 +    let page = flag(st, PAGE);
 +    let on = |k: usize| (page == k).then_some(ink);
-+    let keys = [Key::new("SOUND", on(0)), Key::new("RANGE", on(1)), Key::new("TOUCH", on(2))];
++    let keys = [Key::new("LAND", on(0)), Key::new("CURVE", on(2)), Key::new("RANGE", on(1))];
 +    gear::rail(ui, cx, id.with("page"), rect.with_min_x(rect.left() + 2.0 * w), &keys);
 +    Vec::new()
 +}
 +
 +fn lower(ui: &mut Ui, cx: &UiCtx, id: Id, rect: Rect, _: &mut ModuleInstance, st: &mut PanelState, ink: Color32) -> Vec<usize> {
++    let words: &[&str] = match flag(st, PAGE) {
++        2 => &["DRAW", "FROM SOUND", "DICE", "RESET"],
++        _ => &["TOUCH", "NOTE", "PITCH", "ITSELF"],
++    };
 +    let route = flag(st, ROUTE);
-+    let on = |k: usize| (route == k).then_some(ink);
-+    let keys = [Key::new("A INTO B", on(0)), Key::new("A + B", on(1)), Key::new("LOW A  HIGH B", on(2)), Key::new("MID A  SIDE B", on(3))];
++    let keys: Vec<Key> = (words.iter().enumerate()).map(|(k, w)| Key::new(w, (route == k).then_some(ink))).collect();
 +    gear::rail(ui, cx, id, rect, &keys);
 +    Vec::new()
 +}
@@ -181,39 +237,130 @@ index 0000000..6cc10a4
 +    ui.painter().add(Shape::line(at, Stroke::new(w, c)));
 +}
 +
-+fn window(ui: &mut Ui, cx: &UiCtx, _: Id, rect: Rect, _: &mut ModuleInstance, st: &mut PanelState, ink: Color32) -> Vec<usize> {
-+    let m = cx.m;
-+    gear::glass(ui.painter(), cx, rect, m.u(0.24));
-+    let r = rect.shrink2(vec2(m.u(0.3), m.u(0.25)));
-+    match flag(st, PAGE) {
-+        0 => wave(ui, cx, r, st, ink),
-+        1 => range(ui, cx, r, st, ink),
-+        2 => touch(ui, cx, r, st, ink),
-+        _ => types(ui, cx, r, ink),
-+    }
-+    Vec::new()
-+}
-+
 +fn word(ui: &Ui, cx: &UiCtx, r: Rect, align: Align2, text: &str, ink: Color32) {
 +    gear::label(ui.painter(), cx, r, align, text, 7, ink);
 +}
 +
-+/// What goes out as a body of light, what came in as a thin line over it, two turns of the tone.
-+fn paint_wave(ui: &Ui, cx: &UiCtx, r: Rect, came: &[f32], goes: &[f32], ink: Color32) {
-+    let (cy, half) = (r.center().y, 0.5 * r.height());
-+    let n = came.len();
-+    let x = |i: usize| r.left() + r.width() * i as f32 / (n - 1) as f32;
-+    let y = |v: f32| cy - v.clamp(-1.0, 1.0) * half;
-+    let glass = gear::shade(cx, -0.45);
++/// The display: a deep window, and at its foot a ledge of the housing's metal with the ruler cut into it.
++fn window(ui: &mut Ui, cx: &UiCtx, _: Id, rect: Rect, _: &mut ModuleInstance, st: &mut PanelState, ink: Color32) -> Vec<usize> {
++    let m = cx.m;
++    gear::trough(ui.painter(), cx, rect);
++    let inner = rect.shrink(m.u(0.13));
++    let ledge = m.u(0.56);
++    gear::metal_round(ui.painter(), cx, inner, m.u(0.16), (-0.1, -0.2));
++    let hole = Rect::from_min_max(inner.min + vec2(m.u(0.12), m.u(0.12)), pos2(inner.right() - m.u(0.12), inner.bottom() - ledge));
++    screen(ui, cx, hole, m.u(0.18));
++    let foot = Rect::from_min_max(pos2(hole.left(), hole.bottom()), pos2(hole.right(), inner.bottom()));
++    match flag(st, PAGE) {
++        1 => range(ui, cx, hole, foot, st, ink),
++        2 => own(ui, cx, hole, foot, st, ink),
++        _ => terrain(ui, cx, hole, foot, st, ink),
++    }
++    Vec::new()
++}
++
++/// A mark cut into the ledge: dark, with light on its right flank; and its word engraved.
++fn mark(ui: &Ui, cx: &UiCtx, x: f32, y: f32, long: f32, text: &str) {
++    let m = cx.m;
++    let t = m.t() * 0.6;
++    ui.painter().rect_filled(Rect::from_min_size(pos2(x - t / 2.0, y), vec2(t, long)), 0.0, gear::shade(cx, -0.75));
++    ui.painter().rect_filled(Rect::from_min_size(pos2(x + t / 2.0, y), vec2(t * 0.6, long)), 0.0, Color32::from_white_alpha(38));
++    if !text.is_empty() {
++        let r = Rect::from_center_size(pos2(x, y + m.u(0.34)), vec2(m.u(2.4), m.u(0.36)));
++        gear::label(ui.painter(), cx, r, Align2::CENTER_CENTER, text, 6, gear::ink(cx, 0.62));
++    }
++}
++
++/// A small sunken plate with a value on it.
++fn plate(ui: &Ui, cx: &UiCtx, r: Rect, text: &str, c: Color32) {
++    let m = cx.m;
++    gear::slab(ui.painter(), r, m.u(0.09), gear::shade(cx, -0.8), gear::shade(cx, -0.7));
++    gear::label(ui.painter(), cx, r, Align2::CENTER_CENTER, text, 6, c);
++}
++
++/// The land of all curves from A to B, and the way the sound takes over it just now.
++fn terrain(ui: &mut Ui, cx: &UiCtx, hole: Rect, foot: Rect, st: &PanelState, ink: Color32) {
++    let m = cx.m;
++    let (a, b) = (flag(st, "a"), flag(st, "b"));
++    let (stand, reach, loud) = (value(st, "stand"), value(st, "reach"), value(st, "loud"));
++    let r = hole.shrink2(vec2(m.u(0.3), m.u(0.2)));
++    let back = 0.42 * r.height();
++    let amp = 0.3 * r.height();
++    // A place of the land on the glass: the farther, the higher, the closer together and the flatter.
++    let at = |x: f32, y: f32, z: f32| {
++        let wide = 1.0 - 0.26 * z;
++        pos2(r.center().x + 0.5 * x * wide * r.width(), r.bottom() - amp * 1.02 - back * z.powf(0.85) - y * amp * (1.0 - 0.2 * z))
++    };
++    let (n, rows) = (150, 30);
++    let ground = gear::shade(cx, -0.72);
++    let x_of = |i: usize| 2.0 * i as f32 / n as f32 - 1.0;
++    // The way: the tone's own swing across, its loudness into the depth, dying away.
++    let len = 1500;
++    let way: Vec<(f32, f32)> = (0..len)
++        .map(|k| {
++            let t = k as f32 / len as f32;
++            let level = loud * (-1.7 * t).exp();
++            let turn = std::f32::consts::TAU * 4.0 * t;
++            let tone = 0.86 * turn.sin() + 0.2 * (2.0 * turn + 0.7).sin();
++            ((level * tone).clamp(-1.0, 1.0), (stand + reach * level).clamp(0.0, 1.0))
++        })
++        .collect();
++    for row in (0..rows).rev() {
++        let z = row as f32 / (rows - 1) as f32;
++        let next = (row + 1) as f32 / (rows - 1) as f32;
++        let near = 1.0 - z;
++        // The strip to the row behind it, lit where the land rises to the light at the upper left.
++        if row + 1 < rows {
++            let mut mesh = Mesh::default();
++            for i in 0..=n {
++                let x = x_of(i);
++                let (p, q) = (land(a, b, x, z), land(a, b, x, next));
++                let slope = (land(a, b, (x + 0.02).min(1.0), z) - land(a, b, (x - 0.02).max(-1.0), z)) / 0.04;
++                let light = (0.32 + 0.16 * slope.clamp(-2.5, 2.5) + 0.12 * p).clamp(0.0, 0.8);
++                let c = gear::mix(ground, ink, light * (0.24 + 0.5 * near * near));
++                mesh.colored_vertex(at(x, p, z), c);
++                mesh.colored_vertex(at(x, q, next), c);
++                if i > 0 {
++                    let k = 2 * i as u32;
++                    mesh.add_triangle(k - 2, k - 1, k);
++                    mesh.add_triangle(k - 1, k, k + 1);
++                }
++            }
++            ui.painter().add(Shape::mesh(mesh));
++        }
++        let points: Vec<Pos2> = (0..=n).map(|i| at(x_of(i), land(a, b, x_of(i), z), z)).collect();
++        let c = gear::mix(ground, ink, 0.2 + 0.42 * near);
++        line(ui, points, m.u(0.018 + 0.02 * near), c);
++        // What of the way lies on this strip, the fresh part bright.
++        let mut part: Vec<Pos2> = Vec::new();
++        let on = |k: usize| {
++            let (x, v) = way[k];
++            at(x, land(a, b, x, v), v) - vec2(0.0, m.u(0.02))
++        };
++        let mine = |k: usize| {
++            let v = 0.5 * (way[k].1 + way[k + 1].1);
++            ((v * (rows - 1) as f32) as usize).min(rows - 1) == row
++        };
++        for k in 0..len - 1 {
++            if mine(k) {
++                if part.is_empty() {
++                    part.push(on(k));
++                }
++                part.push(on(k + 1));
++            }
++            if !part.is_empty() && (part.len() > 12 || k + 2 == len || !mine(k + 1)) {
++                let fresh = 1.0 - k as f32 / len as f32;
++                let light = gear::mix(gear::mix(ground, ink, 0.75), Color32::WHITE, 0.8 * fresh * fresh);
++                line(ui, std::mem::take(&mut part), m.u(0.03 + 0.055 * fresh), light);
++            }
++        }
++    }
++    // The front face of the block the land is cut from.
 +    let mut mesh = Mesh::default();
-+    for i in 0..n {
-+        let (a, b) = (came[i], goes[i]);
-+        // The more it was changed here, the brighter.
-+        let more = (0.9 * (a - b).abs()).min(1.0);
-+        let c = gear::mix(gear::mix(glass, ink, 0.32), ink, more);
-+        let middle = gear::mix(glass, ink, 0.1);
-+        mesh.colored_vertex(pos2(x(i), cy), middle);
-+        mesh.colored_vertex(pos2(x(i), y(b)), c);
++    for i in 0..=n {
++        let p = at(x_of(i), land(a, b, x_of(i), 0.0), 0.0);
++        mesh.colored_vertex(p, gear::mix(ground, ink, 0.42));
++        mesh.colored_vertex(pos2(p.x, hole.bottom() - m.u(0.03)), gear::mix(ground, ink, 0.05));
 +        if i > 0 {
 +            let k = 2 * i as u32;
 +            mesh.add_triangle(k - 2, k - 1, k);
@@ -221,110 +368,141 @@ index 0000000..6cc10a4
 +        }
 +    }
 +    ui.painter().add(Shape::mesh(mesh));
-+    ui.painter().hline(r.x_range(), cy, Stroke::new(1.0, Color32::from_white_alpha(18)));
-+    line(ui, (0..n).map(|i| pos2(x(i), y(goes[i]))).collect(), cx.m.u(0.07), gear::mix(ink, Color32::WHITE, 0.22));
-+    line(ui, (0..n).map(|i| pos2(x(i), y(came[i]))).collect(), cx.m.u(0.035), gear::ink(cx, 0.5));
++    let front: Vec<Pos2> = (0..=n).map(|i| at(x_of(i), land(a, b, x_of(i), 0.0), 0.0)).collect();
++    line(ui, front, m.u(0.055), gear::mix(ink, Color32::WHITE, 0.15));
++    let tag = |p: Pos2, w: &str| {
++        plate(ui, cx, Rect::from_center_size(p, vec2(m.u(0.42), m.u(0.42))), w, gear::ink(cx, 0.9));
++    };
++    tag(pos2(r.left() + m.u(0.02), r.bottom() - m.u(0.12)), "A");
++    tag(at(-1.0, 0.0, 1.0) - vec2(m.u(0.36), 0.0), "B");
++    let y = foot.top() + m.u(0.05);
++    for (x, w) in [(-1.0, "LOUD"), (-0.5, ""), (0.0, "SILENCE"), (0.5, ""), (1.0, "LOUD")] {
++        let x: f32 = x;
++        mark(ui, cx, r.center().x + 0.5 * x * (r.width() - m.u(0.9) * x.abs().floor()), y, m.u(0.13), w);
++    }
 +}
 +
-+fn wave(ui: &mut Ui, cx: &UiCtx, r: Rect, st: &PanelState, ink: Color32) {
-+    let came = tone(900, 2.0);
-+    let goes = out(&came, st);
-+    let (head, body) = r.split_top_bottom_at_y(r.top() + cx.m.u(0.5));
-+    word(ui, cx, head, Align2::LEFT_CENTER, "IN", gear::ink(cx, 0.55));
-+    word(ui, cx, head.translate(vec2(cx.m.u(0.9), 0.0)), Align2::LEFT_CENTER, "OUT", ink);
-+    word(ui, cx, head, Align2::RIGHT_CENTER, "C3", gear::ink(cx, 0.45));
-+    paint_wave(ui, cx, body.shrink2(vec2(0.0, cx.m.u(0.08))), &came, &goes, ink);
-+}
-+
-+/// The spectrum: what stays clean, what goes through the stages, and the overtones they add.
-+fn range(ui: &mut Ui, cx: &UiCtx, r: Rect, st: &PanelState, ink: Color32) {
++/// One curve of one's own: drawn by its points, or cut out of a sound.
++fn own(ui: &mut Ui, cx: &UiCtx, hole: Rect, foot: Rect, st: &PanelState, ink: Color32) {
 +    let m = cx.m;
-+    let (low, high) = (flag(st, "low") as f32 / 100.0, flag(st, "high") as f32 / 100.0);
-+    let (body, foot) = r.split_top_bottom_at_y(r.bottom() - m.u(0.45));
-+    let n = 120;
++    let kind = flag(st, "edit");
++    let from_sound = flag(st, ROUTE) == 1;
++    let mut r = hole.shrink2(vec2(m.u(0.3), m.u(0.24)));
++    if from_sound {
++        // The sound lies in a slot of its own, and a metal frame on it says which piece is the curve.
++        let slot = Rect::from_min_size(hole.min + vec2(m.u(0.14), m.u(0.14)), vec2(hole.width() - m.u(0.28), m.u(0.92)));
++        screen(ui, cx, slot, m.u(0.1));
++        let n = 190;
++        let step = (slot.width() - m.u(0.16)) / n as f32;
++        let (from, to) = (0.36, 0.47);
++        for i in 0..n {
++            let t = i as f32 / n as f32;
++            let beat = (t * 6.0).fract();
++            let v = (0.12 + (-3.4 * beat).exp() * (0.62 + 0.3 * (t * 47.0).sin())) * (0.72 + 0.28 * (t * 911.0).sin().abs());
++            let x = slot.left() + m.u(0.08) + step * i as f32;
++            let half = v.min(1.0) * 0.42 * slot.height();
++            let c = if t >= from && t <= to { ink } else { gear::mix(gear::shade(cx, -0.5), Color32::WHITE, 0.3) };
++            ui.painter().rect_filled(Rect::from_center_size(pos2(x, slot.center().y), vec2(0.62 * step, 2.0 * half)), 0.0, c);
++        }
++        for t in [from, to] {
++            let x = slot.left() + m.u(0.08) + (slot.width() - m.u(0.16)) * t;
++            gear::cap(ui.painter(), cx, Rect::from_center_size(pos2(x, slot.center().y), vec2(m.u(0.13), slot.height() + m.u(0.06))));
++        }
++        r.min.y = slot.bottom() + m.u(0.18);
++    }
++    let x_at = |x: f32| r.center().x + 0.5 * x * r.width();
++    let y_at = |y: f32| r.center().y - 0.5 * y * r.height();
++    for k in 1..8 {
++        let x = r.left() + r.width() * k as f32 / 8.0;
++        let strong = if k == 4 { 26 } else { 10 };
++        ui.painter().vline(x, hole.top() + m.u(if from_sound { 1.15 } else { 0.1 })..=hole.bottom() - m.u(0.06), Stroke::new(1.0, Color32::from_white_alpha(strong)));
++    }
++    ui.painter().hline(hole.x_range().shrink(m.u(0.08)), y_at(0.0), Stroke::new(1.0, Color32::from_white_alpha(26)));
++    // How often the sound is at each loudness: only there the curve is heard.
++    let n = 96;
++    let glass = gear::shade(cx, -0.6);
++    for i in 0..n {
++        let x = 2.0 * (i as f32 + 0.5) / n as f32 - 1.0;
++        let often = (-(x / 0.42).powi(2)).exp() * (0.85 + 0.15 * (x * 57.0).sin());
++        let half = 0.5 * r.width() / n as f32 * 0.64;
++        let (top, zero) = (y_at(curve(kind, x)), y_at(0.0));
++        let c = gear::mix(glass, ink, 0.06 + 0.74 * often);
++        ui.painter().rect_filled(Rect::from_x_y_ranges(x_at(x) - half..=x_at(x) + half, top.min(zero)..=top.max(zero)), 0.0, c);
++    }
++    line(ui, vec![pos2(x_at(-1.0), y_at(-1.0)), pos2(x_at(1.0), y_at(1.0))], m.u(0.025), Color32::from_white_alpha(46));
++    let points = (0..=400).map(|i| i as f32 / 200.0 - 1.0).map(|x| pos2(x_at(x), y_at(curve(kind, x)))).collect();
++    line(ui, points, m.u(0.075), gear::mix(ink, Color32::WHITE, 0.25));
++    if !from_sound {
++        for x in [-1.0, -0.62, -0.31, 0.0, 0.24, 0.55, 1.0] {
++            let p = pos2(x_at(x), y_at(curve(kind, x)));
++            gear::grip(ui.painter(), cx, p, m.u(0.17), (x == 0.24).then_some(ink));
++        }
++    }
++    let y = foot.top() + m.u(0.05);
++    for (x, w) in [(-1.0, "LOUD"), (-0.5, ""), (0.0, "SILENCE"), (0.5, ""), (1.0, "LOUD")] {
++        let x: f32 = x;
++        mark(ui, cx, r.center().x + 0.5 * x * (r.width() - m.u(0.9) * x.abs().floor()), y, m.u(0.13), w);
++    }
++}
++
++/// The spectrum: what stays clean, what is bent, and the overtones that come new; the grips run on the ledge.
++fn range(ui: &mut Ui, cx: &UiCtx, hole: Rect, foot: Rect, st: &PanelState, ink: Color32) {
++    let m = cx.m;
++    let (low, high) = (value(st, "low"), value(st, "high"));
++    let body = Rect::from_min_max(hole.min + vec2(m.u(0.16), m.u(0.2)), hole.max - vec2(m.u(0.16), m.u(0.05)));
++    let n = 128;
 +    let step = body.width() / n as f32;
-+    let glass = gear::shade(cx, -0.45);
-+    let quiet = gear::mix(glass, Color32::from_rgb(110, 126, 142), 0.6);
++    let glass = gear::shade(cx, -0.6);
++    let quiet = gear::mix(glass, Color32::from_rgb(112, 130, 148), 0.62);
++    let floor = body.bottom();
++    let mut mesh = Mesh::default();
++    let mut bar = |x: f32, a: f32, b: f32, up: Color32, low: Color32| {
++        let y = |v: f32| floor - v.min(1.0) * body.height();
++        let k = mesh.vertices.len() as u32;
++        for (x, y, c) in [(x, y(b), up), (x + 0.7 * step, y(b), up), (x + 0.7 * step, y(a), low), (x, y(a), low)] {
++            mesh.colored_vertex(pos2(x, y), c);
++        }
++        mesh.add_triangle(k, k + 1, k + 2);
++        mesh.add_triangle(k, k + 2, k + 3);
++    };
 +    for i in 0..n {
 +        let t = (i as f32 + 0.5) / n as f32;
 +        let bump = |c: f32, w: f32, h: f32| h * (-((t - c) / w).powi(2)).exp();
 +        let teeth = 0.8 + 0.2 * (t * t * 330.0).cos();
-+        let came = (bump(0.2, 0.07, 0.8) + bump(0.36, 0.12, 0.52) + bump(0.55, 0.13, 0.3) + 0.03) * teeth;
-+        let inside = t > low && t < high;
-+        let more = if t > low { (bump(0.55, 0.12, 0.3) + bump(0.72, 0.13, 0.5) + bump(0.88, 0.1, 0.3)) * teeth } else { 0.0 };
++        let came = (bump(0.2, 0.07, 0.84) + bump(0.36, 0.12, 0.54) + bump(0.55, 0.13, 0.3) + 0.03) * teeth;
++        let more = if t > low { (bump(0.5, 0.12, 0.3) + bump(0.7, 0.14, 0.54) + bump(0.88, 0.1, 0.3)) * teeth } else { 0.0 };
 +        let x = body.left() + step * i as f32;
-+        let bar = |a: f32, b: f32, c: Color32| {
-+            let y = |v: f32| body.bottom() - v.min(1.0) * body.height();
-+            ui.painter().rect_filled(Rect::from_min_max(pos2(x, y(b)), pos2(x + 0.68 * step, y(a))), 0.0, c);
-+        };
-+        let own = if inside { gear::mix(glass, ink, 0.78) } else { quiet };
-+        bar(0.0, came, own);
++        let inside = t > low && t < high;
++        let own = if inside { gear::mix(glass, ink, 0.85) } else { quiet };
++        bar(x, 0.0, came, own, gear::mix(glass, own, 0.45));
 +        if more > 0.02 {
-+            bar(came, came + more, gear::mix(ink, Color32::WHITE, 0.42));
++            let new = gear::mix(ink, Color32::WHITE, 0.5);
++            let new = if inside { new } else { gear::mix(glass, new, 0.5) };
++            bar(x, came, came + more, new, gear::mix(glass, new, 0.72));
 +        }
 +    }
++    ui.painter().add(Shape::mesh(mesh));
 +    let x = |t: f32| body.left() + t * body.width();
-+    let dim = Color32::from_black_alpha(70);
-+    ui.painter().rect_filled(body.with_max_x(x(low)), 0.0, dim);
-+    ui.painter().rect_filled(body.with_min_x(x(high)), 0.0, dim);
++    // The slot the grips run in, milled into the ledge.
++    let slot = Rect::from_center_size(pos2(foot.center().x, foot.top() + m.u(0.15)), vec2(body.width() + m.u(0.1), m.u(0.1)));
++    gear::slab(ui.painter(), slot, m.u(0.05), gear::shade(cx, -0.85), gear::shade(cx, -0.6));
++    let lit = Rect::from_x_y_ranges(x(low)..=x(high), slot.y_range()).shrink2(vec2(0.0, m.u(0.022)));
++    ui.painter().rect_filled(lit, m.u(0.03), ink);
++    for (hz, w) in [(50.0_f32, "50"), (100.0, "100"), (200.0, "200"), (500.0, "500"), (1000.0, "1K"), (2000.0, "2K"), (5000.0, "5K"), (10_000.0, "10K")] {
++        mark(ui, cx, x((hz / 20.0).ln() / 1000.0_f32.ln()), foot.top() + m.u(0.02), m.u(0.05), w);
++    }
 +    for t in [low, high] {
-+        let slim = Rect::from_center_size(pos2(x(t), body.center().y), vec2(m.u(0.11), body.height() + m.u(0.1)));
-+        gear::cap(ui.painter(), cx, slim);
-+        gear::cap(ui.painter(), cx, Rect::from_center_size(pos2(x(t), body.center().y), vec2(m.u(0.3), m.u(0.95))));
++        let wire = Rect::from_x_y_ranges(x(t) - 0.5 * m.t()..=x(t) + 0.5 * m.t(), hole.top() + m.u(0.05)..=foot.top());
++        gear::cap(ui.painter(), cx, wire);
++        gear::cap(ui.painter(), cx, Rect::from_center_size(pos2(x(t), foot.top() + m.u(0.1)), vec2(m.u(0.32), m.u(0.62))));
++        ui.painter().rect_filled(Rect::from_center_size(pos2(x(t), foot.top() + m.u(0.1)), vec2(m.u(0.05), m.u(0.36))), 1.0, ink);
 +    }
-+    for (hz, w) in [(100.0_f32, "100"), (1000.0, "1K"), (10_000.0, "10K")] {
-+        let at = pos2(x((hz / 20.0).ln() / 1000.0_f32.ln()), foot.center().y + m.u(0.06));
-+        word(ui, cx, Rect::from_center_size(at, vec2(m.u(1.4), m.u(0.4))), Align2::CENTER_CENTER, w, gear::ink(cx, 0.45));
-+    }
-+    let head = body.with_max_y(body.top() + m.u(0.45));
-+    word(ui, cx, head.with_max_x(x(low) - m.u(0.25)), Align2::CENTER_CENTER, "CLEAN", gear::ink(cx, 0.6));
-+    word(ui, cx, head.with_min_x(x(low) + m.u(0.3)), Align2::LEFT_CENTER, "180 HZ", ink);
-+    word(ui, cx, head.with_max_x(x(high) - m.u(0.3)), Align2::RIGHT_CENTER, "9.0 KHZ", ink);
-+}
-+
-+/// The last two seconds: how loud it was, and how far the stages were driven at that moment.
-+fn touch(ui: &mut Ui, cx: &UiCtx, r: Rect, _: &PanelState, ink: Color32) {
-+    let m = cx.m;
-+    let (head, body) = r.split_top_bottom_at_y(r.top() + m.u(0.5));
-+    let n = 150;
-+    let step = body.width() / n as f32;
-+    let hits = [(0.02, 0.5), (0.15, 0.36), (0.27, 0.95), (0.42, 0.42), (0.54, 0.62), (0.67, 0.3), (0.77, 1.0), (0.9, 0.5)];
-+    let glass = gear::shade(cx, -0.45);
-+    let quiet = gear::mix(glass, Color32::from_rgb(110, 126, 142), 0.6);
-+    let mut drive = 0.0_f32;
-+    let mut top = Vec::new();
-+    for i in 0..n {
-+        let t = i as f32 / n as f32;
-+        let level = hits.iter().filter(|h| t >= h.0).map(|h| h.1 * (-(t - h.0) * 11.0).exp()).fold(0.03, f32::max);
-+        let to = ((level - 0.25) / 0.7).clamp(0.0, 1.0);
-+        drive += (to - drive) * if to > drive { 0.75 } else { 0.09 };
-+        let x = body.left() + step * i as f32;
-+        let y = body.bottom() - level * body.height() * 0.96;
-+        let c = gear::mix(quiet, gear::mix(ink, Color32::WHITE, 0.4 * drive), (1.5 * drive).min(1.0));
-+        ui.painter().rect_filled(Rect::from_min_max(pos2(x, y), pos2(x + 0.68 * step, body.bottom())), 0.0, c);
-+        top.push(pos2(x + 0.3 * step, body.bottom() - (0.02 + 0.94 * drive) * body.height()));
-+    }
-+    line(ui, top, m.u(0.05), gear::ink(cx, 0.75));
-+    word(ui, cx, head, Align2::LEFT_CENTER, "LOUDNESS", gear::ink(cx, 0.5));
-+    word(ui, cx, head.translate(vec2(m.u(2.7), 0.0)), Align2::LEFT_CENTER, "DRIVE", gear::ink(cx, 0.9));
-+}
-+
-+fn types(ui: &mut Ui, cx: &UiCtx, r: Rect, ink: Color32) {
-+    let m = cx.m;
-+    let (w, h) = (r.width() / 4.0, r.height() / 3.0);
-+    let came = sine(400, 1.5);
-+    for (k, name) in TYPES.iter().enumerate() {
-+        let at = pos2(r.left() + w * (k % 4) as f32, r.top() + h * (k / 4) as f32);
-+        let t = Rect::from_min_size(at, vec2(w, h)).shrink(m.u(0.16));
-+        let (head, body) = t.split_top_bottom_at_y(t.top() + m.u(0.5));
-+        word(ui, cx, head, Align2::LEFT_CENTER, name, gear::ink(cx, 0.9));
-+        let d = match k { 8 => 0.75, 9 => 0.3, 11 => 0.75, 6 => 0.42, 10 => 0.35, _ => 0.4 };
-+        paint_wave(ui, cx, body, &came, &run(&came, k, d, 0.6), ink);
-+    }
-+}
-+
-+pub(crate) fn sheet() -> Panel {
-+    Panel::new(vstack([display(2).draw(window).h(Size::Flex(1.0))]))
++    let tag = |x: f32, w: f32, text: &str, c: Color32| {
++        plate(ui, cx, Rect::from_min_size(pos2(x, hole.top() + m.u(0.2)), vec2(m.u(w), m.u(0.46))), text, c);
++    };
++    tag(x(low) - m.u(1.65), 1.5, "CLEAN", gear::ink(cx, 0.7));
++    tag(x(low) + m.u(0.15), 1.6, "182 HZ", ink);
++    tag(x(high) - m.u(1.85), 1.7, "7.6 KHZ", ink);
 +}
 diff --git a/src/panels/fx/mod.rs b/src/panels/fx/mod.rs
 index 9c6362e..b55127c 100644
@@ -361,32 +539,30 @@ index 6f4029b..e1460bd 100644
              (honeydew_audio::denoise::DENOISE, fx::denoise::panel()),
              (honeydew_audio::half_time::HALF_TIME, fx::half_time::panel()),
 diff --git a/src/ui/snapshot.rs b/src/ui/snapshot.rs
-index 5c17e1a..61bd840 100644
+index 5c17e1a..9fe9151 100644
 --- a/src/ui/snapshot.rs
 +++ b/src/ui/snapshot.rs
-@@ -6843,3 +6843,25 @@ fn the_sampler_is_written_in_slices() {
+@@ -6843,3 +6843,23 @@ fn the_sampler_is_written_in_slices() {
      sampler_card("sampler_slices_more", &mut module, (5, 1), 0);
      PREVIEW_STATE.with(|p| *p.borrow_mut() = (0, Vec::new()));
  }
 +
 +#[test]
 +fn dist_drafts() {
-+    let f = |v: &[(&'static str, usize)]| PREVIEW_FLAGS.with(|p| *p.borrow_mut() = v.to_vec());
-+    let mut go = |name: &str, p: [f32; 12], flags: &[(&'static str, usize)]| {
-+        f(flags);
++    let mut go = |name: &str, p: [f32; 6], flags: &[(&'static str, usize)]| {
++        PREVIEW_FLAGS.with(|p| *p.borrow_mut() = flags.to_vec());
 +        let mut module = ModuleInstance::new(1019, 1);
-+        module.params[..12].copy_from_slice(&p);
++        module.params[..6].copy_from_slice(&p);
 +        render_card(name, &mut module, "Distortion", panels::BLOCK, None, None);
 +    };
-+    go("dist_warm", [0.14, 0.55, 0.0, 0.0, 0.55, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
-+        &[("page", 0), ("knobs", 3), ("a", 0), ("a drive", 14), ("a shape", 55), ("b", 1), ("b drive", 0)]);
-+    go("dist_hard", [0.3, 0.35, 0.34, 0.35, 0.6, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
-+        &[("page", 0), ("knobs", 0), ("a", 5), ("a drive", 30), ("a shape", 35), ("b", 6), ("b drive", 34), ("b shape", 35)]);
-+    go("dist_range", [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.32, 0.86, 0.5, 0.35, 0.5, 0.5],
-+        &[("page", 1), ("knobs", 1), ("a", 5), ("b", 6), ("low", 32), ("high", 86), ("route", 0)]);
-+    go("dist_touch", [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.75, 0.1, 0.45, 0.3, 0.15, 0.0],
-+        &[("page", 2), ("knobs", 2), ("a", 0), ("b", 10)]);
-+    f(&[("page", 3)]);
-+    let mut module = ModuleInstance::new(1019, 1);
-+    render_card("dist_types", &mut module, "12 types", panels::BLOCK, None, Some(&panels::fx::dist_draft::sheet()));
++    go("dist_land", [0.3, 0.5, 0.05, 0.9, 0.0, 1.0],
++        &[("page", 0), ("knobs", 0), ("a", 0), ("b", 6), ("stand", 5), ("reach", 85), ("loud", 95)]);
++    go("dist_wild", [0.55, 0.6, 0.35, 0.8, 0.28, 0.85],
++        &[("page", 0), ("knobs", 0), ("a", 20), ("b", 10), ("stand", 30), ("reach", 60), ("loud", 100), ("route", 3)]);
++    go("dist_draw", [0.0, 0.0, 0.3, 0.0, 0.35, 0.5],
++        &[("page", 2), ("knobs", 2), ("a", 21), ("b", 6), ("edit", 21), ("route", 0)]);
++    go("dist_sound", [0.36, 0.22, 0.2, 0.0, 0.4, 0.5],
++        &[("page", 2), ("knobs", 2), ("a", 20), ("b", 10), ("edit", 20), ("route", 1)]);
++    go("dist_range", [0.32, 0.86, 0.5, 0.55, 0.5, 0.5],
++        &[("page", 1), ("knobs", 1), ("a", 0), ("b", 6), ("low", 32), ("high", 86)]);
 +}

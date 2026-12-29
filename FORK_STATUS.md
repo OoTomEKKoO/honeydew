@@ -67,6 +67,9 @@ Kurz halten: nur, was jetzt gilt. Ist ein Auftrag erledigt und vom Besitzer best
     Seiten SOUND (Welle vorher/nachher), RANGE (nur dieser Bereich wird verzerrt), TOUCH (reagiert auf die Anschlagstärke; SAG, CHAOS, GATE). Zeichnung: `prototypes/distortion/entwurf.patch` (`git apply`, Test `dist_drafts`), nach dem Build löschen.
     **Antwort des Besitzers zu Entwurf 1 (29.12.):** „An sich ganz cool, aber der Waveshaper-Teil fehlt“ (Frage: überhaupt sinnvoll oder unnötig kompliziert?). Gewünscht: ein Twist, „den man so noch nicht kennt“, mit „quasi unendlich vielen Variationsmöglichkeiten“.
     Optik „noch nicht aufpoliert“, das Feedback zu Filter One (15–17) gilt auch hier: Mulden im Display, immersiv, „muss geil aussehen“. **RANGE-Fenster „sieht am besten aus“, die anderen Visualizer nicht.** „Visualizer soll nur Sinnvolles zeigen, nicht einfach was, nur damit es cool aussieht.“
+    **Entwurf 2 gezeigt (29.12.), Antwort steht aus:** Der Waveshaper ist kein eigener Teil, sondern der Kern: jede Art ist eine Kurve. **LAND**: A vorn und B hinten spannen eine Landschaft auf, der Klang läuft darüber (quer = Lautstärke, Höhe = was herauskommt);
+    in die Tiefe bewegt ihn TOUCH, NOTE, PITCH oder ITSELF, TIMES schickt ihn mehrmals darüber. **CURVE**: Kurve selbst zeichnen oder aus einem Stück eines eigenen Sounds schneiden (FROM SOUND), DICE. **RANGE** wie Entwurf 1, Griffe laufen auf der Leiste.
+    Fenster: Mulde in der Mulde, Lineal in eine Metallleiste geschnitten, Vorschau im Listenfeld in eigenem kleinen Fenster. Dieselbe Bauart ist für Filter One gedacht (15–17).
 
 ## 3. Danach: Fork aufräumen
 
