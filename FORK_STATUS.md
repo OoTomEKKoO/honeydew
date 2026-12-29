@@ -20,6 +20,12 @@ Kurz halten: nur, was jetzt gilt. Ist ein Auftrag erledigt und vom Besitzer best
 1. Verbrauch immer noch hoch, wird warm, „deutlich erhöht seit heute“ (29.12.). Verdacht des Besitzers: ausgewählter, blinkender Clip läuft dauerhaft mit 120 FPS; der Sampler; läuft alle Grafik sauber über die GPU?
 2. Wenn die Ursache nicht sicher zu finden ist: Performance-Anzeige in den Einstellungen umbauen, sodass sie je Spur und Modul den Verbrauch zeigt.
 
+**Entschieden (Besitzer, 29.12. abends, Fragen-Panel):**
+- **Erst eine kleinere APK nur mit Akku (A) und Fehlern (B)**, damit er den Verbrauch sauber messen kann. Währenddessen PNG-Entwürfe für Distortion, Filterfenster und Modulmenü. „So bauen“ steht noch aus.
+- Verbrauchsanzeige je Spur und Modul: „Ja, gleich mit, aber nur im Performance Panel in den Settings. Sollte auch schön sein, übersichtlich, optisch ansprechend im Gehäusethema.“
+- Ton schläft: „Auswahl in den Settings dafür einbauen“ (AUS / im Hintergrund / auch in der App nach 30 s; was voreingestellt ist, dem Besitzer sagen).
+- Modulator-Fenster **gehört fest zum Rack**: Rack, MOD-Zeile und Modulator sind ein Stück; Browser und Editor fahren davor und verdecken alles bis zur Transportleiste; beim Schließen steht das Rack darunter wie vorher.
+
 **Gemessen am 29.12. (Cloud, `src/app/tests/calm.rs`; Aufruf `run-tests.sh 100 calm` bzw. mit `CALM_AREAS=1 … --nocapture` je Fläche; am Handy nicht gemessen):**
 - **In Ruhe** verlangt kein Bildschirm neue Bilder (nur eine Uhr je Sekunde). Ausnahme: das Blinken der Auswahl, `clips::paint_pulse` (Playlist, Piano Roll, Drum-Editor, Automation, Step-Sequencer): **immer volle Bildrate**, auch beim Abspielen,
   und die Grenze von 60 Bildern gilt dann nicht mehr. Der Schritt zählt je Bild, bei 120 Bildern blinkt es doppelt so schnell.
