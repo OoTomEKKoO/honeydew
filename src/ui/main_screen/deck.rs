@@ -51,7 +51,9 @@ pub(crate) fn head_rect(screen: Rect, m: &Metrics) -> Rect {
 
 /// The room between the head plate and the transport on `screen`, with no keys open.
 pub(crate) fn free_h(screen: Rect, m: &Metrics) -> f32 {
-    screen.height() - head_h(m) - m.u(BAR_U + foot_u(m))
+    // The bar in whole pixels, as the panel lays it.
+    let bar = crate::ui::panel_resize::collapsed(BAR_U, m);
+    screen.height() - head_h(m) - bar - m.u(foot_u(m))
 }
 
 fn free_id() -> Id {
