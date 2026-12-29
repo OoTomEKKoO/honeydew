@@ -138,7 +138,10 @@ Am Code nachgesehen, noch nichts geändert. „Vermutung“ heißt: nicht bewies
   **Gewählt: LAMPEN** („am schönsten, aber zu wenig Lampen macht es ungenau“). Vier Stufen gezeigt (`visualizer_lampen.py`): A 84 x 18, B 120 x 26, C 168 x 36 (empfohlen), D 240 x 52; die oberste Lampe leuchtet anteilig. **Stufe C gewählt** („ist gut hoffentlich“).
   Wunsch dazu: Filterkurve realistisch erkennbar (Farbe oder Helligkeit), DRIVE und andere Effekte in eigenen Farben, keine echte Linie, genug Feinheit („chirurgisches Tool“). Gezeigt (`visualizer_kurve.py`): Kurve = hellste Lampe je Spalte;
   C1 nur Kurve, **C2 mit Farben (empfohlen:** Spurfarbe Klang, Ochre was RESO anhebt, Magenta was DRIVE dazugibt, Sky wohin ENVELOPE fährt), C3 dazu Steel-Blau, was der Filter wegnimmt; Griff still halten zoomt den Frequenzbereich heran, mit
-  Hz, Note und dB. Die dunklen Lampen links (Filter offen, aber kein Ton dort) entfallen. Klang und Kurve im selben dB-Maßstab. Wahl und „so bauen“ stehen aus.
+  Hz, Note und dB. Die dunklen Lampen links (Filter offen, aber kein Ton dort) entfallen. Klang und Kurve im selben dB-Maßstab.
+  **Antwort (29.12.):** DRIVE in anderer Farbe **nein** (Spurfarbe). ENVELOPE bewegt **die eine echte Kurve**, keine zweite. Weiße Lampen **nein**. Gut: die hellen Spitzen und was der Filter wegnimmt (Blaugrau).
+  **Zoom:** Nadel halten zoomt heran, **gleichzeitig mit dem anderen Finger Knobs drehen**; der Zoom bleibt, solange gehalten oder ein Knob bewegt wird, und geht erst zurück, wenn sich nichts mehr ändert.
+  Vier neue Versionen gezeigt (`visualizer_wahl.py`): **1 Kurve in hellerer Spurfarbe (empfohlen)**, 2 helle Spitzen und dunklere Kurve, 3 helle Spitzen und blaugraue Kurve, 4 RESO gelb und sandfarbene Kurve. Wahl und „so bauen“ stehen aus.
 - **24 CAPTURE:** Besitzer fragt, ob der Puffer viel CPU kostet und ob 2 Minuten gehen, weiter als Tape, **nur wenn die Kosten minimal sind**.
   Gemessen (Cloud-Rechner, Song und 8 Spuren): 30 s und 2 min kosten gleich viel, rund 0,2 % eines Kerns. Nur der Speicher wächst: je klingende Spur 23 statt 6 MB. Vorschlag: 2 min für Song und die ersten 8 klingenden Spuren
   (Grenze rund 200 MB), weitere Spuren 30 s; das Tape öffnet mit den letzten 30 s, zwei Finger zoomen auf 2 min.
