@@ -85,6 +85,21 @@ Am Code nachgesehen, noch nichts geändert. „Vermutung“ heißt: nicht bewies
   Würfel: `crates/audio/src/wavetable_factory.rs` (`random_table`). **Antwort auf seine Frage:** Es ist keine fertige Liste; jeder Tipp erzeugt eine neue Tabelle aus 12 Regel-Familien mit Zufallswerten.
 - **21 Browser:** `src/ui/modules_browser/deck.rs`, `look.rs`. **22 Klaviatur, Pads:** `src/ui/housing.rs`, `src/ui/keyboard.rs`, `src/ui/drums/pads.rs`.
 
+### Prüfung vom 29.12. (gemessen auf dem Cloud-Rechner, nicht am Handy)
+
+- **7 Knackser:** CYCLES WARP 2 ist der Hauptschuldige (96 Sprünge beim Drehen, bis 0,92), dann UNISON (12, bis 0,24). Knob-Werte kommen nur alle 32 Samples an. GRAINS mit Akkord knackt auch ohne Drehen: Körner lesen über das
+  Sample-Ende hinaus. SPECTRAL selbst knackt kaum, braucht aber mit 8 Tönen 13–26 % eines Audio-Blocks mit Spitzen über 50 %: das Rauschen bei Akkorden sind vermutlich Aussetzer am Handy. Last je Block verteilen und verbilligen.
+- **17 FM unsauber:** Der Ton wird nur mit der einfachen Rate erzeugt. Störanteil bei 1 : 1, Amount 0,3, Wavetable Osc: SAW −6 dB (Anti-Alias aus), −16 (2x), −13 (4x), SINE −60. Lösung: Ton in der hohen Rate und bandbegrenzt. Das Bild normiert
+  sich je Frame neu, darum springt es. Vermutung zu „blutet durch“: Mono-Summe bei Akkorden, Sprung von `wide` beim neuen Ton (`fm_carrier.rs`).
+- **3/4 Zeichnen** (Testbuild, nur Verhältnisse zählen): Rack kostet rund das Dreifache des Songs, Browser und MOD-Fenster noch mehr. Das erste Öffnen des Racks braucht 182 ms, das zweite 13. Beim Abspielen wird alles 60-mal je Sekunde
+  ganz gezeichnet, auch der verdeckte Song hinter dem Rack; `leaving::settle` kopiert jeden Frame alle Formen offener Platten. In Ruhe ist nichts auffällig.
+- **5 Finger:** `gesture::press` bricht bei zwei Fingern ab, der Zoom rechnet den Tastenfinger mit, Tasten (`clicked()`) und `haptics::pressed` kennen nur den ersten Finger.
+- **6 Playhead:** Linie nimmt die ganze Höhe des Rasters (`grid.y_range()`).
+- **9:** POSITION wird zur Laufposition addiert und springt innerhalb START/END um. **10:** ROBOT ersetzt das fertig bearbeitete Spektrum, darum wirken die anderen Knobs nicht mehr. **11:** SPEED und POSITION addieren sich.
+- **13:** Die Stimme kopiert die Slice-Werte beim Anschlag (`voice.rs`, `start`). **16:** Nur ENVELOPE rechnet DEPTH ins Bild (`mod_window::reached`).
+- **21:** Play-Taste ist immer eine Metallkappe, ohne An-Zustand. **22:** Die Pads liegen in einer Mulde ohne Rahmen, die Klaviatur stößt oben direkt an die Platte.
+- **Hilfsskripte:** `run-tests.sh` und `all-lib-tests.sh` finden das Testprogramm mit dem neuen Cargo nicht mehr (liegt unter `target/debug/build/honeydew/*/out/`, Pfad steht in `target/fork/build.txt`): im Build anpassen.
+
 ### Entschieden
 
 - EDITOR auf einer Spur ohne Clip: **so lassen** (vibriert nur kurz).
