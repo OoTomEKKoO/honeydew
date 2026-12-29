@@ -34,6 +34,8 @@ pub mod rack;
 pub mod region;
 pub(crate) mod ridges;
 pub(crate) mod rounds;
+#[cfg(test)]
+pub(crate) mod sampler_next;
 pub mod save_dialog;
 pub mod settings_tab;
 pub mod song_options;

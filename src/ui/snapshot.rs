@@ -6834,3 +6834,49 @@ fn the_sampler_is_written_in_zones() {
     sampler_card("sampler_zones", &mut module, 0, None, 0);
     PREVIEW_STATE.with(|p| *p.borrow_mut() = (0, Vec::new()));
 }
+
+/// The next Sampler, on one block (owner, 29.12.): drafts to agree on.
+fn next_sampler(name: &str, page: crate::ui::sampler_next::Page, column: bool) {
+    let m = Metrics::from_pixels_per_point(1.0, UI_SCALE_PERCENT);
+    let u = m.u_px();
+    let high = panels::BLOCK;
+    let card = Rect::from_min_size(pos2(MARGIN, MARGIN), vec2(CARD_WIDTH_U * u, high * u));
+    let content = crate::ui::rack::content_rect(card, high, u);
+    let size = card.size() + egui::Vec2::splat(2.0 * MARGIN);
+    let (w, h) = (size.x as usize, size.y as usize);
+    let mut rig = Offscreen::with_app_font();
+    rig.ctx.set_pixels_per_point(1.0);
+    rig.scale_percent = UI_SCALE_PERCENT;
+    rig.theme_id = THEME_ID;
+    rig.screen = Rect::from_min_size(pos2(0.0, 0.0), size);
+    let mut canvas = Canvas::new(w, h);
+    for _ in 0..3 {
+        let out = rig.full_frame(Vec::new(), &mut |ui, cx| {
+            let painter = ui.painter().clone();
+            painter.rect_filled(card, CARD_RADIUS, CARD);
+            let header = Rect::from_min_size(card.min, vec2(card.width(), 1.5 * u));
+            painter.rect_filled(header, CARD_RADIUS, HEADER);
+            let font = egui::FontId::proportional(u * 0.6);
+            let mid = egui::Align2::CENTER_CENTER;
+            painter.text(header.center(), mid, "Sampler", font, Color32::BLACK);
+            crate::ui::sampler_next::card(ui, cx, content, page, column);
+        });
+        canvas.textures(&out);
+        let px = Canvas::new(w, h).px;
+        canvas = Canvas { px, ..canvas };
+        canvas.paint(&rig.ctx, out);
+    }
+    let _ = canvas.save(name);
+}
+
+#[test]
+fn the_next_sampler_is_written_as_pictures() {
+    use crate::ui::sampler_next::Page;
+    next_sampler("next_sample", Page::Sample, false);
+    next_sampler("next_sample_column", Page::Sample, true);
+    next_sampler("next_cycles", Page::Cycles, false);
+    next_sampler("next_spectral", Page::Spectral, false);
+    next_sampler("next_grains", Page::Grains, false);
+    next_sampler("next_slice", Page::Slice, false);
+    next_sampler("next_amp", Page::Amp, false);
+}
