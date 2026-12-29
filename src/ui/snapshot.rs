@@ -6836,7 +6836,7 @@ fn the_sampler_is_written_in_zones() {
 }
 
 /// The next Sampler, on one block (owner, 29.12.): drafts to agree on.
-fn next_sampler(name: &str, page: crate::ui::sampler_next::Page, column: bool) {
+fn next_sampler(name: &str, page: crate::ui::sampler_next::Page, look: u8) {
     let m = Metrics::from_pixels_per_point(1.0, UI_SCALE_PERCENT);
     let u = m.u_px();
     let high = panels::BLOCK;
@@ -6859,7 +6859,7 @@ fn next_sampler(name: &str, page: crate::ui::sampler_next::Page, column: bool) {
             let font = egui::FontId::proportional(u * 0.6);
             let mid = egui::Align2::CENTER_CENTER;
             painter.text(header.center(), mid, "Sampler", font, Color32::BLACK);
-            crate::ui::sampler_next::card(ui, cx, content, page, column);
+            crate::ui::sampler_next::card(ui, cx, content, page, look);
         });
         canvas.textures(&out);
         let px = Canvas::new(w, h).px;
@@ -6872,11 +6872,54 @@ fn next_sampler(name: &str, page: crate::ui::sampler_next::Page, column: bool) {
 #[test]
 fn the_next_sampler_is_written_as_pictures() {
     use crate::ui::sampler_next::Page;
-    next_sampler("next_sample", Page::Sample, false);
-    next_sampler("next_sample_column", Page::Sample, true);
-    next_sampler("next_cycles", Page::Cycles, false);
-    next_sampler("next_spectral", Page::Spectral, false);
-    next_sampler("next_grains", Page::Grains, false);
-    next_sampler("next_slice", Page::Slice, false);
-    next_sampler("next_amp", Page::Amp, false);
+    for (name, page, look) in [
+        ("next_sample", Page::Sample, 0),
+        ("next_sample_form", Page::SampleForm, 0),
+        ("next_cycles", Page::Cycles, 0),
+        ("next_cycles_form", Page::CyclesForm, 1),
+        ("next_spectral", Page::Spectral, 0),
+        ("next_spectral_form", Page::SpectralForm, 0),
+        ("next_grains", Page::Grains, 0),
+        ("next_grains_form", Page::GrainsForm, 1),
+        ("next_slice", Page::Slice, 0),
+        ("next_amp", Page::Amp, 0),
+    ] {
+        next_sampler(name, page, look);
+    }
+}
+
+/// Six ways to show a wavetable in bars, under one another (owner, 29.12.).
+#[test]
+fn the_wavetable_in_bars_is_written_as_a_picture() {
+    use crate::ui::sampler_next::{LOOKS, bars_look};
+    let m = Metrics::from_pixels_per_point(1.0, UI_SCALE_PERCENT);
+    let u = m.u_px();
+    let (high, gap) = (5.6 * u, 0.3 * u);
+    let size = vec2(
+        CARD_WIDTH_U * u + 2.0 * MARGIN,
+        LOOKS.len() as f32 * (high + gap) + 2.0 * MARGIN,
+    );
+    let (w, h) = (size.x as usize, size.y as usize);
+    let mut rig = Offscreen::with_app_font();
+    rig.ctx.set_pixels_per_point(1.0);
+    rig.scale_percent = UI_SCALE_PERCENT;
+    rig.theme_id = THEME_ID;
+    rig.screen = Rect::from_min_size(pos2(0.0, 0.0), size);
+    let mut canvas = Canvas::new(w, h);
+    for _ in 0..3 {
+        let out = rig.full_frame(Vec::new(), &mut |ui, cx| {
+            let painter = ui.painter().clone();
+            painter.rect_filled(ui.ctx().content_rect(), 0.0, CARD);
+            for k in 0..LOOKS.len() {
+                let top = MARGIN + k as f32 * (high + gap);
+                let r = Rect::from_min_size(pos2(MARGIN, top), vec2(CARD_WIDTH_U * u, high));
+                bars_look(&painter, cx, r, k);
+            }
+        });
+        canvas.textures(&out);
+        let px = Canvas::new(w, h).px;
+        canvas = Canvas { px, ..canvas };
+        canvas.paint(&rig.ctx, out);
+    }
+    let _ = canvas.save("wavetable_balken");
 }
