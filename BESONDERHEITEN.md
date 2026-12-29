@@ -53,6 +53,7 @@ Key Track.
 **Was.** Jede Taste hat ihren eigenen Modulator, und das Instrument wird dafür je Taste einzeln gerechnet. Die Wellen sind bandbegrenzt.
 **Folgen.** Ein Akkord mit FM kostet mehr CPU als vorher. Bei MONO, GLIDE und mit einem Arpeggiator bleibt es eine gemeinsame Spur. Alte FM-Songs klingen sauberer als früher
 (ihr Anti-Alias 2x zählt jetzt als 4x). RATIO geht in beide Richtungen gleich weit: feste Werte alter Songs werden übersetzt, eine **aufgenommene Automation auf RATIO** kann daneben liegen.
+**Release.** Die Taste loslassen beendet FM nicht mehr: der Ton bleibt, bis die Stimme ausgeklungen ist (langes RELEASE kostet deshalb länger CPU).
 **Wo.** `crates/audio/src/fm_tone.rs`, `fm_lanes.rs`, `fm_carrier.rs`.
 
 ## Sampler: alte Songs klingen in CYCLES und GRAINS etwas anders
@@ -66,7 +67,7 @@ Key Track.
 
 **Was.** `WARP_MODES` hat 33 Plätze, die Karte bietet nur zwölf an (`WARPS_OFFERED`). Die anderen gibt es nur für alte Songs; ein freier Platz ist „Off“.
 **Warum.** Ein Song speichert den Modus als Anteil an der Liste. Neue Modi kommen deshalb immer **zwischen** die alten, nie ans Ende.
-**STUTTER und SHUFFLE** schneiden die Welle und klingen hart; sie werden wie FOLD und ODD/EVEN doppelt so fein gerechnet (etwas mehr CPU).
+**STUTTER und SHUFFLE** schneiden die Welle und klingen hart; sie werden wie FOLD und ODD doppelt so fein gerechnet (etwas mehr CPU).
 
 ## Stille Racks ruhen
 
@@ -77,3 +78,13 @@ Key Track.
 
 Der Song und die ersten acht Spuren, die klingen, werden 2 Minuten behalten (je 23 MB, erst wenn etwas klingt), alle weiteren 30 Sekunden. Weiter vorn im Tape sind diese Spuren still.
 **Wo.** `crates/audio/src/capture.rs`, `LONG` und `SHORT`.
+
+## Verdecktes wird nicht gezeichnet
+
+**Was.** Am Ende jedes Bildes fällt weg, was ganz unter einer geschlossenen Metallplatte liegt (`src/ui/covered.rs`).
+**Folgen.** Fehlt irgendwo ein Stück der Oberfläche: zuerst hier suchen. Der Test `what_is_left_out` vergleicht die Bildschirme Pixel für Pixel mit und ohne.
+
+## Der Ton schläft
+
+**Was.** Der Audio-Ausgang wird angehalten, wenn nichts spielt: voreingestellt nur, wenn die App im Hintergrund ist (`settings.audio_sleep`, `app.rs` `rest_audio`). Berührung, Taste oder ein Ton weckt ihn.
+**Folgen.** Ein Nachhall endet beim Verlassen der App. Fehlt nach dem Aufwachen der Anfang eines Tons: „Audio sleep“ auf „Never“ stellen und vergleichen.

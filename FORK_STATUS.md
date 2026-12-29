@@ -11,7 +11,7 @@ Kurz halten: nur, was jetzt gilt. Ist ein Auftrag erledigt und vom Besitzer best
 
 ## 2. Rückmeldung zum Aufräum-Build (Umfrage vom 29.12., alle 35 Karten)
 
-**Nächster Schritt:** Akku-Ursache suchen und messen, dann Plan und PNG-Entwürfe zeigen, dann auf „so bauen“ warten. Worte des Besitzers in „“.
+**Nächster Schritt:** Antworten zum Akku-Build; PNG-Entwürfe für Distortion, Filterfenster und Modulmenü, dann C bis G bauen. Worte des Besitzers in „“.
 
 **Passt:** Panels liegen übereinander (Grundsatz), Berührungen, Animationen, mehrere Finger, Playhead-Ende, Haptik (bis auf eine Stelle), SCAN, CYCLES-Fenster, SLICE HITS, Griffe, LFO, MSEG-Loop, FM-Fenster, FM RATIO, Knob-Reihenfolge und WARP im Wavetable Osc, Filter One
 („klingt sehr sehr gut bis jetzt“, wird noch getestet), Play-Taste, Pads-Rahmen, CAPTURE. **Testet er noch:** GRAINS, GRAINS FORM, SPECTRAL FORM, PUNCH, VOLUME.
@@ -21,22 +21,18 @@ Kurz halten: nur, was jetzt gilt. Ist ein Auftrag erledigt und vom Besitzer best
 2. Wenn die Ursache nicht sicher zu finden ist: Performance-Anzeige in den Einstellungen umbauen, sodass sie je Spur und Modul den Verbrauch zeigt.
 
 **Entschieden (Besitzer, 29.12. abends, Fragen-Panel):**
-- **Erst eine kleinere APK nur mit Akku (A) und Fehlern (B)**, damit er den Verbrauch sauber messen kann. Währenddessen PNG-Entwürfe für Distortion, Filterfenster und Modulmenü. **„So bauen“ gesagt (29.12. abends)**, Performance-Seite wie im Entwurf `target/preview/draft_performance.png` (`src/ui/settings_tab/draft.rs`): „Passt so“.
+- **Erst eine kleinere APK nur mit Akku (A) und Fehlern (B)**, damit er den Verbrauch sauber messen kann. Währenddessen PNG-Entwürfe für Distortion, Filterfenster und Modulmenü. **„So bauen“ gesagt (29.12. abends)**, Performance-Seite wie im Entwurf: „Passt so“.
 - Verbrauchsanzeige je Spur und Modul: „Ja, gleich mit, aber nur im Performance Panel in den Settings. Sollte auch schön sein, übersichtlich, optisch ansprechend im Gehäusethema.“
 - Ton schläft: „Auswahl in den Settings dafür einbauen“ (AUS / im Hintergrund / auch in der App nach 30 s; was voreingestellt ist, dem Besitzer sagen).
 - Modulator-Fenster **gehört fest zum Rack**: Rack, MOD-Zeile und Modulator sind ein Stück; Browser und Editor fahren davor und verdecken alles bis zur Transportleiste; beim Schließen steht das Rack darunter wie vorher.
 
-**Gemessen am 29.12. (Cloud, `src/app/tests/calm.rs`; Aufruf `run-tests.sh 100 calm` bzw. mit `CALM_AREAS=1 … --nocapture` je Fläche; am Handy nicht gemessen):**
-- **In Ruhe** verlangt kein Bildschirm neue Bilder (nur eine Uhr je Sekunde). Ausnahme: das Blinken der Auswahl, `clips::paint_pulse` (Playlist, Piano Roll, Drum-Editor, Automation, Step-Sequencer): **immer volle Bildrate**, auch beim Abspielen,
-  und die Grenze von 60 Bildern gilt dann nicht mehr. Der Schritt zählt je Bild, bei 120 Bildern blinkt es doppelt so schnell.
-- **Beim Abspielen** gilt die Grenze von 60 Bildern, aber viele Karten hebeln sie mit eigenem `request_repaint` aus (Compressor, Snake, Random, Arpeggiator, Gate, Multiband, Leveller, Spacer, Pitcher, Tuner …): durch `anim::moves` ersetzen.
-- **Ein Bild ist teuer für die GPU:** Rack 7,8-mal, Rack mit Modulator-Fenster 14,2-mal, Song 4,1-mal der ganze Bildschirm übereinander. Hauptgrund: Der Schatten jedes Panels sind fünf volle Flächen übereinander, sichtbar ist nur der Rand;
-  dazu werden Raster und Rack hinter dem Panel ganz gemalt. Lösung: Schatten nur als Rand, Verdecktes gar nicht. Bild muss gleich bleiben (Bildvergleich im Test).
-- **Vergleich mit 28.12. abends (`946a2ca`):** alles gleich, nur das Modulator-Fenster ist teurer geworden (11,3 → 14,2). Der höhere Verbrauch „seit heute“ ist damit **nicht ganz erklärt**; FM je Taste kostet auch mehr CPU.
-- **Ton:** Der Audio-Stream läuft immer, auch wenn alles still ist und **auch, wenn die App im Hintergrund ist**. Das hält das Handy wach. Lösung: im Hintergrund ohne Wiedergabe anhalten.
-- Ecken: je Knob rund 3000 Ecken für die Schatten, Rack 72 000 je Bild: als fertiges Bild (Textur) zeichnen.
+**Gebaut im Akku-Build (29.12., wartet auf den Test des Besitzers):** A1, A2 und B3 bis B9.
+- Zu oft gezeichnet: Blinken nur noch 10 Bilder je Sekunde und Ruhe nach 12 s; alles Bewegte hält sich an 60 Bilder. In Ruhe verlangt kein Bildschirm ein Bild (Asserts in `src/app/tests/calm.rs`).
+- Zu viel gezeichnet: Verdecktes fällt weg (`src/ui/covered.rs`). Bildschirm-Flächen übereinander: Song 4,1 → 2,0; Rack 7,7 → 4,1; Rack mit Modulator 14 → 6,1; Mixer 6,7 → 3,1; Browser 8,0 → 3,7.
+- Ton schläft (`rest_audio`), Performance-Seite (`src/ui/settings_tab/performance.rs`, Messung `crates/audio/src/cost.rs`, `src/ui/usage.rs`).
+- **Nur in der Cloud gemessen, nicht am Handy.** Der Mehrverbrauch „seit heute“ ist nicht sicher erklärt: Die Performance-Seite soll zeigen, was übrig bleibt.
 
-### B. Fehler
+### B. Fehler (alle gebaut, warten auf den Test)
 3. Modulator-Fenster: der Sound-Browser öffnet sich dahinter; das Fenster schwebt dann in der Luft, weil der Browser die MOD-Zeile nicht kennt. Editor öffnen legt sich darüber, beim Schließen „ploppt“ der Modulator wieder auf. Gut ist, dass der Modulator das Instrument nach oben schiebt.
    Gesucht: eine Lösung, die „die Immersion nicht zerstört“. (Karte a2: „Modulator schließt sich“.)
 4. Sound-Browser: tiefe Kicks schnell hintereinander knacken, der vorige Sound wird hart abgeschnitten.
