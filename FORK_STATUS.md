@@ -135,7 +135,10 @@ Am Code nachgesehen, noch nichts geändert. „Vermutung“ heißt: nicht bewies
   Tasten je Typ (12/24/48 dB, A E I O U, PLUS/MINUS). WET bleibt im Kopf. FAT entfällt. Test: Bild gegen gemessenen Klang für jeden Typ und Charakter.
 - **Antwort zum Filter (29.12.):** „Der Aufbau des Filters ist gut. Aber der Visualizer geht gar nicht“, das Graue im Hintergrund „ist wirklich nicht schön“: mehrere ganz neue Versionen ohne Bezug zum alten Bild, passend zum Theme, nur als PNG des Fensters.
   Fünf Versionen gezeigt (`prototypes/aufraeum/visualizer.py`): 1 BALKEN (empfohlen: Balken wie unsere Wellenformen, dunkel = Filterform, hell = Klang, gold = DRIVE), 2 LAMPEN, 3 LANDSCHAFT, 4 ZEITBILD, 5 NADELN. Wahl steht aus.
-  **Gewählt: LAMPEN** („am schönsten, aber zu wenig Lampen macht es ungenau“). Vier Stufen gezeigt (`visualizer_lampen.py`): A 84 x 18, B 120 x 26, C 168 x 36 (empfohlen), D 240 x 52; die oberste Lampe leuchtet anteilig. Stufe steht aus.
+  **Gewählt: LAMPEN** („am schönsten, aber zu wenig Lampen macht es ungenau“). Vier Stufen gezeigt (`visualizer_lampen.py`): A 84 x 18, B 120 x 26, C 168 x 36 (empfohlen), D 240 x 52; die oberste Lampe leuchtet anteilig. **Stufe C gewählt** („ist gut hoffentlich“).
+  Wunsch dazu: Filterkurve realistisch erkennbar (Farbe oder Helligkeit), DRIVE und andere Effekte in eigenen Farben, keine echte Linie, genug Feinheit („chirurgisches Tool“). Gezeigt (`visualizer_kurve.py`): Kurve = hellste Lampe je Spalte;
+  C1 nur Kurve, **C2 mit Farben (empfohlen:** Spurfarbe Klang, Ochre was RESO anhebt, Magenta was DRIVE dazugibt, Sky wohin ENVELOPE fährt), C3 dazu Steel-Blau, was der Filter wegnimmt; Griff still halten zoomt den Frequenzbereich heran, mit
+  Hz, Note und dB. Die dunklen Lampen links (Filter offen, aber kein Ton dort) entfallen. Klang und Kurve im selben dB-Maßstab. Wahl und „so bauen“ stehen aus.
 - **24 CAPTURE:** Besitzer fragt, ob der Puffer viel CPU kostet und ob 2 Minuten gehen, weiter als Tape, **nur wenn die Kosten minimal sind**.
   Gemessen (Cloud-Rechner, Song und 8 Spuren): 30 s und 2 min kosten gleich viel, rund 0,2 % eines Kerns. Nur der Speicher wächst: je klingende Spur 23 statt 6 MB. Vorschlag: 2 min für Song und die ersten 8 klingenden Spuren
   (Grenze rund 200 MB), weitere Spuren 30 s; das Tape öffnet mit den letzten 30 s, zwei Finger zoomen auf 2 min.
