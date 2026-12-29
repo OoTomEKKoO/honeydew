@@ -1,0 +1,738 @@
+diff --git a/src/app/tests/blocks.rs b/src/app/tests/blocks.rs
+index de8b803..c6447e0 100644
+--- a/src/app/tests/blocks.rs
++++ b/src/app/tests/blocks.rs
+@@ -912,3 +912,21 @@ fn the_panel_tapped_last_lies_in_front() {
+     rig.app.navigate(Nav::Show(View::Playlist));
+     assert!(!racked(&rig) && rig.app.nav.view == View::Playlist);
+ }
++// DRAFT-BEGIN
++#[test]
++fn draft_stack() {
++    use crate::ui::views::{Nav, Overlay};
++    let mut rig = roll(0);
++    rig.app.settings.mod_bar = true;
++    frames(&mut rig, 10);
++    picture(&mut rig, "draft_roll");
++    rig.app.navigate(Nav::Collapse);
++    frames(&mut rig, 40);
++    rig.app.navigate(Nav::Open(Overlay::Rack(2)));
++    frames(&mut rig, 40);
++    picture(&mut rig, "draft_rack");
++    rig.app.slots.rack.rest = Some(1000.0);
++    frames(&mut rig, 60);
++    picture(&mut rig, "draft_rack_high");
++}
++// DRAFT-END
+diff --git a/src/app/tests/mod_bar.rs b/src/app/tests/mod_bar.rs
+index b142839..be53f8c 100644
+--- a/src/app/tests/mod_bar.rs
++++ b/src/app/tests/mod_bar.rs
+@@ -249,7 +249,7 @@ fn the_plates_show_what_each_source_does_and_leave_the_rest_alone() {
+         match kind {
+             ModKind::Lfo => {
+                 new.picks[crate::song::mods::SHAPE] = 4;
+-                new.params[crate::song::mods::SMOOTH] = 0.45;
++                new.params[crate::song::mods::DEPTH] = 0.55;
+             }
+             ModKind::Curve => (new.picks[4], new.picks[2]) = (1, 1),
+             ModKind::Follow => new.params[crate::song::mods::BEND] = 0.7,
+diff --git a/src/panels/fx/sampler.rs b/src/panels/fx/sampler.rs
+index a5e9212..d83b1ee 100644
+--- a/src/panels/fx/sampler.rs
++++ b/src/panels/fx/sampler.rs
+@@ -42,7 +42,7 @@ const FREE: &str = "sampler free";
+ /// The window's id in the panel.
+ const WINDOW: u32 = 2;
+ 
+-const PAGES: [&str; 6] = ["PLAY", "FORM", "PITCH", "FILTER", "AMP", "SLICE"];
++const PAGES: [&str; 6] = ["PLAY", "FORM", "PITCH", "FILTER", "VOLUME", "SLICE"];
+ const PLAY: usize = 0;
+ const FORM: usize = 1;
+ const PITCH: usize = 2;
+@@ -490,7 +490,7 @@ fn keys(
+         ],
+         AMP => &[
+             ("ENVELOPE", Do::Half(0)),
+-            ("TOUCH", Do::Half(1)),
++            ("MORE", Do::Half(1)),
+             ("PLAY ON", Do::Flip(s::ON_RELEASE)),
+             ("SNAP", Do::Snap),
+         ],
+diff --git a/src/panels/fx/sampler/slices.rs b/src/panels/fx/sampler/slices.rs
+index 4b1b61f..1ca7f91 100644
+--- a/src/panels/fx/sampler/slices.rs
++++ b/src/panels/fx/sampler/slices.rs
+@@ -76,8 +76,6 @@ pub(super) fn knobs(half: usize) -> Part {
+             })
+             .default(0.5),
+             knob(CHANCE, "CHANCE", old::percent_text).default(1.0),
+-            knob(START, "START", percent),
+-            knob(END, "END", percent).default(1.0),
+         ]),
+     }
+ }
+@@ -234,24 +232,6 @@ pub(super) fn keys(
+             };
+             old::store(module, &data);
+         }
+-        // How readily HITS cuts, beside it.
+-        let sense = row.with_max_x(row.left() + cx.m.u(3.0));
+-        row = row.with_min_x(sense.right() + cx.m.u(GAP));
+-        let now = (100.0 * sensitivity(module)).round() as usize;
+-        let says = if cut == 1 {
+-            count.to_string()
+-        } else {
+-            "-".to_owned()
+-        };
+-        let at = (id.with("hits"), sense);
+-        if let Some(to) = turned(ui, cx, at, ("HITS", &says), (now, 101))
+-            && cut == 1
+-        {
+-            let blob = module.file.custom_data.as_deref().unwrap_or_default();
+-            if let Some(blob) = crate::panels::cstm::with_sensitivity(blob, to as f32 / 100.0) {
+-                module.file.custom_data = Some(blob);
+-            }
+-        }
+     } else if let Some(to) = pick::pick(ui, cx, (id.with("cut"), field), "CUT AT", &CUTS, cut, ink)
+         && found.is_some()
+     {
+@@ -269,6 +249,25 @@ pub(super) fn keys(
+             changed.push(s::SLICE);
+         }
+     }
++    if !more {
++        let sense = row.with_max_x(row.left() + cx.m.u(2.7));
++        row = row.with_min_x(sense.right() + cx.m.u(GAP));
++        let now = (100.0 * sensitivity(module)).round() as usize;
++        let says = match cut {
++            0 => "-".to_owned(),
++            1 => format!("{count}"),
++            _ => count.to_string(),
++        };
++        let cap = if cut == 1 { "SENSE" } else { "SLICES" };
++        if let Some(to) = turned(ui, cx, (id.with("hits"), sense), (cap, &says), (now, 101))
++            && cut == 1
++        {
++            let blob = module.file.custom_data.as_deref().unwrap_or_default();
++            if let Some(blob) = crate::panels::cstm::with_sensitivity(blob, to as f32 / 100.0) {
++                module.file.custom_data = Some(blob);
++            }
++        }
++    }
+     let set = data.settings_of(k);
+     let mute = data.fx_of(k).chance <= 0.0;
+     let words: &[(&str, bool)] = match more {
+diff --git a/src/panels/fx/sampler/window.rs b/src/panels/fx/sampler/window.rs
+index 762d4b4..0292b32 100644
+--- a/src/panels/fx/sampler/window.rs
++++ b/src/panels/fx/sampler/window.rs
+@@ -337,8 +337,8 @@ pub(super) fn show(
+         return Vec::new();
+     };
+     let at = Places::of(rect, cx);
+-    let slot = Color32::from_black_alpha(90);
+-    ui.painter().rect_filled(at.rail, m.u(0.12), slot);
++    // The grips' trough, milled as the audio editor's.
++    gear::glass(ui.painter(), cx, at.rail, m.u(0.14));
+     let name = file_name(&path);
+     let posted = ui.data(|d| d.get_temp::<old::Posted>(old::loop_id(&path)));
+     let found = posted.and_then(|p| Some((p.data.upgrade()?, p.summary)));
+@@ -407,10 +407,13 @@ pub(super) fn show(
+                 let [a, _, b] = flags(&module.params);
+                 scene.envelope(&module.params, a..b)
+             });
+-            if let Some(e) = &envelope {
+-                says = format!("KEY HELD {:.2} s", e.0.held);
++            if envelope.is_some() {
++                says.clear();
++            }
++            match envelope {
++                None => sound(&clipped, cx, body, &module.params, &scene, None),
++                Some(_) => shape(&clipped, cx, body, &module.params, &scene),
+             }
+-            sound(&clipped, cx, body, &module.params, &scene, envelope);
+         }
+         Look::Cuts => {
+             let part = scene.slice(scene.chosen);
+@@ -446,7 +449,7 @@ pub(super) fn show(
+                 ),
+             };
+             let all = if all.is_empty() { vec![still] } else { all };
+-            landscape(&clipped, cx, body, &known.turns, p, &all, ink);
++            turning(&clipped, cx, body, &known.turns, p, first, ink);
+         }
+         Look::Spectrum => {
+             if !playing.bars.is_empty() {
+@@ -474,26 +477,39 @@ pub(super) fn show(
+     changed
+ }
+ 
+-/// The window before there is a sound: a key that asks for one.
++/// The window before there is a sound: a quiet wave in the glass and what to do. A tap anywhere asks for one.
+ fn empty(ui: &mut Ui, cx: &UiCtx, id: Id, r: Rect, state: &mut PanelState, ink: Color32) {
+     let m = cx.m;
+-    let key = Rect::from_center_size(r.center(), vec2(m.u(6.4), m.u(1.7)));
+     let response = ui.interact(r, id.with("load"), Sense::click());
+     if response.clicked() {
+         state.flags.insert(LOAD, 1);
+         crate::haptics::fine(ui.ctx());
+     }
+-    gear::trough(ui.painter(), cx, key.expand(m.u(0.07)));
+     let down = response.is_pointer_button_down_on();
+-    gear::key_cap(ui.painter(), cx, key, None, down);
+-    let light = gear::mix(ink, Color32::WHITE, 0.2);
+-    gear::label(ui.painter(), cx, key, MID, "LOAD A SOUND", 9, light);
+-    let low = Rect::from_x_y_ranges(
+-        r.x_range(),
+-        key.bottom() + m.u(0.3)..=key.bottom() + m.u(1.1),
+-    );
++    let p = ui.painter().with_clip_rect(r.shrink(m.u(0.1)));
++    // The place of a sound: bars that swell towards the middle, as faint as a grid.
++    let room = r.shrink2(vec2(m.u(0.5), m.u(0.7)));
++    let n = 72;
++    for k in 0..n {
++        let t = (k as f32 + 0.5) / n as f32;
++        let swell = (std::f32::consts::PI * t).sin().powi(2);
++        let v = 0.05 + swell * (0.35 + 0.5 * (k as f32 * 2.7).sin().abs());
++        let bar = Rect::from_center_size(
++            pos2(room.left() + t * room.width(), room.center().y),
++            vec2(0.5 * room.width() / n as f32, v * room.height()),
++        );
++        p.rect_filled(
++            bar,
++            0.5 * bar.width(),
++            ink.gamma_multiply(if down { 0.3 } else { 0.16 }),
++        );
++    }
++    let light = gear::ink(cx, 0.95);
++    let line =
++        |y: f32| Rect::from_center_size(r.center() + vec2(0.0, m.u(y)), vec2(r.width(), m.u(0.8)));
++    gear::label(&p, cx, line(-0.35), MID, "TAP TO LOAD A SOUND", 10, light);
+     let words = "or drag one here from the browser";
+-    gear::label(ui.painter(), cx, low, MID, words, 8, gear::ink(cx, 0.45));
++    gear::label(&p, cx, line(0.5), MID, words, 8, gear::ink(cx, 0.6));
+ }
+ 
+ /// The line over the sound: the name between its arrows, and what there is to say at the right.
+@@ -891,6 +907,57 @@ fn sound(p: &Painter, cx: &UiCtx, body: Rect, params: &[f32], scene: &Scene, e:
+     heads(p, cx, body, scene);
+ }
+ 
++/// The envelope of the level as the Wavetable Osc has it: its stages large and named, the sound faint behind it.
++fn shape(p: &Painter, cx: &UiCtx, body: Rect, params: &[f32], scene: &Scene) {
++    let m = cx.m;
++    let base = body.bottom() - m.u(0.55);
++    let r = body.with_min_y(body.top() + m.u(0.2)).with_max_y(base);
++    wave(p, r, &scene.values(r, cx), |_| {
++        (scene.ink.gamma_multiply(0.11), 1.0)
++    });
++    let e = Envelope::of(params, 60.0);
++    let [a, h, d, rel] = e.parts;
++    let sustain = e.sustain.clamp(0.0, 1.0);
++    // Squeezed by square roots, so that a short attack and a long release both show.
++    let held = 0.4 * (a + h + d + rel).max(0.05).sqrt();
++    let wide = [a, h, d].map(f32::sqrt);
++    let wide = [wide[0], wide[1], wide[2], held, rel.sqrt()];
++    let total: f32 = wide.iter().sum();
++    let mut ends = [0.0_f32; 6];
++    for k in 0..5 {
++        ends[k + 1] = ends[k] + wide[k] / total;
++    }
++    let at = |x: f32, v: f32| pos2(r.left() + x * r.width(), base - v * (r.height() - m.u(0.1)));
++    let mut line = vec![at(0.0, 0.0), at(ends[1], 1.0), at(ends[2], 1.0)];
++    let down = |t: f32| (-4.6 * t).exp();
++    let steps = (1..=32).map(|k| k as f32 / 32.0);
++    line.extend(steps.clone().map(|t| {
++        at(
++            ends[2] + t * (ends[3] - ends[2]),
++            sustain + (1.0 - sustain) * down(t),
++        )
++    }));
++    line.push(at(ends[4], sustain));
++    line.extend(steps.map(|t| {
++        let v = sustain * (down(t) - down(1.0)) / (1.0 - down(1.0));
++        at(ends[4] + t * (1.0 - ends[4]), v)
++    }));
++    area(p, &line, base, scene.ink.gamma_multiply(0.3));
++    let bright = gear::mix(scene.ink, Color32::WHITE, 0.6);
++    p.add(gear::wire(line, 1.6 * m.t(), bright));
++    let faint = Stroke::new(0.5 * m.t(), gear::ink(cx, 0.16));
++    for (k, name) in ["A", "H", "D", "S", "R"].into_iter().enumerate() {
++        let (from, to) = (at(ends[k], 0.0).x, at(ends[k + 1], 0.0).x);
++        if k > 0 && to - from > 1.0 {
++            p.vline(from, r.y_range(), faint);
++        }
++        if to - from > m.u(0.35) {
++            let cell = Rect::from_x_y_ranges(from..=to, base..=body.bottom());
++            gear::label(p, cx, cell, MID, name, 8, gear::ink(cx, 0.7));
++        }
++    }
++}
++
+ /// The beats, when the sound has any; the bars stronger.
+ fn beats(p: &Painter, cx: &UiCtx, r: Rect, scene: &Scene) {
+     let Some(beats) = scene.beats.filter(|&b| b * scene.view.1 <= 64.0) else {
+@@ -959,8 +1026,41 @@ fn grains(p: &Painter, cx: &UiCtx, body: Rect, params: &[f32], scene: &Scene) {
+     });
+ }
+ 
++/// CYCLES: the drive through the turns, as the Wavetable Osc's: the one that is heard in front.
++fn turning(
++    p: &Painter,
++    cx: &UiCtx,
++    r: Rect,
++    all: &[Vec<f32>],
++    params: &[f32],
++    at: f32,
++    ink: Color32,
++) {
++    if all.is_empty() {
++        return;
++    }
++    let last = all.len() - 1;
++    let peak = (all.iter().flatten()).fold(1e-3_f32, |a, v| a.max(v.abs()));
++    let wave = |z: f32| -> Vec<f32> {
++        let at = z.clamp(0.0, 1.0) * last as f32;
++        let (low, high) = (&all[at as usize], &all[(at.ceil() as usize).min(last)]);
++        let read = |x: f32| {
++            let x = x.rem_euclid(1.0) * POINTS as f32;
++            let (i, f) = (x as usize % POINTS, x.fract());
++            let of = |t: &[f32]| t[i] + (t[(i + 1) % POINTS] - t[i]) * f;
++            of(low) + (of(high) - of(low)) * at.fract()
++        };
++        (0..=168)
++            .map(|q| s::picture::turn(params, &read, q as f32 / 168.0) / peak)
++            .collect()
++    };
++    let r = r.with_min_y(r.top() + cx.m.u(0.2));
++    super::super::wavetable_osc::drive(p, cx, r, &wave, at, ink);
++}
++
+ /// CYCLES: the turns cut out of the sound as a landscape, the first in front, each as the knobs bend it; bright the one that
+ /// is heard, at its own place between them.
++#[allow(dead_code)]
+ fn landscape(
+     p: &Painter,
+     cx: &UiCtx,
+diff --git a/src/panels/fx/wavetable_osc.rs b/src/panels/fx/wavetable_osc.rs
+index 1bb1903..b589981 100644
+--- a/src/panels/fx/wavetable_osc.rs
++++ b/src/panels/fx/wavetable_osc.rs
+@@ -189,6 +189,18 @@ fn tunnel(
+     table: &honeydew_audio::wavetable::FrameTable,
+     (pos, live): (f32, &[f32]),
+     color: Color32,
++) {
++    drive(painter, cx, rect, &|at| wave(table, at, live), pos, color);
++}
++
++/// [`tunnel`] of any waves: `wave` gives the one at a place, 0 … 1.
++pub(super) fn drive(
++    painter: &egui::Painter,
++    cx: &UiCtx,
++    rect: Rect,
++    wave: &dyn Fn(f32) -> Vec<f32>,
++    pos: f32,
++    color: Color32,
+ ) {
+     /// How far apart the waves stand in the table, and how many can be seen.
+     const APART: f32 = 1.0 / 12.0;
+@@ -208,7 +220,7 @@ fn tunnel(
+             swing: swing * s,
+         }
+     };
+-    let front = fitted(wave(table, pos, live));
++    let front = fitted(wave(pos));
+     for k in (0..=12).rev() {
+         let at = k as f32 * APART;
+         let deep = (at - pos) / APART;
+@@ -220,8 +232,8 @@ fn tunnel(
+         let s = 1.0 / (1.0 + 0.16 * deep);
+         let ink = gear::mix(glass, color, 0.92 * s * shown);
+         let body = [gear::mix(glass, color, 0.16 * s * shown), glass];
+-        let wave = fitted(wave(table, at, live));
+-        ridge(painter, &lay(deep), &wave, body, (t * 0.9, ink));
++        let line = fitted(wave(at));
++        ridge(painter, &lay(deep), &line, body, (t * 0.9, ink));
+     }
+     let body = [gear::mix(glass, color, 0.42), gear::mix(glass, color, 0.05)];
+     ridge(
+@@ -1161,20 +1173,10 @@ pub(in crate::panels) fn panel() -> Panel {
+         hstack([
+             warp_mode(15, w::WARP1_MODE),
+             caption(9, "WARP 1").p(w::WARP1_AMOUNT),
+-            caption(2, "WT POS").p(w::POSITION),
+             caption(4, "DETUNE").p(w::DETUNE),
+             caption(5, "BLEND").p(w::BLEND),
+             caption(3, "SPREAD").p(w::SPREAD),
+             caption(7, "PAN").p(w::PAN),
+-        ])
+-        .h(Size::U(ROWS[2])),
+-        hstack([
+-            warp_mode(20, w::WARP2_MODE),
+-            caption(19, "WARP 2").p(w::WARP2_AMOUNT),
+-            caption(21, "ATTACK").p(w::ATTACK),
+-            caption(22, "DECAY").p(w::DECAY),
+-            caption(23, "SUSTAIN").p(w::SUSTAIN),
+-            caption(24, "RELEASE").p(w::RELEASE),
+             // While an envelope knob is held the Level knob is that stage's Skew knob.
+             hstack([
+                 caption(8, "LEVEL")
+@@ -1191,6 +1193,16 @@ pub(in crate::panels) fn panel() -> Panel {
+                     .show(Show::Flag(SKEW_STAGE, 3)),
+             ]),
+         ])
++        .h(Size::U(ROWS[2])),
++        hstack([
++            warp_mode(20, w::WARP2_MODE),
++            caption(19, "WARP 2").p(w::WARP2_AMOUNT),
++            caption(21, "ATTACK").p(w::ATTACK),
++            caption(22, "DECAY").p(w::DECAY),
++            caption(23, "SUSTAIN").p(w::SUSTAIN),
++            caption(24, "RELEASE").p(w::RELEASE),
++            caption(2, "WT POS").p(w::POSITION),
++        ])
+         .h(Size::U(ROWS[3])),
+     ]))
+ }
+diff --git a/src/ui/drums/pads.rs b/src/ui/drums/pads.rs
+index f71d825..b1ba032 100644
+--- a/src/ui/drums/pads.rs
++++ b/src/ui/drums/pads.rs
+@@ -13,7 +13,7 @@ const PAGE: usize = 16;
+ const NARROW: f32 = 1.45;
+ /// The gap between two pads, the room round them, and the page dots' line, in U.
+ const GAP: f32 = 0.16;
+-const MARGIN: f32 = 0.2;
++const MARGIN: f32 = 0.3;
+ const DOTS: f32 = 0.45;
+ /// A swipe: this far sideways (U) within this time of the press (s). Pads on pages are picked up only after it.
+ const SWIPE_U: f32 = 1.6;
+@@ -370,15 +370,16 @@ pub fn show_pads(
+     let slide = vec2(-state.pad_slide * rect.width(), 0.0);
+     let styled = crate::ui::sheet::styled(cx);
+     if styled {
+-        // They lie in one trough in the metal.
+-        let mut trough = rect.shrink(m.u(MARGIN - 0.12));
++        // They lie in one trough in the housing's metal, with a frame all round it as the keys have.
++        let whole = rect.with_min_y(rect.top() - m.u(0.35));
++        let plate = ui.painter_at(whole.expand(m.u(0.3)));
++        gear::metal(&plate, cx, whole, (0.03, 0.03));
++        crate::ui::housing::seam(&plate, cx, whole.x_range(), whole.top());
++        let mut trough = rect.shrink(m.u(MARGIN - 0.13)).with_min_y(rect.top());
+         if paged {
+             trough.max.y -= m.u(DOTS);
+-        } else if rect.bottom() > ui.ctx().content_rect().bottom() - m.u(0.3) {
+-            // At the foot of the screen it runs on into the phone's own black rim: no light line is left under the pads.
+-            trough.max.y = rect.bottom() + m.u(0.6);
+         }
+-        gear::glass(&painter, cx, trough, m.u(0.24));
++        gear::glass(&plate, cx, trough, m.u(0.26));
+     }
+     for seat in &grid.empty {
+         let seat = seat.translate(slide);
+diff --git a/src/ui/keyboard.rs b/src/ui/keyboard.rs
+index 7e3edc8..38477b8 100644
+--- a/src/ui/keyboard.rs
++++ b/src/ui/keyboard.rs
+@@ -802,8 +802,9 @@ fn paint_housed(
+         let field = row
+             .rect
+             .shrink2(vec2(rim, 0.0))
+-            .with_max_y(row.rect.bottom() - rim);
+-        // The keys come from under the panel's top edge: only their feet are round.
++            .with_max_y(row.rect.bottom() - rim)
++            .with_min_y(row.rect.top() + m.u(0.3).min(0.1 * row.rect.height()));
++        // The keys come from under the frame's upper rim: only their feet are round.
+         let keys = painter.with_clip_rect(painter.clip_rect().intersect(field));
+         // A root's lamp in the metal, and a key's label over it.
+         let mark = |midi: u8, face: Rect, text_ink: Color32| {
+@@ -933,16 +934,24 @@ fn paint_housed(
+             r.with_max_x(field.left()),
+             r.with_min_x(field.right()),
+             r.with_min_y(field.bottom()),
++            r.with_max_y(field.top()),
+         ] {
+             painter.rect_filled(strip, 0.0, gear::shade(cx, 0.03));
+         }
+         let round = m.u(0.16);
+         let line = Stroke::new(m.t() * 0.8, gear::shade(cx, -0.65));
+         // Its upper corners lie under the plate above.
+-        let seen = field.with_min_y(field.top() - round * 2.0);
++        let _ = round;
++        let seen = field;
+         // In the screen's round corners the outermost keys are rounded with it (owner, 29.12.): the metal goes round them.
+-        let soft = crate::corners::soft(field, 0.0);
++        let mut soft = crate::corners::soft(field, 0.0);
++        let least = m.u(0.26) as u8;
++        for r in [&mut soft.nw, &mut soft.ne, &mut soft.sw, &mut soft.se] {
++            *r = (*r).max(least);
++        }
+         for (r, corner, dir) in [
++            (soft.nw, field.left_top(), vec2(1.0, 1.0)),
++            (soft.ne, field.right_top(), vec2(-1.0, 1.0)),
+             (soft.sw, field.left_bottom(), vec2(1.0, -1.0)),
+             (soft.se, field.right_bottom(), vec2(-1.0, -1.0)),
+         ] {
+diff --git a/src/ui/main_screen.rs b/src/ui/main_screen.rs
+index 18c9750..b88ea9d 100644
+--- a/src/ui/main_screen.rs
++++ b/src/ui/main_screen.rs
+@@ -1194,9 +1194,14 @@ impl MainScreen {
+         let trail = (ui.ctx()).animate_bool_with_time(Id::new("playhead_trail"), self.playing, 0.2);
+         let mut line = Vec::new();
+         if trail > 0.0 && grid.x_range().contains(x) {
+-            line.push(playhead_trail(grid, x, trail, &cx));
+-        }
+-        line.extend(timeline::playhead_line_shapes(grid, x, &cx));
++            let foot = tracks.iter().map(|t| t.rows()).sum::<f32>() * row_h - scroll;
++            let ends = grid.with_max_y((grid.top() + foot).clamp(grid.top(), grid.bottom()));
++            line.push(playhead_trail(ends, x, trail, &cx));
++        }
++        // It ends with the last track (owner, 29.12.).
++        let foot = tracks.iter().map(|t| t.rows()).sum::<f32>() * row_h - scroll;
++        let ends = grid.with_max_y((grid.top() + foot).clamp(grid.top(), grid.bottom()));
++        line.extend(timeline::playhead_line_shapes(ends, x, &cx));
+         match self.clips.line_slot.take() {
+             Some(slot) => line_painter.set(slot, line),
+             None => line_painter.extend(line),
+diff --git a/src/ui/mod_bar.rs b/src/ui/mod_bar.rs
+index 0bc0ac0..920e889 100644
+--- a/src/ui/mod_bar.rs
++++ b/src/ui/mod_bar.rs
+@@ -989,10 +989,7 @@ impl ModBar {
+             ),
+             ModKind::Curve => (
+                 vec![
+-                    block::Key {
+-                        disabled: s.picks[STARTS] == 0,
+-                        ..list("PLAYS", pick(PLAYS, &PLAYING))
+-                    },
++                    list("LOOP", pick(PLAYS, &["ALL", "PART", "OFF"])),
+                     list("SNAP", pick(SNAP, &SNAPS.map(|s| s.0))),
+                     ways,
+                     starts,
+diff --git a/src/ui/mod_window.rs b/src/ui/mod_window.rs
+index 6882cc8..2a3145e 100644
+--- a/src/ui/mod_window.rs
++++ b/src/ui/mod_window.rs
+@@ -114,9 +114,7 @@ pub(super) fn small(
+     let (from, x) = page(s, now);
+     let secs = s.cycle_secs(bpm) as f32;
+     let mut all = s.trace((from, s.shown_cycles()), secs, fine(cx, r).min(160));
+-    if s.kind == ModKind::Envelope {
+-        all.iter_mut().for_each(|v| *v = reached(s, *v));
+-    }
++    all.iter_mut().for_each(|v| *v = reached(s, *v));
+     bars(painter, cx, r, &all, floor(s), ink.gamma_multiply(0.3));
+     line(painter, cx, r, &all, ink, 1.0);
+     if let Some(p) = now.and_then(|n| place(s, &all, n, x)) {
+@@ -282,9 +280,15 @@ pub(super) fn large(
+             let secs = s.cycle_secs(bpm) as f32;
+             let (span, n) = ((from, s.shown_cycles()), fine(cx, field));
+             let mut all = s.trace(span, secs, n);
+-            if s.kind == ModKind::Envelope {
++            if s.kind != ModKind::Curve {
+                 all.iter_mut().for_each(|v| *v = reached(s, *v));
++            }
++            if s.kind == ModKind::Envelope {
+                 stages(ui, &painter, cx, field, s, ink);
++            } else if s.kind == ModKind::Lfo && s.params[mods::DEPTH] < 0.99 {
++                // How far it could go.
++                let whole = s.trace(span, secs, n);
++                line(&painter, cx, field, &whole, ghost, 0.7);
+             }
+             if s.params[SMOOTH] > 0.02 && s.kind != ModKind::Envelope && s.kind != ModKind::Touch {
+                 // What SMOOTH rounds.
+@@ -318,7 +322,7 @@ pub(super) fn field(cx: &UiCtx, window: Rect) -> Rect {
+ const HOLD_H: f32 = 0.95;
+ 
+ fn loops(s: &ModSource) -> bool {
+-    s.kind == ModKind::Curve && s.picks[PLAYS] == 1 && s.picks[mods::STARTS] == 1
++    s.kind == ModKind::Curve && s.picks[PLAYS] == 1
+ }
+ 
+ /// [`field`] of `s`: under the band of its loop, if it has one.
+@@ -394,65 +398,74 @@ pub(super) fn fm(
+         .painter()
+         .with_clip_rect(window.intersect(ui.clip_rect()));
+     let all = field(cx, window);
+-    let split = all.left() + 0.3 * all.width();
+-    let (left, right) = (
+-        all.with_max_x(split - m.u(0.3)),
+-        all.with_min_x(split + m.u(0.3)),
+-    );
+-    let rim = Rect::from_x_y_ranges(
+-        split..=split + 0.5 * m.t(),
+-        window.shrink(m.u(0.12)).y_range(),
+-    );
+-    painter.rect_filled(rim, 0.0, gear::grid(cx, Color32::WHITE, 0.2));
++    // Three pictures that stand still: the note, the tone that bends it, and what becomes of it.
++    let gap = m.u(0.62);
++    let thin = (all.width() - 2.0 * gap) * 0.24;
++    let first = all.with_max_x(all.left() + thin);
++    let second = first.translate(vec2(thin + gap, 0.0));
++    let third = all.with_min_x(second.right() + gap);
+     let ratio = honeydew_audio::fm_tone::RATIOS;
+     let ratio = mods::chosen(&ratio, s.params[FM_RATIO]).1;
+     let deep = 1.6 * s.params[FM_AMOUNT] * f32::from(1_u8 << s.picks[PLAYS].min(3));
+     let head = |r: Rect| r.with_max_y(r.top() + m.u(0.42));
+-    let body = |r: Rect| r.with_min_y(r.top() + m.u(0.5));
+-    text(
+-        &painter,
+-        cx,
+-        head(left),
+-        LEFT,
+-        "TONE",
+-        6,
+-        gear::ink(cx, 0.6),
+-    );
+-    let name = if scope.is_some() {
+-        "COMES OUT NOW"
+-    } else {
+-        "MAKES OF A SINE"
+-    };
+-    text(&painter, cx, head(right), LEFT, name, 6, gear::ink(cx, 0.6));
+-    let draw = |r: Rect, all: &[f32], ink: Color32| {
++    let body = |r: Rect| r.with_min_y(r.top() + m.u(0.55));
++    let white = gear::ink(cx, 1.0);
++    let quiet = gear::mix(gear::shade(cx, -0.4), white, 0.62);
++    for (r, name) in [(first, "NOTE"), (second, "FM TONE"), (third, "RESULT")] {
++        text(&painter, cx, head(r), LEFT, name, 7, gear::ink(cx, 0.75));
++        let r = body(r);
+         let mid = Rect::from_x_y_ranges(r.x_range(), r.center().y..=r.center().y + 0.5 * m.t());
+         painter.rect_filled(mid, 0.0, gear::grid(cx, Color32::WHITE, 0.16));
+-        bars(&painter, cx, r, all, 0.5, ink.gamma_multiply(0.24));
+-        line(&painter, cx, r, all, ink, 1.4);
+-    };
+-    let (l, r) = (body(left), body(right));
+-    let n = fine(cx, l);
+-    // A tone far above the note is shown by its first waves.
+-    let waves = ratio.min(6.0);
+-    let tone: Vec<f32> = (0..=n)
+-        .map(|k| 0.5 + 0.46 * s.tone(waves * k as f32 / n as f32))
+-        .collect();
+-    draw(l, &tone, gear::mix(ink, gear::ink(cx, 1.0), 0.35));
+-    let out: Vec<f32> = match scope {
+-        Some(all) => {
+-            ui.ctx().request_repaint();
+-            let top = all.iter().fold(1e-4_f32, |t, v| t.max(v.abs()));
+-            all.iter().map(|v| 0.5 + 0.46 * v / top).collect()
+-        }
+-        None => {
+-            let n = 2 * fine(cx, r);
+-            let at = |k: usize| 2.0 * k as f32 / n as f32;
+-            (0..=n)
+-                .map(|k| 0.5 + 0.46 * (TAU * (at(k) + deep * s.tone(ratio * at(k)))).sin())
+-                .collect()
+-        }
++    }
++    for (r, sign) in [(first, "+"), (second, "=")] {
++        let at = Rect::from_x_y_ranges(r.right()..=r.right() + gap, body(r).y_range());
++        text(&painter, cx, at, MID, sign, 12, gear::ink(cx, 0.7));
++    }
++    let n = fine(cx, third);
++    let of = |wave: &dyn Fn(f32) -> f32| -> Vec<f32> {
++        (0..=n)
++            .map(|k| 0.5 + 0.46 * wave(k as f32 / n as f32))
++            .collect()
+     };
+-    draw(r, &out, ink);
++    let note = of(&|x| (TAU * x).sin());
++    // A tone far above the note is shown by its first waves, one below it by a part of its own.
++    let waves = ratio.clamp(1.0, 6.0);
++    let tone = of(&|x| s.tone(waves * x));
++    let out = of(&|x| (TAU * (2.0 * x + deep * s.tone(ratio * 2.0 * x))).sin());
++    let two = of(&|x| (TAU * 2.0 * x).sin());
++    line(&painter, cx, body(first), &note, quiet, 1.4);
++    bars(
++        &painter,
++        cx,
++        body(second),
++        &tone,
++        0.5,
++        ink.gamma_multiply(0.24),
++    );
++    line(&painter, cx, body(second), &tone, ink, 1.4);
++    // The note as it was, behind what becomes of it.
++    line(&painter, cx, body(third), &two, gear::ink(cx, 0.22), 1.0);
++    bars(
++        &painter,
++        cx,
++        body(third),
++        &out,
++        0.5,
++        ink.gamma_multiply(0.24),
++    );
++    line(
++        &painter,
++        cx,
++        body(third),
++        &out,
++        gear::mix(ink, white, 0.35),
++        1.6,
++    );
++    // Sounding, a lamp says so; the picture stays.
++    if scope.is_some() {
++        let c = pos2(third.right() - m.u(0.2), third.top() + m.u(0.2));
++        painter.circle_filled(c, m.u(0.1), ink);
++    }
+ }
+ 
+ fn snap(s: &ModSource) -> usize {
+@@ -616,8 +629,16 @@ pub(super) fn mseg(
+         gear::trough(painter, cx, band);
+         let strip =
+             Rect::from_x_y_ranges(x(s.hold[0])..=x(s.hold[1]), y).shrink2(vec2(0.0, m.u(0.14)));
+-        painter.rect_filled(strip, m.u(0.08), loops.gamma_multiply(0.5));
+-        text(painter, cx, strip, MID, "HOLD", 7, gear::ink(cx, 0.9));
++        painter.rect_filled(strip, m.u(0.08), loops.gamma_multiply(0.9));
++        text(
++            painter,
++            cx,
++            strip,
++            MID,
++            "LOOP",
++            7,
++            Color32::from_black_alpha(230),
++        );
+         for (k, v) in s.hold.into_iter().enumerate() {
+             let c = pos2(x(v), strip.center().y);
+             let size = if *grab == Some(Grab::Hold(k)) {
+diff --git a/src/ui/picker_preview.rs b/src/ui/picker_preview.rs
+index 34bae70..7b85cd4 100644
+--- a/src/ui/picker_preview.rs
++++ b/src/ui/picker_preview.rs
+@@ -531,7 +531,8 @@ impl SampleStrip {
+         let [_, play, wave, name, _] = Self::layout(panel, cx);
+         let window = Rect::from_min_max(name.min, wave.max).expand2(vec2(m.u(0.35), m.u(0.12)));
+         gear::glass(painter, cx, window, m.u(0.24));
+-        gear::push_key(painter, cx, play, false, gear::light(cx));
++        gear::trough(painter, cx, play.expand(m.u(0.12)));
++        gear::key_cap(painter, cx, play, None, false);
+         let green = crate::ui::widgets::gear::light(cx).gamma_multiply(0.35);
+         draw_icon(painter, play, IconId::Play, green, 1.0, m);
+         let mid = Align2::CENTER_CENTER;
+@@ -560,13 +561,14 @@ impl SampleStrip {
+             let window = Rect::from_min_max(name.min, wave_rect.max);
+             let window = window.expand2(vec2(m.u(0.35), m.u(0.12)));
+             gear::glass(&painter, cx, window, m.u(0.24));
+-            // It stands out lit from behind, and goes in as it plays.
+-            let down = self.playing.is_some()
+-                || ui
+-                    .ctx()
+-                    .read_response(id.with("sample play"))
+-                    .is_some_and(|r| r.is_pointer_button_down_on());
+-            gear::push_key(&painter, cx, play, down, light);
++            // A cap as every other; while it plays it is on: pressed in, its sign lit.
++            let on = self.playing.is_some().then_some(light);
++            let down = ui
++                .ctx()
++                .read_response(id.with("sample play"))
++                .is_some_and(|r| r.is_pointer_button_down_on());
++            gear::trough(&painter, cx, play.expand(m.u(0.12)));
++            gear::key_cap(&painter, cx, play, on, down);
+         } else {
+             painter.rect_filled(strip, 0.0, c.menu_fill.to_color32());
+         }

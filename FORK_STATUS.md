@@ -98,6 +98,14 @@ Am Code nachgesehen, noch nichts geändert. „Vermutung“ heißt: nicht bewies
 - **9:** POSITION wird zur Laufposition addiert und springt innerhalb START/END um. **10:** ROBOT ersetzt das fertig bearbeitete Spektrum, darum wirken die anderen Knobs nicht mehr. **11:** SPEED und POSITION addieren sich.
 - **13:** Die Stimme kopiert die Slice-Werte beim Anschlag (`voice.rs`, `start`). **16:** Nur ENVELOPE rechnet DEPTH ins Bild (`mod_window::reached`).
 - **21:** Play-Taste ist immer eine Metallkappe, ohne An-Zustand. **22:** Die Pads liegen in einer Mulde ohne Rahmen, die Klaviatur stößt oben direkt an die Platte.
+- **4 Akku (Besitzer, 29.12.: „17 % pro Stunde. CPU bleibt aber niedrig. Die Performance und der Verbrauch müssen runter ohne an Flüssigkeit oder Soundqualität einzubüßen.“)** Am Code gefunden, am Handy nicht gemessen:
+  (a) ENVELOPE, FOLLOW und TOUCH liefern immer einen Wert, auch bei Stop (`mod_sources.rs`, `clock`), LFO/MSEG bei FREERUN. Dann verlangen `app.rs` (um 2472, `now.is_empty()`), `mod_bar.rs` (um 665) und `mod_window.rs` (um 310)
+  sofort das nächste Bild: **ein einziger solcher Modulator zeichnet die ganze App dauernd mit voller Bildrate, auch wenn nichts läuft**, und hebelt beim Abspielen die Bremse auf 60 Bilder aus. (b) Verdeckte Teile werden mitgezeichnet.
+  (c) Die Engine rechnet auch bei Stille alle Module weiter, und bis zu 4 Rack-Threads (rayon) werden je Audio-Block geweckt. (d) Die CPU-Anzeige sieht davon nur (c) zum Teil. Lösung: nur zeichnen, wenn sich ein **sichtbarer** Wert geändert hat;
+  stille Racks schlafen lassen (Klang bitgleich, mit Test); Threads nur bei genug Last. Zum Messen am Handy eine Zeile „Bilder/s und Zeichenzeit“ neben der CPU-Anzeige.
+- **2 Durchgehende Berührung:** Alles liegt in einer egui-Ebene. Liegt vorn etwas, das nur auf Tippen hört, gibt egui das **Ziehen** an das Teil dahinter (`hit_test`, „click on top of drag“), und PARTS fängt damit eine Bewegung an. Lösung: jedes offene
+  Panel deckt seine ganze Fläche gegen Tippen und Ziehen ab.
+- **Entwürfe:** `prototypes/aufraeum/entwurf.patch` (6, 9, 12, 13, 15–18, 21, 22; nur für die Bilder, nicht geprüft; `git apply`). Nach dem Build löschen.
 - **Hilfsskripte:** `run-tests.sh` und `all-lib-tests.sh` finden das Testprogramm mit dem neuen Cargo nicht mehr (liegt unter `target/debug/build/honeydew/*/out/`, Pfad steht in `target/fork/build.txt`): im Build anpassen.
 
 ### Entschieden
