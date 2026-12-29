@@ -75,6 +75,8 @@ Kurz halten: nur, was jetzt gilt. Ist ein Auftrag erledigt und vom Besitzer best
     **Gewollt:** das **Balken-Fenster aus RANGE für das ganze Modul** (Farbe = Klang, helle Spitzen = das Verzerrte); A und B mischen ist gut; „nicht zu kompliziert“, schnell und einfach; „ein vernünftiges, klanglich sauberes, vielseitiges Waveshaper-Modul“. Kleine Vorschau der Kurven noch besser.
     **Fenster-Bauart:** Mulde in der Mulde ist gut. Die Leiste unten **nicht aus Metall**, sondern Teil der Mulde: schwarz, leicht erhöht und gerundet, darauf Beschriftung und Akzente. **Filter One** im heutigen Stand, aber mit diesen Balken statt der Lampen (Bild gewünscht).
     **Idee für Filter One:** aus einem Sample eine Filterkurve oder einen „Filtertable“ berechnen, „bringt da mehr“.
+    **Entwurf 3 gezeigt (29.12. abends), Antwort steht aus** (`prototypes/distortion/entwurf.patch`, enthält auch Filter One mit Balken): eine einzige Seite. Balken-Fenster mit zwei Griffen (LOW/HIGH direkt im Fenster), A und B mit Balken-Vorschau,
+    DRIVE, SHAPE, SKEW, A - B, MIX, LEVEL; unten A + B, A INTO B, LOW A HIGH B, MID A SIDE B. 12 Arten: Tube, Tape, Diode, Transistor, Clip, Fuzz, Fold, Octave, Bits, Rate, Tear, Sine.
 
 ## 3. Danach: Fork aufräumen
 
