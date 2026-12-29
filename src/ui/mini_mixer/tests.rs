@@ -702,12 +702,15 @@ fn a_module_param_track_shows_a_slider_bound_to_the_param() {
     let target = module(&rig.song);
     let (pan, module) = (part(RowKind::Sub, 2, SLIDER), part(RowKind::Sub, 3, SLIDER));
     let slot = |rig: &Rig, at: Rect| {
-        // The slot of the fader, past the cap's half at both ends.
-        let want = gear::level_parts(at, false, &m(1.0))
-            .1
-            .expand2(vec2(0.1 * U, 0.0));
-        (rig.rects().into_iter())
-            .any(|r| (r.0.min - want.min).length() < 0.01 && (r.0.max - want.max).length() < 0.01)
+        // The slot every slider has, as long as the cap's travel.
+        let want = gear::level_parts(at, false, &m(1.0)).1;
+        rig.shapes.iter().any(|s| {
+            let r = s.shape.visual_bounding_rect();
+            matches!(s.shape, Shape::Mesh(_))
+                && r.height() < 0.3 * U
+                && (r.center() - want.center()).length() < 0.1 * U
+                && (r.width() - want.width()).abs() < 0.1 * U
+        })
     };
     assert!(!slot(&rig, pan) && slot(&rig, module));
     // It shows the live value and sets it.

@@ -114,7 +114,7 @@ Arbeitsregeln und die Architektur; diese Datei den Stand. Nach jedem Schritt hie
     - [x] 8 MOD-Fenster ein Modul hoch, Schatten der Leiste weg/ohne Aufpoppen · [x] 9 LFO FREERUN + 16 Takte · [x] 10 MSEG Loop besser greifen · [x] 11 ENVELOPE exakt, SKEW je zuletzt bewegtem Abschnitt · [x] 12 Knob antippen = zuweisen
     - [x] 13 Osc: WARP-Modi links, stärkerer WARP, dünnere Welle, klare Animation, kein schwarzer Rest · [x] 14 Würfel vielseitig · [x] 15 Browser: jede Kategorie eigene Farbe
     - [x] 16 Preset-Menü ohne Mini-Tastatur · [x] 17 gehaltenes Modul ohne Schatten · [x] 18 CAPTURE SNAP-Taste · [x] 19 Gruppenschatten schwächer · [x] 20 Tastatur-Ecken, Transport-Oberkante dicker · [x] 21 Slider-Bahnen überall
-    - [x] 22 Sampler neu (Entwurf 2) · [ ] 23 alle Prüfungen, APK, Umfrage
+    - [x] 22 Sampler neu (Entwurf 2) · [x] 23 alle Prüfungen, APK (letzter Lauf „Android debug APK“ des Zweigs `claude/exciting-johnson-fcsrtx`), Umfrage
   - **Entscheidungen der Nacht (dem Besitzer sagen):** Knob antippen weist mit halber Tiefe zu. Osc-Hüllkurve bleibt links nach rechts. Die Seite SLICE im Sampler schneidet den Sound beim Öffnen (CUT AT → OFF schaltet es ab). BEATS/NOTES der Grains heißen TO BEAT / GRAIN NOTES. SHAPER sitzt auf FILTER, Anschlag/Pan/Loop-Fade auf AMP → TOUCH. M an einem Slice = Chance 0. **Offene Frage:** EDITOR auf einer Spur ohne Clip vibriert nur kurz; soll er dann einen leeren Clip anlegen?
   - **Umfrage zum Sampler-Build:** Slug `d9aa7747-7a1d-4372-a1a5-bba9cb438448` (https://claude.ai/artifact/Tswe3UX4KwZiRqmsSuzoVq), 38 Karten, Antworten in der Datenbank unter `answers`.
   - **Noch offen für den Rest von Build 11:** Effekte je Slice im Audio-Editor/FLIP, MOTION LENGTH; fragen, ob der alte Slicer aus dem Menü soll.
