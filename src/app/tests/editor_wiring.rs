@@ -1619,15 +1619,18 @@ fn while_playing_the_rolls_play_box_fades_out_and_the_playlists_handle_stays() {
     assert_eq!(rig.editor_playhead(grid), (Some((x, 255)), Some(x)));
 }
 
+/// Whether `r` is the playlist's playhead line: from the top of the `tracks` to the last one's foot, never as far as
+/// the area below them goes.
+pub(super) fn is_playlist_line(r: &Rect, tracks: egui::Rangef) -> bool {
+    r.width() < U && r.height() > U && r.top() == tracks.min && r.bottom() < tracks.max
+}
+
 /// The playlist's playhead: its play box on the ruler as its playhead x ([`r3`]) and alpha, if drawn, and whether its
 /// line (`text`, narrower than U) runs down the tracks, to the last one's foot and no further (owner, 29.12.).
 fn playlist_playhead(rig: &Rig) -> (Option<(f32, u8)>, bool) {
     let text = rig.app.theme.colors.text.to_color32();
     let tracks = egui::Rangef::new(ROWS, PANEL_TOP);
-    let line = (rig.rects(text).iter()).any(|r| {
-        let ends = r.top() == tracks.min && r.bottom() < tracks.max;
-        r.width() < U && r.height() > U && ends
-    });
+    let line = (rig.rects(text).iter()).any(|r| is_playlist_line(r, tracks));
     (rig.play_box_in(0.0..ROWS), line)
 }
 

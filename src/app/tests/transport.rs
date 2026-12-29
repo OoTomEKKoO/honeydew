@@ -212,7 +212,7 @@ fn playing_the_playlists_line_moves_on_every_frame_between_the_outputs_steps() {
     let tracks = egui::Rangef::new(ROWS, PANEL_TOP);
     let line = |rig: &Rig| {
         (rig.rects(text).iter())
-            .find(|r| r.width() < U && r.y_range() == tracks)
+            .find(|r| super::editor_wiring::is_playlist_line(r, tracks))
             .map(|r| crate::ui::timeline::testing::line_x(*r, 1.0))
     };
     rig.click(PLAY);
@@ -317,7 +317,7 @@ fn following_the_playlists_line_stands_still_a_quarter_in() {
         rig.frame(vec![]);
         leads.push(rig.app.audio.playhead_lead());
         let rects = rig.rects(text);
-        let line = (rects.iter()).find(|r| r.width() < U && r.y_range() == tracks);
+        let line = (rects.iter()).find(|r| super::editor_wiring::is_playlist_line(r, tracks));
         xs.push(line.expect("the line").center().x);
     }
     assert!(leads.iter().any(|&l| l > 0), "{leads:?}");
