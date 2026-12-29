@@ -118,6 +118,10 @@ Am Code nachgesehen, noch nichts geändert. „Vermutung“ heißt: nicht bewies
   - **22 Pads/Klaviatur:** Die neue Kante unter der Transportleiste **nicht**: oben bleibt es wie bisher. Gemeint war der **äußerste Rahmen der App ganz oben (Kopfleiste)**: seine oberen Ecken sollen so sauber gerundet sein wie unten.
     Dazu nur der graue Rahmen unter den Pads.
   - **Neu: Einstellungen:** Haptik für die Zurück-Taste „und so weiter“ (alle Tasten dort).
+- **23 Neuer Filter (Besitzer, 29.12., kommt mit in diesen Build; erst PNG zeigen):** Dual-Filter komplett neu denken, das Gute als Grundlage. „Unnötig kompliziert, klingt nicht wirklich schön, Bedienung nicht optimal.“
+  Muss **kein** Dual-Filter sein, ein Filter reicht, „dafür aber vernünftig alles“. Ans Gehäuse-Theme angepasst, saubere Modulhöhe. FAT und DRIVE klingen falsch (FAT legt eine ungefilterte Subfrequenz darunter): **nichts darf durchbluten**.
+  Vielseitige, sauber umgesetzte Filtertypen, nicht steril, mit Charakter (vielleicht Charakter-Modi). Die Vorschau zeigt **exakt**, wie der Filter wirkt, auch so, dass man versteht, warum es noch nicht richtig klingt; Visualizer aber nicht aufblähen.
+  Einfach und übersichtlich, trotzdem tief.
 - **Antworten vom 29.12. zu den Vorschlägen** (Bilder gezeigt, **„so bauen“ steht noch aus**):
   - **8 GRAINS:** „1 geht in die richtige Richtung. Möglichst simpel und starke klangänderung bevorzugen“. Vorschlag 1 war: PLAY = POSITION, SCAN (Mitte steht, links rückwärts, rechts vorwärts), SIZE, DENSITY, SPRAY, PITCH RND; FORM = EDGE
     (weich bis hart), TIMING (gleichmäßig bis zufällig), COLOR (jedes Korn anders hell), REVERSE, BURST, STEREO; ECHO und SIZE RND weg (alte Songs klingen weiter). Jeder Knob muss für sich deutlich hörbar sein.
