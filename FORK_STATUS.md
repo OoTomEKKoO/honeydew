@@ -81,6 +81,7 @@ Kurz halten: nur, was jetzt gilt. Ist ein Auftrag erledigt und vom Besitzer best
     dezent andeuten, ohne dass es „kacke wirkt“. **Vorschau im Auswahlfeld breiter**, möglichst viel gefüllt, ohne den Namen zu überlappen. (Zu Distortion selbst, zum Filter aus einem Sample: noch keine Antwort.)
     **Entwurf 4 gezeigt (29.12. abends), Antwort steht aus:** Fenster und Lineal-Rinne sind in dieselbe schwarze Platte gefräst; Nadel von oben mit Spitze in der Rinne; Vorschau reicht vom längsten Namen bis zum Listenzeichen. Filterform: A leise getönte Fläche hinter den Balken (Empfehlung), B kleine Striche über jedem Balken.
     **Antwort des Besitzers zu Entwurf 4 (29.12. abends): Distortion ist gut so, abgenommen.** Filter One mit Balken **verworfen** („sieht alles nicht gut aus“): **Lampen wie bisher**, aber mit den genannten Verbesserungen (Rinne im Display, Nadel von oben mit Spitze in der Rinne, breitere Vorschau). Dazu noch ein Bild, dann den **vollen Plan abstimmen**.
+    **Entwurf 5 (nur Filter One) gezeigt, Antwort steht aus:** Lampen in der neuen Platte mit Rinne, Nadel von oben; im durchlässigen Bereich glimmen die Lampen schwach mit, auch während Klang läuft (die Form war bisher weg, sobald etwas spielte); Vorschau im Auswahlfeld aus denselben Lampen.
 
 ## 3. Danach: Fork aufräumen
 
