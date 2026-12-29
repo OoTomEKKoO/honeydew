@@ -1852,6 +1852,10 @@ impl SoundFontPlayer {
 }
 
 impl Instrument for SoundFontPlayer {
+    fn keys_meet(&self) -> bool {
+        false
+    }
+
     /// Params 1–4 (Attack, Decay, Sustain, Release), 5 (Envelope), 6 (Fine Tune), 7–9 (Vib Rate, Depth, Delay), 10
     /// (Quality) and 11 (Transpose).
     fn set_parameter(&mut self, index: usize, value: f32) {

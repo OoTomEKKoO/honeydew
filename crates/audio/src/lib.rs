@@ -19,6 +19,7 @@ pub mod filter;
 pub mod filter_models;
 pub mod flac_writer;
 pub mod fm_carrier;
+pub mod fm_lanes;
 pub mod fm_mod;
 pub mod fm_tone;
 pub mod gm_waveshapes;

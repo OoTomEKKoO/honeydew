@@ -744,3 +744,31 @@ fn the_fm_carrier_and_the_block_rendered_ahead_allocate_nothing() {
     let calls = CALLS.with(Cell::get);
     assert_eq!(calls, 0, "{calls} allocator calls on the audio thread");
 }
+
+/// Nor in the MOD bar's FM, neither key by key nor in the osc.
+#[test]
+fn the_tone_that_bends_allocates_nothing() {
+    use honeydew_audio::fm_lanes::{FmLanes, LANES};
+    use honeydew_audio::fm_tone::{FmToneModule, Toned};
+    use honeydew_audio::minisynth::MiniSynth;
+    let link = FmToneModule::link(SR, 512);
+    let lane = |_| Box::new(MiniSynth::new(SR).unwrap()) as Box<dyn Instrument>;
+    let lanes = FmLanes::new((0..LANES).map(lane).collect(), link.clone(), SR);
+    let mut lanes = Toned::new(Box::new(lanes), link);
+    let link = FmToneModule::link(SR, 512);
+    let mut wave = Toned::new(Box::new(osc(&[]).with_fm(link.clone())), link);
+    let (mut l, mut r) = (vec![0.0; 256], vec![0.0; 256]);
+    for all in [&mut lanes, &mut wave] {
+        all.note_on(60, 1.0, 0.5);
+        all.process(&mut l, &mut r, CONTEXT);
+        CALLS.with(|calls| calls.set(0));
+        for round in 0..64 {
+            let key = 48 + round % 12;
+            all.note_on(key, 1.0, 0.5);
+            all.process(&mut l, &mut r, CONTEXT);
+            all.note_off(key);
+        }
+        let calls = CALLS.with(Cell::get);
+        assert_eq!(calls, 0, "{calls} allocator calls on the audio thread");
+    }
+}

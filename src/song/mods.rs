@@ -269,9 +269,10 @@ impl ModSource {
             }
             ModKind::Fm => {
                 params = [0.0; PARAMS];
-                (params[FM_RATIO], params[FM_FINE]) = (2.0 / 15.0, 0.5);
+                // As high as the note.
+                (params[FM_RATIO], params[FM_FINE]) = (0.5, 0.5);
                 (params[FM_AMOUNT], params[FM_DECAY]) = (0.3, 1.0);
-                picks[SNAP] = 1;
+                picks[SNAP] = 2;
             }
         }
         Self {

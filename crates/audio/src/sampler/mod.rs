@@ -797,6 +797,10 @@ impl Sampler {
 }
 
 impl Instrument for Sampler {
+    fn keys_meet(&self) -> bool {
+        self.choice(PLAY, PLAYS.len()) != 0 || self.on(SLICE)
+    }
+
     fn analysis(&self) -> &[f32] {
         &self.live
     }

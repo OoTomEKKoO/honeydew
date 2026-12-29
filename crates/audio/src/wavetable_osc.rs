@@ -415,6 +415,8 @@ struct Voice {
     fm_attacking: bool,
     fm_amt: f32,
     fm_os: usize,
+    /// The last offset it was read at.
+    fm_last: f32,
     /// Half-band stages of the oversampled FM read: the modulator's offset up to 2x and 4x, and the carrier's left and
     /// right signal back down (4x to 2x, then 2x to 1x).
     hb_up1: HalfBand,
@@ -443,6 +445,7 @@ impl Voice {
         fm_attacking: false,
         fm_amt: -1.0,
         fm_os: 1,
+        fm_last: 0.0,
         hb_up1: HalfBand::new(),
         hb_up2: HalfBand::new(),
         hb_dn2: [HalfBand::new(); 2],
@@ -485,6 +488,8 @@ struct FmIn<'a> {
     buf: &'a [f32],
     keys: [i16; MAX_VOICES],
     settings: crate::fm_mod::FmSettings,
+    /// The MOD bar's tone: its signal comes at the rate the carrier is read at, and a voice hears its own key's or none.
+    tone: bool,
 }
 
 /// The keys Mono and Legato remember to fall back to.
@@ -528,7 +533,9 @@ impl WavetableOsc {
     /// App thread: makes this osc the carrier of the FM Mod `link` (the osc above the Mod is the modulator).
     pub fn with_fm(mut self, link: Arc<crate::fm_mod::FmLink>) -> Self {
         self.fm = Some(link.clone());
-        self.fm_buf = vec![0.0; MAX_VOICES * crate::fm_mod::FM_CHUNK].into_boxed_slice();
+        // The MOD bar's tone comes at the rate this osc reads at.
+        let rate = if link.tone() { 4 } else { 1 };
+        self.fm_buf = vec![0.0; rate * MAX_VOICES * crate::fm_mod::FM_CHUNK].into_boxed_slice();
         self.fm_pre = vec![0.0; link.capacity()].into_boxed_slice();
         self
     }
@@ -721,6 +728,7 @@ impl Instrument for WavetableOsc {
             fm_attacking: true,
             fm_amt: -1.0,
             fm_os: 1,
+            fm_last: 0.0,
             hb_up1: HalfBand::new(),
             hb_up2: HalfBand::new(),
             hb_dn2: [HalfBand::new(); 2],
@@ -796,6 +804,9 @@ impl Instrument for WavetableOsc {
                 keys
             } else {
                 match link.modulator.lock() {
+                    Ok(mut modulator) if link.tone() => {
+                        modulator.render_tone(n, settings.oversample, &mut buf)
+                    }
                     Ok(mut modulator) => modulator.render(l, r, &mut buf, settings.level, context),
                     Err(_) => [-1; MAX_VOICES],
                 }
@@ -804,6 +815,7 @@ impl Instrument for WavetableOsc {
                 buf: &buf,
                 keys,
                 settings,
+                tone: link.tone(),
             };
             self.render(l, r, None, Some(&input));
             self.fm_buf = buf;
@@ -963,7 +975,7 @@ impl WavetableOsc {
                 let s = &f.settings;
                 let key = ((f32::from(voice.key) - 36.0) / 72.0).clamp(0.0, 1.0);
                 // Only while a modulator voice sounds: without one there is nothing to alias, and the plain read stays exact.
-                let os = if s.amount > 0.0 && f.keys.iter().any(|&k| k >= 0) {
+                let os = if f.tone || s.amount > 0.0 && f.keys.iter().any(|&k| k >= 0) {
                     s.oversample
                 } else {
                     1
@@ -983,6 +995,14 @@ impl WavetableOsc {
                     hb.reset();
                 }
             }
+            // Twice the highest overtone the voice's table has, and how far one reading goes, for the tone alone: the FM Mod's
+            // songs keep the sound they were made with.
+            let top_harmonic = (2 * (crate::wavetable::FRAME_LEN / 2) >> table_level) as f32;
+            let clean = fm.is_some_and(|f| f.tone);
+            let tone_way = |step: u32, bent: f32| match clean {
+                true => step as f32 * to_unit + bent,
+                false => 0.0,
+            };
             for i in 0..frames {
                 let t = (i + 1) as f32 * ramp;
                 let base_inc = from_inc + (to_inc - from_inc) * f64::from(t);
@@ -1008,6 +1028,7 @@ impl WavetableOsc {
                     skews,
                 );
                 let amp = shaped * voice.velocity;
+                let mut offsets = [0.0; 4];
                 // Phase modulation: the modulator's sample moves the read phase by up to 1.6 cycles at full Amount.
                 let offset = match (fm, fm_rates) {
                     (Some(f), Some((attack, decay, release))) => {
@@ -1021,6 +1042,7 @@ impl WavetableOsc {
                             voice.fm_env - voice.fm_env * decay
                         };
                         let sample = match slot {
+                            _ if f.tone => 1.0,
                             Some(s) => f.buf[s * frames + i],
                             None => (0..MAX_VOICES)
                                 .filter(|&s| f.keys[s] >= 0)
@@ -1048,8 +1070,16 @@ impl WavetableOsc {
                 // FM makes a wide spectrum. With anti-alias on, the modulator's offset is interpolated up to 2x or
                 // 4x by half-band filters, the carrier is read at that rate (its phase moving by the upsampled
                 // offset, step by step) and its left and right signals come back down through the same filters.
-                let mut offsets = [offset; 4];
-                if oversample > 1 {
+                if let Some(f) = fm.filter(|f| f.tone) {
+                    if let Some(s) = slot {
+                        let at = (s * frames + i) * oversample;
+                        for (o, m) in offsets.iter_mut().zip(&f.buf[at..at + oversample]) {
+                            *o = offset * m;
+                        }
+                    }
+                } else if oversample == 1 {
+                    offsets[0] = offset;
+                } else {
                     let [a, b] = voice.hb_up1.up(offset);
                     if oversample == 2 {
                         offsets[..2].copy_from_slice(&[a, b]);
@@ -1062,31 +1092,47 @@ impl WavetableOsc {
                 let (mut high_l, mut high_r) = ([0.0_f32; 4], [0.0_f32; 4]);
                 for u in 0..unison {
                     let inc = (base_inc * f64::from(ratio[u])) as u32;
-                    let read = |phase: u32, offset: f32| {
+                    let read = |phase: u32, offset: f32, way: f32| {
                         let mut p = phase as f32 * to_unit + offset;
                         p -= p.floor();
                         p = warp(mode1, p, amount1);
                         p = warp(mode2, p, amount2);
-                        pair.read((f64::from(p.min(0.999_999)) * 4_294_967_296.0) as u32)
+                        let at = (f64::from(p.min(0.999_999)) * 4_294_967_296.0) as u32;
+                        // Where the tone drives the reading faster than the rate can carry, the wave has fewer overtones:
+                        // what would come out above it folds back as notes nobody played.
+                        let over = way.abs() * top_harmonic;
+                        if over <= 1.0 {
+                            return pair.read(at);
+                        }
+                        let level = table_level as f32 + over.log2();
+                        let level = level.min((crate::wavetable::LEVELS - 1) as f32);
+                        let of = |k: usize| table.pair(k, voice.position).read(at);
+                        let (a, b) = (of(level as usize), of(level as usize + 1));
+                        a + (b - a) * level.fract()
                     };
                     let gl = from_l[u] + (gain_l[u] - from_l[u]) * t;
                     let gr = from_r[u] + (gain_r[u] - from_r[u]) * t;
                     if oversample <= 1 {
                         voice.phase[u] = voice.phase[u].wrapping_add(inc);
-                        let s = read(voice.phase[u], offset);
+                        let way = tone_way(inc, offsets[0] - voice.fm_last);
+                        let s = read(voice.phase[u], offsets[0], way);
                         l += s * gl;
                         r += s * gr;
                         mono += s * mono_weight[u];
                     } else {
                         let sub = inc / oversample as u32;
+                        let mut last = voice.fm_last;
                         for k in 0..oversample {
                             voice.phase[u] = voice.phase[u].wrapping_add(sub);
-                            let s = read(voice.phase[u], offsets[k]);
+                            let way = tone_way(sub, offsets[k] - last);
+                            last = offsets[k];
+                            let s = read(voice.phase[u], offsets[k], way);
                             high_l[k] += s * gl;
                             high_r[k] += s * gr;
                         }
                     }
                 }
+                voice.fm_last = offsets[oversample - 1];
                 if oversample > 1 {
                     for (c, high) in [high_l, high_r].into_iter().enumerate() {
                         let low = if oversample == 2 {

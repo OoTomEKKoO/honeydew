@@ -46,6 +46,11 @@ pub trait Instrument: Send {
     /// and `velocity`, added to its key, note pan and velocity, without smoothing; a newly launched voice starts at 0.
     /// The default ignores slides, as the Transistor Bass and Slicer do.
     fn set_slide(&mut self, _pitch: f32, _pan: f32, _velocity: f32) {}
+    /// Whether what one key plays hangs on the others: one voice for all, a glide from the last, an arpeggio. Where it does
+    /// not, FM gives every key an instrument of its own ([`crate::fm_lanes`]).
+    fn keys_meet(&self) -> bool {
+        true
+    }
     /// Whether the voices freeze while Enable is off (not rendered, not advanced) and resume when it is back on:
     /// Slicer, 3x Osc and SoundFont Player. The default, false, resets the instrument at once on the On→Off edge:
     /// MiniSynth, GMSynth, DW Sampler, Transistor Bass and SuperSaw.
@@ -110,6 +115,10 @@ impl Instrument for MiniSynth {
 
     fn set_slide(&mut self, pitch: f32, pan: f32, velocity: f32) {
         MiniSynth::slide(self, pitch, pan, velocity);
+    }
+
+    fn keys_meet(&self) -> bool {
+        !self.is_poly()
     }
 }
 

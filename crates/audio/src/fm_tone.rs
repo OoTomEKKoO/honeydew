@@ -5,21 +5,33 @@
 //! Real time: its voices are part of it, nothing is allocated.
 
 use std::f32::consts::TAU;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use crate::ProcessContext;
 use crate::fm_mod::{self, FmLink, Modulator};
 use crate::instrument::Instrument;
+use crate::wavetable::{FRAME_LEN, FRAME_RMS, FrameTable, LEVELS};
 use crate::wavetable_osc::MAX_VOICES;
 
 pub const WAVES: [&str; 8] = [
     "SINE", "TRIANGLE", "SAW", "SQUARE", "PULSE", "ORGAN", "FORMANT", "NOISE",
 ];
 
-/// Its pitch against the key's.
-pub const RATIOS: [(&str, f32); 16] = [
-    ("1 : 4", 0.25),
-    ("1 : 2", 0.5),
+/// Its pitch against the key's: as far down as up (owner, 29.12.).
+pub const RATIOS: [(&str, f32); 27] = [
+    ("1 : 16", 1.0 / 16.0),
+    ("1 : 13", 1.0 / 13.0),
+    ("1 : 11", 1.0 / 11.0),
+    ("1 : 9", 1.0 / 9.0),
+    ("1 : 8", 1.0 / 8.0),
+    ("1 : 7", 1.0 / 7.0),
+    ("1 : 6", 1.0 / 6.0),
+    ("1 : 5", 1.0 / 5.0),
+    ("1 : 4", 1.0 / 4.0),
+    ("2 : 7", 2.0 / 7.0),
+    ("1 : 3", 1.0 / 3.0),
+    ("1 : 2", 1.0 / 2.0),
+    ("2 : 3", 2.0 / 3.0),
     ("1 : 1", 1.0),
     ("3 : 2", 1.5),
     ("2 : 1", 2.0),
@@ -34,6 +46,11 @@ pub const RATIOS: [(&str, f32); 16] = [
     ("11 : 1", 11.0),
     ("13 : 1", 13.0),
     ("16 : 1", 16.0),
+];
+
+/// The place in [`RATIOS`] of each of the 16 there were at first, which went down to 1 : 4 only.
+pub const FIRST_RATIOS: [usize; 16] = [
+    8, 11, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26,
 ];
 
 /// The params of [`FmToneModule`]; 0 is Enable, as every module's.
@@ -109,18 +126,53 @@ pub fn fed(wave: usize, x: f32, v: f32, near: f32) -> (f32, f32) {
     (at, 1.0 / slope)
 }
 
-/// How far the corner of a saw or a square at `x` cycles, `dx` a sample, is off its band-limited one.
-fn corner(x: f32, dx: f32) -> f32 {
-    if x < dx {
-        let t = x / dx;
-        t + t - t * t - 1.0
-    } else if x > 1.0 - dx {
-        let t = (x - 1.0) / dx;
-        t * t + t + t + 1.0
-    } else {
-        0.0
+/// A wave as the engine plays it: [`wave`] with no more overtones than there is room for, read from tables made once.
+struct Pure {
+    table: FrameTable,
+    /// The table is brought to one loudness and stands around its middle: these bring back what the wave was.
+    scale: f32,
+    middle: f32,
+}
+
+impl Pure {
+    fn new(which: usize) -> Self {
+        let n = FRAME_LEN;
+        let cycle: Vec<f32> = (0..n)
+            .map(|i| wave(which, (i as f32 + 0.5) / n as f32))
+            .collect();
+        let middle = cycle.iter().sum::<f32>() / n as f32;
+        let power = cycle.iter().map(|v| (v - middle).powi(2)).sum::<f32>() / n as f32;
+        Self {
+            table: FrameTable::from_cycles(&[cycle]).expect("a whole cycle of numbers"),
+            scale: power.sqrt() / FRAME_RMS,
+            middle,
+        }
+    }
+
+    /// The wave at `x` cycles, one cycle taking `per` samples' share: nothing above `room` of half the rate it is read at.
+    fn read(&self, x: f32, per: f32, room: f32) -> f32 {
+        // Between two tables by how far the pitch is between them, so that a glide has no steps.
+        let level = ((FRAME_LEN as f32) * per / room).max(1.0).log2();
+        let level = level.min((LEVELS - 1) as f32);
+        let (first, part) = (level as usize, level.fract());
+        // Half a point on: that is where the cycle was measured.
+        let phase = ((x - 0.5 / FRAME_LEN as f32).rem_euclid(1.0) as f64 * 4_294_967_296.0) as u32;
+        // The finer of the two only where all of it fits.
+        let of = |k: usize| self.table.pair(k.min(LEVELS - 1), 0.0).read(phase);
+        let (a, b) = (of(first + 1), of(first + 2));
+        self.middle + self.scale * (a + (b - a) * part)
     }
 }
+
+/// The waves but the noise, made on the app thread by the first tone.
+fn pure() -> &'static [Pure; 7] {
+    static ALL: OnceLock<[Pure; 7]> = OnceLock::new();
+    ALL.get_or_init(|| std::array::from_fn(Pure::new))
+}
+
+/// The highest overtone of a tone, in Hz: what bends is heard as the brightness of what is bent, and one of these is as
+/// bright as a voice gets.
+const TOP_HZ: f32 = 15_000.0;
 
 #[derive(Clone, Copy)]
 struct Voice {
@@ -129,7 +181,9 @@ struct Voice {
     /// Samples since the key went up.
     after: u32,
     phase: f32,
+    /// The noise as it is, and where it goes.
     last: f32,
+    goal: f32,
     /// How far its feedback pushes it now, in cycles.
     lean: f32,
     age: u32,
@@ -141,6 +195,7 @@ const IDLE: Voice = Voice {
     after: 0,
     phase: 0.0,
     last: 0.0,
+    goal: 0.0,
     lean: 0.0,
     age: 0,
 };
@@ -163,6 +218,8 @@ pub struct FmTone {
 
 impl FmTone {
     pub fn new(sample_rate: f32) -> Self {
+        // The tables are there before the first note.
+        let _ = pure();
         Self {
             sample_rate,
             voices: [IDLE; MAX_VOICES],
@@ -177,13 +234,23 @@ impl FmTone {
         }
     }
 
-    /// Every voice's next `frames` samples into its part of `buf`, and the keys the voices play, −1 for one at rest.
-    pub(crate) fn render(&mut self, frames: usize, buf: &mut [f32]) -> [i16; MAX_VOICES] {
+    /// Every voice's next `frames` samples into its part of `buf`, `rate` values to each sample, and the keys the voices
+    /// play, −1 for one at rest. The tone is made at the higher rate, not brought up to it: what it bends takes it as it is.
+    pub(crate) fn render(
+        &mut self,
+        frames: usize,
+        rate: usize,
+        buf: &mut [f32],
+    ) -> [i16; MAX_VOICES] {
         let mut keys = [-1; MAX_VOICES];
         let last = (LAST_S * self.sample_rate) as u32;
         let tune = self.bend + self.slide + cents(self.fine) / 100.0;
+        let part = frames * rate;
+        let high = self.sample_rate * rate as f32;
+        let room = 2.0 * TOP_HZ.min(0.45 * self.sample_rate) / high;
+        let waves = pure();
         for (slot, voice) in self.voices.iter_mut().enumerate() {
-            let Some(out) = buf.get_mut(slot * frames..(slot + 1) * frames) else {
+            let Some(out) = buf.get_mut(slot * part..(slot + 1) * part) else {
                 break;
             };
             if voice.key < 0 {
@@ -198,41 +265,25 @@ impl FmTone {
             }
             keys[slot] = voice.key;
             let hz = 440.0 * ((f32::from(voice.key) - 69.0 + tune) / 12.0).exp2() * self.ratio;
-            let step = (hz / self.sample_rate).min(0.45);
+            let step = (hz / high).min(0.45);
             for v in out {
-                let dx = step;
-                let (at, fast) = fed(
-                    self.wave,
-                    voice.phase,
-                    self.feedback,
-                    voice.phase + voice.lean,
-                );
+                let near = voice.phase + voice.lean;
+                let (at, fast) = fed(self.wave, voice.phase, self.feedback, near);
                 voice.lean = at - voice.phase;
-                let x = at.rem_euclid(1.0);
-                let dx = (dx * fast).min(0.45);
-                let y = match self.wave {
-                    2 => 1.0 - 2.0 * x + corner(x, dx),
-                    3 | 4 => {
-                        let half = if self.wave == 3 { 0.5 } else { 0.25 };
-                        let low = (x + 1.0 - half).fract();
-                        wave(self.wave, x) + corner(x, dx) - corner(low, dx)
-                    }
-                    7 => {
-                        // White, held for a sixteenth of a cycle.
-                        let held = 16.0 * dx;
-                        if (x * 16.0).fract() < held.min(1.0) {
+                *v = match waves.get(self.wave) {
+                    Some(wave) => wave.read(at, step * fast, room),
+                    None => {
+                        // White, held for a sixteenth of a cycle, each step rounded to what the rate can carry.
+                        if (at.rem_euclid(1.0) * 16.0).fract() < (16.0 * step * fast).min(1.0) {
                             self.noise ^= self.noise << 13;
                             self.noise ^= self.noise >> 17;
                             self.noise ^= self.noise << 5;
-                            (self.noise >> 16) as f32 / 32_767.5 - 1.0
-                        } else {
-                            voice.last
+                            voice.goal = (self.noise >> 16) as f32 / 32_767.5 - 1.0;
                         }
+                        voice.last += (voice.goal - voice.last) * (4.0 * room).min(1.0);
+                        voice.last
                     }
-                    w => wave(w, x),
                 };
-                voice.last = y;
-                *v = y;
                 voice.phase = (voice.phase + step).fract();
             }
         }
@@ -265,12 +316,16 @@ impl Instrument for FmTone {
                 })
             })
             .unwrap_or(0);
+        let old = self.voices[slot];
+        // A key struck again while its last note is still bent: it runs on, a start would be heard as a click.
+        let on = old.key == key && old.after < (0.06 * self.sample_rate) as u32;
         self.voices[slot] = Voice {
             key,
             down: true,
             age: count,
-            ..IDLE
+            ..if on { old } else { IDLE }
         };
+        self.voices[slot].after = 0;
     }
 
     fn note_off(&mut self, key: u8) {
@@ -352,47 +407,17 @@ impl Instrument for FmToneModule {
     }
 }
 
-/// How many places over two cycles of its last note [`Toned`] shows of what it puts out.
-pub const SCOPE: usize = 384;
-
 /// An instrument that an FM source bends: it hands every key it plays on to the tone first, so that the two always sound
-/// the same notes, played live, from a clip or out of a note effect. After the instrument's own analysis come [`SCOPE`]
-/// values: two cycles of what comes out of it, each at its place in the note's cycle, so that the picture stands still.
+/// the same notes, played live, from a clip or out of a note effect.
 pub struct Toned {
     inner: Box<dyn Instrument>,
     link: Arc<FmLink>,
-    seen: Box<[f32]>,
-    before: Box<[f32]>,
-    /// Where it is in the two cycles, and how much further a sample goes.
-    at: f32,
-    step: f32,
-    sample_rate: f32,
 }
 
 impl Toned {
-    /// App thread: `inner` with the tone of `link`, for blocks of up to `max_block` frames.
-    pub fn new(
-        inner: Box<dyn Instrument>,
-        link: Arc<FmLink>,
-        sample_rate: f32,
-        max_block: usize,
-    ) -> Self {
-        let own = inner.analysis().len();
-        Self {
-            inner,
-            link,
-            seen: vec![0.0; own + SCOPE].into_boxed_slice(),
-            before: vec![0.0; max_block.max(1)].into_boxed_slice(),
-            at: 0.0,
-            step: 0.0,
-            sample_rate: sample_rate.max(1.0),
-        }
-    }
-
-    /// The scope among what a [`Toned`] shows, once a note has sounded.
-    pub fn scope(analysis: &[f32]) -> Option<&[f32]> {
-        let scope = analysis.get(analysis.len().checked_sub(SCOPE)?..)?;
-        scope.iter().any(|v| v.abs() > 1e-5).then_some(scope)
+    /// App thread: `inner` with the tone of `link`.
+    pub fn new(inner: Box<dyn Instrument>, link: Arc<FmLink>) -> Self {
+        Self { inner, link }
     }
 
     fn tone(&self, f: impl FnOnce(&mut dyn Instrument)) {
@@ -410,8 +435,6 @@ impl Instrument for Toned {
     fn note_on(&mut self, key: u8, velocity: f32, pan: f32) {
         self.tone(|tone| tone.note_on(key, velocity, pan));
         self.inner.note_on(key, velocity, pan);
-        let hz = 440.0 * ((f32::from(key) - 69.0) / 12.0).exp2();
-        self.step = 0.5 * hz / self.sample_rate;
     }
 
     fn note_off(&mut self, key: u8) {
@@ -430,29 +453,7 @@ impl Instrument for Toned {
     }
 
     fn process(&mut self, left: &mut [f32], right: &mut [f32], context: ProcessContext) {
-        let n = left.len().min(self.before.len());
-        self.before[..n].copy_from_slice(&left[..n]);
         self.inner.process(left, right, context);
-        let own = self.seen.len() - SCOPE;
-        self.seen[..own].copy_from_slice(self.inner.analysis());
-        let heard = left.iter().zip(&self.before[..n]);
-        if heard.clone().all(|(v, before)| (v - before).abs() < 1e-5) {
-            // Silent, it shows nothing.
-            return self.seen[own..].fill(0.0);
-        }
-        for (v, before) in heard {
-            let from = (self.at * SCOPE as f32) as usize % SCOPE;
-            self.at = (self.at + self.step).fract();
-            let to = (self.at * SCOPE as f32) as usize % SCOPE;
-            let mut k = from;
-            loop {
-                self.seen[own + k] = v - before;
-                if k == to || self.step >= 0.5 {
-                    break;
-                }
-                k = (k + 1) % SCOPE;
-            }
-        }
     }
 
     fn set_tempo_bpm(&mut self, bpm: f32) {
@@ -481,7 +482,7 @@ impl Instrument for Toned {
     }
 
     fn analysis(&self) -> &[f32] {
-        &self.seen
+        self.inner.analysis()
     }
 }
 
@@ -499,7 +500,7 @@ mod tests {
             tone.set_parameter(WAVE, wave as f32 / 7.0);
             tone.set_parameter(FEEDBACK, v);
             tone.note_on(57, 1.0, 0.5);
-            tone.render(960, &mut buf);
+            tone.render(960, 1, &mut buf);
             buf[..960].to_vec()
         };
         for (wave, name) in WAVES.iter().enumerate().take(7) {
@@ -529,30 +530,42 @@ mod tests {
             tone.note_on(60, 1.0, 0.5);
             let mut top = 0.0_f32;
             for _ in 0..40 {
-                let keys = tone.render(64, &mut buf);
+                let keys = tone.render(64, 1, &mut buf);
                 assert_eq!((keys[0], keys[1]), (60, -1));
                 top = buf[..64].iter().fold(top, |t, v| t.max(v.abs()));
             }
-            assert!((0.5..1.3).contains(&top), "{name}: {top}");
+            assert!((0.5..1.6).contains(&top), "{name}: {top}");
         }
         tone.note_off(60);
         (0..200).for_each(|_| {
-            tone.render(64, &mut buf);
+            tone.render(64, 1, &mut buf);
         });
-        assert_eq!(tone.render(64, &mut buf), [-1; MAX_VOICES]);
+        assert_eq!(tone.render(64, 1, &mut buf), [-1; MAX_VOICES]);
+    }
+
+    #[test]
+    fn the_ratios_go_as_far_down_as_up() {
+        for (k, (name, r)) in RATIOS.iter().enumerate() {
+            let (other, back) = RATIOS[RATIOS.len() - 1 - k];
+            assert!((r * back - 1.0).abs() < 1e-6, "{name} and {other}");
+        }
+        let first = [
+            0.25, 0.5, 1.0, 1.5, 2.0, 3.0, 3.5, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 11.0, 13.0, 16.0,
+        ];
+        assert_eq!(FIRST_RATIOS.map(|k| RATIOS[k].1), first);
     }
 
     #[test]
     fn the_ratio_is_its_pitch() {
         let mut tone = FmTone::new(48_000.0);
         // 2 : 1 of A3 is A4.
-        tone.set_parameter(RATIO, 4.0 / 15.0);
+        tone.set_parameter(RATIO, 15.0 / 26.0);
         tone.note_on(57, 1.0, 0.5);
         let mut buf = vec![0.0; MAX_VOICES * 480];
         let mut ups = 0;
         let mut last = 0.0;
         for _ in 0..100 {
-            tone.render(480, &mut buf);
+            tone.render(480, 1, &mut buf);
             for &v in &buf[..480] {
                 ups += usize::from(last <= 0.0 && v > 0.0);
                 last = v;

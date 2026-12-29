@@ -1039,7 +1039,7 @@ impl Reader {
                 b"HDMo" => {
                     let mut reader = child.reader();
                     let version = reader.u32_or(0);
-                    if (1..=3).contains(&version) {
+                    if (1..=4).contains(&version) {
                         while channel.file.mods.len() < MAX_SOURCES
                             && let Some(source) = mod_source(&mut reader, version)
                         {
@@ -1289,9 +1289,20 @@ fn mod_source(r: &mut Cursor<'_>, version: u32) -> Option<ModSource> {
             _ => {}
         }
     }
+    if version < 4 && kind == ModKind::Fm {
+        // The ratios went down to 1 : 4 only.
+        use crate::song::mods::{FM_RATIO, knob_at};
+        use honeydew_audio::fm_tone::{FIRST_RATIOS, RATIOS};
+        let was = crate::song::mods::chosen(&FIRST_RATIOS, source.params[FM_RATIO]);
+        source.params[FM_RATIO] = knob_at(was, RATIOS.len());
+    }
     source.picks[..4].copy_from_slice(&r.u32().ok()?.to_le_bytes());
     if version > 1 {
         source.picks[4..].copy_from_slice(&r.u32().ok()?.to_le_bytes());
+    }
+    if version < 4 && kind == ModKind::Fm && source.picks[crate::song::mods::SNAP] == 1 {
+        // 2x was what a new one had, and 4x is what is clean.
+        source.picks[crate::song::mods::SNAP] = 2;
     }
     source.hears = r.i32().ok().map(Some)?.filter(|&id| id != i32::MIN);
     source.beats = r.f32().ok().filter(|v| (0.25..=1024.0).contains(v))?;
@@ -1888,5 +1899,30 @@ mod mod_tests {
         assert_eq!(s.params[7..], new.params[7..], "what it did not have");
         assert_eq!(s.picks[..5], [0, 1, 1, 0, 0]);
         assert_eq!(s.at(0.5), 1.0);
+    }
+
+    /// FM's ratios of before they went as far down as up are the same ones.
+    #[test]
+    fn an_older_fm_keeps_its_ratio() {
+        use crate::song::mods::{FM_RATIO, PARAMS, chosen};
+        for (k, ratio) in [(0, 0.25), (2, 1.0), (3, 1.5), (15, 16.0)] {
+            let mut bytes: Vec<u8> = Vec::new();
+            for word in [1_u32, ModKind::Fm as u32, 1] {
+                bytes.extend(word.to_le_bytes());
+            }
+            let mut params = [0.0_f32; PARAMS];
+            params[FM_RATIO] = k as f32 / 15.0;
+            params.iter().for_each(|v| bytes.extend(v.to_le_bytes()));
+            bytes.extend([0; 8]);
+            bytes.extend(i32::MIN.to_le_bytes());
+            bytes.extend(4.0_f32.to_le_bytes());
+            bytes.extend(0_u32.to_le_bytes());
+            bytes.extend([0; 8]);
+            bytes.extend(i32::MIN.to_le_bytes());
+            bytes.extend([0; 8]);
+            let s = mod_source(&mut Cursor::new(&bytes, "test"), 3).unwrap();
+            let now = chosen(&honeydew_audio::fm_tone::RATIOS, s.params[FM_RATIO]).1;
+            assert_eq!(now, ratio);
+        }
     }
 }

@@ -1153,17 +1153,7 @@ impl ModBar {
         let now = shown(app, c, s.id);
         let bpm = app.song.tempo_bpm;
         if s.kind == ModKind::Fm {
-            let ch = &app.song.channels[c];
-            let into = crate::audio_engine::fm_carrier(ch, s);
-            let scope = into.and_then(|into| {
-                let key = honeydew_audio::device::ModuleKey {
-                    channel: c,
-                    instance_id: into,
-                };
-                let all = &app.snapshot?.module_meters;
-                fm_tone::Toned::scope(&all.iter().find(|m| m.key == key)?.analysis)
-            });
-            mod_window::fm(ui, cx, window, s, ink, scope);
+            mod_window::fm(ui, cx, window, s, ink);
             return did;
         }
         mod_window::large(ui, cx, window, (s, bpm), ink, (now, heard(s.id, c)));

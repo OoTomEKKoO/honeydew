@@ -30,21 +30,26 @@ use crate::wavetable_osc::{MAX_VOICES, envelope_seconds};
 
 /// The delay swing in seconds at an Amount × multiplier of 1 and a modulator at full scale: 1.6 cycles of a 1 kHz tone,
 /// as the Wavetable's FM gives 1.6 cycles at any pitch.
-const SWING_SECONDS: f32 = 0.0016;
+pub(crate) const SWING_SECONDS: f32 = 0.0016;
 /// The key the swing is right for, and the most it grows towards the low ones, for the MOD bar's tone. A swing that is a
-/// time gives a bass next to no FM and a high note far too much; this takes most of that back (owner, 29.12.). An FM
+/// time gives a bass next to no FM and a high note far too much; this takes most of that back ([`crate::fm_lanes`]). An FM
 /// Mod in a rack keeps the swing its songs were made with.
-const SWING_KEY: f32 = 72.0;
-const MAX_WIDE: f32 = 3.0;
+pub(crate) const SWING_KEY: f32 = 72.0;
+pub(crate) const MAX_WIDE: f32 = 3.0;
 /// The most Amount × multiplier there is (Amount 1, multiplier 8).
-const MAX_INDEX: f32 = 8.0;
+pub(crate) const MAX_INDEX: f32 = 8.0;
 /// The shortest centre delay, in samples at the base rate: room for the interpolator.
-const MIN_CENTRE: f32 = 3.0;
+pub(crate) const MIN_CENTRE: f32 = 3.0;
 /// The centre delay's glide, about 30 ms: it follows the Amount slowly, so that a turned knob bends no more than a
 /// vibrato would.
-const CENTRE_GLIDE_SECONDS: f32 = 0.03;
+pub(crate) const CENTRE_GLIDE_SECONDS: f32 = 0.03;
 /// The Amount's own glide, about 5 ms, as the Wavetable's.
-const AMOUNT_GLIDE_SECONDS: f32 = 0.005;
+pub(crate) const AMOUNT_GLIDE_SECONDS: f32 = 0.005;
+
+/// The share of its way a value goes in a sample that takes about `seconds` for all of it.
+pub(crate) fn glide(seconds: f32, rate: f32) -> f32 {
+    1.0 - (-1.0 / (seconds * rate)).exp()
+}
 
 /// One delay line with its half-band stages: a channel of the carrier's signal.
 #[derive(Clone)]
@@ -148,8 +153,7 @@ impl FmCarrier {
     ) -> Self {
         let room = max_block.max(1);
         // The largest centre delay at the highest rate, and the interpolator's margin.
-        let wide = if link.tone() { MAX_WIDE } else { 1.0 };
-        let swing = (wide * SWING_SECONDS * MAX_INDEX * sample_rate) as usize + 16;
+        let swing = (SWING_SECONDS * MAX_INDEX * sample_rate) as usize + 16;
         let len = swing * 4 + 16;
         Self {
             inner,
@@ -246,15 +250,9 @@ impl FmCarrier {
             1.0 - settings.key_track * ((f32::from(self.key) - 36.0) / 72.0).clamp(0.0, 1.0);
         let velocity_scale = 1.0 - settings.velocity * (1.0 - self.velocity);
         let target = settings.amount * settings.multiplier * velocity_scale * key_scale;
-        let amount_glide = 1.0 - (-1.0 / (AMOUNT_GLIDE_SECONDS * rate)).exp();
-        let centre_glide = 1.0 - (-1.0 / (CENTRE_GLIDE_SECONDS * rate)).exp();
-        let wide = match self.link.tone() {
-            true => ((SWING_KEY - f32::from(self.key)) / 12.0 * 0.7)
-                .exp2()
-                .clamp(0.25, MAX_WIDE),
-            false => 1.0,
-        };
-        let swing = wide * SWING_SECONDS * rate;
+        let amount_glide = glide(AMOUNT_GLIDE_SECONDS, rate);
+        let centre_glide = glide(CENTRE_GLIDE_SECONDS, rate);
+        let swing = SWING_SECONDS * rate;
         let gate = self.held != 0;
         for i in 0..n {
             self.env = if !gate {

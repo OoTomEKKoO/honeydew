@@ -505,6 +505,11 @@ impl SuperSaw {
 }
 
 impl Instrument for SuperSaw {
+    fn keys_meet(&self) -> bool {
+        let slides = (0.5 * self.params[SLIDE]).powi(2) > GLIDE_OFF_S;
+        self.on(MONO) || slides || self.arp_mode() != 0
+    }
+
     fn set_parameter(&mut self, index: usize, value: f32) {
         if index >= PARAM_COUNT || !value.is_finite() {
             return;

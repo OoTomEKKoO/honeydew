@@ -1818,6 +1818,11 @@ fn pan_gains(p: f32) -> [f32; 2] {
 }
 
 impl Instrument for GmSynth {
+    fn keys_meet(&self) -> bool {
+        // SLIDE (v29): a note starts at the last one's pitch.
+        self.params[SINGLE_VOICE] != 0.0 || self.params[29] != 0.0
+    }
+
     /// The panel's live values ([`LIVE_LFO`], [`LIVE_PHASE`], then the spectrum's bands from [`LIVE_BANDS`]).
     fn analysis(&self) -> &[f32] {
         &self.live

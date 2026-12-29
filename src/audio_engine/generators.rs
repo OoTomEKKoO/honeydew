@@ -17,6 +17,7 @@ use crate::song::{Channel, ModuleInstance, TimeSig};
 use honeydew_audio::dw_sampler::{DwSampler, DwZone};
 use honeydew_audio::dwp::Cstm;
 use honeydew_audio::fm_carrier::FmCarrier;
+use honeydew_audio::fm_lanes;
 use honeydew_audio::fm_mod::{FmLink, FmMod, FmPre, Modulator, SharedOsc};
 use honeydew_audio::fm_tone;
 use honeydew_audio::gmsynth::{self, GmSynth};
@@ -221,21 +222,29 @@ fn fm_chains(
             WAVETABLE_OSC => Some(Box::new(
                 wavetable_osc(modules[at], sample_rate, &mut hash).with_fm(link.clone()),
             )),
-            _ => instrument(
-                channel,
-                modules[at],
-                sample_rate,
-                samples,
-                time_sig,
-                &mut hash,
-            )
-            .map(|inner| {
-                Box::new(FmCarrier::new(inner, link.clone(), sample_rate, max_block))
-                    as Box<dyn Instrument>
-            }),
+            // One for every key ([`fm_lanes`]); these have one voice for all keys, or cut each other off.
+            kind => {
+                let one = matches!(kind, 19 | 33) || kind == honeydew_audio::sting::STING;
+                let all: Option<Vec<_>> = (0..if one { 1 } else { fm_lanes::LANES })
+                    .map(|_| {
+                        instrument(
+                            channel,
+                            modules[at],
+                            sample_rate,
+                            samples,
+                            time_sig,
+                            &mut hash,
+                        )
+                    })
+                    .collect();
+                all.map(|all| {
+                    Box::new(fm_lanes::FmLanes::new(all, link.clone(), sample_rate))
+                        as Box<dyn Instrument>
+                })
+            }
         };
         let Some(inner) = carrier else { continue };
-        let carrier = fm_tone::Toned::new(inner, link.clone(), sample_rate, max_block);
+        let carrier = fm_tone::Toned::new(inner, link.clone());
         let carrier = Box::new(carrier);
         used[at] = true;
         let id = crate::song::mods::instance(source.id);

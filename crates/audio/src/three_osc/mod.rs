@@ -608,6 +608,12 @@ impl ThreeOsc {
 }
 
 impl Instrument for ThreeOsc {
+    fn keys_meet(&self) -> bool {
+        [PORTAMENTO_MODE, MONOPHONIC_MODE, ARPEGGIO_DIRECTION]
+            .iter()
+            .any(|&p| self.params[p] > 0.0)
+    }
+
     fn set_parameter(&mut self, index: usize, value: f32) {
         if let Some(p) = self.params.get_mut(index) {
             *p = value;

@@ -786,6 +786,11 @@ impl MiniSynth {
         }
     }
 
+    /// Every key has a voice of its own.
+    pub(crate) fn is_poly(&self) -> bool {
+        matches!(self.mode(), Mode::Poly)
+    }
+
     /// Ignored while Enable is off. POLY takes the highest-numbered free voice, else steals the oldest-started; MONO
     /// and LEAD use voice 1. LEAD is legato while another key is held and the voice is not released.
     pub fn note_on_with_pan(&mut self, note: u8, velocity: f32, pan: f32) {

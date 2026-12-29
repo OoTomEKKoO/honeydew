@@ -151,7 +151,7 @@ impl Modulator {
         let mut keys = [-1_i16; crate::wavetable_osc::MAX_VOICES];
         match self {
             Self::Wave(osc) => return osc.render_modulator(left, right, buf, gain),
-            Self::Tone(tone) => return tone.render(left.len().min(right.len()), buf),
+            Self::Tone(tone) => return tone.render(left.len().min(right.len()), 1, buf),
             Self::Other(o) => {
                 let n = left.len().min(right.len()).min(FM_CHUNK).min(buf.len());
                 if !o.enabled || n == 0 {
@@ -176,6 +176,19 @@ impl Modulator {
             }
         }
         keys
+    }
+
+    /// The MOD bar's tone at `rate` values a sample ([`crate::fm_tone::FmTone::render`]).
+    pub(crate) fn render_tone(
+        &mut self,
+        frames: usize,
+        rate: usize,
+        buf: &mut [f32],
+    ) -> [i16; crate::wavetable_osc::MAX_VOICES] {
+        match self {
+            Self::Tone(tone) => tone.render(frames, rate, buf),
+            _ => [-1; crate::wavetable_osc::MAX_VOICES],
+        }
     }
 
     /// The modulator as a plain instrument: its voices mixed into `left` and `right`, as a rack would hear it.

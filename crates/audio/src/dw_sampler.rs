@@ -612,6 +612,10 @@ fn pan_gains(p: f32) -> (f32, f32) {
 }
 
 impl Instrument for DwSampler {
+    fn keys_meet(&self) -> bool {
+        on(self.params[MONO]) || self.params[SLIDE] > 0.0
+    }
+
     fn set_parameter(&mut self, index: usize, value: f32) {
         if index >= PARAMS || !value.is_finite() {
             return;

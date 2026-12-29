@@ -386,23 +386,14 @@ fn stages(ui: &Ui, painter: &Painter, cx: &UiCtx, field: Rect, s: &ModSource, in
     }
 }
 
-/// FM's window: the tone that bends on the left, as many of its waves as go into one of the note's; on the right two
-/// waves of what comes out. While a note sounds that is `scope`, the instrument itself; at rest it is what the tone
-/// makes of a sine, bent by the same sum the engine takes.
-pub(super) fn fm(
-    ui: &Ui,
-    cx: &UiCtx,
-    window: Rect,
-    s: &ModSource,
-    ink: Color32,
-    scope: Option<&[f32]>,
-) {
+/// FM's window: the tone that bends, and nothing else (owner, 29.12.): whole waves of it, more the higher its RATIO, as high as
+/// AMOUNT.
+pub(super) fn fm(ui: &Ui, cx: &UiCtx, window: Rect, s: &ModSource, ink: Color32) {
     let m = cx.m;
     let painter = ui
         .painter()
         .with_clip_rect(window.intersect(ui.clip_rect()));
     let all = field(cx, window);
-    // The tone alone, as the engine plays it: whole waves, as many as two of the note's take, as high as AMOUNT.
     let ratio = honeydew_audio::fm_tone::RATIOS;
     let ratio = mods::chosen(&ratio, s.params[FM_RATIO]).1;
     let waves = (2.0 * ratio).clamp(1.0, 8.0).round();
@@ -442,7 +433,6 @@ pub(super) fn fm(
         points.push(place(n, 0.5));
     }
     painter.add(gear::wire(points, 1.8 * m.t(), ink));
-    let _ = (ui, scope);
 }
 
 fn snap(s: &ModSource) -> usize {
