@@ -66,6 +66,14 @@
 //! All of that is the list the tests measure and a theme without the app's look shows. The app shows the same rows on
 //! pages by topic (`pages.rs`).
 
+#[cfg(test)]
+pub(crate) mod draft;
+fn draft_on() -> bool {
+    #[cfg(test)]
+    return draft::ON.get();
+    #[cfg(not(test))]
+    false
+}
 mod pages;
 pub(crate) use pages::{fader, rail_of};
 pub(crate) use pages::{

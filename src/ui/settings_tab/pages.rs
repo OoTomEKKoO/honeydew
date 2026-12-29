@@ -471,6 +471,10 @@ impl SettingsTab {
                 return;
             }
         }
+        #[cfg(test)]
+        if super::draft::ON.get() {
+            return super::draft::show(ui, cx, column.with_min_y(page.top()));
+        }
         let parts = self.parts(m);
         let part_h = |p: &Part| match p {
             Part::Search => m.u(FIELD + 0.1),
@@ -594,7 +598,11 @@ impl SettingsTab {
             cx,
             text,
             Align2::LEFT_CENTER,
-            topic.name,
+            if cfg!(test) && super::draft_on() {
+                "Performance"
+            } else {
+                topic.name
+            },
             13,
             ink,
         );

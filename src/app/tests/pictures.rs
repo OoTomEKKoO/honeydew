@@ -349,6 +349,18 @@ fn the_settings_are_written_as_pictures() {
     }
 }
 
+#[test]
+fn draft_performance() {
+    use crate::ui::views::MenuTab;
+    crate::ui::settings_tab::draft::ON.set(true);
+    shot("draft_performance", |r| {
+        r.app.theme.options.roomy_menus = true;
+        r.app.slots.settings_tab.show_topic(Some(0));
+        r.app
+            .navigate(Nav::Open(Overlay::MainMenu(MenuTab::Settings)));
+    });
+}
+
 /// The sample browser over a user folder with real files: its start page, a folder with its pick playing, and the same
 /// pulled up and with the phone held sideways.
 #[test]
