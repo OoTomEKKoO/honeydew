@@ -29,6 +29,14 @@ const SOFT: f32 = 192.0;
 /// The frame and the hop of each character ([`super::characters`]).
 const SIZES: [(usize, usize); 3] = [(2048, 512), (4096, 1024), (4096, 512)];
 
+/// A frame may be worked out so long before it is needed: a chord's do not come all at once.
+const AHEAD: isize = 448;
+
+/// The hop of the character `kind`.
+pub(super) fn hop(kind: usize) -> usize {
+    SIZES[kind.min(2)].1
+}
+
 type Pair = [f32; 2];
 
 fn times(a: Pair, b: Pair) -> Pair {
@@ -48,26 +56,67 @@ fn turned(by: f32) -> Pair {
     [by.cos(), by.sin()]
 }
 
-/// The turns and the order of a transform of one length, and its window.
+/// Left and right, or the two halves of complex numbers, each for itself: loops over them work on several at once.
+type Halves = [Vec<f32>; 2];
+
+/// The turns of a transform of one length, and its window.
 struct Plan {
-    turns: Vec<Pair>,
-    order: Vec<u16>,
+    /// For each pass by four, the first three powers of the turn of each of its quarters, their halves apart.
+    turns: Vec<[Vec<f32>; 6]>,
     window: Vec<f32>,
+}
+
+/// One quarter of a pass by four: `stride` numbers from each of four places, turned by `w`, one place after the other.
+#[inline]
+fn quarter(from: [[&[f32]; 4]; 2], to: [&mut [f32]; 2], w: [f32; 6]) {
+    let [[ar, br, cr, dr], [ai, bi, ci, di]] = from;
+    let n = ar.len();
+    let [re, im] = to;
+    let (y0r, re) = re.split_at_mut(n);
+    let (y1r, re) = re.split_at_mut(n);
+    let (y2r, y3r) = re.split_at_mut(n);
+    let (y0i, im) = im.split_at_mut(n);
+    let (y1i, im) = im.split_at_mut(n);
+    let (y2i, y3i) = im.split_at_mut(n);
+    // Of one length for the compiler, too.
+    let (br, cr, dr, ai) = (&br[..n], &cr[..n], &dr[..n], &ai[..n]);
+    let (bi, ci, di) = (&bi[..n], &ci[..n], &di[..n]);
+    let (y3r, y3i) = (&mut y3r[..n], &mut y3i[..n]);
+    for k in 0..n {
+        let (sr, si) = (ar[k] + cr[k], ai[k] + ci[k]);
+        let (tr, ti) = (ar[k] - cr[k], ai[k] - ci[k]);
+        let (ur, ui) = (br[k] + dr[k], bi[k] + di[k]);
+        // The second difference a quarter turn on.
+        let (vr, vi) = (di[k] - bi[k], br[k] - dr[k]);
+        (y0r[k], y0i[k]) = (sr + ur, si + ui);
+        let (r, i) = (tr - vr, ti - vi);
+        (y1r[k], y1i[k]) = (r * w[0] - i * w[1], r * w[1] + i * w[0]);
+        let (r, i) = (sr - ur, si - ui);
+        (y2r[k], y2i[k]) = (r * w[2] - i * w[3], r * w[3] + i * w[2]);
+        let (r, i) = (tr + vr, ti + vi);
+        (y3r[k], y3i[k]) = (r * w[4] - i * w[5], r * w[5] + i * w[4]);
+    }
 }
 
 impl Plan {
     fn new(n: usize) -> Self {
-        let bits = n.trailing_zeros();
-        let angle = |k: usize| -std::f64::consts::TAU * k as f64 / n as f64;
+        let turn = |k: usize, n: usize| -std::f64::consts::TAU * k as f64 / n as f64;
+        let mut turns = Vec::new();
+        let mut left = n;
+        while left >= 4 {
+            turns.push(std::array::from_fn(|k| {
+                let one = |p: usize| match k % 2 {
+                    0 => turn((k / 2 + 1) * p, left).cos() as f32,
+                    _ => turn((k / 2 + 1) * p, left).sin() as f32,
+                };
+                (0..left / 4).map(one).collect()
+            }));
+            left /= 4;
+        }
         Self {
-            turns: (0..n / 2)
-                .map(|k| [angle(k).cos() as f32, angle(k).sin() as f32])
-                .collect(),
-            order: (0..n)
-                .map(|k| (k.reverse_bits() >> (usize::BITS - bits)) as u16)
-                .collect(),
+            turns,
             window: (0..n)
-                .map(|k| (0.5 - 0.5 * angle(k).cos()) as f32)
+                .map(|k| (0.5 - 0.5 * turn(k, n).cos()) as f32)
                 .collect(),
         }
     }
@@ -77,24 +126,67 @@ impl Plan {
         PLANS[usize::from(n == LONGEST)].get_or_init(|| Self::new(n))
     }
 
-    fn run(&self, x: &mut [Pair]) {
-        let n = x.len();
-        for (k, &to) in self.order.iter().enumerate() {
-            if k < usize::from(to) {
-                x.swap(k, usize::from(to));
-            }
-        }
-        let mut half = 1;
-        while half < n {
-            let stride = n / (2 * half);
-            for part in x.chunks_exact_mut(2 * half) {
-                let (low, high) = part.split_at_mut(half);
-                for (k, (a, b)) in low.iter_mut().zip(high).enumerate() {
-                    let t = times(*b, self.turns[k * stride]);
-                    (*a, *b) = ([a[0] + t[0], a[1] + t[1]], [a[0] - t[0], a[1] - t[1]]);
+    /// Transforms the first numbers of `x` by fours, from one buffer into the other and back, so that nothing is to be
+    /// sorted and the inner loops go straight through the memory.
+    fn run(&self, x: &mut Halves, other: &mut Halves) {
+        let n = self.window.len();
+        let mut stride = 1;
+        for turns in &self.turns {
+            let [re, im] = &*x;
+            let part = n / 4;
+            let [yr, yi] = &mut *other;
+            if stride == 1 {
+                // The first pass, whose inner loops would be of one: over the turns instead.
+                let [w1r, w1i, w2r, w2i, w3r, w3i] = turns.each_ref().map(|w| &w[..part]);
+                let (ar, br, cr, dr) = (
+                    &re[..part],
+                    &re[part..2 * part],
+                    &re[2 * part..3 * part],
+                    &re[3 * part..n],
+                );
+                let (ai, bi, ci, di) = (
+                    &im[..part],
+                    &im[part..2 * part],
+                    &im[2 * part..3 * part],
+                    &im[3 * part..n],
+                );
+                let out = yr[..n].chunks_exact_mut(4).zip(yi[..n].chunks_exact_mut(4));
+                for (p, (yr, yi)) in out.enumerate() {
+                    let (sr, si) = (ar[p] + cr[p], ai[p] + ci[p]);
+                    let (tr, ti) = (ar[p] - cr[p], ai[p] - ci[p]);
+                    let (ur, ui) = (br[p] + dr[p], bi[p] + di[p]);
+                    let (vr, vi) = (di[p] - bi[p], br[p] - dr[p]);
+                    (yr[0], yi[0]) = (sr + ur, si + ui);
+                    let (r, i) = (tr - vr, ti - vi);
+                    (yr[1], yi[1]) = (r * w1r[p] - i * w1i[p], r * w1i[p] + i * w1r[p]);
+                    let (r, i) = (sr - ur, si - ui);
+                    (yr[2], yi[2]) = (r * w2r[p] - i * w2i[p], r * w2i[p] + i * w2r[p]);
+                    let (r, i) = (tr + vr, ti + vi);
+                    (yr[3], yi[3]) = (r * w3r[p] - i * w3i[p], r * w3i[p] + i * w3r[p]);
+                }
+            } else {
+                let out = (yr[..n].chunks_exact_mut(4 * stride))
+                    .zip(yi[..n].chunks_exact_mut(4 * stride));
+                for (p, (yr, yi)) in out.enumerate() {
+                    let place = |k: usize| k * part + p * stride;
+                    let from =
+                        [re, im].map(|x| std::array::from_fn(|k| &x[place(k)..place(k) + stride]));
+                    let w = turns.each_ref().map(|w| w[p]);
+                    quarter(from, [yr, yi], w);
                 }
             }
-            half *= 2;
+            std::mem::swap(x, other);
+            stride *= 4;
+        }
+        if stride < n {
+            for (x, y) in x.iter().zip(&mut *other) {
+                let (a, b) = x[..n].split_at(n / 2);
+                let (y0, y1) = y[..n].split_at_mut(n / 2);
+                for (((a, b), y0), y1) in a.iter().zip(b).zip(y0).zip(y1) {
+                    (*y0, *y1) = (a + b, a - b);
+                }
+            }
+            std::mem::swap(x, other);
         }
     }
 }
@@ -111,8 +203,10 @@ pub(super) struct Scratch {
     /// The voice that renders now may work out a frame.
     pub turn: bool,
     /// The frame at the head and the one a hop before it, left and right in one.
-    now: Vec<Pair>,
-    back: Vec<Pair>,
+    now: Halves,
+    back: Halves,
+    /// Where the transforms work.
+    work: Halves,
     /// Left and right of both, bin by bin, and what goes out.
     x: [Vec<Pair>; 2],
     b: [Vec<Pair>; 2],
@@ -128,10 +222,12 @@ pub(super) struct Scratch {
 impl Scratch {
     pub fn new() -> Self {
         let bins = || vec![[0.0; 2]; BINS];
+        let halves = || [vec![0.0; LONGEST], vec![0.0; LONGEST]];
         Self {
             turn: false,
-            now: vec![[0.0; 2]; LONGEST],
-            back: vec![[0.0; 2]; LONGEST],
+            now: halves(),
+            back: halves(),
+            work: halves(),
             x: [bins(), bins()],
             b: [bins(), bins()],
             y: [bins(), bins()],
@@ -190,7 +286,7 @@ impl Work<'_> {
             // Neighbours go together, always to the same side: a sound of its own and no noise.
             let own = ((k / 3) as f32 * 12.9898).sin() * 43_758.547;
             let own = 2.0 * (own - own.floor()) - 1.0;
-            to *= (own * self.scatter * self.scatter * 1.5).exp2();
+            to *= (own * self.scatter * self.scatter.sqrt() * 2.0).exp2();
         }
         (to + self.shift).max(1.0)
     }
@@ -250,6 +346,8 @@ pub(super) struct Stretch {
     /// Frames of the output since the middle of the last frame; none before the first.
     ago: Option<isize>,
     last_head: f64,
+    /// Frames of the output for which the note's first frame is enough by itself.
+    early: isize,
     /// Where ROBOT's note is in its turn.
     robot: f64,
 }
@@ -265,6 +363,7 @@ impl Stretch {
             due: 0,
             ago: None,
             last_head: 0.0,
+            early: 0,
             robot: 0.0,
         }
     }
@@ -275,11 +374,11 @@ impl Stretch {
         (self.at, self.due, self.ago, self.last_head) = (0, 0, None, 0.0);
     }
 
-    /// How urgently the next frame is needed; `None` while there is time.
+    /// Frames until the next frame of partials must be there; `None` while it need not be thought of.
     pub fn wants(&self) -> Option<isize> {
         match self.ago {
-            None => Some(isize::MAX),
-            Some(_) => (self.due <= 0).then_some(-self.due),
+            None => Some(isize::MIN),
+            Some(_) => (self.due <= AHEAD).then_some(self.due.max(self.early)),
         }
     }
 
@@ -297,7 +396,10 @@ impl Stretch {
         right: &mut [f32],
     ) -> bool {
         let (n, hop) = SIZES[w.kind.min(2)];
-        if self.due <= 0 && scratch.turn {
+        if self.wants().is_some() && scratch.turn {
+            if self.ago.is_none() {
+                self.early = 3 * n as isize / 8;
+            }
             // The first one stands with its middle at the note's beginning; what would be before is not heard.
             let middle = match self.ago {
                 None => 0,
@@ -321,6 +423,7 @@ impl Stretch {
             self.at = (self.at + 1) % RING;
         }
         self.due -= left.len() as isize;
+        self.early -= left.len() as isize;
         self.ago = self.ago.map(|ago| ago + left.len() as isize);
         true
     }
@@ -341,16 +444,32 @@ impl Stretch {
         let bins = n / 2 + 1;
         let level = w.source.level(w.step);
         let head = pos + w.way * w.head * middle as f64;
-        let read = |to: &mut [Pair], middle: f64| {
-            let from = middle - w.way * w.step * (n / 2) as f64;
-            for (k, (to, window)) in to.iter_mut().zip(&plan.window).enumerate() {
-                let at = part.place(from + w.way * w.step * k as f64);
+        let read = |to: &mut Halves, middle: f64| {
+            let step = w.way * w.step;
+            let from = middle - step * (n / 2) as f64;
+            let [left, right] = to;
+            let (left, right) = (&mut left[..n], &mut right[..n]);
+            // Most frames lie within the part that plays: read straight on.
+            let ends = [from, from + step * n as f64];
+            let first = if part.wrapped { part.repeats } else { None };
+            let first = first.map_or(part.lo, |(at, _)| at);
+            if ends.iter().all(|&at| at >= first && at < part.hi)
+                && w.source.straight(level, from, step, left, right)
+            {
+                for ((l, r), window) in left.iter_mut().zip(right).zip(&plan.window) {
+                    (*l, *r) = (*l * window, *r * window);
+                }
+                return;
+            }
+            let to = left.iter_mut().zip(right).zip(&plan.window);
+            for (k, ((left, right), window)) in to.enumerate() {
+                let at = part.place(from + step * k as f64);
                 let (l, r) = at.map_or((0.0, 0.0), |at| w.source.quick(level, at));
-                *to = [l * window, r * window];
+                (*left, *right) = (l * window, r * window);
             }
         };
-        read(&mut s.now[..n], head);
-        plan.run(&mut s.now[..n]);
+        read(&mut s.now, head);
+        plan.run(&mut s.now, &mut s.work);
         // A hit the head has come to since the last frame, or the note's own beginning.
         let fresh = self.ago.is_none() || {
             let (a, b) = (self.last_head.min(head), self.last_head.max(head));
@@ -360,13 +479,14 @@ impl Stretch {
         };
         self.last_head = head;
         if !fresh {
-            read(&mut s.back[..n], head - w.way * w.step * hop as f64);
-            plan.run(&mut s.back[..n]);
+            read(&mut s.back, head - w.way * w.step * hop as f64);
+            plan.run(&mut s.back, &mut s.work);
         }
         // Left and right were transformed as one: its two halves are taken apart.
-        let apart = |z: &[Pair], [l, r]: &mut [Vec<Pair>; 2]| {
+        let apart = |[re, im]: &Halves, [l, r]: &mut [Vec<Pair>; 2]| {
             for k in 0..bins {
-                let (a, b) = (z[k], z[(n - k) % n]);
+                let z = |k: usize| [re[k], im[k]];
+                let (a, b) = (z(k), z((n - k) % n));
                 l[k] = [0.5 * (a[0] + b[0]), 0.5 * (a[1] - b[1])];
                 r[k] = [0.5 * (a[1] + b[1]), 0.5 * (b[0] - a[0])];
             }
@@ -378,6 +498,10 @@ impl Stretch {
         for k in 0..bins {
             s.loud[k] = power(s.x[0][k]) + power(s.x[1][k]);
         }
+        self.robot = (self.robot + f64::from(w.hz) * hop as f64 / f64::from(w.rate)).fract();
+        if w.robot > 1e-3 {
+            self.sing(w, s, (n, hop), bins);
+        }
         self.choose(w, s, bins);
         self.recolour(w, s, bins);
         self.smear(w, s, bins, hop);
@@ -387,10 +511,6 @@ impl Stretch {
         self.turn(w, s, (n, hop), bins, fresh, rng);
         for (before, y) in self.before.iter_mut().zip(&s.y) {
             before[..bins].copy_from_slice(&y[..bins]);
-        }
-        self.robot = (self.robot + f64::from(w.hz) * hop as f64 / f64::from(w.rate)).fract();
-        if w.robot > 1e-3 {
-            self.sing(w, s, n, bins);
         }
         // What goes out, for the picture: the loudest of each band.
         let per_bin = w.rate / n as f32;
@@ -405,20 +525,22 @@ impl Stretch {
             }
         }
         // And back: left and right as one again.
-        let z = &mut s.now[..n];
+        let [re, im] = &mut s.now;
         for k in 0..bins {
             let (l, r) = (s.y[0][k], s.y[1][k]);
             // The transform runs forwards only: conjugate in, conjugate out.
-            z[k] = [l[0] - r[1], -(l[1] + r[0])];
-            z[(n - k) % n] = [l[0] + r[1], l[1] - r[0]];
+            (re[k], im[k]) = (l[0] - r[1], -(l[1] + r[0]));
+            let other = (n - k) % n;
+            (re[other], im[other]) = (l[0] + r[1], l[1] - r[0]);
         }
         for k in [0, n / 2] {
-            z[k] = [s.y[0][k][0], -s.y[1][k][0]];
+            (re[k], im[k]) = (s.y[0][k][0], -s.y[1][k][0]);
         }
-        plan.run(z);
+        plan.run(&mut s.now, &mut s.work);
+        let [re, im] = &s.now;
         let scale = 1.0 / n as f32;
         let late = self.ago.is_some() && middle < (n / 2) as isize;
-        for (k, (z, window)) in z.iter().zip(&plan.window).enumerate() {
+        for (k, ((re, im), window)) in re.iter().zip(im).zip(&plan.window).enumerate() {
             let at = middle + k as isize - (n / 2) as isize;
             if let Ok(at) = usize::try_from(at) {
                 let soft = match late {
@@ -426,8 +548,8 @@ impl Stretch {
                     false => 1.0,
                 };
                 let cell = &mut self.ring[(self.at + at) % RING];
-                cell[0] += z[0] * scale * window * soft;
-                cell[1] -= z[1] * scale * window * soft;
+                cell[0] += re * scale * window * soft;
+                cell[1] -= im * scale * window * soft;
                 cell[2] += window * window * soft;
             }
         }
@@ -437,8 +559,8 @@ impl Stretch {
     fn choose(&self, w: &Work, s: &mut Scratch, bins: usize) {
         if w.gate > 1e-3 {
             let top = s.loud[..bins].iter().fold(0.0_f32, |a, &b| a.max(b));
-            // From 70 dB under the loudest to right at it.
-            let least = top * 10.0_f32.powf(-7.0 * (1.0 - w.gate).powf(1.4));
+            // From 65 dB under the loudest to right at it.
+            let least = top * 10.0_f32.powf(-6.5 * (1.0 - w.gate).powf(1.8));
             for k in 0..bins {
                 if s.loud[k] < least {
                     s.loud[k] = 0.0;
@@ -476,9 +598,9 @@ impl Stretch {
         }
     }
 
-    /// ROBOT: the note's partials all in step, each as loud as the sound is there, in place of its own.
-    fn sing(&self, w: &Work, s: &mut Scratch, n: usize, bins: usize) {
-        use std::f32::consts::PI;
+    /// ROBOT: the note's partials all in step, each as loud as the sound is there, in place of its own. It comes before
+    /// all the others, which then work on it as on any sound.
+    fn sing(&self, w: &Work, s: &mut Scratch, (n, hop): (usize, usize), bins: usize) {
         let bin = w.rate / n as f32;
         // The colour of the sound: as wide as the note's partials are apart.
         let stays = (-bin / (0.6 * w.hz).max(1.5 * bin)).exp();
@@ -492,8 +614,8 @@ impl Stretch {
             s.colour[k] = (s.ups[k] + run).sqrt();
             run = (run + s.loud[k]) * stays;
         }
-        for y in &mut s.y {
-            y[..bins]
+        for x in s.x.iter_mut().chain(&mut s.b) {
+            x[..bins]
                 .iter_mut()
                 .for_each(|v| *v = v.map(|v| v * (1.0 - w.robot)));
         }
@@ -509,7 +631,9 @@ impl Stretch {
             w.robot * (had / (1.5 * has).max(1e-12)).sqrt() * std::f32::consts::FRAC_1_SQRT_2;
         for h in 1..=many {
             let at = h as f32 * apart;
-            let turn = TAU * ((self.robot * h as f64).fract() as f32);
+            // Now, and one hop before.
+            let was = self.robot - f64::from(w.hz) * hop as f64 / f64::from(w.rate);
+            let turns = [self.robot, was].map(|at| turned(TAU * ((at * h as f64).fract() as f32)));
             let loud = s.colour[at as usize] * even;
             let first = (at.floor() as usize).saturating_sub(1);
             for k in first..(first + 4).min(bins) {
@@ -524,11 +648,15 @@ impl Stretch {
                 } else {
                     -loud * lobe
                 };
-                let v = turned(turn).map(|v| v * sign);
-                for y in &mut s.y {
-                    y[k] = [y[k][0] + v[0], y[k][1] + v[1]];
+                for (to, turn) in [&mut s.x, &mut s.b].into_iter().zip(turns) {
+                    for x in to {
+                        x[k] = [x[k][0] + turn[0] * sign, x[k][1] + turn[1] * sign];
+                    }
                 }
             }
+        }
+        for k in 0..bins {
+            s.loud[k] = power(s.x[0][k]) + power(s.x[1][k]);
         }
     }
 
@@ -699,16 +827,28 @@ mod tests {
     fn there_and_back_is_the_same() {
         for (n, _) in SIZES {
             let plan = Plan::of(n);
-            let own: Vec<Pair> = (0..n)
-                .map(|k| [(k as f32 * 0.37).sin(), (k as f32 * 0.011).cos()])
-                .collect();
-            let mut x = own.clone();
-            plan.run(&mut x);
-            x.iter_mut().for_each(|v| v[1] = -v[1]);
-            plan.run(&mut x);
-            for (a, b) in x.iter().zip(&own) {
-                let back = [a[0] / n as f32, -a[1] / n as f32];
-                assert!((back[0] - b[0]).abs() < 1e-4 && (back[1] - b[1]).abs() < 1e-4);
+            let own: Halves = [
+                (0..n).map(|k| (k as f32 * 0.37).sin()).collect(),
+                (0..n).map(|k| (k as f32 * 0.011).cos()).collect(),
+            ];
+            let (mut x, mut work) = (own.clone(), own.clone());
+            plan.run(&mut x, &mut work);
+            // One of its numbers, worked out by hand.
+            let mut third = [0.0_f64; 2];
+            for k in 0..n {
+                let (sin, cos) = (std::f64::consts::TAU * (3 * k) as f64 / n as f64).sin_cos();
+                let (re, im) = (f64::from(own[0][k]), f64::from(own[1][k]));
+                third[0] += re * cos + im * sin;
+                third[1] += im * cos - re * sin;
+            }
+            for (x, want) in x.iter().zip(third) {
+                assert!((f64::from(x[3]) - want).abs() < 0.02, "{} {want}", x[3]);
+            }
+            x[1].iter_mut().for_each(|v| *v = -*v);
+            plan.run(&mut x, &mut work);
+            for k in 0..n {
+                let back = [x[0][k] / n as f32, -x[1][k] / n as f32];
+                assert!((back[0] - own[0][k]).abs() < 1e-4 && (back[1] - own[1][k]).abs() < 1e-4);
             }
         }
     }

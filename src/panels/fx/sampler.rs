@@ -88,6 +88,10 @@ fn knobs(base: u32, of: Dials) -> Part {
                 x if x < 9.95 => format!("{x:.1} x"),
                 x => format!("{x:.0} x"),
             }),
+            s::C_SCAN | s::G_SCAN => part.value_fn(|v| match s::scan_speed(v) {
+                0.0 => "STANDS".to_owned(),
+                x => format!("{:+.0} %", 100.0 * x),
+            }),
             s::C_UNISON => part.value_fn(|v| s::unison(v).to_string()),
             _ => part,
         }
@@ -106,16 +110,16 @@ fn own(mode: usize, form: bool) -> Dials {
             ("LEVEL", s::LEVEL),
         ],
         (s::REPITCH, true) => [
+            ("PUNCH", s::R_PUNCH),
             ("FOLD", s::R_FOLD),
             ("CRUSH", s::R_CRUSH),
             ("RING", s::R_RING),
-            ("GATE", s::R_GATE),
             ("SMEAR", s::R_SMEAR),
             ("MIX", s::R_MIX),
         ],
         (s::CYCLES, false) => [
             ("POSITION", s::C_POSITION),
-            ("SPEED", s::C_SPEED),
+            ("SCAN", s::C_SCAN),
             ("WIDTH", s::C_WIDTH),
             ("WARP", s::C_WARP),
             ("ODD / EVEN", s::C_EVEN),
@@ -138,12 +142,12 @@ fn own(mode: usize, form: bool) -> Dials {
             ("LEVEL", s::LEVEL),
         ],
         (s::SPECTRAL, true) => [
-            ("SHIFT", s::X_SHIFT),
-            ("GATE", s::X_GATE),
-            ("SCATTER", s::X_SCATTER),
             ("ROBOT", s::X_ROBOT),
+            ("THIN", s::X_GATE),
+            ("SCRAMBLE", s::X_SCATTER),
+            ("FLIP", s::X_MIRROR),
+            ("SHIFT", s::X_SHIFT),
             ("STRETCH", s::X_STRETCH),
-            ("MIRROR", s::X_MIRROR),
         ],
         (s::TEXTURE, _) => [
             ("SPEED", s::T_SPEED),
@@ -155,19 +159,19 @@ fn own(mode: usize, form: bool) -> Dials {
         ],
         (_, false) => [
             ("POSITION", s::G_POSITION),
-            ("SPEED", s::G_SPEED),
+            ("SCAN", s::G_SCAN),
             ("SIZE", s::G_SIZE),
             ("DENSITY", s::DENSITY),
             ("SPRAY", s::G_SPREAD),
             ("PITCH RND", s::G_PITCH),
         ],
         (_, true) => [
-            ("SIZE RND", s::G_SIZE_RND),
+            ("EDGE", s::G_EDGE),
+            ("TIMING", s::G_TIMING),
+            ("COLOR", s::G_COLOR),
             ("REVERSE", s::G_REVERSE),
             ("BURST", s::G_BURST),
-            ("ECHO", s::G_ECHO),
             ("STEREO", s::G_STEREO),
-            ("LEVEL", s::LEVEL),
         ],
     }
 }
@@ -239,7 +243,7 @@ const SHARED: [(usize, usize, Dials); 6] = [
         1,
         [
             ("VELOCITY", s::VELOCITY),
-            ("PUNCH", s::PUNCH),
+            ("HIT", s::PUNCH),
             ("PAN", s::PAN),
             ("GLIDE", s::GLIDE),
             ("LOOP FADE", s::LOOP_FADE),
@@ -416,6 +420,7 @@ fn pages(
         if k == SLICE && loaded && !on(&module.params, s::SLICE) {
             module.params[s::SLICE] = 1.0;
             changed.push(s::SLICE);
+            slices::at_the_hits(module);
         }
     }
     changed

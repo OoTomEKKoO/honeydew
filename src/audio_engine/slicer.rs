@@ -46,7 +46,13 @@ pub(crate) fn loop_path(module: &ModuleInstance) -> Option<ContentPath> {
 pub(crate) fn sensitivity(module: &ModuleInstance) -> f32 {
     let blob = module.file.custom_data.as_deref();
     let blob = blob.filter(|_| plays_slices(module.type_id));
-    blob.map_or(SENSITIVITY_BEFORE_CSTM, slicer_sensitivity)
+    let v = blob.map_or(SENSITIVITY_BEFORE_CSTM, slicer_sensitivity);
+    // Only the Sampler counts hits.
+    if module.type_id == TYPE_ID {
+        v.min(1.0)
+    } else {
+        v
+    }
 }
 
 /// A loop, a Sensitivity (its bits) and the slices detected there.
@@ -71,7 +77,13 @@ pub(crate) fn slices(sample: &Arc<SampleData>, sensitivity: f32) -> Arc<[usize]>
     }
     #[cfg(test)]
     DETECTS.set(DETECTS.get() + 1);
-    let slices: Arc<[usize]> = slicer::detect(sample, sensitivity).into();
+    let slices: Arc<[usize]> = match slicer::chosen_hits(sensitivity) {
+        Some(_) if sample.frames() > 0 => {
+            let onsets = onsets(sample);
+            onsets.chosen(sample, sensitivity).into()
+        }
+        _ => slicer::detect(sample, sensitivity).into(),
+    };
     let mut memo = memo();
     let mine = |(s, ..): &Sliced| s.as_ptr() == key.0;
     if memo.iter().filter(|s| mine(s)).count() >= PER_LOOP {
@@ -80,6 +92,21 @@ pub(crate) fn slices(sample: &Arc<SampleData>, sensitivity: f32) -> Arc<[usize]>
     }
     memo.push((Arc::downgrade(sample), key.1, slices.clone()));
     slices
+}
+
+/// The onsets of the last loop they were asked for: the slow part of a detect, done once while the number of hits is turned.
+fn onsets(sample: &Arc<SampleData>) -> Arc<slicer::Onsets> {
+    type Last = Option<(Weak<SampleData>, Arc<slicer::Onsets>)>;
+    static LAST: Mutex<Last> = Mutex::new(None);
+    let last = || LAST.lock().unwrap_or_else(PoisonError::into_inner);
+    let known = (last().as_ref())
+        .filter(|(of, _)| of.strong_count() > 0 && of.as_ptr() == Arc::as_ptr(sample))
+        .map(|(_, is)| is.clone());
+    known.unwrap_or_else(|| {
+        let new = Arc::new(slicer::Onsets::of(sample));
+        *last() = Some((Arc::downgrade(sample), new.clone()));
+        new
+    })
 }
 
 /// The slices [`SLICES`] already holds for `sample` at `sensitivity`, if any.

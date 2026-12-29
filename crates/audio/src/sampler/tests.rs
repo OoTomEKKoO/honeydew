@@ -644,7 +644,10 @@ fn rich() -> Arc<SampleData> {
 fn every_knob_of_the_form_pages_is_heard_and_none_breaks() {
     let of = rich();
     let pages: [(usize, &[usize]); 4] = [
-        (REPITCH, &[R_FOLD, R_CRUSH, R_RING, R_GATE, R_SMEAR]),
+        (
+            REPITCH,
+            &[R_FOLD, R_CRUSH, R_RING, R_GATE, R_SMEAR, R_PUNCH],
+        ),
         (CYCLES, &[C_WARP2, C_FM, C_FOLD, C_UNISON]),
         (
             SPECTRAL,
@@ -655,7 +658,8 @@ fn every_knob_of_the_form_pages_is_heard_and_none_breaks() {
         (
             GRAINS,
             &[
-                G_SIZE_RND, G_REVERSE, G_BURST, G_ECHO, G_STEREO, G_POSITION, G_SPEED,
+                G_SIZE_RND, G_REVERSE, G_BURST, G_ECHO, G_STEREO, G_POSITION, G_SPEED, G_EDGE,
+                G_TIMING, G_COLOR, G_SPREAD, G_PITCH, G_SIZE,
             ],
         ),
     ];
@@ -764,4 +768,253 @@ fn robot_sings_the_note() {
     };
     assert!(alike(after) > 0.6, "{}", alike(after));
     assert!(alike(after / 2) < 0.4, "{}", alike(after / 2));
+}
+
+/// ROBOT comes first: under it every other knob of SPECTRAL's page FORM still changes the sound a lot.
+#[test]
+fn robot_leaves_the_others_their_say() {
+    let of = rich();
+    let heard = |set: &[(usize, f32)]| {
+        let mut all = vec![(MODE, place(SPECTRAL, 5)), (LOOP, 0.5), (X_ROBOT, 1.0)];
+        all.extend(set);
+        let mut s = made(&of, &[], &all);
+        s.note_on(57, 1.0, 0.5);
+        run(&mut s, 48_000)
+    };
+    let plain = heard(&[]);
+    for (name, knob, v) in [
+        ("thin", X_GATE, 0.6),
+        ("scramble", X_SCATTER, 0.6),
+        ("flip", X_MIRROR, 0.6),
+        ("shift", X_SHIFT, 0.7),
+    ] {
+        let out = heard(&[(knob, v)]);
+        let off: Vec<f32> = out.iter().zip(&plain).map(|(a, b)| a - b).collect();
+        let off = rms(&off) / rms(&plain);
+        assert!(off > 0.4, "{name}: {off}");
+        assert!(peak(&out) < 2.5, "{name}: {}", peak(&out));
+    }
+}
+
+/// How much of `x` lies in the top of the band, where a step or a corner puts what a soft sound has not: its third
+/// difference, the loudest one of each millisecond.
+fn sharp(x: &[f32]) -> Vec<f32> {
+    let d: Vec<f32> = x
+        .windows(4)
+        .map(|w| (w[3] - 3.0 * w[2] + 3.0 * w[1] - w[0]).abs())
+        .collect();
+    d.chunks(48).map(peak).collect()
+}
+
+/// Every knob of each way to play is turned to and fro under a held chord of a soft sound, and nothing clicks.
+#[test]
+fn a_knob_turned_under_a_held_chord_does_not_click() {
+    // Soft: whatever is sharp in what comes out was made by the turning. A sound of its own pitch, which it changes.
+    let of = sound(96_000, |t| {
+        let a = std::f32::consts::TAU * 110.0 * t;
+        0.4 * (a.sin() + 0.4 * (1.0 - t / 2.0) * (2.0 * a).sin())
+    });
+    let of = &of;
+    let cases: [(&str, usize, &[usize]); 3] = [
+        (
+            "cycles",
+            CYCLES,
+            &[
+                C_POSITION, C_SCAN, C_WIDTH, C_WARP, C_EVEN, C_WARP2, C_FM, C_FOLD, C_UNISON,
+                C_DETUNE, C_STEREO,
+            ],
+        ),
+        (
+            "grains",
+            GRAINS,
+            &[
+                G_POSITION, G_SCAN, G_SIZE, DENSITY, G_SPREAD, G_PITCH, G_TIMING, G_COLOR,
+                G_REVERSE, G_BURST, G_STEREO,
+            ],
+        ),
+        (
+            "spectral",
+            SPECTRAL,
+            &[
+                X_SPEED, X_FORMANT, X_BEND, X_BLUR, X_NOTE, X_SHIFT, X_GATE, X_SCATTER, X_ROBOT,
+                X_STRETCH, X_MIRROR,
+            ],
+        ),
+    ];
+    let mut wrong = Vec::new();
+    for (name, way, knobs) in cases {
+        for &knob in knobs {
+            // Held at each of its places, and turned between them.
+            let play = |turns: bool, v: f32| {
+                let set = [mode(way), (LOOP, 0.5), (G_SIZE, 0.7), (DENSITY, 0.6)];
+                let mut s = made(of, &[], &set);
+                s.set_parameter(knob, v);
+                [48, 55, 60]
+                    .iter()
+                    .for_each(|&key| s.note_on(key, 0.8, 0.5));
+                run(&mut s, 9_600);
+                let mut out = Vec::new();
+                for k in 0..40 {
+                    if turns {
+                        s.set_parameter(knob, [0.0, 0.35, 1.0, 0.6][k % 4]);
+                    }
+                    out.extend(run(&mut s, 480));
+                }
+                out
+            };
+            let still = [0.0, 0.35, 0.6, 1.0]
+                .map(|v| sharp(&play(false, v)).into_iter().fold(0.0, f32::max));
+            let still = still.into_iter().fold(0.004, f32::max);
+            let moved = play(true, 0.5);
+            let most = sharp(&moved).into_iter().fold(0.0, f32::max);
+            if most > 2.0 * still || peak(&moved) > 2.5 {
+                wrong.push(format!(
+                    "{name} {knob}: {most:.3}, still {still:.3}, {}",
+                    peak(&moved)
+                ));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// A grain never reads beyond the sound: a chord over a loud end stays as soft as the sound is.
+#[test]
+fn grains_end_before_the_sound_does() {
+    // As loud at its end as anywhere.
+    let of = sound(20_000, |t| 0.5 * (std::f32::consts::TAU * 200.0 * t).sin());
+    for position in [0.0, 0.5, 1.0] {
+        let set = [
+            mode(GRAINS),
+            (LOOP, 0.5),
+            (G_SPREAD, 1.0),
+            (G_SIZE, 0.8),
+            (G_POSITION, position),
+        ];
+        let mut s = made(&of, &[], &set);
+        [60, 64, 67, 72]
+            .iter()
+            .for_each(|&key| s.note_on(key, 1.0, 0.5));
+        let out = run(&mut s, 48_000);
+        let most = sharp(&out).into_iter().fold(0.0, f32::max);
+        assert!(rms(&out) > 0.05 && most < 0.01, "{position}: {most}");
+    }
+}
+
+/// However large and dense they are, soft grains are about as loud as each other, of a tone and of noise.
+#[test]
+fn grains_keep_their_level() {
+    let mut rng = 7_u32;
+    let own: Vec<f32> = (0..96_000)
+        .map(|_| 0.5 * (2.0 * voice::random(&mut rng) - 1.0))
+        .collect();
+    let noise = sound(96_000, move |t| own[((t * RATE) as usize).min(95_999)]);
+    for (name, of) in [("tone", sine(220.0)), ("noise", noise)] {
+        let plain = rms(&of.left);
+        let mut all = Vec::new();
+        for size in [0.3, 0.6, 0.9] {
+            for density in [0.4, 0.7, 1.0] {
+                let set = [
+                    mode(GRAINS),
+                    (LOOP, 0.5),
+                    (G_SIZE, size),
+                    (DENSITY, density),
+                ];
+                let mut s = made(&of, &[], &set);
+                s.note_on(60, 1.0, 0.5);
+                let out = run(&mut s, 60_000);
+                all.push((size, density, rms(&out[12_000..]) / plain));
+            }
+        }
+        println!("> {name} {all:.2?}");
+        // The shortest, one behind the other with holes between, may be quieter.
+        assert!(
+            all.iter().all(|a| (0.35..1.8).contains(&a.2)),
+            "{name} {all:.2?}"
+        );
+    }
+}
+
+/// SCAN goes forwards, stands and goes back, in GRAINS and in CYCLES, from where POSITION is.
+#[test]
+fn scan_goes_both_ways_from_position() {
+    let of = sine(220.0);
+    for (way, scan, position) in [(GRAINS, G_SCAN, G_POSITION), (CYCLES, C_SCAN, C_POSITION)] {
+        let head = |v: f32, frames: usize| {
+            let mut s = made(&of, &[], &[mode(way), (scan, v), (position, 0.5)]);
+            s.note_on(60, 1.0, 0.5);
+            run(&mut s, frames);
+            Playing::read(s.analysis(), 0).heads[0].0
+        };
+        assert!(
+            (head(0.5, 24_000) - 0.5).abs() < 0.01,
+            "{way}: {}",
+            head(0.5, 24_000)
+        );
+        assert!(
+            (head(0.75, 24_000) - 0.75).abs() < 0.01,
+            "{way}: {}",
+            head(0.75, 24_000)
+        );
+        assert!(
+            (head(0.25, 24_000) - 0.25).abs() < 0.01,
+            "{way}: {}",
+            head(0.25, 24_000)
+        );
+    }
+    // From the very beginning backwards is from the end.
+    let mut s = made(&of, &[], &[mode(GRAINS), (G_SCAN, 0.25)]);
+    s.note_on(60, 1.0, 0.5);
+    run(&mut s, 24_000);
+    let at = Playing::read(s.analysis(), 0).heads[0].0;
+    assert!((at - 0.75).abs() < 0.01, "{at}");
+}
+
+/// What is set for a slice is heard under the key that holds it, at once and without a click.
+#[test]
+fn a_slice_is_set_under_its_key() {
+    let of = sine(220.0);
+    let mut s = made(&of, &[0, 48_000], &[(SLICE, 1.0)]);
+    s.note_on(60, 1.0, 0.5);
+    let before = run(&mut s, 4_800);
+    s.set_setting(LIVE_SLICE, 0.25);
+    let after = run(&mut s, 4_800);
+    let share = rms(&after[2_400..]) / rms(&before[2_400..]);
+    assert!((0.2..0.3).contains(&share), "{share}");
+    let most = sharp(&after).into_iter().fold(0.0, f32::max);
+    assert!(most < 0.005, "{most} {}", peak(&sharp(&before)));
+    // An octave up, and backwards.
+    s.set_setting(LIVE_SLICE + 8, 12.0);
+    let up = run(&mut s, 9_600);
+    assert!(
+        (hz(&up[2_400..]) - 440.0).abs() < 4.0,
+        "{}",
+        hz(&up[2_400..])
+    );
+    s.set_setting(LIVE_SLICE + 6, 1.0);
+    let was = Playing::read(s.analysis(), 0).heads[0].0;
+    run(&mut s, 4_800);
+    assert!(Playing::read(s.analysis(), 0).heads[0].0 < was);
+    // Muted it is still.
+    s.set_setting(LIVE_SLICE + 12, 0.0);
+    let gone = run(&mut s, 9_600);
+    assert!(peak(&gone[4_800..]) < 1e-3);
+}
+
+/// PUNCH makes what is struck stand out of what rings on.
+#[test]
+fn punch_brings_the_hits_out() {
+    let of = beats();
+    let share = |v: f32| {
+        let mut s = made(&of, &[], &[(R_PUNCH, v)]);
+        s.note_on(60, 1.0, 0.5);
+        let out = run(&mut s, 48_000);
+        peak(&out[12_000..13_000]) / rms(&out[14_400..18_000])
+    };
+    assert!(
+        share(1.0) > 2.5 * share(0.0),
+        "{} {}",
+        share(1.0),
+        share(0.0)
+    );
 }

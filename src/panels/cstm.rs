@@ -464,7 +464,7 @@ pub fn settings_from_cstm(type_id: u16, blob: &[u8]) -> Option<HashMap<u32, f32>
         .collect();
     // The Slicer's knob shows the Sensitivity the engine slices at, whole `SENS` or not.
     if type_id == 33 {
-        settings.insert(SLICER[0].n, slicer_sensitivity(blob));
+        settings.insert(SLICER[0].n, slicer_sensitivity(blob).min(1.0));
     }
     Some(settings)
 }
@@ -688,6 +688,16 @@ fn dw_midi(module: &ModuleInstance) -> [u8; 2] {
     [midi.pb_range, midi.attack_flag]
 }
 
+/// A Sensitivity as it may be: the detector's from 0 to 1, or one that names the hits
+/// (`honeydew_audio::slicer::chosen_hits`).
+fn own_sensitivity(v: f32) -> f32 {
+    use honeydew_audio::slicer as sl;
+    match v > 1.0 {
+        true if sl::chosen_hits(v).is_some() && v <= sl::sensitivity_for(usize::MAX) => v,
+        _ => v.clamp(0.0, 1.0),
+    }
+}
+
 /// A Slicer's Sensitivity from its `CSTM` `blob`: its `SENS` f32 clamped, a non-finite one 0 (as every file f32 reads);
 /// without a whole one, the engine's value before any `CSTM` is read (0.33). The engine slices at it and the panel's
 /// knob shows it.
@@ -696,7 +706,7 @@ pub(crate) fn slicer_sensitivity(blob: &[u8]) -> f32 {
     sens.map(f32::from_le_bytes)
         .map_or(SENSITIVITY_BEFORE_CSTM, |s| {
             if s.is_finite() {
-                s.clamp(0.0, 1.0)
+                own_sensitivity(s)
             } else {
                 0.0
             }
@@ -707,7 +717,7 @@ pub(crate) fn slicer_sensitivity(blob: &[u8]) -> f32 {
 pub(crate) fn with_sensitivity(blob: &[u8], v: f32) -> Option<Vec<u8>> {
     let found = find(blob, *b"SENS");
     let mut payload = effective(found.clone().map(|r| &blob[r]), &SENS_NEW);
-    payload[..4].copy_from_slice(&v.clamp(0.0, 1.0).to_le_bytes());
+    payload[..4].copy_from_slice(&own_sensitivity(v).to_le_bytes());
     match found {
         Some(r) => with_chunk(&blob[..r.start - 8], *b"SENS", &payload, &blob[r.end..]),
         None => with_chunk(&[], *b"SENS", &payload, blob),

@@ -142,13 +142,23 @@ pub const G_NOTES: usize = 97;
 pub const G_POSITION: usize = 98;
 pub const G_SPEED: usize = 99;
 pub const G_SHAPE: usize = 100;
-pub const PARAMS: usize = 101;
+/// How fast the head of CYCLES and of GRAINS goes and which way ([`scan_speed`]). Before, each had a SPEED that only went
+/// forwards; what an old song has there is still added.
+pub const C_SCAN: usize = 101;
+pub const G_SCAN: usize = 102;
+/// How hard a grain begins and ends, how evenly they come, and how differently bright they are.
+pub const G_EDGE: usize = 103;
+pub const G_TIMING: usize = 104;
+pub const G_COLOR: usize = 105;
+/// REPITCH's: what is struck stands out of what rings.
+pub const R_PUNCH: usize = 106;
+pub const PARAMS: usize = 107;
 
 /// What RING goes with: the note, notes above it, a slow one, and one that no key moves.
 pub const RINGS: [&str; 5] = ["NOTE", "FIFTH", "OCTAVE", "SLOW", "METAL"];
 /// The second WARP of CYCLES, and what each is of [`crate::wavetable_osc::warp`].
 pub const WARPS2: [&str; 7] = ["BEND", "SYNC", "PULSE", "STEPS", "VOWEL", "MIRROR", "TWIST"];
-pub const WARP2_MODES: [usize; 7] = [4, 2, 8, 7, 3, 1, 16];
+pub const WARP2_MODES: [usize; 7] = [8, 4, 16, 14, 6, 2, 32];
 /// What of the sound SPECTRAL keeps.
 pub const KEEPS: [&str; 3] = ["ALL", "TONES", "NOISE"];
 /// The notes the grains may jump to, and the shapes a grain has.
@@ -271,12 +281,31 @@ pub const DEFAULTS: [f32; PARAMS] = {
     p[X_SHIFT] = 0.5;
     p[G_STEREO] = 0.25;
     p[G_SPEED] = 0.5;
+    p[C_SCAN] = 0.625;
+    p[G_SCAN] = 0.75;
+    p[G_TIMING] = 0.3;
     p
 };
 
 /// The speed of the knob SPEED of REPITCH: a quarter to four times, its middle as it is.
 pub fn tape_speed(v: f32) -> f32 {
     (4.0 * v - 2.0).exp2()
+}
+
+/// The speed of SCAN: twice as fast backwards to twice as fast forwards, standing in its middle.
+pub fn scan_speed(v: f32) -> f32 {
+    let v = 4.0 * v - 2.0;
+    if v.abs() < 0.02 { 0.0 } else { v }
+}
+
+/// How fast the head of CYCLES goes, with the SPEED an old song has.
+pub fn cycles_speed(p: &[f32]) -> f32 {
+    (scan_speed(p[C_SCAN]) + 2.0 * (p[C_SPEED] - DEFAULTS[C_SPEED])).clamp(-2.0, 2.0)
+}
+
+/// How fast the head of GRAINS goes, with the SPEED an old song has.
+pub fn grains_speed(p: &[f32]) -> f32 {
+    (scan_speed(p[G_SCAN]) + 2.0 * (p[G_SPEED] - DEFAULTS[G_SPEED])).clamp(-2.0, 2.0)
 }
 
 /// The speed of TEXTURE: nothing to double, its middle as it is.
@@ -287,6 +316,11 @@ pub fn texture_speed(v: f32) -> f32 {
 /// The colour of SPECTRAL in semitones: an octave to either side.
 pub fn formant_semitones(v: f32) -> f32 {
     24.0 * v - 12.0
+}
+
+/// How far to either side of the head SPRAY strews the grains, as a share of the part that plays: fine at first.
+pub fn spray(v: f32) -> f32 {
+    0.5 * v * v
 }
 
 /// How many turns SYNC makes of one: 1 to 8.
@@ -567,6 +601,8 @@ pub struct Sampler {
     tempo: f32,
     live: Vec<f32>,
     smear: Smear,
+    /// Frames until the next voice may work out its partials.
+    rest: isize,
 }
 
 /// SMEAR: four rings one after another that let everything through, each a little later: a hit becomes a cloud.
@@ -677,6 +713,7 @@ impl Sampler {
             tempo: 120.0,
             live: vec![0.0; 2 + 2 * VOICES + 4 * LIVE_GRAINS + LIVE_BARS],
             smear: Smear::new(rate),
+            rest: 0,
         }
     }
 
@@ -966,7 +1003,7 @@ impl Instrument for Sampler {
                 from: from.unwrap_or(key),
                 glide: glide_seconds(self.now[GLIDE]) * self.rate,
                 velocity: velocity.clamp(0.0, 1.0),
-                pan: (pan + 0.5 * set.pan).clamp(0.0, 1.0),
+                pan: pan.clamp(0.0, 1.0),
                 lo,
                 hi,
                 reverse: self.on(REVERSE) != set.reverse,
@@ -1048,10 +1085,20 @@ impl Instrument for Sampler {
                 let (l, r) = (&mut left[at..at + n], &mut right[at..at + n]);
                 // The voices are taken out while they play: they read what the rest of it says.
                 let mut voices = std::mem::take(&mut self.voices);
+                // The one whose frame is needed first, as evenly over the time as there are voices: only what would
+                // come late does not wait.
+                self.rest -= n as isize;
                 let turn = (voices.iter().enumerate())
                     .filter_map(|(k, v)| Some((k, v.wants()?)))
-                    .max_by_key(|(_, wants)| *wants)
+                    .min_by_key(|(_, wants)| *wants)
+                    .filter(|&(_, wants)| wants <= 0 || self.rest <= 0)
                     .map(|(k, _)| k);
+                if turn.is_some() {
+                    let many = voices.iter().filter(|v| v.sounds()).count().max(1);
+                    let hop = spectral::hop(self.choice(CHARACTER, 3));
+                    let gap = (hop / (2 * many)) as isize;
+                    self.rest = (self.rest.max(-64) + gap).min(gap);
+                }
                 for (k, v) in voices.iter_mut().enumerate().filter(|(_, v)| v.sounds()) {
                     self.scratch.turn = turn == Some(k);
                     let Some(source) = self.source_of(v.zone).cloned() else {
@@ -1059,6 +1106,22 @@ impl Instrument for Sampler {
                         continue;
                     };
                     let zone = self.zones[v.zone].0;
+                    // What is set for its slice is heard at once, under the key that holds it.
+                    if let Some(k) = v.slice()
+                        && let Some((set, fx)) = self.slices.get(k).zip(self.fx.get(k))
+                    {
+                        let part =
+                            crate::slicer::bounds(&self.starts, &self.slices, source.frames, k);
+                        let ends = (part.map(|(_, _, lo, hi)| (lo as f64, hi as f64)))
+                            .filter(|(lo, hi)| hi - lo >= 1.0);
+                        v.follow(
+                            set,
+                            fx,
+                            ends,
+                            self.on(REVERSE),
+                            self.choice(ON_RELEASE, 2) == 1,
+                        );
+                    }
                     let shared = Shared {
                         p: &self.now,
                         source: &source,

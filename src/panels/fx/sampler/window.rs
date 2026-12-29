@@ -219,11 +219,10 @@ fn looped(p: &[f32]) -> bool {
     s::item(p[s::LOOP], s::LOOPS.len()) > 0
 }
 
-/// Where a voice reads that has gone to `at` when the knob POSITION stands at `by`: it goes round what plays.
-fn placed(p: &[f32], at: f64, by: f32) -> f64 {
+/// Where the knob POSITION, standing at `by`, sets the head: so far into what plays.
+fn placed(p: &[f32], by: f32) -> f64 {
     let [a, _, b] = flags(p);
-    let long = (b - a).max(1e-3);
-    a + ((at - a).max(0.0) / long + f64::from(by)).rem_euclid(1.0) * long
+    a + f64::from(by) * (b - a)
 }
 
 /// The knob POSITION of the way to play that has one.
@@ -285,8 +284,8 @@ fn speed(p: &[f32]) -> f32 {
         s::REPITCH => s::tape_speed(p[s::SPEED]),
         s::TEXTURE => s::texture_speed(p[s::T_SPEED]),
         s::SPECTRAL => s::texture_speed(p[s::X_SPEED]) / s::stretch_times(p[s::X_STRETCH]),
-        s::GRAINS => s::texture_speed(p[s::G_SPEED]),
-        _ => s::texture_speed(p[s::C_SPEED]),
+        s::GRAINS => s::grains_speed(p).abs(),
+        _ => s::cycles_speed(p).abs(),
     }
     .max(0.05)
 }
@@ -435,10 +434,8 @@ pub(super) fn show(
         Look::Turns => {
             let p = &module.params;
             let heads = playing.heads.iter();
-            let all: Vec<f32> = heads
-                .map(|h| placed(p, f64::from(h.0), p[s::C_POSITION]) as f32)
-                .collect();
-            let still = placed(p, 0.0, p[s::C_POSITION]) as f32;
+            let all: Vec<f32> = heads.map(|h| h.0).collect();
+            let still = placed(p, p[s::C_POSITION]) as f32;
             let first = all.first().copied().unwrap_or(still);
             let n = known.turns.len();
             says = match n {
@@ -680,7 +677,7 @@ fn touch(
             }
             Look::Turns => Some(Hold::Place),
             Look::Grains => {
-                let mid = placed(p, 0.0, p[s::G_POSITION]);
+                let mid = placed(p, p[s::G_POSITION]);
                 let by = spray(p);
                 let sides = [mid - by, mid + by].map(|x| (Hold::Grip(s::G_SPREAD), x));
                 let grips = [(Hold::Place, mid), sides[0], sides[1]];
@@ -729,9 +726,9 @@ fn touch(
         let [a, _, b] = flags(&module.params);
         match hold {
             Hold::Grip(s::G_SPREAD) => {
-                let mid = placed(&module.params, 0.0, module.params[s::G_POSITION]);
+                let mid = placed(&module.params, module.params[s::G_POSITION]);
                 let v = 2.0 * (share - mid).abs() / (b - a).max(1e-3);
-                set(module, s::G_SPREAD, v.min(1.0));
+                set(module, s::G_SPREAD, v.min(1.0).sqrt());
             }
             Hold::Grip(param) => {
                 // It keeps clear of its neighbours: the part never turns around.
@@ -823,7 +820,7 @@ fn touch(
 /// How far to either side SPRAY strews the grains, as a share of the sound.
 fn spray(p: &[f32]) -> f64 {
     let [a, _, b] = flags(p);
-    0.5 * f64::from(p[s::G_SPREAD]) * (b - a)
+    f64::from(s::spray(p[s::G_SPREAD])) * (b - a)
 }
 
 /// The rail over the window: the grips, and the whole sound small where the window shows something else.
@@ -856,9 +853,9 @@ fn rail(p: &Painter, cx: &UiCtx, r: Rect, look: Look, module: &ModuleInstance, s
                 grip(cut as f64 / frames, own.then_some(scene.ink));
             }
         }
-        Look::Turns => grip(placed(params, 0.0, params[s::C_POSITION]), Some(scene.ink)),
+        Look::Turns => grip(placed(params, params[s::C_POSITION]), Some(scene.ink)),
         Look::Grains => {
-            let mid = placed(params, 0.0, params[s::G_POSITION]);
+            let mid = placed(params, params[s::G_POSITION]);
             let by = spray(params);
             if by > 1e-4 {
                 grip((mid - by).max(0.0), None);
@@ -1001,14 +998,14 @@ fn lights<'a>(scene: &'a Scene, r: Rect) -> impl Fn(f32) -> f32 + use<'a> {
 
 /// GRAINS: the sound, brighter where grains may fall, and each that sounds lit in it.
 fn grains(p: &Painter, cx: &UiCtx, body: Rect, params: &[f32], scene: &Scene) {
-    let (mid, by) = (placed(params, 0.0, params[s::G_POSITION]), spray(params));
+    let (mid, by) = (placed(params, params[s::G_POSITION]), spray(params));
     let [a, _, b] = flags(params);
     let deep = gear::shade(cx, -0.45);
     let hot = gear::mix(scene.ink, Color32::WHITE, 0.75);
     let lit = lights(scene, body);
     // Gone on by themselves, they are where the head has got to.
     let on = (scene.playing.heads.iter())
-        .map(|h| placed(params, f64::from(h.0), params[s::G_POSITION]))
+        .map(|h| f64::from(h.0))
         .collect::<Vec<_>>();
     wave(p, body, &scene.values(body, cx), |t| {
         let share = scene.share(t);
@@ -1055,80 +1052,6 @@ fn turning(
     };
     let r = r.with_min_y(r.top() + cx.m.u(0.2));
     super::super::wavetable_osc::drive(p, cx, r, &wave, at, ink);
-}
-
-/// CYCLES: the turns cut out of the sound as a landscape, the first in front, each as the knobs bend it; bright the one that
-/// is heard, at its own place between them.
-#[allow(dead_code)]
-fn landscape(
-    p: &Painter,
-    cx: &UiCtx,
-    r: Rect,
-    all: &[Vec<f32>],
-    params: &[f32],
-    heard: &[f32],
-    ink: Color32,
-) {
-    const LINES: usize = 13;
-    let m = cx.m;
-    if all.is_empty() {
-        return;
-    }
-    let last = (all.len() - 1) as f32;
-    // As high as the loudest of them, whatever the sound is.
-    let peak = (all.iter().flatten())
-        .fold(0.0_f32, |a, v| a.max(v.abs()))
-        .max(1e-3);
-    // A turn between two of them, too: the bright line goes through the landscape without a jump.
-    let line = |z: f32| -> Vec<Pos2> {
-        let at = z.clamp(0.0, 1.0) * last;
-        let (low, high) = (
-            &all[at as usize],
-            &all[(at.ceil() as usize).min(all.len() - 1)],
-        );
-        let mix = at.fract();
-        let read = |x: f32| {
-            let x = x.rem_euclid(1.0) * POINTS as f32;
-            let (i, f) = (x as usize % POINTS, x.fract());
-            let of = |t: &[f32]| t[i] + (t[(i + 1) % POINTS] - t[i]) * f;
-            of(low) + (of(high) - of(low)) * mix
-        };
-        let base = r.bottom() - m.u(0.95) - z * (r.height() - m.u(2.05));
-        let (from, to) = (
-            r.left() + m.u(0.4 + 1.6 * z),
-            r.right() - m.u(2.0 - 1.6 * z),
-        );
-        (0..=168)
-            .map(|q| q as f32 / 168.0)
-            .map(|t| {
-                let v = s::picture::turn(params, &read, t) / peak;
-                pos2(
-                    from + t * (to - from),
-                    base - m.u(0.8) * v.clamp(-1.15, 1.15),
-                )
-            })
-            .collect()
-    };
-    let ground = gear::shade(cx, -0.42);
-    let white = gear::mix(ink, Color32::WHITE, 0.75);
-    let floor = |line: &[Pos2]| line.iter().fold(0.0_f32, |a, q| a.max(q.y)) + m.u(0.8);
-    let mut heard = heard.to_vec();
-    heard.sort_by(|a, b| b.total_cmp(a));
-    let mut next = heard.into_iter().peekable();
-    for k in (0..LINES).rev() {
-        let z = k as f32 / (LINES - 1) as f32;
-        // What lies behind this line is drawn before it.
-        while let Some(at) = next.next_if(|&at| at > z) {
-            p.add(gear::wire(line(at), 1.0 * m.t(), white));
-        }
-        let points = line(z);
-        area(p, &points, floor(&points).min(r.bottom()), ground);
-        let tone = ink.gamma_multiply(0.3 + 0.55 * (1.0 - z));
-        p.add(gear::wire(points, 0.6 * m.t(), tone));
-    }
-    for at in next {
-        p.add(gear::wire(line(at), 1.0 * m.t(), white));
-    }
 }
 
 /// SPECTRAL: what comes out of the voices now, by its height; the sound's own dim behind it, and alone while nothing plays.

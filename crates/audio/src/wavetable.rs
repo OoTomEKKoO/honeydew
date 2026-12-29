@@ -45,9 +45,32 @@ pub struct FramePair<'a> {
     a: &'a [f32],
     b: &'a [f32],
     mix: f32,
+    /// The first frame's number, and how many places there are between the table's ends.
+    first: usize,
+    last: usize,
 }
 
 impl FramePair<'_> {
+    /// How far between its two frames it stands.
+    pub fn mix(&self) -> f32 {
+        self.mix
+    }
+
+    /// Where `position` lies between its two frames, from 0 to 1; `None` when it lies between others.
+    pub fn place_of(&self, position: f32) -> Option<f32> {
+        let x = position.clamp(0.0, 1.0) * self.last as f32 - self.first as f32;
+        (0.0..=1.0).contains(&x).then_some(x)
+    }
+
+    /// As [`Self::read`], but `mix` of the way from its first frame to its second.
+    pub fn at(&self, phase: u32, mix: f32) -> f32 {
+        let i = (phase >> INDEX_SHIFT) as usize;
+        let frac = (phase & ((1 << INDEX_SHIFT) - 1)) as f32 * FRACTION;
+        let lerp = |t: &[f32]| t[i] + (t[i + 1] - t[i]) * frac;
+        let a = lerp(self.a);
+        a + (lerp(self.b) - a) * mix
+    }
+
     /// One sample at the 32-bit `phase` (a full turn is 2³²), linear between points and between the frames.
     pub fn read(&self, phase: u32) -> f32 {
         let i = (phase >> INDEX_SHIFT) as usize;
@@ -128,6 +151,8 @@ impl FrameTable {
             a: self.frame(first, level),
             b: self.frame(first + 1, level),
             mix: x - first as f32,
+            first,
+            last: self.frames - 1,
         }
     }
 

@@ -51,6 +51,7 @@ fn control(id: u32, widget: Widget, label: &'static str) -> Part {
         items: &[],
         column_len: None,
         disabled_items: &[],
+        offered: &[],
         groups: &[],
         tab_accents: &[],
         default: 0.0,
@@ -368,6 +369,11 @@ impl Part {
     /// Tap pickers: the items in named groups, a menu of submenus (the GM Synth's oscillator shapes).
     pub fn groups(self, groups: &'static [crate::ui::widgets::Group]) -> Self {
         self.with_leaf(|l| l.groups = groups)
+    }
+
+    /// Spinners: the only items to choose from, in this order; a song that holds another one keeps it.
+    pub fn offered(self, items: &'static [usize]) -> Self {
+        self.with_leaf(|l| l.offered = items)
     }
 
     /// Spinners and menu buttons: items that cannot be picked.

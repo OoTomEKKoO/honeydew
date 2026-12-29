@@ -153,6 +153,8 @@ pub struct Control<'a> {
     /// Spinners and menu buttons: items shown but not selectable, in the popup (dimmed) and by the spinner's
     /// chevrons (skipped).
     pub disabled_items: &'a [usize],
+    /// Spinners: the only items to choose from, in this order (empty: all of them).
+    pub offered: &'a [usize],
     /// What a long press or secondary click opens.
     pub menu: ParamMenu,
     /// Knobs and sliders bound to a parameter: the fine tune dialog supports it ([`crate::ui::fine_tune::supported`]),
@@ -231,6 +233,7 @@ impl<'a> Control<'a> {
             flat: None,
             column_len: None,
             disabled_items: &[],
+            offered: &[],
             menu: ParamMenu::Bound,
             fine_tune: false,
             ring_text: true,

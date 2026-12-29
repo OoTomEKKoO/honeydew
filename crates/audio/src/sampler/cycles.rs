@@ -9,8 +9,8 @@ use super::source::Source;
 use crate::wavetable::{FRAME_LEN, FrameTable};
 
 /// How many turns are cut, at most: one for every [`EVERY`] seconds of the sound.
-const MOST: usize = 64;
-const EVERY: f64 = 0.03;
+const MOST: usize = 128;
+const EVERY: f64 = 0.015;
 /// The pitches a turn is looked for in, in Hz.
 const LOWEST: f64 = 32.0;
 const HIGHEST: f64 = 1_000.0;
@@ -27,6 +27,10 @@ fn periods(source: &Source, n: usize) -> Vec<f64> {
     let at = |place: usize| place as f64 / n.max(1) as f64 * source.frames as f64;
     let found: Vec<Option<f64>> = (0..n)
         .map(|k| {
+            // The pitch is looked for at every other place: its colour changes quicker than a sound's pitch.
+            if k % 2 == 1 {
+                return None;
+            }
             let from = (at(k) as usize).min(source.frames.saturating_sub(2 * long + 2));
             let read = |i: usize| source.quick(level, (from + i) as f64 + 1.0).0;
             let many = long / coarse;

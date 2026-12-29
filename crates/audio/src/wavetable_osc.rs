@@ -175,29 +175,26 @@ pub fn envelope_seconds(v: f32) -> f32 {
     0.001 * 5000.0_f32.powf(v.clamp(0.0, 1.0))
 }
 
-/// The warp modes, in menu order.
+/// The warp modes a song can hold: a mode is kept as its place in this list from 0 to 1.
 ///
-/// A song keeps a mode as its place in this list from 0 to 1. The list once had nine modes; the eight later ones stand
-/// between them, so every old song still names the mode it named.
-pub const WARP_MODES: [&str; 17] = [
-    "Off",
-    "Mirror",
-    "Sync",
-    "Formant",
-    "Bend +",
-    "Bend 2x",
-    "Bend -",
-    "Steps",
-    "PWM",
-    "PWM Wide",
-    "Pinch",
-    "PM 3x",
-    "Stretch",
-    "PM 5x",
-    "Phase Mod",
-    "PM 8x",
-    "Twist",
+/// The list once had nine modes, then seventeen. Each time new ones went between those that were there, so every old song still
+/// names the mode it named. [`WARPS_OFFERED`] are the ones to choose from; the others are for the songs that use them, and a
+/// place nobody has taken yet is `Off`.
+pub const WARP_MODES: [&str; 33] = [
+    "Off", "Stutter", "Mirror", "Shuffle", "Sync", "Fold", "Formant", "Odd/Even", "Bend", "Off",
+    "Bend 2x", "Off", "Bend -", "Off", "Steps", "Off", "PWM", "Off", "PWM Wide", "Off", "Pinch",
+    "Off", "PM 3x", "Off", "Stretch", "Off", "PM 5x", "Off", "PM", "Off", "PM 8x", "Off", "Twist",
 ];
+/// The modes the card offers, in its list's order: each does something of its own (owner, 29.12.).
+pub const WARPS_OFFERED: [usize; 12] =
+    [0, 2, 4, 6, 8, 16, 14, 28, STUTTER, SHUFFLE, FOLD, ODD_EVEN];
+const STUTTER: usize = 1;
+const SHUFFLE: usize = 3;
+/// This one and [`ODD_EVEN`] bend what is read, not where: [`Late`].
+const FOLD: usize = 5;
+const ODD_EVEN: usize = 7;
+/// Where SHUFFLE takes each eighth of the cycle from. The first and the last stay, so the wave stays closed.
+const SHUFFLED: [f32; 8] = [0.0, 5.0, 3.0, 1.0, 6.0, 4.0, 2.0, 7.0];
 /// The most unison voices.
 pub const MAX_UNISON: usize = 8;
 /// The most notes at once.
@@ -304,12 +301,12 @@ pub fn warp(mode: usize, p: f32, amount: f32) -> f32 {
     let far = amount * amount * amount;
     let q = match mode {
         // Hard sync: a slave that runs 1…16 times as fast.
-        2 => p * (1.0 + amount * 7.0 + far * 8.0),
+        4 => p * (1.0 + amount * 7.0 + far * 8.0),
         // Bend: the cycle is squeezed towards its start (+) or its end (-).
-        4 => p.powf(1.0 + amount * 3.0 + far * 8.0),
-        6 => 1.0 - (1.0 - p).powf(1.0 + amount * 3.0 + far * 8.0),
+        8 => p.powf(1.0 + amount * 3.0 + far * 8.0),
+        12 => 1.0 - (1.0 - p).powf(1.0 + amount * 3.0 + far * 8.0),
         // Pulse width: the first part of the cycle plays the first half of the table, narrowed.
-        8 => {
+        16 => {
             let duty = (0.5 - 0.45 * amount - 0.035 * far).max(0.015);
             if p < duty {
                 0.5 * p / duty
@@ -319,9 +316,9 @@ pub fn warp(mode: usize, p: f32, amount: f32) -> f32 {
         }
         // Pinch: the cycle is squeezed towards both its start and its end (the middle is stretched); Stretch is the
         // opposite. Both start at 0 and end at 1, so the wave stays closed (no click at the turn of the cycle).
-        10 | 12 => {
+        20 | 24 => {
             let k = 1.0 + amount * 3.0 + far * 8.0;
-            let k = if mode == 10 { k } else { 1.0 / k };
+            let k = if mode == 20 { k } else { 1.0 / k };
             if p < 0.5 {
                 0.5 * (2.0 * p).powf(k)
             } else {
@@ -330,14 +327,14 @@ pub fn warp(mode: usize, p: f32, amount: f32) -> f32 {
         }
         // Phase Mod (one turn of a sine on the phase) and Twist (two turns): the table is read back and forth a
         // little, as FM does. The sine is 0 at both ends of the cycle, so the wave stays closed.
-        14 => p + (amount * 0.12 + far * 0.45) * (std::f32::consts::TAU * p).sin(),
-        16 => p + (amount * 0.07 + far * 0.3) * (2.0 * std::f32::consts::TAU * p).sin(),
+        28 => p + (amount * 0.12 + far * 0.45) * (std::f32::consts::TAU * p).sin(),
+        32 => p + (amount * 0.07 + far * 0.3) * (2.0 * std::f32::consts::TAU * p).sin(),
         // The same with three, five and eight turns: brighter, bell-like.
-        11 => p + (amount * 0.08 + far * 0.25) * (3.0 * std::f32::consts::TAU * p).sin(),
-        13 => p + (amount * 0.06 + far * 0.2) * (5.0 * std::f32::consts::TAU * p).sin(),
-        15 => p + (amount * 0.04 + far * 0.15) * (8.0 * std::f32::consts::TAU * p).sin(),
+        22 => p + (amount * 0.08 + far * 0.25) * (3.0 * std::f32::consts::TAU * p).sin(),
+        26 => p + (amount * 0.06 + far * 0.2) * (5.0 * std::f32::consts::TAU * p).sin(),
+        30 => p + (amount * 0.04 + far * 0.15) * (8.0 * std::f32::consts::TAU * p).sin(),
         // Mirror: the cycle is read to its end and back again, the way back growing to half of the time.
-        1 => {
+        2 => {
             let turn = 1.0 - 0.5 * amount;
             if p < turn {
                 (p / turn).min(0.999_999)
@@ -346,9 +343,9 @@ pub fn warp(mode: usize, p: f32, amount: f32) -> f32 {
             }
         }
         // Formant: the whole cycle in an ever shorter part of the time, then rest: a vowel that keeps its pitch.
-        3 => (p / (1.0 - 0.85 * amount - 0.09 * far)).min(0.999_999),
+        6 => (p / (1.0 - 0.85 * amount - 0.09 * far)).min(0.999_999),
         // Bend 2x: Bend + in either half of the cycle.
-        5 => {
+        10 => {
             let k = 1.0 + amount * 3.0 + far * 8.0;
             if p < 0.5 {
                 0.5 * (2.0 * p).powf(k)
@@ -357,12 +354,12 @@ pub fn warp(mode: usize, p: f32, amount: f32) -> f32 {
             }
         }
         // Steps: the cycle in ever fewer steps, from 256 down to 2, as an old digital synth reads it.
-        7 if amount > 0.0 => {
+        14 if amount > 0.0 => {
             let steps = 2.0_f32.powf(8.0 - 6.0 * amount - far);
             (p * steps).floor() / steps
         }
         // The pulse width the other way: the first half of the table takes ever more of the time.
-        9 => {
+        18 => {
             let duty = 0.5 + 0.45 * amount + 0.035 * far;
             if p < duty {
                 0.5 * p / duty
@@ -370,21 +367,81 @@ pub fn warp(mode: usize, p: f32, amount: f32) -> f32 {
                 0.5 + 0.5 * (p - duty) / (1.0 - duty)
             }
         }
+        // Stutter: each quarter of the cycle is said again and again in its own time, up to twelve times.
+        STUTTER => {
+            let times = 1.0 + 7.0 * amount + 4.0 * far;
+            let part = (4.0 * p).floor();
+            (part + ((4.0 * p - part) * times).fract()) / 4.0
+        }
+        // Shuffle: the eighths of the cycle leave their places for others.
+        SHUFFLE => {
+            let part = ((8.0 * p) as usize).min(7);
+            p + amount * (SHUFFLED[part] - part as f32) / 8.0
+        }
         _ => p,
     };
     q - q.floor()
 }
 
-/// A phase `p` after both warp slots of a module with `params` (the engine's own order: warp 1, then warp 2): what the
-/// card's picture reads the table at, so that it shows the wave as it sounds.
-pub fn warped_phase(params: &[f32], p: f32) -> f32 {
+/// What a warp slot does to the value read: FOLD and ODD/EVEN.
+#[derive(Clone, Copy)]
+struct Late {
+    /// How loud the odd and the even overtones are.
+    halves: [f32; 2],
+    /// How hard the wave is driven into the fold, how loud it comes back and how much of it there is.
+    fold: [f32; 3],
+}
+
+impl Late {
+    const NONE: Self = Self {
+        halves: [1.0; 2],
+        fold: [1.0, 1.0, 0.0],
+    };
+
+    fn of(mode: usize, amount: f32) -> Self {
+        match mode {
+            // Up to the middle the even overtones go, a hollow sound; then the odd ones for the even: an octave up.
+            ODD_EVEN => Self {
+                halves: [(2.0 - 2.0 * amount).min(1.0), (1.0 - 2.0 * amount).abs()],
+                ..Self::NONE
+            },
+            FOLD => {
+                let drive = 1.0 + 9.0 * amount * amount;
+                Self {
+                    fold: [drive, 0.9 * drive.powf(-0.2), (6.0 * amount).min(1.0)],
+                    ..Self::NONE
+                }
+            }
+            _ => Self::NONE,
+        }
+    }
+
+    /// The value of `read` at `p`.
+    fn read(slots: &[Self; 2], read: impl Fn(f32) -> f32, p: f32) -> f32 {
+        let halves = [0, 1].map(|k| slots[0].halves[k] * slots[1].halves[k]);
+        let mut y = read(p);
+        if halves != [1.0; 2] {
+            let other = read((p + 0.5).fract());
+            y = 0.5 * (halves[0] * (y - other) + halves[1] * (y + other));
+        }
+        for [drive, back, much] in slots.map(|s| s.fold) {
+            if much > 0.0 {
+                let folded = back * (drive * y * std::f32::consts::FRAC_PI_2).sin();
+                y += (folded - y) * much;
+            }
+        }
+        y
+    }
+}
+
+/// The value at `p` of the wave `read` after both warp slots of a module with `params`, as the engine makes it: what the
+/// card's picture shows.
+pub fn warped(params: &[f32], read: impl Fn(f32) -> f32, p: f32) -> f32 {
     let at = |index: usize| params.get(index).copied().unwrap_or(0.0);
-    let first = warp(item(at(WARP1_MODE), WARP_MODES.len()), p, at(WARP1_AMOUNT));
-    warp(
-        item(at(WARP2_MODE), WARP_MODES.len()),
-        first,
-        at(WARP2_AMOUNT),
-    )
+    let slots = [(WARP1_MODE, WARP1_AMOUNT), (WARP2_MODE, WARP2_AMOUNT)]
+        .map(|(mode, amount)| (item(at(mode), WARP_MODES.len()), at(amount)));
+    let p = slots.iter().fold(p, |p, s| warp(s.0, p, s.1));
+    Late::read(&slots.map(|(mode, amount)| Late::of(mode, amount)), read, p)
 }
 
 #[derive(Clone, Copy)]
@@ -936,6 +993,7 @@ impl WavetableOsc {
         };
         let from_sub = if self.primed { self.last_sub } else { sub };
         let ramp = 1.0 / frames.max(1) as f32;
+        let late = [mode1, mode2].iter().any(|m| [FOLD, ODD_EVEN].contains(m));
         // How much of the way to its next place a wandering pitch goes in this block.
         let wander = (frames as f32 / (DRIFT_SECONDS * self.sample_rate)).min(1.0);
         // One-pole glide of the FM amount: about 5 ms.
@@ -986,6 +1044,16 @@ impl WavetableOsc {
                     os,
                 )
             });
+            // What these modes add above the highest note there is folds back unless they are read finer than it is played.
+            let oversample = if late
+                || [mode1, mode2]
+                    .iter()
+                    .any(|m| [STUTTER, SHUFFLE].contains(m))
+            {
+                oversample.max(2)
+            } else {
+                oversample
+            };
             // Other factor than the filters' history belongs to: start them clean (no click, no stale tail).
             if voice.fm_os != oversample {
                 voice.fm_os = oversample;
@@ -1008,6 +1076,10 @@ impl WavetableOsc {
                 let base_inc = from_inc + (to_inc - from_inc) * f64::from(t);
                 let amount1 = from_amt[0] + (amt1 - from_amt[0]) * t;
                 let amount2 = from_amt[1] + (amt2 - from_amt[1]) * t;
+                let bends = match late {
+                    true => [Late::of(mode1, amount1), Late::of(mode2, amount2)],
+                    false => [Late::NONE; 2],
+                };
                 voice.position += position_step * (pos - voice.position);
                 let pair = table.pair(table_level, voice.position);
                 voice.env = if !voice.gate {
@@ -1097,18 +1169,24 @@ impl WavetableOsc {
                         p -= p.floor();
                         p = warp(mode1, p, amount1);
                         p = warp(mode2, p, amount2);
-                        let at = (f64::from(p.min(0.999_999)) * 4_294_967_296.0) as u32;
+                        let place = |p: f32| (f64::from(p.min(0.999_999)) * 4_294_967_296.0) as u32;
                         // Where the tone drives the reading faster than the rate can carry, the wave has fewer overtones:
                         // what would come out above it folds back as notes nobody played.
                         let over = way.abs() * top_harmonic;
                         if over <= 1.0 {
-                            return pair.read(at);
+                            return match late {
+                                true => Late::read(&bends, |p| pair.read(place(p)), p),
+                                false => pair.read(place(p)),
+                            };
                         }
                         let level = table_level as f32 + over.log2();
                         let level = level.min((crate::wavetable::LEVELS - 1) as f32);
-                        let of = |k: usize| table.pair(k, voice.position).read(at);
-                        let (a, b) = (of(level as usize), of(level as usize + 1));
-                        a + (b - a) * level.fract()
+                        let pairs = [0, 1].map(|k| table.pair(level as usize + k, voice.position));
+                        let both = |p: f32| {
+                            let [a, b] = pairs.map(|pair| pair.read(place(p)));
+                            a + (b - a) * level.fract()
+                        };
+                        Late::read(&bends, both, p)
                     };
                     let gl = from_l[u] + (gain_l[u] - from_l[u]) * t;
                     let gr = from_r[u] + (gain_r[u] - from_r[u]) * t;
@@ -1312,23 +1390,25 @@ mod voice_tests {
     #[test]
     fn old_songs_name_the_warp_they_named_and_every_warp_starts_as_none() {
         let old = [
-            "Off",
-            "Sync",
-            "Bend +",
-            "Bend -",
-            "PWM",
-            "Pinch",
-            "Stretch",
-            "Phase Mod",
-            "Twist",
+            "Off", "Sync", "Bend", "Bend -", "PWM", "Pinch", "Stretch", "PM", "Twist",
         ];
         for (k, name) in old.iter().enumerate() {
             assert_eq!(WARP_MODES[item(k as f32 / 8.0, WARP_MODES.len())], *name);
         }
+        // The list of seventeen, by the numbers it had.
+        for (k, name) in [(1, "Mirror"), (3, "Formant"), (7, "Steps"), (15, "PM 8x")] {
+            assert_eq!(WARP_MODES[item(k as f32 / 16.0, WARP_MODES.len())], name);
+        }
+        let mut offered: Vec<&str> = WARPS_OFFERED.map(|k| WARP_MODES[k]).to_vec();
+        offered.sort_unstable();
+        offered.dedup();
+        assert_eq!(offered.len(), 12);
         for mode in 0..WARP_MODES.len() {
             for k in 0..100 {
                 let p = k as f32 / 100.0;
                 assert!((warp(mode, p, 0.0) - p).abs() < 1e-4, "{mode} {p}");
+                let none = [Late::of(mode, 0.0), Late::NONE];
+                assert!((Late::read(&none, |p| p, p) - p).abs() < 1e-6, "{mode} {p}");
                 assert!((0.0..1.0).contains(&warp(mode, p, 1.0)), "{mode} {p}");
             }
         }

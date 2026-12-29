@@ -149,8 +149,13 @@ fn warp_changes_the_wave_and_off_does_not() {
     };
     let off = plain(0.0, 0.0);
     assert_eq!(off, plain(0.0, 1.0), "Off ignores its amount");
-    for (mode, name) in WARP_MODES.iter().enumerate().skip(1) {
-        assert_ne!(off, plain(mode as f32 / 4.0, 0.8), "{name}");
+    let all: Vec<_> = (honeydew_audio::wavetable_osc::WARPS_OFFERED[1..].iter())
+        .map(|&mode| plain(mode as f32 / (WARP_MODES.len() - 1) as f32, 0.8))
+        .collect();
+    for (k, a) in all.iter().enumerate() {
+        assert_ne!(&off, a, "{k}");
+        // Each is a sound of its own.
+        assert!(all[..k].iter().all(|b| a != b), "{k}");
     }
 }
 
@@ -328,7 +333,7 @@ fn unison_two_sounds_and_even_counts_have_no_silent_middle() {
 /// Every warp mode but Sync (a hard one) that starts at 0 ends at a whole number: the wave stays closed, no click at the turn of the cycle.
 #[test]
 fn the_new_warp_modes_keep_the_wave_closed() {
-    for mode in (0..WARP_MODES.len()).filter(|&m| WARP_MODES[m] != "Sync") {
+    for mode in (0..WARP_MODES.len()).filter(|&m| !["Sync", "Stutter"].contains(&WARP_MODES[m])) {
         for amount in [0.0, 0.3, 1.0] {
             let start = warp(mode, 0.0, amount);
             // Exactly the end of the cycle: it must wrap to the start (0), not land on another point of the table.

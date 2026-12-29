@@ -71,7 +71,10 @@ const HIGH: Band = Band {
 pub fn detect(sample: &SampleData, sensitivity: f32) -> Vec<usize> {
     let frames = sample.frames();
     let mut starts = if sensitivity > 0.0 {
-        onsets(sample, f64::from(sensitivity))
+        match chosen_hits(sensitivity) {
+            Some(_) => return Onsets::of(sample).chosen(sample, sensitivity),
+            None => onsets(sample, f64::from(sensitivity)),
+        }
     } else {
         let mut cues: Vec<usize> = sample.meta.cues.iter().map(|&cue| cue as usize).collect();
         cues.retain(|&cue| cue < frames);
@@ -85,6 +88,25 @@ pub fn detect(sample: &SampleData, sensitivity: f32) -> Vec<usize> {
         starts.push(0);
     }
     starts
+}
+
+/// The Sensitivity that stands for the hits that stand out by themselves.
+pub const CLEAR_HITS: f32 = 1.5;
+/// The Sensitivities from here on stand for a number of slices, one more each: 2 is one slice, 9 are eight.
+pub const HITS_FROM: f32 = 2.0;
+
+/// The Sensitivity that cuts at the hits that stand out most, into `slices` parts.
+pub fn sensitivity_for(slices: usize) -> f32 {
+    HITS_FROM + (slices.clamp(1, MAX_SLICES) - 1) as f32
+}
+
+/// What a Sensitivity beyond the detector's own (0 … 1) says: 0 for [`CLEAR_HITS`], or the number of slices.
+pub fn chosen_hits(sensitivity: f32) -> Option<usize> {
+    match sensitivity {
+        v if v >= HITS_FROM => Some(1 + (v - HITS_FROM).round() as usize),
+        v if v > 1.0 => Some(0),
+        _ => None,
+    }
 }
 
 fn onsets(sample: &SampleData, sensitivity: f64) -> Vec<usize> {
@@ -173,6 +195,24 @@ impl Onsets {
             .filter(|&(_, r)| amount >= 1.0 || r >= floor - 1e-9)
             .map(|(s, _)| s)
             .collect()
+    }
+
+    /// The slices a Sensitivity over 1 stands for ([`chosen_hits`]): the first begins with the sample.
+    pub fn chosen(&self, sample: &SampleData, sensitivity: f32) -> Vec<usize> {
+        let mut starts = match chosen_hits(sensitivity) {
+            Some(n) if n > 0 => self.strongest(sample, n - 1),
+            _ => self.clear(sample, 0.6, MAX_SLICES),
+        };
+        // Whatever is before the first hit belongs to it.
+        if starts
+            .first()
+            .is_none_or(|&s| s > sample.sample_rate as usize / 200)
+            && sample.frames() > 0
+        {
+            starts.insert(0, 0);
+        }
+        starts.truncate(MAX_SLICES);
+        starts
     }
 
     /// The start frames of the `count` hits that stand out most, in time order; one at the very start is always there and
@@ -1088,6 +1128,35 @@ fn lerp(x: &[f32], pos: f64) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Each number more is one slice more, the hits that stand out most first; quiet ones do not come by themselves.
+    #[test]
+    fn a_number_of_hits_is_that_many_slices() {
+        // Eight hits, every other one much quieter.
+        let left: Vec<f32> = (0..96_000)
+            .map(|n| {
+                let (k, t) = (n / 12_000, (n % 12_000) as f32 / 48_000.0);
+                let loud = if k % 2 == 0 { 0.8 } else { 0.1 };
+                loud * (-t * 30.0).exp() * (t * 5_000.0).sin()
+            })
+            .collect();
+        let sample = SampleData {
+            sample_rate: 48_000,
+            left: left.into(),
+            ..Default::default()
+        };
+        for n in 1..=8 {
+            let starts = detect(&sample, sensitivity_for(n));
+            assert_eq!((starts.len(), starts[0] < 240), (n, true), "{starts:?}");
+        }
+        let loud = detect(&sample, CLEAR_HITS);
+        assert_eq!(loud.len(), 4, "{loud:?}");
+        assert!(
+            loud.iter().all(|s| (s + 1_000) % 24_000 < 2_000),
+            "{loud:?}"
+        );
+        assert_eq!(chosen_hits(0.8), None);
+    }
 
     #[test]
     fn the_fft_matches_a_dft() {

@@ -20,6 +20,15 @@ const fn sides(name: &'static str, span: f64, unit: &'static str) -> P {
     P::cont(name, 0.5, Display::linear(-span, span, 0, unit)).with_reset(0.5)
 }
 
+/// The way of the head: backwards, standing in the middle, forwards.
+const fn scan(name: &'static str, which: usize) -> P {
+    P::cont(
+        name,
+        s::DEFAULTS[which],
+        Display::linear(-200.0, 200.0, 0, " %"),
+    )
+}
+
 const fn time(name: &'static str, which: usize) -> P {
     P::cont(
         name,
@@ -130,11 +139,11 @@ static PARAM_SPECS: [P; s::PARAMS] = {
     p[s::C_STEREO] = percent("Cycle Stereo", s::C_STEREO);
     p[s::C_WARP2_KIND] = choice("Warp 2 Mode", s::C_WARP2_KIND, &s::WARPS2);
     p[s::X_SHIFT] = sides("Shift", 100.0, "");
-    p[s::X_GATE] = percent("Spectral Gate", s::X_GATE);
-    p[s::X_SCATTER] = percent("Spectral Scatter", s::X_SCATTER);
+    p[s::X_GATE] = percent("Thin", s::X_GATE);
+    p[s::X_SCATTER] = percent("Scramble", s::X_SCATTER);
     p[s::X_ROBOT] = percent("Robot", s::X_ROBOT);
     p[s::X_STRETCH] = P::cont("Stretch", 0.0, Display::exp(1.0, 100.0, 0, " x"));
-    p[s::X_MIRROR] = percent("Mirror", s::X_MIRROR);
+    p[s::X_MIRROR] = percent("Flip", s::X_MIRROR);
     p[s::X_KEEP] = choice("Keep", s::X_KEEP, &s::KEEPS);
     p[s::G_SIZE_RND] = percent("Size Random", s::G_SIZE_RND);
     p[s::G_BURST] = percent("Burst", s::G_BURST);
@@ -145,6 +154,12 @@ static PARAM_SPECS: [P; s::PARAMS] = {
     p[s::G_SPEED] =
         P::cont("Grain Speed", 0.5, Display::linear(0.0, 200.0, 0, " %")).with_reset(0.5);
     p[s::G_SHAPE] = choice("Grain Shape", s::G_SHAPE, &s::SHAPES);
+    p[s::C_SCAN] = scan("Cycle Scan", s::C_SCAN);
+    p[s::G_SCAN] = scan("Grain Scan", s::G_SCAN);
+    p[s::G_EDGE] = percent("Grain Edge", s::G_EDGE);
+    p[s::G_TIMING] = percent("Grain Timing", s::G_TIMING);
+    p[s::G_COLOR] = percent("Grain Color", s::G_COLOR);
+    p[s::R_PUNCH] = percent("Form Punch", s::R_PUNCH);
     p
 };
 

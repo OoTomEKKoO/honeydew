@@ -5,7 +5,7 @@ use super::spectral::{Part, Scratch, Stretch, Work};
 use super::*;
 use crate::filter_models::{self, Run, Setup};
 use crate::slicer::s_curve;
-use crate::wavetable::FrameTable;
+use crate::wavetable::{FramePair, FrameTable};
 
 /// The grains a voice has, and the most of all voices together.
 const GRAINS_EACH: usize = 24;
@@ -97,6 +97,13 @@ struct Grain {
     gains: [f32; 2],
     level: usize,
     pitch: f32,
+    /// Frames until it begins.
+    waits: u32,
+    /// It falls ([`SHAPES`]: PLUCK) or rises (SWELL) as a struck string does, and not evenly.
+    steep: bool,
+    /// COLOR: how much of the top (below 0) or of the bottom (above) is taken, and what the filter remembers.
+    colour: f32,
+    lows: [[f32; 2]; 2],
 }
 
 pub(super) fn smooth(t: f32) -> f32 {
@@ -107,7 +114,19 @@ pub(super) fn smooth(t: f32) -> f32 {
 impl Grain {
     fn window(&self, age: f32) -> f32 {
         let t = age / self.long as f32;
-        smooth(t / self.edges[0]) * smooth((1.0 - t) / self.edges[1])
+        let w = smooth(t / self.edges[0]) * smooth((1.0 - t) / self.edges[1]);
+        if self.steep { w * w * w } else { w }
+    }
+
+    /// COLOR's filter over the side `c`: two poles, from the top or from the bottom.
+    fn coloured(&mut self, c: usize, x: f32) -> f32 {
+        let k = self.colour.abs();
+        let mut y = x;
+        for low in &mut self.lows[c] {
+            *low += (y - *low) * k;
+            y = if self.colour < 0.0 { *low } else { y - *low };
+        }
+        y
     }
 }
 
@@ -158,6 +177,91 @@ struct Side {
     /// The frame an old machine holds, and the one CRUSH does.
     old: f32,
     crushed: f32,
+}
+
+/// How CYCLES reads its turns, as the knobs stand.
+#[derive(Clone, Copy, PartialEq)]
+struct Turning {
+    /// PURE, SYNC or neither, and how much of it.
+    kind: usize,
+    warp: f32,
+    /// WARP 2, as [`crate::wavetable_osc::warp`] knows it.
+    kind2: usize,
+    warp2: f32,
+    level: usize,
+    /// How loud the odd and the even partials are.
+    odd: f32,
+    even: f32,
+}
+
+/// And what of it glides from one piece to the next.
+#[derive(Clone, Copy)]
+struct Levels {
+    /// The places in the sound: of the middle and to either side.
+    at: [f32; 3],
+    middle: f32,
+    sides: f32,
+    /// UNISON's voices, left and right.
+    more: [[f32; 2]; 6],
+    /// How deep the FM goes, how far FOLD and the character FOLD turn it up, and how much of each is heard.
+    deep: f32,
+    folds: [[f32; 2]; 2],
+    gain: f32,
+}
+
+impl Levels {
+    /// `t` of the way to `to`.
+    fn towards(&self, to: &Self, t: f32) -> Self {
+        let mix = |a: f32, b: f32| a + (b - a) * t;
+        let two = |a: [f32; 2], b: [f32; 2]| [mix(a[0], b[0]), mix(a[1], b[1])];
+        Self {
+            at: std::array::from_fn(|k| mix(self.at[k], to.at[k])),
+            middle: mix(self.middle, to.middle),
+            sides: mix(self.sides, to.sides),
+            more: std::array::from_fn(|k| two(self.more[k], to.more[k])),
+            deep: mix(self.deep, to.deep),
+            folds: [
+                two(self.folds[0], to.folds[0]),
+                two(self.folds[1], to.folds[1]),
+            ],
+            gain: mix(self.gain, to.gain),
+        }
+    }
+}
+
+impl Turning {
+    /// The wave at `phase`, `mix` of the way from the pair's first turn to its second.
+    fn read(&self, pair: &FramePair, phase: f64, mix: f32) -> f32 {
+        let read = |x: f32| {
+            let at = |x: f32| pair.at((x.rem_euclid(1.0) * 4_294_967_296.0) as u32, mix);
+            let a = at(x);
+            if self.odd == 1.0 && self.even == 1.0 {
+                return a;
+            }
+            let b = at(x + 0.5);
+            0.5 * (self.odd * (a - b) + self.even * (a + b))
+        };
+        let x = match self.warp2 > 1e-3 {
+            true => {
+                crate::wavetable_osc::warp(self.kind2, phase.rem_euclid(1.0) as f32, self.warp2)
+            }
+            false => phase.rem_euclid(1.0) as f32,
+        };
+        match self.kind {
+            0 => read(bent_phase(x, self.warp)),
+            1 if self.warp > 1e-3 => {
+                let ratio = sync_turns(self.warp);
+                // Its last part runs over into its beginning: begun again without a step.
+                let over = smooth((x - 0.8) / 0.2);
+                let a = read(x * ratio) * (1.0 - over);
+                match over > 0.0 {
+                    true => a + read((x - 1.0) * ratio) * over,
+                    false => a,
+                }
+            }
+            _ => read(x),
+        }
+    }
 }
 
 pub(super) struct Voice {
@@ -224,6 +328,13 @@ pub(super) struct Voice {
     /// How many grains came, and of a burst how many are left.
     grains_made: usize,
     burst: u32,
+    /// Where POSITION puts the head beside the way it has gone, in frames; the head has not been set there yet.
+    offset: f64,
+    fresh: bool,
+    /// How CYCLES read its turns at the end of the last piece.
+    turned: Option<(Turning, Levels)>,
+    /// PUNCH: how loud it is, followed quickly and slowly.
+    struck: [f32; 2],
 }
 
 impl Voice {
@@ -280,6 +391,10 @@ impl Voice {
             past: [(0.0, 0.0); 8],
             grains_made: 0,
             burst: 0,
+            offset: 0.0,
+            fresh: true,
+            turned: None,
+            struck: [0.0; 2],
         }
     }
 
@@ -296,6 +411,8 @@ impl Voice {
         (self.held, self.held_phase) = ([0.0; 2], 1.0);
         self.folds = [Shape::default(); 2];
         (self.grains_made, self.burst) = (0, 0);
+        (self.offset, self.fresh, self.turned) = (0.0, true, None);
+        self.struck = [0.0; 2];
         self.last = [0.0; 2];
         self.stage = Stage::Attack;
         (self.env, self.time, self.stage_time) = (0.0, 0.0, 0.0);
@@ -319,6 +436,65 @@ impl Voice {
         self.filter.iter_mut().for_each(Run::reset);
         self.slice_filter.iter_mut().for_each(Run::reset);
         self.gains = None;
+    }
+
+    pub fn slice(&self) -> Option<usize> {
+        self.slice
+    }
+
+    /// Takes over what is set for its slice by now. `ends` is the part of the sound it is by its trims; `reverse` and
+    /// `rings` are the module's own.
+    pub fn follow(
+        &mut self,
+        set: &SliceSettings,
+        fx: &SliceFx,
+        ends: Option<(f64, f64)>,
+        reverse: bool,
+        rings: bool,
+    ) {
+        // About 3 ms to a new value: no step.
+        let near = |now: f32, to: f32| match (to - now).abs() < 1e-3 {
+            true => to,
+            false => now + (to - now) * 0.2,
+        };
+        self.set = SliceSettings {
+            fade_in: near(self.set.fade_in, set.fade_in),
+            fade_out: near(self.set.fade_out, set.fade_out),
+            gain: near(self.set.gain, set.gain),
+            pan: near(self.set.pan, set.pan),
+            ..*set
+        };
+        self.fx = SliceFx {
+            filter: near(self.fx.filter, fx.filter),
+            ..*fx
+        };
+        if let Some((lo, hi)) = ends {
+            let near = |now: f64, to: f64| match (to - now).abs() < 32.0 {
+                true => to,
+                false => now + (to - now) * 0.2,
+            };
+            (self.lo, self.hi) = (near(self.lo, lo), near(self.hi, hi));
+        }
+        self.rings = match set.mode {
+            SliceMode::Global => rings,
+            mode => mode == SliceMode::OneShot,
+        };
+        self.again = set.mode == SliceMode::Loop;
+        let way = if reverse != set.reverse { -1.0 } else { 1.0 };
+        if way != self.way {
+            self.way = way;
+            // The other way from where it is.
+            self.gone = match way > 0.0 {
+                true => self.pos - self.lo,
+                false => self.hi - self.pos,
+            }
+            .max(0.0);
+        }
+        let part = (self.hi - self.lo) / f64::from(self.fx.roll.max(1));
+        self.turn = (self.gone / part.max(1.0)) as u32;
+        if fx.chance <= 0.0 {
+            self.cut();
+        }
     }
 
     pub fn sounds(&self) -> bool {
@@ -357,7 +533,7 @@ impl Voice {
     }
 
     pub fn place(&self) -> f64 {
-        self.pos.clamp(self.lo, self.hi)
+        (self.pos + self.offset).clamp(self.lo, self.hi)
     }
 
     pub fn level(&self) -> f32 {
@@ -376,13 +552,13 @@ impl Voice {
         }
     }
 
-    /// Adds the voice to `left` and `right`, at most [`PIECE`] frames.
     /// How urgently it needs a turn at the partials ([`Stretch::wants`]).
     pub fn wants(&self) -> Option<isize> {
         let stretch = self.stretch.as_ref()?;
         self.sounds().then(|| stretch.wants()).flatten()
     }
 
+    /// Adds the voice to `left` and `right`, at most [`PIECE`] frames.
     pub fn render(
         &mut self,
         s: &Shared,
@@ -414,8 +590,9 @@ impl Voice {
         let in_grains =
             !spectral && turns.is_none() && (matches!(mode, TEXTURE | GRAINS | SPECTRAL) || frozen);
         if let Some(turns) = turns {
-            let speed = if frozen { 0.0 } else { 2.0 * p[C_SPEED] };
+            let speed = if frozen { 0.0 } else { cycles_speed(p) };
             let head = base * f64::from(speed * s.beat_speed);
+            self.stand(p[C_POSITION], head);
             self.turns(s, turns, hz, head, &mut l[..n], &mut r[..n]);
         } else if spectral {
             let speed = if frozen {
@@ -431,10 +608,13 @@ impl Voice {
             let speed = match mode {
                 _ if frozen => 0.0,
                 TEXTURE => texture_speed(p[T_SPEED]),
-                GRAINS => texture_speed(p[G_SPEED]),
+                GRAINS => grains_speed(p),
                 _ => 1.0,
             };
             let head = base * f64::from(speed * s.beat_speed);
+            if mode == GRAINS {
+                self.stand(p[G_POSITION], head);
+            }
             self.cloud(s, rng, mode, base * pitch, head, &mut l[..n], &mut r[..n]);
         } else {
             let step = base * pitch * f64::from(tape_speed(p[SPEED]) * s.beat_speed);
@@ -449,7 +629,7 @@ impl Voice {
         // The level: velocity, punch, the slice's own and where it stands between left and right.
         let quiet = 1.0 - p[VELOCITY] * (1.0 - self.velocity);
         let level = quiet * self.set.gain * (p[LEVEL] / 0.8).powi(2);
-        let at = (self.pan + p[PAN] - 0.5).clamp(0.0, 1.0);
+        let at = (self.pan + 0.5 * self.set.pan + p[PAN] - 0.5).clamp(0.0, 1.0);
         let to = [
             (2.0 - 2.0 * at).min(1.0) * level,
             (2.0 * at).min(1.0) * level,
@@ -615,6 +795,52 @@ impl Voice {
         }
     }
 
+    /// Puts the head of CYCLES or GRAINS where the knob POSITION stands, `head` being how far it goes a frame, below 0
+    /// against its own way. It is where a note begins, and turned under a held one it takes the head with it.
+    fn stand(&mut self, position: f32, head: f64) {
+        self.offset = 0.999 * f64::from(position) * (self.hi - self.lo);
+        if !std::mem::take(&mut self.fresh) {
+            return;
+        }
+        // One that goes backwards from the very beginning would be over at once: it comes from the end.
+        let back = (self.way < 0.0) != (head < 0.0);
+        let at = match back && position < 1e-3 {
+            true => self.hi - 1.0,
+            false => (self.lo + self.offset).min(self.hi - 1.0),
+        };
+        self.pos = at - self.offset;
+    }
+
+    /// The head that POSITION has set on by `step` frames, below 0 against its way. `true` when it came to an end that is
+    /// none of a loop, where it stays.
+    fn travel(&mut self, step: f64, repeats: Option<(f64, bool)>) -> bool {
+        self.gone += step.abs();
+        // Pushed beyond an end by POSITION it goes on from there.
+        let at = (self.pos + self.offset).clamp(self.lo, self.hi - 1.0) + step * self.way;
+        let up = step * self.way > 0.0;
+        let low = repeats.map_or(self.lo, |r| r.0);
+        let over = if up { at - (self.hi - 1.0) } else { low - at };
+        let (mut to, mut ended) = (at, false);
+        if step != 0.0 && over > 0.0 && (up || repeats.is_none() || self.wrapped || at < self.lo) {
+            let long = (self.hi - 1.0 - low).max(1.0);
+            let past = over % long;
+            (to, ended) = match (repeats, up) {
+                (None, true) => (self.hi - 1.0, true),
+                (None, false) => (self.lo, true),
+                (Some((_, true)), true) => (self.hi - 1.0 - past, false),
+                (Some((_, true)), false) => (low + past, false),
+                (Some(_), true) => (low + past, false),
+                (Some(_), false) => (self.hi - 1.0 - past, false),
+            };
+            self.wrapped = true;
+            if repeats.is_some_and(|r| r.1) {
+                self.way = -self.way;
+            }
+        }
+        self.pos = to - self.offset;
+        ended
+    }
+
     /// How loud the slice or the part is at the head: its fades, and the way down to an end that is none of the sound's.
     fn dip(&self, step: f64, loops: bool) -> f32 {
         let long = self.hi - self.lo;
@@ -634,9 +860,10 @@ impl Voice {
             }
         }
         if !loops {
+            let at = self.pos + self.offset;
             let left = match self.way > 0.0 {
-                true => self.hi - self.pos,
-                false => self.pos - self.lo,
+                true => self.hi - at,
+                false => at - self.lo,
             };
             let window = (f64::from(self.set.fade_out) * 0.5 * long).max(short);
             fall *= s_curve(left / window);
@@ -734,7 +961,8 @@ impl Voice {
         use std::f64::consts::TAU;
         let p = s.p;
         let (fold, crush, ring, gate) = (p[R_FOLD], p[R_CRUSH], p[R_RING], p[R_GATE]);
-        if fold.max(crush).max(ring).max(gate) < 1e-3 {
+        let punch = p[R_PUNCH];
+        if fold.max(crush).max(ring).max(gate).max(punch) < 1e-3 {
             return;
         }
         let mix = p[R_MIX];
@@ -755,6 +983,9 @@ impl Voice {
         let sixteenth = 15.0 / s.tempo.max(10.0) * s.rate;
         let open = 1.0 - 0.94 * gate;
         let quick = 1.0 - (-1.0 / (0.0012 * s.rate)).exp();
+        let pole = |ms: f32| 1.0 - (-1_000.0 / (ms * s.rate)).exp();
+        // The quick one is there in half a millisecond, the slow one follows: between them is what was struck.
+        let (rises, falls) = ([pole(0.5), pole(25.0)], [pole(40.0), pole(90.0)]);
         for i in 0..left.len() {
             self.held_phase += slow;
             let keeps = self.held_phase < 1.0;
@@ -763,11 +994,23 @@ impl Voice {
             // At its first half it goes under the sound, at its second only the product is left.
             let wave = (TAU * self.ring).sin() as f32;
             let rung = 1.0 - ring + ring * wave * 1.4;
+            let mut hit = 1.0;
+            if punch > 1e-3 {
+                let loud = left[i].abs().max(right[i].abs());
+                for (k, now) in self.struck.iter_mut().enumerate() {
+                    let pole = if loud > *now { rises[k] } else { falls[k] };
+                    *now += (loud - *now) * pole;
+                }
+                let over = (self.struck[0] + 1e-4) / (self.struck[1] + 1e-4);
+                // Up by at most 12 dB where it is struck, and what rings goes down.
+                let most = over.clamp(0.25, 8.0).powf(1.3 * punch);
+                hit = (most * (1.0 - 0.45 * punch)).min(4.0);
+            }
             let beat = ((self.time + i as f32) / sixteenth).fract();
             let to = if gate < 1e-3 || beat < open { 1.0 } else { 0.0 };
             self.gate += (to - self.gate) * quick;
             for (c, x) in [&mut left[i], &mut right[i]].into_iter().enumerate() {
-                let mut y = *x;
+                let mut y = *x * hit;
                 if fold > 1e-3 {
                     let bent = self.folds[c].run(3, f64::from(y) * k) as f32;
                     y += (back * bent - y) * (6.0 * fold).min(1.0);
@@ -804,126 +1047,146 @@ impl Voice {
             _ => 1.0,
         };
         let (warp2, fm) = (p[C_WARP2], p[C_FM]);
-        let kind2 = WARP2_MODES[item(p[C_WARP2_KIND], WARPS2.len())];
         let room = above * (1.0 + 2.0 * warp2) * (1.0 + 3.0 * fm);
-        let level = FrameTable::level_for(hz * room, s.rate);
-        let frames = s.source.frames as f64;
-        let long = self.hi - self.lo;
-        // POSITION goes over the part that plays and around at its end.
-        let place = |off: f64| {
-            let at = self.pos - self.lo + (f64::from(p[C_POSITION]) + off) * long;
-            ((self.lo + at.rem_euclid(long.max(1.0))) / frames) as f32
+        let way = Turning {
+            kind,
+            warp: if kind == 2 { 0.0 } else { warp },
+            kind2: WARP2_MODES[item(p[C_WARP2_KIND], WARPS2.len())],
+            warp2,
+            level: FrameTable::level_for(hz * room, s.rate),
+            odd: (2.0 - 2.0 * p[C_EVEN]).min(1.0),
+            even: (2.0 * p[C_EVEN]).min(1.0),
         };
-        let apart = 0.04 * f64::from(wide);
-        let pairs = [0.0, -apart, apart].map(|off| turns.pair(level, place(off)));
+        let frames = s.source.frames as f64;
+        let apart = 0.04 * f64::from(wide) * (self.hi - self.lo);
+        let place = |off: f64| ((self.place() + off).clamp(self.lo, self.hi - 1.0) / frames) as f32;
         let cents = 14.0 * wide;
         let steps =
             [0.0, -cents, cents].map(|c| f64::from(hz * (c / 1200.0).exp2()) / f64::from(s.rate));
-        let odd = (2.0 - 2.0 * p[C_EVEN]).min(1.0);
-        let even = (2.0 * p[C_EVEN]).min(1.0);
-        let ratio = above;
-        let one = |pair: &crate::wavetable::FramePair, phase: f64| {
-            let read = |x: f32| {
-                let at = |x: f32| pair.read((x.rem_euclid(1.0) * 4_294_967_296.0) as u32);
-                let a = at(x);
-                if odd == 1.0 && even == 1.0 {
-                    return a;
-                }
-                let b = at(x + 0.5);
-                0.5 * (odd * (a - b) + even * (a + b))
-            };
-            let x = match warp2 > 1e-3 {
-                true => crate::wavetable_osc::warp(kind2, phase.rem_euclid(1.0) as f32, warp2),
-                false => phase as f32,
-            };
-            match kind {
-                0 => read(bent_phase(x, warp)),
-                1 if warp > 1e-3 => {
-                    // Its last part runs over into its beginning: begun again without a step.
-                    let over = smooth((x - 0.8) / 0.2);
-                    let a = read(x * ratio) * (1.0 - over);
-                    match over > 0.0 {
-                        true => a + read((x - 1.0) * ratio) * over,
-                        false => a,
-                    }
-                }
-                _ => read(x),
-            }
-        };
-        let (middle, sides) = (0.5 * (1.0 - 0.35 * wide), 0.42 * wide);
-        let dip = match self.slice {
-            Some(_) => self.dip(head.max(1e-6), repeats.is_some()),
-            None => 1.0,
-        };
         // UNISON's voices: to either side of the note, ever farther, and left and right by turns.
         let many = unison(p[C_UNISON]) - 1;
         let (far, stereo) = (100.0 * p[C_DETUNE] * p[C_DETUNE], p[C_STEREO]);
-        let others: [(f64, [f32; 2]); 6] = std::array::from_fn(|k| {
+        let share = 1.0 / (1.0 + many as f32).sqrt();
+        let middle = 0.5 * (1.0 - 0.35 * wide) * share;
+        let mut others = [0.0_f64; 6];
+        let mut more = [[0.0_f32; 2]; 6];
+        for k in 0..6 {
             let side = if k % 2 == 0 { 1.0 } else { -1.0 };
             let off = side * (k / 2 + 1) as f32 / (many.div_ceil(2)).max(1) as f32;
-            let step = f64::from(hz * (far * off / 1200.0).exp2()) / f64::from(s.rate);
-            let pan = off * stereo;
-            (step, [(1.0 - pan).min(1.0), (1.0 + pan).min(1.0)])
-        });
-        let share = 1.0 / (1.0 + many as f32).sqrt();
+            others[k] = f64::from(hz * (far * off / 1200.0).exp2()) / f64::from(s.rate);
+            if k < many {
+                let pan = off * stereo;
+                more[k] = [(1.0 - pan).min(1.0), (1.0 + pan).min(1.0)].map(|to| to * middle);
+            }
+        }
+        let fold = p[C_FOLD];
+        let own = if kind == 2 { warp } else { 0.0 };
+        let now = Levels {
+            at: [0.0, -apart, apart].map(place),
+            middle,
+            sides: 0.42 * wide * share,
+            more,
+            deep: 0.9 * fm * fm,
+            folds: [
+                [1.0 + 11.0 * fold * fold, (6.0 * fold).min(1.0)],
+                [1.0 + 5.0 * own, (8.0 * own).min(1.0)],
+            ],
+            gain: match self.slice {
+                Some(_) => self.dip(head.abs().max(1e-6), repeats.is_some()),
+                None => 1.0,
+            },
+        };
+        // Every sample is a little nearer to how it is read now. Where only a place or a level moves, that glides by
+        // itself; where the wave changes its shape or its turns, the old way of reading fades into the new one.
+        let (was_way, was) = self.turned.unwrap_or((way, now));
+        let mut now = now;
+        // UNISON's voices come and go in a few milliseconds, and a far way through the sound takes as long.
+        let near = |was: f32, to: f32| {
+            if (to - was).abs() < 1e-4 {
+                to
+            } else {
+                was + 0.2 * (to - was)
+            }
+        };
+        now.middle = near(was.middle, now.middle);
+        now.sides = near(was.sides, now.sides);
+        for k in 0..6 {
+            now.more[k] = std::array::from_fn(|c| near(was.more[k][c], now.more[k][c]));
+        }
+        now.at = std::array::from_fn(|k| near(was.at[k], now.at[k]));
+        self.turned = Some((way, now));
+        let pairs = now.at.map(|at| turns.pair(way.level, at));
+        let mixes: [Option<[f32; 2]>; 3] =
+            std::array::from_fn(|k| Some([pairs[k].place_of(was.at[k])?, pairs[k].mix()]));
+        let fades = was_way != way || mixes.iter().any(Option::is_none);
+        let old = was.at.map(|at| turns.pair(was_way.level, at));
+        let mixes = mixes.map(|m| m.unwrap_or([0.0; 2]));
+        let sides = was.sides > 1e-6 || now.sides > 1e-6;
         // A little off twice the note: the colour never stands still.
         let fm_step = f64::from(2.0 * hz) * 1.0011 / f64::from(s.rate);
-        let deep = 0.9 * f64::from(fm * fm);
-        let fold = p[C_FOLD];
-        for (l, r) in left.iter_mut().zip(right.iter_mut()) {
-            let bend = match fm > 1e-3 {
+        let bends = was.deep > 1e-6 || now.deep > 1e-6;
+        let each = 1.0 / left.len() as f32;
+        for (i, (l, r)) in left.iter_mut().zip(right.iter_mut()).enumerate() {
+            let t = (i + 1) as f32 * each;
+            let now = was.towards(&now, t);
+            let bend = match bends {
                 true => {
                     self.fm = (self.fm + fm_step).fract();
-                    deep * (std::f64::consts::TAU * self.fm).sin()
+                    f64::from(now.deep) * (std::f64::consts::TAU * self.fm).sin()
                 }
                 false => 0.0,
             };
-            let m = one(&pairs[0], self.phases[0] + bend) * middle;
+            let one = |k: usize, phase: f64| match fades {
+                false => {
+                    let [a, b] = mixes[k];
+                    way.read(&pairs[k], phase, a + (b - a) * t)
+                }
+                true => {
+                    let a = was_way.read(&old[k], phase, old[k].mix());
+                    let b = way.read(&pairs[k], phase, pairs[k].mix());
+                    a + (b - a) * t
+                }
+            };
+            let m = one(0, self.phases[0] + bend) * now.middle;
             (*l, *r) = (m, m);
-            if wide > 1e-3 {
-                *l += one(&pairs[1], self.phases[1] + bend) * sides;
-                *r += one(&pairs[2], self.phases[2] + bend) * sides;
+            if sides {
+                *l += one(1, self.phases[1] + bend) * now.sides;
+                *r += one(2, self.phases[2] + bend) * now.sides;
             }
-            if many > 0 {
-                for (phase, (step, to)) in self.more[..many].iter_mut().zip(&others) {
-                    let v = one(&pairs[0], *phase + bend) * middle;
-                    *phase = (*phase + step).fract();
+            for (k, (phase, to)) in self.more.iter_mut().zip(now.more).enumerate() {
+                if to != [0.0; 2] {
+                    let v = one(0, *phase + bend);
                     *l += v * to[0];
                     *r += v * to[1];
                 }
-                (*l, *r) = (*l * share, *r * share);
+                *phase = (*phase + others[k]).fract();
             }
-            if fold > 1e-3 {
-                let k = f64::from(1.0 + 11.0 * fold * fold);
-                let back = 0.7 * k.powf(-0.3) as f32;
-                let mix = (6.0 * fold).min(1.0);
+            let [fold, own] = now.folds;
+            if fold[1] > 1e-3 {
+                let back = 0.7 * fold[0].powf(-0.3);
                 for (x, shape) in [&mut *l, &mut *r].into_iter().zip(&mut self.folds) {
-                    let y = back * shape.run(3, f64::from(*x) * k) as f32;
-                    *x += (y - *x) * mix;
+                    let y = back * shape.run(3, f64::from(*x * fold[0])) as f32;
+                    *x += (y - *x) * fold[1];
                 }
             }
-            if kind == 2 && warp > 1e-3 {
-                let k = f64::from(1.0 + 5.0 * warp);
-                let mix = (8.0 * warp).min(1.0);
+            if own[1] > 1e-3 {
                 for (x, side) in [&mut *l, &mut *r].into_iter().zip(&mut self.sides) {
-                    let y = 0.6 * side.drive.run(3, f64::from(*x) * k) as f32;
-                    *x += (y - *x) * mix;
+                    let y = 0.6 * side.drive.run(3, f64::from(*x * own[0])) as f32;
+                    *x += (y - *x) * own[1];
                 }
             }
-            (*l, *r) = (*l * dip, *r * dip);
+            (*l, *r) = (*l * now.gain, *r * now.gain);
             for (phase, step) in self.phases.iter_mut().zip(steps) {
                 *phase = (*phase + step).fract();
             }
         }
-        if head > 0.0 && !self.over {
-            self.advance(head * left.len() as f64, repeats);
-            // The last turn stays as long as the key: only a slice ends.
-            if self.over && self.slice.is_none() {
-                self.over = false;
-                self.pos = match self.way > 0.0 {
-                    true => self.hi - 1.0,
-                    false => self.lo,
-                };
+        if !self.over {
+            let step = head * left.len() as f64;
+            if self.slice.is_some() && self.fx.roll > 1 {
+                self.advance(step.abs(), repeats);
+            } else if self.travel(step, repeats) && self.slice.is_some() {
+                // The last turn stays as long as the key: only a slice ends.
+                self.over = true;
             }
         }
     }
@@ -995,7 +1258,7 @@ impl Voice {
         right: &mut [f32],
     ) {
         let n = left.len();
-        let repeats = match head > 0.0 {
+        let repeats = match head != 0.0 {
             true => self.repeats(s),
             false => None,
         };
@@ -1005,11 +1268,14 @@ impl Voice {
         // Every grain that begins in this piece.
         while self.next < n as f32 && !self.over {
             let at = self.next.max(first);
-            let head_then = self.pos + head * self.way * f64::from(at);
+            let head_then = self.pos + self.offset + head * self.way * f64::from(at);
             // Since the last one, up to here.
             let goes_on =
                 (self.grain_from).map(|(from, ago)| from + step * self.way * (ago + f64::from(at)));
-            let (grain, wait) = self.grain(s, rng, mode, step, goes_on, head, head_then);
+            let (mut grain, wait) = self.grain(s, rng, mode, step, goes_on, head, head_then);
+            if mode == GRAINS {
+                grain.waits = at as u32;
+            }
             self.grain_from = self.grain_from.map(|(from, _)| (from, -f64::from(at)));
             self.next += wait.max(16.0);
             first = at;
@@ -1027,23 +1293,34 @@ impl Voice {
         if mode == TEXTURE && item(s.p[CHARACTER], 3) == 2 && head > 0.0 && self.way > 0.0 {
             self.hit(s, step, was, was + head * n as f64);
         }
-        let dip = self.dip(head.max(1e-6), repeats.is_some() || head == 0.0);
+        // GRAINS' own have their ends: only a slice has fades beside them.
+        let whole = mode == GRAINS && self.slice.is_none();
+        let dip = self.dip(
+            head.abs().max(1e-6),
+            whole || repeats.is_some() || head == 0.0,
+        );
         for g in self.grains.iter_mut().filter(|g| g.on) {
-            for (l, r) in left.iter_mut().zip(right.iter_mut()) {
+            let waits = std::mem::take(&mut g.waits) as usize;
+            for (l, r) in left.iter_mut().zip(right.iter_mut()).skip(waits) {
                 if g.age >= g.long {
                     g.on = false;
                     break;
                 }
                 let w = g.window(g.age as f32) * dip;
-                let (a, b) = s.source.quick(g.level, g.at);
+                let (mut a, mut b) = s.source.quick(g.level, g.at);
+                if g.colour != 0.0 {
+                    (a, b) = (g.coloured(0, a), g.coloured(1, b));
+                }
                 *l += a * w * g.gains[0];
                 *r += b * w * g.gains[1];
                 g.at += g.step;
                 g.age += 1;
             }
         }
-        if head > 0.0 && !self.over {
-            self.advance(head * n as f64, repeats);
+        if mode == GRAINS && !(self.slice.is_some() && self.fx.roll > 1) {
+            self.over |= self.travel(head * n as f64, repeats);
+        } else if head != 0.0 && !self.over {
+            self.advance(head.abs() * n as f64, repeats);
         }
     }
 
@@ -1063,13 +1340,11 @@ impl Voice {
         let p = s.p;
         let kind = item(p[CHARACTER], 3);
         let (mut at, mut semis) = (at, 0.0_f32);
-        let (seconds, wait, gain, edges, wide);
+        let (seconds, wait, gain, wide);
+        let mut edges;
+        let (mut colour, mut steep) = (0.0, false);
         let mut back = self.way < 0.0;
         if mode == GRAINS {
-            // POSITION is where they are taken, wherever the head has come to: turned by hand it goes through the sound.
-            let long = (self.hi - self.lo).max(1.0);
-            let on = at - self.lo + f64::from(0.999 * p[G_POSITION]) * long;
-            at = self.lo + on.rem_euclid(long);
             let by = 3.0 * p[G_SIZE_RND] * both_ways(rng);
             seconds = (grain_seconds(p[G_SIZE]) * by.exp2()).clamp(0.003, 1.5);
             let many = grains_a_second(p[DENSITY]);
@@ -1082,11 +1357,18 @@ impl Voice {
                     let k = item(p[DENSITY], GRAIN_BEATS.len());
                     GRAIN_BEATS[k] * 60.0 / s.tempo.max(10.0) * s.rate
                 }
-                // About even, but never in step.
-                _ => s.rate / many * (1.0 + 0.7 * both_ways(rng)),
+                // TIMING: up to its middle ever more off the beat of its own, from there on as rain falls.
+                _ => {
+                    let t = 2.0 * p[G_TIMING];
+                    let off = 1.0 + 0.9 * t.min(1.0) * both_ways(rng);
+                    let rain = (-(1.0 - random(rng)).max(1e-4).ln()).min(6.0);
+                    s.rate / many * (off + (rain - off) * (t - 1.0).max(0.0))
+                }
             };
             // BURST: some of them right behind each other, then none for as long as they would have taken.
             let burst = p[G_BURST];
+            // No more at once than a voice has.
+            let even = even.max(seconds * s.rate / (GRAINS_EACH - 4) as f32);
             wait = match burst > 1e-3 {
                 true if self.burst > 0 => {
                     self.burst -= 1;
@@ -1098,14 +1380,21 @@ impl Voice {
                 }
                 false => even,
             };
-            let at_once = (seconds * s.rate / even.max(1.0)).max(seconds * many * 0.5);
-            gain = 0.9 / (0.375 * at_once).max(1.0).sqrt();
+            let long = seconds * s.rate;
             edges = match (kind, shape) {
                 (1, 0) => [0.05, 0.6],
                 _ => grain_edges(shape),
             };
-            let off = f64::from(both_ways(rng) * p[G_SPREAD]) * 0.5 * (self.hi - self.lo);
-            at = (at + off).clamp(self.lo, self.hi);
+            steep = shape == 1 || shape == 2;
+            // EDGE: ever harder, down to a millisecond.
+            let least = 0.001 * s.rate / long;
+            edges = edges.map(|e| {
+                (e * (0.02_f32).powf(p[G_EDGE]))
+                    .max(least)
+                    .min(0.5_f32.max(e))
+            });
+            let reach = f64::from(spray(p[G_SPREAD])) * (self.hi - self.lo);
+            at = (at + f64::from(both_ways(rng)) * reach).clamp(self.lo, self.hi);
             semis = match kind {
                 _ if notes > 0 => {
                     let steps: &[f32] = match notes {
@@ -1135,6 +1424,31 @@ impl Voice {
             };
             back ^= random(rng) < p[G_REVERSE];
             wide = p[G_STEREO];
+            // Where the grains lie over each other, each is set where the sound goes on as it does in the one before: a
+            // tone stays a tone, and does not cancel itself.
+            let over = long / even.max(1.0);
+            let joins = over > 1.2 && semis == 0.0 && !back && self.way > 0.0;
+            let mut like = 0.0;
+            if joins && let Some(goes_on) = goes_on.filter(|g| (g - at).abs() > 1.5) {
+                at = s.source.alike(goes_on, at, 0.008 * s.source.rate);
+                like = s.source.likeness(goes_on, at);
+            }
+            // As loud with many as with few: joined they add up, others only by chance.
+            let filled =
+                (if steep { 0.3 } else { 0.5 }) + 0.4 * p[G_EDGE] * f32::from(!steep as u8);
+            let once = (over * filled).max(1.0);
+            gain = 1.15 / once.powf(0.5 + 0.4 * like);
+            if p[G_COLOR] > 1e-3 {
+                let c = both_ways(rng);
+                let c = c.signum() * c.abs().sqrt() * p[G_COLOR];
+                // From the top down to 150 Hz, or from the bottom up to 6 kHz.
+                let hz = match c < 0.0 {
+                    true => 18_000.0 * (150.0_f32 / 18_000.0).powf(-c),
+                    false => 30.0 * 200.0_f32.powf(c),
+                };
+                let k = 1.0 - (-std::f32::consts::TAU * hz / s.rate).exp();
+                colour = if c < 0.0 { -k } else { k };
+            }
             // ECHO: a grain that was there already comes again.
             let made = self.grains_made;
             if made > 0 && random(rng) < 0.92 * p[G_ECHO] {
@@ -1176,10 +1490,24 @@ impl Voice {
                 0.0
             };
         }
-        self.grain_from = Some((at, 0.0));
+        // What runs another way is none to go on from.
+        self.grain_from = match mode != GRAINS || (semis == 0.0 && !back) {
+            true => Some((at, 0.0)),
+            false => self.grain_from,
+        };
         let step = step * f64::from(ratio(semis));
         let side = both_ways(rng) * wide;
-        let long = ((seconds * s.rate) as u32).max(32);
+        let mut long = ((seconds * s.rate) as u32).max(32);
+        // None reads beyond the sound, where it would break off: it is taken earlier, or is shorter.
+        let last = s.source.frames as f64 - 4.0 * step.max(1.0);
+        let first = 2.0 * step.max(1.0);
+        if mode == GRAINS {
+            let most = ((last - first) / step).max(32.0) as u32;
+            long = long.min(most);
+            at = at.min(last - step * f64::from(long)).max(first);
+        } else if at < last && !back {
+            long = long.min(((last - at) / step).max(32.0) as u32);
+        }
         // One that runs backwards begins at its far end.
         let at = if back && mode == GRAINS {
             at + step * f64::from(long)
@@ -1196,6 +1524,10 @@ impl Voice {
             gains: [gain * (1.0 - side.max(0.0)), gain * (1.0 + side.min(0.0))],
             level: s.source.level(step),
             pitch: semis,
+            waits: 0,
+            steep,
+            colour,
+            lows: [[0.0; 2]; 2],
         };
         (grain, wait)
     }
@@ -1232,7 +1564,7 @@ impl Voice {
             edges: [(0.001 * s.rate / long as f32).min(0.5), 0.7],
             gains: [0.8; 2],
             level: s.source.level(step),
-            pitch: 0.0,
+            ..Default::default()
         };
     }
 

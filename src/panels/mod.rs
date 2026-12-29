@@ -480,6 +480,8 @@ pub struct Leaf {
     pub column_len: Option<usize>,
     /// Spinners and menu buttons: items that show but cannot be picked (the Scale's `Custom`).
     pub disabled_items: &'static [usize],
+    /// Spinners: the only items to choose from, in this order (empty: all of them).
+    pub offered: &'static [usize],
     /// Tap pickers: the items in named groups, for a menu of submenus ([`widgets::Group`]).
     pub groups: &'static [widgets::Group],
     /// Tab strips: a colour role for each tab, the selected tab's colour while the others show pale (the GM Synth's pages).
@@ -1118,6 +1120,7 @@ pub fn show(
             bipolar: is_bipolar(leaf, pspec),
             column_len: leaf.column_len,
             disabled_items: mseg_trigger_disabled(module, leaf).unwrap_or(leaf.disabled_items),
+            offered: leaf.offered,
             groups: leaf.groups,
             menu: match leaf.param.filter(|_| bound) {
                 Some(p) => ParamMenu::bound(links::has(&linked, module.instance_id, p as i32)),

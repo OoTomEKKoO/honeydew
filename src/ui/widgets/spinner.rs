@@ -182,6 +182,15 @@ pub fn spinner_index(
     index: &mut usize,
 ) -> Response {
     spinner_grid(ui, cx, c, items, index, |current| {
+        if !c.offered.is_empty() {
+            let offered = c.offered.iter().enumerate();
+            return offered
+                .map(|(row, &i)| PopupItem {
+                    current: i == current,
+                    ..PopupItem::new(i, 0, row, items[i].to_owned())
+                })
+                .collect();
+        }
         popup_items(items, current, c.column_len, c.disabled_items)
     })
 }

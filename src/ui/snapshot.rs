@@ -6822,6 +6822,11 @@ fn the_sampler_is_written_in_spectral() {
 fn the_sampler_is_written_in_slices() {
     use honeydew_audio::sampler as s;
     let mut module = set_sampler(s::REPITCH, &[(s::SLICE, 1.0)]);
+    let own = module.file.custom_data.clone().unwrap();
+    module.file.custom_data =
+        panels::cstm::with_sensitivity(&own, honeydew_audio::slicer::sensitivity_for(6));
+    sampler_card("sampler_hits", &mut module, (5, 0), 0);
+    module.file.custom_data = Some(own);
     let mut data = crate::audio_engine::slicer_data::SliceData::default();
     data.set_grid(a_break().frames(), 8);
     let set = data.settings_mut(2).unwrap();

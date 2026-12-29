@@ -116,14 +116,20 @@ fn outline(
         return table.outline(frame, POINTS);
     }
     let source = table.outline(frame, SOURCE_POINTS);
+    let read = |phase: f32| {
+        // Linear between two source points, wrapping at the end of the cycle.
+        let at = phase * SOURCE_POINTS as f32;
+        let (low, mix) = (at.floor() as usize % SOURCE_POINTS, at.fract());
+        let (a, b) = (source[low], source[(low + 1) % SOURCE_POINTS]);
+        a + (b - a) * mix
+    };
     (0..POINTS)
         .map(|i| {
-            let phase = w::warped_phase(params, (i as f32 / (POINTS - 1) as f32).min(0.999_999));
-            // Linear between two source points, wrapping at the end of the cycle.
-            let at = phase * SOURCE_POINTS as f32;
-            let (low, mix) = (at.floor() as usize % SOURCE_POINTS, at.fract());
-            let (a, b) = (source[low], source[(low + 1) % SOURCE_POINTS]);
-            a + (b - a) * mix
+            w::warped(
+                params,
+                read,
+                (i as f32 / (POINTS - 1) as f32).min(0.999_999),
+            )
         })
         .collect()
 }
@@ -1048,6 +1054,7 @@ fn caption(id: u32, label: &'static str) -> Part {
 fn warp_mode(id: u32, mode: usize) -> Part {
     spinner(id, "MODE")
         .p(mode)
+        .offered(&w::WARPS_OFFERED)
         .label_ink(crate::panels::Ink::TextMuted)
         .compact()
         .margins(WARP_LABEL, 0.0, 0.1, 0.0)

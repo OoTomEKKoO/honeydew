@@ -6,7 +6,10 @@ use std::sync::Arc;
 
 use honeydew_audio::sample::SampleData;
 use honeydew_audio::sampler::{MAX_BEND, MAX_ROLL, SliceFx};
-use honeydew_audio::slicer::{MAX_SLICE_GAIN, MAX_SLICE_PITCH, SliceMode, SliceSettings};
+use honeydew_audio::slicer::{
+    CLEAR_HITS, MAX_SLICE_GAIN, MAX_SLICE_PITCH, MAX_SLICES, SliceMode, SliceSettings, chosen_hits,
+    sensitivity_for,
+};
 
 use super::*;
 use crate::audio_engine::slicer::{module_data, sensitivity};
@@ -193,6 +196,21 @@ fn cut_by(module: &ModuleInstance, data: &SliceData, frames: usize, slices: &[us
     }
 }
 
+/// Cuts at the hits that stand out, unless the cuts or their number were set by hand before.
+pub(super) fn at_the_hits(module: &mut ModuleInstance) {
+    if module_data(module).manual || chosen_hits(sensitivity(module)).is_some() {
+        return;
+    }
+    set_hits(module, CLEAR_HITS);
+}
+
+fn set_hits(module: &mut ModuleInstance, v: f32) {
+    let blob = module.file.custom_data.as_deref().unwrap_or_default();
+    if let Some(blob) = crate::panels::cstm::with_sensitivity(blob, v) {
+        module.file.custom_data = Some(blob);
+    }
+}
+
 /// The last row of the page: where the sound is cut and what is done to the chosen slice, or how that one plays.
 pub(super) fn keys(
     ui: &mut Ui,
@@ -244,6 +262,9 @@ pub(super) fn keys(
         if to > 0 {
             old::store(module, &data);
         }
+        if to == 1 {
+            at_the_hits(module);
+        }
         if (to > 0) != on(&module.params, s::SLICE) {
             module.params[s::SLICE] = if to > 0 { 1.0 } else { 0.0 };
             changed.push(s::SLICE);
@@ -252,20 +273,23 @@ pub(super) fn keys(
     if !more {
         let sense = row.with_max_x(row.left() + cx.m.u(2.7));
         row = row.with_min_x(sense.right() + cx.m.u(GAP));
-        let now = (100.0 * sensitivity(module)).round() as usize;
-        let says = match cut {
-            0 => "-".to_owned(),
-            1 => format!("{count}"),
-            _ => count.to_string(),
+        // Turned up, each step cuts at the one hit more that stands out most.
+        let says = if cut == 0 {
+            "-".to_owned()
+        } else {
+            count.to_string()
         };
-        let cap = if cut == 1 { "SENSE" } else { "SLICES" };
-        if let Some(to) = turned(ui, cx, (id.with("hits"), sense), (cap, &says), (now, 101))
-            && cut == 1
+        let cap = if cut == 1 { "HITS" } else { "SLICES" };
+        let most = MAX_SLICES + 1;
+        if let Some(to) = turned(
+            ui,
+            cx,
+            (id.with("hits"), sense),
+            (cap, &says),
+            (count, most),
+        ) && cut == 1
         {
-            let blob = module.file.custom_data.as_deref().unwrap_or_default();
-            if let Some(blob) = crate::panels::cstm::with_sensitivity(blob, to as f32 / 100.0) {
-                module.file.custom_data = Some(blob);
-            }
+            set_hits(module, sensitivity_for(to));
         }
     }
     let set = data.settings_of(k);

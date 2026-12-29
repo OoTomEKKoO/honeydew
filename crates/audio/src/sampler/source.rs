@@ -247,11 +247,80 @@ impl Source {
         )
     }
 
+    /// As [`Self::quick`] for a whole row of places, `step` frames after each other from `from` on. `false`, and nothing
+    /// is read, when one of them is too near an end.
+    pub(super) fn straight(
+        &self,
+        level: usize,
+        from: f64,
+        step: f64,
+        left: &mut [f32],
+        right: &mut [f32],
+    ) -> bool {
+        let [xl, xr] = &self.levels[level];
+        let down = 1.0 / (1_u32 << level) as f64;
+        let (from, step) = (from * down, step * down);
+        let last = from + step * left.len() as f64;
+        let (low, high) = (from.min(last), from.max(last));
+        if !(low >= 2.0 && high + 3.0 < xl.len() as f64) {
+            return false;
+        }
+        // Counted in whole numbers, 32 bits of them for the part between two frames.
+        const ONE: f64 = 4_294_967_296.0;
+        let (at, on) = ((from * ONE) as i64, (step * ONE) as i64);
+        let read = |x: &[f32], to: &mut [f32]| {
+            let mut at = at;
+            for to in to {
+                let i = (at >> 32) as usize;
+                let t = (at as u32 >> 8) as f32 * (1.0 / 16_777_216.0);
+                at += on;
+                let Some(&[p0, p1, p2, p3]) = x[i - 1..].first_chunk() else {
+                    continue;
+                };
+                let c1 = 0.5 * (p2 - p0);
+                let c2 = p0 - 2.5 * p1 + 2.0 * p2 - 0.5 * p3;
+                let c3 = 0.5 * (p3 - p0) + 1.5 * (p1 - p2);
+                *to = ((c3 * t + c2) * t + c1) * t + p1;
+            }
+        };
+        read(xl, left);
+        if Arc::ptr_eq(xl, xr) {
+            right.copy_from_slice(left);
+        } else {
+            read(xr, right);
+        }
+        true
+    }
+
+    /// The frames [`Self::alike`] compares, every so manieth.
+    const STEP: usize = 4;
+    const LONG: usize = 96;
+
+    /// How much the sound goes on from `a` as it does from `b`: 0 not at all, 1 the same.
+    pub(super) fn likeness(&self, a: f64, b: f64) -> f32 {
+        let x = &self.levels[0][0];
+        let from = |at: f64| {
+            let at = at.max(0.0) as usize;
+            let all = x.get(at..at + Self::STEP * Self::LONG);
+            all.map(|x| x.iter().step_by(Self::STEP))
+        };
+        let (Some(a), Some(b)) = (from(a), from(b)) else {
+            return 0.0;
+        };
+        let (mut both, mut p, mut q) = (0.0_f32, 1e-9_f32, 1e-9_f32);
+        for (a, b) in a.zip(b) {
+            both += a * b;
+            p += a * a;
+            q += b * b;
+        }
+        (both / (p * q).sqrt()).clamp(0.0, 1.0)
+    }
+
     /// Near `want` (at most `reach` frames off), where the sound goes on most as it does from `like`: a grain set there
     /// adds to the one before instead of cancelling it.
     pub(super) fn alike(&self, like: f64, want: f64, reach: f64) -> f64 {
-        const STEP: usize = 4;
-        const LONG: usize = 96;
+        const STEP: usize = Source::STEP;
+        const LONG: usize = Source::LONG;
         let x = &self.levels[0][0];
         let span = LONG * STEP;
         let fits = |at: f64| at >= 0.0 && (at as usize) + span < x.len();
