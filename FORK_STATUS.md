@@ -10,6 +10,19 @@ Kurz halten: nur, was jetzt gilt. Ist ein Auftrag erledigt und vom Besitzer best
 - **Letzte APK, getestet:** Sampler-Build, Commit `32fc07b`, Actions-Lauf 52433017027.
 - **Geprüft:** alle Unit-, Integrations- und Audio-Tests, fmt, clippy und wasm auf dem Cloud-Rechner. Klang, Wärme, Akku und Bediengefühl kann nur der Besitzer prüfen.
 
+## 1b. Laufender Auftrag: „so bauen und Go“ (Besitzer, 29.12. abends)
+
+Ohne Rückfragen durchziehen, **alles in eine APK**, offene Fragen ans Ende. Nummern wie in Abschnitt 2.
+1. **Distortion** (21) nach Entwurf 4: eine Seite, Balken-Fenster mit zwei Griffen in der Rinne, A und B aus 12 Arten, DRIVE SHAPE SKEW A-B MIX LEVEL, A + B / A INTO B / LOW A HIGH B / MID A SIDE B. Oversampling. Alte Distortion und Waveshaper aus dem Menü, alte Songs laden weiter.
+2. **Filter One** (15–17): Lampen, neue schwarze Platte mit Rinne, Nadel von oben mit Spitze in der Rinne, Vorschau aus Lampen. **Kein orangener Schimmer hinter dem Klang; die Filterform nur ohne Ton oder wenn der Filter aus ist, wie bisher.** Zoom etwa 2-fach statt 7-fach.
+3. **Sampler** (10–13): SCAN in SPECTRAL, alle SCAN auf 0 %; Doppeltipp zoomt hinein und wieder heraus; erster Slice mit Nadel; Hüllkurve bleibt im Slice; REPEAT gleichmäßig in der Zeit des Slices; PUNCH deutlich stärker; VOLUME prüfen, klarerer Name.
+4. **WARP-Modus BOOST** (14).
+5. **Modulmenü** (18): Tipp auf den Namen ohne Wirkung; Gain, Wet, Panning als Regler oben im Listenmenü, darunter die Aktionen in Gruppen.
+6. **Texte direkt eintippen** (19): Songtitel, Spurnamen und Ähnliches.
+7. **Alter Slicer** (20) aus dem Menü.
+8. Was beim Testen des Akku-Builds auffällt.
+Zeichnungen: `prototypes/distortion/entwurf.patch` (nach dem Build löschen). Danach: Filter aus Sample oder Wavetable, dann Fork aufräumen.
+
 ## 2. Rückmeldung zum Aufräum-Build (Umfrage vom 29.12., alle 35 Karten)
 
 **Nächster Schritt:** Antworten zum Akku-Build; PNG-Entwürfe für Distortion, Filterfenster und Modulmenü, dann C bis G bauen. Worte des Besitzers in „“.
