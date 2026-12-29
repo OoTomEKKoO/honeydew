@@ -444,6 +444,23 @@ impl Stretch {
         let bins = n / 2 + 1;
         let level = w.source.level(w.step);
         let head = pos + w.way * w.head * middle as f64;
+        // One that stands or creeps would hear half a window of nothing at the very beginning, for long or for good, and
+        // take the edge of it for a tone: it hears the first whole window.
+        let head = match w.head.abs() <= 0.5 * w.step {
+            true => {
+                let (half, hop) = (w.step * (n / 2) as f64, w.step * hop as f64);
+                let (before, after) = match w.way > 0.0 {
+                    true => (half + hop, half),
+                    false => (half, half + hop),
+                };
+                let (first, last) = (part.lo + before, part.hi - 1.0 - after);
+                match first <= last {
+                    true => head.clamp(first, last),
+                    false => head,
+                }
+            }
+            false => head,
+        };
         let read = |to: &mut Halves, middle: f64| {
             let step = w.way * w.step;
             let from = middle - step * (n / 2) as f64;

@@ -286,6 +286,8 @@ pub(super) struct Voice {
     way: f64,
     /// How far it went since it began, in frames of the sound, and which repeat of a roll it is in.
     gone: f64,
+    /// How far a slice goes by a frame in its own time, whatever plays it.
+    clock: f64,
     turn: u32,
     /// The head went over the end; only its grains still sound.
     over: bool,
@@ -359,6 +361,7 @@ impl Voice {
             pos: 0.0,
             way: 1.0,
             gone: 0.0,
+            clock: 1.0,
             turn: 0,
             over: false,
             wrapped: false,
@@ -581,6 +584,7 @@ impl Voice {
             None => kind > 0 || frozen || mode == CYCLES,
         };
         let base = s.source.rate / f64::from(s.rate);
+        self.clock = base * f64::from(s.beat_speed);
         let semitones = self.pitch(s, rng, n);
         let pitch = f64::from(ratio(semitones));
         let hz = 440.0 * ratio(s.root - 69.0 + semitones);
@@ -595,12 +599,9 @@ impl Voice {
             self.stand(p[C_POSITION], head);
             self.turns(s, turns, hz, head, &mut l[..n], &mut r[..n]);
         } else if spectral {
-            let speed = if frozen {
-                0.0
-            } else {
-                texture_speed(p[X_SPEED]) / stretch_times(p[X_STRETCH])
-            };
+            let speed = if frozen { 0.0 } else { spectral_speed(p) };
             let head = base * f64::from(speed * s.beat_speed);
+            self.stand(p[X_POSITION], head);
             let (step, pitch) = (base * pitch, pitch as f32);
             let (l, r) = (&mut l[..n], &mut r[..n]);
             self.partials(s, scratch, rng, (step, head, pitch, hz), l, r);
@@ -617,8 +618,8 @@ impl Voice {
             }
             self.cloud(s, rng, mode, base * pitch, head, &mut l[..n], &mut r[..n]);
         } else {
-            let step = base * pitch * f64::from(tape_speed(p[SPEED]) * s.beat_speed);
-            self.tape(s, step, &mut l[..n], &mut r[..n]);
+            let time = self.clock * f64::from(tape_speed(p[SPEED]));
+            self.tape(s, (time * pitch, time), &mut l[..n], &mut r[..n]);
             self.colour(s, rng, &mut l[..n], &mut r[..n]);
         }
         if mode == REPITCH {
@@ -635,10 +636,10 @@ impl Voice {
             (2.0 * at).min(1.0) * level,
         ];
         let from = self.gains.replace(to).unwrap_or(to);
-        let punch = 1.5 * p[PUNCH];
-        let fall = (-1.0 / (0.012 * s.rate)).exp();
+        let punch = 3.0 * p[PUNCH];
+        let fall = (-1.0 / (0.018 * s.rate)).exp();
         let mut hit = match punch > 0.0 {
-            true => punch * (-self.time / (0.012 * s.rate)).exp(),
+            true => punch * (-self.time / (0.018 * s.rate)).exp(),
             false => 0.0,
         };
         for i in 0..n {
@@ -746,28 +747,62 @@ impl Voice {
         (kind > 0).then_some((from, kind == 2))
     }
 
+    /// Whether the slice goes by its own time, not by where the head is: repeated, or with a head that stands (`step` 0).
+    fn rolls(&self, step: f64) -> bool {
+        self.slice.is_some() && (self.fx.roll > 1 || step == 0.0)
+    }
+
+    /// REPEAT: the slice on by `time` frames of its own time, its head by `step`. The repeats share that time evenly,
+    /// however high the slice is played: an octave up, twice is all of it two times.
+    fn roll(&mut self, step: f64, time: f64) {
+        let long = (self.hi - self.lo).max(1.0);
+        let part = long / f64::from(self.fx.roll.max(1));
+        let on = step * self.way;
+        self.gone += time;
+        // A sound that is over before its time waits at its end.
+        let (lo, hi) = (self.lo - self.offset, self.hi - 1.0 - self.offset);
+        self.pos = (self.pos + on).clamp(lo, hi.max(lo));
+        let around = self.gone >= long;
+        if around {
+            if !self.again {
+                self.over = true;
+                return;
+            }
+            self.gone %= long;
+            self.wrapped = true;
+        }
+        let turn = (self.gone / part) as u32;
+        if (around || turn != self.turn) && step != 0.0 {
+            let into = (self.gone - f64::from(turn) * part) * on / time.max(1e-9);
+            let from = match on > 0.0 || self.offset > 0.0 {
+                true => self.lo,
+                false => self.hi - 1.0,
+            };
+            self.pos = from + into;
+        }
+        self.turn = turn;
+    }
+
+    /// [`Self::roll`] for `n` frames of a way to play whose head goes at its own speed: that is its time, or while it
+    /// stands the sound's own.
+    fn pass(&mut self, step: f64, n: usize) {
+        let time = if step == 0.0 {
+            self.clock * n as f64
+        } else {
+            step.abs()
+        };
+        self.roll(step, time);
+    }
+
     /// The head on by `step` frames of the sound.
     fn advance(&mut self, step: f64, repeats: Option<(f64, bool)>) {
         self.pos += step * self.way;
         self.gone += step;
-        if self.fx.roll > 1 && self.slice.is_some() && !self.over {
-            let part = (self.hi - self.lo) / f64::from(self.fx.roll);
-            let turn = (self.gone / part) as u32;
-            if turn != self.turn && turn < u32::from(self.fx.roll) {
-                self.turn = turn;
-                let into = self.gone - f64::from(turn) * part;
-                self.pos = match self.way > 0.0 {
-                    true => self.lo + into,
-                    false => self.hi - 1.0 - into,
-                };
-            }
-        }
         let out = match self.way > 0.0 {
             true => self.pos >= self.hi,
             false => self.pos < repeats.map_or(self.lo, |r| r.0),
         };
-        let rolled = self.fx.roll > 1 && self.slice.is_some() && self.gone >= self.hi - self.lo;
-        if !out && !rolled {
+        if !out {
             return;
         }
         let Some((from, turns)) = repeats else {
@@ -842,37 +877,40 @@ impl Voice {
     }
 
     /// How loud the slice or the part is at the head: its fades, and the way down to an end that is none of the sound's.
+    /// `step` is how far the head goes a frame, below 0 against its way.
     fn dip(&self, step: f64, loops: bool) -> f32 {
         let long = self.hi - self.lo;
         let rise = match self.set.fade_in > 0.0 {
             true => s_curve(self.gone / (f64::from(self.set.fade_in) * 0.5 * long)),
             false => 1.0,
         };
-        let short = 96.0 * step;
-        // Each repeat of a roll ends as softly as the whole.
+        let short = 96.0 * if step == 0.0 { self.clock } else { step.abs() };
+        let out = f64::from(self.set.fade_out) * 0.5;
+        let at = self.pos + self.offset;
+        let left = match step * self.way > 0.0 {
+            true => self.hi - 1.0 - at,
+            false => at - self.lo,
+        };
         let mut fall = 1.0;
-        if self.fx.roll > 1 && self.slice.is_some() {
-            let part = long / f64::from(self.fx.roll);
+        if self.rolls(step) {
+            // Each repeat ends as softly as the whole.
+            let part = long / f64::from(self.fx.roll.max(1));
             let into = self.gone - f64::from(self.turn) * part;
-            fall = s_curve((part - into) / short.min(0.5 * part));
+            fall = s_curve((part - into) / short.min(0.5 * part).max(out * part));
             if self.turn > 0 {
                 fall *= s_curve(into / (0.5 * short).min(0.25 * part));
             }
-        }
-        if !loops {
-            let at = self.pos + self.offset;
-            let left = match self.way > 0.0 {
-                true => self.hi - at,
-                false => at - self.lo,
-            };
-            let window = (f64::from(self.set.fade_out) * 0.5 * long).max(short);
-            fall *= s_curve(left / window);
+            if step != 0.0 {
+                fall *= s_curve(left / short);
+            }
+        } else if !loops {
+            fall = s_curve(left / (out * long).max(short));
         }
         (rise * fall) as f32
     }
 
     /// The sound read straight on, as fast as its pitch is high.
-    fn tape(&mut self, s: &Shared, step: f64, left: &mut [f32], right: &mut [f32]) {
+    fn tape(&mut self, s: &Shared, (step, time): (f64, f64), left: &mut [f32], right: &mut [f32]) {
         let level = s.source.level(step);
         let repeats = self.repeats(s);
         // A loop's end runs over into what comes before its beginning.
@@ -899,7 +937,10 @@ impl Voice {
             }
             let dip = self.dip(step, repeats.is_some());
             (*l, *r) = (*l * dip, *r * dip);
-            self.advance(step, repeats);
+            match self.rolls(step) {
+                true => self.roll(step, time),
+                false => self.advance(step, repeats),
+            }
         }
     }
 
@@ -1002,15 +1043,19 @@ impl Voice {
                     *now += (loud - *now) * pole;
                 }
                 let over = (self.struck[0] + 1e-4) / (self.struck[1] + 1e-4);
-                // Up by at most 12 dB where it is struck, and what rings goes down.
-                let most = over.clamp(0.25, 8.0).powf(1.3 * punch);
-                hit = (most * (1.0 - 0.45 * punch)).min(4.0);
+                // Up by at most 16 dB where it is struck, and what rings goes down by as much as 14.
+                let most = over.clamp(0.2, 8.0).powf(2.2 * punch);
+                hit = (most * (1.0 - 0.8 * punch)).clamp(0.05, 6.5);
             }
             let beat = ((self.time + i as f32) / sixteenth).fract();
             let to = if gate < 1e-3 || beat < open { 1.0 } else { 0.0 };
             self.gate += (to - self.gate) * quick;
             for (c, x) in [&mut left[i], &mut right[i]].into_iter().enumerate() {
                 let mut y = *x * hit;
+                if punch > 1e-3 && y.abs() > 0.6 {
+                    // It gets dense, not only louder: soft from there on, never over 1.4.
+                    y = (0.6 + 0.8 * ((y.abs() - 0.6) / 0.8).tanh()).copysign(y);
+                }
                 if fold > 1e-3 {
                     let bent = self.folds[c].run(3, f64::from(y) * k) as f32;
                     y += (back * bent - y) * (6.0 * fold).min(1.0);
@@ -1092,7 +1137,7 @@ impl Voice {
                 [1.0 + 5.0 * own, (8.0 * own).min(1.0)],
             ],
             gain: match self.slice {
-                Some(_) => self.dip(head.abs().max(1e-6), repeats.is_some()),
+                Some(_) => self.dip(head, repeats.is_some()),
                 None => 1.0,
             },
         };
@@ -1182,8 +1227,8 @@ impl Voice {
         }
         if !self.over {
             let step = head * left.len() as f64;
-            if self.slice.is_some() && self.fx.roll > 1 {
-                self.advance(step.abs(), repeats);
+            if self.rolls(step) {
+                self.pass(step, left.len());
             } else if self.travel(step, repeats) && self.slice.is_some() {
                 // The last turn stays as long as the key: only a slice ends.
                 self.over = true;
@@ -1230,18 +1275,27 @@ impl Voice {
             repeats,
             wrapped: self.wrapped,
         };
-        let dip = self.dip(head.max(1e-6), repeats.is_some() || head == 0.0);
+        let dip = self.dip(
+            head,
+            repeats.is_some() || (head == 0.0 && self.slice.is_none()),
+        );
+        let place = self.place();
         let Some(stretch) = &mut self.stretch else {
             return;
         };
-        if !stretch.run(&work, part, self.pos, scratch, rng, left, right) {
+        if !stretch.run(&work, part, place, scratch, rng, left, right) {
             return;
         }
         for x in left.iter_mut().chain(right.iter_mut()) {
             *x *= dip;
         }
-        if head > 0.0 && !self.over {
-            self.advance(head * left.len() as f64, repeats);
+        if self.over {
+            return;
+        }
+        let step = head * left.len() as f64;
+        match self.rolls(step) {
+            true => self.pass(step, left.len()),
+            false => self.over = self.travel(step, repeats),
         }
     }
 
@@ -1295,10 +1349,8 @@ impl Voice {
         }
         // GRAINS' own have their ends: only a slice has fades beside them.
         let whole = mode == GRAINS && self.slice.is_none();
-        let dip = self.dip(
-            head.abs().max(1e-6),
-            whole || repeats.is_some() || head == 0.0,
-        );
+        let stands = head == 0.0 && self.slice.is_none();
+        let dip = self.dip(head, whole || repeats.is_some() || stands);
         for g in self.grains.iter_mut().filter(|g| g.on) {
             let waits = std::mem::take(&mut g.waits) as usize;
             for (l, r) in left.iter_mut().zip(right.iter_mut()).skip(waits) {
@@ -1317,7 +1369,9 @@ impl Voice {
                 g.age += 1;
             }
         }
-        if mode == GRAINS && !(self.slice.is_some() && self.fx.roll > 1) {
+        if self.rolls(head) {
+            self.pass(head * n as f64, n);
+        } else if mode == GRAINS {
             self.over |= self.travel(head * n as f64, repeats);
         } else if head != 0.0 && !self.over {
             self.advance(head.abs() * n as f64, repeats);

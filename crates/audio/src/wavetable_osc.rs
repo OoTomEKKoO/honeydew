@@ -181,18 +181,22 @@ pub fn envelope_seconds(v: f32) -> f32 {
 /// names the mode it named. [`WARPS_OFFERED`] are the ones to choose from; the others are for the songs that use them, and a
 /// place nobody has taken yet is `Off`.
 pub const WARP_MODES: [&str; 33] = [
-    "Off", "Stutter", "Mirror", "Shuffle", "Sync", "Fold", "Vowel", "Odd", "Bend", "Off",
+    "Off", "Stutter", "Mirror", "Shuffle", "Sync", "Fold", "Vowel", "Odd", "Bend", "Boost",
     "Bend 2x", "Off", "Bend -", "Off", "Steps", "Off", "PWM", "Off", "PWM Wide", "Off", "Pinch",
     "Off", "PM 3x", "Off", "Stretch", "Off", "PM 5x", "Off", "PM", "Off", "PM 8x", "Off", "Twist",
 ];
 /// The modes the card offers, in its list's order: each does something of its own (owner, 29.12.).
-pub const WARPS_OFFERED: [usize; 12] =
-    [0, 2, 4, 6, 8, 16, 14, 28, STUTTER, SHUFFLE, FOLD, ODD_EVEN];
+pub const WARPS_OFFERED: [usize; 13] = [
+    0, 2, 4, 6, 8, 16, 14, 28, STUTTER, SHUFFLE, FOLD, ODD_EVEN, BOOST,
+];
 const STUTTER: usize = 1;
 const SHUFFLE: usize = 3;
-/// This one and [`ODD_EVEN`] bend what is read, not where: [`Late`].
+/// This one, [`ODD_EVEN`] and [`BOOST`] bend what is read, not where: [`Late`].
 const FOLD: usize = 5;
 const ODD_EVEN: usize = 7;
+const BOOST: usize = 9;
+/// How far to either side BOOST looks for what a point stands out of, in cycles.
+const AROUND: f32 = 1.0 / 14.0;
 /// Where SHUFFLE takes each eighth of the cycle from. The first and the last stay, so the wave stays closed.
 const SHUFFLED: [f32; 8] = [0.0, 5.0, 3.0, 1.0, 6.0, 4.0, 2.0, 7.0];
 /// The most unison voices.
@@ -383,19 +387,22 @@ pub fn warp(mode: usize, p: f32, amount: f32) -> f32 {
     q - q.floor()
 }
 
-/// What a warp slot does to the value read: FOLD and ODD/EVEN.
+/// What a warp slot does to the value read: FOLD, ODD/EVEN and BOOST.
 #[derive(Clone, Copy)]
 struct Late {
     /// How loud the odd and the even overtones are.
     halves: [f32; 2],
     /// How hard the wave is driven into the fold, how loud it comes back and how much of it there is.
     fold: [f32; 3],
+    /// How far a point is pushed on away from those around it, how hard that is held back and how much of it there is.
+    boost: [f32; 3],
 }
 
 impl Late {
     const NONE: Self = Self {
         halves: [1.0; 2],
         fold: [1.0, 1.0, 0.0],
+        boost: [0.0, 1.0, 0.0],
     };
 
     fn of(mode: usize, amount: f32) -> Self {
@@ -412,6 +419,11 @@ impl Late {
                     ..Self::NONE
                 }
             }
+            // What stands out stands out more: peaks go up, dips go down, and the wave keeps its form between them.
+            BOOST => Self {
+                boost: [5.0 * amount, 0.6 + 1.6 * amount, (6.0 * amount).min(1.0)],
+                ..Self::NONE
+            },
             _ => Self::NONE,
         }
     }
@@ -423,6 +435,15 @@ impl Late {
         if halves != [1.0; 2] {
             let other = read((p + 0.5).fract());
             y = 0.5 * (halves[0] * (y - other) + halves[1] * (y + other));
+        }
+        for [far, hard, much] in slots.map(|s| s.boost) {
+            if much > 0.0 {
+                let around = 0.5 * (read((p + AROUND).fract()) + read((p - AROUND + 1.0).fract()));
+                let out = y + far * (y - around);
+                // As loud at the top as before, whatever comes there.
+                let held = (hard * out).tanh() / hard.tanh();
+                y += (held - y) * much;
+            }
         }
         for [drive, back, much] in slots.map(|s| s.fold) {
             if much > 0.0 {
@@ -1392,6 +1413,25 @@ mod voice_tests {
         assert!(power(220.0) > 0.5 * power(440.0));
     }
 
+    /// BOOST pushes what stands out further out, the small peaks too, and leaves the wave in its bounds.
+    #[test]
+    fn boost_raises_the_peaks_and_deepens_the_dips() {
+        let wave = |p: f32| {
+            let a = std::f32::consts::TAU * p;
+            0.5 * a.sin() + 0.12 * (7.0 * a).sin()
+        };
+        let ripple = |amount: f32| {
+            let slots = [Late::of(BOOST, amount), Late::NONE];
+            let at = |k: usize| Late::read(&slots, wave, k as f32 / 512.0);
+            let all: Vec<f32> = (0..512).map(at).collect();
+            assert!(all.iter().all(|y| y.abs() < 1.7), "{amount}");
+            // How far it goes up and down in all.
+            all.windows(2).map(|w| (w[1] - w[0]).abs()).sum::<f32>()
+        };
+        let [none, half, all] = [0.0, 0.5, 1.0].map(ripple);
+        assert!(half > 1.5 * none && all > 1.1 * half, "{none} {half} {all}");
+    }
+
     #[test]
     fn old_songs_name_the_warp_they_named_and_every_warp_starts_as_none() {
         let old = [
@@ -1407,7 +1447,7 @@ mod voice_tests {
         let mut offered: Vec<&str> = WARPS_OFFERED.map(|k| WARP_MODES[k]).to_vec();
         offered.sort_unstable();
         offered.dedup();
-        assert_eq!(offered.len(), 12);
+        assert_eq!(offered.len(), 13);
         for mode in 0..WARP_MODES.len() {
             for k in 0..100 {
                 let p = k as f32 / 100.0;

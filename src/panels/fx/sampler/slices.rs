@@ -42,9 +42,18 @@ const PARTS: [usize; 6] = [2, 4, 8, 16, 32, 64];
 const CUTS: [&str; 9] = ["OFF", "HITS", "2", "4", "8", "16", "32", "64", "OWN"];
 const OWN: usize = CUTS.len() - 1;
 
+/// How often a slice can begin: what fits a beat, each a good way of the knob from the next.
+const ROLLS: [u8; 9] = [1, 2, 3, 4, 5, 6, 8, 12, MAX_ROLL];
+
 /// How often a slice begins, from its knob.
 fn rolls(v: f32) -> u8 {
-    1 + (v.clamp(0.0, 1.0) * f32::from(MAX_ROLL - 1)).round() as u8
+    ROLLS[s::item(v, ROLLS.len())]
+}
+
+/// Where the knob stands for `n` times, or the nearest to it.
+fn rolled(n: u8) -> f32 {
+    let k = ROLLS.iter().rposition(|&r| r <= n).unwrap_or(0);
+    s::place(k, ROLLS.len())
 }
 
 fn filter_text(v: f32) -> String {
@@ -93,7 +102,7 @@ fn shown(data: &SliceData, k: usize) -> [(u32, f32); 12] {
         (PAN, 0.5 + 0.5 * set.pan),
         (FILTER, 0.5 + 0.5 * fx.filter),
         (CHANCE, fx.chance),
-        (ROLL, f32::from(fx.roll - 1) / f32::from(MAX_ROLL - 1)),
+        (ROLL, rolled(fx.roll)),
         (BEND, 0.5 + 0.5 * fx.bend / MAX_BEND),
         (FINE, 0.5 + set.pitch - semitones),
         (FADE, set.fade_in),
@@ -390,7 +399,7 @@ mod tests {
             (PAN, 0.8),
             (FILTER, 0.2),
             (CHANCE, 0.4),
-            (ROLL, 0.2),
+            (ROLL, 0.25),
             (BEND, 0.25),
             (FINE, 0.7),
             (FADE, 0.3),

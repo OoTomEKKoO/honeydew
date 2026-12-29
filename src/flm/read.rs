@@ -868,6 +868,9 @@ impl Reader {
                         if type_id == honeydew_audio::half_time::HALF_TIME {
                             honeydew_audio::half_time::upgrade(&mut module.params, saved);
                         }
+                        if type_id == honeydew_audio::sampler::SAMPLER {
+                            honeydew_audio::sampler::upgrade(&mut module.params, saved);
+                        }
                     }
                 }
                 b"SMPR" => {

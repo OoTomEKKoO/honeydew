@@ -152,7 +152,10 @@ pub const G_TIMING: usize = 104;
 pub const G_COLOR: usize = 105;
 /// REPITCH's: what is struck stands out of what rings.
 pub const R_PUNCH: usize = 106;
-pub const PARAMS: usize = 107;
+/// Where SPECTRAL is in the sound, and how fast its head goes, as those of CYCLES and GRAINS.
+pub const X_POSITION: usize = 107;
+pub const X_SCAN: usize = 108;
+pub const PARAMS: usize = 109;
 
 /// What RING goes with: the note, notes above it, a slow one, and one that no key moves.
 pub const RINGS: [&str; 5] = ["NOTE", "FIFTH", "OCTAVE", "SLOW", "METAL"];
@@ -281,8 +284,10 @@ pub const DEFAULTS: [f32; PARAMS] = {
     p[X_SHIFT] = 0.5;
     p[G_STEREO] = 0.25;
     p[G_SPEED] = 0.5;
-    p[C_SCAN] = 0.625;
-    p[G_SCAN] = 0.75;
+    // They stand until they are told to go (owner, 29.12.).
+    p[C_SCAN] = 0.5;
+    p[G_SCAN] = 0.5;
+    p[X_SCAN] = 0.5;
     p[G_TIMING] = 0.3;
     p
 };
@@ -296,6 +301,23 @@ pub fn tape_speed(v: f32) -> f32 {
 pub fn scan_speed(v: f32) -> f32 {
     let v = 4.0 * v - 2.0;
     if v.abs() < 0.02 { 0.0 } else { v }
+}
+
+/// Gives a module saved with `saved` params what it had where it now has a SCAN, as the default was then.
+pub fn upgrade(p: &mut [f32], saved: usize) {
+    for (which, was) in [(C_SCAN, 0.625), (G_SCAN, 0.75), (X_SCAN, 0.75)] {
+        if saved <= which
+            && let Some(v) = p.get_mut(which)
+        {
+            *v = was;
+        }
+    }
+}
+
+/// How fast the head of SPECTRAL goes, with the SPEED an old song has.
+pub fn spectral_speed(p: &[f32]) -> f32 {
+    let speed = scan_speed(p[X_SCAN]) + 2.0 * (p[X_SPEED] - DEFAULTS[X_SPEED]);
+    speed.clamp(-2.0, 2.0) / stretch_times(p[X_STRETCH])
 }
 
 /// How fast the head of CYCLES goes, with the SPEED an old song has.

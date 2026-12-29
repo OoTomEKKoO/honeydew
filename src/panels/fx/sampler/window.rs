@@ -230,6 +230,7 @@ fn position(look: Look) -> Option<usize> {
     match look {
         Look::Turns => Some(s::C_POSITION),
         Look::Grains => Some(s::G_POSITION),
+        Look::Spectrum => Some(s::X_POSITION),
         _ => None,
     }
 }
@@ -280,14 +281,15 @@ impl Envelope {
 
 /// How fast the sound goes by on its own key.
 fn speed(p: &[f32]) -> f32 {
-    match s::item(p[s::MODE], s::MODES.len()) {
+    let speed = match s::item(p[s::MODE], s::MODES.len()) {
         s::REPITCH => s::tape_speed(p[s::SPEED]),
         s::TEXTURE => s::texture_speed(p[s::T_SPEED]),
-        s::SPECTRAL => s::texture_speed(p[s::X_SPEED]) / s::stretch_times(p[s::X_STRETCH]),
+        s::SPECTRAL => s::spectral_speed(p).abs(),
         s::GRAINS => s::grains_speed(p).abs(),
         _ => s::cycles_speed(p).abs(),
-    }
-    .max(0.05)
+    };
+    // While the head stands, a slice lasts as long as it is.
+    if speed == 0.0 { 1.0 } else { speed.max(0.05) }
 }
 
 /// The parts of the window.
@@ -418,7 +420,9 @@ pub(super) fn show(
             let part = scene.slice(scene.chosen);
             let frames = sample.frames() as f64;
             let envelope = (page == AMP).then(|| {
-                let part = part.start as f64 / frames..part.end as f64 / frames;
+                let set = module_data(module).settings_of(scene.chosen);
+                let (lo, hi, ..) = old::slice_edges(part.start as u32, part.end as u32, &set);
+                let part = f64::from(lo) / frames..f64::from(hi) / frames;
                 scene.envelope(&module.params, part)
             });
             cuts(
@@ -603,23 +607,57 @@ fn left_by(e: &Shaped, share: f64) -> f32 {
         })
 }
 
-/// The line of the envelope over the sound it shapes.
+/// The line of the envelope over the sound it shapes. It keeps clear of the ends of its part, as thick as it is: it never
+/// reaches over the slice's frame, nor out of the window.
 fn line_of(painter: &Painter, cx: &UiCtx, body: Rect, scene: &Scene, e: &Shaped) {
     let Some((_, part, _)) = e else {
         return;
     };
-    let points = (0..=320).map(|k| part.start + (part.end - part.start) * (f64::from(k) / 320.0));
+    let m = cx.m;
+    let (a, b) = (scene.x(body, part.start), scene.x(body, part.end));
+    let clear = (m.u(0.05) + 1.6 * m.t()).min(0.3 * (b - a));
+    let (a, b) = (a + clear, b - clear);
+    let points = (0..=320).map(|k| f64::from(k) / 320.0);
     let line = points
-        .map(|share| {
+        .map(|t| {
             // The very last place is still heard.
+            let share = part.start + (part.end - part.start) * t;
             let v = left_by(e, share.min(part.end - 1e-9));
-            pos2(
-                scene.x(body, share),
-                body.center().y - 0.47 * body.height() * v,
-            )
+            let y = body.center().y - 0.47 * body.height() * v;
+            pos2(a + (b - a) * t as f32, y)
         })
         .collect();
-    painter.add(gear::wire(line, 1.2 * cx.m.t(), gear::ink(cx, 0.95)));
+    let painter = painter.with_clip_rect(painter.clip_rect().intersect(body));
+    painter.add(gear::wire(line, 1.2 * m.t(), gear::ink(cx, 0.95)));
+}
+
+/// Where the window is on its way to after a double tap: the first place seen and how much, as shares of the sound.
+type Going = (f32, f32);
+
+/// What a double tap at `share` comes close to: the slice it is in, what START and END leave where that is little, or as
+/// much around it as shows its hits.
+fn closer(look: Look, p: &[f32], (slices, frames): (&[usize], usize), share: f64) -> Going {
+    let [a, _, b] = flags(p);
+    let (from, to) = match look {
+        Look::Cuts => {
+            let k = slices.partition_point(|&s| s as f64 <= share * frames as f64);
+            let at = |k: usize| slices.get(k).map_or(1.0, |&s| s as f64 / frames as f64);
+            let (a, b) = (at(k.saturating_sub(1)), at(k.max(1)));
+            let air = 0.15 * (b - a);
+            (a - air, b + air)
+        }
+        // All the grains that may fall, and a little to either side.
+        Look::Grains => {
+            let by = (2.5 * spray(p)).clamp(0.07, 0.2);
+            (share - by, share + by)
+        }
+        _ if b - a < 0.4 => (a - 0.1 * (b - a), b + 0.1 * (b - a)),
+        _ => (share - 0.1, share + 0.1),
+    };
+    let least = old::min_view(frames);
+    let span = (to - from).clamp(least, 1.0);
+    let from = (0.5 * (from + to) - 0.5 * span).clamp(0.0, 1.0 - span);
+    (from as f32, span as f32)
 }
 
 /// The fingers on the window.
@@ -669,11 +707,13 @@ fn touch(
         let hold = match look {
             _ if on_sound.drag_started() => match look {
                 Look::Turns | Look::Grains => Some(Hold::Place),
+                // It shows pitches: nothing in it is a place in the sound.
+                Look::Spectrum => None,
                 _ => Some(Hold::Sound),
             },
             Look::Cuts => {
                 let cut = |k: usize| (Hold::Marker(k), share_of(slices[k]));
-                near((1..slices.len()).map(cut).collect())
+                near((0..slices.len()).map(cut).collect())
             }
             Look::Turns => Some(Hold::Place),
             Look::Grains => {
@@ -689,7 +729,14 @@ fn touch(
                 if looped(p) {
                     grips.insert(0, (Hold::Grip(s::LOOP_START), l));
                 }
-                near(grips)
+                if look == Look::Spectrum {
+                    let at = placed(p, p[s::X_POSITION]);
+                    // At rest it stands on START and is what one sees there: it comes first.
+                    grips.insert(0, (Hold::Place, at));
+                    near(grips).or(Some(Hold::Place))
+                } else {
+                    near(grips)
+                }
             }
         };
         if hold.is_some_and(|h| h != Hold::Sound) {
@@ -762,12 +809,40 @@ fn touch(
     if on_rail.drag_stopped() || on_sound.drag_stopped() {
         ui.data_mut(|d| d.remove::<Hold>(hold_id));
     }
+    // A double tap comes close, the next one goes back; on the page of the slices it cuts.
+    let page = page_of(state);
+    let going_id = id.with("going");
+    let mut going: Option<Going> = ui.data(|d| d.get_temp(going_id));
+    let before_id = id.with("position before");
+    let zooms = !whole && !(look == Look::Cuts && page == SLICE);
+    let double = on_sound.double_clicked();
+    if zooms
+        && double
+        && let Some(p) = on_sound.interact_pointer_pos()
+    {
+        going = Some(match span < 0.999 {
+            true => (0.0, 1.0),
+            false => {
+                let share = place(p.x).clamp(0.0, 1.0);
+                closer(look, &module.params, (slices, frames), share)
+            }
+        });
+        crate::haptics::fine(ui.ctx());
+        // Its first tap was none for the grains.
+        if let Some(param) = position(look)
+            && let Some(was) = ui.data(|d| d.get_temp::<f32>(before_id))
+            && module.params[param] != was
+        {
+            module.params[param] = was;
+            changed.push(param);
+        }
+    }
     if look == Look::Cuts
         && let Some(p) = on_sound.interact_pointer_pos()
     {
         let frame = (place(p.x).clamp(0.0, 1.0) * frames as f64) as u32;
         let starts: Vec<u32> = slices.iter().map(|&k| k as u32).collect();
-        if on_sound.double_clicked() {
+        if double && page == SLICE {
             // A double tap cuts there.
             let mut data = module_data(module);
             data.take_over(slices);
@@ -777,17 +852,21 @@ fn touch(
                 crate::haptics::fine(ui.ctx());
             }
         } else if on_sound.clicked()
+            && !double
             && let Some(k) = SliceData::slice_at(&starts, frame)
         {
             state.settings.insert(slices::CHOSEN, k as f32);
             state.settings.insert(old::AUDITION, (k + 1) as f32);
         }
     } else if on_sound.clicked()
+        && !double
+        && look != Look::Spectrum
         && let Some(param) = position(look)
         && let Some(p) = on_sound.interact_pointer_pos()
     {
         let [a, _, b] = flags(&module.params);
         let v = (place(p.x) - a) / (b - a).max(1e-3);
+        ui.data_mut(|d| d.insert_temp(before_id, module.params[param]));
         module.params[param] = v.clamp(0.0, 1.0) as f32;
         changed.push(param);
     }
@@ -811,6 +890,26 @@ fn touch(
         to = under - (under - start) * next / span;
         wide = next;
     }
+    if zoom.is_some() || dragged.is_some() {
+        going = None;
+    }
+    if let Some((from, much)) = going {
+        // On its way in a sixth of a second, quick at first; closer and further by the same factor each time.
+        let t = 1.0 - (-ui.input(|i| i.stable_dt).min(0.05) / 0.045).exp();
+        let near = |now: f64, to: f64| now + (to - now) * f64::from(t);
+        let ends = [f64::from(from), f64::from(from + much)];
+        let (a, b) = (near(start, ends[0]), near(start + span, ends[1]));
+        (to, wide) = (a, b - a);
+        if (a - ends[0]).abs() + (b - ends[1]).abs() < 0.002 * f64::from(much) {
+            (to, wide) = (ends[0], f64::from(much));
+            going = None;
+        }
+        ui.ctx().request_repaint();
+    }
+    ui.data_mut(|d| match going {
+        Some(going) => d.insert_temp(going_id, going),
+        None => d.remove::<Going>(going_id),
+    });
     let first = to.clamp(0.0, 1.0 - wide) as f32;
     state.settings.insert(old::VIEW_START, first);
     state.settings.insert(old::VIEW_SPAN, wide as f32);
@@ -848,7 +947,7 @@ fn rail(p: &Painter, cx: &UiCtx, r: Rect, look: Look, module: &ModuleInstance, s
     match look {
         Look::Cuts => {
             let frames = scene.sample.frames() as f64;
-            for (k, &cut) in scene.slices.iter().enumerate().skip(1) {
+            for (k, &cut) in scene.slices.iter().enumerate() {
                 let own = k == scene.chosen || k == scene.chosen + 1;
                 grip(cut as f64 / frames, own.then_some(scene.ink));
             }
@@ -880,6 +979,7 @@ fn rail(p: &Painter, cx: &UiCtx, r: Rect, look: Look, module: &ModuleInstance, s
         }
     }
     if look == Look::Spectrum {
+        grip(placed(params, params[s::X_POSITION]), Some(scene.ink));
         heads(p, cx, r, scene);
     }
 }

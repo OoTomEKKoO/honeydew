@@ -160,6 +160,12 @@ static PARAM_SPECS: [P; s::PARAMS] = {
     p[s::G_TIMING] = percent("Grain Timing", s::G_TIMING);
     p[s::G_COLOR] = percent("Grain Color", s::G_COLOR);
     p[s::R_PUNCH] = percent("Form Punch", s::R_PUNCH);
+    p[s::X_POSITION] = P::cont(
+        "Spectral Position",
+        0.0,
+        Display::linear(0.0, 100.0, 0, " %"),
+    );
+    p[s::X_SCAN] = scan("Spectral Scan", s::X_SCAN);
     p
 };
 

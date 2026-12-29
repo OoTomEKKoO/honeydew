@@ -391,7 +391,11 @@ fn mode(k: usize) -> (usize, f32) {
 fn the_partials_together_are_the_sound() {
     for kind in 0..3 {
         for of in [beats(), sine(440.0)] {
-            let mut s = made(&of, &[], &[mode(SPECTRAL), (CHARACTER, place(kind, 3))]);
+            let mut s = made(
+                &of,
+                &[],
+                &[mode(SPECTRAL), (CHARACTER, place(kind, 3)), (X_SCAN, 0.75)],
+            );
             s.note_on(60, 1.0, 0.5);
             let out = run(&mut s, 80_000);
             let off: Vec<f32> = (out.iter().zip(&*of.left).skip(200))
@@ -411,7 +415,8 @@ fn the_partials_go_their_own_way() {
             let set = [
                 mode(SPECTRAL),
                 (CHARACTER, place(kind, 3)),
-                (X_SPEED, speed),
+                // Half and all of its own speed.
+                (X_SCAN, 0.5 + 0.5 * speed),
             ];
             let mut s = made(&of, &[], &set);
             s.note_on(key, 1.0, 0.5);
@@ -436,7 +441,7 @@ fn to_note_pulls_a_tone_into_tune() {
     // 253 Hz, a good half tone under the key's 261.63.
     let of = sine(253.0);
     let heard = |to: f32| {
-        let mut s = made(&of, &[], &[mode(SPECTRAL), (X_NOTE, to)]);
+        let mut s = made(&of, &[], &[mode(SPECTRAL), (X_NOTE, to), (X_SCAN, 0.75)]);
         s.note_on(60, 1.0, 0.5);
         hz(&run(&mut s, 80_000)[8_000..76_000])
     };
@@ -665,6 +670,7 @@ fn every_knob_of_the_form_pages_is_heard_and_none_breaks() {
     ];
     let heard = |mode: usize, set: &[(usize, f32)]| {
         let mut all = vec![(MODE, place(mode, 5)), (LOOP, 0.5), (G_NOTES, 0.2)];
+        all.extend([(G_SCAN, 0.75), (C_SCAN, 0.625), (X_SCAN, 0.75)]);
         all.extend(set);
         let mut s = made(&of, &[], &all);
         s.note_on(57, 1.0, 0.5);
@@ -695,7 +701,7 @@ fn every_knob_of_the_form_pages_is_heard_and_none_breaks() {
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
-/// With SPEED at nothing the grains stand where POSITION is, and follow it through the sound.
+/// With SCAN at rest the grains stand where POSITION is, and follow it through the sound.
 #[test]
 fn position_scrubs_through_the_sound_in_grains() {
     // A tone that rises over the sound.
@@ -704,7 +710,6 @@ fn position_scrubs_through_the_sound_in_grains() {
     });
     let set = [
         (MODE, place(GRAINS, 5)),
-        (G_SPEED, 0.0),
         (G_SPREAD, 0.0),
         (G_SIZE, 0.6),
         (DENSITY, 0.7),
@@ -775,7 +780,12 @@ fn robot_sings_the_note() {
 fn robot_leaves_the_others_their_say() {
     let of = rich();
     let heard = |set: &[(usize, f32)]| {
-        let mut all = vec![(MODE, place(SPECTRAL, 5)), (LOOP, 0.5), (X_ROBOT, 1.0)];
+        let mut all = vec![
+            (MODE, place(SPECTRAL, 5)),
+            (LOOP, 0.5),
+            (X_ROBOT, 1.0),
+            (X_SCAN, 0.75),
+        ];
         all.extend(set);
         let mut s = made(&of, &[], &all);
         s.note_on(57, 1.0, 0.5);
@@ -836,8 +846,8 @@ fn a_knob_turned_under_a_held_chord_does_not_click() {
             "spectral",
             SPECTRAL,
             &[
-                X_SPEED, X_FORMANT, X_BEND, X_BLUR, X_NOTE, X_SHIFT, X_GATE, X_SCATTER, X_ROBOT,
-                X_STRETCH, X_MIRROR,
+                X_POSITION, X_SCAN, X_FORMANT, X_BEND, X_BLUR, X_NOTE, X_SHIFT, X_GATE, X_SCATTER,
+                X_ROBOT, X_STRETCH, X_MIRROR,
             ],
         ),
     ];
@@ -848,6 +858,9 @@ fn a_knob_turned_under_a_held_chord_does_not_click() {
             let play = |turns: bool, v: f32| {
                 let set = [mode(way), (LOOP, 0.5), (G_SIZE, 0.7), (DENSITY, 0.6)];
                 let mut s = made(of, &[], &set);
+                s.set_parameter(X_SCAN, 0.75);
+                // In the middle: a step where the loop closes is the sound's own.
+                s.set_parameter(X_POSITION, 0.5);
                 s.set_parameter(knob, v);
                 [48, 55, 60]
                     .iter()
@@ -939,7 +952,11 @@ fn grains_keep_their_level() {
 #[test]
 fn scan_goes_both_ways_from_position() {
     let of = sine(220.0);
-    for (way, scan, position) in [(GRAINS, G_SCAN, G_POSITION), (CYCLES, C_SCAN, C_POSITION)] {
+    for (way, scan, position) in [
+        (GRAINS, G_SCAN, G_POSITION),
+        (CYCLES, C_SCAN, C_POSITION),
+        (SPECTRAL, X_SCAN, X_POSITION),
+    ] {
         let head = |v: f32, frames: usize| {
             let mut s = made(&of, &[], &[mode(way), (scan, v), (position, 0.5)]);
             s.note_on(60, 1.0, 0.5);
@@ -1009,12 +1026,103 @@ fn punch_brings_the_hits_out() {
         let mut s = made(&of, &[], &[(R_PUNCH, v)]);
         s.note_on(60, 1.0, 0.5);
         let out = run(&mut s, 48_000);
+        assert!(peak(&out) < 1.5);
         peak(&out[12_000..13_000]) / rms(&out[14_400..18_000])
     };
-    assert!(
-        share(1.0) > 2.5 * share(0.0),
-        "{} {}",
-        share(1.0),
-        share(0.0)
+    let [none, half, all] = [0.0, 0.5, 1.0].map(share);
+    assert!(half > 1.7 * none && all > 3.0 * none, "{none} {half} {all}");
+}
+
+/// REPEAT shares the slice's time evenly, however high the slice is played and with the head standing too.
+#[test]
+fn repeats_keep_the_time_of_their_slice() {
+    // A click, and later a softer one.
+    let of = sound(96_000, |t| match t {
+        t if t < 0.01 => 0.8 * (t * 5_000.0).sin(),
+        t if (0.4..0.41).contains(&t) => 0.3 * (t * 5_000.0).sin(),
+        _ => 0.0,
+    });
+    let heard = |semitones: f32, set: &[(usize, f32)]| {
+        let mut all = vec![(SLICE, 1.0)];
+        all.extend_from_slice(set);
+        let slice = SliceSettings {
+            pitch: semitones,
+            ..SliceSettings::default()
+        };
+        let twice = SliceFx {
+            roll: 2,
+            ..SliceFx::default()
+        };
+        let mut s = made(&of, &[0, 48_000], &all).with_slices(&[slice], &[twice]);
+        s.note_on(60, 1.0, 0.5);
+        run(&mut s, 60_000)
+    };
+    for semitones in [0.0, 12.0, -12.0] {
+        let out = heard(semitones, &[]);
+        for at in [0, 24_000] {
+            assert!(peak(&out[at..at + 900]) > 0.5, "{semitones} at {at}");
+        }
+        assert!(peak(&out[2_500..9_000]) < 0.01, "{semitones}");
+        assert!(peak(&out[48_100..]) < 1e-6, "{semitones}");
+    }
+    // An octave up the second click has room in both.
+    let up = heard(12.0, &[]);
+    assert!(peak(&up[9_400..10_400]) > 0.15 && peak(&up[33_400..34_400]) > 0.15);
+    // Where the head stands, the slice still ends in time.
+    for way in [CYCLES, SPECTRAL, GRAINS] {
+        let out = heard(0.0, &[mode(way)]);
+        assert!(
+            peak(&out[56_000..]) < 1e-3,
+            "{way}: {}",
+            peak(&out[56_000..])
+        );
+    }
+}
+
+/// Standing where it begins, SPECTRAL holds the tone that is there, in tune.
+#[test]
+fn a_standing_spectral_is_in_tune() {
+    for (key, want) in [(60, 440.0), (72, 880.0), (53, 293.66)] {
+        for kind in 0..3 {
+            for position in [0.0, 0.5, 1.0] {
+                let mut s = made(
+                    &sine(440.0),
+                    &[],
+                    &[
+                        mode(SPECTRAL),
+                        (CHARACTER, place(kind, 3)),
+                        (X_POSITION, position),
+                    ],
+                );
+                s.note_on(key, 1.0, 0.5);
+                let out = run(&mut s, 80_000);
+                let got = hz(&out[8_000..76_000]);
+                assert!(
+                    (got - want).abs() < 0.01 * want,
+                    "{key} {kind} {position}: {got}"
+                );
+                assert!(rms(&out[60_000..]) > 0.1, "{key} {kind} {position}");
+            }
+        }
+    }
+}
+
+/// A module saved before a SCAN was there goes on as it did.
+#[test]
+fn an_old_module_keeps_its_speed() {
+    let mut p = DEFAULTS;
+    assert_eq!(
+        [cycles_speed(&p), grains_speed(&p), spectral_speed(&p)],
+        [0.0; 3]
+    );
+    upgrade(&mut p, G_SCAN + 1);
+    assert_eq!(
+        [cycles_speed(&p), grains_speed(&p), spectral_speed(&p)],
+        [0.0, 0.0, 1.0]
+    );
+    upgrade(&mut p, C_SCAN);
+    assert_eq!(
+        [cycles_speed(&p), grains_speed(&p), spectral_speed(&p)],
+        [0.5, 1.0, 1.0]
     );
 }

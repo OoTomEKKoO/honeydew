@@ -42,7 +42,7 @@ const FREE: &str = "sampler free";
 /// The window's id in the panel.
 const WINDOW: u32 = 2;
 
-const PAGES: [&str; 6] = ["PLAY", "FORM", "PITCH", "FILTER", "VOLUME", "SLICE"];
+const PAGES: [&str; 6] = ["PLAY", "FORM", "PITCH", "FILTER", "VOL ENV", "SLICE"];
 const PLAY: usize = 0;
 const FORM: usize = 1;
 const PITCH: usize = 2;
@@ -88,8 +88,8 @@ fn knobs(base: u32, of: Dials) -> Part {
                 x if x < 9.95 => format!("{x:.1} x"),
                 x => format!("{x:.0} x"),
             }),
-            s::C_SCAN | s::G_SCAN => part.value_fn(|v| match s::scan_speed(v) {
-                0.0 => "STANDS".to_owned(),
+            s::C_SCAN | s::G_SCAN | s::X_SCAN => part.value_fn(|v| match s::scan_speed(v) {
+                0.0 => "0 %".to_owned(),
                 x => format!("{:+.0} %", 100.0 * x),
             }),
             s::C_UNISON => part.value_fn(|v| s::unison(v).to_string()),
@@ -134,12 +134,12 @@ fn own(mode: usize, form: bool) -> Dials {
             ("STEREO", s::C_STEREO),
         ],
         (s::SPECTRAL, false) => [
-            ("SPEED", s::X_SPEED),
+            ("POSITION", s::X_POSITION),
+            ("SCAN", s::X_SCAN),
             ("FORMANT", s::X_FORMANT),
             ("BEND", s::X_BEND),
             ("BLUR", s::X_BLUR),
             ("TO NOTE", s::X_NOTE),
-            ("LEVEL", s::LEVEL),
         ],
         (s::SPECTRAL, true) => [
             ("ROBOT", s::X_ROBOT),
