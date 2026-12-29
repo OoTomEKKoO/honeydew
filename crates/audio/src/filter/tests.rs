@@ -1,0 +1,238 @@
+use super::*;
+
+const SR: f32 = 48_000.0;
+
+fn menu(i: usize, count: usize) -> f32 {
+    i as f32 / (count - 1) as f32
+}
+
+fn params(kind: usize, character: usize, option: usize) -> [f32; PARAMS] {
+    let mut p = DEFAULTS;
+    p[TYPE] = menu(kind, TYPES.len());
+    p[CHARACTER] = menu(character, CHARACTERS.len());
+    p[OPTION] = menu(option, 3);
+    p[SHAPE] = shape_rest(kind);
+    p
+}
+
+/// How much louder a wave of `hz` and height `height` comes out, dB.
+fn measured(p: &[f32; PARAMS], hz: f32, height: f32) -> f32 {
+    let mut state = FilterState::new(p, SR);
+    let frames = 9_600;
+    let w = f64::from(TAU * hz / SR);
+    let (mut c, mut s) = (0.0, 0.0);
+    for t in 0..2 * frames {
+        let phase = w * t as f64;
+        let y = state.process_frame(height * phase.sin() as f32, 0.0).0;
+        if t >= frames {
+            let share = 1.0 - (TAU as f64 * (t - frames) as f64 / frames as f64).cos();
+            c += f64::from(y) * phase.cos() * share;
+            s += f64::from(y) * phase.sin() * share;
+        }
+    }
+    let got = 2.0 * (c * c + s * s).sqrt() / frames as f64 / f64::from(height);
+    20.0 * got.max(1e-6).log10() as f32
+}
+
+/// Every type on its own thread: it is much to compute.
+fn each_type(test: impl Fn(usize) + Sync) {
+    std::thread::scope(|scope| {
+        for kind in 0..TYPES.len() {
+            let test = &test;
+            scope.spawn(move || test(kind));
+        }
+    });
+}
+
+/// What the window draws is what is heard: every type, character and key, against waves sent through.
+#[test]
+fn the_picture_is_the_sound() {
+    each_type(|kind| {
+        for character in 0..CHARACTERS.len() {
+            for option in 0..3 {
+                let mut p = params(kind, character, option);
+                p[LEVEL] = 2.0 / 3.0;
+                p[RESO] = 0.45;
+                p[SHAPE] = 0.6;
+                let setup = sides(&p, 0.0, SR)[0];
+                for hz in [90.0, 700.0, 1013.0, 2300.0, 9000.0] {
+                    let (seen, heard) = (setup.db(hz), measured(&p, hz, 1e-4));
+                    if seen > -70.0 {
+                        let name = (TYPES[kind], CHARACTERS[character], option, hz);
+                        assert!(
+                            (seen - heard).abs() < 0.5,
+                            "{name:?}: {seen} drawn, {heard} heard"
+                        );
+                    }
+                }
+            }
+        }
+    });
+}
+
+/// Every setting at its ends, with loud noise and hard turns: nothing breaks or runs away, and it falls silent.
+#[test]
+fn nothing_runs_away() {
+    each_type(|kind| {
+        let mut seed = 1_u32;
+        let mut noise = move || {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            seed as f32 / u32::MAX as f32 * 2.0 - 1.0
+        };
+        for character in 0..CHARACTERS.len() {
+            let mut state = FilterState::new(&params(kind, character, 1), SR);
+            let mut top = 0.0_f32;
+            for turn in 0..12 {
+                let mut p = params(kind, character, turn % 3);
+                for knob in [CUTOFF, RESO, SHAPE, DRIVE, STEREO] {
+                    p[knob] = if noise() > 0.0 {
+                        1.0
+                    } else {
+                        0.5 + 0.5 * noise()
+                    };
+                }
+                state.refresh(&p, SR);
+                for _ in 0..2400 {
+                    let (l, r) = state.process_frame(noise(), noise());
+                    top = top.max(l.abs()).max(r.abs());
+                }
+            }
+            let name = (TYPES[kind], CHARACTERS[character]);
+            assert!(top.is_finite() && top < 60.0, "{name:?}: {top}");
+            let mut later = || {
+                let end = (0..80_000).map(|_| state.process_frame(0.0, 0.0).0);
+                end.skip(76_000).fold(0.0_f32, |top, y| top.max(y.abs()))
+            };
+            let (first, then) = (later(), later());
+            assert!(
+                then < 1e-4 || then < 0.8 * first,
+                "{name:?}: {first}, then {then}"
+            );
+        }
+    });
+}
+
+fn spectrum_line(y: &[f32], hz: f32) -> f32 {
+    let w = f64::from(TAU * hz / SR);
+    let n = y.len() as f64;
+    let (c, s) = (y.iter().enumerate()).fold((0.0, 0.0), |(c, s), (t, y)| {
+        let share = f64::from(*y) * (1.0 - (TAU as f64 * t as f64 / n).cos());
+        (
+            c + share * (w * t as f64).cos(),
+            s + share * (w * t as f64).sin(),
+        )
+    });
+    20.0 * (2.0 * (c * c + s * s).sqrt() / n).max(1e-9).log10() as f32
+}
+
+/// DRIVE is no louder, and what it adds does not fold back into the range.
+#[test]
+fn drive_keeps_the_level_and_folds_nothing_back() {
+    for character in 0..CHARACTERS.len() {
+        for drive in [0.25, 0.6, 1.0] {
+            let mut p = params(LOW_PASS, character, 0);
+            (p[CUTOFF], p[RESO], p[DRIVE]) = (1.0, 0.0, drive);
+            let mut state = FilterState::new(&p, SR);
+            let hz = 1370.0;
+            let play = |state: &mut FilterState, n: usize| -> Vec<f32> {
+                (0..n)
+                    .map(|t| 0.45 * (f64::from(TAU * hz / SR) * t as f64).sin() as f32)
+                    .map(|x| state.process_frame(x, x).0)
+                    .collect()
+            };
+            play(&mut state, 48_000);
+            let y = play(&mut state, 48_000);
+            let loud = 20.0
+                * (y.iter().map(|y| y * y).sum::<f32>() / 48_000.0)
+                    .sqrt()
+                    .log10();
+            let name = (CHARACTERS[character], drive);
+            assert!((loud + 9.9).abs() < 2.5, "{name:?}: {loud} dB");
+            // Folded partials lie at 48 kHz less a partial's pitch.
+            let folded = (20..40)
+                .map(|k| (SR - k as f32 * hz).abs())
+                .filter(|f| (f / hz).fract() > 0.02 && (f / hz).fract() < 0.98)
+                .map(|f| spectrum_line(&y, f))
+                .fold(-200.0, f32::max);
+            assert!(folded < -58.0, "{name:?}: {folded} dB folded back");
+        }
+    }
+}
+
+#[test]
+fn an_untouched_low_pass_wide_open_changes_nothing() {
+    let mut p = params(LOW_PASS, CLEAN, 0);
+    (p[CUTOFF], p[RESO]) = (1.0, 0.0);
+    for hz in [50.0, 1000.0, 8000.0] {
+        assert!(measured(&p, hz, 0.5).abs() < 0.3, "{hz}");
+    }
+}
+
+/// The envelope opens it at a key, the keys carry it along, and the window hears it.
+#[test]
+fn it_follows_the_keys_and_the_window_hears_it() {
+    let mut p = params(LOW_PASS, CLEAN, 1);
+    (p[ENV_AMOUNT], p[KEY]) = (0.8, 1.0);
+    let mut effect = crate::AudioEffect::new(FILTER, SR).unwrap();
+    for (i, v) in p.iter().enumerate() {
+        effect.set_parameter(i, *v).unwrap();
+    }
+    let context = crate::ProcessContext {
+        sample_rate: SR,
+        tempo_bpm: 120.0,
+        start_beat: 0.0,
+        playing: true,
+    };
+    let run = |effect: &mut crate::AudioEffect, blocks: usize| {
+        for b in 0..blocks {
+            let mut l: Vec<f32> = (0..512)
+                .map(|t| (TAU * 1000.0 * (b * 512 + t) as f32 / SR).sin())
+                .collect();
+            let mut r = l.clone();
+            effect.process(&mut l, &mut r, context).unwrap();
+        }
+    };
+    run(&mut effect, 2);
+    assert!(
+        view::heard(effect.analysis())
+            .unwrap()
+            .levels
+            .iter()
+            .all(|l| *l == [view::QUIET; 2])
+    );
+    effect.filter_notes(1 << 72, 0);
+    effect.filter_notes(1 << 72, 1);
+    view::look();
+    run(&mut effect, 20);
+    let heard = view::heard(effect.analysis()).unwrap();
+    assert!(heard.octaves > 1.2, "{}", heard.octaves);
+    let at = (0..view::BANDS)
+        .max_by(|a, b| heard.levels[*a][0].total_cmp(&heard.levels[*b][0]))
+        .unwrap();
+    assert!((view::band_hz(at as f32) / 1000.0 - 1.0).abs() < 0.02);
+    assert!(heard.levels[at][0].abs() < 1.0, "{}", heard.levels[at][0]);
+}
+
+/// What a type costs: `cargo test --release -p honeydew-audio filter::tests::cost -- --ignored --nocapture`.
+#[test]
+#[ignore = "a benchmark"]
+fn cost() {
+    for kind in 0..TYPES.len() {
+        let line: Vec<String> = (0..CHARACTERS.len())
+            .map(|character| {
+                let mut p = params(kind, character, 1);
+                p[DRIVE] = 0.5;
+                let mut state = FilterState::new(&p, SR);
+                let begun = std::time::Instant::now();
+                let mut sum = 0.0;
+                for t in 0..48_000 {
+                    let x = (t as f32 * 0.03).sin();
+                    sum += state.process_frame(x, x).0;
+                }
+                let took = begun.elapsed().as_secs_f32() * 100.0;
+                format!("{took:.2} %{}", if sum.is_nan() { "!" } else { "" })
+            })
+            .collect();
+        println!("{:10} {}", TYPES[kind], line.join("  "));
+    }
+}

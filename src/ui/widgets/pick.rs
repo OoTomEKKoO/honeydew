@@ -46,13 +46,38 @@ pub(crate) fn pick(
     current: usize,
     ink: Color32,
 ) -> Option<usize> {
+    pick_pictured(ui, cx, (id, rect), cap, items, current, ink, None)
+}
+
+/// What a field with pictures shows of what is chosen, and of each item in its list.
+pub(crate) struct Pictures<'a> {
+    pub now: &'a [f32],
+    pub of: &'a dyn Fn(usize) -> std::sync::Arc<[f32]>,
+}
+
+/// [`pick`] with a small picture in the trough beside the name, and one beside every name of the list.
+#[expect(clippy::too_many_arguments)]
+pub(crate) fn pick_pictured(
+    ui: &mut Ui,
+    cx: &UiCtx,
+    (id, rect): (Id, Rect),
+    cap: &str,
+    items: &[&str],
+    current: usize,
+    ink: Color32,
+    pictures: Option<Pictures>,
+) -> Option<usize> {
     let c = Control::new(id, rect, cap, ink, 0.0);
     let response = focus::interact(ui, rect, id, Sense::click());
     if response.clicked() {
         open_popup(ui, id, rect.center());
         crate::haptics::fine(ui.ctx());
     }
-    let picked = item_popup(ui, cx, &c, items, current).filter(|&k| k != current);
+    let picked = match &pictures {
+        Some(p) => super::spinner::pictured_popup(ui, cx, &c, items, p.of, current, ink),
+        None => item_popup(ui, cx, &c, items, current),
+    }
+    .filter(|&k| k != current);
     if picked.is_some() {
         crate::haptics::fine(ui.ctx());
     }
@@ -61,5 +86,17 @@ pub(crate) fn pick(
     response.widget_info(|| combo_info(&c, value));
     let down = response.is_pointer_button_down_on();
     paint(ui.painter(), cx, rect, (cap, value), Some(ink), down);
+    if let Some(p) = pictures {
+        let m = cx.m;
+        let right = rect.right() - m.u(1.05);
+        let at = Rect::from_x_y_ranges(right - m.u(2.5)..=right, rect.y_range());
+        gear::silhouette(
+            ui.painter(),
+            cx,
+            at.shrink2(vec2(0.0, m.u(0.2))),
+            p.now,
+            ink,
+        );
+    }
     picked
 }

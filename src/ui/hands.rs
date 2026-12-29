@@ -7,8 +7,8 @@
 //!   buttons, clips and lists work under it as they always do, and the first control goes on by its own touches.
 
 use eframe::egui::{
-    Context, Event, Id, Modifiers, PointerButton, Pos2, RawInput, TouchDeviceId, TouchId, TouchPhase,
-    ahash::HashMap, pos2,
+    Context, Event, Id, Modifiers, PointerButton, Pos2, RawInput, TouchDeviceId, TouchId,
+    TouchPhase, ahash::HashMap, pos2,
 };
 
 /// The first of the devices given to single fingers.
@@ -76,24 +76,39 @@ pub(crate) fn sort(ctx: &Context, raw: &mut RawInput) {
     let mut out = Vec::with_capacity(raw.events.len() + 4);
     for event in raw.events.drain(..) {
         match event {
-            Event::Touch { id, phase, pos, force, device_id } => {
+            Event::Touch {
+                id,
+                phase,
+                pos,
+                force,
+                device_id,
+            } => {
                 let was = hands.down.iter().find(|d| d.id == id).copied();
                 let own = match phase {
                     TouchPhase::Start => {
-                        let top = super::topmost_widget_at(ctx, pos).filter(|w| readers.contains_key(w));
+                        let top =
+                            super::topmost_widget_at(ctx, pos).filter(|w| readers.contains_key(w));
                         hands.pressed.extend(top);
                         top.map(|_| free_device(&hands.down))
                     }
                     _ => was.and_then(|w| w.own),
                 };
-                out.push(Event::Touch { device_id: own.unwrap_or(device_id), id, phase, pos, force });
+                out.push(Event::Touch {
+                    device_id: own.unwrap_or(device_id),
+                    id,
+                    phase,
+                    pos,
+                    force,
+                });
                 match phase {
                     TouchPhase::Start => {
                         let first = hands.backend.is_none();
                         if first {
                             hands.backend = Some(id);
                         }
-                        let holder = hands.pointer.and_then(|p| hands.down.iter().find(|d| d.id == p));
+                        let holder = hands
+                            .pointer
+                            .and_then(|p| hands.down.iter().find(|d| d.id == p));
                         let gives = match hands.pointer {
                             // The backend still has a finger that gave the pointer away, whose taker has lifted.
                             None => !first,
@@ -134,7 +149,10 @@ pub(crate) fn sort(ctx: &Context, raw: &mut RawInput) {
                 }
             }
             Event::PointerMoved(_) | Event::PointerGone | Event::MouseMoved(_) if !backends => {}
-            Event::PointerButton { button: PointerButton::Primary, .. } if !backends => {}
+            Event::PointerButton {
+                button: PointerButton::Primary,
+                ..
+            } if !backends => {}
             Event::WindowFocused(false) => {
                 // The lifts may never come.
                 hands = Hands::default();
@@ -157,7 +175,12 @@ fn free_device(down: &[Down]) -> TouchDeviceId {
 }
 
 fn button(pos: Pos2, pressed: bool) -> Event {
-    Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE }
+    Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    }
 }
 
 #[cfg(test)]
@@ -206,7 +229,9 @@ mod tests {
                     let rect = |x: f32| Rect::from_min_size(pos2(x, 50.0), vec2(80.0, 80.0));
                     let key = Id::new("key");
                     ui.interact(rect(20.0), key, Sense::click_and_drag());
-                    seen.0 += crate::ui::fingers(ui, key).len();
+                    let steps = crate::ui::fingers(ui, key);
+                    let down = |f: &&crate::ui::Finger| matches!(f, crate::ui::Finger::Down(..));
+                    seen.0 += steps.iter().filter(down).count();
                     let tap = ui.interact(rect(150.0), Id::new("button"), Sense::click());
                     seen.1 += usize::from(tap.clicked());
                     let two = ui.input(|i| i.multi_touch().map_or(0, |t| t.num_touches));
@@ -222,7 +247,11 @@ mod tests {
     use TouchPhase::{End, Move, Start};
 
     fn rig() -> Rig {
-        let mut rig = Rig { ctx: Context::default(), backend: None, seen: (0, 0, 0) };
+        let mut rig = Rig {
+            ctx: Context::default(),
+            backend: None,
+            seen: (0, 0, 0),
+        };
         rig.frame(&[]);
         rig.frame(&[]);
         rig
@@ -237,12 +266,12 @@ mod tests {
             rig.frame(&[(1, Move, KEY)]);
             rig.frame(&[(2, End, BUTTON)]);
         }
-        assert_eq!(rig.seen, (4, 3, 0), "key steps, clicks, pinch");
+        assert_eq!(rig.seen, (1, 3, 0), "key downs, clicks, pinch");
         // The key's finger lifts, the next first finger is the pointer again.
         rig.frame(&[(1, End, KEY)]);
         rig.frame(&[(3, Start, BUTTON)]);
         rig.frame(&[(3, End, BUTTON)]);
-        assert_eq!(rig.seen, (5, 4, 0));
+        assert_eq!(rig.seen, (1, 4, 0));
     }
 
     #[test]

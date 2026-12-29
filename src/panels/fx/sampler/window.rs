@@ -448,7 +448,6 @@ pub(super) fn show(
                     1 + (first * (n - 1) as f32).round() as usize
                 ),
             };
-            let all = if all.is_empty() { vec![still] } else { all };
             turning(&clipped, cx, body, &known.turns, p, first, ink);
         }
         Look::Spectrum => {

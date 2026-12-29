@@ -616,7 +616,7 @@ pub(super) fn mseg(
             7,
             Color32::from_black_alpha(230),
         );
-        for (k, v) in s.hold.into_iter().enumerate() {
+        for v in s.hold {
             let c = pos2(x(v), strip.center().y);
             // The needle every row has, in the loop's yellow.
             crate::ui::timeline::slim_grip(painter, cx, band, c.x, Some(loops));

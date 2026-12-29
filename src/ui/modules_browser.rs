@@ -367,9 +367,9 @@ const SECTIONS: [(Option<&str>, &[Entry]); 12] = [
         &[
             M(40),
             M(honeydew_audio::dynamic_eq::DYNAMIC_EQ),
-            M(honeydew_audio::dual_filter::DUAL_FILTER),
             M(3),
             M(9),
+            M(honeydew_audio::filter::FILTER),
             M(7),
             M(30),
         ],

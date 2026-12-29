@@ -12,6 +12,7 @@ mod dual_filter;
 mod dynamic_eq;
 mod effects;
 mod effects_24_51;
+mod filter;
 mod fm_mod;
 mod half_time;
 pub mod help;
@@ -49,6 +50,8 @@ pub use dynamic_eq::MODULE as DYNAMIC_EQ;
 pub(crate) use effects_24_51::ARP_RHYTHM_PATTERNS;
 pub use effects_24_51::snap_echo_delay;
 pub(crate) use effects_24_51::{arp_pattern, arp_steps};
+/// FILTER, one filter of ten types and five characters.
+pub use filter::MODULE as FILTER_ONE;
 pub use fm_mod::MODULE as FM_MOD;
 /// Half Time, Honeydew's own effect (`honeydew_audio::half_time`).
 pub use half_time::MODULE as HALF_TIME;
@@ -358,6 +361,7 @@ pub fn module_spec(id: u16) -> Option<&'static ModuleSpec> {
             &FM_MOD,
             &STING,
             &DUAL_FILTER,
+            &FILTER_ONE,
         ])
         .find(|m| m.id == id)
 }

@@ -66,7 +66,7 @@ macro_rules! modules {
 
 pub mod build;
 pub(crate) mod cstm;
-pub(crate) mod fx;
+mod fx;
 
 /// The id (`#n`) of the text the rack gives Snake's panel for the target `slot` of its MOD page: `Param : Module`
 /// ([`PanelState::texts`]).
@@ -686,8 +686,9 @@ pub fn panel_for(type_id: u16) -> Option<&'static Panel> {
             (honeydew_audio::fm_mod::FM_MOD, fx::fm_mod::panel()),
             (
                 honeydew_audio::dual_filter::DUAL_FILTER,
-                fx::filter_draft::panel(), // DRAFT
+                fx::dual_filter::panel(),
             ),
+            (honeydew_audio::filter::FILTER, fx::filter_one::panel()),
             (honeydew_audio::de_esser::DE_ESSER, fx::de_esser::panel()),
             (honeydew_audio::denoise::DENOISE, fx::denoise::panel()),
             (honeydew_audio::half_time::HALF_TIME, fx::half_time::panel()),

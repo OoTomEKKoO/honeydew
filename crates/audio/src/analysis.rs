@@ -75,6 +75,8 @@ enum Kind {
     Mseg,
     /// Dual Filter: how many octaves the envelope, key and drift move each filter's cut-off now.
     DualFilter,
+    /// Filter: the octaves its cut-off is moved by, and what comes in and goes out ([`crate::filter::view`]).
+    Filter(Box<crate::filter::view::Ear>),
     /// OTT: per band the level in and the level out, dB.
     Ott,
     /// Trance Gate: the pattern position now in steps, and how many steps the pattern has.
@@ -109,6 +111,10 @@ impl Probe {
             crate::modulator::MODULATOR => (Kind::Modulator, 1),
             crate::mseg::MSEG | crate::mseg::RANDOM => (Kind::Mseg, 2 * crate::mseg::PAGES),
             crate::dual_filter::DUAL_FILTER => (Kind::DualFilter, 2),
+            crate::filter::FILTER => (
+                Kind::Filter(Box::new(crate::filter::view::Ear::new(sample_rate))),
+                crate::filter::view::LEN,
+            ),
             crate::ott::OTT => (Kind::Ott, 6),
             crate::trance_gate::TRANCE_GATE => {
                 (Kind::TranceGate, 2 + 4 * crate::trance_gate::MAX_STEPS)
@@ -156,6 +162,7 @@ impl Probe {
             Kind::Tuner(detector) => detector.reset(),
             Kind::Pitcher | Kind::Pitcher2 => self.slab[1] = -1.0,
             Kind::Analyzer(analyzer) => analyzer.reset(&mut self.slab),
+            Kind::Filter(ear) => ear.reset(),
             Kind::None
             | Kind::Tremolo
             | Kind::Waveshaper
@@ -210,6 +217,7 @@ impl Probe {
                 *theta = (*theta - 0.005 * f64::from(state.playback_speed())).rem_euclid(360.0);
             }
             (Kind::Analyzer(analyzer), _) => analyzer.frame(slab, input),
+            (Kind::Filter(ear), _) => ear.frame(slab, input, output),
             (Kind::Tuner(detector), _) => {
                 if let Some(hz) = detector.frame(0.5 * (input.0 + input.1)) {
                     slab[0] = (slab[0] + 1.0) % UPDATES;
@@ -254,6 +262,7 @@ impl Probe {
                 }
             }
             (Kind::TranceGate, Processor::TranceGate(state)) => state.shown(slab),
+            (Kind::Filter(_), Processor::FilterOne(state)) => slab[0] = state.octaves(),
             (Kind::DualFilter, Processor::DualFilter(state)) => {
                 slab.copy_from_slice(&state.moves())
             }

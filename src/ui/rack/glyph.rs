@@ -134,7 +134,7 @@ pub(crate) fn sign(type_id: u16, uid: Option<&str>) -> Sign {
         1010 => Sign::Envelope,
         1011 => Sign::Wavetable,
         1012 => Sign::Fm,
-        1013 => Sign::DualFilter,
+        1013 | 1019 => Sign::DualFilter,
         1014 => Sign::Random,
         1015 => Sign::Ott,
         1016 => Sign::TranceGate,

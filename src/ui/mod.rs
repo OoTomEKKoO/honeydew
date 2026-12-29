@@ -453,7 +453,7 @@ pub mod tooltip;
 // Audio files dragged onto the playlist: the drop curtain, the drop target, the browsers' in-app drag.
 pub mod file_drag;
 // The insert menu (`New Clip`, `Paste`) and its cursor.
-pub mod insert;
 pub(crate) mod hands;
+pub mod insert;
 // The playlist's song sections (#80).
 pub mod sections;

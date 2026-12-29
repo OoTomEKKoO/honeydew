@@ -15,6 +15,7 @@ pub mod dual_filter;
 pub mod dw_sampler;
 pub mod dwp;
 pub mod dynamic_eq;
+pub mod filter;
 pub mod filter_models;
 pub mod flac_writer;
 pub mod fm_carrier;
@@ -132,6 +133,7 @@ pub fn effect_info(id: u16) -> Option<EffectInfo> {
         mseg::RANDOM => ("Random", mseg::MODULE_PARAMS),
         de_esser::DE_ESSER => ("De-esser", de_esser::PARAMS),
         dual_filter::DUAL_FILTER => ("Dual Filter", dual_filter::PARAMS),
+        filter::FILTER => ("Filter", filter::PARAMS),
         denoise::DENOISE => ("Denoise", denoise::PARAMS),
         half_time::HALF_TIME => ("Half Time", half_time::PARAMS),
         ott::OTT => ("OTT", ott::PARAMS),
@@ -226,6 +228,8 @@ pub struct CommonModule {
     /// the module starts, not a glide. The hosts clear it at the top of each block, whether or not a frame runs
     /// (a bypassed module, or an instrument's silent part); so does a frame.
     fresh: bool,
+    /// The module mixes itself ([`filter::FilterState::mixed`]).
+    inside: bool,
 }
 
 impl Default for CommonModule {
@@ -238,6 +242,7 @@ impl Default for CommonModule {
             current_mix: 1.0,
             current_pan: 0.5,
             fresh: true,
+            inside: false,
         }
     }
 }
@@ -269,6 +274,9 @@ impl CommonModule {
     /// One frame, while [`Self::runs`]: `wet` × Post Gain, mixed into `dry` by Mix and Wet Pan.
     pub fn frame(&mut self, (dry_l, dry_r): (f32, f32), (wet_l, wet_r): (f32, f32)) -> (f32, f32) {
         self.fresh = false;
+        if self.inside {
+            return (wet_l, wet_r);
+        }
         if self.gain != self.target_gain {
             self.gain += (self.target_gain - self.gain) * 0.01;
             if (self.gain - self.target_gain).abs() < 0.001 {
@@ -573,6 +581,13 @@ impl AudioEffect {
                     Processor::DualFilter(Box::new(state)),
                 )
             }
+            filter::FILTER => {
+                let state = filter::FilterState::new(&filter::DEFAULTS, sample_rate);
+                (
+                    filter::DEFAULTS.to_vec(),
+                    Processor::FilterOne(Box::new(state)),
+                )
+            }
             denoise::DENOISE => {
                 let state = denoise::DenoiseState::new(&denoise::DEFAULTS, sample_rate);
                 (
@@ -851,6 +866,8 @@ impl AudioEffect {
     pub fn filter_notes(&mut self, sounding: u128, hits: u32) {
         if let Processor::DualFilter(state) = &mut self.processor {
             state.set_notes(sounding, hits);
+        } else if let Processor::FilterOne(state) = &mut self.processor {
+            state.set_notes(sounding, hits);
         } else if let Processor::TranceGate(state) = &mut self.processor {
             state.set_notes(sounding);
         }
@@ -935,6 +952,10 @@ impl AudioEffect {
         // takes the tempo, which a synced stop pressed as it comes back times its ramp by.
         if runs {
             self.processor.prepare_block(context, left.len());
+            if let Processor::FilterOne(state) = &mut self.processor {
+                self.common.inside = true;
+                state.mixed(self.common.mix, self.common.target_gain);
+            }
         } else if let Processor::TapeStop(state) = &mut self.processor {
             state.prepare_block(context.tempo_bpm);
         }
@@ -1056,6 +1077,7 @@ enum Processor {
     Mseg(Box<mseg::MsegBank>),
     DeEsser(Box<de_esser::DeEsserState>),
     DualFilter(Box<dual_filter::DualFilterState>),
+    FilterOne(Box<filter::FilterState>),
     Denoise(Box<denoise::DenoiseState>),
     HalfTime(Box<half_time::HalfTimeState>),
     Ott(Box<ott::OttState>),
@@ -1106,6 +1128,7 @@ impl Processor {
             Self::Mseg(state) => state.refresh(params, sample_rate),
             Self::DeEsser(state) => state.refresh(params, sample_rate),
             Self::DualFilter(state) => state.refresh(params, sample_rate),
+            Self::FilterOne(state) => state.refresh(params, sample_rate),
             Self::Denoise(state) => state.refresh(params, sample_rate),
             Self::HalfTime(state) => state.refresh(params, sample_rate),
             Self::Ott(state) => state.refresh(params, sample_rate),
@@ -1192,6 +1215,7 @@ impl Processor {
             Self::Mseg(state) => state.process_frame(l, r, (l, r)),
             Self::DeEsser(state) => state.process_frame(l, r),
             Self::DualFilter(state) => state.process_frame(l, r),
+            Self::FilterOne(state) => state.process_frame(l, r),
             Self::Denoise(state) => state.process_frame(l, r),
             Self::HalfTime(state) => state.process_frame(l, r),
             Self::Ott(state) => state.process_frame(l, r),
@@ -1258,6 +1282,7 @@ impl Processor {
             Self::Mseg(state) => state.reset(),
             Self::DeEsser(state) => state.reset(),
             Self::DualFilter(state) => state.reset(),
+            Self::FilterOne(state) => state.reset(),
             Self::Denoise(state) => state.reset(),
             Self::HalfTime(state) => state.reset(),
             Self::Ott(state) => state.reset(),

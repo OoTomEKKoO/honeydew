@@ -83,7 +83,7 @@ impl Canvas {
         let (x0, y0) = (x.floor(), y.floor());
         let (fx, fy) = (x - x0, y - y0);
         // A tile repeats (the metal's grain); the font atlas is never read past its edge.
-        let tiled = tex.size == [128, 128];
+        let tiled = tex.size == [128, 128] || tex.size[0] <= 32;
         let at = |xi: f32, yi: f32| {
             let (xi, yi) = match tiled {
                 true => (xi.rem_euclid(w), yi.rem_euclid(h)),
@@ -445,6 +445,62 @@ fn the_mod_card_is_written_as_a_picture() {
         None,
         None,
     );
+}
+
+/// FILTER's card: at rest, and with a chord of saws going through it.
+#[test]
+fn the_filter_card_is_written_as_a_picture() {
+    use honeydew_audio::filter as f;
+    let cards = [
+        ("rest", f::LOW_PASS, f::CLEAN, 0.6, 0.0, 0.5),
+        ("reso", f::LOW_PASS, f::LADDER, 0.75, 0.0, 0.5),
+        ("drive", f::HIGH_PASS, f::SCREAM, 0.5, 0.6, 0.8),
+        ("vowel", f::VOWEL, f::WARM, 0.5, 0.0, 0.5),
+        ("comb", f::COMB, f::CLEAN, 0.8, 0.0, 0.5),
+    ];
+    for (name, kind, character, reso, drive, amount) in cards {
+        let mut module = ModuleInstance::new(f::FILTER, 1);
+        let p = &mut module.params;
+        p[f::TYPE] = kind as f32 / 9.0;
+        p[f::CHARACTER] = character as f32 / 4.0;
+        (p[f::CUTOFF], p[f::RESO], p[f::DRIVE]) = (0.55, reso, drive);
+        (p[f::SHAPE], p[f::ENV_AMOUNT]) = (f::shape_rest(kind), amount);
+        p[f::OPTION] = if kind == f::COMB { 0.0 } else { 0.5 };
+        if name != "rest" {
+            let rate = 48_000.0;
+            let mut effect = honeydew_audio::AudioEffect::new(f::FILTER, rate).unwrap();
+            for (i, v) in module.params.iter().enumerate() {
+                effect.set_parameter(i, *v).unwrap();
+            }
+            let context = honeydew_audio::ProcessContext {
+                sample_rate: rate,
+                tempo_bpm: 120.0,
+                start_beat: 0.0,
+                playing: true,
+            };
+            effect.filter_notes(1 << 60, 0);
+            effect.filter_notes(1 << 60, 1);
+            let mut feed = Vec::new();
+            for block in 0..30 {
+                f::view::look();
+                let saw = |t: usize| {
+                    let t = (block * 512 + t) as f32 / rate;
+                    [55.0, 110.0, 164.8, 220.0]
+                        .map(|hz| 0.3 * ((t * hz).fract() - 0.5))
+                        .iter()
+                        .sum()
+                };
+                let mut left: Vec<f32> = (0..512).map(saw).collect();
+                let mut right = left.clone();
+                effect.process(&mut left, &mut right, context).unwrap();
+                feed.push(effect.analysis().to_vec());
+            }
+            PREVIEW_FEED.with(|p| *p.borrow_mut() = feed.split_off(27));
+        }
+        let name = format!("filter_{name}");
+        render_card(&name, &mut module, "Filter One", panels::BLOCK, None, None);
+        PREVIEW_FEED.with(|p| p.borrow_mut().clear());
+    }
 }
 
 /// The Dual Filter card, as the owner judges it from the picture.

@@ -85,6 +85,25 @@ pub(super) fn item_popup(
     })
 }
 
+/// [`item_popup`] with a picture of every item ([`PopupItem::picture`]) in `ink`.
+pub(super) fn pictured_popup(
+    ui: &Ui,
+    cx: &UiCtx,
+    c: &Control,
+    items: &[&str],
+    pictures: &dyn Fn(usize) -> std::sync::Arc<[f32]>,
+    current: usize,
+    ink: eframe::egui::Color32,
+) -> Option<usize> {
+    grid_popup(ui, cx, c.id, || {
+        let mut rows = popup_items(items, current, c.column_len, c.disabled_items);
+        for (k, row) in rows.iter_mut().enumerate() {
+            row.picture = Some((pictures(k), ink));
+        }
+        rows
+    })
+}
+
 /// [`item_popup`] with the popup's items laid out by the caller; `rows` is only called while the popup is open.
 fn grid_popup(
     ui: &Ui,

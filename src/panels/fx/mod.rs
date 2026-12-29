@@ -54,7 +54,7 @@ pub(super) mod denoise;
 pub(super) mod dual_filter;
 mod dual_filter_overlay;
 pub(super) mod dynamic_eq;
-pub(crate) mod filter_draft; // DRAFT
+pub(super) mod filter_one;
 pub(super) mod fm_mod;
 pub(super) mod half_time;
 pub(super) mod lemon;
@@ -152,9 +152,13 @@ pub(crate) fn live_analysis_fast(ui: &Ui, instance_id: i32) -> Option<Arc<[f32]>
 
 fn live_analysis_within(ui: &Ui, instance_id: i32, millis: u64) -> Option<Arc<[f32]>> {
     let slab = ui.data(|d| d.get_temp(analysis_id(ui, instance_id)));
-    if slab.is_some() {
+    // A stream that stands still has nothing new to show: only what changes asks for the next frame.
+    let shown_id = analysis_id(ui, instance_id).with("shown");
+    let shown: Option<Arc<[f32]>> = ui.data(|d| d.get_temp(shown_id));
+    if slab.is_some() && slab != shown {
         ui.ctx()
             .request_repaint_after(std::time::Duration::from_millis(millis));
+        ui.data_mut(|d| d.insert_temp(shown_id, slab.clone().unwrap_or_default()));
     }
     slab
 }
