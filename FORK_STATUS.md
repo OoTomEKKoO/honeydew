@@ -91,6 +91,13 @@ Am Code nachgesehen, noch nichts geändert. „Vermutung“ heißt: nicht bewies
   Sample-Ende hinaus. SPECTRAL selbst knackt kaum, braucht aber mit 8 Tönen 13–26 % eines Audio-Blocks mit Spitzen über 50 %: das Rauschen bei Akkorden sind vermutlich Aussetzer am Handy. Last je Block verteilen und verbilligen.
 - **17 FM unsauber:** Der Ton wird nur mit der einfachen Rate erzeugt. Störanteil bei 1 : 1, Amount 0,3, Wavetable Osc: SAW −6 dB (Anti-Alias aus), −16 (2x), −13 (4x), SINE −60. Lösung: Ton in der hohen Rate und bandbegrenzt. Das Bild normiert
   sich je Frame neu, darum springt es. Vermutung zu „blutet durch“: Mono-Summe bei Akkorden, Sprung von `wide` beim neuen Ton (`fm_carrier.rs`).
+- **17 FM, zweite Prüfung (29.12., gemessen):** (a) Bild und Modulator haben dieselbe Welle (0 Abweichung; nur die weichen Ecken an Sprüngen fehlen im Bild; NOISE ist im Klang echter Zufall, im Bild eine feste Folge). (b) Der Modulator selbst ist
+  **nie direkt hörbar**: mit stummem Träger kommt bei allen 8 Wellen genau 0 heraus. (c) Was „durchsickert“: **Spiegeltöne** der unsauberen Welle, die nicht zum Ton gehören (SAW, Wavetable Osc, Anti-Alias aus: −17 dB bei 11,9 kHz), und bei
+  **Akkorden in allen anderen Synths Mischtöne** (Differenz zweier Tasten, −1 bis −9 dB, auch bei SINE), weil die ganze Ausgabe von der Summe aller Modulator-Stimmen gebogen wird. Wavetable Osc: je Stimme, Mischtöne unter −80 dB.
+  Lösung: Welle bandbegrenzt in der hohen Rate; Rechnung mit idealem Filter: 4x allein reicht für einen hellen Träger nicht, die Obertöne des Modulators müssen auch zum Träger passend begrenzt werden. Akkorde: FM je Taste getrennt.
+- **23 Alter Dual Filter (gemessen):** FAT addiert ungefilterten Bass unter 140 Hz: HIGH PASS 1,8 kHz lässt 60 Hz mit −1,7 statt −59 dB durch. DRIVE verzerrt **vor** dem Filter, ohne Überabtastung, und macht leise Töne bis 9,5 dB lauter. Das Bild
+  stimmt bei LP bis Tilt, Comb, Formant, Resonator; bei Ladder, Diode, Sallen-Key und SVF nicht (bis 8 dB in den Höhen, laut bis 18 dB an der Resonanz), weil es die Sättigung und die Rate nicht kennt.
+- **Einstellungen, Haptik:** Zurück, Zeilen und Listen rufen nur `Kind::Detent`, einen sehr schwachen Tick (`settings_tab/pages.rs`); die Tasten der Kopfleiste nehmen `Kind::Key`. Alles dort auf `Key`, auch die alten Knöpfe in `settings_tab.rs`.
 - **3/4 Zeichnen** (Testbuild, nur Verhältnisse zählen): Rack kostet rund das Dreifache des Songs, Browser und MOD-Fenster noch mehr. Das erste Öffnen des Racks braucht 182 ms, das zweite 13. Beim Abspielen wird alles 60-mal je Sekunde
   ganz gezeichnet, auch der verdeckte Song hinter dem Rack; `leaving::settle` kopiert jeden Frame alle Formen offener Platten. In Ruhe ist nichts auffällig.
 - **5 Finger:** `gesture::press` bricht bei zwei Fingern ab, der Zoom rechnet den Tastenfinger mit, Tasten (`clicked()`) und `haptics::pressed` kennen nur den ersten Finger.
@@ -105,7 +112,7 @@ Am Code nachgesehen, noch nichts geändert. „Vermutung“ heißt: nicht bewies
   stille Racks schlafen lassen (Klang bitgleich, mit Test); Threads nur bei genug Last. Zum Messen am Handy eine Zeile „Bilder/s und Zeichenzeit“ neben der CPU-Anzeige.
 - **2 Durchgehende Berührung:** Alles liegt in einer egui-Ebene. Liegt vorn etwas, das nur auf Tippen hört, gibt egui das **Ziehen** an das Teil dahinter (`hit_test`, „click on top of drag“), und PARTS fängt damit eine Bewegung an. Lösung: jedes offene
   Panel deckt seine ganze Fläche gegen Tippen und Ziehen ab.
-- **Entwürfe:** `prototypes/aufraeum/entwurf.patch` (6, 9, 12, 13, 15–18, 21, 22; nur für die Bilder, nicht geprüft; `git apply`). Nach dem Build löschen.
+- **Entwürfe:** `prototypes/aufraeum/entwurf.patch` (6, 9, 12, 13, 15–18, 21–23; `filter_draft.rs` ist nur das Bild des Filters mit gerechnetem Beispielton; nur für die Bilder, nicht geprüft; `git apply`). Nach dem Build löschen.
 - **Hilfsskripte:** `run-tests.sh` und `all-lib-tests.sh` finden das Testprogramm mit dem neuen Cargo nicht mehr (liegt unter `target/debug/build/honeydew/*/out/`, Pfad steht in `target/fork/build.txt`): im Build anpassen.
 
 ### Entschieden
@@ -122,6 +129,10 @@ Am Code nachgesehen, noch nichts geändert. „Vermutung“ heißt: nicht bewies
   Muss **kein** Dual-Filter sein, ein Filter reicht, „dafür aber vernünftig alles“. Ans Gehäuse-Theme angepasst, saubere Modulhöhe. FAT und DRIVE klingen falsch (FAT legt eine ungefilterte Subfrequenz darunter): **nichts darf durchbluten**.
   Vielseitige, sauber umgesetzte Filtertypen, nicht steril, mit Charakter (vielleicht Charakter-Modi). Die Vorschau zeigt **exakt**, wie der Filter wirkt, auch so, dass man versteht, warum es noch nicht richtig klingt; Visualizer aber nicht aufblähen.
   Einfach und übersichtlich, trotzdem tief.
+  **Entwurf (gezeigt, Antwort steht aus):** neues Modul FILTER, ein Block, **neue Typnummer**; der alte Dual Filter bleibt für alte Songs und verschwindet aus dem Browser. Fenster: grau = was ankommt, Spurfarbe = was herauskommt, heller Teil = was
+  DRIVE dazugibt, Linie = Filter, Griff = CUTOFF und RESO; bei ENVELOPE die zweite Linie = wohin die Hüllkurve fährt. Felder TYPE (LOW PASS, BAND PASS, HIGH PASS, NOTCH, BELL, TILT, COMB, PHASER, VOWEL, RESONATOR) und CHARACTER (CLEAN, WARM,
+  LADDER, ACID, SCREAM). Seite FILTER: CUTOFF, RESO, vierter Knob je Typ (MORPH, GAIN, DAMP, VOWEL …), DRIVE (sitzt im Filter, überabgetastet, pegelgleich), STEREO, LEVEL; Seite ENVELOPE: AMOUNT, ATTACK, DECAY, SUSTAIN, RELEASE, KEY. Untere
+  Tasten je Typ (12/24/48 dB, A E I O U, PLUS/MINUS). WET bleibt im Kopf. FAT entfällt. Test: Bild gegen gemessenen Klang für jeden Typ und Charakter.
 - **Antworten vom 29.12. zu den Vorschlägen** (Bilder gezeigt, **„so bauen“ steht noch aus**):
   - **8 GRAINS:** „1 geht in die richtige Richtung. Möglichst simpel und starke klangänderung bevorzugen“. Vorschlag 1 war: PLAY = POSITION, SCAN (Mitte steht, links rückwärts, rechts vorwärts), SIZE, DENSITY, SPRAY, PITCH RND; FORM = EDGE
     (weich bis hart), TIMING (gleichmäßig bis zufällig), COLOR (jedes Korn anders hell), REVERSE, BURST, STEREO; ECHO und SIZE RND weg (alte Songs klingen weiter). Jeder Knob muss für sich deutlich hörbar sein.

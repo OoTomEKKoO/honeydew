@@ -25,18 +25,323 @@ index de8b803..c6447e0 100644
 +}
 +// DRAFT-END
 diff --git a/src/app/tests/mod_bar.rs b/src/app/tests/mod_bar.rs
-index b142839..be53f8c 100644
+index b142839..7718387 100644
 --- a/src/app/tests/mod_bar.rs
 +++ b/src/app/tests/mod_bar.rs
-@@ -249,7 +249,7 @@ fn the_plates_show_what_each_source_does_and_leave_the_rest_alone() {
+@@ -249,8 +249,9 @@ fn the_plates_show_what_each_source_does_and_leave_the_rest_alone() {
          match kind {
              ModKind::Lfo => {
                  new.picks[crate::song::mods::SHAPE] = 4;
 -                new.params[crate::song::mods::SMOOTH] = 0.45;
 +                new.params[crate::song::mods::DEPTH] = 0.55;
              }
++            ModKind::Fm => new.params[0] = 0.8,
              ModKind::Curve => (new.picks[4], new.picks[2]) = (1, 1),
              ModKind::Follow => new.params[crate::song::mods::BEND] = 0.7,
+             ModKind::Motion => {
+@@ -267,6 +268,32 @@ fn the_plates_show_what_each_source_does_and_leave_the_rest_alone() {
+         r.app.slots.rack.mods.open((id, k as i32 + 1));
+         frames(&mut r, 30);
+         picture(&mut r, &format!("mod_plate_{}", kind.name().to_lowercase()));
++        // DRAFT-BEGIN
++        if kind == ModKind::Fm {
++            use crate::song::mods::{FM_AMOUNT, FM_FEEDBACK, FM_RATIO, SHAPE};
++            for (name, wave, ratio, amount, back) in [
++                ("tri", 1, 2.0, 0.8, 0.0),
++                ("saw", 2, 2.0, 0.8, 0.0),
++                ("saw_quiet", 2, 2.0, 0.15, 0.0),
++                ("saw_3", 2, 5.0, 0.8, 0.0),
++                ("saw_back", 2, 2.0, 0.8, 0.8),
++                ("sine_back", 0, 2.0, 0.8, 0.8),
++                ("square", 3, 2.0, 0.8, 0.0),
++                ("pulse", 4, 2.0, 0.8, 0.0),
++                ("organ", 5, 2.0, 0.8, 0.0),
++                ("formant", 6, 2.0, 0.8, 0.0),
++                ("noise", 7, 2.0, 0.8, 0.0),
++            ] {
++                let m = &mut r.app.song.channels[1].file.mods[k];
++                m.picks[SHAPE] = wave;
++                m.params[FM_RATIO] = ratio / 15.0;
++                m.params[FM_AMOUNT] = amount;
++                m.params[FM_FEEDBACK] = back;
++                frames(&mut r, 4);
++                picture(&mut r, &format!("mod_plate_fm_{name}"));
++            }
++        }
++        // DRAFT-END
+     }
+     // A tap on the bar's own key beside the plate acts, and the plate stays.
+     let song = Id::new("mod bar").with("whose");
+@@ -351,3 +378,38 @@ fn fm_bends_the_instrument_and_survives_a_file() {
+     let back = crate::flm::read(&bytes).unwrap();
+     assert_eq!(back.channels[1].file.mods, song.channels[1].file.mods);
+ }
++
++// DRAFT-BEGIN
++#[test]
++fn draft_filter() {
++    use honeydew_audio::dual_filter as d;
++    for (k, look, cut, res, var, drive, env) in [
++        (0usize, 9usize, 0.53, 0.62, 0.0, 0.0, 0.5),
++        (1, 9, 0.36, 0.55, 0.0, 0.0, 0.76),
++        (2, 9, 0.5, 0.7, 0.25, 0.0, 0.5),
++        (3, 9, 0.33, 0.78, 0.2, 0.0, 0.5),
++        (4, 9, 0.45, 0.6, 0.0, 0.55, 0.5),
++        (5, 10, 0.45, 0.6, 0.0, 0.55, 0.5),
++    ] {
++        let part = std::env::var("PART").ok().and_then(|p| p.parse::<usize>().ok());
++        if part.is_some_and(|p| p != k) {
++            continue;
++        }
++        let (mut r, _) = open();
++        let _ = look;
++        r.app.settings.mod_bar = false;
++        let mut module = crate::song::ModuleInstance::new(d::DUAL_FILTER, 77);
++        for (p, v) in [(d::CUTOFF, cut), (d::RES, res), (d::VAR1, var), (d::DRIVE, drive), (d::ENV_AMOUNT, env)] {
++            module.params[p] = v;
++        }
++        r.app.song.channels[1].rack.modules = vec![module];
++        crate::panels::fx::filter_draft::NOW.store(if k > 3 { 0 } else { k }, std::sync::atomic::Ordering::Relaxed);
++        if k == 5 {
++            r.app.settings.theme = 10;
++            r.app.theme = r.app.settings.theme();
++        }
++        frames(&mut r, 8);
++        picture(&mut r, &format!("draft_filter_{k}"));
++    }
++}
++// DRAFT-END
+diff --git a/src/corners.rs b/src/corners.rs
+index 521afca..14e976a 100644
+--- a/src/corners.rs
++++ b/src/corners.rs
+@@ -55,8 +55,10 @@ pub(crate) fn round(rect: Rect, radius: f32) -> [f32; 4] {
+     let (own, outer) = (ends(rect), ends(screen));
+     std::array::from_fn(|i| {
+         let d = (own[i] - outer[i]).abs();
+-        // Half of a small key at most, so that it keeps its shape.
+-        let most = 0.5 * rect.width().min(rect.height());
++        // What the corner beside it leaves of a small one, so that the metal round it is as wide in the corner as beside it
++        // (owner, 29.12.: the head's was not).
++        let side = rect.width().min(rect.height());
++        let most = (side - radius).max(0.5 * side);
+         (radii[i] - d.x.max(d.y)).min(most).max(radius)
+     })
+ }
+diff --git a/src/panels/fx/filter_draft.rs b/src/panels/fx/filter_draft.rs
+new file mode 100644
+index 0000000..f66ec1d
+--- /dev/null
++++ b/src/panels/fx/filter_draft.rs
+@@ -0,0 +1,196 @@
++//! DRAFT of the new filter's card, for a picture only.
++
++use eframe::egui::{Align2, Color32, Id, Mesh, Rect, Shape, Ui, pos2, vec2};
++use honeydew_audio::dual_filter as d;
++use honeydew_audio::filter_models::{self as f, Run, Setup};
++
++use crate::metrics::FontSize;
++use crate::panels::build::*;
++use crate::panels::{Ink, PanelState};
++use crate::song::ModuleInstance;
++use crate::ui::UiCtx;
++use crate::ui::widgets::gear::{self, Key};
++use crate::ui::widgets::pick;
++
++pub const STATE: &str = "filter draft";
++const SR: f32 = 48_000.0;
++const GAP: f32 = 0.1;
++const TOP: f32 = 24.0;
++const BOTTOM: f32 = -48.0;
++
++pub static NOW: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
++type Spectrum = Vec<(f32, f32)>;
++static KEPT: std::sync::Mutex<Vec<(String, Spectrum, Spectrum)>> = std::sync::Mutex::new(Vec::new());
++
++fn state(_: &PanelState) -> usize {
++    NOW.load(std::sync::atomic::Ordering::Relaxed)
++}
++
++fn row_of(base: u32, of: [(&'static str, usize); 6]) -> Part {
++    hstack((0u32..).zip(of).map(|(k, (label, p))| {
++        knob(base + k, label)
++            .label_ink(Ink::TextMuted)
++            .font(FontSize::Pt8)
++            .ink(Ink::Channel)
++            .value_text()
++            .margins(0.05, 0.05, 0.0, 0.05)
++            .p(p)
++    }))
++}
++
++pub(in crate::panels) fn panel() -> Panel {
++    let main = |fourth| {
++        [
++            ("CUTOFF", d::CUTOFF),
++            ("RESO", d::RES),
++            (fourth, d::VAR1),
++            ("DRIVE", d::DRIVE),
++            ("STEREO", d::PAN),
++            ("LEVEL", d::LEVEL),
++        ]
++    };
++    let env = [
++        ("AMOUNT", d::ENV_AMOUNT),
++        ("ATTACK", d::ATTACK),
++        ("DECAY", d::DECAY),
++        ("SUSTAIN", d::SUSTAIN),
++        ("RELEASE", d::RELEASE),
++        ("KEY", d::KEY),
++    ];
++    let rows = [main("MORPH"), env, main("VOWEL"), main("DAMP")];
++    let rows = (rows.into_iter().enumerate())
++        .map(|(k, r)| layer([row_of(100 + 10 * k as u32, r)]).show(Show::Flag(STATE, k)));
++    let row = |id, draw: Draw, h: f32| display(id).draw(draw).h(Size::U(h)).margins(0.0, 0.0, GAP, 0.0);
++    Panel::new(vstack([vstack([
++        display(2).draw(window).h(Size::Flex(1.0)).margins(0.0, 0.0, GAP, 0.0),
++        row(1, upper, 1.5),
++        layer(rows).h(Size::U(3.45)).margins(0.0, 0.0, GAP, 0.0),
++        display(3).draw(lower).h(Size::U(1.45)),
++    ])
++    .margins(0.08, 0.12, -0.32, 0.12)]))
++}
++
++const TYPES: [&str; 4] = ["LOW PASS", "LOW PASS", "VOWEL", "COMB"];
++const SOUND: [&str; 4] = ["LADDER", "ACID", "CLEAN", "WARM"];
++
++fn upper(ui: &mut Ui, cx: &UiCtx, id: Id, rect: Rect, _: &mut ModuleInstance, st: &mut PanelState, ink: Color32) -> Vec<usize> {
++    let k = state(st);
++    let (left, right) = rect.split_left_right_at_x(rect.left() + 0.36 * rect.width());
++    let (mid, right) = right.split_left_right_at_x(right.left() + 0.5 * right.width());
++    pick::pick(ui, cx, (id.with(1), left.with_max_x(left.right() - cx.m.u(GAP))), "TYPE", &TYPES, k, ink);
++    pick::pick(ui, cx, (id.with(2), mid.with_max_x(mid.right() - cx.m.u(GAP))), "CHARACTER", &SOUND, k, ink);
++    let on = |p: bool| p.then_some(ink);
++    gear::rail(ui, cx, id, right, &[Key::new("FILTER", on(k != 1)), Key::new("ENVELOPE", on(k == 1))]);
++    Vec::new()
++}
++
++fn lower(ui: &mut Ui, cx: &UiCtx, id: Id, rect: Rect, _: &mut ModuleInstance, st: &mut PanelState, ink: Color32) -> Vec<usize> {
++    let words: &[(&str, bool)] = match state(st) {
++        2 => &[("A", false), ("E", true), ("I", false), ("O", false), ("U", false)],
++        3 => &[("PLUS", true), ("MINUS", false)],
++        _ => &[("12 dB", false), ("24 dB", true), ("48 dB", false)],
++    };
++    let keys: Vec<Key> = words.iter().map(|(w, on)| Key::new(w, on.then_some(ink))).collect();
++    gear::rail(ui, cx, id, rect, &keys);
++    Vec::new()
++}
++
++fn at(r: Rect, hz: f32, db: f32) -> eframe::egui::Pos2 {
++    let x = (hz / 20.0).ln() / 1000.0_f32.ln();
++    pos2(r.left() + x * r.width(), r.top() + ((TOP - db) / (TOP - BOTTOM)).clamp(0.0, 1.0) * r.height())
++}
++
++fn window(ui: &mut Ui, cx: &UiCtx, _: Id, rect: Rect, module: &mut ModuleInstance, st: &mut PanelState, ink: Color32) -> Vec<usize> {
++    let (m, k, p) = (cx.m, state(st), &module.params);
++    st.flags.insert(STATE, k);
++    gear::glass(ui.painter(), cx, rect, m.u(0.24));
++    let r = rect.shrink2(vec2(m.u(0.12), m.u(0.16))).with_max_y(rect.bottom() - m.u(0.62));
++    let painter = ui.painter().with_clip_rect(rect.shrink(m.u(0.06)));
++    let hz = d::cutoff_hz(p[d::CUTOFF]);
++    let q = d::q_of(p[d::RES]);
++    let setup = |hz: f32| match k {
++        2 => f::build(f::FORMANT, 1000.0, p[d::RES], 0.25, SR, 2400.0),
++        3 => f::build(f::COMB, hz, p[d::RES], 0.0, SR, 2400.0),
++        _ => Setup::Series([d::Coefs::new(0, hz, q, 0.0, SR), d::Coefs::new(0, hz, 0.707, 0.0, SR)]),
++    };
++    let now = setup(hz);
++    let gain = |hz: f32| { let c = now.response(hz, SR); 10.0 * (c.0 * c.0 + c.1 * c.1).max(1e-12).log10() };
++    // What comes in (a saw of 55 Hz) and what really goes out, run through the filter.
++    let (base, n) = (55.0_f32, 48_000 / 5);
++    let push = 1.0 + 6.0 * p[d::DRIVE];
++    let name = format!("{k} {hz} {q} {push}");
++    let found = KEPT.lock().unwrap().iter().find(|e| e.0 == name).map(|e| (e.1.clone(), e.2.clone()));
++    let (dry, wet) = found.unwrap_or_else(|| {
++    let mut run = Run::new(2400);
++    let (mut dry, mut wet) = (Vec::new(), Vec::new());
++    for t in 0..3 * n {
++        let ph = t as f32 / SR * base;
++        let x: f32 = (1..220).map(|h| (std::f32::consts::TAU * (ph * h as f32).fract()).sin() / h as f32).sum::<f32>() * 0.5;
++        let y = run.process(&now, x);
++        let y = if push > 1.0 { (y * push).tanh() / push.powf(0.6) } else { y };
++        if t >= 2 * n { dry.push(x); wet.push(y); }
++    }
++    let level = |of: &[f32], h: usize| {
++        let w = std::f32::consts::TAU * h as f32 * base / SR;
++        let (a, b) = of.iter().enumerate().fold((0.0, 0.0), |(a, b), (t, v)| { let (s, c) = ((w * t as f32) % std::f32::consts::TAU).sin_cos(); (a + v * c, b + v * s) });
++        // 3 dB an octave up, as spectra are shown.
++        20.0 * (2.0 * (a * a + b * b).sqrt() / of.len() as f32).max(1e-6).log10() + 10.0 * (h as f32).log10() - 6.0
++    };
++    let spectrum = |of: &[f32]| -> Vec<(f32, f32)> { (1..300).map(|h| (h as f32 * base, level(of, h))).collect() };
++    (spectrum(&dry), spectrum(&wet))
++    });
++    KEPT.lock().unwrap().push((name, dry.clone(), wet.clone()));
++    let floor = r.bottom();
++    let fill = |v: &[(f32, f32)], c: Color32| {
++        let mut mesh = Mesh::default();
++        let mut all = vec![(24.0, BOTTOM), (40.0, v[0].1 - 14.0)];
++        all.extend_from_slice(v);
++        for (i, (hz, db)) in all.iter().enumerate() {
++            let top = at(r, *hz, *db);
++            mesh.colored_vertex(top, c);
++            mesh.colored_vertex(pos2(top.x, floor), c);
++            if i > 0 { let k = 2 * i as u32; mesh.add_triangle(k - 2, k - 1, k); mesh.add_triangle(k - 1, k + 1, k); }
++        }
++        painter.add(Shape::mesh(mesh));
++    };
++    let gray = Color32::from_gray(150);
++    fill(&dry, gray.gamma_multiply(0.26));
++    // What DRIVE adds over what the filter alone would let through.
++    let warm = Color32::from_rgb(206, 116, 74);
++    if push > 1.0 { fill(&wet, warm.gamma_multiply(0.75)); }
++    let plain: Vec<_> = dry.iter().zip(&wet).map(|(a, b)| (a.0, (a.1 + gain(a.0)).min(b.1))).collect();
++    fill(&plain, gear::mix(ink, Color32::from_gray(18), 0.62));
++    for (v, word) in [(100.0, "100"), (1000.0, "1K"), (10_000.0, "10K")] {
++        let x = at(r, v, 0.0).x;
++        painter.rect_filled(Rect::from_x_y_ranges(x..=x + 0.5 * m.t(), r.y_range()), 0.0, gear::grid(cx, Color32::WHITE, 0.09));
++        gear::label(&painter, cx, Rect::from_center_size(pos2(x, rect.bottom() - m.u(0.34)), vec2(m.u(2.0), m.u(0.4))), Align2::CENTER_CENTER, word, 6, gear::ink(cx, 0.45));
++    }
++    let y = at(r, 100.0, 0.0).y;
++    painter.rect_filled(Rect::from_x_y_ranges(r.x_range(), y..=y + 0.5 * m.t()), 0.0, gear::grid(cx, Color32::WHITE, 0.14));
++    // Where the envelope takes it.
++    let peak = hz * (d::ENV_OCTAVES * (2.0 * p[d::ENV_AMOUNT] - 1.0)).exp2();
++    if k == 1 {
++        let there = setup(peak);
++        let line = (0..=400).map(|i| { let v = 20.0 * 1000.0_f32.powf(i as f32 / 400.0); let c = there.response(v, SR); at(r, v, 10.0 * (c.0 * c.0 + c.1 * c.1).max(1e-12).log10()) }).filter(|p| p.y < floor).collect();
++        painter.add(gear::wire(line, 1.2 * m.t(), ink.gamma_multiply(0.45)));
++        let span = Rect::from_x_y_ranges(at(r, hz, 0.0).x..=at(r, peak, 0.0).x, floor - 1.5 * m.t()..=floor);
++        painter.rect_filled(span, 0.0, ink.gamma_multiply(0.8));
++    }
++    // Where its teeth stand closer than a finger's breadth of the line, what lies between their tops and feet.
++    let w = gear::mix(ink, Color32::WHITE, 0.35);
++    let dense = if k == 3 { (hz * 9.0).min(20_000.0) } else { 20_000.0 };
++    let line = (0..=1400).map(|i| 20.0 * (dense / 20.0).powf(i as f32 / 1400.0)).map(|v| at(r, v, gain(v))).filter(|p| p.y < floor).collect();
++    painter.add(gear::wire(line, 2.0 * m.t(), w));
++    if k == 3 {
++        let (top, foot) = (at(r, dense, gain(hz)), at(r, dense, gain(hz * 1.5)));
++        painter.rect_filled(Rect::from_min_max(top, pos2(r.right(), foot.y)), 0.0, w.gamma_multiply(0.35));
++    }
++    if k != 2 {
++        let c = at(r, hz, gain(hz));
++        gear::grip(&painter, cx, c, m.u(0.24), None);
++    }
++    let word = match k { 2 => "E".to_owned(), 1 => format!("{:.0} HZ  >  {:.1} KHZ", hz, peak / 1000.0), _ => format!("{:.0} HZ   {:+.0} DB", hz, gain(hz)) };
++    let head = Rect::from_min_max(rect.min + vec2(m.u(0.35), m.u(0.15)), pos2(rect.right() - m.u(0.35), rect.top() + m.u(0.75)));
++    gear::label(&painter, cx, head, Align2::RIGHT_CENTER, &word, 8, gear::ink(cx, 0.85));
++    Vec::new()
++}
+diff --git a/src/panels/fx/mod.rs b/src/panels/fx/mod.rs
+index 3c5899c..1a67eae 100644
+--- a/src/panels/fx/mod.rs
++++ b/src/panels/fx/mod.rs
+@@ -52,6 +52,7 @@ mod wow_flutter;
+ pub(super) mod de_esser;
+ pub(super) mod denoise;
+ pub(super) mod dual_filter;
++pub(crate) mod filter_draft; // DRAFT
+ mod dual_filter_overlay;
+ pub(super) mod dynamic_eq;
+ pub(super) mod fm_mod;
 diff --git a/src/panels/fx/sampler.rs b/src/panels/fx/sampler.rs
 index a5e9212..d83b1ee 100644
 --- a/src/panels/fx/sampler.rs
@@ -396,8 +701,45 @@ index 1bb1903..b589981 100644
          .h(Size::U(ROWS[3])),
      ]))
  }
+diff --git a/src/panels/mod.rs b/src/panels/mod.rs
+index daa9ae1..67a26e8 100644
+--- a/src/panels/mod.rs
++++ b/src/panels/mod.rs
+@@ -66,7 +66,7 @@ macro_rules! modules {
+ 
+ pub mod build;
+ pub(crate) mod cstm;
+-mod fx;
++pub(crate) mod fx;
+ 
+ /// The id (`#n`) of the text the rack gives Snake's panel for the target `slot` of its MOD page: `Param : Module`
+ /// ([`PanelState::texts`]).
+@@ -686,7 +686,7 @@ pub fn panel_for(type_id: u16) -> Option<&'static Panel> {
+             (honeydew_audio::fm_mod::FM_MOD, fx::fm_mod::panel()),
+             (
+                 honeydew_audio::dual_filter::DUAL_FILTER,
+-                fx::dual_filter::panel(),
++                fx::filter_draft::panel(), // DRAFT
+             ),
+             (honeydew_audio::de_esser::DE_ESSER, fx::de_esser::panel()),
+             (honeydew_audio::denoise::DENOISE, fx::denoise::panel()),
+diff --git a/src/params/dual_filter.rs b/src/params/dual_filter.rs
+index 9d1dc3c..5d78fd1 100644
+--- a/src/params/dual_filter.rs
++++ b/src/params/dual_filter.rs
+@@ -88,8 +88,8 @@ const PARAM_SPECS: [P; d::PARAMS] = {
+ /// The module. Not in [`super::modules`]: that is the song format's effects.
+ pub static MODULE: ModuleSpec = ModuleSpec::effect(
+     d::DUAL_FILTER,
+-    "Dual Filter",
+-    "Dual Filter",
++    "Filter",
++    "Filter",
+     false,
+     &PARAM_SPECS,
+     &[],
 diff --git a/src/ui/drums/pads.rs b/src/ui/drums/pads.rs
-index f71d825..b1ba032 100644
+index f71d825..ccea256 100644
 --- a/src/ui/drums/pads.rs
 +++ b/src/ui/drums/pads.rs
 @@ -13,7 +13,7 @@ const PAGE: usize = 16;
@@ -409,18 +751,19 @@ index f71d825..b1ba032 100644
  const DOTS: f32 = 0.45;
  /// A swipe: this far sideways (U) within this time of the press (s). Pads on pages are picked up only after it.
  const SWIPE_U: f32 = 1.6;
-@@ -370,15 +370,16 @@ pub fn show_pads(
+@@ -370,15 +370,17 @@ pub fn show_pads(
      let slide = vec2(-state.pad_slide * rect.width(), 0.0);
      let styled = crate::ui::sheet::styled(cx);
      if styled {
 -        // They lie in one trough in the metal.
 -        let mut trough = rect.shrink(m.u(MARGIN - 0.12));
 +        // They lie in one trough in the housing's metal, with a frame all round it as the keys have.
-+        let whole = rect.with_min_y(rect.top() - m.u(0.35));
-+        let plate = ui.painter_at(whole.expand(m.u(0.3)));
-+        gear::metal(&plate, cx, whole, (0.03, 0.03));
-+        crate::ui::housing::seam(&plate, cx, whole.x_range(), whole.top());
-+        let mut trough = rect.shrink(m.u(MARGIN - 0.13)).with_min_y(rect.top());
++        // Over them it is as it was: they come from under the transport.
++        let plate = ui.painter_at(rect);
++        gear::metal(&plate, cx, rect, (0.03, 0.03));
++        let mut trough = rect
++            .shrink(m.u(MARGIN - 0.13))
++            .with_min_y(rect.top() + m.u(0.08));
          if paged {
              trough.max.y -= m.u(DOTS);
 -        } else if rect.bottom() > ui.ctx().content_rect().bottom() - m.u(0.3) {
@@ -432,49 +775,6 @@ index f71d825..b1ba032 100644
      }
      for seat in &grid.empty {
          let seat = seat.translate(slide);
-diff --git a/src/ui/keyboard.rs b/src/ui/keyboard.rs
-index 7e3edc8..38477b8 100644
---- a/src/ui/keyboard.rs
-+++ b/src/ui/keyboard.rs
-@@ -802,8 +802,9 @@ fn paint_housed(
-         let field = row
-             .rect
-             .shrink2(vec2(rim, 0.0))
--            .with_max_y(row.rect.bottom() - rim);
--        // The keys come from under the panel's top edge: only their feet are round.
-+            .with_max_y(row.rect.bottom() - rim)
-+            .with_min_y(row.rect.top() + m.u(0.3).min(0.1 * row.rect.height()));
-+        // The keys come from under the frame's upper rim: only their feet are round.
-         let keys = painter.with_clip_rect(painter.clip_rect().intersect(field));
-         // A root's lamp in the metal, and a key's label over it.
-         let mark = |midi: u8, face: Rect, text_ink: Color32| {
-@@ -933,16 +934,24 @@ fn paint_housed(
-             r.with_max_x(field.left()),
-             r.with_min_x(field.right()),
-             r.with_min_y(field.bottom()),
-+            r.with_max_y(field.top()),
-         ] {
-             painter.rect_filled(strip, 0.0, gear::shade(cx, 0.03));
-         }
-         let round = m.u(0.16);
-         let line = Stroke::new(m.t() * 0.8, gear::shade(cx, -0.65));
-         // Its upper corners lie under the plate above.
--        let seen = field.with_min_y(field.top() - round * 2.0);
-+        let _ = round;
-+        let seen = field;
-         // In the screen's round corners the outermost keys are rounded with it (owner, 29.12.): the metal goes round them.
--        let soft = crate::corners::soft(field, 0.0);
-+        let mut soft = crate::corners::soft(field, 0.0);
-+        let least = m.u(0.26) as u8;
-+        for r in [&mut soft.nw, &mut soft.ne, &mut soft.sw, &mut soft.se] {
-+            *r = (*r).max(least);
-+        }
-         for (r, corner, dir) in [
-+            (soft.nw, field.left_top(), vec2(1.0, 1.0)),
-+            (soft.ne, field.right_top(), vec2(-1.0, 1.0)),
-             (soft.sw, field.left_bottom(), vec2(1.0, -1.0)),
-             (soft.se, field.right_bottom(), vec2(-1.0, -1.0)),
-         ] {
 diff --git a/src/ui/main_screen.rs b/src/ui/main_screen.rs
 index 18c9750..b88ea9d 100644
 --- a/src/ui/main_screen.rs
@@ -514,7 +814,7 @@ index 0bc0ac0..920e889 100644
                      ways,
                      starts,
 diff --git a/src/ui/mod_window.rs b/src/ui/mod_window.rs
-index 6882cc8..2a3145e 100644
+index 6882cc8..f63be76 100644
 --- a/src/ui/mod_window.rs
 +++ b/src/ui/mod_window.rs
 @@ -114,9 +114,7 @@ pub(super) fn small(
@@ -554,7 +854,7 @@ index 6882cc8..2a3145e 100644
  }
  
  /// [`field`] of `s`: under the band of its loop, if it has one.
-@@ -394,65 +398,74 @@ pub(super) fn fm(
+@@ -394,65 +398,47 @@ pub(super) fn fm(
          .painter()
          .with_clip_rect(window.intersect(ui.clip_rect()));
      let all = field(cx, window);
@@ -568,16 +868,11 @@ index 6882cc8..2a3145e 100644
 -        window.shrink(m.u(0.12)).y_range(),
 -    );
 -    painter.rect_filled(rim, 0.0, gear::grid(cx, Color32::WHITE, 0.2));
-+    // Three pictures that stand still: the note, the tone that bends it, and what becomes of it.
-+    let gap = m.u(0.62);
-+    let thin = (all.width() - 2.0 * gap) * 0.24;
-+    let first = all.with_max_x(all.left() + thin);
-+    let second = first.translate(vec2(thin + gap, 0.0));
-+    let third = all.with_min_x(second.right() + gap);
++    // The tone alone, as the engine plays it: whole waves, as many as two of the note's take, as high as AMOUNT.
      let ratio = honeydew_audio::fm_tone::RATIOS;
      let ratio = mods::chosen(&ratio, s.params[FM_RATIO]).1;
-     let deep = 1.6 * s.params[FM_AMOUNT] * f32::from(1_u8 << s.picks[PLAYS].min(3));
-     let head = |r: Rect| r.with_max_y(r.top() + m.u(0.42));
+-    let deep = 1.6 * s.params[FM_AMOUNT] * f32::from(1_u8 << s.picks[PLAYS].min(3));
+-    let head = |r: Rect| r.with_max_y(r.top() + m.u(0.42));
 -    let body = |r: Rect| r.with_min_y(r.top() + m.u(0.5));
 -    text(
 -        &painter,
@@ -595,17 +890,25 @@ index 6882cc8..2a3145e 100644
 -    };
 -    text(&painter, cx, head(right), LEFT, name, 6, gear::ink(cx, 0.6));
 -    let draw = |r: Rect, all: &[f32], ink: Color32| {
-+    let body = |r: Rect| r.with_min_y(r.top() + m.u(0.55));
-+    let white = gear::ink(cx, 1.0);
-+    let quiet = gear::mix(gear::shade(cx, -0.4), white, 0.62);
-+    for (r, name) in [(first, "NOTE"), (second, "FM TONE"), (third, "RESULT")] {
-+        text(&painter, cx, head(r), LEFT, name, 7, gear::ink(cx, 0.75));
-+        let r = body(r);
-         let mid = Rect::from_x_y_ranges(r.x_range(), r.center().y..=r.center().y + 0.5 * m.t());
-         painter.rect_filled(mid, 0.0, gear::grid(cx, Color32::WHITE, 0.16));
+-        let mid = Rect::from_x_y_ranges(r.x_range(), r.center().y..=r.center().y + 0.5 * m.t());
+-        painter.rect_filled(mid, 0.0, gear::grid(cx, Color32::WHITE, 0.16));
 -        bars(&painter, cx, r, all, 0.5, ink.gamma_multiply(0.24));
 -        line(&painter, cx, r, all, ink, 1.4);
--    };
++    let waves = (2.0 * ratio).clamp(1.0, 8.0).round();
++    let high = 0.12 + 0.88 * s.params[FM_AMOUNT].sqrt();
++    let mid = Rect::from_x_y_ranges(all.x_range(), all.center().y..=all.center().y + 0.5 * m.t());
++    painter.rect_filled(mid, 0.0, gear::grid(cx, Color32::WHITE, 0.22));
++    for k in 1..waves as usize {
++        let x = all.left() + all.width() * k as f32 / waves;
++        let line = Rect::from_x_y_ranges(x..=x + 0.5 * m.t(), all.y_range());
++        painter.rect_filled(line, 0.0, gear::grid(cx, Color32::WHITE, 0.08));
++    }
++    let n = 2 * fine(cx, all);
++    let of = |k: usize| {
++        // Never on an edge itself: just before the end of a wave it is still that wave.
++        let x = waves * (k as f32 / n as f32).clamp(1e-5, 1.0 - 1e-5);
++        0.5 + 0.49 * high * s.tone(x)
+     };
 -    let (l, r) = (body(left), body(right));
 -    let n = fine(cx, l);
 -    // A tone far above the note is shown by its first waves.
@@ -626,62 +929,35 @@ index 6882cc8..2a3145e 100644
 -            (0..=n)
 -                .map(|k| 0.5 + 0.46 * (TAU * (at(k) + deep * s.tone(ratio * at(k)))).sin())
 -                .collect()
--        }
++    let tone: Vec<f32> = (0..=n).map(of).collect();
++    bars(&painter, cx, all, &tone, 0.5, ink.gamma_multiply(0.26));
++    // An edge stands upright, however quick it is; the first and the last one too.
++    let mut points = Vec::with_capacity(n + 16);
++    let place = |k: usize, v: f32| at(all, k as f32 / n as f32, v);
++    let edge = |v: f32| (v - 0.5).abs() > 0.1 * high;
++    if edge(tone[0]) {
++        points.push(place(0, 0.5));
 +    }
-+    for (r, sign) in [(first, "+"), (second, "=")] {
-+        let at = Rect::from_x_y_ranges(r.right()..=r.right() + gap, body(r).y_range());
-+        text(&painter, cx, at, MID, sign, 12, gear::ink(cx, 0.7));
-+    }
-+    let n = fine(cx, third);
-+    let of = |wave: &dyn Fn(f32) -> f32| -> Vec<f32> {
-+        (0..=n)
-+            .map(|k| 0.5 + 0.46 * wave(k as f32 / n as f32))
-+            .collect()
-     };
++    for (k, &v) in tone.iter().enumerate() {
++        if k > 0 && (v - tone[k - 1]).abs() > 0.35 * high {
++            let x = 0.5 * (place(k - 1, v).x + place(k, v).x);
++            points.push(pos2(x, place(k, tone[k - 1]).y));
++            points.push(pos2(x, place(k, v).y));
++        } else {
++            points.push(place(k, v));
+         }
+-    };
 -    draw(r, &out, ink);
-+    let note = of(&|x| (TAU * x).sin());
-+    // A tone far above the note is shown by its first waves, one below it by a part of its own.
-+    let waves = ratio.clamp(1.0, 6.0);
-+    let tone = of(&|x| s.tone(waves * x));
-+    let out = of(&|x| (TAU * (2.0 * x + deep * s.tone(ratio * 2.0 * x))).sin());
-+    let two = of(&|x| (TAU * 2.0 * x).sin());
-+    line(&painter, cx, body(first), &note, quiet, 1.4);
-+    bars(
-+        &painter,
-+        cx,
-+        body(second),
-+        &tone,
-+        0.5,
-+        ink.gamma_multiply(0.24),
-+    );
-+    line(&painter, cx, body(second), &tone, ink, 1.4);
-+    // The note as it was, behind what becomes of it.
-+    line(&painter, cx, body(third), &two, gear::ink(cx, 0.22), 1.0);
-+    bars(
-+        &painter,
-+        cx,
-+        body(third),
-+        &out,
-+        0.5,
-+        ink.gamma_multiply(0.24),
-+    );
-+    line(
-+        &painter,
-+        cx,
-+        body(third),
-+        &out,
-+        gear::mix(ink, white, 0.35),
-+        1.6,
-+    );
-+    // Sounding, a lamp says so; the picture stays.
-+    if scope.is_some() {
-+        let c = pos2(third.right() - m.u(0.2), third.top() + m.u(0.2));
-+        painter.circle_filled(c, m.u(0.1), ink);
 +    }
++    if edge(tone[n]) {
++        points.push(place(n, 0.5));
++    }
++    painter.add(gear::wire(points, 1.8 * m.t(), ink));
++    let _ = (ui, scope);
  }
  
  fn snap(s: &ModSource) -> usize {
-@@ -616,8 +629,16 @@ pub(super) fn mseg(
+@@ -616,20 +602,20 @@ pub(super) fn mseg(
          gear::trough(painter, cx, band);
          let strip =
              Rect::from_x_y_ranges(x(s.hold[0])..=x(s.hold[1]), y).shrink2(vec2(0.0, m.u(0.14)));
@@ -699,7 +975,21 @@ index 6882cc8..2a3145e 100644
 +        );
          for (k, v) in s.hold.into_iter().enumerate() {
              let c = pos2(x(v), strip.center().y);
-             let size = if *grab == Some(Grab::Hold(k)) {
+-            let size = if *grab == Some(Grab::Hold(k)) {
+-                0.62
+-            } else {
+-                0.5
+-            };
+-            gear::cap(
+-                painter,
+-                cx,
+-                Rect::from_center_size(c, vec2(m.u(size), m.u(0.72))),
+-            );
++            // The needle every row has, in the loop's yellow.
++            crate::ui::timeline::slim_grip(painter, cx, band, c.x, Some(loops));
+             let line = Rect::from_x_y_ranges(c.x..=c.x + 0.6 * m.t(), field.y_range());
+             painter.rect_filled(line, 0.0, loops.gamma_multiply(0.55));
+         }
 diff --git a/src/ui/picker_preview.rs b/src/ui/picker_preview.rs
 index 34bae70..7b85cd4 100644
 --- a/src/ui/picker_preview.rs
