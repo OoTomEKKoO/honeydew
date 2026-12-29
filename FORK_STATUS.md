@@ -65,6 +65,8 @@ Kurz halten: nur, was jetzt gilt. Ist ein Auftrag erledigt und vom Besitzer best
 21. „Ein ultimatives Distortion-Plugin“, zusammengefasst aus dem jetzigen Distortion und dem Waveshaper: krasse Verzerrung mit viel Tiefe, aber auch feine Sättigung und eigene kreative Ideen, passend zur App. Ideen als PNG gewünscht.
     **Entwurf 1 (29.12. abends) gezeigt, Antwort steht aus:** zwei Stufen A und B aus zwölf Arten (TUBE TAPE DIODE TRANSISTOR CLIP FUZZ FOLD OCTAVE BITS RATE TEAR MELT); Verbindung A INTO B, A + B, LOW A HIGH B, MID A SIDE B;
     Seiten SOUND (Welle vorher/nachher), RANGE (nur dieser Bereich wird verzerrt), TOUCH (reagiert auf die Anschlagstärke; SAG, CHAOS, GATE). Zeichnung: `prototypes/distortion/entwurf.patch` (`git apply`, Test `dist_drafts`), nach dem Build löschen.
+    **Antwort des Besitzers zu Entwurf 1 (29.12.):** „An sich ganz cool, aber der Waveshaper-Teil fehlt“ (Frage: überhaupt sinnvoll oder unnötig kompliziert?). Gewünscht: ein Twist, „den man so noch nicht kennt“, mit „quasi unendlich vielen Variationsmöglichkeiten“.
+    Optik „noch nicht aufpoliert“, das Feedback zu Filter One (15–17) gilt auch hier: Mulden im Display, immersiv, „muss geil aussehen“. **RANGE-Fenster „sieht am besten aus“, die anderen Visualizer nicht.** „Visualizer soll nur Sinnvolles zeigen, nicht einfach was, nur damit es cool aussieht.“
 
 ## 3. Danach: Fork aufräumen
 
