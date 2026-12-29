@@ -29,6 +29,7 @@ Computer). Einfaches Deutsch, Schritt für Schritt. Code und Kommentare sind eng
 **Umgang**
 - Entscheidungen über das **Fragen-Panel** mit 2–4 klaren Optionen, Empfehlung zuerst. Nur echte Entscheidungen. **Übersprungene Frage ≠ Zustimmung.**
 - Zwischendurch in ein, zwei Sätzen sagen, was gerade läuft.
+- Laufen lange Prüfungen, nicht nur warten: sagen, was läuft, wie viel fehlt und ob er etwas tun kann, und die Zeit zum Planen des nächsten Builds anbieten (Besitzer, 29.12.).
 - Nichts Bestehendes wegnehmen oder umbauen ohne Absprache. Unklares erst fragen, nicht verwerfen.
 - Keine eigenen Entwurfsrunden für Großumbauten: die App wird verbessert, nicht neu erfunden.
 - Behauptet Claude „fertig“, ist es geprüft. Meldet der Besitzer etwas zum zweiten Mal, war die Lösung falsch: Ursache suchen, echten Bedienweg im Test nachstellen.

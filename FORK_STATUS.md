@@ -5,14 +5,14 @@ Kurz halten: nur, was jetzt gilt. Ist ein Auftrag erledigt und vom Besitzer best
 ## 1. Stand
 
 - **Zweig:** `claude/exciting-johnson-fcsrtx` (nicht `main`, siehe `CLAUDE.md`).
-- **Aufräum-Build (29.12.):** Code fertig, **noch keine APK**. Es fehlen: Unit- und Integrationstests zu Ende, dann Push ohne `[skip ci]`, Umfrage-Seite, Nachricht.
+- **Aufräum-Build (29.12.):** fertig und geprüft, die APK baut der letzte Push ohne `[skip ci]` (Lauf unter Actions). **Wartet auf den Test des Besitzers** und die Umfrage.
 - **Letzte APK, getestet:** Sampler-Build, Commit `32fc07b`, Actions-Lauf 52433017027.
-- **Geprüft bisher:** Audio-Tests, clippy und wasm auf dem Cloud-Rechner. Unit- und Integrationstests laufen noch. Klang, Wärme, Akku und Bediengefühl kann nur der Besitzer prüfen.
+- **Geprüft:** alle Unit-, Integrations- und Audio-Tests, fmt, clippy und wasm auf dem Cloud-Rechner. Klang, Wärme, Akku und Bediengefühl kann nur der Besitzer prüfen.
 
-## 2. Aufräum-Build: Code fertig, Prüfungen laufen
+## 2. Aufräum-Build: gebaut, Rückmeldung steht aus
 
 Alle 22 Punkte unten, dazu 23 neuer Filter („Filter One“, Typ 1019), 24 CAPTURE mit 2 Minuten, Akku und Haptik in den Einstellungen. Ursachen, Messwerte und die Entscheidungen dazu stehen im Archiv
-unter „Aufräum-Build“. **Nach der APK:** Antworten der Umfrage lesen, sichern, Nachbesserungen abstimmen.
+unter „Aufräum-Build“. **Nächster Schritt:** Antworten der Umfrage lesen, sichern, Nachbesserungen abstimmen.
 
 **Von Claude selbst entschieden (dem Besitzer gemeldet):**
 - Mixer und Editor liegen nie nebeneinander sichtbar: der Editor wartet unter dem Mixer, seine Taste leuchtet. SONG schließt alles.
@@ -22,6 +22,9 @@ unter „Aufräum-Build“. **Nach der APK:** Antworten der Umfrage lesen, siche
 - ODD/EVEN: bis zur Mitte gehen die geraden Obertöne weg, danach die ungeraden (eine Oktave höher).
 
 **Offen, bewusst nicht gemacht:** Das allererste Öffnen des Racks kann noch kurz haken (Cloud-Testbuild 182 ms, danach 13 ms). Vorher am Handy mit der FPS-Anzeige messen lassen.
+
+**Neue Rückmeldung (29.12., nach dem Go, erst im nächsten Build):** Fades im Audio-Editor: SLOW und FAST wirken beim Fade-out vertauscht. „Slow hat den steilsten Abfall und fast den schwächsten, vermutlich
+weil es gleich benannt ist wie beim Fade-in.“ Stelle: `src/song/fades.rs`.
 
 **Fragen an den Besitzer:** Was kommt danach (`ROADMAP.md`)? Alter Slicer aus dem Menü?
 
