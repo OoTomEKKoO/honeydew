@@ -2569,7 +2569,9 @@ impl HoneydewApp {
                 let below_wanted = self.settings.clip_editor_below && !styled;
                 if styled {
                     use crate::ui::main_screen::deck::{BAR_U, KEYS_U};
-                    if self.settings.take_deck(BAR_U, KEYS_U) {
+                    // In whole pixels, as the panel lays it: a hair more would count as open keys.
+                    let bar = crate::ui::panel_resize::collapsed(BAR_U, &metrics) / metrics.u(1.0);
+                    if self.settings.take_deck(bar, KEYS_U) {
                         self.main_screen.bar_u = 0.0;
                     }
                 }

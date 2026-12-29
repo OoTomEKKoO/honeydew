@@ -461,6 +461,7 @@ fn the_cards_arrows_step_round_the_soundfont_files_of_its_folder() {
 fn a_patch_pick_plays_a_short_note_of_it_until_the_next_pick_or_the_close() {
     // Issue #120: once the pick's engine is in, the patch plays note 60 on the channel, as a live note.
     let mut rig = with_soundfonts();
+    rig.app.settings.picker_keys = true;
     rig.click_id(control(PATCH));
     for row in [0, 1, 1] {
         picker_row(&mut rig, row);
