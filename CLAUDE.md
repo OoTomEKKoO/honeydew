@@ -37,7 +37,7 @@ Computer). Einfaches Deutsch, Schritt für Schritt. Code und Kommentare sind eng
 
 **Git**
 - Nur auf dem Arbeitszweig, nie auf `main`, **nie Force-Push**, Pull Requests nur auf Wunsch. Kleine Commits.
-- Jeder Push auf `claude/**` baut eine APK. Zwischenstände und Doku mit `[skip ci]` in der ersten Zeile.
+- Jeder Push auf `claude/**` baut eine APK, außer er enthält nur `.md`-Dateien (dann den Lauf von Hand starten: `gh api -X POST …/workflows/android-debug.yml/dispatches -f ref=<Zweig>`). Zwischenstände und Doku mit `[skip ci]` in der ersten Zeile.
 - `vendor/` und `sounds/` nicht anfassen. Keine neuen Abhängigkeiten ohne Rücksprache.
 
 **Fokus: nur Android.** Ziel ist die beste DAW für Android: Touch, Latenz, Akku, Speicher. Windows, macOS, iOS, Linux und Web müssen nur weiter kompilieren
