@@ -184,9 +184,13 @@ impl Modulator {
         frames: usize,
         rate: usize,
         buf: &mut [f32],
+        heard: crate::fm_tone::Heard,
     ) -> [i16; crate::wavetable_osc::MAX_VOICES] {
         match self {
-            Self::Tone(tone) => tone.render(frames, rate, buf),
+            Self::Tone(tone) => {
+                tone.heard(heard);
+                tone.render(frames, rate, buf)
+            }
             _ => [-1; crate::wavetable_osc::MAX_VOICES],
         }
     }

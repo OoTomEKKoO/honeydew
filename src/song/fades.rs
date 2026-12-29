@@ -19,11 +19,12 @@ pub const SOFT: u8 = 34;
 /// A ramp that is a straight line, as every fade was before it had a curve.
 const LINE: u8 = 100;
 
-/// A curve's name.
-pub fn curve_name(curve: u8) -> &'static str {
-    match curve {
-        0..=16 => "FAST",
-        17..=66 => "SOFT",
+/// The name of a curve, of a fade-in's or a fade-out's (`out`). The same curve is the other way round at the end: what is
+/// loud at once at the start stays loud there, and is slow to go (owner, 29.12.).
+pub fn curve_name(curve: u8, out: bool) -> &'static str {
+    match (curve, out) {
+        (17..=66, _) => "SOFT",
+        (0..=16, false) | (67.., true) => "FAST",
         _ => "SLOW",
     }
 }

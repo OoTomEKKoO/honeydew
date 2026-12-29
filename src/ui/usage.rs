@@ -163,7 +163,8 @@ impl Usage {
     /// The load's bars over the last minute, `now` at the right.
     pub fn minute(&self, now: f64) -> impl Iterator<Item = f32> + '_ {
         let gone = ((now / BIN_S) as i64 - self.bin).clamp(0, BINS as i64) as usize;
-        let empty = std::iter::repeat_n(0.0, gone);
+        // The bar just begun, which no frame has counted yet, stands where the sound is.
+        let empty = std::iter::repeat_n(if gone == 1 { self.load } else { 0.0 }, gone);
         self.bins[gone..].iter().copied().chain(empty)
     }
 

@@ -793,7 +793,7 @@ impl Slots {
             .rposition(|o| matches!(o, Overlay::Rack(_)))
             .map_or(0, |i| i + 1);
         if above == 0 && !behind {
-            rack::show_closing(&mut self.rack, ui, app, &mut self.clipboard);
+            self.rack_goes(ui, app);
         }
         let mut corner = Some(corner);
         let mut navs = Vec::new();
@@ -805,10 +805,17 @@ impl Slots {
             {
                 corner(ui);
             }
-            if i == top && escape {
+            let racked = matches!(overlay, Overlay::Rack(_));
+            // A plate of the rack goes before the rack.
+            if i == top && escape && !(racked && self.rack.mods.back()) {
                 crate::ui::hand_close(ui.ctx());
             }
-            if behind && matches!(overlay, Overlay::Rack(_)) {
+            if let (Overlay::Rack(channel), false) = (&*overlay, behind) {
+                let channel = *channel;
+                let nav = self.whole_rack(overlay, channel, ui, app, i == top);
+                navs.extend(nav.map(|nav| (i, nav)));
+            }
+            if racked {
                 continue;
             }
             navs.extend(self.overlay(overlay, ui, app, i == top).map(|nav| (i, nav)));
@@ -828,11 +835,10 @@ impl Slots {
         app: &mut AppCtx,
     ) -> Vec<(usize, Nav)> {
         self.rack.drawn_behind = true;
-        self.rack.mods.behind = true;
         let at = overlays.iter().rposition(|o| matches!(o, Overlay::Rack(_)));
         let Some(i) = at else {
             self.rack.mods.closed();
-            rack::show_closing(&mut self.rack, ui, app, &mut self.clipboard);
+            self.rack_goes(ui, app);
             return Vec::new();
         };
         let Overlay::Rack(channel) = overlays[i] else {
@@ -842,10 +848,37 @@ impl Slots {
         let front = app.regions.front;
         app.covered = covered(&overlays[i + 1..], &app.regions, ui)
             || ui.input(|i| i.pointer.latest_pos().is_some_and(|p| front.contains(p)));
-        self.rack.mods.show(ui, app, channel);
-        let nav = self.overlay(&mut overlays[i], ui, app, false);
+        let nav = self.whole_rack(&mut overlays[i], channel, ui, app, false);
         app.covered = was;
         nav.map(|nav| (i, nav)).into_iter().collect()
+    }
+
+    /// The rack, its MOD bar and the plate that is open on it, which are one piece (owner, 29.12.): in one layer, so
+    /// that whatever comes before the rack comes before all of it.
+    fn whole_rack(
+        &mut self,
+        overlay: &mut Overlay,
+        channel: usize,
+        ui: &mut egui::Ui,
+        app: &mut AppCtx,
+        top: bool,
+    ) -> Option<Nav> {
+        let cut = self.rack.mods.top().unwrap_or(f32::INFINITY);
+        let was = app.covered;
+        // Nothing of the rack under the plate takes a touch or the wheel.
+        app.covered |= ui.input(|i| i.pointer.latest_pos().is_some_and(|p| p.y >= cut));
+        let corner = app.cx.m.u(0.8);
+        let nav =
+            crate::ui::leaving::under(ui, cut, corner, |ui| self.overlay(overlay, ui, app, top));
+        app.covered = was;
+        self.rack.mods.show(ui, app, channel);
+        nav
+    }
+
+    /// The rack that closed on its way out, with its MOD bar.
+    fn rack_goes(&mut self, ui: &mut egui::Ui, app: &mut AppCtx) {
+        rack::show_closing(&mut self.rack, ui, app, &mut self.clipboard);
+        crate::ui::leaving::go(ui, crate::ui::mod_bar::WINDOW, app.regions.area, false);
     }
 
     /// `top`: `overlay` is the topmost one.

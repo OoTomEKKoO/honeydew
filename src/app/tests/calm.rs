@@ -90,10 +90,36 @@ fn survey(rig: &mut Rig, name: &str, playing: bool) {
             println!("  V {v:6} {a:5.2}x {n:3} | {k}");
         }
     }
+    // Nobody touches it and nothing plays: no frame is drawn, but for a blink now and then. While the song plays only the
+    // app asks for the next, which keeps to a phone's 60 a second; the deck asks once a second (the machine's meters) and
+    // a picked clip ten times (its blink).
+    let own = |c: &String| {
+        [
+            "src/app.rs",
+            "src/ui/main_screen/deck.rs",
+            "src/ui/clips.rs",
+        ]
+        .iter()
+        .any(|f| c.starts_with(f))
+    };
+    let calm = if playing {
+        causes.keys().all(own)
+    } else {
+        full == 0 && some <= 12
+    };
+    assert!(
+        calm,
+        "{name}: {full} and {some} of 120 frames go on by themselves: {causes:?}"
+    );
     let over = area / f64::from(rig.screen.x * rig.screen.y);
     let mut who: Vec<_> = causes.into_iter().collect();
     who.sort_by_key(|c| std::cmp::Reverse(c.1));
     who.truncate(5);
+    // How often the screen is painted over itself: the screen of a phone is large, and each layer costs.
+    assert!(
+        over < 6.5,
+        "{name}: the screen is painted {over:.1} times over"
+    );
     println!(
         "CALM {name:22} full {full:3} soon {some:3} | {verts:6} verts {:4} meshes {over:5.1}x over {ms:5.1} ms | {who:?}",
         meshes.len()
@@ -207,35 +233,6 @@ fn what_is_left_out_was_not_seen() {
     let mut rig = rack_with(SynthKind::WavetableOsc);
     // The meters in the head read the machine, which is another number each time.
     rig.app.settings.hardware_meters = false;
-    let drawn = |rig: &Rig| {
-        let seen = |s: &&egui::epaint::ClippedShape| !matches!(s.shape, egui::Shape::Noop);
-        rig.out.shapes.iter().filter(seen).count()
-    };
-    let same = |rig: &mut Rig, name: &str| {
-        for _ in 0..25 {
-            rig.frame(vec![]);
-        }
-        let time = rig.time;
-        rig.culls = false;
-        rig.frame(vec![]);
-        let whole = drawn(rig);
-        let all = audio_tools::canvas_of(rig, |_, _| Vec::new());
-        rig.culls = true;
-        rig.time = time;
-        rig.frame(vec![]);
-        let fewer = drawn(rig);
-        let left = audio_tools::canvas_of(rig, |_, _| Vec::new());
-        let differ = (all.px.iter().zip(&left.px))
-            .filter(|(a, b)| a.abs_diff(**b) > 2)
-            .count();
-        println!("CULL {name:10} {whole} -> {fewer} shapes, {differ} values differ");
-        if differ > 0 {
-            all.save(&format!("cull_{name}_all"));
-            left.save(&format!("cull_{name}_left"));
-        }
-        assert!(fewer < whole, "{name}: nothing was left out");
-        assert!(differ < 40, "{name}: {differ} values differ");
-    };
     same(&mut rig, "rack");
     let at = rig.app.selected_channel;
     let id = rig.app.song.channels[at].id;
@@ -244,6 +241,10 @@ fn what_is_left_out_was_not_seen() {
     all.push(new);
     rig.app.slots.rack.mods.open((id, 1));
     same(&mut rig, "modulator");
+}
+
+#[test]
+fn what_is_left_out_of_the_panels_was_not_seen() {
     let mut rig = open();
     rig.app.settings.hardware_meters = false;
     for name in ["mixer", "sample_browser", "editor"] {
@@ -252,4 +253,94 @@ fn what_is_left_out_was_not_seen() {
         same(&mut rig, name);
         key(&mut rig, name);
     }
+}
+
+/// See [`what_is_left_out_was_not_seen`].
+fn same(rig: &mut Rig, name: &str) {
+    let drawn = |rig: &Rig| {
+        let seen = |s: &&egui::epaint::ClippedShape| !matches!(s.shape, egui::Shape::Noop);
+        rig.out.shapes.iter().filter(seen).count()
+    };
+    for _ in 0..25 {
+        rig.frame(vec![]);
+    }
+    let time = rig.time;
+    rig.culls = false;
+    rig.frame(vec![]);
+    let whole = drawn(rig);
+    let all = audio_tools::canvas_of(rig, |_, _| Vec::new());
+    rig.culls = true;
+    rig.time = time;
+    rig.frame(vec![]);
+    let fewer = drawn(rig);
+    let left = audio_tools::canvas_of(rig, |_, _| Vec::new());
+    let differ = (all.px.iter().zip(&left.px))
+        .filter(|(a, b)| a.abs_diff(**b) > 2)
+        .count();
+    println!("CULL {name:10} {whole} -> {fewer} shapes, {differ} values differ");
+    if differ > 0 {
+        all.save(&format!("cull_{name}_all"));
+        left.save(&format!("cull_{name}_left"));
+    }
+    assert!(fewer < whole, "{name}: nothing was left out");
+    assert!(differ < 40, "{name}: {differ} values differ");
+}
+
+/// The audio output sleeps only while nothing is to be heard, and wakes with the first touch or sound (owner, 29.12.).
+#[test]
+fn the_sound_sleeps_as_the_setting_says() {
+    let asleep = |rig: &Rig| rig.rec.0.borrow().resting;
+    let wait = |rig: &mut Rig, seconds: u32| {
+        for _ in 0..2 * seconds {
+            rig.time += 0.4;
+            rig.frame(vec![]);
+        }
+    };
+    // As the frame does that sees the app go; the sign itself is one for all the tests of this process.
+    let leave = |rig: &mut Rig| {
+        let playing = rig.app.main_screen.playing;
+        rig.app.rest_audio(&rig.ctx, playing, playing, true);
+    };
+    let mut rig = open();
+    let at = egui::pos2(4.0, 1000.0);
+    let press = |pressed| egui::Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Default::default(),
+    };
+    key(&mut rig, "play");
+    key(&mut rig, "play");
+    assert_eq!(rig.app.settings.audio_sleep, 1, "in the background only");
+    wait(&mut rig, 60);
+    assert!(!asleep(&rig), "it is never asleep in front of one's eyes");
+    leave(&mut rig);
+    assert!(asleep(&rig), "the app is left");
+    rig.frame(vec![egui::Event::PointerMoved(at), press(true)]);
+    rig.frame(vec![press(false)]);
+    assert!(!asleep(&rig), "a touch wakes it");
+    // A song goes on being heard over another app.
+    key(&mut rig, "play");
+    leave(&mut rig);
+    assert!(!asleep(&rig), "it plays");
+    rig.app.settings.audio_sleep = 2;
+    wait(&mut rig, 40);
+    assert!(!asleep(&rig), "it still plays");
+    key(&mut rig, "play");
+    wait(&mut rig, 25);
+    assert!(!asleep(&rig), "not yet");
+    wait(&mut rig, 10);
+    assert!(asleep(&rig), "still for half a minute");
+    // Whatever makes a sound wakes it, a key of a MIDI keyboard too.
+    rig.app.audio.send(AudioCommand::NoteOn {
+        channel: 2,
+        key: 60,
+        velocity: 1.0,
+    });
+    rig.frame(vec![]);
+    assert!(!asleep(&rig), "a note");
+    rig.app.settings.audio_sleep = 0;
+    leave(&mut rig);
+    wait(&mut rig, 60);
+    assert!(!asleep(&rig), "never");
 }

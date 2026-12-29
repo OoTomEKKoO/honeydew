@@ -296,7 +296,6 @@ const ROWS: [Row; if cfg!(target_os = "android") { 65 } else { 64 }] = {
         row("Scan Bluetooth MIDI Devices", Scan),
         row("Audio:", Header),
         row("Multi core processing", Toggle(|s| &mut s.multi_core)),
-        row("Audio sleep:", Dropdown(Choice::Sleep)),
         row("Audio buffer size", BufferSize),
         row(
             "Enable background audio (iOS Only)",
@@ -308,6 +307,7 @@ const ROWS: [Row; if cfg!(target_os = "android") { 65 } else { 64 }] = {
         ),
         row("Sound mode:", Dropdown(Choice::SoundMode)),
         row("Sample memory limit:", Dropdown(Choice::SampleMemory)),
+        row("Audio sleep:", Dropdown(Choice::Sleep)),
         row("Recording:", Header),
         row("Audio input:", AudioInput),
         row("Input gain", InputGain),
@@ -1638,6 +1638,7 @@ mod tests {
                 "Enable background audio (iOS Only)",
                 "Sound mode:",
                 "Sample memory limit:",
+                "Audio sleep:",
                 "Recording:",
                 "Audio input:",
                 "Input gain",

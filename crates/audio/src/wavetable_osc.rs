@@ -181,7 +181,7 @@ pub fn envelope_seconds(v: f32) -> f32 {
 /// names the mode it named. [`WARPS_OFFERED`] are the ones to choose from; the others are for the songs that use them, and a
 /// place nobody has taken yet is `Off`.
 pub const WARP_MODES: [&str; 33] = [
-    "Off", "Stutter", "Mirror", "Shuffle", "Sync", "Fold", "Formant", "Odd/Even", "Bend", "Off",
+    "Off", "Stutter", "Mirror", "Shuffle", "Sync", "Fold", "Vowel", "Odd", "Bend", "Off",
     "Bend 2x", "Off", "Bend -", "Off", "Steps", "Off", "PWM", "Off", "PWM Wide", "Off", "Pinch",
     "Off", "PM 3x", "Off", "Stretch", "Off", "PM 5x", "Off", "PM", "Off", "PM 8x", "Off", "Twist",
 ];
@@ -862,7 +862,10 @@ impl Instrument for WavetableOsc {
             } else {
                 match link.modulator.lock() {
                     Ok(mut modulator) if link.tone() => {
-                        modulator.render_tone(n, settings.oversample, &mut buf)
+                        // A tone lasts as long as the voice it bends.
+                        let heard = (self.voices.iter().filter(|v| v.active))
+                            .fold(0, |all, v| all | 1_u128 << (v.key & 127));
+                        modulator.render_tone(n, settings.oversample, &mut buf, heard)
                     }
                     Ok(mut modulator) => modulator.render(l, r, &mut buf, settings.level, context),
                     Err(_) => [-1; MAX_VOICES],
@@ -1104,7 +1107,9 @@ impl WavetableOsc {
                 // Phase modulation: the modulator's sample moves the read phase by up to 1.6 cycles at full Amount.
                 let offset = match (fm, fm_rates) {
                     (Some(f), Some((attack, decay, release))) => {
-                        voice.fm_env = if !voice.gate {
+                        // The MOD bar's tone goes on through the release, which the osc's own level fades out; the FM Mod's
+                        // songs keep the sound they were made with.
+                        voice.fm_env = if !voice.gate && !f.tone {
                             (voice.fm_env - release).max(0.0)
                         } else if voice.fm_attacking {
                             let rising = voice.fm_env + attack;

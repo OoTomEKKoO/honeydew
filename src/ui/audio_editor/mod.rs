@@ -1753,7 +1753,7 @@ impl AudioEditor {
                     let k = usize::from(drag.out);
                     let curve = (f32::from(drag.curved[k]) - 100.0 * up).round();
                     let (last, curve) = (drag.curves[k], curve.clamp(0.0, 100.0) as u8);
-                    if fades::curve_name(last) != fades::curve_name(curve) {
+                    if fades::curve_name(last, drag.out) != fades::curve_name(curve, drag.out) {
                         crate::haptics::play(ui.ctx(), crate::haptics::Kind::Detent);
                     }
                     drag.curves[k] = curve;
@@ -2126,7 +2126,7 @@ fn fade_said(
         true => (lengths.1, end.saturating_sub(lengths.1), "FADE OUT"),
     };
     let ms = f64::from(ticks) / f64::from(PPQ) * 60_000.0 / tempo;
-    let curve = fades::curve_name(curves[usize::from(out)]);
+    let curve = fades::curve_name(curves[usize::from(out)], out);
     Said {
         text: match ticks {
             0 => format!("{name} OFF"),

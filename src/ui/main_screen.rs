@@ -551,13 +551,15 @@ impl Regions {
     }
 
     /// The regions with the MOD bar under the rack, where the room over it is enough for the rack.
-    pub fn with_mods(self, m: &Metrics) -> Self {
-        let y = m.round_px(self.area.bottom() - m.u(crate::ui::mod_bar::ROW));
+    /// `under`: the share of it that is still behind the area's bottom edge.
+    pub fn with_mods(self, m: &Metrics, under: f32) -> Self {
+        let h = m.u(crate::ui::mod_bar::ROW);
+        let y = m.round_px(self.area.bottom() - (1.0 - under) * h);
         if y - self.area.top() < m.u(6.0) {
             return self;
         }
         Self {
-            mods: self.area.with_min_y(y),
+            mods: self.area.with_min_y(y).with_max_y(y + h),
             area: self.area.with_max_y(y),
             editor: self.editor.with_max_y(y),
             ..self

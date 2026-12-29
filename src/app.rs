@@ -2809,7 +2809,8 @@ impl HoneydewApp {
                 let racked = (self.nav.overlays.iter()).any(|o| matches!(o, Overlay::Rack(_)));
                 let over_mods = regions.editor;
                 if racked && styled && self.settings.mod_bar {
-                    regions = regions.with_mods(&metrics);
+                    let under = self.slots.rack.mods.rise(ui.ctx());
+                    regions = regions.with_mods(&metrics, under);
                 }
                 let width = regions.area.width() * metrics.ppp();
                 let portrait = crate::metrics::is_portrait(regions.screen);
@@ -3308,12 +3309,8 @@ impl HoneydewApp {
                     Overlay::Rack(c) => Some(*c),
                     _ => None,
                 });
-                if !behind {
-                    self.slots.rack.mods.behind = false;
-                    match racked {
-                        Some(c) => self.slots.rack.mods.show(ui, &mut app, c),
-                        None => self.slots.rack.mods.closed(),
-                    }
+                if !behind && racked.is_none() {
+                    self.slots.rack.mods.closed();
                 }
                 // Escape belongs to the topmost popup or overlay: a popup the view shows over the overlays has taken
                 // it (`popup::show`); otherwise it is held back from the overlays below the topmost one.
@@ -3643,6 +3640,8 @@ impl HoneydewApp {
         // A window that closes slides out, from what it drew in this frame.
         let gone = matches!(self.nav.view, View::Playlist);
         crate::ui::leaving::closes(ctx, "editor", gone);
+        let racked = (self.nav.overlays.iter()).any(|o| matches!(o, Overlay::Rack(_)));
+        crate::ui::leaving::closes(ctx, crate::ui::mod_bar::WINDOW, !racked);
         let menu = (self.nav.overlays.iter()).any(|o| matches!(o, Overlay::MainMenu(_)));
         crate::ui::leaving::closes(ctx, "menu", !menu);
         // The frame's edit takes in what ending a drag the view took away made.

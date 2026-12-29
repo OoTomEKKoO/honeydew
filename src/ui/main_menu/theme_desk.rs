@@ -138,6 +138,7 @@ impl Desk {
         let back = row.with_max_x(row.left() + m.u(1.5));
         gear::glass(ui.painter(), &bars, back, m.u(0.24));
         let touch = focus::interact(ui, back, id.with("back"), Sense::click());
+        crate::haptics::pressed(ui.ctx(), &touch, crate::haptics::Kind::Key);
         let face = back.shrink(m.u(0.07));
         if touch.is_pointer_button_down_on() {
             gear::raised(ui.painter(), &bars, face, None);

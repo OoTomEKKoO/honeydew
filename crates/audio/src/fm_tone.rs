@@ -67,7 +67,7 @@ pub const MULTIPLIER: usize = 10;
 pub const ALIAS: usize = 11;
 pub const PARAMS: usize = 12;
 
-/// How long a voice goes on after its key, in seconds: past the carrier's own fade of the amount.
+/// How long a voice goes on after its key while nothing says that what it bends still sounds ([`FmTone::heard`]), s.
 const LAST_S: f32 = 0.2;
 
 /// The entry of a list `n` long that a param at `v` names.
@@ -200,8 +200,13 @@ const IDLE: Voice = Voice {
     age: 0,
 };
 
+/// The keys whose notes still sound after they went up, as what is bent has them: their tones go on (owner, 29.12.: with a
+/// long RELEASE the plain synth came through).
+pub(crate) type Heard = u128;
+
 /// See the module.
 pub struct FmTone {
+    heard: Heard,
     sample_rate: f32,
     voices: [Voice; MAX_VOICES],
     wave: usize,
@@ -221,6 +226,7 @@ impl FmTone {
         // The tables are there before the first note.
         let _ = pure();
         Self {
+            heard: 0,
             sample_rate,
             voices: [IDLE; MAX_VOICES],
             wave: 0,
@@ -232,6 +238,11 @@ impl FmTone {
             count: 0,
             noise: 0x1234_5678,
         }
+    }
+
+    /// `keys` still sound in what the tone bends.
+    pub(crate) fn heard(&mut self, keys: Heard) {
+        self.heard = keys;
     }
 
     /// Every voice's next `frames` samples into its part of `buf`, `rate` values to each sample, and the keys the voices
@@ -256,7 +267,8 @@ impl FmTone {
             if voice.key < 0 {
                 continue;
             }
-            if !voice.down {
+            let heard = self.heard.checked_shr(voice.key as u32).unwrap_or(0) & 1 == 1;
+            if !voice.down && !heard {
                 voice.after = voice.after.saturating_add(frames as u32);
                 if voice.after > last {
                     *voice = IDLE;

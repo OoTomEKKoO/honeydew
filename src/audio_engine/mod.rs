@@ -347,7 +347,7 @@ pub struct SongAudioEngine {
     /// The channels that get all notes off as it takes over, before the re-sync: a deleted lane's.
     silence: Vec<usize>,
     /// The pickers' sample preview while it plays ([`AudioRenderer::preview`]).
-    preview: Option<preview::Preview>,
+    preview: preview::Previews,
     /// The Modulators' targets ([`modulation`]).
     modulation: modulation::Modulations,
 }
@@ -702,7 +702,7 @@ impl SongAudioEngine {
             adopt: false,
             resync: false,
             silence: Vec::new(),
-            preview: None,
+            preview: preview::Previews::default(),
             modulation,
         };
         engine.sync_mixer_controls();
@@ -1064,11 +1064,7 @@ impl SongAudioEngine {
         // The click and the sample preview go out past the master and its meter.
         let master = &mut self.buffers[0];
         self.metronome.add(&mut master.left, &mut master.right);
-        if let Some(preview) = &mut self.preview
-            && !preview.add(&mut master.left, &mut master.right)
-        {
-            self.preview = None;
-        }
+        (self.preview).add(&mut master.left, &mut master.right);
         for frame in 0..frames {
             if channels == 1 {
                 output[frame] = 0.5 * (master.left[frame] + master.right[frame]);
@@ -1344,7 +1340,7 @@ impl AudioRenderer for SongAudioEngine {
         if self.playing {
             return;
         }
-        self.preview = None;
+        self.preview.play(None, self.sample_rate);
         self.release_notes(true);
         for clips in self.clips.iter_mut().flatten() {
             clips.fade_all();
@@ -1403,7 +1399,7 @@ impl AudioRenderer for SongAudioEngine {
     /// ([`Self::merge`]). Any engine takes the sample preview playing. Runs on the audio thread and allocates nothing;
     /// what `old` keeps leaves with it.
     fn take_over(&mut self, old: &mut Self) {
-        self.preview = old.preview.take();
+        self.preview = std::mem::take(&mut old.preview);
         self.take_input(old);
         if self.adopt {
             // What it takes over holds its bases: a Modulator it drops moves nothing any more.
@@ -1445,14 +1441,13 @@ impl AudioRenderer for SongAudioEngine {
     /// go of it ([`crate::audio_link::AudioLink::poll`]), so this is a count only.
     fn preview(&mut self, sample: Option<(Arc<SampleData>, usize)>) {
         let rate = self.sample_rate;
-        self.preview = sample.map(|(data, from)| preview::Preview::new(data, from, rate));
+        let next = sample.map(|(data, from)| preview::Preview::new(data, from, rate));
+        self.preview.play(next, rate);
     }
 
     /// As [`Self::preview`], a count only.
     fn preview_more(&mut self, data: Arc<SampleData>, more: bool) {
-        if let Some(preview) = &mut self.preview {
-            preview.grow(data, more);
-        }
+        self.preview.grow(data, more);
     }
 
     fn set_live_lane(&mut self, channel: usize, notes: bool) {

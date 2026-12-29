@@ -116,6 +116,8 @@ struct Lane {
     velocity: f32,
     env: f32,
     attacking: bool,
+    /// It was struck again while it still sounded: a slow attack begins from nothing once more.
+    again: bool,
     amount: f32,
     centre: f32,
     wide: f32,
@@ -131,7 +133,7 @@ impl Lane {
         for line in &mut self.lines {
             line.clear();
         }
-        (self.env, self.attacking) = (0.0, false);
+        (self.env, self.attacking, self.again) = (0.0, false, false);
         self.amount = -1.0;
         (self.still, self.resting) = (0, true);
     }
@@ -176,6 +178,7 @@ impl FmLanes {
             velocity: 1.0,
             env: 0.0,
             attacking: false,
+            again: false,
             amount: -1.0,
             centre: MIN_CENTRE,
             wide: 1.0,
@@ -234,10 +237,13 @@ impl FmLanes {
         let wide = ((SWING_KEY - f32::from(lane.key)) / 12.0 * 0.7)
             .exp2()
             .clamp(0.25, MAX_WIDE);
-        let gate = lane.held != 0;
+        // An attack no longer than the fall goes on from where it is.
+        lane.again &= b.attack < b.release;
         let most = (lane.lines[0].buf.len() - 8) as f32;
         for i in 0..left.len() {
-            lane.env = if !gate {
+            // It goes on after the key: the instrument's own release fades both (owner, 29.12.).
+            lane.env = if lane.again {
+                lane.again = lane.env > b.release;
                 (lane.env - b.release).max(0.0)
             } else if lane.attacking {
                 let rising = lane.env + b.attack;
@@ -320,7 +326,7 @@ impl Instrument for FmLanes {
             return;
         };
         if lane.held == 0 {
-            lane.attacking = true;
+            (lane.attacking, lane.again) = (true, !lane.resting);
             if lane.resting {
                 lane.env = 0.0;
             }
@@ -387,8 +393,10 @@ impl Instrument for FmLanes {
         let mut start = 0;
         for (left, right) in left.chunks_mut(CHUNK).zip(right.chunks_mut(CHUNK)) {
             let n = left.len();
+            let heard = (self.lanes.iter().filter(|l| !l.resting))
+                .fold(0, |all, l| all | 1_u128 << (l.key & 127));
             let keys = match self.link.modulator.lock() {
-                Ok(mut modulator) => modulator.render_tone(n, rate, &mut self.tones),
+                Ok(mut modulator) => modulator.render_tone(n, rate, &mut self.tones, heard),
                 Err(_) => [-1; MAX_VOICES],
             };
             let now = ProcessContext {
@@ -513,6 +521,47 @@ mod tests {
             out.extend(l);
         }
         out.split_off(out.len() - (1 << 15))
+    }
+
+    /// With a long RELEASE the tone goes on under it: the last of a note is as bright as its first (owner, 29.12.).
+    #[test]
+    fn a_long_release_stays_bent_to_its_end() {
+        use crate::wavetable_osc::RELEASE;
+        for lanes in [false, true] {
+            let link = FmToneModule::link(SR, 512);
+            link.set(AMOUNT, 0.6);
+            let osc = || {
+                let mut osc = WavetableOsc::new(SR);
+                osc.set_parameter(RELEASE, 0.9);
+                osc
+            };
+            let inner: Box<dyn Instrument> = match lanes {
+                false => Box::new(osc().with_fm(link.clone())),
+                true => {
+                    let lane = |_| Box::new(osc()) as Box<dyn Instrument>;
+                    let all = (0..LANES).map(lane).collect();
+                    Box::new(FmLanes::new(all, link.clone(), SR))
+                }
+            };
+            let mut all = Toned::new(inner, link.clone());
+            // How bright a tenth of a second is, whatever its level.
+            let bright = |all: &mut Toned| {
+                let (mut l, mut r) = (vec![0.0; 4_800], vec![0.0; 4_800]);
+                for (l, r) in l.chunks_mut(480).zip(r.chunks_mut(480)) {
+                    all.process(l, r, context());
+                }
+                let power = |x: &mut dyn Iterator<Item = f32>| x.map(|v| v * v).sum::<f32>();
+                let steps = power(&mut l.windows(2).map(|w| w[1] - w[0]));
+                (steps / power(&mut l.iter().copied())).sqrt()
+            };
+            all.note_on(57, 0.8, 0.5);
+            let held = (0..4).map(|_| bright(&mut all)).last().unwrap();
+            all.note_off(57);
+            let after: Vec<f32> = (0..12).map(|_| bright(&mut all)).collect();
+            for v in &after {
+                assert!((v / held - 1.0).abs() < 0.25, "{lanes} {held} {after:?}");
+            }
+        }
     }
 
     /// The power of `x` in dB that is on none of `notes`' overtones, against all of it.

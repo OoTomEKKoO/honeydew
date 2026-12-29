@@ -551,8 +551,18 @@ pub fn front(painter: &Painter, cx: &UiCtx, rect: Rect, radius: f32) {
     let round = |e: f32| rect.expand(e).translate(vec2(0.0, 0.8 * t));
     let soft = |r: Rect| crate::corners::soft(r, radius);
     let (low, edge) = (round(0.5 * t), rect.expand(0.5 * t));
-    painter.rect_filled(low, soft(low), Color32::from_black_alpha(70));
-    painter.rect_filled(edge, soft(edge), shade(cx, -0.6));
+    for (r, ink) in [
+        (low, Color32::from_black_alpha(70)),
+        (edge, shade(cx, -0.6)),
+    ] {
+        // egui rounds no corner by more than half a rect's height, a corner of the screen is larger: its own would stand out
+        // black beside the plate (owner, 29.12.: at the menu key).
+        let round = crate::corners::round(r, radius).into_iter();
+        match round.fold(0.0, f32::max) > 0.5 * r.width().min(r.height()) {
+            true => slab(painter, r, radius, ink, ink),
+            false => _ = painter.rect_filled(r, soft(r), ink),
+        }
+    }
     slab(painter, rect, radius, shade(cx, 0.12), shade(cx, 0.04));
     let most = crate::corners::round(rect, radius).into_iter();
     grain(painter, rect.shrink(most.fold(radius, f32::max) * 0.3));

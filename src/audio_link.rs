@@ -1235,7 +1235,6 @@ pub(crate) mod testing {
                 underruns: r.underruns,
                 loads: r.loads.clone(),
                 cpu_load: r.cpu_load,
-                ..OutputSnapshot::default()
             }
         }
 

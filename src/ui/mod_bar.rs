@@ -6,7 +6,8 @@
 use std::f32::consts::TAU;
 
 use eframe::egui::{
-    Align2, Color32, Id, Painter, Pos2, Rect, Response, Sense, Stroke, Ui, pos2, vec2,
+    Align2, Color32, Id, Painter, Pos2, Rect, Response, Sense, Stroke, Ui, layers::ShapeIdx, pos2,
+    vec2,
 };
 use honeydew_audio::device::AudioCommand;
 use honeydew_audio::fm_mod::MULTIPLIER_ITEMS;
@@ -24,7 +25,7 @@ use crate::ui::popup::{self, PopupItem};
 use crate::ui::rack::ParamChange;
 use crate::ui::views::AppCtx;
 use crate::ui::widgets::{Control, ParamMenu, gear, h_slider};
-use crate::ui::{UiCtx, block, mod_window, sheet};
+use crate::ui::{UiCtx, anim, block, leaving, mod_window, sheet};
 
 /// The bar's height in U.
 pub(crate) const ROW: f32 = 2.3;
@@ -128,8 +129,30 @@ pub(crate) struct ModBar {
     grab: Option<mod_window::Grab>,
     along: f32,
     pub(crate) asked: Option<Asked>,
-    /// An editor stands before the rack: the plates stay behind it too.
-    pub(crate) behind: bool,
+    /// The rack's plate that the last frame drew, a source's or a knob's, and where its top was.
+    seen: Option<Plate>,
+    top: Option<f32>,
+    /// How far the bar has come up with the rack, 0 … 1, and the frame that moved it last.
+    risen: f32,
+    moved: u64,
+}
+
+/// The windows' names for their ways out ([`leaving`]): the bar with all on it, a source's plate and a knob's.
+pub(crate) const WINDOW: &str = "mod bar";
+const PLATES: [&str; 2] = ["mod source", "mod knob"];
+
+/// Which of [`PLATES`] a plate is: one that is a part of the rack. The new source's sheet has the screen to itself.
+fn seat(plate: Plate) -> Option<usize> {
+    match plate {
+        Plate::Kinds => None,
+        Plate::Source(_) => Some(0),
+        Plate::Knob(..) => Some(1),
+    }
+}
+
+/// The id of a plate of the rack: one for every source, so that another one's shows in its place at once.
+fn plate_id(plate: Plate) -> Id {
+    Id::new(PLATES[seat(plate).unwrap_or(0)])
 }
 
 /// What a frame did to a source.
@@ -281,7 +304,30 @@ impl ModBar {
     /// The rack is closed.
     pub(crate) fn closed(&mut self) {
         self.hidden();
-        self.plate = None;
+        (self.plate, self.seen, self.top, self.risen) = (None, None, None, 0.0);
+    }
+
+    /// The bar comes up with the rack, on its law. Returns how much of it is still under the edge, 1 … 0.
+    pub(crate) fn rise(&mut self, ctx: &eframe::egui::Context) -> f32 {
+        let frame = ctx.cumulative_frame_nr();
+        if std::mem::replace(&mut self.moved, frame) != frame && self.risen < 1.0 {
+            self.risen += anim::step(ctx, anim::PANEL_KEEP) * (1.0 - self.risen);
+            if self.risen > 0.985 {
+                self.risen = 1.0;
+            }
+            ctx.request_repaint();
+        }
+        1.0 - self.risen
+    }
+
+    /// Where a plate begins that covers the rack below it.
+    pub(crate) fn top(&self) -> Option<f32> {
+        self.top
+    }
+
+    /// The back key for the rack: what is open on it goes first. Whether there was something.
+    pub(crate) fn back(&mut self) -> bool {
+        self.list.take().is_some() || self.plate.take().is_some() || self.armed.take().is_some()
     }
 
     /// A source is given to the knobs.
@@ -582,8 +628,6 @@ impl ModBar {
             self.plates(ui, app, (0, 0), floor);
             return self.settle(ui, app);
         }
-        let cx = app.cx;
-        let m = cx.m;
         let owner = match self.song {
             true => 0,
             false => channel,
@@ -593,7 +637,30 @@ impl ModBar {
         };
         let bar = Id::new("mod bar");
         ui.interact(plate, bar, Sense::click_and_drag());
-        let painter = ui.painter().with_clip_rect(plate);
+        // On its way up its foot is still behind what the rack stands on.
+        let floor = match app.regions.map.height() > 0.0 {
+            true => app.regions.map.top(),
+            false => app.regions.transport.top(),
+        };
+        let seen = plate.with_max_y(plate.bottom().min(floor));
+        let from = leaving::mark(ui);
+        self.on_bar(ui, app, (owner, id), (plate, seen, bar));
+        let whole = app.regions.rack.union(seen);
+        leaving::drawn(ui, WINDOW, from, whole, Color32::TRANSPARENT);
+        self.settle(ui, app);
+    }
+
+    /// The bar, all of which is at `plate` and shows in `seen`, and the plate that is open on it.
+    fn on_bar(
+        &mut self,
+        ui: &mut Ui,
+        app: &mut AppCtx,
+        (owner, id): (usize, i32),
+        (plate, seen, bar): (Rect, Rect, Id),
+    ) {
+        let cx = app.cx;
+        let m = cx.m;
+        let painter = ui.painter().with_clip_rect(seen);
         gear::metal(&painter, &cx, plate, (0.08, 0.02));
         gear::joint(&painter, &cx, plate.x_range(), plate.top());
         // Three troughs: whose sources they are, the sources, and a new one.
@@ -665,7 +732,7 @@ impl ModBar {
             let bar = f64::from(app.song.time_sig.bar_beats());
             mod_window::recording(&painter, &cx, row, (&t.points, t.base), bar);
             ui.ctx().request_repaint();
-            return self.settle(ui, app);
+            return;
         }
         if all.is_empty() {
             let words = "MOVES KNOBS BY ITSELF:  +";
@@ -675,7 +742,6 @@ impl ModBar {
         // What was given may be gone, by an undo.
         self.armed = self.armed.filter(|a| find(app.song, a.source).is_some());
         self.plates(ui, app, (owner, id), plate.top());
-        self.settle(ui, app);
     }
 
     /// The hand is off what it turned: one step to undo.
@@ -806,10 +872,32 @@ impl ModBar {
     fn plates(&mut self, ui: &mut Ui, app: &mut AppCtx, (owner, id): (usize, i32), bottom: f32) {
         let (ctx, cx) = (ui.ctx().clone(), app.cx);
         let m = cx.m;
+        self.top = None;
+        // One that closed or gave way to the other kind shows once more, for its way down.
+        let now = self.plate.and_then(seat);
+        if let Some(was) = self.seen.take().filter(|w| seat(*w) != now) {
+            let from = leaving::mark(ui);
+            self.stands(ui, app, was, bottom);
+            self.going(ui, was, (from, bottom), true);
+        }
+        let floor = ctx.content_rect().with_max_y(bottom);
+        for name in PLATES {
+            leaving::go(ui, name, floor, false);
+        }
         let head = |title, word, color| sheet::Head { title, word, color };
         let close = match self.plate {
             None => return,
-            Some(Plate::Kinds) => {
+            Some(plate) if seat(plate).is_some() => {
+                let from = leaving::mark(ui);
+                let close = self.stands(ui, app, plate, bottom);
+                self.going(ui, plate, (from, bottom), close);
+                if !close && self.plate.is_some() {
+                    self.top = ctx.data(|d| d.get_temp(sheet::top_id(plate_id(plate))));
+                    self.seen = Some(plate);
+                }
+                close
+            }
+            Some(_) => {
                 let mut picked = None;
                 let mut kept = false;
                 let head = head("NEW SOURCE", "what moves a knob", None);
@@ -842,10 +930,34 @@ impl ModBar {
                 }
                 close && !kept
             }
-            Some(Plate::Source(key)) => {
+        };
+        if close {
+            (self.plate, self.list, self.grab) = (None, None, None);
+        }
+    }
+
+    /// The plate of `plate` was drawn since `from`; the rack takes its picture, and it `closes`.
+    fn going(&self, ui: &Ui, plate: Plate, (from, bottom): (ShapeIdx, f32), closes: bool) {
+        let ctx = ui.ctx();
+        let top = ctx.data(|d| d.get_temp::<f32>(sheet::top_id(plate_id(plate))));
+        let (Some(n), Some(top)) = (seat(plate), top) else {
+            return;
+        };
+        let rect = ctx.content_rect().with_min_y(top).with_max_y(bottom);
+        leaving::drawn(ui, PLATES[n], from, rect, Color32::TRANSPARENT);
+        leaving::closes(ctx, PLATES[n], closes);
+    }
+
+    /// Draws a plate that is a part of the rack. Whether it closes.
+    fn stands(&mut self, ui: &mut Ui, app: &mut AppCtx, plate: Plate, bottom: f32) -> bool {
+        let (ctx, cx) = (ui.ctx().clone(), app.cx);
+        let m = cx.m;
+        let head = |title, word, color| sheet::Head { title, word, color };
+        match plate {
+            Plate::Kinds => true,
+            Plate::Source(key) => {
                 let Some((c, k)) = find(app.song, key) else {
-                    self.plate = None;
-                    return;
+                    return true;
                 };
                 let ch = &app.song.channels[c];
                 let name = if key.0 == 0 {
@@ -860,19 +972,15 @@ impl ModBar {
                 let mut did = Did::Nothing;
                 // As high as a module (owner, 29.12.).
                 let h = m.u(crate::panels::BLOCK - sheet::HEAD - sheet::EDGE);
-                let id = Id::new(("mod source", key));
-                let host = self.behind.then_some(&mut *ui);
-                let close = sheet::beside(&ctx, host, id, &cx, (head, bottom), h, |ui, room| {
+                let id = plate_id(plate);
+                let close = sheet::beside(&ctx, ui, id, &cx, (head, bottom), h, |ui, room| {
                     did = self.source(ui, app, (c, key), &mut now, room);
                     did == Did::Deleted || self.armed.is_some_and(|a| a.source == key)
                 });
                 self.keep(&ctx, app, (c, k), &was, now, did);
                 close
             }
-            Some(Plate::Knob(channel, target)) => self.knob(ui, app, (channel, target), bottom),
-        };
-        if close {
-            (self.plate, self.list, self.grab) = (None, None, None);
+            Plate::Knob(channel, target) => self.knob(ui, app, (channel, target), bottom),
         }
     }
 
@@ -1250,7 +1358,6 @@ impl ModBar {
         bottom: f32,
     ) -> bool {
         let ctx = &ui.ctx().clone();
-        let host = self.behind.then_some(ui);
         let cx = app.cx;
         let m = cx.m;
         let owners = [channel, 0];
@@ -1287,8 +1394,8 @@ impl ModBar {
         let rows = count.max(1) as f32;
         let h = m.u(rows * (TARGET_H + 0.08) + 0.2 + 1.6 + 0.1);
         let mut deep: Option<(usize, usize, ModSource, Did)> = None;
-        let id = Id::new("mod knob");
-        let close = sheet::beside(ctx, host, id, &cx, (head, bottom), h, |ui, room| {
+        let id = plate_id(Plate::Knob(channel, target));
+        let close = sheet::beside(ctx, ui, id, &cx, (head, bottom), h, |ui, room| {
             let foot = room
                 .with_min_y(room.bottom() - m.u(1.7))
                 .with_max_y(room.bottom() - m.u(0.1));

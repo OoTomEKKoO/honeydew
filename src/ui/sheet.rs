@@ -107,18 +107,31 @@ pub(crate) fn plate(
 }
 
 /// [`plate`] that the rest of the app goes on around (owner, 28.12.): a tap beside it is for what it hits, and the plate
-/// stays until its X, a pull or the back key closes it. With a `host` it is drawn into that, where the host's own order
-/// has it: under an editor that stands before the rack.
+/// stays until its X or a pull closes it. It is drawn into `host`, where the host's own order has it: a part of the rack,
+/// under all that comes before that one (owner, 29.12.). [`top_id`] has where its top is.
 pub(crate) fn beside(
     ctx: &Context,
-    host: Option<&mut Ui>,
+    host: &mut Ui,
     id: Id,
     cx: &UiCtx,
     (head, bottom): (Head, f32),
     body_h: f32,
     body: impl FnOnce(&mut Ui, Rect) -> bool,
 ) -> bool {
-    stand(ctx, host, id, cx, (head, Some(bottom), false), body_h, body)
+    stand(
+        ctx,
+        Some(host),
+        id,
+        cx,
+        (head, Some(bottom), false),
+        body_h,
+        body,
+    )
+}
+
+/// Where [`beside`] writes the y of its plate's top.
+pub(crate) fn top_id(id: Id) -> Id {
+    id.with("top")
 }
 
 /// Where the app writes how often the user went to another view.
@@ -152,7 +165,7 @@ fn stand(
     let beside = backdrop
         .as_ref()
         .is_some_and(|b| b.clicked() || b.secondary_clicked() || b.middle_clicked());
-    // Behind another panel it leaves the back key to that one.
+    // A part of another panel leaves the back key to that one.
     let mut close = left || host.is_none() && crate::ui::close_pressed(ctx) || beside;
     let head_h = match head.title {
         "" => 0.7,
@@ -196,7 +209,10 @@ fn stand(
             ui.set_clip_rect(ui.clip_rect().intersect(screen));
         }
         let painter = ui.painter().clone();
-        metal_face(&painter, cx, rect);
+        // One that stands on the housing goes on behind it: no round corners at its foot, through which one sees what it
+        // covers.
+        let foot = if bottom.is_some() { m.u(0.6) } else { 0.0 };
+        metal_face(&painter, cx, rect.with_max_y(rect.bottom() + foot));
         let top = rect.with_max_y(rect.top() + m.u(head_h));
         let grab = ui.interact(top, id.with("head"), Sense::click_and_drag());
         if grab.dragged() {
@@ -219,6 +235,7 @@ fn stand(
     };
     match host {
         Some(host) => {
+            ctx.data_mut(|d| d.insert_temp(top_id(id), rect.top()));
             let inner = egui::UiBuilder::new().id(id).max_rect(rect);
             fill(&mut host.new_child(inner));
         }

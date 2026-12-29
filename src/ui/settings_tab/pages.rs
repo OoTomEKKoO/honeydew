@@ -338,7 +338,15 @@ enum Part {
 fn height(row: &Row) -> f32 {
     match row.kind {
         Kind::BufferSize | Kind::InputGain | Kind::Level | Kind::Scaling => TALL,
-        Kind::Dropdown(choice) if segments(choice).is_some() => TALL + 0.35,
+        Kind::Dropdown(choice) if segments(choice).is_some() => {
+            // Room for the words under its name.
+            let word = if names(row.label).1.is_empty() {
+                0.0
+            } else {
+                0.75
+            };
+            TALL + 0.35 + word
+        }
         Kind::ScaleLimit => 1.0,
         _ => ROW,
     }
@@ -795,7 +803,10 @@ impl SettingsTab {
             }
             Kind::Dropdown(choice) => {
                 if let Some(items) = segments(choice) {
-                    title(ui, over, name, word);
+                    // Two lines get the room of two, away from the plate's upper edge.
+                    let room = over
+                        .with_max_y(over.bottom() + if word.is_empty() { 0.0 } else { m.u(0.6) });
+                    title(ui, room, name, word);
                     let now = choice.get(s);
                     let items: Vec<_> = (items.iter()).map(|(v, l)| (*v, l.as_str())).collect();
                     let rail = under.with_min_y(under.bottom() - m.u(1.25));
