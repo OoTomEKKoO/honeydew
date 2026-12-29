@@ -90,4 +90,5 @@ Kopfplatte → PARTS → LOOP → Lineal → Raster → Panel (Editor, Rack, Mix
 
 Farbbalken oder 3D-Label am Spurkopf · Glow um Schalter oder gewählte Spur · Lichtpunkte und Lichtfenster an Knobs · Balken für Wavetables · Körner als
 Berge · Schatten unter gehaltenen Modulen · Clip-Griffe als Beulen · Mini-Tastatur im Preset-Menü · eigener Wavetable-Browser · Rack-Navigator ·
-Groovebox-Startbildschirm · Serifenschriften. **Ruht nur noch im Archiv** (Besitzer, 29.12.): DECK, SESSION/Szenen, PLAY.
+Groovebox-Startbildschirm · Serifenschriften · Distortion als Landschaft oder mit Linien, Kurven aus Samples oder frei gezeichnet · Leisten aus
+Gehäusemetall im Fenster (dort ist alles schwarz). **Ruht nur noch im Archiv** (Besitzer, 29.12.): DECK, SESSION/Szenen, PLAY.
