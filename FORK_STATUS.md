@@ -5,14 +5,14 @@ Kurz halten: nur, was jetzt gilt. Ist ein Auftrag erledigt und vom Besitzer best
 ## 1. Stand
 
 - **Zweig:** `claude/exciting-johnson-fcsrtx` (nicht `main`, siehe `CLAUDE.md`).
-- **Letzte APK:** Aufräum-Build vom 29.12., @RUN@. **Wartet auf den Test des Besitzers** und die Umfrage.
-- **Vorige APK, getestet:** Sampler-Build, Commit `32fc07b`, Actions-Lauf 52433017027.
-- **Geprüft:** alle Tests, fmt, clippy und wasm auf dem Cloud-Rechner. Klang, Wärme, Akku und Bediengefühl kann nur der Besitzer prüfen.
+- **Aufräum-Build (29.12.):** Code fertig, **noch keine APK**. Es fehlen: Unit- und Integrationstests zu Ende, dann Push ohne `[skip ci]`, Umfrage-Seite, Nachricht.
+- **Letzte APK, getestet:** Sampler-Build, Commit `32fc07b`, Actions-Lauf 52433017027.
+- **Geprüft bisher:** Audio-Tests, clippy und wasm auf dem Cloud-Rechner. Unit- und Integrationstests laufen noch. Klang, Wärme, Akku und Bediengefühl kann nur der Besitzer prüfen.
 
-## 2. Aufräum-Build: gebaut, Rückmeldung steht aus
+## 2. Aufräum-Build: Code fertig, Prüfungen laufen
 
 Alle 22 Punkte unten, dazu 23 neuer Filter („Filter One“, Typ 1019), 24 CAPTURE mit 2 Minuten, Akku und Haptik in den Einstellungen. Ursachen, Messwerte und die Entscheidungen dazu stehen im Archiv
-unter „Aufräum-Build“. **Nächster Schritt:** Antworten der Umfrage lesen, sichern, Nachbesserungen abstimmen.
+unter „Aufräum-Build“. **Nach der APK:** Antworten der Umfrage lesen, sichern, Nachbesserungen abstimmen.
 
 **Von Claude selbst entschieden (dem Besitzer gemeldet):**
 - Mixer und Editor liegen nie nebeneinander sichtbar: der Editor wartet unter dem Mixer, seine Taste leuchtet. SONG schließt alles.

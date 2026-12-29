@@ -4,7 +4,7 @@ Was als Nächstes dran ist und was geparkt ist. Der laufende Auftrag steht in `F
 
 ## 1. Reihenfolge
 
-1. **Aufräum-Build**: gebaut am 29.12., Rückmeldung steht aus (`FORK_STATUS.md`, Abschnitt 2).
+1. **Aufräum-Build**: Code fertig am 29.12., Prüfungen und APK stehen aus (`FORK_STATUS.md`, Abschnitt 2).
 2. **Fork aufräumen** (`FORK_STATUS.md`, Abschnitt 3).
 3. Danach, Reihenfolge noch mit dem Besitzer festlegen:
    - **Slices:** Effekte je Slice im Audio-Editor, mehr FLIP-Effekte.
