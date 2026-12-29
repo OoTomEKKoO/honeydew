@@ -123,7 +123,7 @@ const SECTION_INK: f32 = 0.65;
 const DANGER_INK: Color32 = crate::ui::sheet::DANGER;
 
 /// How wide an item's picture is, in U.
-const PICTURE: f32 = 2.6;
+const PICTURE: f32 = 3.2;
 
 /// One cell of a popup. Cells sit at (`col`, `row`); the grid is as large as the highest column and row.
 #[derive(Clone, Debug, PartialEq)]
@@ -145,8 +145,8 @@ pub struct PopupItem<T> {
     pub danger: bool,
     /// A header drawn as a section heading: a fine line under its label, in a softer ink. Menus with several sections use it (the track menu).
     pub section: bool,
-    /// A small picture at the right of the label: a silhouette (0 … 1 from left to right) in its colour.
-    pub picture: Option<(std::sync::Arc<[f32]>, Color32)>,
+    /// A small picture at the right of the label, in its colour.
+    pub(crate) picture: Option<(super::widgets::picture::Picture, Color32)>,
 }
 
 impl<T> PopupItem<T> {
@@ -451,10 +451,11 @@ fn show_as<T: Copy>(
                 look.font(item, m),
                 color,
             );
-            if let Some((values, ink)) = &item.picture {
+            if let Some((picture, ink)) = &item.picture {
                 let right = cell.right() - m.u(look.pad_x() * 0.6);
                 let at = Rect::from_x_y_ranges(right - m.u(PICTURE)..=right, cell.y_range());
-                gear::silhouette(&painter, cx, at.shrink2(vec2(0.0, m.u(0.12))), values, *ink);
+                let at = at.shrink2(vec2(0.0, m.u(0.12)));
+                super::widgets::picture::paint(&painter, cx, at, picture, *ink);
             }
             if item.dot {
                 let dot = pos2(cell.right() - m.u(look.pad_x() + DOT_R), cell.center().y);

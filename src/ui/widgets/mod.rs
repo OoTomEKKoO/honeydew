@@ -65,6 +65,7 @@ mod knob;
 mod list;
 mod menu_button;
 pub(crate) mod pick;
+pub(crate) mod picture;
 mod plain;
 mod slider;
 mod spinner;

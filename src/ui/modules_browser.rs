@@ -326,7 +326,7 @@ const SECTIONS: [(Option<&str>, &[Entry]); 12] = [
             Entry::Synth(S::GmSynth),
             Entry::Synth(S::MiniSynth),
             Entry::Synth(S::Sampler),
-            Entry::Synth(S::Slicer),
+            // Not the old Slicer: the Sampler's SLICE took its place, songs that have it play on (owner, 29.12.).
             Entry::Synth(S::SoundFontPlayer),
             Entry::Synth(S::SuperSaw),
             Entry::Synth(S::Sting),
@@ -374,7 +374,12 @@ const SECTIONS: [(Option<&str>, &[Entry]); 12] = [
             M(30),
         ],
     ),
-    (Some("DISTORTION"), &[M(6), M(41)]),
+    // One module for all of it; the old Distortion (6) and the Waveshaper (41) play on in songs that have them (owner,
+    // 29.12.).
+    (
+        Some("DISTORTION"),
+        &[M(honeydew_audio::distortion::DISTORTION)],
+    ),
     (Some("REVERB & DELAY"), &[M(32), M(35), M(18), M(16)]),
     (Some("MOVEMENT"), &[M(11), M(13), M(14), M(46), M(43)]),
     (Some("STEREO"), &[M(34), M(44), M(15)]),

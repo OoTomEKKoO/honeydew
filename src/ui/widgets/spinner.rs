@@ -91,7 +91,7 @@ pub(super) fn pictured_popup(
     cx: &UiCtx,
     c: &Control,
     items: &[&str],
-    pictures: &dyn Fn(usize) -> std::sync::Arc<[f32]>,
+    pictures: &dyn Fn(usize) -> super::picture::Picture,
     current: usize,
     ink: eframe::egui::Color32,
 ) -> Option<usize> {

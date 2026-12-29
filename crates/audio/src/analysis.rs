@@ -111,7 +111,8 @@ impl Probe {
             crate::modulator::MODULATOR => (Kind::Modulator, 1),
             crate::mseg::MSEG | crate::mseg::RANDOM => (Kind::Mseg, 2 * crate::mseg::PAGES),
             crate::dual_filter::DUAL_FILTER => (Kind::DualFilter, 2),
-            crate::filter::FILTER => (
+            // DISTORTION's window hears as FILTER's does.
+            crate::filter::FILTER | crate::distortion::DISTORTION => (
                 Kind::Filter(Box::new(crate::filter::view::Ear::new(sample_rate))),
                 crate::filter::view::LEN,
             ),

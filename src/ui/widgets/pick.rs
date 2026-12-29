@@ -3,6 +3,7 @@
 
 use eframe::egui::{Align2, Color32, Id, Painter, Rect, Sense, Ui, pos2, vec2};
 
+use super::picture::Picture;
 use super::spinner::{combo_info, item_popup, open_popup};
 use super::{Control, gear};
 use crate::ui::{UiCtx, focus};
@@ -51,8 +52,8 @@ pub(crate) fn pick(
 
 /// What a field with pictures shows of what is chosen, and of each item in its list.
 pub(crate) struct Pictures<'a> {
-    pub now: &'a [f32],
-    pub of: &'a dyn Fn(usize) -> std::sync::Arc<[f32]>,
+    pub now: &'a Picture,
+    pub of: &'a dyn Fn(usize) -> Picture,
 }
 
 /// [`pick`] with a small picture in the trough beside the name, and one beside every name of the list.
@@ -88,15 +89,14 @@ pub(crate) fn pick_pictured(
     paint(ui.painter(), cx, rect, (cap, value), Some(ink), down);
     if let Some(p) = pictures {
         let m = cx.m;
-        let right = rect.right() - m.u(1.05);
-        let at = Rect::from_x_y_ranges(right - m.u(2.5)..=right, rect.y_range());
-        gear::silhouette(
-            ui.painter(),
-            cx,
-            at.shrink2(vec2(0.0, m.u(0.2))),
-            p.now,
-            ink,
+        // From the longest name to the sign of the list: as much picture as there is room for, and never a name behind it.
+        let names = items.iter().map(|n| gear::width(ui.painter(), cx, n, 9.0));
+        let left = rect.left() + m.u(0.48) + names.fold(0.0, f32::max);
+        let hole = Rect::from_x_y_ranges(
+            left..=rect.right() - m.u(1.05),
+            rect.top() + m.u(0.2)..=rect.bottom() - m.u(0.2),
         );
+        super::picture::paint(ui.painter(), cx, hole, p.now, ink);
     }
     picked
 }

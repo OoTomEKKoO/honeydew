@@ -3,6 +3,7 @@
 //! most modules share: Mix, Attack, Cutoff …). A control with no entry shows no help. The sentences are German, like
 //! the owner's talk with the app; the names stay as the specs have them.
 
+use honeydew_audio::distortion::DISTORTION;
 use honeydew_audio::filter::FILTER;
 use honeydew_audio::sampler::SAMPLER;
 use honeydew_audio::{dual_filter, fm_mod, mseg, ott, sting, trance_gate};
@@ -28,6 +29,16 @@ fn own(type_id: u16, name: &str) -> Option<&'static str> {
             "Wie viele Werte sich wiederholen, bevor das Muster von vorn beginnt."
         }
         (mseg::RANDOM, "Shape") => "Form zwischen den Werten: eckig oder weich.",
+        (DISTORTION, "Drive") => {
+            "Wie stark verzerrt wird. Die Lautstärke bleibt dabei etwa gleich."
+        }
+        (DISTORTION, "Shape") => "Der Charakter der gewählten Art, von weich bis hart.",
+        (DISTORTION, "Skew") => "Verzerrt die obere und die untere Hälfte der Welle verschieden.",
+        (DISTORTION, "A - B") => {
+            "Wie viel von A und wie viel von B zu hören ist. Bei LOW A HIGH B, wo B übernimmt."
+        }
+        (DISTORTION, "Mix") => "Wie viel verzerrter Klang zum sauberen kommt.",
+        (DISTORTION, "Low" | "High") => "Nur zwischen diesen beiden Tonhöhen wird verzerrt.",
         (FILTER, "Shape") => {
             "Der eigene Regler des gewählten Typs, zum Beispiel wie weit der Tiefpass zum Hochpass wird oder welcher Vokal klingt."
         }

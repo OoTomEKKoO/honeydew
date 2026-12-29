@@ -11,6 +11,7 @@ pub mod cost;
 pub mod de_esser;
 pub mod denoise;
 pub mod device;
+pub mod distortion;
 pub mod drums;
 pub mod dual_filter;
 pub mod dw_sampler;
@@ -136,6 +137,7 @@ pub fn effect_info(id: u16) -> Option<EffectInfo> {
         de_esser::DE_ESSER => ("De-esser", de_esser::PARAMS),
         dual_filter::DUAL_FILTER => ("Dual Filter", dual_filter::PARAMS),
         filter::FILTER => ("Filter", filter::PARAMS),
+        distortion::DISTORTION => ("Distortion One", distortion::PARAMS),
         denoise::DENOISE => ("Denoise", denoise::PARAMS),
         half_time::HALF_TIME => ("Half Time", half_time::PARAMS),
         ott::OTT => ("OTT", ott::PARAMS),
@@ -590,6 +592,13 @@ impl AudioEffect {
                     Processor::FilterOne(Box::new(state)),
                 )
             }
+            distortion::DISTORTION => {
+                let state = distortion::DistortionState::new(&distortion::DEFAULTS, sample_rate);
+                (
+                    distortion::DEFAULTS.to_vec(),
+                    Processor::DistortionOne(Box::new(state)),
+                )
+            }
             denoise::DENOISE => {
                 let state = denoise::DenoiseState::new(&denoise::DEFAULTS, sample_rate);
                 (
@@ -957,6 +966,9 @@ impl AudioEffect {
             if let Processor::FilterOne(state) = &mut self.processor {
                 self.common.inside = true;
                 state.mixed(self.common.mix, self.common.target_gain);
+            } else if let Processor::DistortionOne(state) = &mut self.processor {
+                self.common.inside = true;
+                state.mixed(self.common.mix, self.common.target_gain);
             }
         } else if let Processor::TapeStop(state) = &mut self.processor {
             state.prepare_block(context.tempo_bpm);
@@ -1080,6 +1092,7 @@ enum Processor {
     DeEsser(Box<de_esser::DeEsserState>),
     DualFilter(Box<dual_filter::DualFilterState>),
     FilterOne(Box<filter::FilterState>),
+    DistortionOne(Box<distortion::DistortionState>),
     Denoise(Box<denoise::DenoiseState>),
     HalfTime(Box<half_time::HalfTimeState>),
     Ott(Box<ott::OttState>),
@@ -1131,6 +1144,7 @@ impl Processor {
             Self::DeEsser(state) => state.refresh(params, sample_rate),
             Self::DualFilter(state) => state.refresh(params, sample_rate),
             Self::FilterOne(state) => state.refresh(params, sample_rate),
+            Self::DistortionOne(state) => state.refresh(params, sample_rate),
             Self::Denoise(state) => state.refresh(params, sample_rate),
             Self::HalfTime(state) => state.refresh(params, sample_rate),
             Self::Ott(state) => state.refresh(params, sample_rate),
@@ -1218,6 +1232,7 @@ impl Processor {
             Self::DeEsser(state) => state.process_frame(l, r),
             Self::DualFilter(state) => state.process_frame(l, r),
             Self::FilterOne(state) => state.process_frame(l, r),
+            Self::DistortionOne(state) => state.process_frame(l, r),
             Self::Denoise(state) => state.process_frame(l, r),
             Self::HalfTime(state) => state.process_frame(l, r),
             Self::Ott(state) => state.process_frame(l, r),
@@ -1285,6 +1300,7 @@ impl Processor {
             Self::DeEsser(state) => state.reset(),
             Self::DualFilter(state) => state.reset(),
             Self::FilterOne(state) => state.reset(),
+            Self::DistortionOne(state) => state.reset(),
             Self::Denoise(state) => state.reset(),
             Self::HalfTime(state) => state.reset(),
             Self::Ott(state) => state.reset(),

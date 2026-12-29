@@ -44,12 +44,6 @@ const GROUPS: [Group; 4] = [
         light: Tint::Red,
         keys: &[
             (ChannelKind::Drums, "Drums", "Pads + steps", IconId::StepSeq),
-            (
-                synth(SynthKind::Slicer),
-                "Slicer",
-                "Chop a loop",
-                IconId::AudioClip,
-            ),
             (ChannelKind::Rack, "Rack", "Empty", IconId::RackTab),
         ],
     },
@@ -444,6 +438,8 @@ mod tests {
         let keys: Vec<ChannelKind> = GROUPS.iter().flat_map(|g| g.keys).map(|k| k.0).collect();
         let all: Vec<ChannelKind> = (ChannelKind::ADDABLE.into_iter())
             .chain(SynthKind::ALL.map(ChannelKind::Synth))
+            // Of songs that have it only: the Sampler's SLICE took its place.
+            .filter(|kind| *kind != ChannelKind::Synth(SynthKind::Slicer))
             .collect();
         for kind in &all {
             let n = keys.iter().filter(|k| *k == kind).count();

@@ -8,21 +8,21 @@
 //! The needle is taken hold of anywhere: sideways the cut-off, up and down the resonance. Held, the window comes closer,
 //! and stays there as long as a hand turns something.
 
-use std::sync::Arc;
-
 use eframe::egui::{
-    Align2, Color32, ColorImage, Id, Mesh, Rect, Sense, TextureHandle, TextureOptions,
+    Color32, ColorImage, Id, Mesh, Rect, Sense, Shape, Stroke, TextureHandle, TextureOptions,
     TextureWrapMode, Ui, pos2, vec2,
 };
 use honeydew_audio::filter as f;
 use honeydew_audio::filter::view;
 
+use super::display as shown;
 use crate::metrics::FontSize;
 use crate::panels::build::*;
 use crate::panels::{Ink, PanelState, flag};
 use crate::song::ModuleInstance;
 use crate::ui::widgets::gear::{self, Key};
 use crate::ui::widgets::pick;
+use crate::ui::widgets::picture::Picture;
 use crate::ui::{Touch, UiCtx, touches};
 
 /// Which row of knobs is shown: a type's own ([`NAMES`]), or behind them the envelope's (screen only).
@@ -108,22 +108,22 @@ pub(in crate::panels) fn panel() -> Panel {
 }
 
 /// A setting's shape for a small picture, over the whole range.
-fn shape(p: &[f32; f::PARAMS]) -> Arc<[f32]> {
+fn shape(p: &[f32; f::PARAMS]) -> Picture {
     const POINTS: usize = 160;
     let setup = f::Setup::new(p, 0.0, RATE);
     // Of a type whose teeth stand closer than the points, the highest between two.
     let at = |i: f32| setup.db(20.0 * 1000.0_f32.powf(i / (POINTS - 1) as f32));
-    (0..POINTS)
+    let points = (0..POINTS)
         .map(|i| {
             let top = (0..4).map(|k| at(i as f32 + 0.25 * k as f32));
             (top.fold(-200.0, f32::max) + 36.0) / 56.0
         })
-        .map(|v| v.clamp(0.0, 1.0))
-        .collect()
+        .map(|v| v.clamp(0.0, 1.0));
+    Picture::Form(points.collect())
 }
 
 /// How the list shows a type: in the character that is chosen, clearly set.
-fn typical(kind: usize, character: f32) -> Arc<[f32]> {
+fn typical(kind: usize, character: f32) -> Picture {
     let mut p = f::DEFAULTS;
     p[f::TYPE] = kind as f32 / (f::TYPES.len() - 1) as f32;
     (p[f::CHARACTER], p[f::CUTOFF]) = (character, 0.55);
@@ -205,8 +205,8 @@ fn upper(
 }
 
 /// [`shape`] of what is set, worked out again only when something is.
-fn kept_shape(ui: &Ui, id: Id, p: &[f32; f::PARAMS]) -> Arc<[f32]> {
-    type Kept = ([f32; f::PARAMS], Arc<[f32]>);
+fn kept_shape(ui: &Ui, id: Id, p: &[f32; f::PARAMS]) -> Picture {
+    type Kept = ([f32; f::PARAMS], Picture);
     let id = id.with("shape");
     if let Some((_, kept)) = ui.data(|d| d.get_temp::<Kept>(id)).filter(|k| k.0 == *p) {
         return kept;
@@ -256,8 +256,9 @@ const UP: f32 = 36.0;
 /// The window's scale in dB.
 const TOP: f32 = 20.0;
 const BOTTOM: f32 = -42.0;
-/// How close the window comes: a ninth of its ten octaves.
-const CLOSE: f32 = 1.0 / 7.0;
+/// How close the window comes: a little under half of its ten octaves, near enough to aim and wide enough to know where one
+/// is (owner, 29.12.: a seventh was far too close).
+const CLOSE: f32 = 0.45;
 /// How long after a hand's last move the window goes back (s).
 const STAY: f64 = 1.0;
 
@@ -293,7 +294,6 @@ fn window(
     st: &mut PanelState,
     ink: Color32,
 ) -> Vec<usize> {
-    let m = cx.m;
     let kind = type_now(&module.params);
     let own = NAMES.iter().position(|n| *n == f::shape_name(kind));
     let page = st.flags.get(PAGE).copied().unwrap_or(0);
@@ -366,23 +366,32 @@ fn window(
     view::look();
     let heard = crate::panels::live_analysis_fast(ui, module.instance_id)
         .and_then(|slab| view::heard(&slab));
-    gear::glass(ui.painter(), cx, rect, m.u(0.24));
-    let field = rect
-        .shrink2(vec2(m.u(0.2), m.u(0.2)))
-        .with_max_y(rect.bottom() - m.u(0.62));
+    let (hole, groove) = shown::display(ui, cx, rect);
+    let field = shown::field(cx, hole);
     let moved = heard.as_ref().map_or(0.0, |h| h.octaves);
+    // Off, it has no sound of its own: the window shows how it is set.
+    let heard = heard.filter(|_| p[0] >= 0.5);
     let field = lamps(ui, cx, field, eye.span(), &p, heard.as_ref(), ink);
-    scale(ui, cx, rect, field, eye.span());
+    scale(ui, cx, groove, field, eye.span());
     let c4 = st.flags.get(flag::OCTAVE_OFFSET) == Some(&1);
     let key = 69.0 + 12.0 * (f::cutoff_hz(p[f::CUTOFF]) / 440.0).log2();
     let note = crate::ui::keyboard::key_name(key.round().clamp(0.0, 127.0) as u8, true, c4);
-    needle(ui, cx, rect, field, eye.span(), &p, (moved, &note), ink);
+    needle(
+        ui,
+        cx,
+        (hole, groove),
+        field,
+        eye.span(),
+        &p,
+        (moved, &note),
+        ink,
+    );
     changed
 }
 
 /// The lamps' holes: one tile, dark but where its lamp shines through.
 fn mask(ui: &Ui, cx: &UiCtx, (w, h): (usize, usize)) -> TextureHandle {
-    let dark = gear::shade(cx, -0.5);
+    let dark = gear::shade(cx, -0.8);
     let id = Id::new(("filter lamps", w, h, dark));
     if let Some(kept) = ui.data(|d| d.get_temp::<TextureHandle>(id)) {
         return kept;
@@ -438,13 +447,10 @@ fn lamps(
     let setup = f::Setup::new(p, octaves, RATE);
     let hz = |i: f32| 20.0 * 1000.0_f32.powf(from + (to - from) * i / across as f32);
     let level = |db: f32| ((db - BOTTOM) / (TOP - BOTTOM)).clamp(0.0, 1.2) * up as f32;
-    // Three dB an octave up, as spectra are shown.
-    let tilt = |hz: f32| 10.0 * (hz / 55.0).max(0.1).log10() + 6.0;
-    let sounds = heard.filter(|h| h.levels.iter().any(|l| l[1].max(l[0]) > -72.0));
-    let band = |hz: f32| (hz / 20.0).ln() / 1000.0_f32.ln() * view::BANDS as f32 - 0.5;
+    let sounds = shown::sounding(heard);
 
     let glass = gear::shade(cx, -0.42);
-    let off = gear::mix(gear::shade(cx, -0.5), Color32::WHITE, 0.035);
+    let off = gear::mix(gear::shade(cx, -0.7), Color32::WHITE, 0.03);
     let open = gear::mix(glass, ink, 0.24);
     let cut = gear::mix(glass, Color32::from_rgb(74, 92, 112), 0.62);
     let body = gear::mix(ink, glass, 0.1);
@@ -477,19 +483,7 @@ fn lamps(
             stand((sum / n).min(up as f32), open, off);
             continue;
         };
-        let (lo, hi) = (band(a), band(b));
-        let of = |side: usize| {
-            let read = |i: f32| {
-                let i = i.clamp(0.0, (view::BANDS - 1) as f32);
-                let (k, t) = (i as usize, i.fract());
-                let next = (k + 1).min(view::BANDS - 1);
-                sound.levels[k][side] + t * (sound.levels[next][side] - sound.levels[k][side])
-            };
-            let inner = (lo.ceil() as i32..=hi.floor() as i32).map(|k| read(k as f32));
-            let top = inner.fold(read(lo).max(read(0.5 * (lo + hi))), f32::max);
-            level(top + tilt(a))
-        };
-        let (came, goes) = (of(0), of(1));
+        let [came, goes] = shown::loudness(sound, a, b).map(&level);
         if came > goes {
             stand(came, cut, off);
         }
@@ -501,14 +495,14 @@ fn lamps(
             run(x, full - k - 1, full - k, gear::mix(body, tip, t));
         }
     }
-    painter.add(eframe::egui::Shape::mesh(mesh));
+    painter.add(Shape::mesh(mesh));
     let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(across as f32, up as f32));
     painter.image(mask(ui, cx, (w, h)).id(), field, uv, Color32::WHITE);
     field
 }
 
-/// The pitches under the field.
-fn scale(ui: &Ui, cx: &UiCtx, rect: Rect, field: Rect, (from, to): (f32, f32)) {
+/// The pitches in the groove under the field.
+fn scale(ui: &Ui, cx: &UiCtx, groove: Rect, field: Rect, (from, to): (f32, f32)) {
     let m = cx.m;
     // The closer, the more of them.
     let near = to - from < 0.5;
@@ -527,34 +521,25 @@ fn scale(ui: &Ui, cx: &UiCtx, rect: Rect, field: Rect, (from, to): (f32, f32)) {
             (15_000.0, "15K"),
         ]
     } else {
-        &[(100.0, "100"), (1000.0, "1K"), (10_000.0, "10K")]
+        &shown::MARKS
     };
     for (hz, word) in marks {
         let x = field.left()
             + field.width() * ((hz / 20.0).ln() / 1000.0_f32.ln() - from) / (to - from);
         let half = m.u(0.6);
-        if x - half > rect.left() && x + half < rect.right() {
-            let at = pos2(x, 0.5 * (field.bottom() + rect.bottom()) - m.u(0.02));
-            let room = Rect::from_center_size(at, vec2(2.0 * half, m.u(0.42)));
-            gear::label(
-                ui.painter(),
-                cx,
-                room,
-                Align2::CENTER_CENTER,
-                word,
-                6,
-                gear::ink(cx, 0.45),
-            );
+        if x - half > groove.left() && x + half < groove.right() {
+            shown::mark(ui, cx, x, groove, word, gear::ink(cx, 0.5));
         }
     }
 }
 
-/// The needle where CUTOFF is set, a small light where envelope and keys have it now, and what it says.
+/// The needle where CUTOFF is set, its cap at the window's top and its point in the groove; there a small light where
+/// envelope and keys have it now, and beside the cap what it says.
 #[expect(clippy::too_many_arguments)]
 fn needle(
     ui: &Ui,
     cx: &UiCtx,
-    rect: Rect,
+    (hole, groove): (Rect, Rect),
     field: Rect,
     (from, to): (f32, f32),
     p: &[f32; f::PARAMS],
@@ -562,24 +547,36 @@ fn needle(
     ink: Color32,
 ) {
     let m = cx.m;
+    let painter = ui.painter();
     let place = |v: f32| field.left() + field.width() * (v - from) / (to - from);
-    let hz = f::cutoff_hz(p[f::CUTOFF]);
-    let painter = ui.painter().with_clip_rect(rect.shrink(m.u(0.05)));
     if moved.abs() > 0.01 {
         let to = p[f::CUTOFF] + moved * 2.0_f32.ln() / 1000.0_f32.ln();
         let x = place(to.clamp(0.0, 1.0));
-        let at = Rect::from_center_size(
-            pos2(x, field.bottom() + m.u(0.09)),
-            vec2(m.u(0.3), m.u(0.09)),
-        );
-        painter.rect_filled(at, m.u(0.05), gear::mix(ink, Color32::WHITE, 0.35));
+        if groove.x_range().contains(x) {
+            let at = pos2(x, groove.top() + m.u(0.07));
+            let light = Rect::from_center_size(at, vec2(m.u(0.34), m.u(0.08)));
+            painter.rect_filled(light, m.u(0.04), gear::mix(ink, Color32::WHITE, 0.35));
+        }
     }
     let x = place(p[f::CUTOFF]);
-    let line = Rect::from_center_size(pos2(x, field.center().y), vec2(m.t(), field.height()));
-    painter.rect_filled(line, 0.0, Color32::from_white_alpha(34));
-    let cap = Rect::from_center_size(pos2(x, rect.top() + m.u(0.42)), vec2(m.u(0.26), m.u(0.62)));
-    gear::cap(&painter, cx, cap);
-    let hz = match hz {
+    let foot = groove.top() + m.u(0.13);
+    let half = 0.4 * m.t();
+    let wire = Rect::from_x_y_ranges(x - half..=x + half, hole.top() + m.u(0.3)..=foot - m.u(0.1));
+    let shadow = wire.translate(vec2(0.5 * m.t(), 0.0));
+    painter.rect_filled(shadow, 0.0, Color32::from_black_alpha(110));
+    let steel = gear::mix(gear::shade(cx, 0.1), Color32::WHITE, 0.55);
+    painter.rect_filled(wire, 0.0, steel);
+    let (w, up) = (m.u(0.12), foot - m.u(0.24));
+    painter.add(Shape::convex_polygon(
+        vec![pos2(x - w, up), pos2(x + w, up), pos2(x, foot)],
+        ink,
+        Stroke::NONE,
+    ));
+    let cap = Rect::from_center_size(pos2(x, hole.top() + m.u(0.34)), vec2(m.u(0.28), m.u(0.62)));
+    gear::cap(painter, cx, cap);
+    let line = Rect::from_center_size(cap.center(), vec2(m.u(0.06), m.u(0.34)));
+    painter.rect_filled(line, 1.0, ink);
+    let hz = match f::cutoff_hz(p[f::CUTOFF]) {
         v if v < 1000.0 => format!("{v:.0} HZ"),
         v => format!("{:.2} KHZ", v / 1000.0),
     };
@@ -587,29 +584,5 @@ fn needle(
         f::BELL | f::TILT => format!("{hz}   {note}   {:+.1} DB", 48.0 * p[f::SHAPE] - 24.0),
         _ => format!("{hz}   {note}"),
     };
-    let head = Rect::from_min_max(
-        rect.min + vec2(m.u(0.35), m.u(0.13)),
-        pos2(rect.right() - m.u(0.35), rect.top() + m.u(0.73)),
-    );
-    // On a dark ground of its own: the lamps go up to here.
-    let wide = gear::width(&painter, cx, &word, 8.0);
-    // The needle's cap is never behind the words.
-    let right = x + m.u(0.4) < head.right() - wide || x > head.right() + m.u(0.2);
-    let (align, room) = if right {
-        (Align2::RIGHT_CENTER, head)
-    } else {
-        (Align2::LEFT_CENTER, head)
-    };
-    let left = if right {
-        room.right() - wide
-    } else {
-        room.left()
-    };
-    let ground = Rect::from_x_y_ranges(left - m.u(0.15)..=left + wide + m.u(0.15), room.y_range());
-    painter.rect_filled(
-        ground,
-        m.u(0.12),
-        gear::shade(cx, -0.5).gamma_multiply(0.72),
-    );
-    gear::label(&painter, cx, room, align, &word, 8, gear::ink(cx, 0.88));
+    shown::word(ui, cx, x, hole, &word, false, ink);
 }

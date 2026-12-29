@@ -758,8 +758,8 @@ fn hold(character: usize, x: f32) -> f32 {
 
 /// Twice the rate and back: two rows of all-passes in turn.
 #[derive(Clone)]
-struct Half<const N: usize> {
-    coefs: [f32; N],
+pub(crate) struct Half<const N: usize> {
+    pub(crate) coefs: [f32; N],
     up: [[f32; 2]; N],
     down: [[f32; 2]; N],
 }
@@ -767,7 +767,7 @@ struct Half<const N: usize> {
 impl<const N: usize> Half<N> {
     /// `band`: the width of the way from pass to stop, as a share of the higher rate. The coefficients are those of the
     /// elliptic half-band filter (Valenzuela and Constantinides).
-    fn new(band: f64) -> Self {
+    pub(crate) fn new(band: f64) -> Self {
         use std::f64::consts::PI;
         let k = ((1.0 - 2.0 * band) * PI / 4.0).tan().powi(2);
         let root = (1.0 - k * k).powf(0.25);

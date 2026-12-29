@@ -901,39 +901,6 @@ pub fn wire(points: Vec<Pos2>, width: f32, color: Color32) -> Shape {
     Shape::line(points, stroke)
 }
 
-/// What stands under `values` (0 … 1, left to right) in `rect`: a body in `ink`, brighter towards its top, its edge as
-/// smooth as the screen allows. For small pictures of a sound's shape.
-pub fn silhouette(painter: &Painter, cx: &UiCtx, rect: Rect, values: &[f32], ink: Color32) {
-    let Some(last) = values.len().checked_sub(1).filter(|n| *n > 0) else {
-        return;
-    };
-    let edge = 1.0 / painter.ctx().pixels_per_point();
-    let glass = shade(cx, -0.45);
-    let (up, low) = (mix(ink, Color32::WHITE, 0.12), mix(glass, ink, 0.3));
-    let mut mesh = Mesh::default();
-    for (i, v) in values.iter().enumerate() {
-        let x = rect.left() + rect.width() * i as f32 / last as f32;
-        let v = v.clamp(0.0, 1.0);
-        let y = rect.bottom() - v * rect.height();
-        let top = mix(low, up, 0.25 + 0.75 * v);
-        for (y, c) in [
-            (y - edge, top.gamma_multiply(0.0)),
-            (y, top),
-            (rect.bottom(), low),
-        ] {
-            mesh.colored_vertex(pos2(x, y.min(rect.bottom())), c);
-        }
-        if i > 0 {
-            let k = 3 * i as u32;
-            for (a, b) in [(k - 3, k), (k - 2, k + 1)] {
-                mesh.add_triangle(a, b, a + 1);
-                mesh.add_triangle(b, b + 1, a + 1);
-            }
-        }
-    }
-    painter.add(Shape::mesh(mesh));
-}
-
 /// A small metal cap to take hold of.
 pub fn cap(painter: &Painter, cx: &UiCtx, rect: Rect) {
     let t = cx.m.t();

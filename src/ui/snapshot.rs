@@ -448,6 +448,79 @@ fn the_mod_card_is_written_as_a_picture() {
     );
 }
 
+/// Lets a chord of saws go through `module` and gives its card what it hears.
+fn play_saws(module: &ModuleInstance) {
+    let rate = 48_000.0;
+    let mut effect = honeydew_audio::AudioEffect::new(module.type_id, rate).unwrap();
+    for (i, v) in module.params.iter().enumerate() {
+        effect.set_parameter(i, *v).unwrap();
+    }
+    let context = honeydew_audio::ProcessContext {
+        sample_rate: rate,
+        tempo_bpm: 120.0,
+        start_beat: 0.0,
+        playing: true,
+    };
+    effect.filter_notes(1 << 60, 0);
+    effect.filter_notes(1 << 60, 1);
+    let mut feed = Vec::new();
+    for block in 0..30 {
+        honeydew_audio::filter::view::look();
+        let saw = |t: usize| {
+            let t = (block * 512 + t) as f32 / rate;
+            [55.0, 110.0, 164.8, 220.0]
+                .map(|hz| 0.3 * ((t * hz).fract() - 0.5))
+                .iter()
+                .sum()
+        };
+        let mut left: Vec<f32> = (0..512).map(saw).collect();
+        let mut right = left.clone();
+        effect.process(&mut left, &mut right, context).unwrap();
+        feed.push(effect.analysis().to_vec());
+    }
+    PREVIEW_FEED.with(|p| *p.borrow_mut() = feed.split_off(27));
+}
+
+/// DISTORTION ONE's card: at rest, a little, and much of it between two edges.
+#[test]
+fn the_distortion_card_is_written_as_a_picture() {
+    use honeydew_audio::distortion as d;
+    let cards = [
+        ("rest", d::TUBE, d::FOLD, 0.25, 0.0, (0.0, 1.0), d::PARALLEL),
+        ("soft", d::TUBE, d::TAPE, 0.3, 0.3, (0.0, 1.0), d::PARALLEL),
+        ("hard", d::FUZZ, d::FOLD, 0.7, 0.5, (0.32, 0.86), d::SERIES),
+        (
+            "near",
+            d::TRANSISTOR,
+            d::RATE,
+            0.6,
+            0.5,
+            (0.42, 0.52),
+            d::LOW_HIGH,
+        ),
+    ];
+    for (name, a, b, drive, blend, (low, high), route) in cards {
+        let mut module = ModuleInstance::new(d::DISTORTION, 1);
+        let p = &mut module.params;
+        (p[d::TYPE_A], p[d::TYPE_B]) = (a as f32 / 11.0, b as f32 / 11.0);
+        (p[d::DRIVE], p[d::BLEND], p[d::ROUTE]) = (drive, blend, route as f32 / 3.0);
+        (p[d::LOW], p[d::HIGH]) = (low, high);
+        if name != "rest" {
+            play_saws(&module);
+        }
+        let name = format!("distortion_{name}");
+        render_card(
+            &name,
+            &mut module,
+            "Distortion One",
+            panels::BLOCK,
+            None,
+            None,
+        );
+        PREVIEW_FEED.with(|p| p.borrow_mut().clear());
+    }
+}
+
 /// FILTER's card: at rest, and with a chord of saws going through it.
 #[test]
 fn the_filter_card_is_written_as_a_picture() {
@@ -468,35 +541,7 @@ fn the_filter_card_is_written_as_a_picture() {
         (p[f::SHAPE], p[f::ENV_AMOUNT]) = (f::shape_rest(kind), amount);
         p[f::OPTION] = if kind == f::COMB { 0.0 } else { 0.5 };
         if name != "rest" {
-            let rate = 48_000.0;
-            let mut effect = honeydew_audio::AudioEffect::new(f::FILTER, rate).unwrap();
-            for (i, v) in module.params.iter().enumerate() {
-                effect.set_parameter(i, *v).unwrap();
-            }
-            let context = honeydew_audio::ProcessContext {
-                sample_rate: rate,
-                tempo_bpm: 120.0,
-                start_beat: 0.0,
-                playing: true,
-            };
-            effect.filter_notes(1 << 60, 0);
-            effect.filter_notes(1 << 60, 1);
-            let mut feed = Vec::new();
-            for block in 0..30 {
-                f::view::look();
-                let saw = |t: usize| {
-                    let t = (block * 512 + t) as f32 / rate;
-                    [55.0, 110.0, 164.8, 220.0]
-                        .map(|hz| 0.3 * ((t * hz).fract() - 0.5))
-                        .iter()
-                        .sum()
-                };
-                let mut left: Vec<f32> = (0..512).map(saw).collect();
-                let mut right = left.clone();
-                effect.process(&mut left, &mut right, context).unwrap();
-                feed.push(effect.analysis().to_vec());
-            }
-            PREVIEW_FEED.with(|p| *p.borrow_mut() = feed.split_off(27));
+            play_saws(&module);
         }
         let name = format!("filter_{name}");
         render_card(&name, &mut module, "Filter One", panels::BLOCK, None, None);
@@ -932,7 +977,7 @@ fn the_mseg_card_is_written_as_a_picture() {
 /// Every card with a panel and a height, written as `card_<type id>.png` (to look for cards the card style missed).
 #[test]
 fn every_card_is_written_as_a_picture() {
-    for id in (0..60u16).chain(1000..1020) {
+    for id in (0..60u16).chain(1000..1021) {
         let Some(h) = crate::ui::rack::ui_height(id) else {
             continue;
         };

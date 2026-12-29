@@ -197,6 +197,7 @@ pub fn ui_height(type_id: u16) -> Option<f32> {
         | mseg::RANDOM
         | dual_filter::DUAL_FILTER
         | honeydew_audio::filter::FILTER
+        | honeydew_audio::distortion::DISTORTION
         | ott::OTT
         | trance_gate::TRANCE_GATE => BLOCK,
         snake::SNAKE => crate::panels::BLOCK,

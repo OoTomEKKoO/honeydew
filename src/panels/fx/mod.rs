@@ -17,6 +17,7 @@ mod autoduck_legacy;
 mod chorus;
 mod comb_filter;
 mod compressor;
+mod display;
 mod distortion;
 mod equalizer;
 mod filter;
@@ -51,6 +52,7 @@ mod wow_flutter;
 // Not in `modules!`: Honeydew's own effects, outside the registry's `modules()`.
 pub(super) mod de_esser;
 pub(super) mod denoise;
+pub(super) mod distortion_one;
 pub(super) mod dual_filter;
 mod dual_filter_overlay;
 pub(super) mod dynamic_eq;

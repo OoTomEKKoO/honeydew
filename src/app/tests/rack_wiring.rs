@@ -154,7 +154,7 @@ fn add_module_opens_the_browser_whose_pick_adds_the_module_and_rebuilds_the_song
     pick(&mut rig, "Dist");
     // It stays open.
     assert_eq!(rig.overlays(), [Overlay::Rack(1), browser]);
-    assert_eq!(types(&rig, 1), [0, 6]);
+    assert_eq!(types(&rig, 1), [0, 1020]);
     // A pick marks the song changed.
     assert!(rig.app.files.modified());
     assert_eq!(rig.take(), ["ReplaceSong adopting no-resync"]);
@@ -472,7 +472,7 @@ fn an_undo_after_a_delete_and_a_pick_leaves_the_rack_as_it_is() {
     }
     tap_add(&mut rig, 2);
     pick(&mut rig, "Dist");
-    assert_eq!(types(&rig, 2), [11, 6]);
+    assert_eq!(types(&rig, 2), [11, 1020]);
     assert!(rig.app.files.modified());
     let rack = rig.app.song.channels[2].rack.clone();
     close_picker(&mut rig);

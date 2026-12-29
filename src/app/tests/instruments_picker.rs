@@ -128,7 +128,7 @@ fn the_modules_browsers_instrument_lists_them_in_its_panel_and_a_later_pick_repl
         rig.frame(vec![]);
     }
     super::rack_wiring::pick(&mut rig, "Dist");
-    assert_eq!(types(&rig, 1), [0, 6]);
+    assert_eq!(types(&rig, 1), [0, 1020]);
     assert_eq!(rig.app.history.steps(), steps);
 }
 

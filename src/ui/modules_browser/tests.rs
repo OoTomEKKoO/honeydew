@@ -14,7 +14,6 @@ const SPEC: &[(&str, &[&str])] = &[
             "GMSynth",
             "MiniSynth",
             "Sampler",
-            "Slicer",
             "SoundFont Player",
             "SuperSaw",
             "Sting",
@@ -50,7 +49,7 @@ const SPEC: &[(&str, &[&str])] = &[
             "Tuned EQ",
         ],
     ),
-    ("DISTORTION", &["Distortion", "Waveshaper"]),
+    ("DISTORTION", &["Distortion One"]),
     (
         "REVERB & DELAY",
         &["Reverb", "Reverb 2", "Tape Delay", "Trance Delay"],
@@ -166,7 +165,7 @@ fn every_current_effect_is_listed_once_and_legacy_ids_never() {
             _ => None,
         })
         .collect();
-    for legacy in [5, 10, 12] {
+    for legacy in [5, 6, 10, 12, 41] {
         assert!(!listed.contains(&legacy), "legacy id {legacy} is listed");
     }
     let mut listed_sorted = listed.clone();
@@ -183,8 +182,10 @@ fn every_current_effect_is_listed_once_and_legacy_ids_never() {
             &params::OTT,
             &params::TRANCE_GATE,
             &params::FILTER_ONE,
+            &params::DISTORTION_ONE,
         ])
-        .filter(|m| !m.legacy)
+        // Distortion One took the place of the Distortion and the Waveshaper; songs that have them play on.
+        .filter(|m| !m.legacy && ![6, 41].contains(&m.id))
         .map(|m| m.id)
         .collect();
     assert_eq!(listed_sorted, current);
@@ -205,12 +206,11 @@ fn every_current_effect_is_listed_once_and_legacy_ids_never() {
 }
 
 /// The SYNTH rows' module ids by display name.
-const SYNTH_IDS: [(&str, u16); 10] = [
+const SYNTH_IDS: [(&str, u16); 9] = [
     ("3x Osc", 39),
     ("DW Sampler", 1),
     ("GMSynth", 2),
     ("MiniSynth", 0),
-    ("Slicer", 33),
     ("SoundFont Player", 52),
     ("SuperSaw", 23),
     ("Sting", 1017),
@@ -980,13 +980,12 @@ fn top_level_lists_the_actions_then_the_instruments_then_the_effects_each_by_typ
             "Instrument",
             "Paste",
             "Rack Preset",
-            // Instruments: 0, 1, 2, 19, 23, 33, 39, 52.
+            // Instruments: 0, 1, 2, 19, 23, 39, 52.
             "MiniSynth",
             "DW Sampler",
             "GMSynth",
             "Transistor Bass",
             "SuperSaw",
-            "Slicer",
             "3x Osc",
             "SoundFont Player",
             "Sting",
@@ -1000,7 +999,6 @@ fn top_level_lists_the_actions_then_the_instruments_then_the_effects_each_by_typ
             // Effects: 3 … 46, then the note effects 47 … 51.
             "Equalizer",
             "MultiFX",
-            "Distortion",
             "Graphic EQ",
             "Compressor",
             "Filter",
@@ -1023,7 +1021,6 @@ fn top_level_lists_the_actions_then_the_instruments_then_the_effects_each_by_typ
             "Reverb 2",
             "Multiband Compressor",
             "Comb Filter",
-            "Waveshaper",
             "Tape Stop",
             "Wow & Flutter",
             "Spreader",
@@ -1050,6 +1047,7 @@ fn top_level_lists_the_actions_then_the_instruments_then_the_effects_each_by_typ
             "OTT",
             "Trance Gate",
             "Filter One",
+            "Distortion One",
             "Lemon Balance",
             "Lemon Chorus",
             "Lemon Delay",
