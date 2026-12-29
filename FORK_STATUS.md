@@ -5,12 +5,13 @@ Kurz halten: nur, was jetzt gilt. Ist ein Auftrag erledigt und vom Besitzer best
 ## 1. Stand
 
 - **Zweig:** `claude/exciting-johnson-fcsrtx` (nicht `main`, siehe `CLAUDE.md`).
+- **Großer Build (29.12.):** alle Punkte aus 1b gebaut und geprüft, Commit `5138312`, Actions-Lauf 52627669367, Umfrage https://claude.ai/artifact/Bo4vV3RshJLFajRSESFmTT (Slug `576a0461-d421-445d-9754-049d99ecf24e`, Antworten in `answers`). Wartet auf den Test des Besitzers.
 - **Akku-Build (29.12.):** Commit `0fef64f`, Actions-Lauf 52599197260, Umfrage https://claude.ai/artifact/XNjPCkZKj6JkXE79hqtZko (Slug `f5fae5f7-0353-49db-b133-66f75c274664`, Antworten in `answers`). Wartet auf den Test des Besitzers.
 - **Aufräum-Build (29.12.):** fertig und geprüft, Commit `cc704a4`, APK im Actions-Lauf 52539823745, Umfrage https://claude.ai/artifact/CmE2hd41Pe5XXhs8f7hbpz (Antworten in `answers`). Vom Besitzer getestet, Rückmeldung in Abschnitt 2.
 - **Letzte APK, getestet:** Sampler-Build, Commit `32fc07b`, Actions-Lauf 52433017027.
 - **Geprüft:** alle Unit-, Integrations- und Audio-Tests, fmt, clippy und wasm auf dem Cloud-Rechner. Klang, Wärme, Akku und Bediengefühl kann nur der Besitzer prüfen.
 
-## 1b. Laufender Auftrag: „so bauen und Go“ (Besitzer, 29.12. abends)
+## 1b. Auftrag „so bauen und Go“ (Besitzer, 29.12. abends): gebaut, wartet auf den Test
 
 Ohne Rückfragen durchziehen, **alles in eine APK**, offene Fragen ans Ende. Nummern wie in Abschnitt 2.
 1. **Distortion** (21) nach Entwurf 4: eine Seite, Balken-Fenster mit zwei Griffen in der Rinne, A und B aus 12 Arten, DRIVE SHAPE SKEW A-B MIX LEVEL, A + B / A INTO B / LOW A HIGH B / MID A SIDE B. Oversampling. Alte Distortion und Waveshaper aus dem Menü, alte Songs laden weiter.
@@ -21,7 +22,10 @@ Ohne Rückfragen durchziehen, **alles in eine APK**, offene Fragen ans Ende. Num
 6. **Texte direkt eintippen** (19): Songtitel, Spurnamen und Ähnliches.
 7. **Alter Slicer** (20) aus dem Menü.
 8. Was beim Testen des Akku-Builds auffällt.
-Zeichnungen: `prototypes/distortion/entwurf.patch` (nach dem Build löschen). Danach: Filter aus Sample oder Wavetable, dann Fork aufräumen.
+**Danach:** Filter aus Sample oder Wavetable, dann Fork aufräumen. Dabei auch die **Unit-Tests schneller machen** (Besitzer fragte, warum sie so lange brauchen): Testversion optimiert bauen (`opt-level` messen), langsamste Tests finden; nichts weglassen.
+
+**Selbst entschieden (dem Besitzer gesagt):** Name „Distortion One“, 8-faches Oversampling, Lautstärkeausgleich; „VOL ENV“ statt VOLUME; POSITION-Knob in SPECTRAL (LEVEL liegt auf VOL ENV); REPEAT-Stufen 1 bis 16; Doppeltipp auf der Seite SLICE schneidet weiter.
+**Tippen (nur am Handy prüfbar):** `src/android_text.rs` und `editTextLive` in `HoneydewActivity.java`; die App rutscht hoch (`lift`), wenn die Tastatur das Feld verdecken würde. Rückweg: Einstellung „Classic text dialog“.
 
 ## 2. Rückmeldung zum Aufräum-Build (Umfrage vom 29.12., alle 35 Karten)
 
