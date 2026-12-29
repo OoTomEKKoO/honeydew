@@ -63,6 +63,8 @@ Kurz halten: nur, was jetzt gilt. Ist ein Auftrag erledigt und vom Besitzer best
 
 ### G. Neu: das Distortion-Modul
 21. „Ein ultimatives Distortion-Plugin“, zusammengefasst aus dem jetzigen Distortion und dem Waveshaper: krasse Verzerrung mit viel Tiefe, aber auch feine Sättigung und eigene kreative Ideen, passend zur App. Ideen als PNG gewünscht.
+    **Entwurf 1 (29.12. abends) gezeigt, Antwort steht aus:** zwei Stufen A und B aus zwölf Arten (TUBE TAPE DIODE TRANSISTOR CLIP FUZZ FOLD OCTAVE BITS RATE TEAR MELT); Verbindung A INTO B, A + B, LOW A HIGH B, MID A SIDE B;
+    Seiten SOUND (Welle vorher/nachher), RANGE (nur dieser Bereich wird verzerrt), TOUCH (reagiert auf die Anschlagstärke; SAG, CHAOS, GATE). Zeichnung: `prototypes/distortion/entwurf.patch` (`git apply`, Test `dist_drafts`), nach dem Build löschen.
 
 ## 3. Danach: Fork aufräumen
 
